@@ -92,9 +92,11 @@ def self_test():
         put("a.txt", "a\n"); put(".gitignore", "local/\n"); put("local/notes.txt", "mine\n")
         run("add", "a.txt", ".gitignore"); run("commit", "-q", "-m", "init")
         base = [listing(tree)]
-        # what git itself leaves behind when an act is undone: the index, the reflogs, loose objects, ORIG_HEAD
+        # what git itself leaves behind when an act is undone: the index, the reflogs, loose objects, ORIG_HEAD, and the
+        # packed-refs file that git before 2.45 writes when it deletes a branch
         no_index = lambda lines: [ln for ln in lines if not ln.startswith(("index ", "gitfile index ", "gitfile logs/", "gitfile objects/",
-                                                                           "gitfile ORIG_HEAD", "gitfile COMMIT_EDITMSG"))]
+                                                                           "gitfile ORIG_HEAD", "gitfile COMMIT_EDITMSG",
+                                                                           "gitfile packed-refs"))]
 
         def expect(name, changes, act, undo):
             base[0] = listing(tree)   # the git commands of an earlier undo may have written the index
