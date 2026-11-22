@@ -50,7 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `start --take-over` gets exit 4 and ends its invocation, and the close stage does not merge for it (it checks the
   token when it starts and again, holding the lock of the run, right before the merge, and makes each of its own writes
   for the issue holding that lock; a run that was stopped is not merged; a take-over after the merge returned leaves
-  the closing to the session that merged). `close-stage.py reset` and `run` write
+  the closing to the session that merged; `gate` and `next` of the verify stop modes (#595) take `--rest-token` too and
+  record a round or a fix answer of a rest issue only with the run's token). `close-stage.py reset` and `run` write
   and remove nothing for an issue of a rest run without the run's token, and an issue of a rest run runs on the PR
   path only. The close stage finds the rest run of an issue from anywhere in that run's working tree or in the
   directory of any of its issues. An unfinished run of another repository is replaced only with `--take-over`
