@@ -119,7 +119,8 @@ at = time.time() - hours * 3600
 for a in attempts:
     a.setdefault("handed_at", stamp(at)); a.setdefault("recorded_at", stamp(at)); a.setdefault("reason", "")
     a.setdefault("dir", None); a.setdefault("made", False); a.setdefault("left", "none" if a["outcome"] else None)
-json.dump({"version": 6, "repo": "o/r", "path": "PR", "default": "main", "review": False, "started_at": stamp(at - 60), "updated_at": stamp(at),
+top = path[:-len("/.claude/.idd/state/idd-all-rest.json")]
+json.dump({"version": 7, "repo": "o/r", "path": "PR", "default": "main", "origin": top + ".origin.git", "review": False, "started_at": stamp(at - 60), "updated_at": stamp(at),
            "token_digest": hashlib.sha256(b"00112233445566778899aabb").hexdigest(), "attempts": attempts, "stop": None}, open(path, "w"))
 PY
   printf '%s' "$TEST_TOKEN" > "$S/token"

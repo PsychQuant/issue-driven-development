@@ -66,7 +66,7 @@ allowed-tools:
 
 已知限制：repo 的 watcher 會收到「有新 PR」的一般通知，`pull_request` 觸發的 workflow 也可能自己指派或提到人，這兩種 `pr-check` 看不到。
 
-rest mode（`## Rest mode`，#478）沒有新的對外動作：每一張 issue 的動作各自照上面兩張表，各自過 `pr-check` 與 `close-stage.py run` 的閘門；前一張過了不代表下一張也過。每一張跑在 `rest-queue.py next` 替它建的資料夾裡（`.claude/worktrees/rest-<N>/`，從 `origin` clone 的獨立 repo）。rest 在啟動它的工作樹裡不 commit、不 stash、不 checkout、不刪也不搬任何檔，也不刪 branch；它在那裡只寫三個位置：run 的狀態資料夾、放這些資料夾的 `.claude/worktrees/`，以及本機的 `.git/info/exclude`（`.claude/worktrees/` 的忽略規則）。rest 不刪任何資料夾：一張跑完，它的資料夾留著，報告列出它，由人看過之後刪掉。
+rest mode（`## Rest mode`，#478）沒有新的對外動作：每一張 issue 的動作各自照上面兩張表，各自過 `pr-check` 與 `close-stage.py run` 的閘門；前一張過了不代表下一張也過。每一張跑在 `rest-queue.py next` 替它建的資料夾裡（`.claude/worktrees/rest-<N>/`，從 `origin` clone 的獨立 repo）。rest 在啟動它的工作樹裡不 commit、不 stash、不 checkout、不刪也不搬任何檔，也不刪 branch；它在那裡只寫三個位置：run 的狀態資料夾、放這些資料夾的 `.claude/worktrees/`，以及本機的 `.git/info/exclude`（`.claude/worktrees/` 的忽略規則），也不在那裡 fetch。rest 不刪任何資料夾：一張跑完，它的資料夾留著，報告列出它，由人看過之後刪掉。
 
 ## 與其他 idd-* skills 的關係
 
@@ -143,7 +143,7 @@ rest 只走 PR path（PR、unattended）：每一張 issue 在自己的資料夾
    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" start --cwd "$REST_ROOT" --repo "$GITHUB_REPO" --path "$PATH_AXIS" --review "$REVIEW_YN"
    ```
 
-   它印出這個 run 的 token（`token: ` 那一行），只印這一次：把值寫進 `rest_run` 的 task 描述（例如 `token=<值>`），之後每個指令前設 `TOKEN=<值>`。context 壓縮之後要靠 task 描述，shell 變數留不住。它把 path、`--review`、它向 GitHub 讀到的預設 branch 與 token 的 digest 存進 run 的狀態（token 本身不存）。
+   它印出這個 run 的 token（`token: ` 那一行），只印這一次：把值寫進 `rest_run` 的 task 描述（例如 `token=<值>`），之後每個指令前設 `TOKEN=<值>`。context 壓縮之後要靠 task 描述，shell 變數留不住。它把 path、`--review`、它向 GitHub 讀到的預設 branch、`$REST_ROOT` 的 `origin` URL 與 token 的 digest 存進 run 的狀態（token 本身不存）。之後每一張都從這個 URL clone：run 開始之後才改 `$REST_ROOT` 的 `origin`，不影響這個 run。
 
    24 小時內有還沒結束的 run 時，`start` 以 4 結束、什麼都不改：那個 run 可能還有另一個 session 在跑。把它印的那一行告訴使用者，這一次的呼叫就此結束。只有使用者在這次對話裡說要接手那個 run，才用同樣的旗標加 `--take-over` 再跑一次 `start`（程式分不出另一個 session 還在不在跑，所以這不由模型自己判斷）：它接續那個 run（旗標相同），試過的 issue 不會再跑，並印出新的 token，舊的作廢，原本拿著舊 token 的 session 下一個指令就以 4 結束。接續時 `--review` 只能加上、不能拿掉（先前的 run 帶了、這次沒帶，照樣每一張停在 verified；它會印一行說明），要拿掉就讓那個 run 以報告結束。它不看 `$REST_ROOT` 的工作樹在哪個 branch、有沒有改動。git 還不會忽略 `.claude/worktrees/` 時，它把規則加進本機的 `.git/info/exclude`。以 3 結束時照下面「整個 run 停下」的第一列處理：path 不是 `PR`、`--cwd` 不是 repo 的頂層、頂層的路徑有印不出原樣的字元、git 不會忽略 `.claude/.idd/state/`（它會說明要在哪裡加那一行；由 idd-all 自己加是 #564）、執行的帳號沒有這個 repo 的寫入權，或清單讀不到。清單把本機已經有 `idd/N` branch、或先前的 run 留下資料夾的 candidate 另列一行：它們輪到時會被記為 existing work，不會跑。
 
@@ -160,7 +160,7 @@ rest 只走 PR path（PR、unattended）：每一張 issue 在自己的資料夾
    | `{"next": null, "done": true}` | 做「結束」一節 |
    | `{"next": null, "stopped": "…"}` | 做「結束」一節 |
 
-   `next` 交出一張之前，自己問這一張有沒有既有的工作，有就不交出、記為 existing work，接著看下一張。它問三件事（封閉清單）：`$REST_ROOT` 的 repo 有沒有這一張的本機 branch（`idd/N` 或 `idd/N-…`）；這一張資料夾的位置上是不是已經有東西（先前的 run 留下的）；以及單張流程 Step 0.5.1 用的同一支 `scripts/check-existing-work.sh`。最後一項只有回 `clear` 才交出：`resume`、`blocked` 是有人已經開始的工作；查不出來（`unknown`、查詢失敗）也不交出，因為查不出來不等於沒有。
+   `next` 交出一張之前，自己問這一張有沒有既有的工作，有就不交出、記為 existing work，接著看下一張。它問三件事（封閉清單）：`$REST_ROOT` 的 repo 有沒有這一張的本機 branch（`idd/N` 或 `idd/N-…`）；這一張資料夾的位置上是不是已經有東西（先前的 run 留下的）；以及單張流程 Step 0.5.1 用的同一支 `scripts/check-existing-work.sh`（它在狀態資料夾裡自己的 repo `rest-check.git` 讀 `origin` 的 branch，`$REST_ROOT` 不 fetch）。最後一項只有回 `clear` 才交出：`resume`、`blocked` 是有人已經開始的工作；查不出來（`unknown`、查詢失敗）也不交出，因為查不出來不等於沒有。
 
    `next` 以 1 結束並要求先對某一張再呼叫一次 `record` 時，是那一張的 `record` 做到一半中斷了：對那一張再做一次第 5 步的 `record`（不必再給原因），再回到這一步。
 
@@ -180,13 +180,13 @@ rest 只走 PR path（PR、unattended）：每一張 issue 在自己的資料夾
    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" here --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --token "$TOKEN"
    ```
 
-   `here` 以 0 結束才往下。它檢查：`$CWD` 原樣（不解析 symlink）就是 run 替這一張記下的資料夾；token 是這個 run 的；路徑上沒有 symlink；那是一個獨立的 repo，而且綁定這一張：`next` 交出時寫進它 `.git` 的記號與它的 `origin` 都對得上（換成另一個 clone、或 `origin` 被改過，就對不上）；而且 shell 現在就在那裡。
+   `here` 以 0 結束才往下。它檢查：`$CWD` 原樣（不解析 symlink）就是 run 替這一張記下的資料夾；token 是這個 run 的；路徑上沒有 symlink；那是一個獨立的 repo，而且綁定這一張：`next` 交出時寫進它 `.git` 的記號、git 對它 `origin` 回報的 fetch 與 push URL 都對得上，git 在那裡也把它當成工作樹的頂層（換成另一個 clone、`origin` 或 push URL 被改過、設定裡的 `core.worktree` 指到別處，就對不上）；而且 shell 現在就在那裡。
 
    它以 4 結束：token 不是這個 run 的，另一個 session 用 `start --take-over` 接手了這個 run。先 `cd "$REST_ROOT"`，然後照下面「整個 run 停下」的最後一列：這一次的呼叫就此結束，不 `record`、不 `stop`、不 `report`，也不再呼叫 `next`（run 一次只跑一張，`next` 只會把同一張再交出來）。
 
    它以 1 結束時照原因處理：
 
-   - 原因是目前的目錄：shell 沒有把上一個指令的 `cd` 留到這一個指令，這個環境不支援 rest。整個 run 停下（照下面「整個 run 停下」的第二列，原因照抄）。
+   - 原因是目前的目錄：shell 沒有把上一個指令的 `cd` 留到這一個指令，這個環境不支援 rest。整個 run 停下：照下面「整個 run 停下」目前的目錄那一列，原因照抄。
    - 其他原因：`$CWD` 不是這一張的資料夾（原因會寫它在哪裡），或那個資料夾沒有綁定這一張。從 `cd` 那一步再試一次；仍然不行就不跑這一張，直接做第 5 步，原因寫它印出的那一行。**不要在 `$REST_ROOT` 跑單張流程。**
 
    這一張的每一個指令都在這個資料夾裡下：依 shell 目錄做事的步驟（diagnose 下載的附件、`routing-stats.jsonl`、Spectra CLI、unattended 的判定）都落在這個資料夾。Phase 2（diagnose）、Phase 3（implement 或 Spectra）、Phase 4（verify）、Phase 5（push 與開 PR）、Phase 6（報告與清理）開始之前，各用一個單獨的指令、不 `cd`，再跑一次上面的 `here`；不是 0 就照上面處理（4 是結束這一次的呼叫，1 看原因）。前三個 phase 會跑依 shell 目錄寫檔的程式，在錯的地方跑，寫進去的就是啟動 rest 的那個工作樹；Phase 5 把 branch 推出去、開 PR，Phase 6 刪這一張的 run-state 與標記，被接手的 session 都不該再做。子 skill 照樣帶 `--cwd "$CWD"`：verify 的 reviewer 不共用這個 shell。
@@ -197,12 +197,15 @@ rest 只走 PR path（PR、unattended）：每一張 issue 在自己的資料夾
 
    **已經有 PR 或 branch 的 issue，rest 不接手**：`next` 已經問過一次；單張流程的 Step 0.5.1 在資料夾裡再問一次（兩次之間可能有人開了 PR）。它印出 `verdict=clear` 以外的任何結果（`resume`、`blocked`、`unknown`）時，不建 branch、不碰那個 PR、不提問：rest 不接手這一張，直接做第 5 步，傳給 `record` 的原因寫 `existing work: ` 加上 Step 0.5.1 印出的 outcome 與人接下來可以做的事，例如 `existing work: existing PR #77 — review that pull request`。那是先前的 run 或別人已經開始、停在某處的工作，由人決定怎麼接。
 
-5. 記下這一張的結果。先用一個單獨的指令、不 `cd`，在這個資料夾裡再跑一次第 4 步的 `here`：以 4 結束就照下面「整個 run 停下」的最後一列結束這一次的呼叫，不清標記、不 `record`（這一張已經是另一個 session 的）；其他結束碼照樣往下。再清掉這個資料夾裡的 unattended 標記（這一張走到 Phase 6 的清理也好、沒走到也好，都清一次），再回到 `$REST_ROOT`：
+5. 記下這一張的結果。下面這個區塊先在這個資料夾裡再跑一次第 4 步的 `here`（區塊開頭不 `cd`），只在它以 0 結束時清掉這個資料夾裡的 unattended 標記（這一張走到 Phase 6 的清理也好、沒走到也好，都清一次），再回到 `$REST_ROOT`：
 
    ```bash
-   . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && clear_unattended "$CWD"
-   cd "$REST_ROOT"
+   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" here --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --token "$TOKEN"; rc=$?
+   [ "$rc" = 0 ] && . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && clear_unattended "$CWD"
+   cd "$REST_ROOT"; echo "here exited $rc"
    ```
+
+   `here` 以 4 結束：照下面「整個 run 停下」的最後一列結束這一次的呼叫，不 `record`（這一張已經是另一個 session 的）。以 1 結束：這個資料夾不是 run 替這一張建、綁定這一張的那一個，可能是別的 session 的，所以不清標記、不跑單張流程、不在裡面寫任何東西；原因是目前的目錄時照「整個 run 停下」目前的目錄那一列，其他原因就照下面 `record`，原因寫 `here` 印的那一行。
 
    這一張的 Phase 6 報告有 `Stopped:` 時，把那一行從標準輸入傳給 `record`（abort 時傳 abort 的原因）；issue 已經結案而報告仍有 `Stopped:` 時照樣傳，總報告會把它列在 closed 那一筆底下。沒有原因可傳，就不帶 `--reason-stdin`，也不必有 heredoc。結果是 closed 還是 stopped 由 helper 自己向 GitHub 讀，不在這裡判斷。下面這一段刻意不縮排：heredoc 的結束行要從行首開始，縮排了就不會結束。
 
@@ -218,7 +221,7 @@ IDD_REASON
 
 ### 整個 run 停下
 
-封閉列舉，只有這五種，不得依性質相似類推第六種。第二種先用 `stop` 記下原因，再做「結束」一節：
+封閉列舉，只有這六種，不得依性質相似類推第七種。第二種與第三種先用 `stop` 記下原因，再做「結束」一節：
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" stop --cwd "$REST_ROOT" --repo "$GITHUB_REPO" --token "$TOKEN" --reason-stdin <<'IDD_REASON'
@@ -230,9 +233,10 @@ IDD_REASON
 |---|---|
 | 第 2 步的 `start` 以 3 結束（path 不是 `PR`、`--cwd` 不是 repo 的頂層或頂層的路徑有印不出原樣的字元、有一個 24 小時內寫入而讀不出來的狀態檔、清單讀不到、git 不會忽略狀態檔或放資料夾的位置、執行的帳號沒有寫入權，或這裡不是 git repo；這次還沒有 run 開始） | 把它印在 stderr 的那一行告訴使用者就結束，不呼叫 `stop` 與 `report`：沒有 run 可以停，也沒有結果可以報。先前還沒結束的 run 的狀態留著，24 小時內以 `start --take-over`（旗標相同）會接續 |
 | `next` 或 `record` 以 3 結束（run 已經開始；GitHub、`gh` 的認證、判定程式或 git 讀不到，狀態寫不進去，或這一張的資料夾建不起來） | `stop`，原因照抄它印在 stderr 的那一行（從標準輸入傳，開頭的 `rest-queue: ` 可以留著），再做「結束」一節。`stop` 自己也失敗時直接做「結束」一節 |
+| `here` 以 1 結束、原因是目前的目錄（shell 沒有把 `cd` 留到下一個指令；第 4 步或第 5 步） | 不在那個資料夾裡做任何事，`stop`，原因照抄它印的那一行（從標準輸入傳），再做「結束」一節：這個環境不支援 rest |
 | 使用者中斷 | 不必做任何事。狀態留著：24 小時內再下同一個 `/idd-all` 指令時 `start` 會說這裡有還沒結束的 run，使用者說要接手，就以 `start --take-over`（旗標相同）會接續。`--review` 存在 run 的狀態裡，再下指令時少帶了也不會被拿掉 |
 | `rest-queue.py` 的任何一個指令、`close-stage.py init` 或 `reset` 以 4 結束，或 `close-stage.py run` 說另一個 session 接手了、沒有給 token（另一個指令正拿著這個 run 的鎖，等了 30 秒沒拿到；拿到的 token 不是這個 run 的：另一個 session 用 `start --take-over` 接手了；或 `start` 沒帶 `--take-over`，而這裡有還沒結束的 run，或有另一個 repo 還沒結束的 run） | 這一次的呼叫就此結束，**不呼叫 `stop` 也不呼叫 `report`**：那會把另一個 session 正在跑的 run 結束掉。也不再呼叫 `next`，不用 `start --take-over` 把它搶回來（只有使用者說要接手時才用，見第 2 步）。把它印的那一行告訴使用者：兩個 session 不要跑同一個 rest run |
-| 「結束」一節的 `report` 以 1 或 3 結束（報告印了，但狀態刪不掉；或讀不到狀態） | 把它已經印出的內容與 stderr 那一行原樣轉給使用者就結束，不再呼叫 `stop` 或 `report`：再呼叫一次只會停在同一個地方 |
+| 「結束」一節的 `report` 以 1 或 3 結束（報告印了，但狀態刪不掉；報告寫不出去，狀態留著；或讀不到狀態） | 把它已經印出的內容與 stderr 那一行原樣轉給使用者就結束，不再呼叫 `stop` 或 `report`：再呼叫一次只會停在同一個地方 |
 
 其他子命令的結束碼 1 與 2 不在表上：那是這裡呼叫錯了（沒有先 `start`、`start` 沒有帶 `--path` 或 `--review`、沒有帶 `--token` 或它不是 `start` 印的形式、`record` 的 issue 號不是交出的那一張、`here` 的目錄不是那一張的資料夾、`next` 在一張的 `record` 做完之前、引數寫錯），改正後重跑同一個子命令。run 開始之後，`next` 或 `record` 以 1 結束並說這個工作樹沒有 rest run，是 `--cwd` 給錯了：改成 `$REST_ROOT`，不要再呼叫一次 `start`。
 
@@ -263,9 +267,9 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" report --cwd "$REST_ROOT" 
 - `$REST_ROOT` 本機的 git hook 與本機的 git 設定不帶進資料夾，只帶 `user.name` 與 `user.email`（封閉清單）。
 - 資料夾是從 `origin` 的預設 branch 建的：`$REST_ROOT` 本機還沒推的 commit 不在裡面。
 - 不支援 shell 不會留在 `cd` 之後的目錄的環境（已知限制，維護者 2026-11-22 接受，#478 comment 7069013462）：依 shell 目錄做事的步驟會落在 `$REST_ROOT`，其中 Spectra 沒有指定專案根目錄的選項，會改到那裡已追蹤的檔。`here` 檢查它被執行時 shell 在哪裡，所以在第 4 步開頭與 Phase 2 到 Phase 5 之前擋得住；同一個 phase 裡、兩次工具呼叫之間 shell 若被重設，擋不住，報告裡「工作樹變了」那一行是事後才看得到的，而且只看得到 git 列出來的變化。
-- 兩個 session 不要跑同一個 rest run：`start`、`next`、`record`、`stop` 與 `report` 會鎖住 run 的狀態，第二個最多等 30 秒，等不到就以 4 結束。一個 run 由拿到它的 token 的那個 session 跑；`start --take-over` 換發 token 時，原本的 session 下一個指令以 4 結束，close stage 也不會替它 merge（開始時與 merge 之前各查一次），那個 session 的這一次呼叫就此結束。兩次檢查之間（例如一個 phase 裡），被接手的 session 還可能在資料夾裡多做幾步。程式分不出「同一個 session 壓縮後忘了 token」與「另一個 session」，所以 token 要寫進 task 描述。
+- 兩個 session 不要跑同一個 rest run：`start`、`next`、`record`、`stop` 與 `report` 會鎖住 run 的狀態，第二個最多等 30 秒，等不到就以 4 結束。一個 run 由拿到它的 token 的那個 session 跑；`start --take-over` 換發 token 時，原本的 session 下一個指令以 4 結束，close stage 也不會替它 merge（開始時與 merge 之前各查一次），那個 session 的這一次呼叫就此結束。兩次檢查之間（例如一個 phase 裡），被接手的 session 還可能在資料夾裡多做幾步；close stage 在本機的每一次寫入都拿著鎖、先查 token。merge 回來之後才被接手時，做了 merge 的 session 照樣結案（見 Phase 5c）。程式分不出「同一個 session 壓縮後忘了 token」與「另一個 session」，所以 token 要寫進 task 描述。
 - 連同 `.git` 一起複製出來的資料夾（例如 `cp -R`）有同樣的記號，被當成同一個資料夾。
-- 既有工作的查詢會在 `$REST_ROOT` 的 repo 做一次 `git fetch --prune`：它會移動 remote-tracking branch、移除 `origin` 已經沒有的 remote-tracking branch，也可能帶進 `origin` 上的 tag；不動既有的 tag 與本機 branch（設定開了 `fetch.pruneTags` 或 `remote.origin.pruneTags` 也一樣，這次 fetch 不修剪 tag）。
+- 不在 `$REST_ROOT` 的 repo fetch：既有工作的查詢在狀態資料夾裡它自己的 repo（`rest-check.git`）讀 `origin` 的 branch，`$REST_ROOT` 的 ref、tag 與 `FETCH_HEAD` 都不動，不論那裡的 fetch 設定是什麼。`rest-check.git` 留在狀態資料夾裡，下一次 run 接著用。
 - 不刪資料夾，也不把留下的資料夾接著做完：之後的 rest 看到某一張的資料夾還在就跳過它。清掉已經 merge 的資料夾的指令是另一件事（follow-up）。要接著做，進那個資料夾，在裡面指名那一張（`/idd-all #N`）；單張流程對已存在 branch 的提問是 #566。
 - bot 的留言不讓一張 issue 變成 `outsider`（與 close stage 相同）。把外部輸入轉貼成留言的 app，它帶進來的文字會被 diagnose 讀到。
 - 執行的帳號要有這個 repo 的寫入權：沒有的話 GitHub 不回答誰有寫入權，`start` 以 3 結束。
@@ -1575,6 +1579,8 @@ REST_TOKEN_ARG=(); [ -z "${REST_ROOT:-}" ] || REST_TOKEN_ARG=(--rest-token "${TO
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" run --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" "${REST_TOKEN_ARG[@]}"
 echo "close-stage exit: $?"
 ```
+
+rest mode（`## Rest mode`）：close stage 與 `/idd-close` 之間不跑 `here`。merge 是 close stage 拿著 run 的鎖、用這個 run 的 token 做的；merge 回來之後才被接手時，由做了 merge 的這個 session 結案，issue 不因 run 換手而 merge 了卻留著不關。這個 session 在下一個 run 的指令（Phase 6 之前的 `here`）以 4 結束；接手的 session 看到這一張還在進行中，`record` 自己向 GitHub 讀它關了沒有。run 被 `stop` 過時，close stage 不 merge。
 
 CI 等待最多 15 分鐘，超過 Bash 工具單次的時間上限：**用 `run_in_background` 執行這個區塊，等它完成的通知**，不要拆成好幾次呼叫（拆開就回到上面說的 fence 問題）。環境不允許背景執行時（例如背景工作被停用），改帶 `--ci-timeout 420` 在前景跑，並把 Bash 工具的 timeout 設成 600000 ms（helper 還要加上寬限期與 merge 的時間）；遠端的 check 在 7 分鐘內沒跑完就停在 verified。`--ci-timeout` 只管等遠端 check 的時間：本機 CI 閘門有自己的時限（`ci.timeout_seconds`，預設一小時），本機 CI 會跑超過 Bash 工具上限的 repo 只能用背景執行。結果也寫在 `$CWD/.claude/.idd/state/idd-all-result-$N.json`（每次 run 開始時先刪掉舊的；helper 出錯也一律寫 `"status": "stopped"`，不會留下上一次的結果）。呼叫 `gh pr merge` 或 `git push` 之前，helper 先寫一份「可能已 merge／已 push」的結果，做完再改寫：process 在兩者之間被中斷時，結果檔仍說得出可能已經發生了什麼（verify r4 #34）。
 

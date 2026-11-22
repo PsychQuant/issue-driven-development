@@ -29,7 +29,8 @@ Subcommands
   run   --cwd C --repo O/R --issue N [--ci-timeout S] [--ci-grace S] [--rest-token K]
         Phase 5c: every guardrail, then the squash merge (PR) or the push
         (direct-commit). For an issue of a rest run the token of that run is checked when the stage starts
-        and again, holding the lock of the run, right before the merge. The CI guardrail runs the local CI gate
+        and again, holding the lock of the run, right before the merge; a run that was stopped is not merged. The
+        CI guardrail runs the local CI gate
         (idd-ci-gate.sh) on the verified commit; only in remote mode (exit 10)
         does it wait for the PR's remote checks. Prints one JSON line and writes it to
         C/.claude/.idd/state/idd-all-result-N.json.
@@ -39,7 +40,9 @@ Subcommands
         Abort duty: remove this issue's run-state and result files. (init does the
         same for the run it records.) In the directory of an issue that a rest run has
         in flight there, K must be the token of that run (exit 4 otherwise: nothing is
-        removed). run likewise writes nothing for such an issue without that token.
+        removed). run likewise writes nothing for such an issue without that token. Every write for an issue of a
+        rest run (init's record, run's removal and its result, reset's removals) is made holding the lock of that run,
+        after the token was checked under it; only the result of a merge is written whatever the token is by then.
   confirm-close --cwd C --repo O/R --issue N
         After /idd-close: the issue is CLOSED and a comment by this account
         that opens with the canonical '## Closing Summary' heading was posted
@@ -52,8 +55,9 @@ stage. Nothing here asks a person; a stop is reported, not negotiated.
 Test seams (honoured only when IDD_CLOSE_STAGE_TEST=1): IDD_GH / IDD_GIT name
 the gh and git executables; IDD_CI_GATE names the local CI gate; IDD_SLEEP=0
 makes the wait loops not sleep; IDD_REST_LOCK_WAIT sets the wait for the lock of a
-rest run, and IDD_REST_SLEEP_BEFORE_RECHECK=s pauses before the check of its token
-that comes right before the merge.
+rest run, IDD_REST_SLEEP_BEFORE_RECHECK=s pauses before the check of its token
+that comes right before the merge, and IDD_REST_SLEEP_LOCKED=s pauses init after it
+checked the token under the lock and before it writes.
 
 Result fields a merge or push can carry besides the commit: `low_in_scope` (LOW
 In-scope fix findings the merge did not wait for), `proposed_corrections`
@@ -67,6 +71,7 @@ involved; workflows.py decides whether a push to the default branch publishes;
 rendered.py reads GitHub's rendering of a comment, shared with verify-gate.py.
 """
 
+import contextlib
 import json
 import math
 import os
@@ -152,12 +157,13 @@ def common_ok(a):
 
 # ── init ───────────────────────────────────────────────────────────────────
 
-def rest_state(folder):
-    """The rest run whose state file is in the state folder `folder`: ("off", None) when there is no file or the
+def rest_state(root):
+    """The rest run whose working tree is `root`, by its state file: ("off", None) when there is no file or the
     run has written nothing for 24 hours; ("unreadable", None) when a file changed in the last 24 hours is there
-    and is not a state rest-queue.py can use (scripts/lib/reststate.py decides that for both; a symbolic link is
-    never followed); ("ok", the state) otherwise."""
-    path = os.path.join(folder, reststate.STATE_NAME)
+    and is not a state rest-queue.py can use for that working tree (scripts/lib/reststate.py decides that for both; a
+    symbolic link is never followed, and a state that names paths of another working tree is not usable); ("ok", the
+    state) otherwise. Stop when the state folder is reached through a symbolic link."""
+    path = os.path.join(state_dir(root), reststate.STATE_NAME)
     kind, rest = reststate.read(path)
     if kind == "none":
         return "off", None
@@ -165,7 +171,7 @@ def rest_state(folder):
     if old is None:
         return "unreadable", None
     recent = old < STATE_TTL
-    if kind != "ok" or not reststate.usable(rest):   # what rest-queue.py start stops on: the flag in such a file is not taken either
+    if kind != "ok" or not reststate.usable(rest, root):   # what rest-queue.py start stops on: the flag in such a file is not taken either
         return ("unreadable" if recent else "off"), None
     if now() - parse_iso(rest["updated_at"]) >= STATE_TTL:
         return "off", None
@@ -192,7 +198,7 @@ def by_record(cwd, n, root):
     if not place or place != (os.path.realpath(root), n):   # the state is read below the real path of the root in any case
         return "unreadable", None
     try:
-        word, rest = rest_state(state_dir(root))
+        word, rest = rest_state(root)
     except Stop:
         return "unreadable", None
     flight = flight_of(rest, n) if word == "ok" else None
@@ -227,7 +233,7 @@ def by_place(cwd, n):
     hours and cannot be used; off otherwise."""
     for where in places_of(cwd):
         try:
-            word, rest = rest_state(state_dir(where))
+            word, rest = rest_state(where)
         except Stop:
             return "unreadable", None
         if word == "unreadable":
@@ -304,19 +310,36 @@ def cmd_init(argv):
         if os.path.abspath(a["--cwd"]) != cwd:   # as given and as its real path: a directory reached through a link is not the directory
             return usage(f"--cwd {a['--cwd']} is reached through a symbolic link: give the directory that rest-queue.py "
                          "next printed for the issue, as it printed it")
+        if a["--path"] != "PR" or a["--requested-path"] != "PR":
+            return usage("an issue of a rest run runs on the PR path only")
         word, rest = by_record(cwd, n, root)
         if word == "unreadable":
             return usage(f"the rest run at {root} does not have #{n} in flight in this directory ({cwd}), bound to it: run "
                          "init in the directory that rest-queue.py next printed for the issue, with the directory the run "
                          "was started in")
-        if not reststate.owns(rest, a["--rest-token"]):
-            print("close-stage: the token is not the one of the rest run at this rest root: another session has taken the "
-                  "run over (start --take-over) and runs it now — no run state is written; end this invocation: no "
-                  "record, no stop, no report", file=sys.stderr)
+        if a["--review"] == "no" and word == "on":
+            return usage(f"a rest run with review on has #{a['--issue']} in flight at this --cwd: record it with --review yes "
+                         "(the value rest-queue.py next printed); or, when you named this issue yourself while that rest run "
+                         "is unfinished, end the rest run first (give /idd-all without an issue to resume it, or call "
+                         "rest-queue.py report)")
+        try:
+            with rest_lock(root):   # the token and the write under one lock: a take-over cannot come between them
+                word, rest = by_record(cwd, n, root)
+                if word == "unreadable" or not reststate.owns(rest, a["--rest-token"]):
+                    print("close-stage: the token is not the one of the rest run at this rest root, or the run no longer has "
+                          "this issue in flight here: another session has taken the run over (start --take-over) and runs it "
+                          "now — no run state is written; end this invocation: no record, no stop, no report", file=sys.stderr)
+                    return 4
+                if TEST and os.environ.get("IDD_REST_SLEEP_LOCKED"):
+                    time.sleep(float(os.environ["IDD_REST_SLEEP_LOCKED"]))
+                return write_record(a, cwd, root)
+        except Busy as exc:
+            print(f"close-stage: {exc} — no run state is written; end this invocation: no record, no stop, no report",
+                  file=sys.stderr)
             return 4
-        if a["--path"] != "PR" or a["--requested-path"] != "PR":
-            return usage("an issue of a rest run runs on the PR path only")
-        place = None
+        except Stop as exc:
+            print(f"close-stage: {exc}", file=sys.stderr)
+            return 3
     else:   # by the place alone: the run of the issue recorded here before is the one this init replaces
         word, place = by_place(cwd, n)
     if word == "elsewhere":
@@ -332,6 +355,11 @@ def cmd_init(argv):
                      "(the value rest-queue.py next printed); or, when you named this issue yourself while that rest run "
                      "is unfinished, end the rest run first (give /idd-all without an issue to resume it, or call "
                      "rest-queue.py report)")
+    return write_record(a, cwd, root)
+
+
+def write_record(a, cwd, root):
+    """Write the run of the issue that init records, and remove the result of an earlier close stage."""
     try:
         spath, rpath = state_path(cwd, a["--issue"]), result_path(cwd, a["--issue"])
     except Stop as exc:
@@ -355,18 +383,70 @@ def cmd_init(argv):
     return 0
 
 
+class Busy(Stop):
+    """The lock of a rest run is held by another command beyond the wait."""
+
+
+def lock_wait():
+    return float(os.environ.get("IDD_REST_LOCK_WAIT", "30")) if TEST else reststate.LOCK_WAIT
+
+
+@contextlib.contextmanager
+def rest_lock(root):
+    """Hold the lock of the rest run whose working tree is `root` (scripts/lib/reststate.py lock, the one function of
+    both helpers). Busy when another command holds it beyond the wait; Stop when it cannot be taken."""
+    try:
+        fd = reststate.lock(state_dir(root), lock_wait())
+    except reststate.Held:
+        raise Busy("the lock of the rest run is held by another command beyond the wait")
+    except (OSError, Stop) as exc:
+        raise Stop(f"the lock of the rest run cannot be taken ({exc})")
+    try:
+        yield
+    finally:
+        os.close(fd)
+
+
+def rest_root_of(cwd, n):
+    """The working tree R of the rest run whose directory of issue n this --cwd is (R/.claude/worktrees/rest-<n>), when
+    a state folder is there; None otherwise."""
+    place = reststate.run_of(cwd)
+    if not place or place[1] != n:
+        return None
+    try:
+        return place[0] if os.path.isdir(state_dir(place[0])) else None
+    except Stop:
+        return None
+
+
+def displacement(cwd, n, root, token):
+    """'' when the session that gives `token` holds the rest run of the issue (or the issue has none); otherwise why it
+    does not. The run of the issue is the run that made this --cwd its directory (displaced_in): a record that names a
+    rest root names that run, since the close stage accepts a rest root only at the place of the issue below it."""
+    return displaced_in(cwd, n, token)
+
+
+def stopped_run(cwd, n, root):
+    """True when the rest run the record names has the issue in flight here and was stopped (rest-queue.py stop)."""
+    if root in (None, "none"):
+        return False
+    word, rest = by_record(cwd, n, root)
+    return word != "unreadable" and bool(rest.get("stop"))
+
+
 def displaced_in(cwd, n, token):
-    """'' unless this --cwd is the directory of issue n of a rest run that has n in flight there; then '' when `token`
-    is the token of that run, and otherwise why it is not: a session that was taken over writes nothing for the issue."""
+    """'' unless this --cwd is the directory of issue n that a rest run made (in flight or recorded since), and the
+    state of that run can be read; then '' when `token` is the token of that run, and otherwise why it is not: a
+    session that was taken over writes nothing for the issue, also after the run recorded it and handed out another."""
     place = reststate.run_of(cwd)
     if not place or place[1] != n:
         return ""
     try:
-        word, rest = rest_state(state_dir(place[0]))
+        word, rest = rest_state(place[0])
     except Stop:
         return ""
-    flight = flight_of(rest, n) if word == "ok" else None
-    if not flight or flight.get("dir") != cwd or reststate.owns(rest, token):
+    made = word == "ok" and any(a["issue"] == n and a.get("dir") == cwd for a in rest["attempts"])
+    if not made or reststate.owns(rest, token):
         return ""
     if not token:
         return "no token of the rest run was given (--rest-token)"
@@ -377,14 +457,20 @@ def cmd_reset(argv):
     a = parse(argv, {"--cwd": "value", "--issue": "value", "--rest-token": "value"})
     if a is None or not a.get("--cwd") or not os.path.isdir(a["--cwd"]) or not re.match(r"^[0-9]+$", a.get("--issue", "")):
         return usage("reset needs --cwd <dir> --issue <digits> [--rest-token K]")
-    why = displaced_in(os.path.realpath(a["--cwd"]), int(a["--issue"]), a.get("--rest-token"))
-    if why:   # the run of the issue belongs to the session that holds the rest run: nothing is removed
-        print(f"close-stage: {why} — nothing is removed; end this invocation: no record, no stop, no report", file=sys.stderr)
-        return 4
+    cwd, n = os.path.realpath(a["--cwd"]), int(a["--issue"])
+    root = rest_root_of(cwd, n)
     try:
-        for path in (state_path(a["--cwd"], a["--issue"]), result_path(a["--cwd"], a["--issue"])):
-            if os.path.exists(path):
-                os.unlink(path)
+        with (rest_lock(root) if root else contextlib.nullcontext()):   # the token and the removal under one lock
+            why = displaced_in(cwd, n, a.get("--rest-token"))
+            if why:   # the run of the issue belongs to the session that holds the rest run: nothing is removed
+                print(f"close-stage: {why} — nothing is removed; end this invocation: no record, no stop, no report", file=sys.stderr)
+                return 4
+            for path in (state_path(a["--cwd"], a["--issue"]), result_path(a["--cwd"], a["--issue"])):
+                if os.path.exists(path):
+                    os.unlink(path)
+    except Busy as exc:
+        print(f"close-stage: {exc} — nothing is removed; end this invocation: no record, no stop, no report", file=sys.stderr)
+        return 4
     except (Stop, OSError) as exc:
         print(f"close-stage: reset failed: {exc}", file=sys.stderr)
         return 3
@@ -719,9 +805,8 @@ def rest_recheck(cwd, n, root, token):
     directory, bound to it."""
     if TEST and os.environ.get("IDD_REST_SLEEP_BEFORE_RECHECK"):
         time.sleep(float(os.environ["IDD_REST_SLEEP_BEFORE_RECHECK"]))
-    wait = float(os.environ.get("IDD_REST_LOCK_WAIT", "30")) if TEST else reststate.LOCK_WAIT
     try:
-        fd = reststate.lock(state_dir(root), wait)
+        fd = reststate.lock(state_dir(root), lock_wait())
     except reststate.Held:
         raise Stop("the lock of the rest run is held by another command beyond the wait, so its token cannot be checked "
                    "again before the merge — not merging; the run stays at verified")
@@ -735,6 +820,9 @@ def rest_recheck(cwd, n, root, token):
         if not reststate.owns(rest, token):
             raise Stop("the token is not the one of the rest run of this issue: another session has taken the rest run over "
                        "(start --take-over) while the close stage ran — not merging; the run stays at verified")
+        if rest.get("stop"):
+            raise Stop("the rest run was stopped (rest-queue.py stop) while the close stage ran — not merging; the run "
+                       "stays at verified")
     except BaseException:
         os.close(fd)
         raise
@@ -922,21 +1010,24 @@ def cmd_run(argv):
     cwd, repo, n = os.path.realpath(a["--cwd"]), a["--repo"], a["--issue"]
     rec = the_record(cwd, int(n))
     root = rec.get("rest_root") if rec else None
-    why = displaced_in(cwd, int(n), a.get("--rest-token"))
-    if not why and root not in (None, "none"):
-        word, rest = by_record(cwd, int(n), root)
-        if word != "unreadable" and not reststate.owns(rest, a.get("--rest-token")):
-            why = ("no token of the rest run was given (--rest-token)" if not a.get("--rest-token") else
-                   "the token is not the one of the rest run of this issue: another session has taken the rest run over (start --take-over)")
+    token = a.get("--rest-token")
+    lock_root = root if root not in (None, "none") else rest_root_of(cwd, int(n))   # a rest run: every write under its lock
+    held = rest_lock(lock_root) if lock_root else contextlib.nullcontext()
+    try:
+        with held:
+            why = displacement(cwd, int(n), root, token)
+            if not why:
+                try:
+                    if os.path.exists(result_path(cwd, n)):
+                        os.unlink(result_path(cwd, n))   # never let an earlier run's result stand for this one
+                except (OSError, Stop):
+                    pass
+    except Stop as exc:   # the lock is held beyond the wait, or cannot be taken: nothing is written either
+        why = f"{exc}, so the token cannot be checked"
     if why:   # the issue belongs to the session that holds the rest run: nothing is written or removed here
         print(json.dumps({"status": "stopped", "reason": f"{why} — the run stays at verified, and nothing is written here; "
                           "end this invocation: no record, no stop, no report", "interaction": "unattended"}, ensure_ascii=False))
         return 3
-    try:
-        if os.path.exists(result_path(cwd, n)):
-            os.unlink(result_path(cwd, n))   # never let an earlier run's result stand for this one
-    except (OSError, Stop):
-        pass
     st, partial = {}, {}
     try:
         st = load_state(cwd, repo, n)
@@ -956,6 +1047,8 @@ def cmd_run(argv):
             raise Stop("a rest run state at this --cwd cannot be read, so its review flag is unknown: the run stays at verified "
                        "— when no rest run is going on here, delete .claude/.idd/state/idd-all-rest.json")
         guard = rest_token_guard(cwd, int(n), st.get("rest_root"), a.get("--rest-token"))
+        if stopped_run(cwd, int(n), st.get("rest_root")):
+            raise Stop("the rest run was stopped (rest-queue.py stop): it merges nothing more — the run stays at verified")
         if guard and st.get("path") != "PR":
             raise Stop("an issue of a rest run runs on the PR path only — not pushing; the run stays at verified")
         if st.get("in_chain"):
@@ -991,7 +1084,14 @@ def cmd_run(argv):
         result, code = dict(partial, status="stopped", reason=f"internal error: {exc.__class__.__name__}: {exc}"), 3
     result["interaction"] = st.get("interaction", "unknown")
     try:
-        write_result(cwd, n, result)
+        if result.get("status") == "merged" or not lock_root:   # a merge is recorded whatever the token is by now
+            write_result(cwd, n, result)
+        else:
+            with rest_lock(lock_root):   # the token and the write under one lock
+                why = displacement(cwd, int(n), root, token)
+                if why:
+                    raise Stop(why)
+                write_result(cwd, n, result)
     except (OSError, Stop) as exc:
         result["result_file"] = f"not written: {exc}"
     print(json.dumps(result, ensure_ascii=False))

@@ -740,10 +740,10 @@ import hashlib, json, os, sys, time
 root, d, origin, token = sys.argv[1:5]
 stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 os.makedirs(f"{root}/.claude/.idd/state", exist_ok=True)
-json.dump({"version": 6, "repo": "o/r", "path": "PR", "default": "main", "review": False, "started_at": stamp, "updated_at": stamp,
+json.dump({"version": 7, "repo": "o/r", "path": "PR", "default": "main", "origin": origin, "review": False, "started_at": stamp, "updated_at": stamp,
            "token_digest": hashlib.sha256(token.encode()).hexdigest(), "stop": None,
            "attempts": [{"issue": 7, "handed_at": stamp, "outcome": None, "reason": "", "recorded_at": None, "dir": d, "made": True,
-                         "left": None, "mark": "m" * 32, "origin": origin, "tmps": []}]},
+                         "left": None, "mark": "m" * 32, "origin": origin, "push": origin, "tmps": []}]},
           open(f"{root}/.claude/.idd/state/idd-all-rest.json", "w"))
 json.dump({"mark": "m" * 32}, open(f"{d}/.git/idd-rest-mark", "w"))
 REST_PY
@@ -770,5 +770,53 @@ rest_scenario rest-lock-held
 python3 -c 'import fcntl,sys,time; f=open(sys.argv[1],"a"); fcntl.flock(f, fcntl.LOCK_EX); time.sleep(6)' "$RR/.claude/.idd/state/idd-all-rest.lock" & HOLD=$!
 sleep 0.5; IDD_REST_LOCK_WAIT=1 rest_stage; wait "$HOLD"
 stop_case "rest: the lock of the rest run held longer than the wait" "the lock of the rest run is held"
+stopit() { python3 -c 'import json,sys,time; p=sys.argv[1]; s=json.load(open(p)); s["stop"]={"reason": "x", "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}; json.dump(s, open(p,"w"))' "$RR/.claude/.idd/state/idd-all-rest.json"; }
+rest_scenario rest-stopped; stopit; rest_stage
+stop_case "rest: after the session that holds the token called stop" "the rest run was stopped"
+rest_scenario rest-stopped-meanwhile
+( sleep 1.5; stopit ) & P=$!
+IDD_REST_SLEEP_BEFORE_RECHECK=4 rest_stage; wait "$P"
+stop_case "rest: stopped while the close stage waited for CI" "the rest run was stopped (rest-queue.py stop) while the close stage ran"
+assert_eq "rest: stopped while the close stage waited for CI — nothing was merged" "0" "$(calls_with 'pr merge')"
+# spec-example: idd-all-rest / the close stage writes under the lock of the run
+hold() { python3 -c 'import fcntl,sys,time; f=open(sys.argv[1],"a"); fcntl.flock(f, fcntl.LOCK_EX); time.sleep(5)' "$RR/.claude/.idd/state/idd-all-rest.lock" & HOLD=$!; sleep 0.5; }
+# the run and the result of #7 in the directory of the scenario that runs now (C changes with each scenario)
+rec() { printf '%s' "$C/.claude/.idd/state/idd-all-run-7.json"; }
+res() { printf '%s' "$C/.claude/.idd/state/idd-all-result-7.json"; }
+init7() { python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x             --default main --review no --in-chain no --rest-root "$RR" --rest-token "$RTOKEN" > /dev/null 2> "$S/err"; }
+rest_scenario rest-lock-init; rm -f "$(rec)"; hold
+IDD_REST_LOCK_WAIT=1 init7; rc=$?; wait "$HOLD"
+assert_exit "rest: init while another command holds the lock: exit 4" 4 "$rc"
+assert_true "rest: and no run of #7 is there" '[ ! -e "$(rec)" ]'
+rest_scenario rest-lock-reset; printf '{"status": "earlier"}' > "$(res)"; hold
+IDD_REST_LOCK_WAIT=1 python3 "$CS" reset --cwd "$C" --issue $N --rest-token "$RTOKEN" 2> "$S/err"; rc=$?; wait "$HOLD"
+assert_exit "rest: reset while another command holds the lock: exit 4" 4 "$rc"
+assert_true "rest: and the run and the result of #7 are as they were" '[ -f "$(rec)" ] && [ "$(cat "$(res)")" = "{\"status\": \"earlier\"}" ]'
+rest_scenario rest-lock-run; printf '{"status": "earlier"}' > "$(res)"; hold
+IDD_REST_LOCK_WAIT=1 rest_stage; wait "$HOLD"
+assert_exit "rest: run while another command holds the lock: exit 3" 3 "$RC"
+assert_eq "rest: and the result of the earlier close stage is as it was" '{"status": "earlier"}' "$(cat "$(res)")"
+rest_scenario rest-lock-takeover; rm -f "$(rec)"
+( IDD_REST_SLEEP_LOCKED=3 init7; echo "$?" > "$S/init.rc" ) & P=$!
+sleep 1
+python3 - "$RR/.claude/.idd/state/idd-all-rest.lock" "$S/waited" <<'TAKE_PY'
+import fcntl, sys, time
+t0 = time.time()
+f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX)   # what start --take-over does first
+open(sys.argv[2], "w").write(f"{time.time() - t0:.2f}")
+TAKE_PY
+wait "$P"
+assert_eq "rest: a take-over that starts while init holds the lock — init exits 0" "0" "$(cat "$S/init.rc")"
+assert_true "rest: and writes the run of #7" '[ -f "$(rec)" ]'
+assert_true "rest: and a command that takes the lock meanwhile (as start --take-over does first) waits until init is done" "python3 -c 'import sys; sys.exit(0 if float(open(sys.argv[1]).read()) >= 1.5 else 1)' '$S/waited'"
 
+# review of fix round 12: a session that was taken over writes nothing for its issue after the run recorded it
+recorded_by_other() { python3 -c 'import hashlib,json,sys,time; p=sys.argv[1]; s=json.load(open(p)); a=s["attempts"][0]; a["outcome"]="stopped"; a["reason"]="x"; a["recorded_at"]=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()); a["left"]="left"; s["token_digest"]=hashlib.sha256(sys.argv[2].encode()).hexdigest(); json.dump(s, open(p,"w"))' "$RR/.claude/.idd/state/idd-all-rest.json" "$OTHER"; }
+rest_scenario rest-recorded-since; printf '{"status": "earlier"}' > "$(res)"; recorded_by_other; rest_stage
+assert_exit "rest: after the session that holds the run recorded #7, run with the earlier token: exit 3" 3 "$RC"
+assert_grep "rest: and says another session has the run" "another session has taken the rest run over" "$(printf '%s' "$OUT" | field reason)"
+assert_eq "rest: and the result there is as it was" '{"status": "earlier"}' "$(cat "$(res)")"
+python3 "$CS" reset --cwd "$C" --issue $N --rest-token "$RTOKEN" 2> "$S/err"; rc=$?
+assert_exit "rest: reset with the earlier token after the run recorded #7: exit 4" 4 "$rc"
+assert_true "rest: and the run and the result of #7 are there" '[ -f "$(rec)" ] && [ -f "$(res)" ]'
 print_summary close-stage

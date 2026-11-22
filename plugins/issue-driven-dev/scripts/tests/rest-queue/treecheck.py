@@ -10,15 +10,15 @@ repository before `start` and after `report` and comparing the two listings. The
   treecheck.py whole <dir>    the same facts, with nothing left out: every file below the folder, its git directory,
                               the state folder and the routing log included (the directory of an issue, which no
                               command of a rest run writes once it is made)
-  treecheck.py same <before> <after>   exit 0 when the second listing is the first one, with nothing but new tags
-                              added: a fetch brings the tags origin has, and changes none that is there
+  treecheck.py same <before> <after>   exit 0 when the second listing is the first one: a rest run fetches nothing in
+                              the working tree it was started in, so not even a tag is added
   treecheck.py --self-test    checks that the listing changes when one of those facts changes, and does not change
                               for the places a rest run may write
 
 The places a rest run may write are left out (the closed list of the requirement): the state folder
 (.claude/.idd/state/), the folder of the directories (.claude/worktrees/), the routing log
-(.claude/.idd/routing-stats.jsonl) and git's own folder, in which the local exclude file is; remote-tracking
-branches are not listed either, because a fetch moves them.
+(.claude/.idd/routing-stats.jsonl) and the local exclude file. Every other file of git's own folder is listed with
+its content (the index, the refs, packed-refs and FETCH_HEAD among them), and so is every ref.
 """
 import hashlib
 import os
@@ -56,22 +56,27 @@ def listing(tree, whole=False):
         for name in files + links:
             if rel + name not in skip_files:
                 lines.append(f"file {rel}{name} {digest_of(os.path.join(base, name))}")
+    gd = git(tree, "rev-parse", "--absolute-git-dir").strip()
+    if not whole and gd and os.path.isdir(gd):   # the git directory, but the local exclude file (whole lists it as a folder below)
+        for base, dirs, files in os.walk(gd):
+            rel = os.path.relpath(base, gd).replace(os.sep, "/")
+            rel = "" if rel == "." else rel + "/"
+            for name in files:
+                if rel + name != "info/exclude":
+                    lines.append(f"gitfile {rel}{name} {digest_of(os.path.join(base, name))}")
     lines.append("head " + git(tree, "rev-parse", "-q", "--verify", "HEAD").strip())
     lines.append("on " + git(tree, "symbolic-ref", "-q", "HEAD").strip())
     index = git(tree, "rev-parse", "--git-path", "index").strip()
     index = index if os.path.isabs(index) else os.path.join(tree, index)
     lines.append("index " + (digest_of(index) if os.path.exists(index) else "none"))   # the bytes: a refreshed stat cache is a change
-    lines += ["ref " + line for line in git(tree, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads").splitlines()]
-    lines += ["tag " + line for line in git(tree, "for-each-ref", "--format=%(refname) %(objectname)", "refs/tags").splitlines()]
+    lines += ["ref " + line for line in git(tree, "for-each-ref", "--format=%(refname) %(objectname)").splitlines()]
     lines += ["stash " + line for line in git(tree, "stash", "list", "--format=%H").splitlines()]
     return sorted(lines)
 
 
 def same(before, after):
-    """True when `after` holds every line of `before`, and nothing else but tags whose name `before` does not have."""
-    names = {line.split(" ")[1] for line in before if line.startswith("tag ")}
-    extra = [line for line in after if line not in set(before)]
-    return set(before) <= set(after) and all(line.startswith("tag ") and line.split(" ")[1] not in names for line in extra)
+    """True when the two listings are the same."""
+    return sorted(before) == sorted(after)
 
 
 def self_test():
@@ -87,7 +92,9 @@ def self_test():
         put("a.txt", "a\n"); put(".gitignore", "local/\n"); put("local/notes.txt", "mine\n")
         run("add", "a.txt", ".gitignore"); run("commit", "-q", "-m", "init")
         base = [listing(tree)]
-        no_index = lambda lines: [ln for ln in lines if not ln.startswith("index ")]
+        # what git itself leaves behind when an act is undone: the index, the reflogs, loose objects, ORIG_HEAD
+        no_index = lambda lines: [ln for ln in lines if not ln.startswith(("index ", "gitfile index ", "gitfile logs/", "gitfile objects/",
+                                                                           "gitfile ORIG_HEAD", "gitfile COMMIT_EDITMSG"))]
 
         def expect(name, changes, act, undo):
             base[0] = listing(tree)   # the git commands of an earlier undo may have written the index
@@ -110,12 +117,15 @@ def self_test():
         run("tag", "v0")
         tagged = listing(tree)
         run("tag", "v1")
-        if not same(tagged, listing(tree)):
-            failed.append("same: a new tag is allowed")
-        run("tag", "-f", "v0", "HEAD~0"); run("commit", "-q", "--allow-empty", "-m", "two"); run("tag", "-f", "v0")
         if same(tagged, listing(tree)):
-            failed.append("same: a moved tag and a new commit are not")
-        run("reset", "-q", "--hard", "HEAD~1"); run("tag", "-d", "v0"); run("tag", "-d", "v1")
+            failed.append("same: a new tag is not allowed")
+        run("tag", "-d", "v0"); run("tag", "-d", "v1")
+        expect("a new remote-tracking branch", True, lambda: run("update-ref", "refs/remotes/origin/x", "HEAD"),
+               lambda: run("update-ref", "-d", "refs/remotes/origin/x"))
+        expect("a FETCH_HEAD", True, lambda: put(".git/FETCH_HEAD", "x\n"), lambda: rm(".git/FETCH_HEAD"))
+        expect("packed refs", True, lambda: put(".git/packed-refs", "# pack-refs with: peeled\n"), lambda: rm(".git/packed-refs"))
+        expect("a changed git configuration", True, lambda: run("config", "x.y", "1"),
+               lambda: run("config", "--unset", "x.y"))
         expect("a checkout of another branch", True, lambda: run("checkout", "-q", "-b", "other"),
                lambda: (run("checkout", "-q", "main"), run("branch", "-D", "other")))
         expect("a refreshed index", True, lambda: (os.utime(os.path.join(tree, "a.txt"), (0, 0)), subprocess.run(["git", "-C", tree, "status"], capture_output=True)),
@@ -128,7 +138,7 @@ def self_test():
         expect("another file below .claude/.idd", True, lambda: put(".claude/.idd/local.json", "{}"), lambda: rm(".claude/.idd/local.json"))
     for name in failed:
         print("FAIL: " + name)
-    print(f"treecheck self-test: {17 - len(failed)} of 17 pass")
+    print(f"treecheck self-test: {20 - len(failed)} of 20 pass")
     return 1 if failed else 0
 
 

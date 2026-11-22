@@ -19,14 +19,17 @@ list    reads every open issue and prints its class and the run order. Read-only
 start   begins a run and prints the list and the token of the run. A run whose last activity is less than 24 hours
         old and that report did not end is unfinished: start refuses it (exit 4) unless --take-over is given, which
         resumes it with a new token; the earlier token no longer counts. C must be the top of its repository. Rest
-        mode runs on the PR path only: any other --path is refused. It stores the path, the default branch and the
-        review flag (which a later start can add to the run and cannot drop from it). The working tree at C is not
+        mode runs on the PR path only: any other --path is refused. It stores the path, the default branch, the URL of
+        origin at C and the review flag (which a later start can add to the run and cannot drop from it). The working tree at C is not
         used: it can be on any branch, with changes, and worked in while the run goes.
 next    re-reads the open issues and hands out the first one this run has not handed out yet, in a directory of
-        its own: a clone at C/.claude/worktrees/rest-<N>, printed as "dir", made in a temporary folder and moved
-        to its place, and bound to the issue by a mark in its git directory. A candidate with a local branch of its
-        own (idd/N, idd/N-…), with something at the place of its directory, or for which the existing-work check
-        does not say clear, is recorded as existing work instead and not handed out.
+        its own: a clone of the URL the run stored, at C/.claude/worktrees/rest-<N>, printed as "dir", made in a
+        temporary folder in the folder of the directories, which it holds open, and moved to its place by a move that
+        replaces nothing; it is bound to the issue by a mark in its git directory and by the URLs git reports for its
+        origin. A candidate with a local branch of its own (idd/N, idd/N-…), with something at the place of its
+        directory, or for which the existing-work check does not say clear, is recorded as existing work instead and
+        not handed out. The check reads origin's branches in a repository of its own in the state folder
+        (rest-check.git): the repository at C is not fetched.
 where   prints the directory of the issue in flight, and nothing else.
 here    exits 0 when D is the directory this run made for issue N, bound to it, N is in flight, K is the token of
         the run, and the process is in D; the pipeline of an issue starts only there. The run of D is found by its
@@ -34,7 +37,8 @@ here    exits 0 when D is the directory this run made for issue N, bound to it, 
 record  writes the outcome of the issue in flight: closed when GitHub says the issue is closed, stopped otherwise.
         It does nothing to the directory of the issue: rest mode removes no directory, the report names it.
 stop    marks the whole run as stopped; next hands out nothing afterwards.
-report  prints what the run did and deletes its state.
+report  prints what the run did and deletes its state, once the output was written (exit 3, state kept, when it
+        cannot be written).
 
 Every open issue falls into exactly one class, by TABLE (first match wins). Only candidates are run:
 those with a Diagnosis first, then the others, each by ascending issue number.
@@ -47,9 +51,11 @@ The open issues are read completely or not at all: one failed page, one missing 
 that reports misuse ends the command without a list. One issue whose body GitHub does not render is not
 such a failure: it gets the class unreadable and the others are classified as usual.
 
-Run state: <C>/.claude/.idd/state/idd-all-rest.json. start refuses to begin when git would not ignore it.
+Run state: <C>/.claude/.idd/state/idd-all-rest.json. start refuses to begin when git would not ignore it. A state
+that names a path of another working tree (it was copied or moved) is not used.
 In the repository at C this helper writes at three places only: that state folder, <top>/.claude/worktrees/, and
-the local exclude file of the git directory (the rule for .claude/worktrees/, when git does not ignore that folder yet).
+the local exclude file of the git directory (the rule for .claude/worktrees/, when git does not ignore that folder yet);
+it does not fetch there.
 
 Exit: 0 done · 1 refused (args says refuse; no run; not the issue in flight; here: not the directory of that issue) ·
 4 another session has this run, or may have it: a command of it holds the lock, a command was given a token that is
@@ -58,12 +64,14 @@ next) · 2 usage · 3 GitHub, git or a helper could not be read, the run state c
 issue could not be made, C is not the top of its repository, or a failure nobody planned for
 """
 
+import errno
 import hashlib
 import json
 import os
 import re
 import secrets
 import shutil   # read_issues: the temporary folder of the bodies it renders
+import stat
 import subprocess
 import sys
 import tempfile
@@ -100,7 +108,8 @@ def step():
 
 # git as this helper calls it: no signature lines in a log, no quoted paths, no colours, whatever the person's
 # configuration says. (The one `git diff` that lists paths asks for paths from the top itself: --no-relative.)
-GIT = ["git", "-c", "log.showSignature=false", "-c", "core.quotePath=false", "-c", "color.ui=false"]
+GIT = ["git", "-c", "log.showSignature=false", "-c", "core.quotePath=false", "-c", "color.ui=false",
+       "-c", "core.fsmonitor=false"]   # git status would start an fsmonitor daemon that writes into the git directory
 # No optional locks, for every git this helper runs and every program it starts (the existing-work check, a clone):
 # git status writes the refreshed index back otherwise. One guard, in the environment, so that its test has teeth.
 os.environ["GIT_OPTIONAL_LOCKS"] = "0"
@@ -508,8 +517,13 @@ def read_state(cwd, repo=None):
         return None, ""
     if kind != "ok":
         return None, "it cannot be read (a symbolic link, or not JSON)"
-    if not reststate.usable(st):
-        return None, "it is not a run state this helper can read"
+    if not reststate.usable(st, cwd):
+        try:
+            copied = not reststate.belongs(st, cwd)
+        except (KeyError, TypeError, AttributeError, ValueError):
+            copied = False
+        return None, ("it names directories of a run in another working tree (it was copied or moved here)" if copied
+                      else "it is not a run state this helper can read")
     if repo is not None and st["repo"].lower() != repo.lower():   # GitHub does not tell owner/name apart by letter case
         return None, f"{OTHER_REPO} {one_line(st['repo'], 80)}"   # a state this helper can read: start replaces it (--take-over) and says whose it was
     return st, ""
@@ -518,7 +532,7 @@ def read_state(cwd, repo=None):
 def other_run(cwd, repo):
     """The usable state of a run for another repository in this working tree, or None."""
     kind, st = reststate.read(state_path(cwd))
-    if kind == "ok" and reststate.usable(st) and st["repo"].lower() != repo.lower():
+    if kind == "ok" and reststate.usable(st, cwd) and st["repo"].lower() != repo.lower():
         return st
     return None
 
@@ -735,15 +749,115 @@ def adopt(flight):
     return own_top(d) and not reststate.bound(flight, d)
 
 
-def make_dir(cwd, top, st, flight, save):
-    """Make the directory of the issue in flight: a clone of its own, on the default branch as origin has it.
+def origin_url(top):
+    """The URL of origin at the top of the repository a run starts in, as git reports it there (reststate.ORIGIN_ARGS,
+    the one reading of both helpers); a path relative to that repository is taken as its real path, which the clone of
+    an issue, made elsewhere, can reach. Stop when git reports none or more than one."""
+    got = reststate.origins(top)
+    urls = got[0].split("\n") if got else []
+    if len(urls) != 1 or not urls[0]:
+        raise Stop("git reports " + ("no URL" if not urls else f"{len(urls)} URLs") + " for origin in this repository: rest mode "
+                   f"makes the directory of every issue from one — give origin one URL, then start again")
+    url = urls[0]
+    if "://" not in url and not os.path.isabs(url) and os.path.exists(os.path.join(top, url)):
+        url = os.path.realpath(os.path.join(top, url))
+    return url
 
-    The clone is made in a temporary folder whose name only this process knows, so that a clone that fails, and git's
-    own clean-up of it, touch nothing but that folder; the folder is recorded with the issue before the clone starts,
-    so that the report names it when this next is ended. The configuration, the exclude lines and the mark are written
-    there. Then the place of the directory is taken with mkdir (it fails when anything is there) and the clone is moved
-    into the empty folder this process just made; a rename onto a folder that is not empty fails, so nothing a person or
-    another program put there is replaced. Taken when the place is taken; the temporary folder is left as it is."""
+
+def pinned_run(fd, cmd):
+    """(exit code, stdout, stderr) of a command run in the folder that `fd` holds open: what it writes by its own
+    directory lands in that folder, whatever is at the folder's path by then."""
+    try:
+        proc = subprocess.run(cmd, capture_output=True, preexec_fn=lambda: os.fchdir(fd))   # fd is closed in the child after it
+    except OSError as exc:
+        raise Stop(f"could not run {cmd[0]}: {exc.strerror or exc}")
+    step()
+    return proc.returncode, proc.stdout.decode("utf-8", "surrogateescape"), proc.stderr.decode("utf-8", "surrogateescape")
+
+
+def in_pinned(fd, args):
+    """git for the clone in the folder that `fd` holds open (its git directory and working tree named, as git_in)."""
+    return pinned_run(fd, [*GIT, "--git-dir", ".git", "--work-tree", "."] + args)
+
+
+FOLDER = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+
+
+def same_folder(fd, path):
+    """True when the folder that `fd` holds open is the folder at `path`, and that is no symbolic link."""
+    try:
+        a, b = os.fstat(fd), os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISDIR(b.st_mode) and (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino)
+
+
+def clone_into(cwd, top, st, flight, tfd, todo):
+    """Make the clone of the issue in flight in the folder that `tfd` holds open, and write the configuration, the
+    exclude lines and the mark there, by folders held open (no path is followed again); store with the issue the URLs
+    git reports for its origin."""
+    n, url = flight["issue"], st["origin"]
+    test_sleep("BEFORE_CLONE")
+    rc, _, err = pinned_run(tfd, [*GIT, "clone", "--quiet", "--reference-if-able", top, "--dissociate", "--branch", st["default"],
+                                  "--", url, "."])
+    if rc != 0:
+        raise GitFailed(f"could not make the directory of #{n} (git clone)", one_line(err, 200) or "git exited " + str(rc), todo)
+    try:
+        gfd = os.open(".git", FOLDER, dir_fd=tfd)
+    except OSError:
+        raise Stop(f"the clone of #{n} was made but has no git directory of its own — {todo}")
+    try:
+        if in_pinned(tfd, ["rev-parse", "--git-dir"])[0] != 0 \
+                or line_of(in_pinned(tfd, ["symbolic-ref", "--quiet", "--short", "HEAD"])[1]) != st["default"]:
+            raise Stop(f"the clone of #{n} was made but is not a repository of its own on {one_line(st['default'], 60)} — {todo}")
+        for key in CARRIED:
+            rc, value, _ = run_cmd([*GIT, "-C", cwd, "config", "--get", key])
+            if rc == 0 and line_of(value):
+                if in_pinned(tfd, ["config", key, line_of(value)])[0] != 0:
+                    raise Stop(f"could not set {key} in the clone of #{n} — {todo}")
+        try:   # the two files the helper writes into the clone: the exclude lines, and the mark that binds it to the issue
+            try:
+                ifd = os.open("info", FOLDER, dir_fd=gfd)
+            except FileNotFoundError:
+                os.mkdir("info", 0o755, dir_fd=gfd)
+                ifd = os.open("info", FOLDER, dir_fd=gfd)
+            try:
+                fd = os.open("exclude", os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o644, dir_fd=ifd)
+            finally:
+                os.close(ifd)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write("\n# rest mode (#478): what the plugin keeps out of git in the directory of an issue\n"
+                         + "".join(line + "\n" for line in EXCLUDED_IN_DIR))
+            step()
+            fd = os.open(reststate.MARK_NAME, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644, dir_fd=gfd)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump({"mark": flight["mark"]}, fh)
+            step()
+        except OSError as exc:
+            raise Stop(f"could not write into the clone of #{n}: {exc.strerror or exc} — {todo}")
+        got = [in_pinned(tfd, list(args)) for args in reststate.ORIGIN_ARGS]
+        if any(g[0] != 0 for g in got) or line_of(got[0][1]) != url:
+            raise Stop(f"the clone of #{n} does not name the origin it was cloned from — {todo}")
+        flight["origin"], flight["push"] = line_of(got[0][1]), line_of(got[1][1])
+    finally:
+        os.close(gfd)
+
+
+def make_dir(cwd, top, st, flight, save):
+    """Make the directory of the issue in flight: a clone of its own, of the URL the run stored, on the default branch
+    as origin has it.
+
+    The folder of the directories is opened first, without following a symbolic link, and everything below is made in
+    the folders this process holds open. git, though, turns its folder into a path when it starts and writes by that
+    path: a folder or a link put on the way before the clone starts receives nothing, one put there while git runs is
+    found by the checks before and after the move, and the issue is then stopped (what git wrote meanwhile is not
+    undone). The clone is made
+    in a temporary folder whose name only this process knows and which is recorded with the issue before it is made, so
+    that the report names it when this next is ended. The configuration, the exclude lines and the mark are written
+    there. Then the clone is moved to the place of the directory by a move that fails when anything is at the place, an
+    empty folder included (reststate.rename_noreplace), so that nothing a person or another program put there is
+    replaced. Taken when the place is taken, or when the folder of the directories was moved or replaced meanwhile; the
+    temporary folder is left as it is."""
     d, n = flight["dir"], flight["issue"]
     todo = f"look at {one_line(d, 200)} and at what git says, {AGAIN}"
     test_sleep("BEFORE_MAKE")
@@ -755,58 +869,44 @@ def make_dir(cwd, top, st, flight, save):
         raise taken(d, n, "something is at")
     try:
         os.makedirs(base, exist_ok=True)
-        tmp = tempfile.mkdtemp(prefix=f".rest-{n}-", dir=base)   # never a directory name (DIR_RE): kept_dirs does not take it for one
+        pfd = os.open(base, FOLDER)
     except OSError as exc:
-        raise Stop(f"could not make a folder in {WORKTREES}/: {exc.strerror or exc}")
-    flight.setdefault("tmps", []).append(tmp)
-    save()   # recorded before the clone: an interrupted next leaves a folder the report names
-    url = line_of(git(cwd, ["remote", "get-url", "origin"], "could not read the origin of this repository", todo))
-    if "://" not in url and not os.path.isabs(url) and os.path.exists(os.path.join(top, url)):
-        url = os.path.realpath(os.path.join(top, url))   # a path relative to this repository would point elsewhere from the clone
-    test_sleep("BEFORE_CLONE")
-    rc, _, err = run_cmd([*GIT, "clone", "--quiet", "--reference-if-able", top, "--dissociate", "--branch", st["default"], "--", url, tmp])
-    if rc != 0:
-        raise GitFailed(f"could not make the directory of #{n} (git clone)", one_line(err, 200) or "git exited " + str(rc), todo)
-    if not own_top(tmp) or line_of(in_dir(tmp, ["symbolic-ref", "--quiet", "--short", "HEAD"])[1]) != st["default"]:
-        raise Stop(f"the clone of #{n} was made but is not a repository of its own on {one_line(st['default'], 60)} — {todo}")
-    for key in CARRIED:
-        rc, value, _ = run_cmd([*GIT, "-C", cwd, "config", "--get", key])
-        if rc == 0 and line_of(value):
-            if in_dir(tmp, ["config", key, line_of(value)])[0] != 0:
-                raise Stop(f"could not set {key} in the clone of #{n} — {todo}")
-    exclude = os.path.join(tmp, ".git", "info", "exclude")   # one of the two files the helper writes into the clone
-    link = link_on_the_way(tmp, exclude)
-    if link:
-        raise Stop(f"{one_line(link, 200)} in the clone of #{n} is a symbolic link: nothing is written through it — {todo}")
+        raise Stop(f"could not open the folder {WORKTREES}/: {exc.strerror or exc}")
     try:
-        with open(exclude, "a", encoding="utf-8") as fh:
-            fh.write("\n# rest mode (#478): what the plugin keeps out of git in the directory of an issue\n"
-                     + "".join(line + "\n" for line in EXCLUDED_IN_DIR))
+        if not same_folder(pfd, base) or link_on_the_way(top, base):
+            raise Stop(f"{one_line(base, 200)} changed while it was opened: the directory of #{n} is not made — {todo}")
+        name = f".rest-{n}-{secrets.token_hex(8)}"   # never a directory name (DIR_RE): kept_dirs does not take it for one
+        tmp = os.path.join(base, name)
+        flight.setdefault("tmps", []).append(tmp)
+        save()   # recorded before it is made: an interrupted next leaves no folder the report does not name
+        try:
+            os.mkdir(name, 0o700, dir_fd=pfd)
+            tfd = os.open(name, FOLDER, dir_fd=pfd)
+        except OSError as exc:
+            raise Stop(f"could not make a folder in {WORKTREES}/: {exc.strerror or exc}")
         step()
-        fd = os.open(os.path.join(tmp, ".git", reststate.MARK_NAME),   # the other one: the mark that binds it to the issue
-                     os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump({"mark": flight["mark"]}, fh)
-        step()
-    except OSError as exc:
-        raise Stop(f"could not write into the clone of #{n}: {exc.strerror or exc} — {todo}")
-    flight["origin"] = reststate.origin_of(tmp) or ""
-    if flight["origin"] != url:
-        raise Stop(f"the clone of #{n} does not name the origin it was cloned from — {todo}")
-    save()
-    link = link_on_the_way(top, base)   # again: the folder may have been swapped for a link while the clone was made
-    if link:
-        raise Stop(f"{one_line(link, 200)} is a symbolic link: the directory of #{n} is not made through it — {todo}")
-    try:
-        os.mkdir(d)   # the place, taken: mkdir fails when anything is there
-    except OSError:
-        raise taken(d, n, "something was put at the place while the clone was made:")
-    step()
-    try:
-        os.rename(tmp, d)   # onto the empty folder this process just made; a folder that is no longer empty is not replaced
-    except OSError:
-        raise taken(d, n, "something was put at the place while the clone was moved there:")
-    step()
+        try:
+            clone_into(cwd, top, st, flight, tfd, todo)
+            save()
+            moved = "the folder of the directories was moved or replaced while the clone was made; the place is"
+            if not same_folder(pfd, base) or not same_folder(tfd, tmp):
+                raise taken(d, n, moved)
+            try:
+                reststate.rename_noreplace(name, os.path.basename(d), pfd)
+            except reststate.NoMove as exc:
+                raise Stop(f"{exc}: the directory of #{n} is not made")
+            except OSError as exc:
+                if exc.errno in (errno.EEXIST, errno.ENOTEMPTY):
+                    raise taken(d, n, "something was put at the place while the clone was made:")
+                raise Stop(f"the clone of #{n} could not be moved to its place ({exc.strerror or exc}): this file system may "
+                           f"offer no move that replaces nothing — the directory of #{n} is not made; {todo}")
+            step()
+            if not same_folder(pfd, base) or not same_folder(tfd, d):
+                raise taken(d, n, moved)
+        finally:
+            os.close(tfd)
+    finally:
+        os.close(pfd)
     flight["tmps"].remove(tmp)
 
 
@@ -826,21 +926,33 @@ def root_now(cwd):
 CHANGED = {"head": "the checked-out commit", "branch": "the branch", "files": "the files", "stash": "the stash"}
 
 
-def no_tag_pruning():
-    """The environment of the existing-work check: its fetch in the working tree the run was started in may remove
-    remote-tracking branches that origin no longer has, and never a local tag, whatever fetch.pruneTags or
-    remote.origin.pruneTags say (configuration given in the environment comes after every configuration file)."""
-    env = dict(os.environ)
-    count = int(env.get("GIT_CONFIG_COUNT", "0") or 0) if (env.get("GIT_CONFIG_COUNT", "0") or "0").isdigit() else 0
-    for i, key in enumerate(("fetch.pruneTags", "remote.origin.pruneTags")):
-        env[f"GIT_CONFIG_KEY_{count + i}"], env[f"GIT_CONFIG_VALUE_{count + i}"] = key, "false"
-    env["GIT_CONFIG_COUNT"] = str(count + 2)
-    return env
+CHECK_REPO = "rest-check.git"   # in the state folder: the repository in which the existing-work check reads origin
 
 
-def existing_work(cwd, repo, n):
-    """'' when the existing-work check says clear for the issue; otherwise the reason it is not handed out."""
-    rc, out, err = run_cmd(["bash", CHECK_SCRIPT, "--cwd", cwd, repo, str(n)], env=no_tag_pruning())
+def check_repo(cwd, url):
+    """The repository of the existing-work check, in the state folder of the run: made when it is not there (git init
+    keeps one that is), with origin set to the URL the run stored and its one fetch refspec, the branches. The check
+    fetches there; the repository the run was started in is not fetched, whatever its configuration says."""
+    path = os.path.join(state_dir(cwd), CHECK_REPO)
+    if os.path.islink(path) or (os.path.lexists(path) and not os.path.isdir(path)):
+        raise Stop(f"{one_line(path, 200)} is not a folder: the existing-work check runs in a repository there — delete it, {AGAIN}")
+    todo = f"look at {one_line(path, 200)}, {AGAIN}"
+    for args, what in ((["init", "--quiet", "--bare", path], "could not make the repository of the existing-work check"),
+                       (["--git-dir", path, "config", "remote.origin.url", url], "could not set its origin"),
+                       (["--git-dir", path, "config", "--replace-all", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"],
+                        "could not set what it fetches")):
+        rc, _, err = run_cmd([*GIT] + args)
+        if rc != 0:
+            raise GitFailed(what, one_line(err, 200) or "git exited " + str(rc), todo)
+    return path
+
+
+def existing_work(where, repo, n):
+    """'' when the existing-work check, run in the repository `where` (check_repo), says clear for the issue; otherwise
+    the reason it is not handed out."""
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")}
+    env["GIT_DIR"] = where   # git finds no other repository, whatever it would discover from the path or the caller set
+    rc, out, err = run_cmd(["bash", CHECK_SCRIPT, "--cwd", where, repo, str(n)], env=env)
     try:
         found = json.loads(out)["issues"][str(n)]
         verdict, reason = found["verdict"], one_line(found.get("reason") or "", 200)
@@ -1003,8 +1115,8 @@ def cmd_start(argv):
         default = default.get("name") if isinstance(default, dict) else None
         if not isinstance(default, str) or not branch_name_ok(cwd, default):
             raise Stop(f"could not read the default branch of {repo} from GitHub")
-        st = {"version": STATE_VERSION, "repo": repo, "path": path, "default": default, "review": review,
-              "started_at": iso(now()), "updated_at": "", "attempts": [], "stop": None}
+        st = {"version": STATE_VERSION, "repo": repo, "path": path, "default": default, "origin": origin_url(top),
+              "review": review, "started_at": iso(now()), "updated_at": "", "attempts": [], "stop": None}
     token = secrets.token_hex(12)   # printed once, below; the state keeps only its digest
     st["token_digest"] = reststate.digest(token)
     ensure_dirs_ignored(top)   # the directory of each issue is made below the top: git is not to list it there
@@ -1125,6 +1237,7 @@ def cmd_next(argv):
     attempted = {x["issue"] for x in st["attempts"]}
     todo = [n for n in listing(repo)["order"] if n not in attempted]
     branches = idd_branches(cwd)
+    where = None   # the repository of the existing-work check, made once for this call
     while todo:
         n = todo.pop(0)
         # work that exists is for a person: three questions, in this order (closed list, the spec's)
@@ -1134,7 +1247,8 @@ def cmd_next(argv):
             place = dir_of(top, n)
             found = f"{EXISTING_WORK} directory {place} — rest mode removes no directory: look at it and delete it"
         else:
-            found, place = existing_work(cwd, repo, n), None
+            where = where or check_repo(cwd, st["origin"])
+            found, place = existing_work(where, repo, n), None
         if found:
             st["attempts"].append(stopped_attempt(n, found, place))
             save_state(cwd, st)
@@ -1147,6 +1261,7 @@ def cmd_next(argv):
         save_state(cwd, st)   # the directory is named before it is made
         if not finish_dir(cwd, top, st, flight):   # its place was taken while it was made: the following candidate
             continue
+        test_sleep("AFTER_MAKE")
         print(f"→ next: #{n} in {one_line(flight['dir'], 200)} ({len(todo)} more after it)", file=sys.stderr)
         return emit({"next": n, "in_flight": False, "dir": flight["dir"], "root": root, "remaining": len(todo),
                      "review": review})
@@ -1298,21 +1413,17 @@ def cmd_report(argv):
     flight = [x for x in st["attempts"] if x["outcome"] is None]
     out = [f"rest run report — {repo}",
            f"started {one_line(st['started_at'], 40)}, {len(st['attempts'])} issue(s) attempted",
-           f"closed ({len(closed)}): {nums(x['issue'] for x in closed)}"]
+           f"closed ({len(closed)}):" + ("" if closed else " -")]
     # An issue this run handed out is named once, here, with the questions it now waits on.
     asked = lst["questions"] if lst else {}
     rows_of = lambda n: [f"    - {q}" for q in asked.get(str(n), [])]
     open_now = {n for numbers in lst["classes"].values() for n in numbers} if lst else set()
-    for x in closed:
-        if x["reason"]:              # closed, and its run reported a stop all the same
-            out.append(f"  #{x['issue']} — its run reported: {one_line(x['reason'], REASON_MAX)}")
+    for x in closed:   # each entry on a line of its own, the issue named once; the lines below belong to it
+        out.append(f"  #{x['issue']}" + (f" — its run reported: {one_line(x['reason'], REASON_MAX)}" if x["reason"] else ""))
         if x["issue"] in open_now:   # recorded as closed by this run, and someone reopened it since
-            out.append(("    " if x["reason"] else f"  #{x['issue']} — ") + "open again")
+            out.append("    open again")
             out += rows_of(x["issue"])
-        more = about(x)
-        if more and not x["reason"] and x["issue"] not in open_now:
-            out.append(f"  #{x['issue']}")   # the entry, named once; the lines below belong to it
-        out += more
+        out += about(x)
     out.append(f"stopped ({len(stopped)}):" + ("" if stopped else " -"))
     for x in stopped:
         out.append(f"  #{x['issue']} — {one_line(x['reason'], REASON_MAX)}")
@@ -1325,7 +1436,7 @@ def cmd_report(argv):
     if any(x["reason"].startswith(EXISTING_WORK) for x in st["attempts"] if x["outcome"]):
         out.append("  an issue stopped with existing work is left for a person: its reason names the pull request, the branch or the directory to look at")
     if flight:
-        out.append(f"handed out, no outcome recorded ({len(flight)}): {nums(x['issue'] for x in flight)}")
+        out.append(f"handed out, no outcome recorded ({len(flight)}):")
         for x in flight:
             out.append(f"  #{x['issue']}")
             out += about(x)
@@ -1347,7 +1458,18 @@ def cmd_report(argv):
             out.append(f"still to run ({len(left)}): {nums(left)}")
     if st["stop"]:
         out.append(f"run stopped: {one_line(st['stop']['reason'], REASON_MAX)}")
-    print("\n".join(out))
+    try:   # the state goes only once the report is out: a report that was not written is not a run that ended
+        if sys.stdout is None:
+            raise OSError("standard output is closed")
+        print("\n".join(out))
+        sys.stdout.flush()
+    except (OSError, ValueError) as exc:
+        if sys.stdout is not None:   # what is left in the buffer goes nowhere, so that the exit does not fail on it again
+            try:
+                os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+            except (OSError, ValueError):
+                pass
+        raise Stop(f"the report could not be written ({one_line(exc, 120)}): the run state is kept — {AGAIN}")
     try:
         os.unlink(state_path(cwd))
     except OSError as exc:

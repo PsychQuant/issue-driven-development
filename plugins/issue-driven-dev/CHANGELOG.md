@@ -29,29 +29,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reason (taking such work over is #566). Rest mode runs on the PR path only: with `--no-pr`,
   `pr_policy: never`, or a path downgraded because the ralph-loop plugin is missing, `start` refuses to begin
   (#583). A run starts at the top of its repository and nowhere else. Each issue runs in a directory of its own:
-  `next` makes a clone at `<top>/.claude/worktrees/rest-<N>/` from `origin` (a repository of its own, not a git
+  `next` makes a clone at `<top>/.claude/worktrees/rest-<N>/` from the URL of `origin` that `start` stored (a repository of its own, not a git
   linked worktree, in which the Spectra CLI would write into the main working tree), carries over `user.name` and
   `user.email` and nothing else, writes a mark into its git directory, and prints the directory. The clone is made
-  in a temporary folder of its own name and moved into the place, which `next` takes with `mkdir`, so that a clone
-  that fails, and git's clean-up of it, touch nothing else; a temporary folder that is left is named in the report.
+  in a temporary folder of its own name, recorded before it is made, in the folder of the directories, which `next`
+  holds open (a folder or a link swapped in before the clone starts receives nothing; one swapped in while git runs is
+  found afterwards and the issue is stopped), and moved to its place by a move that replaces
+  nothing there, an empty folder included (`renameatx_np` / `renameat2`), so that a clone that fails, and git's clean-up
+  of it, touch nothing else; a temporary folder that is left is named in the report. A state copied from another
+  working tree that names a directory of its run is not used.
   The skill takes the directory from `rest-queue.py where` (it is not pasted into a command), changes the shell to
   it and runs the single-issue pipeline there, after `rest-queue.py here` has confirmed that it is the directory the
-  run made for that issue and is bound to it (its mark and its `origin` are the ones `next` stored), that the token
+  run made for that issue and is bound to it (its mark, the fetch and push URLs git reports for its `origin`, and git
+  taking it for the top of its working tree, as `next` left it), that the token
   is the run's, and that the shell is really there (`here` runs in a command of its own before each phase that
   writes by the shell's directory or pushes; when the shell did not keep its directory, the run stops; a shell
   that is reset between two tool calls of one phase is a known limitation the maintainer accepted). One session
   runs a run: `start` prints a token once and keeps only its digest, every other command of the run requires it,
   and so do `close-stage.py init` and `run` for an issue of the run; a session that was taken over with
   `start --take-over` gets exit 4 and ends its invocation, and the close stage does not merge for it (it checks the
-  token when it starts and again, holding the lock of the run, right before the merge). `close-stage.py reset` and `run` write
+  token when it starts and again, holding the lock of the run, right before the merge, and makes each of its own writes
+  for the issue holding that lock; a run that was stopped is not merged; a take-over after the merge returned leaves
+  the closing to the session that merged). `close-stage.py reset` and `run` write
   and remove nothing for an issue of a rest run without the run's token, and an issue of a rest run runs on the PR
   path only. The close stage finds the rest run of an issue from anywhere in that run's working tree or in the
   directory of any of its issues. An unfinished run of another repository is replaced only with `--take-over`
-  (repository names are compared without letter case). The existing-work check never prunes a tag in the
-  repository the run was started in, whatever `fetch.pruneTags` says. The working tree the
+  (repository names are compared without letter case). The existing-work check reads `origin` in a repository of
+  its own in the state folder (`rest-check.git`): the repository the run was started in is not fetched. The working tree the
   run was started in is not used: it can be on any branch, with changes, and a person or another session can go on
   working in it; rest mode writes there at three places only (the run state, the folder of the directories, the
-  local exclude file), every git command runs without optional locks so that reading it does not rewrite its index,
+  local exclude file) and fetches nothing, every git command runs without optional locks so that reading it does not rewrite its index,
   and a check lists that repository before `start` and after `report` for every ending. Rest mode removes no
   directory: `record` records the outcome and does nothing to the directory, and the report names every directory
   for a person to delete (it may hold commits that were not pushed), printing every path as it is. The commands that write the run state hold a
@@ -75,11 +82,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it with every issue, `close-stage.py init` refuses to record review as off for an issue such a run has in
   flight, and `close-stage.py run` stops at verified for such an issue whatever its record says. This also
   holds for a run that names an issue (`/idd-all #N`) while a rest run is unfinished at the same `--cwd`: end
-  the rest run first, or give `--review`. The close stage of an issue runs in its directory and is told the run
+  the rest run first. The close stage of an issue runs in its directory and is told the run
   by `close-stage.py init --rest-root`; run where the rest run was started for an issue that runs elsewhere, it refuses,
   and a run state that cannot be read (a symbolic link or a FIFO included, decided in one place,
   `scripts/lib/reststate.py`) stops it at verified; `close-stage.py rest-review` prints what the rest run says
-  about an issue. The run state is version 6: a state file of an earlier
+  about an issue. The run state is version 7: a state file of an earlier
   version, or one that cannot be read, that was written in the last 24 hours makes `start` stop instead of
   starting a new run in its place; delete it when no rest run is going on. The account that runs a run needs write
   access to the repository. What the plugin writes into a repository, and how rest mode treats each location, is

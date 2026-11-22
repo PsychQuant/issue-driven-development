@@ -2,9 +2,9 @@
 # rest-queue-sweep suite (#478) — the checks of rest-queue.py that run it many hundred times:
 #   - `record`, ended after each of its steps and run again, comes to the end an undisturbed record comes to, for
 #     every state the directory of an issue can be in (../rest-queue/lib.sh), and leaves that directory as it was;
-#   - `next`, ended after each of its steps and run again, hands out the same issue in a directory of its own, or
-#     records it as stopped when the end came after it took the place of the directory and before it moved the clone
-#     there; it leaves the working tree it was started in as it was, and every temporary folder it leaves is recorded.
+#   - `next`, ended after each of its steps and run again, hands out the same issue in a directory of its own (the
+#     clone is moved to its place in one step that replaces nothing, so no point leaves the place taken); it leaves
+#     the working tree it was started in as it was, and every temporary folder it leaves is recorded.
 # The points are between the commands and the writes of the helper (step() in rest-queue.py): a clone is ended after
 # git has returned, not while it runs. What a clone that fails while it runs does is in the rest-queue suite
 # (example "a clone that fails touches only its temporary folder").
@@ -88,8 +88,8 @@ SWEEP_PY
   [ "${unrecorded% *}" -gt 0 ] && TMP_SEEN=$((TMP_SEEN + 1))
 done
 # spec-example: idd-all-rest / a directory that was not finished
-assert_eq "next: at each of its $STEPS points, ended there and run again, it makes #5 again or leaves the place it took and hands out #9, leaves T as it was, and records every temporary folder it leaves" "0" "$bad"
-assert_true "next: some points end after it took the place and before it moved the clone there, and there the place is left" "[ $LEFT_SEEN -gt 0 ]"
+assert_eq "next: at each of its $STEPS points, ended there and run again, it makes #5 again (or takes up the clone it moved there), leaves T as it was, and records every temporary folder it leaves" "0" "$bad"
+assert_eq "next: no point leaves the place of the directory taken (the clone is moved there in one step that replaces nothing)" "0" "$LEFT_SEEN"
 assert_true "next: some points leave a temporary folder, which is recorded" "[ $TMP_SEEN -gt 0 ]"
 assert_true "next: it has more than five points" "[ $STEPS -gt 5 ]"
 
