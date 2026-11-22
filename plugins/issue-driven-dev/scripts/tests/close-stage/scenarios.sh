@@ -1138,12 +1138,17 @@ sleep 0.5; IDD_REST_LOCK_WAIT=1 rest_stage; wait "$HOLD"
 stop_case "rest: the lock of the rest run held longer than the wait" "the lock of the rest run is held"
 stopit() { python3 -c 'import json,sys,time; p=sys.argv[1]; s=json.load(open(p)); s["stop"]={"reason": "x", "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}; json.dump(s, open(p,"w"))' "$RR/.claude/.idd/state/idd-all-rest.json"; }
 rest_scenario rest-stopped; stopit; rest_stage
-stop_case "rest: after the session that holds the token called stop" "the rest run was stopped"
+stop_case "rest: after the session that holds the token called stop" "the rest run was stopped (rest-queue.py stop): it merges nothing more"
 rest_scenario rest-stopped-meanwhile
 ( sleep 1.5; stopit ) & P=$!
 IDD_REST_SLEEP_BEFORE_RECHECK=4 rest_stage; wait "$P"
 stop_case "rest: stopped while the close stage waited for CI" "the rest run was stopped (rest-queue.py stop) while the close stage ran"
 assert_eq "rest: stopped while the close stage waited for CI — nothing was merged" "0" "$(calls_with 'pr merge')"
+rest_scenario rest-lock-at-recheck   # the lock is free when run starts and held from the CI wait on: only the recheck meets it
+( sleep 3; python3 -c 'import fcntl,sys,time; f=open(sys.argv[1],"a"); fcntl.flock(f, fcntl.LOCK_EX); time.sleep(7)' "$RR/.claude/.idd/state/idd-all-rest.lock" ) & HOLD=$!
+IDD_REST_SLEEP_BEFORE_RECHECK=5 IDD_REST_LOCK_WAIT=1 rest_stage; wait "$HOLD"
+stop_case "rest: the lock held only from the CI wait on — the recheck before the merge does not get it" "so its token cannot be checked again before the merge"
+assert_eq "rest: and nothing was merged" "0" "$(calls_with 'pr merge')"
 # spec-example: idd-all-rest / the close stage writes under the lock of the run
 hold() { python3 -c 'import fcntl,sys,time; f=open(sys.argv[1],"a"); fcntl.flock(f, fcntl.LOCK_EX); time.sleep(5)' "$RR/.claude/.idd/state/idd-all-rest.lock" & HOLD=$!; sleep 0.5; }
 # the run and the result of #7 in the directory of the scenario that runs now (C changes with each scenario)

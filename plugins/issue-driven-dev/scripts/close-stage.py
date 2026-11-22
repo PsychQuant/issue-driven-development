@@ -203,11 +203,9 @@ def at_dir(flight, cwd):
 
 def by_record(cwd, n, root):
     """(word, the rest state) for an issue whose run names the rest root `root`: on or off when the run at `root` has n
-    in flight in exactly this directory, bound to it, and this directory is the place of n below `root`; unreadable
-    otherwise (the run cannot be read, has ended, or does not have n there)."""
-    place = reststate.run_of(cwd)
-    if not place or place != (os.path.realpath(root), n):   # the state is read below the real path of the root in any case
-        return "unreadable", None
+    in flight in exactly this directory, bound to it; unreadable otherwise (the run cannot be read, has ended, or does
+    not have n there). This directory is then the place of n below `root`: the state names only paths of the working
+    tree that holds it (reststate.belongs), and the directory of n is recorded as this one (at_dir)."""
     try:
         word, rest = rest_state(root)
     except Stop:
