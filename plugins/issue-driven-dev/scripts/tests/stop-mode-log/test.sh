@@ -200,6 +200,16 @@ GBLOCK=$(awk '/^```bash$/{inb=1; buf=""; next} /^```$/ && inb {inb=0; if (buf ~ 
 # #623: the gate writes the file itself, through close-stage's guards; the block has no shell redirect to it
 assert_grep "the gate block asks the gate to write its answer" 'gate --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --sha "$HEAD_SHA" "${GATE_BASE[@]}" --write-answer yes' "$GBLOCK"
 assert_eq "… and does not redirect into the gate file" 0 "$(printf '%s' "$GBLOCK" | grep -c '> *"$CWD/.claude/.idd/state/idd-all-gate')"
+# #623 r12: any spelling — no command of the block names the gate file, and nothing in it writes to a file (a redirect
+# goes only to a descriptor or /dev/null, and there is no tee); comment lines are left out
+assert_eq "… nor writes it any other way" ok "$(printf '%s' "$GBLOCK" | python3 -c '
+import re, sys
+code = [l for l in sys.stdin.read().splitlines() if not l.lstrip().startswith("#")]
+named = [l for l in code if "idd-all-gate" in l]
+written = [m.group(0) for l in code for m in re.finditer(r"[0-9]*>>?[|]?[ \t]*([^ \t;|)]*)", l)
+           if not m.group(1).startswith("&") and m.group(1) != "/dev/null"]
+teed = [l for l in code if re.search(r"(^|[|;&( \t])tee([ \t]|$)", l)]
+print("ok" if not (named or written or teed) else [named, written, teed])')"
 
 # spec-example: idd-pr-hitl-modes / append reads only this issue's gate file and never through a symbolic link
 run_state "$T/g1" 41 exhaustive-blocking "not_clean:0:1"

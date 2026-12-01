@@ -959,10 +959,13 @@ if how == "swap-tmp":   # #623 r11: another file put at the temporary name just 
 if how == "record":     # #623 r11: every step of the write on a gate file name, with the directory it ran in
     import atexit, json
     steps = []
-    def recorded(kind, real):
+    def recorded(kind, real):       # r12: every name the step is given (both ends of a move) and any dir_fd
         def step(*a, **k):
-            if "idd-all-gate-" in str(a[0]):
-                steps.append([kind, str(a[0]), os.getcwd(), k.get("dir_fd")])
+            names = [os.fsdecode(x) for x in a if isinstance(x, (str, bytes, os.PathLike))]
+            if any("idd-all-gate-" in n for n in names):
+                fds = {key: [os.fstat(v).st_dev, os.fstat(v).st_ino] for key, v in k.items()
+                       if key.endswith("dir_fd") and v is not None}
+                steps.append([kind, names, os.getcwd(), fds])
             return real(*a, **k)
         return step
     os.open, os.lstat = recorded("open", os.open), recorded("lstat", os.lstat)
@@ -1073,8 +1076,11 @@ assert_eq "… the gate file holds the answer" "$G" "$(cat "$GF")"
 assert_eq "… every step names its file relative to the state directory and runs in it" ok "$(python3 - "$S/steps.json" "$C/.claude/.idd/state" <<'EOF'
 import json, os, sys
 steps, state = json.load(open(sys.argv[1])), os.path.realpath(sys.argv[2])
+here = os.stat(state)
 kinds = {s[0] for s in steps}
-good = {"open", "lstat", "replace"} <= kinds and all("/" not in s[1] and os.path.realpath(s[2]) == state for s in steps)
+good = ({"open", "lstat", "replace"} <= kinds and any(s[0] == "replace" and len(s[1]) == 2 for s in steps)
+        and all(all("/" not in n for n in s[1]) and os.path.realpath(s[2]) == state
+                and all(v == [here.st_dev, here.st_ino] for v in s[3].values()) for s in steps))
 print("ok" if good else steps)
 EOF
 )"
