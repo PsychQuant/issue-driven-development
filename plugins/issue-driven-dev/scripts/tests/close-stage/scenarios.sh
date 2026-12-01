@@ -945,6 +945,7 @@ SEV=MEDIUM verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a"
 assert_eq "… round 2 complete with the same MEDIUM: 2 → 1, fix" fix "$(nx decision)"
 assert_eq "… each round's to-fix count" "2 1" "$(round_to_fix)"
 assert_eq "… and round 1 records the coverage line incomplete" False "$(round1 coverage_complete)"
+assert_eq "… and the reviewers line too" False "$(round1 reviewers_complete)"      # #607 r7
 # #607 r5: the same report read again as unparseable says nothing about either line: the round keeps both, and once
 # the report reads as before, next merges again
 pr_scenario stop-gate-reread-unparseable; init_state PR PR no no unattended exhaustive-blocking
@@ -977,6 +978,8 @@ edit_last_report "In-scope fix" "Blocking"; gate_run
 assert_eq "the same report read again with its finding now Blocking: still one round" 1 "$(rounds_len)"
 assert_eq "… the gate reads 1 Blocking" 1 "$(printf '%s' "$G" | python3 -c 'import json,sys; print(json.load(sys.stdin)["blocking"])')"
 assert_eq "… while round 1 keeps 0 Blocking and 1 In-scope fix" "0 1" "$(round1 blocking) $(round1 in_scope)"
+# #607 r7: and its LOW count: the gate reads none now, round 1 keeps its 1
+assert_eq "… the gate reads no LOW In-scope fix, while round 1 keeps its 1" "0 1" "$(printf '%s' "$G" | python3 -c 'import json,sys; print(json.load(sys.stdin)["low_in_scope"])') $(round1 low_in_scope)"
 
 # spec: exhaustive-blocking reaches zero Blocking
 new_scenario stop-exb-zero; write_rounds exhaustive-blocking unattended no "2,0,0;1,0,0;0,3,0"; next_run
