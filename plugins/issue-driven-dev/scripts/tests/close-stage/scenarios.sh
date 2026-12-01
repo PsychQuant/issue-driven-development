@@ -948,8 +948,15 @@ if how == "neither":
     def no_truncate(*a, **k):
         raise OSError(30, "read-only file system")
     os.ftruncate = no_truncate
-if how in ("swap-tmp", "swap-tmp-link"):   # #623 r11: another file put at the temporary name just before the move
+if how in ("swap-tmp", "swap-tmp-link", "swap-tmp-dir", "swap-tmp-full-dir"):   # #623 r11: another entry put at
+    # the temporary name just before the move; r13 a link, r14 a directory (empty, or holding a file)
     def swap_then_replace(src, dst, *a, **k):
+        if gate_file(dst) and how in ("swap-tmp-dir", "swap-tmp-full-dir"):
+            os.unlink(src)
+            os.mkdir(src)
+            if how == "swap-tmp-full-dir":
+                open(os.path.join(src, "inside"), "w").close()
+            return real_replace(src, dst, *a, **k)
         if gate_file(dst):
             if how == "swap-tmp-link":      # r13: a symbolic link to a file outside, not a regular file
                 os.symlink(os.environ["TWIN"], "swap.tmp")
@@ -1098,6 +1105,20 @@ assert_grep "… the gate warns" "answer was not written" "$(cat "$S/gerr")"
 assert_eq "… nothing is left at the name, not even a link" no "$([ -e "$GF" ] || [ -L "$GF" ] && echo yes || echo no)"
 assert_eq "… and the file the link led to keeps its content" '{"outside": true}' "$(cat "$S/outside")"
 rm -f "$S/outside"
+# #623 r14: an empty directory put at the temporary name is removed; one holding a file stays, and the gate says the
+# previous answer may still be there
+rm -rf "$GF"
+G=$(gate_failing swap-tmp-dir 2>"$S/gerr"); RC=$?
+assert_eq "an empty directory at the temporary name: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… nothing is left at the name" no "$([ -e "$GF" ] || [ -L "$GF" ] && echo yes || echo no)"
+rm -rf "$GF"
+G=$(gate_failing swap-tmp-full-dir 2>"$S/gerr"); RC=$?
+assert_eq "a directory holding a file at the temporary name: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… it stays, as it is" yes "$([ -d "$GF" ] && [ -e "$GF/inside" ] && echo yes || echo no)"
+assert_grep "… and the warning says the previous answer may still be there" "may still be there" "$(cat "$S/gerr")"
+rm -rf "$GF"
 # #623 r13: the steps that remove the earlier answer after a failed move, and those that empty it when it cannot be
 # removed, name it relative to the state directory and run in it
 steps_ok() { python3 - "$S/steps.json" "$C/.claude/.idd/state" "$1" <<'EOF'

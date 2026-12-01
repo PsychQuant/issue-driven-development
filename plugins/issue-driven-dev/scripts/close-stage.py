@@ -200,6 +200,7 @@ def write_gate_answer(cwd, n, result):
         return
     try:
         with inside(dfd):
+            stuck = None        # r14: an entry the gate could not remove, named in the warning
             try:
                 if os.path.islink(name):
                     raise Stop(f"{name} is a symlink — refusing to use it")
@@ -222,14 +223,17 @@ def write_gate_answer(cwd, n, result):
                             try:
                                 os.unlink(name)
                             except OSError:
-                                pass        # a directory, say: the warning below says the answer may still be there
+                                try:        # r14: a directory, removed when it is empty
+                                    os.rmdir(name)
+                                except OSError:   # it stays, and the warning says so
+                                    stuck = f"{name} is a directory that holds something and was not removed"
                             raise Stop(f"{name} is not the file the gate wrote: the state directory was changed")
                 except BaseException:
                     if os.path.lexists(tmp):
                         os.unlink(tmp)
                     raise
             except Exception as exc:
-                warn(exc, clear_old_gate_answer(name))
+                warn(exc, stuck or clear_old_gate_answer(name))
     except Exception as exc:    # the directory could not be entered or left
         warn(exc, unchecked)
     finally:

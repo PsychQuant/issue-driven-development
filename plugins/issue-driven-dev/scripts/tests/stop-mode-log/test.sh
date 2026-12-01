@@ -206,9 +206,22 @@ for block in re.findall(r"^```bash\n(.*?)^```$", text, re.S | re.M):
         break
 EOF
 )
+# #623 r14: the GATE_JSON command itself, its continued lines joined and what follows a ` #` (a comment) cut off, so
+# a flag left in a comment does not count for the call
+GCALL=$(printf '%s\n' "$GBLOCK" | python3 -c '
+import re, sys
+lines = sys.stdin.read().splitlines()
+for k, l in enumerate(lines):
+    if re.search(r"GATE_JSON=\$\(python3", l):
+        cmd = l
+        while cmd.endswith("\\") and k + 1 < len(lines):
+            k += 1
+            cmd = cmd[:-1] + " " + lines[k]
+        print(cmd.split(" #")[0])
+        break')
 # spec-example: idd-pr-hitl-modes / the gate block has the gate write its answer
 # #623: the gate writes the file itself, through close-stage's guards; the block has no shell redirect to it
-assert_grep "the gate block asks the gate to write its answer" 'gate --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --sha "$HEAD_SHA" "${GATE_BASE[@]}" --write-answer yes' "$GBLOCK"
+assert_grep "the gate block asks the gate to write its answer" 'gate --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --sha "$HEAD_SHA" "${GATE_BASE[@]}" --write-answer yes' "$GCALL"
 assert_eq "… and does not redirect into the gate file" 0 "$(printf '%s' "$GBLOCK" | grep -c '> *"$CWD/.claude/.idd/state/idd-all-gate')"
 # #623 r12: any spelling — no command of the block names the gate file, and nothing in it writes to a file (a redirect
 # goes only to a descriptor or /dev/null, and there is no tee); comment lines are left out
@@ -217,7 +230,7 @@ import re, sys
 code = [l for l in sys.stdin.read().splitlines() if not l.lstrip().startswith("#")]
 named = [l for l in code if "idd-all-gate" in l]
 written = [m.group(0) for l in code for m in re.finditer(r"[0-9]*>>?[|]?[ \t]*([^ \t;|)]*)", l)
-           if not m.group(1).startswith("&") and m.group(1) != "/dev/null"]
+           if not re.fullmatch(r"&([0-9]+|-)", m.group(1)) and m.group(1) != "/dev/null"]   # r14: >&word writes a file
 teed = [l for l in code if re.search(r"(^|[|;&( \t])tee([ \t]|$)", l)]
 print("ok" if not (named or written or teed) else [named, written, teed])')"
 
@@ -264,6 +277,28 @@ EOF
 )
 assert_eq "a second lookup that disagrees with the first: no record" 0 "$(lines "$T/rec-g1.jsonl")"
 assert_grep "… and append says it is not this issue's gate file" "is not this issue's gate file" "$OUT"
+# #623 r14: the directory part is looked up once: a later stat of it would answer another directory, and is not made
+OUT=$(IDD_STOP_LOG="$T/rec-once.jsonl" python3 - "$LOG" "$T/g1" "$REPO" "$GA" "$GD" <<'EOF' 2>&1
+import importlib.util, os, sys
+log, cwd, repo, answer, state = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("sml", log); sml = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sml)
+real_stat, calls = os.stat, []
+def counted(p, *a, **k):
+    if k.get("dir_fd") is None and isinstance(p, str) and p == state:
+        calls.append(p)
+        if len(calls) > 1:
+            return real_stat("/")
+    return real_stat(p, *a, **k)
+os.stat = counted
+rc = sml.main(["append", "--cwd", cwd, "--repo", repo, "--issue", "41", "--answer", answer,
+               "--gate-file", os.path.join(state, "idd-all-gate-41.json")])
+os.stat = real_stat
+print("RC", rc, "LOOKUPS", len(calls))
+EOF
+)
+assert_grep "the directory part of the gate file is looked up once" "LOOKUPS 1" "$OUT"
+assert_eq "… and the record is written" 1 "$(lines "$T/rec-once.jsonl")"
 rm -f "$GD/idd-all-gate-41.json"
 printf '%s\n' '{"status": "not_clean", "blocking": 0}' > "$GD/idd-all-gate-42.json"
 OUT=$(IDD_STOP_LOG="$T/rec-g1.jsonl" python3 "$LOG" append --cwd "$T/g1" --repo $REPO --issue 41 --answer "$GA" \
