@@ -195,7 +195,17 @@ assert_grep "the next block was found" 'close-stage.py" next' "$(cat "$BLOCK")"
 assert_grep "the next block calls stop-mode-log append" 'stop-mode-log.py" append' "$(cat "$BLOCK")"
 assert_grep "… with the gate file" '--gate-file "$CWD/.claude/.idd/state/idd-all-gate-$N.json"' "$(cat "$BLOCK")"
 # #603 r3: the gate block keeps its answer in a file, which survives the Bash call (a variable does not)
-GBLOCK=$(awk '/^```bash$/{inb=1; buf=""; next} /^```$/ && inb {inb=0; if (buf ~ /GATE_JSON=\$\(python3/) {printf "%s", buf; exit} next} inb {buf = buf $0 "\n"}' "$SKILL")
+# #623 r13: the block is chosen, and checked, by its command lines alone: a call left in a comment is no call
+GBLOCK=$(python3 - "$SKILL" <<'EOF'
+import re, sys
+text = open(sys.argv[1]).read()
+for block in re.findall(r"^```bash\n(.*?)^```$", text, re.S | re.M):
+    code = "\n".join(l for l in block.splitlines() if not l.lstrip().startswith("#"))
+    if re.search(r"GATE_JSON=\$\(python3", code):
+        print(code)
+        break
+EOF
+)
 # spec-example: idd-pr-hitl-modes / the gate block has the gate write its answer
 # #623: the gate writes the file itself, through close-stage's guards; the block has no shell redirect to it
 assert_grep "the gate block asks the gate to write its answer" 'gate --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --sha "$HEAD_SHA" "${GATE_BASE[@]}" --write-answer yes' "$GBLOCK"

@@ -948,15 +948,19 @@ if how == "neither":
     def no_truncate(*a, **k):
         raise OSError(30, "read-only file system")
     os.ftruncate = no_truncate
-if how == "swap-tmp":   # #623 r11: another file put at the temporary name just before the move
+if how in ("swap-tmp", "swap-tmp-link"):   # #623 r11: another file put at the temporary name just before the move
     def swap_then_replace(src, dst, *a, **k):
         if gate_file(dst):
-            with open("swap.tmp", "w") as fh:
-                fh.write('{"other": true}\n')
+            if how == "swap-tmp-link":      # r13: a symbolic link to a file outside, not a regular file
+                os.symlink(os.environ["TWIN"], "swap.tmp")
+            else:
+                with open("swap.tmp", "w") as fh:
+                    fh.write('{"other": true}\n')
             os.rename("swap.tmp", src)
         return real_replace(src, dst, *a, **k)
     os.replace = swap_then_replace
-if how == "record":     # #623 r11: every step of the write on a gate file name, with the directory it ran in
+if how == "record" or os.environ.get("RECORD"):   # #623 r11, r13: every step on a gate file name, with its directory
+    # r13: with another case (a failed move), the steps that remove or empty the earlier answer are recorded as well
     import atexit, json
     steps = []
     def recorded(kind, real):       # r12: every name the step is given (both ends of a move) and any dir_fd
@@ -969,7 +973,8 @@ if how == "record":     # #623 r11: every step of the write on a gate file name,
             return real(*a, **k)
         return step
     os.open, os.lstat = recorded("open", os.open), recorded("lstat", os.lstat)
-    os.replace, os.unlink = recorded("replace", real_replace), recorded("unlink", real_unlink)
+    os.replace = recorded("replace", real_replace if how == "record" else os.replace)
+    os.unlink = recorded("unlink", real_unlink if how == "record" else os.unlink)
     atexit.register(lambda: open(os.environ["RECORD"], "w").write(json.dumps(steps)))
 if how == "no-lstat":   # #623 r11: the move fails, and the earlier answer's state cannot be read
     real_lstat = os.lstat
@@ -1084,6 +1089,36 @@ good = ({"open", "lstat", "replace"} <= kinds and any(s[0] == "replace" and len(
 print("ok" if good else steps)
 EOF
 )"
+# #623 r13: a symbolic link put at the temporary name before the move is removed, not left to block later gates
+rm -f "$GF" "$S/outside"; printf '{"outside": true}\n' > "$S/outside"
+G=$(TWIN="$S/outside" gate_failing swap-tmp-link 2>"$S/gerr"); RC=$?
+assert_eq "a link at the temporary name: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_grep "… the gate warns" "answer was not written" "$(cat "$S/gerr")"
+assert_eq "… nothing is left at the name, not even a link" no "$([ -e "$GF" ] || [ -L "$GF" ] && echo yes || echo no)"
+assert_eq "… and the file the link led to keeps its content" '{"outside": true}' "$(cat "$S/outside")"
+rm -f "$S/outside"
+# #623 r13: the steps that remove the earlier answer after a failed move, and those that empty it when it cannot be
+# removed, name it relative to the state directory and run in it
+steps_ok() { python3 - "$S/steps.json" "$C/.claude/.idd/state" "$1" <<'EOF'
+import json, os, sys
+steps, state, kind = json.load(open(sys.argv[1])), os.path.realpath(sys.argv[2]), sys.argv[3]
+here = os.stat(state)
+good = (any(s[0] == kind and s[1] == ["idd-all-gate-7.json"] for s in steps)
+        and all(all("/" not in n for n in s[1]) and os.path.realpath(s[2]) == state
+                and all(v == [here.st_dev, here.st_ino] for v in s[3].values()) for s in steps))
+print("ok" if good else steps)
+EOF
+}
+rm -f "$GF" "$S/steps.json"; printf '{"old": true}\n' > "$GF"
+G=$(RECORD="$S/steps.json" gate_failing replace 2>"$S/gerr"); RC=$?
+assert_eq "a failed move recorded: the earlier answer is removed" no "$([ -e "$GF" ] && echo yes || echo no)"
+assert_eq "… by a removal relative to the state directory, run in it" ok "$(steps_ok unlink)"
+rm -f "$GF" "$S/steps.json"; printf '{"old": true}\n' > "$GF"
+G=$(RECORD="$S/steps.json" gate_failing no-unlink 2>"$S/gerr"); RC=$?
+assert_eq "… and when it cannot be removed, it is emptied" 0 "$(wc -c < "$GF" | tr -d ' ')"
+assert_eq "… by a reopening relative to the state directory, run in it" ok "$(steps_ok open)"
+rm -f "$GF" "$S/steps.json"
 # #623 r11: the move fails and the earlier answer's state cannot be read; then the directory cannot be entered
 rm -f "$GF"; printf '{"old": true}\n' > "$GF"
 G=$(gate_failing no-lstat 2>"$S/gerr"); RC=$?

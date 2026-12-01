@@ -217,6 +217,12 @@ def write_gate_answer(cwd, n, result):
                         # another one put at the temporary name in between is not published as this round's answer
                         there = os.lstat(name)
                         if (there.st_dev, there.st_ino) != (written.st_dev, written.st_ino):
+                            # r13: removed by name whatever it is (a link is removed, not followed), so that it neither
+                            # passes for this round's answer nor, as a link, blocks the next gate's write
+                            try:
+                                os.unlink(name)
+                            except OSError:
+                                pass        # a directory, say: the warning below says the answer may still be there
                             raise Stop(f"{name} is not the file the gate wrote: the state directory was changed")
                 except BaseException:
                     if os.path.lexists(tmp):
