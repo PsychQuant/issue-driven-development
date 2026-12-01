@@ -502,10 +502,11 @@ def _record_round_locked(cwd, repo, n, result, sha, since, run_id):
                        "reviewers_complete": result.get("reviewers_complete") if judged else None,
                        "report_id": rid, "at": at})
         seen.append(rid)
-    elif rid is not None:
+    elif rid is not None and judged_now:
         # #607 r3: the same report read again adds no round, but a line it now finds incomplete stays incomplete in
         # that round's record (complete only while every read of the report says so), so later rounds compare against
-        # it; the round's counts are not changed
+        # it; the round's counts are not changed. r5: an unparseable read finds nothing about either line and leaves
+        # the record as it was; it is only the latest gate result, on which next stops
         k = seen.index(rid)
         rounds[k] = dict(rounds[k], **{field: rounds[k].get(field) is True and (judged_now and result.get(field) is True)
                                        for field in ("coverage_complete", "reviewers_complete")})

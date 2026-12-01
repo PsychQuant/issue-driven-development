@@ -945,6 +945,20 @@ SEV=MEDIUM verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a"
 assert_eq "… round 2 complete with the same MEDIUM: 2 → 1, fix" fix "$(nx decision)"
 assert_eq "… each round's to-fix count" "2 1" "$(round_to_fix)"
 assert_eq "… and round 1 records the coverage line incomplete" False "$(round1 coverage_complete)"
+# #607 r5: the same report read again as unparseable says nothing about either line: the round keeps both, and once
+# the report reads as before, next merges again
+pr_scenario stop-gate-reread-unparseable; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; gate_run; next_run
+assert_eq "a complete PASS report: stop" stop "$(nx decision)"
+assert_eq "… with a merge" True "$(nx merge)"
+edit_last_report "1 / 1 requirements addressed" "1 / 2 requirements addressed"; gate_run; next_run
+assert_eq "the same report read again as unparseable (a PASS with 1 / 2): still one round" 1 "$(rounds_len)"
+assert_eq "… next does not merge" False "$(nx merge)"
+assert_eq "… round 1 keeps its coverage line complete" True "$(round1 coverage_complete)"
+assert_eq "… and its reviewers line" True "$(round1 reviewers_complete)"
+edit_last_report "1 / 2 requirements addressed" "1 / 1 requirements addressed"; gate_run; next_run
+assert_eq "read once more as before: stop" stop "$(nx decision)"
+assert_eq "… with a merge again" True "$(nx merge)"
 
 # spec: exhaustive-blocking reaches zero Blocking
 new_scenario stop-exb-zero; write_rounds exhaustive-blocking unattended no "2,0,0;1,0,0;0,3,0"; next_run
