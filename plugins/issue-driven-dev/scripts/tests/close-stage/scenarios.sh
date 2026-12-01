@@ -922,6 +922,29 @@ assert_eq "reviewers edited from 6 / 6 to 4 / 5 and read again: still one round"
 assert_eq "… stop" stop "$(nx decision)"
 assert_eq "… without a merge" False "$(nx merge)"
 assert_grep "… because the verify was degraded" "degraded verify" "$(nx reason)"
+# #607 r4: the round record keeps the reviewers line incomplete, also after a later read replaces the latest read
+round1() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["rounds"][0].get(sys.argv[2]))' "$C/.claude/.idd/state/idd-all-run-7.json" "$1"; }
+assert_eq "… and round 1 records the reviewers line incomplete" False "$(round1 reviewers_complete)"
+verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover" "## Verify: #7 — round 2"; gate_run
+assert_eq "… still after round 2 replaced the latest read" False "$(round1 reviewers_complete)"
+
+# #607 r4: a latest read written by a gate from before #607 (no coverage field) is what next answered from; when the
+# gate replaces it, round 1 keeps it incomplete, so early compares 2 → 1 (fix), not 1 → 1 (stop and merge)
+pr_scenario stop-gate-old-last-read; init_state PR PR no no unattended early
+rm -f "$S/gh/comments.json"; SEV=MEDIUM verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a"; gate_run
+python3 - "$C/.claude/.idd/state/idd-all-run-7.json" <<'EOF'
+import json, sys        # the latest read as a gate from before #607 writes it: without the two lines
+st = json.load(open(sys.argv[1]))
+for key in ("coverage_complete", "reviewers_complete"):
+    st["last_gate"].pop(key, None)
+json.dump(st, open(sys.argv[1], "w"))
+EOF
+next_run
+assert_eq "an old gate's latest read (no coverage line): round 1 counts 2, fix" fix "$(nx decision)"
+SEV=MEDIUM verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a" "## Verify: #7 — round 2"; gate_run; next_run
+assert_eq "… round 2 complete with the same MEDIUM: 2 → 1, fix" fix "$(nx decision)"
+assert_eq "… each round's to-fix count" "2 1" "$(round_to_fix)"
+assert_eq "… and round 1 records the coverage line incomplete" False "$(round1 coverage_complete)"
 
 # spec: exhaustive-blocking reaches zero Blocking
 new_scenario stop-exb-zero; write_rounds exhaustive-blocking unattended no "2,0,0;1,0,0;0,3,0"; next_run

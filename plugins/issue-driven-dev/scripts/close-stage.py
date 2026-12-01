@@ -470,6 +470,15 @@ def _record_round_locked(cwd, repo, n, result, sha, since, run_id):
     rounds, attempts = list(st.get("rounds") or []), list(st.get("attempts") or [])
     at = iso(now())
     judged = judged_now = result.get("status") != "unparseable"
+    # #607 r4: the latest read is what next answered from; before it is replaced, a line it left incomplete (a value it
+    # does not carry, as from a gate before #607, included) goes into the round of its report, as a re-read would, so
+    # the comparison next made stays (an unparseable read is not folded: next stopped on it)
+    prev = st.get("last_gate") or {}
+    if prev.get("report_id") is not None and prev.get("status") != "unparseable":
+        for k, r in enumerate(rounds):
+            if r.get("report_id") == prev["report_id"]:
+                rounds[k] = dict(r, **{field: r.get(field) is True and prev.get(field) is True
+                                       for field in ("coverage_complete", "reviewers_complete")})
     # #607 r1: the latest read carries the two lines too, so next sees a report read again with a line now incomplete
     st["last_gate"] = {"status": result.get("status"), "report_id": rid, "sha": sha, "reason": result.get("reason"),
                        "coverage_complete": result.get("coverage_complete") if judged else None,
