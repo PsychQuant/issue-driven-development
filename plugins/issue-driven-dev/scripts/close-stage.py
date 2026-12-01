@@ -245,7 +245,8 @@ def invalidate_gate_answer(cwd, n):
 
 def clear_old_gate_answer(name):
     """After a failed write, inside the state directory: remove the previous answer, or else empty it, so append
-    reads none (#623 r1). Returns None when nothing old is left to read, else why it may still be there. A link or
+    reads none (#623 r1). Removal goes by name: whatever is at the name then is removed, an entry of this directory
+    and never another path's content (#623 r8); emptying changes the file itself, so it is checked first. Returns None when nothing old is left to read, else why it may still be there. A link or
     anything but a regular file at the name is left alone: append does not read those. Emptying opens the file
     first and checks the open file, a regular file with one link (#623 r2: a hard link would empty another path)."""
     try:

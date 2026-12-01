@@ -948,6 +948,13 @@ if how == "neither":
     def no_truncate(*a, **k):
         raise OSError(30, "read-only file system")
     os.ftruncate = no_truncate
+if how == "swapped-removed":   # #623 r8: another file, linked outside, put at the name; then the unlink succeeds
+    def swap_then_remove(path, *a, **k):
+        if gate_file(path):
+            os.link(os.environ["TWIN"], "swap.tmp")
+            os.rename("swap.tmp", path)
+        return real_unlink(path, *a, **k)
+    os.unlink = swap_then_remove
 if how == "swapped":       # #623 r7: the unlink fails after another file was put at the name
     def swap_then_refuse(path, *a, **k):
         if gate_file(path):
@@ -987,6 +994,13 @@ assert_eq "another file put at the name before emptying: same stdout" "$G0" "$G"
 assert_eq "… same exit code" "$RC0" "$RC"
 assert_eq "… the other file is not emptied" '{"other": true}' "$(cat "$GF")"
 assert_grep "… and the warning says the previous answer may still be there" "may still be there" "$(cat "$S/gerr")"
+rm -f "$GF" "$S/outside"; printf '{"old": true}\n' > "$GF"; printf '{"outside": true}\n' > "$S/outside"
+G=$(TWIN="$S/outside" gate_failing swapped-removed 2>"$S/gerr"); RC=$?
+assert_eq "a file put at the name before a removal that succeeds: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… the name is gone" no "$([ -e "$GF" ] && echo yes || echo no)"
+assert_eq "… and the path outside keeps its content" '{"outside": true}' "$(cat "$S/outside")"
+rm -f "$S/outside"
 rm -f "$GF" "$S/twin"; printf '{"old": true}\n' > "$GF"; ln "$GF" "$S/twin"
 G=$(gate_failing no-unlink 2>"$S/gerr"); RC=$?
 assert_eq "a hard-linked previous answer: same stdout" "$G0" "$G"           # #623 r3

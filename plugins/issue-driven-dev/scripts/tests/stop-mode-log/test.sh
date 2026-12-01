@@ -280,19 +280,31 @@ import importlib.util, os, sys
 log, cwd, repo, answer, path = sys.argv[1:]
 spec = importlib.util.spec_from_file_location("sml", log); sml = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sml)
-seen, real_open = [], os.open
+seen, guarded, real_open = [], [], os.open
 def watched(p, flags, *a, **k):
     if os.path.basename(str(p)) == "idd-all-gate-41.json":
         seen.append((str(p), k.get("dir_fd")))
     return real_open(p, flags, *a, **k)
 os.open = watched
+load = sml.close_stage
+def recording():           # #623 r8: the descriptor open_state_dir returns is the one the read goes through
+    cs = load()
+    real_osd = cs.open_state_dir
+    def osd(c):
+        fd = real_osd(c)
+        guarded.append(fd)
+        return fd
+    cs.open_state_dir = osd
+    return cs
+sml.close_stage = recording
 rc = sml.main(["append", "--cwd", cwd, "--repo", repo, "--issue", "41", "--answer", answer, "--gate-file", path])
-print("OPENS", seen)
-assert rc == 0 and seen and all(p == "idd-all-gate-41.json" and isinstance(fd, int) for p, fd in seen), seen
+print("OPENS", seen, "GUARDED", guarded)
+assert rc == 0 and seen and all(p == "idd-all-gate-41.json" and fd in guarded for p, fd in seen), (seen, guarded)
 print("BOUND")
 EOF
 )
 assert_grep "the gate file is opened by its fixed name relative to the guarded directory" "BOUND" "$OUT"
+assert_eq "… and the record is written" 1 "$(lines "$T/rec-open.jsonl")"
 rm -f "$T/rec-open.jsonl"
 # #623 r5: under an ancestor that cannot be listed, where the platform can open a directory for search only; r6:
 # elsewhere no record is written, and an account that lists it anyway (root) proves nothing either way
