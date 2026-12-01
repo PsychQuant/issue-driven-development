@@ -72,8 +72,9 @@ def gate_answer(a):
     if "--gate-file" in a:
         # #623: only this issue's gate file in its state directory, as a regular file, never through a symbolic link
         shown = json.dumps(a["--gate-file"], ensure_ascii=True)
+        cs = close_stage()          # r9: one instance, so the Stop it raises is the one caught below
         try:
-            here = close_stage().state_dir(a["--cwd"])
+            here = cs.state_dir(a["--cwd"])
         except Exception as exc:
             return None, f"the state directory cannot be used ({exc.__class__.__name__})"
         name = f"idd-all-gate-{a['--issue']}.json"
@@ -84,7 +85,10 @@ def gate_answer(a):
             # #623 r1: open the checked name in the checked directory, not the argument again (after a linked
             # component, `..` leads somewhere else than the string says); without blocking, so a FIFO there cannot
             # hold the open before its type is checked
-            dfd = close_stage().open_state_dir(a["--cwd"])     # r2: no link anywhere on the way to it
+            try:
+                dfd = cs.open_state_dir(a["--cwd"])     # r2: no link anywhere on the way to it
+            except Exception as exc:    # r9: the directory changed after the check (a Stop or an OSError)
+                return None, f"the state directory cannot be used ({exc.__class__.__name__})"
             try:
                 # r3, r4, r6: the directory part, resolved once by the system with every link in it followed (`..`
                 # after a link, a missing directory), must be the guarded directory itself: compared by identity

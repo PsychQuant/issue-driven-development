@@ -306,6 +306,67 @@ EOF
 assert_grep "the gate file is opened by its fixed name relative to the guarded directory" "BOUND" "$OUT"
 assert_eq "… and the record is written" 1 "$(lines "$T/rec-open.jsonl")"
 rm -f "$T/rec-open.jsonl"
+# spec-example: idd-pr-hitl-modes / a state directory that changes after the check is not used
+# #623 r9: the state directory is opened one component at a time, each relative to the one before and without
+# following a link; and a component swapped for a link after the check stops the open (append: cannot be used)
+OUT=$(python3 - "$LOG" "$T/g1" "$REPO" "$GA" "$GD/idd-all-gate-41.json" "$T" <<'EOF' 2>&1
+import importlib.util, os, sys
+log, cwd, repo, answer, path, tmp = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("sml", log); sml = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sml)
+cs = sml.close_stage()
+calls, real_open = [], os.open
+def watched(p, flags, *a, **k):
+    fd = real_open(p, flags, *a, **k)
+    calls.append((str(p), flags, k.get("dir_fd"), fd))
+    return fd
+os.open = watched
+fd = cs.open_state_dir(cwd)
+os.open = real_open
+os.close(fd)
+parts = [x for x in cs.state_dir(cwd).split(os.sep) if x]
+nofollow = getattr(os, "O_NOFOLLOW", 0)
+assert calls[0][0] == os.sep and [c[0] for c in calls[1:]] == parts, calls
+assert all(c[2] == prev[3] and c[1] & nofollow for prev, c in zip(calls, calls[1:])), calls
+print("LAYERED")
+# a component swapped for a link after the check: open_state_dir must not follow it
+real, moved = os.path.join(cwd, ".claude", ".idd"), os.path.join(tmp, "idd-moved")
+os.rename(real, moved); os.symlink(moved, real)
+cs.state_dir = lambda c: os.path.join(os.path.realpath(c), ".claude", ".idd", "state")   # the check already passed
+try:
+    cs.open_state_dir(cwd)
+    print("FOLLOWED")
+except OSError:
+    print("REFUSED")
+sml.close_stage = lambda: cs
+os.environ["IDD_STOP_LOG"] = os.path.join(tmp, "rec-swap.jsonl")
+rc = sml.main(["append", "--cwd", cwd, "--repo", repo, "--issue", "41", "--answer", answer, "--gate-file", path])
+os.remove(real); os.rename(moved, real)
+print("RC", rc)
+EOF
+)
+assert_grep "the state directory is opened one component at a time without following a link" "LAYERED" "$OUT"
+assert_grep "… a component swapped for a link after the check is not followed" "REFUSED" "$OUT"
+assert_grep "… and append says the state directory cannot be used instead of failing" "cannot be used" "$OUT"
+assert_eq "… and writes no record" 0 "$(lines "$T/rec-swap.jsonl")"
+# #623 r9: the state directory's check passes, then the one inside open_state_dir raises a Stop
+OUT=$(python3 - "$LOG" "$T/g1" "$REPO" "$GA" "$GD/idd-all-gate-41.json" "$T" <<'EOF' 2>&1
+import importlib.util, os, sys
+log, cwd, repo, answer, path, tmp = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("sml", log); sml = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sml)
+cs = sml.close_stage()
+def changed(c):            # the check inside open_state_dir fails after the first one passed
+    raise cs.Stop("the state directory changed")
+cs.open_state_dir = changed
+sml.close_stage = lambda: cs
+os.environ["IDD_STOP_LOG"] = os.path.join(tmp, "rec-stop.jsonl")
+print("RC", sml.main(["append", "--cwd", cwd, "--repo", repo, "--issue", "41", "--answer", answer, "--gate-file", path]))
+EOF
+)
+assert_grep "a Stop from the second check: append says the state directory cannot be used" "cannot be used" "$OUT"
+assert_grep "… and ends normally" "RC 0" "$OUT"
+assert_eq "… with no record" 0 "$(lines "$T/rec-stop.jsonl")"
 # #623 r5: under an ancestor that cannot be listed, where the platform can open a directory for search only; r6:
 # elsewhere no record is written, and an account that lists it anyway (root) proves nothing either way
 SEARCH_OPEN=$(python3 -c 'import os; print("yes" if getattr(os, "O_PATH", 0) or getattr(os, "O_SEARCH", 0) else "no")')
