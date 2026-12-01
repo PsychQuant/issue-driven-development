@@ -959,6 +959,24 @@ assert_eq "… and its reviewers line" True "$(round1 reviewers_complete)"
 edit_last_report "1 / 2 requirements addressed" "1 / 1 requirements addressed"; gate_run; next_run
 assert_eq "read once more as before: stop" stop "$(nx decision)"
 assert_eq "… with a merge again" True "$(nx merge)"
+# #607 r6: what the gate writes to the latest read, checked directly: incomplete, then complete once the same report
+# reads complete, while round 1 keeps both lines incomplete
+lastgate() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["last_gate"].get(sys.argv[2]))' "$C/.claude/.idd/state/idd-all-run-7.json" "$1"; }
+pr_scenario stop-gate-last-read-up; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; COVER="1 / 2" REVIEWERS="4 / 5" verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run
+assert_eq "a report with 1 / 2 and 4 / 5: the latest read records both lines incomplete" "False False" "$(lastgate coverage_complete) $(lastgate reviewers_complete)"
+edit_last_report "1 / 2 requirements addressed" "1 / 1 requirements addressed"
+edit_last_report "4 / 5 reviewers completed" "6 / 6 reviewers completed"; gate_run
+assert_eq "… edited to 1 / 1 and 6 / 6 and read again: the latest read records both complete" "True True" "$(lastgate coverage_complete) $(lastgate reviewers_complete)"
+assert_eq "… while round 1 keeps both incomplete" "False False" "$(round1 coverage_complete) $(round1 reviewers_complete)"
+# #607 r6: the same report read again with other counts adds no round and leaves the round's counts as they were
+pr_scenario stop-gate-reread-counts; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run
+edit_last_report "0 blocking, 1 in-scope fix" "1 blocking, 0 in-scope fix"
+edit_last_report "In-scope fix" "Blocking"; gate_run
+assert_eq "the same report read again with its finding now Blocking: still one round" 1 "$(rounds_len)"
+assert_eq "… the gate reads 1 Blocking" 1 "$(printf '%s' "$G" | python3 -c 'import json,sys; print(json.load(sys.stdin)["blocking"])')"
+assert_eq "… while round 1 keeps 0 Blocking and 1 In-scope fix" "0 1" "$(round1 blocking) $(round1 in_scope)"
 
 # spec: exhaustive-blocking reaches zero Blocking
 new_scenario stop-exb-zero; write_rounds exhaustive-blocking unattended no "2,0,0;1,0,0;0,3,0"; next_run
