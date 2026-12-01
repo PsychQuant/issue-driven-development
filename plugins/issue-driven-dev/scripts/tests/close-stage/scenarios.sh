@@ -948,6 +948,42 @@ if how == "neither":
     def no_truncate(*a, **k):
         raise OSError(30, "read-only file system")
     os.ftruncate = no_truncate
+if how == "swap-tmp":   # #623 r11: another file put at the temporary name just before the move
+    def swap_then_replace(src, dst, *a, **k):
+        if gate_file(dst):
+            with open("swap.tmp", "w") as fh:
+                fh.write('{"other": true}\n')
+            os.rename("swap.tmp", src)
+        return real_replace(src, dst, *a, **k)
+    os.replace = swap_then_replace
+if how == "record":     # #623 r11: every step of the write on a gate file name, with the directory it ran in
+    import atexit, json
+    steps = []
+    def recorded(kind, real):
+        def step(*a, **k):
+            if "idd-all-gate-" in str(a[0]):
+                steps.append([kind, str(a[0]), os.getcwd(), k.get("dir_fd")])
+            return real(*a, **k)
+        return step
+    os.open, os.lstat = recorded("open", os.open), recorded("lstat", os.lstat)
+    os.replace, os.unlink = recorded("replace", real_replace), recorded("unlink", real_unlink)
+    atexit.register(lambda: open(os.environ["RECORD"], "w").write(json.dumps(steps)))
+if how == "no-lstat":   # #623 r11: the move fails, and the earlier answer's state cannot be read
+    real_lstat = os.lstat
+    def no_lstat(path, *a, **k):
+        if gate_file(path):
+            raise PermissionError(13, "permission denied")
+        return real_lstat(path, *a, **k)
+    os.lstat = no_lstat
+if how == "no-fchdir":  # #623 r11: the state directory is opened but cannot be entered
+    import traceback
+    real_fchdir, entered = os.fchdir, []
+    def first_fails(fd):
+        if not entered and any(f.name == "write_gate_answer" for f in traceback.extract_stack()):
+            entered.append(fd)
+            raise PermissionError(13, "permission denied")
+        return real_fchdir(fd)
+    os.fchdir = first_fails
 if how == "link-after-check":   # #623 r10: a symbolic link put at the name right after the check finds none there
     os.replace = real_replace   # the write itself does not fail here
     real_islink = os.path.islink
@@ -1022,6 +1058,40 @@ assert_eq "… the file the link led to keeps its content" '{"outside": true}' "
 assert_eq "… and no temporary file is left" 0 "$(ls "$C/.claude/.idd/state" | grep -c '\.tmp$')"
 assert_eq "… and the gate does not warn" 0 "$(grep -c 'answer was not written' "$S/gerr")"
 rm -f "$S/outside"
+# #623 r11: another file put at the temporary name just before the move is not published as this round's answer
+rm -f "$GF"
+G=$(gate_failing swap-tmp 2>"$S/gerr"); RC=$?
+assert_eq "another file at the temporary name: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_grep "… the gate warns" "answer was not written" "$(cat "$S/gerr")"
+assert_eq "… and leaves no file at the name" no "$([ -e "$GF" ] && echo yes || echo no)"
+# #623 r11: every step of a write names its file relative to the state directory and runs in it
+rm -f "$GF" "$S/steps.json"
+G=$(RECORD="$S/steps.json" gate_failing record 2>"$S/gerr"); RC=$?
+assert_eq "a recorded write: same stdout" "$G0" "$G"
+assert_eq "… the gate file holds the answer" "$G" "$(cat "$GF")"
+assert_eq "… every step names its file relative to the state directory and runs in it" ok "$(python3 - "$S/steps.json" "$C/.claude/.idd/state" <<'EOF'
+import json, os, sys
+steps, state = json.load(open(sys.argv[1])), os.path.realpath(sys.argv[2])
+kinds = {s[0] for s in steps}
+good = {"open", "lstat", "replace"} <= kinds and all("/" not in s[1] and os.path.realpath(s[2]) == state for s in steps)
+print("ok" if good else steps)
+EOF
+)"
+# #623 r11: the move fails and the earlier answer's state cannot be read; then the directory cannot be entered
+rm -f "$GF"; printf '{"old": true}\n' > "$GF"
+G=$(gate_failing no-lstat 2>"$S/gerr"); RC=$?
+assert_eq "the earlier answer's state unreadable: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_grep "… and the warning says it may still be there" "may still be there" "$(cat "$S/gerr")"
+assert_eq "… the earlier answer is as it was" '{"old": true}' "$(cat "$GF")"
+rm -f "$GF"; printf '{"old": true}\n' > "$GF"
+G=$(gate_failing no-fchdir 2>"$S/gerr"); RC=$?
+assert_eq "the state directory not entered: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_grep "… and the warning says it may still be there" "may still be there" "$(cat "$S/gerr")"
+assert_eq "… the earlier answer is as it was" '{"old": true}' "$(cat "$GF")"
+rm -f "$GF"
 rm -f "$GF" "$S/twin"; printf '{"old": true}\n' > "$GF"; ln "$GF" "$S/twin"
 G=$(gate_failing no-unlink 2>"$S/gerr"); RC=$?
 assert_eq "a hard-linked previous answer: same stdout" "$G0" "$G"           # #623 r3

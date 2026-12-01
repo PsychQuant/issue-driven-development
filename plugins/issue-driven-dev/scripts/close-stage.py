@@ -210,7 +210,14 @@ def write_gate_answer(cwd, n, result):
                     with os.fdopen(fd, "w", encoding="utf-8") as fh:     # r5: owns the descriptor before fchmod
                         os.fchmod(fh.fileno(), 0o600)   # #623 r4: the umask must not take the owner's read away
                         fh.write(json.dumps(result, ensure_ascii=False) + "\n")
-                    os.replace(tmp, name)
+                        fh.flush()
+                        written = os.fstat(fh.fileno())
+                        os.replace(tmp, name)
+                        # r11: the move goes by name, so the entry now at the name must be the file written above;
+                        # another one put at the temporary name in between is not published as this round's answer
+                        there = os.lstat(name)
+                        if (there.st_dev, there.st_ino) != (written.st_dev, written.st_ino):
+                            raise Stop(f"{name} is not the file the gate wrote: the state directory was changed")
                 except BaseException:
                     if os.path.lexists(tmp):
                         os.unlink(tmp)
