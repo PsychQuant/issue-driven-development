@@ -948,6 +948,15 @@ if how == "neither":
     def no_truncate(*a, **k):
         raise OSError(30, "read-only file system")
     os.ftruncate = no_truncate
+if how == "link-after-check":   # #623 r10: a symbolic link put at the name right after the check finds none there
+    os.replace = real_replace   # the write itself does not fail here
+    real_islink = os.path.islink
+    def check_then_plant(path):
+        answer = real_islink(path)
+        if gate_file(path) and not os.path.lexists(path):
+            os.symlink(os.environ["TWIN"], path)
+        return answer
+    os.path.islink = check_then_plant
 if how == "swapped-removed":   # #623 r8: another file, linked outside, put at the name; then the unlink succeeds
     def swap_then_remove(path, *a, **k):
         if gate_file(path):
@@ -1000,6 +1009,18 @@ assert_eq "a file put at the name before a removal that succeeds: same stdout" "
 assert_eq "… same exit code" "$RC0" "$RC"
 assert_eq "… the name is gone" no "$([ -e "$GF" ] && echo yes || echo no)"
 assert_eq "… and the path outside keeps its content" '{"outside": true}' "$(cat "$S/outside")"
+rm -f "$S/outside"
+# #623 r10: a link put at the name after the check is replaced by the move, not written through
+rm -f "$GF" "$S/outside"; printf '{"outside": true}\n' > "$S/outside"
+G=$(TWIN="$S/outside" gate_failing link-after-check 2>"$S/gerr"); RC=$?
+assert_eq "a link put at the name after the check: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… the name is a regular file, not the link" yes "$([ -f "$GF" ] && [ ! -L "$GF" ] && echo yes || echo no)"
+assert_eq "… holding this round's answer" "$G" "$(cat "$GF")"
+assert_eq "… readable by the owner only" 600 "$(python3 -c 'import os,sys; print(format(os.stat(sys.argv[1]).st_mode & 0o777, "o"))' "$GF")"
+assert_eq "… the file the link led to keeps its content" '{"outside": true}' "$(cat "$S/outside")"
+assert_eq "… and no temporary file is left" 0 "$(ls "$C/.claude/.idd/state" | grep -c '\.tmp$')"
+assert_eq "… and the gate does not warn" 0 "$(grep -c 'answer was not written' "$S/gerr")"
 rm -f "$S/outside"
 rm -f "$GF" "$S/twin"; printf '{"old": true}\n' > "$GF"; ln "$GF" "$S/twin"
 G=$(gate_failing no-unlink 2>"$S/gerr"); RC=$?

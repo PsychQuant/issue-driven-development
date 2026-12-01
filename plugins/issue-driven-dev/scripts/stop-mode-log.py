@@ -104,7 +104,12 @@ def gate_answer(a):
                              dir_fd=dfd)
             finally:
                 os.close(dfd)
-            if not stat.S_ISREG(os.fstat(fd).st_mode):      # before fdopen, which refuses a directory itself
+            try:
+                mode = os.fstat(fd).st_mode
+            except BaseException:
+                os.close(fd)        # r10: fdopen does not own it yet
+                raise
+            if not stat.S_ISREG(mode):      # before fdopen, which refuses a directory itself
                 os.close(fd)
                 return None, f"the gate's answer file {shown} is not a regular file"
             with os.fdopen(fd, encoding="utf-8") as fh:

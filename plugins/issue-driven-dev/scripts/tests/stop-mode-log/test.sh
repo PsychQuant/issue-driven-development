@@ -348,6 +348,7 @@ EOF
 assert_grep "the state directory is opened one component at a time without following a link" "LAYERED" "$OUT"
 assert_grep "… a component swapped for a link after the check is not followed" "REFUSED" "$OUT"
 assert_grep "… and append says the state directory cannot be used instead of failing" "cannot be used" "$OUT"
+assert_grep "… and ends with status 0" "RC 0" "$OUT"          # #623 r10
 assert_eq "… and writes no record" 0 "$(lines "$T/rec-swap.jsonl")"
 # #623 r9: the state directory's check passes, then the one inside open_state_dir raises a Stop
 OUT=$(python3 - "$LOG" "$T/g1" "$REPO" "$GA" "$GD/idd-all-gate-41.json" "$T" <<'EOF' 2>&1
@@ -367,6 +368,44 @@ EOF
 assert_grep "a Stop from the second check: append says the state directory cannot be used" "cannot be used" "$OUT"
 assert_grep "… and ends normally" "RC 0" "$OUT"
 assert_eq "… with no record" 0 "$(lines "$T/rec-stop.jsonl")"
+# spec-example: idd-pr-hitl-modes / a gate file whose type cannot be read is not kept open
+# #623 r10: fstat of the opened gate file fails: its descriptor is closed, and append says the file cannot be read
+OUT=$(python3 - "$LOG" "$T/g1" "$REPO" "$GA" "$GD/idd-all-gate-41.json" "$T" <<'EOF' 2>&1
+import importlib.util, os, sys
+log, cwd, repo, answer, path, tmp = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("sml", log); sml = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sml)
+# opens and closes in order: a descriptor number is reused, so the close must come after the gate file's open
+events, gate_fds = [], set()
+real_open, real_fstat, real_close = os.open, os.fstat, os.close
+def watched_open(p, flags, *a, **k):
+    fd = real_open(p, flags, *a, **k)
+    gate = os.path.basename(str(p)) == "idd-all-gate-41.json"
+    events.append(("gate-open" if gate else "open", fd))
+    if gate:
+        gate_fds.add(fd)
+    return fd
+def failing_fstat(fd):
+    if fd in gate_fds:
+        raise OSError(5, "input/output error")
+    return real_fstat(fd)
+def watched_close(fd):
+    events.append(("close", fd))
+    gate_fds.discard(fd)
+    return real_close(fd)
+os.open, os.fstat, os.close = watched_open, failing_fstat, watched_close
+os.environ["IDD_STOP_LOG"] = os.path.join(tmp, "rec-fstat.jsonl")
+rc = sml.main(["append", "--cwd", cwd, "--repo", repo, "--issue", "41", "--answer", answer, "--gate-file", path])
+os.open, os.fstat, os.close = real_open, real_fstat, real_close
+opens = [i for i, e in enumerate(events) if e[0] == "gate-open"]
+after = all(("close", events[i][1]) in events[i + 1:] for i in opens)
+print("RC", rc, "OPENED", len(opens), "CLOSED", after)
+EOF
+)
+assert_grep "fstat of the gate file fails: append says it cannot be read" "cannot be read" "$OUT"
+assert_grep "… the descriptor it opened is closed" "OPENED 1 CLOSED True" "$OUT"
+assert_grep "… append ends with status 0" "RC 0" "$OUT"
+assert_eq "… and writes no record" 0 "$(lines "$T/rec-fstat.jsonl")"
 # #623 r5: under an ancestor that cannot be listed, where the platform can open a directory for search only; r6:
 # elsewhere no record is written, and an account that lists it anyway (root) proves nothing either way
 SEARCH_OPEN=$(python3 -c 'import os; print("yes" if getattr(os, "O_PATH", 0) or getattr(os, "O_SEARCH", 0) else "no")')
