@@ -196,8 +196,412 @@ assert_grep "the next block was found" 'close-stage.py" next' "$(cat "$BLOCK")"
 assert_grep "the next block calls stop-mode-log append" 'stop-mode-log.py" append' "$(cat "$BLOCK")"
 assert_grep "… with the gate file" '--gate-file "$CWD/.claude/.idd/state/idd-all-gate-$N.json"' "$(cat "$BLOCK")"
 # #603 r3: the gate block keeps its answer in a file, which survives the Bash call (a variable does not)
-GBLOCK=$(awk '/^```bash$/{inb=1; buf=""; next} /^```$/ && inb {inb=0; if (buf ~ /GATE_JSON=\$\(python3/) {printf "%s", buf; exit} next} inb {buf = buf $0 "\n"}' "$SKILL")
-assert_grep "the gate block writes its answer to the gate file" '"$CWD/.claude/.idd/state/idd-all-gate-$N.json"' "$GBLOCK"
+# #623 r13: the block is chosen, and checked, by its command lines alone: a call left in a comment is no call
+GBLOCK=$(python3 - "$SKILL" <<'EOF'
+import re, sys
+text = open(sys.argv[1]).read()
+for block in re.findall(r"^```bash\n(.*?)^```$", text, re.S | re.M):
+    code = "\n".join(l for l in block.splitlines() if not l.lstrip().startswith("#"))
+    if re.search(r"GATE_JSON=\$\(python3", code):
+        print(code)
+        break
+EOF
+)
+# #623 r14: the GATE_JSON command itself, its continued lines joined and what follows a ` #` (a comment) cut off, so
+# a flag left in a comment does not count for the call
+GCALL=$(printf '%s\n' "$GBLOCK" | python3 -c '
+import re, sys
+lines = sys.stdin.read().splitlines()
+for k, l in enumerate(lines):
+    if re.search(r"GATE_JSON=\$\(python3", l):
+        cmd = l
+        while cmd.endswith("\\") and k + 1 < len(lines):
+            k += 1
+            cmd = cmd[:-1] + " " + lines[k]
+        print(cmd.split(" #")[0])
+        break')
+# spec-example: idd-pr-hitl-modes / the gate block has the gate write its answer
+# #623: the gate writes the file itself, through close-stage's guards; the block has no shell redirect to it
+# #623 r16: read as shell words, so `yes` is a word of its own and nothing is added to the call
+assert_eq "the gate block asks the gate to write its answer" ok "$(printf '%s' "$GCALL" | python3 -c '
+import shlex, sys
+cmd = sys.stdin.read().strip()
+pre = "GATE_JSON=$("
+# r17: the quotes are kept (posix=False), so "$CWD" is told from $CWD and from a literal $CWD in single quotes
+words = shlex.split(cmd[len(pre):-1], posix=False) if cmd.startswith(pre) and cmd.endswith(")") else []
+want = ["python3", "\"${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py\"", "gate", "--cwd", "\"$CWD\"", "--repo",
+        "\"$GITHUB_REPO\"", "--issue", "\"$N\"", "--sha", "\"$HEAD_SHA\"", "\"${GATE_BASE[@]}\"", "--write-answer",
+        "yes"]
+print("ok" if words == want else words or cmd)')"
+assert_eq "… and does not redirect into the gate file" 0 "$(printf '%s' "$GBLOCK" | grep -c '> *"$CWD/.claude/.idd/state/idd-all-gate')"
+# #623 r12: any spelling — no command of the block names the gate file, and nothing in it writes to a file (a redirect
+# goes only to a descriptor or /dev/null, and there is no tee); comment lines are left out
+assert_eq "… nor writes it any other way" ok "$(printf '%s' "$GBLOCK" | python3 -c '
+import re, sys
+code = [l for l in sys.stdin.read().splitlines() if not l.lstrip().startswith("#")]
+named = [l for l in code if "idd-all-gate" in l]
+written = [m.group(0) for l in code for m in re.finditer(r"[0-9]*>>?[|]?[ \t]*([^ \t;|)]*)", l)
+           if not re.fullmatch(r"&([0-9]+|-)", m.group(1)) and m.group(1) != "/dev/null"]   # r14: >&word writes a file
+import os, shlex
+def words(l):     # r16: shell words, quotes taken off and | ; & ( ) split, so a quoted path to tee is found too
+    try:
+        lex = shlex.shlex(l, posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        return list(lex)
+    except ValueError:
+        return l.split()
+teed = [l for l in code if re.search(r"(^|[|;&( \t])(\S*/)?tee([ \t]|$)", l)   # r15: by a path too
+        or any(os.path.basename(w) == "tee" for w in words(l))]
+print("ok" if not (named or written or teed) else [named, written, teed])')"
+# #623 r18: the block run with stand-ins for the only commands it may call (gh, git, jq, python3), each recording its
+# arguments: any other command is not found, and the block leaves no file in its directory or home
+RB="$T/run-gate-block"; mkdir -p "$RB/bin" "$RB/cwd/.claude/.idd/state" "$RB/home"
+cat > "$RB/bin/stub" <<'EOF'
+#!/bin/sh
+{ printf '%s' "${0##*/}"; for a in "$@"; do printf ' [%s]' "$a"; done; printf '\n'; } >> "$CALLS"
+case "${0##*/}" in
+  gh) echo main ;;
+  git) echo 0123456789abcdef0123456789abcdef01234567 ;;
+  jq) echo yes ;;
+  python3) echo '{"status": "clean"}' ;;
+esac
+EOF
+chmod +x "$RB/bin/stub"
+for c in gh git jq python3; do ln -s stub "$RB/bin/$c"; done
+# r19: bash's DEBUG trap, inherited by command substitutions (set -T), records every command the block runs, by
+# any path; the directory and home are listed before and after, every kind of entry
+cat > "$RB/runner.sh" <<'EOF'
+set -T
+trap 'printf "%s\n" "$BASH_COMMAND" >> "$TRACE"' DEBUG
+EOF
+printf '%s\n' "$GBLOCK" >> "$RB/runner.sh"
+RBBEFORE=$(cd "$RB" && find cwd home | LC_ALL=C sort)
+(cd "$RB/cwd" && env -i PATH="$RB/bin" HOME="$RB/home" CALLS="$RB/calls" TRACE="$RB/trace" CWD="$RB/cwd" N=41 \
+  GITHUB_REPO=o/r CLAUDE_PLUGIN_ROOT=/plugin /bin/bash "$RB/runner.sh") >"$RB/out" 2>"$RB/err"; RBRC=$?
+assert_eq "the gate block run with stand-ins: exit 0, and no command it calls is missing" "0 0" "$RBRC $(grep -c 'not found' "$RB/err")"
+assert_eq "… it calls gh, git three times, jq and python3, and nothing else" "gh git git git jq python3" \
+  "$(awk '{printf "%s%s", (NR > 1 ? " " : ""), $1}' "$RB/calls" 2>/dev/null)"
+RBSUB=$(python3 - "$RB/calls" <<'EOF'
+import re, sys
+out = []
+for line in open(sys.argv[1]):
+    name, args = line.split(" ", 1)[0].strip(), re.findall(r"\[([^]]*)\]", line)
+    if name == "gh":
+        out.append(" ".join(args[:2]))
+    elif name == "git":
+        rest = args[2:] if args[:1] == ["-C"] else args
+        out.append(rest[0] if rest else "?")
+    elif name == "python3":
+        out.append(args[1] if len(args) > 1 and args[0] == "/plugin/scripts/close-stage.py" else "?")
+print(", ".join(out))
+EOF
+)
+assert_eq "… gh reads the repository, git fetches, reads the head and the merge base, python3 runs the gate" \
+  "repo view, fetch, rev-parse, merge-base, gate" "$RBSUB"
+RBCMDS=$(python3 - "$RB/trace" <<'EOF'
+import re, sys
+def command_word(line):     # the first word once leading assignments (NAME=value, the value balanced) are taken off
+    s = line.strip()
+    while re.match(r"[A-Za-z_][A-Za-z0-9_]*=", s):
+        i, depth, quote = s.index("=") + 1, 0, None
+        while i < len(s):
+            c = s[i]
+            if quote:
+                if c == quote:
+                    quote = None
+                elif c == "\\" and quote == '"':
+                    i += 1
+            elif c in "'\"":
+                quote = c
+            elif c == "\\":
+                i += 1
+            elif c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
+            elif c.isspace() and depth == 0:
+                break
+            i += 1
+        s = s[i:].lstrip()
+    return s.split()[0] if s else ""
+allowed = {"", "case", "[", "echo", "exit", "gh", "git", "jq", "python3"}
+print(" ".join(sorted({w for w in map(command_word, open(sys.argv[1])) if w not in allowed})) or "ok")
+EOF
+)
+assert_eq "… every command it runs, by name or by path (bash's DEBUG trace), is one of these or case, [, echo, exit" ok "$RBCMDS"
+assert_eq "… and the block leaves no entry of any kind in its directory or home" "$RBBEFORE" \
+  "$(cd "$RB" && find cwd home | LC_ALL=C sort)"
+
+# spec-example: idd-pr-hitl-modes / append reads only this issue's gate file and never through a symbolic link
+run_state "$T/g1" 41 exhaustive-blocking "not_clean:0:1"
+GA='{"decision": "stop", "merge": false, "mode": "exhaustive-blocking", "reason": "x", "decided": true}'
+GD="$T/g1/.claude/.idd/state"
+printf '%s\n' '{"status": "not_clean", "blocking": 0}' > "$T/planted.json"
+ln -sf "$T/planted.json" "$GD/idd-all-gate-41.json"
+OUT=$(IDD_STOP_LOG="$T/rec-g1.jsonl" python3 "$LOG" append --cwd "$T/g1" --repo $REPO --issue 41 --answer "$GA" \
+  --gate-file "$GD/idd-all-gate-41.json" 2>&1)
+assert_eq "a gate file that is a symbolic link: no record" 0 "$(lines "$T/rec-g1.jsonl")"
+assert_grep "… and append says it cannot be read" "cannot be read" "$OUT"
+rm -f "$GD/idd-all-gate-41.json"
+mkdir -p "$T/elsewhere"; cp "$T/planted.json" "$T/elsewhere/idd-all-gate-41.json"     # #623 r1: the same name
+OUT=$(IDD_STOP_LOG="$T/rec-g1.jsonl" python3 "$LOG" append --cwd "$T/g1" --repo $REPO --issue 41 --answer "$GA" \
+  --gate-file "$T/elsewhere/idd-all-gate-41.json" 2>&1)
+assert_eq "this issue's file name outside the state directory: no record" 0 "$(lines "$T/rec-g1.jsonl")"
+assert_grep "… and append says it is not this issue's gate file" "is not this issue's gate file" "$OUT"
+mkdir -p "$T/far/inner"; cp "$T/planted.json" "$T/far/idd-all-gate-41.json"; ln -s "$T/far/inner" "$GD/hop"
+cp "$T/planted.json" "$GD/idd-all-gate-41.json"     # #623 r3: even with a valid answer in the state directory
+OUT=$(IDD_STOP_LOG="$T/rec-g1.jsonl" python3 "$LOG" append --cwd "$T/g1" --repo $REPO --issue 41 --answer "$GA" \
+  --gate-file "$GD/hop/../idd-all-gate-41.json" 2>&1)
+assert_eq "a path whose .. after a link leads out of the state directory: no record" 0 "$(lines "$T/rec-g1.jsonl")"
+assert_grep "… append says it is not this issue's gate file" "is not this issue's gate file" "$OUT"
+rm -f "$GD/hop"
+# #623 r4: a directory part the system cannot resolve (`missing/..`), with the valid answer still there
+OUT=$(IDD_STOP_LOG="$T/rec-g1.jsonl" python3 "$LOG" append --cwd "$T/g1" --repo $REPO --issue 41 --answer "$GA" \
+  --gate-file "$GD/missing/../idd-all-gate-41.json" 2>&1)
+assert_eq "a path through a missing directory: no record" 0 "$(lines "$T/rec-g1.jsonl")"
+assert_grep "… and append says it cannot be read" "cannot be read" "$OUT"
+# #623 r6: what the path leads to is decided by one resolution and the guarded directory's identity, not by a second
+# lookup: a realpath that answers "the state directory" for a directory elsewhere must not let the record through
+OUT=$(IDD_STOP_LOG="$T/rec-g1.jsonl" python3 - "$LOG" "$T/g1" "$REPO" "$GA" "$T/elsewhere" "$GD" <<'EOF' 2>&1
+import importlib.util, os, sys
+log, cwd, repo, answer, elsewhere, state = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("sml", log); sml = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sml)
+real = os.path.realpath
+os.path.realpath = lambda p, *a, **k: real(state) if real(str(p)) == real(elsewhere) else real(p, *a, **k)
+sys.exit(sml.main(["append", "--cwd", cwd, "--repo", repo, "--issue", "41", "--answer", answer,
+                   "--gate-file", os.path.join(elsewhere, "idd-all-gate-41.json")]))
+EOF
+)
+assert_eq "a second lookup that disagrees with the first: no record" 0 "$(lines "$T/rec-g1.jsonl")"
+assert_grep "… and append says it is not this issue's gate file" "is not this issue's gate file" "$OUT"
+# #623 r14: the directory part is looked up once: a later stat of it would answer another directory, and is not made
+OUT=$(IDD_STOP_LOG="$T/rec-once.jsonl" python3 - "$LOG" "$T/g1" "$REPO" "$GA" "$GD" <<'EOF' 2>&1
+import importlib.util, os, sys
+log, cwd, repo, answer, state = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("sml", log); sml = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sml)
+real_stat, calls = os.stat, []
+def counted(p, *a, **k):
+    if k.get("dir_fd") is None and isinstance(p, str) and p == state:
+        calls.append(p)
+        if len(calls) > 1:
+            return real_stat("/")
+    return real_stat(p, *a, **k)
+os.stat = counted
+rc = sml.main(["append", "--cwd", cwd, "--repo", repo, "--issue", "41", "--answer", answer,
+               "--gate-file", os.path.join(state, "idd-all-gate-41.json")])
+os.stat = real_stat
+print("RC", rc, "LOOKUPS", len(calls))
+EOF
+)
+assert_grep "the directory part of the gate file is looked up once" "LOOKUPS 1" "$OUT"
+assert_eq "… and the record is written" 1 "$(lines "$T/rec-once.jsonl")"
+rm -f "$GD/idd-all-gate-41.json"
+printf '%s\n' '{"status": "not_clean", "blocking": 0}' > "$GD/idd-all-gate-42.json"
+OUT=$(IDD_STOP_LOG="$T/rec-g1.jsonl" python3 "$LOG" append --cwd "$T/g1" --repo $REPO --issue 41 --answer "$GA" \
+  --gate-file "$GD/idd-all-gate-42.json" 2>&1)
+assert_eq "another issue's gate file: no record" 0 "$(lines "$T/rec-g1.jsonl")"
+assert_grep "… and append says it is not this issue's gate file" "is not this issue's gate file" "$OUT"
+mkdir "$GD/idd-all-gate-41.json"
+OUT=$(IDD_STOP_LOG="$T/rec-g1.jsonl" python3 "$LOG" append --cwd "$T/g1" --repo $REPO --issue 41 --answer "$GA" \
+  --gate-file "$GD/idd-all-gate-41.json" 2>&1)
+assert_eq "a directory at the gate file: no record" 0 "$(lines "$T/rec-g1.jsonl")"
+assert_grep "… and append says it is not a regular file" "is not a regular file" "$OUT"
+rmdir "$GD/idd-all-gate-41.json"
+mkfifo "$GD/idd-all-gate-41.json"
+# #623 r1: a FIFO with no writer must not hold the open; run under a time limit so a regression fails, not hangs
+OUT=$(IDD_STOP_LOG="$T/rec-g1.jsonl" python3 - "$LOG" "$T/g1" "$REPO" "$GA" "$GD/idd-all-gate-41.json" <<'EOF'
+import subprocess, sys
+log, cwd, repo, answer, path = sys.argv[1:]
+try:
+    r = subprocess.run([sys.executable, log, "append", "--cwd", cwd, "--repo", repo, "--issue", "41", "--answer",
+                        answer, "--gate-file", path], capture_output=True, text=True, timeout=20)
+    print(f"rc={r.returncode} {r.stderr}")
+except subprocess.TimeoutExpired:
+    print("timed out")
+EOF
+)
+assert_eq "a FIFO at the gate file: no record" 0 "$(lines "$T/rec-g1.jsonl")"
+assert_grep "… append does not wait on it and says it is not a regular file" "is not a regular file" "$OUT"
+rm -f "$GD/idd-all-gate-41.json"
+printf '%s\n' '{"status": "not_clean", "blocking": 0}' > "$GD/idd-all-gate-41.json"
+# #623 r7: the read itself goes through the guarded directory: the gate file is opened by its fixed name relative to
+# a directory descriptor, never by the path given
+OUT=$(IDD_STOP_LOG="$T/rec-open.jsonl" python3 - "$LOG" "$T/g1" "$REPO" "$GA" "$GD/idd-all-gate-41.json" <<'EOF' 2>&1
+import importlib.util, os, sys
+log, cwd, repo, answer, path = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("sml", log); sml = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sml)
+seen, guarded, real_open = [], [], os.open
+def watched(p, flags, *a, **k):
+    if os.path.basename(str(p)) == "idd-all-gate-41.json":
+        seen.append((str(p), k.get("dir_fd")))
+    return real_open(p, flags, *a, **k)
+os.open = watched
+load = sml.close_stage
+def recording():           # #623 r8: the descriptor open_state_dir returns is the one the read goes through
+    cs = load()
+    real_osd = cs.open_state_dir
+    def osd(c):
+        fd = real_osd(c)
+        guarded.append(fd)
+        return fd
+    cs.open_state_dir = osd
+    return cs
+sml.close_stage = recording
+rc = sml.main(["append", "--cwd", cwd, "--repo", repo, "--issue", "41", "--answer", answer, "--gate-file", path])
+print("OPENS", seen, "GUARDED", guarded)
+assert rc == 0 and seen and all(p == "idd-all-gate-41.json" and fd in guarded for p, fd in seen), (seen, guarded)
+print("BOUND")
+EOF
+)
+assert_grep "the gate file is opened by its fixed name relative to the guarded directory" "BOUND" "$OUT"
+assert_eq "… and the record is written" 1 "$(lines "$T/rec-open.jsonl")"
+rm -f "$T/rec-open.jsonl"
+# spec-example: idd-pr-hitl-modes / a state directory that changes after the check is not used
+# #623 r9: the state directory is opened one component at a time, each relative to the one before and without
+# following a link; and a component swapped for a link after the check stops the open (append: cannot be used)
+OUT=$(python3 - "$LOG" "$T/g1" "$REPO" "$GA" "$GD/idd-all-gate-41.json" "$T" <<'EOF' 2>&1
+import importlib.util, os, sys
+log, cwd, repo, answer, path, tmp = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("sml", log); sml = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sml)
+cs = sml.close_stage()
+calls, real_open = [], os.open
+def watched(p, flags, *a, **k):
+    fd = real_open(p, flags, *a, **k)
+    calls.append((str(p), flags, k.get("dir_fd"), fd))
+    return fd
+os.open = watched
+fd = cs.open_state_dir(cwd)
+os.open = real_open
+os.close(fd)
+parts = [x for x in cs.state_dir(cwd).split(os.sep) if x]
+nofollow = getattr(os, "O_NOFOLLOW", 0)
+assert calls[0][0] == os.sep and [c[0] for c in calls[1:]] == parts, calls
+assert all(c[2] == prev[3] and c[1] & nofollow for prev, c in zip(calls, calls[1:])), calls
+print("LAYERED")
+# a component swapped for a link after the check: open_state_dir must not follow it
+real, moved = os.path.join(cwd, ".claude", ".idd"), os.path.join(tmp, "idd-moved")
+os.rename(real, moved); os.symlink(moved, real)
+cs.state_dir = lambda c: os.path.join(os.path.realpath(c), ".claude", ".idd", "state")   # the check already passed
+try:
+    cs.open_state_dir(cwd)
+    print("FOLLOWED")
+except OSError:
+    print("REFUSED")
+sml.close_stage = lambda: cs
+os.environ["IDD_STOP_LOG"] = os.path.join(tmp, "rec-swap.jsonl")
+rc = sml.main(["append", "--cwd", cwd, "--repo", repo, "--issue", "41", "--answer", answer, "--gate-file", path])
+os.remove(real); os.rename(moved, real)
+print("RC", rc)
+EOF
+)
+assert_grep "the state directory is opened one component at a time without following a link" "LAYERED" "$OUT"
+assert_grep "… a component swapped for a link after the check is not followed" "REFUSED" "$OUT"
+assert_grep "… and append says the state directory cannot be used instead of failing" "cannot be used" "$OUT"
+assert_grep "… and ends with status 0" "RC 0" "$OUT"          # #623 r10
+assert_eq "… and writes no record" 0 "$(lines "$T/rec-swap.jsonl")"
+# #623 r9: the state directory's check passes, then the one inside open_state_dir raises a Stop
+OUT=$(python3 - "$LOG" "$T/g1" "$REPO" "$GA" "$GD/idd-all-gate-41.json" "$T" <<'EOF' 2>&1
+import importlib.util, os, sys
+log, cwd, repo, answer, path, tmp = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("sml", log); sml = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sml)
+cs = sml.close_stage()
+def changed(c):            # the check inside open_state_dir fails after the first one passed
+    raise cs.Stop("the state directory changed")
+cs.open_state_dir = changed
+sml.close_stage = lambda: cs
+os.environ["IDD_STOP_LOG"] = os.path.join(tmp, "rec-stop.jsonl")
+print("RC", sml.main(["append", "--cwd", cwd, "--repo", repo, "--issue", "41", "--answer", answer, "--gate-file", path]))
+EOF
+)
+assert_grep "a Stop from the second check: append says the state directory cannot be used" "cannot be used" "$OUT"
+assert_grep "… and ends normally" "RC 0" "$OUT"
+assert_eq "… with no record" 0 "$(lines "$T/rec-stop.jsonl")"
+# #623 r22: a platform without O_NOFOLLOW or O_NONBLOCK cannot refuse a link or a FIFO at the name: the state
+# directory is not used there, and no record is written; r23: nor without O_DIRECTORY, nor where the steps cannot be
+# done relative to an open directory (dir_fd)
+for FLAG in O_NOFOLLOW O_NONBLOCK O_DIRECTORY dir_fd; do
+OUT=$(python3 - "$LOG" "$T/g1" "$REPO" "$GA" "$GD/idd-all-gate-41.json" "$T" "$FLAG" <<'EOF' 2>&1
+import importlib.util, os, sys
+log, cwd, repo, answer, path, tmp, flag = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("sml", log); sml = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sml)
+if flag == "dir_fd":
+    os.supports_dir_fd = set()
+else:
+    delattr(os, flag)
+os.environ["IDD_STOP_LOG"] = os.path.join(tmp, f"rec-{flag}.jsonl")
+print("RC", sml.main(["append", "--cwd", cwd, "--repo", repo, "--issue", "41", "--answer", answer, "--gate-file", path]))
+EOF
+)
+assert_grep "a platform without $FLAG: append says the state directory cannot be used" "cannot be used" "$OUT"
+assert_grep "… and ends normally" "RC 0" "$OUT"
+assert_eq "… with no record" 0 "$(lines "$T/rec-$FLAG.jsonl")"
+done
+# spec-example: idd-pr-hitl-modes / a gate file whose type cannot be read is not kept open
+# #623 r10: fstat of the opened gate file fails: its descriptor is closed, and append says the file cannot be read
+OUT=$(python3 - "$LOG" "$T/g1" "$REPO" "$GA" "$GD/idd-all-gate-41.json" "$T" <<'EOF' 2>&1
+import importlib.util, os, sys
+log, cwd, repo, answer, path, tmp = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("sml", log); sml = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sml)
+# opens and closes in order: a descriptor number is reused, so the close must come after the gate file's open
+events, gate_fds = [], set()
+real_open, real_fstat, real_close = os.open, os.fstat, os.close
+def watched_open(p, flags, *a, **k):
+    fd = real_open(p, flags, *a, **k)
+    gate = os.path.basename(str(p)) == "idd-all-gate-41.json"
+    events.append(("gate-open" if gate else "open", fd))
+    if gate:
+        gate_fds.add(fd)
+    return fd
+def failing_fstat(fd):
+    if fd in gate_fds:
+        raise OSError(5, "input/output error")
+    return real_fstat(fd)
+def watched_close(fd):
+    events.append(("close", fd))
+    gate_fds.discard(fd)
+    return real_close(fd)
+os.open, os.fstat, os.close = watched_open, failing_fstat, watched_close
+os.environ["IDD_STOP_LOG"] = os.path.join(tmp, "rec-fstat.jsonl")
+rc = sml.main(["append", "--cwd", cwd, "--repo", repo, "--issue", "41", "--answer", answer, "--gate-file", path])
+os.open, os.fstat, os.close = real_open, real_fstat, real_close
+opens = [i for i, e in enumerate(events) if e[0] == "gate-open"]
+after = all(("close", events[i][1]) in events[i + 1:] for i in opens)
+print("RC", rc, "OPENED", len(opens), "CLOSED", after)
+EOF
+)
+assert_grep "fstat of the gate file fails: append says it cannot be read" "cannot be read" "$OUT"
+assert_grep "… the descriptor it opened is closed" "OPENED 1 CLOSED True" "$OUT"
+assert_grep "… append ends with status 0" "RC 0" "$OUT"
+assert_eq "… and writes no record" 0 "$(lines "$T/rec-fstat.jsonl")"
+# #623 r5: under an ancestor that cannot be listed, where the platform can open a directory for search only; r6:
+# elsewhere no record is written, and an account that lists it anyway (root) proves nothing either way
+SEARCH_OPEN=$(python3 -c 'import os; print("yes" if getattr(os, "O_PATH", 0) or getattr(os, "O_SEARCH", 0) else "no")')
+python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o111)' "$T/g1/.claude"
+LISTED=no; ls "$T/g1/.claude" >/dev/null 2>&1 && LISTED=yes
+OUT=$(IDD_STOP_LOG="$T/rec-g1.jsonl" python3 "$LOG" append --cwd "$T/g1" --repo $REPO --issue 41 --answer "$GA" \
+  --gate-file "$GD/idd-all-gate-41.json" 2>&1)
+python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o755)' "$T/g1/.claude"
+if [ "$LISTED" = yes ]; then
+  assert_eq "an ancestor that cannot be listed: not tested (this account lists it anyway)" skipped skipped
+  OUT=$(IDD_STOP_LOG="$T/rec-g1.jsonl" python3 "$LOG" append --cwd "$T/g1" --repo $REPO --issue 41 --answer "$GA" \
+    --gate-file "$GD/idd-all-gate-41.json" 2>&1)
+  assert_eq "this issue's regular gate file: the record is written" 1 "$(lines "$T/rec-g1.jsonl")"
+elif [ "$SEARCH_OPEN" = yes ]; then
+  assert_eq "this issue's regular gate file, under an ancestor that cannot be listed: the record is written" 1 \
+    "$(lines "$T/rec-g1.jsonl")"
+else
+  assert_eq "under an ancestor that cannot be listed, without a search-only open: no record" 0 "$(lines "$T/rec-g1.jsonl")"
+  OUT=$(IDD_STOP_LOG="$T/rec-g1.jsonl" python3 "$LOG" append --cwd "$T/g1" --repo $REPO --issue 41 --answer "$GA" \
+    --gate-file "$GD/idd-all-gate-41.json" 2>&1)
+  assert_eq "this issue's regular gate file: the record is written" 1 "$(lines "$T/rec-g1.jsonl")"
+fi
 
 # A plugin root whose close-stage.py prints a fixed answer when run, and is the real module when imported.
 ROOT="$T/root"; mkdir -p "$ROOT/scripts"

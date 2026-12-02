@@ -28,6 +28,7 @@ import datetime
 import importlib.util
 import json
 import os
+import stat
 import sys
 
 sys.dont_write_bytecode = True      # before any import from lib/ or close-stage.py: no __pycache__ in the plugin
@@ -69,11 +70,52 @@ def gate_answer(a):
     a direct call, no gate check ({}). #603 r3: an answer given but empty, unreadable, not a JSON object, or from
     another round than next's cannot tell a replaced run apart, so it is not used."""
     if "--gate-file" in a:
+        # #623: only this issue's gate file in its state directory, as a regular file, never through a symbolic link
+        shown = json.dumps(a["--gate-file"], ensure_ascii=True)
+        cs = close_stage()          # r9: one instance, so the Stop it raises is the one caught below
         try:
-            with open(a["--gate-file"], encoding="utf-8") as fh:
+            here = cs.state_dir(a["--cwd"])
+        except Exception as exc:
+            return None, f"the state directory cannot be used ({exc.__class__.__name__})"
+        name = f"idd-all-gate-{a['--issue']}.json"
+        not_this = f"the gate's answer file {shown} is not this issue's gate file in {json.dumps(here)}"
+        if os.path.basename(a["--gate-file"]) != name:
+            return None, not_this
+        try:
+            # #623 r1: open the checked name in the checked directory, not the argument again (after a linked
+            # component, `..` leads somewhere else than the string says); without blocking, so a FIFO there cannot
+            # hold the open before its type is checked
+            try:
+                dfd = cs.open_state_dir(a["--cwd"])     # r2: no link anywhere on the way to it
+            except Exception as exc:    # r9: the directory changed after the check (a Stop or an OSError)
+                return None, f"the state directory cannot be used ({exc.__class__.__name__})"
+            try:
+                # r3, r4, r6: the directory part, resolved once by the system with every link in it followed (`..`
+                # after a link, a missing directory), must be the guarded directory itself: compared by identity
+                part = os.path.dirname(a["--gate-file"]) or "."
+                try:
+                    given = os.stat(part)
+                except OSError:
+                    return None, f"the gate's answer file {shown} cannot be read"
+                mine = os.fstat(dfd)
+                if (given.st_dev, given.st_ino) != (mine.st_dev, mine.st_ino):
+                    return None, not_this
+                fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,     # r22: open_state_dir has checked both exist
+                             dir_fd=dfd)
+            finally:
+                os.close(dfd)
+            try:
+                mode = os.fstat(fd).st_mode
+            except BaseException:
+                os.close(fd)        # r10: fdopen does not own it yet
+                raise
+            if not stat.S_ISREG(mode):      # before fdopen, which refuses a directory itself
+                os.close(fd)
+                return None, f"the gate's answer file {shown} is not a regular file"
+            with os.fdopen(fd, encoding="utf-8") as fh:
                 text = fh.read()
         except (OSError, ValueError):
-            return None, f"the gate's answer file {a['--gate-file']} cannot be read"
+            return None, f"the gate's answer file {shown} cannot be read"
     elif "--gate" in a:
         text = a["--gate"]
     else:

@@ -1104,6 +1104,587 @@ assert_eq "early, a round with a Rejected finding: no merge" False "$(nx merge)"
 write_rounds early unattended no "0,6,0;0,4,0"; next_run
 assert_eq "next lists the to-fix count of each round" "6 4" "$(printf '%s' "$NX" | python3 -c 'import json,sys; print(" ".join(str(r["to_fix"]) for r in json.load(sys.stdin)["rounds"]))')"
 
+# spec-example: idd-pr-hitl-modes / the gate writes its answer without following a symbolic link
+pr_scenario gate-answer-file; init_state PR PR no no unattended exhaustive-blocking
+GF="$C/.claude/.idd/state/idd-all-gate-7.json"
+# #623 r23: every gate run of this Example, those run as a command included, goes through a stand-in for
+# close-stage.py that refuses a change of working directory and writes down, for each run, whether the gate kept it
+WATCH="$S/watched-close-stage.py"; export WATCHED_CS="$CS" WATCH_LOG="$S/watch.log"; : > "$WATCH_LOG"
+cat > "$WATCH" <<'EOF'
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("close_stage", os.environ["WATCHED_CS"])
+cs = importlib.util.module_from_spec(spec); spec.loader.exec_module(cs)
+moved, started = [], os.stat(".")
+def refuse_move(kind):
+    def refused(*a, **k):
+        moved.append(kind)
+        raise OSError(1, "the gate must not change its working directory")
+    return refused
+os.chdir, os.fchdir = refuse_move("chdir"), refuse_move("fchdir")
+try:
+    rc = cs.main(sys.argv[1:])
+except BaseException:
+    rc = 98
+ended = os.stat(".")
+bad = bool(moved) or (ended.st_dev, ended.st_ino) != (started.st_dev, started.st_ino)
+with open(os.environ["WATCH_LOG"], "a") as fh:
+    fh.write(("MOVED " if bad else "kept ") + "command " + " ".join(sys.argv[1:2]) + "\n")
+sys.exit(97 if bad else rc)
+EOF
+CS="$WATCH"
+gate_run
+G0=$G; RC0=$RC                      # #623 r1: what the gate answers without the flag
+assert_eq "gate without --write-answer leaves no gate file" no "$([ -e "$GF" ] && echo yes || echo no)"
+gate_write() { G=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "$(base_of "$SHA")" --write-answer yes 2>"$S/gerr"); RC=$?; }
+gate_write
+assert_eq "gate --write-answer: the file holds the gate's answer" "$G" "$(cat "$GF")"
+assert_eq "… readable by the owner only" 600 "$(python3 -c 'import os,sys; print(format(os.stat(sys.argv[1]).st_mode & 0o777, "o"))' "$GF")"
+# #623 r2: the state directory itself a symbolic link: nothing is written through it, and stdout does not change
+rm -f "$GF"; mv "$C/.claude/.idd/state" "$S/real-state"; ln -s "$S/real-state" "$C/.claude/.idd/state"
+gate_run; GL0=$G; RCL0=$RC
+gate_write
+assert_eq "a linked state directory: the gate answers as without the flag" "$GL0" "$G"
+assert_eq "… with the same exit code" "$RCL0" "$RC"
+assert_eq "… writes no gate file through the link" no "$([ -e "$S/real-state/idd-all-gate-7.json" ] && echo yes || echo no)"
+assert_grep "… and warns" "answer was not written" "$(cat "$S/gerr")"
+assert_grep "… that the previous answer may still be there" "may still be there" "$(cat "$S/gerr")"      # #623 r3
+rm "$C/.claude/.idd/state"; mv "$S/real-state" "$C/.claude/.idd/state"
+rm -f "$GF"; echo original > "$S/elsewhere"; ln -s "$S/elsewhere" "$GF"
+gate_write
+assert_eq "a symlink at the gate file: what it points to is unchanged" original "$(cat "$S/elsewhere")"
+assert_grep "… the gate warns" "answer was not written" "$(cat "$S/gerr")"
+assert_eq "… and answers on stdout exactly as without the flag" "$G0" "$G"
+assert_eq "… with the same exit code" "$RC0" "$RC"
+# #623 r23: a directory at the name is not replaced by the move: the write fails with its warning, the directory stays
+rm -f "$GF"; mkdir "$GF"
+gate_write
+assert_eq "a directory at the gate file: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_grep "… the gate warns" "answer was not written" "$(cat "$S/gerr")"
+assert_eq "… the directory stays" yes "$([ -d "$GF" ] && echo yes || echo no)"
+assert_eq "… and no temporary file is left" 0 "$(ls "$C/.claude/.idd/state" | grep -c '\.tmp$')"
+rmdir "$GF"
+# #623 r4: refused arguments write no answer, but leave no previous one to be read; stdout as without the flag
+rm -f "$GF"; printf '{"old": true}\n' > "$GF"
+GB0=$(python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "" 2>/dev/null); RCB0=$?
+assert_eq "refused arguments without the flag leave the previous answer alone" yes "$([ -e "$GF" ] && echo yes || echo no)"
+GB=$(python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "" --write-answer yes 2>/dev/null); RCB=$?
+assert_eq "refused arguments with the flag: same stdout" "$GB0" "$GB"
+assert_eq "… same exit code" "$RCB0" "$RCB"
+assert_eq "… and the previous answer is gone" no "$([ -e "$GF" ] && echo yes || echo no)"
+# #623 r5: a value that reads like the flag is not the flag: `--repo --write-answer` is refused, nothing is cleared
+rm -f "$GF"; printf '{"old": true}\n' > "$GF"
+python3 "$CS" gate --cwd "$C" --issue $N --repo --write-answer yes --sha "$SHA" >/dev/null 2>&1
+assert_eq "a value that reads like --write-answer: the previous answer stays as it was" '{"old": true}' "$(cat "$GF" 2>/dev/null)"
+# … and --write-answer given twice with the same value still clears it
+rm -f "$GF"; printf '{"old": true}\n' > "$GF"
+python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "" --write-answer yes --write-answer yes >/dev/null 2>&1
+assert_eq "--write-answer twice with the same value: the previous answer is gone" no "$([ -e "$GF" ] && echo yes || echo no)"
+# #623 r5: an ancestor that can be passed through but not listed does not stop the gate where the platform can open
+# a directory for search only; r6: where it cannot, the gate warns and writes nothing, and an account that lists the
+# directory anyway (root) proves nothing either way
+SEARCH_OPEN=$(python3 -c 'import os; print("yes" if getattr(os, "O_PATH", 0) or getattr(os, "O_SEARCH", 0) else "no")')
+rm -f "$GF"; python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o111)' "$(dirname "$C")"
+LISTED=no; ls "$(dirname "$C")" >/dev/null 2>&1 && LISTED=yes
+gate_write
+python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o755)' "$(dirname "$C")"
+if [ "$LISTED" = yes ]; then
+  assert_eq "a search-only ancestor: not tested (this account lists the directory anyway)" skipped skipped
+elif [ "$SEARCH_OPEN" = yes ]; then
+  assert_eq "a search-only ancestor: the gate file is written" yes "$([ -f "$GF" ] && echo yes || echo no)"
+else
+  assert_eq "a search-only ancestor without a search-only open: no gate file" no "$([ -e "$GF" ] && echo yes || echo no)"
+  assert_grep "… and the gate warns" "answer was not written" "$(cat "$S/gerr")"
+fi
+# #623 r4: 0600 whatever the umask, also one that takes the owner's read away
+rm -f "$GF"; ( umask 477; IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "$(base_of "$SHA")" --write-answer yes >/dev/null 2>&1 )
+assert_eq "under umask 477 the gate file is still 600" 600 "$(python3 -c 'import os,sys; print(format(os.stat(sys.argv[1]).st_mode & 0o777, "o"))' "$GF")"
+python3 - "$C/.claude/.idd/state" <<'EOF'
+import os, sys            # give back the owner's bits other files lost under that umask
+for f in os.listdir(sys.argv[1]):
+    p = os.path.join(sys.argv[1], f)
+    if os.path.isfile(p) and not os.path.islink(p):
+        os.chmod(p, 0o600)
+EOF
+# Through the gate command itself (#623 r1): os.replace fails, then also os.unlink of the old answer
+gate_failing() {
+  IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 - "${WATCHED_CS:-$CS}" "$1" "$C" $REPO $N "$SHA" "$(base_of "$SHA")" <<'EOF'
+import importlib.util, io, os, sys, contextlib
+spec = importlib.util.spec_from_file_location("cs", sys.argv[1]); cs = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cs)
+how, cwd, repo, n, sha, base = sys.argv[2:]
+real_replace, real_unlink = os.replace, os.unlink
+SD = os.path.join(os.path.realpath(cwd), ".claude", ".idd", "state")
+def sd(p):      # #623 r21: the gate names its files relative to the open state directory and stays where it was
+    return os.path.join(SD, os.fsdecode(p))     # started, so what a case puts there itself goes by that path
+def gate_file(path):                # only the gate's answer fails: the round record is written as usual
+    return os.path.basename(str(path)) == f"idd-all-gate-{n}.json"
+def refuse(src, dst, *a, **k):
+    if gate_file(dst):
+        if os.environ.get("OLD_AT_MOVE"):   # r20: an earlier answer at the name when the move fails, after the gate
+            with open(sd(dst), "w") as fh:   # cleared the one there before the report: the cleanup after the failure
+                fh.write('{"old": true}\n')  # has to deal with it
+        raise OSError(28, "disk full")
+    return real_replace(src, dst, *a, **k)
+os.replace = refuse
+if how in ("no-unlink", "neither"):
+    def no_unlink(path, *a, **k):
+        if gate_file(path):
+            raise PermissionError(13, "read-only directory")
+        return real_unlink(path, *a, **k)
+    os.unlink = no_unlink
+if how == "neither":
+    def no_truncate(*a, **k):
+        raise OSError(30, "read-only file system")
+    os.ftruncate = no_truncate
+if how in ("swap-tmp", "swap-tmp-link", "swap-tmp-dir", "swap-tmp-full-dir"):   # #623 r11: another entry put at
+    # the temporary name just before the move; r13 a link, r14 a directory (empty, or holding a file)
+    def swap_then_replace(src, dst, *a, **k):
+        if gate_file(dst) and how in ("swap-tmp-dir", "swap-tmp-full-dir"):
+            real_unlink(sd(src))
+            os.mkdir(sd(src))
+            if how == "swap-tmp-full-dir":
+                open(os.path.join(sd(src), "inside"), "w").close()
+            return real_replace(src, dst, *a, **k)
+        if gate_file(dst):
+            if how == "swap-tmp-link":      # r13: a symbolic link to a file outside, not a regular file
+                os.symlink(os.environ["TWIN"], sd("swap.tmp"))
+            else:
+                with open(sd("swap.tmp"), "w") as fh:
+                    fh.write('{"other": true}\n')
+            os.rename(sd("swap.tmp"), sd(src))
+        return real_replace(src, dst, *a, **k)
+    os.replace = swap_then_replace
+if how == "record" or os.environ.get("RECORD"):   # #623 r11, r13: every step on a gate file name, with its directory
+    # r13: with another case (a failed move), the steps that remove or empty the earlier answer are recorded as well
+    import atexit, json
+    steps = []
+    def recorded(kind, real):       # r12: every name the step is given (both ends of a move) and any dir_fd
+        def step(*a, **k):
+            names = [os.fsdecode(x) for x in a if isinstance(x, (str, bytes, os.PathLike))]
+            if any("idd-all-gate-" in n for n in names):
+                fds = {key: [os.fstat(v).st_dev, os.fstat(v).st_ino] for key, v in k.items()
+                       if key.endswith("dir_fd") and v is not None}
+                flags = a[1] if kind == "open" and len(a) > 1 and isinstance(a[1], int) else None
+                steps.append([kind, names, os.getcwd(), fds, flags])     # r15: and the flags of an open
+            return real(*a, **k)
+        return step
+    os.open, os.lstat = recorded("open", os.open), recorded("lstat", os.lstat)
+    os.replace = recorded("replace", real_replace if how == "record" else os.replace)
+    os.rmdir = recorded("rmdir", os.rmdir)          # r17: a directory the move put at the name
+    os.unlink = recorded("unlink", real_unlink if how == "record" else os.unlink)
+    atexit.register(lambda: open(os.environ["RECORD"], "w").write(json.dumps(steps)))
+if how == "swap-tmp-link-stuck":   # #623 r16: a link swapped in, and the name cannot be removed afterwards
+    def swap_link_then_replace(src, dst, *a, **k):
+        if gate_file(dst):
+            os.symlink(os.environ["TWIN"], sd("swap.tmp"))
+            os.rename(sd("swap.tmp"), sd(src))
+        return real_replace(src, dst, *a, **k)
+    os.replace = swap_link_then_replace
+    def no_unlink_link(path, *a, **k):
+        if gate_file(path):
+            raise PermissionError(13, "Permission denied")
+        return real_unlink(path, *a, **k)
+    os.unlink = no_unlink_link
+if how == "swap-tmp-stuck-swapped":   # #623 r17: as swap-tmp-stuck, and another file is put at the name between the
+    # gate's removal and its emptying: the emptying must compare against what the gate saw, and leave this one alone
+    def swap_then_replace_s(src, dst, *a, **k):
+        if gate_file(dst):
+            with open(sd("swap.tmp"), "w") as fh:
+                fh.write('{"other": true}\n')
+            os.rename(sd("swap.tmp"), sd(src))
+        return real_replace(src, dst, *a, **k)
+    os.replace = swap_then_replace_s
+    refused = []
+    def no_unlink_then_swap(path, *a, **k):
+        if gate_file(path):
+            if not refused:
+                with open(sd("second.tmp"), "w") as fh:
+                    fh.write('{"second": true}\n')
+                os.rename(sd("second.tmp"), sd(path))
+            refused.append(path)
+            raise PermissionError(13, "Permission denied")
+        return real_unlink(path, *a, **k)
+    os.unlink = no_unlink_then_swap
+if how == "swap-tmp-stuck-once":   # #623 r18: as swap-tmp-stuck-swapped, but only the first removal is refused: a
+    # second removal by name would take the file put there in between
+    def swap_then_replace_o(src, dst, *a, **k):
+        if gate_file(dst):
+            with open(sd("swap.tmp"), "w") as fh:
+                fh.write('{"other": true}\n')
+            os.rename(sd("swap.tmp"), sd(src))
+        return real_replace(src, dst, *a, **k)
+    os.replace = swap_then_replace_o
+    refused_once = []
+    def no_unlink_once(path, *a, **k):
+        if gate_file(path) and not refused_once:
+            with open(sd("second.tmp"), "w") as fh:
+                fh.write('{"second": true}\n')
+            os.rename(sd("second.tmp"), sd(path))
+            refused_once.append(path)
+            raise PermissionError(13, "Permission denied")
+        return real_unlink(path, *a, **k)
+    os.unlink = no_unlink_once
+if how == "swap-tmp-stuck":   # #623 r15: a regular file swapped in at the temporary name, and the name cannot be
+    # removed afterwards: the checked emptying still runs
+    def swap_then_replace(src, dst, *a, **k):
+        if gate_file(dst):
+            with open(sd("swap.tmp"), "w") as fh:
+                fh.write('{"other": true}\n')
+            os.rename(sd("swap.tmp"), sd(src))
+        return real_replace(src, dst, *a, **k)
+    os.replace = swap_then_replace
+    def no_unlink_here(path, *a, **k):
+        if gate_file(path):
+            raise PermissionError(13, "read-only directory")
+        return real_unlink(path, *a, **k)
+    os.unlink = no_unlink_here
+if how == "no-lstat":   # #623 r11: the move fails, and the earlier answer's state cannot be read
+    real_lstat = os.lstat
+    def no_lstat(path, *a, **k):
+        if gate_file(path):
+            raise PermissionError(13, "permission denied")
+        return real_lstat(path, *a, **k)
+    os.lstat = no_lstat
+if how == "no-dir-fd":  # #623 r21: a platform that cannot do these steps relative to an open directory (before
+    os.supports_dir_fd = set()      # r21, r11: the state directory opened but not entered): nothing is written or removed
+if how in ("no-O_NOFOLLOW", "no-O_NONBLOCK", "no-O_DIRECTORY"):    # #623 r22: a platform without one of the flags the
+    delattr(os, how[3:])            # guarded opens need: nothing is written or removed there either
+if how == "link-after-check":   # #623 r10: a symbolic link put at the name right after the check finds none there
+    import traceback
+    def replace_seeing_the_name(src, dst, *a, **k):     # the write itself does not fail here; r22: what is at the
+        if gate_file(dst):                              # name at the moment of the move is written down
+            sys.stderr.write("HARNESS: at the move the name is "
+                             + ("the planted link\n" if os.path.islink(sd(dst)) else "not a link\n"))
+        return real_replace(src, dst, *a, **k)
+    os.replace = replace_seeing_the_name
+    real_lstat_c, planted = os.lstat, []
+    def check_then_plant(path, *a, **k):    # r21: the check is the write's first look at the name (an lstat relative
+        try:                                # to the state directory); the look that clears the earlier answer before
+            return real_lstat_c(path, *a, **k)      # the report is read is not it
+        finally:
+            if gate_file(path) and not planted \
+                    and any(f.name == "write_gate_answer" for f in traceback.extract_stack()):
+                planted.append(path)
+                if not os.path.lexists(sd(path)):
+                    os.symlink(os.environ["TWIN"], sd(path))
+    os.lstat = check_then_plant
+if how == "swapped-removed":   # #623 r8: another file, linked outside, put at the name; then the unlink succeeds
+    def swap_then_remove(path, *a, **k):
+        if gate_file(path):
+            os.link(os.environ["TWIN"], sd("swap.tmp"))
+            os.rename(sd("swap.tmp"), sd(path))
+        return real_unlink(path, *a, **k)
+    os.unlink = swap_then_remove
+renamed = []
+if how == "cwd-renamed":   # #623 r20, r21: --cwd relative to the directory the gate was started in, which is
+    # renamed while the gate clears the previous answer before reading the report: the gate is still in it
+    os.replace = real_replace           # the write itself does not fail here
+    xdir = os.path.join(os.path.dirname(cwd), "xcwd")
+    os.mkdir(xdir); os.chdir(xdir); cwd = os.path.relpath(cwd, xdir)
+    real_clear = cs.clear_old_gate_answer
+    def clear_then_rename(*a, **k):
+        if not renamed:
+            renamed.append(xdir + ".moved"); os.rename(xdir, renamed[0])
+        return real_clear(*a, **k)
+    cs.clear_old_gate_answer = clear_then_rename
+if how == "close-fails":   # #623 r23: the state directory's descriptor is closed, and the close reports an error
+    os.replace = real_replace           # the write itself does not fail here
+    real_open_dir, real_close, state_fds = cs.open_state_dir, os.close, []
+    def open_dir_noted(c):
+        fd = real_open_dir(c)
+        state_fds.append(fd)
+        return fd
+    cs.open_state_dir = open_dir_noted
+    def close_reporting(fd):
+        if fd in state_fds:
+            state_fds.remove(fd)
+            real_close(fd)
+            raise OSError(5, "Input/output error")
+        return real_close(fd)
+    os.close = close_reporting
+interrupted = []
+if how == "interrupted":   # #623 r19: the gate ends before its write (an interrupt, as a signal would)
+    def interrupt(*a, **k):
+        interrupted.append(1)
+        raise KeyboardInterrupt
+    cs.judge_report = interrupt
+if how == "swapped":       # #623 r7: the unlink fails after another file was put at the name
+    def swap_then_refuse(path, *a, **k):
+        if gate_file(path):
+            with open(sd("swap.tmp"), "w") as fh:
+                fh.write('{"other": true}\n')
+            os.rename(sd("swap.tmp"), sd(path))
+            raise PermissionError(13, "read-only directory")
+        return real_unlink(path, *a, **k)
+    os.unlink = swap_then_refuse
+# #623 r21: the gate never changes its working directory, in any case of this harness: a call that would is
+# refused and fails the case, and so does ending in another directory than the one it started in
+real_chdir, moved, started = os.chdir, [], os.stat(".")
+def refuse_move(kind):
+    def refused(*a, **k):
+        moved.append(kind)
+        raise OSError(1, "the gate must not change its working directory")
+    return refused
+os.chdir, os.fchdir = refuse_move("chdir"), refuse_move("fchdir")
+out, err = io.StringIO(), io.StringIO()
+ended_by = None
+try:
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        rc = cs.cmd_gate(["--cwd", cwd, "--repo", repo, "--issue", n, "--sha", sha, "--base", base, "--write-answer", "yes"])
+except BaseException as exc:    # r22: a gate that ends by an exception gets the same checks as one that returns
+    ended_by, rc = exc, 98
+sys.stdout.write(out.getvalue()); sys.stderr.write(err.getvalue())
+ended = os.stat(".")
+if moved or (ended.st_dev, ended.st_ino) != (started.st_dev, started.st_ino):
+    sys.stderr.write(f"HARNESS: the gate changed its working directory ({', '.join(moved) or 'it ended elsewhere'})\n")
+    rc = 97
+elif ended_by is not None:
+    if how == "interrupted" and isinstance(ended_by, KeyboardInterrupt) and interrupted:
+        sys.stderr.write("HARNESS: the gate ended by the case's interrupt, while reading the report\n")
+        rc = 130    # as the interpreter ends on an interrupt
+    else:           # anything else is this harness's failure or the gate's, not the case's expected end
+        sys.stderr.write(f"HARNESS: the gate ended by {ended_by.__class__.__name__}: {ended_by}\n")
+with open(os.environ["WATCH_LOG"], "a") as fh:      # r23: one line for each run, with those of the command runs
+    fh.write(("MOVED " if rc == 97 else "kept ") + "harness " + how + "\n")
+if renamed:                             # r20: the directory made for the cwd-renamed case goes
+    real_chdir("/"); os.rmdir(renamed[0])
+sys.exit(rc)
+EOF
+}
+rm -f "$GF"; printf '{"old": true}\n' > "$GF"
+G=$(OLD_AT_MOVE=1 gate_failing replace 2>"$S/gerr"); RC=$?
+assert_eq "a failed write: the gate answers on stdout exactly as without the flag" "$G0" "$G"
+assert_eq "… with the same exit code" "$RC0" "$RC"
+assert_grep "… and warns" "answer was not written" "$(cat "$S/gerr")"
+assert_eq "a failed write removes the previous answer" no "$([ -e "$GF" ] && echo yes || echo no)"
+printf '{"old": true}\n' > "$GF"
+G=$(OLD_AT_MOVE=1 gate_failing no-unlink 2>"$S/gerr"); RC=$?
+assert_eq "a failed write that cannot remove the previous answer: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… and the previous answer is emptied, so append reads none" 0 "$(wc -c < "$GF" | tr -d ' ')"
+assert_grep "… it warns that the answer was not written" "answer was not written" "$(cat "$S/gerr")"
+assert_eq "… and not that the previous one is still there" 0 "$(grep -c 'may still be there' "$S/gerr")"
+printf '{"old": true}\n' > "$GF"
+G=$(OLD_AT_MOVE=1 gate_failing neither 2>"$S/gerr"); RC=$?
+assert_eq "neither removed nor emptied: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_grep "… and the warning says the previous answer may still be there" "may still be there" "$(cat "$S/gerr")"
+assert_eq "… in the warning about the failed write itself" 1 "$(grep -c 'answer was not written.*may still be there' "$S/gerr")"
+rm -f "$GF"; printf '{"old": true}\n' > "$GF"
+G=$(gate_failing swapped 2>"$S/gerr"); RC=$?
+assert_eq "another file put at the name before emptying: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… the other file is not emptied" '{"other": true}' "$(cat "$GF")"
+assert_grep "… and the warning says the previous answer may still be there" "may still be there" "$(cat "$S/gerr")"
+rm -f "$GF" "$S/outside"; printf '{"old": true}\n' > "$GF"; printf '{"outside": true}\n' > "$S/outside"
+G=$(TWIN="$S/outside" gate_failing swapped-removed 2>"$S/gerr"); RC=$?
+assert_eq "a file put at the name before a removal that succeeds: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… the name is gone" no "$([ -e "$GF" ] && echo yes || echo no)"
+assert_eq "… and the path outside keeps its content" '{"outside": true}' "$(cat "$S/outside")"
+rm -f "$S/outside"
+# #623 r10: a link put at the name after the check is replaced by the move, not written through
+rm -f "$GF" "$S/outside"; printf '{"outside": true}\n' > "$S/outside"
+G=$(TWIN="$S/outside" gate_failing link-after-check 2>"$S/gerr"); RC=$?
+assert_eq "a link put at the name after the check: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… the name is a regular file, not the link" yes "$([ -f "$GF" ] && [ ! -L "$GF" ] && echo yes || echo no)"
+assert_eq "… holding this round's answer" "$G" "$(cat "$GF")"
+assert_eq "… readable by the owner only" 600 "$(python3 -c 'import os,sys; print(format(os.stat(sys.argv[1]).st_mode & 0o777, "o"))' "$GF")"
+assert_eq "… the file the link led to keeps its content" '{"outside": true}' "$(cat "$S/outside")"
+assert_eq "… and no temporary file is left" 0 "$(ls "$C/.claude/.idd/state" | grep -c '\.tmp$')"
+assert_eq "… and the gate does not warn" 0 "$(grep -c 'answer was not written' "$S/gerr")"
+assert_eq "… and the name was that link at the moment of the move" 1 "$(grep -c 'HARNESS: at the move the name is the planted link' "$S/gerr")"   # r21, r22
+rm -f "$S/outside"
+# #623 r11: another file put at the temporary name just before the move is not published as this round's answer
+rm -f "$GF"
+G=$(gate_failing swap-tmp 2>"$S/gerr"); RC=$?
+assert_eq "another file at the temporary name: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_grep "… the gate warns" "answer was not written" "$(cat "$S/gerr")"
+assert_eq "… and leaves no file at the name" no "$([ -e "$GF" ] && echo yes || echo no)"
+# #623 r11: every step of a write names its file relative to the state directory and runs in it
+rm -f "$GF" "$S/steps.json"
+G=$(RECORD="$S/steps.json" gate_failing record 2>"$S/gerr"); RC=$?
+assert_eq "a recorded write: same stdout" "$G0" "$G"
+assert_eq "… the gate file holds the answer" "$G" "$(cat "$GF")"
+assert_eq "… every step names its file without a directory and is given the state directory's descriptor, the gate staying where it was started" ok "$(python3 - "$S/steps.json" "$C/.claude/.idd/state" <<'EOF'
+import json, os, sys
+steps, state = json.load(open(sys.argv[1])), os.path.realpath(sys.argv[2])
+here = os.stat(state)
+kinds = {s[0] for s in steps}
+made = [s for s in steps if s[0] == "open" and s[1][0].endswith(".tmp")]   # r15: made exclusively
+def placed(s):  # r21: a name without a directory, the state directory's descriptor for each end, not run inside it
+    want = {"src_dir_fd", "dst_dir_fd"} if s[0] == "replace" else {"dir_fd"}
+    return (all("/" not in n for n in s[1]) and set(s[3]) == want and os.path.realpath(s[2]) != state
+            and all(v == [here.st_dev, here.st_ino] for v in s[3].values()))
+good = ({"open", "lstat", "replace"} <= kinds and any(s[0] == "replace" and len(s[1]) == 2 for s in steps)
+        and bool(made) and all(s[4] is not None and s[4] & os.O_CREAT and s[4] & os.O_EXCL for s in made)
+        and all(placed(s) for s in steps))
+print("ok" if good else steps)
+EOF
+)"
+# #623 r13: a symbolic link put at the temporary name before the move is removed, not left to block later gates
+rm -f "$GF" "$S/outside"; printf '{"outside": true}\n' > "$S/outside"
+G=$(TWIN="$S/outside" gate_failing swap-tmp-link 2>"$S/gerr"); RC=$?
+assert_eq "a link at the temporary name: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_grep "… the gate warns" "answer was not written" "$(cat "$S/gerr")"
+assert_eq "… nothing is left at the name, not even a link" no "$([ -e "$GF" ] || [ -L "$GF" ] && echo yes || echo no)"
+assert_eq "… and the file the link led to keeps its content" '{"outside": true}' "$(cat "$S/outside")"
+rm -f "$S/outside"
+# #623 r14: an empty directory put at the temporary name is removed; one holding a file stays, and the gate says the
+# previous answer may still be there
+rm -rf "$GF"
+G=$(gate_failing swap-tmp-dir 2>"$S/gerr"); RC=$?
+assert_eq "an empty directory at the temporary name: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… nothing is left at the name" no "$([ -e "$GF" ] || [ -L "$GF" ] && echo yes || echo no)"
+assert_grep "… and the gate warns that the answer was not written" "answer was not written" "$(cat "$S/gerr")"   # r15
+# #623 r16: a link swapped in, at a name that cannot be removed afterwards: it stays, and the warning names it and why
+rm -f "$GF" "$S/outside"; printf '{"outside": true}\n' > "$S/outside"
+G=$(TWIN="$S/outside" gate_failing swap-tmp-link-stuck 2>"$S/gerr"); RC=$?
+assert_eq "a link at the temporary name that cannot be removed: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… the link stays" yes "$([ -L "$GF" ] && echo yes || echo no)"
+assert_grep "… the warning says the previous answer may still be there" "may still be there" "$(cat "$S/gerr")"
+assert_grep "… names the link that could not be removed" "a symbolic link that could not be removed" "$(cat "$S/gerr")"
+assert_grep "… and why" "Permission denied" "$(cat "$S/gerr")"
+assert_eq "… and the file it leads to keeps its content" '{"outside": true}' "$(cat "$S/outside")"
+rm -f "$GF" "$S/outside"
+# #623 r15: a regular file swapped in, at a name that cannot be removed afterwards: it is emptied, as an earlier answer
+rm -rf "$GF"
+G=$(gate_failing swap-tmp-stuck 2>"$S/gerr"); RC=$?
+assert_eq "a file at the temporary name that cannot be removed: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… it is emptied, so append reads no answer" 0 "$(wc -c < "$GF" | tr -d ' ')"
+assert_grep "… and the gate warns that the answer was not written" "answer was not written" "$(cat "$S/gerr")"
+rm -f "$GF"
+rm -rf "$GF"
+G=$(gate_failing swap-tmp-full-dir 2>"$S/gerr"); RC=$?
+assert_eq "a directory holding a file at the temporary name: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… it stays, as it is" yes "$([ -d "$GF" ] && [ -e "$GF/inside" ] && echo yes || echo no)"
+assert_grep "… and the warning says the previous answer may still be there" "may still be there" "$(cat "$S/gerr")"
+assert_grep "… naming why it could not be removed" "Directory not empty" "$(cat "$S/gerr")"     # r16
+rm -rf "$GF"
+# #623 r13: the steps that remove the earlier answer after a failed move, and those that empty it when it cannot be
+# removed, name it relative to the state directory and run in it
+steps_after_move() { python3 - "$S/steps.json" "$1" <<'EOF'
+import json, sys        # r20: a step of this kind on the gate file name after the (failed) move into that name
+steps, kind = json.load(open(sys.argv[1])), sys.argv[2]
+moves = [i for i, s in enumerate(steps) if s[0] == "replace" and "idd-all-gate-7.json" in s[1]]
+after = [i for i, s in enumerate(steps) if s[0] == kind and s[1] == ["idd-all-gate-7.json"] and moves and i > moves[0]]
+print("ok" if after else steps)
+EOF
+}
+steps_ok() { python3 - "$S/steps.json" "$C/.claude/.idd/state" "$1" <<'EOF'
+import json, os, sys
+steps, state, kind = json.load(open(sys.argv[1])), os.path.realpath(sys.argv[2]), sys.argv[3]
+here = os.stat(state)
+def placed(s):  # r21: a name without a directory, the state directory's descriptor for each end, not run inside it
+    want = {"src_dir_fd", "dst_dir_fd"} if s[0] == "replace" else {"dir_fd"}
+    return (all("/" not in n for n in s[1]) and set(s[3]) == want and os.path.realpath(s[2]) != state
+            and all(v == [here.st_dev, here.st_ino] for v in s[3].values()))
+good = any(s[0] == kind and s[1] == ["idd-all-gate-7.json"] for s in steps) and all(placed(s) for s in steps)
+print("ok" if good else steps)
+EOF
+}
+rm -f "$GF" "$S/steps.json"; printf '{"old": true}\n' > "$GF"
+G=$(OLD_AT_MOVE=1 RECORD="$S/steps.json" gate_failing replace 2>"$S/gerr"); RC=$?
+assert_eq "a failed move recorded: the earlier answer is removed" no "$([ -e "$GF" ] && echo yes || echo no)"
+assert_eq "… by a removal relative to the state directory's descriptor" ok "$(steps_ok unlink)"
+assert_eq "… after the failed move" ok "$(steps_after_move unlink)"
+rm -f "$GF" "$S/steps.json"; printf '{"old": true}\n' > "$GF"
+G=$(OLD_AT_MOVE=1 RECORD="$S/steps.json" gate_failing no-unlink 2>"$S/gerr"); RC=$?
+assert_eq "… and when it cannot be removed, it is emptied" 0 "$(wc -c < "$GF" | tr -d ' ')"
+assert_eq "… by a reopening relative to the state directory's descriptor" ok "$(steps_ok open)"
+assert_eq "… after the failed move" ok "$(steps_after_move open)"
+# #623 r17: the removal of an empty directory the move put at the name is relative to the state directory too
+rm -rf "$GF" "$S/steps.json"
+G=$(RECORD="$S/steps.json" gate_failing swap-tmp-dir 2>"$S/gerr"); RC=$?
+assert_eq "an empty directory at the name, recorded: it is removed" no "$([ -e "$GF" ] && echo yes || echo no)"
+assert_eq "… by an rmdir relative to the state directory's descriptor" ok "$(steps_ok rmdir)"
+rm -rf "$GF" "$S/steps.json"
+# #623 r17: a file put at the name after the gate saw what the move left there is not emptied
+G=$(gate_failing swap-tmp-stuck-swapped 2>"$S/gerr"); RC=$?
+assert_eq "a file put at the name between the gate's removal and its emptying: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… that file is left as it is" '{"second": true}' "$(cat "$GF")"
+assert_grep "… and the warning says the previous answer may still be there" "may still be there" "$(cat "$S/gerr")"
+rm -f "$GF"
+# #623 r18: the same, but the name could be removed a second time: the gate does not remove it by name again
+G=$(gate_failing swap-tmp-stuck-once 2>"$S/gerr"); RC=$?
+assert_eq "the name removable the second time: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… the file put there in between is left as it is" '{"second": true}' "$(cat "$GF" 2>/dev/null)"
+assert_grep "… and the warning gives why the first removal failed" "not removed: Permission denied" "$(cat "$S/gerr")"
+rm -f "$GF"
+rm -f "$GF" "$S/steps.json"
+# #623 r19: a gate that ends before its write (interrupted) leaves no earlier answer for the next block
+rm -f "$GF"; printf '{"old": true}\n' > "$GF"
+G=$(gate_failing interrupted 2>"$S/gerr"); RC=$?
+assert_eq "a gate interrupted before its write: it ends by that interrupt" 130 "$RC"
+assert_eq "… raised where the case raises it, the working directory unchanged" 1 "$(grep -c "HARNESS: the gate ended by the case's interrupt" "$S/gerr")"   # r22
+assert_eq "… and the earlier answer is gone" no "$([ -e "$GF" ] && echo yes || echo no)"
+# #623 r20, r21: --cwd relative to the directory the gate was started in, renamed while the previous answer is
+# cleared: the gate never left that directory, so it answers as without the flag and writes that answer
+rm -f "$GF"; printf '{"old": true}\n' > "$GF"
+G=$(gate_failing cwd-renamed 2>"$S/gerr"); RC=$?
+assert_eq "--cwd relative to a directory renamed during the clear: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… and the gate file holds that answer" "$G" "$(cat "$GF" 2>/dev/null)"
+assert_eq "… and the gate did not change its working directory" 0 "$(grep -c 'HARNESS' "$S/gerr")"
+# #623 r23: the state directory's descriptor fails to close, when the earlier answer is cleared and when this one is
+# written: only warnings
+rm -f "$GF"
+G=$(gate_failing close-fails 2>"$S/gerr"); RC=$?
+assert_eq "the state directory's descriptor not closing: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… the gate file holds that answer" "$G" "$(cat "$GF" 2>/dev/null)"
+assert_eq "… and the gate warns both times" 2 "$(grep -c 'could not be closed' "$S/gerr")"
+rm -f "$GF"
+# #623 r11: the move fails and the earlier answer's state cannot be read; then (r21) the platform cannot do the steps
+# relative to an open directory
+rm -f "$GF"; printf '{"old": true}\n' > "$GF"
+G=$(gate_failing no-lstat 2>"$S/gerr"); RC=$?
+assert_eq "the earlier answer's state unreadable: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_grep "… and the warning says it may still be there" "may still be there" "$(cat "$S/gerr")"
+assert_eq "… the earlier answer is as it was" '{"old": true}' "$(cat "$GF")"
+rm -f "$GF"; printf '{"old": true}\n' > "$GF"
+G=$(gate_failing no-dir-fd 2>"$S/gerr"); RC=$?
+assert_eq "no steps relative to an open directory on this platform: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_grep "… and the warning says it may still be there" "may still be there" "$(cat "$S/gerr")"
+assert_eq "… the earlier answer is as it was" '{"old": true}' "$(cat "$GF")"
+without_flag() {    # #623 r22: a platform without a flag the guarded opens need (a function: a top-level loop
+  rm -f "$GF"; printf '{"old": true}\n' > "$GF"     # would start a new scenario for run_parallel.py)
+  G=$(gate_failing "no-$1" 2>"$S/gerr"); RC=$?
+  assert_eq "a platform without $1: same stdout" "$G0" "$G"
+  assert_eq "… same exit code" "$RC0" "$RC"
+  assert_grep "… and the warning says it may still be there" "may still be there" "$(cat "$S/gerr")"
+  assert_eq "… the earlier answer is as it was" '{"old": true}' "$(cat "$GF")"
+  assert_eq "… and no temporary file is made" 0 "$(ls "$C/.claude/.idd/state" | grep -c '\.tmp$')"
+}
+without_flag O_NOFOLLOW; without_flag O_NONBLOCK; without_flag O_DIRECTORY
+rm -f "$GF"
+rm -f "$GF" "$S/twin"; printf '{"old": true}\n' > "$GF"; ln "$GF" "$S/twin"
+G=$(gate_failing no-unlink 2>"$S/gerr"); RC=$?
+assert_eq "a hard-linked previous answer: same stdout" "$G0" "$G"           # #623 r3
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… not emptied: the other path keeps its content" '{"old": true}' "$(cat "$S/twin")"
+assert_grep "… and the warning says it may still be there" "may still be there" "$(cat "$S/gerr")"
+rm -f "$GF" "$S/twin"
+assert_eq "… and leaves no temporary file" 0 "$(ls "$C/.claude/.idd/state" | grep -c '^idd-all-gate-7.json\..*\.tmp$')"
+# #623 r23: no gate run of this Example changed its working directory or tried to, and every one of them was watched:
+# the runs as a command (the counts change with the cases above)
+assert_eq "no gate run of this Example changed its working directory" 0 "$(grep -c '^MOVED' "$WATCH_LOG")"
+assert_eq "… the gate runs as a command were watched" 12 "$(grep -c '^kept command gate$' "$WATCH_LOG")"
+assert_eq "… and the runs through the failing stand-ins" 27 "$(grep -c '^kept harness ' "$WATCH_LOG")"
+CS="$WATCHED_CS"
+
 # spec: the same report read twice is one round
 pr_scenario stop-gate-rounds; init_state PR PR no no unattended early
 gate_run; gate_run
