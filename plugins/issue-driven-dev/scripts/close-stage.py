@@ -220,13 +220,16 @@ def write_gate_answer(cwd, n, result):
                         if (there.st_dev, there.st_ino) != (written.st_dev, written.st_ino):
                             # r13: removed by name whatever it is (a link is removed, not followed), so that it neither
                             # passes for this round's answer nor, as a link, blocks the next gate's write
-                            try:
-                                os.unlink(name)
-                            except OSError:
+                            if stat.S_ISDIR(there.st_mode):
                                 try:        # r14: a directory, removed when it is empty
                                     os.rmdir(name)
                                 except OSError:   # it stays, and the warning says so
                                     stuck = f"{name} is a directory that holds something and was not removed"
+                            else:
+                                try:
+                                    os.unlink(name)
+                                except OSError:   # r15: clear_old_gate_answer below empties it, after its checks
+                                    pass
                             raise Stop(f"{name} is not the file the gate wrote: the state directory was changed")
                 except BaseException:
                     if os.path.lexists(tmp):

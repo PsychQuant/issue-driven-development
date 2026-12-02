@@ -976,13 +976,28 @@ if how == "record" or os.environ.get("RECORD"):   # #623 r11, r13: every step on
             if any("idd-all-gate-" in n for n in names):
                 fds = {key: [os.fstat(v).st_dev, os.fstat(v).st_ino] for key, v in k.items()
                        if key.endswith("dir_fd") and v is not None}
-                steps.append([kind, names, os.getcwd(), fds])
+                flags = a[1] if kind == "open" and len(a) > 1 and isinstance(a[1], int) else None
+                steps.append([kind, names, os.getcwd(), fds, flags])     # r15: and the flags of an open
             return real(*a, **k)
         return step
     os.open, os.lstat = recorded("open", os.open), recorded("lstat", os.lstat)
     os.replace = recorded("replace", real_replace if how == "record" else os.replace)
     os.unlink = recorded("unlink", real_unlink if how == "record" else os.unlink)
     atexit.register(lambda: open(os.environ["RECORD"], "w").write(json.dumps(steps)))
+if how == "swap-tmp-stuck":   # #623 r15: a regular file swapped in at the temporary name, and the name cannot be
+    # removed afterwards: the checked emptying still runs
+    def swap_then_replace(src, dst, *a, **k):
+        if gate_file(dst):
+            with open("swap.tmp", "w") as fh:
+                fh.write('{"other": true}\n')
+            os.rename("swap.tmp", src)
+        return real_replace(src, dst, *a, **k)
+    os.replace = swap_then_replace
+    def no_unlink_here(path, *a, **k):
+        if gate_file(path):
+            raise PermissionError(13, "read-only directory")
+        return real_unlink(path, *a, **k)
+    os.unlink = no_unlink_here
 if how == "no-lstat":   # #623 r11: the move fails, and the earlier answer's state cannot be read
     real_lstat = os.lstat
     def no_lstat(path, *a, **k):
@@ -1090,7 +1105,9 @@ import json, os, sys
 steps, state = json.load(open(sys.argv[1])), os.path.realpath(sys.argv[2])
 here = os.stat(state)
 kinds = {s[0] for s in steps}
+made = [s for s in steps if s[0] == "open" and s[1][0].endswith(".tmp")]   # r15: made exclusively
 good = ({"open", "lstat", "replace"} <= kinds and any(s[0] == "replace" and len(s[1]) == 2 for s in steps)
+        and bool(made) and all(s[4] is not None and s[4] & os.O_CREAT and s[4] & os.O_EXCL for s in made)
         and all(all("/" not in n for n in s[1]) and os.path.realpath(s[2]) == state
                 and all(v == [here.st_dev, here.st_ino] for v in s[3].values()) for s in steps))
 print("ok" if good else steps)
@@ -1112,6 +1129,15 @@ G=$(gate_failing swap-tmp-dir 2>"$S/gerr"); RC=$?
 assert_eq "an empty directory at the temporary name: same stdout" "$G0" "$G"
 assert_eq "… same exit code" "$RC0" "$RC"
 assert_eq "… nothing is left at the name" no "$([ -e "$GF" ] || [ -L "$GF" ] && echo yes || echo no)"
+assert_grep "… and the gate warns that the answer was not written" "answer was not written" "$(cat "$S/gerr")"   # r15
+# #623 r15: a regular file swapped in, at a name that cannot be removed afterwards: it is emptied, as an earlier answer
+rm -rf "$GF"
+G=$(gate_failing swap-tmp-stuck 2>"$S/gerr"); RC=$?
+assert_eq "a file at the temporary name that cannot be removed: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… it is emptied, so append reads no answer" 0 "$(wc -c < "$GF" | tr -d ' ')"
+assert_grep "… and the gate warns that the answer was not written" "answer was not written" "$(cat "$S/gerr")"
+rm -f "$GF"
 rm -rf "$GF"
 G=$(gate_failing swap-tmp-full-dir 2>"$S/gerr"); RC=$?
 assert_eq "a directory holding a file at the temporary name: same stdout" "$G0" "$G"

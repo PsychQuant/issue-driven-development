@@ -221,7 +221,7 @@ for k, l in enumerate(lines):
         break')
 # spec-example: idd-pr-hitl-modes / the gate block has the gate write its answer
 # #623: the gate writes the file itself, through close-stage's guards; the block has no shell redirect to it
-assert_grep "the gate block asks the gate to write its answer" 'gate --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --sha "$HEAD_SHA" "${GATE_BASE[@]}" --write-answer yes' "$GCALL"
+assert_grep "the gate block asks the gate to write its answer" 'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" gate --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --sha "$HEAD_SHA" "${GATE_BASE[@]}" --write-answer yes' "$GCALL"
 assert_eq "… and does not redirect into the gate file" 0 "$(printf '%s' "$GBLOCK" | grep -c '> *"$CWD/.claude/.idd/state/idd-all-gate')"
 # #623 r12: any spelling — no command of the block names the gate file, and nothing in it writes to a file (a redirect
 # goes only to a descriptor or /dev/null, and there is no tee); comment lines are left out
@@ -231,7 +231,7 @@ code = [l for l in sys.stdin.read().splitlines() if not l.lstrip().startswith("#
 named = [l for l in code if "idd-all-gate" in l]
 written = [m.group(0) for l in code for m in re.finditer(r"[0-9]*>>?[|]?[ \t]*([^ \t;|)]*)", l)
            if not re.fullmatch(r"&([0-9]+|-)", m.group(1)) and m.group(1) != "/dev/null"]   # r14: >&word writes a file
-teed = [l for l in code if re.search(r"(^|[|;&( \t])tee([ \t]|$)", l)]
+teed = [l for l in code if re.search(r"(^|[|;&( \t])(\S*/)?tee([ \t]|$)", l)]   # r15: by a path too
 print("ok" if not (named or written or teed) else [named, written, teed])')"
 
 # spec-example: idd-pr-hitl-modes / append reads only this issue's gate file and never through a symbolic link
