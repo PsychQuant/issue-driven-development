@@ -969,6 +969,7 @@ With a stop mode, an attended run SHALL fix findings and verify again as an unat
 | `exhaustive-blocking` | `1,0,0`, `1,0,0`, `0,0,0`; incomplete | stop, no merge, reason `(1 → 1 → 1)`, to-fix counts `1 1 1` |
 | `early` | `0,1,0` then `0,0,0`; incomplete | stop, no merge, reason `(1 → 1)`, to-fix counts `1 1` |
 | `exhaustive-blocking` | `0,0,0`; not recorded | fix |
+| `exhaustive-blocking` | `0,0,0`; not recorded, while the latest read records it complete | fix |
 | no stop mode | `0,2,0`; incomplete | the round's to-fix count stays 2 |
 | `exhaustive-blocking` | `0,0,0`; complete, and the latest read records nothing about it | fix |
 
@@ -988,6 +989,7 @@ With a stop mode, an attended run SHALL fix findings and verify again as an unat
 | `exhaustive-blocking` | a complete PASS report; then the same report edited to `1 / 2 requirements addressed` (unparseable for a PASS) and read again; then edited back and read again | stop with a merge; then one round, no merge, and round 1 keeps both lines complete; then stop with a merge |
 | `exhaustive-blocking` | a report with 0 Blocking, one LOW In-scope fix finding and complete lines; then the same report edited to `1 / 2 requirements addressed` with a Rejected finding added, and read again | stop with a merge; then the latest gate result keeps a Rejected count of 1, and `next` stops without a merge, the reason naming the Rejected finding |
 | `exhaustive-blocking` | three reports in a row, each with 0 Blocking, one LOW In-scope fix finding and `1 / 2 requirements addressed` | fix, fix, then stop without a merge, the reason naming `(1 → 1 → 1)` |
+| `exhaustive-blocking` | a report with a complete coverage line and `4 / 5 reviewers completed` | the latest gate result and round 1 each record the coverage line complete and the reviewers line incomplete |
 | `exhaustive-blocking` | a report with `1 / 2 requirements addressed` and `4 / 5 reviewers completed`; then the same report edited to `1 / 1` and `6 / 6` and read again | the latest gate result and round 1 record both lines incomplete; then the latest gate result records both complete, while round 1 keeps both incomplete |
 | `exhaustive-blocking` | a report with one LOW In-scope fix finding; then the same report edited so that the finding is Blocking and read again | one round; the gate reads 1 Blocking and no LOW In-scope fix, while round 1 keeps 0 Blocking, 1 In-scope fix and 1 LOW In-scope fix |
 
@@ -1005,6 +1007,7 @@ With a stop mode, an attended run SHALL fix findings and verify again as an unat
 | `exhaustive-blocking` | `2,0,0` | incomplete | fix |
 | `exhaustive-blocking` | `0,0,0` | recorded complete, incomplete when the same report is read again | stop, no merge |
 | `exhaustive-blocking` | `0,0,0` | recorded complete, and the latest read records nothing about it | stop, no merge |
+| `exhaustive-blocking` | `0,0,0` | not recorded, while the latest read records it complete | stop, no merge |
 
 #### Scenario: The same report read twice is one round
 
