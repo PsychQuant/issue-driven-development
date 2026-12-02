@@ -226,9 +226,11 @@ assert_eq "the gate block asks the gate to write its answer" ok "$(printf '%s' "
 import shlex, sys
 cmd = sys.stdin.read().strip()
 pre = "GATE_JSON=$("
-words = shlex.split(cmd[len(pre):-1]) if cmd.startswith(pre) and cmd.endswith(")") else []
-want = ["python3", "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py", "gate", "--cwd", "$CWD", "--repo", "$GITHUB_REPO",
-        "--issue", "$N", "--sha", "$HEAD_SHA", "${GATE_BASE[@]}", "--write-answer", "yes"]
+# r17: the quotes are kept (posix=False), so "$CWD" is told from $CWD and from a literal $CWD in single quotes
+words = shlex.split(cmd[len(pre):-1], posix=False) if cmd.startswith(pre) and cmd.endswith(")") else []
+want = ["python3", "\"${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py\"", "gate", "--cwd", "\"$CWD\"", "--repo",
+        "\"$GITHUB_REPO\"", "--issue", "\"$N\"", "--sha", "\"$HEAD_SHA\"", "\"${GATE_BASE[@]}\"", "--write-answer",
+        "yes"]
 print("ok" if words == want else words or cmd)')"
 assert_eq "… and does not redirect into the gate file" 0 "$(printf '%s' "$GBLOCK" | grep -c '> *"$CWD/.claude/.idd/state/idd-all-gate')"
 # #623 r12: any spelling — no command of the block names the gate file, and nothing in it writes to a file (a redirect

@@ -201,6 +201,7 @@ def write_gate_answer(cwd, n, result):
     try:
         with inside(dfd):
             stuck = None        # r14: an entry the gate could not remove, named in the warning
+            seen = None         # r17: what the gate found at the name after the move, for the emptying
             try:
                 if os.path.islink(name):
                     raise Stop(f"{name} is a symlink — refusing to use it")
@@ -232,14 +233,16 @@ def write_gate_answer(cwd, n, result):
                                     if not stat.S_ISREG(there.st_mode):   # r16: a link, say: it stays, named
                                         kind = "a symbolic link" if stat.S_ISLNK(there.st_mode) else "an entry"
                                         stuck = f"{name} is {kind} that could not be removed ({err.strerror or err})"
-                                    # r15: a regular file is emptied by clear_old_gate_answer below, after its checks
+                                    # r15: a regular file is emptied by clear_old_gate_answer below, after its checks,
+                                    # against what was seen here (r17)
+                                    seen = there
                             raise Stop(f"{name} is not the file the gate wrote: the state directory was changed")
                 except BaseException:
                     if os.path.lexists(tmp):
                         os.unlink(tmp)
                     raise
             except Exception as exc:
-                warn(exc, stuck or clear_old_gate_answer(name))
+                warn(exc, stuck or clear_old_gate_answer(name, seen))
     except Exception as exc:    # the directory could not be entered or left
         warn(exc, unchecked)
     finally:
@@ -266,14 +269,16 @@ def invalidate_gate_answer(cwd, n):
         os.close(dfd)
 
 
-def clear_old_gate_answer(name):
+def clear_old_gate_answer(name, seen=None):
     """After a failed write, inside the state directory: remove the previous answer, or else empty it, so append
     reads none (#623 r1). Removal goes by name: whatever is at the name then is removed, an entry of this directory
     and never another path's content (#623 r8); emptying changes the file itself, so it is checked first. Returns None when nothing old is left to read, else why it may still be there. A link or
     anything but a regular file at the name is left alone: append does not read those. Emptying opens the file
     first and checks the open file, a regular file with one link (#623 r2: a hard link would empty another path)."""
+    # #623 r17: `seen` is what the gate found at the name after its move; the emptying compares against that, not
+    # against a new look, so a file put at the name since then is not emptied
     try:
-        st = os.lstat(name)
+        st = seen if seen is not None else os.lstat(name)
     except FileNotFoundError:
         return None
     except OSError as exc:      # #623 r2: a state that cannot be read is not "no old answer"

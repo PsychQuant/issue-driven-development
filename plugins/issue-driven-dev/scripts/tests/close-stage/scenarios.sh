@@ -982,6 +982,7 @@ if how == "record" or os.environ.get("RECORD"):   # #623 r11, r13: every step on
         return step
     os.open, os.lstat = recorded("open", os.open), recorded("lstat", os.lstat)
     os.replace = recorded("replace", real_replace if how == "record" else os.replace)
+    os.rmdir = recorded("rmdir", os.rmdir)          # r17: a directory the move put at the name
     os.unlink = recorded("unlink", real_unlink if how == "record" else os.unlink)
     atexit.register(lambda: open(os.environ["RECORD"], "w").write(json.dumps(steps)))
 if how == "swap-tmp-link-stuck":   # #623 r16: a link swapped in, and the name cannot be removed afterwards
@@ -996,6 +997,26 @@ if how == "swap-tmp-link-stuck":   # #623 r16: a link swapped in, and the name c
             raise PermissionError(13, "Permission denied")
         return real_unlink(path, *a, **k)
     os.unlink = no_unlink_link
+if how == "swap-tmp-stuck-swapped":   # #623 r17: as swap-tmp-stuck, and another file is put at the name between the
+    # gate's removal and its emptying: the emptying must compare against what the gate saw, and leave this one alone
+    def swap_then_replace_s(src, dst, *a, **k):
+        if gate_file(dst):
+            with open("swap.tmp", "w") as fh:
+                fh.write('{"other": true}\n')
+            os.rename("swap.tmp", src)
+        return real_replace(src, dst, *a, **k)
+    os.replace = swap_then_replace_s
+    refused = []
+    def no_unlink_then_swap(path, *a, **k):
+        if gate_file(path):
+            if not refused:
+                with open("second.tmp", "w") as fh:
+                    fh.write('{"second": true}\n')
+                os.rename("second.tmp", path)
+            refused.append(path)
+            raise PermissionError(13, "Permission denied")
+        return real_unlink(path, *a, **k)
+    os.unlink = no_unlink_then_swap
 if how == "swap-tmp-stuck":   # #623 r15: a regular file swapped in at the temporary name, and the name cannot be
     # removed afterwards: the checked emptying still runs
     def swap_then_replace(src, dst, *a, **k):
@@ -1189,6 +1210,19 @@ rm -f "$GF" "$S/steps.json"; printf '{"old": true}\n' > "$GF"
 G=$(RECORD="$S/steps.json" gate_failing no-unlink 2>"$S/gerr"); RC=$?
 assert_eq "… and when it cannot be removed, it is emptied" 0 "$(wc -c < "$GF" | tr -d ' ')"
 assert_eq "… by a reopening relative to the state directory, run in it" ok "$(steps_ok open)"
+# #623 r17: the removal of an empty directory the move put at the name is relative to the state directory too
+rm -rf "$GF" "$S/steps.json"
+G=$(RECORD="$S/steps.json" gate_failing swap-tmp-dir 2>"$S/gerr"); RC=$?
+assert_eq "an empty directory at the name, recorded: it is removed" no "$([ -e "$GF" ] && echo yes || echo no)"
+assert_eq "… by an rmdir relative to the state directory, run in it" ok "$(steps_ok rmdir)"
+rm -rf "$GF" "$S/steps.json"
+# #623 r17: a file put at the name after the gate saw what the move left there is not emptied
+G=$(gate_failing swap-tmp-stuck-swapped 2>"$S/gerr"); RC=$?
+assert_eq "a file put at the name between the gate's removal and its emptying: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… that file is left as it is" '{"second": true}' "$(cat "$GF")"
+assert_grep "… and the warning says the previous answer may still be there" "may still be there" "$(cat "$S/gerr")"
+rm -f "$GF"
 rm -f "$GF" "$S/steps.json"
 # #623 r11: the move fails and the earlier answer's state cannot be read; then the directory cannot be entered
 rm -f "$GF"; printf '{"old": true}\n' > "$GF"
