@@ -1184,6 +1184,9 @@ def gate_file(path):                # only the gate's answer fails: the round re
     return os.path.basename(str(path)) == f"idd-all-gate-{n}.json"
 def refuse(src, dst, *a, **k):
     if gate_file(dst):
+        if os.environ.get("OLD_AT_MOVE"):   # r20: an earlier answer at the name when the move fails, after the gate
+            with open(dst, "w") as fh:       # cleared the one there before the report: the cleanup after the failure
+                fh.write('{"old": true}\n')  # has to deal with it
         raise OSError(28, "disk full")
     return real_replace(src, dst, *a, **k)
 os.replace = refuse
@@ -1330,6 +1333,18 @@ if how == "swapped-removed":   # #623 r8: another file, linked outside, put at t
             os.rename("swap.tmp", path)
         return real_unlink(path, *a, **k)
     os.unlink = swap_then_remove
+renamed = []
+if how == "cwd-renamed":   # #623 r20: --cwd relative to a directory that can be searched but not listed, which is
+    # renamed while the gate clears the previous answer before reading the report: the gate has to come back to it
+    os.replace = real_replace           # the write itself does not fail here
+    xdir = os.path.join(os.path.dirname(cwd), "xcwd")
+    os.mkdir(xdir); os.chdir(xdir); cwd = os.path.relpath(cwd, xdir); os.chmod(xdir, 0o311)
+    real_clear = cs.clear_old_gate_answer
+    def clear_then_rename(*a, **k):
+        if not renamed:
+            renamed.append(xdir + ".moved"); os.rename(xdir, renamed[0])
+        return real_clear(*a, **k)
+    cs.clear_old_gate_answer = clear_then_rename
 if how == "interrupted":   # #623 r19: the gate ends before its write (an interrupt, as a signal would)
     def interrupt(*a, **k):
         raise KeyboardInterrupt
@@ -1346,27 +1361,31 @@ if how == "swapped":       # #623 r7: the unlink fails after another file was pu
 out, err = io.StringIO(), io.StringIO()
 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
     rc = cs.cmd_gate(["--cwd", cwd, "--repo", repo, "--issue", n, "--sha", sha, "--base", base, "--write-answer", "yes"])
-sys.stdout.write(out.getvalue()); sys.stderr.write(err.getvalue()); sys.exit(rc)
+sys.stdout.write(out.getvalue()); sys.stderr.write(err.getvalue())
+if renamed:                             # r20: the directory made for the cwd-renamed case goes
+    os.chdir("/"); os.chmod(renamed[0], 0o755); os.rmdir(renamed[0])
+sys.exit(rc)
 EOF
 }
 rm -f "$GF"; printf '{"old": true}\n' > "$GF"
-G=$(gate_failing replace 2>"$S/gerr"); RC=$?
+G=$(OLD_AT_MOVE=1 gate_failing replace 2>"$S/gerr"); RC=$?
 assert_eq "a failed write: the gate answers on stdout exactly as without the flag" "$G0" "$G"
 assert_eq "… with the same exit code" "$RC0" "$RC"
 assert_grep "… and warns" "answer was not written" "$(cat "$S/gerr")"
 assert_eq "a failed write removes the previous answer" no "$([ -e "$GF" ] && echo yes || echo no)"
 printf '{"old": true}\n' > "$GF"
-G=$(gate_failing no-unlink 2>"$S/gerr"); RC=$?
+G=$(OLD_AT_MOVE=1 gate_failing no-unlink 2>"$S/gerr"); RC=$?
 assert_eq "a failed write that cannot remove the previous answer: same stdout" "$G0" "$G"
 assert_eq "… same exit code" "$RC0" "$RC"
 assert_eq "… and the previous answer is emptied, so append reads none" 0 "$(wc -c < "$GF" | tr -d ' ')"
 assert_grep "… it warns that the answer was not written" "answer was not written" "$(cat "$S/gerr")"
 assert_eq "… and not that the previous one is still there" 0 "$(grep -c 'may still be there' "$S/gerr")"
 printf '{"old": true}\n' > "$GF"
-G=$(gate_failing neither 2>"$S/gerr"); RC=$?
+G=$(OLD_AT_MOVE=1 gate_failing neither 2>"$S/gerr"); RC=$?
 assert_eq "neither removed nor emptied: same stdout" "$G0" "$G"
 assert_eq "… same exit code" "$RC0" "$RC"
 assert_grep "… and the warning says the previous answer may still be there" "may still be there" "$(cat "$S/gerr")"
+assert_eq "… in the warning about the failed write itself" 1 "$(grep -c 'answer was not written.*may still be there' "$S/gerr")"
 rm -f "$GF"; printf '{"old": true}\n' > "$GF"
 G=$(gate_failing swapped 2>"$S/gerr"); RC=$?
 assert_eq "another file put at the name before emptying: same stdout" "$G0" "$G"
@@ -1463,6 +1482,14 @@ assert_grep "… naming why it could not be removed" "Directory not empty" "$(ca
 rm -rf "$GF"
 # #623 r13: the steps that remove the earlier answer after a failed move, and those that empty it when it cannot be
 # removed, name it relative to the state directory and run in it
+steps_after_move() { python3 - "$S/steps.json" "$1" <<'EOF'
+import json, sys        # r20: a step of this kind on the gate file name after the (failed) move into that name
+steps, kind = json.load(open(sys.argv[1])), sys.argv[2]
+moves = [i for i, s in enumerate(steps) if s[0] == "replace" and "idd-all-gate-7.json" in s[1]]
+after = [i for i, s in enumerate(steps) if s[0] == kind and s[1] == ["idd-all-gate-7.json"] and moves and i > moves[0]]
+print("ok" if after else steps)
+EOF
+}
 steps_ok() { python3 - "$S/steps.json" "$C/.claude/.idd/state" "$1" <<'EOF'
 import json, os, sys
 steps, state, kind = json.load(open(sys.argv[1])), os.path.realpath(sys.argv[2]), sys.argv[3]
@@ -1474,13 +1501,15 @@ print("ok" if good else steps)
 EOF
 }
 rm -f "$GF" "$S/steps.json"; printf '{"old": true}\n' > "$GF"
-G=$(RECORD="$S/steps.json" gate_failing replace 2>"$S/gerr"); RC=$?
+G=$(OLD_AT_MOVE=1 RECORD="$S/steps.json" gate_failing replace 2>"$S/gerr"); RC=$?
 assert_eq "a failed move recorded: the earlier answer is removed" no "$([ -e "$GF" ] && echo yes || echo no)"
 assert_eq "… by a removal relative to the state directory, run in it" ok "$(steps_ok unlink)"
+assert_eq "… after the failed move" ok "$(steps_after_move unlink)"
 rm -f "$GF" "$S/steps.json"; printf '{"old": true}\n' > "$GF"
-G=$(RECORD="$S/steps.json" gate_failing no-unlink 2>"$S/gerr"); RC=$?
+G=$(OLD_AT_MOVE=1 RECORD="$S/steps.json" gate_failing no-unlink 2>"$S/gerr"); RC=$?
 assert_eq "… and when it cannot be removed, it is emptied" 0 "$(wc -c < "$GF" | tr -d ' ')"
 assert_eq "… by a reopening relative to the state directory, run in it" ok "$(steps_ok open)"
+assert_eq "… after the failed move" ok "$(steps_after_move open)"
 # #623 r17: the removal of an empty directory the move put at the name is relative to the state directory too
 rm -rf "$GF" "$S/steps.json"
 G=$(RECORD="$S/steps.json" gate_failing swap-tmp-dir 2>"$S/gerr"); RC=$?
@@ -1507,6 +1536,13 @@ rm -f "$GF"; printf '{"old": true}\n' > "$GF"
 G=$(gate_failing interrupted 2>"$S/gerr"); RC=$?
 assert_eq "a gate interrupted before its write: it does not end with 0" yes "$([ "$RC" -ne 0 ] && echo yes || echo no)"
 assert_eq "… and the earlier answer is gone" no "$([ -e "$GF" ] && echo yes || echo no)"
+# #623 r20: --cwd relative to a directory that can be searched but not listed, renamed while the previous answer is
+# cleared: the gate comes back to that directory, so it answers as without the flag and writes that answer
+rm -f "$GF"; printf '{"old": true}\n' > "$GF"
+G=$(gate_failing cwd-renamed 2>"$S/gerr"); RC=$?
+assert_eq "--cwd relative to a search-only directory renamed during the clear: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… and the gate file holds that answer" "$G" "$(cat "$GF" 2>/dev/null)"
 rm -f "$GF"
 # #623 r11: the move fails and the earlier answer's state cannot be read; then the directory cannot be entered
 rm -f "$GF"; printf '{"old": true}\n' > "$GF"

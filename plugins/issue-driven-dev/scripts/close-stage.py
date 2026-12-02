@@ -162,8 +162,16 @@ def inside(dfd):
     no dir_fd on every platform, #623 r2); the previous directory is restored afterwards."""
     try:
         back = os.open(".", os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-    except OSError:             # #623 r3: a directory that can be searched but not read is returned to by its path
-        back = os.getcwd()
+    except OSError:
+        back = None
+        search = getattr(os, "O_PATH", 0) or getattr(os, "O_SEARCH", 0)
+        if search:      # #623 r20: search permission is enough where the platform can open a directory for it, so the
+            try:        # gate comes back to this directory even when it is renamed meanwhile
+                back = os.open(".", search | getattr(os, "O_DIRECTORY", 0))
+            except OSError:
+                pass
+        if back is None:    # #623 r3: elsewhere a directory that can be searched but not read is returned to by its path
+            back = os.getcwd()
     try:
         os.fchdir(dfd)
         yield
