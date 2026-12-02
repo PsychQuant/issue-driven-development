@@ -64,6 +64,13 @@ if extract idd-all; then
   check idd-all "$SHOW" "review=--review stop= pr=--no-pr cwd=/tmp/y" --cwd /tmp/y '#5' --no-pr --review
   check idd-all "$SHOW" "ABORT: --stop needs a value: early, exhaustive-blocking or exhaustive-all" '#5' --stop --review
   check idd-all "$SHOW" "ABORT: Conflicting flags: '--pr' and '--no-pr' both passed. Pick one." '#5' --pr --no-pr
+  # #598 round 1: the flags that choose the mode, read when they come last; --stop twice, in either spelling
+  SHOW2='echo "chain=$IN_CHAIN pr=$PR_FLAG stop=$STOP_FLAG"'
+  check idd-all "$SHOW2" "chain=1 pr= stop=" '#5' --in-chain
+  check idd-all "$SHOW2" "chain= pr=--no-pr stop=" '#5' --no-pr
+  STOP_TWICE="ABORT: --stop was given more than once; give one of early, exhaustive-blocking or exhaustive-all"
+  check idd-all "$SHOW2" "$STOP_TWICE" '#5' --stop=early --stop early
+  check idd-all "$SHOW2" "$STOP_TWICE" '#5' --stop early --stop=early
 fi
 
 echo "── idd-all-chain Step 0.1"
@@ -80,6 +87,9 @@ if extract idd-clarify; then
   check idd-clarify "$SHOW" "n=8 action=resolved row=2 reason=checked cwd=" '#8' --status resolved=2,checked
   check idd-clarify "$SHOW" "n=8 action= row= reason= cwd=/tmp/x" --cwd=/tmp/x '#8'
   check idd-clarify "$SHOW" "n=8 action=dismissed row=3 reason= cwd=" '#8' --status dismissed=3
+  check idd-clarify "$SHOW" "n=8 action= row= reason= cwd=/tmp/x" '#8' --cwd /tmp/x     # #598 round 1: --cwd <value>
+  # a value that would be read as an issue number if --cwd did not take it: the value is taken, not read again
+  check idd-clarify "$SHOW" "n=8 action= row= reason= cwd=#scratch" '#8' --cwd '#scratch'
 fi
 
 echo
