@@ -933,6 +933,7 @@ round1() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["roun
 assert_eq "… and round 1 records the reviewers line incomplete" False "$(round1 reviewers_complete)"
 verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover" "## Verify: #7 — round 2"; gate_run
 assert_eq "… still after round 2 replaced the latest read" False "$(round1 reviewers_complete)"
+assert_eq "… round 2 was recorded, and the latest read is its report" "2 yes" "$(rounds_len) $(python3 -c 'import json,sys; st = json.load(open(sys.argv[1])); print("yes" if st["last_gate"]["report_id"] == st["rounds"][-1]["report_id"] else "no")' "$C/.claude/.idd/state/idd-all-run-7.json")"   # #607 r11
 
 # #607 r4: a latest read written by a gate from before #607 (no coverage field) is what next answered from; when the
 # gate replaces it, round 1 keeps it incomplete, so early compares 2 → 1 (fix), not 1 → 1 (stop and merge)
@@ -952,6 +953,21 @@ assert_eq "… round 2 complete with the same MEDIUM: 2 → 1, fix" fix "$(nx de
 assert_eq "… each round's to-fix count" "2 1" "$(round_to_fix)"
 assert_eq "… and round 1 records the coverage line incomplete" False "$(round1 coverage_complete)"
 assert_eq "… and the reviewers line too" False "$(round1 reviewers_complete)"      # #607 r7
+# #607 r11: the same report read again replaces a latest read from a gate before #607 (neither line): round 1 keeps
+# both lines incomplete, so next does not merge
+pr_scenario stop-gate-old-last-reread; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run
+python3 - "$C/.claude/.idd/state/idd-all-run-7.json" <<'EOF'
+import json, sys        # the latest read as a gate from before #607 writes it: without the two lines
+st = json.load(open(sys.argv[1]))
+for key in ("coverage_complete", "reviewers_complete"):
+    st["last_gate"].pop(key, None)
+json.dump(st, open(sys.argv[1], "w"))
+EOF
+gate_run; next_run
+assert_eq "an old gate's latest read, then the same report read again: still one round" 1 "$(rounds_len)"
+assert_eq "… round 1 keeps both lines incomplete" "False False" "$(round1 coverage_complete) $(round1 reviewers_complete)"
+assert_eq "… and next does not merge" False "$(nx merge)"
 # #607 r5: the same report read again as unparseable says nothing about either line: the round keeps both, and once
 # the report reads as before, next merges again
 pr_scenario stop-gate-reread-unparseable; init_state PR PR no no unattended exhaustive-blocking
