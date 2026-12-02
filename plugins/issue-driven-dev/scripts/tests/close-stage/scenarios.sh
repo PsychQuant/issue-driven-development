@@ -1314,9 +1314,16 @@ if how == "no-lstat":   # #623 r11: the move fails, and the earlier answer's sta
     os.lstat = no_lstat
 if how == "no-dir-fd":  # #623 r21: a platform that cannot do these steps relative to an open directory (before
     os.supports_dir_fd = set()      # r21, r11: the state directory opened but not entered): nothing is written or removed
+if how in ("no-O_NOFOLLOW", "no-O_NONBLOCK", "no-O_DIRECTORY"):    # #623 r22: a platform without one of the flags the
+    delattr(os, how[3:])            # guarded opens need: nothing is written or removed there either
 if how == "link-after-check":   # #623 r10: a symbolic link put at the name right after the check finds none there
     import traceback
-    os.replace = real_replace   # the write itself does not fail here
+    def replace_seeing_the_name(src, dst, *a, **k):     # the write itself does not fail here; r22: what is at the
+        if gate_file(dst):                              # name at the moment of the move is written down
+            sys.stderr.write("HARNESS: at the move the name is "
+                             + ("the planted link\n" if os.path.islink(sd(dst)) else "not a link\n"))
+        return real_replace(src, dst, *a, **k)
+    os.replace = replace_seeing_the_name
     real_lstat_c, planted = os.lstat, []
     def check_then_plant(path, *a, **k):    # r21: the check is the write's first look at the name (an lstat relative
         try:                                # to the state directory); the look that clears the earlier answer before
@@ -1327,7 +1334,6 @@ if how == "link-after-check":   # #623 r10: a symbolic link put at the name righ
                 planted.append(path)
                 if not os.path.lexists(sd(path)):
                     os.symlink(os.environ["TWIN"], sd(path))
-                    sys.stderr.write("HARNESS: link planted after the check\n")
     os.lstat = check_then_plant
 if how == "swapped-removed":   # #623 r8: another file, linked outside, put at the name; then the unlink succeeds
     def swap_then_remove(path, *a, **k):
@@ -1348,8 +1354,10 @@ if how == "cwd-renamed":   # #623 r20, r21: --cwd relative to the directory the 
             renamed.append(xdir + ".moved"); os.rename(xdir, renamed[0])
         return real_clear(*a, **k)
     cs.clear_old_gate_answer = clear_then_rename
+interrupted = []
 if how == "interrupted":   # #623 r19: the gate ends before its write (an interrupt, as a signal would)
     def interrupt(*a, **k):
+        interrupted.append(1)
         raise KeyboardInterrupt
     cs.judge_report = interrupt
 if how == "swapped":       # #623 r7: the unlink fails after another file was put at the name
@@ -1371,13 +1379,23 @@ def refuse_move(kind):
     return refused
 os.chdir, os.fchdir = refuse_move("chdir"), refuse_move("fchdir")
 out, err = io.StringIO(), io.StringIO()
-with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-    rc = cs.cmd_gate(["--cwd", cwd, "--repo", repo, "--issue", n, "--sha", sha, "--base", base, "--write-answer", "yes"])
+ended_by = None
+try:
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        rc = cs.cmd_gate(["--cwd", cwd, "--repo", repo, "--issue", n, "--sha", sha, "--base", base, "--write-answer", "yes"])
+except BaseException as exc:    # r22: a gate that ends by an exception gets the same checks as one that returns
+    ended_by, rc = exc, 98
 sys.stdout.write(out.getvalue()); sys.stderr.write(err.getvalue())
 ended = os.stat(".")
 if moved or (ended.st_dev, ended.st_ino) != (started.st_dev, started.st_ino):
     sys.stderr.write(f"HARNESS: the gate changed its working directory ({', '.join(moved) or 'it ended elsewhere'})\n")
     rc = 97
+elif ended_by is not None:
+    if how == "interrupted" and isinstance(ended_by, KeyboardInterrupt) and interrupted:
+        sys.stderr.write("HARNESS: the gate ended by the case's interrupt, while reading the report\n")
+        rc = 130    # as the interpreter ends on an interrupt
+    else:           # anything else is this harness's failure or the gate's, not the case's expected end
+        sys.stderr.write(f"HARNESS: the gate ended by {ended_by.__class__.__name__}: {ended_by}\n")
 if renamed:                             # r20: the directory made for the cwd-renamed case goes
     real_chdir("/"); os.rmdir(renamed[0])
 sys.exit(rc)
@@ -1426,7 +1444,7 @@ assert_eq "… readable by the owner only" 600 "$(python3 -c 'import os,sys; pri
 assert_eq "… the file the link led to keeps its content" '{"outside": true}' "$(cat "$S/outside")"
 assert_eq "… and no temporary file is left" 0 "$(ls "$C/.claude/.idd/state" | grep -c '\.tmp$')"
 assert_eq "… and the gate does not warn" 0 "$(grep -c 'answer was not written' "$S/gerr")"
-assert_eq "… and the link was there when the move ran" 1 "$(grep -c 'HARNESS: link planted after the check' "$S/gerr")"   # r21
+assert_eq "… and the name was that link at the moment of the move" 1 "$(grep -c 'HARNESS: at the move the name is the planted link' "$S/gerr")"   # r21, r22
 rm -f "$S/outside"
 # #623 r11: another file put at the temporary name just before the move is not published as this round's answer
 rm -f "$GF"
@@ -1556,7 +1574,8 @@ rm -f "$GF" "$S/steps.json"
 # #623 r19: a gate that ends before its write (interrupted) leaves no earlier answer for the next block
 rm -f "$GF"; printf '{"old": true}\n' > "$GF"
 G=$(gate_failing interrupted 2>"$S/gerr"); RC=$?
-assert_eq "a gate interrupted before its write: it does not end with 0" yes "$([ "$RC" -ne 0 ] && echo yes || echo no)"
+assert_eq "a gate interrupted before its write: it ends by that interrupt" 130 "$RC"
+assert_eq "… raised where the case raises it, the working directory unchanged" 1 "$(grep -c "HARNESS: the gate ended by the case's interrupt" "$S/gerr")"   # r22
 assert_eq "… and the earlier answer is gone" no "$([ -e "$GF" ] && echo yes || echo no)"
 # #623 r20, r21: --cwd relative to the directory the gate was started in, renamed while the previous answer is
 # cleared: the gate never left that directory, so it answers as without the flag and writes that answer
@@ -1581,6 +1600,16 @@ assert_eq "no steps relative to an open directory on this platform: same stdout"
 assert_eq "… same exit code" "$RC0" "$RC"
 assert_grep "… and the warning says it may still be there" "may still be there" "$(cat "$S/gerr")"
 assert_eq "… the earlier answer is as it was" '{"old": true}' "$(cat "$GF")"
+without_flag() {    # #623 r22: a platform without a flag the guarded opens need (a function: a top-level loop
+  rm -f "$GF"; printf '{"old": true}\n' > "$GF"     # would start a new scenario for run_parallel.py)
+  G=$(gate_failing "no-$1" 2>"$S/gerr"); RC=$?
+  assert_eq "a platform without $1: same stdout" "$G0" "$G"
+  assert_eq "… same exit code" "$RC0" "$RC"
+  assert_grep "… and the warning says it may still be there" "may still be there" "$(cat "$S/gerr")"
+  assert_eq "… the earlier answer is as it was" '{"old": true}' "$(cat "$GF")"
+  assert_eq "… and no temporary file is made" 0 "$(ls "$C/.claude/.idd/state" | grep -c '\.tmp$')"
+}
+without_flag O_NOFOLLOW; without_flag O_NONBLOCK; without_flag O_DIRECTORY
 rm -f "$GF"
 rm -f "$GF" "$S/twin"; printf '{"old": true}\n' > "$GF"; ln "$GF" "$S/twin"
 G=$(gate_failing no-unlink 2>"$S/gerr"); RC=$?

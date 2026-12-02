@@ -100,7 +100,7 @@ def gate_answer(a):
                 mine = os.fstat(dfd)
                 if (given.st_dev, given.st_ino) != (mine.st_dev, mine.st_ino):
                     return None, not_this
-                fd = os.open(name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0),
+                fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,     # r22: open_state_dir has checked both exist
                              dir_fd=dfd)
             finally:
                 os.close(dfd)

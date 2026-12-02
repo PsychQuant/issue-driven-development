@@ -137,6 +137,7 @@ def gate_answer_path(cwd, n):
 # What the gate's answer needs done relative to an open directory (os.lstat goes with os.stat, os.replace with
 # os.rename), by name: a caller may have wrapped the functions themselves
 DIR_FD_STEPS = {"open", "stat", "unlink", "rmdir", "rename"}
+OPEN_FLAGS = ("O_NOFOLLOW", "O_DIRECTORY", "O_NONBLOCK")     # checked by open_state_dir before any of them is used
 
 
 def open_state_dir(cwd):
@@ -147,12 +148,17 @@ def open_state_dir(cwd):
     # working directory; a platform that cannot do one of them that way does none of them
     if not DIR_FD_STEPS <= {getattr(step, "__name__", "") for step in os.supports_dir_fd}:
         raise Stop("this platform cannot work relative to an open directory")
+    # #623 r22: nor is anything done where a flag the guarded opens rely on is missing — without O_NOFOLLOW a link is
+    # followed, without O_DIRECTORY a path component need not be a directory, without O_NONBLOCK a FIFO is waited on
+    missing = [flag for flag in OPEN_FLAGS if not getattr(os, flag, 0)]
+    if missing:
+        raise Stop(f"this platform has no {', '.join(missing)}")
     # #623 r5: search permission is enough where the platform can open a directory for it (O_PATH on Linux, O_SEARCH
     # on macOS), so an ancestor that can be passed through but not listed does not stop the gate; elsewhere every
     # directory on the path has to be readable
     search = getattr(os, "O_PATH", 0) or getattr(os, "O_SEARCH", 0) or os.O_RDONLY
-    flags = search | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(os.sep, search | getattr(os, "O_DIRECTORY", 0))
+    flags = search | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(os.sep, search | os.O_DIRECTORY)
     try:
         for part in path.split(os.sep):
             if part:
@@ -206,7 +212,7 @@ def write_gate_answer(cwd, n, result):
                 raise Stop(f"{name} is a symlink — refusing to use it")
             # a relative name made exclusively, never a path resolved again (#623 r3: mkstemp makes `.` absolute)
             tmp = f"{name}.{secrets.token_hex(8)}.tmp"
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600, dir_fd=dfd)
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as fh:     # r5: owns the descriptor before fchmod
                     os.fchmod(fh.fileno(), 0o600)   # #623 r4: the umask must not take the owner's read away
@@ -292,7 +298,7 @@ def clear_old_gate_answer(dfd, name, seen=None, removing=None):
             removing = f"not removed: {exc.strerror or exc}"
     removing = removing or "not removed"
     try:
-        fd = os.open(name, os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), dir_fd=dfd)
+        fd = os.open(name, os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
     except OSError as exc:
         return f"{removing}; not emptied: {exc.strerror or exc}"
     try:

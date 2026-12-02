@@ -521,6 +521,23 @@ EOF
 assert_grep "a Stop from the second check: append says the state directory cannot be used" "cannot be used" "$OUT"
 assert_grep "… and ends normally" "RC 0" "$OUT"
 assert_eq "… with no record" 0 "$(lines "$T/rec-stop.jsonl")"
+# #623 r22: a platform without O_NOFOLLOW or O_NONBLOCK cannot refuse a link or a FIFO at the name: the state
+# directory is not used there, and no record is written
+for FLAG in O_NOFOLLOW O_NONBLOCK; do
+OUT=$(python3 - "$LOG" "$T/g1" "$REPO" "$GA" "$GD/idd-all-gate-41.json" "$T" "$FLAG" <<'EOF' 2>&1
+import importlib.util, os, sys
+log, cwd, repo, answer, path, tmp, flag = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("sml", log); sml = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sml)
+delattr(os, flag)
+os.environ["IDD_STOP_LOG"] = os.path.join(tmp, f"rec-{flag}.jsonl")
+print("RC", sml.main(["append", "--cwd", cwd, "--repo", repo, "--issue", "41", "--answer", answer, "--gate-file", path]))
+EOF
+)
+assert_grep "a platform without $FLAG: append says the state directory cannot be used" "cannot be used" "$OUT"
+assert_grep "… and ends normally" "RC 0" "$OUT"
+assert_eq "… with no record" 0 "$(lines "$T/rec-$FLAG.jsonl")"
+done
 # spec-example: idd-pr-hitl-modes / a gate file whose type cannot be read is not kept open
 # #623 r10: fstat of the opened gate file fails: its descriptor is closed, and append says the file cannot be read
 OUT=$(python3 - "$LOG" "$T/g1" "$REPO" "$GA" "$GD/idd-all-gate-41.json" "$T" <<'EOF' 2>&1
