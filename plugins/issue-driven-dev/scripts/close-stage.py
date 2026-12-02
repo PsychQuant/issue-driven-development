@@ -574,6 +574,8 @@ def cmd_gate(argv):
             invalidate_gate_answer(one["--cwd"], one["--issue"])
         return usage("gate needs --cwd --repo --issue and --sha (40 lowercase hex digits), optionally --base, "
                      "--read-only yes and --write-answer yes")
+    if "--write-answer" in a:     # #623 r19: the previous answer goes before the report is read, so a gate that ends
+        invalidate_gate_answer(a["--cwd"], a["--issue"])   # before its write (interrupted, killed) leaves none
     since = run_id = None
     try:
         ident = run_identity(a["--cwd"], a["--issue"])   # the run this gate reads for; the record is written for it only

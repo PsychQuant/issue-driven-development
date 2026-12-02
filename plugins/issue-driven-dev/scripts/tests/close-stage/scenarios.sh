@@ -1308,13 +1308,12 @@ if how == "no-lstat":   # #623 r11: the move fails, and the earlier answer's sta
     os.lstat = no_lstat
 if how == "no-fchdir":  # #623 r11: the state directory is opened but cannot be entered
     import traceback
-    real_fchdir, entered = os.fchdir, []
-    def first_fails(fd):
-        if not entered and any(f.name == "write_gate_answer" for f in traceback.extract_stack()):
-            entered.append(fd)
+    real_fchdir = os.fchdir
+    def never_entered(fd):   # r19: also when the gate clears the previous answer before reading the report
+        if any(f.name in ("write_gate_answer", "invalidate_gate_answer") for f in traceback.extract_stack()):
             raise PermissionError(13, "permission denied")
         return real_fchdir(fd)
-    os.fchdir = first_fails
+    os.fchdir = never_entered
 if how == "link-after-check":   # #623 r10: a symbolic link put at the name right after the check finds none there
     os.replace = real_replace   # the write itself does not fail here
     real_islink = os.path.islink
@@ -1331,6 +1330,10 @@ if how == "swapped-removed":   # #623 r8: another file, linked outside, put at t
             os.rename("swap.tmp", path)
         return real_unlink(path, *a, **k)
     os.unlink = swap_then_remove
+if how == "interrupted":   # #623 r19: the gate ends before its write (an interrupt, as a signal would)
+    def interrupt(*a, **k):
+        raise KeyboardInterrupt
+    cs.judge_report = interrupt
 if how == "swapped":       # #623 r7: the unlink fails after another file was put at the name
     def swap_then_refuse(path, *a, **k):
         if gate_file(path):
@@ -1499,6 +1502,12 @@ assert_eq "… the file put there in between is left as it is" '{"second": true}
 assert_grep "… and the warning gives why the first removal failed" "not removed: Permission denied" "$(cat "$S/gerr")"
 rm -f "$GF"
 rm -f "$GF" "$S/steps.json"
+# #623 r19: a gate that ends before its write (interrupted) leaves no earlier answer for the next block
+rm -f "$GF"; printf '{"old": true}\n' > "$GF"
+G=$(gate_failing interrupted 2>"$S/gerr"); RC=$?
+assert_eq "a gate interrupted before its write: it does not end with 0" yes "$([ "$RC" -ne 0 ] && echo yes || echo no)"
+assert_eq "… and the earlier answer is gone" no "$([ -e "$GF" ] && echo yes || echo no)"
+rm -f "$GF"
 # #623 r11: the move fails and the earlier answer's state cannot be read; then the directory cannot be entered
 rm -f "$GF"; printf '{"old": true}\n' > "$GF"
 G=$(gate_failing no-lstat 2>"$S/gerr"); RC=$?

@@ -268,8 +268,16 @@ esac
 EOF
 chmod +x "$RB/bin/stub"
 for c in gh git jq python3; do ln -s stub "$RB/bin/$c"; done
-(cd "$RB/cwd" && env -i PATH="$RB/bin" HOME="$RB/home" CALLS="$RB/calls" CWD="$RB/cwd" N=41 GITHUB_REPO=o/r \
-  CLAUDE_PLUGIN_ROOT=/plugin /bin/bash -c "$GBLOCK") >"$RB/out" 2>"$RB/err"; RBRC=$?
+# r19: bash's DEBUG trap, inherited by command substitutions (set -T), records every command the block runs, by
+# any path; the directory and home are listed before and after, every kind of entry
+cat > "$RB/runner.sh" <<'EOF'
+set -T
+trap 'printf "%s\n" "$BASH_COMMAND" >> "$TRACE"' DEBUG
+EOF
+printf '%s\n' "$GBLOCK" >> "$RB/runner.sh"
+RBBEFORE=$(cd "$RB" && find cwd home | LC_ALL=C sort)
+(cd "$RB/cwd" && env -i PATH="$RB/bin" HOME="$RB/home" CALLS="$RB/calls" TRACE="$RB/trace" CWD="$RB/cwd" N=41 \
+  GITHUB_REPO=o/r CLAUDE_PLUGIN_ROOT=/plugin /bin/bash "$RB/runner.sh") >"$RB/out" 2>"$RB/err"; RBRC=$?
 assert_eq "the gate block run with stand-ins: exit 0, and no command it calls is missing" "0 0" "$RBRC $(grep -c 'not found' "$RB/err")"
 assert_eq "… it calls gh, git three times, jq and python3, and nothing else" "gh git git git jq python3" \
   "$(awk '{printf "%s%s", (NR > 1 ? " " : ""), $1}' "$RB/calls" 2>/dev/null)"
@@ -290,7 +298,39 @@ EOF
 )
 assert_eq "… gh reads the repository, git fetches, reads the head and the merge base, python3 runs the gate" \
   "repo view, fetch, rev-parse, merge-base, gate" "$RBSUB"
-assert_eq "… and the block leaves no file in its directory or home" "" "$(find "$RB/cwd" "$RB/home" -type f)"
+RBCMDS=$(python3 - "$RB/trace" <<'EOF'
+import re, sys
+def command_word(line):     # the first word once leading assignments (NAME=value, the value balanced) are taken off
+    s = line.strip()
+    while re.match(r"[A-Za-z_][A-Za-z0-9_]*=", s):
+        i, depth, quote = s.index("=") + 1, 0, None
+        while i < len(s):
+            c = s[i]
+            if quote:
+                if c == quote:
+                    quote = None
+                elif c == "\\" and quote == '"':
+                    i += 1
+            elif c in "'\"":
+                quote = c
+            elif c == "\\":
+                i += 1
+            elif c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
+            elif c.isspace() and depth == 0:
+                break
+            i += 1
+        s = s[i:].lstrip()
+    return s.split()[0] if s else ""
+allowed = {"", "case", "[", "echo", "exit", "gh", "git", "jq", "python3"}
+print(" ".join(sorted({w for w in map(command_word, open(sys.argv[1])) if w not in allowed})) or "ok")
+EOF
+)
+assert_eq "… every command it runs, by name or by path (bash's DEBUG trace), is one of these or case, [, echo, exit" ok "$RBCMDS"
+assert_eq "… and the block leaves no entry of any kind in its directory or home" "$RBBEFORE" \
+  "$(cd "$RB" && find cwd home | LC_ALL=C sort)"
 
 # spec-example: idd-pr-hitl-modes / append reads only this issue's gate file and never through a symbolic link
 run_state "$T/g1" 41 exhaustive-blocking "not_clean:0:1"
