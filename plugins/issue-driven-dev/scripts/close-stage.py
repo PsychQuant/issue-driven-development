@@ -171,6 +171,15 @@ def open_state_dir(cwd):
         raise
 
 
+def close_dir(dfd):
+    """#623 r23: closing the state directory's descriptor is part of the answer file's I/O, so a failure only warns:
+    it must not end the gate before it reads the report or before it prints its answer."""
+    try:
+        os.close(dfd)
+    except OSError as exc:
+        print(f"⚠ the state directory's descriptor could not be closed ({exc.strerror or exc})", file=sys.stderr)
+
+
 def entry_at(dfd, name):
     """What is at `name` in the open directory `dfd`, a link not followed; None when nothing is, or when it cannot
     be read (as os.path.islink and os.path.lexists answer)."""
@@ -252,7 +261,7 @@ def write_gate_answer(cwd, n, result):
     except Exception as exc:    # the cleanup itself ended in a way it does not expect: still only a warning
         warn(exc, "the cleanup after the failed write did not finish")
     finally:
-        os.close(dfd)
+        close_dir(dfd)
 
 
 def invalidate_gate_answer(cwd, n):
@@ -271,7 +280,7 @@ def invalidate_gate_answer(cwd, n):
     except Exception as exc:
         print(f"⚠ the previous gate answer may still be there ({exc.__class__.__name__}: {exc})", file=sys.stderr)
     finally:
-        os.close(dfd)
+        close_dir(dfd)
 
 
 def clear_old_gate_answer(dfd, name, seen=None, removing=None):

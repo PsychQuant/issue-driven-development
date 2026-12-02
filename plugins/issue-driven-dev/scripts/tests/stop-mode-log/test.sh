@@ -522,14 +522,18 @@ assert_grep "a Stop from the second check: append says the state directory canno
 assert_grep "… and ends normally" "RC 0" "$OUT"
 assert_eq "… with no record" 0 "$(lines "$T/rec-stop.jsonl")"
 # #623 r22: a platform without O_NOFOLLOW or O_NONBLOCK cannot refuse a link or a FIFO at the name: the state
-# directory is not used there, and no record is written
-for FLAG in O_NOFOLLOW O_NONBLOCK; do
+# directory is not used there, and no record is written; r23: nor without O_DIRECTORY, nor where the steps cannot be
+# done relative to an open directory (dir_fd)
+for FLAG in O_NOFOLLOW O_NONBLOCK O_DIRECTORY dir_fd; do
 OUT=$(python3 - "$LOG" "$T/g1" "$REPO" "$GA" "$GD/idd-all-gate-41.json" "$T" "$FLAG" <<'EOF' 2>&1
 import importlib.util, os, sys
 log, cwd, repo, answer, path, tmp, flag = sys.argv[1:]
 spec = importlib.util.spec_from_file_location("sml", log); sml = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sml)
-delattr(os, flag)
+if flag == "dir_fd":
+    os.supports_dir_fd = set()
+else:
+    delattr(os, flag)
 os.environ["IDD_STOP_LOG"] = os.path.join(tmp, f"rec-{flag}.jsonl")
 print("RC", sml.main(["append", "--cwd", cwd, "--repo", repo, "--issue", "41", "--answer", answer, "--gate-file", path]))
 EOF

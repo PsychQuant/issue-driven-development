@@ -1107,6 +1107,31 @@ assert_eq "next lists the to-fix count of each round" "6 4" "$(printf '%s' "$NX"
 # spec-example: idd-pr-hitl-modes / the gate writes its answer without following a symbolic link
 pr_scenario gate-answer-file; init_state PR PR no no unattended exhaustive-blocking
 GF="$C/.claude/.idd/state/idd-all-gate-7.json"
+# #623 r23: every gate run of this Example, those run as a command included, goes through a stand-in for
+# close-stage.py that refuses a change of working directory and writes down, for each run, whether the gate kept it
+WATCH="$S/watched-close-stage.py"; export WATCHED_CS="$CS" WATCH_LOG="$S/watch.log"; : > "$WATCH_LOG"
+cat > "$WATCH" <<'EOF'
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("close_stage", os.environ["WATCHED_CS"])
+cs = importlib.util.module_from_spec(spec); spec.loader.exec_module(cs)
+moved, started = [], os.stat(".")
+def refuse_move(kind):
+    def refused(*a, **k):
+        moved.append(kind)
+        raise OSError(1, "the gate must not change its working directory")
+    return refused
+os.chdir, os.fchdir = refuse_move("chdir"), refuse_move("fchdir")
+try:
+    rc = cs.main(sys.argv[1:])
+except BaseException:
+    rc = 98
+ended = os.stat(".")
+bad = bool(moved) or (ended.st_dev, ended.st_ino) != (started.st_dev, started.st_ino)
+with open(os.environ["WATCH_LOG"], "a") as fh:
+    fh.write(("MOVED " if bad else "kept ") + "command " + " ".join(sys.argv[1:2]) + "\n")
+sys.exit(97 if bad else rc)
+EOF
+CS="$WATCH"
 gate_run
 G0=$G; RC0=$RC                      # #623 r1: what the gate answers without the flag
 assert_eq "gate without --write-answer leaves no gate file" no "$([ -e "$GF" ] && echo yes || echo no)"
@@ -1130,6 +1155,15 @@ assert_eq "a symlink at the gate file: what it points to is unchanged" original 
 assert_grep "… the gate warns" "answer was not written" "$(cat "$S/gerr")"
 assert_eq "… and answers on stdout exactly as without the flag" "$G0" "$G"
 assert_eq "… with the same exit code" "$RC0" "$RC"
+# #623 r23: a directory at the name is not replaced by the move: the write fails with its warning, the directory stays
+rm -f "$GF"; mkdir "$GF"
+gate_write
+assert_eq "a directory at the gate file: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_grep "… the gate warns" "answer was not written" "$(cat "$S/gerr")"
+assert_eq "… the directory stays" yes "$([ -d "$GF" ] && echo yes || echo no)"
+assert_eq "… and no temporary file is left" 0 "$(ls "$C/.claude/.idd/state" | grep -c '\.tmp$')"
+rmdir "$GF"
 # #623 r4: refused arguments write no answer, but leave no previous one to be read; stdout as without the flag
 rm -f "$GF"; printf '{"old": true}\n' > "$GF"
 GB0=$(python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "" 2>/dev/null); RCB0=$?
@@ -1174,7 +1208,7 @@ for f in os.listdir(sys.argv[1]):
 EOF
 # Through the gate command itself (#623 r1): os.replace fails, then also os.unlink of the old answer
 gate_failing() {
-  IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 - "$CS" "$1" "$C" $REPO $N "$SHA" "$(base_of "$SHA")" <<'EOF'
+  IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 - "${WATCHED_CS:-$CS}" "$1" "$C" $REPO $N "$SHA" "$(base_of "$SHA")" <<'EOF'
 import importlib.util, io, os, sys, contextlib
 spec = importlib.util.spec_from_file_location("cs", sys.argv[1]); cs = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cs)
@@ -1354,6 +1388,21 @@ if how == "cwd-renamed":   # #623 r20, r21: --cwd relative to the directory the 
             renamed.append(xdir + ".moved"); os.rename(xdir, renamed[0])
         return real_clear(*a, **k)
     cs.clear_old_gate_answer = clear_then_rename
+if how == "close-fails":   # #623 r23: the state directory's descriptor is closed, and the close reports an error
+    os.replace = real_replace           # the write itself does not fail here
+    real_open_dir, real_close, state_fds = cs.open_state_dir, os.close, []
+    def open_dir_noted(c):
+        fd = real_open_dir(c)
+        state_fds.append(fd)
+        return fd
+    cs.open_state_dir = open_dir_noted
+    def close_reporting(fd):
+        if fd in state_fds:
+            state_fds.remove(fd)
+            real_close(fd)
+            raise OSError(5, "Input/output error")
+        return real_close(fd)
+    os.close = close_reporting
 interrupted = []
 if how == "interrupted":   # #623 r19: the gate ends before its write (an interrupt, as a signal would)
     def interrupt(*a, **k):
@@ -1396,6 +1445,8 @@ elif ended_by is not None:
         rc = 130    # as the interpreter ends on an interrupt
     else:           # anything else is this harness's failure or the gate's, not the case's expected end
         sys.stderr.write(f"HARNESS: the gate ended by {ended_by.__class__.__name__}: {ended_by}\n")
+with open(os.environ["WATCH_LOG"], "a") as fh:      # r23: one line for each run, with those of the command runs
+    fh.write(("MOVED " if rc == 97 else "kept ") + "harness " + how + "\n")
 if renamed:                             # r20: the directory made for the cwd-renamed case goes
     real_chdir("/"); os.rmdir(renamed[0])
 sys.exit(rc)
@@ -1585,6 +1636,14 @@ assert_eq "--cwd relative to a directory renamed during the clear: same stdout" 
 assert_eq "… same exit code" "$RC0" "$RC"
 assert_eq "… and the gate file holds that answer" "$G" "$(cat "$GF" 2>/dev/null)"
 assert_eq "… and the gate did not change its working directory" 0 "$(grep -c 'HARNESS' "$S/gerr")"
+# #623 r23: the state directory's descriptor fails to close, when the earlier answer is cleared and when this one is
+# written: only warnings
+rm -f "$GF"
+G=$(gate_failing close-fails 2>"$S/gerr"); RC=$?
+assert_eq "the state directory's descriptor not closing: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… the gate file holds that answer" "$G" "$(cat "$GF" 2>/dev/null)"
+assert_eq "… and the gate warns both times" 2 "$(grep -c 'could not be closed' "$S/gerr")"
 rm -f "$GF"
 # #623 r11: the move fails and the earlier answer's state cannot be read; then (r21) the platform cannot do the steps
 # relative to an open directory
@@ -1619,6 +1678,12 @@ assert_eq "… not emptied: the other path keeps its content" '{"old": true}' "$
 assert_grep "… and the warning says it may still be there" "may still be there" "$(cat "$S/gerr")"
 rm -f "$GF" "$S/twin"
 assert_eq "… and leaves no temporary file" 0 "$(ls "$C/.claude/.idd/state" | grep -c '^idd-all-gate-7.json\..*\.tmp$')"
+# #623 r23: no gate run of this Example changed its working directory or tried to, and every one of them was watched:
+# the runs as a command (the counts change with the cases above)
+assert_eq "no gate run of this Example changed its working directory" 0 "$(grep -c '^MOVED' "$WATCH_LOG")"
+assert_eq "… the gate runs as a command were watched" 12 "$(grep -c '^kept command gate$' "$WATCH_LOG")"
+assert_eq "… and the runs through the failing stand-ins" 27 "$(grep -c '^kept harness ' "$WATCH_LOG")"
+CS="$WATCHED_CS"
 
 # spec: the same report read twice is one round
 pr_scenario stop-gate-rounds; init_state PR PR no no unattended early
