@@ -1192,3 +1192,6 @@ When `/idd-all` runs with a stop mode and `close-stage.py next` answers anything
 | `#5 --stop exhaustive-all --pr` | `STOP_FLAG=exhaustive-all`, `PR_FLAG=--pr` |
 | `#5 --cwd=/tmp/x` | `CWD_FLAG=/tmp/x` |
 | `#5 --stop --review` | aborts: `--stop needs a value` |
+| `#5 --in-chain` | `IN_CHAIN=1` |
+| `#5 --no-pr` | `PR_FLAG=--no-pr` |
+| `#5 --stop=early --stop early`, and the two spellings the other way round | aborts: `--stop was given more than once` |

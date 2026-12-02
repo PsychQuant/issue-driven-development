@@ -137,3 +137,5 @@ Update mode SHALL modify only the status enum field of the named row. The skill 
 | `#8 --status resolved=2,checked` | `NUMBER=8`, `STATUS_ACTION=resolved`, `STATUS_ROW_IDX=2`, `STATUS_REASON=checked` |
 | `--cwd=/tmp/x #8` | `NUMBER=8`, `CWD_FLAG=/tmp/x` |
 | `#8 --status dismissed=3` | `STATUS_ACTION=dismissed`, `STATUS_ROW_IDX=3`, `STATUS_REASON=` (empty) |
+| `#8 --cwd /tmp/x` | `NUMBER=8`, `CWD_FLAG=/tmp/x` |
+| `#8 --cwd '#scratch'` | `NUMBER=8`, `CWD_FLAG=#scratch` (the value is taken, not read as an issue number) |
