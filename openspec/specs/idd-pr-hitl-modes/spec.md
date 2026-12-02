@@ -524,7 +524,7 @@ The close stage SHALL stop at verified when any of these holds (a closed list). 
 ---
 ### Requirement: Unattended fix loop covers in-scope findings with a two-round limit
 
-This requirement applies to a run without a stop mode; a run with one follows requirement "A configured stop mode decides when the fix loop stops and whether the run merges". When the resolved interaction is `unattended` and the verify gate reports `not_clean`, `idd-all` SHALL fix every Blocking finding, and every In-scope fix finding unless the run carries `--review` or `--in-chain` (those runs never merge and keep the Blocking-only scope), in the same branch and run verify again, for at most 2 verify rounds in total (one fix pass between them). The number of rounds already run SHALL be read from the run-state record, not from the model's memory; every new commit the verify gate judged, and every new report on the same commit, counts as one round, also when its report was missing or could not be read or the fix pass made no commit. The close stage SHALL stop, without merging, an unattended run without a stop mode whose record holds more than 2 rounds, or whose newest verify report is not in the record, an empty record included, or whose record holds fewer attempts than rounds. When the run-state record cannot be read, a run without a stop mode SHALL count its rounds itself, as before the record existed; the close stage does not merge such a run. If the gate still reports `not_clean` after the second verify round, `idd-all` SHALL stop at verified without merging or closing. When the resolved interaction is `attended`, `idd-all` SHALL NOT fix findings automatically; it SHALL hand the findings back to the user, and merge and close only follow a later round that the gate reports `clean`. When the gate reports `clean` with `low_in_scope` above zero, `idd-all` SHALL NOT change the branch for those findings (the commit that merges is the commit the round reviewed); it SHALL file them together as one follow-up issue before the close stage.
+This requirement applies to a run without a stop mode; a run with one follows requirement "A configured stop mode decides when the fix loop stops and whether the run merges". When the resolved interaction is `unattended` and the verify gate reports `not_clean`, `idd-all` SHALL fix every Blocking finding, and every In-scope fix finding unless the run carries `--review` or `--in-chain` (those runs never merge and keep the Blocking-only scope), in the same branch and run verify again, for at most 2 verify rounds in total (one fix pass between them). The number of rounds already run SHALL be read from the run-state record, not from the model's memory; every new commit the verify gate judged, and every new report on the same commit, counts as one round, also when its report was missing or could not be read or the fix pass made no commit. The close stage SHALL stop, without merging, an unattended run without a stop mode whose record holds more than 2 rounds, or whose newest verify report is not in the record, an empty record included, or whose record holds fewer attempts than rounds. When the run-state record cannot be read, or `next` answers undecided (its printed answer carries `decided: false`) with nothing recorded yet (round 0), a run without a stop mode SHALL count its rounds itself, as before the record existed, and from that round on SHALL keep counting itself for the rest of the run, not taking `next`'s count again (next counts only the rounds it recorded); the run stops at its own limit. Such a run has a round that is not in the record, so the close stage does not merge it. An undecided answer at a later round (next could not record a fix answer) is a stop that Phase 4 takes as it is. If the gate still reports `not_clean` after the second verify round, `idd-all` SHALL stop at verified without merging or closing. When the resolved interaction is `attended`, `idd-all` SHALL NOT fix findings automatically; it SHALL hand the findings back to the user, and merge and close only follow a later round that the gate reports `clean`. When the gate reports `clean` with `low_in_scope` above zero, `idd-all` SHALL NOT change the branch for those findings (the commit that merges is the commit the round reviewed); it SHALL file them together as one follow-up issue before the close stage.
 
 #### Scenario: Second round comes back clean
 
@@ -604,6 +604,35 @@ code:
 tests:
   - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
 -->
+
+#### Scenario: An undecided next keeps the fix round of a run without a stop mode
+
+- **GIVEN** a run without a stop mode whose first gate could not write the round record
+- **WHEN** `next` answers stop with `decided: false`
+- **THEN** Phase 4 counts this as round 1 of 2 and fixes, and the close stage does not merge the run
+
+##### Example: next says whether it decided
+
+| Run state | `decision` | `decided` |
+| --- | --- | --- |
+| no gate result recorded yet (no stop mode) | stop | false |
+| one not_clean round recorded (no stop mode, unattended) | fix | true |
+
+#### Scenario: After an undecided round Phase 4 keeps its own count
+
+- **GIVEN** a run without a stop mode, unattended, whose first gate could not write the round record
+- **WHEN** later rounds are recorded, or the write keeps failing
+- **THEN** the loop ends at round 2 by Phase 4's own count, and the close stage does not merge the run
+
+##### Example: rounds after an undecided next
+
+| next's answers | Phase 4 |
+| --- | --- |
+| undecided every round | fix at 1, stop at 2 |
+| undecided, then fix (round 1 of 2) | fix at 1, stop at 2 |
+| undecided, then stop (round 1) | fix at 1, stop at 2 |
+| fix (round 1), then stop (round 2), all recorded | next's answers as they are |
+| undecided at round 1 (next could not record a fix answer) | stop at 1, no own count |
 
 ---
 ### Requirement: Merge guardrails gate every automatic merge
@@ -862,9 +891,9 @@ When `idd-all` merges, pushes, or closes, its Phase 6 report SHALL start with `D
 
 A run has a stop mode when the `--stop <mode>` flag of `idd-all`, or else the `verify_stop.mode` field of the resolved IDD config, names one of `early`, `exhaustive-blocking` or `exhaustive-all`. The flag takes precedence over the config. A flag with any other value SHALL stop `idd-all` before Phase 1 with a message naming the three values; so SHALL a `--stop` given more than once, and a bare `--stop` followed by another flag, which is never taken as its value. A config value outside the three SHALL be treated as no stop mode, and `idd-all` SHALL print one line saying so. The resolved mode, or its absence, SHALL be written into the run-state record when the mode is resolved and SHALL be read from there afterwards.
 
-Each time `close-stage.py gate` reads a verify report that has not been read in this run, it SHALL append one round to the round record of the run-state record: the round number, the reviewed commit, and the counts `blocking`, `in_scope` and `low_in_scope`. Reading the same report again SHALL NOT add a round. The to-fix count of a round is `blocking + in_scope - low_in_scope`; for a run that carries `--review` or `--in-chain` it is `blocking`.
+Each time `close-stage.py gate` reads a verify report that has not been read in this run, it SHALL append one round to the round record of the run-state record: the round number, the reviewed commit, the counts `blocking`, `in_scope` and `low_in_scope`, and whether the report's coverage line and reviewers line are complete; the latest gate result SHALL carry the two as well. Reading the same report again SHALL NOT add a round. The to-fix count of a round is `blocking + in_scope - low_in_scope`; for a run that carries `--review` or `--in-chain` it is `blocking`.
 
-After each round of a run with a stop mode, `idd-all` SHALL ask `close-stage.py next` whether to fix and verify again, and SHALL follow its answer; the model SHALL NOT decide this itself. `next` SHALL answer from the mode and the round record only:
+After each round of a run with a stop mode, `idd-all` SHALL ask `close-stage.py next` whether to fix and verify again, and SHALL follow its answer; the model SHALL NOT decide this itself. `next` SHALL answer from the run-state record only (the mode, the round record and the latest gate result among it, and the other parts of it the rules below name, such as earlier `fix` answers and `--review` or `--in-chain`):
 
 | Mode | Stops when | Merges on that stop |
 |---|---|---|
@@ -872,7 +901,9 @@ After each round of a run with a stop mode, `idd-all` SHALL ask `close-stage.py 
 | `exhaustive-blocking` | `blocking` is 0, or `blocking` was not lower than the previous round's in each of the last two rounds | when `blocking` is 0 |
 | `exhaustive-all` | `blocking` is 0 and `in_scope` is 0, LOW findings included; for a run that carries `--review` or `--in-chain`, `blocking` is 0 | always |
 
-In every mode `next` SHALL answer stop without merging when the latest gate result is `unparseable` or holds a Rejected finding, and `exhaustive-all` has no round limit. A gate result read for a run whose run-state record was replaced while the gate was reading SHALL NOT be recorded. Reading the gate and `next` to write the PR body or the run report SHALL use their read-only form, which SHALL NOT change the round record or the fix answers: a report that appears after Phase 4 stopped is not a round, and the close stage does not merge on it. A gate result that `next` has already answered with fix (the same report on the same commit, or no report on the same commit) SHALL be answered stop without merging, in every run with or without a stop mode: a new round brings a new commit or a new report, and a round whose result was not recorded does not reuse the previous answer. When a finding to be fixed is a security vulnerability, `idd-all` SHALL stop without merging instead of fixing it, as for a run without a stop mode. When the run stops with a merge and findings remain, `idd-all` SHALL NOT change the branch for them: the commit that merges is the commit the last round reviewed, and the remaining findings SHALL be filed together as one follow-up issue. A merge allowed by this table SHALL require the Blocking, In-scope fix and LOW counts of the report the close stage re-reads to equal those of the last recorded round, and passes the same guardrails as a clean merge, including a complete coverage line and a complete reviewers line, which the verify gate SHALL read for every verdict, and it SHALL NOT leave an In-scope fix finding of severity CRITICAL, HIGH, P0 or P1 unfixed: the verify gate SHALL report their number, and the close stage itself SHALL refuse such a merge; a run with `--review` or `--in-chain`, or of type `meeting`, never merges.
+An incomplete coverage line (`X / Y requirements addressed` with X lower than Y, or a round that records no such line) SHALL count as one Blocking finding in every rule of this table, the to-fix count included, so that the loop fixes it under the same stop rules and a stop merges only when the line is complete, as the close stage requires. When the round's reviewers line is incomplete (`R / T reviewers completed` with R lower than T), a stop that the table lets merge SHALL be answered without a merge, with that reason: a fix does not complete a degraded verify. A line SHALL count as complete only when the newest round and the latest gate read of the same report both record it complete, since reading a report again adds no round; a latest read that records nothing about the line (written by a gate from before this rule) does not confirm it. When the gate reads a recorded round's report again and finds a line incomplete, that round's record SHALL keep the line incomplete from then on, also after later rounds are recorded, while a read of it that is `unparseable` finds nothing about either line and SHALL leave the round's record as it was; and before the gate replaces the latest gate result, a line that result leaves incomplete (a value it does not carry included) SHALL be kept incomplete in the round of its report the same way, unless that result was `unparseable`, so that later rounds compare against it; the round's counts are not changed. A run without a stop mode SHALL keep its counts: the round summaries `next` gives for it do not add the coverage gap.
+
+In every mode `next` SHALL answer stop without merging when the latest gate result is `unparseable` or holds a Rejected finding (a Rejected finding that a read of the newest round's report again finds counts, so the latest gate result keeps the read's Rejected count), and `exhaustive-all` has no round limit. A gate result read for a run whose run-state record was replaced while the gate was reading SHALL NOT be recorded: `init` writes a random `run_id`, every write and the deletion of the run state (by `init`, by the gate, by `next`'s fix answer and by `reset`) holds one per-issue lock, and the gate compares the `created_at` and `run_id` it read at its start with the record inside that lock. A gate result refused because the run state was replaced SHALL carry `replaced: true`, and so SHALL a `next` answer whose fix answer was refused for that reason; A gate that finds the record it read for deleted, and a `next` that finds it deleted before its locked re-read, SHALL answer the same way. Phase 4 SHALL stop the run on either, with or without a stop mode, SHALL NOT count, fix or push another round, and SHALL NOT run the abort cleanup (`reset`, `clear_unattended`), which belongs to the run that replaced it. Every merge and push SHALL also check the round record against the verify reports of the run: when a `## Verify: #N` report this account posted since the run began is not a round of the record, a round was not recorded and the close stage SHALL NOT merge, with or without a stop mode. `reset` with nothing to delete SHALL create nothing; when its lock cannot be taken it SHALL delete without it and warn. An `init` whose lock cannot be taken SHALL fail with a message and exit 3. A run-state record without a `verify_stop` field, or with a value that is not `null` or one of the three modes, SHALL be refused by `next` and by the close stage, never read as no stop mode. Reading the gate and `next` to write the PR body or the run report SHALL use their read-only form, which SHALL NOT change the round record or the fix answers: a report that appears after Phase 4 stopped is not a round, and the close stage does not merge on it. A gate result that `next` has already answered with fix (the same report on the same commit, or no report on the same commit) SHALL be answered stop without merging, in every run with or without a stop mode: a new round brings a new commit or a new report, and a round whose result was not recorded does not reuse the previous answer. When a finding to be fixed is a security vulnerability, `idd-all` SHALL stop without merging instead of fixing it, as for a run without a stop mode. When the run stops with a merge and findings remain, `idd-all` SHALL NOT change the branch for them: the commit that merges is the commit the last round reviewed, and the remaining findings SHALL be filed together as one follow-up issue. A merge allowed by this table SHALL require the Blocking, In-scope fix and LOW counts of the report the close stage re-reads to equal those of the last recorded round, and passes the same guardrails as a clean merge, including a complete coverage line and a complete reviewers line, which the verify gate SHALL read for every verdict, and it SHALL NOT leave an In-scope fix finding of severity CRITICAL, HIGH, P0 or P1 unfixed: the verify gate SHALL report their number, and the close stage itself SHALL refuse such a merge; a run with `--review` or `--in-chain`, or of type `meeting`, never merges.
 
 With a stop mode, an attended run SHALL fix findings and verify again as an unattended run does, and SHALL ask the user only where a sub-skill asks in attended interaction; without a stop mode it hands the findings back as before. The run report SHALL state the stop mode, the number of rounds, the to-fix count of each round, and the reason `next` gave for stopping.
 
@@ -919,6 +950,65 @@ With a stop mode, an attended run SHALL fix findings and verify again as an unat
 - **AND** round 2's report says `3 / 5 requirements addressed`
 - **WHEN** the close stage runs
 - **THEN** it stops without merging, and the reason names the coverage line
+
+#### Scenario: next fixes an incomplete coverage line before it merges
+
+- **GIVEN** a run with stop mode `exhaustive-blocking` whose round 1 report has 0 Blocking findings, one LOW In-scope fix finding and `1 / 2 requirements addressed`
+- **WHEN** `close-stage.py gate` reads it and `close-stage.py next` runs
+- **THEN** `next` answers fix, and the reason names the coverage line
+- **AND** when the round 2 report has 0 Blocking findings and a complete coverage line, `next` answers stop with merge
+
+##### Example: an incomplete coverage line counts as one Blocking finding
+
+| Mode | Rounds (`blocking,in_scope,low`); coverage of the last round | Answer |
+| --- | --- | --- |
+| `exhaustive-blocking` | `0,2,0`; incomplete | fix, to-fix count 3 |
+| `early` | `0,1,1`; incomplete | fix, to-fix count 1 |
+| `exhaustive-all` | `0,0,0`; incomplete | fix |
+| `exhaustive-blocking` | `0,2,0` then `0,2,0`; complete | stop, merge |
+| `exhaustive-blocking` | `1,0,0`, `1,0,0`, `0,0,0`; incomplete | stop, no merge, reason `(1 → 1 → 1)`, to-fix counts `1 1 1` |
+| `early` | `0,1,0` then `0,0,0`; incomplete | stop, no merge, reason `(1 → 1)`, to-fix counts `1 1` |
+| `exhaustive-blocking` | `0,0,0`; not recorded | fix |
+| `exhaustive-blocking` | `0,0,0`; not recorded, while the latest read records it complete | fix |
+| no stop mode | `0,2,0`; incomplete | the round's to-fix count stays 2 |
+| `exhaustive-blocking` | `0,0,0`; complete, and the latest read records nothing about it | fix |
+
+##### Example: the gate carries the coverage and reviewers lines to next
+
+| Mode | Report the gate reads | Answer of `next` |
+| --- | --- | --- |
+| `exhaustive-blocking` | 0 Blocking, one LOW In-scope fix, `1 / 2 requirements addressed` | fix, naming the coverage line |
+| `exhaustive-blocking` | then a second report, 0 Blocking, complete | stop, merge |
+| `exhaustive-blocking` | 0 Blocking, one LOW In-scope fix, `4 / 5 reviewers completed` | stop, no merge, naming the degraded verify |
+| `exhaustive-blocking` | a complete report, then the same report edited to `1 / 2 requirements addressed` and read again | one round; fix |
+| `exhaustive-blocking` | a report with `1 / 2 requirements addressed`, then the same report edited to `1 / 1` and read again | one round; fix |
+| `exhaustive-blocking` | a report with `4 / 5 reviewers completed`, then the same report edited to `6 / 6` and read again | stop, no merge |
+| `exhaustive-blocking` | a report with `6 / 6 reviewers completed`, then the same report edited to `4 / 5` and read again, then a round 2 report | one round; stop, no merge, naming the degraded verify; round 1 keeps the reviewers line incomplete, also after round 2 is read (round 2 is recorded, and the latest gate result is its report) |
+| `early` | round 1 with one MEDIUM In-scope fix finding and a complete coverage line, then the same report edited to `1 / 2` and read again; then a round 2 report with the same finding and a complete line | after round 1: fix, to-fix count 2, and round 1 keeps the line incomplete; after round 2: fix, to-fix counts `2 1` |
+| `early` | round 1 with one MEDIUM In-scope fix finding whose latest read was written by a gate from before these lines (it carries neither line); then a round 2 report with the same finding and a complete line | after round 1: fix; after round 2: fix, to-fix counts `2 1`, and round 1 keeps both lines incomplete |
+| `exhaustive-blocking` | a complete PASS report; then the same report edited to `1 / 2 requirements addressed` (unparseable for a PASS) and read again; then edited back and read again | stop with a merge; then one round, no merge, and round 1 keeps both lines complete; then stop with a merge |
+| `exhaustive-blocking` | a report with 0 Blocking, one LOW In-scope fix finding and complete lines; then the same report edited to `1 / 2 requirements addressed` with a Rejected finding added, and read again | stop with a merge; then the latest gate result keeps a Rejected count of 1, and `next` stops without a merge, the reason naming the Rejected finding |
+| `exhaustive-blocking` | three reports in a row, each with 0 Blocking, one LOW In-scope fix finding and `1 / 2 requirements addressed` | fix, fix, then stop without a merge, the reason naming `(1 → 1 → 1)` |
+| `exhaustive-blocking` | a report read once, its latest gate result then rewritten as a gate from before these lines writes it (neither line), then the same report read again | one round; round 1 keeps both lines incomplete, and `next` does not merge |
+| `exhaustive-blocking` | a report with a complete coverage line and `4 / 5 reviewers completed` | the latest gate result and round 1 each record the coverage line complete and the reviewers line incomplete |
+| `exhaustive-blocking` | a report with `1 / 2 requirements addressed` and `4 / 5 reviewers completed`; then the same report edited to `1 / 1` and `6 / 6` and read again | the latest gate result and round 1 record both lines incomplete; then the latest gate result records both complete, while round 1 keeps both incomplete |
+| `exhaustive-blocking` | a report with one LOW In-scope fix finding; then the same report edited so that the finding is Blocking and read again | one round; the gate reads 1 Blocking and no LOW In-scope fix, while round 1 keeps 0 Blocking, 1 In-scope fix and 1 LOW In-scope fix |
+
+#### Scenario: A degraded verify does not merge
+
+- **GIVEN** a run with stop mode `exhaustive-blocking` whose round reports 0 Blocking and `4 / 5 reviewers completed`
+- **WHEN** `close-stage.py next` runs
+- **THEN** it answers stop without merge, and the reason names the reviewers line
+
+##### Example: an incomplete reviewers line stops without a merge
+
+| Mode | Round | Reviewers line | Answer |
+| --- | --- | --- | --- |
+| `exhaustive-blocking` | `0,0,0` | incomplete | stop, no merge |
+| `exhaustive-blocking` | `2,0,0` | incomplete | fix |
+| `exhaustive-blocking` | `0,0,0` | recorded complete, incomplete when the same report is read again | stop, no merge |
+| `exhaustive-blocking` | `0,0,0` | recorded complete, and the latest read records nothing about it | stop, no merge |
+| `exhaustive-blocking` | `0,0,0` | not recorded, while the latest read records it complete | stop, no merge |
 
 #### Scenario: The same report read twice is one round
 
@@ -1000,6 +1090,87 @@ code:
 tests:
   - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
 -->
+
+#### Scenario: A replaced run is not recorded, even within the same second
+
+- **GIVEN** a gate that started reading for a run, and another `init` that replaced the run state with the same `created_at` before the gate recorded its round
+- **WHEN** the gate records its result
+- **THEN** nothing is written, and the gate answers `unparseable`
+
+##### Example: the run state is identified and locked
+
+| Situation | Result |
+| --- | --- |
+| the record has the gate's `created_at` and `run_id` | the round is recorded |
+| same `created_at`, another `run_id` | refused: the run state was replaced |
+| another process holds the run-state lock | the writer waits for it; a second exclusive lock cannot be taken |
+| the record has no `verify_stop` field | `next` answers stop, undecided; the close stage stops |
+
+#### Scenario: A replaced run stops
+
+- **GIVEN** a run whose state another `/idd-all` replaced while its gate or its `next` was running
+- **WHEN** Phase 4 reads the answers
+- **THEN** the gate's or next's answer carries `replaced: true`, and Phase 4 stops without fixing
+
+##### Example: replaced is marked and stops the run
+
+| Situation | Answer | Phase 4 |
+| --- | --- | --- |
+| the gate read for a run whose `run_id` is no longer on disk | gate unparseable, `replaced: true` | stops |
+| `next` re-reads a record with another `run_id` before writing its fix answer | stop, undecided, `replaced: true` | stops |
+| `reset` while another process holds the run-state lock | waits for the lock, then deletes | — |
+| the record the gate read for was deleted before it wrote | gate unparseable, `replaced: true` | stops, no cleanup |
+
+#### Scenario: An unrecorded round blocks the merge
+
+- **GIVEN** a run whose round record lacks one of the verify reports this account posted for the issue since the run began
+- **WHEN** the close stage checks the merge
+- **THEN** it does not merge, and says a round was not recorded
+
+##### Example: an unrecorded round blocks the merge
+
+| Reports of the run | Round record | Close stage |
+| --- | --- | --- |
+| report A | round with report A | the ledger does not refuse |
+| reports A and B | round with report B only | refused: a round was not recorded |
+
+---
+### Requirement: A run with a stop mode leaves a record of how its verify loop ended
+
+When `/idd-all` runs with a stop mode and `close-stage.py next` answers anything other than `fix`, the Phase 4 block that runs `next` SHALL append one JSON line to the stop-mode record through `scripts/stop-mode-log.py append`. The line SHALL carry the repository, the issue, the run's `created_at`, the mode, the decision, whether `next` answered merge (`next_merge`; not whether the run merged, because the close stage can still stop it), `decided`, the reason, and every recorded round with its status, Blocking count, In-scope count and report id. The record file SHALL be `~/.claude/.idd/stop-mode-runs.jsonl` unless `IDD_STOP_LOG` names another path, outside every repository. A run without a stop mode, a `fix` answer, a run with no readable run state, or a run another `/idd-all` replaced (`replaced` in `next`'s answer or in the gate's answer, which the Phase 4 gate block writes to `.claude/.idd/state/idd-all-gate-<N>.json` and the `next` block passes to `append` with `--gate-file`, because the two blocks are separate Bash calls) SHALL write nothing, because a replaced run no longer owns the run state on disk. Only for an answer that would otherwise be written, `append` SHALL read the gate's answer; when that answer was asked for (`--gate` or `--gate-file`) and is missing, empty, not JSON, not a JSON object, or carries a `round` other than `next`'s, `append` SHALL write nothing and say why on stderr. A fix answer, a replaced `next` answer, a run with no readable run state and a run without a stop mode SHALL write nothing without reading the gate's answer and without a message. The `next` block SHALL say not to run it again for a record that was not written. Phase 6 SHALL delete the gate file together with the run state. A record whose last line has no newline SHALL get one before the next line is appended. A run replaced earlier, before its gate read the run state, cannot be told apart this way; telling it apart needs the run's identity from its own init (#618). The record file SHALL be created with mode 0600, and a symbolic link at its path SHALL NOT be followed (the append fails and only warns). A failed append SHALL print a warning and SHALL NOT change the run. `stop-mode-log.py summary` SHALL group the records by mode, taking the last line written for each (repository, issue, `created_at`), and SHALL count merge answers as such, not as merged runs. A line that parses as JSON but is not shaped like a line `append` writes (no string `mode`, `rounds` not a list of objects, a `reason` that is not text, or a key that cannot be compared), and a line that is not UTF-8, SHALL be counted as unreadable, not stop `summary`; the text output SHALL print the mode, each to-fix sequence and each reason with their control characters (C0 and C1) escaped.
+
+#### Scenario: A stop answer of a run with a stop mode is recorded once per run
+
+- **GIVEN** a run with stop mode `exhaustive-blocking` and one recorded round
+- **WHEN** `next` answers stop, and is asked again with the same answer
+- **THEN** the record has two lines for the run and `summary` counts the run once
+
+##### Example: what append writes
+
+| Run | `next` answer | Lines appended |
+| --- | --- | --- |
+| stop mode `early`, one round | stop, merge true | 1 |
+| stop mode `exhaustive-blocking`, two rounds | stop, merge false | 1 |
+| stop mode `exhaustive-blocking` | fix | 0 |
+| no stop mode | stop | 0 |
+| no run state | stop, undecided | 0 |
+| stop mode `early`, `next` answered `replaced` | stop, undecided | 0 |
+| stop mode `early`, the gate answered `replaced`, `next` answered without the flag | stop, undecided | 0 |
+| stop mode `early`, the gate's answer empty, not JSON or not an object | stop, undecided | 0 |
+| stop mode `early`, the gate's answer from another round | stop, merge true | 0 |
+| stop mode `exhaustive-blocking`, the gate's answer empty | fix | 0, and no message |
+
+#### Scenario: A failed append does not change the run
+
+- **GIVEN** a record path that cannot be written
+- **WHEN** the Phase 4 `next` block runs
+- **THEN** it prints a warning, `NEXT_JSON` and `NEXT_RC` are the answer of `next`, and the block's own result is unchanged
+
+#### Scenario: The summary does not claim a merge
+
+- **GIVEN** a record whose `next` answered stop with merge true
+- **WHEN** `summary` is run
+- **THEN** it counts one merge answer for the mode, says `next answered merge`, and has no `merged` count
 
 ---
 ### Requirement: idd-all reads every argument in bash and zsh

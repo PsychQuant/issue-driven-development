@@ -86,6 +86,7 @@ json.dump(cs, open(path, "w"))
 EOF
 }
 PASS_LINE="**PASS** — 0 blocking, 0 follow-up"
+LEFT="**FAIL** — 0 blocking, 1 in-scope fix"   # #607: a PASS with an incomplete coverage line is unparseable to the gate
 base_of() { git -C "$C" merge-base origin/main "$1"; }
 
 pr_fixture() { # head-sha [title]
@@ -109,7 +110,7 @@ run_stage() { # → OUT, RC. Phase 4 always judges the round before the close st
   if [ -z "${NO_PREGATE:-}" ] && [ -n "${SHA:-}" ]; then
     IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "$(base_of "$SHA")" >/dev/null 2>&1
   fi
-  OUT=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" run --cwd "$C" --repo $REPO --issue $N --ci-timeout 0.5 --ci-grace 0 2>"$S/err"); RC=$?
+  OUT=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" run --cwd "$C" --repo $REPO --issue $N --ci-timeout "${CI_TIMEOUT:-0.5}" --ci-grace 0 2>"$S/err"); RC=$?
 }
 
 calls_with() { [ -f "$S/gh/calls.log" ] || { echo 0; return; }; grep -c -- "$1" "$S/gh/calls.log"; }
@@ -186,7 +187,8 @@ stop_case "a FAIL report" "guardrail 1"
 pr_scenario cifail; echo '[{"name": "test", "bucket": "fail", "event": "pull_request"}]' > "$S/gh/checks-1.json"; run_stage
 stop_case "a failed check" "failed: test"
 pr_scenario cipending; echo '[{"name": "test", "bucket": "pending", "event": "pull_request"}]' > "$S/gh/checks-1.json"; echo 8 > "$S/gh/checks.rc"
-echo '[{"name": "test", "bucket": "pass", "event": "pull_request"}]' > "$S/gh/checks-2.json"; run_stage
+echo '[{"name": "test", "bucket": "pass", "event": "pull_request"}]' > "$S/gh/checks-2.json"
+CI_TIMEOUT=60 run_stage   # #602: 0.5 s was shorter than one fake gh call under load; the wait never sleeps (IDD_SLEEP=0)
 assert_eq "a pending check that then passes: merged" "merged" "$(printf '%s' "$OUT" | field status)"
 pr_scenario nochecks; rm "$S/gh/checks-1.json"; run_stage
 assert_eq "no checks and no pull_request workflow: merged" "merged" "$(printf '%s' "$OUT" | field status)"
@@ -198,7 +200,8 @@ stop_case "no checks yet although a workflow runs on every pull_request" "guardr
 wf_scenario early-external; echo '[{"name": "cla", "bucket": "pass", "event": ""}]' > "$S/gh/checks-1.json"; run_stage
 stop_case "only an external status, the pull_request workflow never reports" "no pull_request check"
 wf_scenario late-pr-check; echo '[{"name": "cla", "bucket": "pass", "event": ""}]' > "$S/gh/checks-1.json"
-echo '[{"name": "cla", "bucket": "pass", "event": ""}, {"name": "ci", "bucket": "fail", "event": "pull_request"}]' > "$S/gh/checks-2.json"; run_stage
+echo '[{"name": "cla", "bucket": "pass", "event": ""}, {"name": "ci", "bucket": "fail", "event": "pull_request"}]' > "$S/gh/checks-2.json"
+CI_TIMEOUT=60 run_stage   # #602 r2 #16: waits for a second poll, like cipending; the wait never sleeps
 stop_case "the pull_request check appears later and fails" "failed: ci"
 pr_scenario pathfilter $'on:\n  pull_request:\n    paths: [docs/**]\n'; rm "$S/gh/checks-1.json"; run_stage
 assert_eq "a path-filtered pull_request workflow does not make the stage wait for a check" "merged" "$(printf '%s' "$OUT" | field status)"
@@ -758,17 +761,49 @@ for k, triple in enumerate([t for t in spec.split(";") if t], 1):
                    "rejected": rejected if k == len(spec.split(";")) else 0,
                    "status": status if k == len(spec.split(";")) else "not_clean",
                    "report_id": 100 + k, "at": at})
+# #607: the gate records whether the coverage and reviewers lines are complete; the last round takes COV / REVW
+# (true, false, or none to leave the field out, as a round recorded before #607), earlier rounds are complete
+import os
+for r in rounds:
+    r["coverage_complete"] = r["reviewers_complete"] = True
+if rounds:
+    for key, env in (("coverage_complete", "COV"), ("reviewers_complete", "REVW")):
+        v = os.environ.get(env, "true")
+        if v == "none":
+            rounds[-1].pop(key)
+        else:
+            rounds[-1][key] = v == "true"
 st = {"repo": "o/r", "issue": 7, "path": "PR", "requested_path": "PR", "interaction": inter, "branch": "idd/7-x",
       "default": "main", "review": review == "yes", "in_chain": False, "created_at": at,
       "verify_stop": None if mode == "none" else mode, "rounds": rounds,
       "attempts": [{"sha": f"{k:040x}", "at": at} for k in range(1, (n_attempts if n_attempts is not None else len(rounds)) + 1)],
       "last_gate": {"status": status, "report_id": rounds[-1]["report_id"] if rounds else None,
                     "sha": rounds[-1]["sha"] if rounds else None, "at": at}}
+# #607 r1: the gate's latest read carries the two lines as well — the last round's, unless LAST_COV / LAST_REVW
+# (true or false) say the same report read again gave something else
+if rounds:
+    for key, env in (("coverage_complete", "LAST_COV"), ("reviewers_complete", "LAST_REVW")):
+        v = os.environ.get(env)
+        if v == "none":     # a latest read written by a gate from before #607
+            continue
+        st["last_gate"][key] = rounds[-1].get(key) if v is None else v == "true"
 json.dump(st, open(path, "w"))
 EOF
 }
 next_run() { NX=$(python3 "$CS" next --cwd "$C" --repo $REPO --issue $N 2>"$S/err"); RC=$?; }
 nx() { printf '%s' "$NX" | field "$1"; }
+edit_last_report() { # old new — the newest comment, as if its author edited it (body and GitHub's rendering)
+  python3 - "$S/gh/comments.json" "$1" "$2" <<'EOF'
+import json, sys
+path, old, new = sys.argv[1:4]
+cs = json.load(open(path))
+assert old in cs[-1]["body"], old
+for key in ("body", "body_html"):
+    cs[-1][key] = cs[-1][key].replace(old, new)
+json.dump(cs, open(path, "w"))
+EOF
+}
+round_to_fix() { printf '%s' "$NX" | python3 -c 'import json,sys; print(" ".join(str(r["to_fix"]) for r in json.load(sys.stdin)["rounds"]))'; }
 rounds_len() { python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1])).get("rounds") or []))' "$C/.claude/.idd/state/idd-all-run-7.json"; }
 gate_run() { G=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "$(base_of "$SHA")"); RC=$?; }
 
@@ -790,6 +825,222 @@ assert_eq "early: only LOW in-scope findings → merge" True "$(nx merge)"
 new_scenario stop-early-blocking; write_rounds early unattended no "1,2,0;1,2,0"; next_run
 assert_eq "early 3,3 with 1 Blocking: stop" stop "$(nx decision)"
 assert_eq "early 3,3 with 1 Blocking: no merge" False "$(nx merge)"
+
+# spec-example: idd-pr-hitl-modes / an incomplete coverage line counts as one Blocking finding
+new_scenario stop-coverage-gap
+COV=false write_rounds exhaustive-blocking unattended no "0,2,0"; next_run
+assert_eq "exhaustive-blocking, 0 Blocking, coverage incomplete: fix" fix "$(nx decision)"
+assert_grep "… the reason names the coverage line" "coverage line" "$(nx reason)"
+assert_eq "… its to-fix count is 3 (the gap counts as one Blocking finding)" 3 "$(nx to_fix)"
+COV=false write_rounds early unattended no "0,1,1"; next_run
+assert_eq "early, nothing else to fix, coverage incomplete: fix" fix "$(nx decision)"
+assert_eq "… its to-fix count is 1" 1 "$(nx to_fix)"
+COV=false write_rounds exhaustive-all unattended no "0,0,0"; next_run
+assert_eq "exhaustive-all, no finding, coverage incomplete: fix" fix "$(nx decision)"
+COV=true write_rounds exhaustive-blocking unattended no "0,2,0;0,2,0"; next_run
+assert_eq "exhaustive-blocking, coverage complete in round 2: stop" stop "$(nx decision)"
+assert_eq "… and merge" True "$(nx merge)"
+COV=false write_rounds exhaustive-blocking unattended no "1,0,0;1,0,0;0,0,0"; next_run
+assert_eq "exhaustive-blocking 1 → 1 → 0 with coverage incomplete (1 → 1 → 1): stop" stop "$(nx decision)"
+assert_eq "… without a merge" False "$(nx merge)"
+assert_grep "… the reason gives the counts with the gap" "(1 → 1 → 1)" "$(nx reason)"
+assert_eq "… each round's to-fix count" "1 1 1" "$(round_to_fix)"
+COV=false write_rounds early unattended no "0,1,0;0,0,0"; next_run
+assert_eq "early 1 → 1 (coverage gap counted): the count did not fall, stop" stop "$(nx decision)"
+assert_eq "… without a merge, the gap counts as Blocking" False "$(nx merge)"
+assert_grep "… the reason gives the counts with the gap" "(1 → 1)" "$(nx reason)"
+assert_eq "… each round's to-fix count" "1 1" "$(round_to_fix)"
+COV=false write_rounds none unattended no "0,2,0"; next_run
+assert_eq "no stop mode, coverage incomplete: the round's to-fix count stays 2 (#607 r1)" 2 "$(round_to_fix)"
+COV=true LAST_COV=false write_rounds exhaustive-blocking unattended no "0,0,0"; next_run
+assert_eq "the same report read again with an incomplete coverage line: fix" fix "$(nx decision)"
+assert_grep "… the reason names the coverage line" "coverage line" "$(nx reason)"
+COV=true LAST_COV=none write_rounds exhaustive-blocking unattended no "0,0,0"; next_run
+assert_eq "a latest read that records no coverage line (#607 r2): not complete, fix" fix "$(nx decision)"
+REVW=true LAST_REVW=none write_rounds exhaustive-blocking unattended no "0,0,0"; next_run
+assert_eq "a latest read that records no reviewers line: stop" stop "$(nx decision)"
+assert_eq "… without a merge" False "$(nx merge)"
+COV=none write_rounds exhaustive-blocking unattended no "0,0,0"; next_run
+assert_eq "a round recorded before #607 (no coverage field): counted as incomplete" fix "$(nx decision)"
+# #607 r10: the round's missing field alone is enough, also when the latest read records the line complete
+COV=none LAST_COV=true write_rounds exhaustive-blocking unattended no "0,0,0"; next_run
+assert_eq "… also when the latest read records the coverage line complete" fix "$(nx decision)"
+REVW=none LAST_REVW=true write_rounds exhaustive-blocking unattended no "0,0,0"; next_run
+assert_eq "a round recorded before #607 (no reviewers field), the latest read complete: stop" stop "$(nx decision)"
+assert_eq "… without a merge" False "$(nx merge)"
+
+# spec-example: idd-pr-hitl-modes / an incomplete reviewers line stops without a merge
+new_scenario stop-reviewers-gap
+REVW=false write_rounds exhaustive-blocking unattended no "0,0,0"; next_run
+assert_eq "exhaustive-blocking, 0 Blocking, reviewers incomplete: stop" stop "$(nx decision)"
+assert_eq "… without a merge" False "$(nx merge)"
+assert_grep "… the reason names the reviewers line" "reviewers line" "$(nx reason)"
+REVW=false write_rounds exhaustive-blocking unattended no "2,0,0"; next_run
+assert_eq "reviewers incomplete with Blocking left: fix as before" fix "$(nx decision)"
+REVW=true LAST_REVW=false write_rounds exhaustive-blocking unattended no "0,0,0"; next_run
+assert_eq "the same report read again with an incomplete reviewers line: stop" stop "$(nx decision)"
+assert_eq "… without a merge" False "$(nx merge)"
+
+# spec-example: idd-pr-hitl-modes / the gate carries the coverage and reviewers lines to next
+pr_scenario stop-gate-coverage; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; COVER="1 / 2" verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run; next_run
+assert_eq "gate reads 1 / 2 requirements addressed, 0 Blocking: next answers fix" fix "$(nx decision)"
+assert_grep "… naming the coverage line" "coverage line" "$(nx reason)"
+verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE" "" "## Verify: #7 — round 2"; gate_run; next_run
+assert_eq "round 2 reads a complete coverage line: stop" stop "$(nx decision)"
+assert_eq "… with a merge" True "$(nx merge)"
+pr_scenario stop-gate-reviewers; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; REVIEWERS="4 / 5" verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run; next_run
+assert_eq "gate reads 4 / 5 reviewers completed, 0 Blocking: stop" stop "$(nx decision)"
+assert_eq "… without a merge" False "$(nx merge)"
+assert_grep "… because the verify was degraded" "degraded verify" "$(nx reason)"
+pr_scenario stop-gate-reread; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run
+edit_last_report "1 / 1 requirements addressed" "1 / 2 requirements addressed"; gate_run; next_run
+assert_eq "the same report edited to 1 / 2 and read again: still one round" 1 "$(rounds_len)"
+assert_eq "… and next answers fix, not a merge" fix "$(nx decision)"
+# #607 r2: the other way round — the round recorded incomplete, the latest read complete: the round still counts
+pr_scenario stop-gate-reread-up; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; COVER="1 / 2" verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run
+edit_last_report "1 / 2 requirements addressed" "1 / 1 requirements addressed"; gate_run; next_run
+assert_eq "a report edited from 1 / 2 to 1 / 1 and read again: still one round" 1 "$(rounds_len)"
+assert_eq "… and the round's incomplete coverage still counts: fix" fix "$(nx decision)"
+pr_scenario stop-gate-reread-revw-up; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; REVIEWERS="4 / 5" verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run
+edit_last_report "4 / 5 reviewers completed" "6 / 6 reviewers completed"; gate_run; next_run
+assert_eq "reviewers edited from 4 / 5 to 6 / 6 and read again: stop" stop "$(nx decision)"
+assert_eq "… without a merge (the round was a degraded verify)" False "$(nx merge)"
+# #607 r3: a line found incomplete on a re-read stays incomplete in that round, also once the next round is recorded
+pr_scenario stop-gate-reread-later; init_state PR PR no no unattended early
+rm -f "$S/gh/comments.json"; SEV=MEDIUM verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a"; gate_run
+edit_last_report "1 / 1 requirements addressed" "1 / 2 requirements addressed"; gate_run; next_run
+assert_eq "early round 1 read again with 1 / 2: fix" fix "$(nx decision)"
+assert_eq "… its to-fix count is 2" 2 "$(nx to_fix)"
+assert_eq "… and the round record keeps the line incomplete" False "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["rounds"][0].get("coverage_complete"))' "$C/.claude/.idd/state/idd-all-run-7.json")"
+SEV=MEDIUM verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a" "## Verify: #7 — round 2"; gate_run; next_run
+assert_eq "round 2 complete with the same MEDIUM: the count fell (2 → 1), fix" fix "$(nx decision)"
+assert_eq "… each round's to-fix count" "2 1" "$(round_to_fix)"
+# #607 r2: the gate writes the latest read's reviewers line
+pr_scenario stop-gate-reread-revw-down; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run
+edit_last_report "6 / 6 reviewers completed" "4 / 5 reviewers completed"; gate_run; next_run
+assert_eq "reviewers edited from 6 / 6 to 4 / 5 and read again: still one round" 1 "$(rounds_len)"
+assert_eq "… stop" stop "$(nx decision)"
+assert_eq "… without a merge" False "$(nx merge)"
+assert_grep "… because the verify was degraded" "degraded verify" "$(nx reason)"
+# #607 r4: the round record keeps the reviewers line incomplete, also after a later read replaces the latest read
+round1() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["rounds"][0].get(sys.argv[2]))' "$C/.claude/.idd/state/idd-all-run-7.json" "$1"; }
+assert_eq "… and round 1 records the reviewers line incomplete" False "$(round1 reviewers_complete)"
+verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover" "## Verify: #7 — round 2"; gate_run
+assert_eq "… still after round 2 replaced the latest read" False "$(round1 reviewers_complete)"
+assert_eq "… round 2 was recorded, and the latest read is its report" "2 yes" "$(rounds_len) $(python3 -c 'import json,sys; st = json.load(open(sys.argv[1])); print("yes" if st["last_gate"]["report_id"] == st["rounds"][-1]["report_id"] else "no")' "$C/.claude/.idd/state/idd-all-run-7.json")"   # #607 r11
+
+# #607 r4: a latest read written by a gate from before #607 (no coverage field) is what next answered from; when the
+# gate replaces it, round 1 keeps it incomplete, so early compares 2 → 1 (fix), not 1 → 1 (stop and merge)
+pr_scenario stop-gate-old-last-read; init_state PR PR no no unattended early
+rm -f "$S/gh/comments.json"; SEV=MEDIUM verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a"; gate_run
+python3 - "$C/.claude/.idd/state/idd-all-run-7.json" <<'EOF'
+import json, sys        # the latest read as a gate from before #607 writes it: without the two lines
+st = json.load(open(sys.argv[1]))
+for key in ("coverage_complete", "reviewers_complete"):
+    st["last_gate"].pop(key, None)
+json.dump(st, open(sys.argv[1], "w"))
+EOF
+next_run
+assert_eq "an old gate's latest read (no coverage line): round 1 counts 2, fix" fix "$(nx decision)"
+SEV=MEDIUM verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a" "## Verify: #7 — round 2"; gate_run; next_run
+assert_eq "… round 2 complete with the same MEDIUM: 2 → 1, fix" fix "$(nx decision)"
+assert_eq "… each round's to-fix count" "2 1" "$(round_to_fix)"
+assert_eq "… and round 1 records the coverage line incomplete" False "$(round1 coverage_complete)"
+assert_eq "… and the reviewers line too" False "$(round1 reviewers_complete)"      # #607 r7
+# #607 r11: the same report read again replaces a latest read from a gate before #607 (neither line): round 1 keeps
+# both lines incomplete, so next does not merge
+pr_scenario stop-gate-old-last-reread; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run
+python3 - "$C/.claude/.idd/state/idd-all-run-7.json" <<'EOF'
+import json, sys        # the latest read as a gate from before #607 writes it: without the two lines
+st = json.load(open(sys.argv[1]))
+for key in ("coverage_complete", "reviewers_complete"):
+    st["last_gate"].pop(key, None)
+json.dump(st, open(sys.argv[1], "w"))
+EOF
+gate_run; next_run
+assert_eq "an old gate's latest read, then the same report read again: still one round" 1 "$(rounds_len)"
+assert_eq "… round 1 keeps both lines incomplete" "False False" "$(round1 coverage_complete) $(round1 reviewers_complete)"
+assert_eq "… and next does not merge" False "$(nx merge)"
+# #607 r5: the same report read again as unparseable says nothing about either line: the round keeps both, and once
+# the report reads as before, next merges again
+pr_scenario stop-gate-reread-unparseable; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; gate_run; next_run
+assert_eq "a complete PASS report: stop" stop "$(nx decision)"
+assert_eq "… with a merge" True "$(nx merge)"
+edit_last_report "1 / 1 requirements addressed" "1 / 2 requirements addressed"; gate_run; next_run
+assert_eq "the same report read again as unparseable (a PASS with 1 / 2): still one round" 1 "$(rounds_len)"
+assert_eq "… next does not merge" False "$(nx merge)"
+assert_eq "… round 1 keeps its coverage line complete" True "$(round1 coverage_complete)"
+assert_eq "… and its reviewers line" True "$(round1 reviewers_complete)"
+edit_last_report "1 / 2 requirements addressed" "1 / 1 requirements addressed"; gate_run; next_run
+assert_eq "read once more as before: stop" stop "$(nx decision)"
+assert_eq "… with a merge again" True "$(nx merge)"
+# #607 r6: what the gate writes to the latest read, checked directly: incomplete, then complete once the same report
+# reads complete, while round 1 keeps both lines incomplete
+lastgate() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["last_gate"].get(sys.argv[2]))' "$C/.claude/.idd/state/idd-all-run-7.json" "$1"; }
+pr_scenario stop-gate-last-read-up; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; COVER="1 / 2" REVIEWERS="4 / 5" verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run
+assert_eq "a report with 1 / 2 and 4 / 5: the latest read records both lines incomplete" "False False" "$(lastgate coverage_complete) $(lastgate reviewers_complete)"
+assert_eq "… and so does round 1, from this first read on" "False False" "$(round1 coverage_complete) $(round1 reviewers_complete)"   # #607 r9
+edit_last_report "1 / 2 requirements addressed" "1 / 1 requirements addressed"
+edit_last_report "4 / 5 reviewers completed" "6 / 6 reviewers completed"; gate_run
+assert_eq "… edited to 1 / 1 and 6 / 6 and read again: the latest read records both complete" "True True" "$(lastgate coverage_complete) $(lastgate reviewers_complete)"
+assert_eq "… while round 1 keeps both incomplete" "False False" "$(round1 coverage_complete) $(round1 reviewers_complete)"
+# #607 r6: the same report read again with other counts adds no round and leaves the round's counts as they were
+pr_scenario stop-gate-reread-counts; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run
+edit_last_report "0 blocking, 1 in-scope fix" "1 blocking, 0 in-scope fix"
+edit_last_report "In-scope fix" "Blocking"; gate_run
+assert_eq "the same report read again with its finding now Blocking: still one round" 1 "$(rounds_len)"
+assert_eq "… the gate reads 1 Blocking" 1 "$(printf '%s' "$G" | python3 -c 'import json,sys; print(json.load(sys.stdin)["blocking"])')"
+assert_eq "… while round 1 keeps 0 Blocking and 1 In-scope fix" "0 1" "$(round1 blocking) $(round1 in_scope)"
+# #607 r7: and its LOW count: the gate reads none now, round 1 keeps its 1
+assert_eq "… the gate reads no LOW In-scope fix, while round 1 keeps its 1" "0 1" "$(printf '%s' "$G" | python3 -c 'import json,sys; print(json.load(sys.stdin)["low_in_scope"])') $(round1 low_in_scope)"
+# #607 r8: the same report read again with a Rejected finding added (and its coverage line now 1 / 2): next stops
+# without a merge, as for any latest result that holds a Rejected finding, instead of answering fix for the gap
+add_rejected_row() { python3 - "$S/gh/comments.json" <<'EOF'
+import json, sys
+p = sys.argv[1]
+cs = json.load(open(p))
+c = cs[-1]
+old, new = "0 blocking, 1 in-scope fix", "0 blocking, 1 in-scope fix, 0 follow-up, 1 rejected"
+c["body"] = c["body"].replace(old, new).rstrip("\n") + "\n| 2 | LOW | claims X | codex | Rejected |\n"
+c["body_html"] = c["body_html"].replace(old, new).replace(
+    "</tbody>", "<tr><td>2</td><td>LOW</td><td>claims X</td><td>codex</td><td>Rejected</td></tr>\n</tbody>")
+json.dump(cs, open(p, "w"))
+EOF
+}
+pr_scenario stop-gate-reread-rejected; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run; next_run
+assert_eq "a report with 0 Blocking and complete lines: stop with a merge" "stop True" "$(nx decision) $(nx merge)"
+edit_last_report "1 / 1 requirements addressed" "1 / 2 requirements addressed"; add_rejected_row; gate_run; next_run
+assert_eq "… read again with a Rejected finding added: the gate reads it" 1 "$(printf '%s' "$G" | python3 -c 'import json,sys; print(json.load(sys.stdin)["rejected"])')"
+assert_eq "… and the latest gate result keeps the count, 1" 1 "$(lastgate rejected)"     # #607 r9
+assert_eq "… next stops without a merge" "stop False" "$(nx decision) $(nx merge)"
+assert_grep "… because of the Rejected finding" "Rejected" "$(nx reason)"
+# #607 r8: three reports in a row, each with 0 Blocking and an incomplete coverage line: each counts one Blocking
+# finding, so exhaustive-blocking answers fix, fix, then stops without a merge (1 -> 1 -> 1)
+pr_scenario stop-gate-three-gaps; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"
+COVER="1 / 2" verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run; next_run
+assert_eq "three reports with a coverage gap: round 1 fix" fix "$(nx decision)"
+COVER="1 / 2" verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover" "## Verify: #7 — round 2"; gate_run; next_run
+assert_eq "… round 2 fix" fix "$(nx decision)"
+COVER="1 / 2" verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover" "## Verify: #7 — round 3"; gate_run; next_run
+assert_eq "… round 3 stops without a merge" "stop False" "$(nx decision) $(nx merge)"
+assert_grep "… because Blocking did not fall (1 → 1 → 1)" "(1 → 1 → 1)" "$(nx reason)"
+# #607 r10: a report whose two lines differ (coverage complete, reviewers 4 / 5): each record keeps each line as read
+pr_scenario stop-gate-mixed-lines; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; REVIEWERS="4 / 5" verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run
+assert_eq "coverage complete and reviewers 4 / 5: the latest read records True False" "True False" "$(lastgate coverage_complete) $(lastgate reviewers_complete)"
+assert_eq "… and so does round 1" "True False" "$(round1 coverage_complete) $(round1 reviewers_complete)"
 
 # spec: exhaustive-blocking reaches zero Blocking
 new_scenario stop-exb-zero; write_rounds exhaustive-blocking unattended no "2,0,0;1,0,0;0,3,0"; next_run
@@ -1080,6 +1331,65 @@ except m.Stop as exc:   # only the close stage's own refusal counts
 PY
 )
 assert_grep "gate: a result read for a replaced run is refused" "refused 0" "$RR"
+# spec-example: idd-pr-hitl-modes / the run state is identified and locked
+# #602 1: a run replaced within the same second (same created_at, another run_id) is not recorded
+pr_scenario stop-gate-sameSecond
+RR=$(python3 - "$CS" "$C" "$REPO" "$N" "$SHA" <<'PY'
+import importlib.util, json, sys
+cs, cwd, repo, n, sha = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("cs", cs); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+ident = m.run_identity(cwd, n)
+p = m.state_path(cwd, n); st = json.load(open(p)); st["run_id"] = "another-run"; json.dump(st, open(p, "w"))
+try:
+    m.record_round(cwd, repo, n, {"status": "clean", "comment_id": 5, "blocking": 0, "in_scope": 0}, sha, ident["created_at"], ident["run_id"])
+    print("written", len(json.load(open(p)).get("rounds") or []))
+except m.Stop as exc:
+    print("refused", len(json.load(open(p)).get("rounds") or []), exc)
+PY
+)
+assert_grep "gate: a run replaced with the same created_at but another run_id is refused" "refused 0" "$RR"
+pr_scenario stop-runid
+assert_grep "init: the run state carries a run_id" '"run_id": "' "$(cat "$C/.claude/.idd/state/idd-all-run-7.json")"
+# #602 1: the run-state lock is exclusive, and record_round takes it
+pr_scenario stop-gate-lock
+LK=$(python3 - "$CS" "$C" "$REPO" "$N" "$SHA" <<'PY'
+import fcntl, importlib.util, os, subprocess, sys
+cs, cwd, repo, n, sha = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("cs", cs); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+probe = "import fcntl,os,sys\nfd=os.open(sys.argv[1], os.O_RDWR)\ntry:\n fcntl.flock(fd, fcntl.LOCK_EX|fcntl.LOCK_NB); print('free')\nexcept BlockingIOError:\n print('held')"
+with m.state_lock(cwd, n):
+    held = subprocess.run([sys.executable, "-c", probe, m.lock_path(cwd, n)], capture_output=True, text=True).stdout.strip()
+after = subprocess.run([sys.executable, "-c", probe, m.lock_path(cwd, n)], capture_output=True, text=True).stdout.strip()
+taken = []
+real = m.state_lock
+def spy(*a, **k):
+    taken.append(1); return real(*a, **k)
+m.state_lock = spy
+ident = m.run_identity(cwd, n)
+m.record_round(cwd, repo, n, {"status": "clean", "comment_id": 5, "blocking": 0, "in_scope": 0}, sha, ident["created_at"], ident["run_id"])
+print(f"inside={held} after={after} record_round_locks={len(taken)}")
+PY
+)
+assert_eq "lock: held inside state_lock, free after, and record_round takes it" "inside=held after=free record_round_locks=1" "$LK"
+# #602 2: a record without verify_stop is refused, never read as no stop mode
+pr_scenario stop-no-verify-stop
+python3 - "$C/.claude/.idd/state/idd-all-run-7.json" <<'PY'
+import json, sys
+p = sys.argv[1]; st = json.load(open(p)); st.pop("verify_stop"); json.dump(st, open(p, "w"))
+PY
+next_run
+assert_eq "next: a record without verify_stop → stop" stop "$(nx decision)"
+assert_exit "next: a record without verify_stop → undecided" 3 "$RC"
+assert_grep "next: … and says verify_stop is missing" "has no verify_stop field" "$(nx reason)"
+NO_PREGATE=1 run_stage
+stop_case "run: a record without verify_stop" "has no verify_stop field"
+# spec-example: idd-pr-hitl-modes / next says whether it decided
+# #602 3: next prints decided, so Phase 4 can take the fallback without the exit code
+new_scenario stop-decided; init_state PR PR no no unattended none; next_run
+assert_eq "next: nothing recorded yet → decided is false in the answer" False "$(nx decided)"
+write_rounds none unattended no "0,3,0"; next_run
+assert_eq "next: one not_clean round → fix" fix "$(nx decision)"
+assert_eq "next: … and decided is true" True "$(nx decided)"
 # verify r5 #4: a run-state path the close stage refuses (a symlink) is an unparseable gate result, not a traceback
 pr_scenario stop-gate-symlink
 mv "$C/.claude/.idd/state/idd-all-run-7.json" "$S/real-state.json"
@@ -1087,5 +1397,187 @@ ln -s "$S/real-state.json" "$C/.claude/.idd/state/idd-all-run-7.json"
 gate_run
 assert_exit "gate: a symlinked run state is unparseable (exit 2)" 2 "$RC"
 assert_eq "gate: … with a JSON answer" unparseable "$(printf '%s' "$G" | field status)"
+# #602 r1 #11 (r2 #15): after a gate that could not write the record, next reads the readable record and is undecided
+restore_state() { rm -f "$C/.claude/.idd/state/idd-all-run-7.json"; mv "$S/real-state.json" "$C/.claude/.idd/state/idd-all-run-7.json"; }
+restore_state
+next_run
+assert_eq "next: after a gate that could not write → decided is false" False "$(nx decided)"
+assert_eq "next: … at round 0 (the record is readable and has no round)" 0 "$(nx round)"
+# spec-example: idd-pr-hitl-modes / replaced is marked and stops the run
+# #602 r1 #3/#4: a run replaced while the gate reads is marked replaced, so Phase 4 stops instead of fixing
+pr_scenario stop-gate-replaced-flag
+RP=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 - "$CS" "$C" "$REPO" "$N" "$SHA" "$(base_of "$SHA")" <<'PY'
+import importlib.util, io, json, sys, contextlib
+cs, cwd, repo, n, sha, base = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("cs", cs); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+real = m.run_identity
+def stale(c, i):
+    ident = real(c, i); ident["run_id"] = "the-run-this-gate-started-for"; return ident
+m.run_identity = stale
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    rc = m.cmd_gate(["--cwd", cwd, "--repo", repo, "--issue", n, "--sha", sha, "--base", base])
+print(rc, json.loads(out.getvalue()).get("replaced"), json.loads(out.getvalue())["status"])
+PY
+)
+assert_eq "gate: a run replaced while it read → unparseable and replaced" "2 True unparseable" "$RP"
+pr_scenario stop-next-replaced-flag
+write_rounds exhaustive-blocking unattended no "2,0,0"
+NR=$(python3 - "$CS" "$C" "$REPO" "$N" <<'PY'
+import importlib.util, io, json, sys, contextlib
+cs, cwd, repo, n = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("cs", cs); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+real = m.read_state; calls = []
+def second_differs(c, r, i):
+    st = real(c, r, i); calls.append(1)
+    if len(calls) > 1: st = dict(st, run_id="another-run")
+    return st
+m.read_state = second_differs
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    rc = m.cmd_next(["--cwd", cwd, "--repo", repo, "--issue", n])
+a = json.loads(out.getvalue()); print(rc, a["decision"], a.get("replaced"), a["decided"])
+PY
+)
+assert_eq "next: a run replaced while it decided → stop, replaced, undecided" "3 stop True False" "$NR"
+# #602 r1 #6: init and next's fix answer take the lock
+pr_scenario stop-lock-writers
+LW=$(python3 - "$CS" "$C" "$REPO" "$N" <<'PY'
+import importlib.util, io, sys, contextlib
+cs, cwd, repo, n = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("cs", cs); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+taken = []; real = m.state_lock
+def spy(*a, **k):
+    taken.append(1); return real(*a, **k)
+m.state_lock = spy
+with contextlib.redirect_stdout(io.StringIO()):
+    m.cmd_init(["--cwd", cwd, "--repo", repo, "--issue", n, "--path", "PR", "--requested-path", "PR", "--interaction", "unattended",
+                "--branch", "b", "--default", "main", "--review", "no", "--in-chain", "no", "--stop", "exhaustive-blocking"])
+init_locks = len(taken)
+import json
+p = m.state_path(cwd, n); st = json.load(open(p))
+st["rounds"] = [{"round": 1, "sha": "a" * 40, "status": "not_clean", "blocking": 2, "in_scope": 0, "low_in_scope": 0,
+                 "report_id": 9, "at": st["created_at"]}]
+st["attempts"] = [{"sha": "a" * 40, "report_id": 9, "at": st["created_at"]}]
+st["last_gate"] = {"status": "not_clean", "report_id": 9, "sha": "a" * 40, "at": st["created_at"]}; json.dump(st, open(p, "w"))
+with contextlib.redirect_stdout(io.StringIO()):
+    m.cmd_next(["--cwd", cwd, "--repo", repo, "--issue", n])
+with contextlib.redirect_stdout(io.StringIO()):
+    m.cmd_reset(["--cwd", cwd, "--issue", n])
+print(f"init={init_locks} next={len(taken) - init_locks - 1} reset=1" if len(taken) == init_locks + 2 else f"locks={taken} init={init_locks}")
+PY
+)
+assert_eq "lock: init, next's fix answer and reset each take the lock" "init=1 next=1 reset=1" "$LW"
+# #602 r1 #10: a writer waits for a lock held by another process (spec Example, third row)
+pr_scenario stop-lock-waits
+LWAIT=$(python3 - "$CS" "$C" "$REPO" "$N" "$SHA" <<'PY'
+import importlib.util, subprocess, sys, time, json
+cs, cwd, repo, n, sha = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("cs", cs); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+hold = ("import fcntl,os,sys,time\nfd=os.open(sys.argv[1], os.O_RDWR|os.O_CREAT, 0o600)\nfcntl.flock(fd, fcntl.LOCK_EX)\n"
+        "print('held', flush=True)\ntime.sleep(1.0)\n")
+p = subprocess.Popen([sys.executable, "-c", hold, m.lock_path(cwd, n)], stdout=subprocess.PIPE, text=True)
+assert p.stdout.readline().strip() == "held"
+ident = m.run_identity(cwd, n); t = time.monotonic()
+m.record_round(cwd, repo, n, {"status": "clean", "comment_id": 5, "blocking": 0, "in_scope": 0}, sha, ident["created_at"], ident["run_id"])
+waited = time.monotonic() - t; p.wait()
+print("waited" if waited >= 0.7 else f"no-wait {waited:.2f}", len(json.load(open(m.state_path(cwd, n)))["rounds"]))
+PY
+)
+assert_eq "lock: a writer waits for a lock another process holds, then writes" "waited 1" "$LWAIT"
+# #602 r1 #7: a verify_stop value that is not null or a mode is refused
+pr_scenario stop-bad-verify-stop
+python3 - "$C/.claude/.idd/state/idd-all-run-7.json" <<'PY'
+import json, sys
+p = sys.argv[1]; st = json.load(open(p)); st["verify_stop"] = "sometimes"; json.dump(st, open(p, "w"))
+PY
+next_run
+assert_eq "next: verify_stop 'sometimes' → stop" stop "$(nx decision)"
+assert_exit "next: … undecided" 3 "$RC"
+assert_grep "next: … and names the value" "'sometimes'" "$(nx reason)"
+NO_PREGATE=1 run_stage
+stop_case "run: a verify_stop value that is not a mode" "not null or one of"
+# #602 r2 #1: a verify report of this run that is not in the round record (an unrecorded round) blocks the merge
+# spec-example: idd-pr-hitl-modes / an unrecorded round blocks the merge
+pr_scenario stop-unrecorded-report
+LG=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 - "$CS" "$C" "$REPO" "$N" "$SHA" "$(base_of "$SHA")" <<'PY'
+import importlib.util, json, sys
+cs, cwd, repo, n, sha, base = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("cs", cs); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+st = m.read_state(cwd, repo, n)
+rc, gate = m.judge_report(repo, n, sha, base, m.parse_iso(st["created_at"]))
+print("ids", json.dumps(gate.get("reports_since")))
+rid = gate["comment_id"]
+st["rounds"] = [{"round": 1, "sha": sha, "status": "clean", "blocking": 0, "in_scope": 0, "low_in_scope": 0, "report_id": rid, "at": st["created_at"]}]
+st["attempts"] = [{"sha": sha, "report_id": rid, "at": st["created_at"]}]
+ok = "merge-ok"
+try:
+    m.merge_gate(st, rc, dict(gate, reports_since=[rid]), sha)
+except m.Stop as exc:
+    ok = f"refused {exc}"
+try:
+    m.merge_gate(st, rc, dict(gate, reports_since=[rid - 1, rid]), sha)
+    print(ok, "| unrecorded: merge-ok")
+except m.Stop as exc:
+    print(ok, "| unrecorded: refused", exc)
+PY
+)
+assert_grep "gate: the gate lists this run's report ids" "ids [" "$LG"
+assert_grep "merge: every report of this run in the record → the ledger does not refuse" "merge-ok |" "$LG"
+assert_grep "merge: a report of this run not in the record → refused" "unrecorded: refused" "$LG"
+assert_grep "merge: … and says a round was not recorded" "not recorded" "$LG"
+# #602 r2 #5/#10: a record deleted (reset) after the gate or next read it is a replaced run
+pr_scenario stop-deleted-replaced
+DR=$(python3 - "$CS" "$C" "$REPO" "$N" "$SHA" <<'PY'
+import importlib.util, os, sys
+cs, cwd, repo, n, sha = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("cs", cs); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+ident = m.run_identity(cwd, n)
+os.unlink(m.state_path(cwd, n))
+try:
+    m.record_round(cwd, repo, n, {"status": "clean", "comment_id": 5, "blocking": 0, "in_scope": 0}, sha, ident["created_at"], ident["run_id"])
+    print("gate: written-or-skipped")
+except m.Replaced:
+    print("gate: replaced")
+except m.Stop as exc:
+    print("gate: stop", exc)
+PY
+)
+assert_eq "gate: the record it read for was deleted → replaced" "gate: replaced" "$DR"
+# #602 r2 #4/#11: reset waits for a held lock, then deletes
+pr_scenario stop-reset-waits
+RW=$(python3 - "$CS" "$C" "$REPO" "$N" <<'PY'
+import importlib.util, io, os, subprocess, sys, time, contextlib
+cs, cwd, repo, n = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("cs", cs); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+hold = ("import fcntl,os,sys,time\nfd=os.open(sys.argv[1], os.O_RDWR|os.O_CREAT, 0o600)\nfcntl.flock(fd, fcntl.LOCK_EX)\n"
+        "print('held', flush=True)\ntime.sleep(1.0)\n")
+p = subprocess.Popen([sys.executable, "-c", hold, m.lock_path(cwd, n)], stdout=subprocess.PIPE, text=True)
+assert p.stdout.readline().strip() == "held"
+t = time.monotonic()
+with contextlib.redirect_stdout(io.StringIO()):
+    rc = m.cmd_reset(["--cwd", cwd, "--issue", n])
+waited = time.monotonic() - t; p.wait()
+print("waited" if waited >= 0.7 else f"no-wait {waited:.2f}", rc, os.path.exists(m.state_path(cwd, n)))
+PY
+)
+assert_eq "reset: waits for a lock another process holds, then deletes" "waited 0 False" "$RW"
+# #602 r2 #12/#14: reset with nothing to delete touches nothing, and a lock that cannot be opened does not keep the state
+new_scenario stop-reset-nothing
+python3 "$CS" reset --cwd "$C" --issue $N; RC=$?
+assert_exit "reset: nothing to delete → 0" 0 "$RC"
+assert_eq "reset: … and creates no state directory" no "$([ -e "$C/.claude/.idd/state" ] && echo yes || echo no)"
+pr_scenario stop-reset-badlock
+rm -f "$C/.claude/.idd/state/idd-all-run-7.lock"; ln -s "$S/elsewhere" "$C/.claude/.idd/state/idd-all-run-7.lock"
+python3 "$CS" reset --cwd "$C" --issue $N 2>"$S/err"; RC=$?
+assert_exit "reset: a lock path that cannot be used → still deletes, exit 0" 0 "$RC"
+assert_eq "reset: … the run state is gone" no "$([ -e "$C/.claude/.idd/state/idd-all-run-7.json" ] && echo yes || echo no)"
+assert_grep "reset: … and warns about the lock" "lock" "$(cat "$S/err")"
+# #602 r2 #19: init with a lock path that cannot be used is an error message, not a traceback
+new_scenario stop-init-badlock
+mkdir -p "$C/.claude/.idd/state"; ln -s "$S/elsewhere" "$C/.claude/.idd/state/idd-all-run-7.lock"
+python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop none 2>"$S/err"; RC=$?
+assert_exit "init: a lock path that cannot be used → exit 3" 3 "$RC"
+refute_grep "init: … without a traceback" "Traceback" "$(cat "$S/err")"
 
 print_summary close-stage
