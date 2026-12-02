@@ -966,6 +966,7 @@ lastgate() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["la
 pr_scenario stop-gate-last-read-up; init_state PR PR no no unattended exhaustive-blocking
 rm -f "$S/gh/comments.json"; COVER="1 / 2" REVIEWERS="4 / 5" verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run
 assert_eq "a report with 1 / 2 and 4 / 5: the latest read records both lines incomplete" "False False" "$(lastgate coverage_complete) $(lastgate reviewers_complete)"
+assert_eq "… and so does round 1, from this first read on" "False False" "$(round1 coverage_complete) $(round1 reviewers_complete)"   # #607 r9
 edit_last_report "1 / 2 requirements addressed" "1 / 1 requirements addressed"
 edit_last_report "4 / 5 reviewers completed" "6 / 6 reviewers completed"; gate_run
 assert_eq "… edited to 1 / 1 and 6 / 6 and read again: the latest read records both complete" "True True" "$(lastgate coverage_complete) $(lastgate reviewers_complete)"
@@ -999,6 +1000,7 @@ rm -f "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT
 assert_eq "a report with 0 Blocking and complete lines: stop with a merge" "stop True" "$(nx decision) $(nx merge)"
 edit_last_report "1 / 1 requirements addressed" "1 / 2 requirements addressed"; add_rejected_row; gate_run; next_run
 assert_eq "… read again with a Rejected finding added: the gate reads it" 1 "$(printf '%s' "$G" | python3 -c 'import json,sys; print(json.load(sys.stdin)["rejected"])')"
+assert_eq "… and the latest gate result keeps the count, 1" 1 "$(lastgate rejected)"     # #607 r9
 assert_eq "… next stops without a merge" "stop False" "$(nx decision) $(nx merge)"
 assert_grep "… because of the Rejected finding" "Rejected" "$(nx reason)"
 # #607 r8: three reports in a row, each with 0 Blocking and an incomplete coverage line: each counts one Blocking
