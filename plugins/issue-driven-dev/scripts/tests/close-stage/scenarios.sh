@@ -86,6 +86,7 @@ json.dump(cs, open(path, "w"))
 EOF
 }
 PASS_LINE="**PASS** — 0 blocking, 0 follow-up"
+LEFT="**FAIL** — 0 blocking, 1 in-scope fix"   # #607: a PASS with an incomplete coverage line is unparseable to the gate
 base_of() { git -C "$C" merge-base origin/main "$1"; }
 
 pr_fixture() { # head-sha [title]
@@ -760,17 +761,49 @@ for k, triple in enumerate([t for t in spec.split(";") if t], 1):
                    "rejected": rejected if k == len(spec.split(";")) else 0,
                    "status": status if k == len(spec.split(";")) else "not_clean",
                    "report_id": 100 + k, "at": at})
+# #607: the gate records whether the coverage and reviewers lines are complete; the last round takes COV / REVW
+# (true, false, or none to leave the field out, as a round recorded before #607), earlier rounds are complete
+import os
+for r in rounds:
+    r["coverage_complete"] = r["reviewers_complete"] = True
+if rounds:
+    for key, env in (("coverage_complete", "COV"), ("reviewers_complete", "REVW")):
+        v = os.environ.get(env, "true")
+        if v == "none":
+            rounds[-1].pop(key)
+        else:
+            rounds[-1][key] = v == "true"
 st = {"repo": "o/r", "issue": 7, "path": "PR", "requested_path": "PR", "interaction": inter, "branch": "idd/7-x",
       "default": "main", "review": review == "yes", "in_chain": False, "created_at": at,
       "verify_stop": None if mode == "none" else mode, "rounds": rounds,
       "attempts": [{"sha": f"{k:040x}", "at": at} for k in range(1, (n_attempts if n_attempts is not None else len(rounds)) + 1)],
       "last_gate": {"status": status, "report_id": rounds[-1]["report_id"] if rounds else None,
                     "sha": rounds[-1]["sha"] if rounds else None, "at": at}}
+# #607 r1: the gate's latest read carries the two lines as well — the last round's, unless LAST_COV / LAST_REVW
+# (true or false) say the same report read again gave something else
+if rounds:
+    for key, env in (("coverage_complete", "LAST_COV"), ("reviewers_complete", "LAST_REVW")):
+        v = os.environ.get(env)
+        if v == "none":     # a latest read written by a gate from before #607
+            continue
+        st["last_gate"][key] = rounds[-1].get(key) if v is None else v == "true"
 json.dump(st, open(path, "w"))
 EOF
 }
 next_run() { NX=$(python3 "$CS" next --cwd "$C" --repo $REPO --issue $N 2>"$S/err"); RC=$?; }
 nx() { printf '%s' "$NX" | field "$1"; }
+edit_last_report() { # old new — the newest comment, as if its author edited it (body and GitHub's rendering)
+  python3 - "$S/gh/comments.json" "$1" "$2" <<'EOF'
+import json, sys
+path, old, new = sys.argv[1:4]
+cs = json.load(open(path))
+assert old in cs[-1]["body"], old
+for key in ("body", "body_html"):
+    cs[-1][key] = cs[-1][key].replace(old, new)
+json.dump(cs, open(path, "w"))
+EOF
+}
+round_to_fix() { printf '%s' "$NX" | python3 -c 'import json,sys; print(" ".join(str(r["to_fix"]) for r in json.load(sys.stdin)["rounds"]))'; }
 rounds_len() { python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1])).get("rounds") or []))' "$C/.claude/.idd/state/idd-all-run-7.json"; }
 gate_run() { G=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "$(base_of "$SHA")"); RC=$?; }
 
@@ -792,6 +825,222 @@ assert_eq "early: only LOW in-scope findings → merge" True "$(nx merge)"
 new_scenario stop-early-blocking; write_rounds early unattended no "1,2,0;1,2,0"; next_run
 assert_eq "early 3,3 with 1 Blocking: stop" stop "$(nx decision)"
 assert_eq "early 3,3 with 1 Blocking: no merge" False "$(nx merge)"
+
+# spec-example: idd-pr-hitl-modes / an incomplete coverage line counts as one Blocking finding
+new_scenario stop-coverage-gap
+COV=false write_rounds exhaustive-blocking unattended no "0,2,0"; next_run
+assert_eq "exhaustive-blocking, 0 Blocking, coverage incomplete: fix" fix "$(nx decision)"
+assert_grep "… the reason names the coverage line" "coverage line" "$(nx reason)"
+assert_eq "… its to-fix count is 3 (the gap counts as one Blocking finding)" 3 "$(nx to_fix)"
+COV=false write_rounds early unattended no "0,1,1"; next_run
+assert_eq "early, nothing else to fix, coverage incomplete: fix" fix "$(nx decision)"
+assert_eq "… its to-fix count is 1" 1 "$(nx to_fix)"
+COV=false write_rounds exhaustive-all unattended no "0,0,0"; next_run
+assert_eq "exhaustive-all, no finding, coverage incomplete: fix" fix "$(nx decision)"
+COV=true write_rounds exhaustive-blocking unattended no "0,2,0;0,2,0"; next_run
+assert_eq "exhaustive-blocking, coverage complete in round 2: stop" stop "$(nx decision)"
+assert_eq "… and merge" True "$(nx merge)"
+COV=false write_rounds exhaustive-blocking unattended no "1,0,0;1,0,0;0,0,0"; next_run
+assert_eq "exhaustive-blocking 1 → 1 → 0 with coverage incomplete (1 → 1 → 1): stop" stop "$(nx decision)"
+assert_eq "… without a merge" False "$(nx merge)"
+assert_grep "… the reason gives the counts with the gap" "(1 → 1 → 1)" "$(nx reason)"
+assert_eq "… each round's to-fix count" "1 1 1" "$(round_to_fix)"
+COV=false write_rounds early unattended no "0,1,0;0,0,0"; next_run
+assert_eq "early 1 → 1 (coverage gap counted): the count did not fall, stop" stop "$(nx decision)"
+assert_eq "… without a merge, the gap counts as Blocking" False "$(nx merge)"
+assert_grep "… the reason gives the counts with the gap" "(1 → 1)" "$(nx reason)"
+assert_eq "… each round's to-fix count" "1 1" "$(round_to_fix)"
+COV=false write_rounds none unattended no "0,2,0"; next_run
+assert_eq "no stop mode, coverage incomplete: the round's to-fix count stays 2 (#607 r1)" 2 "$(round_to_fix)"
+COV=true LAST_COV=false write_rounds exhaustive-blocking unattended no "0,0,0"; next_run
+assert_eq "the same report read again with an incomplete coverage line: fix" fix "$(nx decision)"
+assert_grep "… the reason names the coverage line" "coverage line" "$(nx reason)"
+COV=true LAST_COV=none write_rounds exhaustive-blocking unattended no "0,0,0"; next_run
+assert_eq "a latest read that records no coverage line (#607 r2): not complete, fix" fix "$(nx decision)"
+REVW=true LAST_REVW=none write_rounds exhaustive-blocking unattended no "0,0,0"; next_run
+assert_eq "a latest read that records no reviewers line: stop" stop "$(nx decision)"
+assert_eq "… without a merge" False "$(nx merge)"
+COV=none write_rounds exhaustive-blocking unattended no "0,0,0"; next_run
+assert_eq "a round recorded before #607 (no coverage field): counted as incomplete" fix "$(nx decision)"
+# #607 r10: the round's missing field alone is enough, also when the latest read records the line complete
+COV=none LAST_COV=true write_rounds exhaustive-blocking unattended no "0,0,0"; next_run
+assert_eq "… also when the latest read records the coverage line complete" fix "$(nx decision)"
+REVW=none LAST_REVW=true write_rounds exhaustive-blocking unattended no "0,0,0"; next_run
+assert_eq "a round recorded before #607 (no reviewers field), the latest read complete: stop" stop "$(nx decision)"
+assert_eq "… without a merge" False "$(nx merge)"
+
+# spec-example: idd-pr-hitl-modes / an incomplete reviewers line stops without a merge
+new_scenario stop-reviewers-gap
+REVW=false write_rounds exhaustive-blocking unattended no "0,0,0"; next_run
+assert_eq "exhaustive-blocking, 0 Blocking, reviewers incomplete: stop" stop "$(nx decision)"
+assert_eq "… without a merge" False "$(nx merge)"
+assert_grep "… the reason names the reviewers line" "reviewers line" "$(nx reason)"
+REVW=false write_rounds exhaustive-blocking unattended no "2,0,0"; next_run
+assert_eq "reviewers incomplete with Blocking left: fix as before" fix "$(nx decision)"
+REVW=true LAST_REVW=false write_rounds exhaustive-blocking unattended no "0,0,0"; next_run
+assert_eq "the same report read again with an incomplete reviewers line: stop" stop "$(nx decision)"
+assert_eq "… without a merge" False "$(nx merge)"
+
+# spec-example: idd-pr-hitl-modes / the gate carries the coverage and reviewers lines to next
+pr_scenario stop-gate-coverage; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; COVER="1 / 2" verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run; next_run
+assert_eq "gate reads 1 / 2 requirements addressed, 0 Blocking: next answers fix" fix "$(nx decision)"
+assert_grep "… naming the coverage line" "coverage line" "$(nx reason)"
+verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE" "" "## Verify: #7 — round 2"; gate_run; next_run
+assert_eq "round 2 reads a complete coverage line: stop" stop "$(nx decision)"
+assert_eq "… with a merge" True "$(nx merge)"
+pr_scenario stop-gate-reviewers; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; REVIEWERS="4 / 5" verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run; next_run
+assert_eq "gate reads 4 / 5 reviewers completed, 0 Blocking: stop" stop "$(nx decision)"
+assert_eq "… without a merge" False "$(nx merge)"
+assert_grep "… because the verify was degraded" "degraded verify" "$(nx reason)"
+pr_scenario stop-gate-reread; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run
+edit_last_report "1 / 1 requirements addressed" "1 / 2 requirements addressed"; gate_run; next_run
+assert_eq "the same report edited to 1 / 2 and read again: still one round" 1 "$(rounds_len)"
+assert_eq "… and next answers fix, not a merge" fix "$(nx decision)"
+# #607 r2: the other way round — the round recorded incomplete, the latest read complete: the round still counts
+pr_scenario stop-gate-reread-up; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; COVER="1 / 2" verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run
+edit_last_report "1 / 2 requirements addressed" "1 / 1 requirements addressed"; gate_run; next_run
+assert_eq "a report edited from 1 / 2 to 1 / 1 and read again: still one round" 1 "$(rounds_len)"
+assert_eq "… and the round's incomplete coverage still counts: fix" fix "$(nx decision)"
+pr_scenario stop-gate-reread-revw-up; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; REVIEWERS="4 / 5" verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run
+edit_last_report "4 / 5 reviewers completed" "6 / 6 reviewers completed"; gate_run; next_run
+assert_eq "reviewers edited from 4 / 5 to 6 / 6 and read again: stop" stop "$(nx decision)"
+assert_eq "… without a merge (the round was a degraded verify)" False "$(nx merge)"
+# #607 r3: a line found incomplete on a re-read stays incomplete in that round, also once the next round is recorded
+pr_scenario stop-gate-reread-later; init_state PR PR no no unattended early
+rm -f "$S/gh/comments.json"; SEV=MEDIUM verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a"; gate_run
+edit_last_report "1 / 1 requirements addressed" "1 / 2 requirements addressed"; gate_run; next_run
+assert_eq "early round 1 read again with 1 / 2: fix" fix "$(nx decision)"
+assert_eq "… its to-fix count is 2" 2 "$(nx to_fix)"
+assert_eq "… and the round record keeps the line incomplete" False "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["rounds"][0].get("coverage_complete"))' "$C/.claude/.idd/state/idd-all-run-7.json")"
+SEV=MEDIUM verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a" "## Verify: #7 — round 2"; gate_run; next_run
+assert_eq "round 2 complete with the same MEDIUM: the count fell (2 → 1), fix" fix "$(nx decision)"
+assert_eq "… each round's to-fix count" "2 1" "$(round_to_fix)"
+# #607 r2: the gate writes the latest read's reviewers line
+pr_scenario stop-gate-reread-revw-down; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run
+edit_last_report "6 / 6 reviewers completed" "4 / 5 reviewers completed"; gate_run; next_run
+assert_eq "reviewers edited from 6 / 6 to 4 / 5 and read again: still one round" 1 "$(rounds_len)"
+assert_eq "… stop" stop "$(nx decision)"
+assert_eq "… without a merge" False "$(nx merge)"
+assert_grep "… because the verify was degraded" "degraded verify" "$(nx reason)"
+# #607 r4: the round record keeps the reviewers line incomplete, also after a later read replaces the latest read
+round1() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["rounds"][0].get(sys.argv[2]))' "$C/.claude/.idd/state/idd-all-run-7.json" "$1"; }
+assert_eq "… and round 1 records the reviewers line incomplete" False "$(round1 reviewers_complete)"
+verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover" "## Verify: #7 — round 2"; gate_run
+assert_eq "… still after round 2 replaced the latest read" False "$(round1 reviewers_complete)"
+assert_eq "… round 2 was recorded, and the latest read is its report" "2 yes" "$(rounds_len) $(python3 -c 'import json,sys; st = json.load(open(sys.argv[1])); print("yes" if st["last_gate"]["report_id"] == st["rounds"][-1]["report_id"] else "no")' "$C/.claude/.idd/state/idd-all-run-7.json")"   # #607 r11
+
+# #607 r4: a latest read written by a gate from before #607 (no coverage field) is what next answered from; when the
+# gate replaces it, round 1 keeps it incomplete, so early compares 2 → 1 (fix), not 1 → 1 (stop and merge)
+pr_scenario stop-gate-old-last-read; init_state PR PR no no unattended early
+rm -f "$S/gh/comments.json"; SEV=MEDIUM verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a"; gate_run
+python3 - "$C/.claude/.idd/state/idd-all-run-7.json" <<'EOF'
+import json, sys        # the latest read as a gate from before #607 writes it: without the two lines
+st = json.load(open(sys.argv[1]))
+for key in ("coverage_complete", "reviewers_complete"):
+    st["last_gate"].pop(key, None)
+json.dump(st, open(sys.argv[1], "w"))
+EOF
+next_run
+assert_eq "an old gate's latest read (no coverage line): round 1 counts 2, fix" fix "$(nx decision)"
+SEV=MEDIUM verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a" "## Verify: #7 — round 2"; gate_run; next_run
+assert_eq "… round 2 complete with the same MEDIUM: 2 → 1, fix" fix "$(nx decision)"
+assert_eq "… each round's to-fix count" "2 1" "$(round_to_fix)"
+assert_eq "… and round 1 records the coverage line incomplete" False "$(round1 coverage_complete)"
+assert_eq "… and the reviewers line too" False "$(round1 reviewers_complete)"      # #607 r7
+# #607 r11: the same report read again replaces a latest read from a gate before #607 (neither line): round 1 keeps
+# both lines incomplete, so next does not merge
+pr_scenario stop-gate-old-last-reread; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run
+python3 - "$C/.claude/.idd/state/idd-all-run-7.json" <<'EOF'
+import json, sys        # the latest read as a gate from before #607 writes it: without the two lines
+st = json.load(open(sys.argv[1]))
+for key in ("coverage_complete", "reviewers_complete"):
+    st["last_gate"].pop(key, None)
+json.dump(st, open(sys.argv[1], "w"))
+EOF
+gate_run; next_run
+assert_eq "an old gate's latest read, then the same report read again: still one round" 1 "$(rounds_len)"
+assert_eq "… round 1 keeps both lines incomplete" "False False" "$(round1 coverage_complete) $(round1 reviewers_complete)"
+assert_eq "… and next does not merge" False "$(nx merge)"
+# #607 r5: the same report read again as unparseable says nothing about either line: the round keeps both, and once
+# the report reads as before, next merges again
+pr_scenario stop-gate-reread-unparseable; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; gate_run; next_run
+assert_eq "a complete PASS report: stop" stop "$(nx decision)"
+assert_eq "… with a merge" True "$(nx merge)"
+edit_last_report "1 / 1 requirements addressed" "1 / 2 requirements addressed"; gate_run; next_run
+assert_eq "the same report read again as unparseable (a PASS with 1 / 2): still one round" 1 "$(rounds_len)"
+assert_eq "… next does not merge" False "$(nx merge)"
+assert_eq "… round 1 keeps its coverage line complete" True "$(round1 coverage_complete)"
+assert_eq "… and its reviewers line" True "$(round1 reviewers_complete)"
+edit_last_report "1 / 2 requirements addressed" "1 / 1 requirements addressed"; gate_run; next_run
+assert_eq "read once more as before: stop" stop "$(nx decision)"
+assert_eq "… with a merge again" True "$(nx merge)"
+# #607 r6: what the gate writes to the latest read, checked directly: incomplete, then complete once the same report
+# reads complete, while round 1 keeps both lines incomplete
+lastgate() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["last_gate"].get(sys.argv[2]))' "$C/.claude/.idd/state/idd-all-run-7.json" "$1"; }
+pr_scenario stop-gate-last-read-up; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; COVER="1 / 2" REVIEWERS="4 / 5" verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run
+assert_eq "a report with 1 / 2 and 4 / 5: the latest read records both lines incomplete" "False False" "$(lastgate coverage_complete) $(lastgate reviewers_complete)"
+assert_eq "… and so does round 1, from this first read on" "False False" "$(round1 coverage_complete) $(round1 reviewers_complete)"   # #607 r9
+edit_last_report "1 / 2 requirements addressed" "1 / 1 requirements addressed"
+edit_last_report "4 / 5 reviewers completed" "6 / 6 reviewers completed"; gate_run
+assert_eq "… edited to 1 / 1 and 6 / 6 and read again: the latest read records both complete" "True True" "$(lastgate coverage_complete) $(lastgate reviewers_complete)"
+assert_eq "… while round 1 keeps both incomplete" "False False" "$(round1 coverage_complete) $(round1 reviewers_complete)"
+# #607 r6: the same report read again with other counts adds no round and leaves the round's counts as they were
+pr_scenario stop-gate-reread-counts; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run
+edit_last_report "0 blocking, 1 in-scope fix" "1 blocking, 0 in-scope fix"
+edit_last_report "In-scope fix" "Blocking"; gate_run
+assert_eq "the same report read again with its finding now Blocking: still one round" 1 "$(rounds_len)"
+assert_eq "… the gate reads 1 Blocking" 1 "$(printf '%s' "$G" | python3 -c 'import json,sys; print(json.load(sys.stdin)["blocking"])')"
+assert_eq "… while round 1 keeps 0 Blocking and 1 In-scope fix" "0 1" "$(round1 blocking) $(round1 in_scope)"
+# #607 r7: and its LOW count: the gate reads none now, round 1 keeps its 1
+assert_eq "… the gate reads no LOW In-scope fix, while round 1 keeps its 1" "0 1" "$(printf '%s' "$G" | python3 -c 'import json,sys; print(json.load(sys.stdin)["low_in_scope"])') $(round1 low_in_scope)"
+# #607 r8: the same report read again with a Rejected finding added (and its coverage line now 1 / 2): next stops
+# without a merge, as for any latest result that holds a Rejected finding, instead of answering fix for the gap
+add_rejected_row() { python3 - "$S/gh/comments.json" <<'EOF'
+import json, sys
+p = sys.argv[1]
+cs = json.load(open(p))
+c = cs[-1]
+old, new = "0 blocking, 1 in-scope fix", "0 blocking, 1 in-scope fix, 0 follow-up, 1 rejected"
+c["body"] = c["body"].replace(old, new).rstrip("\n") + "\n| 2 | LOW | claims X | codex | Rejected |\n"
+c["body_html"] = c["body_html"].replace(old, new).replace(
+    "</tbody>", "<tr><td>2</td><td>LOW</td><td>claims X</td><td>codex</td><td>Rejected</td></tr>\n</tbody>")
+json.dump(cs, open(p, "w"))
+EOF
+}
+pr_scenario stop-gate-reread-rejected; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run; next_run
+assert_eq "a report with 0 Blocking and complete lines: stop with a merge" "stop True" "$(nx decision) $(nx merge)"
+edit_last_report "1 / 1 requirements addressed" "1 / 2 requirements addressed"; add_rejected_row; gate_run; next_run
+assert_eq "… read again with a Rejected finding added: the gate reads it" 1 "$(printf '%s' "$G" | python3 -c 'import json,sys; print(json.load(sys.stdin)["rejected"])')"
+assert_eq "… and the latest gate result keeps the count, 1" 1 "$(lastgate rejected)"     # #607 r9
+assert_eq "… next stops without a merge" "stop False" "$(nx decision) $(nx merge)"
+assert_grep "… because of the Rejected finding" "Rejected" "$(nx reason)"
+# #607 r8: three reports in a row, each with 0 Blocking and an incomplete coverage line: each counts one Blocking
+# finding, so exhaustive-blocking answers fix, fix, then stops without a merge (1 -> 1 -> 1)
+pr_scenario stop-gate-three-gaps; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"
+COVER="1 / 2" verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run; next_run
+assert_eq "three reports with a coverage gap: round 1 fix" fix "$(nx decision)"
+COVER="1 / 2" verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover" "## Verify: #7 — round 2"; gate_run; next_run
+assert_eq "… round 2 fix" fix "$(nx decision)"
+COVER="1 / 2" verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover" "## Verify: #7 — round 3"; gate_run; next_run
+assert_eq "… round 3 stops without a merge" "stop False" "$(nx decision) $(nx merge)"
+assert_grep "… because Blocking did not fall (1 → 1 → 1)" "(1 → 1 → 1)" "$(nx reason)"
+# #607 r10: a report whose two lines differ (coverage complete, reviewers 4 / 5): each record keeps each line as read
+pr_scenario stop-gate-mixed-lines; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; REVIEWERS="4 / 5" verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run
+assert_eq "coverage complete and reviewers 4 / 5: the latest read records True False" "True False" "$(lastgate coverage_complete) $(lastgate reviewers_complete)"
+assert_eq "… and so does round 1" "True False" "$(round1 coverage_complete) $(round1 reviewers_complete)"
 
 # spec: exhaustive-blocking reaches zero Blocking
 new_scenario stop-exb-zero; write_rounds exhaustive-blocking unattended no "2,0,0;1,0,0;0,3,0"; next_run

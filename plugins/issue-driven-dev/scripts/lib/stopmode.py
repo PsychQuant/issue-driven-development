@@ -20,6 +20,18 @@ The to-fix count is what the loop fixes: Blocking plus the In-scope fix findings
 LOW. A run with --review or --in-chain fixes Blocking only and never merges, so its
 count is Blocking (also in exhaustive-all).
 
+The report's coverage and reviewers lines (#607), recorded in the round by the gate:
+- an incomplete coverage line (`X / Y requirements addressed`, X < Y) counts as one
+  Blocking finding in every rule above, so the loop fixes it under the same stop rules
+  and a stop merges only once it is complete — the close stage refuses a merge without
+  it. A round recorded before #607 has no field and counts as incomplete, as there;
+- an incomplete reviewers line (`R / T reviewers completed`, R < T) is a degraded verify
+  that a fix does not change: a stop that would merge stops without a merge.
+The gate may read the newest round's report again (the same report, so no new round); a
+line counts as complete only when the round and that latest read both say so (`last_gate`
+carries the two values; one written before this change does not, and then the line counts
+as incomplete). A run without a stop mode keeps its counts: the gap is added only in the table.
+
 Two rules hold in every run (verify round 1 of #595):
 - a gate result that `next` already answered with fix (same commit, same report or no
   report) is answered stop without a merge: a new round brings a new commit or a new
@@ -33,21 +45,52 @@ MODES = ("early", "exhaustive-blocking", "exhaustive-all")
 NO_MODE_ROUNDS = {"unattended": 2, "attended": 1}
 
 
-def to_fix(r, blocking_only):
+def coverage_gap(r):
+    """1 when the round's coverage line is not recorded as complete (#607): it counts as a Blocking finding."""
+    return 0 if r.get("coverage_complete") is True else 1
+
+
+def blocking(r):
+    """The round's Blocking count, with an incomplete coverage line counted as one more (#607)."""
+    return r["blocking"] + coverage_gap(r)
+
+
+def to_fix(r, blocking_only, gap=True):
+    """Blocking plus the In-scope fix findings above LOW; `gap` adds an incomplete coverage line as one Blocking
+    finding, which only the stop modes do (#607 r1: a run without a stop mode keeps its counts)."""
+    b = blocking(r) if gap else r["blocking"]
     if blocking_only:
-        return r["blocking"]
-    return r["blocking"] + r["in_scope"] - (r.get("low_in_scope") or 0)
+        return b
+    return b + r["in_scope"] - (r.get("low_in_scope") or 0)
 
 
-def _brief(r, blocking_only=False):
+COMPLETENESS = ("coverage_complete", "reviewers_complete")
+
+
+def effective_rounds(st):
+    """The round record, with the newest round's coverage and reviewers lines complete only when the round and the
+    latest gate read of its report both say so (#607 r1: the gate may read the same report again, which adds no
+    round). A latest read without the value (written by a gate from before #607) does not confirm it, so the line
+    counts as incomplete, as the close stage reads it (#607 r2)."""
+    rounds = list(st.get("rounds") or [])
+    last = st.get("last_gate") or {}
+    if rounds and last.get("report_id") == rounds[-1].get("report_id"):
+        cur = dict(rounds[-1])
+        for field in COMPLETENESS:
+            cur[field] = cur.get(field) is True and last.get(field) is True
+        rounds[-1] = cur
+    return rounds
+
+
+def _brief(r, blocking_only=False, gap=True):
     out = {k: r.get(k) for k in ("round", "sha", "status", "blocking", "in_scope", "low_in_scope", "report_id")}
-    out["to_fix"] = to_fix(r, blocking_only) if _counted(r) else None     # Phase 6 lists it per round
+    out["to_fix"] = to_fix(r, blocking_only, gap) if _counted(r) else None     # Phase 6 lists it per round
     return out
 
 
 def _answer(decision, merge, reason, mode, rounds, blocking_only=False, **extra):
     return dict({"decision": decision, "merge": merge, "reason": reason, "mode": mode,
-                 "rounds": [_brief(r, blocking_only) for r in rounds]}, **extra)
+                 "rounds": [_brief(r, blocking_only, gap=mode is not None) for r in rounds]}, **extra)
 
 
 def _counted(r):
@@ -101,7 +144,11 @@ def decide(st):
     if answered_fix(st) and (ans["decision"] == "fix" or ans["merge"]):
         return dict(ans, decision="stop", merge=False,
                     reason=f"no new report or commit followed the fix answer for this result ({ans['reason']})")
-    rounds = st.get("rounds") or []
+    rounds = effective_rounds(st)
+    # A degraded verify (#607): fixing the code does not complete the reviewers line, so the stop does not merge.
+    if ans["merge"] and ans.get("mode") is not None and rounds and rounds[-1].get("reviewers_complete") is not True:
+        return dict(ans, merge=False, reason=f"{ans['reason']}; the report's reviewers line is incomplete (a degraded "
+                    "verify), so the stop does not merge")
     high = rounds[-1].get("high_in_scope") if rounds else None
     if ans["merge"] and ans.get("mode") is not None and isinstance(high, int) and high > 0:
         return dict(ans, merge=False, reason=f"{ans['reason']}; {high} In-scope fix finding(s) of severity CRITICAL, "
@@ -113,7 +160,7 @@ def _decide(st):
     mode = st.get("verify_stop")
     if mode is None:
         return _no_mode(st)
-    rounds = st.get("rounds") or []
+    rounds = effective_rounds(st)
     last = st.get("last_gate") or {}
     never_merges = bool(st.get("review") or st.get("in_chain"))
     if not rounds:
@@ -125,35 +172,38 @@ def _decide(st):
     if last.get("report_id") != cur.get("report_id"):
         return _answer("stop", False, "the latest gate result is not the newest recorded round", mode, rounds,
                        never_merges, round=k)
-    if cur.get("rejected"):
-        return _answer("stop", False, f"round {k} marks {cur['rejected']} finding(s) Rejected; a person decides",
+    # #607 r8: the latest read of this round's report counts too (it is the same report: the check above)
+    rejected = cur.get("rejected") or last.get("rejected")
+    if rejected:
+        return _answer("stop", False, f"round {k} marks {rejected} finding(s) Rejected; a person decides",
                        mode, rounds, never_merges, round=k)
     if mode not in MODES:
         return _answer("stop", False, f"the run state names an unknown stop mode '{mode}'", mode, rounds, never_merges, round=k)
     tf = to_fix(cur, never_merges)
     prev = rounds[-2] if k >= 2 and _counted(rounds[-2]) else None
     may_merge = not never_merges
+    gap = "; its coverage line is incomplete, which counts as one Blocking finding" if coverage_gap(cur) else ""
     if mode == "early":
         if tf == 0:
-            return _answer("stop", may_merge and cur["blocking"] == 0, f"round {k} leaves nothing to fix",
+            return _answer("stop", may_merge and blocking(cur) == 0, f"round {k} leaves nothing to fix",
                            mode, rounds, never_merges, round=k, to_fix=tf)
         if prev is not None and tf >= to_fix(prev, never_merges):
             p = to_fix(prev, never_merges)
-            return _answer("stop", may_merge and cur["blocking"] == 0, f"the to-fix count did not fall ({p} → {tf})",
+            return _answer("stop", may_merge and blocking(cur) == 0, f"the to-fix count did not fall ({p} → {tf}){gap}",
                            mode, rounds, never_merges, round=k, to_fix=tf)
-        return _answer("fix", False, f"round {k} has {tf} finding(s) to fix", mode, rounds, never_merges, round=k, to_fix=tf)
+        return _answer("fix", False, f"round {k} has {tf} finding(s) to fix{gap}", mode, rounds, never_merges, round=k, to_fix=tf)
     if mode == "exhaustive-blocking":
-        if cur["blocking"] == 0:
+        if blocking(cur) == 0:
             return _answer("stop", may_merge, f"round {k} has no Blocking finding", mode, rounds, never_merges, round=k, to_fix=tf)
         if k >= 3 and all(_counted(r) for r in rounds[-3:]):
-            a, b, c = (r["blocking"] for r in rounds[-3:])
+            a, b, c = (blocking(r) for r in rounds[-3:])
             if c >= b and b >= a:
-                return _answer("stop", False, f"Blocking did not fall in the last two rounds ({a} → {b} → {c})",
+                return _answer("stop", False, f"Blocking did not fall in the last two rounds ({a} → {b} → {c}){gap}",
                                mode, rounds, never_merges, round=k, to_fix=tf)
-        return _answer("fix", False, f"round {k} has {cur['blocking']} Blocking finding(s)", mode, rounds, never_merges, round=k, to_fix=tf)
+        return _answer("fix", False, f"round {k} has {cur['blocking']} Blocking finding(s){gap}", mode, rounds, never_merges, round=k, to_fix=tf)
     # exhaustive-all: no round limit; LOW In-scope fix findings count too
-    left = cur["blocking"] + (0 if never_merges else cur["in_scope"])
+    left = blocking(cur) + (0 if never_merges else cur["in_scope"])
     if left == 0:
         why = f"round {k} has no Blocking finding" if never_merges else f"round {k} leaves no finding"
         return _answer("stop", may_merge, why, mode, rounds, never_merges, round=k, to_fix=0)
-    return _answer("fix", False, f"round {k} leaves {left} finding(s)", mode, rounds, never_merges, round=k, to_fix=left)
+    return _answer("fix", False, f"round {k} leaves {left} finding(s){gap}", mode, rounds, never_merges, round=k, to_fix=left)

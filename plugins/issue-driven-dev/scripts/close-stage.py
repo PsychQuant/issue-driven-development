@@ -667,8 +667,22 @@ def _record_round_locked(cwd, repo, n, result, sha, since, run_id):
     rid = result.get("comment_id")
     rounds, attempts = list(st.get("rounds") or []), list(st.get("attempts") or [])
     at = iso(now())
+    judged = judged_now = result.get("status") != "unparseable"
+    # #607 r4: the latest read is what next answered from; before it is replaced, a line it left incomplete (a value it
+    # does not carry, as from a gate before #607, included) goes into the round of its report, as a re-read would, so
+    # the comparison next made stays (an unparseable read is not folded: next stopped on it)
+    prev = st.get("last_gate") or {}
+    if prev.get("report_id") is not None and prev.get("status") != "unparseable":
+        for k, r in enumerate(rounds):
+            if r.get("report_id") == prev["report_id"]:
+                rounds[k] = dict(r, **{field: r.get(field) is True and prev.get(field) is True
+                                       for field in ("coverage_complete", "reviewers_complete")})
+    # #607 r1: the latest read carries the two lines too, so next sees a report read again with a line now incomplete
     st["last_gate"] = {"status": result.get("status"), "report_id": rid, "sha": sha, "reason": result.get("reason"),
-                       "at": at}
+                       "coverage_complete": result.get("coverage_complete") if judged else None,
+                       "reviewers_complete": result.get("reviewers_complete") if judged else None,
+                       # #607 r8: and its Rejected count, which a read of the same report again can add
+                       "rejected": result.get("rejected") if judged else None, "at": at}
     seen = [r.get("report_id") for r in rounds]
     # An attempt is a verify round: a new commit, or on the same commit a report id (or no report id: the round's
     # report is missing or could not be fetched, verify r2 #2) not read on it before. A fix pass that made no
@@ -677,15 +691,25 @@ def _record_round_locked(cwd, repo, n, result, sha, since, run_id):
     if not attempts or attempts[-1].get("sha") != sha or rid not in on_sha:
         attempts.append({"sha": sha, "report_id": rid, "at": at})
     if rid is not None and rid not in seen:
-        judged = result.get("status") != "unparseable"
         rounds.append({"round": len(rounds) + 1, "sha": sha, "status": result.get("status"),
                        "blocking": result.get("blocking") if judged else None,
                        "in_scope": result.get("in_scope") if judged else None,
                        "low_in_scope": result.get("low_in_scope") if judged else None,
                        "high_in_scope": result.get("high_in_scope") if judged else None,
                        "rejected": result.get("rejected") if judged else None,
+                       # #607: next counts an incomplete coverage line and a degraded verify as merge_gate does
+                       "coverage_complete": result.get("coverage_complete") if judged else None,
+                       "reviewers_complete": result.get("reviewers_complete") if judged else None,
                        "report_id": rid, "at": at})
         seen.append(rid)
+    elif rid is not None and judged_now:
+        # #607 r3: the same report read again adds no round, but a line it now finds incomplete stays incomplete in
+        # that round's record (complete only while every read of the report says so), so later rounds compare against
+        # it; the round's counts are not changed. r5: an unparseable read finds nothing about either line and leaves
+        # the record as it was; it is only the latest gate result, on which next stops
+        k = seen.index(rid)
+        rounds[k] = dict(rounds[k], **{field: rounds[k].get(field) is True and (judged_now and result.get(field) is True)
+                                       for field in ("coverage_complete", "reviewers_complete")})
     st["rounds"], st["attempts"] = rounds, attempts
     if rid is not None:
         result["round"] = seen.index(rid) + 1
@@ -796,7 +820,7 @@ def merge_gate(st, rc, gate, sha):
     for field, what in (("coverage_complete", "a complete coverage line (X / X requirements addressed)"),
                         ("reviewers_complete", "a complete reviewers line (X / X reviewers completed)")):
         if gate.get(field) is not True:
-            raise Stop(f"guardrail 1 (stop mode {mode}) — the report has no {what}; a merge needs it as a clean one does")
+            raise Stop(f"guardrail 1 (stop mode {mode}) — the report lacks {what}; a merge needs it as a clean one does")
 
 
 # ── run: shared checks ─────────────────────────────────────────────────────
