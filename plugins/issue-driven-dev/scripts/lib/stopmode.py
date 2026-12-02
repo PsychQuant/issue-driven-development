@@ -172,8 +172,10 @@ def _decide(st):
     if last.get("report_id") != cur.get("report_id"):
         return _answer("stop", False, "the latest gate result is not the newest recorded round", mode, rounds,
                        never_merges, round=k)
-    if cur.get("rejected"):
-        return _answer("stop", False, f"round {k} marks {cur['rejected']} finding(s) Rejected; a person decides",
+    # #607 r8: the latest read of this round's report counts too (it is the same report: the check above)
+    rejected = cur.get("rejected") or last.get("rejected")
+    if rejected:
+        return _answer("stop", False, f"round {k} marks {rejected} finding(s) Rejected; a person decides",
                        mode, rounds, never_merges, round=k)
     if mode not in MODES:
         return _answer("stop", False, f"the run state names an unknown stop mode '{mode}'", mode, rounds, never_merges, round=k)

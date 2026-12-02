@@ -482,7 +482,9 @@ def _record_round_locked(cwd, repo, n, result, sha, since, run_id):
     # #607 r1: the latest read carries the two lines too, so next sees a report read again with a line now incomplete
     st["last_gate"] = {"status": result.get("status"), "report_id": rid, "sha": sha, "reason": result.get("reason"),
                        "coverage_complete": result.get("coverage_complete") if judged else None,
-                       "reviewers_complete": result.get("reviewers_complete") if judged else None, "at": at}
+                       "reviewers_complete": result.get("reviewers_complete") if judged else None,
+                       # #607 r8: and its Rejected count, which a read of the same report again can add
+                       "rejected": result.get("rejected") if judged else None, "at": at}
     seen = [r.get("report_id") for r in rounds]
     # An attempt is a verify round: a new commit, or on the same commit a report id (or no report id: the round's
     # report is missing or could not be fetched, verify r2 #2) not read on it before. A fix pass that made no

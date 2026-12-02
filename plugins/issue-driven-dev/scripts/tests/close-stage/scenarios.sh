@@ -980,6 +980,38 @@ assert_eq "… the gate reads 1 Blocking" 1 "$(printf '%s' "$G" | python3 -c 'im
 assert_eq "… while round 1 keeps 0 Blocking and 1 In-scope fix" "0 1" "$(round1 blocking) $(round1 in_scope)"
 # #607 r7: and its LOW count: the gate reads none now, round 1 keeps its 1
 assert_eq "… the gate reads no LOW In-scope fix, while round 1 keeps its 1" "0 1" "$(printf '%s' "$G" | python3 -c 'import json,sys; print(json.load(sys.stdin)["low_in_scope"])') $(round1 low_in_scope)"
+# #607 r8: the same report read again with a Rejected finding added (and its coverage line now 1 / 2): next stops
+# without a merge, as for any latest result that holds a Rejected finding, instead of answering fix for the gap
+add_rejected_row() { python3 - "$S/gh/comments.json" <<'EOF'
+import json, sys
+p = sys.argv[1]
+cs = json.load(open(p))
+c = cs[-1]
+old, new = "0 blocking, 1 in-scope fix", "0 blocking, 1 in-scope fix, 0 follow-up, 1 rejected"
+c["body"] = c["body"].replace(old, new).rstrip("\n") + "\n| 2 | LOW | claims X | codex | Rejected |\n"
+c["body_html"] = c["body_html"].replace(old, new).replace(
+    "</tbody>", "<tr><td>2</td><td>LOW</td><td>claims X</td><td>codex</td><td>Rejected</td></tr>\n</tbody>")
+json.dump(cs, open(p, "w"))
+EOF
+}
+pr_scenario stop-gate-reread-rejected; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run; next_run
+assert_eq "a report with 0 Blocking and complete lines: stop with a merge" "stop True" "$(nx decision) $(nx merge)"
+edit_last_report "1 / 1 requirements addressed" "1 / 2 requirements addressed"; add_rejected_row; gate_run; next_run
+assert_eq "… read again with a Rejected finding added: the gate reads it" 1 "$(printf '%s' "$G" | python3 -c 'import json,sys; print(json.load(sys.stdin)["rejected"])')"
+assert_eq "… next stops without a merge" "stop False" "$(nx decision) $(nx merge)"
+assert_grep "… because of the Rejected finding" "Rejected" "$(nx reason)"
+# #607 r8: three reports in a row, each with 0 Blocking and an incomplete coverage line: each counts one Blocking
+# finding, so exhaustive-blocking answers fix, fix, then stops without a merge (1 -> 1 -> 1)
+pr_scenario stop-gate-three-gaps; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"
+COVER="1 / 2" verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run; next_run
+assert_eq "three reports with a coverage gap: round 1 fix" fix "$(nx decision)"
+COVER="1 / 2" verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover" "## Verify: #7 — round 2"; gate_run; next_run
+assert_eq "… round 2 fix" fix "$(nx decision)"
+COVER="1 / 2" verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover" "## Verify: #7 — round 3"; gate_run; next_run
+assert_eq "… round 3 stops without a merge" "stop False" "$(nx decision) $(nx merge)"
+assert_grep "… because Blocking did not fall (1 → 1 → 1)" "(1 → 1 → 1)" "$(nx reason)"
 
 # spec: exhaustive-blocking reaches zero Blocking
 new_scenario stop-exb-zero; write_rounds exhaustive-blocking unattended no "2,0,0;1,0,0;0,3,0"; next_run
