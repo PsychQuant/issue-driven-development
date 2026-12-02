@@ -862,6 +862,12 @@ assert_eq "a latest read that records no reviewers line: stop" stop "$(nx decisi
 assert_eq "… without a merge" False "$(nx merge)"
 COV=none write_rounds exhaustive-blocking unattended no "0,0,0"; next_run
 assert_eq "a round recorded before #607 (no coverage field): counted as incomplete" fix "$(nx decision)"
+# #607 r10: the round's missing field alone is enough, also when the latest read records the line complete
+COV=none LAST_COV=true write_rounds exhaustive-blocking unattended no "0,0,0"; next_run
+assert_eq "… also when the latest read records the coverage line complete" fix "$(nx decision)"
+REVW=none LAST_REVW=true write_rounds exhaustive-blocking unattended no "0,0,0"; next_run
+assert_eq "a round recorded before #607 (no reviewers field), the latest read complete: stop" stop "$(nx decision)"
+assert_eq "… without a merge" False "$(nx merge)"
 
 # spec-example: idd-pr-hitl-modes / an incomplete reviewers line stops without a merge
 new_scenario stop-reviewers-gap
@@ -1014,6 +1020,11 @@ assert_eq "… round 2 fix" fix "$(nx decision)"
 COVER="1 / 2" verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover" "## Verify: #7 — round 3"; gate_run; next_run
 assert_eq "… round 3 stops without a merge" "stop False" "$(nx decision) $(nx merge)"
 assert_grep "… because Blocking did not fall (1 → 1 → 1)" "(1 → 1 → 1)" "$(nx reason)"
+# #607 r10: a report whose two lines differ (coverage complete, reviewers 4 / 5): each record keeps each line as read
+pr_scenario stop-gate-mixed-lines; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; REVIEWERS="4 / 5" verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run
+assert_eq "coverage complete and reviewers 4 / 5: the latest read records True False" "True False" "$(lastgate coverage_complete) $(lastgate reviewers_complete)"
+assert_eq "… and so does round 1" "True False" "$(round1 coverage_complete) $(round1 reviewers_complete)"
 
 # spec: exhaustive-blocking reaches zero Blocking
 new_scenario stop-exb-zero; write_rounds exhaustive-blocking unattended no "2,0,0;1,0,0;0,3,0"; next_run
