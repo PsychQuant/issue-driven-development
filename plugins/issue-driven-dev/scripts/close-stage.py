@@ -134,10 +134,19 @@ def gate_answer_path(cwd, n):
     return safe_path(os.path.join(state_dir(cwd), f"idd-all-gate-{n}.json"))
 
 
+# What the gate's answer needs done relative to an open directory (os.lstat goes with os.stat, os.replace with
+# os.rename), by name: a caller may have wrapped the functions themselves
+DIR_FD_STEPS = {"open", "stat", "unlink", "rmdir", "rename"}
+
+
 def open_state_dir(cwd):
     """#623 r2: the state directory as an open descriptor, each component of its path opened without following a
     symbolic link, so what is done relative to it cannot be sent elsewhere by a link put in after the check."""
     path = state_dir(cwd)
+    # #623 r21: every step on the gate's answer is given this descriptor (dir_fd), so the process never changes its
+    # working directory; a platform that cannot do one of them that way does none of them
+    if not DIR_FD_STEPS <= {getattr(step, "__name__", "") for step in os.supports_dir_fd}:
+        raise Stop("this platform cannot work relative to an open directory")
     # #623 r5: search permission is enough where the platform can open a directory for it (O_PATH on Linux, O_SEARCH
     # on macOS), so an ancestor that can be passed through but not listed does not stop the gate; elsewhere every
     # directory on the path has to be readable
@@ -156,40 +165,21 @@ def open_state_dir(cwd):
         raise
 
 
-@contextlib.contextmanager
-def inside(dfd):
-    """Work with the open directory `dfd` as the current directory, so relative names stay in it (os.replace takes
-    no dir_fd on every platform, #623 r2); the previous directory is restored afterwards."""
+def entry_at(dfd, name):
+    """What is at `name` in the open directory `dfd`, a link not followed; None when nothing is, or when it cannot
+    be read (as os.path.islink and os.path.lexists answer)."""
     try:
-        back = os.open(".", os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        return os.lstat(name, dir_fd=dfd)
     except OSError:
-        back = None
-        search = getattr(os, "O_PATH", 0) or getattr(os, "O_SEARCH", 0)
-        if search:      # #623 r20: search permission is enough where the platform can open a directory for it, so the
-            try:        # gate comes back to this directory even when it is renamed meanwhile
-                back = os.open(".", search | getattr(os, "O_DIRECTORY", 0))
-            except OSError:
-                pass
-        if back is None:    # #623 r3: elsewhere a directory that can be searched but not read is returned to by its path
-            back = os.getcwd()
-    try:
-        os.fchdir(dfd)
-        yield
-    finally:
-        if isinstance(back, int):
-            try:
-                os.fchdir(back)
-            finally:
-                os.close(back)
-        else:
-            os.chdir(back)
+        return None
 
 
 def write_gate_answer(cwd, n, result):
     """#623: the gate's answer for the Phase 4 `next` block, a separate Bash call that cannot keep a variable. It is
     written inside the state directory opened without following a link (open_state_dir): a symbolic link at the
     name is refused, a temporary file made exclusively by a relative name (mode 0600) is moved into place, and
-    every step is relative to that directory. A write that fails removes the previous answer when that is a regular file, or
+    every step is given that directory's descriptor (#623 r21: the process's working directory is never changed, so
+    nothing here can move where the gate reads its `--cwd` from). A write that fails removes the previous answer when that is a regular file, or
     empties it when it cannot be removed, so the next block cannot read an old one (clear_old_gate_answer), and only
     warns: the gate's answer on stdout and its exit code do not change. When the previous answer may still be there,
     the warning says so."""
@@ -207,54 +197,54 @@ def write_gate_answer(cwd, n, result):
         warn(exc, unchecked)
         return
     try:
-        with inside(dfd):
-            stuck = None        # r14: an entry the gate could not remove, named in the warning
-            seen = None         # r17: what the gate found at the name after the move, for the emptying
-            removing = None     # r18: why removing it failed
+        stuck = None        # r14: an entry the gate could not remove, named in the warning
+        seen = None         # r17: what the gate found at the name after the move, for the emptying
+        removing = None     # r18: why removing it failed
+        try:
+            at = entry_at(dfd, name)
+            if at is not None and stat.S_ISLNK(at.st_mode):
+                raise Stop(f"{name} is a symlink — refusing to use it")
+            # a relative name made exclusively, never a path resolved again (#623 r3: mkstemp makes `.` absolute)
+            tmp = f"{name}.{secrets.token_hex(8)}.tmp"
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600, dir_fd=dfd)
             try:
-                if os.path.islink(name):
-                    raise Stop(f"{name} is a symlink — refusing to use it")
-                # a relative name made exclusively, never a path resolved again (#623 r3: mkstemp makes `.` absolute)
-                tmp = f"{name}.{secrets.token_hex(8)}.tmp"
-                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
-                try:
-                    with os.fdopen(fd, "w", encoding="utf-8") as fh:     # r5: owns the descriptor before fchmod
-                        os.fchmod(fh.fileno(), 0o600)   # #623 r4: the umask must not take the owner's read away
-                        fh.write(json.dumps(result, ensure_ascii=False) + "\n")
-                        fh.flush()
-                        written = os.fstat(fh.fileno())
-                        os.replace(tmp, name)
-                        # r11: the move goes by name, so the entry now at the name must be the file written above;
-                        # another one put at the temporary name in between is not published as this round's answer
-                        there = os.lstat(name)
-                        if (there.st_dev, there.st_ino) != (written.st_dev, written.st_ino):
-                            # r13: removed by name whatever it is (a link is removed, not followed), so that it neither
-                            # passes for this round's answer nor, as a link, blocks the next gate's write
-                            if stat.S_ISDIR(there.st_mode):
-                                try:        # r14: a directory, removed when it is empty
-                                    os.rmdir(name)
-                                except OSError as err:   # it stays, and the warning names it and why (r16)
-                                    stuck = f"{name} is a directory that could not be removed ({err.strerror or err})"
-                            else:
-                                try:
-                                    os.unlink(name)
-                                except OSError as err:
-                                    if not stat.S_ISREG(there.st_mode):   # r16: a link, say: it stays, named
-                                        kind = "a symbolic link" if stat.S_ISLNK(there.st_mode) else "an entry"
-                                        stuck = f"{name} is {kind} that could not be removed ({err.strerror or err})"
-                                    # r15: a regular file is emptied by clear_old_gate_answer below, after its checks,
-                                    # against what was seen here (r17), without removing it by name again (r18)
-                                    seen = there
-                                    removing = f"not removed: {err.strerror or err}"
-                            raise Stop(f"{name} is not the file the gate wrote: the state directory was changed")
-                except BaseException:
-                    if os.path.lexists(tmp):
-                        os.unlink(tmp)
-                    raise
-            except Exception as exc:
-                warn(exc, stuck or clear_old_gate_answer(name, seen, removing))
-    except Exception as exc:    # the directory could not be entered or left
-        warn(exc, unchecked)
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:     # r5: owns the descriptor before fchmod
+                    os.fchmod(fh.fileno(), 0o600)   # #623 r4: the umask must not take the owner's read away
+                    fh.write(json.dumps(result, ensure_ascii=False) + "\n")
+                    fh.flush()
+                    written = os.fstat(fh.fileno())
+                    os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
+                    # r11: the move goes by name, so the entry now at the name must be the file written above;
+                    # another one put at the temporary name in between is not published as this round's answer
+                    there = os.lstat(name, dir_fd=dfd)
+                    if (there.st_dev, there.st_ino) != (written.st_dev, written.st_ino):
+                        # r13: removed by name whatever it is (a link is removed, not followed), so that it neither
+                        # passes for this round's answer nor, as a link, blocks the next gate's write
+                        if stat.S_ISDIR(there.st_mode):
+                            try:        # r14: a directory, removed when it is empty
+                                os.rmdir(name, dir_fd=dfd)
+                            except OSError as err:   # it stays, and the warning names it and why (r16)
+                                stuck = f"{name} is a directory that could not be removed ({err.strerror or err})"
+                        else:
+                            try:
+                                os.unlink(name, dir_fd=dfd)
+                            except OSError as err:
+                                if not stat.S_ISREG(there.st_mode):   # r16: a link, say: it stays, named
+                                    kind = "a symbolic link" if stat.S_ISLNK(there.st_mode) else "an entry"
+                                    stuck = f"{name} is {kind} that could not be removed ({err.strerror or err})"
+                                # r15: a regular file is emptied by clear_old_gate_answer below, after its checks,
+                                # against what was seen here (r17), without removing it by name again (r18)
+                                seen = there
+                                removing = f"not removed: {err.strerror or err}"
+                        raise Stop(f"{name} is not the file the gate wrote: the state directory was changed")
+            except BaseException:
+                if entry_at(dfd, tmp) is not None:
+                    os.unlink(tmp, dir_fd=dfd)
+                raise
+        except Exception as exc:
+            warn(exc, stuck or clear_old_gate_answer(dfd, name, seen, removing))
+    except Exception as exc:    # the cleanup itself ended in a way it does not expect: still only a warning
+        warn(exc, "the cleanup after the failed write did not finish")
     finally:
         os.close(dfd)
 
@@ -269,8 +259,7 @@ def invalidate_gate_answer(cwd, n):
         print(f"⚠ the previous gate answer may still be there ({exc.__class__.__name__}: {exc})", file=sys.stderr)
         return
     try:
-        with inside(dfd):
-            left = clear_old_gate_answer(name)
+        left = clear_old_gate_answer(dfd, name)
         if left:
             print(f"⚠ the previous gate answer may still be there ({left})", file=sys.stderr)
     except Exception as exc:
@@ -279,8 +268,8 @@ def invalidate_gate_answer(cwd, n):
         os.close(dfd)
 
 
-def clear_old_gate_answer(name, seen=None, removing=None):
-    """After a failed write, inside the state directory: remove the previous answer, or else empty it, so append
+def clear_old_gate_answer(dfd, name, seen=None, removing=None):
+    """After a failed write, relative to the open state directory `dfd`: remove the previous answer, or else empty it, so append
     reads none (#623 r1). Removal goes by name: whatever is at the name then is removed, an entry of this directory
     and never another path's content (#623 r8); emptying changes the file itself, so it is checked first. Returns None when nothing old is left to read, else why it may still be there. A link or
     anything but a regular file at the name is left alone: append does not read those. Emptying opens the file
@@ -288,7 +277,7 @@ def clear_old_gate_answer(name, seen=None, removing=None):
     # #623 r17: `seen` is what the gate found at the name after its move; the emptying compares against that, not
     # against a new look, so a file put at the name since then is not emptied
     try:
-        st = seen if seen is not None else os.lstat(name)
+        st = seen if seen is not None else os.lstat(name, dir_fd=dfd)
     except FileNotFoundError:
         return None
     except OSError as exc:      # #623 r2: a state that cannot be read is not "no old answer"
@@ -297,13 +286,13 @@ def clear_old_gate_answer(name, seen=None, removing=None):
         return None
     if seen is None:    # #623 r18: a caller that already tried to remove it passes what it saw and why it failed;
         try:            # removing by name again could take a file put at the name since
-            os.unlink(name)
+            os.unlink(name, dir_fd=dfd)
             return None
         except OSError as exc:
             removing = f"not removed: {exc.strerror or exc}"
     removing = removing or "not removed"
     try:
-        fd = os.open(name, os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        fd = os.open(name, os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), dir_fd=dfd)
     except OSError as exc:
         return f"{removing}; not emptied: {exc.strerror or exc}"
     try:
