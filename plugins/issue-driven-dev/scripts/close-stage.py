@@ -202,6 +202,7 @@ def write_gate_answer(cwd, n, result):
         with inside(dfd):
             stuck = None        # r14: an entry the gate could not remove, named in the warning
             seen = None         # r17: what the gate found at the name after the move, for the emptying
+            removing = None     # r18: why removing it failed
             try:
                 if os.path.islink(name):
                     raise Stop(f"{name} is a symlink — refusing to use it")
@@ -234,15 +235,16 @@ def write_gate_answer(cwd, n, result):
                                         kind = "a symbolic link" if stat.S_ISLNK(there.st_mode) else "an entry"
                                         stuck = f"{name} is {kind} that could not be removed ({err.strerror or err})"
                                     # r15: a regular file is emptied by clear_old_gate_answer below, after its checks,
-                                    # against what was seen here (r17)
+                                    # against what was seen here (r17), without removing it by name again (r18)
                                     seen = there
+                                    removing = f"not removed: {err.strerror or err}"
                             raise Stop(f"{name} is not the file the gate wrote: the state directory was changed")
                 except BaseException:
                     if os.path.lexists(tmp):
                         os.unlink(tmp)
                     raise
             except Exception as exc:
-                warn(exc, stuck or clear_old_gate_answer(name, seen))
+                warn(exc, stuck or clear_old_gate_answer(name, seen, removing))
     except Exception as exc:    # the directory could not be entered or left
         warn(exc, unchecked)
     finally:
@@ -269,7 +271,7 @@ def invalidate_gate_answer(cwd, n):
         os.close(dfd)
 
 
-def clear_old_gate_answer(name, seen=None):
+def clear_old_gate_answer(name, seen=None, removing=None):
     """After a failed write, inside the state directory: remove the previous answer, or else empty it, so append
     reads none (#623 r1). Removal goes by name: whatever is at the name then is removed, an entry of this directory
     and never another path's content (#623 r8); emptying changes the file itself, so it is checked first. Returns None when nothing old is left to read, else why it may still be there. A link or
@@ -285,11 +287,13 @@ def clear_old_gate_answer(name, seen=None):
         return f"its state cannot be read: {exc.strerror or exc}"
     if not stat.S_ISREG(st.st_mode):
         return None
-    try:
-        os.unlink(name)
-        return None
-    except OSError as exc:
-        removing = f"not removed: {exc.strerror or exc}"
+    if seen is None:    # #623 r18: a caller that already tried to remove it passes what it saw and why it failed;
+        try:            # removing by name again could take a file put at the name since
+            os.unlink(name)
+            return None
+        except OSError as exc:
+            removing = f"not removed: {exc.strerror or exc}"
+    removing = removing or "not removed"
     try:
         fd = os.open(name, os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
     except OSError as exc:

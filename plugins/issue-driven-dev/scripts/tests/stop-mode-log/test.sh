@@ -252,6 +252,44 @@ def words(l):     # r16: shell words, quotes taken off and | ; & ( ) split, so a
 teed = [l for l in code if re.search(r"(^|[|;&( \t])(\S*/)?tee([ \t]|$)", l)   # r15: by a path too
         or any(os.path.basename(w) == "tee" for w in words(l))]
 print("ok" if not (named or written or teed) else [named, written, teed])')"
+# #623 r18: the block run with stand-ins for the only commands it may call (gh, git, jq, python3), each recording its
+# arguments: any other command is not found, and the block leaves no file in its directory or home
+RB="$T/run-gate-block"; mkdir -p "$RB/bin" "$RB/cwd/.claude/.idd/state" "$RB/home"
+cat > "$RB/bin/stub" <<'EOF'
+#!/bin/sh
+{ printf '%s' "${0##*/}"; for a in "$@"; do printf ' [%s]' "$a"; done; printf '\n'; } >> "$CALLS"
+case "${0##*/}" in
+  gh) echo main ;;
+  git) echo 0123456789abcdef0123456789abcdef01234567 ;;
+  jq) echo yes ;;
+  python3) echo '{"status": "clean"}' ;;
+esac
+EOF
+chmod +x "$RB/bin/stub"
+for c in gh git jq python3; do ln -s stub "$RB/bin/$c"; done
+(cd "$RB/cwd" && env -i PATH="$RB/bin" HOME="$RB/home" CALLS="$RB/calls" CWD="$RB/cwd" N=41 GITHUB_REPO=o/r \
+  CLAUDE_PLUGIN_ROOT=/plugin /bin/bash -c "$GBLOCK") >"$RB/out" 2>"$RB/err"; RBRC=$?
+assert_eq "the gate block run with stand-ins: exit 0, and no command it calls is missing" "0 0" "$RBRC $(grep -c 'not found' "$RB/err")"
+assert_eq "… it calls gh, git three times, jq and python3, and nothing else" "gh git git git jq python3" \
+  "$(awk '{printf "%s%s", (NR > 1 ? " " : ""), $1}' "$RB/calls" 2>/dev/null)"
+RBSUB=$(python3 - "$RB/calls" <<'EOF'
+import re, sys
+out = []
+for line in open(sys.argv[1]):
+    name, args = line.split(" ", 1)[0].strip(), re.findall(r"\[([^]]*)\]", line)
+    if name == "gh":
+        out.append(" ".join(args[:2]))
+    elif name == "git":
+        rest = args[2:] if args[:1] == ["-C"] else args
+        out.append(rest[0] if rest else "?")
+    elif name == "python3":
+        out.append(args[1] if len(args) > 1 and args[0] == "/plugin/scripts/close-stage.py" else "?")
+print(", ".join(out))
+EOF
+)
+assert_eq "… gh reads the repository, git fetches, reads the head and the merge base, python3 runs the gate" \
+  "repo view, fetch, rev-parse, merge-base, gate" "$RBSUB"
+assert_eq "… and the block leaves no file in its directory or home" "" "$(find "$RB/cwd" "$RB/home" -type f)"
 
 # spec-example: idd-pr-hitl-modes / append reads only this issue's gate file and never through a symbolic link
 run_state "$T/g1" 41 exhaustive-blocking "not_clean:0:1"

@@ -1017,6 +1017,25 @@ if how == "swap-tmp-stuck-swapped":   # #623 r17: as swap-tmp-stuck, and another
             raise PermissionError(13, "Permission denied")
         return real_unlink(path, *a, **k)
     os.unlink = no_unlink_then_swap
+if how == "swap-tmp-stuck-once":   # #623 r18: as swap-tmp-stuck-swapped, but only the first removal is refused: a
+    # second removal by name would take the file put there in between
+    def swap_then_replace_o(src, dst, *a, **k):
+        if gate_file(dst):
+            with open("swap.tmp", "w") as fh:
+                fh.write('{"other": true}\n')
+            os.rename("swap.tmp", src)
+        return real_replace(src, dst, *a, **k)
+    os.replace = swap_then_replace_o
+    refused_once = []
+    def no_unlink_once(path, *a, **k):
+        if gate_file(path) and not refused_once:
+            with open("second.tmp", "w") as fh:
+                fh.write('{"second": true}\n')
+            os.rename("second.tmp", path)
+            refused_once.append(path)
+            raise PermissionError(13, "Permission denied")
+        return real_unlink(path, *a, **k)
+    os.unlink = no_unlink_once
 if how == "swap-tmp-stuck":   # #623 r15: a regular file swapped in at the temporary name, and the name cannot be
     # removed afterwards: the checked emptying still runs
     def swap_then_replace(src, dst, *a, **k):
@@ -1222,6 +1241,13 @@ assert_eq "a file put at the name between the gate's removal and its emptying: s
 assert_eq "… same exit code" "$RC0" "$RC"
 assert_eq "… that file is left as it is" '{"second": true}' "$(cat "$GF")"
 assert_grep "… and the warning says the previous answer may still be there" "may still be there" "$(cat "$S/gerr")"
+rm -f "$GF"
+# #623 r18: the same, but the name could be removed a second time: the gate does not remove it by name again
+G=$(gate_failing swap-tmp-stuck-once 2>"$S/gerr"); RC=$?
+assert_eq "the name removable the second time: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… the file put there in between is left as it is" '{"second": true}' "$(cat "$GF" 2>/dev/null)"
+assert_grep "… and the warning gives why the first removal failed" "not removed: Permission denied" "$(cat "$S/gerr")"
 rm -f "$GF"
 rm -f "$GF" "$S/steps.json"
 # #623 r11: the move fails and the earlier answer's state cannot be read; then the directory cannot be entered
