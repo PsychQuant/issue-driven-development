@@ -223,13 +223,16 @@ def write_gate_answer(cwd, n, result):
                             if stat.S_ISDIR(there.st_mode):
                                 try:        # r14: a directory, removed when it is empty
                                     os.rmdir(name)
-                                except OSError:   # it stays, and the warning says so
-                                    stuck = f"{name} is a directory that holds something and was not removed"
+                                except OSError as err:   # it stays, and the warning names it and why (r16)
+                                    stuck = f"{name} is a directory that could not be removed ({err.strerror or err})"
                             else:
                                 try:
                                     os.unlink(name)
-                                except OSError:   # r15: clear_old_gate_answer below empties it, after its checks
-                                    pass
+                                except OSError as err:
+                                    if not stat.S_ISREG(there.st_mode):   # r16: a link, say: it stays, named
+                                        kind = "a symbolic link" if stat.S_ISLNK(there.st_mode) else "an entry"
+                                        stuck = f"{name} is {kind} that could not be removed ({err.strerror or err})"
+                                    # r15: a regular file is emptied by clear_old_gate_answer below, after its checks
                             raise Stop(f"{name} is not the file the gate wrote: the state directory was changed")
                 except BaseException:
                     if os.path.lexists(tmp):

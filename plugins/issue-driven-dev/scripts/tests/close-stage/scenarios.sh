@@ -984,6 +984,18 @@ if how == "record" or os.environ.get("RECORD"):   # #623 r11, r13: every step on
     os.replace = recorded("replace", real_replace if how == "record" else os.replace)
     os.unlink = recorded("unlink", real_unlink if how == "record" else os.unlink)
     atexit.register(lambda: open(os.environ["RECORD"], "w").write(json.dumps(steps)))
+if how == "swap-tmp-link-stuck":   # #623 r16: a link swapped in, and the name cannot be removed afterwards
+    def swap_link_then_replace(src, dst, *a, **k):
+        if gate_file(dst):
+            os.symlink(os.environ["TWIN"], "swap.tmp")
+            os.rename("swap.tmp", src)
+        return real_replace(src, dst, *a, **k)
+    os.replace = swap_link_then_replace
+    def no_unlink_link(path, *a, **k):
+        if gate_file(path):
+            raise PermissionError(13, "Permission denied")
+        return real_unlink(path, *a, **k)
+    os.unlink = no_unlink_link
 if how == "swap-tmp-stuck":   # #623 r15: a regular file swapped in at the temporary name, and the name cannot be
     # removed afterwards: the checked emptying still runs
     def swap_then_replace(src, dst, *a, **k):
@@ -1130,6 +1142,17 @@ assert_eq "an empty directory at the temporary name: same stdout" "$G0" "$G"
 assert_eq "… same exit code" "$RC0" "$RC"
 assert_eq "… nothing is left at the name" no "$([ -e "$GF" ] || [ -L "$GF" ] && echo yes || echo no)"
 assert_grep "… and the gate warns that the answer was not written" "answer was not written" "$(cat "$S/gerr")"   # r15
+# #623 r16: a link swapped in, at a name that cannot be removed afterwards: it stays, and the warning names it and why
+rm -f "$GF" "$S/outside"; printf '{"outside": true}\n' > "$S/outside"
+G=$(TWIN="$S/outside" gate_failing swap-tmp-link-stuck 2>"$S/gerr"); RC=$?
+assert_eq "a link at the temporary name that cannot be removed: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… the link stays" yes "$([ -L "$GF" ] && echo yes || echo no)"
+assert_grep "… the warning says the previous answer may still be there" "may still be there" "$(cat "$S/gerr")"
+assert_grep "… names the link that could not be removed" "a symbolic link that could not be removed" "$(cat "$S/gerr")"
+assert_grep "… and why" "Permission denied" "$(cat "$S/gerr")"
+assert_eq "… and the file it leads to keeps its content" '{"outside": true}' "$(cat "$S/outside")"
+rm -f "$GF" "$S/outside"
 # #623 r15: a regular file swapped in, at a name that cannot be removed afterwards: it is emptied, as an earlier answer
 rm -rf "$GF"
 G=$(gate_failing swap-tmp-stuck 2>"$S/gerr"); RC=$?
@@ -1144,6 +1167,7 @@ assert_eq "a directory holding a file at the temporary name: same stdout" "$G0" 
 assert_eq "… same exit code" "$RC0" "$RC"
 assert_eq "… it stays, as it is" yes "$([ -d "$GF" ] && [ -e "$GF/inside" ] && echo yes || echo no)"
 assert_grep "… and the warning says the previous answer may still be there" "may still be there" "$(cat "$S/gerr")"
+assert_grep "… naming why it could not be removed" "Directory not empty" "$(cat "$S/gerr")"     # r16
 rm -rf "$GF"
 # #623 r13: the steps that remove the earlier answer after a failed move, and those that empty it when it cannot be
 # removed, name it relative to the state directory and run in it
