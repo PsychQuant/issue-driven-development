@@ -22,4 +22,4 @@
 
 ## 4. 整體驗證
 
-- [ ] 4.1 [after: 2.2, 3.2, 3.3, 3.4] `bash plugins/issue-driven-dev/scripts/run-all-tests.sh` 全部通過，`spectra validate idd-644-delete-merged-branch` 通過。驗證：兩個指令的結束碼都是 0，測試摘要沒有失敗的項目。
+- [x] 4.1 [after: 2.2, 3.2, 3.3, 3.4] `bash plugins/issue-driven-dev/scripts/run-all-tests.sh` 全部通過，`spectra validate idd-644-delete-merged-branch` 通過。驗證：兩個指令的結束碼都是 0，測試摘要沒有失敗的項目。
