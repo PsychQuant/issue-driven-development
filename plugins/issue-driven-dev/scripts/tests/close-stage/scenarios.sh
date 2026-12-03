@@ -2342,10 +2342,12 @@ for row in no-result stopped pushed no-state no-field default-branch odd-name no
   WANT=skipped; WANT_RC=3
   case "$row" in
     no-result) pr_scenario "db-none-$row"; git -C "$C" push -q -u origin idd/7-x 2>/dev/null; HEAD_SHA=$SHA ;;
+    # Both records name the pull request and the verified commit, and gh reports the pull request as MERGED: only
+    # the record's status keeps the branch (a stop after the merge call started is such a record).
     stopped) pr_scenario "db-none-$row"; git -C "$C" push -q -u origin idd/7-x 2>/dev/null; HEAD_SHA=$SHA
-             echo READ > "$S/gh/perm"; run_stage ;;
+             printf '{"status": "stopped", "reason": "interrupted after the merge call started", "pr": 9, "verified_sha": "%s", "merge_attempted": true, "default": "main"}' "$SHA" > "$C/.claude/.idd/state/idd-all-result-$N.json" ;;
     pushed) pr_scenario "db-none-$row"; git -C "$C" push -q -u origin idd/7-x 2>/dev/null; HEAD_SHA=$SHA
-            printf '{"status": "pushed", "push_to": "%s", "default": "main"}' "$SHA" > "$C/.claude/.idd/state/idd-all-result-$N.json" ;;
+            printf '{"status": "pushed", "pr": 9, "verified_sha": "%s", "push_to": "%s", "default": "main"}' "$SHA" "$SHA" > "$C/.claude/.idd/state/idd-all-result-$N.json" ;;
     no-state) merged_run "db-none-$row"; rm -f "$C/.claude/.idd/state/idd-all-run-$N.json" ;;
     no-field|default-branch|odd-name) merged_run "db-none-$row"
       python3 - "$C/.claude/.idd/state/idd-all-run-$N.json" "$row" <<'PY'
