@@ -26,7 +26,7 @@ run_state() {
   local dir=$1 n=$2 mode=$3 rounds=$4
   mkdir -p "$dir"
   python3 "$CS" init --cwd "$dir" --repo $REPO --issue "$n" --path PR --requested-path PR --interaction unattended \
-    --branch "idd/$n-x" --default main --review no --in-chain no --stop "$mode" >/dev/null || return 1
+    --branch "idd/$n-x" --default main --review no --in-chain no --stop "$mode" --merged-branch delete >/dev/null || return 1
   python3 - "$dir/.claude/.idd/state/idd-all-run-$n.json" "$rounds" <<'PY'
 import json, sys
 p, spec = sys.argv[1], sys.argv[2]

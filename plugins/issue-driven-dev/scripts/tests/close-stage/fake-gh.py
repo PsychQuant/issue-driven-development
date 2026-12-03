@@ -23,6 +23,9 @@ Files read (all optional unless the call needs them):
   commits.json          commits
   merge.rc              exit code of gh pr merge (default 0)
   after-merge-<k>.json  `gh pr view --json state,mergeCommit` answers in order; the last repeats
+  pr-view.json          `gh pr view --json state,headRefName,headRefOid,isCrossRepository` (default: the state of
+                        after-merge-1.json with the head branch, head commit and fork flag of prs.json)
+  pr-view.rc            exit code of that call (default 0)
   issue-state           `gh issue view --json state` (default CLOSED)
   issue-body            `gh issue view --json body` (default empty)
   $FAKE_REMOTE          bare repository whose `main` answers `gh api repos/o/r/branches/main`
@@ -117,6 +120,17 @@ if argv[:2] == ["pr", "view"]:
     if field == "state,mergeCommit,mergedAt":
         ans = seq("after-merge")
         print(ans if ans is not None else '{"state":"OPEN","mergeCommit":null}'); sys.exit(0)
+    if field == "state,headRefName,headRefOid,isCrossRepository":
+        rc = int(read("pr-view.rc", "0").strip())
+        if rc:
+            sys.stderr.write("fake gh: pr view refused\n"); sys.exit(rc)
+        ans = read("pr-view.json")
+        if ans is None:
+            pr = (json.loads(read("prs.json", "[]")) or [{}])[0]
+            state = json.loads(read("after-merge-1.json", '{"state":"OPEN"}')).get("state")
+            ans = json.dumps({"state": state, "headRefName": pr.get("headRefName"), "headRefOid": pr.get("headRefOid"),
+                              "isCrossRepository": pr.get("isCrossRepository")})
+        print(ans); sys.exit(0)
     if field == "state":
         ans = read("after-merge-1.json", '{"state":"OPEN"}')
         print(json.dumps({"state": json.loads(ans).get("state")})); sys.exit(0)
