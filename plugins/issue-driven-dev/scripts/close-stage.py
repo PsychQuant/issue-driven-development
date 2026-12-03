@@ -1373,7 +1373,7 @@ def delete_local_branch(cwd, branch, sha, default):
             return "kept", "it is checked out in another worktree", False
     updated = False
     if git(cwd, "branch", "--show-current") == branch:
-        rc, out, err = run_cmd([GIT, "-C", cwd, "checkout", "-q", default])
+        rc, out, err = run_cmd([GIT, "-C", cwd, "checkout", "-q", default, "--"])   # "--": a branch, never a path of that name
         if rc != 0:
             return "kept", f"could not check out {default}: {short_err(err) or 'exit ' + str(rc)}", False
         rc, out, err = run_cmd([GIT, "-C", cwd, "fetch", "-q", "origin", default])

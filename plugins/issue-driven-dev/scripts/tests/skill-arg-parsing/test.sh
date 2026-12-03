@@ -73,6 +73,59 @@ if extract idd-all; then
   check idd-all "$SHOW2" "$STOP_TWICE" '#5' --stop early --stop=early
 fi
 
+# spec-example: idd-pr-hitl-modes / keep or delete by flag and config
+echo "── idd-all Step 0.2: the merged branch (#644)"
+# extract_marked <skill> <marker> → $WORK/<skill>-<marker>.sh, the lines strictly between `# >>> <marker>` and `# <<< <marker>`
+extract_marked() {
+  local f="$SKILLS/$1/SKILL.md" out="$WORK/$1-$2.sh"
+  local starts ends
+  starts=$(grep -c "^# >>> $2\$" "$f" 2>/dev/null); ends=$(grep -c "^# <<< $2\$" "$f" 2>/dev/null)
+  if [ "$starts" != 1 ] || [ "$ends" != 1 ]; then
+    bad "$1: exactly one '# >>> $2' and one '# <<< $2' line in SKILL.md (found $starts and $ends)"
+    return 1
+  fi
+  awk -v a="# >>> $2" -v b="# <<< $2" '$0 == b {f=0} f {print} $0 == a {f=1}' "$f" > "$out"
+  [ -s "$out" ] || { bad "$1: the $2 block is empty"; return 1; }
+}
+# check_mb <config JSON, or - for no config file> <expected last line> <text the warning names, or - for no warning> <args...>
+check_mb() {
+  local cfg="$1" want="$2" warn="$3"; shift 3
+  local sh out got path=""
+  if [ "$cfg" != - ]; then path="$WORK/cfg.json"; printf '%s' "$cfg" > "$path"; fi
+  for sh in bash zsh; do
+    out=$(run "$sh" idd-all "CONFIG_PATH='$path'; . '$WORK/idd-all-merged-branch.sh'; echo \"mb=\$MERGED_BRANCH review=\$REVIEW_FLAG\"" "$@")
+    got=$(printf '%s\n' "$out" | tail -1)
+    if [ "$got" = "$want" ]; then ok "merged branch under $sh: $* with config $cfg → $want"
+    else bad "merged branch under $sh: $* with config $cfg" "expected: $want"$'\n'"      got:      $got"; fi
+    if [ "$warn" = - ]; then
+      case "$out" in *"⚠"*) bad "merged branch under $sh: $* with config $cfg: no warning expected" "$out" ;;
+                     *) ok "merged branch under $sh: $* with config $cfg: no warning" ;; esac
+    else
+      case "$out" in *"⚠"*"$warn"*) ok "merged branch under $sh: config $cfg: the warning names $warn" ;;
+                     *) bad "merged branch under $sh: config $cfg: a warning that names $warn" "$out" ;; esac
+    fi
+  done
+}
+if extract idd-all && extract_marked idd-all merged-branch; then
+  check_mb - "mb=delete review=" - '#5'
+  check_mb '{"pr_policy": "always"}' "mb=delete review=" - '#5'
+  check_mb '{"merged_branch": "delete"}' "mb=delete review=" - '#5'
+  check_mb '{"merged_branch": "keep"}' "mb=keep review=" - '#5'
+  check_mb '{"merged_branch": "Keep"}' "mb=keep review=" '"Keep"' '#5'
+  check_mb '{"merged_branch": "no"}' "mb=keep review=" '"no"' '#5'
+  check_mb '{"merged_branch": false}' "mb=keep review=" 'false' '#5'
+  check_mb '{"merged_branch": 0}' "mb=keep review=" '0' '#5'
+  check_mb '{"merged_branch": {"a": 1}}' "mb=keep review=" '{"a":1}' '#5'
+  check_mb - "mb=keep review=" - '#5' --keep-branch
+  check_mb '{"merged_branch": "delete"}' "mb=keep review=" - '#5' --keep-branch
+  check_mb - "mb=keep review=--review" - --keep-branch '#5' --review
+  # the notice the run prints, and a config file that is not JSON (not in the Example: it falls on the keeping side)
+  NOTICE=$(run bash idd-all "CONFIG_PATH=''; . '$WORK/idd-all-merged-branch.sh'" '#5' --keep-branch)
+  case "$NOTICE" in *"→ Merged branch: keep — flag=--keep-branch"*) ok "the notice names the value and where it came from" ;;
+                    *) bad "the notice names the value and where it came from" "$NOTICE" ;; esac
+  check_mb '{not json' "mb=keep review=" 'unreadable' '#5'
+fi
+
 echo "── idd-all-chain Step 0.1"
 if extract idd-all-chain; then
   SHOW='echo "roots=${ROOT_ISSUES_SORTED[*]} traversal=$TRAVERSAL review=$REVIEW_FLAG cwd=$CWD_FLAG lowest=$LOWEST_ROOT"'

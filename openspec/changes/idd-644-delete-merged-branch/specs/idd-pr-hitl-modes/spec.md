@@ -56,6 +56,9 @@ The run's branch is `idd/7-x`, its pull request is 9, and the result record has 
 | the same | at the head commit | one commit after the head commit | `deleted` | `kept` |
 | the same | at the head commit | checked out in a second worktree | `deleted` | `kept` |
 | the same | at the head commit, and the remote refuses the deletion | at the head commit | `kept` | `deleted` |
+| the same | at the head commit, and the clone's `origin` names another repository | at the head commit | `kept` | `deleted` |
+| the same | cannot be read | at the head commit | `kept` | `deleted` |
+| the same | at the head commit | at the head commit, checked out in the clone, and the local default branch has a commit `origin` lacks | `deleted` | `deleted`, and `default_updated` is `false` |
 | the same | at the head commit | checked out in the clone, with a local change the checkout of the default branch would overwrite | `deleted` | `kept`, the clone stays on `idd/7-x` |
 | `OPEN` | at the head commit | at the head commit | `kept` | `kept` |
 | `MERGED`, head branch `other` | at the head commit | at the head commit | `kept` | `kept` |

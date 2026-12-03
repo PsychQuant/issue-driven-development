@@ -234,4 +234,29 @@ assert_grep "permissions: a PR in someone else's repository is asked about first
 assert_grep "permissions: the PR path is unattended" "PR path 目前一律是 unattended" "$PERM"
 assert_grep "the local CI gate has its own time limit" "ci.timeout_seconds" "$(section "$ALL" "### Phase 5c")"
 
+# ── #644: the close stage deletes the run's merged branch ──
+echo "idd-all: the merged branch"
+# spec-example: idd-pr-hitl-modes / Phase 5c runs delete-branch after the close attempt
+DB_AT=$(printf '%s\n' "$STAGE" | grep -n -F 'close-stage.py" delete-branch' | head -1 | cut -d: -f1)
+CC_AT=$(printf '%s\n' "$STAGE" | grep -n -F 'close-stage.py" confirm-close' | head -1 | cut -d: -f1)
+assert_true "Phase 5c runs delete-branch after confirm-close" '[ -n "$DB_AT" ] && [ -n "$CC_AT" ] && [ "$DB_AT" -gt "$CC_AT" ]'
+assert_grep "Phase 5c has a step for the branch" "#### 5c.4" "$STAGE"
+assert_grep "… which runs when the result is merged, whether or not the close finished" "不論結案有沒有完成" "$STAGE"
+refute_grep "the merge row no longer says the branch is not deleted" "，不刪 branch；merge 後重讀" "$STAGE"
+assert_grep "Step 0.7 passes --merged-branch to init" '--merged-branch "$MERGED_BRANCH"' "$ALL_TXT"
+assert_grep "Step 0.2 prints what the run does with its branch" "→ Merged branch: " "$ALL_TXT"
+assert_grep "Phase 6 Done: has a line for the branch" 'branch ${BRANCH}: remote ' "$P6"
+assert_grep "Phase 6 Undo: lists the restore commands of the result record" "branch_cleanup.restore" "$P6"
+assert_grep "the Failure Modes table has the kept-branch row" "delete-branch" "$(section "$ALL" "## Failure Modes")"
+
+# spec-example: idd-pr-hitl-modes / which actions idd-all runs and reports, and which it asks about
+ASK_AT=$(printf '%s\n' "$PERM" | grep -n -F '**先問人**' | head -1 | cut -d: -f1)
+RUN_ROW=$(printf '%s\n' "$PERM" | grep -n -F '| 刪除這次 run 已合併的 branch' | head -1 | cut -d: -f1)
+ASK_ROW=$(printf '%s\n' "$PERM" | grep -n -F '| 刪除其他的 branch' | head -1 | cut -d: -f1)
+assert_true "permissions: deleting the run's merged branch is on the runs-and-reports table" '[ -n "$ASK_AT" ] && [ -n "$RUN_ROW" ] && [ "$RUN_ROW" -lt "$ASK_AT" ]'
+assert_true "permissions: deleting any other branch is on the asks-first table" '[ -n "$ASK_AT" ] && [ -n "$ASK_ROW" ] && [ "$ASK_ROW" -gt "$ASK_AT" ]'
+assert_grep "permissions: the run-and-report row gives the restore commands" 'git fetch origin refs/pull/<P>/head:refs/heads/<branch>' "$(printf '%s\n' "$PERM" | grep -F '| 刪除這次 run 已合併的 branch')"
+refute_grep "permissions: the old row that asked about every branch deletion is gone" '| 刪除 branch、`--force` |' "$PERM"
+assert_grep "permissions: --force is still asked about first" '`--force`' "$(printf '%s\n' "$PERM" | grep -F '| 刪除其他的 branch')"
+
 print_summary

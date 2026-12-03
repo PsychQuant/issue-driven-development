@@ -2296,6 +2296,30 @@ assert_eq "delete-branch: a local change the checkout would overwrite: the local
 assert_grep "delete-branch: a local change the checkout would overwrite: the change is still in the file" "unsaved" "$(cat "$C/f.txt")"
 assert_grep "delete-branch: a local change the checkout would overwrite: the reason names the checkout" "check out" "$(bc local_reason)"
 
+# the remote paragraph of the requirement: an origin that is another repository, and a remote that cannot be read
+merged_run db-origin-elsewhere
+mkdir -p "$S/x"; cp -R "$S/o/r.git" "$S/x/y.git"; git -C "$C" remote set-url origin "$S/x/y.git"
+delete_branch
+db_expect "delete-branch: origin names another repository" kept deleted main
+assert_eq "delete-branch: origin names another repository: that repository's branch is untouched" "$HEAD_SHA" "$(git -C "$S/x/y.git" rev-parse -q --verify refs/heads/idd/7-x)"
+assert_grep "delete-branch: origin names another repository: the reason says so" "origin" "$(bc remote_reason)"
+assert_eq "delete-branch: origin names another repository: git was not asked to push" 0 "$(pushes)"
+
+merged_run db-remote-unreadable
+mkdir -p "$S/gone/o"; git -C "$C" remote set-url origin "$S/gone/o/r.git"
+delete_branch
+db_expect "delete-branch: the remote cannot be read" kept deleted main
+assert_grep "delete-branch: the remote cannot be read: the reason says so" "could not read the remote branch" "$(bc remote_reason)"
+assert_eq "delete-branch: the remote cannot be read: default_updated" "false" "$(bc default_updated)"
+
+# a fast-forward that fails is recorded and does not keep the branch
+merged_run db-ff-fails; land_squash
+git -C "$C" checkout -q main; echo own > "$C/own.txt"; git -C "$C" add own.txt; git -C "$C" commit -q -m "a commit origin does not have"; git -C "$C" checkout -q idd/7-x
+delete_branch
+db_expect "delete-branch: the default branch cannot be fast-forwarded" deleted deleted main
+assert_eq "delete-branch: the default branch cannot be fast-forwarded: default_updated" "false" "$(bc default_updated)"
+assert_eq "delete-branch: the default branch cannot be fast-forwarded: the local branch is gone" none "$(local_tip idd/7-x)"
+
 for row in open other-branch other-commit fork unreadable; do
   merged_run "db-pr-$row"
   case "$row" in

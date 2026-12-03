@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **BREAKING: `/idd-all` deletes the run's branch after its pull request is merged (#644).** After the close stage
+  merged the pull request and `/idd-close` was called, `/idd-all` now runs `close-stage.py delete-branch`: the run's
+  branch is deleted on `origin` and in the clone, each only while its tip is the pull request's head commit, and the
+  clone ends on the default branch, fast-forwarded. Before, both branches stayed and the report listed them for a
+  person to delete. Nothing is deleted when the pull request does not read as merged, when a tip moved, or when the
+  local branch is checked out in another worktree; a deletion that fails is reported and does not change the result
+  of the merge. No force or lease option is used. To keep the branch, run `/idd-all --keep-branch`, or set
+  `"merged_branch": "keep"` in the IDD config. `--review`, `--in-chain` and `direct-commit` runs are not affected.
+  The Phase 6 report gains a `Done:` line for the two branches and, when one was deleted, the `Undo:` commands that
+  restore it from `refs/pull/<N>/head`.
+- `close-stage.py init` requires a new value, `--merged-branch delete|keep`. A run state written without it makes
+  `delete-branch` leave the branch alone.
+
 ## [4.3.0] - 2026-11-22
 
 Ships #595 and #591.
