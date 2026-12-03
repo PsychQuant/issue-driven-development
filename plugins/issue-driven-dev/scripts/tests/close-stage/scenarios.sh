@@ -2178,6 +2178,8 @@ PY
 remote_tip() { git -C "$S/o/r.git" rev-parse -q --verify "refs/heads/$1" 2>/dev/null || echo none; }
 local_tip() { git -C "$C" rev-parse -q --verify "refs/heads/$1" 2>/dev/null || echo none; }
 pushes() { awk '/ push /{n++} END{print n+0}' "$S/git.log" 2>/dev/null || echo 0; }
+both_cmds() { printf '%s' '["git fetch origin refs/pull/9/head:refs/heads/idd/7-x", "git push origin refs/heads/idd/7-x:refs/heads/idd/7-x"]'; } # restore after both were deleted
+fetch_cmd() { printf '%s' '["git fetch origin refs/pull/9/head:refs/heads/idd/7-x"]'; } # restore after the local branch alone was deleted
 merged_run() { # name [merged-branch] → a PR scenario whose close stage merged PR 9; the run's branch is on the remote. Sets RESULT, HEAD_SHA
   pr_scenario "$1"
   [ -z "${2:-}" ] || init_state PR PR no no unattended none "$2"
@@ -2338,7 +2340,7 @@ for row in open other-branch other-commit fork unreadable; do
 done
 
 # spec-example: idd-pr-hitl-modes / delete-branch with nothing to act on
-for row in no-result stopped pushed no-state no-field default-branch odd-name no-pr keep; do
+for row in no-result stopped pushed no-state no-field default-branch odd-name other-issue direct-path no-pr no-sha keep; do
   WANT=skipped; WANT_RC=3
   case "$row" in
     no-result) pr_scenario "db-none-$row"; git -C "$C" push -q -u origin idd/7-x 2>/dev/null; HEAD_SHA=$SHA ;;
@@ -2349,20 +2351,22 @@ for row in no-result stopped pushed no-state no-field default-branch odd-name no
     pushed) pr_scenario "db-none-$row"; git -C "$C" push -q -u origin idd/7-x 2>/dev/null; HEAD_SHA=$SHA
             printf '{"status": "pushed", "pr": 9, "verified_sha": "%s", "push_to": "%s", "default": "main"}' "$SHA" "$SHA" > "$C/.claude/.idd/state/idd-all-result-$N.json" ;;
     no-state) merged_run "db-none-$row"; rm -f "$C/.claude/.idd/state/idd-all-run-$N.json" ;;
-    no-field|default-branch|odd-name) merged_run "db-none-$row"
+    no-field|default-branch|odd-name|other-issue|direct-path) merged_run "db-none-$row"
       python3 - "$C/.claude/.idd/state/idd-all-run-$N.json" "$row" <<'PY'
 import json, sys
 p, row = sys.argv[1:3]; d = json.load(open(p))
 if row == "no-field": d.pop("merged_branch", None)
 elif row == "default-branch": d["branch"] = "main"
+elif row == "other-issue": d["issue"] = 8
+elif row == "direct-path": d["path"] = "direct-commit"
 else: d["branch"] = "--upload-pack=x"
 json.dump(d, open(p, "w"))
 PY
       ;;
-    no-pr) merged_run "db-none-$row"
-      python3 - "$C/.claude/.idd/state/idd-all-result-$N.json" <<'PY'
+    no-pr|no-sha) merged_run "db-none-$row"
+      python3 - "$C/.claude/.idd/state/idd-all-result-$N.json" "$row" <<'PY'
 import json, sys
-d = json.load(open(sys.argv[1])); d.pop("pr", None); json.dump(d, open(sys.argv[1], "w"))
+d = json.load(open(sys.argv[1])); d.pop("pr" if sys.argv[2] == "no-pr" else "verified_sha", None); json.dump(d, open(sys.argv[1], "w"))
 PY
       ;;
     keep) merged_run "db-none-$row" keep; WANT=kept; WANT_RC=0 ;;
@@ -2403,7 +2407,60 @@ pr_view OPEN idd/7-x "$HEAD_SHA" false
 delete_branch
 assert_eq "restore: nothing deleted → no command" '[]' "$(bc restore)"
 
-# usage, and a run state for another issue
+# spec-example: idd-pr-hitl-modes / a second delete-branch call
+merged_run db-again-both; land_squash
+delete_branch
+db_expect "second call: the first call deleted both" deleted deleted main
+FIRST=$(bc restore); P1=$(pushes)
+delete_branch
+db_expect "second call: both were deleted before" deleted deleted main
+assert_eq "second call: both were deleted before: the first call's restore is the two commands" "$(both_cmds)" "$FIRST"
+assert_eq "second call: both were deleted before: restore is the same as after the first call" "$FIRST" "$(bc restore)"
+assert_eq "second call: both were deleted before: git was not asked to push again" "$P1" "$(pushes)"
+assert_eq "second call: both were deleted before: default_updated is carried over" "true" "$(bc default_updated)"
+
+merged_run db-again-remote-retry
+git -C "$S/o/r.git" config receive.denyDeletes true
+delete_branch
+db_expect "second call: the first call could not delete the remote branch" kept deleted main
+assert_eq "second call: the first call could not delete the remote branch: restore is the fetch" "$(fetch_cmd)" "$(bc restore)"
+git -C "$S/o/r.git" config receive.denyDeletes false
+delete_branch
+db_expect "second call: the remote accepts the deletion now" deleted deleted main
+assert_eq "second call: the remote accepts the deletion now: the remote branch is gone" none "$(remote_tip idd/7-x)"
+assert_eq "second call: the remote accepts the deletion now: restore has the fetch and the push" "$(both_cmds)" "$(bc restore)"
+assert_eq "second call: the remote accepts the deletion now: no reason is left for the remote branch" "<missing>" "$(bc remote_reason)"
+
+merged_run db-again-pr-unreadable
+git -C "$S/o/r.git" config receive.denyDeletes true
+delete_branch
+echo 1 > "$S/gh/pr-view.rc"
+delete_branch
+db_expect "second call: the pull request cannot be read" kept deleted main
+assert_true "second call: the pull request cannot be read: the remote branch has a reason" '[ "$(bc remote_reason)" != "<missing>" ]'
+assert_eq "second call: the pull request cannot be read: no reason for the branch deleted before" "<missing>" "$(bc local_reason)"
+assert_eq "second call: the pull request cannot be read: restore keeps the fetch" "$(fetch_cmd)" "$(bc restore)"
+assert_eq "second call: the pull request cannot be read: the remote branch is still there" "$HEAD_SHA" "$(remote_tip idd/7-x)"
+
+merged_run db-again-recreated; land_squash
+delete_branch
+git -C "$C" branch -q idd/7-x "$HEAD_SHA"
+delete_branch
+db_expect "second call: the local branch was created again" deleted deleted main
+assert_eq "second call: the local branch was created again: it is left as it is" "$HEAD_SHA" "$(local_tip idd/7-x)"
+assert_eq "second call: the local branch was created again: restore has both commands" "$(both_cmds)" "$(bc restore)"
+
+merged_run db-again-other-record; land_squash
+delete_branch
+python3 - "$RESULT" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1])); d["branch_cleanup"]["sha"] = "b" * 40; json.dump(d, open(sys.argv[1], "w"))
+PY
+delete_branch
+db_expect "second call: the recorded cleanup names another commit" absent absent main
+assert_eq "second call: the recorded cleanup names another commit: nothing to restore" "[]" "$(bc restore)"
+
+# usage
 new_scenario db-usage
 python3 "$CS" delete-branch --cwd "$C" --repo $REPO >/dev/null 2>&1; assert_exit "delete-branch: a missing --issue is a usage error" 64 $?
 python3 "$CS" delete-branch --cwd "$C" --repo "not a repo" --issue $N >/dev/null 2>&1; assert_exit "delete-branch: a malformed repo is a usage error" 64 $?

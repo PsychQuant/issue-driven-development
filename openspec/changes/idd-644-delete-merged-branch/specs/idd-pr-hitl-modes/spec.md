@@ -14,7 +14,7 @@ The remote branch: when `origin` is not `github.com/<repo>`, or the remote canno
 
 The local branch: when the clone has no branch of that name, it is recorded as `absent`; it is kept when its tip is not the pull request's head commit, and when a worktree other than the one `--cwd` names has it checked out. When the clone is on that branch, `delete-branch` SHALL first check out the default branch, and SHALL keep the branch and stay on it when the checkout fails; after the checkout it SHALL fast-forward the default branch to `origin/<default>` and record whether that succeeded (a fast-forward that fails does not keep the branch). It SHALL delete the branch with `git update-ref -d refs/heads/<branch> <head commit>`, which deletes only while the tip is still that commit, and SHALL remove the branch's section from the clone's git config.
 
-`delete-branch` SHALL write its outcome to the result record under `branch_cleanup`: the branch, the commit, the pull request, `remote` and `local` (each `deleted`, `absent` or `kept`), a reason for each `kept`, the branch the clone is on afterwards, whether the default branch was fast-forwarded, and `restore`, the commands that bring back what was deleted. It SHALL leave every other field of the result record as it was, the `status` included, and SHALL exit 0 whenever it reached the checks of the two branches, also when a deletion failed or a branch was kept. `restore` holds, in this order, `git fetch origin refs/pull/<P>/head:refs/heads/<branch>` when the local branch was deleted, or was absent while the remote branch was deleted, and `git push origin refs/heads/<branch>:refs/heads/<branch>` when the remote branch was deleted; it is empty when nothing was deleted. Named limit: restoring depends on GitHub keeping `refs/pull/<P>/head` for a merged pull request, which is observed behaviour and not a guarantee of this specification.
+`delete-branch` SHALL write its outcome to the result record under `branch_cleanup`: the branch, the commit, the pull request, `remote` and `local` (each `deleted`, `absent` or `kept`), a reason for each `kept`, the branch the clone is on afterwards, whether the default branch was fast-forwarded, and `restore`, the commands that bring back what was deleted. A branch that an earlier `delete-branch` call of the same run deleted (the result record already holds a `branch_cleanup` for the same branch, commit and pull request that records `deleted` for it) SHALL NOT be handled again and SHALL stay recorded as `deleted`, so that `restore` keeps the command that brings it back; a branch of that name that exists again is left as it is. It SHALL leave every other field of the result record as it was, the `status` included, and SHALL exit 0 whenever it reached the checks of the two branches, also when a deletion failed or a branch was kept. `restore` holds, in this order, `git fetch origin refs/pull/<P>/head:refs/heads/<branch>` when the local branch was deleted, or was absent while the remote branch was deleted, and `git push origin refs/heads/<branch>:refs/heads/<branch>` when the remote branch was deleted; it is empty when nothing was deleted. Named limit: restoring depends on GitHub keeping `refs/pull/<P>/head` for a merged pull request, which is observed behaviour and not a guarantee of this specification.
 
 When `delete-branch` ran, the Phase 6 report SHALL state under `Done:` what happened to the remote branch and to the local branch, with the reason for each one that was kept, and its `Undo:` section SHALL list the `restore` commands. The report of a run that keeps its branch SHALL say so under `Done:`.
 
@@ -80,6 +80,9 @@ In every row no branch is deleted and git is not asked to push.
 | status `merged`, and the run-state record names the default branch as the run's branch | `skipped` | 3 |
 | status `merged`, and the run-state record names `--upload-pack=x` as the run's branch | `skipped` | 3 |
 | status `merged`, and the result record has no pull request number | `skipped` | 3 |
+| status `merged`, and the result record has no verified commit | `skipped` | 3 |
+| status `merged`, and the run-state record names issue 8 | `skipped` | 3 |
+| status `merged`, and the path in the run-state record is `direct-commit` | `skipped` | 3 |
 | status `merged`, and the run-state record holds `merged_branch` `keep` | `kept` | 0 |
 
 ##### Example: init records whether the run keeps its branch
@@ -110,6 +113,18 @@ Under bash and under zsh, Step 0.2 of `/idd-all` resolves the value it passes to
 - **GIVEN** the first row of the Example "delete-branch by the pull request and the two tips", on a remote that has `refs/pull/9/head` at the head commit
 - **WHEN** the commands of `branch_cleanup.restore` are run in the clone, in order
 - **THEN** the local branch `idd/7-x` and the remote branch `idd/7-x` exist again at the head commit
+
+##### Example: a second delete-branch call
+
+`delete-branch` runs twice for the same merged run. In every row both calls exit 0.
+
+| After the first call | Changed before the second call | The second call records |
+| --- | --- | --- |
+| `remote` `deleted`, `local` `deleted` | nothing | `deleted` and `deleted`, the same `restore` as the first call, and git is not asked to push |
+| `remote` `kept` (the remote refused the deletion), `local` `deleted` | the remote accepts deletions | `deleted` and `deleted`, and `restore` has the fetch and the push |
+| `remote` `kept` (the remote refused the deletion), `local` `deleted` | the pull request cannot be read | `kept` with the reason and `deleted`, and `restore` has the fetch |
+| `remote` `deleted`, `local` `deleted` | a local branch `idd/7-x` is created again at the head commit | `deleted` and `deleted`, and the new local branch still exists |
+| `remote` `deleted`, `local` `deleted` | the recorded `branch_cleanup` is changed to name another commit | `absent` and `absent` |
 
 ##### Example: Phase 5c runs delete-branch after the close attempt
 

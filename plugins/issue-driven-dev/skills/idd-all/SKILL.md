@@ -4,7 +4,7 @@ description: |
   自動串連 IDD 完整 workflow（issue → diagnose → implement → verify），按 pr_policy 解析 path 與 interaction 兩軸：PR + unattended（自動化、/loop friendly）或 direct-commit + attended（HITL、user 在 keyboard，sub-skill AskUserQuestion 自然 fire）。verify 乾淨通過、意圖確認過、而且沒有別人插手時就 merge（PR mode）或 push（direct-commit mode，限預設 branch）並跑 /idd-close，最後回報做了什麼與怎麼復原；guardrail 沒過、有還沒回答的釐清問題或未回應的略過紀錄、帶 --review 或 --in-chain 時停在 verified（tier 是哪一個不影響）；type=meeting 停在 diagnosed 或 planning，不 verify、不開 PR。
   Use when: 想一次跑完整條 IDD pipeline、信任 6-AI verify 會抓錯、希望交出去就不用管（verify 乾淨就跑到 closed，沒過就停在 verified 回報原因）；HITL 模式則用於 solo repo 想被 sub-skill 諮詢的情境。
   防止的失敗：手動跑 5 個 idd-* skill 太繁瑣、忘記中間某一步、orchestration 一致性。
-argument-hint: "[#NNN | 'issue description'] [--pr | --no-pr] [--review] [--cwd /path/to/clone] (empty = interactive; --no-pr 觸發 HITL direct-commit + attended; --review 停在 verified、不 merge 也不 close)"
+argument-hint: "[#NNN | 'issue description'] [--pr | --no-pr] [--review] [--keep-branch] [--cwd /path/to/clone] (empty = interactive; --no-pr 觸發 HITL direct-commit + attended; --review 停在 verified、不 merge 也不 close; --keep-branch 合併後保留這次 run 的 branch)"
 allowed-tools:
   - Bash(gh:*)
   - Bash(git:*)
@@ -1613,12 +1613,14 @@ helper 的結果是 `"merged"` 時才做，排在 5c.2 與 5c.3 之後，**不�
 ```bash
 case "$N" in ''|*[!0-9]*) echo "Phase 5c.4: issue number is not numeric: $N — the branch stays"; exit 0 ;; esac
 RESULT="$CWD/.claude/.idd/state/idd-all-result-$N.json"
-if [ "$(jq -r '.status // "missing"' "$RESULT" 2>/dev/null || echo missing)" = merged ]; then
-  python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" delete-branch --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N"
-  echo "delete-branch exit: $?"   # 0 = both branches were looked at, or the run keeps its branch; 3 = nothing to act on (reason in the JSON)
-else
-  echo "→ this run's close stage merged no pull request — the branch stays"
-fi
+RESULT_STATUS=$(jq -r '.status // "none"' "$RESULT" 2>/dev/null || echo unreadable)
+case "$RESULT_STATUS" in
+  merged)
+    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" delete-branch --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N"
+    echo "delete-branch exit: $?" ;;   # 0 = both branches were looked at, or the run keeps its branch; 3 = nothing to act on (reason in the JSON)
+  unreadable) echo "→ no readable close-stage result at $RESULT (is CWD still set?) — the branch stays" ;;
+  *) echo "→ this run's close stage merged no pull request (result status: $RESULT_STATUS) — the branch stays" ;;
+esac
 ```
 
 `delete-branch` 在同一個 process 裡先重新向 GitHub 讀 PR，再處理兩條 branch：
@@ -1630,6 +1632,8 @@ fi
 結果寫進結果檔的 `branch_cleanup`（`remote`、`local` 各是 `deleted`、`absent` 或 `kept`，`kept` 附原因，另有 `now_on`、`default_updated` 與還原指令 `restore`），Phase 6 從那裡讀。**它的結束碼不改變這次 run 的結果**：結果檔的 `status` 仍是 `merged`，merge 與結案照 5c.1 到 5c.3 的結果回報；branch 沒刪成只是 `Done:` 裡的一行。以 3 結束（沒有可處理的對象）時，Phase 6 寫 branch 沒有刪與 JSON 裡的 `reason`。
 
 帶 `--keep-branch`、或 config 設 `merged_branch: keep` 的 run，`delete-branch` 印 `"status": "kept"`，什麼都不刪。
+
+同一次 run 再呼叫一次（例如中斷後續跑到這一步）時，前一次已經刪掉的那一邊不再處理，紀錄維持 `deleted`，`restore` 也保留它的指令；這段時間有人重新建了同名的 branch，那一條不動。前一次保留的那一邊照常再檢查一次。
 
 已知限制：
 

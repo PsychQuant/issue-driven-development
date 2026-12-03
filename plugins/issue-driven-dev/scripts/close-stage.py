@@ -74,6 +74,8 @@ checks read once; they are reported and do not stop the merge). `delete-branch`
 adds `branch_cleanup`: the branch, the commit, the pull request, `remote` and
 `local` (deleted, absent or kept, with a reason for kept), `now_on`,
 `default_updated` and `restore` (the commands that bring back what was deleted).
+A second `delete-branch` call of the same run does not handle a side the first
+call deleted: it stays `deleted`, and `restore` keeps its command.
 
 Modules (scripts/lib/): ghread.py reads GitHub and git and fails closed;
 intent.py decides whether the intent was confirmed and whether anyone else got
@@ -1430,6 +1432,13 @@ def cmd_delete_branch(argv):
         pr, sha = res.get("pr"), res.get("verified_sha")
         if isinstance(pr, bool) or not isinstance(pr, int) or not isinstance(sha, str) or not SHA_RE.match(sha):
             raise Stop("the result record does not name the pull request and the verified commit — keeping the branch")
+        # What an earlier call of this run already deleted. The record is about what the run did, not about what this
+        # call sees: such a side is not handled again, so `restore` keeps the command that brings it back, and a branch
+        # of that name that exists again is no longer the run's.
+        prev = res.get("branch_cleanup")
+        if not isinstance(prev, dict) or (prev.get("branch"), prev.get("sha"), prev.get("pr")) != (branch, sha, pr):
+            prev = {}
+        done = {side for side in ("remote", "local") if prev.get(side) == "deleted"}
         if st["merged_branch"] == "keep":
             print(json.dumps({"status": "kept", "branch": branch,
                               "reason": "the run keeps its branch (--keep-branch, or merged_branch: keep in the config)"},
@@ -1460,14 +1469,14 @@ def cmd_delete_branch(argv):
     except Exception as exc:
         why = f"could not read PR #{pr}: {exc.__class__.__name__}: {exc}"
     out = {"branch": branch, "sha": sha, "pr": pr}
-    updated = False
-    if why:
-        remote, remote_why, local, local_why = "kept", why, "kept", why
-    else:
+    remote, remote_why = ("deleted", None) if "remote" in done else ("kept", why)
+    local, local_why, updated = ("deleted", None, prev.get("default_updated") is True) if "local" in done else ("kept", why, False)
+    if not why and "remote" not in done:
         try:
             remote, remote_why = delete_remote_branch(cwd, repo, branch, sha)
         except Exception as exc:
             remote, remote_why = "kept", f"{exc.__class__.__name__}: {exc}" if not isinstance(exc, Stop) else str(exc)
+    if not why and "local" not in done:
         try:
             local, local_why, updated = delete_local_branch(cwd, branch, sha, default)
         except Exception as exc:

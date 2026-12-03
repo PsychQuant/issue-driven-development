@@ -119,6 +119,9 @@ if extract idd-all && extract_marked idd-all merged-branch; then
   check_mb - "mb=keep review=" - '#5' --keep-branch
   check_mb '{"merged_branch": "delete"}' "mb=keep review=" - '#5' --keep-branch
   check_mb - "mb=keep review=--review" - --keep-branch '#5' --review
+  # the same two rows with a config file that has no such field
+  check_mb '{"pr_policy": "always"}' "mb=keep review=" - '#5' --keep-branch
+  check_mb '{"pr_policy": "always"}' "mb=keep review=--review" - --keep-branch '#5' --review
   # the notice the run prints, and a config file that is not JSON (not in the Example: it falls on the keeping side)
   NOTICE=$(run bash idd-all "CONFIG_PATH=''; . '$WORK/idd-all-merged-branch.sh'" '#5' --keep-branch)
   case "$NOTICE" in *"→ Merged branch: keep — flag=--keep-branch"*) ok "the notice names the value and where it came from" ;;
