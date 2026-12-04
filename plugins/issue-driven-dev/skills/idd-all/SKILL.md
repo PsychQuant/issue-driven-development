@@ -1733,7 +1733,7 @@ Undo:
 
 branch 那一行與還原指令取自結果檔的 `branch_cleanup`（5c.4 的 `delete-branch` 寫的：`branch`、`remote`、`local`、`remote_reason`、`local_reason`、`now_on`、`restore`）；`restore` 是空的就不列還原指令。已 merge 而 `/idd-close` 停下的 run，5c.4 照樣執行，`Done:` 也列出這一行。
 
-結果檔裡沒有 `branch_cleanup`、而 5c.4 印出的那一行帶 `result_file` 時，branch 那一行與還原指令改取自印出的那一行。`delete-branch` 以 64 結束時（用法錯誤，通常是 `CWD` 或 `GITHUB_REPO` 在兩次工具呼叫之間遺失），或 5c.4 讀不到結果檔時，`Done:` 寫 `branch ${BRANCH}: not handled — <原因>`，不寫成已刪或保留。
+5c.4 印出的那一行帶 `result_file` 時，branch 那一行與還原指令改取自印出的那一行；這時結果檔裡即使有 `branch_cleanup`，也是更早一次呼叫留下的。`delete-branch` 以 64 結束時（用法錯誤，通常是 `CWD` 或 `GITHUB_REPO` 在兩次工具呼叫之間遺失），或 5c.4 讀不到結果檔時，`Done:` 寫 `branch ${BRANCH}: not handled — <原因>`，不寫成已刪或保留。
 
 merge 與 push 的欄位取自 `$CWD/.claude/.idd/state/idd-all-result-$N.json`（`pr`、`merge_sha`、`push_from`、`push_to`、`count`、`verify_url`，以及只在不是 0 或空的時候才列的 `low_in_scope`、`proposed_corrections`、`remote_ci_failed`、`remote_ci_pending`）；closing summary 連結取自 5c.3 `confirm-close` 印出的 `summary_url`；follow-up 取自 Phase 4 開的 issue 加上 `/idd-close` 列出的；residue、distribution sync 取自 `/idd-close` 列出的預設。`changed` 取自 `git diff --shortstat ${MERGE_SHA}^ ${MERGE_SHA}`（direct-commit：`${PUSH_FROM} ${PUSH_TO}`）；`verify` 照抄 verify 報告的 `### Engine` 那一行。Spectra tier 的 change 在 Step 3b.6 已經封存在 branch 上，merge 之後不需要再封存（#480）。
 

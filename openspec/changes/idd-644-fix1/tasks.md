@@ -24,4 +24,10 @@
 
 ## 4. 整體驗證
 
-- [ ] 4.1 [after: 2.2, 3.2, 3.3] `bash plugins/issue-driven-dev/scripts/run-all-tests.sh` 全部通過；破壞版檢查（原有的 32 個、第 1 輪存活的兩個、這一輪新增判斷各一個）每一個都讓 `close-stage` 測試失敗；`spectra validate idd-644-fix1` 通過。驗證：三個指令的結束碼都是 0。
+- [ ] 4.1 [after: 2.2, 3.2, 3.3] （第 5 節做完之後才跑）`bash plugins/issue-driven-dev/scripts/run-all-tests.sh` 全部通過；破壞版檢查（原有的 32 個、第 1 輪存活的兩個、這一輪新增判斷各一個）每一個都讓 `close-stage` 測試失敗；`spectra validate idd-644-fix1` 通過。驗證：三個指令的結束碼都是 0。
+
+## 5. spectra-verify 之後的補充
+
+- [x] 5.1 規格新寫、還沒有測試的三個行為補上檢查：`now_on` 是 `HEAD`（clone 不在任何 branch 上）、`now_on` 是 `unknown`（刪除之後 git 說不出 clone 在哪條 branch）、刪除之前發生沒預期的例外時回 `skipped` 與結束碼 3、原因寫出錯誤的名稱。Example「delete-branch by the pull request and the two tips」加兩列，「delete-branch with nothing to act on」加一列。驗證：`bash plugins/issue-driven-dev/scripts/tests/close-stage/test.sh` 裡這三項通過（補的是已有的行為），把 `now_on` 的兩個值各改掉的破壞版會讓它們失敗。
+- [x] 5.2 `origin` 的訊息去帳密只刪到第一個 `@`，密碼本身含 `@` 時留下後半段：同一個 Example 的帳密那一列加 `https://user:p@SECRET@example.test/o/r.git`，先看它失敗，再把 `no_userinfo` 改成刪到路徑之前的最後一個 `@`。驗證：新的檢查先失敗、改完通過。
+- [x] 5.3 規格的 `Next:` 那一句加上「`delete-branch` 刪掉了本機 branch」的條件，與 SKILL 一致；SKILL Phase 6 讀印出那一行的條件拿掉「結果檔裡沒有 `branch_cleanup`」，與規格一致。驗證：`merge-and-close-contract` 測試通過，`spectra validate idd-644-fix1` 通過。

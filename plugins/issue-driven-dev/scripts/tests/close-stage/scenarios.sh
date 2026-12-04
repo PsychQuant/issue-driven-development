@@ -2206,7 +2206,7 @@ pr_view() { # state head-branch head-commit is-fork → what gh pr view answers 
   printf '{"state": "%s", "headRefName": "%s", "headRefOid": "%s", "isCrossRepository": %s}' "$1" "$2" "$3" "$4" > "$S/gh/pr-view.json"
 }
 delete_branch() { # → DB (the printed line), DB_RC. Every git call it makes is logged to $S/git.log
-  printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\ncase " $* " in *" update-ref "*) git "$@"; rc=$?; [ ! -f "%s" ] || . "%s"; exit $rc ;; esac\nexec git "$@"\n' "$S/git.log" "$S/after-update-ref.sh" "$S/after-update-ref.sh" > "$S/git-logged.src"
+  printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\ncase " $* " in *" update-ref "*) git "$@"; rc=$?; [ ! -f "%s" ] || . "%s"; exit $rc ;; *" branch --show-current "*) [ ! -f "%s" ] || exit 1 ;; esac\nexec git "$@"\n' "$S/git.log" "$S/after-update-ref.sh" "$S/after-update-ref.sh" "$S/fail-show-current" > "$S/git-logged.src"
   install -m 755 "$S/git-logged.src" "$S/git-logged"
   DB=$(IDD_GIT="$S/git-logged" IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" delete-branch --cwd "$C" --repo $REPO --issue $N 2>"$S/db-err"); DB_RC=$?
 }
@@ -2309,6 +2309,20 @@ assert_eq "delete-branch: a local change the checkout would overwrite: the local
 assert_grep "delete-branch: a local change the checkout would overwrite: the change is still in the file" "unsaved" "$(cat "$C/f.txt")"
 assert_grep "delete-branch: a local change the checkout would overwrite: the reason names the checkout" "check out" "$(bc local_reason)"
 
+# now_on names the branch the clone is on afterwards: HEAD when it is on none, unknown when git cannot say
+merged_run db-detached
+git -C "$C" checkout -q --detach
+delete_branch
+db_expect "delete-branch: the clone is on no branch" deleted deleted
+assert_eq "delete-branch: the clone is on no branch: now_on" "HEAD" "$(bc now_on)"
+assert_eq "delete-branch: the clone is on no branch: the local branch is gone" none "$(local_tip idd/7-x)"
+
+merged_run db-now-on-unknown; land_squash
+printf ': > "%s"\n' "$S/fail-show-current" > "$S/after-update-ref.sh"
+delete_branch
+db_expect "delete-branch: git cannot say which branch the clone is on afterwards" deleted deleted
+assert_eq "delete-branch: git cannot say which branch the clone is on afterwards: now_on" "unknown" "$(bc now_on)"
+
 # an ignored file of the working tree is not overwritten by the checkout or by the fast-forward (verify r1 #1)
 merged_run db-ignored-checkout
 git -C "$C" checkout -q main; echo tracked > "$C/local.cfg"; git -C "$C" add local.cfg; git -C "$C" commit -q -m "the default branch tracks local.cfg"; git -C "$C" checkout -q idd/7-x
@@ -2378,9 +2392,10 @@ assert_eq "delete-branch: origin names another repository: that repository's bra
 assert_grep "delete-branch: origin names another repository: the reason says so" "origin" "$(bc remote_reason)"
 assert_eq "delete-branch: origin names another repository: git was not asked to push" 0 "$(pushes)"
 
-for scheme in https ftp; do   # https: a URL of another host; ftp: a URL that is not a GitHub URL at all (the other message)
+for scheme in https ftp at; do   # https: a URL of another host; ftp: not a GitHub URL at all (the other message); at: a password that holds an @
   merged_run "db-origin-credentials-$scheme"
-  git -C "$C" remote set-url origin "$scheme://user:SECRET@example.test/o/r.git"
+  case "$scheme" in at) CRED_URL="https://user:p@SECRET@example.test/o/r.git" ;; *) CRED_URL="$scheme://user:SECRET@example.test/o/r.git" ;; esac
+  git -C "$C" remote set-url origin "$CRED_URL"
   delete_branch
   db_expect "delete-branch: origin with a user and password part ($scheme)" kept kept idd/7-x
   refute_grep "delete-branch: origin with a user and password part ($scheme): the remote reason does not carry it" "SECRET" "$(bc remote_reason)"
@@ -2423,10 +2438,12 @@ for row in open closed other-branch other-commit fork unreadable; do
 done
 
 # spec-example: idd-pr-hitl-modes / delete-branch with nothing to act on
-for row in no-result stopped pushed no-state no-field default-branch odd-name odd-default other-issue direct-path no-pr no-sha keep; do
+for row in deep no-result stopped pushed no-state no-field default-branch odd-name odd-default other-issue direct-path no-pr no-sha keep; do
   WANT=skipped; WANT_RC=3
   case "$row" in
     no-result) pr_scenario "db-none-$row"; git -C "$C" push -q -u origin idd/7-x 2>/dev/null; HEAD_SHA=$SHA ;;
+    # a result record nested so deep that loading it raises an error delete-branch has no case for (RecursionError)
+    deep) merged_run "db-none-$row"; python3 -c 'print("[" * 100000 + "]" * 100000)' > "$C/.claude/.idd/state/idd-all-result-$N.json" ;;
     # Both records name the pull request and the verified commit, and gh reports the pull request as MERGED: only
     # the record's status keeps the branch (a stop after the merge call started is such a record).
     stopped) pr_scenario "db-none-$row"; git -C "$C" push -q -u origin idd/7-x 2>/dev/null; HEAD_SHA=$SHA
@@ -2466,6 +2483,7 @@ PY
   assert_eq "delete-branch: $row: git was not asked to push" 0 "$(pushes)"
   assert_eq "delete-branch: $row: the clone is still on the run's branch" "idd/7-x" "$(git -C "$C" branch --show-current)"
   assert_eq "delete-branch: $row: git was not asked to check out a branch" 0 "$(git_calls checkout)"
+  [ "$row" != deep ] || assert_grep "delete-branch: deep: the reason names the error it did not expect" "internal error: RecursionError" "$(printf '%s' "$DB" | field reason)"
   assert_eq "delete-branch: $row: the result record is as it was" "$BEFORE" "$(cat "$RESULT" 2>/dev/null)"
 done
 

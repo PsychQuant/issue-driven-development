@@ -884,8 +884,9 @@ def load_state(cwd, repo, n):
 
 
 def no_userinfo(url):
-    """The URL without its user and password part: the messages below are printed and written to the result file."""
-    return re.sub(r"//[^@/]*@", "//", url)
+    """The URL without its user and password part: the messages below are printed and written to the result file.
+    Everything up to the last @ before the path goes: a password can hold an @ itself."""
+    return re.sub(r"//[^/]*@", "//", url)
 
 
 def check_origin(cwd, repo):
