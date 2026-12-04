@@ -24,7 +24,7 @@
 
 ## 4. 整體驗證
 
-- [ ] 4.1 [after: 2.2, 3.2, 3.3] （第 5 節做完之後才跑）`bash plugins/issue-driven-dev/scripts/run-all-tests.sh` 全部通過；破壞版檢查（原有的 32 個、第 1 輪存活的兩個、這一輪新增判斷各一個）每一個都讓 `close-stage` 測試失敗；`spectra validate idd-644-fix1` 通過。驗證：三個指令的結束碼都是 0。
+- [x] 4.1 [after: 2.2, 3.2, 3.3] （第 5 節做完之後才跑）`bash plugins/issue-driven-dev/scripts/run-all-tests.sh` 全部通過；破壞版檢查（原有的 32 個、第 1 輪存活的兩個、這一輪新增判斷各一個）每一個都讓 `close-stage` 測試失敗；`spectra validate idd-644-fix1` 通過。驗證：三個指令的結束碼都是 0。
 
 ## 5. spectra-verify 之後的補充
 
