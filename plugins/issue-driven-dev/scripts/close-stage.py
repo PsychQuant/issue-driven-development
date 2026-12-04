@@ -54,6 +54,10 @@ Subcommands
         After the /idd-close attempt of a run whose result is `merged` (#644):
         read the pull request again and delete the run's branch on origin and in
         the clone, each only when its tip is the pull request's head commit.
+        Both are kept when origin is not the repository; the remote one is kept
+        when another open pull request uses it as its head or base; the local
+        one is kept when it is a symbolic ref, another worktree has it, or
+        leaving it would overwrite a file git does not track.
         Prints one JSON line and adds it to the result file as `branch_cleanup`;
         the result's status is never changed. Exit 0 when the two branches were
         looked at (also when one was kept or a deletion failed) or the run keeps
@@ -73,7 +77,8 @@ remote), and with local CI `remote_ci_failed` / `remote_ci_pending` (remote
 checks read once; they are reported and do not stop the merge). `delete-branch`
 adds `branch_cleanup`: the branch, the commit, the pull request, `remote` and
 `local` (deleted, absent or kept, with a reason for kept), `now_on`,
-`default_updated` and `restore` (the commands that bring back what was deleted).
+`default_updated` and `restore` (the commands that bring back what was deleted;
+the push names the recorded commit, never the local branch).
 A second `delete-branch` call of the same run does not handle a side the first
 call deleted: it stays `deleted`, and `restore` keeps its command.
 
@@ -878,6 +883,11 @@ def load_state(cwd, repo, n):
     return st
 
 
+def no_userinfo(url):
+    """The URL without its user and password part: the messages below are printed and written to the result file."""
+    return re.sub(r"//[^@/]*@", "//", url)
+
+
 def check_origin(cwd, repo):
     """Every fetch and push URL of origin must be github.com/<repo> (git pushes to each push URL, r4 #33)."""
     urls = git(cwd, "remote", "get-url", "--all", "origin").splitlines() \
@@ -889,11 +899,11 @@ def check_origin(cwd, repo):
             # userinfo may be empty (`https://@github.com/...`, r4 #19)
             m = re.match(r"^(?:https?://(?:[^@/]*@)?|ssh://(?:[^@/]*@)?|git@)([^/:]+)[:/](.+)$", url)
             if not m:
-                raise Stop(f"origin URL {url} is not a GitHub URL — not pushing or merging")
+                raise Stop(f"origin URL {no_userinfo(url)} is not a GitHub URL — not pushing or merging")
             host, path = m.group(1).lower(), m.group(2)
         m2 = re.search(r"([^/:]+/[^/]+?)(?:\.git)?/?$", path)
         if host != "github.com" or not m2 or m2.group(1).lower() != repo.lower():
-            raise Stop(f"origin ({url}) is not github.com/{repo} — not pushing or merging")
+            raise Stop(f"origin ({no_userinfo(url)}) is not github.com/{repo} — not pushing or merging")
 
 
 def workflow_files(cwd, ref):
@@ -1336,12 +1346,28 @@ def short_err(text):
     return " ".join((text or "").split())[:300]
 
 
+def other_open_prs(repo, branch):
+    """Open pull requests of the repository that use the branch as their head or as their base: [(number, role)].
+    GitHub closes the first kind when the branch is deleted and changes the base of the second; restoring the branch
+    undoes neither. A pull request from a fork whose head branch has the same name is about another branch."""
+    found = []
+    for flag, role in (("--head", "head"), ("--base", "base")):
+        rows = gh_json(["pr", "list", "--repo", repo, "--state", "open", flag, branch, "--limit", "30",
+                        "--json", "number,isCrossRepository"], f"the open pull requests with {branch} as their {role}")
+        if not isinstance(rows, list):
+            raise Stop(f"the list of open pull requests with {branch} as their {role} is not a list")
+        for row in rows:
+            if not isinstance(row, dict) or isinstance(row.get("number"), bool) or not isinstance(row.get("number"), int):
+                raise Stop(f"an entry of the open pull requests with {branch} as their {role} has no number")
+            if role == "head" and row.get("isCrossRepository") is True:
+                continue
+            found.append((row["number"], role))
+    return found
+
+
 def delete_remote_branch(cwd, repo, branch, sha):
-    """(outcome, reason): deleted, absent, or kept with why. No lock spans the read and the deletion (named limit)."""
-    try:
-        check_origin(cwd, repo)
-    except Stop as exc:
-        return "kept", str(exc)
+    """(outcome, reason): deleted, absent, or kept with why. The caller has checked that origin is the repository.
+    No lock spans the read and the deletion (named limit)."""
     ref = f"refs/heads/{branch}"
     rc, out, err = run_cmd([GIT, "-C", cwd, "ls-remote", "origin", ref])
     if rc != 0:
@@ -1351,6 +1377,14 @@ def delete_remote_branch(cwd, repo, branch, sha):
         return "absent", None
     if tips != [sha]:
         return "kept", f"its tip is {tips[0][:7]}, not the pull request's head {sha[:7]}"
+    try:
+        others = other_open_prs(repo, branch)
+    except Stop as exc:
+        return "kept", f"could not list the open pull requests that use the branch ({exc})"
+    if others:
+        number, role = others[0]
+        effect = "deleting the branch would close it" if role == "head" else "deleting the branch would change its base"
+        return "kept", f"pull request #{number} is open with this branch as its {role} branch: {effect}"
     rc, out, err = run_cmd([GIT, "-C", cwd, "push", "origin", "--delete", ref])
     if rc != 0:
         return "kept", f"git push origin --delete failed: {short_err(err) or 'exit ' + str(rc)}"
@@ -1360,6 +1394,9 @@ def delete_remote_branch(cwd, repo, branch, sha):
 def delete_local_branch(cwd, branch, sha, default):
     """(outcome, reason, default_updated). The clone leaves the branch first; the ref is deleted only while its tip is `sha`."""
     ref = f"refs/heads/{branch}"
+    rc, out, err = run_cmd([GIT, "-C", cwd, "symbolic-ref", "-q", ref])
+    if rc == 0:   # rev-parse and update-ref would both follow it to another branch
+        return "kept", "it is a symbolic ref (deleting through it would delete the branch it points to)", False
     rc, out, err = run_cmd([GIT, "-C", cwd, "rev-parse", "-q", "--verify", ref + "^{commit}"])
     tip = out.strip()
     if rc != 0 or not tip:
@@ -1375,14 +1412,17 @@ def delete_local_branch(cwd, branch, sha, default):
             return "kept", "it is checked out in another worktree", False
     updated = False
     if git(cwd, "branch", "--show-current") == branch:
-        rc, out, err = run_cmd([GIT, "-C", cwd, "checkout", "-q", default, "--"])   # "--": a branch, never a path of that name
+        # "--": a branch, never a path of that name. --no-overwrite-ignore: an ignored file of the working tree at a
+        # path the default branch tracks stops the checkout, as an untracked file that is not ignored already does.
+        rc, out, err = run_cmd([GIT, "-C", cwd, "checkout", "-q", "--no-overwrite-ignore", default, "--"])
         if rc != 0:
             return "kept", f"could not check out {default}: {short_err(err) or 'exit ' + str(rc)}", False
         rc, out, err = run_cmd([GIT, "-C", cwd, "fetch", "-q", "origin", default])
         if rc == 0:
-            rc, out, err = run_cmd([GIT, "-C", cwd, "merge", "-q", "--ff-only", f"refs/remotes/origin/{default}"])
+            rc, out, err = run_cmd([GIT, "-C", cwd, "merge", "-q", "--ff-only", "--no-overwrite-ignore",
+                                    f"refs/remotes/origin/{default}"])
         updated = rc == 0
-    rc, out, err = run_cmd([GIT, "-C", cwd, "update-ref", "-d", ref, sha])   # deletes only while the tip is still sha
+    rc, out, err = run_cmd([GIT, "-C", cwd, "update-ref", "--no-deref", "-d", ref, sha])   # deletes only while the tip is still sha
     if rc != 0:
         return "kept", f"git update-ref -d failed: {short_err(err) or 'exit ' + str(rc)}", updated
     run_cmd([GIT, "-C", cwd, "config", "--remove-section", f"branch.{branch}"])   # no section: nothing to remove
@@ -1468,6 +1508,13 @@ def cmd_delete_branch(argv):
         why = str(exc)
     except Exception as exc:
         why = f"could not read PR #{pr}: {exc.__class__.__name__}: {exc}"
+    if not why:
+        try:
+            check_origin(cwd, repo)   # the remote side pushes to it, the local side fetches from it
+        except Stop as exc:
+            why = str(exc)
+        except Exception as exc:
+            why = f"could not read the clone's origin: {exc.__class__.__name__}: {exc}"
     out = {"branch": branch, "sha": sha, "pr": pr}
     remote, remote_why = ("deleted", None) if "remote" in done else ("kept", why)
     local, local_why, updated = ("deleted", None, prev.get("default_updated") is True) if "local" in done else ("kept", why, False)
@@ -1496,7 +1543,7 @@ def cmd_delete_branch(argv):
     if local == "deleted" or (local == "absent" and remote == "deleted"):
         restore.append(f"git fetch origin refs/pull/{pr}/head:refs/heads/{branch}")
     if remote == "deleted":
-        restore.append(f"git push origin refs/heads/{branch}:refs/heads/{branch}")
+        restore.append(f"git push origin {sha}:refs/heads/{branch}")   # the commit, never the local branch: it can hold unpushed commits
     out["restore"] = restore
     printed = dict(out, status="done")
     try:

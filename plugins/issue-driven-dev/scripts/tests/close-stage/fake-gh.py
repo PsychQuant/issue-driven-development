@@ -16,6 +16,9 @@ Files read (all optional unless the call needs them):
   on-checks.sh          run once (bash) on the first `gh pr checks` call — e.g. to move the remote's main
   mq.json               GraphQL mergeQueue answer (default: none)
   prs.json              `gh pr list` result
+  prs-head.json         `gh pr list --state open --head <b> --json number,isCrossRepository` (delete-branch asks for
+  prs-base.json         the other open pull requests that use the branch; the same with --base; default: none)
+  prs-other.rc          exit code of those two calls (default 0)
   checks-<k>.json       `gh pr checks` answers in order (k = 1, 2, ...); the last repeats.
                         A missing checks-1.json means "no checks reported".
   checks.rc             exit code for gh pr checks (0 or 8)
@@ -100,6 +103,11 @@ if argv[:2] == ["issue", "view"]:
     if field == "body":
         print(json.dumps({"body": read("issue-body", "")})); sys.exit(0)
     print(json.dumps({"state": read("issue-state", "CLOSED").strip()})); sys.exit(0)
+if argv[:2] == ["pr", "list"] and "--json" in argv and argv[argv.index("--json") + 1] == "number,isCrossRepository":
+    rc = int(read("prs-other.rc", "0").strip())
+    if rc:
+        sys.stderr.write("pr list refused\n"); sys.exit(rc)
+    print(read("prs-head.json" if "--head" in argv else "prs-base.json", "[]")); sys.exit(0)
 if argv[:2] == ["pr", "list"]:
     print(read("prs.json", "[]")); sys.exit(0)
 if argv[:2] == ["pr", "checks"]:
