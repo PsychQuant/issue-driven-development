@@ -119,6 +119,17 @@ if extract idd-all && extract_marked idd-all merged-branch; then
   check_mb - "mb=keep review=" - '#5' --keep-branch
   check_mb '{"merged_branch": "delete"}' "mb=keep review=" - '#5' --keep-branch
   check_mb - "mb=keep review=--review" - --keep-branch '#5' --review
+  # verify r1 of #644: a config file that is not exactly one JSON object keeps the branch, with a warning
+  check_mb '' "mb=keep review=" 'one JSON object' '#5'
+  check_mb '   ' "mb=keep review=" 'one JSON object' '#5'
+  check_mb '{"merged_branch": "delete"} {"pr_policy": "always"}' "mb=keep review=" 'one JSON object' '#5'
+  check_mb '[]' "mb=keep review=" 'one JSON object' '#5'
+  check_mb '{"merged_branch": "keep"' "mb=keep review=" 'unreadable' '#5'
+  # … and a flag that begins with --keep and is not --keep-branch stops the run: a typo must not end in a deletion
+  for near in --keep-branches --keep-branch=yes --keep; do
+    check idd-all 'echo "keep=$KEEP_BRANCH"' "ABORT: unknown flag '$near' — to keep the run's branch after the merge, pass --keep-branch" '#5' "$near"
+  done
+  check idd-all 'echo "keep=$KEEP_BRANCH"' "keep=1" '#5' --keep-branch
   # the same two rows with a config file that has no such field
   check_mb '{"pr_policy": "always"}' "mb=keep review=" - '#5' --keep-branch
   check_mb '{"pr_policy": "always"}' "mb=keep review=--review" - --keep-branch '#5' --review

@@ -612,15 +612,15 @@ An OPTIONAL string choosing **what a `/idd-all` run does with its branch once th
 | `merged_branch` | After the merge |
 |-----------------|-----------------|
 | absent | the same as `"delete"` |
-| `"delete"` | `close-stage.py delete-branch` deletes the run's branch on `origin` and in the clone, each only while its tip is the pull request's head commit, and the clone ends on the default branch |
+| `"delete"` | `close-stage.py delete-branch` deletes the run's branch on `origin` and in the clone, each only while its tip is the pull request's head commit; when the local branch is deleted, the clone is on the default branch afterwards |
 | `"keep"` | both branches stay, and the clone stays on the run's branch — the behavior before #644 |
-| anything else, or a config file that cannot be read | treated as `"keep"`; `/idd-all` prints one line naming the value |
+| anything else, or a config file that is not exactly one JSON object (an empty file, several JSON values, text that is not JSON) | treated as `"keep"`; `/idd-all` prints one line naming the value |
 
-**Override.** `/idd-all --keep-branch` keeps the branch for that run whatever the config says. There is no flag that forces a deletion: a config that says `keep` is not overridden by a run.
+**Override.** `/idd-all --keep-branch` keeps the branch for that run whatever the config says. There is no flag that forces a deletion: a config that says `keep` is not overridden by a run. A flag that begins with `--keep` and is not exactly `--keep-branch` (a typo such as `--keep-branches`) stops the run before Phase 1.
 
-**What is never deleted.** A branch whose pull request is open or was closed without a merge, a branch whose tip is not the pull request's head commit, a branch checked out in another worktree, and any branch that is not the run's own. `--review`, `--in-chain` and `direct-commit` runs and `meeting` issues merge no pull request in the close stage, so this field has no effect on them.
+**What is never deleted.** A branch whose pull request is open or was closed without a merge, a branch whose tip is not the pull request's head commit, a remote branch that another open pull request uses as its head or its base, a local name that is a symbolic ref, a local branch checked out in another worktree, a local branch the clone could leave only by overwriting a file git does not track, either branch when the clone's `origin` is not the repository, and any branch that is not the run's own. `--review`, `--in-chain` and `direct-commit` runs and `meeting` issues merge no pull request in the close stage, so this field has no effect on them.
 
-**Restoring.** The Phase 6 report lists the commands: `git fetch origin refs/pull/<P>/head:refs/heads/<branch>`, then `git push origin refs/heads/<branch>:refs/heads/<branch>`. They depend on GitHub keeping `refs/pull/<P>/head` for a merged pull request.
+**Restoring.** The Phase 6 report lists the commands: `git fetch origin refs/pull/<P>/head:refs/heads/<branch>`, then `git push origin <head commit>:refs/heads/<branch>` (the commit the result record holds, not the local branch). They depend on GitHub keeping `refs/pull/<P>/head` for a merged pull request.
 
 **Trade-off note.** A value the run cannot read keeps the branch, so a typo costs a leftover branch and never a deletion. The other direction is not symmetric: when the rules of the person running `/idd-all` do not allow deleting branches, they have to say so with `--keep-branch` or this field, because the deletion is done by the helper and not by the model.
 

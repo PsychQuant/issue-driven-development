@@ -2378,14 +2378,16 @@ assert_eq "delete-branch: origin names another repository: that repository's bra
 assert_grep "delete-branch: origin names another repository: the reason says so" "origin" "$(bc remote_reason)"
 assert_eq "delete-branch: origin names another repository: git was not asked to push" 0 "$(pushes)"
 
-merged_run db-origin-credentials
-git -C "$C" remote set-url origin "https://user:SECRET@example.test/o/r.git"
-delete_branch
-db_expect "delete-branch: origin with a user and password part" kept kept idd/7-x
-refute_grep "delete-branch: origin with a user and password part: the remote reason does not carry it" "SECRET" "$(bc remote_reason)"
-refute_grep "delete-branch: origin with a user and password part: the local reason does not carry it" "SECRET" "$(bc local_reason)"
-refute_grep "delete-branch: origin with a user and password part: the printed line does not carry it" "SECRET" "$DB"
-assert_grep "delete-branch: origin with a user and password part: the reason still names the host" "example.test" "$(bc remote_reason)"
+for scheme in https ftp; do   # https: a URL of another host; ftp: a URL that is not a GitHub URL at all (the other message)
+  merged_run "db-origin-credentials-$scheme"
+  git -C "$C" remote set-url origin "$scheme://user:SECRET@example.test/o/r.git"
+  delete_branch
+  db_expect "delete-branch: origin with a user and password part ($scheme)" kept kept idd/7-x
+  refute_grep "delete-branch: origin with a user and password part ($scheme): the remote reason does not carry it" "SECRET" "$(bc remote_reason)"
+  refute_grep "delete-branch: origin with a user and password part ($scheme): the local reason does not carry it" "SECRET" "$(bc local_reason)"
+  refute_grep "delete-branch: origin with a user and password part ($scheme): the printed line does not carry it" "SECRET" "$DB"
+  assert_grep "delete-branch: origin with a user and password part ($scheme): the reason still names the host" "example.test" "$(bc remote_reason)"
+done
 
 merged_run db-remote-unreadable
 mkdir -p "$S/gone/o"; git -C "$C" remote set-url origin "$S/gone/o/r.git"

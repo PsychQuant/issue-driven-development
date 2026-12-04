@@ -47,7 +47,7 @@ allowed-tools:
 | 推這次 run 的 branch（Phase 5） | 不是預設 branch、不帶 `--force` | 刪掉遠端 branch |
 | 開這次 run 的 PR，或續跑時更新它的正文（Phase 5） | `close-stage.py pr-check` 回 `open`，標題與內文過隱私自審 | `gh pr close <N>`；正文的舊版在 GitHub 的編輯紀錄裡 |
 | squash-merge、在預設 branch 推送、`/idd-close`（Phase 5c） | `close-stage.py run` 的閘門全過 | `git revert`、`gh issue reopen` |
-| 刪除這次 run 已合併的 branch，遠端與本機（Phase 5c.4，#644） | `close-stage.py delete-branch` 重新確認 PR 是 `MERGED`、不是 fork 的 PR、head branch 是這次 run 的 branch，而且要刪的那一條 tip 等於 PR 的 head；run 沒有帶 `--keep-branch`，config 也沒有設 `merged_branch: keep` | `git fetch origin refs/pull/<P>/head:refs/heads/<branch>`，再 `git push origin refs/heads/<branch>:refs/heads/<branch>` |
+| 刪除這次 run 已合併的 branch，遠端與本機（Phase 5c.4，#644） | `close-stage.py delete-branch` 重新確認 PR 是 `MERGED`、不是 fork 的 PR、head branch 是這次 run 的 branch，而且要刪的那一條 tip 等於 PR 的 head；遠端那一條另外要沒有別的 open PR 用到它（當 head 或當 base）；run 沒有帶 `--keep-branch`，config 也沒有設 `merged_branch: keep` | `git fetch origin refs/pull/<P>/head:refs/heads/<branch>`，再 `git push origin <head commit>:refs/heads/<branch>` |
 
 **先問人**
 
@@ -56,7 +56,7 @@ allowed-tools:
 | `pr-check` 回 `ask` 的 PR（開新的或改正文都算）：標題是空的、標題或內文 `@` 到帳號、預設 branch 有 `CODEOWNERS`（開 PR 會自動請人 review）、close 關鍵字緊鄰 issue 號、預設 branch 抓不到 | 通知送出去就收不回；合併時會繞過 `/idd-close` 關掉 issue |
 | 開到別人的 repo 的 PR | 對方已經看到。這個 skill 不會做這件事：PR 一律開在 `origin` 指向的 repo，推不上去就不會有 PR |
 | 內文沒過隱私自審的任何對外動作 | 公開出去的內容收不回 |
-| 刪除其他的 branch（PR 還開著或沒合併就關掉、tip 不等於 PR 的 head、不是這次 run 的 branch），或任何 `--force` | 上面的 commit 可能別處都沒有 |
+| 刪除其他的 branch（PR 還開著或沒合併就關掉、tip 不等於 PR 的 head、還有別的 open PR 用到它、不是這次 run 的 branch），或任何 `--force` | 上面的 commit 可能別處都沒有；被 GitHub 關掉或改了 base 的 PR，把 branch 還原也復原不了 |
 | 發布：`gh release`、marketplace 同步、baseline 以外的 tag | 已經到使用者手上 |
 | 帶 `--review` 的 run 的合併與結案 | 由人做：這個旗標的意思就是人要先看 |
 
@@ -184,6 +184,9 @@ while [ $# -gt 0 ]; do
     --keep-branch)
       # #644 — after the close stage merged the run's PR, the run's branch stays (remote and local)
       KEEP_BRANCH="1" ;;
+    --keep*)
+      # #644 verify r1: a mistyped --keep-branch is not ignored. Ignoring it ends in the deletion the flag was for.
+      abort "unknown flag '$arg' — to keep the run's branch after the merge, pass --keep-branch" ;;
     --stop=*)   STOP_GIVEN="${STOP_GIVEN}1"; STOP_FLAG="${arg#--stop=}" ;;
     --stop)     # the value is the next argument, unless that is another flag (verify r2 #4: never swallow --review)
                 STOP_GIVEN="${STOP_GIVEN}1"
@@ -277,9 +280,11 @@ else
   if [ -n "$CONFIG_PATH" ]; then
     # Compared inside jq, on the JSON value, as the stop mode is: one of the two values exactly, an empty string
     # for "no such field", or a description in parentheses that the case below warns about.
-    MB=$(jq -r 'if type != "object" then "(the config is not an object)"
-        elif (has("merged_branch") | not) then ""
-        else (.merged_branch as $v
+    # -s: the file must hold exactly one JSON value, and that value an object. An empty file, a file with only
+    # whitespace and a file with several JSON values are not a config that says delete (#644 verify r1).
+    MB=$(jq -r -s 'if length != 1 or (.[0] | type) != "object" then "(the config is not one JSON object)"
+        elif (.[0] | has("merged_branch") | not) then ""
+        else (.[0].merged_branch as $v
               | if ($v | type) == "string" and ($v | IN("delete", "keep")) then $v else "(\($v | @json))" end)
         end' "$CONFIG_PATH" 2>/dev/null) || MB="(unreadable config)"
   fi
@@ -1611,6 +1616,7 @@ exit 不是 0 時印 `Stopped: /idd-close did not finish (<reason>); the merge o
 helper 的結果是 `"merged"` 時才做，排在 5c.2 與 5c.3 之後，**不論結案有沒有完成**：條件是 PR 已經合併，不是 issue 已經結案。`"pushed"`（direct-commit）、`"stopped"`、帶 `--review` 或 `--in-chain` 的 run 與 meeting 都不做，它們沒有由 close stage 合併的 PR。
 
 ```bash
+# >>> delete-branch
 case "$N" in ''|*[!0-9]*) echo "Phase 5c.4: issue number is not numeric: $N — the branch stays"; exit 0 ;; esac
 RESULT="$CWD/.claude/.idd/state/idd-all-result-$N.json"
 RESULT_STATUS=$(jq -r '.status // "none"' "$RESULT" 2>/dev/null || echo unreadable)
@@ -1621,15 +1627,17 @@ case "$RESULT_STATUS" in
   unreadable) echo "→ no readable close-stage result at $RESULT (is CWD still set?) — the branch stays" ;;
   *) echo "→ this run's close stage merged no pull request (result status: $RESULT_STATUS) — the branch stays" ;;
 esac
+# <<< delete-branch
 ```
 
 `delete-branch` 在同一個 process 裡先重新向 GitHub 讀 PR，再處理兩條 branch：
 
 - PR 不是 `MERGED`、是 fork 的 PR、head branch 不是 run-state 記錄的 branch、head commit 不是驗證過的 commit，或讀不到 → 兩條都保留。
-- 遠端：`origin` 上已經沒有那條 branch 就記為 `absent`；tip 等於 PR 的 head 才 `git push origin --delete`；其他情況保留。不帶 `--force`，也不帶 lease。
-- 本機：tip 等於 PR 的 head、而且沒有別的 worktree 佔用才刪。clone 正在那條 branch 上時，先切到預設 branch 並快轉到 `origin/<default>`，切不過去就保留、留在原地；刪除用 `git update-ref -d` 帶舊值，tip 變了就不刪。所以刪除之後 clone 在預設 branch 上，不在 run 的 branch 上。
+- clone 的 `origin` 有任何一個 fetch 或 push URL 不是 `github.com/<repo>` → 兩條都保留，也不從那個 remote fetch；原因裡不帶 URL 的帳密。
+- 遠端：`origin` 上已經沒有那條 branch 就記為 `absent`；tip 不等於 PR 的 head 就保留。tip 相符時，先列出這個 repo 裡以這條 branch 為 head 或 base 的 open PR（fork 來的同名 branch 不算）：有別的 open PR 用到它、或列不出來，就保留並寫出是哪一個 PR。GitHub 會關掉以它為 head 的 PR、把以它為 base 的 PR 改指到別的 base，把 branch 還原也復原不了。都沒有才 `git push origin --delete`。不帶 `--force`，也不帶 lease。
+- 本機：名稱是 symbolic ref 就保留（順著它刪，刪到的是它指向的那條 branch）；tip 等於 PR 的 head、而且沒有別的 worktree 佔用才刪。clone 正在那條 branch 上時，先切到預設 branch 並快轉到 `origin/<default>`，兩步都帶 `--no-overwrite-ignore`：會覆寫 git 沒有追蹤的檔（被忽略的也算）時就停下，不覆寫。切不過去就保留、留在原地；快轉停下只記 `default_updated: false`，不保留 branch。刪除用 `git update-ref --no-deref -d` 帶舊值，tip 變了就不刪。所以刪除之後 clone 在預設 branch 上，不在 run 的 branch 上。
 
-結果寫進結果檔的 `branch_cleanup`（`remote`、`local` 各是 `deleted`、`absent` 或 `kept`，`kept` 附原因，另有 `now_on`、`default_updated` 與還原指令 `restore`），Phase 6 從那裡讀。**它的結束碼不改變這次 run 的結果**：結果檔的 `status` 仍是 `merged`，merge 與結案照 5c.1 到 5c.3 的結果回報；branch 沒刪成只是 `Done:` 裡的一行。以 3 結束（沒有可處理的對象）時，Phase 6 寫 branch 沒有刪與 JSON 裡的 `reason`。
+結果寫進結果檔的 `branch_cleanup`（`remote`、`local` 各是 `deleted`、`absent` 或 `kept`，`kept` 附原因，另有 `now_on`、`default_updated` 與還原指令 `restore`），Phase 6 從那裡讀。**它的結束碼不改變這次 run 的結果**：結果檔的 `status` 仍是 `merged`，merge 與結案照 5c.1 到 5c.3 的結果回報；branch 沒刪成只是 `Done:` 裡的一行。以 3 結束（沒有可處理的對象）時，Phase 6 寫 branch 沒有刪與 JSON 裡的 `reason`。兩條 branch 處理完、結果卻寫不回結果檔時（紀錄在這段時間被換掉，或檔案寫不進去），印出的那一行多一個 `result_file`，結束碼仍是 0：Phase 6 改用印出的那一行。
 
 帶 `--keep-branch`、或 config 設 `merged_branch: keep` 的 run，`delete-branch` 印 `"status": "kept"`，什麼都不刪。
 
@@ -1639,7 +1647,8 @@ esac
 
 - 讀遠端的 tip 到刪除之間沒有鎖：這段時間推到那條已合併 branch 的 commit 會跟著被刪。
 - 還原靠 GitHub 為已合併的 PR 保留的 `refs/pull/<P>/head`；這是觀察到的行為，不是這個 skill 能保證的。
-- 切到預設 branch 用的是一般的 `git checkout`：被忽略、而預設 branch 有追蹤的檔會被覆寫（#587）。
+- repo 裡在 branch 被刪掉時會跑的 workflow（`on: delete`）照樣會跑，與人手動刪 branch 時一樣。
+- 刪除之後、結果寫進結果檔之前被中斷（例如工具逾時），那一次刪除就沒有紀錄：再跑一次會把那條 branch 記成 `absent`，`restore` 不會列它的指令。這時照〈權限〉表上的兩句還原指令做。
 
 > **威脅模型（#392 決定，comment 6568180861）**：close stage 防的是 orchestrator **出錯**，不是 orchestrator **刻意欺騙**。寫程式碼的 orchestrator 同時寫 verify 報告的分類、略過確認的紀錄與 Decision comment；它若刻意把 Blocking 寫成別的、不寫紀錄，或自己貼 Decision，本機檢查擋不住。上面的檢查讓誠實的錯誤（漏讀、誤判、格式走樣）停下，讀不準的一律停。
 >
@@ -1719,10 +1728,12 @@ Undo:
   git -C ${CWD} checkout ${DEFAULT} && git -C ${CWD} pull --ff-only
   git -C ${CWD} revert ${MERGE_SHA}                     (direct-commit: git -C ${CWD} revert --no-edit ${PUSH_FROM}..${PUSH_TO})
   then push the revert, or open a PR with it — pushing is your call
-  ${each command of branch_cleanup.restore, run as git -C ${CWD} …}        (only when a branch was deleted: it comes back from refs/pull/${PR}/head)
+  ${each command of branch_cleanup.restore, run as git -C ${CWD} …}        (only when a branch was deleted: the local one comes back from refs/pull/${PR}/head, the remote one from the commit the record holds)
 ```
 
 branch 那一行與還原指令取自結果檔的 `branch_cleanup`（5c.4 的 `delete-branch` 寫的：`branch`、`remote`、`local`、`remote_reason`、`local_reason`、`now_on`、`restore`）；`restore` 是空的就不列還原指令。已 merge 而 `/idd-close` 停下的 run，5c.4 照樣執行，`Done:` 也列出這一行。
+
+結果檔裡沒有 `branch_cleanup`、而 5c.4 印出的那一行帶 `result_file` 時，branch 那一行與還原指令改取自印出的那一行。`delete-branch` 以 64 結束時（用法錯誤，通常是 `CWD` 或 `GITHUB_REPO` 在兩次工具呼叫之間遺失），或 5c.4 讀不到結果檔時，`Done:` 寫 `branch ${BRANCH}: not handled — <原因>`，不寫成已刪或保留。
 
 merge 與 push 的欄位取自 `$CWD/.claude/.idd/state/idd-all-result-$N.json`（`pr`、`merge_sha`、`push_from`、`push_to`、`count`、`verify_url`，以及只在不是 0 或空的時候才列的 `low_in_scope`、`proposed_corrections`、`remote_ci_failed`、`remote_ci_pending`）；closing summary 連結取自 5c.3 `confirm-close` 印出的 `summary_url`；follow-up 取自 Phase 4 開的 issue 加上 `/idd-close` 列出的；residue、distribution sync 取自 `/idd-close` 列出的預設。`changed` 取自 `git diff --shortstat ${MERGE_SHA}^ ${MERGE_SHA}`（direct-commit：`${PUSH_FROM} ${PUSH_TO}`）；`verify` 照抄 verify 報告的 `### Engine` 那一行。Spectra tier 的 change 在 Step 3b.6 已經封存在 branch 上，merge 之後不需要再封存（#480）。
 
@@ -1740,7 +1751,7 @@ Undo:                                                   (only when something was
 
 結果檔的 status 是 `stopped`、而 `merge_attempted` 或 `push_attempted` 的值是 `true` 時，merge 或 push 可能已經發生（例如 merge 成功但讀不到確認，或 helper 在呼叫之後被中斷）：照 reason 回報，並列出 `Undo:`。值是 `"refused"` 時，GitHub 拒絕了 merge 或 push、什麼都沒落地，不列 `Undo:`（verify r4 #23）。
 
-這行 `Next:` 是 Phase 6 要人接手的地方；merge 與 close 都完成、又不是 Spectra tier 時沒有 `Next:`。
+這行 `Next:` 是 Phase 6 要人接手的地方；merge 與 close 都完成、又不是 Spectra tier 時沒有 `Next:`。PR 已經合併而 `/idd-close` 停下、5c.4 又刪了本機的 branch 時，`Next:` 另外寫明：clone 已經在預設 branch，這次 run 的 commit 在 PR 的 head（`git log <verified sha>`），之後的 `/idd-close #N` 讀到的是預設 branch 上的 squash commit。
 
 **清理**：回報印出後刪掉 `$CWD/.claude/.idd/state/idd-all-run-$N.json`、`idd-all-result-$N.json` 與 Phase 4 gate 區塊寫的 `idd-all-gate-$N.json`（#603），下一次 run 不會讀到這次的值。
 
@@ -1916,7 +1927,7 @@ fi
 | Phase 5c 任一道 guardrail 沒過(CI 失敗或 15 分鐘仍 pending、auto-close trap、squash message) | 不 merge;PR 保留,Phase 6 `Stopped:` 寫出是哪一道與原因(#392) |
 | direct-commit 不在預設 branch、要推的 commit 有不是這張 issue 的、push 前掃到 close 關鍵字、或 push 被拒 | 不 push(或 push 失敗)、不 close、不自動 rebase;Phase 6 `Stopped:`(#392) |
 | PR 已 merge(或已 push)但 `/idd-close` 停下 | 不回滾;Phase 6 `Done:` 列出 merge,`Stopped:` 寫出 close 停在哪一步,`Next:` 給 `/idd-close #N`(#392) |
-| Phase 5c.4 的 `delete-branch` 保留了 branch(PR 讀不到或不符、tip 不同、刪除被拒、切不到預設 branch、被別的 worktree 佔用),或以 3 結束 | 不影響 merge 與結案;Phase 6 `Done:` 寫明哪一條保留與原因,不自動重試(#644) |
+| Phase 5c.4 的 `delete-branch` 保留了 branch(PR 讀不到或不符、`origin` 不是這個 repo、tip 不同、有別的 open PR 用到、刪除被拒、是 symbolic ref、切不到預設 branch 或切過去會覆寫未追蹤的檔、被別的 worktree 佔用),或以 3 結束 | 不影響 merge 與結案;Phase 6 `Done:` 寫明哪一條保留與原因,不自動重試(#644) |
 
 abort 時:
 - `clear_unattended "$CWD"`（#123 — 絕不留 stale unattended flag 誤導下一個 attended session）
@@ -1924,7 +1935,7 @@ abort 時:
 - 例外（#602 r2）：`stop_replaced`（gate 或 `next` 帶 `replaced: true`）不跑上面兩項。那時 run-state 與 unattended 旗標屬於取代它的那一次 run，刪掉會讓那一次 run 也停下；只回報 `Stopped:` 與原因
 - TaskList 標記當前 phase 為 in_progress(不要 mark completed)
 - 顯示「自己手動接手」的具體命令(例:`/idd-verify #19` 或 `gh pr create ...`)
-- branch 不刪除(保留進度,user 可繼續)
+- 還沒合併的 run：branch 不刪除(保留進度,user 可繼續)。已經合併的 run 先跑完 5c.4 再做上面兩項清理：`reset` 會刪掉結果檔，先清理的話 5c.4 讀不到結果、不會處理 branch(#644)
 
 ---
 
@@ -1933,7 +1944,7 @@ abort 時:
 - **PR mode 一律在 feature branch**。direct-commit mode 留在 user 當前 branch — 兩者都是合法 path。
 - **merge 與 close 只跟在乾淨的 verify 之後**(#392)。verify gate 判 `clean`、guardrail 全過才 merge(或 push)並 `/idd-close`;判不出來一律當成不乾淨。closing summary 照 `/idd-close` 的格式寫,root cause、solution、verification trail 都要有,Phase 6 附上它的連結。
 - **做了就回報怎麼復原**。merge 與 close 不先問人(Foresay traceable),所以 Phase 6 一定列出 `Undo:`(`gh issue reopen`、`git revert`)。
-- **合併之後,這次 run 的 branch 就刪**(#644)。遠端與本機都刪,條件是 PR 已合併、tip 等於 PR 的 head;其他的 branch 與任何 `--force` 照舊先問人。要保留就帶 `--keep-branch`,或在 config 設 `merged_branch: keep`。
+- **合併之後,這次 run 的 branch 就刪**(#644)。遠端與本機都刪,條件是 PR 已合併、tip 等於 PR 的 head、遠端那一條沒有別的 open PR 用到;其他的 branch 與任何 `--force` 照舊先問人。要保留就帶 `--keep-branch`,或在 config 設 `merged_branch: keep`。
 - **Attended mode 沒有 silent timeout**。user 沒回應就一直等;若 user 不在,該選 unattended。
 - **abort 比硬撐好**。任何 ambiguity → 停下、保留進度、告訴 user 怎麼接手。
 
