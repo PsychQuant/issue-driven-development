@@ -879,11 +879,11 @@ When `idd-all` merges, pushes, or closes, its Phase 6 report SHALL start with `D
 | push the run's branch (not the default branch, no `--force`) | runs and reports | delete the remote branch |
 | open the run's pull request, or refresh the body of the one it opened, when `pr-check` prints `open` | runs and reports | `gh pr close <N>`; GitHub keeps the earlier body in the edit history |
 | squash-merge, push on the default branch, `/idd-close`, when `close-stage.py run` passes every guardrail | runs and reports | `git revert`, `gh issue reopen` |
-| delete the run's branch, remote and local, after the close stage merged its pull request, when `close-stage.py delete-branch` finds the pull request merged and the branch's tip equal to the pull request's head commit | runs and reports | `git fetch origin refs/pull/<P>/head:refs/heads/<branch>`, then `git push origin refs/heads/<branch>:refs/heads/<branch>` |
+| delete the run's branch, remote and local, after the close stage merged its pull request, when `close-stage.py delete-branch` finds the pull request merged, the branch's tip equal to the pull request's head commit, and no other open pull request that uses the branch | runs and reports | `git fetch origin refs/pull/<P>/head:refs/heads/<branch>`, then `git push origin <head commit>:refs/heads/<branch>` |
 | open or change a pull request for which `pr-check` prints `ask` | asks first | a notification cannot be recalled |
 | open a pull request in a repository other than the one `origin` names | asks first; `idd-all` has no step that does it | the other party has already seen it |
 | any egress whose text did not pass the privacy self-review | asks first | published text cannot be recalled |
-| delete any other branch (its pull request is open or was closed without a merge, its tip is not the pull request's head commit, or it is not the run's branch), or push with `--force` | asks first | the commits on it can be nowhere else |
+| delete any other branch (its pull request is open or was closed without a merge, its tip is not the pull request's head commit, another open pull request uses it, or it is not the run's branch), or push with `--force` | asks first | the commits on it can be nowhere else, and a pull request that GitHub closed or moved to another base stays that way |
 | publish: `gh release`, a marketplace sync, a tag other than the baseline tag | asks first | it has reached users |
 | merge and close in a run that carries `--review` | a person does it | the flag means a person looks first |
 
@@ -1237,19 +1237,19 @@ When `/idd-all` runs with a stop mode and `close-stage.py next` answers anything
 
 After `close-stage.py run` merged the pull request of a run, and after the `/idd-close` call that follows it has returned (whether or not it closed the issue), `idd-all` SHALL run `close-stage.py delete-branch --cwd <clone> --repo <owner/repo> --issue <N>` without asking the user first. `idd-all` SHALL NOT run it for a run whose close stage did not merge a pull request: a run that carries `--review` or `--in-chain`, a `direct-commit` run, a `meeting` issue, or a run whose close stage stopped.
 
-A run deletes its merged branch unless it was told to keep it. `idd-all` SHALL take `keep` from the flag `--keep-branch`, or else from the field `merged_branch` of the resolved IDD config, whose values are `delete` and `keep`: an absent field is `delete`, and any other value is `keep` with a warning that names the value. The flag takes precedence over the config. `close-stage.py init` SHALL require `--merged-branch delete|keep` and SHALL write the value to the run-state record as `merged_branch`; without it, or with another value, `init` SHALL fail with a usage error and write no record.
+A run deletes its merged branch unless it was told to keep it. `idd-all` SHALL take `keep` from the flag `--keep-branch`, or else from the field `merged_branch` of the resolved IDD config, whose values are `delete` and `keep`: an absent field is `delete`, and any other value is `keep` with a warning that names the value. A config file that is not exactly one JSON object (an empty file, a file with only whitespace, several JSON values, a value that is not an object, text that is not JSON) is `keep` with a warning too: only no config file, or one object without the field, is `delete`. The flag takes precedence over the config. An argument that begins with `--keep` and is not exactly `--keep-branch` SHALL stop `idd-all` before Phase 1 with a message that names `--keep-branch`, so that a mistyped flag does not end in a deletion. `close-stage.py init` SHALL require `--merged-branch delete|keep` and SHALL write the value to the run-state record as `merged_branch`; without it, or with another value, `init` SHALL fail with a usage error and write no record.
 
-`delete-branch` SHALL print one JSON line and SHALL act only on the result record that `close-stage.py run` wrote. It SHALL exit 3 with `"status": "skipped"` and a reason, and delete nothing, when: there is no result record; its status is not `merged`; the run-state record cannot be read, names another repository or issue, or has no `merged_branch` field; the path in the run-state record is not `PR`; the branch the run-state record names is the default branch or is not a plain branch name; or the result record does not name the pull request and the verified commit. When the run-state record holds `keep`, it SHALL exit 0 with `"status": "kept"` and delete nothing.
+`delete-branch` SHALL print one JSON line and SHALL act only on the result record that `close-stage.py run` wrote. It SHALL exit 3 with `"status": "skipped"` and a reason, and delete nothing, when: there is no result record; its status is not `merged`; the run-state record cannot be read, names another repository or issue, or has no `merged_branch` field; the path in the run-state record is not `PR`; the branch the run-state record names is the default branch or is not a plain branch name; the default branch it names is not a plain branch name; or the result record does not name the pull request and the verified commit. An error `delete-branch` did not expect, raised before either branch was touched, ends the same way, with the error in the reason. When the run-state record holds `keep`, it SHALL exit 0 with `"status": "kept"` and delete nothing.
 
-Otherwise it SHALL read again the pull request the result record names, and SHALL keep both branches, giving the reason, unless the pull request is `MERGED`, is not from a fork, its head branch is the branch of the run-state record, and its head commit is the verified commit of the result record. A pull request that cannot be read counts as not passing. Every check that guards a deletion SHALL run in the same process as that deletion.
+Otherwise it SHALL read again the pull request the result record names, and SHALL keep both branches, giving the reason, unless the pull request is `MERGED`, is not from a fork, its head branch is the branch of the run-state record, and its head commit is the verified commit of the result record. A pull request that cannot be read counts as not passing. It SHALL keep both branches as well, and fetch nothing, when a fetch URL or a push URL of the clone's `origin` is not `github.com/<repo>`; the reason it gives SHALL NOT carry the user and password part of a URL. Every check that guards a deletion SHALL run in the same process as that deletion.
 
-The remote branch: when `origin` is not `github.com/<repo>`, or the remote cannot be read, the branch is kept; when `origin` has no branch of that name, it is recorded as `absent`; when its tip is the pull request's head commit, `delete-branch` SHALL run `git push origin --delete` for it and record `deleted`, or `kept` with git's message when the push fails; with any other tip it is kept. `delete-branch` SHALL NOT pass `--force` or a lease option to git. Named limit: there is no lock between reading the tip and the deletion, so a commit pushed to the merged branch in that interval is deleted with the branch.
+The remote branch: when the remote cannot be read, the branch is kept; when `origin` has no branch of that name, it is recorded as `absent`; with a tip other than the pull request's head commit it is kept. With the tip at the head commit, `delete-branch` SHALL first list the open pull requests of the repository that use the branch as their head branch or as their base branch (a pull request from a fork whose head branch has the same name is not one of them), and SHALL keep the branch, naming the pull request, when there is one or when the list cannot be read: GitHub closes an open pull request whose head branch is deleted and changes the base of a pull request that was based on it, and restoring the branch undoes neither. Otherwise it SHALL run `git push origin --delete` for the branch and record `deleted`, or `kept` with git's message when the push fails. `delete-branch` SHALL NOT pass `--force` or a lease option to git. Named limit: there is no lock between reading the tip and the deletion, so a commit pushed to the merged branch in that interval is deleted with the branch. Named limit: a workflow of the repository that runs when a branch is deleted runs, as it does when a person deletes the branch.
 
-The local branch: when the clone has no branch of that name, it is recorded as `absent`; it is kept when its tip is not the pull request's head commit, and when a worktree other than the one `--cwd` names has it checked out. When the clone is on that branch, `delete-branch` SHALL first check out the default branch, and SHALL keep the branch and stay on it when the checkout fails; after the checkout it SHALL fast-forward the default branch to `origin/<default>` and record whether that succeeded (a fast-forward that fails does not keep the branch). It SHALL delete the branch with `git update-ref -d refs/heads/<branch> <head commit>`, which deletes only while the tip is still that commit, and SHALL remove the branch's section from the clone's git config.
+The local branch: when the clone has no branch of that name, it is recorded as `absent`; it is kept when the name is a symbolic ref (deleting through it would delete the branch it points to), when its tip is not the pull request's head commit, and when a worktree other than the one `--cwd` names has it checked out. When the clone is on that branch, `delete-branch` SHALL first check out the default branch, and SHALL keep the branch and stay on it when the checkout fails; after the checkout it SHALL fast-forward the default branch to `origin/<default>` and record whether that succeeded (a fast-forward that fails does not keep the branch). The checkout and the fast-forward SHALL NOT overwrite a file of the working tree that git does not track, ignored files included: git is run with `--no-overwrite-ignore`, so a checkout or a fast-forward that would overwrite such a file fails instead. It SHALL delete the branch with `git update-ref --no-deref -d refs/heads/<branch> <head commit>`, which deletes only while the tip is still that commit, and SHALL remove the branch's section from the clone's git config.
 
-`delete-branch` SHALL write its outcome to the result record under `branch_cleanup`: the branch, the commit, the pull request, `remote` and `local` (each `deleted`, `absent` or `kept`), a reason for each `kept`, the branch the clone is on afterwards, whether the default branch was fast-forwarded, and `restore`, the commands that bring back what was deleted. A branch that an earlier `delete-branch` call of the same run deleted (the result record already holds a `branch_cleanup` for the same branch, commit and pull request that records `deleted` for it) SHALL NOT be handled again and SHALL stay recorded as `deleted`, so that `restore` keeps the command that brings it back; a branch of that name that exists again is left as it is. It SHALL leave every other field of the result record as it was, the `status` included, and SHALL exit 0 whenever it reached the checks of the two branches, also when a deletion failed or a branch was kept. `restore` holds, in this order, `git fetch origin refs/pull/<P>/head:refs/heads/<branch>` when the local branch was deleted, or was absent while the remote branch was deleted, and `git push origin refs/heads/<branch>:refs/heads/<branch>` when the remote branch was deleted; it is empty when nothing was deleted. Named limit: restoring depends on GitHub keeping `refs/pull/<P>/head` for a merged pull request, which is observed behaviour and not a guarantee of this specification.
+`delete-branch` SHALL write its outcome to the result record under `branch_cleanup`: the branch, the commit, the pull request, `remote` and `local` (each `deleted`, `absent` or `kept`), a reason for each `kept`, the branch the clone is on afterwards (`now_on`: the branch name, `HEAD` when the clone is on no branch, `unknown` when that cannot be read), whether the default branch was fast-forwarded, and `restore`, the commands that bring back what was deleted. A branch that an earlier `delete-branch` call of the same run deleted (the result record already holds a `branch_cleanup` for the same branch, commit and pull request that records `deleted` for it) SHALL NOT be handled again and SHALL stay recorded as `deleted`, so that `restore` keeps the command that brings it back; a branch of that name that exists again is left as it is. It SHALL leave every other field of the result record as it was, the `status` included, and SHALL exit 0 whenever it reached the checks of the two branches, also when a deletion failed or a branch was kept. `restore` holds, in this order, `git fetch origin refs/pull/<P>/head:refs/heads/<branch>` when the local branch was deleted, or was absent while the remote branch was deleted, and `git push origin <head commit>:refs/heads/<branch>` when the remote branch was deleted: the push names the commit that `branch_cleanup` records, never the local branch, which can hold commits that were never pushed. `restore` is empty when nothing was deleted. When the outcome cannot be written to the result record after the branches were handled (the record changed in the meantime, or the file cannot be written), the printed line SHALL carry `result_file` with the reason, and the exit code stays 0. Named limit: when the process ends after a deletion and before the outcome is written, that deletion is not recorded, and a later call records the branch as `absent` with no command for it in `restore`. Named limit: restoring depends on GitHub keeping `refs/pull/<P>/head` for a merged pull request, which is observed behaviour and not a guarantee of this specification.
 
-When `delete-branch` ran, the Phase 6 report SHALL state under `Done:` what happened to the remote branch and to the local branch, with the reason for each one that was kept, and its `Undo:` section SHALL list the `restore` commands. The report of a run that keeps its branch SHALL say so under `Done:`.
+When `delete-branch` ran, the Phase 6 report SHALL state under `Done:` what happened to the remote branch and to the local branch, with the reason for each one that was kept, and its `Undo:` section SHALL list the `restore` commands. The report of a run that keeps its branch SHALL say so under `Done:`. When the printed line of `delete-branch` carries `result_file`, the report SHALL take the branch line and the `restore` commands from that line. When `delete-branch` ended with a usage error, or Phase 5c.4 could not read the result record, the report SHALL say that the branch was not handled, and why. When the pull request merged, `/idd-close` stopped and `delete-branch` deleted the local branch, the `Next:` line SHALL say that the clone is on the default branch and that the run's commits are at the pull request's head commit.
 
 #### Scenario: Both branches are deleted after a merge
 
@@ -1289,11 +1289,22 @@ The run's branch is `idd/7-x`, its pull request is 9, and the result record has 
 | the same | at the head commit | one commit after the head commit | `deleted` | `kept` |
 | the same | at the head commit | checked out in a second worktree | `deleted` | `kept` |
 | the same | at the head commit, and the remote refuses the deletion | at the head commit | `kept` | `deleted` |
-| the same | at the head commit, and the clone's `origin` names another repository | at the head commit | `kept` | `deleted` |
+| the same | at the head commit, and the clone's `origin` names another repository | at the head commit, checked out in the clone | `kept` | `kept`, the clone stays on `idd/7-x`, and git is not asked to fetch |
+| the same | at the head commit, and the clone's `origin` is `https://user:SECRET@example.test/o/r.git` or `ftp://user:SECRET@example.test/o/r.git`, or `https://user:p@SECRET@example.test/o/r.git` (a password that holds an `@`) | at the head commit | `kept`, and the reason does not hold `SECRET` | `kept` |
 | the same | cannot be read | at the head commit | `kept` | `deleted` |
 | the same | at the head commit | at the head commit, checked out in the clone, and the local default branch has a commit `origin` lacks | `deleted` | `deleted`, and `default_updated` is `false` |
 | the same | at the head commit | checked out in the clone, with a local change the checkout of the default branch would overwrite | `deleted` | `kept`, the clone stays on `idd/7-x` |
+| the same | at the head commit | checked out in the clone, and the working tree has an ignored file `local.cfg` at a path the local default branch tracks | `deleted` | `kept`, the clone stays on `idd/7-x`, and `local.cfg` is unchanged |
+| the same | at the head commit | checked out in the clone, and the default branch on `origin` tracks `gen/out.txt` where the working tree has an ignored file | `deleted` | `deleted`, `default_updated` is `false`, and `gen/out.txt` is unchanged |
+| the same | at the head commit | a symbolic ref `idd/7-x` that points to a branch `keep` at the head commit | `deleted` | `kept`, and `keep` still exists |
+| the same | at the head commit | at the head commit, and the clone is on no branch (a detached HEAD) | `deleted` | `deleted`, and `now_on` is `HEAD` |
+| the same | at the head commit | at the head commit, checked out in the clone, and git cannot say which branch the clone is on after the deletion | `deleted` | `deleted`, and `now_on` is `unknown` |
+| the same | at the head commit, and pull request 10 is open with `idd/7-x` as its head branch | at the head commit | `kept`, and the reason names pull request 10 | `deleted` |
+| the same | at the head commit, and pull request 11 is open with `idd/7-x` as its base branch | at the head commit | `kept`, and the reason names pull request 11 | `deleted` |
+| the same | at the head commit, and the open pull requests cannot be listed | at the head commit | `kept` | `deleted` |
+| the same | at the head commit, and a pull request from a fork is open whose head branch is also named `idd/7-x` | at the head commit | `deleted` | `deleted` |
 | `OPEN` | at the head commit | at the head commit | `kept` | `kept` |
+| `CLOSED` | at the head commit | at the head commit | `kept` | `kept` |
 | `MERGED`, head branch `other` | at the head commit | at the head commit | `kept` | `kept` |
 | `MERGED`, head commit another commit | at the head commit | at the head commit | `kept` | `kept` |
 | `MERGED`, from a fork | at the head commit | at the head commit | `kept` | `kept` |
@@ -1301,7 +1312,7 @@ The run's branch is `idd/7-x`, its pull request is 9, and the result record has 
 
 ##### Example: delete-branch with nothing to act on
 
-In every row no branch is deleted and git is not asked to push.
+In every row no branch is deleted, git is not asked to push or to check out a branch, and the clone stays on `idd/7-x`.
 
 | State before `delete-branch` runs | `status` printed | Exit |
 | --- | --- | --- |
@@ -1312,6 +1323,8 @@ In every row no branch is deleted and git is not asked to push.
 | status `merged`, and the run-state record has no `merged_branch` field | `skipped` | 3 |
 | status `merged`, and the run-state record names the default branch as the run's branch | `skipped` | 3 |
 | status `merged`, and the run-state record names `--upload-pack=x` as the run's branch | `skipped` | 3 |
+| status `merged`, and the run-state record names `--x` as the default branch | `skipped` | 3 |
+| a result record of brackets nested 100000 deep, whose loading raises an error `delete-branch` has no case for | `skipped`, and the reason names the error | 3 |
 | status `merged`, and the result record has no pull request number | `skipped` | 3 |
 | status `merged`, and the result record has no verified commit | `skipped` | 3 |
 | status `merged`, and the run-state record names issue 8 | `skipped` | 3 |
@@ -1337,15 +1350,23 @@ Under bash and under zsh, Step 0.2 of `/idd-all` resolves the value it passes to
 | `#5` | `"delete"` | `delete` |
 | `#5` | `"keep"` | `keep` |
 | `#5` | `"Keep"`, `"no"`, `false`, `0` or an object | `keep`, with a warning that names the value |
+| `#5` | the config file is empty, holds only whitespace, holds two JSON objects of which the first has `"delete"`, or is not JSON | `keep`, with a warning |
 | `#5 --keep-branch` | no such field | `keep` |
 | `#5 --keep-branch` | `"delete"` | `keep` |
 | `--keep-branch #5 --review` | no such field | `keep`, and the run carries `--review` |
+| `#5 --keep-branches`, `#5 --keep-branch=yes` or `#5 --keep` | any | the block stops with a message that names `--keep-branch` |
 
 ##### Example: restoring a deleted branch
 
 - **GIVEN** the first row of the Example "delete-branch by the pull request and the two tips", on a remote that has `refs/pull/9/head` at the head commit
 - **WHEN** the commands of `branch_cleanup.restore` are run in the clone, in order
 - **THEN** the local branch `idd/7-x` and the remote branch `idd/7-x` exist again at the head commit
+
+##### Example: restoring the remote branch after the local branch moved
+
+- **GIVEN** the row of the Example "delete-branch by the pull request and the two tips" in which the local branch is one commit after the head commit, so that the remote branch was deleted and the local branch was kept
+- **WHEN** the commands of `branch_cleanup.restore` are run in the clone, in order
+- **THEN** `restore` is the one command `git push origin <head commit>:refs/heads/idd/7-x`, the remote branch `idd/7-x` exists again at the head commit, and the local branch is still at its later commit
 
 ##### Example: a second delete-branch call
 
@@ -1358,6 +1379,28 @@ Under bash and under zsh, Step 0.2 of `/idd-all` resolves the value it passes to
 | `remote` `kept` (the remote refused the deletion), `local` `deleted` | the pull request cannot be read | `kept` with the reason and `deleted`, and `restore` has the fetch |
 | `remote` `deleted`, `local` `deleted` | a local branch `idd/7-x` is created again at the head commit | `deleted` and `deleted`, and the new local branch still exists |
 | `remote` `deleted`, `local` `deleted` | the recorded `branch_cleanup` is changed to name another commit | `absent` and `absent` |
+| `remote` `deleted`, `local` `absent` (the clone had no such branch) | a local branch `idd/7-x` is created at the head commit | `deleted` and `deleted`, and the new local branch is gone: the first call had deleted no local branch |
+
+##### Example: the result record changes while the branches are handled
+
+- **GIVEN** the first row of the Example "delete-branch by the pull request and the two tips"
+- **AND** the result record is replaced by one with status `stopped` after the local branch was deleted and before `delete-branch` writes its outcome
+- **WHEN** `close-stage.py delete-branch` runs
+- **THEN** it exits 0; the printed line has status `done`, `deleted` for both branches, the two `restore` commands, and `result_file`; and the result record is the replaced one, without `branch_cleanup`
+
+##### Example: Phase 5c.4 calls delete-branch only for a merged result
+
+The block of Phase 5c.4 in `skills/idd-all/SKILL.md` (between the lines `# >>> delete-branch` and `# <<< delete-branch`), run under bash and under zsh with a `close-stage.py` that only records how it was called:
+
+| Result record | Issue number | `delete-branch` is called | The block prints |
+| --- | --- | --- | --- |
+| status `merged` | `7` | once, with `--cwd`, `--repo` and `--issue 7` | the exit code of `delete-branch` |
+| status `pushed` | `7` | not called | that the run merged no pull request, with the status |
+| status `stopped` | `7` | not called | that the run merged no pull request, with the status |
+| an object without `status` | `7` | not called | that the run merged no pull request |
+| no file | `7` | not called | that no result record could be read |
+| a file that is not JSON | `7` | not called | that no result record could be read |
+| status `merged` | `7x` | not called | that the issue number is not numeric |
 
 ##### Example: Phase 5c runs delete-branch after the close attempt
 
