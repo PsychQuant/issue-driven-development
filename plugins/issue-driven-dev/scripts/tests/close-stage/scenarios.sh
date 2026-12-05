@@ -603,6 +603,11 @@ direct_scenario dsecondpush; BASE=$(git -C "$S/o/r.git" rev-parse main)
 git -C "$C" remote set-url --push origin "$S/o/r.git"; git -C "$C" remote set-url --add --push origin "$S/elsewhere/o2/r2.git"; run_stage
 assert_grep "direct: a second push URL that points elsewhere (r4 #33): reason" "not github.com/o/r" "$(printf '%s' "$OUT" | field reason)"
 assert_eq "direct: a second push URL: nothing pushed" "$BASE" "$(git -C "$S/o/r.git" rev-parse main)"
+for cred in "https://user:SECRET@example.test/o/r.git" "SECRET@example.test:o/r.git"; do   # fix round 2 of #644: run gives no user or password either
+  direct_scenario "dcred-${#cred}"; git -C "$C" remote set-url origin "$cred"; run_stage
+  refute_grep "run: origin with a user part (${#cred} characters): the reason does not carry it" "SECRET" "$(printf '%s' "$OUT" | field reason)"
+  assert_grep "run: origin with a user part (${#cred} characters): the reason names the host" "example.test" "$(printf '%s' "$OUT" | field reason)"
+done
 direct_scenario demptyuser; git -C "$C" remote set-url origin "https://@github.com/o/r.git"; run_stage
 assert_grep "direct: an origin URL with empty userinfo passes the origin check (r4 #19)" "git fetch failed" "$(printf '%s' "$OUT" | field reason)"
 direct_scenario drejected; rm "$S/gh/comments.json"
@@ -2182,6 +2187,7 @@ both_cmds() { printf '["git fetch origin refs/pull/9/head:refs/heads/idd/7-x", "
 fetch_cmd() { printf '%s' '["git fetch origin refs/pull/9/head:refs/heads/idd/7-x"]'; } # restore after the local branch alone was deleted
 push_cmd() { printf '["git push origin %s:refs/heads/idd/7-x"]' "$HEAD_SHA"; } # restore after the remote branch alone was deleted
 git_calls() { awk -v w=" $1 " 'index($0, w){n++} END{print n+0}' "$S/git.log" 2>/dev/null || echo 0; } # how often delete-branch asked git for that subcommand
+at_hook() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])).get("branch_cleanup") or {}; v=d.get(sys.argv[2], "<missing>"); print(json.dumps(v) if isinstance(v, (dict, list, bool)) else v)' "$S/$1" "$2"; }
 run_restore() { # run the commands of branch_cleanup.restore in the clone, in order → RESTORE_RC
   python3 - "$RESULT" > "$S/restore.sh" <<'PY'
 import json, sys
@@ -2206,7 +2212,7 @@ pr_view() { # state head-branch head-commit is-fork → what gh pr view answers 
   printf '{"state": "%s", "headRefName": "%s", "headRefOid": "%s", "isCrossRepository": %s}' "$1" "$2" "$3" "$4" > "$S/gh/pr-view.json"
 }
 delete_branch() { # → DB (the printed line), DB_RC. Every git call it makes is logged to $S/git.log
-  printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\ncase " $* " in *" update-ref "*) git "$@"; rc=$?; [ ! -f "%s" ] || . "%s"; exit $rc ;; *" branch --show-current "*) [ ! -f "%s" ] || exit 1 ;; esac\nexec git "$@"\n' "$S/git.log" "$S/after-update-ref.sh" "$S/after-update-ref.sh" "$S/fail-show-current" > "$S/git-logged.src"
+  printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\ncase " $* " in\n  *" update-ref "*) [ ! -f "%s" ] || . "%s"; git "$@"; rc=$?; [ ! -f "%s" ] || . "%s"; exit $rc ;;\n  *" push "*) [ ! -f "%s" ] || . "%s"; git "$@"; rc=$?; [ ! -f "%s" ] || . "%s"; exit $rc ;;\n  *" ls-remote "*) [ ! -f "%s" ] || exit 128 ;;\n  *" branch --show-current "*) [ ! -f "%s" ] || exit 1 ;;\nesac\nexec git "$@"\n' "$S/git.log" "$S/before-update-ref.sh" "$S/before-update-ref.sh" "$S/after-update-ref.sh" "$S/after-update-ref.sh" "$S/before-push.sh" "$S/before-push.sh" "$S/after-push.sh" "$S/after-push.sh" "$S/fail-ls-remote" "$S/fail-show-current" > "$S/git-logged.src"
   install -m 755 "$S/git-logged.src" "$S/git-logged"
   DB=$(IDD_GIT="$S/git-logged" IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" delete-branch --cwd "$C" --repo $REPO --issue $N 2>"$S/db-err"); DB_RC=$?
 }
@@ -2251,6 +2257,7 @@ assert_eq "delete-branch: both at the head: branch, commit and PR are recorded" 
 assert_eq "delete-branch: both at the head: the branch's config section is gone" "" "$(git -C "$C" config --get-regexp '^branch\.idd/7-x\.' 2>/dev/null)"
 refute_grep "delete-branch: both at the head: no force or lease option reached git" "--force" "$(cat "$S/git.log")"
 assert_eq "delete-branch: both at the head: no reason for a deleted branch" "<missing> <missing>" "$(bc remote_reason) $(bc local_reason)"
+assert_eq "delete-branch: both at the head: the result record carries the run's run_id" "$(field run_id < "$C/.claude/.idd/state/idd-all-run-$N.json")" "$(field run_id < "$RESULT")"
 
 merged_run db-remote-absent
 git -C "$S/o/r.git" update-ref -d refs/heads/idd/7-x
@@ -2258,6 +2265,7 @@ delete_branch
 db_expect "delete-branch: no remote branch" absent deleted main
 assert_eq "delete-branch: no remote branch: the local branch is gone" none "$(local_tip idd/7-x)"
 assert_eq "delete-branch: no remote branch: git was not asked to push" 0 "$(pushes)"
+refute_grep "delete-branch: no remote branch: no open pull request was listed" '"number,isCrossRepository"' "$(cat "$S/gh/calls.log" 2>/dev/null)"
 
 merged_run db-local-absent
 git -C "$C" checkout -q main; git -C "$C" update-ref -d refs/heads/idd/7-x
@@ -2354,7 +2362,7 @@ assert_eq "delete-branch: the local name is a symbolic ref: the alias is still a
 assert_grep "delete-branch: the local name is a symbolic ref: the reason says so" "symbolic ref" "$(bc local_reason)"
 
 # other open pull requests that use the branch keep the remote branch (verify r1 #3)
-for row in head base unlistable fork; do
+for row in head base unlistable fork fork-base head-base-fails limit; do
   merged_run "db-other-pr-$row"
   WANT_REMOTE=kept
   case "$row" in
@@ -2362,6 +2370,9 @@ for row in head base unlistable fork; do
     base) echo '[{"number": 11, "isCrossRepository": false}]' > "$S/gh/prs-base.json" ;;
     unlistable) echo 1 > "$S/gh/prs-other.rc" ;;
     fork) echo '[{"number": 12, "isCrossRepository": true}]' > "$S/gh/prs-head.json"; WANT_REMOTE=deleted ;;
+    fork-base) echo '[{"number": 12, "isCrossRepository": true}]' > "$S/gh/prs-base.json" ;;
+    head-base-fails) echo '[{"number": 10, "isCrossRepository": false}]' > "$S/gh/prs-head.json"; echo 1 > "$S/gh/prs-base.rc" ;;
+    limit) python3 -c 'import json; print(json.dumps([{"number": n, "isCrossRepository": True} for n in range(100, 200)]))' > "$S/gh/prs-head.json" ;;
   esac
   delete_branch
   db_expect "delete-branch: another pull request ($row)" "$WANT_REMOTE" deleted main
@@ -2370,14 +2381,18 @@ for row in head base unlistable fork; do
     base) assert_grep "delete-branch: another pull request (base): the reason names it" "#11" "$(bc remote_reason)" ;;
     unlistable) assert_grep "delete-branch: another pull request (unlistable): the reason says the list could not be read" "could not list" "$(bc remote_reason)" ;;
     fork) assert_eq "delete-branch: another pull request (fork): the remote branch is gone" none "$(remote_tip idd/7-x)" ;;
+    fork-base) assert_grep "delete-branch: another pull request (fork-base): the reason names it" "#12" "$(bc remote_reason)" ;;
+    head-base-fails) assert_grep "delete-branch: another pull request (head-base-fails): the reason names the one found" "#10" "$(bc remote_reason)" ;;
+    limit) assert_grep "delete-branch: another pull request (limit): the reason says the list stopped" "stopped at" "$(bc remote_reason)" ;;
   esac
   [ "$row" = fork ] || assert_eq "delete-branch: another pull request ($row): the remote branch is still at the head" "$HEAD_SHA" "$(remote_tip idd/7-x)"
   [ "$row" = fork ] || assert_eq "delete-branch: another pull request ($row): git was not asked to push" 0 "$(pushes)"
-  if [ "$row" = unlistable ]; then
-    assert_output_grep "delete-branch: another pull request (unlistable): the open pull requests were asked for" '"number,isCrossRepository"' "$S/gh/calls.log"
-  else
-    assert_output_grep "delete-branch: another pull request ($row): the pull requests based on the branch were asked for too" '"--base", "idd/7-x"' "$S/gh/calls.log"
-  fi
+  case "$row" in
+    unlistable) assert_output_grep "delete-branch: another pull request (unlistable): the open pull requests were asked for" '"number,isCrossRepository"' "$S/gh/calls.log" ;;
+    head|head-base-fails|limit) refute_grep "delete-branch: another pull request ($row): the pull requests based on the branch were not needed" '"--base"' "$(cat "$S/gh/calls.log")" ;;
+    *) assert_output_grep "delete-branch: another pull request ($row): the pull requests based on the branch were asked for too" '"--base", "idd/7-x"' "$S/gh/calls.log" ;;
+  esac
+  [ "$row" = unlistable ] || assert_output_grep "delete-branch: another pull request ($row): the head branch asked for is the run's" '"--head", "idd/7-x"' "$S/gh/calls.log"
 done
 
 # the remote paragraph of the requirement: an origin that is another repository, and a remote that cannot be read
@@ -2392,9 +2407,9 @@ assert_eq "delete-branch: origin names another repository: that repository's bra
 assert_grep "delete-branch: origin names another repository: the reason says so" "origin" "$(bc remote_reason)"
 assert_eq "delete-branch: origin names another repository: git was not asked to push" 0 "$(pushes)"
 
-for scheme in https ftp at; do   # https: a URL of another host; ftp: not a GitHub URL at all (the other message); at: a password that holds an @
+for scheme in https ftp at scp; do   # https: a URL of another host; ftp: not a GitHub URL at all (the other message); at: a password that holds an @
   merged_run "db-origin-credentials-$scheme"
-  case "$scheme" in at) CRED_URL="https://user:p@SECRET@example.test/o/r.git" ;; *) CRED_URL="$scheme://user:SECRET@example.test/o/r.git" ;; esac
+  case "$scheme" in at) CRED_URL="https://user:p@SECRET@example.test/o/r.git" ;; scp) CRED_URL="SECRET@example.test:o/r.git" ;; *) CRED_URL="$scheme://user:SECRET@example.test/o/r.git" ;; esac
   git -C "$C" remote set-url origin "$CRED_URL"
   delete_branch
   db_expect "delete-branch: origin with a user and password part ($scheme)" kept kept idd/7-x
@@ -2437,8 +2452,58 @@ for row in open closed other-branch other-commit fork unreadable; do
   assert_true "delete-branch: pull request $row: both reasons are given" '[ "$(bc remote_reason)" != "<missing>" ] && [ "$(bc local_reason)" != "<missing>" ]'
 done
 
+# fix round 2 of #644: a push that exits non-zero, the order of the checks, the checkout and the default branch
+merged_run db-push-fails-after-delete
+echo 'rc=1' > "$S/after-push.sh"
+delete_branch
+db_expect "delete-branch: the push deletes the branch and exits non-zero" deleted deleted main
+assert_eq "delete-branch: the push deletes the branch and exits non-zero: the remote branch is gone" none "$(remote_tip idd/7-x)"
+assert_eq "delete-branch: the push deletes the branch and exits non-zero: restore has the fetch and the push" "$(both_cmds)" "$(bc restore)"
+
+merged_run db-push-fails-unreadable
+printf 'touch "%s/fail-ls-remote"\nexit 1\n' "$S" > "$S/before-push.sh"
+delete_branch
+db_expect "delete-branch: the push fails and the remote cannot be read afterwards" unknown deleted main
+assert_eq "delete-branch: the push fails and the remote cannot be read afterwards: the remote branch is still there" "$HEAD_SHA" "$(remote_tip idd/7-x)"
+assert_true "delete-branch: the push fails and the remote cannot be read afterwards: a reason is given" '[ "$(bc remote_reason)" != "<missing>" ]'
+assert_eq "delete-branch: the push fails and the remote cannot be read afterwards: restore has the fetch and the push" "$(both_cmds)" "$(bc restore)"
+
+merged_run db-push-during-pr-list
+printf 'git clone -q "%s/o/r.git" "%s/late" && git -C "%s/late" checkout -q idd/7-x && echo late > "%s/late/late.txt" && git -C "%s/late" add late.txt && git -C "%s/late" commit -q -m late && git -C "%s/late" push -q origin idd/7-x\n' "$S" "$S" "$S" "$S" "$S" "$S" "$S" > "$S/gh/on-pr-list.sh"
+delete_branch
+LATE=$(git -C "$S/o/r.git" rev-parse refs/heads/idd/7-x)
+assert_true "delete-branch: a commit pushed while the open pull requests are listed: setup — the hook pushed it" '[ "$LATE" != "$HEAD_SHA" ]'
+db_expect "delete-branch: a commit pushed while the open pull requests are listed" kept deleted main
+assert_eq "delete-branch: a commit pushed while the open pull requests are listed: the remote branch is at the new commit" "$LATE" "$(remote_tip idd/7-x)"
+assert_grep "delete-branch: a commit pushed while the open pull requests are listed: the reason names it" "${LATE:0:7}" "$(bc remote_reason)"
+
+merged_run db-default-ahead; land_squash
+git -C "$C" fetch -q origin main && git -C "$C" checkout -q main && git -C "$C" merge -q --ff-only origin/main && echo own > "$C/own2.txt" && git -C "$C" add own2.txt && git -C "$C" commit -q -m "a local commit on main" && git -C "$C" checkout -q idd/7-x
+AHEAD=$(git -C "$C" rev-parse main)
+delete_branch
+db_expect "delete-branch: the local default branch holds origin's and one commit more" deleted deleted main
+assert_eq "delete-branch: the local default branch holds origin's and one commit more: default_updated" true "$(bc default_updated)"
+assert_eq "delete-branch: the local default branch holds origin's and one commit more: it did not move" "$AHEAD" "$(git -C "$C" rev-parse main)"
+assert_true "delete-branch: the local default branch holds origin's and one commit more: it holds origin's" 'git -C "$C" merge-base --is-ancestor "$(git -C "$S/o/r.git" rev-parse main)" main'
+
+merged_run db-post-checkout-fails
+HOOKS=$(git -C "$C" rev-parse --git-path hooks); case "$HOOKS" in /*) ;; *) HOOKS="$C/$HOOKS" ;; esac
+mkdir -p "$HOOKS"; printf '#!/bin/sh\nexit 1\n' > "$HOOKS/post-checkout"; chmod 755 "$HOOKS/post-checkout"
+delete_branch
+db_expect "delete-branch: a post-checkout hook exits 1" deleted kept main
+assert_eq "delete-branch: a post-checkout hook exits 1: now_on is the default branch" main "$(bc now_on)"
+assert_eq "delete-branch: a post-checkout hook exits 1: the local branch is still at the head" "$HEAD_SHA" "$(local_tip idd/7-x)"
+
+merged_run db-symref-late
+git -C "$C" branch keep "$HEAD_SHA"
+printf 'git -C "%s" symbolic-ref refs/heads/idd/7-x refs/heads/keep\n' "$C" > "$S/before-update-ref.sh"
+delete_branch
+db_expect "delete-branch: the name becomes a symbolic ref after the checks" deleted deleted main
+assert_eq "delete-branch: the name becomes a symbolic ref after the checks: keep still exists at the head" "$HEAD_SHA" "$(local_tip keep)"
+assert_eq "delete-branch: the name becomes a symbolic ref after the checks: the name is gone" none "$(local_tip idd/7-x)"
+
 # spec-example: idd-pr-hitl-modes / delete-branch with nothing to act on
-for row in deep no-result stopped pushed no-state no-field default-branch odd-name odd-default other-issue direct-path no-pr no-sha keep; do
+for row in deep no-result stopped pushed no-state no-field odd-field default-branch odd-name odd-default lock-default lock-branch other-issue direct-path no-pr no-sha no-run-id other-run-id keep; do
   WANT=skipped; WANT_RC=3
   case "$row" in
     no-result) pr_scenario "db-none-$row"; git -C "$C" push -q -u origin idd/7-x 2>/dev/null; HEAD_SHA=$SHA ;;
@@ -2451,7 +2516,7 @@ for row in deep no-result stopped pushed no-state no-field default-branch odd-na
     pushed) pr_scenario "db-none-$row"; git -C "$C" push -q -u origin idd/7-x 2>/dev/null; HEAD_SHA=$SHA
             printf '{"status": "pushed", "pr": 9, "verified_sha": "%s", "push_to": "%s", "default": "main"}' "$SHA" "$SHA" > "$C/.claude/.idd/state/idd-all-result-$N.json" ;;
     no-state) merged_run "db-none-$row"; rm -f "$C/.claude/.idd/state/idd-all-run-$N.json" ;;
-    no-field|default-branch|odd-name|odd-default|other-issue|direct-path) merged_run "db-none-$row"
+    no-field|odd-field|default-branch|odd-name|odd-default|lock-default|lock-branch|other-issue|direct-path) merged_run "db-none-$row"
       python3 - "$C/.claude/.idd/state/idd-all-run-$N.json" "$row" <<'PY'
 import json, sys
 p, row = sys.argv[1:3]; d = json.load(open(p))
@@ -2460,14 +2525,20 @@ elif row == "default-branch": d["branch"] = "main"
 elif row == "other-issue": d["issue"] = 8
 elif row == "direct-path": d["path"] = "direct-commit"
 elif row == "odd-default": d["default"] = "--x"
+elif row == "odd-field": d["merged_branch"] = "later"
+elif row == "lock-default": d["default"] = "main.lock"
+elif row == "lock-branch": d["branch"] = "idd/7-x.lock"
 else: d["branch"] = "--upload-pack=x"
 json.dump(d, open(p, "w"))
 PY
       ;;
-    no-pr|no-sha) merged_run "db-none-$row"
+    no-pr|no-sha|no-run-id|other-run-id) merged_run "db-none-$row"
       python3 - "$C/.claude/.idd/state/idd-all-result-$N.json" "$row" <<'PY'
 import json, sys
-d = json.load(open(sys.argv[1])); d.pop("pr" if sys.argv[2] == "no-pr" else "verified_sha", None); json.dump(d, open(sys.argv[1], "w"))
+d = json.load(open(sys.argv[1])); r = sys.argv[2]
+if r == "other-run-id": d["run_id"] = "another-run"
+else: d.pop({"no-pr": "pr", "no-sha": "verified_sha", "no-run-id": "run_id"}[r], None)
+json.dump(d, open(sys.argv[1], "w"))
 PY
       ;;
     keep) merged_run "db-none-$row" keep; WANT=kept; WANT_RC=0 ;;
@@ -2485,6 +2556,7 @@ PY
   assert_eq "delete-branch: $row: git was not asked to check out a branch" 0 "$(git_calls checkout)"
   [ "$row" != deep ] || assert_grep "delete-branch: deep: the reason names the error it did not expect" "internal error: RecursionError" "$(printf '%s' "$DB" | field reason)"
   assert_eq "delete-branch: $row: the result record is as it was" "$BEFORE" "$(cat "$RESULT" 2>/dev/null)"
+  [ "$row" != odd-field ] || assert_grep "delete-branch: odd-field: the reason names the value" "later" "$(printf '%s' "$DB" | field reason)"
 done
 
 # spec-example: idd-pr-hitl-modes / restoring a deleted branch
@@ -2584,6 +2656,81 @@ delete_branch
 db_expect "second call: a local branch created after a first call that found none is handled" deleted deleted main
 assert_eq "second call: a local branch created after a first call that found none: it is gone" none "$(local_tip idd/7-x)"
 
+# fix round 2 of #644: a branch an earlier call recorded as deleting
+merged_run db-again-deleting-remote
+git -C "$S/o/r.git" update-ref -d refs/heads/idd/7-x
+python3 - "$RESULT" "$HEAD_SHA" remote <<'PY'
+import json, sys
+p, sha, side = sys.argv[1:4]; d = json.load(open(p))
+cmd = "git push origin %s:refs/heads/idd/7-x" % sha if side == "remote" else "git fetch origin refs/pull/9/head:refs/heads/idd/7-x"
+d["branch_cleanup"] = {"branch": "idd/7-x", "sha": sha, "pr": 9, side: "deleting", "restore": [cmd]}
+json.dump(d, open(p, "w"))
+PY
+delete_branch
+db_expect "second call: the remote branch was recorded as deleting and is gone" deleted deleted main
+assert_eq "second call: the remote branch was recorded as deleting and is gone: restore has the fetch and the push" "$(both_cmds)" "$(bc restore)"
+assert_eq "second call: the remote branch was recorded as deleting and is gone: git was not asked to push" 0 "$(pushes)"
+
+merged_run db-again-deleting-local
+python3 - "$RESULT" "$HEAD_SHA" local <<'PY'
+import json, sys
+p, sha, side = sys.argv[1:4]; d = json.load(open(p))
+cmd = "git push origin %s:refs/heads/idd/7-x" % sha if side == "remote" else "git fetch origin refs/pull/9/head:refs/heads/idd/7-x"
+d["branch_cleanup"] = {"branch": "idd/7-x", "sha": sha, "pr": 9, side: "deleting", "restore": [cmd]}
+json.dump(d, open(p, "w"))
+PY
+delete_branch
+db_expect "second call: the local branch was recorded as deleting and is still there" deleted deleted main
+assert_eq "second call: the local branch was recorded as deleting and is still there: it is gone now" none "$(local_tip idd/7-x)"
+
+merged_run db-again-deleting-unreadable
+git -C "$S/o/r.git" update-ref -d refs/heads/idd/7-x
+python3 - "$RESULT" "$HEAD_SHA" remote <<'PY'
+import json, sys
+p, sha, side = sys.argv[1:4]; d = json.load(open(p))
+d["branch_cleanup"] = {"branch": "idd/7-x", "sha": sha, "pr": 9, side: "deleting", "restore": ["git push origin %s:refs/heads/idd/7-x" % sha]}
+json.dump(d, open(p, "w"))
+PY
+echo 1 > "$S/gh/pr-view.rc"
+delete_branch
+db_expect "second call: the remote branch was recorded as deleting and the pull request cannot be read" unknown kept idd/7-x
+assert_eq "second call: … restore still has the push" "$(push_cmd)" "$(bc restore)"
+assert_true "second call: … the remote reason is given" '[ "$(bc remote_reason)" != "<missing>" ]'
+
+# the record written before each deletion
+merged_run db-deleting-recorded; land_squash
+printf 'cp "%s" "%s/at-push.json"\n' "$RESULT" "$S" > "$S/before-push.sh"
+printf 'cp "%s" "%s/at-update-ref.json"\n' "$RESULT" "$S" > "$S/before-update-ref.sh"
+delete_branch
+db_expect "deleting: both deleted" deleted deleted main
+assert_eq "deleting: when the remote deletion starts, the record says deleting for it" deleting "$(at_hook at-push.json remote)"
+assert_eq "deleting: … with the push in restore" "$(push_cmd)" "$(at_hook at-push.json restore)"
+assert_eq "deleting: when the local deletion starts, the record says deleting for it" deleting "$(at_hook at-update-ref.json local)"
+assert_eq "deleting: … and deleted for the remote branch" deleted "$(at_hook at-update-ref.json remote)"
+assert_eq "deleting: … with both commands in restore" "$(both_cmds)" "$(at_hook at-update-ref.json restore)"
+
+merged_run db-deleting-unrecordable
+printf 'printf %%s %s > "%s"\n' "'{\"status\": \"stopped\", \"reason\": \"replaced by the test\"}'" "$RESULT" > "$S/gh/on-pr-list.sh"
+delete_branch
+assert_exit "deleting cannot be recorded: exit 0" 0 "$DB_RC"
+assert_eq "deleting cannot be recorded: both kept" "kept kept" "$(printf '%s' "$DB" | field remote) $(printf '%s' "$DB" | field local)"
+assert_grep "deleting cannot be recorded: the remote reason says so" "could not record" "$(printf '%s' "$DB" | field remote_reason)"
+assert_grep "deleting cannot be recorded: the local reason says so" "could not record" "$(printf '%s' "$DB" | field local_reason)"
+assert_eq "deleting cannot be recorded: both branches are still at the head" "$HEAD_SHA $HEAD_SHA" "$(remote_tip idd/7-x) $(local_tip idd/7-x)"
+assert_grep "deleting cannot be recorded: the printed line carries result_file" "not written" "$(printf '%s' "$DB" | field result_file)"
+assert_eq "deleting cannot be recorded: restore is empty" "[]" "$(printf '%s' "$DB" | python3 -c 'import json,sys; print(json.dumps(json.loads(sys.stdin.read()).get("restore")))')"
+
+merged_run db-deleting-other-run
+python3 - "$RESULT" > "$S/other-run.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1])); d["run_id"] = "another-run"; print(json.dumps(d))
+PY
+printf 'cp "%s/other-run.json" "%s"\n' "$S" "$RESULT" > "$S/gh/on-pr-list.sh"
+delete_branch
+assert_eq "deleting into another run's record: both kept" "kept kept" "$(printf '%s' "$DB" | field remote) $(printf '%s' "$DB" | field local)"
+assert_eq "deleting into another run's record: both branches are still at the head" "$HEAD_SHA $HEAD_SHA" "$(remote_tip idd/7-x) $(local_tip idd/7-x)"
+assert_eq "deleting into another run's record: that record has no branch_cleanup" "<missing>" "$(field branch_cleanup < "$RESULT")"
+
 # spec-example: idd-pr-hitl-modes / the result record changes while the branches are handled
 merged_run db-result-changed; land_squash
 printf 'printf %%s %s > "%s"\n' "'{\"status\": \"stopped\", \"reason\": \"replaced by the test\"}'" "$RESULT" > "$S/after-update-ref.sh"
@@ -2596,6 +2743,14 @@ assert_grep "result record changed: the printed line carries result_file" "not w
 assert_eq "result record changed: the record is the replaced one" "stopped" "$(field status < "$RESULT")"
 assert_eq "result record changed: … without branch_cleanup" "<missing>" "$(field branch_cleanup < "$RESULT")"
 assert_eq "result record changed: both branches are gone" "none none" "$(remote_tip idd/7-x) $(local_tip idd/7-x)"
+
+merged_run db-result-deep; land_squash
+printf 'python3 -c %s > "%s"\n' "'print(\"[\" * 100000 + \"]\" * 100000)'" "$RESULT" > "$S/after-update-ref.sh"
+delete_branch
+assert_exit "result record nested too deep: exit 0" 0 "$DB_RC"
+assert_eq "result record nested too deep: the printed line says done" "done" "$(printf '%s' "$DB" | field status)"
+assert_grep "result record nested too deep: the printed line carries result_file" "not written" "$(printf '%s' "$DB" | field result_file)"
+refute_grep "result record nested too deep: no traceback" "Traceback" "$(cat "$S/db-err")"
 
 # usage
 new_scenario db-usage
