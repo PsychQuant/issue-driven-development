@@ -612,9 +612,11 @@ An OPTIONAL string choosing **what a `/idd-all` run does with its branch once th
 | `merged_branch` | After the merge |
 |-----------------|-----------------|
 | absent | the same as `"delete"` |
-| `"delete"` | `close-stage.py delete-branch` deletes the run's branch on `origin` and in the clone, each only while its tip is the pull request's head commit; when the local branch is deleted, the clone is on the default branch afterwards |
+| `"delete"` | `close-stage.py delete-branch` deletes the run's branch on `origin` and in the clone, each only while its tip is the pull request's head commit (the branch on `origin` also only while no other open pull request uses it). Where the clone is afterwards, and whether its default branch holds `origin/<default>`, are reported as `now_on` and `default_updated`: a fast-forward can fail, and a clone that was on no branch stays there |
 | `"keep"` | both branches stay, and the clone stays on the run's branch — the behavior before #644 |
-| anything else, or a config file that is not exactly one JSON object (an empty file, several JSON values, text that is not JSON) | treated as `"keep"`; `/idd-all` prints one line naming the value |
+| anything else, or a config file that is not exactly one JSON object (an empty file, several JSON values, text that is not JSON) | treated as `"keep"`; `/idd-all` prints one line: it names the value when the field has one, and otherwise says that the file is not exactly one JSON object, or that it cannot be read |
+
+**Which config.** `merged_branch` is read from the first IDD config file found walking up from the clone. When the repository has its own config file, a config file further up, the user's own included, is not read for this field.
 
 **Override.** `/idd-all --keep-branch` keeps the branch for that run whatever the config says. There is no flag that forces a deletion: a config that says `keep` is not overridden by a run. A flag that begins with `--keep` and is not exactly `--keep-branch` (a typo such as `--keep-branches`) stops the run before Phase 1.
 

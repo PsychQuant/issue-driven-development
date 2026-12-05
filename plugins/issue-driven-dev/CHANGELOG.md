@@ -24,6 +24,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   local branch comes back from `refs/pull/<N>/head`, the remote one from the commit the result record holds.
 - `close-stage.py init` requires a new value, `--merged-branch delete|keep`. A run state written without it makes
   `delete-branch` leave the branch alone.
+- `delete-branch` after verify round 2 of #644. A push that reports a failure is checked against the remote: the
+  branch is recorded as deleted when it is gone and as `unknown` when the remote cannot be read, and both keep the
+  command that pushes it back. The open pull requests are listed before the tip is read, a list that may have been
+  cut keeps the branch, and a pull request found as the head stops the search. Before each deletion the result
+  record says `deleting`; a deletion that cannot be recorded is not made, and a later call finishes the record.
+  The result record carries the run's `run_id` and `delete-branch` acts only on its own run's record. Branch names
+  are also checked with `git check-ref-format --branch`. The Phase 6 `Next:` line follows `now_on` and
+  `default_updated` instead of assuming the clone is on an up-to-date default branch. The argument parsing of
+  `/idd-all` defines its own `abort`, so a mistyped `--keep-branch` stops the run.
 
 ## [4.3.0] - 2026-11-22
 
