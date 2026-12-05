@@ -2697,6 +2697,31 @@ db_expect "second call: the remote branch was recorded as deleting and the pull 
 assert_eq "second call: … restore still has the push" "$(push_cmd)" "$(bc restore)"
 assert_true "second call: … the remote reason is given" '[ "$(bc remote_reason)" != "<missing>" ]'
 
+merged_run db-again-unknown-gone
+git -C "$S/o/r.git" update-ref -d refs/heads/idd/7-x
+python3 - "$RESULT" "$HEAD_SHA" <<'PY'
+import json, sys
+p, sha = sys.argv[1:3]; d = json.load(open(p))
+d["branch_cleanup"] = {"branch": "idd/7-x", "sha": sha, "pr": 9, "remote": "unknown", "remote_reason": "the test", "restore": ["git push origin %s:refs/heads/idd/7-x" % sha]}
+json.dump(d, open(p, "w"))
+PY
+delete_branch
+db_expect "second call: the remote branch was recorded as unknown and is gone" deleted deleted main
+assert_eq "second call: the remote branch was recorded as unknown and is gone: restore has the fetch and the push" "$(both_cmds)" "$(bc restore)"
+
+merged_run db-again-deleting-remote-unreadable
+python3 - "$RESULT" "$HEAD_SHA" <<'PY'
+import json, sys
+p, sha = sys.argv[1:3]; d = json.load(open(p))
+d["branch_cleanup"] = {"branch": "idd/7-x", "sha": sha, "pr": 9, "remote": "deleting", "restore": ["git push origin %s:refs/heads/idd/7-x" % sha]}
+json.dump(d, open(p, "w"))
+PY
+mkdir -p "$S/gone/o"; git -C "$C" remote set-url origin "$S/gone/o/r.git"
+delete_branch
+db_expect "second call: the remote branch was recorded as deleting and the remote cannot be read" unknown deleted main
+assert_eq "second call: the remote branch was recorded as deleting and the remote cannot be read: restore has the fetch and the push" "$(both_cmds)" "$(bc restore)"
+assert_grep "second call: the remote branch was recorded as deleting and the remote cannot be read: the reason says so" "could not read the remote branch" "$(bc remote_reason)"
+
 # the record written before each deletion
 merged_run db-deleting-recorded; land_squash
 printf 'cp "%s" "%s/at-push.json"\n' "$RESULT" "$S" > "$S/before-push.sh"

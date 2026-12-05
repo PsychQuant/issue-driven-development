@@ -1388,16 +1388,18 @@ def remote_tips(cwd, ref):
     return [parts[0] for parts in (line.split() for line in out.splitlines()) if parts[1:] == [ref]], None
 
 
-def delete_remote_branch(cwd, repo, branch, sha, mark):
+def delete_remote_branch(cwd, repo, branch, sha, mark, pending=False):
     """(outcome, reason): deleted, absent, unknown, or kept with why. The caller has checked that origin is the
     repository. The open pull requests are listed before the tip is read, so the tip compared is the one read last
     before the deletion. `mark` records the coming deletion in the result record and raises when it cannot.
     When the push exits non-zero the remote is read again: the outcome is what the remote has, not the exit code.
-    No lock spans the reads and the deletion (named limit)."""
+    `pending`: an earlier call recorded this branch as deleting or unknown, so a remote that cannot be read now is
+    unknown, not kept (the branch may be gone, and restore keeps the push). No lock spans the reads and the deletion
+    (named limit)."""
     ref = f"refs/heads/{branch}"
     tips, err = remote_tips(cwd, ref)
     if tips is None:
-        return "kept", f"could not read the remote branch: {err}"
+        return ("unknown" if pending else "kept"), f"could not read the remote branch: {err}"
     if not tips:
         return "absent", None
     try:
@@ -1410,7 +1412,7 @@ def delete_remote_branch(cwd, repo, branch, sha, mark):
         return "kept", f"pull request #{number} is open with this branch as its {role} branch: {effect}"
     tips, err = remote_tips(cwd, ref)
     if tips is None:
-        return "kept", f"could not read the remote branch: {err}"
+        return ("unknown" if pending else "kept"), f"could not read the remote branch: {err}"
     if not tips:
         return "absent", None
     if tips != [sha]:
@@ -1552,7 +1554,9 @@ def cmd_delete_branch(argv):
         if not isinstance(prev, dict) or (prev.get("branch"), prev.get("sha"), prev.get("pr")) != (branch, sha, pr):
             prev = {}
         done = {side for side in ("remote", "local") if prev.get(side) == "deleted"}
-        deleting = {side for side in ("remote", "local") if prev.get(side) == "deleting"}   # an earlier call ended mid-way
+        # an earlier call ended mid-way (deleting), or could not confirm its remote deletion (unknown)
+        deleting = {side for side in ("remote", "local") if prev.get(side) == "deleting"} \
+            | ({"remote"} if prev.get("remote") == "unknown" else set())
         if st["merged_branch"] == "keep":
             print(json.dumps({"status": "kept", "branch": branch,
                               "reason": "the run keeps its branch (--keep-branch, or merged_branch: keep in the config)"},
@@ -1617,7 +1621,7 @@ def cmd_delete_branch(argv):
             local, local_why = "deleted", None
     if not why and "remote" not in done:
         try:
-            remote, remote_why = delete_remote_branch(cwd, repo, branch, sha, mark)
+            remote, remote_why = delete_remote_branch(cwd, repo, branch, sha, mark, pending="remote" in deleting)
         except Exception as exc:
             remote, remote_why = "kept", f"{exc.__class__.__name__}: {exc}" if not isinstance(exc, Stop) else str(exc)
         if remote == "absent" and "remote" in deleting:

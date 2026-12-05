@@ -1646,7 +1646,7 @@ esac
 
 帶 `--keep-branch`、或 config 設 `merged_branch: keep` 的 run，`delete-branch` 印 `"status": "kept"`，什麼都不刪。
 
-同一次 run 再呼叫一次（例如中斷後續跑到這一步）時，前一次已經刪掉的那一邊不再處理，紀錄維持 `deleted`，`restore` 也保留它的指令；這段時間有人重新建了同名的 branch，那一條不動。前一次保留的那一邊照常再檢查一次。前一次記為 `deleting` 的那一邊（那次在刪除與寫入結果之間結束）：已經不在就記 `deleted`、還原指令保留；還在就照常處理；PR 或 `origin` 這一次沒有通過檢查時，遠端那一邊記 `unknown`，不去問 `origin`。
+同一次 run 再呼叫一次（例如中斷後續跑到這一步）時，前一次已經刪掉的那一邊不再處理，紀錄維持 `deleted`，`restore` 也保留它的指令；這段時間有人重新建了同名的 branch，那一條不動。前一次保留的那一邊照常再檢查一次。前一次記為 `deleting` 的那一邊（那次在刪除與寫入結果之間結束），以及前一次記為 `unknown` 的遠端：已經不在就記 `deleted`、還原指令保留；還在就照常處理；這一次讀不到遠端，或 PR、`origin` 沒有通過檢查時，遠端那一邊記 `unknown`（後者不去問 `origin`），不記 `kept`。
 
 已知限制：
 
@@ -1757,7 +1757,7 @@ Undo:                                                   (only when something was
 
 結果檔的 status 是 `stopped`、而 `merge_attempted` 或 `push_attempted` 的值是 `true` 時，merge 或 push 可能已經發生（例如 merge 成功但讀不到確認，或 helper 在呼叫之後被中斷）：照 reason 回報，並列出 `Undo:`。值是 `"refused"` 時，GitHub 拒絕了 merge 或 push、什麼都沒落地，不列 `Undo:`（verify r4 #23）。
 
-這行 `Next:` 是 Phase 6 要人接手的地方；merge 與 close 都完成、又不是 Spectra tier 時沒有 `Next:`。PR 已經合併而 `/idd-close` 停下、5c.4 又刪了本機的 branch 時，`Next:` 照 `branch_cleanup` 的 `now_on` 與 `default_updated` 寫：clone 在預設 branch 上而 `default_updated` 是 `true` 時，寫明 clone 已經在預設 branch，之後的 `/idd-close #N` 讀到的是那裡的 squash commit；不是這樣時（快轉沒成功、clone 不在任何 branch 上，或在別的 branch 上），先給 `git -C ${CWD} checkout ${DEFAULT} && git -C ${CWD} pull --ff-only`，再給 `/idd-close #N`。兩種情況都寫明這次 run 的 commit 在 PR 的 head（`git log <verified sha>`）。
+這行 `Next:` 是 Phase 6 要人接手的地方；merge 與 close 都完成、又不是 Spectra tier 時沒有 `Next:`。PR 已經合併而 `/idd-close` 停下、5c.4 又刪了本機的 branch 時，`Next:` 照 `branch_cleanup` 的 `now_on` 與 `default_updated` 寫：clone 在預設 branch 上而 `default_updated` 是 `true` 時，寫明 clone 已經在預設 branch，之後的 `/idd-close #N` 讀到的是那裡的 squash commit；不是這樣時（快轉沒成功、clone 不在任何 branch 上，或在別的 branch 上），先給 `git -C ${CWD} checkout ${DEFAULT} && git -C ${CWD} pull --ff-only origin ${DEFAULT}`，再給 `/idd-close #N`；本機的預設 branch 與 `origin` 分岔時這一步會失敗，`Next:` 寫明那些是這次 run 以外的本機 commit，要先由人處理。兩種情況都寫明這次 run 的 commit 在 PR 的 head（`git log <verified sha>`）。
 
 **清理**：回報印出後刪掉 `$CWD/.claude/.idd/state/idd-all-run-$N.json`、`idd-all-result-$N.json` 與 Phase 4 gate 區塊寫的 `idd-all-gate-$N.json`（#603），下一次 run 不會讀到這次的值。
 
