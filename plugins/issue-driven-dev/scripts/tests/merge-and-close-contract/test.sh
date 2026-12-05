@@ -258,6 +258,7 @@ assert_grep "Phase 6: … on the default branch and up to date: /idd-close reads
 assert_grep "Phase 6: … otherwise: first the commands that bring the default branch up" '先給 `git -C ${CWD} checkout ${DEFAULT} && git -C ${CWD} pull --ff-only origin ${DEFAULT}`，再給 `/idd-close #N`' "$P6"
 assert_grep "Phase 6: … and says what a diverged default branch needs" '本機的預設 branch 與 `origin` 分岔時這一步會失敗' "$P6"
 assert_grep "Phase 6: a remote branch recorded as unknown is reported as not confirmed" 'deletion not confirmed — <reason>' "$P6"
+assert_grep "Phase 6: a side left as deleting is reported as interrupted" '那一邊寫 `deletion interrupted`，還原指令照 `restore` 列，`Next:` 寫明再跑一次 5c.4 的區塊' "$P6"
 assert_grep "Phase 6: … in both cases: the run's commits are at the pull request's head" '兩種情況都寫明這次 run 的 commit 在 PR 的 head' "$P6"
 refute_grep "Phase 6: the sentence that said the clone is always on the default branch is gone" '`Next:` 另外寫明：clone 已經在預設 branch' "$P6"
 refute_grep "5c.4: no longer says the clone is always on the default branch after a deletion" '所以刪除之後 clone 在預設 branch 上' "$STAGE"

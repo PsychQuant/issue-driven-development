@@ -1723,7 +1723,7 @@ Done:
   residue recorded: ${RESIDUE or "none"}
   distribution sync: ${done | asked: <answer> | skipped — run <command> | n/a}
   verify: ${ENGINE line of the verify report}; degraded: ${missing reviewers or "none"}
-  branch ${BRANCH}: remote ${deleted | already absent | kept — <reason> | deletion not confirmed — <reason>}; local ${deleted | already absent | kept — <reason>}; the clone is on ${NOW_ON}    (only when 5c.4 ran; a run that keeps its branch: "branch ${BRANCH}: kept (--keep-branch or merged_branch: keep)"; delete-branch exit 3: "branch ${BRANCH}: not deleted — <reason>")
+  branch ${BRANCH}: remote ${deleted | already absent | kept — <reason> | deletion not confirmed — <reason> | deletion interrupted}; local ${deleted | already absent | kept — <reason> | deletion interrupted}; the clone is on ${NOW_ON}    (only when 5c.4 ran; a run that keeps its branch: "branch ${BRANCH}: kept (--keep-branch or merged_branch: keep)"; delete-branch exit 3: "branch ${BRANCH}: not deleted — <reason>")
   left open: ${LOW} LOW in-scope finding(s) not fixed — listed in #${LOW_FOLLOWUP}        (only when low_in_scope > 0 and the run has no stop mode)
   stop mode: ${MODE} — ${K} round(s), to-fix ${COUNTS}; stopped because ${NEXT_REASON}   (only with a stop mode; COUNTS like "6 → 4 → 4")
   left open: ${F} in-scope finding(s) not fixed (stop mode) — listed in #${STOP_FOLLOWUP}    (only when a stop-mode merge left findings; LOW ones included, so the line above is not printed)
@@ -1737,7 +1737,7 @@ Undo:
   ${each command of branch_cleanup.restore, run as git -C ${CWD} …}        (only when a branch was deleted: the local one comes back from refs/pull/${PR}/head, the remote one from the commit the record holds)
 ```
 
-branch 那一行與還原指令取自結果檔的 `branch_cleanup`（5c.4 的 `delete-branch` 寫的：`branch`、`remote`、`local`、`remote_reason`、`local_reason`、`now_on`、`restore`）；`restore` 是空的就不列還原指令。已 merge 而 `/idd-close` 停下的 run，5c.4 照樣執行，`Done:` 也列出這一行。
+branch 那一行與還原指令取自結果檔的 `branch_cleanup`（5c.4 的 `delete-branch` 寫的：`branch`、`remote`、`local`、`remote_reason`、`local_reason`、`now_on`、`restore`）；`restore` 是空的就不列還原指令。`branch_cleanup` 裡有一邊是 `deleting` 時（`delete-branch` 在刪除與寫入結果之間被中斷，例如工具逾時），那一邊寫 `deletion interrupted`，還原指令照 `restore` 列，`Next:` 寫明再跑一次 5c.4 的區塊：`delete-branch` 會把那一邊收成 `deleted`，或在它還在時照常處理。已 merge 而 `/idd-close` 停下的 run，5c.4 照樣執行，`Done:` 也列出這一行。
 
 5c.4 印出的那一行帶 `result_file` 時，branch 那一行與還原指令改取自印出的那一行；這時結果檔裡即使有 `branch_cleanup`，也是更早一次呼叫留下的。`delete-branch` 以 64 結束時（用法錯誤，通常是 `CWD` 或 `GITHUB_REPO` 在兩次工具呼叫之間遺失），或 5c.4 讀不到結果檔時，`Done:` 寫 `branch ${BRANCH}: not handled — <原因>`，不寫成已刪或保留。
 
