@@ -152,7 +152,7 @@ skill 不會自動 invoke `/spectra-discuss`。目前覆蓋：`idd-comment`（�
 3. `pr_policy` config 欄位(`always` / `never` / `ask`)
 4. Config 缺省(沒 file 或沒 field)→ 默認 `(PR, unattended)`(v2.40.0 backward compat,保護 `/loop` 等舊 caller)
 
-`idd-all` v2.46.0+ 兩 mode:`(PR, unattended)` 與 `(direct-commit, attended)` 從 `pr_policy` + flag 解析。`idd-close` 偵測 open PR 引用本 issue 時 refuse close。兩 mode 在 verify 乾淨後都由 idd-all 自己 merge（或 push）並 close（#392；`--review` 除外）；設了停止模式時改由模式決定（#595）。完整 contract:[references/pr-flow.md](references/pr-flow.md)。
+`idd-all` v2.46.0+ 兩 mode:`(PR, unattended)` 與 `(direct-commit, attended)` 從 `pr_policy` + flag 解析。`idd-close` 偵測 open PR 引用本 issue 時 refuse close。兩 mode 在 verify 乾淨後都由 idd-all 自己 merge（或 push）並 close（#392；`--review` 除外）；設了停止模式時改由模式決定（#595）；PR mode 合併之後刪掉這次 run 的 branch（#644，`--keep-branch` 保留）。完整 contract:[references/pr-flow.md](references/pr-flow.md)。
 
 ## Workflow
 

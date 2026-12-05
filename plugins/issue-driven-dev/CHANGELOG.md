@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.0.0] - 2026-12-05
+
+Ships #644 (BREAKING), and #602, #603, #607, #598, #611 and #623.
+
 ### Changed
 
 - **BREAKING: `/idd-all` deletes the run's branch after its pull request is merged (#644).** After the close stage
@@ -33,6 +37,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are also checked with `git check-ref-format --branch`. The Phase 6 `Next:` line follows `now_on` and
   `default_updated` instead of assuming the clone is on an up-to-date default branch. The argument parsing of
   `/idd-all` defines its own `abort`, so a mistyped `--keep-branch` stops the run.
+
+### Added
+
+- `/idd-all` records how each verify loop with a stop mode ended (#603): one JSON line per run, in
+  `~/.claude/.idd/stop-mode-runs.jsonl` or the path in `IDD_STOP_LOG`.
+
+### Fixed
+
+- The close-stage run state is written and read under one per-issue lock (#602).
+- `close-stage.py next` weighs the coverage and reviewers lines that the close stage checks (#607), so it no longer
+  answers merge for a round the close stage refuses.
+- `/idd-all`, `/idd-all-chain` and `/idd-clarify` read every argument under zsh (#598); the last one used to be dropped.
+- The verify gate writes its answer file itself, without following a symbolic link (#623).
+- The spec wrapper removes the author's address from Spectra change metadata before committing (#611).
 
 ## [4.3.0] - 2026-11-22
 
