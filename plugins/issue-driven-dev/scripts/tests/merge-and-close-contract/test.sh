@@ -253,7 +253,14 @@ assert_grep "5c.4: a symbolic ref is kept" "symbolic ref" "$STAGE"
 assert_grep "Phase 6: without the outcome in the result record, the printed line is used" "result_file" "$P6"
 assert_grep "Phase 6: a usage error of delete-branch is reported" "以 64 結束" "$P6"
 assert_grep "Phase 6: a result record that cannot be read is reported" "讀不到結果檔" "$P6"
-assert_grep "Phase 6: after a stopped close, Next says where the clone is" "clone 已經在預設 branch" "$P6"
+assert_grep "Phase 6: after a stopped close, Next follows now_on and default_updated" '`Next:` 照 `branch_cleanup` 的 `now_on` 與 `default_updated` 寫' "$P6"
+assert_grep "Phase 6: … on the default branch and up to date: /idd-close reads the squash commit there" '`default_updated` 是 `true` 時，寫明 clone 已經在預設 branch，之後的 `/idd-close #N` 讀到的是那裡的 squash commit' "$P6"
+assert_grep "Phase 6: … otherwise: first the commands that bring the default branch up" '先給 `git -C ${CWD} checkout ${DEFAULT} && git -C ${CWD} pull --ff-only`，再給 `/idd-close #N`' "$P6"
+assert_grep "Phase 6: … in both cases: the run's commits are at the pull request's head" '兩種情況都寫明這次 run 的 commit 在 PR 的 head' "$P6"
+refute_grep "Phase 6: the sentence that said the clone is always on the default branch is gone" '`Next:` 另外寫明：clone 已經在預設 branch' "$P6"
+refute_grep "5c.4: no longer says the clone is always on the default branch after a deletion" '所以刪除之後 clone 在預設 branch 上' "$STAGE"
+refute_grep "no example restores a branch by pushing the local ref" 'push origin refs/heads/' "$ALL_TXT"
+assert_grep "5c.4: the restore commands are for the run's clone" '還原指令要在這次 run 的 clone 裡執行' "$STAGE"
 refute_grep "the abort list no longer says the branch is never deleted" "- branch 不刪除(保留進度,user 可繼續)" "$ALL_TXT"
 assert_grep "the abort list: after a merge, 5c.4 runs before the cleanup" "已經合併的 run 先跑完 5c.4" "$ALL_TXT"
 assert_grep "Step 0.2 prints what the run does with its branch" "→ Merged branch: " "$ALL_TXT"
@@ -284,6 +291,9 @@ assert_grep "permissions: opening the pull request: the earlier body stays in th
 perm_check "squash-merge, push on the default branch and /idd-close" '| squash-merge、在預設 branch 推送、`/idd-close`' run '`git revert`、`gh issue reopen`'
 perm_check "deleting the run's merged branch" '| 刪除這次 run 已合併的 branch' run 'git push origin <head commit>:refs/heads/<branch>'
 assert_grep "permissions: deleting the run's merged branch: the fetch that brings the local branch back" 'git fetch origin refs/pull/<P>/head:refs/heads/<branch>' "$(perm_row '| 刪除這次 run 已合併的 branch')"
+assert_grep "permissions: deleting the run's merged branch: the pull request is MERGED" 'PR 是 `MERGED`' "$(perm_row '| 刪除這次 run 已合併的 branch')"
+assert_grep "permissions: deleting the run's merged branch: the tip of the branch it deletes is the pull request's head" '要刪的那一條 tip 等於 PR 的 head' "$(perm_row '| 刪除這次 run 已合併的 branch')"
+assert_grep "permissions: deleting the run's merged branch: no other open PR, for the remote branch" '遠端那一條另外要沒有別的 open PR 用到它' "$(perm_row '| 刪除這次 run 已合併的 branch')"
 assert_grep "permissions: deleting the run's merged branch: only when no other open pull request uses it" '沒有別的 open PR 用到' "$(perm_row '| 刪除這次 run 已合併的 branch')"
 refute_grep "permissions: deleting the run's merged branch: the undo no longer pushes the local branch" 'refs/heads/<branch>:refs/heads/<branch>' "$PERM"
 perm_check "a pull request pr-check asks about" '| `pr-check` 回 `ask` 的 PR' ask '通知送出去就收不回'
@@ -337,6 +347,12 @@ if [ -s "$DBW/block.sh" ]; then
     printf 'not json' > "$RES_5C4"; run_5c4 "$sh" 7
     assert_eq "5c.4 under $sh: a result that is not JSON does not call delete-branch" "" "$CALLS_5C4"
     assert_grep "5c.4 under $sh: a result that is not JSON: no result record could be read" "no readable close-stage result" "$OUT_5C4"
+    : > "$RES_5C4"; run_5c4 "$sh" 7
+    assert_eq "5c.4 under $sh: an empty result file does not call delete-branch" "" "$CALLS_5C4"
+    assert_grep "5c.4 under $sh: an empty result file: no result record could be read" "no readable close-stage result" "$OUT_5C4"
+    printf '{"status": "merged"} and text that is not JSON' > "$RES_5C4"; run_5c4 "$sh" 7
+    assert_eq "5c.4 under $sh: a merged record followed by text that is not JSON does not call delete-branch" "" "$CALLS_5C4"
+    assert_grep "5c.4 under $sh: a merged record followed by text that is not JSON: no result record could be read" "no readable close-stage result" "$OUT_5C4"
     printf '{"status": "merged"}' > "$RES_5C4"; run_5c4 "$sh" 7x
     assert_eq "5c.4 under $sh: an issue number that is not numeric does not call delete-branch" "" "$CALLS_5C4"
     assert_grep "5c.4 under $sh: an issue number that is not numeric: the block says so" "not numeric" "$OUT_5C4"

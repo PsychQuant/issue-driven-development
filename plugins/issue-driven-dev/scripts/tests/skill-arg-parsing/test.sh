@@ -129,6 +129,17 @@ if extract idd-all && extract_marked idd-all merged-branch; then
   for near in --keep-branches --keep-branch=yes --keep; do
     check idd-all 'echo "keep=$KEEP_BRANCH"' "ABORT: unknown flag '$near' — to keep the run's branch after the merge, pass --keep-branch" '#5' "$near"
   done
+  # … and the block stops by itself: with no abort defined before it, exit 64 (verify r2 #6 of #644)
+  for near in --keep-branches --keep-branch=yes --keep; do
+    for sh in bash zsh; do
+      OUT=$("$sh" -c '__F=$1; shift; . "$__F"; echo "reached keep=$KEEP_BRANCH"' _ "$WORK/idd-all.sh" '#5' "$near" 2>&1); RC=$?
+      case "$RC:$OUT" in
+        *reached*) bad "idd-all under $sh, no abort defined before the block: $near stops" "exit $RC: $OUT" ;;
+        64:*--keep-branch*) ok "idd-all under $sh, no abort defined before the block: $near stops with 64 and names --keep-branch" ;;
+        *) bad "idd-all under $sh, no abort defined before the block: $near stops with 64 and names --keep-branch" "exit $RC: $OUT" ;;
+      esac
+    done
+  done
   check idd-all 'echo "keep=$KEEP_BRANCH"' "keep=1" '#5' --keep-branch
   # the same two rows with a config file that has no such field
   check_mb '{"pr_policy": "always"}' "mb=keep review=" - '#5' --keep-branch
