@@ -599,6 +599,33 @@ The to-fix count is Blocking plus the In-scope fix findings above LOW/INFO/P3. A
 
 **Record of each run (#603).** A run with a mode appends one JSON line when its loop ends (any `next` answer other than fix) to `~/.claude/.idd/stop-mode-runs.jsonl`, or to the path in `IDD_STOP_LOG`: repository, issue, the run's `created_at`, mode, decision, whether `next` answered merge (`next_merge`), `decided`, reason, the run's interaction, `review` and `in_chain`, and each round's status, counts, to-fix count and report id. The file is outside every repository, created with mode 0600, and never posted. A run another `/idd-all` replaced (#602) writes nothing; so does a run whose gate answer cannot be used (the Phase 4 gate block keeps it in `.claude/.idd/state/idd-all-gate-N.json`, because the `next` block is another Bash call: a missing or unreadable file, or one from another round, writes no record and says so). `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/stop-mode-log.py" summary` (or `summary --json`) groups the runs by mode — runs, how many `next` answered merge, rounds, to-fix sequences, stop reasons — counting each run once. A merge answer is not a merged PR: the close stage can still stop the run (#607). It does not say how many findings a round fixed versus newly found (derive that from the report ids) or whether a merged run later needed a follow-up.
 
+### `merged_branch` field
+
+An OPTIONAL string choosing **what a `/idd-all` run does with its branch once the close stage has merged its pull request** (#644; the contract is the requirement "The close stage deletes the run's merged branch" of `openspec/specs/idd-pr-hitl-modes`):
+
+```json
+{
+  "merged_branch": "keep"
+}
+```
+
+| `merged_branch` | After the merge |
+|-----------------|-----------------|
+| absent | the same as `"delete"` |
+| `"delete"` | `close-stage.py delete-branch` deletes the run's branch on `origin` and in the clone, each only while its tip is the pull request's head commit (the branch on `origin` also only while no other open pull request uses it). Where the clone is afterwards, and whether its default branch holds `origin/<default>`, are reported as `now_on` and `default_updated`: a fast-forward can fail, and a clone that was on no branch stays there |
+| `"keep"` | both branches stay, and the clone stays on the run's branch — the behavior before #644 |
+| anything else, or a config file that is not exactly one JSON object (an empty file, several JSON values, text that is not JSON) | treated as `"keep"`; `/idd-all` prints one line: it names the value when the field has one, and otherwise says that the file is not exactly one JSON object, or that it cannot be read |
+
+**Which config.** `merged_branch` is read from the first IDD config file found walking up from the clone. When the repository has its own config file, a config file further up, the user's own included, is not read for this field.
+
+**Override.** `/idd-all --keep-branch` keeps the branch for that run whatever the config says. There is no flag that forces a deletion: a config that says `keep` is not overridden by a run. A flag that begins with `--keep` and is not exactly `--keep-branch` (a typo such as `--keep-branches`) stops the run before Phase 1.
+
+**What is never deleted.** A branch whose pull request is open or was closed without a merge, a branch whose tip is not the pull request's head commit, a remote branch that another open pull request uses as its head or its base, a local name that is a symbolic ref, a local branch checked out in another worktree, a local branch the clone could leave only by overwriting a file git does not track, either branch when the clone's `origin` is not the repository, and any branch that is not the run's own. `--review`, `--in-chain` and `direct-commit` runs and `meeting` issues merge no pull request in the close stage, so this field has no effect on them.
+
+**Restoring.** The Phase 6 report lists the commands: `git fetch origin refs/pull/<P>/head:refs/heads/<branch>`, then `git push origin <head commit>:refs/heads/<branch>` (the commit the result record holds, not the local branch). They depend on GitHub keeping `refs/pull/<P>/head` for a merged pull request.
+
+**Trade-off note.** A value the run cannot read keeps the branch, so a typo costs a leftover branch and never a deletion. The other direction is not symmetric: when the rules of the person running `/idd-all` do not allow deleting branches, they have to say so with `--keep-branch` or this field, because the deletion is done by the helper and not by the model.
+
 ### `verify_profiles` field
 
 An OPTIONAL object registering **repo-local custom verification profiles** for `idd-verify --profile` (#258; profile semantics + built-in profiles in [`verify-profiles.md`](verify-profiles.md)):

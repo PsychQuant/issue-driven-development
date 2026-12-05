@@ -234,4 +234,133 @@ assert_grep "permissions: a PR in someone else's repository is asked about first
 assert_grep "permissions: the PR path is unattended" "PR path 目前一律是 unattended" "$PERM"
 assert_grep "the local CI gate has its own time limit" "ci.timeout_seconds" "$(section "$ALL" "### Phase 5c")"
 
+# ── #644: the close stage deletes the run's merged branch ──
+echo "idd-all: the merged branch"
+# spec-example: idd-pr-hitl-modes / Phase 5c runs delete-branch after the close attempt
+DB_AT=$(printf '%s\n' "$STAGE" | grep -n -F 'close-stage.py" delete-branch' | head -1 | cut -d: -f1)
+CC_AT=$(printf '%s\n' "$STAGE" | grep -n -F 'close-stage.py" confirm-close' | head -1 | cut -d: -f1)
+assert_true "Phase 5c runs delete-branch after confirm-close" '[ -n "$DB_AT" ] && [ -n "$CC_AT" ] && [ "$DB_AT" -gt "$CC_AT" ]'
+assert_grep "Phase 5c has a step for the branch" "#### 5c.4" "$STAGE"
+assert_grep "… which runs when the result is merged, whether or not the close finished" "不論結案有沒有完成" "$STAGE"
+refute_grep "the merge row no longer says the branch is not deleted" "，不刪 branch；merge 後重讀" "$STAGE"
+assert_grep "Step 0.7 passes --merged-branch to init" '--merged-branch "$MERGED_BRANCH"' "$(section "$ALL" "#### Step 0.7")"
+assert_grep "5c.4 runs only when the helper's result is merged" '結果是 `"merged"` 時才做' "$STAGE"
+assert_grep "5c.4: the checkout and the fast-forward overwrite no untracked file" "--no-overwrite-ignore" "$STAGE"
+refute_grep "5c.4: the limit about ignored files is gone" "被忽略、而預設 branch 有追蹤的檔會被覆寫" "$STAGE"
+assert_grep "5c.4: another open pull request keeps the remote branch" "別的 open PR" "$STAGE"
+assert_grep "5c.4: an origin that is not the repository keeps both" '不是 `github.com/<repo>` → 兩條都保留' "$STAGE"
+assert_grep "5c.4: a symbolic ref is kept" "symbolic ref" "$STAGE"
+assert_grep "Phase 6: without the outcome in the result record, the printed line is used" "result_file" "$P6"
+assert_grep "Phase 6: a usage error of delete-branch is reported" "以 64 結束" "$P6"
+assert_grep "Phase 6: a result record that cannot be read is reported" "讀不到結果檔" "$P6"
+assert_grep "Phase 6: after a stopped close, Next follows now_on and default_updated" '`Next:` 照 `branch_cleanup` 的 `now_on` 與 `default_updated` 寫' "$P6"
+assert_grep "Phase 6: … on the default branch and up to date: /idd-close reads the squash commit there" '`default_updated` 是 `true` 時，寫明 clone 已經在預設 branch，之後的 `/idd-close #N` 讀到的是那裡的 squash commit' "$P6"
+assert_grep "Phase 6: … otherwise: first the commands that bring the default branch up" '先給 `git -C ${CWD} checkout ${DEFAULT} && git -C ${CWD} pull --ff-only origin ${DEFAULT}`，再給 `/idd-close #N`' "$P6"
+assert_grep "Phase 6: … and says what a diverged default branch needs" '本機的預設 branch 與 `origin` 分岔時這一步會失敗' "$P6"
+assert_grep "Phase 6: a remote branch recorded as unknown is reported as not confirmed" 'deletion not confirmed — <reason>' "$P6"
+assert_grep "Phase 6: a side left as deleting is reported as interrupted" '那一邊寫 `deletion interrupted`，還原指令照 `restore` 列，`Next:` 寫明再跑一次 5c.4 的區塊' "$P6"
+assert_grep "Phase 6: … in both cases: the run's commits are at the pull request's head" '兩種情況都寫明這次 run 的 commit 在 PR 的 head' "$P6"
+refute_grep "Phase 6: the sentence that said the clone is always on the default branch is gone" '`Next:` 另外寫明：clone 已經在預設 branch' "$P6"
+refute_grep "5c.4: no longer says the clone is always on the default branch after a deletion" '所以刪除之後 clone 在預設 branch 上' "$STAGE"
+refute_grep "no example restores a branch by pushing the local ref" 'push origin refs/heads/' "$ALL_TXT"
+assert_grep "5c.4: the restore commands are for the run's clone" '還原指令要在這次 run 的 clone 裡執行' "$STAGE"
+refute_grep "the abort list no longer says the branch is never deleted" "- branch 不刪除(保留進度,user 可繼續)" "$ALL_TXT"
+assert_grep "the abort list: after a merge, 5c.4 runs before the cleanup" "已經合併的 run 先跑完 5c.4" "$ALL_TXT"
+assert_grep "Step 0.2 prints what the run does with its branch" "→ Merged branch: " "$ALL_TXT"
+assert_grep "Phase 6 Done: has a line for the branch" 'branch ${BRANCH}: remote ' "$P6"
+assert_grep "Phase 6 Undo: lists the restore commands of the result record" "branch_cleanup.restore" "$P6"
+assert_grep "the Failure Modes table has the kept-branch row" "delete-branch" "$(section "$ALL" "## Failure Modes")"
+
+# spec-example: idd-pr-hitl-modes / which actions idd-all runs and reports, and which it asks about
+# Every row of the Example: which table the action is on, and its undo or the reason it cannot be undone.
+ASK_AT=$(printf '%s\n' "$PERM" | grep -n -F '**先問人**' | head -1 | cut -d: -f1)
+assert_true "permissions: the section has the asks-first table" '[ -n "$ASK_AT" ]'
+perm_row() { printf '%s\n' "$PERM" | grep -F -- "$1" | head -1; }
+perm_check() { # name, the start of the row, run|ask, a text the row must hold
+  local at; at=$(printf '%s\n' "$PERM" | grep -n -F -- "$2" | head -1 | cut -d: -f1)
+  if [ -z "$at" ] || [ -z "$ASK_AT" ]; then fail "permissions: $1 has a row" "no row starts with: $2"; return; fi
+  if [ "$3" = run ]; then
+    if [ "$at" -lt "$ASK_AT" ]; then pass "permissions: $1 is on the runs-and-reports table"; else fail "permissions: $1 is on the runs-and-reports table" "row $at is below the asks-first heading ($ASK_AT)"; fi
+  else
+    if [ "$at" -gt "$ASK_AT" ]; then pass "permissions: $1 is on the asks-first table"; else fail "permissions: $1 is on the asks-first table" "row $at is above the asks-first heading ($ASK_AT)"; fi
+  fi
+  assert_grep "permissions: $1: the row holds: $4" "$4" "$(perm_row "$2")"
+}
+perm_check "records on the issue" '| 建 issue、留言、改自己的 issue 正文、設 label、baseline tag' run '編輯或刪除那一筆'
+perm_check "pushing the run's branch" '| 推這次 run 的 branch' run '刪掉遠端 branch'
+assert_grep "permissions: pushing the run's branch: not the default branch, no --force" '不是預設 branch、不帶 `--force`' "$(perm_row '| 推這次 run 的 branch')"
+perm_check "opening the pull request or refreshing its body" '| 開這次 run 的 PR，或續跑時更新它的正文' run 'gh pr close <N>'
+assert_grep "permissions: opening the pull request: the earlier body stays in the edit history" '編輯紀錄' "$(perm_row '| 開這次 run 的 PR，或續跑時更新它的正文')"
+perm_check "squash-merge, push on the default branch and /idd-close" '| squash-merge、在預設 branch 推送、`/idd-close`' run '`git revert`、`gh issue reopen`'
+perm_check "deleting the run's merged branch" '| 刪除這次 run 已合併的 branch' run 'git push origin <head commit>:refs/heads/<branch>'
+assert_grep "permissions: deleting the run's merged branch: the fetch that brings the local branch back" 'git fetch origin refs/pull/<P>/head:refs/heads/<branch>' "$(perm_row '| 刪除這次 run 已合併的 branch')"
+assert_grep "permissions: deleting the run's merged branch: the pull request is MERGED" 'PR 是 `MERGED`' "$(perm_row '| 刪除這次 run 已合併的 branch')"
+assert_grep "permissions: deleting the run's merged branch: the tip of the branch it deletes is the pull request's head" '要刪的那一條 tip 等於 PR 的 head' "$(perm_row '| 刪除這次 run 已合併的 branch')"
+assert_grep "permissions: deleting the run's merged branch: no other open PR, for the remote branch" '遠端那一條另外要沒有別的 open PR 用到它' "$(perm_row '| 刪除這次 run 已合併的 branch')"
+assert_grep "permissions: deleting the run's merged branch: only when no other open pull request uses it" '沒有別的 open PR 用到' "$(perm_row '| 刪除這次 run 已合併的 branch')"
+refute_grep "permissions: deleting the run's merged branch: the undo no longer pushes the local branch" 'refs/heads/<branch>:refs/heads/<branch>' "$PERM"
+perm_check "a pull request pr-check asks about" '| `pr-check` 回 `ask` 的 PR' ask '通知送出去就收不回'
+perm_check "a pull request in another repository" '| 開到別人的 repo 的 PR' ask '對方已經看到'
+assert_grep "permissions: a pull request in another repository: the skill has no step that does it" '這個 skill 不會做這件事' "$(perm_row '| 開到別人的 repo 的 PR')"
+perm_check "text that did not pass the privacy self-review" '| 內文沒過隱私自審的任何對外動作' ask '公開出去的內容收不回'
+perm_check "deleting any other branch, or --force" '| 刪除其他的 branch' ask '`--force`'
+assert_grep "permissions: deleting any other branch: a branch another open pull request uses is one of them" '還有別的 open PR 用到它' "$(perm_row '| 刪除其他的 branch')"
+assert_grep "permissions: deleting any other branch: a closed or moved pull request stays that way" '復原不了' "$(perm_row '| 刪除其他的 branch')"
+perm_check "publishing" '| 發布：`gh release`、marketplace 同步、baseline 以外的 tag' ask '已經到使用者手上'
+perm_check "merge and close in a run that carries --review" '| 帶 `--review` 的 run 的合併與結案' ask '由人做'
+refute_grep "permissions: the old row that asked about every branch deletion is gone" '| 刪除 branch、`--force` |' "$PERM"
+
+# spec-example: idd-pr-hitl-modes / Phase 5c.4 calls delete-branch only for a merged result
+# The block is run, not read: with a close-stage.py that only records how it was called.
+command -v zsh >/dev/null 2>&1 || fail "5c.4: zsh is installed (the block is checked under bash and zsh)" "zsh not found"
+DBW=$(mktemp -d "${TMPDIR:-/tmp}/idd-5c4-XXXXXX")
+awk '$0 == "# <<< delete-branch" {f=0} f {print} $0 == "# >>> delete-branch" {f=1}' "$ALL" > "$DBW/block.sh"
+assert_true "5c.4: SKILL.md marks the block (# >>> delete-branch … # <<< delete-branch)" '[ -s "$DBW/block.sh" ]'
+assert_eq "5c.4: exactly one start line and one end line" "1 1" "$(grep -c '^# >>> delete-branch$' "$ALL") $(grep -c '^# <<< delete-branch$' "$ALL")"
+mkdir -p "$DBW/plugin/scripts" "$DBW/clone/.claude/.idd/state"
+cat > "$DBW/plugin/scripts/close-stage.py" <<'STUB'
+import sys
+open(sys.argv[0] + ".calls", "a").write(" ".join(sys.argv[1:]) + "\n")
+print('{"status": "done"}')
+STUB
+RES_5C4="$DBW/clone/.claude/.idd/state/idd-all-result-7.json"
+run_5c4() { # shell, issue number → OUT_5C4 (what the block printed), CALLS_5C4 (how close-stage.py was called)
+  rm -f "$DBW/plugin/scripts/close-stage.py.calls"
+  OUT_5C4=$("$1" -c 'N=$1; CWD=$2; GITHUB_REPO=o/r; CLAUDE_PLUGIN_ROOT=$3; . "$4"' _ "$2" "$DBW/clone" "$DBW/plugin" "$DBW/block.sh" 2>&1)
+  CALLS_5C4=$(cat "$DBW/plugin/scripts/close-stage.py.calls" 2>/dev/null || true)
+}
+if [ -s "$DBW/block.sh" ]; then
+  for sh in bash zsh; do
+    command -v "$sh" >/dev/null 2>&1 || continue
+    printf '{"status": "merged"}' > "$RES_5C4"; run_5c4 "$sh" 7
+    assert_eq "5c.4 under $sh: a merged result calls delete-branch once, with the clone, the repository and the issue" "delete-branch --cwd $DBW/clone --repo o/r --issue 7" "$CALLS_5C4"
+    assert_grep "5c.4 under $sh: a merged result: the block prints the exit code" "delete-branch exit: 0" "$OUT_5C4"
+    for st in pushed stopped; do
+      printf '{"status": "%s"}' "$st" > "$RES_5C4"; run_5c4 "$sh" 7
+      assert_eq "5c.4 under $sh: a $st result does not call delete-branch" "" "$CALLS_5C4"
+      assert_grep "5c.4 under $sh: a $st result: the line names the status" "result status: $st" "$OUT_5C4"
+      assert_grep "5c.4 under $sh: a $st result: the run merged no pull request" "merged no pull request" "$OUT_5C4"
+    done
+    printf '{}' > "$RES_5C4"; run_5c4 "$sh" 7
+    assert_eq "5c.4 under $sh: a result without a status does not call delete-branch" "" "$CALLS_5C4"
+    assert_grep "5c.4 under $sh: a result without a status: the run merged no pull request" "merged no pull request" "$OUT_5C4"
+    rm -f "$RES_5C4"; run_5c4 "$sh" 7
+    assert_eq "5c.4 under $sh: no result file does not call delete-branch" "" "$CALLS_5C4"
+    assert_grep "5c.4 under $sh: no result file: no result record could be read" "no readable close-stage result" "$OUT_5C4"
+    printf 'not json' > "$RES_5C4"; run_5c4 "$sh" 7
+    assert_eq "5c.4 under $sh: a result that is not JSON does not call delete-branch" "" "$CALLS_5C4"
+    assert_grep "5c.4 under $sh: a result that is not JSON: no result record could be read" "no readable close-stage result" "$OUT_5C4"
+    : > "$RES_5C4"; run_5c4 "$sh" 7
+    assert_eq "5c.4 under $sh: an empty result file does not call delete-branch" "" "$CALLS_5C4"
+    assert_grep "5c.4 under $sh: an empty result file: no result record could be read" "no readable close-stage result" "$OUT_5C4"
+    printf '{"status": "merged"} and text that is not JSON' > "$RES_5C4"; run_5c4 "$sh" 7
+    assert_eq "5c.4 under $sh: a merged record followed by text that is not JSON does not call delete-branch" "" "$CALLS_5C4"
+    assert_grep "5c.4 under $sh: a merged record followed by text that is not JSON: no result record could be read" "no readable close-stage result" "$OUT_5C4"
+    printf '{"status": "merged"}' > "$RES_5C4"; run_5c4 "$sh" 7x
+    assert_eq "5c.4 under $sh: an issue number that is not numeric does not call delete-branch" "" "$CALLS_5C4"
+    assert_grep "5c.4 under $sh: an issue number that is not numeric: the block says so" "not numeric" "$OUT_5C4"
+  done
+fi
+rm -rf "$DBW"
+
 print_summary

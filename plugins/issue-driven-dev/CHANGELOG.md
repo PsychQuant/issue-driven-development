@@ -5,6 +5,35 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **BREAKING: `/idd-all` deletes the run's branch after its pull request is merged (#644).** After the close stage
+  merged the pull request and `/idd-close` was called, `/idd-all` now runs `close-stage.py delete-branch`. Each of
+  the two branches is decided on its own. The branch on `origin` is deleted while its tip is the pull request's head
+  commit and no other open pull request uses it as its head or its base. The local branch is deleted while its tip is
+  that commit, it is not a symbolic ref and no other worktree has it; when the clone is on it, the clone first moves
+  to the default branch and fast-forwards it, and neither step overwrites a file git does not track (a checkout that
+  would do so is not made, and the local branch stays). Before, both branches stayed and a person had to delete
+  them. Neither branch is deleted when the pull request does not read as merged or the clone's `origin` is not the
+  repository. A branch that is kept, and a deletion that fails, are reported with the reason and do not change the
+  result of the merge. No force or lease option is used. To keep the branch, run `/idd-all --keep-branch`, or set
+  `"merged_branch": "keep"` in the IDD config. `--review`, `--in-chain` and `direct-commit` runs are not affected.
+  The Phase 6 report gains a `Done:` line for the two branches and, when one was deleted, the `Undo:` commands: the
+  local branch comes back from `refs/pull/<N>/head`, the remote one from the commit the result record holds.
+- `close-stage.py init` requires a new value, `--merged-branch delete|keep`. A run state written without it makes
+  `delete-branch` leave the branch alone.
+- `delete-branch` after verify round 2 of #644. A push that reports a failure is checked against the remote: the
+  branch is recorded as deleted when it is gone and as `unknown` when the remote cannot be read, and both keep the
+  command that pushes it back. The open pull requests are listed before the tip is read, a list that may have been
+  cut keeps the branch, and a pull request found as the head stops the search. Before each deletion the result
+  record says `deleting`; a deletion that cannot be recorded is not made, and a later call finishes the record.
+  The result record carries the run's `run_id` and `delete-branch` acts only on its own run's record. Branch names
+  are also checked with `git check-ref-format --branch`. The Phase 6 `Next:` line follows `now_on` and
+  `default_updated` instead of assuming the clone is on an up-to-date default branch. The argument parsing of
+  `/idd-all` defines its own `abort`, so a mistyped `--keep-branch` stops the run.
+
 ## [4.3.0] - 2026-11-22
 
 Ships #595 and #591.
