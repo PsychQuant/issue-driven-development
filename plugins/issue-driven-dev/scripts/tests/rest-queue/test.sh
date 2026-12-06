@@ -899,6 +899,10 @@ new report-flight-dir 5
 begin; run report > "$S/report.out" 2>&1
 assert_output_grep "report (in flight): #5 is named as handed out without a recorded outcome" "handed out, no outcome recorded (1):" "$S/report.out"
 assert_true "report (in flight): #5 is on a line of its own under it" 'grep -A1 -F "handed out, no outcome recorded (1):" "$S/report.out" | grep -qx "  #5"'
+assert_true "report (in flight): the line below #5 is its directory" 'grep -A1 -x "  #5" "$S/report.out" | tail -1 | grep -qF "$(dir_of 5)"'
+new report-flight-moved 5
+begin; mv "$(dir_of 5)" "$S/away"; run report > "$S/report.out" 2>&1
+assert_true "report (in flight, moved away): the line below #5 names where it was made, not there any more" 'grep -A1 -x "  #5" "$S/report.out" | tail -1 | grep -F "$(dir_of 5)" | grep -qF "not there any more"'
 
 # spec-example: idd-all-rest / the report names an issue once
 report_once() { # label → #5 occurs once in report.out, and no line that heads a part names an issue
@@ -1028,7 +1032,8 @@ run start --path PR --review no > /dev/null 2>&1; rc=$?
 assert_exit "default branch: start exits 0" 0 "$rc"
 assert_eq "default branch: the run state holds the path and the default branch" "PR|trunk" \
   "$(python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); print(s["path"] + "|" + s["default"])' "$(state_file)")"
-echo other > "$G/default-branch"; run start --path PR --review no > /dev/null 2>&1
+echo other > "$G/default-branch"; run start --path PR --review no --take-over > /dev/null 2>&1
+assert_exit "default branch: the run is resumed (start --take-over exits 0)" 0 "$?"
 assert_eq "default branch: a resumed run keeps the one it stored" "trunk" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["default"])' "$(state_file)")"
 assert_eq "default branch: the run state holds the URL of origin at T" "$(origin_of "$T")" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["origin"])' "$(state_file)")"
 
@@ -1362,8 +1367,8 @@ bind_row() { # name what-happened init-args exit the-run-of-#5-afterwards
 }
 bind_row token ':' '' 0 T
 bind_row other-token ':' '"" "$T" "$NO_TOKEN_YET"' 4 none
-bind_row swapped 'mv "$D" "$S/orig"; git clone -q "$(origin_of "$T")" "$D" 2> /dev/null' '' 64 none   # the same URL as recorded: only the mark tells them apart
-bind_row origin 'git -C "$D" remote set-url origin "$S/elsewhere.git"' '' 64 none
+bind_row swapped 'mv "$D" "$S/orig"; git clone -q "$(origin_of "$T")" "$D" 2> /dev/null' '' 4 none   # the same URL as recorded: only the mark tells them apart
+bind_row origin 'git -C "$D" remote set-url origin "$S/elsewhere.git"' '' 4 none
 bind_row other-root 'git_tree "$S/U"; mkdir -p "$S/U/.claude/.idd/state"; cp "$(state_file)" "$S/U/.claude/.idd/state/"' '"" "$S/U"' 64 none   # U holds a copy of the run of T
 bind_row none-after 'init no > /dev/null 2>&1' '"" none' 4 T
 
@@ -1619,8 +1624,97 @@ new init-none-record 5 9
 begin; mkdir -p "$T/.claude/.idd/state"
 printf '{"repo": "o/r", "issue": 5, "path": "PR", "requested_path": "PR", "interaction": "unattended", "branch": "b", "default": "main", "review": false, "in_chain": false, "rest_root": "%s", "verify_stop": null, "rounds": [], "attempts": [], "last_gate": null, "merged_branch": "delete", "created_at": "%s", "run_id": "0123456789abcdef"}\n' "$T" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$T/.claude/.idd/state/idd-all-run-5.json"
 cp "$T/.claude/.idd/state/idd-all-run-5.json" "$S/rec-before.json"
-init no "$T" none > /dev/null 2>&1; assert_exit "init none at T, a record there naming T, #5 in flight in its directory: exits 64" 64 "$?"
+init no "$T" none > /dev/null 2>&1; assert_exit "init none at T, a record there naming T, #5 in flight in its directory: exits 4 (the record names a rest root, T is no directory of an issue)" 4 "$?"
 require "init none at T: the record there is as it was" cmp -s "$S/rec-before.json" "$T/.claude/.idd/state/idd-all-run-5.json"
+
+# spec-example: idd-all-rest / the decision table, every combination
+python3 - "$PLUGIN/scripts/lib" > "$S/decide.out" 2>&1 <<'DECIDE_PY'
+import itertools, sys
+sys.path.insert(0, sys.argv[1])
+import reststate
+def table(rest, record, token, run, attempt, held, here, issue):   # the table of the spec, row by row
+    if not rest:
+        return "refused" if (token or record) else "goes on"          # rows 1 and 2
+    if not run or not attempt:
+        return "refused" if token else "goes on"                       # row 3
+    if not held or not here or issue != "same":
+        return "refused"                                               # rows 4, 5 and 6
+    return "goes on"                                                   # row 7
+bad = n = 0
+for rest, record, token, run, attempt, held, here in itertools.product([False, True], repeat=7):
+    for issue in ("same", "another", "not known"):
+        n += 1
+        got = reststate.decide(rest, record, token, run, {"issue": 5} if attempt else None, held, here,
+                               5 if attempt else None, {"same": 5, "another": 9, "not known": None}[issue])
+        want = table(rest, record, token, run, attempt, held, here, issue)
+        if ("goes on" if got == "" else "refused") != want:
+            bad += 1
+            print("MISMATCH", rest, record, token, run, attempt, held, here, issue, repr(got))
+print(n, bad)
+DECIDE_PY
+assert_eq "decision table: each of the 384 combinations is decided as the first row that holds says" "384 0" "$(tail -1 "$S/decide.out")"
+
+# spec-example: idd-all-rest / a directory that is no longer where and what the run made
+new nolonger-moved 5 9; begin; K=$(run_token); D=$(dir_of 5); init no > /dev/null 2>&1
+run start --path PR --review no --take-over > /dev/null 2>&1
+mv "$D" "$S/moved"; ls -A "$S/moved/.claude/.idd/state" > "$S/before.txt"
+python3 "$CS" reset --cwd "$S/moved" --issue 5 --finish yes --rest-token "$K" > /dev/null 2>&1
+assert_exit "no longer the hand-out (moved, taken over): reset with the earlier token exits 4" 4 "$?"
+assert_eq "no longer the hand-out (moved, taken over): and removes nothing" "$(cat "$S/before.txt")" "$(ls -A "$S/moved/.claude/.idd/state")"
+new nolonger-swapped 5 9; begin; D=$(dir_of 5)
+mv "$D" "$S/orig"; git clone -q "$(origin_of "$T")" "$D" 2> /dev/null; mkdir -p "$D/.claude/.idd/state"; printf '{}\n' > "$D/.claude/.idd/state/idd-all-run-5.json"
+python3 "$CS" reset --cwd "$D" --issue 5 --finish yes --rest-token "$(run_token)" > /dev/null 2>&1
+assert_exit "no longer the hand-out (another clone at the place): reset with the token of the run exits 4" 4 "$?"
+assert_eq "no longer the hand-out (another clone at the place): and removes nothing" "{}" "$(cat "$D/.claude/.idd/state/idd-all-run-5.json" 2> /dev/null)"
+new nolonger-place 5 9; begin; D=$(dir_of 5)
+python3 "$CS" place --cwd "$D" --issue 9 > /dev/null 2>&1; assert_exit "place --issue 9 in the directory of #5 exits 4" 4 "$?"
+python3 "$CS" place --cwd "$D" > /dev/null 2>&1; assert_exit "place without --issue in the directory of #5 exits 4" 4 "$?"
+python3 "$CS" place --cwd "$T" > /dev/null 2>&1; assert_exit "place without --issue in T exits 0" 0 "$?"
+# spec: one decision — a clone moved after it was handed out is still its run's (the session that holds the run)
+new moved-holder 5 9; begin; K=$(run_token); D=$(dir_of 5); init no > /dev/null 2>&1
+mv "$D" "$S/moved"; ls -A "$S/moved/.claude/.idd/state" > "$S/before.txt"
+python3 "$CS" reset --cwd "$S/moved" --issue 5 --finish yes --rest-token "$K" > /dev/null 2>&1
+assert_exit "a moved clone, the token of the run: reset exits 4" 4 "$?"
+assert_eq "a moved clone, the token of the run: and removes nothing" "$(cat "$S/before.txt")" "$(ls -A "$S/moved/.claude/.idd/state")"
+# the writers of the close stage decide by the one function, and judge ownership in no other way
+CSRC="$PLUGIN/scripts/close-stage.py"
+assert_eq "one decision: the close stage calls no other judgment of ownership" "" \
+  "$(grep -nE 'reststate\.(owns|held|run_of|bound)\(|def (place_of|made_at|run_there)\(' "$CSRC")"
+assert_grep "one decision: displaced_in is reststate.may_write" "return reststate.may_write(" "$(cat "$CSRC")"
+assert_eq "one decision: here and where judge the hand-out by reststate.is_handout" "2" "$(grep -c 'if not reststate.is_handout(flight, d):' "$PLUGIN/scripts/rest-queue.py")"
+
+# spec-example: idd-all-rest / a clone that would push elsewhere is not handed out
+new push-elsewhere 5
+printf '[includeIf "gitdir:%s/.claude/worktrees/"]\n\tpath = %s\n' "$T" "$S/clone.cfg" > "$S/gitconfig"
+printf '[remote "origin"]\n\tpushurl = /elsewhere/x/y.git\n' > "$S/clone.cfg"
+run start --path PR --review no > /dev/null 2>&1
+GIT_CONFIG_GLOBAL="$S/gitconfig" run next > "$S/out" 2> "$S/err"; rc=$?
+assert_exit "a clone that would push elsewhere: next exits 3" 3 "$rc"
+assert_output_grep "a clone that would push elsewhere: its reason names the push URL" "/elsewhere/x/y.git" "$S/err"
+assert_eq "a clone that would push elsewhere: nothing is handed out" "" "$(jget next < "$S/out" 2> /dev/null | grep -v '<missing>')"
+
+# spec-example: idd-all-rest / the session a merge was answered to closes it
+new answered 5 9; begin; K=$(run_token); D=$(dir_of 5); init no > /dev/null 2>&1
+python3 - "$D/.claude/.idd/state" "$K" "$PLUGIN/scripts/lib" <<'ANSWER_PY'
+import json, os, sys
+sys.path.insert(0, sys.argv[3]); import reststate
+sd, k = sys.argv[1], sys.argv[2]
+rid = json.load(open(os.path.join(sd, "idd-all-run-5.json")))["run_id"]
+json.dump({"status": "merged", "pr": 9, "merge_sha": "b" * 40, "verified_sha": "a" * 40, "run_id": rid,
+           "answered_to": reststate.digest(k), "interaction": "unattended"}, open(os.path.join(sd, "idd-all-result-5.json"), "w"))
+ANSWER_PY
+OUT=$(python3 "$CS" run --cwd "$D" --repo "$REPO" --issue 5 --rest-token "$K" 2> /dev/null)
+assert_eq "a merge answered to K: run with K answers merged, closes true" "merged|true" "$(printf '%s' "$OUT" | jget status)|$(printf '%s' "$OUT" | jget closes)"
+run start --path PR --review no --take-over > /dev/null 2>&1
+OUT=$(python3 "$CS" run --cwd "$D" --repo "$REPO" --issue 5 --rest-token "$(run_token)" 2> /dev/null)
+assert_eq "a merge answered to K: run with the new token answers merged, closes false" "merged|false" "$(printf '%s' "$OUT" | jget status)|$(printf '%s' "$OUT" | jget closes)"
+
+# spec-example: idd-all-rest / a clean-up that cannot hold the lock of the issue removes nothing
+new lockfolder 5 9; begin; D=$(dir_of 5); init no > /dev/null 2>&1
+rm -f "$D/.claude/.idd/state/idd-all-run-5.lock"; mkdir "$D/.claude/.idd/state/idd-all-run-5.lock"
+python3 "$CS" reset --cwd "$D" --issue 5 --finish yes --rest-token "$(run_token)" > /dev/null 2>&1
+assert_exit "a clean-up that cannot hold the lock of the issue: reset exits 3" 3 "$?"
+assert_true "a clean-up that cannot hold the lock of the issue: the run state of #5 is still there" '[ -f "$D/.claude/.idd/state/idd-all-run-5.json" ]'
 
 # spec-example: idd-all-rest / init refuses an earlier token before it looks at the review flag
 new init-token-first 5 9
@@ -1877,7 +1971,7 @@ assert_grep "skill: and so does the abort duty" 'rest mode 不做上面兩項，
 assert_grep "skill: Step 0.7 says that in rest mode an init that does not exit 0 does not let the issue go on" '[ "$rc" = 0 ] || { [ "$REST_ROOT_OR_NONE" = none ] && [ "$AT_REST_PLACE" = no ]; } || {' "$(awk '/^#### Step 0.7:/{f=1} f&&/^### Phase 1/{exit} f' "$SKILL")"
 assert_grep "skill: the step that runs where says that its code 1 records the issue" '以 1 結束：這一張的資料夾不在了' "$REST"
 assert_grep "skill: a resumed close stage runs close-stage.py run again" '中斷的是 close stage（Phase 5c）時，再跑一次 `close-stage.py run`' "$REST"
-assert_grep "skill: the scope is the closed list of two" 'rest 不防的事（封閉列舉，只有這兩類' "$REST"
+assert_grep "skill: the scope is the closed list of four" 'rest 不防的事（封閉列舉，只有這四類' "$REST"
 assert_grep "skill: the rest section names where the takeover went" "#566" "$REST"
 assert_grep "skill: the description says once per run" "每張在一次 run 裡只試一次" "$(sed -n '1,12p' "$SKILL")"
 assert_grep "skill: a run that names an issue does not create rest_run" "指名 issue 的 run 不建 \`rest_run\`" "$(cat "$SKILL")"
@@ -1989,7 +2083,7 @@ assert_eq "Step 0.7 block: and it runs no reset" "init" "$(tr '\n' ' ' < "$STUB/
 STEP04=$(awk '/^#### Step 0.4:/{f=1} f&&/^#### Step 0.5:/{exit} f' "$SKILL")
 B04=$(printf '%s\n' "$STEP04" | awk '/^```bash/{f=1; next} f&&/^```/{exit} f')
 assert_true "skill: Step 0.4 has a block" '[ -n "$B04" ]'
-assert_grep "skill: and it runs close-stage.py place for the issue" 'close-stage.py" place --cwd "$CWD" --issue "$N"' "$B04"
+assert_grep "skill: and it runs close-stage.py place, with the issue when it is known" 'close-stage.py" place --cwd "$CWD" "${ISSUE_ARG[@]}"' "$B04"
 step04() { # place's code [token] → the exit code of the Step 0.4 block
   : > "$STUB/log"
   printf 'import os, sys\nopen(os.environ["STUB_LOG"], "a").write(sys.argv[1] + "\\n")\nsys.exit(int(os.environ["STUB_RC"]))\n' > "$STUB/scripts/close-stage.py"
@@ -1999,7 +2093,7 @@ step04() { # place's code [token] → the exit code of the Step 0.4 block
 step04 4; assert_exit "Step 0.4 block: place exits 4: the block exits 4" 4 "$?"
 step04 0; assert_exit "Step 0.4 block: place exits 0: the block goes on" 0 "$?"
 assert_eq "Step 0.4 block: and it ran place" "place" "$(tr '\n' ' ' < "$STUB/log" | sed 's/ $//')"
-L_PLACE=$(grep -n -F 'close-stage.py" place --cwd "$CWD" --issue "$N"' "$SKILL" | head -1 | cut -d: -f1)
+L_PLACE=$(grep -n -F 'close-stage.py" place --cwd "$CWD" "${ISSUE_ARG[@]}"' "$SKILL" | head -1 | cut -d: -f1)
 L_MARK=$(grep -n -F 'mark_unattended "$CWD" "idd-all"' "$SKILL" | head -1 | cut -d: -f1)
 assert_true "skill: the place check comes before the marker of Step 0.5" "[ ${L_PLACE:-0} -gt 0 ] && [ ${L_PLACE:-0} -lt ${L_MARK:-0} ]"
 assert_grep "skill: and its reset is given the token of a rest run" '"${REST_TOKEN_ARG[@]}"' "$(printf '%s\n' "$STEP07" | grep -F 'close-stage.py" reset')"
@@ -2084,7 +2178,7 @@ UPPER="$(dirname "$T")/TREE"   # T is …/tree: the same folder on a file system
 if [ -d "$UPPER" ] && [ "$(cd "$UPPER" && pwd -P)" != "$T" ] && [ "$(ls -di "$UPPER" | cut -d' ' -f1)" = "$(ls -di "$T" | cut -d' ' -f1)" ]; then ANY+=("$UPPER"); fi
 for at in "${ANY[@]}"; do
   init no "$at" none > /dev/null 2>&1; rc=$?
-  want=64; [ "$at" = "$(dir_of 5)/sub" ] && want=4   # below the directory of #5: the place is checked first
+  want=64; case "$at" in "$(dir_of 5)/sub"|"$(dir_of 3)") want=4 ;; esac   # a directory the run made, or below it: the one decision first
   assert_exit "anywhere ($(basename "$at")): init --rest-root none exits $want" "$want" "$rc"
   assert_eq "anywhere ($(basename "$at")): and writes no run state there" "no" "$(runstate "$at")"
   assert_eq "anywhere ($(basename "$at")): rest-review prints elsewhere" "elsewhere" "$(rest_review "$at")"
