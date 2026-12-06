@@ -206,7 +206,7 @@ rest 只走 PR path（PR、unattended）：每一張 issue 在自己的資料夾
    cd "$REST_ROOT"; echo "here and the clean-up exited $rc"
    ```
 
-   `here` 或清理的 `reset` 以 4 結束：照下面「整個 run 停下」的最後一列結束這一次的呼叫，不 `record`（這一張已經是另一個 session 的）。以 1 結束：這個資料夾不是 run 替這一張建、綁定這一張的那一個，可能是別的 session 的，所以不清標記、不跑單張流程、不在裡面寫任何東西；原因是目前的目錄時照「整個 run 停下」目前的目錄那一列，其他原因就照下面 `record`，原因寫 `here` 印的那一行。
+   `here` 或清理的 `reset` 以 4 結束：照下面「整個 run 停下」的最後一列結束這一次的呼叫，不 `record`（這一張已經是另一個 session 的）。以 1 結束：這個資料夾不是 run 替這一張建、綁定這一張的那一個，可能是別的 session 的，所以不清標記、不跑單張流程、不在裡面寫任何東西；原因是目前的目錄時照「整個 run 停下」目前的目錄那一列，其他原因就照下面 `record`，原因寫 `here` 印的那一行。清理的 `reset` 以 3 結束（鎖檔打不開、標記清不掉）：照樣做下面的 `record`，把 `reset` 印的那一行加進原因；標記可能還留在那個資料夾裡，rest 本來就不刪資料夾，總報告會列出它。
 
    這一張的 Phase 6 報告有 `Stopped:` 時，把那一行從標準輸入傳給 `record`（abort 時傳 abort 的原因）；issue 已經結案而報告仍有 `Stopped:` 時照樣傳，總報告會把它列在 closed 那一筆底下。沒有原因可傳，就不帶 `--reason-stdin`，也不必有 heredoc。結果是 closed 還是 stopped 由 helper 自己向 GitHub 讀，不在這裡判斷。下面這一段刻意不縮排：heredoc 的結束行要從行首開始，縮排了就不會結束。
 
@@ -713,7 +713,7 @@ fi
 
 blocked 的 outcome 文字：E1 → `existing PR #P`；E3 → `already merged in PR #P -> /idd-close #N`。Action items 的一行：`- #N: existing PR #P declares it — not started; review it (/idd-verify #N --pr P) or run /idd-all #N interactively`（E3：`- #N: already merged in PR #P — run /idd-close #N`）。
 
-**清掉上一次 run 的狀態（#392）**：existing-work check 放行之後（`clear`、`unknown`、`resume`，或 attended 選了 (c)），先跑 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" reset --cwd "$CWD" --issue "$N"`（rest mode 另帶 `--rest-token "$TOKEN"`，以 4 結束時照 `## Rest mode` 的「整個 run 停下」最後一列結束這一次的呼叫），刪掉這張 issue 上一次 run 留下的 run-state 與結果檔。排在這裡有兩個理由：之後 Step 0.7 若因 N 遺失而中止，close stage 讀不到上一次 run 的旗標（verify r3 #17、r5 #36）；同一個 clone 裡另一個還在等 CI 的 run 已經被上面的檢查擋下，不會被這裡清掉狀態（r4 #47）。from-scratch 在 Phase 1 建出 issue 之後跑。
+**清掉上一次 run 的狀態（#392）**：existing-work check 放行之後（`clear`、`unknown`、`resume`，或 attended 選了 (c)），先跑 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" reset --cwd "$CWD" --issue "$N"`（rest mode 另帶 `--rest-token "$TOKEN"`），刪掉這張 issue 上一次 run 留下的 run-state 與結果檔。它以 4 結束時，不論 rest mode 或指名 issue 的 run，這一次的呼叫就此結束、什麼都沒刪：這個資料夾是一個還沒結束的 rest run 替這一張建的，這一張是拿著那個 run 的 session 的（rest mode 照 `## Rest mode` 的「整個 run 停下」最後一列；指名 issue 時把它印的那一行告訴使用者）。排在這裡有兩個理由：之後 Step 0.7 若因 N 遺失而中止，close stage 讀不到上一次 run 的旗標（verify r3 #17、r5 #36）；同一個 clone 裡另一個還在等 CI 的 run 已經被上面的檢查擋下，不會被這裡清掉狀態（r4 #47）。from-scratch 在 Phase 1 建出 issue 之後跑。
 
 > **為什麼 unknown 不擋**：這個檢查防的是重複實作，最壞只是多做一次；`idd-close` 擋的是把還沒做完的 issue 結掉——close 能 reopen，但結案摘要一貼出就通知了關注這張的人——所以它對失敗維持 fail-closed。兩者的差別是刻意的。
 
@@ -877,20 +877,20 @@ mode 定案之後（含 Step 0.6 的 degrade），把這次 run 的旗標寫進 
 # an error, not a reason to skip the block silently (#392 verify r3 #17).
 case "${N:-}" in ''|*[!0-9]*) echo "FATAL: Step 0.7: issue number is missing — re-derive N, then run this block" >&2; exit 1 ;; esac
 DEFAULT_BRANCH=$(gh repo view "$GITHUB_REPO" --json defaultBranchRef -q .defaultBranchRef.name)
-REST_ROOT_OR_NONE="${REST_ROOT:-none}"   # rest mode: the directory the run was started in; a lost value is refused there, not taken as none
+REST_ROOT_OR_NONE="${REST_ROOT:-none}"   # rest mode: the directory the run was started in. A lost value becomes none here: in the directory of the issue, init then exits 4 at its place check, whatever else it is given
 REST_TOKEN_OR_NONE=none; [ "$REST_ROOT_OR_NONE" = none ] || REST_TOKEN_OR_NONE="${TOKEN:-lost}"   # rest mode: the token of the run; a lost one is refused
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" init --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" \
   --path "$PATH_AXIS" --requested-path "$REQUESTED_PATH" --interaction "$INTERACTION" \
   --branch "$BRANCH" --default "$DEFAULT_BRANCH" --review "$REVIEW_YN" --in-chain "$IN_CHAIN_YN" \
   --stop "$STOP_MODE" --merged-branch "$MERGED_BRANCH" --rest-root "$REST_ROOT_OR_NONE" --rest-token "$REST_TOKEN_OR_NONE"; rc=$?
-[ "$rc" != 4 ] || { echo "Step 0.7: another session has this rest run (exit 4) — end this invocation: no reset, no record, no stop, no report"; exit 4; }
+[ "$rc" != 4 ] || { echo "Step 0.7: init exited 4 — this directory belongs to a rest run that has not ended (another session holds it, or this session's token is lost): end this invocation, in rest mode and in a run that names the issue alike: no reset, no record, no stop, no report"; exit 4; }
 [ "$rc" = 0 ] || [ "$REST_ROOT_OR_NONE" = none ] || { echo "Step 0.7: init exited $rc in rest mode — this issue does not go on: record it as stopped with the line init printed (## Rest mode, step 5)"; exit "$rc"; }
 [ "$rc" = 0 ] || { echo "⚠ Step 0.7: the run state was not recorded — the run continues, and the close stage will stop at verified (it merges only with a run state)"
        REST_TOKEN_ARG=(); [ "$REST_ROOT_OR_NONE" = none ] || REST_TOKEN_ARG=(--rest-token "$REST_TOKEN_OR_NONE")
        python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" reset --cwd "$CWD" --issue "$N" "${REST_TOKEN_ARG[@]}"; }   # a failed init leaves no run state
 ```
 
-`REST_ROOT_OR_NONE` 是 rest mode 的 `$REST_ROOT`（啟動 rest 的目錄），指名 issue 的 run 是 `none`；`REST_TOKEN_OR_NONE` 是 rest mode 的 `$TOKEN`，指名 issue 的 run 是 `none`。shell 變數遺失時照這兩句重設，不要猜：rest mode 的 token 遺失時 init 拒絕，這一張的 close stage 停在 verified。rest mode 下 init 以 4 結束（token 不是這個 run 的）時，這一次的呼叫就此結束（`## Rest mode` 的「整個 run 停下」最後一列）。每個值都必填：shell 變數跨 tool call 遺失時，init 會因為空值而報 usage error（exit 64），不會悄悄記成「沒有 `--review`」。run 照常往下走，close stage 因為沒有 run-state 而停在 verified：上一次 run 的狀態已在 Step 0.5.1 之後清掉，`||` 之後的 reset 再清一次，不沿用上一次 run 的旗標（verify r3 #17、r5 #36）。N 本身遺失時，上面的 FATAL 先中止這一段，同樣沒有舊狀態可讀。在新的 shell 重跑這一段時，`REVIEW_YN`／`IN_CHAIN_YN`／`REQUESTED_PATH` 要從這次 `/idd-all` 的原始參數與 Phase 0.5 印出的那兩行重新得出，`STOP_MODE` 照抄 Step 0.2 印出的 `→ Stop mode:` 那一行，`MERGED_BRANCH` 照抄 `→ Merged branch:` 那一行（`delete` 或 `keep`；rest mode 也是：Step 0.2 在 `start` 之前跑一次）。rest mode 例外：`REVIEW_YN` 重新取 `rest-queue.py next` 印出的 `review`（這一張還在跑時，再呼叫一次 `next` 會印出同一張與同一個值），不回頭看原始引數；`IN_CHAIN_YN` 是 `no`，`REQUESTED_PATH` 是 `PR`。
+`REST_ROOT_OR_NONE` 是 rest mode 的 `$REST_ROOT`（啟動 rest 的目錄），指名 issue 的 run 是 `none`；`REST_TOKEN_OR_NONE` 是 rest mode 的 `$TOKEN`，指名 issue 的 run 是 `none`。shell 變數遺失時照這兩句重設，不要猜：rest mode 的 token 遺失時 init 拒絕，這一張的 close stage 停在 verified。init 以 4 結束時，不論 rest mode 或指名 issue 的 run，這一次的呼叫就此結束（rest mode 照 `## Rest mode` 的「整個 run 停下」最後一列）：這個資料夾是一個還沒結束的 rest run 替這一張建的，而給的 token 不是那個 run 的（或沒給）。這由結束碼判斷，不看 `REST_ROOT`：shell 變數遺失時會一起遺失，而 init 在這一張的資料夾裡先查位置與 token，其他選項是什麼（包括遺失成 `none` 或空字串）都先以 4 拒絕。每個值都必填：shell 變數跨 tool call 遺失時，init 會因為空值而報 usage error（exit 64），不會悄悄記成「沒有 `--review`」。run 照常往下走，close stage 因為沒有 run-state 而停在 verified：上一次 run 的狀態已在 Step 0.5.1 之後清掉，`||` 之後的 reset 再清一次，不沿用上一次 run 的旗標（verify r3 #17、r5 #36）。N 本身遺失時，上面的 FATAL 先中止這一段，同樣沒有舊狀態可讀。在新的 shell 重跑這一段時，`REVIEW_YN`／`IN_CHAIN_YN`／`REQUESTED_PATH` 要從這次 `/idd-all` 的原始參數與 Phase 0.5 印出的那兩行重新得出，`STOP_MODE` 照抄 Step 0.2 印出的 `→ Stop mode:` 那一行，`MERGED_BRANCH` 照抄 `→ Merged branch:` 那一行（`delete` 或 `keep`；rest mode 也是：Step 0.2 在 `start` 之前跑一次）。rest mode 例外：`REVIEW_YN` 重新取 `rest-queue.py next` 印出的 `review`（這一張還在跑時，再呼叫一次 `next` 會印出同一張與同一個值），不回頭看原始引數；`IN_CHAIN_YN` 是 `no`，`REQUESTED_PATH` 是 `PR`。
 
 檔案在 `$CWD/.claude/.idd/state/`，與 unattended flag 同一個目錄；請確認目標 repo 的 ignore 規則涵蓋它（`scripts/git-ignore-block.sh`）。run-state 超過 24 小時就不算數；Phase 6 結束時刪掉。沒有這個檔，Phase 5c 一律不 merge、不 push。
 
@@ -1935,7 +1935,7 @@ Phase 2 走 meeting 列的 run 不印 Run report 樣板——那些樣板宣稱�
         unattended → see Action items (an attended /idd-plan, or /idd-close)
 ```
 
-報告由模型照實填寫(Plan 填 `/idd-plan` 貼出的 Meeting Plan comment URL,unattended 時用預設文字)。之後照常附上「Phase 6 Action items surface」那一節的 Action items。**順序:先跑 Action items 區塊,再清理**——INTERACTION 遺失時,那個區塊要靠 unattended state file 回推,清掉之後就讀不到(r6 #8、#11)。meeting report 印出後同樣 `clear_unattended "$CWD"`(#123)——跳過 Run report 樣板不代表跳過這個清理(verify r2 #9)。
+報告由模型照實填寫(Plan 填 `/idd-plan` 貼出的 Meeting Plan comment URL,unattended 時用預設文字)。之後照常附上「Phase 6 Action items surface」那一節的 Action items。**順序:先跑 Action items 區塊,再清理**——INTERACTION 遺失時,那個區塊要靠 unattended state file 回推,清掉之後就讀不到(r6 #8、#11)。meeting report 印出後同樣 `clear_unattended "$CWD"`(#123)——跳過 Run report 樣板不代表跳過這個清理(verify r2 #9)。rest mode 不在這裡清：這一張的標記由 `## Rest mode` 第 5 步的 `reset --finish yes` 清掉，meeting 也一樣，不另外 `clear_unattended`。
 
 #### 遠端 CI 紅燈（#465）
 
@@ -2171,8 +2171,8 @@ fi
 | Phase 5c.4 的 `delete-branch` 保留了 branch(PR 讀不到或不符、`origin` 不是這個 repo、tip 不同、有別的 open PR 用到、刪除被拒、是 symbolic ref、切不到預設 branch 或切過去會覆寫未追蹤的檔、被別的 worktree 佔用、open PR 的清單到了筆數上限、刪除前的紀錄寫不進去;push 失敗而讀不到遠端時記 `unknown`),或以 3 結束 | 不影響 merge 與結案;Phase 6 `Done:` 寫明哪一條保留與原因,不自動重試(#644) |
 
 abort 時:
-- `clear_unattended "$CWD"`（#123 — 絕不留 stale unattended flag 誤導下一個 attended session）
-- `close-stage.py reset --cwd "$CWD" --issue "$N"`（#392 — 不留這次 run 的 run-state 給下一次 run 讀）
+- `clear_unattended "$CWD"`（#123 — 絕不留 stale unattended flag 誤導下一個 attended session；只用在指名 issue 的 run，rest mode 改用下面第三項）
+- `close-stage.py reset --cwd "$CWD" --issue "$N"`（#392 — 不留這次 run 的 run-state 給下一次 run 讀；只用在指名 issue 的 run，rest mode 改用下一項帶 `--rest-token` 的指令）
 - rest mode 不做上面兩項，改用一個指令 `close-stage.py reset --cwd "$CWD" --issue "$N" --rest-token "$TOKEN" --finish yes`：它拿著 run 的鎖、先查 token，再刪 run-state、結果檔、gate 的答案檔並清掉標記；以 4 結束時什麼都沒刪（標記也還在），這一次的呼叫就此結束
 - 例外（#602 r2）：`stop_replaced`（gate 或 `next` 帶 `replaced: true`）不跑上面的清理。那時 run-state 與 unattended 旗標屬於取代它的那一次 run，刪掉會讓那一次 run 也停下；只回報 `Stopped:` 與原因
 - TaskList 標記當前 phase 為 in_progress(不要 mark completed)

@@ -116,6 +116,13 @@ def owns(st, token):
     return isinstance(stored, str) and hmac.compare_digest(stored, digest(token))
 
 
+def held(st, root, token):
+    """True when `st` is a state the helpers can use for the run whose working tree is `root`, and `token` is its token:
+    the session that gives the token holds the run. How long ago the run last wrote does not matter here: a run that
+    has written nothing for 24 hours is still there until a new start replaces it. The one judgment of both helpers."""
+    return usable(st, root) and owns(st, token)
+
+
 # ── the lock of a run ──────────────────────────────────────────────────────
 
 class Held(Exception):

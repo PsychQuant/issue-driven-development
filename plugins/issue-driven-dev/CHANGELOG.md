@@ -105,12 +105,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY`,
   `GIT_ALTERNATE_OBJECT_DIRECTORIES`), which `start` refuses. `start` also refuses an `origin` whose fetch or push
   URL does not name the repository (the close stage's check, now one function in `lib/ghread.py`) and an
-  `IDD_STOP_LOG` inside the working tree, and writes its state only after its output was written. A token given for
-  the directory of an issue whose run has ended or cannot be read is refused; `init` compares the token before the
-  review flag. `close-stage.py reset --finish yes` is the whole clean-up of an issue in one command under the run's
+  `IDD_STOP_LOG` inside the working tree (a relative one too, and the default file when it is unset), and writes its
+  state only after its output was written. A token given for the directory of an issue whose run has ended or cannot
+  be read is refused; `init` compares the token before the review flag, and looks at the place first: in the directory
+  a rest run made for an issue it writes nothing without that run's token, `--rest-root none` included, and exits 4
+  before any usage error. The close stage compares the directory of an issue as a folder (device and inode), so
+  another spelling of it is refused the same way, and the holder's token still holds for a run idle for 24 hours. `close-stage.py reset --finish yes` is the whole clean-up of an issue in one command under the run's
   lock (run state, result, gate answer, unattended marker), and rest mode uses it in place of separate steps.
   `close-stage.py run` finds a merge its own run already made (an interrupted close stage run again) instead of
-  stopping on it. `where` and `here` report a directory that is gone or no longer bound, and the issue is recorded
+  stopping on it; the result written before the merge call holds the verify report and the proposed corrections, a
+  result is written in one step, and a result that cannot be read is kept. `where` and `here` report a directory that is gone or no longer bound, and the issue is recorded
   as stopped.
 - `lib/intent.py` has `open_clarity_rows`, which returns every open clarity row of an issue body;
   `open_clarity_row` returns the first of them, so the close stage reads a body as before (#478).

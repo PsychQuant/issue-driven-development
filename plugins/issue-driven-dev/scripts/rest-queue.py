@@ -23,8 +23,8 @@ start   begins a run and prints the list and the token of the run. A run whose l
         origin at C and the review flag (which a later start can add to the run and cannot drop from it). The working tree at C is not
         used: it can be on any branch, with changes, and worked in while the run goes. It begins no run (exit 3) while a
         git variable that names a repository location is set (GIT_LOCATION_VARS), when a fetch or push URL of origin at
-        C does not name O/R (ghread.origin_mismatch, the close stage's check), or when IDD_STOP_LOG names a file below
-        C; and it writes the state only after its whole output was written, so that a token nobody got never counts.
+        C does not name O/R (ghread.origin_mismatch, the close stage's check), or when the record of the verify stop
+        modes would be written below C (IDD_STOP_LOG there or relative, or unset with the default file there); and it writes the state only after its whole output was written, so that a token nobody got never counts.
 next    re-reads the open issues and hands out the first one this run has not handed out yet, in a directory of
         its own: a clone of the URL the run stored, at C/.claude/worktrees/rest-<N>, printed as "dir", made in a
         temporary folder in the folder of the directories, which it holds open, and moved to its place by a move that
@@ -509,7 +509,7 @@ def owned_state(cwd, repo, token, then):
     if st is None and problem.startswith(OTHER_REPO):   # replaced by a run for another repository, which only start --take-over does
         raise Busy(f"the rest run in this working tree is now one for another repository ({problem}): another session replaced "
                    f"this run with start --take-over — {then}; end this invocation: no stop, no report, no next")
-    if st is not None and not reststate.owns(st, token):
+    if st is not None and not reststate.held(st, cwd, token):
         raise displaced(then)
     return st
 
@@ -763,8 +763,7 @@ def adopt(flight):
 
 def origin_url(top, repo):
     """The URL of origin at the top of the repository a run starts in, as git reports it there (reststate.ORIGIN_ARGS,
-    the one reading of both helpers); a path relative to that repository is taken as its real path, which the clone of
-    an issue, made elsewhere, can reach. Stop when git reports none or more than one, or when a fetch or push URL of
+    the one reading of both helpers). Stop when git reports none or more than one, or when a fetch or push URL of
     that origin does not name `repo` (ghread.origin_mismatch, the check the close stage makes before a merge): the
     issues are read from `repo`, and every directory would be cloned from, and pushed to, that origin."""
     got = reststate.origins(top)
@@ -776,10 +775,32 @@ def origin_url(top, repo):
     if bad:
         raise Stop(f"origin of this repository does not name {repo}, the repository whose issues the run reads: {bad[0]} "
                    f"{bad[1]} — no run is begun; give the command in a clone of {repo}, or set its origin, then start again")
-    url = urls[0]
-    if "://" not in url and not os.path.isabs(url) and os.path.exists(os.path.join(top, url)):
-        url = os.path.realpath(os.path.join(top, url))
-    return url
+    return urls[0]   # it names `repo`: a URL of GitHub, or under the test suite an absolute path (ghread.origin_mismatch)
+
+
+STOP_LOG_DEFAULT = os.path.join("~", ".claude", ".idd", "stop-mode-runs.jsonl")   # scripts/stop-mode-log.py, when unset
+
+
+def below(path, top):
+    """True when a folder on `path`, as it is written or with its links followed, is the folder `top`: compared as folders
+    (device and inode), so that another spelling of that folder — letter case on a file system that does not tell it
+    apart — counts too. The file itself need not be there."""
+    try:
+        t = os.stat(top)
+    except (OSError, ValueError):
+        return False
+    for p in (os.path.abspath(path), os.path.realpath(path)):
+        while True:
+            try:
+                s = os.stat(p)
+                if (s.st_dev, s.st_ino) == (t.st_dev, t.st_ino):
+                    return True
+            except (OSError, ValueError):
+                pass
+            if os.path.dirname(p) == p:
+                break
+            p = os.path.dirname(p)
+    return False
 
 
 def pinned_run(fd, cmd):
@@ -1125,9 +1146,15 @@ def cmd_start(argv):
                    "issues one at a time")
     top = ensure_top(cwd)   # before anything is written, the state folder included
     log = os.environ.get("IDD_STOP_LOG")
-    if log and any(p == top or p.startswith(top + os.sep) for p in (os.path.abspath(log), os.path.realpath(log))):
-        raise Stop(f"IDD_STOP_LOG names a file below this working tree ({one_line(log, 120)}): the record of the verify stop "
-                   "modes would be written there — no run is begun; point it outside the repository, then start again")
+    if log and not os.path.isabs(log):   # the close stage of each issue resolves it in the directory of the issue
+        raise Stop(f"IDD_STOP_LOG is a relative path ({one_line(log, 120)}): the close stage of each issue would resolve it "
+                   "in the directory of the issue, below this working tree — no run is begun; give it an absolute path "
+                   "outside the repository, then start again")
+    if below(log or os.path.expanduser(STOP_LOG_DEFAULT), top):
+        what = (f"IDD_STOP_LOG names a file below this working tree ({one_line(log, 120)})" if log else
+                f"the default record of the verify stop modes ({STOP_LOG_DEFAULT}) is below this working tree")
+        raise Stop(f"{what}: the record of the verify stop modes would be written there — no run is begun; point "
+                   "IDD_STOP_LOG outside the repository, then start again")
     ensure_ignored(cwd)   # before anything is read or written
     lock_run(cwd, True)
     st, problem = read_state(cwd, repo)

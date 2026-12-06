@@ -18,7 +18,9 @@ Subcommands
         (#595), an empty round record, and whether the run deletes its branch after the merge (#644).
         For an issue of a rest run, R is the directory the run was started in and K its token: C must be
         the directory of the issue at R, bound to it, and K the token of that run (exit 4 otherwise:
-        another session has the run).
+        another session has the run). C is looked at first: when it is the directory that a rest run made for
+        N (compared as a folder, however it is spelt), init writes nothing there without the token of that
+        run, with R none as well, and exits 4 before any usage error.
         Every value is required: a value lost between tool calls is a usage
         error (64), never a silent "no" (#392 verify r2 #3).
   gate  --cwd C --repo O/R --issue N --sha SHA [--base SHA]
@@ -47,8 +49,9 @@ Subcommands
         A merge this run already made is found, not made again: when the result at C was
         written by the same run (its run_id) and says merged, or says a merge was started
         (merge_attempted true) and GitHub has the pull request merged at the verified
-        commit, run answers merged; when that pull request cannot be read it stops and
-        keeps the result.
+        commit, run answers merged; when that pull request cannot be read, or is merged
+        without a merge commit yet, it stops and keeps the result, and so it does with a
+        result that cannot be read. Each result is written in one step.
         Exit 0 merged/pushed, 3 stopped (reason in the JSON, including any
         error), 64 usage.
   gate and next take --rest-token K as well: for an issue of a rest run they write the round record and the
@@ -553,6 +556,26 @@ def cmd_init(argv):
     keys = ["--cwd", "--repo", "--issue", "--path", "--requested-path", "--interaction", "--branch",
             "--default", "--review", "--in-chain", "--stop", "--merged-branch", "--rest-root", "--rest-token"]
     a = parse(argv, {k: "value" for k in keys})
+    cwd0, issue0 = raw_flag(argv, "--cwd"), raw_flag(argv, "--issue")
+    if cwd0 and os.path.isdir(cwd0) and re.match(r"^[0-9]+$", issue0 or ""):
+        # The place first (#478): in the directory that a rest run made for this issue nothing is written without the
+        # token of that run, whatever else this call gives or lacks (read from the command line as it is, before it is
+        # parsed: a value lost on the way, an empty one included, gets 4 here, not 64).
+        cwd0, n0 = os.path.realpath(cwd0), int(issue0)
+        at = rest_root_of(cwd0, n0)
+        if at:
+            try:
+                with rest_lock(at):
+                    why = displaced_in(cwd0, n0, raw_flag(argv, "--rest-token"))
+            except Busy as exc:
+                why = str(exc)
+            except Stop as exc:
+                print(f"close-stage: {exc}", file=sys.stderr)
+                return 3
+            if why:
+                print(f"close-stage: {why} — no run state is written; {ended_here(n0, raw_flag(argv, '--rest-token'))}",
+                      file=sys.stderr)
+                return 4
     if a is None or not common_ok(a) or any(k not in a for k in keys):
         return usage("init needs every one of: " + " ".join(keys) + " (each with a value)")
     if (a["--rest-root"] == "none") != (a["--rest-token"] == "none"):
@@ -609,8 +632,43 @@ def cmd_init(argv):
         except Stop as exc:
             print(f"close-stage: {exc}", file=sys.stderr)
             return 3
-    else:   # by the place alone: the run of the issue recorded here before is the one this init replaces
-        word, place = by_place(cwd, n)
+    at = rest_root_of(cwd, n)   # with none: the run that made this place, if any, checks its token (none) under its lock
+    try:
+        with (rest_lock(at) if at else contextlib.nullcontext()):
+            why = displaced_in(cwd, n, None) if at else ""
+            if why:
+                print(f"close-stage: {why} — no run state is written; {ended_here(n, None)}", file=sys.stderr)
+                return 4
+            return init_by_place(a, cwd, n, root)
+    except Busy as exc:
+        print(f"close-stage: {exc} — no run state is written; end this invocation: no record, no stop, no report",
+              file=sys.stderr)
+        return 4
+    except Stop as exc:
+        print(f"close-stage: {exc}", file=sys.stderr)
+        return 3
+
+
+def raw_flag(argv, flag):
+    """The value right after `flag` on the command line when the flag is there once; None otherwise. For the place
+    check of init, which comes before the command line is parsed."""
+    at = [i for i, x in enumerate(argv) if x == flag]
+    return argv[at[0] + 1] if len(at) == 1 and at[0] + 1 < len(argv) else None
+
+
+def ended_here(n, token):
+    """What init says to do after it refused at the place of the directory of issue n."""
+    if token_given(token):
+        return "end this invocation: no record, no stop, no report"
+    return (f"this directory is the one a rest run that has not ended made for #{n}, and the issue is that run's: end this "
+            "invocation (no record, no stop, no report). When you named the issue yourself, end that rest run first (give "
+            "/idd-all without an issue to resume it, or call rest-queue.py report), or run the issue in another clone")
+
+
+def init_by_place(a, cwd, n, root):
+    """init with --rest-root none: by the place alone — the run of the issue recorded here before is the one this init
+    replaces."""
+    word, place = by_place(cwd, n)
     if word == "elsewhere":
         # no run state is written: the pipeline of this issue is running in the wrong place (#478)
         return usage(f"a rest run has #{a['--issue']} in flight in a directory of its own: {place} — run the pipeline of the "
@@ -691,14 +749,26 @@ def same_dir(a, b):
     return (x.st_dev, x.st_ino) == (y.st_dev, y.st_ino)
 
 
+def place_of(cwd, n):
+    """R when the folder --cwd is the place R/.claude/worktrees/rest-<n> of the directory of issue n of a run whose
+    working tree is R; None otherwise. R is the folder three levels above --cwd, and that place is compared with --cwd as
+    folders (same_dir): another spelling of the same folder (letter case on a file system that does not tell it apart, a
+    firmlink) is the same place, and is checked as the place is."""
+    d = os.path.abspath(cwd)
+    r = os.path.dirname(os.path.dirname(os.path.dirname(d)))
+    if r == d or not same_dir(os.path.join(r, ".claude", "worktrees", f"rest-{int(n)}"), d):
+        return None
+    return r
+
+
 def rest_root_of(cwd, n):
-    """The working tree R of the rest run whose directory of issue n this --cwd is (R/.claude/worktrees/rest-<n>), when
-    a state folder is there; None otherwise."""
-    place = reststate.run_of(cwd)
-    if not place or place[1] != n:
+    """The working tree R of the rest run whose directory of issue n this --cwd is (place_of), when a state folder is
+    there; None otherwise."""
+    r = place_of(cwd, n)
+    if not r:
         return None
     try:
-        return place[0] if os.path.isdir(state_dir(place[0])) else None
+        return r if os.path.isdir(state_dir(r)) else None
     except Stop:
         return None
 
@@ -750,14 +820,16 @@ def displaced_in(cwd, n, token):
         cannot be read): a token given for it is the token of no run, and is refused; without a token the command is
         that of a run that names the issue (/idd-all #n in a directory a rest run left), and goes on.
     Reading the run is never taken for "not a rest directory": a token for a run that is gone does not get through."""
-    place = reststate.run_of(cwd)
-    if not place or place[1] != n:
+    root = place_of(cwd, n)
+    if not root:
+        return ""
+    if token_given(token) and holds_issue(root, n, cwd, token):   # whenever the run last wrote (reststate.held)
         return ""
     try:
-        word, rest = rest_state(place[0])
+        word, rest = rest_state(root)
     except Stop:
         word, rest = "unreadable", None
-    made = word == "ok" and any(a["issue"] == n and a.get("dir") == cwd for a in rest["attempts"])
+    made = word == "ok" and any(a["issue"] == n and made_at(a, cwd) for a in rest["attempts"])
     if made:
         if reststate.owns(rest, token):
             return ""
@@ -770,6 +842,24 @@ def displaced_in(cwd, n, token):
                 "(it ended with its report, another run replaced it, or its state cannot be read): another session has "
                 "taken the rest run over (start --take-over) and ended it, or the token is of no run")
     return ""
+
+
+def made_at(attempt, cwd):
+    """True when the run recorded the directory of this attempt at --cwd: the same folder, however it is spelt."""
+    d = attempt.get("dir") if isinstance(attempt, dict) else None
+    return isinstance(d, str) and bool(d) and same_dir(d, cwd)
+
+
+def holds_issue(root, n, cwd, token):
+    """True when the run at `root`, read as it is, made --cwd the directory of issue n and `token` is its token
+    (reststate.held, the judgment rest-queue.py makes for its own commands): a run that has written nothing for 24 hours
+    is still that session's until a new start replaces it."""
+    try:
+        kind, st = reststate.read(os.path.join(state_dir(root), reststate.STATE_NAME))
+    except Stop:
+        return False
+    return kind == "ok" and reststate.held(st, root, token) \
+        and any(isinstance(a, dict) and a.get("issue") == n and made_at(a, cwd) for a in st["attempts"])
 
 
 UNATTENDED_SH = os.path.join(HERE, "lib", "unattended-state.sh")   # the plugin's one implementation of the marker
@@ -1427,9 +1517,9 @@ def pr_base(cwd, repo, default, sha):
 
 
 def write_result(cwd, n, result):
+    """Write the result in one step (write_result_atomic): a process that dies halfway leaves no result half written."""
     os.makedirs(state_dir(cwd), exist_ok=True)
-    with open(result_path(cwd, n), "w", encoding="utf-8") as fh:
-        json.dump(result, fh, ensure_ascii=False)
+    write_result_atomic(cwd, n, result)
 
 
 def earlier_merge(cwd, n, repo, run_id):
@@ -1442,7 +1532,12 @@ def earlier_merge(cwd, n, repo, run_id):
         kind, prior = reststate.read(result_path(cwd, n))
     except Stop:
         return None
-    if kind != "ok" or not isinstance(prior, dict) or not isinstance(run_id, str) or prior.get("run_id") != run_id:
+    if kind == "none":
+        return None
+    if kind != "ok" or not isinstance(prior, dict):   # it may be the record of a merge: kept, and the run stops
+        return "unknown", ("the result at this --cwd cannot be read: it may be the record of a merge an earlier close stage "
+                           "made — the result is kept; check the pull request of the issue, then remove the result file")
+    if not isinstance(run_id, str) or prior.get("run_id") != run_id:
         return None
     if prior.get("status") == "merged":
         return "merged", prior
@@ -1461,6 +1556,9 @@ def earlier_merge(cwd, n, repo, run_id):
         found = {k: v for k, v in prior.items() if k not in ("status", "reason", "merge_attempted")}
         return "merged", dict(found, status="merged", merge_sha=merge_sha, merged_at=view.get("mergedAt"), done_at=iso(now()),
                               found_after_interruption=True)
+    if view.get("state") == "MERGED" and view.get("headRefOid") == sha:
+        return "unknown", (f"PR #{pr} is merged at the commit an earlier close stage of this run verified ({sha[:7]}), but "
+                           "GitHub gives no merge commit yet — the result is kept; run the close stage again in a moment")
     if view.get("state") == "MERGED":
         return "unknown", (f"PR #{pr} is merged, but not at the commit an earlier close stage of this run verified "
                            f"({sha[:7]}) — the result is kept; check the PR")
@@ -1569,7 +1667,10 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None):
 
     held = guard() if guard else None   # the token of the rest run, read again under its lock (#478)
     try:
-        partial.update({"pr": pr["number"], "pr_url": pr.get("url"), "verified_sha": sha, "merge_attempted": True})
+        partial.update({"pr": pr["number"], "pr_url": pr.get("url"), "verified_sha": sha, "reviewed_base": base,
+                        "verify_url": gate.get("verify_url"), "ci": ci, "local_ci": local,
+                        "low_in_scope": gate.get("low_in_scope") or 0, "default": default, **remote,
+                        "merge_attempted": True})   # what a merge found from it reports (#478)
         # Written before the merge call: if this process dies after GitHub merged, the
         # result still says a merge may have happened (r4 #34).
         write_result(cwd, n, dict(partial, status="stopped",
@@ -1706,7 +1807,10 @@ def cmd_run(argv):
                     except (OSError, Stop):
                         pass
                 elif earlier[0] == "merged" and earlier[1].get("found_after_interruption"):
-                    write_result(cwd, n, earlier[1])   # a merge is recorded whatever the token is by then; here it is still the run's
+                    try:   # a merge is recorded whatever the token is by then; here it is still the run's
+                        write_result(cwd, n, earlier[1])
+                    except (OSError, Stop) as exc:   # answered merged all the same, as a merge made in this call is
+                        earlier = ("merged", dict(earlier[1], result_file=f"not written: {exc}"))
     except Stop as exc:   # the lock is held beyond the wait, or cannot be taken: nothing is written either
         why = f"{exc}, so the token cannot be checked"
     except OSError as exc:
@@ -1765,6 +1869,7 @@ def cmd_run(argv):
         check_issue_authors(repo, meta)
         check_others(me, since, comments, meta)
         corrections = check_intent(repo, n, st, comments, issue)
+        partial["proposed_corrections"] = corrections   # in the result written before the merge call too
         if st.get("path") == "PR":
             result = run_pr(st, cwd, repo, n, timeout, grace, partial, guard)
         elif st.get("path") == "direct-commit":
