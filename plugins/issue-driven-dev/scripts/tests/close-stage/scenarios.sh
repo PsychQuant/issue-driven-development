@@ -2928,6 +2928,24 @@ assert_eq "a merged result of another run: not answered from (the run merges ane
 pr_scenario earlier-unreadable; earlier_result attempted; echo 1 > "$S/gh/earlier-pr.rc"; cp "$C/.claude/.idd/state/idd-all-result-7.json" "$S/result-before.json"; run_stage
 stop_case "a merge started by this run, the PR unreadable now" "it may be merged"
 assert_true "a merge started by this run, the PR unreadable now: the result is as it was" 'cmp -s "$S/result-before.json" "$C/.claude/.idd/state/idd-all-result-7.json"'
+pr_scenario earlier-full; report_corrections; printf 'cp "%s" "%s"\n' "$C/.claude/.idd/state/idd-all-result-7.json" "$S/during.json" > "$S/gh/on-merge.sh"; run_stage
+FIRST_URL=$(printf '%s' "$OUT" | field verify_url)
+rm -f "$S/gh/on-merge.sh"; cp "$S/during.json" "$C/.claude/.idd/state/idd-all-result-7.json"
+printf '{"state": "MERGED", "mergeCommit": {"oid": "%s"}, "mergedAt": "2026-12-07T00:00:00Z", "headRefOid": "%s"}' "$(printf 'c%.0s' $(seq 1 40))" "$SHA" > "$S/gh/earlier-pr.json"
+run_stage
+assert_exit "a merge found after an interruption: run exits 0" 0 "$RC"
+assert_true "a merge found after an interruption: the first run named a verify report" '[ -n "$FIRST_URL" ] && [ "$FIRST_URL" != "None" ]'
+assert_eq "a merge found after an interruption: answers merged with the verify report and the proposed correction of the result written before the merge" "merged|$FIRST_URL|1|1" "$(printf '%s' "$OUT" | field status)|$(printf '%s' "$OUT" | field verify_url)|$(printf '%s' "$OUT" | field proposed_corrections)|$(merged_calls)"
+pr_scenario earlier-no-merge-commit; earlier_result attempted
+printf '{"state": "MERGED", "mergeCommit": null, "mergedAt": "2026-12-07T00:00:00Z", "headRefOid": "%s"}' "$SHA" > "$S/gh/earlier-pr.json"
+cp "$C/.claude/.idd/state/idd-all-result-7.json" "$S/result-before.json"; run_stage
+stop_case "a merge started by this run, merged at the verified commit without a merge commit yet" "no merge commit yet"
+assert_eq "a merge without a merge commit yet: asks GitHub to merge nothing" "0" "$(merged_calls)"
+assert_true "a merge without a merge commit yet: the result is as it was" 'cmp -s "$S/result-before.json" "$C/.claude/.idd/state/idd-all-result-7.json"'
+pr_scenario earlier-not-json; printf 'not json' > "$C/.claude/.idd/state/idd-all-result-7.json"; cp "$C/.claude/.idd/state/idd-all-result-7.json" "$S/result-before.json"; run_stage
+stop_case "a result that cannot be read" "cannot be read"
+assert_eq "a result that cannot be read: asks GitHub to merge nothing" "0" "$(merged_calls)"
+assert_true "a result that cannot be read: the result is as it was" 'cmp -s "$S/result-before.json" "$C/.claude/.idd/state/idd-all-result-7.json"'
 pr_scenario earlier-partial-run-id; printf 'cp "%s" "%s"\n' "$C/.claude/.idd/state/idd-all-result-7.json" "$S/during.json" > "$S/gh/on-merge.sh"; run_stage
 assert_eq "the result written before the merge call names the run" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["run_id"])' "$C/.claude/.idd/state/idd-all-run-7.json")|True" "$(field run_id < "$S/during.json")|$(field merge_attempted < "$S/during.json")"
 

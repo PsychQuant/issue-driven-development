@@ -1114,6 +1114,27 @@ IDD_STOP_LOG="$T/log.jsonl" rq start --cwd "$T" --repo "$REPO" --path PR --revie
 assert_exit "stop-mode record: IDD_STOP_LOG below the working tree: start exits 3" 3 "$rc"
 assert_output_grep "stop-mode record: and its reason line names IDD_STOP_LOG" "IDD_STOP_LOG names a file below this working tree" "$S/err"
 assert_true "stop-mode record: and no run state is written" '[ ! -e "$(state_file)" ]'
+new stop-log-relative 5
+IDD_STOP_LOG="log.jsonl" rq start --cwd "$T" --repo "$REPO" --path PR --review no > /dev/null 2> "$S/err"; rc=$?
+assert_exit "stop-mode record: a relative IDD_STOP_LOG: start exits 3" 3 "$rc"
+assert_output_grep "stop-mode record: and its reason line names IDD_STOP_LOG" "IDD_STOP_LOG" "$S/err"
+assert_true "stop-mode record: and no run state is written" '[ ! -e "$(state_file)" ]'
+new stop-log-case 5
+TCASE=$(python3 -c 'import os,sys; t=sys.argv[1]; print(os.path.join(os.path.dirname(t), os.path.basename(t).swapcase()))' "$T")
+if [ "$TCASE" != "$T" ] && [ -d "$TCASE" ]; then
+  IDD_STOP_LOG="$TCASE/log.jsonl" rq start --cwd "$T" --repo "$REPO" --path PR --review no > /dev/null 2> "$S/err"; rc=$?
+  assert_exit "stop-mode record: IDD_STOP_LOG below the working tree in other letter case: start exits 3" 3 "$rc"
+  assert_output_grep "stop-mode record: and its reason line names IDD_STOP_LOG" "IDD_STOP_LOG" "$S/err"
+  assert_true "stop-mode record: and no run state is written" '[ ! -e "$(state_file)" ]'
+else
+  echo "  - SKIP stop-mode record in other letter case: this file system tells letter case apart"
+fi
+new stop-log-default 5
+env -u IDD_STOP_LOG HOME="$T" python3 "$RQ" start --cwd "$T" --repo "$REPO" --path PR --review no > /dev/null 2> "$S/err"; rc=$?
+assert_exit "stop-mode record: the default file below the working tree (HOME is it): start exits 3" 3 "$rc"
+assert_output_grep "stop-mode record: and its reason line names the default file" "stop-mode-runs.jsonl" "$S/err"
+assert_true "stop-mode record: and no run state is written" '[ ! -e "$(state_file)" ]'
+new stop-log-outside 5
 IDD_STOP_LOG="$S/log.jsonl" rq start --cwd "$T" --repo "$REPO" --path PR --review no > /dev/null 2>&1; rc=$?
 assert_exit "stop-mode record: IDD_STOP_LOG outside the working tree: start exits 0" 0 "$rc"
 
@@ -1300,7 +1321,7 @@ init() { # review [directory] [rest root] [token] → close-stage.py init for #5
 }
 runstate() { [ -f "${1:-$(dir_of 5)}/.claude/.idd/state/idd-all-run-5.json" ] && echo yes || echo no; }
 # the rest run (its review, the issue in flight) | where init runs | --rest-root | --review | exit | a run state for #5 exists there
-for row in "yes 5 dir T no 64 no" "yes 5 dir T yes 0 yes" "no 5 dir T no 0 yes" "no 5 dir none no 64 no" "no 5 root none no 64 no" "yes 5 root none yes 64 no" "yes 9 root none no 0 yes" "none - root none no 0 yes" "none - root T no 64 no"; do
+for row in "yes 5 dir T no 64 no" "yes 5 dir T yes 0 yes" "no 5 dir T no 0 yes" "no 5 dir none no 4 no" "no 5 root none no 64 no" "yes 5 root none yes 64 no" "yes 9 root none no 0 yes" "none - root none no 0 yes" "none - root T no 64 no"; do
   set -- $row
   new "init-$1-$2-$3-$4-$5" 5 9
   if [ "$1" != none ]; then
@@ -1313,7 +1334,7 @@ for row in "yes 5 dir T no 64 no" "yes 5 dir T yes 0 yes" "no 5 dir T no 0 yes" 
   init "$5" "$AT" "$RR" > /dev/null 2> "$S/err"; rc=$?
   assert_exit "init: rest review $1, #$2 in flight, run in the $3, --rest-root $4, --review $5 exits $6" "$6" "$rc"
   assert_eq "init: and a run state for #5 exists there: $7" "$7" "$(runstate "$AT")"
-  if [ "$4" = none ] && [ "$2" = 5 ]; then
+  if [ "$4" = none ] && [ "$2" = 5 ] && [ "$3" = root ]; then
     assert_output_grep "init: with none and #5 in flight, the message names the directory of #5" "$(dir_of 5)" "$S/err"
   fi
 done
@@ -1344,7 +1365,7 @@ bind_row other-token ':' '"" "$T" "$NO_TOKEN_YET"' 4 none
 bind_row swapped 'mv "$D" "$S/orig"; git clone -q "$T.origin.git" "$D" 2> /dev/null' '' 64 none
 bind_row origin 'git -C "$D" remote set-url origin "$S/elsewhere.git"' '' 64 none
 bind_row other-root 'git_tree "$S/U"; mkdir -p "$S/U/.claude/.idd/state"; cp "$(state_file)" "$S/U/.claude/.idd/state/"' '"" "$S/U"' 64 none   # U holds a copy of the run of T
-bind_row none-after 'init no > /dev/null 2>&1' '"" none' 64 T
+bind_row none-after 'init no > /dev/null 2>&1' '"" none' 4 T
 
 # spec-example: idd-all-rest / review added while an issue is in flight
 crun() { python3 "$CS" run --cwd "$(dir_of 5)" --repo "$REPO" --issue 5 --rest-token "${1:-$(run_token)}" 2>/dev/null; }
@@ -1429,7 +1450,7 @@ done
 init no "" "$T" "$NO_TOKEN_YET" > /dev/null 2>&1; assert_exit "token table: close-stage.py init with a rest root and a token that is not the run's exits 4" 4 "$?"
 assert_eq "token table: and writes no run state" "no" "$(runstate)"
 python3 "$CS" init --cwd "$D" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$T" > /dev/null 2>&1
-assert_exit "token table: close-stage.py init with a rest root and no --rest-token is a usage error" 64 "$?"
+assert_exit "token table: close-stage.py init with a rest root and no --rest-token, at the place of #5, exits 4 (the place comes first)" 4 "$?"
 require "token table: the run state is as it was after close-stage.py init" cmp -s "$S/before.json" "$(state_file)"
 CSCMDS=$(python3 - "$CS" <<'TABLE_PY'
 import runpy, sys
@@ -1479,6 +1500,8 @@ row_setup() { # name what-became-of-it → the scenario: #5 handed out with K, i
     ended) run report > /dev/null 2>&1 ;;
     replaced) run report > /dev/null 2>&1; issues 9; run start --path PR --review no > /dev/null 2>&1; run next > /dev/null 2>&1 ;;
     notjson) printf 'not json' > "$(state_file)" ;;
+    heldrecorded) run record --issue 5 --reason x > /dev/null 2>&1; run next > /dev/null 2>&1 ;;
+    idle) python3 -c 'import json,sys,datetime; p=sys.argv[1]; s=json.load(open(p)); s["updated_at"]=(datetime.datetime.now(datetime.timezone.utc)-datetime.timedelta(hours=25)).strftime("%Y-%m-%dT%H:%M:%SZ"); json.dump(s,open(p,"w"))' "$(state_file)" ;;
   esac
   snap "$1"
 }
@@ -1494,7 +1517,7 @@ with_k() { # command → it, given K (in the directory of #5 for here and the co
     run) python3 "$CS" run --cwd "$D" --repo "$REPO" --issue 5 --rest-token "$K" ;;
   esac
 }
-for row in "holds goes" "taken refused" "recorded refused" "stopped refused" "reported refused" "replaced refused" "notjson refused"; do
+for row in "holds goes" "taken refused" "recorded refused" "stopped refused" "reported refused" "replaced refused" "notjson refused" "idle goes"; do
   set -- $row; what=$1; want=$2
   row_setup "taken-table-$what" "$what"
   for c in next where record stop report here init reset gate run; do
@@ -1517,7 +1540,7 @@ without() { # command → it, without a token, in the directory of #5 (as /idd-a
     run) python3 "$CS" run --cwd "$D" --repo "$REPO" --issue 5 ;;
   esac
 }
-for row in "holds refused" "ended goes" "replaced goes"; do
+for row in "holds refused" "heldrecorded refused" "ended goes" "replaced goes" "idle goes"; do
   set -- $row; what=$1; want=$2
   row_setup "named-table-$what" "$what"
   for c in init reset gate run; do
@@ -1532,6 +1555,52 @@ for row in "holds refused" "ended goes" "replaced goes"; do
     fi
   done
 done
+
+# spec-example: idd-all-rest / another spelling of the directory of an issue is the same directory
+spelt() { # how → the directory of #5 spelt that way, or nothing when this system cannot spell it so
+  local d; d=$(dir_of 5)
+  case "$1" in
+    claude) d=$(printf '%s' "$d" | sed 's#/\.claude/worktrees/#/.CLAUDE/worktrees/#') ;;
+    tree) d=$(python3 -c 'import os,sys; t,d=sys.argv[1:3]; c=os.path.join(os.path.dirname(t), os.path.basename(t).swapcase()); print(c + d[len(t):] if c != t else "")' "$T" "$(dir_of 5)") ;;
+    data) d="/System/Volumes/Data$d" ;;
+  esac
+  [ -n "$d" ] && [ "$d" != "$(dir_of 5)" ] && [ -d "$d" ] && [ "$(cd "$d" && pwd -P)" != "" ] && printf '%s' "$d"
+}
+for how in claude tree data; do
+  row_setup "spelt-taken-$how" taken
+  DV=$(spelt "$how")
+  if [ -z "$DV" ]; then echo "  - SKIP another spelling ($how): this system cannot spell the directory of #5 so"; continue; fi
+  for c in init reset gate run; do
+    restore "spelt-taken-$how"; before=$(fp)
+    case "$c" in
+      init) init no "$DV" "$T" "$K" ;;
+      reset) python3 "$CS" reset --cwd "$DV" --issue 5 --finish yes --rest-token "$K" ;;
+      gate) python3 "$CS" gate --cwd "$DV" --repo "$REPO" --issue 5 --sha "$SHA40" --write-answer yes --rest-token "$K" ;;
+      run) python3 "$CS" run --cwd "$DV" --repo "$REPO" --issue 5 --rest-token "$K" ;;
+    esac > "$S/out" 2> "$S/err"; rc=$?
+    assert_true "another spelling ($how), taken over: $c with the earlier token exits with a code other than 0" '[ "$rc" != 0 ]'
+    assert_eq "another spelling ($how), taken over: and $c changes nothing" "$before" "$(fp)"
+  done
+  row_setup "spelt-held-$how" holds
+  for c in init reset; do
+    restore "spelt-held-$how"; before=$(fp)
+    case "$c" in
+      init) init no "$DV" none ;;
+      reset) python3 "$CS" reset --cwd "$DV" --issue 5 --finish yes ;;
+    esac > "$S/out" 2> "$S/err"; rc=$?
+    assert_true "another spelling ($how), a named run while the run holds #5: $c without a token exits with a code other than 0" '[ "$rc" != 0 ]'
+    assert_eq "another spelling ($how), a named run while the run holds #5: and $c changes nothing" "$before" "$(fp)"
+  done
+done
+# init looks at the place first: in the directory of #5, a call that is wrong in another way gets 4, not a usage error
+row_setup "init-place-first" taken
+restore "init-place-first"; before=$(fp)
+python3 "$CS" init --cwd "$D" --repo "" --issue 5 --path PR --requested-path PR --interaction unattended --branch idd/5-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none > /dev/null 2>&1
+assert_exit "init at the place of #5, taken over, with an empty --repo and no token: exits 4" 4 "$?"
+assert_eq "init at the place of #5: and changes nothing" "$before" "$(fp)"
+python3 "$CS" init --cwd "$D" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch idd/5-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token "$K" > /dev/null 2>&1
+assert_exit "init at the place of #5, taken over, with the earlier token and the rest root lost: exits 4" 4 "$?"
+assert_eq "init at the place of #5: and changes nothing" "$before" "$(fp)"
 
 # spec-example: idd-all-rest / init refuses an earlier token before it looks at the review flag
 new init-token-first 5 9
@@ -1775,6 +1844,14 @@ L_HERE5=$(printf '%s\n' "$RECORD5" | grep -n -F 'rest-queue.py" here' | head -1 
 assert_true "skill: and that here is in the same block, before it" "[ ${L_HERE5:-0} -gt 0 ] && [ ${L_HERE5:-0} -lt ${L_CLR:-0} ]"
 assert_grep "skill: a here that exits 1 there neither clears the marker nor runs the pipeline" "不清標記" "$(printf '%s\n' "$RECORD5" | grep -F '以 1 結束')"
 assert_eq "skill: no line of the rest section clears a marker in another way" "0" "$(printf '%s\n' "$REST" | grep -c 'clear_unattended "')"
+# every other line of the skill that clears the marker says that rest mode does not, but for the attended branch of
+# Step 0.5, which a rest run (unattended) does not take
+assert_eq "skill: every line that clears the marker outside the rest section names rest mode" "" \
+  "$(grep -n 'clear_unattended "' "$SKILL" | grep -v 'rest mode' | grep -v -E '^[0-9]+:  clear_unattended "\$CWD"$')"
+assert_eq "skill: and the one line left is the attended branch of Step 0.5" "else" \
+  "$(grep -B1 -E '^  clear_unattended "\$CWD"$' "$SKILL" | head -1 | tr -d ' ')"
+assert_grep "skill: the step that records the issue goes on to record when its reset exits 3" "清理的 \`reset\` 以 3 結束" "$(printf '%s\n' "$FLOW" | awk '/^5\. /{f=1} f')"
+assert_grep "skill: Step 0.5.1 ends the invocation on a reset that exits 4, in a run that names the issue too" "不論 rest mode 或指名 issue 的 run" "$(awk '/^#### Step 0.5.1:/{f=1} f&&/^#### Step 0.6/{exit} f' "$SKILL")"
 assert_grep "skill: the clean-up of Phase 6 names reset --finish yes for rest mode" 'rest mode 不在這裡 reset：改在下面 Cleanup 那一步，用一個指令 `reset --cwd "$CWD" --issue "$N" --rest-token "$TOKEN" --finish yes`' "$(cat "$SKILL")"
 assert_grep "skill: and so does the abort duty" 'rest mode 不做上面兩項，改用一個指令 `close-stage.py reset --cwd "$CWD" --issue "$N" --rest-token "$TOKEN" --finish yes`' "$(cat "$SKILL")"
 assert_grep "skill: Step 0.7 says that in rest mode an init that does not exit 0 does not let the issue go on" '[ "$rc" = 0 ] || [ "$REST_ROOT_OR_NONE" = none ] || {' "$(awk '/^#### Step 0.7:/{f=1} f&&/^### Phase 1/{exit} f' "$SKILL")"
@@ -1832,7 +1909,7 @@ assert_grep "skill: and the directory of the issue" '--cwd "$CWD"' "$HEREBLOCK"
 refute_grep "skill: and does not change the directory" 'cd ' "$HEREBLOCK"
 assert_grep_re "skill: step 4 says to run here again before Phase 2, Phase 3, Phase 4, Phase 5 and Phase 6" 'Phase 2[^。]*Phase 3[^。]*Phase 4[^。]*Phase 5[^。]*Phase 6[^。]*here' "$RUN4"
 assert_grep "skill: the step that records runs here first" "再跑一次第 4 步的 \`here\`" "$(printf '%s\n' "$FLOW" | awk '/^5\. /{f=1} f' | sed -n '1p')"
-assert_grep "skill: and ends the invocation on 4" "\`here\` 以 4 結束：照下面「整個 run 停下」的最後一列結束這一次的呼叫" "$(printf '%s\n' "$FLOW" | awk '/^5\. /{f=1} f')"
+assert_grep "skill: and ends the invocation on 4" "\`here\` 或清理的 \`reset\` 以 4 結束：照下面「整個 run 停下」的最後一列結束這一次的呼叫" "$(printf '%s\n' "$FLOW" | awk '/^5\. /{f=1} f')"
 assert_grep "skill: and that a here that fails on the current directory stops the whole run" "整個 run 停下" "$(printf '%s\n' "$RUN4" | grep -F '目前的目錄')"
 for sub in start next where record stop report; do
   assert_grep "skill: the $sub invocation is given the directory the run was started in" '--cwd "$REST_ROOT"' "$(printf '%s\n' "$REST" | grep -F "rest-queue.py\" $sub")"
@@ -1852,6 +1929,33 @@ assert_grep "skill: and taken over only when the user asks" '使用者說要接�
 refute_grep "skill: no permission to take a run over because this invocation lost its token" "後來把 token 弄丟了" "$(cat "$SKILL")"
 STEP07=$(awk '/^#### Step 0.7:/{f=1} f&&/^#### Step 0.8|^### Phase 1/{exit} f' "$SKILL")
 assert_grep "skill: Step 0.7 ends the invocation when init exits 4" '[ "$rc" != 4 ] || {' "$STEP07"
+# the block itself, run in a shell that has only the values the block names: init's code 4 ends it, whichever shell
+# variables of rest mode were lost; any other code ends it in rest mode and lets a run that names the issue go on
+B07=$(printf '%s\n' "$STEP07" | awk '/^```bash/{f=1; next} f&&/^```/{exit} f')
+STUB="$WORK/step07-stub"; mkdir -p "$STUB/scripts" "$STUB/bin"
+cat > "$STUB/scripts/close-stage.py" <<'STUBEOF'
+import os, sys
+open(os.environ["STUB_LOG"], "a").write(sys.argv[1] + "\n")
+sys.exit(int(os.environ["STUB_RC"]) if sys.argv[1] == "init" else 0)
+STUBEOF
+printf '#!/bin/sh\necho main\n' > "$STUB/bin/gh"; chmod +x "$STUB/bin/gh"
+PYDIR=$(dirname "$(command -v python3)")
+step07() { # init's code [rest root] [token] → the exit code of the block; the commands it ran in $STUB/log
+  : > "$STUB/log"
+  env -i PATH="$STUB/bin:$PYDIR:/usr/bin:/bin" HOME="$WORK" CLAUDE_PLUGIN_ROOT="$STUB" STUB_LOG="$STUB/log" STUB_RC="$1" \
+    N=5 CWD="$WORK/x" GITHUB_REPO=o/r PATH_AXIS=PR REQUESTED_PATH=PR INTERACTION=unattended BRANCH=idd/5-x \
+    REVIEW_YN=no IN_CHAIN_YN=no STOP_MODE=none MERGED_BRANCH=delete REST_ROOT="${2:-}" TOKEN="${3:-}" \
+    bash -c "$B07" > /dev/null 2>&1
+}
+assert_true "skill: the Step 0.7 block was found" '[ -n "$B07" ]'
+step07 4; assert_exit "Step 0.7 block: init exits 4 and every value of rest mode is lost: the block exits 4" 4 "$?"
+assert_eq "Step 0.7 block: and it runs no reset" "init" "$(tr '\n' ' ' < "$STUB/log" | sed 's/ $//')"
+step07 4 /r 0123; assert_exit "Step 0.7 block: init exits 4 in rest mode: the block exits 4" 4 "$?"
+assert_eq "Step 0.7 block: and it runs no reset" "init" "$(tr '\n' ' ' < "$STUB/log" | sed 's/ $//')"
+step07 64 /r 0123; assert_exit "Step 0.7 block: init exits 64 in rest mode: the block exits 64" 64 "$?"
+assert_eq "Step 0.7 block: and it runs no reset" "init" "$(tr '\n' ' ' < "$STUB/log" | sed 's/ $//')"
+step07 64; assert_exit "Step 0.7 block: init exits 64 in a run that names the issue: the run goes on" 0 "$?"
+assert_eq "Step 0.7 block: and it runs reset" "init reset" "$(tr '\n' ' ' < "$STUB/log" | sed 's/ $//')"
 assert_grep "skill: and its reset is given the token of a rest run" '"${REST_TOKEN_ARG[@]}"' "$(printf '%s\n' "$STEP07" | grep -F 'close-stage.py" reset')"
 assert_eq "skill: every close-stage.py reset of the skill names the token of a rest run" "0" "$(grep -F 'close-stage.py' "$SKILL" | grep -F ' reset --cwd' | grep -vc -e '--rest-token' -e 'REST_TOKEN_ARG')"
 assert_eq "skill: no line of the skill holds next --take-over" "0" "$(grep -c 'next --take-over' "$SKILL")"
