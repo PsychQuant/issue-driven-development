@@ -35,6 +35,36 @@ class Stop(Exception):
     """A guardrail did not pass; the message is the reason, reported verbatim."""
 
 
+def no_userinfo(url):
+    """The URL without its user and password part: the messages below are printed and written to the result file.
+    Everything up to the last @ before the path goes: a password can hold an @ itself. An SCP-like address
+    (user@host:path) loses its user part as well."""
+    if "://" in url:
+        return re.sub(r"//[^/]*@", "//", url)
+    return re.sub(r"^[^/]*@(?=[^/@]*:)", "", url)
+
+
+def origin_mismatch(urls, repo):
+    """None when every URL names github.com/<repo> (letter case aside, with or without .git); otherwise (the URL
+    without its user part, what is wrong with it). The one check of origin, for the close stage before it pushes or
+    merges (every fetch and push URL: git pushes to each push URL, r4 #33) and for rest-queue.py start before it
+    begins a run (#478). Under the test suite an absolute local path stands for a URL of github.com, its last two
+    names for <owner>/<name>."""
+    for url in [u.strip() for u in urls if u.strip()]:
+        if TEST and url.startswith("/"):
+            host, path = "github.com", url
+        else:
+            # userinfo may be empty (`https://@github.com/...`, r4 #19)
+            m = re.match(r"^(?:https?://(?:[^@/]*@)?|ssh://(?:[^@/]*@)?|git@)([^/:]+)[:/](.+)$", url)
+            if not m:
+                return no_userinfo(url), "is not a GitHub URL"
+            host, path = m.group(1).lower(), m.group(2)
+        m2 = re.search(r"([^/:]+/[^/]+?)(?:\.git)?/?$", path)
+        if host != "github.com" or not m2 or m2.group(1).lower() != repo.lower():
+            return no_userinfo(url), f"is not github.com/{repo}"
+    return None
+
+
 def now():
     return time.time()
 

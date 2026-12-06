@@ -8,17 +8,18 @@ repository before `start` and after `report` and comparing the two listings. The
   treecheck.py list <tree>    one line per fact: every file and link with its content, every folder, the commit and
                               the branch checked out, the index, the local branches, the tags and the stash
   treecheck.py whole <dir>    the same facts, with nothing left out: every file below the folder, its git directory,
-                              the state folder and the routing log included (the directory of an issue, which no
+                              the state folder included (the directory of an issue, which no
                               command of a rest run writes once it is made)
   treecheck.py same <before> <after>   exit 0 when the second listing is the first one: a rest run fetches nothing in
                               the working tree it was started in, so not even a tag is added
   treecheck.py --self-test    checks that the listing changes when one of those facts changes, and does not change
                               for the places a rest run may write
 
-The places a rest run may write are left out (the closed list of the requirement): the state folder
-(.claude/.idd/state/), the folder of the directories (.claude/worktrees/), the routing log
-(.claude/.idd/routing-stats.jsonl) and the local exclude file. Every other file of git's own folder is listed with
-its content (the index, the refs, packed-refs and FETCH_HEAD among them), and so is every ref.
+The places a rest run may write are left out (the closed list of the requirement, three places): the state folder
+(.claude/.idd/state/), the folder of the directories (.claude/worktrees/) and the local exclude file. Every other file
+is listed with its content, the routing log (.claude/.idd/routing-stats.jsonl) among them: it stays in the directory of
+an issue. Every file of git's own folder is listed with its content (the index, the refs, packed-refs and FETCH_HEAD
+among them), and so is every ref.
 """
 import hashlib
 import os
@@ -27,7 +28,7 @@ import sys
 import tempfile
 
 SKIP_DIRS = (".git", ".claude/.idd/state", ".claude/worktrees")
-SKIP_FILES = (".claude/.idd/routing-stats.jsonl",)
+SKIP_FILES = ()   # the routing log is not one of the three places: a change there is a change
 
 
 def digest_of(path):
@@ -135,7 +136,7 @@ def self_test():
         expect("a stash", True, lambda: (put("a.txt", "st\n"), run("stash")), lambda: (run("stash", "drop"), put("a.txt", "a\n")))
         expect("the state folder", False, lambda: put(".claude/.idd/state/x.json", "{}"), lambda: rm(".claude/.idd/state/x.json"))
         expect("the folder of the directories", False, lambda: put(".claude/worktrees/rest-5/a.txt", "x"), lambda: rm(".claude/worktrees/rest-5/a.txt"))
-        expect("the routing log", False, lambda: put(".claude/.idd/routing-stats.jsonl", "{}\n"), lambda: rm(".claude/.idd/routing-stats.jsonl"))
+        expect("the routing log", True, lambda: put(".claude/.idd/routing-stats.jsonl", "{}\n"), lambda: rm(".claude/.idd/routing-stats.jsonl"))
         expect("the local exclude file", False, lambda: put(".git/info/exclude", "x\n"), lambda: put(".git/info/exclude", ""))
         expect("another file below .claude/.idd", True, lambda: put(".claude/.idd/local.json", "{}"), lambda: rm(".claude/.idd/local.json"))
     for name in failed:

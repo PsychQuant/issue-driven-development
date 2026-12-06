@@ -337,7 +337,7 @@ python3 - "$(state_file)" <<'PY'
 import json, sys, time
 stamp = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
 now = time.time()
-json.dump({"version": 7, "repo": "o/r", "path": "PR", "default": "main", "origin": sys.argv[1][:-len("/.claude/.idd/state/idd-all-rest.json")] + ".origin.git", "review": False, "started_at": stamp(now - 600), "updated_at": stamp(now - 300),
+json.dump({"version": 7, "repo": "o/r", "path": "PR", "default": "main", "origin": sys.argv[1][:-len("/.claude/.idd/state/idd-all-rest.json")] + ".origin/o/r.git", "review": False, "started_at": stamp(now - 600), "updated_at": stamp(now - 300),
            "token_digest": __import__("hashlib").sha256(b"00112233445566778899aabb").hexdigest(),
            "attempts": [{"issue": 5, "handed_at": stamp(now - 500), "outcome": "stopped",
                          "reason": "verify gate\nSECOND-LINE of the issue reason", "recorded_at": stamp(now - 400)},
@@ -597,11 +597,15 @@ wait_tmp 5; mv "$T/.claude/worktrees" "$T/.claude/moved"; ln -s "$S/X" "$T/.clau
 wait "$P"; rc=$?
 assert_exit "a folder replaced during the clone: next exits 3" 3 "$rc"
 assert_eq "a folder replaced during the clone: #5 is recorded as stopped" "stopped" "$(attempt 5 outcome)"
-assert_grep "a folder replaced during the clone: and its reason names the place" "$D" "$(attempt 5 reason)"
+assert_grep "a folder replaced during the clone: and its reason says the folder was moved or replaced" "was moved or replaced" "$(attempt 5 reason)"
 assert_eq "a folder replaced during the clone: the folder the link points at is empty" "" "$(ls -A "$S/X")"
 assert_true "a folder replaced before the clone starts: the temporary folder of #5 is in the moved folder, holding the clone" \
   'ls -d "$T/.claude/moved"/.rest-5-*/.git > /dev/null 2>&1'
+TMPN=$(basename "$(ls -d "$T/.claude/moved"/.rest-5-* 2> /dev/null | head -1)")
+assert_grep "a folder replaced during the clone: its reason names the temporary folder of #5" "$TMPN" "$(attempt 5 reason)"
 rm -f "$T/.claude/worktrees"
+run report > "$S/report.out" 2>&1
+assert_grep "a folder replaced during the clone: the report names that temporary folder under #5" "#5 — the folder of the directories (.claude/worktrees/) or the temporary folder of the clone was moved or replaced while the clone of #5 was made: the clone is in its temporary folder $TMPN" "$(cat "$S/report.out")"
 
 # spec-example: idd-all-rest / a directory is not removed because of its name
 new dir-name 5 9
@@ -656,7 +660,22 @@ here "$S/moved" 5 > /dev/null; assert_exit "here: a moved clone, given where it 
 assert_output_grep "here: and the reason says no rest run has #5 in flight there" "no rest run has #5 in flight" "$S/err"
 here "$D" 5 > /dev/null; assert_exit "here: a moved clone, given as the place of the link: exit 1" 1 "$?"
 assert_output_grep "here: and the reason says a symbolic link is on the way" "symbolic link" "$S/err"
-rm "$D"; mv "$S/moved" "$D"
+rm "$D"
+here "$D" 5 "$T" > /dev/null; assert_exit "here: the directory of #5 after it was removed: exit 1" 1 "$?"
+assert_output_grep "here: and the reason says the directory is not there" "the directory of #5 is not there" "$S/err"
+mv "$S/moved" "$D"
+
+# spec-example: idd-all-rest / where names a directory that is gone
+new where-gone 5 9
+begin; D=$(dir_of 5)
+assert_eq "where: the directory of #5 is printed while it is there" "$D" "$(run where 2> /dev/null)"
+mv "$D" "$S/away"
+run where > "$S/out" 2> "$S/err"; assert_exit "where: after the directory of #5 was moved away: exit 1" 1 "$?"
+assert_output_grep "where: and its reason line says the directory of #5 is not there" "the directory of #5 is not there" "$S/err"
+assert_eq "where: and it prints no directory" "" "$(cat "$S/out")"
+mv "$S/away" "$D"; git -C "$D" remote set-url origin "$S/elsewhere.git"
+run where > /dev/null 2> "$S/err"; assert_exit "where: a directory that is not bound to #5 any more: exit 1" 1 "$?"
+assert_output_grep "where: and its reason line says it is not bound to #5" "is not bound to #5" "$S/err"
 
 # spec-example: idd-all-rest / the token belongs to the run
 new token 5 9
@@ -1011,7 +1030,7 @@ assert_eq "default branch: the run state holds the path and the default branch" 
   "$(python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); print(s["path"] + "|" + s["default"])' "$(state_file)")"
 echo other > "$G/default-branch"; run start --path PR --review no > /dev/null 2>&1
 assert_eq "default branch: a resumed run keeps the one it stored" "trunk" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["default"])' "$(state_file)")"
-assert_eq "default branch: the run state holds the URL of origin at T" "$T.origin.git" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["origin"])' "$(state_file)")"
+assert_eq "default branch: the run state holds the URL of origin at T" "$(origin_of "$T")" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["origin"])' "$(state_file)")"
 
 # spec-example: idd-all-rest / a state copied into another working tree is not used
 new copied 5
@@ -1040,9 +1059,64 @@ git -C "$S/bwork" add b.txt && git -C "$S/bwork" commit -q -m b && git -C "$S/bw
 run start --path PR --review no > /dev/null 2>&1
 git -C "$T" remote set-url origin "$S/B.git"
 run next > /dev/null 2>&1
-assert_eq "origin once: the directory of #5 is a clone of the origin the run started with" "$T.origin.git" "$(git -C "$(dir_of 5)" remote get-url origin 2> /dev/null)"
+assert_eq "origin once: the directory of #5 is a clone of the origin the run started with" "$(origin_of "$T")" "$(git -C "$(dir_of 5)" remote get-url origin 2> /dev/null)"
 assert_eq "origin once: on the commit that origin has" "$(git --git-dir "$T.origin.git" rev-parse main)" "$(git -C "$(dir_of 5)" rev-parse HEAD 2> /dev/null)"
-git -C "$T" remote set-url origin "$T.origin.git"
+git -C "$T" remote set-url origin "$(origin_of "$T")"
+# spec-example: idd-all-rest / the git location variables
+# Scenario: a git location variable stops the start
+for var in none GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG_COUNT; do
+  new "git-env-$var" 5
+  case "$var" in
+    none) want=0; ( run start --path PR --review no ) > /dev/null 2> "$S/err"; rc=$? ;;
+    GIT_CONFIG_COUNT) want=0; ( export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=x.y GIT_CONFIG_VALUE_0=z; run start --path PR --review no ) > /dev/null 2> "$S/err"; rc=$? ;;
+    GIT_WORK_TREE) want=3; ( export GIT_WORK_TREE="$T"; run start --path PR --review no ) > /dev/null 2> "$S/err"; rc=$? ;;
+    GIT_INDEX_FILE) want=3; ( export GIT_INDEX_FILE="$T/.git/index"; run start --path PR --review no ) > /dev/null 2> "$S/err"; rc=$? ;;
+    GIT_OBJECT_DIRECTORY|GIT_ALTERNATE_OBJECT_DIRECTORIES) want=3; ( export "$var=$T/.git/objects"; run start --path PR --review no ) > /dev/null 2> "$S/err"; rc=$? ;;
+    *) want=3; ( export "$var=$T/.git"; run start --path PR --review no ) > /dev/null 2> "$S/err"; rc=$? ;;
+  esac
+  assert_exit "git location variables ($var): start exits $want" "$want" "$rc"
+  if [ "$want" = 3 ]; then
+    assert_output_grep "git location variables ($var): its reason line names the variable" "$var is set in the environment" "$S/err"
+    assert_true "git location variables ($var): no run state is written" '[ ! -e "$(state_file)" ]'
+  fi
+done
+
+# spec-example: idd-all-rest / origin names the repository of the run
+for row in "https://github.com/o/r.git 0" "git@github.com:O/R 0" "https://github.com/o/other.git 3" "push 3"; do
+  set -- $row
+  new "origin-names-$2-$(printf '%s' "$1" | tr -c 'a-zA-Z0-9' '-')" 5
+  if [ "$1" = push ]; then
+    git -C "$T" remote set-url origin https://github.com/o/r.git; git -C "$T" remote set-url --push origin https://github.com/o/other.git
+  else
+    git -C "$T" remote set-url origin "$1"
+  fi
+  run start --path PR --review no > /dev/null 2> "$S/err"; rc=$?
+  assert_exit "origin names the repository ($1): start exits $2" "$2" "$rc"
+  if [ "$2" = 3 ]; then
+    assert_output_grep "origin names the repository ($1): its reason line names the URL" "https://github.com/o/other.git is not github.com/o/r" "$S/err"
+    assert_true "origin names the repository ($1): no run state is written" '[ ! -e "$(state_file)" ]'
+  fi
+done
+
+# spec-example: idd-all-rest / a start whose output cannot be written keeps the run as it was
+new start-out-closed 5 9
+begin; K=$(run_token); cp "$(state_file)" "$S/before.json"
+rq start --cwd "$T" --repo "$REPO" --path PR --review no --take-over >&- 2> "$S/err"; rc=$?
+assert_exit "start output closed: start --take-over exits 3" 3 "$rc"
+assert_output_grep "start output closed: its reason says the output of start could not be written" "the output of start could not be written" "$S/err"
+require "start output closed: the run state is as it was" cmp -s "$S/before.json" "$(state_file)"
+run where --token "$K" > /dev/null 2>&1; rc=$?
+assert_true "start output closed: where with the token of the start before is not refused for it" '[ "$rc" != 4 ]'
+
+# spec-example: idd-all-rest / the stop-mode record is not written into the working tree
+new stop-log-inside 5
+IDD_STOP_LOG="$T/log.jsonl" rq start --cwd "$T" --repo "$REPO" --path PR --review no > /dev/null 2> "$S/err"; rc=$?
+assert_exit "stop-mode record: IDD_STOP_LOG below the working tree: start exits 3" 3 "$rc"
+assert_output_grep "stop-mode record: and its reason line names IDD_STOP_LOG" "IDD_STOP_LOG names a file below this working tree" "$S/err"
+assert_true "stop-mode record: and no run state is written" '[ ! -e "$(state_file)" ]'
+IDD_STOP_LOG="$S/log.jsonl" rq start --cwd "$T" --repo "$REPO" --path PR --review no > /dev/null 2>&1; rc=$?
+assert_exit "stop-mode record: IDD_STOP_LOG outside the working tree: start exits 0" 0 "$rc"
+
 new default-bad 5
 printf -- '--evil\n' > "$G/default-branch"
 run start --path PR --review no > /dev/null 2> "$S/err"; assert_exit "default branch: a name that is not a branch name exits 3" 3 "$?"
@@ -1110,7 +1184,7 @@ mkdir -p "$T/.claude/.idd/state"
 python3 - "$(state_file)" <<'PY'
 import json, sys, time
 s = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-json.dump({"version": 7, "repo": "o/r", "path": "PR", "default": "main", "origin": sys.argv[1][:-len("/.claude/.idd/state/idd-all-rest.json")] + ".origin.git", "review": False, "started_at": s, "updated_at": s, "stop": None,
+json.dump({"version": 7, "repo": "o/r", "path": "PR", "default": "main", "origin": sys.argv[1][:-len("/.claude/.idd/state/idd-all-rest.json")] + ".origin/o/r.git", "review": False, "started_at": s, "updated_at": s, "stop": None,
            "token_digest": __import__("hashlib").sha256(b"00112233445566778899aabb").hexdigest(),
            "attempts": [{"issue": 5, "outcome": "stopped", "handed_at": s, "recorded_at": s}]}, open(sys.argv[1], "w"))
 PY
@@ -1289,8 +1363,11 @@ done
 new review-state-unreadable 5 9
 run start --path PR --review no > /dev/null 2>&1; run next > /dev/null 2>&1; init no > /dev/null 2>&1
 printf '{"review": tr' > "$(state_file)"
-OUT=$(crun); assert_exit "review: a rest state that cannot be read stops the close stage (exit 3)" 3 "$?"
+OUT=$(crun); assert_exit "review: a rest state that cannot be read stops the close stage given the token (exit 3)" 3 "$?"
+assert_grep "review: and the reason says the rest run of this directory cannot be found" "cannot be found any more" "$(printf '%s' "$OUT" | jget reason)"
+OUT=$(python3 "$CS" run --cwd "$(dir_of 5)" --repo "$REPO" --issue 5 2> /dev/null); assert_exit "review: without a token it stops too (exit 3)" 3 "$?"
 assert_grep "review: and the reason says its review flag is unknown" "review flag is unknown" "$(printf '%s' "$OUT" | jget reason)"
+assert_true "review: and the run of #5 is still there (nothing was removed)" '[ -f "$(dir_of 5)/.claude/.idd/state/idd-all-run-5.json" ]'
 # spec-example: idd-all-rest / a run that is gone stops the close stage of a rest issue
 for gone in no resumed replaced; do
   new "run-gone-$gone" 5 9
@@ -1380,6 +1457,97 @@ assert_grep "taken over: and says another session has taken the rest run over" "
 require "taken over: the run state of #5 is as it was" cmp -s "$S/run-before.json" "$SD/idd-all-run-5.json"
 require "taken over: the result file of #5 is as it was" cmp -s "$S/result-before.json" "$SD/idd-all-result-5.json"
 python3 "$CS" reset --cwd "$D" --issue 5 --rest-token "$(run_token)" > /dev/null 2>&1; assert_exit "taken over: reset with the token of the run exits 0" 0 "$?"
+
+# spec-example: idd-all-rest / a session that was taken over writes nothing, whatever became of the run
+REFUSED_RE='token is not the one|no token of the rest run|cannot be found any more'
+SHA40=$(printf 'a%.0s' $(seq 1 40))
+fp() { # → one line: the bytes of the run state at T and of every file in the state folder of the directory of #5
+  { cat "$(state_file)" 2> /dev/null || echo "no run state at T"; find "$(dir_of 5)/.claude/.idd/state" -type f | LC_ALL=C sort | while IFS= read -r f; do printf '%s ' "$f"; shasum < "$f"; done; } | shasum
+}
+row_setup() { # name what-became-of-it → the scenario: #5 handed out with K, init done in its directory, a result, a gate
+  # answer and the unattended marker in its state folder; then what the second argument says
+  new "$1" 5 9; begin; init no > /dev/null 2>&1; K=$(run_token); D=$(dir_of 5); SD="$D/.claude/.idd/state"
+  printf '{"status": "stopped", "reason": "earlier"}\n' > "$SD/idd-all-result-5.json"
+  printf '{"status": "clean"}\n' > "$SD/idd-all-gate-5.json"
+  printf '{"active":true,"by":"idd-all","started_at":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$SD/unattended.json"
+  case "$2" in
+    holds) ;;
+    taken) run start --path PR --review no --take-over > /dev/null 2>&1 ;;
+    recorded) run start --path PR --review no --take-over > /dev/null 2>&1; run record --issue 5 --reason x > /dev/null 2>&1 ;;
+    stopped) run start --path PR --review no --take-over > /dev/null 2>&1; run stop --reason x > /dev/null 2>&1 ;;
+    reported) run start --path PR --review no --take-over > /dev/null 2>&1; run report > /dev/null 2>&1 ;;
+    ended) run report > /dev/null 2>&1 ;;
+    replaced) run report > /dev/null 2>&1; issues 9; run start --path PR --review no > /dev/null 2>&1; run next > /dev/null 2>&1 ;;
+    notjson) printf 'not json' > "$(state_file)" ;;
+  esac
+  snap "$1"
+}
+with_k() { # command → it, given K (in the directory of #5 for here and the commands of close-stage.py)
+  case "$1" in
+    next|where|report) run "$1" --token "$K" ;;
+    record) run record --issue 5 --reason x --token "$K" ;;
+    stop) run stop --reason x --token "$K" ;;
+    here) here_in "$D" 5 "$K" ;;
+    init) init no "$D" "$T" "$K" ;;
+    reset) python3 "$CS" reset --cwd "$D" --issue 5 --finish yes --rest-token "$K" ;;
+    gate) python3 "$CS" gate --cwd "$D" --repo "$REPO" --issue 5 --sha "$SHA40" --write-answer yes --rest-token "$K" ;;
+    run) python3 "$CS" run --cwd "$D" --repo "$REPO" --issue 5 --rest-token "$K" ;;
+  esac
+}
+for row in "holds goes" "taken refused" "recorded refused" "stopped refused" "reported refused" "replaced refused" "notjson refused"; do
+  set -- $row; what=$1; want=$2
+  row_setup "taken-table-$what" "$what"
+  for c in next where record stop report here init reset gate run; do
+    restore "taken-table-$what"; before=$(fp)
+    with_k "$c" > "$S/out" 2> "$S/err"; rc=$?
+    if [ "$want" = refused ]; then
+      assert_true "taken over ($what): $c with the earlier token exits with a code other than 0" '[ "$rc" != 0 ]'
+      assert_eq "taken over ($what): and $c changes nothing" "$before" "$(fp)"
+    else
+      refute_grep_re "taken over ($what): $c with the token of the run is not refused for it" "$REFUSED_RE" "$(cat "$S/out" "$S/err")"
+    fi
+  done
+done
+# spec-example: idd-all-rest / a run that names the issue goes on in a directory a run left
+without() { # command → it, without a token, in the directory of #5 (as /idd-all #5 runs it there)
+  case "$1" in
+    init) init no "$D" none ;;
+    reset) python3 "$CS" reset --cwd "$D" --issue 5 --finish yes ;;
+    gate) python3 "$CS" gate --cwd "$D" --repo "$REPO" --issue 5 --sha "$SHA40" --write-answer yes ;;
+    run) python3 "$CS" run --cwd "$D" --repo "$REPO" --issue 5 ;;
+  esac
+}
+for row in "holds refused" "ended goes" "replaced goes"; do
+  set -- $row; what=$1; want=$2
+  row_setup "named-table-$what" "$what"
+  for c in init reset gate run; do
+    restore "named-table-$what"; before=$(fp)
+    without "$c" > "$S/out" 2> "$S/err"; rc=$?
+    if [ "$want" = refused ]; then
+      assert_true "named run ($what): $c without a token exits with a code other than 0" '[ "$rc" != 0 ]'
+      assert_eq "named run ($what): and $c changes nothing" "$before" "$(fp)"
+    else
+      refute_grep_re "named run ($what): $c without a token is not refused for a token" "$REFUSED_RE" "$(cat "$S/out" "$S/err")"
+      [ "$c" = init ] && assert_exit "named run ($what): init exits 0" 0 "$rc"
+    fi
+  done
+done
+
+# spec-example: idd-all-rest / init refuses an earlier token before it looks at the review flag
+new init-token-first 5 9
+begin; K=$(run_token)
+run start --path PR --review yes --take-over > /dev/null 2>&1
+init no "$(dir_of 5)" "$T" "$K" > /dev/null 2> "$S/err"; assert_exit "init token first: init with the earlier token and --review no exits 4" 4 "$?"
+assert_eq "init token first: and writes no run state" "no" "$(runstate)"
+
+# the whole clean-up of an issue in one command (reset --finish yes)
+new finish 5 9
+begin; init no > /dev/null 2>&1; D=$(dir_of 5); SD="$D/.claude/.idd/state"
+printf '{"status": "stopped"}\n' > "$SD/idd-all-result-5.json"; printf '{"status": "clean"}\n' > "$SD/idd-all-gate-5.json"
+printf '{"active":true,"by":"idd-all","started_at":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$SD/unattended.json"
+python3 "$CS" reset --cwd "$D" --issue 5 --finish yes --rest-token "$(run_token)" > /dev/null 2>&1; assert_exit "reset --finish yes with the token of the run exits 0" 0 "$?"
+assert_eq "reset --finish yes: the run, the result, the gate answer and the marker of #5 are gone" "0" "$(ls "$SD" | grep -c -e 'idd-all-run-5.json' -e 'idd-all-result-5.json' -e 'idd-all-gate-5.json' -e 'unattended.json')"
+python3 "$CS" reset --cwd "$D" --issue 5 --finish no > /dev/null 2>&1; assert_exit "reset --finish with another value is a usage error" 64 "$?"
 
 # spec-example: idd-all-rest / here refuses an earlier token first
 new here-first 5 9
@@ -1596,16 +1764,23 @@ RECORD_STEP=$(printf '%s\n' "$FLOW" | grep -n -F 'rest-queue.py" record' | head 
 assert_grep_re "skill: step 5 is the one that records" '^5\. 記下這一張的結果' "$(printf '%s\n' "$FLOW" | sed -n "1,${RECORD_STEP:-1}p" | grep -E '^[0-9]+\. ' | tail -1)"
 # spec-example: idd-all-rest / the skill clears the unattended marker
 RECORD5=$(printf '%s\n' "$FLOW" | awk '/^5\. /{f=1} f')
-L_CLR=$(printf '%s\n' "$RECORD5" | grep -n -F 'clear_unattended "$CWD"' | head -1 | cut -d: -f1)
+CLEAN5='close-stage.py" reset --cwd "$CWD" --issue "$N" --rest-token "$TOKEN" --finish yes'
+L_CLR=$(printf '%s\n' "$RECORD5" | grep -n -F "$CLEAN5" | head -1 | cut -d: -f1)
 L_BACK=$(printf '%s\n' "$RECORD5" | grep -n -F 'cd "$REST_ROOT"' | head -1 | cut -d: -f1)
 L_REC=$(printf '%s\n' "$RECORD5" | grep -n -F 'rest-queue.py" record' | head -1 | cut -d: -f1)
-assert_true "skill: the step that records clears the marker of the issue's directory, then goes back, then records" \
+assert_true "skill: the step that records cleans the issue up with reset --finish yes and its token, then goes back, then records" \
   "[ ${L_CLR:-0} -gt 0 ] && [ ${L_CLR:-0} -lt ${L_BACK:-0} ] && [ ${L_BACK:-0} -lt ${L_REC:-0} ]"
-assert_grep "skill: it clears the marker only when the here of that step exited 0" '[ "$rc" = 0 ] && ' "$(printf '%s\n' "$RECORD5" | grep -F 'clear_unattended "$CWD"')"
+assert_grep "skill: it cleans up only when the here of that step exited 0" '[ "$rc" = 0 ] && ' "$(printf '%s\n' "$RECORD5" | grep -F "$CLEAN5")"
 L_HERE5=$(printf '%s\n' "$RECORD5" | grep -n -F 'rest-queue.py" here' | head -1 | cut -d: -f1)
 assert_true "skill: and that here is in the same block, before it" "[ ${L_HERE5:-0} -gt 0 ] && [ ${L_HERE5:-0} -lt ${L_CLR:-0} ]"
 assert_grep "skill: a here that exits 1 there neither clears the marker nor runs the pipeline" "不清標記" "$(printf '%s\n' "$RECORD5" | grep -F '以 1 結束')"
-assert_eq "skill: no line of the rest section clears a marker where the run was started" "0" "$(printf '%s\n' "$REST" | grep -c 'clear_unattended "$REST_ROOT"')"
+assert_eq "skill: no line of the rest section clears a marker in another way" "0" "$(printf '%s\n' "$REST" | grep -c 'clear_unattended "')"
+assert_grep "skill: the clean-up of Phase 6 names reset --finish yes for rest mode" 'rest mode 不在這裡 reset：改在下面 Cleanup 那一步，用一個指令 `reset --cwd "$CWD" --issue "$N" --rest-token "$TOKEN" --finish yes`' "$(cat "$SKILL")"
+assert_grep "skill: and so does the abort duty" 'rest mode 不做上面兩項，改用一個指令 `close-stage.py reset --cwd "$CWD" --issue "$N" --rest-token "$TOKEN" --finish yes`' "$(cat "$SKILL")"
+assert_grep "skill: Step 0.7 says that in rest mode an init that does not exit 0 does not let the issue go on" '[ "$rc" = 0 ] || [ "$REST_ROOT_OR_NONE" = none ] || {' "$(awk '/^#### Step 0.7:/{f=1} f&&/^### Phase 1/{exit} f' "$SKILL")"
+assert_grep "skill: the step that runs where says that its code 1 records the issue" '以 1 結束：這一張的資料夾不在了' "$REST"
+assert_grep "skill: a resumed close stage runs close-stage.py run again" '中斷的是 close stage（Phase 5c）時，再跑一次 `close-stage.py run`' "$REST"
+assert_grep "skill: the scope is the closed list of two" 'rest 不防的事（封閉列舉，只有這兩類' "$REST"
 assert_grep "skill: the rest section names where the takeover went" "#566" "$REST"
 assert_grep "skill: the description says once per run" "每張在一次 run 裡只試一次" "$(sed -n '1,12p' "$SKILL")"
 assert_grep "skill: a run that names an issue does not create rest_run" "指名 issue 的 run 不建 \`rest_run\`" "$(cat "$SKILL")"

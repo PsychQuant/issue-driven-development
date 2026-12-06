@@ -99,6 +99,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `/idd-all`** (`/schedule … /idd-all`, `/loop /idd-all`): that call used to stop at a question and now runs
   the whole backlog unattended; add the issue number unless that is what you want. The same holds when the model
   calls `/idd-all` without an issue on its own. Spec: capability `idd-all-rest`.
+  What a rest run does not guard against is a closed list of two (the maintainer's decision): a path that another
+  process replaces while a command of the run is running (the clone included; the issue is then stopped and its
+  reason names the temporary folder that holds the clone), and a git variable that names a repository location
+  (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY`,
+  `GIT_ALTERNATE_OBJECT_DIRECTORIES`), which `start` refuses. `start` also refuses an `origin` whose fetch or push
+  URL does not name the repository (the close stage's check, now one function in `lib/ghread.py`) and an
+  `IDD_STOP_LOG` inside the working tree, and writes its state only after its output was written. A token given for
+  the directory of an issue whose run has ended or cannot be read is refused; `init` compares the token before the
+  review flag. `close-stage.py reset --finish yes` is the whole clean-up of an issue in one command under the run's
+  lock (run state, result, gate answer, unattended marker), and rest mode uses it in place of separate steps.
+  `close-stage.py run` finds a merge its own run already made (an interrupted close stage run again) instead of
+  stopping on it. `where` and `here` report a directory that is gone or no longer bound, and the issue is recorded
+  as stopped.
 - `lib/intent.py` has `open_clarity_rows`, which returns every open clarity row of an issue body;
   `open_clarity_row` returns the first of them, so the close stage reads a body as before (#478).
 

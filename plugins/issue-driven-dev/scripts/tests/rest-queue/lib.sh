@@ -18,14 +18,17 @@ printf '#!/bin/sh\nexec python3 "%s" "$@"\n' "$RQT/fake-gh.py" > "$SHIM/gh"
 export PATH="$SHIM:$PATH"   # scripts/check-existing-work.sh, which next asks, calls gh by name
 WORK=$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$WORK")   # the paths next prints are real paths
 
-git_tree() { # dir → a clone of a bare origin (dir.origin.git) whose main holds a.txt; the run state is ignored
-  git init -q --bare -b main "$1.origin.git"
+git_tree() { # dir → a clone of a bare origin whose main holds a.txt; the run state is ignored. The origin is at
+            # dir.origin/o/r.git (an absolute path whose last two names are the repository, which the origin check of
+            # both helpers takes for github.com/o/r under the test suite), and dir.origin.git is a link to it
+  git init -q --bare -b main "$1.origin/o/r.git" && ln -s "$1.origin/o/r.git" "$1.origin.git"
   git init -q -b main "$1"
   printf '.claude/.idd/state/\n' >> "$1/.git/info/exclude"
   printf 'a\n' > "$1/a.txt"
   git -C "$1" add a.txt && git -C "$1" commit -q -m init
-  git -C "$1" remote add origin "$1.origin.git" && git -C "$1" push -q -u origin main 2>/dev/null
+  git -C "$1" remote add origin "$(origin_of "$1")" && git -C "$1" push -q -u origin main 2>/dev/null
 }
+origin_of() { printf '%s' "$1.origin/o/r.git"; }   # dir → the URL of the origin of git_tree dir
 new() { # name issue-spec… → S (scenario dir), G (gh answers), T (working tree, a git clone with an origin)
   S="$WORK/$1"; G="$S/gh"; T="$S/tree"; shift
   mkdir -p "$G"
@@ -120,7 +123,7 @@ for a in attempts:
     a.setdefault("handed_at", stamp(at)); a.setdefault("recorded_at", stamp(at)); a.setdefault("reason", "")
     a.setdefault("dir", None); a.setdefault("made", False); a.setdefault("left", "none" if a["outcome"] else None)
 top = path[:-len("/.claude/.idd/state/idd-all-rest.json")]
-json.dump({"version": 7, "repo": "o/r", "path": "PR", "default": "main", "origin": top + ".origin.git", "review": False, "started_at": stamp(at - 60), "updated_at": stamp(at),
+json.dump({"version": 7, "repo": "o/r", "path": "PR", "default": "main", "origin": top + ".origin/o/r.git", "review": False, "started_at": stamp(at - 60), "updated_at": stamp(at),
            "token_digest": hashlib.sha256(b"00112233445566778899aabb").hexdigest(), "attempts": attempts, "stop": None}, open(path, "w"))
 PY
   printf '%s' "$TEST_TOKEN" > "$S/token"

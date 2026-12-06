@@ -2904,4 +2904,31 @@ IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" gate --cwd "$C" --repo $REPO --
   --write-answer yes --rest-token "$RTOKEN" > /dev/null 2>&1
 assert_eq "rest: with the token of the run it writes its answer" "clean" "$(field status < "$GA")"
 
+echo "close-stage: a merge this run already made (#478)"
+# spec-example: idd-all-rest / the close stage finds the merge it already made
+earlier_result() { python3 -c 'import json,sys; path,kind,sha=sys.argv[1:4]; rid=json.load(open(sys.argv[4]))["run_id"]; base={"pr":9,"pr_url":"https://example.test/pr/9","verified_sha":sha,"interaction":"unattended","run_id":rid}; m=dict(base,status="merged",merge_sha="b"*40,merged_at="2026-12-07T00:00:00Z",done_at="2026-12-07T00:00:01Z"); r={"merged":m,"other-run":dict(m,run_id="0"*16),"attempted":dict(base,status="stopped",merge_attempted=True,reason="interrupted after the merge call started")}[kind]; json.dump(r,open(path,"w"))' "$C/.claude/.idd/state/idd-all-result-7.json" "$1" "$SHA" "$C/.claude/.idd/state/idd-all-run-7.json"; }
+pr_scenario earlier-merged; earlier_result merged; cp "$C/.claude/.idd/state/idd-all-result-7.json" "$S/result-before.json"; run_stage
+assert_exit "an earlier merge of this run: run exits 0" 0 "$RC"
+assert_eq "an earlier merge of this run: answers merged with the merge it recorded" "merged|bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" "$(printf '%s' "$OUT" | field status)|$(printf '%s' "$OUT" | field merge_sha)"
+assert_eq "an earlier merge of this run: asks GitHub to merge nothing" "0" "$(merged_calls)"
+assert_true "an earlier merge of this run: the result is as it was" 'cmp -s "$S/result-before.json" "$C/.claude/.idd/state/idd-all-result-7.json"'
+pr_scenario earlier-attempted-merged; earlier_result attempted
+printf '{"state": "MERGED", "mergeCommit": {"oid": "%s"}, "mergedAt": "2026-12-07T00:00:00Z", "headRefOid": "%s"}' "$(printf 'c%.0s' $(seq 1 40))" "$SHA" > "$S/gh/earlier-pr.json"
+run_stage
+assert_exit "a merge started by this run and interrupted, merged at the verified commit: run exits 0" 0 "$RC"
+assert_eq "a merge started by this run and interrupted: answers merged with GitHub's merge commit" "merged|cccccccccccccccccccccccccccccccccccccccc" "$(printf '%s' "$OUT" | field status)|$(printf '%s' "$OUT" | field merge_sha)"
+assert_eq "a merge started by this run and interrupted: asks GitHub to merge nothing" "0" "$(merged_calls)"
+assert_eq "a merge started by this run and interrupted: the result says merged, with when it was merged" "merged|2026-12-07T00:00:00Z" "$(field status < "$C/.claude/.idd/state/idd-all-result-7.json")|$(field merged_at < "$C/.claude/.idd/state/idd-all-result-7.json")"
+pr_scenario earlier-attempted-open; earlier_result attempted
+printf '{"state": "OPEN", "mergeCommit": null, "mergedAt": null, "headRefOid": "%s"}' "$SHA" > "$S/gh/earlier-pr.json"
+run_stage
+assert_eq "a merge started by this run that did not happen (the PR is open): goes through its checks and merges" "merged|1" "$(printf '%s' "$OUT" | field status)|$(merged_calls)"
+pr_scenario earlier-other-run; earlier_result other-run; run_stage
+assert_eq "a merged result of another run: not answered from (the run merges anew, with its own merge commit)" "1|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "$(merged_calls)|$(printf '%s' "$OUT" | field merge_sha)"
+pr_scenario earlier-unreadable; earlier_result attempted; echo 1 > "$S/gh/earlier-pr.rc"; cp "$C/.claude/.idd/state/idd-all-result-7.json" "$S/result-before.json"; run_stage
+stop_case "a merge started by this run, the PR unreadable now" "it may be merged"
+assert_true "a merge started by this run, the PR unreadable now: the result is as it was" 'cmp -s "$S/result-before.json" "$C/.claude/.idd/state/idd-all-result-7.json"'
+pr_scenario earlier-partial-run-id; printf 'cp "%s" "%s"\n' "$C/.claude/.idd/state/idd-all-result-7.json" "$S/during.json" > "$S/gh/on-merge.sh"; run_stage
+assert_eq "the result written before the merge call names the run" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["run_id"])' "$C/.claude/.idd/state/idd-all-run-7.json")|True" "$(field run_id < "$S/during.json")|$(field merge_attempted < "$S/during.json")"
+
 print_summary close-stage

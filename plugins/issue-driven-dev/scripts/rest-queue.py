@@ -21,7 +21,10 @@ start   begins a run and prints the list and the token of the run. A run whose l
         resumes it with a new token; the earlier token no longer counts. C must be the top of its repository. Rest
         mode runs on the PR path only: any other --path is refused. It stores the path, the default branch, the URL of
         origin at C and the review flag (which a later start can add to the run and cannot drop from it). The working tree at C is not
-        used: it can be on any branch, with changes, and worked in while the run goes.
+        used: it can be on any branch, with changes, and worked in while the run goes. It begins no run (exit 3) while a
+        git variable that names a repository location is set (GIT_LOCATION_VARS), when a fetch or push URL of origin at
+        C does not name O/R (ghread.origin_mismatch, the close stage's check), or when IDD_STOP_LOG names a file below
+        C; and it writes the state only after its whole output was written, so that a token nobody got never counts.
 next    re-reads the open issues and hands out the first one this run has not handed out yet, in a directory of
         its own: a clone of the URL the run stored, at C/.claude/worktrees/rest-<N>, printed as "dir", made in a
         temporary folder in the folder of the directories, which it holds open, and moved to its place by a move that
@@ -30,10 +33,12 @@ next    re-reads the open issues and hands out the first one this run has not ha
         directory, or for which the existing-work check does not say clear, is recorded as existing work instead and
         not handed out. The check reads origin's branches in a repository of its own in the state folder
         (rest-check.git): the repository at C is not fetched.
-where   prints the directory of the issue in flight, and nothing else.
+where   prints the directory of the issue in flight, and nothing else; exit 1, with the reason, when that directory
+        is not there, a symbolic link is on the way, or it is not bound to the issue (the skill records the issue as
+        stopped with that line).
 here    exits 0 when D is the directory this run made for issue N, bound to it, N is in flight, K is the token of
         the run, and the process is in D; the pipeline of an issue starts only there. The run of D is found by its
-        place, R/.claude/worktrees/rest-<N>.
+        place, R/.claude/worktrees/rest-<N>. A D that is not there is a reason line (exit 1), not a wrong call.
 record  writes the outcome of the issue in flight: closed when GitHub says the issue is closed, stopped otherwise.
         It does nothing to the directory of the issue: rest mode removes no directory, the report names it.
 stop    marks the whole run as stopped; next hands out nothing afterwards.
@@ -57,7 +62,8 @@ In the repository at C this helper writes at three places only: that state folde
 the local exclude file of the git directory (the rule for .claude/worktrees/, when git does not ignore that folder yet);
 it does not fetch there.
 
-Exit: 0 done · 1 refused (args says refuse; no run; not the issue in flight; here: not the directory of that issue) ·
+Exit: 0 done · 1 refused (args says refuse; no run; not the issue in flight; where: the directory is gone or not bound;
+here: not the directory of that issue) ·
 4 another session has this run, or may have it: a command of it holds the lock, a command was given a token that is
 not the run's, or start found an unfinished run without --take-over (end the invocation; no stop, no report, no
 next) · 2 usage · 3 GitHub, git or a helper could not be read, the run state could not be written, the clone of an
@@ -85,7 +91,7 @@ import rendered  # noqa: E402  GitHub's rendering of a body
 import reststate  # noqa: E402  what a run state is: read here and by the close stage
 from reststate import STATE_NAME, STATE_TTL, STATE_VERSION  # noqa: E402
 from ghread import (TEST, Stop, can_write, gh_json, html_root, iso, issue_comments, latest_diagnosis,  # noqa: E402
-                    now, parse_iso, ts)
+                    now, origin_mismatch, parse_iso, ts)
 
 _STEPS = [0]
 
@@ -173,6 +179,10 @@ NOT_RUN = ("blocked", "verified", "unreadable", "parked", "meeting", "tracker", 
 # What the report adds to a class whose issues go on only when a person names them.
 REPORT_NOTES = {"verified": ", continues when it is named (/idd-all #N)"}
 EXISTING_WORK = "existing work:"   # how idd-all starts the reason of an issue it did not take over
+# The git environment variables that name a repository location (closed list, the spec's "What a rest run does not
+# guard against"): start refuses to begin a run while one is set, since the pipeline of an issue would use it.
+GIT_LOCATION_VARS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+                     "GIT_ALTERNATE_OBJECT_DIRECTORIES")
 
 
 # ── the two tables ─────────────────────────────────────────────────────────
@@ -751,15 +761,21 @@ def adopt(flight):
     return own_top(d) and not reststate.bound(flight, d)
 
 
-def origin_url(top):
+def origin_url(top, repo):
     """The URL of origin at the top of the repository a run starts in, as git reports it there (reststate.ORIGIN_ARGS,
     the one reading of both helpers); a path relative to that repository is taken as its real path, which the clone of
-    an issue, made elsewhere, can reach. Stop when git reports none or more than one."""
+    an issue, made elsewhere, can reach. Stop when git reports none or more than one, or when a fetch or push URL of
+    that origin does not name `repo` (ghread.origin_mismatch, the check the close stage makes before a merge): the
+    issues are read from `repo`, and every directory would be cloned from, and pushed to, that origin."""
     got = reststate.origins(top)
     urls = got[0].split("\n") if got else []
     if len(urls) != 1 or not urls[0]:
         raise Stop("git reports " + ("no URL" if not urls else f"{len(urls)} URLs") + " for origin in this repository: rest mode "
                    f"makes the directory of every issue from one — give origin one URL, then start again")
+    bad = origin_mismatch(urls + got[1].split("\n"), repo)
+    if bad:
+        raise Stop(f"origin of this repository does not name {repo}, the repository whose issues the run reads: {bad[0]} "
+                   f"{bad[1]} — no run is begun; give the command in a clone of {repo}, or set its origin, then start again")
     url = urls[0]
     if "://" not in url and not os.path.isabs(url) and os.path.exists(os.path.join(top, url)):
         url = os.path.realpath(os.path.join(top, url))
@@ -890,9 +906,13 @@ def make_dir(cwd, top, st, flight, save):
         try:
             clone_into(cwd, top, st, flight, tfd, todo)
             save()
-            moved = "the folder of the directories was moved or replaced while the clone was made; the place is"
+            # the clone is in the temporary folder, wherever that is now: the reason names it first, so that the cut of
+            # a reason (REASON_MAX) keeps it and the report shows it (its recorded path no longer leads to it)
+            moved = Taken(f"the folder of the directories ({WORKTREES}/) or the temporary folder of the clone was moved or "
+                          f"replaced while the clone of #{n} was made: the clone is in its temporary folder {name}, which "
+                          "moved with it — rest mode removes no directory: find that folder, look at it, and delete it")
             if not same_folder(pfd, base) or not same_folder(tfd, tmp):
-                raise taken(d, n, moved)
+                raise moved
             try:
                 reststate.rename_noreplace(name, os.path.basename(d), pfd)
             except reststate.NoMove as exc:
@@ -904,7 +924,7 @@ def make_dir(cwd, top, st, flight, save):
                            f"offer no move that replaces nothing — the directory of #{n} is not made; {todo}")
             step()
             if not same_folder(pfd, base) or not same_folder(tfd, d):
-                raise taken(d, n, moved)
+                raise moved
         finally:
             os.close(tfd)
     finally:
@@ -965,6 +985,25 @@ def existing_work(where, repo, n):
     if rc == 0 and verdict in ("resume", "blocked"):
         return f"{EXISTING_WORK} {reason or verdict}"
     return f"{EXISTING_WORK} could not be determined ({reason or verdict or 'no answer'}) — look at the issue's pull requests and branches"
+
+
+def write_out(text, what, then):
+    """Write `text` to standard output and flush it. Stop when it cannot be written (standard output closed, full, or
+    its reader gone), saying what was not written and what was kept: start writes its state only after this, and
+    report deletes it only after this, so that a token or a report nobody got never counts. What is left in the buffer
+    goes nowhere, so that the exit does not fail on it again."""
+    try:
+        if sys.stdout is None:
+            raise OSError("standard output is closed")
+        print(text)
+        sys.stdout.flush()
+    except (OSError, ValueError) as exc:
+        if sys.stdout is not None:
+            try:
+                os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+            except (OSError, ValueError):
+                pass
+        raise Stop(f"{what} could not be written ({one_line(exc, 120)}): {then} — {AGAIN}")
 
 
 def one_line(text, limit=None):
@@ -1037,11 +1076,13 @@ def parse(argv, valued, switches=()):
     return out
 
 
-def common(argv, valued, need, switches=()):
+def common(argv, valued, need, switches=(), cwd_there=True):
+    """The arguments, checked; None for a wrong call. `cwd_there`: --cwd must be a folder (here takes one that is not
+    there: a directory that was moved or removed is a reason line, not a wrong call)."""
     a = parse(argv, valued, switches)
     if a is None or any(k not in a for k in need):
         return None
-    if "--cwd" in a and not os.path.isdir(a["--cwd"]):
+    if "--cwd" in a and ((cwd_there and not os.path.isdir(a["--cwd"])) or not a["--cwd"]):
         return None
     if "--repo" in a and not repo_ok(a["--repo"]):
         return None
@@ -1073,12 +1114,20 @@ def cmd_start(argv):
     if a is None or a["--review"] not in ("yes", "no"):
         return usage("start --cwd C --repo O/R --path PR --review yes|no [--take-over]")
     cwd, repo, path, review = a["--cwd"], a["--repo"], a["--path"], a["--review"] == "yes"
+    set_vars = [v for v in GIT_LOCATION_VARS if v in os.environ]
+    if set_vars:   # the pipeline of an issue would use it, whichever directory it runs in (the spec's closed list of two)
+        raise Stop(f"{', '.join(set_vars)} is set in the environment: git would use the repository it names, not the "
+                   "directory of an issue — no run is begun; unset it, then start again")
     if path != "PR":   # every issue runs on a branch of its own and is handed over as a pull request
         raise Stop(f"rest mode runs on the PR path only, and this run resolved to {one_line(path, 40)} — give the same "
                    "command again with --pr (in place of --no-pr when the command has it) and the other flags kept; when "
                    "the path was downgraded because the ralph-loop plugin is missing, install it first; or name the "
                    "issues one at a time")
     top = ensure_top(cwd)   # before anything is written, the state folder included
+    log = os.environ.get("IDD_STOP_LOG")
+    if log and any(p == top or p.startswith(top + os.sep) for p in (os.path.abspath(log), os.path.realpath(log))):
+        raise Stop(f"IDD_STOP_LOG names a file below this working tree ({one_line(log, 120)}): the record of the verify stop "
+                   "modes would be written there — no run is begun; point it outside the repository, then start again")
     ensure_ignored(cwd)   # before anything is read or written
     lock_run(cwd, True)
     st, problem = read_state(cwd, repo)
@@ -1117,42 +1166,47 @@ def cmd_start(argv):
         default = default.get("name") if isinstance(default, dict) else None
         if not isinstance(default, str) or not branch_name_ok(cwd, default):
             raise Stop(f"could not read the default branch of {repo} from GitHub")
-        st = {"version": STATE_VERSION, "repo": repo, "path": path, "default": default, "origin": origin_url(top),
+        st = {"version": STATE_VERSION, "repo": repo, "path": path, "default": default, "origin": origin_url(top, repo),
               "review": review, "started_at": iso(now()), "updated_at": "", "attempts": [], "stop": None}
     token = secrets.token_hex(12)   # printed once, below; the state keeps only its digest
     st["token_digest"] = reststate.digest(token)
     ensure_dirs_ignored(top)   # the directory of each issue is made below the top: git is not to list it there
-    save_state(cwd, st)   # a resumed run too: starting is activity, and the 24 hours count from the last one
+    out = []
     attempted = [x["issue"] for x in st["attempts"]]
     head = f"rest run for {repo} — "
     head += (f"resumed (started {one_line(st['started_at'], 40)}, {len(attempted)} attempt(s) so far)" if resumed
              else f"new (started {one_line(st['started_at'], 40)})")
-    print(head)
-    print(f"token: {token}")
-    print("keep the token with the run (the task list): every command of this run takes it as --token, and it is printed "
-          "only here; a start --take-over gives a new one, and this one then no longer counts")
+    out.append(head)
+    out.append(f"token: {token}")
+    out.append("keep the token with the run (the task list): every command of this run takes it as --token, and it is printed "
+               "only here; a start --take-over gives a new one, and this one then no longer counts")
     if resumed:
-        print("taken over: the token of the session that ran this run no longer counts; that session ends its invocation "
-              "at its next command")
-    print("review: " + ("yes — every issue stops at verified, nothing is merged" if st["review"] else "no — an issue whose verify is clean is merged and closed"))
-    print(f"each issue runs in a directory of its own below {WORKTREES}/; this working tree is not used and can be worked in meanwhile")
+        out.append("taken over: the token of the session that ran this run no longer counts; that session ends its invocation "
+                   "at its next command")
+    out.append("review: " + ("yes — every issue stops at verified, nothing is merged" if st["review"] else "no — an issue whose verify is clean is merged and closed"))
+    out.append(f"each issue runs in a directory of its own below {WORKTREES}/; this working tree is not used and can be worked in meanwhile")
     if differs:
-        print(differs)
+        out.append(differs)
     if problem.startswith(OTHER_REPO):   # said, not silent: the attempts of that state are not carried over
-        print(f"a run state was found in this working tree, and {problem}; this is a new run, and it replaces that file")
+        out.append(f"a run state was found in this working tree, and {problem}; this is a new run, and it replaces that file")
     elif problem:
-        print(f"a run state was found in this working tree but cannot be used ({problem}) — it is older than 24 hours; this is a new run, and it replaces that file")
+        out.append(f"a run state was found in this working tree but cannot be used ({problem}) — it is older than 24 hours; this is a new run, and it replaces that file")
     if unreported:
-        print("an earlier rest run in this working tree was never ended with its report; what it kept and nobody was told:")
-        print("\n".join(unreported))
+        out.append("an earlier rest run in this working tree was never ended with its report; what it kept and nobody was told:")
+        out.extend(unreported)
     if st["stop"]:
-        print(f"this run stopped earlier: {one_line(st['stop']['reason'], REASON_MAX)} — next hands out nothing; call report to end it")
+        out.append(f"this run stopped earlier: {one_line(st['stop']['reason'], REASON_MAX)} — next hands out nothing; call report to end it")
     flight = in_flight(st)
     if flight:
-        print(f"in flight, no result recorded yet: #{flight['issue']}" + (f" in {flight['dir']}" if flight.get("dir") else ""))
+        out.append(f"in flight, no result recorded yet: #{flight['issue']}" + (f" in {flight['dir']}" if flight.get("dir") else ""))
     mine = {x["issue"] for x in st["attempts"] if x.get("dir")}   # the directories of this run are not existing work
-    print("\n".join(list_lines(lst, attempted, branches, {n: p for n, p in kept_dirs(top).items() if n not in mine})))
-    print("a candidate with a pull request or a branch on GitHub is not run either: it is recorded as existing work when its turn comes")
+    out.append("\n".join(list_lines(lst, attempted, branches, {n: p for n, p in kept_dirs(top).items() if n not in mine})))
+    out.append("a candidate with a pull request or a branch on GitHub is not run either: it is recorded as existing work when its turn comes")
+    # The output first, the state after it: a token that was not written out is no token of the run, and the token of
+    # the start before (or of the session a take-over would replace) still counts (write_out).
+    write_out("\n".join(out), "the output of start", "the run state is as it was, and the token it would have printed "
+              "does not count")
+    save_state(cwd, st)   # a resumed run too: starting is activity, and the 24 hours count from the last one
     return 0
 
 
@@ -1281,12 +1335,34 @@ def cmd_where(argv):
     flight = in_flight(st)
     if not flight or not flight.get("made"):
         return refuse("no issue of this run is in flight with a directory that was made — call next first")
+    gone = dir_gone(os.path.realpath(a["--cwd"]), flight)
+    if gone:   # the skill records the issue as stopped with this line: no step of its pipeline runs, nothing is removed
+        return refuse(gone)
     print(flight["dir"])   # the path and nothing else: the skill takes it from here, not by writing it into a command
     return 0
 
 
+def dir_gone(top, flight):
+    """'' when the directory of the issue in flight is at its place, a repository of its own bound to the issue;
+    otherwise the reason line for the issue (record it as stopped with it): the directory is not there, a symbolic link
+    is on the way to it, or it is not the one the run made (reststate.bound)."""
+    d, n = flight["dir"], flight["issue"]
+    if not os.path.lexists(d):
+        return (f"the directory of #{n} is not there ({one_line(d, 200)}): it was moved or removed — record #{n} as "
+                "stopped with this line; the run goes on with the next issue")
+    link = link_on_the_way(top, d)
+    if link:
+        return f"a symbolic link is on the way to the directory of #{n}: {one_line(link, 200)} — record #{n} as stopped with this line"
+    if not own_top(d):
+        return f"the directory of #{n} is not a repository of its own ({one_line(d, 200)}) — record #{n} as stopped with this line"
+    unbound = reststate.bound(flight, d)
+    if unbound:
+        return f"the directory of #{n} is not bound to #{n}: {unbound} — record #{n} as stopped with this line"
+    return ""
+
+
 def cmd_here(argv):
-    a = common(argv, {"--cwd", "--repo", "--issue", "--token"}, ["--cwd", "--repo", "--issue", "--token"])
+    a = common(argv, {"--cwd", "--repo", "--issue", "--token"}, ["--cwd", "--repo", "--issue", "--token"], cwd_there=False)
     if a is None:
         return usage("here --cwd D --repo O/R --issue N --token K")
     d, repo, n = os.path.abspath(a["--cwd"]), a["--repo"], int(a["--issue"])   # as given: a symbolic link is not resolved away
@@ -1307,6 +1383,9 @@ def cmd_here(argv):
         raise displaced("stop working on the issue here")
     if not flight or flight["issue"] != n or not flight.get("made") or flight["dir"] != d:
         return refuse(f"no rest run has #{n} in flight there ({one_line(d, 200)})")
+    if not os.path.lexists(d):
+        return refuse(f"the directory of #{n} is not there ({one_line(d, 200)}): it was moved or removed — do not run the "
+                      "pipeline of the issue")
     link = link_on_the_way(root_dir, d)
     if link:
         return refuse(f"a symbolic link is on the way to the directory of #{n}: {one_line(link, 200)}")
@@ -1460,18 +1539,8 @@ def cmd_report(argv):
             out.append(f"still to run ({len(left)}): {nums(left)}")
     if st["stop"]:
         out.append(f"run stopped: {one_line(st['stop']['reason'], REASON_MAX)}")
-    try:   # the state goes only once the report is out: a report that was not written is not a run that ended
-        if sys.stdout is None:
-            raise OSError("standard output is closed")
-        print("\n".join(out))
-        sys.stdout.flush()
-    except (OSError, ValueError) as exc:
-        if sys.stdout is not None:   # what is left in the buffer goes nowhere, so that the exit does not fail on it again
-            try:
-                os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
-            except (OSError, ValueError):
-                pass
-        raise Stop(f"the report could not be written ({one_line(exc, 120)}): the run state is kept — {AGAIN}")
+    # the state goes only once the report is out: a report that was not written is not a run that ended
+    write_out("\n".join(out), "the report", "the run state is kept")
     try:
         os.unlink(state_path(cwd))
     except OSError as exc:
