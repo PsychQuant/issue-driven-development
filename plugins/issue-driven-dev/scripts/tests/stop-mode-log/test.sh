@@ -231,7 +231,7 @@ pre = "GATE_JSON=$("
 words = shlex.split(cmd[len(pre):-1], posix=False) if cmd.startswith(pre) and cmd.endswith(")") else []
 want = ["python3", "\"${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py\"", "gate", "--cwd", "\"$CWD\"", "--repo",
         "\"$GITHUB_REPO\"", "--issue", "\"$N\"", "--sha", "\"$HEAD_SHA\"", "\"${GATE_BASE[@]}\"", "--write-answer",
-        "yes"]
+        "yes", "\"${REST_TOKEN_ARG[@]}\""]   # #478: the token of a rest run, an empty array otherwise
 print("ok" if words == want else words or cmd)')"
 assert_eq "… and does not redirect into the gate file" 0 "$(printf '%s' "$GBLOCK" | grep -c '> *"$CWD/.claude/.idd/state/idd-all-gate')"
 # #623 r12: any spelling — no command of the block names the gate file, and nothing in it writes to a file (a redirect
