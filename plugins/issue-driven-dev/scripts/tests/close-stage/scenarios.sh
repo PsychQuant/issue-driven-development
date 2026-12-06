@@ -2894,7 +2894,8 @@ assert_grep "rest: and says the round was not recorded" "could not be written" "
 assert_eq "rest: and the round record of #7 is empty" "0" "$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1])).get("rounds") or []))' "$(rec)")"
 rest_stage
 assert_eq "rest: with the token, the gate records the round and the issue is merged" "merged" "$(printf '%s' "$OUT" | field status)"
-# spec-example: idd-all-rest / gate records a round of a rest issue only with the token of the run (its answer file, #623)
+# spec-example: idd-all-rest / gate records a round of a rest issue only with the token of the run
+# (the answer file of #623, for the same rule)
 rest_scenario rest-gate-answer; GA="$C/.claude/.idd/state/idd-all-gate-7.json"; printf '{"old": true}\n' > "$GA"
 IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "$(base_of "$SHA")" \
   --write-answer yes --rest-token "$OTHER" > /dev/null 2>&1
