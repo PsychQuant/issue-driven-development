@@ -110,7 +110,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   be read is refused; `init` compares the token before the review flag, and looks at the place first: in the directory
   a rest run made for an issue it writes nothing without that run's token, `--rest-root none` included, and exits 4
   before any usage error. The close stage compares the directory of an issue as a folder (device and inode), so
-  another spelling of it is refused the same way, and the holder's token still holds for a run idle for 24 hours. `close-stage.py reset --finish yes` is the whole clean-up of an issue in one command under the run's
+  another spelling of it, or a folder below it, is refused the same way; a run is there while its state is, however
+  long ago it last wrote (its token holds, and a command without one is refused). `close-stage.py place` checks the
+  place alone, and `idd-all` runs it before it writes the unattended marker of a run that names an issue. `close-stage.py reset --finish yes` is the whole clean-up of an issue in one command under the run's
   lock (run state, result, gate answer, unattended marker), and rest mode uses it in place of separate steps.
   `close-stage.py run` finds a merge its own run already made (an interrupted close stage run again) instead of
   stopping on it; the result written before the merge call holds the verify report and the proposed corrections, a

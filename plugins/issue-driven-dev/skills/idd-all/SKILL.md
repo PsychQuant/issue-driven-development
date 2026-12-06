@@ -561,6 +561,14 @@ fi
 - **from-scratch mode**: skip 到 Phase 1 跑 idd-issue
 - **rest mode**: 不在這裡決定 issue 號；每一張由 `rest-queue.py next` 交出（`## Rest mode`），交出後照 from-issue mode 確認它存在且 OPEN
 - **開工前檢查（已有 PR／branch 在處理這張 issue？）**: 見 Step 0.5.1。它需要先知道 interaction 軸，所以排在 mode 解析之後、建 branch 之前
+- **位置檢查（#478）**：issue 號已知時（from-issue mode，以及 rest mode 的每一張），在 Step 0.5 寫或清 unattended 標記、Step 0.5.1 fetch 之前先跑下面這一段。`$CWD` 是一個還沒結束的 rest run 替這一張建的資料夾（或它底下的資料夾），而這個 session 沒有那個 run 的 token 時，它以 4 結束：這一次的呼叫就此結束，什麼都不寫（rest mode 照 `## Rest mode` 的「整個 run 停下」最後一列；指名 issue 時把它印的那一行告訴使用者，它說了要先結束那個 rest run，或在另一個 clone 裡做）。以其他碼結束（例如 `$CWD` 是空的）也停下，原因照它印的那一行。
+
+```bash
+# the place first (#478): nothing of this run is written in the directory a rest run that has not ended made for #N,
+# the unattended marker included, unless this session holds that run (TOKEN is set in rest mode only)
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" place --cwd "$CWD" --issue "$N" --rest-token "${TOKEN:-none}"; rc=$?
+[ "$rc" = 0 ] || { echo "Step 0.4: close-stage.py place exited $rc — end this invocation: nothing of this run is written here (no marker, no reset, no record)"; exit "$rc"; }
+```
 
 #### Step 0.5: Resolve Mode + Conditional Branch Setup
 
@@ -876,6 +884,8 @@ mode 定案之後（含 Step 0.6 的 degrade），把這次 run 的旗標寫進 
 # from-scratch runs this after Phase 1 has created the issue. N must be set here: a lost N is
 # an error, not a reason to skip the block silently (#392 verify r3 #17).
 case "${N:-}" in ''|*[!0-9]*) echo "FATAL: Step 0.7: issue number is missing — re-derive N, then run this block" >&2; exit 1 ;; esac
+[ -n "${CWD:-}" ] || { echo "FATAL: Step 0.7: CWD is missing — re-derive it (Step 0.2; in rest mode the directory where printed), then run this block" >&2; exit 1; }
+case "$CWD" in */.claude/worktrees/rest-[0-9]*) AT_REST_PLACE=yes ;; *) AT_REST_PLACE=no ;; esac   # a rest run, even when REST_ROOT is lost
 DEFAULT_BRANCH=$(gh repo view "$GITHUB_REPO" --json defaultBranchRef -q .defaultBranchRef.name)
 REST_ROOT_OR_NONE="${REST_ROOT:-none}"   # rest mode: the directory the run was started in. A lost value becomes none here: in the directory of the issue, init then exits 4 at its place check, whatever else it is given
 REST_TOKEN_OR_NONE=none; [ "$REST_ROOT_OR_NONE" = none ] || REST_TOKEN_OR_NONE="${TOKEN:-lost}"   # rest mode: the token of the run; a lost one is refused
@@ -884,7 +894,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" init --cwd "$CWD" --repo 
   --branch "$BRANCH" --default "$DEFAULT_BRANCH" --review "$REVIEW_YN" --in-chain "$IN_CHAIN_YN" \
   --stop "$STOP_MODE" --merged-branch "$MERGED_BRANCH" --rest-root "$REST_ROOT_OR_NONE" --rest-token "$REST_TOKEN_OR_NONE"; rc=$?
 [ "$rc" != 4 ] || { echo "Step 0.7: init exited 4 — this directory belongs to a rest run that has not ended (another session holds it, or this session's token is lost): end this invocation, in rest mode and in a run that names the issue alike: no reset, no record, no stop, no report"; exit 4; }
-[ "$rc" = 0 ] || [ "$REST_ROOT_OR_NONE" = none ] || { echo "Step 0.7: init exited $rc in rest mode — this issue does not go on: record it as stopped with the line init printed (## Rest mode, step 5)"; exit "$rc"; }
+[ "$rc" = 0 ] || { [ "$REST_ROOT_OR_NONE" = none ] && [ "$AT_REST_PLACE" = no ]; } || { echo "Step 0.7: init exited $rc in rest mode — this issue does not go on: record it as stopped with the line init printed (## Rest mode, step 5)"; exit "$rc"; }
 [ "$rc" = 0 ] || { echo "⚠ Step 0.7: the run state was not recorded — the run continues, and the close stage will stop at verified (it merges only with a run state)"
        REST_TOKEN_ARG=(); [ "$REST_ROOT_OR_NONE" = none ] || REST_TOKEN_ARG=(--rest-token "$REST_TOKEN_OR_NONE")
        python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" reset --cwd "$CWD" --issue "$N" "${REST_TOKEN_ARG[@]}"; }   # a failed init leaves no run state
