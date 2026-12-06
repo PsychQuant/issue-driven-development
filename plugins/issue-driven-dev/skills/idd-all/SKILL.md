@@ -268,13 +268,15 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" report --cwd "$REST_ROOT" 
 - `$REST_ROOT` 本機的 git hook 與本機的 git 設定不帶進資料夾，只帶 `user.name` 與 `user.email`（封閉清單）。
 - 資料夾是從 `origin` 的預設 branch 建的：`$REST_ROOT` 本機還沒推的 commit 不在裡面。
 - 不支援 shell 不會留在 `cd` 之後的目錄的環境（已知限制，維護者 2026-11-22 接受，#478 comment 7069013462）：依 shell 目錄做事的步驟會落在 `$REST_ROOT`，其中 Spectra 沒有指定專案根目錄的選項，會改到那裡已追蹤的檔。`here` 檢查它被執行時 shell 在哪裡，所以在第 4 步開頭與 Phase 2 到 Phase 5 之前擋得住；同一個 phase 裡、兩次工具呼叫之間 shell 若被重設，擋不住，報告裡「工作樹變了」那一行是事後才看得到的，而且只看得到 git 列出來的變化。
-- **rest 不防的事（封閉列舉，只有這兩類，不得依性質相似類推第三類；維護者 2026-12-07 的決定，#478 comment 7460906836）**：
+- **rest 不防的事（封閉列舉，只有這四類，不得依性質相似類推第五類；維護者 2026-12-07 的兩次決定，#478 comment 7460906836、7465651418）**：
   1. rest 的一個指令（`rest-queue.py`、`close-stage.py`，或它們啟動的 git，包含每一張的 clone）**執行中**，另一個程序替換、搬走或改連結它用到的路徑（例如 clone 進行中替換 `.claude/worktrees`）。兩個指令**之間**的替換在範圍內：每個指令都重新檢查位置與資料夾的綁定。clone 進行中資料夾被換掉時，那一張記為停下，原因寫出它的暫存資料夾的名字（clone 在那裡），報告也列出它。
   2. 指向 repo 位置的 git 環境變數：`GIT_DIR`、`GIT_WORK_TREE`、`GIT_INDEX_FILE`、`GIT_COMMON_DIR`、`GIT_OBJECT_DIRECTORY`、`GIT_ALTERNATE_OBJECT_DIRECTORIES`。`start` 看到其中任何一個就拒絕開始；`start` 之後才設的不擋。
-  改每一張資料夾自己的 git 設定（綁定檢查以外的項目）不在這兩類裡。
+  3. rest 的指令啟動的子程序在那個指令被外力結束之後還繼續跑（例如 close stage 被終止時還在跑的 `gh pr merge`）：run 的鎖與 merge 之前寫的結果屬於那個指令，不屬於子程序。
+  4. `start` 之後才設定或改掉的 `IDD_STOP_LOG`：`start` 檢查停止模式紀錄會寫到哪裡，之後的步驟環境給的值不再檢查。
+  改每一張資料夾自己的 git 設定（綁定檢查以外的項目）不在這四類裡：例如讓 clone 推到別處的 push URL，`next` 交出之前就擋下。
 - `$REST_ROOT` 的 `origin` 要指向 `$GITHUB_REPO`（fetch 與 push URL 都查，與 close stage 在 merge 之前的檢查是同一個函式）：issue 在 upstream、`origin` 是 fork 的設定，`start` 會拒絕，帶 `--review` 也一樣。
-- 兩個 session 不要跑同一個 rest run：`start`、`next`、`record`、`stop` 與 `report` 會鎖住 run 的狀態，第二個最多等 30 秒，等不到就以 4 結束。一個 run 由拿到它的 token 的那個 session 跑；`start --take-over` 換發 token 時，原本的 session 下一個指令以 4 結束，close stage 也不會替它 merge（開始時與 merge 之前各查一次），那個 session 的這一次呼叫就此結束。兩次檢查之間（例如一個 phase 裡），被接手的 session 還可能在資料夾裡多做幾步；close stage 在本機的每一次寫入都拿著鎖、先查 token。merge 回來之後才被接手時，做了 merge 的 session 照樣結案（見 Phase 5c）。程式分不出「同一個 session 壓縮後忘了 token」與「另一個 session」，所以 token 要寫進 task 描述。
-- 連同 `.git` 一起複製出來的資料夾（例如 `cp -R`）有同樣的記號，被當成同一個資料夾。
+- 兩個 session 不要跑同一個 rest run：`start`、`next`、`record`、`stop` 與 `report` 會鎖住 run 的狀態，第二個最多等 30 秒，等不到就以 4 結束。一個 run 由拿到它的 token 的那個 session 跑；`start --take-over` 換發 token 時，原本的 session 下一個指令以 4 結束，close stage 也不會替它 merge（開始時與 merge 之前各查一次），那個 session 的這一次呼叫就此結束。兩次檢查之間（例如一個 phase 裡），被接手的 session 還可能在資料夾裡多做幾步；close stage 在本機的每一次寫入都拿著鎖、先查 token。merge 由第一個拿到 merged 答案的 session 結案：之後拿著別的 token 呼叫 close stage 的 session 會拿到 `closes` 為 false，不結案、不刪 branch（見 Phase 5c）。close stage 的每一個寫入者，與 `here`、`where`，都用同一個判斷決定這個資料夾是不是 run 交出的那一個、能不能寫（clone 的記號、位置、run、token、綁定、issue）。程式分不出「同一個 session 壓縮後忘了 token」與「另一個 session」，所以 token 要寫進 task 描述。
+- 連同 `.git` 一起複製出來的資料夾（例如 `cp -R`）有同樣的記號，但不是 run 記下的那個資料夾：close stage 不在裡面寫入，`here` 也拒絕；搬走的 clone 一樣。
 - 不在 `$REST_ROOT` 的 repo fetch：既有工作的查詢在狀態資料夾裡它自己的 repo（`rest-check.git`）讀 `origin` 的 branch，`$REST_ROOT` 的 ref、tag 與 `FETCH_HEAD` 都不動，不論那裡的 fetch 設定是什麼。`rest-check.git` 留在狀態資料夾裡，下一次 run 接著用。
 - 不刪資料夾，也不把留下的資料夾接著做完：之後的 rest 看到某一張的資料夾還在就跳過它。清掉已經 merge 的資料夾的指令是另一件事（follow-up）。要接著做，進那個資料夾，在裡面指名那一張（`/idd-all #N`）；單張流程對已存在 branch 的提問是 #566。
 - bot 的留言不讓一張 issue 變成 `outsider`（與 close stage 相同）。把外部輸入轉貼成留言的 app，它帶進來的文字會被 diagnose 讀到。
@@ -561,12 +563,13 @@ fi
 - **from-scratch mode**: skip 到 Phase 1 跑 idd-issue
 - **rest mode**: 不在這裡決定 issue 號；每一張由 `rest-queue.py next` 交出（`## Rest mode`），交出後照 from-issue mode 確認它存在且 OPEN
 - **開工前檢查（已有 PR／branch 在處理這張 issue？）**: 見 Step 0.5.1。它需要先知道 interaction 軸，所以排在 mode 解析之後、建 branch 之前
-- **位置檢查（#478）**：issue 號已知時（from-issue mode，以及 rest mode 的每一張），在 Step 0.5 寫或清 unattended 標記、Step 0.5.1 fetch 之前先跑下面這一段。`$CWD` 是一個還沒結束的 rest run 替這一張建的資料夾（或它底下的資料夾），而這個 session 沒有那個 run 的 token 時，它以 4 結束：這一次的呼叫就此結束，什麼都不寫（rest mode 照 `## Rest mode` 的「整個 run 停下」最後一列；指名 issue 時把它印的那一行告訴使用者，它說了要先結束那個 rest run，或在另一個 clone 裡做）。以其他碼結束（例如 `$CWD` 是空的）也停下，原因照它印的那一行。
+- **位置檢查（#478）**：每一種 run（from-issue、from-scratch、rest mode 的每一張）在 Step 0.5 寫或清 unattended 標記、Step 0.5.1 fetch 之前先跑下面這一段；from-scratch 還不知道 issue 號，就不帶 `--issue`，這時一個還沒結束的 rest run 建的資料夾一律拒絕。`$CWD` 是一個還沒結束的 rest run 替這一張建的資料夾（或它底下的資料夾），而這個 session 沒有那個 run 的 token 時，它以 4 結束：這一次的呼叫就此結束，什麼都不寫（rest mode 照 `## Rest mode` 的「整個 run 停下」最後一列；指名 issue 時把它印的那一行告訴使用者，它說了要先結束那個 rest run，或在另一個 clone 裡做）。以其他碼結束（例如 `$CWD` 是空的）也停下，原因照它印的那一行。
 
 ```bash
 # the place first (#478): nothing of this run is written in the directory a rest run that has not ended made for #N,
 # the unattended marker included, unless this session holds that run (TOKEN is set in rest mode only)
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" place --cwd "$CWD" --issue "$N" --rest-token "${TOKEN:-none}"; rc=$?
+ISSUE_ARG=(); [ -z "${N:-}" ] || ISSUE_ARG=(--issue "$N")   # from-scratch: the issue is not known yet, and place refuses any folder a live rest run made
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" place --cwd "$CWD" "${ISSUE_ARG[@]}" --rest-token "${TOKEN:-none}"; rc=$?
 [ "$rc" = 0 ] || { echo "Step 0.4: close-stage.py place exited $rc — end this invocation: nothing of this run is written here (no marker, no reset, no record)"; exit "$rc"; }
 ```
 
@@ -1806,9 +1809,11 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" run --cwd "$CWD" --repo "
 echo "close-stage exit: $?"
 ```
 
+helper 回 `merged` 時看 JSON 的 `closes`：`true` 才做 5c.2 的 `/idd-close` 與 5c.4 的刪 branch。`false` 表示這個 merge 先前已經回答給另一個 session（拿著另一個 token 的那一個），由它結案：這一張不呼叫 `/idd-close`、不刪 branch，Phase 6 的 `Done:` 寫 merged，`Next:` 寫「那個 session 結束之後 #N 仍開著，就 `/idd-close #N`」。helper 以 3 結束、`status` 是 `merge-unconfirmed`（merge 可能已經發生、還沒確認）時，等 60 秒再跑一次這個區塊，只重跑一次；仍是 `merge-unconfirmed` 就到 Phase 6，`Stopped:` 寫它的 reason。這時結果檔留著，清理的 `reset` 也不刪它；這張 issue 下一次的 close stage 會向 GitHub 讀那個 PR，把它結清成 merged 或沒有 merge。
+
 rest mode（`## Rest mode`）：close stage 與 `/idd-close` 之間不跑 `here`。merge 是 close stage 拿著 run 的鎖、用這個 run 的 token 做的；merge 回來之後才被接手時，由做了 merge 的這個 session 結案，issue 不因 run 換手而 merge 了卻留著不關。這個 session 在下一個 run 的指令（Phase 6 之前的 `here`）以 4 結束；接手的 session 看到這一張還在進行中，`record` 自己向 GitHub 讀它關了沒有。run 被 `stop` 過時，close stage 不 merge。
 
-CI 等待最多 15 分鐘，超過 Bash 工具單次的時間上限：**用 `run_in_background` 執行這個區塊，等它完成的通知**，不要拆成好幾次呼叫（拆開就回到上面說的 fence 問題）。環境不允許背景執行時（例如背景工作被停用），改帶 `--ci-timeout 420` 在前景跑，並把 Bash 工具的 timeout 設成 600000 ms（helper 還要加上寬限期與 merge 的時間）；遠端的 check 在 7 分鐘內沒跑完就停在 verified。`--ci-timeout` 只管等遠端 check 的時間：本機 CI 閘門有自己的時限（`ci.timeout_seconds`，預設一小時），本機 CI 會跑超過 Bash 工具上限的 repo 只能用背景執行。結果也寫在 `$CWD/.claude/.idd/state/idd-all-result-$N.json`（每次 run 開始時先刪掉舊的；helper 出錯也一律寫 `"status": "stopped"`，不會留下上一次的結果）。呼叫 `gh pr merge` 或 `git push` 之前，helper 先寫一份「可能已 merge／已 push」的結果，做完再改寫：process 在兩者之間被中斷時，結果檔仍說得出可能已經發生了什麼（verify r4 #34）。
+CI 等待最多 15 分鐘，超過 Bash 工具單次的時間上限：**用 `run_in_background` 執行這個區塊，等它完成的通知**，不要拆成好幾次呼叫（拆開就回到上面說的 fence 問題）。環境不允許背景執行時（例如背景工作被停用），改帶 `--ci-timeout 420` 在前景跑，並把 Bash 工具的 timeout 設成 600000 ms（helper 還要加上寬限期與 merge 的時間）；遠端的 check 在 7 分鐘內沒跑完就停在 verified。`--ci-timeout` 只管等遠端 check 的時間：本機 CI 閘門有自己的時限（`ci.timeout_seconds`，預設一小時），本機 CI 會跑超過 Bash 工具上限的 repo 只能用背景執行。結果也寫在 `$CWD/.claude/.idd/state/idd-all-result-$N.json`（每次 run 開始時先刪掉舊的，只有可能記著一個 merge 的結果不刪：`merge-unconfirmed`、讀不出來的，留給 close stage 向 GitHub 讀 PR 結清；helper 出錯也一律寫 `"status": "stopped"`）。呼叫 `gh pr merge` 或 `git push` 之前，helper 先寫一份「可能已 merge／已 push」的結果，做完再改寫：process 在兩者之間被中斷時，結果檔仍說得出可能已經發生了什麼（verify r4 #34）。
 
 helper 依序檢查，第一道不過就停，印一行 JSON（`"status": "stopped"`、`"reason"` 寫出是哪一道與原因），exit 3：
 
@@ -1825,7 +1830,7 @@ helper 依序檢查，第一道不過就停，印一行 JSON（`"status": "stopp
 
 #### 5c.2 呼叫 `/idd-close`
 
-helper 的結果是 `"merged"` 或 `"pushed"` 時才做，否則直接到 Phase 6。指示文字裡不寫任何 `#數字`：`/idd-close` 從 args 讀 issue 號，多一個號碼就多一張可能被關的 issue（#392 verify r1 #33）。
+helper 的結果是 `"merged"`（`closes` 不是 `false`）或 `"pushed"` 時才做，否則直接到 Phase 6。指示文字裡不寫任何 `#數字`：`/idd-close` 從 args 讀 issue 號，多一個號碼就多一張可能被關的 issue（#392 verify r1 #33）。
 
 ```bash
 RESULT="$CWD/.claude/.idd/state/idd-all-result-$N.json"
@@ -1858,7 +1863,7 @@ exit 不是 0 時印 `Stopped: /idd-close did not finish (<reason>); the merge o
 
 #### 5c.4 刪掉這次 run 的 branch（#644）
 
-helper 的結果是 `"merged"` 時才做，排在 5c.2 與 5c.3 之後，**不論結案有沒有完成**：條件是 PR 已經合併，不是 issue 已經結案。`"pushed"`（direct-commit）、`"stopped"`、帶 `--review` 或 `--in-chain` 的 run 與 meeting 都不做，它們沒有由 close stage 合併的 PR。
+helper 的結果是 `"merged"`、`closes` 不是 `false` 時才做，排在 5c.2 與 5c.3 之後，**不論結案有沒有完成**：條件是 PR 已經合併，不是 issue 已經結案。`"pushed"`（direct-commit）、`"stopped"`、帶 `--review` 或 `--in-chain` 的 run 與 meeting 都不做，它們沒有由 close stage 合併的 PR。
 
 ```bash
 # >>> delete-branch

@@ -292,3 +292,148 @@ def usable(st, root):
                     and belongs(st, root))
     except (KeyError, TypeError, AttributeError):
         return False
+
+
+# ── who may write at the directory of an issue: one decision for every writer (#478, fix round 14) ──────────────
+#
+# Before, each writer of the close stage judged "whose folder is this" in its own way (by the name of the place, by the
+# recorded path, by the token), and every round of verify found a folder that one of them took for another's: another
+# spelling, a folder below, a run idle for a day, a clone moved or replaced between two commands, another issue named
+# inside a clone. Now the facts of a folder are read in one place (facts) and one pure function decides (decide), and
+# every writer of the close stage, and here, use them (may_write, is_handout).
+
+def same_folder(a, b):
+    """True when the two paths name the same folder (device and inode), however each is spelt."""
+    try:
+        x, y = os.stat(a), os.stat(b)
+    except (OSError, ValueError, TypeError):
+        return False
+    return (x.st_dev, x.st_ino) == (y.st_dev, y.st_ino)
+
+
+def mark_file(d):
+    """The mark file in the git directory of the repository at `d` ({"mark", "root", "issue"}), or None."""
+    g = os.path.join(d, ".git")
+    if os.path.islink(g) or not os.path.isdir(g):
+        return None
+    kind, v = read(os.path.join(g, MARK_NAME))
+    return v if kind == "ok" and isinstance(v, dict) and isinstance(v.get("mark"), str) else None
+
+
+def run_at(root):
+    """The state of the run at `root` when it is there and usable, however long ago it last wrote; None otherwise: no
+    file, a file that is not a usable state, or a state folder reached through a symbolic link. A run is there until
+    its report ends it or a new start replaces it."""
+    if not isinstance(root, str) or not root:
+        return None
+    p = root
+    for part in (".claude", ".idd", "state"):
+        p = os.path.join(p, part)
+        if os.path.islink(p):
+            return None
+    kind, st = read(os.path.join(p, STATE_NAME))
+    return st if kind == "ok" and usable(st, root) else None
+
+
+def is_handout(attempt, folder):
+    """True when `folder` is the directory the run made for `attempt`: the same folder as the one it recorded, however
+    either path is spelt, and bound to it (bound: the mark, the URLs of origin, the git directory). The one judgment of
+    "this folder is that hand-out", for the close stage's writers and for here."""
+    d = attempt.get("dir") if isinstance(attempt, dict) else None
+    return isinstance(d, str) and bool(d) and os.path.realpath(d) == d and same_folder(d, folder) and not bound(attempt, folder)
+
+
+def facts(cwd):
+    """What makes the folder `cwd` a rest run's, read from the file system. A closed list of two ways:
+      mark   the repository that holds `cwd` (the nearest folder at or above it with a .git folder) has a rest mark that
+             names the working tree R of its run: (R, that folder, the mark) — a clone the run made, wherever it is now
+      place  `cwd` or a folder above it is the place R/.claude/worktrees/rest-<m> (compared as folders): (R, m, it)
+    Each is None when it does not hold; both None for a folder that is no rest run's."""
+    p = os.path.abspath(cwd)
+    by_mark, by_place, repo_seen = None, None, False
+    while True:
+        g = os.path.join(p, ".git")
+        if not repo_seen and os.path.isdir(g) and not os.path.islink(g):
+            repo_seen = True   # only the nearest repository counts for the mark
+            m = mark_file(p)
+            if m and isinstance(m.get("root"), str) and m["root"]:
+                by_mark = (m["root"], p, m["mark"])
+        if by_place is None:
+            hit = re.fullmatch(r"rest-([1-9][0-9]*)", os.path.basename(p), re.IGNORECASE)
+            if hit:
+                r = os.path.dirname(os.path.dirname(os.path.dirname(p)))
+                k = int(hit.group(1))
+                if r != p and same_folder(os.path.join(r, ".claude", "worktrees", f"rest-{k}"), p):
+                    by_place = (r, k, p)
+        if os.path.dirname(p) == p:
+            return {"mark": by_mark, "place": by_place}
+        p = os.path.dirname(p)
+
+
+def root_of(cwd):
+    """The working tree R of the rest run that the folder `cwd` belongs to by its facts (the mark first, then the
+    place), when R has a state folder; None otherwise. The lock to take before may_write."""
+    f = facts(cwd)
+    for r in ((f["mark"] or (None,))[0], (f["place"] or (None,))[0]):
+        if isinstance(r, str) and os.path.isdir(os.path.join(r, ".claude", ".idd", "state")):
+            return r
+    return None
+
+
+def decide(rest, record, token, run, attempt, held_it, here, issue, n):
+    """'' when a command for issue `n` (None: not known yet) may write at a folder; otherwise why not. Pure: every input
+    is a fact read before (may_write). The decision table of the spec (requirement "One decision says who may write in
+    the directory of an issue"); the first row that holds decides:
+      rest     the folder is a rest run's by its mark or its place      record   the record of the issue names a rest root
+      token    a token was given                                         run      the run of the folder can be found
+      attempt  the run made a directory that this folder is (by its mark, then by its place); issue: that one's issue
+      held_it  the token is that run's                                   here     the folder is that hand-out (is_handout)"""
+    if not rest:
+        if token or record:
+            return ("this folder is not a directory a rest run made (no rest mark names a run, and it is not the place of "
+                    "the directory of an issue), but " + ("a token of a rest run was given" if token else
+                    "the run of this issue names a rest run") + ": it was moved or its mark was removed")
+        return ""
+    if not run or attempt is None:
+        if token:
+            return ("a token of a rest run was given (--rest-token), but the rest run of this directory cannot be found any "
+                    "more (it ended with its report, another run replaced it, or its state cannot be read): another "
+                    "session has taken the rest run over (start --take-over) and ended it, or the token is of no run")
+        return ""
+    if not held_it:
+        if not token:
+            return (f"no token of the rest run was given (--rest-token), and this directory is one a rest run that has not "
+                    f"ended made for #{issue}")
+        return ("the token is not the one of the rest run of this directory: another session has taken the rest run over "
+                "(start --take-over)")
+    if not here:
+        return (f"this is not the directory the rest run made for #{issue}, bound to it: it was moved, copied or replaced "
+                "since (its mark, its place or its origin is not the one recorded)")
+    if n is None or issue != n:
+        return (f"this directory is the one the rest run made for #{issue}" + ("" if n is None else f", not for #{n}"))
+    return ""
+
+
+def may_write(cwd, n, token, record=False):
+    """'' when a command for issue `n` (None: not known yet) that gives `token` (None or "none": no token) may write at
+    the folder `cwd`; otherwise why not. Reads the facts (facts, run_at, the attempt, held, is_handout) and decides
+    (decide). The caller holds the lock of root_of(cwd) when there is one. `record`: the record of the issue at `cwd`
+    names a rest root."""
+    tok = token if isinstance(token, str) and token not in ("", "none") else None
+    f = facts(cwd)
+    rest = bool(f["mark"] or f["place"])
+    root = (f["mark"] or f["place"] or (None,))[0]
+    st = run_at(root) if rest else None
+    attempt, folder = None, None
+    if st is not None:
+        atts = [a for a in st["attempts"] if isinstance(a, dict)]
+        if f["mark"]:
+            attempt = next((a for a in atts if a.get("mark") == f["mark"][2]), None)
+            folder = f["mark"][1]
+        if attempt is None and f["place"]:
+            attempt = next((a for a in atts if a.get("issue") == f["place"][1]
+                            and isinstance(a.get("dir"), str) and same_folder(a["dir"], f["place"][2])), None)
+            folder = f["place"][2]
+    return decide(rest, record, tok is not None, st is not None, attempt,
+                  st is not None and owns(st, tok), attempt is not None and is_handout(attempt, folder),
+                  attempt.get("issue") if attempt else None, n)

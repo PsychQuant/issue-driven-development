@@ -870,13 +870,18 @@ def clone_into(cwd, top, st, flight, tfd, todo):
             step()
             fd = os.open(reststate.MARK_NAME, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644, dir_fd=gfd)
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump({"mark": flight["mark"]}, fh)
+                json.dump({"mark": flight["mark"], "root": top, "issue": n}, fh)   # the run of the clone, wherever it goes (reststate.facts)
             step()
         except OSError as exc:
             raise Stop(f"could not write into the clone of #{n}: {exc.strerror or exc} — {todo}")
         got = [in_pinned(tfd, list(args)) for args in reststate.ORIGIN_ARGS]
         if any(g[0] != 0 for g in got) or line_of(got[0][1]) != url:
             raise Stop(f"the clone of #{n} does not name the origin it was cloned from — {todo}")
+        bad = origin_mismatch([u for u in got[1][1].split("\n") if u.strip()] or [""], st["repo"])
+        if bad:   # the push URL git gives the clone, by any configuration that applies to it, must name the repository
+            raise Stop(f"git gives the clone of #{n} a push URL that does not name {st['repo']} ({bad[0]} {bad[1]}): a "
+                       "configuration that applies to that folder (a pushurl, an insteadOf, an includeIf) would push "
+                       f"elsewhere — no directory is handed out; {todo}")
         flight["origin"], flight["push"] = line_of(got[0][1]), line_of(got[1][1])
     finally:
         os.close(gfd)
@@ -1249,6 +1254,8 @@ def paths_of(x):
     out = []
     if x.get("dir") and (x.get("made") or not x.get("place")) and os.path.lexists(x["dir"]):
         out.append(("its directory" if x.get("made") else "its directory, not finished", x["dir"]))
+    elif x.get("dir") and x.get("made"):   # handed out, and moved or removed since: where it was, said so (r14 #11)
+        out.append(("where its directory was made, not there any more", x["dir"]))
     if x.get("place") and os.path.lexists(x["place"]):
         out.append(("what is at the place of its directory", x["place"]))
     out += [("a temporary folder of its clone, left by a next that was ended", t)
@@ -1382,8 +1389,8 @@ def dir_gone(top, flight):
         return f"a symbolic link is on the way to the directory of #{n}: {one_line(link, 200)} — record #{n} as stopped with this line"
     if not own_top(d):
         return f"the directory of #{n} is not a repository of its own ({one_line(d, 200)}) — record #{n} as stopped with this line"
-    unbound = reststate.bound(flight, d)
-    if unbound:
+    if not reststate.is_handout(flight, d):   # the one judgment of "this folder is that hand-out" (here's, the close stage's)
+        unbound = reststate.bound(flight, d) or "it is not the folder the run recorded"
         return f"the directory of #{n} is not bound to #{n}: {unbound} — record #{n} as stopped with this line"
     return ""
 
@@ -1418,8 +1425,8 @@ def cmd_here(argv):
         return refuse(f"a symbolic link is on the way to the directory of #{n}: {one_line(link, 200)}")
     if not own_top(d):
         return refuse(f"the directory of #{n} is not a repository of its own")
-    unbound = reststate.bound(flight, d)
-    if unbound:
+    if not reststate.is_handout(flight, d):   # the one judgment of "this folder is that hand-out" (the close stage's too)
+        unbound = reststate.bound(flight, d) or "it is not the folder the run recorded"
         return refuse(f"the directory of #{n} is not bound to #{n}: {unbound} — do not run the pipeline of the issue there")
     try:
         here_now = os.path.realpath(os.getcwd())
