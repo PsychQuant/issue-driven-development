@@ -2942,6 +2942,11 @@ cp "$C/.claude/.idd/state/idd-all-result-7.json" "$S/result-before.json"; run_st
 stop_case "a merge started by this run, merged at the verified commit without a merge commit yet" "no merge commit yet"
 assert_eq "a merge without a merge commit yet: asks GitHub to merge nothing" "0" "$(merged_calls)"
 assert_true "a merge without a merge commit yet: the result is as it was" 'cmp -s "$S/result-before.json" "$C/.claude/.idd/state/idd-all-result-7.json"'
+pr_scenario earlier-second-read; earlier_result attempted
+printf '{"state": "MERGED", "mergeCommit": null, "mergedAt": "2026-12-07T00:00:00Z", "headRefOid": "%s"}' "$SHA" > "$S/gh/earlier-pr-1.json"
+printf '{"state": "MERGED", "mergeCommit": {"oid": "%s"}, "mergedAt": "2026-12-07T00:00:00Z", "headRefOid": "%s"}' "$(printf 'd%.0s' $(seq 1 40))" "$SHA" > "$S/gh/earlier-pr-2.json"
+run_stage
+assert_eq "a merge whose merge commit GitHub gives at the second read: answers merged with it and asks GitHub to merge nothing" "0|merged|dddddddddddddddddddddddddddddddddddddddd|0" "$RC|$(printf '%s' "$OUT" | field status)|$(printf '%s' "$OUT" | field merge_sha)|$(merged_calls)"
 pr_scenario earlier-not-json; printf 'not json' > "$C/.claude/.idd/state/idd-all-result-7.json"; cp "$C/.claude/.idd/state/idd-all-result-7.json" "$S/result-before.json"; run_stage
 stop_case "a result that cannot be read" "cannot be read"
 assert_eq "a result that cannot be read: asks GitHub to merge nothing" "0" "$(merged_calls)"

@@ -36,7 +36,8 @@ Files read (all optional unless the call needs them):
                         after-merge-1.json with the head branch, head commit and fork flag of prs.json)
   pr-view.rc            exit code of that call (default 0)
   earlier-pr.json       `gh pr view --json state,mergeCommit,mergedAt,headRefOid`, the read of a merge an earlier close
-                        stage of the same run may have made (default: OPEN); earlier-pr.rc its exit code (default 0)
+                        stage of the same run may have made (default: OPEN); earlier-pr.rc its exit code (default 0);
+                        earlier-pr-<k>.json answers that read in order, the last repeating
   issue-state           `gh issue view --json state` (default CLOSED)
   issue-body            `gh issue view --json body` (default empty)
   $FAKE_REMOTE          bare repository whose `main` answers `gh api repos/o/r/branches/main`
@@ -147,7 +148,8 @@ if argv[:2] == ["pr", "view"]:
         rc = int(read("earlier-pr.rc", "0").strip())
         if rc:
             sys.stderr.write("fake gh: pr view refused\n"); sys.exit(rc)
-        print(read("earlier-pr.json", '{"state":"OPEN","mergeCommit":null,"mergedAt":null,"headRefOid":null}')); sys.exit(0)
+        ans = seq("earlier-pr") if read("earlier-pr-1.json") is not None else None   # earlier-pr-<k>.json: in order
+        print(ans or read("earlier-pr.json", '{"state":"OPEN","mergeCommit":null,"mergedAt":null,"headRefOid":null}')); sys.exit(0)
     if field == "state,mergeCommit,mergedAt":
         ans = seq("after-merge")
         print(ans if ans is not None else '{"state":"OPEN","mergeCommit":null}'); sys.exit(0)
