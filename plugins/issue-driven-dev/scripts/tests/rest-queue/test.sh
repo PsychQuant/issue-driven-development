@@ -539,7 +539,7 @@ assert_exit "unfinished directory (the clone the earlier next moved there): next
 assert_eq "unfinished directory (the clone the earlier next moved there): it prints #5 in flight with the same dir" "5|true|$D" "$(printf '%s' "$OUT" | jget next)|$(printf '%s' "$OUT" | jget in_flight)|$(printf '%s' "$OUT" | jget dir)"
 assert_eq "unfinished directory (the clone the earlier next moved there): and it is the one that was there" "keep" "$(cat "$D/keep.txt" 2>/dev/null)"
 new dir-unfinished-other 5 9
-begin; D=$(dir_of 5); unmade; rm -rf "$D"; git clone -q "$T.origin.git" "$D" 2> /dev/null   # another clone of the same origin, without the mark
+begin; D=$(dir_of 5); unmade; rm -rf "$D"; git clone -q "$(origin_of "$T")" "$D" 2> /dev/null   # another clone of the same origin (its URL as recorded), without the mark
 python3 "$HERE/treecheck.py" whole "$D" > "$S/other-before.txt"
 OUT=$(run next 2> /dev/null)
 assert_eq "unfinished directory (another clone without the mark): it hands out #9" "9" "$(printf '%s' "$OUT" | jget next)"
@@ -628,7 +628,7 @@ here "$D" 9 > /dev/null; assert_exit "here: the directory of #5, issue 9: exit 1
 assert_output_grep "here: and the reason says it is not the directory of #9" "is not the directory of #9" "$S/err"
 here "$D" 5 "$D" "$NO_TOKEN_YET" > /dev/null; assert_exit "here: another token: exit 4" 4 "$?"
 assert_output_grep "here: and the reason says the token is not the one of this rest run" "the token is not the one of this rest run" "$S/err"
-mv "$D" "$S/orig"; git clone -q "$T.origin.git" "$D" 2> /dev/null   # another clone of the same origin at the place
+mv "$D" "$S/orig"; git clone -q "$(origin_of "$T")" "$D" 2> /dev/null   # another clone of the same origin (its URL as recorded) at the place
 here "$D" 5 > /dev/null; assert_exit "here: another clone of the same origin at its place: exit 1" 1 "$?"
 assert_output_grep "here: and the reason says the directory is not bound to #5" "is not bound to #5" "$S/err"
 rm -rf "$D"; mv "$S/orig" "$D"
@@ -1362,7 +1362,7 @@ bind_row() { # name what-happened init-args exit the-run-of-#5-afterwards
 }
 bind_row token ':' '' 0 T
 bind_row other-token ':' '"" "$T" "$NO_TOKEN_YET"' 4 none
-bind_row swapped 'mv "$D" "$S/orig"; git clone -q "$T.origin.git" "$D" 2> /dev/null' '' 64 none
+bind_row swapped 'mv "$D" "$S/orig"; git clone -q "$(origin_of "$T")" "$D" 2> /dev/null' '' 64 none   # the same URL as recorded: only the mark tells them apart
 bind_row origin 'git -C "$D" remote set-url origin "$S/elsewhere.git"' '' 64 none
 bind_row other-root 'git_tree "$S/U"; mkdir -p "$S/U/.claude/.idd/state"; cp "$(state_file)" "$S/U/.claude/.idd/state/"' '"" "$S/U"' 64 none   # U holds a copy of the run of T
 bind_row none-after 'init no > /dev/null 2>&1' '"" none' 4 T
@@ -1605,6 +1605,22 @@ assert_eq "init at the place of #5: and changes nothing" "$before" "$(fp)"
 python3 "$CS" init --cwd "$D" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch idd/5-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token "$K" > /dev/null 2>&1
 assert_exit "init at the place of #5, taken over, with the earlier token and the rest root lost: exits 4" 4 "$?"
 assert_eq "init at the place of #5: and changes nothing" "$before" "$(fp)"
+
+# init checks the token again under the lock it writes under: a take-over between its place check and its write
+new init-race 5 9
+begin; K=$(run_token)
+IDD_REST_SLEEP_AFTER_PLACE=3 init no "$(dir_of 5)" "$T" "$K" > /dev/null 2> "$S/err" & P=$!
+sleep 1; run start --path PR --review no --take-over > /dev/null 2>&1
+wait "$P"; assert_exit "init: a take-over between its place check and its write: init exits 4" 4 "$?"
+assert_eq "init: and writes no run state" "no" "$(runstate)"
+# init with none does not read the run of the issue that an earlier init recorded at --cwd: a record at T that names T
+# (written by hand) does not make T the place of #5
+new init-none-record 5 9
+begin; mkdir -p "$T/.claude/.idd/state"
+printf '{"repo": "o/r", "issue": 5, "path": "PR", "requested_path": "PR", "interaction": "unattended", "branch": "b", "default": "main", "review": false, "in_chain": false, "rest_root": "%s", "verify_stop": null, "rounds": [], "attempts": [], "last_gate": null, "merged_branch": "delete", "created_at": "%s", "run_id": "0123456789abcdef"}\n' "$T" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$T/.claude/.idd/state/idd-all-run-5.json"
+cp "$T/.claude/.idd/state/idd-all-run-5.json" "$S/rec-before.json"
+init no "$T" none > /dev/null 2>&1; assert_exit "init none at T, a record there naming T, #5 in flight in its directory: exits 64" 64 "$?"
+require "init none at T: the record there is as it was" cmp -s "$S/rec-before.json" "$T/.claude/.idd/state/idd-all-run-5.json"
 
 # spec-example: idd-all-rest / init refuses an earlier token before it looks at the review flag
 new init-token-first 5 9

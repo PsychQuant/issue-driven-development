@@ -581,6 +581,8 @@ def cmd_init(argv):
                 print(f"close-stage: {why} — no run state is written; {ended_here(n0, raw_flag(argv, '--rest-token'))}",
                       file=sys.stderr)
                 return 4
+            if TEST and os.environ.get("IDD_REST_SLEEP_AFTER_PLACE"):   # a take-over can come here: the write checks again
+                time.sleep(float(os.environ["IDD_REST_SLEEP_AFTER_PLACE"]))
     if a is None or not common_ok(a) or any(k not in a for k in keys):
         return usage("init needs every one of: " + " ".join(keys) + " (each with a value)")
     if (a["--rest-root"] == "none") != (a["--rest-token"] == "none"):
