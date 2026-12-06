@@ -16,6 +16,14 @@ Files read (all optional unless the call needs them):
   on-checks.sh          run once (bash) on the first `gh pr checks` call — e.g. to move the remote's main
   mq.json               GraphQL mergeQueue answer (default: none)
   prs.json              `gh pr list` result
+  prs-head.json         `gh pr list --state open --head <b> --json number,isCrossRepository` (delete-branch asks for
+  prs-base.json         the other open pull requests that use the branch; the same with --base; default: none)
+  prs-other.rc          exit code of those two calls (default 0)
+  prs-base.rc           exit code of the --base call alone (default 0)
+  prs-branch            the branch those two calls must name after --head or --base (default idd/7-x): another
+                        name gets an empty list, as GitHub would answer for a branch no pull request uses;
+                        a call without --state open fails
+  on-pr-list.sh         run once (bash) on the first of those two calls — e.g. a push that lands meanwhile
   checks-<k>.json       `gh pr checks` answers in order (k = 1, 2, ...); the last repeats.
                         A missing checks-1.json means "no checks reported".
   checks.rc             exit code for gh pr checks (0 or 8)
@@ -23,6 +31,9 @@ Files read (all optional unless the call needs them):
   commits.json          commits
   merge.rc              exit code of gh pr merge (default 0)
   after-merge-<k>.json  `gh pr view --json state,mergeCommit` answers in order; the last repeats
+  pr-view.json          `gh pr view --json state,headRefName,headRefOid,isCrossRepository` (default: the state of
+                        after-merge-1.json with the head branch, head commit and fork flag of prs.json)
+  pr-view.rc            exit code of that call (default 0)
   issue-state           `gh issue view --json state` (default CLOSED)
   issue-body            `gh issue view --json body` (default empty)
   $FAKE_REMOTE          bare repository whose `main` answers `gh api repos/o/r/branches/main`
@@ -97,6 +108,21 @@ if argv[:2] == ["issue", "view"]:
     if field == "body":
         print(json.dumps({"body": read("issue-body", "")})); sys.exit(0)
     print(json.dumps({"state": read("issue-state", "CLOSED").strip()})); sys.exit(0)
+if argv[:2] == ["pr", "list"] and "--json" in argv and argv[argv.index("--json") + 1] == "number,isCrossRepository":
+    hook = os.path.join(d, "on-pr-list.sh")
+    if os.path.exists(hook):
+        os.rename(hook, hook + ".done")
+        subprocess.run(["bash", hook + ".done"], capture_output=True)
+    role = "--head" if "--head" in argv else "--base"
+    state = argv[argv.index("--state") + 1] if "--state" in argv else None
+    if state != "open":
+        sys.stderr.write("fake gh: delete-branch lists the open pull requests only\n"); sys.exit(1)
+    rc = int(read("prs-other.rc", "0").strip()) or (int(read("prs-base.rc", "0").strip()) if role == "--base" else 0)
+    if rc:
+        sys.stderr.write("pr list refused\n"); sys.exit(rc)
+    if role not in argv or argv.index(role) + 1 >= len(argv) or argv[argv.index(role) + 1] != read("prs-branch", "idd/7-x").strip():
+        print("[]"); sys.exit(0)
+    print(read("prs-head.json" if role == "--head" else "prs-base.json", "[]")); sys.exit(0)
 if argv[:2] == ["pr", "list"]:
     print(read("prs.json", "[]")); sys.exit(0)
 if argv[:2] == ["pr", "checks"]:
@@ -117,6 +143,17 @@ if argv[:2] == ["pr", "view"]:
     if field == "state,mergeCommit,mergedAt":
         ans = seq("after-merge")
         print(ans if ans is not None else '{"state":"OPEN","mergeCommit":null}'); sys.exit(0)
+    if field == "state,headRefName,headRefOid,isCrossRepository":
+        rc = int(read("pr-view.rc", "0").strip())
+        if rc:
+            sys.stderr.write("fake gh: pr view refused\n"); sys.exit(rc)
+        ans = read("pr-view.json")
+        if ans is None:
+            pr = (json.loads(read("prs.json", "[]")) or [{}])[0]
+            state = json.loads(read("after-merge-1.json", '{"state":"OPEN"}')).get("state")
+            ans = json.dumps({"state": state, "headRefName": pr.get("headRefName"), "headRefOid": pr.get("headRefOid"),
+                              "isCrossRepository": pr.get("isCrossRepository")})
+        print(ans); sys.exit(0)
     if field == "state":
         ans = read("after-merge-1.json", '{"state":"OPEN"}')
         print(json.dumps({"state": json.loads(ans).get("state")})); sys.exit(0)

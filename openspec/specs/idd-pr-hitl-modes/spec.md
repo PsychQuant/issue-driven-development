@@ -530,7 +530,7 @@ The close stage SHALL stop at verified when any of these holds (a closed list). 
 ---
 ### Requirement: Unattended fix loop covers in-scope findings with a two-round limit
 
-This requirement applies to a run without a stop mode; a run with one follows requirement "A configured stop mode decides when the fix loop stops and whether the run merges". When the resolved interaction is `unattended` and the verify gate reports `not_clean`, `idd-all` SHALL fix every Blocking finding, and every In-scope fix finding unless the run carries `--review` or `--in-chain` (those runs never merge and keep the Blocking-only scope), in the same branch and run verify again, for at most 2 verify rounds in total (one fix pass between them). The number of rounds already run SHALL be read from the run-state record, not from the model's memory; every new commit the verify gate judged, and every new report on the same commit, counts as one round, also when its report was missing or could not be read or the fix pass made no commit. The close stage SHALL stop, without merging, an unattended run without a stop mode whose record holds more than 2 rounds, or whose newest verify report is not in the record, an empty record included, or whose record holds fewer attempts than rounds. When the run-state record cannot be read, a run without a stop mode SHALL count its rounds itself, as before the record existed; the close stage does not merge such a run. If the gate still reports `not_clean` after the second verify round, `idd-all` SHALL stop at verified without merging or closing. When the resolved interaction is `attended`, `idd-all` SHALL NOT fix findings automatically; it SHALL hand the findings back to the user, and merge and close only follow a later round that the gate reports `clean`. When the gate reports `clean` with `low_in_scope` above zero, `idd-all` SHALL NOT change the branch for those findings (the commit that merges is the commit the round reviewed); it SHALL file them together as one follow-up issue before the close stage.
+This requirement applies to a run without a stop mode; a run with one follows requirement "A configured stop mode decides when the fix loop stops and whether the run merges". When the resolved interaction is `unattended` and the verify gate reports `not_clean`, `idd-all` SHALL fix every Blocking finding, and every In-scope fix finding unless the run carries `--review` or `--in-chain` (those runs never merge and keep the Blocking-only scope), in the same branch and run verify again, for at most 2 verify rounds in total (one fix pass between them). The number of rounds already run SHALL be read from the run-state record, not from the model's memory; every new commit the verify gate judged, and every new report on the same commit, counts as one round, also when its report was missing or could not be read or the fix pass made no commit. The close stage SHALL stop, without merging, an unattended run without a stop mode whose record holds more than 2 rounds, or whose newest verify report is not in the record, an empty record included, or whose record holds fewer attempts than rounds. When the run-state record cannot be read, or `next` answers undecided (its printed answer carries `decided: false`) with nothing recorded yet (round 0), a run without a stop mode SHALL count its rounds itself, as before the record existed, and from that round on SHALL keep counting itself for the rest of the run, not taking `next`'s count again (next counts only the rounds it recorded); the run stops at its own limit. Such a run has a round that is not in the record, so the close stage does not merge it. An undecided answer at a later round (next could not record a fix answer) is a stop that Phase 4 takes as it is. If the gate still reports `not_clean` after the second verify round, `idd-all` SHALL stop at verified without merging or closing. When the resolved interaction is `attended`, `idd-all` SHALL NOT fix findings automatically; it SHALL hand the findings back to the user, and merge and close only follow a later round that the gate reports `clean`. When the gate reports `clean` with `low_in_scope` above zero, `idd-all` SHALL NOT change the branch for those findings (the commit that merges is the commit the round reviewed); it SHALL file them together as one follow-up issue before the close stage.
 
 #### Scenario: Second round comes back clean
 
@@ -610,6 +610,35 @@ code:
 tests:
   - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
 -->
+
+#### Scenario: An undecided next keeps the fix round of a run without a stop mode
+
+- **GIVEN** a run without a stop mode whose first gate could not write the round record
+- **WHEN** `next` answers stop with `decided: false`
+- **THEN** Phase 4 counts this as round 1 of 2 and fixes, and the close stage does not merge the run
+
+##### Example: next says whether it decided
+
+| Run state | `decision` | `decided` |
+| --- | --- | --- |
+| no gate result recorded yet (no stop mode) | stop | false |
+| one not_clean round recorded (no stop mode, unattended) | fix | true |
+
+#### Scenario: After an undecided round Phase 4 keeps its own count
+
+- **GIVEN** a run without a stop mode, unattended, whose first gate could not write the round record
+- **WHEN** later rounds are recorded, or the write keeps failing
+- **THEN** the loop ends at round 2 by Phase 4's own count, and the close stage does not merge the run
+
+##### Example: rounds after an undecided next
+
+| next's answers | Phase 4 |
+| --- | --- |
+| undecided every round | fix at 1, stop at 2 |
+| undecided, then fix (round 1 of 2) | fix at 1, stop at 2 |
+| undecided, then stop (round 1) | fix at 1, stop at 2 |
+| fix (round 1), then stop (round 2), all recorded | next's answers as they are |
+| undecided at round 1 (next could not record a fix answer) | stop at 1, no own count |
 
 ---
 ### Requirement: Merge guardrails gate every automatic merge
@@ -856,10 +885,11 @@ When `idd-all` merges, pushes, or closes, its Phase 6 report SHALL start with `D
 | push the run's branch (not the default branch, no `--force`) | runs and reports | delete the remote branch |
 | open the run's pull request, or refresh the body of the one it opened, when `pr-check` prints `open` | runs and reports | `gh pr close <N>`; GitHub keeps the earlier body in the edit history |
 | squash-merge, push on the default branch, `/idd-close`, when `close-stage.py run` passes every guardrail | runs and reports | `git revert`, `gh issue reopen` |
+| delete the run's branch, remote and local, after the close stage merged its pull request, when `close-stage.py delete-branch` finds the pull request merged and the tip of each branch it deletes equal to the pull request's head commit, and, for the remote branch, no other open pull request that uses it | runs and reports | `git fetch origin refs/pull/<P>/head:refs/heads/<branch>`, then `git push origin <head commit>:refs/heads/<branch>` |
 | open or change a pull request for which `pr-check` prints `ask` | asks first | a notification cannot be recalled |
 | open a pull request in a repository other than the one `origin` names | asks first; `idd-all` has no step that does it | the other party has already seen it |
 | any egress whose text did not pass the privacy self-review | asks first | published text cannot be recalled |
-| delete a branch, or push with `--force` | asks first | the overwritten commits are gone |
+| delete any other branch (its pull request is open or was closed without a merge, its tip is not the pull request's head commit, another open pull request uses it, or it is not the run's branch), or push with `--force` | asks first | the commits on it can be nowhere else, and a pull request that GitHub closed or moved to another base stays that way |
 | publish: `gh release`, a marketplace sync, a tag other than the baseline tag | asks first | it has reached users |
 | merge and close in a run that carries `--review` | a person does it | the flag means a person looks first |
 
@@ -868,9 +898,9 @@ When `idd-all` merges, pushes, or closes, its Phase 6 report SHALL start with `D
 
 A run has a stop mode when the `--stop <mode>` flag of `idd-all`, or else the `verify_stop.mode` field of the resolved IDD config, names one of `early`, `exhaustive-blocking` or `exhaustive-all`. The flag takes precedence over the config. A flag with any other value SHALL stop `idd-all` before Phase 1 with a message naming the three values; so SHALL a `--stop` given more than once, and a bare `--stop` followed by another flag, which is never taken as its value. A config value outside the three SHALL be treated as no stop mode, and `idd-all` SHALL print one line saying so. The resolved mode, or its absence, SHALL be written into the run-state record when the mode is resolved and SHALL be read from there afterwards.
 
-Each time `close-stage.py gate` reads a verify report that has not been read in this run, it SHALL append one round to the round record of the run-state record: the round number, the reviewed commit, and the counts `blocking`, `in_scope` and `low_in_scope`. Reading the same report again SHALL NOT add a round. The to-fix count of a round is `blocking + in_scope - low_in_scope`; for a run that carries `--review` or `--in-chain` it is `blocking`.
+Each time `close-stage.py gate` reads a verify report that has not been read in this run, it SHALL append one round to the round record of the run-state record: the round number, the reviewed commit, the counts `blocking`, `in_scope` and `low_in_scope`, and whether the report's coverage line and reviewers line are complete; the latest gate result SHALL carry the two as well. Reading the same report again SHALL NOT add a round. The to-fix count of a round is `blocking + in_scope - low_in_scope`; for a run that carries `--review` or `--in-chain` it is `blocking`.
 
-After each round of a run with a stop mode, `idd-all` SHALL ask `close-stage.py next` whether to fix and verify again, and SHALL follow its answer; the model SHALL NOT decide this itself. `next` SHALL answer from the mode and the round record only:
+After each round of a run with a stop mode, `idd-all` SHALL ask `close-stage.py next` whether to fix and verify again, and SHALL follow its answer; the model SHALL NOT decide this itself. `next` SHALL answer from the run-state record only (the mode, the round record and the latest gate result among it, and the other parts of it the rules below name, such as earlier `fix` answers and `--review` or `--in-chain`):
 
 | Mode | Stops when | Merges on that stop |
 |---|---|---|
@@ -878,7 +908,9 @@ After each round of a run with a stop mode, `idd-all` SHALL ask `close-stage.py 
 | `exhaustive-blocking` | `blocking` is 0, or `blocking` was not lower than the previous round's in each of the last two rounds | when `blocking` is 0 |
 | `exhaustive-all` | `blocking` is 0 and `in_scope` is 0, LOW findings included; for a run that carries `--review` or `--in-chain`, `blocking` is 0 | always |
 
-In every mode `next` SHALL answer stop without merging when the latest gate result is `unparseable` or holds a Rejected finding, and `exhaustive-all` has no round limit. A gate result read for a run whose run-state record was replaced while the gate was reading SHALL NOT be recorded. Reading the gate and `next` to write the PR body or the run report SHALL use their read-only form, which SHALL NOT change the round record or the fix answers: a report that appears after Phase 4 stopped is not a round, and the close stage does not merge on it. A gate result that `next` has already answered with fix (the same report on the same commit, or no report on the same commit) SHALL be answered stop without merging, in every run with or without a stop mode: a new round brings a new commit or a new report, and a round whose result was not recorded does not reuse the previous answer. When a finding to be fixed is a security vulnerability, `idd-all` SHALL stop without merging instead of fixing it, as for a run without a stop mode. When the run stops with a merge and findings remain, `idd-all` SHALL NOT change the branch for them: the commit that merges is the commit the last round reviewed, and the remaining findings SHALL be filed together as one follow-up issue. A merge allowed by this table SHALL require the Blocking, In-scope fix and LOW counts of the report the close stage re-reads to equal those of the last recorded round, and passes the same guardrails as a clean merge, including a complete coverage line and a complete reviewers line, which the verify gate SHALL read for every verdict, and it SHALL NOT leave an In-scope fix finding of severity CRITICAL, HIGH, P0 or P1 unfixed: the verify gate SHALL report their number, and the close stage itself SHALL refuse such a merge; a run with `--review` or `--in-chain`, or of type `meeting`, never merges.
+An incomplete coverage line (`X / Y requirements addressed` with X lower than Y, or a round that records no such line) SHALL count as one Blocking finding in every rule of this table, the to-fix count included, so that the loop fixes it under the same stop rules and a stop merges only when the line is complete, as the close stage requires. When the round's reviewers line is incomplete (`R / T reviewers completed` with R lower than T), a stop that the table lets merge SHALL be answered without a merge, with that reason: a fix does not complete a degraded verify. A line SHALL count as complete only when the newest round and the latest gate read of the same report both record it complete, since reading a report again adds no round; a latest read that records nothing about the line (written by a gate from before this rule) does not confirm it. When the gate reads a recorded round's report again and finds a line incomplete, that round's record SHALL keep the line incomplete from then on, also after later rounds are recorded, while a read of it that is `unparseable` finds nothing about either line and SHALL leave the round's record as it was; and before the gate replaces the latest gate result, a line that result leaves incomplete (a value it does not carry included) SHALL be kept incomplete in the round of its report the same way, unless that result was `unparseable`, so that later rounds compare against it; the round's counts are not changed. A run without a stop mode SHALL keep its counts: the round summaries `next` gives for it do not add the coverage gap.
+
+In every mode `next` SHALL answer stop without merging when the latest gate result is `unparseable` or holds a Rejected finding (a Rejected finding that a read of the newest round's report again finds counts, so the latest gate result keeps the read's Rejected count), and `exhaustive-all` has no round limit. A gate result read for a run whose run-state record was replaced while the gate was reading SHALL NOT be recorded: `init` writes a random `run_id`, every write and the deletion of the run state (by `init`, by the gate, by `next`'s fix answer and by `reset`) holds one per-issue lock, and the gate compares the `created_at` and `run_id` it read at its start with the record inside that lock. A gate result refused because the run state was replaced SHALL carry `replaced: true`, and so SHALL a `next` answer whose fix answer was refused for that reason; A gate that finds the record it read for deleted, and a `next` that finds it deleted before its locked re-read, SHALL answer the same way. Phase 4 SHALL stop the run on either, with or without a stop mode, SHALL NOT count, fix or push another round, and SHALL NOT run the abort cleanup (`reset`, `clear_unattended`), which belongs to the run that replaced it. Every merge and push SHALL also check the round record against the verify reports of the run: when a `## Verify: #N` report this account posted since the run began is not a round of the record, a round was not recorded and the close stage SHALL NOT merge, with or without a stop mode. `reset` with nothing to delete SHALL create nothing; when its lock cannot be taken it SHALL delete without it and warn. An `init` whose lock cannot be taken SHALL fail with a message and exit 3. A run-state record without a `verify_stop` field, or with a value that is not `null` or one of the three modes, SHALL be refused by `next` and by the close stage, never read as no stop mode. Reading the gate and `next` to write the PR body or the run report SHALL use their read-only form, which SHALL NOT change the round record or the fix answers: a report that appears after Phase 4 stopped is not a round, and the close stage does not merge on it. A gate result that `next` has already answered with fix (the same report on the same commit, or no report on the same commit) SHALL be answered stop without merging, in every run with or without a stop mode: a new round brings a new commit or a new report, and a round whose result was not recorded does not reuse the previous answer. When a finding to be fixed is a security vulnerability, `idd-all` SHALL stop without merging instead of fixing it, as for a run without a stop mode. When the run stops with a merge and findings remain, `idd-all` SHALL NOT change the branch for them: the commit that merges is the commit the last round reviewed, and the remaining findings SHALL be filed together as one follow-up issue. A merge allowed by this table SHALL require the Blocking, In-scope fix and LOW counts of the report the close stage re-reads to equal those of the last recorded round, and passes the same guardrails as a clean merge, including a complete coverage line and a complete reviewers line, which the verify gate SHALL read for every verdict, and it SHALL NOT leave an In-scope fix finding of severity CRITICAL, HIGH, P0 or P1 unfixed: the verify gate SHALL report their number, and the close stage itself SHALL refuse such a merge; a run with `--review` or `--in-chain`, or of type `meeting`, never merges.
 
 With a stop mode, an attended run SHALL fix findings and verify again as an unattended run does, and SHALL ask the user only where a sub-skill asks in attended interaction; without a stop mode it hands the findings back as before. The run report SHALL state the stop mode, the number of rounds, the to-fix count of each round, and the reason `next` gave for stopping.
 
@@ -925,6 +957,65 @@ With a stop mode, an attended run SHALL fix findings and verify again as an unat
 - **AND** round 2's report says `3 / 5 requirements addressed`
 - **WHEN** the close stage runs
 - **THEN** it stops without merging, and the reason names the coverage line
+
+#### Scenario: next fixes an incomplete coverage line before it merges
+
+- **GIVEN** a run with stop mode `exhaustive-blocking` whose round 1 report has 0 Blocking findings, one LOW In-scope fix finding and `1 / 2 requirements addressed`
+- **WHEN** `close-stage.py gate` reads it and `close-stage.py next` runs
+- **THEN** `next` answers fix, and the reason names the coverage line
+- **AND** when the round 2 report has 0 Blocking findings and a complete coverage line, `next` answers stop with merge
+
+##### Example: an incomplete coverage line counts as one Blocking finding
+
+| Mode | Rounds (`blocking,in_scope,low`); coverage of the last round | Answer |
+| --- | --- | --- |
+| `exhaustive-blocking` | `0,2,0`; incomplete | fix, to-fix count 3 |
+| `early` | `0,1,1`; incomplete | fix, to-fix count 1 |
+| `exhaustive-all` | `0,0,0`; incomplete | fix |
+| `exhaustive-blocking` | `0,2,0` then `0,2,0`; complete | stop, merge |
+| `exhaustive-blocking` | `1,0,0`, `1,0,0`, `0,0,0`; incomplete | stop, no merge, reason `(1 → 1 → 1)`, to-fix counts `1 1 1` |
+| `early` | `0,1,0` then `0,0,0`; incomplete | stop, no merge, reason `(1 → 1)`, to-fix counts `1 1` |
+| `exhaustive-blocking` | `0,0,0`; not recorded | fix |
+| `exhaustive-blocking` | `0,0,0`; not recorded, while the latest read records it complete | fix |
+| no stop mode | `0,2,0`; incomplete | the round's to-fix count stays 2 |
+| `exhaustive-blocking` | `0,0,0`; complete, and the latest read records nothing about it | fix |
+
+##### Example: the gate carries the coverage and reviewers lines to next
+
+| Mode | Report the gate reads | Answer of `next` |
+| --- | --- | --- |
+| `exhaustive-blocking` | 0 Blocking, one LOW In-scope fix, `1 / 2 requirements addressed` | fix, naming the coverage line |
+| `exhaustive-blocking` | then a second report, 0 Blocking, complete | stop, merge |
+| `exhaustive-blocking` | 0 Blocking, one LOW In-scope fix, `4 / 5 reviewers completed` | stop, no merge, naming the degraded verify |
+| `exhaustive-blocking` | a complete report, then the same report edited to `1 / 2 requirements addressed` and read again | one round; fix |
+| `exhaustive-blocking` | a report with `1 / 2 requirements addressed`, then the same report edited to `1 / 1` and read again | one round; fix |
+| `exhaustive-blocking` | a report with `4 / 5 reviewers completed`, then the same report edited to `6 / 6` and read again | stop, no merge |
+| `exhaustive-blocking` | a report with `6 / 6 reviewers completed`, then the same report edited to `4 / 5` and read again, then a round 2 report | one round; stop, no merge, naming the degraded verify; round 1 keeps the reviewers line incomplete, also after round 2 is read (round 2 is recorded, and the latest gate result is its report) |
+| `early` | round 1 with one MEDIUM In-scope fix finding and a complete coverage line, then the same report edited to `1 / 2` and read again; then a round 2 report with the same finding and a complete line | after round 1: fix, to-fix count 2, and round 1 keeps the line incomplete; after round 2: fix, to-fix counts `2 1` |
+| `early` | round 1 with one MEDIUM In-scope fix finding whose latest read was written by a gate from before these lines (it carries neither line); then a round 2 report with the same finding and a complete line | after round 1: fix; after round 2: fix, to-fix counts `2 1`, and round 1 keeps both lines incomplete |
+| `exhaustive-blocking` | a complete PASS report; then the same report edited to `1 / 2 requirements addressed` (unparseable for a PASS) and read again; then edited back and read again | stop with a merge; then one round, no merge, and round 1 keeps both lines complete; then stop with a merge |
+| `exhaustive-blocking` | a report with 0 Blocking, one LOW In-scope fix finding and complete lines; then the same report edited to `1 / 2 requirements addressed` with a Rejected finding added, and read again | stop with a merge; then the latest gate result keeps a Rejected count of 1, and `next` stops without a merge, the reason naming the Rejected finding |
+| `exhaustive-blocking` | three reports in a row, each with 0 Blocking, one LOW In-scope fix finding and `1 / 2 requirements addressed` | fix, fix, then stop without a merge, the reason naming `(1 → 1 → 1)` |
+| `exhaustive-blocking` | a report read once, its latest gate result then rewritten as a gate from before these lines writes it (neither line), then the same report read again | one round; round 1 keeps both lines incomplete, and `next` does not merge |
+| `exhaustive-blocking` | a report with a complete coverage line and `4 / 5 reviewers completed` | the latest gate result and round 1 each record the coverage line complete and the reviewers line incomplete |
+| `exhaustive-blocking` | a report with `1 / 2 requirements addressed` and `4 / 5 reviewers completed`; then the same report edited to `1 / 1` and `6 / 6` and read again | the latest gate result and round 1 record both lines incomplete; then the latest gate result records both complete, while round 1 keeps both incomplete |
+| `exhaustive-blocking` | a report with one LOW In-scope fix finding; then the same report edited so that the finding is Blocking and read again | one round; the gate reads 1 Blocking and no LOW In-scope fix, while round 1 keeps 0 Blocking, 1 In-scope fix and 1 LOW In-scope fix |
+
+#### Scenario: A degraded verify does not merge
+
+- **GIVEN** a run with stop mode `exhaustive-blocking` whose round reports 0 Blocking and `4 / 5 reviewers completed`
+- **WHEN** `close-stage.py next` runs
+- **THEN** it answers stop without merge, and the reason names the reviewers line
+
+##### Example: an incomplete reviewers line stops without a merge
+
+| Mode | Round | Reviewers line | Answer |
+| --- | --- | --- | --- |
+| `exhaustive-blocking` | `0,0,0` | incomplete | stop, no merge |
+| `exhaustive-blocking` | `2,0,0` | incomplete | fix |
+| `exhaustive-blocking` | `0,0,0` | recorded complete, incomplete when the same report is read again | stop, no merge |
+| `exhaustive-blocking` | `0,0,0` | recorded complete, and the latest read records nothing about it | stop, no merge |
+| `exhaustive-blocking` | `0,0,0` | not recorded, while the latest read records it complete | stop, no merge |
 
 #### Scenario: The same report read twice is one round
 
@@ -1006,3 +1097,343 @@ code:
 tests:
   - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
 -->
+
+#### Scenario: A replaced run is not recorded, even within the same second
+
+- **GIVEN** a gate that started reading for a run, and another `init` that replaced the run state with the same `created_at` before the gate recorded its round
+- **WHEN** the gate records its result
+- **THEN** nothing is written, and the gate answers `unparseable`
+
+##### Example: the run state is identified and locked
+
+| Situation | Result |
+| --- | --- |
+| the record has the gate's `created_at` and `run_id` | the round is recorded |
+| same `created_at`, another `run_id` | refused: the run state was replaced |
+| another process holds the run-state lock | the writer waits for it; a second exclusive lock cannot be taken |
+| the record has no `verify_stop` field | `next` answers stop, undecided; the close stage stops |
+
+#### Scenario: A replaced run stops
+
+- **GIVEN** a run whose state another `/idd-all` replaced while its gate or its `next` was running
+- **WHEN** Phase 4 reads the answers
+- **THEN** the gate's or next's answer carries `replaced: true`, and Phase 4 stops without fixing
+
+##### Example: replaced is marked and stops the run
+
+| Situation | Answer | Phase 4 |
+| --- | --- | --- |
+| the gate read for a run whose `run_id` is no longer on disk | gate unparseable, `replaced: true` | stops |
+| `next` re-reads a record with another `run_id` before writing its fix answer | stop, undecided, `replaced: true` | stops |
+| `reset` while another process holds the run-state lock | waits for the lock, then deletes | — |
+| the record the gate read for was deleted before it wrote | gate unparseable, `replaced: true` | stops, no cleanup |
+
+#### Scenario: An unrecorded round blocks the merge
+
+- **GIVEN** a run whose round record lacks one of the verify reports this account posted for the issue since the run began
+- **WHEN** the close stage checks the merge
+- **THEN** it does not merge, and says a round was not recorded
+
+##### Example: an unrecorded round blocks the merge
+
+| Reports of the run | Round record | Close stage |
+| --- | --- | --- |
+| report A | round with report A | the ledger does not refuse |
+| reports A and B | round with report B only | refused: a round was not recorded |
+
+---
+### Requirement: A run with a stop mode leaves a record of how its verify loop ended
+
+When `/idd-all` runs with a stop mode and `close-stage.py next` answers anything other than `fix`, the Phase 4 block that runs `next` SHALL append one JSON line to the stop-mode record through `scripts/stop-mode-log.py append`. The line SHALL carry the repository, the issue, the run's `created_at`, the mode, the decision, whether `next` answered merge (`next_merge`; not whether the run merged, because the close stage can still stop it), `decided`, the reason, and every recorded round with its status, Blocking count, In-scope count and report id. The record file SHALL be `~/.claude/.idd/stop-mode-runs.jsonl` unless `IDD_STOP_LOG` names another path, outside every repository. A run without a stop mode, a `fix` answer, a run with no readable run state, or a run another `/idd-all` replaced (`replaced` in `next`'s answer or in the gate's answer, which the Phase 4 gate block has `close-stage.py gate --write-answer yes` write to `.claude/.idd/state/idd-all-gate-<N>.json` and the `next` block passes to `append` with `--gate-file`, because the two blocks are separate Bash calls) SHALL write nothing, because a replaced run no longer owns the run state on disk. `gate --write-answer yes` SHALL write that file inside the state directory opened one component of its path at a time without following a symbolic link (with search permission only where the platform can open a directory for that, `O_PATH` on Linux or `O_SEARCH` on macOS; elsewhere every directory on the path has to be readable), doing every step through that directory's descriptor, by a name without a directory, and never changing its working directory: it SHALL refuse a symbolic link at the name when it checks it, and in the state directory's path, instead of following it (the final move replaces the entry at the name by then where the system lets a file replace it: a regular file, or a link put there after the check, which is replaced and never written through; a directory at the name is not replaced: the write fails with its warning and the directory stays, which `append` does not read), SHALL write a temporary file created exclusively by a relative name in that directory, set to mode 0600 whatever the umask, and move it into place, after which it SHALL check that the entry now at the name is the file it wrote (the same device and inode) and otherwise remove that entry by name (a link is removed, not followed; a directory only when it is empty; an entry the system refuses to remove, such as a directory that holds something or a link the state directory's permissions keep, stays, and the warning names it, gives the reason and says that the previous answer may still be there; a regular file that cannot be removed is emptied as an earlier answer is, without a second removal by name, checked against the file the gate found at the name after the move, so that a file put there since is left alone), and treat the write as failed (the move goes by name, so another entry put at the temporary name before it would be published; a process that can write the state directory can still change the answer after that check, as it could write the answer file itself), and when the write fails it SHALL remove the previous answer if that is a regular file (removal goes by name: whatever is at the name at that moment is removed, which is an entry of the state directory and never another path's content), or else empty it, but only after checking that the file it opened is a regular file with one link and is the file it found at that name (the same device and inode), because emptying changes the file itself, which every link to it shares, and only warn, saying that the previous answer may still be there when it could be neither removed nor emptied, its state could not be read, the state directory could not be opened, or the platform cannot do these steps relative to an open directory or has no `O_NOFOLLOW`, `O_DIRECTORY` or `O_NONBLOCK` (then the state directory counts as one that cannot be opened: the gate writes and removes nothing, and `append` writes no record); a failure to close the state directory's descriptor only warns as well; the gate's answer on stdout and its exit code SHALL NOT change, and without `--write-answer` no file SHALL be written. When the gate refuses its arguments but was given `--write-answer yes` with a working directory and an issue number it can use, read as flag and value pairs (a value is never taken for a flag, and a flag given twice with the same value counts once), it SHALL write no answer and SHALL remove or empty the previous one the same way, so that the next block does not take it for this round's. When it accepts its arguments and was given `--write-answer yes`, it SHALL remove or empty the previous answer the same way before it reads the report, so that a gate that ends before its write (interrupted or killed) leaves no answer for the next block to take as this round's; a gate whose process never gets that far (it cannot start, or ends while reading its arguments) is not covered by this. Because no step in the state directory changes the gate's working directory, a relative `--cwd` resolves as without the flag whatever happens to the directory the gate was started in meanwhile, a rename included, and on every platform. The gate block SHALL NOT write the file itself. Only for an answer that would otherwise be written, `append` SHALL read the gate's answer; a `--gate-file` that is not this issue's gate file in its state directory (its directory part, resolved once by the system with every symbolic link in it followed, has to be the state directory itself, compared by device and inode with the directory opened as below, so that a `..` after a link counts where it leads, also when the state directory holds a valid answer; a directory part the system cannot resolve, such as one through a missing directory, is unreadable), that is a symbolic link, or that is not a regular file SHALL be treated as unreadable, and it SHALL be opened by its name inside the state directory, opened the same way, not through the path as given, without following a symbolic link and without blocking, so that a FIFO there is refused, not waited on; when that answer was asked for (`--gate` or `--gate-file`) and is missing, empty, not JSON, not a JSON object, or carries a `round` other than `next`'s, `append` SHALL write nothing and say why on stderr. A fix answer, a replaced `next` answer, a run with no readable run state and a run without a stop mode SHALL write nothing without reading the gate's answer and without a message. The `next` block SHALL say not to run it again for a record that was not written. Phase 6 SHALL delete the gate file together with the run state. A record whose last line has no newline SHALL get one before the next line is appended. A run replaced earlier, before its gate read the run state, cannot be told apart this way; telling it apart needs the run's identity from its own init (#618). The record file SHALL be created with mode 0600, and a symbolic link at its path SHALL NOT be followed (the append fails and only warns). A failed append SHALL print a warning and SHALL NOT change the run. `stop-mode-log.py summary` SHALL group the records by mode, taking the last line written for each (repository, issue, `created_at`), and SHALL count merge answers as such, not as merged runs. A line that parses as JSON but is not shaped like a line `append` writes (no string `mode`, `rounds` not a list of objects, a `reason` that is not text, or a key that cannot be compared), and a line that is not UTF-8, SHALL be counted as unreadable, not stop `summary`; the text output SHALL print the mode, each to-fix sequence and each reason with their control characters (C0 and C1) escaped.
+
+#### Scenario: A stop answer of a run with a stop mode is recorded once per run
+
+- **GIVEN** a run with stop mode `exhaustive-blocking` and one recorded round
+- **WHEN** `next` answers stop, and is asked again with the same answer
+- **THEN** the record has two lines for the run and `summary` counts the run once
+
+##### Example: what append writes
+
+| Run | `next` answer | Lines appended |
+| --- | --- | --- |
+| stop mode `early`, one round | stop, merge true | 1 |
+| stop mode `exhaustive-blocking`, two rounds | stop, merge false | 1 |
+| stop mode `exhaustive-blocking` | fix | 0 |
+| no stop mode | stop | 0 |
+| no run state | stop, undecided | 0 |
+| stop mode `early`, `next` answered `replaced` | stop, undecided | 0 |
+| stop mode `early`, the gate answered `replaced`, `next` answered without the flag | stop, undecided | 0 |
+| stop mode `early`, the gate's answer empty, not JSON or not an object | stop, undecided | 0 |
+| stop mode `early`, the gate's answer from another round | stop, merge true | 0 |
+| stop mode `exhaustive-blocking`, the gate's answer empty | fix | 0, and no message |
+
+#### Scenario: A failed append does not change the run
+
+- **GIVEN** a record path that cannot be written
+- **WHEN** the Phase 4 `next` block runs
+- **THEN** it prints a warning, `NEXT_JSON` and `NEXT_RC` are the answer of `next`, and the block's own result is unchanged
+
+#### Scenario: The summary does not claim a merge
+
+- **GIVEN** a record whose `next` answered stop with merge true
+- **WHEN** `summary` is run
+- **THEN** it counts one merge answer for the mode, says `next answered merge`, and has no `merged` count
+
+#### Scenario: The gate's answer file is written and read through the state guards
+
+- **WHEN** the Phase 4 gate block runs and the `next` block reads the gate's answer
+- **THEN** the file is written only by `close-stage.py gate --write-answer yes` through the run state's guards, and `append` reads only this issue's regular gate file, never through a symbolic link
+
+##### Example: the gate writes its answer without following a symbolic link
+
+- **GIVEN** a run state for issue 7
+- **WHEN** `gate` runs without `--write-answer`, then with `--write-answer yes`, then with a symbolic link at `idd-all-gate-7.json` to another file, then with the move into place failing over an earlier answer put back at the name just before the move, then with that move failing and that earlier answer not removable, then with the state directory itself a symbolic link, then with that move failing over an earlier answer put back there that can be neither removed nor emptied, then over one that is hard-linked to another path and cannot be removed, then with another file put at the name before the earlier answer could be removed, then with another file, linked to a path outside the state directory, put at the name just before a removal that succeeds, then with a symbolic link to a file outside the state directory put at the name right after the check found none there, then with another file put at the temporary name just before the move, then with a symbolic link to a file outside the state directory put there instead, then with an empty directory, then with a directory holding a file, then with a regular file at a name that cannot be removed afterwards, then with a link at a name that cannot be removed afterwards, then with a regular file at a name that cannot be removed that another file replaces before the emptying, then with the same but a name that could be removed a second time, then with every step of a write recorded, then with the steps recorded of a failed move that removes the earlier answer and of one that cannot remove it, then with the move failing and the earlier answer's state unreadable, then on a platform that cannot do these steps relative to an open directory, then on one without `O_NOFOLLOW`, one without `O_NONBLOCK` and one without `O_DIRECTORY`, then with arguments it refuses (an empty `--base`) over an earlier answer, then with `--repo --write-answer yes` (a value that reads like the flag), then with `--write-answer yes` given twice and an empty `--base`, then under an ancestor directory that can be searched but not listed, then under umask 477, then interrupted before its write over an earlier answer, then with `--cwd` relative to the directory the gate was started in, which is renamed while the previous answer is cleared, then with a directory at the name, then with the state directory's descriptor reporting an error when it is closed
+- **THEN** the first leaves no gate file; the second writes the gate's answer as printed, mode 600; the third leaves the other file unchanged, warns, and prints the same answer with the same exit code as the first; the fourth warns, prints the same answer with the same exit code, removes the earlier answer and leaves no temporary file; the fifth prints the same answer with the same exit code, leaves the earlier answer empty and does not say it may still be there; the sixth prints the same answer with the same exit code as without the flag in that directory, writes nothing through the link and warns that the previous answer may still be there; the case where the earlier answer can be neither removed nor emptied (the warning about the failed write itself says so) and the case where it is hard-linked to another path and cannot be removed print the same answer with the same exit code and warn that the previous answer may still be there, the hard-linked one leaving the other path's content unchanged; with another file put at the name it prints the same answer with the same exit code, leaves that file as it is and warns that the previous answer may still be there; with the removal that succeeds, the name is gone and the path outside keeps its content; with the link put at the name after the check, it prints the same answer with the same exit code and does not warn, the name is a regular file holding that answer, mode 600, the file the link led to keeps its content and no temporary file is left; with another file put at the temporary name it prints the same answer with the same exit code, warns that the answer was not written and leaves no file at the name, and with the link the same, leaving no link at the name and the file it led to unchanged, with the empty directory the same, leaving nothing at the name, and with the directory holding a file the same but leaving it as it is and warning that the previous answer may still be there, and with the file that cannot be removed the same, leaving it empty, and with the link that cannot be removed the same but leaving the link, naming it and the reason, the file it leads to unchanged, and with the file replaced before the emptying the same, whether or not the name could be removed a second time, leaving that file as it is and warning that the previous answer may still be there and why the removal failed; every recorded step of a write names each of its files, both ends of the move included, without a directory, and is given the state directory's descriptor for it (for each end of the move), the gate not being in the state directory, the temporary file being opened with `O_CREAT` and `O_EXCL`, and so does every recorded step that removes the earlier answer, or empties it when it cannot be removed, each after the failed move, and the step that removes an empty directory the move put at the name; with the earlier answer's state unreadable, and on the platform without steps relative to an open directory and on each of the three without a flag (where it also makes no temporary file), it prints the same answer with the same exit code, warns that the previous answer may still be there and leaves the earlier answer as it was; the refused arguments print what they print without the flag, with the same exit code, and leave no earlier answer; the value that reads like the flag leaves the earlier answer as it was, the flag given twice clears the earlier answer, under the search-only ancestor the gate file is written where the platform can open a directory for search only, and otherwise no gate file is written and the gate warns (an account that can list the directory anyway does not test it), and under umask 477 it is mode 600; the interrupted gate ends by the interrupt the case raises while the report is read (status 130), its working directory unchanged, and leaves no earlier answer; with the renamed directory it prints the same answer with the same exit code as without the flag and writes that answer to the gate file; with the link put at the name after the check, the name is that link at the moment the move runs; with the directory at the name it prints the same answer with the same exit code, warns that the answer was not written and leaves the directory and no temporary file; with the descriptor that does not close it prints the same answer with the same exit code, writes that answer to the gate file and warns each time; in none of these cases does the gate change its working directory, a case in which it tries being counted as failed, also when the gate ends by an exception: every gate run here, those run as a command included, is watched for it and counted
+
+##### Example: append reads only this issue's gate file and never through a symbolic link
+
+- **GIVEN** a run state for issue 41 with a stop mode and a `stop` answer from `next`
+- **WHEN** `--gate-file` is a symbolic link to a readable answer, a file named `idd-all-gate-41.json` in a directory outside the state directory, a path in the state directory whose `..` after a symbolic link leads outside it, while the state directory holds a valid answer, issue 42's gate file, a directory, a FIFO with no writer, a path through a missing directory (`missing/..`) while the state directory holds a valid answer, a file of that name in a directory elsewhere that a second path lookup would report as the state directory, and then issue 41's regular gate file, also when a later lookup of its directory part would answer another directory
+- **THEN** the first eight write no record and say why (the seventh that it cannot be read, the eighth that it is not this issue's gate file) (the first that it cannot be read, the second, the third and the fourth that it is not this issue's gate file, the fifth and the sixth that it is not a regular file, without waiting on the FIFO), and the last writes one, looking its directory part up once, opening the gate file by its fixed name relative to the descriptor `open_state_dir` returned, which opened the state directory one component at a time, each relative to the one before and without following a link, also under an ancestor of the state directory that can be searched but not listed where the platform can open a directory for search only (`O_PATH`, `O_SEARCH`); without such an open no record is written there, and an account that can list the directory anyway does not test it
+
+##### Example: a gate file whose type cannot be read is not kept open
+
+- **GIVEN** a run state for issue 41 with a stop mode, a `stop` answer from `next` and issue 41's regular gate file
+- **WHEN** `append` runs with `--gate-file` and reading the opened file's type fails
+- **THEN** it says the file cannot be read, closes the descriptor it opened, ends with status 0 and writes no record
+
+##### Example: a state directory that changes after the check is not used
+
+- **GIVEN** a run state for issue 41 with a stop mode, a `stop` answer from `next` and issue 41's regular gate file
+- **WHEN** a component of the state directory's path is swapped for a symbolic link after the check, then the check inside `open_state_dir` raises its `Stop`, then the platform has no `O_NOFOLLOW`, then no `O_NONBLOCK`, then no `O_DIRECTORY`, and then cannot do the steps relative to an open directory
+- **THEN** `open_state_dir` does not follow the link, and each time `append` says the state directory cannot be used, ends with status 0 and writes no record
+
+##### Example: the gate block has the gate write its answer
+
+- **GIVEN** the Phase 4 gate block of `idd-all`
+- **WHEN** its text is read
+- **THEN** the command that sets `GATE_JSON`, its continued lines joined and without what follows a ` #`, read as shell words with their quotes kept, is `python3`, the plugin's `scripts/close-stage.py`, `gate` and exactly the arguments `--cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --sha "$HEAD_SHA" "${GATE_BASE[@]}" --write-answer yes`; no command in it names the gate file, and nothing in it writes to a file (a redirect goes only to a descriptor number, `-` or `/dev/null`, so `>&word` with another word counts as a file, and there is no `tee`, by its name or a path, quoted or not); run with stand-ins for `gh`, `git`, `jq` and `python3` as the only commands on its path, the block ends with 0, calls no other command, by name or by path (every command bash runs, recorded through its `DEBUG` trap with command substitutions included, is one of these or `case`, `[`, `echo` or `exit`; only `gh repo view`, `git fetch`, `git rev-parse` and `git merge-base`, `jq`, and `python3` once, for the gate) and leaves no entry of any kind in its directory or home that was not there before
+
+---
+### Requirement: idd-all reads every argument in bash and zsh
+
+`/idd-all` Step 0.2 SHALL read every argument it is given, in any order, under both bash and zsh: the block loops over the arguments without an array index, so the last argument is read in zsh as in bash. Each flag keeps its meaning, its conflict checks and its value rules.
+
+#### Scenario: A trailing flag is read under zsh
+
+- **GIVEN** the Step 0.2 block run under zsh
+- **WHEN** the arguments end with `--review`
+- **THEN** the run records `--review`, as it does under bash
+
+##### Example: idd-all reads the last argument in both shells
+
+| Arguments | Under bash and under zsh |
+| --- | --- |
+| `#5 --review` | `REVIEW_FLAG=--review` |
+| `#5 --stop=early` | `STOP_FLAG=early` |
+| `#5 --stop exhaustive-all --pr` | `STOP_FLAG=exhaustive-all`, `PR_FLAG=--pr` |
+| `#5 --cwd=/tmp/x` | `CWD_FLAG=/tmp/x` |
+| `#5 --stop --review` | aborts: `--stop needs a value` |
+| `#5 --in-chain` | `IN_CHAIN=1` |
+| `#5 --no-pr` | `PR_FLAG=--no-pr` |
+| `#5 --stop=early --stop early`, and the two spellings the other way round | aborts: `--stop was given more than once` |
+
+---
+### Requirement: The close stage deletes the run's merged branch
+
+After `close-stage.py run` merged the pull request of a run, and after the `/idd-close` call that follows it has returned (whether or not it closed the issue), `idd-all` SHALL run `close-stage.py delete-branch --cwd <clone> --repo <owner/repo> --issue <N>` without asking the user first. `idd-all` SHALL NOT run it for a run whose close stage did not merge a pull request: a run that carries `--review` or `--in-chain`, a `direct-commit` run, a `meeting` issue, or a run whose close stage stopped.
+
+A run deletes its merged branch unless it was told to keep it. `idd-all` SHALL take `keep` from the flag `--keep-branch`, or else from the field `merged_branch` of the resolved IDD config (the first IDD config file found walking up from the clone; a config file further up, the user's own included, is not read), whose values are `delete` and `keep`: an absent field is `delete`, and any other value is `keep` with a warning that names the value. A config file that is not exactly one JSON object (an empty file, a file with only whitespace, several JSON values, a value that is not an object, text that is not JSON) is `keep` with a warning too: only no config file, or one object without the field, is `delete`. The flag takes precedence over the config. An argument that begins with `--keep` and is not exactly `--keep-branch` SHALL stop `idd-all` before Phase 1 with a message that names `--keep-branch`, so that a mistyped flag does not end in a deletion. The parsing block SHALL stop by itself, with exit status 64: it SHALL NOT rely on a function defined outside the block. `close-stage.py init` SHALL require `--merged-branch delete|keep` and SHALL write the value to the run-state record as `merged_branch`; without it, or with another value, `init` SHALL fail with a usage error and write no record.
+
+`delete-branch` SHALL print one JSON line and SHALL act only on the result record that `close-stage.py run` wrote. It SHALL exit 3 with `"status": "skipped"` and a reason, and delete nothing, when: there is no result record; its status is not `merged`; the run-state record cannot be read, names another repository or issue, has no `merged_branch` field, or has one whose value is neither `delete` nor `keep` (the reason names that value); the result record does not carry the `run_id` of the run-state record (a record of another run, or one written by an older close stage); the path in the run-state record is not `PR`; the branch the run-state record names is the default branch, is not a plain branch name, or is a name `git check-ref-format --branch` rejects; the default branch it names is not a plain branch name or is a name `git check-ref-format --branch` rejects; or the result record does not name the pull request and the verified commit. An error `delete-branch` did not expect, raised before either branch was touched, ends the same way, with the error in the reason. When the run-state record holds `keep`, it SHALL exit 0 with `"status": "kept"` and delete nothing.
+
+Otherwise it SHALL read again the pull request the result record names, and SHALL keep both branches, giving the reason, unless the pull request is `MERGED`, is not from a fork, its head branch is the branch of the run-state record, and its head commit is the verified commit of the result record. A pull request that cannot be read counts as not passing. It SHALL keep both branches as well, and fetch nothing, when a fetch URL or a push URL of the clone's `origin` is not `github.com/<repo>`; the reason it gives SHALL NOT carry the user and password part of a URL, nor the user part of an SCP-like address (`user@host:path`). The same holds for the reason `close-stage.py run` gives when it stops on `origin`. Every check that guards a deletion SHALL run in the same process as that deletion.
+
+The remote branch: when the remote cannot be read, the branch is kept (a branch an earlier call recorded as `deleting` or `unknown` is recorded as `unknown`, see below); when `origin` has no branch of that name, it is recorded as `absent`, and no pull request is listed. Otherwise `delete-branch` SHALL first list the open pull requests of the repository that use the branch as their head branch, and then those that use it as their base branch (a pull request from a fork whose head branch has the same name is not one of the first kind; one from a fork based on the branch is one of the second), and SHALL keep the branch, naming the pull request, when there is one, when a list cannot be read, or when a list holds as many entries as were asked for before pull requests from forks are left out (the reason says that the list stopped at that number): GitHub closes an open pull request whose head branch is deleted and changes the base of a pull request that was based on it, and restoring the branch undoes neither. When the first list names a pull request, the second is not needed. After the lists it SHALL read the remote branch again: with a tip other than the pull request's head commit it is kept, naming the two commits. Otherwise it SHALL run `git push origin --delete` for the branch and record `deleted`. When the push exits non-zero, it SHALL read the remote again and record `kept` with git's message when the branch is still there, `deleted` when it is gone, and `unknown` with git's message when the remote cannot be read. `delete-branch` SHALL NOT pass `--force` or a lease option to git. Named limit: there is no lock between reading the tip and the deletion, so a commit pushed to the merged branch in that interval is deleted with the branch. Named limit: there is no lock between listing the open pull requests and the deletion either, so a pull request opened in that interval with the branch as its head branch or its base branch is closed or moved to another base. Named limit: a workflow of the repository that runs when a branch is deleted runs, as it does when a person deletes the branch.
+
+The local branch: when the clone has no branch of that name, it is recorded as `absent`; it is kept when the name is a symbolic ref (deleting through it would delete the branch it points to), when its tip is not the pull request's head commit, and when a worktree other than the one `--cwd` names has it checked out. When the clone is on that branch, `delete-branch` SHALL first check out the default branch, and SHALL keep the branch when the checkout exits non-zero; `now_on` then records where the clone is (a checkout that exits non-zero after it switched, as when a `post-checkout` hook fails, leaves the clone on the default branch). After the checkout it SHALL fast-forward the default branch to `origin/<default>` and record in `default_updated` whether the default branch afterwards holds `origin/<default>` as just fetched: `true` when it was fast-forwarded or already held it (a local default branch ahead of `origin` holds it), `false` when the fetch or the fast-forward failed or `delete-branch` did not check out the default branch. A fast-forward that fails does not keep the branch. The checkout and the fast-forward SHALL NOT overwrite a file of the working tree that git does not track, ignored files included: git is run with `--no-overwrite-ignore`, so a checkout or a fast-forward that would overwrite such a file fails instead. It SHALL delete the branch with `git update-ref --no-deref -d refs/heads/<branch> <head commit>`, which deletes only while the tip is still that commit (and, when the name has become a symbolic ref after the checks, deletes that ref and not the branch it points to), and SHALL remove the branch's section from the clone's git config.
+
+Before it deletes either branch, `delete-branch` SHALL write to the result record that it is about to delete that branch: `branch_cleanup` with that branch recorded as `deleting` and with its command in `restore`. The write passes the same checks as the final one (the record still has status `merged`, the same pull request, verified commit and `run_id`). When it cannot be written, that branch SHALL be kept with the reason.
+
+`delete-branch` SHALL write its outcome to the result record under `branch_cleanup`: the branch, the commit, the pull request, `remote` (`deleted`, `absent`, `kept` or `unknown`) and `local` (`deleted`, `absent` or `kept`), a reason for each `kept` and `unknown`, the branch the clone is on afterwards (`now_on`: the branch name, `HEAD` when the clone is on no branch, `unknown` when that cannot be read), `default_updated`, and `restore`, the commands that bring back what was deleted, and a remote branch recorded as `unknown`. A branch that an earlier `delete-branch` call of the same run deleted (the result record already holds a `branch_cleanup` for the same branch, commit and pull request that records `deleted` for it) SHALL NOT be handled again and SHALL stay recorded as `deleted`, so that `restore` keeps the command that brings it back; a branch of that name that exists again is left as it is. A branch the record holds as `deleting` (an earlier call ended between recording it and writing its outcome), and a remote branch it holds as `unknown`, SHALL be recorded as `deleted`, with its command kept in `restore`, when it is gone; when it still exists it is handled again. Such a remote branch SHALL be recorded as `unknown`, not `kept`, when the remote cannot be read, and when the pull request or `origin` does not pass the checks above (nothing is asked of `origin` then); such a local branch is recorded as `deleted` when it is gone and `kept` otherwise. It SHALL leave every other field of the result record as it was, the `status` included, and SHALL exit 0 whenever it reached the checks of the two branches, also when a deletion failed or a branch was kept. `restore` holds, in this order, `git fetch origin refs/pull/<P>/head:refs/heads/<branch>` when the local branch was deleted, or was absent while the remote branch was deleted or is `unknown`, and `git push origin <head commit>:refs/heads/<branch>` when the remote branch was deleted or is `unknown`: the push names the commit that `branch_cleanup` records, never the local branch, which can hold commits that were never pushed. `restore` is empty when nothing was deleted. Its commands are meant for the clone `--cwd` names, which holds the head commit. When the outcome cannot be written to the result record after the branches were handled (the record changed in the meantime, or the file cannot be read back or written), the printed line SHALL carry `result_file` with the reason, and the exit code stays 0. Named limit: when the process ends after it recorded `deleting` and before it wrote the outcome, the record says `deleting` for that branch until another call; whether the branch was deleted is then not known from the record, and `restore` has its command. Named limit: restoring depends on GitHub keeping `refs/pull/<P>/head` for a merged pull request, which is observed behaviour and not a guarantee of this specification.
+
+When `delete-branch` ran, the Phase 6 report SHALL state under `Done:` what happened to the remote branch and to the local branch, with the reason for each one that was kept, and its `Undo:` section SHALL list the `restore` commands. The report of a run that keeps its branch SHALL say so under `Done:`. When the printed line of `delete-branch` carries `result_file`, the report SHALL take the branch line and the `restore` commands from that line. When `delete-branch` ended with a usage error, or Phase 5c.4 could not read the result record, the report SHALL say that the branch was not handled, and why. A remote branch recorded as `unknown` SHALL be reported as one whose deletion could not be confirmed, with the reason. When the pull request merged, `/idd-close` stopped and `delete-branch` deleted the local branch, the `Next:` line SHALL follow `now_on` and `default_updated`: when the clone is on the default branch and `default_updated` is `true`, it says so and that `/idd-close` reads the squash commit there; otherwise it first gives the commands that check out the default branch and bring it up to `origin/<default>`, and says that a local default branch that has diverged from `origin` needs a person first. In both cases it says that the run's commits are at the pull request's head commit.
+
+#### Scenario: Both branches are deleted after a merge
+
+- **GIVEN** a run whose close stage merged pull request 9 from the branch `idd/7-x`
+- **AND** the remote branch and the local branch are both at the pull request's head commit, and the clone is on `idd/7-x`
+- **WHEN** `close-stage.py delete-branch` runs
+- **THEN** the remote branch and the local branch are gone, the clone is on the default branch, the result record still has status `merged`, and `branch_cleanup` records `deleted` for both
+
+#### Scenario: A branch that moved is kept
+
+- **GIVEN** a merged run whose remote branch received one more commit after the merge
+- **WHEN** `close-stage.py delete-branch` runs
+- **THEN** the remote branch is kept with a reason that names the two commits, the local branch is deleted, and the exit code is 0
+
+#### Scenario: A deletion that fails leaves the merge result as it was
+
+- **GIVEN** a merged run on a remote that refuses to delete branches
+- **WHEN** `close-stage.py delete-branch` runs
+- **THEN** `branch_cleanup.remote` is `kept` with git's message, the result record still has status `merged` with its merge commit, and the exit code is 0
+
+#### Scenario: A run that keeps its branch
+
+- **GIVEN** a run started with `--keep-branch`
+- **WHEN** its close stage merged the pull request and `close-stage.py delete-branch` runs
+- **THEN** it prints `"status": "kept"`, exits 0, and both branches still exist
+
+##### Example: delete-branch by the pull request and the two tips
+
+The run's branch is `idd/7-x`, its pull request is 9, and the result record has status `merged`. In every row the exit code is 0 and the result record keeps status `merged`.
+
+| Pull request as GitHub reports it | Remote branch | Local branch | `remote` | `local` |
+| --- | --- | --- | --- | --- |
+| `MERGED`, head branch `idd/7-x`, head commit the verified commit | at the head commit | at the head commit, checked out in the clone | `deleted` | `deleted`, the clone is on the default branch |
+| the same | does not exist | at the head commit | `absent` | `deleted` |
+| the same | at the head commit | does not exist | `deleted` | `absent` |
+| the same | one commit after the head commit | at the head commit | `kept` | `deleted` |
+| the same | at the head commit | one commit after the head commit | `deleted` | `kept` |
+| the same | at the head commit | checked out in a second worktree | `deleted` | `kept` |
+| the same | at the head commit, and the remote refuses the deletion | at the head commit | `kept` | `deleted` |
+| the same | at the head commit; `git push origin --delete` deletes it and then exits non-zero | at the head commit | `deleted`, and `restore` has the push | `deleted` |
+| the same | at the head commit; `git push origin --delete` exits non-zero and the remote cannot be read afterwards | at the head commit | `unknown`, and `restore` has the push | `deleted` |
+| the same | at the head commit, and a commit is pushed to it while the open pull requests are listed | at the head commit | `kept`, and the reason names the new commit | `deleted` |
+| the same | at the head commit, and the clone's `origin` names another repository | at the head commit, checked out in the clone | `kept` | `kept`, the clone stays on `idd/7-x`, and git is not asked to fetch |
+| the same | at the head commit, and the clone's `origin` is `https://user:SECRET@example.test/o/r.git` or `ftp://user:SECRET@example.test/o/r.git`, or `https://user:p@SECRET@example.test/o/r.git` (a password that holds an `@`), or `SECRET@example.test:o/r.git` | at the head commit | `kept`, and the reason does not hold `SECRET` | `kept` |
+| the same | cannot be read | at the head commit | `kept` | `deleted` |
+| the same | at the head commit | at the head commit, checked out in the clone, and the local default branch has a commit `origin` lacks while `origin`'s default branch has the squash commit (the two have diverged) | `deleted` | `deleted`, and `default_updated` is `false` |
+| the same | at the head commit | at the head commit, checked out in the clone, and the local default branch holds `origin/<default>` and one commit more | `deleted` | `deleted`, and `default_updated` is `true` |
+| the same | at the head commit | checked out in the clone, and a `post-checkout` hook exits 1 | `deleted` | `kept`, and `now_on` is the default branch |
+| the same | at the head commit | at the head commit, checked out in the clone; after the checks and before the deletion it becomes a symbolic ref to a branch `keep` at the head commit | `deleted` | `deleted`, and `keep` still exists |
+| the same | at the head commit | checked out in the clone, with a local change the checkout of the default branch would overwrite | `deleted` | `kept`, the clone stays on `idd/7-x` |
+| the same | at the head commit | checked out in the clone, and the working tree has an ignored file `local.cfg` at a path the local default branch tracks | `deleted` | `kept`, the clone stays on `idd/7-x`, and `local.cfg` is unchanged |
+| the same | at the head commit | checked out in the clone, and the default branch on `origin` tracks `gen/out.txt` where the working tree has an ignored file | `deleted` | `deleted`, `default_updated` is `false`, and `gen/out.txt` is unchanged |
+| the same | at the head commit | a symbolic ref `idd/7-x` that points to a branch `keep` at the head commit | `deleted` | `kept`, and `keep` still exists |
+| the same | at the head commit | at the head commit, and the clone is on no branch (a detached HEAD) | `deleted` | `deleted`, and `now_on` is `HEAD` |
+| the same | at the head commit | at the head commit, checked out in the clone, and git cannot say which branch the clone is on after the deletion | `deleted` | `deleted`, and `now_on` is `unknown` |
+| the same | at the head commit, and pull request 10 is open with `idd/7-x` as its head branch | at the head commit | `kept`, and the reason names pull request 10 | `deleted` |
+| the same | at the head commit, and pull request 11 is open with `idd/7-x` as its base branch | at the head commit | `kept`, and the reason names pull request 11 | `deleted` |
+| the same | at the head commit, and pull request 12, from a fork, is open with `idd/7-x` as its base branch | at the head commit | `kept`, and the reason names pull request 12 | `deleted` |
+| the same | at the head commit, and pull request 10 is open with `idd/7-x` as its head branch while the pull requests based on it cannot be listed | at the head commit | `kept`, and the reason names pull request 10 | `deleted` |
+| the same | at the head commit, and the list of open pull requests with `idd/7-x` as their head branch holds as many entries from forks as were asked for | at the head commit | `kept`, and the reason says that the list stopped at that number | `deleted` |
+| the same | at the head commit, and the open pull requests cannot be listed | at the head commit | `kept` | `deleted` |
+| the same | at the head commit, and a pull request from a fork is open whose head branch is also named `idd/7-x` | at the head commit | `deleted` | `deleted` |
+| `OPEN` | at the head commit | at the head commit | `kept` | `kept` |
+| `CLOSED` | at the head commit | at the head commit | `kept` | `kept` |
+| `MERGED`, head branch `other` | at the head commit | at the head commit | `kept` | `kept` |
+| `MERGED`, head commit another commit | at the head commit | at the head commit | `kept` | `kept` |
+| `MERGED`, from a fork | at the head commit | at the head commit | `kept` | `kept` |
+| cannot be read | at the head commit | at the head commit | `kept` | `kept` |
+
+##### Example: delete-branch with nothing to act on
+
+In every row no branch is deleted, git is not asked to push or to check out a branch, and the clone stays on `idd/7-x`.
+
+| State before `delete-branch` runs | `status` printed | Exit |
+| --- | --- | --- |
+| no result record | `skipped` | 3 |
+| a result record with status `stopped` | `skipped` | 3 |
+| a result record with status `pushed` | `skipped` | 3 |
+| status `merged`, and the run-state record is gone | `skipped` | 3 |
+| status `merged`, and the run-state record has no `merged_branch` field | `skipped` | 3 |
+| status `merged`, and the run-state record holds `merged_branch` `later` | `skipped`, and the reason names `later` | 3 |
+| status `merged`, and the result record has no `run_id` | `skipped` | 3 |
+| status `merged`, and the result record's `run_id` is not the run-state record's | `skipped` | 3 |
+| status `merged`, and the run-state record names the default branch as the run's branch | `skipped` | 3 |
+| status `merged`, and the run-state record names `--upload-pack=x` as the run's branch | `skipped` | 3 |
+| status `merged`, and the run-state record names `--x` as the default branch | `skipped` | 3 |
+| status `merged`, and the run-state record names `main.lock` as the default branch | `skipped` | 3 |
+| status `merged`, and the run-state record names `idd/7-x.lock` as the run's branch | `skipped` | 3 |
+| a result record of brackets nested 100000 deep, whose loading raises an error `delete-branch` has no case for | `skipped`, and the reason names the error | 3 |
+| status `merged`, and the result record has no pull request number | `skipped` | 3 |
+| status `merged`, and the result record has no verified commit | `skipped` | 3 |
+| status `merged`, and the run-state record names issue 8 | `skipped` | 3 |
+| status `merged`, and the path in the run-state record is `direct-commit` | `skipped` | 3 |
+| status `merged`, and the run-state record holds `merged_branch` `keep` | `kept` | 0 |
+
+##### Example: init records whether the run keeps its branch
+
+| `init` is given | Result |
+| --- | --- |
+| every value, with `--merged-branch delete` | exit 0, the run-state record has `merged_branch` `delete` |
+| every value, with `--merged-branch keep` | exit 0, the run-state record has `merged_branch` `keep` |
+| every other value, without `--merged-branch` | usage error, exit 64, no run-state record |
+| every value, with `--merged-branch later` | usage error, exit 64, no run-state record |
+
+##### Example: keep or delete by flag and config
+
+Under bash and under zsh, Step 0.2 of `/idd-all` resolves the value it passes to `init`:
+
+| Arguments | `merged_branch` in the config | Value |
+| --- | --- | --- |
+| `#5` | no config, or no such field | `delete` |
+| `#5` | `"delete"` | `delete` |
+| `#5` | `"keep"` | `keep` |
+| `#5` | `"Keep"`, `"no"`, `false`, `0` or an object | `keep`, with a warning that names the value |
+| `#5` | the config file is empty, holds only whitespace, holds two JSON objects of which the first has `"delete"`, or is not JSON | `keep`, with a warning |
+| `#5 --keep-branch` | no such field | `keep` |
+| `#5 --keep-branch` | `"delete"` | `keep` |
+| `--keep-branch #5 --review` | no such field | `keep`, and the run carries `--review` |
+| `#5 --keep-branches`, `#5 --keep-branch=yes` or `#5 --keep` | any | the block, run with no `abort` function defined before it, stops with exit status 64 and a message that names `--keep-branch` |
+
+##### Example: restoring a deleted branch
+
+- **GIVEN** the first row of the Example "delete-branch by the pull request and the two tips", on a remote that has `refs/pull/9/head` at the head commit
+- **WHEN** the commands of `branch_cleanup.restore` are run in the clone, in order
+- **THEN** the local branch `idd/7-x` and the remote branch `idd/7-x` exist again at the head commit
+
+##### Example: restoring the remote branch after the local branch moved
+
+- **GIVEN** the row of the Example "delete-branch by the pull request and the two tips" in which the local branch is one commit after the head commit, so that the remote branch was deleted and the local branch was kept
+- **WHEN** the commands of `branch_cleanup.restore` are run in the clone, in order
+- **THEN** `restore` is the one command `git push origin <head commit>:refs/heads/idd/7-x`, the remote branch `idd/7-x` exists again at the head commit, and the local branch is still at its later commit
+
+##### Example: a second delete-branch call
+
+`delete-branch` runs twice for the same merged run. In every row both calls exit 0.
+
+| After the first call | Changed before the second call | The second call records |
+| --- | --- | --- |
+| `remote` `deleted`, `local` `deleted` | nothing | `deleted` and `deleted`, the same `restore` as the first call, and git is not asked to push |
+| `remote` `kept` (the remote refused the deletion), `local` `deleted` | the remote accepts deletions | `deleted` and `deleted`, and `restore` has the fetch and the push |
+| `remote` `kept` (the remote refused the deletion), `local` `deleted` | the pull request cannot be read | `kept` with the reason and `deleted`, and `restore` has the fetch |
+| `remote` `deleted`, `local` `deleted` | a local branch `idd/7-x` is created again at the head commit | `deleted` and `deleted`, and the new local branch still exists |
+| `remote` `deleted`, `local` `deleted` | the recorded `branch_cleanup` is changed to name another commit | `absent` and `absent` |
+| `remote` `deleted`, `local` `absent` (the clone had no such branch) | a local branch `idd/7-x` is created at the head commit | `deleted` and `deleted`, and the new local branch is gone: the first call had deleted no local branch |
+| `remote` `deleting` (the first call ended after recording it), and the remote branch is gone | nothing | `remote` `deleted`, and `restore` has the push |
+| `local` `deleting` (the first call ended after recording it), and the local branch is still at the head commit | nothing | `local` `deleted`, and the local branch is gone |
+| `remote` `unknown` (the first call's push exited non-zero and the remote could not be read), and the remote branch is gone | nothing | `remote` `deleted`, and `restore` has the push |
+| `remote` `deleting` (the first call ended after recording it) | the remote cannot be read | `remote` `unknown` with the reason, and `restore` has the push |
+| `remote` `deleting` (the first call ended after recording it), and the remote branch is gone | the pull request cannot be read | `remote` `unknown` with the reason, `local` `kept`, and `restore` has the push |
+
+##### Example: the result record changes while the branches are handled
+
+- **GIVEN** the first row of the Example "delete-branch by the pull request and the two tips"
+- **AND** the result record is replaced by one with status `stopped` after the local branch was deleted and before `delete-branch` writes its outcome
+- **WHEN** `close-stage.py delete-branch` runs
+- **THEN** it exits 0; the printed line has status `done`, `deleted` for both branches, the two `restore` commands, and `result_file`; and the result record is the replaced one, without `branch_cleanup`
+- **AND** the same holds when the record is replaced by one nested so deep that it cannot be read back
+
+##### Example: Phase 5c.4 calls delete-branch only for a merged result
+
+The block of Phase 5c.4 in `skills/idd-all/SKILL.md` (between the lines `# >>> delete-branch` and `# <<< delete-branch`), run under bash and under zsh with a `close-stage.py` that only records how it was called:
+
+| Result record | Issue number | `delete-branch` is called | The block prints |
+| --- | --- | --- | --- |
+| status `merged` | `7` | once, with `--cwd`, `--repo` and `--issue 7` | the exit code of `delete-branch` |
+| status `pushed` | `7` | not called | that the run merged no pull request, with the status |
+| status `stopped` | `7` | not called | that the run merged no pull request, with the status |
+| an object without `status` | `7` | not called | that the run merged no pull request |
+| no file | `7` | not called | that no result record could be read |
+| a file that is not JSON | `7` | not called | that no result record could be read |
+| an empty file | `7` | not called | that no result record could be read |
+| `{"status": "merged"}` followed by text that is not JSON | `7` | not called | that no result record could be read |
+| status `merged` | `7x` | not called | that the issue number is not numeric |
+
+##### Example: Phase 5c runs delete-branch after the close attempt
+
+- **GIVEN** `skills/idd-all/SKILL.md`
+- **WHEN** its Phase 5c and Phase 6 are read
+- **THEN** the block that runs `close-stage.py" delete-branch` comes after the block that runs `close-stage.py" confirm-close`; the text states that it runs when the result status is `merged`, whether or not the close finished; Step 0.7 passes `--merged-branch` to `init`; and the Phase 6 report template has a `Done:` line and an `Undo:` line for the branch

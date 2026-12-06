@@ -9,7 +9,7 @@ summary counts as a failure, so a crash cannot read as a pass.
 import concurrent.futures as cf, os, re, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-START = re.compile(r"^(pr_scenario|direct_scenario|wf_scenario|new_scenario|for )\b")
+START = re.compile(r"^(pr_scenario|direct_scenario|wf_scenario|new_scenario|merged_run|for )\b")
 FUNC = re.compile(r"^\w+\(\) *\{")
 
 def split(lines):

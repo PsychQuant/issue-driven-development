@@ -86,6 +86,7 @@ json.dump(cs, open(path, "w"))
 EOF
 }
 PASS_LINE="**PASS** — 0 blocking, 0 follow-up"
+LEFT="**FAIL** — 0 blocking, 1 in-scope fix"   # #607: a PASS with an incomplete coverage line is unparseable to the gate
 base_of() { git -C "$C" merge-base origin/main "$1"; }
 
 pr_fixture() { # head-sha [title]
@@ -97,11 +98,12 @@ pr_fixture() { # head-sha [title]
   echo '[{"name": "test", "bucket": "pass", "event": "pull_request"}]' > "$S/gh/checks-1.json"
 }
 
-init_state() { # path [requested-path] [review] [in-chain] [interaction] [stop-mode]
-  local path="$1" req="${2:-$1}" review="${3:-no}" chain="${4:-no}" inter="${5:-unattended}" stop="${6:-none}"
+init_state() { # path [requested-path] [review] [in-chain] [interaction] [stop-mode] [merged-branch]
+  local path="$1" req="${2:-$1}" review="${3:-no}" chain="${4:-no}" inter="${5:-unattended}" stop="${6:-none}" mb="${7:-delete}"
   local branch=main; [ "$path" = PR ] && branch="idd/7-x"
   python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path "$path" --requested-path "$req" \
-    --interaction "$inter" --branch "$branch" --default main --review "$review" --in-chain "$chain" --stop "$stop" --rest-root none --rest-token none >/dev/null
+    --interaction "$inter" --branch "$branch" --default main --review "$review" --in-chain "$chain" --stop "$stop" \
+    --merged-branch "$mb" --rest-root none --rest-token none >/dev/null
 }
 
 run_stage() { # → OUT, RC. Phase 4 always judges the round before the close stage (#595): run the gate first,
@@ -109,7 +111,7 @@ run_stage() { # → OUT, RC. Phase 4 always judges the round before the close st
   if [ -z "${NO_PREGATE:-}" ] && [ -n "${SHA:-}" ]; then
     IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "$(base_of "$SHA")" >/dev/null 2>&1
   fi
-  OUT=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" run --cwd "$C" --repo $REPO --issue $N --ci-timeout 0.5 --ci-grace 0 2>"$S/err"); RC=$?
+  OUT=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" run --cwd "$C" --repo $REPO --issue $N --ci-timeout "${CI_TIMEOUT:-0.5}" --ci-grace 0 2>"$S/err"); RC=$?
 }
 
 calls_with() { [ -f "$S/gh/calls.log" ] || { echo 0; return; }; grep -c -- "$1" "$S/gh/calls.log"; }
@@ -186,7 +188,8 @@ stop_case "a FAIL report" "guardrail 1"
 pr_scenario cifail; echo '[{"name": "test", "bucket": "fail", "event": "pull_request"}]' > "$S/gh/checks-1.json"; run_stage
 stop_case "a failed check" "failed: test"
 pr_scenario cipending; echo '[{"name": "test", "bucket": "pending", "event": "pull_request"}]' > "$S/gh/checks-1.json"; echo 8 > "$S/gh/checks.rc"
-echo '[{"name": "test", "bucket": "pass", "event": "pull_request"}]' > "$S/gh/checks-2.json"; run_stage
+echo '[{"name": "test", "bucket": "pass", "event": "pull_request"}]' > "$S/gh/checks-2.json"
+CI_TIMEOUT=60 run_stage   # #602: 0.5 s was shorter than one fake gh call under load; the wait never sleeps (IDD_SLEEP=0)
 assert_eq "a pending check that then passes: merged" "merged" "$(printf '%s' "$OUT" | field status)"
 pr_scenario nochecks; rm "$S/gh/checks-1.json"; run_stage
 assert_eq "no checks and no pull_request workflow: merged" "merged" "$(printf '%s' "$OUT" | field status)"
@@ -198,7 +201,8 @@ stop_case "no checks yet although a workflow runs on every pull_request" "guardr
 wf_scenario early-external; echo '[{"name": "cla", "bucket": "pass", "event": ""}]' > "$S/gh/checks-1.json"; run_stage
 stop_case "only an external status, the pull_request workflow never reports" "no pull_request check"
 wf_scenario late-pr-check; echo '[{"name": "cla", "bucket": "pass", "event": ""}]' > "$S/gh/checks-1.json"
-echo '[{"name": "cla", "bucket": "pass", "event": ""}, {"name": "ci", "bucket": "fail", "event": "pull_request"}]' > "$S/gh/checks-2.json"; run_stage
+echo '[{"name": "cla", "bucket": "pass", "event": ""}, {"name": "ci", "bucket": "fail", "event": "pull_request"}]' > "$S/gh/checks-2.json"
+CI_TIMEOUT=60 run_stage   # #602 r2 #16: waits for a second poll, like cipending; the wait never sleeps
 stop_case "the pull_request check appears later and fails" "failed: ci"
 pr_scenario pathfilter $'on:\n  pull_request:\n    paths: [docs/**]\n'; rm "$S/gh/checks-1.json"; run_stage
 assert_eq "a path-filtered pull_request workflow does not make the stage wait for a check" "merged" "$(printf '%s' "$OUT" | field status)"
@@ -599,6 +603,11 @@ direct_scenario dsecondpush; BASE=$(git -C "$S/o/r.git" rev-parse main)
 git -C "$C" remote set-url --push origin "$S/o/r.git"; git -C "$C" remote set-url --add --push origin "$S/elsewhere/o2/r2.git"; run_stage
 assert_grep "direct: a second push URL that points elsewhere (r4 #33): reason" "not github.com/o/r" "$(printf '%s' "$OUT" | field reason)"
 assert_eq "direct: a second push URL: nothing pushed" "$BASE" "$(git -C "$S/o/r.git" rev-parse main)"
+for cred in "https://user:SECRET@example.test/o/r.git" "SECRET@example.test:o/r.git"; do   # fix round 2 of #644: run gives no user or password either
+  direct_scenario "dcred-${#cred}"; git -C "$C" remote set-url origin "$cred"; run_stage
+  refute_grep "run: origin with a user part (${#cred} characters): the reason does not carry it" "SECRET" "$(printf '%s' "$OUT" | field reason)"
+  assert_grep "run: origin with a user part (${#cred} characters): the reason names the host" "example.test" "$(printf '%s' "$OUT" | field reason)"
+done
 direct_scenario demptyuser; git -C "$C" remote set-url origin "https://@github.com/o/r.git"; run_stage
 assert_grep "direct: an origin URL with empty userinfo passes the origin check (r4 #19)" "git fetch failed" "$(printf '%s' "$OUT" | field reason)"
 direct_scenario drejected; rm "$S/gh/comments.json"
@@ -642,11 +651,11 @@ assert_exit "gate: gh missing is unparseable, not 'not clean'" 2 "$RC"
 python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha abc >/dev/null 2>&1; assert_exit "gate: a short sha is a usage error" 64 $?
 python3 "$CS" run --cwd "$C" --repo "not a repo" --issue $N >/dev/null 2>&1; assert_exit "run: a malformed repo is a usage error" 64 $?
 python3 "$CS" run --cwd "$C" --repo $REPO --issue $N --ci-timeout nan >/dev/null 2>&1; assert_exit "run: a non-finite timeout is a usage error" 64 $?
-python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --in-chain no --stop none --rest-root none --rest-token none >/dev/null 2>&1
+python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none >/dev/null 2>&1
 assert_exit "init: a missing --review is a usage error, not 'no'" 64 $?
-python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review "" --in-chain no --stop none --rest-root none --rest-token none >/dev/null 2>&1
+python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review "" --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none >/dev/null 2>&1
 assert_exit "init: an empty --review (a lost variable) is a usage error" 64 $?
-python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path sideways --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop none --rest-root none --rest-token none >/dev/null 2>&1
+python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path sideways --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none >/dev/null 2>&1
 assert_exit "init: an unknown path is a usage error" 64 $?
 BEFORE=$(wc -l < "$S/gh/calls.log")
 IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" IDD_CLOSE_STAGE_TEST=0 PATH=/nonexistent python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" >/dev/null 2>&1
@@ -758,17 +767,49 @@ for k, triple in enumerate([t for t in spec.split(";") if t], 1):
                    "rejected": rejected if k == len(spec.split(";")) else 0,
                    "status": status if k == len(spec.split(";")) else "not_clean",
                    "report_id": 100 + k, "at": at})
+# #607: the gate records whether the coverage and reviewers lines are complete; the last round takes COV / REVW
+# (true, false, or none to leave the field out, as a round recorded before #607), earlier rounds are complete
+import os
+for r in rounds:
+    r["coverage_complete"] = r["reviewers_complete"] = True
+if rounds:
+    for key, env in (("coverage_complete", "COV"), ("reviewers_complete", "REVW")):
+        v = os.environ.get(env, "true")
+        if v == "none":
+            rounds[-1].pop(key)
+        else:
+            rounds[-1][key] = v == "true"
 st = {"repo": "o/r", "issue": 7, "path": "PR", "requested_path": "PR", "interaction": inter, "branch": "idd/7-x",
       "default": "main", "review": review == "yes", "in_chain": False, "created_at": at,
       "verify_stop": None if mode == "none" else mode, "rounds": rounds,
       "attempts": [{"sha": f"{k:040x}", "at": at} for k in range(1, (n_attempts if n_attempts is not None else len(rounds)) + 1)],
       "last_gate": {"status": status, "report_id": rounds[-1]["report_id"] if rounds else None,
                     "sha": rounds[-1]["sha"] if rounds else None, "at": at}}
+# #607 r1: the gate's latest read carries the two lines as well — the last round's, unless LAST_COV / LAST_REVW
+# (true or false) say the same report read again gave something else
+if rounds:
+    for key, env in (("coverage_complete", "LAST_COV"), ("reviewers_complete", "LAST_REVW")):
+        v = os.environ.get(env)
+        if v == "none":     # a latest read written by a gate from before #607
+            continue
+        st["last_gate"][key] = rounds[-1].get(key) if v is None else v == "true"
 json.dump(st, open(path, "w"))
 EOF
 }
 next_run() { NX=$(python3 "$CS" next --cwd "$C" --repo $REPO --issue $N 2>"$S/err"); RC=$?; }
 nx() { printf '%s' "$NX" | field "$1"; }
+edit_last_report() { # old new — the newest comment, as if its author edited it (body and GitHub's rendering)
+  python3 - "$S/gh/comments.json" "$1" "$2" <<'EOF'
+import json, sys
+path, old, new = sys.argv[1:4]
+cs = json.load(open(path))
+assert old in cs[-1]["body"], old
+for key in ("body", "body_html"):
+    cs[-1][key] = cs[-1][key].replace(old, new)
+json.dump(cs, open(path, "w"))
+EOF
+}
+round_to_fix() { printf '%s' "$NX" | python3 -c 'import json,sys; print(" ".join(str(r["to_fix"]) for r in json.load(sys.stdin)["rounds"]))'; }
 rounds_len() { python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1])).get("rounds") or []))' "$C/.claude/.idd/state/idd-all-run-7.json"; }
 gate_run() { G=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "$(base_of "$SHA")"); RC=$?; }
 
@@ -790,6 +831,222 @@ assert_eq "early: only LOW in-scope findings → merge" True "$(nx merge)"
 new_scenario stop-early-blocking; write_rounds early unattended no "1,2,0;1,2,0"; next_run
 assert_eq "early 3,3 with 1 Blocking: stop" stop "$(nx decision)"
 assert_eq "early 3,3 with 1 Blocking: no merge" False "$(nx merge)"
+
+# spec-example: idd-pr-hitl-modes / an incomplete coverage line counts as one Blocking finding
+new_scenario stop-coverage-gap
+COV=false write_rounds exhaustive-blocking unattended no "0,2,0"; next_run
+assert_eq "exhaustive-blocking, 0 Blocking, coverage incomplete: fix" fix "$(nx decision)"
+assert_grep "… the reason names the coverage line" "coverage line" "$(nx reason)"
+assert_eq "… its to-fix count is 3 (the gap counts as one Blocking finding)" 3 "$(nx to_fix)"
+COV=false write_rounds early unattended no "0,1,1"; next_run
+assert_eq "early, nothing else to fix, coverage incomplete: fix" fix "$(nx decision)"
+assert_eq "… its to-fix count is 1" 1 "$(nx to_fix)"
+COV=false write_rounds exhaustive-all unattended no "0,0,0"; next_run
+assert_eq "exhaustive-all, no finding, coverage incomplete: fix" fix "$(nx decision)"
+COV=true write_rounds exhaustive-blocking unattended no "0,2,0;0,2,0"; next_run
+assert_eq "exhaustive-blocking, coverage complete in round 2: stop" stop "$(nx decision)"
+assert_eq "… and merge" True "$(nx merge)"
+COV=false write_rounds exhaustive-blocking unattended no "1,0,0;1,0,0;0,0,0"; next_run
+assert_eq "exhaustive-blocking 1 → 1 → 0 with coverage incomplete (1 → 1 → 1): stop" stop "$(nx decision)"
+assert_eq "… without a merge" False "$(nx merge)"
+assert_grep "… the reason gives the counts with the gap" "(1 → 1 → 1)" "$(nx reason)"
+assert_eq "… each round's to-fix count" "1 1 1" "$(round_to_fix)"
+COV=false write_rounds early unattended no "0,1,0;0,0,0"; next_run
+assert_eq "early 1 → 1 (coverage gap counted): the count did not fall, stop" stop "$(nx decision)"
+assert_eq "… without a merge, the gap counts as Blocking" False "$(nx merge)"
+assert_grep "… the reason gives the counts with the gap" "(1 → 1)" "$(nx reason)"
+assert_eq "… each round's to-fix count" "1 1" "$(round_to_fix)"
+COV=false write_rounds none unattended no "0,2,0"; next_run
+assert_eq "no stop mode, coverage incomplete: the round's to-fix count stays 2 (#607 r1)" 2 "$(round_to_fix)"
+COV=true LAST_COV=false write_rounds exhaustive-blocking unattended no "0,0,0"; next_run
+assert_eq "the same report read again with an incomplete coverage line: fix" fix "$(nx decision)"
+assert_grep "… the reason names the coverage line" "coverage line" "$(nx reason)"
+COV=true LAST_COV=none write_rounds exhaustive-blocking unattended no "0,0,0"; next_run
+assert_eq "a latest read that records no coverage line (#607 r2): not complete, fix" fix "$(nx decision)"
+REVW=true LAST_REVW=none write_rounds exhaustive-blocking unattended no "0,0,0"; next_run
+assert_eq "a latest read that records no reviewers line: stop" stop "$(nx decision)"
+assert_eq "… without a merge" False "$(nx merge)"
+COV=none write_rounds exhaustive-blocking unattended no "0,0,0"; next_run
+assert_eq "a round recorded before #607 (no coverage field): counted as incomplete" fix "$(nx decision)"
+# #607 r10: the round's missing field alone is enough, also when the latest read records the line complete
+COV=none LAST_COV=true write_rounds exhaustive-blocking unattended no "0,0,0"; next_run
+assert_eq "… also when the latest read records the coverage line complete" fix "$(nx decision)"
+REVW=none LAST_REVW=true write_rounds exhaustive-blocking unattended no "0,0,0"; next_run
+assert_eq "a round recorded before #607 (no reviewers field), the latest read complete: stop" stop "$(nx decision)"
+assert_eq "… without a merge" False "$(nx merge)"
+
+# spec-example: idd-pr-hitl-modes / an incomplete reviewers line stops without a merge
+new_scenario stop-reviewers-gap
+REVW=false write_rounds exhaustive-blocking unattended no "0,0,0"; next_run
+assert_eq "exhaustive-blocking, 0 Blocking, reviewers incomplete: stop" stop "$(nx decision)"
+assert_eq "… without a merge" False "$(nx merge)"
+assert_grep "… the reason names the reviewers line" "reviewers line" "$(nx reason)"
+REVW=false write_rounds exhaustive-blocking unattended no "2,0,0"; next_run
+assert_eq "reviewers incomplete with Blocking left: fix as before" fix "$(nx decision)"
+REVW=true LAST_REVW=false write_rounds exhaustive-blocking unattended no "0,0,0"; next_run
+assert_eq "the same report read again with an incomplete reviewers line: stop" stop "$(nx decision)"
+assert_eq "… without a merge" False "$(nx merge)"
+
+# spec-example: idd-pr-hitl-modes / the gate carries the coverage and reviewers lines to next
+pr_scenario stop-gate-coverage; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; COVER="1 / 2" verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run; next_run
+assert_eq "gate reads 1 / 2 requirements addressed, 0 Blocking: next answers fix" fix "$(nx decision)"
+assert_grep "… naming the coverage line" "coverage line" "$(nx reason)"
+verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE" "" "## Verify: #7 — round 2"; gate_run; next_run
+assert_eq "round 2 reads a complete coverage line: stop" stop "$(nx decision)"
+assert_eq "… with a merge" True "$(nx merge)"
+pr_scenario stop-gate-reviewers; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; REVIEWERS="4 / 5" verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run; next_run
+assert_eq "gate reads 4 / 5 reviewers completed, 0 Blocking: stop" stop "$(nx decision)"
+assert_eq "… without a merge" False "$(nx merge)"
+assert_grep "… because the verify was degraded" "degraded verify" "$(nx reason)"
+pr_scenario stop-gate-reread; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run
+edit_last_report "1 / 1 requirements addressed" "1 / 2 requirements addressed"; gate_run; next_run
+assert_eq "the same report edited to 1 / 2 and read again: still one round" 1 "$(rounds_len)"
+assert_eq "… and next answers fix, not a merge" fix "$(nx decision)"
+# #607 r2: the other way round — the round recorded incomplete, the latest read complete: the round still counts
+pr_scenario stop-gate-reread-up; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; COVER="1 / 2" verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run
+edit_last_report "1 / 2 requirements addressed" "1 / 1 requirements addressed"; gate_run; next_run
+assert_eq "a report edited from 1 / 2 to 1 / 1 and read again: still one round" 1 "$(rounds_len)"
+assert_eq "… and the round's incomplete coverage still counts: fix" fix "$(nx decision)"
+pr_scenario stop-gate-reread-revw-up; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; REVIEWERS="4 / 5" verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run
+edit_last_report "4 / 5 reviewers completed" "6 / 6 reviewers completed"; gate_run; next_run
+assert_eq "reviewers edited from 4 / 5 to 6 / 6 and read again: stop" stop "$(nx decision)"
+assert_eq "… without a merge (the round was a degraded verify)" False "$(nx merge)"
+# #607 r3: a line found incomplete on a re-read stays incomplete in that round, also once the next round is recorded
+pr_scenario stop-gate-reread-later; init_state PR PR no no unattended early
+rm -f "$S/gh/comments.json"; SEV=MEDIUM verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a"; gate_run
+edit_last_report "1 / 1 requirements addressed" "1 / 2 requirements addressed"; gate_run; next_run
+assert_eq "early round 1 read again with 1 / 2: fix" fix "$(nx decision)"
+assert_eq "… its to-fix count is 2" 2 "$(nx to_fix)"
+assert_eq "… and the round record keeps the line incomplete" False "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["rounds"][0].get("coverage_complete"))' "$C/.claude/.idd/state/idd-all-run-7.json")"
+SEV=MEDIUM verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a" "## Verify: #7 — round 2"; gate_run; next_run
+assert_eq "round 2 complete with the same MEDIUM: the count fell (2 → 1), fix" fix "$(nx decision)"
+assert_eq "… each round's to-fix count" "2 1" "$(round_to_fix)"
+# #607 r2: the gate writes the latest read's reviewers line
+pr_scenario stop-gate-reread-revw-down; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run
+edit_last_report "6 / 6 reviewers completed" "4 / 5 reviewers completed"; gate_run; next_run
+assert_eq "reviewers edited from 6 / 6 to 4 / 5 and read again: still one round" 1 "$(rounds_len)"
+assert_eq "… stop" stop "$(nx decision)"
+assert_eq "… without a merge" False "$(nx merge)"
+assert_grep "… because the verify was degraded" "degraded verify" "$(nx reason)"
+# #607 r4: the round record keeps the reviewers line incomplete, also after a later read replaces the latest read
+round1() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["rounds"][0].get(sys.argv[2]))' "$C/.claude/.idd/state/idd-all-run-7.json" "$1"; }
+assert_eq "… and round 1 records the reviewers line incomplete" False "$(round1 reviewers_complete)"
+verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover" "## Verify: #7 — round 2"; gate_run
+assert_eq "… still after round 2 replaced the latest read" False "$(round1 reviewers_complete)"
+assert_eq "… round 2 was recorded, and the latest read is its report" "2 yes" "$(rounds_len) $(python3 -c 'import json,sys; st = json.load(open(sys.argv[1])); print("yes" if st["last_gate"]["report_id"] == st["rounds"][-1]["report_id"] else "no")' "$C/.claude/.idd/state/idd-all-run-7.json")"   # #607 r11
+
+# #607 r4: a latest read written by a gate from before #607 (no coverage field) is what next answered from; when the
+# gate replaces it, round 1 keeps it incomplete, so early compares 2 → 1 (fix), not 1 → 1 (stop and merge)
+pr_scenario stop-gate-old-last-read; init_state PR PR no no unattended early
+rm -f "$S/gh/comments.json"; SEV=MEDIUM verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a"; gate_run
+python3 - "$C/.claude/.idd/state/idd-all-run-7.json" <<'EOF'
+import json, sys        # the latest read as a gate from before #607 writes it: without the two lines
+st = json.load(open(sys.argv[1]))
+for key in ("coverage_complete", "reviewers_complete"):
+    st["last_gate"].pop(key, None)
+json.dump(st, open(sys.argv[1], "w"))
+EOF
+next_run
+assert_eq "an old gate's latest read (no coverage line): round 1 counts 2, fix" fix "$(nx decision)"
+SEV=MEDIUM verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a" "## Verify: #7 — round 2"; gate_run; next_run
+assert_eq "… round 2 complete with the same MEDIUM: 2 → 1, fix" fix "$(nx decision)"
+assert_eq "… each round's to-fix count" "2 1" "$(round_to_fix)"
+assert_eq "… and round 1 records the coverage line incomplete" False "$(round1 coverage_complete)"
+assert_eq "… and the reviewers line too" False "$(round1 reviewers_complete)"      # #607 r7
+# #607 r11: the same report read again replaces a latest read from a gate before #607 (neither line): round 1 keeps
+# both lines incomplete, so next does not merge
+pr_scenario stop-gate-old-last-reread; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run
+python3 - "$C/.claude/.idd/state/idd-all-run-7.json" <<'EOF'
+import json, sys        # the latest read as a gate from before #607 writes it: without the two lines
+st = json.load(open(sys.argv[1]))
+for key in ("coverage_complete", "reviewers_complete"):
+    st["last_gate"].pop(key, None)
+json.dump(st, open(sys.argv[1], "w"))
+EOF
+gate_run; next_run
+assert_eq "an old gate's latest read, then the same report read again: still one round" 1 "$(rounds_len)"
+assert_eq "… round 1 keeps both lines incomplete" "False False" "$(round1 coverage_complete) $(round1 reviewers_complete)"
+assert_eq "… and next does not merge" False "$(nx merge)"
+# #607 r5: the same report read again as unparseable says nothing about either line: the round keeps both, and once
+# the report reads as before, next merges again
+pr_scenario stop-gate-reread-unparseable; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; gate_run; next_run
+assert_eq "a complete PASS report: stop" stop "$(nx decision)"
+assert_eq "… with a merge" True "$(nx merge)"
+edit_last_report "1 / 1 requirements addressed" "1 / 2 requirements addressed"; gate_run; next_run
+assert_eq "the same report read again as unparseable (a PASS with 1 / 2): still one round" 1 "$(rounds_len)"
+assert_eq "… next does not merge" False "$(nx merge)"
+assert_eq "… round 1 keeps its coverage line complete" True "$(round1 coverage_complete)"
+assert_eq "… and its reviewers line" True "$(round1 reviewers_complete)"
+edit_last_report "1 / 2 requirements addressed" "1 / 1 requirements addressed"; gate_run; next_run
+assert_eq "read once more as before: stop" stop "$(nx decision)"
+assert_eq "… with a merge again" True "$(nx merge)"
+# #607 r6: what the gate writes to the latest read, checked directly: incomplete, then complete once the same report
+# reads complete, while round 1 keeps both lines incomplete
+lastgate() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["last_gate"].get(sys.argv[2]))' "$C/.claude/.idd/state/idd-all-run-7.json" "$1"; }
+pr_scenario stop-gate-last-read-up; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; COVER="1 / 2" REVIEWERS="4 / 5" verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run
+assert_eq "a report with 1 / 2 and 4 / 5: the latest read records both lines incomplete" "False False" "$(lastgate coverage_complete) $(lastgate reviewers_complete)"
+assert_eq "… and so does round 1, from this first read on" "False False" "$(round1 coverage_complete) $(round1 reviewers_complete)"   # #607 r9
+edit_last_report "1 / 2 requirements addressed" "1 / 1 requirements addressed"
+edit_last_report "4 / 5 reviewers completed" "6 / 6 reviewers completed"; gate_run
+assert_eq "… edited to 1 / 1 and 6 / 6 and read again: the latest read records both complete" "True True" "$(lastgate coverage_complete) $(lastgate reviewers_complete)"
+assert_eq "… while round 1 keeps both incomplete" "False False" "$(round1 coverage_complete) $(round1 reviewers_complete)"
+# #607 r6: the same report read again with other counts adds no round and leaves the round's counts as they were
+pr_scenario stop-gate-reread-counts; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run
+edit_last_report "0 blocking, 1 in-scope fix" "1 blocking, 0 in-scope fix"
+edit_last_report "In-scope fix" "Blocking"; gate_run
+assert_eq "the same report read again with its finding now Blocking: still one round" 1 "$(rounds_len)"
+assert_eq "… the gate reads 1 Blocking" 1 "$(printf '%s' "$G" | python3 -c 'import json,sys; print(json.load(sys.stdin)["blocking"])')"
+assert_eq "… while round 1 keeps 0 Blocking and 1 In-scope fix" "0 1" "$(round1 blocking) $(round1 in_scope)"
+# #607 r7: and its LOW count: the gate reads none now, round 1 keeps its 1
+assert_eq "… the gate reads no LOW In-scope fix, while round 1 keeps its 1" "0 1" "$(printf '%s' "$G" | python3 -c 'import json,sys; print(json.load(sys.stdin)["low_in_scope"])') $(round1 low_in_scope)"
+# #607 r8: the same report read again with a Rejected finding added (and its coverage line now 1 / 2): next stops
+# without a merge, as for any latest result that holds a Rejected finding, instead of answering fix for the gap
+add_rejected_row() { python3 - "$S/gh/comments.json" <<'EOF'
+import json, sys
+p = sys.argv[1]
+cs = json.load(open(p))
+c = cs[-1]
+old, new = "0 blocking, 1 in-scope fix", "0 blocking, 1 in-scope fix, 0 follow-up, 1 rejected"
+c["body"] = c["body"].replace(old, new).rstrip("\n") + "\n| 2 | LOW | claims X | codex | Rejected |\n"
+c["body_html"] = c["body_html"].replace(old, new).replace(
+    "</tbody>", "<tr><td>2</td><td>LOW</td><td>claims X</td><td>codex</td><td>Rejected</td></tr>\n</tbody>")
+json.dump(cs, open(p, "w"))
+EOF
+}
+pr_scenario stop-gate-reread-rejected; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run; next_run
+assert_eq "a report with 0 Blocking and complete lines: stop with a merge" "stop True" "$(nx decision) $(nx merge)"
+edit_last_report "1 / 1 requirements addressed" "1 / 2 requirements addressed"; add_rejected_row; gate_run; next_run
+assert_eq "… read again with a Rejected finding added: the gate reads it" 1 "$(printf '%s' "$G" | python3 -c 'import json,sys; print(json.load(sys.stdin)["rejected"])')"
+assert_eq "… and the latest gate result keeps the count, 1" 1 "$(lastgate rejected)"     # #607 r9
+assert_eq "… next stops without a merge" "stop False" "$(nx decision) $(nx merge)"
+assert_grep "… because of the Rejected finding" "Rejected" "$(nx reason)"
+# #607 r8: three reports in a row, each with 0 Blocking and an incomplete coverage line: each counts one Blocking
+# finding, so exhaustive-blocking answers fix, fix, then stops without a merge (1 -> 1 -> 1)
+pr_scenario stop-gate-three-gaps; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"
+COVER="1 / 2" verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run; next_run
+assert_eq "three reports with a coverage gap: round 1 fix" fix "$(nx decision)"
+COVER="1 / 2" verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover" "## Verify: #7 — round 2"; gate_run; next_run
+assert_eq "… round 2 fix" fix "$(nx decision)"
+COVER="1 / 2" verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover" "## Verify: #7 — round 3"; gate_run; next_run
+assert_eq "… round 3 stops without a merge" "stop False" "$(nx decision) $(nx merge)"
+assert_grep "… because Blocking did not fall (1 → 1 → 1)" "(1 → 1 → 1)" "$(nx reason)"
+# #607 r10: a report whose two lines differ (coverage complete, reviewers 4 / 5): each record keeps each line as read
+pr_scenario stop-gate-mixed-lines; init_state PR PR no no unattended exhaustive-blocking
+rm -f "$S/gh/comments.json"; REVIEWERS="4 / 5" verify_comment me "$SHA" "$(base_of "$SHA")" "$LEFT" "In-scope fix:a LOW leftover"; gate_run
+assert_eq "coverage complete and reviewers 4 / 5: the latest read records True False" "True False" "$(lastgate coverage_complete) $(lastgate reviewers_complete)"
+assert_eq "… and so does round 1" "True False" "$(round1 coverage_complete) $(round1 reviewers_complete)"
 
 # spec: exhaustive-blocking reaches zero Blocking
 new_scenario stop-exb-zero; write_rounds exhaustive-blocking unattended no "2,0,0;1,0,0;0,3,0"; next_run
@@ -853,6 +1110,587 @@ assert_eq "early, a round with a Rejected finding: no merge" False "$(nx merge)"
 write_rounds early unattended no "0,6,0;0,4,0"; next_run
 assert_eq "next lists the to-fix count of each round" "6 4" "$(printf '%s' "$NX" | python3 -c 'import json,sys; print(" ".join(str(r["to_fix"]) for r in json.load(sys.stdin)["rounds"]))')"
 
+# spec-example: idd-pr-hitl-modes / the gate writes its answer without following a symbolic link
+pr_scenario gate-answer-file; init_state PR PR no no unattended exhaustive-blocking
+GF="$C/.claude/.idd/state/idd-all-gate-7.json"
+# #623 r23: every gate run of this Example, those run as a command included, goes through a stand-in for
+# close-stage.py that refuses a change of working directory and writes down, for each run, whether the gate kept it
+WATCH="$S/watched-close-stage.py"; export WATCHED_CS="$CS" WATCH_LOG="$S/watch.log"; : > "$WATCH_LOG"
+cat > "$WATCH" <<'EOF'
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("close_stage", os.environ["WATCHED_CS"])
+cs = importlib.util.module_from_spec(spec); spec.loader.exec_module(cs)
+moved, started = [], os.stat(".")
+def refuse_move(kind):
+    def refused(*a, **k):
+        moved.append(kind)
+        raise OSError(1, "the gate must not change its working directory")
+    return refused
+os.chdir, os.fchdir = refuse_move("chdir"), refuse_move("fchdir")
+try:
+    rc = cs.main(sys.argv[1:])
+except BaseException:
+    rc = 98
+ended = os.stat(".")
+bad = bool(moved) or (ended.st_dev, ended.st_ino) != (started.st_dev, started.st_ino)
+with open(os.environ["WATCH_LOG"], "a") as fh:
+    fh.write(("MOVED " if bad else "kept ") + "command " + " ".join(sys.argv[1:2]) + "\n")
+sys.exit(97 if bad else rc)
+EOF
+CS="$WATCH"
+gate_run
+G0=$G; RC0=$RC                      # #623 r1: what the gate answers without the flag
+assert_eq "gate without --write-answer leaves no gate file" no "$([ -e "$GF" ] && echo yes || echo no)"
+gate_write() { G=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "$(base_of "$SHA")" --write-answer yes 2>"$S/gerr"); RC=$?; }
+gate_write
+assert_eq "gate --write-answer: the file holds the gate's answer" "$G" "$(cat "$GF")"
+assert_eq "… readable by the owner only" 600 "$(python3 -c 'import os,sys; print(format(os.stat(sys.argv[1]).st_mode & 0o777, "o"))' "$GF")"
+# #623 r2: the state directory itself a symbolic link: nothing is written through it, and stdout does not change
+rm -f "$GF"; mv "$C/.claude/.idd/state" "$S/real-state"; ln -s "$S/real-state" "$C/.claude/.idd/state"
+gate_run; GL0=$G; RCL0=$RC
+gate_write
+assert_eq "a linked state directory: the gate answers as without the flag" "$GL0" "$G"
+assert_eq "… with the same exit code" "$RCL0" "$RC"
+assert_eq "… writes no gate file through the link" no "$([ -e "$S/real-state/idd-all-gate-7.json" ] && echo yes || echo no)"
+assert_grep "… and warns" "answer was not written" "$(cat "$S/gerr")"
+assert_grep "… that the previous answer may still be there" "may still be there" "$(cat "$S/gerr")"      # #623 r3
+rm "$C/.claude/.idd/state"; mv "$S/real-state" "$C/.claude/.idd/state"
+rm -f "$GF"; echo original > "$S/elsewhere"; ln -s "$S/elsewhere" "$GF"
+gate_write
+assert_eq "a symlink at the gate file: what it points to is unchanged" original "$(cat "$S/elsewhere")"
+assert_grep "… the gate warns" "answer was not written" "$(cat "$S/gerr")"
+assert_eq "… and answers on stdout exactly as without the flag" "$G0" "$G"
+assert_eq "… with the same exit code" "$RC0" "$RC"
+# #623 r23: a directory at the name is not replaced by the move: the write fails with its warning, the directory stays
+rm -f "$GF"; mkdir "$GF"
+gate_write
+assert_eq "a directory at the gate file: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_grep "… the gate warns" "answer was not written" "$(cat "$S/gerr")"
+assert_eq "… the directory stays" yes "$([ -d "$GF" ] && echo yes || echo no)"
+assert_eq "… and no temporary file is left" 0 "$(ls "$C/.claude/.idd/state" | grep -c '\.tmp$')"
+rmdir "$GF"
+# #623 r4: refused arguments write no answer, but leave no previous one to be read; stdout as without the flag
+rm -f "$GF"; printf '{"old": true}\n' > "$GF"
+GB0=$(python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "" 2>/dev/null); RCB0=$?
+assert_eq "refused arguments without the flag leave the previous answer alone" yes "$([ -e "$GF" ] && echo yes || echo no)"
+GB=$(python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "" --write-answer yes 2>/dev/null); RCB=$?
+assert_eq "refused arguments with the flag: same stdout" "$GB0" "$GB"
+assert_eq "… same exit code" "$RCB0" "$RCB"
+assert_eq "… and the previous answer is gone" no "$([ -e "$GF" ] && echo yes || echo no)"
+# #623 r5: a value that reads like the flag is not the flag: `--repo --write-answer` is refused, nothing is cleared
+rm -f "$GF"; printf '{"old": true}\n' > "$GF"
+python3 "$CS" gate --cwd "$C" --issue $N --repo --write-answer yes --sha "$SHA" >/dev/null 2>&1
+assert_eq "a value that reads like --write-answer: the previous answer stays as it was" '{"old": true}' "$(cat "$GF" 2>/dev/null)"
+# … and --write-answer given twice with the same value still clears it
+rm -f "$GF"; printf '{"old": true}\n' > "$GF"
+python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "" --write-answer yes --write-answer yes >/dev/null 2>&1
+assert_eq "--write-answer twice with the same value: the previous answer is gone" no "$([ -e "$GF" ] && echo yes || echo no)"
+# #623 r5: an ancestor that can be passed through but not listed does not stop the gate where the platform can open
+# a directory for search only; r6: where it cannot, the gate warns and writes nothing, and an account that lists the
+# directory anyway (root) proves nothing either way
+SEARCH_OPEN=$(python3 -c 'import os; print("yes" if getattr(os, "O_PATH", 0) or getattr(os, "O_SEARCH", 0) else "no")')
+rm -f "$GF"; python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o111)' "$(dirname "$C")"
+LISTED=no; ls "$(dirname "$C")" >/dev/null 2>&1 && LISTED=yes
+gate_write
+python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o755)' "$(dirname "$C")"
+if [ "$LISTED" = yes ]; then
+  assert_eq "a search-only ancestor: not tested (this account lists the directory anyway)" skipped skipped
+elif [ "$SEARCH_OPEN" = yes ]; then
+  assert_eq "a search-only ancestor: the gate file is written" yes "$([ -f "$GF" ] && echo yes || echo no)"
+else
+  assert_eq "a search-only ancestor without a search-only open: no gate file" no "$([ -e "$GF" ] && echo yes || echo no)"
+  assert_grep "… and the gate warns" "answer was not written" "$(cat "$S/gerr")"
+fi
+# #623 r4: 0600 whatever the umask, also one that takes the owner's read away
+rm -f "$GF"; ( umask 477; IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "$(base_of "$SHA")" --write-answer yes >/dev/null 2>&1 )
+assert_eq "under umask 477 the gate file is still 600" 600 "$(python3 -c 'import os,sys; print(format(os.stat(sys.argv[1]).st_mode & 0o777, "o"))' "$GF")"
+python3 - "$C/.claude/.idd/state" <<'EOF'
+import os, sys            # give back the owner's bits other files lost under that umask
+for f in os.listdir(sys.argv[1]):
+    p = os.path.join(sys.argv[1], f)
+    if os.path.isfile(p) and not os.path.islink(p):
+        os.chmod(p, 0o600)
+EOF
+# Through the gate command itself (#623 r1): os.replace fails, then also os.unlink of the old answer
+gate_failing() {
+  IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 - "${WATCHED_CS:-$CS}" "$1" "$C" $REPO $N "$SHA" "$(base_of "$SHA")" <<'EOF'
+import importlib.util, io, os, sys, contextlib
+spec = importlib.util.spec_from_file_location("cs", sys.argv[1]); cs = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cs)
+how, cwd, repo, n, sha, base = sys.argv[2:]
+real_replace, real_unlink = os.replace, os.unlink
+SD = os.path.join(os.path.realpath(cwd), ".claude", ".idd", "state")
+def sd(p):      # #623 r21: the gate names its files relative to the open state directory and stays where it was
+    return os.path.join(SD, os.fsdecode(p))     # started, so what a case puts there itself goes by that path
+def gate_file(path):                # only the gate's answer fails: the round record is written as usual
+    return os.path.basename(str(path)) == f"idd-all-gate-{n}.json"
+def refuse(src, dst, *a, **k):
+    if gate_file(dst):
+        if os.environ.get("OLD_AT_MOVE"):   # r20: an earlier answer at the name when the move fails, after the gate
+            with open(sd(dst), "w") as fh:   # cleared the one there before the report: the cleanup after the failure
+                fh.write('{"old": true}\n')  # has to deal with it
+        raise OSError(28, "disk full")
+    return real_replace(src, dst, *a, **k)
+os.replace = refuse
+if how in ("no-unlink", "neither"):
+    def no_unlink(path, *a, **k):
+        if gate_file(path):
+            raise PermissionError(13, "read-only directory")
+        return real_unlink(path, *a, **k)
+    os.unlink = no_unlink
+if how == "neither":
+    def no_truncate(*a, **k):
+        raise OSError(30, "read-only file system")
+    os.ftruncate = no_truncate
+if how in ("swap-tmp", "swap-tmp-link", "swap-tmp-dir", "swap-tmp-full-dir"):   # #623 r11: another entry put at
+    # the temporary name just before the move; r13 a link, r14 a directory (empty, or holding a file)
+    def swap_then_replace(src, dst, *a, **k):
+        if gate_file(dst) and how in ("swap-tmp-dir", "swap-tmp-full-dir"):
+            real_unlink(sd(src))
+            os.mkdir(sd(src))
+            if how == "swap-tmp-full-dir":
+                open(os.path.join(sd(src), "inside"), "w").close()
+            return real_replace(src, dst, *a, **k)
+        if gate_file(dst):
+            if how == "swap-tmp-link":      # r13: a symbolic link to a file outside, not a regular file
+                os.symlink(os.environ["TWIN"], sd("swap.tmp"))
+            else:
+                with open(sd("swap.tmp"), "w") as fh:
+                    fh.write('{"other": true}\n')
+            os.rename(sd("swap.tmp"), sd(src))
+        return real_replace(src, dst, *a, **k)
+    os.replace = swap_then_replace
+if how == "record" or os.environ.get("RECORD"):   # #623 r11, r13: every step on a gate file name, with its directory
+    # r13: with another case (a failed move), the steps that remove or empty the earlier answer are recorded as well
+    import atexit, json
+    steps = []
+    def recorded(kind, real):       # r12: every name the step is given (both ends of a move) and any dir_fd
+        def step(*a, **k):
+            names = [os.fsdecode(x) for x in a if isinstance(x, (str, bytes, os.PathLike))]
+            if any("idd-all-gate-" in n for n in names):
+                fds = {key: [os.fstat(v).st_dev, os.fstat(v).st_ino] for key, v in k.items()
+                       if key.endswith("dir_fd") and v is not None}
+                flags = a[1] if kind == "open" and len(a) > 1 and isinstance(a[1], int) else None
+                steps.append([kind, names, os.getcwd(), fds, flags])     # r15: and the flags of an open
+            return real(*a, **k)
+        return step
+    os.open, os.lstat = recorded("open", os.open), recorded("lstat", os.lstat)
+    os.replace = recorded("replace", real_replace if how == "record" else os.replace)
+    os.rmdir = recorded("rmdir", os.rmdir)          # r17: a directory the move put at the name
+    os.unlink = recorded("unlink", real_unlink if how == "record" else os.unlink)
+    atexit.register(lambda: open(os.environ["RECORD"], "w").write(json.dumps(steps)))
+if how == "swap-tmp-link-stuck":   # #623 r16: a link swapped in, and the name cannot be removed afterwards
+    def swap_link_then_replace(src, dst, *a, **k):
+        if gate_file(dst):
+            os.symlink(os.environ["TWIN"], sd("swap.tmp"))
+            os.rename(sd("swap.tmp"), sd(src))
+        return real_replace(src, dst, *a, **k)
+    os.replace = swap_link_then_replace
+    def no_unlink_link(path, *a, **k):
+        if gate_file(path):
+            raise PermissionError(13, "Permission denied")
+        return real_unlink(path, *a, **k)
+    os.unlink = no_unlink_link
+if how == "swap-tmp-stuck-swapped":   # #623 r17: as swap-tmp-stuck, and another file is put at the name between the
+    # gate's removal and its emptying: the emptying must compare against what the gate saw, and leave this one alone
+    def swap_then_replace_s(src, dst, *a, **k):
+        if gate_file(dst):
+            with open(sd("swap.tmp"), "w") as fh:
+                fh.write('{"other": true}\n')
+            os.rename(sd("swap.tmp"), sd(src))
+        return real_replace(src, dst, *a, **k)
+    os.replace = swap_then_replace_s
+    refused = []
+    def no_unlink_then_swap(path, *a, **k):
+        if gate_file(path):
+            if not refused:
+                with open(sd("second.tmp"), "w") as fh:
+                    fh.write('{"second": true}\n')
+                os.rename(sd("second.tmp"), sd(path))
+            refused.append(path)
+            raise PermissionError(13, "Permission denied")
+        return real_unlink(path, *a, **k)
+    os.unlink = no_unlink_then_swap
+if how == "swap-tmp-stuck-once":   # #623 r18: as swap-tmp-stuck-swapped, but only the first removal is refused: a
+    # second removal by name would take the file put there in between
+    def swap_then_replace_o(src, dst, *a, **k):
+        if gate_file(dst):
+            with open(sd("swap.tmp"), "w") as fh:
+                fh.write('{"other": true}\n')
+            os.rename(sd("swap.tmp"), sd(src))
+        return real_replace(src, dst, *a, **k)
+    os.replace = swap_then_replace_o
+    refused_once = []
+    def no_unlink_once(path, *a, **k):
+        if gate_file(path) and not refused_once:
+            with open(sd("second.tmp"), "w") as fh:
+                fh.write('{"second": true}\n')
+            os.rename(sd("second.tmp"), sd(path))
+            refused_once.append(path)
+            raise PermissionError(13, "Permission denied")
+        return real_unlink(path, *a, **k)
+    os.unlink = no_unlink_once
+if how == "swap-tmp-stuck":   # #623 r15: a regular file swapped in at the temporary name, and the name cannot be
+    # removed afterwards: the checked emptying still runs
+    def swap_then_replace(src, dst, *a, **k):
+        if gate_file(dst):
+            with open(sd("swap.tmp"), "w") as fh:
+                fh.write('{"other": true}\n')
+            os.rename(sd("swap.tmp"), sd(src))
+        return real_replace(src, dst, *a, **k)
+    os.replace = swap_then_replace
+    def no_unlink_here(path, *a, **k):
+        if gate_file(path):
+            raise PermissionError(13, "read-only directory")
+        return real_unlink(path, *a, **k)
+    os.unlink = no_unlink_here
+if how == "no-lstat":   # #623 r11: the move fails, and the earlier answer's state cannot be read
+    real_lstat = os.lstat
+    def no_lstat(path, *a, **k):
+        if gate_file(path):
+            raise PermissionError(13, "permission denied")
+        return real_lstat(path, *a, **k)
+    os.lstat = no_lstat
+if how == "no-dir-fd":  # #623 r21: a platform that cannot do these steps relative to an open directory (before
+    os.supports_dir_fd = set()      # r21, r11: the state directory opened but not entered): nothing is written or removed
+if how in ("no-O_NOFOLLOW", "no-O_NONBLOCK", "no-O_DIRECTORY"):    # #623 r22: a platform without one of the flags the
+    delattr(os, how[3:])            # guarded opens need: nothing is written or removed there either
+if how == "link-after-check":   # #623 r10: a symbolic link put at the name right after the check finds none there
+    import traceback
+    def replace_seeing_the_name(src, dst, *a, **k):     # the write itself does not fail here; r22: what is at the
+        if gate_file(dst):                              # name at the moment of the move is written down
+            sys.stderr.write("HARNESS: at the move the name is "
+                             + ("the planted link\n" if os.path.islink(sd(dst)) else "not a link\n"))
+        return real_replace(src, dst, *a, **k)
+    os.replace = replace_seeing_the_name
+    real_lstat_c, planted = os.lstat, []
+    def check_then_plant(path, *a, **k):    # r21: the check is the write's first look at the name (an lstat relative
+        try:                                # to the state directory); the look that clears the earlier answer before
+            return real_lstat_c(path, *a, **k)      # the report is read is not it
+        finally:
+            if gate_file(path) and not planted \
+                    and any(f.name == "write_gate_answer" for f in traceback.extract_stack()):
+                planted.append(path)
+                if not os.path.lexists(sd(path)):
+                    os.symlink(os.environ["TWIN"], sd(path))
+    os.lstat = check_then_plant
+if how == "swapped-removed":   # #623 r8: another file, linked outside, put at the name; then the unlink succeeds
+    def swap_then_remove(path, *a, **k):
+        if gate_file(path):
+            os.link(os.environ["TWIN"], sd("swap.tmp"))
+            os.rename(sd("swap.tmp"), sd(path))
+        return real_unlink(path, *a, **k)
+    os.unlink = swap_then_remove
+renamed = []
+if how == "cwd-renamed":   # #623 r20, r21: --cwd relative to the directory the gate was started in, which is
+    # renamed while the gate clears the previous answer before reading the report: the gate is still in it
+    os.replace = real_replace           # the write itself does not fail here
+    xdir = os.path.join(os.path.dirname(cwd), "xcwd")
+    os.mkdir(xdir); os.chdir(xdir); cwd = os.path.relpath(cwd, xdir)
+    real_clear = cs.clear_old_gate_answer
+    def clear_then_rename(*a, **k):
+        if not renamed:
+            renamed.append(xdir + ".moved"); os.rename(xdir, renamed[0])
+        return real_clear(*a, **k)
+    cs.clear_old_gate_answer = clear_then_rename
+if how == "close-fails":   # #623 r23: the state directory's descriptor is closed, and the close reports an error
+    os.replace = real_replace           # the write itself does not fail here
+    real_open_dir, real_close, state_fds = cs.open_state_dir, os.close, []
+    def open_dir_noted(c):
+        fd = real_open_dir(c)
+        state_fds.append(fd)
+        return fd
+    cs.open_state_dir = open_dir_noted
+    def close_reporting(fd):
+        if fd in state_fds:
+            state_fds.remove(fd)
+            real_close(fd)
+            raise OSError(5, "Input/output error")
+        return real_close(fd)
+    os.close = close_reporting
+interrupted = []
+if how == "interrupted":   # #623 r19: the gate ends before its write (an interrupt, as a signal would)
+    def interrupt(*a, **k):
+        interrupted.append(1)
+        raise KeyboardInterrupt
+    cs.judge_report = interrupt
+if how == "swapped":       # #623 r7: the unlink fails after another file was put at the name
+    def swap_then_refuse(path, *a, **k):
+        if gate_file(path):
+            with open(sd("swap.tmp"), "w") as fh:
+                fh.write('{"other": true}\n')
+            os.rename(sd("swap.tmp"), sd(path))
+            raise PermissionError(13, "read-only directory")
+        return real_unlink(path, *a, **k)
+    os.unlink = swap_then_refuse
+# #623 r21: the gate never changes its working directory, in any case of this harness: a call that would is
+# refused and fails the case, and so does ending in another directory than the one it started in
+real_chdir, moved, started = os.chdir, [], os.stat(".")
+def refuse_move(kind):
+    def refused(*a, **k):
+        moved.append(kind)
+        raise OSError(1, "the gate must not change its working directory")
+    return refused
+os.chdir, os.fchdir = refuse_move("chdir"), refuse_move("fchdir")
+out, err = io.StringIO(), io.StringIO()
+ended_by = None
+try:
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        rc = cs.cmd_gate(["--cwd", cwd, "--repo", repo, "--issue", n, "--sha", sha, "--base", base, "--write-answer", "yes"])
+except BaseException as exc:    # r22: a gate that ends by an exception gets the same checks as one that returns
+    ended_by, rc = exc, 98
+sys.stdout.write(out.getvalue()); sys.stderr.write(err.getvalue())
+ended = os.stat(".")
+if moved or (ended.st_dev, ended.st_ino) != (started.st_dev, started.st_ino):
+    sys.stderr.write(f"HARNESS: the gate changed its working directory ({', '.join(moved) or 'it ended elsewhere'})\n")
+    rc = 97
+elif ended_by is not None:
+    if how == "interrupted" and isinstance(ended_by, KeyboardInterrupt) and interrupted:
+        sys.stderr.write("HARNESS: the gate ended by the case's interrupt, while reading the report\n")
+        rc = 130    # as the interpreter ends on an interrupt
+    else:           # anything else is this harness's failure or the gate's, not the case's expected end
+        sys.stderr.write(f"HARNESS: the gate ended by {ended_by.__class__.__name__}: {ended_by}\n")
+with open(os.environ["WATCH_LOG"], "a") as fh:      # r23: one line for each run, with those of the command runs
+    fh.write(("MOVED " if rc == 97 else "kept ") + "harness " + how + "\n")
+if renamed:                             # r20: the directory made for the cwd-renamed case goes
+    real_chdir("/"); os.rmdir(renamed[0])
+sys.exit(rc)
+EOF
+}
+rm -f "$GF"; printf '{"old": true}\n' > "$GF"
+G=$(OLD_AT_MOVE=1 gate_failing replace 2>"$S/gerr"); RC=$?
+assert_eq "a failed write: the gate answers on stdout exactly as without the flag" "$G0" "$G"
+assert_eq "… with the same exit code" "$RC0" "$RC"
+assert_grep "… and warns" "answer was not written" "$(cat "$S/gerr")"
+assert_eq "a failed write removes the previous answer" no "$([ -e "$GF" ] && echo yes || echo no)"
+printf '{"old": true}\n' > "$GF"
+G=$(OLD_AT_MOVE=1 gate_failing no-unlink 2>"$S/gerr"); RC=$?
+assert_eq "a failed write that cannot remove the previous answer: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… and the previous answer is emptied, so append reads none" 0 "$(wc -c < "$GF" | tr -d ' ')"
+assert_grep "… it warns that the answer was not written" "answer was not written" "$(cat "$S/gerr")"
+assert_eq "… and not that the previous one is still there" 0 "$(grep -c 'may still be there' "$S/gerr")"
+printf '{"old": true}\n' > "$GF"
+G=$(OLD_AT_MOVE=1 gate_failing neither 2>"$S/gerr"); RC=$?
+assert_eq "neither removed nor emptied: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_grep "… and the warning says the previous answer may still be there" "may still be there" "$(cat "$S/gerr")"
+assert_eq "… in the warning about the failed write itself" 1 "$(grep -c 'answer was not written.*may still be there' "$S/gerr")"
+rm -f "$GF"; printf '{"old": true}\n' > "$GF"
+G=$(gate_failing swapped 2>"$S/gerr"); RC=$?
+assert_eq "another file put at the name before emptying: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… the other file is not emptied" '{"other": true}' "$(cat "$GF")"
+assert_grep "… and the warning says the previous answer may still be there" "may still be there" "$(cat "$S/gerr")"
+rm -f "$GF" "$S/outside"; printf '{"old": true}\n' > "$GF"; printf '{"outside": true}\n' > "$S/outside"
+G=$(TWIN="$S/outside" gate_failing swapped-removed 2>"$S/gerr"); RC=$?
+assert_eq "a file put at the name before a removal that succeeds: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… the name is gone" no "$([ -e "$GF" ] && echo yes || echo no)"
+assert_eq "… and the path outside keeps its content" '{"outside": true}' "$(cat "$S/outside")"
+rm -f "$S/outside"
+# #623 r10: a link put at the name after the check is replaced by the move, not written through
+rm -f "$GF" "$S/outside"; printf '{"outside": true}\n' > "$S/outside"
+G=$(TWIN="$S/outside" gate_failing link-after-check 2>"$S/gerr"); RC=$?
+assert_eq "a link put at the name after the check: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… the name is a regular file, not the link" yes "$([ -f "$GF" ] && [ ! -L "$GF" ] && echo yes || echo no)"
+assert_eq "… holding this round's answer" "$G" "$(cat "$GF")"
+assert_eq "… readable by the owner only" 600 "$(python3 -c 'import os,sys; print(format(os.stat(sys.argv[1]).st_mode & 0o777, "o"))' "$GF")"
+assert_eq "… the file the link led to keeps its content" '{"outside": true}' "$(cat "$S/outside")"
+assert_eq "… and no temporary file is left" 0 "$(ls "$C/.claude/.idd/state" | grep -c '\.tmp$')"
+assert_eq "… and the gate does not warn" 0 "$(grep -c 'answer was not written' "$S/gerr")"
+assert_eq "… and the name was that link at the moment of the move" 1 "$(grep -c 'HARNESS: at the move the name is the planted link' "$S/gerr")"   # r21, r22
+rm -f "$S/outside"
+# #623 r11: another file put at the temporary name just before the move is not published as this round's answer
+rm -f "$GF"
+G=$(gate_failing swap-tmp 2>"$S/gerr"); RC=$?
+assert_eq "another file at the temporary name: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_grep "… the gate warns" "answer was not written" "$(cat "$S/gerr")"
+assert_eq "… and leaves no file at the name" no "$([ -e "$GF" ] && echo yes || echo no)"
+# #623 r11: every step of a write names its file relative to the state directory and runs in it
+rm -f "$GF" "$S/steps.json"
+G=$(RECORD="$S/steps.json" gate_failing record 2>"$S/gerr"); RC=$?
+assert_eq "a recorded write: same stdout" "$G0" "$G"
+assert_eq "… the gate file holds the answer" "$G" "$(cat "$GF")"
+assert_eq "… every step names its file without a directory and is given the state directory's descriptor, the gate staying where it was started" ok "$(python3 - "$S/steps.json" "$C/.claude/.idd/state" <<'EOF'
+import json, os, sys
+steps, state = json.load(open(sys.argv[1])), os.path.realpath(sys.argv[2])
+here = os.stat(state)
+kinds = {s[0] for s in steps}
+made = [s for s in steps if s[0] == "open" and s[1][0].endswith(".tmp")]   # r15: made exclusively
+def placed(s):  # r21: a name without a directory, the state directory's descriptor for each end, not run inside it
+    want = {"src_dir_fd", "dst_dir_fd"} if s[0] == "replace" else {"dir_fd"}
+    return (all("/" not in n for n in s[1]) and set(s[3]) == want and os.path.realpath(s[2]) != state
+            and all(v == [here.st_dev, here.st_ino] for v in s[3].values()))
+good = ({"open", "lstat", "replace"} <= kinds and any(s[0] == "replace" and len(s[1]) == 2 for s in steps)
+        and bool(made) and all(s[4] is not None and s[4] & os.O_CREAT and s[4] & os.O_EXCL for s in made)
+        and all(placed(s) for s in steps))
+print("ok" if good else steps)
+EOF
+)"
+# #623 r13: a symbolic link put at the temporary name before the move is removed, not left to block later gates
+rm -f "$GF" "$S/outside"; printf '{"outside": true}\n' > "$S/outside"
+G=$(TWIN="$S/outside" gate_failing swap-tmp-link 2>"$S/gerr"); RC=$?
+assert_eq "a link at the temporary name: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_grep "… the gate warns" "answer was not written" "$(cat "$S/gerr")"
+assert_eq "… nothing is left at the name, not even a link" no "$([ -e "$GF" ] || [ -L "$GF" ] && echo yes || echo no)"
+assert_eq "… and the file the link led to keeps its content" '{"outside": true}' "$(cat "$S/outside")"
+rm -f "$S/outside"
+# #623 r14: an empty directory put at the temporary name is removed; one holding a file stays, and the gate says the
+# previous answer may still be there
+rm -rf "$GF"
+G=$(gate_failing swap-tmp-dir 2>"$S/gerr"); RC=$?
+assert_eq "an empty directory at the temporary name: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… nothing is left at the name" no "$([ -e "$GF" ] || [ -L "$GF" ] && echo yes || echo no)"
+assert_grep "… and the gate warns that the answer was not written" "answer was not written" "$(cat "$S/gerr")"   # r15
+# #623 r16: a link swapped in, at a name that cannot be removed afterwards: it stays, and the warning names it and why
+rm -f "$GF" "$S/outside"; printf '{"outside": true}\n' > "$S/outside"
+G=$(TWIN="$S/outside" gate_failing swap-tmp-link-stuck 2>"$S/gerr"); RC=$?
+assert_eq "a link at the temporary name that cannot be removed: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… the link stays" yes "$([ -L "$GF" ] && echo yes || echo no)"
+assert_grep "… the warning says the previous answer may still be there" "may still be there" "$(cat "$S/gerr")"
+assert_grep "… names the link that could not be removed" "a symbolic link that could not be removed" "$(cat "$S/gerr")"
+assert_grep "… and why" "Permission denied" "$(cat "$S/gerr")"
+assert_eq "… and the file it leads to keeps its content" '{"outside": true}' "$(cat "$S/outside")"
+rm -f "$GF" "$S/outside"
+# #623 r15: a regular file swapped in, at a name that cannot be removed afterwards: it is emptied, as an earlier answer
+rm -rf "$GF"
+G=$(gate_failing swap-tmp-stuck 2>"$S/gerr"); RC=$?
+assert_eq "a file at the temporary name that cannot be removed: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… it is emptied, so append reads no answer" 0 "$(wc -c < "$GF" | tr -d ' ')"
+assert_grep "… and the gate warns that the answer was not written" "answer was not written" "$(cat "$S/gerr")"
+rm -f "$GF"
+rm -rf "$GF"
+G=$(gate_failing swap-tmp-full-dir 2>"$S/gerr"); RC=$?
+assert_eq "a directory holding a file at the temporary name: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… it stays, as it is" yes "$([ -d "$GF" ] && [ -e "$GF/inside" ] && echo yes || echo no)"
+assert_grep "… and the warning says the previous answer may still be there" "may still be there" "$(cat "$S/gerr")"
+assert_grep "… naming why it could not be removed" "Directory not empty" "$(cat "$S/gerr")"     # r16
+rm -rf "$GF"
+# #623 r13: the steps that remove the earlier answer after a failed move, and those that empty it when it cannot be
+# removed, name it relative to the state directory and run in it
+steps_after_move() { python3 - "$S/steps.json" "$1" <<'EOF'
+import json, sys        # r20: a step of this kind on the gate file name after the (failed) move into that name
+steps, kind = json.load(open(sys.argv[1])), sys.argv[2]
+moves = [i for i, s in enumerate(steps) if s[0] == "replace" and "idd-all-gate-7.json" in s[1]]
+after = [i for i, s in enumerate(steps) if s[0] == kind and s[1] == ["idd-all-gate-7.json"] and moves and i > moves[0]]
+print("ok" if after else steps)
+EOF
+}
+steps_ok() { python3 - "$S/steps.json" "$C/.claude/.idd/state" "$1" <<'EOF'
+import json, os, sys
+steps, state, kind = json.load(open(sys.argv[1])), os.path.realpath(sys.argv[2]), sys.argv[3]
+here = os.stat(state)
+def placed(s):  # r21: a name without a directory, the state directory's descriptor for each end, not run inside it
+    want = {"src_dir_fd", "dst_dir_fd"} if s[0] == "replace" else {"dir_fd"}
+    return (all("/" not in n for n in s[1]) and set(s[3]) == want and os.path.realpath(s[2]) != state
+            and all(v == [here.st_dev, here.st_ino] for v in s[3].values()))
+good = any(s[0] == kind and s[1] == ["idd-all-gate-7.json"] for s in steps) and all(placed(s) for s in steps)
+print("ok" if good else steps)
+EOF
+}
+rm -f "$GF" "$S/steps.json"; printf '{"old": true}\n' > "$GF"
+G=$(OLD_AT_MOVE=1 RECORD="$S/steps.json" gate_failing replace 2>"$S/gerr"); RC=$?
+assert_eq "a failed move recorded: the earlier answer is removed" no "$([ -e "$GF" ] && echo yes || echo no)"
+assert_eq "… by a removal relative to the state directory's descriptor" ok "$(steps_ok unlink)"
+assert_eq "… after the failed move" ok "$(steps_after_move unlink)"
+rm -f "$GF" "$S/steps.json"; printf '{"old": true}\n' > "$GF"
+G=$(OLD_AT_MOVE=1 RECORD="$S/steps.json" gate_failing no-unlink 2>"$S/gerr"); RC=$?
+assert_eq "… and when it cannot be removed, it is emptied" 0 "$(wc -c < "$GF" | tr -d ' ')"
+assert_eq "… by a reopening relative to the state directory's descriptor" ok "$(steps_ok open)"
+assert_eq "… after the failed move" ok "$(steps_after_move open)"
+# #623 r17: the removal of an empty directory the move put at the name is relative to the state directory too
+rm -rf "$GF" "$S/steps.json"
+G=$(RECORD="$S/steps.json" gate_failing swap-tmp-dir 2>"$S/gerr"); RC=$?
+assert_eq "an empty directory at the name, recorded: it is removed" no "$([ -e "$GF" ] && echo yes || echo no)"
+assert_eq "… by an rmdir relative to the state directory's descriptor" ok "$(steps_ok rmdir)"
+rm -rf "$GF" "$S/steps.json"
+# #623 r17: a file put at the name after the gate saw what the move left there is not emptied
+G=$(gate_failing swap-tmp-stuck-swapped 2>"$S/gerr"); RC=$?
+assert_eq "a file put at the name between the gate's removal and its emptying: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… that file is left as it is" '{"second": true}' "$(cat "$GF")"
+assert_grep "… and the warning says the previous answer may still be there" "may still be there" "$(cat "$S/gerr")"
+rm -f "$GF"
+# #623 r18: the same, but the name could be removed a second time: the gate does not remove it by name again
+G=$(gate_failing swap-tmp-stuck-once 2>"$S/gerr"); RC=$?
+assert_eq "the name removable the second time: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… the file put there in between is left as it is" '{"second": true}' "$(cat "$GF" 2>/dev/null)"
+assert_grep "… and the warning gives why the first removal failed" "not removed: Permission denied" "$(cat "$S/gerr")"
+rm -f "$GF"
+rm -f "$GF" "$S/steps.json"
+# #623 r19: a gate that ends before its write (interrupted) leaves no earlier answer for the next block
+rm -f "$GF"; printf '{"old": true}\n' > "$GF"
+G=$(gate_failing interrupted 2>"$S/gerr"); RC=$?
+assert_eq "a gate interrupted before its write: it ends by that interrupt" 130 "$RC"
+assert_eq "… raised where the case raises it, the working directory unchanged" 1 "$(grep -c "HARNESS: the gate ended by the case's interrupt" "$S/gerr")"   # r22
+assert_eq "… and the earlier answer is gone" no "$([ -e "$GF" ] && echo yes || echo no)"
+# #623 r20, r21: --cwd relative to the directory the gate was started in, renamed while the previous answer is
+# cleared: the gate never left that directory, so it answers as without the flag and writes that answer
+rm -f "$GF"; printf '{"old": true}\n' > "$GF"
+G=$(gate_failing cwd-renamed 2>"$S/gerr"); RC=$?
+assert_eq "--cwd relative to a directory renamed during the clear: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… and the gate file holds that answer" "$G" "$(cat "$GF" 2>/dev/null)"
+assert_eq "… and the gate did not change its working directory" 0 "$(grep -c 'HARNESS' "$S/gerr")"
+# #623 r23: the state directory's descriptor fails to close, when the earlier answer is cleared and when this one is
+# written: only warnings
+rm -f "$GF"
+G=$(gate_failing close-fails 2>"$S/gerr"); RC=$?
+assert_eq "the state directory's descriptor not closing: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… the gate file holds that answer" "$G" "$(cat "$GF" 2>/dev/null)"
+assert_eq "… and the gate warns both times" 2 "$(grep -c 'could not be closed' "$S/gerr")"
+rm -f "$GF"
+# #623 r11: the move fails and the earlier answer's state cannot be read; then (r21) the platform cannot do the steps
+# relative to an open directory
+rm -f "$GF"; printf '{"old": true}\n' > "$GF"
+G=$(gate_failing no-lstat 2>"$S/gerr"); RC=$?
+assert_eq "the earlier answer's state unreadable: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_grep "… and the warning says it may still be there" "may still be there" "$(cat "$S/gerr")"
+assert_eq "… the earlier answer is as it was" '{"old": true}' "$(cat "$GF")"
+rm -f "$GF"; printf '{"old": true}\n' > "$GF"
+G=$(gate_failing no-dir-fd 2>"$S/gerr"); RC=$?
+assert_eq "no steps relative to an open directory on this platform: same stdout" "$G0" "$G"
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_grep "… and the warning says it may still be there" "may still be there" "$(cat "$S/gerr")"
+assert_eq "… the earlier answer is as it was" '{"old": true}' "$(cat "$GF")"
+without_flag() {    # #623 r22: a platform without a flag the guarded opens need (a function: a top-level loop
+  rm -f "$GF"; printf '{"old": true}\n' > "$GF"     # would start a new scenario for run_parallel.py)
+  G=$(gate_failing "no-$1" 2>"$S/gerr"); RC=$?
+  assert_eq "a platform without $1: same stdout" "$G0" "$G"
+  assert_eq "… same exit code" "$RC0" "$RC"
+  assert_grep "… and the warning says it may still be there" "may still be there" "$(cat "$S/gerr")"
+  assert_eq "… the earlier answer is as it was" '{"old": true}' "$(cat "$GF")"
+  assert_eq "… and no temporary file is made" 0 "$(ls "$C/.claude/.idd/state" | grep -c '\.tmp$')"
+}
+without_flag O_NOFOLLOW; without_flag O_NONBLOCK; without_flag O_DIRECTORY
+rm -f "$GF"
+rm -f "$GF" "$S/twin"; printf '{"old": true}\n' > "$GF"; ln "$GF" "$S/twin"
+G=$(gate_failing no-unlink 2>"$S/gerr"); RC=$?
+assert_eq "a hard-linked previous answer: same stdout" "$G0" "$G"           # #623 r3
+assert_eq "… same exit code" "$RC0" "$RC"
+assert_eq "… not emptied: the other path keeps its content" '{"old": true}' "$(cat "$S/twin")"
+assert_grep "… and the warning says it may still be there" "may still be there" "$(cat "$S/gerr")"
+rm -f "$GF" "$S/twin"
+assert_eq "… and leaves no temporary file" 0 "$(ls "$C/.claude/.idd/state" | grep -c '^idd-all-gate-7.json\..*\.tmp$')"
+# #623 r23: no gate run of this Example changed its working directory or tried to, and every one of them was watched:
+# the runs as a command (the counts change with the cases above)
+assert_eq "no gate run of this Example changed its working directory" 0 "$(grep -c '^MOVED' "$WATCH_LOG")"
+assert_eq "… the gate runs as a command were watched" 12 "$(grep -c '^kept command gate$' "$WATCH_LOG")"
+assert_eq "… and the runs through the failing stand-ins" 27 "$(grep -c '^kept harness ' "$WATCH_LOG")"
+CS="$WATCHED_CS"
+
 # spec: the same report read twice is one round
 pr_scenario stop-gate-rounds; init_state PR PR no no unattended early
 gate_run; gate_run
@@ -867,12 +1705,12 @@ assert_eq "gate: a new report on the same commit is a new attempt (a fix pass th
 
 # spec: flag over config, and values outside the three (the init half; the skill resolves flag and config)
 new_scenario stop-init
-python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --rest-root none --rest-token none >/dev/null 2>&1
+python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --merged-branch delete --rest-root none --rest-token none >/dev/null 2>&1
 assert_exit "init: a missing --stop is a usage error" 64 $?
-python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop fast --rest-root none --rest-token none >/dev/null 2>&1
+python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop fast --merged-branch delete --rest-root none --rest-token none >/dev/null 2>&1
 assert_exit "init: --stop fast is a usage error" 64 $?
   for m in none early exhaustive-blocking exhaustive-all; do   # indented: run_parallel.py starts a new scenario at a top-level for
-  python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop "$m" --rest-root none --rest-token none >/dev/null
+  python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop "$m" --merged-branch delete --rest-root none --rest-token none >/dev/null
   assert_eq "init: --stop $m is recorded" "$([ "$m" = none ] && echo None || echo "$m")" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("verify_stop", "<missing>"))' "$C/.claude/.idd/state/idd-all-run-7.json")"
   done
 
@@ -1080,6 +1918,65 @@ except m.Stop as exc:   # only the close stage's own refusal counts
 PY
 )
 assert_grep "gate: a result read for a replaced run is refused" "refused 0" "$RR"
+# spec-example: idd-pr-hitl-modes / the run state is identified and locked
+# #602 1: a run replaced within the same second (same created_at, another run_id) is not recorded
+pr_scenario stop-gate-sameSecond
+RR=$(python3 - "$CS" "$C" "$REPO" "$N" "$SHA" <<'PY'
+import importlib.util, json, sys
+cs, cwd, repo, n, sha = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("cs", cs); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+ident = m.run_identity(cwd, n)
+p = m.state_path(cwd, n); st = json.load(open(p)); st["run_id"] = "another-run"; json.dump(st, open(p, "w"))
+try:
+    m.record_round(cwd, repo, n, {"status": "clean", "comment_id": 5, "blocking": 0, "in_scope": 0}, sha, ident["created_at"], ident["run_id"])
+    print("written", len(json.load(open(p)).get("rounds") or []))
+except m.Stop as exc:
+    print("refused", len(json.load(open(p)).get("rounds") or []), exc)
+PY
+)
+assert_grep "gate: a run replaced with the same created_at but another run_id is refused" "refused 0" "$RR"
+pr_scenario stop-runid
+assert_grep "init: the run state carries a run_id" '"run_id": "' "$(cat "$C/.claude/.idd/state/idd-all-run-7.json")"
+# #602 1: the run-state lock is exclusive, and record_round takes it
+pr_scenario stop-gate-lock
+LK=$(python3 - "$CS" "$C" "$REPO" "$N" "$SHA" <<'PY'
+import fcntl, importlib.util, os, subprocess, sys
+cs, cwd, repo, n, sha = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("cs", cs); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+probe = "import fcntl,os,sys\nfd=os.open(sys.argv[1], os.O_RDWR)\ntry:\n fcntl.flock(fd, fcntl.LOCK_EX|fcntl.LOCK_NB); print('free')\nexcept BlockingIOError:\n print('held')"
+with m.state_lock(cwd, n):
+    held = subprocess.run([sys.executable, "-c", probe, m.lock_path(cwd, n)], capture_output=True, text=True).stdout.strip()
+after = subprocess.run([sys.executable, "-c", probe, m.lock_path(cwd, n)], capture_output=True, text=True).stdout.strip()
+taken = []
+real = m.state_lock
+def spy(*a, **k):
+    taken.append(1); return real(*a, **k)
+m.state_lock = spy
+ident = m.run_identity(cwd, n)
+m.record_round(cwd, repo, n, {"status": "clean", "comment_id": 5, "blocking": 0, "in_scope": 0}, sha, ident["created_at"], ident["run_id"])
+print(f"inside={held} after={after} record_round_locks={len(taken)}")
+PY
+)
+assert_eq "lock: held inside state_lock, free after, and record_round takes it" "inside=held after=free record_round_locks=1" "$LK"
+# #602 2: a record without verify_stop is refused, never read as no stop mode
+pr_scenario stop-no-verify-stop
+python3 - "$C/.claude/.idd/state/idd-all-run-7.json" <<'PY'
+import json, sys
+p = sys.argv[1]; st = json.load(open(p)); st.pop("verify_stop"); json.dump(st, open(p, "w"))
+PY
+next_run
+assert_eq "next: a record without verify_stop → stop" stop "$(nx decision)"
+assert_exit "next: a record without verify_stop → undecided" 3 "$RC"
+assert_grep "next: … and says verify_stop is missing" "has no verify_stop field" "$(nx reason)"
+NO_PREGATE=1 run_stage
+stop_case "run: a record without verify_stop" "has no verify_stop field"
+# spec-example: idd-pr-hitl-modes / next says whether it decided
+# #602 3: next prints decided, so Phase 4 can take the fallback without the exit code
+new_scenario stop-decided; init_state PR PR no no unattended none; next_run
+assert_eq "next: nothing recorded yet → decided is false in the answer" False "$(nx decided)"
+write_rounds none unattended no "0,3,0"; next_run
+assert_eq "next: one not_clean round → fix" fix "$(nx decision)"
+assert_eq "next: … and decided is true" True "$(nx decided)"
 # verify r5 #4: a run-state path the close stage refuses (a symlink) is an unparseable gate result, not a traceback
 pr_scenario stop-gate-symlink
 mv "$C/.claude/.idd/state/idd-all-run-7.json" "$S/real-state.json"
@@ -1087,6 +1984,804 @@ ln -s "$S/real-state.json" "$C/.claude/.idd/state/idd-all-run-7.json"
 gate_run
 assert_exit "gate: a symlinked run state is unparseable (exit 2)" 2 "$RC"
 assert_eq "gate: … with a JSON answer" unparseable "$(printf '%s' "$G" | field status)"
+# #602 r1 #11 (r2 #15): after a gate that could not write the record, next reads the readable record and is undecided
+restore_state() { rm -f "$C/.claude/.idd/state/idd-all-run-7.json"; mv "$S/real-state.json" "$C/.claude/.idd/state/idd-all-run-7.json"; }
+restore_state
+next_run
+assert_eq "next: after a gate that could not write → decided is false" False "$(nx decided)"
+assert_eq "next: … at round 0 (the record is readable and has no round)" 0 "$(nx round)"
+# spec-example: idd-pr-hitl-modes / replaced is marked and stops the run
+# #602 r1 #3/#4: a run replaced while the gate reads is marked replaced, so Phase 4 stops instead of fixing
+pr_scenario stop-gate-replaced-flag
+RP=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 - "$CS" "$C" "$REPO" "$N" "$SHA" "$(base_of "$SHA")" <<'PY'
+import importlib.util, io, json, sys, contextlib
+cs, cwd, repo, n, sha, base = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("cs", cs); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+real = m.run_identity
+def stale(c, i):
+    ident = real(c, i); ident["run_id"] = "the-run-this-gate-started-for"; return ident
+m.run_identity = stale
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    rc = m.cmd_gate(["--cwd", cwd, "--repo", repo, "--issue", n, "--sha", sha, "--base", base])
+print(rc, json.loads(out.getvalue()).get("replaced"), json.loads(out.getvalue())["status"])
+PY
+)
+assert_eq "gate: a run replaced while it read → unparseable and replaced" "2 True unparseable" "$RP"
+pr_scenario stop-next-replaced-flag
+write_rounds exhaustive-blocking unattended no "2,0,0"
+NR=$(python3 - "$CS" "$C" "$REPO" "$N" <<'PY'
+import importlib.util, io, json, sys, contextlib
+cs, cwd, repo, n = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("cs", cs); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+real = m.read_state; calls = []
+def second_differs(c, r, i):
+    st = real(c, r, i); calls.append(1)
+    if len(calls) > 1: st = dict(st, run_id="another-run")
+    return st
+m.read_state = second_differs
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    rc = m.cmd_next(["--cwd", cwd, "--repo", repo, "--issue", n])
+a = json.loads(out.getvalue()); print(rc, a["decision"], a.get("replaced"), a["decided"])
+PY
+)
+assert_eq "next: a run replaced while it decided → stop, replaced, undecided" "3 stop True False" "$NR"
+# #602 r1 #6: init and next's fix answer take the lock
+pr_scenario stop-lock-writers
+LW=$(python3 - "$CS" "$C" "$REPO" "$N" <<'PY'
+import importlib.util, io, sys, contextlib
+cs, cwd, repo, n = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("cs", cs); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+taken = []; real = m.state_lock
+def spy(*a, **k):
+    taken.append(1); return real(*a, **k)
+m.state_lock = spy
+with contextlib.redirect_stdout(io.StringIO()):
+    m.cmd_init(["--cwd", cwd, "--repo", repo, "--issue", n, "--path", "PR", "--requested-path", "PR", "--interaction", "unattended",
+                "--branch", "b", "--default", "main", "--review", "no", "--in-chain", "no", "--stop", "exhaustive-blocking", "--merged-branch", "delete",
+                "--rest-root", "none", "--rest-token", "none"])
+init_locks = len(taken)
+import json
+p = m.state_path(cwd, n); st = json.load(open(p))
+st["rounds"] = [{"round": 1, "sha": "a" * 40, "status": "not_clean", "blocking": 2, "in_scope": 0, "low_in_scope": 0,
+                 "report_id": 9, "at": st["created_at"]}]
+st["attempts"] = [{"sha": "a" * 40, "report_id": 9, "at": st["created_at"]}]
+st["last_gate"] = {"status": "not_clean", "report_id": 9, "sha": "a" * 40, "at": st["created_at"]}; json.dump(st, open(p, "w"))
+with contextlib.redirect_stdout(io.StringIO()):
+    m.cmd_next(["--cwd", cwd, "--repo", repo, "--issue", n])
+with contextlib.redirect_stdout(io.StringIO()):
+    m.cmd_reset(["--cwd", cwd, "--issue", n])
+print(f"init={init_locks} next={len(taken) - init_locks - 1} reset=1" if len(taken) == init_locks + 2 else f"locks={taken} init={init_locks}")
+PY
+)
+assert_eq "lock: init, next's fix answer and reset each take the lock" "init=1 next=1 reset=1" "$LW"
+# #602 r1 #10: a writer waits for a lock held by another process (spec Example, third row)
+pr_scenario stop-lock-waits
+LWAIT=$(python3 - "$CS" "$C" "$REPO" "$N" "$SHA" <<'PY'
+import importlib.util, subprocess, sys, time, json
+cs, cwd, repo, n, sha = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("cs", cs); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+hold = ("import fcntl,os,sys,time\nfd=os.open(sys.argv[1], os.O_RDWR|os.O_CREAT, 0o600)\nfcntl.flock(fd, fcntl.LOCK_EX)\n"
+        "print('held', flush=True)\ntime.sleep(1.0)\n")
+p = subprocess.Popen([sys.executable, "-c", hold, m.lock_path(cwd, n)], stdout=subprocess.PIPE, text=True)
+assert p.stdout.readline().strip() == "held"
+ident = m.run_identity(cwd, n); t = time.monotonic()
+m.record_round(cwd, repo, n, {"status": "clean", "comment_id": 5, "blocking": 0, "in_scope": 0}, sha, ident["created_at"], ident["run_id"])
+waited = time.monotonic() - t; p.wait()
+print("waited" if waited >= 0.7 else f"no-wait {waited:.2f}", len(json.load(open(m.state_path(cwd, n)))["rounds"]))
+PY
+)
+assert_eq "lock: a writer waits for a lock another process holds, then writes" "waited 1" "$LWAIT"
+# #602 r1 #7: a verify_stop value that is not null or a mode is refused
+pr_scenario stop-bad-verify-stop
+python3 - "$C/.claude/.idd/state/idd-all-run-7.json" <<'PY'
+import json, sys
+p = sys.argv[1]; st = json.load(open(p)); st["verify_stop"] = "sometimes"; json.dump(st, open(p, "w"))
+PY
+next_run
+assert_eq "next: verify_stop 'sometimes' → stop" stop "$(nx decision)"
+assert_exit "next: … undecided" 3 "$RC"
+assert_grep "next: … and names the value" "'sometimes'" "$(nx reason)"
+NO_PREGATE=1 run_stage
+stop_case "run: a verify_stop value that is not a mode" "not null or one of"
+# #602 r2 #1: a verify report of this run that is not in the round record (an unrecorded round) blocks the merge
+# spec-example: idd-pr-hitl-modes / an unrecorded round blocks the merge
+pr_scenario stop-unrecorded-report
+LG=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 - "$CS" "$C" "$REPO" "$N" "$SHA" "$(base_of "$SHA")" <<'PY'
+import importlib.util, json, sys
+cs, cwd, repo, n, sha, base = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("cs", cs); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+st = m.read_state(cwd, repo, n)
+rc, gate = m.judge_report(repo, n, sha, base, m.parse_iso(st["created_at"]))
+print("ids", json.dumps(gate.get("reports_since")))
+rid = gate["comment_id"]
+st["rounds"] = [{"round": 1, "sha": sha, "status": "clean", "blocking": 0, "in_scope": 0, "low_in_scope": 0, "report_id": rid, "at": st["created_at"]}]
+st["attempts"] = [{"sha": sha, "report_id": rid, "at": st["created_at"]}]
+ok = "merge-ok"
+try:
+    m.merge_gate(st, rc, dict(gate, reports_since=[rid]), sha)
+except m.Stop as exc:
+    ok = f"refused {exc}"
+try:
+    m.merge_gate(st, rc, dict(gate, reports_since=[rid - 1, rid]), sha)
+    print(ok, "| unrecorded: merge-ok")
+except m.Stop as exc:
+    print(ok, "| unrecorded: refused", exc)
+PY
+)
+assert_grep "gate: the gate lists this run's report ids" "ids [" "$LG"
+assert_grep "merge: every report of this run in the record → the ledger does not refuse" "merge-ok |" "$LG"
+assert_grep "merge: a report of this run not in the record → refused" "unrecorded: refused" "$LG"
+assert_grep "merge: … and says a round was not recorded" "not recorded" "$LG"
+# #602 r2 #5/#10: a record deleted (reset) after the gate or next read it is a replaced run
+pr_scenario stop-deleted-replaced
+DR=$(python3 - "$CS" "$C" "$REPO" "$N" "$SHA" <<'PY'
+import importlib.util, os, sys
+cs, cwd, repo, n, sha = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("cs", cs); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+ident = m.run_identity(cwd, n)
+os.unlink(m.state_path(cwd, n))
+try:
+    m.record_round(cwd, repo, n, {"status": "clean", "comment_id": 5, "blocking": 0, "in_scope": 0}, sha, ident["created_at"], ident["run_id"])
+    print("gate: written-or-skipped")
+except m.Replaced:
+    print("gate: replaced")
+except m.Stop as exc:
+    print("gate: stop", exc)
+PY
+)
+assert_eq "gate: the record it read for was deleted → replaced" "gate: replaced" "$DR"
+# #602 r2 #4/#11: reset waits for a held lock, then deletes
+pr_scenario stop-reset-waits
+RW=$(python3 - "$CS" "$C" "$REPO" "$N" <<'PY'
+import importlib.util, io, os, subprocess, sys, time, contextlib
+cs, cwd, repo, n = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("cs", cs); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+hold = ("import fcntl,os,sys,time\nfd=os.open(sys.argv[1], os.O_RDWR|os.O_CREAT, 0o600)\nfcntl.flock(fd, fcntl.LOCK_EX)\n"
+        "print('held', flush=True)\ntime.sleep(1.0)\n")
+p = subprocess.Popen([sys.executable, "-c", hold, m.lock_path(cwd, n)], stdout=subprocess.PIPE, text=True)
+assert p.stdout.readline().strip() == "held"
+t = time.monotonic()
+with contextlib.redirect_stdout(io.StringIO()):
+    rc = m.cmd_reset(["--cwd", cwd, "--issue", n])
+waited = time.monotonic() - t; p.wait()
+print("waited" if waited >= 0.7 else f"no-wait {waited:.2f}", rc, os.path.exists(m.state_path(cwd, n)))
+PY
+)
+assert_eq "reset: waits for a lock another process holds, then deletes" "waited 0 False" "$RW"
+# #602 r2 #12/#14: reset with nothing to delete touches nothing, and a lock that cannot be opened does not keep the state
+new_scenario stop-reset-nothing
+python3 "$CS" reset --cwd "$C" --issue $N; RC=$?
+assert_exit "reset: nothing to delete → 0" 0 "$RC"
+assert_eq "reset: … and creates no state directory" no "$([ -e "$C/.claude/.idd/state" ] && echo yes || echo no)"
+pr_scenario stop-reset-badlock
+rm -f "$C/.claude/.idd/state/idd-all-run-7.lock"; ln -s "$S/elsewhere" "$C/.claude/.idd/state/idd-all-run-7.lock"
+python3 "$CS" reset --cwd "$C" --issue $N 2>"$S/err"; RC=$?
+assert_exit "reset: a lock path that cannot be used → still deletes, exit 0" 0 "$RC"
+assert_eq "reset: … the run state is gone" no "$([ -e "$C/.claude/.idd/state/idd-all-run-7.json" ] && echo yes || echo no)"
+assert_grep "reset: … and warns about the lock" "lock" "$(cat "$S/err")"
+# #602 r2 #19: init with a lock path that cannot be used is an error message, not a traceback
+new_scenario stop-init-badlock
+mkdir -p "$C/.claude/.idd/state"; ln -s "$S/elsewhere" "$C/.claude/.idd/state/idd-all-run-7.lock"
+python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none 2>"$S/err"; RC=$?
+assert_exit "init: a lock path that cannot be used → exit 3" 3 "$RC"
+refute_grep "init: … without a traceback" "Traceback" "$(cat "$S/err")"
+
+# ── delete-branch (#644): after the merge the close stage deletes the run's branch ─────────────────────────────
+echo "close-stage: delete-branch"
+bc() { # key → that key of branch_cleanup in the result file ($RESULT)
+  python3 - "$RESULT" "$1" <<'PY'
+import json, sys
+try:
+    d = json.load(open(sys.argv[1])).get("branch_cleanup") or {}
+except Exception:
+    d = {}
+v = d.get(sys.argv[2], "<missing>")
+print(json.dumps(v) if isinstance(v, (dict, list, bool)) else v)
+PY
+}
+remote_tip() { git -C "$S/o/r.git" rev-parse -q --verify "refs/heads/$1" 2>/dev/null || echo none; }
+local_tip() { git -C "$C" rev-parse -q --verify "refs/heads/$1" 2>/dev/null || echo none; }
+pushes() { awk '/ push /{n++} END{print n+0}' "$S/git.log" 2>/dev/null || echo 0; }
+both_cmds() { printf '["git fetch origin refs/pull/9/head:refs/heads/idd/7-x", "git push origin %s:refs/heads/idd/7-x"]' "$HEAD_SHA"; } # restore after both were deleted: the push names the commit
+fetch_cmd() { printf '%s' '["git fetch origin refs/pull/9/head:refs/heads/idd/7-x"]'; } # restore after the local branch alone was deleted
+push_cmd() { printf '["git push origin %s:refs/heads/idd/7-x"]' "$HEAD_SHA"; } # restore after the remote branch alone was deleted
+git_calls() { awk -v w=" $1 " 'index($0, w){n++} END{print n+0}' "$S/git.log" 2>/dev/null || echo 0; } # how often delete-branch asked git for that subcommand
+at_hook() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])).get("branch_cleanup") or {}; v=d.get(sys.argv[2], "<missing>"); print(json.dumps(v) if isinstance(v, (dict, list, bool)) else v)' "$S/$1" "$2"; }
+run_restore() { # run the commands of branch_cleanup.restore in the clone, in order → RESTORE_RC
+  python3 - "$RESULT" > "$S/restore.sh" <<'PY'
+import json, sys
+print("\n".join(json.load(open(sys.argv[1]))["branch_cleanup"]["restore"]))
+PY
+  ( cd "$C" && sh -e "$S/restore.sh" ) >"$S/restore.out" 2>&1; RESTORE_RC=$?
+}
+merged_run() { # name [merged-branch] → a PR scenario whose close stage merged PR 9; the run's branch is on the remote. Sets RESULT, HEAD_SHA
+  pr_scenario "$1"
+  [ -z "${2:-}" ] || init_state PR PR no no unattended none "$2"
+  git -C "$C" push -q -u origin idd/7-x 2>/dev/null
+  HEAD_SHA=$SHA
+  run_stage
+  RESULT="$C/.claude/.idd/state/idd-all-result-$N.json"
+  [ "$(printf '%s' "$OUT" | field status)" = merged ] || fail "$1: setup — the close stage merged the PR" "$OUT"
+}
+land_squash() { # GitHub's squash commit arrives on the remote's main after the merge
+  git clone -q "$S/o/r.git" "$S/land" 2>/dev/null && git -C "$S/land" merge -q --squash origin/idd/7-x >/dev/null 2>&1 \
+    && git -C "$S/land" commit -q -m "feat: thing (#7) (#9)" && git -C "$S/land" push -q origin main 2>/dev/null
+}
+pr_view() { # state head-branch head-commit is-fork → what gh pr view answers when delete-branch reads the PR again
+  printf '{"state": "%s", "headRefName": "%s", "headRefOid": "%s", "isCrossRepository": %s}' "$1" "$2" "$3" "$4" > "$S/gh/pr-view.json"
+}
+delete_branch() { # → DB (the printed line), DB_RC. Every git call it makes is logged to $S/git.log
+  printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\ncase " $* " in\n  *" update-ref "*) [ ! -f "%s" ] || . "%s"; git "$@"; rc=$?; [ ! -f "%s" ] || . "%s"; exit $rc ;;\n  *" push "*) [ ! -f "%s" ] || . "%s"; git "$@"; rc=$?; [ ! -f "%s" ] || . "%s"; exit $rc ;;\n  *" ls-remote "*) [ ! -f "%s" ] || exit 128 ;;\n  *" branch --show-current "*) [ ! -f "%s" ] || exit 1 ;;\nesac\nexec git "$@"\n' "$S/git.log" "$S/before-update-ref.sh" "$S/before-update-ref.sh" "$S/after-update-ref.sh" "$S/after-update-ref.sh" "$S/before-push.sh" "$S/before-push.sh" "$S/after-push.sh" "$S/after-push.sh" "$S/fail-ls-remote" "$S/fail-show-current" > "$S/git-logged.src"
+  install -m 755 "$S/git-logged.src" "$S/git-logged"
+  DB=$(IDD_GIT="$S/git-logged" IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" delete-branch --cwd "$C" --repo $REPO --issue $N 2>"$S/db-err"); DB_RC=$?
+}
+db_expect() { # name remote local [branch the clone is on] — the printed line, the result file and the exit code
+  assert_exit "$1: exit 0" 0 "$DB_RC"
+  assert_eq "$1: status" "done" "$(printf '%s' "$DB" | field status)"
+  assert_eq "$1: remote" "$2" "$(printf '%s' "$DB" | field remote)"
+  assert_eq "$1: local" "$3" "$(printf '%s' "$DB" | field local)"
+  assert_eq "$1: the result file records the same" "$2 $3" "$(bc remote) $(bc local)"
+  assert_eq "$1: the result still says merged" "merged" "$(field status < "$RESULT")"
+  assert_eq "$1: … with its merge commit" "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "$(field merge_sha < "$RESULT")"
+  [ -z "${4:-}" ] || assert_eq "$1: the clone is on $4" "$4" "$(git -C "$C" branch --show-current)"
+}
+
+# spec-example: idd-pr-hitl-modes / init records whether the run keeps its branch
+new_scenario db-init
+STATE="$C/.claude/.idd/state/idd-all-run-$N.json"
+db_init() { python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --rest-root none --rest-token none "$@" >/dev/null 2>&1; }
+db_init --merged-branch delete; assert_exit "init: --merged-branch delete → 0" 0 $?
+assert_eq "init: … the run state has merged_branch delete" "delete" "$(field merged_branch < "$STATE")"
+rm -f "$STATE"
+db_init --merged-branch keep; assert_exit "init: --merged-branch keep → 0" 0 $?
+assert_eq "init: … the run state has merged_branch keep" "keep" "$(field merged_branch < "$STATE")"
+rm -f "$STATE"
+db_init; assert_exit "init: without --merged-branch → usage error" 64 $?
+assert_file_absent "init: … and no run state" "$STATE"
+db_init --merged-branch later; assert_exit "init: --merged-branch later → usage error" 64 $?
+assert_file_absent "init: … and no run state" "$STATE"
+db_init --merged-branch ""; assert_exit "init: an empty --merged-branch (a lost variable) → usage error" 64 $?
+
+# spec-example: idd-pr-hitl-modes / delete-branch by the pull request and the two tips
+merged_run db-both; land_squash
+assert_true "delete-branch: both at the head: setup — the squash commit is on the remote's main and not yet in the clone" '[ "$(git -C "$S/o/r.git" rev-parse main)" != "$(git -C "$C" rev-parse main)" ]'
+delete_branch
+db_expect "delete-branch: both at the head" deleted deleted main
+assert_eq "delete-branch: both at the head: the remote branch is gone" none "$(remote_tip idd/7-x)"
+assert_eq "delete-branch: both at the head: the local branch is gone" none "$(local_tip idd/7-x)"
+assert_eq "delete-branch: both at the head: the default branch was fast-forwarded" "$(git -C "$S/o/r.git" rev-parse main)" "$(git -C "$C" rev-parse main)"
+assert_eq "delete-branch: both at the head: default_updated" "true" "$(bc default_updated)"
+assert_eq "delete-branch: both at the head: now_on" "main" "$(bc now_on)"
+assert_eq "delete-branch: both at the head: branch, commit and PR are recorded" "idd/7-x $HEAD_SHA 9" "$(bc branch) $(bc sha) $(bc pr)"
+assert_eq "delete-branch: both at the head: the branch's config section is gone" "" "$(git -C "$C" config --get-regexp '^branch\.idd/7-x\.' 2>/dev/null)"
+refute_grep "delete-branch: both at the head: no force or lease option reached git" "--force" "$(cat "$S/git.log")"
+assert_eq "delete-branch: both at the head: no reason for a deleted branch" "<missing> <missing>" "$(bc remote_reason) $(bc local_reason)"
+assert_eq "delete-branch: both at the head: the result record carries the run's run_id" "$(field run_id < "$C/.claude/.idd/state/idd-all-run-$N.json")" "$(field run_id < "$RESULT")"
+
+merged_run db-remote-absent
+git -C "$S/o/r.git" update-ref -d refs/heads/idd/7-x
+delete_branch
+db_expect "delete-branch: no remote branch" absent deleted main
+assert_eq "delete-branch: no remote branch: the local branch is gone" none "$(local_tip idd/7-x)"
+assert_eq "delete-branch: no remote branch: git was not asked to push" 0 "$(pushes)"
+refute_grep "delete-branch: no remote branch: no open pull request was listed" '"number,isCrossRepository"' "$(cat "$S/gh/calls.log" 2>/dev/null)"
+
+merged_run db-local-absent
+git -C "$C" checkout -q main; git -C "$C" update-ref -d refs/heads/idd/7-x
+delete_branch
+db_expect "delete-branch: no local branch" deleted absent main
+assert_eq "delete-branch: no local branch: restore fetches the branch before it pushes it" "$(both_cmds)" "$(bc restore)"
+assert_eq "delete-branch: no local branch: the remote branch is gone" none "$(remote_tip idd/7-x)"
+
+# Scenario: A branch that moved is kept
+merged_run db-remote-moved
+git clone -q "$S/o/r.git" "$S/other" 2>/dev/null; git -C "$S/other" checkout -q idd/7-x
+echo later >> "$S/other/f.txt"; git -C "$S/other" commit -q -am "later (#7)"; git -C "$S/other" push -q origin idd/7-x 2>/dev/null
+LATER=$(git -C "$S/other" rev-parse HEAD)
+delete_branch
+db_expect "delete-branch: the remote branch moved" kept deleted main
+assert_eq "delete-branch: the remote branch moved: it is still there, with the later commit" "$LATER" "$(remote_tip idd/7-x)"
+assert_grep "delete-branch: the remote branch moved: the reason names its tip" "$(printf '%s' "$LATER" | cut -c1-7)" "$(bc remote_reason)"
+assert_grep "delete-branch: the remote branch moved: … and the pull request's head" "$(printf '%s' "$HEAD_SHA" | cut -c1-7)" "$(bc remote_reason)"
+assert_eq "delete-branch: the remote branch moved: git was not asked to push" 0 "$(pushes)"
+
+merged_run db-local-moved
+work_commit "more (#7)"; MORE=$SHA
+delete_branch
+db_expect "delete-branch: the local branch moved" deleted kept idd/7-x
+assert_eq "delete-branch: the local branch moved: it is still there, with the later commit" "$MORE" "$(local_tip idd/7-x)"
+assert_grep "delete-branch: the local branch moved: the reason names its tip" "$(printf '%s' "$MORE" | cut -c1-7)" "$(bc local_reason)"
+assert_eq "delete-branch: the local branch moved: restore pushes the head commit, not the local branch" "$(push_cmd)" "$(bc restore)"
+
+merged_run db-other-worktree
+git -C "$C" checkout -q main; git -C "$C" worktree add -q "$S/wt" idd/7-x 2>/dev/null
+delete_branch
+db_expect "delete-branch: checked out in a second worktree" deleted kept main
+assert_eq "delete-branch: checked out in a second worktree: the local branch is still there" "$HEAD_SHA" "$(local_tip idd/7-x)"
+assert_grep "delete-branch: checked out in a second worktree: the reason says so" "worktree" "$(bc local_reason)"
+
+# Scenario: A deletion that fails leaves the merge result as it was
+merged_run db-remote-refuses
+git -C "$S/o/r.git" config receive.denyDeletes true
+delete_branch
+db_expect "delete-branch: the remote refuses the deletion" kept deleted main
+assert_eq "delete-branch: the remote refuses the deletion: the remote branch is still there" "$HEAD_SHA" "$(remote_tip idd/7-x)"
+assert_grep "delete-branch: the remote refuses the deletion: the reason carries git's message" "deletion" "$(bc remote_reason)"
+
+merged_run db-dirty; land_squash
+echo unsaved >> "$C/f.txt"
+delete_branch
+db_expect "delete-branch: a local change the checkout would overwrite" deleted kept idd/7-x
+assert_eq "delete-branch: a local change the checkout would overwrite: the local branch is still there" "$HEAD_SHA" "$(local_tip idd/7-x)"
+assert_grep "delete-branch: a local change the checkout would overwrite: the change is still in the file" "unsaved" "$(cat "$C/f.txt")"
+assert_grep "delete-branch: a local change the checkout would overwrite: the reason names the checkout" "check out" "$(bc local_reason)"
+
+# now_on names the branch the clone is on afterwards: HEAD when it is on none, unknown when git cannot say
+merged_run db-detached
+git -C "$C" checkout -q --detach
+delete_branch
+db_expect "delete-branch: the clone is on no branch" deleted deleted
+assert_eq "delete-branch: the clone is on no branch: now_on" "HEAD" "$(bc now_on)"
+assert_eq "delete-branch: the clone is on no branch: the local branch is gone" none "$(local_tip idd/7-x)"
+
+merged_run db-now-on-unknown; land_squash
+printf ': > "%s"\n' "$S/fail-show-current" > "$S/after-update-ref.sh"
+delete_branch
+db_expect "delete-branch: git cannot say which branch the clone is on afterwards" deleted deleted
+assert_eq "delete-branch: git cannot say which branch the clone is on afterwards: now_on" "unknown" "$(bc now_on)"
+
+# an ignored file of the working tree is not overwritten by the checkout or by the fast-forward (verify r1 #1)
+merged_run db-ignored-checkout
+git -C "$C" checkout -q main; echo tracked > "$C/local.cfg"; git -C "$C" add local.cfg; git -C "$C" commit -q -m "the default branch tracks local.cfg"; git -C "$C" checkout -q idd/7-x
+echo local.cfg >> "$C/.git/info/exclude"; echo "MY LOCAL SETTINGS" > "$C/local.cfg"
+delete_branch
+db_expect "delete-branch: an ignored file at a path the default branch tracks" deleted kept idd/7-x
+assert_eq "delete-branch: an ignored file at a path the default branch tracks: the file is unchanged" "MY LOCAL SETTINGS" "$(cat "$C/local.cfg" 2>/dev/null)"
+assert_eq "delete-branch: an ignored file at a path the default branch tracks: the local branch is still there" "$HEAD_SHA" "$(local_tip idd/7-x)"
+assert_grep "delete-branch: an ignored file at a path the default branch tracks: the reason names the checkout" "check out" "$(bc local_reason)"
+
+merged_run db-ignored-ff
+git clone -q "$S/o/r.git" "$S/land2" 2>/dev/null && mkdir -p "$S/land2/gen" && echo upstream > "$S/land2/gen/out.txt" \
+  && git -C "$S/land2" add gen/out.txt && git -C "$S/land2" commit -q -m "track gen/out.txt (#7)" && git -C "$S/land2" push -q origin main 2>/dev/null
+assert_eq "delete-branch: the fast-forward would overwrite an ignored file: setup — the remote's main tracks the file" "upstream" "$(git -C "$S/o/r.git" show main:gen/out.txt 2>/dev/null)"
+echo "gen/" >> "$C/.git/info/exclude"; mkdir -p "$C/gen"; echo "MY LOCAL OUTPUT" > "$C/gen/out.txt"
+delete_branch
+db_expect "delete-branch: the fast-forward would overwrite an ignored file" deleted deleted main
+assert_eq "delete-branch: the fast-forward would overwrite an ignored file: default_updated" "false" "$(bc default_updated)"
+assert_eq "delete-branch: the fast-forward would overwrite an ignored file: the file is unchanged" "MY LOCAL OUTPUT" "$(cat "$C/gen/out.txt" 2>/dev/null)"
+
+# a symbolic ref of the run's name is kept: deleting through it deletes the branch it points to (verify r1 #10)
+merged_run db-symref
+git -C "$C" checkout -q main; git -C "$C" branch -q keep "$HEAD_SHA"; git -C "$C" update-ref -d refs/heads/idd/7-x
+git -C "$C" symbolic-ref refs/heads/idd/7-x refs/heads/keep
+delete_branch
+db_expect "delete-branch: the local name is a symbolic ref" deleted kept main
+assert_eq "delete-branch: the local name is a symbolic ref: the branch it points to still exists" "$HEAD_SHA" "$(local_tip keep)"
+assert_eq "delete-branch: the local name is a symbolic ref: the alias is still a symbolic ref" "refs/heads/keep" "$(git -C "$C" symbolic-ref -q refs/heads/idd/7-x)"
+assert_grep "delete-branch: the local name is a symbolic ref: the reason says so" "symbolic ref" "$(bc local_reason)"
+
+# other open pull requests that use the branch keep the remote branch (verify r1 #3)
+for row in head base unlistable fork fork-base head-base-fails limit; do
+  merged_run "db-other-pr-$row"
+  WANT_REMOTE=kept
+  case "$row" in
+    head) echo '[{"number": 10, "isCrossRepository": false}]' > "$S/gh/prs-head.json" ;;
+    base) echo '[{"number": 11, "isCrossRepository": false}]' > "$S/gh/prs-base.json" ;;
+    unlistable) echo 1 > "$S/gh/prs-other.rc" ;;
+    fork) echo '[{"number": 12, "isCrossRepository": true}]' > "$S/gh/prs-head.json"; WANT_REMOTE=deleted ;;
+    fork-base) echo '[{"number": 12, "isCrossRepository": true}]' > "$S/gh/prs-base.json" ;;
+    head-base-fails) echo '[{"number": 10, "isCrossRepository": false}]' > "$S/gh/prs-head.json"; echo 1 > "$S/gh/prs-base.rc" ;;
+    limit) python3 -c 'import json; print(json.dumps([{"number": n, "isCrossRepository": True} for n in range(100, 200)]))' > "$S/gh/prs-head.json" ;;
+  esac
+  delete_branch
+  db_expect "delete-branch: another pull request ($row)" "$WANT_REMOTE" deleted main
+  case "$row" in
+    head) assert_grep "delete-branch: another pull request (head): the reason names it" "#10" "$(bc remote_reason)" ;;
+    base) assert_grep "delete-branch: another pull request (base): the reason names it" "#11" "$(bc remote_reason)" ;;
+    unlistable) assert_grep "delete-branch: another pull request (unlistable): the reason says the list could not be read" "could not list" "$(bc remote_reason)" ;;
+    fork) assert_eq "delete-branch: another pull request (fork): the remote branch is gone" none "$(remote_tip idd/7-x)" ;;
+    fork-base) assert_grep "delete-branch: another pull request (fork-base): the reason names it" "#12" "$(bc remote_reason)" ;;
+    head-base-fails) assert_grep "delete-branch: another pull request (head-base-fails): the reason names the one found" "#10" "$(bc remote_reason)" ;;
+    limit) assert_grep "delete-branch: another pull request (limit): the reason says the list stopped" "stopped at" "$(bc remote_reason)" ;;
+  esac
+  [ "$row" = fork ] || assert_eq "delete-branch: another pull request ($row): the remote branch is still at the head" "$HEAD_SHA" "$(remote_tip idd/7-x)"
+  [ "$row" = fork ] || assert_eq "delete-branch: another pull request ($row): git was not asked to push" 0 "$(pushes)"
+  case "$row" in
+    unlistable) assert_output_grep "delete-branch: another pull request (unlistable): the open pull requests were asked for" '"number,isCrossRepository"' "$S/gh/calls.log" ;;
+    head|head-base-fails|limit) refute_grep "delete-branch: another pull request ($row): the pull requests based on the branch were not needed" '"--base"' "$(cat "$S/gh/calls.log")" ;;
+    *) assert_output_grep "delete-branch: another pull request ($row): the pull requests based on the branch were asked for too" '"--base", "idd/7-x"' "$S/gh/calls.log" ;;
+  esac
+  [ "$row" = unlistable ] || assert_output_grep "delete-branch: another pull request ($row): the head branch asked for is the run's" '"--head", "idd/7-x"' "$S/gh/calls.log"
+done
+
+# the remote paragraph of the requirement: an origin that is another repository, and a remote that cannot be read
+merged_run db-origin-elsewhere
+mkdir -p "$S/x"; cp -R "$S/o/r.git" "$S/x/y.git"; git -C "$C" remote set-url origin "$S/x/y.git"
+delete_branch
+db_expect "delete-branch: origin names another repository" kept kept idd/7-x
+assert_eq "delete-branch: origin names another repository: the local branch is still there" "$HEAD_SHA" "$(local_tip idd/7-x)"
+assert_eq "delete-branch: origin names another repository: git was not asked to fetch" 0 "$(git_calls fetch)"
+assert_grep "delete-branch: origin names another repository: the local reason says so too" "origin" "$(bc local_reason)"
+assert_eq "delete-branch: origin names another repository: that repository's branch is untouched" "$HEAD_SHA" "$(git -C "$S/x/y.git" rev-parse -q --verify refs/heads/idd/7-x)"
+assert_grep "delete-branch: origin names another repository: the reason says so" "origin" "$(bc remote_reason)"
+assert_eq "delete-branch: origin names another repository: git was not asked to push" 0 "$(pushes)"
+
+for scheme in https ftp at scp; do   # https: a URL of another host; ftp: not a GitHub URL at all (the other message); at: a password that holds an @
+  merged_run "db-origin-credentials-$scheme"
+  case "$scheme" in at) CRED_URL="https://user:p@SECRET@example.test/o/r.git" ;; scp) CRED_URL="SECRET@example.test:o/r.git" ;; *) CRED_URL="$scheme://user:SECRET@example.test/o/r.git" ;; esac
+  git -C "$C" remote set-url origin "$CRED_URL"
+  delete_branch
+  db_expect "delete-branch: origin with a user and password part ($scheme)" kept kept idd/7-x
+  refute_grep "delete-branch: origin with a user and password part ($scheme): the remote reason does not carry it" "SECRET" "$(bc remote_reason)"
+  refute_grep "delete-branch: origin with a user and password part ($scheme): the local reason does not carry it" "SECRET" "$(bc local_reason)"
+  refute_grep "delete-branch: origin with a user and password part ($scheme): the printed line does not carry it" "SECRET" "$DB"
+  assert_grep "delete-branch: origin with a user and password part ($scheme): the reason still names the host" "example.test" "$(bc remote_reason)"
+done
+
+merged_run db-remote-unreadable
+mkdir -p "$S/gone/o"; git -C "$C" remote set-url origin "$S/gone/o/r.git"
+delete_branch
+db_expect "delete-branch: the remote cannot be read" kept deleted main
+assert_grep "delete-branch: the remote cannot be read: the reason says so" "could not read the remote branch" "$(bc remote_reason)"
+assert_eq "delete-branch: the remote cannot be read: default_updated" "false" "$(bc default_updated)"
+
+# a fast-forward that fails is recorded and does not keep the branch
+merged_run db-ff-fails; land_squash
+git -C "$C" checkout -q main; echo own > "$C/own.txt"; git -C "$C" add own.txt; git -C "$C" commit -q -m "a commit origin does not have"; git -C "$C" checkout -q idd/7-x
+delete_branch
+db_expect "delete-branch: the default branch cannot be fast-forwarded" deleted deleted main
+assert_eq "delete-branch: the default branch cannot be fast-forwarded: default_updated" "false" "$(bc default_updated)"
+assert_eq "delete-branch: the default branch cannot be fast-forwarded: the local branch is gone" none "$(local_tip idd/7-x)"
+
+for row in open closed other-branch other-commit fork unreadable; do
+  merged_run "db-pr-$row"
+  case "$row" in
+    open) pr_view OPEN idd/7-x "$HEAD_SHA" false ;;
+    closed) pr_view CLOSED idd/7-x "$HEAD_SHA" false ;;
+    other-branch) pr_view MERGED other "$HEAD_SHA" false ;;
+    other-commit) pr_view MERGED idd/7-x bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb false ;;
+    fork) pr_view MERGED idd/7-x "$HEAD_SHA" true ;;
+    unreadable) echo 1 > "$S/gh/pr-view.rc" ;;
+  esac
+  delete_branch
+  db_expect "delete-branch: pull request $row" kept kept idd/7-x
+  assert_eq "delete-branch: pull request $row: the remote branch is still at the head" "$HEAD_SHA" "$(remote_tip idd/7-x)"
+  assert_eq "delete-branch: pull request $row: the local branch is still at the head" "$HEAD_SHA" "$(local_tip idd/7-x)"
+  assert_eq "delete-branch: pull request $row: git was not asked to push" 0 "$(pushes)"
+  assert_true "delete-branch: pull request $row: both reasons are given" '[ "$(bc remote_reason)" != "<missing>" ] && [ "$(bc local_reason)" != "<missing>" ]'
+done
+
+# fix round 2 of #644: a push that exits non-zero, the order of the checks, the checkout and the default branch
+merged_run db-push-fails-after-delete
+echo 'rc=1' > "$S/after-push.sh"
+delete_branch
+db_expect "delete-branch: the push deletes the branch and exits non-zero" deleted deleted main
+assert_eq "delete-branch: the push deletes the branch and exits non-zero: the remote branch is gone" none "$(remote_tip idd/7-x)"
+assert_eq "delete-branch: the push deletes the branch and exits non-zero: restore has the fetch and the push" "$(both_cmds)" "$(bc restore)"
+
+merged_run db-push-fails-unreadable
+printf 'touch "%s/fail-ls-remote"\nexit 1\n' "$S" > "$S/before-push.sh"
+delete_branch
+db_expect "delete-branch: the push fails and the remote cannot be read afterwards" unknown deleted main
+assert_eq "delete-branch: the push fails and the remote cannot be read afterwards: the remote branch is still there" "$HEAD_SHA" "$(remote_tip idd/7-x)"
+assert_true "delete-branch: the push fails and the remote cannot be read afterwards: a reason is given" '[ "$(bc remote_reason)" != "<missing>" ]'
+assert_eq "delete-branch: the push fails and the remote cannot be read afterwards: restore has the fetch and the push" "$(both_cmds)" "$(bc restore)"
+
+merged_run db-push-during-pr-list
+printf 'git clone -q "%s/o/r.git" "%s/late" && git -C "%s/late" checkout -q idd/7-x && echo late > "%s/late/late.txt" && git -C "%s/late" add late.txt && git -C "%s/late" commit -q -m late && git -C "%s/late" push -q origin idd/7-x\n' "$S" "$S" "$S" "$S" "$S" "$S" "$S" > "$S/gh/on-pr-list.sh"
+delete_branch
+LATE=$(git -C "$S/o/r.git" rev-parse refs/heads/idd/7-x)
+assert_true "delete-branch: a commit pushed while the open pull requests are listed: setup — the hook pushed it" '[ "$LATE" != "$HEAD_SHA" ]'
+db_expect "delete-branch: a commit pushed while the open pull requests are listed" kept deleted main
+assert_eq "delete-branch: a commit pushed while the open pull requests are listed: the remote branch is at the new commit" "$LATE" "$(remote_tip idd/7-x)"
+assert_grep "delete-branch: a commit pushed while the open pull requests are listed: the reason names it" "${LATE:0:7}" "$(bc remote_reason)"
+
+merged_run db-default-ahead; land_squash
+git -C "$C" fetch -q origin main && git -C "$C" checkout -q main && git -C "$C" merge -q --ff-only origin/main && echo own > "$C/own2.txt" && git -C "$C" add own2.txt && git -C "$C" commit -q -m "a local commit on main" && git -C "$C" checkout -q idd/7-x
+AHEAD=$(git -C "$C" rev-parse main)
+delete_branch
+db_expect "delete-branch: the local default branch holds origin's and one commit more" deleted deleted main
+assert_eq "delete-branch: the local default branch holds origin's and one commit more: default_updated" true "$(bc default_updated)"
+assert_eq "delete-branch: the local default branch holds origin's and one commit more: it did not move" "$AHEAD" "$(git -C "$C" rev-parse main)"
+assert_true "delete-branch: the local default branch holds origin's and one commit more: it holds origin's" 'git -C "$C" merge-base --is-ancestor "$(git -C "$S/o/r.git" rev-parse main)" main'
+
+merged_run db-post-checkout-fails
+HOOKS=$(git -C "$C" rev-parse --git-path hooks); case "$HOOKS" in /*) ;; *) HOOKS="$C/$HOOKS" ;; esac
+mkdir -p "$HOOKS"; printf '#!/bin/sh\nexit 1\n' > "$HOOKS/post-checkout"; chmod 755 "$HOOKS/post-checkout"
+delete_branch
+db_expect "delete-branch: a post-checkout hook exits 1" deleted kept main
+assert_eq "delete-branch: a post-checkout hook exits 1: now_on is the default branch" main "$(bc now_on)"
+assert_eq "delete-branch: a post-checkout hook exits 1: the local branch is still at the head" "$HEAD_SHA" "$(local_tip idd/7-x)"
+
+merged_run db-symref-late
+git -C "$C" branch keep "$HEAD_SHA"
+printf 'git -C "%s" symbolic-ref refs/heads/idd/7-x refs/heads/keep\n' "$C" > "$S/before-update-ref.sh"
+delete_branch
+db_expect "delete-branch: the name becomes a symbolic ref after the checks" deleted deleted main
+assert_eq "delete-branch: the name becomes a symbolic ref after the checks: keep still exists at the head" "$HEAD_SHA" "$(local_tip keep)"
+assert_eq "delete-branch: the name becomes a symbolic ref after the checks: the name is gone" none "$(local_tip idd/7-x)"
+
+# spec-example: idd-pr-hitl-modes / delete-branch with nothing to act on
+for row in deep no-result stopped pushed no-state no-field odd-field default-branch odd-name odd-default lock-default lock-branch other-issue direct-path no-pr no-sha no-run-id other-run-id keep; do
+  WANT=skipped; WANT_RC=3
+  case "$row" in
+    no-result) pr_scenario "db-none-$row"; git -C "$C" push -q -u origin idd/7-x 2>/dev/null; HEAD_SHA=$SHA ;;
+    # a result record nested so deep that loading it raises an error delete-branch has no case for (RecursionError)
+    deep) merged_run "db-none-$row"; python3 -c 'print("[" * 100000 + "]" * 100000)' > "$C/.claude/.idd/state/idd-all-result-$N.json" ;;
+    # Both records name the pull request and the verified commit, and gh reports the pull request as MERGED: only
+    # the record's status keeps the branch (a stop after the merge call started is such a record).
+    stopped) pr_scenario "db-none-$row"; git -C "$C" push -q -u origin idd/7-x 2>/dev/null; HEAD_SHA=$SHA
+             printf '{"status": "stopped", "reason": "interrupted after the merge call started", "pr": 9, "verified_sha": "%s", "merge_attempted": true, "default": "main"}' "$SHA" > "$C/.claude/.idd/state/idd-all-result-$N.json" ;;
+    pushed) pr_scenario "db-none-$row"; git -C "$C" push -q -u origin idd/7-x 2>/dev/null; HEAD_SHA=$SHA
+            printf '{"status": "pushed", "pr": 9, "verified_sha": "%s", "push_to": "%s", "default": "main"}' "$SHA" "$SHA" > "$C/.claude/.idd/state/idd-all-result-$N.json" ;;
+    no-state) merged_run "db-none-$row"; rm -f "$C/.claude/.idd/state/idd-all-run-$N.json" ;;
+    no-field|odd-field|default-branch|odd-name|odd-default|lock-default|lock-branch|other-issue|direct-path) merged_run "db-none-$row"
+      python3 - "$C/.claude/.idd/state/idd-all-run-$N.json" "$row" <<'PY'
+import json, sys
+p, row = sys.argv[1:3]; d = json.load(open(p))
+if row == "no-field": d.pop("merged_branch", None)
+elif row == "default-branch": d["branch"] = "main"
+elif row == "other-issue": d["issue"] = 8
+elif row == "direct-path": d["path"] = "direct-commit"
+elif row == "odd-default": d["default"] = "--x"
+elif row == "odd-field": d["merged_branch"] = "later"
+elif row == "lock-default": d["default"] = "main.lock"
+elif row == "lock-branch": d["branch"] = "idd/7-x.lock"
+else: d["branch"] = "--upload-pack=x"
+json.dump(d, open(p, "w"))
+PY
+      ;;
+    no-pr|no-sha|no-run-id|other-run-id) merged_run "db-none-$row"
+      python3 - "$C/.claude/.idd/state/idd-all-result-$N.json" "$row" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1])); r = sys.argv[2]
+if r == "other-run-id": d["run_id"] = "another-run"
+else: d.pop({"no-pr": "pr", "no-sha": "verified_sha", "no-run-id": "run_id"}[r], None)
+json.dump(d, open(sys.argv[1], "w"))
+PY
+      ;;
+    keep) merged_run "db-none-$row" keep; WANT=kept; WANT_RC=0 ;;
+  esac
+  RESULT="$C/.claude/.idd/state/idd-all-result-$N.json"
+  BEFORE=$(cat "$RESULT" 2>/dev/null)
+  delete_branch
+  assert_eq "delete-branch: $row: status" "$WANT" "$(printf '%s' "$DB" | field status)"
+  assert_exit "delete-branch: $row: exit" "$WANT_RC" "$DB_RC"
+  assert_true "delete-branch: $row: a reason is given" '[ -n "$(printf "%s" "$DB" | field reason)" ] && [ "$(printf "%s" "$DB" | field reason)" != "<missing>" ]'
+  assert_eq "delete-branch: $row: the remote branch is still at the head" "$HEAD_SHA" "$(remote_tip idd/7-x)"
+  assert_eq "delete-branch: $row: the local branch is still at the head" "$HEAD_SHA" "$(local_tip idd/7-x)"
+  assert_eq "delete-branch: $row: git was not asked to push" 0 "$(pushes)"
+  assert_eq "delete-branch: $row: the clone is still on the run's branch" "idd/7-x" "$(git -C "$C" branch --show-current)"
+  assert_eq "delete-branch: $row: git was not asked to check out a branch" 0 "$(git_calls checkout)"
+  [ "$row" != deep ] || assert_grep "delete-branch: deep: the reason names the error it did not expect" "internal error: RecursionError" "$(printf '%s' "$DB" | field reason)"
+  assert_eq "delete-branch: $row: the result record is as it was" "$BEFORE" "$(cat "$RESULT" 2>/dev/null)"
+  [ "$row" != odd-field ] || assert_grep "delete-branch: odd-field: the reason names the value" "later" "$(printf '%s' "$DB" | field reason)"
+done
+
+# spec-example: idd-pr-hitl-modes / restoring a deleted branch
+merged_run db-restore; land_squash
+git -C "$S/o/r.git" update-ref refs/pull/9/head "$HEAD_SHA"
+delete_branch
+db_expect "restore: both deleted first" deleted deleted main
+python3 - "$RESULT" > "$S/restore.sh" <<'PY'
+import json, sys
+print("\n".join(json.load(open(sys.argv[1]))["branch_cleanup"]["restore"]))
+PY
+assert_eq "restore: the commands are the two the spec names" "git fetch origin refs/pull/9/head:refs/heads/idd/7-x|git push origin $HEAD_SHA:refs/heads/idd/7-x" "$(paste -sd'|' "$S/restore.sh")"
+( cd "$C" && sh -e "$S/restore.sh" ) >"$S/restore.out" 2>&1; assert_exit "restore: the commands run in the clone" 0 $?
+assert_eq "restore: the local branch is back at the head" "$HEAD_SHA" "$(local_tip idd/7-x)"
+assert_eq "restore: the remote branch is back at the head" "$HEAD_SHA" "$(remote_tip idd/7-x)"
+
+# what restore holds when only one of the two was deleted
+merged_run db-restore-local-only
+git -C "$S/o/r.git" update-ref -d refs/heads/idd/7-x
+delete_branch
+assert_eq "restore: only the local branch was deleted → the fetch alone" '["git fetch origin refs/pull/9/head:refs/heads/idd/7-x"]' "$(bc restore)"
+merged_run db-restore-none
+pr_view OPEN idd/7-x "$HEAD_SHA" false
+delete_branch
+assert_eq "restore: nothing deleted → no command" '[]' "$(bc restore)"
+
+# spec-example: idd-pr-hitl-modes / restoring the remote branch after the local branch moved
+merged_run db-restore-local-moved
+work_commit "more (#7)"; MORE=$SHA
+git -C "$S/o/r.git" update-ref refs/pull/9/head "$HEAD_SHA"
+delete_branch
+db_expect "restore after the local branch moved: the remote branch was deleted, the local one kept" deleted kept idd/7-x
+assert_eq "restore after the local branch moved: restore is the one push of the head commit" "$(push_cmd)" "$(bc restore)"
+run_restore; assert_exit "restore after the local branch moved: the command runs in the clone" 0 "$RESTORE_RC"
+assert_eq "restore after the local branch moved: the remote branch is back at the head commit" "$HEAD_SHA" "$(remote_tip idd/7-x)"
+assert_eq "restore after the local branch moved: the local branch is still at its later commit" "$MORE" "$(local_tip idd/7-x)"
+
+# spec-example: idd-pr-hitl-modes / a second delete-branch call
+merged_run db-again-both; land_squash
+delete_branch
+db_expect "second call: the first call deleted both" deleted deleted main
+FIRST=$(bc restore); P1=$(pushes)
+delete_branch
+db_expect "second call: both were deleted before" deleted deleted main
+assert_eq "second call: both were deleted before: the first call's restore is the two commands" "$(both_cmds)" "$FIRST"
+assert_eq "second call: both were deleted before: restore is the same as after the first call" "$FIRST" "$(bc restore)"
+assert_eq "second call: both were deleted before: git was not asked to push again" "$P1" "$(pushes)"
+assert_eq "second call: both were deleted before: default_updated is carried over" "true" "$(bc default_updated)"
+
+merged_run db-again-remote-retry
+git -C "$S/o/r.git" config receive.denyDeletes true
+delete_branch
+db_expect "second call: the first call could not delete the remote branch" kept deleted main
+assert_eq "second call: the first call could not delete the remote branch: restore is the fetch" "$(fetch_cmd)" "$(bc restore)"
+git -C "$S/o/r.git" config receive.denyDeletes false
+delete_branch
+db_expect "second call: the remote accepts the deletion now" deleted deleted main
+assert_eq "second call: the remote accepts the deletion now: the remote branch is gone" none "$(remote_tip idd/7-x)"
+assert_eq "second call: the remote accepts the deletion now: restore has the fetch and the push" "$(both_cmds)" "$(bc restore)"
+assert_eq "second call: the remote accepts the deletion now: no reason is left for the remote branch" "<missing>" "$(bc remote_reason)"
+
+merged_run db-again-pr-unreadable
+git -C "$S/o/r.git" config receive.denyDeletes true
+delete_branch
+echo 1 > "$S/gh/pr-view.rc"
+delete_branch
+db_expect "second call: the pull request cannot be read" kept deleted main
+assert_true "second call: the pull request cannot be read: the remote branch has a reason" '[ "$(bc remote_reason)" != "<missing>" ]'
+assert_eq "second call: the pull request cannot be read: no reason for the branch deleted before" "<missing>" "$(bc local_reason)"
+assert_eq "second call: the pull request cannot be read: restore keeps the fetch" "$(fetch_cmd)" "$(bc restore)"
+assert_eq "second call: the pull request cannot be read: the remote branch is still there" "$HEAD_SHA" "$(remote_tip idd/7-x)"
+
+merged_run db-again-recreated; land_squash
+delete_branch
+git -C "$C" branch -q idd/7-x "$HEAD_SHA"
+delete_branch
+db_expect "second call: the local branch was created again" deleted deleted main
+assert_eq "second call: the local branch was created again: it is left as it is" "$HEAD_SHA" "$(local_tip idd/7-x)"
+assert_eq "second call: the local branch was created again: restore has both commands" "$(both_cmds)" "$(bc restore)"
+
+merged_run db-again-other-record; land_squash
+delete_branch
+python3 - "$RESULT" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1])); d["branch_cleanup"]["sha"] = "b" * 40; json.dump(d, open(sys.argv[1], "w"))
+PY
+delete_branch
+db_expect "second call: the recorded cleanup names another commit" absent absent main
+assert_eq "second call: the recorded cleanup names another commit: nothing to restore" "[]" "$(bc restore)"
+
+merged_run db-again-absent-then-created
+git -C "$C" checkout -q main; git -C "$C" update-ref -d refs/heads/idd/7-x
+delete_branch
+db_expect "second call: the first call found no local branch" deleted absent main
+git -C "$C" branch -q idd/7-x "$HEAD_SHA"
+delete_branch
+db_expect "second call: a local branch created after a first call that found none is handled" deleted deleted main
+assert_eq "second call: a local branch created after a first call that found none: it is gone" none "$(local_tip idd/7-x)"
+
+# fix round 2 of #644: a branch an earlier call recorded as deleting
+merged_run db-again-deleting-remote
+git -C "$S/o/r.git" update-ref -d refs/heads/idd/7-x
+python3 - "$RESULT" "$HEAD_SHA" remote <<'PY'
+import json, sys
+p, sha, side = sys.argv[1:4]; d = json.load(open(p))
+cmd = "git push origin %s:refs/heads/idd/7-x" % sha if side == "remote" else "git fetch origin refs/pull/9/head:refs/heads/idd/7-x"
+d["branch_cleanup"] = {"branch": "idd/7-x", "sha": sha, "pr": 9, side: "deleting", "restore": [cmd]}
+json.dump(d, open(p, "w"))
+PY
+delete_branch
+db_expect "second call: the remote branch was recorded as deleting and is gone" deleted deleted main
+assert_eq "second call: the remote branch was recorded as deleting and is gone: restore has the fetch and the push" "$(both_cmds)" "$(bc restore)"
+assert_eq "second call: the remote branch was recorded as deleting and is gone: git was not asked to push" 0 "$(pushes)"
+
+merged_run db-again-deleting-local
+python3 - "$RESULT" "$HEAD_SHA" local <<'PY'
+import json, sys
+p, sha, side = sys.argv[1:4]; d = json.load(open(p))
+cmd = "git push origin %s:refs/heads/idd/7-x" % sha if side == "remote" else "git fetch origin refs/pull/9/head:refs/heads/idd/7-x"
+d["branch_cleanup"] = {"branch": "idd/7-x", "sha": sha, "pr": 9, side: "deleting", "restore": [cmd]}
+json.dump(d, open(p, "w"))
+PY
+delete_branch
+db_expect "second call: the local branch was recorded as deleting and is still there" deleted deleted main
+assert_eq "second call: the local branch was recorded as deleting and is still there: it is gone now" none "$(local_tip idd/7-x)"
+
+merged_run db-again-deleting-unreadable
+git -C "$S/o/r.git" update-ref -d refs/heads/idd/7-x
+python3 - "$RESULT" "$HEAD_SHA" remote <<'PY'
+import json, sys
+p, sha, side = sys.argv[1:4]; d = json.load(open(p))
+d["branch_cleanup"] = {"branch": "idd/7-x", "sha": sha, "pr": 9, side: "deleting", "restore": ["git push origin %s:refs/heads/idd/7-x" % sha]}
+json.dump(d, open(p, "w"))
+PY
+echo 1 > "$S/gh/pr-view.rc"
+delete_branch
+db_expect "second call: the remote branch was recorded as deleting and the pull request cannot be read" unknown kept idd/7-x
+assert_eq "second call: … restore still has the push" "$(push_cmd)" "$(bc restore)"
+assert_true "second call: … the remote reason is given" '[ "$(bc remote_reason)" != "<missing>" ]'
+
+merged_run db-again-unknown-gone
+git -C "$S/o/r.git" update-ref -d refs/heads/idd/7-x
+python3 - "$RESULT" "$HEAD_SHA" <<'PY'
+import json, sys
+p, sha = sys.argv[1:3]; d = json.load(open(p))
+d["branch_cleanup"] = {"branch": "idd/7-x", "sha": sha, "pr": 9, "remote": "unknown", "remote_reason": "the test", "restore": ["git push origin %s:refs/heads/idd/7-x" % sha]}
+json.dump(d, open(p, "w"))
+PY
+delete_branch
+db_expect "second call: the remote branch was recorded as unknown and is gone" deleted deleted main
+assert_eq "second call: the remote branch was recorded as unknown and is gone: restore has the fetch and the push" "$(both_cmds)" "$(bc restore)"
+
+merged_run db-again-deleting-remote-unreadable
+python3 - "$RESULT" "$HEAD_SHA" <<'PY'
+import json, sys
+p, sha = sys.argv[1:3]; d = json.load(open(p))
+d["branch_cleanup"] = {"branch": "idd/7-x", "sha": sha, "pr": 9, "remote": "deleting", "restore": ["git push origin %s:refs/heads/idd/7-x" % sha]}
+json.dump(d, open(p, "w"))
+PY
+mkdir -p "$S/gone/o"; git -C "$C" remote set-url origin "$S/gone/o/r.git"
+delete_branch
+db_expect "second call: the remote branch was recorded as deleting and the remote cannot be read" unknown deleted main
+assert_eq "second call: the remote branch was recorded as deleting and the remote cannot be read: restore has the fetch and the push" "$(both_cmds)" "$(bc restore)"
+assert_grep "second call: the remote branch was recorded as deleting and the remote cannot be read: the reason says so" "could not read the remote branch" "$(bc remote_reason)"
+
+# the record written before each deletion
+merged_run db-deleting-recorded; land_squash
+printf 'cp "%s" "%s/at-push.json"\n' "$RESULT" "$S" > "$S/before-push.sh"
+printf 'cp "%s" "%s/at-update-ref.json"\n' "$RESULT" "$S" > "$S/before-update-ref.sh"
+delete_branch
+db_expect "deleting: both deleted" deleted deleted main
+assert_eq "deleting: when the remote deletion starts, the record says deleting for it" deleting "$(at_hook at-push.json remote)"
+assert_eq "deleting: … with the push in restore" "$(push_cmd)" "$(at_hook at-push.json restore)"
+assert_eq "deleting: when the local deletion starts, the record says deleting for it" deleting "$(at_hook at-update-ref.json local)"
+assert_eq "deleting: … and deleted for the remote branch" deleted "$(at_hook at-update-ref.json remote)"
+assert_eq "deleting: … with both commands in restore" "$(both_cmds)" "$(at_hook at-update-ref.json restore)"
+
+merged_run db-deleting-unrecordable
+printf 'printf %%s %s > "%s"\n' "'{\"status\": \"stopped\", \"reason\": \"replaced by the test\"}'" "$RESULT" > "$S/gh/on-pr-list.sh"
+delete_branch
+assert_exit "deleting cannot be recorded: exit 0" 0 "$DB_RC"
+assert_eq "deleting cannot be recorded: both kept" "kept kept" "$(printf '%s' "$DB" | field remote) $(printf '%s' "$DB" | field local)"
+assert_grep "deleting cannot be recorded: the remote reason says so" "could not record" "$(printf '%s' "$DB" | field remote_reason)"
+assert_grep "deleting cannot be recorded: the local reason says so" "could not record" "$(printf '%s' "$DB" | field local_reason)"
+assert_eq "deleting cannot be recorded: both branches are still at the head" "$HEAD_SHA $HEAD_SHA" "$(remote_tip idd/7-x) $(local_tip idd/7-x)"
+assert_grep "deleting cannot be recorded: the printed line carries result_file" "not written" "$(printf '%s' "$DB" | field result_file)"
+assert_eq "deleting cannot be recorded: restore is empty" "[]" "$(printf '%s' "$DB" | python3 -c 'import json,sys; print(json.dumps(json.loads(sys.stdin.read()).get("restore")))')"
+
+merged_run db-deleting-other-run
+python3 - "$RESULT" > "$S/other-run.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1])); d["run_id"] = "another-run"; print(json.dumps(d))
+PY
+printf 'cp "%s/other-run.json" "%s"\n' "$S" "$RESULT" > "$S/gh/on-pr-list.sh"
+delete_branch
+assert_eq "deleting into another run's record: both kept" "kept kept" "$(printf '%s' "$DB" | field remote) $(printf '%s' "$DB" | field local)"
+assert_eq "deleting into another run's record: both branches are still at the head" "$HEAD_SHA $HEAD_SHA" "$(remote_tip idd/7-x) $(local_tip idd/7-x)"
+assert_eq "deleting into another run's record: that record has no branch_cleanup" "<missing>" "$(field branch_cleanup < "$RESULT")"
+
+# spec-example: idd-pr-hitl-modes / the result record changes while the branches are handled
+merged_run db-result-changed; land_squash
+printf 'printf %%s %s > "%s"\n' "'{\"status\": \"stopped\", \"reason\": \"replaced by the test\"}'" "$RESULT" > "$S/after-update-ref.sh"
+delete_branch
+assert_exit "result record changed: exit 0" 0 "$DB_RC"
+assert_eq "result record changed: the printed line says done" "done" "$(printf '%s' "$DB" | field status)"
+assert_eq "result record changed: the printed line has both outcomes" "deleted deleted" "$(printf '%s' "$DB" | field remote) $(printf '%s' "$DB" | field local)"
+assert_eq "result record changed: the printed line has the two restore commands" "$(both_cmds)" "$(printf '%s' "$DB" | python3 -c 'import json,sys; print(json.dumps(json.loads(sys.stdin.read()).get("restore")))')"
+assert_grep "result record changed: the printed line carries result_file" "not written" "$(printf '%s' "$DB" | field result_file)"
+assert_eq "result record changed: the record is the replaced one" "stopped" "$(field status < "$RESULT")"
+assert_eq "result record changed: … without branch_cleanup" "<missing>" "$(field branch_cleanup < "$RESULT")"
+assert_eq "result record changed: both branches are gone" "none none" "$(remote_tip idd/7-x) $(local_tip idd/7-x)"
+
+merged_run db-result-deep; land_squash
+printf 'python3 -c %s > "%s"\n' "'print(\"[\" * 100000 + \"]\" * 100000)'" "$RESULT" > "$S/after-update-ref.sh"
+delete_branch
+assert_exit "result record nested too deep: exit 0" 0 "$DB_RC"
+assert_eq "result record nested too deep: the printed line says done" "done" "$(printf '%s' "$DB" | field status)"
+assert_grep "result record nested too deep: the printed line carries result_file" "not written" "$(printf '%s' "$DB" | field result_file)"
+refute_grep "result record nested too deep: no traceback" "Traceback" "$(cat "$S/db-err")"
+
+# usage
+new_scenario db-usage
+python3 "$CS" delete-branch --cwd "$C" --repo $REPO >/dev/null 2>&1; assert_exit "delete-branch: a missing --issue is a usage error" 64 $?
+python3 "$CS" delete-branch --cwd "$C" --repo "not a repo" --issue $N >/dev/null 2>&1; assert_exit "delete-branch: a malformed repo is a usage error" 64 $?
 
 
 echo "close-stage: an issue of a rest run (#478)"
@@ -1111,7 +2806,7 @@ json.dump({"version": 7, "repo": "o/r", "path": "PR", "default": "main", "origin
 json.dump({"mark": "m" * 32}, open(f"{d}/.git/idd-rest-mark", "w"))
 REST_PY
   python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x \
-    --default main --review no --in-chain no --stop none --rest-root "$RR" --rest-token "$RTOKEN" > /dev/null
+    --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$RR" --rest-token "$RTOKEN" > /dev/null
 }
 rest_stage() { # [token] → OUT, RC of close-stage.py run in the directory of #7 (no --rest-token when the argument is -),
   # after Phase 4's gate judged the round with the token of the run (#595: the close stage merges a judged round only)
@@ -1154,7 +2849,7 @@ hold() { python3 -c 'import fcntl,sys,time; f=open(sys.argv[1],"a"); fcntl.flock
 # the run and the result of #7 in the directory of the scenario that runs now (C changes with each scenario)
 rec() { printf '%s' "$C/.claude/.idd/state/idd-all-run-7.json"; }
 res() { printf '%s' "$C/.claude/.idd/state/idd-all-result-7.json"; }
-init7() { python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --rest-root "$RR" --rest-token "$RTOKEN" > /dev/null 2> "$S/err"; }
+init7() { python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$RR" --rest-token "$RTOKEN" > /dev/null 2> "$S/err"; }
 rest_scenario rest-lock-init; rm -f "$(rec)"; hold
 IDD_REST_LOCK_WAIT=1 init7; rc=$?; wait "$HOLD"
 assert_exit "rest: init while another command holds the lock: exit 4" 4 "$rc"
@@ -1199,5 +2894,13 @@ assert_grep "rest: and says the round was not recorded" "could not be written" "
 assert_eq "rest: and the round record of #7 is empty" "0" "$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1])).get("rounds") or []))' "$(rec)")"
 rest_stage
 assert_eq "rest: with the token, the gate records the round and the issue is merged" "merged" "$(printf '%s' "$OUT" | field status)"
+# spec-example: idd-all-rest / gate records a round of a rest issue only with the token of the run (its answer file, #623)
+rest_scenario rest-gate-answer; GA="$C/.claude/.idd/state/idd-all-gate-7.json"; printf '{"old": true}\n' > "$GA"
+IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "$(base_of "$SHA")" \
+  --write-answer yes --rest-token "$OTHER" > /dev/null 2>&1
+assert_eq "rest: gate --write-answer with a token that is not the run's leaves the previous answer file as it was" '{"old": true}' "$(cat "$GA")"
+IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "$(base_of "$SHA")" \
+  --write-answer yes --rest-token "$RTOKEN" > /dev/null 2>&1
+assert_eq "rest: with the token of the run it writes its answer" "clean" "$(field status < "$GA")"
 
 print_summary close-stage

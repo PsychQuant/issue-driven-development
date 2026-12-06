@@ -139,7 +139,8 @@ UNATTENDED_REL = ".claude/.idd/state/unattended.json"   # lib/unattended-state.s
 HELPER_PREFIX = "rest-queue: "   # what main() puts before a reason line
 PAGE = 50
 REASON_MAX = 300
-FLAGS = ("--pr", "--no-pr", "--review", "--in-chain")
+FLAGS = ("--pr", "--no-pr", "--review", "--in-chain", "--keep-branch")   # the flags without a value
+VALUED = ("--cwd", "--stop")   # the flags with a value: `--flag value` or `--flag=value`; the value is never a positional argument
 TRACKER_LABELS = {"north-star", "epic"}
 PARKING_LABEL = "parking-lot"
 GROUPS = ("actionable", "parked", "blocked", "undiagnosed")
@@ -190,14 +191,15 @@ def classify_args(argv):
     positionals, in_chain, i = [], False, 0
     while i < len(argv):
         arg = argv[i]
-        if arg == "--cwd":
+        if arg in VALUED:
             if i + 1 >= len(argv) or argv[i + 1] == "" or argv[i + 1].startswith("--"):
-                return "refuse", "--cwd needs a path"
+                return "refuse", f"{arg} needs a value"
             i += 2
             continue
-        if arg.startswith("--cwd="):
-            if arg == "--cwd=":
-                return "refuse", "--cwd needs a path"
+        flag = next((f for f in VALUED if arg.startswith(f + "=")), None)
+        if flag:
+            if arg == flag + "=":
+                return "refuse", f"{flag} needs a value"
         elif arg in FLAGS:
             in_chain = in_chain or arg == "--in-chain"
         elif arg.startswith("--"):

@@ -31,6 +31,12 @@ assert_eq "args: one issue is other" "other" "$(printf '%s' "$OUT" | jget mode)"
 OUT=$(rq args -- --reveiw); rc=$?
 assert_exit "args: an unknown flag exits 1" 1 "$rc"
 assert_eq "args: an unknown flag is refused" "refuse" "$(printf '%s' "$OUT" | jget mode)"
+# spec-example: idd-all-rest / argument forms (the flags of the single-issue pipeline)
+STEP02_FLAGS=$(awk '/^while \[ \$# -gt 0 \]; do$/{f=1} f&&/^# <<< arg-parse/{exit} f' "$SKILL" | grep -oE '^    --[a-z-]+\)' | tr -d ' )' | LC_ALL=C sort -u | tr '\n' ' ')
+RQ_FLAGS=$(python3 -c 'import importlib.util,sys; s=importlib.util.spec_from_file_location("rq", sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); print(" ".join(sorted(set(m.FLAGS) | set(m.VALUED))) + " ")' "$RQ")
+assert_eq "args: the flags Step 0.2 of the skill parses are the flags rest-queue.py knows" "$STEP02_FLAGS" "$RQ_FLAGS"
+OUT=$(rq args -- "#19" --stop early --keep-branch); rc=$?
+assert_eq "args: a call with --stop and --keep-branch is other" "0|other" "$rc|$(printf '%s' "$OUT" | jget mode)"
 OUT=$(rq args -- last); rc=$?
 assert_exit "args: the word last exits 1" 1 "$rc"
 assert_grep "args: and the reason names rest" "rest" "$(printf '%s' "$OUT" | jget reason)"
@@ -794,7 +800,7 @@ assert_eq "root through a link: next prints the directory below the real path" "
 D=$(printf '%s' "$OUT" | jget dir)
 (cd "$D" && python3 "$RQ" here --cwd "$D" --repo "$REPO" --issue 5 --token "$K") > /dev/null 2>&1; assert_exit "root through a link: here exits 0 at the directory next printed" 0 "$?"
 (cd "$S/link/.claude/worktrees/rest-5" && python3 "$RQ" here --cwd "$S/link/.claude/worktrees/rest-5" --repo "$REPO" --issue 5 --token "$K") > /dev/null 2>&1; assert_exit "root through a link: here exits 1 for the directory named through the link" 1 "$?"
-python3 "$PLUGIN/scripts/close-stage.py" init --cwd "$D" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch idd/5-x --default main --review no --in-chain no --stop none --rest-root "$S/link" --rest-token "$K" > /dev/null 2>&1; assert_exit "root through a link: init takes the rest root through the link" 0 "$?"
+python3 "$PLUGIN/scripts/close-stage.py" init --cwd "$D" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch idd/5-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$S/link" --rest-token "$K" > /dev/null 2>&1; assert_exit "root through a link: init takes the rest root through the link" 0 "$?"
 rq record --cwd "$S/link" --repo "$REPO" --issue 5 --token "$K" --reason x > /dev/null 2>&1; assert_exit "root through a link: record exits 0" 0 "$?"
 
 new root-same 5 9
@@ -1216,7 +1222,7 @@ init() { # review [directory] [rest root] [token] → close-stage.py init for #5
         # --rest-root T, and the token of the run when the rest root is not none)
   local rr="${3:-$T}" tk="${4:-}"
   [ -n "$tk" ] || { [ "$rr" = none ] && tk=none || tk=$(run_token); }
-  python3 "$CS" init --cwd "${2:-$(dir_of 5)}" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch idd/5-x --default main --review "$1" --in-chain no --stop none --rest-root "$rr" --rest-token "$tk"
+  python3 "$CS" init --cwd "${2:-$(dir_of 5)}" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch idd/5-x --default main --review "$1" --in-chain no --stop none --merged-branch delete --rest-root "$rr" --rest-token "$tk"
 }
 runstate() { [ -f "${1:-$(dir_of 5)}/.claude/.idd/state/idd-all-run-5.json" ] && echo yes || echo no; }
 # the rest run (its review, the issue in flight) | where init runs | --rest-root | --review | exit | a run state for #5 exists there
@@ -1345,7 +1351,7 @@ for sub in ${CMDS%%|*}; do
 done
 init no "" "$T" "$NO_TOKEN_YET" > /dev/null 2>&1; assert_exit "token table: close-stage.py init with a rest root and a token that is not the run's exits 4" 4 "$?"
 assert_eq "token table: and writes no run state" "no" "$(runstate)"
-python3 "$CS" init --cwd "$D" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop none --rest-root "$T" > /dev/null 2>&1
+python3 "$CS" init --cwd "$D" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$T" > /dev/null 2>&1
 assert_exit "token table: close-stage.py init with a rest root and no --rest-token is a usage error" 64 "$?"
 require "token table: the run state is as it was after close-stage.py init" cmp -s "$S/before.json" "$(state_file)"
 CSCMDS=$(python3 - "$CS" <<'TABLE_PY'
@@ -1358,7 +1364,7 @@ assert_eq "token table: the commands of close-stage.py that take the token of a 
 python3 "$CS" reset --cwd "$D" --issue 5 --rest-token "$NO_TOKEN_YET" > /dev/null 2>&1; assert_exit "token table: close-stage.py reset in the directory of #5 with a token that is not the run's exits 4" 4 "$?"
 python3 "$CS" reset --cwd "$D" --issue 5 > /dev/null 2>&1; assert_exit "token table: and without one" 4 "$?"
 for sub in ${CSCMDS%%|*}; do   # every other one is known not to read a rest run's state as its own (rest-review reads it and takes no token)
-  case "$sub" in init|run|rest-review|reset|gate|next|pr-check|confirm-close) ;; *) assert_true "token table: close-stage.py $sub is in neither list" false ;; esac
+  case "$sub" in init|run|rest-review|reset|gate|next|pr-check|confirm-close|delete-branch) ;; *) assert_true "token table: close-stage.py $sub is in neither list" false ;; esac
 done
 # spec-example: idd-all-rest / a session that was taken over writes nothing for its issue
 new displaced-writes 5 9
@@ -1386,7 +1392,7 @@ assert_output_grep "here first: and says the token is not the one of this rest r
 # spec-example: idd-all-rest / an issue of a rest run runs on the PR path only
 new rest-pr-only 5 9
 begin
-python3 "$CS" init --cwd "$(dir_of 5)" --repo "$REPO" --issue 5 --path direct-commit --requested-path direct-commit --interaction unattended --branch main --default main --review no --in-chain no --stop none --rest-root "$T" --rest-token "$(run_token)" > /dev/null 2>&1
+python3 "$CS" init --cwd "$(dir_of 5)" --repo "$REPO" --issue 5 --path direct-commit --requested-path direct-commit --interaction unattended --branch main --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$T" --rest-token "$(run_token)" > /dev/null 2>&1
 assert_exit "PR path only: init with a rest root and the direct-commit path exits 64" 64 "$?"
 assert_eq "PR path only: and writes no run state" "no" "$(runstate)"
 new review-elsewhere 5 9

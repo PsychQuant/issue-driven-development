@@ -10,9 +10,9 @@
 
 `scripts/rest-queue.py args -- <argv>` SHALL classify an `/idd-all` invocation as `rest`, `other` or `refuse` and print one JSON line with the key `mode` (and `reason` for `refuse`). It SHALL exit 0 for `rest` and `other`, and 1 for `refuse`.
 
-Flags are `--pr`, `--no-pr`, `--review`, `--in-chain`, `--cwd <path>` and `--cwd=<path>`. Every other argument that does not begin with `--` is a positional argument. The classification is this closed list, first match wins:
+Flags are `--pr`, `--no-pr`, `--review`, `--in-chain`, `--keep-branch` (#644), `--cwd <path>`, `--cwd=<path>`, `--stop <mode>` and `--stop=<mode>` (#595). The value of `--cwd` and of `--stop` is never a positional argument, whatever it looks like; whether a `--stop` value is a mode is decided by Step 0.2 of `idd-all`, not here. Every other argument that does not begin with `--` is a positional argument. A flag the single-issue pipeline reads SHALL be a flag here as well: the classification runs first, and a flag it refuses never reaches the step that reads it. The classification is this closed list, first match wins:
 
-1. An argument that begins with `--` and is not a flag, `--cwd` without a value, or a positional argument that is empty or holds only white space → `refuse`.
+1. An argument that begins with `--` and is not a flag, `--cwd` or `--stop` without a value, or a positional argument that is empty or holds only white space → `refuse`.
 2. Two or more positional arguments of which at least one is exactly `rest` → `refuse`.
 3. No positional argument, or exactly one positional argument that is exactly `rest`: `refuse` when `--in-chain` is present, otherwise `rest`.
 4. Exactly one positional argument that is exactly `last` → `refuse`, with a reason that names `rest`. `last` is the word the request for this mode first used; it is not a mode and SHALL NOT be read as the description of a new issue.
@@ -60,6 +60,52 @@ Flags are `--pr`, `--no-pr`, `--review`, `--in-chain`, `--cwd <path>` and `--cwd
 | `rest in peace` given as one argument | other | not exactly `rest` |
 | `last call for papers` given as one argument | other | not exactly `last` |
 | `#12 --in-chain` | other | chain call with an issue |
+| `#12 --keep-branch` | other | one issue, keeping its branch after the merge |
+| `#12 --stop early` | other | one issue with a stop mode; `early` is the value of `--stop` |
+| `--stop exhaustive-all` | rest | flags only, `--stop` consumes its value |
+| `--stop=early rest` | rest | the reserved word with a stop mode |
+| `--stop rest` | rest | `rest` is the value of `--stop`, not a positional argument |
+| `--stop` | refuse | flag without its value |
+| `#12 --stop --review` | refuse | `--stop` is followed by a flag, not by a value |
+
+
+<!-- @trace
+source: idd-478-fix12c
+updated: 2026-12-06
+code:
+  - plugins/issue-driven-dev/references/pr-flow.md
+  - plugins/issue-driven-dev/CLAUDE.md
+  - plugins/issue-driven-dev/references/usecase-routing.md
+  - plugins/issue-driven-dev/scripts/lib/stopmode.py
+  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/scripts/spec-change.py
+  - plugins/issue-driven-dev/.claude-plugin/plugin.json
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - .claude-plugin/marketplace.json
+  - plugins/issue-driven-dev/scripts/rest-queue.py
+  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
+  - plugins/issue-driven-dev/references/spec-wrapper.md
+  - docs/commands.md
+  - plugins/issue-driven-dev/scripts/lib/reststate.py
+  - plugins/issue-driven-dev/scripts/stop-mode-log.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - README.md
+  - plugins/issue-driven-dev/skills/idd-clarify/SKILL.md
+  - plugins/issue-driven-dev/README.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/fake-gh.py
+  - plugins/issue-driven-dev/scripts/tests/idd-all-phase4-count/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-change/test.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/tables_check.py
+  - plugins/issue-driven-dev/scripts/tests/stop-mode-log/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-stage/run_parallel.py
+  - plugins/issue-driven-dev/scripts/tests/skill-arg-parsing/test.sh
+  - plugins/issue-driven-dev/scripts/tests/merge-and-close-contract/test.sh
+-->
 
 ---
 ### Requirement: Every open issue falls into exactly one class
@@ -820,7 +866,7 @@ The state of a rest run is below the directory the run was started in; the close
 
 `run` SHALL take `--rest-token K`. When the record names `R`, `run` SHALL stop without merging when `--rest-token` is not given or `K` is not the token of the run at `R`: another session has taken the run over, and the issue is that session's. Right before it asks GitHub to merge, `run` SHALL take the lock of the run at `R` (requirement "The commands of one rest run do not overlap") and read the run again, and SHALL stop without merging when it cannot get the lock within the wait, when `K` is no longer the token of the run, or when the run no longer has the issue in flight in that directory, bound to it. It SHALL hold the lock until the merge call has returned: a `start --take-over` that comes meanwhile waits for it. `run` SHALL also stop without merging when the run at `R` was stopped (`stop`), both when it starts and when it reads the run again before the merge: a stopped run hands out nothing and merges nothing more.
 
-Every write the close stage makes to its own files at `--cwd` for an issue of a rest run SHALL be made while it holds the lock of that run, after it checked the token under that lock, so that a take-over cannot come between the check and the write. These writes are a closed list: `init` writing the run of the issue; `gate` writing the round it judged into that run, and `next` writing its fix answer there (the verify stop modes, #595); `run` removing the result of an earlier close stage and writing its own result; `reset` removing both. `gate` and `next` SHALL take `--rest-token K` for that: without the token of the run, `gate` records no round and is unparseable, and `next` records no fix answer and answers stop, so that the close stage merges no round a session that was taken over judged. (The fetches the close stage makes in the clone are git's writes to the clone, not to these files.) The token is checked for every issue the run made a directory for, whether it is in flight or recorded since: a session that was taken over writes nothing for its issue also after the session that holds the run recorded it. A command that cannot get the lock within the wait SHALL write nothing: `init` and `reset` exit with code 4, and `run` exits with code 3 without merging. The one exception is the result of a `run` that merged: it is written whatever the token is by then, because it records a merge made with the token of the run under its lock, and the confirmation of the close (`confirm-close`) reads it.
+Every write the close stage makes to its own files at `--cwd` for an issue of a rest run SHALL be made while it holds the lock of that run, after it checked the token under that lock, so that a take-over cannot come between the check and the write. These writes are a closed list: `init` writing the run of the issue; `gate` writing the round it judged into that run, removing its previous answer file and writing its answer file for the next block (`--write-answer`, #623), and `next` writing its fix answer there (the verify stop modes, #595); `run` removing the result of an earlier close stage and writing its own result; `reset` removing both. `gate` and `next` SHALL take `--rest-token K` for that: without the token of the run, `gate` records no round, leaves the previous answer file as it is, writes no answer file and is unparseable, and `next` records no fix answer and answers stop, so that the close stage merges no round a session that was taken over judged. (The fetches the close stage makes in the clone are git's writes to the clone, not to these files.) The token is checked for every issue the run made a directory for, whether it is in flight or recorded since: a session that was taken over writes nothing for its issue also after the session that holds the run recorded it. A command that cannot get the lock within the wait SHALL write nothing: `init` and `reset` exit with code 4, and `run` exits with code 3 without merging. The one exception is the result of a `run` that merged: it is written whatever the token is by then, because it records a merge made with the token of the run under its lock, and the confirmation of the close (`confirm-close`) reads it.
 
 A session that was taken over writes nothing for the issue. `run` SHALL write nothing and remove nothing at `--cwd`, and exit with code 3 and say why, when it was given no token or a token that is not the token of the rest run that the record names or that has the issue in flight at `--cwd`. `close-stage.py reset --cwd D --issue N` SHALL take `--rest-token K`, and SHALL exit with code 4 and remove nothing when `D` is the directory of issue `N` that a rest run has in flight there and `K` is not the token of that run.
 
@@ -1032,6 +1078,45 @@ code:
 tests:
   - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
   - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+-->
+
+
+<!-- @trace
+source: idd-478-fix12c
+updated: 2026-12-06
+code:
+  - plugins/issue-driven-dev/references/pr-flow.md
+  - plugins/issue-driven-dev/CLAUDE.md
+  - plugins/issue-driven-dev/references/usecase-routing.md
+  - plugins/issue-driven-dev/scripts/lib/stopmode.py
+  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/scripts/spec-change.py
+  - plugins/issue-driven-dev/.claude-plugin/plugin.json
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - .claude-plugin/marketplace.json
+  - plugins/issue-driven-dev/scripts/rest-queue.py
+  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
+  - plugins/issue-driven-dev/references/spec-wrapper.md
+  - docs/commands.md
+  - plugins/issue-driven-dev/scripts/lib/reststate.py
+  - plugins/issue-driven-dev/scripts/stop-mode-log.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - README.md
+  - plugins/issue-driven-dev/skills/idd-clarify/SKILL.md
+  - plugins/issue-driven-dev/README.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/fake-gh.py
+  - plugins/issue-driven-dev/scripts/tests/idd-all-phase4-count/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-change/test.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/tables_check.py
+  - plugins/issue-driven-dev/scripts/tests/stop-mode-log/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-stage/run_parallel.py
+  - plugins/issue-driven-dev/scripts/tests/skill-arg-parsing/test.sh
+  - plugins/issue-driven-dev/scripts/tests/merge-and-close-contract/test.sh
 -->
 
 ---
@@ -1251,7 +1336,7 @@ tests:
 
 `rest-queue.py` `start`, `next`, `record`, `stop` and `report` SHALL each hold an exclusive lock on the file `idd-all-rest.lock` in the state folder of the run, from before they read the run state until after their last write. Without it, two sessions that call the helper for the same run at the same time each act on a state the other is about to replace: a `next` can hand out an issue whose directory the other `next` is making, and a `record` that read the state before a `start --review yes` can write review off again. The lock file SHALL be opened without following a symbolic link. A command that finds the lock held SHALL wait for it, at most 30 seconds, and SHALL then exit with code 4 and a reason line that says another rest command for this run is going on and that two sessions are not to run the same rest run. Code 4 means that another session has this run, or may have it: the lock is held, a token is not the run's, or `start` without `--take-over` found an unfinished run. It is not a failure of the run: `idd-all` SHALL end the invocation and SHALL NOT call `stop` or `report`, which would end the run of the other session, and SHALL NOT call `next` again. `here`, `where`, `list` and `close-stage.py rest-review` read and do not take the lock; the close stage takes it for each write it makes for an issue of a rest run and right before the merge (requirement "A rest run keeps its review flag"). Both helpers take the lock through one function.
 
-A run is run by one session: the one that holds its token (requirement "Start prints the list and resumes an unfinished run"). Every command of `rest-queue.py` other than `args`, `list` and `start` — `next`, `where`, `here`, `record`, `stop` and `report` — SHALL be given the token as `--token`, and SHALL exit with code 4 and change nothing when it is not the token of the run. So SHALL `close-stage.py init` with a rest root, and `close-stage.py reset` in the directory of an issue that a rest run made; `close-stage.py run` for such an issue, or for an issue whose record names a rest root, SHALL stop without merging and write nothing; and `close-stage.py gate` and `close-stage.py next` SHALL write nothing into the run of such an issue (requirement "A rest run keeps its review flag"). These are the commands that change a rest run or what the close stage holds or does for an issue of one. `close-stage.py rest-review` only reads the state of a rest run and prints a word, and `init` and `run` read it to refuse: they take no token for that. A command that only refuses or reports does not need the token; every command of either helper is in one of these lists, which are closed, and a check of this capability SHALL find a command that is in none. Both helpers SHALL compare a token in one function. `start --take-over` is the only way to take a run over; the session that had it ends its invocation at its next command.
+A run is run by one session: the one that holds its token (requirement "Start prints the list and resumes an unfinished run"). Every command of `rest-queue.py` other than `args`, `list` and `start` — `next`, `where`, `here`, `record`, `stop` and `report` — SHALL be given the token as `--token`, and SHALL exit with code 4 and change nothing when it is not the token of the run. So SHALL `close-stage.py init` with a rest root, and `close-stage.py reset` in the directory of an issue that a rest run made; `close-stage.py run` for such an issue, or for an issue whose record names a rest root, SHALL stop without merging and write nothing; and `close-stage.py gate` and `close-stage.py next` SHALL write nothing into the run of such an issue (requirement "A rest run keeps its review flag"). These are the commands that change a rest run or what the close stage holds or does for an issue of one. `close-stage.py rest-review` only reads the state of a rest run and prints a word, and `init` and `run` read it to refuse: they take no token for that. `close-stage.py confirm-close` and `close-stage.py delete-branch` (#644) act on a merge that `run` made with the token of the run, holding its lock: they take no token, and the session that made the merge finishes it, as it runs `/idd-close` (requirement "idd-all runs rest mode as a loop over the single-issue pipeline"). A command that only refuses or reports does not need the token; every command of either helper is in one of these lists, which are closed, and a check of this capability SHALL find a command that is in none. Both helpers SHALL compare a token in one function. `start --take-over` is the only way to take a run over; the session that had it ends its invocation at its next command.
 
 #### Scenario: a second command waits for the first
 
@@ -1274,7 +1359,7 @@ A run is run by one session: the one that holds its token (requirement "Start pr
 
 - **GIVEN** a run at `T` in which #5 is in flight, and the commands that `rest-queue.py` and `close-stage.py` dispatch, read from the helpers themselves
 - **WHEN** every command of `rest-queue.py` other than `args`, `list` and `start` runs with a token that is not the run's, and once without a token; and `close-stage.py init --rest-root T` for #5 in its directory runs with a token that is not the run's
-- **THEN** each exits 4 with a token that is not the run's, and with a usage error without one; the bytes of the run state are those before; every command of `rest-queue.py` is `args`, `list`, `start` or one of the commands that take a token; and every command of `close-stage.py` is `init`, `run`, `reset`, `gate`, `next` or one of the commands that do not change what the close stage holds for an issue of a rest run (`rest-review`, `pr-check`, `confirm-close`)
+- **THEN** each exits 4 with a token that is not the run's, and with a usage error without one; the bytes of the run state are those before; every command of `rest-queue.py` is `args`, `list`, `start` or one of the commands that take a token; and every command of `close-stage.py` is `init`, `run`, `reset`, `gate`, `next`, one of the commands that do not change what the close stage holds for an issue of a rest run (`rest-review`, `pr-check`), or one of the commands that act on a merge the close stage already made (`confirm-close`, `delete-branch`)
 
 
 <!-- @trace
@@ -1310,6 +1395,45 @@ code:
 tests:
   - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
   - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+-->
+
+
+<!-- @trace
+source: idd-478-fix12c
+updated: 2026-12-06
+code:
+  - plugins/issue-driven-dev/references/pr-flow.md
+  - plugins/issue-driven-dev/CLAUDE.md
+  - plugins/issue-driven-dev/references/usecase-routing.md
+  - plugins/issue-driven-dev/scripts/lib/stopmode.py
+  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/scripts/spec-change.py
+  - plugins/issue-driven-dev/.claude-plugin/plugin.json
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - .claude-plugin/marketplace.json
+  - plugins/issue-driven-dev/scripts/rest-queue.py
+  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
+  - plugins/issue-driven-dev/references/spec-wrapper.md
+  - docs/commands.md
+  - plugins/issue-driven-dev/scripts/lib/reststate.py
+  - plugins/issue-driven-dev/scripts/stop-mode-log.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - README.md
+  - plugins/issue-driven-dev/skills/idd-clarify/SKILL.md
+  - plugins/issue-driven-dev/README.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/fake-gh.py
+  - plugins/issue-driven-dev/scripts/tests/idd-all-phase4-count/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-change/test.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/tables_check.py
+  - plugins/issue-driven-dev/scripts/tests/stop-mode-log/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-stage/run_parallel.py
+  - plugins/issue-driven-dev/scripts/tests/skill-arg-parsing/test.sh
+  - plugins/issue-driven-dev/scripts/tests/merge-and-close-contract/test.sh
 -->
 
 ---

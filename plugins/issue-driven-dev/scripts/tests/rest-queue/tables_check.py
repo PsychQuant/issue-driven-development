@@ -47,15 +47,23 @@ ARG_ROWS = [
     (["rest in peace"], "other"),
     (["last call for papers"], "other"),
     (["#12", "--in-chain"], "other"),
+    (["#12", "--keep-branch"], "other"),
+    (["#12", "--stop", "early"], "other"),
+    (["--stop", "exhaustive-all"], "rest"),
+    (["--stop=early", "rest"], "rest"),
+    (["--stop", "rest"], "rest"),
+    (["--stop"], "refuse"),
+    (["#12", "--stop", "--review"], "refuse"),
 ]
 for argv, mode in ARG_ROWS:
     got, reason = rq.classify_args(argv)
     check(f"args {argv}", mode, got)
     check(f"args {argv} has a reason only when refused", mode == "refuse", bool(reason))
 
-# The value of --cwd is never a positional argument, whatever it looks like.
+# The value of --cwd and of --stop is never a positional argument, whatever it looks like.
 for argv, mode in [(["--cwd", "rest"], "rest"), (["--cwd=rest"], "rest"), (["--cwd", "--pr"], "refuse"),
-                   (["--cwd="], "refuse"), (["--cwd", "x", "#12"], "other")]:
+                   (["--cwd="], "refuse"), (["--cwd", "x", "#12"], "other"),
+                   (["--stop", "last"], "rest"), (["--stop=#12"], "rest"), (["--stop="], "refuse"), (["--stop", "x", "#12"], "other")]:
     check(f"args {argv}", mode, rq.classify_args(argv)[0])
 
 
@@ -73,7 +81,7 @@ def args_oracle(positionals, flags, unknown):
 
 check("args: the reason for last names rest", True, "rest" in rq.classify_args(["last"])[1])
 WORDS = ["rest", "#12", "some text", "last", ""]
-FLAGS = ["--pr", "--no-pr", "--review", "--in-chain", "--cwd"]
+FLAGS = ["--pr", "--no-pr", "--review", "--in-chain", "--keep-branch", "--cwd", "--stop"]
 for k in range(3):
     for positionals in itertools.product(WORDS, repeat=k):
         for r in range(len(FLAGS) + 1):
@@ -81,7 +89,7 @@ for k in range(3):
                 for unknown in (False, True):
                     tokens = []
                     for f in flags:
-                        tokens += [f, "/tmp/x"] if f == "--cwd" else [f]
+                        tokens += [f, "/tmp/x"] if f == "--cwd" else [f, "rest"] if f == "--stop" else [f]
                     if unknown:
                         tokens.append("--bogus")
                     expected = args_oracle(list(positionals), flags, unknown)

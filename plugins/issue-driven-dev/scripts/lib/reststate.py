@@ -53,8 +53,15 @@ def read(path):
     whatever it points at, and no check before the open can be outrun by a swap."""
     if not os.path.lexists(path):
         return "none", None
+    nonblock = getattr(os, "O_NONBLOCK", None)
+    if nonblock is None:   # a platform without it: what is not a regular file is not opened at all (a FIFO would wait)
+        try:
+            if not stat.S_ISREG(os.lstat(path).st_mode):
+                return "unreadable", None
+        except OSError:
+            return "unreadable", None
     try:   # O_NONBLOCK: a FIFO at the path does not make the open wait for a writer
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
+        fd = os.open(path, os.O_RDONLY | (nonblock or 0) | getattr(os, "O_NOFOLLOW", 0))
     except FileNotFoundError:
         return "none", None
     except OSError:

@@ -22,7 +22,7 @@
 | [`/idd-close`](#idd-close) | Closing summary + close (refuses on unchecked items) | `#N [#N ...]` |
 | [`/idd-update`](#idd-update) | Sync issue body Current Status block | `#N [#N ...]` |
 | [`/idd-report`](#idd-report) | Aggregate progress report to GitHub Discussions | `#N ... \| source:file \| milestone:name [@tag ...]` |
-| [`/idd-all`](#idd-all) | Run the whole pipeline (issue → closed after a clean verify); with no issue, every open issue that is ready | `[#N \| 'desc' \| rest] [--pr \| --no-pr] [--review] [--cwd ...]` |
+| [`/idd-all`](#idd-all) | Run the whole pipeline (issue → closed after a clean verify); with no issue, every open issue that is ready | `[#N \| 'desc' \| rest] [--pr \| --no-pr] [--review] [--keep-branch] [--cwd ...]` |
 | [`/idd-all-chain`](#idd-all-chain) | `/idd-all` over root + auto-emergent spawned issues, 1 cluster PR | `[#N] [--cwd ...]` |
 | [`/idd-route-recommend`](#idd-route-recommend) | Recommend an agent for an issue (data-driven) | `<repo-path> <complexity> <scope-loc> --signals s1,...` |
 | [`/idd-route-stats`](#idd-route-stats) | Human-readable summary of `routing-stats.jsonl` | `<repo-path> [--decay-half-life-days N]` |
@@ -522,9 +522,9 @@
 
 ### `/idd-all`
 
-**Goal**: Run the entire pipeline (issue → diagnose → plan-or-direct → implement → verify) in one call. Resolves a `(path, interaction)` tuple from `pr_policy` so the same `pr_policy:never` user gets `(direct-commit, attended)` (HITL — sub-skills are free to AskUserQuestion) and `pr_policy:always` user gets `(PR, unattended)` (automation-friendly; sub-skills suppress AskUserQuestion). When the verify gate reports clean and the merge guardrails pass, it merges the PR (PR mode) or pushes to the default branch (direct-commit mode) and runs `/idd-close` itself, then reports `Done:` and `Undo:` (#392). Otherwise it stops at `verified` and reports `Stopped:`.
+**Goal**: Run the entire pipeline (issue → diagnose → plan-or-direct → implement → verify) in one call. Resolves a `(path, interaction)` tuple from `pr_policy` so the same `pr_policy:never` user gets `(direct-commit, attended)` (HITL — sub-skills are free to AskUserQuestion) and `pr_policy:always` user gets `(PR, unattended)` (automation-friendly; sub-skills suppress AskUserQuestion). When the verify gate reports clean and the merge guardrails pass, it merges the PR (PR mode) or pushes to the default branch (direct-commit mode) and runs `/idd-close` itself, then reports `Done:` and `Undo:` (#392). After it merged the PR it also deletes the run's branch, on the remote and in the clone, each only while its tip is the PR's head commit (the remote one also only while no other open PR uses it); when the local branch is deleted, the clone is on the default branch afterwards; `--keep-branch`, or `"merged_branch": "keep"` in the IDD config, keeps the branch (#644). Otherwise it stops at `verified` and reports `Stopped:`.
 
-**Syntax**: `/idd-all [#N | 'issue description' | rest] [--pr | --no-pr] [--review] [--cwd ...]`
+**Syntax**: `/idd-all [#N | 'issue description' | rest] [--pr | --no-pr] [--review] [--keep-branch] [--cwd ...]`
 
 **Options**:
 
@@ -537,6 +537,7 @@
 | `--pr` | `(PR, unattended)` |
 | `--no-pr` | `(direct-commit, attended)` |
 | `--review` | Stop at `verified`: no merge, no close ("awaiting human acceptance" wording) |
+| `--keep-branch` | Keep the run's branch after the merge. Without it the branch is deleted, remote and local, and the report lists the commands that restore it (#644) |
 | `--cwd /path/to/clone` | Cross-repo |
 
 **Path × interaction tuple matrix** (see [`references/pr-flow.md`](../plugins/issue-driven-dev/references/pr-flow.md) §idd-all path resolution):

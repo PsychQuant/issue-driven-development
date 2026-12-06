@@ -91,7 +91,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   version, or one that cannot be read, that was written in the last 24 hours makes `start` stop instead of
   starting a new run in its place; delete it when no rest run is going on. The account that runs a run needs write
   access to the repository. What the plugin writes into a repository, and how rest mode treats each location, is
-  listed in `references/working-tree-writers.md`. `rest` with another
+  listed in `references/working-tree-writers.md`. The classification knows every flag the single-issue
+  pipeline reads (`--stop <mode>` and `--keep-branch` included; a test compares the two lists). `rest` with another
   positional argument, `--in-chain` without an issue, an unknown `--` flag (also in a call that names an
   issue: it used to be ignored), `--cwd` without a path, an empty argument and the single word `last` (it is not
   a mode, and is no longer taken as the title of a new issue) are refused. **If you scheduled or looped a bare
@@ -100,6 +101,86 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   calls `/idd-all` without an issue on its own. Spec: capability `idd-all-rest`.
 - `lib/intent.py` has `open_clarity_rows`, which returns every open clarity row of an issue body;
   `open_clarity_row` returns the first of them, so the close stage reads a body as before (#478).
+
+## [5.0.0] - 2026-12-05
+
+Ships #644 (BREAKING), and #602, #603, #607, #598, #611 and #623.
+
+### Changed
+
+- **BREAKING: `/idd-all` deletes the run's branch after its pull request is merged (#644).** After the close stage
+  merged the pull request and `/idd-close` was called, `/idd-all` now runs `close-stage.py delete-branch`. Each of
+  the two branches is decided on its own. The branch on `origin` is deleted while its tip is the pull request's head
+  commit and no other open pull request uses it as its head or its base. The local branch is deleted while its tip is
+  that commit, it is not a symbolic ref and no other worktree has it; when the clone is on it, the clone first moves
+  to the default branch and fast-forwards it, and neither step overwrites a file git does not track (a checkout that
+  would do so is not made, and the local branch stays). Before, both branches stayed and a person had to delete
+  them. Neither branch is deleted when the pull request does not read as merged or the clone's `origin` is not the
+  repository. A branch that is kept, and a deletion that fails, are reported with the reason and do not change the
+  result of the merge. No force or lease option is used. To keep the branch, run `/idd-all --keep-branch`, or set
+  `"merged_branch": "keep"` in the IDD config. `--review`, `--in-chain` and `direct-commit` runs are not affected.
+  The Phase 6 report gains a `Done:` line for the two branches and, when one was deleted, the `Undo:` commands: the
+  local branch comes back from `refs/pull/<N>/head`, the remote one from the commit the result record holds.
+- `close-stage.py init` requires a new value, `--merged-branch delete|keep`. A run state written without it makes
+  `delete-branch` leave the branch alone.
+- `delete-branch` after verify round 2 of #644. A push that reports a failure is checked against the remote: the
+  branch is recorded as deleted when it is gone and as `unknown` when the remote cannot be read, and both keep the
+  command that pushes it back. The open pull requests are listed before the tip is read, a list that may have been
+  cut keeps the branch, and a pull request found as the head stops the search. Before each deletion the result
+  record says `deleting`; a deletion that cannot be recorded is not made, and a later call finishes the record.
+  The result record carries the run's `run_id` and `delete-branch` acts only on its own run's record. Branch names
+  are also checked with `git check-ref-format --branch`. The Phase 6 `Next:` line follows `now_on` and
+  `default_updated` instead of assuming the clone is on an up-to-date default branch. The argument parsing of
+  `/idd-all` defines its own `abort`, so a mistyped `--keep-branch` stops the run.
+
+### Added
+
+- `/idd-all` records how each verify loop with a stop mode ended (#603): one JSON line per run, in
+  `~/.claude/.idd/stop-mode-runs.jsonl` or the path in `IDD_STOP_LOG`.
+
+### Fixed
+
+- The close-stage run state is written and read under one per-issue lock (#602).
+- `close-stage.py next` weighs the coverage and reviewers lines that the close stage checks (#607), so it no longer
+  answers merge for a round the close stage refuses.
+- `/idd-all`, `/idd-all-chain` and `/idd-clarify` read every argument under zsh (#598); the last one used to be dropped.
+- The verify gate writes its answer file itself, without following a symbolic link (#623).
+- The spec wrapper removes the author's address from Spectra change metadata before committing (#611).
+
+## [4.3.0] - 2026-11-22
+
+Ships #595 and #591.
+
+### Added
+
+- **Stop modes for the verify loop of `/idd-all` (#595).** The repository config field `verify_stop.mode`, or
+  `/idd-all --stop <mode>` for one run (the flag wins; a config value outside the three is no stop mode, with
+  one line saying so), chooses when the verify-and-fix loop stops and whether that stop merges:
+  `early` stops when the to-fix count (Blocking plus In-scope fix above LOW) is 0 or no longer falls, and
+  merges when Blocking is 0; `exhaustive-blocking` fixes until no Blocking, and stops without a merge when
+  Blocking did not fall in each of the last two rounds; `exhaustive-all` fixes until no Blocking and no
+  In-scope fix, LOW included, with no round limit (`--review` and `--in-chain` count Blocking only). A run
+  with a mode fixes on its own when attended too; a security finding still stops it.
+- `close-stage.py gate` records every verify round in the run state; `close-stage.py next` reads that record
+  and answers fix or stop, with the reason, the mode and the to-fix count of each round
+  (`scripts/lib/stopmode.py`). `gate` and `next` take `--read-only yes`, which Phase 5 uses for the PR body.
+  `verify-gate.py` now reports `coverage_complete`, `reviewers_complete` and `high_in_scope` for every verdict.
+
+### Changed
+
+- **The two-round limit of a run without a stop mode is enforced in code (#591).** The close stage stops an
+  unattended run whose record holds more than 2 rounds, whose newest report Phase 4 never judged (an empty
+  record included), or whose record holds fewer attempts than rounds. A round is a verify attempt: a new
+  commit, or on the same commit a report not read on it before (a missing report included).
+- A gate result that `next` answered with fix is answered stop without a merge when asked again with no new
+  commit or report, in every run, so the loop always ends.
+- A stop-mode merge takes the commit the last round reviewed, requires the re-read report's counts to match
+  the round record, never leaves a CRITICAL, HIGH, P0 or P1 In-scope fix, files the findings left as one
+  follow-up issue, and passes the clean merge's guardrails. A stop-mode run's 24-hour run-state age counts
+  from its last round.
+- Known and left open: concurrent `/idd-all` runs on one issue, a run-state record without `verify_stop`, and
+  one fewer fix round when the first gate cannot write the record (#602); under zsh Step 0.2 does not read
+  the last argument (#598).
 
 ## [4.2.0] - 2026-11-16
 
