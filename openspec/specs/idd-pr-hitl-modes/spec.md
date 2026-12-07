@@ -18,7 +18,7 @@ Resolution precedence (first match wins):
 4. Fork detected (`gh repo view --json isFork` returns true) → `(PR, unattended)` regardless of config
 5. `pr_policy: always` → `(PR, unattended)`
 6. `pr_policy: never` → `(direct-commit, attended)`
-7. `pr_policy: ask` (explicitly set) → `AskUserQuestion`; first answer locks the tuple for the invocation
+7. `pr_policy: ask` (explicitly set) → `AskUserQuestion`; first answer locks the tuple for the invocation. In rest mode (capability `idd-all-rest`) the question is asked once, before the run starts, and only offers to start the run on the PR path
 8. `pr_policy` absent (no config file, or field missing) → `(PR, unattended)` — v2.40.0 backward-compat default; protects existing `/loop` automation callers from interactive hang
 
 The resolved tuple MUST be printed as a one-line notice before any state-mutating action, e.g. `→ Path: direct-commit (attended) — pr_policy=never` or `→ Path: direct-commit (unattended) — flag=--in-chain`.
@@ -119,6 +119,12 @@ code:
   - .agents/skills/spectra-ask/SKILL.md
   - AGENTS.md
 -->
+
+##### Example: the skill asks once in rest mode and offers only the PR path
+
+- **GIVEN** `skills/idd-all/SKILL.md`
+- **WHEN** the preflight step of its rest section and its Step 0.5 are read
+- **THEN** the preflight step says that `pr_policy: ask` is asked once there, that the question is whether to start the run on the PR path, and that direct-commit is not offered; and Step 0.5 says that in rest mode the path is not resolved again for each issue
 
 ---
 ### Requirement: PR path preserves v2.40.0 behavior

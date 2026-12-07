@@ -103,7 +103,7 @@ init_state() { # path [requested-path] [review] [in-chain] [interaction] [stop-m
   local branch=main; [ "$path" = PR ] && branch="idd/7-x"
   python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path "$path" --requested-path "$req" \
     --interaction "$inter" --branch "$branch" --default main --review "$review" --in-chain "$chain" --stop "$stop" \
-    --merged-branch "$mb" >/dev/null
+    --merged-branch "$mb" --rest-root none --rest-token none >/dev/null
 }
 
 run_stage() { # → OUT, RC. Phase 4 always judges the round before the close stage (#595): run the gate first,
@@ -123,6 +123,12 @@ pr_scenario() { # name [workflow-on-main] → a PR-mode scenario ready to merge
   pr_fixture "$SHA"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; init_state PR
 }
 
+unconfirmed_case() { # name expected-reason-substring: a merge that may have happened, not confirmed (#478 fix round 14)
+  assert_eq "$1: merge-unconfirmed" "merge-unconfirmed" "$(printf '%s' "$OUT" | field status)"
+  assert_exit "$1: exit" 3 "$RC"
+  assert_grep "$1: reason" "$2" "$(printf '%s' "$OUT" | field reason)"
+  assert_eq "$1: no merge call" "0" "$(merged_calls)"
+}
 stop_case() { # name expected-reason-substring
   assert_eq "$1: stopped" "stopped" "$(printf '%s' "$OUT" | field status)"
   assert_exit "$1: exit" 3 "$RC"
@@ -651,11 +657,11 @@ assert_exit "gate: gh missing is unparseable, not 'not clean'" 2 "$RC"
 python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha abc >/dev/null 2>&1; assert_exit "gate: a short sha is a usage error" 64 $?
 python3 "$CS" run --cwd "$C" --repo "not a repo" --issue $N >/dev/null 2>&1; assert_exit "run: a malformed repo is a usage error" 64 $?
 python3 "$CS" run --cwd "$C" --repo $REPO --issue $N --ci-timeout nan >/dev/null 2>&1; assert_exit "run: a non-finite timeout is a usage error" 64 $?
-python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --in-chain no --stop none --merged-branch delete >/dev/null 2>&1
+python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none >/dev/null 2>&1
 assert_exit "init: a missing --review is a usage error, not 'no'" 64 $?
-python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review "" --in-chain no --stop none --merged-branch delete >/dev/null 2>&1
+python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review "" --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none >/dev/null 2>&1
 assert_exit "init: an empty --review (a lost variable) is a usage error" 64 $?
-python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path sideways --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop none --merged-branch delete >/dev/null 2>&1
+python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path sideways --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none >/dev/null 2>&1
 assert_exit "init: an unknown path is a usage error" 64 $?
 BEFORE=$(wc -l < "$S/gh/calls.log")
 IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" IDD_CLOSE_STAGE_TEST=0 PATH=/nonexistent python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" >/dev/null 2>&1
@@ -1705,12 +1711,12 @@ assert_eq "gate: a new report on the same commit is a new attempt (a fix pass th
 
 # spec: flag over config, and values outside the three (the init half; the skill resolves flag and config)
 new_scenario stop-init
-python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --merged-branch delete >/dev/null 2>&1
+python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --merged-branch delete --rest-root none --rest-token none >/dev/null 2>&1
 assert_exit "init: a missing --stop is a usage error" 64 $?
-python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop fast --merged-branch delete >/dev/null 2>&1
+python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop fast --merged-branch delete --rest-root none --rest-token none >/dev/null 2>&1
 assert_exit "init: --stop fast is a usage error" 64 $?
   for m in none early exhaustive-blocking exhaustive-all; do   # indented: run_parallel.py starts a new scenario at a top-level for
-  python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop "$m" --merged-branch delete >/dev/null
+  python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop "$m" --merged-branch delete --rest-root none --rest-token none >/dev/null
   assert_eq "init: --stop $m is recorded" "$([ "$m" = none ] && echo None || echo "$m")" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("verify_stop", "<missing>"))' "$C/.claude/.idd/state/idd-all-run-7.json")"
   done
 
@@ -2039,7 +2045,8 @@ def spy(*a, **k):
 m.state_lock = spy
 with contextlib.redirect_stdout(io.StringIO()):
     m.cmd_init(["--cwd", cwd, "--repo", repo, "--issue", n, "--path", "PR", "--requested-path", "PR", "--interaction", "unattended",
-                "--branch", "b", "--default", "main", "--review", "no", "--in-chain", "no", "--stop", "exhaustive-blocking", "--merged-branch", "delete"])
+                "--branch", "b", "--default", "main", "--review", "no", "--in-chain", "no", "--stop", "exhaustive-blocking", "--merged-branch", "delete",
+                "--rest-root", "none", "--rest-token", "none"])
 init_locks = len(taken)
 import json
 p = m.state_path(cwd, n); st = json.load(open(p))
@@ -2163,7 +2170,7 @@ assert_grep "reset: … and warns about the lock" "lock" "$(cat "$S/err")"
 # #602 r2 #19: init with a lock path that cannot be used is an error message, not a traceback
 new_scenario stop-init-badlock
 mkdir -p "$C/.claude/.idd/state"; ln -s "$S/elsewhere" "$C/.claude/.idd/state/idd-all-run-7.lock"
-python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop none --merged-branch delete 2>"$S/err"; RC=$?
+python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch b --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none 2>"$S/err"; RC=$?
 assert_exit "init: a lock path that cannot be used → exit 3" 3 "$RC"
 refute_grep "init: … without a traceback" "Traceback" "$(cat "$S/err")"
 
@@ -2230,7 +2237,7 @@ db_expect() { # name remote local [branch the clone is on] — the printed line,
 # spec-example: idd-pr-hitl-modes / init records whether the run keeps its branch
 new_scenario db-init
 STATE="$C/.claude/.idd/state/idd-all-run-$N.json"
-db_init() { python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none "$@" >/dev/null 2>&1; }
+db_init() { python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --rest-root none --rest-token none "$@" >/dev/null 2>&1; }
 db_init --merged-branch delete; assert_exit "init: --merged-branch delete → 0" 0 $?
 assert_eq "init: … the run state has merged_branch delete" "delete" "$(field merged_branch < "$STATE")"
 rm -f "$STATE"
@@ -2781,5 +2788,217 @@ refute_grep "result record nested too deep: no traceback" "Traceback" "$(cat "$S
 new_scenario db-usage
 python3 "$CS" delete-branch --cwd "$C" --repo $REPO >/dev/null 2>&1; assert_exit "delete-branch: a missing --issue is a usage error" 64 $?
 python3 "$CS" delete-branch --cwd "$C" --repo "not a repo" --issue $N >/dev/null 2>&1; assert_exit "delete-branch: a malformed repo is a usage error" 64 $?
+
+
+echo "close-stage: an issue of a rest run (#478)"
+# spec-example: idd-all-rest / the close stage of a session that was taken over
+RTOKEN=00112233445566778899aabb; OTHER=ffeeddccbbaa998877665544
+rest_scenario() { # name → a PR-mode scenario ready to merge whose clone is the directory of #7 of a rest run at RR (review off)
+  new_scenario "$1"
+  mkdir -p "$S/root/.claude/worktrees"; RR=$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$S/root")
+  mv "$C" "$RR/.claude/worktrees/rest-7"; C="$RR/.claude/worktrees/rest-7"
+  git -C "$C" checkout -q -b idd/7-x; work_commit "feat: thing (#7)"
+  pr_fixture "$SHA"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"
+  python3 - "$RR" "$C" "$(git -C "$C" config --file "$C/.git/config" --get remote.origin.url)" "$RTOKEN" <<'REST_PY'
+import hashlib, json, os, sys, time
+root, d, origin, token = sys.argv[1:5]
+stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+os.makedirs(f"{root}/.claude/.idd/state", exist_ok=True)
+json.dump({"version": 7, "repo": "o/r", "path": "PR", "default": "main", "origin": origin, "review": False, "started_at": stamp, "updated_at": stamp,
+           "token_digest": hashlib.sha256(token.encode()).hexdigest(), "stop": None,
+           "attempts": [{"issue": 7, "handed_at": stamp, "outcome": None, "reason": "", "recorded_at": None, "dir": d, "made": True,
+                         "left": None, "mark": "m" * 32, "origin": origin, "push": origin, "tmps": []}]},
+          open(f"{root}/.claude/.idd/state/idd-all-rest.json", "w"))
+json.dump({"mark": "m" * 32}, open(f"{d}/.git/idd-rest-mark", "w"))
+REST_PY
+  python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x \
+    --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$RR" --rest-token "$RTOKEN" > /dev/null
+}
+rest_stage() { # [token] → OUT, RC of close-stage.py run in the directory of #7 (no --rest-token when the argument is -),
+  # after Phase 4's gate judged the round with the token of the run (#595: the close stage merges a judged round only)
+  local tk=(--rest-token "${1:-$RTOKEN}"); [ "${1:-}" = - ] && tk=()
+  IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "$(base_of "$SHA")" \
+    --rest-token "$RTOKEN" >/dev/null 2>&1
+  OUT=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" run --cwd "$C" --repo $REPO --issue $N --ci-timeout 0.5 --ci-grace 0 "${tk[@]}" 2>"$S/err"); RC=$?
+}
+retoken() { python3 -c 'import hashlib,json,sys; p=sys.argv[1]; s=json.load(open(p)); s["token_digest"]=hashlib.sha256(sys.argv[2].encode()).hexdigest(); json.dump(s, open(p,"w"))' "$RR/.claude/.idd/state/idd-all-rest.json" "$1"; }
+rest_scenario rest-happy; rest_stage
+assert_eq "rest: with the token of the run, the issue is merged" "merged" "$(printf '%s' "$OUT" | field status)"
+rest_scenario rest-no-token; rest_stage -
+stop_case "rest: without --rest-token" "no token of the rest run was given"
+rest_scenario rest-other-token; retoken "$OTHER"; rest_stage
+stop_case "rest: with the token of a start that was taken over since" "another session has taken the rest run over"
+rest_scenario rest-taken-meanwhile
+( sleep 1.5; retoken "$OTHER" ) & P=$!
+IDD_REST_SLEEP_BEFORE_RECHECK=4 rest_stage; wait "$P"
+stop_case "rest: taken over while the close stage waited" "another session has taken the rest run over"
+assert_grep "rest: taken over while the close stage waited — the reason says it was while it ran" "while the close stage ran" "$(printf '%s' "$OUT" | field reason)"
+rest_scenario rest-lock-held
+python3 -c 'import fcntl,sys,time; f=open(sys.argv[1],"a"); fcntl.flock(f, fcntl.LOCK_EX); time.sleep(6)' "$RR/.claude/.idd/state/idd-all-rest.lock" & HOLD=$!
+sleep 0.5; IDD_REST_LOCK_WAIT=1 rest_stage; wait "$HOLD"
+stop_case "rest: the lock of the rest run held longer than the wait" "the lock of the rest run is held"
+stopit() { python3 -c 'import json,sys,time; p=sys.argv[1]; s=json.load(open(p)); s["stop"]={"reason": "x", "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}; json.dump(s, open(p,"w"))' "$RR/.claude/.idd/state/idd-all-rest.json"; }
+rest_scenario rest-stopped; stopit; rest_stage
+stop_case "rest: after the session that holds the token called stop" "the rest run was stopped (rest-queue.py stop): it merges nothing more"
+rest_scenario rest-stopped-meanwhile
+( sleep 1.5; stopit ) & P=$!
+IDD_REST_SLEEP_BEFORE_RECHECK=4 rest_stage; wait "$P"
+stop_case "rest: stopped while the close stage waited for CI" "the rest run was stopped (rest-queue.py stop) while the close stage ran"
+assert_eq "rest: stopped while the close stage waited for CI — nothing was merged" "0" "$(calls_with 'pr merge')"
+rest_scenario rest-lock-at-recheck   # the lock is free when run starts and held from the CI wait on: only the recheck meets it
+( sleep 3; python3 -c 'import fcntl,sys,time; f=open(sys.argv[1],"a"); fcntl.flock(f, fcntl.LOCK_EX); time.sleep(7)' "$RR/.claude/.idd/state/idd-all-rest.lock" ) & HOLD=$!
+IDD_REST_SLEEP_BEFORE_RECHECK=5 IDD_REST_LOCK_WAIT=1 rest_stage; wait "$HOLD"
+stop_case "rest: the lock held only from the CI wait on — the recheck before the merge does not get it" "so its token cannot be checked again before the merge"
+assert_eq "rest: and nothing was merged" "0" "$(calls_with 'pr merge')"
+# spec-example: idd-all-rest / the close stage writes under the lock of the run
+hold() { python3 -c 'import fcntl,sys,time; f=open(sys.argv[1],"a"); fcntl.flock(f, fcntl.LOCK_EX); time.sleep(5)' "$RR/.claude/.idd/state/idd-all-rest.lock" & HOLD=$!; sleep 0.5; }
+# the run and the result of #7 in the directory of the scenario that runs now (C changes with each scenario)
+rec() { printf '%s' "$C/.claude/.idd/state/idd-all-run-7.json"; }
+res() { printf '%s' "$C/.claude/.idd/state/idd-all-result-7.json"; }
+init7() { python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$RR" --rest-token "$RTOKEN" > /dev/null 2> "$S/err"; }
+rest_scenario rest-lock-init; rm -f "$(rec)"; hold
+IDD_REST_LOCK_WAIT=1 init7; rc=$?; wait "$HOLD"
+assert_exit "rest: init while another command holds the lock: exit 4" 4 "$rc"
+assert_true "rest: and no run of #7 is there" '[ ! -e "$(rec)" ]'
+rest_scenario rest-lock-reset; printf '{"status": "earlier"}' > "$(res)"; hold
+IDD_REST_LOCK_WAIT=1 python3 "$CS" reset --cwd "$C" --issue $N --rest-token "$RTOKEN" 2> "$S/err"; rc=$?; wait "$HOLD"
+assert_exit "rest: reset while another command holds the lock: exit 4" 4 "$rc"
+assert_true "rest: and the run and the result of #7 are as they were" '[ -f "$(rec)" ] && [ "$(cat "$(res)")" = "{\"status\": \"earlier\"}" ]'
+rest_scenario rest-lock-run; printf '{"status": "earlier"}' > "$(res)"; hold
+IDD_REST_LOCK_WAIT=1 rest_stage; wait "$HOLD"
+assert_exit "rest: run while another command holds the lock: exit 3" 3 "$RC"
+assert_eq "rest: and the result of the earlier close stage is as it was" '{"status": "earlier"}' "$(cat "$(res)")"
+rest_scenario rest-lock-takeover; rm -f "$(rec)"
+( IDD_REST_SLEEP_LOCKED=3 init7; echo "$?" > "$S/init.rc" ) & P=$!
+sleep 1
+python3 - "$RR/.claude/.idd/state/idd-all-rest.lock" "$S/waited" <<'TAKE_PY'
+import fcntl, sys, time
+t0 = time.time()
+f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX)   # what start --take-over does first
+open(sys.argv[2], "w").write(f"{time.time() - t0:.2f}")
+TAKE_PY
+wait "$P"
+assert_eq "rest: a take-over that starts while init holds the lock — init exits 0" "0" "$(cat "$S/init.rc")"
+assert_true "rest: and writes the run of #7" '[ -f "$(rec)" ]'
+assert_true "rest: and a command that takes the lock meanwhile (as start --take-over does first) waits until init is done" "python3 -c 'import sys; sys.exit(0 if float(open(sys.argv[1]).read()) >= 1.5 else 1)' '$S/waited'"
+
+# review of fix round 12: a session that was taken over writes nothing for its issue after the run recorded it
+recorded_by_other() { python3 -c 'import hashlib,json,sys,time; p=sys.argv[1]; s=json.load(open(p)); a=s["attempts"][0]; a["outcome"]="stopped"; a["reason"]="x"; a["recorded_at"]=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()); a["left"]="left"; s["token_digest"]=hashlib.sha256(sys.argv[2].encode()).hexdigest(); json.dump(s, open(p,"w"))' "$RR/.claude/.idd/state/idd-all-rest.json" "$OTHER"; }
+rest_scenario rest-recorded-since; printf '{"status": "earlier"}' > "$(res)"; recorded_by_other; rest_stage
+assert_exit "rest: after the session that holds the run recorded #7, run with the earlier token: exit 3" 3 "$RC"
+assert_grep "rest: and says another session has the run" "another session has taken the rest run over" "$(printf '%s' "$OUT" | field reason)"
+assert_eq "rest: and the result there is as it was" '{"status": "earlier"}' "$(cat "$(res)")"
+python3 "$CS" reset --cwd "$C" --issue $N --rest-token "$RTOKEN" 2> "$S/err"; rc=$?
+assert_exit "rest: reset with the earlier token after the run recorded #7: exit 4" 4 "$rc"
+assert_true "rest: and the run and the result of #7 are there" '[ -f "$(rec)" ] && [ -f "$(res)" ]'
+# #478 with #595: gate and next write the run of a rest issue only with the token of the run
+rest_scenario rest-gate-token
+IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "$(base_of "$SHA")" \
+  --rest-token "$OTHER" > "$S/gate.out" 2>&1; rc=$?
+assert_exit "rest: gate with a token that is not the run's is unparseable" 2 "$rc"
+assert_grep "rest: and says the round was not recorded" "could not be written" "$(cat "$S/gate.out")"
+assert_eq "rest: and the round record of #7 is empty" "0" "$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1])).get("rounds") or []))' "$(rec)")"
+rest_stage
+assert_eq "rest: with the token, the gate records the round and the issue is merged" "merged" "$(printf '%s' "$OUT" | field status)"
+# spec-example: idd-all-rest / gate records a round of a rest issue only with the token of the run
+# (the answer file of #623, for the same rule)
+rest_scenario rest-gate-answer; GA="$C/.claude/.idd/state/idd-all-gate-7.json"; printf '{"old": true}\n' > "$GA"
+IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "$(base_of "$SHA")" \
+  --write-answer yes --rest-token "$OTHER" > /dev/null 2>&1
+assert_eq "rest: gate --write-answer with a token that is not the run's leaves the previous answer file as it was" '{"old": true}' "$(cat "$GA")"
+IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "$(base_of "$SHA")" \
+  --write-answer yes --rest-token "$RTOKEN" > /dev/null 2>&1
+assert_eq "rest: with the token of the run it writes its answer" "clean" "$(field status < "$GA")"
+
+echo "close-stage: a merge this run already made (#478)"
+# spec-example: idd-all-rest / the close stage finds the merge it already made
+earlier_result() { python3 -c 'import json,sys; path,kind,sha=sys.argv[1:4]; rid=json.load(open(sys.argv[4]))["run_id"]; base={"pr":9,"pr_url":"https://example.test/pr/9","verified_sha":sha,"interaction":"unattended","run_id":rid,"repo":"o/r","issue":7}; m=dict(base,status="merged",merge_sha="b"*40,merged_at="2026-12-07T00:00:00Z",done_at="2026-12-07T00:00:01Z"); r={"merged":m,"other-run":dict(m,run_id="0"*16),"attempted":dict(base,status="stopped",merge_attempted=True,reason="interrupted after the merge call started")}[kind]; json.dump(r,open(path,"w"))' "$C/.claude/.idd/state/idd-all-result-7.json" "$1" "$SHA" "$C/.claude/.idd/state/idd-all-run-7.json"; }
+pr_scenario earlier-merged; earlier_result merged; cp "$C/.claude/.idd/state/idd-all-result-7.json" "$S/result-before.json"; run_stage
+assert_exit "an earlier merge of this run: run exits 0" 0 "$RC"
+assert_eq "an earlier merge of this run: answers merged with the merge it recorded" "merged|bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" "$(printf '%s' "$OUT" | field status)|$(printf '%s' "$OUT" | field merge_sha)"
+assert_eq "an earlier merge of this run: asks GitHub to merge nothing" "0" "$(merged_calls)"
+assert_true "an earlier merge of this run: the result is as it was" 'cmp -s "$S/result-before.json" "$C/.claude/.idd/state/idd-all-result-7.json"'
+pr_scenario earlier-attempted-merged; earlier_result attempted
+printf '{"state": "MERGED", "mergeCommit": {"oid": "%s"}, "mergedAt": "2026-12-07T00:00:00Z", "headRefOid": "%s"}' "$(printf 'c%.0s' $(seq 1 40))" "$SHA" > "$S/gh/earlier-pr.json"
+run_stage
+assert_exit "a merge started by this run and interrupted, merged at the verified commit: run exits 0" 0 "$RC"
+assert_eq "a merge started by this run and interrupted: answers merged with GitHub's merge commit" "merged|cccccccccccccccccccccccccccccccccccccccc" "$(printf '%s' "$OUT" | field status)|$(printf '%s' "$OUT" | field merge_sha)"
+assert_eq "a merge started by this run and interrupted: asks GitHub to merge nothing" "0" "$(merged_calls)"
+assert_eq "a merge started by this run and interrupted: the result says merged, with when it was merged" "merged|2026-12-07T00:00:00Z" "$(field status < "$C/.claude/.idd/state/idd-all-result-7.json")|$(field merged_at < "$C/.claude/.idd/state/idd-all-result-7.json")"
+pr_scenario earlier-attempted-open; earlier_result attempted
+printf '{"state": "OPEN", "mergeCommit": null, "mergedAt": null, "headRefOid": "%s"}' "$SHA" > "$S/gh/earlier-pr.json"
+run_stage
+assert_eq "a merge started by this run that did not happen (the PR is open): goes through its checks and merges" "merged|1" "$(printf '%s' "$OUT" | field status)|$(merged_calls)"
+pr_scenario earlier-other-run; earlier_result other-run; run_stage
+assert_eq "a merged result of another run: not answered from (the run merges anew, with its own merge commit)" "1|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "$(merged_calls)|$(printf '%s' "$OUT" | field merge_sha)"
+pr_scenario earlier-unreadable; earlier_result attempted; echo 1 > "$S/gh/earlier-pr.rc"; cp "$C/.claude/.idd/state/idd-all-result-7.json" "$S/result-before.json"; run_stage
+unconfirmed_case "a merge started by this run, the PR unreadable now" "it may be merged"
+assert_true "a merge started by this run, the PR unreadable now: the result is as it was" 'cmp -s "$S/result-before.json" "$C/.claude/.idd/state/idd-all-result-7.json"'
+pr_scenario earlier-full; report_corrections; printf 'cp "%s" "%s"\n' "$C/.claude/.idd/state/idd-all-result-7.json" "$S/during.json" > "$S/gh/on-merge.sh"; run_stage
+FIRST_URL=$(printf '%s' "$OUT" | field verify_url)
+rm -f "$S/gh/on-merge.sh"; cp "$S/during.json" "$C/.claude/.idd/state/idd-all-result-7.json"
+printf '{"state": "MERGED", "mergeCommit": {"oid": "%s"}, "mergedAt": "2026-12-07T00:00:00Z", "headRefOid": "%s"}' "$(printf 'c%.0s' $(seq 1 40))" "$SHA" > "$S/gh/earlier-pr.json"
+run_stage
+assert_exit "a merge found after an interruption: run exits 0" 0 "$RC"
+assert_true "a merge found after an interruption: the first run named a verify report" '[ -n "$FIRST_URL" ] && [ "$FIRST_URL" != "None" ]'
+assert_eq "a merge found after an interruption: answers merged with the verify report and the proposed correction of the result written before the merge" "merged|$FIRST_URL|1|1" "$(printf '%s' "$OUT" | field status)|$(printf '%s' "$OUT" | field verify_url)|$(printf '%s' "$OUT" | field proposed_corrections)|$(merged_calls)"
+pr_scenario earlier-no-merge-commit; earlier_result attempted
+printf '{"state": "MERGED", "mergeCommit": null, "mergedAt": "2026-12-07T00:00:00Z", "headRefOid": "%s"}' "$SHA" > "$S/gh/earlier-pr.json"
+cp "$C/.claude/.idd/state/idd-all-result-7.json" "$S/result-before.json"; run_stage
+unconfirmed_case "a merge started by this run, merged at the verified commit without a merge commit yet" "no merge commit yet"
+assert_eq "a merge without a merge commit yet: asks GitHub to merge nothing" "0" "$(merged_calls)"
+assert_true "a merge without a merge commit yet: the result is as it was" 'cmp -s "$S/result-before.json" "$C/.claude/.idd/state/idd-all-result-7.json"'
+pr_scenario earlier-second-read; earlier_result attempted
+printf '{"state": "MERGED", "mergeCommit": null, "mergedAt": "2026-12-07T00:00:00Z", "headRefOid": "%s"}' "$SHA" > "$S/gh/earlier-pr-1.json"
+printf '{"state": "MERGED", "mergeCommit": {"oid": "%s"}, "mergedAt": "2026-12-07T00:00:00Z", "headRefOid": "%s"}' "$(printf 'd%.0s' $(seq 1 40))" "$SHA" > "$S/gh/earlier-pr-2.json"
+run_stage
+assert_eq "a merge whose merge commit GitHub gives at the second read: answers merged with it and asks GitHub to merge nothing" "0|merged|dddddddddddddddddddddddddddddddddddddddd|0" "$RC|$(printf '%s' "$OUT" | field status)|$(printf '%s' "$OUT" | field merge_sha)|$(merged_calls)"
+pr_scenario earlier-other-pending; python3 -c 'import json,sys; json.dump({"status":"merge-unconfirmed","merge_attempted":True,"pr":9,"pr_url":"https://example.test/pr/9","verified_sha":sys.argv[2],"run_id":"0"*16,"interaction":"unattended","repo":"o/r","issue":7},open(sys.argv[1],"w"))' "$C/.claude/.idd/state/idd-all-result-7.json" "$SHA"
+printf '{"state": "MERGED", "mergeCommit": {"oid": "%s"}, "mergedAt": "2026-12-07T00:00:00Z", "headRefOid": "%s"}' "$(printf 'e%.0s' $(seq 1 40))" "$SHA" > "$S/gh/earlier-pr.json"
+run_stage
+assert_eq "merge-unconfirmed of another run, merged at its commit: answers merged, closes true, merges nothing" "0|merged|True|0" "$RC|$(printf '%s' "$OUT" | field status)|$(printf '%s' "$OUT" | field closes)|$(merged_calls)"
+pr_scenario earlier-other-pending-open; python3 -c 'import json,sys; json.dump({"status":"merge-unconfirmed","merge_attempted":True,"pr":9,"verified_sha":sys.argv[2],"run_id":"0"*16,"repo":"o/r","issue":7},open(sys.argv[1],"w"))' "$C/.claude/.idd/state/idd-all-result-7.json" "$SHA"
+printf '{"state": "OPEN", "mergeCommit": null, "mergedAt": null, "headRefOid": "%s"}' "$SHA" > "$S/gh/earlier-pr.json"
+run_stage
+assert_eq "merge-unconfirmed of another run, the PR open: goes through its checks and merges" "merged|1" "$(printf '%s' "$OUT" | field status)|$(merged_calls)"
+pr_scenario earlier-answered-none; earlier_result merged; run_stage
+assert_eq "merged by this run, answered to no token: answers merged, closes true" "merged|True" "$(printf '%s' "$OUT" | field status)|$(printf '%s' "$OUT" | field closes)"
+pr_scenario earlier-other-repo; earlier_result merged
+OUT=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" run --cwd "$C" --repo x/y --issue $N --ci-timeout 0.5 --ci-grace 0 2> "$S/err"); RC=$?
+assert_eq "merged by this run, run given another --repo: does not answer merged from it" "3|stopped" "$RC|$(printf '%s' "$OUT" | field status)"
+assert_eq "merged by this run, run given another --repo: and the result says merged as before" "merged" "$(field status < "$C/.claude/.idd/state/idd-all-result-7.json")"
+# spec-example: idd-all-rest / a result that may record a merge is kept
+pr_scenario kept-reset; printf '{"status": "merge-unconfirmed", "merge_attempted": true, "pr": 9}\n' > "$C/.claude/.idd/state/idd-all-result-7.json"; cp "$C/.claude/.idd/state/idd-all-result-7.json" "$S/res-before.json"
+python3 "$CS" reset --cwd "$C" --issue $N > /dev/null 2>&1
+require "a result that may record a merge: reset keeps it" cmp -s "$S/res-before.json" "$C/.claude/.idd/state/idd-all-result-7.json"
+assert_true "a result that may record a merge: and the run of the issue" '[ -f "$C/.claude/.idd/state/idd-all-run-7.json" ]'
+pr_scenario kept-init; printf '{"status": "merge-unconfirmed", "merge_attempted": true, "pr": 9}\n' > "$C/.claude/.idd/state/idd-all-result-7.json"; cp "$C/.claude/.idd/state/idd-all-result-7.json" "$S/res-before.json"
+cp "$C/.claude/.idd/state/idd-all-run-7.json" "$S/run-before.json"
+init_state PR 2> "$S/init.err"
+assert_exit "a result that may record a merge: init writes no run state and exits 3 (r17 #2)" 3 "$?"
+require "a result that may record a merge: init keeps it" cmp -s "$S/res-before.json" "$C/.claude/.idd/state/idd-all-result-7.json"
+assert_true "a result that may record a merge: and the run it goes with is as it was" 'cmp -s "$S/run-before.json" "$C/.claude/.idd/state/idd-all-run-7.json"'
+assert_grep "a result that may record a merge: init says to settle it with run first" "settle it first: run close-stage.py run here" "$(cat "$S/init.err")"
+pr_scenario kept-reset-unreadable; printf 'not json' > "$C/.claude/.idd/state/idd-all-result-7.json"
+python3 "$CS" reset --cwd "$C" --issue $N > /dev/null 2>&1
+assert_eq "a result that cannot be read: reset keeps it" "not json" "$(cat "$C/.claude/.idd/state/idd-all-result-7.json" 2> /dev/null)"
+pr_scenario removed-reset; earlier_result merged
+python3 "$CS" reset --cwd "$C" --issue $N > /dev/null 2>&1
+assert_true "a merged result: reset removes it" '[ ! -e "$C/.claude/.idd/state/idd-all-result-7.json" ]'
+pr_scenario earlier-pending-other-repo; python3 -c 'import json,sys; json.dump({"status":"merge-unconfirmed","merge_attempted":True,"pr":9,"verified_sha":sys.argv[2],"run_id":"0"*16,"repo":"x/y","issue":7},open(sys.argv[1],"w"))' "$C/.claude/.idd/state/idd-all-result-7.json" "$SHA"
+cp "$C/.claude/.idd/state/idd-all-result-7.json" "$S/result-before.json"; run_stage
+unconfirmed_case "a pending result of another repository" "x/y"
+assert_true "a pending result of another repository: the result is as it was" 'cmp -s "$S/result-before.json" "$C/.claude/.idd/state/idd-all-result-7.json"'
+pr_scenario earlier-no-state; earlier_result attempted
+printf '{"state": null, "mergeCommit": null, "mergedAt": null, "headRefOid": "%s"}' "$SHA" > "$S/gh/earlier-pr.json"
+cp "$C/.claude/.idd/state/idd-all-result-7.json" "$S/result-before.json"; run_stage
+unconfirmed_case "a pending result, the PR read without a state" "neither merged nor not merged"
+assert_true "a pending result, the PR read without a state: the result is as it was" 'cmp -s "$S/result-before.json" "$C/.claude/.idd/state/idd-all-result-7.json"'
+pr_scenario earlier-not-json; printf 'not json' > "$C/.claude/.idd/state/idd-all-result-7.json"; cp "$C/.claude/.idd/state/idd-all-result-7.json" "$S/result-before.json"; run_stage
+unconfirmed_case "a result that cannot be read" "cannot be read"
+assert_eq "a result that cannot be read: asks GitHub to merge nothing" "0" "$(merged_calls)"
+assert_true "a result that cannot be read: the result is as it was" 'cmp -s "$S/result-before.json" "$C/.claude/.idd/state/idd-all-result-7.json"'
+pr_scenario earlier-partial-run-id; printf 'cp "%s" "%s"\n' "$C/.claude/.idd/state/idd-all-result-7.json" "$S/during.json" > "$S/gh/on-merge.sh"; run_stage
+assert_eq "the result written before the merge call names the run" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["run_id"])' "$C/.claude/.idd/state/idd-all-run-7.json")|True" "$(field run_id < "$S/during.json")|$(field merge_attempted < "$S/during.json")"
 
 print_summary close-stage

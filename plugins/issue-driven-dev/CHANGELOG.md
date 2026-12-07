@@ -7,6 +7,139 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`/idd-all` with no issue runs every open issue that is ready (#478).** **BREAKING**: `/idd-all` without a
+  positional argument no longer asks whether to create an issue or pick one. It starts a run over the open
+  issues of the repository, one at a time, each through the unchanged single-issue pipeline; the single word
+  `rest` does the same. `scripts/rest-queue.py` reads every open issue in one paginated query and puts each in
+  exactly one of nine classes by an ordered table: opened, last edited or commented on by an account without
+  write access (a body that was edited by an account GitHub does not return counts as that), tracker label,
+  a body GitHub does not render (`unreadable`), an unanswered clarity question, parked, blocked, a meeting
+  Diagnosis, already verified, or candidate. Only candidates run, those with a Diagnosis first and then the
+  others, each by ascending issue number. The judgements are the existing ones (`lib/actionability.sh`,
+  `lib/intent.py`, `lib/ghread.py`); a read that fails or is incomplete ends the command without a list, while
+  one issue whose body has text and no rendering (one HTML comment is enough) is listed as `unreadable` and
+  does not hold back the others. The helper keeps the state of the run in
+  `.claude/.idd/state/idd-all-rest.json`: an issue is recorded when it is handed out and is attempted once per
+  run, the open issues are re-read after every issue (so an issue opened during the run is picked up), the
+  outcome of an issue is read from GitHub, and a run whose last activity is less than 24 hours old is unfinished:
+  `start` refuses it with exit 4 (a session may be running it) unless it is given `--take-over`, which resumes it. An issue that already has a pull request or a branch, on GitHub or as a local
+  `idd/N` branch, is not taken over: it is recorded as existing work, with that pull request or branch as the
+  reason (taking such work over is #566). Rest mode runs on the PR path only: with `--no-pr`,
+  `pr_policy: never`, or a path downgraded because the ralph-loop plugin is missing, `start` refuses to begin
+  (#583). A run starts at the top of its repository and nowhere else. Each issue runs in a directory of its own:
+  `next` makes a clone at `<top>/.claude/worktrees/rest-<N>/` from the URL of `origin` that `start` stored (a repository of its own, not a git
+  linked worktree, in which the Spectra CLI would write into the main working tree), carries over `user.name` and
+  `user.email` and nothing else, writes a mark into its git directory, and prints the directory. The clone is made
+  in a temporary folder of its own name, recorded before it is made, in the folder of the directories, which `next`
+  holds open (a folder or a link swapped in before the clone starts receives nothing; one swapped in while git runs is
+  found afterwards and the issue is stopped), and moved to its place by a move that replaces
+  nothing there, an empty folder included (`renameatx_np` / `renameat2`), so that a clone that fails, and git's clean-up
+  of it, touch nothing else; a temporary folder that is left is named in the report. A state copied from another
+  working tree that names a directory of its run is not used.
+  The skill takes the directory from `rest-queue.py where` (it is not pasted into a command), changes the shell to
+  it and runs the single-issue pipeline there, after `rest-queue.py here` has confirmed that it is the directory the
+  run made for that issue and is bound to it (its mark, the fetch and push URLs git reports for its `origin`, and git
+  taking it for the top of its working tree, as `next` left it), that the token
+  is the run's, and that the shell is really there (`here` runs in a command of its own before each phase that
+  writes by the shell's directory or pushes; when the shell did not keep its directory, the run stops; a shell
+  that is reset between two tool calls of one phase is a known limitation the maintainer accepted). One session
+  runs a run: `start` prints a token once and keeps only its digest, every other command of the run requires it,
+  and so do `close-stage.py init` and `run` for an issue of the run; a session that was taken over with
+  `start --take-over` gets exit 4 and ends its invocation, and the close stage does not merge for it (it checks the
+  token when it starts and again, holding the lock of the run, right before the merge, and makes each of its own writes
+  for the issue holding that lock; a run that was stopped is not merged; a take-over after the merge returned leaves
+  the closing to the session that merged; `gate` and `next` of the verify stop modes (#595) take `--rest-token` too and
+  record a round or a fix answer of a rest issue only with the run's token). `close-stage.py reset` and `run` write
+  and remove nothing for an issue of a rest run without the run's token, and an issue of a rest run runs on the PR
+  path only. The close stage finds the rest run of an issue from anywhere in that run's working tree or in the
+  directory of any of its issues. An unfinished run of another repository is replaced only with `--take-over`
+  (repository names are compared without letter case). The existing-work check reads `origin` in a repository of
+  its own in the state folder (`rest-check.git`): the repository the run was started in is not fetched. The working tree the
+  run was started in is not used: it can be on any branch, with changes, and a person or another session can go on
+  working in it; rest mode writes there at three places only (the run state, the folder of the directories, the
+  local exclude file) and fetches nothing, every git command runs without optional locks so that reading it does not rewrite its index,
+  and a check lists that repository before `start` and after `report` for every ending. Rest mode removes no
+  directory: `record` records the outcome and does nothing to the directory, and the report names every directory
+  for a person to delete (it may hold commits that were not pushed), printing every path as it is. The commands that write the run state hold a
+  lock: a second session waits up to 30 seconds, then exits 4, and the skill ends that invocation without stopping
+  the run. A directory belongs to the run of the working tree it is below (`R/.claude/worktrees/rest-<N>`); the close
+  stage takes `--rest-root` and stays at verified when that run can no longer be found. `next`
+  asks the existing-work check itself and hands an issue out only when the check says `clear`: a lookup that could
+  not be completed keeps the issue back. Step 0.5 of the single-issue flow now creates the issue's branch with
+  `git checkout --no-overwrite-ignore`, so that a file git ignores locally is not written over when
+  `origin/<default>` tracks it; this one change applies to every `/idd-all` run on the PR path, not only to rest
+  mode (the other plain checkouts of the pipeline are #587). An issue that stops does not stop the run. The run stops as a whole only when
+  `next` or `record` cannot read GitHub or git, cannot write the state or cannot make the directory of an
+  issue, or the user interrupts; a `start` that cannot read the open issues, or that finds the run state would
+  not be ignored by git, begins no run and is reported as it is. `start` prints the list (issue numbers only) before anything runs and `report` prints one report
+  at the end: closed, stopped with the reason, waiting for a person with every open question in full, and not
+  run by class; an issue the run attempted is named once, with what happened to it and the questions it now
+  waits on, and the report says that
+  a verified issue continues when it is named, that an issue stopped with existing work is left for a person,
+  which directory holds it, and what a person can do with it (go on in it, or delete it; a test deletes
+  it and sees a later run hand the issue out again). `--review` is stored in the run state: a resumed run can add it and cannot drop it, `next` prints
+  it with every issue, `close-stage.py init` refuses to record review as off for an issue such a run has in
+  flight, and `close-stage.py run` stops at verified for such an issue whatever its record says. This also
+  holds for a run that names an issue (`/idd-all #N`) while a rest run is unfinished at the same `--cwd`: end
+  the rest run first. The close stage of an issue runs in its directory and is told the run
+  by `close-stage.py init --rest-root`; run where the rest run was started for an issue that runs elsewhere, it refuses,
+  and a run state that cannot be read (a symbolic link or a FIFO included, decided in one place,
+  `scripts/lib/reststate.py`) stops it at verified; `close-stage.py rest-review` prints what the rest run says
+  about an issue. The run state is version 7: a state file of an earlier
+  version, or one that cannot be read, that was written in the last 24 hours makes `start` stop instead of
+  starting a new run in its place; delete it when no rest run is going on. The account that runs a run needs write
+  access to the repository. What the plugin writes into a repository, and how rest mode treats each location, is
+  listed in `references/working-tree-writers.md`. The classification knows every flag the single-issue
+  pipeline reads (`--stop <mode>` and `--keep-branch` included; a test compares the two lists). `rest` with another
+  positional argument, `--in-chain` without an issue, an unknown `--` flag (also in a call that names an
+  issue: it used to be ignored), `--cwd` without a path, an empty argument and the single word `last` (it is not
+  a mode, and is no longer taken as the title of a new issue) are refused. **If you scheduled or looped a bare
+  `/idd-all`** (`/schedule … /idd-all`, `/loop /idd-all`): that call used to stop at a question and now runs
+  the whole backlog unattended; add the issue number unless that is what you want. The same holds when the model
+  calls `/idd-all` without an issue on its own. Spec: capability `idd-all-rest`.
+  What a rest run does not guard against is a closed list of six (the maintainer's decisions): a path that another
+  process replaces while a command of the run is running (the clone included; the issue is then stopped and its
+  reason names the temporary folder that holds the clone), and a git variable that names a repository location
+  (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY`,
+  `GIT_ALTERNATE_OBJECT_DIRECTORIES`), which `start` refuses; a child process that outlives a command of the run that was
+  ended from outside; `IDD_STOP_LOG` set after `start`; and, between two commands, a change to the git configuration
+  of the directory of an issue, or that folder moved, replaced, restored or linked at its place (each command still
+  checks what it can and refuses what it finds); and a take-over while the earlier session still runs a phase of an
+  issue (a person makes sure it has stopped first). Every writer of the close stage, and `here` and `where`,
+  decide by one function (`reststate.may_write`, a table of seven rows over the facts of the folder: the mark of the
+  clone, which now names its run, its place, the run, the hand-out, the token, the record), so that a clone it finds
+  moved, copied or replaced, or another issue named inside a clone, is refused. A result that may
+  record a merge (`merge-unconfirmed`, or one that cannot be read) is kept by `init`, `reset` and `run` until `run`
+  settles it by its pull request (`close-stage.py run` without a token settles it also after the run ended); a merge
+  is closed by the session it was answered to first (`closes`), and only when that claim was written. `next` checks
+  the push URL git gives a clone at its place before it hands it out, stores the URLs of origin as git gives them
+  there, and records the folder's device and inode, so that a copy put back at the place is another folder. The mark and the place are
+  each decided, and a write goes on only when both let it. The close of a merge is claimed once under the run's lock,
+  and the clean-up and `init` keep a merge another session closes, and the run record with a result they keep. In
+  rest mode the branch of an issue is pushed, and its pull request opened or refreshed, by `close-stage.py push`, which
+  decides, checks origin, pushes only `idd/N…` without tags or submodules and writes the pull request in one command
+  under the lock; it takes the token of the run, and refuses a repository inside the directory of an issue. A state of
+  a run that is there but cannot be read lets no write through. `init` keeps a result that may record a merge with
+  the run it goes with; a merged answer says whose its close is (`claim`: mine, other, or unwritten). `start` also refuses an `origin` whose fetch or push
+  URL does not name the repository (the close stage's check, now one function in `lib/ghread.py`) and an
+  `IDD_STOP_LOG` inside the working tree (a relative one too, and the default file when it is unset), and writes its
+  state only after its output was written. A token given for the directory of an issue whose run has ended or cannot
+  be read is refused; `init` compares the token before the review flag, and looks at the place first: in the directory
+  a rest run made for an issue it writes nothing without that run's token, `--rest-root none` included, and exits 4
+  before any usage error. The close stage compares the directory of an issue as a folder (device and inode), so
+  another spelling of it, or a folder below it, is refused the same way; a run is there while its state is, however
+  long ago it last wrote (its token holds, and a command without one is refused). `close-stage.py place` checks the
+  place alone, and `idd-all` runs it before it writes the unattended marker of a run that names an issue. `close-stage.py reset --finish yes` is the whole clean-up of an issue in one command under the run's
+  lock (run state, result, gate answer, unattended marker), and rest mode uses it in place of separate steps.
+  `close-stage.py run` finds a merge its own run already made (an interrupted close stage run again) instead of
+  stopping on it; the result written before the merge call holds the verify report and the proposed corrections, a
+  result is written in one step, and a result that cannot be read is kept. `where` and `here` report a directory that is gone or no longer bound, and the issue is recorded
+  as stopped.
+- `lib/intent.py` has `open_clarity_rows`, which returns every open clarity row of an issue body;
+  `open_clarity_row` returns the first of them, so the close stage reads a body as before (#478).
+
 ## [5.0.0] - 2026-12-05
 
 Ships #644 (BREAKING), and #602, #603, #607, #598, #611 and #623.

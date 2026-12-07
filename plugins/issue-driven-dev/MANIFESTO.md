@@ -143,7 +143,7 @@ Foresay 的「Read-Only for Humans」在 IDD 落成一條具體的 cross-skill �
 理由：當 AI 已經能列出選項，請 user 從白紙寫答案是把 enumeration 的認知負擔推回給人。人**挑選**比**articulate**更確定、更快，也更能讓 AI 的「我理解的選項空間」攤開受檢（misframe 一眼可抓）。
 
 - **Scope**：限**決策 / 澄清點**，不含純資訊提示、進度回報、status 輸出（那些不是決策，不 render 選項）。
-- **Unattended**：unattended 模式（無人在場，如 `/idd-all --pr`、`/loop`；經 `UNATTENDED MODE` directive 通知 sub-skill）下不 block —— 套用該 skill 既有的 unattended 慣例：取**安全的 non-blocking 預設**（無人可挑時最保守、能繼續的選項，**未必**等於給人看的推薦項）並寫 audit trail。例：Layer V unattended 取 `proceed anyway`（而非 max_score 5/6 時需要人的推薦項 `clarify` / `escalate`）。
+- **Unattended**：unattended 模式（無人在場，如 `/idd-all #N --pr`、`/loop`；經 `UNATTENDED MODE` directive 通知 sub-skill）下不 block —— 套用該 skill 既有的 unattended 慣例：取**安全的 non-blocking 預設**（無人可挑時最保守、能繼續的選項，**未必**等於給人看的推薦項）並寫 audit trail。例：Layer V unattended 取 `proceed anyway`（而非 max_score 5/6 時需要人的推薦項 `clarify` / `escalate`）。
 - **既有 instance**：`idd-diagnose` Step 3.4 Layer V D.1（vagueness `clarify now` render 候選詮釋）是這條 doctrine 的一個 application；doctrine 是 single source of truth，D.1 引用它而非另立規則。
 
 > **觸發事件（#190）**：一次 `idd-diagnose` batch 收尾時，AI 用**散文**列了 4 個待 stakeholder 拍板的決策、反問「要不要做成選項」。User：「需要 clarify 的部分，與其要我說，不如給我幾個選擇我比較確定。」散文列決策 = choice-first 沒在 Layer V 以外 fire。本 doctrine 把它從「AI 自覺」升為跨 skill 規範。
@@ -184,7 +184,7 @@ Guardrails 是 mandatory，不是 skipped（`idd-all` Phase 5c，全部在 `scri
 
 **auto-merge ≠ auto-close** —— merge 之後 `idd-close` 照跑（closing summary 是 audit artifact，不可省）；idd-all 帶 `ORCHESTRATED BY /idd-all` 指示呼叫它，停點取預設。
 
-這條路原本交給 #37 的 bulk-solve autopilot；#37 以 not planned 結案，#392 把它做進 `idd-all` 本身。
+這條路原本交給 #37 的 bulk-solve autopilot；#37 以 not planned 結案，#392 把它做進 `idd-all` 本身。#37 剩下的另一半（不帶 issue 就逐張跑每一張可以跑的 open issue）由 #478 做成 `idd-all` 的 rest mode：哪些 issue 會跑由 `scripts/rest-queue.py` 的判定表決定，每一張仍然各自過上面的 guardrail。
 
 自動化 caller（`/loop`、`/goal`（native，v2.1.139+）、`ralph-loop`、外部 CI）不需要自己 merge：`/idd-all` 會做，而且只在上面的 guardrail 全過時做。caller 看到 Phase 6 的 `Stopped:`，代表某一道沒過 —— 那不是 merge 的訊號，也不該繞過它自己 `gh pr merge`。
 

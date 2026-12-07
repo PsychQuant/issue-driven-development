@@ -1,0 +1,1868 @@
+# idd-all-rest Specification
+
+## Purpose
+
+`/idd-all` invoked without an issue runs every open issue of the repository that is ready (a candidate) through the single-issue pipeline, one at a time, on the PR path. This capability defines which invocations select that mode, how open issues are classified and ordered, how a run records what it tried, when a run stops as a whole, and what it reports.
+
+## Requirements
+
+### Requirement: Rest mode is selected by a closed list of argument forms
+
+`scripts/rest-queue.py args -- <argv>` SHALL classify an `/idd-all` invocation as `rest`, `other` or `refuse` and print one JSON line with the key `mode` (and `reason` for `refuse`). It SHALL exit 0 for `rest` and `other`, and 1 for `refuse`.
+
+Flags are `--pr`, `--no-pr`, `--review`, `--in-chain`, `--keep-branch` (#644), `--cwd <path>`, `--cwd=<path>`, `--stop <mode>` and `--stop=<mode>` (#595). The value of `--cwd` and of `--stop` is never a positional argument, whatever it looks like; whether a `--stop` value is a mode is decided by Step 0.2 of `idd-all`, not here. Every other argument that does not begin with `--` is a positional argument. A flag the single-issue pipeline reads SHALL be a flag here as well: the classification runs first, and a flag it refuses never reaches the step that reads it. The classification is this closed list, first match wins:
+
+1. An argument that begins with `--` and is not a flag, `--cwd` or `--stop` without a value, or a positional argument that is empty or holds only white space → `refuse`.
+2. Two or more positional arguments of which at least one is exactly `rest` → `refuse`.
+3. No positional argument, or exactly one positional argument that is exactly `rest`: `refuse` when `--in-chain` is present, otherwise `rest`.
+4. Exactly one positional argument that is exactly `last` → `refuse`, with a reason that names `rest`. `last` is the word the request for this mode first used; it is not a mode and SHALL NOT be read as the description of a new issue.
+5. Anything else → `other`.
+
+`idd-all` SHALL run this classification before any other step. On `rest` it SHALL NOT ask which issue to run. On `refuse` it SHALL print the reason and the usage and do nothing else. On `other` its behaviour is unchanged.
+
+#### Scenario: no positional argument starts rest mode
+
+- **WHEN** `/idd-all` is invoked with no argument, or with flags only
+- **THEN** the classification is `rest` and no question about which issue to run is asked
+
+#### Scenario: a mistyped flag does not start a run
+
+- **WHEN** `/idd-all` is invoked with an argument that begins with `--` and is not one of the flags
+- **THEN** the classification is `refuse` and nothing runs
+
+#### Scenario: the word last does not open an issue
+
+- **WHEN** `/idd-all` is invoked with the single argument `last`
+- **THEN** the classification is `refuse` and the reason tells the user to use `rest` or no argument
+
+##### Example: argument forms
+
+| argv | mode | Notes |
+| ---- | ---- | ----- |
+| (empty) | rest | no positional argument |
+| `rest` | rest | the reserved word alone |
+| `--pr` | rest | flags only |
+| `--review --cwd /tmp/x` | rest | flags only, `--cwd` consumes its value |
+| `rest --no-pr` | rest | reserved word with a flag |
+| `rest #12` | refuse | `rest` with another positional argument |
+| `#12 rest` | refuse | order does not matter |
+| `--in-chain` | refuse | chain-internal flag without an issue |
+| `rest --in-chain` | refuse | chain-internal flag without an issue |
+| `--reveiw` | refuse | unknown flag |
+| `--cwd` | refuse | flag without its value |
+| an empty argument | refuse | nothing to classify |
+| an argument of two spaces | refuse | white space only |
+| `last` | refuse | not a mode; the reason names `rest` |
+| `last --pr` | refuse | the same with a flag |
+| `#12` | other | one issue |
+| `#12 #13` | other | explicit batch |
+| `Rest` | other | the reserved word is case-sensitive |
+| `rest in peace` given as one argument | other | not exactly `rest` |
+| `last call for papers` given as one argument | other | not exactly `last` |
+| `#12 --in-chain` | other | chain call with an issue |
+| `#12 --keep-branch` | other | one issue, keeping its branch after the merge |
+| `#12 --stop early` | other | one issue with a stop mode; `early` is the value of `--stop` |
+| `--stop exhaustive-all` | rest | flags only, `--stop` consumes its value |
+| `--stop=early rest` | rest | the reserved word with a stop mode |
+| `--stop rest` | rest | `rest` is the value of `--stop`, not a positional argument |
+| `--stop` | refuse | flag without its value |
+| `#12 --stop --review` | refuse | `--stop` is followed by a flag, not by a value |
+
+
+<!-- @trace
+source: idd-478-fix12c
+updated: 2026-12-06
+code:
+  - plugins/issue-driven-dev/references/pr-flow.md
+  - plugins/issue-driven-dev/CLAUDE.md
+  - plugins/issue-driven-dev/references/usecase-routing.md
+  - plugins/issue-driven-dev/scripts/lib/stopmode.py
+  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/scripts/spec-change.py
+  - plugins/issue-driven-dev/.claude-plugin/plugin.json
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - .claude-plugin/marketplace.json
+  - plugins/issue-driven-dev/scripts/rest-queue.py
+  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
+  - plugins/issue-driven-dev/references/spec-wrapper.md
+  - docs/commands.md
+  - plugins/issue-driven-dev/scripts/lib/reststate.py
+  - plugins/issue-driven-dev/scripts/stop-mode-log.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - README.md
+  - plugins/issue-driven-dev/skills/idd-clarify/SKILL.md
+  - plugins/issue-driven-dev/README.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/fake-gh.py
+  - plugins/issue-driven-dev/scripts/tests/idd-all-phase4-count/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-change/test.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/tables_check.py
+  - plugins/issue-driven-dev/scripts/tests/stop-mode-log/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-stage/run_parallel.py
+  - plugins/issue-driven-dev/scripts/tests/skill-arg-parsing/test.sh
+  - plugins/issue-driven-dev/scripts/tests/merge-and-close-contract/test.sh
+-->
+
+---
+### Requirement: Every open issue falls into exactly one class
+
+`rest-queue.py` SHALL put every open issue of the repository into exactly one of nine classes by this ordered table, first match wins:
+
+1. `outsider` — the account that opened the issue, the last editor of its body, or the author of any of its comments has no write access to the repository, or one of these accounts cannot be read. A comment by a bot account does not count, as in the close stage.
+2. `tracker` — the issue carries the label `north-star` or `epic`.
+3. `unreadable` — the body of the issue has text and GitHub returns no rendering of it that this helper can read.
+4. `needs-person` — the issue body shows at least one open clarity row.
+5. `parked` — the actionability gate puts the issue in its `parked` group.
+6. `blocked` — the actionability gate puts the issue in its `blocked` group.
+7. `meeting` — the latest trusted Diagnosis records the type `meeting`.
+8. `verified` — the first `Phase` line that GitHub's rendering of the body shows outside code blocks has the value `verified`.
+9. `candidate` — every other issue.
+
+Only `candidate` issues are run. The table SHALL be held as ordered data, and the classification SHALL be a pure function of these inputs: author has write access, last editor has write access, every commenter has write access, tracker label present, body rendering readable, open clarity row present, gate group (`actionable`, `parked`, `blocked`, `undiagnosed`), Diagnosis type is `meeting`, phase is `verified`.
+
+The input "last editor has write access" SHALL be true when the body was never edited (GitHub reports neither a last editor nor a time of a last edit), true when GitHub names the last editor and that account has write access, and false in every other case: a body that was edited by an account GitHub does not return is treated as edited by an account without write access.
+
+The three inputs about accounts SHALL be decided without reading the rendering of the body, so that an issue that holds text from an account without write access is `outsider` whatever its body renders to. For an issue whose body rendering is not readable, the inputs "open clarity row present" and "phase is `verified`" SHALL be false.
+
+An issue that an earlier run left at the phase `verified` is listed and not run: it stopped at the last point where a person decides, and it continues when a person names it. Running such issues again is not part of this capability.
+
+The judgements SHALL come from the existing implementations: open clarity rows from `scripts/lib/intent.py`, the gate group and the Diagnosis type from `scripts/lib/actionability.sh`, write access from `scripts/lib/ghread.py`, and the latest trusted Diagnosis from `scripts/lib/ghread.py`. `rest-queue.py` SHALL NOT contain a second implementation of any of them.
+
+#### Scenario: an issue opened by an account without write access is never run
+
+- **WHEN** an open issue was opened by an account without write access and would otherwise be a candidate
+- **THEN** its class is `outsider` and it is not in the run order
+
+#### Scenario: a comment by an account without write access keeps an issue out of the run
+
+- **WHEN** an open issue by a maintainer carries a comment by an account without write access, and would otherwise be a candidate
+- **THEN** its class is `outsider`, also when that comment is older than the comments the first read returned
+
+#### Scenario: an issue with an unanswered clarity question waits for a person
+
+- **WHEN** an open issue by a maintainer shows a clarity row whose status is `surfaced`
+- **THEN** its class is `needs-person` and it is not in the run order
+
+#### Scenario: an issue edited by an account that cannot be read is never run
+
+- **WHEN** the body of an open issue by a maintainer was edited and GitHub does not return the account that edited it
+- **THEN** its class is `outsider` and it is not in the run order
+
+#### Scenario: an issue an earlier run verified is listed, not run
+
+- **WHEN** the body of an open issue by a maintainer shows the phase `verified`, and none of the rules above it holds
+- **THEN** its class is `verified` and it is not in the run order
+
+##### Example: class precedence
+
+| author writes | editor writes | commenters write | tracker | readable | open clarity row | gate group | meeting | verified | class |
+| ------------- | ------------- | ---------------- | ------- | -------- | ---------------- | ---------- | ------- | -------- | ----- |
+| no | yes | yes | no | yes | no | actionable | no | no | outsider |
+| yes | no | yes | no | yes | no | actionable | no | no | outsider |
+| yes | yes | no | no | yes | no | actionable | no | no | outsider |
+| no | yes | yes | yes | yes | yes | parked | no | yes | outsider |
+| no | yes | yes | no | no | no | actionable | no | no | outsider |
+| yes | yes | yes | yes | yes | yes | blocked | no | no | tracker |
+| yes | yes | yes | yes | no | no | actionable | no | no | tracker |
+| yes | yes | yes | no | no | no | actionable | no | no | unreadable |
+| yes | yes | yes | no | no | no | blocked | yes | no | unreadable |
+| yes | yes | yes | no | yes | yes | blocked | no | yes | needs-person |
+| yes | yes | yes | no | yes | no | parked | yes | yes | parked |
+| yes | yes | yes | no | yes | no | blocked | no | yes | blocked |
+| yes | yes | yes | no | yes | no | actionable | yes | yes | meeting |
+| yes | yes | yes | no | yes | no | actionable | no | yes | verified |
+| yes | yes | yes | no | yes | no | actionable | no | no | candidate |
+| yes | yes | yes | no | yes | no | undiagnosed | no | no | candidate |
+
+##### Example: edited by an account that cannot be read
+
+- **GIVEN** three open issues opened by an account with write access: #5 was never edited, #6 was edited by an account with write access, and #7 was edited and GitHub returns no account for the editor
+- **WHEN** the list is produced
+- **THEN** #5 and #6 are candidates and #7 has the class `outsider`
+
+---
+### Requirement: Candidates run diagnosed first and then by issue number
+
+The run order SHALL contain exactly the `candidate` issues. Candidates whose gate group is `actionable` SHALL come before candidates whose gate group is `undiagnosed`, and within each of the two groups the order SHALL be ascending issue number. The `### Conflict Class` of a Diagnosis SHALL NOT influence the order.
+
+#### Scenario: diagnosed issues are run before undiagnosed ones
+
+- **WHEN** the candidates are a mix of diagnosed and undiagnosed issues
+- **THEN** every diagnosed candidate precedes every undiagnosed candidate
+
+##### Example: four candidates in run order
+
+- **GIVEN** candidates #9 (undiagnosed), #12 (actionable), #3 (undiagnosed) and #20 (actionable)
+- **WHEN** the list is produced
+- **THEN** the run order is 12, 20, 3, 9
+
+---
+### Requirement: The open issues are read completely or not at all
+
+`rest-queue.py` SHALL read all open issues with one paginated GraphQL query. For an issue that has more comments than the query returned, it SHALL read all comments of that issue before choosing its latest trusted Diagnosis; when that second read returns fewer comments than the query said the issue has, the read has failed. When any page fails, a response lacks an expected field, a permission read fails for a reason other than the account not being found, or an `actionability.sh` function reports misuse, the command SHALL exit with code 3, print one reason line on stderr, and SHALL NOT print a list on stdout.
+
+An issue whose body has text for which GitHub returns no rendering this helper can read is not a failed read, and neither is an issue whose rendering this helper fails to read for any other reason. The command SHALL give that issue the class `unreadable`, or `outsider` when the issue holds text from an account without write access, and SHALL classify and order every other issue as usual.
+
+#### Scenario: a failed page fails the whole command
+
+- **WHEN** the second page of the query fails
+- **THEN** the command exits non-zero and prints no list
+
+#### Scenario: one issue without a rendering does not hide the others
+
+- **WHEN** one open issue has a body that GitHub renders as nothing
+- **THEN** the command exits 0 and the run order holds the other candidates
+
+##### Example: second page fails
+
+- **GIVEN** a repository whose open issues span two pages, and the request for the second page exits 1
+- **WHEN** `rest-queue.py list --repo o/r --json` runs
+- **THEN** the exit code is not 0 and stdout is empty
+
+##### Example: Diagnosis older than the last 100 comments
+
+- **GIVEN** issue #7 with 130 comments, where the only trusted `## Diagnosis` comment is the 5th comment and its Complexity is `Simple`
+- **WHEN** the list is produced
+- **THEN** issue #7 has gate group `actionable`, not `undiagnosed`
+
+##### Example: a body GitHub renders as nothing
+
+- **GIVEN** open issues #5 (a plain candidate), #6 whose body is one HTML comment and whose rendering is the empty string, opened by an account with write access, and #7 with the same body, opened by an account without write access
+- **WHEN** `rest-queue.py list --repo o/r --json` runs
+- **THEN** the exit code is 0, #6 has the class `unreadable`, #7 has the class `outsider`, and the run order is 5
+
+##### Example: fewer comments than the issue has
+
+- **GIVEN** one open issue #5 for which the query reports 130 comments and returns the newest 100, and a second read of its comments that returns one comment
+- **WHEN** `rest-queue.py list --json` runs
+- **THEN** it does not exit 0, prints no list on stdout, and its reason line says that the comments of #5 could not be read completely
+
+---
+### Requirement: Each issue is attempted at most once per run
+
+`rest-queue.py next` SHALL re-read the open issues and hand out the first issue of the run order that this run has not handed out before, recording it in the run state as in flight at that moment. When no such issue exists it SHALL print `done`. While an issue is in flight and has no recorded outcome, `next` SHALL hand out that same issue again with `in_flight` true and SHALL NOT hand out another one. With it, `next` SHALL print the directory of that issue as `dir`, and as `branch` the branch that is checked out in that directory when it is a branch of that issue (`idd/<N>` or `idd/<N>-…`), or `null` otherwise.
+
+An issue opened after the run started SHALL be handed out by a later `next` when it is a candidate.
+
+`next` does not look at what the working tree at `--cwd` holds: the issue runs in a directory of its own (requirement "Each issue of a rest run runs in a directory of its own").
+
+Rest mode does not take over work that exists. Before it hands out a candidate, `next` SHALL ask three things, in this order, and SHALL hand the issue out only when none of them finds work. This list is closed.
+
+1. A local branch of that issue in the repository at `--cwd` (`idd/<N>` or `idd/<N>-…`): the reason is `existing work: local branch <name>`.
+2. A directory at the place of that issue's directory that this run did not record for it: the reason is `existing work: directory <path>`, followed by the statement that rest mode removes no directory and that a person is to look at it and delete it.
+3. The existing-work check of the single-issue pipeline (`scripts/check-existing-work.sh`), the only implementation of that question. `next` SHALL hand the issue out only when the verdict is `clear`. For `resume` and `blocked` the reason is `existing work: ` followed by the reason the check gave. For every other answer (the verdict `unknown`, a check that failed, an answer that cannot be read) the reason is `existing work: could not be determined` followed by what the check said: a lookup that was not completed does not show that there is no work.
+
+In each of these cases `next` SHALL record the issue as stopped with that reason and go on to the following candidate. When git cannot be asked, `next` SHALL exit with code 3.
+
+#### Scenario: an issue that stopped is not handed out again
+
+- **WHEN** an issue was handed out and recorded as stopped, and it is still an open candidate
+- **THEN** no later `next` of the same run hands it out
+
+##### Example: a spawned issue is picked up
+
+- **GIVEN** a run whose candidates are #5 and #9
+- **WHEN** #5 is handed out and recorded as stopped, then #9 is handed out and recorded as closed, and a new candidate #12 exists by then
+- **THEN** the three `next` results after the first are 9, 12 and `done`
+
+##### Example: the in-flight issue is repeated
+
+- **GIVEN** a run at `T` in which `next` handed out #5 and no outcome was recorded
+- **WHEN** `next` is called again
+- **THEN** it prints #5 with `in_flight` true, `dir` as `T/.claude/worktrees/rest-5`, `branch` as `null`, `review` as `no` and no `token`, and the run state still holds exactly one attempt
+
+##### Example: an issue with a local branch is recorded, not handed out
+
+- **GIVEN** a run whose candidates are #5 and #9, in a repository that has the local branch `idd/5-old`
+- **WHEN** `next` is called
+- **THEN** it hands out #9, the run state holds #5 as stopped with the reason `existing work: local branch idd/5-old`, and no directory was made for #5
+
+##### Example: the in-flight issue names its branch
+
+- **GIVEN** a run in which `next` handed out #5, no outcome was recorded, and the directory of #5 is on the branch `idd/5-x`
+- **WHEN** `next` is called again
+- **THEN** it prints #5 with `in_flight` true and `branch` as `idd/5-x`
+
+##### Example: existing work on GitHub is found by next
+
+| GitHub and `origin` hold for #5 | `next` | the reason recorded for #5 |
+| --- | --- | --- |
+| nothing | hands out #5 | — |
+| an open pull request #12 whose body has the line `Refs #5` | hands out #9 | begins with `existing work: ` and names pull request #12 |
+| a branch `idd/5-x` on `origin` with one commit of its own | hands out #9 | begins with `existing work: ` and names `idd/5-x` |
+| nothing, and the list of open pull requests cannot be read | hands out neither #5 nor #9 | begins with `existing work: could not be determined`, for #9 as well |
+
+- **GIVEN** a run whose candidates are #5 and #9, and GitHub and `origin` as the row says
+- **WHEN** `next` is called
+- **THEN** it does what the row says; when #5 is not handed out, no directory was made for it and the run state holds it as stopped with the reason of the row
+
+---
+### Requirement: The outcome of an issue is read from GitHub
+
+`rest-queue.py record --issue N` SHALL read the state of issue N from GitHub. It SHALL record the outcome `closed` when the issue is closed, and `stopped` otherwise. In both cases it SHALL keep the reason it was given: an issue that someone closed while its run reported a stop is closed, and the report still says what its run reported. An issue recorded as `stopped` without a reason gets the reason `no reason given`. The reason is given as `--reason TEXT` or, with `--reason-stdin`, on standard input; `stop` takes the same two forms. Giving both forms is a usage error. It SHALL accept only the issue that is in flight: for any other issue number it SHALL exit 1 and leave the run state unchanged.
+
+#### Scenario: a claimed close is not trusted
+
+- **WHEN** `record` is called for the in-flight issue and GitHub reports the issue as open
+- **THEN** the recorded outcome is `stopped`, whatever the caller believes
+
+##### Example: outcomes by issue state
+
+| issue state on GitHub | --reason | recorded outcome | recorded reason |
+| --------------------- | -------- | ---------------- | --------------- |
+| CLOSED | (none) | closed | (empty) |
+| CLOSED | `Stopped: /idd-close did not finish` | closed | `Stopped: /idd-close did not finish` |
+| OPEN | `verify gate: not_clean` | stopped | `verify gate: not_clean` |
+| OPEN | (none) | stopped | `no reason given` |
+
+##### Example: a reason on standard input is taken as it is
+
+- **GIVEN** a run in which #5 is in flight and open on GitHub
+- **WHEN** `record --issue 5 --reason-stdin` runs with the standard input ``it's `whoami` and $(touch made-by-the-reason)``
+- **THEN** the recorded reason is that text, and no file `made-by-the-reason` exists
+
+---
+### Requirement: A stopped issue does not stop the run and a stopped run hands out nothing
+
+An issue recorded as `stopped` SHALL NOT by itself end the run: the following `next` hands out the next issue. What the issue left is in its directory or on GitHub. `rest-queue.py stop` with a reason SHALL mark the whole run as stopped; every later `next` of that run SHALL print the stop reason and hand out nothing. `stop` SHALL drop a leading `rest-queue: ` from the reason: a reason line copied from this helper's own output then keeps its end, where the number of the paths it did not name stands.
+
+`idd-all` SHALL call `stop` in two cases only, and this list is closed: a `next` or a `record` of a run that exists exits with code 3 (GitHub, `gh` authentication or a helper could not be read, the run state could not be written, or the directory of an issue could not be made); or a `here` exits with code 1 because the current directory is not the directory of the issue (the shell does not keep its directory between commands, requirement "Each issue of a rest run runs in a directory of its own"). When `stop` itself exits with a code other than 0, `idd-all` SHALL go on to `report`. Apart from that `here`, exit codes 1 and 2 of `rest-queue.py` mean the call itself was wrong and are corrected, not treated as a stop; a `here` that exits 1 for another reason, or a `where` that exits 1, stops the issue (requirement "idd-all runs rest mode as a loop over the single-issue pipeline"). A `next` or `record` that exits 1 because no rest run is at the `--cwd` the run was started in means that the run has ended or was replaced: `idd-all` SHALL end the invocation without `stop` and without `report`. An interruption by the user leaves the run state in place.
+
+When the `start` that would begin a run exits with code 3, no run exists and there is nothing to stop or to report; a `start` that refuses the path of the invocation is one of these. `idd-all` SHALL relay the reason line that `start` printed and end, and SHALL NOT call `stop` or `report`. The same holds when that `start` would have resumed an earlier run: the state of the earlier run is left as it is, so that a later `start` resumes it.
+
+When `report` itself exits with a code other than 0, `idd-all` SHALL relay what `report` printed together with its reason line and end. It SHALL NOT call `stop` or `report` again.
+
+#### Scenario: one failing issue does not end the run
+
+- **WHEN** the first issue of a run is recorded as stopped
+- **THEN** the next `next` hands out the second issue
+
+#### Scenario: a failed start leaves no run behind
+
+- **WHEN** `start` cannot read the open issues and no run state existed before
+- **THEN** `start` exits 3, no run state file exists, and `stop` exits 1
+
+#### Scenario: a failed start leaves an earlier run as it was
+
+- **WHEN** `start` cannot read the open issues and the working tree holds the state of an unfinished run
+- **THEN** `start` exits 3, the state file is unchanged, and a later `start` resumes that run
+
+##### Example: stop ends the run
+
+- **GIVEN** a run with candidates #5 and #9, where #5 was recorded as stopped
+- **WHEN** `stop --reason "default branch could not be fast-forwarded"` is called and then `next`
+- **THEN** `next` prints `{"next": null, "stopped": "default branch could not be fast-forwarded"}` and #9 is not handed out
+
+##### Example: the skill reports a failed start directly
+
+- **GIVEN** the text of `skills/idd-all/SKILL.md`
+- **WHEN** the part of the rest section about stopping the whole run is read
+- **THEN** one line of it names the `start` that exits with code 3 before a run exists, and that line says to tell the user the reason and to call neither `stop` nor `report`
+
+##### Example: the skill ends when the report itself fails
+
+- **GIVEN** the text of `skills/idd-all/SKILL.md`
+- **WHEN** the part of the rest section about stopping the whole run is read
+- **THEN** one line of it names the `report` that exits with code 1 or 3, and that line says to pass on what was printed and to call neither `stop` nor `report` again
+
+##### Example: the skill goes on to the report when stop fails
+
+- **GIVEN** the text of `skills/idd-all/SKILL.md`
+- **WHEN** the part of the rest section about stopping the whole run is read
+- **THEN** one row names `next` and `record` exiting with code 3, and that row says to call `stop` with the reason line and, when `stop` itself fails, to go on to the end of the run
+
+##### Example: a reason copied from the helper keeps its end
+
+- **GIVEN** a run with candidate #5, and a reason line of this helper that is as long as its limit for a reason and ends with `and 2 more)`
+- **WHEN** `stop` is given `rest-queue: ` followed by that line, and then `next` and `report` run
+- **THEN** the stop reason that `next` prints and the one in the report both end with `and 2 more)`
+
+---
+### Requirement: Start prints the list and resumes an unfinished run
+
+`rest-queue.py start --path P --review yes|no` SHALL print the number of open issues, the issue numbers of every class, and the run order, before any issue is handed out. It SHALL print issue numbers only, no issue titles. The run order it prints SHALL hold only the candidates that have neither a local branch in the repository at `--cwd` (`idd/<N>` or `idd/<N>-…`) nor a directory at the place of their directory. The candidates that have one SHALL be printed on a line of their own, which says that they are recorded as existing work when their turn comes. `start` SHALL also say that a candidate with a pull request or a branch on GitHub is recorded as existing work when its turn comes. Every reason and every time it prints from the run state SHALL be on one line, without control characters and no longer than the helper's limit for a reason, whatever the state file holds. A path it prints from the run state is printed as it is, neither shortened nor with its white space folded; a state that holds a path with a character that cannot be printed as it is, is not a state this helper can use.
+
+`--cwd` SHALL be the top of its repository. `start` SHALL exit with code 3 before it writes anything, the state folder included, when the real path of `--cwd` is not the real path of the top of the repository that holds it, and its reason line SHALL name that top. It SHALL also exit with code 3, writing nothing, when the path of that top has a character that cannot be printed as it is (a control character, or a byte that is not UTF-8): the report names directories by their paths, and a path that cannot be shown exactly cannot be looked at and deleted. `next` SHALL refuse such a `--cwd` in the same way. The state of a run is then always where the directories of its issues show it: `R/.claude/worktrees/rest-<N>` belongs to the run whose state is below `R`.
+
+`P` is the path that `idd-all` resolved for this invocation. Rest mode runs on the PR path only: every issue runs on a branch of its own in a directory of its own, and what it leaves is handed over as a pull request. When `P` is not `PR`, `start` SHALL exit with code 3, write nothing, and print a reason line that says rest mode needs the PR path and names what a person can do: run the same command with `--pr`, in place of `--no-pr` when the command has it, and the other flags kept, install the ralph-loop plugin when its absence is what downgraded the path, or name the issues one at a time. The reason line SHALL NOT hold a complete `/idd-all` command line: a command copied from it would lose the flags of the invocation. A new run SHALL read the default branch of the repository from GitHub and store it in the run state together with the path; `next` makes every directory on that branch. A new run SHALL also store the URL of `origin` of the repository at `--cwd`, as git reports it there (`git remote get-url --all origin`), and SHALL exit with code 3 and begin no run when git reports none or more than one, or when a fetch or push URL of that `origin` does not name the repository given as `--repo` (`github.com/<owner>/<name>`, letter case aside, with or without `.git`: the same check, in one function, as the one the close stage makes before a merge; under the test suite an absolute local path stands for a URL of github.com when its last two names are `<owner>/<name>`): `next` makes every directory from that URL, whatever `origin` of that repository says later. A resumed run keeps the default branch and the URL it stored.
+
+When the working tree holds the state of a run of the same repository whose last recorded activity (start, hand-out, record or stop) is less than 24 hours old and that was not ended by `report`, the run is unfinished, and a session may be running it. `start` without `--take-over` SHALL then exit with code 4, change nothing, and say that an unfinished rest run is in this working tree, when it was last active, and that it is taken over with `start --take-over` when no other session runs it (requirement "The commands of one rest run do not overlap"). `start --take-over` SHALL resume it: the recorded attempts and a recorded stop are kept, and the attempts are not handed out again. Otherwise `start` SHALL begin a new run with no attempts, with or without `--take-over`. A state file whose start time cannot be read as a time, with an attempt that has no reason, without a stored default branch, a stored URL of `origin`, a stored review flag or the stored digest of a token, with a version this helper does not know, or whose stored path is not `PR`, is not a state this helper can use. Nor is a state that names a path that is not one of the run whose working tree holds it (requirement "Each issue of a rest run runs in a directory of its own"): it was copied or moved there from another working tree.
+
+Every `start` that begins or resumes a run SHALL choose a new token for the run at random, print it once, on a line of its own that begins with `token: `, and store only its SHA-256 digest in the run state. From then on the token of an earlier `start` no longer counts. No other command prints a token, and no file holds one. `start` SHALL write the new state into place only after its whole output was written and flushed: when the output cannot be written, it SHALL exit with code 3 and leave the run state as it was, so that the token of the run is still the one before (the one function that `report` uses for its output).
+
+`start` SHALL also exit with code 3 and begin no run when the file that the record of the verify stop modes (#603) would be written to is below the working tree the run is started in: `IDD_STOP_LOG` when it is set, and the default file `~/.claude/.idd/stop-mode-runs.jsonl` when it is not. A relative `IDD_STOP_LOG` SHALL be refused as well: the close stage of each issue resolves it in the directory of the issue, which is below that working tree. A file is below the working tree when a folder on its path, as it is written or with its links followed, is the folder of the working tree, compared as folders (device and inode): another letter case of that folder on a file system that does not tell letter case apart names it too.
+
+A state file that this helper cannot use and that was written in the last 24 hours SHALL make `start` exit with code 3 and leave the file as it is: the review flag of that run cannot be read, and a new run in its place would drop it. The reason line SHALL name the file and say that it is to be deleted when no rest run is going on in this working tree. A state file of a run that the previous version of this helper wrote (version 6, without the URL of `origin`) is such a file, and so is a state copied from another working tree. A state that can be read and belongs to a run for another repository is not such a file. Repository names are compared without regard to letter case, as GitHub compares them. When the last activity of that run is less than 24 hours old, it is unfinished as well: `start` without `--take-over` SHALL exit with code 4, change nothing, and name its repository; `start --take-over` SHALL replace it with a new run for this repository, say whose it was, and first print what it left, as for a run that was never ended with its report. An older one is replaced by a new run in the same way without `--take-over`, and `start` does not say of it that it is older than 24 hours. A state file older than 24 hours is replaced by the new run. When that file can be read and its run was not ended by `report`, `start` SHALL first print what that run left and nobody was told: every path of the closed list of the report (requirement "Report lists what happened and ends the run") that its attempts name and at which something still is, whether or not the directory was finished.
+
+`start` does not look at what the working tree at `--cwd` holds, and a new run begins on whatever branch it is on, with or without changes (requirement "A rest run leaves the working tree it was started in as it was").
+
+Before it reads anything, `start` SHALL ask git whether files in `.claude/.idd/state/` would be ignored in this working tree, for the run state file and for the unattended marker in the same folder. When git would not ignore one of them, or the working tree is not a git working tree, `start` SHALL exit with code 3 and a reason line that names the folder and says how to ignore it, and SHALL write nothing: an untracked state file would show in the working tree the run was started in.
+
+To decide the class `outsider`, the helper asks GitHub who has write access to the repository. GitHub answers that question only to an account that has write access itself. When the account that runs `idd-all` is refused (HTTP 403, other than a rate limit), the command SHALL exit with code 3 and its reason line SHALL say that rest mode needs an account with write access to the repository.
+
+#### Scenario: calling start twice does not reset the run
+
+- **WHEN** `start --take-over` is called during a run, after one issue was recorded
+- **THEN** the recorded attempt is still present and `next`, with the token that `start` printed, does not hand that issue out
+
+##### Example: resume within 24 hours
+
+- **GIVEN** a run state whose last activity was 2 hours ago, in which #5 is recorded as stopped, and candidates #5 and #9
+- **WHEN** `start --take-over` and then `next` are called
+- **THEN** `start` says the run is resumed with 1 attempt, and `next` hands out #9
+
+##### Example: an unfinished run is taken over only with --take-over
+
+- **GIVEN** a run at `T` that `start` began, printing the token `K`, and in which `next` handed out #5
+- **WHEN** `start` runs again without `--take-over`, then `start --take-over`, which prints the token `L`, and then `next` with `K` and `next` with `L`
+- **THEN** the first `start` exits 4, its reason line says that an unfinished rest run is in this working tree and names `start --take-over`, and the bytes of the run state file are those before it; the second exits 0 and prints `L`, which is not `K`; `next` with `K` exits 4; `next` with `L` prints #5 with `in_flight` true; and no file below `T` holds `K` or `L`
+
+##### Example: a state older than 24 hours starts a new run
+
+- **GIVEN** a run state whose last activity was 25 hours ago, in which #5 is recorded as stopped, and candidates #5 and #9
+- **WHEN** `start` and then `next` are called
+- **THEN** `next` hands out #5
+
+##### Example: a state that cannot be used
+
+| the state file | written | `start` |
+| --- | --- | --- |
+| text that is not JSON | now | exits 3, names the file, and the file is unchanged |
+| a state of version 6 (without the URL of `origin`) with review on | 1 hour ago | exits 3, names the file, and the file is unchanged |
+| text that is not JSON | 25 hours ago | exits 0 and begins a new run |
+| a symbolic link to a usable state | 1 hour ago | exits 3, names the file, and the link is unchanged |
+| a symbolic link to a usable state | 25 hours ago | exits 0, begins a new run, and the link is replaced by a file; the file the link pointed at is unchanged |
+
+- **GIVEN** a working tree with the state file of the row, and candidate #5
+- **WHEN** `start --path PR --review no` runs
+- **THEN** the outcome is that of the row
+
+##### Example: a run that was never reported is not forgotten
+
+| the attempt of #5 in the state, last active 25 hours ago | what is at the place the attempt names | `start` prints before the list |
+| --- | --- | --- |
+| stopped, its directory made | the directory | the path of the directory |
+| in flight, its directory not made | a folder with `partial.txt` | the path of that folder |
+| in flight, its directory not made, with a temporary folder recorded | the temporary folder, and nothing at the place of the directory | the path of the temporary folder, and not the path of the directory |
+
+- **GIVEN** a run state of the row and candidate #9
+- **WHEN** `start --path PR --review no` runs
+- **THEN** it exits 0, begins a new run, and before the list prints what the row says, as it is
+
+##### Example: a run for another repository is not replaced without --take-over
+
+| the state in `T`, last active 1 hour ago | `start --repo o/r` | `start --repo o/r --take-over` |
+| --- | --- | --- |
+| a run for `O/R` | exits 4 | resumes that run |
+| a run for `o/other` with #5 handed out and its directory made | exits 4, and its reason line names `o/other` | begins a new run, says whose the state was, and before the list prints the directory of #5 |
+
+- **GIVEN** a working tree `T` with the state of the row, and candidate #5
+- **WHEN** `start` runs as the columns say, the first without `--take-over` and then with it
+- **THEN** the outcomes are those of the row; the first `start` leaves the bytes of the state file as they were; and in the second row a `next` with the token of the run for `o/other` exits 4 afterwards
+
+##### Example: start runs only at the top of a repository
+
+| `--cwd` | `start` | afterwards |
+| --- | --- | --- |
+| `T/sub`, a folder below the top `T` | exits 3, and its reason line names `T` | no `.claude` folder below `T/sub` and no run state below `T` |
+| a repository whose path holds a line feed | exits 3 | no run state below it |
+| `T` | exits 0 | a run state below `T` |
+
+- **GIVEN** a repository at `T` with the folder `T/sub`, and candidate #5
+- **WHEN** `start --path PR --review no` runs with the `--cwd` of the row
+- **THEN** the outcome is that of the row; and `next` with that `--cwd` exits 3 in the first two rows
+
+##### Example: a reason with a line break is printed on one line
+
+- **GIVEN** a run state less than 24 hours old whose stop reason is two lines of text, `first line` and `SECOND-LINE`, and in which #5 is recorded as stopped with a reason of two lines
+- **WHEN** `start` runs, and then `report`
+- **THEN** no line of either output begins with `SECOND-LINE`, and both outputs hold the two parts of the stop reason on the same line
+
+##### Example: a run state that git would track
+
+- **GIVEN** a git working tree in which no ignore rule covers `.claude/.idd/state/`
+- **WHEN** `start` runs
+- **THEN** it exits 3, its reason line names `.claude/.idd/state/`, and no run state file exists
+
+##### Example: a run that is not on the PR path is refused
+
+- **GIVEN** a working tree without a run state
+- **WHEN** `start --path direct-commit --review no` runs
+- **THEN** it exits 3, its reason line names `--pr`, says that it takes the place of `--no-pr`, and holds no `/idd-all` followed by a flag, and no run state file exists
+
+##### Example: start stores the default branch
+
+The resumed run is resumed by `start --take-over`, which exits 0; the default branch it keeps is the one stored before.
+
+- **GIVEN** a repository whose default branch on GitHub is `trunk`, and a working tree on `trunk` without a run state
+- **WHEN** `start --path PR --review no` runs
+- **THEN** it exits 0 and the run state holds the path `PR`, the default branch `trunk` and the URL of `origin` at that working tree
+
+##### Example: a state copied into another working tree is not used
+
+- **GIVEN** a run at `T` with candidate #5, a `next` that was ended after it recorded the directory of #5 and before it made it, and then a copy `U` of `T`, its state folder included, in another folder of the same file system
+- **WHEN** `start --take-over` runs at `U`, then `next` at `U` with the token of the run at `T`
+- **THEN** `start` exits 3 and names the state file; `next` exits 1; and nothing was made below `T/.claude/worktrees` or `U/.claude/worktrees`
+
+##### Example: origin is read once, when the run starts
+
+- **GIVEN** a run at `T` started with `origin` at `T` set to the repository `A`, and candidate #5
+- **WHEN** `origin` at `T` is set to another repository `B` that has the same default branch, and then `next` runs
+- **THEN** the directory of #5 is a clone of `A`: its `origin` is `A`, and its default branch is at the commit `A` has
+
+##### Example: origin names the repository of the run
+
+| `origin` at `T` | `start --repo o/r` |
+| --- | --- |
+| `https://github.com/o/r.git` | gets past the check |
+| `git@github.com:O/R` | gets past the check |
+| `https://github.com/o/other.git` | exits 3 and names the URL |
+| fetch `https://github.com/o/r.git`, push `https://github.com/o/other.git` | exits 3 and names the push URL |
+
+- **GIVEN** a repository at `T` with the `origin` of the row
+- **WHEN** `start --path PR --review no --repo o/r` runs
+- **THEN** the outcome is that of the row, and in the rows that exit 3 no run state is written
+
+##### Example: a start whose output cannot be written keeps the run as it was
+
+- **GIVEN** a run at `T` that `start` began, printing the token `K`
+- **WHEN** `start --take-over` runs with its standard output closed, and then `where` with `K`
+- **THEN** `start` exits 3, the bytes of the run state are those before it, and `where` with `K` does not exit 4
+
+##### Example: the stop-mode record is not written into the working tree
+
+| when `start` runs | `start` |
+| --- | --- |
+| `IDD_STOP_LOG` is `T/log.jsonl` | exits 3, names `IDD_STOP_LOG` and writes no run state |
+| `IDD_STOP_LOG` is `log.jsonl`, a relative path | exits 3, names `IDD_STOP_LOG` and writes no run state |
+| `IDD_STOP_LOG` is `T/log.jsonl` with `T` written in other letter case, on a file system that does not tell letter case apart | exits 3, names `IDD_STOP_LOG` and writes no run state |
+| `IDD_STOP_LOG` is not set and `HOME` is `T` | exits 3, names the default file and writes no run state |
+| `IDD_STOP_LOG` is a file outside `T` | exits 0 |
+
+- **GIVEN** a repository at `T` and candidate #5
+- **WHEN** `start` runs as the row says (a row of other letter case is skipped, and says so, on a file system that tells letter case apart)
+- **THEN** it does what the row says
+
+##### Example: candidates with a local branch are listed apart
+
+- **GIVEN** candidates #5 and #9, in a working tree that has the local branch `idd/5-old`
+- **WHEN** `start --path PR --review no` runs
+- **THEN** the line of the run order names #9 and not #5, and another line names #5 as a candidate with a local branch
+
+##### Example: an account without write access cannot start a run
+
+- **GIVEN** an open issue #5 opened by `alice`, and a GitHub that answers HTTP 403 to the question whether `alice` has write access
+- **WHEN** `start --path PR --review no` runs
+- **THEN** it exits 3, its reason line says that rest mode needs an account with write access, and no run state file exists
+
+
+<!-- @trace
+source: idd-478-fix12
+updated: 2026-11-22
+code:
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - docs/workflows.md
+  - plugins/issue-driven-dev/scripts/lib/reststate.py
+  - plugins/issue-driven-dev/references/working-tree-writers.md
+  - plugins/issue-driven-dev/scripts/rest-queue.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/treecheck.py
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/lib.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue-sweep/test.sh
+-->
+
+---
+### Requirement: Report lists what happened and ends the run
+
+`rest-queue.py report --token K` SHALL be given the token of the run (requirement "The commands of one rest run do not overlap"). It SHALL print one report with: the issues recorded as closed; the issues recorded as stopped, each with its reason; the `needs-person` issues, each with the complete text of every open clarity row, one line per row and not shortened; the issues of every other class that was not run; and the stop reason of the run when there is one. It SHALL then delete the run state, and only after its whole output was written and flushed: when the output cannot be written (a closed standard output, a full disk, a reader that went away), `report` SHALL exit with code 3, keep the run state, and say so on standard error when it can. When the open issues cannot be re-read, for whatever reason, it SHALL still print the recorded attempts, say that the list could not be read, and delete the run state.
+
+An issue that this run handed out SHALL appear once: under closed, under stopped or as handed out without a result. The line that heads each of these three parts SHALL say how many issues it holds and name no issue; each issue is named on a line of its own under it, followed by the lines that belong to it. It SHALL NOT appear in the list of issues waiting for a person or in the line of a class that was not run. When such an issue is `needs-person` at the time of the report, the report SHALL print its open questions under the entry of that issue, also when the issue was recorded as closed and reopened since. The report prints no text of an issue of any other class.
+
+For the class `verified` the report SHALL say that such an issue continues when it is named (`/idd-all #N`). When at least one issue was recorded with a reason that begins with `existing work:`, the report SHALL say that such an issue is left for a person and that its reason names the pull request, the branch or the directory to look at. Under the entry of an issue recorded as closed, it SHALL print the reason when the issue was recorded with one.
+
+The report names paths of one closed list, and no other: the directory of an issue; what was at the place of the directory of an issue when `next` found that place taken (requirement "Each issue of a rest run runs in a directory of its own"); and a temporary folder that a `next` made for the clone of an issue and that is still there. When the folder of the directories was moved while the clone of an issue was made (requirement "What a rest run does not guard against"), the reason of that issue SHALL say so and give the name of its temporary folder, which moved with it. Under the entry of every issue, whether it is recorded as closed, as stopped or as in flight, the report SHALL name each such path of that issue, on a line of its own and as it is: neither shortened nor with its white space folded. When it names at least one, it SHALL say once that rest mode removes no directory; that a directory may hold work that exists nowhere else (commits that were not pushed, changes that were not committed, a stash, a tag, records of the plugin); that a person looks at it and deletes it; and that a later rest run does not take up an issue whose directory is still there. Under the entry of an issue that is in flight when `report` runs, the report SHALL name its directory and say that the issue was handed out and has no recorded outcome. When `record` found the working tree at `--cwd` changed while the issue ran, the report SHALL say which of the checked-out commit, the branch, the files and the stash changed, and that rest mode does not write there (requirement "A rest run leaves the working tree it was started in as it was").
+
+The report tells a person to take one kind of step, and this list is closed: delete a path the report names after looking at it. A check of this capability SHALL take that step and see the result: a later run hands the issue out again while it is a candidate without other existing work. Looking at a directory, a branch, a commit or a pull request is not such a step. No line under an issue recorded as stopped SHALL tell the person to name the issue (`/idd-all #N`).
+
+An issue whose directory the run made and that is not there any more (moved or removed between two commands) SHALL be listed with the path where it was made and the words "not there any more": the report says where the clone was, and does not list a folder that is gone as one to delete.
+
+When something other than the clone the run made is at the place of the directory of an issue (another folder, another clone, a copy), the report SHALL say so on its line, and SHALL NOT call it the directory of the issue.
+
+#### Scenario: the report ends the run
+
+- **WHEN** `report` has run
+- **THEN** the run state file no longer exists and a later `next` exits 1
+
+#### Scenario: an issue the run stopped on is not reported as not run
+
+- **WHEN** an issue was handed out and stopped, and by the time of the report it falls into a class that is not run
+- **THEN** the report lists it under stopped and not in the line of that class
+
+##### Example: report with one closed, one stopped and one waiting issue
+
+- **GIVEN** a run in which #5 was recorded as closed and #9 as stopped with the reason `verify gate: not_clean`, and an open issue #14 whose body shows two open clarity rows
+- **WHEN** `report` runs
+- **THEN** the output names #5 under closed, #9 with `verify gate: not_clean` under stopped, #14 with both row texts under waiting for a person, and the state file is gone
+
+##### Example: an attempted issue is not listed as not run
+
+- **GIVEN** a run in which #5 was recorded as stopped with the reason `verify gate: not_clean`, and by the time of the report the body of #5 shows the phase `verified`; the open issue #8 also shows the phase `verified` and was never handed out
+- **WHEN** `report` runs
+- **THEN** the line of the `verified` class names #8 and does not name #5, #5 is listed under stopped, and the report says that a verified issue continues when it is named
+
+##### Example: a stopped issue carries its open questions
+
+- **GIVEN** a run in which #5 was recorded as stopped with the reason `verify gate: not_clean`, and by the time of the report the body of #5 shows two open clarity rows; the open issue #14 also shows two open clarity rows and was never handed out
+- **WHEN** `report` runs
+- **THEN** #5 is named once, under stopped, followed by its two row texts; the list of issues waiting for a person names #14 and does not name #5
+
+##### Example: a closed issue that was reopened carries its open questions
+
+- **GIVEN** a run in which #5 was recorded as closed, and by the time of the report #5 is open again and its body shows two open clarity rows
+- **WHEN** `report` runs
+- **THEN** the closed part of the report names #5 with a note that it is open again, followed by its two row texts, and the list of issues waiting for a person does not name #5
+
+##### Example: a long clarity row is printed in full
+
+- **GIVEN** an open issue #14 whose body shows one open clarity row that is longer than 300 characters and whose question ends with the words `END-OF-QUESTION`
+- **WHEN** `report` runs
+- **THEN** the line of that row in the output contains `END-OF-QUESTION`
+
+##### Example: the report names the directory of every issue
+
+- **GIVEN** a run at `T` in which #5 was recorded as stopped while its directory held a changed `a.txt`, and #9 was recorded as closed
+- **WHEN** `report` runs, then the directory of #5 is deleted as the report says, and a new run is started
+- **THEN** the entries of #5 and #9 each name their directory; one line says that rest mode removes no directory and that a person looks at a directory and deletes it; the directory of #5 still holds the changed `a.txt` when `report` has run; no line under a stopped issue holds `/idd-all`; and `next` of the new run hands out #5
+
+##### Example: a closed issue whose run reported a stop
+
+- **GIVEN** a run in which #5 was recorded as closed with the reason `Stopped: /idd-close did not finish`
+- **WHEN** `report` runs
+- **THEN** #5 is listed under closed, followed by that reason
+
+##### Example: the report names the directory of an issue in flight
+
+The path of the directory is on the line below `#5`, in the part of the issues handed out without a recorded outcome; and when that directory was moved away, the path is there with the words "not there any more".
+
+- **GIVEN** a run at `T` in which #5 was handed out and no outcome was recorded
+- **WHEN** `report` runs
+- **THEN** one line names #5 as handed out without a recorded outcome, and a line under its entry names `T/.claude/worktrees/rest-5`
+
+##### Example: the report prints a path as it is
+
+- **GIVEN** a run at `T`, where the path of `T` holds two spaces in a row and is longer than 300 characters, in which #5 was recorded as stopped
+- **WHEN** `report` runs
+- **THEN** a line of the report is four spaces, a label, and `T/.claude/worktrees/rest-5` exactly
+
+##### Example: the report names an issue once
+
+| #5 is | its entry holds |
+| --- | --- |
+| recorded as closed, its directory kept | its directory |
+| recorded as closed with a reason | the reason |
+| handed out, no outcome recorded | its directory |
+| recorded as stopped | its reason and its directory |
+
+- **GIVEN** a run at `T` in which #5 is as the row says
+- **WHEN** `report` runs
+- **THEN** `#5` occurs once in the report, on a line of its own under the part of the row, and the line that heads that part holds no `#`
+
+##### Example: a report that cannot be written keeps the run
+
+| the standard output of `report` | `report` | the run state afterwards |
+| --- | --- | --- |
+| closed | exits 3 | is there, as it was |
+| `/dev/full`, on a system that has one | exits 3 | is there, as it was |
+| a file | exits 0 | is gone |
+
+- **GIVEN** a run at `T` in which #5 was recorded as stopped
+- **WHEN** `report` runs with the standard output of the row
+- **THEN** the outcome is that of the row
+
+##### Example: the report names a temporary folder that is left
+
+- **GIVEN** a run at `T` with candidates #5 and #9, a `next` that was ended after it recorded the temporary folder of the clone of #5 and before it moved the clone to its place, and then a `next` that handed out #5 again in a new temporary folder and finished
+- **WHEN** `record --issue 5` and `report` run
+- **THEN** the report names, under #5, its directory and the first temporary folder, and the first temporary folder is still there
+
+
+<!-- @trace
+source: idd-478-fix12
+updated: 2026-11-22
+code:
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - docs/workflows.md
+  - plugins/issue-driven-dev/scripts/lib/reststate.py
+  - plugins/issue-driven-dev/references/working-tree-writers.md
+  - plugins/issue-driven-dev/scripts/rest-queue.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/treecheck.py
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/lib.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue-sweep/test.sh
+-->
+
+##### Example: the report names a folder at the place that is not the clone
+
+- **GIVEN** a run at `T` in which `next` handed out #5, then the directory of #5 moved away and another folder put at its place
+- **WHEN** `report` runs
+- **THEN** the line below `#5` names the place and says that it is not the clone the run made
+
+---
+### Requirement: All open clarity rows are available from one implementation
+
+`scripts/lib/intent.py` SHALL provide `open_clarity_rows(issue)`, which returns the text of every open clarity row the issue body shows: the rows of rendered tables in document order, followed by the rows GitHub did not render as a table. `open_clarity_row(issue)` SHALL return the first element of that list, or `None` when the list is empty, so that the close stage keeps its behaviour.
+
+#### Scenario: the close stage sees the same first row as before
+
+- **WHEN** an issue body shows several open clarity rows
+- **THEN** `open_clarity_row` returns the first of the rows that `open_clarity_rows` returns
+
+##### Example: two open rows and one resolved row
+
+- **GIVEN** a body whose clarity table has three rows with the statuses `surfaced`, `resolved @ 2026-11-10T05:36:57Z (reason: answered)` and `deferred`
+- **WHEN** `open_clarity_rows` is called
+- **THEN** it returns two texts, the first for the `surfaced` row and the second for the `deferred` row, and `open_clarity_row` returns the first
+
+---
+### Requirement: idd-all runs rest mode as a loop over the single-issue pipeline
+
+In rest mode `idd-all` SHALL first run, once, the steps of the single-issue pipeline that check the repository, the flags and the dependencies, and SHALL resolve the path and the interaction mode, including the step that can downgrade the path. In doing so it SHALL NOT write the unattended marker and SHALL NOT create a branch. When the configuration asks for a question about the path (`pr_policy: ask`), rest mode SHALL ask whether to start the run on the PR path and SHALL offer no other path.
+
+It SHALL then call `rest-queue.py start` with the path it resolved and the review flag of the invocation, and with the top of the repository that holds the directory it resolved as `--cwd` (the directory the run is started in). It SHALL keep the token that `start` printed where it survives a context compaction (the task list of the run). When `start` exits with code 3, `idd-all` SHALL relay the reason line and end. When `start` exits with code 4, an unfinished run is in the working tree and a session may be running it: `idd-all` SHALL tell the user what `start` printed and end. It SHALL call `start --take-over` only when the user asks, in this conversation, for that run to be taken over: the helper cannot tell whether another session still runs it, and neither can the model. A token that is lost (not in the task list and not remembered) is told to the user, and the invocation ends.
+
+It SHALL then repeat: `next`; change the shell's directory, in a command of its own, to the directory that `rest-queue.py where` prints, taking it from the output of `where` and not writing the path into the command, and use that directory as the working directory of the issue; `here` for that directory, that issue and the token of the run, in a separate command;  run the single-issue pipeline for the issue, with the path and the interaction mode resolved before `start`, which are neither resolved nor downgraded again for a later issue, and with the review flag that `next` printed, which decides both what is recorded for the close stage and whether the issue fixes in-scope findings and enters the close stage at all; change the shell's directory back to the directory the run was started in; `record` with the stop reason the single-issue report printed, if any. It SHALL leave the loop when `next` prints `done` or a stop reason, and SHALL then call `rest-queue.py report` and relay its output. Every `rest-queue.py` command other than `here` is given the directory the run was started in as `--cwd`; `here` and the single-issue pipeline are given the directory of the issue. Every command of the run other than `start` is given the token of the run, and so are `close-stage.py init` and `close-stage.py run` for an issue of the run (requirement "A rest run keeps its review flag"). When the skill has the model write a path into a command (the directory the run was started in, after the shell lost it), it SHALL put the path in single quotes and write a single quote in it as `'\''`.
+
+The shell is in the directory of the issue while its pipeline runs, so that every step that goes by the shell's directory (the attachments an issue's diagnosis downloads, the routing log, the Spectra CLI, the check whether a run is unattended) works in that directory. The skill SHALL say that the sub-skills are still given `--cwd`: the reviewers of the verify step do not share the shell. When `here` exits with code 1, `idd-all` SHALL NOT run the pipeline of that issue in that directory, and SHALL NOT write or clear anything in it, the unattended marker included: a directory that `here` does not accept may be another session's. When the reason of that code 1 is the current directory, `idd-all` SHALL stop the whole run (requirement "Each issue of a rest run runs in a directory of its own"): the skill's table of the ways a whole run stops SHALL hold a row for it, which says to call `stop` with that reason and to end the run. Every outcome of `here` the skill names leads to one action, and this list is closed: 0 goes on; 1 because of the current directory stops the whole run; 1 for any other reason records the issue as stopped with the reason `here` printed; 4 ends the invocation. When a command of `rest-queue.py`, `close-stage.py init` or `close-stage.py reset` exits with code 4 (the token is not the one of the run: another session has taken the run over; the lock of the run is held; or `start` found an unfinished run), or `close-stage.py run` stops because its token is not the run's or it was given none, `idd-all` SHALL end the invocation (requirement "The commands of one rest run do not overlap"): it SHALL NOT call `record`, `stop`, `report` or `next` again, SHALL NOT do the clean-up of the issue (its run state, its result, its unattended marker), and SHALL NOT call `start --take-over`. Every `close-stage.py reset` of an issue of the run SHALL be given the token of the run. A run hands out one issue at a time, so a `next` of the session that was displaced would print the same issue again. The skill SHALL say that a token a command refused is not a lost token. `idd-all` SHALL run `here` the same way before the step that pushes the branch and opens the pull request and before the step that reports and cleans up, as before the steps that diagnose, implement and verify the issue, and once more in the directory of the issue at the start of the step that records it; that step SHALL clear the unattended marker of the directory only when this `here` exited 0.
+
+A take-over that comes after the merge call of the close stage returned does not undo the merge, and does not stop the session that made it from closing the issue: `idd-all` SHALL NOT run `here` between the close stage and `/idd-close`. The merge was made with the token of the run while the close stage held its lock; closing records what the merge did, and an issue whose change is merged is not left open because the run changed hands. That session ends its invocation at its next command of the run (the `here` before Phase 6). The session that took the run over finds the issue in flight, and `record` reads from GitHub whether it is closed.
+
+The two steps of the single-issue pipeline that resolve the path and that can downgrade it SHALL each say, where they stand in the skill, that a rest run does not run them again for an issue and which values it uses instead. Wherever the skill says that a later `/idd-all` resumes an unfinished run, it SHALL say that the command is to carry the same flags. The text of the pull request an issue of a rest run opens SHALL follow the review flag `next` printed for that issue, not a value recorded earlier.
+
+In rest mode, a `close-stage.py init` that exits with a code other than 0 SHALL NOT let the issue go on: on 4 `idd-all` ends the invocation; on any other code it records the issue as stopped with the reason `init` printed (a single-issue run goes on and its close stage stays at verified; a rest run does not, because the reason may be that the run is no longer this session's). An `init` or a `reset` that exits with code 4 SHALL end the invocation in a run that names the issue too: there it means that a rest run that has not ended made this directory for the issue, and the issue is that run's (requirement "A rest run keeps its review flag"). `idd-all` SHALL decide this by the exit code, and not by the shell variables of rest mode: a shell that lost its variables loses them together, and `init` gives code 4 at the place of the directory of an issue whatever its other options are. The block of Step 0.7 SHALL stop with an error when `CWD` is empty, as it does when the issue number is, and SHALL take the run for a rest run when `CWD` is the place of the directory of an issue (`*/.claude/worktrees/rest-<N>`) even when `REST_ROOT` is lost. Before it writes or clears the unattended marker (Step 0.5) or fetches anything at `CWD`, `idd-all` SHALL run `close-stage.py place --cwd CWD --issue N` (with `--rest-token` in rest mode) for an issue it already knows, and SHALL end the invocation when it exits 4: nothing of a run that names an issue is written in the directory that a rest run that has not ended made for that issue, the marker included.
+
+In rest mode the clean-up of an issue is one command: `close-stage.py reset --rest-token K --finish yes`, which removes the run of the issue, its result, the gate's answer file (#603) and the unattended marker, all while it holds the lock of the run after it checked the token under it (requirement "A rest run keeps its review flag"). `idd-all` SHALL use it, and nothing else, for the clean-up of Phase 6, for the clean-up of an abort and in the step that records the issue; it SHALL NOT clear the marker or remove the gate's answer file of an issue of a rest run in any other way. A `reset` that exits with code 4 ends the invocation, and then nothing of the issue is removed. A `reset` of the step that records the issue that exits with code 3 (the lock file cannot be opened, the marker cannot be cleared) SHALL NOT end the invocation: `idd-all` records the issue, gives the line `reset` printed as its reason, and the marker may be left in the directory, which rest does not remove anyway. The issue that Phase 2 finds to be a meeting is cleaned up the same way: the report of a meeting does not clear the marker of an issue of a rest run. A single-issue run cleans up as before.
+
+`rest-queue.py where` exits with code 1 when the directory of the issue in flight is not there or not bound to the issue (requirement "Each issue of a rest run runs in a directory of its own"): `idd-all` SHALL then run no step of the pipeline of the issue, remove nothing, and record the issue as stopped with the reason `where` printed.
+
+The step of the single-issue pipeline that creates the issue's branch SHALL check out in the way that does not overwrite a file git ignores (`git checkout --no-overwrite-ignore`), whether it creates the branch from `origin/<default>` or takes up a branch on the remote: `origin` can track a path that git ignores in this working tree, and a plain checkout writes over that file without a word. When a file is in the way, that step stops the issue and says so. This holds for every `/idd-all` run on the PR path, not only for rest mode.
+
+The skill SHALL say that a rest run does not work in the working tree it was started in, and that a person or another session may go on working there while the run goes. No text of the plugin SHALL describe a step between two issues in the working tree a run was started in: no commit, stash, exclude line, checkout or branch deletion there.
+
+A reason that `idd-all` passes to `record` or to `stop` is text from outside (a line of a report, a line this helper printed, with file names and git's words in it). `idd-all` SHALL pass it on standard input, not as a shell argument. The commands in the skill that do so SHALL work when they are run exactly as they are written there, indentation included.
+
+In rest mode `idd-all` SHALL NOT take over work that already exists. `next` asks the existing-work check before it hands an issue out (requirement "Each issue is attempted at most once per run"). The check of the single-issue pipeline runs once more in the directory of the issue; when it returns anything but `clear` there, `idd-all` SHALL create no branch, leave the pull request untouched, ask no question, and record the issue with a reason that begins with `existing work: ` and holds the outcome the check printed and the next step for a person.
+
+When `next` prints `in_flight` true, `idd-all` SHALL continue that issue in the `dir` it printed. When the issue already has its Phase 6 result, it goes straight to `record`. When `next` prints `branch` as `null`, the issue had not reached its own branch: `idd-all` SHALL start it again from the step that resolves the issue, the existing-work check included. Otherwise it SHALL continue the interrupted phase and SHALL NOT run the existing-work check of that issue again: the branch and the pull request the check would find are this run's own. When the interrupted phase is the close stage, `idd-all` SHALL run `close-stage.py run` again, which finds a merge of this run that already happened (requirement "A rest run keeps its review flag"), and then close the issue as after a merge.
+
+A run that was interrupted is resumed by taking it over: `start --take-over` with the flags of the run. Where the skill tells a person how a run is resumed, it SHALL say that the flags are to be the same and that a `start` without `--take-over` refuses while the run is unfinished.
+
+The unattended marker of an issue is in the directory of that issue. Before `idd-all` leaves that directory to record the issue, it SHALL clean the issue up there with the `reset --finish yes` above, whether or not the pipeline of the issue reached its own clean-up, when the `here` of that step exited 0. It SHALL NOT clear a marker in the directory the run was started in: another session may work there.
+
+`idd-all` SHALL run `close-stage.py place` before the unattended marker in every run, without `--issue` when the issue is not known yet (a run from scratch). When `close-stage.py run` answers merged with `closes` false, `idd-all` SHALL NOT run `/idd-close` or delete the branch. When it stops with the status `merge-unconfirmed`, `idd-all` SHALL run it once more after a minute, and then report the reason; the clean-up keeps the result.
+
+In rest mode, `idd-all` SHALL push the branch of an issue (Phase 5) with `close-stage.py push --cwd D --repo O/R --issue N --branch B --rest-token K`, which holds the lock of the run, decides by the one decision (the token, the hand-out and its binding), checks every fetch and push URL of origin against the repository, and only then runs `git push`, all in one command: a change made to the clone after an earlier `here` is caught there, before the push. It exits 0 when it pushed, 4 when the decision refuses (the invocation ends) and 3 when a check or the push fails (the issue does not go on).
+
+`close-stage.py push` SHALL push only the branch of the issue: `--branch` is `idd/N` or `idd/N-<words>` for the issue `N` given, or it exits 64; it pushes `refs/heads/B:refs/heads/B` with `--no-follow-tags`, and no other ref. Given `--base`, `--pr-title-file` and `--pr-body-file` (all three, or it exits 64), it also writes the pull request of the branch in the same command, holding the same lock: the open pull request of this account from the branch is given the body, or one is opened with the title and the body on the base; it prints the URL on a line `pr: <url>`. In rest mode `idd-all` SHALL write the pull request of an issue this way. A run that has no token of a rest run (one that names the issue) SHALL push with `git push` as in any other folder; in a folder a rest run made it first runs `close-stage.py place` without a token, and ends the invocation when that exits 4. When the close stage answers merged with `closes` false, rest mode SHALL pass to `record` the reason that the session it was answered to closes the issue, and that a person runs `/idd-close` when that session has ended and the issue is still open.
+
+`close-stage.py push` SHALL take the token of a rest run: without one (`none` included) it exits 4 and pushes nothing. It SHALL push no submodule (`--recurse-submodules=no`), whatever the git configuration says. In a run that names the issue, Step 0.7 SHALL tell rest mode from the token and the rest root it was given, not from the path of the folder: an `init` that exits with a code other than 0 and 4 there lets the run go on to a close stage that stops at verified.
+
+#### Scenario: the loop ends with the report
+
+- **WHEN** `next` prints `done`
+- **THEN** `idd-all` calls `report` and starts no further issue
+
+#### Scenario: an issue that already has a pull request is listed, not resumed
+
+- **WHEN** the next candidate has an open pull request on its own `idd/<N>-…` branch
+- **THEN** it is recorded as stopped with a reason that begins with `existing work: ` and names PR #<P>, no directory is made for it, and the following issue is handed out
+
+##### Example: the skill names the loop commands in order
+
+- **GIVEN** the text of `skills/idd-all/SKILL.md`
+- **WHEN** the rest section is read
+- **THEN** it contains the invocations `rest-queue.py" start`, `rest-queue.py" next`, `rest-queue.py" where`, `rest-queue.py" here`, `rest-queue.py" record`, `rest-queue.py" stop` and `rest-queue.py" report`, with `start` before `next`, `next` before `where`, `where` before `here`, `here` before `record`, and `report` last; no line of the skill holds `rest-queue.py" settle`; Step 0.1 contains the invocation `rest-queue.py" args`; the rest section states that an existing-work verdict other than `clear` is recorded with the reason `existing work: `; and Phase 6 sends a rest run back to the rest section
+
+##### Example: the skill runs each issue in its directory
+
+- **GIVEN** the text of `skills/idd-all/SKILL.md`
+- **WHEN** the rest section is read
+- **THEN** the step that runs the single-issue pipeline holds a fenced block that sets `CWD` from the output of the `where` invocation and holds `cd "$CWD" ||`, and a later fenced block of its own that holds the `here` invocation and no `cd`; no line of the rest section sets `CWD` to a value written between angle brackets; the step says to run the `here` block again before Phase 2, before Phase 3, before Phase 4, before Phase 5 and before Phase 6, and that a `here` that fails on the current directory stops the whole run; the step that records says to run `here` first and to end the invocation when it exits 4; the line of the `here` invocation holds `--cwd "$CWD"`; the step that records holds a line that changes the shell's directory to `"$REST_ROOT"` before the `record` invocation; the lines of the `start`, `next`, `where`, `record`, `stop` and `report` invocations hold `--cwd "$REST_ROOT"`; the lines of the `next`, `where`, `here`, `record`, `stop` and `report` invocations hold `--token "$TOKEN"`; and the step says that the sub-skills are given `--cwd`
+
+##### Example: the skill takes the directory from where
+
+- **GIVEN** a run at `T` in which #5 is in flight, and the fenced block of the rest section of `skills/idd-all/SKILL.md` that sets `CWD`, copied as it is
+- **WHEN** a shell with `REST_ROOT`, `GITHUB_REPO`, `N` and `TOKEN` set runs it, and the path of `T` holds `$(touch made-by-the-path)`
+- **THEN** the shell is in the directory of #5 afterwards and no file `made-by-the-path` exists
+
+##### Example: the skill keeps the token of the run
+
+- **GIVEN** the text of `skills/idd-all/SKILL.md`
+- **WHEN** the rest section is read
+- **THEN** the step that calls `start` sets `REST_ROOT` from `rev-parse --show-toplevel` and says to keep the value of the `token: ` line in the task list of the run; no line of the skill holds `next --take-over`; `start --take-over` is named only for a user who asks for the run to be taken over, and the paragraph about a lost token says to tell the user; a `start` that exits with code 4 ends the invocation; Step 0.7 ends the invocation when `init` exits 4 and does not reset then; and every `close-stage.py reset` of the skill is given the token of a rest run in rest mode
+
+##### Example: the skill clears the unattended marker
+
+- **GIVEN** the text of `skills/idd-all/SKILL.md`
+- **WHEN** the rest section is read
+- **THEN** the step that records holds a `close-stage.py" reset` with `--rest-token "$TOKEN"` and `--finish yes` before the line that changes the shell's directory back, in a block that runs it only when the `here` of that step exited 0; no line of the rest section clears a marker in another way; the clean-up of Phase 6 and of an abort name the same `reset --finish yes` for rest mode; Step 0.7 says that in rest mode an `init` that does not exit 0 does not let the issue go on; and the step that runs `where` says that its code 1 records the issue
+
+##### Example: the skill runs the preflight steps once
+
+- **GIVEN** the text of `skills/idd-all/SKILL.md`
+- **WHEN** the rest section is read
+- **THEN** the numbered step before the `start` invocation names Step 0.2, Step 0.3, Step 0.35, Step 0.5 and Step 0.6 and says they run once; and the line of the `start` invocation holds `--path "$PATH_AXIS"` and `--review "$REVIEW_YN"`
+
+##### Example: the skill continues an issue in flight
+
+- **GIVEN** the text of `skills/idd-all/SKILL.md`
+- **WHEN** the row of the rest section for `in_flight` true is read
+- **THEN** it says to continue in the `dir` that was printed, to go to `record` when the issue has its Phase 6 result, to start again from Step 0.4 when `branch` is `null`, and otherwise to continue the interrupted phase without running Step 0.5.1 again
+
+##### Example: the skill ends a refused run
+
+- **GIVEN** the text of `skills/idd-all/SKILL.md`
+- **WHEN** the row of the stop table for a `start` that exits with code 3 is read
+- **THEN** it names a path that is not `PR` among the causes, and does not name a working tree that is not clean
+
+##### Example: the skill takes the review flag from next
+
+- **GIVEN** the text of `skills/idd-all/SKILL.md`
+- **WHEN** the step of the rest section that runs the single-issue pipeline is read
+- **THEN** it says that `REVIEW_YN` of the issue is the `review` value `next` printed, and not a value remembered from the invocation
+
+##### Example: the skill takes both review values from next
+
+- **GIVEN** the text of `skills/idd-all/SKILL.md`
+- **WHEN** the step of the rest section that runs the single-issue pipeline, and the paragraph of Step 0.7 about running its block again in a new shell, are read
+- **THEN** the step says that `REVIEW_FLAG` follows the value `next` printed, and the paragraph says that a rest run does not go back to the original arguments for `REVIEW_YN`; and the block that prepares the text of the pull request reads the review flag of the rest run state for the issue in flight
+
+##### Example: the skill's record command works as written
+
+- **GIVEN** a run in which #5 is in flight, and the two fenced blocks of the rest section of `skills/idd-all/SKILL.md` that hold `--reason-stdin`, copied as they are
+- **WHEN** the first block is run by a shell with ``Stopped: the price is $5 and `date` is not run`` in the place of its placeholder, and the second block is run with `the helper stopped` in the place of its placeholder
+- **THEN** the recorded reason of #5 is exactly ``Stopped: the price is $5 and `date` is not run``, and the stop reason of the run is exactly `the helper stopped`
+
+##### Example: the skill passes reasons on standard input
+
+- **GIVEN** the text of `skills/idd-all/SKILL.md`
+- **WHEN** the rest section is read
+- **THEN** the lines of the `record` and the `stop` invocation each hold `--reason-stdin`, and no invocation in the section holds `--reason '`
+
+##### Example: Step 0.5 and Step 0.6 point at the rest rule
+
+- **GIVEN** the text of `skills/idd-all/SKILL.md`
+- **WHEN** the first paragraph under the heading of Step 0.5 and the first paragraph under the heading of Step 0.6 are read
+- **THEN** each names `## Rest mode` and says that a rest run does not resolve the path again
+
+##### Example: the skill says the flags are to be the same
+
+- **GIVEN** the text of `skills/idd-all/SKILL.md`
+- **WHEN** the two rows of the stop table that say a later command resumes the run are read
+- **THEN** each says that the command is to carry the same flags; every other line of the skill that says a run is resumed within 24 hours says so as well and names `--take-over`; and so does every line of the rest section that speaks of resuming a run within 24 hours, whatever its wording
+
+##### Example: the step that creates the branch does not overwrite a file git ignores
+
+- **GIVEN** a working tree in which `.git/info/exclude` ignores `.vscode/` and `.vscode/settings.json` holds `MINE`, and an `origin/main` whose newest commit tracks `.vscode/settings.json` with the content `TEAM`
+- **WHEN** the line of Step 0.5 in `skills/idd-all/SKILL.md` that creates the branch from `origin/$DEFAULT` is run as it is written
+- **THEN** that line holds `--no-overwrite-ignore`, as does the line that takes up a branch on the remote; the command fails and git names `.vscode/settings.json`; and the file still holds `MINE`
+
+##### Example: the skill says that the starting working tree is not used
+
+- **GIVEN** the text of `skills/idd-all/SKILL.md`
+- **WHEN** the rest section is read
+- **THEN** it says that a rest run does not work in the working tree it was started in and that a person may go on working there while the run goes
+
+##### Example: no text describes the removed step between two issues
+
+- **GIVEN** the texts of `skills/idd-all/SKILL.md`, `CLAUDE.md`, `references/parallel-orchestration.md` and `references/working-tree-writers.md` of the plugin, and `docs/commands.md` of the repository
+- **WHEN** they are read
+- **THEN** none holds `rest-queue.py settle` or `` `settle` ``, none holds the words `between two issues` in a sentence about rest mode, and `docs/commands.md` does not say that a rest run needs a clean working tree or that nothing else may work in it
+
+##### Example: the skill handles a busy run
+
+- **GIVEN** the text of `skills/idd-all/SKILL.md`
+- **WHEN** the part of the rest section about stopping the whole run is read
+- **THEN** one row is about a `here` that exits 1 because of the current directory and says to call `stop`; the step that runs `here` sends that case to the stop table; the step that records says that `here` exiting 1 there neither clears the marker nor runs the pipeline; Phase 5c says that no `here` runs between the close stage and `/idd-close`; and one row names a command of `rest-queue.py` or `close-stage.py init` that exits with code 4, names its causes (a lock that is held, a token that is not the run's, and an unfinished run that `start` without `--take-over` finds), and says to end this invocation, to call neither `stop` nor `report`, and neither to call `next` again nor to take the run back with `start --take-over`; the step that runs `here` says that exit code 4 ends the invocation; and no sentence of the rest section sends a session whose token was refused back to `next`
+
+
+<!-- @trace
+source: idd-478-fix12
+updated: 2026-11-22
+code:
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - docs/workflows.md
+  - plugins/issue-driven-dev/scripts/lib/reststate.py
+  - plugins/issue-driven-dev/references/working-tree-writers.md
+  - plugins/issue-driven-dev/scripts/rest-queue.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/treecheck.py
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/lib.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue-sweep/test.sh
+-->
+
+##### Example: the push of a rest issue checks and pushes in one command
+
+| before `close-stage.py push` runs in the directory of #5 | it |
+| --- | --- |
+| nothing | exits 0, and `origin` has the branch |
+| `remote.origin.pushurl` of the directory of #5 set to another URL | exits 4 (the directory is no longer bound to #5: its push URL is not the one recorded), and `origin` does not have the branch |
+| the run taken over (`start --take-over`), and the earlier token given | exits 4, and `origin` does not have the branch |
+
+- **GIVEN** a rest run at `T` in which `next` handed out #5, and a commit on the branch `idd/5-x` in the directory of #5
+- **WHEN** `close-stage.py push --branch idd/5-x` runs there with the token of the run (the earlier token in the last row)
+- **THEN** it does what the row says
+
+##### Example: the push of a rest issue pushes only its branch and writes its pull request under the lock
+
+| in the directory of #5 | `close-stage.py push` with | it |
+| --- | --- | --- |
+| a local branch `other` | `--branch other` | exits 64, and origin does not have `other` |
+| a commit on `idd/5-x` | `--branch idd/50-x` | exits 64 |
+| `push.followTags` true and an annotated tag `v-x` on `idd/5-x` | `--branch idd/5-x` | exits 0, origin has `idd/5-x` and not `v-x` |
+| no open pull request | `--branch idd/5-x` and the pull request files | exits 0, prints `pr: <url>`, and a pull request is opened from `idd/5-x` on `main` |
+| an open pull request of this account from `idd/5-x` | `--branch idd/5-x` and the pull request files | exits 0, prints its URL, its body is given, and none is opened |
+| the run taken over (`start --take-over`) | the earlier token and the pull request files | exits 4, origin does not have the branch, and no pull request is opened or changed |
+| a commit on `idd/5-x` | `--pr-title-file` without the other two | exits 64 |
+
+- **GIVEN** a rest run at `T` in which `next` handed out #5, and what the first column says
+- **WHEN** `close-stage.py push` runs there with the token of the run (the earlier token where the row says so) and the arguments of the row
+- **THEN** it does what the row says
+
+##### Example: the push of a rest issue takes the token and pushes no submodule
+
+| in the directory of #5 | `close-stage.py push --branch idd/5-x` with | it |
+| --- | --- | --- |
+| a commit on `idd/5-x` | `--rest-token none` | exits 4, and origin does not have the branch |
+| a submodule with a new commit, and `push.recurseSubmodules` set to `on-demand` | `K` | exits 0, origin has the branch, and the remote of the submodule does not have its new commit |
+
+- **GIVEN** a rest run at `T` in which `next` handed out #5 to the session that holds `K`, and what the first column says
+- **WHEN** `close-stage.py push` runs there as the row says
+- **THEN** it does what the row says
+
+---
+### Requirement: A rest run keeps its review flag
+
+A rest run started with `--review` stops every issue at verified; a run that loses the flag merges and closes instead. The flag SHALL therefore live in the run state and reach the close stage without passing through anything a context compaction can lose.
+
+`start` SHALL store the review flag of a new run. When it resumes a run, review is on when the stored run has it or this `start` gives it: the flag can be added to a run and cannot be dropped from it, and `start` SHALL say so when the two differ. Ending the run with `report` is the way to drop it. When `start` adds the flag to a run that has an issue in flight, it SHALL say that a close stage already running for that issue is not stopped by it: the close stage reads the flag once, when it starts. A state file that cannot be used does not lose the flag by being replaced: `start` does not replace such a file within 24 hours of its last write (requirement "Start prints the list and resumes an unfinished run").
+
+`next` SHALL print the review flag of the run (`"review": "yes"` or `"no"`) with every issue it hands out, in flight or not. `idd-all` SHALL take the review flag of each issue from there.
+
+The state of a rest run is below the directory the run was started in; the close stage of an issue runs in the directory of that issue. `close-stage.py init` SHALL take `--rest-root R` and `--rest-token K`, the directory the rest run was started in and the token of that run, for an issue of a rest run, and `--rest-root none --rest-token none` for any other run; both options are required, so that a value lost on the way is a usage error and not a run without its rest. With `R`, `init` SHALL refuse with a usage error, and write no run state, unless all of these hold (closed list): `--cwd`, as given and as its real path, is the place `R/.claude/worktrees/rest-<N>` of the issue `N`; the run at `R` can be read and has `N` in flight, recorded as made in that directory; and the directory is bound to the issue: its mark and its `origin` are those recorded with the issue (requirement "Each issue of a rest run runs in a directory of its own"). When all of them hold and `K` is not the token of the run, `init` SHALL exit with code 4 and write no run state; it SHALL compare the token before it refuses for the review flag, so that a session that was taken over gets code 4 whatever the review flag of the run has become. With `R`, `init` SHALL also refuse with a usage error when the path it is given is not `PR`: an issue of a rest run runs on the PR path only. Before it checks any other option, `init` SHALL look at the place of `--cwd`: when `--cwd` is the directory that a rest run made for `N`, it SHALL hold the lock of that run and check the token it was given (`--rest-token`; none when that is `none` or missing) as every write of the close stage does, and SHALL exit with code 4 and write no run state when the token does not hold, with `--rest-root none` as with `R`. A usage error of its other options comes after that, so that a value lost on the way gets code 4 at that place. With `none`, `init` SHALL decide by the place of `--cwd` alone and SHALL NOT read the run of the issue that an earlier `init` recorded at `--cwd`, which it is about to replace: it SHALL refuse with a usage error, and write no run state, when `--cwd` is in the working tree of a rest run that has `N` in flight in a directory of its own, or in the directory of an issue of such a run other than the one it made for `N` (that one is refused with code 4, above). `--cwd` is in the working tree of the run at `R` when it is `R` or the top of the repository that holds it, as git names it, is `R`; and in the directory of an issue of that run when that top is `R/.claude/worktrees/rest-<M>`, whatever `M` is: a folder below either is in it too, and so is a path written with other letter case on a file system that does not tell letter case apart. `init` SHALL record `R` in the run of the issue, and no token. `run` SHALL stop without merging when that record names `R` and the run at `R` cannot be read, has ended, or does not have the issue in flight in that directory, bound to it: the review flag of the issue's rest run can no longer be read.
+
+`run` SHALL take `--rest-token K`. When the record names `R`, `run` SHALL stop without merging when `--rest-token` is not given or `K` is not the token of the run at `R`: another session has taken the run over, and the issue is that session's. Right before it asks GitHub to merge, `run` SHALL take the lock of the run at `R` (requirement "The commands of one rest run do not overlap") and read the run again, and SHALL stop without merging when it cannot get the lock within the wait, when `K` is no longer the token of the run, or when the run no longer has the issue in flight in that directory, bound to it. It SHALL hold the lock until the merge call has returned: a `start --take-over` that comes meanwhile waits for it. `run` SHALL also stop without merging when the run at `R` was stopped (`stop`), both when it starts and when it reads the run again before the merge: a stopped run hands out nothing and merges nothing more.
+
+Every write the close stage makes to its own files at `--cwd` for an issue of a rest run SHALL be made while it holds the lock of that run, after it checked the token under that lock, so that a take-over cannot come between the check and the write. These writes are a closed list: `init` writing the run of the issue; `gate` writing the round it judged into that run, removing its previous answer file and writing its answer file for the next block (`--write-answer`, #623), and `next` writing its fix answer there (the verify stop modes, #595); `run` removing the result of an earlier close stage and writing its own result; `reset` removing both. `gate` and `next` SHALL take `--rest-token K` for that: without the token of the run, `gate` records no round, leaves the previous answer file as it is, writes no answer file and is unparseable, and `next` records no fix answer and answers stop, so that the close stage merges no round a session that was taken over judged. (The fetches the close stage makes in the clone are git's writes to the clone, not to these files.) The token is checked for every issue the run made a directory for, whether it is in flight or recorded since: a session that was taken over writes nothing for its issue also after the session that holds the run recorded it, and `init` with `--rest-root none` writes nothing there either. The directory of an issue is that directory however its path is spelt: `--cwd`, or a folder above it, is compared with the place `R/.claude/worktrees/rest-<N>`, where `R` is the folder three levels above that folder, and that folder with the directory the run recorded for `N`, as folders (device and inode), so that a folder below the directory of an issue is in it, so that another letter case on a file system that does not tell letter case apart, or another path to the same folder, is the same directory and is refused the same way. For these checks a run is there as long as its state is there and can be used, however long ago it last wrote: it ends with its report, or when a new `start` replaces it (requirement "Start prints the list and resumes an unfinished run"). Its token SHALL hold for it, as it holds for the commands of `rest-queue.py` (one function of `reststate` decides that for both helpers), and a command without a token SHALL be refused in a directory it made, so that a run that has been idle for 24 hours does not have two writers. A token given for the directory of an issue whose run cannot be found there any more (it ended with its report, a new run replaced it, or its state cannot be read) is not the token of a run: the command SHALL refuse as for a token that is not the run's. Without a token the command is that of a run that names the issue (`/idd-all #N` in a directory a rest run left), and goes on.
+
+`reset --finish yes` SHALL also remove the gate's answer file of the issue, through the function the gate uses to remove it (#623), and clear the unattended marker of the directory, through the plugin's one implementation of the marker, while it holds both locks; with a token that is not the run's it removes and clears nothing.
+
+`run` SHALL find a merge this run already made: when the result at `--cwd` was written by the same run (its `run_id`) and says `merged`, `run` SHALL keep it and answer merged without asking GitHub to merge again; when it says that a merge may have happened (`merge_attempted` true), `run` SHALL read that pull request, and answer merged when it is merged at the verified commit, or stop and keep the result when that cannot be read. When GitHub has the pull request merged at the verified commit but gives no merge commit yet, `run` SHALL read it again, as often and as long as it does after a merge it made, and only then stop, keep the result and say so. The result that `run` writes before it asks GitHub to merge SHALL hold what the result of a merge holds apart from the merge itself (the verify report, the base that was reviewed, CI, the in-scope LOW findings, the default branch and the proposed corrections), so that a merge found from it reports what a merge made without the interruption reports. A merge found this way whose result cannot be written is still answered merged, as a merge made in this call is. The close stage SHALL write each result in one step (a new file moved into place), so that no result is left half written. Only a result of another run, or one of this run that no merge was made for, is removed: a result that cannot be read is kept, and `run` stops without merging, since it may be the record of a merge. A command that cannot get the lock within the wait SHALL write nothing: `init` and `reset` exit with code 4, and `run` exits with code 3 without merging. The one exception is the result of a `run` that merged: it is written whatever the token is by then, because it records a merge made with the token of the run under its lock, and the confirmation of the close (`confirm-close`) reads it.
+
+A session that was taken over writes nothing for the issue. `run` SHALL write nothing and remove nothing at `--cwd`, and exit with code 3 and say why, when it was given no token or a token that is not the token of the rest run that the record names or that has the issue in flight at `--cwd`. `close-stage.py reset --cwd D --issue N` SHALL take `--rest-token K`, and SHALL exit with code 4 and remove nothing when `D` is the directory of issue `N` that a rest run has in flight there and `K` is not the token of that run.
+
+`close-stage.py init` records the run of one issue, and `close-stage.py run` merges when that record says review is off. `init` SHALL refuse to record review as off for an issue that a rest run with review on has in flight: it SHALL exit with a usage error and write no run state, so that `run` finds none and stops at verified. Its message SHALL name both ways out: give `--review yes`, or, when the issue was named by a person while that rest run is unfinished, end the rest run first. `run` SHALL stop without merging for an issue that such a run with review on has in flight, whatever the record of that issue says: the flag can be added to the run after `init` recorded the issue. `run` reads that state once, when it starts.
+
+`close-stage.py rest-review --cwd C --repo O/R --issue N` SHALL print the reading as one word. This list is closed.
+
+- `on`: the run of the issue at `C` names a rest root `R`, `C` is the place of `N` below `R`, and the run at `R` has review on and `N` in flight in `C`, bound to it.
+- `off`: the run of the issue at `C` names a rest root whose run has review off and `N` in flight in `C`, bound to it; or it names none, or there is no run of the issue at `C`, and no rest run has `N` in flight in `C` or at `C`.
+- `elsewhere`: the run of the issue at `C` names no rest root, or there is none, and a rest run has `N` in flight in a directory of its own, and `C` is in the working tree of that run or in the directory of one of its issues (as for `init` above). The pipeline of the issue then runs in the wrong place, or without its rest root.
+- `unreadable`: the run of the issue names a rest root whose run cannot be read, has ended, or does not have `N` in flight in `C`, bound to it, or `C` is not the place of `N` below it; or a state file of a rest run that was changed in the last 24 hours is not a usable state.
+
+`rest-review` reads and takes no token. `init` with `--rest-root none` SHALL refuse as said above whatever the review value, and its message SHALL name the directory the issue runs in. `unreadable` does not change what `init` does. `run` SHALL stop without merging for `elsewhere` and for `unreadable`, and its reason SHALL say which. Phase 5 of `idd-all` SHALL take the review of a rest run from that command and from nowhere else, and SHALL treat every word other than `off` as review: the close stage stops at verified for it, so the body of the pull request does not promise a merge.
+
+The 24 hours count from the last time the rest run wrote its state, which it does at every hand-out and record; a run that has written nothing for that long is over as far as this check goes, as it is for `start`. Whether a file at the place of a state can be read is decided in one place, for `rest-queue.py` and `close-stage.py` alike (`scripts/lib/reststate.py`): both open a state file through one function that does not follow a symbolic link, does not wait on a file that is not a regular file (a FIFO), accepts only a regular file and takes the age from the file itself; neither reads a state file or a state folder that is a symbolic link; and a file that `start` stops on is a file whose review flag the close stage does not take either, however its `review` entry reads. A state file that is a symbolic link counts as a file that cannot be used: one changed in the last 24 hours makes `start` stop and the close stage stay at verified, and an older one is replaced by a new run.
+
+The result file of the close stage SHALL be in one of five states (closed list): none; unreadable (it may be the record of a merge); pending (a merge may have happened and is not confirmed: `merge_attempted` is true and the status is not `merged`; `run` prints and writes such a result with the status `merge-unconfirmed`); merged; other. One rule SHALL decide whether a result may be removed or replaced, for `init`, `reset` and `run` alike: a pending or unreadable result is kept. `run` SHALL settle a pending result of any run of the issue by reading its pull request: merged at the commit it names, with a merge commit, makes it merged (and this call answers it); not merged makes it removable; merged at another commit, unreadable, or merged without a merge commit after the reads a merge of its own makes, keeps it pending and stops with the status `merge-unconfirmed`. `run` SHALL read a result only when the run of the issue at `--cwd` is one of the repository and the issue it is given. A merge is closed by the session it was answered to first: `run` SHALL write, with a merged result, to whom it answered (the token, or none), and SHALL answer a later call from that result with `closes` true only for the same token (or no token, for a run that names the issue); a call with another token gets `closes` false, and `idd-all` then neither closes the issue nor deletes the branch, and says that the issue is closed by the session the merge was answered to. In a rest run, `reset` SHALL remove nothing when it cannot hold the lock of the issue as well as the lock of the run.
+
+The right to close a merge SHALL be claimed once, under the lock of the run: `run` writes a merged result, and the session it answers, only when no merged result answered to another session is there; otherwise its answer has `closes` false. A merged result answered to another session is not removable: `reset` keeps it, and the run of the issue with it, for the session that closes the issue. When `reset` keeps a result that may record a merge, it SHALL keep the run of the issue too: settling the result needs both. The result written before the merge call SHALL name its repository and issue, and `run` SHALL settle a pending result only for those; one of another repository or issue is kept. A pending result is removable only when GitHub reads the pull request as `OPEN` or `CLOSED`; any other state, or none, keeps it pending. A `run` given a repository or an issue that the run of the issue at `--cwd` is not of SHALL write no result.
+
+An answer of `run` SHALL have `closes` true only when the claim is on disk: when the merged result cannot be written, or the lock of the run cannot be taken to write it, the answer is still merged and has `closes` false. `init` SHALL write no run state, exit with code 3 and change nothing when the result at `--cwd` is a merged one answered to another session: that session closes the issue with both. A result that may record a merge (pending, or one that cannot be read) is kept by `init` together with the run it goes with: `init` writes no run state, exits with code 3 and names `close-stage.py run`, which settles it by its pull request. After the rest run ended (its report deleted its state), `run` without a token at the directory of the issue SHALL settle a pending result that the clean-up kept, by its pull request, as for any run; with the token of the ended run it is refused.
+
+A merged answer of `run` SHALL say whose its close is, in `claim`: `mine` (this call holds it, `closes` true), `other` (it was answered to another session, which closes the issue), or `unwritten` (the claim could not be written: nobody holds it, and `run` again claims it). `idd-all` SHALL hand over each as what it is: the hand-over to another session only for `other`.
+
+#### Scenario: the flag is printed for an issue in flight
+
+- **WHEN** a run started with `--review yes` handed out #5 and `next` is called again before an outcome is recorded
+- **THEN** `next` prints #5 with `in_flight` true and `"review": "yes"`
+
+##### Example: the review flag across a resumed run
+
+| the unfinished run was started with | this start gives | review of the run afterwards | start says the flag differs |
+| --- | --- | --- | --- |
+| `--review yes` | `--review yes` | yes | no |
+| `--review yes` | `--review no` | yes | yes |
+| `--review no` | `--review yes` | yes | yes |
+| `--review no` | `--review no` | no | no |
+
+- **GIVEN** a run state less than 24 hours old that was started as the first column says, and candidate #5
+- **WHEN** `start --path PR` runs with the flag of the second column, and then `next`
+- **THEN** `next` prints the review of the third column, and `start` printed a line about the flag exactly when the fourth column says yes
+
+##### Example: the close stage cannot be told that review is off
+
+| the rest run at `T` | `init --issue 5` runs in | `--rest-root` | `--review` | exit | a run state for #5 exists there |
+| --- | --- | --- | --- | --- | --- |
+| review on, #5 in flight | the directory of #5 | `T` | `no` | 64 | no |
+| review on, #5 in flight | the directory of #5 | `T` | `yes` | 0 | yes |
+| review off, #5 in flight | the directory of #5 | `T` | `no` | 0 | yes |
+| review off, #5 in flight | the directory of #5 | `none` | `no` | 4 | no |
+| review off, #5 in flight | `T` | `none` | `no` | 64 | no |
+| review on, #5 in flight | `T` | `none` | `yes` | 64 | no |
+| review on, #9 in flight | `T` | `none` | `no` | 0 | yes |
+| none | `T` | `none` | `no` | 0 | yes |
+| none | `T` | `T` | `no` | 64 | no |
+
+- **GIVEN** a repository at `T` with the rest run of the first column
+- **WHEN** `close-stage.py init` runs for issue 5 with `--cwd` as the second column says and the `--rest-root` and the review value of the next two columns, `--rest-token` the token of the run where `--rest-root` is `T` and `none` where it is `none`, and otherwise valid arguments
+- **THEN** the exit code and the run state of #5 are those of the row; in the rows that give `none` with #5 in flight and run in `T` the message names the directory of #5
+
+##### Example: init binds the issue to its directory
+
+| after `next` handed out #5 at `T` | `init --issue 5` in the directory of #5 with | exit | the run of #5 there afterwards |
+| --- | --- | --- | --- |
+| nothing | `--rest-root T` and the token of the run | 0 | names `T` |
+| nothing | `--rest-root T` and another token | 4 | none |
+| the directory of #5 was moved away and another clone of the same `origin` was put at its place | `--rest-root T` and the token of the run | 4 | none |
+| `origin` of the directory of #5 was set to another URL | `--rest-root T` and the token of the run | 4 | none |
+| a folder `U` outside `T` is given as `--rest-root` | `--rest-root U` and the token of the run | 64 | none |
+| an `init --rest-root T` succeeded | `--rest-root none` | 4 | names `T` |
+
+- **GIVEN** a run at `T` with candidate #5, and what the first column says
+- **WHEN** `close-stage.py init` runs for issue 5 in the directory of #5 with the options of the second column and `--review no`
+- **THEN** the exit code and the run of #5 in that directory are those of the row
+
+##### Example: the close stage sees a rest run from anywhere in its working tree
+
+| `--cwd` of `init --issue 5 --rest-root none` and of `rest-review --issue 5` |
+| --- |
+| `T/sub`, a folder below the top `T` |
+| `T/.claude/worktrees/rest-5/sub`, a folder below the directory of #5 |
+| `T/.claude/worktrees/rest-9`, the directory of #9, which the run recorded before it handed out #5 |
+| `T` written with other letter case, on a file system that does not tell letter case apart |
+
+- **GIVEN** a rest run at `T` with review on in which #5 is in flight, and the folder of the row
+- **WHEN** `close-stage.py init` with `--rest-root none --rest-token none --review no` and `close-stage.py rest-review` run for issue 5 with that folder as `--cwd`
+- **THEN** `init` exits 64 (4 in the rows of the directory of an issue the run made or a folder below it, where the one decision comes first) and writes no run state there, and `rest-review` prints `elsewhere`
+
+##### Example: a session that was taken over writes nothing for its issue
+
+- **GIVEN** a rest run at `T` in which #5 is in flight, an `init --rest-root T` for #5 that succeeded in its directory, a result file of an earlier close stage of #5 there, and then a `start --take-over`
+- **WHEN** `close-stage.py reset` and `close-stage.py run` for #5 run in the directory of #5 with the token of the start before the take-over, and `reset` once without a token
+- **THEN** `reset` exits 4 both times; `run` exits 3 and says that another session has taken the rest run over; and the run state and the result file of #5 there are as they were
+
+##### Example: an issue of a rest run runs on the PR path only
+
+- **GIVEN** a rest run at `T` in which #5 is in flight
+- **WHEN** `close-stage.py init --rest-root T` with the token of the run runs for #5 in its directory with `--path direct-commit`
+- **THEN** it exits 64 and writes no run state
+
+##### Example: the close stage of a session that was taken over
+
+| `close-stage.py run --issue 5` in the directory of #5 | it |
+| --- | --- |
+| with the token of the run | does not give the reason of the other rows |
+| without `--rest-token` | exits 3, and its reason says that no token of the rest run was given |
+| with the token of a `start` before a `start --take-over` | exits 3, and its reason says that another session has taken the rest run over |
+| with the token of the run, while a `start --take-over` runs as the close stage waits for CI | exits 3 without asking GitHub to merge, and its reason says that another session has taken the rest run over |
+| with the token of the run, while another command holds the lock of the run for longer than the wait | exits 3 without asking GitHub to merge, and its reason says that the lock of the rest run is held |
+| with the token of the run, after the session that holds it called `stop` | exits 3, and its reason says that the rest run was stopped |
+| with the token of the run, while `stop` runs as the close stage waits for CI | exits 3 without asking GitHub to merge, and its reason says that the rest run was stopped |
+
+- **GIVEN** a rest run at `T` with review off in which #5 is in flight, an `init --rest-root T` for #5 that succeeded in its directory, and a pull request of #5 with a clean verify report and checks that pass
+- **WHEN** `close-stage.py run` runs as the row says
+- **THEN** it does what the row says
+
+##### Example: review added while an issue is in flight
+
+| the run is resumed with | `close-stage.py run` for #5 in its directory |
+| --- | --- |
+| `--review yes` | exits 3, and its reason says that the rest run has `--review` |
+| `--review no` | does not give that reason |
+
+- **GIVEN** a rest run started with `--review no` in which #5 is in flight, and a `close-stage.py init --rest-root T` for #5 with `--review no` that succeeded in the directory of #5
+- **WHEN** `start --take-over` runs with the flag of the first column, and then `close-stage.py run` for #5 with the token that `start` printed
+- **THEN** the close stage does what the row says
+
+##### Example: gate records a round of a rest issue only with the token of the run
+
+- **GIVEN** a rest run at `T` with review off in which #7 is in flight, an `init --rest-root T` for #7 that succeeded in its directory, and a pull request of #7 with a clean verify report and checks that pass
+- **WHEN** `close-stage.py gate` runs for #7 in its directory with a token that is not the run's, and then `gate` and `run` with the token of the run
+- **THEN** the first `gate` exits 2, says that the round record could not be written, and the run of #7 holds no round; with the token, the round is recorded and `run` merges
+
+##### Example: the close stage writes under the lock of the run
+
+| while another command holds the lock of the run at `T` | the command | afterwards |
+| --- | --- | --- |
+| for longer than the wait | `init --rest-root T` for #5 in its directory | it exits 4, and no run of #5 is there |
+| for longer than the wait | `reset` for #5 in its directory, with the token of the run | it exits 4, and the run and the result of #5 there are as they were |
+| for longer than the wait | `run` for #5 in its directory, with the token of the run | it exits 3, and the result of an earlier close stage of #5 there is as it was |
+| no command; `init --rest-root T` for #5 is made to wait after it checked the token, holding the lock, and a `start --take-over` starts meanwhile | `init` | `init` exits 0 and writes the run of #5, and the take-over ends after it |
+
+- **GIVEN** a rest run at `T` in which #5 is in flight, run with a wait of a few seconds for the lock (test hook `IDD_REST_LOCK_WAIT`), and for the `reset` and `run` rows an `init --rest-root T` for #5 that succeeded and a result file of an earlier close stage of #5
+- **WHEN** the command of the row runs as the row says (test hook `IDD_REST_SLEEP_LOCKED`)
+- **THEN** the outcome is that of the row
+
+##### Example: the close stage finds the merge it already made
+
+| the result of the earlier `run` of this run | the second `run` |
+| --- | --- |
+| `merged` | answers merged, asks GitHub to merge nothing, and the result is as it was |
+| `stopped` with `merge_attempted` true, and the pull request merged at the verified commit | answers merged and asks GitHub to merge nothing |
+| `stopped` with `merge_attempted` true, and the pull request open | goes through its checks and merges |
+| `merged`, written by another run (another `run_id`) | does not answer merged from it |
+| `stopped` with `merge_attempted` true, and the pull request cannot be read | stops (exit 3), asks GitHub to merge nothing, and the result is as it was |
+| `stopped` with `merge_attempted` true, written before the merge call of a `run` with a verify report and a proposed correction, and the pull request merged at the verified commit | answers merged with that verify report and that proposed correction |
+| `stopped` with `merge_attempted` true, and the pull request merged at the verified commit, its merge commit given only at the second read | answers merged with that merge commit and asks GitHub to merge nothing |
+| `stopped` with `merge_attempted` true, and the pull request merged at the verified commit without a merge commit yet, read after read | stops (exit 3), says that GitHub gives no merge commit yet, asks GitHub to merge nothing, and the result is as it was |
+| a file that is not JSON | stops (exit 3), asks GitHub to merge nothing, and the result is as it was |
+| `merge-unconfirmed`, written by another run, and the pull request merged at its commit | answers merged, with `closes` true, and asks GitHub to merge nothing |
+| `merge-unconfirmed`, written by another run, and the pull request open | goes through its checks and merges |
+| `merged`, written by this run, answered to no token | answers merged with `closes` true |
+| `merged`, written by this run, and `run` is given another `--repo` | does not answer merged from it, and the result is as it was |
+| `stopped` with `merge_attempted` true, for another repository | stops (exit 3), asks GitHub to merge nothing, and the result is as it was |
+| `stopped` with `merge_attempted` true, and the pull request read without a state | stops (exit 3), asks GitHub to merge nothing, and the result is as it was |
+
+- **GIVEN** a run of issue #7 whose pull request has a clean verify report and checks that pass, and the result of the row at its `--cwd`
+- **WHEN** `close-stage.py run` runs
+- **THEN** it does what the row says
+
+##### Example: init refuses an earlier token before it looks at the review flag
+
+- **GIVEN** a rest run at `T` with review off, in which #5 is in flight, and then a `start --take-over --review yes`
+- **WHEN** `close-stage.py init --rest-root T --review no` runs for #5 in its directory with the token of the start before the take-over
+- **THEN** it exits 4 and writes no run state
+
+#### Scenario: a rest run state that cannot be read stops the close stage
+
+- **WHEN** #5 is in flight in a rest run, `close-stage.py init --rest-root T` for #5 succeeded in its directory, the rest run state is then overwritten with text that is not JSON, and `close-stage.py run` for #5 runs with the token of that run, and again without a token
+- **THEN** both exit 3, merge nothing and write nothing, and the reason of each says that the state of the rest run is there but cannot be used (whose directory this is cannot be read)
+
+##### Example: the review flag of a rest run has one reader
+
+| the state file of the rest run at `T` | the run of #5 in its directory | `close-stage.py rest-review --issue 5` there |
+| --- | --- | --- |
+| none | none | `off` |
+| written by `start --review yes` and `next`, #5 in flight | recorded with `--rest-root T` | `on` |
+| written by `start --review no` and `next`, #5 in flight | recorded with `--rest-root T` | `off` |
+| written by `start --review no` and `next`, #5 in flight | none | `elsewhere` |
+| a usable state with review on and #5 in flight, last written 25 hours ago | recorded with `--rest-root T` | `unreadable` |
+| written an hour ago, review `false`, #5 in flight, without its `version` | recorded with `--rest-root T` | `unreadable` |
+| the same without its `path` | recorded with `--rest-root T` | `unreadable` |
+| the same without its `default` | recorded with `--rest-root T` | `unreadable` |
+| written just now, not JSON | recorded with `--rest-root T` | `unreadable` |
+| a symbolic link to a usable state with review off and #5 in flight | recorded with `--rest-root T` | `unreadable` |
+| deleted by `report` after the run of #5 was recorded | recorded with `--rest-root T` | `unreadable` |
+| written by `start --review no` and `next`, #5 in flight; the directory of #5 then moved to `U` with a symbolic link to `U` at its place | recorded with `--rest-root T`, asked in `U` | `unreadable` |
+| a FIFO | none | returns `unreadable` without waiting |
+
+- **GIVEN** the state file and the run of #5 of the row, the run of #5 written by `close-stage.py init --review no` before the state file was brought into the state of the row
+- **WHEN** `rest-review` runs in the directory of #5 (or where the row says); and, for the rows with `version`, `path` and `default` missing, `rest-queue.py start` at `T` and `close-stage.py run --issue 5` in the directory
+- **THEN** `rest-review` prints the word of the row; for those three rows `start` exits 3 and `run` stays at verified and says that the state of the rest run is there but cannot be used; `rest-review` at `T` prints `elsewhere` in the second and the third row; the line of `skills/idd-all/SKILL.md` that sets `REST_REVIEW` calls `close-stage.py rest-review`, and no line of the skill reads the state file of the rest run with `jq`; and that line together with the one after it, run as they are written with the review of the issue set to no, leave it at no for `off` and for no file, and make it yes for `on`, for `elsewhere` and for `unreadable`
+
+##### Example: a run that is gone stops the close stage of a rest issue
+
+| after `init --rest-root T` for #5 succeeded in its directory | `close-stage.py run` for #5 |
+| --- | --- |
+| nothing happens | does not give the reason of the other rows |
+| the run is resumed with `--review yes` and ended with `report` | exits 3, and its reason says that the rest run of the issue cannot be found |
+| the run is ended with `report`, and a new run hands out #9 | exits 3, and its reason says that the rest run of the issue cannot be found |
+
+- **GIVEN** a rest run at `T` started with `--review no` in which #5 is in flight, and a `close-stage.py init --rest-root T` for #5 with `--review no` that succeeded in the directory of #5
+- **WHEN** what the row says happens (a resumed run is taken over with `start --take-over`), and then `close-stage.py run` for #5 runs there with the token of the last `start`
+- **THEN** the close stage does what the row says
+
+
+<!-- @trace
+source: idd-478-fix12
+updated: 2026-11-22
+code:
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - docs/workflows.md
+  - plugins/issue-driven-dev/scripts/lib/reststate.py
+  - plugins/issue-driven-dev/references/working-tree-writers.md
+  - plugins/issue-driven-dev/scripts/rest-queue.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/treecheck.py
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/lib.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue-sweep/test.sh
+-->
+
+
+<!-- @trace
+source: idd-478-fix12b
+updated: 2026-11-22
+code:
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/verify-gate.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/lib/stopmode.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+-->
+
+
+<!-- @trace
+source: idd-478-fix12c
+updated: 2026-12-06
+code:
+  - plugins/issue-driven-dev/references/pr-flow.md
+  - plugins/issue-driven-dev/CLAUDE.md
+  - plugins/issue-driven-dev/references/usecase-routing.md
+  - plugins/issue-driven-dev/scripts/lib/stopmode.py
+  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/scripts/spec-change.py
+  - plugins/issue-driven-dev/.claude-plugin/plugin.json
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - .claude-plugin/marketplace.json
+  - plugins/issue-driven-dev/scripts/rest-queue.py
+  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
+  - plugins/issue-driven-dev/references/spec-wrapper.md
+  - docs/commands.md
+  - plugins/issue-driven-dev/scripts/lib/reststate.py
+  - plugins/issue-driven-dev/scripts/stop-mode-log.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - README.md
+  - plugins/issue-driven-dev/skills/idd-clarify/SKILL.md
+  - plugins/issue-driven-dev/README.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/fake-gh.py
+  - plugins/issue-driven-dev/scripts/tests/idd-all-phase4-count/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-change/test.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/tables_check.py
+  - plugins/issue-driven-dev/scripts/tests/stop-mode-log/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-stage/run_parallel.py
+  - plugins/issue-driven-dev/scripts/tests/skill-arg-parsing/test.sh
+  - plugins/issue-driven-dev/scripts/tests/merge-and-close-contract/test.sh
+-->
+
+##### Example: a result that may record a merge is kept
+
+| the result of issue #7 | the command | the result afterwards |
+| --- | --- | --- |
+| `merge-unconfirmed` | `reset` | as it was, and so is the run of the issue |
+| `merge-unconfirmed` | `init` | as it was, and so is the run of the issue: `init` exits 3 |
+| `merge-unconfirmed` | `init` | as it was |
+| a file that is not JSON | `reset` | as it was |
+| `merged` | `reset` | removed |
+
+- **GIVEN** a run of issue #7 and the result of the row at its `--cwd`
+- **WHEN** the command of the row runs
+- **THEN** the result is as the row says
+
+##### Example: the session a merge was answered to closes it
+
+- **GIVEN** a rest run at `T` in which #5 is in flight, `init` for #5 done in its directory with the token `K`, and a merged result of that run answered to `K`
+- **WHEN** `close-stage.py run` runs with `K`, and, after a `start --take-over` that printed `L`, with `L`
+- **THEN** both answer merged; with `K` `closes` is true, with `L` it is false
+
+##### Example: a clean-up that cannot hold the lock of the issue removes nothing
+
+- **GIVEN** a rest run at `T` in which #5 is in flight, `init` for #5 done in its directory, and the lock file of the issue made a folder, so that it cannot be opened
+- **WHEN** `reset --finish yes` runs there with the token of the run
+- **THEN** it exits 3 and the run state of #5 is still there
+
+##### Example: the close of a merge is claimed once
+
+| at the place of the result of #5 | the final write of `run`, answering the merge to `K` | afterwards |
+| --- | --- | --- |
+| a merged result answered to `L` | writes nothing, and answers `closes` false | the result answered to `L` is as it was |
+| a pending result | writes the merged result answered to `K`, and answers `closes` true | the result says merged, answered to `K` |
+
+- **GIVEN** a rest run at `T` in which #5 is in flight with `init` done in its directory, and the result of the row
+- **WHEN** the final write of `close-stage.py run` (the one function every call of `run` ends with) runs for a merge answered to `K`
+- **THEN** it does what the row says
+
+##### Example: the clean-up keeps the merge another session closes
+
+- **GIVEN** a rest run at `T` in which #5 is in flight, `init` for #5 done in its directory, a merged result there answered to `K`, and then a `start --take-over` that printed `L`
+- **WHEN** `reset --finish yes` runs there with `L`
+- **THEN** the result and the run of #5 are still there
+
+##### Example: the close of a merge that could not be written
+
+- **GIVEN** a rest run at `T` in which #5 is in flight with `init` done in its directory, and a pending result there
+- **WHEN** the final write of `close-stage.py run` answers a merge to `K` and the merged result cannot be written
+- **THEN** its answer is merged with `closes` false, and the pending result is as it was
+
+##### Example: init keeps the merge another session closes
+
+- **GIVEN** a rest run at `T` in which #5 is in flight, `init` for #5 done in its directory, a merged result there answered to `K`, and then a `start --take-over` that printed `L`
+- **WHEN** `init` runs there with `L`
+- **THEN** it exits 3, and the run of #5 and the result are as they were
+
+##### Example: a merge left unconfirmed is settled after the run ended
+
+- **GIVEN** a rest run at `T` in which #5 is in flight with `init` done in its directory, a pending result there for this repository and #5, then the clean-up `reset --finish yes` with `K`, `record` and `report`; and a pull request of #5 that GitHub reads as merged at the verified commit
+- **WHEN** `close-stage.py run` runs in the directory of #5 without a token, and then again with `K`
+- **THEN** the result and the run of #5 are still there before; without a token it exits 0 and answers merged with `closes` true; with `K` it exits 3
+
+---
+### Requirement: Each issue of a rest run runs in a directory of its own
+
+Rest mode SHALL NOT run an issue in the working tree it was started in. For every issue it hands out, `rest-queue.py next` SHALL make a clone of the repository in the directory `.claude/worktrees/rest-<N>` below `--cwd`, which is the top of its repository (requirement "Start prints the list and resumes an unfinished run"), and SHALL print that directory as `dir` together with the issue, and `--cwd` itself as `root`. The clone is a repository of its own, not a git linked worktree: the Spectra CLI, run in a linked worktree, writes into the main working tree. It SHALL be made from the URL of `origin` that the run stored when it started (requirement "Start prints the list and resumes an unfinished run"), may borrow objects from the repository at `--cwd` while it is made, and SHALL NOT depend on it afterwards. Before it marks the directory as made, `next` SHALL check that the fetch URLs git reports for `origin` in the clone are that URL alone. It SHALL be on the default branch the run stored, at the commit `origin` has for it.
+
+In the clone `next` SHALL set `user.name` and `user.email` to the values git reports for them in the repository at `--cwd`, when it reports one. This list is closed: no other configuration and no hook of that repository is carried over. It SHALL add to the clone's own exclude file the lines `.claude/.idd/state/`, `.claude/worktrees/` and `.claude/.idd/tree-lock*`, It SHALL write those lines only when no symbolic link is on the way to the exclude file from the directory; otherwise it SHALL exit with code 3 and write nothing there. It SHALL write one more file into the clone's git directory, `idd-rest-mark`, which holds a value `next` chose at random for the issue and stored with it in the run state; and it SHALL store with the issue the fetch URLs and the push URLs that git reports for `origin` in the clone (`git remote get-url --all origin`, and the same with `--push`). These two files are a closed list: `next` writes no other file into the clone. A directory belongs to the run of the working tree it is below: the directory `R/.claude/worktrees/rest-<N>` is the one of issue `N` of the run whose working tree is `R`, and the helpers find that run by this place. A directory is bound to its issue when all of these hold (closed list): its mark file, read without following a symbolic link and only when it is a regular file, holds the value stored with the issue; the fetch URLs and the push URLs that git reports for its `origin` are those stored with the issue; and git, asked in the directory as the pipeline of the issue asks it (`git -C <directory>`, naming neither a git directory nor a working tree, and with none named in the environment), takes the directory for the top of its working tree and its `.git` folder for its git directory and its common git directory. A clone put at the same place in its stead is not bound to the issue, nor is the directory once its `origin` or a push URL of it was changed, its configuration names another working tree (`core.worktree`), or a `commondir` file in its git directory names another one; a copy of the directory made with its git directory is.
+
+Every path a run state names SHALL be a path of the run whose working tree holds the state (closed list): the directory of issue `N` and what was at its place are `X/.claude/worktrees/rest-<N>`, and a temporary folder of issue `N` is a folder `.rest-<N>-…` in `X/.claude/worktrees`, where `X` is the folder of that working tree, however its path is spelt (on a file system that does not tell letter case apart, a path in another case names the same folder). A state that names any other path is not a state either helper can use, and `scripts/lib/reststate.py` decides it for both: such a state was copied or moved from another working tree, and the directories it names are another run's.
+
+`next` SHALL make the clone in a temporary folder of its own next to the place of the directory, with a name that it chose at random and that is not the name of a directory (`.rest-<N>-…`). It SHALL record that name with the issue before it makes the folder. It SHALL open the folder of the directories without following a symbolic link before it makes the temporary folder, and SHALL make the temporary folder, the clone, the configuration, the exclude lines and the mark in the folders it holds open, so that a folder or a symbolic link put on the way before the clone starts receives nothing. git turns its folder into a path when it starts and writes by that path: a folder or a link put on the way while git runs is found by the checks before and after the move, and the issue is stopped, but what git wrote meanwhile is not undone. Whether rest mode has to prevent that (a process that replaces the folder of the directories while a clone is made, on purpose) is a question for the maintainer. Only then SHALL it move the clone to the place of the directory, in the folder of the directories it holds open, with a move that fails when anything is at the place, an empty folder included, and SHALL check afterwards that the folder it holds open is still the folder of the directories at that path. A clone that fails, and git's clean-up of it, touch only the temporary folder. When the move fails because something is at the place, or that check fails, something was put there or moved while the clone was made: `next` SHALL record the issue as stopped with a reason that names the place, leave the place and the temporary folder as they are, and go on to the following candidate. When the system offers no move that refuses to replace what is at the place, or the move fails for any other reason (a file system that does not support it), `next` SHALL exit with code 3 and make no directory: a move that replaces an empty folder removes it. Rest mode removes no directory, and no temporary folder either (requirement "The directory of an issue is left for a person").
+
+`next` SHALL record the directory in the run state, marked as not yet made, before it makes it, and SHALL mark it as made and print it only after it has checked that the directory is the top of a repository of its own and bound to the issue. A directory below the working tree that holds no usable repository is answered for by the repository around it: git, asked in such a directory, finds the working tree the run was started in. `rest-queue.py` SHALL therefore name the git directory and the working tree in every git command it runs for a clone, so that git never looks further up, apart from the check of the binding, which asks git as the pipeline of the issue asks it; and it SHALL compare paths without dropping white space from their ends.
+
+When `next` finds the issue in flight with a directory recorded as not yet made (an earlier `next` was ended part of the way), it SHALL make the directory again, in a new temporary folder, when nothing is at its place. When a repository of its own is there and bound to the issue, it is the directory that the earlier `next` moved there before it was ended: `next` SHALL mark it as made. When anything else is there, `next` SHALL NOT remove it: it SHALL record the issue as stopped, with a reason that names the place and says that a person is to look at it and delete it, and go on to the following candidate. Rest mode removes no directory (requirement "The directory of an issue is left for a person").
+
+The token of the run is issued by `start` (requirement "Start prints the list and resumes an unfinished run"). `next`, `where` and `here` SHALL be given it and SHALL exit with code 4 for any other value (requirement "The commands of one rest run do not overlap"); `next` prints no token. The helper cannot tell a session that lost the token from another session; the skill keeps the token where it survives a context compaction.
+
+`rest-queue.py where --cwd R --repo O/R --token K` SHALL print the directory of the issue in flight, when it was recorded as made, and nothing else, and exit 0. It SHALL exit with code 1 when no issue is in flight with a directory that was made, or when that directory is not there or is not bound to the issue, and say which; and with code 4 when `K` is not the token of the run. It reads the run state and takes no lock.
+
+When the clone cannot be made (git fails, the temporary folder cannot be made, or the clone is not a repository of its own on the default branch), `next` SHALL exit with code 3, and the issue stays in flight with its directory recorded as not yet made.
+
+`rest-queue.py here --cwd D --repo O/R --issue N --token K` SHALL exit with code 0 only when all of these hold (closed list): `D`, made absolute and not resolved, is `R/.claude/worktrees/rest-N` for a working tree `R` whose run has `N` in flight, recorded as made at `D`; `K` is the token of that run; no symbolic link is on the way to `D` from `R`, `D` included; `D` is the top of a repository of its own; `D` is bound to the issue; and the current directory of the process, which is the shell's directory when the skill runs it, is `D`. When the token does not hold, it SHALL exit with code 4 and say that another session has taken the run over; it SHALL compare the token before it looks at the issue in flight, so that a token that is not the run's gets code 4 also after the run has handed out another issue. Otherwise it SHALL exit with code 1 and say in its reason line what does not hold, and which directory the issue runs in when it knows one; a `D` that is not there is such a case, not a wrong call.
+
+`idd-all` SHALL change the shell's directory to `D` in a command of its own, and SHALL then run `here` in a separate command that does not change the directory. A `cd` that fails SHALL end its command. When that `here` fails because the current directory is not `D`, the shell does not keep its directory from one command to the next, and `idd-all` SHALL stop the whole run: the single-issue pipeline runs programs that write by the shell's directory. `idd-all` SHALL run `here` the same way, in a command of its own that does not change the directory, before the step that diagnoses the issue, before the step that implements it, before the step that verifies it and before the step that pushes its branch and opens its pull request, and SHALL run the pipeline of the issue only after each of them exited with code 0.
+
+The rest mark that `next` writes into the git directory of the directory of an issue SHALL name, besides its value, the working tree `R` of the run and the issue, so that the run of a clone is found wherever the clone is (requirement "One decision says who may write in the directory of an issue"); the run's state stays the authority, and the mark is only a pointer to it. Before it hands an issue out, `next` SHALL check every push URL that git gives the clone, by any configuration that applies to that folder (a `pushurl`, an `insteadOf`, an `includeIf`), against the repository of the run, by the check of origin both helpers use; when one does not name it, `next` SHALL exit with code 3, hand nothing out and say which URL: the pipeline of the issue would push elsewhere before the close stage checks origin. The push URL stored with the issue is then one that names the repository.
+
+When the directory is at its place, `next` SHALL record its device and inode with the issue, and SHALL check the push URLs git gives it there (the check of the push URL is made at the place, where the pipeline of the issue will push from, so that a configuration that applies only to the place, an `includeIf` on `rest-<N>`, is checked), and store the URLs of origin as git gives them there. When one does not name the repository, `next` SHALL exit with code 3 and hand nothing out.
+
+At its place, before it hands the directory out, `next` SHALL also check that the fetch URL git gives it there is the URL of `origin` the run stored, and that the directory is bound to the issue as `here` checks it; when either does not hold, `next` SHALL exit with code 3 and hand nothing out.
+
+`next` SHALL record the device and inode of the temporary folder of the clone before it moves it to its place (a move keeps them). A `next` that finds at the place the folder it recorded, holding the mark it wrote, takes it up and checks it at the place as a folder it moved itself; the URLs read in the temporary folder are not asked of it. A reason line that names a fetch URL SHALL name it without its user part.
+
+#### Scenario: an issue is handed out with its directory
+
+- **WHEN** `next` hands out #5 in a run started at `T`
+- **THEN** it prints `dir` as `T/.claude/worktrees/rest-5` and `root` as `T`, that directory is the top of a repository of its own on the default branch, and `here` exits 0 for it and issue 5
+
+##### Example: the directory is a repository of its own
+
+- **GIVEN** a repository at `T` whose `origin/main` is one commit ahead of the local `main`, whose local configuration sets `user.name` to `Local Name`, and which has a local `pre-commit` hook; and candidate #5
+- **WHEN** `start` and `next` run at `T`
+- **THEN** `T/.claude/worktrees/rest-5/.git` is a directory; the clone is on `main` at the commit of `origin/main`; `git worktree list` at `T` has one line; the clone's `origin` is the URL of `origin` at `T`; `user.name` in the clone is `Local Name`; the clone has no `pre-commit` hook; and the clone has no `objects/info/alternates` file
+
+##### Example: the working tree the run was started in is not needed clean
+
+| the working tree at `T` | `start` | `next` |
+| --- | --- | --- |
+| on `main`, clean | exits 0 | hands out #5 |
+| on `wip`, with a changed `a.txt` and an untracked `b.txt` | exits 0 | hands out #5 |
+
+- **GIVEN** a repository at `T` in the state of the row, and candidate #5
+- **WHEN** `start --path PR --review no` and `next` run
+- **THEN** they do what the row says; afterwards `T` is on the same branch with the same changed and untracked files, and the directory of #5 is on `main`
+
+##### Example: a directory that was not finished
+
+| at the place of the directory of #5 | the next `next` |
+| --- | --- |
+| nothing | prints #5 with `in_flight` true and the same `dir`, which is now the top of a repository of its own |
+| a folder with the file `partial.txt` | records #5 as stopped with a reason that names the place; hands out #9; `partial.txt` is still there |
+| the clone that the earlier `next` moved there | prints #5 with `in_flight` true and the same `dir`, and the clone is the one that was there |
+| another clone of the same `origin`, without the mark | records #5 as stopped with a reason that names the place; hands out #9; that clone is as it was |
+
+- **GIVEN** a run at `T` with candidates #5 and #9, and a `next` that was ended after it recorded the directory of #5 and before it marked it as made, and the place of that directory as the row says
+- **WHEN** `next` runs again
+- **THEN** it does what the row says
+
+##### Example: the token belongs to the run
+
+- **GIVEN** a run at `T` that `start` began, printing the token `K`, and in which `next` handed out #5
+- **WHEN** `start --take-over` runs, which prints the token `L`, and then `here`, `where` and `record --issue 5` with `K`, `next` with `L`, and `here` and `where` with `L`
+- **THEN** `here`, `where` and `record` with `K` exit 4 and their reason lines say that the token is not the one of this rest run and that the invocation is to end; the outcome of #5 is not recorded; `next` with `L` prints #5 with `in_flight` true and no token; `here` with `L` exits 0; and `where` with `L` prints the directory of #5
+
+##### Example: here refuses an earlier token first
+
+- **GIVEN** a run at `T` that `start` began, printing the token `K`, in which `next` handed out #5; then a `start --take-over`, a `record --issue 5` and a `next` that handed out #9, with the new token
+- **WHEN** `here` runs in the directory of #5 for issue 5 with `K`
+- **THEN** it exits 4 and its reason line says that the token is not the one of this rest run
+
+##### Example: a clone that fails touches only its temporary folder
+
+| the run | while `next` waits before the clone, the place of the directory of #5 gets | `next` | afterwards |
+| --- | --- | --- | --- |
+| its stored default branch is one `origin` does not have | a folder with `mine.txt` | exits 3 | `mine.txt` is there with its content |
+| the usual one | a folder with `mine.txt` | records #5 as stopped with a reason that names the place, and hands out #9 | `mine.txt` is there with its content, and the temporary folder of #5 holds the clone |
+| the usual one | an empty folder | records #5 as stopped with a reason that names the place, and hands out #9 | the folder is there and empty, and the temporary folder of #5 holds the clone |
+
+- **GIVEN** a run at `T` with candidates #5 and #9, as the row says
+- **WHEN** `next` runs, made to wait before the clone (test hook `IDD_REST_SLEEP_BEFORE_CLONE`), and the place of the directory of #5 gets what the row says while it waits
+- **THEN** the outcome is that of the row
+
+##### Example: the folder of the directories is replaced before a clone starts
+
+- **GIVEN** a run at `T` with candidates #5 and #9, and a folder `X` outside `T`
+- **WHEN** `next` runs, made to wait before the clone starts (test hook `IDD_REST_SLEEP_BEFORE_CLONE`), and while it waits `T/.claude/worktrees` is moved to `T/.claude/moved` and a symbolic link to `X` is put in its place
+- **THEN** `next` exits 3; #5 is recorded as stopped with a reason that says the folder was moved or replaced and names the temporary folder of #5; `X` is empty; the temporary folder of #5 is in `T/.claude/moved`, holding the clone; and `report` names that temporary folder under #5
+
+##### Example: where names a directory that is gone
+
+- **GIVEN** a run at `T` in which `next` handed out #5, and then the directory of #5 removed
+- **WHEN** `where` runs with the token of the run
+- **THEN** it exits 1 and its reason line says that the directory of #5 is not there
+
+##### Example: a directory is not removed because of its name
+
+- **GIVEN** a repository at `T` that holds the directory `T/.claude/worktrees/rest-5` with the file `mine.txt`, no run state, and candidates #5 and #9
+- **WHEN** `start` and `next` run
+- **THEN** `next` hands out #9, the run state holds #5 as stopped with a reason that begins with `existing work: directory` and names that directory, and `mine.txt` is still there
+
+##### Example: here names the directory an issue runs in
+
+| `here` is asked about | exit | its reason line |
+| --- | --- | --- |
+| the directory of #5, issue 5, its token | 0 | — |
+| `T`, issue 5 | 1 | says that `T` is not the directory of #5 |
+| the directory of #5, issue 9 | 1 | says that it is not the directory of #9 |
+| the directory of #5, issue 5, another token | 4 | says that the token is not the one of this rest run |
+| the directory of #5 after it was moved away and another clone of the same `origin` was put at its place | 1 | says that the directory is not bound to #5 |
+| the directory of #5 after its `origin` was set to another URL | 1 | says that the directory is not bound to #5 |
+| the directory of #5 after its `origin` was given a push URL | 1 | says that the directory is not bound to #5 |
+| the directory of #5 after its configuration was given `core.worktree` set to `T` | 1 | says that the directory is not bound to #5 |
+| a directory that is not below a working tree with a run, issue 5 | 1 | says that no rest run has #5 in flight there |
+| the directory of #5, issue 5, with the process in `T` | 1 | says that the current directory is not the directory of #5 |
+| the directory of #5 after it was moved to `U` outside `T` and a symbolic link to `U` was put at its place, given as `U`, with the process in `U` | 1 | says that no rest run has #5 in flight there |
+| the same, given as the place of the link, with the process there | 1 | says that a symbolic link is on the way |
+| the directory of #5 after it was removed | 1 | says that the directory is not there |
+
+- **GIVEN** a run at `T` in which #5 is in flight
+- **WHEN** `here` runs as the row says, with the process in the directory it is asked about unless the row says otherwise, and with the token of the run unless the row says otherwise
+- **THEN** the exit code and the reason line are those of the row
+
+
+<!-- @trace
+source: idd-478-fix12
+updated: 2026-11-22
+code:
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - docs/workflows.md
+  - plugins/issue-driven-dev/scripts/lib/reststate.py
+  - plugins/issue-driven-dev/references/working-tree-writers.md
+  - plugins/issue-driven-dev/scripts/rest-queue.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/treecheck.py
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/lib.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue-sweep/test.sh
+-->
+
+##### Example: a clone that would push elsewhere is not handed out
+
+- **GIVEN** a rest run at `T` with candidate #5, and a git configuration that gives a folder below `T/.claude/worktrees/` a push URL of `origin` that does not name the repository of the run
+- **WHEN** `next` runs
+- **THEN** it exits 3, its reason line names the push URL, and it hands nothing out
+
+##### Example: a clone that would push elsewhere only at its place is not handed out
+
+- **GIVEN** a rest run at `T` with candidate #5, and a git configuration that gives only `T/.claude/worktrees/rest-5` (not the temporary folder of the clone) a push URL that does not name the repository
+- **WHEN** `next` runs
+- **THEN** it exits 3, its reason line names the push URL, and the issue is not marked as made
+
+##### Example: a clone that would read elsewhere only at its place is not handed out
+
+- **GIVEN** a rest run at `T` with candidate #5, and a git configuration that gives only `T/.claude/worktrees/rest-5` (not the temporary folder of the clone) a second fetch URL of origin, which names the repository, and a push URL that is the URL of origin the run stored
+- **WHEN** `next` runs
+- **THEN** it exits 3, its reason line says that the fetch URL is not the one the run cloned from, and the issue is not marked as made
+
+##### Example: a next ended after the move takes up the folder it moved
+
+- **GIVEN** a rest run at `T` with candidate #5, a git configuration that gives only `T/.claude/worktrees/rest-5` a push URL of its own that names the repository, and a `next` that was ended after it moved the clone to its place and before it marked the issue as made
+- **WHEN** `next` runs again under that configuration
+- **THEN** it exits 0, the issue is marked as made, and the push URL stored with it is the one at the place
+
+---
+### Requirement: A rest run leaves the working tree it was started in as it was
+
+From before `start` to after `report`, a rest run SHALL leave the repository at `--cwd` as it was: the commit and the branch that are checked out, the index, the stash, the local branches and tags, and every file in the working tree, whether git tracks it, does not track it or ignores it. A person or another session MAY work there while the run goes. The skill SHALL say so.
+
+Rest mode writes at these places of that repository, and this list is closed: the state folder of the run (`.claude/.idd/state/` below `--cwd`); the folder of the directories (`.claude/worktrees/` at the top); and the local exclude file of the git directory, to which `start` adds the rule for `.claude/worktrees/` when git does not ignore that folder yet. The repository at `--cwd` is not fetched. The existing-work check that `next` runs reads the branches of `origin` in a repository of its own, `rest-check.git` in the state folder of the run, which `next` makes when it is not there, in which it sets `origin` to the URL the run stored, and which it names to git in the environment of the check (`GIT_DIR`), so that git finds no other repository. Every git command of `rest-queue.py` runs without an fsmonitor daemon (`core.fsmonitor` false): `git status` would start one, and it writes into the git directory. So every ref of the repository at `--cwd`, its tags, its `FETCH_HEAD`, and every file of its git directory but the local exclude file, are as they were, whatever its configuration says about fetching.
+
+Reading a repository can write it: `git status` refreshes the index and writes it back when it can take the lock. Every git command of `rest-queue.py` and of the existing-work check it runs SHALL therefore run without optional locks (`--no-optional-locks`, or `GIT_OPTIONAL_LOCKS=0` for a program it starts), so that no read writes the index.
+
+A helper cannot see an edit that the model makes, with its own tools, to a file of the starting working tree while an issue runs. `next` SHALL therefore record, at the hand-out, the commit and the branch checked out at `--cwd`, what git lists as changed or untracked there, and the stash; `record` SHALL read them again before it writes anything there. When they differ, `record` SHALL store which of the four changed, and the report SHALL say so under the entry of that issue, together with the fact that rest mode does not write there. This does not stop the run: a person may have made the change. What is compared is what git lists: the checked-out commit, the branch, the paths that `git status` shows together with their two status letters, and the stashes. A further change of a file that git already lists as changed, a change of a file that git ignores, and a change that was made and undone while the issue ran leave that list as it was and are not noticed; the skill and the report SHALL NOT say that every change is.
+
+Before it reads anything, `start` SHALL ask git whether `.claude/worktrees/` would be ignored at the top of the repository. When git would not ignore it, `start` SHALL add the rule through the plugin's writer for local runtime paths and ask again; when git still would not ignore it, `start` SHALL exit with code 3 and a reason line that names the folder.
+
+#### Scenario: a run changes nothing in the working tree it was started in
+
+- **WHEN** a rest run handed out two issues, recorded one as closed and one as stopped, and ended with `report`
+- **THEN** the repository at `--cwd` holds the same checked-out commit and branch, index, stash, local branches and files as before `start`, apart from the places of the closed list, and every tag it held, unchanged
+
+##### Example: the starting working tree is the same after every ending
+
+- **GIVEN** a repository at `T` on the branch `wip` with a staged change of `a.txt`, a changed `c.txt`, an untracked `b.txt`, an ignored `local/notes.txt`, one stash and the local branch `side`; candidates #5 and #9; and each of the states the directory of #5 can be in that the tests of this capability make (pushed or not, changed, with a stash, a tag, a second working tree, records of corrected text, a parked change, a routing log)
+- **WHEN** `start`, `next`, the state of the directory, `record`, `next`, `record` for #9 and `report` run
+- **THEN** a listing of every file below `T` with its content (the routing log `.claude/.idd/routing-stats.jsonl` among them: it stays in the directory of the issue), of every file of its git directory with its content (the index, the refs, `packed-refs` and `FETCH_HEAD` among them), of `HEAD`, of every ref and of the stash is the same as before `start`, apart from `.claude/.idd/state/`, `.claude/worktrees/` and `.git/info/exclude`
+
+##### Example: a change of the starting working tree is reported
+
+| while #5 is in flight, at `T` | the report says under #5 |
+| --- | --- |
+| nothing happens | nothing about the working tree at `T` |
+| `a.txt` is changed | that the files at `T` changed while #5 ran, and that rest mode does not write there |
+| a commit is made | that the checked-out commit at `T` changed while #5 ran |
+| `a.txt`, already changed when #5 was handed out, is changed once more | nothing about the working tree at `T` |
+
+- **GIVEN** a run at `T` in which `next` handed out #5
+- **WHEN** what the row says happens, and then `record --issue 5` and `report` run
+- **THEN** the report says what the row says, and `record` exited with code 0
+
+##### Example: the existing-work check does not fetch in the starting working tree
+
+- **GIVEN** a repository at `T` whose local configuration sets `fetch.pruneTags` and `remote.origin.pruneTags` to true and adds the fetch refspec `+refs/tags/*:refs/tags/*` to `origin`, with a local tag `mytag` that `origin` does not have, a remote-tracking branch `origin/gone` whose branch `origin` no longer has, a branch `idd/9-x` on `origin`, and candidates #5 and #9
+- **WHEN** `start` and `next` run, and then `record --issue 5` and `next`
+- **THEN** `next` hands out #5, and then records #9 as existing work that names the branch `idd/9-x`; every ref of `T`, `mytag` and `origin/gone` among them, its `packed-refs` and its `FETCH_HEAD` are as before `start`
+
+##### Example: the folder of the directories is ignored before a run starts
+
+- **GIVEN** a repository at `T` in which no ignore rule covers `.claude/worktrees/`, and candidate #5
+- **WHEN** `start` and `next` run
+- **THEN** `start` exits 0, `git status` at `T` lists nothing below `.claude/worktrees/` after `next`, and the rule is in the local exclude file of `T` and in no tracked file
+
+##### Example: reading the starting working tree does not write its index
+
+- **GIVEN** a repository at `T` whose tracked `d.txt` was given an older modification time after the index was written, and candidate #5
+- **WHEN** `start`, `next` and `record --issue 5` run
+- **THEN** the bytes of the index file of `T` are those before `start`
+
+
+<!-- @trace
+source: idd-478-fix12
+updated: 2026-11-22
+code:
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - docs/workflows.md
+  - plugins/issue-driven-dev/scripts/lib/reststate.py
+  - plugins/issue-driven-dev/references/working-tree-writers.md
+  - plugins/issue-driven-dev/scripts/rest-queue.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/treecheck.py
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/lib.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue-sweep/test.sh
+-->
+
+---
+### Requirement: The commands of one rest run do not overlap
+
+`rest-queue.py` `start`, `next`, `record`, `stop` and `report` SHALL each hold an exclusive lock on the file `idd-all-rest.lock` in the state folder of the run, from before they read the run state until after their last write. Without it, two sessions that call the helper for the same run at the same time each act on a state the other is about to replace: a `next` can hand out an issue whose directory the other `next` is making, and a `record` that read the state before a `start --review yes` can write review off again. The lock file SHALL be opened without following a symbolic link. A command that finds the lock held SHALL wait for it, at most 30 seconds, and SHALL then exit with code 4 and a reason line that says another rest command for this run is going on and that two sessions are not to run the same rest run. Code 4 means that another session has this run, or may have it: the lock is held, a token is not the run's, or `start` without `--take-over` found an unfinished run. It is not a failure of the run: `idd-all` SHALL end the invocation and SHALL NOT call `stop` or `report`, which would end the run of the other session, and SHALL NOT call `next` again. `here`, `where`, `list` and `close-stage.py rest-review` read and do not take the lock; the close stage takes it for each write it makes for an issue of a rest run and right before the merge (requirement "A rest run keeps its review flag"). Both helpers take the lock through one function.
+
+A run is run by one session: the one that holds its token (requirement "Start prints the list and resumes an unfinished run"). Every command of `rest-queue.py` other than `args`, `list` and `start` — `next`, `where`, `here`, `record`, `stop` and `report` — SHALL be given the token as `--token`, and SHALL exit with code 4 and change nothing when it is not the token of the run. So SHALL `close-stage.py init` with a rest root, and `close-stage.py reset` in the directory of an issue that a rest run made; `close-stage.py run` for such an issue, or for an issue whose record names a rest root, SHALL stop without merging and write nothing; and `close-stage.py gate` and `close-stage.py next` SHALL write nothing into the run of such an issue (requirement "A rest run keeps its review flag"). These are the commands that change a rest run or what the close stage holds or does for an issue of one. `close-stage.py rest-review` only reads the state of a rest run and prints a word, and `init` and `run` read it to refuse: they take no token for that. `close-stage.py place --cwd C [--issue N] [--rest-token K]` only checks: it SHALL exit 4, and say why, where `init`, `reset`, `gate` and `run` would refuse at `C` (requirement "One decision says who may write in the directory of an issue"; without `--issue` the issue is not known), and 0 otherwise; it writes nothing. `close-stage.py confirm-close` and `close-stage.py delete-branch` (#644) act on a merge that `run` made with the token of the run, holding its lock: they take no token, and the session that made the merge finishes it, as it runs `/idd-close` (requirement "idd-all runs rest mode as a loop over the single-issue pipeline"). A command that only refuses or reports does not need the token; every command of either helper is in one of these lists, which are closed, and a check of this capability SHALL find a command that is in none. Both helpers SHALL compare a token in one function. `start --take-over` is the only way to take a run over; the session that had it ends its invocation at its next command.
+
+#### Scenario: a second command waits for the first
+
+- **WHEN** a `next` holds the lock and another `next` for the same run starts
+- **THEN** the second waits, and when the first has handed out #5 the second prints #5 with `in_flight` true and removes nothing
+
+##### Example: two sessions at the same run
+
+| while the first command holds the lock | the second command | afterwards |
+| --- | --- | --- |
+| `next`, which hands out #5 and, still holding the lock, waits while `notes.txt` is written into its directory (test hook `IDD_REST_SLEEP_AFTER_MAKE`) | `next`, started before `notes.txt` is written | the second prints #5 with `in_flight` true; `notes.txt` is still there |
+| `record --issue 5`, held for a second after it read the run state | `start --review yes` | the run state has review on |
+| a lock held for longer than the wait | `next` | the second exits 4; its reason line says another rest command for this run is going on; the run state is unchanged |
+
+- **GIVEN** a run at `T` with candidates #5 and #9, run with a wait of a few seconds for the lock (test hook `IDD_REST_LOCK_WAIT`)
+- **WHEN** the two commands of the row run at the same time
+- **THEN** the outcome is that of the row
+
+##### Example: a session that was taken over writes nothing, whatever became of the run
+
+| what became of the run at `T` after #5 was handed out to the session that holds `K` | each command, given `K` |
+| --- | --- |
+| nothing: that session holds the run | goes on |
+| taken over (`start --take-over`) | refused |
+| taken over, and #5 recorded since | refused |
+| taken over and stopped (`stop`) | refused |
+| taken over and ended with `report` | refused |
+| ended with `report`, and a new run that has not handed out #5 | refused |
+| its state overwritten with text that is not JSON | refused |
+| nothing, but the run has written nothing for 25 hours | goes on |
+
+- **GIVEN** a rest run at `T` that `start` began, printing `K`, in which `next` handed out #5, `close-stage.py init --rest-root T` for #5 with `K` succeeded in its directory, and that directory's state folder holds a result, a gate answer and the unattended marker; then what the first column says
+- **WHEN** each command runs with `K`, each from that same state: `next`, `where`, `record --issue 5`, `stop` and `report` of `rest-queue.py` at `T`, `here` in the directory of #5, and `init --rest-root T`, `reset --finish yes`, `gate --write-answer yes`, `run` and `place` of `close-stage.py` in the directory of #5
+- **THEN** a refused command exits with a code other than 0 and changes nothing: the bytes of the run state at `T` and of every file in the state folder of the directory of #5 are those before it; a command that goes on is not refused for its token (it does not say that the token is not the run's, that no token was given, or that the run of the directory cannot be found)
+
+##### Example: a run that names the issue goes on in a directory a run left
+
+| what became of the run at `T` | `init --rest-root none`, `reset --finish yes`, `gate --write-answer yes`, `run` and `place` of `close-stage.py`, without a token, in the directory of #5 |
+| --- | --- |
+| nothing: a session holds the run and has #5 in flight | refused |
+| a session holds the run, and #5 was recorded since | refused |
+| a session holds the run, and #5 was recorded since; the command runs in a folder below the directory of #5 | refused |
+| nothing, but the run has written nothing for 25 hours | refused |
+| ended with `report` | goes on |
+| ended with `report`, and a new run that has not handed out #5 | goes on |
+
+- **GIVEN** the rest run of the example above, then what the first column says
+- **WHEN** each command of the second column runs without a token (as `/idd-all #5` runs them in that directory), each from that same state
+- **THEN** a refused command exits with a code other than 0 and changes nothing in the state folder of the directory of #5; a command that goes on is not refused for a token and `init` exits 0
+
+##### Example: another spelling of the directory of an issue is the same directory
+
+| the directory of #5 given as | each command |
+| --- | --- |
+| its path with `.claude` in other letter case, on a file system that does not tell letter case apart | refused |
+| its path with `T` in other letter case, on a file system that does not tell letter case apart | refused |
+| its path through `/System/Volumes/Data`, on macOS | refused |
+
+- **GIVEN** the rest run of the example above, taken over (`start --take-over`) after #5 was handed out to the session that holds `K`; and the same run not taken over, with #5 in flight
+- **WHEN** `init --rest-root T`, `reset --finish yes`, `gate --write-answer yes` and `run` of `close-stage.py` run with `K` in the run that was taken over, and `init --rest-root none` and `reset --finish yes` run without a token in the run that was not, each from that same state, in the directory of #5 given as the row says (a row that the system cannot spell is skipped, and says so)
+- **THEN** each command exits with a code other than 0 and changes nothing in the state folder of the directory of #5
+
+##### Example: every command of a run takes its token
+
+- **GIVEN** a run at `T` in which #5 is in flight, and the commands that `rest-queue.py` and `close-stage.py` dispatch, read from the helpers themselves
+- **WHEN** every command of `rest-queue.py` other than `args`, `list` and `start` runs with a token that is not the run's, and once without a token; and `close-stage.py init --rest-root T` for #5 in its directory runs with a token that is not the run's
+- **THEN** each exits 4 with a token that is not the run's, and with a usage error without one; the bytes of the run state are those before; every command of `rest-queue.py` is `args`, `list`, `start` or one of the commands that take a token; and every command of `close-stage.py` is `init`, `run`, `reset`, `gate`, `next`, `push`, one of the commands that do not change what the close stage holds for an issue of a rest run (`rest-review`, `pr-check`, `place`), or one of the commands that act on a merge the close stage already made (`confirm-close`, `delete-branch`)
+
+
+<!-- @trace
+source: idd-478-fix12
+updated: 2026-11-22
+code:
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - docs/workflows.md
+  - plugins/issue-driven-dev/scripts/lib/reststate.py
+  - plugins/issue-driven-dev/references/working-tree-writers.md
+  - plugins/issue-driven-dev/scripts/rest-queue.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/treecheck.py
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/lib.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue-sweep/test.sh
+-->
+
+
+<!-- @trace
+source: idd-478-fix12b
+updated: 2026-11-22
+code:
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/verify-gate.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/lib/stopmode.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+-->
+
+
+<!-- @trace
+source: idd-478-fix12c
+updated: 2026-12-06
+code:
+  - plugins/issue-driven-dev/references/pr-flow.md
+  - plugins/issue-driven-dev/CLAUDE.md
+  - plugins/issue-driven-dev/references/usecase-routing.md
+  - plugins/issue-driven-dev/scripts/lib/stopmode.py
+  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/scripts/spec-change.py
+  - plugins/issue-driven-dev/.claude-plugin/plugin.json
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - .claude-plugin/marketplace.json
+  - plugins/issue-driven-dev/scripts/rest-queue.py
+  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
+  - plugins/issue-driven-dev/references/spec-wrapper.md
+  - docs/commands.md
+  - plugins/issue-driven-dev/scripts/lib/reststate.py
+  - plugins/issue-driven-dev/scripts/stop-mode-log.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - README.md
+  - plugins/issue-driven-dev/skills/idd-clarify/SKILL.md
+  - plugins/issue-driven-dev/README.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/fake-gh.py
+  - plugins/issue-driven-dev/scripts/tests/idd-all-phase4-count/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-change/test.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/tables_check.py
+  - plugins/issue-driven-dev/scripts/tests/stop-mode-log/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-stage/run_parallel.py
+  - plugins/issue-driven-dev/scripts/tests/skill-arg-parsing/test.sh
+  - plugins/issue-driven-dev/scripts/tests/merge-and-close-contract/test.sh
+-->
+
+---
+### Requirement: The directory of an issue is left for a person
+
+`rest-queue.py record` SHALL record the outcome of the issue and SHALL NOT read, change or remove anything in the directory of the issue. Rest mode removes no directory, and no temporary folder that `next` made: the report names every one (requirement "Report lists what happened and ends the run"), and a person deletes it. A later rest run does not take up an issue whose directory is still there (requirement "Each issue is attempted at most once per run").
+
+`record --issue N --token K` SHALL exit with code 4, and record nothing, when `K` is not the token of the run. Called again for the issue recorded last while no issue has been handed out since, with the token of the run, it SHALL print what it recorded and exit with code 0.
+
+#### Scenario: a merged issue keeps its directory
+
+- **WHEN** the issue of a directory was merged and closed, and `record` runs for it
+- **THEN** the directory is there afterwards, with the same files, index, branches, tags and stash as before `record`
+
+##### Example: record leaves every directory as it was
+
+| the directory of #5 when `record` runs |
+| --- |
+| a pushed branch `idd/5-x`, nothing uncommitted |
+| a branch with one commit that was not pushed |
+| a changed `a.txt` and an untracked `notes.txt` |
+| a stash and a tag that is not on `origin` |
+| a routing log `.claude/.idd/routing-stats.jsonl` |
+
+- **GIVEN** a run at `T` in which #5 is in flight, and the directory of #5 in the state of the row
+- **WHEN** `record --issue 5` runs with the token of #5
+- **THEN** it exits 0; a listing of every file below the directory, its git directory and its routing log included, with its content, is the same as before `record`, and so are its branches, its tags and its stash; and `T/.claude/.idd/routing-stats.jsonl` does not exist
+
+---
+### Requirement: What a rest run does not guard against
+
+A rest run guards the working tree it was started in, the directory of each issue, and the run itself against the steps of `idd-all` going wrong and against a second session at the same run. It does not guard against the six things below, and this list is closed: no other kind of change is outside its scope because it resembles one of them.
+
+1. A path that another process replaces, moves or links elsewhere while a command of the rest run is running: a command of `rest-queue.py` or `close-stage.py`, or a git command such a command starts (the clone of an issue among them).
+2. A git environment variable that names a repository location: `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY` and `GIT_ALTERNATE_OBJECT_DIRECTORIES`. `start` SHALL refuse to begin a run, with code 3 and a reason line that names the variable, when any of them is set; one that is set after `start` is not guarded.
+3. A process that a command of the rest run started and that outlives that command after the command was ended from outside (for example a `gh pr merge` still running after the close stage that started it was killed): the lock of the run and the result written before the merge call are the command's, not the child's (the maintainer's decision of 2026-12-07, verify round 14 finding 5).
+4. `IDD_STOP_LOG` set or changed after `start`: `start` checks the file the record of the verify stop modes would be written to (requirement "Start prints the list and resumes an unfinished run"); a value that the environment of a later step gives is not checked again (the same decision, finding 8).
+5. Between two commands of the rest run, a person or another process that changes the git configuration of the directory of an issue, or moves, replaces or restores that folder, or puts a symbolic link at its place (the maintainer's decision of 2026-12-07, verify round 16). Every command still checks the place, the mark, the folder itself and the binding of the directory it uses (requirement "Each issue of a rest run runs in a directory of its own") and refuses what it finds, but it is not required to find every such change.
+6. A take-over (`start --take-over`) while the earlier session still runs a phase of an issue (implement, verify and the like): the earlier session's next command of the rest run exits 4, but the step it is running is not stopped, and both sessions can change the same directory. A person makes sure the earlier session has stopped before taking over; the helpers cannot tell (the maintainer's decision of 2026-12-07, verify round 17).
+
+The skill and the report SHALL NOT say that a rest run guards against any of them. A configuration that git gives the directory of an issue when `next` makes it is not a change between two commands: `next` checks it before it hands the directory out.
+
+#### Scenario: a git location variable stops the start
+
+- **WHEN** `start` runs with `GIT_INDEX_FILE` set
+- **THEN** it exits 3, its reason line names `GIT_INDEX_FILE`, and no run state is written
+
+##### Example: the git location variables
+
+| set when `start` runs | `start` |
+| --- | --- |
+| nothing | exits 0 |
+| `GIT_DIR` | exits 3 and names it |
+| `GIT_WORK_TREE` | exits 3 and names it |
+| `GIT_INDEX_FILE` | exits 3 and names it |
+| `GIT_COMMON_DIR` | exits 3 and names it |
+| `GIT_OBJECT_DIRECTORY` | exits 3 and names it |
+| `GIT_ALTERNATE_OBJECT_DIRECTORIES` | exits 3 and names it |
+| `GIT_CONFIG_COUNT` with one setting | exits 0 |
+
+- **GIVEN** a repository at `T` and candidate #5
+- **WHEN** `start --path PR --review no` runs with the variable of the row
+- **THEN** the outcome is that of the row, and in the rows that exit 3 no run state is written
+
+---
+### Requirement: One decision says who may write in the directory of an issue
+
+Every command of the close stage that writes at `--cwd` (`init`, `reset`, `gate`, `next` and `run`), the check before the merge, and `close-stage.py place` SHALL decide whether the command may write there by one function, from facts read in one place, holding the lock of the run that the folder belongs to when there is one. Before, each of them judged whose folder it was in its own way, and every round of verify found a folder that one of them took for another's. `rest-queue.py here` and `where` SHALL judge "this folder is the directory the run made for the issue, bound to it" by the same function the close stage uses.
+
+The facts are a closed list, and nothing else is read for the decision:
+
+1. The mark: the repository that holds `--cwd` (the nearest folder at or above it with a `.git` folder) has the rest mark `next` wrote into it, which names the working tree `R` of its run (requirement "Each issue of a rest run runs in a directory of its own").
+2. The place: `--cwd` or a folder above it is the place `R/.claude/worktrees/rest-<M>`, compared as folders.
+3. The run: the state of the run at `R` (from the mark, else from the place), read as it is, however long ago it last wrote.
+4. The hand-out: the attempt of that run whose mark is the folder's, else the attempt for `M` that the run recorded at that place.
+5. Whether the folder is that hand-out: the same folder as the one the run recorded, and bound to it (its mark, the URLs of its origin, its git directory).
+6. Whether the token given is the run's.
+7. Whether the record of the issue at `--cwd` (the run of the issue `init` wrote) names a rest root.
+
+The first row of this table that holds SHALL decide; it is closed, and a check of this capability SHALL enumerate every combination of the facts against it:
+
+| # | when | the command |
+| --- | --- | --- |
+| 1 | the folder has no rest mark naming a run and no place, no token is given, and the record names no rest root | goes on |
+| 2 | the folder has no rest mark naming a run and no place, and a token is given or the record names a rest root | is refused |
+| 3 | the run cannot be found, or it made no directory that this folder is | goes on without a token, is refused with one |
+| 4 | the token is not the run's, or none is given | is refused |
+| 5 | the folder is not that hand-out (another folder than the one recorded, or one that is not bound to it) | is refused |
+| 6 | the issue of the command is not the hand-out's issue, or is not known yet | is refused |
+| 7 | otherwise | goes on |
+
+A refused command writes nothing: `init` and `reset` exit with code 4, `gate` records no round and writes no answer, `next` answers stop, `run` stops without merging (code 3), and `place` exits with code 4. A clone moved or copied elsewhere keeps its mark, so it is still its run's, and is refused by row 5; another clone put at the place is the place's attempt, and is refused by row 5 too; a command for another issue inside the directory of an issue is refused by row 6, and so is one that does not know its issue yet (a run that names no issue).
+
+The mark and the place are each a source of these facts. When a folder has both, each SHALL be decided by the table on its own (the run its mark names, and the run that has its place), and the command SHALL go on only when both let it: a clone of another run put at the place of a live run is refused by the place, whatever its mark says. The folder is that hand-out (fact 5) only when it is also the folder `next` made, by its device and inode as `next` recorded them when it made it: a copy of the clone, `.git` and mark included, put back at its place, is another folder. `close-stage.py push` is one of the writers (requirement "idd-all runs rest mode as a loop over the single-issue pipeline").
+
+When the state of the run that a source names is there but cannot be used (not a state the helper can read, or reached through a symbolic link), whose directory it is cannot be read, and the command SHALL NOT write, with a token or without one; only a run whose state is not there (its report deleted it) has ended. When git, asked at `--cwd`, finds a repository whose top is not the folder the mark or the place names (a repository inside the directory of an issue, such as a clone a test made there), the command SHALL NOT write: that repository is not the directory.
+
+#### Scenario: a clone moved after it was handed out is still its run's
+
+- **WHEN** the directory of #5 is moved to another folder after the session that holds the run was given it, and `reset --finish yes` runs there with the token of that session
+- **THEN** it exits 4 and removes nothing
+
+##### Example: the decision table, every combination
+
+- **GIVEN** the facts of a folder (rest, record, token, run, hand-out, held, is that hand-out) as yes or no, and the issue of the command (that of the hand-out, another, not known)
+- **WHEN** the one function decides for each of the 384 combinations
+- **THEN** it refuses or lets the command go on as the first row of the table that holds says
+
+##### Example: a directory that is no longer where and what the run made
+
+| after #5 was handed out to the session that holds `K` | the command | it |
+| --- | --- | --- |
+| the run taken over, and the directory of #5 moved to another folder | `reset --finish yes` with `K` in the moved folder | exits 4 and removes nothing |
+| another clone of the same origin put at the place of the directory of #5 | `reset --finish yes` with the token of the run at the place | exits 4 and removes nothing |
+| nothing | `place --issue 9` in the directory of #5 | exits 4 |
+| nothing | `place` without `--issue` in the directory of #5 | exits 4 |
+| nothing | `place` without `--issue` in `T` | exits 0 |
+
+- **GIVEN** a rest run at `T` with candidates #5 and #9 in which `next` handed out #5, and what the first column says
+- **WHEN** the command of the row runs
+- **THEN** it does what the row says
+
+##### Example: a folder at the place that is not the clone the run made
+
+| what is at the place of the directory of #5, handed out to the session that holds `K` | the command | it |
+| --- | --- | --- |
+| a clone whose mark names a run of another working tree that has ended | `place --issue 5` without a token | exits 4 |
+| a copy of the directory of #5, `.git` and mark included, put back at its place | `reset --finish yes` with `K` | exits 4 and removes nothing |
+
+- **GIVEN** a rest run at `T` with candidates #5 and #9 in which `next` handed out #5 and `init` for #5 was done in its directory, and then what the first column says
+- **WHEN** the command of the row runs there
+- **THEN** it does what the row says
+
+##### Example: a state that cannot be read, or a repository inside the directory
+
+| at `T` and in the directory of #5 | the command | it |
+| --- | --- | --- |
+| the state file of the run at `T` replaced by text that is not JSON | `init` without a token | exits with a code other than 0 and changes nothing |
+| the state file of the run at `T` replaced by text that is not JSON | `place --issue 5` without a token | exits with a code other than 0 and changes nothing |
+| a clone of the repository made at `D/fixture` with a branch `idd/5-x` | `push --cwd D/fixture --branch idd/5-x` with `K` | exits 4, and origin does not have the branch |
+
+- **GIVEN** a rest run at `T` with candidates #5 and #9 in which `next` handed out #5 to the session that holds `K` and `init` for #5 was done in its directory `D`, and then what the first column says
+- **WHEN** the command of the row runs
+- **THEN** it does what the row says
