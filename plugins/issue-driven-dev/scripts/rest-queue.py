@@ -877,11 +877,6 @@ def clone_into(cwd, top, st, flight, tfd, todo):
         got = [in_pinned(tfd, list(args)) for args in reststate.ORIGIN_ARGS]
         if any(g[0] != 0 for g in got) or line_of(got[0][1]) != url:
             raise Stop(f"the clone of #{n} does not name the origin it was cloned from — {todo}")
-        bad = origin_mismatch([u for u in got[1][1].split("\n") if u.strip()] or [""], st["repo"])
-        if bad:   # the push URL git gives the clone, by any configuration that applies to it, must name the repository
-            raise Stop(f"git gives the clone of #{n} a push URL that does not name {st['repo']} ({bad[0]} {bad[1]}): a "
-                       "configuration that applies to that folder (a pushurl, an insteadOf, an includeIf) would push "
-                       f"elsewhere — no directory is handed out; {todo}")
         flight["origin"], flight["push"] = line_of(got[0][1]), line_of(got[1][1])
     finally:
         os.close(gfd)
@@ -1311,6 +1306,7 @@ def finish_dir(cwd, top, st, flight):
                    + (f" ({bad[0]} {bad[1]})" if bad else " (it reports none)") + ": a configuration that applies to that "
                    "folder would push elsewhere — nothing is handed out; remove that configuration, then call next again")
     flight["ident"] = [ident.st_dev, ident.st_ino]
+    flight["origin"], flight["push"] = line_of(got[0]), line_of(got[1])   # as git gives them at the place, checked above
     flight["made"] = True
     save()
     return True
