@@ -1805,6 +1805,10 @@ assert_eq "push: nothing changed: exits 0 and origin has the branch" "0|yes" "$?
 push_setup push-url; git -C "$D" config remote.origin.pushurl "$S/elsewhere/o/x.git"
 python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" > /dev/null 2>&1
 assert_eq "push: the pushurl changed after here: exits 4 (no longer bound) and origin does not have the branch" "4|no" "$?|$(on_origin)"
+push_setup push-stored-elsewhere; git init -q --bare "$S/elsewhere/o/x.git"; git -C "$D" config remote.origin.pushurl "$S/elsewhere/o/x.git"   # a repository a push would reach
+python3 -c 'import json,sys; p=sys.argv[1]; s=json.load(open(p)); [a.update(push=sys.argv[2]) for a in s["attempts"] if a["issue"]==5]; json.dump(s,open(p,"w"))' "$(state_file)" "$S/elsewhere/o/x.git"
+python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" > /dev/null 2>&1
+assert_eq "push: a push URL that matches what is recorded but does not name the repository: exits 3, origin does not have the branch" "3|no" "$?|$(on_origin)"
 push_setup push-taken; run start --path PR --review no --take-over > /dev/null 2>&1
 python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" > /dev/null 2>&1
 assert_eq "push: the run taken over, the earlier token: exits 4 and origin does not have the branch" "4|no" "$?|$(on_origin)"
