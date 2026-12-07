@@ -336,6 +336,20 @@ def run_at(root):
     return st if kind == "ok" and usable(st, root) else None
 
 
+def state_there(root):
+    """True when something is at the place of the state of the run at `root` (a file, or a folder of the path reached
+    through a symbolic link), usable or not. A run whose state is there but cannot be used has an owner that cannot be
+    read; one whose state is not there has ended (its report deleted it) or never was."""
+    if not isinstance(root, str) or not root:
+        return False
+    p = root
+    for part in (".claude", ".idd", "state"):
+        p = os.path.join(p, part)
+        if os.path.islink(p):
+            return True
+    return os.path.lexists(os.path.join(p, STATE_NAME))
+
+
 def is_handout(attempt, folder):
     """True when `folder` is the directory the run made for `attempt`: the same folder as the one it recorded, however
     either path is spelt, and bound to it (bound: the mark, the URLs of origin, the git directory). The one judgment of
@@ -436,11 +450,22 @@ def may_write(cwd, n, token, record=False):
     f = facts(cwd)
     if not (f["mark"] or f["place"]):
         return decide(False, record, tok is not None, False, None, False, False, None, n)
+    top = _out(["git", "-C", cwd, "rev-parse", "--show-toplevel"])
     for source in ("mark", "place"):
         if not f[source]:
             continue
         root = f[source][0]
+        own = f["mark"][1] if source == "mark" else f["place"][2]
+        if top is None or not same_folder(top, own):   # a repository inside the directory of an issue is another (r17 #6)
+            return (f"git, asked at this folder, finds the repository {top!r}, not {own!r}, the folder a rest run made it "
+                    "from: a repository inside the directory of an issue is not that directory — give the top of the "
+                    "directory as --cwd" if top else f"git finds no repository at this folder, which is in {own!r}, a "
+                    "folder a rest run made")
         st = run_at(root)
+        if st is None and state_there(root):   # its owner cannot be read: no write goes on unchecked (r17 #3)
+            return (f"the state of the rest run at {root!r} is there but cannot be used (not a state this helper can "
+                    "read, or reached through a symbolic link), so whose directory this is cannot be read: nothing is "
+                    "written — when no rest run is going on there, delete .claude/.idd/state/idd-all-rest.json there")
         attempt, folder = None, None
         if st is not None:
             atts = [a for a in st["attempts"] if isinstance(a, dict)]

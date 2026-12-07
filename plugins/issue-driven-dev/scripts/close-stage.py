@@ -696,19 +696,26 @@ def init_by_place(a, cwd, n, root):
 
 
 def write_record(a, cwd, root):
-    """Write the run of the issue that init records, and remove the result of an earlier close stage. A merged result
-    answered to another session keeps the run of the issue it goes with too, for that session's close: init writes
-    nothing and exits 3 (r16 #8). A result that may record a merge is kept, and the close stage of the new run settles
-    it by its pull request (earlier_merge)."""
+    """Write the run of the issue that init records, and remove the result of an earlier close stage. A result that
+    may not be removed — one that may record a merge (pending, unreadable), or a merge answered to another session —
+    keeps the run of the issue it goes with too, and init writes nothing and exits 3 (r16 #8, r17 #2): the two are
+    kept together until `run` settles the merge, or the session it was answered to closes the issue."""
     try:
         spath, rpath = state_path(cwd, a["--issue"]), result_path(cwd, a["--issue"])
     except Stop as exc:
         print(f"close-stage: {exc}", file=sys.stderr)
         return 3
-    if result_kind(cwd, a["--issue"])[0] == "merged" and not removable(cwd, a["--issue"], a.get("--rest-token")):
+    kind = result_kind(cwd, a["--issue"])[0]
+    if kind == "merged" and not removable(cwd, a["--issue"], a.get("--rest-token")):
         print(f"close-stage: init writes no run state: #{a['--issue']} was merged and its close was answered to another "
               f"session, which closes it; its run and its result are kept for that session — when that session has "
               f"ended and #{a['--issue']} is still open, run /idd-close #{a['--issue']}", file=sys.stderr)
+        return 3
+    if kind in ("pending", "unreadable"):
+        print(f"close-stage: init writes no run state: the result here may record a merge of #{a['--issue']} "
+              f"(merge-unconfirmed, or a result that cannot be read), and the run it goes with is kept with it — settle it "
+              f"first: run close-stage.py run here (with the token of the rest run while that run goes on, without one "
+              f"after it ended), which reads the pull request; then init again", file=sys.stderr)
         return 3
     state = {
         "repo": a["--repo"], "issue": int(a["--issue"]), "path": a["--path"],
@@ -728,11 +735,8 @@ def write_record(a, cwd, root):
     except (Stop, OSError) as exc:
         print(f"close-stage: init failed: {exc}", file=sys.stderr)
         return 3
-    if os.path.exists(rpath):
-        if removable(cwd, a["--issue"]):
-            os.unlink(rpath)
-        else:   # it may record a merge: the close stage of this run settles it by the pull request (earlier_merge)
-            print(f"close-stage: init kept {rpath}: it may record a merge, which the close stage settles", file=sys.stderr)
+    if os.path.exists(rpath) and removable(cwd, a["--issue"], a.get("--rest-token")):
+        os.unlink(rpath)
     print(spath)
     return 0
 
@@ -854,6 +858,11 @@ def cmd_push(argv):
     if any(pr) and not all(pr):
         return usage("push: --base, --pr-title-file and --pr-body-file are given together, or not at all")
     n, branch = int(a["--issue"]), a["--branch"]
+    if not (token_given(a["--rest-token"]) and reststate.TOKEN_RE.match(a["--rest-token"])):
+        # the writer of a rest run only: a run that names an issue pushes with git push (r17 #4)
+        print("close-stage: push is the push of a rest issue and takes the token of its rest run (--rest-token K); "
+              "none was given — not pushing; a run that names an issue pushes with git push", file=sys.stderr)
+        return 4
     if not re.fullmatch(rf"idd/{n}(?:-[A-Za-z0-9._-]+)?", branch) or ".." in branch or branch.endswith((".", ".lock")):
         return usage(f"push: {branch} is not the branch of issue #{n} (idd/{n} or idd/{n}-<words>)")
     cwd = os.path.realpath(a["--cwd"])
@@ -865,7 +874,8 @@ def cmd_push(argv):
                 print(f"close-stage: {why} — not pushing; {ended_here(n, a['--rest-token'])}", file=sys.stderr)
                 return 4
             check_origin(cwd, a["--repo"])
-            rc, out, err = run_cmd([GIT, "-C", cwd, "push", "--no-follow-tags", "--set-upstream", "origin",
+            rc, out, err = run_cmd([GIT, "-C", cwd, "push", "--no-follow-tags", "--recurse-submodules=no",
+                                    "--set-upstream", "origin",
                                     f"refs/heads/{branch}:refs/heads/{branch}"])
             if rc != 0:
                 raise Stop(f"git push failed: {first_line(err) or 'git exited ' + str(rc)}")
@@ -1889,7 +1899,7 @@ def write_final(cwd, n, result, lock_root, token):
             with rest_lock(lock_root):
                 kind, cur = result_kind(cwd, n)
                 if kind == "merged" and cur.get("answered_to", "") not in ("", result.get("answered_to", "")):
-                    result["closes"] = False
+                    result["closes"], result["claim"] = False, "other"
                     result["result_file"] = "not written: the merge was answered to another session first, which closes it"
                 else:
                     write_result(cwd, n, result)
@@ -1904,7 +1914,7 @@ def write_final(cwd, n, result, lock_root, token):
     except (OSError, Stop) as exc:
         result["result_file"] = f"not written: {exc}"
         if result.get("status") == "merged":   # the claim is not on disk: this answer does not close the issue (r16 #7)
-            result["closes"] = False
+            result["closes"], result["claim"] = False, "unwritten"   # nobody holds it: run again claims it (r17 #8)
 
 
 def cmd_run(argv):
@@ -1946,14 +1956,15 @@ def cmd_run(argv):
                     # answered to an earlier call: that call's session closes the issue, unless this is that session
                     # again (the same token, or no token: a run that names the issue has one session)
                     mine = reststate.digest(token) if token_given(token) and reststate.TOKEN_RE.match(token) else ""
-                    earlier = ("merged", dict(earlier[1], closes=earlier[1].get("answered_to", "") == mine))
+                    ours = earlier[1].get("answered_to", "") == mine
+                    earlier = ("merged", dict(earlier[1], closes=ours, claim="mine" if ours else "other"))
                 elif earlier[0] == "merged":   # found now: this call is the first to answer it, and closes the issue
                     mine = reststate.digest(token) if token_given(token) and reststate.TOKEN_RE.match(token) else ""
-                    found = dict(earlier[1], answered_to=mine, closes=True)
+                    found = dict(earlier[1], answered_to=mine, closes=True, claim="mine")
                     try:   # a merge is recorded whatever the token is by then; here it is still the run's
                         write_result(cwd, n, found)
                     except (OSError, Stop) as exc:   # answered merged all the same, but the claim is not on disk (r16 #7)
-                        found = dict(found, result_file=f"not written: {exc}", closes=False)
+                        found = dict(found, result_file=f"not written: {exc}", closes=False, claim="unwritten")
                     earlier = ("merged", found)
     except Stop as exc:   # the lock is held beyond the wait, or cannot be taken: nothing is written either
         why = f"{exc}, so the token cannot be checked"
@@ -2024,7 +2035,7 @@ def cmd_run(argv):
         result["proposed_corrections"] = corrections
         if result.get("status") == "merged":   # this call answers the merge first, and its session closes the issue
             result["answered_to"] = reststate.digest(token) if token_given(token) and reststate.TOKEN_RE.match(token) else ""
-            result["closes"] = True
+            result["closes"], result["claim"] = True, "mine"
         code = 0
     except Stop as exc:
         result, code = dict(partial, status="stopped", reason=str(exc)), 3

@@ -91,7 +91,7 @@ import rendered  # noqa: E402  GitHub's rendering of a body
 import reststate  # noqa: E402  what a run state is: read here and by the close stage
 from reststate import STATE_NAME, STATE_TTL, STATE_VERSION  # noqa: E402
 from ghread import (TEST, Stop, can_write, gh_json, html_root, iso, issue_comments, latest_diagnosis,  # noqa: E402
-                    now, origin_mismatch, parse_iso, ts)
+                    no_userinfo, now, origin_mismatch, parse_iso, ts)
 
 _STEPS = [0]
 
@@ -755,10 +755,19 @@ def taken(d, n, why):
 
 
 def adopt(flight):
-    """True when the place of the directory holds the directory an earlier next of this run finished: a repository
-    of its own on the default branch, bound to the issue (the move into the place is the last step of make_dir)."""
-    d = flight["dir"]
-    return own_top(d) and not reststate.bound(flight, d)
+    """True when the place of the directory holds the folder an earlier next of this run moved there (the move into
+    the place is the last step of make_dir): a repository of its own that is the folder recorded before the move, by
+    its device and inode, and holds the mark next wrote. The URLs of origin and the binding are checked at the place by
+    finish_dir afterwards, as for a folder this next moves: URLs read in the temporary folder are not asked of it, so
+    that a configuration that applies only at the place does not turn it away (r17 #7)."""
+    d, ident = flight["dir"], flight.get("ident")
+    if not (isinstance(ident, list) and len(ident) == 2 and own_top(d)):
+        return False
+    try:
+        s = os.stat(d)
+    except OSError:
+        return False
+    return [s.st_dev, s.st_ino] == ident and reststate.mark_of(d) == flight.get("mark")
 
 
 def origin_url(top, repo):
@@ -926,6 +935,8 @@ def make_dir(cwd, top, st, flight, save):
         step()
         try:
             clone_into(cwd, top, st, flight, tfd, todo)
+            t = os.fstat(tfd)   # the folder that is moved to the place keeps its device and inode: a later next knows it
+            flight["ident"] = [t.st_dev, t.st_ino]   # by them, not by URLs read in the temporary folder (r17 #7)
             save()
             # the clone is in the temporary folder, wherever that is now: the reason names it first, so that the cut of
             # a reason (REASON_MAX) keeps it and the report shows it (its recorded path no longer leads to it)
@@ -1306,8 +1317,9 @@ def finish_dir(cwd, top, st, flight):
                    + (f" ({bad[0]} {bad[1]})" if bad else " (it reports none)") + ": a configuration that applies to that "
                    "folder would push elsewhere — nothing is handed out; remove that configuration, then call next again")
     if line_of(got[0]) != st["origin"]:   # the fetch URL at the place is the one the run cloned from (r16 #3)
+        shown = ", ".join(no_userinfo(u) for u in got[0].split("\n") if u.strip())   # without user parts (r17 #10)
         raise Stop(f"git gives the directory of #{flight['issue']} at its place a fetch URL that is not the one the run "
-                   f"cloned from ({one_line(got[0], 120)}): a configuration that applies to that folder would read "
+                   f"cloned from ({one_line(shown, 120)}): a configuration that applies to that folder would read "
                    "elsewhere — nothing is handed out; remove that configuration, then call next again")
     flight["ident"] = [ident.st_dev, ident.st_ino]
     flight["origin"], flight["push"] = line_of(got[0]), line_of(got[1])   # as git gives them at the place, checked above

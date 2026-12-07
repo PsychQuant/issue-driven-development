@@ -99,14 +99,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `/idd-all`** (`/schedule … /idd-all`, `/loop /idd-all`): that call used to stop at a question and now runs
   the whole backlog unattended; add the issue number unless that is what you want. The same holds when the model
   calls `/idd-all` without an issue on its own. Spec: capability `idd-all-rest`.
-  What a rest run does not guard against is a closed list of five (the maintainer's decisions): a path that another
+  What a rest run does not guard against is a closed list of six (the maintainer's decisions): a path that another
   process replaces while a command of the run is running (the clone included; the issue is then stopped and its
   reason names the temporary folder that holds the clone), and a git variable that names a repository location
   (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY`,
   `GIT_ALTERNATE_OBJECT_DIRECTORIES`), which `start` refuses; a child process that outlives a command of the run that was
   ended from outside; `IDD_STOP_LOG` set after `start`; and, between two commands, a change to the git configuration
   of the directory of an issue, or that folder moved, replaced, restored or linked at its place (each command still
-  checks what it can and refuses what it finds). Every writer of the close stage, and `here` and `where`,
+  checks what it can and refuses what it finds); and a take-over while the earlier session still runs a phase of an
+  issue (a person makes sure it has stopped first). Every writer of the close stage, and `here` and `where`,
   decide by one function (`reststate.may_write`, a table of seven rows over the facts of the folder: the mark of the
   clone, which now names its run, its place, the run, the hand-out, the token, the record), so that a clone it finds
   moved, copied or replaced, or another issue named inside a clone, is refused. A result that may
@@ -118,7 +119,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   each decided, and a write goes on only when both let it. The close of a merge is claimed once under the run's lock,
   and the clean-up and `init` keep a merge another session closes, and the run record with a result they keep. In
   rest mode the branch of an issue is pushed, and its pull request opened or refreshed, by `close-stage.py push`, which
-  decides, checks origin, pushes only `idd/N…` without tags and writes the pull request in one command under the lock. `start` also refuses an `origin` whose fetch or push
+  decides, checks origin, pushes only `idd/N…` without tags or submodules and writes the pull request in one command
+  under the lock; it takes the token of the run, and refuses a repository inside the directory of an issue. A state of
+  a run that is there but cannot be read lets no write through. `init` keeps a result that may record a merge with
+  the run it goes with; a merged answer says whose its close is (`claim`: mine, other, or unwritten). `start` also refuses an `origin` whose fetch or push
   URL does not name the repository (the close stage's check, now one function in `lib/ghread.py`) and an
   `IDD_STOP_LOG` inside the working tree (a relative one too, and the default file when it is unset), and writes its
   state only after its output was written. A token given for the directory of an issue whose run has ended or cannot
