@@ -774,6 +774,8 @@ The unattended marker of an issue is in the directory of that issue. Before `idd
 
 In rest mode, `idd-all` SHALL push the branch of an issue (Phase 5) with `close-stage.py push --cwd D --repo O/R --issue N --branch B --rest-token K`, which holds the lock of the run, decides by the one decision (the token, the hand-out and its binding), checks every fetch and push URL of origin against the repository, and only then runs `git push`, all in one command: a change made to the clone after an earlier `here` is caught there, before the push. It exits 0 when it pushed, 4 when the decision refuses (the invocation ends) and 3 when a check or the push fails (the issue does not go on).
 
+`close-stage.py push` SHALL push only the branch of the issue: `--branch` is `idd/N` or `idd/N-<words>` for the issue `N` given, or it exits 64; it pushes `refs/heads/B:refs/heads/B` with `--no-follow-tags`, and no other ref. Given `--base`, `--pr-title-file` and `--pr-body-file` (all three, or it exits 64), it also writes the pull request of the branch in the same command, holding the same lock: the open pull request of this account from the branch is given the body, or one is opened with the title and the body on the base; it prints the URL on a line `pr: <url>`. In rest mode `idd-all` SHALL write the pull request of an issue this way. A run that has no token of a rest run (one that names the issue) SHALL push with `git push` as in any other folder; in a folder a rest run made it first runs `close-stage.py place` without a token, and ends the invocation when that exits 4. When the close stage answers merged with `closes` false, rest mode SHALL pass to `record` the reason that the session it was answered to closes the issue, and that a person runs `/idd-close` when that session has ended and the issue is still open.
+
 #### Scenario: the loop ends with the report
 
 - **WHEN** `next` prints `done`
@@ -924,6 +926,22 @@ tests:
 - **WHEN** `close-stage.py push --branch idd/5-x` runs there with the token of the run (the earlier token in the last row)
 - **THEN** it does what the row says
 
+##### Example: the push of a rest issue pushes only its branch and writes its pull request under the lock
+
+| in the directory of #5 | `close-stage.py push` with | it |
+| --- | --- | --- |
+| a local branch `other` | `--branch other` | exits 64, and origin does not have `other` |
+| a commit on `idd/5-x` | `--branch idd/50-x` | exits 64 |
+| `push.followTags` true and an annotated tag `v-x` on `idd/5-x` | `--branch idd/5-x` | exits 0, origin has `idd/5-x` and not `v-x` |
+| no open pull request | `--branch idd/5-x` and the pull request files | exits 0, prints `pr: <url>`, and a pull request is opened from `idd/5-x` on `main` |
+| an open pull request of this account from `idd/5-x` | `--branch idd/5-x` and the pull request files | exits 0, prints its URL, its body is given, and none is opened |
+| the run taken over (`start --take-over`) | the earlier token and the pull request files | exits 4, origin does not have the branch, and no pull request is opened or changed |
+| a commit on `idd/5-x` | `--pr-title-file` without the other two | exits 64 |
+
+- **GIVEN** a rest run at `T` in which `next` handed out #5, and what the first column says
+- **WHEN** `close-stage.py push` runs there with the token of the run (the earlier token where the row says so) and the arguments of the row
+- **THEN** it does what the row says
+
 ---
 ### Requirement: A rest run keeps its review flag
 
@@ -961,6 +979,8 @@ The 24 hours count from the last time the rest run wrote its state, which it doe
 The result file of the close stage SHALL be in one of five states (closed list): none; unreadable (it may be the record of a merge); pending (a merge may have happened and is not confirmed: `merge_attempted` is true and the status is not `merged`; `run` prints and writes such a result with the status `merge-unconfirmed`); merged; other. One rule SHALL decide whether a result may be removed or replaced, for `init`, `reset` and `run` alike: a pending or unreadable result is kept. `run` SHALL settle a pending result of any run of the issue by reading its pull request: merged at the commit it names, with a merge commit, makes it merged (and this call answers it); not merged makes it removable; merged at another commit, unreadable, or merged without a merge commit after the reads a merge of its own makes, keeps it pending and stops with the status `merge-unconfirmed`. `run` SHALL read a result only when the run of the issue at `--cwd` is one of the repository and the issue it is given. A merge is closed by the session it was answered to first: `run` SHALL write, with a merged result, to whom it answered (the token, or none), and SHALL answer a later call from that result with `closes` true only for the same token (or no token, for a run that names the issue); a call with another token gets `closes` false, and `idd-all` then neither closes the issue nor deletes the branch, and says that the issue is closed by the session the merge was answered to. In a rest run, `reset` SHALL remove nothing when it cannot hold the lock of the issue as well as the lock of the run.
 
 The right to close a merge SHALL be claimed once, under the lock of the run: `run` writes a merged result, and the session it answers, only when no merged result answered to another session is there; otherwise its answer has `closes` false. A merged result answered to another session is not removable: `reset` keeps it, and the run of the issue with it, for the session that closes the issue. When `reset` keeps a result that may record a merge, it SHALL keep the run of the issue too: settling the result needs both. The result written before the merge call SHALL name its repository and issue, and `run` SHALL settle a pending result only for those; one of another repository or issue is kept. A pending result is removable only when GitHub reads the pull request as `OPEN` or `CLOSED`; any other state, or none, keeps it pending. A `run` given a repository or an issue that the run of the issue at `--cwd` is not of SHALL write no result.
+
+An answer of `run` SHALL have `closes` true only when the claim is on disk: when the merged result cannot be written, or the lock of the run cannot be taken to write it, the answer is still merged and has `closes` false. `init` SHALL write no run state, exit with code 3 and change nothing when the result at `--cwd` is a merged one answered to another session: that session closes the issue with both. A result that may record a merge is kept by `init`, and the close stage of the new run settles it. After the rest run ended (its report deleted its state), `run` without a token at the directory of the issue SHALL settle a pending result that the clean-up kept, by its pull request, as for any run; with the token of the ended run it is refused.
 
 #### Scenario: the flag is printed for an issue in flight
 
@@ -1270,6 +1290,24 @@ tests:
 - **WHEN** `reset --finish yes` runs there with `L`
 - **THEN** the result and the run of #5 are still there
 
+##### Example: the close of a merge that could not be written
+
+- **GIVEN** a rest run at `T` in which #5 is in flight with `init` done in its directory, and a pending result there
+- **WHEN** the final write of `close-stage.py run` answers a merge to `K` and the merged result cannot be written
+- **THEN** its answer is merged with `closes` false, and the pending result is as it was
+
+##### Example: init keeps the merge another session closes
+
+- **GIVEN** a rest run at `T` in which #5 is in flight, `init` for #5 done in its directory, a merged result there answered to `K`, and then a `start --take-over` that printed `L`
+- **WHEN** `init` runs there with `L`
+- **THEN** it exits 3, and the run of #5 and the result are as they were
+
+##### Example: a merge left unconfirmed is settled after the run ended
+
+- **GIVEN** a rest run at `T` in which #5 is in flight with `init` done in its directory, a pending result there for this repository and #5, then the clean-up `reset --finish yes` with `K`, `record` and `report`; and a pull request of #5 that GitHub reads as merged at the verified commit
+- **WHEN** `close-stage.py run` runs in the directory of #5 without a token, and then again with `K`
+- **THEN** the result and the run of #5 are still there before; without a token it exits 0 and answers merged with `closes` true; with `K` it exits 3
+
 ---
 ### Requirement: Each issue of a rest run runs in a directory of its own
 
@@ -1298,6 +1336,8 @@ When the clone cannot be made (git fails, the temporary folder cannot be made, o
 The rest mark that `next` writes into the git directory of the directory of an issue SHALL name, besides its value, the working tree `R` of the run and the issue, so that the run of a clone is found wherever the clone is (requirement "One decision says who may write in the directory of an issue"); the run's state stays the authority, and the mark is only a pointer to it. Before it hands an issue out, `next` SHALL check every push URL that git gives the clone, by any configuration that applies to that folder (a `pushurl`, an `insteadOf`, an `includeIf`), against the repository of the run, by the check of origin both helpers use; when one does not name it, `next` SHALL exit with code 3, hand nothing out and say which URL: the pipeline of the issue would push elsewhere before the close stage checks origin. The push URL stored with the issue is then one that names the repository.
 
 When the directory is at its place, `next` SHALL record its device and inode with the issue, and SHALL check the push URLs git gives it there (the check of the push URL is made at the place, where the pipeline of the issue will push from, so that a configuration that applies only to the place, an `includeIf` on `rest-<N>`, is checked), and store the URLs of origin as git gives them there. When one does not name the repository, `next` SHALL exit with code 3 and hand nothing out.
+
+At its place, before it hands the directory out, `next` SHALL also check that the fetch URL git gives it there is the URL of `origin` the run stored, and that the directory is bound to the issue as `here` checks it; when either does not hold, `next` SHALL exit with code 3 and hand nothing out.
 
 #### Scenario: an issue is handed out with its directory
 
@@ -1429,6 +1469,12 @@ tests:
 - **GIVEN** a rest run at `T` with candidate #5, and a git configuration that gives only `T/.claude/worktrees/rest-5` (not the temporary folder of the clone) a push URL that does not name the repository
 - **WHEN** `next` runs
 - **THEN** it exits 3, its reason line names the push URL, and the issue is not marked as made
+
+##### Example: a clone that would read elsewhere only at its place is not handed out
+
+- **GIVEN** a rest run at `T` with candidate #5, and a git configuration that gives only `T/.claude/worktrees/rest-5` (not the temporary folder of the clone) a second fetch URL of origin, which names the repository, and a push URL that is the URL of origin the run stored
+- **WHEN** `next` runs
+- **THEN** it exits 3, its reason line says that the fetch URL is not the one the run cloned from, and the issue is not marked as made
 
 ---
 ### Requirement: A rest run leaves the working tree it was started in as it was
@@ -1683,14 +1729,15 @@ tests:
 ---
 ### Requirement: What a rest run does not guard against
 
-A rest run guards the working tree it was started in, the directory of each issue, and the run itself against the steps of `idd-all` going wrong and against a second session at the same run. It does not guard against the four things below, and this list is closed: no other kind of change is outside its scope because it resembles one of them.
+A rest run guards the working tree it was started in, the directory of each issue, and the run itself against the steps of `idd-all` going wrong and against a second session at the same run. It does not guard against the five things below, and this list is closed: no other kind of change is outside its scope because it resembles one of them.
 
-1. A path that another process replaces, moves or links elsewhere while a command of the rest run is running: a command of `rest-queue.py` or `close-stage.py`, or a git command such a command starts (the clone of an issue among them). A path changed between two commands is in scope: the checks of the place and the binding of a directory (requirement "Each issue of a rest run runs in a directory of its own") are made by every command that uses it.
+1. A path that another process replaces, moves or links elsewhere while a command of the rest run is running: a command of `rest-queue.py` or `close-stage.py`, or a git command such a command starts (the clone of an issue among them).
 2. A git environment variable that names a repository location: `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY` and `GIT_ALTERNATE_OBJECT_DIRECTORIES`. `start` SHALL refuse to begin a run, with code 3 and a reason line that names the variable, when any of them is set; one that is set after `start` is not guarded.
 3. A process that a command of the rest run started and that outlives that command after the command was ended from outside (for example a `gh pr merge` still running after the close stage that started it was killed): the lock of the run and the result written before the merge call are the command's, not the child's (the maintainer's decision of 2026-12-07, verify round 14 finding 5).
 4. `IDD_STOP_LOG` set or changed after `start`: `start` checks the file the record of the verify stop modes would be written to (requirement "Start prints the list and resumes an unfinished run"); a value that the environment of a later step gives is not checked again (the same decision, finding 8).
+5. Between two commands of the rest run, a person or another process that changes the git configuration of the directory of an issue, or moves, replaces or restores that folder, or puts a symbolic link at its place (the maintainer's decision of 2026-12-07, verify round 16). Every command still checks the place, the mark, the folder itself and the binding of the directory it uses (requirement "Each issue of a rest run runs in a directory of its own") and refuses what it finds, but it is not required to find every such change.
 
-The skill and the report SHALL NOT say that a rest run guards against any of them. A change made to the git configuration of the directory of an issue other than those the binding checks is not in this list.
+The skill and the report SHALL NOT say that a rest run guards against any of them. A configuration that git gives the directory of an issue when `next` makes it is not a change between two commands: `next` checks it before it hands the directory out.
 
 #### Scenario: a git location variable stops the start
 
