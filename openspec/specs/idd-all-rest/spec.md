@@ -776,6 +776,8 @@ In rest mode, `idd-all` SHALL push the branch of an issue (Phase 5) with `close-
 
 `close-stage.py push` SHALL push only the branch of the issue: `--branch` is `idd/N` or `idd/N-<words>` for the issue `N` given, or it exits 64; it pushes `refs/heads/B:refs/heads/B` with `--no-follow-tags`, and no other ref. Given `--base`, `--pr-title-file` and `--pr-body-file` (all three, or it exits 64), it also writes the pull request of the branch in the same command, holding the same lock: the open pull request of this account from the branch is given the body, or one is opened with the title and the body on the base; it prints the URL on a line `pr: <url>`. In rest mode `idd-all` SHALL write the pull request of an issue this way. A run that has no token of a rest run (one that names the issue) SHALL push with `git push` as in any other folder; in a folder a rest run made it first runs `close-stage.py place` without a token, and ends the invocation when that exits 4. When the close stage answers merged with `closes` false, rest mode SHALL pass to `record` the reason that the session it was answered to closes the issue, and that a person runs `/idd-close` when that session has ended and the issue is still open.
 
+`close-stage.py push` SHALL take the token of a rest run: without one (`none` included) it exits 4 and pushes nothing. It SHALL push no submodule (`--recurse-submodules=no`), whatever the git configuration says. In a run that names the issue, Step 0.7 SHALL tell rest mode from the token and the rest root it was given, not from the path of the folder: an `init` that exits with a code other than 0 and 4 there lets the run go on to a close stage that stops at verified.
+
 #### Scenario: the loop ends with the report
 
 - **WHEN** `next` prints `done`
@@ -942,6 +944,17 @@ tests:
 - **WHEN** `close-stage.py push` runs there with the token of the run (the earlier token where the row says so) and the arguments of the row
 - **THEN** it does what the row says
 
+##### Example: the push of a rest issue takes the token and pushes no submodule
+
+| in the directory of #5 | `close-stage.py push --branch idd/5-x` with | it |
+| --- | --- | --- |
+| a commit on `idd/5-x` | `--rest-token none` | exits 4, and origin does not have the branch |
+| a submodule with a new commit, and `push.recurseSubmodules` set to `on-demand` | `K` | exits 0, origin has the branch, and the remote of the submodule does not have its new commit |
+
+- **GIVEN** a rest run at `T` in which `next` handed out #5 to the session that holds `K`, and what the first column says
+- **WHEN** `close-stage.py push` runs there as the row says
+- **THEN** it does what the row says
+
 ---
 ### Requirement: A rest run keeps its review flag
 
@@ -980,7 +993,9 @@ The result file of the close stage SHALL be in one of five states (closed list):
 
 The right to close a merge SHALL be claimed once, under the lock of the run: `run` writes a merged result, and the session it answers, only when no merged result answered to another session is there; otherwise its answer has `closes` false. A merged result answered to another session is not removable: `reset` keeps it, and the run of the issue with it, for the session that closes the issue. When `reset` keeps a result that may record a merge, it SHALL keep the run of the issue too: settling the result needs both. The result written before the merge call SHALL name its repository and issue, and `run` SHALL settle a pending result only for those; one of another repository or issue is kept. A pending result is removable only when GitHub reads the pull request as `OPEN` or `CLOSED`; any other state, or none, keeps it pending. A `run` given a repository or an issue that the run of the issue at `--cwd` is not of SHALL write no result.
 
-An answer of `run` SHALL have `closes` true only when the claim is on disk: when the merged result cannot be written, or the lock of the run cannot be taken to write it, the answer is still merged and has `closes` false. `init` SHALL write no run state, exit with code 3 and change nothing when the result at `--cwd` is a merged one answered to another session: that session closes the issue with both. A result that may record a merge is kept by `init`, and the close stage of the new run settles it. After the rest run ended (its report deleted its state), `run` without a token at the directory of the issue SHALL settle a pending result that the clean-up kept, by its pull request, as for any run; with the token of the ended run it is refused.
+An answer of `run` SHALL have `closes` true only when the claim is on disk: when the merged result cannot be written, or the lock of the run cannot be taken to write it, the answer is still merged and has `closes` false. `init` SHALL write no run state, exit with code 3 and change nothing when the result at `--cwd` is a merged one answered to another session: that session closes the issue with both. A result that may record a merge (pending, or one that cannot be read) is kept by `init` together with the run it goes with: `init` writes no run state, exits with code 3 and names `close-stage.py run`, which settles it by its pull request. After the rest run ended (its report deleted its state), `run` without a token at the directory of the issue SHALL settle a pending result that the clean-up kept, by its pull request, as for any run; with the token of the ended run it is refused.
+
+A merged answer of `run` SHALL say whose its close is, in `claim`: `mine` (this call holds it, `closes` true), `other` (it was answered to another session, which closes the issue), or `unwritten` (the claim could not be written: nobody holds it, and `run` again claims it). `idd-all` SHALL hand over each as what it is: the hand-over to another session only for `other`.
 
 #### Scenario: the flag is printed for an issue in flight
 
@@ -1137,7 +1152,7 @@ An answer of `run` SHALL have `closes` true only when the claim is on disk: when
 #### Scenario: a rest run state that cannot be read stops the close stage
 
 - **WHEN** #5 is in flight in a rest run, `close-stage.py init --rest-root T` for #5 succeeded in its directory, the rest run state is then overwritten with text that is not JSON, and `close-stage.py run` for #5 runs with the token of that run, and again without a token
-- **THEN** both exit 3 and merge nothing; with the token it writes nothing and its reason says that the rest run of this directory cannot be found any more; without one its reason says that the review flag of that run is unknown
+- **THEN** both exit 3, merge nothing and write nothing, and the reason of each says that the state of the rest run is there but cannot be used (whose directory this is cannot be read)
 
 ##### Example: the review flag of a rest run has one reader
 
@@ -1159,7 +1174,7 @@ An answer of `run` SHALL have `closes` true only when the claim is on disk: when
 
 - **GIVEN** the state file and the run of #5 of the row, the run of #5 written by `close-stage.py init --review no` before the state file was brought into the state of the row
 - **WHEN** `rest-review` runs in the directory of #5 (or where the row says); and, for the rows with `version`, `path` and `default` missing, `rest-queue.py start` at `T` and `close-stage.py run --issue 5` in the directory
-- **THEN** `rest-review` prints the word of the row; for those three rows `start` exits 3 and `run` stays at verified and says that the review flag is unknown; `rest-review` at `T` prints `elsewhere` in the second and the third row; the line of `skills/idd-all/SKILL.md` that sets `REST_REVIEW` calls `close-stage.py rest-review`, and no line of the skill reads the state file of the rest run with `jq`; and that line together with the one after it, run as they are written with the review of the issue set to no, leave it at no for `off` and for no file, and make it yes for `on`, for `elsewhere` and for `unreadable`
+- **THEN** `rest-review` prints the word of the row; for those three rows `start` exits 3 and `run` stays at verified and says that the state of the rest run is there but cannot be used; `rest-review` at `T` prints `elsewhere` in the second and the third row; the line of `skills/idd-all/SKILL.md` that sets `REST_REVIEW` calls `close-stage.py rest-review`, and no line of the skill reads the state file of the rest run with `jq`; and that line together with the one after it, run as they are written with the review of the issue set to no, leave it at no for `off` and for no file, and make it yes for `on`, for `elsewhere` and for `unreadable`
 
 ##### Example: a run that is gone stops the close stage of a rest issue
 
@@ -1253,6 +1268,7 @@ tests:
 | the result of issue #7 | the command | the result afterwards |
 | --- | --- | --- |
 | `merge-unconfirmed` | `reset` | as it was, and so is the run of the issue |
+| `merge-unconfirmed` | `init` | as it was, and so is the run of the issue: `init` exits 3 |
 | `merge-unconfirmed` | `init` | as it was |
 | a file that is not JSON | `reset` | as it was |
 | `merged` | `reset` | removed |
@@ -1338,6 +1354,8 @@ The rest mark that `next` writes into the git directory of the directory of an i
 When the directory is at its place, `next` SHALL record its device and inode with the issue, and SHALL check the push URLs git gives it there (the check of the push URL is made at the place, where the pipeline of the issue will push from, so that a configuration that applies only to the place, an `includeIf` on `rest-<N>`, is checked), and store the URLs of origin as git gives them there. When one does not name the repository, `next` SHALL exit with code 3 and hand nothing out.
 
 At its place, before it hands the directory out, `next` SHALL also check that the fetch URL git gives it there is the URL of `origin` the run stored, and that the directory is bound to the issue as `here` checks it; when either does not hold, `next` SHALL exit with code 3 and hand nothing out.
+
+`next` SHALL record the device and inode of the temporary folder of the clone before it moves it to its place (a move keeps them). A `next` that finds at the place the folder it recorded, holding the mark it wrote, takes it up and checks it at the place as a folder it moved itself; the URLs read in the temporary folder are not asked of it. A reason line that names a fetch URL SHALL name it without its user part.
 
 #### Scenario: an issue is handed out with its directory
 
@@ -1475,6 +1493,12 @@ tests:
 - **GIVEN** a rest run at `T` with candidate #5, and a git configuration that gives only `T/.claude/worktrees/rest-5` (not the temporary folder of the clone) a second fetch URL of origin, which names the repository, and a push URL that is the URL of origin the run stored
 - **WHEN** `next` runs
 - **THEN** it exits 3, its reason line says that the fetch URL is not the one the run cloned from, and the issue is not marked as made
+
+##### Example: a next ended after the move takes up the folder it moved
+
+- **GIVEN** a rest run at `T` with candidate #5, a git configuration that gives only `T/.claude/worktrees/rest-5` a push URL of its own that names the repository, and a `next` that was ended after it moved the clone to its place and before it marked the issue as made
+- **WHEN** `next` runs again under that configuration
+- **THEN** it exits 0, the issue is marked as made, and the push URL stored with it is the one at the place
 
 ---
 ### Requirement: A rest run leaves the working tree it was started in as it was
@@ -1729,13 +1753,14 @@ tests:
 ---
 ### Requirement: What a rest run does not guard against
 
-A rest run guards the working tree it was started in, the directory of each issue, and the run itself against the steps of `idd-all` going wrong and against a second session at the same run. It does not guard against the five things below, and this list is closed: no other kind of change is outside its scope because it resembles one of them.
+A rest run guards the working tree it was started in, the directory of each issue, and the run itself against the steps of `idd-all` going wrong and against a second session at the same run. It does not guard against the six things below, and this list is closed: no other kind of change is outside its scope because it resembles one of them.
 
 1. A path that another process replaces, moves or links elsewhere while a command of the rest run is running: a command of `rest-queue.py` or `close-stage.py`, or a git command such a command starts (the clone of an issue among them).
 2. A git environment variable that names a repository location: `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY` and `GIT_ALTERNATE_OBJECT_DIRECTORIES`. `start` SHALL refuse to begin a run, with code 3 and a reason line that names the variable, when any of them is set; one that is set after `start` is not guarded.
 3. A process that a command of the rest run started and that outlives that command after the command was ended from outside (for example a `gh pr merge` still running after the close stage that started it was killed): the lock of the run and the result written before the merge call are the command's, not the child's (the maintainer's decision of 2026-12-07, verify round 14 finding 5).
 4. `IDD_STOP_LOG` set or changed after `start`: `start` checks the file the record of the verify stop modes would be written to (requirement "Start prints the list and resumes an unfinished run"); a value that the environment of a later step gives is not checked again (the same decision, finding 8).
 5. Between two commands of the rest run, a person or another process that changes the git configuration of the directory of an issue, or moves, replaces or restores that folder, or puts a symbolic link at its place (the maintainer's decision of 2026-12-07, verify round 16). Every command still checks the place, the mark, the folder itself and the binding of the directory it uses (requirement "Each issue of a rest run runs in a directory of its own") and refuses what it finds, but it is not required to find every such change.
+6. A take-over (`start --take-over`) while the earlier session still runs a phase of an issue (implement, verify and the like): the earlier session's next command of the rest run exits 4, but the step it is running is not stopped, and both sessions can change the same directory. A person makes sure the earlier session has stopped before taking over; the helpers cannot tell (the maintainer's decision of 2026-12-07, verify round 17).
 
 The skill and the report SHALL NOT say that a rest run guards against any of them. A configuration that git gives the directory of an issue when `next` makes it is not a change between two commands: `next` checks it before it hands the directory out.
 
@@ -1792,6 +1817,8 @@ A refused command writes nothing: `init` and `reset` exit with code 4, `gate` re
 
 The mark and the place are each a source of these facts. When a folder has both, each SHALL be decided by the table on its own (the run its mark names, and the run that has its place), and the command SHALL go on only when both let it: a clone of another run put at the place of a live run is refused by the place, whatever its mark says. The folder is that hand-out (fact 5) only when it is also the folder `next` made, by its device and inode as `next` recorded them when it made it: a copy of the clone, `.git` and mark included, put back at its place, is another folder. `close-stage.py push` is one of the writers (requirement "idd-all runs rest mode as a loop over the single-issue pipeline").
 
+When the state of the run that a source names is there but cannot be used (not a state the helper can read, or reached through a symbolic link), whose directory it is cannot be read, and the command SHALL NOT write, with a token or without one; only a run whose state is not there (its report deleted it) has ended. When git, asked at `--cwd`, finds a repository whose top is not the folder the mark or the place names (a repository inside the directory of an issue, such as a clone a test made there), the command SHALL NOT write: that repository is not the directory.
+
 #### Scenario: a clone moved after it was handed out is still its run's
 
 - **WHEN** the directory of #5 is moved to another folder after the session that holds the run was given it, and `reset --finish yes` runs there with the token of that session
@@ -1826,4 +1853,16 @@ The mark and the place are each a source of these facts. When a folder has both,
 
 - **GIVEN** a rest run at `T` with candidates #5 and #9 in which `next` handed out #5 and `init` for #5 was done in its directory, and then what the first column says
 - **WHEN** the command of the row runs there
+- **THEN** it does what the row says
+
+##### Example: a state that cannot be read, or a repository inside the directory
+
+| at `T` and in the directory of #5 | the command | it |
+| --- | --- | --- |
+| the state file of the run at `T` replaced by text that is not JSON | `init` without a token | exits with a code other than 0 and changes nothing |
+| the state file of the run at `T` replaced by text that is not JSON | `place --issue 5` without a token | exits with a code other than 0 and changes nothing |
+| a clone of the repository made at `D/fixture` with a branch `idd/5-x` | `push --cwd D/fixture --branch idd/5-x` with `K` | exits 4, and origin does not have the branch |
+
+- **GIVEN** a rest run at `T` with candidates #5 and #9 in which `next` handed out #5 to the session that holds `K` and `init` for #5 was done in its directory `D`, and then what the first column says
+- **WHEN** the command of the row runs
 - **THEN** it does what the row says
