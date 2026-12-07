@@ -1926,6 +1926,28 @@ for k in $(seq 1 "$STEPS"); do
 done
 assert_eq "a next ended after the move: such a point was found" "yes" "$FOUND"
 
+# spec-example: idd-all-rest / GIT_CONFIG does not move the writes of the helpers
+new git-config-env 5 9
+git -C "$T" config user.name "Tester At T"; git -C "$T" config remote.origin.fetch "+refs/heads/main:refs/remotes/origin/main"
+cp "$T/.git/config" "$S/t-config-before"
+GIT_CONFIG="$T/.git/config" run start --path PR --review no > /dev/null 2>&1
+GIT_CONFIG="$T/.git/config" run next > /dev/null 2>&1
+assert_true "GIT_CONFIG at the config of T: next hands out #5" '[ -d "$(dir_of 5)/.git" ]'
+assert_true "GIT_CONFIG at the config of T: start and next leave that file as it was (#667)" 'cmp -s "$S/t-config-before" "$T/.git/config"'
+assert_eq "GIT_CONFIG at the config of T: the repository of the existing-work check has the URL of origin the run stored" "$(origin_of "$T")" "$(git --git-dir "$T/.claude/.idd/state/rest-check.git" config --get remote.origin.url 2>/dev/null)"
+assert_eq "GIT_CONFIG at the config of T: the clone of #5 has user.name of T" "Tester At T" "$(git -C "$(dir_of 5)" config --get user.name 2>/dev/null)"
+printf '[branch "x"]\n\tremote = origin\n' > "$S/elsewhere.cfg"; cp "$S/elsewhere.cfg" "$S/elsewhere-before"
+git init -q "$S/clone2"; git -C "$S/clone2" config branch.x.remote origin
+GIT_CONFIG="$S/elsewhere.cfg" python3 - "$PLUGIN/scripts" "$S/clone2" <<'GHREAD_PY'
+import os, sys
+scripts, d = sys.argv[1:3]
+sys.path.insert(0, os.path.join(scripts, "lib"))
+import ghread   # the run_cmd of close-stage.py
+ghread.run_cmd([ghread.GIT, "-C", d, "config", "--remove-section", "branch.x"])
+GHREAD_PY
+assert_true "GIT_CONFIG at another file: a git config write of the close stage leaves that file as it was" 'cmp -s "$S/elsewhere-before" "$S/elsewhere.cfg"'
+assert_eq "GIT_CONFIG at another file: and removes the section from the clone" "none" "$(git -C "$S/clone2" config --get branch.x.remote 2>/dev/null || echo none)"
+
 # spec-example: idd-all-rest / init keeps the merge another session closes
 new init-keeps 5 9; begin; K=$(run_token); D=$(dir_of 5); init no > /dev/null 2>&1
 python3 -c 'import json,sys; sys.path.insert(0,sys.argv[3]); import reststate; json.dump({"status":"merged","pr":9,"answered_to":reststate.digest(sys.argv[2])},open(sys.argv[1],"w"))' "$D/.claude/.idd/state/idd-all-result-5.json" "$K" "$PLUGIN/scripts/lib"
