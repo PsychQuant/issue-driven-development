@@ -1863,7 +1863,7 @@ exit 不是 0 時印 `Stopped: /idd-close did not finish (<reason>); the merge o
 
 #### 5c.4 刪掉這次 run 的 branch（#644）
 
-helper 的結果是 `"merged"`、`closes` 不是 `false` 時才做，排在 5c.2 與 5c.3 之後，**不論結案有沒有完成**：條件是 PR 已經合併，不是 issue 已經結案。`"pushed"`（direct-commit）、`"stopped"`、帶 `--review` 或 `--in-chain` 的 run 與 meeting 都不做，它們沒有由 close stage 合併的 PR。
+helper 的結果是 `"merged"` 時才做（`closes` 是 `false` 時不做，見 5c.1），排在 5c.2 與 5c.3 之後，**不論結案有沒有完成**：條件是 PR 已經合併，不是 issue 已經結案。`"pushed"`（direct-commit）、`"stopped"`、帶 `--review` 或 `--in-chain` 的 run 與 meeting 都不做，它們沒有由 close stage 合併的 PR。
 
 ```bash
 # >>> delete-branch
