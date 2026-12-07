@@ -15,7 +15,9 @@
 #     suite uses about 65 seconds of CPU and took up to 168 s inside full runs on a busy
 #     18-core Mac (#512); once it was cut off at the default with no failing check; #478: the
 #     rest-queue suite builds about 1,200 temporary repositories and takes four to six minutes of wall
-#     time alone on that Mac, and was cut off at the default with no failing check)
+#     time alone on that Mac, and was cut off at the default with no failing check; the close-stage
+#     suite took 151 s on the GitHub runner on main and, with the rows of #478, was cut off at the
+#     default with no failing check)
 #   - exit 0 iff every suite passed; 1 otherwise
 #
 # Env:
