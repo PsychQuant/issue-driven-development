@@ -1601,6 +1601,16 @@ for how in claude tree data; do
     assert_eq "another spelling ($how), a named run while the run holds #5: and $c changes nothing" "$before" "$(fp)"
   done
 done
+# the place alone in another spelling: a clone without the mark put at the place of #5, asked without a token
+new spelt-place 5 9; begin; D=$(dir_of 5)
+mv "$D" "$S/orig"; git clone -q "$(origin_of "$T")" "$D" 2> /dev/null
+DV=$(printf '%s' "$D" | sed 's#/\.claude/worktrees/#/.CLAUDE/worktrees/#')
+if [ -d "$DV" ] && [ "$DV" != "$D" ]; then
+  python3 "$CS" place --cwd "$DV" --issue 5 > /dev/null 2>&1
+  assert_exit "the place in another spelling, a clone without the mark, no token: place exits 4" 4 "$?"
+else
+  echo "  - SKIP the place in another spelling: this file system tells letter case apart"
+fi
 # init looks at the place first: in the directory of #5, a call that is wrong in another way gets 4, not a usage error
 row_setup "init-place-first" taken
 restore "init-place-first"; before=$(fp)
@@ -1676,6 +1686,13 @@ mv "$D" "$S/moved"; ls -A "$S/moved/.claude/.idd/state" > "$S/before.txt"
 python3 "$CS" reset --cwd "$S/moved" --issue 5 --finish yes --rest-token "$K" > /dev/null 2>&1
 assert_exit "a moved clone, the token of the run: reset exits 4" 4 "$?"
 assert_eq "a moved clone, the token of the run: and removes nothing" "$(cat "$S/before.txt")" "$(ls -A "$S/moved/.claude/.idd/state")"
+# the mark alone (no place, no record, no token): a clone of a live run moved elsewhere is still that run's
+new moved-mark-only 5 9; begin; D=$(dir_of 5)
+mv "$D" "$S/moved"
+python3 "$CS" place --cwd "$S/moved" --issue 5 > /dev/null 2>&1
+assert_exit "a moved clone, no record, no token: place exits 4 (its mark names the run)" 4 "$?"
+python3 "$CS" place --cwd "$S/moved/.git" --issue 5 > /dev/null 2>&1
+assert_exit "and so from a folder inside it" 4 "$?"
 # the writers of the close stage decide by the one function, and judge ownership in no other way
 CSRC="$PLUGIN/scripts/close-stage.py"
 assert_eq "one decision: the close stage calls no other judgment of ownership" "" \

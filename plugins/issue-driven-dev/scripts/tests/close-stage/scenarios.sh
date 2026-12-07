@@ -2973,6 +2973,9 @@ require "a result that may record a merge: reset keeps it" cmp -s "$S/res-before
 pr_scenario kept-init; printf '{"status": "merge-unconfirmed", "merge_attempted": true, "pr": 9}\n' > "$C/.claude/.idd/state/idd-all-result-7.json"; cp "$C/.claude/.idd/state/idd-all-result-7.json" "$S/res-before.json"
 init_state PR
 require "a result that may record a merge: init keeps it" cmp -s "$S/res-before.json" "$C/.claude/.idd/state/idd-all-result-7.json"
+pr_scenario kept-reset-unreadable; printf 'not json' > "$C/.claude/.idd/state/idd-all-result-7.json"
+python3 "$CS" reset --cwd "$C" --issue $N > /dev/null 2>&1
+assert_eq "a result that cannot be read: reset keeps it" "not json" "$(cat "$C/.claude/.idd/state/idd-all-result-7.json" 2> /dev/null)"
 pr_scenario removed-reset; earlier_result merged
 python3 "$CS" reset --cwd "$C" --issue $N > /dev/null 2>&1
 assert_true "a merged result: reset removes it" '[ ! -e "$C/.claude/.idd/state/idd-all-result-7.json" ]'

@@ -862,6 +862,7 @@ tests:
 | --- | --- | --- |
 | `merge-unconfirmed` | `reset` | as it was |
 | `merge-unconfirmed` | `init` | as it was |
+| a file that is not JSON | `reset` | as it was |
 | `merged` | `reset` | removed |
 
 - **GIVEN** a run of issue #7 and the result of the row at its `--cwd`
