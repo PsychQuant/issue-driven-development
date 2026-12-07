@@ -2973,8 +2973,12 @@ python3 "$CS" reset --cwd "$C" --issue $N > /dev/null 2>&1
 require "a result that may record a merge: reset keeps it" cmp -s "$S/res-before.json" "$C/.claude/.idd/state/idd-all-result-7.json"
 assert_true "a result that may record a merge: and the run of the issue" '[ -f "$C/.claude/.idd/state/idd-all-run-7.json" ]'
 pr_scenario kept-init; printf '{"status": "merge-unconfirmed", "merge_attempted": true, "pr": 9}\n' > "$C/.claude/.idd/state/idd-all-result-7.json"; cp "$C/.claude/.idd/state/idd-all-result-7.json" "$S/res-before.json"
-init_state PR
+cp "$C/.claude/.idd/state/idd-all-run-7.json" "$S/run-before.json"
+init_state PR 2> "$S/init.err"
+assert_exit "a result that may record a merge: init writes no run state and exits 3 (r17 #2)" 3 "$?"
 require "a result that may record a merge: init keeps it" cmp -s "$S/res-before.json" "$C/.claude/.idd/state/idd-all-result-7.json"
+assert_true "a result that may record a merge: and the run it goes with is as it was" 'cmp -s "$S/run-before.json" "$C/.claude/.idd/state/idd-all-run-7.json"'
+assert_grep "a result that may record a merge: init says to settle it with run first" "settle it first: run close-stage.py run here" "$(cat "$S/init.err")"
 pr_scenario kept-reset-unreadable; printf 'not json' > "$C/.claude/.idd/state/idd-all-result-7.json"
 python3 "$CS" reset --cwd "$C" --issue $N > /dev/null 2>&1
 assert_eq "a result that cannot be read: reset keeps it" "not json" "$(cat "$C/.claude/.idd/state/idd-all-result-7.json" 2> /dev/null)"

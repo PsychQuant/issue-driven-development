@@ -1390,9 +1390,9 @@ new review-state-unreadable 5 9
 run start --path PR --review no > /dev/null 2>&1; run next > /dev/null 2>&1; init no > /dev/null 2>&1
 printf '{"review": tr' > "$(state_file)"
 OUT=$(crun); assert_exit "review: a rest state that cannot be read stops the close stage given the token (exit 3)" 3 "$?"
-assert_grep "review: and the reason says the rest run of this directory cannot be found" "cannot be found any more" "$(printf '%s' "$OUT" | jget reason)"
+assert_grep "review: and the reason says the state of the rest run cannot be used (r17 #3)" "is there but cannot be used" "$(printf '%s' "$OUT" | jget reason)"
 OUT=$(python3 "$CS" run --cwd "$(dir_of 5)" --repo "$REPO" --issue 5 2> /dev/null); assert_exit "review: without a token it stops too (exit 3)" 3 "$?"
-assert_grep "review: and the reason says its review flag is unknown" "review flag is unknown" "$(printf '%s' "$OUT" | jget reason)"
+assert_grep "review: and the reason says the same (r17 #3)" "is there but cannot be used" "$(printf '%s' "$OUT" | jget reason)"
 assert_true "review: and the run of #5 is still there (nothing was removed)" '[ -f "$(dir_of 5)/.claude/.idd/state/idd-all-run-5.json" ]'
 # spec-example: idd-all-rest / a run that is gone stops the close stage of a rest issue
 for gone in no resumed replaced; do
@@ -1485,7 +1485,7 @@ require "taken over: the result file of #5 is as it was" cmp -s "$S/result-befor
 python3 "$CS" reset --cwd "$D" --issue 5 --rest-token "$(run_token)" > /dev/null 2>&1; assert_exit "taken over: reset with the token of the run exits 0" 0 "$?"
 
 # spec-example: idd-all-rest / a session that was taken over writes nothing, whatever became of the run
-REFUSED_RE='token is not the one|no token of the rest run|cannot be found any more|is not the directory the rest run made|this directory is the one the rest run made for|is not a directory a rest run made'
+REFUSED_RE='token is not the one|no token of the rest run|cannot be found any more|is not the directory the rest run made|this directory is the one the rest run made for|is not a directory a rest run made|is there but cannot be used|finds the repository'
 SHA40=$(printf 'a%.0s' $(seq 1 40))
 fp() { # → one line: the bytes of the run state at T and of every file in the state folder of the directory of #5
   { cat "$(state_file)" 2> /dev/null || echo "no run state at T"; find "$(dir_of 5)" -path '*/.claude/.idd/state/*' -type f | LC_ALL=C sort | while IFS= read -r f; do printf '%s ' "$f"; shasum < "$f"; done; } | shasum
@@ -1535,6 +1535,11 @@ for row in "holds goes" "taken refused" "recorded refused" "stopped refused" "re
       assert_eq "taken over ($what): and $c changes nothing" "$before" "$(fp)"
     else
       refute_grep_re "taken over ($what): $c with the token of the run is not refused for it" "$REFUSED_RE" "$(cat "$S/out" "$S/err")"
+      case "$c" in   # the commands whose outcome needs nothing from GitHub: they are done, not only not refused (r17 #11)
+        here|place|reset|next|where|stop) assert_exit "taken over ($what): $c with the token of the run exits 0" 0 "$rc" ;;
+        init) [ "$what" = idle ] || assert_exit "taken over ($what): init with the token of the run exits 0" 0 "$rc" ;;   # idle: the review flag of a run quiet for 24 hours is not read (requirement "A rest run keeps its review flag")
+      esac
+      [ "$c" != reset ] || assert_true "taken over ($what): reset with the token of the run removes the result of #5" '[ ! -e "$SD/idd-all-result-5.json" ]'
     fi
   done
 done
@@ -1548,7 +1553,7 @@ without() { # command → it, without a token, in the directory of #5 or the fol
     place) python3 "$CS" place --cwd "$WD" --issue 5 ;;
   esac
 }
-for row in "holds refused" "heldrecorded refused" "heldsub refused" "ended goes" "replaced goes" "idle refused"; do
+for row in "holds refused" "heldrecorded refused" "heldsub refused" "ended goes" "replaced goes" "idle refused" "notjson refused"; do
   set -- $row; what=$1; want=$2
   row_setup "named-table-$what" "$what"
   WD="$D"; [ "$what" = heldsub ] && WD="$D/src"
@@ -1560,7 +1565,7 @@ for row in "holds refused" "heldrecorded refused" "heldsub refused" "ended goes"
       assert_eq "named run ($what): and $c changes nothing" "$before" "$(fp)"
     else
       refute_grep_re "named run ($what): $c without a token is not refused for a token" "$REFUSED_RE" "$(cat "$S/out" "$S/err")"
-      [ "$c" = init ] && assert_exit "named run ($what): init exits 0" 0 "$rc"
+      case "$c" in init|place|reset) assert_exit "named run ($what): $c exits 0" 0 "$rc" ;; esac   # done, not only not refused (r17 #11)
     fi
   done
 done
@@ -1776,14 +1781,14 @@ def run(prior):
     else:
         json.dump(prior, open(rp, "w"))
     before = open(rp).read() if os.path.exists(rp) else None
-    res = {"status": "merged", "pr": 9, "answered_to": reststate.digest(k), "closes": True}
+    res = {"status": "merged", "pr": 9, "answered_to": reststate.digest(k), "closes": True, "claim": "mine"}   # as cmd_run gives it
     cs.write_final(d, 5, res, cs.lock_root_of(d, 5), k)
     after = json.load(open(rp))
     return res, before, after
 res, before, after = run({"status": "merged", "pr": 9, "answered_to": reststate.digest(other)})
-print("taken", res["closes"], after.get("answered_to") == reststate.digest(other))
+print("taken", res["closes"], after.get("answered_to") == reststate.digest(other), res.get("claim"))
 res, before, after = run({"status": "merge-unconfirmed", "merge_attempted": True, "pr": 9})
-print("pending", res["closes"], after.get("answered_to") == reststate.digest(k), after.get("status"))
+print("pending", res["closes"], after.get("answered_to") == reststate.digest(k), after.get("status"), res.get("claim"))
 real = cs.write_result
 def failing(*a, **k2):
     raise OSError("disk full")
@@ -1791,7 +1796,7 @@ cs.write_result = failing
 json.dump({"status": "merge-unconfirmed", "merge_attempted": True, "pr": 9}, open(rp, "w"))
 res = {"status": "merged", "pr": 9, "answered_to": reststate.digest(k), "closes": True}
 cs.write_final(d, 5, res, cs.lock_root_of(d, 5), k)
-print("unwritten", res["closes"], res.get("result_file", "").startswith("not written"), json.load(open(rp)).get("status"))
+print("unwritten", res["closes"], res.get("result_file", "").startswith("not written"), json.load(open(rp)).get("status"), res.get("claim"))
 import contextlib, io
 real_em = cs.earlier_merge
 cs.earlier_merge = lambda *a, **k2: ("merged", {"status": "merged", "pr": 9})   # a merge run finds on GitHub
@@ -1799,15 +1804,15 @@ buf = io.StringIO()
 with contextlib.redirect_stdout(buf):
     rc = cs.cmd_run(["--cwd", d, "--repo", repo, "--issue", "5", "--rest-token", k])
 out = json.loads(buf.getvalue().strip().splitlines()[-1])
-print("found-unwritten", rc, out.get("status"), out.get("closes"), json.load(open(rp)).get("status"))
+print("found-unwritten", rc, out.get("status"), out.get("closes"), json.load(open(rp)).get("status"), out.get("claim"))
 cs.earlier_merge = real_em
 cs.write_result = real
 CLAIM_PY
-assert_eq "the close of a merge is claimed once: a merged result answered to another session stays, closes false" "taken False True" "$(grep '^taken' "$S/claim.out")"
-assert_eq "the close of a merge is claimed once: over a pending result the merge is written, closes true" "pending True True merged" "$(grep '^pending' "$S/claim.out")"
+assert_eq "the close of a merge is claimed once: a merged result answered to another session stays, closes false" "taken False True other" "$(grep '^taken' "$S/claim.out")"
+assert_eq "the close of a merge is claimed once: over a pending result the merge is written, closes true" "pending True True merged mine" "$(grep '^pending' "$S/claim.out")"
 # spec-example: idd-all-rest / the close of a merge that could not be written
-assert_eq "a merge run finds whose claim could not be written: merged, closes false, and the result is as it was" "found-unwritten 0 merged False merge-unconfirmed" "$(grep '^found-unwritten' "$S/claim.out")"
-assert_eq "the close of a merge that could not be written: closes false, and the pending result is as it was" "unwritten False True merge-unconfirmed" "$(grep '^unwritten' "$S/claim.out")"
+assert_eq "a merge run finds whose claim could not be written: merged, closes false, and the result is as it was" "found-unwritten 0 merged False merge-unconfirmed unwritten" "$(grep '^found-unwritten' "$S/claim.out")"
+assert_eq "the close of a merge that could not be written: closes false, and the pending result is as it was" "unwritten False True merge-unconfirmed unwritten" "$(grep '^unwritten' "$S/claim.out")"
 
 # spec-example: idd-all-rest / the clean-up keeps the merge another session closes
 new keep-for-closer 5 9; begin; K=$(run_token); D=$(dir_of 5); init no > /dev/null 2>&1
@@ -1859,6 +1864,31 @@ assert_eq "push with the pull request, the run taken over, the earlier token: ex
 assert_true "push with the pull request, taken over: no pull request is opened or changed" '! grep -qE "\"pr\", \"(create|edit)\"" "$G/calls.log"'
 python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$(run_token)" --base main --pr-title-file "$S/title" > /dev/null 2>&1
 assert_exit "push: the title file without the body file: exits 64" 64 "$?"
+# spec-example: idd-all-rest / the push of a rest issue takes the token and pushes no submodule
+push_setup push-none
+python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token none > /dev/null 2>&1
+assert_eq "push without a token (none): exits 4, and origin does not have the branch (r17 #4)" "4|no" "$?|$(on_origin)"
+push_setup push-none-ended; run report > /dev/null 2>&1   # the run ended: no hand-out holds the directory any more
+python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token none > /dev/null 2>&1
+assert_eq "push without a token after the run ended: exits 4, and origin does not have the branch (r17 #4)" "4|no" "$?|$(on_origin)"
+assert_grep "skill: a merge whose claim could not be written is not handed to another session" '`claim` 是 `unwritten` 時傳 Phase 6 的那一行 `Stopped:`' "$(cat "$SKILL")"
+assert_grep "skill: Phase 5c says what to do when the claim could not be written" 'merged, but the claim of its close could not be written: run close-stage.py run here again' "$(cat "$SKILL")"
+# spec-example: idd-all-rest / a state that cannot be read, or a repository inside the directory (with the notjson row of the named run above)
+push_setup push-nested; git clone -q "$(origin_of "$T")" "$D/fixture" 2> /dev/null
+git -C "$D/fixture" checkout -q -b idd/5-x; printf 'n\n' > "$D/fixture/n.txt"; git -C "$D/fixture" add n.txt; git -C "$D/fixture" -c user.email=t@example.test -c user.name=t commit -q -m "nested (#5)"
+python3 "$CS" push --cwd "$D/fixture" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" > /dev/null 2>&1
+assert_eq "push from a repository inside the directory of #5: exits 4, and origin does not have the branch (r17 #6)" "4|no" "$?|$(on_origin)"
+push_setup push-submodule
+git init -q --bare "$S/sub.git"; git clone -q "$S/sub.git" "$S/subw" 2> /dev/null; printf 's\n' > "$S/subw/s.txt"; git -C "$S/subw" add s.txt
+git -C "$S/subw" -c user.email=t@example.test -c user.name=t commit -q -m s; git -C "$S/subw" push -q origin HEAD 2> /dev/null
+git -C "$D" config protocol.file.allow always
+git -C "$D" -c protocol.file.allow=always submodule add -q "$S/sub.git" sub > /dev/null 2>&1
+printf 'more\n' > "$D/sub/m.txt"; git -C "$D/sub" add m.txt; git -C "$D/sub" -c user.email=t@example.test -c user.name=t commit -q -m more
+git -C "$D" add sub .gitmodules; git -C "$D" -c user.email=t@example.test -c user.name=t commit -q -m "sub (#5)"
+git -C "$D" config push.recurseSubmodules on-demand; SUBHEAD=$(git -C "$D/sub" rev-parse HEAD)
+python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" > /dev/null 2>&1
+assert_eq "push with push.recurseSubmodules on-demand: exits 0, origin has the branch, and the submodule's remote does not have its new commit (r17 #5)" "0|yes|no" \
+  "$?|$(on_origin)|$(git --git-dir "$S/sub.git" cat-file -e "$SUBHEAD" 2> /dev/null && echo yes || echo no)"
 assert_grep "skill: rest mode is taken from the token of a rest run, not from the path of the folder" 'if [ -n "${TOKEN:-}${REST_ROOT:-}" ]; then P5_REST=yes; else P5_REST=no; fi' "$(cat "$SKILL")"
 refute_grep_re "skill: the path of a folder no longer sends a run that names the issue to the push of a rest issue" 'worktrees/rest-\[0-9\]\*\) P5_REST=yes' "$(cat "$SKILL")"
 assert_grep "skill: a plain push in a folder a rest run made asks the place first" 'close-stage.py" place --cwd "$CWD" --issue "$N" > /dev/null' "$(cat "$SKILL")"
@@ -1869,12 +1899,31 @@ assert_grep "skill: a merge left unconfirmed is settled by run without a token, 
 # spec-example: idd-all-rest / a clone that would read elsewhere only at its place is not handed out
 new fetch-at-place 5
 printf '[includeIf "gitdir:%s/.claude/worktrees/rest-5/"]\n\tpath = %s\n' "$T" "$S/clone.cfg" > "$S/gitconfig"
-printf '[remote "origin"]\n\turl = /elsewhere/%s.git\n\tpushurl = %s\n' "$REPO" "$(origin_of "$T")" > "$S/clone.cfg"
+printf '[remote "origin"]\n\turl = https://u:sekret@github.com/%s.git\n\tpushurl = %s\n' "$REPO" "$(origin_of "$T")" > "$S/clone.cfg"
 run start --path PR --review no > /dev/null 2>&1
 GIT_CONFIG_GLOBAL="$S/gitconfig" run next > "$S/out" 2> "$S/err"; rc=$?
 assert_exit "a fetch URL only at the place: next exits 3" 3 "$rc"
 assert_output_grep "a fetch URL only at the place: its reason says the fetch URL is not the one the run cloned from" "fetch URL that is not the one the run cloned from" "$S/err"
 assert_true "a fetch URL only at the place: the issue is not marked as made" 'case "$(attempt 5 made)" in true|True) false ;; *) true ;; esac'
+refute_grep "a fetch URL only at the place: its reason shows the URL without its user part (r17 #10)" "sekret" "$(cat "$S/err" "$(state_file)")"
+
+# spec-example: idd-all-rest / a next ended after the move takes up the folder it moved
+new resume-at-place 5
+printf '[includeIf "gitdir:%s/.claude/worktrees/rest-5/"]\n\tpath = %s\n' "$T" "$S/clone.cfg" > "$S/gitconfig"
+printf '[remote "origin"]\n\tpushurl = /elsewhere/%s.git\n' "$REPO" > "$S/clone.cfg"   # names the repository: a push URL of its own at the place
+run start --path PR --review no > /dev/null 2>&1; snap resume-at-place
+GIT_CONFIG_GLOBAL="$S/gitconfig" IDD_REST_COUNT_STEPS="$S/steps" run next > /dev/null 2>&1; STEPS=$(cat "$S/steps"); FOUND=no
+for k in $(seq 1 "$STEPS"); do
+  restore resume-at-place
+  GIT_CONFIG_GLOBAL="$S/gitconfig" IDD_REST_STOP_AFTER_STEP=$k run next > /dev/null 2>&1
+  if [ -d "$(dir_of 5)/.git" ] && ! case "$(attempt 5 made)" in true|True) true ;; *) false ;; esac; then
+    FOUND=yes; GIT_CONFIG_GLOBAL="$S/gitconfig" run next > "$S/out" 2> "$S/err"; rc=$?
+    assert_eq "a next ended after the move (point $k), run again: exits 0, the issue is made, and its push URL is the one at the place (r17 #7)" "0|true|/elsewhere/$REPO.git" \
+      "$rc|$(attempt 5 made | tr 'T' 't')|$(attempt 5 push)"
+    break
+  fi
+done
+assert_eq "a next ended after the move: such a point was found" "yes" "$FOUND"
 
 # spec-example: idd-all-rest / init keeps the merge another session closes
 new init-keeps 5 9; begin; K=$(run_token); D=$(dir_of 5); init no > /dev/null 2>&1
@@ -2150,10 +2199,11 @@ assert_grep "skill: the step that records the issue goes on to record when its r
 assert_grep "skill: Step 0.5.1 ends the invocation on a reset that exits 4, in a run that names the issue too" "不論 rest mode 或指名 issue 的 run" "$(awk '/^#### Step 0.5.1:/{f=1} f&&/^#### Step 0.6/{exit} f' "$SKILL")"
 assert_grep "skill: the clean-up of Phase 6 names reset --finish yes for rest mode" 'rest mode 不在這裡 reset：改在下面 Cleanup 那一步，用一個指令 `reset --cwd "$CWD" --issue "$N" --rest-token "$TOKEN" --finish yes`' "$(cat "$SKILL")"
 assert_grep "skill: and so does the abort duty" 'rest mode 不做上面兩項，改用一個指令 `close-stage.py reset --cwd "$CWD" --issue "$N" --rest-token "$TOKEN" --finish yes`' "$(cat "$SKILL")"
-assert_grep "skill: Step 0.7 says that in rest mode an init that does not exit 0 does not let the issue go on" '[ "$rc" = 0 ] || { [ "$REST_ROOT_OR_NONE" = none ] && [ "$AT_REST_PLACE" = no ]; } || {' "$(awk '/^#### Step 0.7:/{f=1} f&&/^### Phase 1/{exit} f' "$SKILL")"
+assert_grep "skill: Step 0.7 says that in rest mode an init that does not exit 0 does not let the issue go on" '[ "$rc" = 0 ] || [ "$REST_ROOT_OR_NONE" = none ] || {' "$(awk '/^#### Step 0.7:/{f=1} f&&/^### Phase 1/{exit} f' "$SKILL")"
 assert_grep "skill: the step that runs where says that its code 1 records the issue" '以 1 結束：這一張的資料夾不在了' "$REST"
 assert_grep "skill: a resumed close stage runs close-stage.py run again" '中斷的是 close stage（Phase 5c）時，再跑一次 `close-stage.py run`' "$REST"
-assert_grep "skill: the scope is the closed list of five" 'rest 不防的事（封閉列舉，只有這五類' "$REST"
+assert_grep "skill: the scope is the closed list of six" 'rest 不防的事（封閉列舉，只有這六類' "$REST"
+assert_grep "skill: the sixth class is a take-over while the earlier session still runs a phase" '6. 原本的 session 還在跑某一張的 phase' "$REST"
 assert_grep "skill: the fifth class is a change to the directory of an issue between two commands" '5. rest 的兩個指令**之間**，有人或另一個程序改 issue 資料夾（clone）的 git 設定' "$REST"
 assert_grep "skill: the rest section names where the takeover went" "#566" "$REST"
 assert_grep "skill: the description says once per run" "每張在一次 run 裡只試一次" "$(sed -n '1,12p' "$SKILL")"
@@ -2261,8 +2311,11 @@ step07_at() { # CWD init's code → as step07, with CWD given and every value of
 }
 step07_at "" 0; assert_exit "Step 0.7 block: an empty CWD stops it with an error" 1 "$?"
 assert_eq "Step 0.7 block: and it runs nothing" "" "$(tr '\n' ' ' < "$STUB/log" | sed 's/ $//')"
-step07_at "/r/.claude/worktrees/rest-5" 64; assert_exit "Step 0.7 block: init exits 64 at the place of the directory of an issue, REST_ROOT lost: the block exits 64" 64 "$?"
+step07_at "/r/.claude/worktrees/rest-5" 64; assert_exit "Step 0.7 block: a run that names the issue in a folder a rest run left, init exits 64: the run goes on (r17 #9)" 0 "$?"
+assert_eq "Step 0.7 block: and it runs reset" "init reset" "$(tr '\n' ' ' < "$STUB/log" | sed 's/ $//')"
+step07_at "/r/.claude/worktrees/rest-5" 4; assert_exit "Step 0.7 block: init exits 4 at the place of the directory of an issue: the block exits 4" 4 "$?"
 assert_eq "Step 0.7 block: and it runs no reset" "init" "$(tr '\n' ' ' < "$STUB/log" | sed 's/ $//')"
+refute_grep_re "skill: Step 0.7 does not tell rest mode by the path of the folder" 'AT_REST_PLACE' "$STEP07"
 STEP04=$(awk '/^#### Step 0.4:/{f=1} f&&/^#### Step 0.5:/{exit} f' "$SKILL")
 B04=$(printf '%s\n' "$STEP04" | awk '/^```bash/{f=1; next} f&&/^```/{exit} f')
 assert_true "skill: Step 0.4 has a block" '[ -n "$B04" ]'
@@ -2335,7 +2388,7 @@ for lacks in version path default; do
   assert_eq "rest-review: a recent state without $lacks, review false: unreadable" "unreadable" "$(rest_review)"
   run start --path PR --review no > /dev/null 2>&1; assert_exit "rest-review: and start stops on the same file" 3 "$?"
   python3 "$CS" run --cwd "$D" --repo "$REPO" --issue 5 > "$S/run.out" 2>&1
-  assert_output_grep "rest-review: and the close stage stays at verified for it" "review flag is unknown" "$S/run.out"
+  assert_output_grep "rest-review: and the close stage stays at verified for it" "is there but cannot be used" "$S/run.out"
 done
 flight5 rr-not-json no
 printf '{"review": fal' > "$(state_file)"
