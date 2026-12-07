@@ -1513,6 +1513,8 @@ A helper cannot see an edit that the model makes, with its own tools, to a file 
 
 Before it reads anything, `start` SHALL ask git whether `.claude/worktrees/` would be ignored at the top of the repository. When git would not ignore it, `start` SHALL add the rule through the plugin's writer for local runtime paths and ask again; when git still would not ignore it, `start` SHALL exit with code 3 and a reason line that names the folder.
 
+No process that `rest-queue.py` or `close-stage.py` starts SHALL get `GIT_CONFIG` from the environment of the caller (#667): `git config` takes it for the file it reads and writes, so a write meant for the repository of the existing-work check, for the clone of an issue, or for the clone the close stage cleans up would go to that file instead, and a read would read only it.
+
 #### Scenario: a run changes nothing in the working tree it was started in
 
 - **WHEN** a rest run handed out two issues, recorded one as closed and one as stopped, and ended with `report`
@@ -1574,6 +1576,17 @@ tests:
   - plugins/issue-driven-dev/scripts/tests/rest-queue/lib.sh
   - plugins/issue-driven-dev/scripts/tests/rest-queue-sweep/test.sh
 -->
+
+##### Example: GIT_CONFIG does not move the writes of the helpers
+
+| with `GIT_CONFIG` naming | the command | afterwards |
+| --- | --- | --- |
+| the config file of the working tree `T` the run was started in, which has `user.name` and a fetch refspec of its own | `start`, then `next` | `next` hands out #5; that file is as it was; the repository of the existing-work check has the URL of origin the run stored; the clone of #5 has the `user.name` of `T` |
+| a config file outside any repository | `git config --remove-section branch.x` in a clone, run by the `run_cmd` of `close-stage.py` | that file is as it was, and the section is gone from the clone |
+
+- **GIVEN** a repository at `T` with candidates #5 and #9, and `GIT_CONFIG` naming the file of the first column
+- **WHEN** the command of the row runs
+- **THEN** it is as the last column says
 
 ---
 ### Requirement: The commands of one rest run do not overlap
