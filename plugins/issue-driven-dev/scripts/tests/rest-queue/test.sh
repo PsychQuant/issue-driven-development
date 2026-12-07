@@ -1467,7 +1467,7 @@ assert_eq "token table: the commands of close-stage.py that take the token of a 
 python3 "$CS" reset --cwd "$D" --issue 5 --rest-token "$NO_TOKEN_YET" > /dev/null 2>&1; assert_exit "token table: close-stage.py reset in the directory of #5 with a token that is not the run's exits 4" 4 "$?"
 python3 "$CS" reset --cwd "$D" --issue 5 > /dev/null 2>&1; assert_exit "token table: and without one" 4 "$?"
 for sub in ${CSCMDS%%|*}; do   # every other one is known not to read a rest run's state as its own (rest-review reads it and takes no token)
-  case "$sub" in init|run|rest-review|reset|gate|next|pr-check|place|confirm-close|delete-branch) ;; *) assert_true "token table: close-stage.py $sub is in neither list" false ;; esac
+  case "$sub" in init|run|rest-review|reset|gate|next|push|pr-check|place|confirm-close|delete-branch) ;; *) assert_true "token table: close-stage.py $sub is in neither list" false ;; esac
 done
 # spec-example: idd-all-rest / a session that was taken over writes nothing for its issue
 new displaced-writes 5 9
@@ -1732,6 +1732,83 @@ rm -f "$D/.claude/.idd/state/idd-all-run-5.lock"; mkdir "$D/.claude/.idd/state/i
 python3 "$CS" reset --cwd "$D" --issue 5 --finish yes --rest-token "$(run_token)" > /dev/null 2>&1
 assert_exit "a clean-up that cannot hold the lock of the issue: reset exits 3" 3 "$?"
 assert_true "a clean-up that cannot hold the lock of the issue: the run state of #5 is still there" '[ -f "$D/.claude/.idd/state/idd-all-run-5.json" ]'
+
+# spec-example: idd-all-rest / a folder at the place that is not the clone the run made
+new place-other-run 5 9; begin; D=$(dir_of 5)
+mv "$D" "$S/orig"; git clone -q "$(origin_of "$T")" "$D" 2> /dev/null
+printf '{"mark": "%s", "root": "%s", "issue": 5}\n' "$(printf 'f%.0s' $(seq 1 32))" "$S/an-ended-tree" > "$D/.git/idd-rest-mark"
+python3 "$CS" place --cwd "$D" --issue 5 > /dev/null 2>&1
+assert_exit "a clone of a run of another tree at the place of #5: place without a token exits 4" 4 "$?"
+new place-copy 5 9; begin; K=$(run_token); D=$(dir_of 5); init no > /dev/null 2>&1
+cp -R "$D" "$S/copy"; mv "$D" "$S/orig"; mv "$S/copy" "$D"; ls -A "$D/.claude/.idd/state" > "$S/before.txt"
+python3 "$CS" reset --cwd "$D" --issue 5 --finish yes --rest-token "$K" > /dev/null 2>&1
+assert_exit "a full copy of the directory of #5 put back at its place: reset with the token of the run exits 4" 4 "$?"
+assert_eq "a full copy put back: and removes nothing" "$(cat "$S/before.txt")" "$(ls -A "$D/.claude/.idd/state")"
+
+# spec-example: idd-all-rest / a clone that would push elsewhere only at its place is not handed out
+new push-at-place 5
+printf '[includeIf "gitdir:%s/.claude/worktrees/rest-5/"]\n\tpath = %s\n' "$T" "$S/clone.cfg" > "$S/gitconfig"
+printf '[remote "origin"]\n\tpushurl = /elsewhere/x/y.git\n' > "$S/clone.cfg"
+run start --path PR --review no > /dev/null 2>&1
+GIT_CONFIG_GLOBAL="$S/gitconfig" run next > "$S/out" 2> "$S/err"; rc=$?
+assert_exit "a push URL only at the place: next exits 3" 3 "$rc"
+assert_output_grep "a push URL only at the place: its reason names the push URL" "/elsewhere/x/y.git" "$S/err"
+assert_true "a push URL only at the place: the issue is not marked as made" 'case "$(attempt 5 made)" in true|True) false ;; *) true ;; esac'
+
+# spec-example: idd-all-rest / the report names a folder at the place that is not the clone
+new report-replaced 5
+begin; D=$(dir_of 5); mv "$D" "$S/away"; mkdir -p "$D"; printf 'x\n' > "$D/other.txt"; run report > "$S/report.out" 2>&1
+assert_true "report (a folder at the place that is not the clone): the line below #5 says so" 'grep -A1 -x "  #5" "$S/report.out" | tail -1 | grep -F "$D" | grep -qF "not the clone the run made"'
+
+# spec-example: idd-all-rest / the close of a merge is claimed once
+new claim-once 5 9; begin; K=$(run_token); D=$(dir_of 5); init no > /dev/null 2>&1
+python3 - "$PLUGIN/scripts" "$D" "$K" > "$S/claim.out" 2>&1 <<'CLAIM_PY'
+import importlib.util, json, os, sys
+scripts, d, k = sys.argv[1:4]
+sys.path.insert(0, os.path.join(scripts, "lib"))
+spec = importlib.util.spec_from_file_location("cs", os.path.join(scripts, "close-stage.py")); cs = importlib.util.module_from_spec(spec); spec.loader.exec_module(cs)
+import reststate
+rp = cs.result_path(d, 5)
+other = "1" * 24
+def run(prior):
+    if prior is None:
+        os.unlink(rp) if os.path.exists(rp) else None
+    else:
+        json.dump(prior, open(rp, "w"))
+    before = open(rp).read() if os.path.exists(rp) else None
+    res = {"status": "merged", "pr": 9, "answered_to": reststate.digest(k), "closes": True}
+    cs.write_final(d, 5, res, cs.lock_root_of(d, 5), k)
+    after = json.load(open(rp))
+    return res, before, after
+res, before, after = run({"status": "merged", "pr": 9, "answered_to": reststate.digest(other)})
+print("taken", res["closes"], after.get("answered_to") == reststate.digest(other))
+res, before, after = run({"status": "merge-unconfirmed", "merge_attempted": True, "pr": 9})
+print("pending", res["closes"], after.get("answered_to") == reststate.digest(k), after.get("status"))
+CLAIM_PY
+assert_eq "the close of a merge is claimed once: a merged result answered to another session stays, closes false" "taken False True" "$(grep '^taken' "$S/claim.out")"
+assert_eq "the close of a merge is claimed once: over a pending result the merge is written, closes true" "pending True True merged" "$(grep '^pending' "$S/claim.out")"
+
+# spec-example: idd-all-rest / the clean-up keeps the merge another session closes
+new keep-for-closer 5 9; begin; K=$(run_token); D=$(dir_of 5); init no > /dev/null 2>&1
+python3 -c 'import json,sys; sys.path.insert(0,sys.argv[3]); import reststate; json.dump({"status":"merged","pr":9,"answered_to":reststate.digest(sys.argv[2])},open(sys.argv[1],"w"))' "$D/.claude/.idd/state/idd-all-result-5.json" "$K" "$PLUGIN/scripts/lib"
+run start --path PR --review no --take-over > /dev/null 2>&1
+python3 "$CS" reset --cwd "$D" --issue 5 --finish yes --rest-token "$(run_token)" > /dev/null 2>&1
+assert_true "the clean-up of the session a merge was not answered to: the result is still there" '[ -f "$D/.claude/.idd/state/idd-all-result-5.json" ]'
+assert_true "the clean-up of the session a merge was not answered to: and so is the run of #5" '[ -f "$D/.claude/.idd/state/idd-all-run-5.json" ]'
+
+# spec-example: idd-all-rest / the push of a rest issue checks and pushes in one command
+push_setup() { new "$1" 5 9; begin; K=$(run_token); D=$(dir_of 5); git -C "$D" checkout -q -b idd/5-x; printf 'w\n' > "$D/w.txt"; git -C "$D" add w.txt; git -C "$D" -c user.email=t@example.test -c user.name=t commit -q -m "w (#5)"; }
+on_origin() { git --git-dir "$(origin_of "$T")" rev-parse -q --verify refs/heads/idd/5-x > /dev/null 2>&1 && echo yes || echo no; }
+push_setup push-ok
+python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" > /dev/null 2>&1
+assert_eq "push: nothing changed: exits 0 and origin has the branch" "0|yes" "$?|$(on_origin)"
+push_setup push-url; git -C "$D" config remote.origin.pushurl "$S/elsewhere/o/x.git"
+python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" > /dev/null 2>&1
+assert_eq "push: the pushurl changed after here: exits 4 (no longer bound) and origin does not have the branch" "4|no" "$?|$(on_origin)"
+push_setup push-taken; run start --path PR --review no --take-over > /dev/null 2>&1
+python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" > /dev/null 2>&1
+assert_eq "push: the run taken over, the earlier token: exits 4 and origin does not have the branch" "4|no" "$?|$(on_origin)"
+assert_grep "skill: Phase 5 pushes a rest issue with close-stage.py push" 'close-stage.py" push --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --branch "$BRANCH"' "$(cat "$SKILL")"
 
 # spec-example: idd-all-rest / init refuses an earlier token before it looks at the review flag
 new init-token-first 5 9

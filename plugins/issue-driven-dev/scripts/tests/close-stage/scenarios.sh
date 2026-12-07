@@ -2912,7 +2912,7 @@ assert_eq "rest: with the token of the run it writes its answer" "clean" "$(fiel
 
 echo "close-stage: a merge this run already made (#478)"
 # spec-example: idd-all-rest / the close stage finds the merge it already made
-earlier_result() { python3 -c 'import json,sys; path,kind,sha=sys.argv[1:4]; rid=json.load(open(sys.argv[4]))["run_id"]; base={"pr":9,"pr_url":"https://example.test/pr/9","verified_sha":sha,"interaction":"unattended","run_id":rid}; m=dict(base,status="merged",merge_sha="b"*40,merged_at="2026-12-07T00:00:00Z",done_at="2026-12-07T00:00:01Z"); r={"merged":m,"other-run":dict(m,run_id="0"*16),"attempted":dict(base,status="stopped",merge_attempted=True,reason="interrupted after the merge call started")}[kind]; json.dump(r,open(path,"w"))' "$C/.claude/.idd/state/idd-all-result-7.json" "$1" "$SHA" "$C/.claude/.idd/state/idd-all-run-7.json"; }
+earlier_result() { python3 -c 'import json,sys; path,kind,sha=sys.argv[1:4]; rid=json.load(open(sys.argv[4]))["run_id"]; base={"pr":9,"pr_url":"https://example.test/pr/9","verified_sha":sha,"interaction":"unattended","run_id":rid,"repo":"o/r","issue":7}; m=dict(base,status="merged",merge_sha="b"*40,merged_at="2026-12-07T00:00:00Z",done_at="2026-12-07T00:00:01Z"); r={"merged":m,"other-run":dict(m,run_id="0"*16),"attempted":dict(base,status="stopped",merge_attempted=True,reason="interrupted after the merge call started")}[kind]; json.dump(r,open(path,"w"))' "$C/.claude/.idd/state/idd-all-result-7.json" "$1" "$SHA" "$C/.claude/.idd/state/idd-all-run-7.json"; }
 pr_scenario earlier-merged; earlier_result merged; cp "$C/.claude/.idd/state/idd-all-result-7.json" "$S/result-before.json"; run_stage
 assert_exit "an earlier merge of this run: run exits 0" 0 "$RC"
 assert_eq "an earlier merge of this run: answers merged with the merge it recorded" "merged|bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" "$(printf '%s' "$OUT" | field status)|$(printf '%s' "$OUT" | field merge_sha)"
@@ -2953,11 +2953,11 @@ printf '{"state": "MERGED", "mergeCommit": null, "mergedAt": "2026-12-07T00:00:0
 printf '{"state": "MERGED", "mergeCommit": {"oid": "%s"}, "mergedAt": "2026-12-07T00:00:00Z", "headRefOid": "%s"}' "$(printf 'd%.0s' $(seq 1 40))" "$SHA" > "$S/gh/earlier-pr-2.json"
 run_stage
 assert_eq "a merge whose merge commit GitHub gives at the second read: answers merged with it and asks GitHub to merge nothing" "0|merged|dddddddddddddddddddddddddddddddddddddddd|0" "$RC|$(printf '%s' "$OUT" | field status)|$(printf '%s' "$OUT" | field merge_sha)|$(merged_calls)"
-pr_scenario earlier-other-pending; python3 -c 'import json,sys; json.dump({"status":"merge-unconfirmed","merge_attempted":True,"pr":9,"pr_url":"https://example.test/pr/9","verified_sha":sys.argv[2],"run_id":"0"*16,"interaction":"unattended"},open(sys.argv[1],"w"))' "$C/.claude/.idd/state/idd-all-result-7.json" "$SHA"
+pr_scenario earlier-other-pending; python3 -c 'import json,sys; json.dump({"status":"merge-unconfirmed","merge_attempted":True,"pr":9,"pr_url":"https://example.test/pr/9","verified_sha":sys.argv[2],"run_id":"0"*16,"interaction":"unattended","repo":"o/r","issue":7},open(sys.argv[1],"w"))' "$C/.claude/.idd/state/idd-all-result-7.json" "$SHA"
 printf '{"state": "MERGED", "mergeCommit": {"oid": "%s"}, "mergedAt": "2026-12-07T00:00:00Z", "headRefOid": "%s"}' "$(printf 'e%.0s' $(seq 1 40))" "$SHA" > "$S/gh/earlier-pr.json"
 run_stage
 assert_eq "merge-unconfirmed of another run, merged at its commit: answers merged, closes true, merges nothing" "0|merged|True|0" "$RC|$(printf '%s' "$OUT" | field status)|$(printf '%s' "$OUT" | field closes)|$(merged_calls)"
-pr_scenario earlier-other-pending-open; python3 -c 'import json,sys; json.dump({"status":"merge-unconfirmed","merge_attempted":True,"pr":9,"verified_sha":sys.argv[2],"run_id":"0"*16},open(sys.argv[1],"w"))' "$C/.claude/.idd/state/idd-all-result-7.json" "$SHA"
+pr_scenario earlier-other-pending-open; python3 -c 'import json,sys; json.dump({"status":"merge-unconfirmed","merge_attempted":True,"pr":9,"verified_sha":sys.argv[2],"run_id":"0"*16,"repo":"o/r","issue":7},open(sys.argv[1],"w"))' "$C/.claude/.idd/state/idd-all-result-7.json" "$SHA"
 printf '{"state": "OPEN", "mergeCommit": null, "mergedAt": null, "headRefOid": "%s"}' "$SHA" > "$S/gh/earlier-pr.json"
 run_stage
 assert_eq "merge-unconfirmed of another run, the PR open: goes through its checks and merges" "merged|1" "$(printf '%s' "$OUT" | field status)|$(merged_calls)"
@@ -2966,10 +2966,12 @@ assert_eq "merged by this run, answered to no token: answers merged, closes true
 pr_scenario earlier-other-repo; earlier_result merged
 OUT=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" run --cwd "$C" --repo x/y --issue $N --ci-timeout 0.5 --ci-grace 0 2> "$S/err"); RC=$?
 assert_eq "merged by this run, run given another --repo: does not answer merged from it" "3|stopped" "$RC|$(printf '%s' "$OUT" | field status)"
+assert_eq "merged by this run, run given another --repo: and the result says merged as before" "merged" "$(field status < "$C/.claude/.idd/state/idd-all-result-7.json")"
 # spec-example: idd-all-rest / a result that may record a merge is kept
 pr_scenario kept-reset; printf '{"status": "merge-unconfirmed", "merge_attempted": true, "pr": 9}\n' > "$C/.claude/.idd/state/idd-all-result-7.json"; cp "$C/.claude/.idd/state/idd-all-result-7.json" "$S/res-before.json"
 python3 "$CS" reset --cwd "$C" --issue $N > /dev/null 2>&1
 require "a result that may record a merge: reset keeps it" cmp -s "$S/res-before.json" "$C/.claude/.idd/state/idd-all-result-7.json"
+assert_true "a result that may record a merge: and the run of the issue" '[ -f "$C/.claude/.idd/state/idd-all-run-7.json" ]'
 pr_scenario kept-init; printf '{"status": "merge-unconfirmed", "merge_attempted": true, "pr": 9}\n' > "$C/.claude/.idd/state/idd-all-result-7.json"; cp "$C/.claude/.idd/state/idd-all-result-7.json" "$S/res-before.json"
 init_state PR
 require "a result that may record a merge: init keeps it" cmp -s "$S/res-before.json" "$C/.claude/.idd/state/idd-all-result-7.json"
@@ -2979,6 +2981,15 @@ assert_eq "a result that cannot be read: reset keeps it" "not json" "$(cat "$C/.
 pr_scenario removed-reset; earlier_result merged
 python3 "$CS" reset --cwd "$C" --issue $N > /dev/null 2>&1
 assert_true "a merged result: reset removes it" '[ ! -e "$C/.claude/.idd/state/idd-all-result-7.json" ]'
+pr_scenario earlier-pending-other-repo; python3 -c 'import json,sys; json.dump({"status":"merge-unconfirmed","merge_attempted":True,"pr":9,"verified_sha":sys.argv[2],"run_id":"0"*16,"repo":"x/y","issue":7},open(sys.argv[1],"w"))' "$C/.claude/.idd/state/idd-all-result-7.json" "$SHA"
+cp "$C/.claude/.idd/state/idd-all-result-7.json" "$S/result-before.json"; run_stage
+unconfirmed_case "a pending result of another repository" "x/y"
+assert_true "a pending result of another repository: the result is as it was" 'cmp -s "$S/result-before.json" "$C/.claude/.idd/state/idd-all-result-7.json"'
+pr_scenario earlier-no-state; earlier_result attempted
+printf '{"state": null, "mergeCommit": null, "mergedAt": null, "headRefOid": "%s"}' "$SHA" > "$S/gh/earlier-pr.json"
+cp "$C/.claude/.idd/state/idd-all-result-7.json" "$S/result-before.json"; run_stage
+unconfirmed_case "a pending result, the PR read without a state" "neither merged nor not merged"
+assert_true "a pending result, the PR read without a state: the result is as it was" 'cmp -s "$S/result-before.json" "$C/.claude/.idd/state/idd-all-result-7.json"'
 pr_scenario earlier-not-json; printf 'not json' > "$C/.claude/.idd/state/idd-all-result-7.json"; cp "$C/.claude/.idd/state/idd-all-result-7.json" "$S/result-before.json"; run_stage
 unconfirmed_case "a result that cannot be read" "cannot be read"
 assert_eq "a result that cannot be read: asks GitHub to merge nothing" "0" "$(merged_calls)"
