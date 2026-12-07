@@ -147,7 +147,29 @@ pushed() { # the directory of #5 on its branch idd/5-x with one commit, pushed
     && git -C "$d" commit -q -m "work (#5)" && git -C "$d" push -q -u origin idd/5-x 2>/dev/null
 }
 snap() { tar -C "$WORK" -cf "$WORK/$1.tar" "$1"; }                          # a scenario as it is now …
-restore() { rm -rf "${WORK:?}/$1"; tar -C "$WORK" -xf "$WORK/$1.tar"; }     # … and brought back to that, at the same place
+restore() { # … and brought back to that, at the same place. Unpacking makes new folders, so the device and inode next
+  # recorded for each directory it handed out are set to those of the folder unpacked at its place: the folder the
+  # scenario saved is still the folder the run made (r16 #12). A folder a scenario replaced is not one next recorded.
+  rm -rf "${WORK:?}/$1"; tar -C "$WORK" -xf "$WORK/$1.tar"
+  find "$WORK/$1" -path '*/.claude/.idd/state/idd-all-rest.json' -type f | while IFS= read -r f; do
+    python3 - "$f" "$WORK/$1.tar" <<'PY' || true
+import json, os, sys
+p = sys.argv[1]
+try:
+    s = json.load(open(p))
+except Exception:
+    sys.exit(0)
+changed = False
+for a in s.get("attempts", []) if isinstance(s, dict) else []:
+    d = a.get("dir") if isinstance(a, dict) else None
+    if isinstance(a, dict) and isinstance(a.get("ident"), list) and isinstance(d, str) and os.path.isdir(d):
+        st = os.stat(d)
+        a["ident"] = [st.st_dev, st.st_ino]; changed = True
+if changed:
+    json.dump(s, open(p, "w"))
+PY
+  done
+}
 
 # The rows of the example "what becomes of a directory": one function per row, run with D set to the directory of #5.
 s_pushed()     { pushed; }

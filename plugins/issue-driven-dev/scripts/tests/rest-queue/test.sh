@@ -1485,7 +1485,7 @@ require "taken over: the result file of #5 is as it was" cmp -s "$S/result-befor
 python3 "$CS" reset --cwd "$D" --issue 5 --rest-token "$(run_token)" > /dev/null 2>&1; assert_exit "taken over: reset with the token of the run exits 0" 0 "$?"
 
 # spec-example: idd-all-rest / a session that was taken over writes nothing, whatever became of the run
-REFUSED_RE='token is not the one|no token of the rest run|cannot be found any more'
+REFUSED_RE='token is not the one|no token of the rest run|cannot be found any more|is not the directory the rest run made|this directory is the one the rest run made for|is not a directory a rest run made'
 SHA40=$(printf 'a%.0s' $(seq 1 40))
 fp() { # → one line: the bytes of the run state at T and of every file in the state folder of the directory of #5
   { cat "$(state_file)" 2> /dev/null || echo "no run state at T"; find "$(dir_of 5)" -path '*/.claude/.idd/state/*' -type f | LC_ALL=C sort | while IFS= read -r f; do printf '%s ' "$f"; shasum < "$f"; done; } | shasum
@@ -1762,9 +1762,9 @@ assert_true "report (a folder at the place that is not the clone): the line belo
 
 # spec-example: idd-all-rest / the close of a merge is claimed once
 new claim-once 5 9; begin; K=$(run_token); D=$(dir_of 5); init no > /dev/null 2>&1
-python3 - "$PLUGIN/scripts" "$D" "$K" > "$S/claim.out" 2>&1 <<'CLAIM_PY'
+python3 - "$PLUGIN/scripts" "$D" "$K" "$REPO" > "$S/claim.out" 2>&1 <<'CLAIM_PY'
 import importlib.util, json, os, sys
-scripts, d, k = sys.argv[1:4]
+scripts, d, k, repo = sys.argv[1:5]
 sys.path.insert(0, os.path.join(scripts, "lib"))
 spec = importlib.util.spec_from_file_location("cs", os.path.join(scripts, "close-stage.py")); cs = importlib.util.module_from_spec(spec); spec.loader.exec_module(cs)
 import reststate
@@ -1784,9 +1784,30 @@ res, before, after = run({"status": "merged", "pr": 9, "answered_to": reststate.
 print("taken", res["closes"], after.get("answered_to") == reststate.digest(other))
 res, before, after = run({"status": "merge-unconfirmed", "merge_attempted": True, "pr": 9})
 print("pending", res["closes"], after.get("answered_to") == reststate.digest(k), after.get("status"))
+real = cs.write_result
+def failing(*a, **k2):
+    raise OSError("disk full")
+cs.write_result = failing
+json.dump({"status": "merge-unconfirmed", "merge_attempted": True, "pr": 9}, open(rp, "w"))
+res = {"status": "merged", "pr": 9, "answered_to": reststate.digest(k), "closes": True}
+cs.write_final(d, 5, res, cs.lock_root_of(d, 5), k)
+print("unwritten", res["closes"], res.get("result_file", "").startswith("not written"), json.load(open(rp)).get("status"))
+import contextlib, io
+real_em = cs.earlier_merge
+cs.earlier_merge = lambda *a, **k2: ("merged", {"status": "merged", "pr": 9})   # a merge run finds on GitHub
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    rc = cs.cmd_run(["--cwd", d, "--repo", repo, "--issue", "5", "--rest-token", k])
+out = json.loads(buf.getvalue().strip().splitlines()[-1])
+print("found-unwritten", rc, out.get("status"), out.get("closes"), json.load(open(rp)).get("status"))
+cs.earlier_merge = real_em
+cs.write_result = real
 CLAIM_PY
 assert_eq "the close of a merge is claimed once: a merged result answered to another session stays, closes false" "taken False True" "$(grep '^taken' "$S/claim.out")"
 assert_eq "the close of a merge is claimed once: over a pending result the merge is written, closes true" "pending True True merged" "$(grep '^pending' "$S/claim.out")"
+# spec-example: idd-all-rest / the close of a merge that could not be written
+assert_eq "a merge run finds whose claim could not be written: merged, closes false, and the result is as it was" "found-unwritten 0 merged False merge-unconfirmed" "$(grep '^found-unwritten' "$S/claim.out")"
+assert_eq "the close of a merge that could not be written: closes false, and the pending result is as it was" "unwritten False True merge-unconfirmed" "$(grep '^unwritten' "$S/claim.out")"
 
 # spec-example: idd-all-rest / the clean-up keeps the merge another session closes
 new keep-for-closer 5 9; begin; K=$(run_token); D=$(dir_of 5); init no > /dev/null 2>&1
@@ -1813,6 +1834,69 @@ push_setup push-taken; run start --path PR --review no --take-over > /dev/null 2
 python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" > /dev/null 2>&1
 assert_eq "push: the run taken over, the earlier token: exits 4 and origin does not have the branch" "4|no" "$?|$(on_origin)"
 assert_grep "skill: Phase 5 pushes a rest issue with close-stage.py push" 'close-stage.py" push --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --branch "$BRANCH"' "$(cat "$SKILL")"
+on_origin_ref() { git --git-dir "$(origin_of "$T")" rev-parse -q --verify "$1" > /dev/null 2>&1 && echo yes || echo no; }
+# spec-example: idd-all-rest / the push of a rest issue pushes only its branch and writes its pull request under the lock
+push_setup push-other-branch; git -C "$D" branch other
+python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch other --rest-token "$K" > /dev/null 2>&1
+assert_eq "push: a branch that is not the branch of #5: exits 64, and origin does not have it" "64|no" "$?|$(on_origin_ref refs/heads/other)"
+python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/50-x --rest-token "$K" > /dev/null 2>&1
+assert_exit "push: the branch of another issue whose number begins with 5: exits 64" 64 "$?"
+push_setup push-tags; git -C "$D" config push.followTags true; git -C "$D" -c user.email=t@example.test -c user.name=t tag -a -m t v-x
+python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" > /dev/null 2>&1
+assert_eq "push: push.followTags and an annotated tag on the branch: exits 0, origin has the branch and not the tag" "0|yes|no" "$?|$(on_origin)|$(on_origin_ref refs/tags/v-x)"
+push_setup push-pr; printf 'the title (#5)\n' > "$S/title"; printf 'the body\n' > "$S/body"; : > "$G/calls.log"
+python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" --base main --pr-title-file "$S/title" --pr-body-file "$S/body" > "$S/out" 2> "$S/err"
+assert_eq "push with the pull request, none open: exits 0, origin has the branch, and it prints the URL" "0|yes|pr: https://github.com/o/r/pull/77" "$?|$(on_origin)|$(grep '^pr:' "$S/out")"
+assert_true "push with the pull request, none open: gh pr create was asked for the head idd/5-x on main" 'grep "\"pr\", \"create\"" "$G/calls.log" | grep -F "\"--head\", \"idd/5-x\"" | grep -qF "\"--base\", \"main\""'
+push_setup push-pr-open; printf 't\n' > "$S/title"; printf 'b\n' > "$S/body"
+printf '[{"url":"https://github.com/o/r/pull/12","isCrossRepository":false,"author":{"login":"tester"}}]\n' > "$G/prs-open.json"; : > "$G/calls.log"
+python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" --base main --pr-title-file "$S/title" --pr-body-file "$S/body" > "$S/out" 2> "$S/err"
+assert_eq "push with the pull request, one open of this account: exits 0 and prints its URL" "0|pr: https://github.com/o/r/pull/12" "$?|$(grep '^pr:' "$S/out")"
+assert_true "push with the pull request, one open: its body is refreshed and none is opened" 'grep -q "\"pr\", \"edit\", \"https://github.com/o/r/pull/12\"" "$G/calls.log" && ! grep -q "\"pr\", \"create\"" "$G/calls.log"'
+push_setup push-pr-taken; printf 't\n' > "$S/title"; printf 'b\n' > "$S/body"; run start --path PR --review no --take-over > /dev/null 2>&1; : > "$G/calls.log"
+python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" --base main --pr-title-file "$S/title" --pr-body-file "$S/body" > /dev/null 2>&1
+assert_eq "push with the pull request, the run taken over, the earlier token: exits 4 and origin does not have the branch" "4|no" "$?|$(on_origin)"
+assert_true "push with the pull request, taken over: no pull request is opened or changed" '! grep -qE "\"pr\", \"(create|edit)\"" "$G/calls.log"'
+python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$(run_token)" --base main --pr-title-file "$S/title" > /dev/null 2>&1
+assert_exit "push: the title file without the body file: exits 64" 64 "$?"
+assert_grep "skill: rest mode is taken from the token of a rest run, not from the path of the folder" 'if [ -n "${TOKEN:-}${REST_ROOT:-}" ]; then P5_REST=yes; else P5_REST=no; fi' "$(cat "$SKILL")"
+refute_grep_re "skill: the path of a folder no longer sends a run that names the issue to the push of a rest issue" 'worktrees/rest-\[0-9\]\*\) P5_REST=yes' "$(cat "$SKILL")"
+assert_grep "skill: a plain push in a folder a rest run made asks the place first" 'close-stage.py" place --cwd "$CWD" --issue "$N" > /dev/null' "$(cat "$SKILL")"
+assert_grep "skill: the push of a rest issue writes its pull request under the lock" '--branch "$BRANCH" --rest-token "${TOKEN:-none}" "${PR_ARGS[@]}"' "$(cat "$SKILL")"
+assert_grep "skill: record is given the hand-over of a merge another session closes" 'merged — the session it was answered to closes it' "$(cat "$SKILL")"
+assert_grep "skill: a merge left unconfirmed is settled by run without a token, also after the run ended" 'rest run 已經 report 結束也行' "$(cat "$SKILL")"
+
+# spec-example: idd-all-rest / a clone that would read elsewhere only at its place is not handed out
+new fetch-at-place 5
+printf '[includeIf "gitdir:%s/.claude/worktrees/rest-5/"]\n\tpath = %s\n' "$T" "$S/clone.cfg" > "$S/gitconfig"
+printf '[remote "origin"]\n\turl = /elsewhere/%s.git\n\tpushurl = %s\n' "$REPO" "$(origin_of "$T")" > "$S/clone.cfg"
+run start --path PR --review no > /dev/null 2>&1
+GIT_CONFIG_GLOBAL="$S/gitconfig" run next > "$S/out" 2> "$S/err"; rc=$?
+assert_exit "a fetch URL only at the place: next exits 3" 3 "$rc"
+assert_output_grep "a fetch URL only at the place: its reason says the fetch URL is not the one the run cloned from" "fetch URL that is not the one the run cloned from" "$S/err"
+assert_true "a fetch URL only at the place: the issue is not marked as made" 'case "$(attempt 5 made)" in true|True) false ;; *) true ;; esac'
+
+# spec-example: idd-all-rest / init keeps the merge another session closes
+new init-keeps 5 9; begin; K=$(run_token); D=$(dir_of 5); init no > /dev/null 2>&1
+python3 -c 'import json,sys; sys.path.insert(0,sys.argv[3]); import reststate; json.dump({"status":"merged","pr":9,"answered_to":reststate.digest(sys.argv[2])},open(sys.argv[1],"w"))' "$D/.claude/.idd/state/idd-all-result-5.json" "$K" "$PLUGIN/scripts/lib"
+before=$(cat "$D/.claude/.idd/state/idd-all-run-5.json" "$D/.claude/.idd/state/idd-all-result-5.json" | shasum)
+run start --path PR --review no --take-over > /dev/null 2>&1
+init no "$D" "$T" "$(run_token)" > /dev/null 2>&1
+assert_exit "init by the session that took over, over a merge answered to the earlier one: exits 3" 3 "$?"
+assert_eq "init over a merge another session closes: the run of #5 and the result are as they were" "$before" "$(cat "$D/.claude/.idd/state/idd-all-run-5.json" "$D/.claude/.idd/state/idd-all-result-5.json" | shasum)"
+
+# spec-example: idd-all-rest / a merge left unconfirmed is settled after the run ended
+new settle-after-report 5 9; begin; K=$(run_token); D=$(dir_of 5); init no > /dev/null 2>&1
+python3 -c 'import json,sys; json.dump({"status":"merge-unconfirmed","merge_attempted":True,"pr":9,"verified_sha":sys.argv[2],"repo":sys.argv[3],"issue":5},open(sys.argv[1],"w"))' "$D/.claude/.idd/state/idd-all-result-5.json" "$SHA40" "$REPO"
+python3 "$CS" reset --cwd "$D" --issue 5 --finish yes --rest-token "$K" > /dev/null 2>&1
+run record --issue 5 --reason "merge-unconfirmed" > /dev/null 2>&1; run report > /dev/null 2>&1
+assert_true "a merge left unconfirmed, the run reported: the result and the run of #5 are still there" '[ -f "$D/.claude/.idd/state/idd-all-result-5.json" ] && [ -f "$D/.claude/.idd/state/idd-all-run-5.json" ]'
+printf '{"state":"MERGED","mergeCommit":{"oid":"%s"},"mergedAt":"2026-12-07T00:00:00Z","headRefOid":"%s"}\n' "$(printf 'b%.0s' $(seq 1 40))" "$SHA40" > "$G/earlier-pr.json"
+python3 "$CS" run --cwd "$D" --repo "$REPO" --issue 5 > "$S/out" 2> "$S/err"; rc=$?
+assert_eq "after the run ended, run without a token settles it: exits 0, merged, and closes" "0|merged|True" \
+  "$rc|$(python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(r.get("status")+"|"+str(r.get("closes")))' "$S/out" 2>/dev/null)"
+python3 "$CS" run --cwd "$D" --repo "$REPO" --issue 5 --rest-token "$K" > /dev/null 2>&1
+assert_exit "after the run ended, run with the token of the ended run: exits 3" 3 "$?"
 
 # spec-example: idd-all-rest / init refuses an earlier token before it looks at the review flag
 new init-token-first 5 9
@@ -2069,7 +2153,8 @@ assert_grep "skill: and so does the abort duty" 'rest mode 不做上面兩項，
 assert_grep "skill: Step 0.7 says that in rest mode an init that does not exit 0 does not let the issue go on" '[ "$rc" = 0 ] || { [ "$REST_ROOT_OR_NONE" = none ] && [ "$AT_REST_PLACE" = no ]; } || {' "$(awk '/^#### Step 0.7:/{f=1} f&&/^### Phase 1/{exit} f' "$SKILL")"
 assert_grep "skill: the step that runs where says that its code 1 records the issue" '以 1 結束：這一張的資料夾不在了' "$REST"
 assert_grep "skill: a resumed close stage runs close-stage.py run again" '中斷的是 close stage（Phase 5c）時，再跑一次 `close-stage.py run`' "$REST"
-assert_grep "skill: the scope is the closed list of four" 'rest 不防的事（封閉列舉，只有這四類' "$REST"
+assert_grep "skill: the scope is the closed list of five" 'rest 不防的事（封閉列舉，只有這五類' "$REST"
+assert_grep "skill: the fifth class is a change to the directory of an issue between two commands" '5. rest 的兩個指令**之間**，有人或另一個程序改 issue 資料夾（clone）的 git 設定' "$REST"
 assert_grep "skill: the rest section names where the takeover went" "#566" "$REST"
 assert_grep "skill: the description says once per run" "每張在一次 run 裡只試一次" "$(sed -n '1,12p' "$SKILL")"
 assert_grep "skill: a run that names an issue does not create rest_run" "指名 issue 的 run 不建 \`rest_run\`" "$(cat "$SKILL")"

@@ -15,6 +15,9 @@ Files read (all optional unless the call needs them):
   prs-open.json        what `gh pr list --state open` answers (default: no pull request); prs-merged.json likewise
   prs-open.fail        when present, `gh pr list --state open` exits 1
   created-<n>          when issue n was created, for `gh issue view --json createdAt,state` (default 2020-01-01T00:00:00Z)
+  login                the login `gh api user` answers (default tester)
+  earlier-pr.json      what `gh pr view --json state,mergeCommit,mergedAt,headRefOid` answers (default: the call exits 1)
+  pr-url               the URL `gh pr create` prints (default https://github.com/o/r/pull/77)
 Every call is appended to calls.log as one JSON array.
 """
 import json, os, sys
@@ -78,6 +81,22 @@ if argv[:2] == ["issue", "view"]:
     n = argv[2]
     print(json.dumps({"state": (read(f"state-{n}", "OPEN") or "OPEN").strip(),
                       "createdAt": (read(f"created-{n}", "2020-01-01T00:00:00Z") or "").strip()})); sys.exit(0)
+
+if argv[:2] == ["api", "user"]:
+    login = (read("login", "tester") or "tester").strip()
+    print(login if "--jq" in argv else json.dumps({"login": login})); sys.exit(0)
+
+if argv[:2] == ["pr", "view"] and "--json" in argv and argv[argv.index("--json") + 1] == "state,mergeCommit,mergedAt,headRefOid":
+    ans = read("earlier-pr.json")
+    if ans is None:
+        sys.stderr.write("fake gh: pr view: no answer\n"); sys.exit(1)
+    print(ans); sys.exit(0)
+
+if argv[:2] == ["pr", "create"]:
+    print((read("pr-url", "https://github.com/o/r/pull/77") or "").strip()); sys.exit(0)
+
+if argv[:2] == ["pr", "edit"]:
+    sys.exit(0)
 
 if argv[:2] == ["pr", "list"]:   # scripts/check-existing-work.sh, which rest-queue.py next asks
     state = argv[argv.index("--state") + 1] if "--state" in argv else "open"

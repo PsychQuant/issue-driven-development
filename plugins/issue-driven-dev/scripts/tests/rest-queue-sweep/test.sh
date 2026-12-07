@@ -15,12 +15,13 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 . "$HERE/../../lib/assert-helpers.sh"
 . "$HERE/../rest-queue/lib.sh"   # RQ, WORK, the scenario helpers and the states of a directory
 
-outcome() { # → what a record comes to: the directory, the attempt (without its times), the routing log and the listing of T
+outcome() { # → what a record comes to: the directory, the attempt (without its times, and without the device and inode of
+  # its folder: restore unpacks a new folder each time and records its identity, lib.sh), the routing log and the listing of T
   printf 'directory: %s\n' "$([ -e "$D" ] && echo there || echo gone)"
   python3 -c '
 import json, sys
 a = [x for x in json.load(open(sys.argv[1]))["attempts"] if x["issue"] == 5][0]
-for k in ("handed_at", "recorded_at", "at"):
+for k in ("handed_at", "recorded_at", "at", "ident"):
     a.pop(k, None)
 print("attempt:", json.dumps(a, sort_keys=True, ensure_ascii=False))' "$(state_file)"
   printf 'routing: %s\n' "$(cat "$T/$ROUTING" 2>/dev/null | paste -sd'|' -)"
