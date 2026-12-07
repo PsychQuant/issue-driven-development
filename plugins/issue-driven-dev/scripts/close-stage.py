@@ -696,11 +696,19 @@ def init_by_place(a, cwd, n, root):
 
 
 def write_record(a, cwd, root):
-    """Write the run of the issue that init records, and remove the result of an earlier close stage."""
+    """Write the run of the issue that init records, and remove the result of an earlier close stage. A merged result
+    answered to another session keeps the run of the issue it goes with too, for that session's close: init writes
+    nothing and exits 3 (r16 #8). A result that may record a merge is kept, and the close stage of the new run settles
+    it by its pull request (earlier_merge)."""
     try:
         spath, rpath = state_path(cwd, a["--issue"]), result_path(cwd, a["--issue"])
     except Stop as exc:
         print(f"close-stage: {exc}", file=sys.stderr)
+        return 3
+    if result_kind(cwd, a["--issue"])[0] == "merged" and not removable(cwd, a["--issue"], a.get("--rest-token")):
+        print(f"close-stage: init writes no run state: #{a['--issue']} was merged and its close was answered to another "
+              f"session, which closes it; its run and its result are kept for that session — when that session has "
+              f"ended and #{a['--issue']} is still open, run /idd-close #{a['--issue']}", file=sys.stderr)
         return 3
     state = {
         "repo": a["--repo"], "issue": int(a["--issue"]), "path": a["--path"],
@@ -827,17 +835,28 @@ def clear_marker(cwd):
 
 
 def cmd_push(argv):
-    """push --cwd C --repo O/R --issue N --branch B --rest-token K: the push of the branch of an issue of a rest run
-    (Phase 5), checked and made in one command (r15 #5): holding the lock of the run, the one decision lets this session
-    write at C (the token, the hand-out, its binding: mark, origin URLs as recorded, git directory and top), every fetch
-    and push URL of origin names O/R (check_origin), and only then `git push -u origin B`, still under the lock. 0 when
-    the push was made; 4 when the decision refuses; 3 when a check or the push fails. A change to the clone while this
-    command runs is what a rest run does not guard against (a18 1)."""
-    a = parse(argv, {"--cwd": "value", "--repo": "value", "--issue": "value", "--branch": "value", "--rest-token": "value"})
-    if a is None or not common_ok(a) or not a.get("--branch") or not re.match(r"^[A-Za-z0-9._/-]+$", a["--branch"]) \
-            or a["--branch"].startswith("-") or "--rest-token" not in a:
-        return usage("push needs --cwd <dir> --repo owner/repo --issue <digits> --branch <name> --rest-token K")
-    cwd, n = os.path.realpath(a["--cwd"]), int(a["--issue"])
+    """push --cwd C --repo O/R --issue N --branch B --rest-token K [--base D --pr-title-file T --pr-body-file F]: the
+    push of the branch of an issue of a rest run, and the pull request that hands it over (Phase 5), checked and made in
+    one command, holding the lock of the run (r15 #5, r16 #5): the one decision lets this session write at C (the
+    token, the hand-out, its binding), every fetch and push URL of origin names O/R (check_origin), B is the branch of
+    issue N (idd/N or idd/N-…), and only then `git push --no-follow-tags origin refs/heads/B:refs/heads/B` (that one ref
+    and nothing else, r16 #6) and, with the pull request files, the pull request of B: the open one of this account from
+    B is given the body, or one is opened with the title and the body. 0 when done (the URL of the pull request on a
+    line `pr: <url>`); 4 when the decision refuses; 3 when a check, the push or the pull request fails. A change to the
+    clone while this command runs, or between two commands, is what a rest run does not guard against (a18, a21)."""
+    keys = {"--cwd": "value", "--repo": "value", "--issue": "value", "--branch": "value", "--rest-token": "value",
+            "--base": "value", "--pr-title-file": "value", "--pr-body-file": "value"}
+    a = parse(argv, keys)
+    if a is None or not common_ok(a) or not a.get("--branch") or "--rest-token" not in a:
+        return usage("push needs --cwd <dir> --repo owner/repo --issue <digits> --branch <name> --rest-token K "
+                     "[--base <default branch> --pr-title-file <file> --pr-body-file <file>]")
+    pr = [a.get(k) for k in ("--base", "--pr-title-file", "--pr-body-file")]
+    if any(pr) and not all(pr):
+        return usage("push: --base, --pr-title-file and --pr-body-file are given together, or not at all")
+    n, branch = int(a["--issue"]), a["--branch"]
+    if not re.fullmatch(rf"idd/{n}(?:-[A-Za-z0-9._-]+)?", branch) or ".." in branch or branch.endswith((".", ".lock")):
+        return usage(f"push: {branch} is not the branch of issue #{n} (idd/{n} or idd/{n}-<words>)")
+    cwd = os.path.realpath(a["--cwd"])
     root = lock_root_of(cwd, n)
     try:
         with (rest_lock(root) if root else contextlib.nullcontext()):
@@ -846,16 +865,42 @@ def cmd_push(argv):
                 print(f"close-stage: {why} — not pushing; {ended_here(n, a['--rest-token'])}", file=sys.stderr)
                 return 4
             check_origin(cwd, a["--repo"])
-            rc, out, err = run_cmd([GIT, "-C", cwd, "push", "-u", "origin", a["--branch"]])
+            rc, out, err = run_cmd([GIT, "-C", cwd, "push", "--no-follow-tags", "--set-upstream", "origin",
+                                    f"refs/heads/{branch}:refs/heads/{branch}"])
             if rc != 0:
                 raise Stop(f"git push failed: {first_line(err) or 'git exited ' + str(rc)}")
+            if all(pr):
+                url = pull_request_of(cwd, a["--repo"], branch, pr[0], pr[1], pr[2])
+                print(f"pr: {url}")
     except Busy as exc:
         print(f"close-stage: {exc} — not pushing; end this invocation: no record, no stop, no report", file=sys.stderr)
         return 4
     except Stop as exc:
-        print(f"close-stage: {exc} — not pushing", file=sys.stderr)
+        print(f"close-stage: {exc} — not pushing, or no pull request", file=sys.stderr)
         return 3
     return 0
+
+
+def pull_request_of(cwd, repo, branch, base, title_file, body_file):
+    """The pull request that hands the branch over: the open one of this account from `branch` (not a fork's) is
+    given the body; otherwise one is opened with the title and the body. Its URL; Stop when either fails."""
+    me = session_login()
+    prs = gh_json(["pr", "list", "--repo", repo, "--head", branch, "--state", "open", "--json", "url,isCrossRepository,author"],
+                  "the open pull requests of the branch")
+    own = [p for p in (prs if isinstance(prs, list) else []) if isinstance(p, dict) and p.get("isCrossRepository") is False
+           and (p.get("author") or {}).get("login") == me and p.get("url")]
+    if own:
+        rc, out, err = run_cmd([GH, "pr", "edit", own[0]["url"], "--repo", repo, "--body-file", body_file])
+        if rc != 0:
+            raise Stop(f"the body of {own[0]['url']} could not be refreshed: {first_line(err) or 'gh exited ' + str(rc)}")
+        return own[0]["url"]
+    with open(title_file, encoding="utf-8") as fh:
+        title = fh.read().strip()
+    rc, out, err = run_cmd([GH, "pr", "create", "--repo", repo, "--title", title, "--body-file", body_file,
+                            "--base", base, "--head", branch])
+    if rc != 0:
+        raise Stop(f"gh pr create failed: {first_line(err) or 'gh exited ' + str(rc)} — the branch is pushed")
+    return out.strip().splitlines()[-1] if out.strip() else ""
 
 
 def cmd_place(argv):
@@ -1858,6 +1903,8 @@ def write_final(cwd, n, result, lock_root, token):
                 write_result(cwd, n, result)
     except (OSError, Stop) as exc:
         result["result_file"] = f"not written: {exc}"
+        if result.get("status") == "merged":   # the claim is not on disk: this answer does not close the issue (r16 #7)
+            result["closes"] = False
 
 
 def cmd_run(argv):
@@ -1905,8 +1952,8 @@ def cmd_run(argv):
                     found = dict(earlier[1], answered_to=mine, closes=True)
                     try:   # a merge is recorded whatever the token is by then; here it is still the run's
                         write_result(cwd, n, found)
-                    except (OSError, Stop) as exc:   # answered merged all the same, as a merge made in this call is
-                        found = dict(found, result_file=f"not written: {exc}")
+                    except (OSError, Stop) as exc:   # answered merged all the same, but the claim is not on disk (r16 #7)
+                        found = dict(found, result_file=f"not written: {exc}", closes=False)
                     earlier = ("merged", found)
     except Stop as exc:   # the lock is held beyond the wait, or cannot be taken: nothing is written either
         why = f"{exc}, so the token cannot be checked"

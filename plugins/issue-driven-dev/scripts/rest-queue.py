@@ -1305,8 +1305,15 @@ def finish_dir(cwd, top, st, flight):
         raise Stop(f"git gives the directory of #{flight['issue']} at its place a push URL that does not name {st['repo']}"
                    + (f" ({bad[0]} {bad[1]})" if bad else " (it reports none)") + ": a configuration that applies to that "
                    "folder would push elsewhere — nothing is handed out; remove that configuration, then call next again")
+    if line_of(got[0]) != st["origin"]:   # the fetch URL at the place is the one the run cloned from (r16 #3)
+        raise Stop(f"git gives the directory of #{flight['issue']} at its place a fetch URL that is not the one the run "
+                   f"cloned from ({one_line(got[0], 120)}): a configuration that applies to that folder would read "
+                   "elsewhere — nothing is handed out; remove that configuration, then call next again")
     flight["ident"] = [ident.st_dev, ident.st_ino]
     flight["origin"], flight["push"] = line_of(got[0]), line_of(got[1])   # as git gives them at the place, checked above
+    why = reststate.bound(flight, d)   # what here and where will ask, asked once before it is handed out (r16 #3)
+    if why:
+        raise Stop(f"the directory of #{flight['issue']} is not bound to it at its place: {why} — nothing is handed out")
     flight["made"] = True
     save()
     return True

@@ -208,7 +208,7 @@ rest 只走 PR path（PR、unattended）：每一張 issue 在自己的資料夾
 
    `here` 或清理的 `reset` 以 4 結束：照下面「整個 run 停下」的最後一列結束這一次的呼叫，不 `record`（這一張已經是另一個 session 的）。以 1 結束：這個資料夾不是 run 替這一張建、綁定這一張的那一個，可能是別的 session 的，所以不清標記、不跑單張流程、不在裡面寫任何東西；原因是目前的目錄時照「整個 run 停下」目前的目錄那一列，其他原因就照下面 `record`，原因寫 `here` 印的那一行。清理的 `reset` 以 3 結束（鎖檔打不開、標記清不掉）：照樣做下面的 `record`，把 `reset` 印的那一行加進原因；標記可能還留在那個資料夾裡，rest 本來就不刪資料夾，總報告會列出它。
 
-   這一張的 Phase 6 報告有 `Stopped:` 時，把那一行從標準輸入傳給 `record`（abort 時傳 abort 的原因）；issue 已經結案而報告仍有 `Stopped:` 時照樣傳，總報告會把它列在 closed 那一筆底下。沒有原因可傳，就不帶 `--reason-stdin`，也不必有 heredoc。結果是 closed 還是 stopped 由 helper 自己向 GitHub 讀，不在這裡判斷。下面這一段刻意不縮排：heredoc 的結束行要從行首開始，縮排了就不會結束。
+   這一張的 Phase 6 報告有 `Stopped:` 時，把那一行從標準輸入傳給 `record`（abort 時傳 abort 的原因）；close stage 回 merged 而 `closes` 是 false 時（由答給的那個 session 結案），傳「merged — the session it was answered to closes it; when that session has ended and #N is still open, run /idd-close #N」（#N 換成這一張的號碼），總報告才列得出這個交接；issue 已經結案而報告仍有 `Stopped:` 時照樣傳，總報告會把它列在 closed 那一筆底下。沒有原因可傳，就不帶 `--reason-stdin`，也不必有 heredoc。結果是 closed 還是 stopped 由 helper 自己向 GitHub 讀，不在這裡判斷。下面這一段刻意不縮排：heredoc 的結束行要從行首開始，縮排了就不會結束。
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" record --cwd "$REST_ROOT" --repo "$GITHUB_REPO" --issue "$N" --token "$TOKEN" --reason-stdin <<'IDD_REASON'
@@ -268,12 +268,13 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" report --cwd "$REST_ROOT" 
 - `$REST_ROOT` 本機的 git hook 與本機的 git 設定不帶進資料夾，只帶 `user.name` 與 `user.email`（封閉清單）。
 - 資料夾是從 `origin` 的預設 branch 建的：`$REST_ROOT` 本機還沒推的 commit 不在裡面。
 - 不支援 shell 不會留在 `cd` 之後的目錄的環境（已知限制，維護者 2026-11-22 接受，#478 comment 7069013462）：依 shell 目錄做事的步驟會落在 `$REST_ROOT`，其中 Spectra 沒有指定專案根目錄的選項，會改到那裡已追蹤的檔。`here` 檢查它被執行時 shell 在哪裡，所以在第 4 步開頭與 Phase 2 到 Phase 5 之前擋得住；同一個 phase 裡、兩次工具呼叫之間 shell 若被重設，擋不住，報告裡「工作樹變了」那一行是事後才看得到的，而且只看得到 git 列出來的變化。
-- **rest 不防的事（封閉列舉，只有這四類，不得依性質相似類推第五類；維護者 2026-12-07 的兩次決定，#478 comment 7460906836、7465651418）**：
-  1. rest 的一個指令（`rest-queue.py`、`close-stage.py`，或它們啟動的 git，包含每一張的 clone）**執行中**，另一個程序替換、搬走或改連結它用到的路徑（例如 clone 進行中替換 `.claude/worktrees`）。兩個指令**之間**的替換在範圍內：每個指令都重新檢查位置與資料夾的綁定。clone 進行中資料夾被換掉時，那一張記為停下，原因寫出它的暫存資料夾的名字（clone 在那裡），報告也列出它。
+- **rest 不防的事（封閉列舉，只有這五類，不得依性質相似類推第六類；維護者 2026-12-07 的三次決定，#478 comment 7460906836、7465651418、7472261406）**：
+  1. rest 的一個指令（`rest-queue.py`、`close-stage.py`，或它們啟動的 git，包含每一張的 clone）**執行中**，另一個程序替換、搬走或改連結它用到的路徑（例如 clone 進行中替換 `.claude/worktrees`）。clone 進行中資料夾被換掉時，那一張記為停下，原因寫出它的暫存資料夾的名字（clone 在那裡），報告也列出它。
   2. 指向 repo 位置的 git 環境變數：`GIT_DIR`、`GIT_WORK_TREE`、`GIT_INDEX_FILE`、`GIT_COMMON_DIR`、`GIT_OBJECT_DIRECTORY`、`GIT_ALTERNATE_OBJECT_DIRECTORIES`。`start` 看到其中任何一個就拒絕開始；`start` 之後才設的不擋。
   3. rest 的指令啟動的子程序在那個指令被外力結束之後還繼續跑（例如 close stage 被終止時還在跑的 `gh pr merge`）：run 的鎖與 merge 之前寫的結果屬於那個指令，不屬於子程序。
   4. `start` 之後才設定或改掉的 `IDD_STOP_LOG`：`start` 檢查停止模式紀錄會寫到哪裡，之後的步驟環境給的值不再檢查。
-  改每一張資料夾自己的 git 設定（綁定檢查以外的項目）不在這四類裡：例如讓 clone 推到別處的 push URL，`next` 交出之前就擋下。
+  5. rest 的兩個指令**之間**，有人或另一個程序改 issue 資料夾（clone）的 git 設定，搬移、替換、還原那個資料夾，或在它的位置放 symlink。每個指令仍照常檢查位置、記號、資料夾本身與綁定，查到不對就拒絕，但不保證查得到每一種改法。
+  `next` 交出之前看到的設定（例如讓 clone 推到別處的 push URL）照樣擋下：那不是兩個指令之間的改動。
 - `$REST_ROOT` 的 `origin` 要指向 `$GITHUB_REPO`（fetch 與 push URL 都查，與 close stage 在 merge 之前的檢查是同一個函式）：issue 在 upstream、`origin` 是 fork 的設定，`start` 會拒絕，帶 `--review` 也一樣。
 - 兩個 session 不要跑同一個 rest run：`start`、`next`、`record`、`stop` 與 `report` 會鎖住 run 的狀態，第二個最多等 30 秒，等不到就以 4 結束。一個 run 由拿到它的 token 的那個 session 跑；`start --take-over` 換發 token 時，原本的 session 下一個指令以 4 結束，close stage 也不會替它 merge（開始時與 merge 之前各查一次），那個 session 的這一次呼叫就此結束。兩次檢查之間（例如一個 phase 裡），被接手的 session 還可能在資料夾裡多做幾步；close stage 在本機的每一次寫入都拿著鎖、先查 token。merge 由第一個拿到 merged 答案的 session 結案：之後拿著別的 token 呼叫 close stage 的 session 會拿到 `closes` 為 false，不結案、不刪 branch（見 Phase 5c）。close stage 的每一個寫入者，與 `here`、`where`，都用同一個判斷決定這個資料夾是不是 run 交出的那一個、能不能寫（clone 的記號、位置、run、token、綁定、issue）。程式分不出「同一個 session 壓縮後忘了 token」與「另一個 session」，所以 token 要寫進 task 描述。
 - 連同 `.git` 一起複製出來的資料夾（例如 `cp -R`）有同樣的記號，但不是 run 記下的那個資料夾：close stage 不在裡面寫入，`here` 也拒絕；搬走的 clone 一樣。
@@ -1671,14 +1672,17 @@ elif [ "$PATH_AXIS" = "PR" ]; then
   # Do NOT insert untrusted strings (e.g. issue titles) into the body without
   # sanitization. Current placeholders {...} are markdown-style note text, not
   # ${...} shell expansions, so safe today; future maintainers must keep it that way.
-  # rest mode (#478 r15): the checks and the push in one command, under the lock of the run (the token, the hand-out
-  # and its binding, origin) — a change made to the clone after an earlier here is caught there, not after the push
-  case "$CWD" in */.claude/worktrees/rest-[0-9]*) P5_REST=yes ;; *) P5_REST=no ;; esac
-  if [ -n "${REST_ROOT:-}" ] || [ "$P5_REST" = yes ]; then
-    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" push --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --branch "$BRANCH" --rest-token "${TOKEN:-none}"; P5_RC=$?
-    [ "$P5_RC" != 4 ] || { echo "Phase 5: close-stage.py push exited 4 — this folder is not this session's to push from: end this invocation (no record, no stop, no report)"; exit 4; }
-    [ "$P5_RC" = 0 ] || abort "Phase 5: the push of a rest issue failed (close-stage.py push exited $P5_RC) — no PR opened; the commits stay on the local branch $BRANCH"
-  else
+  # rest mode (#478 r15, r16): the push and the pull request are made below, by close-stage.py push, in one command
+  # under the lock of the run (the token, the hand-out and its binding, origin, the issue's branch). Rest mode is the run
+  # that has the token of a rest run; a run that names an issue in a folder a rest run left pushes as any other (r16 #10).
+  if [ -n "${TOKEN:-}${REST_ROOT:-}" ]; then P5_REST=yes; else P5_REST=no; fi
+  if [ "$P5_REST" = no ]; then
+    # a folder a rest run made: a run that has not ended still holds it, and this session has no token of it — the
+    # place check says so (exit 4: end this invocation), before anything is pushed
+    case "$CWD" in */.claude/worktrees/rest-[0-9]*)
+      python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" place --cwd "$CWD" --issue "$N" > /dev/null
+      [ "$?" != 4 ] || { echo "Phase 5: a rest run that has not ended holds this folder, and this session has no token of it — not pushing; end this invocation (no record, no stop, no report)"; exit 4; } ;;
+    esac
     git -C "$CWD" push -u origin "$BRANCH" || abort "Phase 5: git push failed — no PR opened; the commits stay on the local branch $BRANCH"
   fi
 
@@ -1766,7 +1770,21 @@ EOF
   ME=$(gh api user --jq .login)
   PR_URL=$(gh pr list -R "$GITHUB_REPO" --head "$BRANCH" --state open --json url,isCrossRepository,author \
       -q "[.[] | select(.isCrossRepository == false and .author.login == \"$ME\")] | .[0].url // empty")
-  if [ "$PRC_RC" -ne 0 ]; then
+  if [ "$P5_REST" = yes ]; then
+    # rest mode: push the issue's branch, and open or refresh its PR, in one command under the lock of the run
+    PRF_DIR=$(mktemp -d) || abort "mktemp failed — not pushing"
+    printf '%s' "$PR_TITLE" > "$PRF_DIR/title"; printf '%s' "$PR_BODY" > "$PRF_DIR/body"
+    PR_ARGS=(--base "$DEFAULT_BRANCH" --pr-title-file "$PRF_DIR/title" --pr-body-file "$PRF_DIR/body")
+    if [ "$PRC_RC" -ne 0 ]; then   # pr-check asks: the branch is pushed, and no PR is opened or changed (verify r8 #2)
+      PR_ARGS=(); echo "→ PR not opened or changed — pr-check: $(printf '%s' "$PRC" | jq -r '.reason // empty' 2>/dev/null || true) (exit $PRC_RC). Put this reason in the Phase 6 report (Stopped:)."
+    fi
+    P5_OUT=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" push --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --branch "$BRANCH" --rest-token "${TOKEN:-none}" "${PR_ARGS[@]}"); P5_RC=$?
+    rm -f "$PRF_DIR/title" "$PRF_DIR/body"; rmdir "$PRF_DIR"
+    [ "$P5_RC" != 4 ] || { echo "Phase 5: close-stage.py push exited 4 — this folder is not this session's to push from: end this invocation (no record, no stop, no report)"; exit 4; }
+    [ "$P5_RC" = 0 ] || abort "Phase 5: the push or the PR of a rest issue failed (close-stage.py push exited $P5_RC) — the commits stay on the local branch $BRANCH"
+    PR_URL=$(printf '%s\n' "$P5_OUT" | sed -n 's/^pr: //p')
+    [ -z "$PR_URL" ] || echo "→ $PR_URL (opened or refreshed under the lock of the rest run)"
+  elif [ "$PRC_RC" -ne 0 ]; then
     # exit 3 = ask（原因在 JSON）；其他 = 用法錯誤。兩種都不開 PR，也不改已經開著的 PR（verify r8 #2）。
     echo "→ PR not opened or changed — pr-check: $(printf '%s' "$PRC" | jq -r '.reason // empty' 2>/dev/null || true) (exit $PRC_RC)${PR_URL:+; the open PR $PR_URL keeps its current text}"
     echo "   Put this reason in the Phase 6 report (Stopped:). Phase 5c will stop too: without a PR it finds none; with the old PR its text was not refreshed."
@@ -1818,7 +1836,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" run --cwd "$CWD" --repo "
 echo "close-stage exit: $?"
 ```
 
-helper 回 `merged` 時看 JSON 的 `closes`：`true` 才做 5c.2 的 `/idd-close` 與 5c.4 的刪 branch。`false` 表示這個 merge 先前已經回答給另一個 session（拿著另一個 token 的那一個），由它結案：這一張不呼叫 `/idd-close`、不刪 branch，清理的 `reset` 也不刪它要用的結果檔與 run 的紀錄，Phase 6 的 `Done:` 寫 merged，`Next:` 寫「那個 session 結束之後 #N 仍開著，就 `/idd-close #N`」。helper 以 3 結束、`status` 是 `merge-unconfirmed`（merge 可能已經發生、還沒確認）時，等 60 秒再跑一次這個區塊，只重跑一次；仍是 `merge-unconfirmed` 就到 Phase 6，`Stopped:` 寫它的 reason。這時結果檔留著，清理的 `reset` 也不刪它；這張 issue 下一次的 close stage 會向 GitHub 讀那個 PR，把它結清成 merged 或沒有 merge。
+helper 回 `merged` 時看 JSON 的 `closes`：`true` 才做 5c.2 的 `/idd-close` 與 5c.4 的刪 branch。`false` 表示這個 merge 先前已經回答給另一個 session（拿著另一個 token 的那一個），由它結案：這一張不呼叫 `/idd-close`、不刪 branch，清理的 `reset` 也不刪它要用的結果檔與 run 的紀錄，Phase 6 的 `Done:` 寫 merged，`Next:` 寫「那個 session 結束之後 #N 仍開著，就 `/idd-close #N`」；rest mode 第 5 步把「merged，由答給的那個 session 結案；它結束後 #N 仍開著就 `/idd-close #N`」當成原因傳給 `record`，總報告才列得出這個交接。helper 以 3 結束、`status` 是 `merge-unconfirmed`（merge 可能已經發生、還沒確認）時，等 60 秒再跑一次這個區塊，只重跑一次；仍是 `merge-unconfirmed` 就到 Phase 6，`Stopped:` 寫它的 reason。這時結果檔與這一張的 run 紀錄都留著，清理的 `reset` 不刪它們；之後在那個資料夾裡不帶 token 跑一次 `close-stage.py run --cwd <資料夾> --repo <repo> --issue <N>`（rest run 已經 report 結束也行），它會向 GitHub 讀那個 PR，把它結清成 merged（再 `/idd-close`）或沒有 merge。`Stopped:` 那一行寫出這個指令。
 
 rest mode（`## Rest mode`）：close stage 與 `/idd-close` 之間不跑 `here`。merge 是 close stage 拿著 run 的鎖、用這個 run 的 token 做的；merge 回來之後才被接手時，由做了 merge 的這個 session 結案，issue 不因 run 換手而 merge 了卻留著不關。這個 session 在下一個 run 的指令（Phase 6 之前的 `here`）以 4 結束；接手的 session 看到這一張還在進行中，`record` 自己向 GitHub 讀它關了沒有。run 被 `stop` 過時，close stage 不 merge。
 
