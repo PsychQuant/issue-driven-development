@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.0.0] - 2026-12-07
+
+Ships #478 (BREAKING).
+
 ### Added
 
 - **`/idd-all` with no issue runs every open issue that is ready (#478).** **BREAKING**: `/idd-all` without a
