@@ -1873,7 +1873,8 @@ python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-t
 assert_eq "push without a token after the run ended: exits 4, and origin does not have the branch (r17 #4)" "4|no" "$?|$(on_origin)"
 assert_grep "skill: a merge whose claim could not be written is not handed to another session" '`claim` 是 `unwritten` 時傳 Phase 6 的那一行 `Stopped:`' "$(cat "$SKILL")"
 assert_grep "skill: Phase 5c says what to do when the claim could not be written" 'merged, but the claim of its close could not be written: run close-stage.py run here again' "$(cat "$SKILL")"
-# spec-example: idd-all-rest / a state that cannot be read, or a repository inside the directory (with the notjson row of the named run above)
+# spec-example: idd-all-rest / a state that cannot be read, or a repository inside the directory
+# (the state rows are the notjson row of the named run above)
 push_setup push-nested; git clone -q "$(origin_of "$T")" "$D/fixture" 2> /dev/null
 git -C "$D/fixture" checkout -q -b idd/5-x; printf 'n\n' > "$D/fixture/n.txt"; git -C "$D/fixture" add n.txt; git -C "$D/fixture" -c user.email=t@example.test -c user.name=t commit -q -m "nested (#5)"
 python3 "$CS" push --cwd "$D/fixture" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" > /dev/null 2>&1
