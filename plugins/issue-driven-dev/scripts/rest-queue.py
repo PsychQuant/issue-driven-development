@@ -1252,7 +1252,10 @@ def paths_of(x):
     """[(label, path)] of the closed list the report names for an attempt, each only while something is at it: the
     directory of the issue; what was at its place when next found the place taken; a temporary folder of its clone."""
     out = []
-    if x.get("dir") and (x.get("made") or not x.get("place")) and os.path.lexists(x["dir"]):
+    if x.get("dir") and x.get("made") and x.get("mark") and os.path.lexists(x["dir"]) and not reststate.is_handout(x, x["dir"]):
+        # something else is at the place now: not the clone the run made (r15 #11); the report does not offer it as one
+        out.append(("at the place of its directory now, something that is not the clone the run made", x["dir"]))
+    elif x.get("dir") and (x.get("made") or not x.get("place")) and os.path.lexists(x["dir"]):
         out.append(("its directory" if x.get("made") else "its directory, not finished", x["dir"]))
     elif x.get("dir") and x.get("made"):   # handed out, and moved or removed since: where it was, said so (r14 #11)
         out.append(("where its directory was made, not there any more", x["dir"]))
@@ -1296,6 +1299,18 @@ def finish_dir(cwd, top, st, flight):
         save()
         print(f"→ #{flight['issue']} is not handed out: {one_line(exc, REASON_MAX)}", file=sys.stderr)
         return False
+    d = flight["dir"]   # at its place now: the folder itself, and the push URL git gives it there (r15 #4, #6)
+    try:
+        ident = os.stat(d)
+    except OSError as exc:
+        raise Stop(f"the directory of #{flight['issue']} cannot be read at its place ({exc.strerror or exc})")
+    got = reststate.origins(d)
+    bad = origin_mismatch([u for u in (got[1].split("\n") if got else []) if u.strip()] or [""], st["repo"])
+    if not got or bad:
+        raise Stop(f"git gives the directory of #{flight['issue']} at its place a push URL that does not name {st['repo']}"
+                   + (f" ({bad[0]} {bad[1]})" if bad else " (it reports none)") + ": a configuration that applies to that "
+                   "folder would push elsewhere — nothing is handed out; remove that configuration, then call next again")
+    flight["ident"] = [ident.st_dev, ident.st_ino]
     flight["made"] = True
     save()
     return True

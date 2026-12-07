@@ -110,7 +110,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   copied or replaced between two commands, or another issue named inside a clone, is refused. A result that may
   record a merge (`merge-unconfirmed`, or one that cannot be read) is kept by `init`, `reset` and `run` until `run`
   settles it by its pull request; a merge is closed by the session it was answered to first (`closes`). `next`
-  checks the push URL git gives a clone before it hands it out. `start` also refuses an `origin` whose fetch or push
+  checks the push URL git gives a clone before it hands it out, at its temporary folder and at its place, and records
+  the folder's device and inode, so that a copy put back at the place is another folder. The mark and the place are
+  each decided, and a write goes on only when both let it. The close of a merge is claimed once under the run's lock,
+  and the clean-up keeps a merge another session closes, and the run record with a result it keeps. In rest mode the
+  branch of an issue is pushed by `close-stage.py push`, which decides, checks origin and pushes in one command. `start` also refuses an `origin` whose fetch or push
   URL does not name the repository (the close stage's check, now one function in `lib/ghread.py`) and an
   `IDD_STOP_LOG` inside the working tree (a relative one too, and the default file when it is unset), and writes its
   state only after its output was written. A token given for the directory of an issue whose run has ended or cannot

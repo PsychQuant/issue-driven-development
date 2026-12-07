@@ -54,6 +54,10 @@ Subcommands
         result that cannot be read. Each result is written in one step.
         Exit 0 merged/pushed, 3 stopped (reason in the JSON, including any
         error), 64 usage.
+  push  --cwd C --repo O/R --issue N --branch B --rest-token K
+        Phase 5 of an issue of a rest run (#478 r15): under the lock of the run, decide (the token, the
+        hand-out and its binding), check origin, and push the branch, in one command. Exit 0 pushed, 4
+        refused, 3 failed.
   place --cwd C --issue N [--rest-token K]
         Only checks (#478): exit 4, with the reason, where init, reset, gate and run would refuse for the
         token at C — C, or a folder above it, is the directory a rest run that has not ended made for N, and
@@ -822,6 +826,38 @@ def clear_marker(cwd):
         raise Stop(f"the unattended marker could not be cleared: {first_line(err) or 'bash exited ' + str(rc)}")
 
 
+def cmd_push(argv):
+    """push --cwd C --repo O/R --issue N --branch B --rest-token K: the push of the branch of an issue of a rest run
+    (Phase 5), checked and made in one command (r15 #5): holding the lock of the run, the one decision lets this session
+    write at C (the token, the hand-out, its binding: mark, origin URLs as recorded, git directory and top), every fetch
+    and push URL of origin names O/R (check_origin), and only then `git push -u origin B`, still under the lock. 0 when
+    the push was made; 4 when the decision refuses; 3 when a check or the push fails. A change to the clone while this
+    command runs is what a rest run does not guard against (a18 1)."""
+    a = parse(argv, {"--cwd": "value", "--repo": "value", "--issue": "value", "--branch": "value", "--rest-token": "value"})
+    if a is None or not common_ok(a) or not a.get("--branch") or not re.match(r"^[A-Za-z0-9._/-]+$", a["--branch"]) \
+            or a["--branch"].startswith("-") or "--rest-token" not in a:
+        return usage("push needs --cwd <dir> --repo owner/repo --issue <digits> --branch <name> --rest-token K")
+    cwd, n = os.path.realpath(a["--cwd"]), int(a["--issue"])
+    root = lock_root_of(cwd, n)
+    try:
+        with (rest_lock(root) if root else contextlib.nullcontext()):
+            why = displaced_in(cwd, n, a["--rest-token"])
+            if why:
+                print(f"close-stage: {why} — not pushing; {ended_here(n, a['--rest-token'])}", file=sys.stderr)
+                return 4
+            check_origin(cwd, a["--repo"])
+            rc, out, err = run_cmd([GIT, "-C", cwd, "push", "-u", "origin", a["--branch"]])
+            if rc != 0:
+                raise Stop(f"git push failed: {first_line(err) or 'git exited ' + str(rc)}")
+    except Busy as exc:
+        print(f"close-stage: {exc} — not pushing; end this invocation: no record, no stop, no report", file=sys.stderr)
+        return 4
+    except Stop as exc:
+        print(f"close-stage: {exc} — not pushing", file=sys.stderr)
+        return 3
+    return 0
+
+
 def cmd_place(argv):
     """place --cwd C --issue N [--rest-token K]: 4, with the reason, where init, reset, gate and run would refuse for the
     token at C (displaced_in); 0 otherwise. It writes nothing."""
@@ -852,10 +888,12 @@ def cmd_reset(argv):
                 return 4
             paths = [p for p in (state_path(a["--cwd"], a["--issue"]), result_path(a["--cwd"], a["--issue"]))
                      if os.path.lexists(p)]
-            if result_path(a["--cwd"], a["--issue"]) in paths and not removable(a["--cwd"], a["--issue"]):
-                paths.remove(result_path(a["--cwd"], a["--issue"]))   # it may record a merge: kept until it is settled
-                print("close-stage: reset kept the result: it may record a merge (merge-unconfirmed); check the pull "
-                      "request — the next close stage of this issue settles it", file=sys.stderr)
+            if os.path.lexists(result_path(a["--cwd"], a["--issue"])) and not removable(a["--cwd"], a["--issue"], a.get("--rest-token")):
+                # it may record a merge, or it is the merge another session closes: kept, and the run record with it —
+                # settling it or closing the issue needs both (r15 #2, #7)
+                paths = [p for p in paths if p not in (result_path(a["--cwd"], a["--issue"]), state_path(a["--cwd"], a["--issue"]))]
+                print("close-stage: reset kept the result and the run of the issue: the result may record a merge "
+                      "(merge-unconfirmed), or another session closes the merge it records", file=sys.stderr)
             if finish and os.path.isdir(state_dir(a["--cwd"])):
                 paths.append(None)   # the gate's answer and the marker are removed below, under the same locks
             if not paths:
@@ -1516,10 +1554,19 @@ def result_kind(cwd, n):
     return "other", r
 
 
-def removable(cwd, n):
+def mine_of(token):
+    """What a merged result records as the session it was answered to: the digest of the token, or "" (no token)."""
+    return reststate.digest(token) if token_given(token) and reststate.TOKEN_RE.match(token) else ""
+
+
+def removable(cwd, n, token=None):
     """True when the result of issue n at --cwd may be removed or replaced: the one rule for init, reset and run. A
-    result that may record a merge (pending, unreadable) is kept until run reads the pull request and settles it."""
-    return result_kind(cwd, n)[0] in ("none", "merged", "other")
+    result that may record a merge (pending, unreadable) is kept until run reads the pull request and settles it; a
+    merged one answered to another session is kept for that session, which closes the issue (r15 #2)."""
+    kind, r = result_kind(cwd, n)
+    if kind == "merged":
+        return r.get("answered_to", "") in ("", mine_of(token)) or "answered_to" not in r
+    return kind in ("none", "other")
 
 
 def earlier_merge(cwd, n, repo, run_id):
@@ -1536,7 +1583,11 @@ def earlier_merge(cwd, n, repo, run_id):
                            "made — the result is kept; check the pull request of the issue, then remove the result file")
     if kind == "merged":   # a merge answered before: by this run (answered again), or by another one (replaced)
         return ("merged", dict(prior, answered_before=True)) if isinstance(run_id, str) and prior.get("run_id") == run_id else None
-    # pending, of this run or of an earlier one: GitHub settles it
+    # pending, of this run or of an earlier one: GitHub settles it, for the repository and the issue it names (r15 #8)
+    if prior.get("repo") != repo or prior.get("issue") != int(n):
+        return "unknown", ("the result at this --cwd says that a merge may have happened, for "
+                           f"{prior.get('repo') or 'a repository it does not name'} #{prior.get('issue') or '?'} — not this "
+                           "issue: it is kept; check that pull request, then remove the result file")
     pr, sha = prior.get("pr"), prior.get("verified_sha")
     if not isinstance(pr, int) or isinstance(pr, bool) or not SHA_RE.match(str(sha or "")):
         return "unknown", ("the result at this --cwd says that a merge may have happened, but does not name its pull request "
@@ -1562,7 +1613,10 @@ def earlier_merge(cwd, n, repo, run_id):
     if view.get("state") == "MERGED":
         return "unknown", (f"PR #{pr} is merged, but not at the commit an earlier close stage of this issue verified "
                            f"({sha[:7]}) — the result is kept; check the PR")
-    return "settled", None   # the pull request is not merged: no merge happened, and the result may go
+    if view.get("state") in ("OPEN", "CLOSED"):
+        return "settled", None   # the pull request is not merged: no merge happened, and the result may go
+    return "unknown", (f"PR #{pr} reads {view.get('state')!r}, which says neither merged nor not merged — the result is "
+                       "kept; check the PR (r15 #10)")
 
 
 def rest_token_guard(cwd, n, root, token):
@@ -1670,7 +1724,7 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None):
         partial.update({"pr": pr["number"], "pr_url": pr.get("url"), "verified_sha": sha, "reviewed_base": base,
                         "verify_url": gate.get("verify_url"), "ci": ci, "local_ci": local,
                         "low_in_scope": gate.get("low_in_scope") or 0, "default": default, **remote,
-                        "merge_attempted": True})   # what a merge found from it reports (#478)
+                        "merge_attempted": True, "repo": repo, "issue": int(n)})   # what a merge found from it reports (#478)
         # Written before the merge call: if this process dies after GitHub merged, the
         # result still says a merge may have happened (r4 #34).
         write_result(cwd, n, dict(partial, status="stopped",
@@ -1773,6 +1827,37 @@ def run_direct(st, cwd, repo, n, partial):
     return {"status": "pushed", "push_from": base, "push_to": head, "count": len(commits),
             "verified_sha": head, "reviewed_base": base, "verify_url": gate.get("verify_url"), "default": default,
             "local_ci": local, "low_in_scope": gate.get("low_in_scope") or 0}
+
+
+def write_final(cwd, n, result, lock_root, token):
+    """Write the result of a call of run by the one rule of removal (removable), and claim the close of a merge once,
+    under the lock of a rest run (r15 #1): a merged result already answered to another session stays, and this call
+    gets closes false. A result that cannot be written gets result_file."""
+    if result.get("status") == "stopped" and result.get("merge_attempted") is True:
+        result["status"] = "merge-unconfirmed"   # a merge may have happened: a state of its own, kept until it is settled
+    try:
+        if result.get("status") not in ("merged", "merge-unconfirmed") and not removable(cwd, n):
+            raise Stop("a result that may record a merge is kept here (it is settled by the next run of the close stage)")
+        if result.get("status") == "merged" and lock_root:
+            # a merge is recorded whatever the token is by now, but the right to close it is claimed once, under the
+            # lock: a session that answered it first (a take-over that found it meanwhile) keeps it (r15 #1)
+            with rest_lock(lock_root):
+                kind, cur = result_kind(cwd, n)
+                if kind == "merged" and cur.get("answered_to", "") not in ("", result.get("answered_to", "")):
+                    result["closes"] = False
+                    result["result_file"] = "not written: the merge was answered to another session first, which closes it"
+                else:
+                    write_result(cwd, n, result)
+        elif result.get("status") == "merged" or not lock_root:   # a merge is recorded whatever the token is by now
+            write_result(cwd, n, result)
+        else:
+            with rest_lock(lock_root):   # the token and the write under one lock
+                why = displaced_in(cwd, int(n), token)
+                if why:
+                    raise Stop(why)
+                write_result(cwd, n, result)
+    except (OSError, Stop) as exc:
+        result["result_file"] = f"not written: {exc}"
 
 
 def cmd_run(argv):
@@ -1900,21 +1985,11 @@ def cmd_run(argv):
         result, code = dict(partial, status="stopped", reason=f"internal error: {exc.__class__.__name__}: {exc}"), 3
     result["interaction"] = st.get("interaction", "unknown")
     result["run_id"] = st.get("run_id")   # delete-branch acts only on a result of the run its run state names (#644)
-    if result.get("status") == "stopped" and result.get("merge_attempted") is True:
-        result["status"] = "merge-unconfirmed"   # a merge may have happened: a state of its own, kept until it is settled
-    try:
-        if result.get("status") not in ("merged", "merge-unconfirmed") and not removable(cwd, n):
-            raise Stop("a result that may record a merge is kept here (it is settled by the next run of the close stage)")
-        if result.get("status") == "merged" or not lock_root:   # a merge is recorded whatever the token is by now
-            write_result(cwd, n, result)
-        else:
-            with rest_lock(lock_root):   # the token and the write under one lock
-                why = displaced_in(cwd, int(n), token)
-                if why:
-                    raise Stop(why)
-                write_result(cwd, n, result)
-    except (OSError, Stop) as exc:
-        result["result_file"] = f"not written: {exc}"
+    if rec is not None and (rec.get("repo") != repo or rec.get("issue") != int(n)):
+        result["result_file"] = "not written: the run of the issue here is not one of this repository and issue (r15 #9)"
+        print(json.dumps(result, ensure_ascii=False))
+        return code
+    write_final(cwd, n, result, lock_root, token)
     print(json.dumps(result, ensure_ascii=False))
     return code
 
@@ -2335,7 +2410,7 @@ def cmd_pr_check(argv):
 
 
 HANDLERS = {"rest-review": cmd_rest_review, "init": cmd_init, "reset": cmd_reset, "gate": cmd_gate, "next": cmd_next,
-            "place": cmd_place,
+            "place": cmd_place, "push": cmd_push,
             "pr-check": cmd_pr_check, "delete-branch": cmd_delete_branch,
             "run": cmd_run, "confirm-close": cmd_confirm}
 # The commands that take the token of a rest run (closed list): init with a rest root; run for an issue whose record

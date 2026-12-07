@@ -275,6 +275,7 @@ def attempt_ok(a):
             and isinstance(a.get("tmps", []), list) and all(path(t) for t in a.get("tmps", []))
             and isinstance(a.get("mark", ""), str) and isinstance(a.get("origin", ""), str) and isinstance(a.get("push", ""), str)
             and isinstance(a.get("made", False), bool) and a.get("left") in LEFT and strings(a.get("changed", []))
+            and (a.get("ident") is None or (isinstance(a["ident"], list) and len(a["ident"]) == 2 and all(number(x) for x in a["ident"])))
             and (at is None or (isinstance(at, dict) and all(isinstance(at.get(k), str) for k in AT_KEYS))))
 
 
@@ -340,7 +341,17 @@ def is_handout(attempt, folder):
     either path is spelt, and bound to it (bound: the mark, the URLs of origin, the git directory). The one judgment of
     "this folder is that hand-out", for the close stage's writers and for here."""
     d = attempt.get("dir") if isinstance(attempt, dict) else None
-    return isinstance(d, str) and bool(d) and os.path.realpath(d) == d and same_folder(d, folder) and not bound(attempt, folder)
+    if not (isinstance(d, str) and bool(d) and os.path.realpath(d) == d and same_folder(d, folder)):
+        return False
+    ident = attempt.get("ident")   # the folder next made, by its device and inode: a copy put back in its place is another
+    if ident is not None:
+        try:
+            s = os.stat(folder)
+        except (OSError, ValueError):
+            return False
+        if [s.st_dev, s.st_ino] != list(ident):
+            return False
+    return not bound(attempt, folder)
 
 
 def facts(cwd):
@@ -374,7 +385,7 @@ def root_of(cwd):
     """The working tree R of the rest run that the folder `cwd` belongs to by its facts (the mark first, then the
     place), when R has a state folder; None otherwise. The lock to take before may_write."""
     f = facts(cwd)
-    for r in ((f["mark"] or (None,))[0], (f["place"] or (None,))[0]):
+    for r in ((f["place"] or (None,))[0], (f["mark"] or (None,))[0]):   # the place first: the run that has the place now
         if isinstance(r, str) and os.path.isdir(os.path.join(r, ".claude", ".idd", "state")):
             return r
     return None
@@ -416,24 +427,33 @@ def decide(rest, record, token, run, attempt, held_it, here, issue, n):
 
 def may_write(cwd, n, token, record=False):
     """'' when a command for issue `n` (None: not known yet) that gives `token` (None or "none": no token) may write at
-    the folder `cwd`; otherwise why not. Reads the facts (facts, run_at, the attempt, held, is_handout) and decides
-    (decide). The caller holds the lock of root_of(cwd) when there is one. `record`: the record of the issue at `cwd`
-    names a rest root."""
+    the folder `cwd`; otherwise why not. The mark and the place are each a source of the facts (facts): each one that
+    the folder has is decided by the table (decide), and the command goes on only when every one lets it, so that a
+    mark and a place that disagree (a clone of one run put at the place of another) can never let a write through. The
+    caller holds the lock of root_of(cwd) when there is one. `record`: the record of the issue at `cwd` names a rest
+    root."""
     tok = token if isinstance(token, str) and token not in ("", "none") else None
     f = facts(cwd)
-    rest = bool(f["mark"] or f["place"])
-    root = (f["mark"] or f["place"] or (None,))[0]
-    st = run_at(root) if rest else None
-    attempt, folder = None, None
-    if st is not None:
-        atts = [a for a in st["attempts"] if isinstance(a, dict)]
-        if f["mark"]:
-            attempt = next((a for a in atts if a.get("mark") == f["mark"][2]), None)
-            folder = f["mark"][1]
-        if attempt is None and f["place"]:
-            attempt = next((a for a in atts if a.get("issue") == f["place"][1]
-                            and isinstance(a.get("dir"), str) and same_folder(a["dir"], f["place"][2])), None)
-            folder = f["place"][2]
-    return decide(rest, record, tok is not None, st is not None, attempt,
-                  st is not None and owns(st, tok), attempt is not None and is_handout(attempt, folder),
-                  attempt.get("issue") if attempt else None, n)
+    if not (f["mark"] or f["place"]):
+        return decide(False, record, tok is not None, False, None, False, False, None, n)
+    for source in ("mark", "place"):
+        if not f[source]:
+            continue
+        root = f[source][0]
+        st = run_at(root)
+        attempt, folder = None, None
+        if st is not None:
+            atts = [a for a in st["attempts"] if isinstance(a, dict)]
+            if source == "mark":
+                attempt = next((a for a in atts if a.get("mark") == f["mark"][2]), None)
+                folder = f["mark"][1]
+            else:
+                attempt = next((a for a in atts if a.get("issue") == f["place"][1]
+                                and isinstance(a.get("dir"), str) and same_folder(a["dir"], f["place"][2])), None)
+                folder = f["place"][2]
+        why = decide(True, record, tok is not None, st is not None, attempt,
+                     st is not None and owns(st, tok), attempt is not None and is_handout(attempt, folder),
+                     attempt.get("issue") if attempt else None, n)
+        if why:
+            return why
+    return ""

@@ -1671,7 +1671,16 @@ elif [ "$PATH_AXIS" = "PR" ]; then
   # Do NOT insert untrusted strings (e.g. issue titles) into the body without
   # sanitization. Current placeholders {...} are markdown-style note text, not
   # ${...} shell expansions, so safe today; future maintainers must keep it that way.
-  git -C "$CWD" push -u origin "$BRANCH" || abort "Phase 5: git push failed — no PR opened; the commits stay on the local branch $BRANCH"
+  # rest mode (#478 r15): the checks and the push in one command, under the lock of the run (the token, the hand-out
+  # and its binding, origin) — a change made to the clone after an earlier here is caught there, not after the push
+  case "$CWD" in */.claude/worktrees/rest-[0-9]*) P5_REST=yes ;; *) P5_REST=no ;; esac
+  if [ -n "${REST_ROOT:-}" ] || [ "$P5_REST" = yes ]; then
+    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" push --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --branch "$BRANCH" --rest-token "${TOKEN:-none}"; P5_RC=$?
+    [ "$P5_RC" != 4 ] || { echo "Phase 5: close-stage.py push exited 4 — this folder is not this session's to push from: end this invocation (no record, no stop, no report)"; exit 4; }
+    [ "$P5_RC" = 0 ] || abort "Phase 5: the push of a rest issue failed (close-stage.py push exited $P5_RC) — no PR opened; the commits stay on the local branch $BRANCH"
+  else
+    git -C "$CWD" push -u origin "$BRANCH" || abort "Phase 5: git push failed — no PR opened; the commits stay on the local branch $BRANCH"
+  fi
 
   # The PR body states what the verify gate actually says (#392 verify r1 #20, #29): a run that
   # stops at verified must not open a PR that claims PASS and promises a merge.
@@ -1809,7 +1818,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" run --cwd "$CWD" --repo "
 echo "close-stage exit: $?"
 ```
 
-helper 回 `merged` 時看 JSON 的 `closes`：`true` 才做 5c.2 的 `/idd-close` 與 5c.4 的刪 branch。`false` 表示這個 merge 先前已經回答給另一個 session（拿著另一個 token 的那一個），由它結案：這一張不呼叫 `/idd-close`、不刪 branch，Phase 6 的 `Done:` 寫 merged，`Next:` 寫「那個 session 結束之後 #N 仍開著，就 `/idd-close #N`」。helper 以 3 結束、`status` 是 `merge-unconfirmed`（merge 可能已經發生、還沒確認）時，等 60 秒再跑一次這個區塊，只重跑一次；仍是 `merge-unconfirmed` 就到 Phase 6，`Stopped:` 寫它的 reason。這時結果檔留著，清理的 `reset` 也不刪它；這張 issue 下一次的 close stage 會向 GitHub 讀那個 PR，把它結清成 merged 或沒有 merge。
+helper 回 `merged` 時看 JSON 的 `closes`：`true` 才做 5c.2 的 `/idd-close` 與 5c.4 的刪 branch。`false` 表示這個 merge 先前已經回答給另一個 session（拿著另一個 token 的那一個），由它結案：這一張不呼叫 `/idd-close`、不刪 branch，清理的 `reset` 也不刪它要用的結果檔與 run 的紀錄，Phase 6 的 `Done:` 寫 merged，`Next:` 寫「那個 session 結束之後 #N 仍開著，就 `/idd-close #N`」。helper 以 3 結束、`status` 是 `merge-unconfirmed`（merge 可能已經發生、還沒確認）時，等 60 秒再跑一次這個區塊，只重跑一次；仍是 `merge-unconfirmed` 就到 Phase 6，`Stopped:` 寫它的 reason。這時結果檔留著，清理的 `reset` 也不刪它；這張 issue 下一次的 close stage 會向 GitHub 讀那個 PR，把它結清成 merged 或沒有 merge。
 
 rest mode（`## Rest mode`）：close stage 與 `/idd-close` 之間不跑 `here`。merge 是 close stage 拿著 run 的鎖、用這個 run 的 token 做的；merge 回來之後才被接手時，由做了 merge 的這個 session 結案，issue 不因 run 換手而 merge 了卻留著不關。這個 session 在下一個 run 的指令（Phase 6 之前的 `here`）以 4 結束；接手的 session 看到這一張還在進行中，`record` 自己向 GitHub 讀它關了沒有。run 被 `stop` 過時，close stage 不 merge。
 
