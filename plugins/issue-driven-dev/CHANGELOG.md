@@ -9,12 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **`GIT_CONFIG` in the environment no longer moves the writes of `/idd-all` (#667).** `git config` takes
+- **`GIT_CONFIG` in the environment no longer moves the git config writes of `rest-queue.py` and `close-stage.py`
+  (#667).** The other steps of `/idd-all` in the folder of an issue still inherit it (#674). `git config` takes
   `GIT_CONFIG` for the file it reads and writes, and the helpers passed the caller's environment on: with it set,
   `rest-queue.py next` wrote the origin URL and fetch refspec of its existing-work repository into that file (the
   starting repository's config when it named that) and handed nothing out, the clone of an issue did not get the
   `user.name` and `user.email` of the starting repository, and the clean-up of `close-stage.py delete-branch` removed
-  a branch section from that file. No process `rest-queue.py` or `close-stage.py` starts gets `GIT_CONFIG` now.
+  a branch section from that file. No process `rest-queue.py` or `close-stage.py` starts gets `GIT_CONFIG` now; a
+  check of the source keeps every place they start a process on that environment.
 
 ## [6.0.0] - 2026-12-07
 
