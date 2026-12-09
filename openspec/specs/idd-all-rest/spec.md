@@ -1582,7 +1582,7 @@ tests:
 
 | with `GIT_CONFIG` naming | the command | afterwards |
 | --- | --- | --- |
-| the config file of the working tree `T` the run was started in, which has `user.name` and a fetch refspec of its own | `start`, then `next` | `next` hands out #5; that file is as it was; the repository of the existing-work check has the URL of origin the run stored; the clone of #5 has the `user.name` of `T` |
+| the config file of the working tree `T` the run was started in, which has `user.name` and a fetch refspec of its own | `start`; then origin of `T` is set to another URL; then `next` | `start` leaves that file as it was, and so does `next`; `next` hands out #5; the repository of the existing-work check has the URL of origin the run stored at `start`, not the one `T` has now; the clone of #5 has the `user.name` of `T` |
 | a config file outside any repository | `git config --remove-section branch.x` in a repository, run by the `run_cmd` of `close-stage.py` | that file is as it was, and the section is gone from the repository |
 | a config file outside any repository whose `user.name` is not the one of `T` | `start`, then `next` | `next` hands out #5; the clone of #5 has the `user.name` of `T`, not the one of that file; that file is as it was |
 
@@ -1594,10 +1594,11 @@ tests:
 
 | what is checked | how | afterwards |
 | --- | --- | --- |
-| every call that starts a process in `rest-queue.py`, `close-stage.py` and the modules of `lib/` they import, at any depth | read from the source | each passes `env=child_env(...)` or `env=git_env()`; none starts a process another way (`os.system`, an `exec` or `spawn` function, `fork`, `subprocess` under another name) |
+| every place that can start a process in `rest-queue.py`, `close-stage.py` and the modules of `lib/` they import, at any depth | read from the source by `scripts/tests/rest-queue/spawn_scan.py`, which reports whatever is not on its list of allowed forms | nothing is reported: each start is a call `subprocess.<function>(…)` that passes `env=child_env(...)` of `lib/ghread.py` or `env=git_env()` of `lib/reststate.py` |
+| a copy of the helpers with one of these appended to a module: `os` imported under another name; `subprocess` assigned to another name; a function of `subprocess` assigned to another name; `import pty`; `from os import *`; a name imported from `subprocess`; a `subprocess.run` without `env=`; a `git_env` defined in another module; `child_env` assigned again; `getattr(os, "system")`; `__import__("subprocess")`; `os.execv` | the same scan of the copy | the place is reported |
 | `reststate._out` | `git -C <repository> config --get x.y` with `GIT_CONFIG` naming a file that sets `x.y` to another value | prints the value of the repository |
 
-- **GIVEN** the helpers as they are in the repository, and for the second row a repository that sets `x.y`
+- **GIVEN** the helpers as they are in the repository (for the second row a copy of them), and for the last row a repository that sets `x.y`
 - **WHEN** the check of the row runs
 - **THEN** it is as the last column says
 
