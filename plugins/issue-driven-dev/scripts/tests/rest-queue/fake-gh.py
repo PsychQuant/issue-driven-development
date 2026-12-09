@@ -42,13 +42,12 @@ def field(name):
     return None
 
 
-if argv[:2] == ["api", "graphql"] and "isMinimized" in (field("query") or ""):   # close-stage gate: is the report hidden
-    print(read("minimized.json", '{"data":{"node":{"isMinimized":false}}}')); sys.exit(0)
-
 if argv[:2] == ["api", "graphql"]:
     query = field("query") or ""
     if query.count("{") != query.count("}"):   # a real gh would get a syntax error
         sys.stderr.write("fake gh: unbalanced GraphQL\n"); sys.exit(1)
+    if "isMinimized" in query:   # close-stage gate: is the report hidden
+        print(read("minimized.json", '{"data":{"node":{"isMinimized":false}}}')); sys.exit(0)
     if "issues(" not in query:
         sys.stderr.write("fake gh: unexpected GraphQL query\n"); sys.exit(1)
     nodes = json.loads(read("issues.json", "[]"))
