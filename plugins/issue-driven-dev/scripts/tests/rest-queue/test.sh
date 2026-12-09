@@ -1486,7 +1486,7 @@ python3 "$CS" reset --cwd "$D" --issue 5 --rest-token "$(run_token)" > /dev/null
 
 # spec-example: idd-all-rest / a session that was taken over writes nothing, whatever became of the run
 REFUSED_RE='token is not the one|no token of the rest run|cannot be found any more|is not the directory the rest run made|this directory is the one the rest run made for|is not a directory a rest run made|is there but cannot be used|finds the repository'
-SHA40=$(printf 'a%.0s' $(seq 1 40))
+SHA40=$(printf 'a%.0s' $(seq 1 40)); MERGE40=$(printf 'b%.0s' $(seq 1 40))
 fp() { # → one line: the bytes of the run state at T and of every file in the state folder of the directory of #5
   { cat "$(state_file)" 2> /dev/null || echo "no run state at T"; find "$(dir_of 5)" -path '*/.claude/.idd/state/*' -type f | LC_ALL=C sort | while IFS= read -r f; do printf '%s ' "$f"; shasum < "$f"; done; } | shasum
 }
@@ -1496,6 +1496,7 @@ row_setup() { # name what-became-of-it → the scenario: #5 handed out with K, i
   printf '{"status": "stopped", "reason": "earlier"}\n' > "$SD/idd-all-result-5.json"
   printf '{"status": "clean"}\n' > "$SD/idd-all-gate-5.json"
   printf '{"active":true,"by":"idd-all","started_at":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$SD/unattended.json"
+  verify_report   # #670: gate, given the token of the run, has a report of SHA40 to judge
   case "$2" in
     holds) ;;
     taken) run start --path PR --review no --take-over > /dev/null 2>&1 ;;
@@ -1511,6 +1512,33 @@ row_setup() { # name what-became-of-it → the scenario: #5 handed out with K, i
   esac
   snap "$1"
 }
+verify_report() { # → comments-5.json: a clean verify report of SHA40 on #5, by the account of the fake gh, posted after the
+  # init of #5 (the gate reads the reports since the run of the issue began, not since start)
+  python3 - "$G/comments-5.json" "$SHA40" <<'REPORT_PY'
+import json, sys, time
+path, sha = sys.argv[1:3]
+base = "b" * 40
+t = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 5))
+body = ("## Verify: #5\n\n6 / 6 reviewers completed\n\n### Aggregate\n**PASS** — 0 blocking, 0 in-scope fix, 0 follow-up\n\n"
+        f"**Reviewed**: `{base}..{sha}`\n\n### 要求覆蓋率\n1 / 1 requirements addressed\n\n### Findings（合併後）\n"
+        "| # | Severity | Finding | Source | Action |\n|---|---|---|---|---|\n")
+html = ("<h2>Verify: #5</h2>\n<p>6 / 6 reviewers completed</p>\n<h3>Aggregate</h3>\n"
+        "<p><strong>PASS</strong> — 0 blocking, 0 in-scope fix, 0 follow-up</p>\n"
+        f"<p><strong>Reviewed</strong>: <code>{base}..{sha}</code></p>\n<h3>要求覆蓋率</h3>\n<p>1 / 1 requirements addressed</p>\n"
+        "<h3>Findings（合併後）</h3>\n<markdown-accessiblity-table><table><thead><tr><th>#</th><th>Severity</th><th>Finding</th>"
+        "<th>Source</th><th>Action</th></tr></thead><tbody>\n</tbody></table></markdown-accessiblity-table>\n")
+json.dump([{"id": 101, "node_id": "IC_101", "html_url": "https://example.test/c101", "login": "tester", "type": "User",
+            "assoc": "MEMBER", "created_at": t, "updated_at": t, "body": body, "body_html": html}], open(path, "w"))
+REPORT_PY
+}
+unconfirmed_merge() { # → the result of #5 records a merge of PR 9 that was not confirmed, and GitHub reports PR 9 merged
+  python3 -c 'import json,sys; json.dump({"status":"merge-unconfirmed","merge_attempted":True,"pr":9,"verified_sha":sys.argv[2],"repo":sys.argv[3],"issue":5},open(sys.argv[1],"w"))' "$SD/idd-all-result-5.json" "$SHA40" "$REPO"
+  printf '{"state":"MERGED","mergeCommit":{"oid":"%s"},"mergedAt":"2026-12-07T00:00:00Z","headRefOid":"%s"}\n' "$MERGE40" "$SHA40" > "$G/earlier-pr.json"
+}
+jfield() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], "<missing>"))' "$1" "$2" 2>/dev/null || echo "<unreadable>"; }
+rounds_of_5() { # → the rounds the run of #5 holds, each as round:commit:report:status
+  python3 -c 'import json,sys; print(" ".join("%s:%s:%s:%s" % (r.get("round"), r.get("sha"), r.get("report_id"), r.get("status")) for r in (json.load(open(sys.argv[1])).get("rounds") or [])) or "none")' "$SD/idd-all-run-5.json" 2>/dev/null || echo "<unreadable>"; }
+asked_pr() { grep -c -F '["pr", "view", "'"$1"'", ' "$G/calls.log" 2> /dev/null | head -1; }   # number → how many times gh was asked for that pull request
 with_k() { # command → it, given K (in the directory of #5 for here and the commands of close-stage.py)
   case "$1" in
     next|where|report) run "$1" --token "$K" ;;
@@ -1528,7 +1556,7 @@ for row in "holds goes" "taken refused" "recorded refused" "stopped refused" "re
   set -- $row; what=$1; want=$2
   row_setup "taken-table-$what" "$what"
   for c in next where record stop report here init reset gate run place; do
-    restore "taken-table-$what"; before=$(fp)
+    restore "taken-table-$what"; [ "$c" != run ] || unconfirmed_merge; before=$(fp)
     with_k "$c" > "$S/out" 2> "$S/err"; rc=$?
     if [ "$want" = refused ]; then
       assert_true "taken over ($what): $c with the earlier token exits with a code other than 0" '[ "$rc" != 0 ]'
@@ -1537,9 +1565,23 @@ for row in "holds goes" "taken refused" "recorded refused" "stopped refused" "re
       refute_grep_re "taken over ($what): $c with the token of the run is not refused for it" "$REFUSED_RE" "$(cat "$S/out" "$S/err")"
       case "$c" in   # the commands whose outcome needs nothing from GitHub: they are done, not only not refused (r17 #11)
         here|place|reset|next|where|stop) assert_exit "taken over ($what): $c with the token of the run exits 0" 0 "$rc" ;;
-        init) [ "$what" = idle ] || assert_exit "taken over ($what): init with the token of the run exits 0" 0 "$rc" ;;   # idle: the review flag of a run quiet for 24 hours is not read (requirement "A rest run keeps its review flag")
+        init) if [ "$what" != idle ]; then assert_exit "taken over ($what): init with the token of the run exits 0" 0 "$rc"
+              else   # idle: the review flag of a run quiet for 24 hours is not read (requirement "A rest run keeps its review flag")
+                assert_true "taken over (idle): init with the token of the run exits with a code other than 0 and 4 (#670)" '[ "$rc" != 0 ] && [ "$rc" != 4 ]'
+                assert_grep "taken over (idle): and says that the run does not have #5 in flight (#670)" "does not have #5 in flight" "$(cat "$S/err")"
+                assert_eq "taken over (idle): and writes nothing (#670)" "$before" "$(fp)"
+              fi ;;
       esac
       [ "$c" != reset ] || assert_true "taken over ($what): reset with the token of the run removes the result of #5" '[ ! -e "$SD/idd-all-result-5.json" ]'
+      case "$c" in   # #670: the commands that need GitHub are done too, with the answers of the fake gh
+        record) assert_eq "taken over ($what): record with the token of the run exits 0 and records #5 as stopped (#670)" "0|stopped|x" "$rc|$(attempt 5 outcome)|$(attempt 5 reason)" ;;
+        report) assert_eq "taken over ($what): report with the token of the run exits 0 and removes the run state (#670)" "0|gone" "$rc|$([ -e "$(state_file)" ] && echo there || echo gone)" ;;
+        gate) assert_eq "taken over ($what): gate with the token of the run exits 0, judges the report clean and records that round: one round, of the commit and the report it was given (#670)" "0|clean|101|1:$SHA40:101:clean" \
+                "$rc|$(jfield "$SD/idd-all-gate-5.json" status)|$(jfield "$SD/idd-all-gate-5.json" comment_id)|$(rounds_of_5)" ;;
+        run) assert_eq "taken over ($what): run with the token of the run exits 0 and records the merge it settled: pull request 9, at the verified commit, with the merge commit GitHub reports (#670)" "0|merged|9|$SHA40|$MERGE40" \
+               "$rc|$(jfield "$SD/idd-all-result-5.json" status)|$(jfield "$SD/idd-all-result-5.json" pr)|$(jfield "$SD/idd-all-result-5.json" verified_sha)|$(jfield "$SD/idd-all-result-5.json" merge_sha)"
+             assert_true "taken over ($what): and run asked GitHub for pull request 9 (#670)" '[ "$(asked_pr 9)" -ge 1 ]' ;;
+      esac
     fi
   done
 done
