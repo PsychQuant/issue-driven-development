@@ -1973,11 +1973,16 @@ new git-config-env 5 9
 git -C "$T" config user.name "Tester At T"; git -C "$T" config remote.origin.fetch "+refs/heads/main:refs/remotes/origin/main"
 cp "$T/.git/config" "$S/t-config-before"
 GIT_CONFIG="$T/.git/config" run start --path PR --review no > /dev/null 2>&1
+assert_true "GIT_CONFIG at the config of T: start leaves that file as it was (#667)" 'cmp -s "$S/t-config-before" "$T/.git/config"'
+# verify r2 #2: after start, origin of T names another repository, so the URL next uses is the one the run stored
+STORED=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["origin"])' "$(state_file)")
+git -C "$T" remote set-url origin "$S/moved.git"; cp "$T/.git/config" "$S/t-config-before"
+assert_true "GIT_CONFIG at the config of T: setup — origin of T is no longer the URL the run stored" '[ -n "$STORED" ] && [ "$(git -C "$T" remote get-url origin)" != "$STORED" ]'
 OUT=$(GIT_CONFIG="$T/.git/config" run next 2> /dev/null); rc=$?
 assert_eq "GIT_CONFIG at the config of T: next exits 0 and hands out #5 (verify r1 #1)" "0|5" "$rc|$(printf '%s' "$OUT" | jget next)"
 assert_true "GIT_CONFIG at the config of T: the clone of #5 is there" '[ -d "$(dir_of 5)/.git" ]'
-assert_true "GIT_CONFIG at the config of T: start and next leave that file as it was (#667)" 'cmp -s "$S/t-config-before" "$T/.git/config"'
-assert_eq "GIT_CONFIG at the config of T: the repository of the existing-work check has the URL of origin the run stored" "$(origin_of "$T")" "$(git --git-dir "$T/.claude/.idd/state/rest-check.git" config --get remote.origin.url 2>/dev/null)"
+assert_true "GIT_CONFIG at the config of T: next leaves that file as it was (#667)" 'cmp -s "$S/t-config-before" "$T/.git/config"'
+assert_eq "GIT_CONFIG at the config of T: the repository of the existing-work check has the URL of origin the run stored" "$STORED" "$(git --git-dir "$T/.claude/.idd/state/rest-check.git" config --get remote.origin.url 2>/dev/null)"
 assert_eq "GIT_CONFIG at the config of T: the clone of #5 has user.name of T" "Tester At T" "$(git -C "$(dir_of 5)" config --get user.name 2>/dev/null)"
 printf '[branch "x"]\n\tremote = origin\n' > "$S/elsewhere.cfg"; cp "$S/elsewhere.cfg" "$S/elsewhere-before"
 git init -q "$S/clone2"; git -C "$S/clone2" config branch.x.remote origin
@@ -2001,50 +2006,32 @@ assert_true "GIT_CONFIG at a file outside any repository: that file is as it was
 
 # spec-example: idd-all-rest / every process the helpers start goes without GIT_CONFIG
 new spawn-sites 5
-python3 - "$PLUGIN/scripts" > "$S/spawn-sites" 2>&1 <<'SPAWN_PY'
-# Every call that starts a process in rest-queue.py, close-stage.py and the modules of lib/ they import, at any depth
-# (verify r1 #5): each passes env=child_env(...) or env=git_env(). A way of starting a process this scan does not
-# know (os.system, an exec or spawn function, fork, an import of subprocess under another name) is reported too.
-import ast, os, sys
-scripts = sys.argv[1]; lib = os.path.join(scripts, "lib")
-todo, seen, bad, n = [os.path.join(scripts, "rest-queue.py"), os.path.join(scripts, "close-stage.py")], set(), [], 0
-SUB = ("run", "Popen", "call", "check_call", "check_output", "getoutput", "getstatusoutput")
-OS = ("system", "popen", "fork", "forkpty", "posix_spawn", "posix_spawnp")
-def env_ok(call):
-    env = [k.value for k in call.keywords if k.arg == "env"]
-    return bool(env) and isinstance(env[0], ast.Call) and getattr(env[0].func, "id", getattr(env[0].func, "attr", None)) in ("child_env", "git_env")
-while todo:
-    path = todo.pop()
-    if path in seen:
-        continue
-    seen.add(path)
-    for node in ast.walk(ast.parse(open(path, encoding="utf-8").read(), path)):
-        where = f"{os.path.basename(path)}:{getattr(node, 'lineno', 0)}"
-        if isinstance(node, ast.Import):
-            for a in node.names:
-                if a.name == "subprocess" and a.asname:
-                    bad.append(f"{where} imports subprocess as {a.asname}")
-                if os.path.isfile(os.path.join(lib, a.name.split(".")[0] + ".py")):
-                    todo.append(os.path.join(lib, a.name.split(".")[0] + ".py"))
-        elif isinstance(node, ast.ImportFrom):
-            if node.module == "subprocess" or (node.module == "os" and any(a.name in OS or a.name.startswith(("exec", "spawn")) for a in node.names)):
-                bad.append(f"{where} imports a process function by name from {node.module}")
-            if node.module and os.path.isfile(os.path.join(lib, node.module.split(".")[0] + ".py")):
-                todo.append(os.path.join(lib, node.module.split(".")[0] + ".py"))
-        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
-            mod, fn = node.func.value.id, node.func.attr
-            if mod == "os" and (fn in OS or fn.startswith(("exec", "spawn"))):
-                bad.append(f"{where} os.{fn}")
-            elif mod == "subprocess" and fn in SUB:
-                n += 1
-                if not env_ok(node):
-                    bad.append(f"{where} subprocess.{fn} without env=child_env(...) or env=git_env()")
-print(f"modules {len(seen)} calls {n}")
-for b in bad:
-    print("BAD", b)
-SPAWN_PY
+# The scan is spawn_scan.py (its header has the closed list of what is allowed). Its stderr is kept apart from its
+# lines, so a warning of the interpreter is not read as a place that is not allowed (verify r2 #7).
+python3 "$HERE/spawn_scan.py" "$PLUGIN/scripts" > "$S/spawn-sites" 2> "$S/spawn-err"; rc=$?
+assert_eq "every process the helpers start: the scan ran" "0|" "$rc|$(cat "$S/spawn-err")"
 assert_true "every process the helpers start: the scan read rest-queue.py, close-stage.py and their lib modules, and found the calls" 'awk "/^modules/{ok = (\$2 >= 4 && \$4 >= 4)} END{exit !ok}" "$S/spawn-sites"'
-assert_eq "every process the helpers start: each call passes env=child_env(...) or env=git_env() (verify r1 #5)" "" "$(grep -v '^modules' "$S/spawn-sites")"
+assert_eq "every process the helpers start: each call passes env=child_env(...) of lib/ghread.py or env=git_env() of lib/reststate.py, and no process starts another way (verify r1 #5, r2 #1)" "" "$(grep -v '^modules' "$S/spawn-sites")"
+# The scan fails closed (verify r2 #1, #5): each of these ways of starting a process, put into a copy of the helpers,
+# is reported. file|the lines appended to it
+spawn_case() { # label file lines → the scan of a copy of scripts/ with the lines appended to that file reports a place
+  rm -rf "$S/scripts-copy"; cp -R "$PLUGIN/scripts" "$S/scripts-copy"; rm -rf "$S/scripts-copy/tests"
+  printf '%b\n' "$3" >> "$S/scripts-copy/$2"
+  python3 "$HERE/spawn_scan.py" "$S/scripts-copy" > "$S/spawn-case" 2> "$S/spawn-case-err"
+  assert_true "the scan reports: $1" 'grep -q "^BAD " "$S/spawn-case" && [ ! -s "$S/spawn-case-err" ]'
+}
+spawn_case "os under another name" lib/reststate.py 'import os as _o\n_o.system("true")'
+spawn_case "subprocess under another name" lib/reststate.py 'sp = subprocess\nsp.run(["true"], env=git_env())'
+spawn_case "a function of subprocess under another name" lib/reststate.py 'R = subprocess.run\nR(["true"], env=git_env())'
+spawn_case "pty" lib/ghread.py 'import pty\npty.spawn("true")'
+spawn_case "from os import *" lib/ghread.py 'from os import *'
+spawn_case "a name imported from subprocess" lib/ghread.py 'from subprocess import run'
+spawn_case "a call without env=" rest-queue.py 'subprocess.run(["true"])'
+spawn_case "a git_env defined in another module" rest-queue.py 'def git_env():\n    return dict(os.environ)\nsubprocess.run(["true"], env=git_env())'
+spawn_case "a child_env that replaces the one of lib/ghread.py" rest-queue.py 'child_env = lambda *a: dict(os.environ)'
+spawn_case "getattr(os, \"system\")" close-stage.py 'getattr(os, "system")("true")'
+spawn_case "__import__" close-stage.py '__import__("subprocess").run(["true"])'
+spawn_case "os.execv" close-stage.py 'os.execv("/usr/bin/true", ["true"])'
 git init -q "$S/r3"; git -C "$S/r3" config x.y repo; printf '[x]\n\ty = elsewhere\n' > "$S/x.cfg"
 assert_eq "every process the helpers start: reststate._out with GIT_CONFIG at another file reads the repository's own value (verify r1 #6)" "repo" \
   "$(GIT_CONFIG="$S/x.cfg" python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import reststate; print(reststate._out(["git", "-C", sys.argv[2], "config", "--get", "x.y"]))' "$PLUGIN/scripts/lib" "$S/r3")"

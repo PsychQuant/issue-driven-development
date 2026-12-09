@@ -11,12 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`GIT_CONFIG` in the environment no longer moves the git config writes of `rest-queue.py` and `close-stage.py`
   (#667).** The other steps of `/idd-all` in the folder of an issue still inherit it (#674). `git config` takes
-  `GIT_CONFIG` for the file it reads and writes, and the helpers passed the caller's environment on: with it set,
+  `GIT_CONFIG` for the file it reads and writes, and the helpers passed the caller's environment on. With it set,
   `rest-queue.py next` wrote the origin URL and fetch refspec of its existing-work repository into that file (the
-  starting repository's config when it named that) and handed nothing out, the clone of an issue did not get the
-  `user.name` and `user.email` of the starting repository, and the clean-up of `close-stage.py delete-branch` removed
-  a branch section from that file. No process `rest-queue.py` or `close-stage.py` starts gets `GIT_CONFIG` now; a
-  check of the source keeps every place they start a process on that environment.
+  starting repository's config when it named that), and could then hand nothing out when that repository had no
+  origin of its own yet; the clone of an issue did not get the `user.name` and `user.email` of the starting
+  repository; and the clean-up of `close-stage.py delete-branch` removed the section of the run's branch from that
+  file, when the file had one, and left the clone's. No process `rest-queue.py` or `close-stage.py` starts gets
+  `GIT_CONFIG` now. A test reads the source of both helpers and the `lib/` modules they import and reports any place
+  that could start a process in a form other than the allowed one (it does not cover `ctypes` or modules outside
+  `lib/`).
 
 ## [6.0.0] - 2026-12-07
 
