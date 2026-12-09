@@ -2266,6 +2266,18 @@ refute_grep "delete-branch: both at the head: no force or lease option reached g
 assert_eq "delete-branch: both at the head: no reason for a deleted branch" "<missing> <missing>" "$(bc remote_reason) $(bc local_reason)"
 assert_eq "delete-branch: both at the head: the result record carries the run's run_id" "$(field run_id < "$C/.claude/.idd/state/idd-all-run-$N.json")" "$(field run_id < "$RESULT")"
 
+# spec-example: idd-pr-hitl-modes / delete-branch under GIT_CONFIG
+merged_run db-git-config; land_squash
+printf '[branch "idd/7-x"]\n\tremote = elsewhere\n' > "$S/elsewhere.cfg"; cp "$S/elsewhere.cfg" "$S/elsewhere-before"
+assert_true "delete-branch under GIT_CONFIG: setup — the clone has a config section for the branch" '[ -n "$(git -C "$C" config --get-regexp "^branch\.idd/7-x\." 2>/dev/null)" ]'
+export GIT_CONFIG="$S/elsewhere.cfg"; delete_branch; unset GIT_CONFIG
+db_expect "delete-branch under GIT_CONFIG" deleted deleted main
+assert_true "delete-branch under GIT_CONFIG: the file GIT_CONFIG names is as it was (#667)" 'cmp -s "$S/elsewhere-before" "$S/elsewhere.cfg"'
+# verify r2 #3: the config of the clone can be read, has no key of the branch, and no header of its section either
+# (git config --get-regexp prints nothing for an empty header and for a file it cannot read alike)
+assert_eq "delete-branch under GIT_CONFIG: the branch's config section is gone from the clone, header included (#667)" "readable|0|0" \
+  "$(git -C "$C" config --local --list > /dev/null 2>&1 && echo readable || echo unreadable)|$(git -C "$C" config --local --get-regexp '^branch\.idd/7-x\.' 2>/dev/null | grep -c .)|$(grep -c -F '[branch "idd/7-x"]' "$(git -C "$C" rev-parse --git-path config)")"
+
 merged_run db-remote-absent
 git -C "$S/o/r.git" update-ref -d refs/heads/idd/7-x
 delete_branch

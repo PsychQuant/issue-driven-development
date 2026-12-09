@@ -1968,6 +1968,74 @@ for k in $(seq 1 "$STEPS"); do
 done
 assert_eq "a next ended after the move: such a point was found" "yes" "$FOUND"
 
+# spec-example: idd-all-rest / GIT_CONFIG does not move the writes of the helpers
+new git-config-env 5 9
+git -C "$T" config user.name "Tester At T"; git -C "$T" config remote.origin.fetch "+refs/heads/main:refs/remotes/origin/main"
+cp "$T/.git/config" "$S/t-config-before"
+GIT_CONFIG="$T/.git/config" run start --path PR --review no > /dev/null 2>&1
+assert_true "GIT_CONFIG at the config of T: start leaves that file as it was (#667)" 'cmp -s "$S/t-config-before" "$T/.git/config"'
+# verify r2 #2: after start, origin of T names another repository, so the URL next uses is the one the run stored
+STORED=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["origin"])' "$(state_file)")
+git -C "$T" remote set-url origin "$S/moved.git"; cp "$T/.git/config" "$S/t-config-before"
+assert_true "GIT_CONFIG at the config of T: setup — origin of T is no longer the URL the run stored" '[ -n "$STORED" ] && [ "$(git -C "$T" remote get-url origin)" != "$STORED" ]'
+OUT=$(GIT_CONFIG="$T/.git/config" run next 2> /dev/null); rc=$?
+assert_eq "GIT_CONFIG at the config of T: next exits 0 and hands out #5 (verify r1 #1)" "0|5" "$rc|$(printf '%s' "$OUT" | jget next)"
+assert_true "GIT_CONFIG at the config of T: the clone of #5 is there" '[ -d "$(dir_of 5)/.git" ]'
+assert_true "GIT_CONFIG at the config of T: next leaves that file as it was (#667)" 'cmp -s "$S/t-config-before" "$T/.git/config"'
+assert_eq "GIT_CONFIG at the config of T: the repository of the existing-work check has the URL of origin the run stored" "$STORED" "$(git --git-dir "$T/.claude/.idd/state/rest-check.git" config --get remote.origin.url 2>/dev/null)"
+assert_eq "GIT_CONFIG at the config of T: the clone of #5 has user.name of T" "Tester At T" "$(git -C "$(dir_of 5)" config --get user.name 2>/dev/null)"
+printf '[branch "x"]\n\tremote = origin\n' > "$S/elsewhere.cfg"; cp "$S/elsewhere.cfg" "$S/elsewhere-before"
+git init -q "$S/clone2"; git -C "$S/clone2" config branch.x.remote origin
+GIT_CONFIG="$S/elsewhere.cfg" python3 - "$PLUGIN/scripts" "$S/clone2" <<'GHREAD_PY'
+import os, sys
+scripts, d = sys.argv[1:3]
+sys.path.insert(0, os.path.join(scripts, "lib"))
+import ghread   # the run_cmd of close-stage.py
+ghread.run_cmd([ghread.GIT, "-C", d, "config", "--remove-section", "branch.x"])
+GHREAD_PY
+assert_true "GIT_CONFIG at another file: a git config write of the close stage leaves that file as it was" 'cmp -s "$S/elsewhere-before" "$S/elsewhere.cfg"'
+assert_eq "GIT_CONFIG at another file: and removes the section from the clone" "none" "$(git -C "$S/clone2" config --get branch.x.remote 2>/dev/null || echo none)"
+new git-config-read 5 9   # the read side (verify r1 #4): GIT_CONFIG names a file that has another user.name
+git -C "$T" config user.name "Tester At T"
+printf '[user]\n\tname = Someone Else\n' > "$S/other.cfg"; cp "$S/other.cfg" "$S/other-before"
+GIT_CONFIG="$S/other.cfg" run start --path PR --review no > /dev/null 2>&1
+OUT=$(GIT_CONFIG="$S/other.cfg" run next 2> /dev/null); rc=$?
+assert_eq "GIT_CONFIG at a file outside any repository: next exits 0 and hands out #5" "0|5" "$rc|$(printf '%s' "$OUT" | jget next)"
+assert_eq "GIT_CONFIG at a file outside any repository: the clone of #5 has the user.name of T, not the one of that file" "Tester At T" "$(git -C "$(dir_of 5)" config --get user.name 2>/dev/null)"
+assert_true "GIT_CONFIG at a file outside any repository: that file is as it was" 'cmp -s "$S/other-before" "$S/other.cfg"'
+
+# spec-example: idd-all-rest / every process the helpers start goes without GIT_CONFIG
+new spawn-sites 5
+# The scan is spawn_scan.py (its header has the closed list of what is allowed). Its stderr is kept apart from its
+# lines, so a warning of the interpreter is not read as a place that is not allowed (verify r2 #7).
+python3 "$HERE/spawn_scan.py" "$PLUGIN/scripts" > "$S/spawn-sites" 2> "$S/spawn-err"; rc=$?
+assert_eq "every process the helpers start: the scan ran" "0|" "$rc|$(cat "$S/spawn-err")"
+assert_true "every process the helpers start: the scan read rest-queue.py, close-stage.py and their lib modules, and found the calls" 'awk "/^modules/{ok = (\$2 >= 4 && \$4 >= 4)} END{exit !ok}" "$S/spawn-sites"'
+assert_eq "every process the helpers start: each call passes env=child_env(...) of lib/ghread.py or env=git_env() of lib/reststate.py, and no process starts another way (verify r1 #5, r2 #1)" "" "$(grep -v '^modules' "$S/spawn-sites")"
+# The scan fails closed (verify r2 #1, #5): each of these ways of starting a process, put into a copy of the helpers,
+# is reported. file|the lines appended to it
+spawn_case() { # label file lines → the scan of a copy of scripts/ with the lines appended to that file reports a place
+  rm -rf "$S/scripts-copy"; cp -R "$PLUGIN/scripts" "$S/scripts-copy"; rm -rf "$S/scripts-copy/tests"
+  printf '%b\n' "$3" >> "$S/scripts-copy/$2"
+  python3 "$HERE/spawn_scan.py" "$S/scripts-copy" > "$S/spawn-case" 2> "$S/spawn-case-err"
+  assert_true "the scan reports: $1" 'grep -q "^BAD " "$S/spawn-case" && [ ! -s "$S/spawn-case-err" ]'
+}
+spawn_case "os under another name" lib/reststate.py 'import os as _o\n_o.system("true")'
+spawn_case "subprocess under another name" lib/reststate.py 'sp = subprocess\nsp.run(["true"], env=git_env())'
+spawn_case "a function of subprocess under another name" lib/reststate.py 'R = subprocess.run\nR(["true"], env=git_env())'
+spawn_case "pty" lib/ghread.py 'import pty\npty.spawn("true")'
+spawn_case "from os import *" lib/ghread.py 'from os import *'
+spawn_case "a name imported from subprocess" lib/ghread.py 'from subprocess import run'
+spawn_case "a call without env=" rest-queue.py 'subprocess.run(["true"])'
+spawn_case "a git_env defined in another module" rest-queue.py 'def git_env():\n    return dict(os.environ)\nsubprocess.run(["true"], env=git_env())'
+spawn_case "a child_env that replaces the one of lib/ghread.py" rest-queue.py 'child_env = lambda *a: dict(os.environ)'
+spawn_case "getattr(os, \"system\")" close-stage.py 'getattr(os, "system")("true")'
+spawn_case "__import__" close-stage.py '__import__("subprocess").run(["true"])'
+spawn_case "os.execv" close-stage.py 'os.execv("/usr/bin/true", ["true"])'
+git init -q "$S/r3"; git -C "$S/r3" config x.y repo; printf '[x]\n\ty = elsewhere\n' > "$S/x.cfg"
+assert_eq "every process the helpers start: reststate._out with GIT_CONFIG at another file reads the repository's own value (verify r1 #6)" "repo" \
+  "$(GIT_CONFIG="$S/x.cfg" python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import reststate; print(reststate._out(["git", "-C", sys.argv[2], "config", "--get", "x.y"]))' "$PLUGIN/scripts/lib" "$S/r3")"
+
 # spec-example: idd-all-rest / init keeps the merge another session closes
 new init-keeps 5 9; begin; K=$(run_token); D=$(dir_of 5); init no > /dev/null 2>&1
 python3 -c 'import json,sys; sys.path.insert(0,sys.argv[3]); import reststate; json.dump({"status":"merged","pr":9,"answered_to":reststate.digest(sys.argv[2])},open(sys.argv[1],"w"))' "$D/.claude/.idd/state/idd-all-result-5.json" "$K" "$PLUGIN/scripts/lib"
