@@ -18,6 +18,7 @@ Files read (all optional unless the call needs them):
   login                the login `gh api user` answers (default tester)
   earlier-pr.json      what `gh pr view --json state,mergeCommit,mergedAt,headRefOid` answers (default: the call exits 1)
   pr-url               the URL `gh pr create` prints (default https://github.com/o/r/pull/77)
+  minimized.json       what the GraphQL query for isMinimized answers (default: not hidden), for close-stage.py gate
 Every call is appended to calls.log as one JSON array.
 """
 import json, os, sys
@@ -45,6 +46,8 @@ if argv[:2] == ["api", "graphql"]:
     query = field("query") or ""
     if query.count("{") != query.count("}"):   # a real gh would get a syntax error
         sys.stderr.write("fake gh: unbalanced GraphQL\n"); sys.exit(1)
+    if "isMinimized" in query:   # close-stage gate: is the report hidden
+        print(read("minimized.json", '{"data":{"node":{"isMinimized":false}}}')); sys.exit(0)
     if "issues(" not in query:
         sys.stderr.write("fake gh: unexpected GraphQL query\n"); sys.exit(1)
     nodes = json.loads(read("issues.json", "[]"))
