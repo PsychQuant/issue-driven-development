@@ -289,7 +289,7 @@ IDD 遵循「**深度整合 >> hard-coded**」原則（#209/#214）：生態系�
 | Apple Mail message | `che-apple-mail-mcp` | `get_email` + `list_attachments` + `save_attachment` | `claude plugin install che-apple-mail-mcp@<your-marketplace>` |
 | Apple Notes | `che-apple-notes-mcp` | `get_note` + 抽 inline 圖 | `claude plugin install che-apple-notes-mcp@<your-marketplace>` |
 
-替換 `<your-marketplace>` 為實際的 marketplace 名稱。沒裝對應 plugin 不會壞 IDD 核心流程,但該 source type 會被迫 fallback 到「使用者手動處理」模式 (#27 追蹤改為明確 fail-fast 報錯)。
+替換 `<your-marketplace>` 為實際的 marketplace 名稱。沒裝對應 plugin 不會壞 IDD 核心流程;但用到該 source type 時,`/idd-issue` 會在 Step 1 一開始就 **fail-fast** 中止並印出結構化安裝指引 (#27),不會退回「使用者手動處理」。
 
 > **不知道 `<your-marketplace>` 該填什麼?**
 >
