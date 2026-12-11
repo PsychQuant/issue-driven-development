@@ -40,6 +40,12 @@ An IDD skill is "in a spectra context" if **any** of these signals are true:
 If at least one signal fires → set `SPECTRA_BRIDGE_ACTIVE=1`. Otherwise, no bridge action.
 Open Spectra changes in the repository are **not** a signal (#502): they describe the repository, not where this call came from, so detection never runs `spectra`.
 
+### The topic
+
+Only two signals carry a topic: the `--resume-spectra` value, and the `topic` field of a bridge file whose `active_spectra_session` is `true`. The flag wins when both are present. A `--source` that mentions `spectra-discuss` carries none.
+
+When the bridge is on and the topic is empty, there is nothing to resume: the skill SHALL NOT write a bookmark and SHALL NOT emit the resume prompt. It prints one line instead, saying that the discussion context is kept when the call is repeated with `--resume-spectra="<topic>"` (#524). It never makes a topic up (Hard rule 4).
+
 ## Bookmark file (Step N before exit)
 
 When `SPECTRA_BRIDGE_ACTIVE=1`, before the skill exits, write `.claude/.idd/state/bridge.json`:
@@ -99,12 +105,12 @@ The block is **printable text** — not a tool call, not auto-invoked. The user 
 
 ## Skill responsibilities
 
-| Skill | Responsibility |
-|-------|----------------|
-| `idd-comment` | Detect (Step 0.7) + write bookmark + emit resume prompt (Step 7) |
-| `idd-issue` | Detect (Step 0.7) + write bookmark + emit resume prompt (Step 6) |
-| `idd-edit` | Same pattern, lower priority (rare to call mid-spectra) |
-| `idd-diagnose`, `idd-implement`, `idd-verify`, `idd-close` | Generally NOT called mid-spectra (those are full IDD flow). No bridge needed unless user explicitly passes `--resume-spectra`. |
+| Skill | Status | Responsibility |
+|-------|--------|----------------|
+| `idd-comment` | Implemented | Detect (Step 0.7) + write bookmark + emit resume prompt (Step 7) |
+| `idd-issue` | Not implemented yet | Planned: detect + write bookmark + emit resume prompt. The skill has no detection step today (#524) |
+| `idd-edit` | Not implemented yet | Planned: same pattern, lower priority (rare to call mid-spectra) |
+| `idd-diagnose`, `idd-implement`, `idd-verify`, `idd-close` | Not planned | Generally NOT called mid-spectra (those are full IDD flow). No bridge needed unless user explicitly passes `--resume-spectra`. |
 
 ## Hard rules
 
