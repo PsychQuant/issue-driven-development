@@ -18,6 +18,8 @@
 #     time alone on that Mac, and was cut off at the default with no failing check; the close-stage
 #     suite took 151 s on the GitHub runner on main and, with the rows of #478, was cut off at the
 #     default with no failing check)
+#   - lists every `SKIP ...` line a suite printed, under the table (#361): a suite that
+#     skipped a check still reads PASS, and PASS must not be read as "every check ran"
 #   - exit 0 iff every suite passed; 1 otherwise
 #
 # Env:
@@ -61,8 +63,9 @@ run_with_timeout() { # seconds cmd... — portable watchdog (macOS has no coreut
 # users can write to. `mktemp -d` gives a fresh directory only this user can read.
 LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/idd-suites.XXXXXX")" || { echo "✗ could not create a log directory" >&2; exit 2; }
 
-TOTAL=0; FAILED=0
+TOTAL=0; FAILED=0; SKIPPED=0
 declare -a ROWS=()
+declare -a SKIPS=()
 shopt -s nullglob
 for t in "$TESTS_DIR"/*/test.sh; do
   name="$(basename "$(dirname "$t")")"
@@ -80,7 +83,19 @@ for t in "$TESTS_DIR"/*/test.sh; do
     if [ "$rc" -ge 124 ]; then verdict="TIMEOUT(${secs}s)"; else verdict="FAIL(rc=$rc)"; fi
   fi
   dur=$(( $(date +%s) - start ))
-  ROWS+=("$(printf '%-32s %-14s %3ss' "$name" "$verdict" "$dur")")
+  # A check a suite skipped (#361). Suites announce one with a line that starts with SKIP,
+  # after optional indentation or a list dash, e.g. the live schema check of
+  # blocked-by-mutation without IDD_LIVE_GH=1. The log of a passing suite is never shown,
+  # so without this the summary said PASS and nothing else. Read here, while the log exists.
+  nskip=0
+  while IFS= read -r skipline; do
+    nskip=$((nskip + 1))
+    SKIPS+=("$name: $skipline")
+  done < <(sed -n 's/^[[:space:]]*\(-[[:space:]]\{1,\}\)\{0,1\}\(SKIP[[:space:]].*\)$/\2/p' "$LOG_DIR/$name.log" 2>/dev/null)
+  SKIPPED=$((SKIPPED + nskip))
+  note=""
+  [ "$nskip" -gt 0 ] && note="  ($nskip skipped)"
+  ROWS+=("$(printf '%-32s %-14s %3ss%s' "$name" "$verdict" "$dur" "$note")")
   # surface the tail of failing suites immediately (CI log ergonomics)
   [ "$rc" -ne 0 ] && { echo "── $name output tail ──"; tail -15 "$LOG_DIR/$name.log"; echo; }
 done
@@ -88,6 +103,10 @@ shopt -u nullglob
 
 echo "══════ run-all-tests summary ══════"
 printf '%s\n' "${ROWS[@]:-"(no suites found)"}"
+if [ "$SKIPPED" -gt 0 ]; then
+  echo "── skipped checks: $SKIPPED (a PASS above does not cover these) ──"
+  printf '%s\n' "${SKIPS[@]}"
+fi
 echo "───────────────────────────────────"
 echo "suites: $TOTAL, failed: $FAILED"
 # The logs are kept when something failed, which is when they are read; a run where every
