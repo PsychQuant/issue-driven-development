@@ -32,19 +32,23 @@ When a SHALL-tier filing checkpoint site surfaces tangential discoveries, the sk
 1. Surface candidate list (with proposed title + type + labels per Section 2 heuristic)
 2. Print: "Filing N candidates as P3 follow-ups (per IC_R011 default-flip, v2.72.0+):"
    - List each candidate with its proposed title + 1-line description
-3. Loop `gh issue create` per candidate (sequential, NOT batched — each issue gets its own audit line)
+3. Loop `gh-egress.sh create` per candidate (sequential, NOT batched — each issue gets its own audit line). Each title and body goes through the privacy self-review first (Section 1.2); never raw `gh issue create` (#202, #483)
 4. PATCH originating comment with audit-trail block (Section 4 format)
 ```
 
 ### 1.2 Filing command (literal `gh` invocation)
 
 ```bash
-gh issue create \
+# egress via the privacy-scrubbing choke-point wrapper (#202) — never raw `gh issue create` (#483)
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create \
   --repo "$GITHUB_REPO" \
   --title "[$type] $description (mid-{stage} tangential from #$NNN)" \
   --body "$BODY_WITH_SOURCE_LINK" \
-  --label "$type,confidence:confirmed,priority:P3"
+  --label "$type,confidence:confirmed,priority:P3" \
+  --scrub-attested "$SCRUB_LEVEL"
 ```
+
+Before this call the title and the body MUST pass the privacy self-review in [`rules/privacy-scrubbing.md`](../rules/privacy-scrubbing.md). `$SCRUB_LEVEL` is the level that review resolved for `$GITHUB_REPO` (`enforce` | `warn` | `light`); it states that the review was done, it does not skip it. The wrapper refuses to dispatch without `--scrub-attested`. A follow-up filed by an unattended run gets the same review: nobody is there to read the body before it is public (#483). When the body mentions someone, complete [`rules/tagging-collaborators.md`](../rules/tagging-collaborators.md) and add `--mention-attested login1,login2`.
 
 Issue body MUST include the canonical **Source footer** (see Section 7) for traceability.
 

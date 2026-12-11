@@ -71,4 +71,29 @@ for sk in idd-comment idd-diagnose idd-implement idd-verify idd-close idd-update
   assert_output_grep "$sk: cites privacy-scrubbing rule for \$SCRUB_LEVEL" "privacy-scrubbing" "$SK/$sk/SKILL.md"
 done
 
+# ── #483: the follow-up filing procedure (IC_R011) files through the wrapper ──
+# references/ic-r011-checkpoint.md is the creation procedure that idd-diagnose, idd-plan, idd-implement, idd-issue
+# and idd-verify follow for follow-up issues. Its Section 1.2 command was a raw `gh issue create`, so a follow-up
+# filed by the book skipped the attestation gate and the mechanical nets.
+IC="$PLUGIN_ROOT/references/ic-r011-checkpoint.md"
+# The fenced block under the 1.2 heading, without comment lines.
+IC_CMD="$HERE/.ic-r011-cmd.$$"
+trap 'rm -f "$IC_CMD"' EXIT
+awk '
+  /^### 1\.3 / { exit }
+  /^### 1\.2 / { insec = 1; next }
+  insec && /^```/ { fenced = !fenced; next }
+  insec && fenced && $0 !~ /^[[:space:]]*#/ { print }
+' "$IC" > "$IC_CMD"
+assert_output_grep "ic-r011 §1.2: the filing command is found" "create" "$IC_CMD"
+assert_output_grep "ic-r011 §1.2: files via gh-egress.sh create" 'scripts/gh-egress.sh" create' "$IC_CMD"
+assert_output_grep "ic-r011 §1.2: carries a scrub attestation" '--scrub-attested "$SCRUB_LEVEL"' "$IC_CMD"
+refute_output_grep "ic-r011 §1.2: the raw gh issue create call is gone" "gh issue create" "$IC_CMD"
+assert_output_grep "ic-r011 §1.2: keeps the P3 follow-up labels" '--label "$type,confidence:confirmed,priority:P3"' "$IC_CMD"
+assert_output_grep "ic-r011 §1.2: cites the privacy-scrubbing rule for \$SCRUB_LEVEL" "rules/privacy-scrubbing.md" "$IC"
+refute_output_grep "ic-r011 §1.1: the procedure no longer loops raw gh issue create" 'Loop `gh issue create`' "$IC"
+assert_output_grep "ic-r011 §1.1: the procedure loops gh-egress.sh create" 'Loop `gh-egress.sh create`' "$IC"
+# The wrapper has to accept the verb the procedure now names.
+assert_output_grep "gh-egress.sh documents the create verb" "gh-egress.sh <create|" "$PLUGIN_ROOT/scripts/gh-egress.sh"
+
 print_summary "gh-egress-rollout (#226)"
