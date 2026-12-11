@@ -323,7 +323,20 @@ h a5uf finish --run "$RUN"
 N288="$(body_of comment-288.json)"
 assert_eq "one visible line after two corrections" "1" "$(printf '%s\n' "$N288" | grep -c '^_更正於 ')"
 assert_grep "the new visible line is the one kept" "_更正於 ${TODAY}：two_" "$N288"
-assert_eq "the first backup id stays once" "1" "$(printf '%s\n' "$N288" | grep -c "$FIRST_ID")"
+# count_backup_id <body> <id> → the number of lines whose backup-id is exactly <id>. The closing quote is part of
+# the match: a second correction of the same target in the same second gets "<id>-2", which contains <id>, and
+# counting lines that merely contain <id> then gave 2 (#534; it failed in CI whenever both landed in one second).
+count_backup_id() { printf '%s\n' "$1" | grep -cF -- "backup-id=\"$2\""; }
+assert_eq "the first backup id stays once" "1" "$(count_backup_id "$N288" "$FIRST_ID")"
+# The same count on two markers whose ids differ only by the sequence number, which is what two corrections in
+# one second leave behind. This does not depend on when the two corrections above ran.
+SAME_SEC_ID="comment-288-20261113T020301Z"
+SAME_SEC_BODY="right text
+<!-- idd:edit mode=\"correct\" backup-id=\"$SAME_SEC_ID\" date=\"2026-11-13\" -->
+<!-- idd:edit mode=\"correct\" backup-id=\"$SAME_SEC_ID-2\" date=\"2026-11-13\" -->"
+assert_eq "two ids from the same second: the first is counted once (#534)" "1" "$(count_backup_id "$SAME_SEC_BODY" "$SAME_SEC_ID")"
+assert_eq "two ids from the same second: the second is counted once (#534)" "1" "$(count_backup_id "$SAME_SEC_BODY" "$SAME_SEC_ID-2")"
+assert_eq "the old count, lines that contain the id, gave 2 for that body (#534)" "2" "$(printf '%s\n' "$SAME_SEC_BODY" | grep -c "$SAME_SEC_ID")"
 assert_eq "two correct markers: the carried one and the new one" "2" "$(printf '%s\n' "$N288" | grep -c 'idd:edit mode="correct"')"
 
 echo "A5r9. round 9: the edges of the trailing group"
