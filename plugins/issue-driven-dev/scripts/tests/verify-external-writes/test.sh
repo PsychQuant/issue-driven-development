@@ -160,7 +160,7 @@ require "...and non-empty" bash -c '[ -n "$0" ]' "$EW_LIST"
 # rather than on a bare mention is what separates a writer from the collector's
 # own comment table; the first cut excluded `idd-verify/SKILL.md` wholesale
 # instead, which also excluded a GENUINE writer (idd-verify emits
-# `### Follow-up Findings Filed` into its own report) and failed on it.
+# `### Follow-up Findings Filed` as a comment of its own) and failed on it.
 writers_of() {  # $1 = section name
   grep -rl --include='*.md' -- "Audit trail target" "$PLUGIN/skills" 2>/dev/null \
     | while IFS= read -r f; do
@@ -184,6 +184,17 @@ while IFS= read -r sec; do
 done <<EW_SECTIONS_LIST
 $EW_LIST
 EW_SECTIONS_LIST
+
+# #592: the list comment above EW_SECTIONS says where each heading is written, and
+# a model that keeps only that line follows it. For `Follow-up Findings Filed` it
+# said "verify report", against Step 5b (a comment of its own): a report that
+# carries the section, or is edited to add or drop it, is unparseable to the gate.
+FU_LINE=$(printf '%s\n' "$MD" | grep -E '^#[[:space:]]+### Follow-up Findings Filed[[:space:]]+idd-verify' | head -1)
+require "the heading list has a line for Follow-up Findings Filed" bash -c '[ -n "$0" ]' "$FU_LINE"
+refute_grep_re "#592: that line does not send it into the verify report" '→[[:space:]]*verify report' "$FU_LINE"
+assert_grep "#592: that line says a separate comment" '獨立 comment' "$FU_LINE"
+assert_grep "#592: Step 5b's Audit trail target says a separate comment too" \
+  '**Audit trail target**: `### Follow-up Findings Filed (v2.72.0+ #148)`，**另貼一則獨立 comment**' "$MD"
 
 # THE CONVERSE, which is the direction that actually finds things: every section
 # some skill DECLARES must appear in the collector. Without it the test only
