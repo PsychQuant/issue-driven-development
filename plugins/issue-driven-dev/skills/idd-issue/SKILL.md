@@ -113,7 +113,7 @@ TaskCreate(name="attach_images", description="上傳圖片到 attachments releas
 TaskCreate(name="create_milestone", description="來源為文件時自動建立 milestone 並指派(見 Step 4.5)")
 TaskCreate(name="clarity_surface", description="Step 4.6: delegate to /idd-clarify $NEW_ISSUE_NUMBER per IC clarity axis (skip in --multi-finding mode); failure → emit 'deferred' placeholder block + continue to Step 4.7 (per #135 v4 composable primitive design)")
 TaskCreate(name="linked_context_sister_sweep", description="Step 4.7: scan body draft + linked attachments + recent session conversation for sibling-concern markers (also / additionally / 另外 / 順便 / etc); if hits AskUserQuestion 3-option per canonical references/ic-r011-checkpoint.md; PATCH just-created issue body with `### Linked-Context Siblings Filed` audit trail (advisory, non-blocking, per IC_R011 #529)")
-TaskCreate(name="tag_baseline", description="Step 3.6 (#85): if config auto_tag.enabled (default on), tag idd-{N}-baseline at the local default-branch HEAD (rollback anchor) + git push push_remote. Idempotent (tag exists → skip + note); graceful-skip on push failure (never abort). Skip when auto_tag.enabled=false.")
+TaskCreate(name="tag_baseline", description="Step 3.6 (#85): if config auto_tag.enabled (default on), tag idd-{N}-baseline at the commit the remote default branch points to (fetched; never the local HEAD, #628) (rollback anchor) + git push push_remote. Idempotent (tag exists → skip + note); graceful-skip on push failure (never abort). Skip when auto_tag.enabled=false.")
 TaskCreate(name="report_and_stop", description="回報 issue number/URL(group 模式列全部 + cross-link),停下等使用者決定下一步")
 ```
 
@@ -1025,7 +1025,7 @@ AskUserQuestion:
 
 ### Step 3.6: Baseline auto-tag（rollback anchor，v2.94.0+，#85）
 
-Issue 建立成功、拿到 `$NUMBER` 之後，`tag_baseline` step 在當前 repo 打一個 **rollback baseline** tag，標記「issue 開案當下的 main HEAD」，方便日後一秒切回開工前的乾淨狀態（`git checkout idd-{N}-baseline`），不用記 commit hash。
+Issue 建立成功、拿到 `$NUMBER` 之後，`tag_baseline` step 在當前 repo 打一個 **rollback baseline** tag，標記「issue 開案當下**遠端**預設分支所指的 commit」（#628：不是本機的 HEAD），方便日後一秒切回開工前的乾淨狀態（`git checkout idd-{N}-baseline`），不用記 commit hash。
 
 **Config gate（預設 on，可 opt-out）** — 讀 walked-up config 的 `auto_tag`（schema 見 [`references/config-protocol.md`](../../references/config-protocol.md#auto_tag-field)）：
 
@@ -1046,12 +1046,31 @@ DEFAULT_BRANCH=$(gh repo view "$GITHUB_REPO" --json defaultBranchRef -q .default
 if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
     echo "→ $TAG already exists — skip (idempotent)"
 else
-    # baseline = the LOCAL default-branch HEAD (where main was when the issue opened)
-    git tag "$TAG" "$DEFAULT_BRANCH" && git push "$PUSH_REMOTE" "$TAG" \
-        && echo "→ tagged $TAG at $DEFAULT_BRANCH HEAD + pushed to $PUSH_REMOTE" \
-        || echo "⚠ auto_tag baseline: git tag/push failed (fork / no push permission / rejected) — graceful-skip, continuing"
+    # #628: baseline = the commit the REMOTE default branch points to now, read by a fetch.
+    # A tag on the local branch would make `git push <remote> <tag>` upload every local commit the remote
+    # does not have yet: opening an issue would publish work nobody chose to push.
+    REMOTE_REF="refs/remotes/$PUSH_REMOTE/$DEFAULT_BRANCH"
+    if [ -n "$DEFAULT_BRANCH" ] \
+       && git fetch -q "$PUSH_REMOTE" "+refs/heads/$DEFAULT_BRANCH:$REMOTE_REF" 2>/dev/null \
+       && BASE_SHA=$(git rev-parse -q --verify "$REMOTE_REF^{commit}"); then
+        if git tag "$TAG" "$BASE_SHA" && git push "$PUSH_REMOTE" "$TAG"; then
+            echo "→ tagged $TAG at $PUSH_REMOTE/$DEFAULT_BRANCH ($BASE_SHA) + pushed to $PUSH_REMOTE"
+            # Say so when the local branch has commits the baseline does not include.
+            AHEAD=$(git rev-list --count "$BASE_SHA..refs/heads/$DEFAULT_BRANCH" 2>/dev/null || echo "")
+            case "$AHEAD" in
+                ''|0) ;;
+                *) echo "  ℹ local $DEFAULT_BRANCH is $AHEAD commit(s) ahead of $PUSH_REMOTE/$DEFAULT_BRANCH: the baseline does not include them, and they were not pushed" ;;
+            esac
+        else
+            echo "⚠ auto_tag baseline: git tag/push failed (fork / no push permission / rejected) — graceful-skip, continuing"
+        fi
+    else
+        echo "⚠ auto_tag baseline: could not read $PUSH_REMOTE/$DEFAULT_BRANCH from the remote — no tag (graceful-skip, continuing)"
+    fi
 fi
 ```
+
+**為什麼打在遠端的 commit，不打在本機 HEAD（#628）**：`git push <remote> <tag>` 會把 tag 指向的 commit 和它所有的祖先一起上傳。本機預設分支領先遠端時（有還沒推送的 commit），把 tag 打在本機 HEAD 再推，等於開一張 issue 就把那些 commit 公開。所以先 fetch，tag 打在 `refs/remotes/<push_remote>/<default>`：推送這個 tag 不會帶上任何遠端還沒有的 commit。這也是 skill-best-practices Practice 8 把 baseline tag 列為「做完回報、不必先問」的前提。本機領先時，輸出會多一行說明 baseline 不含本機多出來的 commit；fetch 失敗（離線、remote 沒有這個分支）就不打 tag，不退回本機 HEAD。
 
 **鐵律 — graceful-skip，never abort**：tag 或 push 失敗（fork 無 push 權限、remote reject、default-branch 解析失敗等）**只 warn，絕不 abort** `idd-issue`（per IDD warn-continue pattern）。tag 是便利 checkpoint，不是 issue 建立的成敗條件。fork-aware：tag 打在當前 cwd 的 repo（Step 0.5 解析結果），push 到 `push_remote`（預設 `origin`）。intermediate step（diagnose / plan / implement）不 tag；phase-level tag 留手動。
 
