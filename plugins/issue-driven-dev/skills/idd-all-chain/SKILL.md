@@ -443,8 +443,11 @@ while [ ${#QUEUE[@]} -gt 0 ]; do
     break
   fi
 
-  CURRENT="${QUEUE[0]}"
+  # >>> queue-pop
+  # #606: zsh arrays start at 1, so ${QUEUE[0]} is empty there; the slice gives the front element in bash and zsh
+  CURRENT="${QUEUE[@]:0:1}"
   QUEUE=("${QUEUE[@]:1}")   # pop front (same for both DFS and BFS — only push semantics differ)
+  # <<< queue-pop
   CURRENT_ROOT="${ROOT_ID_MAP[$CURRENT]}"
 
   # If the issue's owning root has already FAILed (Q4 Option C: per-root halt),
