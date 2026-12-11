@@ -48,7 +48,7 @@ assert_exit "suite timeout file never lowers the limit → 0" 0 $?
 # that counts the limit must stop when the suite ends, not run on to the limit. PATH here
 # holds the tools the runner and the stand-in suites use, and no `timeout`.
 NT="$W/no-timeout-bin"; mkdir -p "$NT"
-for tool in bash sh sleep date basename dirname tr tail cat ps grep kill env printf; do
+for tool in bash sh sleep date basename dirname tr tail cat ps grep kill env printf mktemp rm rmdir; do
   src="$(command -v "$tool" 2>/dev/null)"
   case "$src" in /*) ln -s "$src" "$NT/$tool" ;; esac
 done
