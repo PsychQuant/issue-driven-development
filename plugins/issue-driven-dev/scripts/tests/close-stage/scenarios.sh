@@ -237,6 +237,12 @@ for body in "after merge run /idd-close #7" "fixes o/r#5" "Resolves: https://git
 done
 pr_scenario title; pr_fixture "$SHA" "login bug, fixes #3"; run_stage
 stop_case "a PR title that would close another issue" "guardrail 4"
+# #630: the fixture's report must count for a run that starts later, however long the machine takes between
+# writing the report and `init` (under load that gap went past the old 5 s stamp and this file's checks failed at guardrail 1).
+new_scenario late-init; git -C "$C" checkout -q -b idd/7-x; work_commit "feat: thing (#7)"
+pr_fixture "$SHA"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; sleep 6; init_state PR; run_stage
+assert_eq "a run that starts 6 s after the fixture wrote its report: merged" "merged" "$(printf '%s' "$OUT" | field status)"
+assert_eq "a run that starts 6 s after the fixture wrote its report: one merge call" "1" "$(merged_calls)"
 pr_scenario mergefail; echo 1 > "$S/gh/merge.rc"; echo '{"state": "OPEN", "mergeCommit": null}' > "$S/gh/after-merge-1.json"; run_stage
 assert_eq "gh pr merge fails: stopped" "stopped" "$(printf '%s' "$OUT" | field status)"
 assert_grep "gh pr merge fails: reason" "reads OPEN" "$(printf '%s' "$OUT" | field reason)"
