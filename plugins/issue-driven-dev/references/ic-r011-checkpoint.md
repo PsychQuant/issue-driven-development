@@ -166,16 +166,18 @@ Each skill PATCHes its own primary comment to add an audit-trail section after t
 
 ### 4.1 Per-skill heading conventions
 
-| Skill | Audit section heading | Where it lives |
-|---|---|---|
-| `/idd-plan` | `### Tangential Observations (filed mid-plan, v2.42.0+ #524)` | Implementation Plan comment |
-| `/idd-implement` | `### Sister Bugs Filed (mid-impl, v2.44.0+ #526)` | Implementation Complete comment |
-| `/idd-close` | `### Closing Follow-ups Filed (v2.45.0+ #527)` | Closing summary comment |
-| `/idd-diagnose` | `### Sister Concerns Filed (mid-diagnose, v2.47.0+ #528)` | Diagnosis comment |
-| `/idd-issue` | `### Linked-Context Siblings Filed (v2.48.0+ #529)` | New issue body |
-| `/idd-verify` | `### Follow-up Findings Filed (v2.72.0+ #148)` | 獨立 comment（不編輯 verify report，#392） |
-| `/spectra-discuss` | `### Tangential Observations (post-discuss, v1.1.0+ #530)` | Discussion artifact |
-| `/spectra-propose` | `### Tangential Observations (post-propose, v1.1.0+ #530)` | Proposal artifact |
+| Skill | Audit section heading | Since | Where it lives |
+|---|---|---|---|
+| `/idd-plan` | `### Tangential Observations (filed mid-plan)` | v2.42.0 | Implementation Plan comment |
+| `/idd-implement` | `### Sister Bugs Filed (mid-impl)` | v2.44.0 | Implementation Complete comment |
+| `/idd-close` | `### Closing Follow-ups Filed` | v2.45.0 | Closing summary comment |
+| `/idd-diagnose` | `### Sister Concerns Filed (mid-diagnose)` | v2.47.0 | Diagnosis comment |
+| `/idd-issue` | `### Linked-Context Siblings Filed` | v2.48.0 | New issue body |
+| `/idd-verify` | `### Follow-up Findings Filed` | v2.72.0 | 獨立 comment（不編輯 verify report，#392） |
+| `/spectra-discuss` | `### Tangential Observations (post-discuss)` | v1.1.0 | Discussion artifact |
+| `/spectra-propose` | `### Tangential Observations (post-propose)` | v1.1.0 | Proposal artifact |
+
+**The heading carries no version and no issue number** (#511). It is written into a comment or an issue body in the user's repo, and GitHub reads `#N` there as that repo's issue N: the comment would link an unrelated issue and add a mention to its timeline. Version and origin notes belong in this file and in each SKILL.md, outside the heading. Readers match these headings by their leading words (`idd-verify` collects them by prefix), so a comment posted with an older, longer heading is still read.
 
 ### 4.2 Uniform contents — 6 literal audit string formats
 
