@@ -555,7 +555,7 @@ echo "  3) 全部存好後告訴我「ok」，skill 會接手 upload + 嵌入 is
 
 ```bash
 sanitize_title() {
-  local raw="$1"
+  local raw="${1}"
   echo "$raw" \
     | tr -cd '[:print:]\t ' \
     | tr -s '\t ' ' ' \
@@ -590,7 +590,7 @@ TAG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/idd-tagging-XXXXXX") || {
 # route into the same silent pass (missing file, missing value, now a swallowed
 # signal); this one dies the way the sender asked.
 idd_tag_cleanup() { rm -rf "$TAG_DIR"; }
-idd_tag_on_signal() { sig="$1"; idd_tag_cleanup; trap - "$sig"; kill -s "$sig" $$; }
+idd_tag_on_signal() { sig="${1}"; idd_tag_cleanup; trap - "$sig"; kill -s "$sig" $$; }
 trap idd_tag_cleanup EXIT
 for sig in HUP INT TERM; do
   # shellcheck disable=SC2064  — $sig must expand NOW, one handler per signal
@@ -975,9 +975,9 @@ AskUserQuestion:
 **#142 Safeguard 2 — Pre-add existence check**（`--add-label` 路徑，label 已存在的假設要先驗）。`gh issue edit --add-label X` 對不存在的 label 行為 inconsistent（有時 error、有時 server-side 用 default 白色 silently auto-create），故 add 前先讀：
 
 ```bash
-label_exists() { # $1=name — exact-match probe（--search 是 fuzzy，靠 grep -qx 收斂成精確比對，
+label_exists() { # ${1}=name — exact-match probe（--search 是 fuzzy，靠 grep -qx 收斂成精確比對，
                  # 且不把 name 裸插進 jq 表達式 → 對含引號的 custom label 名也安全）
-  gh label list --repo "$REPO" --search "$1" --json name --jq '.[].name' | grep -qx "$1"
+  gh label list --repo "$REPO" --search "${1}" --json name --jq '.[].name' | grep -qx "${1}"
 }
 # 只對非 default-set label 跑（discussion / epic / custom）；bug/feature/refactor/docs 是 repo 預設，跳過。
 if label_exists "$LABEL_NAME"; then
@@ -1784,7 +1784,7 @@ if [ -z "${JSONL_GITIGNORE_DECISION:-}" ]; then
       #                               — all fixable by writing the 5-line carve-out block into root
       #                               `.gitignore` (the `!.claude` parent re-include neutralizes any
       #                               outer source via git's last-matching rule).
-      SOURCE_FILE=$(printf '%s\n' "$IGNORE_SOURCE" | awk -F: '{print $1}')
+      SOURCE_FILE=$(printf '%s\n' "$IGNORE_SOURCE" | awk -F: '{print $(1)}')
       IS_NESTED_GITIGNORE=false
       # ORDER MATTERS (per /idd-verify --pr 71 round 5 P1.2): the `*/.gitignore`
       # glob matches absolute paths like `/Users/X/.config/git/ignore` when
@@ -1927,15 +1927,15 @@ case "$JSONL_GITIGNORE_DECISION" in
                || line == ".claude/.idd/*" \
                || line == "!.claude/.idd/issue-runs")
         }
-        $0 == marker { skip = 1; state = 1; next }
+        $(0) == marker { skip = 1; state = 1; next }
         skip && state == 1 {
-          if ($0 ~ /^#/) { next }
-          if (is_block_pattern($0)) { state = 2; next }
+          if ($(0) ~ /^#/) { next }
+          if (is_block_pattern($(0))) { state = 2; next }
           skip = 0
         }
         skip && state == 2 {
-          if ($0 == "!.claude/.idd/issue-runs") { skip = 0; next }
-          if (is_block_pattern($0)) { next }
+          if ($(0) == "!.claude/.idd/issue-runs") { skip = 0; next }
+          if (is_block_pattern($(0))) { next }
           skip = 0
         }
         { print }
@@ -2139,7 +2139,7 @@ verbatim source ─────┤   (CAUTION banner above schema)
 
 ```bash
 sanitize_source_label() {
-  local raw="$1"
+  local raw="${1}"
   # v2.67.0+ #75 F2 — UTF-8-safe sanitization.
   #
   # CORRECTNESS: `tr -d '\200-\237'` operates at the BYTE level and would mangle

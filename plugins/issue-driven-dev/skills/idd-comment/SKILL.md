@@ -205,7 +205,7 @@ TAG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/idd-tagging-XXXXXX") || {
 # route into the same silent pass (missing file, missing value, now a swallowed
 # signal); this one dies the way the sender asked.
 idd_tag_cleanup() { rm -rf "$TAG_DIR"; }
-idd_tag_on_signal() { sig="$1"; idd_tag_cleanup; trap - "$sig"; kill -s "$sig" $$; }
+idd_tag_on_signal() { sig="${1}"; idd_tag_cleanup; trap - "$sig"; kill -s "$sig" $$; }
 trap idd_tag_cleanup EXIT
 for sig in HUP INT TERM; do
   # shellcheck disable=SC2064  — $sig must expand NOW, one handler per signal

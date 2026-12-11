@@ -1055,7 +1055,7 @@ fi
 # captured in Step 4 ($CLOSING_COMMENT_ID). All silent-skip and prompt-resolution
 # paths in this step call this helper, so define it FIRST.
 patch_closing_comment_append() {
-  local append_block="$1"
+  local append_block="${1}"
   local existing
   existing=$(gh api "/repos/${GITHUB_REPO}/issues/comments/${CLOSING_COMMENT_ID}" -q .body 2>/dev/null) || {
     echo "WARN: gh api fetch failed for comment $CLOSING_COMMENT_ID — audit trail PATCH skipped" >&2
@@ -1081,7 +1081,7 @@ patch_closing_comment_append() {
 # (called AFTER is_plugin_marketplace_member returned true; required for SKILL_NAME
 # composition `/plugin-tools:plugin-update <plugin-name>`)
 resolve_plugin_name() {
-  local repo_root="$1"
+  local repo_root="${1}"
   local resolved_root
   resolved_root=$(cd "$repo_root" 2>/dev/null && pwd -P) || resolved_root="$repo_root"
   local current="$resolved_root"
@@ -1113,7 +1113,7 @@ resolve_plugin_name() {
 
 # is_plugin_marketplace_member — walk-up scan for marketplace.json listing this repo
 is_plugin_marketplace_member() {
-  local repo_root="$1"
+  local repo_root="${1}"
   local resolved_root
   resolved_root=$(cd "$repo_root" 2>/dev/null && pwd -P) || resolved_root="$repo_root"
   local current="$resolved_root"
@@ -1145,7 +1145,7 @@ is_plugin_marketplace_member() {
 
 # has_binary_wrapper — scan bin/*.sh for GitHub release patterns (line-agnostic)
 has_binary_wrapper() {
-  local repo_root="$1"
+  local repo_root="${1}"
   local bin_dir="$repo_root/bin"
   [ -d "$bin_dir" ] || { echo "false"; return; }
   local pattern='gh release download|gh api[[:space:]]+.*/releases|api\.github\.com/.*/releases|github\.com/.*/releases/(download|tags|latest)'
@@ -1161,7 +1161,7 @@ has_binary_wrapper() {
 
 # infer_distribution_type — orchestrator returning plugin/mcp/cli/plugin+mcp/plugin+cli/n/a
 infer_distribution_type() {
-  local repo_root="$1"
+  local repo_root="${1}"
   local is_plugin=$(is_plugin_marketplace_member "$repo_root")
   local has_wrapper=$(has_binary_wrapper "$repo_root")
   local binary_kind=""

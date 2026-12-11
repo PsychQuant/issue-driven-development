@@ -227,7 +227,7 @@ checkbox 的檔案」，樹內不出現任何外部工具的目錄名。
 ```bash
 RAW="$TASKS_FILE"                      # 訊息要印**使用者給的**值，不是解析後的
 refuse() { printf '✗ --tasks-file 拒絕採用：%s\n    給定路徑：%s\n    當前 toplevel：%s\n' \
-             "$1" "$RAW" "${TOP:-<無法解析>}" >&2; TASKS_FILE=""; }
+             "${1}" "$RAW" "${TOP:-<無法解析>}" >&2; TASKS_FILE=""; }
 
 # (1) toplevel 解析失敗 → **fail-closed**。少了這一步，TOP="" 會讓 pattern 變成
 #     `/*`，任何絕對路徑都通過——圍籬整個失效。
