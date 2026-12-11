@@ -90,6 +90,14 @@ Implementation Plan 留言（Plan tier 由 `idd-plan` 貼，Simple 由 `idd-impl
 - 輕量形式（Simple 與 Plan tier 都用；有核准這一步的 run 在核准之後才 propose）：不做 discuss、不寫 design，只寫短的 proposal、spec delta 與 tasks。
 - 每一條新增或改到的 requirement 至少一個 `##### Example:`，標題在該 capability 裡唯一；寫不出檢查的，寫一行 `No executable check:` 加理由。
 - tasks 裡每個 Example 對應一個測試 task，測試檔要帶標記 `spec-example: <capability> / <Example title>`。
+- 要替 requirement 改名時，照 Spectra 3.0.0 會套用的寫法（#617）：delta 的 `## RENAMED Requirements` 底下，名稱**不包反引號**，`TO:` 縮排兩格、接在 `FROM:` 那一項底下：
+
+  ```markdown
+  - FROM: ### Requirement: 舊名
+    TO: ### Requirement: 新名
+  ```
+
+  名稱包了反引號時 `spectra validate` 照樣通過、沒有警告，`spectra archive` 卻回報 `renamed: 0`：主規格的標題沒變，也沒有錯誤訊息。同一個 delta 又用 `## MODIFIED Requirements` 改這一條時，MODIFIED 底下寫**舊名**；寫新名的話 validate 會警告宣告的 MODIFIED 比套用的多。
 
 標記也可以在 submodule 的已追蹤檔案裡，讀的是主 repo 記錄的 commit；搜尋 submodule 需要 git 2.45 或更新版本。檢查時 submodule 要已經取出，否則找不到標記的 Example 會讓檢查回 `error`。
 標記在 submodule 時，檢查前先跑 `git submodule update --init --recursive`；這會連到該分支的 `.gitmodules`、以及它為各 submodule 記錄的 commit 裡的 `.gitmodules` 所指定的位址，並把抓到的內容取出到工作樹；只在信任該分支與它記錄的 commit 時執行。部分 clone 的 submodule 必須先備齊記錄的 commit 所需的物件，因為檢查不會抓取物件。樹裡記成 submodule、`.gitmodules` 卻沒有對應項目的路徑無法取出，必須補上對應項目，或從樹裡移除該路徑。
