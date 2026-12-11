@@ -81,4 +81,42 @@ assert_exit "#518: passing run → 0" 0 $?
 assert_grep "#518: a passing run says its logs were removed" "logs: removed (every suite passed)" "$(cat "$W/o518c")"
 assert_eq "#518: a passing run leaves no log directory behind" "$BEFORE" "$(ls -d "$TMPDIR"/idd-suites.* 2>/dev/null | wc -l | tr -d ' ')"
 
+# #361: a SKIP line printed by a suite shows in the summary, pass or fail.
+mkdir -p "$W/t361"
+mk361() { mkdir -p "$W/t361/$1"; printf '#!/usr/bin/env bash\n%s\n' "$2" > "$W/t361/$1/test.sh"; }
+mk361 skippy 'echo "  ✓ a check that ran"
+echo "SKIP live schema check (set SOME_VAR=1 to run it)"
+echo "  SKIP #9: indented reason"
+echo "  - SKIP dashed reason"
+echo "this line mentions SKIP in the middle"
+echo "SKIPPED is another word"
+echo "NOSKIP either"
+exit 0'
+mk361 plain 'echo "  ✓ nothing skipped here"; exit 0'
+IDD_TESTS_DIR="$W/t361" bash "$AGG" > "$W/o361a" 2>&1
+assert_exit "#361: skipped checks do not change the exit code → 0" 0 $?
+O361="$(cat "$W/o361a")"
+assert_grep "#361: a SKIP line at column 0 is listed with its suite" "skippy: SKIP live schema check (set SOME_VAR=1 to run it)" "$O361"
+assert_grep "#361: an indented SKIP line is listed, without the indentation" "skippy: SKIP #9: indented reason" "$O361"
+assert_grep "#361: a SKIP line after a list dash is listed" "skippy: SKIP dashed reason" "$O361"
+assert_grep "#361: the heading gives the count and says PASS does not cover them" "── skipped checks: 3 (a PASS above does not cover these) ──" "$O361"
+assert_grep_re "#361: the suite's row carries its own count" "^skippy +PASS +[0-9]+s  \(3 skipped\)$" "$O361"
+assert_grep_re "#361: a suite with no SKIP line has a plain row" "^plain +PASS +[0-9]+s$" "$O361"
+refute_grep "#361: SKIP in the middle of a line is not a skipped check" "mentions SKIP" "$O361"
+refute_grep "#361: SKIPPED is not SKIP" "another word" "$O361"
+refute_grep "#361: NOSKIP is not SKIP" "NOSKIP" "$O361"
+assert_true "#361: the list comes after the table and before the totals" \
+  'awk "/^plain +PASS/ { a = NR } /^── skipped checks:/ { b = NR } /^suites: / { c = NR } END { exit !(a && b && c && a < b && b < c) }" "$W/o361a"'
+# a failing suite's SKIP lines are listed too
+mk361 skipfail 'echo "SKIP before the failure"; echo boom; exit 1'
+IDD_TESTS_DIR="$W/t361" bash "$AGG" > "$W/o361b" 2>&1
+assert_exit "#361: a failing suite still fails the run → 1" 1 $?
+assert_grep "#361: a failing suite's SKIP line is listed" "skipfail: SKIP before the failure" "$(cat "$W/o361b")"
+assert_grep_re "#361: ...and its row shows the failure and the count" "^skipfail +FAIL\(rc=1\) +[0-9]+s  \(1 skipped\)$" "$(cat "$W/o361b")"
+# no SKIP line anywhere: no heading
+rm -rf "$W/t361/skippy" "$W/t361/skipfail"
+IDD_TESTS_DIR="$W/t361" bash "$AGG" > "$W/o361c" 2>&1
+assert_exit "#361: run with nothing skipped → 0" 0 $?
+refute_grep "#361: a run with nothing skipped prints no heading for it" "skipped checks" "$(cat "$W/o361c")"
+
 print_summary "run-all-tests-self"
