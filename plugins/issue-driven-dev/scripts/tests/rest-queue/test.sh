@@ -8,11 +8,16 @@
 
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+# Run as `bash test.sh`, this file hands itself to run_parallel.py, which runs its blocks at the same time, each in a
+# bash of its own (#593). IDD_RQ_SERIAL=1 runs it as one shell, from the first line to the last.
+[ -n "${IDD_RQ_SERIAL:-}${IDD_RQ_BLOCK:-}" ] || exec python3 "$HERE/run_parallel.py"
 . "$HERE/../../lib/assert-helpers.sh"
 . "$HERE/lib.sh"   # RQ, PLUGIN, SKILL, WORK, the scenario helpers and the states of a directory
 
 # The helpers of the scenarios below, in the order they stood between the scenarios. They stand here, before the first
 # block, because run_parallel.py runs every block in a bash of its own with these lines in front of it (#593).
+# A block is what follows a line `# ── block: <name> ──`, up to the next such line. It may use what these lines and
+# lib.sh define, and nothing an earlier block set: a variable or a function a later block needs belongs up here.
 CS="$PLUGIN/scripts/close-stage.py"
 runner() { # file [jobs] → run_parallel.py on fixtures/runner-<file>.sh; its output in $WORK/runner-<file>.out
   IDD_RQ_VERBOSE= IDD_TEST_JOBS="${2:-2}" python3 "$HERE/run_parallel.py" "$HERE/fixtures/runner-$1.sh" > "$WORK/runner-$1.out" 2>&1
@@ -187,6 +192,7 @@ queue_after() { # dfs|bfs → "the issue popped|the queue after the spawn X was 
   TRAVERSAL=$1 SPAWN_NUM=X POP="$POP" PUSH="$PUSH" bash -c 'QUEUE=(44 45 50); CURRENT="${QUEUE[0]}"; eval "$POP"; eval "$PUSH"; printf "%s|%s|%s" "$CURRENT" "${QUEUE[*]}" "${QUEUE[0]}"' 2>&1
 }
 
+# ── block: the-runner ──
 echo "── the runner ──"
 # run_parallel.py runs the blocks of this file at the same time (#593). These are its own checks, on the small
 # files fixtures/runner-*.sh: a block that stops half way must fail the suite, not shorten it.
@@ -219,6 +225,7 @@ assert_exit "runner: a block line it does not read exits 1" 1 "$rc"
 assert_output_grep "runner: the line is named" "line 6: not a block line this runner reads: # ── block: Two Words ──" "$WORK/runner-badline.out"
 assert_eq "runner: and no block was run" "─── runner-badline.sh (no block was run) ───|PASS: 0|FAIL: 1" "$(last3 "$WORK/runner-badline.out")"
 
+# ── block: the-two-tables ──
 echo "── the two tables ──"
 # spec-example: idd-all-rest / argument forms
 # spec-example: idd-all-rest / class precedence
@@ -251,6 +258,7 @@ assert_grep "args: and the reason names rest" "rest" "$(printf '%s' "$OUT" | jge
 OUT=$(rq args -- ''); rc=$?
 assert_exit "args: an empty argument exits 1" 1 "$rc"
 
+# ── block: reading-and-ordering ──
 echo "── reading and ordering ──"
 # spec-example: idd-all-rest / four candidates in run order
 new order 9 12:diag=Simple 3 20:diag=Plan
@@ -351,6 +359,7 @@ assert_exit "list: a gate that cannot be evaluated exits 3" 3 "$rc"
 assert_eq "list: and prints no list" "" "$OUT"
 assert_eq "list: the reason is one line" "1" "$(wc -l < "$S/err" | tr -d ' ')"
 
+# ── block: open-clarity-rows ──
 echo "── open clarity rows ──"
 # spec-example: idd-all-rest / two open rows and one resolved row
 ROWS=$(python3 - "$PLUGIN/scripts/lib" "$HERE/fixtures" <<'PY'
@@ -371,6 +380,7 @@ PY
 assert_eq "clarity: two open rows, in document order, and the single-row function returns the first" \
   '{"count":2,"first":true,"second":true,"single":true,"none":true}' "$(printf '%s' "$ROWS" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin), separators=(",",":")))')"
 
+# ── block: the-run ──
 echo "── the run ──"
 # spec-example: idd-all-rest / a spawned issue is picked up
 new spawn 5 9
@@ -596,6 +606,7 @@ assert_output_grep "report: the recorded result is still printed after it" "#5 �
 assert_output_grep "report: and it says the list could not be read" "could not be read" "$S/report.out"
 assert_file_absent "report: and the run state is deleted" "$(state_file)"
 
+# ── block: refusals ──
 echo "── refusals ──"
 new norun 5
 for sub in next where record stop report; do
@@ -632,6 +643,7 @@ run start --path PR --review no --take-over > "$S/start.out" 2>&1
 assert_output_grep "start failed on a run it would have resumed: a later start resumes it" "resumed" "$S/start.out"
 assert_eq "start failed on a run it would have resumed: and #5 is not handed out again" "9" "$(run next | jget next)"
 
+# ── block: failures-of-the-helper-itself ──
 echo "── failures of the helper itself ──"
 new unwritable 5
 mkdir -p "$T/.claude/.idd"; : > "$T/.claude/.idd/state"      # the state directory cannot be created: a file is in the way
@@ -682,6 +694,7 @@ for bad in "../x" "o/.." "./r" "o/."; do
 done
 rq list --repo "o/.github" > /dev/null 2>&1; assert_exit "usage: a repository name that begins with a dot is fine" 0 "$?"
 
+# ── block: the-directory-of-an-issue ──
 echo "── the directory of an issue ──"
 python3 "$HERE/treecheck.py" --self-test > "$WORK/treecheck.out" 2>&1; assert_exit "treecheck: the listing of a repository passes its own test" 0 "$?"
 
@@ -1135,6 +1148,7 @@ assert_grep "report (a temporary folder): under #5 it names the directory" "its 
 assert_grep "report (a temporary folder): and the folder that was left" "$LEFT" "$UNDER5"
 assert_eq "report (a temporary folder): which is still there" "half" "$(cat "$LEFT/partial.txt" 2>/dev/null)"
 
+# ── block: start-next-and-the-branch-step ──
 echo "── start, next and the branch step ──"
 # spec-example: idd-all-rest / fewer comments than the issue has
 new comments-short 5:diag=Simple,comments=130
@@ -1345,6 +1359,7 @@ run start --path PR --review no > /dev/null 2>&1; rm -rf "$T/.git"
 run next > /dev/null 2> "$S/err"; assert_exit "next: git that cannot list the local branches exits 3" 3 "$?"
 assert_eq "next: with one reason line" "1" "$(wc -l < "$S/err" | tr -d ' ')"
 
+# ── block: the-lock-of-a-run ──
 echo "── the lock of a run ──"
 # spec-example: idd-all-rest / two sessions at the same run
 # Scenario: a second command waits for the first
@@ -1375,6 +1390,7 @@ assert_exit "lock (held longer than the wait): next exits 4" 4 "$rc"
 assert_output_grep "lock (held longer than the wait): its reason says another rest command is going on" "another rest command for this run is going on" "$S/err"
 require "lock (held longer than the wait): the run state is unchanged" cmp -s "$S/before.json" "$(state_file)"
 
+# ── block: record-and-the-token ──
 echo "── record and the token ──"
 new record-done 5 9
 begin; D=$(dir_of 5); pushed
@@ -1389,6 +1405,7 @@ new record-no-token 5 9
 begin
 rq record --cwd "$T" --repo "$REPO" --issue 5 > /dev/null 2>&1; assert_exit "record: without a token it is a usage error (exit 2)" 2 "$?"
 
+# ── block: the-run-state ──
 echo "── the run state ──"
 new state-no-reason 5
 mkdir -p "$T/.claude/.idd/state"
@@ -1478,6 +1495,7 @@ forgotten_row tmp 'mkdir -p "$T/.claude/worktrees/.rest-5-abc"' \
   '[{"issue": 5, "outcome": null, "reason": "", "dir": "@T@/.claude/worktrees/rest-5", "made": false, "tmps": ["@T@/.claude/worktrees/.rest-5-abc"]}]'
 assert_grep "forgotten (a temporary folder recorded): it names the temporary folder" "$T/.claude/worktrees/.rest-5-abc" "$OLD"
 refute_grep "forgotten (a temporary folder recorded): and not the directory, at whose place nothing is" "rest-5$" "$OLD"
+# ── block: the-review-flag ──
 echo "── the review flag ──"
 # spec-example: idd-all-rest / the review flag across a resumed run
 for row in "yes yes yes no" "yes no yes yes" "no yes yes yes" "no no no no"; do
@@ -2098,6 +2116,7 @@ python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); r["rest_root"]="non
 OUT=$(python3 "$CS" run --cwd "$T" --repo "$REPO" --issue 5 2>/dev/null); assert_exit "review: the close stage of an issue that runs elsewhere stops (exit 3)" 3 "$?"
 assert_grep "review: and the reason says the issue runs in a directory of its own" "in a directory of its own" "$(printf '%s' "$OUT" | jget reason)"
 
+# ── block: reasons ──
 echo "── reasons ──"
 # spec-example: idd-all-rest / outcomes by issue state
 new closed-reason 5 9
@@ -2125,6 +2144,7 @@ assert_grep_re "stop: next prints a stop reason that ends with the number of the
 run report > "$S/report.out" 2>&1
 assert_grep_re "stop: and so does the report" '^run stopped: x+and 2 more\)$' "$(cat "$S/report.out")"
 
+# ── block: the-inventory-of-writers ──
 echo "── the inventory of writers ──"
 echo "── the inventory of writers ──"
 INVENTORY="$PLUGIN/references/working-tree-writers.md"
@@ -2162,6 +2182,7 @@ OUT=$(python3 "$S/copy/rest-queue.py" list --repo "$REPO" --json 2> "$S/err"); r
 assert_exit "rendering: an unplanned failure reading one rendering does not fail the list" 0 "$rc"
 assert_eq "rendering: the issues it hit are unreadable" "[5,9]" "$(printf '%s' "$OUT" | jget classes.unreadable)"
 
+# ── block: the-skill ──
 echo "── the skill ──"
 # spec-example: idd-all-rest / the skill names the loop commands in order
 STEP01=$(awk '/^#### Step 0\.1/{f=1} f&&/^#### Step 0\.2/{exit} f' "$SKILL")

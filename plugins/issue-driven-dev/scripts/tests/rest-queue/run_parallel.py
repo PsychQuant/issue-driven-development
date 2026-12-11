@@ -16,9 +16,9 @@ way cannot read as a pass with fewer checks.
 
   run_parallel.py [file]     file: the script to run (default: test.sh beside this file)
   IDD_TEST_JOBS=N            blocks at a time
-  IDD_RQ_VERBOSE=1           print the output of every block, not only of the ones that failed
+  IDD_RQ_VERBOSE=1           print the output of every block, with the seconds it took, not only of the ones that failed
 """
-import concurrent.futures as cf, os, re, subprocess, sys, tempfile
+import concurrent.futures as cf, os, re, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PREFIX = "# ── block:"
@@ -50,8 +50,9 @@ def split(lines):
 
 
 def run(path, prelude, block, row=None):
-    """One block (or one row of it) in a bash of its own → output, exit code, checks passed, checks failed, rows line"""
+    """One block (or one row of it) in a bash of its own → output, exit code, checks passed, checks failed, rows lines, seconds"""
     name, _, body = block
+    start = time.time()
     src = "\n".join(prelude + body + [f'print_summary "{name}"']) + "\n"
     env = dict(os.environ, IDD_RQ_BLOCK=name)
     env.pop("IDD_RQ_ROW", None)
@@ -66,12 +67,12 @@ def run(path, prelude, block, row=None):
     found = list(re.finditer(r"^─── %s ───\nPASS: (\d+)\nFAIL: (\d+)$" % re.escape(name), text, re.M))
     passed, failed = (int(found[-1].group(1)), int(found[-1].group(2))) if found else (None, None)
     rows = ROWS.findall(text)
-    return text, rc, passed, failed, rows
+    return text, rc, passed, failed, rows, time.time() - start
 
 
 def problem_of(result, row, of):
     """What is wrong with one process of a block, or None. row: None, 0 (the question how many rows) or the row's number"""
-    _, rc, passed, failed, rows = result
+    _, rc, passed, failed, rows, _ = result
     if passed is None:
         return "ended before its summary"
     if rc != 0 and not failed:
@@ -123,7 +124,7 @@ def main():
         elif row != 0:
             ran.add((block[0], row))
         if what or result[3] or verbose:
-            print(f"── block {title} ──\n{result[0]}")
+            print(f"── block {title} ({result[5]:.0f} s) ──\n{result[0]}")
         sys.stdout.flush()
         return what
 
