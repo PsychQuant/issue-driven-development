@@ -234,6 +234,44 @@ sys.stdout.write(name)
   printf '%s\n' "$dec"
 }
 
+# release_asset_api_url URL NAME → the REST address of the release asset that a
+# `github.com/{owner}/{repo}/releases/download/{tag}/{file}` URL names.
+# Prints nothing and returns 1 when URL is not that shape or the asset cannot be
+# found; the caller then fetches URL itself, as before.
+#
+# Why (#382): the browser download URL does not accept a token. On a private
+# repo it answers 404 whether or not `Authorization` is sent, so every
+# attachment `idd-issue` uploaded to the repo's `attachments` release failed to
+# download there. The asset endpoint, asked for `application/octet-stream`,
+# serves the same bytes to an authenticated request on private and public repos.
+#
+# The asset is matched on its `browser_download_url` first — that is the string
+# in the issue body, and it sidesteps GitHub renaming an uploaded file — and on
+# its name only when no URL matches. More than one match is treated as none.
+release_asset_api_url() {
+  local url="$1" name="${2:-}" path owner repo s3 s4 tag file extra json id
+  path=${url#https://github.com/}
+  [ "$path" != "$url" ] || return 1
+  path=${path%%[?#]*}
+  IFS=/ read -r owner repo s3 s4 tag file extra <<< "$path"
+  [ "$s3" = releases ] && [ "$s4" = download ] || return 1
+  [ -n "$tag" ] && [ -n "$file" ] && [ -z "$extra" ] || return 1
+  case "$owner$repo" in *[!A-Za-z0-9._-]*) return 1 ;; esac
+  case "$owner" in .|..|'') return 1 ;; esac
+  case "$repo"  in .|..|'') return 1 ;; esac
+  case "$tag"   in .|..|*[[:space:]]*) return 1 ;; esac
+  json=$(gh api "repos/$owner/$repo/releases/tags/$tag" 2>/dev/null) || return 1
+  id=$(printf '%s' "$json" | jq -r --arg u "$url" --arg n "$name" '
+        (.assets // []) as $a
+        | [ $a[] | select(.browser_download_url == $u) ] as $byurl
+        | (if ($byurl | length) > 0 then $byurl
+           elif $n != "" then [ $a[] | select(.name == $n) ]
+           else [] end)
+        | if length == 1 then .[0].id else empty end' 2>/dev/null) || return 1
+  case "$id" in ''|*[!0-9]*) return 1 ;; esac
+  printf 'https://api.github.com/repos/%s/%s/releases/assets/%s\n' "$owner" "$repo" "$id"
+}
+
 file_size() {
   # Cross-platform stat
   if stat -f%z "$1" >/dev/null 2>&1; then stat -f%z "$1"; else stat -c%s "$1"; fi
@@ -294,6 +332,7 @@ case "$CMD" in
       # legitimate and the caller asked for both. The suffix is derived from the
       # URL, so re-running produces the same name, and it is inserted before the
       # extension so the file still opens with the right application.
+      asset_name="$filename"   # before any de-collision suffix: the name the release knows it by
       if [ -e "$ATTACH_DIR/$filename" ] \
          && [ "$(printf '%s' "$FILES_JSON" | jq -r --arg f "$filename" --arg u "$url" \
                   '[.[] | select(.filename == $f and .url != $u)] | length')" != "0" ]; then
@@ -306,7 +345,22 @@ case "$CMD" in
       fi
       target="$ATTACH_DIR/$filename"
 
-      if curl -sLf -H "Authorization: token $TOKEN" -o "$target" "$url"; then
+      # A release asset goes through the API asset endpoint first (#382): the
+      # browser URL 404s on a private repo even with a token. If the asset
+      # cannot be looked up or that fetch fails, the URL itself is tried, so a
+      # public repo this token cannot query through the API still downloads.
+      fetched=0
+      if api_url=$(release_asset_api_url "$url" "$asset_name"); then
+        if curl -sLf -H "Authorization: token $TOKEN" -H "Accept: application/octet-stream" \
+                -o "$target" "$api_url"; then
+          fetched=1
+        fi
+      fi
+      if [ "$fetched" = 0 ] && curl -sLf -H "Authorization: token $TOKEN" -o "$target" "$url"; then
+        fetched=1
+      fi
+
+      if [ "$fetched" = 1 ]; then
         sha=$(shasum -a 256 "$target" | cut -d' ' -f1)
         size=$(file_size "$target")
         FILES_JSON=$(echo "$FILES_JSON" | jq \

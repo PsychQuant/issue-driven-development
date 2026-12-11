@@ -43,9 +43,33 @@ case "${1:-}" in
       # fix had no control. The third one collides with the second unless the
       # suffix actually distinguishes them.
       collide)  printf '{"body":"a https://github.com/user-attachments/files/1/report.pdf and b https://github.com/user-attachments/files/2/report.pdf and c https://github.com/user-attachments/files/3/report.pdf","comments":[]}\n' ;;
+      # (#382) attachments on the repo's own `attachments` release, as idd-issue
+      # writes them, next to one user-attachments URL that must keep its old path.
+      release)  printf '{"body":"shot https://github.com/stub/priv/releases/download/attachments/shot.png doc https://github.com/user-attachments/files/9/notes.pdf","comments":[]}\n' ;;
+      # the asset GitHub renamed on upload: the URL in the body is not any
+      # asset's browser_download_url, but the decoded name matches one asset
+      renamed)  printf '{"body":"a https://github.com/stub/priv/releases/download/attachments/na%%20me.png","comments":[]}\n' ;;
+      # an asset that is not in the release (deleted, or a typo in the body)
+      gone)     printf '{"body":"a https://github.com/stub/priv/releases/download/attachments/gone.png","comments":[]}\n' ;;
       fail)     echo "gh: network error (stub)" >&2; exit 1 ;;
     esac ;;
   auth)   echo "stub-token" ;;
+  api)    # gh api repos/{owner}/{repo}/releases/tags/{tag}   (#382)
+    [ -n "${GH_API_LOG:-}" ] && printf '%s\n' "$2" >> "$GH_API_LOG"
+    case "${GH_API_MODE:-unhandled}:$2" in
+      assets:repos/stub/priv/releases/tags/attachments)
+        printf '%s\n' '{"tag_name":"attachments","assets":[
+          {"id":501,"name":"shot.png","browser_download_url":"https://github.com/stub/priv/releases/download/attachments/shot.png"},
+          {"id":502,"name":"na me.png","browser_download_url":"https://github.com/stub/priv/releases/download/attachments/na.me.png"},
+          {"id":503,"name":"other.png","browser_download_url":"https://github.com/stub/priv/releases/download/attachments/other.png"}]}' ;;
+      # two assets answer to one name and no URL matches: not a lookup to trust
+      twins:repos/stub/priv/releases/tags/attachments)
+        printf '%s\n' '{"assets":[{"id":601,"name":"na me.png","browser_download_url":"x"},{"id":602,"name":"na me.png","browser_download_url":"y"}]}' ;;
+      # a value in the id field that is not an asset id must never reach the URL
+      badid:repos/stub/priv/releases/tags/attachments)
+        printf '%s\n' '{"assets":[{"id":"501/../../x","name":"shot.png","browser_download_url":"https://github.com/stub/priv/releases/download/attachments/shot.png"}]}' ;;
+      *) echo "gh: Not Found (HTTP 404) (stub)" >&2; exit 1 ;;
+    esac ;;
   *)      echo "gh-stub: unhandled: $*" >&2; exit 1 ;;
 esac
 GHSTUB
@@ -64,17 +88,31 @@ cat > "$STUB/curl" <<'CURLSTUB'
 # the manifest kept "two rows with different sha256", and an implementation that
 # downloaded the FIRST attachment twice would have passed unnoticed. A stub that
 # makes all inputs identical cannot test a defect about telling them apart.
-out=""; url=""
+out=""; url=""; STUB_ACCEPT=no; STUB_AUTH=no
 while [ $# -gt 0 ]; do
   case "$1" in
     -o) out="${2:-}"; shift ;;
+    -H) case "${2:-}" in
+          "Accept: application/octet-stream") STUB_ACCEPT=yes ;;
+          "Authorization: token stub-token")  STUB_AUTH=yes ;;
+        esac; shift ;;
     http*) url="$1" ;;
   esac
   shift
 done
 [ -n "$out" ] || exit 1
+# (#382) one line per call: the URL, then whether the octet-stream Accept header
+# and the token were sent. The loop above has consumed "$@", so the stub reads
+# what it saved before parsing.
+[ -n "${CURL_LOG:-}" ] && printf '%s accept=%s auth=%s\n' "$url" "$STUB_ACCEPT" "$STUB_AUTH" >> "$CURL_LOG"
 case "${CURL_STUB_MODE:-success}:$url" in
   all_fail:*|mixed:*/files/2/*) exit 22 ;;
+  # a PRIVATE repo: the browser download URL is 404 with or without a token;
+  # the API asset endpoint serves the bytes only when asked for octet-stream
+  # (asked for JSON it returns the asset's metadata, not the file)
+  private:https://github.com/*/releases/download/*) exit 22 ;;
+  private:https://api.github.com/repos/*/releases/assets/*) [ "$STUB_ACCEPT" = yes ] && [ "$STUB_AUTH" = yes ] || exit 22 ;;
+  api_down:https://api.github.com/*) exit 22 ;;
 esac
 printf 'stub-bytes for %s' "$url" > "$out"
 CURLSTUB
@@ -442,6 +480,87 @@ for mode in all_fail mixed success; do
   cd /; rm -rf "$W"
 done
 unset CURL_STUB_MODE
+
+# ── Fixture 18 (#382, #329): a release asset on a PRIVATE repo ──
+#
+# The browser download URL does not take a token: on a private repo it is 404
+# either way, so every attachment idd-issue uploaded to the repo's own
+# `attachments` release came back `download_failed`. Public repos never showed
+# it, and the #287 fixtures used a curl stub that answered every URL. The stub
+# now has a `private` mode: browser URL 404, API asset endpoint 200 — and only
+# when the request carries the token and asks for octet-stream.
+API18="https://api.github.com/repos/stub/priv/releases/assets"
+BROWSER18="https://github.com/stub/priv/releases/download/attachments"
+run18() {   # gh-issue-mode gh-api-mode curl-mode issue → $W/out $W/err $W/rc $W/curl.log $W/api.log
+  W="$(mktemp -d)"; cd "$W"
+  export GH_STUB_MODE="$1" GH_API_MODE="$2" CURL_STUB_MODE="$3" CURL_LOG="$W/curl.log" GH_API_LOG="$W/api.log"
+  : > "$CURL_LOG"; : > "$GH_API_LOG"
+  run_pa download "$4" > "$W/out" 2> "$W/err"; echo $? > "$W/rc"
+  MAN18=".claude/.idd/attachments/issue-$4/_manifest.json"
+  DIR18=".claude/.idd/attachments/issue-$4"
+}
+end18() { cd /; rm -rf "$W"; unset GH_API_MODE CURL_STUB_MODE CURL_LOG GH_API_LOG; }
+
+# 18a–h: private repo, asset found by its browser_download_url
+run18 release assets private 40
+assert_exit "f18a private repo: download exits 0" 0 "$(cat "$W/rc")"
+assert_eq  "f18b ...no attachment is recorded as failed" 0 "$(jq '[.files[] | select(.error != null)] | length' "$MAN18")"
+assert_eq  "f18c ...the file holds the bytes the API asset endpoint served" \
+  "stub-bytes for $API18/501" "$(cat "$DIR18/shot.png" 2>/dev/null)"
+assert_eq  "f18d ...the manifest still names the URL that is in the issue body" \
+  "$BROWSER18/shot.png" "$(jq -r '.files[] | select(.filename == "shot.png") | .url' "$MAN18")"
+assert_output_grep "f18e ...the asset fetch sent the token and asked for octet-stream" \
+  "$API18/501 accept=yes auth=yes" "$W/curl.log"
+assert_eq  "f18f ...one release lookup, for the tag in the URL" \
+  "repos/stub/priv/releases/tags/attachments" "$(cat "$W/api.log")"
+assert_eq  "f18g ...a user-attachments URL is fetched as before (no Accept header, no lookup)" \
+  "https://github.com/user-attachments/files/9/notes.pdf accept=no auth=yes" "$(grep 'user-attachments' "$W/curl.log")"
+refute_output_grep "f18h ...the browser URL was not needed" "$BROWSER18/shot.png" "$W/curl.log"
+end18
+
+# 18i–k: POSITIVE CONTROL — the same private repo with the lookup unavailable is
+# what the script did before: browser URL only, 404, download_failed, exit 1.
+# If this passed like 18a, the `private` stub mode would not be testing anything.
+run18 release unhandled private 41
+assert_exit "f18i control: private repo without the asset lookup fails loudly" 1 "$(cat "$W/rc")"
+assert_eq  "f18j ...the release asset is recorded download_failed" \
+  "$BROWSER18/shot.png" "$(jq -r '.files[] | select(.error == "download_failed") | .url' "$MAN18")"
+assert_output_grep "f18k ...after trying the browser URL" "$BROWSER18/shot.png accept=no auth=yes" "$W/curl.log"
+end18
+
+# 18l–m: a repo the release lookup cannot answer for, browser URL works (public)
+run18 release unhandled success 42
+assert_exit "f18l lookup unavailable + browser URL works: exits 0" 0 "$(cat "$W/rc")"
+assert_eq  "f18m ...the file came from the browser URL, as before" \
+  "stub-bytes for $BROWSER18/shot.png" "$(cat "$DIR18/shot.png" 2>/dev/null)"
+end18
+
+# 18n–o: lookup answers but the API fetch fails → the browser URL is still tried
+run18 release assets api_down 43
+assert_exit "f18n API fetch fails + browser URL works: exits 0" 0 "$(cat "$W/rc")"
+assert_eq  "f18o ...both were tried, API first" \
+  "$API18/501 $BROWSER18/shot.png" "$(grep -v user-attachments "$W/curl.log" | cut -d' ' -f1 | tr '\n' ' ' | sed 's/ $//')"
+end18
+
+# 18p–q: GitHub renamed the asset, so no browser_download_url equals the URL in
+# the body; the decoded file name picks out exactly one asset.
+run18 renamed assets private 44
+assert_exit "f18p renamed asset: matched by name, exits 0" 0 "$(cat "$W/rc")"
+assert_output_grep "f18q ...and the asset fetched is the one with that name" "$API18/502 accept=yes auth=yes" "$W/curl.log"
+end18
+
+# 18r–t: lookups that must not be trusted fall back instead of guessing
+run18 renamed twins private 45
+assert_exit "f18r two assets with the name and no URL match: not guessed, fails loudly" 1 "$(cat "$W/rc")"
+refute_output_grep "f18s ...no asset endpoint was fetched" "$API18/" "$W/curl.log"
+end18
+run18 gone assets private 46
+assert_exit "f18t asset not in the release: fails loudly" 1 "$(cat "$W/rc")"
+end18
+run18 release badid private 47
+refute_output_grep "f18u an id that is not a number never reaches a URL" "api.github.com" "$W/curl.log"
+assert_exit "f18v ...and the download fails loudly" 1 "$(cat "$W/rc")"
+end18
 
 rm -rf "$STUB"
 print_summary
