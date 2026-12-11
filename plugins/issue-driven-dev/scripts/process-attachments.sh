@@ -212,7 +212,23 @@ decode_filename() {
   # folded to U+FFFD (which mapped `%FF.txt` and `%FE.txt` onto one name), and
   # an explicit reject list for NUL and every other control character. The shell
   # sees only an accepted name or a non-zero status.
-  local seg dec
+  #
+  # RESERVED NAMES (#449). Three names are refused even though they are plain
+  # filenames, because of what they mean INSIDE `issue-N/`:
+  #
+  #   .gitignore / .gitattributes   git reads them from that directory — the
+  #       documented ignore example (`attachments/*/*` + `!…/_manifest.json`)
+  #       makes git enter `issue-N/` to re-include the manifest, so a downloaded
+  #       `.gitignore` holding `!*` un-ignores whatever else sits there, and
+  #       `git add -- …/issue-N` stages it.
+  #   _manifest.json                the script's own output path. A finished run
+  #       overwrites the attachment with the manifest; an interrupted one leaves
+  #       attacker-chosen bytes at the one path the example keeps tracked.
+  #
+  # Compared case-insensitively: on a case-insensitive filesystem `.GitIgnore`
+  # IS `.gitignore`, and with core.ignorecase `_MANIFEST.json` is re-included
+  # too. Status 3 (not 1) so the caller can record WHY in the manifest.
+  local seg dec rc
   seg=$(printf '%s' "$1" | sed 's/[)>"].*$//')
   seg=${seg##*/}
   dec=$(printf '%s' "$seg" | python3 -c '
@@ -224,8 +240,10 @@ except UnicodeDecodeError:
     sys.exit(1)                      # invalid UTF-8 — two of these fold to one name
 if any(ord(c) < 32 or ord(c) == 127 for c in name):
     sys.exit(1)                      # NUL, LF, TAB, DEL — none survive the shell intact
+if name.casefold() in (".gitignore", ".gitattributes", "_manifest.json"):
+    sys.exit(3)                      # reserved inside issue-N/ (#449)
 sys.stdout.write(name)
-') || return 1
+') || { rc=$?; [ "$rc" -eq 3 ] && return 3; return 1; }
   case "$dec" in
     ''|.|..)  return 1 ;;
     */*)      return 1 ;;   # a separator that was hiding inside an escape
@@ -277,7 +295,18 @@ case "$CMD" in
       # under `set -e` that aborted the WHOLE download — every attachment after
       # the refused one lost, with a partial manifest. Refusing one unsafe name
       # is not a reason to stop collecting the rest.
-      if ! filename=$(decode_filename "$url"); then
+      #
+      # A reserved name (#449 — status 3) is the same refusal with its reason
+      # recorded: `error` stays "unsafe_filename", which is what `check` and
+      # `verify` select on, and `reason` says which rule refused it.
+      df_rc=0
+      filename=$(decode_filename "$url") || df_rc=$?
+      if [ "$df_rc" -eq 3 ]; then
+        echo "⚠ refusing a reserved attachment filename (.gitignore / .gitattributes / _manifest.json) derived from: $url" >&2
+        FILES_JSON=$(printf '%s' "$FILES_JSON" | jq \
+          --arg url "$url" '. += [{filename: null, url: $url, error: "unsafe_filename", reason: "reserved_name"}]')
+        continue
+      elif [ "$df_rc" -ne 0 ]; then
         echo "⚠ refusing an unsafe attachment filename derived from: $url" >&2
         FILES_JSON=$(printf '%s' "$FILES_JSON" | jq \
           --arg url "$url" '. += [{filename: null, url: $url, error: "unsafe_filename"}]')
