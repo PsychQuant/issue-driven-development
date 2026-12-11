@@ -1243,9 +1243,13 @@ Original issue: #${N} ${ISSUE_TITLE}"
 # Every tier (#480): the same Example and marker rules as references/spec-wrapper.md step 3.
 PROPOSE_ARGS="$PROPOSE_ARGS
 
-Spec rules (#480): every added or modified requirement has at least one '##### Example:' whose title is unique
-within its capability, or a line 'No executable check: <reason>'. tasks.md has one test task per Example, and the
-test file carries the marker 'spec-example: <capability> / <Example title>'."
+Spec rules (#480, #657): every added or modified requirement takes one of two forms, never both. A requirement
+that a test can check has at least one '##### Example:' whose title is unique within its capability, and every
+Example gets a test. A requirement that no test can check has no '##### Example:' at all, and one line
+'No executable check: <reason>' under the requirement instead. The link check reads that line only when the
+requirement has no Example: under a requirement that has an Example it does not stand in for a test.
+tasks.md has one test task per Example, and the test file carries the marker
+'spec-example: <capability> / <Example title>'."
 
 # Conditional: unattended only — see spec idd-pr-hitl-modes,
 # requirement "Attended interaction permits sub-skill questions".

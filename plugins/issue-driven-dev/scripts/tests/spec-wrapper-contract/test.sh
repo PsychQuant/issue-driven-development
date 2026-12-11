@@ -588,4 +588,35 @@ refute_grep "Step 2 does not say that the author of a comment is ignored" '不�
 # (e) idd-plan's hand-over says the same
 assert_grep "idd-plan Step 6 says the tasks go to a separate Spec tasks comment" '## Spec tasks (change <名稱>)' "$S6P"
 
+# ── step 3: one reading for `No executable check:` (#657) ────────────────────
+# The old sentence could be read as "every requirement has an Example, and an
+# Example without a check gets the line under it". `links` reads the line only
+# when the requirement has no Example, so a spec written that way failed after
+# the archive and cost one more fix change.
+echo "spec-wrapper-contract: step 3 has one reading for No executable check (#657)"
+S3R="$(sed -n '/^## 3\. /,/^## 4\. /p' "$REF")"
+assert_grep "step 3: a requirement without a check has no Example" '**不寫** `##### Example:`' "$S3R"
+assert_grep "step 3: links reads the line only when there is no Example" '**沒有任何** `##### Example:`' "$S3R"
+refute_grep "step 3 no longer has the sentence with two readings" '寫不出檢查的，寫一行' "$S3R"
+S3A="$(sed -n '/^#### Step 3b.3: /,/^#### Step 3b.4: /p' "$ALL")"
+assert_grep "idd-all's propose args: such a requirement has no Example at all" "has no '##### Example:' at all" "$S3A"
+assert_grep "… and the line does not stand in for a test" 'does not stand in for a test' "$S3A"
+assert_grep "idd-implement's pointer to step 3 says the same" '寫不出的不寫 Example' "$(read_file "$IMPL")"
+# What the three texts say is what `links` does: the line is accepted alone and
+# is not accepted next to an Example.
+links_status() { # body lines of requirement Alpha… — prints the status `links` gives
+  local r="$W2/links-$1"; shift
+  mkdir -p "$r/openspec/specs/cap" || { printf 'setup-failed'; return; }
+  git -C "$r" init -q 2>/dev/null || { printf 'setup-failed'; return; }
+  printf '## Purpose\n\nFixture.\n\n## Requirements\n\n### Requirement: Base\n\nThe system SHALL do Base.\n\n#### Scenario: s\n\n- **WHEN** a\n- **THEN** b\n' > "$r/openspec/specs/cap/spec.md"
+  git -C "$r" add -A && git -C "$r" -c user.name=t -c user.email=t@example.invalid commit -q -m base || { printf 'setup-failed'; return; }
+  local base; base=$(git -C "$r" rev-parse HEAD)
+  { printf '\n### Requirement: Alpha\n\nThe system SHALL do Alpha.\n\n#### Scenario: s\n\n- **WHEN** a\n- **THEN** b\n'; for l in "$@"; do printf '\n%s\n' "$l"; done; } >> "$r/openspec/specs/cap/spec.md"
+  git -C "$r" add -A && git -C "$r" -c user.name=t -c user.email=t@example.invalid commit -q -m head || { printf 'setup-failed'; return; }
+  python3 "$PLUGIN/scripts/spec-change.py" links --cwd "$r" --base "$base" 2>/dev/null \
+    | python3 -c 'import json,sys; print(json.loads(sys.stdin.read() or "{}").get("status", "no-output"))'
+}
+assert_eq "links: no Example, the line with a reason" ok "$(links_status alone 'No executable check: a model carries this out.')"
+assert_eq "links: an Example and the line under it, no test" missing "$(links_status both '##### Example: alpha table' 'No executable check: a model carries this out.')"
+
 print_summary spec-wrapper-contract
