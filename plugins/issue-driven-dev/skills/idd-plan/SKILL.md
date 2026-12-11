@@ -185,7 +185,7 @@ printf '→ idd-plan change lookup: %s\n' "$PLAN_LOOKUP"
 ### Out-of-scope (will NOT be touched)
 {明確列出 diagnosis 提過但本 PR 不做的，避免 scope creep}
 
-### Tangential Observations (filed mid-plan, v2.42.0+ #524)
+### Tangential Observations (filed mid-plan)
 {由 Step 2.5 填入：filed issue numbers list / `none surfaced` / `skipped per user choice` / `skipped (AI_LOW_BAR_ISSUE_FILING=false)`}
 ```
 
@@ -224,7 +224,7 @@ gh issue comment $NUMBER --repo $GITHUB_REPO --body "$IMPLEMENTATION_PLAN"
 - **Plan body PATCH**：當 default file path 完成或 skip 結果出爐後，必須 PATCH Step 2 已 post 的 Implementation Plan comment 的 `### Tangential Observations` section（不是新 comment），保持 plan artifact single source of truth。
 - **Chain context manifest write**：filing 時若 `IDD_CHAIN_CURRENT_ROOT_ID` env var set（fallback `$NNN`），呼叫 `scripts/manifest-append.sh` 以 `spawn_kind=tangential` + `same_file` / `same_skill` evidence 寫入 spawn manifest（per [`references/spawn-manifest.md`](../../references/spawn-manifest.md) v2.60+ #46 schema v2）。無 chain context 時 helper 靜默 exit 0，baseline behavior 不變。
 
-**Audit trail target**: `### Tangential Observations (filed mid-plan, v2.42.0+ #524)` in Implementation Plan comment
+**Audit trail target**: `### Tangential Observations (filed mid-plan)` in Implementation Plan comment (since v2.42.0; the heading itself carries no version or issue number, canonical §4.1)
 
 **Default behavior (v2.72.0+)**: File by default per canonical Section 1.1。Skip requires 3-category taxonomy per Section 1.4。Source footer per Section 7.2：`**Source**: surfaced during /idd-plan #N tangential sweep (Step 2.5)`。Escape hatches (`AI_LOW_BAR_ISSUE_FILING=false` env var / `# Disable IC_R011` repo flag) per Section 5。
 

@@ -765,7 +765,7 @@ options:
 - Audit block PATCH `### Closing Follow-ups Filed` to the Closing Summary comment after publish — `(category: audit-block-append, scope: "### Closing Follow-ups Filed")`. Adds new audit block without modifying existing summary text.
 - Issue body MUST contain `**Source**: surfaced during /idd-close #$NNN closing summary scan (Step 3.5)` per canonical Section 7
 
-**Audit trail target**: `### Closing Follow-ups Filed (v2.45.0+ #527)` in Closing Summary comment
+**Audit trail target**: `### Closing Follow-ups Filed` in Closing Summary comment (since v2.45.0; the heading itself carries no version or issue number, canonical §4.1)
 
 **Default behavior**: Per canonical Section 1.6 (legacy 3-option ask) — NOT default file.
 
