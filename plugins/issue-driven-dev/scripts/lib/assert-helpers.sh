@@ -53,22 +53,28 @@ assert_true() { local n="$1"; shift; if eval "$@"; then pass "$n"; else fail "$n
 # The `-- "$needle"` is the whole point: a needle like "--state closed" is matched
 # as data, never parsed as an option. Pass the haystack as $3 (a string) — it is
 # fed to grep on stdin, so no needle/haystack ever reaches the shell as an argv flag.
+# The haystack reaches grep as a here-string, not through `printf … |` (#459):
+# `grep -q` exits at the first match, and with a haystack larger than a pipe
+# buffer the writer is then killed by SIGPIPE. Under `set -o pipefail` the
+# pipeline returned 141, which read as "not found" — assert_grep failed on a
+# needle that was there, and refute_grep PASSED on it. A here-string has no
+# writer process, so the answer does not depend on size or on shell options.
 assert_grep() { # name needle haystack
-  if printf '%s\n' "$3" | grep -qF -- "$2"; then pass "$1"; else fail "$1" "needle not found: [$2]"; fi
+  if grep -qF -- "$2" <<<"$3"; then pass "$1"; else fail "$1" "needle not found: [$2]"; fi
 }
 refute_grep() { # name needle haystack
-  if printf '%s\n' "$3" | grep -qF -- "$2"; then fail "$1" "needle unexpectedly found: [$2]"; else pass "$1"; fi
+  if grep -qF -- "$2" <<<"$3"; then fail "$1" "needle unexpectedly found: [$2]"; else pass "$1"; fi
 }
 # Regex variant when the needle is an ERE pattern (still `--`-safe for the pattern).
 assert_grep_re() { # name ere_pattern haystack
-  if printf '%s\n' "$3" | grep -qE -- "$2"; then pass "$1"; else fail "$1" "pattern not matched: [$2]"; fi
+  if grep -qE -- "$2" <<<"$3"; then pass "$1"; else fail "$1" "pattern not matched: [$2]"; fi
 }
 # The negative form. Worth having as a helper rather than an inline `! grep`,
 # because a fixed-string refutation is the easiest assertion in this repo to get
 # wrong: a payload that legitimately appears INSIDE a line makes `refute_grep`
 # fail for a reason the test did not intend to check. Anchoring needs a regex.
 refute_grep_re() { # name ere_pattern haystack
-  if printf '%s\n' "$3" | grep -qE -- "$2"; then fail "$1" "pattern unexpectedly matched: [$2]"; else pass "$1"; fi
+  if grep -qE -- "$2" <<<"$3"; then fail "$1" "pattern unexpectedly matched: [$2]"; else pass "$1"; fi
 }
 
 # ── output-file grep family (#188 — the safe form for captured output) ──
