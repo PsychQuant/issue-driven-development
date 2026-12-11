@@ -92,6 +92,8 @@ run_layer1() {   # $1 = snippet file, $2 = mode, [$3 = target list] → $TMP/out
     cd "$TMP/run" || exit 99    # anything the snippet writes by accident lands here, not in the repo
     export PATH="$TMP/bin:$PATH" GH_MODE="$2" GH_LOG="$TMP/gh.log"
     CHILD_NUM=9 BLOCKED_BY_LIST="${3:-7}" GITHUB_REPO=owner/repo
+    # Layer 1 iterates the validated list that Pre-flight Gate 3 builds (#359)
+    BLOCKED_TARGETS=$(printf '%s' "$BLOCKED_BY_LIST" | tr ',' ' ')
     . "$1"
   ) > "$TMP/out.$2" 2> "$TMP/err.$2"
   echo $? > "$TMP/rc.$2"

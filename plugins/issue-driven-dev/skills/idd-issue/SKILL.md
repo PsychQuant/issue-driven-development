@@ -703,11 +703,14 @@ EOF
 ##### Pre-flight Gates(必須先過)
 
 ```bash
+# 3.B 的訊息一律寫 stderr（#359）：--bundle-mode 用 CHILD_NUM=$(…) 擷取 stdout，
+# 印在 stdout 的拒絕訊息會被吃掉，還會被當成 child 編號往下傳。
+
 # Gate 1:Bundle 與 Group 模式互斥
 if [[ -n "$BUNDLE_MODE" && "$RESOLVED" == group:* ]]; then
-  echo "✗ refuse: --bundle-mode 和 group mode 互斥"
-  echo "  group mode 已 implicitly 表達多 issue + cross-link;"
-  echo "  bundle 是同 repo parent-child + dependency,語意不同。請選一個。"
+  { echo "✗ refuse: --bundle-mode 和 group mode 互斥"
+    echo "  group mode 已 implicitly 表達多 issue + cross-link;"
+    echo "  bundle 是同 repo parent-child + dependency,語意不同。請選一個。"; } >&2
   exit 1
 fi
 
@@ -716,12 +719,39 @@ if [[ -n "$PARENT_NUM" ]]; then
   PARENT_REPO=$(gh issue view "$PARENT_NUM" --json repository \
     --jq '.repository.nameWithOwner' 2>/dev/null)
   if [[ "$PARENT_REPO" != "$GITHUB_REPO" ]]; then
-    echo "✗ refuse: parent #$PARENT_NUM 在 '$PARENT_REPO',target repo 是 '$GITHUB_REPO'"
-    echo "  Bundle mechanism is same-repo only."
-    echo "  跨 repo coordinated issues 用 'groups' 機制,見 CLAUDE.md § Configuration § groups"
+    { echo "✗ refuse: parent #$PARENT_NUM 在 '$PARENT_REPO',target repo 是 '$GITHUB_REPO'"
+      echo "  Bundle mechanism is same-repo only."
+      echo "  跨 repo coordinated issues 用 'groups' 機制,見 CLAUDE.md § Configuration § groups"; } >&2
     exit 1
   fi
 fi
+
+# Gate 3:--blocked-by 的每個值都必須是正整數（#359）
+# 在建 child 之前檢查，壞的值不會留下一個建到一半的 child。
+# 逐一用參數展開切開，不經未加引號的 $(…)：不做 word splitting、不做 pathname expansion；
+# 以 - 開頭的值在這裡就被擋下，不會被 gh 當成選項。重複的目標只留第一個，
+# 所以 Layer 2 的 blockquote、Layer 3 的 parent entry 都不會重複。
+# >>> blocked-by-gate
+BLOCKED_TARGETS=""                 # 已驗證、已去重，空白分隔，例："50 51"
+BLOCKED_BY_LIST_FORMATTED=""       # 給 parent entry 用，例："#50, #51"
+if [[ -n "$BLOCKED_BY_LIST" ]]; then
+  BB_REST="${BLOCKED_BY_LIST},"
+  while [[ -n "$BB_REST" ]]; do
+    M="${BB_REST%%,*}"; BB_REST="${BB_REST#*,}"
+    M="${M#"${M%%[! ]*}"}"; M="${M%"${M##*[! ]}"}"      # 去掉逗號兩側的空白
+    case "$M" in
+      ''|0*|*[!0-9]*)
+        echo "✗ refuse: --blocked-by 的每個值必須是正整數，拿到的是 '${M}'" >&2
+        exit 1 ;;
+    esac
+    case " $BLOCKED_TARGETS " in
+      *" $M "*) ;;                                     # 重複的目標
+      *) BLOCKED_TARGETS="${BLOCKED_TARGETS:+$BLOCKED_TARGETS }$M"
+         BLOCKED_BY_LIST_FORMATTED="${BLOCKED_BY_LIST_FORMATTED:+$BLOCKED_BY_LIST_FORMATTED, }#$M" ;;
+    esac
+  done
+fi
+# <<< blocked-by-gate
 ```
 
 ##### `--parent <N>` Handler(child 建完後 PATCH parent body)
@@ -729,24 +759,32 @@ fi
 走完 3.A 建好 child(`$CHILD_NUM`)後執行:
 
 ```bash
+# >>> parent-handler
+# 0. child 編號必須是正整數（#359）：bundle-mode 把上一步的 stdout 當成編號傳進來
+case "$CHILD_NUM" in
+  ''|0*|*[!0-9]*) echo "✗ abort: --parent 需要 child 的編號，拿到的是 '${CHILD_NUM}'" >&2; exit 1 ;;
+esac
+
 # 1. 抓 parent body
 PARENT_BODY=$(gh issue view "$PARENT_NUM" --repo "$GITHUB_REPO" --json body --jq '.body')
 
 # 2. Idempotency check:scan #N references in existing task list
 if echo "$PARENT_BODY" | grep -qE "^- \[[ x]\] #${CHILD_NUM}\b"; then
-  echo "→ #${CHILD_NUM} already in parent #${PARENT_NUM} task list, skip (idempotent)"
+  echo "→ #${CHILD_NUM} already in parent #${PARENT_NUM} task list, skip (idempotent)" >&2
 else
   # 3. 找第一個連續 task list 段落,append `- [ ] #child`(若 --blocked-by 同時 used,加註解)
   ENTRY="- [ ] #${CHILD_NUM}"
-  if [[ -n "$BLOCKED_BY_LIST" ]]; then
-    ENTRY="${ENTRY} (blocked by ${BLOCKED_BY_LIST_FORMATTED})"  # e.g. "(blocked by #50, #51)"
+  if [[ -n "$BLOCKED_BY_LIST_FORMATTED" ]]; then
+    ENTRY="${ENTRY} (blocked by ${BLOCKED_BY_LIST_FORMATTED})"  # Gate 3 算好的，已去重，e.g. "(blocked by #50, #51)"
   fi
 
   # Algorithm: append to first contiguous "- [ ]"/"- [x]" section, OR append fresh `## Children` anchor
   NEW_BODY=$(append_to_task_list "$PARENT_BODY" "$ENTRY")
 
-  bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$PARENT_NUM" --repo "$GITHUB_REPO" --body "$NEW_BODY" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}
+  # >&2：wrapper 最後 exec `gh issue edit`，會把 issue URL 印到 stdout（#359）
+  bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$PARENT_NUM" --repo "$GITHUB_REPO" --body "$NEW_BODY" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"} >&2
 fi
+# <<< parent-handler
 ```
 
 > **Edit algorithm 細節** — 演算法在 `references/bundle-flags.md § Edit Algorithm` 有完整定義:找第一個連續 `- [ ]`/`- [x]` 區段 → scan `#child` reference → append-if-absent → fallback `## Children` anchor。重複呼叫保證 idempotent。
@@ -756,23 +794,49 @@ fi
 走完 3.A 建好 child 後,**三層全部執行**:
 
 ```bash
+# >>> blocked-by-handler
+# child 編號必須是正整數（#359）；目標清單 BLOCKED_TARGETS 來自 Pre-flight 的 Gate 3。
+case "$CHILD_NUM" in
+  ''|0*|*[!0-9]*) echo "✗ abort: --blocked-by 需要 child 的編號，拿到的是 '${CHILD_NUM}'" >&2; exit 1 ;;
+esac
+
 # Layer 2:Body blockquote 標註(無條件,先做)
+# 換行用 $'\n'：雙引號裡的 \n 在 bash 不會變成換行，寫出去的是字面上的兩個字元（#359）。
+# body 裡已經有的 `> Blocked by #M`（整行相同）不再加，重跑不會多出一行。
+# 下面的 $(… | tr ' ' '\n') 只展開 Gate 3 驗過的純數字，沒有東西可以被 glob。
 BLOCKED_BLOCKQUOTE=""
-for M in $(echo "$BLOCKED_BY_LIST" | tr ',' '\n'); do
-  BLOCKED_BLOCKQUOTE="${BLOCKED_BLOCKQUOTE}> Blocked by #${M}\n"
+for M in $(printf '%s' "$BLOCKED_TARGETS" | tr ' ' '\n'); do
+  if printf '%s\n' "$ORIGINAL_BODY" | grep -qxF "> Blocked by #${M}"; then continue; fi
+  BLOCKED_BLOCKQUOTE="${BLOCKED_BLOCKQUOTE}> Blocked by #${M}"$'\n'
 done
-NEW_CHILD_BODY="${BLOCKED_BLOCKQUOTE}\n${ORIGINAL_BODY}"
-bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$CHILD_NUM" --repo "$GITHUB_REPO" --body "$NEW_CHILD_BODY" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}
+if [[ -n "$BLOCKED_BLOCKQUOTE" ]]; then
+  NEW_CHILD_BODY="${BLOCKED_BLOCKQUOTE}"$'\n'"${ORIGINAL_BODY}"
+  # >&2：wrapper 最後 exec `gh issue edit`，會把 issue URL 印到 stdout（#359）
+  bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$CHILD_NUM" --repo "$GITHUB_REPO" --body "$NEW_CHILD_BODY" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"} >&2
+fi
 
 # Layer 1:GraphQL native dependency(嘗試,失敗不 abort)
 # Mutation 是 addBlockedBy(input:{issueId, blockingIssueId})——GitHub 現行 schema 裡的名稱（#353）。
 # GitHub 的錯誤原樣印出，不猜原因。v2.52.0 起這裡用的名稱不在現行 schema 裡，錯誤又被丟進
 # /dev/null、改印三個寫死的猜測原因；據此判斷，原生依賴應從未建立過。
 # 這一層的訊息一律走 stderr：bundle-mode 用 CHILD_NUM=$(…) 擷取 stdout，訊息若走 stdout 會被吃掉，
-# 還會被當成下一個 child 的 --blocked-by 值。同一個 handler 的 Layer 2 與 --parent 仍會寫 stdout，見 #359。
-CHILD_NODE_ID=$(gh issue view "$CHILD_NUM" --repo "$GITHUB_REPO" --json id --jq '.id')
-for M in $(echo "$BLOCKED_BY_LIST" | tr ',' '\n'); do
-  M_NODE_ID=$(gh issue view "$M" --repo "$GITHUB_REPO" --json id --jq '.id')
+# 還會被當成下一個 child 的 --blocked-by 值。Layer 2 與 --parent 的輸出也都導到 stderr（#359）。
+# node ID 查不到就不送 mutation（#359）：空的 ID 照送的話，警告印出來的是 GitHub 對空 ID 的錯誤，
+# 看不出其實是 #M 不存在或 gh 暫時失敗。查不到 child 的 ID 時整層略過；查不到某個目標的，
+# 印出 gh 的原話、略過那一個、繼續下一個。ID 是單一個字串，含空白的輸出一律當成沒查到。
+if ! CHILD_NODE_ID=$(gh issue view "$CHILD_NUM" --repo "$GITHUB_REPO" --json id --jq '.id' 2>&1) || [[ -z "$CHILD_NODE_ID" || "$CHILD_NODE_ID" == *[[:space:]]* ]]; then
+  { echo "⚠ 查不到 #${CHILD_NUM} 的 node ID，略過原生依賴（Layer 1）。gh 回傳："
+    printf '%s\n' "$CHILD_NODE_ID" | sed 's/^/    /'; } >&2
+  BLOCKED_TARGETS_L1=""
+else
+  BLOCKED_TARGETS_L1="$BLOCKED_TARGETS"
+fi
+for M in $(printf '%s' "$BLOCKED_TARGETS_L1" | tr ' ' '\n'); do
+  if ! M_NODE_ID=$(gh issue view "$M" --repo "$GITHUB_REPO" --json id --jq '.id' 2>&1) || [[ -z "$M_NODE_ID" || "$M_NODE_ID" == *[[:space:]]* ]]; then
+    { echo "⚠ 查不到 #${M} 的 node ID，略過這個目標的原生依賴。gh 回傳："
+      printf '%s\n' "$M_NODE_ID" | sed 's/^/    /'; } >&2
+    continue
+  fi
   # ID 用 -f（字串）不用 -F：-F 對 @ 開頭的值會去讀本機檔案，而失敗時這段輸出會原樣印出。
   if GQL_OUT=$(gh api graphql -f query='
     mutation($i:ID!,$b:ID!){addBlockedBy(input:{issueId:$i,blockingIssueId:$b}){issue{number}}}
@@ -793,6 +857,7 @@ done
 
 # Layer 3:Parent task list annotation(僅 --parent co-used 時)
 # 已由上面 --parent handler 的 ENTRY 計算邏輯處理(若 BLOCKED_BY_LIST set,task list entry 含 `(blocked by ...)`)
+# <<< blocked-by-handler
 ```
 
 > **三層全執行 vs 階層式 fallback** — 詳見 `references/bundle-flags.md § Fallback Chain`。Layer 2 在所有情境下執行(可讀性最高);Layer 1 只是錦上添花(GitHub UI native warning);Layer 3 只在 `--parent` 同時 used 時才有意義。
