@@ -260,7 +260,7 @@ Source-of-truth attachments (repo-relative; read with your file tools): ${ATTACH
 # 會反過來檢查「每個宣告的 target 都在這個清單裡」，所以新增一種紀錄不會靜默地
 # 永遠回報 UNKNOWN。
 EW_SECTIONS='Sister Bugs Filed|Sister Concerns Filed|Follow-up Findings Filed|Closing Follow-ups Filed|Tangential Observations|Linked-Context Siblings Filed'
-collect_external_writes() {   # $1 = issue number
+collect_external_writes() {   # ${1} = issue number
   local raw; raw=$(mktemp) || return 1
   # WHO wrote it, and WHERE one comment ends. Two separate defects, one fetch.
   #
@@ -273,7 +273,7 @@ collect_external_writes() {   # $1 = issue number
   # the section terminator only fires on a heading — so a section running to the
   # end of one comment SWALLOWED the next comment whole unless that comment
   # happened to open with a heading.
-  if ! gh api "repos/$GITHUB_REPO/issues/$1/comments" --paginate \
+  if ! gh api "repos/$GITHUB_REPO/issues/${1}/comments" --paginate \
          --jq '.[] | select((.author_association // "OWNER") as $a
                             | $a == "OWNER" or $a == "MEMBER" or $a == "COLLABORATOR"
                               or ($a | test("BOT"; "i")))
@@ -283,13 +283,13 @@ collect_external_writes() {   # $1 = issue number
   # ...外加 issue body：`Linked-Context Siblings Filed` 是 PATCH 進 body 的，
   # 只掃 comment 會讓那一類永遠回報 UNKNOWN。
   printf 'EW_COMMENT_SEP\n' >>"$raw"
-  if ! gh api "repos/$GITHUB_REPO/issues/$1" --jq '.body' >>"$raw" 2>/dev/null; then
+  if ! gh api "repos/$GITHUB_REPO/issues/${1}" --jq '.body' >>"$raw" 2>/dev/null; then
     rm -f "$raw"; return 1
   fi
   # 逐行掃。第一版把 `^` 用在整個 comment 字串上，而 Oniguruma/jq 的 `^` 錨在
   # 字串開頭、不是每行開頭 —— 只有恰好在第一行的 heading 會被看到。
   awk -v re="^###[[:space:]]*(${EW_SECTIONS})" '
-    $0 ~ re { f = 1; print; next }
+    $(0) ~ re { f = 1; print; next }
     # `/^#{1,3}[[:space:]]/` used an interval quantifier, which older awk
     # implementations do not support — and where it is unsupported the terminator
     # never matches, so a section captures to END OF FILE and swallows every
@@ -550,10 +550,10 @@ EW_DIGEST=$(printf '%s' "${EXTERNAL_WRITES:-}" \
       # it MANUFACTURED a number from whatever it was handed, so a comment
       # containing `--- #abc123 ---` produced issue 123 and the next line forged
       # an entry for an issue that was never referenced. Stripping is not checking.
-      /^--- #[0-9]+ ---$/ { iss = $2; sub(/^#/, "", iss); next }
+      /^--- #[0-9]+ ---$/ { iss = $(2); sub(/^#/, "", iss); next }
       /^--- #/ { iss = ""; next }        # marker-shaped but not the marker
       /^###+[ 	]/ {
-        name = $0
+        name = $(0)
         sub(/^###+[ 	]+/, "", name)
         if (iss == "") next
         # PREFIX match against the allowlist, then emit the CANONICAL name only.
@@ -829,8 +829,8 @@ if COMMIT_BODIES=$(gh pr view "$PR" --repo "$GITHUB_REPO" \
      --json commits \
      --jq '.commits[] | "===\(.oid)===\n\(.messageHeadline // "")\n\(.messageBody // "")"' 2>/dev/null); then
   COMMIT_HITS=$(printf '%s\n' "$COMMIT_BODIES" | awk -v re="$TRAP_RE" '
-    /^===[a-f0-9]+===$/ { oid=substr($0, 4, length($0)-6); next }
-    { if (match(tolower($0), re)) print oid " :: " $0 }
+    /^===[a-f0-9]+===$/ { oid=substr($(0), 4, length($(0))-6); next }
+    { if (match(tolower($(0)), re)) print oid " :: " $(0) }
   ')
   if [ -n "$COMMIT_HITS" ]; then
     echo "⚠️  WARNING: PR #$PR commit bodies contain auto-close trailer pattern(s):"

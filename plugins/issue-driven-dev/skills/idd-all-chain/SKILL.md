@@ -134,7 +134,7 @@ REVIEW_FLAG=""    # "" | "--review" — set by --review flag (v2.65+ #102)
 # #598: a shift loop, not `for ((i=0; i<${#ARGS[@]}; i++))` — zsh arrays start at 1, so an index loop from 0
 # never reads the last argument under zsh (the shell of Claude Code's Bash tool).
 while [ $# -gt 0 ]; do
-  arg=$1; shift
+  arg=${1}; shift
   case "$arg" in
     \#[0-9]*)
       ROOT_ISSUES+=("${arg#\#}") ;;

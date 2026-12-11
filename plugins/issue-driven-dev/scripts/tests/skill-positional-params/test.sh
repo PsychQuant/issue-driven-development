@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Test: no SKILL.md contains a `$` directly followed by a digit (#362).
+#
+# WHY THIS EXISTS
+#
+# When Claude Code loads a skill that was invoked with arguments, it replaces
+# `$0`, `$1`, … in the skill's text with those arguments (`$N` is shorthand for
+# `$ARGUMENTS[N]`, 0-based). That includes the bash positional parameters and
+# awk fields inside the skill's code blocks. With `/idd-verify #41 --cwd … `
+# plus an "UNATTENDED MODE — …" line, the model was shown
+#
+#   gh api "repos/$GITHUB_REPO/issues/MODE/comments"     (was issues/$1/comments)
+#   UNATTENDED ~ re { f = 1; print; next }               (was $0 ~ re)
+#
+# The source file was right; the text the model reads was not.
+#
+# The skills now write `${1}` for a shell positional parameter and `$(0)` for an
+# awk field. Both mean exactly the same to bash/zsh and awk, and neither has a
+# digit directly after the `$`, so the loader leaves them alone. The documented
+# escape (`\$1`) is NOT used on purpose: several suites cut code out of the
+# SKILL.md source and run it, and in the source `"\$1"` is a literal `$1`.
+#
+# This suite fails on any new `$<digit>` in a SKILL.md, and proves the two
+# replacement forms behave like the ones they replaced.
+set -u
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PLUGIN="$(cd "$HERE/../../.." && pwd)"
+. "$(cd "$HERE/../../lib" && pwd)/assert-helpers.sh"
+
+TMP=$(mktemp -d) || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
+trap 'rm -rf "$TMP"' EXIT
+
+# `$` + digit, not preceded by a backslash, in any SKILL.md under $1.
+# Prints file:line:text, repo-relative.
+placeholders() { # skills-dir
+  ( cd "$1" && grep -nE '(^|[^\\])\$[0-9]' -- */SKILL.md 2>/dev/null ) || true
+}
+
+echo "A. the skills"
+COUNT=$(ls "$PLUGIN"/skills/*/SKILL.md 2>/dev/null | wc -l | tr -d ' ')
+assert_true "there are SKILL.md files to scan ($COUNT)" test "$COUNT" -ge 10
+HITS=$(placeholders "$PLUGIN/skills")
+if [ -n "$HITS" ]; then
+  echo "  a \$<digit> in a SKILL.md is replaced with the skill's arguments at load time." >&2
+  echo "  write \${1} for a shell positional parameter and \$(0) for an awk field:" >&2
+  printf '%s\n' "$HITS" | cut -c1-160 | sed 's/^/    /' >&2
+fi
+assert_eq "no SKILL.md has a \$ directly followed by a digit" "" "$HITS"
+
+echo "B. the scan sees what it exists to stop"
+mkdir -p "$TMP/skills/a" "$TMP/skills/b" "$TMP/skills/c"
+printf '%s\n' 'f() { local raw="$1"; }' > "$TMP/skills/a/SKILL.md"
+printf '%s\n' "awk '\$0 ~ re { print \$2 }'" > "$TMP/skills/b/SKILL.md"
+printf '%s\n' 'f() { local raw="${1}"; }' "awk '\$(0) ~ re { print \$(2) }'" 'costs \$1.00 in prose' 'kill -s TERM $$' '"${10:-}" "$#" "$@" "$?"' > "$TMP/skills/c/SKILL.md"
+CTRL=$(placeholders "$TMP/skills")
+assert_grep "a bare shell positional parameter is reported" 'a/SKILL.md:1:' "$CTRL"
+assert_grep "a bare awk field is reported" 'b/SKILL.md:1:' "$CTRL"
+refute_grep "the braced / parenthesised / escaped forms and \$\$ \$# \$@ \$? are not" 'c/SKILL.md' "$CTRL"
+
+echo "C. the replacement forms mean the same"
+for sh in bash zsh; do
+  command -v "$sh" >/dev/null 2>&1 || { echo "SKIP: $sh is not installed" >&2; continue; }
+  OUT=$("$sh" -c 'f() { local a="${1}"; printf "%s|%s" "$a" "${2}"; }; f "one two" three')
+  assert_eq "$sh: \${1} and \${2} are the positional parameters" "one two|three" "$OUT"
+  OUT=$("$sh" -c 'set -- x; arg=${1}; shift; printf "%s/%s" "$arg" "$#"')
+  assert_eq "$sh: arg=\${1}; shift" "x/0" "$OUT"
+done
+OUT=$(printf '%s\n' '--- #12 ---' 'body line' | awk '/^--- #[0-9]+ ---$/ { iss = $(2); sub(/^#/, "", iss); next } { print iss ":" $(0) }')
+assert_eq "awk: \$(2) and \$(0) are the fields" "12:body line" "$OUT"
+OUT=$(printf '%s\n' '| t | s | q | open |' | awk -F'|' '{print $(5)}')
+assert_eq "awk -F'|': \$(5) is the fifth field" " open " "$OUT"
+OUT=$(printf '%s\n' '===abc123===' | awk '{ print substr($(0), 4, length($(0))-6) }')
+assert_eq "awk: substr(\$(0), …) and length(\$(0))" "abc123" "$OUT"
+
+print_summary
