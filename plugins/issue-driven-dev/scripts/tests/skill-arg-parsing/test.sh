@@ -31,11 +31,25 @@ extract() {
   [ -s "$out" ] || { bad "$1: the arg-parse block is empty"; return 1; }
 }
 
+# shrun <shell> <script> <$0> <args...> — run a script under one shell.
+# #638: zsh starts with -f (no user startup files) and with KSH_ARRAYS off. A ~/.zshenv that turns KSH_ARRAYS on
+# makes zsh arrays start at 0; an index loop from 0 then reads every argument, and the zsh half of this suite
+# would pass on the very loop #598 removed. /etc/zshenv is still read under -f, so the option is also turned off
+# by name before the script.
+shrun() {
+  local sh="$1" script="$2"; shift 2
+  case "$sh" in
+    zsh) zsh -f -c "unsetopt KSH_ARRAYS
+$script" "$@" ;;
+    *)   "$sh" -c "$script" "$@" ;;
+  esac
+}
+
 # run <shell> <skill> <print-expression> <args...> — run the block, then print the parsed values on one line
 run() {
   local sh="$1" skill="$2" show="$3"; shift 3
   # the block sees only the skill's arguments as "$@"; the file and the print expression are taken off first
-  "$sh" -c 'abort() { echo "ABORT: $*"; exit 9; }
+  shrun "$sh" 'abort() { echo "ABORT: $*"; exit 9; }
 __F=$1; __S=$2; shift 2
 . "$__F"
 eval "$__S"' _ "$WORK/$skill.sh" "$show" "$@" 2>&1
@@ -54,6 +68,28 @@ check() {
 
 command -v zsh >/dev/null 2>&1 || { echo "skill-arg-parsing: zsh is not installed — cannot check the zsh half"; exit 1; }
 
+# #638: every zsh this suite starts would read a startup file that turns KSH_ARRAYS on, if it read startup files.
+# The three checks below show that the file does what a user's ~/.zshenv could do, that shrun is not affected by
+# it, and that the index loop #598 removed is then seen to lose the last argument.
+echo "── the zsh half does not depend on the user's startup files (#638)"
+mkdir -p "$WORK/zdot"
+printf 'setopt KSH_ARRAYS\n' > "$WORK/zdot/.zshenv"
+export ZDOTDIR="$WORK/zdot"
+KSH_Q='[[ -o ksharrays ]] && echo on || echo off'
+OLD_LOOP='ARGS=("$@"); LAST=""; for ((i=0; i<${#ARGS[@]}; i++)); do LAST=${ARGS[$i]}; done; echo "last=$LAST"'
+GOT=$(zsh -c "$KSH_Q" 2>&1)
+if [ "$GOT" = on ]; then ok "a zsh started the plain way reads the startup file: KSH_ARRAYS is on"
+else bad "a zsh started the plain way reads the startup file: KSH_ARRAYS is on" "got: $GOT"; fi
+GOT=$(shrun zsh "$KSH_Q" _ 2>&1)
+if [ "$GOT" = off ]; then ok "the suite's zsh has KSH_ARRAYS off with that startup file in place"
+else bad "the suite's zsh has KSH_ARRAYS off with that startup file in place" "got: $GOT"; fi
+GOT=$(zsh -c "$OLD_LOOP" _ '#5' --review 2>&1)
+if [ "$GOT" = "last=--review" ]; then ok "with the startup file, a plain zsh reads the last argument through the old index loop (the defect is hidden)"
+else bad "with the startup file, a plain zsh reads the last argument through the old index loop (the defect is hidden)" "got: $GOT"; fi
+GOT=$(shrun zsh "$OLD_LOOP" _ '#5' --review 2>&1)
+if [ "$GOT" = "last=#5" ]; then ok "the suite's zsh shows the old index loop losing the last argument"
+else bad "the suite's zsh shows the old index loop losing the last argument" "got: $GOT"; fi
+
 echo "── idd-all Step 0.2"
 if extract idd-all; then
   SHOW='echo "review=$REVIEW_FLAG stop=$STOP_FLAG pr=$PR_FLAG cwd=$CWD_FLAG"'
@@ -71,6 +107,13 @@ if extract idd-all; then
   STOP_TWICE="ABORT: --stop was given more than once; give one of early, exhaustive-blocking or exhaustive-all"
   check idd-all "$SHOW2" "$STOP_TWICE" '#5' --stop=early --stop early
   check idd-all "$SHOW2" "$STOP_TWICE" '#5' --stop early --stop=early
+  # #638: two refusals the spec keeps. Before these rows, taking either branch out of Step 0.2 left the suite passing.
+  # --in-chain with --pr, in both orders (each order is refused by its own branch of the block)
+  check idd-all "$SHOW2" "ABORT: Conflicting flags: '--in-chain' and '--pr' cannot be combined. --in-chain implies (direct-commit, unattended); pick one." '#5' --in-chain --pr
+  check idd-all "$SHOW2" "ABORT: Conflicting flags: '--in-chain' and '--pr' cannot be combined. Pick one." '#5' --pr --in-chain
+  # a --stop value outside the three
+  check idd-all "$SHOW2" "ABORT: --stop must be early, exhaustive-blocking or exhaustive-all (got 'invalid')" '#5' --stop=invalid
+  check idd-all "$SHOW2" "ABORT: --stop must be early, exhaustive-blocking or exhaustive-all (got 'invalid')" '#5' --stop invalid
 fi
 
 # spec-example: idd-pr-hitl-modes / keep or delete by flag and config
@@ -132,7 +175,7 @@ if extract idd-all && extract_marked idd-all merged-branch; then
   # … and the block stops by itself: with no abort defined before it, exit 64 (verify r2 #6 of #644)
   for near in --keep-branches --keep-branch=yes --keep; do
     for sh in bash zsh; do
-      OUT=$("$sh" -c '__F=$1; shift; . "$__F"; echo "reached keep=$KEEP_BRANCH"' _ "$WORK/idd-all.sh" '#5' "$near" 2>&1); RC=$?
+      OUT=$(shrun "$sh" '__F=$1; shift; . "$__F"; echo "reached keep=$KEEP_BRANCH"' _ "$WORK/idd-all.sh" '#5' "$near" 2>&1); RC=$?
       case "$RC:$OUT" in
         *reached*) bad "idd-all under $sh, no abort defined before the block: $near stops" "exit $RC: $OUT" ;;
         64:*--keep-branch*) ok "idd-all under $sh, no abort defined before the block: $near stops with 64 and names --keep-branch" ;;
