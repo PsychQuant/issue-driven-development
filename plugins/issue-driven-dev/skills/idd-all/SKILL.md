@@ -2086,12 +2086,18 @@ Next: review last ${COMMIT_COUNT} commits (git log -${COMMIT_COUNT}), then run /
 ```bash
 # After Phase 6 main report emit (see PR mode / direct-commit mode above), append action items:
 ACTION_ITEMS=""
-for sub_n in "$ROOT_N" "${SPAWNED_ISSUES[@]:-}"; do
+SCANNED=" "
+# The root is $N: nothing in idd-all assigns ROOT_N, so `"$ROOT_N"` here was always
+# empty and the issue this run processed was never scanned (#390). ROOT_N still
+# wins when a caller sets it.
+for sub_n in "${ROOT_N:-${N:-}}" "${SPAWNED_ISSUES[@]:-}"; do
   sub_n=${sub_n#\#}   # manifest 由模型填寫、未正規化：`#123` 先去掉 `#` 再驗型，否則兩項掃描都被靜默跳過（verify #318 round 5）
   case "$sub_n" in
     '') continue ;;   # 空值（例如 SPAWNED_ISSUES 為空時的 `:-` 展開）
     *[!0-9]*) printf '⚠ skipping non-numeric sub-issue: %s — Clarity Surface / Layer V scan not run\n' "$sub_n" | LC_ALL=C tr -d '\000-\010\013-\037\177' >&2; continue ;;   # printf, not echo：zsh 的 echo 會解譯值裡的反斜線跳脫（`\n` 偽造一行、`\c` 吞掉後半句）；值由模型填寫，剝 C0/DEL
   esac   # 進任何 gh 呼叫前驗型（manifest 內容不可信）。驗型必須在第一次使用之前，不是兩次使用之間（verify #318 round 4）
+  case "$SCANNED" in *" $sub_n "*) continue ;; esac   # the root can also be on the manifest: one scan, one set of items (#390)
+  SCANNED="$SCANNED$sub_n "
   SUB_BODY=$(gh issue view "$sub_n" --repo "$GITHUB_REPO" --json body --jq '.body' 2>/dev/null)
   # NOTE (v2.74.1+, #137 verify R1 fix): naive `awk '/^### Clarity Surface/,/^### /'`
   # range collapses on line 1 (start regex matches end regex); use flag pattern.
@@ -2117,8 +2123,8 @@ done
 
 # #366: Step 0.5.1 停下的 issue 與 unknown 的查詢（EXISTING_WORK_ITEMS 由 Step 0.5.1 逐行累積；shell 狀態沒存活時重跑 helper 重建）
 ACTION_ITEMS+="${EXISTING_WORK_ITEMS:-}"
-# #383: 本次 gate 判為 meeting、停在 diagnosed 的 issue。idd-all 從沒有賦值 ROOT_N（上面那個 loop 靠
-# `''` 那一列略過了它，#390），本次處理的就是 $N（verify r3 #4）。type 只信最新受信任 Diagnosis 的
+# #383: 本次 gate 判為 meeting、停在 diagnosed 的 issue。idd-all 從沒有賦值 ROOT_N（上面那個 loop 原本靠
+# `''` 那一列略過了它，#390 改成與這裡相同的 `${ROOT_N:-$N}`），本次處理的就是 $N（verify r3 #4）。type 只信最新受信任 Diagnosis 的
 # ### Type（r4）。Step 0.5.1 擋下（blocked）的 issue 沒有跑 diagnose，不列；unknown 的查詢行不算擋下
 # （r4 #4）。
 # r5 #2／#13：先只用 issue 號解析 type，不看 INTERACTION——非 meeting 的 run 什麼都不印、也不抓本文
