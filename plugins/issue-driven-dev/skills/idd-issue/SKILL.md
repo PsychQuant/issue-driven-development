@@ -871,8 +871,25 @@ PRIMARY_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create \
   --repo $PRIMARY_REPO \
   --title "$TITLE" \
   --body "$FULL_BODY" \
-  --label "$TYPE" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"})
-PRIMARY_NUM=$(basename "$PRIMARY_URL")
+  --label "$TYPE" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}); PRIMARY_RC=$?
+PRIMARY_URL="${PRIMARY_URL%$'\r'}"   # a CR from a CRLF-printing gh would make the number non-numeric
+PRIMARY_NUM="${PRIMARY_URL##*/}"
+case "$PRIMARY_NUM" in ''|0*|*[!0-9]*) PRIMARY_NUM="" ;; esac
+
+# 1b. primary 沒建成就停（#438）。create 失敗時（label 不存在、gh-egress 拒絕 exit 10-15、網路）
+#     PRIMARY_URL 是空的；繼續往下會在每個 tracking repo 建一張 body 是「Tracking primary: owner/repo#」
+#     的 issue（別人 repo 上的懸空引用），再對 issue '' 留 cross-link comment。
+if [ "$PRIMARY_RC" -ne 0 ] || [ -z "$PRIMARY_NUM" ]; then
+  if [ -n "$PRIMARY_NUM" ]; then
+    # an issue URL and a failure together: the issue may exist — a blind retry would file a duplicate
+    echo "✗ group: gh-egress exited $PRIMARY_RC after printing $PRIMARY_URL — the primary issue may exist in $PRIMARY_REPO; check it before re-running" >&2
+  else
+    echo "✗ group: the primary issue was not created in $PRIMARY_REPO (gh-egress exit $PRIMARY_RC; its message is above)" >&2
+  fi
+  echo "  stopping: no tracking issue is created and no cross-link comment is posted" >&2
+  exit 1
+fi
+NUMBER="$PRIMARY_NUM"   # group mode 之後的步驟（Step 3.5 / 3.6 / 4）用 $NUMBER 指 primary issue
 
 # 2. 在每個 tracking repo 建追蹤 issue
 TRACKING_REFS=()
@@ -903,6 +920,8 @@ $(for ref in "${TRACKING_REFS[@]}"; do echo "- $ref"; done)
 EOF
 )"
 ```
+
+**Primary 失敗處理**(#438):primary 沒建成（`gh-egress.sh create` 非 0 結束，或印出來的不是以 issue 號結尾的 URL）→ 整個 group flow 停在步驟 1b：不建任何 tracking issue、不留 cross-link comment，Step 5 回報失敗原因。Step 3.5 之後的步驟都需要一個真的 primary issue 號。
 
 **部分失敗處理**:若 primary 建好但某個 tracking 失敗:
 - **不**回滾已建的 issues(手動清理比較透明)
@@ -1026,6 +1045,16 @@ AskUserQuestion:
 ### Step 3.6: Baseline auto-tag（rollback anchor，v2.94.0+，#85）
 
 Issue 建立成功、拿到 `$NUMBER` 之後，`tag_baseline` step 在當前 repo 打一個 **rollback baseline** tag，標記「issue 開案當下的 main HEAD」，方便日後一秒切回開工前的乾淨狀態（`git checkout idd-{N}-baseline`），不用記 commit hash。
+
+`$NUMBER` 是哪一張 issue，依 Step 3 的建立模式而定（#438）：
+
+| 模式 | `$NUMBER` |
+|------|-----------|
+| Single repo（3.A） | 剛建好的那張 issue |
+| Group（3.G） | **primary** issue —— 3.G 在 primary 建成後設 `NUMBER="$PRIMARY_NUM"`。tracking issue 只是指向 primary 的指標，不另外打 tag |
+| Bundle（3.B） | 編號擷取的問題另由 #356 追蹤，本表不定義 |
+
+Group mode 的 primary 沒建成時 3.G 已經停下，不會走到這一步。
 
 **Config gate（預設 on，可 opt-out）** — 讀 walked-up config 的 `auto_tag`（schema 見 [`references/config-protocol.md`](../../references/config-protocol.md#auto_tag-field)）：
 
