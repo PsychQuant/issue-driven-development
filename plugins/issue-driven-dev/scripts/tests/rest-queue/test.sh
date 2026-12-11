@@ -19,6 +19,14 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 # A block is what follows a line `# ── block: <name> ──`, up to the next such line. It may use what these lines and
 # lib.sh define, and nothing an earlier block set: a variable or a function a later block needs belongs up here.
 CS="$PLUGIN/scripts/close-stage.py"
+REFUSED_RE='token is not the one|no token of the rest run|cannot be found any more|is not the directory the rest run made|this directory is the one the rest run made for|is not a directory a rest run made|is there but cannot be used|finds the repository'
+SHA40=$(printf 'a%.0s' $(seq 1 40)); MERGE40=$(printf 'b%.0s' $(seq 1 40))
+# A table whose rows run one in each process under run_parallel.py (a block marked `(rows)`): the body of its loop starts
+# with `this_row || continue`, and `rows_end` follows the loop. IDD_RQ_ROW is the number of the one row to run; 0 runs
+# none (the runner asks how many there are); unset, as in a run as one shell, every row runs.
+ROW_AT=0; ROWS_RAN=0
+this_row() { ROW_AT=$((ROW_AT + 1)); [ -z "${IDD_RQ_ROW:-}" ] || [ "$IDD_RQ_ROW" = "$ROW_AT" ] || return 1; ROWS_RAN=$((ROWS_RAN + 1)); }
+rows_end() { [ -z "${IDD_RQ_ROW:-}" ] || printf 'idd-rq-rows: %s of %s\n' "$ROWS_RAN" "$ROW_AT"; ROW_AT=0; ROWS_RAN=0; }
 runner() { # file [jobs] → run_parallel.py on fixtures/runner-<file>.sh; its output in $WORK/runner-<file>.out
   IDD_RQ_VERBOSE= IDD_TEST_JOBS="${2:-2}" python3 "$HERE/run_parallel.py" "$HERE/fixtures/runner-$1.sh" > "$WORK/runner-$1.out" 2>&1
 }
@@ -981,9 +989,11 @@ OUT=$(python3 "$S/copy/rest-queue.py" next --cwd "$T" --repo "$REPO" --token "$T
 assert_eq "existing work (the check itself fails): nothing is handed out" "null" "$(printf '%s' "$OUT" | jget next)"
 assert_grep_re "existing work (the check itself fails): the reason says it could not be determined" '^existing work: could not be determined' "$(attempt 5 reason)"
 
+# ── block: record-leaves-every-directory (rows) ──
 # spec-example: idd-all-rest / record leaves every directory as it was
 # Scenario: a merged issue keeps its directory
-leave_rows
+for name in $LEAVE_NAMES; do this_row || continue; leave_row "$name"; done; rows_end   # the rows of lib.sh's leave_rows
+# ── block: the-directory-of-an-issue-2 ──
 new whole-listing 5 9
 begin; D=$(dir_of 5)
 python3 "$HERE/treecheck.py" whole "$D" > "$S/w1.txt"
@@ -1000,9 +1010,11 @@ assert_eq "record (a merged and closed issue): the outcome is closed and the dir
 python3 "$HERE/treecheck.py" whole "$D" > "$S/dir-after.txt"
 require "record (a merged and closed issue): the directory is there, as it was" cmp -s "$S/dir-before.txt" "$S/dir-after.txt"
 
+# ── block: the-starting-working-tree (rows) ──
 # spec-example: idd-all-rest / the starting working tree is the same after every ending
 # Scenario: a run changes nothing in the working tree it was started in
-for name in $LEAVE_NAMES; do tree_row "$name"; done
+for name in $LEAVE_NAMES; do this_row || continue; tree_row "$name"; done; rows_end
+# ── block: the-directory-of-an-issue-3 ──
 
 # spec-example: idd-all-rest / reading the starting working tree does not write its index
 new index-bytes 5 9
@@ -1660,10 +1672,10 @@ require "taken over: the run state of #5 is as it was" cmp -s "$S/run-before.jso
 require "taken over: the result file of #5 is as it was" cmp -s "$S/result-before.json" "$SD/idd-all-result-5.json"
 python3 "$CS" reset --cwd "$D" --issue 5 --rest-token "$(run_token)" > /dev/null 2>&1; assert_exit "taken over: reset with the token of the run exits 0" 0 "$?"
 
+# ── block: a-session-that-was-taken-over (rows) ──
 # spec-example: idd-all-rest / a session that was taken over writes nothing, whatever became of the run
-REFUSED_RE='token is not the one|no token of the rest run|cannot be found any more|is not the directory the rest run made|this directory is the one the rest run made for|is not a directory a rest run made|is there but cannot be used|finds the repository'
-SHA40=$(printf 'a%.0s' $(seq 1 40)); MERGE40=$(printf 'b%.0s' $(seq 1 40))
 for row in "holds goes" "taken refused" "recorded refused" "stopped refused" "reported refused" "replaced refused" "notjson refused" "idle goes"; do
+  this_row || continue
   set -- $row; what=$1; want=$2
   row_setup "taken-table-$what" "$what"
   for c in next where record stop report here init reset gate run place; do
@@ -1696,8 +1708,11 @@ for row in "holds goes" "taken refused" "recorded refused" "stopped refused" "re
     fi
   done
 done
+rows_end
+# ── block: a-run-that-names-the-issue (rows) ──
 # spec-example: idd-all-rest / a run that names the issue goes on in a directory a run left
 for row in "holds refused" "heldrecorded refused" "heldsub refused" "ended goes" "replaced goes" "idle refused" "notjson refused"; do
+  this_row || continue
   set -- $row; what=$1; want=$2
   row_setup "named-table-$what" "$what"
   WD="$D"; [ "$what" = heldsub ] && WD="$D/src"
@@ -1713,6 +1728,8 @@ for row in "holds refused" "heldrecorded refused" "heldsub refused" "ended goes"
     fi
   done
 done
+rows_end
+# ── block: the-review-flag-2 ──
 
 # spec-example: idd-all-rest / another spelling of the directory of an issue is the same directory
 for how in claude tree data; do
