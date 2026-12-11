@@ -527,7 +527,7 @@ echo "  3) 全部存好後告訴我「ok」，skill 會接手 upload + 嵌入 is
 
 1. **Fetch**：以 reference 的 single-discussion query 讀 title / body / url / author / category / `answerChosenAt` / node `id`（回文用）
 2. **已答警示**：`answerChosenAt != null` → 印 warning「此 discussion 已有選定答案（可能已解決）」但**不擋**（人已顯式指名，人判斷）
-3. **Seed 草稿 body**：開頭插入 `## Provenance` 段 — Discussion URL + author + category + **opening post 的 verbatim blockquote**（原文引用紀律：逐行 `>`）；title 預設沿用 discussion title（Step 2 可改）
+3. **Seed 草稿 body**：開頭插入 `## Provenance` 段 — Discussion URL + author + category + **opening post 的 verbatim blockquote**；title 預設沿用 discussion title（Step 2 可改）。**引用由指令產生，不逐行手打（#372）**：照 reference「引用由指令產生」一節，把 opening post 過 `sed -e 's/^/> /' -e 's/^> $/>/'` 寫進 `$DISC_QUOTE_FILE`。opening post 是第三方文字，漏掉一行的 `>` 就可能讓 gate 讀不到這張 issue 自己的 `### Blocking`
 4. **正常 pipeline**：其餘照 Step 2 起流程走（type / priority / privacy gate / gh-egress）— seeding 不繞過任何既有 gate
 5. **Back-reference 回文（建案成功後）**：draft 回文 `Filed as <issue-url> — follow-up there.`，**draft-and-confirm**：
    - **attended**：AskUserQuestion 確認 → 才跑 reference 的 `addDiscussionComment` mutation
@@ -688,6 +688,22 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create \
 EOF
 )" \
   --label "$TYPE"
+```
+
+**`--from-discussion`（#372）**：`## Provenance` 裡的原文引用**不重打**，接 Step 1.7 產生的檔案。先驗檔案每一行仍以 `>` 開頭，再組 body，然後照上面的指令建立（`--body "$BODY"`）：
+
+```bash
+if grep -qv '^>' "$DISC_QUOTE_FILE"; then echo "✗ provenance quote has a line without the leading > — not filing" >&2; exit 1; fi
+# PROVENANCE_SOURCE_LINE = reference 格式裡以「> Source:」開頭的那一行
+BODY="$(
+  printf '## Provenance\n\n%s\n\n原文（opening post，verbatim blockquote）：\n\n' "$PROVENANCE_SOURCE_LINE"
+  cat "$DISC_QUOTE_FILE"
+  printf '\n'
+  cat <<'EOF'
+## Problem
+{其餘段落照上面的模板}
+EOF
+)"
 ```
 
 > **CRITICAL**: 來自文件的 issue **必須**逐字引用原文。AI 摘要會失真，原文是唯一不會漂移的東西。

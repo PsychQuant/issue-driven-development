@@ -105,4 +105,28 @@ gh api graphql -f query='mutation($id:ID!,$body:String!){
 原文一律 blockquote（plugin 原文引用紀律）；issue body 其餘段落照 idd-issue 正常 pipeline
 （type / priority / privacy gate / gh-egress）。
 
+### 引用由指令產生，不逐行手打（#372）
+
+opening post 是任何帳號都能寫的第三方文字，而它放在新 issue body 的最上面、`## Current Status`
+之前。讓它不被當成 issue 結構的，只有每一行開頭的 `>`。這件事原本只是一句「逐行 `>`」的
+文字規則，由模型一行一行照做；漏掉一行就夠了：引用裡一行沒加 `>` 的
+```` ```x``` is how I wrote it ````，會讓 actionability gate 的 reader 開一個永遠不關的 fence，
+讀不到後面真正的 `### Blocking`，而 GitHub 照常把那個 blocker 顯示出來（PR #318 第 6 輪
+verify）。所以引用用下面的指令產生，body 用 `cat` 把檔案接進去：
+
+```bash
+# $DISCUSSION_JSON = 上面「Fetch one」的輸出
+DISC_QUOTE_FILE=$(mktemp "${TMPDIR:-/tmp}/idd-discussion-quote-XXXXXX") || { echo "✗ mktemp failed" >&2; exit 1; }
+printf '%s' "$DISCUSSION_JSON" | jq -r '.body // ""' | tr -d '\r' \
+  | sed -e 's/^/> /' -e 's/^> $/>/' > "$DISC_QUOTE_FILE"
+```
+
+空行變成單獨一個 `>`，引用不會在空行斷開。這個檔案之後若要改（例如 mention net 擋下引用裡
+的某個 `@name`，要把它用 backtick 包起來），改的是檔案裡那個 token，行首的 `>` 不動。送出前
+再驗一次，有任何一行不是 `>` 開頭就不建 issue：
+
+```bash
+if grep -qv '^>' "$DISC_QUOTE_FILE"; then echo "✗ provenance quote has a line without the leading > — not filing" >&2; exit 1; fi
+```
+
 Refs #221。
