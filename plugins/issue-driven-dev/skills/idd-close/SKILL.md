@@ -620,7 +620,7 @@ Step 0 的 structural gate 防 **honest forgetting**(`- [ ]` 沒打勾不能關)
 
 | # | Pattern (regex / keyword) | Semantic check | Skip 條件 |
 |---|---------------------------|----------------|----------|
-| 1 | `(?i)\b(test|tests|regression|unit test|integration test|e2e|coverage)\b` | `git log --oneline --grep="#${N}" -- '**/*test*' '**/test/**' '**/tests/**' '**/__tests__/**' '**/spec/**' '**/*_test.*' '**/*.test.*' '**/*.spec.*'` 必須返回 ≥1 commit | SDD path(spectra-apply 管 tasks.md;不重檢) |
+| 1 | `(?i)\b(test|tests|regression|unit test|integration test|e2e|coverage)\b` | `git log --oneline --grep="#${N}" -- "${TEST_PATHSPECS[@]}"` 必須返回 ≥1 commit(`TEST_PATHSPECS` 定義在下方實作的 `# >>> test-file-pattern` 區塊;不分大小寫,所以 Swift 的 `Tests/<Target>Tests/<Name>Tests.swift`、Java 的 `src/test/…/FooTest.java` 都算,#577) | SDD path(spectra-apply 管 tasks.md;不重檢) |
 | 2 | `openspec/changes/[\w-]+/(?:proposal|design|tasks|spec)\.md` 或 backtick 包的 spec artifact path | 對應 file 存在 | — |
 | 3 | bullet 含 `` `path/like/this.ext` `` (backtick + 相對 path + 副檔名) | 該 path 出現在 `git log --oneline --grep="#${N}" --name-only` 輸出中 | 純 doc bullet (file 是 `*.md` 在 README/docs/ 下) |
 | _其他_ | (無命中)| skip,計入 "unchecked" 統計 | — |
@@ -640,6 +640,13 @@ if [ -z "$COMMIT_LOG" ]; then
     exit 0
 fi
 
+# 2.5 Pattern 1 的檔案那一側(#577):不分大小寫。下面三行照原文執行(scripts/tests/close-test-file-pattern)。
+# >>> test-file-pattern
+TEST_FILE_RE='(^|/)(tests?|__tests__|spec)/|tests?\.[^/]*$|(^|/)test_[^/]*$|[._]spec\.[^/]*$'
+TEST_PATHSPECS=(':(icase)*test*' ':(icase)**/spec/**' ':(icase)spec/**' ':(icase)*.spec.*' ':(icase)*_spec.*')
+TEST_FILES_CHANGED=$(printf '%s\n' "$CHANGED_FILES" | grep -iE -- "$TEST_FILE_RE" || true)
+# <<< test-file-pattern
+
 # 3. 逐 bullet 套 pattern
 WARNINGS=()
 UNCHECKED=0
@@ -647,7 +654,7 @@ PASSED=0
 
 for bullet in CHECKED_BULLETS:
     if matches Pattern 1 (test keyword):
-        if not (CHANGED_FILES grep '/test/\|test\.\|\.test\.\|\.spec\.\|/tests/\|__tests__/\|/spec/'):
+        if TEST_FILES_CHANGED is empty:   # 上面 2.5 算出的清單;樣式不分大小寫
             WARNINGS.append((bullet, "claims test work but no test file changed in #${N} commits"))
         else:
             PASSED++
