@@ -15,6 +15,9 @@ CS="$HERE/../../close-stage.py"
 FAKE="$HERE/fake-gh.py"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/idd-close-stage-test.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
+# #630: every temporary file of a block, and Python's last-resort probe of the current directory (`tempfile` writes
+# a file holding "blat" there when it finds no other directory usable), lands in a directory the block removes on exit.
+mkdir -p "$WORK/tmp"; export TMPDIR="$WORK/tmp"; cd "$WORK" || exit 1
 export IDD_CLOSE_STAGE_TEST=1 IDD_SLEEP=0
 # The local CI gate is replaced by fake-ci-gate.py (exit code from <scenario>/gh/ci-gate.rc, default 10 = remote mode).
 export IDD_CI_GATE="$HERE/fake-ci-gate.py"
@@ -78,7 +81,9 @@ except Exception:
     cs = [{"id": 1, "html_url": "u1", "user": {"login": "me"}, "author_association": "OWNER",
            "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z", "body": diag, "body_html": diag_html}]
 import time
-t = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 5))
+# #630: a day ahead, so the report counts for the run however long the machine takes to reach `init` (the gate reads
+# only reports at or after the run's start; at "+ 5 s" a loaded machine got there too late and the run stopped at guardrail 1).
+t = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 86400))
 cs.append({"id": len(cs) + 1, "node_id": f"IC_{len(cs) + 1}", "html_url": f"https://example.test/c{len(cs)+1}",
            "user": {"login": login, "type": "User"}, "author_association": "MEMBER", "created_at": t, "updated_at": t,
            "body": body, "body_html": body_html})
