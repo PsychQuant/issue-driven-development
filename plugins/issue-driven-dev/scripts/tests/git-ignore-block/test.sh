@@ -170,4 +170,77 @@ RR="$(mk)" || exit 1
 assert_exit "#431: relative .git/info/exclude from the top level → exit 0" 0 $?
 require "#431: relative target is effective" git -C "$RR" check-ignore -q .claude/.idd/local.json
 
+# --- Test 11: the callers' target is the exclude file git reads (#446) --------
+# In a linked worktree `git rev-parse --git-dir` is <repo>/.git/worktrees/<name>;
+# git never reads info/exclude under it. `--git-path info/exclude` names the one
+# every worktree shares. Both skills that call the helper for the third-party
+# clone setup must pass that form, and the block they carry must work when run
+# from a linked worktree, from the main checkout and from a subdirectory.
+SKILLS_DIR="$HERE/../../../skills"
+PLUGIN_ROOT_446="$(cd "$HERE/../../.." && pwd)"
+# Print the fenced bash block of a skill file that calls the helper with the
+# third-party clone marker.
+third_party_block() {
+  awk '
+    /^[[:space:]]*```bash[[:space:]]*$/ { inb = 1; buf = ""; next }
+    inb && /^[[:space:]]*```[[:space:]]*$/ {
+      if (buf ~ /git-ignore-block\.sh/ && buf ~ /IDD third-party clone config/) { printf "%s", buf; found = 1; exit }
+      inb = 0; next
+    }
+    inb { buf = buf $0 "\n" }
+    END { exit found ? 0 : 1 }
+  ' "$1"
+}
+RM="$(mk)" || exit 1
+git -C "$RM" commit -q --allow-empty -m init
+WT446="$TROOT/wt-446"
+git -C "$RM" worktree add -q "$WT446" 2>/dev/null
+require "#446: fixture — the linked worktree exists" test -f "$WT446/.git"
+for skill in idd-issue idd-config; do
+  f="$SKILLS_DIR/$skill/SKILL.md"
+  BLOCK="$TROOT/block-$skill.sh"
+  third_party_block "$f" > "$BLOCK"
+  assert_exit "#446: $skill has a third-party clone helper call" 0 $?
+  assert_output_grep "#446: $skill passes --git-path info/exclude" 'rev-parse --git-path info/exclude' "$BLOCK"
+  refute_output_grep "#446: $skill block no longer builds the target from --git-dir" 'rev-parse --git-dir' "$BLOCK"
+  # run the skill's own block from a fresh linked worktree
+  R446="$(mk)" || exit 1
+  git -C "$R446" commit -q --allow-empty -m init
+  W446="$TROOT/wt-446-$skill"
+  git -C "$R446" worktree add -q "$W446" 2>/dev/null
+  ( cd "$W446" && CLAUDE_PLUGIN_ROOT="$PLUGIN_ROOT_446" bash "$BLOCK" ) >/dev/null 2>&1
+  assert_exit "#446: $skill block run in a linked worktree → exit 0" 0 $?
+  require "#446: $skill block — IDD config ignored in the linked worktree" git -C "$W446" check-ignore -q .claude/.idd/local.json
+  require "#446: $skill block — the old config path is ignored there too" git -C "$W446" check-ignore -q .claude/issue-driven-dev.local.json
+  require "#446: $skill block — ignored in the main checkout as well" git -C "$R446" check-ignore -q .claude/.idd/local.json
+  assert_file_absent "#446: $skill block — nothing written under .git/worktrees/<name>/info" "$R446/.git/worktrees/wt-446-$skill/info/exclude"
+  # … from the main checkout's top level and from a subdirectory of it
+  R446B="$(mk)" || exit 1
+  mkdir -p "$R446B/sub/dir"
+  ( cd "$R446B/sub/dir" && CLAUDE_PLUGIN_ROOT="$PLUGIN_ROOT_446" bash "$BLOCK" ) >/dev/null 2>&1
+  assert_exit "#446: $skill block run in a subdirectory → exit 0" 0 $?
+  require "#446: $skill block — effective from a subdirectory" git -C "$R446B" check-ignore -q .claude/.idd/local.json
+  assert_file_absent "#446: $skill block — no stray .git under the subdirectory" "$R446B/sub/dir/.git"
+  ( cd "$R446B" && CLAUDE_PLUGIN_ROOT="$PLUGIN_ROOT_446" bash "$BLOCK" ) >/dev/null 2>&1
+  assert_exit "#446: $skill block re-run at the top level → exit 0" 0 $?
+  assert_eq "#446: $skill block — one block after two runs" 1 "$(grep -cF '# >>> IDD third-party clone config (#192) >>>' "$R446B/.git/info/exclude")"
+done
+# The helper itself: the --git-path form from a linked worktree is effective …
+( cd "$WT446" && bash "$SCRIPT" --target "$(git rev-parse --git-path info/exclude)" --marker "$MARKER" --direction exclude ".claude/.idd/" ) 2>/dev/null
+assert_exit "#446: --git-path target from a linked worktree → exit 0" 0 $?
+require "#446: --git-path target is effective in the linked worktree" git -C "$WT446" check-ignore -q .claude/.idd/local.json
+# … and the --git-dir form is the one git does not read (whatever the helper
+# answers for it, the pattern must not be claimed effective).
+RD="$(mk)" || exit 1
+git -C "$RD" commit -q --allow-empty -m init
+git -C "$RD" worktree add -q "$TROOT/wt-446-gitdir" 2>/dev/null
+( cd "$TROOT/wt-446-gitdir" && bash "$SCRIPT" --target "$(git rev-parse --git-dir)/info/exclude" --marker "$MARKER" --direction exclude ".claude/.idd/" ) >/dev/null 2>&1
+refute "#446: a block under .git/worktrees/<name>/info is not read by git" git -C "$TROOT/wt-446-gitdir" check-ignore -q .claude/.idd/local.json
+# Outside any repository --git-path prints nothing, so the target is empty and
+# the helper stops on its usage check instead of writing /info/exclude.
+NG446="$(mktemp -d "$TROOT/nongit446.XXXXXX")" || exit 1
+( cd "$NG446" && GIT_CEILING_DIRECTORIES="$TROOT" bash "$SCRIPT" --target "$(GIT_CEILING_DIRECTORIES="$TROOT" git rev-parse --git-path info/exclude 2>/dev/null)" --marker m --direction exclude ".x" ) 2>/dev/null
+assert_exit "#446: outside a repository the --git-path target is empty → exit 2" 2 $?
+assert_file_absent "#446: nothing created outside a repository" "$NG446/info"
+
 print_summary "git-ignore-block"
