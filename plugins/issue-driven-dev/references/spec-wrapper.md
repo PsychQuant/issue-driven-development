@@ -87,7 +87,7 @@ Implementation Plan 留言（Plan tier 由 `idd-plan` 貼，Simple 由 `idd-impl
 
 沒有 → 呼叫 `Skill(skill="spectra-propose", args="<change 名稱>：<需求，取自 Diagnosis 的 Strategy>。輕量形式：不做 discuss、不寫 design。")`，並在 args 寫明：
 
-- 輕量形式（Simple 與 Plan tier 都用；有核准這一步的 run 在核准之後才 propose）：不做 discuss、不寫 design，只寫短的 proposal、spec delta 與 tasks。
+- 輕量形式（Simple 與 Plan tier 都用；經 `idd-plan` 的 run 在核准之後才 propose）：不做 discuss、不寫 design，只寫短的 proposal、spec delta 與 tasks。
 - 每一條新增或改到的 requirement 二選一。寫得出檢查的：至少一個 `##### Example:`，標題在該 capability 裡唯一，每個 Example 都有一個帶標記的測試。整條都寫不出檢查的：**不寫** `##### Example:`，在 requirement 底下寫一行 `No executable check:` 加理由。
 - 兩者不能併用來省掉測試：第 5 步的 `links` 只在 requirement 底下**沒有任何** `##### Example:` 時才讀 `No executable check:` 那一行；只要有 Example，每個 Example 都要找得到標記，那一行不算數，檢查回 `missing`。這要到封存之後才會被擋下，修正得另開一輪 `idd-<N>-fix<k>`（#657）。
 - tasks 裡每個 Example 對應一個測試 task，測試檔要帶標記 `spec-example: <capability> / <Example title>`。

@@ -421,7 +421,11 @@ step2_skipped() { # files → file:line: text, for each line with a claim that a
   python3 - "$@" <<'PY'
 import re, sys
 SKIPW = r"(跳過|略過|不跑|[Ss]kips?|skipped|SKIP)"
-claims = [re.compile(SKIPW + r"[^|]{0,15}Step 2([^.0-9]|$)"), re.compile(r"Step 2[^|.0-9]{0,6}(SKIP|[Ss]kip)")]
+# "Step 2" is the step itself when no digit follows, with or without a dot: "Step 2." at the end of a sentence
+# counts, "Step 2.5" does not. The skip word may stand on either side of it (#510: "Step 2 會被跳過",
+# "Step 2 不跑", "Step 2 被略過" and "… skips Step 2." were not caught).
+STEP2 = r"Step 2(?!\.?[0-9])"
+claims = [re.compile(SKIPW + r"[^|]{0,15}" + STEP2), re.compile(STEP2 + r"[^|.。；;0-9]{0,12}?" + SKIPW)]
 negated = re.compile(r"(不|沒有|未|not |never |n.t )(會|被)*$")
 for path in sys.argv[1:]:
     with open(path, encoding="utf-8") as fh:
@@ -505,11 +509,15 @@ unconditional_proposed() { # files → file:line: sentence, for each sentence th
 import re, sys
 neg = re.compile(r"(不會|不再|不)\s*(propose|apply)|(will not|does not|never|neither)[^.]{0,40}(propose|apply)", re.I)
 cond = re.compile(r"(?<!沒)有開著的|\bopen change\b")
+# "no open change" and "without an open change" name the condition only to deny it (#510).
+denied = re.compile(r"\b(no|without|not|never|n.t)(\s+\w+){0,2}\s*$", re.I)
+def has_cond(s):
+    return any(m.group(0) != "open change" or not denied.search(s[: m.start()]) for m in cond.finditer(s))
 for path in sys.argv[1:]:
     with open(path, encoding="utf-8") as fh:
         for n, line in enumerate(fh, 1):
             for s in re.split(r"[。；;|]|(?<=[.!?])\s+", line):
-                if re.search(r"\bproposed\b", s) and "idd-implement" in s and neg.search(s) and not cond.search(s):
+                if re.search(r"\bproposed\b", s) and "idd-implement" in s and neg.search(s) and not has_cond(s):
                     print(f"{path}:{n}: {s.strip()[:100]}")
 PY
 }
@@ -526,7 +534,9 @@ unlimited_only_after() { # files → file:line: sentence
   python3 - "$@" <<'PY'
 import re, sys
 only_after = re.compile(r"only after|核准之後才|核准後才|核准之後\s*propose", re.I)
-limit = re.compile(r"through `idd-plan`|經 `idd-plan`|(?<!沒)有核准")
+# Until #510 "有核准" also counted as the limit, which let "只有核准之後才" and "所有核准之後才" through; the one
+# sentence that relied on it (the contract's lightweight-form item) now names `idd-plan`.
+limit = re.compile(r"through `idd-plan`|經 `idd-plan`")
 for path in sys.argv[1:]:
     with open(path, encoding="utf-8") as fh:
         for n, line in enumerate(fh, 1):
@@ -551,6 +561,60 @@ printf '%s\n' '這一句不會漏掉別的，但 `idd-implement` 跳過 Step 2�
 assert_eq "… and one whose sentence negates something else" caught "$(caught "$(step2_skipped "$W2/fx-s3.md")")"
 printf '%s\n' '帶 `--spec-change` 時 `idd-implement` 沒有跳過 Step 2。' > "$W2/fx-s2.md"
 assert_eq "… and lets a plain 'Step 2 is not skipped' through" missed "$(caught "$(step2_skipped "$W2/fx-s2.md")")"
+# #510: the sentences that verify round 2 of #499 fed to the three checks and that went through.
+i=0
+while IFS= read -r FX; do
+  i=$((i + 1)); printf '%s\n' "$FX" > "$W2/fx-510-s$i.md"
+  assert_eq "the Step 2 check catches: $FX" caught "$(caught "$(step2_skipped "$W2/fx-510-s$i.md")")"
+done <<'FX510'
+帶 `--spec-change` 時 Step 2 會被跳過。
+帶 `--spec-change` 時 Step 2 不跑。
+帶 `--spec-change` 時 Step 2 被略過。
+With --spec-change, idd-implement skips Step 2.
+With --spec-change, Step 2 will be skipped by idd-implement.
+FX510
+i=0
+while IFS= read -r FX; do
+  i=$((i + 1)); printf '%s\n' "$FX" > "$W2/fx-510-n$i.md"
+  assert_eq "the Step 2 check lets through: $FX" missed "$(caught "$(step2_skipped "$W2/fx-510-n$i.md")")"
+done <<'FX510'
+帶 `--spec-change` 時 Step 2 不會被跳過。
+With --spec-change, idd-implement does not skip Step 2.
+Step 2.5 會跳過它的 TaskList。
+Step 2.5 skips its TaskList.
+idd-implement skips Step 2.5.
+FX510
+i=0
+while IFS= read -r FX; do
+  i=$((i + 1)); printf '%s\n' "$FX" > "$W2/fx-510-b$i.md"
+  assert_eq "check (b) catches: $FX" caught "$(caught "$(unlimited_only_after "$W2/fx-510-b$i.md")")"
+done <<'FX510'
+Plan tier 的 change 只有核准之後才 propose。
+Plan tier 的 change 在所有核准之後才 propose。
+輕量形式（Simple 與 Plan tier 都用；有核准這一步的 run 在核准之後才 propose）：不做 discuss、不寫 design。
+FX510
+LIGHT="$(grep -F -- '- 輕量形式（' "$REF")"
+assert_grep "the contract's lightweight-form item names the run through idd-plan" '經 `idd-plan` 的 run 在核准之後才 propose' "$LIGHT"
+printf '%s\n' "$LIGHT" > "$W2/fx-510-b0.md"
+assert_eq "… and check (b) lets that item through" missed "$(caught "$(unlimited_only_after "$W2/fx-510-b0.md")")"
+i=0
+while IFS= read -r FX; do
+  i=$((i + 1)); printf '%s\n' "$FX" > "$W2/fx-510-a$i.md"
+  assert_eq "check (a) catches: $FX" caught "$(caught "$(unconditional_proposed "$W2/fx-510-a$i.md")")"
+done <<'FX510'
+With no open change, idd-implement will not propose a proposed plan.
+Without an open change, idd-implement will not propose a proposed plan.
+When there is not an open change, idd-implement will not propose a proposed plan.
+沒有開著的 change 時，`idd-implement` 看到 proposed 不會 propose。
+FX510
+i=0
+while IFS= read -r FX; do
+  i=$((i + 1)); printf '%s\n' "$FX" > "$W2/fx-510-c$i.md"
+  assert_eq "check (a) lets through: $FX" missed "$(caught "$(unconditional_proposed "$W2/fx-510-c$i.md")")"
+done <<'FX510'
+With an open change, idd-implement will not propose a proposed plan.
+有開著的 change 時，`idd-implement` 看到 proposed 不會 propose。
+FX510
 assert_grep "the contract says the approved plan is not edited and the tasks go to a separate comment" '## Spec tasks (change <名稱>)' "$REF_TXT"
 # (c) idd-implement Step 2: where the tasks go is decided by the heading of the newest plan, not by "its own comment"
 #     (idd-plan and idd-implement post from one account).
