@@ -127,6 +127,8 @@ Same as `/idd-all`,plus:
 
 ```bash
 # >>> arg-parse
+# #656: the block stops by itself; it does not rely on an abort defined somewhere else
+abort() { printf 'ABORT: %s\n' "$*" >&2; exit 64; }
 declare -a ROOT_ISSUES=()
 TRAVERSAL="dfs"   # default
 CWD_FLAG=""
@@ -170,6 +172,8 @@ Same as `/idd-all` Step 0.2 (CWD / GITHUB_REPO / CONFIG_PATH discovery)。
 #### Step 0.3: Universal pre-flight gates
 
 ```bash
+# #656: the block stops by itself; it does not rely on an abort defined somewhere else
+abort() { printf 'ABORT: %s\n' "$*" >&2; exit 1; }
 # 1. Git repo
 git -C "$CWD" rev-parse --git-dir > /dev/null 2>&1 || abort "'$CWD' is not a git repo"
 # 2. gh auth
@@ -195,6 +199,8 @@ Chain 預期 root issue 已 spec 收斂(有 `## Diagnosis` comment)。沒收斂�
 Delegated to `scripts/check-diagnosis-readiness.sh` (v2.57.0+, #51) — variadic helper following `manifest-append.sh` precedent. v1 single-root invocation;ready for #46 multi-root extension to call with multiple issue numbers without API change.
 
 ```bash
+# #656: the block stops by itself; it does not rely on an abort defined somewhere else
+abort() { printf 'ABORT: %s\n' "$*" >&2; exit 1; }
 # Helper script does the per-issue gh+jq detection (regex test("(?m)^## Diagnosis") per #53).
 # Returns: {"ready":[N,...],"not_ready":[N,...]} JSON to stdout.
 # Exit: 0 success / 1 gh-jq failure / 2 usage error.
@@ -307,6 +313,8 @@ unattended 時 `blocked` 的 root 從 `ROOT_ISSUES_SORTED` 剔除（連同它的
 > **Why hard refuse not warn-continue**:per #119 reframing decision,cap 是 ripple-chain guardrail(N>cap = 設計初衷外的使用場景),不是 batch knob。`docs/workflows.md` A3 文件 already 教育 user「14 sibling roots 不適合 chain」;skill 端 fail-fast 強制 explicit choice(narrow scope 或 switch path),消除 silent partial-success 失敗模式。
 
 ```bash
+# #656: the block stops by itself; it does not rely on an abort defined somewhere else
+abort() { printf 'ABORT: %s\n' "$*" >&2; exit 1; }
 # Phase 0.4.5: cap-exceeded fail-fast preflight (#119)
 # F1+F2 fix (post-cb96579 verify): use ROOT_ISSUES_SORTED / N_ROOTS (set in Phase 0.1),
 # hoist CHAIN_MAX_ISSUES here (it is also set in Phase 1 init_queue, kept in sync —
@@ -325,6 +333,8 @@ fi
 #### Step 0.5: Cluster branch setup
 
 ```bash
+# #656: the block stops by itself; it does not rely on an abort defined somewhere else
+abort() { printf 'ABORT: %s\n' "$*" >&2; exit 1; }
 # Working tree must be clean
 [ -z "$(git -C "$CWD" status --porcelain)" ] || abort "Cluster branch needs clean working tree"
 
