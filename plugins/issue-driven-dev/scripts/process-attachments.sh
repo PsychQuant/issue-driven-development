@@ -32,25 +32,41 @@ set -euo pipefail
 CMD="${1:-}"
 NUMBER="${2:-}"
 REPO=""
+# --cwd <path> (#325): the local clone to work in. The target repo is looked up
+# from there and `.claude/.idd/attachments/` is read and written there, not in
+# the directory the caller happens to be in. A skill run with `--cwd` passes its
+# resolved "$CWD" here; a skill's own `git -C` / `gh -R` rule does not reach
+# inside this script.
+WORK_DIR=""
 
 # Shift positional args, then parse flags
 if [ $# -ge 2 ]; then shift 2; fi
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo) REPO="$2"; shift 2 ;;
+    --cwd)
+      [ $# -ge 2 ] && [ -n "$2" ] || { echo "✗ --cwd needs a path" >&2; exit 2; }
+      WORK_DIR="$2"; shift 2 ;;
     *) echo "Unknown flag: $1" >&2; exit 2 ;;
   esac
 done
 
 if [ -z "$CMD" ] || [ -z "$NUMBER" ]; then
   cat >&2 <<EOF
-Usage: $0 {download|check|verify} <issue-number> [--repo owner/repo]
+Usage: $0 {download|check|verify} <issue-number> [--repo owner/repo] [--cwd path]
 
   download  Fetch attachments from issue body/comments to .claude/.idd/attachments/issue-N/
   check     Verify manifest covers current issue attachment list (downstream skills)
   verify    Confirm manifest-listed files still exist on disk (idd-close)
 EOF
   exit 2
+fi
+
+if [ -n "$WORK_DIR" ]; then
+  # Before anything is looked up or written. A path that cannot be entered is
+  # "cannot tell" (exit 2), never a quiet run against the caller's directory.
+  cd -- "$WORK_DIR" 2>/dev/null \
+    || { echo "✗ --cwd: cannot enter '$WORK_DIR'. Nothing was read or written." >&2; exit 2; }
 fi
 
 # --- helpers ----------------------------------------------------------------

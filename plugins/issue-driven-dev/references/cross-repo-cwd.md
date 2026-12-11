@@ -62,6 +62,15 @@ Once `$CWD` and `$GITHUB_REPO` are bound, **every subsequent bash example in thi
 
 **The substitution applies even if the skill's bash example shows the bare command.** Skill bodies are written in cwd-only style for readability; the LLM interpreting the skill is responsible for applying `--cwd` consistently.
 
+**A helper script the skill calls is outside this rule (#325).** The substitution rewrites the commands written in the skill. It does not reach inside a script: the script looks up its repo and its files from the directory the process runs in, which is the session's. So the call hands the resolved values over itself:
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/process-attachments.sh" check "$NUMBER" --cwd "$CWD" --repo "$GITHUB_REPO"
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/check-existing-work.sh" --cwd "$CWD" "$GITHUB_REPO" "$NUMBER"
+```
+
+Without `--cwd`, `process-attachments.sh` asked the session directory's repo for the issue and kept `.claude/.idd/attachments/` there: an issue with attachments, run with `--cwd`, went through the pipeline as if it had none.
+
 ## Failure Modes
 
 | Situation | Action |
