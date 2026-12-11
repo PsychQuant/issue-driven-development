@@ -1910,6 +1910,12 @@ assert_exit "push: the title file without the body file: exits 64" 64 "$?"
 push_setup push-none
 python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token none > /dev/null 2>&1
 assert_eq "push without a token (none): exits 4, and origin does not have the branch (r17 #4)" "4|no" "$?|$(on_origin)"
+push_setup push-omitted
+python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x > /dev/null 2> "$S/err"
+assert_eq "push with --rest-token left out: exits 4 like none, not 64, and origin does not have the branch (#669)" "4|no" "$?|$(on_origin)"
+assert_grep "… and the reason says that no token was given" 'takes the token of its rest run' "$(cat "$S/err")"
+python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --rest-token none > /dev/null 2>&1
+assert_exit "push without --branch is still a usage error: exits 64" 64 "$?"
 push_setup push-none-ended; run report > /dev/null 2>&1   # the run ended: no hand-out holds the directory any more
 python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token none > /dev/null 2>&1
 assert_eq "push without a token after the run ended: exits 4, and origin does not have the branch (r17 #4)" "4|no" "$?|$(on_origin)"
