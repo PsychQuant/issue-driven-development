@@ -23,6 +23,10 @@
 # Env:
 #   IDD_TESTS_DIR      override the suites dir (aggregator self-tests use this)
 #   IDD_SUITE_TIMEOUT  per-suite seconds (default 180)
+#
+# Logs: one <suite>.log per suite, in a directory made for this run under $TMPDIR. When a
+# suite failed, the summary's last line (`logs: <dir>`) names the directory and it is left
+# in place; when every suite passed, the directory is removed.
 
 set -u
 
@@ -51,6 +55,12 @@ run_with_timeout() { # seconds cmd... — portable watchdog (macOS has no coreut
   return $rc
 }
 
+# Each run keeps its suite logs in a directory of its own (#518). A fixed name in the
+# shared temp dir let two runs on one machine — or a nested run with a suite of the same
+# name — overwrite each other's logs, and the path was predictable in a directory other
+# users can write to. `mktemp -d` gives a fresh directory only this user can read.
+LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/idd-suites.XXXXXX")" || { echo "✗ could not create a log directory" >&2; exit 2; }
+
 TOTAL=0; FAILED=0
 declare -a ROWS=()
 shopt -s nullglob
@@ -63,7 +73,7 @@ for t in "$TESTS_DIR"/*/test.sh; do
     [ -n "$own" ] && [ "$own" -gt "$secs" ] && secs="$own"
   fi
   start=$(date +%s)
-  if run_with_timeout "$secs" bash "$t" > /tmp/idd-suite-"$name".log 2>&1; then
+  if run_with_timeout "$secs" bash "$t" > "$LOG_DIR/$name.log" 2>&1; then
     rc=0; verdict="PASS"
   else
     rc=$?; FAILED=$((FAILED + 1))
@@ -72,7 +82,7 @@ for t in "$TESTS_DIR"/*/test.sh; do
   dur=$(( $(date +%s) - start ))
   ROWS+=("$(printf '%-32s %-14s %3ss' "$name" "$verdict" "$dur")")
   # surface the tail of failing suites immediately (CI log ergonomics)
-  [ "$rc" -ne 0 ] && { echo "── $name output tail ──"; tail -15 /tmp/idd-suite-"$name".log; echo; }
+  [ "$rc" -ne 0 ] && { echo "── $name output tail ──"; tail -15 "$LOG_DIR/$name.log"; echo; }
 done
 shopt -u nullglob
 
@@ -80,4 +90,12 @@ echo "══════ run-all-tests summary ══════"
 printf '%s\n' "${ROWS[@]:-"(no suites found)"}"
 echo "───────────────────────────────────"
 echo "suites: $TOTAL, failed: $FAILED"
+# The logs are kept when something failed, which is when they are read; a run where every
+# suite passed removes its own directory, so repeated runs do not pile directories up.
+if [ "$TOTAL" -gt 0 ] && [ "$FAILED" -eq 0 ]; then
+  rm -f "$LOG_DIR"/*.log 2>/dev/null; rmdir "$LOG_DIR" 2>/dev/null
+  echo "logs: removed (every suite passed)"
+else
+  echo "logs: $LOG_DIR"
+fi
 [ "$TOTAL" -gt 0 ] && [ "$FAILED" -eq 0 ]

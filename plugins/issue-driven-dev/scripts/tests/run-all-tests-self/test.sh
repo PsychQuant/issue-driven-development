@@ -8,6 +8,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AGG="$HERE/../../run-all-tests.sh"
 . "$HERE/../../lib/assert-helpers.sh"
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
+# the runs below make their log directories inside the sandbox, so they go with it (#518)
+mkdir -p "$W/tmp"; export TMPDIR="$W/tmp"
 
 mk_suite() { # name body
   mkdir -p "$W/tests/$1"
@@ -48,5 +50,35 @@ assert_exit "suite timeout file never lowers the limit → 0" 0 $?
 mkdir -p "$W/empty"
 IDD_TESTS_DIR="$W/empty" bash "$AGG" > "$W/out4" 2>&1
 assert_exit "zero suites → non-zero" 1 $?
+
+# #518: each run keeps its logs in a directory of its own, named in the summary.
+logs_of() { sed -n 's/^logs: //p' "$1" | tail -1; }
+S518="s518-$$"                      # a suite name no real suite has
+mkdir -p "$W/t518/$S518"
+printf '#!/usr/bin/env bash\necho first-run-detail\nexit 1\n' > "$W/t518/$S518/test.sh"
+IDD_TESTS_DIR="$W/t518" bash "$AGG" > "$W/o518a" 2>&1
+assert_exit "#518: failing run → 1" 1 $?
+DIR_A="$(logs_of "$W/o518a")"
+assert_true "#518: the summary names a log directory that exists" '[ -n "$DIR_A" ] && [ -d "$DIR_A" ]'
+assert_true "#518: the directory is under TMPDIR, made for this run" 'case "$DIR_A" in "$TMPDIR"/idd-suites.*) true ;; *) false ;; esac'
+assert_eq "#518: only its owner can read the directory" "drwx------" "$(ls -ld "$DIR_A" 2>/dev/null | cut -c1-10)"
+assert_grep "#518: the suite's log is in it" "first-run-detail" "$(cat "$DIR_A/$S518.log" 2>/dev/null)"
+assert_grep "#518: the failing tail is read from it" "first-run-detail" "$(cat "$W/o518a")"
+# a second run of a suite with the same name leaves the first run's log as it was
+printf '#!/usr/bin/env bash\necho second-run-detail\nexit 1\n' > "$W/t518/$S518/test.sh"
+IDD_TESTS_DIR="$W/t518" bash "$AGG" > "$W/o518b" 2>&1
+DIR_B="$(logs_of "$W/o518b")"
+assert_true "#518: a second run gets another directory" '[ -n "$DIR_B" ] && [ "$DIR_B" != "$DIR_A" ] && [ -d "$DIR_B" ]'
+assert_eq "#518: the first run's log is untouched by the second run" "first-run-detail" "$(cat "$DIR_A/$S518.log" 2>/dev/null)"
+assert_eq "#518: the second run's log holds its own output" "second-run-detail" "$(cat "$DIR_B/$S518.log" 2>/dev/null)"
+# nothing is written under the old fixed name, in TMPDIR or in /tmp
+assert_true "#518: no log under the old fixed name" '[ ! -e "$TMPDIR/idd-suite-$S518.log" ] && [ ! -e "/tmp/idd-suite-$S518.log" ]'
+# a run where every suite passed removes its directory and says so
+printf '#!/usr/bin/env bash\nexit 0\n' > "$W/t518/$S518/test.sh"
+BEFORE="$(ls -d "$TMPDIR"/idd-suites.* 2>/dev/null | wc -l | tr -d ' ')"
+IDD_TESTS_DIR="$W/t518" bash "$AGG" > "$W/o518c" 2>&1
+assert_exit "#518: passing run → 0" 0 $?
+assert_grep "#518: a passing run says its logs were removed" "logs: removed (every suite passed)" "$(cat "$W/o518c")"
+assert_eq "#518: a passing run leaves no log directory behind" "$BEFORE" "$(ls -d "$TMPDIR"/idd-suites.* 2>/dev/null | wc -l | tr -d ' ')"
 
 print_summary "run-all-tests-self"
