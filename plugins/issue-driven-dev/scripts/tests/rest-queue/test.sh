@@ -775,6 +775,8 @@ assert_grep "unfinished directory (another clone without the mark): and its reas
 python3 "$HERE/treecheck.py" whole "$D" > "$S/other-after.txt"
 require "unfinished directory (another clone without the mark): that clone is as it was" cmp -s "$S/other-before.txt" "$S/other-after.txt"
 
+# ── block: a-place-taken-during-the-clone (serial) ──
+# next waits 4 s before its clone, and the test must put a folder at the place within them
 # spec-example: idd-all-rest / a clone that fails touches only its temporary folder
 new clone-fails 5 9
 run start --path PR --review no > /dev/null 2>&1
@@ -831,6 +833,7 @@ rm -f "$T/.claude/worktrees"
 run report > "$S/report.out" 2>&1
 assert_grep "a folder replaced during the clone: the report names that temporary folder under #5" "#5 — the folder of the directories (.claude/worktrees/) or the temporary folder of the clone was moved or replaced while the clone of #5 was made: the clone is in its temporary folder $TMPN" "$(cat "$S/report.out")"
 
+# ── block: the-directory-of-an-issue-2 ──
 # spec-example: idd-all-rest / a directory is not removed because of its name
 new dir-name 5 9
 mkdir -p "$T/.claude/worktrees/rest-5"; printf 'mine\n' > "$T/.claude/worktrees/rest-5/mine.txt"
@@ -993,7 +996,7 @@ assert_grep_re "existing work (the check itself fails): the reason says it could
 # spec-example: idd-all-rest / record leaves every directory as it was
 # Scenario: a merged issue keeps its directory
 for name in $LEAVE_NAMES; do this_row || continue; leave_row "$name"; done; rows_end   # the rows of lib.sh's leave_rows
-# ── block: the-directory-of-an-issue-2 ──
+# ── block: the-directory-of-an-issue-3 ──
 new whole-listing 5 9
 begin; D=$(dir_of 5)
 python3 "$HERE/treecheck.py" whole "$D" > "$S/w1.txt"
@@ -1014,7 +1017,7 @@ require "record (a merged and closed issue): the directory is there, as it was" 
 # spec-example: idd-all-rest / the starting working tree is the same after every ending
 # Scenario: a run changes nothing in the working tree it was started in
 for name in $LEAVE_NAMES; do this_row || continue; tree_row "$name"; done; rows_end
-# ── block: the-directory-of-an-issue-3 ──
+# ── block: the-directory-of-an-issue-4 ──
 
 # spec-example: idd-all-rest / reading the starting working tree does not write its index
 new index-bytes 5 9
@@ -1371,7 +1374,8 @@ run start --path PR --review no > /dev/null 2>&1; rm -rf "$T/.git"
 run next > /dev/null 2> "$S/err"; assert_exit "next: git that cannot list the local branches exits 3" 3 "$?"
 assert_eq "next: with one reason line" "1" "$(wc -l < "$S/err" | tr -d ' ')"
 
-# ── block: the-lock-of-a-run ──
+# ── block: the-lock-of-a-run (serial) ──
+# a command holds the lock for 2 to 4 s, and the test must act within them
 echo "── the lock of a run ──"
 # spec-example: idd-all-rest / two sessions at the same run
 # Scenario: a second command waits for the first
@@ -1778,6 +1782,8 @@ python3 "$CS" init --cwd "$D" --repo "$REPO" --issue 5 --path PR --requested-pat
 assert_exit "init at the place of #5, taken over, with the earlier token and the rest root lost: exits 4" 4 "$?"
 assert_eq "init at the place of #5: and changes nothing" "$before" "$(fp)"
 
+# ── block: init-and-a-take-over (serial) ──
+# init waits 3 s after its place check, and the take-over must happen within them
 # init checks the token again under the lock it writes under: a take-over between its place check and its write
 new init-race 5 9
 begin; K=$(run_token)
@@ -1785,6 +1791,7 @@ IDD_REST_SLEEP_AFTER_PLACE=3 init no "$(dir_of 5)" "$T" "$K" > /dev/null 2> "$S/
 sleep 1; run start --path PR --review no --take-over > /dev/null 2>&1
 wait "$P"; assert_exit "init: a take-over between its place check and its write: init exits 4" 4 "$?"
 assert_eq "init: and writes no run state" "no" "$(runstate)"
+# ── block: the-review-flag-3 ──
 # init with none does not read the run of the issue that an earlier init recorded at --cwd: a record at T that names T
 # (written by hand) does not make T the place of #5
 new init-none-record 5 9
@@ -2546,6 +2553,8 @@ for at in "${ANY[@]}"; do
   assert_eq "anywhere ($(basename "$at")): and writes no run state there" "no" "$(runstate "$at")"
   assert_eq "anywhere ($(basename "$at")): rest-review prints elsewhere" "elsewhere" "$(rest_review "$at")"
 done
+# ── block: rest-review-and-a-fifo (serial) ──
+# the reader is ended after 5 s: one that starts late would fail the check without having waited on the FIFO
 new rr-fifo 5 9
 mkdir -p "$T/.claude/.idd/state"; mkfifo "$(state_file)"
 # the reader runs as a direct child with its output in a file, so a reader that waits on the FIFO is ended after
@@ -2555,6 +2564,7 @@ python3 "$CS" rest-review --cwd "$T" --repo "$REPO" --issue 5 > "$S/fifo.out" 2>
 wait "$P" 2> /dev/null; kill "$W" 2> /dev/null
 OUT=$(cat "$S/fifo.out")
 assert_eq "rest-review: a FIFO at the place of the state: unreadable, without waiting" "unreadable" "$OUT"
+# ── block: the-skill-2 ──
 assert_eq "skill: the two lines of Phase 5 are the call and the line that uses its answer" "2" "$(grep -F -A1 'REST_REVIEW=$(python3' "$SKILL" | grep -c 'REST_REVIEW')"
 new p5-none 5 9
 assert_eq "phase 5: no rest run leaves the review of the issue as it is" "no" "$(phase5 "$T")"
