@@ -151,9 +151,9 @@ idd-verify #NNN
 - Devil's Advocate 的工作是**試著證明其他 4 個的通過判斷是錯的**
 - Codex 是完全不同的模型家族（gpt-5.x），提供**跨模型盲驗**
 
-## Workflow backend（三層解析：pai canonical → vendored fallback → manual；formalize-idd-verify-ensemble v2.77.0、#207 依賴切換）
+## Workflow backend（兩層解析：Tier 1 pai canonical → Tier 2 manual fan-out；formalize-idd-verify-ensemble v2.77.0、#207 依賴切換、#219 刪除 vendored fork）
 
-> **狀態（live-verified + ungated, 2026-06-01）**：此 backend 已 **end-to-end live-verified** —— 真 diff 經 `args.diffFile` → workflow backend（5 agents）→ findings normalize 成 master-report 表格 → 真 `gh issue comment` 發到 issue。self-dogfood（verify 跑自身 `ensemble-workflow.js`）抓到並修掉 3 個 MEDIUM bug：unknown-severity 讓 `mergeDedup` 的 sort 回 NaN（garbage 排序）、`dataBlock` sentinel 只中和 same-label END（cross-label 可偽造）、`file:null` findings dedup 退化成 title-only（吃掉 cross-lens corroboration）。**現行（#207）**：pai canonical 引擎（≥ 2.18.0，install-time dependency）是首選 backend；缺席/過舊/primitive 不可用時印安裝指令並 fall back Step 2 manual fan-out（品質等價、較慢）；vendored fork 已刪（#219）。完整 design 見 `idd-verify` spec。
+> **狀態（live-verified + ungated, 2026-06-01）**：此 backend 已 **end-to-end live-verified** —— 真 diff 經 `args.diffFile` → workflow backend（5 agents）→ findings normalize 成 master-report 表格 → 真 `gh issue comment` 發到 issue。self-dogfood（verify 跑自身 `ensemble-workflow.js`）抓到並修掉 3 個 MEDIUM bug：unknown-severity 讓 `mergeDedup` 的 sort 回 NaN（garbage 排序）、`dataBlock` sentinel 只中和 same-label END（cross-label 可偽造）、`file:null` findings dedup 退化成 title-only（吃掉 cross-lens corroboration）。**現行（#207）**：pai canonical 引擎（≥ 2.19.0，install-time dependency）是首選 backend；缺席/過舊/primitive 不可用時印安裝指令並 fall back Step 2 manual fan-out（品質等價、較慢）；vendored fork 已刪（#219）。完整 design 見 `idd-verify` spec。
 
 **為什麼**：Step 2 的 manual fan-out（5 Agent + `/tmp` file IPC + DA polling + 背景 Codex）是 dynamic-workflow primitive 尚不存在時的 workaround。官方 workflow 的招牌 pattern 逐字就是這個 ensemble（"independent agents adversarially review each other's findings before they're reported"）。
 
@@ -182,7 +182,7 @@ esac
 >
 > **方向性注意**：預設 opus 的降負載效益只在 session tier **高於** opus 時成立（#205 事故 session 為 Fable 級；live 證實 run wf_6c1d8ee6-5f3——fable session + `agentModel:'opus'` → 六個 agent transcript 全記錄 `claude-opus-4-8`，是真降級）。session 本身跑 sonnet/haiku 時，預設 opus 反而是**升級**——要壓低成本請顯式 `IDD_AGENT_MODEL=sonnet` 或 `haiku`。
 
-**Backend 解析鏈（#207 三層：canonical → vendored fallback → manual；原 D4）**：
+**Backend 解析鏈（兩層：Tier 1 canonical → Tier 2 manual fan-out；#207 原為三層，#219 刪除 vendored fallback；原 D4）**：
 
 ```
 # 共通前置（Tier 1/2 都需要）
@@ -206,7 +206,7 @@ CP_DEFAULTS="${CP_DIR}references/defaults.json"
     "  Install (one step): claude plugin install codex-pro@codex-pro"
 # 解析（per contract §2：defaults.json 起底 → ~/.codex-pro/profile.yaml → ./.codex-pro/profile.yaml，per-field 高層蓋低層）：
 CODEX_MODEL / CODEX_EFFORT / CODEX_MAX_TIME ← python3 讀 $CP_DEFAULTS 起底，再逐層疊 profile.yaml 同名欄位（扁平 YAML regex parse，同 codex-pro 慣例、不依賴 PyYAML）
-# （Tier 3 manual fan-out 消費 $PAI_CODEX_CALL 與治理三值；pai 連 cache 都缺席時 codex leg 無 executable →
+# （Tier 2 manual fan-out 消費 $PAI_CODEX_CALL 與治理三值；pai 連 cache 都缺席時 codex leg 無 executable →
 #   沿用 fail-closed INFO finding「cross-model pass incomplete」，不 abort 整個 verify）
 
 # $CONTEXT_BLOCK 組裝（Tier 1 專用）——pai 契約把 issue context 收斂成單一字串；DATA_GUARD 前言是 IDD 端第一層
@@ -615,7 +615,7 @@ PAI_ENGINE="${PAI_DIR}workflows/ensemble-workflow.js"
 |---|----------|---------|--------|
 | n | `<severity>` | `<title>` — `<body>`（`file:line`，若有）| `<lens>` |
 
-`verdict` → master report 的 PASS / FAIL。workflow backend 另回傳實際派發 model——pai canonical 回巢狀 `stats.dispatchModel`（2.18.0 引擎實證，含 early-return 路徑）。Engine 行的 model 揭露抽取規則：`DISPATCH_MODEL = findings.stats.dispatchModel || $AGENT_MODEL`（最後的 fallback 是 request-echo——僅在 backend 沒回報時使用並如實標注；審計要記實際派發值，#205）。**Engine 行 = `${BACKEND_DESC}, model: ${DISPATCH_MODEL}`**（BACKEND_DESC 由解析鏈設定；Tier 3 manual 的 DESC 已含 model，不重複綴）。manual path 的 prose findings 走既有 Step 3 merge 進同一張表。**兩 backend 因此產出結構相同的 master report**，所以 Step 4 posting / Step 5b triage / verify-fix loop **完全 backend-agnostic**（它們只看這張表，不在乎是哪個 backend 產的）。
+`verdict` → master report 的 PASS / FAIL。workflow backend 另回傳實際派發 model——pai canonical 回巢狀 `stats.dispatchModel`（2.18.0 引擎實證，含 early-return 路徑）。Engine 行的 model 揭露抽取規則：`DISPATCH_MODEL = findings.stats.dispatchModel || $AGENT_MODEL`（最後的 fallback 是 request-echo——僅在 backend 沒回報時使用並如實標注；審計要記實際派發值，#205）。**Engine 行 = `${BACKEND_DESC}, model: ${DISPATCH_MODEL}`**（BACKEND_DESC 由解析鏈設定；Tier 2 manual 的 DESC 已含 model，不重複綴）。manual path 的 prose findings 走既有 Step 3 merge 進同一張表。**兩 backend 因此產出結構相同的 master report**，所以 Step 4 posting / Step 5b triage / verify-fix loop **完全 backend-agnostic**（它們只看這張表，不在乎是哪個 backend 產的）。
 
 > **平價的剩餘細節**：workflow schema 的 severity 是 `CRITICAL/HIGH/MEDIUM/LOW/INFO`，render 時直接填 Severity 欄；manual path 歷史上混用 `P1/P2`/`LOW` 等——完整 severity vocab 統一是 minor follow-up，不影響**表格結構**平價。fail-closed 合成的 integrity HIGH findings（lens errored）同樣 render 成列，所以 degraded run 在表格裡就可見（對應 manual path 的 `### Process Gaps` section，語意一致）。
 
@@ -1406,7 +1406,7 @@ git checkout $ORIGINAL_BRANCH   # Step 0.5 記住的
 ## Verify: #NNN
 
 ### Engine
-${BACKEND_DESC}, model: ${DISPATCH_MODEL}   <!-- 由解析鏈 BACKEND_DESC + 雙路徑抽取的 DISPATCH_MODEL 組成（#207）；canonical 例：pai-ensemble 2.18.0 (canonical #207) — 4 IDD lenses + DA + Codex (gpt-5.x), model: opus；Tier 3 manual 的 DESC 自含 model -->
+${BACKEND_DESC}, model: ${DISPATCH_MODEL}   <!-- 由解析鏈 BACKEND_DESC + 雙路徑抽取的 DISPATCH_MODEL 組成（#207）；canonical 例：pai-ensemble 2.19.0 (canonical #207) — 4 IDD lenses + DA + Codex (gpt-5.x), model: opus；Tier 2 manual 的 DESC 自含 model -->
 R / T reviewers completed   <!-- T＝這一輪派出的 reviewer 數（lens、DA、cross-model 都算），R＝交出結果的數；#392 -->
 
 ### Aggregate

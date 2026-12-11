@@ -43,6 +43,19 @@ fi
 assert_output_grep "skill: pai codex-call resolution var"       'PAI_CODEX_CALL'        "$VERIFY"
 assert_output_grep "skill: MIN_PAI gated at 2.19.0"             'MIN_PAI="2.19.0"'      "$VERIFY"
 
+# ── #435: the prose around the chain says what the chain is ──
+# #219 deleted the vendored fork, so the chain has two tiers (Tier 1 canonical,
+# Tier 2 manual fan-out), and the floor named in prose is MIN_PAI. The heading,
+# the chain label, one comment and the Engine-line example still described
+# three tiers and 2.18.0.
+assert_output_grep "skill: manual fan-out is labelled Tier 2"   '# Tier 2 — manual fan-out' "$VERIFY"
+refute_output_grep "skill: no 'Tier 3' anywhere"                'Tier 3'                "$VERIFY"
+refute_output_grep "skill: heading is not three-tier"           '三層解析'              "$VERIFY"
+refute_output_grep "skill: chain label has no vendored tier"    'vendored fallback → manual' "$VERIFY"
+assert_output_grep "skill: status line names the 2.19.0 floor"  'pai canonical 引擎（≥ 2.19.0' "$VERIFY"
+refute_output_grep "skill: no '≥ 2.18.0' floor in prose"        '≥ 2.18.0'              "$VERIFY"
+refute_output_grep "skill: Engine example is not 2.18.0"        'pai-ensemble 2.18.0'   "$VERIFY"
+
 # ── governance resolution: codex-pro contract, fail-fast ──
 assert_output_grep "skill: MIN_CODEX_PRO gate"                  'MIN_CODEX_PRO="0.7.0"' "$VERIFY"
 assert_output_grep "skill: reads codex-pro defaults.json"       'defaults.json'         "$VERIFY"
