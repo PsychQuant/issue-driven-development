@@ -117,11 +117,27 @@ def check_others(me, since, comments, meta):
                        "a person reviews and merges this one")
 
 
-def is_decision(comment):
-    """A Decision comment opens with the heading (leading HTML comments aside) and quotes what a person said (r6 #15, #19)."""
+def _decision_parts(comment):
+    """(opens with the Decision heading, has a `> **Original` line) — leading HTML comments aside."""
     body = comment.get("body") or ""
     lines = [l for l in body.lstrip("\ufeff").splitlines() if l.strip() and not l.strip().startswith("<!--")]
-    return bool(lines and DECISION_HEAD_RE.match(lines[0].strip()) and ORIGINAL_RE.search(body))
+    return bool(lines and DECISION_HEAD_RE.match(lines[0].strip())), bool(ORIGINAL_RE.search(body))
+
+
+def is_decision(comment):
+    """A Decision comment opens with the heading (leading HTML comments aside) and quotes what a person said (r6 #15, #19)."""
+    head, original = _decision_parts(comment)
+    return head and original
+
+
+def is_heading_only_decision(comment):
+    """Opens with the Decision heading but has no `> **Original` line, so is_decision says no (#605).
+
+    Only used to word a stop: a hand-written Decision that quotes the person
+    without that line does not answer a record, and the reader should not have
+    to open this file to learn why."""
+    head, original = _decision_parts(comment)
+    return head and not original
 
 
 def reason_records(comment):
@@ -243,7 +259,16 @@ def check_intent(repo, n, st, comments, issue):
             continue
         found = reason_records(c)
         if found:
-            raise Stop(f"a comment records a skipped confirmation ({found[0]}) that no later Decision answered — "
+            # The rule is unchanged: only is_decision() answers a record. The hint names later comments that
+            # look like a Decision and are not one, so the reader knows it is the format, not a missing decision (#605).
+            near = [str(d.get("id") or "?") for d in comments
+                    if d is not c and d.get("type") != "Bot" and ts(d.get("created_at")) >= ts(c.get("created_at"))
+                    and is_heading_only_decision(d)]
+            hint = ""
+            if near:
+                hint = (f" (comment {', '.join(near)} after it opens with a Decision heading but has no `> **Original**` "
+                        "quote line, so it does not count as a Decision; add that line as in idd-comment's decision template)")
+            raise Stop(f"a comment records a skipped confirmation ({found[0]}) that no later Decision answered{hint} — "
                        "a person reviews and merges this one")
         if has_corrections(c):
             unanswered += 1
