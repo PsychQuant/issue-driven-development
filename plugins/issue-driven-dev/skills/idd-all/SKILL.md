@@ -752,9 +752,13 @@ if [ "$PATH_AXIS" = "PR" ]; then
   N="19"  # 從 args 或 idd-issue 結果取得
   TITLE=$(gh issue view "$N" -R "$GITHUB_REPO" --json title -q .title)
   # SLUG sanitization — POSIX-portable; avoids BSD/GNU sed `\|` divergence (#6 fix)
+  # The second sed runs AFTER the cut: a cut that lands on a separator leaves a
+  # new trailing `-` (#388 — `idd/383-bug-type-meeting-issue-idd-all-idd-plan-`).
+  # Same order as `slugify` in scripts/idd-worktree.sh.
   SLUG=$(echo "$TITLE" | tr '[:upper:]' '[:lower:]' \
       | sed -E 's/[^a-z0-9]/-/g; s/-+/-/g; s/^-//; s/-$//' \
-      | cut -c1-40)
+      | cut -c1-40 \
+      | sed -E 's/-+$//')
   BRANCH="idd/${N}-${SLUG}"
   # #366: resume — 證據裡自家的 idd/N-* branch 取代新 branch 名
   [ -n "${RESUME_BRANCH:-}" ] && BRANCH="$RESUME_BRANCH"

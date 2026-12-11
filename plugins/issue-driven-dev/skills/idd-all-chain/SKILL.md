@@ -340,9 +340,11 @@ CURRENT=$(git -C "$CWD" branch --show-current)
 
 # Build cluster branch name — dispatch on N
 TITLE=$(gh issue view "$LOWEST_ROOT" -R "$GITHUB_REPO" --json title -q .title)
+# The second sed runs after the cut, which can land on a separator (#388).
 SLUG=$(echo "$TITLE" | tr '[:upper:]' '[:lower:]' \
     | sed -E 's/[^a-z0-9]/-/g; s/-+/-/g; s/^-//; s/-$//' \
-    | cut -c1-40)
+    | cut -c1-40 \
+    | sed -E 's/-+$//')
 
 if [ $N_ROOTS -eq 1 ]; then
   # N=1: backward-compatible naming
