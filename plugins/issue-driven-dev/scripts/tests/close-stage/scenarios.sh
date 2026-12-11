@@ -260,6 +260,17 @@ stop_case "an issue opened by someone without write access" "author stranger"
 pr_scenario outsider-edit; echo '{"data":{"repository":{"issue":{"state":"OPEN","author":{"login":"me"},"editor":{"login":"stranger"}}}}}' > "$S/gh/authors.json"
 echo '{"permission":"none","role_name":"none"}' > "$S/gh/perm-stranger.json"; run_stage
 stop_case "an issue body last edited by someone without write access" "last editor stranger"
+# #565: GitHub returns no editor both for a body nobody edited and for one edited by an account it cannot return.
+# An edited body with no editor to check stops the run, the same rule rest mode applies.
+pr_scenario editor-unreadable-time; echo '{"data":{"repository":{"issue":{"state":"OPEN","author":{"login":"me"},"editor":null,"lastEditedAt":"2020-01-01T00:00:00Z","userContentEdits":{"totalCount":0,"nodes":[]},"timelineItems":{"totalCount":3,"filteredCount":0,"nodes":[]}}}}}' > "$S/gh/authors.json"; run_stage
+stop_case "a body with a time of a last edit and no editor returned (#565)" "no account for its last editor"
+pr_scenario editor-unreadable-history; echo '{"data":{"repository":{"issue":{"state":"OPEN","author":{"login":"me"},"editor":null,"lastEditedAt":null,"userContentEdits":{"totalCount":2,"nodes":[{"editedAt":"2020-01-01T00:00:01Z","editor":null},{"editedAt":"2020-01-01T00:00:00Z","editor":{"login":"me"}}]},"timelineItems":{"totalCount":3,"filteredCount":0,"nodes":[]}}}}}' > "$S/gh/authors.json"; run_stage
+stop_case "a body with an edit history and no editor returned (#565)" "no account for its last editor"
+pr_scenario editor-never-edited; echo '{"data":{"repository":{"issue":{"state":"OPEN","author":{"login":"me"},"editor":null,"lastEditedAt":null,"userContentEdits":{"totalCount":0,"nodes":[]},"timelineItems":{"totalCount":3,"filteredCount":0,"nodes":[]}}}}}' > "$S/gh/authors.json"; run_stage
+assert_eq "a body nobody edited, with the time of a last edit read as null: merged (#565)" "merged" "$(printf '%s' "$OUT" | field status)"
+assert_output_grep "the issue query asks for the time of the last edit (#565)" "editor{login} lastEditedAt" "$S/gh/calls.log"
+pr_scenario editor-readable-time; echo '{"data":{"repository":{"issue":{"state":"OPEN","author":{"login":"me"},"editor":{"login":"me"},"lastEditedAt":"2020-01-01T00:00:00Z","userContentEdits":{"totalCount":2,"nodes":[{"editedAt":"2020-01-01T00:00:00Z","editor":{"login":"me"}},{"editedAt":"2019-12-31T00:00:00Z","editor":{"login":"me"}}]},"timelineItems":{"totalCount":3,"filteredCount":0,"nodes":[]}}}}}' > "$S/gh/authors.json"; run_stage
+assert_eq "a body edited before the run by an account with write access: merged (#565)" "merged" "$(printf '%s' "$OUT" | field status)"
 pr_scenario meeting; python3 - "$S/gh/comments.json" <<'EOF'
 import json, sys
 cs = json.load(open(sys.argv[1])); cs[0]["body"] = "## Diagnosis\n\n### Type\nmeeting\n"; json.dump(cs, open(sys.argv[1], "w"))
