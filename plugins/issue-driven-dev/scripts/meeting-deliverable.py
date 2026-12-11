@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""meeting-deliverable.py — pick the comment a `type=meeting` close gate scans.
+
+`/idd-close` gates a meeting issue on the Phase C action items of its
+"authoritative meeting deliverable": the latest `## Meeting Plan` comment, or,
+when there is none, the latest `### Strategy (meeting deliberation)` comment.
+Until #386 that choice was made by recency alone. On a public repository any
+account can comment, so a later comment that merely starts a line with
+`## Meeting Plan` (for instance one with an empty Phase C) replaced the real
+plan as the thing the gate looked at.
+
+This script makes the choice mechanical and adds the same author filter the
+actionability gate applies to `## Diagnosis`: only a comment whose
+`author_association` is OWNER, MEMBER or COLLABORATOR can be the deliverable.
+
+Usage:
+    meeting-deliverable.py --comments-file FILE
+
+FILE holds the issue's comments as JSON: one array, an array of arrays, or the
+concatenated pages `gh api --paginate` prints. REST field names
+(`author_association`, `created_at`) and the `gh issue view --json comments`
+names (`authorAssociation`, `createdAt`) are both read.
+
+stdout — one JSON object:
+    {"source": "meeting-plan" | "strategy" | "none",
+     "comment_id": <id or null>, "created_at": "...", "author": "...",
+     "body": "...",
+     "ignored_untrusted": {"meeting_plan": N, "strategy": M}}
+
+Exit status:
+    0   a trusted deliverable was found
+    3   no trusted deliverable (the gate blocks the close)
+    64  bad usage
+    65  FILE is missing or is not the JSON described above
+
+A heading counts when a line outside a fenced code block starts with it, so a
+quoted (`> ## Meeting Plan`) or fenced copy of the template does not.
+"""
+import argparse
+import json
+import sys
+
+TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
+PLAN_PREFIX = "## Meeting Plan"
+STRATEGY_PREFIX = "### Strategy (meeting deliberation)"
+
+
+def load_comments(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+    except OSError as exc:
+        raise ValueError("cannot read %s: %s" % (path, exc.strerror or exc))
+    decoder = json.JSONDecoder()
+    values, pos, end = [], 0, len(text)
+    while True:
+        while pos < end and text[pos].isspace():
+            pos += 1
+        if pos >= end:
+            break
+        try:
+            value, pos = decoder.raw_decode(text, pos)
+        except ValueError:
+            raise ValueError("%s is not JSON" % path)
+        values.append(value)
+    if not values:
+        raise ValueError("%s is empty" % path)
+    comments = []
+
+    def take(value):
+        if isinstance(value, list):
+            for item in value:
+                take(item)
+        elif isinstance(value, dict):
+            comments.append(value)
+        else:
+            raise ValueError("%s holds something that is not a comment" % path)
+
+    for value in values:
+        if not isinstance(value, list):
+            raise ValueError("%s must hold arrays of comments" % path)
+        take(value)
+    return comments
+
+
+def has_heading(body, prefix):
+    fence = None
+    for line in body.splitlines():
+        stripped = line.lstrip()
+        if fence is None:
+            if stripped.startswith("```") or stripped.startswith("~~~"):
+                fence = stripped[:3]
+                continue
+            if line.startswith(prefix):
+                return True
+        elif stripped.startswith(fence):
+            fence = None
+    return False
+
+
+def field(comment, rest_name, graphql_name):
+    value = comment.get(rest_name)
+    if value is None:
+        value = comment.get(graphql_name)
+    return value
+
+
+def author_of(comment):
+    for key in ("user", "author"):
+        who = comment.get(key)
+        if isinstance(who, dict) and isinstance(who.get("login"), str):
+            return who["login"]
+    return ""
+
+
+def latest(candidates):
+    # Latest by creation time; among equal times, the one listed last.
+    best = None
+    for index, comment in candidates:
+        key = (str(field(comment, "created_at", "createdAt") or ""), index)
+        if best is None or key >= best[0]:
+            best = (key, comment)
+    return None if best is None else best[1]
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(add_help=True, prog="meeting-deliverable.py")
+    parser.add_argument("--comments-file", required=True)
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        return 0 if exc.code == 0 else 64
+
+    try:
+        comments = load_comments(args.comments_file)
+    except ValueError as exc:
+        print("✗ meeting-deliverable: %s" % exc, file=sys.stderr)
+        return 65
+
+    plans, strategies = [], []
+    ignored = {"meeting_plan": 0, "strategy": 0}
+    for index, comment in enumerate(comments):
+        body = comment.get("body")
+        if not isinstance(body, str):
+            continue
+        is_plan = has_heading(body, PLAN_PREFIX)
+        is_strategy = has_heading(body, STRATEGY_PREFIX)
+        if not (is_plan or is_strategy):
+            continue
+        trusted = field(comment, "author_association", "authorAssociation") in TRUSTED
+        if is_plan:
+            if trusted:
+                plans.append((index, comment))
+            else:
+                ignored["meeting_plan"] += 1
+        if is_strategy:
+            if trusted:
+                strategies.append((index, comment))
+            else:
+                ignored["strategy"] += 1
+
+    chosen, source = latest(plans), "meeting-plan"
+    if chosen is None:
+        chosen, source = latest(strategies), "strategy"
+    if chosen is None:
+        source = "none"
+
+    for key, label in (("meeting_plan", PLAN_PREFIX), ("strategy", STRATEGY_PREFIX)):
+        if ignored[key]:
+            print(
+                "⚠ meeting-deliverable: ignored %d `%s` comment(s) from accounts that are not "
+                "OWNER / MEMBER / COLLABORATOR" % (ignored[key], label),
+                file=sys.stderr,
+            )
+
+    result = {
+        "source": source,
+        "comment_id": None if chosen is None else field(chosen, "id", "databaseId"),
+        "created_at": "" if chosen is None else str(field(chosen, "created_at", "createdAt") or ""),
+        "author": "" if chosen is None else author_of(chosen),
+        "body": "" if chosen is None else chosen["body"],
+        "ignored_untrusted": ignored,
+    }
+    json.dump(result, sys.stdout, ensure_ascii=False)
+    sys.stdout.write("\n")
+    return 0 if chosen is not None else 3
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

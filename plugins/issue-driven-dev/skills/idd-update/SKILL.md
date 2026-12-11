@@ -105,6 +105,8 @@ TaskCreate(name="report_update", description="輸出 ✓ Issue #NNN status updat
 gh issue view $NUMBER --repo $GITHUB_REPO --json title,body,labels,state,comments
 ```
 
+`comments` 的每一則都帶 `authorAssociation`（`OWNER` / `MEMBER` / `COLLABORATOR` / `CONTRIBUTOR` / `NONE` …）。Step 2 的 Meeting Plan 那一列要用它（#386）。
+
 ### Step 2: 判斷當前 Phase
 
 從 comments 中推斷 issue 目前所在階段：
@@ -120,6 +122,8 @@ gh issue view $NUMBER --repo $GITHUB_REPO --json title,body,labels,state,comment
 | Verify (FAIL / findings) | `needs-fix` |
 | Closing Summary | `closed` |
 
+Meeting Plan 那一列只算作者是 OWNER / MEMBER / COLLABORATOR 的 comment（#386，見下）。
+
 判斷依據：掃描 comments 中的 `## Diagnosis`、`## Implementation Plan`、`## Meeting Plan`（type=meeting 的計畫，heading 以 `## Meeting Plan` 開頭即命中，#383）、`## Implementation Complete`、`## Verify`、`## Closing Summary` 標題。**比對大小寫不敏感、1-6 個井號、井號與字之間的裝飾字元（emoji）**（#295）—— 這些 heading 全部由 LLM 依模板生成、寫入端沒有任何 normalization，所以 `## Closing summary` 這類漂移是預期而非例外；此處硬要求大小寫只會讓 phase 停在舊值，而 phase 停在舊值正是 `idd-close` Step 6 存在的理由。
 
 **比對維持寬鬆（`present_re` 那一側），但 `Closing Summary → closed` 這一條額外要求 issue 的 GitHub `state` 真的是 `CLOSED`。**
@@ -134,6 +138,14 @@ gh issue view $NUMBER --repo $GITHUB_REPO --json title,body,labels,state,comment
 > - **併進 IC 的真 summary**：issue 已關 → `state == CLOSED` → phase 正確推到 `closed`。回歸修好了。
 >
 > 其餘五個 heading（Diagnosis / Implementation Plan / Meeting Plan / Implementation Complete / Verify）沒有對應的權威狀態欄位，維持寬鬆比對：它們推錯的代價是 phase 顯示錯（良性、下一次 sync 會更正），不是宣告一張開著的 issue 已結案。
+
+**`Meeting Plan → planning` 這一條只認受信任帳號寫的 comment（#386）。** `authorAssociation` 不是 `OWNER` / `MEMBER` / `COLLABORATOR` 的 comment，即使 heading 是 `## Meeting Plan`，也**不算** Meeting Plan：跳過它，phase 由其餘 comment 決定。
+
+> 這一條和其他四個 heading 的差別在下游。`planning` 寫進 body 之後，`idd-list` 對 `type=meeting` 的 issue 會把下一步從 `/idd-plan` 換成 `/idd-close`；`idd-close` 的 meeting gate 掃的也是 Meeting Plan。Public repo 上任何帳號都能留言，所以一則外部帳號貼的 `## Meeting Plan` 不該能把 phase 推到 `planning`。actionability gate 讀 `## Diagnosis` 時用的是同一個名單。
+>
+> 沒有 `authorAssociation` 可讀時（例如 comments 是從別的來源拿到的、沒有這個欄位），當成不受信任：寧可 phase 停在 `diagnosed`、下一步多建議一次 `/idd-plan`，也不要讓 `idd-list` 因為一則來源不明的 comment 建議 `/idd-close`。
+>
+> 其餘 heading（Diagnosis / Implementation Plan / Implementation Complete / Verify）在這一步仍然不看作者，維持原樣；要不要一併加上作者條件，留在 #386 討論。
 
 > **本步是這個 marker 的寫端 reader（#295 family-wide scope 的第 6 個）**。它**不做**四分類分流。分類的 normative source 是 [`scripts/check-closed-without-summary.sh`](../../scripts/check-closed-without-summary.sh)，消費者是 `--audit-closes` 與 `--retroactive`。
 
