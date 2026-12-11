@@ -21,8 +21,9 @@ last3() { tail -3 "$1" | tr '\n' '|' | sed 's/|$//'; }
 runner selfcheck; rc=$?
 assert_exit "runner: a file with a block that ends before its summary and a block with a failing check exits 1" 1 "$rc"
 assert_output_grep "runner: the block that ran exit 0 half way is reported as ended before its summary" "✗ block ends-early: ended before its summary" "$WORK/runner-selfcheck.out"
-assert_eq "runner: its summary counts that block and the failing check as two failures, and one passing check" \
-  "─── runner-selfcheck.sh (3 blocks in 3 processes, 2 at a time) ───|PASS: 1|FAIL: 2" "$(last3 "$WORK/runner-selfcheck.out")"
+assert_output_grep "runner: and the blocks that ran to their summary are fewer than the file marks" "blocks that ran to their summary: 2, blocks the file marks: 3" "$WORK/runner-selfcheck.out"
+assert_eq "runner: its summary counts one passing check and three failures: the failing check, the block that ended early, the number of blocks" \
+  "─── runner-selfcheck.sh (3 blocks in 3 processes, 2 at a time) ───|PASS: 1|FAIL: 3" "$(last3 "$WORK/runner-selfcheck.out")"
 assert_output_grep "runner: the output of the block with the failing check is printed" "✗ selfcheck: a check that fails" "$WORK/runner-selfcheck.out"
 refute_output_grep "runner: the output of the block that passed is not" "selfcheck: a check that passes" "$WORK/runner-selfcheck.out"
 mkdir -p "$WORK/runner-marks"

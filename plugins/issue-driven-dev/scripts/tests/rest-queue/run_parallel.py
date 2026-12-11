@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""Run test.sh's blocks in parallel (#593): each block builds its own throwaway repositories.
+
+A line `# ── block: <name> ──` in test.sh starts a block; the lines before the first one are the
+prelude (the helpers every block needs). Each block runs in a bash of its own, with the prelude in
+front and its own $WORK, IDD_TEST_JOBS of them at a time (default: the number of cores).
+
+  # ── block: <name> (rows) ──     one table: a loop whose body starts with `this_row || continue`,
+                                  followed by `rows_end`. Each row runs in a process of its own.
+  # ── block: <name> (serial) ──   runs alone, after every other block has ended (its checks
+                                  depend on how long a step takes).
+
+The suite fails when a block ends before its summary, exits with a code other than 0, runs no
+check, or when the blocks that ran are not the blocks the file marks: a block that stopped half
+way cannot read as a pass with fewer checks.
+
+  run_parallel.py [file]     file: the script to run (default: test.sh beside this file)
+  IDD_TEST_JOBS=N            blocks at a time
+  IDD_RQ_VERBOSE=1           print the output of every block, not only of the ones that failed
+"""
+import concurrent.futures as cf, os, re, subprocess, sys, tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PREFIX = "# ── block:"
+MARK = re.compile(r"^# ── block: ([a-z0-9][a-z0-9-]*)(?: \((serial|rows)\))? ──$")
+ROWS = re.compile(r"^idd-rq-rows: (\d+) of (\d+)$", re.M)
+
+
+def split(lines):
+    """→ prelude, [(name, kind, lines)], problems"""
+    prelude, blocks, problems = [], [], []
+    for n, line in enumerate(lines, 1):
+        if line.startswith(PREFIX):
+            m = MARK.match(line)
+            if not m:
+                problems.append(f"line {n}: not a block line this runner reads: {line}")
+                continue
+            if m.group(1) in [b[0] for b in blocks]:
+                problems.append(f"line {n}: a second block named {m.group(1)}")
+            blocks.append((m.group(1), m.group(2) or "", []))
+        elif line.startswith("print_summary"):
+            continue   # the summary of a serial run; here every block prints its own
+        elif blocks:
+            blocks[-1][2].append(line)
+        else:
+            prelude.append(line)
+    if not blocks and not problems:
+        problems.append("the file marks no block")
+    return prelude, blocks, problems
+
+
+def run(path, prelude, block, row=None):
+    """One block (or one row of it) in a bash of its own → output, exit code, checks passed, checks failed, rows line"""
+    name, _, body = block
+    src = "\n".join(prelude + body + [f'print_summary "{name}"']) + "\n"
+    env = dict(os.environ, IDD_RQ_BLOCK=name)
+    env.pop("IDD_RQ_ROW", None)
+    if row is not None:
+        env["IDD_RQ_ROW"] = str(row)
+    # the script arrives on stdin (an argument has a size limit) and is run with the file as $0, as bash file does
+    with tempfile.TemporaryFile() as out:
+        rc = subprocess.run(["bash", "-c", 'eval "$(cat)"', path], input=src.encode("utf-8"), stdout=out,
+                            stderr=subprocess.STDOUT, env=env).returncode
+        out.seek(0)
+        text = out.read().decode("utf-8", "replace")
+    found = list(re.finditer(r"^─── %s ───\nPASS: (\d+)\nFAIL: (\d+)$" % re.escape(name), text, re.M))
+    passed, failed = (int(found[-1].group(1)), int(found[-1].group(2))) if found else (None, None)
+    rows = ROWS.findall(text)
+    return text, rc, passed, failed, rows
+
+
+def problem_of(result, row, of):
+    """What is wrong with one process of a block, or None. row: None, 0 (the question how many rows) or the row's number"""
+    _, rc, passed, failed, rows = result
+    if passed is None:
+        return "ended before its summary"
+    if rc != 0 and not failed:
+        return f"exited {rc} with no failing check"
+    if row is None:
+        return "ran no check" if passed + failed == 0 else None
+    if len(rows) != 1:
+        return f"printed {len(rows)} lines of rows (a rows block holds one table, ended by rows_end)"
+    ran, total = int(rows[0][0]), int(rows[0][1])
+    if row == 0:
+        if passed + failed:
+            return "runs a check outside its rows"
+        return None if ran == 0 and total > 0 else f"answered {ran} of {total} when asked how many rows it has"
+    if (ran, total) != (1, of):
+        return f"row {row} ran {ran} of {total} rows (expected 1 of {of})"
+    return "ran no check" if passed + failed == 0 else None
+
+
+def main():
+    path = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(HERE, "test.sh")
+    label = os.path.basename(HERE) if len(sys.argv) < 2 else os.path.basename(path)
+    with open(path, encoding="utf-8") as fh:
+        lines = fh.read().splitlines()
+    prelude, blocks, problems = split(lines)
+    marked = sum(1 for l in lines if l.startswith(PREFIX))
+    try:
+        jobs = max(1, int(os.environ.get("IDD_TEST_JOBS") or os.cpu_count() or 4))
+    except ValueError:
+        problems.append(f"IDD_TEST_JOBS is not a number: {os.environ['IDD_TEST_JOBS']}")
+    if problems:
+        print("\n".join(f"  ✗ {label}: {p}" for p in problems))
+        print(f"\n─── {label} (no block was run) ───\nPASS: 0\nFAIL: {len(problems)}")
+        return 1
+    verbose = bool(os.environ.get("IDD_RQ_VERBOSE"))
+    passed = failed = processes = 0
+    ran, bad = set(), []
+
+    def take(block, row, of, result):
+        nonlocal passed, failed, processes
+        processes += 1
+        what = problem_of(result, row, of)
+        if result[2] is not None:
+            passed += result[2]; failed += result[3]
+        title = block[0] if row is None else f"{block[0]}, row {row}" if row else f"{block[0]}, the number of its rows"
+        if what:
+            failed += 1
+            bad.append(title)
+            print(f"  ✗ block {title}: {what}")
+        elif row != 0:
+            ran.add((block[0], row))
+        if what or result[3] or verbose:
+            print(f"── block {title} ──\n{result[0]}")
+        sys.stdout.flush()
+        return what
+
+    with cf.ThreadPoolExecutor(jobs) as ex:
+        tables = [b for b in blocks if b[1] == "rows"]
+        tasks = [(b, None, None) for b in blocks if b[1] == ""]
+        for b, result in zip(tables, list(ex.map(lambda b: run(path, prelude, b, 0), tables))):
+            if not take(b, 0, None, result):
+                total = int(result[4][0][1])
+                tasks += [(b, r, total) for r in range(1, total + 1)]
+        for (b, row, of), result in zip(tasks, ex.map(lambda t: run(path, prelude, t[0], t[1]), tasks)):
+            take(b, row, of, result)
+    for b in blocks:
+        if b[1] == "serial":
+            take(b, None, None, run(path, prelude, b))
+    blocks_ran = {name for name, _ in ran}
+    if len(blocks_ran) != marked or blocks_ran != {b[0] for b in blocks}:
+        failed += 1
+        print(f"  ✗ {label}: blocks that ran to their summary: {len(blocks_ran)}, blocks the file marks: {marked}")
+    if bad:
+        print("reported above: " + "; ".join(bad))
+    print(f"\n─── {label} ({marked} blocks in {processes} processes, {jobs} at a time) ───\nPASS: {passed}\nFAIL: {failed}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
