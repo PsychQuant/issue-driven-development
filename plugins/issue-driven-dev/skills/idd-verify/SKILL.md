@@ -636,7 +636,7 @@ TaskCreate(name="collect_external_writes", description="#315: 用 REST --paginat
 TaskCreate(name="resolve_dispatch_model", description="解析 $AGENT_MODEL — IDD_AGENT_MODEL 未設 → opus；非法值 → abort with usage error（#205；兩個 backend 共用，Workflow args 傳 agentModel、manual 模板填 model）；#264 同步解析 codex 治理（check-plugin-presence.sh codex-pro codex-pro → CP defaults.json + profile.yaml 兩層 → CODEX_MODEL/EFFORT/MAX_TIME，缺席 fail-fast）")
 TaskCreate(name="launch_parallel_reviewers", description="第一波 5 個 tool calls 同一 message: 4 lens Agent(subagent_type=general-purpose, model=$AGENT_MODEL) for requirements/logic/security/regression + 1 Bash codex(run_in_background:true)；DA 不在此波（#130 sequenced）。prompt 引用 attachment 路徑 + 強制 file-output rule (per #52)")
 TaskCreate(name="spawn_sequenced_da", description="#130: 4 份 lens findings 檔全部就緒（non-empty）後，coordinator 序列 spawn Devil's Advocate（model=$AGENT_MODEL，prompt 直附 4 檔路徑，無 polling）")
-TaskCreate(name="wait_for_claude_agents", description="4 lens Agent calls return 後 ls $VERIFY_DIR/findings_*.md 確認 4 檔 non-empty（DA 檔在 sequenced spawn 後另計）;缺者進 Step 2.5 Recovery Protocol")
+TaskCreate(name="wait_for_claude_agents", description="4 lens Agent calls return 後逐檔檢查 4 個 lens findings 檔 non-empty（下方鐵律的 findings-presence 迴圈：每個路徑各自 [ -s ]，不用 findings_*.md glob — zsh 對沒有 match 的 glob 會中止整條命令，#328；DA 檔在 sequenced spawn 後另計）;缺者進 Step 2.5 Recovery Protocol")
 TaskCreate(name="recovery_protocol", description="Step 2.5 (NEW per #52): 缺 findings 檔者 SendMessage retry with FULL context re-paste(不假設 context 倖存 idle/wake);二次 idle → coordinator self-review for that role + 在 master report 標 process gap")
 TaskCreate(name="wait_for_codex", description="等 Codex 背景任務完成,讀 $VERIFY_DIR/codex.md")
 TaskCreate(name="freshness_gate", description="Step 2.9 (#228): merge/aggregate 前比對 FROZEN_SHA vs 當前 HEAD（PR mode: PR head oid）— 不一致 → 拒絕 aggregate,要求 re-freeze + 補審 delta round;一致才放行 merge")
@@ -654,7 +654,17 @@ TaskCreate(name="triage_followup_issues", description="Step 5b: 分類 non-block
 **v2.32.0+ tagging 規則**：若 Verify findings comment 要 @-tag 寫 code 的人或要求審閱者，**必須**遵循 [`rules/tagging-collaborators.md`](../../rules/tagging-collaborators.md) 5 步協定（gh api → fuzzy match → AskUserQuestion fallback → @login 不用 display name → post 前 verify）。違反 = 通知錯人，不可逆。
 
 **鐵律**:
-- `wait_for_claude_agents` 和 `wait_for_codex` 都要跑到真的有 findings 內容,不能只看到 Agent return / idle notification 就 completed — 必須 `ls $VERIFY_DIR/findings_*.md` 確認 5 個檔案 + non-empty
+- `wait_for_claude_agents` 和 `wait_for_codex` 都要跑到真的有 findings 內容,不能只看到 Agent return / idle notification 就 completed — 必須**逐檔**確認 5 個 findings 檔 + `codex.md` 存在且 non-empty，用下面的迴圈（與 Step 2.5a 的 `EXPECTED_FILES` 同一組檔名）：
+
+  ```bash
+  # >>> findings-presence
+  for name in findings_requirements findings_logic findings_security findings_regression findings_devils-advocate codex; do
+    if [ -s "$VERIFY_DIR/$name.md" ]; then echo "present  $name.md"; else echo "MISSING  $name.md"; fi
+  done
+  # <<< findings-presence
+  ```
+
+  **不要**寫成 `ls "$VERIFY_DIR"/findings_*.md "$VERIFY_DIR"/codex.md 2>/dev/null`（#328）。Claude Code 的 Bash 是 zsh：glob 沒有 match 時 zsh 中止**整條**命令（`no matches found`），`2>/dev/null` 又把那一行吃掉，於是已經存在的 `codex.md` 也不會列出來 — lens 檔還沒寫出來的等待期正是這個情況，讀起來像「codex 沒寫輸出」。逐檔 `[ -s ]` 不經過 glob，每個檔案各有一行結果；DA 還沒 spawn 時 `findings_devils-advocate.md` 那一行是 `MISSING`，屬正常
 - 如果某個 reviewer 沒寫 findings 檔 → 進 Step 2.5 Recovery Protocol(SendMessage retry with FULL context re-paste);二次 idle → coordinator self-review fallback + master report 標 process gap
 - `comment_to_issue` 一定要實際 post 到 GitHub,不是只在對話中顯示
 - **絕對禁用** `subagent_type=Explore` for reviewer agents — Explore 是 read-only,**沒有 Write tool**,無法寫 findings 檔(#47 incident proved this; per #52 v2.59.0+ 強制 general-purpose)
