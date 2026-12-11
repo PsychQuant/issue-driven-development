@@ -54,4 +54,42 @@ else
   fail "refute_grep_re: a genuine anchored match fails loudly" "helper passed when it should have failed"
 fi
 
+# 8. #459: the four string-haystack helpers give the same answer under
+#    `set -o pipefail` with a haystack larger than a pipe buffer. They used to
+#    pipe the haystack into `grep -q`; grep left at the first match, the writer
+#    died of SIGPIPE, the pipeline returned 141, and that read as "not found":
+#    assert_grep failed on a present needle and refute_grep passed on it.
+#    Each probe runs one helper in a child shell with pipefail set and prints
+#    the child's PASS/FAIL counters; the needle is on the haystack's first line.
+cat > "$WORK/probe.sh" <<'PROBE'
+set -uo pipefail
+. "$1"
+BIG="needle-at-the-start
+$(head -c 2000000 /dev/zero | tr '\0' 'x' | fold -w 100)"
+"$2" "probe" "$3" "$BIG" >/dev/null 2>&1
+printf 'size_ok=%s PASS=%s FAIL=%s\n' "$([ "${#BIG}" -gt 1000000 ] && echo yes || echo no)" "$PASS" "$FAIL"
+PROBE
+probe() { bash "$WORK/probe.sh" "$HERE/../../lib/assert-helpers.sh" "$@" 2>/dev/null; }
+assert_eq "pipefail + 2 MB haystack: assert_grep finds a present needle" \
+  "size_ok=yes PASS=1 FAIL=0" "$(probe assert_grep 'needle-at-the-start')"
+assert_eq "pipefail + 2 MB haystack: refute_grep fails on a present needle" \
+  "size_ok=yes PASS=0 FAIL=1" "$(probe refute_grep 'needle-at-the-start')"
+assert_eq "pipefail + 2 MB haystack: assert_grep_re matches a present pattern" \
+  "size_ok=yes PASS=1 FAIL=0" "$(probe assert_grep_re '^needle-at')"
+assert_eq "pipefail + 2 MB haystack: refute_grep_re fails on a present pattern" \
+  "size_ok=yes PASS=0 FAIL=1" "$(probe refute_grep_re '^needle-at')"
+# and the other direction still holds on the same haystack
+assert_eq "pipefail + 2 MB haystack: assert_grep fails on an absent needle" \
+  "size_ok=yes PASS=0 FAIL=1" "$(probe assert_grep 'no-such-needle')"
+assert_eq "pipefail + 2 MB haystack: refute_grep passes on an absent needle" \
+  "size_ok=yes PASS=1 FAIL=0" "$(probe refute_grep 'no-such-needle')"
+# a needle that starts with -- is still data
+assert_grep "here-string form: --needle is data" '--state closed' 'gh issue list --state closed'
+# no helper pipes a string haystack into grep -q any more
+if grep -nE "printf .*\| *grep -q" "$HERE/../../lib/assert-helpers.sh" | grep -v '^[0-9]*:#' | grep -q .; then
+  fail "no helper pipes a haystack into grep -q" "found a printf | grep -q in assert-helpers.sh"
+else
+  pass "no helper pipes a haystack into grep -q"
+fi
+
 print_summary "assert-helpers"
