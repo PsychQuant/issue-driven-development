@@ -110,7 +110,11 @@ if echo "$BODY_SCAN" | grep -q '^### Clarity Surface'; then
   # collapses on line 1 because start regex matches end regex (both `^### `),
   # losing all rows. Use flag-based pattern instead — also removes GNU-only
   # `head -n -1` dependency (errors on BSD/macOS).
-  BLOCK=$(echo "$BODY_SCAN" | awk '/^### Clarity Surface/{flag=1; print; next} flag && /^### /{flag=0} flag')
+  # The block ends at the next heading of level 1–3 (#322 defect 2). Stopping
+  # only on `### ` read on through `## Current Status` until some later `### `,
+  # so a `| surfaced |` cell in an unrelated table there counted as an
+  # unresolved clarity row and refused a clean diagnose.
+  BLOCK=$(echo "$BODY_SCAN" | awk '/^### Clarity Surface/{flag=1; print; next} flag && /^(#|##|###) /{flag=0} flag')
   SURFACED_COUNT=$(echo "$BLOCK" | grep -cE '\| surfaced \|')
 
   # v2.74.0+ #137 — per-row reason-pattern scan for deferred rows:
