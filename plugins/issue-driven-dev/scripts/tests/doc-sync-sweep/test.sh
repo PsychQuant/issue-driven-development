@@ -32,6 +32,28 @@ assert_grep "SKILL.md 含 task list 項 doc_sync_sweep" 'name="doc_sync_sweep"' 
 # copies broken on purpose: a check that cannot fail shows nothing. The first eight checks are the
 # rows of the Example; the four after them break one thing each that no row covers on its own.
 cat > "$W/pos.py" <<'PY'
+# Two limits of this check, and what it needs from SKILL.md (#522).
+#
+# 1. The check on the 「位置」 sentence matches WORDS, not meaning. A pass means the sentence has a
+#    phrase for "the issue is closed" and no phrase for "before the close"; it does not mean the
+#    sentence is right. A negated wording passes (「issue 並非已關閉；在 Step 4 前執行」), and a
+#    correct sentence that happens to say 「關閉以前」 is reported as a disagreement. The misses take
+#    deliberate wording; the false alarms block rather than let through.
+#
+# 2. The check reads idd-close's SKILL.md by its layout, so an edit that has nothing to do with
+#    doc-sync can fail this suite. It needs:
+#      - exactly one heading each for `### Step 0.5:`, `### Step 4:`, `### Step 6:`, `### Step 6.3:`
+#        and `### Step 6.5:`, outside code fences;
+#      - in Step 4, inside a code fence, a line that starts at column 0 with `gh issue close `
+#        (indenting the command into an `if` hides it from this check);
+#      - in Step 0.5, one `TaskCreate(name="...")` line at column 0 for each name in TASKS;
+#      - in Step 6.3, outside code fences, one line that starts with 「**位置**」.
+#    When one of these is missing the message names it. If you came here from a failure after
+#    editing idd-close for another reason, restore the layout above or update this check with it.
+#
+# Exit codes: 0 = ok, 1 = disagreements (one per line on stdout), 2 = the check itself could not run
+# (unreadable file, text that is not UTF-8, any other exception). The caller reads 2, and a 1 with
+# nothing on stdout, as `error`, never as a verdict.
 import re
 import sys
 
@@ -166,8 +188,8 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (IndexError, OSError) as e:
-        print("error: %s" % e, file=sys.stderr)
+    except Exception as e:  # anything unexpected is a broken check, not a verdict (#522)
+        print("error: %s: %s" % (type(e).__name__, e), file=sys.stderr)
         sys.exit(2)
 PY
 
@@ -177,7 +199,8 @@ position_verdict() {
   out=$(python3 "$W/pos.py" check "$1" 2>/dev/null); rc=$?
   case "$rc" in
     0) [ "$out" = ok ] && echo ok || echo error ;;
-    1) printf '%s\n' "$out" | cut -d: -f1 | sort -u | paste -sd+ - ;;
+    # A 1 with nothing on stdout is not a list of disagreements: the checker died (#522).
+    1) if [ -n "$out" ]; then printf '%s\n' "$out" | cut -d: -f1 | sort -u | paste -sd+ -; else echo error; fi ;;
     *) echo error ;;
   esac
 }
@@ -201,5 +224,19 @@ assert_eq "同一句又說 issue 已關閉、又說在 gh issue close 之前 →
 assert_eq "gh issue close 那一行搬到 Step 6.3 之後 → 抓到的是步驟順序" "order" "$(broken_verdict close-moved-after-sweep)"
 assert_eq "Step 6.3 的標題不見了 → 抓到的是步驟順序" "order" "$(broken_verdict heading-missing)"
 assert_eq "清單裡沒有 doc_sync_sweep → 抓到的是清單" "tasks" "$(broken_verdict task-missing)"
+
+# #522: a checker that cannot run says `error`; it is never read as a verdict.
+printf '\377\376 not utf-8 \200\n### Step 4: x\n' > "$W/not-utf8.md"
+assert_eq "不是 UTF-8 的 SKILL.md → error，不是空字串也不是判定" "error" "$(position_verdict "$W/not-utf8.md")"
+python3 "$W/pos.py" check "$W/not-utf8.md" >/dev/null 2>"$W/not-utf8.err"
+assert_exit "...檢查程式以結束碼 2 結束" 2 $?
+assert_grep "...並在 stderr 說明是哪一種例外" "error: UnicodeDecodeError" "$(cat "$W/not-utf8.err")"
+assert_eq "檔案不存在 → error" "error" "$(position_verdict "$W/no-such-file.md")"
+# the caller's own guard, with a stand-in checker that exits 1 and prints nothing
+cp "$W/pos.py" "$W/pos.py.real"
+printf 'import sys\nsys.exit(1)\n' > "$W/pos.py"
+assert_eq "檢查程式結束碼 1 而沒有輸出 → error" "error" "$(position_verdict "$SKILL")"
+cp "$W/pos.py.real" "$W/pos.py"
+assert_eq "...換回原本的檢查程式後，現行的 SKILL.md 仍是 ok" "ok" "$(position_verdict "$SKILL")"
 
 print_summary "doc-sync-sweep"
