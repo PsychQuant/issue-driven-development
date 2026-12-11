@@ -282,13 +282,13 @@ fi
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/scripts/git-ignore-block.sh" \
-  --target "$(git rev-parse --git-dir)/info/exclude" \
+  --target "$(git rev-parse --git-path info/exclude)" \
   --marker "IDD third-party clone config (#192)" \
   --direction exclude \
   ".claude/.idd/" ".claude/issue-driven-dev.local.json" ".claude/issue-driven-dev.local.md"
 ```
 
-   helper 是 idempotent（重跑不重複、stale block 原地替換）。寫完 `git check-ignore .claude/.idd/local.json` 應回報 ignored、`git status` 不該出現任何 IDD 檔。為什麼用 `.git/info/exclude` 不改 `.gitignore`:後者是 tracked 檔,改它＝在對方 history 疊 commit＝污染;前者住 `.git/` 內、永不 push、別人 clone 拿不到。
+   helper 是 idempotent（重跑不重複、stale block 原地替換）。寫完 `git check-ignore .claude/.idd/local.json` 應回報 ignored、`git status` 不該出現任何 IDD 檔。target 用 `git rev-parse --git-path info/exclude` 而不是 `--git-dir` 拼出來的路徑:linked worktree 裡 `--git-dir` 是 `.git/worktrees/<name>`,git 不讀那底下的 `info/exclude`,只讀所有 worktree 共用的那一份（#446）。為什麼用 `.git/info/exclude` 不改 `.gitignore`:後者是 tracked 檔,改它＝在對方 history 疊 commit＝污染;前者住 `.git/` 內、永不 push、別人 clone 拿不到。
 
 下次執行時 walked-up config 已存在,走 Step 0.5.B → C 路徑,不再詢問。
 

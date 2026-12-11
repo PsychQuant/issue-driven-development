@@ -218,11 +218,13 @@ EOF
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/scripts/git-ignore-block.sh" \
-  --target "$(git rev-parse --git-dir)/info/exclude" \
+  --target "$(git rev-parse --git-path info/exclude)" \
   --marker "IDD third-party clone config (#192)" \
   --direction exclude \
   ".claude/.idd/" ".claude/issue-driven-dev.local.json" ".claude/issue-driven-dev.local.md"
 ```
+
+target 用 `git rev-parse --git-path info/exclude`：在 linked worktree 裡它指向所有 worktree 共用的 `info/exclude`（git 實際會讀的那一份）；`--git-dir` 拼出來的 `.git/worktrees/<name>/info/exclude` git 不讀（#446）。
 
 Local-only（`TARGET=""`）：不寫 `github_repo`，提示 GitHub-backed idd-* 暫不可用。
 
