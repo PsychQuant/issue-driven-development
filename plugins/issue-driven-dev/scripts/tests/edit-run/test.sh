@@ -33,17 +33,20 @@ trap cleanup EXIT
 # Once, at a load near 50 and with another full run using the same working tree, the aggregator cut it off at its
 # 180 s default with no failing check; that has not been reproduced. The `timeout` file next to this script raises
 # the limit for this suite only. The limit has two bounds. It has to be well above the default. And it has to
-# leave the aggregator time to report a hung run, with its summary, before the CI job's own limit (1200 s) cancels
-# the job: of the 28 runs of the tests workflow on 2026-11-10 to 11-12 (UTC), the slowest job took 654 s from its
-# start to its end, so a run that hangs here ends at about 654 + 480 = 1134 s. A limit above 480 s does not leave
-# that minute; measure the jobs again before raising it (`gh run list --workflow tests.yml`, then each run's job).
+# leave the aggregator time to report a hung run, with its summary, before the CI job's own limit cancels the job.
+# That limit is 1800 s (30 minutes in .github/workflows/tests.yml, raised from 20 with #478). Of the 45 jobs of the
+# tests workflow that passed from 2026-12-07 to 12-11 (UTC), the slowest took 1280 s from its start to its end, so
+# a run that hangs here ends at about 1280 + 480 = 1760 s, 40 s before the job's limit (#529; when the bound was
+# set, on 28 runs of 2026-11-10 to 11-12, it was 654 + 480 = 1134 s against 1200 s, 66 s before). A limit above
+# 480 s leaves less than those 40 s; measure the jobs again before raising it (`gh run list --workflow tests.yml`,
+# then each run's job).
 LIMIT_MIN=360; LIMIT_MAX=480
 limit_in_bounds() { [ "${1:-0}" -ge "$LIMIT_MIN" ] 2>/dev/null && [ "$1" -le "$LIMIT_MAX" ] 2>/dev/null; }
 refute  "359 s is below the lower bound" limit_in_bounds 359
 require "360 s, twice the default, is the lower bound" limit_in_bounds 360
 require "480 s is the upper bound" limit_in_bounds 480
 refute  "481 s is above the upper bound" limit_in_bounds 481
-refute  "600 s, half the CI job's limit, is above the upper bound" limit_in_bounds 600
+refute  "600 s, a third of the CI job's limit, is above the upper bound" limit_in_bounds 600
 LIMIT_FILE="$HERE/timeout"
 assert_file_exists "this suite has a timeout file" "$LIMIT_FILE"
 LIMIT_SECS="$(tr -cd '0-9' < "$LIMIT_FILE" 2>/dev/null)"
@@ -54,8 +57,10 @@ require "this suite's limit is within the bounds" limit_in_bounds "${LIMIT_SECS:
 STANDIN="er-limit"
 [ ! -e "$HERE/../$STANDIN" ]
 assert_exit "the stand-in suite's name is not the name of a real suite" 0 $?
-# The nested runs work inside $WORK, below the EXIT trap set above. bash runs that trap on TERM, INT and HUP too,
-# so a run that is interrupted here removes its sandbox with the rest of $WORK (#519). Nothing else is cleaned up:
+# The nested runs work inside $WORK, below the EXIT trap set above. TERM and HUP interrupt this suite at once, and
+# bash runs that trap on the way out. INT (Ctrl-C included) does not interrupt it while a nested run is going: the
+# suite runs to its end and the trap runs then (measured with bash 5.3 and 3.2, #529). Either way the sandbox is
+# removed with the rest of $WORK (#519). Nothing else is cleaned up:
 # the log the aggregator writes under /tmp for the stand-in suite stays (#518), and when the signal reaches this
 # shell alone the nested aggregator is not stopped; it runs on until its stand-in suite ends, 3 s after it started.
 LIMIT_SB="$WORK/limit"; mkdir -p "$LIMIT_SB"
