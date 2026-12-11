@@ -902,7 +902,8 @@ done
 依 [`rules/process-attachments.md`](../../rules/process-attachments.md):
 
 ```bash
-IDD_CALLER=idd-verify bash ${CLAUDE_PLUGIN_ROOT}/scripts/process-attachments.sh check $NUMBER
+# #325: 帶上已解析好的 $CWD 與 $GITHUB_REPO,manifest 才是在 target clone 裡找、對 target repo 比對
+IDD_CALLER=idd-verify bash "${CLAUDE_PLUGIN_ROOT}/scripts/process-attachments.sh" check "$NUMBER" --cwd "${CWD:-$PWD}" --repo "$GITHUB_REPO"
 ```
 
 Exit code:

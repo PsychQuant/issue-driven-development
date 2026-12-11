@@ -220,7 +220,8 @@ printf '#%s issue author association: %s → BODY_MEETING_TRUSTED=%s\n' "$ISSUE_
 依 [`rules/process-attachments.md`](../../rules/process-attachments.md),helper script 處理機械工作:
 
 ```bash
-IDD_CALLER=idd-diagnose bash ${CLAUDE_PLUGIN_ROOT}/scripts/process-attachments.sh download $NUMBER
+# #325: 帶上已解析好的 $CWD 與 $GITHUB_REPO。不帶時 script 從 session cwd 找 target repo、把附件寫在 session cwd,`--cwd` 跑的 issue 會被當成沒有附件
+IDD_CALLER=idd-diagnose bash "${CLAUDE_PLUGIN_ROOT}/scripts/process-attachments.sh" download "$NUMBER" --cwd "${CWD:-$PWD}" --repo "$GITHUB_REPO"
 ```
 
 Exit code:
