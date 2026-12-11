@@ -809,10 +809,27 @@ if [[ ${#ITEMS[@]} -lt 2 ]]; then
 fi
 
 # 1. 建 epic parent(用 bundle-level title;若 input 沒 epic title 則 AskUserQuestion 索取)
-EPIC_NUM=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create --repo "$GITHUB_REPO" \
+# `epic` 不是 repo 預設 label:先驗存在才帶(#142 Safeguard 2 的 exact-match probe,同 Step 3.5 的
+# label_exists)。不存在就不帶 label 建 epic 並明講 — `create --label <不存在>` 會整個失敗,
+# 也不 blind add(#356)。要這個 label → 走 Step 3.5 的 auto-create(Safeguard 1)後再 add。
+EPIC_LABEL_ARGS=()
+if gh label list --repo "$GITHUB_REPO" --search "epic" --json name --jq '.[].name' | grep -qx "epic"; then
+  EPIC_LABEL_ARGS=(--label "epic")
+else
+  echo "⚠ Label 'epic' 不存在於 $GITHUB_REPO — epic issue 不帶 label 建立(不 blind add;要 label 走 Step 3.5 auto-create)" >&2
+fi
+EPIC_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create --repo "$GITHUB_REPO" \
   --title "$EPIC_TITLE" \
   --body "Epic for ${#ITEMS[@]}-item bundle (${BUNDLE_MODE})\n\n## Children\n" \
-  --label "epic" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"} | basename)
+  "${EPIC_LABEL_ARGS[@]}" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"})
+# 編號取自 create 印出的 issue URL。`… | basename` 拿不到:basename 不讀 stdin,EPIC_NUM 會是空字串,
+# 之後每個 child 的 --parent 都落空(#356)。
+EPIC_NUM=$(basename "$EPIC_URL")
+case "$EPIC_NUM" in
+  ''|*[!0-9]*)
+    echo "✗ abort: 拿不到 epic issue 編號(create 輸出: '${EPIC_URL}')— 不建 children,免得 --parent 指向空值" >&2
+    exit 1 ;;
+esac
 
 # 2. 建 N children,逐個 auto-apply --parent <epic> + (ordered 時)--blocked-by <prev>
 PREV_CHILD=""
