@@ -193,7 +193,7 @@ fi
 
 ### Step 5a: Scan mode — three-class detect
 
-**Library load**:每次 invocation **fresh read**,no cache(per spec idd-clarify-skill scenario):
+**Library load**:每次 invocation **fresh read**,no cache(per spec `openspec/specs/idd-clarify/spec.md` scenario):
 
 ```bash
 LIBRARY_FILE="${CLAUDE_PLUGIN_ROOT}/references/terminology-canonical.md"
@@ -381,7 +381,7 @@ Next:
 
 ## Behavior contracts
 
-詳細 normative requirements 見 `openspec/specs/idd-clarify-skill/spec.md`。
+詳細 normative requirements 見 [`openspec/specs/idd-clarify/spec.md`](../../../../openspec/specs/idd-clarify/spec.md)。
 
 四個 capability requirements:
 1. Standalone primitive surfacing(scan mode)
