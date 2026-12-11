@@ -1383,14 +1383,20 @@ else
     # 其他非零(generic / not-git / usage)— 同樣 warn-only,不影響已完成的 close。
     echo "⚠️  worktree GC failed (exit $WT_RC): .claude/worktrees/idd-$NUMBER/ 可能殘留。手動跑 idd-worktree.sh cleanup $NUMBER 查看。" >&2
   fi
-  # WT_RC=0 → worktree 已移除(或本來就不存在,idempotent no-op),靜默成功。
+  # WT_RC=0 → 兩種情況,由 helper 的 stderr 區分(#323):
+  #   - 沒有任何輸出 → worktree 已移除。
+  #   - 印出 `note: no worktree registered at … — nothing removed.` → 沒有 idd-$NUMBER 可清(no-op)。
+  #     若同一則 note 列出「look like issue #N」的 worktree(例如 harness 自己建的
+  #     idd-$NUMBER-<slug>),那些**還在**,helper 不會動它們 — 把這段 note 原樣留在輸出裡,
+  #     不要當成「已清理」回報。
 fi
 ```
 
 | 結果 | exit code | 行為 |
 |------|-----------|------|
 | Helper 缺席(older plugin) | — | 🟡 一行 warning(建議手動 cleanup),close 已完成 |
-| Worktree 移除成功 / 本來就不存在 | `0` | ✅ 靜默(idempotent no-op 也算成功) |
+| Worktree 移除成功 | `0`,無輸出 | ✅ 靜默 |
+| 沒有 `idd-<N>` worktree 可清(no-op) | `0`,stderr 一行 `note:` | ℹ️ **可見的 skip**(#323):helper 印 `note: no worktree registered at …`;若有其他機制建的 `idd-<N>-<slug>` worktree,一併列出並保留。close 已完成;回報時照 note 講,不說「已清理」 |
 | Dirty-refuse(未提交變更,無 `--force`) | `5` | 🟡 一行 warning(保留 worktree + 提示 commit/stash 或 `--force`),close 已完成 |
 | 其他錯誤(generic / not-git / usage) | `1`/`2`/`3`/`4` | 🟡 一行 warning,close 已完成 |
 

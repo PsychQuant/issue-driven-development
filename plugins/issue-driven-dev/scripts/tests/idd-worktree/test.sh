@@ -116,6 +116,41 @@ assert_true "cleanup --force removes worktree" "[ ! -d '$RD/.claude/worktrees/id
 "$SCRIPT" cleanup 999 --repo-root "$RD" >/dev/null 2>&1; RC=$?
 assert_exit "cleanup missing worktree exits 0 (no-op)" 0 "$RC"
 
+# 11b. …and the no-op SAYS it is one (#323). Exit 0 alone read the same as a
+# removal, so a worktree made for the issue by something other than `create`
+# was reported as cleaned up while it was still there.
+NOOP_OUT="$("$SCRIPT" cleanup 999 --repo-root "$RD" 2>/dev/null)"
+NOOP_ERR="$("$SCRIPT" cleanup 999 --repo-root "$RD" 2>&1 >/dev/null)"
+assert_eq "cleanup no-op prints nothing on stdout" "" "$NOOP_OUT"
+assert_true "cleanup no-op prints a note on stderr" \
+  "printf '%s' \"\$NOOP_ERR\" | grep -q '^note: no worktree registered at .*idd-999 — nothing removed'"
+assert_true "cleanup no-op with no look-alike lists none" \
+  "! printf '%s' \"\$NOOP_ERR\" | grep -q 'look like issue'"
+
+# 11c. a real removal stays silent, so silence still means "removed"
+RS="$(new_repo)"; track "$RS"
+"$SCRIPT" create 21 --slug s --repo-root "$RS" >/dev/null 2>&1
+RM_ERR="$("$SCRIPT" cleanup 21 --repo-root "$RS" 2>&1)"; RC=$?
+assert_exit "cleanup of an existing worktree exits 0" 0 "$RC"
+assert_eq "cleanup of an existing worktree prints nothing" "" "$RM_ERR"
+
+# 11d. the #323 case: the issue's worktree was made by another mechanism and is
+# named idd-<N>-<slug>. cleanup <N> removes nothing, exits 0, and names it.
+RH="$(new_repo)"; track "$RH"
+git -C "$RH" worktree add -q -b worktree-idd-44-port-docs "$RH/.claude/worktrees/idd-44-port-docs" >/dev/null 2>&1
+git -C "$RH" worktree add -q -b idd/44-other "$RH/.claude/worktrees/elsewhere" >/dev/null 2>&1
+git -C "$RH" worktree add -q -b idd/440-unrelated "$RH/.claude/worktrees/idd-440-unrelated" >/dev/null 2>&1
+LK_ERR="$("$SCRIPT" cleanup 44 --repo-root "$RH" 2>&1 >/dev/null)"; RC=$?
+assert_exit "cleanup with only a look-alike worktree exits 0" 0 "$RC"
+assert_true "…leaves the look-alike worktree in place" "[ -d '$RH/.claude/worktrees/idd-44-port-docs' ]"
+assert_true "…says nothing was removed" "printf '%s' \"\$LK_ERR\" | grep -q 'nothing removed'"
+assert_true "…names the idd-44-<slug> directory" \
+  "printf '%s' \"\$LK_ERR\" | grep -q '/idd-44-port-docs  \\[worktree-idd-44-port-docs\\]'"
+assert_true "…names a worktree whose branch is idd/44-…" \
+  "printf '%s' \"\$LK_ERR\" | grep -q '/elsewhere  \\[idd/44-other\\]'"
+assert_true "…does not name issue 440's worktree" "! printf '%s' \"\$LK_ERR\" | grep -q 'idd-440'"
+assert_eq "…and all three worktrees are still registered" "4" "$(git -C "$RH" worktree list | wc -l | tr -d ' ')"
+
 echo "== list =="
 
 # 12. list shows each IDD worktree with N / branch / path
