@@ -545,7 +545,7 @@ An OPTIONAL object that turns on **selective git-tag automation** at two high-va
 | Field | Default | Meaning |
 |-------|---------|---------|
 | `enabled` | `true` | Master switch. **Default-ON**: with no config, `idd-issue` / `idd-verify` create + push these tags automatically. Set `enabled: false` to opt out completely. |
-| `baseline_format` | `idd-{N}-baseline` | Tag placed by `idd-issue` on the local default-branch HEAD at issue-open time (the rollback anchor). `{N}` = issue number. |
+| `baseline_format` | `idd-{N}-baseline` | Tag placed by `idd-issue` at issue-open time on the commit the default branch points to **on `push_remote`** (fetched first; never the local HEAD, so pushing the tag uploads no unpushed commit — #628). The rollback anchor. `{N}` = issue number. |
 | `verified_format` | `idd-{N}-verified` | Tag placed by `idd-verify` on the Aggregate-PASS snapshot (PR head in PR mode, current HEAD in local mode). |
 | `push_remote` | `origin` | Remote the tags are pushed to. |
 
