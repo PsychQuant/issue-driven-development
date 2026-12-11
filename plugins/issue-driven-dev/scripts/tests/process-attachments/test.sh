@@ -23,6 +23,9 @@ SCRIPT="$HERE/../../process-attachments.sh"
 STUB="$(mktemp -d)"
 cat > "$STUB/gh" <<'GHSTUB'
 #!/usr/bin/env bash
+# Fixtures 18+ (#636) read which repository was asked: every call is appended
+# to $GH_STUB_LOG when that is set.
+[ -z "${GH_STUB_LOG:-}" ] || printf '%s\n' "$*" >> "$GH_STUB_LOG"
 case "${1:-}" in
   issue)  # gh issue view N --repo R --json body,comments
     case "${GH_STUB_MODE:-empty}" in
@@ -442,6 +445,91 @@ for mode in all_fail mixed success; do
   cd /; rm -rf "$W"
 done
 unset CURL_STUB_MODE
+
+# ── Fixtures 18-23 (#636, #321): the target repo when --repo is not passed ──
+# The walk-up stops at a repository boundary (a directory with .git and an IDD
+# configuration file, references/config-protocol.md mechanism 4); when no
+# configuration names github_repo, the origin remote answers (mechanism 5).
+# HOME is a directory outside the fixture so that only the boundary rule, not
+# the $HOME stop, can end the walk.
+export GH_STUB_MODE=empty
+asked() { sed -n 's/.*--repo \([^ ]*\).*/\1/p' "$1" | sort -u | tr '\n' ' '; }
+new_repo() { # dir [origin-url]
+  mkdir -p "$1"; git init -q "$1" >/dev/null 2>&1
+  [ -z "${2:-}" ] || git -C "$1" remote add origin "$2"
+}
+
+# f18: the case of #636. Inner clone under an outer repo; the inner configuration
+# sets only `ci`. The outer github_repo must not be used.
+W="$(mktemp -d)"; W="$(cd "$W" && pwd -P)"; export GH_STUB_LOG="$W/gh.log"
+new_repo "$W/outer" "https://github.com/outer-owner/outer.git"
+mkdir -p "$W/outer/.claude/.idd"; printf '{"github_repo":"outer-owner/outer"}\n' > "$W/outer/.claude/.idd/local.json"
+new_repo "$W/outer/tools/inner" "git@github.com:inner-owner/inner.git"
+mkdir -p "$W/outer/tools/inner/.claude/.idd"; printf '{"ci":{"command":"true"}}\n' > "$W/outer/tools/inner/.claude/.idd/local.json"
+cd "$W/outer/tools/inner"
+HOME="$W/home" bash "$SCRIPT" download 5 > "$W/out.txt" 2> "$W/err.txt"; RC=$?
+assert_exit "f18a inner configuration without github_repo: download exits 0" 0 "$RC"
+assert_eq   "f18b the issue is read from the inner repo's origin, not the outer github_repo" "inner-owner/inner " "$(asked "$GH_STUB_LOG")"
+require     "f18c stderr says the repo came from the origin remote" grep -q 'origin remote: inner-owner/inner' "$W/err.txt"
+# the same with the legacy configuration path
+rm -rf .claude; mkdir -p .claude; printf '{"ci":{"command":"true"}}\n' > .claude/issue-driven-dev.local.json; : > "$GH_STUB_LOG"
+HOME="$W/home" bash "$SCRIPT" check 5 >/dev/null 2>&1
+assert_eq   "f18d legacy configuration path is a boundary too" "inner-owner/inner " "$(asked "$GH_STUB_LOG")"
+cd /; rm -rf "$W"
+
+# f19 (#321): no configuration anywhere, origin names the repo (https and scp forms, with and without .git).
+for url in "https://github.com/solo-owner/solo.git" "git@github.com:solo-owner/solo.git" "https://github.com/solo-owner/solo" "ssh://git@github.com/solo-owner/solo.git/"; do
+  W="$(mktemp -d)"; W="$(cd "$W" && pwd -P)"; export GH_STUB_LOG="$W/gh.log"
+  new_repo "$W/solo" "$url"; mkdir -p "$W/solo/sub/dir"; cd "$W/solo/sub/dir"
+  HOME="$W/home" bash "$SCRIPT" download 6 >/dev/null 2>&1; RC=$?
+  assert_exit "f19a no configuration, origin $url: download exits 0" 0 "$RC"
+  assert_eq   "f19b ...and reads the issue from solo-owner/solo" "solo-owner/solo " "$(asked "$GH_STUB_LOG")"
+  cd /; rm -rf "$W"
+done
+
+# f20: a clone with no configuration of its own under a directory that has one
+# still takes the configuration above it (cascading configuration is unchanged).
+W="$(mktemp -d)"; W="$(cd "$W" && pwd -P)"; export GH_STUB_LOG="$W/gh.log"
+new_repo "$W/outer" "https://github.com/outer-owner/outer.git"
+mkdir -p "$W/outer/.claude/.idd"; printf '{"github_repo":"tracker-owner/tracker"}\n' > "$W/outer/.claude/.idd/local.json"
+new_repo "$W/outer/.claude/worktrees/rest-7" "https://github.com/outer-owner/outer.git"
+cd "$W/outer/.claude/worktrees/rest-7"
+HOME="$W/home" bash "$SCRIPT" download 7 >/dev/null 2>&1
+assert_eq   "f20 a clone without a configuration takes github_repo from the configuration above" "tracker-owner/tracker " "$(asked "$GH_STUB_LOG")"
+cd /; rm -rf "$W"
+
+# f21: a configuration at the boundary that names github_repo wins over origin.
+W="$(mktemp -d)"; W="$(cd "$W" && pwd -P)"; export GH_STUB_LOG="$W/gh.log"
+new_repo "$W/r" "https://github.com/code-owner/code.git"
+mkdir -p "$W/r/.claude/.idd"; printf '{"github_repo":"tracker-owner/tracker"}\n' > "$W/r/.claude/.idd/local.json"
+cd "$W/r"
+HOME="$W/home" bash "$SCRIPT" download 8 >/dev/null 2>&1
+assert_eq   "f21 github_repo in the configuration wins over the origin remote" "tracker-owner/tracker " "$(asked "$GH_STUB_LOG")"
+cd /; rm -rf "$W"
+
+# f22: boundary without github_repo and without a usable origin -> exit 2, nothing asked, no manifest.
+for origin in "" "/srv/git/outer-owner/outer.git" "file:///srv/git/outer-owner/outer.git"; do
+  W="$(mktemp -d)"; W="$(cd "$W" && pwd -P)"; export GH_STUB_LOG="$W/gh.log"; : > "$GH_STUB_LOG"
+  new_repo "$W/outer" "https://github.com/outer-owner/outer.git"
+  mkdir -p "$W/outer/.claude/.idd"; printf '{"github_repo":"outer-owner/outer"}\n' > "$W/outer/.claude/.idd/local.json"
+  new_repo "$W/outer/tools/inner" "$origin"
+  mkdir -p "$W/outer/tools/inner/.claude/.idd"; printf '{"ci":{"command":"true"}}\n' > "$W/outer/tools/inner/.claude/.idd/local.json"
+  cd "$W/outer/tools/inner"
+  HOME="$W/home" bash "$SCRIPT" download 9 > "$W/out.txt" 2> "$W/err.txt"; RC=$?
+  assert_exit "f22a no github_repo and origin [${origin:-none}]: exit 2" 2 "$RC"
+  assert_eq   "f22b ...no repository is asked" "" "$(asked "$GH_STUB_LOG")"
+  require     "f22c ...the message names --repo" grep -q -- '--repo owner/repo' "$W/err.txt"
+  refute      "f22d ...and no manifest is written" test -e ".claude/.idd/attachments/issue-9/_manifest.json"
+  cd /; rm -rf "$W"
+done
+
+# f23: --repo still wins over everything (unchanged).
+W="$(mktemp -d)"; W="$(cd "$W" && pwd -P)"; export GH_STUB_LOG="$W/gh.log"
+new_repo "$W/r" "https://github.com/code-owner/code.git"; cd "$W/r"
+HOME="$W/home" bash "$SCRIPT" download 10 --repo flag-owner/flag >/dev/null 2>&1
+assert_eq   "f23 --repo wins over the origin remote" "flag-owner/flag " "$(asked "$GH_STUB_LOG")"
+cd /; rm -rf "$W"
+unset GH_STUB_LOG
 
 rm -rf "$STUB"
 print_summary
