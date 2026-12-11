@@ -24,6 +24,32 @@ PLUGIN="$(cd "$HERE/../../.." && pwd)"
 # the list `git submodule foreach` clears.
 unset $(git rev-parse --local-env-vars 2>/dev/null)
 
+# One cleanup for everything this suite creates, registered before the first
+# thing is created (#451). The earlier traps removed the temp dirs on HUP/INT/TERM
+# and then RETURNED: after run-all-tests.sh timed the suite out with TERM the
+# script kept running, and the canaries it plants in the real docs/ and
+# openspec/specs/ were in no trap at all — one left behind is a restatement the
+# next run reports. A signal now exits (the EXIT trap does the cleaning), and
+# every canary is registered before it is written.
+# >>> cleanup-trap
+PC_DIR="" GI_REPO="" NL_DIR="" UNREADABLE_DIR="" SC_DIR=""
+SCOPE_CANARIES=()
+cleanup() {
+  local d c
+  for d in "$PC_DIR" "$GI_REPO" "$NL_DIR" "$UNREADABLE_DIR" "$SC_DIR"; do
+    [ -n "$d" ] && rm -rf "$d"
+  done
+  for c in ${SCOPE_CANARIES[@]+"${SCOPE_CANARIES[@]}"}; do
+    [ -n "$c" ] && rm -f "$c"
+  done
+  return 0
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+# <<< cleanup-trap
+
 PLAN=$(cat "$PLUGIN/skills/idd-plan/SKILL.md")
 ALL=$(cat "$PLUGIN/skills/idd-all/SKILL.md")
 
@@ -138,8 +164,25 @@ restating_files() {   # $1 = tree to scan
   # scope canaries below are exactly that. The positive controls scan a plain
   # temp dir, which has no toplevel and keeps the filesystem walk.
   local tokens='Plan[ -]tier|Plan path|Plan 層|Plan 層級|計畫層級|計劃層級|Plan 路徑'
-  local top dir="${1%/}"
-  top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || top=""
+  local top dir="${1%/}" giterr
+  # A tree that HAS a .git but which git refuses to read must not fall through to
+  # the disk walk (#451). That happens for real — a checkout owned by another uid
+  # gives "detected dubious ownership" — and with stderr discarded the scan went
+  # back to `grep -r`, ignored files and all, without a word: #335 again, silently.
+  # The refusal is printed on STDOUT as a finding, because every caller reads
+  # stdout (most through `$(… || true)`), so the suite goes red WITH the reason.
+  if top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null); then :; else
+    top=""
+    if [ -e "$dir/.git" ]; then
+      giterr=$(git -C "$dir" rev-parse --show-toplevel 2>&1 >/dev/null | head -1)
+      printf '%s\n' "SCAN-ERROR: $dir has a .git but git cannot read it (${giterr:-no message}) — not falling back to a disk scan, which would include ignored files (#335, #451)"
+      return 2
+    fi
+  fi
+  # File names stay NUL-separated from the enumeration to the loop (#451). Split
+  # on newlines, a name containing one arrives in pieces, and a piece shaped like
+  # `name=value` is an awk ASSIGNMENT operand: awk then has no file operand, reads
+  # stdin — the rest of this list — and every later file goes unscanned.
   if [ -n "$top" ] && [ "$top" = "$(cd "$dir" && pwd -P)" ]; then
     # -z: unquoted names (quotePath forced on, so the control below sees the
     # quoting whatever the user's config says). --no-color: color.ui=always would
@@ -147,14 +190,18 @@ restating_files() {   # $1 = tree to scan
     # must not hide a tracked file. Ignore rules are the standard ones — .gitignore,
     # .git/info/exclude and the user's excludes file — as `git status` sees them.
     git -C "$dir" -c core.quotePath=true grep --no-color -lziE --untracked -e "$tokens" -- '*.md' 2>/dev/null \
-      | while IFS= read -r -d '' p; do printf '%s/%s\n' "$dir" "$p"; done
+      | while IFS= read -r -d '' p; do printf '%s/%s\0' "$dir" "$p"; done
   else
-    grep -rliE --include='*.md' -- "$tokens" "$1" 2>/dev/null
+    # --null, not -Z: BSD grep reads -Z as --decompress.
+    grep -rliE --null --include='*.md' -- "$tokens" "$1" 2>/dev/null
   fi \
-    | grep -v '/CHANGELOG.md$' \
-    | grep -v '/openspec/changes/archive/' \
-    | while IFS= read -r f; do
+    | while IFS= read -r -d '' f; do
+        case "$f" in */CHANGELOG.md|*/openspec/changes/archive/*) continue ;; esac
         [ "$f" = "$ROOT/plugins/issue-driven-dev/$NORMATIVE" ] && continue   # the source may state it
+        # awk reads an operand of the form name=value as an assignment. Every
+        # caller passes an absolute tree, and a path that starts with `/` cannot
+        # be one; a relative path is given `./` so the same holds for it.
+        case "$f" in /*) af="$f" ;; *) af="./$f" ;; esac
         # Deference is checked PER CLAIM, in the same window as the claim --
         # NOT per file. A file-level `grep && continue` is a blanket amnesty:
         # adding one deference pointer anywhere exempts every other restatement
@@ -215,7 +262,7 @@ restating_files() {   # $1 = tree to scan
               for (m = lo; m <= hi; m++)
                 if (tolower(line[m]) ~ mode) { print f ":" n; exit }
             }
-          }' "$f"
+          }' "$af" </dev/null   # </dev/null: awk never reads the rest of the list as its input
       done
 }
 
@@ -232,7 +279,6 @@ require "no file restates idd-all's Plan routing without deferring to it" \
 # not a control. This one plants a restatement and requires the DETECTOR to name
 # it, and plants a deferring file and requires the detector to stay silent.
 PC_DIR=$(mktemp -d) || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
-trap 'rm -rf "$PC_DIR"' EXIT HUP INT TERM
 cat > "$PC_DIR/restates.md" <<'CANARY'
 Under unattended mode a Plan tier issue still reaches EnterPlanMode via Phase 3a.
 CANARY
@@ -360,6 +406,113 @@ SEEN_FAR=$(restating_files "$PC_DIR" | grep -c 'defers-then-restates.md' || true
 require "positive control: a deference elsewhere in the file does NOT amnesty a distant restatement" \
   bash -c '[ "$0" -ge 1 ]' "$SEEN_FAR"
 
+# ── a file name with a newline in it does not end the scan (#451) ──
+#
+# The name below splits, on a newline, into `…/a-first` and `mode=zzz.md`. The
+# second piece is an awk assignment operand: awk got no file, read the rest of
+# the file list from stdin as its input, and `zz-after.md` was never opened.
+# Both enumerations had the defect, so both are planted: a plain directory (the
+# disk walk) and a throwaway repository (git grep).
+NL_DIR=$(mktemp -d) || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
+NL_RESTATEMENT='Under unattended mode a Plan tier issue still reaches EnterPlanMode via Phase 3a.'
+NL_NAME=$'a-first\nmode=zzz.md'
+mkdir -p "$NL_DIR/plain" "$NL_DIR/repo"
+for d in "$NL_DIR/plain" "$NL_DIR/repo"; do
+  printf '%s\n' "$NL_RESTATEMENT" > "$d/$NL_NAME"
+  printf '%s\n' "$NL_RESTATEMENT" > "$d/zz-after.md"
+done
+require "#451 fixture: the file with a newline in its name exists" test -f "$NL_DIR/plain/$NL_NAME"
+(
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+  git -C "$NL_DIR/repo" init -q --template= &&
+  git -C "$NL_DIR/repo" config core.excludesFile /dev/null
+) || fail "#451: throwaway repo set up" "git init in $NL_DIR/repo failed"
+for kind in plain repo; do
+  NL_OUT=$(restating_files "$NL_DIR/$kind" || true)
+  assert_eq "#451 ($kind): the file AFTER a newline-named file is still scanned" \
+    "1" "$(printf '%s\n' "$NL_OUT" | grep -c 'zz-after.md:1$' || true)"
+  assert_eq "#451 ($kind): the newline-named file itself is reported" \
+    "1" "$(printf '%s\n' "$NL_OUT" | grep -c '^mode=zzz.md:1$' || true)"
+  refute_grep "#451 ($kind): no scan error" "SCAN-ERROR" "$NL_OUT"
+done
+# awk's input is never the file list: with stdin closed off, a detector that
+# still tried to read it would print nothing rather than hang on the terminal.
+assert_eq "#451: the detector reads its file, not stdin" \
+  "1" "$(restating_files "$NL_DIR/plain" < /dev/null | grep -c 'zz-after.md:1$' || true)"
+
+# ── a .git that git cannot read is an error, not a disk scan (#451) ──
+#
+# "Owned by another uid" cannot be staged without a second user, but the branch
+# it takes can: a `.git` file that points nowhere makes the same call —
+# `git rev-parse --show-toplevel` — fail in a tree that plainly has a `.git`.
+UNREADABLE_DIR=$(mktemp -d) || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
+printf 'gitdir: %s/no-such-git-dir\n' "$UNREADABLE_DIR" > "$UNREADABLE_DIR/.git"
+printf '%s\n' "$NL_RESTATEMENT" > "$UNREADABLE_DIR/would-be-found-on-disk.md"
+git_reads() { git -C "$1" rev-parse --show-toplevel >/dev/null 2>&1; }
+refute "#451 fixture: git really cannot read that tree" git_reads "$UNREADABLE_DIR"
+UNREADABLE_OUT=$(restating_files "$UNREADABLE_DIR"); UNREADABLE_RC=$?
+assert_exit "#451: an unreadable .git makes the scan return 2" 2 "$UNREADABLE_RC"
+assert_grep "#451: …and says so, naming the tree" "SCAN-ERROR: $UNREADABLE_DIR has a .git but git cannot read it" "$UNREADABLE_OUT"
+refute_grep "#451: …and did not fall back to the disk walk" "would-be-found-on-disk.md" "$UNREADABLE_OUT"
+# The scan's main assertion fails on that output — the reason reaches the report.
+if bash -c '[ -z "$0" ]' "$UNREADABLE_OUT"; then
+  fail "#451: the scan error is a finding (the main assertion would go red)" "the output was empty"
+else
+  pass "#451: the scan error is a finding (the main assertion would go red)"
+fi
+# The real tree is readable — stated, so a red run names the cause first.
+if [ -e "$ROOT/.git" ]; then
+  require "#451: git can read the repository being scanned" git_reads "$ROOT"
+fi
+
+# ── a signal cleans up and STOPS (#451) ──
+#
+# The trap block is cut out of this file and run in a child that registers a
+# temp dir and a scope canary the same way the suite does, then sends itself
+# TERM. Exit status 143, nothing left behind, and the line after the kill never
+# runs — the old trap returned and the script carried on.
+SC_DIR=$(mktemp -d) || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
+{
+  printf 'set -u\n'
+  sed -n '/^# >>> cleanup-trap$/,/^# <<< cleanup-trap$/p' "${BASH_SOURCE[0]}"
+  cat <<'CHILD'
+PC_DIR="$1/child-tmp"; mkdir -p "$PC_DIR"
+SC="$1/child-canary.md"; SCOPE_CANARIES+=("$SC"); : > "$SC"
+echo READY
+kill -s "$2" $$
+sleep 5
+echo REACHED
+CHILD
+} > "$SC_DIR/child.sh"
+for sig in TERM INT HUP; do
+  case "$sig" in TERM) want=143 ;; INT) want=130 ;; HUP) want=129 ;; esac
+  bash "$SC_DIR/child.sh" "$SC_DIR" "$sig" > "$SC_DIR/child.out" 2>&1; CHILD_RC=$?
+  assert_exit "#451: $sig stops the script (exit $want)" "$want" "$CHILD_RC"
+  assert_output_grep "#451: $sig — the child got as far as the kill" READY "$SC_DIR/child.out"
+  refute_output_grep "#451: $sig — nothing after the signal ran" REACHED "$SC_DIR/child.out"
+  assert_file_absent "#451: $sig — the temp dir is removed" "$SC_DIR/child-tmp"
+  assert_file_absent "#451: $sig — the scope canary is removed" "$SC_DIR/child-canary.md"
+done
+# …and a normal exit cleans up too.
+{
+  printf 'set -u\n'
+  sed -n '/^# >>> cleanup-trap$/,/^# <<< cleanup-trap$/p' "${BASH_SOURCE[0]}"
+  printf '%s\n' 'PC_DIR="$1/child-tmp"; mkdir -p "$PC_DIR"' 'SC="$1/child-canary.md"; SCOPE_CANARIES+=("$SC"); : > "$SC"' 'exit 7'
+} > "$SC_DIR/child-exit.sh"
+bash "$SC_DIR/child-exit.sh" "$SC_DIR" >/dev/null 2>&1
+assert_exit "#451: a normal exit keeps its own status" 7 $?
+assert_file_absent "#451: a normal exit removes the temp dir" "$SC_DIR/child-tmp"
+assert_file_absent "#451: a normal exit removes the scope canary" "$SC_DIR/child-canary.md"
+# an empty canary list is not an error under `set -u` (bash 3.2 included)
+{
+  printf 'set -u\n'
+  sed -n '/^# >>> cleanup-trap$/,/^# <<< cleanup-trap$/p' "${BASH_SOURCE[0]}"
+  printf '%s\n' 'exit 0'
+} > "$SC_DIR/child-empty.sh"
+bash "$SC_DIR/child-empty.sh" > "$SC_DIR/child-empty.out" 2>&1
+assert_exit "#451: cleanup with nothing registered exits 0" 0 $?
+assert_eq "#451: …and prints nothing" "" "$(cat "$SC_DIR/child-empty.out")"
+
 # ── the exempted source must not contradict ITSELF ──
 #
 # `$NORMATIVE` is skipped above, and rightly: the source is entitled to state
@@ -386,16 +539,80 @@ require "the normative source exists where the exemption expects it" \
 # that actually survived three rounds inside the exempted file. It is not a
 # proof that the file is internally consistent, and no grep over prose could be.
 # Written down so the next reader does not mistake a green run for that.
-SELF_CONTRA=$(awk '
-  { l = tolower($0) }
-  # the refuted claim being QUOTED in a correction note is not the claim
-  l ~ /修正紀錄|推翻|原本|過去把|not in .idd-implement|不在 .idd-implement/ { next }
-  l ~ /enterplanmode/ && l ~ /idd-implement.{0,40}(native|的[^。]{0,20}閘門|自然 fire)/ {
-    print FILENAME ":" NR ": " $0
-  }
-' "$NORMATIVE_FILE" || true)
+#
+# The rule used to be one regex, `idd-implement.{0,40}(native|的[^。]{0,20}閘門|自然 fire)`.
+# mawk 1.3.4 — the default awk on Ubuntu, CI's included — cannot compile it
+# ("REcompile() - panic: values still on machine stack", exit 100), the `|| true`
+# after it swallowed that, and SELF_CONTRA was always empty: a violation planted
+# in the source left the suite green (#451). It is now written with index() and
+# substr() only — no interval expression, no multi-byte bracket — and run under
+# LC_ALL=C so mawk, gawk and BSD awk all count the same thing, bytes:
+#   win  = 120 bytes after `idd-implement` in which the attribution must start
+#          (40 characters of CJK; wider than 40 for ASCII, which only catches more)
+#   gate = 60 bytes between 的 and 閘門 (20 characters), never across a 。
+# The awk's exit status is asserted, so a program an awk cannot run is a failure.
+self_contra() {   # $1 = file → "file:line: text" for each line that attributes EnterPlanMode to idd-implement
+  LC_ALL=C awk -v win=120 -v gate=60 '
+    function attributed(l,    rest, i, w, tail, off, j, k, seg, g) {
+      rest = l
+      while ((i = index(rest, "idd-implement")) > 0) {
+        rest = substr(rest, i + length("idd-implement"))
+        w = substr(rest, 1, win)
+        if (index(w, "native") || index(w, "自然 fire")) return 1
+        tail = rest; off = 0
+        while ((j = index(tail, "的")) > 0 && off + j <= win) {
+          off += j + length("的") - 1
+          tail = substr(tail, j + length("的"))
+          k = index(tail, "。")
+          seg = (k ? substr(tail, 1, k - 1) : tail)
+          g = index(seg, "閘門")
+          if (g && g - 1 <= gate) return 1
+        }
+      }
+      return 0
+    }
+    { l = tolower($0) }
+    # the refuted claim being QUOTED in a correction note is not the claim
+    l ~ /修正紀錄|推翻|原本|過去把|not in .idd-implement|不在 .idd-implement/ { next }
+    index(l, "enterplanmode") && attributed(l) { print FILENAME ":" NR ": " $0 }
+  ' "$1" </dev/null
+}
+SELF_CONTRA=$(self_contra "$NORMATIVE_FILE"); SELF_CONTRA_RC=$?
+assert_exit "the self-contradiction check ran (awk exit 0)" 0 "$SELF_CONTRA_RC"
 require "the normative source never attributes EnterPlanMode to idd-implement" \
   bash -c '[ -z "$0" ] || { printf "%s\n" "$0"; exit 1; }' "$SELF_CONTRA"
+
+# POSITIVE CONTROL for that rule (#451). Without one, an awk that prints nothing
+# for any reason — cannot compile, wrong file, a pattern that matches nothing —
+# is indistinguishable from a clean source. Each line below is a file of its own,
+# so a hit or a miss is attributable to exactly one sentence.
+sc_hits() {   # $1 = one line of text → number of lines the rule reports for it
+  printf '%s\n' "$1" > "$SC_DIR/sc-case.md"
+  self_contra "$SC_DIR/sc-case.md" | grep -c . || true
+}
+assert_eq "self-contra control: the planted English attribution is caught" "1" \
+  "$(sc_hits 'Attended Plan tier: EnterPlanMode fires as idd-implement native behaviour.')"
+assert_eq "self-contra control: mixed case is caught" "1" \
+  "$(sc_hits 'ENTERPLANMODE is IDD-IMPLEMENT Native behaviour.')"
+assert_eq "self-contra control: the Chinese gate attribution is caught" "1" \
+  "$(sc_hits 'Attended 模式下 EnterPlanMode 是 `idd-implement` 的原生閘門。')"
+assert_eq "self-contra control: the 自然 fire attribution is caught" "1" \
+  "$(sc_hits 'EnterPlanMode 會在 idd-implement 裡自然 fire。')"
+assert_eq "self-contra control: a second idd-implement on the line is checked too" "1" \
+  "$(sc_hits 'idd-implement 之後是 verify；EnterPlanMode 則是 idd-implement 的 native 行為。')"
+# …and the lines that say the CORRECT thing stay quiet, or the rule cries wolf.
+assert_eq "self-contra control: naming both while routing correctly is quiet" "0" \
+  "$(sc_hits 'Plan -> /idd-plan, which owns the EnterPlanMode gate and then chains to idd-implement.')"
+assert_eq "self-contra control: a correction note quoting the old claim is quiet" "0" \
+  "$(sc_hits '修正紀錄：過去把 EnterPlanMode 寫成 idd-implement 的 native 行為，已改。')"
+assert_eq "self-contra control: 'not in idd-implement' is quiet" "0" \
+  "$(sc_hits 'The EnterPlanMode gate is not in `idd-implement`; it is native to /idd-plan.')"
+assert_eq "self-contra control: a gate in the NEXT sentence is not attributed" "0" \
+  "$(sc_hits 'EnterPlanMode：先跑 idd-implement 的流程。閘門在 /idd-plan。')"
+assert_eq "self-contra control: an attribution word far beyond the window is quiet" "0" \
+  "$(sc_hits "EnterPlanMode. idd-implement $(printf 'x%.0s' $(seq 1 130)) native")"
+assert_eq "self-contra control: no EnterPlanMode on the line, no finding" "0" \
+  "$(sc_hits 'TDD is idd-implement native behaviour.')"
 
 # ── the scan sees what the repo has, not what the disk has (#335) ──
 #
@@ -408,7 +625,6 @@ require "the normative source never attributes EnterPlanMode to idd-implement" \
 # scope canaries below could no longer be planted. Checked in a throwaway repo,
 # never by planting files in the real one.
 GI_REPO=$(mktemp -d) || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
-trap 'rm -rf "$PC_DIR" "$GI_REPO"' EXIT HUP INT TERM
 # This is the suite's only git write: it must land in GI_REPO (the GIT_* unset at
 # the top) and run nothing of the caller's — no global or system config
 # (hooksPath, signing, fsmonitor), no template hooks.
@@ -454,6 +670,7 @@ for SCOPE_DIR in "$ROOT/docs" "$ROOT/openspec/specs"; do
     continue
   fi
   SC="$SCOPE_DIR/.plan-routing-scope-canary.$$-${RANDOM}.md"
+  SCOPE_CANARIES+=("$SC")   # registered BEFORE it exists, so a signal mid-loop removes it (#451)
   printf '%s\n' \
     '# canary' \
     '- **Mode**: Unattended' \
