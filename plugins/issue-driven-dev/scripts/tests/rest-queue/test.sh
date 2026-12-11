@@ -11,6 +11,41 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 . "$HERE/../../lib/assert-helpers.sh"
 . "$HERE/lib.sh"   # RQ, PLUGIN, SKILL, WORK, the scenario helpers and the states of a directory
 
+echo "── the runner ──"
+# run_parallel.py runs the blocks of this file at the same time (#593). These are its own checks, on the small
+# files fixtures/runner-*.sh: a block that stops half way must fail the suite, not shorten it.
+runner() { # file [jobs] → run_parallel.py on fixtures/runner-<file>.sh; its output in $WORK/runner-<file>.out
+  IDD_RQ_VERBOSE= IDD_TEST_JOBS="${2:-2}" python3 "$HERE/run_parallel.py" "$HERE/fixtures/runner-$1.sh" > "$WORK/runner-$1.out" 2>&1
+}
+last3() { tail -3 "$1" | tr '\n' '|' | sed 's/|$//'; }
+runner selfcheck; rc=$?
+assert_exit "runner: a file with a block that ends before its summary and a block with a failing check exits 1" 1 "$rc"
+assert_output_grep "runner: the block that ran exit 0 half way is reported as ended before its summary" "✗ block ends-early: ended before its summary" "$WORK/runner-selfcheck.out"
+assert_eq "runner: its summary counts that block and the failing check as two failures, and one passing check" \
+  "─── runner-selfcheck.sh (3 blocks in 3 processes, 2 at a time) ───|PASS: 1|FAIL: 2" "$(last3 "$WORK/runner-selfcheck.out")"
+assert_output_grep "runner: the output of the block with the failing check is printed" "✗ selfcheck: a check that fails" "$WORK/runner-selfcheck.out"
+refute_output_grep "runner: the output of the block that passed is not" "selfcheck: a check that passes" "$WORK/runner-selfcheck.out"
+mkdir -p "$WORK/runner-marks"
+RUNNER_MARKS="$WORK/runner-marks" runner passes 4; rc=$?
+assert_exit "runner: a file whose blocks all pass exits 0" 0 "$rc"
+assert_eq "runner: two blocks, a table of three rows and a block that runs alone: 4 blocks in 7 processes, 7 checks" \
+  "─── runner-passes.sh (4 blocks in 7 processes, 4 at a time) ───|PASS: 7|FAIL: 0" "$(last3 "$WORK/runner-passes.out")"
+[ "$rc" = 0 ] || cat "$WORK/runner-passes.out"
+runner rows; rc=$?
+assert_exit "runner: a file with tables that do not run one row in each process exits 1" 1 "$rc"
+assert_output_grep "runner: a check outside the rows of a table is reported" "✗ block check-outside, the number of its rows: runs a check outside its rows" "$WORK/runner-rows.out"
+assert_output_grep "runner: a process that ran every row is reported" "✗ block every-row, row 1: row 1 ran 2 of 2 rows (expected 1 of 2)" "$WORK/runner-rows.out"
+assert_output_grep "runner: a table that prints no line of rows is reported" "✗ block no-line, the number of its rows: printed 0 lines of rows" "$WORK/runner-rows.out"
+assert_output_grep "runner: a block that runs no check is reported" "✗ block nothing: ran no check" "$WORK/runner-rows.out"
+assert_output_grep "runner: and so is the number of blocks that ran to their summary" "blocks that ran to their summary: 1, blocks the file marks: 5" "$WORK/runner-rows.out"
+refute_output_grep "runner: the table that is written well is not" "✗ block good" "$WORK/runner-rows.out"
+assert_eq "runner: its summary counts each of them as a failure" \
+  "─── runner-rows.sh (5 blocks in 9 processes, 2 at a time) ───|PASS: 8|FAIL: 6" "$(last3 "$WORK/runner-rows.out")"
+runner badline; rc=$?
+assert_exit "runner: a block line it does not read exits 1" 1 "$rc"
+assert_output_grep "runner: the line is named" "line 6: not a block line this runner reads: # ── block: Two Words ──" "$WORK/runner-badline.out"
+assert_eq "runner: and no block was run" "─── runner-badline.sh (no block was run) ───|PASS: 0|FAIL: 1" "$(last3 "$WORK/runner-badline.out")"
+
 echo "── the two tables ──"
 # spec-example: idd-all-rest / argument forms
 # spec-example: idd-all-rest / class precedence
