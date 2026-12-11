@@ -66,4 +66,42 @@ assert_output_grep "142 S2: --add-label gated on existence (no blind add)"  "不
 assert_output_grep "142 S3: cache-lag hint names the 'Invalid value' string" "Invalid value"                 "$SKILL"
 assert_output_grep "142 S3: cache-lag hint gives hard-refresh remedy"       "hard refresh"                    "$SKILL"
 
+# ── #440: Step 3.5 names the repo as owner/repo and edits through the gate ───
+# Step 2.6 sets REPO to the repo name WITHOUT the owner, and only when the body
+# has mentions. (a) and (c) used it as `--repo "$REPO"` / `repos/$REPO/…`: gh
+# refuses the bare name, the REST path 404s, and with REPO unset `--repo ""`
+# falls back to the cwd repository. They must use $GITHUB_REPO, and the (a)
+# edit must go through gh-egress.sh like Step 4.5's milestone edit does.
+# The label sub-step (b) is switched by #411 and is not asserted here.
+STEP35="$(mktemp)"; SUB_A="$(mktemp)"; SUB_C="$(mktemp)"
+trap 'rm -f "$STEP35" "$SUB_A" "$SUB_C"' EXIT
+awk '/^### Step 3\.5: /{on=1} on && /^### Step 3\.6: /{exit} on' "$SKILL" > "$STEP35"
+awk '/^#### \(a\) /{on=1; print; next} on && /^#### /{exit} on' "$STEP35" > "$SUB_A"
+awk '/^#### \(c\) /{on=1; print; next} on && /^#### /{exit} on' "$STEP35" > "$SUB_C"
+require "440 fixture: Step 3.5 section extracted" test -s "$STEP35"
+require "440 fixture: sub-step (a) extracted" test -s "$SUB_A"
+require "440 fixture: sub-step (c) extracted" test -s "$SUB_C"
+# (a) assignee
+refute_output_grep "440 (a): no bare \$REPO as --repo"                 '--repo "$REPO"'                   "$SUB_A"
+refute_output_grep "440 (a): no repos/\$REPO/ REST path"               'repos/$REPO/'                     "$SUB_A"
+assert_output_grep "440 (a): the assign edit names \$GITHUB_REPO"      '--repo "$GITHUB_REPO" --add-assignee' "$SUB_A"
+assert_output_grep "440 (a): collaborators listed from \$GITHUB_REPO"  'repos/$GITHUB_REPO/collaborators' "$SUB_A"
+assert_output_grep "440 (a): the assign edit goes through gh-egress"   'scripts/gh-egress.sh" edit "$NUMBER"' "$SUB_A"
+refute_output_grep "440 (a): no raw gh issue edit for the assignee"    'gh issue edit "$NUMBER"'          "$SUB_A"
+ASSIGN_LINE="$(grep -F -- '--add-assignee' "$SUB_A")"
+assert_eq "440 (a): exactly one line carries --add-assignee" 1 "$(printf '%s\n' "$ASSIGN_LINE" | grep -c .)"
+assert_grep "440 (a): the assign edit carries the scrub attestation" '--scrub-attested "$SCRUB_LEVEL"' "$ASSIGN_LINE"
+assert_grep "440 (a): …and the mention attestation pass-through"     '${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}' "$ASSIGN_LINE"
+# (c) milestone
+refute_output_grep "440 (c): no repos/\$REPO/ REST path"               'repos/$REPO/'                     "$SUB_C"
+assert_output_grep "440 (c): milestones read from \$GITHUB_REPO"       'repos/$GITHUB_REPO/milestones'    "$SUB_C"
+assert_output_grep "440 (c): the milestone edit goes through gh-egress" 'gh-egress.sh edit "$NUMBER" --repo "$GITHUB_REPO" --milestone' "$SUB_C"
+# the section says why, so the next edit does not bring $REPO back
+assert_output_grep "440: Step 3.5 states the \$GITHUB_REPO rule"       '一律用 `$GITHUB_REPO`'             "$STEP35"
+# Outside (b), nothing in Step 3.5 uses the bare name.
+REST35="$(awk '/^#### \(b\) /{skip=1; next} skip && /^#### /{skip=0} !skip' "$STEP35" | grep -F -- '$REPO' | grep -vF -- '$GITHUB_REPO' | grep -vF -- '不用 `$REPO`' | grep -vF -- '的 `$REPO` ' || true)"
+assert_eq "440: no other \$REPO use in Step 3.5 outside (b)" "" "$REST35"
+# The premise, checked rather than assumed: Step 2.6 really does cut the owner off.
+assert_output_grep "440 premise: Step 2.6 sets REPO to the name without the owner" 'REPO=$(echo "$GITHUB_REPO" | cut -d/ -f2)' "$SKILL"
+
 print_summary "discussion-metadata (#141 + #142)"
