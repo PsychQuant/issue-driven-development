@@ -129,6 +129,19 @@
 | `--limit N` | Cap returned issues (`gh` default ≈ 30) |
 | `--target owner/repo` | One-shot repo override; does not write to config |
 
+**Actionability gate** (3.1.0+, #316): for every open issue the list asks the shared gate ([`references/actionability-gate.md`](../plugins/issue-driven-dev/references/actionability-gate.md)) whether the issue can be worked on now. The gate reads three things: the `### Complexity` line of the latest Diagnosis posted by an owner, member or collaborator, the `parking-lot` label, and the `### Blocking` section of the issue body. `Suggested next` is printed in groups by the gate's answer:
+
+| Group | Which issues | What each row shows |
+|---|---|---|
+| `Actionable now` | The gate passed | The next command for the issue's phase |
+| `Blocked (waiting on external)` | `### Blocking` has a bullet that is not a "none" placeholder (reason `blocking-nonempty`) | The first such bullet as written; no command |
+| `Parked (not routable now)` | The `parking-lot` label, a Complexity line with deferral wording such as `Simple when triggered`, or a Complexity line that does not start with a tier (reasons `parking-lot-label`, `complexity-deferral-marker`, `complexity-unparseable`) | The reason and the label name or the Complexity line as written; no command. `complexity-unparseable` adds a note to correct the Diagnosis |
+| `Needs diagnosis (N)` | No `### Complexity` section, which includes an issue with no Diagnosis at all (reason `complexity-missing`) | `→ /idd-diagnose #N` |
+
+An issue with more than one reason goes to the first group that fits, in the order Parked, Blocked, Needs diagnosis. The footer counts the groups (`X actionable, Y blocked`, then `, Z parked` and `, W undiagnosed` when they are not zero). A row whose gate could not be evaluated is marked `(gate error)`, and the other rows are still listed. Issues that are not open skip the gate. A diagnosed `meeting` issue is not judged on its Complexity line, only on the label and `### Blocking`.
+
+What a person does about each group: remove the `parking-lot` label (or apply it to park an issue) and diagnose again if the Complexity line carries the deferral; clear `### Blocking` through `/idd-update` once the blocker is gone; run `/idd-diagnose #N` for an issue that needs diagnosis. `/idd-list --parked` lists the issues that were set aside (the label, deferral wording, or a non-empty `### Blocking`) with each one's condition as written, for a person to read again; nothing brings them back automatically.
+
 **When**: opening a session, deciding what to work on, finding issues stuck mid-phase.
 
 **Spec**: [`skills/idd-list/SKILL.md`](../plugins/issue-driven-dev/skills/idd-list/SKILL.md)
@@ -256,6 +269,7 @@
 | `Simple` | `/idd-implement #N` | Clear root cause, single file, follow existing pattern, narrative / one-shot script |
 | `Plan` (incl. `Plan via Layer V`) | `/idd-plan #N` | 2+ interdependent files / 5+ ordered steps / decision-heavy / risk-sensitive boundary, no published API contract |
 | `Spectra` (alias `SDD-warranted`) | `/spectra-discuss` then `propose` → `apply` | Published API / protocol / skill / tool contract for future callers; needs frozen spec |
+| _Non-routable_: no `### Complexity` section, a line that does not start with one of the tiers above, or a tier followed by deferral wording (`Simple when triggered`) | None. `/idd-list` shows the issue under `Needs diagnosis` or `Parked`, and `/idd-plan`, `/idd-implement` and `/idd-all` stop before doing anything | The line is never cut down to its tier prefix or downgraded to another tier; the original line is shown to the operator. Contract: [`references/actionability-gate.md`](../plugins/issue-driven-dev/references/actionability-gate.md) |
 
 **Workflow position**: directly after `/idd-issue`, before `/idd-implement` / `/idd-plan`.
 
@@ -285,6 +299,8 @@
 | Step 2.5 mid-plan tangential observations | `file all` / `file selected` / `skip` (IC_R011) |
 | Complexity is `Simple` | Confirm "you really want the extra approval gate?" |
 | Complexity is `Spectra` | Warn "you should be in `/spectra-discuss`" + confirm or abort |
+
+**Actionability gate** (3.1.0+, #316): before the plan is drafted or posted, `/idd-plan` asks the shared gate ([`references/actionability-gate.md`](../plugins/issue-driven-dev/references/actionability-gate.md)). If the issue is not actionable, the run aborts with nothing posted and no Plan Mode: it prints the reason and the original text (the Complexity line, the label name, or the first `### Blocking` bullet), and gives no next command for a parked or blocked issue. A `Plan when triggered` line is parked, not `Plan`. The remedies are a person's: remove the `parking-lot` label or diagnose again, clear `### Blocking` through `/idd-update`, correct a Complexity line that does not start with a tier, or run `/idd-diagnose #N` when there is no Complexity yet.
 
 **Workflow position**: between `/idd-diagnose` (Complexity = Plan) and `/idd-implement`. Skipped for Simple. Spectra changes go through `/spectra-*` instead.
 
@@ -392,6 +408,17 @@
 | Phase 0.5 + `pr_policy:ask` (or no flag, no fork) | `Open a PR for #N?` — PR path / Direct-commit |
 | Step 2.5 Complexity routing | (read-only routing; no question — Plan tier should already have run via `/idd-plan`) |
 | Step 5.7 sister-bug sweep (IC_R011) | `file all` / `file selected` / `skip` |
+
+**Actionability gate** (3.1.0+, #316): Step 0.35 asks the shared gate ([`references/actionability-gate.md`](../plugins/issue-driven-dev/references/actionability-gate.md)) before the tree lock, before the branch is created and before the Implementation Plan comment is posted. A parked or blocked issue, or one without a routable Complexity, stops there: no branch, no commit, no comment. The run prints the reason and the original text:
+
+| Reason | What is printed | What a person does |
+|---|---|---|
+| `parking-lot-label` or `complexity-deferral-marker` | The label name, or the Complexity line as written (`Simple when triggered`) | A legitimate parked state, not an error: remove the label, or diagnose again, when the issue should move |
+| `blocking-nonempty` | The first `### Blocking` bullet | Clear `### Blocking` through `/idd-update` once the blocker is gone |
+| `complexity-unparseable` | The Complexity line as written | Correct the Diagnosis |
+| `complexity-missing` | `missing-complexity` | Run `/idd-diagnose #N` |
+
+In cluster mode the gate runs for each issue. A `meeting` issue is refused with its own message (`/idd-plan #N` or `/idd-close #N`).
 
 **Workflow position**: after diagnose (Simple) or after plan approval (Plan). Spectra changes don't come here — they go through `/spectra-apply`.
 
@@ -551,6 +578,8 @@
 | `pr_policy: never` | `(direct-commit, attended)` | Config |
 | `pr_policy: ask` (explicit) | first answer locks both axes | AskUserQuestion |
 | `pr_policy` absent | `(PR, unattended)` | v2.40 default — `/loop` callers never hang |
+
+**Actionability gate** (3.1.0+, #316): after `/idd-diagnose` (Phase 2), `/idd-all` asks the shared gate ([`references/actionability-gate.md`](../plugins/issue-driven-dev/references/actionability-gate.md)) before it hands the issue to plan, implement or Spectra. A not-actionable issue aborts the run there with the reason and the original text (Complexity line, label name, or first `### Blocking` bullet); the line is never cut to a tier or downgraded, so `Simple when triggered` does not reach `/idd-implement`. The remedies are the same as for `/idd-implement`. In rest mode such issues are not run and appear in the end report as parked or blocked.
 
 **Workflow position**: replaces manually firing each of the skills, through `/idd-close`. A person steps in only when the report has a `Stopped:` line (gate not clean, a guardrail failed, or `/idd-close` stopped) or when the run carries `--review`.
 
