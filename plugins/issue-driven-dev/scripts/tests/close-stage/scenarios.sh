@@ -15,6 +15,9 @@ CS="$HERE/../../close-stage.py"
 FAKE="$HERE/fake-gh.py"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/idd-close-stage-test.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
+# #630: every temporary file of a block, and Python's last-resort probe of the current directory (`tempfile` writes
+# a file holding "blat" there when it finds no other directory usable), lands in a directory the block removes on exit.
+mkdir -p "$WORK/tmp"; export TMPDIR="$WORK/tmp"; cd "$WORK" || exit 1
 export IDD_CLOSE_STAGE_TEST=1 IDD_SLEEP=0
 # The local CI gate is replaced by fake-ci-gate.py (exit code from <scenario>/gh/ci-gate.rc, default 10 = remote mode).
 export IDD_CI_GATE="$HERE/fake-ci-gate.py"
@@ -78,7 +81,9 @@ except Exception:
     cs = [{"id": 1, "html_url": "u1", "user": {"login": "me"}, "author_association": "OWNER",
            "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z", "body": diag, "body_html": diag_html}]
 import time
-t = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 5))
+# #630: a day ahead, so the report counts for the run however long the machine takes to reach `init` (the gate reads
+# only reports at or after the run's start; at "+ 5 s" a loaded machine got there too late and the run stopped at guardrail 1).
+t = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 86400))
 cs.append({"id": len(cs) + 1, "node_id": f"IC_{len(cs) + 1}", "html_url": f"https://example.test/c{len(cs)+1}",
            "user": {"login": login, "type": "User"}, "author_association": "MEMBER", "created_at": t, "updated_at": t,
            "body": body, "body_html": body_html})
@@ -237,6 +242,12 @@ for body in "after merge run /idd-close #7" "fixes o/r#5" "Resolves: https://git
 done
 pr_scenario title; pr_fixture "$SHA" "login bug, fixes #3"; run_stage
 stop_case "a PR title that would close another issue" "guardrail 4"
+# #630: the fixture's report must count for a run that starts later, however long the machine takes between
+# writing the report and `init` (under load that gap went past the old 5 s stamp and this file's checks failed at guardrail 1).
+new_scenario late-init; git -C "$C" checkout -q -b idd/7-x; work_commit "feat: thing (#7)"
+pr_fixture "$SHA"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; sleep 6; init_state PR; run_stage
+assert_eq "a run that starts 6 s after the fixture wrote its report: merged" "merged" "$(printf '%s' "$OUT" | field status)"
+assert_eq "a run that starts 6 s after the fixture wrote its report: one merge call" "1" "$(merged_calls)"
 pr_scenario mergefail; echo 1 > "$S/gh/merge.rc"; echo '{"state": "OPEN", "mergeCommit": null}' > "$S/gh/after-merge-1.json"; run_stage
 assert_eq "gh pr merge fails: stopped" "stopped" "$(printf '%s' "$OUT" | field status)"
 assert_grep "gh pr merge fails: reason" "reads OPEN" "$(printf '%s' "$OUT" | field reason)"
