@@ -421,12 +421,12 @@ reply 是**寫給人看的 correspondence**，不是 audit log。draft 依以下
 
 **R4 — perspective-writer soft integration（graceful degrade）**：probe 指令 `check-plugin-presence.sh perspective-writer perspective-writer`（座標 = marketplace name + plugin name，standalone repo `PsychQuant/perspective-writer`）。
 
-**版本地板 `MIN_PW_CONTRACT=4.2.0`**，比較必須 **semver-aware**（`sort -V` 式），**絕不可字面比較**——`2.11.0` 在字串序裡排在 `2.9.2` 之前。4.2.0 是「consumer 可以不傳 `recipient-rules`、由 skill 自行解析」的地板。
+**版本地板 `MIN_PW_CONTRACT=4.13.0`**，比較必須 **semver-aware**（`sort -V` 式），**絕不可字面比較**——`2.11.0` 在字串序裡排在 `2.9.2` 之前。4.13.0 是 calibrate 的 header 會帶 `disclosures=` 的地板（#476）：低於這個版本，header 沒有這個屬性代表「太舊、說不出來」，不是「沒有東西要揭露」。先前的地板 4.2.0（consumer 可以不傳 `recipient-rules`、由 skill 自行解析）已包含在內。
 
 ```bash
 PW_DIR=$(ls -d "$HOME/.claude/plugins/cache/perspective-writer/perspective-writer"/*/ 2>/dev/null | tail -1)
 PW_VER=$(basename "${PW_DIR:-}" 2>/dev/null)
-MIN_PW_CONTRACT=4.2.0
+MIN_PW_CONTRACT=4.13.0
 
 if ! "${CLAUDE_PLUGIN_ROOT}/scripts/check-plugin-presence.sh" perspective-writer perspective-writer 2>/dev/null; then
   CALIBRATED=no; PW_REASON=absent
@@ -445,27 +445,54 @@ else
   # 回傳第一行是 status header：
   #   <!-- pw:calibrate v1 status=person  -->  已套用對象規則
   #   <!-- pw:calibrate v1 status=generic -->  未套用（保守通用語氣）
+  # 4.13.0 起可以多帶一個屬性（#476）：
+  #   <!-- pw:calibrate v1 status=person disclosures=include-unresolved -->
   CALIBRATED=yes
 fi
 ```
 
-**讀回 status header 並揭露（契約 SHALL，自 perspective-writer 3.1.0）**：
+**讀回 status header 並揭露（契約 SHALL，自 perspective-writer 3.1.0；`disclosures=` 自 4.13.0，#476）**：
+
+把 calibrate 回傳的**第一行**放進 `PW_HEADER`，跑下面這段取出兩個屬性，照它印出的那一行查表：
+
+```bash
+# PW_HEADER_PARSE_BEGIN
+# 屬性以空白分隔。只讀 status= 與 disclosures=；讀不懂的其他屬性一律忽略（上游契約 promise 7）。
+PW_ATTRS=$(printf '%s\n' "${PW_HEADER:-}" | sed -n 's/^<!-- pw:calibrate v1 \(.*\) -->[[:space:]]*$/\1/p' | tr -s ' \t' '\n\n')
+PW_STATUS=$(printf '%s\n' "$PW_ATTRS" | sed -n 's/^status=//p' | head -1)
+# disclosures= 的值是逗號分隔、不含空白的種類，封閉集合四個；沒有揭露時屬性不存在。
+# 集合以外的值不照印（header 是模型寫的文字），記成 other。
+PW_DISCLOSURES=$(printf '%s\n' "$PW_ATTRS" | sed -n 's/^disclosures=//p' | head -1 | tr ',' '\n' | while IFS= read -r k; do
+  case "$k" in
+    include-unresolved|include-nested|import-stale|redirect-unresolved) printf '%s\n' "$k" ;;
+    '') ;;
+    *) printf 'other\n' ;;
+  esac
+done | sort -u | paste -sd, -)
+echo "→ calibrate header: status=${PW_STATUS:-unread} disclosures=${PW_DISCLOSURES:-none}"   # 一定要印：模型只看得到 Bash 輸出
+# PW_HEADER_PARSE_END
+```
+
+第一行不是 header 時兩個值都是空的，印出 `status=unread disclosures=none`；這個情況原本就不在下表，#476 沒有替它定新規則。
 
 | 情況 | 對使用者說什麼 |
 |---|---|
-| `status=person` | 不必說。 |
+| `status=person` | 不必說（`disclosures=` 有值時照下面那一列）。 |
 | `status=generic` | **必須說**「本次未套用對象規則，回覆以通用語氣校準」。 |
+| `disclosures=` 有值（不論 status，#476） | **必須說**「部分對象規則沒有照原樣套用（`<種類>`，照印出的那一行列出）。直接跑 perspective-writer 可以看到是哪個檔。」`status=generic` 時兩句都說。種類是 `include-unresolved`、`include-nested`、`import-stale`、`redirect-unresolved`；印出 `other` 時說「另有讀不懂的種類」。 |
 | `PW_REASON=absent` | 印安裝指令（下方），照常 post。 |
 | `PW_REASON=too-old` | 印升級指令，照常 post — **不拒絕**。 |
 
 ```
-ℹ perspective-writer 未安裝 / 版本低於 4.2.0 — reply 以未 calibrate 的 draft 照常 post（結構完整可用）。
+ℹ perspective-writer 未安裝 / 版本低於 4.13.0 — reply 以未 calibrate 的 draft 照常 post（結構完整可用）。
   要啟用 voice / recipient calibration：
     claude plugin marketplace add PsychQuant/perspective-writer
     claude plugin install perspective-writer@perspective-writer
 ```
 
 **為什麼揭露是必須的**：`status=generic` 的草稿**讀起來完全正常**，與已校準的無法用檢視分辨。它是唯一的訊號；不消費它等於這個失敗模式不存在。上游 3.1.0 已把「讀 header」與「揭露降級」都升為 SHALL。
+
+**`disclosures=` 的揭露為什麼也是必須的（#476）**：少了一部分規則的回覆讀起來一樣正常，理由與 `status=generic` 相同。措辭保持中性，只列種類：header 只放種類、不放檔名（header 會留在貼出的 comment 原始碼裡，檔名可能是本機路徑），所以要知道是哪個檔，得直接跑 perspective-writer。上游無法保證模型一定寫出這個屬性，所以沒有 `disclosures=` 只能當成「沒有被告知」，不是保證。
 
 **誠實邊界**：`status=generic` **無法區分**「該對象本來就沒有規則」（首次通信，正常）與「有規則但沒拿到」（真問題）——上游回傳同一個值，這是其 #6 明列的 known residual。因此揭露文字只能寫成中性的「未套用對象規則」，**不要**寫成暗示出錯的措辭。
 
