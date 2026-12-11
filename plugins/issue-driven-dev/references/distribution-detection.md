@@ -15,7 +15,7 @@ This contract specifies how `/idd-close` Step 6.5 detects whether the closing re
 | Type | Detection signal | Sync skill |
 |------|-----------------|-----------|
 | `plugin` | Repo or any subdir is listed as `plugins[].source` (string `"./plugins/<name>"`) in some ancestor `.claude-plugin/marketplace.json` | `/plugin-tools:plugin-update <plugin-name>` |
-| `mcp` | `$REPO_ROOT/bin/*.sh` contains GitHub release URL pattern (`gh release download` / `gh api .../releases` / `api.github.com/.../releases` / `github.com/.../releases/(download\|tags\|latest)` — line-agnostic, matches variable-substituted URLs) AND wrapper script name matches `*-mcp-wrapper.sh` (or contains `mcp` substring) | `/mcp-tools:mcp-deploy` |
+| `mcp` | A regular file directly under `$REPO_ROOT/bin/` (any name — `foo-wrapper.sh` or a bare `foo`) contains GitHub release URL pattern (`gh release download` / `gh api .../releases` / `api.github.com/.../releases` / `github.com/.../releases/(download\|tags\|latest)` — line-agnostic, matches variable-substituted URLs) AND a file name under `bin/` contains `mcp` (`*-mcp-wrapper.sh`, or a bare `che-transport-mcp`) | `/mcp-tools:mcp-deploy` |
 | `cli` | Same wrapper detection as MCP, but wrapper script name does NOT match MCP heuristic | `/cli-tools:cli-deploy` |
 | `plugin+mcp` | Both signals trigger | `/mcp-tools:mcp-deploy` → then `/plugin-tools:plugin-update <plugin-name>` (D3 v1: explicit ordering, see below) |
 | `plugin+cli` | Both signals trigger | `/cli-tools:cli-deploy` → then `/plugin-tools:plugin-update <plugin-name>` (D3 v1: explicit ordering, see below) |
@@ -86,7 +86,7 @@ is_plugin_marketplace_member() {
 
 ### `has_binary_wrapper(repo_root) -> bool`
 
-Scan `$REPO_ROOT/bin/*.sh` (literal pattern, not recursive) for known distribution patterns.
+Scan every regular file directly under `$REPO_ROOT/bin/` (not recursive) for known distribution patterns. The extension does not decide: a wrapper that is run as a bare command has none (`bin/che-keychain`), and a `*.sh` glob never saw it (#344).
 
 ```bash
 has_binary_wrapper() {
@@ -107,12 +107,15 @@ has_binary_wrapper() {
   # the full `owner/repo`); grep is line-based so .* won't span lines.
   local pattern='gh release download|gh api[[:space:]]+.*/releases|api\.github\.com/.*/releases|github\.com/.*/releases/(download|tags|latest)'
 
-  # Glob may not match — guard with a 2>/dev/null + null-check
-  local match=""
+  # Glob may not match — guard with a 2>/dev/null + null-check.
+  # `*`, not `*.sh` (#344). `[ -f ]` leaves directories out; `-I` leaves binary
+  # files out, so a compiled binary that happens to embed a release URL is not
+  # read as a wrapper script.
+  local match="" f
   shopt -s nullglob 2>/dev/null
-  for f in "$bin_dir"/*.sh; do
+  for f in "$bin_dir"/*; do
     [ -f "$f" ] || continue
-    if grep -qE "$pattern" "$f" 2>/dev/null; then
+    if grep -qIE "$pattern" "$f" 2>/dev/null; then
       match="$f"
       break
     fi
@@ -123,7 +126,7 @@ has_binary_wrapper() {
 }
 ```
 
-**Why `bin/*.sh` only**: build/dev scripts typically live under `scripts/` or `Sources/`;user-facing distribution wrappers conventionally live under `bin/`. False-positive on a non-distribution `bin/*.sh` is covered by AskUserQuestion `not applicable` opt-out (see Step 6.5 prose).
+**Why `bin/` only**: build/dev scripts typically live under `scripts/` or `Sources/`;user-facing distribution wrappers conventionally live under `bin/`. False-positive on a non-distribution file in `bin/` is covered by AskUserQuestion `not applicable` opt-out (see Step 6.5 prose).
 
 **Detection keywords (broadened from v1)**: matches:
 - `gh release download` — explicit GitHub CLI download
@@ -192,9 +195,13 @@ infer_distribution_type() {
 
   local binary_kind=""
   if [ "$has_wrapper" = "true" ]; then
-    # MCP vs CLI heuristic via wrapper script name
-    local mcp_match=$(ls "$repo_root/bin"/*.sh 2>/dev/null \
-      | grep -E '(-mcp-wrapper\.sh$|/[^/]*mcp[^/]*\.sh$)' | head -1)
+    # MCP vs CLI heuristic via file name — over the same files has_binary_wrapper
+    # reads, so an extensionless `bin/che-transport-mcp` is `mcp`, not `cli` (#344)
+    local f mcp_match=""
+    for f in "$repo_root/bin"/*; do
+      [ -f "$f" ] || continue
+      case "${f##*/}" in *mcp*) mcp_match="$f"; break ;; esac
+    done
     if [ -n "$mcp_match" ]; then
       binary_kind="mcp"
     else
@@ -265,7 +272,7 @@ If a user's wrapper uses unlisted keyword (e.g. `wget`, `npm install`, `brew ins
 
 ## Test fixtures (manual smoke matrix)
 
-(No automated test framework yet — covered by PsychQuant/issue-driven-development#62 follow-up.)
+(`scripts/tests/distribution-detection` runs `has_binary_wrapper` and `infer_distribution_type` as written here and in `idd-close` Step 6.5 — wrapper detection and the MCP/CLI name heuristic. The marketplace half below is still a manual matrix, covered by PsychQuant/issue-driven-development#62 follow-up.)
 
 | # | Repo | Setup | `infer_distribution_type` returns |
 |---|------|-------|-----------------------------------|
@@ -273,7 +280,7 @@ If a user's wrapper uses unlisted keyword (e.g. `wget`, `npm install`, `brew ins
 | 2 | Pure MCP binary | `cd ~/Developer/some-mcp;` `bin/some-mcp-wrapper.sh` contains `gh release download` | `mcp` |
 | 3 | Pure CLI binary | `cd ~/Developer/some-cli;` `bin/install.sh` contains `curl https://github.com/.../releases/download/...` | `cli` |
 | 4 | Mixed plugin + MCP (`che-zotero-mcp`) | both signals | `plugin+mcp` |
-| 5 | Non-distribution (this repo without marketplace context) | no `bin/*.sh` matching, no marketplace.json ancestor | `n/a` |
+| 5 | Non-distribution (this repo without marketplace context) | no file in `bin/` matching, no marketplace.json ancestor | `n/a` |
 
 ## Cross-references
 

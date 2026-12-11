@@ -1143,17 +1143,18 @@ is_plugin_marketplace_member() {
   echo "false"
 }
 
-# has_binary_wrapper — scan bin/*.sh for GitHub release patterns (line-agnostic)
+# has_binary_wrapper — scan every regular file in bin/ for GitHub release patterns (line-agnostic).
+# `*`, not `*.sh`: a wrapper run as a bare command has no extension (#344). -I skips binary files.
 has_binary_wrapper() {
   local repo_root="$1"
   local bin_dir="$repo_root/bin"
   [ -d "$bin_dir" ] || { echo "false"; return; }
   local pattern='gh release download|gh api[[:space:]]+.*/releases|api\.github\.com/.*/releases|github\.com/.*/releases/(download|tags|latest)'
-  local match=""
+  local match="" f
   shopt -s nullglob 2>/dev/null
-  for f in "$bin_dir"/*.sh; do
+  for f in "$bin_dir"/*; do
     [ -f "$f" ] || continue
-    if grep -qE "$pattern" "$f" 2>/dev/null; then match="$f"; break; fi
+    if grep -qIE "$pattern" "$f" 2>/dev/null; then match="$f"; break; fi
   done
   shopt -u nullglob 2>/dev/null
   [ -n "$match" ] && echo "true" || echo "false"
@@ -1166,8 +1167,12 @@ infer_distribution_type() {
   local has_wrapper=$(has_binary_wrapper "$repo_root")
   local binary_kind=""
   if [ "$has_wrapper" = "true" ]; then
-    local mcp_match=$(ls "$repo_root/bin"/*.sh 2>/dev/null \
-      | grep -E '(-mcp-wrapper\.sh$|/[^/]*mcp[^/]*\.sh$)' | head -1)
+    # same files has_binary_wrapper reads: an extensionless `bin/foo-mcp` is mcp too (#344)
+    local f mcp_match=""
+    for f in "$repo_root/bin"/*; do
+      [ -f "$f" ] || continue
+      case "${f##*/}" in *mcp*) mcp_match="$f"; break ;; esac
+    done
     [ -n "$mcp_match" ] && binary_kind="mcp" || binary_kind="cli"
   fi
   if [ "$is_plugin" = "true" ] && [ -n "$binary_kind" ]; then
