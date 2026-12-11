@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+# Test: idd-issue --bundle-mode gets the Epic's number and only attaches the
+# `epic` label when the repo has it (#356).
+#
+# WHY THIS EXISTS
+#
+# The bundle handler's "create the epic" step was
+#
+#   EPIC_NUM=$(bash gh-egress.sh create … --label "epic" … | basename)
+#
+# `basename` does not read stdin, so EPIC_NUM was always the empty string and
+# every child's `--parent "$EPIC_NUM"` pointed at nothing. And `--label "epic"`
+# was passed without the exact-match existence probe that Step 3.5 uses (#142
+# Safeguard 2): in a repo without that label the create fails outright.
+#
+# Nothing ran that block. This suite cuts step 1 out of the skill as written
+# and runs it under bash and zsh against a stub `gh` and a stub gh-egress.sh.
+set -u
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PLUGIN="$(cd "$HERE/../../.." && pwd)"
+. "$(cd "$HERE/../../lib" && pwd)/assert-helpers.sh"
+
+SKILL="$PLUGIN/skills/idd-issue/SKILL.md"
+TMP=$(mktemp -d) || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
+trap 'rm -rf "$TMP"' EXIT
+
+# --- step 1 of the bundle handler, as written --------------------------------
+awk '
+  /^# 1\. 建 epic parent/ { on = 1 }
+  /^# 2\. 建 N children/ { on = 0 }
+  on { print }
+' "$SKILL" > "$TMP/step1.sh"
+require "step 1 of the --bundle-mode handler was found" test -s "$TMP/step1.sh"
+grep -v '^[[:space:]]*#' "$TMP/step1.sh" > "$TMP/step1.code"   # the comment explains the old form; only code counts
+refute_output_grep "the number is not taken with '| basename' (basename ignores stdin)" "| basename" "$TMP/step1.code"
+assert_output_grep "the epic label is probed with an exact match first" "grep -qx" "$TMP/step1.sh"
+refute_output_grep "the label is not passed unconditionally on the create line" '--label "epic" --scrub-attested' "$TMP/step1.sh"
+
+# The probe is the same shape as Step 3.5's label_exists (#142 Safeguard 2).
+assert_grep "Step 3.5's label_exists is still the exact-match probe this mirrors" \
+  "--json name --jq '.[].name' | grep -qx" "$(grep -A3 '^label_exists()' "$SKILL")"
+
+# --- stubs -------------------------------------------------------------------
+mkdir -p "$TMP/bin" "$TMP/plugin/scripts"
+# gh: `gh label list … --search X …` prints the names in $LABELS_FILE that
+# contain X (GitHub's search is fuzzy, which is why the skill needs grep -qx).
+cat > "$TMP/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$GH_LOG"
+if [ "${1:-}" = label ] && [ "${2:-}" = list ]; then
+  q=""; prev=""
+  for a in "$@"; do [ "$prev" = "--search" ] && q="$a"; prev="$a"; done
+  [ "${GH_FAIL:-0}" = 1 ] && exit 1
+  grep -F -- "$q" "$LABELS_FILE" || true
+  exit 0
+fi
+exit 0
+EOF
+# gh-egress.sh create: records its arguments one per line and prints $CREATE_OUT.
+cat > "$TMP/plugin/scripts/gh-egress.sh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "$EGRESS_ARGS"
+[ -n "${CREATE_OUT:-}" ] && printf '%s\n' "$CREATE_OUT"
+exit "${CREATE_RC:-0}"
+EOF
+chmod +x "$TMP/bin/gh" "$TMP/plugin/scripts/gh-egress.sh"
+
+{ # the harness around the cut-out step
+  printf '%s\n' 'ITEMS=(one two three); BUNDLE_MODE=ordered; EPIC_TITLE="An epic"; SCRUB_LEVEL=public'
+  printf '%s\n' 'GITHUB_REPO=o/r'
+  cat "$TMP/step1.sh"
+  printf '%s\n' 'printf "EPIC_NUM=[%s]\n" "$EPIC_NUM"'
+} > "$TMP/run.sh"
+
+run_step() { # shell labels-file-content create-out [create-rc] [gh-fail]
+  local sh="$1"
+  printf '%s' "$2" > "$TMP/labels"; : > "$TMP/gh.log"; : > "$TMP/egress.args"
+  PATH="$TMP/bin:$PATH" CLAUDE_PLUGIN_ROOT="$TMP/plugin" LABELS_FILE="$TMP/labels" \
+    GH_LOG="$TMP/gh.log" EGRESS_ARGS="$TMP/egress.args" CREATE_OUT="$3" CREATE_RC="${4:-0}" GH_FAIL="${5:-0}" \
+    "$sh" "$TMP/run.sh" > "$TMP/out" 2> "$TMP/err"; RC=$?
+}
+label_passed() { grep -qx -- '--label' "$TMP/egress.args" && grep -qx -- 'epic' "$TMP/egress.args"; }
+
+URL="https://github.com/o/r/issues/412"
+
+scenarios() { # shell
+  local sh="$1"
+
+  # 1. The repo has the label: it is attached, and the number comes back.
+  run_step "$sh" $'bug\nepic\nfeature\n' "$URL"
+  assert_eq "$sh / label exists: exit 0" "0" "$RC"
+  assert_output_grep "$sh / label exists: EPIC_NUM is the issue number" "EPIC_NUM=[412]" "$TMP/out"
+  require "$sh / label exists: --label epic is passed to create" label_passed
+  assert_output_grep "$sh / label exists: the repo is passed" "o/r" "$TMP/egress.args"
+  assert_output_grep "$sh / label exists: the scrub attestation is still passed" "--scrub-attested" "$TMP/egress.args"
+
+  # 2. The repo has no such label: created without it, said out loud, number still taken.
+  run_step "$sh" $'bug\nfeature\n' "$URL"
+  assert_eq "$sh / no epic label: exit 0" "0" "$RC"
+  assert_output_grep "$sh / no epic label: EPIC_NUM is the issue number" "EPIC_NUM=[412]" "$TMP/out"
+  refute "$sh / no epic label: --label epic is NOT passed" label_passed
+  refute_output_grep "$sh / no epic label: no empty argument is passed in its place" "^$" "$TMP/egress.args"
+  assert_output_grep "$sh / no epic label: a warning names the label" "'epic'" "$TMP/err"
+
+  # 3. Only a fuzzy match exists (`epic-candidate`): not the label, so not attached.
+  run_step "$sh" $'epic-candidate\nnot-epic\n' "$URL"
+  refute "$sh / fuzzy match only: --label epic is NOT passed" label_passed
+  assert_output_grep "$sh / fuzzy match only: EPIC_NUM is still taken" "EPIC_NUM=[412]" "$TMP/out"
+
+  # 4. The label lookup itself fails: treated as "not there", never a blind add.
+  run_step "$sh" $'epic\n' "$URL" 0 1
+  refute "$sh / label lookup fails: --label epic is NOT passed" label_passed
+
+  # 5. create prints nothing (refused / failed): stop before any child is created.
+  run_step "$sh" $'epic\n' "" 12
+  assert_true "$sh / create prints nothing: non-zero exit" test "$RC" -ne 0
+  refute_output_grep "$sh / create prints nothing: the step does not go on" "EPIC_NUM=" "$TMP/out"
+  assert_output_grep "$sh / create prints nothing: says the number is missing" "abort" "$TMP/err"
+
+  # 6. create prints something that does not end in a number.
+  run_step "$sh" $'epic\n' "refused: scrub level"
+  assert_true "$sh / create output is not a URL: non-zero exit" test "$RC" -ne 0
+  refute_output_grep "$sh / create output is not a URL: the step does not go on" "EPIC_NUM=" "$TMP/out"
+}
+
+scenarios bash
+if command -v zsh >/dev/null 2>&1; then
+  scenarios zsh
+else
+  echo "SKIP: zsh is not installed — the zsh scenarios did not run" >&2
+fi
+
+# --- what the old form did, so the suite says what it guards -----------------
+OLD=$(echo "$URL" | basename 2>/dev/null || true)
+assert_eq "'echo URL | basename' yields nothing (the #356 symptom)" "" "$OLD"
+
+print_summary
