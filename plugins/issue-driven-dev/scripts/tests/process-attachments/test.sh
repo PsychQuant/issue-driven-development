@@ -43,6 +43,10 @@ case "${1:-}" in
       # fix had no control. The third one collides with the second unless the
       # suffix actually distinguishes them.
       collide)  printf '{"body":"a https://github.com/user-attachments/files/1/report.pdf and b https://github.com/user-attachments/files/2/report.pdf and c https://github.com/user-attachments/files/3/report.pdf","comments":[]}\n' ;;
+      # #449 — the three URL shapes whose last segment decodes to a name that
+      # is reserved inside issue-N/, an upper-case and a percent-encoded
+      # manifest name, and one ordinary attachment AFTER them.
+      reserved) printf '{"body":"a https://github.com/o/r/releases/download/v1/.gitignore b https://github.com/o/r/releases/download/v1/notes.txt?/.gitignore c https://github.com/user-attachments/files/123/notes.txt?x=/%%2Egitignore d https://github.com/o/r/releases/download/v1/.gitattributes e https://github.com/user-attachments/files/5/%%5Fmanifest.json f https://github.com/user-attachments/files/6/_MANIFEST.json g https://github.com/user-attachments/files/7/safe.pdf","comments":[]}\n' ;;
       fail)     echo "gh: network error (stub)" >&2; exit 1 ;;
     esac ;;
   auth)   echo "stub-token" ;;
@@ -414,6 +418,95 @@ require "f16f ...and each file matches the URL its manifest row names" \
     jq -r ".files[] | \"\(.filename)\t\(.url)\"" "$0" | while IFS="$(printf "\t")" read -r fn u; do
       grep -qF -- "$u" "$d/$fn" || exit 1
     done' "$MAN16"
+cd /; rm -rf "$W"
+
+# ── Fixture 18 (#449): names that are reserved inside issue-N/ ──
+#
+# `.gitignore` and `.gitattributes` are read by git from the directory they sit
+# in, and the documented ignore example makes git enter `issue-N/` (to re-include
+# the manifest) — so a downloaded `.gitignore` holding `!*` un-ignores whatever
+# else is there. `_manifest.json` is the script's own output path. All three are
+# plain filenames, so nothing before #449 refused them.
+#
+# The name derivation first (sourced function, fixture 12's way) …
+refute "f18a .gitignore as the last segment is refused" \
+  decode_filename 'https://github.com/o/r/releases/download/v1/.gitignore'
+refute "f18b .gitignore after a '?/' is refused" \
+  decode_filename 'https://github.com/o/r/releases/download/v1/notes.txt?/.gitignore'
+refute "f18c a percent-encoded .gitignore after '?x=/' is refused" \
+  decode_filename 'https://github.com/user-attachments/files/123/notes.txt?x=/%2Egitignore'
+refute "f18d .gitattributes is refused" \
+  decode_filename 'https://github.com/o/r/releases/download/v1/.gitattributes'
+refute "f18e _manifest.json is refused" \
+  decode_filename 'https://github.com/user-attachments/files/5/_manifest.json'
+refute "f18f a percent-encoded _manifest.json is refused" \
+  decode_filename 'https://github.com/user-attachments/files/5/%5Fmanifest.json'
+refute "f18g the refusal is case-insensitive (_MANIFEST.json)" \
+  decode_filename 'https://github.com/user-attachments/files/6/_MANIFEST.json'
+refute "f18h the refusal is case-insensitive (.GitIgnore)" \
+  decode_filename 'https://github.com/o/r/releases/download/v1/.GitIgnore'
+refute "f18i the refusal is case-insensitive (.GITATTRIBUTES)" \
+  decode_filename 'https://github.com/o/r/releases/download/v1/.GITATTRIBUTES'
+# The status is 3, not the generic 1 — that is how the caller knows the reason.
+decode_filename 'https://github.com/o/r/releases/download/v1/.gitignore' >/dev/null 2>&1
+assert_exit "f18j a reserved name returns status 3" 3 $?
+decode_filename 'https://x/%2e%2e%2ftrusted.pdf' >/dev/null 2>&1
+assert_exit "f18k any other refusal still returns status 1" 1 $?
+# CONTROL: only the exact names are reserved. A name that merely contains one
+# is an ordinary attachment and must keep its name.
+assert_eq "f18l 'my.gitignore' is an ordinary name" \
+  "my.gitignore" "$(decode_filename 'https://x/files/1/my.gitignore')"
+assert_eq "f18m '.gitignore.txt' is an ordinary name" \
+  ".gitignore.txt" "$(decode_filename 'https://x/files/1/.gitignore.txt')"
+assert_eq "f18n 'x_manifest.json' is an ordinary name" \
+  "x_manifest.json" "$(decode_filename 'https://x/files/1/x_manifest.json')"
+assert_eq "f18o 'manifest.json' is an ordinary name" \
+  "manifest.json" "$(decode_filename 'https://x/files/1/manifest.json')"
+
+# … then a whole download: nothing reserved reaches the disk, every refusal is
+# recorded with its reason, and the ordinary attachment after them is collected.
+W="$(mktemp -d)"; cd "$W"
+export GH_STUB_MODE=reserved
+run_pa download 44 > "$W/out18.txt" 2> "$W/err18.txt"; RC18=$?
+D18=".claude/.idd/attachments/issue-44"
+MAN18="$D18/_manifest.json"
+assert_exit "f18p a download with refused names exits 1" 1 "$RC18"
+assert_file_absent "f18q no .gitignore written into issue-N/" "$D18/.gitignore"
+assert_file_absent "f18r no .gitattributes written into issue-N/" "$D18/.gitattributes"
+assert_eq "f18s issue-N/ holds the manifest and the ordinary attachment only" \
+  "_manifest.json safe.pdf" "$(ls -A "$D18" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+require "f18t _manifest.json is the generated manifest, not attachment bytes" \
+  bash -c 'jq -e "type == \"object\" and .issue == 44 and (.files | type) == \"array\"" "$0" >/dev/null' "$MAN18"
+refute_output_grep "f18u ...and holds none of the stub's download bytes" 'stub-bytes for' "$MAN18"
+assert_eq "f18v all six reserved URLs are recorded as refused, with the reason" \
+  "6" "$(jq '[.files[] | select(.filename == null and .error == "unsafe_filename" and .reason == "reserved_name")] | length' "$MAN18")"
+assert_eq "f18w the ordinary attachment after them is collected" \
+  "1" "$(jq '[.files[] | select(.filename == "safe.pdf" and .error == null)] | length' "$MAN18")"
+assert_eq "f18x nothing else is in the manifest" "7" "$(jq '.files | length' "$MAN18")"
+assert_output_grep "f18y the refusal names the rule on stderr" 'refusing a reserved attachment filename' "$W/err18.txt"
+# A traversal-shaped refusal keeps its old shape: no reason key.
+export GH_STUB_MODE=refusable
+run_pa download 45 > /dev/null 2>&1
+assert_eq "f18z a non-reserved refusal records no reason" \
+  "1" "$(jq '[.files[] | select(.error == "unsafe_filename" and (has("reason") | not))] | length' ".claude/.idd/attachments/issue-45/_manifest.json")"
+# The consumers treat a reserved refusal like any other refusal (fixture 14).
+# verify reports it and does not block (a refusal is a recorded state, not drift).
+run_pa verify 44 > "$W/out18v.txt" 2>&1; RC18V=$?
+assert_exit "f18A verify does not block on a reserved-name refusal" 0 "$RC18V"
+assert_output_grep "f18B ...and counts all six out loud" '6 attachment(s) were refused at download time' "$W/out18v.txt"
+refute_output_grep "f18B2 ...without looking for a file called null" 'references null' "$W/out18v.txt"
+export GH_STUB_MODE=reserved
+run_pa check 44 > "$W/out18c.txt" 2>&1; RC18C=$?
+assert_exit "f18B4 check exits 0 — the refused URLs are known, not drift" 0 "$RC18C"
+assert_output_grep "f18B3 check reports them as permanently unavailable" 'permanently unavailable, not re-fetchable' "$W/out18c.txt"
+# With the documented ignore example in place, a private file beside the
+# attachments stays ignored after the download — the #420 situation the
+# reserved names protect.
+git init -q -b main . 2>/dev/null
+printf '%s\n' '.claude/.idd/attachments/*/*' '!.claude/.idd/attachments/*/_manifest.json' > .gitignore
+printf 'private\n' > "$D18/private-notes.txt"
+require "f18C a private file beside the attachments is still ignored" git check-ignore -q "$D18/private-notes.txt"
+refute "f18D ...and the manifest is still trackable" git check-ignore -q "$MAN18"
 cd /; rm -rf "$W"
 
 # ── Fixture 17 (#394): transient failures are visible to the caller ──
