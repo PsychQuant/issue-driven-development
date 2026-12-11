@@ -277,17 +277,67 @@ collect_external_writes() {   # $1 = issue number
          --jq '.[] | select((.author_association // "OWNER") as $a
                             | $a == "OWNER" or $a == "MEMBER" or $a == "COLLABORATOR"
                               or ($a | test("BOT"; "i")))
-               | "EW_COMMENT_SEP", .body' >"$raw" 2>/dev/null; then
+               | "EW_COMMENT_SRC " + (.html_url // ""), "EW_COMMENT_SEP", .body' >"$raw" 2>/dev/null; then
     rm -f "$raw"; return 1        # 抓取失敗 → 回報 UNKNOWN，不是「沒有」
   fi
   # ...外加 issue body：`Linked-Context Siblings Filed` 是 PATCH 進 body 的，
   # 只掃 comment 會讓那一類永遠回報 UNKNOWN。
+  printf 'EW_COMMENT_SRC the body of issue #%s\n' "${1}" >>"$raw"
   printf 'EW_COMMENT_SEP\n' >>"$raw"
   if ! gh api "repos/$GITHUB_REPO/issues/$1" --jq '.body' >>"$raw" 2>/dev/null; then
     rm -f "$raw"; return 1
   fi
   # 逐行掃。第一版把 `^` 用在整個 comment 字串上，而 Oniguruma/jq 的 `^` 錨在
   # 字串開頭、不是每行開頭 —— 只有恰好在第一行的 heading 會被看到。
+  #
+  # 掃之前先過一遍（#498）。scanner 只認第 0 欄的 `###`，分不出「這則 comment 自己
+  # 的紀錄」與「這則 comment 放在 code fence 裡引用的別處內容」：#480 第 8 輪時，
+  # 第 7 輪報告裡引用的一段 audit-trail 被當成紀錄收進 context，Security lens 據此
+  # 誤判**另一則** comment 的格式壞了。這一遍做兩件事，scanner 本身不動：
+  #   1. fence 內的每一行前面加一個空白。內容照樣留著（真紀錄裡的 code block 仍會
+  #      被收進去），但 fence 內的 `### …` 不再開一個 section，fence 內的 `# …`
+  #      （例如 shell 註解）也不再把 section 提早結束。fence 沒關就算到這則
+  #      comment 結束為止。
+  #   2. 每個被認出的 audit-trail 標題底下加一行 `(recorded in <來源>)`，reviewer
+  #      才能回頭核對是哪一則 comment 寫的，而不是猜。
+  # 來源行由上面的 jq 寫在分隔行**之前**，所以 comment 內文裡單獨一行長得像來源
+  # 行的文字不會生效（下一則的真來源行會蓋掉它）；要連分隔行一起偽造才行，那和
+  # 分隔行本身既有的限制相同，作者也已限定在 OWNER / MEMBER / COLLABORATOR。
+  awk -v re="^###[[:space:]]*(${EW_SECTIONS})" '
+    # EW_PREPASS_BEGIN
+    function fence_run(s,   t, c, n) {
+      t = s; sub(/^ ? ? ?/, "", t)
+      c = substr(t, 1, 1)
+      if (c != "`" && c != "~") return ""
+      n = 0; while (substr(t, n + 1, 1) == c) n++
+      if (n < 3) return ""
+      # A backtick fence cannot carry a backtick in its info string: that is
+      # inline code written with three backticks, not a fence.
+      if (c == "`" && index(substr(t, n + 1), "`") > 0) return ""
+      return substr(t, 1, n)
+    }
+    /^EW_COMMENT_SRC / { pending = substr($(0), 16); next }
+    /^EW_COMMENT_SEP$/ { src = pending; pending = ""; open = ""; print; next }
+    {
+      run = fence_run($(0))
+      if (open != "") {
+        print " " $(0)
+        # Closed only by the same character, at least as long, nothing after it.
+        if (run != "" && substr(run, 1, 1) == substr(open, 1, 1) && length(run) >= length(open)) {
+          rest = $(0); sub(/^ ? ? ?/, "", rest); rest = substr(rest, length(run) + 1)
+          if (rest ~ /^[ \t\r]*$/) open = ""
+        }
+        next
+      }
+      if (run != "") { open = run; print " " $(0); next }
+      print
+      if ($(0) ~ re && src ~ /^(https:\/\/[^ ]+|the body of issue #[0-9]+)$/)
+        print "(recorded in " src ")"
+    }
+    # EW_PREPASS_END
+  ' "$raw" >"$raw.pre" || { rm -f "$raw" "$raw.pre"; return 1; }
+  mv "$raw.pre" "$raw" || { rm -f "$raw" "$raw.pre"; return 1; }
+  # EW_SCAN: the section scanner. It reads what the pass above wrote.
   awk -v re="^###[[:space:]]*(${EW_SECTIONS})" '
     $0 ~ re { f = 1; print; next }
     # `/^#{1,3}[[:space:]]/` used an interval quantifier, which older awk
@@ -358,6 +408,60 @@ ${ew}"
 (no audit-trail record found. That is a statement about RECORDS, not about writes: if the implementation wrote to another issue and did not record it, this scan cannot see it. Treat the blast radius as unconfirmed, not empty.)"
   fi
 done
+# ── 記在 A 底下、但提到 B 的紀錄，也列到 B 的區塊（#342）──
+# 上面的區塊是照「紀錄**寫在哪張 issue**」分的。記在 #A 的 sister table 裡、實際
+# 落在 #B 的一則寫入，只會出現在 `--- #A ---`，而 `--- #B ---` 說的是「no
+# audit-trail record found」——只讀 #B 那一塊的 reviewer 得到的，正好與這份清單
+# 自己知道的相反（che-apple-mail-mcp PR #407 R3-20）。
+#
+# 所以再過一遍：某張 issue 的紀錄行裡提到**這次 run 的另一張 issue**（`#B`，前面
+# 不是 `owner/repo` 的一部分、後面不接數字）時，那一行也列在 #B 的區塊下，標明
+# 記在哪裡。#B 自己沒有紀錄時，原本那句「no audit-trail record found」換成說明
+# 別處的紀錄提到它；只有**沒有任何**紀錄提到 #B 時，那一句才原樣保留。
+# 「提到」不等於「寫到」：這裡只負責讓 reviewer 看得到，核對仍是 reviewer 的事。
+# awk 失敗或輸出為空時保留原本的清單，不讓這一步把紀錄弄丟。
+if EW_CROSSED=$(printf '%s\n' "$EXTERNAL_WRITES" | awk -v refd="$REFD_ISSUES" '
+    # EW_CROSSLIST_BEGIN
+    BEGIN { nr = split(refd, R, /[ \t\n]+/) }
+    /^--- #[0-9]+ ---$/ { nb++; num[nb] = $(2); sub(/^#/, "", num[nb]); cnt[nb] = 0; next }
+    nb == 0 { pre[++np] = $(0); next }
+    {
+      line[nb, ++cnt[nb]] = $(0)
+      if (cnt[nb] == 1) {
+        if ($(0) ~ /^\(no audit-trail record found/) kind[nb] = "none"
+        else if ($(0) ~ /^\(UNKNOWN /) kind[nb] = "unknown"
+        else kind[nb] = "records"
+      }
+    }
+    END {
+      for (b = 1; b <= nb; b++) {
+        if (kind[b] != "records") continue
+        for (i = 1; i <= cnt[b]; i++)
+          for (k = 1; k <= nr; k++) {
+            t = R[k]
+            if (t !~ /^[0-9]+$/ || t == num[b]) continue
+            if (line[b, i] ~ ("(^|[^A-Za-z0-9_./-])#" t "([^0-9]|$)"))
+              cross[t, ++nx[t]] = "[recorded under #" num[b] "] " line[b, i]
+          }
+      }
+      for (i = 1; i <= np; i++) print pre[i]
+      for (b = 1; b <= nb; b++) {
+        a = num[b]
+        print "--- #" a " ---"
+        if (kind[b] == "none" && nx[a] > 0 && !shown[a]) {
+          print "(no audit-trail record in the comments or body of #" a " itself. Records under other issues of this run mention #" a ", so a write may have landed on it; they are repeated here. Check them against #" a ".)"
+        } else {
+          for (i = 1; i <= cnt[b]; i++) print line[b, i]
+          if (nx[a] > 0 && !shown[a]) print "(records under other issues of this run that mention #" a ":)"
+        }
+        if (!shown[a]) for (i = 1; i <= nx[a]; i++) print cross[a, i]
+        shown[a] = 1
+      }
+    }
+    # EW_CROSSLIST_END
+  ') && [ -n "$EW_CROSSED" ]; then
+  EXTERNAL_WRITES="$EW_CROSSED"
+fi
 if [ "$EW_OK" = 0 ]; then
   EXTERNAL_WRITES="${EXTERNAL_WRITES}
 (注意：至少一張 issue 的 comment 抓取失敗，這份清單不完整 —— 見上方標記 UNKNOWN 的 issue。)"
