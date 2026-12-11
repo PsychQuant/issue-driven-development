@@ -1691,9 +1691,31 @@ assert_exit "scrub-authors: not a git repository → exit 2" 2 "$RC"
 
 echo "spec-change: scrub-authors (Example: the wrapper's two calls)"
 SA_WRAP="$HERE/../../../references/spec-wrapper.md"
-SA_S3=$(sed -n '/^## 3\. Propose/,/^## 4\. /p' "$SA_WRAP")
-SA_S4=$(sed -n '/^## 4\. Apply/,/^## 5\. /p' "$SA_WRAP")
-SA_S5=$(sed -n '/^## 5\. Close-out/,/^## 6\. /p' "$SA_WRAP")
+# A section runs from its heading to the next heading of the same or a higher level, whatever that heading is
+# called (#614): an extract that ends at a heading named here would go on past a new heading put in between,
+# and a call outside the named section would count. A "#" line inside a code fence is not a heading.
+sa_section() { # file heading-regex → the lines of the first section whose heading matches
+  awk -v start="$2" '
+    /^[ \t]*(```|~~~)/ { fence = !fence }
+    !fence && /^#+ / { n = length($1); if (on && n <= lvl) exit; if (!on && $0 ~ start) { on = 1; lvl = n } }
+    on { print }' "$1"
+}
+# SA_FENCE holds the fence marker, so that no line of this file starts with one inside the fixture.
+SA_FENCE='```'
+printf '%s\n' '## 1. One' 'in one' '### 1.1 Sub' 'in sub' "${SA_FENCE}bash" '# a comment, not a heading' '## not a heading either' 'in fence' "$SA_FENCE" 'after fence' \
+  '## 1b. Put in between' 'in between' '## 2. Two' 'in two' '# Top' 'in top' > "$WORK/sa-sections.md"
+assert_eq "a section ends at the next heading of the same level, whatever it is called" \
+  "## 1. One|in one|### 1.1 Sub|in sub|${SA_FENCE}bash|# a comment, not a heading|## not a heading either|in fence|${SA_FENCE}|after fence|" \
+  "$(sa_section "$WORK/sa-sections.md" '^## 1\. ' | tr '\n' '|')"
+assert_eq "… a deeper section ends at a heading of a higher level" "### 1.1 Sub|in sub|${SA_FENCE}bash|# a comment, not a heading|## not a heading either|in fence|${SA_FENCE}|after fence|" \
+  "$(sa_section "$WORK/sa-sections.md" '^### 1\.1 ' | tr '\n' '|')"
+assert_eq "… the last section of its level ends at a higher heading" "## 2. Two|in two|" "$(sa_section "$WORK/sa-sections.md" '^## 2\. ' | tr '\n' '|')"
+assert_eq "… and a heading that is not there gives nothing" "" "$(sa_section "$WORK/sa-sections.md" '^## 9\. ')"
+SA_S3=$(sa_section "$SA_WRAP" '^## 3\. Propose')
+SA_S4=$(sa_section "$SA_WRAP" '^## 4\. Apply')
+SA_S5=$(sa_section "$SA_WRAP" '^## 5\. Close-out')
+assert_eq "the wrapper's steps 3, 4 and 5 are found, each with one heading of its level" "1 1 1" \
+  "$(printf '%s\n' "$SA_S3" | grep -c '^## ') $(printf '%s\n' "$SA_S4" | grep -c '^## ') $(printf '%s\n' "$SA_S5" | grep -c '^## ')"
 SA_CALL='spec-change.py" scrub-authors --cwd "$CWD"'
 assert_grep "the wrapper's step 3 runs scrub-authors" "$SA_CALL" "$SA_S3"
 assert_grep "the wrapper's step 5 runs scrub-authors" "$SA_CALL" "$SA_S5"
@@ -1725,9 +1747,11 @@ for path in sys.argv[1:]:
             rows.append("ok" if a < s < c else "out-of-order")
 print(len(rows), " ".join(sorted(set(rows))))' "$SA_SKILLS/idd-implement/SKILL.md" "$SA_SKILLS/idd-all/SKILL.md")
 assert_eq "idd-implement and idd-all restate the close-out order three times, each with scrub-authors between the archive and the commit" "3 ok" "$SA_ORDER"
-SA_IDDALL_PROPOSE=$(sed -n '/^#### Step 3b\.3: Propose/,/^#### Step 3b\.4/p' "$SA_SKILLS/idd-all/SKILL.md")
+SA_IDDALL_PROPOSE=$(sa_section "$SA_SKILLS/idd-all/SKILL.md" '^#### Step 3b\.3: Propose')
 assert_grep "idd-all runs scrub-authors after its own propose" "$SA_CALL" "$SA_IDDALL_PROPOSE"
-SA_IDDALL_APPLY=$(sed -n '/^#### Step 3b\.4: Apply/,/^#### Step 3b\.5/p' "$SA_SKILLS/idd-all/SKILL.md")
+SA_IDDALL_APPLY=$(sa_section "$SA_SKILLS/idd-all/SKILL.md" '^#### Step 3b\.4: Apply')
+assert_eq "idd-all's Step 3b.3 and Step 3b.4 are found, each with one heading of its level" "1 1" \
+  "$(printf '%s\n' "$SA_IDDALL_PROPOSE" | grep -c '^#### ') $(printf '%s\n' "$SA_IDDALL_APPLY" | grep -c '^#### ')"
 SA_A_CALL=$(printf '%s\n' "$SA_IDDALL_APPLY" | grep -nF "$SA_CALL" | head -1 | cut -d: -f1)
 SA_A_APPLY=$(printf '%s\n' "$SA_IDDALL_APPLY" | grep -n 'Skill(skill="spectra-apply"' | head -1 | cut -d: -f1)
 assert_true "idd-all runs scrub-authors before its own spectra-apply" \
