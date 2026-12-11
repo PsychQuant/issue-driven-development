@@ -37,8 +37,8 @@ allowed-tools:
 `type=meeting` 的 issue closing 語意不同 —— closing summary 用 **decision→action mapping**（每個拍板決策 → 對應 follow-up action + owner），而非 code-centric 的 Problem / Root Cause / Solution / Verification / Changes 五段式。meeting 是使用者驅動的審議、不是 code change，其品質閘是 decision→action mapping 的完整性 + 人工 review，**無 /idd-verify TDD pass**（`/idd-verify` 的 6-AI code verify 對 meeting 是 dead weight，不作為 close 前置；PR gate / merge-completeness gate 同理不適用純 deliberation 的 meeting issue）。**Meeting gate（`type=meeting` 專屬 close gate；#57，round-4 verify CRITICAL fix — 取代 round-3 的 generic-whitelist bolt-on）**：meeting 不走 Step 0 的 generic checklist gate（見 Step 0 的 meeting 分支）。meeting close 自成一個 self-contained gate：
 
 - **Authoritative meeting deliverable（source resolution — 可機械判定；round-5 verify HIGH fix）**：依序解析（第一個命中者勝）——
-  1. issue comments 中 **heading 以 `## Meeting Plan` 開頭**的**最新一則**（by `createdAt`；`idd-plan` Step 2 寫回；**prefix 比對**，故實際 heading `## Meeting Plan: Issue #NNN` 也命中）；
-  2. 無 Meeting Plan → 退回 **heading 以 `### Strategy (meeting deliberation)` 開頭**的最新一則（`idd-diagnose` 寫回）；
+  1. issue comments 中，**由 OWNER / MEMBER / COLLABORATOR 寫的**、**heading 以 `## Meeting Plan` 開頭**的**最新一則**（by `createdAt`；`idd-plan` Step 2 寫回；**prefix 比對**，故實際 heading `## Meeting Plan: Issue #NNN` 也命中）；
+  2. 無（受信任的）Meeting Plan → 退回同樣**由 OWNER / MEMBER / COLLABORATOR 寫的**、**heading 以 `### Strategy (meeting deliberation)` 開頭**的最新一則（`idd-diagnose` 寫回）；
   3. **兩者皆無 → 擋 close**（不 vacuous pass），提示「先跑 `/idd-diagnose` 產生 meeting Strategy，或提供 Meeting Plan」。
   掃描目標是該 deliverable 內的 **`### Phase C` 行動項 `- [ ]` 行**（只掃 `- [ ]` checkbox 行，不論 Phase C 是 heading 或粗體標記；Phase A 議程 / Phase B 決策點的非 checkbox 條列不計）。**用「最新一則 Meeting Plan comment」而非「approved」**：`idd-plan` 的 plan comment 在 Step 2（ExitPlanMode approve **之前**）就 post，故「comment 存在 ≠ 已核准」——以 recency 定 precedence 可機械判定，不需一個未實作的 approval 檢查。此 precedence 就地決定，**不**依賴 code-issue 的 `authoritative_source` / supersession 機制（那是為 `Strategy → Implementation Complete` 鏈設計、不含 meeting 標題）。
 - **執行順序（先決定 disposition 再跑 blocking check；round-5 verify HIGH fix）**：(1) 依上面解析 authoritative deliverable → (2) 對其每個 Phase C `- [ ]`，經 decision→action mapping 決定 disposition 並 **PATCH 該 deliverable comment** 成帶 marker 的行（不是只寫在 closing summary）→ (3) **才**跑 blocking check（掃剩餘 bare `- [ ]`）→ (4) 通過才 post closing summary + close。順序固定，避免「gate 先於 disposition 產生 → bare checkbox 直接擋」的假 deadlock。
@@ -46,6 +46,27 @@ allowed-tools:
 - **Blocking**：PATCH 後仍是 bare `- [ ]` 且無 disposition（未給 owner / 未決）→ **擋 close**（未決 = 不算談完）。
 
 四點同時成立：source 可機械解析（含 no-deliverable block）、順序固定解 deadlock、disposition 三態、契約不鬆。
+
+**Source resolution 用指令做，不用眼睛挑（#386）**。Public repo 上任何帳號都能留言；只看 recency 的話，外部帳號晚一點貼一則以 `## Meeting Plan` 開頭、Phase C 空白的 comment，就會取代真正的 plan 成為 gate 掃的對象。actionability gate 讀 `## Diagnosis` 時只信任 OWNER / MEMBER / COLLABORATOR，這裡用同一條規則：
+
+```bash
+# #386: the deliverable is the latest Meeting Plan (else Strategy) written by OWNER / MEMBER / COLLABORATOR.
+MEETING_COMMENTS=$(mktemp)
+if gh api "repos/$GITHUB_REPO/issues/$NUMBER/comments" --paginate > "$MEETING_COMMENTS" 2>/dev/null; then
+  MEETING_SRC=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/meeting-deliverable.py" --comments-file "$MEETING_COMMENTS"); MEETING_RC=$?
+else
+  MEETING_SRC=''; MEETING_RC=2
+fi
+rm -f "$MEETING_COMMENTS"
+```
+
+| `MEETING_RC` | 意義 | 動作 |
+|---|---|---|
+| `0` | `MEETING_SRC` 的 `source` 是 `meeting-plan` 或 `strategy`；`comment_id` / `body` 就是 authoritative deliverable | 只掃這一則的 Phase C；disposition 的 PATCH 也只打這個 `comment_id` |
+| `3` | 沒有受信任帳號寫的 deliverable（`source` = `none`）| **擋 close**（同上面第 3 點）。`ignored_untrusted` 不是 0 時，照 stderr 那一行告訴使用者：有幾則 Meeting Plan / Strategy 因為作者不是 OWNER / MEMBER / COLLABORATOR 而沒被採用 |
+| 其他（`2` 讀不到 comments、`65` 讀到的不是 JSON …）| 無法判定 | **擋 close**，回報讀取失敗；不退回用眼睛挑「看起來最新的那一則」 |
+
+外部帳號貼的 Meeting Plan 不會被採用，也**不會**被 PATCH；它比真正的 plan 新也一樣。`ignored_untrusted` 不是 0 而 `MEETING_RC` 是 `0` 時，close 照常進行，closing summary 之前提一句有幾則沒被採用即可。
 
 ## Retroactive remediation mode（`--retroactive`, v2.76.0+, #176）
 
