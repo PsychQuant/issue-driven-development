@@ -790,9 +790,35 @@ options:
 # which SILENTLY SKIPS the residue acknowledgement that Step 3.6 exists to
 # perform, while recording an audit reason ("legacy issue or pre-v2.64.0") that
 # is simply FALSE. Both halves of that failure are invisible to the operator.
+#
+# The heading is looked for on the comment's LEAD line, not its line 1 (#365).
+# `/idd-edit --prepend-note` writes `> ⚠️ **Edit <date>**: <reason>`, a blank
+# line, `---` and another blank line ABOVE the existing body, so an errata'd
+# Diagnosis has its heading on line 5. Reading line 1 made that comment
+# invisible here — the same silent skip and the same false audit reason as
+# #296, reached through IDD's own edit mode. `lead_line` therefore steps over a
+# leading note: when the comment opens with a blockquote, everything through
+# the note's `---` separator is skipped (only when that separator comes before
+# any heading — a `---` further down the Diagnosis is not the note's), and
+# blank and blockquote lines are skipped either way. Lines may end in CR: a
+# comment written in the web UI comes back with CRLF.
 DIAG_BODY=$(gh issue view "$NUMBER" --repo "$GITHUB_REPO" --json comments \
-  --jq '[.comments[]
-         | select((.body // "") | split("\n")[0]
+  --jq 'def blank: test("^[ \t\r]*$");
+        def quote: test("^ {0,3}>");
+        def lead_line:
+          ((. // "") | split("\n")) as $l
+          | ($l | map(blank | not) | index(true)) as $first
+          | if $first == null then ""
+            elif ($l[$first] | quote | not) then $l[$first]
+            else
+              ([range($first; $l | length) | select($l[.] | test("^ {0,3}(-{3,}[ \t\r]*$|#)"))] | first) as $stop
+              | if $stop != null and ($l[$stop] | test("^ {0,3}-"))
+                then ($l[$stop + 1:] | join("\n") | lead_line)     # past this note; another may follow
+                else ($l[$first:] | map(select((blank or quote) | not)) | first // "")
+                end
+            end;
+        [.comments[]
+         | select(.body | lead_line
                   | test("^ {0,3}#{1,6}[^\\p{L}\\p{N}]*diagnosis"; "i"))]
         | sort_by(.createdAt) | reverse | .[0].body // ""')
 
