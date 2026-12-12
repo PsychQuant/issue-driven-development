@@ -12,7 +12,13 @@ front and its own $WORK, IDD_TEST_JOBS of them at a time (default: the number of
 
 The suite fails when a block ends before its summary, exits with a code other than 0, runs no
 check, or when the blocks that ran are not the blocks the file marks: a block that stopped half
-way cannot read as a pass with fewer checks.
+way cannot read as a pass with fewer checks. A block gets nothing another block defines, so a
+function defined after the first block line is refused before any block runs, and a block in
+which bash reports a variable of this file as not set fails (inside $( ) such a read ends only
+the $( ), and the checks after it would run on an empty value).
+
+test.sh starts this runner with PYTHONCOERCECLOCALE=0 and the caller's own value in IDD_RQ_COERCE:
+Python then leaves LC_CTYPE as it found it, and the blocks get the locale of whoever ran the suite.
 
   run_parallel.py [file]     file: the script to run (default: test.sh beside this file)
   IDD_TEST_JOBS=N            blocks at a time
@@ -24,6 +30,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PREFIX = "# ── block:"
 MARK = re.compile(r"^# ── block: ([a-z0-9][a-z0-9-]*)(?: \((serial|rows)\))? ──$")
 ROWS = re.compile(r"^idd-rq-rows: (\d+) of (\d+)$", re.M)
+FUNC = re.compile(r"^(?:function\s+([A-Za-z_][A-Za-z0-9_-]*)|([A-Za-z_][A-Za-z0-9_-]*)\s*\(\))")
 
 
 def split(lines):
@@ -41,6 +48,10 @@ def split(lines):
         elif line.startswith("print_summary"):
             continue   # the summary of a serial run; here every block prints its own
         elif blocks:
+            m = FUNC.match(line)
+            if m:
+                problems.append(f"line {n}: the function {m.group(1) or m.group(2)} is defined after the first block line: "
+                                "a block gets only what stands before the first block")
             blocks[-1][2].append(line)
         else:
             prelude.append(line)
@@ -50,12 +61,17 @@ def split(lines):
 
 
 def run(path, prelude, block, row=None):
-    """One block (or one row of it) in a bash of its own → output, exit code, checks passed, checks failed, rows lines, seconds"""
+    """One block (or one row of it) in a bash of its own → output, exit code, checks passed, checks failed, rows lines, seconds, variables bash found not set"""
     name, _, body = block
     start = time.time()
     src = "\n".join(prelude + body + [f'print_summary "{name}"']) + "\n"
     env = dict(os.environ, IDD_RQ_BLOCK=name)
     env.pop("IDD_RQ_ROW", None)
+    if "IDD_RQ_COERCE" in env:   # test.sh set PYTHONCOERCECLOCALE=0 for this runner only: the block gets the caller's value back
+        env.pop("PYTHONCOERCECLOCALE", None)
+        mine = env.pop("IDD_RQ_COERCE")
+        if mine:
+            env["PYTHONCOERCECLOCALE"] = mine
     if row is not None:
         env["IDD_RQ_ROW"] = str(row)
     # the script arrives on stdin (an argument has a size limit) and is run with the file as $0, as bash file does
@@ -67,14 +83,17 @@ def run(path, prelude, block, row=None):
     found = list(re.finditer(r"^─── %s ───\nPASS: (\d+)\nFAIL: (\d+)$" % re.escape(name), text, re.M))
     passed, failed = (int(found[-1].group(1)), int(found[-1].group(2))) if found else (None, None)
     rows = ROWS.findall(text)
-    return text, rc, passed, failed, rows, time.time() - start
+    unset = re.findall(r"^%s: line \d+: (.+): unbound variable$" % re.escape(path), text, re.M)
+    return text, rc, passed, failed, rows, time.time() - start, unset
 
 
 def problem_of(result, row, of):
     """What is wrong with one process of a block, or None. row: None, 0 (the question how many rows) or the row's number"""
-    _, rc, passed, failed, rows, _ = result
+    _, rc, passed, failed, rows, _, unset = result
     if passed is None:
         return "ended before its summary"
+    if unset:
+        return f"read {unset[0]}, a variable that is not set"
     if rc != 0 and not failed:
         return f"exited {rc} with no failing check"
     if row is None:

@@ -10,7 +10,10 @@ set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 # Run as `bash test.sh`, this file hands itself to run_parallel.py, which runs its blocks at the same time, each in a
 # bash of its own (#593). IDD_RQ_SERIAL=1 runs it as one shell, from the first line to the last.
-[ -n "${IDD_RQ_SERIAL:-}${IDD_RQ_BLOCK:-}" ] || exec python3 "$HERE/run_parallel.py"
+# PYTHONCOERCECLOCALE=0: Python would otherwise set LC_CTYPE where no locale is set, and the blocks would not run in
+# the locale of whoever ran this file. IDD_RQ_COERCE carries the caller's own value to the blocks.
+[ -n "${IDD_RQ_SERIAL:-}${IDD_RQ_BLOCK:-}" ] || IDD_RQ_COERCE="${PYTHONCOERCECLOCALE:-}" PYTHONCOERCECLOCALE=0 exec python3 "$HERE/run_parallel.py"
+[ -n "${IDD_RQ_BLOCK:-}" ] || unset IDD_RQ_ROW   # the number of one row is the runner's to give: as one shell, every row runs
 . "$HERE/../../lib/assert-helpers.sh"
 . "$HERE/lib.sh"   # RQ, PLUGIN, SKILL, WORK, the scenario helpers and the states of a directory
 
@@ -207,9 +210,11 @@ echo "── the runner ──"
 runner selfcheck; rc=$?
 assert_exit "runner: a file with a block that ends before its summary and a block with a failing check exits 1" 1 "$rc"
 assert_output_grep "runner: the block that ran exit 0 half way is reported as ended before its summary" "✗ block ends-early: ended before its summary" "$WORK/runner-selfcheck.out"
-assert_output_grep "runner: and the blocks that ran to their summary are fewer than the file marks" "blocks that ran to their summary: 2, blocks the file marks: 3" "$WORK/runner-selfcheck.out"
-assert_eq "runner: its summary counts one passing check and three failures: the failing check, the block that ended early, the number of blocks" \
-  "─── runner-selfcheck.sh (3 blocks in 3 processes, 2 at a time) ───|PASS: 1|FAIL: 3" "$(last3 "$WORK/runner-selfcheck.out")"
+assert_output_grep "runner: and the blocks that ran to their summary are fewer than the file marks" "blocks that ran to their summary: 2, blocks the file marks: 5" "$WORK/runner-selfcheck.out"
+assert_output_grep "runner: a block whose shell exits 3 after a summary with no failure is reported" "✗ block exits-three: exited 3 with no failing check" "$WORK/runner-selfcheck.out"
+assert_output_grep "runner: a block that reads, inside \$( ), a variable only another block set is reported" "✗ block reads-unset: read SET_BY_THE_FIRST_BLOCK, a variable that is not set" "$WORK/runner-selfcheck.out"
+assert_eq "runner: its summary counts three passing checks and five failures: the failing check, the three blocks reported, the number of blocks" \
+  "─── runner-selfcheck.sh (5 blocks in 5 processes, 2 at a time) ───|PASS: 3|FAIL: 5" "$(last3 "$WORK/runner-selfcheck.out")"
 assert_output_grep "runner: the output of the block with the failing check is printed" "✗ selfcheck: a check that fails" "$WORK/runner-selfcheck.out"
 refute_output_grep "runner: the output of the block that passed is not" "selfcheck: a check that passes" "$WORK/runner-selfcheck.out"
 mkdir -p "$WORK/runner-marks"
@@ -232,6 +237,26 @@ runner badline; rc=$?
 assert_exit "runner: a block line it does not read exits 1" 1 "$rc"
 assert_output_grep "runner: the line is named" "line 6: not a block line this runner reads: # ── block: Two Words ──" "$WORK/runner-badline.out"
 assert_eq "runner: and no block was run" "─── runner-badline.sh (no block was run) ───|PASS: 0|FAIL: 1" "$(last3 "$WORK/runner-badline.out")"
+runner latefunc; rc=$?
+assert_exit "runner: a function defined after the first block line exits 1" 1 "$rc"
+assert_output_grep "runner: the function and its line are named" "line 6: the function late_helper is defined after the first block line" "$WORK/runner-latefunc.out"
+assert_eq "runner: and no block was run with it" "─── runner-latefunc.sh (no block was run) ───|PASS: 0|FAIL: 1" "$(last3 "$WORK/runner-latefunc.out")"
+# What a block is given (#593 verify): the locale and the row setting of whoever ran `bash test.sh`, not the runner's.
+(unset LC_ALL LC_CTYPE LANG; export IDD_RQ_COERCE= PYTHONCOERCECLOCALE=0 IDD_RQ_ROW=7 RUNNER_MARKS="$WORK/runner-marks"; runner env)
+assert_eq "runner: started with no locale set, it gives a block no LC_CTYPE, no PYTHONCOERCECLOCALE and no row number of the caller" \
+  "unset|unset|unset|unset" "$(cat "$WORK/runner-marks/given" 2>/dev/null)"
+(unset LC_ALL LC_CTYPE LANG; export IDD_RQ_COERCE=warn PYTHONCOERCECLOCALE=0 RUNNER_MARKS="$WORK/runner-marks"; runner env)
+assert_eq "runner: and a PYTHONCOERCECLOCALE the caller had set reaches the block as it was" \
+  "unset|warn|unset|unset" "$(cat "$WORK/runner-marks/given" 2>/dev/null)"
+mkdir -p "$WORK/stub-python"
+printf '#!/bin/sh\nprintf "%%s|%%s|%%s" "${PYTHONCOERCECLOCALE-unset}" "${IDD_RQ_COERCE-unset}" "${1##*/}"\n' > "$WORK/stub-python/python3"; chmod +x "$WORK/stub-python/python3"
+handed=$( (unset IDD_RQ_SERIAL IDD_RQ_BLOCK; PYTHONCOERCECLOCALE=warn; export PYTHONCOERCECLOCALE; PATH="$WORK/stub-python:$PATH"
+           eval "$(grep -m1 -F 'exec python3 "$HERE/run_parallel.py"' "$HERE/test.sh")") 2>&1)
+assert_eq "runner: the line of this file that starts it tells Python to leave the locale alone, and passes on what the caller had set" \
+  "0|warn|run_parallel.py" "$handed"
+one_shell=$(env -u IDD_RQ_BLOCK IDD_RQ_SERIAL=1 IDD_RQ_ROW=2 bash -c 'eval "$(sed -n "1,/^rows_end()/p" "$0")"
+  for r in a b c; do this_row || continue; done; printf "%s of %s|%s" "$ROWS_RAN" "$ROW_AT" "${IDD_RQ_ROW-unset}"' "$HERE/test.sh" 2>&1)
+assert_eq "runner: run as one shell with a row number left in the environment, this file still runs every row of a table" "3 of 3|unset" "$one_shell"
 
 # ── block: the-two-tables ──
 echo "── the two tables ──"
