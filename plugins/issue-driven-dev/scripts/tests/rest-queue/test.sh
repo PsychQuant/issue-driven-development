@@ -248,11 +248,12 @@ assert_eq "runner: started with no locale set, it gives a block no LC_CTYPE, no 
 (unset LC_ALL LC_CTYPE LANG; export IDD_RQ_COERCE=warn PYTHONCOERCECLOCALE=0 RUNNER_MARKS="$WORK/runner-marks"; runner env)
 assert_eq "runner: and a PYTHONCOERCECLOCALE the caller had set reaches the block as it was" \
   "unset|warn|unset|unset" "$(cat "$WORK/runner-marks/given" 2>/dev/null)"
-# The line is run with `exec python3` replaced by a function: this check starts no Python, so it cannot start this suite again.
+# The line is run with every `exec python3` in it replaced by a function that ends the subshell, as exec would: this
+# check starts no Python, so it cannot start this suite again. A line that still holds an exec is not run.
 handed=$( (unset IDD_RQ_SERIAL IDD_RQ_BLOCK; PYTHONCOERCECLOCALE=warn; export PYTHONCOERCECLOCALE
-           in_place_of_python() { sh -c 'printf "%s|%s|%s" "${PYTHONCOERCECLOCALE-unset}" "${IDD_RQ_COERCE-unset}" "${1##*/}"' sh "$1"; }
-           line=$(grep -m1 -F 'exec python3 "$HERE/run_parallel.py"' "$HERE/test.sh"); run=${line/exec python3/in_place_of_python}
-           [ "$run" != "$line" ] && eval "$run") 2>&1)
+           in_place_of_python() { sh -c 'printf "%s|%s|%s" "${PYTHONCOERCECLOCALE-unset}" "${IDD_RQ_COERCE-unset}" "${1##*/}"' sh "$1"; exit; }
+           line=$(grep -m1 -F 'exec python3 "$HERE/run_parallel.py"' "$HERE/test.sh" | head -n 1); run=${line//exec python3/in_place_of_python}
+           [ -n "$run" ] && [ "${run#*exec }" = "$run" ] && eval "$run") 2>&1)
 assert_eq "runner: the line of this file that starts it tells Python to leave the locale alone, and passes on what the caller had set" \
   "0|warn|run_parallel.py" "$handed"
 one_shell=$(env -u IDD_RQ_BLOCK IDD_RQ_SERIAL=1 IDD_RQ_ROW=2 bash -c 'eval "$(sed -n "1,/^rows_end()/p" "$0")"
