@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **`GIT_CONFIG` in the environment no longer moves the git config writes of `rest-queue.py` and `close-stage.py`
-  (#667).** The other steps of `/idd-all` in the folder of an issue still inherit it (#674). `git config` takes
+  (#667).** A run over all open issues does not start with it set (#674, below). `git config` takes
   `GIT_CONFIG` for the file it reads and writes, and the helpers passed the caller's environment on. With it set,
   `rest-queue.py next` wrote the origin URL and fetch refspec of its existing-work repository into that file (the
   starting repository's config when it named that), and could then hand nothing out when that repository had no
@@ -21,6 +21,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   they run (an audit hook, `scripts/tests/spawn-audit/sitecustomize.py`) and fail when one is given no environment
   of its own or one that has `GIT_CONFIG`. This covers the paths the suites run as the helpers' own scripts, not a
   process started without an audit event (`ctypes`, the spawn way of `multiprocessing`).
+
+- **`/idd-all` without an issue does not begin a run while `GIT_CONFIG` is set (#674).** `git config` reads and writes
+  the file it names instead of the repository's own, and the steps of an issue's pipeline run git in the session's
+  environment. `rest-queue.py start` now exits 3 and names the variable, as it does for `GIT_DIR` and the other
+  variables that name a repository location; unset it and start again. `/idd-all #N` does not go through `start` and
+  is not affected.
 
 ## [6.0.0] - 2026-12-07
 

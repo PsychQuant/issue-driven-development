@@ -1069,12 +1069,13 @@ assert_eq "origin once: on the commit that origin has" "$(git --git-dir "$T.orig
 git -C "$T" remote set-url origin "$(origin_of "$T")"
 # spec-example: idd-all-rest / the git location variables
 # Scenario: a git location variable stops the start
-for var in none GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG_COUNT; do
+for var in none GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG GIT_CONFIG_COUNT; do
   new "git-env-$var" 5
   case "$var" in
     none) want=0; ( run start --path PR --review no ) > /dev/null 2> "$S/err"; rc=$? ;;
     GIT_CONFIG_COUNT) want=0; ( export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=x.y GIT_CONFIG_VALUE_0=z; run start --path PR --review no ) > /dev/null 2> "$S/err"; rc=$? ;;
     GIT_WORK_TREE) want=3; ( export GIT_WORK_TREE="$T"; run start --path PR --review no ) > /dev/null 2> "$S/err"; rc=$? ;;
+    GIT_CONFIG) want=3; printf '[x]\n\ty = z\n' > "$S/some.cfg"; ( export GIT_CONFIG="$S/some.cfg"; run start --path PR --review no ) > /dev/null 2> "$S/err"; rc=$? ;;   # #674
     GIT_INDEX_FILE) want=3; ( export GIT_INDEX_FILE="$T/.git/index"; run start --path PR --review no ) > /dev/null 2> "$S/err"; rc=$? ;;
     GIT_OBJECT_DIRECTORY|GIT_ALTERNATE_OBJECT_DIRECTORIES) want=3; ( export "$var=$T/.git/objects"; run start --path PR --review no ) > /dev/null 2> "$S/err"; rc=$? ;;
     *) want=3; ( export "$var=$T/.git"; run start --path PR --review no ) > /dev/null 2> "$S/err"; rc=$? ;;
@@ -1978,8 +1979,7 @@ assert_eq "a next ended after the move: such a point was found" "yes" "$FOUND"
 new git-config-env 5 9
 git -C "$T" config user.name "Tester At T"; git -C "$T" config remote.origin.fetch "+refs/heads/main:refs/remotes/origin/main"
 cp "$T/.git/config" "$S/t-config-before"
-GIT_CONFIG="$T/.git/config" run start --path PR --review no > /dev/null 2>&1
-assert_true "GIT_CONFIG at the config of T: start leaves that file as it was (#667)" 'cmp -s "$S/t-config-before" "$T/.git/config"'
+run start --path PR --review no > /dev/null 2>&1   # without GIT_CONFIG: start refuses it (#674); it is set afterwards
 # verify r2 #2: after start, origin of T names another repository, so the URL next uses is the one the run stored
 STORED=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["origin"])' "$(state_file)")
 git -C "$T" remote set-url origin "$S/moved.git"; cp "$T/.git/config" "$S/t-config-before"
@@ -2008,7 +2008,7 @@ assert_eq "GIT_CONFIG at another file: and removes the section from the clone, h
 new git-config-read 5 9   # the read side (verify r1 #4): GIT_CONFIG names a file that has another user.name
 git -C "$T" config user.name "Tester At T"
 printf '[user]\n\tname = Someone Else\n' > "$S/other.cfg"; cp "$S/other.cfg" "$S/other-before"
-GIT_CONFIG="$S/other.cfg" run start --path PR --review no > /dev/null 2>&1
+run start --path PR --review no > /dev/null 2>&1   # without GIT_CONFIG (#674)
 OUT=$(GIT_CONFIG="$S/other.cfg" run next 2> /dev/null); rc=$?
 assert_eq "GIT_CONFIG at a file outside any repository: next exits 0 and hands out #5" "0|5" "$rc|$(printf '%s' "$OUT" | jget next)"
 assert_eq "GIT_CONFIG at a file outside any repository: the clone of #5 has the user.name of T, not the one of that file" "Tester At T" "$(git -C "$(dir_of 5)" config --get user.name 2>/dev/null)"

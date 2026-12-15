@@ -270,7 +270,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" report --cwd "$REST_ROOT" 
 - 不支援 shell 不會留在 `cd` 之後的目錄的環境（已知限制，維護者 2026-11-22 接受，#478 comment 7069013462）：依 shell 目錄做事的步驟會落在 `$REST_ROOT`，其中 Spectra 沒有指定專案根目錄的選項，會改到那裡已追蹤的檔。`here` 檢查它被執行時 shell 在哪裡，所以在第 4 步開頭與 Phase 2 到 Phase 5 之前擋得住；同一個 phase 裡、兩次工具呼叫之間 shell 若被重設，擋不住，報告裡「工作樹變了」那一行是事後才看得到的，而且只看得到 git 列出來的變化。
 - **rest 不防的事（封閉列舉，只有這六類，不得依性質相似類推第七類；維護者 2026-12-07 的四次決定，#478 comment 7460906836、7465651418、7472261406、7474647761）**：
   1. rest 的一個指令（`rest-queue.py`、`close-stage.py`，或它們啟動的 git，包含每一張的 clone）**執行中**，另一個程序替換、搬走或改連結它用到的路徑（例如 clone 進行中替換 `.claude/worktrees`）。clone 進行中資料夾被換掉時，那一張記為停下，原因寫出它的暫存資料夾的名字（clone 在那裡），報告也列出它。
-  2. 指向 repo 位置的 git 環境變數：`GIT_DIR`、`GIT_WORK_TREE`、`GIT_INDEX_FILE`、`GIT_COMMON_DIR`、`GIT_OBJECT_DIRECTORY`、`GIT_ALTERNATE_OBJECT_DIRECTORIES`。`start` 看到其中任何一個就拒絕開始；`start` 之後才設的不擋。
+  2. 指向 repo 位置的 git 環境變數：`GIT_DIR`、`GIT_WORK_TREE`、`GIT_INDEX_FILE`、`GIT_COMMON_DIR`、`GIT_OBJECT_DIRECTORY`、`GIT_ALTERNATE_OBJECT_DIRECTORIES`；以及 `GIT_CONFIG`（`git config` 會改讀寫它指的檔，#674）。`start` 看到其中任何一個就拒絕開始；`start` 之後才設的不擋。
   3. rest 的指令啟動的子程序在那個指令被外力結束之後還繼續跑（例如 close stage 被終止時還在跑的 `gh pr merge`）：run 的鎖與 merge 之前寫的結果屬於那個指令，不屬於子程序。
   4. `start` 之後才設定或改掉的 `IDD_STOP_LOG`：`start` 檢查停止模式紀錄會寫到哪裡，之後的步驟環境給的值不再檢查。
   5. rest 的兩個指令**之間**，有人或另一個程序改 issue 資料夾（clone）的 git 設定，搬移、替換、還原那個資料夾，或在它的位置放 symlink。每個指令仍照常檢查位置、記號、資料夾本身與綁定，查到不對就拒絕，但不保證查得到每一種改法。
