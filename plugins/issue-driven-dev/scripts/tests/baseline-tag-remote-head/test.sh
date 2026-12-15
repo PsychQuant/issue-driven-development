@@ -68,7 +68,8 @@ has_commit() { git -C "$1" cat-file -e "$2^{commit}" 2>/dev/null; }
 # run_block <shell> <number> : runs the block in $CLONE, output to $OUT
 run_block() {
     OUT="$TMP/out.$$.$RANDOM"
-    ( cd "$CLONE" && PATH="$TMP/bin:$PATH" CONFIG_PATH="$CONFIG" NUMBER="$2" GITHUB_REPO=o/r "$1" "$BLOCK" ) > "$OUT" 2>&1
+    local f=""; [ "$1" = zsh ] && f=-f   # zsh -f: without it zsh reads ~/.zshenv, which can put the real gh before the stub
+    ( cd "$CLONE" && PATH="$TMP/bin:$PATH" CONFIG_PATH="$CONFIG" NUMBER="$2" GITHUB_REPO=o/r "$1" $f "$BLOCK" ) > "$OUT" 2>&1
     RC=$?
 }
 
