@@ -929,27 +929,39 @@ If `idd-route` is installed, append a final outcome record (corresponds to the `
 > **NOTE**: `update-outcome` ships in `idd-route-swift` v0.3.0 (P2 of plan). Until then, this Step gracefully no-ops on `command not found`.
 
 ```bash
+# >>> routing-outcome
 if command -v idd-route &>/dev/null; then
   REPO_PATH=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
   STATS="$REPO_PATH/.claude/.idd/routing-stats.jsonl"
 
-  # Determine outcome:
-  #   - PR was merged → merged
-  #   - Issue closed without merge (wontfix, abandoned) → abandoned
-  if [[ -n "$PR_NUMBER" ]] && \
-     gh pr view "$PR_NUMBER" --repo "$GITHUB_REPO" --json merged -q .merged 2>/dev/null | grep -q true; then
-    OUTCOME="merged"
-  else
-    OUTCOME="abandoned"
+  # Determine outcome (#601):
+  #   - the PR's state is MERGED → merged
+  #   - the PR's state was read and is OPEN or CLOSED, or there is no PR → abandoned
+  #   - the PR's state could not be read → no outcome is written (unreadable is not unmerged)
+  # `gh pr view --json` has no `merged` field; `state` is MERGED, OPEN or CLOSED.
+  OUTCOME="abandoned"
+  if [[ -n "${PR_NUMBER:-}" ]]; then
+    PR_STATE=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPO" --json state -q .state 2>/dev/null) || PR_STATE=""
+    case "$PR_STATE" in
+      MERGED) OUTCOME="merged" ;;
+      OPEN|CLOSED) OUTCOME="abandoned" ;;
+      *) OUTCOME=""
+         echo "routing outcome not recorded: the state of PR #$PR_NUMBER could not be read (non-fatal)" >&2 ;;
+    esac
   fi
 
-  idd-route update-outcome \
-    --stats-file "$STATS" \
-    --issue "$NUMBER" --issue-repo "$GITHUB_REPO" \
-    --outcome "$OUTCOME" \
-    2>/dev/null || echo "idd-route update-outcome failed or unavailable (non-fatal)" >&2
+  if [[ -n "$OUTCOME" ]]; then
+    idd-route update-outcome \
+      --stats-file "$STATS" \
+      --issue "$NUMBER" --issue-repo "$GITHUB_REPO" \
+      --outcome "$OUTCOME" \
+      2>/dev/null || echo "idd-route update-outcome failed or unavailable (non-fatal)" >&2
+  fi
 fi
+# <<< routing-outcome
 ```
+
+PR 的狀態讀不到時（`gh` 失敗、或印出的不是 `MERGED`／`OPEN`／`CLOSED`）不寫 outcome，只印一行原因：讀不到不等於沒合併（#601）。這一段由 `scripts/tests/close-routing-outcome/test.sh` 照原文執行。
 
 Append-only — original `in_review` record from `idd-verify` Step 5d stays for audit trail.
 
