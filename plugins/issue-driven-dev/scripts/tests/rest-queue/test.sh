@@ -315,6 +315,26 @@ run report > "$S/report.out" 2>&1
 assert_output_grep "report: an issue in flight keeps its open questions too" "Does alpha include beta?" "$S/report.out"
 assert_true "report: and it is not listed as waiting" 'grep -E "^waiting for a person \(0\)" "$S/report.out" >/dev/null'
 
+# spec-example: idd-all-rest / a question that came up in the diagnosis stops the issue before it is implemented
+new recheck-after 5 9
+run start --path PR --review no > /dev/null 2>&1; run next > /dev/null
+OUT=$(run recheck --issue 5 2> "$S/err"); rc=$?
+assert_eq "recheck: no open row in the body of #5: exits 0" "0|0" "$rc|$(printf '%s' "$OUT" | jget questions)"
+issues 5:html=body-two-rows 9      # the diagnosis wrote two questions into the body
+run recheck --issue 5 > "$S/out" 2> "$S/err"; rc=$?
+assert_exit "recheck: two open rows: exits 1" 1 "$rc"
+assert_eq "recheck: on one line, which names #5 and holds both questions" "1|1" "$(grep -c '#5 has 2 open question(s).*Does alpha include beta?.*Which file holds gamma?' "$S/err")|$(wc -l < "$S/err" | tr -d ' ')"
+sed 's/^rest-queue: //' "$S/err" | run record --issue 5 --reason-stdin > /dev/null 2>&1; rc=$?
+assert_exit "recheck: that line is recorded as the reason of #5" 0 "$rc"
+assert_eq "recheck: and next hands out #9" "9" "$(run next 2> /dev/null | jget next)"
+run recheck --issue 5 > /dev/null 2> "$S/err"; assert_exit "recheck: #5 is no longer in flight: exits 1" 1 "$?"
+: > "$G/issue-9.fail"; run recheck --issue 9 > /dev/null 2>&1; assert_exit "recheck: the issue cannot be read: exits 3, not 0" 3 "$?"
+rm "$G/issue-9.fail"; issues 9:html=body-comment-only
+run recheck --issue 9 > /dev/null 2> "$S/err"; rc=$?
+assert_eq "recheck: a body GitHub renders as nothing: exits 1 and says it cannot be read" "1|1" "$rc|$(grep -c 'cannot be read as GitHub renders it' "$S/err")"
+S4=$(awk '/^4\. /{f=1} /^5\. 記下/{exit} f' "$SKILL")
+assert_grep "skill: step 4 runs recheck between Phase 2 and Phase 3 (#666)" 'rest-queue.py" recheck --cwd "$REST_ROOT" --repo "$GITHUB_REPO" --issue "$N" --token "$TOKEN"' "$S4"
+
 # spec-example: idd-all-rest / a closed issue that was reopened carries its open questions
 new report-reopened 5 9
 run start --path PR --review no > /dev/null 2>&1
@@ -1447,6 +1467,7 @@ for sub in ${CMDS%%|*}; do
   case "$sub" in
     next|where|report|here) args=() ;;
     record) args=(--issue 5 --reason x) ;;
+    recheck) args=(--issue 5) ;;
     stop) args=(--reason x) ;;
     *) assert_true "token table: the command $sub has a row in this table" false; continue ;;
   esac

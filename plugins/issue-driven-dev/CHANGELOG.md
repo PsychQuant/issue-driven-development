@@ -46,6 +46,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (exit 3), and then records its own run; it stops when the earlier record cannot be replaced. A branch that either call
   asked to keep is kept.
 
+- **A rest run no longer implements an issue whose diagnosis asks a person something (#666).** Whether an issue waits for
+  a person was read only before it was handed out; a question its diagnosis wrote into the body was implemented on a
+  guess, pushed and opened as a pull request, and only the merge was stopped. `rest-queue.py recheck` now reads the issue
+  again between the diagnosis and the implementation; an open question records the issue as stopped with the question,
+  and the run goes on with the next one. `/idd-all #N` is not changed.
+
 ## [6.0.0] - 2026-12-07
 
 Ships #478 (BREAKING).
