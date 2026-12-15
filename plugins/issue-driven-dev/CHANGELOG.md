@@ -16,6 +16,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - 對照表讀不到時照原本的做法開 issue，並在輸出說明。
   - 讀取、編號與算出新內容由 `scripts/followup-ledger.py` 做；IC_R011 新增稽核字串 `Already tracked: F<n> (#<issue>)`。
 
+### Fixed
+
+- **`GIT_CONFIG` in the environment no longer moves the git config writes of `rest-queue.py` and `close-stage.py`
+  (#667).** The other steps of `/idd-all` in the folder of an issue still inherit it (#674). `git config` takes
+  `GIT_CONFIG` for the file it reads and writes, and the helpers passed the caller's environment on. With it set,
+  `rest-queue.py next` wrote the origin URL and fetch refspec of its existing-work repository into that file (the
+  starting repository's config when it named that), and could then hand nothing out when that repository had no
+  origin of its own yet; the clone of an issue did not get the `user.name` and `user.email` of the starting
+  repository; and the clean-up of `close-stage.py delete-branch` removed the section of the run's branch from that
+  file, when the file had one, and left the clone's. No process `rest-queue.py` or `close-stage.py` starts gets
+  `GIT_CONFIG` now. The rest-queue and close-stage test suites watch every process the two helpers start while
+  they run (an audit hook, `scripts/tests/spawn-audit/sitecustomize.py`) and fail when one is given no environment
+  of its own or one that has `GIT_CONFIG`. This covers the paths the suites run as the helpers' own scripts, not a
+  process started without an audit event (`ctypes`, the spawn way of `multiprocessing`).
+
 ## [6.0.0] - 2026-12-07
 
 Ships #478 (BREAKING).
