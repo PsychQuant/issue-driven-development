@@ -210,8 +210,10 @@ restating_files() {   # $1 = tree to scan
         # line 407, which this same round had just fixed; the detector FOUND it
         # and the file-level exemption threw it away, because 407 now carries a
         # pointer. The fix created the amnesty that hid the violation.
-        awk -v mech="$MECHANISM" -v mode="$MODE_WORD" -v defer="$DEFER" \
-            -v deferneg="$DEFER_NEG" -v f="$f" '
+        # The name goes through the environment: the awk of macOS refuses a -v value that holds a newline.
+        F_NAME="$f" awk -v mech="$MECHANISM" -v mode="$MODE_WORD" -v defer="$DEFER" \
+            -v deferneg="$DEFER_NEG" '
+          BEGIN { f = ENVIRON["F_NAME"] }
           { line[NR] = $0 }
           END {
             for (n = 1; n <= NR; n++) {
