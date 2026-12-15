@@ -58,6 +58,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or whose Diagnosis does not say, is recorded with the reason and listed in the report for a person to decide.
   `/idd-all #N` goes on whatever the score is.
 
+- **`close-stage.py init` exits 4, not 3, when it is given no token and the lock of the rest run that made the directory
+  cannot be opened (#681).** A session that had lost its variables took the 3 for "no run state" and went on in the
+  directory of a run that had not ended; it now ends, as it already did when the lock was held.
+
 ## [6.0.0] - 2026-12-07
 
 Ships #478 (BREAKING).

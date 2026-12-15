@@ -1671,10 +1671,22 @@ for row in "holds refused" "heldrecorded refused" "heldsub refused" "ended goes"
       assert_eq "named run ($what): and $c changes nothing" "$before" "$(fp)"
     else
       refute_grep_re "named run ($what): $c without a token is not refused for a token" "$REFUSED_RE" "$(cat "$S/out" "$S/err")"
-      case "$c" in init|place|reset) assert_exit "named run ($what): $c exits 0" 0 "$rc" ;; esac   # done, not only not refused (r17 #11)
+      case "$c" in init|place|reset|gate) assert_exit "named run ($what): $c exits 0" 0 "$rc" ;; esac   # done, not only not refused (r17 #11, #681)
     fi
   done
+  if [ "$want" = goes ]; then   # run after init, as /idd-all #5 runs them: past the place and the review, at its own first guardrail (#681)
+    restore "named-table-$what"; without init > /dev/null 2>&1
+    assert_grep "named run ($what): run after init stops at a guardrail of its own, not for the rest run" "the close stage runs only where it can write" "$(without run 2> /dev/null | jget reason)"
+  fi
 done
+
+# spec-example: idd-all-rest / the lock of the run that made the directory cannot be opened
+row_setup "init-no-lock" holds
+rm -f "$T/.claude/.idd/state/idd-all-rest.lock"; mkdir "$T/.claude/.idd/state/idd-all-rest.lock"; before=$(fp)
+init no "$D" none > /dev/null 2> "$S/err"; rc=$?
+assert_eq "init without a token, the lock cannot be opened: exits 4, says to end the invocation, and changes nothing (#681)" "4|1|same" "$rc|$(grep -c 'end this invocation' "$S/err")|$([ "$(fp)" = "$before" ] && echo same)"
+init no "$D" "$T" "$(run_token)" > /dev/null 2> "$S/err"; rc=$?
+assert_eq "init with the token of the run, the lock cannot be opened: exits 3, and changes nothing (#681)" "3|same" "$rc|$([ "$(fp)" = "$before" ] && echo same)"
 
 # spec-example: idd-all-rest / another spelling of the directory of an issue is the same directory
 spelt() { # how → the directory of #5 spelt that way, or nothing when this system cannot spell it so

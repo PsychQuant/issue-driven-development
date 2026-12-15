@@ -583,9 +583,11 @@ def cmd_init(argv):
                     why = displaced_in(cwd0, n0, raw_flag(argv, "--rest-token"))
             except Busy as exc:
                 why = str(exc)
-            except Stop as exc:
-                print(f"close-stage: {exc}", file=sys.stderr)
-                return 3
+            except Stop as exc:   # the lock cannot be opened: whose the run is cannot be checked
+                if token_given(raw_flag(argv, "--rest-token")):   # the session of a rest run: the issue is recorded as stopped
+                    print(f"close-stage: {exc} — no run state is written", file=sys.stderr)
+                    return 3
+                why = str(exc)   # without a token: 4, as when the lock is held — this invocation does not go on here (#681)
             if why:
                 print(f"close-stage: {why} — no run state is written; {ended_here(n0, raw_flag(argv, '--rest-token'))}",
                       file=sys.stderr)
@@ -662,7 +664,7 @@ def cmd_init(argv):
         return 4
     except Stop as exc:
         print(f"close-stage: {exc}", file=sys.stderr)
-        return 3
+        return 4 if at else 3   # at the place of a rest run and without a token: as above (#681)
 
 
 def raw_flag(argv, flag):
