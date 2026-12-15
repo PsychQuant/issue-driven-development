@@ -1594,13 +1594,15 @@ tests:
 
 | what is checked | how | afterwards |
 | --- | --- | --- |
-| every place that can start a process in `rest-queue.py`, `close-stage.py` and the modules of `lib/` they import, at any depth | read from the source by `scripts/tests/rest-queue/spawn_scan.py`, which reports whatever is not on its list of allowed forms | nothing is reported: each start is a call `subprocess.<function>(…)` that passes `env=child_env(...)` of `lib/ghread.py` or `env=git_env()` of `lib/reststate.py` |
-| a copy of the helpers with one of these appended to a module: `os` imported under another name; `subprocess` assigned to another name; a function of `subprocess` assigned to another name; `import pty`; `from os import *`; a name imported from `subprocess`; a `subprocess.run` without `env=`; a `git_env` defined in another module; `child_env` assigned again; `getattr(os, "system")`; `__import__("subprocess")`; `os.execv` | the same scan of the copy | the place is reported |
+| every place that can start a process in `rest-queue.py`, `close-stage.py` and the modules of `lib/` they import, at any depth | read from the source by `scripts/tests/rest-queue/spawn_scan.py`, which reports whatever is not on the lists of allowed forms in its header (the modules that may be imported; how the names `os`, `subprocess` and `sys` may occur; the attributes and built-in names that may not) | nothing is reported: each start is a call `subprocess.<function>(…)` that passes `env=child_env(...)` of `lib/ghread.py` or `env=git_env()` of `lib/reststate.py` |
+| a copy of the helpers with one of these appended to a module: `os` imported under another name; `os` or `subprocess` imported from a module of `lib/`; `subprocess` assigned to another name, or reached as an attribute of a module of `lib/`; a function of `subprocess` assigned to another name; `import pty`, or a module that is not on the scan's list; `from os import *`; a name imported from `subprocess`; a `subprocess.run` without `env=`; `child_env` defined again in a module that imports it; a `git_env` defined in another module; `child_env` assigned again; `getattr(os, "system")`; `getattr(os, n)` over a list that grows; `getattr(os, flag)` under a lambda that rebinds `flag`; `__import__("subprocess")`; `os.execv`; `os.__dict__`; `os.__getattribute__`; `sys.modules`; `os.sys`; `globals()` | the same scan of the copy | the place is reported, for the reason that names that form |
 | `reststate._out` | `git -C <repository> config --get x.y` with `GIT_CONFIG` naming a file that sets `x.y` to another value | prints the value of the repository |
 
 - **GIVEN** the helpers as they are in the repository (for the second row a copy of them), and for the last row a repository that sets `x.y`
 - **WHEN** the check of the row runs
 - **THEN** it is as the last column says
+
+The scan reads the source and does not run it. It does not cover what an allowed module does by itself (`ctypes`, which `lib/reststate.py` imports, can call any C function), a module outside `lib/`, or a name built while the program runs by a form that is not on its lists; the header of the scan says so, and no text of the plugin SHALL say that the scan finds every way of starting a process.
 
 ---
 ### Requirement: The commands of one rest run do not overlap
