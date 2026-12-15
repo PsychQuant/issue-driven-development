@@ -182,6 +182,37 @@ def open_clarity_rows(issue):
     return found
 
 
+PREMISE_LINE = re.compile(r"^- \*\*Premise\*\*: ([1-6]) (?:—|--|-) (\S.*)$")
+PREMISE_STOPS = 4   # 1-3: the premise holds; 4-6: it cannot be confirmed, or it no longer holds (idd-diagnose Step 3.3)
+
+
+def premise(comments):
+    """(score, reason) that the newest trusted Diagnosis gives for whether the premise of the issue still holds (#673), or
+    None when it gives none that can be read: exactly one `### Premise` section outside a code fence, whose first line
+    with text is `- **Premise**: <1-6> — <reason>`. The score is the model's judgment, made when it diagnosed the issue;
+    this only reads it."""
+    sections, fence, inside = [], "", False
+    for line in latest_diagnosis(comments).replace("\r\n", "\n").split("\n"):
+        mark = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+        if fence:
+            if mark and mark.group(1)[0] == fence[0] and len(mark.group(1)) >= len(fence) and not line.strip(" `~"):
+                fence = ""
+            continue
+        if mark:
+            fence = mark.group(1)
+            continue
+        if re.match(r"^#{1,3} ", line):
+            inside = line.strip() == "### Premise"
+            if inside:
+                sections.append([])
+        elif inside and line.strip():
+            sections[-1].append(line.strip())
+    if len(sections) != 1 or not sections[0]:
+        return None
+    found = PREMISE_LINE.match(sections[0][0])
+    return (int(found.group(1)), found.group(2)) if found else None
+
+
 def open_clarity_row(issue):
     """The first of open_clarity_rows, or None: what the close stage stops on (#478 added the list for
     /idd-all's rest mode, which reports every open question; the two read the body the same way)."""

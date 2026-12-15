@@ -316,7 +316,7 @@ assert_output_grep "report: an issue in flight keeps its open questions too" "Do
 assert_true "report: and it is not listed as waiting" 'grep -E "^waiting for a person \(0\)" "$S/report.out" >/dev/null'
 
 # spec-example: idd-all-rest / a question that came up in the diagnosis stops the issue before it is implemented
-new recheck-after 5 9
+new recheck-after 5:diag=premise1 9
 run start --path PR --review no > /dev/null 2>&1; run next > /dev/null
 OUT=$(run recheck --issue 5 2> "$S/err"); rc=$?
 assert_eq "recheck: no open row in the body of #5: exits 0" "0|0" "$rc|$(printf '%s' "$OUT" | jget questions)"
@@ -332,6 +332,39 @@ run recheck --issue 5 > /dev/null 2> "$S/err"; assert_exit "recheck: #5 is no lo
 rm "$G/issue-9.fail"; issues 9:html=body-comment-only
 run recheck --issue 9 > /dev/null 2> "$S/err"; rc=$?
 assert_eq "recheck: a body GitHub renders as nothing: exits 1 and says it cannot be read" "1|1" "$rc|$(grep -c 'cannot be read as GitHub renders it' "$S/err")"
+# spec-example: idd-all-rest / the diagnosis says whether the premise of the issue still holds
+recheck_premise() { # ISSUE spec of #5 → the exit code of recheck, and its reason line in $S/err
+  new "premise-$1" 5; run start --path PR --review no > /dev/null 2>&1; run next > /dev/null 2>&1; issues "5${2:+:$2}"
+  run recheck --issue 5 > "$S/out" 2> "$S/err"; echo $?
+}
+for k in 1 2 3; do assert_eq "recheck (premise $k of 6): exits 0" "0" "$(recheck_premise "s$k" "diag=premise$k")"; done
+for k in 4 5 6; do
+  assert_eq "recheck (premise $k of 6): exits 1" "1" "$(recheck_premise "s$k" "diag=premise$k")"
+  assert_grep "recheck (premise $k of 6): its line gives the score and the reason" "may no longer hold ($k of 6: src/old.py of the body (line 3) is read)" "$(cat "$WORK/premise-s$k/err")"
+done
+for spec in "none|" "unsaid|diag=Simple"; do
+  assert_eq "recheck (premise, ${spec%%|*}): exits 1" "1" "$(recheck_premise "${spec%%|*}" "${spec#*|}")"
+  assert_grep "recheck (premise, ${spec%%|*}): its line says the Diagnosis does not say" "does not say whether the premise" "$(cat "$WORK/premise-${spec%%|*}/err")"
+done
+OUT=$(python3 - "$PLUGIN/scripts/lib" <<'PREMISE_PY'
+import sys
+sys.path.insert(0, sys.argv[1]); import intent
+D = "## Diagnosis\n\n### Type\nbug\n\n"; L = "- **Premise**: 2 — ok\n"
+def said(body, assoc="OWNER", more=()):
+    return intent.premise([{"assoc": assoc, "body": body}, *more])
+print(said(D + "### Premise\n" + L), said(D + "### Premise\n\n" + L), said(D + "```\n### Premise\n" + L + "```\n"),
+      said(D + "### Premise\n" + L + "\n### Premise\n" + L), said(D + "### Premise\n- **Premise**: 7 — ok\n"),
+      said(D + "### Premise\n- **Premise**: 2 —\n"), said(D + "### Premise\n\n### Impact\n" + L), said(D + "### Premise\n" + L, "NONE"),
+      said(D + "### Premise\n" + L, more=[{"assoc": "OWNER", "body": D + "### Premise\n- **Premise**: 5 — gone\n"}]), sep="|")
+PREMISE_PY
+)
+assert_eq "premise: read from the newest trusted Diagnosis, one section outside a fence, score and reason both there" \
+  "(2, 'ok')|(2, 'ok')|None|None|None|None|None|None|(5, 'gone')" "$OUT"
+DIAG_SKILL="$PLUGIN/skills/idd-diagnose/SKILL.md"
+S33=$(awk '/^### Step 3.3: Premise check/{f=1; next} f&&/^### /{exit} f' "$DIAG_SKILL")
+assert_eq "skill: idd-diagnose Step 3.3 has one row for each score, 1 to 6" "1 2 3 4 5 6" "$(printf '%s\n' "$S33" | sed -n 's/^| \([0-9]\) |.*| .*|$/\1/p' | tr '\n' ' ' | sed 's/ $//')"
+assert_eq "skill: the line of the report template, filled in, is one the function reads" "(4, 'a reason')" "$(
+  sed -n 's/^- \*\*Premise\*\*: {1-6} — {.*}$/- **Premise**: 4 — a reason/p' "$DIAG_SKILL" | python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import intent; print(intent.premise([{"assoc": "OWNER", "body": "## Diagnosis\n\n### Premise\n" + sys.stdin.read()}]))' "$PLUGIN/scripts/lib")"
 S4=$(awk '/^4\. /{f=1} /^5\. 記下/{exit} f' "$SKILL")
 assert_grep "skill: step 4 runs recheck between Phase 2 and Phase 3 (#666)" 'rest-queue.py" recheck --cwd "$REST_ROOT" --repo "$GITHUB_REPO" --issue "$N" --token "$TOKEN"' "$S4"
 

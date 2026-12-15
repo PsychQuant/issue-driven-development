@@ -77,7 +77,12 @@ if argv[:1] == ["api"] and len(argv) > 1 and "/collaborators/" in argv[1] and ar
 
 if argv[:1] == ["api"] and len(argv) > 1 and "/issues/" in argv[1] and argv[1].endswith("/comments"):
     n = argv[1].split("/issues/")[1].split("/")[0]
-    print(read(f"comments-{n}.json", "[]")); sys.exit(0)
+    got = read(f"comments-{n}.json")
+    if got is None:   # no list of its own: the comments the query gives for the issue
+        node = next((x for x in json.loads(read("issues.json", "[]")) if str(x["number"]) == n), None)
+        got = json.dumps([{"assoc": c["authorAssociation"], "body": c["body"], "login": (c["author"] or {}).get("login"),
+                           "type": (c["author"] or {}).get("__typename")} for c in node["comments"]["nodes"]] if node else [])
+    print(got); sys.exit(0)
 
 if argv[:1] == ["api"] and len(argv) > 1 and "/issues/" in argv[1] and argv[1].split("/issues/")[1].isdigit():
     n = int(argv[1].split("/issues/")[1])

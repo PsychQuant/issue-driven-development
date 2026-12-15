@@ -52,6 +52,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   again between the diagnosis and the implementation; an open question records the issue as stopped with the question,
   and the run goes on with the next one. `/idd-all #N` is not changed.
 
+- **A rest run no longer implements an issue whose premise is gone (#673).** `/idd-diagnose` now judges whether the
+  premise of an issue still holds, on a six-point scale with its evidence, and writes it into the Diagnosis
+  (`### Premise`). `/idd-all` without an issue implements only an issue with a score of 1 to 3; one that scores higher,
+  or whose Diagnosis does not say, is recorded with the reason and listed in the report for a person to decide.
+  `/idd-all #N` goes on whatever the score is.
+
 ## [6.0.0] - 2026-12-07
 
 Ships #478 (BREAKING).

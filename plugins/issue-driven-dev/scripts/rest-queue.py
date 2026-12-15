@@ -42,8 +42,9 @@ here    exits 0 when D is the directory this run made for issue N, bound to it, 
         the run, and the process is in D; the pipeline of an issue starts only there. The run of D is found by its
         place, R/.claude/worktrees/rest-<N>. A D that is not there is a reason line (exit 1), not a wrong call.
 recheck reads the issue in flight again after it was diagnosed and before it is implemented (#666): exit 0 when its body
-        shows no open clarity question; exit 1, with a reason line that holds the questions, when it shows one or its
-        body cannot be read as GitHub renders it. The skill then records the issue as stopped with that line.
+        shows no open clarity question and its newest trusted Diagnosis says that its premise still holds (a score
+        of 1 to 3, #673); exit 1, with a reason line that holds the questions or the score, when it shows one, when
+        the premise may no longer hold or the Diagnosis does not say, or when the body cannot be read as GitHub renders it. The skill then records the issue as stopped with that line.
 record  writes the outcome of the issue in flight: closed when GitHub says the issue is closed, stopped otherwise.
         It does nothing to the directory of the issue: rest mode removes no directory, the report names it.
 stop    marks the whole run as stopped; next hands out nothing afterwards.
@@ -1484,7 +1485,8 @@ def cmd_here(argv):
 
 def cmd_recheck(argv):
     """The issue in flight, read again: does its body show an open clarity question now (#666). The class of an issue is
-    decided before it is handed out; a question its diagnosis wrote into it comes after that."""
+    decided before it is handed out; a question its diagnosis wrote into it comes after that. And does its Diagnosis say
+    that its premise still holds (#673)."""
     a = common(argv, {"--cwd", "--repo", "--issue", "--token"}, ["--cwd", "--repo", "--issue", "--token"])
     if a is None:
         return usage("recheck --cwd C --repo O/R --issue N --token K")
@@ -1504,7 +1506,14 @@ def cmd_recheck(argv):
     if rows:
         return refuse(f"#{n} has {len(rows)} open question(s) for a person, so it is not implemented: "
                       + " ‖ ".join(one_line(row, 600) for row in rows))
-    return emit({"recheck": n, "questions": 0})
+    said = intent.premise(issue_comments(repo, n))   # #673: what the diagnosis says of the premise of the issue
+    if said is None:   # not read as "it holds"
+        return refuse(f"the Diagnosis of #{n} does not say whether the premise of the issue still holds (### Premise, "
+                      "idd-diagnose Step 3.3) — it is not implemented; a person decides")
+    if said[0] >= intent.PREMISE_STOPS:
+        return refuse(f"the premise of #{n} may no longer hold ({said[0]} of 6: {one_line(said[1], 600)}) — it is not "
+                      "implemented; a person decides whether it is still worth doing")
+    return emit({"recheck": n, "questions": 0, "premise": said[0]})
 
 
 def reason_given(a):
