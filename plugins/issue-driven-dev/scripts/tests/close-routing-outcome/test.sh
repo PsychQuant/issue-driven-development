@@ -52,9 +52,10 @@ chmod +x "$STUB/gh" "$STUB/idd-route"
 
 # run <shell> <pr-number> <gh state> — runs the block; ROUTE_LOG holds what idd-route was given
 run() {
+  local f=""; [ "$1" = zsh ] && f=-f   # zsh -f: without it zsh reads ~/.zshenv, which can put the real gh before the stub
   : > "$WORK/gh.log"; : > "$WORK/route.log"
   ( cd "$WORK" && PATH="$STUB:$PATH" GH_LOG="$WORK/gh.log" ROUTE_LOG="$WORK/route.log" GH_PR_STATE="$3" \
-      PR_NUMBER="$2" NUMBER=42 GITHUB_REPO=owner/repo "$1" "$BLOCK" ) > "$WORK/out.txt" 2> "$WORK/err.txt"
+      PR_NUMBER="$2" NUMBER=42 GITHUB_REPO=owner/repo "$1" $f "$BLOCK" ) > "$WORK/out.txt" 2> "$WORK/err.txt"
 }
 outcome() { sed -n 's/.*--outcome \([a-z_]*\).*/\1/p' "$WORK/route.log"; }
 
