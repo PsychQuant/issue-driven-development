@@ -17,7 +17,8 @@ PLUGIN="$(cd "$HERE/../../.." && pwd)"
 GATE="$PLUGIN/scripts/idd-ci-gate.sh"
 ALL="$PLUGIN/skills/idd-all/SKILL.md"
 
-W=$(mktemp -d "${TMPDIR:-/tmp}/idd-cgs.XXXXXX")
+# Stop here when there is no folder: in bash 3.2 `cd ""` succeeds and stays, and the trap below would remove that folder.
+W=$(mktemp -d "${TMPDIR:-/tmp}/idd-cgs.XXXXXX") && [ -d "$W" ] || { echo "FATAL: no temporary folder could be made" >&2; exit 1; }
 W="$(cd "$W" && pwd -P)"
 export TMPDIR="$W/tmp"; mkdir -p "$TMPDIR"
 PIDS=""
