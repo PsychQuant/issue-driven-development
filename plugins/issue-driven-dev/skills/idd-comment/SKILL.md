@@ -424,8 +424,8 @@ reply 是**寫給人看的 correspondence**，不是 audit log。draft 依以下
 **版本地板 `MIN_PW_CONTRACT=4.13.0`**，比較必須 **semver-aware**（`sort -V` 式），**絕不可字面比較**——`2.11.0` 在字串序裡排在 `2.9.2` 之前。4.13.0 是 calibrate 的 header 會帶 `disclosures=` 的地板（#476）：低於這個版本，header 沒有這個屬性代表「太舊、說不出來」，不是「沒有東西要揭露」。先前的地板 4.2.0（consumer 可以不傳 `recipient-rules`、由 skill 自行解析）已包含在內。
 
 ```bash
-PW_DIR=$(ls -d "$HOME/.claude/plugins/cache/perspective-writer/perspective-writer"/*/ 2>/dev/null | tail -1)
-PW_VER=$(basename "${PW_DIR:-}" 2>/dev/null)
+# the newest version in the cache, by version and not by name: 4.9.0 sorts after 4.13.0 as text, and the cache keeps old ones
+PW_VER=$(ls "$HOME/.claude/plugins/cache/perspective-writer/perspective-writer" 2>/dev/null | grep -E '^[0-9]+(\.[0-9]+)*$' | sort -V | tail -1)
 MIN_PW_CONTRACT=4.13.0
 
 if ! "${CLAUDE_PLUGIN_ROOT}/scripts/check-plugin-presence.sh" perspective-writer perspective-writer 2>/dev/null; then

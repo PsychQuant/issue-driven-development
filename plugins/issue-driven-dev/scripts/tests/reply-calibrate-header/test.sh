@@ -62,6 +62,12 @@ row "another version of the header is not read" '<!-- pw:calibrate v2 status=per
 row "a header inside a longer line is not read" 'note <!-- pw:calibrate v1 status=person -->' unread none
 assert_eq "PW_HEADER not set at all" "→ calibrate header: status=unread disclosures=none" "$(env -u PW_HEADER bash "$W/block.sh" 2>&1)"
 
+echo "reply-calibrate-header: the version that is compared with the floor"
+PICK=$(grep '^PW_VER=' "$SKILL")
+for v in 4.9.0 4.13.1 4.2.0; do mkdir -p "$W/home/.claude/plugins/cache/perspective-writer/perspective-writer/$v"; done
+assert_eq "an old version left in the cache is not taken for the newest" "4.13.1" "$(HOME="$W/home" bash -c "$PICK"'; printf %s "$PW_VER"')"
+assert_eq "no cache: no version" "" "$(HOME="$W/none" bash -c "$PICK"'; printf %s "$PW_VER"')"
+
 echo "reply-calibrate-header: the same under zsh"
 if command -v zsh >/dev/null 2>&1; then
   assert_eq "zsh: status=person with two disclosures" "→ calibrate header: status=person disclosures=import-stale,include-nested" \
