@@ -73,11 +73,11 @@ chmod +x "$TMP/bin/gh" "$TMP/plugin/scripts/gh-egress.sh"
 } > "$TMP/run.sh"
 
 run_step() { # shell labels-file-content create-out [create-rc] [gh-fail]
-  local sh="$1"
+  local sh="$1" f=""; [ "$1" = zsh ] && f=-f   # zsh -f: without it zsh reads ~/.zshenv, which can put the real gh before the stub
   printf '%s' "$2" > "$TMP/labels"; : > "$TMP/gh.log"; : > "$TMP/egress.args"
   PATH="$TMP/bin:$PATH" CLAUDE_PLUGIN_ROOT="$TMP/plugin" LABELS_FILE="$TMP/labels" \
     GH_LOG="$TMP/gh.log" EGRESS_ARGS="$TMP/egress.args" CREATE_OUT="$3" CREATE_RC="${4:-0}" GH_FAIL="${5:-0}" \
-    "$sh" "$TMP/run.sh" > "$TMP/out" 2> "$TMP/err"; RC=$?
+    "$sh" $f "$TMP/run.sh" > "$TMP/out" 2> "$TMP/err"; RC=$?
 }
 label_passed() { grep -qx -- '--label' "$TMP/egress.args" && grep -qx -- 'epic' "$TMP/egress.args"; }
 
