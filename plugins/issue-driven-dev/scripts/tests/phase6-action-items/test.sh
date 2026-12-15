@@ -66,9 +66,10 @@ printf '## Problem\n\nnothing deferred here\n' > "$FIX/60.body"
 
 # run(shell, setup) → prints ACTION_ITEMS; stderr goes to $TMP/err; gh calls to $GH_LOG
 run() {
+  local f=""; [ "$1" = zsh ] && f=-f   # zsh -f: without it zsh reads ~/.zshenv, which can put the real gh before the stub
   : > "$TMP/gh.log"
   { printf 'GITHUB_REPO=acme/tool\n%s\n' "$2"; cat "$TMP/loop.sh"; printf '\nprintf "%%s" "$ACTION_ITEMS"\n'; } > "$TMP/run.sh"
-  PATH="$BIN:$PATH" FIX="$FIX" GH_LOG="$TMP/gh.log" "$1" "$TMP/run.sh" 2> "$TMP/err"
+  PATH="$BIN:$PATH" FIX="$FIX" GH_LOG="$TMP/gh.log" env -u N -u ROOT_N -u SPAWNED_ISSUES "$1" $f "$TMP/run.sh" 2> "$TMP/err"
 }
 count() { printf '%s\n' "$1" | grep -c -- "$2" || true; }
 
