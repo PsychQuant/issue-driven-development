@@ -89,7 +89,7 @@ TaskCreate(name="verify_mentions", description="post 前 grep body 的 @\\w+ 全
 TaskCreate(name="post_comment", description="經 gh-egress.sh comment 派送（#226；--scrub-attested 依 rules/privacy-scrubbing.md 解析，mention 帶 --mention-attested），--body-file 避免 escape 問題；errata 的就地更正路徑不 post")
 TaskCreate(name="report_result", description="輸出 ✓ Comment posted + URL；errata 的就地更正路徑改報 idd-edit 結果")
 TaskCreate(name="auto_update_body", description="跑 /idd-update #NNN 同步 issue body Current Status（強制，常被漏；同 idd-close Step 6 模式）")
-TaskCreate(name="spectra_bridge_resume", description="Step 7: 若 SPECTRA_BRIDGE_ACTIVE，寫 .claude/.idd/state/bridge.json bookmark + 輸出 ↩ Resume spectra-discuss 區塊（rules/spectra-bridge.md）")
+TaskCreate(name="spectra_bridge_resume", description="Step 7: 若 SPECTRA_BRIDGE_ACTIVE，寫 .claude/.idd/state/bridge.json bookmark + 輸出 ↩ Resume spectra-discuss 區塊；主題是空的就不寫、不印，改印一行提示（rules/spectra-bridge.md）")
 ```
 
 完成每一步立即 `TaskUpdate → completed`。**靜默完成 = 違規**。**TaskCreate 清單 = 真實的步驟清單；任何寫在 skill 裡但沒列進 TaskCreate 的步驟，都視為 skill 的 bug，必須補進 Task 清單。**
@@ -129,11 +129,19 @@ elif [ -f ".claude/state/idd-bridge.json" ]; then   # legacy fallback (#199)
 fi
 if [ -n "$BRIDGE_FILE" ]; then
   ACTIVE=$(jq -r '.active_spectra_session // false' "$BRIDGE_FILE" 2>/dev/null)
-  [ "$ACTIVE" = "true" ] && SPECTRA_BRIDGE_ACTIVE=1
+  if [ "$ACTIVE" = "true" ]; then
+    SPECTRA_BRIDGE_ACTIVE=1
+    # #524: bridge 檔有 topic 欄位時用它當主題；--resume-spectra 給的主題優先（使用者的原話）
+    if [ -z "$SPECTRA_TOPIC" ]; then
+      SPECTRA_TOPIC=$(jq -r 'if (.topic | type) == "string" then .topic else "" end' "$BRIDGE_FILE" 2>/dev/null)
+    fi
+  fi
 fi
 ```
 
-若 `SPECTRA_BRIDGE_ACTIVE=1`，告訴使用者：「Detected spectra context. Will emit resume prompt at the end.」這樣使用者知道末尾要找 resume block。
+若 `SPECTRA_BRIDGE_ACTIVE=1` 而且 `SPECTRA_TOPIC` 不是空的，告訴使用者：「Detected spectra context. Will emit resume prompt at the end.」這樣使用者知道末尾要找 resume block。
+
+`SPECTRA_BRIDGE_ACTIVE=1` 而 `SPECTRA_TOPIC` 是空的（只有 `--source` 這個訊號，或 bridge 檔沒有 `topic`）時，沒有主題可以接續：Step 7 不寫 bookmark、不印 resume prompt，只印一行提示（#524）。這時不要說末尾會有 resume block。
 
 repo 裡有開著的 Spectra change **不是**訊號（#502）：它說的是 repo 的狀態，不是這次呼叫從哪裡來。這一步不執行 `spectra`。
 
@@ -556,11 +564,32 @@ Skill(skill="issue-driven-dev:idd-update", args="#NNN")
 
 ### Step 7: Spectra Bridge Resume Prompt（v2.32.0+，僅當 SPECTRA_BRIDGE_ACTIVE=1）
 
-依 [`rules/spectra-bridge.md`](../../rules/spectra-bridge.md) 執行兩件事：
+依 [`rules/spectra-bridge.md`](../../rules/spectra-bridge.md) 執行：先確認有主題（7.0），有才寫 bookmark（7.1）、印 resume prompt（7.2）。
 
-#### 7.1 寫 bookmark 檔
+#### 7.0 沒有主題就不寫、不印（#524）
 
 ```bash
+# >>> spectra-topic-gate
+# bridge 啟動了，但主題是空的（或只有空白）：bookmark 的 spectra_topic 會是空的，resume prompt 會是
+# 「/spectra-discuss 接續  的討論」，沒有主題可接。這時兩樣都不做，只印一行提示。
+SPECTRA_RESUME=0
+if [ "$SPECTRA_BRIDGE_ACTIVE" = "1" ]; then
+  if [ -n "${SPECTRA_TOPIC//[[:space:]]/}" ]; then
+    SPECTRA_RESUME=1
+  else
+    echo "ℹ Detected spectra context, but no topic is known: no bookmark written, no resume prompt printed. To keep the discussion context, run again with --resume-spectra=\"<主題>\"."
+  fi
+fi
+# <<< spectra-topic-gate
+```
+
+`SPECTRA_RESUME=0` 時跳過 7.1 與 7.2。不要自己替使用者補一個主題：主題必須是使用者的原話（鐵律第三條）。
+
+#### 7.1 寫 bookmark 檔（僅當 SPECTRA_RESUME=1）
+
+```bash
+# >>> spectra-bookmark
+if [ "$SPECTRA_RESUME" = "1" ]; then
 mkdir -p .claude/.idd/state
 cat > .claude/.idd/state/bridge.json <<EOF
 {
@@ -575,11 +604,13 @@ cat > .claude/.idd/state/bridge.json <<EOF
   "next_step_hint": "/spectra-discuss 接續 #$NUMBER 的討論..."
 }
 EOF
+fi
+# <<< spectra-bookmark
 ```
 
 若已存在，merge 而非覆寫（保留更早的 `open_questions`，更新 `idd_action` 為最新）。
 
-#### 7.2 輸出 Resume Prompt 區塊
+#### 7.2 輸出 Resume Prompt 區塊（僅當 SPECTRA_RESUME=1）
 
 ```
 ↩ Resume spectra-discuss
@@ -601,6 +632,7 @@ State saved to: .claude/.idd/state/bridge.json
 - **Never auto-invoke `/spectra-discuss`** — 使用者控 pacing
 - Bookmark 寫失敗 → 印 warning 但 resume prompt 還是要輸出（prompt 才是真正的 recovery）
 - Topic 必須 verbatim，不要 paraphrase
+- 沒有主題（`SPECTRA_RESUME=0`）→ 不寫 bookmark、不印 resume prompt，只有 7.0 的那一行提示（#524）
 
 ## Metadata Marker 格式
 
