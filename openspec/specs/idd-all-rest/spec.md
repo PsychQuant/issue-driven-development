@@ -1594,15 +1594,15 @@ tests:
 
 | what is checked | how | afterwards |
 | --- | --- | --- |
-| every process `rest-queue.py` and `close-stage.py` start while the rest-queue and close-stage suites run them | watched as it happens: `scripts/tests/spawn-audit/sitecustomize.py` adds an audit hook to the two helpers, which writes one line for each process they start | each was given an environment of its own, and none has `GIT_CONFIG`; none was started in a way that takes no environment (`os.system`, a fork); the watcher saw starts of both helpers |
-| a script named `rest-queue.py` that starts a process, with `GIT_CONFIG` set in its caller: with no environment given; with the caller's environment; by `os.system`; by `os.posix_spawn` with the caller's environment; with an environment without `GIT_CONFIG`; and the same script under another name | the same watcher | the first four are each reported, for that reason; the fifth is counted as allowed; under another name nothing is watched |
+| every process `rest-queue.py` and `close-stage.py`, run as their own scripts, start while the rest-queue and close-stage suites run them | watched as it happens: `scripts/tests/spawn-audit/sitecustomize.py` adds an audit hook to the two helpers, which writes one line for each process they start, and gives a helper whose caller has no `GIT_CONFIG` one in its own environment | each was given an environment of its own, and none has `GIT_CONFIG`; none was started in a way that takes no environment (`os.system`, a fork); the log can be read, and the rest-queue suite saw starts of both helpers |
+| a script named `rest-queue.py` that starts a process, with `GIT_CONFIG` set in its caller: with no environment given; with the caller's environment; by `os.system`; by `os.posix_spawnp` with the caller's environment; with an environment without `GIT_CONFIG`. Then: with the caller's environment, when the caller has no `GIT_CONFIG`; with a log that cannot be written; and the same script under another name | the same watcher | the first four are each reported, for that reason; the fifth is counted as allowed; the sixth is reported; with a log that cannot be written the start fails; under another name nothing is watched |
 | `reststate._out` | `git -C <repository> config --get x.y` with `GIT_CONFIG` naming a file that sets `x.y` to another value | prints the value of the repository |
 
 - **GIVEN** the helpers as they are in the repository, and for the last row a repository that sets `x.y`
 - **WHEN** the check of the row runs
 - **THEN** it is as the last column says
 
-The watcher checks what a process was given, not how the code that starts it reads. It does not cover a path of the helpers that no scenario of the two suites runs, or a process started without the interpreter knowing (`ctypes` calling the C library); its header says so, and no text of the plugin SHALL say that it finds every way of starting a process.
+The watcher checks what a process was given, not how the code that starts it reads. It does not cover a path of the helpers that no scenario of the two suites runs, the code of a helper that a test runs under another script name or imports into a process of its own, or a process started without an audit event (`ctypes` calling the C library; the spawn and forkserver ways of `multiprocessing`); its header says so, and no text of the plugin SHALL say that it finds every way of starting a process.
 
 ---
 ### Requirement: The commands of one rest run do not overlap
