@@ -1559,7 +1559,7 @@ done
 - Pre-filing: similar findings MAY be merged (e.g. same function with multiple problems → one issue)
 - Body references verify report comment URL for source provenance
 
-**Audit trail target**: `### Follow-up Findings Filed (v2.72.0+ #148)`，**另貼一則獨立 comment**，第一行就是這個標題，不編輯 verify report：`/idd-all` 不讀貼出後被改過的報告（#392 verify r7）。
+**Audit trail target**: `### Follow-up Findings Filed`（v2.72.0 起；標題本身不帶版本與 issue 號，canonical §4.1），**另貼一則獨立 comment**，第一行就是這個標題，不編輯 verify report：`/idd-all` 不讀貼出後被改過的報告（#392 verify r7）。
 
 **Default behavior (v2.72.0+)**: File by default per canonical Section 1.1. Skip requires 3-category taxonomy per Section 1.4.
 
