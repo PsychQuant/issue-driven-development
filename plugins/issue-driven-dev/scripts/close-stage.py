@@ -583,14 +583,11 @@ def cmd_init(argv):
                     why = displaced_in(cwd0, n0, raw_flag(argv, "--rest-token"))
             except Busy as exc:
                 why = str(exc)
-            except Stop as exc:   # the lock cannot be opened: whose the run is cannot be checked
-                if token_given(raw_flag(argv, "--rest-token")):   # the session of a rest run: the issue is recorded as stopped
+            except Stop as exc:   # the lock cannot be opened: the decision is read without it, and nothing is written
+                if not displaced_in(cwd0, n0, raw_flag(argv, "--rest-token")):   # the token of the run, or no run has this place
                     print(f"close-stage: {exc} — no run state is written", file=sys.stderr)
                     return 3
-                if not reststate.state_there(at):   # that run is known to have ended
-                    print(f"close-stage: {exc} — no run state is written", file=sys.stderr)
-                    return 3
-                why = str(exc)   # without a token: 4, as when the lock is held — this invocation does not go on here (#681)
+                why = str(exc)   # 4, as when the lock is held — this invocation does not go on here (#681)
             if why:
                 print(f"close-stage: {why} — no run state is written; {ended_here(n0, raw_flag(argv, '--rest-token'))}",
                       file=sys.stderr)
@@ -668,7 +665,7 @@ def cmd_init(argv):
     except Stop as exc:
         print(f"close-stage: {exc}", file=sys.stderr)
         # at the place of a rest run that has not ended, and without a token: as above (#681)
-        return 4 if at and reststate.state_there(at) else 3
+        return 4 if at and displaced_in(cwd, n, None) else 3
 
 
 def raw_flag(argv, flag):
@@ -1971,11 +1968,14 @@ def cmd_run(argv):
                 # The result of an earlier call: a merge this run answered (answered again), a merge that may have
                 # happened (settled by GitHub, of any run of the issue), or anything else (removed when the one rule of
                 # removal allows it: a result that may record a merge is never removed unsettled).
+                was = result_kind(cwd, n)
                 earlier = earlier_merge(cwd, n, repo, (rec or {}).get("run_id"))
                 if earlier is None or earlier[0] == "settled":
-                    try:
-                        if os.path.exists(result_path(cwd, n)) and (earlier is not None or removable(cwd, n)):
-                            os.unlink(result_path(cwd, n))
+                    try:   # looked at again under the lock of the issue: a result written since it was read stays (#668)
+                        if os.path.exists(result_path(cwd, n)):
+                            with state_lock(cwd, n):
+                                if result_kind(cwd, n) == was and (earlier is not None or removable(cwd, n)):
+                                    os.unlink(result_path(cwd, n))
                     except (OSError, Stop):
                         pass
                     earlier = None
@@ -2084,10 +2084,30 @@ def cmd_run(argv):
 def keep_the_branch(cwd, n, asked):
     """Write into the run of the issue that its branch is kept, when this call asks for it. The other way round the record
     stays as it is: a branch that either call asked to keep is not deleted (#668)."""
-    st = the_record(cwd, int(n))
-    if asked == "keep" and st and st.get("merged_branch") != "keep":
+    if asked == "keep":
         with state_lock(cwd, n):
-            write_state(cwd, n, dict(st, merged_branch="keep"))
+            keep_the_branch_locked(cwd, n)
+
+
+def keep_the_branch_locked(cwd, n):
+    """keep_the_branch for a caller that holds the lock of the issue: the record is read under it, so that no newer one
+    is written over."""
+    st = the_record(cwd, int(n))
+    if st and st.get("merged_branch") != "keep":
+        write_state(cwd, n, dict(st, merged_branch="keep"))
+
+
+def settle_into(cwd, n, seen, found, asked):
+    """Write the merged result `found` over the result that was read (`seen`: its kind and content), and the branch to keep
+    when this call asks for it, all under the lock of the issue. False, and nothing written, when another command changed
+    the result or the run of the issue since: `seen` holds the run as well (#668)."""
+    with state_lock(cwd, n):
+        if (*result_kind(cwd, n), the_record(cwd, int(n))) != seen:
+            return False
+        if asked == "keep":
+            keep_the_branch_locked(cwd, n)
+        write_result_atomic(cwd, n, found)
+        return True
 
 
 def cmd_settle(argv):
@@ -2111,6 +2131,9 @@ def cmd_settle(argv):
                      "[--merged-branch delete|keep]")
     cwd, repo, n, token = os.path.realpath(a["--cwd"]), a["--repo"], a["--issue"], a.get("--rest-token")
 
+    changed = ("the result or the run here was changed by another command while the pull request was read: everything is "
+               "kept — settle it again")
+
     def answer(status, code=0, **more):
         print(json.dumps(dict({"status": status}, **more), ensure_ascii=False))
         return code
@@ -2122,7 +2145,8 @@ def cmd_settle(argv):
             if why:
                 print(f"close-stage: {why} — nothing is settled; {ended_here(n, token)}", file=sys.stderr)
                 return 4
-            kind, prior = result_kind(cwd, n)
+            seen = (*result_kind(cwd, n), the_record(cwd, int(n)))
+            kind, prior, rec = seen
             mine = mine_of(token)
             if kind in ("none", "other"):
                 return answer("none")
@@ -2139,22 +2163,21 @@ def cmd_settle(argv):
                                                    claim="other", issue_state=state))
                 found = dict(prior, answered_to=mine, taken_from=prior.get("answered_to", ""), closes=True, claim="mine")
             else:
-                word, found = earlier_merge(cwd, n, repo, (the_record(cwd, int(n)) or {}).get("run_id")) or ("settled", None)
+                word, found = earlier_merge(cwd, n, repo, (rec or {}).get("run_id")) or ("settled", None)
                 if word == "unknown":
                     return answer("unsettled", 3, reason=found)
                 if word == "settled":
                     with state_lock(cwd, n):
-                        if result_kind(cwd, n) != (kind, prior):   # another close stage wrote one while GitHub was read
-                            return answer("unsettled", 3, reason="the result here was changed by another command while the "
-                                          "pull request was read: everything is kept — settle it again")
+                        if (*result_kind(cwd, n), the_record(cwd, int(n))) != seen:   # changed while GitHub was read
+                            return answer("unsettled", 3, reason=changed)
                         for path in (result_path(cwd, n), state_path(cwd, n)):
                             if os.path.lexists(path):
                                 os.unlink(path)
                     return answer("not-merged", pr=prior.get("pr"))
                 found = dict(found, answered_to=mine, closes=True, claim="mine")
             try:
-                keep_the_branch(cwd, n, a.get("--merged-branch"))
-                write_result(cwd, n, found)
+                if not settle_into(cwd, n, seen, found, a.get("--merged-branch")):
+                    return answer("unsettled", 3, reason=changed)
             except (OSError, Stop) as exc:   # merged all the same; nobody holds the close (as run answers it, r16 #7)
                 found = dict(found, result_file=f"not written: {exc}", closes=False, claim="unwritten")
             return answer("merged", **{k: v for k, v in found.items() if k != "status"})

@@ -200,13 +200,15 @@ def premise(comments):
             continue
         if mark:
             fence = mark.group(1)
+            if inside:
+                sections[-1].append(line)   # the section begins with a code block, not with the score
             continue
         if re.match(r"^#{1,3} ", line):
             inside = line.strip() == "### Premise"
             if inside:
                 sections.append([])
         elif inside and line.strip():
-            sections[-1].append(line.strip())
+            sections[-1].append(line.rstrip())   # not stripped in front: an indented line is code
     if len(sections) != 1 or not sections[0]:
         return None
     found = PREMISE_LINE.match(sections[0][0])

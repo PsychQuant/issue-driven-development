@@ -34,7 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that ended (#669).** `close-stage.py push` checked the token and the directory but not whether the work was still
   going on: after `record` or `stop` it still pushed the branch and opened the pull request. It now exits 3 then.
   When the state folder of a run could not be searched, commands without a token went on as after a run that ended,
-  and could write in a directory that run still held; they are refused now and say why. `push` without `--rest-token`
+  and could write in a directory that run still held; they are refused now. `push` without `--rest-token`
   exits 4, as with `none`.
 
 - **A merge whose session stopped before it closed the issue can be closed by the session that takes the run over, and a

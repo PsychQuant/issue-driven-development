@@ -354,17 +354,17 @@ D = "## Diagnosis\n\n### Type\nbug\n\n"; L = "- **Premise**: 2 — ok\n"
 def said(body, assoc="OWNER", more=()):
     return intent.premise([{"assoc": assoc, "body": body}, *more])
 print(said(D + "### Premise\n" + L), said(D + "### Premise\n\n" + L), said(D + "```\n### Premise\n" + L + "```\n"),
-      said(D + "```\nx\n```~\n### Premise\n" + L + "```\n"), said(D + "### Premise\n" + L + "\n### Premise\n" + L), said(D + "### Premise\n- **Premise**: 7 — ok\n"),
+      said(D + "### Premise\n    " + L), said(D + "### Premise\n```\nx\n```\n" + L), said(D + "```\nx\n```~\n### Premise\n" + L + "```\n"), said(D + "### Premise\n" + L + "\n### Premise\n" + L), said(D + "### Premise\n- **Premise**: 7 — ok\n"),
       said(D + "### Premise\n- **Premise**: 2 —\n"), said(D + "### Premise\n\n### Impact\n" + L), said(D + "### Premise\n" + L, "NONE"),
       said(D + "### Premise\n" + L, more=[{"assoc": "OWNER", "body": D + "### Premise\n- **Premise**: 5 — gone\n"}]), sep="|")
 PREMISE_PY
 )
 assert_eq "premise: read from the newest trusted Diagnosis, one section outside a fence, score and reason both there" \
-  "(2, 'ok')|(2, 'ok')|None|None|None|None|None|None|None|(5, 'gone')" "$OUT"
+  "(2, 'ok')|(2, 'ok')|None|None|None|None|None|None|None|None|None|(5, 'gone')" "$OUT"
 DIAG_SKILL="$PLUGIN/skills/idd-diagnose/SKILL.md"
 S25=$(awk '/^### Step 2.5: Premise check/{f=1; next} f&&/^### /{exit} f' "$DIAG_SKILL")
 assert_eq "skill: idd-diagnose Step 2.5 has one row for each score, 1 to 6" "1 2 3 4 5 6" "$(printf '%s\n' "$S25" | sed -n 's/^| \([0-9]\) |.*| .*|$/\1/p' | tr '\n' ' ' | sed 's/ $//')"
-assert_eq "skill: that step stands before the step that posts the report" "2.5 3" "$(sed -n 's/^### Step \(2\.5\|3\): .*/\1/p' "$DIAG_SKILL" | tr '\n' ' ' | sed 's/ $//')"
+assert_eq "skill: that step stands before the step that posts the report" "2.5 3" "$(sed -E -n 's/^### Step (2\.5|3): .*/\1/p' "$DIAG_SKILL" | tr '\n' ' ' | sed 's/ $//')"
 assert_eq "skill: the line of the report template, filled in, is one the function reads" "(4, 'a reason')" "$(
   sed -n 's/^- \*\*Premise\*\*: {1-6} — {.*}$/- **Premise**: 4 — a reason/p' "$DIAG_SKILL" | python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import intent; print(intent.premise([{"assoc": "OWNER", "body": "## Diagnosis\n\n### Premise\n" + sys.stdin.read()}]))' "$PLUGIN/scripts/lib")"
 S4=$(awk '/^4\. /{f=1} /^5\. 記下/{exit} f' "$SKILL")
@@ -1633,7 +1633,7 @@ for row in "holds goes" "taken refused" "recorded refused" "stopped refused" "re
         here|place|reset|next|where|stop) assert_exit "taken over ($what): $c with the token of the run exits 0" 0 "$rc" ;;
         init) if [ "$what" != idle ]; then assert_exit "taken over ($what): init with the token of the run exits 0" 0 "$rc"
               else   # idle: the review flag of a run quiet for 24 hours is not read (requirement "A rest run keeps its review flag")
-                assert_true "taken over (idle): init with the token of the run exits with a code other than 0 and 4 (#670)" '[ "$rc" != 0 ] && [ "$rc" != 4 ]'
+                assert_exit "taken over (idle): init with the token of the run exits 64 (#670, #681)" 64 "$rc"
                 assert_grep "taken over (idle): and says that the run does not have #5 in flight (#670)" "does not have #5 in flight" "$(cat "$S/err")"
                 assert_eq "taken over (idle): and writes nothing (#670)" "$before" "$(fp)"
               fi ;;
@@ -1689,6 +1689,11 @@ init no "$D" none > /dev/null 2> "$S/err"; rc=$?
 assert_eq "init without a token, the lock cannot be opened: exits 4, says to end the invocation, and changes nothing (#681)" "4|1|same" "$rc|$(grep -c 'end this invocation' "$S/err")|$([ "$(fp)" = "$before" ] && echo same)"
 init no "$D" "$T" "$(run_token)" > /dev/null 2> "$S/err"; rc=$?
 assert_eq "init with the token of the run, the lock cannot be opened: exits 3, and changes nothing (#681)" "3|same" "$rc|$([ "$(fp)" = "$before" ] && echo same)"
+
+row_setup "init-no-lock-replaced" replaced   # the run there now never handed #5 out: the directory is not that run's
+rm -f "$T/.claude/.idd/state/idd-all-rest.lock"; mkdir "$T/.claude/.idd/state/idd-all-rest.lock"; before=$(fp)
+init no "$D" none > /dev/null 2> "$S/err"; rc=$?
+assert_eq "init without a token, the lock cannot be opened and the run there did not hand #5 out: exits 3, and changes nothing (#681)" "3|same" "$rc|$([ "$(fp)" = "$before" ] && echo same)"
 
 # spec-example: idd-all-rest / another spelling of the directory of an issue is the same directory
 spelt() { # how → the directory of #5 spelt that way, or nothing when this system cannot spell it so
@@ -1878,8 +1883,10 @@ OUT=$(cd "$D" && env FAKE_GH_DIR="$G" CLAUDE_PLUGIN_ROOT="$PLUGIN" N=5 CWD="$D" 
   bash -c "$BLOCK07" 2>&1); rc=$?
 assert_eq "after a take-over the block of Step 0.7 settles the merge and hands its close to this session: exits 10, closes true" "10|true" "$rc|$(printf '%s\n' "$OUT" | sed -n 's/^Step 0.7 settle-merge (exit 0): //p' | jget closes)"
 assert_true "and the fake GitHub was asked for no merge by settle-merge or by run" '! grep -q "\"merge\"" "$G/calls.log"'
+assert_grep "skill: step 4 goes by the exit code of the whole block of Step 0.7, and sends 10 to the close" '區塊以 10 結束是先前的 session 已經合併，直接到 5c.1 結案' "$(cat "$SKILL")"
+assert_grep "skill: 5c.1 does not hand a take-over that failed back to the session that stopped" 'merged, but its close could not be taken over' "$(cat "$SKILL")"
 assert_grep "skill: 5c.1 says that closes true from settle-merge goes on to the close, as closes true from run does" '就照 `true` 做 5c.2 到 5c.4' "$(cat "$SKILL")"
-assert_grep "skill: 5c.1 settles a claim of another session in rest mode (#668)" 'settle-merge --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --rest-token "$TOKEN"' "$(cat "$SKILL")"
+assert_grep "skill: 5c.1 settles a claim of another session in rest mode, with the branch setting of this call (#668)" 'settle-merge --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --merged-branch "$MERGED_BRANCH" --rest-token "$TOKEN"' "$(cat "$SKILL")"
 
 # spec-example: idd-all-rest / a clean-up that cannot hold the lock of the issue removes nothing
 new lockfolder 5 9; begin; D=$(dir_of 5); init no > /dev/null 2>&1

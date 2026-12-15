@@ -3032,12 +3032,26 @@ open(gh, "w").write("#!/usr/bin/env python3\nimport os, sys\n"
                     f"os.execv(sys.executable, [sys.executable, {fake!r}, *sys.argv[1:]])\n")
 RACE_PY
 OUT=$(IDD_GH="$S/racing-gh" FAKE_GH_DIR="$S/gh" python3 "$CS" settle-merge --cwd "$C" --repo o/r --issue $N 2> "$S/err"); RC=$?
+assert_eq "settle-merge: and that case asked for no merge" "0" "$(calls_with '"pr", "merge"')"
 assert_eq "settle-merge: a result written while the pull request was read is not removed, nor its run" "3|unsettled|merged|idd-all-result-7.json idd-all-run-7.json " "$RC|$(printf '%s' "$OUT" | field status)|$(field status < "$C/.claude/.idd/state/idd-all-result-7.json")|$(left_of_7)"
+pr_scenario settle-raced-merged; pending_result; merged_earlier   # init records another run meanwhile, and GitHub says merged
+cp -p "$FAKE" "$S/racing-gh"
+python3 - "$S/racing-gh" "$C/.claude/.idd/state/idd-all-run-7.json" "$FAKE" <<'RACE_PY'
+import sys
+gh, run, fake = sys.argv[1:4]
+open(gh, "w").write("#!/usr/bin/env python3\nimport json, os, sys\n"
+                    f"s = json.load(open({run!r})); s['run_id'] = 'f' * 16; json.dump(s, open({run!r}, 'w'))\n"
+                    f"os.execv(sys.executable, [sys.executable, {fake!r}, *sys.argv[1:]])\n")
+RACE_PY
+OUT=$(IDD_GH="$S/racing-gh" FAKE_GH_DIR="$S/gh" python3 "$CS" settle-merge --cwd "$C" --repo o/r --issue $N --merged-branch keep 2> "$S/err"); RC=$?
+assert_eq "settle-merge: a run recorded while the pull request was read is not written over, nor is the result" "3|unsettled|merge-unconfirmed|ffffffffffffffff|delete" \
+  "$RC|$(printf '%s' "$OUT" | field status)|$(field status < "$C/.claude/.idd/state/idd-all-result-7.json")|$(field run_id < "$C/.claude/.idd/state/idd-all-run-7.json")|$(field merged_branch < "$C/.claude/.idd/state/idd-all-run-7.json")"
 pr_scenario settle-unread; pending_result; cp "$C/.claude/.idd/state/idd-all-result-7.json" "$S/res-before.json"; echo 1 > "$S/gh/earlier-pr.rc"
 assert_eq "settle-merge: the pull request cannot be read: unsettled, exit 3" "3|unsettled|<missing>" "$(settle_case)"
 assert_true "settle-merge: and the result and the run are kept" 'cmp -s "$S/res-before.json" "$C/.claude/.idd/state/idd-all-result-7.json" && [ -f "$C/.claude/.idd/state/idd-all-run-7.json" ]'
 pr_scenario settle-none
 assert_eq "settle-merge: no result: none" "0|none|<missing>" "$(settle_case)"
+assert_eq "settle-merge: no result: and no pull request is read" "0" "$(calls_with '"pr", "view"')"
 assert_eq "settle-merge: and the run is kept" "idd-all-run-7.json " "$(left_of_7)"
 pr_scenario kept-reset-unreadable; printf 'not json' > "$C/.claude/.idd/state/idd-all-result-7.json"
 python3 "$CS" reset --cwd "$C" --issue $N > /dev/null 2>&1
