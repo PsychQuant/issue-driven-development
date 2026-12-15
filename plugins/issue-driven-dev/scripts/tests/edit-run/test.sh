@@ -52,16 +52,17 @@ assert_file_exists "this suite has a timeout file" "$LIMIT_FILE"
 LIMIT_SECS="$(tr -cd '0-9' < "$LIMIT_FILE" 2>/dev/null)"
 assert_eq "the file holds one number and nothing else (the aggregator keeps every digit it finds)" "${LIMIT_SECS:-no number}" "$(cat "$LIMIT_FILE" 2>/dev/null)"
 require "this suite's limit is within the bounds" limit_in_bounds "${LIMIT_SECS:-0}"
-# The aggregator applies the file. The stand-in suite must not carry the name of a real suite: the aggregator
-# names each suite's log after the suite alone, so a stand-in called edit-run empties the log of this very run (#518).
+# The aggregator applies the file. The stand-in suite does not carry the name of a real suite. The aggregator used
+# to name each suite's log after the suite alone, so a stand-in called edit-run emptied the log of this very run;
+# since #518 each run has a log directory of its own, and the distinct name is kept only to read the output easily.
 STANDIN="er-limit"
 [ ! -e "$HERE/../$STANDIN" ]
 assert_exit "the stand-in suite's name is not the name of a real suite" 0 $?
 # The nested runs work inside $WORK, below the EXIT trap set above. TERM and HUP interrupt this suite at once, and
 # bash runs that trap on the way out. INT (Ctrl-C included) does not interrupt it while a nested run is going: the
 # suite runs to its end and the trap runs then (measured with bash 5.3 and 3.2, #529). Either way the sandbox is
-# removed with the rest of $WORK (#519). Nothing else is cleaned up:
-# the log the aggregator writes under /tmp for the stand-in suite stays (#518), and when the signal reaches this
+# removed with the rest of $WORK (#519). The nested aggregator's log directory is made inside the sandbox too (TMPDIR
+# below, #518), so it goes with it. When the signal reaches this
 # shell alone the nested aggregator is not stopped; it runs on until its stand-in suite ends, 3 s after it started.
 LIMIT_SB="$WORK/limit"; mkdir -p "$LIMIT_SB"
 # limit_run <sandbox name> <timeout file to copy in, or ''> → the aggregator's exit code; its output is in <sandbox>/out.
@@ -71,7 +72,7 @@ limit_run() {
   mkdir -p "$sb/tests/$STANDIN"
   printf '#!/usr/bin/env bash\nsleep 3\n' > "$sb/tests/$STANDIN/test.sh"
   [ -n "$2" ] && cp "$2" "$sb/tests/$STANDIN/timeout"
-  IDD_TESTS_DIR="$sb/tests" IDD_SUITE_TIMEOUT=1 bash "$PLUGIN/scripts/run-all-tests.sh" > "$sb/out" 2>&1
+  TMPDIR="$sb" IDD_TESTS_DIR="$sb/tests" IDD_SUITE_TIMEOUT=1 bash "$PLUGIN/scripts/run-all-tests.sh" > "$sb/out" 2>&1
 }
 # limit_applied <check name> <sandbox name> <timeout file or ''> → passes when the aggregator exits 0. When it does
 # not, the failure line carries its exit code and the end of its output, so the reason can be read off the log (#519).
