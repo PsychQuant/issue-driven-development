@@ -1513,6 +1513,8 @@ A helper cannot see an edit that the model makes, with its own tools, to a file 
 
 Before it reads anything, `start` SHALL ask git whether `.claude/worktrees/` would be ignored at the top of the repository. When git would not ignore it, `start` SHALL add the rule through the plugin's writer for local runtime paths and ask again; when git still would not ignore it, `start` SHALL exit with code 3 and a reason line that names the folder.
 
+No process that `rest-queue.py` or `close-stage.py` starts SHALL get `GIT_CONFIG` from the environment of the caller (#667): `git config` takes it for the file it reads and writes, so a write meant for the repository of the existing-work check, for the clone of an issue, or for the clone the close stage cleans up would go to that file instead, and a read would read only it. Every call of these two helpers, and of the modules of `lib/` they import, that starts a process SHALL pass the environment that `child_env` of `lib/ghread.py` or `git_env` of `lib/reststate.py` returns; both drop `GIT_CONFIG`. For the close stage of a run that names its issue, the requirement "The close stage gives no process GIT_CONFIG" of capability `idd-pr-hitl-modes` states the same. Other variables of git's environment that move a write (`GIT_DIR` and the other location variables) are not part of this rule: `start` refuses them (requirement "What a rest run does not guard against"), and the close stage of a named run does not yet (#675).
+
 #### Scenario: a run changes nothing in the working tree it was started in
 
 - **WHEN** a rest run handed out two issues, recorded one as closed and one as stopped, and ended with `report`
@@ -1557,9 +1559,10 @@ Before it reads anything, `start` SHALL ask git whether `.claude/worktrees/` wou
 
 
 <!-- @trace
-source: idd-478-fix12
-updated: 2026-11-22
+source: idd-667-fix1
+updated: 2026-12-07
 code:
+  - plugins/issue-driven-dev/scripts/lib/ghread.py
   - plugins/issue-driven-dev/skills/idd-all/SKILL.md
   - docs/workflows.md
   - plugins/issue-driven-dev/scripts/lib/reststate.py
@@ -1574,6 +1577,32 @@ tests:
   - plugins/issue-driven-dev/scripts/tests/rest-queue/lib.sh
   - plugins/issue-driven-dev/scripts/tests/rest-queue-sweep/test.sh
 -->
+
+##### Example: GIT_CONFIG does not move the writes of the helpers
+
+| with `GIT_CONFIG` naming | the command | afterwards |
+| --- | --- | --- |
+| the config file of the working tree `T` the run was started in, which has `user.name` and a fetch refspec of its own | `start`; then origin of `T` is set to another URL; then `next` | `start` leaves that file as it was, and so does `next`; `next` hands out #5; the repository of the existing-work check has the URL of origin the run stored at `start`, not the one `T` has now; the clone of #5 has the `user.name` of `T` |
+| a config file outside any repository | `git config --remove-section branch.x` in a repository, run by the `run_cmd` of `close-stage.py` | that file is as it was, and the section is gone from the repository |
+| a config file outside any repository whose `user.name` is not the one of `T` | `start`, then `next` | `next` hands out #5; the clone of #5 has the `user.name` of `T`, not the one of that file; that file is as it was |
+
+- **GIVEN** a repository at `T` with candidates #5 and #9, and `GIT_CONFIG` naming the file of the first column
+- **WHEN** the command of the row runs
+- **THEN** it is as the last column says
+
+##### Example: every process the helpers start goes without GIT_CONFIG
+
+| what is checked | how | afterwards |
+| --- | --- | --- |
+| every process `rest-queue.py` and `close-stage.py`, run as their own scripts, start while the rest-queue and close-stage suites run them | watched as it happens: `scripts/tests/spawn-audit/sitecustomize.py` adds an audit hook to the two helpers, which writes one line for each process they start, and gives a helper whose caller has no `GIT_CONFIG` one in its own environment | each was given an environment of its own, and none has `GIT_CONFIG`; none was started in a way that takes no environment (`os.system`, a fork); the log can be read, and the rest-queue suite saw starts of both helpers |
+| a script named `rest-queue.py` that starts a process, with `GIT_CONFIG` set in its caller: with no environment given; with the caller's environment; by `os.system`; by `os.posix_spawnp` with the caller's environment; with an environment without `GIT_CONFIG`. Then: with the caller's environment, when the caller has no `GIT_CONFIG`; with a log that cannot be written; and the same script under another name | the same watcher | the first four are each reported, for that reason; the fifth is counted as allowed; the sixth is reported; with a log that cannot be written the start fails; under another name nothing is watched |
+| `reststate._out` | `git -C <repository> config --get x.y` with `GIT_CONFIG` naming a file that sets `x.y` to another value | prints the value of the repository |
+
+- **GIVEN** the helpers as they are in the repository, and for the last row a repository that sets `x.y`
+- **WHEN** the check of the row runs
+- **THEN** it is as the last column says
+
+The watcher checks what a process was given, not how the code that starts it reads. It does not cover a path of the helpers that no scenario of the two suites runs, the code of a helper that a test runs under another script name or imports into a process of its own, or a process started without an audit event (`ctypes` calling the C library; the spawn and forkserver ways of `multiprocessing`); its header says so, and no text of the plugin SHALL say that it finds every way of starting a process.
 
 ---
 ### Requirement: The commands of one rest run do not overlap

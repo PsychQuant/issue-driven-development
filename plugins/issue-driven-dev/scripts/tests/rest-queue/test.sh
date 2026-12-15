@@ -1974,6 +1974,85 @@ for k in $(seq 1 "$STEPS"); do
 done
 assert_eq "a next ended after the move: such a point was found" "yes" "$FOUND"
 
+# spec-example: idd-all-rest / GIT_CONFIG does not move the writes of the helpers
+new git-config-env 5 9
+git -C "$T" config user.name "Tester At T"; git -C "$T" config remote.origin.fetch "+refs/heads/main:refs/remotes/origin/main"
+cp "$T/.git/config" "$S/t-config-before"
+GIT_CONFIG="$T/.git/config" run start --path PR --review no > /dev/null 2>&1
+assert_true "GIT_CONFIG at the config of T: start leaves that file as it was (#667)" 'cmp -s "$S/t-config-before" "$T/.git/config"'
+# verify r2 #2: after start, origin of T names another repository, so the URL next uses is the one the run stored
+STORED=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["origin"])' "$(state_file)")
+git -C "$T" remote set-url origin "$S/moved.git"; cp "$T/.git/config" "$S/t-config-before"
+assert_true "GIT_CONFIG at the config of T: setup — origin of T is no longer the URL the run stored" '[ -n "$STORED" ] && [ "$(git -C "$T" remote get-url origin)" != "$STORED" ]'
+OUT=$(GIT_CONFIG="$T/.git/config" run next 2> /dev/null); rc=$?
+assert_eq "GIT_CONFIG at the config of T: next exits 0 and hands out #5 (verify r1 #1)" "0|5" "$rc|$(printf '%s' "$OUT" | jget next)"
+assert_true "GIT_CONFIG at the config of T: the clone of #5 is there" '[ -d "$(dir_of 5)/.git" ]'
+assert_true "GIT_CONFIG at the config of T: next leaves that file as it was (#667)" 'cmp -s "$S/t-config-before" "$T/.git/config"'
+assert_eq "GIT_CONFIG at the config of T: the repository of the existing-work check has the URL of origin the run stored" "$STORED" "$(git --git-dir "$T/.claude/.idd/state/rest-check.git" config --get remote.origin.url 2>/dev/null)"
+assert_eq "GIT_CONFIG at the config of T: the clone of #5 has user.name of T" "Tester At T" "$(git -C "$(dir_of 5)" config --get user.name 2>/dev/null)"
+printf '[branch "x"]\n\tremote = origin\n' > "$S/elsewhere.cfg"; cp "$S/elsewhere.cfg" "$S/elsewhere-before"
+git init -q "$S/clone2"; git -C "$S/clone2" config branch.x.remote origin
+GIT_CONFIG="$S/elsewhere.cfg" python3 - "$PLUGIN/scripts" "$S/clone2" <<'GHREAD_PY'
+import os, sys
+scripts, d = sys.argv[1:3]
+sys.path.insert(0, os.path.join(scripts, "lib"))
+import ghread   # the run_cmd of close-stage.py
+rc, out, err = ghread.run_cmd([ghread.GIT, "-C", d, "config", "--remove-section", "branch.x"])
+sys.exit(rc)
+GHREAD_PY
+assert_exit "GIT_CONFIG at another file: the git config write of the close stage succeeds" 0 "$?"
+assert_true "GIT_CONFIG at another file: a git config write of the close stage leaves that file as it was" 'cmp -s "$S/elsewhere-before" "$S/elsewhere.cfg"'
+# verify r4: the config of the clone can be read, and has no key and no header of the section, however the header is spelt
+assert_eq "GIT_CONFIG at another file: and removes the section from the clone, header included" "readable|0|0" \
+  "$(git -C "$S/clone2" config --local --list > /dev/null 2>&1 && echo readable || echo unreadable)|$(git -C "$S/clone2" config --local --get-regexp '^branch\.x\.' 2>/dev/null | grep -c .)|$(grep -c -i -E '^[[:space:]]*\[branch([[:space:]]+"x"[[:space:]]*|\.x[[:space:]]*)\]' "$(git -C "$S/clone2" rev-parse --path-format=absolute --git-path config)")"
+new git-config-read 5 9   # the read side (verify r1 #4): GIT_CONFIG names a file that has another user.name
+git -C "$T" config user.name "Tester At T"
+printf '[user]\n\tname = Someone Else\n' > "$S/other.cfg"; cp "$S/other.cfg" "$S/other-before"
+GIT_CONFIG="$S/other.cfg" run start --path PR --review no > /dev/null 2>&1
+OUT=$(GIT_CONFIG="$S/other.cfg" run next 2> /dev/null); rc=$?
+assert_eq "GIT_CONFIG at a file outside any repository: next exits 0 and hands out #5" "0|5" "$rc|$(printf '%s' "$OUT" | jget next)"
+assert_eq "GIT_CONFIG at a file outside any repository: the clone of #5 has the user.name of T, not the one of that file" "Tester At T" "$(git -C "$(dir_of 5)" config --get user.name 2>/dev/null)"
+assert_true "GIT_CONFIG at a file outside any repository: that file is as it was" 'cmp -s "$S/other-before" "$S/other.cfg"'
+
+# spec-example: idd-all-rest / every process the helpers start goes without GIT_CONFIG
+# Row 1 is checked at the end of this suite and of the close-stage suite (every start of the whole run); here: the
+# watcher itself. A script named as a helper that starts processes in the ways the row forbids gets a BAD line for each.
+new spawn-audit 5
+mkdir -p "$S/fake"; cat > "$S/fake/rest-queue.py" <<'FAKE_PY'
+import os, subprocess, sys
+kind = sys.argv[1]
+if kind == "none":
+    subprocess.run(["true"], check=True)
+elif kind == "inherited":
+    subprocess.run(["true"], env=dict(os.environ), check=True)
+elif kind == "system":
+    sys.exit(os.system("true"))
+elif kind == "spawn":
+    pid = os.posix_spawnp("true", ["true"], dict(os.environ))
+    sys.exit(os.waitpid(pid, 0)[1])
+elif kind == "filtered":
+    subprocess.run(["true"], env={k: v for k, v in os.environ.items() if k != "GIT_CONFIG"}, check=True)
+FAKE_PY
+cp "$S/fake/rest-queue.py" "$S/fake/other.py"
+audit_case() { # kind script → the lines the watcher wrote for that run, with GIT_CONFIG set in the caller
+  : > "$S/audit.log"; GIT_CONFIG="$S/x.cfg" IDD_SPAWN_AUDIT="$S/audit.log" python3 "$S/fake/$2" "$1" > /dev/null 2> "$S/audit.err" || echo "the script failed: $(tail -1 "$S/audit.err")"; cat "$S/audit.log"
+}
+assert_grep "the watcher: a start with no environment given is reported" "BAD rest-queue.py subprocess.Popen no environment given" "$(audit_case none rest-queue.py)"
+assert_grep "the watcher: a start whose environment has GIT_CONFIG is reported" "BAD rest-queue.py subprocess.Popen the environment has GIT_CONFIG" "$(audit_case inherited rest-queue.py)"
+assert_grep "the watcher: os.system is reported" "BAD rest-queue.py os.system" "$(audit_case system rest-queue.py)"
+assert_grep "the watcher: os.posix_spawn with GIT_CONFIG is reported" "BAD rest-queue.py os.posix_spawn the environment has GIT_CONFIG" "$(audit_case spawn rest-queue.py)"
+OUT=$(audit_case filtered rest-queue.py)
+assert_eq "the watcher: a start with an environment without GIT_CONFIG is allowed, and counted" "0|1" "$(printf '%s\n' "$OUT" | grep -c '^BAD ')|$(printf '%s\n' "$OUT" | grep -c '^OK rest-queue.py subprocess.Popen')"
+: > "$S/audit.log"; IDD_SPAWN_AUDIT="$S/audit.log" python3 "$S/fake/rest-queue.py" inherited > /dev/null 2>&1
+assert_grep "the watcher: the caller's environment passed on is reported also when the caller has no GIT_CONFIG (verify r5)" "BAD rest-queue.py subprocess.Popen the environment has GIT_CONFIG" "$(cat "$S/audit.log")"
+refute_grep_re "the watcher: every case above started its process and the process succeeded" "the script failed" "$(for k in none inherited system spawn filtered; do audit_case "$k" rest-queue.py; done)"
+GIT_CONFIG="$S/x.cfg" IDD_SPAWN_AUDIT="$S/no-folder/audit.log" python3 "$S/fake/rest-queue.py" filtered > /dev/null 2>&1; rc=$?
+assert_true "the watcher: when its line cannot be written the start fails, so a missing line is not read as a clean run" '[ "$rc" != 0 ]'
+assert_eq "the watcher: a script that is not one of the two helpers is not watched" "" "$(audit_case none other.py)"
+git init -q "$S/r3"; git -C "$S/r3" config x.y repo; printf '[x]\n\ty = elsewhere\n' > "$S/x.cfg"
+assert_eq "every process the helpers start: reststate._out with GIT_CONFIG at another file reads the repository's own value (verify r1 #6)" "repo" \
+  "$(GIT_CONFIG="$S/x.cfg" python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import reststate; print(reststate._out(["git", "-C", sys.argv[2], "config", "--get", "x.y"]))' "$PLUGIN/scripts/lib" "$S/r3")"
+
 # spec-example: idd-all-rest / init keeps the merge another session closes
 new init-keeps 5 9; begin; K=$(run_token); D=$(dir_of 5); init no > /dev/null 2>&1
 python3 -c 'import json,sys; sys.path.insert(0,sys.argv[3]); import reststate; json.dump({"status":"merged","pr":9,"answered_to":reststate.digest(sys.argv[2])},open(sys.argv[1],"w"))' "$D/.claude/.idd/state/idd-all-result-5.json" "$K" "$PLUGIN/scripts/lib"
@@ -2516,5 +2595,9 @@ assert_grep "skill: in rest mode pr_policy: ask is asked once, in the preflight 
 assert_grep "skill: the question is whether to start the run on the PR path" "要不要以 PR path 開始這次 run" "$PRE"
 assert_grep "skill: and direct-commit is not offered" "不提供 direct-commit" "$PRE"
 assert_grep "skill: Step 0.5 says rest does not resolve the path again for each issue" "不再重新解析 path 與 interaction" "$(grep -F '**rest mode（`## Rest mode`）**' "$SKILL")"
+
+# spec-example: idd-all-rest / every process the helpers start goes without GIT_CONFIG (row 1, this suite)
+assert_eq "every process rest-queue.py and close-stage.py started in this suite got an environment without GIT_CONFIG" "" "$(spawn_bad)"
+assert_true "and the watcher saw starts of both helpers (it was on)" '[ "$(spawn_ok rest-queue.py)" -ge 100 ] && [ "$(spawn_ok close-stage.py)" -ge 100 ]'
 
 print_summary "rest-queue"

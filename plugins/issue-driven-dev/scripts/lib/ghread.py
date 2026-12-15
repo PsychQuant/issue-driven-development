@@ -84,9 +84,22 @@ def ts(value):
         return 0
 
 
+# Variables of the caller's environment that no child process of the helpers gets (#667): `git config` takes
+# GIT_CONFIG for the file it reads and writes, so with it set a write meant for one repository (`git -C <repo>
+# config …`, `git --git-dir <repo> config …`) goes to that file instead, and a read reads only that file.
+CHILD_ENV_DROPPED = ("GIT_CONFIG",)
+
+
+def child_env(base=None):
+    """The environment for a process the helpers start: `base` (the process's own environment when None) without
+    the variables of CHILD_ENV_DROPPED. A new dict; `base` is not changed."""
+    return {k: v for k, v in (os.environ if base is None else base).items() if k not in CHILD_ENV_DROPPED}
+
+
 def run_cmd(cmd, cwd=None):
     try:
-        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              env=child_env())
     except OSError as exc:
         raise Stop(f"could not run {cmd[0]}: {exc.strerror or exc}")
     return proc.returncode, proc.stdout, proc.stderr

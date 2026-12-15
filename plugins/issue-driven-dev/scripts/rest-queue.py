@@ -91,7 +91,7 @@ import rendered  # noqa: E402  GitHub's rendering of a body
 import reststate  # noqa: E402  what a run state is: read here and by the close stage
 from reststate import STATE_NAME, STATE_TTL, STATE_VERSION  # noqa: E402
 from ghread import (TEST, Stop, can_write, gh_json, html_root, iso, issue_comments, latest_diagnosis,  # noqa: E402
-                    no_userinfo, now, origin_mismatch, parse_iso, ts)
+                    child_env, no_userinfo, now, origin_mismatch, parse_iso, ts)
 
 _STEPS = [0]
 
@@ -132,7 +132,7 @@ def run_cmd(cmd, cwd=None, env=None):
     stays one (a pipe read as text turns it into a line feed, and the name then names no file), and bytes that are
     not UTF-8 survive the way back to a path."""
     try:
-        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, env=env)
+        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, env=child_env(env))   # no GIT_CONFIG (#667)
     except OSError as exc:
         raise Stop(f"could not run {cmd[0]}: {exc.strerror or exc}")
     step()
@@ -816,7 +816,8 @@ def pinned_run(fd, cmd):
     """(exit code, stdout, stderr) of a command run in the folder that `fd` holds open: what it writes by its own
     directory lands in that folder, whatever is at the folder's path by then."""
     try:
-        proc = subprocess.run(cmd, capture_output=True, preexec_fn=lambda: os.fchdir(fd))   # fd is closed in the child after it
+        proc = subprocess.run(cmd, capture_output=True, env=child_env(),   # no GIT_CONFIG (#667)
+                              preexec_fn=lambda: os.fchdir(fd))   # fd is closed in the child after it
     except OSError as exc:
         raise Stop(f"could not run {cmd[0]}: {exc.strerror or exc}")
     step()
