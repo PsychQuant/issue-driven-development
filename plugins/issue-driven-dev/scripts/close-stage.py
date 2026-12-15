@@ -846,23 +846,22 @@ def cmd_push(argv):
     issue N (idd/N or idd/N-…), and only then `git push --no-follow-tags origin refs/heads/B:refs/heads/B` (that one ref
     and nothing else, r16 #6) and, with the pull request files, the pull request of B: the open one of this account from
     B is given the body, or one is opened with the title and the body. 0 when done (the URL of the pull request on a
-    line `pr: <url>`); 4 when the decision refuses or no token is given (left out, or `none`); 3 when a check, the push or the pull request fails. A change to the
+    line `pr: <url>`); 4 when the decision refuses or no token was given (the option left out included, #669); 3 when
+    the run does not have N in flight there or was stopped (#669), or a check, the push or the pull request fails. A change to the
     clone while this command runs, or between two commands, is what a rest run does not guard against (a18, a21)."""
     keys = {"--cwd": "value", "--repo": "value", "--issue": "value", "--branch": "value", "--rest-token": "value",
             "--base": "value", "--pr-title-file": "value", "--pr-body-file": "value"}
     a = parse(argv, keys)
     if a is None or not common_ok(a) or not a.get("--branch"):
-        return usage("push needs --cwd <dir> --repo owner/repo --issue <digits> --branch <name> --rest-token K "
+        return usage("push needs --cwd <dir> --repo owner/repo --issue <digits> --branch <name> [--rest-token K, exit 4 without it] "
                      "[--base <default branch> --pr-title-file <file> --pr-body-file <file>]")
     pr = [a.get(k) for k in ("--base", "--pr-title-file", "--pr-body-file")]
     if any(pr) and not all(pr):
         return usage("push: --base, --pr-title-file and --pr-body-file are given together, or not at all")
     n, branch = int(a["--issue"]), a["--branch"]
-    # A --rest-token that is left out is no token, like `none` (#669): the caller tells 4 (end this invocation, no
-    # cleanup, no record) from every other failure, and a usage error (64) is one of those.
-    a.setdefault("--rest-token", "none")
-    if not (token_given(a["--rest-token"]) and reststate.TOKEN_RE.match(a["--rest-token"])):
-        # the writer of a rest run only: a run that names an issue pushes with git push (r17 #4)
+    if not (token_given(a.get("--rest-token")) and reststate.TOKEN_RE.match(a["--rest-token"])):
+        # the writer of a rest run only: a run that names an issue pushes with git push (r17 #4). The option left out is
+        # the same refusal as none (#669): the skill reads 4 as "end this invocation", and 64 as a call to correct
         print("close-stage: push is the push of a rest issue and takes the token of its rest run (--rest-token K); "
               "none was given — not pushing; a run that names an issue pushes with git push", file=sys.stderr)
         return 4
@@ -876,6 +875,16 @@ def cmd_push(argv):
             if why:
                 print(f"close-stage: {why} — not pushing; {ended_here(n, a['--rest-token'])}", file=sys.stderr)
                 return 4
+            # #669: the token says whose directory this is; a new write to the remote also needs the work to be going on:
+            # the issue in flight in this directory, in a run that was not stopped. A directory the run recorded stays
+            # the run's (displaced_in), and nothing is pushed from it any more.
+            rest = reststate.run_at(root) if root else None
+            flight = flight_of(rest, n) if rest else None
+            if not flight or not at_dir(flight, cwd):
+                raise Stop(f"the rest run does not have #{n} in flight in this directory any more (it recorded the issue, "
+                           "or the run cannot be read): nothing of a recorded issue is pushed")
+            if rest.get("stop"):
+                raise Stop("the rest run was stopped (rest-queue.py stop): nothing is pushed after that")
             check_origin(cwd, a["--repo"])
             rc, out, err = run_cmd([GIT, "-C", cwd, "push", "--no-follow-tags", "--recurse-submodules=no",
                                     "--set-upstream", "origin",

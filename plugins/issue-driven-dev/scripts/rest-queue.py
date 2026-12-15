@@ -532,7 +532,7 @@ def read_state(cwd, repo=None):
     if kind == "none":
         return None, ""
     if kind != "ok":
-        return None, "it cannot be read (a symbolic link, or not JSON)"
+        return None, "it cannot be read (a symbolic link, not JSON, or in a folder this account cannot search)"
     if not reststate.usable(st, cwd):
         try:
             copied = not reststate.belongs(st, cwd)

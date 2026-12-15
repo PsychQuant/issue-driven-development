@@ -30,6 +30,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   This change does not reach `/idd-all #N`, which does not go through `start`: there the `git config` commands of the
   session still read and write the file `GIT_CONFIG` names.
 
+- **A rest run no longer pushes an issue it has finished with, and no longer takes a state it cannot look at for a run
+  that ended (#669).** `close-stage.py push` checked the token and the directory but not whether the work was still
+  going on: after `record` or `stop` it still pushed the branch and opened the pull request. It now exits 3 then.
+  When the state folder of a run could not be searched, commands without a token went on as after a run that ended,
+  and could write in a directory that run still held; they are refused now and say why. `push` without `--rest-token`
+  exits 4, as with `none`.
+
 ## [6.0.0] - 2026-12-07
 
 Ships #478 (BREAKING).

@@ -1919,15 +1919,48 @@ assert_exit "push: the title file without the body file: exits 64" 64 "$?"
 push_setup push-none
 python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token none > /dev/null 2>&1
 assert_eq "push without a token (none): exits 4, and origin does not have the branch (r17 #4)" "4|no" "$?|$(on_origin)"
-push_setup push-omitted
-python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x > /dev/null 2> "$S/err"
-assert_eq "push with --rest-token left out: exits 4 like none, not 64, and origin does not have the branch (#669)" "4|no" "$?|$(on_origin)"
-assert_grep "… and the reason says that no token was given" 'takes the token of its rest run' "$(cat "$S/err")"
-python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --rest-token none > /dev/null 2>&1
-assert_exit "push without --branch is still a usage error: exits 64" 64 "$?"
 push_setup push-none-ended; run report > /dev/null 2>&1   # the run ended: no hand-out holds the directory any more
 python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token none > /dev/null 2>&1
 assert_eq "push without a token after the run ended: exits 4, and origin does not have the branch (r17 #4)" "4|no" "$?|$(on_origin)"
+push_setup push-omitted   # #669: the option left out is the same refusal as none, not a usage error
+python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x > /dev/null 2> "$S/err"
+assert_eq "push with --rest-token left out: exits 4, and origin does not have the branch (#669)" "4|no" "$?|$(on_origin)"
+assert_output_grep "push with --rest-token left out: says that no token was given" "none was given" "$S/err"
+python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 > /dev/null 2>&1
+assert_exit "push with --rest-token and --branch left out: still a usage error (64)" 64 "$?"
+python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --rest-token none > /dev/null 2>&1
+assert_exit "push without --branch is still a usage error: exits 64" 64 "$?"
+# spec-example: idd-all-rest / the push of a rest issue needs the issue in flight in a run that goes on
+push_setup push-recorded; run record --issue 5 --reason x > /dev/null 2>&1; cp "$(state_file)" "$S/state-before"; : > "$G/calls.log"
+printf 't\n' > "$S/title"; printf 'b\n' > "$S/body"
+python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" --base main --pr-title-file "$S/title" --pr-body-file "$S/body" > /dev/null 2> "$S/err"
+assert_eq "push of an issue the run recorded, with the token of the run: exits 3, and origin does not have the branch (#669)" "3|no" "$?|$(on_origin)"
+assert_output_grep "push of an issue the run recorded: says the run does not have #5 in flight" "does not have #5 in flight" "$S/err"
+assert_true "push of an issue the run recorded: no pull request is opened or changed, and the run state is as it was" '! grep -qE "\"pr\", \"(create|edit)\"" "$G/calls.log" && cmp -s "$S/state-before" "$(state_file)"'
+push_setup push-stopped; run stop --reason x > /dev/null 2>&1; : > "$G/calls.log"
+python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" --base main --pr-title-file "$S/title" --pr-body-file "$S/body" > /dev/null 2> "$S/err"
+assert_eq "push of the issue in flight of a run that was stopped: exits 3, and origin does not have the branch (#669)" "3|no" "$?|$(on_origin)"
+assert_output_grep "push in a run that was stopped: says the run was stopped" "the rest run was stopped" "$S/err"
+assert_true "push in a run that was stopped: no pull request is opened or changed" '! grep -qE "\"pr\", \"(create|edit)\"" "$G/calls.log"'
+push_setup push-recorded-stopped; run record --issue 5 --reason x > /dev/null 2>&1; run stop --reason x > /dev/null 2>&1
+python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" > /dev/null 2>&1
+assert_eq "push of an issue the run recorded, in a run that was then stopped: exits 3, and origin does not have the branch (#669)" "3|no" "$?|$(on_origin)"
+# spec-example: idd-all-rest / a state folder that cannot be looked at is not a run that ended
+if [ "$(id -u)" = 0 ]; then
+  echo "  (skipped as root: a folder without search permission can still be searched — a state folder that cannot be looked at)"
+else
+  for c in init reset gate run place; do
+    row_setup "noperm-$c" holds; restore "noperm-$c"; WD="$D"; [ "$c" != run ] || unconfirmed_merge
+    find "$D" -path '*/.claude/.idd/state/*' -type f | LC_ALL=C sort | while IFS= read -r f; do printf '%s ' "$f"; shasum < "$f"; done > "$S/d-before"
+    chmod 000 "$T/.claude/.idd"
+    without "$c" > "$S/out" 2> "$S/err"; rc=$?
+    chmod 755 "$T/.claude/.idd"
+    find "$D" -path '*/.claude/.idd/state/*' -type f | LC_ALL=C sort | while IFS= read -r f; do printf '%s ' "$f"; shasum < "$f"; done > "$S/d-after"
+    assert_true "the state folder of the run cannot be looked at: $c without a token exits with a code other than 0 (#669)" '[ "$rc" != 0 ]'
+    assert_grep "the state folder of the run cannot be looked at: $c says so" "cannot be looked at" "$(cat "$S/out" "$S/err")"
+    assert_true "the state folder of the run cannot be looked at: $c changes nothing in the state folder of the directory of #5" 'cmp -s "$S/d-before" "$S/d-after"'
+  done
+fi
 assert_grep "skill: a merge whose claim could not be written is not handed to another session" '`claim` 是 `unwritten` 時傳 Phase 6 的那一行 `Stopped:`' "$(cat "$SKILL")"
 assert_grep "skill: Phase 5c says what to do when the claim could not be written" 'merged, but the claim of its close could not be written: run close-stage.py run here again' "$(cat "$SKILL")"
 # spec-example: idd-all-rest / a state that cannot be read, or a repository inside the directory
