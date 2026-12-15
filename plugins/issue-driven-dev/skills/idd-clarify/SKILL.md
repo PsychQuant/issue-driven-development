@@ -307,8 +307,21 @@ fi
 # NOTE (v2.74.1+, #137 verify R1 fix): naive `awk '/^### Clarity Surface/,/^### /'`
 # collapses on line 1 because start regex matches end regex (both `^### `),
 # losing all rows. Use flag-based pattern + drop GNU-only `head -n -1`.
-BLOCK=$(echo "$BODY" | awk '/^### Clarity Surface/{flag=1; print; next} flag && /^### /{flag=0} flag')
-ROW_LINES=$(echo "$BLOCK" | grep -E "^\| (terminology|ambiguity|missing-context|\(none\))" | head -n "$STATUS_ROW_IDX" | tail -n 1)
+# The block ends at the next heading of level 1–3, not only at the next `### `
+# (#322 defect 2): `## Current Status` follows the block in most bodies, and
+# stopping only on `### ` read on through it until some later `### `.
+BLOCK=$(echo "$BODY" | awk '/^### Clarity Surface/{flag=1; print; next} flag && /^(#|##|###) /{flag=0} flag')
+# Row N is the Nth data row of the table BY POSITION — the Nth `|` line after the
+# `|---|` separator (#343). It used to be the Nth row whose Type cell began with
+# one of `terminology|ambiguity|missing-context|(none)`. The Type cell is written
+# by a model from a template with nothing normalizing it, so `**Terminology —
+# …**` or a type outside the enum made every row "out of range" and left the
+# user no way to resolve it through this skill.
+ROW_LINES=$(echo "$BLOCK" | awk -v idx="$STATUS_ROW_IDX" '
+  !sep && /^\|[ :|-]+$/ { sep = 1; next }      # the |---|---| line: data rows start after it
+  sep && /^\|/ { if (++n == idx) { print; exit } next }
+  sep { exit }                                  # first non-table line: the table is over
+')
 
 [ -z "$ROW_LINES" ] && abort "Row index $STATUS_ROW_IDX out of range. Valid indices: 1..N (run /idd-clarify #$NUMBER without --status to see current rows)"
 
