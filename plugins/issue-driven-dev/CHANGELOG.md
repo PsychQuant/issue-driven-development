@@ -17,10 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   origin of its own yet; the clone of an issue did not get the `user.name` and `user.email` of the starting
   repository; and the clean-up of `close-stage.py delete-branch` removed the section of the run's branch from that
   file, when the file had one, and left the clone's. No process `rest-queue.py` or `close-stage.py` starts gets
-  `GIT_CONFIG` now. A test reads the source of both helpers and the `lib/` modules they import and reports what is
-  not on its lists of allowed forms: which modules are imported, and how `os`, `subprocess`, `sys` and `getattr` are
-  used. It reads the source and does not run it, so it does not find every way of starting a process: `ctypes`,
-  modules outside `lib/`, and names built at run time in a form it does not list are not covered.
+  `GIT_CONFIG` now. The rest-queue and close-stage test suites watch every process the two helpers start while
+  they run (an audit hook, `scripts/tests/spawn-audit/sitecustomize.py`) and fail when one is given no environment
+  of its own or one that has `GIT_CONFIG`. This covers the paths the suites run, not a process started through
+  `ctypes`.
 
 ## [6.0.0] - 2026-12-07
 

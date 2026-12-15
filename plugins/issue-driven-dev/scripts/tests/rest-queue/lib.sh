@@ -8,6 +8,11 @@ SKILL="$PLUGIN/skills/idd-all/SKILL.md"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/idd-rest-queue-test.XXXXXX")
 trap '/bin/chmod -R u+rwX "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT   # a test may leave a folder that cannot be listed
 export IDD_CLOSE_STAGE_TEST=1 IDD_GH="$RQT/fake-gh.py"
+# Every process the two helpers start in this suite is watched (../spawn-audit/sitecustomize.py, #667): the log gets one
+# line for each, and the suite ends by reading it. Python finds the watcher on PYTHONPATH when a helper starts.
+export IDD_SPAWN_AUDIT="$WORK/spawn-audit.log" PYTHONPATH="$RQT/../spawn-audit${PYTHONPATH:+:$PYTHONPATH}"
+spawn_bad() { grep '^BAD ' "$IDD_SPAWN_AUDIT" 2> /dev/null | LC_ALL=C sort | uniq -c; }           # the starts that were not allowed, counted
+spawn_ok() { grep -c "^OK ${1:-}" "$IDD_SPAWN_AUDIT" 2> /dev/null || true; }                       # [helper] → how many allowed starts were seen
 # git in the scenarios reads no configuration of this machine: hooks, signing and templates there cannot change a result
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
   GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid

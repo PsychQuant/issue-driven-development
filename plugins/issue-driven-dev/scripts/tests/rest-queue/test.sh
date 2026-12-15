@@ -1991,10 +1991,14 @@ import os, sys
 scripts, d = sys.argv[1:3]
 sys.path.insert(0, os.path.join(scripts, "lib"))
 import ghread   # the run_cmd of close-stage.py
-ghread.run_cmd([ghread.GIT, "-C", d, "config", "--remove-section", "branch.x"])
+rc, out, err = ghread.run_cmd([ghread.GIT, "-C", d, "config", "--remove-section", "branch.x"])
+sys.exit(rc)
 GHREAD_PY
+assert_exit "GIT_CONFIG at another file: the git config write of the close stage succeeds" 0 "$?"
 assert_true "GIT_CONFIG at another file: a git config write of the close stage leaves that file as it was" 'cmp -s "$S/elsewhere-before" "$S/elsewhere.cfg"'
-assert_eq "GIT_CONFIG at another file: and removes the section from the clone" "none" "$(git -C "$S/clone2" config --get branch.x.remote 2>/dev/null || echo none)"
+# verify r4: the config of the clone can be read, and has no key and no header of the section, however the header is spelt
+assert_eq "GIT_CONFIG at another file: and removes the section from the clone, header included" "readable|0|0" \
+  "$(git -C "$S/clone2" config --local --list > /dev/null 2>&1 && echo readable || echo unreadable)|$(git -C "$S/clone2" config --local --get-regexp '^branch\.x\.' 2>/dev/null | grep -c .)|$(grep -c -E '^[[:space:]]*\[branch[[:space:]]+"x"[[:space:]]*\]' "$(git -C "$S/clone2" rev-parse --path-format=absolute --git-path config)")"
 new git-config-read 5 9   # the read side (verify r1 #4): GIT_CONFIG names a file that has another user.name
 git -C "$T" config user.name "Tester At T"
 printf '[user]\n\tname = Someone Else\n' > "$S/other.cfg"; cp "$S/other.cfg" "$S/other-before"
@@ -2005,47 +2009,34 @@ assert_eq "GIT_CONFIG at a file outside any repository: the clone of #5 has the 
 assert_true "GIT_CONFIG at a file outside any repository: that file is as it was" 'cmp -s "$S/other-before" "$S/other.cfg"'
 
 # spec-example: idd-all-rest / every process the helpers start goes without GIT_CONFIG
-new spawn-sites 5
-# The scan is spawn_scan.py (its header has the closed list of what is allowed). Its stderr is kept apart from its
-# lines, so a warning of the interpreter is not read as a place that is not allowed (verify r2 #7).
-python3 "$HERE/spawn_scan.py" "$PLUGIN/scripts" > "$S/spawn-sites" 2> "$S/spawn-err"; rc=$?
-assert_eq "every process the helpers start: the scan ran" "0|" "$rc|$(cat "$S/spawn-err")"
-assert_true "every process the helpers start: the scan read rest-queue.py, close-stage.py and their lib modules, and found the calls" 'awk "/^modules/{ok = (\$2 >= 4 && \$4 >= 4)} END{exit !ok}" "$S/spawn-sites"'
-assert_eq "every process the helpers start: each call passes env=child_env(...) of lib/ghread.py or env=git_env() of lib/reststate.py, and no process starts another way (verify r1 #5, r2 #1)" "" "$(grep -v '^modules' "$S/spawn-sites")"
-# The scan fails closed (verify r2 #1, #5): each of these ways of starting a process, put into a copy of the helpers,
-# is reported. file|the lines appended to it
-spawn_case() { # label file lines reason → the scan of a copy of scripts/ with the lines appended to that file reports a
-  # place for that reason (a fixed string): a case does not pass because another rule fired (verify r3)
-  rm -rf "$S/scripts-copy"; cp -R "$PLUGIN/scripts" "$S/scripts-copy"; rm -rf "$S/scripts-copy/tests"
-  printf '%b\n' "$3" >> "$S/scripts-copy/$2"
-  python3 "$HERE/spawn_scan.py" "$S/scripts-copy" > "$S/spawn-case" 2> "$S/spawn-case-err"
-  SPAWN_WHY=$4   # assert_true evaluates its condition inside its own function: the reason goes by a variable
-  assert_true "the scan reports: $1 ($4)" 'grep "^BAD " "$S/spawn-case" | grep -qF -- "$SPAWN_WHY" && [ ! -s "$S/spawn-case-err" ]'
+# Row 1 is checked at the end of this suite and of the close-stage suite (every start of the whole run); here: the
+# watcher itself. A script named as a helper that starts processes in the ways the row forbids gets a BAD line for each.
+new spawn-audit 5
+mkdir -p "$S/fake"; cat > "$S/fake/rest-queue.py" <<'FAKE_PY'
+import os, subprocess, sys
+kind = sys.argv[1]
+if kind == "none":
+    subprocess.run(["true"])
+elif kind == "inherited":
+    subprocess.run(["true"], env=dict(os.environ))
+elif kind == "system":
+    os.system("true")
+elif kind == "spawn":
+    os.posix_spawn("/usr/bin/true", ["true"], dict(os.environ))
+elif kind == "filtered":
+    subprocess.run(["true"], env={k: v for k, v in os.environ.items() if k != "GIT_CONFIG"})
+FAKE_PY
+cp "$S/fake/rest-queue.py" "$S/fake/other.py"
+audit_case() { # kind script → the lines the watcher wrote for that run, with GIT_CONFIG set in the caller
+  : > "$S/audit.log"; GIT_CONFIG="$S/x.cfg" IDD_SPAWN_AUDIT="$S/audit.log" python3 "$S/fake/$2" "$1" > /dev/null 2>&1; cat "$S/audit.log"
 }
-spawn_case "os under another name" lib/reststate.py 'import os as _o\n_o.system("true")' "imports os as _o"
-spawn_case "os imported from a module of lib/ under another name" rest-queue.py 'from ghread import os as o2\no2.system("true")' "imports os from ghread as o2"
-spawn_case "subprocess under another name" lib/reststate.py 'sp = subprocess\nsp.run(["true"], env=git_env())' "uses the name subprocess other than as subprocess.<name>"
-spawn_case "subprocess imported from a module of lib/ under another name" rest-queue.py 'from ghread import subprocess as sp\nsp.run(["true"])' "imports subprocess from ghread as sp"
-spawn_case "subprocess reached through a module of lib/" rest-queue.py 'reststate.subprocess.run(["true"])' "reaches a module through the attribute .subprocess"
-spawn_case "a function of subprocess under another name" lib/reststate.py 'R = subprocess.run\nR(["true"], env=git_env())' "uses subprocess.run other than by calling it"
-spawn_case "pty" lib/ghread.py 'import pty\npty.spawn("true")' "imports pty, which is not a module of the scan's list"
-spawn_case "a module that is not on the list" lib/ghread.py 'import platform' "imports platform, which is not a module of the scan's list"
-spawn_case "from os import *" lib/ghread.py 'from os import *' "imports * from os"
-spawn_case "a name imported from subprocess" lib/ghread.py 'from subprocess import run' "imports names from subprocess"
-spawn_case "a call without env=" rest-queue.py 'subprocess.run(["true"])' "subprocess.run without env=child_env(...)"
-spawn_case "a child_env defined again where it is imported" rest-queue.py 'def child_env(*a):\n    return dict(os.environ)\nsubprocess.run(["true"], env=child_env())' "defines child_env"
-spawn_case "a git_env defined in another module" rest-queue.py 'def git_env():\n    return dict(os.environ)' "defines git_env"
-spawn_case "a child_env that replaces the one of lib/ghread.py" rest-queue.py 'child_env = lambda *a: dict(os.environ)' "assigns child_env"
-spawn_case "getattr(os, \"system\")" close-stage.py 'getattr(os, "system")("true")' "uses getattr other than as"
-spawn_case "getattr over a list that grows" close-stage.py 'SAFE2 = ["O_NOFOLLOW"]\nSAFE2.append("system")\n[getattr(os, n) for n in SAFE2][-1]("true")' "uses getattr other than as"
-spawn_case "getattr of a name a lambda rebinds" close-stage.py '[(lambda flag: getattr(os, flag))("system")("true") for flag in OPEN_FLAGS]' "uses getattr other than as"
-spawn_case "__import__" close-stage.py '__import__("subprocess").run(["true"])' "uses __import__"
-spawn_case "os.execv" close-stage.py 'os.execv("/usr/bin/true", ["true"])' "os.execv"
-spawn_case "the dictionary of os" lib/reststate.py 'os.__dict__["system"]("true")' "uses the attribute .__dict__"
-spawn_case "os.__getattribute__" lib/reststate.py 'os.__getattribute__("system")("true")' "uses the attribute .__getattribute__"
-spawn_case "sys.modules" lib/reststate.py 'sys.modules["subprocess"].run(["true"])' "reaches a module through the attribute .modules"
-spawn_case "sys reached through os" rest-queue.py 'os.sys.modules["subprocess"].run(["true"])' "reaches a module through the attribute .sys"
-spawn_case "globals()" lib/reststate.py 'globals()["subprocess"].run(["true"])' "uses globals"
+assert_grep "the watcher: a start with no environment given is reported" "BAD rest-queue.py subprocess.Popen no environment given" "$(audit_case none rest-queue.py)"
+assert_grep "the watcher: a start whose environment has GIT_CONFIG is reported" "BAD rest-queue.py subprocess.Popen the environment has GIT_CONFIG" "$(audit_case inherited rest-queue.py)"
+assert_grep "the watcher: os.system is reported" "BAD rest-queue.py os.system" "$(audit_case system rest-queue.py)"
+assert_grep "the watcher: os.posix_spawn with GIT_CONFIG is reported" "BAD rest-queue.py os.posix_spawn the environment has GIT_CONFIG" "$(audit_case spawn rest-queue.py)"
+OUT=$(audit_case filtered rest-queue.py)
+assert_eq "the watcher: a start with an environment without GIT_CONFIG is allowed, and counted" "0|1" "$(printf '%s\n' "$OUT" | grep -c '^BAD ')|$(printf '%s\n' "$OUT" | grep -c '^OK rest-queue.py subprocess.Popen')"
+assert_eq "the watcher: a script that is not one of the two helpers is not watched" "" "$(audit_case none other.py)"
 git init -q "$S/r3"; git -C "$S/r3" config x.y repo; printf '[x]\n\ty = elsewhere\n' > "$S/x.cfg"
 assert_eq "every process the helpers start: reststate._out with GIT_CONFIG at another file reads the repository's own value (verify r1 #6)" "repo" \
   "$(GIT_CONFIG="$S/x.cfg" python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import reststate; print(reststate._out(["git", "-C", sys.argv[2], "config", "--get", "x.y"]))' "$PLUGIN/scripts/lib" "$S/r3")"
@@ -2592,5 +2583,9 @@ assert_grep "skill: in rest mode pr_policy: ask is asked once, in the preflight 
 assert_grep "skill: the question is whether to start the run on the PR path" "要不要以 PR path 開始這次 run" "$PRE"
 assert_grep "skill: and direct-commit is not offered" "不提供 direct-commit" "$PRE"
 assert_grep "skill: Step 0.5 says rest does not resolve the path again for each issue" "不再重新解析 path 與 interaction" "$(grep -F '**rest mode（`## Rest mode`）**' "$SKILL")"
+
+# spec-example: idd-all-rest / every process the helpers start goes without GIT_CONFIG (row 1, this suite)
+assert_eq "every process rest-queue.py and close-stage.py started in this suite got an environment without GIT_CONFIG" "" "$(spawn_bad)"
+assert_true "and the watcher saw starts of both helpers (it was on)" '[ "$(spawn_ok rest-queue.py)" -ge 100 ] && [ "$(spawn_ok close-stage.py)" -ge 100 ]'
 
 print_summary "rest-queue"
