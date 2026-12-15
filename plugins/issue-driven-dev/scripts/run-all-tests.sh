@@ -43,7 +43,14 @@ run_with_timeout() { # seconds cmd... — portable watchdog (macOS has no coreut
   fi
   "$@" &
   local pid=$!
-  ( sleep "$secs"; kill -TERM "$pid" 2>/dev/null ) &
+  # The watchdog keeps its sleep as a child it can stop (#527): a TERM to a subshell that
+  # runs `sleep` in the foreground ends the subshell and leaves the sleep running to its
+  # limit — one stray process per suite, an hour for the longest. Here the sleep runs in
+  # the background, the subshell waits on it, and its TERM trap stops the sleep first.
+  ( s=""
+    trap '[ -n "$s" ] && kill "$s" 2>/dev/null; exit 0' TERM
+    sleep "$secs" & s=$!
+    wait "$s" && kill -TERM "$pid" 2>/dev/null ) &
   local wd=$!
   wait "$pid" 2>/dev/null
   local rc=$?
