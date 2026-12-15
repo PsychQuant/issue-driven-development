@@ -776,7 +776,7 @@ In rest mode, `idd-all` SHALL push the branch of an issue (Phase 5) with `close-
 
 `close-stage.py push` SHALL push only the branch of the issue: `--branch` is `idd/N` or `idd/N-<words>` for the issue `N` given, or it exits 64; it pushes `refs/heads/B:refs/heads/B` with `--no-follow-tags`, and no other ref. Given `--base`, `--pr-title-file` and `--pr-body-file` (all three, or it exits 64), it also writes the pull request of the branch in the same command, holding the same lock: the open pull request of this account from the branch is given the body, or one is opened with the title and the body on the base; it prints the URL on a line `pr: <url>`. In rest mode `idd-all` SHALL write the pull request of an issue this way. A run that has no token of a rest run (one that names the issue) SHALL push with `git push` as in any other folder; in a folder a rest run made it first runs `close-stage.py place` without a token, and ends the invocation when that exits 4. When the close stage answers merged with `closes` false, rest mode SHALL pass to `record` the reason that the session it was answered to closes the issue, and that a person runs `/idd-close` when that session has ended and the issue is still open.
 
-`close-stage.py push` SHALL take the token of a rest run: without one (`none` included) it exits 4 and pushes nothing. It SHALL push no submodule (`--recurse-submodules=no`), whatever the git configuration says. In a run that names the issue, Step 0.7 SHALL tell rest mode from the token and the rest root it was given, not from the path of the folder: an `init` that exits with a code other than 0 and 4 there lets the run go on to a close stage that stops at verified.
+`close-stage.py push` SHALL take the token of a rest run: without one (`none`, or the option left out) it exits 4 and pushes nothing. The token says whose directory it is; a write to the remote also needs the work to be going on (#669). Under the lock of the run, before it pushes, `push` SHALL require that the run has the issue in flight in this directory and was not stopped with `stop`; otherwise it SHALL exit with code 3, push nothing, and open or change no pull request: an issue the run recorded is finished for that run, whatever token is given. It SHALL push no submodule (`--recurse-submodules=no`), whatever the git configuration says. In a run that names the issue, Step 0.7 SHALL tell rest mode from the token and the rest root it was given, not from the path of the folder: an `init` that exits with a code other than 0 and 4 there lets the run go on to a close stage that stops at verified.
 
 #### Scenario: the loop ends with the report
 
@@ -944,11 +944,24 @@ tests:
 - **WHEN** `close-stage.py push` runs there with the token of the run (the earlier token where the row says so) and the arguments of the row
 - **THEN** it does what the row says
 
+##### Example: the push of a rest issue needs the issue in flight in a run that goes on
+
+| after `next` handed out #5 | `close-stage.py push` with `K`, the branch and the pull request files |
+| --- | --- |
+| `record --issue 5` | exits 3 and says that the run does not have #5 in flight |
+| `stop` | exits 3 and says that the run was stopped |
+| `record --issue 5`, then `stop` | exits 3 |
+
+- **GIVEN** a rest run at `T` in which `next` handed out #5 to the session that holds `K`, with a commit on `idd/5-x` in the directory of #5, and then the commands of the first column
+- **WHEN** `push` runs in that directory
+- **THEN** it does what the last column says, origin does not have the branch, and no pull request is opened or changed
+
 ##### Example: the push of a rest issue takes the token and pushes no submodule
 
 | in the directory of #5 | `close-stage.py push --branch idd/5-x` with | it |
 | --- | --- | --- |
 | a commit on `idd/5-x` | `--rest-token none` | exits 4, and origin does not have the branch |
+| a commit on `idd/5-x` | no `--rest-token` option | exits 4, says that no token was given, and origin does not have the branch |
 | a submodule with a new commit, and `push.recurseSubmodules` set to `on-demand` | `K` | exits 0, origin has the branch, and the remote of the submodule does not have its new commit |
 
 - **GIVEN** a rest run at `T` in which `next` handed out #5 to the session that holds `K`, and what the first column says
@@ -1849,7 +1862,7 @@ A refused command writes nothing: `init` and `reset` exit with code 4, `gate` re
 
 The mark and the place are each a source of these facts. When a folder has both, each SHALL be decided by the table on its own (the run its mark names, and the run that has its place), and the command SHALL go on only when both let it: a clone of another run put at the place of a live run is refused by the place, whatever its mark says. The folder is that hand-out (fact 5) only when it is also the folder `next` made, by its device and inode as `next` recorded them when it made it: a copy of the clone, `.git` and mark included, put back at its place, is another folder. `close-stage.py push` is one of the writers (requirement "idd-all runs rest mode as a loop over the single-issue pipeline").
 
-When the state of the run that a source names is there but cannot be used (not a state the helper can read, or reached through a symbolic link), whose directory it is cannot be read, and the command SHALL NOT write, with a token or without one; only a run whose state is not there (its report deleted it) has ended. When git, asked at `--cwd`, finds a repository whose top is not the folder the mark or the place names (a repository inside the directory of an issue, such as a clone a test made there), the command SHALL NOT write: that repository is not the directory.
+When the state of the run that a source names is there but cannot be used (not a state the helper can read, or reached through a symbolic link), or its place cannot be looked at (a folder of its path cannot be searched by this account, or another error than that nothing is there, #669), whose directory it is cannot be read, and the command SHALL NOT write, with a token or without one; only a run whose state is known not to be there (its report deleted it) has ended. The refusal for a place that cannot be looked at SHALL say so, and SHALL NOT advise deleting the state. When git, asked at `--cwd`, finds a repository whose top is not the folder the mark or the place names (a repository inside the directory of an issue, such as a clone a test made there), the command SHALL NOT write: that repository is not the directory.
 
 #### Scenario: a clone moved after it was handed out is still its run's
 
@@ -1886,6 +1899,16 @@ When the state of the run that a source names is there but cannot be used (not a
 - **GIVEN** a rest run at `T` with candidates #5 and #9 in which `next` handed out #5 and `init` for #5 was done in its directory, and then what the first column says
 - **WHEN** the command of the row runs there
 - **THEN** it does what the row says
+
+##### Example: a state folder that cannot be looked at is not a run that ended
+
+| without a token, in the directory of #5 | it |
+| --- | --- |
+| `init --rest-root none`, `reset --finish yes`, `gate --write-answer yes`, `run`, `place` of `close-stage.py` | exits with a code other than 0 and says that the state cannot be looked at |
+
+- **GIVEN** a rest run at `T` that has #5 in flight, the folder `T/.claude/.idd` without search permission, and an account that is not root; for `run`, the result of #5 records a merge that was not confirmed and GitHub reports that pull request merged
+- **WHEN** each command runs, each from that same state
+- **THEN** it is as the row says, and every file in the state folder of the directory of #5 is as it was
 
 ##### Example: a state that cannot be read, or a repository inside the directory
 

@@ -1,5 +1,0 @@
-## 1. push and the state that cannot be looked at
-
-- [ ] 1.1 Requirement "idd-all runs rest mode as a loop over the single-issue pipeline", Example "the push of a rest issue needs the issue in flight in a run that goes on": push after record, after stop and after both exits 3, pushes nothing and touches no pull request (marker spec-example: idd-all-rest / the push of a rest issue needs the issue in flight in a run that goes on in plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh). Verified by the rest-queue suite; each row fails before the change.
-- [ ] 1.2 Requirement "One decision says who may write in the directory of an issue", Example "a state folder that cannot be looked at is not a run that ended": the five commands without a token are refused, say why and change nothing (marker spec-example: idd-all-rest / a state folder that cannot be looked at is not a run that ended in the same file). Verified by the rest-queue suite as an account that is not root.
-- [ ] 1.3 Example "the push of a rest issue takes the token and pushes no submodule": the row without the option (marker in the same file). Verified by the rest-queue suite.
