@@ -14,6 +14,7 @@
 - [x] 2.5 [after: 2.4] 為 requirement "Only a ledger posted by the session account is rewritten in place" 的 Example "which action apply reports" 寫測試：表中三列各斷言 `action` 與 `comment_id`，第三列另斷言輸出含那兩列；驗證：測試在 `apply` 還不存在時失敗
 - [x] 2.6 [after: 2.5] 為 requirement "A ledger that cannot be read does not block the verify round" 的 Example "a ledger past the size limit" 寫測試：以 300 列、標題各 120 字元的對照表跑 `apply`，斷言 `status` 是 `error`、理由提到 60000、結束碼 3、沒有寫出檔案；驗證：測試在 `apply` 還不存在時失敗
 - [x] 2.7 [after: 2.6] 在 `scripts/followup-ledger.py` 實作 `apply`，照設計「輪次綁 verify 報告的留言 id」「沒有標記的舊留言每一輪都匯入」「只就地改寫自己帳號貼的對照表」：發編號、更新對到的列、以 issue 號碼與同輪標題去重、匯入舊留言、決定 `create` 或 `edit`、超過 60000 字元時回 `error`、把留言全文寫進 `--out`，而且不執行任何寫入 GitHub 的指令；驗證：2.1 到 2.6 的測試全部通過，另加一項斷言 script 原始碼裡沒有 `gh issue comment`、`gh api -X`、`gh api --method` 這三種寫入呼叫
+- [x] 2.8 [after: 2.7] 為 Example "a finding that matches an imported issue" 與 "a title that looks like a mention" 寫測試，並修好後者：標題含 `@State` 時 JSON 寫 `\u0040`、表格寫全形 `＠`；驗證：`apply` 的輸出經真正的 `gh-egress.sh` 與假的 `gh` 走完 `comment` 與 `edit-comment` 兩種呼叫，結束碼都是 0
 
 ## 3. 就地改寫與合併閘門
 
@@ -25,6 +26,7 @@
 - [x] 4.2 [after: 4.1] 改寫 `skills/idd-verify/SKILL.md` 的 Step 5b，使它依序做：對每一張被驗證的 issue 跑 `read`、協調者對應（拿不準就當成新的、對到的不再開 issue、不在 follow-up issue 上留言）、新的發現照 IC_R011 開 issue、對有變動的 issue 跑 `apply`、依 `action` 用 `gh-egress.sh comment` 或 `gh-egress.sh edit-comment` 貼出；寫明設計「cluster 的共通發現收進號碼最小的那張 issue」與「對照表讀不到時退回原本的做法」兩條規則，並保留 `**Audit trail target**` 那一行對 `### Follow-up Findings Filed` 的宣告；驗證：4.1 的 SKILL.md 檢查通過，`bash plugins/issue-driven-dev/scripts/tests/verify-external-writes/test.sh` 維持通過
 - [x] 4.3 [after: 4.2] 在 `skills/idd-verify/SKILL.md` Step 0 的 TaskCreate 清單加上對照表的步驟（讀對照表、對應、重寫），使清單與 Step 5b 實際的步驟一致；驗證：內容檢查，清單裡有一項的說明同時提到 `followup-ledger.py` 的 `read` 與 `apply`
 - [x] 4.4 [after: 4.1] 更新 `references/ic-r011-checkpoint.md`：4.1 的 `/idd-verify` 那一列寫明落點是被驗證的 issue 上帶標記的對照表留言（每輪重寫），4.2 新增一列 `Already tracked: F<n> (#<issue>)`，並說明它只出現在 `idd-verify` 的對照表；驗證：4.1 的 reference 檢查通過
+- [x] 4.5 [after: 4.2] 在 Step 5b 寫明對到 `legacy` 列出的 issue 時怎麼記，以及 `gh-egress.sh` 拒絕對照表時怎麼做；驗證：Example "Step 5b says how to record a match with an issue in legacy" 與 "Step 5b states the fallback" 的檢查通過
 
 ## 5. 收尾
 

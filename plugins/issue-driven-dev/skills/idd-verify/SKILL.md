@@ -1603,6 +1603,8 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit-comment "<COMMENT_ID>" --
 
 只改寫自己帳號貼的那一則：`/idd-all` 的 close stage 看到別的帳號的留言在 run 開始後被修改，會停在 verified（`scripts/lib/intent.py` 的 `check_others`）。
 
+**對照表貼不出去時。** `gh-egress.sh` 拒絕這份內容，通常是某個標題的問題（例如含本機的絕對路徑）：把 `<VERIFY_DIR>/ledger-<N>.json` 或 titles 檔裡的那個標題改掉，重跑 `apply` 再貼。issue 已經開好了，不要再開一次。改過仍然貼不出去，就另貼一則不帶標記的留言（格式同下一段），列出這一輪開的 issue，並在輸出寫同一行 `⚠`，reason 寫 `gh-egress.sh` 印的原因。
+
 **對照表讀不到時。** 某一張 issue 的 `read` 或 `apply` 結束碼不是 0（`gh` 失敗、第一行的資料被改壞、留言會超過長度上限）時，那一張 issue 照沒有對照表的做法：分給它的每一筆 `Follow-up` finding 都當成新的，照第 3 步開 issue，另貼一則以 `### Follow-up Findings Filed (v2.72.0+ #148)` 開頭、不帶標記的留言（內容是 Section 4.2 的稽核行），並在 verify 的輸出寫一行 `⚠ #<N> 的對照表沒有更新：<script 印出的 reason>`。下一輪會把這則留言裡的 issue 收進對照表。對照表的失敗不改變 verify 報告的判定。
 
 #### Step 5c: Routing

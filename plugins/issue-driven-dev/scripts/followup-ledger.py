@@ -207,8 +207,10 @@ def current(comments, me):
 
 
 def cell(title):
-    text = " ".join(title.split()).replace("|", "\\|")
-    return text if len(text) <= TITLE_WIDTH else text[:TITLE_WIDTH] + "…"
+    text = " ".join(title.split())
+    text = text if len(text) <= TITLE_WIDTH else text[:TITLE_WIDTH] + "…"
+    # A full-width @: "@State" in a title is code, and GitHub (and gh-egress.sh) would read it as a mention.
+    return text.replace("|", "\\|").replace("@", "＠")
 
 
 def round_cell(n):
@@ -245,8 +247,10 @@ def audit_lines(rounds, rows):
 def render(rounds, rows):
     stored = [{k: v for k, v in r.items() if not (k == "bypass" and v is None)} for r in rounds]
     data = json.dumps({"rounds": stored, "rows": rows}, ensure_ascii=False, separators=(",", ":"))
-    # The three characters occur only inside JSON strings; written as escapes, no title can end the comment.
-    data = data.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
+    # These characters occur only inside JSON strings; written as escapes, no title can end the comment or be
+    # taken for a mention by gh-egress.sh.
+    for ch in "&<>@":
+        data = data.replace(ch, f"\\u{ord(ch):04x}")
     out = [f"{MARKER}{data} -->", HEADING, "", "| ID | Finding | Issue | First | Last |", "|---|---|---|---|---|"]
     for r in rows:
         issue = f"#{r['issue']}" if r["issue"] else "—"

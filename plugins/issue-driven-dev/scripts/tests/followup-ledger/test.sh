@@ -131,6 +131,25 @@ mkc "$T/hostile.json" 30 alice OWNER 2026-12-03T00:00:00Z "$T/hostile.md"
 assert_eq "apply · hostile title: read returns it unchanged" '"drop --> and <b>"' \
   "$(python3 "$LEDGER" read --repo "$REPO" --issue 42 --comments "$T/hostile.json" --me alice 2>/dev/null | jget 'd["rows"][0]["title"]')"
 
+# spec-example: verify-followup-ledger / a title that looks like a mention
+# The file goes through the real gh-egress.sh, with a gh on PATH that only prints how it was called.
+mkdir -p "$T/bin"
+printf '#!/bin/bash\nprintf "GH-CALLED"; printf " [%%s]" "$@"; echo\n' > "$T/bin/gh"
+chmod +x "$T/bin/gh"
+EGRESS="$PLUGIN/scripts/gh-egress.sh"
+apply "$T/empty.json" 7724000001 '{"matched": [], "new": [{"title": "uses `@State` and @MainActor", "issue": 803, "outcome": "filed"}], "bypass": null}'
+cp "$T/out.md" "$T/mention.md" 2>/dev/null
+SENT=$(PATH="$T/bin:$PATH" bash "$EGRESS" comment 42 --repo "$REPO" --body-file "$T/mention.md" --scrub-attested warn 2>&1); rc=$?
+assert_exit "egress · a title like a mention: comment exits" 0 "$rc"
+assert_grep "egress · a title like a mention: comment reaches gh" 'GH-CALLED [issue] [comment] [42]' "$SENT"
+SENT=$(PATH="$T/bin:$PATH" bash "$EGRESS" edit-comment 555 --repo "$REPO" --body-file "$T/mention.md" --scrub-attested warn 2>&1); rc=$?
+assert_exit "egress · a title like a mention: edit-comment exits" 0 "$rc"
+assert_grep "egress · a title like a mention: edit-comment reaches gh" 'GH-CALLED [api] [repos/octo/demo/issues/comments/555]' "$SENT"
+assert_eq "apply · a title like a mention: no @ in the file" 0 "$(grep -c '@' "$T/mention.md")"
+mkc "$T/mention.json" 30 alice OWNER 2026-12-03T00:00:00Z "$T/mention.md"
+assert_eq "apply · a title like a mention: read returns it unchanged" '"uses `@State` and @MainActor"' \
+  "$(python3 "$LEDGER" read --repo "$REPO" --issue 42 --comments "$T/mention.json" --me alice 2>/dev/null | jget 'd["rows"][0]["title"]')"
+
 # spec-example: verify-followup-ledger / three rows survive an empty round
 THREE='{"rounds":[{"r":1,"report":7717807400}],"rows":[{"id":"F1","issue":778,"title":"a","first":1,"last":1,"outcome":"filed"},{"id":"F2","issue":779,"title":"b","first":1,"last":1,"outcome":"filed"},{"id":"F3","issue":null,"title":"c","first":1,"last":1,"outcome":"skipped-a"}]}'
 marked "$T/m_three.md" "$THREE"
@@ -300,6 +319,7 @@ assert_grep "Step 5b: the numbers are compared as integers" '以整數比較' "$
 # spec-example: verify-followup-ledger / Step 5b states the fallback
 assert_grep "Step 5b: a non-zero exit falls back" '結束碼不是 0' "$STEP5B"
 assert_grep "Step 5b: the fallback comment has no marker" '不帶標記' "$STEP5B"
+assert_grep "Step 5b: a ledger gh-egress refuses" '`gh-egress.sh` 拒絕' "$STEP5B"
 assert_grep "Step 5b: the fallback is reported" '對照表沒有更新' "$STEP5B"
 SEC42=$(awk '/^### 4\.2 / { f = 1 } /^### 4\.3 / { f = 0 } f' "$REF")
 assert_grep "the reference lists the new audit literal" 'Already tracked: F<n> (#<issue>)' "$SEC42"

@@ -6,7 +6,7 @@ Defines the follow-up ledger: one comment on each verified issue that records, a
 
 ### Requirement: The ledger comment carries its data on the first line
 
-A ledger comment SHALL begin with a single line of the form `<!-- idd:followup-ledger v1 <JSON> -->`, where the JSON object holds a `rounds` list and a `rows` list. The second line SHALL be the heading `### Follow-up Findings Filed (v2.72.0+ #148)`. Below the heading the comment SHALL hold a table with the columns `ID`, `Finding`, `Issue`, `First`, `Last`, one line that names the report of every round, and the audit lines of the latest round only. `followup-ledger.py` SHALL read the rows from the JSON on the first line and SHALL NOT read them from the table. In the JSON the characters `<`, `>` and `&` SHALL be written as `\u003c`, `\u003e` and `\u0026`. In the `Finding` column a `|` SHALL be written as `\|`, a line break SHALL be replaced by a space, and a title longer than 120 characters SHALL be cut at 120 characters and followed by `…`.
+A ledger comment SHALL begin with a single line of the form `<!-- idd:followup-ledger v1 <JSON> -->`, where the JSON object holds a `rounds` list and a `rows` list. The second line SHALL be the heading `### Follow-up Findings Filed (v2.72.0+ #148)`. Below the heading the comment SHALL hold a table with the columns `ID`, `Finding`, `Issue`, `First`, `Last`, one line that names the report of every round, and the audit lines of the latest round only. `followup-ledger.py` SHALL read the rows from the JSON on the first line and SHALL NOT read them from the table. In the JSON the characters `<`, `>`, `&` and `@` SHALL be written as `\u003c`, `\u003e`, `\u0026` and `\u0040`. In the `Finding` column a `|` SHALL be written as `\|`, an `@` SHALL be written as the full-width `＠` so that GitHub reads no mention in it, a line break SHALL be replaced by a space, and a title longer than 120 characters SHALL be cut at 120 characters and followed by `…`.
 
 The audit lines of the latest round SHALL use the literals of `references/ic-r011-checkpoint.md` section 4.2. The lines are derived from the rows: a row whose first round is the latest round is new in that round, and a row whose last round is the latest round and whose first round is earlier was matched in it. When the latest round added no row the lines SHALL include `(none surfaced)`. When the latest round matched one or more existing rows the lines SHALL include one line `Already tracked: ` followed by each matched row as `F<n> (#<issue>)`, separated by `, `; a matched row without an issue is written as `F<n>`.
 
@@ -26,6 +26,12 @@ The audit lines of the latest round SHALL use the literals of `references/ic-r01
 - **GIVEN** a new finding whose title is `drop --> and <b>`
 - **WHEN** `apply` writes the ledger
 - **THEN** the first line of the output contains `\u003e` and `\u003c`, contains exactly one `-->`, and `read` on that output returns the title `drop --> and <b>`
+
+##### Example: a title that looks like a mention
+
+- **GIVEN** a new finding whose title is ``uses `@State` and @MainActor``
+- **WHEN** `apply` writes the ledger and the file is passed to `gh-egress.sh comment` and to `gh-egress.sh edit-comment` without `--mention-attested`
+- **THEN** both calls reach `gh`, the file holds no `@`, and `read` on it returns the title unchanged
 
 ### Requirement: The current ledger is the newest marked comment by an account with write access
 
@@ -171,7 +177,7 @@ When a round has no finding classified `Follow-up`, `idd-verify` SHALL still run
 
 ### Requirement: A ledger that cannot be read does not block the verify round
 
-When `read` or `apply` exits with a code other than 0 for a verified issue, `idd-verify` SHALL treat every `Follow-up` finding assigned to that issue as new, file it through the IC_R011 checkpoint, post a comment that begins with `### Follow-up Findings Filed (v2.72.0+ #148)` without the marker, and state in its output that the ledger of that issue was not updated, with the reason the script printed. `apply` SHALL print status `error` and exit 3 when the comment it would write is longer than 60000 characters. A failure of the ledger SHALL NOT change the verdict of the verify report.
+When `read` or `apply` exits with a code other than 0 for a verified issue, `idd-verify` SHALL treat every `Follow-up` finding assigned to that issue as new, file it through the IC_R011 checkpoint, post a comment that begins with `### Follow-up Findings Filed (v2.72.0+ #148)` without the marker, and state in its output that the ledger of that issue was not updated, with the reason the script printed. When `gh-egress.sh` refuses the output of `apply` because of a title, `idd-verify` SHALL correct that title in the decisions file or the `--titles` file and run `apply` again; when the ledger still cannot be posted, it SHALL post the comment without the marker that lists the issues this round filed, and SHALL state in its output that the ledger was not updated. It SHALL NOT file an issue a second time for that reason. `apply` SHALL print status `error` and exit 3 when the comment it would write is longer than 60000 characters. A failure of the ledger SHALL NOT change the verdict of the verify report.
 
 #### Scenario: The ledger's first line was damaged by hand
 
@@ -188,4 +194,4 @@ When `read` or `apply` exits with a code other than 0 for a verified issue, `idd
 
 - **GIVEN** the text of Step 5b in `skills/idd-verify/SKILL.md` and section 4.2 of `references/ic-r011-checkpoint.md`
 - **WHEN** they are searched for the fallback and for the literal `Already tracked:`
-- **THEN** Step 5b says that a non-zero exit of `read` or `apply` falls back to the comment without the marker and is reported in the output, and section 4.2 lists `Already tracked: F<n> (#<issue>)`
+- **THEN** Step 5b says that a non-zero exit of `read` or `apply` falls back to the comment without the marker and is reported in the output, says what to do when `gh-egress.sh` refuses the ledger, and section 4.2 lists `Already tracked: F<n> (#<issue>)`

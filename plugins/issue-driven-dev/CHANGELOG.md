@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`idd-verify` 在被驗證的 issue 上維護 follow-up 發現的對照表**（#753）。`### Follow-up Findings Filed` 留言現在帶標記，每一輪 verify 整則重寫，列出每一筆 Follow-up 發現的編號（`F1`、`F2`…）、開成哪一張 issue、第一次與最近一次出現在哪一輪。第二輪起，開 issue 之前先讀對照表，協調者判斷是同一個缺陷的就不再開一張，拿不準就當成新的。
   - 多張 issue 共用一份報告時，每一張各有自己的對照表；不屬於任何一張的發現收進號碼最小的那一張。
   - 現行的對照表是別的帳號貼的時，另貼一則帶著所有列的新留言，不改別人的留言：`/idd-all` 的 close stage 看到別的帳號的留言在 run 期間被修改會停下。
-  - 沒有標記的舊留言不改，裡面開過的 issue 會收進對照表。
+  - 沒有標記的舊留言不改，裡面開過的 issue 會收進對照表。只收以 `### Follow-up Findings Filed` 開頭的獨立留言；更早的版本把這一節寫在 verify 報告裡面，那些不會收，要沿用就先在該 issue 另貼一則同樣開頭、帶 `Filed: #N` 的留言。
   - 對照表讀不到時照原本的做法開 issue，並在輸出說明。
   - 讀取、編號與算出新內容由 `scripts/followup-ledger.py` 做；IC_R011 新增稽核字串 `Already tracked: F<n> (#<issue>)`。
 
