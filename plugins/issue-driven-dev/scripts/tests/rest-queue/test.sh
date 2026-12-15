@@ -1069,12 +1069,13 @@ assert_eq "origin once: on the commit that origin has" "$(git --git-dir "$T.orig
 git -C "$T" remote set-url origin "$(origin_of "$T")"
 # spec-example: idd-all-rest / the git location variables
 # Scenario: a git location variable stops the start
-for var in none GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG_COUNT; do
+for var in none GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG GIT_CONFIG_COUNT; do
   new "git-env-$var" 5
   case "$var" in
     none) want=0; ( run start --path PR --review no ) > /dev/null 2> "$S/err"; rc=$? ;;
     GIT_CONFIG_COUNT) want=0; ( export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=x.y GIT_CONFIG_VALUE_0=z; run start --path PR --review no ) > /dev/null 2> "$S/err"; rc=$? ;;
     GIT_WORK_TREE) want=3; ( export GIT_WORK_TREE="$T"; run start --path PR --review no ) > /dev/null 2> "$S/err"; rc=$? ;;
+    GIT_CONFIG) want=3; printf '[x]\n\ty = z\n' > "$S/some.cfg"; ( export GIT_CONFIG="$S/some.cfg"; run start --path PR --review no ) > /dev/null 2> "$S/err"; rc=$? ;;   # #674
     GIT_INDEX_FILE) want=3; ( export GIT_INDEX_FILE="$T/.git/index"; run start --path PR --review no ) > /dev/null 2> "$S/err"; rc=$? ;;
     GIT_OBJECT_DIRECTORY|GIT_ALTERNATE_OBJECT_DIRECTORIES) want=3; ( export "$var=$T/.git/objects"; run start --path PR --review no ) > /dev/null 2> "$S/err"; rc=$? ;;
     *) want=3; ( export "$var=$T/.git"; run start --path PR --review no ) > /dev/null 2> "$S/err"; rc=$? ;;
@@ -1085,6 +1086,14 @@ for var in none GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_D
     assert_true "git location variables ($var): no run state is written" '[ ! -e "$(state_file)" ]'
   fi
 done
+new git-location-both 5 9   # #674 verify r1: one answer names both kinds of variable
+( export GIT_DIR="$T/.git" GIT_CONFIG="$S/some.cfg"; run start --path PR --review no ) > /dev/null 2> "$S/err"; rc=$?
+assert_eq "git location variables (GIT_DIR and GIT_CONFIG): start exits 3 and one line names both" "3|1" "$rc|$(grep -c 'GIT_DIR is set in the environment.*GIT_CONFIG is set in the environment' "$S/err")"
+assert_true "git location variables (GIT_DIR and GIT_CONFIG): no run state is written" '[ ! -e "$(state_file)" ]'
+( export GIT_CONFIG=; run start --path PR --review no ) > /dev/null 2> "$S/err"; rc=$?
+assert_eq "git location variables (GIT_CONFIG, the empty string): start exits 3 and names it, and no run state is written" "3|1|no" "$rc|$(grep -c 'GIT_CONFIG is set in the environment' "$S/err")|$([ -e "$(state_file)" ] && echo yes || echo no)"
+( export GIT_DIR="$T/.git" GIT_WORK_TREE="$T" GIT_INDEX_FILE="$T/.git/index" GIT_COMMON_DIR="$T/.git" GIT_OBJECT_DIRECTORY="$T/.git/objects" GIT_ALTERNATE_OBJECT_DIRECTORIES="$T/.git/objects" GIT_CONFIG="$S/some.cfg"; run start --path PR --review no ) > /dev/null 2> "$S/err"
+assert_grep "git location variables (all seven): the line is not cut before it says what to do" "then start again" "$(cat "$S/err")"
 
 # spec-example: idd-all-rest / origin names the repository of the run
 for row in "https://github.com/o/r.git 0" "git@github.com:O/R 0" "https://github.com/o/other.git 3" "push 3"; do
@@ -1977,9 +1986,7 @@ assert_eq "a next ended after the move: such a point was found" "yes" "$FOUND"
 # spec-example: idd-all-rest / GIT_CONFIG does not move the writes of the helpers
 new git-config-env 5 9
 git -C "$T" config user.name "Tester At T"; git -C "$T" config remote.origin.fetch "+refs/heads/main:refs/remotes/origin/main"
-cp "$T/.git/config" "$S/t-config-before"
-GIT_CONFIG="$T/.git/config" run start --path PR --review no > /dev/null 2>&1
-assert_true "GIT_CONFIG at the config of T: start leaves that file as it was (#667)" 'cmp -s "$S/t-config-before" "$T/.git/config"'
+run start --path PR --review no > /dev/null 2>&1   # without GIT_CONFIG: start refuses it (#674); it is set afterwards
 # verify r2 #2: after start, origin of T names another repository, so the URL next uses is the one the run stored
 STORED=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["origin"])' "$(state_file)")
 git -C "$T" remote set-url origin "$S/moved.git"; cp "$T/.git/config" "$S/t-config-before"
@@ -2008,7 +2015,7 @@ assert_eq "GIT_CONFIG at another file: and removes the section from the clone, h
 new git-config-read 5 9   # the read side (verify r1 #4): GIT_CONFIG names a file that has another user.name
 git -C "$T" config user.name "Tester At T"
 printf '[user]\n\tname = Someone Else\n' > "$S/other.cfg"; cp "$S/other.cfg" "$S/other-before"
-GIT_CONFIG="$S/other.cfg" run start --path PR --review no > /dev/null 2>&1
+run start --path PR --review no > /dev/null 2>&1   # without GIT_CONFIG (#674)
 OUT=$(GIT_CONFIG="$S/other.cfg" run next 2> /dev/null); rc=$?
 assert_eq "GIT_CONFIG at a file outside any repository: next exits 0 and hands out #5" "0|5" "$rc|$(printf '%s' "$OUT" | jget next)"
 assert_eq "GIT_CONFIG at a file outside any repository: the clone of #5 has the user.name of T, not the one of that file" "Tester At T" "$(git -C "$(dir_of 5)" config --get user.name 2>/dev/null)"
@@ -2032,6 +2039,11 @@ elif kind == "spawn":
     sys.exit(os.waitpid(pid, 0)[1])
 elif kind == "filtered":
     subprocess.run(["true"], env={k: v for k, v in os.environ.items() if k != "GIT_CONFIG"}, check=True)
+elif kind == "start":   # the real one refuses a GIT_CONFIG it finds (#674)
+    if "GIT_CONFIG" in os.environ:
+        sys.exit("GIT_CONFIG was there before the first process")
+    for _ in range(2):
+        subprocess.run(["true"], env=dict(os.environ), check=True)
 FAKE_PY
 cp "$S/fake/rest-queue.py" "$S/fake/other.py"
 audit_case() { # kind script → the lines the watcher wrote for that run, with GIT_CONFIG set in the caller
@@ -2045,6 +2057,10 @@ OUT=$(audit_case filtered rest-queue.py)
 assert_eq "the watcher: a start with an environment without GIT_CONFIG is allowed, and counted" "0|1" "$(printf '%s\n' "$OUT" | grep -c '^BAD ')|$(printf '%s\n' "$OUT" | grep -c '^OK rest-queue.py subprocess.Popen')"
 : > "$S/audit.log"; IDD_SPAWN_AUDIT="$S/audit.log" python3 "$S/fake/rest-queue.py" inherited > /dev/null 2>&1
 assert_grep "the watcher: the caller's environment passed on is reported also when the caller has no GIT_CONFIG (verify r5)" "BAD rest-queue.py subprocess.Popen the environment has GIT_CONFIG" "$(cat "$S/audit.log")"
+# #674 verify r1: for start the watcher sets its GIT_CONFIG late; a watcher that never set it would report nothing
+: > "$S/audit.log"; env -u GIT_CONFIG IDD_SPAWN_AUDIT="$S/audit.log" python3 "$S/fake/rest-queue.py" start > /dev/null 2>&1; rc=$?
+assert_eq "the watcher: start finds no GIT_CONFIG before its first process, and the caller's environment passed on after it is reported" \
+  "0|OK rest-queue.py subprocess.Popen|BAD rest-queue.py subprocess.Popen the environment has GIT_CONFIG" "$rc|$(paste -s -d '|' "$S/audit.log")"
 refute_grep_re "the watcher: every case above started its process and the process succeeded" "the script failed" "$(for k in none inherited system spawn filtered; do audit_case "$k" rest-queue.py; done)"
 GIT_CONFIG="$S/x.cfg" IDD_SPAWN_AUDIT="$S/no-folder/audit.log" python3 "$S/fake/rest-queue.py" filtered > /dev/null 2>&1; rc=$?
 assert_true "the watcher: when its line cannot be written the start fails, so a missing line is not read as a clean run" '[ "$rc" != 0 ]'

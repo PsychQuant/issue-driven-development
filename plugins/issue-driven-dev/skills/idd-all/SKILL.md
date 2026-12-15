@@ -146,7 +146,7 @@ rest 只走 PR path（PR、unattended）：每一張 issue 在自己的資料夾
 
    它印出這個 run 的 token（`token: ` 那一行），只印這一次：把值寫進 `rest_run` 的 task 描述（例如 `token=<值>`），之後每個指令前設 `TOKEN=<值>`。context 壓縮之後要靠 task 描述，shell 變數留不住。它把 path、`--review`、它向 GitHub 讀到的預設 branch、`$REST_ROOT` 的 `origin` URL 與 token 的 digest 存進 run 的狀態（token 本身不存）。之後每一張都從這個 URL clone：run 開始之後才改 `$REST_ROOT` 的 `origin`，不影響這個 run。
 
-   24 小時內有還沒結束的 run 時，`start` 以 4 結束、什麼都不改：那個 run 可能還有另一個 session 在跑。把它印的那一行告訴使用者，這一次的呼叫就此結束。只有使用者在這次對話裡說要接手那個 run，才用同樣的旗標加 `--take-over` 再跑一次 `start`（程式分不出另一個 session 還在不在跑，所以這不由模型自己判斷）：它接續那個 run（旗標相同），試過的 issue 不會再跑，並印出新的 token，舊的作廢，原本拿著舊 token 的 session 下一個指令就以 4 結束。接續時 `--review` 只能加上、不能拿掉（先前的 run 帶了、這次沒帶，照樣每一張停在 verified；它會印一行說明），要拿掉就讓那個 run 以報告結束。它不看 `$REST_ROOT` 的工作樹在哪個 branch、有沒有改動。git 還不會忽略 `.claude/worktrees/` 時，它把規則加進本機的 `.git/info/exclude`。以 3 結束時照下面「整個 run 停下」的第一列處理：path 不是 `PR`、`--cwd` 不是 repo 的頂層、頂層的路徑有印不出原樣的字元、git 不會忽略 `.claude/.idd/state/`（它會說明要在哪裡加那一行；由 idd-all 自己加是 #564）、執行的帳號沒有這個 repo 的寫入權、清單讀不到、環境裡設了指向 repo 位置的 git 變數（見「這一節不做的事」）、`$REST_ROOT` 的 `origin`（fetch 或 push URL）不是 `$GITHUB_REPO`、`IDD_STOP_LOG` 指到這個工作樹裡，或它的輸出寫不出去（這時 run 的狀態照舊，先前的 token 仍然有效）。清單把本機已經有 `idd/N` branch、或先前的 run 留下資料夾的 candidate 另列一行：它們輪到時會被記為 existing work，不會跑。
+   24 小時內有還沒結束的 run 時，`start` 以 4 結束、什麼都不改：那個 run 可能還有另一個 session 在跑。把它印的那一行告訴使用者，這一次的呼叫就此結束。只有使用者在這次對話裡說要接手那個 run，才用同樣的旗標加 `--take-over` 再跑一次 `start`（程式分不出另一個 session 還在不在跑，所以這不由模型自己判斷）：它接續那個 run（旗標相同），試過的 issue 不會再跑，並印出新的 token，舊的作廢，原本拿著舊 token 的 session 下一個指令就以 4 結束。接續時 `--review` 只能加上、不能拿掉（先前的 run 帶了、這次沒帶，照樣每一張停在 verified；它會印一行說明），要拿掉就讓那個 run 以報告結束。它不看 `$REST_ROOT` 的工作樹在哪個 branch、有沒有改動。git 還不會忽略 `.claude/worktrees/` 時，它把規則加進本機的 `.git/info/exclude`。以 3 結束時照下面「整個 run 停下」的第一列處理：path 不是 `PR`、`--cwd` 不是 repo 的頂層、頂層的路徑有印不出原樣的字元、git 不會忽略 `.claude/.idd/state/`（它會說明要在哪裡加那一行；由 idd-all 自己加是 #564）、執行的帳號沒有這個 repo 的寫入權、清單讀不到、環境裡設了指向 repo 位置的 git 變數或 `GIT_CONFIG`（見「這一節不做的事」）、`$REST_ROOT` 的 `origin`（fetch 或 push URL）不是 `$GITHUB_REPO`、`IDD_STOP_LOG` 指到這個工作樹裡，或它的輸出寫不出去（這時 run 的狀態照舊，先前的 token 仍然有效）。清單把本機已經有 `idd/N` branch、或先前的 run 留下資料夾的 candidate 另列一行：它們輪到時會被記為 existing work，不會跑。
 
 3. 取下一張：
 
@@ -270,7 +270,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" report --cwd "$REST_ROOT" 
 - 不支援 shell 不會留在 `cd` 之後的目錄的環境（已知限制，維護者 2026-11-22 接受，#478 comment 7069013462）：依 shell 目錄做事的步驟會落在 `$REST_ROOT`，其中 Spectra 沒有指定專案根目錄的選項，會改到那裡已追蹤的檔。`here` 檢查它被執行時 shell 在哪裡，所以在第 4 步開頭與 Phase 2 到 Phase 5 之前擋得住；同一個 phase 裡、兩次工具呼叫之間 shell 若被重設，擋不住，報告裡「工作樹變了」那一行是事後才看得到的，而且只看得到 git 列出來的變化。
 - **rest 不防的事（封閉列舉，只有這六類，不得依性質相似類推第七類；維護者 2026-12-07 的四次決定，#478 comment 7460906836、7465651418、7472261406、7474647761）**：
   1. rest 的一個指令（`rest-queue.py`、`close-stage.py`，或它們啟動的 git，包含每一張的 clone）**執行中**，另一個程序替換、搬走或改連結它用到的路徑（例如 clone 進行中替換 `.claude/worktrees`）。clone 進行中資料夾被換掉時，那一張記為停下，原因寫出它的暫存資料夾的名字（clone 在那裡），報告也列出它。
-  2. 指向 repo 位置的 git 環境變數：`GIT_DIR`、`GIT_WORK_TREE`、`GIT_INDEX_FILE`、`GIT_COMMON_DIR`、`GIT_OBJECT_DIRECTORY`、`GIT_ALTERNATE_OBJECT_DIRECTORIES`。`start` 看到其中任何一個就拒絕開始；`start` 之後才設的不擋。
+  2. 指向 repo 位置的 git 環境變數：`GIT_DIR`、`GIT_WORK_TREE`、`GIT_INDEX_FILE`、`GIT_COMMON_DIR`、`GIT_OBJECT_DIRECTORY`、`GIT_ALTERNATE_OBJECT_DIRECTORIES`；以及 `GIT_CONFIG`（`git config` 會改讀寫它指的檔，#674）。`start` 看到其中任何一個就拒絕開始；`start` 之後才設的不擋。
   3. rest 的指令啟動的子程序在那個指令被外力結束之後還繼續跑（例如 close stage 被終止時還在跑的 `gh pr merge`）：run 的鎖與 merge 之前寫的結果屬於那個指令，不屬於子程序。
   4. `start` 之後才設定或改掉的 `IDD_STOP_LOG`：`start` 檢查停止模式紀錄會寫到哪裡，之後的步驟環境給的值不再檢查。
   5. rest 的兩個指令**之間**，有人或另一個程序改 issue 資料夾（clone）的 git 設定，搬移、替換、還原那個資料夾，或在它的位置放 symlink。每個指令仍照常檢查位置、記號、資料夾本身與綁定，查到不對就拒絕，但不保證查得到每一種改法。

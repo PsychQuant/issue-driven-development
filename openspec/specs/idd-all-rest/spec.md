@@ -1582,9 +1582,9 @@ tests:
 
 | with `GIT_CONFIG` naming | the command | afterwards |
 | --- | --- | --- |
-| the config file of the working tree `T` the run was started in, which has `user.name` and a fetch refspec of its own | `start`; then origin of `T` is set to another URL; then `next` | `start` leaves that file as it was, and so does `next`; `next` hands out #5; the repository of the existing-work check has the URL of origin the run stored at `start`, not the one `T` has now; the clone of #5 has the `user.name` of `T` |
+| the config file of the working tree `T` the run was started in, which has `user.name` and a fetch refspec of its own | after a `start` without it: origin of `T` is set to another URL; then `next` | `next` leaves that file as it was; `next` hands out #5; the repository of the existing-work check has the URL of origin the run stored at `start`, not the one `T` has now; the clone of #5 has the `user.name` of `T` |
 | a config file outside any repository | `git config --remove-section branch.x` in a repository, run by the `run_cmd` of `close-stage.py` | that file is as it was, and the section is gone from the repository |
-| a config file outside any repository whose `user.name` is not the one of `T` | `start`, then `next` | `next` hands out #5; the clone of #5 has the `user.name` of `T`, not the one of that file; that file is as it was |
+| a config file outside any repository whose `user.name` is not the one of `T` | after a `start` without it: `next` | `next` hands out #5; the clone of #5 has the `user.name` of `T`, not the one of that file; that file is as it was |
 
 - **GIVEN** a repository at `T` with candidates #5 and #9, and `GIT_CONFIG` naming the file of the first column
 - **WHEN** the command of the row runs
@@ -1594,7 +1594,7 @@ tests:
 
 | what is checked | how | afterwards |
 | --- | --- | --- |
-| every process `rest-queue.py` and `close-stage.py`, run as their own scripts, start while the rest-queue and close-stage suites run them | watched as it happens: `scripts/tests/spawn-audit/sitecustomize.py` adds an audit hook to the two helpers, which writes one line for each process they start, and gives a helper whose caller has no `GIT_CONFIG` one in its own environment | each was given an environment of its own, and none has `GIT_CONFIG`; none was started in a way that takes no environment (`os.system`, a fork); the log can be read, and the rest-queue suite saw starts of both helpers |
+| every process `rest-queue.py` and `close-stage.py`, run as their own scripts, start while the rest-queue and close-stage suites run them | watched as it happens: `scripts/tests/spawn-audit/sitecustomize.py` adds an audit hook to the two helpers, which writes one line for each process they start, and gives a helper whose caller has no `GIT_CONFIG` one in its own environment (`start`, which refuses one it finds (#674), only when its first process starts) | each was given an environment of its own, and none has `GIT_CONFIG`; none was started in a way that takes no environment (`os.system`, a fork); the log can be read, and the rest-queue suite saw starts of both helpers |
 | a script named `rest-queue.py` that starts a process, with `GIT_CONFIG` set in its caller: with no environment given; with the caller's environment; by `os.system`; by `os.posix_spawnp` with the caller's environment; with an environment without `GIT_CONFIG`. Then: with the caller's environment, when the caller has no `GIT_CONFIG`; with a log that cannot be written; and the same script under another name | the same watcher | the first four are each reported, for that reason; the fifth is counted as allowed; the sixth is reported; with a log that cannot be written the start fails; under another name nothing is watched |
 | `reststate._out` | `git -C <repository> config --get x.y` with `GIT_CONFIG` naming a file that sets `x.y` to another value | prints the value of the repository |
 
@@ -1602,7 +1602,7 @@ tests:
 - **WHEN** the check of the row runs
 - **THEN** it is as the last column says
 
-The watcher checks what a process was given, not how the code that starts it reads. It does not cover a path of the helpers that no scenario of the two suites runs, the code of a helper that a test runs under another script name or imports into a process of its own, or a process started without an audit event (`ctypes` calling the C library; the spawn and forkserver ways of `multiprocessing`); its header says so, and no text of the plugin SHALL say that it finds every way of starting a process.
+The watcher checks what a process was given, not how the code that starts it reads. It does not cover a path of the helpers that no scenario of the two suites runs, the code of a helper that a test runs under another script name or imports into a process of its own, an environment that `start` copied before its first process (the watcher gives `start` its `GIT_CONFIG` only then), or a process started without an audit event (`ctypes` calling the C library; the spawn and forkserver ways of `multiprocessing`); its header says so, and no text of the plugin SHALL say that it finds every way of starting a process.
 
 ---
 ### Requirement: The commands of one rest run do not overlap
@@ -1785,7 +1785,7 @@ tests:
 A rest run guards the working tree it was started in, the directory of each issue, and the run itself against the steps of `idd-all` going wrong and against a second session at the same run. It does not guard against the six things below, and this list is closed: no other kind of change is outside its scope because it resembles one of them.
 
 1. A path that another process replaces, moves or links elsewhere while a command of the rest run is running: a command of `rest-queue.py` or `close-stage.py`, or a git command such a command starts (the clone of an issue among them).
-2. A git environment variable that names a repository location: `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY` and `GIT_ALTERNATE_OBJECT_DIRECTORIES`. `start` SHALL refuse to begin a run, with code 3 and a reason line that names the variable, when any of them is set; one that is set after `start` is not guarded.
+2. A git environment variable that names a repository location: `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY` and `GIT_ALTERNATE_OBJECT_DIRECTORIES`; and `GIT_CONFIG`, which names the file `git config` reads and writes in place of a repository's own (the maintainer's decision of 2026-12-09, #674). `start` SHALL refuse to begin a run, with code 3 and a reason line that names every one that is set, when any of them is set; one that is set after `start` is not guarded.
 3. A process that a command of the rest run started and that outlives that command after the command was ended from outside (for example a `gh pr merge` still running after the close stage that started it was killed): the lock of the run and the result written before the merge call are the command's, not the child's (the maintainer's decision of 2026-12-07, verify round 14 finding 5).
 4. `IDD_STOP_LOG` set or changed after `start`: `start` checks the file the record of the verify stop modes would be written to (requirement "Start prints the list and resumes an unfinished run"); a value that the environment of a later step gives is not checked again (the same decision, finding 8).
 5. Between two commands of the rest run, a person or another process that changes the git configuration of the directory of an issue, or moves, replaces or restores that folder, or puts a symbolic link at its place (the maintainer's decision of 2026-12-07, verify round 16). Every command still checks the place, the mark, the folder itself and the binding of the directory it uses (requirement "Each issue of a rest run runs in a directory of its own") and refuses what it finds, but it is not required to find every such change.
@@ -1809,11 +1809,14 @@ The skill and the report SHALL NOT say that a rest run guards against any of the
 | `GIT_COMMON_DIR` | exits 3 and names it |
 | `GIT_OBJECT_DIRECTORY` | exits 3 and names it |
 | `GIT_ALTERNATE_OBJECT_DIRECTORIES` | exits 3 and names it |
+| `GIT_CONFIG` | exits 3 and names it |
+| `GIT_DIR` and `GIT_CONFIG` | exits 3 and names both in one answer |
 | `GIT_CONFIG_COUNT` with one setting | exits 0 |
 
 - **GIVEN** a repository at `T` and candidate #5
 - **WHEN** `start --path PR --review no` runs with the variable of the row
 - **THEN** the outcome is that of the row, and in the rows that exit 3 no run state is written
+
 
 ---
 ### Requirement: One decision says who may write in the directory of an issue
