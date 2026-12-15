@@ -198,13 +198,13 @@ def premise(comments):
             if mark and mark.group(1)[0] == fence[0] and len(mark.group(1)) >= len(fence) and not line.strip().strip(fence[0]):
                 fence = ""
             continue
-        if mark:
+        if mark and not (mark.group(1)[0] == "`" and "`" in line[mark.end():]):   # "```x``` is text" opens no code block
             fence = mark.group(1)
             if inside:
                 sections[-1].append(line)   # the section begins with a code block, not with the score
             continue
-        if re.match(r"^#{1,3} ", line):
-            inside = line.strip() == "### Premise"
+        if re.match(r"^ {0,3}#{1,3}([ \t]|$)", line):   # up to three spaces: GitHub draws it as a heading all the same
+            inside = re.sub(r"[ \t]+#+$", "", line.strip()) == "### Premise"
             if inside:
                 sections.append([])
         elif inside and line.strip():
@@ -213,6 +213,18 @@ def premise(comments):
         return None
     found = PREMISE_LINE.match(sections[0][0])
     return (int(found.group(1)), found.group(2)) if found else None
+
+
+def check_premise(comments):
+    """Before the merge of an issue of a rest run: its newest trusted Diagnosis says that its premise still holds. The second
+    look at what rest-queue.py recheck reads before the implementation: the merge is the step that is not taken back."""
+    said = premise(comments)
+    if said is None:
+        raise Stop("the Diagnosis does not say whether the premise of the issue still holds (### Premise) — a rest run does "
+                   "not merge it; a person decides")
+    if said[0] >= PREMISE_STOPS:
+        raise Stop(f"the premise of the issue may no longer hold ({said[0]} of 6: {said[1][:200]}) — a rest run does not "
+                   "merge it; a person decides")
 
 
 def open_clarity_row(issue):

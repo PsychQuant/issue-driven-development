@@ -55,7 +55,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A rest run no longer implements an issue whose premise is gone (#673).** `/idd-diagnose` now judges whether the
   premise of an issue still holds, on a six-point scale with its evidence, and writes it into the Diagnosis
   (`### Premise`). `/idd-all` without an issue implements only an issue with a score of 1 to 3; one that scores higher,
-  or whose Diagnosis does not say, is recorded with the reason and listed in the report for a person to decide.
+  or whose Diagnosis does not say, is recorded with the reason and listed in the report for a person to decide. The close stage looks at the score again
+  before it merges an issue of such a run.
   `/idd-all #N` goes on whatever the score is.
 
 - **`close-stage.py init` exits 4, not 3, when it is given no token and the lock of the rest run that made the directory

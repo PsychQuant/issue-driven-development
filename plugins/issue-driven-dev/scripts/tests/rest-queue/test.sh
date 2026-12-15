@@ -354,13 +354,13 @@ D = "## Diagnosis\n\n### Type\nbug\n\n"; L = "- **Premise**: 2 — ok\n"
 def said(body, assoc="OWNER", more=()):
     return intent.premise([{"assoc": assoc, "body": body}, *more])
 print(said(D + "### Premise\n" + L), said(D + "### Premise\n\n" + L), said(D + "```\n### Premise\n" + L + "```\n"),
-      said(D + "### Premise\n    " + L), said(D + "### Premise\n```\nx\n```\n" + L), said(D + "```\nx\n```~\n### Premise\n" + L + "```\n"), said(D + "### Premise\n" + L + "\n### Premise\n" + L), said(D + "### Premise\n- **Premise**: 7 — ok\n"),
+      said(D + "### Premise\n" + L + "\n  ### Premise ##\n- **Premise**: 5 — gone\n"), said(D + "```x``` is text\n\n```\n### Premise\n" + L + "```\n"), said(D + "### Premise\n    " + L), said(D + "### Premise\n```\nx\n```\n" + L), said(D + "```\nx\n```~\n### Premise\n" + L + "```\n"), said(D + "### Premise\n" + L + "\n### Premise\n" + L), said(D + "### Premise\n- **Premise**: 7 — ok\n"),
       said(D + "### Premise\n- **Premise**: 2 —\n"), said(D + "### Premise\n\n### Impact\n" + L), said(D + "### Premise\n" + L, "NONE"),
       said(D + "### Premise\n" + L, more=[{"assoc": "OWNER", "body": D + "### Premise\n- **Premise**: 5 — gone\n"}]), sep="|")
 PREMISE_PY
 )
 assert_eq "premise: read from the newest trusted Diagnosis, one section outside a fence, score and reason both there" \
-  "(2, 'ok')|(2, 'ok')|None|None|None|None|None|None|None|None|None|(5, 'gone')" "$OUT"
+  "(2, 'ok')|(2, 'ok')|None|None|None|None|None|None|None|None|None|None|None|(5, 'gone')" "$OUT"
 DIAG_SKILL="$PLUGIN/skills/idd-diagnose/SKILL.md"
 S25=$(awk '/^### Step 2.5: Premise check/{f=1; next} f&&/^### /{exit} f' "$DIAG_SKILL")
 assert_eq "skill: idd-diagnose Step 2.5 has one row for each score, 1 to 6" "1 2 3 4 5 6" "$(printf '%s\n' "$S25" | sed -n 's/^| \([0-9]\) |.*| .*|$/\1/p' | tr '\n' ' ' | sed 's/ $//')"
@@ -1695,6 +1695,23 @@ rm -f "$T/.claude/.idd/state/idd-all-rest.lock"; mkdir "$T/.claude/.idd/state/id
 init no "$D" none > /dev/null 2> "$S/err"; rc=$?
 assert_eq "init without a token, the lock cannot be opened and the run there did not hand #5 out: exits 3, and changes nothing (#681)" "3|same" "$rc|$([ "$(fp)" = "$before" ] && echo same)"
 
+# settle-merge where the lock cannot be opened: it decides as init does (#668, verify round 3)
+for who in none old own; do
+  row_setup "settle-no-lock-$who" "$([ "$who" = old ] && echo taken || echo holds)"
+  case "$who" in none) A=() ;; old) A=(--rest-token "$K") ;; own) A=(--rest-token "$(run_token)") ;; esac
+  rm -f "$T/.claude/.idd/state/idd-all-rest.lock"; mkdir "$T/.claude/.idd/state/idd-all-rest.lock"; before=$(fp)
+  python3 "$CS" settle-merge --cwd "$D" --repo "$REPO" --issue 5 ${A[@]+"${A[@]}"} > /dev/null 2>&1; rc=$?
+  assert_eq "settle-merge ($who token), the lock cannot be opened: refused with 4, or 3 for the session that holds the run; nothing changes" "$([ "$who" = own ] && echo 3 || echo 4)|same" "$rc|$([ "$(fp)" = "$before" ] && echo same)"
+done
+# a file where the state folder should be: the run is not known to have ended (#669, verify round 3)
+for c in init reset gate run place; do
+  row_setup "state-is-a-file-$c" holds; WD="$D"; mv "$T/.claude/.idd/state" "$T/.claude/.idd/state-was"; printf 'x' > "$T/.claude/.idd/state"
+  find "$D" -path '*/.claude/.idd/state/*' -type f | LC_ALL=C sort | while IFS= read -r f; do printf '%s ' "$f"; shasum < "$f"; done > "$S/d-before"
+  without "$c" > /dev/null 2>&1; rc=$?
+  find "$D" -path '*/.claude/.idd/state/*' -type f | LC_ALL=C sort | while IFS= read -r f; do printf '%s ' "$f"; shasum < "$f"; done > "$S/d-after"
+  assert_true "a file is where the state folder of the run should be: $c without a token is refused and changes nothing (#669)" '[ "$rc" != 0 ] && cmp -s "$S/d-before" "$S/d-after"'
+done
+
 # spec-example: idd-all-rest / another spelling of the directory of an issue is the same directory
 spelt() { # how → the directory of #5 spelt that way, or nothing when this system cannot spell it so
   local d; d=$(dir_of 5)
@@ -1882,6 +1899,11 @@ OUT=$(cd "$D" && env FAKE_GH_DIR="$G" CLAUDE_PLUGIN_ROOT="$PLUGIN" N=5 CWD="$D" 
   PATH_AXIS=PR REQUESTED_PATH=PR INTERACTION=unattended BRANCH=idd/5-x REVIEW_YN=no IN_CHAIN_YN=no STOP_MODE=none MERGED_BRANCH=delete REST_ROOT="$T" TOKEN="$(run_token)" \
   bash -c "$BLOCK07" 2>&1); rc=$?
 assert_eq "after a take-over the block of Step 0.7 settles the merge and hands its close to this session: exits 10, closes true" "10|true" "$rc|$(printf '%s\n' "$OUT" | sed -n 's/^Step 0.7 settle-merge (exit 0): //p' | jget closes)"
+echo CLOSED > "$G/state-5"   # /idd-close has run: the session that took over confirms the close with the result it was given
+python3 -c 'import json,sys; json.dump([{"html_url":"u","login":"tester","created_at":"2099-01-01T00:00:00Z","body":"## Closing Summary\n\ndone"}],open(sys.argv[1],"w"))' "$G/comments-5.json"
+python3 -c 'import json,sys; p=sys.argv[1]; r=json.load(open(p)); r["done_at"]="2026-12-16T00:00:00Z"; json.dump(r,open(p,"w"))' "$SRES"
+OUT=$(python3 "$CS" confirm-close --cwd "$D" --repo "$REPO" --issue 5 2> /dev/null); rc=$?
+assert_eq "and after /idd-close the close is confirmed from the result it took over" "0|closed" "$rc|$(printf '%s' "$OUT" | jget status)"
 assert_true "and the fake GitHub was asked for no merge by settle-merge or by run" '! grep -q "\"merge\"" "$G/calls.log"'
 assert_grep "skill: step 4 goes by the exit code of the whole block of Step 0.7, and sends 10 to the close" '區塊以 10 結束是先前的 session 已經合併，直接到 5c.1 結案' "$(cat "$SKILL")"
 assert_grep "skill: 5c.1 does not hand a take-over that failed back to the session that stopped" 'merged, but its close could not be taken over' "$(cat "$SKILL")"
@@ -2057,7 +2079,7 @@ assert_true "push of an issue the run recorded, in a run that was then stopped: 
 if [ "$(id -u)" = 0 ]; then
   echo "  (skipped as root: a folder without search permission can still be searched — a state folder that cannot be looked at)"
 else
-  for c in init reset gate run place "next" "settle-merge" "push" "init-K" "reset-K" "gate-K" "run-K" "next-K" "settle-merge-K" "push-K"; do
+  for c in init reset gate run place "settle-merge" "init-K" "reset-K" "gate-K" "run-K" "settle-merge-K" "push-K"; do
     row_setup "noperm-$c" holds; restore "noperm-$c"; WD="$D"; case "$c" in run*|settle*) unconfirmed_merge ;; esac
     find "$D" -path '*/.claude/.idd/state/*' -type f | LC_ALL=C sort | while IFS= read -r f; do printf '%s ' "$f"; shasum < "$f"; done > "$S/d-before"
     chmod 000 "$T/.claude/.idd"
@@ -2071,7 +2093,7 @@ else
     chmod 755 "$T/.claude/.idd"
     find "$D" -path '*/.claude/.idd/state/*' -type f | LC_ALL=C sort | while IFS= read -r f; do printf '%s ' "$f"; shasum < "$f"; done > "$S/d-after"
     assert_true "the state folder of the run cannot be looked at: $c (-K: with the token) exits with a code other than 0 (#669)" '[ "$rc" != 0 ]'
-    case "$c" in push|push-K|init-K|next|next-K) ;; *) assert_grep "the state folder of the run cannot be looked at: $c says so" "cannot be looked at" "$(cat "$S/out" "$S/err")" ;; esac
+    case "$c" in push-K|init-K) ;; *) assert_grep "the state folder of the run cannot be looked at: $c says so" "cannot be looked at" "$(cat "$S/out" "$S/err")" ;; esac
     assert_true "the state folder of the run cannot be looked at: $c changes nothing in the state folder of the directory of #5" 'cmp -s "$S/d-before" "$S/d-after"'
   done
 fi
@@ -2098,7 +2120,7 @@ assert_grep "skill: rest mode is taken from the token of a rest run, not from th
 refute_grep_re "skill: the path of a folder no longer sends a run that names the issue to the push of a rest issue" 'worktrees/rest-\[0-9\]\*\) P5_REST=yes' "$(cat "$SKILL")"
 assert_grep "skill: a plain push in a folder a rest run made asks the place first" 'close-stage.py" place --cwd "$CWD" --issue "$N" > /dev/null' "$(cat "$SKILL")"
 assert_grep "skill: the push of a rest issue writes its pull request under the lock" '--branch "$BRANCH" --rest-token "${TOKEN:-none}" "${PR_ARGS[@]}"' "$(cat "$SKILL")"
-assert_grep "skill: record is given the hand-over of a merge another session closes" 'merged — the session it was answered to closes it' "$(cat "$SKILL")"
+assert_grep "skill: record is given what settle-merge answered, not that the session that stopped closes the issue (#668)" '不寫成由停掉的 session 結案' "$(cat "$SKILL")"
 assert_grep "skill: a merge left unconfirmed is settled by run without a token, also after the run ended" 'rest run 已經 report 結束也行' "$(cat "$SKILL")"
 
 # spec-example: idd-all-rest / a clone that would read elsewhere only at its place is not handed out
@@ -2590,7 +2612,7 @@ step07() { # init's code [rest root] [token] → the exit code of the block; the
   env -i STUB_RC2="${RC2:-0}" STUB_RESET_RC="${RESET_RC:-0}" STUB_SETTLE="${SETTLE:-}" STUB_SETTLE_RC="${SETTLE_RC:-0}" PATH="$STUB/bin:$PYDIR:/usr/bin:/bin" HOME="$WORK" CLAUDE_PLUGIN_ROOT="$STUB" STUB_LOG="$STUB/log" STUB_RC="$1" \
     N=5 CWD="$WORK/x" GITHUB_REPO=o/r PATH_AXIS=PR REQUESTED_PATH=PR INTERACTION=unattended BRANCH=idd/5-x \
     REVIEW_YN=no IN_CHAIN_YN=no STOP_MODE=none MERGED_BRANCH=delete REST_ROOT="${2:-}" TOKEN="${3:-}" \
-    bash -c "$B07" > /dev/null 2>&1
+    bash -c "$B07" > "$STUB/out" 2>&1
 }
 assert_true "skill: the Step 0.7 block was found" '[ -n "$B07" ]'
 step07 4; assert_exit "Step 0.7 block: init exits 4 and every value of rest mode is lost: the block exits 4" 4 "$?"
@@ -2606,7 +2628,8 @@ ran() { tr '\n' ' ' < "$STUB/log" | sed 's/ $//'; }
 step07 3; assert_eq "Step 0.7 block: init exits 3, nothing to settle: init runs again and the run goes on (#668)" "0|init settle-merge init" "$?|$(ran)"
 SETTLE='{"status": "not-merged", "pr": 9}'; step07 3; assert_eq "Step 0.7 block: the earlier merge did not happen: init runs again with the flags of this call (#668)" "0|init settle-merge init" "$?|$(ran)"
 SETTLE='{"status": "merged", "closes": true}'; step07 3; assert_eq "Step 0.7 block: the earlier pull request is merged: the block exits 10 and runs nothing more (#668)" "10|init settle-merge" "$?|$(ran)"
-SETTLE='{"status": "unsettled"}'; SETTLE_RC=3; step07 3; assert_eq "Step 0.7 block: it cannot be read whether a merge happened: the block exits 3, no reset, no second init (#668)" "3|init settle-merge" "$?|$(ran)"
+SETTLE='{"status": "unsettled", "reason": "PR #9 cannot be read"}'; SETTLE_RC=3; step07 3; assert_eq "Step 0.7 block: it cannot be read whether a merge happened: the block exits 3, no reset, no second init (#668)" "3|init settle-merge" "$?|$(ran)"
+assert_grep "Step 0.7 block: the line it stops with holds the reason settle-merge gave (#668)" "cannot be settled now: PR #9 cannot be read" "$(tail -1 "$STUB/out")"
 SETTLE_RC=4; step07 3; assert_eq "Step 0.7 block: settle-merge exits 4: the block exits 4 (#668)" "4|init settle-merge" "$?|$(ran)"
 SETTLE=; SETTLE_RC=; SETTLE='{"status": "merged", "closes": true}'; step07 3 /r 0123; assert_eq "Step 0.7 block: init exits 3 in rest mode, the pull request is merged: settled, the block exits 10 (#668)" "10|init settle-merge" "$?|$(ran)"
 assert_grep "Step 0.7 block: and settle-merge was given the token of the run" "settle-merge --cwd $WORK/x --repo o/r --issue 5 --merged-branch delete --rest-token 0123" "$(cat "$STUB/args")"
@@ -2614,7 +2637,8 @@ SETTLE='{"status": "not-merged"}'; step07 3 /r 0123; assert_eq "Step 0.7 block: 
 SETTLE=; RC2=3; step07 3 /r 0123; assert_eq "Step 0.7 block: init exits 3 twice in rest mode: the block exits 3, no reset (#668)" "3|init settle-merge init" "$?|$(ran)"; RC2=
 step07 64 /r 0123; assert_eq "Step 0.7 block: init exits 64 in rest mode: the block exits 64 and settles nothing (#668)" "64|init" "$?|$(ran)"
 mkdir -p "$WORK/x/.claude/.idd/state"; : > "$WORK/x/.claude/.idd/state/idd-all-run-5.json"
-RC2=3; step07 3; assert_eq "Step 0.7 block: init fails again and an earlier record is still there: the block exits 3 and does not go on with its flags (#668)" "3|init settle-merge init reset" "$?|$(ran)"
+RC2=3; step07 3; assert_eq "Step 0.7 block: init fails again after the settling: the block exits 3 and the run does not go on (#668)" "3|init settle-merge init" "$?|$(ran)"
+RC2=; step07 64; assert_eq "Step 0.7 block: init exits 64 and an earlier record is still there after reset: the block exits 3 (#668)" "3|init reset" "$?|$(ran)"
 RC2=; rm -r "$WORK/x/.claude"
 RESET_RC=4; step07 64; assert_eq "Step 0.7 block: init exits 64 and reset exits 4: the block exits 4 (#668)" "4|init reset" "$?|$(ran)"; RESET_RC=
 step07_at() { # CWD init's code → as step07, with CWD given and every value of rest mode lost

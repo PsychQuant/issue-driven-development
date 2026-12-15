@@ -83,9 +83,9 @@ def looked_at(path):
     try:
         os.lstat(path)
         return "there"
-    except (FileNotFoundError, NotADirectoryError):
+    except FileNotFoundError:
         return "absent"
-    except (OSError, ValueError):
+    except (OSError, ValueError):   # a file where a folder of the path should be (ENOTDIR) is not "nothing was ever there"
         return "unknown"
 
 

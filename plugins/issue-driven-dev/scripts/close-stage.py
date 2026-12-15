@@ -147,7 +147,7 @@ import reststate  # noqa: E402  scripts/lib/reststate.py — what the state of a
 import workflows  # noqa: E402  scripts/lib/workflows.py — does a push to the default branch publish?
 from ghread import (CI_GATE_RESULTS, GH, GIT, SLEEP, TEST, Stop, gh_json, git, issue_comments, issue_view, iso,  # noqa: E402
                     local_ci, now, gh_paginated, origin_mismatch, parse_iso, run_cmd, session_login, ts, first_line)
-from intent import (check_intent, check_issue_authors, check_meeting, check_others,  # noqa: E402
+from intent import (check_intent, check_premise, check_issue_authors, check_meeting, check_others,  # noqa: E402
                     check_pr_people, issue_meta)
 from stopmode import MODES, answered_fix, decide, fix_key  # noqa: E402  scripts/lib/stopmode.py — when the fix loop stops (#595)
 
@@ -1971,14 +1971,17 @@ def cmd_run(argv):
                 was = result_kind(cwd, n)
                 earlier = earlier_merge(cwd, n, repo, (rec or {}).get("run_id"))
                 if earlier is None or earlier[0] == "settled":
+                    changed = False
                     try:   # looked at again under the lock of the issue: a result written since it was read stays (#668)
                         if os.path.exists(result_path(cwd, n)):
                             with state_lock(cwd, n):
-                                if result_kind(cwd, n) == was and (earlier is not None or removable(cwd, n)):
+                                changed = result_kind(cwd, n) != was
+                                if not changed and (earlier is not None or removable(cwd, n)):
                                     os.unlink(result_path(cwd, n))
                     except (OSError, Stop):
                         pass
-                    earlier = None
+                    earlier = ("unknown", "the result here was changed by another command while the pull request was read: it "
+                               "is kept — run the close stage again") if changed else None
                 elif earlier[0] == "merged" and earlier[1].get("answered_before"):
                     # answered to an earlier call: that call's session closes the issue, unless this is that session
                     # again (the same token, or no token: a run that names the issue has one session)
@@ -2051,6 +2054,8 @@ def cmd_run(argv):
         check_issue_authors(repo, meta)
         check_others(me, since, comments, meta)
         corrections = check_intent(repo, n, st, comments, issue)
+        if st.get("rest_root") not in (None, "none"):   # no person named the issue (#673)
+            check_premise(comments)
         partial["proposed_corrections"] = corrections   # in the result written before the merge call too
         if st.get("path") == "PR":
             result = run_pr(st, cwd, repo, n, timeout, grace, partial, guard)
@@ -2081,24 +2086,17 @@ def cmd_run(argv):
 
 # ── confirm-close ──────────────────────────────────────────────────────────
 
-def keep_the_branch(cwd, n, asked):
-    """Write into the run of the issue that its branch is kept, when this call asks for it. The other way round the record
-    stays as it is: a branch that either call asked to keep is not deleted (#668)."""
-    if asked == "keep":
-        with state_lock(cwd, n):
-            keep_the_branch_locked(cwd, n)
-
-
 def keep_the_branch_locked(cwd, n):
-    """keep_the_branch for a caller that holds the lock of the issue: the record is read under it, so that no newer one
-    is written over."""
+    """Write into the run of the issue that its branch is kept. For a caller that holds the lock of the issue: the record
+    is read under it, so that no newer one is written over. The other way round the record stays as it is: a branch that
+    either call asked to keep is not deleted (#668)."""
     st = the_record(cwd, int(n))
     if st and st.get("merged_branch") != "keep":
         write_state(cwd, n, dict(st, merged_branch="keep"))
 
 
 def settle_into(cwd, n, seen, found, asked):
-    """Write the merged result `found` over the result that was read (`seen`: its kind and content), and the branch to keep
+    """Write the merged result `found` (None: the one that is there stays) over the result that was read (`seen`: its kind and content), and the branch to keep
     when this call asks for it, all under the lock of the issue. False, and nothing written, when another command changed
     the result or the run of the issue since: `seen` holds the run as well (#668)."""
     with state_lock(cwd, n):
@@ -2106,7 +2104,8 @@ def settle_into(cwd, n, seen, found, asked):
             return False
         if asked == "keep":
             keep_the_branch_locked(cwd, n)
-        write_result_atomic(cwd, n, found)
+        if found is not None:
+            write_result_atomic(cwd, n, found)
         return True
 
 
@@ -2134,9 +2133,9 @@ def cmd_settle(argv):
     changed = ("the result or the run here was changed by another command while the pull request was read: everything is "
                "kept — settle it again")
 
-    def answer(status, code=0, **more):
-        print(json.dumps(dict({"status": status}, **more), ensure_ascii=False))
-        return code
+    def answer(status, exit_code=0, /, **more):   # positional: no field of a result file can set them
+        print(json.dumps(dict(more, status=status), ensure_ascii=False))
+        return exit_code
 
     try:
         root = lock_root_of(cwd, int(n))
@@ -2154,7 +2153,8 @@ def cmd_settle(argv):
                 if prior.get("repo", repo) != repo or prior.get("issue", int(n)) != int(n):
                     return answer("unsettled", 3, reason="the result here records a merge of another repository or issue: it is kept")
                 if prior.get("answered_to", "") == mine:
-                    keep_the_branch(cwd, n, a.get("--merged-branch"))
+                    if not settle_into(cwd, n, seen, None, a.get("--merged-branch")):
+                        return answer("unsettled", 3, reason=changed)
                     return answer("merged", **dict({k: v for k, v in prior.items() if k != "status"}, closes=True, claim="mine"))
                 # without a token nobody said that the earlier session stopped, and GitHub is not asked
                 state = gh_json(["issue", "view", n, "--repo", repo, "--json", "state"], f"the state of #{n}").get("state") if mine else None
@@ -2185,6 +2185,10 @@ def cmd_settle(argv):
         print(f"close-stage: {exc} — nothing is settled; end this invocation: no record, no stop, no report", file=sys.stderr)
         return 4
     except (Stop, OSError) as exc:
+        why = displaced_in(cwd, int(n), token)   # the lock could not be taken: the decision is read without it, as init does
+        if why:
+            print(f"close-stage: {why} ({exc}) — nothing is settled; {ended_here(n, token)}", file=sys.stderr)
+            return 4
         return answer("unsettled", 3, reason=str(exc))
 
 
