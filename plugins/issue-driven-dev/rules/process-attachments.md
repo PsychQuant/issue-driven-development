@@ -77,6 +77,15 @@ Repo 自動從 walk-up config 解析(支援 `.claude/.idd/local.json` / `.claude
 { "filename": "...", "url": "...", "error": "download_failed" }
 ```
 
+檔名被拒絕的條目(不下載、`filename` 為 `null`):
+
+```json
+{ "filename": null, "url": "...", "error": "unsafe_filename" }
+{ "filename": null, "url": "...", "error": "unsafe_filename", "reason": "reserved_name" }
+```
+
+`reason: "reserved_name"` 表示 URL 解出來的檔名是 `.gitignore`、`.gitattributes` 或 `_manifest.json`(不分大小寫)。這三個名字在 `issue-N/` 裡有特殊意義 —— 前兩個 git 會讀、第三個是 manifest 自己的路徑 —— 所以一律不寫入(#449)。
+
 `fetched_by` 來自 `IDD_CALLER` 環境變數,skill 應設這個變數作為 audit 標記:
 
 ```bash
@@ -130,6 +139,8 @@ Script 只下載 + 寫 manifest,**parse 不是 script 的工作**。Skill 在 do
 
 - 只涵蓋 `issue-N/` 底下 —— 那是 IDD 唯一寫入附件的位置(見下方 Iron rules 的 Storage location)。直接放在 `.claude/.idd/attachments/` 的檔案不會被忽略
 - 前面的規則若已排除 `.claude/` 或 `.claude/.idd/`,manifest 一樣撈不回來(同一個「被排除的目錄不能從底下 re-include」限制)。IDD 自己的 run-log carve-out(`idd-issue` Stage 4.5 寫的 `.claude/.idd/*` 那一串)也算:在那一串之後、本範例之前加一行 `!.claude/.idd/attachments`
+- 已經 commit 的檔案不受影響 —— `.gitignore` 只管還沒被追蹤的檔案。IDD 預設會 commit `issue-N/`,所以先前下載過的附件要先 `git rm -r --cached .claude/.idd/attachments/issue-N` 再 commit;已經 push 出去的內容仍留在歷史裡,要另外清歷史(#449)
+- 範例要放在 **repo 根目錄**的 `.gitignore`:pattern 以 `.gitignore` 所在目錄為準,而 `process-attachments.sh` 把附件寫在執行當下目錄(`$PWD`)的 `.claude/.idd/attachments/` 底下。從根目錄跑 IDD skill 時兩者一致;在子目錄(例如 `pkg/`)裡跑,附件會落在 `pkg/.claude/.idd/attachments/…`,根目錄的這兩行涵蓋不到(#449)
 
 ## Iron rules
 
