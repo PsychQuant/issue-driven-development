@@ -173,11 +173,11 @@ Each skill PATCHes its own primary comment to add an audit-trail section after t
 | `/idd-close` | `### Closing Follow-ups Filed (v2.45.0+ #527)` | Closing summary comment |
 | `/idd-diagnose` | `### Sister Concerns Filed (mid-diagnose, v2.47.0+ #528)` | Diagnosis comment |
 | `/idd-issue` | `### Linked-Context Siblings Filed (v2.48.0+ #529)` | New issue body |
-| `/idd-verify` | `### Follow-up Findings Filed (v2.72.0+ #148)` | 獨立 comment（不編輯 verify report，#392） |
+| `/idd-verify` | `### Follow-up Findings Filed (v2.72.0+ #148)` | 被驗證的 issue 上帶標記的對照表留言，第二行是這個標題，每一輪整則重寫（#753）；不編輯 verify report（#392）。對照表讀不到時是不帶標記的獨立 comment |
 | `/spectra-discuss` | `### Tangential Observations (post-discuss, v1.1.0+ #530)` | Discussion artifact |
 | `/spectra-propose` | `### Tangential Observations (post-propose, v1.1.0+ #530)` | Proposal artifact |
 
-### 4.2 Uniform contents — 6 literal audit string formats
+### 4.2 Uniform contents — literal audit string formats
 
 For each result of the checkpoint, write ONE of these lines (literal text matters — downstream telemetry / log analysis matches these strings):
 
@@ -193,6 +193,7 @@ For each result of the checkpoint, write ONE of these lines (literal text matter
 | Legacy ask (close-tier) — file all | `Filed: #NNN, #MMM` (with `(via legacy 3-option ask)` suffix when SHOULD-tier site) |
 | Legacy ask (close-tier) — file selected | `Filed: #NNN, #MMM` + `Skipped (user choice): {brief description of N3, N4, N5}` |
 | Legacy ask (close-tier) — skip | `Skipped per user choice (N items: brief list of descriptions)` |
+| Already filed by an earlier verify round（只用在 `/idd-verify` 的對照表，#753） | `Already tracked: F<n> (#<issue>)`，多筆以 `, ` 分隔 |
 
 ### 4.3 Combined outcomes (file + skip mix)
 

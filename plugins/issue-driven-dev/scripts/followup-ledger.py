@@ -1,0 +1,367 @@
+#!/usr/bin/env python3
+"""followup-ledger.py — the follow-up ledger of a verified issue (#753).
+
+idd-verify files each finding it classifies `Follow-up` as an issue. The ledger
+is one comment on the verified issue that records, across verify rounds, which
+finding became which issue, so that a later round does not file a second issue
+for a finding an earlier round already filed (capability verify-followup-ledger).
+
+Two commands, both print one JSON line:
+
+    read  --repo O/R --issue N [--comments FILE] [--me LOGIN]
+        {"status": "found" | "none" | "error", "comment_id", "author", "editable",
+         "rounds", "rows", "legacy", "reason"}
+        exit: found 0 · none 0 · error 3
+
+    apply --repo O/R --issue N --report-id ID --decisions FILE --out FILE
+          [--titles FILE] [--comments FILE] [--me LOGIN]
+        {"status": "ok" | "error", "action": "create" | "edit", "comment_id",
+         "round", "assigned", "imported", "reason"}
+        exit: ok 0 · error 3 (the output file is not written)
+
+A usage error exits 64.
+
+This helper computes and never writes to GitHub: idd-verify posts the file
+`apply` wrote, through gh-egress.sh (`comment` for the action create,
+`edit-comment` for the action edit). It runs gh only to read the comments of
+the issue and the login of the session, and not at all when --comments and --me
+are given.
+
+What makes a comment the current ledger: its first non-empty line begins with
+the marker, its author can write to the repository (OWNER, MEMBER or
+COLLABORATOR), and it is the newest such comment. Anyone can post a comment
+that carries the marker on a public repository, hence the author check. The
+newest and not the oldest, because a ledger is rewritten in place only by the
+account that posted it: /idd-all's close stage stops a run when a comment of
+another account was edited after the run began (lib/intent.py, check_others),
+so a session that finds another account's ledger posts a new one that carries
+every row.
+
+The rows are read from the JSON on the first line, never from the table: the
+table holds titles written by reviewers.
+"""
+
+import json
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
+from ghread import Stop, TRUSTED, gh_paginated, session_login, ts  # noqa: E402
+
+MARKER = "<!-- idd:followup-ledger v1 "
+HEADING = "### Follow-up Findings Filed (v2.72.0+ #148)"
+LEGACY_HEAD = "### Follow-up Findings Filed"
+LIMIT = 60000        # GitHub refuses a comment over 65536 characters
+TITLE_WIDTH = 120
+OUTCOMES = ("filed", "skipped-a", "parked-b", "parked-c")
+BYPASSES = {None: None,
+            "env-skip": "Skipped (AI_LOW_BAR_ISSUE_FILING=false — reverted to 3-option ask, user chose skip)",
+            "unattended-skip": "Skipped (unattended mode + AI_LOW_BAR_ISSUE_FILING=false → implicit (a) skip)"}
+REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+NUM_RE = re.compile(r"^[1-9][0-9]*$")
+ROW_ID_RE = re.compile(r"^F([1-9][0-9]*)$")
+OPTIONS = {"read": ({"--repo", "--issue", "--comments", "--me"}, ("--repo", "--issue")),
+           "apply": ({"--repo", "--issue", "--report-id", "--decisions", "--out", "--titles", "--comments", "--me"},
+                     ("--repo", "--issue", "--report-id", "--decisions", "--out"))}
+
+
+class Usage(Exception):
+    pass
+
+
+class Fail(Exception):
+    """The ledger cannot be read or written as asked: status error, exit 3."""
+
+
+def parse(argv):
+    if not argv or argv[0] not in OPTIONS:
+        raise Usage("usage: followup-ledger.py <read|apply> --repo O/R --issue N ...")
+    allowed, required = OPTIONS[argv[0]]
+    opts, rest = {}, argv[1:]
+    if len(rest) % 2:
+        raise Usage(f"{argv[0]}: an option has no value")
+    for name, value in zip(rest[::2], rest[1::2]):
+        if name not in allowed or name in opts:
+            raise Usage(f"{argv[0]}: unexpected or repeated option {name}")
+        opts[name] = value
+    for name in required:
+        if name not in opts:
+            raise Usage(f"{argv[0]}: missing {name}")
+    if not REPO_RE.match(opts["--repo"]):
+        raise Usage("--repo must be owner/name")
+    for name in ("--issue", "--report-id"):
+        if name in opts and not NUM_RE.match(opts[name]):
+            raise Usage(f"{name} must be a positive integer")
+    return argv[0], opts
+
+
+def is_count(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def is_issue(value):
+    return is_count(value) and value > 0
+
+
+def load_json(path, what):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError) as exc:
+        raise Fail(f"could not read {what}: {exc.__class__.__name__}")
+
+
+def load_comments(opts):
+    """The comments of the issue, oldest first, each as {id, login, assoc, created_at, body}."""
+    if "--comments" in opts:
+        raw = load_json(opts["--comments"], "the comments file")
+    else:
+        try:
+            raw = gh_paginated(f"repos/{opts['--repo']}/issues/{opts['--issue']}/comments",
+                               "[.[] | {id, login: .user.login, assoc: .author_association, created_at, body}]",
+                               f"the comments of #{opts['--issue']}")
+        except Stop as exc:
+            raise Fail(str(exc))
+    if not isinstance(raw, list):
+        raise Fail("the comments are not a list")
+    out = []
+    for c in raw:
+        if not isinstance(c, dict):
+            raise Fail("a comment is not an object")
+        user = c.get("user") if isinstance(c.get("user"), dict) else {}
+        out.append({"id": c.get("id"), "login": c.get("login") or user.get("login") or "",
+                    "assoc": c.get("assoc") or c.get("author_association") or "",
+                    "created_at": c.get("created_at") or "", "body": c.get("body") or ""})
+    # GitHub returns them oldest first; sorting by time keeps "newest" true for a file in another order.
+    return sorted(out, key=lambda c: ts(c["created_at"]))
+
+
+def session(opts):
+    if "--me" in opts:
+        return opts["--me"]
+    try:
+        return session_login()
+    except Stop as exc:
+        raise Fail(str(exc))
+
+
+def first_line(body):
+    return body.lstrip("﻿ \t\r\n").split("\n", 1)[0].rstrip("\r")
+
+
+def decode(line):
+    """The data of a marked first line, checked field by field. Raises Fail with what is wrong."""
+    if not line.rstrip().endswith("-->"):
+        raise Fail("the first line of the ledger does not end with -->")
+    text = line.rstrip()[len(MARKER):-len("-->")]
+    try:
+        data = json.loads(text)
+    except ValueError:
+        raise Fail("the data on the first line of the ledger is not JSON")
+    if not isinstance(data, dict) or not isinstance(data.get("rounds"), list) or not isinstance(data.get("rows"), list):
+        raise Fail("the data on the first line of the ledger has no rounds and rows lists")
+    rounds, rows, seen = [], [], set()
+    for i, r in enumerate(data["rounds"], 1):
+        if not isinstance(r, dict) or r.get("r") != i or not is_issue(r.get("report")) or r.get("bypass") not in BYPASSES:
+            raise Fail("a round of the ledger is not numbered in order, names no report, or has an unknown bypass")
+        rounds.append({"r": i, "report": r["report"], "bypass": r.get("bypass")})
+    for row in data["rows"]:
+        ok = (isinstance(row, dict) and isinstance(row.get("id"), str) and ROW_ID_RE.match(row["id"])
+              and row["id"] not in seen and isinstance(row.get("title"), str)
+              and (row.get("issue") is None or is_issue(row.get("issue")))
+              and row.get("outcome") in OUTCOMES + ("imported",)
+              and is_count(row.get("first")) and is_count(row.get("last"))
+              and row["first"] <= len(rounds) and row["last"] <= len(rounds))
+        if not ok:
+            raise Fail("a row of the ledger is not readable")
+        seen.add(row["id"])
+        rows.append({k: row[k] for k in ("id", "issue", "title", "first", "last", "outcome")})
+    return rounds, rows
+
+
+def legacy_numbers(comments):
+    """Issue numbers that trusted comments without the marker say they filed."""
+    found = set()
+    for c in comments:
+        if c["assoc"] not in TRUSTED or not first_line(c["body"]).startswith(LEGACY_HEAD):
+            continue
+        for line in c["body"].splitlines():
+            line = line.strip()
+            if line.startswith("- "):
+                line = line[2:].lstrip()
+            if line.startswith("Filed:"):
+                found.update(int(n) for n in re.findall(r"#([1-9][0-9]*)", line))
+            elif line.startswith("Skipped:"):
+                found.update(int(n) for n in re.findall(r"filed as #([1-9][0-9]*)", line))
+    return sorted(found)
+
+
+def current(comments, me):
+    """The state of the ledger: (ledger comment or None, rounds, rows, legacy numbers not yet in a row)."""
+    marked = [c for c in comments if c["assoc"] in TRUSTED and first_line(c["body"]).startswith(MARKER)]
+    ledger = marked[-1] if marked else None
+    rounds, rows = decode(first_line(ledger["body"])) if ledger else ([], [])
+    issues = {r["issue"] for r in rows}
+    return ledger, rounds, rows, [n for n in legacy_numbers(comments) if n not in issues]
+
+
+def cell(title):
+    text = " ".join(title.split()).replace("|", "\\|")
+    return text if len(text) <= TITLE_WIDTH else text[:TITLE_WIDTH] + "…"
+
+
+def round_cell(n):
+    return f"R{n}" if n else "earlier"
+
+
+def audit_lines(rounds, rows):
+    """The IC_R011 lines of the latest round, derived from the rows so that applying a report twice gives the same text."""
+    latest = len(rounds)
+    new = [r for r in rows if r["first"] == latest and latest]
+    lines = []
+    filed = [f"#{r['issue']}" for r in new if r["outcome"] == "filed"]
+    if filed:
+        lines.append("Filed: " + ", ".join(filed))
+    for r in new:
+        if r["outcome"] == "skipped-a":
+            lines.append(f"Skipped: (a) unactionable observation ({r['id']})")
+        elif r["outcome"] == "parked-b":
+            lines.append(f"Skipped: (b) infeasible — filed as #{r['issue']} with parking-lot label")
+        elif r["outcome"] == "parked-c":
+            lines.append(f"Skipped: (c) blocked-on-external — filed as #{r['issue']} with parking-lot label")
+    if not new:
+        lines.append("(none surfaced)")
+    bypass = BYPASSES[rounds[-1]["bypass"]] if rounds else None
+    if bypass:
+        lines.append(bypass)
+    tracked = [r for r in rows if r["last"] == latest and r["first"] != latest and latest]
+    if tracked:
+        lines.append("Already tracked: " + ", ".join(
+            f"{r['id']} (#{r['issue']})" if r["issue"] else r["id"] for r in tracked))
+    return lines
+
+
+def render(rounds, rows):
+    stored = [{k: v for k, v in r.items() if not (k == "bypass" and v is None)} for r in rounds]
+    data = json.dumps({"rounds": stored, "rows": rows}, ensure_ascii=False, separators=(",", ":"))
+    # The three characters occur only inside JSON strings; written as escapes, no title can end the comment.
+    data = data.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
+    out = [f"{MARKER}{data} -->", HEADING, "", "| ID | Finding | Issue | First | Last |", "|---|---|---|---|---|"]
+    for r in rows:
+        issue = f"#{r['issue']}" if r["issue"] else "—"
+        out.append(f"| {r['id']} | {cell(r['title'])} | {issue} | {round_cell(r['first'])} | {round_cell(r['last'])} |")
+    out += ["", "Rounds: " + " · ".join(f"R{r['r']} = comment {r['report']}" for r in rounds), "",
+            f"Latest round (R{len(rounds)}):"] + audit_lines(rounds, rows)
+    return "\n".join(out) + "\n"
+
+
+def decisions(path, rows):
+    d = load_json(path, "the decisions file")
+    if not isinstance(d, dict) or not isinstance(d.get("matched", []), list) or not isinstance(d.get("new", []), list):
+        raise Fail("the decisions are not an object with the lists matched and new")
+    if d.get("bypass") not in BYPASSES:
+        raise Fail("the decisions name a bypass other than env-skip and unattended-skip")
+    known = {r["id"] for r in rows}
+    matched = d.get("matched", [])
+    for rid in matched:
+        if not isinstance(rid, str) or rid not in known:
+            raise Fail(f"matched names {str(rid)[:20]!r}, which is not a row of the ledger")
+    new = []
+    for item in d.get("new", []):
+        if not isinstance(item, dict) or not isinstance(item.get("title"), str) or not item["title"].strip():
+            raise Fail("a new finding has no title")
+        outcome, issue = item.get("outcome"), item.get("issue")
+        if outcome not in OUTCOMES:
+            raise Fail(f"a new finding has the outcome {str(outcome)[:20]!r}; it must be one of {', '.join(OUTCOMES)}")
+        if outcome == "skipped-a" and issue is not None:
+            raise Fail("a finding skipped as (a) was not filed, so it cannot name an issue")
+        if outcome != "skipped-a" and not is_issue(issue):
+            raise Fail(f"a finding with the outcome {outcome} must name the issue it was filed as")
+        new.append({"title": item["title"].strip(), "issue": issue, "outcome": outcome})
+    return matched, new, d.get("bypass")
+
+
+def cmd_read(opts):
+    comments = load_comments(opts)
+    me = session(opts)
+    marked = [c for c in comments if c["assoc"] in TRUSTED and first_line(c["body"]).startswith(MARKER)]
+    head = {"comment_id": marked[-1]["id"], "author": marked[-1]["login"],
+            "editable": marked[-1]["login"] == me} if marked else {"comment_id": None, "author": None, "editable": False}
+    try:
+        ledger, rounds, rows, legacy = current(comments, me)
+    except Fail as exc:
+        return dict(head, status="error", rounds=[], rows=[], legacy=[], reason=str(exc)), 3
+    return dict(head, status="found" if ledger else "none", rounds=rounds, rows=rows, legacy=legacy, reason=""), 0
+
+
+def cmd_apply(opts):
+    comments = load_comments(opts)
+    me = session(opts)
+    ledger, rounds, rows, legacy = current(comments, me)
+    matched, new, bypass = decisions(opts["--decisions"], rows)
+    titles = load_json(opts["--titles"], "the titles file") if "--titles" in opts else {}
+    if not isinstance(titles, dict):
+        raise Fail("the titles file is not an object")
+    report = int(opts["--report-id"])
+    number = next((r["r"] for r in rounds if r["report"] == report), None)
+    if number is None:
+        number = len(rounds) + 1
+        rounds.append({"r": number, "report": report, "bypass": bypass})
+    elif bypass is not None:
+        rounds[number - 1]["bypass"] = bypass
+    next_id = max([int(ROW_ID_RE.match(r["id"]).group(1)) for r in rows] or [0]) + 1
+    for n in legacy:
+        title = titles.get(str(n))
+        rows.append({"id": f"F{next_id}", "issue": n, "title": title.strip() if isinstance(title, str) else "",
+                     "first": 0, "last": 0, "outcome": "imported"})
+        next_id += 1
+    by_id = {r["id"]: r for r in rows}
+    by_issue = {r["issue"]: r for r in rows if r["issue"]}
+    for rid in matched:
+        by_id[rid]["last"] = max(by_id[rid]["last"], number)
+    assigned = []
+    for item in new:
+        if item["issue"] in by_issue:      # already a row: this report applied again, or filed by an earlier round
+            row = by_issue[item["issue"]]
+            row["last"] = max(row["last"], number)
+            continue
+        if item["issue"] is None and any(r["issue"] is None and r["first"] == number and r["title"] == item["title"]
+                                         for r in rows):
+            continue
+        row = {"id": f"F{next_id}", "issue": item["issue"], "title": item["title"], "first": number, "last": number,
+               "outcome": item["outcome"]}
+        next_id += 1
+        rows.append(row)
+        if row["issue"]:
+            by_issue[row["issue"]] = row
+        assigned.append({"id": row["id"], "issue": row["issue"]})
+    body = render(rounds, rows)
+    if len(body) > LIMIT:
+        raise Fail(f"the ledger would be {len(body)} characters, over the {LIMIT}-character limit of this helper")
+    try:
+        with open(opts["--out"], "w", encoding="utf-8") as fh:
+            fh.write(body)
+    except OSError as exc:
+        raise Fail(f"could not write the output file: {exc.strerror or exc}")
+    edit = ledger is not None and ledger["login"] == me
+    return {"status": "ok", "action": "edit" if edit else "create", "comment_id": ledger["id"] if edit else None,
+            "round": number, "assigned": assigned, "imported": legacy, "reason": ""}, 0
+
+
+def main(argv):
+    try:
+        command, opts = parse(argv)
+    except Usage as exc:
+        print(f"followup-ledger: {exc}", file=sys.stderr)
+        return 64
+    try:
+        result, code = cmd_read(opts) if command == "read" else cmd_apply(opts)
+    except Fail as exc:
+        result, code = {"status": "error", "reason": str(exc)}, 3
+    print(json.dumps(result, ensure_ascii=False))
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
