@@ -89,7 +89,7 @@ TaskCreate(name="verify_mentions", description="post 前 grep body 的 @\\w+ 全
 TaskCreate(name="post_comment", description="經 gh-egress.sh comment 派送（#226；--scrub-attested 依 rules/privacy-scrubbing.md 解析，mention 帶 --mention-attested），--body-file 避免 escape 問題；errata 的就地更正路徑不 post")
 TaskCreate(name="report_result", description="輸出 ✓ Comment posted + URL；errata 的就地更正路徑改報 idd-edit 結果")
 TaskCreate(name="auto_update_body", description="跑 /idd-update #NNN 同步 issue body Current Status（強制，常被漏；同 idd-close Step 6 模式）")
-TaskCreate(name="spectra_bridge_resume", description="Step 7: 若 SPECTRA_BRIDGE_ACTIVE，寫 .claude/.idd/state/bridge.json bookmark + 輸出 ↩ Resume spectra-discuss 區塊（rules/spectra-bridge.md）")
+TaskCreate(name="spectra_bridge_resume", description="Step 7: 若 SPECTRA_BRIDGE_ACTIVE，寫 .claude/.idd/state/bridge.json bookmark + 輸出 ↩ Resume spectra-discuss 區塊；主題是空的就不寫、不印，改印一行提示（rules/spectra-bridge.md）")
 ```
 
 完成每一步立即 `TaskUpdate → completed`。**靜默完成 = 違規**。**TaskCreate 清單 = 真實的步驟清單；任何寫在 skill 裡但沒列進 TaskCreate 的步驟，都視為 skill 的 bug，必須補進 Task 清單。**
@@ -129,11 +129,19 @@ elif [ -f ".claude/state/idd-bridge.json" ]; then   # legacy fallback (#199)
 fi
 if [ -n "$BRIDGE_FILE" ]; then
   ACTIVE=$(jq -r '.active_spectra_session // false' "$BRIDGE_FILE" 2>/dev/null)
-  [ "$ACTIVE" = "true" ] && SPECTRA_BRIDGE_ACTIVE=1
+  if [ "$ACTIVE" = "true" ]; then
+    SPECTRA_BRIDGE_ACTIVE=1
+    # #524: bridge 檔有 topic 欄位時用它當主題；--resume-spectra 給的主題優先（使用者的原話）
+    if [ -z "$SPECTRA_TOPIC" ]; then
+      SPECTRA_TOPIC=$(jq -r 'if (.topic | type) == "string" then .topic else "" end' "$BRIDGE_FILE" 2>/dev/null)
+    fi
+  fi
 fi
 ```
 
-若 `SPECTRA_BRIDGE_ACTIVE=1`，告訴使用者：「Detected spectra context. Will emit resume prompt at the end.」這樣使用者知道末尾要找 resume block。
+若 `SPECTRA_BRIDGE_ACTIVE=1` 而且 `SPECTRA_TOPIC` 不是空的，告訴使用者：「Detected spectra context. Will emit resume prompt at the end.」這樣使用者知道末尾要找 resume block。
+
+`SPECTRA_BRIDGE_ACTIVE=1` 而 `SPECTRA_TOPIC` 是空的（只有 `--source` 這個訊號，或 bridge 檔沒有 `topic`）時，沒有主題可以接續：Step 7 不寫 bookmark、不印 resume prompt，只印一行提示（#524）。這時不要說末尾會有 resume block。
 
 repo 裡有開著的 Spectra change **不是**訊號（#502）：它說的是 repo 的狀態，不是這次呼叫從哪裡來。這一步不執行 `spectra`。
 
@@ -205,7 +213,7 @@ TAG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/idd-tagging-XXXXXX") || {
 # route into the same silent pass (missing file, missing value, now a swallowed
 # signal); this one dies the way the sender asked.
 idd_tag_cleanup() { rm -rf "$TAG_DIR"; }
-idd_tag_on_signal() { sig="$1"; idd_tag_cleanup; trap - "$sig"; kill -s "$sig" $$; }
+idd_tag_on_signal() { sig="${1}"; idd_tag_cleanup; trap - "$sig"; kill -s "$sig" $$; }
 trap idd_tag_cleanup EXIT
 for sig in HUP INT TERM; do
   # shellcheck disable=SC2064  — $sig must expand NOW, one handler per signal
@@ -421,12 +429,12 @@ reply 是**寫給人看的 correspondence**，不是 audit log。draft 依以下
 
 **R4 — perspective-writer soft integration（graceful degrade）**：probe 指令 `check-plugin-presence.sh perspective-writer perspective-writer`（座標 = marketplace name + plugin name，standalone repo `PsychQuant/perspective-writer`）。
 
-**版本地板 `MIN_PW_CONTRACT=4.2.0`**，比較必須 **semver-aware**（`sort -V` 式），**絕不可字面比較**——`2.11.0` 在字串序裡排在 `2.9.2` 之前。4.2.0 是「consumer 可以不傳 `recipient-rules`、由 skill 自行解析」的地板。
+**版本地板 `MIN_PW_CONTRACT=4.13.0`**，比較必須 **semver-aware**（`sort -V` 式），**絕不可字面比較**——`2.11.0` 在字串序裡排在 `2.9.2` 之前。4.13.0 是 calibrate 的 header 會帶 `disclosures=` 的地板（#476）：低於這個版本，header 沒有這個屬性代表「太舊、說不出來」，不是「沒有東西要揭露」。先前的地板 4.2.0（consumer 可以不傳 `recipient-rules`、由 skill 自行解析）已包含在內。
 
 ```bash
-PW_DIR=$(ls -d "$HOME/.claude/plugins/cache/perspective-writer/perspective-writer"/*/ 2>/dev/null | tail -1)
-PW_VER=$(basename "${PW_DIR:-}" 2>/dev/null)
-MIN_PW_CONTRACT=4.2.0
+# the newest version in the cache, by version and not by name: 4.9.0 sorts after 4.13.0 as text, and the cache keeps old ones
+PW_VER=$(ls "$HOME/.claude/plugins/cache/perspective-writer/perspective-writer" 2>/dev/null | grep -E '^[0-9]+(\.[0-9]+)*$' | sort -V | tail -1)
+MIN_PW_CONTRACT=4.13.0
 
 if ! "${CLAUDE_PLUGIN_ROOT}/scripts/check-plugin-presence.sh" perspective-writer perspective-writer 2>/dev/null; then
   CALIBRATED=no; PW_REASON=absent
@@ -445,27 +453,54 @@ else
   # 回傳第一行是 status header：
   #   <!-- pw:calibrate v1 status=person  -->  已套用對象規則
   #   <!-- pw:calibrate v1 status=generic -->  未套用（保守通用語氣）
+  # 4.13.0 起可以多帶一個屬性（#476）：
+  #   <!-- pw:calibrate v1 status=person disclosures=include-unresolved -->
   CALIBRATED=yes
 fi
 ```
 
-**讀回 status header 並揭露（契約 SHALL，自 perspective-writer 3.1.0）**：
+**讀回 status header 並揭露（契約 SHALL，自 perspective-writer 3.1.0；`disclosures=` 自 4.13.0，#476）**：
+
+把 calibrate 回傳的**第一行**放進 `PW_HEADER`，跑下面這段取出兩個屬性，照它印出的那一行查表：
+
+```bash
+# PW_HEADER_PARSE_BEGIN
+# 屬性以空白分隔。只讀 status= 與 disclosures=；讀不懂的其他屬性一律忽略（上游契約 promise 7）。
+PW_ATTRS=$(printf '%s\n' "${PW_HEADER:-}" | sed -n 's/^<!-- pw:calibrate v1 \(.*\) -->[[:space:]]*$/\1/p' | tr -s ' \t' '\n\n')
+PW_STATUS=$(printf '%s\n' "$PW_ATTRS" | sed -n 's/^status=//p' | head -1)
+# disclosures= 的值是逗號分隔、不含空白的種類，封閉集合四個；沒有揭露時屬性不存在。
+# 集合以外的值不照印（header 是模型寫的文字），記成 other。
+PW_DISCLOSURES=$(printf '%s\n' "$PW_ATTRS" | sed -n 's/^disclosures=//p' | head -1 | tr ',' '\n' | while IFS= read -r k; do
+  case "$k" in
+    include-unresolved|include-nested|import-stale|redirect-unresolved) printf '%s\n' "$k" ;;
+    '') ;;
+    *) printf 'other\n' ;;
+  esac
+done | sort -u | paste -sd, -)
+echo "→ calibrate header: status=${PW_STATUS:-unread} disclosures=${PW_DISCLOSURES:-none}"   # 一定要印：模型只看得到 Bash 輸出
+# PW_HEADER_PARSE_END
+```
+
+第一行不是 header 時兩個值都是空的，印出 `status=unread disclosures=none`；這個情況原本就不在下表，#476 沒有替它定新規則。
 
 | 情況 | 對使用者說什麼 |
 |---|---|
-| `status=person` | 不必說。 |
+| `status=person` | 不必說（`disclosures=` 有值時照下面那一列）。 |
 | `status=generic` | **必須說**「本次未套用對象規則，回覆以通用語氣校準」。 |
+| `disclosures=` 有值（不論 status，#476） | **必須說**「部分對象規則沒有照原樣套用（`<種類>`，照印出的那一行列出）。直接跑 perspective-writer 可以看到是哪個檔。」`status=generic` 時兩句都說。種類是 `include-unresolved`、`include-nested`、`import-stale`、`redirect-unresolved`；印出 `other` 時說「另有讀不懂的種類」。 |
 | `PW_REASON=absent` | 印安裝指令（下方），照常 post。 |
 | `PW_REASON=too-old` | 印升級指令，照常 post — **不拒絕**。 |
 
 ```
-ℹ perspective-writer 未安裝 / 版本低於 4.2.0 — reply 以未 calibrate 的 draft 照常 post（結構完整可用）。
+ℹ perspective-writer 未安裝 / 版本低於 4.13.0 — reply 以未 calibrate 的 draft 照常 post（結構完整可用）。
   要啟用 voice / recipient calibration：
     claude plugin marketplace add PsychQuant/perspective-writer
     claude plugin install perspective-writer@perspective-writer
 ```
 
 **為什麼揭露是必須的**：`status=generic` 的草稿**讀起來完全正常**，與已校準的無法用檢視分辨。它是唯一的訊號；不消費它等於這個失敗模式不存在。上游 3.1.0 已把「讀 header」與「揭露降級」都升為 SHALL。
+
+**`disclosures=` 的揭露為什麼也是必須的（#476）**：少了一部分規則的回覆讀起來一樣正常，理由與 `status=generic` 相同。措辭保持中性，只列種類：header 只放種類、不放檔名（header 會留在貼出的 comment 原始碼裡，檔名可能是本機路徑），所以要知道是哪個檔，得直接跑 perspective-writer。上游無法保證模型一定寫出這個屬性，所以沒有 `disclosures=` 只能當成「沒有被告知」，不是保證。
 
 **誠實邊界**：`status=generic` **無法區分**「該對象本來就沒有規則」（首次通信，正常）與「有規則但沒拿到」（真問題）——上游回傳同一個值，這是其 #6 明列的 known residual。因此揭露文字只能寫成中性的「未套用對象規則」，**不要**寫成暗示出錯的措辭。
 
@@ -556,11 +591,32 @@ Skill(skill="issue-driven-dev:idd-update", args="#NNN")
 
 ### Step 7: Spectra Bridge Resume Prompt（v2.32.0+，僅當 SPECTRA_BRIDGE_ACTIVE=1）
 
-依 [`rules/spectra-bridge.md`](../../rules/spectra-bridge.md) 執行兩件事：
+依 [`rules/spectra-bridge.md`](../../rules/spectra-bridge.md) 執行：先確認有主題（7.0），有才寫 bookmark（7.1）、印 resume prompt（7.2）。
 
-#### 7.1 寫 bookmark 檔
+#### 7.0 沒有主題就不寫、不印（#524）
 
 ```bash
+# >>> spectra-topic-gate
+# bridge 啟動了，但主題是空的（或只有空白）：bookmark 的 spectra_topic 會是空的，resume prompt 會是
+# 「/spectra-discuss 接續  的討論」，沒有主題可接。這時兩樣都不做，只印一行提示。
+SPECTRA_RESUME=0
+if [ "$SPECTRA_BRIDGE_ACTIVE" = "1" ]; then
+  if [ -n "${SPECTRA_TOPIC//[[:space:]]/}" ]; then
+    SPECTRA_RESUME=1
+  else
+    echo "ℹ Detected spectra context, but no topic is known: no bookmark written, no resume prompt printed. To keep the discussion context, run again with --resume-spectra=\"<主題>\"."
+  fi
+fi
+# <<< spectra-topic-gate
+```
+
+`SPECTRA_RESUME=0` 時跳過 7.1 與 7.2。不要自己替使用者補一個主題：主題必須是使用者的原話（鐵律第三條）。
+
+#### 7.1 寫 bookmark 檔（僅當 SPECTRA_RESUME=1）
+
+```bash
+# >>> spectra-bookmark
+if [ "$SPECTRA_RESUME" = "1" ]; then
 mkdir -p .claude/.idd/state
 cat > .claude/.idd/state/bridge.json <<EOF
 {
@@ -575,11 +631,13 @@ cat > .claude/.idd/state/bridge.json <<EOF
   "next_step_hint": "/spectra-discuss 接續 #$NUMBER 的討論..."
 }
 EOF
+fi
+# <<< spectra-bookmark
 ```
 
 若已存在，merge 而非覆寫（保留更早的 `open_questions`，更新 `idd_action` 為最新）。
 
-#### 7.2 輸出 Resume Prompt 區塊
+#### 7.2 輸出 Resume Prompt 區塊（僅當 SPECTRA_RESUME=1）
 
 ```
 ↩ Resume spectra-discuss
@@ -601,6 +659,7 @@ State saved to: .claude/.idd/state/bridge.json
 - **Never auto-invoke `/spectra-discuss`** — 使用者控 pacing
 - Bookmark 寫失敗 → 印 warning 但 resume prompt 還是要輸出（prompt 才是真正的 recovery）
 - Topic 必須 verbatim，不要 paraphrase
+- 沒有主題（`SPECTRA_RESUME=0`）→ 不寫 bookmark、不印 resume prompt，只有 7.0 的那一行提示（#524）
 
 ## Metadata Marker 格式
 

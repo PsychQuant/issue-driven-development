@@ -42,7 +42,7 @@ assert_grep "the external-writes list is collected as a Step 0 task" \
 refute_grep "the fetch does NOT use the oldest-100 nested comments connection" \
   'gh issue view "$N" --repo "$GITHUB_REPO" --json comments' "$MD"
 assert_grep "the fetch uses paginated REST, like the gate does" \
-  'gh api "repos/$GITHUB_REPO/issues/$1/comments" --paginate' "$MD"
+  'gh api "repos/$GITHUB_REPO/issues/${1}/comments" --paginate' "$MD"
 assert_grep "a failed fetch is distinguishable from an empty one" 'EW_OK=0' "$MD"
 refute_grep "no undefined \$N in the collector" 'gh issue view "$N"' "$MD"
 assert_grep "cluster: every ref'd issue is collected, not just one" \
@@ -136,7 +136,7 @@ assert_grep "the collector returns the scan status, not the cleanup status" \
 # whole record type to permanent UNKNOWN — the exact defect this release claims
 # to have fixed.
 assert_grep "the collector also reads the issue BODY, not only comments" \
-  'gh api "repos/$GITHUB_REPO/issues/$1" --jq' "$MD"
+  'gh api "repos/$GITHUB_REPO/issues/${1}" --jq' "$MD"
 
 echo "── the sections scanned must be sections something WRITES ──"
 #
