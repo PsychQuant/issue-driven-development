@@ -192,4 +192,16 @@ mk_claude_shim "$H" '[{"id":"superpowers@claude-plugins-official","enabled":fals
 run "$H" claude-plugins-official superpowers no-such-skill
 assert_exit "#212: missing skill (1) precedes disabled (3)" 1 $?
 
+# --- #436: the README says what the source-type pre-flight does -------------
+# idd-issue Step 1 aborts when a source type's MCP plugin is missing (#27).
+# The README's "Optional (per source type)" paragraph used to say the run
+# falls back to manual handling, which contradicted its own dependency table.
+README="$HERE/../../../README.md"
+IDD_ISSUE="$HERE/../../../skills/idd-issue/SKILL.md"
+OPT_PARA="$(grep -F '<your-marketplace>` 為實際的 marketplace 名稱' "$README")"
+assert_eq "#436: the Optional paragraph is found once" 1 "$(printf '%s\n' "$OPT_PARA" | grep -c .)"
+assert_grep "#436: the paragraph says fail-fast" "fail-fast" "$OPT_PARA"
+refute_grep "#436: the paragraph no longer says the run is forced to fall back" "會被迫 fallback" "$OPT_PARA"
+assert_output_grep "#436: idd-issue still aborts on a missing source plugin" "abort_source_unsupported" "$IDD_ISSUE"
+
 print_summary "check-plugin-presence"
