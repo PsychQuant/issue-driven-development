@@ -227,11 +227,16 @@ gh pr list --repo $GITHUB_REPO --state merged --search "#$NUMBER" \
 
 ### Step 6: 檢查既有報告（CREATE vs UPDATE）
 
+`REPORT_TITLE` 是 Step 5 報告的標題（模板第一行 `# ` 之後的文字）。
+
 ```bash
 # 搜尋 Discussions 中是否已有同主題報告
+# 搜尋字串的變數叫 $q，用 -f q= 傳。不要叫 $query：`gh api graphql` 的 GraphQL 文件
+# 本身就放在 `query` 這個欄位，再傳一次 -f query=… 會把文件蓋成搜尋字串（#360）。
+# >>> report-search
 gh api graphql -f query='
-query($query: String!) {
-  search(query: $query, type: DISCUSSION, first: 5) {
+query($q: String!) {
+  search(query: $q, type: DISCUSSION, first: 5) {
     nodes {
       ... on Discussion {
         id
@@ -242,10 +247,11 @@ query($query: String!) {
       }
     }
   }
-}' -f query="repo:$GITHUB_REPO {report_title}"
+}' -f q="repo:$GITHUB_REPO $REPORT_TITLE"
+# <<< report-search
 ```
 
-- **找到** → 問使用者要更新還是新建
+- **找到** → 問使用者要更新還是新建；要更新就把那一則的 `id` 記成 `DISCUSSION_ID`（Step 8 UPDATE 用）
 - **沒找到** → 新建
 
 ### Step 7: 確認 Discussion Category
@@ -255,6 +261,7 @@ query($query: String!) {
 gh api graphql -f query='
 query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
+    id
     discussionCategories(first: 20) {
       nodes {
         id
@@ -267,12 +274,17 @@ query($owner: String!, $name: String!) {
 
 優先使用 `Reports` category。不存在則讓使用者選擇。
 
+把 `repository.id` 記成 `REPO_ID`、選定 category 的 `id` 記成 `CATEGORY_ID`（Step 8 CREATE 用）。
+
 ### Step 8: 發布到 Discussions
 
 先顯示報告預覽給使用者確認，確認後發布：
 
+`REPORT_BODY` 是 Step 5 產出的整份報告（含結尾的 tag 行）。mutation 宣告的每個變數都要有一個對應的 `-f`（#360）；用 `-f` 不用 `-F`：`-F` 會把 `@` 開頭的值當成檔名去讀，也會把 `true`、數字這類值轉型。
+
 ```bash
 # CREATE
+# >>> report-create
 gh api graphql -f query='
 mutation($repoId: ID!, $catId: ID!, $title: String!, $body: String!) {
   createDiscussion(input: {
@@ -283,9 +295,11 @@ mutation($repoId: ID!, $catId: ID!, $title: String!, $body: String!) {
   }) {
     discussion { url }
   }
-}'
+}' -f repoId="$REPO_ID" -f catId="$CATEGORY_ID" -f title="$REPORT_TITLE" -f body="$REPORT_BODY"
+# <<< report-create
 
 # UPDATE
+# >>> report-update
 gh api graphql -f query='
 mutation($id: ID!, $body: String!) {
   updateDiscussion(input: {
@@ -294,7 +308,8 @@ mutation($id: ID!, $body: String!) {
   }) {
     discussion { url }
   }
-}'
+}' -f id="$DISCUSSION_ID" -f body="$REPORT_BODY"
+# <<< report-update
 ```
 
 ### Step 9: 回報
