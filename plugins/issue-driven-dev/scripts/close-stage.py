@@ -587,6 +587,9 @@ def cmd_init(argv):
                 if token_given(raw_flag(argv, "--rest-token")):   # the session of a rest run: the issue is recorded as stopped
                     print(f"close-stage: {exc} — no run state is written", file=sys.stderr)
                     return 3
+                if not reststate.state_there(at):   # that run is known to have ended
+                    print(f"close-stage: {exc} — no run state is written", file=sys.stderr)
+                    return 3
                 why = str(exc)   # without a token: 4, as when the lock is held — this invocation does not go on here (#681)
             if why:
                 print(f"close-stage: {why} — no run state is written; {ended_here(n0, raw_flag(argv, '--rest-token'))}",
@@ -664,7 +667,8 @@ def cmd_init(argv):
         return 4
     except Stop as exc:
         print(f"close-stage: {exc}", file=sys.stderr)
-        return 4 if at else 3   # at the place of a rest run and without a token: as above (#681)
+        # at the place of a rest run that has not ended, and without a token: as above (#681)
+        return 4 if at and reststate.state_there(at) else 3
 
 
 def raw_flag(argv, flag):
@@ -1657,7 +1661,7 @@ def earlier_merge(cwd, n, repo, run_id):
     if kind in ("none", "other"):
         return None
     if kind == "unreadable":   # it may be the record of a merge: kept, and the run stops
-        return "unknown", ("the result at this --cwd cannot be read: it may be the record of a merge an earlier close stage "
+        return "unknown", ("the result at this --cwd cannot be read, or its folder cannot be looked at: it may be the record of a merge an earlier close stage "
                            "made — the result is kept; check the pull request of the issue, then remove the result file")
     if kind == "merged":   # a merge answered before: by this run (answered again), or by another one (replaced)
         return ("merged", dict(prior, answered_before=True)) if isinstance(run_id, str) and prior.get("run_id") == run_id else None
@@ -2128,8 +2132,9 @@ def cmd_settle(argv):
                 if prior.get("answered_to", "") == mine:
                     keep_the_branch(cwd, n, a.get("--merged-branch"))
                     return answer("merged", **dict({k: v for k, v in prior.items() if k != "status"}, closes=True, claim="mine"))
-                state = gh_json(["issue", "view", n, "--repo", repo, "--json", "state"], f"the state of #{n}").get("state")
-                if not mine or state != "OPEN":   # without a token nobody said that the earlier session stopped
+                # without a token nobody said that the earlier session stopped, and GitHub is not asked
+                state = gh_json(["issue", "view", n, "--repo", repo, "--json", "state"], f"the state of #{n}").get("state") if mine else None
+                if state != "OPEN":
                     return answer("merged", **dict({k: v for k, v in prior.items() if k != "status"}, closes=False,
                                                    claim="other", issue_state=state))
                 found = dict(prior, answered_to=mine, taken_from=prior.get("answered_to", ""), closes=True, claim="mine")

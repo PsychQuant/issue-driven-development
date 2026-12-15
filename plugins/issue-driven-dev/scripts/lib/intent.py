@@ -183,7 +183,7 @@ def open_clarity_rows(issue):
 
 
 PREMISE_LINE = re.compile(r"^- \*\*Premise\*\*: ([1-6]) (?:—|--|-) (\S.*)$")
-PREMISE_STOPS = 4   # 1-3: the premise holds; 4-6: it cannot be confirmed, or it no longer holds (idd-diagnose Step 3.3)
+PREMISE_STOPS = 4   # 1-3: the premise holds; 4-6: it cannot be confirmed, or it no longer holds (idd-diagnose Step 2.5)
 
 
 def premise(comments):

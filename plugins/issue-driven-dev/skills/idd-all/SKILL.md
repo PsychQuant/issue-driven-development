@@ -157,7 +157,7 @@ rest 只走 PR path（PR、unattended）：每一張 issue 在自己的資料夾
    | 印出的 JSON | 做什麼 |
    |---|---|
    | `{"next": N, "in_flight": false, "dir": …, "root": …, "review": …}` | 對 #N 做第 4 步，在 `dir` 那個資料夾裡（第 4 步從 `where` 取得它，不手寫） |
-   | `{"next": N, "in_flight": true, "dir": …, "root": …, "branch": …, "review": …}` | #N 交出之後還沒有記錄結果，通常是跑到一半遇到 context 壓縮。在印出的 `dir` 裡接著做（先做第 4 步開頭的 `cd` 與 `here`）。已經有 Phase 6 的結果就直接做第 5 步。`branch` 是 `null` 時，這一張還沒有走到建 branch 的那一步：從 Step 0.4 重新開始，包含 Step 0.5.1。`branch` 有值時，從中斷的那個 phase 接著做完（看它的 run-state 檔、issue 的 phase），不重跑 Step 0.5.1：它會找到的 branch 與 PR 是這次 run 自己建的。中斷的是 close stage（Phase 5c）時，再跑一次 `close-stage.py run`：這個 run 已經 merge 過時（結果檔記著 merged，或記著 merge 已經送出、而 GitHub 上那個 PR 已在驗證過的 commit merge）它回報 merged、不再 merge 一次，接著照 merge 之後的流程結案（`/idd-close`）；讀不到 PR 時它停下、結果檔留著。不跳到別張 |
+   | `{"next": N, "in_flight": true, "dir": …, "root": …, "branch": …, "review": …}` | #N 交出之後還沒有記錄結果，通常是跑到一半遇到 context 壓縮。在印出的 `dir` 裡接著做（先做第 4 步開頭的 `cd` 與 `here`）。已經有 Phase 6 的結果就直接做第 5 步。`branch` 是 `null` 時，這一張還沒有走到建 branch 的那一步：從 Step 0.4 重新開始，包含 Step 0.5.1。`branch` 有值時，從中斷的那個 phase 接著做完（看它的 run-state 檔、issue 的 phase），不重跑 Step 0.5.1：它會找到的 branch 與 PR 是這次 run 自己建的。結果檔（`idd-all-result-N.json`，與 run-state 檔同一個資料夾）的 `status` 是 `merged` 或 `merge-unconfirmed` 時，中斷的就是 close stage，不從前面的 phase 重跑。中斷的是 close stage（Phase 5c）時，再跑一次 `close-stage.py run`：這個 run 已經 merge 過時（結果檔記著 merged，或記著 merge 已經送出、而 GitHub 上那個 PR 已在驗證過的 commit merge）它回報 merged、不再 merge 一次，接著照 merge 之後的流程結案（`/idd-close`）；讀不到 PR 時它停下、結果檔留著。不跳到別張 |
    | `{"next": null, "done": true}` | 做「結束」一節 |
    | `{"next": null, "stopped": "…"}` | 做「結束」一節 |
 
@@ -908,16 +908,18 @@ run_init() {
     --stop "$STOP_MODE" --merged-branch "$MERGED_BRANCH" --rest-root "$REST_ROOT_OR_NONE" --rest-token "$REST_TOKEN_OR_NONE"
 }
 run_init; rc=$?
-if [ "$rc" = 3 ] && [ "$REST_ROOT_OR_NONE" = none ]; then
+REST_TOKEN_ARG=(); [ "$REST_ROOT_OR_NONE" = none ] || REST_TOKEN_ARG=(--rest-token "$REST_TOKEN_OR_NONE")
+if [ "$rc" = 3 ]; then
   # #668: init keeps an earlier run's record while its result may record a merge. Going on with that record would merge
   # and clean up by the flags of the earlier call, so it is settled first and init runs again with the flags of this one.
-  SETTLED=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" settle-merge --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --merged-branch "$MERGED_BRANCH"); src=$?
+  # In rest mode the earlier call is that of the session this one took the run over from: its merge is closed here.
+  SETTLED=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" settle-merge --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --merged-branch "$MERGED_BRANCH" ${REST_TOKEN_ARG[@]+"${REST_TOKEN_ARG[@]}"}); src=$?
   echo "Step 0.7 settle-merge (exit $src): $SETTLED"
   case "$src:$(printf '%s' "$SETTLED" | jq -r '.status // ""' 2>/dev/null)" in
     0:none|0:not-merged) run_init; rc=$? ;;
     0:merged) echo "Step 0.7: the pull request of an earlier run of #$N is merged: no phase of this run goes on — go to 5c.1 with the line above"; exit 10 ;;
     4:*) rc=4 ;;
-    *) echo "Stopped: Step 0.7: an earlier run of #$N may have merged its pull request, and that cannot be read now: nothing is run and everything is kept (the line above names the reason)"; exit 3 ;;
+    *) echo "Stopped: Step 0.7: what an earlier run of #$N left here cannot be settled now (the line above names the reason; its pull request may be merged): nothing is run and everything is kept"; exit 3 ;;
   esac
 fi
 [ "$rc" != 4 ] || { echo "Step 0.7: init exited 4 — this directory belongs to a rest run that has not ended (another session holds it, or this session's token is lost): end this invocation, in rest mode and in a run that names the issue alike: no reset, no record, no stop, no report"; exit 4; }
@@ -926,14 +928,13 @@ fi
 # with no run state: the reset below removes what may be removed, and when a record is still there this run stops (#668)
 [ "$rc" = 0 ] || [ "$REST_ROOT_OR_NONE" = none ] || { echo "Step 0.7: init exited $rc in rest mode — this issue does not go on: record it as stopped with the line init printed (## Rest mode, step 5)"; exit "$rc"; }
 [ "$rc" = 0 ] || { echo "⚠ Step 0.7: the run state was not recorded — the run continues, and the close stage will stop at verified (it merges only with a run state)"
-       REST_TOKEN_ARG=(); [ "$REST_ROOT_OR_NONE" = none ] || REST_TOKEN_ARG=(--rest-token "$REST_TOKEN_OR_NONE")
-       python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" reset --cwd "$CWD" --issue "$N" "${REST_TOKEN_ARG[@]}"; [ $? != 4 ] || { echo "Step 0.7: reset exited 4 — this directory belongs to a rest run that has not ended: end this invocation (no record, no stop, no report)"; exit 4; }   # a failed init leaves no run state
+       python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" reset --cwd "$CWD" --issue "$N" ${REST_TOKEN_ARG[@]+"${REST_TOKEN_ARG[@]}"}; [ $? != 4 ] || { echo "Step 0.7: reset exited 4 — this directory belongs to a rest run that has not ended: end this invocation (no record, no stop, no report)"; exit 4; }   # a failed init leaves no run state
        [ ! -e "$CWD/.claude/.idd/state/idd-all-run-$N.json" ] || { echo "Stopped: Step 0.7: the record of an earlier run of #$N is still at $CWD and could not be removed: this run does not go on with its flags"; exit 3; }; }
 ```
 
-區塊以 10 結束：先前一次 run 的 PR 已經合併，這次呼叫不跑 Phase 1 到 Phase 5，拿印出的 settle-merge JSON 照 5c.1 處理（`closes` 是 `true` 就做 5c.2 到 5c.4，再到 Phase 6）。以 3 結束（指名 issue 的 run）：什麼都不跑，印出的 `Stopped:` 那一行就是這次的回報，不做 abort 的清理（#668）。
+區塊以 10 結束：先前一次 run 的 PR 已經合併，這次呼叫不跑 Phase 1 到 Phase 5，拿印出的 settle-merge JSON 照 5c.1 處理（`closes` 是 `true` 就做 5c.2 到 5c.4，再到 Phase 6）；rest mode 也一樣，這是接手的 session 替停掉的 session 結案的路，之後照常做第 5 步。以 3 結束：什麼都不跑；指名 issue 的 run 以印出的 `Stopped:` 那一行回報，不做 abort 的清理，rest mode 直接做第 5 步，原因寫那一行（#668）。
 
-`REST_ROOT_OR_NONE` 是 rest mode 的 `$REST_ROOT`（啟動 rest 的目錄），指名 issue 的 run 是 `none`；`REST_TOKEN_OR_NONE` 是 rest mode 的 `$TOKEN`，指名 issue 的 run 是 `none`。shell 變數遺失時照這兩句重設，不要猜：rest mode 的 token 遺失時 init 拒絕，這一張的 close stage 停在 verified。init 以 4 結束時，不論 rest mode 或指名 issue 的 run，這一次的呼叫就此結束（rest mode 照 `## Rest mode` 的「整個 run 停下」最後一列）：這個資料夾是一個還沒結束的 rest run 替這一張建的，而給的 token 不是那個 run 的（或沒給）。這由結束碼判斷，不看 `REST_ROOT`：shell 變數遺失時會一起遺失，而 init 在這一張的資料夾裡先查位置與 token，其他選項是什麼（包括遺失成 `none` 或空字串）都先以 4 拒絕。每個值都必填：shell 變數跨 tool call 遺失時，init 會因為空值而報 usage error（exit 64），不會悄悄記成「沒有 `--review`」。run 照常往下走，close stage 因為沒有 run-state 而停在 verified：上一次 run 的狀態已在 Step 0.5.1 之後清掉，`||` 之後的 reset 再清一次，不沿用上一次 run 的旗標（verify r3 #17、r5 #36）。N 本身遺失時，上面的 FATAL 先中止這一段，同樣沒有舊狀態可讀。在新的 shell 重跑這一段時，`REVIEW_YN`／`IN_CHAIN_YN`／`REQUESTED_PATH` 要從這次 `/idd-all` 的原始參數與 Phase 0.5 印出的那兩行重新得出，`STOP_MODE` 照抄 Step 0.2 印出的 `→ Stop mode:` 那一行，`MERGED_BRANCH` 照抄 `→ Merged branch:` 那一行（`delete` 或 `keep`；rest mode 也是：Step 0.2 在 `start` 之前跑一次）。rest mode 例外：`REVIEW_YN` 重新取 `rest-queue.py next` 印出的 `review`（這一張還在跑時，再呼叫一次 `next` 會印出同一張與同一個值），不回頭看原始引數；`IN_CHAIN_YN` 是 `no`，`REQUESTED_PATH` 是 `PR`。
+`REST_ROOT_OR_NONE` 是 rest mode 的 `$REST_ROOT`（啟動 rest 的目錄），指名 issue 的 run 是 `none`；`REST_TOKEN_OR_NONE` 是 rest mode 的 `$TOKEN`，指名 issue 的 run 是 `none`。shell 變數遺失時照這兩句重設，不要猜：rest mode 的 token 遺失時 init 拒絕，這一張的 close stage 停在 verified。init 以 4 結束時，不論 rest mode 或指名 issue 的 run，這一次的呼叫就此結束（rest mode 照 `## Rest mode` 的「整個 run 停下」最後一列）：這個資料夾是一個還沒結束的 rest run 替這一張建的，而給的 token 不是那個 run 的（或沒給）。這由結束碼判斷，不看 `REST_ROOT`：shell 變數遺失時會一起遺失，而 init 在這一張的資料夾裡先查位置與 token，其他選項是什麼（包括遺失成 `none` 或空字串）都先以 4 拒絕。每個值都必填：shell 變數跨 tool call 遺失時，init 會因為空值而報 usage error（exit 64），不會悄悄記成「沒有 `--review`」。`init` 以 0、3、4 以外的碼結束、也沒有舊紀錄留著時，指名 issue 的 run 照常往下走，close stage 因為沒有 run-state 而停在 verified：上一次 run 的狀態已在 Step 0.5.1 之後清掉，`||` 之後的 reset 再清一次，不沿用上一次 run 的旗標（verify r3 #17、r5 #36）。N 本身遺失時，上面的 FATAL 先中止這一段，同樣沒有舊狀態可讀。在新的 shell 重跑這一段時，`REVIEW_YN`／`IN_CHAIN_YN`／`REQUESTED_PATH` 要從這次 `/idd-all` 的原始參數與 Phase 0.5 印出的那兩行重新得出，`STOP_MODE` 照抄 Step 0.2 印出的 `→ Stop mode:` 那一行，`MERGED_BRANCH` 照抄 `→ Merged branch:` 那一行（`delete` 或 `keep`；rest mode 也是：Step 0.2 在 `start` 之前跑一次）。rest mode 例外：`REVIEW_YN` 重新取 `rest-queue.py next` 印出的 `review`（這一張還在跑時，再呼叫一次 `next` 會印出同一張與同一個值），不回頭看原始引數；`IN_CHAIN_YN` 是 `no`，`REQUESTED_PATH` 是 `PR`。
 
 檔案在 `$CWD/.claude/.idd/state/`，與 unattended flag 同一個目錄；請確認目標 repo 的 ignore 規則涵蓋它（`scripts/git-ignore-block.sh`）。run-state 超過 24 小時就不算數；Phase 6 結束時刪掉。沒有這個檔，Phase 5c 一律不 merge、不 push。
 

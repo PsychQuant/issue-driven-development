@@ -63,7 +63,7 @@ TaskCreate(name="clarity_gate_check", description="Step 0.5 (v2.71.0+, #135): gr
 TaskCreate(name="existing_work", description="Step 1.6 (#366): 呼叫 scripts/check-existing-work.sh，把證據寫進 Diagnosis 的 `### Existing work`（含 unknown 與 (none)）;只報告，任何 verdict 都不停止")
 TaskCreate(name="download_attachments", description="偵測 issue body/comments 的 attachment URL 全部下載到 .claude/.idd/attachments/issue-NNN/,寫 _manifest.json,parse(MCP-first: che-word-mcp / che-pdf-mcp / Read for images)。依 rules/process-attachments.md。忽略附件 = 忽略來源,違反鐵律。")
 TaskCreate(name="diagnose_by_type", description="依 issue type 做診斷: bug→RCA / feature→需求分析 / refactor→現狀分析 / docs→敘述性審查 / meeting→Phase A/B/C 審議 Strategy（見 Step 3 meeting-adapted Diagnosis）")
-TaskCreate(name="premise_check", description="Step 3.3 (#673): 查證 issue 的前提現在還成不成立，以 6 分量表評分並寫進 Diagnosis 的 `### Premise`（分數 + 一句引證據的理由）；meeting 不評；只寫判斷，不因此停止")
+TaskCreate(name="premise_check", description="Step 2.5 (#673): 查證 issue 的前提現在還成不成立，以 6 分量表評分並寫進 Diagnosis 的 `### Premise`（分數 + 一句引證據的理由）；meeting 不評；只寫判斷，不因此停止")
 TaskCreate(name="post_diagnosis_report", description="產出 Diagnosis Report 並 comment 到 issue(非只在對話中顯示)")
 TaskCreate(name="vagueness_precheck", description="Step 3.4 (v2.50+): Layer V Vagueness Pre-check — 用 .claude/rules/attribute-assessment.md 的 6-point Likert anchors 評 V1 + V4,trigger ≥ 4 跳 Hybrid 3-option (clarify/proceed/escalate),audit trail PATCH 到 Diagnosis comment。Unattended mode 自動 proceed + audit trail。#57: type=meeting 直接短路跳過整個 Layer V,不評 V1/V4")
 TaskCreate(name="complexity_assessment", description="Step 3.5: meeting-first 7-step routing 判定 Simple / Plan / Spectra(或 meeting 分支)並寫入 report 的 Complexity 欄位。序列: (1) type=meeting → (2) Layer 1 → (3) Layer V → (4) Spectra → (5) #129 硬閘 → (6) Layer P → (7) Simple 預設(v2.36+ Spectra rename;v2.50+ Layer V;#129 硬閘 + #57 meeting 分支)")
@@ -312,6 +312,27 @@ printf '%s' "$EW_JSON" | jq -r --arg n "$NUMBER" '.issues[$n] // {verdict:"unkno
 
 **Canonical 順序**：deep research **接在 diagnose 上**（diagnose 之前或之中，作為診斷輸入）— **不是** plan 之後、verify 之前。research 與 implement **不互斥**：research 是 diagnose 的補強輸入（回顧 / 事實），implement 是規劃定案後的實踐 — 兩者是不同 phase 的不同工作，不是二選一。
 
+### Step 2.5: Premise check（#673）
+
+寫 report 之前，判斷這張 issue 的前提現在還成不成立，寫進 Diagnosis 的 `### Premise`。舊 issue 的問題可能已經被別的改動解決、它提到的檔或行為可能已經不存在，或後來的決定已經取代它；label 與 Complexity 都不帶這件事。`type=meeting` 不評、不寫這一段。
+
+先查證，再評分。至少做到：正文指名的檔、函式、指令、設定，現在還在不在；正文描述的行為，現在的程式還是不是那樣；issue 建立之後，有沒有 comment、別的 issue 或已合併的 PR 改掉或取代了它。
+
+評分用 6 分量表，沒有中間點。看內容，不看用詞或建立多久：「很久了」本身不是前提不成立的證據。
+
+| 分數 | 意思 | 例子 |
+|------|------|------|
+| 1 | 確定成立 | 重現了問題，或在現在的程式裡指得出缺少的行為 |
+| 2 | 成立 | 沒有重現，但正文指的程式還在、行為與描述相同 |
+| 3 | 大致成立 | 檔搬了或改了名，或一部分已經做掉，剩下的部分還值得做 |
+| 4 | 不確定 | 查不到正文描述的行為，也查不到它被改掉的證據 |
+| 5 | 大概不成立 | 後來的 PR 看起來已經解決它，或後來的決定與它的 Expected 相反 |
+| 6 | 確定不成立 | 指名的檔或功能已經移除，或問題已經修好而且有測試 |
+
+格式固定（`/idd-all` 的 rest mode 以程式讀這一行）：`- **Premise**: <分數> — <理由>`，一行，理由引用證據（檔與行號、commit、PR 或 comment），不寫「感覺過時」。
+
+**這一步只寫判斷，不停止診斷，也不關 issue。** 使用者指名這張 issue 時照常往下走，4 分以上在對話裡說出來，由使用者決定。不指名 issue 的 `/idd-all`（rest mode）在實作之前讀這個分數：4 到 6 分、或沒有這一行，就不實作、列進總報告由人決定。
+
 ### Step 3: 輸出 Diagnosis Report
 
 產生 diagnosis report 並 **comment 到 issue 底下**（預設行為）：
@@ -331,7 +352,7 @@ printf '%s' "$EW_JSON" | jq -r --arg n "$NUMBER" '.issues[$n] // {verdict:"unkno
 {Step 1.6 的結果：每條證據一行（E1/E2/E3/E4/E6 + PR 或 branch + 連結）；沒有則寫 `(none)`；查詢失敗寫 `unknown` 與原因}
 
 ### Premise
-- **Premise**: {1-6} — {一句理由，引用查到的證據；見 Step 3.3。meeting 不寫這一段}
+- **Premise**: {1-6} — {一句理由，引用查到的證據；見 Step 2.5。meeting 不寫這一段}
 
 ### Impact
 - 影響的檔案：...
@@ -394,27 +415,6 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $NUMBER --repo $GITHUB
 > **`### Conflict Class` 是什麼（v2.83.0+, #182）**：給 `idd-all` 的 multi-issue batch mode 消費的「實作時碰到的物理資源」分類（conflict-class discipline），五選一 —— `A_parallel_safe`（獨立檔案編輯、無共享 mutable 資源）/ `B_resource_serialize`（單寫者資源：DB lock、serial upload、external queue）/ `C_shared_module_coord`（共享 submodule / vendored dep）/ `D_diagnose_first`（scope 未明，須先讀）/ `E_verified_close`（已完成、只需 verify+close）。**判斷的是「碰到什麼資源」不是「issue 多難」**。`B`/`C` 的 justification **必須 named 出共享資源**，否則無法 audit（見 `references/parallel-orchestration.md` 的 Scoundrel/Lazy/Confused lens）。**Consumer 契約**：消費端若讀到的 Diagnosis 缺 `### Conflict Class` 或無法 parse，SHALL 預設為 `D_diagnose_first` 並 **surface 這個 fallback**（印出來），不得靜默、不得預設成 parallel class。完整 taxonomy + lane scheduling 見 [`references/parallel-orchestration.md`](../../references/parallel-orchestration.md)。
 
 同時在對話中顯示 report，讓使用者可以即時確認。
-
-### Step 3.3: Premise check（#673）
-
-**寫 report 之前**，判斷這張 issue 的前提現在還成不成立，寫進 Diagnosis 的 `### Premise`。舊 issue 的問題可能已經被別的改動解決、它提到的檔或行為可能已經不存在，或後來的決定已經取代它；label 與 Complexity 都不帶這件事。`type=meeting` 不評、不寫這一段。
-
-先查證，再評分。至少做到：正文指名的檔、函式、指令、設定，現在還在不在；正文描述的行為，現在的程式還是不是那樣；issue 建立之後，有沒有 comment、別的 issue 或已合併的 PR 改掉或取代了它。
-
-評分用 6 分量表，沒有中間點。看內容，不看用詞或建立多久：「很久了」本身不是前提不成立的證據。
-
-| 分數 | 意思 | 例子 |
-|------|------|------|
-| 1 | 確定成立 | 重現了問題，或在現在的程式裡指得出缺少的行為 |
-| 2 | 成立 | 沒有重現，但正文指的程式還在、行為與描述相同 |
-| 3 | 大致成立 | 檔搬了或改了名，或一部分已經做掉，剩下的部分還值得做 |
-| 4 | 不確定 | 查不到正文描述的行為，也查不到它被改掉的證據 |
-| 5 | 大概不成立 | 後來的 PR 看起來已經解決它，或後來的決定與它的 Expected 相反 |
-| 6 | 確定不成立 | 指名的檔或功能已經移除，或問題已經修好而且有測試 |
-
-格式固定（`/idd-all` 的 rest mode 以程式讀這一行）：`- **Premise**: <分數> — <理由>`，一行，理由引用證據（檔與行號、commit、PR 或 comment），不寫「感覺過時」。
-
-**這一步只寫判斷，不停止診斷，也不關 issue。** 使用者指名這張 issue 時照常往下走，4 分以上在對話裡說出來，由使用者決定。不指名 issue 的 `/idd-all`（rest mode）在實作之前讀這個分數：4 到 6 分、或沒有這一行，就不實作、列進總報告由人決定。
 
 ### Step 3.4: Vagueness Pre-check (Layer V, v2.50.0+)
 

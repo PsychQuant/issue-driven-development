@@ -3003,6 +3003,7 @@ assert_grep "a result that may record a merge: init says to settle it first" "se
 settle_case() { # → the exit code|the status|closes
   local out rc; out=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" settle-merge --cwd "$C" --repo o/r --issue $N "$@" 2> "$S/err"); rc=$?
   printf '%s|%s|%s' "$rc" "$(printf '%s' "$out" | field status)" "$(printf '%s' "$out" | field closes)"
+  [ "$(calls_with '"pr", "merge"')" = 0 ] || printf '|A MERGE WAS ASKED FOR'   # no row of the Example merges anything
 }
 pending_result() { python3 -c 'import json,sys; json.dump({"status":"merge-unconfirmed","merge_attempted":True,"pr":9,"verified_sha":sys.argv[2],"run_id":"0"*16,"repo":"o/r","issue":7},open(sys.argv[1],"w"))' "$C/.claude/.idd/state/idd-all-result-7.json" "$SHA"; }
 left_of_7() { ls "$C/.claude/.idd/state" | grep -E '^idd-all-(run|result)-7.json$' | tr '\n' ' '; }

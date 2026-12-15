@@ -1509,7 +1509,7 @@ def cmd_recheck(argv):
     said = intent.premise(issue_comments(repo, n))   # #673: what the diagnosis says of the premise of the issue
     if said is None:   # not read as "it holds"
         return refuse(f"the Diagnosis of #{n} does not say whether the premise of the issue still holds (### Premise, "
-                      "idd-diagnose Step 3.3) — it is not implemented; a person decides")
+                      "idd-diagnose Step 2.5) — it is not implemented; a person decides")
     if said[0] >= intent.PREMISE_STOPS:
         return refuse(f"the premise of #{n} may no longer hold ({said[0]} of 6: {one_line(said[1], 600)}) — it is not "
                       "implemented; a person decides whether it is still worth doing")

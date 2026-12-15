@@ -42,8 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   who was given the close, not whether it happened, so after a take-over nobody closed the issue. The new
   `close-stage.py settle-merge` settles what an earlier close stage left and merges nothing; it hands the close to the
   session that holds the token of the run when the issue is still open on GitHub. Before a take-over a person still makes
-  sure that the earlier session has stopped. Step 0.7 of `/idd-all #N` runs it after an `init` that kept an earlier run
-  (exit 3), and then records its own run; it stops when the earlier record cannot be replaced. A branch that either call
+  sure that the earlier session has stopped. Step 0.7 of `/idd-all` runs it after an `init` that kept an earlier run
+  (exit 3), in rest mode with the token of the run, and then records its own run; it stops when the earlier record cannot be replaced. A branch that either call
   asked to keep is kept.
 
 - **A rest run no longer implements an issue whose diagnosis asks a person something (#666).** Whether an issue waits for

@@ -64,7 +64,7 @@ def read(path):
         fd = os.open(path, os.O_RDONLY | (nonblock or 0) | getattr(os, "O_NOFOLLOW", 0))
     except FileNotFoundError:
         return "none", None
-    except OSError:
+    except (OSError, ValueError):   # ValueError: a NUL or a lone surrogate in the path
         return "unreadable", None
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):   # only a regular file is a state
