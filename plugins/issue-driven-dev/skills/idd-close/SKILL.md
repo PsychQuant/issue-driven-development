@@ -394,13 +394,18 @@ git log --oneline --grep="#$NUMBER" | head -10
 依 [`rules/process-attachments.md`](../../rules/process-attachments.md):
 
 ```bash
-IDD_CALLER=idd-close bash ${CLAUDE_PLUGIN_ROOT}/scripts/process-attachments.sh verify $NUMBER
+# >>> attachments-verify
+# #550: 帶上已解析好的 $GITHUB_REPO。不帶時,在沒有 IDD config 的 clone 裡 script 解析不到 target repo 就 exit 2,manifest 根本沒被讀到
+IDD_CALLER=idd-close bash "${CLAUDE_PLUGIN_ROOT}/scripts/process-attachments.sh" verify "$NUMBER" --repo "$GITHUB_REPO"
+# <<< attachments-verify
 ```
 
 Exit code:
 - `0` — manifest 列出的檔案在 disk 上都還在(closing comment 的 path 引用安全)
 - `1` — 至少一個檔案被搬走 / 刪掉 → 警告使用者(closing comment 寫到失效引用)。**不 abort close**,讓使用者決定是否搬回或修改 closing comment 引用
-- `2` — manifest 損毀/格式錯(0-byte / 非 JSON object / 缺 `files` array,#189)→ verify 無法判讀,**不可當成 exit 0「全在」放行**;引導使用者重跑 `download` 重建 manifest。修正前 #189 此情況會 false-PASS exit 0,讓 close gate 漏判
+- `2` — verify 無法判讀,**不可當成 exit 0「全在」放行**。同一個 exit code 有兩種情況,看 stderr 印的那一行分辨(#550):
+  - `✗ Manifest is corrupt or malformed …` — manifest 損毀/格式錯(0-byte / 非 JSON object / 缺 `files` array,#189)→ 引導使用者重跑 `download` 重建 manifest。修正前 #189 此情況會 false-PASS exit 0,讓 close gate 漏判
+  - `✗ Cannot resolve target repo …` — script 沒拿到 target repo,manifest 還沒被讀到,**不是 manifest 損毀,不要重建它**。確認 `$GITHUB_REPO` 有值、指令有帶 `--repo` 後重跑 verify
 
 無 manifest(issue 從未處理 attachment)→ 跳過此 step,exit 0。
 
