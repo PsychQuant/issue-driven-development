@@ -25,7 +25,7 @@ import subprocess
 import sys
 import time
 
-from ghread import parse_iso
+from ghread import CHILD_ENV_DROPPED, parse_iso
 
 STATE_NAME = "idd-all-rest.json"
 LOCK_NAME = "idd-all-rest.lock"
@@ -159,8 +159,10 @@ def mark_of(d):
 
 
 def git_env():
-    """The environment for git in a directory of an issue: no GIT_DIR, GIT_WORK_TREE or GIT_COMMON_DIR of the caller."""
-    return {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")}
+    """The environment for git in a directory of an issue: no GIT_DIR, GIT_WORK_TREE, GIT_COMMON_DIR or GIT_INDEX_FILE
+    of the caller, and none of the variables no child process of the helpers gets (CHILD_ENV_DROPPED: GIT_CONFIG, #667)."""
+    return {k: v for k, v in os.environ.items()
+            if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE") + CHILD_ENV_DROPPED}
 
 
 def _out(cmd):

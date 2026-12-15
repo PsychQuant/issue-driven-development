@@ -14,6 +14,11 @@
 #   process-attachments.sh check    <issue-number> [--repo owner/repo]
 #   process-attachments.sh verify   <issue-number> [--repo owner/repo]
 #
+# Target repo without --repo (references/config-protocol.md): the first
+# `github_repo` found walking up from $PWD, stopping at a repository boundary (a
+# directory with `.git` and an IDD configuration file); when none names one, the
+# `origin` remote of the repository (#636, #321).
+#
 # Env:
 #   IDD_CALLER — name of calling skill (recorded in manifest fetched_by);
 #                allowed values + semantics: references/idd-caller-registry.md (#161)
@@ -90,27 +95,55 @@ sys.exit(1)
 PY
 }
 
+# The target repository when the caller passed no --repo (#636, #321), in the
+# order references/config-protocol.md gives: walk-up configuration (mechanism 4),
+# then the `origin` remote (mechanism 5).
+#
+# The walk stops at a repository boundary as mechanism 4 defines it: a directory
+# that holds `.git` and an IDD configuration file. A configuration there that
+# names no `github_repo` (one that only sets `ci`, say) ends the walk; the
+# repository's own `origin` answers, never the configuration of a repository
+# further up. A directory with `.git` and no configuration is not a boundary, so
+# a configuration above a clone that has none of its own still cascades down.
+origin_repo() { # dir -> owner/repo derived from its origin remote, or nothing
+  local url r
+  url=$(git -C "$1" remote get-url origin 2>/dev/null) || return 1
+  case "$url" in /*|./*|../*|file:*) return 1 ;; esac   # a local path names no GitHub repository
+  r=$(printf '%s\n' "$url" | sed -E 's#/+$##; s#(\.git)?$##; s#.*[:/]([^/]+/[^/]+)$#\1#')
+  printf '%s\n' "$r" | grep -qE '^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$' || return 1
+  printf '%s\n' "$r"
+}
+
 resolve_repo() {
   if [ -n "$REPO" ]; then echo "$REPO"; return 0; fi
-  local dir="$PWD"
+  local dir="$PWD" cfg r has_config
   while [ "$dir" != "/" ]; do
+    has_config=""
     # Path precedence: new (.idd/local.json) > legacy json > legacy md frontmatter
     for cfg in "$dir/.claude/.idd/local.json" "$dir/.claude/issue-driven-dev.local.json"; do
       if [ -f "$cfg" ]; then
-        local r
+        has_config=1
         r=$(jq -r '.github_repo // empty' "$cfg" 2>/dev/null || true)
         if [ -n "$r" ]; then echo "$r"; return 0; fi
       fi
     done
     if [ -f "$dir/.claude/issue-driven-dev.local.md" ]; then
-      local r
       r=$(parse_md_frontmatter "$dir/.claude/issue-driven-dev.local.md")
       if [ -n "$r" ]; then echo "$r"; return 0; fi
+    fi
+    # Repository boundary: do not read a configuration above it.
+    if [ -n "$has_config" ] && [ -e "$dir/.git" ]; then
+      r=$(origin_repo "$dir") || return 1
+      echo "ℹ $dir has an IDD configuration without github_repo; target repo taken from its origin remote: $r" >&2
+      echo "$r"; return 0
     fi
     [ "$dir" = "$HOME" ] && break
     dir=$(dirname "$dir")
   done
-  return 1
+  # No configuration names a repository: the origin of the repository that holds $PWD.
+  r=$(origin_repo "$PWD") || return 1
+  echo "ℹ no IDD configuration names github_repo; target repo taken from the origin remote: $r" >&2
+  echo "$r"
 }
 
 detect_urls() {
@@ -228,7 +261,23 @@ decode_filename() {
   # folded to U+FFFD (which mapped `%FF.txt` and `%FE.txt` onto one name), and
   # an explicit reject list for NUL and every other control character. The shell
   # sees only an accepted name or a non-zero status.
-  local seg dec
+  #
+  # RESERVED NAMES (#449). Three names are refused even though they are plain
+  # filenames, because of what they mean INSIDE `issue-N/`:
+  #
+  #   .gitignore / .gitattributes   git reads them from that directory — the
+  #       documented ignore example (`attachments/*/*` + `!…/_manifest.json`)
+  #       makes git enter `issue-N/` to re-include the manifest, so a downloaded
+  #       `.gitignore` holding `!*` un-ignores whatever else sits there, and
+  #       `git add -- …/issue-N` stages it.
+  #   _manifest.json                the script's own output path. A finished run
+  #       overwrites the attachment with the manifest; an interrupted one leaves
+  #       attacker-chosen bytes at the one path the example keeps tracked.
+  #
+  # Compared case-insensitively: on a case-insensitive filesystem `.GitIgnore`
+  # IS `.gitignore`, and with core.ignorecase `_MANIFEST.json` is re-included
+  # too. Status 3 (not 1) so the caller can record WHY in the manifest.
+  local seg dec rc
   seg=$(printf '%s' "$1" | sed 's/[)>"].*$//')
   seg=${seg##*/}
   dec=$(printf '%s' "$seg" | python3 -c '
@@ -240,8 +289,10 @@ except UnicodeDecodeError:
     sys.exit(1)                      # invalid UTF-8 — two of these fold to one name
 if any(ord(c) < 32 or ord(c) == 127 for c in name):
     sys.exit(1)                      # NUL, LF, TAB, DEL — none survive the shell intact
+if name.casefold() in (".gitignore", ".gitattributes", "_manifest.json"):
+    sys.exit(3)                      # reserved inside issue-N/ (#449)
 sys.stdout.write(name)
-') || return 1
+') || { rc=$?; [ "$rc" -eq 3 ] && return 3; return 1; }
   case "$dec" in
     ''|.|..)  return 1 ;;
     */*)      return 1 ;;   # a separator that was hiding inside an escape
@@ -258,7 +309,7 @@ file_size() {
 # --- resolve repo -----------------------------------------------------------
 
 if ! REPO=$(resolve_repo); then
-  echo "✗ Cannot resolve target repo. Pass --repo owner/repo or run from inside an idd-config'd repo." >&2
+  echo "✗ Cannot resolve target repo. Pass --repo owner/repo, or run from inside an idd-config'd repo or a clone whose origin remote names owner/repo." >&2
   exit 2
 fi
 
@@ -293,7 +344,18 @@ case "$CMD" in
       # under `set -e` that aborted the WHOLE download — every attachment after
       # the refused one lost, with a partial manifest. Refusing one unsafe name
       # is not a reason to stop collecting the rest.
-      if ! filename=$(decode_filename "$url"); then
+      #
+      # A reserved name (#449 — status 3) is the same refusal with its reason
+      # recorded: `error` stays "unsafe_filename", which is what `check` and
+      # `verify` select on, and `reason` says which rule refused it.
+      df_rc=0
+      filename=$(decode_filename "$url") || df_rc=$?
+      if [ "$df_rc" -eq 3 ]; then
+        echo "⚠ refusing a reserved attachment filename (.gitignore / .gitattributes / _manifest.json) derived from: $url" >&2
+        FILES_JSON=$(printf '%s' "$FILES_JSON" | jq \
+          --arg url "$url" '. += [{filename: null, url: $url, error: "unsafe_filename", reason: "reserved_name"}]')
+        continue
+      elif [ "$df_rc" -ne 0 ]; then
         echo "⚠ refusing an unsafe attachment filename derived from: $url" >&2
         FILES_JSON=$(printf '%s' "$FILES_JSON" | jq \
           --arg url "$url" '. += [{filename: null, url: $url, error: "unsafe_filename"}]')

@@ -1590,11 +1590,17 @@ def _fetch_body(endpoint, dest):
 
 
 def _egress(args):
-    """Run gh-egress.sh; its stdout goes to our stderr so stdout keeps only the
-    KEY=value lines. Returns the exit code."""
+    """Run gh-egress.sh and return its exit code. Our stdout keeps only the
+    KEY=value lines, so its stdout never goes there.
+
+    When it succeeds its stdout is dropped (#567): on a write that is gh's whole
+    API response — the edited comment as JSON, body included — and nothing here
+    reads it. Whether the write landed is checked by reading the body back, and
+    the address is printed as URL=. When it fails the output goes to our stderr,
+    next to gh-egress's own messages, which were never captured."""
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gh-egress.sh")
     proc = subprocess.run(["bash", script] + args, stdout=subprocess.PIPE)
-    if proc.stdout:
+    if proc.returncode != 0 and proc.stdout:
         sys.stderr.write(proc.stdout.decode("utf-8", errors="replace"))
     return proc.returncode
 

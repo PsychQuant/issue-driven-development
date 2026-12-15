@@ -110,7 +110,11 @@ if echo "$BODY_SCAN" | grep -q '^### Clarity Surface'; then
   # collapses on line 1 because start regex matches end regex (both `^### `),
   # losing all rows. Use flag-based pattern instead — also removes GNU-only
   # `head -n -1` dependency (errors on BSD/macOS).
-  BLOCK=$(echo "$BODY_SCAN" | awk '/^### Clarity Surface/{flag=1; print; next} flag && /^### /{flag=0} flag')
+  # The block ends at the next heading of level 1–3 (#322 defect 2). Stopping
+  # only on `### ` read on through `## Current Status` until some later `### `,
+  # so a `| surfaced |` cell in an unrelated table there counted as an
+  # unresolved clarity row and refused a clean diagnose.
+  BLOCK=$(echo "$BODY_SCAN" | awk '/^### Clarity Surface/{flag=1; print; next} flag && /^(#|##|###) /{flag=0} flag')
   SURFACED_COUNT=$(echo "$BLOCK" | grep -cE '\| surfaced \|')
 
   # v2.74.0+ #137 — per-row reason-pattern scan for deferred rows:
@@ -708,9 +712,9 @@ Diagnosis 完成 + Step 3.4 Vagueness Pre-check 結束後（`type=meeting` 已�
 - **Issue title suffix**: `(sister concern from #$NNN)` — distinguishes diagnose-surfaced from other sites' suffixes (e.g. plan: "mid-plan tangential", verify: "follow-up finding")
 - **Chain manifest write** (per [`references/spawn-manifest.md`](../../references/spawn-manifest.md), v2.55+ #44 / v2.60+ #46 schema v2): when filing a candidate, classify `spawn_kind` (`sister-concern` for same-root-cause-different-file vs `upstream-tracking` for cross-cutting), pass `same_file` / `same_skill` flags, and call `manifest-append.sh` with `ROOT_ID_FOR_MANIFEST="${IDD_CHAIN_CURRENT_ROOT_ID:-${NNN:-}}"` (silent skip when chain context inactive — additive behavior, baseline unchanged).
 
-**Audit trail target**: `### Sister Concerns Filed (mid-diagnose, v2.47.0+ #528)` section appended to the Diagnosis comment (Step 3 已 post) via `gh api PATCH /repos/$GITHUB_REPO/issues/comments/$COMMENT_ID`. Audit line formats per canonical §4.2. **`(category: audit-block-append, scope: "### Sister Concerns Filed")` per [`rules/append-vs-modify.md`](../../rules/append-vs-modify.md)** — adds new audit block to named section without modifying existing Diagnosis prose.
+**Audit trail target**: `### Sister Concerns Filed (mid-diagnose)` section (since v2.47.0; the heading itself carries no version or issue number, canonical §4.1) appended to the Diagnosis comment (Step 3 已 post) via `gh api PATCH /repos/$GITHUB_REPO/issues/comments/$COMMENT_ID`. Audit line formats per canonical §4.2. **`(category: audit-block-append, scope: "### Sister Concerns Filed")` per [`rules/append-vs-modify.md`](../../rules/append-vs-modify.md)** — adds new audit block to named section without modifying existing Diagnosis prose.
 
-**Default behavior (v2.72.0+)**: File by default per canonical §1.1. Skip path requires per-candidate 3-category taxonomy per §1.4 ((a) unactionable / (b) infeasible / (c) blocked-on-external). Legacy 3-option ask preserved only under `AI_LOW_BAR_ISSUE_FILING=false` env var or `# Disable IC_R011` repo CLAUDE.md flag (per §5 escape hatches);unattended mode falls back to implicit (a) skip per §5.4.
+**Default behavior (v2.72.0+)**: File by default per canonical §1.1. Skip path requires per-candidate 3-category taxonomy per §1.4 ((a) unactionable / (b) infeasible / (c) blocked-on-external). Legacy 3-option ask preserved only under `AI_LOW_BAR_ISSUE_FILING=false` env var or `# Disable IC_R011` repo CLAUDE.md flag (per §5 escape hatches). **Unattended mode by itself does not skip**: an unattended run (`/idd-all`, `/loop`) files by default, because the default file path asks nothing. It falls back to implicit (a) skip **only when one of those two bypasses is also set** (§5.4), and then the audit line is `Skipped (unattended mode + AI_LOW_BAR_ISSUE_FILING=false → implicit (a) skip)`. Do not write "none — unattended mode, implicit skip" when no bypass is set: that drops the sister concerns on a basis §5.4 does not give (#367).
 
 > **Why is this SHALL not SHOULD?** Diagnosis is a **deliberation moment** (per canonical eligibility criteria §6) — Strategy authoring is when sister concerns naturally surface. Closing tier (`#527` Step 3.5) is SHOULD because it's an after-the-fact text scan;diagnosis is a creative + analytical authoring moment where the mention is fresh + actionable.
 

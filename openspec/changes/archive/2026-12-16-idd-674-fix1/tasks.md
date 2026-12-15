@@ -1,0 +1,4 @@
+## 1. Findings of verify round 1
+
+- [x] 1.1 Requirement "What a rest run does not guard against", Example "the git location variables": start with GIT_DIR and GIT_CONFIG set exits 3 and names both in one answer (marker spec-example: idd-all-rest / the git location variables in plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh). Verified by the rest-queue suite.
+- [x] 1.2 Requirement "A rest run leaves the working tree it was started in as it was", Example "every process the helpers start goes without GIT_CONFIG": a helper named start finds no GIT_CONFIG before its first process, and a copy of its environment given to the next one is reported (marker spec-example: idd-all-rest / every process the helpers start goes without GIT_CONFIG in plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh). Verified by the rest-queue suite failing when the late setting is removed and when it is made early.
