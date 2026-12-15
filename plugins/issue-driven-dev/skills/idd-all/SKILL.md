@@ -1267,6 +1267,14 @@ requirement has no Example: under a requirement that has an Example it does not 
 tasks.md has one test task per Example, and the test file carries the marker
 'spec-example: <capability> / <Example title>'."
 
+# Renaming a requirement (#617): the form Spectra 3.0.0 applies, as references/spec-wrapper.md step 3 gives it.
+PROPOSE_ARGS="$PROPOSE_ARGS
+
+Renames (#617): to rename a requirement, write under '## RENAMED Requirements' an item '- FROM: ### Requirement: <old name>'
+and on the next line, indented by two spaces, 'TO: ### Requirement: <new name>'. Neither name is wrapped in backticks:
+with backticks the change validates, and the archive renames nothing without an error. When the same delta also
+modifies that requirement, '## MODIFIED Requirements' uses the old name."
+
 # Conditional: unattended only — see spec idd-pr-hitl-modes,
 # requirement "Attended interaction permits sub-skill questions".
 if [ "$INTERACTION" = "unattended" ]; then
