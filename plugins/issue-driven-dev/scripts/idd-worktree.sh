@@ -18,7 +18,9 @@
 # All diagnostics go to stderr.
 #
 # Exit codes:
-#   0  success (incl. idempotent re-create / cleanup no-op)
+#   0  success (incl. idempotent re-create / cleanup no-op — a cleanup no-op
+#      prints a `note:` line on stderr, and lists worktrees that look like
+#      issue <N> but are not `idd-<N>`, #323)
 #   1  generic error
 #   2  usage error (bad subcommand / non-numeric or missing N)
 #   3  target is not a git repository
@@ -229,12 +231,44 @@ cmd_create() {
   return 0
 }
 
+# Registered worktrees, other than idd-<N> itself, whose directory or branch
+# names issue <N>: a directory `idd-<N>-…`, or a branch `idd/<N>-…` or
+# `…idd-<N>-…`. One "<path>  [<branch>]" per line. Read-only.
+lookalike_worktrees() {
+  git -C "$REPO_ROOT" worktree list --porcelain 2>/dev/null | awk -v n="$N" '
+    /^worktree / { path = substr($0, 10); branch = "" }
+    /^branch /   { branch = substr($0, 8); sub(/^refs\/heads\//, "", branch) }
+    /^$/         { emit() }
+    END          { emit() }
+    function emit(   base) {
+      if (path == "") return
+      base = path; sub(/.*\//, "", base)
+      if (index(base, "idd-" n "-") == 1 || index(branch, "idd/" n "-") == 1 || index(branch, "idd-" n "-") > 0)
+        printf "%s  [%s]\n", path, (branch == "" ? "detached" : branch)
+      path = ""; branch = ""
+    }
+  '
+}
+
 cmd_cleanup() {
   require_numeric_n
   local wt_dir="$WT_BASE/idd-$N"
 
-  # No-op if not a registered worktree (idempotent).
+  # No-op if not a registered worktree (idempotent) — still exit 0, but SAY so
+  # (#323). Exit 0 alone could not tell "removed" from "nothing here to
+  # remove", and the two call for opposite follow-ups: a worktree made for this
+  # issue by something other than `create` (the harness's own worktree
+  # isolation names it idd-<N>-<slug>) was left in place while the caller read
+  # "cleaned up". The note goes to stderr; nothing is removed on this path.
   if ! is_registered_worktree "$wt_dir"; then
+    err "note: no worktree registered at $wt_dir — nothing removed."
+    local others
+    others=$(lookalike_worktrees)
+    if [ -n "$others" ]; then
+      err "  worktree(s) that look like issue #$N but were not created by this helper (left in place):"
+      printf '%s\n' "$others" | while IFS= read -r line; do err "    $line"; done
+      err "  remove one by hand with: git worktree remove <path>"
+    fi
     return 0
   fi
 
