@@ -22,7 +22,8 @@ start   begins a run and prints the list and the token of the run. A run whose l
         mode runs on the PR path only: any other --path is refused. It stores the path, the default branch, the URL of
         origin at C and the review flag (which a later start can add to the run and cannot drop from it). The working tree at C is not
         used: it can be on any branch, with changes, and worked in while the run goes. It begins no run (exit 3) while a
-        git variable that names a repository location is set (GIT_LOCATION_VARS), when a fetch or push URL of origin at
+        git variable that names a repository location (GIT_LOCATION_VARS) or the file git config uses (GIT_CONFIG, #674)
+        is set, when a fetch or push URL of origin at
         C does not name O/R (ghread.origin_mismatch, the close stage's check), or when the record of the verify stop
         modes would be written below C (IDD_STOP_LOG there or relative, or unset with the default file there); and it writes the state only after its whole output was written, so that a token nobody got never counts.
 next    re-reads the open issues and hands out the first one this run has not handed out yet, in a directory of
@@ -91,7 +92,7 @@ import rendered  # noqa: E402  GitHub's rendering of a body
 import reststate  # noqa: E402  what a run state is: read here and by the close stage
 from reststate import STATE_NAME, STATE_TTL, STATE_VERSION  # noqa: E402
 from ghread import (TEST, Stop, can_write, gh_json, html_root, iso, issue_comments, latest_diagnosis,  # noqa: E402
-                    no_userinfo, now, origin_mismatch, parse_iso, ts)
+                    child_env, no_userinfo, now, origin_mismatch, parse_iso, ts)
 
 _STEPS = [0]
 
@@ -132,7 +133,7 @@ def run_cmd(cmd, cwd=None, env=None):
     stays one (a pipe read as text turns it into a line feed, and the name then names no file), and bytes that are
     not UTF-8 survive the way back to a path."""
     try:
-        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, env=env)
+        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, env=child_env(env))   # no GIT_CONFIG (#667)
     except OSError as exc:
         raise Stop(f"could not run {cmd[0]}: {exc.strerror or exc}")
     step()
@@ -183,6 +184,9 @@ EXISTING_WORK = "existing work:"   # how idd-all starts the reason of an issue i
 # guard against"): start refuses to begin a run while one is set, since the pipeline of an issue would use it.
 GIT_LOCATION_VARS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
                      "GIT_ALTERNATE_OBJECT_DIRECTORIES")
+# The file `git config` reads and writes in place of a repository's own (#674). The helpers give it to no process they
+# start (#667), but the other steps of an issue's pipeline run git in the session's environment.
+GIT_CONFIG_FILE_VARS = ("GIT_CONFIG",)
 
 
 # ── the two tables ─────────────────────────────────────────────────────────
@@ -816,7 +820,8 @@ def pinned_run(fd, cmd):
     """(exit code, stdout, stderr) of a command run in the folder that `fd` holds open: what it writes by its own
     directory lands in that folder, whatever is at the folder's path by then."""
     try:
-        proc = subprocess.run(cmd, capture_output=True, preexec_fn=lambda: os.fchdir(fd))   # fd is closed in the child after it
+        proc = subprocess.run(cmd, capture_output=True, env=child_env(),   # no GIT_CONFIG (#667)
+                              preexec_fn=lambda: os.fchdir(fd))   # fd is closed in the child after it
     except OSError as exc:
         raise Stop(f"could not run {cmd[0]}: {exc.strerror or exc}")
     step()
@@ -1146,10 +1151,15 @@ def cmd_start(argv):
     if a is None or a["--review"] not in ("yes", "no"):
         return usage("start --cwd C --repo O/R --path PR --review yes|no [--take-over]")
     cwd, repo, path, review = a["--cwd"], a["--repo"], a["--path"], a["--review"] == "yes"
-    set_vars = [v for v in GIT_LOCATION_VARS if v in os.environ]
-    if set_vars:   # the pipeline of an issue would use it, whichever directory it runs in (the spec's closed list of two)
-        raise Stop(f"{', '.join(set_vars)} is set in the environment: git would use the repository it names, not the "
-                   "directory of an issue — no run is begun; unset it, then start again")
+    # the steps of an issue's pipeline would use them, whichever directory they run in (kind 2 of the spec's closed list);
+    # every one that is set is named in one answer, so that the user unsets them once (#674)
+    why = [f"{', '.join(found)} is set in the environment: {what}" for found, what in (
+        ([v for v in GIT_LOCATION_VARS if v in os.environ], "git would use the repository it names"),
+        ([v for v in GIT_CONFIG_FILE_VARS if v in os.environ], "git config would read and write the file it names"))
+        if found]
+    if why:
+        raise Stop("; ".join(why) + ", not those of the directory of an issue — no run is begun; "
+                   "unset what is named here, then start again")
     if path != "PR":   # every issue runs on a branch of its own and is handed over as a pull request
         raise Stop(f"rest mode runs on the PR path only, and this run resolved to {one_line(path, 40)} — give the same "
                    "command again with --pr (in place of --no-pr when the command has it) and the other flags kept; when "
