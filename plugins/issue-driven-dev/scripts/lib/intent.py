@@ -30,7 +30,7 @@ def issue_meta(repo, n):
     owner, name = repo.split("/", 1)
     actor = "createdAt actor{login __typename}"
     q = ("query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n)"
-         "{state author{login} editor{login} userContentEdits(first:100){totalCount nodes{editedAt editor{login}}}"
+         "{state author{login} editor{login} lastEditedAt userContentEdits(first:100){totalCount nodes{editedAt editor{login}}}"
          " timelineItems(last:100,itemTypes:[COMMENT_DELETED_EVENT,LABELED_EVENT,UNLABELED_EVENT,RENAMED_TITLE_EVENT,"
          "CLOSED_EVENT,REOPENED_EVENT]){totalCount filteredCount nodes{__typename"
          " ... on CommentDeletedEvent{createdAt deletedCommentAuthor{login}}"
@@ -53,6 +53,18 @@ def check_meeting(comments):
         raise Stop("the latest trusted Diagnosis records type meeting — meeting issues are never merged or pushed")
 
 
+def body_was_edited(meta):
+    """True when anything GitHub returned says the issue text was edited (#565).
+
+    Three signs, any one is enough: a last editor, a time of a last edit, or
+    an entry in the edit history. An answer that carries none of them (an old
+    fixture, a body nobody edited) reads as never edited.
+    """
+    edits = meta.get("userContentEdits")
+    edits = edits if isinstance(edits, dict) else {}
+    return bool(meta.get("editor") or meta.get("lastEditedAt") or edits.get("totalCount") or edits.get("nodes"))
+
+
 def check_issue_authors(repo, meta):
     """The issue's author and the last editor of its body must be able to write.
 
@@ -60,11 +72,18 @@ def check_issue_authors(repo, meta):
     public repo anyone can open one, and an author can edit it after a
     maintainer read it. Without a person merging, that text must come from
     someone who could have pushed the change anyway (#392 verify r2 #4).
+
+    GitHub returns no editor both for a body nobody edited and for one edited
+    by an account it cannot return. A body that was edited with no editor to
+    check stops the run, the same rule rest mode applies (#478 fix round 1, #565).
     """
     author = (meta.get("author") or {}).get("login")
     editor = (meta.get("editor") or {}).get("login")
     if not author:
         raise Stop("could not read the issue's author — not merging")
+    if not editor and body_was_edited(meta):
+        raise Stop("the issue text was edited and GitHub returns no account for its last editor — "
+                   "a person reviews and merges this one")
     for role, login in (("author", author), ("last editor", editor)):
         if login and not can_write(repo, login):
             raise Stop(f"the issue's {role} {login} has no write access — a person reviews and merges this one")
