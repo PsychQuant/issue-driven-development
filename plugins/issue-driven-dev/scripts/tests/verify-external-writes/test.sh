@@ -193,8 +193,8 @@ FU_LINE=$(printf '%s\n' "$MD" | grep -E '^#[[:space:]]+### Follow-up Findings Fi
 require "the heading list has a line for Follow-up Findings Filed" bash -c '[ -n "$0" ]' "$FU_LINE"
 refute_grep_re "#592: that line does not send it into the verify report" '→[[:space:]]*verify report' "$FU_LINE"
 assert_grep "#592: that line says a separate comment" '獨立 comment' "$FU_LINE"
-assert_grep "#592: Step 5b's Audit trail target says a separate comment too" \
-  '**Audit trail target**: `### Follow-up Findings Filed (v2.72.0+ #148)`，**另貼一則獨立 comment**' "$MD"
+AT_LINE=$(printf '%s\n' "$MD" | grep -F '**Audit trail target**: `### Follow-up Findings Filed' | head -1)   # not its exact words: #511 rewords it
+assert_grep "#592: Step 5b's Audit trail target says a separate comment too" '**另貼一則獨立 comment**' "$AT_LINE"
 
 # THE CONVERSE, which is the direction that actually finds things: every section
 # some skill DECLARES must appear in the collector. Without it the test only
