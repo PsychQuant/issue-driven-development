@@ -151,9 +151,9 @@ idd-verify #NNN
 - Devil's Advocate 的工作是**試著證明其他 4 個的通過判斷是錯的**
 - Codex 是完全不同的模型家族（gpt-5.x），提供**跨模型盲驗**
 
-## Workflow backend（三層解析：pai canonical → vendored fallback → manual；formalize-idd-verify-ensemble v2.77.0、#207 依賴切換）
+## Workflow backend（兩層解析：Tier 1 pai canonical → Tier 2 manual fan-out；formalize-idd-verify-ensemble v2.77.0、#207 依賴切換、#219 刪除 vendored fork）
 
-> **狀態（live-verified + ungated, 2026-06-01）**：此 backend 已 **end-to-end live-verified** —— 真 diff 經 `args.diffFile` → workflow backend（5 agents）→ findings normalize 成 master-report 表格 → 真 `gh issue comment` 發到 issue。self-dogfood（verify 跑自身 `ensemble-workflow.js`）抓到並修掉 3 個 MEDIUM bug：unknown-severity 讓 `mergeDedup` 的 sort 回 NaN（garbage 排序）、`dataBlock` sentinel 只中和 same-label END（cross-label 可偽造）、`file:null` findings dedup 退化成 title-only（吃掉 cross-lens corroboration）。**現行（#207）**：pai canonical 引擎（≥ 2.18.0，install-time dependency）是首選 backend；缺席/過舊/primitive 不可用時印安裝指令並 fall back Step 2 manual fan-out（品質等價、較慢）；vendored fork 已刪（#219）。完整 design 見 `idd-verify` spec。
+> **狀態（live-verified + ungated, 2026-06-01）**：此 backend 已 **end-to-end live-verified** —— 真 diff 經 `args.diffFile` → workflow backend（5 agents）→ findings normalize 成 master-report 表格 → 真 `gh issue comment` 發到 issue。self-dogfood（verify 跑自身 `ensemble-workflow.js`）抓到並修掉 3 個 MEDIUM bug：unknown-severity 讓 `mergeDedup` 的 sort 回 NaN（garbage 排序）、`dataBlock` sentinel 只中和 same-label END（cross-label 可偽造）、`file:null` findings dedup 退化成 title-only（吃掉 cross-lens corroboration）。**現行（#207）**：pai canonical 引擎（≥ 2.19.0，install-time dependency）是首選 backend；缺席/過舊/primitive 不可用時印安裝指令並 fall back Step 2 manual fan-out（品質等價、較慢）；vendored fork 已刪（#219）。完整 design 見 `idd-verify` spec。
 
 **為什麼**：Step 2 的 manual fan-out（5 Agent + `/tmp` file IPC + DA polling + 背景 Codex）是 dynamic-workflow primitive 尚不存在時的 workaround。官方 workflow 的招牌 pattern 逐字就是這個 ensemble（"independent agents adversarially review each other's findings before they're reported"）。
 
@@ -182,7 +182,7 @@ esac
 >
 > **方向性注意**：預設 opus 的降負載效益只在 session tier **高於** opus 時成立（#205 事故 session 為 Fable 級；live 證實 run wf_6c1d8ee6-5f3——fable session + `agentModel:'opus'` → 六個 agent transcript 全記錄 `claude-opus-4-8`，是真降級）。session 本身跑 sonnet/haiku 時，預設 opus 反而是**升級**——要壓低成本請顯式 `IDD_AGENT_MODEL=sonnet` 或 `haiku`。
 
-**Backend 解析鏈（#207 三層：canonical → vendored fallback → manual；原 D4）**：
+**Backend 解析鏈（兩層：Tier 1 canonical → Tier 2 manual fan-out；#207 原為三層，#219 刪除 vendored fallback；原 D4）**：
 
 ```
 # 共通前置（Tier 1/2 都需要）
@@ -206,7 +206,7 @@ CP_DEFAULTS="${CP_DIR}references/defaults.json"
     "  Install (one step): claude plugin install codex-pro@codex-pro"
 # 解析（per contract §2：defaults.json 起底 → ~/.codex-pro/profile.yaml → ./.codex-pro/profile.yaml，per-field 高層蓋低層）：
 CODEX_MODEL / CODEX_EFFORT / CODEX_MAX_TIME ← python3 讀 $CP_DEFAULTS 起底，再逐層疊 profile.yaml 同名欄位（扁平 YAML regex parse，同 codex-pro 慣例、不依賴 PyYAML）
-# （Tier 3 manual fan-out 消費 $PAI_CODEX_CALL 與治理三值；pai 連 cache 都缺席時 codex leg 無 executable →
+# （Tier 2 manual fan-out 消費 $PAI_CODEX_CALL 與治理三值；pai 連 cache 都缺席時 codex leg 無 executable →
 #   沿用 fail-closed INFO finding「cross-model pass incomplete」，不 abort 整個 verify）
 
 # $CONTEXT_BLOCK 組裝（Tier 1 專用）——pai 契約把 issue context 收斂成單一字串；DATA_GUARD 前言是 IDD 端第一層
@@ -260,7 +260,7 @@ Source-of-truth attachments (repo-relative; read with your file tools): ${ATTACH
 # 會反過來檢查「每個宣告的 target 都在這個清單裡」，所以新增一種紀錄不會靜默地
 # 永遠回報 UNKNOWN。
 EW_SECTIONS='Sister Bugs Filed|Sister Concerns Filed|Follow-up Findings Filed|Closing Follow-ups Filed|Tangential Observations|Linked-Context Siblings Filed'
-collect_external_writes() {   # $1 = issue number
+collect_external_writes() {   # ${1} = issue number
   local raw; raw=$(mktemp) || return 1
   # WHO wrote it, and WHERE one comment ends. Two separate defects, one fetch.
   #
@@ -273,7 +273,7 @@ collect_external_writes() {   # $1 = issue number
   # the section terminator only fires on a heading — so a section running to the
   # end of one comment SWALLOWED the next comment whole unless that comment
   # happened to open with a heading.
-  if ! gh api "repos/$GITHUB_REPO/issues/$1/comments" --paginate \
+  if ! gh api "repos/$GITHUB_REPO/issues/${1}/comments" --paginate \
          --jq '.[] | select((.author_association // "OWNER") as $a
                             | $a == "OWNER" or $a == "MEMBER" or $a == "COLLABORATOR"
                               or ($a | test("BOT"; "i")))
@@ -283,13 +283,13 @@ collect_external_writes() {   # $1 = issue number
   # ...外加 issue body：`Linked-Context Siblings Filed` 是 PATCH 進 body 的，
   # 只掃 comment 會讓那一類永遠回報 UNKNOWN。
   printf 'EW_COMMENT_SEP\n' >>"$raw"
-  if ! gh api "repos/$GITHUB_REPO/issues/$1" --jq '.body' >>"$raw" 2>/dev/null; then
+  if ! gh api "repos/$GITHUB_REPO/issues/${1}" --jq '.body' >>"$raw" 2>/dev/null; then
     rm -f "$raw"; return 1
   fi
   # 逐行掃。第一版把 `^` 用在整個 comment 字串上，而 Oniguruma/jq 的 `^` 錨在
   # 字串開頭、不是每行開頭 —— 只有恰好在第一行的 heading 會被看到。
   awk -v re="^###[[:space:]]*(${EW_SECTIONS})" '
-    $0 ~ re { f = 1; print; next }
+    $(0) ~ re { f = 1; print; next }
     # `/^#{1,3}[[:space:]]/` used an interval quantifier, which older awk
     # implementations do not support — and where it is unsupported the terminator
     # never matches, so a section captures to END OF FILE and swallows every
@@ -550,10 +550,10 @@ EW_DIGEST=$(printf '%s' "${EXTERNAL_WRITES:-}" \
       # it MANUFACTURED a number from whatever it was handed, so a comment
       # containing `--- #abc123 ---` produced issue 123 and the next line forged
       # an entry for an issue that was never referenced. Stripping is not checking.
-      /^--- #[0-9]+ ---$/ { iss = $2; sub(/^#/, "", iss); next }
+      /^--- #[0-9]+ ---$/ { iss = $(2); sub(/^#/, "", iss); next }
       /^--- #/ { iss = ""; next }        # marker-shaped but not the marker
       /^###+[ 	]/ {
-        name = $0
+        name = $(0)
         sub(/^###+[ 	]+/, "", name)
         if (iss == "") next
         # PREFIX match against the allowlist, then emit the CANONICAL name only.
@@ -615,7 +615,7 @@ PAI_ENGINE="${PAI_DIR}workflows/ensemble-workflow.js"
 |---|----------|---------|--------|
 | n | `<severity>` | `<title>` — `<body>`（`file:line`，若有）| `<lens>` |
 
-`verdict` → master report 的 PASS / FAIL。workflow backend 另回傳實際派發 model——pai canonical 回巢狀 `stats.dispatchModel`（2.18.0 引擎實證，含 early-return 路徑）。Engine 行的 model 揭露抽取規則：`DISPATCH_MODEL = findings.stats.dispatchModel || $AGENT_MODEL`（最後的 fallback 是 request-echo——僅在 backend 沒回報時使用並如實標注；審計要記實際派發值，#205）。**Engine 行 = `${BACKEND_DESC}, model: ${DISPATCH_MODEL}`**（BACKEND_DESC 由解析鏈設定；Tier 3 manual 的 DESC 已含 model，不重複綴）。manual path 的 prose findings 走既有 Step 3 merge 進同一張表。**兩 backend 因此產出結構相同的 master report**，所以 Step 4 posting / Step 5b triage / verify-fix loop **完全 backend-agnostic**（它們只看這張表，不在乎是哪個 backend 產的）。
+`verdict` → master report 的 PASS / FAIL。workflow backend 另回傳實際派發 model——pai canonical 回巢狀 `stats.dispatchModel`（2.18.0 引擎實證，含 early-return 路徑）。Engine 行的 model 揭露抽取規則：`DISPATCH_MODEL = findings.stats.dispatchModel || $AGENT_MODEL`（最後的 fallback 是 request-echo——僅在 backend 沒回報時使用並如實標注；審計要記實際派發值，#205）。**Engine 行 = `${BACKEND_DESC}, model: ${DISPATCH_MODEL}`**（BACKEND_DESC 由解析鏈設定；Tier 2 manual 的 DESC 已含 model，不重複綴）。manual path 的 prose findings 走既有 Step 3 merge 進同一張表。**兩 backend 因此產出結構相同的 master report**，所以 Step 4 posting / Step 5b triage / verify-fix loop **完全 backend-agnostic**（它們只看這張表，不在乎是哪個 backend 產的）。
 
 > **平價的剩餘細節**：workflow schema 的 severity 是 `CRITICAL/HIGH/MEDIUM/LOW/INFO`，render 時直接填 Severity 欄；manual path 歷史上混用 `P1/P2`/`LOW` 等——完整 severity vocab 統一是 minor follow-up，不影響**表格結構**平價。fail-closed 合成的 integrity HIGH findings（lens errored）同樣 render 成列，所以 degraded run 在表格裡就可見（對應 manual path 的 `### Process Gaps` section，語意一致）。
 
@@ -636,7 +636,7 @@ TaskCreate(name="collect_external_writes", description="#315: 用 REST --paginat
 TaskCreate(name="resolve_dispatch_model", description="解析 $AGENT_MODEL — IDD_AGENT_MODEL 未設 → opus；非法值 → abort with usage error（#205；兩個 backend 共用，Workflow args 傳 agentModel、manual 模板填 model）；#264 同步解析 codex 治理（check-plugin-presence.sh codex-pro codex-pro → CP defaults.json + profile.yaml 兩層 → CODEX_MODEL/EFFORT/MAX_TIME，缺席 fail-fast）")
 TaskCreate(name="launch_parallel_reviewers", description="第一波 5 個 tool calls 同一 message: 4 lens Agent(subagent_type=general-purpose, model=$AGENT_MODEL) for requirements/logic/security/regression + 1 Bash codex(run_in_background:true)；DA 不在此波（#130 sequenced）。prompt 引用 attachment 路徑 + 強制 file-output rule (per #52)")
 TaskCreate(name="spawn_sequenced_da", description="#130: 4 份 lens findings 檔全部就緒（non-empty）後，coordinator 序列 spawn Devil's Advocate（model=$AGENT_MODEL，prompt 直附 4 檔路徑，無 polling）")
-TaskCreate(name="wait_for_claude_agents", description="4 lens Agent calls return 後 ls $VERIFY_DIR/findings_*.md 確認 4 檔 non-empty（DA 檔在 sequenced spawn 後另計）;缺者進 Step 2.5 Recovery Protocol")
+TaskCreate(name="wait_for_claude_agents", description="4 lens Agent calls return 後逐檔檢查 4 個 lens findings 檔 non-empty（下方鐵律的 findings-presence 迴圈：每個路徑各自 [ -s ]，不用 findings_*.md glob — zsh 對沒有 match 的 glob 會中止整條命令，#328；DA 檔在 sequenced spawn 後另計）;缺者進 Step 2.5 Recovery Protocol")
 TaskCreate(name="recovery_protocol", description="Step 2.5 (NEW per #52): 缺 findings 檔者 SendMessage retry with FULL context re-paste(不假設 context 倖存 idle/wake);二次 idle → coordinator self-review for that role + 在 master report 標 process gap")
 TaskCreate(name="wait_for_codex", description="等 Codex 背景任務完成,讀 $VERIFY_DIR/codex.md")
 TaskCreate(name="freshness_gate", description="Step 2.9 (#228): merge/aggregate 前比對 FROZEN_SHA vs 當前 HEAD（PR mode: PR head oid）— 不一致 → 拒絕 aggregate,要求 re-freeze + 補審 delta round;一致才放行 merge")
@@ -654,7 +654,17 @@ TaskCreate(name="triage_followup_issues", description="Step 5b: 分類 non-block
 **v2.32.0+ tagging 規則**：若 Verify findings comment 要 @-tag 寫 code 的人或要求審閱者，**必須**遵循 [`rules/tagging-collaborators.md`](../../rules/tagging-collaborators.md) 5 步協定（gh api → fuzzy match → AskUserQuestion fallback → @login 不用 display name → post 前 verify）。違反 = 通知錯人，不可逆。
 
 **鐵律**:
-- `wait_for_claude_agents` 和 `wait_for_codex` 都要跑到真的有 findings 內容,不能只看到 Agent return / idle notification 就 completed — 必須 `ls $VERIFY_DIR/findings_*.md` 確認 5 個檔案 + non-empty
+- `wait_for_claude_agents` 和 `wait_for_codex` 都要跑到真的有 findings 內容,不能只看到 Agent return / idle notification 就 completed — 必須**逐檔**確認 5 個 findings 檔 + `codex.md` 存在且 non-empty，用下面的迴圈（與 Step 2.5a 的 `EXPECTED_FILES` 同一組檔名）：
+
+  ```bash
+  # >>> findings-presence
+  for name in findings_requirements findings_logic findings_security findings_regression findings_devils-advocate codex; do
+    if [ -s "$VERIFY_DIR/$name.md" ]; then echo "present  $name.md"; else echo "MISSING  $name.md"; fi
+  done
+  # <<< findings-presence
+  ```
+
+  **不要**寫成 `ls "$VERIFY_DIR"/findings_*.md "$VERIFY_DIR"/codex.md 2>/dev/null`（#328）。Claude Code 的 Bash 是 zsh：glob 沒有 match 時 zsh 中止**整條**命令（`no matches found`），`2>/dev/null` 又把那一行吃掉，於是已經存在的 `codex.md` 也不會列出來 — lens 檔還沒寫出來的等待期正是這個情況，讀起來像「codex 沒寫輸出」。逐檔 `[ -s ]` 不經過 glob，每個檔案各有一行結果；DA 還沒 spawn 時 `findings_devils-advocate.md` 那一行是 `MISSING`，屬正常
 - 如果某個 reviewer 沒寫 findings 檔 → 進 Step 2.5 Recovery Protocol(SendMessage retry with FULL context re-paste);二次 idle → coordinator self-review fallback + master report 標 process gap
 - `comment_to_issue` 一定要實際 post 到 GitHub,不是只在對話中顯示
 - **絕對禁用** `subagent_type=Explore` for reviewer agents — Explore 是 read-only,**沒有 Write tool**,無法寫 findings 檔(#47 incident proved this; per #52 v2.59.0+ 強制 general-purpose)
@@ -829,8 +839,8 @@ if COMMIT_BODIES=$(gh pr view "$PR" --repo "$GITHUB_REPO" \
      --json commits \
      --jq '.commits[] | "===\(.oid)===\n\(.messageHeadline // "")\n\(.messageBody // "")"' 2>/dev/null); then
   COMMIT_HITS=$(printf '%s\n' "$COMMIT_BODIES" | awk -v re="$TRAP_RE" '
-    /^===[a-f0-9]+===$/ { oid=substr($0, 4, length($0)-6); next }
-    { if (match(tolower($0), re)) print oid " :: " $0 }
+    /^===[a-f0-9]+===$/ { oid=substr($(0), 4, length($(0))-6); next }
+    { if (match(tolower($(0)), re)) print oid " :: " $(0) }
   ')
   if [ -n "$COMMIT_HITS" ]; then
     echo "⚠️  WARNING: PR #$PR commit bodies contain auto-close trailer pattern(s):"
@@ -1406,7 +1416,7 @@ git checkout $ORIGINAL_BRANCH   # Step 0.5 記住的
 ## Verify: #NNN
 
 ### Engine
-${BACKEND_DESC}, model: ${DISPATCH_MODEL}   <!-- 由解析鏈 BACKEND_DESC + 雙路徑抽取的 DISPATCH_MODEL 組成（#207）；canonical 例：pai-ensemble 2.18.0 (canonical #207) — 4 IDD lenses + DA + Codex (gpt-5.x), model: opus；Tier 3 manual 的 DESC 自含 model -->
+${BACKEND_DESC}, model: ${DISPATCH_MODEL}   <!-- 由解析鏈 BACKEND_DESC + 雙路徑抽取的 DISPATCH_MODEL 組成（#207）；canonical 例：pai-ensemble 2.19.0 (canonical #207) — 4 IDD lenses + DA + Codex (gpt-5.x), model: opus；Tier 2 manual 的 DESC 自含 model -->
 R / T reviewers completed   <!-- T＝這一輪派出的 reviewer 數（lens、DA、cross-model 都算），R＝交出結果的數；#392 -->
 
 ### Aggregate
@@ -1559,7 +1569,7 @@ done
 - Pre-filing: similar findings MAY be merged (e.g. same function with multiple problems → one issue)
 - Body references verify report comment URL for source provenance
 
-**Audit trail target**: `### Follow-up Findings Filed (v2.72.0+ #148)`，**另貼一則獨立 comment**，第一行就是這個標題，不編輯 verify report：`/idd-all` 不讀貼出後被改過的報告（#392 verify r7）。
+**Audit trail target**: `### Follow-up Findings Filed`（v2.72.0 起；標題本身不帶版本與 issue 號，canonical §4.1），**另貼一則獨立 comment**，第一行就是這個標題，不編輯 verify report：`/idd-all` 不讀貼出後被改過的報告（#392 verify r7）。
 
 **Default behavior (v2.72.0+)**: File by default per canonical Section 1.1. Skip requires 3-category taxonomy per Section 1.4.
 

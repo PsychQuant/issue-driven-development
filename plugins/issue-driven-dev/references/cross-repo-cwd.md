@@ -1,6 +1,6 @@
 # Cross-Repo CWD — `--cwd` Flag Convention
 
-> **Applies to**: `idd-all`, `idd-diagnose`, `idd-implement`, `idd-verify` (v2.40.0+)
+> **Applies to**: `idd-all`, `idd-diagnose`, `idd-implement`, `idd-verify` (v2.40.0+); `idd-plan` (#389)
 > **Purpose**: Decouple IDD skills from Claude Code session-level working directory so cross-repo invocation works without session restart.
 
 ## The Problem
@@ -15,9 +15,10 @@ All cwd-aware IDD skills accept `--cwd /path/to/local/clone`:
 
 ```bash
 /idd-diagnose #43 --cwd /Users/che/Developer/macdoc/packages/ooxml-swift
+/idd-plan #43 --cwd /path/to/clone
 /idd-implement #43 --pr --cwd /path/to/clone
 /idd-verify #43 --cwd /path/to/clone
-/idd-all #43 --cwd /path/to/clone   # forwards --cwd to its sub-skill calls
+/idd-all #43 --cwd /path/to/clone   # forwards --cwd to its sub-skill calls (diagnose, plan, implement, verify)
 ```
 
 ## Resolution Algorithm (apply at Step 0 of every cwd-aware skill)

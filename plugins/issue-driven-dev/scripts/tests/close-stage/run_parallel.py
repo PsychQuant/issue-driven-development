@@ -40,7 +40,8 @@ def split(lines):
     return prelude, blocks
 
 def run(prelude, block):
-    src = "\n".join(prelude + block + ['print_summary block'])
+    # spawn_audit_check (scenarios.sh): no process close-stage.py started in the scenario was given GIT_CONFIG (#667)
+    src = "\n".join(prelude + block + ['spawn_audit_check', 'print_summary block'])
     p = subprocess.run(["bash", "-c", src, os.path.join(HERE, "scenarios.sh")], capture_output=True, text=True,
                        stdin=subprocess.DEVNULL)
     return p.stdout + p.stderr, p.returncode

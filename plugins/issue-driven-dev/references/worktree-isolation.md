@@ -54,7 +54,7 @@ echo "$WT"   # → /abs/path/to/repo/.claude/worktrees/idd-42
 
 移除 `.claude/worktrees/idd-<N>/`。
 
-- 不存在 → exit 0（idempotent no-op）。
+- 不存在 → exit 0（idempotent no-op），並在 stderr 印一行 `note: no worktree registered at … — nothing removed.`；若有名稱像這個 issue、但不是 `idd-<N>` 的 worktree（例如 harness 建的 `idd-<N>-<slug>`），一併列出，**不移除**（#323：exit 0 本身分不出「清掉了」與「沒東西可清」）。
 - 有 uncommitted changes 且未給 `--force` → **拒絕**、exit 5、worktree 保持原狀、stderr 指出哪個 worktree 是 dirty。
 - 給 `--force` → 不管有沒有 uncommitted changes 都移除。
 - **Branch 永遠保留**（關聯的 PR 可能還開著或已 merge，與 worktree 生命週期解耦）。
@@ -67,7 +67,7 @@ echo "$WT"   # → /abs/path/to/repo/.claude/worktrees/idd-42
 
 | Code | 意義 |
 |------|------|
-| `0` | success（含 idempotent re-create / cleanup no-op）|
+| `0` | success（含 idempotent re-create / cleanup no-op；cleanup no-op 會在 stderr 印 `note:`，#323）|
 | `1` | generic error |
 | `2` | usage error（壞 subcommand / N 非正整數或缺漏）|
 | `3` | target 不是 git repository（訊息會指名 `--repo-root`）|
