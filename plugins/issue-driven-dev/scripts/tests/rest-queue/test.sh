@@ -326,6 +326,7 @@ assert_exit "recheck: two open rows: exits 1" 1 "$rc"
 assert_eq "recheck: on one line, which names #5 and holds both questions" "1|1" "$(grep -c '#5 has 2 open question(s).*Does alpha include beta?.*Which file holds gamma?' "$S/err")|$(wc -l < "$S/err" | tr -d ' ')"
 sed 's/^rest-queue: //' "$S/err" | run record --issue 5 --reason-stdin > /dev/null 2>&1; rc=$?
 assert_exit "recheck: that line is recorded as the reason of #5" 0 "$rc"
+assert_grep_re "recheck: and the run holds both questions as that reason" 'alpha include beta\?.*holds gamma\?' "$(python3 -c 'import json,sys; print([x.get("reason") for x in json.load(open(sys.argv[1]))["attempts"] if x["issue"] == 5][0])' "$(state_file)")"
 assert_eq "recheck: and next hands out #9" "9" "$(run next 2> /dev/null | jget next)"
 run recheck --issue 5 > /dev/null 2> "$S/err"; assert_exit "recheck: #5 is no longer in flight: exits 1" 1 "$?"
 : > "$G/issue-9.fail"; run recheck --issue 9 > /dev/null 2>&1; assert_exit "recheck: the issue cannot be read: exits 3, not 0" 3 "$?"
@@ -353,13 +354,13 @@ D = "## Diagnosis\n\n### Type\nbug\n\n"; L = "- **Premise**: 2 — ok\n"
 def said(body, assoc="OWNER", more=()):
     return intent.premise([{"assoc": assoc, "body": body}, *more])
 print(said(D + "### Premise\n" + L), said(D + "### Premise\n\n" + L), said(D + "```\n### Premise\n" + L + "```\n"),
-      said(D + "### Premise\n" + L + "\n### Premise\n" + L), said(D + "### Premise\n- **Premise**: 7 — ok\n"),
+      said(D + "```\nx\n```~\n### Premise\n" + L + "```\n"), said(D + "### Premise\n" + L + "\n### Premise\n" + L), said(D + "### Premise\n- **Premise**: 7 — ok\n"),
       said(D + "### Premise\n- **Premise**: 2 —\n"), said(D + "### Premise\n\n### Impact\n" + L), said(D + "### Premise\n" + L, "NONE"),
       said(D + "### Premise\n" + L, more=[{"assoc": "OWNER", "body": D + "### Premise\n- **Premise**: 5 — gone\n"}]), sep="|")
 PREMISE_PY
 )
 assert_eq "premise: read from the newest trusted Diagnosis, one section outside a fence, score and reason both there" \
-  "(2, 'ok')|(2, 'ok')|None|None|None|None|None|None|(5, 'gone')" "$OUT"
+  "(2, 'ok')|(2, 'ok')|None|None|None|None|None|None|None|(5, 'gone')" "$OUT"
 DIAG_SKILL="$PLUGIN/skills/idd-diagnose/SKILL.md"
 S33=$(awk '/^### Step 3.3: Premise check/{f=1; next} f&&/^### /{exit} f' "$DIAG_SKILL")
 assert_eq "skill: idd-diagnose Step 3.3 has one row for each score, 1 to 6" "1 2 3 4 5 6" "$(printf '%s\n' "$S33" | sed -n 's/^| \([0-9]\) |.*| .*|$/\1/p' | tr '\n' ' ' | sed 's/ $//')"
@@ -1864,6 +1865,8 @@ assert_eq "settle-merge with the new token, #5 open: merged, closes true, claim 
 assert_eq "and the result says whose the close is now, and whose it was" "$(python3 -c 'import sys; sys.path.insert(0,sys.argv[1]); import reststate; print(reststate.digest(sys.argv[2])+"|"+reststate.digest(sys.argv[3]))' "$PLUGIN/scripts/lib" "$L" "$K")" "$(jfield "$SRES" answered_to)|$(jfield "$SRES" taken_from)"
 OUT=$(python3 "$CS" run --cwd "$D" --repo "$REPO" --issue 5 --rest-token "$L" 2> /dev/null)
 assert_eq "and run with the new token then answers merged, closes true" "merged|true" "$(printf '%s' "$OUT" | jget status)|$(printf '%s' "$OUT" | jget closes)"
+assert_true "and the fake GitHub was asked for no merge by settle-merge or by run" '! grep -q "\"merge\"" "$G/calls.log"'
+assert_grep "skill: 5c.1 says that closes true from settle-merge goes on to the close, as closes true from run does" '就照 `true` 做 5c.2 到 5c.4' "$(cat "$SKILL")"
 assert_grep "skill: 5c.1 settles a claim of another session in rest mode (#668)" 'settle-merge --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --rest-token "$TOKEN"' "$(cat "$SKILL")"
 
 # spec-example: idd-all-rest / a clean-up that cannot hold the lock of the issue removes nothing
@@ -2026,9 +2029,11 @@ python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-t
 assert_eq "push of the issue in flight of a run that was stopped: exits 3, and origin does not have the branch (#669)" "3|no" "$?|$(on_origin)"
 assert_output_grep "push in a run that was stopped: says the run was stopped" "the rest run was stopped" "$S/err"
 assert_true "push in a run that was stopped: no pull request is opened or changed" '! grep -qE "\"pr\", \"(create|edit)\"" "$G/calls.log"'
-push_setup push-recorded-stopped; run record --issue 5 --reason x > /dev/null 2>&1; run stop --reason x > /dev/null 2>&1
-python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" > /dev/null 2>&1
+push_setup push-recorded-stopped; run record --issue 5 --reason x > /dev/null 2>&1; run stop --reason x > /dev/null 2>&1; : > "$G/calls.log"
+printf 'a title\n' > "$S/title"; printf 'a body\n' > "$S/body"
+python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" --base main --pr-title-file "$S/title" --pr-body-file "$S/body" > /dev/null 2>&1
 assert_eq "push of an issue the run recorded, in a run that was then stopped: exits 3, and origin does not have the branch (#669)" "3|no" "$?|$(on_origin)"
+assert_true "push of an issue the run recorded, in a run that was then stopped: no pull request is opened or changed" '! grep -qE "\"pr\", \"(create|edit)\"" "$G/calls.log"'
 # spec-example: idd-all-rest / a state folder that cannot be looked at is not a run that ended
 if [ "$(id -u)" = 0 ]; then
   echo "  (skipped as root: a folder without search permission can still be searched — a state folder that cannot be looked at)"
@@ -2547,6 +2552,8 @@ open(os.environ["STUB_LOG"], "a").write(sys.argv[1] + "\n")
 inits = open(os.environ["STUB_LOG"]).read().split().count("init")
 if sys.argv[1] == "settle-merge":
     print(os.environ.get("STUB_SETTLE") or '{"status": "none"}'); sys.exit(int(os.environ.get("STUB_SETTLE_RC", "0")))
+if sys.argv[1] == "reset":
+    sys.exit(int(os.environ.get("STUB_RESET_RC", "0")))
 sys.exit((int(os.environ["STUB_RC"]) if inits == 1 else int(os.environ.get("STUB_RC2", "0"))) if sys.argv[1] == "init" else 0)
 STUBEOF
 printf '#!/bin/sh\necho main\n' > "$STUB/bin/gh"; chmod +x "$STUB/bin/gh"
@@ -2554,7 +2561,7 @@ PYDIR=$(dirname "$(command -v python3)")
 step07() { # init's code [rest root] [token] → the exit code of the block; the commands it ran in $STUB/log. RC2: the code
   # of a second init; SETTLE, SETTLE_RC: what settle-merge prints and its code
   : > "$STUB/log"
-  env -i STUB_RC2="${RC2:-0}" STUB_SETTLE="${SETTLE:-}" STUB_SETTLE_RC="${SETTLE_RC:-0}" PATH="$STUB/bin:$PYDIR:/usr/bin:/bin" HOME="$WORK" CLAUDE_PLUGIN_ROOT="$STUB" STUB_LOG="$STUB/log" STUB_RC="$1" \
+  env -i STUB_RC2="${RC2:-0}" STUB_RESET_RC="${RESET_RC:-0}" STUB_SETTLE="${SETTLE:-}" STUB_SETTLE_RC="${SETTLE_RC:-0}" PATH="$STUB/bin:$PYDIR:/usr/bin:/bin" HOME="$WORK" CLAUDE_PLUGIN_ROOT="$STUB" STUB_LOG="$STUB/log" STUB_RC="$1" \
     N=5 CWD="$WORK/x" GITHUB_REPO=o/r PATH_AXIS=PR REQUESTED_PATH=PR INTERACTION=unattended BRANCH=idd/5-x \
     REVIEW_YN=no IN_CHAIN_YN=no STOP_MODE=none MERGED_BRANCH=delete REST_ROOT="${2:-}" TOKEN="${3:-}" \
     bash -c "$B07" > /dev/null 2>&1
@@ -2579,6 +2586,7 @@ SETTLE=; SETTLE_RC=; step07 3 /r 0123; assert_eq "Step 0.7 block: init exits 3 i
 mkdir -p "$WORK/x/.claude/.idd/state"; : > "$WORK/x/.claude/.idd/state/idd-all-run-5.json"
 RC2=3; step07 3; assert_eq "Step 0.7 block: init fails again and an earlier record is still there: the block exits 3 and does not go on with its flags (#668)" "3|init settle-merge init reset" "$?|$(ran)"
 RC2=; rm -r "$WORK/x/.claude"
+RESET_RC=4; step07 64; assert_eq "Step 0.7 block: init exits 64 and reset exits 4: the block exits 4 (#668)" "4|init reset" "$?|$(ran)"; RESET_RC=
 step07_at() { # CWD init's code → as step07, with CWD given and every value of rest mode lost
   : > "$STUB/log"
   env -i PATH="$STUB/bin:$PYDIR:/usr/bin:/bin" HOME="$WORK" CLAUDE_PLUGIN_ROOT="$STUB" STUB_LOG="$STUB/log" STUB_RC="$2" \

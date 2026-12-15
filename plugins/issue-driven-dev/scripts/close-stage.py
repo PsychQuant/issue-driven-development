@@ -1603,9 +1603,11 @@ def pr_base(cwd, repo, default, sha):
 
 
 def write_result(cwd, n, result):
-    """Write the result in one step (write_result_atomic): a process that dies halfway leaves no result half written."""
+    """Write the result in one step (write_result_atomic): a process that dies halfway leaves no result half written. Under
+    the lock of the issue, so that settle-merge removes no result that was written after it looked (#668)."""
     os.makedirs(state_dir(cwd), exist_ok=True)
-    write_result_atomic(cwd, n, result)
+    with state_lock(cwd, n):
+        write_result_atomic(cwd, n, result)
 
 
 def result_kind(cwd, n):
@@ -2075,6 +2077,15 @@ def cmd_run(argv):
 
 # ── confirm-close ──────────────────────────────────────────────────────────
 
+def keep_the_branch(cwd, n, asked):
+    """Write into the run of the issue that its branch is kept, when this call asks for it. The other way round the record
+    stays as it is: a branch that either call asked to keep is not deleted (#668)."""
+    st = the_record(cwd, int(n))
+    if asked == "keep" and st and st.get("merged_branch") != "keep":
+        with state_lock(cwd, n):
+            write_state(cwd, n, dict(st, merged_branch="keep"))
+
+
 def cmd_settle(argv):
     """settle-merge --cwd C --repo O/R --issue N [--rest-token K]: what an earlier close stage left at C is settled, and
     nothing is merged (#668). The answer is one JSON line; the states are a closed list:
@@ -2115,6 +2126,7 @@ def cmd_settle(argv):
                 if prior.get("repo", repo) != repo or prior.get("issue", int(n)) != int(n):
                     return answer("unsettled", 3, reason="the result here records a merge of another repository or issue: it is kept")
                 if prior.get("answered_to", "") == mine:
+                    keep_the_branch(cwd, n, a.get("--merged-branch"))
                     return answer("merged", **dict({k: v for k, v in prior.items() if k != "status"}, closes=True, claim="mine"))
                 state = gh_json(["issue", "view", n, "--repo", repo, "--json", "state"], f"the state of #{n}").get("state")
                 if not mine or state != "OPEN":   # without a token nobody said that the earlier session stopped
@@ -2127,18 +2139,16 @@ def cmd_settle(argv):
                     return answer("unsettled", 3, reason=found)
                 if word == "settled":
                     with state_lock(cwd, n):
+                        if result_kind(cwd, n) != (kind, prior):   # another close stage wrote one while GitHub was read
+                            return answer("unsettled", 3, reason="the result here was changed by another command while the "
+                                          "pull request was read: everything is kept — settle it again")
                         for path in (result_path(cwd, n), state_path(cwd, n)):
                             if os.path.lexists(path):
                                 os.unlink(path)
                     return answer("not-merged", pr=prior.get("pr"))
                 found = dict(found, answered_to=mine, closes=True, claim="mine")
             try:
-                st = the_record(cwd, int(n))
-                if a.get("--merged-branch") == "keep" and st and st.get("merged_branch") != "keep":
-                    # this call says to keep the branch: the record of the earlier run does not delete it. The other way
-                    # round it stays kept: a branch that was asked to be kept, by either call, is not deleted
-                    with state_lock(cwd, n):
-                        write_state(cwd, n, dict(st, merged_branch="keep"))
+                keep_the_branch(cwd, n, a.get("--merged-branch"))
                 write_result(cwd, n, found)
             except (OSError, Stop) as exc:   # merged all the same; nobody holds the close (as run answers it, r16 #7)
                 found = dict(found, result_file=f"not written: {exc}", closes=False, claim="unwritten")

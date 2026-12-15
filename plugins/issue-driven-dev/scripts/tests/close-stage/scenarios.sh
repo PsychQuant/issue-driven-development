@@ -3019,6 +3019,19 @@ assert_eq "settle-merge: and the result says merged" "merged" "$(field status < 
 assert_eq "settle-merge: without --merged-branch the record of the run is as it was" "delete" "$(field merged_branch < "$C/.claude/.idd/state/idd-all-run-7.json")"
 pr_scenario settle-keep; pending_result; merged_earlier
 assert_eq "settle-merge: merged, and this call keeps the branch (--merged-branch keep)" "0|merged|True|keep" "$(settle_case --merged-branch keep)|$(field merged_branch < "$C/.claude/.idd/state/idd-all-run-7.json")"
+python3 -c 'import json,sys; p=sys.argv[1]; s=json.load(open(p)); s["merged_branch"]="delete"; json.dump(s,open(p,"w"))' "$C/.claude/.idd/state/idd-all-run-7.json"
+assert_eq "settle-merge: again, over the merged result this call was answered before: the branch is kept too" "0|merged|True|keep" "$(settle_case --merged-branch keep)|$(field merged_branch < "$C/.claude/.idd/state/idd-all-run-7.json")"
+pr_scenario settle-raced; pending_result   # another close stage confirms the merge while settle-merge reads the pull request
+cp -p "$FAKE" "$S/racing-gh"   # the copy can be executed; its content is replaced
+python3 - "$S/racing-gh" "$C/.claude/.idd/state/idd-all-result-7.json" "$FAKE" <<'RACE_PY'
+import sys
+gh, result, fake = sys.argv[1:4]
+open(gh, "w").write("#!/usr/bin/env python3\nimport os, sys\n"
+                    f"open({result!r}, 'w').write('{{\"status\": \"merged\", \"pr\": 9}}')\n"
+                    f"os.execv(sys.executable, [sys.executable, {fake!r}, *sys.argv[1:]])\n")
+RACE_PY
+OUT=$(IDD_GH="$S/racing-gh" FAKE_GH_DIR="$S/gh" python3 "$CS" settle-merge --cwd "$C" --repo o/r --issue $N 2> "$S/err"); RC=$?
+assert_eq "settle-merge: a result written while the pull request was read is not removed, nor its run" "3|unsettled|merged|idd-all-result-7.json idd-all-run-7.json " "$RC|$(printf '%s' "$OUT" | field status)|$(field status < "$C/.claude/.idd/state/idd-all-result-7.json")|$(left_of_7)"
 pr_scenario settle-unread; pending_result; cp "$C/.claude/.idd/state/idd-all-result-7.json" "$S/res-before.json"; echo 1 > "$S/gh/earlier-pr.rc"
 assert_eq "settle-merge: the pull request cannot be read: unsettled, exit 3" "3|unsettled|<missing>" "$(settle_case)"
 assert_true "settle-merge: and the result and the run are kept" 'cmp -s "$S/res-before.json" "$C/.claude/.idd/state/idd-all-result-7.json" && [ -f "$C/.claude/.idd/state/idd-all-run-7.json" ]'

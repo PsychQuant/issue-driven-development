@@ -195,7 +195,7 @@ def premise(comments):
     for line in latest_diagnosis(comments).replace("\r\n", "\n").split("\n"):
         mark = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
         if fence:
-            if mark and mark.group(1)[0] == fence[0] and len(mark.group(1)) >= len(fence) and not line.strip(" `~"):
+            if mark and mark.group(1)[0] == fence[0] and len(mark.group(1)) >= len(fence) and not line.strip().strip(fence[0]):
                 fence = ""
             continue
         if mark:
