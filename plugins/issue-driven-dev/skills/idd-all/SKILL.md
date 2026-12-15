@@ -375,7 +375,7 @@ KEEP_BRANCH=""    # "" | "1" — set by --keep-branch (#644): the run keeps its 
 # #598: a shift loop, not `for ((i=0; i<${#ARGS[@]}; i++))` — zsh arrays start at 1, so an index loop from 0
 # never reads the last argument under zsh (the shell of Claude Code's Bash tool).
 while [ $# -gt 0 ]; do
-  arg=$1; shift
+  arg=${1}; shift
   case "$arg" in
     --cwd=*)    CWD_FLAG="${arg#--cwd=}" ;;
     --cwd)      CWD_FLAG="${1:-}"; [ $# -gt 0 ] && shift ;;
@@ -407,7 +407,7 @@ while [ $# -gt 0 ]; do
     --stop=*)   STOP_GIVEN="${STOP_GIVEN}1"; STOP_FLAG="${arg#--stop=}" ;;
     --stop)     # the value is the next argument, unless that is another flag (verify r2 #4: never swallow --review)
                 STOP_GIVEN="${STOP_GIVEN}1"
-                case "${1:-}" in --*|'') STOP_FLAG="" ;; *) STOP_FLAG=$1; shift ;; esac ;;
+                case "${1:-}" in --*|'') STOP_FLAG="" ;; *) STOP_FLAG=${1}; shift ;; esac ;;
   esac
 done
 # #595: a --stop value outside the three is the user's explicit request mistyped — stop before Phase 1
@@ -442,7 +442,7 @@ fi
 
 # 4. Walked-up CONFIG_PATH discovery(從 $CWD 往上找 IDD config;新路徑優先,#195)
 find_idd_config() {
-  local dir="$1"
+  local dir="${1}"
   while [ "$dir" != "/" ]; do
     # New path wins at the same level (config-protocol mechanism 4, #195)
     if [ -f "$dir/.claude/.idd/local.json" ]; then

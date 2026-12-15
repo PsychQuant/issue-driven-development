@@ -90,7 +90,7 @@ CWD_FLAG=""
 # #598: a shift loop, not `for ((i=0; i<${#ARGS[@]}; i++))` — zsh arrays start at 1, so an index loop from 0
 # never reads the last argument under zsh (the shell of Claude Code's Bash tool).
 while [ $# -gt 0 ]; do
-  arg=$1; shift
+  arg=${1}; shift
   case "$arg" in
     "#"*) NUMBER="${arg#\#}" ;;
     --status)
@@ -326,7 +326,7 @@ ROW_LINES=$(echo "$BLOCK" | awk -v idx="$STATUS_ROW_IDX" '
 [ -z "$ROW_LINES" ] && abort "Row index $STATUS_ROW_IDX out of range. Valid indices: 1..N (run /idd-clarify #$NUMBER without --status to see current rows)"
 
 # Check transition: if current status is dismissed and new is resolved, preserve history
-CURRENT_STATUS=$(echo "$ROW_LINES" | awk -F'|' '{print $5}' | sed 's/^ *//; s/ *$//')
+CURRENT_STATUS=$(echo "$ROW_LINES" | awk -F'|' '{print $(5)}' | sed 's/^ *//; s/ *$//')
 TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
 if [[ "$CURRENT_STATUS" =~ ^dismissed && "$STATUS_ACTION" = "resolved" ]]; then
