@@ -1472,11 +1472,12 @@ g = runpy.run_path(sys.argv[1], run_name="probe")
 print(" ".join(sorted(g["HANDLERS"])) + "|" + " ".join(g["REST_TOKEN"]))
 TABLE_PY
 )
-assert_eq "token table: the commands of close-stage.py that take the token of a rest run are init, run, reset, gate and next" "init run reset gate next" "${CSCMDS#*|}"
+assert_eq "token table: the commands of close-stage.py that take the token of a rest run are init, run, reset, gate, next and settle-merge" "init run reset gate next settle-merge" "${CSCMDS#*|}"
+python3 "$CS" settle-merge --cwd "$D" --repo "$REPO" --issue 5 --rest-token "$NO_TOKEN_YET" > /dev/null 2>&1; assert_exit "token table: close-stage.py settle-merge in the directory of #5 with a token that is not the run's exits 4" 4 "$?"
 python3 "$CS" reset --cwd "$D" --issue 5 --rest-token "$NO_TOKEN_YET" > /dev/null 2>&1; assert_exit "token table: close-stage.py reset in the directory of #5 with a token that is not the run's exits 4" 4 "$?"
 python3 "$CS" reset --cwd "$D" --issue 5 > /dev/null 2>&1; assert_exit "token table: and without one" 4 "$?"
 for sub in ${CSCMDS%%|*}; do   # every other one is known not to read a rest run's state as its own (rest-review reads it and takes no token)
-  case "$sub" in init|run|rest-review|reset|gate|next|push|pr-check|place|confirm-close|delete-branch) ;; *) assert_true "token table: close-stage.py $sub is in neither list" false ;; esac
+  case "$sub" in init|run|rest-review|reset|gate|next|settle-merge|push|pr-check|place|confirm-close|delete-branch) ;; *) assert_true "token table: close-stage.py $sub is in neither list" false ;; esac
 done
 # spec-example: idd-all-rest / a session that was taken over writes nothing for its issue
 new displaced-writes 5 9
@@ -1781,6 +1782,23 @@ assert_eq "a merge answered to K: run with K answers merged, closes true" "merge
 run start --path PR --review no --take-over > /dev/null 2>&1
 OUT=$(python3 "$CS" run --cwd "$D" --repo "$REPO" --issue 5 --rest-token "$(run_token)" 2> /dev/null)
 assert_eq "a merge answered to K: run with the new token answers merged, closes false" "merged|false" "$(printf '%s' "$OUT" | jget status)|$(printf '%s' "$OUT" | jget closes)"
+
+# spec-example: idd-all-rest / the session that took the run over takes the close of one that stopped
+settle_at() { python3 "$CS" settle-merge --cwd "$D" --repo "$REPO" --issue 5 "$@" 2> "$S/err"; }
+SRES="$D/.claude/.idd/state/idd-all-result-5.json"; L=$(run_token)
+sres_same() { cmp -s "$S/res-before" "$SRES" && echo same || echo changed; }
+printf 'CLOSED\n' > "$G/state-5"; cp "$SRES" "$S/res-before"; OUT=$(settle_at --rest-token "$L"); rc=$?
+assert_eq "settle-merge with the new token, #5 closed: merged, closes false, claim other, and the result is as it was" "0|merged|false|other|same" "$rc|$(printf '%s' "$OUT" | jget status)|$(printf '%s' "$OUT" | jget closes)|$(printf '%s' "$OUT" | jget claim)|$(sres_same)"
+OUT=$(settle_at --rest-token "$K"); rc=$?
+assert_eq "settle-merge with the earlier token: exits 4, and the result is as it was" "4|same" "$rc|$(sres_same)"
+OUT=$(settle_at); rc=$?
+assert_eq "settle-merge without a token while the run goes on: exits 4, and the result is as it was" "4|same" "$rc|$(sres_same)"
+rm "$G/state-5"; OUT=$(settle_at --rest-token "$L"); rc=$?
+assert_eq "settle-merge with the new token, #5 open: merged, closes true, claim mine" "0|merged|true|mine" "$rc|$(printf '%s' "$OUT" | jget status)|$(printf '%s' "$OUT" | jget closes)|$(printf '%s' "$OUT" | jget claim)"
+assert_eq "and the result says whose the close is now, and whose it was" "$(python3 -c 'import sys; sys.path.insert(0,sys.argv[1]); import reststate; print(reststate.digest(sys.argv[2])+"|"+reststate.digest(sys.argv[3]))' "$PLUGIN/scripts/lib" "$L" "$K")" "$(jfield "$SRES" answered_to)|$(jfield "$SRES" taken_from)"
+OUT=$(python3 "$CS" run --cwd "$D" --repo "$REPO" --issue 5 --rest-token "$L" 2> /dev/null)
+assert_eq "and run with the new token then answers merged, closes true" "merged|true" "$(printf '%s' "$OUT" | jget status)|$(printf '%s' "$OUT" | jget closes)"
+assert_grep "skill: 5c.1 settles a claim of another session in rest mode (#668)" 'settle-merge --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --rest-token "$TOKEN"' "$(cat "$SKILL")"
 
 # spec-example: idd-all-rest / a clean-up that cannot hold the lock of the issue removes nothing
 new lockfolder 5 9; begin; D=$(dir_of 5); init no > /dev/null 2>&1
@@ -2460,13 +2478,17 @@ STUB="$WORK/step07-stub"; mkdir -p "$STUB/scripts" "$STUB/bin"
 cat > "$STUB/scripts/close-stage.py" <<'STUBEOF'
 import os, sys
 open(os.environ["STUB_LOG"], "a").write(sys.argv[1] + "\n")
-sys.exit(int(os.environ["STUB_RC"]) if sys.argv[1] == "init" else 0)
+inits = open(os.environ["STUB_LOG"]).read().split().count("init")
+if sys.argv[1] == "settle-merge":
+    print(os.environ.get("STUB_SETTLE") or '{"status": "none"}'); sys.exit(int(os.environ.get("STUB_SETTLE_RC", "0")))
+sys.exit((int(os.environ["STUB_RC"]) if inits == 1 else int(os.environ.get("STUB_RC2", "0"))) if sys.argv[1] == "init" else 0)
 STUBEOF
 printf '#!/bin/sh\necho main\n' > "$STUB/bin/gh"; chmod +x "$STUB/bin/gh"
 PYDIR=$(dirname "$(command -v python3)")
-step07() { # init's code [rest root] [token] → the exit code of the block; the commands it ran in $STUB/log
+step07() { # init's code [rest root] [token] → the exit code of the block; the commands it ran in $STUB/log. RC2: the code
+  # of a second init; SETTLE, SETTLE_RC: what settle-merge prints and its code
   : > "$STUB/log"
-  env -i PATH="$STUB/bin:$PYDIR:/usr/bin:/bin" HOME="$WORK" CLAUDE_PLUGIN_ROOT="$STUB" STUB_LOG="$STUB/log" STUB_RC="$1" \
+  env -i STUB_RC2="${RC2:-0}" STUB_SETTLE="${SETTLE:-}" STUB_SETTLE_RC="${SETTLE_RC:-0}" PATH="$STUB/bin:$PYDIR:/usr/bin:/bin" HOME="$WORK" CLAUDE_PLUGIN_ROOT="$STUB" STUB_LOG="$STUB/log" STUB_RC="$1" \
     N=5 CWD="$WORK/x" GITHUB_REPO=o/r PATH_AXIS=PR REQUESTED_PATH=PR INTERACTION=unattended BRANCH=idd/5-x \
     REVIEW_YN=no IN_CHAIN_YN=no STOP_MODE=none MERGED_BRANCH=delete REST_ROOT="${2:-}" TOKEN="${3:-}" \
     bash -c "$B07" > /dev/null 2>&1
@@ -2480,6 +2502,17 @@ step07 64 /r 0123; assert_exit "Step 0.7 block: init exits 64 in rest mode: the 
 assert_eq "Step 0.7 block: and it runs no reset" "init" "$(tr '\n' ' ' < "$STUB/log" | sed 's/ $//')"
 step07 64; assert_exit "Step 0.7 block: init exits 64 in a run that names the issue: the run goes on" 0 "$?"
 assert_eq "Step 0.7 block: and it runs reset" "init reset" "$(tr '\n' ' ' < "$STUB/log" | sed 's/ $//')"
+# spec-example: idd-all-rest / a run that names the issue settles an earlier run before it records its own
+ran() { tr '\n' ' ' < "$STUB/log" | sed 's/ $//'; }
+step07 3; assert_eq "Step 0.7 block: init exits 3, nothing to settle: init runs again and the run goes on (#668)" "0|init settle-merge init" "$?|$(ran)"
+SETTLE='{"status": "not-merged", "pr": 9}'; step07 3; assert_eq "Step 0.7 block: the earlier merge did not happen: init runs again with the flags of this call (#668)" "0|init settle-merge init" "$?|$(ran)"
+SETTLE='{"status": "merged", "closes": true}'; step07 3; assert_eq "Step 0.7 block: the earlier pull request is merged: the block exits 10 and runs nothing more (#668)" "10|init settle-merge" "$?|$(ran)"
+SETTLE='{"status": "unsettled"}'; SETTLE_RC=3; step07 3; assert_eq "Step 0.7 block: it cannot be read whether a merge happened: the block exits 3, no reset, no second init (#668)" "3|init settle-merge" "$?|$(ran)"
+SETTLE_RC=4; step07 3; assert_eq "Step 0.7 block: settle-merge exits 4: the block exits 4 (#668)" "4|init settle-merge" "$?|$(ran)"
+SETTLE=; SETTLE_RC=; step07 3 /r 0123; assert_eq "Step 0.7 block: init exits 3 in rest mode: the block exits 3 and settles nothing (#668)" "3|init" "$?|$(ran)"
+mkdir -p "$WORK/x/.claude/.idd/state"; : > "$WORK/x/.claude/.idd/state/idd-all-run-5.json"
+RC2=3; step07 3; assert_eq "Step 0.7 block: init fails again and an earlier record is still there: the block exits 3 and does not go on with its flags (#668)" "3|init settle-merge init reset" "$?|$(ran)"
+RC2=; rm -r "$WORK/x/.claude"
 step07_at() { # CWD init's code → as step07, with CWD given and every value of rest mode lost
   : > "$STUB/log"
   env -i PATH="$STUB/bin:$PYDIR:/usr/bin:/bin" HOME="$WORK" CLAUDE_PLUGIN_ROOT="$STUB" STUB_LOG="$STUB/log" STUB_RC="$2" \

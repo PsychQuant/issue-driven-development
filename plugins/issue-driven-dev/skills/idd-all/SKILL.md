@@ -277,7 +277,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" report --cwd "$REST_ROOT" 
   6. 原本的 session 還在跑某一張的 phase（implement、verify 這類長時間的步驟）時用 `start --take-over` 接手：舊的 session 下一個 rest 指令才會以 4 結束，正在跑的那一步不會被停下，兩個 session 可能同時改同一個 clone。只有確定原本的 session 已經停了（關掉、或中斷且不會再動），才接手；這一點由人保證，程式分不出來。
   `next` 交出之前看到的設定（例如讓 clone 推到別處的 push URL）照樣擋下：那不是兩個指令之間的改動。
 - `$REST_ROOT` 的 `origin` 要指向 `$GITHUB_REPO`（fetch 與 push URL 都查，與 close stage 在 merge 之前的檢查是同一個函式）：issue 在 upstream、`origin` 是 fork 的設定，`start` 會拒絕，帶 `--review` 也一樣。
-- 兩個 session 不要跑同一個 rest run：`start`、`next`、`record`、`stop` 與 `report` 會鎖住 run 的狀態，第二個最多等 30 秒，等不到就以 4 結束。一個 run 由拿到它的 token 的那個 session 跑；`start --take-over` 換發 token 時，原本的 session 下一個指令以 4 結束，close stage 也不會替它 merge（開始時與 merge 之前各查一次），那個 session 的這一次呼叫就此結束。兩次檢查之間（例如一個 phase 裡），被接手的 session 還可能在資料夾裡多做幾步；close stage 在本機的每一次寫入都拿著鎖、先查 token。merge 由第一個拿到 merged 答案的 session 結案：之後拿著別的 token 呼叫 close stage 的 session 會拿到 `closes` 為 false，不結案、不刪 branch（見 Phase 5c）。close stage 的每一個寫入者，與 `here`、`where`，都用同一個判斷決定這個資料夾是不是 run 交出的那一個、能不能寫（clone 的記號、位置、run、token、綁定、issue）。程式分不出「同一個 session 壓縮後忘了 token」與「另一個 session」，所以 token 要寫進 task 描述。
+- 兩個 session 不要跑同一個 rest run：`start`、`next`、`record`、`stop` 與 `report` 會鎖住 run 的狀態，第二個最多等 30 秒，等不到就以 4 結束。一個 run 由拿到它的 token 的那個 session 跑；`start --take-over` 換發 token 時，原本的 session 下一個指令以 4 結束，close stage 也不會替它 merge（開始時與 merge 之前各查一次），那個 session 的這一次呼叫就此結束。兩次檢查之間（例如一個 phase 裡），被接手的 session 還可能在資料夾裡多做幾步；close stage 在本機的每一次寫入都拿著鎖、先查 token。merge 由第一個拿到 merged 答案的 session 結案：之後拿著別的 token 呼叫 close stage 的 session 會拿到 `closes` 為 false；原本的 session 沒有結案就停了時，接手的 session 以 `close-stage.py settle-merge` 把結案權轉過來（見 5c.1，#668）。close stage 的每一個寫入者，與 `here`、`where`，都用同一個判斷決定這個資料夾是不是 run 交出的那一個、能不能寫（clone 的記號、位置、run、token、綁定、issue）。程式分不出「同一個 session 壓縮後忘了 token」與「另一個 session」，所以 token 要寫進 task 描述。
 - 連同 `.git` 一起複製出來的資料夾（例如 `cp -R`）有同樣的記號，但不是 run 記下的那個資料夾：close stage 不在裡面寫入，`here` 也拒絕；搬走的 clone 一樣。
 - 不在 `$REST_ROOT` 的 repo fetch：既有工作的查詢在狀態資料夾裡它自己的 repo（`rest-check.git`）讀 `origin` 的 branch，`$REST_ROOT` 的 ref、tag 與 `FETCH_HEAD` 都不動，不論那裡的 fetch 設定是什麼。`rest-check.git` 留在狀態資料夾裡，下一次 run 接著用。
 - 不刪資料夾，也不把留下的資料夾接著做完：之後的 rest 看到某一張的資料夾還在就跳過它。清掉已經 merge 的資料夾的指令是另一件事（follow-up）。要接著做，進那個資料夾，在裡面指名那一張（`/idd-all #N`）；單張流程對已存在 branch 的提問是 #566。
@@ -893,18 +893,37 @@ case "${N:-}" in ''|*[!0-9]*) echo "FATAL: Step 0.7: issue number is missing —
 DEFAULT_BRANCH=$(gh repo view "$GITHUB_REPO" --json defaultBranchRef -q .defaultBranchRef.name)
 REST_ROOT_OR_NONE="${REST_ROOT:-none}"   # rest mode: the directory the run was started in. A lost value becomes none here: in the directory of the issue, init then exits 4 at its place check, whatever else it is given
 REST_TOKEN_OR_NONE=none; [ "$REST_ROOT_OR_NONE" = none ] || REST_TOKEN_OR_NONE="${TOKEN:-lost}"   # rest mode: the token of the run; a lost one is refused
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" init --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" \
-  --path "$PATH_AXIS" --requested-path "$REQUESTED_PATH" --interaction "$INTERACTION" \
-  --branch "$BRANCH" --default "$DEFAULT_BRANCH" --review "$REVIEW_YN" --in-chain "$IN_CHAIN_YN" \
-  --stop "$STOP_MODE" --merged-branch "$MERGED_BRANCH" --rest-root "$REST_ROOT_OR_NONE" --rest-token "$REST_TOKEN_OR_NONE"; rc=$?
+run_init() {
+  python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" init --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" \
+    --path "$PATH_AXIS" --requested-path "$REQUESTED_PATH" --interaction "$INTERACTION" \
+    --branch "$BRANCH" --default "$DEFAULT_BRANCH" --review "$REVIEW_YN" --in-chain "$IN_CHAIN_YN" \
+    --stop "$STOP_MODE" --merged-branch "$MERGED_BRANCH" --rest-root "$REST_ROOT_OR_NONE" --rest-token "$REST_TOKEN_OR_NONE"
+}
+run_init; rc=$?
+if [ "$rc" = 3 ] && [ "$REST_ROOT_OR_NONE" = none ]; then
+  # #668: init keeps an earlier run's record while its result may record a merge. Going on with that record would merge
+  # and clean up by the flags of the earlier call, so it is settled first and init runs again with the flags of this one.
+  SETTLED=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" settle-merge --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --merged-branch "$MERGED_BRANCH"); src=$?
+  echo "Step 0.7 settle-merge (exit $src): $SETTLED"
+  case "$src:$(printf '%s' "$SETTLED" | jq -r '.status // ""' 2>/dev/null)" in
+    0:none|0:not-merged) run_init; rc=$? ;;
+    0:merged) echo "Step 0.7: the pull request of an earlier run of #$N is merged: no phase of this run goes on — go to 5c.1 with the line above"; exit 10 ;;
+    4:*) rc=4 ;;
+    *) echo "Stopped: Step 0.7: an earlier run of #$N may have merged its pull request, and that cannot be read now: nothing is run and everything is kept (the line above names the reason)"; exit 3 ;;
+  esac
+fi
 [ "$rc" != 4 ] || { echo "Step 0.7: init exited 4 — this directory belongs to a rest run that has not ended (another session holds it, or this session's token is lost): end this invocation, in rest mode and in a run that names the issue alike: no reset, no record, no stop, no report"; exit 4; }
 # a rest run whose REST_ROOT was lost is not told apart by the path here: init looks at the place first and exits 4
-# for a directory a rest run that has not ended holds (r17 #9); a run that names the issue goes on after any other code
+# for a directory a rest run that has not ended holds (r17 #9); a run that names the issue goes on after any other code,
+# with no run state: the reset below removes what may be removed, and when a record is still there this run stops (#668)
 [ "$rc" = 0 ] || [ "$REST_ROOT_OR_NONE" = none ] || { echo "Step 0.7: init exited $rc in rest mode — this issue does not go on: record it as stopped with the line init printed (## Rest mode, step 5)"; exit "$rc"; }
 [ "$rc" = 0 ] || { echo "⚠ Step 0.7: the run state was not recorded — the run continues, and the close stage will stop at verified (it merges only with a run state)"
        REST_TOKEN_ARG=(); [ "$REST_ROOT_OR_NONE" = none ] || REST_TOKEN_ARG=(--rest-token "$REST_TOKEN_OR_NONE")
-       python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" reset --cwd "$CWD" --issue "$N" "${REST_TOKEN_ARG[@]}"; }   # a failed init leaves no run state
+       python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" reset --cwd "$CWD" --issue "$N" "${REST_TOKEN_ARG[@]}"   # a failed init leaves no run state
+       [ ! -e "$CWD/.claude/.idd/state/idd-all-run-$N.json" ] || { echo "Stopped: Step 0.7: the record of an earlier run of #$N is still at $CWD and could not be removed: this run does not go on with its flags"; exit 3; }; }
 ```
+
+區塊以 10 結束：先前一次 run 的 PR 已經合併，這次呼叫不跑 Phase 1 到 Phase 5，拿印出的 settle-merge JSON 照 5c.1 處理（`closes` 是 `true` 就做 5c.2 到 5c.4，再到 Phase 6）。以 3 結束（指名 issue 的 run）：什麼都不跑，印出的 `Stopped:` 那一行就是這次的回報，不做 abort 的清理（#668）。
 
 `REST_ROOT_OR_NONE` 是 rest mode 的 `$REST_ROOT`（啟動 rest 的目錄），指名 issue 的 run 是 `none`；`REST_TOKEN_OR_NONE` 是 rest mode 的 `$TOKEN`，指名 issue 的 run 是 `none`。shell 變數遺失時照這兩句重設，不要猜：rest mode 的 token 遺失時 init 拒絕，這一張的 close stage 停在 verified。init 以 4 結束時，不論 rest mode 或指名 issue 的 run，這一次的呼叫就此結束（rest mode 照 `## Rest mode` 的「整個 run 停下」最後一列）：這個資料夾是一個還沒結束的 rest run 替這一張建的，而給的 token 不是那個 run 的（或沒給）。這由結束碼判斷，不看 `REST_ROOT`：shell 變數遺失時會一起遺失，而 init 在這一張的資料夾裡先查位置與 token，其他選項是什麼（包括遺失成 `none` 或空字串）都先以 4 拒絕。每個值都必填：shell 變數跨 tool call 遺失時，init 會因為空值而報 usage error（exit 64），不會悄悄記成「沒有 `--review`」。run 照常往下走，close stage 因為沒有 run-state 而停在 verified：上一次 run 的狀態已在 Step 0.5.1 之後清掉，`||` 之後的 reset 再清一次，不沿用上一次 run 的旗標（verify r3 #17、r5 #36）。N 本身遺失時，上面的 FATAL 先中止這一段，同樣沒有舊狀態可讀。在新的 shell 重跑這一段時，`REVIEW_YN`／`IN_CHAIN_YN`／`REQUESTED_PATH` 要從這次 `/idd-all` 的原始參數與 Phase 0.5 印出的那兩行重新得出，`STOP_MODE` 照抄 Step 0.2 印出的 `→ Stop mode:` 那一行，`MERGED_BRANCH` 照抄 `→ Merged branch:` 那一行（`delete` 或 `keep`；rest mode 也是：Step 0.2 在 `start` 之前跑一次）。rest mode 例外：`REVIEW_YN` 重新取 `rest-queue.py next` 印出的 `review`（這一張還在跑時，再呼叫一次 `next` 會印出同一張與同一個值），不回頭看原始引數；`IN_CHAIN_YN` 是 `no`，`REQUESTED_PATH` 是 `PR`。
 
@@ -1838,9 +1857,9 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" run --cwd "$CWD" --repo "
 echo "close-stage exit: $?"
 ```
 
-helper 回 `merged` 時看 JSON 的 `closes`：`true` 才做 5c.2 的 `/idd-close` 與 5c.4 的刪 branch。`false` 時看 `claim`（r17 #8）：`unwritten` 表示 merge 確認了，但結案權沒有寫進結果檔（`result_file` 寫原因），沒有任何 session 拿著它：不呼叫 `/idd-close`、不刪 branch，Phase 6 的 `Stopped:` 寫「merged, but the claim of its close could not be written: run close-stage.py run here again (with the token of the rest run while it goes on, without one after it ended), then /idd-close #N」（#N 換成這一張的號碼），rest mode 第 5 步把這一行傳給 `record`。`other` 表示這個 merge 先前已經回答給另一個 session（拿著另一個 token 的那一個），由它結案：這一張不呼叫 `/idd-close`、不刪 branch，清理的 `reset` 也不刪它要用的結果檔與 run 的紀錄，Phase 6 的 `Done:` 寫 merged，`Next:` 寫「那個 session 結束之後 #N 仍開著，就 `/idd-close #N`」；rest mode 第 5 步把「merged，由答給的那個 session 結案；它結束後 #N 仍開著就 `/idd-close #N`」當成原因傳給 `record`，總報告才列得出這個交接。helper 以 3 結束、`status` 是 `merge-unconfirmed`（merge 可能已經發生、還沒確認）時，等 60 秒再跑一次這個區塊，只重跑一次；仍是 `merge-unconfirmed` 就到 Phase 6，`Stopped:` 寫它的 reason。這時結果檔與這一張的 run 紀錄都留著，清理的 `reset` 不刪它們；之後在那個資料夾裡不帶 token 跑一次 `close-stage.py run --cwd <資料夾> --repo <repo> --issue <N>`（rest run 已經 report 結束也行），它會向 GitHub 讀那個 PR，把它結清成 merged（再 `/idd-close`）或沒有 merge。`Stopped:` 那一行寫出這個指令。
+helper 回 `merged` 時看 JSON 的 `closes`：`true` 才做 5c.2 的 `/idd-close` 與 5c.4 的刪 branch。`false` 時看 `claim`（r17 #8）：`unwritten` 表示 merge 確認了，但結案權沒有寫進結果檔（`result_file` 寫原因），沒有任何 session 拿著它：不呼叫 `/idd-close`、不刪 branch，Phase 6 的 `Stopped:` 寫「merged, but the claim of its close could not be written: run close-stage.py run here again (with the token of the rest run while it goes on, without one after it ended), then /idd-close #N」（#N 換成這一張的號碼），rest mode 第 5 步把這一行傳給 `record`。`other` 表示這個 merge 先前已經回答給另一個 session（拿著另一個 token 的那一個）。rest mode 先跑一次 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" settle-merge --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --rest-token "$TOKEN"`（#668）：這個 session 是以 `start --take-over` 接手的（人已確認原本的 session 停了）、issue 又還開著時，它把結案權轉過來、回 `closes` 為 `true`，就照 `true` 做 5c.2 到 5c.4；以 4 結束時結束這一次的呼叫。它仍回 `closes` 為 `false`（issue 已經關了）或以 3 結束時，由原本的 session 結案：這一張不呼叫 `/idd-close`、不刪 branch，清理的 `reset` 也不刪它要用的結果檔與 run 的紀錄，Phase 6 的 `Done:` 寫 merged，`Next:` 寫「那個 session 結束之後 #N 仍開著，就 `/idd-close #N`」；rest mode 第 5 步把「merged，由答給的那個 session 結案；它結束後 #N 仍開著就 `/idd-close #N`」當成原因傳給 `record`，總報告才列得出這個交接。helper 以 3 結束、`status` 是 `merge-unconfirmed`（merge 可能已經發生、還沒確認）時，等 60 秒再跑一次這個區塊，只重跑一次；仍是 `merge-unconfirmed` 就到 Phase 6，`Stopped:` 寫它的 reason。這時結果檔與這一張的 run 紀錄都留著，清理的 `reset` 不刪它們；之後在那個資料夾裡不帶 token 跑一次 `close-stage.py run --cwd <資料夾> --repo <repo> --issue <N>`（rest run 已經 report 結束也行），它會向 GitHub 讀那個 PR，把它結清成 merged（再 `/idd-close`）或沒有 merge。`Stopped:` 那一行寫出這個指令。
 
-rest mode（`## Rest mode`）：close stage 與 `/idd-close` 之間不跑 `here`。merge 是 close stage 拿著 run 的鎖、用這個 run 的 token 做的；merge 回來之後才被接手時，由做了 merge 的這個 session 結案，issue 不因 run 換手而 merge 了卻留著不關。這個 session 在下一個 run 的指令（Phase 6 之前的 `here`）以 4 結束；接手的 session 看到這一張還在進行中，`record` 自己向 GitHub 讀它關了沒有。run 被 `stop` 過時，close stage 不 merge。
+rest mode（`## Rest mode`）：close stage 與 `/idd-close` 之間不跑 `here`。merge 是 close stage 拿著 run 的鎖、用這個 run 的 token 做的；merge 回來之後才被接手時，由做了 merge 的這個 session 結案，issue 不因 run 換手而 merge 了卻留著不關；它沒有結案就停了時，由接手的 session 經 `settle-merge` 接過去（5c.1）。這個 session 在下一個 run 的指令（Phase 6 之前的 `here`）以 4 結束；接手的 session 看到這一張還在進行中，`record` 自己向 GitHub 讀它關了沒有。run 被 `stop` 過時，close stage 不 merge。
 
 CI 等待最多 15 分鐘，超過 Bash 工具單次的時間上限：**用 `run_in_background` 執行這個區塊，等它完成的通知**，不要拆成好幾次呼叫（拆開就回到上面說的 fence 問題）。環境不允許背景執行時（例如背景工作被停用），改帶 `--ci-timeout 420` 在前景跑，並把 Bash 工具的 timeout 設成 600000 ms（helper 還要加上寬限期與 merge 的時間）；遠端的 check 在 7 分鐘內沒跑完就停在 verified。`--ci-timeout` 只管等遠端 check 的時間：本機 CI 閘門有自己的時限（`ci.timeout_seconds`，預設一小時），本機 CI 會跑超過 Bash 工具上限的 repo 只能用背景執行。結果也寫在 `$CWD/.claude/.idd/state/idd-all-result-$N.json`（每次 run 開始時先刪掉舊的，只有可能記著一個 merge 的結果不刪：`merge-unconfirmed`、讀不出來的，留給 close stage 向 GitHub 讀 PR 結清；helper 出錯也一律寫 `"status": "stopped"`）。呼叫 `gh pr merge` 或 `git push` 之前，helper 先寫一份「可能已 merge／已 push」的結果，做完再改寫：process 在兩者之間被中斷時，結果檔仍說得出可能已經發生了什麼（verify r4 #34）。
 

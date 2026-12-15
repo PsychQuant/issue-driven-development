@@ -37,6 +37,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and could write in a directory that run still held; they are refused now and say why. `push` without `--rest-token`
   exits 4, as with `none`.
 
+- **A merge whose session stopped before it closed the issue can be closed by the session that takes the run over, and a
+  run that names its issue no longer goes on with the flags of an earlier call (#668).** The result of a merge recorded
+  who was given the close, not whether it happened, so after a take-over nobody closed the issue. The new
+  `close-stage.py settle-merge` settles what an earlier close stage left and merges nothing; it hands the close to the
+  session that holds the token of the run when the issue is still open on GitHub. Before a take-over a person still makes
+  sure that the earlier session has stopped. Step 0.7 of `/idd-all #N` runs it after an `init` that kept an earlier run
+  (exit 3), and then records its own run; it stops when the earlier record cannot be replaced. A branch that either call
+  asked to keep is kept.
+
 ## [6.0.0] - 2026-12-07
 
 Ships #478 (BREAKING).

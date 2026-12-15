@@ -2999,7 +2999,32 @@ init_state PR 2> "$S/init.err"
 assert_exit "a result that may record a merge: init writes no run state and exits 3 (r17 #2)" 3 "$?"
 require "a result that may record a merge: init keeps it" cmp -s "$S/res-before.json" "$C/.claude/.idd/state/idd-all-result-7.json"
 assert_true "a result that may record a merge: and the run it goes with is as it was" 'cmp -s "$S/run-before.json" "$C/.claude/.idd/state/idd-all-run-7.json"'
-assert_grep "a result that may record a merge: init says to settle it with run first" "settle it first: run close-stage.py run here" "$(cat "$S/init.err")"
+assert_grep "a result that may record a merge: init says to settle it first" "settle it first: run close-stage.py settle-merge here" "$(cat "$S/init.err")"
+settle_case() { # → the exit code|the status|closes
+  local out rc; out=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" settle-merge --cwd "$C" --repo o/r --issue $N "$@" 2> "$S/err"); rc=$?
+  printf '%s|%s|%s' "$rc" "$(printf '%s' "$out" | field status)" "$(printf '%s' "$out" | field closes)"
+}
+pending_result() { python3 -c 'import json,sys; json.dump({"status":"merge-unconfirmed","merge_attempted":True,"pr":9,"verified_sha":sys.argv[2],"run_id":"0"*16,"repo":"o/r","issue":7},open(sys.argv[1],"w"))' "$C/.claude/.idd/state/idd-all-result-7.json" "$SHA"; }
+left_of_7() { ls "$C/.claude/.idd/state" | grep -E '^idd-all-(run|result)-7.json$' | tr '\n' ' '; }
+# spec-example: idd-all-rest / an earlier close stage is settled without a merge
+pr_scenario settle-open; pending_result
+assert_eq "settle-merge: the pull request is open: not-merged" "0|not-merged|<missing>" "$(settle_case)"
+assert_eq "settle-merge: and the result and the run it goes with are removed" "" "$(left_of_7)"
+assert_true "settle-merge: and nothing was merged" '! grep -q "\"merge\"" "$S/gh/calls.log"'
+init_state PR > /dev/null 2>&1; assert_exit "settle-merge: init then records the run of this call" 0 "$?"
+merged_earlier() { printf '{"state":"MERGED","mergeCommit":{"oid":"%s"},"mergedAt":"2026-12-07T00:00:00Z","headRefOid":"%s"}\n' "$(printf 'b%.0s' $(seq 1 40))" "$SHA" > "$S/gh/earlier-pr.json"; }
+pr_scenario settle-merged; pending_result; merged_earlier
+assert_eq "settle-merge: the pull request is merged at the verified commit: merged, closes true" "0|merged|True" "$(settle_case)"
+assert_eq "settle-merge: and the result says merged" "merged" "$(field status < "$C/.claude/.idd/state/idd-all-result-7.json")"
+assert_eq "settle-merge: without --merged-branch the record of the run is as it was" "delete" "$(field merged_branch < "$C/.claude/.idd/state/idd-all-run-7.json")"
+pr_scenario settle-keep; pending_result; merged_earlier
+assert_eq "settle-merge: merged, and this call keeps the branch (--merged-branch keep)" "0|merged|True|keep" "$(settle_case --merged-branch keep)|$(field merged_branch < "$C/.claude/.idd/state/idd-all-run-7.json")"
+pr_scenario settle-unread; pending_result; cp "$C/.claude/.idd/state/idd-all-result-7.json" "$S/res-before.json"; echo 1 > "$S/gh/earlier-pr.rc"
+assert_eq "settle-merge: the pull request cannot be read: unsettled, exit 3" "3|unsettled|<missing>" "$(settle_case)"
+assert_true "settle-merge: and the result and the run are kept" 'cmp -s "$S/res-before.json" "$C/.claude/.idd/state/idd-all-result-7.json" && [ -f "$C/.claude/.idd/state/idd-all-run-7.json" ]'
+pr_scenario settle-none
+assert_eq "settle-merge: no result: none" "0|none|<missing>" "$(settle_case)"
+assert_eq "settle-merge: and the run is kept" "idd-all-run-7.json " "$(left_of_7)"
 pr_scenario kept-reset-unreadable; printf 'not json' > "$C/.claude/.idd/state/idd-all-result-7.json"
 python3 "$CS" reset --cwd "$C" --issue $N > /dev/null 2>&1
 assert_eq "a result that cannot be read: reset keeps it" "not json" "$(cat "$C/.claude/.idd/state/idd-all-result-7.json" 2> /dev/null)"
