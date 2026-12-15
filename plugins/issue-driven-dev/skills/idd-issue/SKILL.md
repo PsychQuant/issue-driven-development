@@ -944,6 +944,8 @@ TaskCreate(name="discussion_metadata_helper",
 #### Interaction 模式（surface-only 契約，CRITICAL）
 
 - **attended**：以下每個 sub-step 用 `AskUserQuestion`（Claude runtime tool，非 shell）問使用者，選 Yes 才實際 `gh issue edit`。
+- **repo 一律用 `$GITHUB_REPO`（`owner/repo`）**，不用 `$REPO`：Step 2.6 的 `$REPO` 是去掉 owner 的 repo 名稱，而且只在 body 有 mention 時才會設。把它當 `--repo` 或放進 `repos/…` 路徑，gh 會拒絕（要 `OWNER/REPO` 格式）或 404；沒設時 `--repo ""` 會落到 cwd 的 repo，cross-target 時就是改錯 repo（#440）。(b) label 那一段的 `$REPO` 由 #411 一併處理。
+- **assignee / milestone 的 edit 走 `scripts/gh-egress.sh edit`**（metadata-only、沒有 drafted body，仍過同一道 gate —— 與 Step 4.5 的 milestone 指派一致，#202）。
 - **unattended**（`/idd-all #N --pr` 等）：`AskUserQuestion` 被抑制 → **不呼叫任何 `gh issue edit --add-assignee/--add-label/--milestone`**，改成在 Step 5 report 印一段「建議的 metadata（未套用）」讓人事後手動決定。**outward-facing metadata 在 unattended 下絕不 auto-set**（#141 Key Decision）。
 
 #### (a) Assignee suggestion
@@ -954,8 +956,8 @@ TaskCreate(name="discussion_metadata_helper",
 AskUserQuestion:
   "偵測到討論型 issue，body 內驗證過的 recipient：@<login>。設為 assignee？"
   options:
-    - "Yes, assign @<login>"          → gh issue edit "$NUMBER" --repo "$REPO" --add-assignee "<login>"
-    - "Pick different assignee"        → 二層：列 collaborators（gh api repos/$REPO/collaborators）
+    - "Yes, assign @<login>"          → bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$NUMBER" --repo "$GITHUB_REPO" --add-assignee "<login>" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}
+    - "Pick different assignee"        → 二層：列 collaborators（gh api repos/$GITHUB_REPO/collaborators）
     - "Skip — 不設 assignee"
 ```
 
@@ -1008,7 +1010,7 @@ fi
 
 #### (c) Milestone suggestion（只在偵測到 time-bound signal）
 
-僅當 body 含 **time-bound** deadline reference（「next meeting」「下次 advisor meeting」「下週」「month-end」等）才問；否則整段 skip（討論 issue 多數不綁時間）。命中時 reuse 既有 **Step 4.5 auto-milestone machinery**（`gh api repos/$REPO/milestones` 建 / 列、`--milestone` 指派），不重造：
+僅當 body 含 **time-bound** deadline reference（「next meeting」「下次 advisor meeting」「下週」「month-end」等）才問；否則整段 skip（討論 issue 多數不綁時間）。命中時 reuse 既有 **Step 4.5 auto-milestone machinery**（`gh api repos/$GITHUB_REPO/milestones` 建 / 列、`gh-egress.sh edit "$NUMBER" --repo "$GITHUB_REPO" --milestone …` 指派），不重造：
 
 ```
 AskUserQuestion:
