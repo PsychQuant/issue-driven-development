@@ -1998,7 +1998,7 @@ assert_exit "GIT_CONFIG at another file: the git config write of the close stage
 assert_true "GIT_CONFIG at another file: a git config write of the close stage leaves that file as it was" 'cmp -s "$S/elsewhere-before" "$S/elsewhere.cfg"'
 # verify r4: the config of the clone can be read, and has no key and no header of the section, however the header is spelt
 assert_eq "GIT_CONFIG at another file: and removes the section from the clone, header included" "readable|0|0" \
-  "$(git -C "$S/clone2" config --local --list > /dev/null 2>&1 && echo readable || echo unreadable)|$(git -C "$S/clone2" config --local --get-regexp '^branch\.x\.' 2>/dev/null | grep -c .)|$(grep -c -E '^[[:space:]]*\[branch[[:space:]]+"x"[[:space:]]*\]' "$(git -C "$S/clone2" rev-parse --path-format=absolute --git-path config)")"
+  "$(git -C "$S/clone2" config --local --list > /dev/null 2>&1 && echo readable || echo unreadable)|$(git -C "$S/clone2" config --local --get-regexp '^branch\.x\.' 2>/dev/null | grep -c .)|$(grep -c -i -E '^[[:space:]]*\[branch([[:space:]]+"x"[[:space:]]*|\.x[[:space:]]*)\]' "$(git -C "$S/clone2" rev-parse --path-format=absolute --git-path config)")"
 new git-config-read 5 9   # the read side (verify r1 #4): GIT_CONFIG names a file that has another user.name
 git -C "$T" config user.name "Tester At T"
 printf '[user]\n\tname = Someone Else\n' > "$S/other.cfg"; cp "$S/other.cfg" "$S/other-before"
@@ -2016,19 +2016,20 @@ mkdir -p "$S/fake"; cat > "$S/fake/rest-queue.py" <<'FAKE_PY'
 import os, subprocess, sys
 kind = sys.argv[1]
 if kind == "none":
-    subprocess.run(["true"])
+    subprocess.run(["true"], check=True)
 elif kind == "inherited":
-    subprocess.run(["true"], env=dict(os.environ))
+    subprocess.run(["true"], env=dict(os.environ), check=True)
 elif kind == "system":
-    os.system("true")
+    sys.exit(os.system("true"))
 elif kind == "spawn":
-    os.posix_spawn("/usr/bin/true", ["true"], dict(os.environ))
+    pid = os.posix_spawnp("true", ["true"], dict(os.environ))
+    sys.exit(os.waitpid(pid, 0)[1])
 elif kind == "filtered":
-    subprocess.run(["true"], env={k: v for k, v in os.environ.items() if k != "GIT_CONFIG"})
+    subprocess.run(["true"], env={k: v for k, v in os.environ.items() if k != "GIT_CONFIG"}, check=True)
 FAKE_PY
 cp "$S/fake/rest-queue.py" "$S/fake/other.py"
 audit_case() { # kind script → the lines the watcher wrote for that run, with GIT_CONFIG set in the caller
-  : > "$S/audit.log"; GIT_CONFIG="$S/x.cfg" IDD_SPAWN_AUDIT="$S/audit.log" python3 "$S/fake/$2" "$1" > /dev/null 2>&1; cat "$S/audit.log"
+  : > "$S/audit.log"; GIT_CONFIG="$S/x.cfg" IDD_SPAWN_AUDIT="$S/audit.log" python3 "$S/fake/$2" "$1" > /dev/null 2> "$S/audit.err" || echo "the script failed: $(tail -1 "$S/audit.err")"; cat "$S/audit.log"
 }
 assert_grep "the watcher: a start with no environment given is reported" "BAD rest-queue.py subprocess.Popen no environment given" "$(audit_case none rest-queue.py)"
 assert_grep "the watcher: a start whose environment has GIT_CONFIG is reported" "BAD rest-queue.py subprocess.Popen the environment has GIT_CONFIG" "$(audit_case inherited rest-queue.py)"
@@ -2036,6 +2037,11 @@ assert_grep "the watcher: os.system is reported" "BAD rest-queue.py os.system" "
 assert_grep "the watcher: os.posix_spawn with GIT_CONFIG is reported" "BAD rest-queue.py os.posix_spawn the environment has GIT_CONFIG" "$(audit_case spawn rest-queue.py)"
 OUT=$(audit_case filtered rest-queue.py)
 assert_eq "the watcher: a start with an environment without GIT_CONFIG is allowed, and counted" "0|1" "$(printf '%s\n' "$OUT" | grep -c '^BAD ')|$(printf '%s\n' "$OUT" | grep -c '^OK rest-queue.py subprocess.Popen')"
+: > "$S/audit.log"; IDD_SPAWN_AUDIT="$S/audit.log" python3 "$S/fake/rest-queue.py" inherited > /dev/null 2>&1
+assert_grep "the watcher: the caller's environment passed on is reported also when the caller has no GIT_CONFIG (verify r5)" "BAD rest-queue.py subprocess.Popen the environment has GIT_CONFIG" "$(cat "$S/audit.log")"
+refute_grep_re "the watcher: every case above started its process and the process succeeded" "the script failed" "$(for k in none inherited system spawn filtered; do audit_case "$k" rest-queue.py; done)"
+GIT_CONFIG="$S/x.cfg" IDD_SPAWN_AUDIT="$S/no-folder/audit.log" python3 "$S/fake/rest-queue.py" filtered > /dev/null 2>&1; rc=$?
+assert_true "the watcher: when its line cannot be written the start fails, so a missing line is not read as a clean run" '[ "$rc" != 0 ]'
 assert_eq "the watcher: a script that is not one of the two helpers is not watched" "" "$(audit_case none other.py)"
 git init -q "$S/r3"; git -C "$S/r3" config x.y repo; printf '[x]\n\ty = elsewhere\n' > "$S/x.cfg"
 assert_eq "every process the helpers start: reststate._out with GIT_CONFIG at another file reads the repository's own value (verify r1 #6)" "repo" \

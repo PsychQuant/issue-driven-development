@@ -19,8 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   file, when the file had one, and left the clone's. No process `rest-queue.py` or `close-stage.py` starts gets
   `GIT_CONFIG` now. The rest-queue and close-stage test suites watch every process the two helpers start while
   they run (an audit hook, `scripts/tests/spawn-audit/sitecustomize.py`) and fail when one is given no environment
-  of its own or one that has `GIT_CONFIG`. This covers the paths the suites run, not a process started through
-  `ctypes`.
+  of its own or one that has `GIT_CONFIG`. This covers the paths the suites run as the helpers' own scripts, not a
+  process started without an audit event (`ctypes`, the spawn way of `multiprocessing`).
 
 ## [6.0.0] - 2026-12-07
 

@@ -15,10 +15,12 @@ CS="$HERE/../../close-stage.py"
 FAKE="$HERE/fake-gh.py"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/idd-close-stage-test.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
+unset GIT_CONFIG   # git config takes it for its file, -C or not: the fixtures would write there (#667). A case sets its own.
 export IDD_CLOSE_STAGE_TEST=1 IDD_SLEEP=0
 # Every process close-stage.py starts in a scenario is watched (../spawn-audit/sitecustomize.py, #667): the log gets one
 # line for each, and run_parallel.py ends every scenario with spawn_audit_check.
 export IDD_SPAWN_AUDIT="$WORK/spawn-audit.log" PYTHONPATH="$HERE/../spawn-audit${PYTHONPATH:+:$PYTHONPATH}"
+: > "$IDD_SPAWN_AUDIT"
 # The local CI gate is replaced by fake-ci-gate.py (exit code from <scenario>/gh/ci-gate.rc, default 10 = remote mode).
 export IDD_CI_GATE="$HERE/fake-ci-gate.py"
 # Isolate git from the caller's configuration (#452 lesson).
@@ -27,7 +29,8 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_NAME=t GI
 REPO=o/r; N=7
 export FX="$HERE/fixtures"   # GitHub's rendering of fixtures/*.md (../verify-gate/render-fixtures.sh <paths>)
 
-spawn_audit_check() { assert_eq "every process close-stage.py started in this scenario got an environment without GIT_CONFIG (#667)" "" "$(grep '^BAD ' "$IDD_SPAWN_AUDIT" 2> /dev/null | LC_ALL=C sort | uniq -c)"; }   # spec-example: idd-all-rest / every process the helpers start goes without GIT_CONFIG (row 1, this suite)
+# spec-example: idd-all-rest / every process the helpers start goes without GIT_CONFIG (row 1, this suite)
+spawn_audit_check() { assert_eq "every process close-stage.py started in this scenario got an environment without GIT_CONFIG (#667)" "" "$([ -r "$IDD_SPAWN_AUDIT" ] || echo "the log of the watcher cannot be read"; grep '^BAD ' "$IDD_SPAWN_AUDIT" 2> /dev/null | LC_ALL=C sort | uniq -c)"; }
 field() { python3 -c 'import json,sys; d=json.loads(sys.stdin.read() or "{}"); v=d.get(sys.argv[1], "<missing>"); print(v)' "$1"; }
 
 new_scenario() { # name [workflow-file-content-on-main] → sets S (scenario dir), C (clone), SHA
@@ -2282,7 +2285,7 @@ assert_true "delete-branch under GIT_CONFIG: the file GIT_CONFIG names is as it 
 # verify r2 #3: the config of the clone can be read, has no key of the branch, and no header of its section either
 # (git config --get-regexp prints nothing for an empty header and for a file it cannot read alike)
 assert_eq "delete-branch under GIT_CONFIG: the branch's config section is gone from the clone, header included (#667)" "readable|0|0" \
-  "$(git -C "$C" config --local --list > /dev/null 2>&1 && echo readable || echo unreadable)|$(git -C "$C" config --local --get-regexp '^branch\.idd/7-x\.' 2>/dev/null | grep -c .)|$(grep -c -E '^[[:space:]]*\[branch[[:space:]]+"idd/7-x"[[:space:]]*\]' "$(git -C "$C" rev-parse --path-format=absolute --git-path config)")"
+  "$(git -C "$C" config --local --list > /dev/null 2>&1 && echo readable || echo unreadable)|$(git -C "$C" config --local --get-regexp '^branch\.idd/7-x\.' 2>/dev/null | grep -c .)|$(grep -c -i -E '^[[:space:]]*\[branch([[:space:]]+"idd/7-x"[[:space:]]*|\.idd/7-x[[:space:]]*)\]' "$(git -C "$C" rev-parse --path-format=absolute --git-path config)")"
 
 merged_run db-remote-absent
 git -C "$S/o/r.git" update-ref -d refs/heads/idd/7-x
