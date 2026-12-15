@@ -14,6 +14,11 @@
 #   process-attachments.sh check    <issue-number> [--repo owner/repo]
 #   process-attachments.sh verify   <issue-number> [--repo owner/repo]
 #
+# Target repo without --repo (references/config-protocol.md): the first
+# `github_repo` found walking up from $PWD, stopping at a repository boundary (a
+# directory with `.git` and an IDD configuration file); when none names one, the
+# `origin` remote of the repository (#636, #321).
+#
 # Env:
 #   IDD_CALLER — name of calling skill (recorded in manifest fetched_by);
 #                allowed values + semantics: references/idd-caller-registry.md (#161)
@@ -74,27 +79,55 @@ sys.exit(1)
 PY
 }
 
+# The target repository when the caller passed no --repo (#636, #321), in the
+# order references/config-protocol.md gives: walk-up configuration (mechanism 4),
+# then the `origin` remote (mechanism 5).
+#
+# The walk stops at a repository boundary as mechanism 4 defines it: a directory
+# that holds `.git` and an IDD configuration file. A configuration there that
+# names no `github_repo` (one that only sets `ci`, say) ends the walk; the
+# repository's own `origin` answers, never the configuration of a repository
+# further up. A directory with `.git` and no configuration is not a boundary, so
+# a configuration above a clone that has none of its own still cascades down.
+origin_repo() { # dir -> owner/repo derived from its origin remote, or nothing
+  local url r
+  url=$(git -C "$1" remote get-url origin 2>/dev/null) || return 1
+  case "$url" in /*|./*|../*|file:*) return 1 ;; esac   # a local path names no GitHub repository
+  r=$(printf '%s\n' "$url" | sed -E 's#/+$##; s#(\.git)?$##; s#.*[:/]([^/]+/[^/]+)$#\1#')
+  printf '%s\n' "$r" | grep -qE '^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$' || return 1
+  printf '%s\n' "$r"
+}
+
 resolve_repo() {
   if [ -n "$REPO" ]; then echo "$REPO"; return 0; fi
-  local dir="$PWD"
+  local dir="$PWD" cfg r has_config
   while [ "$dir" != "/" ]; do
+    has_config=""
     # Path precedence: new (.idd/local.json) > legacy json > legacy md frontmatter
     for cfg in "$dir/.claude/.idd/local.json" "$dir/.claude/issue-driven-dev.local.json"; do
       if [ -f "$cfg" ]; then
-        local r
+        has_config=1
         r=$(jq -r '.github_repo // empty' "$cfg" 2>/dev/null || true)
         if [ -n "$r" ]; then echo "$r"; return 0; fi
       fi
     done
     if [ -f "$dir/.claude/issue-driven-dev.local.md" ]; then
-      local r
       r=$(parse_md_frontmatter "$dir/.claude/issue-driven-dev.local.md")
       if [ -n "$r" ]; then echo "$r"; return 0; fi
+    fi
+    # Repository boundary: do not read a configuration above it.
+    if [ -n "$has_config" ] && [ -e "$dir/.git" ]; then
+      r=$(origin_repo "$dir") || return 1
+      echo "ℹ $dir has an IDD configuration without github_repo; target repo taken from its origin remote: $r" >&2
+      echo "$r"; return 0
     fi
     [ "$dir" = "$HOME" ] && break
     dir=$(dirname "$dir")
   done
-  return 1
+  # No configuration names a repository: the origin of the repository that holds $PWD.
+  r=$(origin_repo "$PWD") || return 1
+  echo "ℹ no IDD configuration names github_repo; target repo taken from the origin remote: $r" >&2
+  echo "$r"
 }
 
 detect_urls() {
@@ -242,7 +275,7 @@ file_size() {
 # --- resolve repo -----------------------------------------------------------
 
 if ! REPO=$(resolve_repo); then
-  echo "✗ Cannot resolve target repo. Pass --repo owner/repo or run from inside an idd-config'd repo." >&2
+  echo "✗ Cannot resolve target repo. Pass --repo owner/repo, or run from inside an idd-config'd repo or a clone whose origin remote names owner/repo." >&2
   exit 2
 fi
 

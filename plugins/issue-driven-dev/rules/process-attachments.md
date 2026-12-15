@@ -23,7 +23,7 @@ bash $CLAUDE_PLUGIN_ROOT/scripts/process-attachments.sh check <NUMBER>
 bash $CLAUDE_PLUGIN_ROOT/scripts/process-attachments.sh verify <NUMBER>
 ```
 
-Repo 自動從 walk-up config 解析(支援 `.claude/.idd/local.json` / `.claude/issue-driven-dev.local.json` / `.claude/issue-driven-dev.local.md`);可用 `--repo owner/repo` 顯式 override。`IDD_CALLER` 環境變數記錄到 manifest `fetched_by` 欄位。
+Repo 自動從 walk-up config 解析(支援 `.claude/.idd/local.json` / `.claude/issue-driven-dev.local.json` / `.claude/issue-driven-dev.local.md`);可用 `--repo owner/repo` 顯式 override。walk-up 停在 repo 邊界(同時有 `.git` 與 IDD 設定檔的目錄,見 `references/config-protocol.md` mechanism 4):那裡的設定沒有 `github_repo` 時不再往上讀別的 repo 的設定,改由該 repo 的 `origin` remote 推導;一路都沒有設定寫 `github_repo` 時也由 `origin` 推導(#636、#321)。`origin` 是本機路徑或讀不到時回 exit 2,要帶 `--repo`。`IDD_CALLER` 環境變數記錄到 manifest `fetched_by` 欄位。
 
 完整 script 內容見 [`scripts/process-attachments.sh`](../scripts/process-attachments.sh)。
 
