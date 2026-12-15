@@ -117,6 +117,7 @@ verify）。所以引用用下面的指令產生，body 用 `cat` 把檔案接�
 ```bash
 # $DISCUSSION_JSON = 上面「Fetch one」的輸出
 DISC_QUOTE_FILE=$(mktemp "${TMPDIR:-/tmp}/idd-discussion-quote-XXXXXX") || { echo "✗ mktemp failed" >&2; exit 1; }
+echo "DISC_QUOTE_FILE=$DISC_QUOTE_FILE"   # the step that files the issue needs this path; a shell variable does not last until then
 printf '%s' "$DISCUSSION_JSON" | jq -r '.body // ""' | tr -d '\r' \
   | sed -e 's/^/> /' -e 's/^> $/>/' > "$DISC_QUOTE_FILE"
 ```
@@ -126,6 +127,7 @@ printf '%s' "$DISCUSSION_JSON" | jq -r '.body // ""' | tr -d '\r' \
 再驗一次，有任何一行不是 `>` 開頭就不建 issue：
 
 ```bash
+[ -r "${DISC_QUOTE_FILE:-}" ] || { echo "✗ no provenance quote file (DISC_QUOTE_FILE='${DISC_QUOTE_FILE:-}') — give the path Step 1.7 printed, or make the quote again; not filing" >&2; exit 1; }
 if grep -qv '^>' "$DISC_QUOTE_FILE"; then echo "✗ provenance quote has a line without the leading > — not filing" >&2; exit 1; fi
 ```
 

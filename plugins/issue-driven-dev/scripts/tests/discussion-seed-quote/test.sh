@@ -94,4 +94,14 @@ if check_refuses "$W/missed"; then pass "a file with one unquoted line is refuse
 printf '> a\n\n> b\n' > "$W/blank"
 if check_refuses "$W/blank"; then pass "a file with an empty line is refused"; else fail "a file with an empty line is refused" "passed"; fi
 
+GUARD=$(grep '^\[ -r "\${DISC_QUOTE_FILE:-}" \]' "$SKILL")
+assert_eq "the skill and the reference refuse a quote file that is not there by the same line" "$GUARD" "$(sed 's/^ *//' "$REF" | grep '^\[ -r "\${DISC_QUOTE_FILE:-}" \]')"
+for f in "" "$W/not-there"; do
+  ( DISC_QUOTE_FILE="$f"; eval "$GUARD" ) 2> /dev/null; rc=$?
+  assert_eq "a quote file that was not handed on is refused (path '${f##*/}')" "1" "$rc"
+done
+( DISC_QUOTE_FILE="$W/quote"; eval "$GUARD" ) 2> /dev/null; rc=$?
+assert_eq "a quote file that is there passes" "0" "$rc"
+assert_output_grep "reference: the path of the quote file is printed for the later step" 'echo "DISC_QUOTE_FILE=$DISC_QUOTE_FILE"' "$REF"
+
 print_summary "discussion-seed-quote"
