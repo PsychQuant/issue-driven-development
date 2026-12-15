@@ -1086,6 +1086,9 @@ for var in none GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_D
     assert_true "git location variables ($var): no run state is written" '[ ! -e "$(state_file)" ]'
   fi
 done
+new git-location-both 5 9   # #674 verify r1: one answer names both kinds of variable
+( export GIT_DIR="$T/.git" GIT_CONFIG="$S/some.cfg"; run start --path PR --review no ) > /dev/null 2> "$S/err"; rc=$?
+assert_eq "git location variables (GIT_DIR and GIT_CONFIG): start exits 3 and one line names both" "3|1|1" "$rc|$(grep -c 'GIT_DIR is set in the environment' "$S/err")|$(grep -c 'GIT_CONFIG is set in the environment' "$S/err")"
 
 # spec-example: idd-all-rest / origin names the repository of the run
 for row in "https://github.com/o/r.git 0" "git@github.com:O/R 0" "https://github.com/o/other.git 3" "push 3"; do
@@ -1978,7 +1981,6 @@ assert_eq "a next ended after the move: such a point was found" "yes" "$FOUND"
 # spec-example: idd-all-rest / GIT_CONFIG does not move the writes of the helpers
 new git-config-env 5 9
 git -C "$T" config user.name "Tester At T"; git -C "$T" config remote.origin.fetch "+refs/heads/main:refs/remotes/origin/main"
-cp "$T/.git/config" "$S/t-config-before"
 run start --path PR --review no > /dev/null 2>&1   # without GIT_CONFIG: start refuses it (#674); it is set afterwards
 # verify r2 #2: after start, origin of T names another repository, so the URL next uses is the one the run stored
 STORED=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["origin"])' "$(state_file)")
@@ -2032,6 +2034,11 @@ elif kind == "spawn":
     sys.exit(os.waitpid(pid, 0)[1])
 elif kind == "filtered":
     subprocess.run(["true"], env={k: v for k, v in os.environ.items() if k != "GIT_CONFIG"}, check=True)
+elif kind == "start":   # the real one refuses a GIT_CONFIG it finds (#674)
+    if "GIT_CONFIG" in os.environ:
+        sys.exit("GIT_CONFIG was there before the first process")
+    for _ in range(2):
+        subprocess.run(["true"], env=dict(os.environ), check=True)
 FAKE_PY
 cp "$S/fake/rest-queue.py" "$S/fake/other.py"
 audit_case() { # kind script → the lines the watcher wrote for that run, with GIT_CONFIG set in the caller
@@ -2045,6 +2052,10 @@ OUT=$(audit_case filtered rest-queue.py)
 assert_eq "the watcher: a start with an environment without GIT_CONFIG is allowed, and counted" "0|1" "$(printf '%s\n' "$OUT" | grep -c '^BAD ')|$(printf '%s\n' "$OUT" | grep -c '^OK rest-queue.py subprocess.Popen')"
 : > "$S/audit.log"; IDD_SPAWN_AUDIT="$S/audit.log" python3 "$S/fake/rest-queue.py" inherited > /dev/null 2>&1
 assert_grep "the watcher: the caller's environment passed on is reported also when the caller has no GIT_CONFIG (verify r5)" "BAD rest-queue.py subprocess.Popen the environment has GIT_CONFIG" "$(cat "$S/audit.log")"
+# #674 verify r1: for start the watcher sets its GIT_CONFIG late; a watcher that never set it would report nothing
+: > "$S/audit.log"; env -u GIT_CONFIG IDD_SPAWN_AUDIT="$S/audit.log" python3 "$S/fake/rest-queue.py" start > /dev/null 2>&1; rc=$?
+assert_eq "the watcher: start finds no GIT_CONFIG before its first process, and the caller's environment passed on after it is reported" \
+  "0|OK rest-queue.py subprocess.Popen|BAD rest-queue.py subprocess.Popen the environment has GIT_CONFIG" "$rc|$(paste -s -d '|' "$S/audit.log")"
 refute_grep_re "the watcher: every case above started its process and the process succeeded" "the script failed" "$(for k in none inherited system spawn filtered; do audit_case "$k" rest-queue.py; done)"
 GIT_CONFIG="$S/x.cfg" IDD_SPAWN_AUDIT="$S/no-folder/audit.log" python3 "$S/fake/rest-queue.py" filtered > /dev/null 2>&1; rc=$?
 assert_true "the watcher: when its line cannot be written the start fails, so a missing line is not read as a clean run" '[ "$rc" != 0 ]'

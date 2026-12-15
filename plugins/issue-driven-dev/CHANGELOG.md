@@ -25,8 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`/idd-all` without an issue does not begin a run while `GIT_CONFIG` is set (#674).** `git config` reads and writes
   the file it names instead of the repository's own, and the steps of an issue's pipeline run git in the session's
   environment. `rest-queue.py start` now exits 3 and names the variable, as it does for `GIT_DIR` and the other
-  variables that name a repository location; unset it and start again. `/idd-all #N` does not go through `start` and
-  is not affected.
+  variables that name a repository location (every one that is set is named in one answer); unset it and start again.
+  This change does not reach `/idd-all #N`, which does not go through `start`: there the `git config` commands of the
+  session still read and write the file `GIT_CONFIG` names.
 
 ## [6.0.0] - 2026-12-07
 

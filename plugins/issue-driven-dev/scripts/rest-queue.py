@@ -1151,15 +1151,16 @@ def cmd_start(argv):
     if a is None or a["--review"] not in ("yes", "no"):
         return usage("start --cwd C --repo O/R --path PR --review yes|no [--take-over]")
     cwd, repo, path, review = a["--cwd"], a["--repo"], a["--path"], a["--review"] == "yes"
-    set_vars = [v for v in GIT_LOCATION_VARS if v in os.environ]
-    if set_vars:   # the pipeline of an issue would use it, whichever directory it runs in (the spec's closed list of two)
-        raise Stop(f"{', '.join(set_vars)} is set in the environment: git would use the repository it names, not the "
-                   "directory of an issue — no run is begun; unset it, then start again")
-    set_vars = [v for v in GIT_CONFIG_FILE_VARS if v in os.environ]
-    if set_vars:   # #674: the steps of an issue's pipeline would read and write that file, in every directory
-        raise Stop(f"{', '.join(set_vars)} is set in the environment: git config would read and write the file it "
-                   "names, not the configuration of the directory of an issue — no run is begun; unset it, then start "
-                   "again")
+    # the steps of an issue's pipeline would use them, whichever directory they run in (kind 2 of the spec's closed list);
+    # every one that is set is named in one answer, so that the user unsets them once (#674)
+    why = [f"{', '.join(found)} is set in the environment: {what}" for found, what in (
+        ([v for v in GIT_LOCATION_VARS if v in os.environ],
+         "git would use the repository it names, not the directory of an issue"),
+        ([v for v in GIT_CONFIG_FILE_VARS if v in os.environ],
+         "git config would read and write the file it names, not the configuration of the directory of an issue"))
+        if found]
+    if why:
+        raise Stop("; ".join(why) + " — no run is begun; unset what is named here, then start again")
     if path != "PR":   # every issue runs on a branch of its own and is handed over as a pull request
         raise Stop(f"rest mode runs on the PR path only, and this run resolved to {one_line(path, 40)} — give the same "
                    "command again with --pr (in place of --no-pr when the command has it) and the other flags kept; when "

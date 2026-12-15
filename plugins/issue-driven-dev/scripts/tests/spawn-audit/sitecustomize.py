@@ -13,12 +13,13 @@ When the caller of a helper has no GIT_CONFIG, this file sets one (CANARY) in th
 start which passes that environment on is seen, on every path the suites run, and not only in the few cases that set
 GIT_CONFIG themselves (verify round 5 of #667). What the helpers start goes without it. `rest-queue.py start` looks for
 GIT_CONFIG in its environment and begins no run when it is there (#674); for that command the file sets it when the
-first process starts, which is after that look, so an environment copied for that one process is not seen.
+first process starts, which is after that look. So, for `start` alone, an environment copied before the first process
+starts is not seen, whichever of its processes it is then given to.
 
 The hook does not stop a start that is not allowed: it writes the line, and the suites, which read the log, fail on it.
 When it cannot write the line it raises, which stops the start, so that a missing line is not read as a clean run.
 
-What it does not see: a path of the helpers no scenario runs; the code of a helper that a test runs under another script
+What it does not see: what is said of `start` above; a path of the helpers no scenario runs; the code of a helper that a test runs under another script
 name or imports into a process of its own; and a process started without an audit event (ctypes calling the C library;
 the spawn and forkserver ways of multiprocessing, which call _posixsubprocess directly, seen on Python 3.12 and 3.13).
 
