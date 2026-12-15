@@ -307,6 +307,8 @@ Pre-conditions:
 - On default branch
 
 ```bash
+# #656: the block stops by itself; it does not rely on an abort defined somewhere else
+abort() { printf 'ABORT: %s\n' "$*" >&2; exit 1; }
 # Skip if already on the expected feature branch (re-running idd-implement after verify findings)
 EXPECTED="idd/${NUMBER}-${SLUG}"
 CURRENT=$(git branch --show-current)
