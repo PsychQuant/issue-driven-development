@@ -396,7 +396,8 @@ git log --oneline --grep="#$NUMBER" | head -10
 ```bash
 # >>> attachments-verify
 # #550: 帶上已解析好的 $GITHUB_REPO。不帶時,在沒有 IDD config 的 clone 裡 script 解析不到 target repo 就 exit 2,manifest 根本沒被讀到
-IDD_CALLER=idd-close bash "${CLAUDE_PLUGIN_ROOT}/scripts/process-attachments.sh" verify "$NUMBER" --repo "$GITHUB_REPO"
+# #325: 也帶上 $CWD —— manifest 在 target clone 裡,不在 session cwd;不帶時找不到 manifest 會被當成「沒有 manifest → 跳過」
+IDD_CALLER=idd-close bash "${CLAUDE_PLUGIN_ROOT}/scripts/process-attachments.sh" verify "$NUMBER" --cwd "${CWD:-$PWD}" --repo "$GITHUB_REPO"
 # <<< attachments-verify
 ```
 
