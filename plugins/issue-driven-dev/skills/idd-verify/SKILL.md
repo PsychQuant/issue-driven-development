@@ -250,7 +250,7 @@ Source-of-truth attachments (repo-relative; read with your file tools): ${ATTACH
 # heading（grep 過寫入端確認）：
 #   ### Sister Bugs Filed          idd-implement → Implementation Complete comment
 #   ### Sister Concerns Filed      idd-diagnose  → Diagnosis comment
-#   ### Follow-up Findings Filed   idd-verify    → verify report
+#   ### Follow-up Findings Filed   idd-verify    → 另一則獨立 comment（不寫進 verify report、不編輯它；見 Step 5b，#592）
 #   ### Closing Follow-ups Filed   idd-close     → closing summary
 #   ### Tangential Observations    idd-plan      → Implementation Plan
 #   ### Linked-Context Siblings Filed  idd-issue  → the issue BODY (not a comment)
