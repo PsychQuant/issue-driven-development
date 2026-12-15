@@ -2014,24 +2014,38 @@ assert_true "every process the helpers start: the scan read rest-queue.py, close
 assert_eq "every process the helpers start: each call passes env=child_env(...) of lib/ghread.py or env=git_env() of lib/reststate.py, and no process starts another way (verify r1 #5, r2 #1)" "" "$(grep -v '^modules' "$S/spawn-sites")"
 # The scan fails closed (verify r2 #1, #5): each of these ways of starting a process, put into a copy of the helpers,
 # is reported. file|the lines appended to it
-spawn_case() { # label file lines → the scan of a copy of scripts/ with the lines appended to that file reports a place
+spawn_case() { # label file lines reason → the scan of a copy of scripts/ with the lines appended to that file reports a
+  # place for that reason (a fixed string): a case does not pass because another rule fired (verify r3)
   rm -rf "$S/scripts-copy"; cp -R "$PLUGIN/scripts" "$S/scripts-copy"; rm -rf "$S/scripts-copy/tests"
   printf '%b\n' "$3" >> "$S/scripts-copy/$2"
   python3 "$HERE/spawn_scan.py" "$S/scripts-copy" > "$S/spawn-case" 2> "$S/spawn-case-err"
-  assert_true "the scan reports: $1" 'grep -q "^BAD " "$S/spawn-case" && [ ! -s "$S/spawn-case-err" ]'
+  SPAWN_WHY=$4   # assert_true evaluates its condition inside its own function: the reason goes by a variable
+  assert_true "the scan reports: $1 ($4)" 'grep "^BAD " "$S/spawn-case" | grep -qF -- "$SPAWN_WHY" && [ ! -s "$S/spawn-case-err" ]'
 }
-spawn_case "os under another name" lib/reststate.py 'import os as _o\n_o.system("true")'
-spawn_case "subprocess under another name" lib/reststate.py 'sp = subprocess\nsp.run(["true"], env=git_env())'
-spawn_case "a function of subprocess under another name" lib/reststate.py 'R = subprocess.run\nR(["true"], env=git_env())'
-spawn_case "pty" lib/ghread.py 'import pty\npty.spawn("true")'
-spawn_case "from os import *" lib/ghread.py 'from os import *'
-spawn_case "a name imported from subprocess" lib/ghread.py 'from subprocess import run'
-spawn_case "a call without env=" rest-queue.py 'subprocess.run(["true"])'
-spawn_case "a git_env defined in another module" rest-queue.py 'def git_env():\n    return dict(os.environ)\nsubprocess.run(["true"], env=git_env())'
-spawn_case "a child_env that replaces the one of lib/ghread.py" rest-queue.py 'child_env = lambda *a: dict(os.environ)'
-spawn_case "getattr(os, \"system\")" close-stage.py 'getattr(os, "system")("true")'
-spawn_case "__import__" close-stage.py '__import__("subprocess").run(["true"])'
-spawn_case "os.execv" close-stage.py 'os.execv("/usr/bin/true", ["true"])'
+spawn_case "os under another name" lib/reststate.py 'import os as _o\n_o.system("true")' "imports os as _o"
+spawn_case "os imported from a module of lib/ under another name" rest-queue.py 'from ghread import os as o2\no2.system("true")' "imports os from ghread as o2"
+spawn_case "subprocess under another name" lib/reststate.py 'sp = subprocess\nsp.run(["true"], env=git_env())' "uses the name subprocess other than as subprocess.<name>"
+spawn_case "subprocess imported from a module of lib/ under another name" rest-queue.py 'from ghread import subprocess as sp\nsp.run(["true"])' "imports subprocess from ghread as sp"
+spawn_case "subprocess reached through a module of lib/" rest-queue.py 'reststate.subprocess.run(["true"])' "reaches a module through the attribute .subprocess"
+spawn_case "a function of subprocess under another name" lib/reststate.py 'R = subprocess.run\nR(["true"], env=git_env())' "uses subprocess.run other than by calling it"
+spawn_case "pty" lib/ghread.py 'import pty\npty.spawn("true")' "imports pty, which is not a module of the scan's list"
+spawn_case "a module that is not on the list" lib/ghread.py 'import platform' "imports platform, which is not a module of the scan's list"
+spawn_case "from os import *" lib/ghread.py 'from os import *' "imports * from os"
+spawn_case "a name imported from subprocess" lib/ghread.py 'from subprocess import run' "imports names from subprocess"
+spawn_case "a call without env=" rest-queue.py 'subprocess.run(["true"])' "subprocess.run without env=child_env(...)"
+spawn_case "a child_env defined again where it is imported" rest-queue.py 'def child_env(*a):\n    return dict(os.environ)\nsubprocess.run(["true"], env=child_env())' "defines child_env"
+spawn_case "a git_env defined in another module" rest-queue.py 'def git_env():\n    return dict(os.environ)' "defines git_env"
+spawn_case "a child_env that replaces the one of lib/ghread.py" rest-queue.py 'child_env = lambda *a: dict(os.environ)' "assigns child_env"
+spawn_case "getattr(os, \"system\")" close-stage.py 'getattr(os, "system")("true")' "uses getattr other than as"
+spawn_case "getattr over a list that grows" close-stage.py 'SAFE2 = ["O_NOFOLLOW"]\nSAFE2.append("system")\n[getattr(os, n) for n in SAFE2][-1]("true")' "uses getattr other than as"
+spawn_case "getattr of a name a lambda rebinds" close-stage.py '[(lambda flag: getattr(os, flag))("system")("true") for flag in OPEN_FLAGS]' "uses getattr other than as"
+spawn_case "__import__" close-stage.py '__import__("subprocess").run(["true"])' "uses __import__"
+spawn_case "os.execv" close-stage.py 'os.execv("/usr/bin/true", ["true"])' "os.execv"
+spawn_case "the dictionary of os" lib/reststate.py 'os.__dict__["system"]("true")' "uses the attribute .__dict__"
+spawn_case "os.__getattribute__" lib/reststate.py 'os.__getattribute__("system")("true")' "uses the attribute .__getattribute__"
+spawn_case "sys.modules" lib/reststate.py 'sys.modules["subprocess"].run(["true"])' "reaches a module through the attribute .modules"
+spawn_case "sys reached through os" rest-queue.py 'os.sys.modules["subprocess"].run(["true"])' "reaches a module through the attribute .sys"
+spawn_case "globals()" lib/reststate.py 'globals()["subprocess"].run(["true"])' "uses globals"
 git init -q "$S/r3"; git -C "$S/r3" config x.y repo; printf '[x]\n\ty = elsewhere\n' > "$S/x.cfg"
 assert_eq "every process the helpers start: reststate._out with GIT_CONFIG at another file reads the repository's own value (verify r1 #6)" "repo" \
   "$(GIT_CONFIG="$S/x.cfg" python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import reststate; print(reststate._out(["git", "-C", sys.argv[2], "config", "--get", "x.y"]))' "$PLUGIN/scripts/lib" "$S/r3")"
