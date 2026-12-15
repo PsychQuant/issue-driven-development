@@ -42,7 +42,7 @@ assert_grep "the external-writes list is collected as a Step 0 task" \
 refute_grep "the fetch does NOT use the oldest-100 nested comments connection" \
   'gh issue view "$N" --repo "$GITHUB_REPO" --json comments' "$MD"
 assert_grep "the fetch uses paginated REST, like the gate does" \
-  'gh api "repos/$GITHUB_REPO/issues/$1/comments" --paginate' "$MD"
+  'gh api "repos/$GITHUB_REPO/issues/${1}/comments" --paginate' "$MD"
 assert_grep "a failed fetch is distinguishable from an empty one" 'EW_OK=0' "$MD"
 refute_grep "no undefined \$N in the collector" 'gh issue view "$N"' "$MD"
 assert_grep "cluster: every ref'd issue is collected, not just one" \
@@ -136,7 +136,7 @@ assert_grep "the collector returns the scan status, not the cleanup status" \
 # whole record type to permanent UNKNOWN — the exact defect this release claims
 # to have fixed.
 assert_grep "the collector also reads the issue BODY, not only comments" \
-  'gh api "repos/$GITHUB_REPO/issues/$1" --jq' "$MD"
+  'gh api "repos/$GITHUB_REPO/issues/${1}" --jq' "$MD"
 
 echo "── the sections scanned must be sections something WRITES ──"
 #
@@ -160,7 +160,7 @@ require "...and non-empty" bash -c '[ -n "$0" ]' "$EW_LIST"
 # rather than on a bare mention is what separates a writer from the collector's
 # own comment table; the first cut excluded `idd-verify/SKILL.md` wholesale
 # instead, which also excluded a GENUINE writer (idd-verify emits
-# `### Follow-up Findings Filed` into its own report) and failed on it.
+# `### Follow-up Findings Filed` as a comment of its own) and failed on it.
 writers_of() {  # $1 = section name
   grep -rl --include='*.md' -- "Audit trail target" "$PLUGIN/skills" 2>/dev/null \
     | while IFS= read -r f; do
@@ -184,6 +184,17 @@ while IFS= read -r sec; do
 done <<EW_SECTIONS_LIST
 $EW_LIST
 EW_SECTIONS_LIST
+
+# #592: the list comment above EW_SECTIONS says where each heading is written, and
+# a model that keeps only that line follows it. For `Follow-up Findings Filed` it
+# said "verify report", against Step 5b (a comment of its own): a report that
+# carries the section, or is edited to add or drop it, is unparseable to the gate.
+FU_LINE=$(printf '%s\n' "$MD" | grep -E '^#[[:space:]]+### Follow-up Findings Filed[[:space:]]+idd-verify' | head -1)
+require "the heading list has a line for Follow-up Findings Filed" bash -c '[ -n "$0" ]' "$FU_LINE"
+refute_grep_re "#592: that line does not send it into the verify report" '→[[:space:]]*verify report' "$FU_LINE"
+assert_grep "#592: that line says a separate comment" '獨立 comment' "$FU_LINE"
+AT_LINE=$(printf '%s\n' "$MD" | grep -F '**Audit trail target**: `### Follow-up Findings Filed' | head -1)   # not its exact words: #511 rewords it
+assert_grep "#592: Step 5b's Audit trail target says a separate comment too" '**另貼一則獨立 comment**' "$AT_LINE"
 
 # THE CONVERSE, which is the direction that actually finds things: every section
 # some skill DECLARES must appear in the collector. Without it the test only

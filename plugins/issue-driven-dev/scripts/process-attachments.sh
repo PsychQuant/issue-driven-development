@@ -14,6 +14,11 @@
 #   process-attachments.sh check    <issue-number> [--repo owner/repo]
 #   process-attachments.sh verify   <issue-number> [--repo owner/repo]
 #
+# Target repo without --repo (references/config-protocol.md): the first
+# `github_repo` found walking up from $PWD, stopping at a repository boundary (a
+# directory with `.git` and an IDD configuration file); when none names one, the
+# `origin` remote of the repository (#636, #321).
+#
 # Env:
 #   IDD_CALLER — name of calling skill (recorded in manifest fetched_by);
 #                allowed values + semantics: references/idd-caller-registry.md (#161)
@@ -32,25 +37,41 @@ set -euo pipefail
 CMD="${1:-}"
 NUMBER="${2:-}"
 REPO=""
+# --cwd <path> (#325): the local clone to work in. The target repo is looked up
+# from there and `.claude/.idd/attachments/` is read and written there, not in
+# the directory the caller happens to be in. A skill run with `--cwd` passes its
+# resolved "$CWD" here; a skill's own `git -C` / `gh -R` rule does not reach
+# inside this script.
+WORK_DIR=""
 
 # Shift positional args, then parse flags
 if [ $# -ge 2 ]; then shift 2; fi
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo) REPO="$2"; shift 2 ;;
+    --cwd)
+      [ $# -ge 2 ] && [ -n "$2" ] || { echo "✗ --cwd needs a path" >&2; exit 2; }
+      WORK_DIR="$2"; shift 2 ;;
     *) echo "Unknown flag: $1" >&2; exit 2 ;;
   esac
 done
 
 if [ -z "$CMD" ] || [ -z "$NUMBER" ]; then
   cat >&2 <<EOF
-Usage: $0 {download|check|verify} <issue-number> [--repo owner/repo]
+Usage: $0 {download|check|verify} <issue-number> [--repo owner/repo] [--cwd path]
 
   download  Fetch attachments from issue body/comments to .claude/.idd/attachments/issue-N/
   check     Verify manifest covers current issue attachment list (downstream skills)
   verify    Confirm manifest-listed files still exist on disk (idd-close)
 EOF
   exit 2
+fi
+
+if [ -n "$WORK_DIR" ]; then
+  # Before anything is looked up or written. A path that cannot be entered is
+  # "cannot tell" (exit 2), never a quiet run against the caller's directory.
+  cd -- "$WORK_DIR" 2>/dev/null \
+    || { echo "✗ --cwd: cannot enter '$WORK_DIR'. Nothing was read or written." >&2; exit 2; }
 fi
 
 # --- helpers ----------------------------------------------------------------
@@ -74,27 +95,55 @@ sys.exit(1)
 PY
 }
 
+# The target repository when the caller passed no --repo (#636, #321), in the
+# order references/config-protocol.md gives: walk-up configuration (mechanism 4),
+# then the `origin` remote (mechanism 5).
+#
+# The walk stops at a repository boundary as mechanism 4 defines it: a directory
+# that holds `.git` and an IDD configuration file. A configuration there that
+# names no `github_repo` (one that only sets `ci`, say) ends the walk; the
+# repository's own `origin` answers, never the configuration of a repository
+# further up. A directory with `.git` and no configuration is not a boundary, so
+# a configuration above a clone that has none of its own still cascades down.
+origin_repo() { # dir -> owner/repo derived from its origin remote, or nothing
+  local url r
+  url=$(git -C "$1" remote get-url origin 2>/dev/null) || return 1
+  case "$url" in /*|./*|../*|file:*) return 1 ;; esac   # a local path names no GitHub repository
+  r=$(printf '%s\n' "$url" | sed -E 's#/+$##; s#(\.git)?$##; s#.*[:/]([^/]+/[^/]+)$#\1#')
+  printf '%s\n' "$r" | grep -qE '^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$' || return 1
+  printf '%s\n' "$r"
+}
+
 resolve_repo() {
   if [ -n "$REPO" ]; then echo "$REPO"; return 0; fi
-  local dir="$PWD"
+  local dir="$PWD" cfg r has_config
   while [ "$dir" != "/" ]; do
+    has_config=""
     # Path precedence: new (.idd/local.json) > legacy json > legacy md frontmatter
     for cfg in "$dir/.claude/.idd/local.json" "$dir/.claude/issue-driven-dev.local.json"; do
       if [ -f "$cfg" ]; then
-        local r
+        has_config=1
         r=$(jq -r '.github_repo // empty' "$cfg" 2>/dev/null || true)
         if [ -n "$r" ]; then echo "$r"; return 0; fi
       fi
     done
     if [ -f "$dir/.claude/issue-driven-dev.local.md" ]; then
-      local r
       r=$(parse_md_frontmatter "$dir/.claude/issue-driven-dev.local.md")
       if [ -n "$r" ]; then echo "$r"; return 0; fi
+    fi
+    # Repository boundary: do not read a configuration above it.
+    if [ -n "$has_config" ] && [ -e "$dir/.git" ]; then
+      r=$(origin_repo "$dir") || return 1
+      echo "ℹ $dir has an IDD configuration without github_repo; target repo taken from its origin remote: $r" >&2
+      echo "$r"; return 0
     fi
     [ "$dir" = "$HOME" ] && break
     dir=$(dirname "$dir")
   done
-  return 1
+  # No configuration names a repository: the origin of the repository that holds $PWD.
+  r=$(origin_repo "$PWD") || return 1
+  echo "ℹ no IDD configuration names github_repo; target repo taken from the origin remote: $r" >&2
+  echo "$r"
 }
 
 detect_urls() {
@@ -212,7 +261,23 @@ decode_filename() {
   # folded to U+FFFD (which mapped `%FF.txt` and `%FE.txt` onto one name), and
   # an explicit reject list for NUL and every other control character. The shell
   # sees only an accepted name or a non-zero status.
-  local seg dec
+  #
+  # RESERVED NAMES (#449). Three names are refused even though they are plain
+  # filenames, because of what they mean INSIDE `issue-N/`:
+  #
+  #   .gitignore / .gitattributes   git reads them from that directory — the
+  #       documented ignore example (`attachments/*/*` + `!…/_manifest.json`)
+  #       makes git enter `issue-N/` to re-include the manifest, so a downloaded
+  #       `.gitignore` holding `!*` un-ignores whatever else sits there, and
+  #       `git add -- …/issue-N` stages it.
+  #   _manifest.json                the script's own output path. A finished run
+  #       overwrites the attachment with the manifest; an interrupted one leaves
+  #       attacker-chosen bytes at the one path the example keeps tracked.
+  #
+  # Compared case-insensitively: on a case-insensitive filesystem `.GitIgnore`
+  # IS `.gitignore`, and with core.ignorecase `_MANIFEST.json` is re-included
+  # too. Status 3 (not 1) so the caller can record WHY in the manifest.
+  local seg dec rc
   seg=$(printf '%s' "$1" | sed 's/[)>"].*$//')
   seg=${seg##*/}
   dec=$(printf '%s' "$seg" | python3 -c '
@@ -224,14 +289,54 @@ except UnicodeDecodeError:
     sys.exit(1)                      # invalid UTF-8 — two of these fold to one name
 if any(ord(c) < 32 or ord(c) == 127 for c in name):
     sys.exit(1)                      # NUL, LF, TAB, DEL — none survive the shell intact
+if name.casefold() in (".gitignore", ".gitattributes", "_manifest.json"):
+    sys.exit(3)                      # reserved inside issue-N/ (#449)
 sys.stdout.write(name)
-') || return 1
+') || { rc=$?; [ "$rc" -eq 3 ] && return 3; return 1; }
   case "$dec" in
     ''|.|..)  return 1 ;;
     */*)      return 1 ;;   # a separator that was hiding inside an escape
     -*)       return 1 ;;   # a name that could be read as an option
   esac
   printf '%s\n' "$dec"
+}
+
+# release_asset_api_url URL NAME → the REST address of the release asset that a
+# `github.com/{owner}/{repo}/releases/download/{tag}/{file}` URL names.
+# Prints nothing and returns 1 when URL is not that shape or the asset cannot be
+# found; the caller then fetches URL itself, as before.
+#
+# Why (#382): the browser download URL does not accept a token. On a private
+# repo it answers 404 whether or not `Authorization` is sent, so every
+# attachment `idd-issue` uploaded to the repo's `attachments` release failed to
+# download there. The asset endpoint, asked for `application/octet-stream`,
+# serves the same bytes to an authenticated request on private and public repos.
+#
+# The asset is matched on its `browser_download_url` first — that is the string
+# in the issue body, and it sidesteps GitHub renaming an uploaded file — and on
+# its name only when no URL matches. More than one match is treated as none.
+release_asset_api_url() {
+  local url="$1" name="${2:-}" path owner repo s3 s4 tag file extra json id
+  path=${url#https://github.com/}
+  [ "$path" != "$url" ] || return 1
+  path=${path%%[?#]*}
+  IFS=/ read -r owner repo s3 s4 tag file extra <<< "$path"
+  [ "$s3" = releases ] && [ "$s4" = download ] || return 1
+  [ -n "$tag" ] && [ -n "$file" ] && [ -z "$extra" ] || return 1
+  case "$owner$repo" in *[!A-Za-z0-9._-]*) return 1 ;; esac
+  case "$owner" in .|..|'') return 1 ;; esac
+  case "$repo"  in .|..|'') return 1 ;; esac
+  case "$tag"   in .|..|*[[:space:]]*) return 1 ;; esac
+  json=$(gh api "repos/$owner/$repo/releases/tags/$tag" 2>/dev/null) || return 1
+  id=$(printf '%s' "$json" | jq -r --arg u "$url" --arg n "$name" '
+        (.assets // []) as $a
+        | [ $a[] | select(.browser_download_url == $u) ] as $byurl
+        | (if ($byurl | length) > 0 then $byurl
+           elif $n != "" then [ $a[] | select(.name == $n) ]
+           else [] end)
+        | if length == 1 then .[0].id else empty end' 2>/dev/null) || return 1
+  case "$id" in ''|*[!0-9]*) return 1 ;; esac
+  printf 'https://api.github.com/repos/%s/%s/releases/assets/%s\n' "$owner" "$repo" "$id"
 }
 
 file_size() {
@@ -242,7 +347,7 @@ file_size() {
 # --- resolve repo -----------------------------------------------------------
 
 if ! REPO=$(resolve_repo); then
-  echo "✗ Cannot resolve target repo. Pass --repo owner/repo or run from inside an idd-config'd repo." >&2
+  echo "✗ Cannot resolve target repo. Pass --repo owner/repo, or run from inside an idd-config'd repo or a clone whose origin remote names owner/repo." >&2
   exit 2
 fi
 
@@ -277,7 +382,18 @@ case "$CMD" in
       # under `set -e` that aborted the WHOLE download — every attachment after
       # the refused one lost, with a partial manifest. Refusing one unsafe name
       # is not a reason to stop collecting the rest.
-      if ! filename=$(decode_filename "$url"); then
+      #
+      # A reserved name (#449 — status 3) is the same refusal with its reason
+      # recorded: `error` stays "unsafe_filename", which is what `check` and
+      # `verify` select on, and `reason` says which rule refused it.
+      df_rc=0
+      filename=$(decode_filename "$url") || df_rc=$?
+      if [ "$df_rc" -eq 3 ]; then
+        echo "⚠ refusing a reserved attachment filename (.gitignore / .gitattributes / _manifest.json) derived from: $url" >&2
+        FILES_JSON=$(printf '%s' "$FILES_JSON" | jq \
+          --arg url "$url" '. += [{filename: null, url: $url, error: "unsafe_filename", reason: "reserved_name"}]')
+        continue
+      elif [ "$df_rc" -ne 0 ]; then
         echo "⚠ refusing an unsafe attachment filename derived from: $url" >&2
         FILES_JSON=$(printf '%s' "$FILES_JSON" | jq \
           --arg url "$url" '. += [{filename: null, url: $url, error: "unsafe_filename"}]')
@@ -294,6 +410,7 @@ case "$CMD" in
       # legitimate and the caller asked for both. The suffix is derived from the
       # URL, so re-running produces the same name, and it is inserted before the
       # extension so the file still opens with the right application.
+      asset_name="$filename"   # before any de-collision suffix: the name the release knows it by
       if [ -e "$ATTACH_DIR/$filename" ] \
          && [ "$(printf '%s' "$FILES_JSON" | jq -r --arg f "$filename" --arg u "$url" \
                   '[.[] | select(.filename == $f and .url != $u)] | length')" != "0" ]; then
@@ -306,7 +423,22 @@ case "$CMD" in
       fi
       target="$ATTACH_DIR/$filename"
 
-      if curl -sLf -H "Authorization: token $TOKEN" -o "$target" "$url"; then
+      # A release asset goes through the API asset endpoint first (#382): the
+      # browser URL 404s on a private repo even with a token. If the asset
+      # cannot be looked up or that fetch fails, the URL itself is tried, so a
+      # public repo this token cannot query through the API still downloads.
+      fetched=0
+      if api_url=$(release_asset_api_url "$url" "$asset_name"); then
+        if curl -sLf -H "Authorization: token $TOKEN" -H "Accept: application/octet-stream" \
+                -o "$target" "$api_url"; then
+          fetched=1
+        fi
+      fi
+      if [ "$fetched" = 0 ] && curl -sLf -H "Authorization: token $TOKEN" -o "$target" "$url"; then
+        fetched=1
+      fi
+
+      if [ "$fetched" = 1 ]; then
         sha=$(shasum -a 256 "$target" | cut -d' ' -f1)
         size=$(file_size "$target")
         FILES_JSON=$(echo "$FILES_JSON" | jq \

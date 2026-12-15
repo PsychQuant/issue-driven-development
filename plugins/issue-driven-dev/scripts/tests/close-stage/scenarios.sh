@@ -15,7 +15,15 @@ CS="$HERE/../../close-stage.py"
 FAKE="$HERE/fake-gh.py"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/idd-close-stage-test.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
+# #630: every temporary file of a block, and Python's last-resort probe of the current directory (`tempfile` writes
+# a file holding "blat" there when it finds no other directory usable), lands in a directory the block removes on exit.
+mkdir -p "$WORK/tmp"; export TMPDIR="$WORK/tmp"; cd "$WORK" || exit 1
+unset GIT_CONFIG   # git config takes it for its file, -C or not: the fixtures would write there (#667). A case sets its own.
 export IDD_CLOSE_STAGE_TEST=1 IDD_SLEEP=0
+# Every process close-stage.py starts in a scenario is watched (../spawn-audit/sitecustomize.py, #667): the log gets one
+# line for each, and run_parallel.py ends every scenario with spawn_audit_check.
+export IDD_SPAWN_AUDIT="$WORK/spawn-audit.log" PYTHONPATH="$HERE/../spawn-audit${PYTHONPATH:+:$PYTHONPATH}"
+: > "$IDD_SPAWN_AUDIT"
 # The local CI gate is replaced by fake-ci-gate.py (exit code from <scenario>/gh/ci-gate.rc, default 10 = remote mode).
 export IDD_CI_GATE="$HERE/fake-ci-gate.py"
 # Isolate git from the caller's configuration (#452 lesson).
@@ -24,6 +32,8 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_NAME=t GI
 REPO=o/r; N=7
 export FX="$HERE/fixtures"   # GitHub's rendering of fixtures/*.md (../verify-gate/render-fixtures.sh <paths>)
 
+# spec-example: idd-all-rest / every process the helpers start goes without GIT_CONFIG (row 1, this suite)
+spawn_audit_check() { assert_eq "every process close-stage.py started in this scenario got an environment without GIT_CONFIG (#667)" "" "$([ -r "$IDD_SPAWN_AUDIT" ] || echo "the log of the watcher cannot be read"; grep '^BAD ' "$IDD_SPAWN_AUDIT" 2> /dev/null | LC_ALL=C sort | uniq -c)"; }
 field() { python3 -c 'import json,sys; d=json.loads(sys.stdin.read() or "{}"); v=d.get(sys.argv[1], "<missing>"); print(v)' "$1"; }
 
 new_scenario() { # name [workflow-file-content-on-main] → sets S (scenario dir), C (clone), SHA
@@ -78,7 +88,9 @@ except Exception:
     cs = [{"id": 1, "html_url": "u1", "user": {"login": "me"}, "author_association": "OWNER",
            "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z", "body": diag, "body_html": diag_html}]
 import time
-t = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 5))
+# #630: a day ahead, so the report counts for the run however long the machine takes to reach `init` (the gate reads
+# only reports at or after the run's start; at "+ 5 s" a loaded machine got there too late and the run stopped at guardrail 1).
+t = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 86400))
 cs.append({"id": len(cs) + 1, "node_id": f"IC_{len(cs) + 1}", "html_url": f"https://example.test/c{len(cs)+1}",
            "user": {"login": login, "type": "User"}, "author_association": "MEMBER", "created_at": t, "updated_at": t,
            "body": body, "body_html": body_html})
@@ -237,6 +249,12 @@ for body in "after merge run /idd-close #7" "fixes o/r#5" "Resolves: https://git
 done
 pr_scenario title; pr_fixture "$SHA" "login bug, fixes #3"; run_stage
 stop_case "a PR title that would close another issue" "guardrail 4"
+# #630: the fixture's report must count for a run that starts later, however long the machine takes between
+# writing the report and `init` (under load that gap went past the old 5 s stamp and this file's checks failed at guardrail 1).
+new_scenario late-init; git -C "$C" checkout -q -b idd/7-x; work_commit "feat: thing (#7)"
+pr_fixture "$SHA"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; sleep 6; init_state PR; run_stage
+assert_eq "a run that starts 6 s after the fixture wrote its report: merged" "merged" "$(printf '%s' "$OUT" | field status)"
+assert_eq "a run that starts 6 s after the fixture wrote its report: one merge call" "1" "$(merged_calls)"
 pr_scenario mergefail; echo 1 > "$S/gh/merge.rc"; echo '{"state": "OPEN", "mergeCommit": null}' > "$S/gh/after-merge-1.json"; run_stage
 assert_eq "gh pr merge fails: stopped" "stopped" "$(printf '%s' "$OUT" | field status)"
 assert_grep "gh pr merge fails: reason" "reads OPEN" "$(printf '%s' "$OUT" | field reason)"
@@ -2265,6 +2283,20 @@ assert_eq "delete-branch: both at the head: the branch's config section is gone"
 refute_grep "delete-branch: both at the head: no force or lease option reached git" "--force" "$(cat "$S/git.log")"
 assert_eq "delete-branch: both at the head: no reason for a deleted branch" "<missing> <missing>" "$(bc remote_reason) $(bc local_reason)"
 assert_eq "delete-branch: both at the head: the result record carries the run's run_id" "$(field run_id < "$C/.claude/.idd/state/idd-all-run-$N.json")" "$(field run_id < "$RESULT")"
+
+# spec-example: idd-pr-hitl-modes / delete-branch under GIT_CONFIG
+merged_run db-git-config; land_squash
+printf '[branch "idd/7-x"]\n\tremote = elsewhere\n' > "$S/elsewhere.cfg"; cp "$S/elsewhere.cfg" "$S/elsewhere-before"
+assert_true "delete-branch under GIT_CONFIG: setup — the clone has a config section for the branch" '[ -n "$(git -C "$C" config --get-regexp "^branch\.idd/7-x\." 2>/dev/null)" ]'
+SEEN_BEFORE=$(grep -c '^OK close-stage.py' "$IDD_SPAWN_AUDIT" 2> /dev/null || true)
+export GIT_CONFIG="$S/elsewhere.cfg"; delete_branch; unset GIT_CONFIG
+assert_true "delete-branch under GIT_CONFIG: the watcher saw the processes it started, and none got GIT_CONFIG (#667)" '[ "$(grep -c "^OK close-stage.py" "$IDD_SPAWN_AUDIT")" -gt "${SEEN_BEFORE:-0}" ] && ! grep -q "^BAD " "$IDD_SPAWN_AUDIT"'
+db_expect "delete-branch under GIT_CONFIG" deleted deleted main
+assert_true "delete-branch under GIT_CONFIG: the file GIT_CONFIG names is as it was (#667)" 'cmp -s "$S/elsewhere-before" "$S/elsewhere.cfg"'
+# verify r2 #3: the config of the clone can be read, has no key of the branch, and no header of its section either
+# (git config --get-regexp prints nothing for an empty header and for a file it cannot read alike)
+assert_eq "delete-branch under GIT_CONFIG: the branch's config section is gone from the clone, header included (#667)" "readable|0|0" \
+  "$(git -C "$C" config --local --list > /dev/null 2>&1 && echo readable || echo unreadable)|$(git -C "$C" config --local --get-regexp '^branch\.idd/7-x\.' 2>/dev/null | grep -c .)|$(grep -c -i -E '^[[:space:]]*\[branch([[:space:]]+"idd/7-x"[[:space:]]*|\.idd/7-x[[:space:]]*)\]' "$(git -C "$C" rev-parse --path-format=absolute --git-path config)")"
 
 merged_run db-remote-absent
 git -C "$S/o/r.git" update-ref -d refs/heads/idd/7-x

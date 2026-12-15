@@ -23,6 +23,9 @@ SCRIPT="$HERE/../../process-attachments.sh"
 STUB="$(mktemp -d)"
 cat > "$STUB/gh" <<'GHSTUB'
 #!/usr/bin/env bash
+# Fixtures 18+ (#636) read which repository was asked: every call is appended
+# to $GH_STUB_LOG when that is set.
+[ -z "${GH_STUB_LOG:-}" ] || printf '%s\n' "$*" >> "$GH_STUB_LOG"
 case "${1:-}" in
   issue)  # gh issue view N --repo R --json body,comments
     case "${GH_STUB_MODE:-empty}" in
@@ -43,9 +46,37 @@ case "${1:-}" in
       # fix had no control. The third one collides with the second unless the
       # suffix actually distinguishes them.
       collide)  printf '{"body":"a https://github.com/user-attachments/files/1/report.pdf and b https://github.com/user-attachments/files/2/report.pdf and c https://github.com/user-attachments/files/3/report.pdf","comments":[]}\n' ;;
+      # (#382) attachments on the repo's own `attachments` release, as idd-issue
+      # writes them, next to one user-attachments URL that must keep its old path.
+      release)  printf '{"body":"shot https://github.com/stub/priv/releases/download/attachments/shot.png doc https://github.com/user-attachments/files/9/notes.pdf","comments":[]}\n' ;;
+      # the asset GitHub renamed on upload: the URL in the body is not any
+      # asset's browser_download_url, but the decoded name matches one asset
+      renamed)  printf '{"body":"a https://github.com/stub/priv/releases/download/attachments/na%%20me.png","comments":[]}\n' ;;
+      # an asset that is not in the release (deleted, or a typo in the body)
+      gone)     printf '{"body":"a https://github.com/stub/priv/releases/download/attachments/gone.png","comments":[]}\n' ;;
+      # #449 — the three URL shapes whose last segment decodes to a name that
+      # is reserved inside issue-N/, an upper-case and a percent-encoded
+      # manifest name, and one ordinary attachment AFTER them.
+      reserved) printf '{"body":"a https://github.com/o/r/releases/download/v1/.gitignore b https://github.com/o/r/releases/download/v1/notes.txt?/.gitignore c https://github.com/user-attachments/files/123/notes.txt?x=/%%2Egitignore d https://github.com/o/r/releases/download/v1/.gitattributes e https://github.com/user-attachments/files/5/%%5Fmanifest.json f https://github.com/user-attachments/files/6/_MANIFEST.json g https://github.com/user-attachments/files/7/safe.pdf","comments":[]}\n' ;;
       fail)     echo "gh: network error (stub)" >&2; exit 1 ;;
     esac ;;
   auth)   echo "stub-token" ;;
+  api)    # gh api repos/{owner}/{repo}/releases/tags/{tag}   (#382)
+    [ -n "${GH_API_LOG:-}" ] && printf '%s\n' "$2" >> "$GH_API_LOG"
+    case "${GH_API_MODE:-unhandled}:$2" in
+      assets:repos/stub/priv/releases/tags/attachments)
+        printf '%s\n' '{"tag_name":"attachments","assets":[
+          {"id":501,"name":"shot.png","browser_download_url":"https://github.com/stub/priv/releases/download/attachments/shot.png"},
+          {"id":502,"name":"na me.png","browser_download_url":"https://github.com/stub/priv/releases/download/attachments/na.me.png"},
+          {"id":503,"name":"other.png","browser_download_url":"https://github.com/stub/priv/releases/download/attachments/other.png"}]}' ;;
+      # two assets answer to one name and no URL matches: not a lookup to trust
+      twins:repos/stub/priv/releases/tags/attachments)
+        printf '%s\n' '{"assets":[{"id":601,"name":"na me.png","browser_download_url":"x"},{"id":602,"name":"na me.png","browser_download_url":"y"}]}' ;;
+      # a value in the id field that is not an asset id must never reach the URL
+      badid:repos/stub/priv/releases/tags/attachments)
+        printf '%s\n' '{"assets":[{"id":"501/../../x","name":"shot.png","browser_download_url":"https://github.com/stub/priv/releases/download/attachments/shot.png"}]}' ;;
+      *) echo "gh: Not Found (HTTP 404) (stub)" >&2; exit 1 ;;
+    esac ;;
   *)      echo "gh-stub: unhandled: $*" >&2; exit 1 ;;
 esac
 GHSTUB
@@ -64,17 +95,31 @@ cat > "$STUB/curl" <<'CURLSTUB'
 # the manifest kept "two rows with different sha256", and an implementation that
 # downloaded the FIRST attachment twice would have passed unnoticed. A stub that
 # makes all inputs identical cannot test a defect about telling them apart.
-out=""; url=""
+out=""; url=""; STUB_ACCEPT=no; STUB_AUTH=no
 while [ $# -gt 0 ]; do
   case "$1" in
     -o) out="${2:-}"; shift ;;
+    -H) case "${2:-}" in
+          "Accept: application/octet-stream") STUB_ACCEPT=yes ;;
+          "Authorization: token stub-token")  STUB_AUTH=yes ;;
+        esac; shift ;;
     http*) url="$1" ;;
   esac
   shift
 done
 [ -n "$out" ] || exit 1
+# (#382) one line per call: the URL, then whether the octet-stream Accept header
+# and the token were sent. The loop above has consumed "$@", so the stub reads
+# what it saved before parsing.
+[ -n "${CURL_LOG:-}" ] && printf '%s accept=%s auth=%s\n' "$url" "$STUB_ACCEPT" "$STUB_AUTH" >> "$CURL_LOG"
 case "${CURL_STUB_MODE:-success}:$url" in
   all_fail:*|mixed:*/files/2/*) exit 22 ;;
+  # a PRIVATE repo: the browser download URL is 404 with or without a token;
+  # the API asset endpoint serves the bytes only when asked for octet-stream
+  # (asked for JSON it returns the asset's metadata, not the file)
+  private:https://github.com/*/releases/download/*) exit 22 ;;
+  private:https://api.github.com/repos/*/releases/assets/*) [ "$STUB_ACCEPT" = yes ] && [ "$STUB_AUTH" = yes ] || exit 22 ;;
+  api_down:https://api.github.com/*) exit 22 ;;
 esac
 printf 'stub-bytes for %s' "$url" > "$out"
 CURLSTUB
@@ -416,6 +461,95 @@ require "f16f ...and each file matches the URL its manifest row names" \
     done' "$MAN16"
 cd /; rm -rf "$W"
 
+# ── Fixture 18 (#449): names that are reserved inside issue-N/ ──
+#
+# `.gitignore` and `.gitattributes` are read by git from the directory they sit
+# in, and the documented ignore example makes git enter `issue-N/` (to re-include
+# the manifest) — so a downloaded `.gitignore` holding `!*` un-ignores whatever
+# else is there. `_manifest.json` is the script's own output path. All three are
+# plain filenames, so nothing before #449 refused them.
+#
+# The name derivation first (sourced function, fixture 12's way) …
+refute "f18a .gitignore as the last segment is refused" \
+  decode_filename 'https://github.com/o/r/releases/download/v1/.gitignore'
+refute "f18b .gitignore after a '?/' is refused" \
+  decode_filename 'https://github.com/o/r/releases/download/v1/notes.txt?/.gitignore'
+refute "f18c a percent-encoded .gitignore after '?x=/' is refused" \
+  decode_filename 'https://github.com/user-attachments/files/123/notes.txt?x=/%2Egitignore'
+refute "f18d .gitattributes is refused" \
+  decode_filename 'https://github.com/o/r/releases/download/v1/.gitattributes'
+refute "f18e _manifest.json is refused" \
+  decode_filename 'https://github.com/user-attachments/files/5/_manifest.json'
+refute "f18f a percent-encoded _manifest.json is refused" \
+  decode_filename 'https://github.com/user-attachments/files/5/%5Fmanifest.json'
+refute "f18g the refusal is case-insensitive (_MANIFEST.json)" \
+  decode_filename 'https://github.com/user-attachments/files/6/_MANIFEST.json'
+refute "f18h the refusal is case-insensitive (.GitIgnore)" \
+  decode_filename 'https://github.com/o/r/releases/download/v1/.GitIgnore'
+refute "f18i the refusal is case-insensitive (.GITATTRIBUTES)" \
+  decode_filename 'https://github.com/o/r/releases/download/v1/.GITATTRIBUTES'
+# The status is 3, not the generic 1 — that is how the caller knows the reason.
+decode_filename 'https://github.com/o/r/releases/download/v1/.gitignore' >/dev/null 2>&1
+assert_exit "f18j a reserved name returns status 3" 3 $?
+decode_filename 'https://x/%2e%2e%2ftrusted.pdf' >/dev/null 2>&1
+assert_exit "f18k any other refusal still returns status 1" 1 $?
+# CONTROL: only the exact names are reserved. A name that merely contains one
+# is an ordinary attachment and must keep its name.
+assert_eq "f18l 'my.gitignore' is an ordinary name" \
+  "my.gitignore" "$(decode_filename 'https://x/files/1/my.gitignore')"
+assert_eq "f18m '.gitignore.txt' is an ordinary name" \
+  ".gitignore.txt" "$(decode_filename 'https://x/files/1/.gitignore.txt')"
+assert_eq "f18n 'x_manifest.json' is an ordinary name" \
+  "x_manifest.json" "$(decode_filename 'https://x/files/1/x_manifest.json')"
+assert_eq "f18o 'manifest.json' is an ordinary name" \
+  "manifest.json" "$(decode_filename 'https://x/files/1/manifest.json')"
+
+# … then a whole download: nothing reserved reaches the disk, every refusal is
+# recorded with its reason, and the ordinary attachment after them is collected.
+W="$(mktemp -d)"; cd "$W"
+export GH_STUB_MODE=reserved
+run_pa download 44 > "$W/out18.txt" 2> "$W/err18.txt"; RC18=$?
+D18=".claude/.idd/attachments/issue-44"
+MAN18="$D18/_manifest.json"
+assert_exit "f18p a download with refused names exits 1" 1 "$RC18"
+assert_file_absent "f18q no .gitignore written into issue-N/" "$D18/.gitignore"
+assert_file_absent "f18r no .gitattributes written into issue-N/" "$D18/.gitattributes"
+assert_eq "f18s issue-N/ holds the manifest and the ordinary attachment only" \
+  "_manifest.json safe.pdf" "$(ls -A "$D18" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+require "f18t _manifest.json is the generated manifest, not attachment bytes" \
+  bash -c 'jq -e "type == \"object\" and .issue == 44 and (.files | type) == \"array\"" "$0" >/dev/null' "$MAN18"
+refute_output_grep "f18u ...and holds none of the stub's download bytes" 'stub-bytes for' "$MAN18"
+assert_eq "f18v all six reserved URLs are recorded as refused, with the reason" \
+  "6" "$(jq '[.files[] | select(.filename == null and .error == "unsafe_filename" and .reason == "reserved_name")] | length' "$MAN18")"
+assert_eq "f18w the ordinary attachment after them is collected" \
+  "1" "$(jq '[.files[] | select(.filename == "safe.pdf" and .error == null)] | length' "$MAN18")"
+assert_eq "f18x nothing else is in the manifest" "7" "$(jq '.files | length' "$MAN18")"
+assert_output_grep "f18y the refusal names the rule on stderr" 'refusing a reserved attachment filename' "$W/err18.txt"
+# A traversal-shaped refusal keeps its old shape: no reason key.
+export GH_STUB_MODE=refusable
+run_pa download 45 > /dev/null 2>&1
+assert_eq "f18z a non-reserved refusal records no reason" \
+  "1" "$(jq '[.files[] | select(.error == "unsafe_filename" and (has("reason") | not))] | length' ".claude/.idd/attachments/issue-45/_manifest.json")"
+# The consumers treat a reserved refusal like any other refusal (fixture 14).
+# verify reports it and does not block (a refusal is a recorded state, not drift).
+run_pa verify 44 > "$W/out18v.txt" 2>&1; RC18V=$?
+assert_exit "f18A verify does not block on a reserved-name refusal" 0 "$RC18V"
+assert_output_grep "f18B ...and counts all six out loud" '6 attachment(s) were refused at download time' "$W/out18v.txt"
+refute_output_grep "f18B2 ...without looking for a file called null" 'references null' "$W/out18v.txt"
+export GH_STUB_MODE=reserved
+run_pa check 44 > "$W/out18c.txt" 2>&1; RC18C=$?
+assert_exit "f18B4 check exits 0 — the refused URLs are known, not drift" 0 "$RC18C"
+assert_output_grep "f18B3 check reports them as permanently unavailable" 'permanently unavailable, not re-fetchable' "$W/out18c.txt"
+# With the documented ignore example in place, a private file beside the
+# attachments stays ignored after the download — the #420 situation the
+# reserved names protect.
+git init -q -b main . 2>/dev/null
+printf '%s\n' '.claude/.idd/attachments/*/*' '!.claude/.idd/attachments/*/_manifest.json' > .gitignore
+printf 'private\n' > "$D18/private-notes.txt"
+require "f18C a private file beside the attachments is still ignored" git check-ignore -q "$D18/private-notes.txt"
+refute "f18D ...and the manifest is still trackable" git check-ignore -q "$MAN18"
+cd /; rm -rf "$W"
+
 # ── Fixture 17 (#394): transient failures are visible to the caller ──
 for mode in all_fail mixed success; do
   W="$(mktemp -d)"; cd "$W"
@@ -442,6 +576,171 @@ for mode in all_fail mixed success; do
   cd /; rm -rf "$W"
 done
 unset CURL_STUB_MODE
+
+# ── Fixture 18 (#382, #329): a release asset on a PRIVATE repo ──
+#
+# The browser download URL does not take a token: on a private repo it is 404
+# either way, so every attachment idd-issue uploaded to the repo's own
+# `attachments` release came back `download_failed`. Public repos never showed
+# it, and the #287 fixtures used a curl stub that answered every URL. The stub
+# now has a `private` mode: browser URL 404, API asset endpoint 200 — and only
+# when the request carries the token and asks for octet-stream.
+API18="https://api.github.com/repos/stub/priv/releases/assets"
+BROWSER18="https://github.com/stub/priv/releases/download/attachments"
+run18() {   # gh-issue-mode gh-api-mode curl-mode issue → $W/out $W/err $W/rc $W/curl.log $W/api.log
+  W="$(mktemp -d)"; cd "$W"
+  export GH_STUB_MODE="$1" GH_API_MODE="$2" CURL_STUB_MODE="$3" CURL_LOG="$W/curl.log" GH_API_LOG="$W/api.log"
+  : > "$CURL_LOG"; : > "$GH_API_LOG"
+  run_pa download "$4" > "$W/out" 2> "$W/err"; echo $? > "$W/rc"
+  MAN18=".claude/.idd/attachments/issue-$4/_manifest.json"
+  DIR18=".claude/.idd/attachments/issue-$4"
+}
+end18() { cd /; rm -rf "$W"; unset GH_API_MODE CURL_STUB_MODE CURL_LOG GH_API_LOG; }
+
+# 18a–h: private repo, asset found by its browser_download_url
+run18 release assets private 40
+assert_exit "f18a private repo: download exits 0" 0 "$(cat "$W/rc")"
+assert_eq  "f18b ...no attachment is recorded as failed" 0 "$(jq '[.files[] | select(.error != null)] | length' "$MAN18")"
+assert_eq  "f18c ...the file holds the bytes the API asset endpoint served" \
+  "stub-bytes for $API18/501" "$(cat "$DIR18/shot.png" 2>/dev/null)"
+assert_eq  "f18d ...the manifest still names the URL that is in the issue body" \
+  "$BROWSER18/shot.png" "$(jq -r '.files[] | select(.filename == "shot.png") | .url' "$MAN18")"
+assert_output_grep "f18e ...the asset fetch sent the token and asked for octet-stream" \
+  "$API18/501 accept=yes auth=yes" "$W/curl.log"
+assert_eq  "f18f ...one release lookup, for the tag in the URL" \
+  "repos/stub/priv/releases/tags/attachments" "$(cat "$W/api.log")"
+assert_eq  "f18g ...a user-attachments URL is fetched as before (no Accept header, no lookup)" \
+  "https://github.com/user-attachments/files/9/notes.pdf accept=no auth=yes" "$(grep 'user-attachments' "$W/curl.log")"
+refute_output_grep "f18h ...the browser URL was not needed" "$BROWSER18/shot.png" "$W/curl.log"
+end18
+
+# 18i–k: POSITIVE CONTROL — the same private repo with the lookup unavailable is
+# what the script did before: browser URL only, 404, download_failed, exit 1.
+# If this passed like 18a, the `private` stub mode would not be testing anything.
+run18 release unhandled private 41
+assert_exit "f18i control: private repo without the asset lookup fails loudly" 1 "$(cat "$W/rc")"
+assert_eq  "f18j ...the release asset is recorded download_failed" \
+  "$BROWSER18/shot.png" "$(jq -r '.files[] | select(.error == "download_failed") | .url' "$MAN18")"
+assert_output_grep "f18k ...after trying the browser URL" "$BROWSER18/shot.png accept=no auth=yes" "$W/curl.log"
+end18
+
+# 18l–m: a repo the release lookup cannot answer for, browser URL works (public)
+run18 release unhandled success 42
+assert_exit "f18l lookup unavailable + browser URL works: exits 0" 0 "$(cat "$W/rc")"
+assert_eq  "f18m ...the file came from the browser URL, as before" \
+  "stub-bytes for $BROWSER18/shot.png" "$(cat "$DIR18/shot.png" 2>/dev/null)"
+end18
+
+# 18n–o: lookup answers but the API fetch fails → the browser URL is still tried
+run18 release assets api_down 43
+assert_exit "f18n API fetch fails + browser URL works: exits 0" 0 "$(cat "$W/rc")"
+assert_eq  "f18o ...both were tried, API first" \
+  "$API18/501 $BROWSER18/shot.png" "$(grep -v user-attachments "$W/curl.log" | cut -d' ' -f1 | tr '\n' ' ' | sed 's/ $//')"
+end18
+
+# 18p–q: GitHub renamed the asset, so no browser_download_url equals the URL in
+# the body; the decoded file name picks out exactly one asset.
+run18 renamed assets private 44
+assert_exit "f18p renamed asset: matched by name, exits 0" 0 "$(cat "$W/rc")"
+assert_output_grep "f18q ...and the asset fetched is the one with that name" "$API18/502 accept=yes auth=yes" "$W/curl.log"
+end18
+
+# 18r–t: lookups that must not be trusted fall back instead of guessing
+run18 renamed twins private 45
+assert_exit "f18r two assets with the name and no URL match: not guessed, fails loudly" 1 "$(cat "$W/rc")"
+refute_output_grep "f18s ...no asset endpoint was fetched" "$API18/" "$W/curl.log"
+end18
+run18 gone assets private 46
+assert_exit "f18t asset not in the release: fails loudly" 1 "$(cat "$W/rc")"
+end18
+run18 release badid private 47
+refute_output_grep "f18u an id that is not a number never reaches a URL" "api.github.com" "$W/curl.log"
+assert_exit "f18v ...and the download fails loudly" 1 "$(cat "$W/rc")"
+end18
+# ── Fixtures 18-23 (#636, #321): the target repo when --repo is not passed ──
+# The walk-up stops at a repository boundary (a directory with .git and an IDD
+# configuration file, references/config-protocol.md mechanism 4); when no
+# configuration names github_repo, the origin remote answers (mechanism 5).
+# HOME is a directory outside the fixture so that only the boundary rule, not
+# the $HOME stop, can end the walk.
+export GH_STUB_MODE=empty
+asked() { sed -n 's/.*--repo \([^ ]*\).*/\1/p' "$1" | sort -u | tr '\n' ' '; }
+new_repo() { # dir [origin-url]
+  mkdir -p "$1"; git init -q "$1" >/dev/null 2>&1
+  [ -z "${2:-}" ] || git -C "$1" remote add origin "$2"
+}
+
+# f18: the case of #636. Inner clone under an outer repo; the inner configuration
+# sets only `ci`. The outer github_repo must not be used.
+W="$(mktemp -d)"; W="$(cd "$W" && pwd -P)"; export GH_STUB_LOG="$W/gh.log"
+new_repo "$W/outer" "https://github.com/outer-owner/outer.git"
+mkdir -p "$W/outer/.claude/.idd"; printf '{"github_repo":"outer-owner/outer"}\n' > "$W/outer/.claude/.idd/local.json"
+new_repo "$W/outer/tools/inner" "git@github.com:inner-owner/inner.git"
+mkdir -p "$W/outer/tools/inner/.claude/.idd"; printf '{"ci":{"command":"true"}}\n' > "$W/outer/tools/inner/.claude/.idd/local.json"
+cd "$W/outer/tools/inner"
+HOME="$W/home" bash "$SCRIPT" download 5 > "$W/out.txt" 2> "$W/err.txt"; RC=$?
+assert_exit "f18a inner configuration without github_repo: download exits 0" 0 "$RC"
+assert_eq   "f18b the issue is read from the inner repo's origin, not the outer github_repo" "inner-owner/inner " "$(asked "$GH_STUB_LOG")"
+require     "f18c stderr says the repo came from the origin remote" grep -q 'origin remote: inner-owner/inner' "$W/err.txt"
+# the same with the legacy configuration path
+rm -rf .claude; mkdir -p .claude; printf '{"ci":{"command":"true"}}\n' > .claude/issue-driven-dev.local.json; : > "$GH_STUB_LOG"
+HOME="$W/home" bash "$SCRIPT" check 5 >/dev/null 2>&1
+assert_eq   "f18d legacy configuration path is a boundary too" "inner-owner/inner " "$(asked "$GH_STUB_LOG")"
+cd /; rm -rf "$W"
+
+# f19 (#321): no configuration anywhere, origin names the repo (https and scp forms, with and without .git).
+for url in "https://github.com/solo-owner/solo.git" "git@github.com:solo-owner/solo.git" "https://github.com/solo-owner/solo" "ssh://git@github.com/solo-owner/solo.git/"; do
+  W="$(mktemp -d)"; W="$(cd "$W" && pwd -P)"; export GH_STUB_LOG="$W/gh.log"
+  new_repo "$W/solo" "$url"; mkdir -p "$W/solo/sub/dir"; cd "$W/solo/sub/dir"
+  HOME="$W/home" bash "$SCRIPT" download 6 >/dev/null 2>&1; RC=$?
+  assert_exit "f19a no configuration, origin $url: download exits 0" 0 "$RC"
+  assert_eq   "f19b ...and reads the issue from solo-owner/solo" "solo-owner/solo " "$(asked "$GH_STUB_LOG")"
+  cd /; rm -rf "$W"
+done
+
+# f20: a clone with no configuration of its own under a directory that has one
+# still takes the configuration above it (cascading configuration is unchanged).
+W="$(mktemp -d)"; W="$(cd "$W" && pwd -P)"; export GH_STUB_LOG="$W/gh.log"
+new_repo "$W/outer" "https://github.com/outer-owner/outer.git"
+mkdir -p "$W/outer/.claude/.idd"; printf '{"github_repo":"tracker-owner/tracker"}\n' > "$W/outer/.claude/.idd/local.json"
+new_repo "$W/outer/.claude/worktrees/rest-7" "https://github.com/outer-owner/outer.git"
+cd "$W/outer/.claude/worktrees/rest-7"
+HOME="$W/home" bash "$SCRIPT" download 7 >/dev/null 2>&1
+assert_eq   "f20 a clone without a configuration takes github_repo from the configuration above" "tracker-owner/tracker " "$(asked "$GH_STUB_LOG")"
+cd /; rm -rf "$W"
+
+# f21: a configuration at the boundary that names github_repo wins over origin.
+W="$(mktemp -d)"; W="$(cd "$W" && pwd -P)"; export GH_STUB_LOG="$W/gh.log"
+new_repo "$W/r" "https://github.com/code-owner/code.git"
+mkdir -p "$W/r/.claude/.idd"; printf '{"github_repo":"tracker-owner/tracker"}\n' > "$W/r/.claude/.idd/local.json"
+cd "$W/r"
+HOME="$W/home" bash "$SCRIPT" download 8 >/dev/null 2>&1
+assert_eq   "f21 github_repo in the configuration wins over the origin remote" "tracker-owner/tracker " "$(asked "$GH_STUB_LOG")"
+cd /; rm -rf "$W"
+
+# f22: boundary without github_repo and without a usable origin -> exit 2, nothing asked, no manifest.
+for origin in "" "/srv/git/outer-owner/outer.git" "file:///srv/git/outer-owner/outer.git"; do
+  W="$(mktemp -d)"; W="$(cd "$W" && pwd -P)"; export GH_STUB_LOG="$W/gh.log"; : > "$GH_STUB_LOG"
+  new_repo "$W/outer" "https://github.com/outer-owner/outer.git"
+  mkdir -p "$W/outer/.claude/.idd"; printf '{"github_repo":"outer-owner/outer"}\n' > "$W/outer/.claude/.idd/local.json"
+  new_repo "$W/outer/tools/inner" "$origin"
+  mkdir -p "$W/outer/tools/inner/.claude/.idd"; printf '{"ci":{"command":"true"}}\n' > "$W/outer/tools/inner/.claude/.idd/local.json"
+  cd "$W/outer/tools/inner"
+  HOME="$W/home" bash "$SCRIPT" download 9 > "$W/out.txt" 2> "$W/err.txt"; RC=$?
+  assert_exit "f22a no github_repo and origin [${origin:-none}]: exit 2" 2 "$RC"
+  assert_eq   "f22b ...no repository is asked" "" "$(asked "$GH_STUB_LOG")"
+  require     "f22c ...the message names --repo" grep -q -- '--repo owner/repo' "$W/err.txt"
+  refute      "f22d ...and no manifest is written" test -e ".claude/.idd/attachments/issue-9/_manifest.json"
+  cd /; rm -rf "$W"
+done
+
+# f23: --repo still wins over everything (unchanged).
+W="$(mktemp -d)"; W="$(cd "$W" && pwd -P)"; export GH_STUB_LOG="$W/gh.log"
+new_repo "$W/r" "https://github.com/code-owner/code.git"; cd "$W/r"
+HOME="$W/home" bash "$SCRIPT" download 10 --repo flag-owner/flag >/dev/null 2>&1
+assert_eq   "f23 --repo wins over the origin remote" "flag-owner/flag " "$(asked "$GH_STUB_LOG")"
+cd /; rm -rf "$W"
+unset GH_STUB_LOG
 
 rm -rf "$STUB"
 print_summary
