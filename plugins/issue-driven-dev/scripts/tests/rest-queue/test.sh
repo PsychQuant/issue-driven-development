@@ -1088,7 +1088,12 @@ for var in none GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_D
 done
 new git-location-both 5 9   # #674 verify r1: one answer names both kinds of variable
 ( export GIT_DIR="$T/.git" GIT_CONFIG="$S/some.cfg"; run start --path PR --review no ) > /dev/null 2> "$S/err"; rc=$?
-assert_eq "git location variables (GIT_DIR and GIT_CONFIG): start exits 3 and one line names both" "3|1|1" "$rc|$(grep -c 'GIT_DIR is set in the environment' "$S/err")|$(grep -c 'GIT_CONFIG is set in the environment' "$S/err")"
+assert_eq "git location variables (GIT_DIR and GIT_CONFIG): start exits 3 and one line names both" "3|1" "$rc|$(grep -c 'GIT_DIR is set in the environment.*GIT_CONFIG is set in the environment' "$S/err")"
+assert_true "git location variables (GIT_DIR and GIT_CONFIG): no run state is written" '[ ! -e "$(state_file)" ]'
+( export GIT_CONFIG=; run start --path PR --review no ) > /dev/null 2> "$S/err"; rc=$?
+assert_eq "git location variables (GIT_CONFIG, the empty string): start exits 3 and names it, and no run state is written" "3|1|no" "$rc|$(grep -c 'GIT_CONFIG is set in the environment' "$S/err")|$([ -e "$(state_file)" ] && echo yes || echo no)"
+( export GIT_DIR="$T/.git" GIT_WORK_TREE="$T" GIT_INDEX_FILE="$T/.git/index" GIT_COMMON_DIR="$T/.git" GIT_OBJECT_DIRECTORY="$T/.git/objects" GIT_ALTERNATE_OBJECT_DIRECTORIES="$T/.git/objects" GIT_CONFIG="$S/some.cfg"; run start --path PR --review no ) > /dev/null 2> "$S/err"
+assert_grep "git location variables (all seven): the line is not cut before it says what to do" "then start again" "$(cat "$S/err")"
 
 # spec-example: idd-all-rest / origin names the repository of the run
 for row in "https://github.com/o/r.git 0" "git@github.com:O/R 0" "https://github.com/o/other.git 3" "push 3"; do

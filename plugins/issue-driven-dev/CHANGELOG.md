@@ -20,7 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `GIT_CONFIG` now. The rest-queue and close-stage test suites watch every process the two helpers start while
   they run (an audit hook, `scripts/tests/spawn-audit/sitecustomize.py`) and fail when one is given no environment
   of its own or one that has `GIT_CONFIG`. This covers the paths the suites run as the helpers' own scripts, not a
-  process started without an audit event (`ctypes`, the spawn way of `multiprocessing`).
+  process started without an audit event (`ctypes`, the spawn way of `multiprocessing`), nor an environment that
+  `start` copied before its first process (#674).
 
 - **`/idd-all` without an issue does not begin a run while `GIT_CONFIG` is set (#674).** `git config` reads and writes
   the file it names instead of the repository's own, and the steps of an issue's pipeline run git in the session's
