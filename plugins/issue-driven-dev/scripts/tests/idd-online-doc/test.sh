@@ -21,6 +21,8 @@
 # spec-example: idd-online / what the check of the directory of git prints
 # spec-example: idd-online / where the plugin's checkout must stand
 # spec-example: idd-online / which compiled files a script of the plugin loads
+# spec-example: idd-online / what the line for the attachment directory prints
+# spec-example: idd-online / whether the plugin's checkout moved since the run started
 #
 # Nothing loads this file: people save it as their own skill. What it copies from the plugin (the branch name, the pull
 # request text, the paths and the Diagnosis sections) can therefore drift without anyone seeing it. This suite takes the
@@ -409,7 +411,11 @@ assert_eq "such a file written during the round does" "checkouts: changed" "$(ch
 assert_eq "a marked file of the plugin whose text changed during the round does" "checkouts: changed" "$(checkouts m 'echo two > "$pl/scripts/f"' 'git -C "$pl" update-index --assume-unchanged scripts/f')"
 assert_eq "a mark taken off during the round does" "checkouts: changed" "$(checkouts n 'git -C "$t" update-index --no-skip-worktree scripts/f' 'git -C "$t" update-index --skip-worktree scripts/f')"
 assert_eq "marks that were never recorded do" "checkouts: changed" "$(checkouts o 'FLAGS=')"
-assert_true "the file says what the line does not look at, and that a changed checkout is put to the user" 'grep -qF "被忽略的檔與 \`.git/\` 底下的東西它也不查" "$DOC" && grep -qF "不自己還原" "$DOC" && grep -qF "不是有沒有" "$DOC"'
+assert_eq "a hook written below the directory of git of the target" "checkouts: changed" "$(checkouts p 'printf "#!/bin/sh\\n" > "$t/.git/hooks/pre-commit"')"
+assert_eq "a setting added to the plugin's checkout" "checkouts: changed" "$(checkouts q 'git -C "$pl" config --local core.hooksPath /somewhere')"
+assert_eq "an attributes file written below the directory of git of the target" "checkouts: changed" "$(checkouts r 'mkdir -p "$t/.git/info"; echo "* filter=x" > "$t/.git/info/attributes"')"
+assert_eq "a clone a reviewer made of the target, as the fixed rules allow, changes nothing" "checkouts: unchanged" "$(checkouts s 'git clone -q "$t" "$W/chk-s/clone"')"
+assert_true "the file says what the line does not look at, and that a changed checkout is put to the user" 'grep -qF "被忽略的檔它不查" "$DOC" && grep -qF "其他的（物件、ref、index）不查" "$DOC" && grep -qF "不自己還原" "$DOC" && grep -qF "不是有沒有" "$DOC"'
 assert_true "the commit of the plugin's checkout is recorded when the round is frozen" 'grep -qF "PLUGIN_HEAD=\$(git -C \"\$CLAUDE_PLUGIN_ROOT\" rev-parse HEAD)" "$DOC"'
 
 # ── the reviewers line and the Engine line the file tells the report to carry ──
@@ -578,6 +584,26 @@ assert_true "it says what a check of 1 comes to in the report, and what an issue
 assert_true "it says the directory goes out with the push, and that private attachments may not be fetched in the cloud" 'grep -qF "會隨 push 公開" "$DOC" && grep -qF "私有 repo 的附件" "$DOC"'
 assert_eq "the earlier rule, that attachments are only listed, is gone" "0 0" "$(grep -cF "內容沒有讀" "$DOC") $(grep -cF "那些網址來自 issue 的文字" "$DOC")"
 assert_true "the table of differences says the attachment script reads over REST now" 'grep -qF "它從 #416 起用 REST 讀 issue" "$DOC"'
+# the attachment directory when a run stops before it implements: the file's own line, on a repository made here
+att_dir=$(grep -m1 -F 'echo "attachments dir: to commit"' "$DOC" | sed 's/^ *//')
+assert_true "the line that looks at the attachment directory before a run stops was found" '[ -n "$att_dir" ]'
+attdir() { # what happens in a repository made here → what the line prints
+  ( CWD="$W/ad-$1"; N=1; git_fixture_init "$CWD" -b main && git -C "$CWD" commit -q --allow-empty -m one
+    [ -n "$att_dir" ] || exit 0
+    eval "$2" > /dev/null 2>&1; eval "$att_dir" 2> /dev/null )
+}
+mk_manifest='mkdir -p "$CWD/.claude/.idd/attachments/issue-1" && echo "{}" > "$CWD/.claude/.idd/attachments/issue-1/_manifest.json"'
+assert_eq "no attachment directory" "attachments dir: nothing to commit" "$(attdir a ':')"
+assert_eq "the manifest the download wrote, not committed yet" "attachments dir: to commit" "$(attdir b "$mk_manifest")"
+assert_eq "the same once it is committed" "attachments dir: nothing to commit" "$(attdir c "$mk_manifest"' && git -C "$CWD" add -A && git -C "$CWD" commit -q -m two')"
+assert_eq "a committed manifest that the download wrote again with another content" "attachments dir: to commit" "$(attdir d "$mk_manifest"' && git -C "$CWD" add -A && git -C "$CWD" commit -q -m two && echo "{\"a\": 1}" > "$CWD/.claude/.idd/attachments/issue-1/_manifest.json"')"
+assert_eq "a file of another issue does not count" "attachments dir: nothing to commit" "$(attdir e 'mkdir -p "$CWD/.claude/.idd/attachments/issue-2" && echo x > "$CWD/.claude/.idd/attachments/issue-2/f"')"
+assert_eq "a directory the repository ignores" "attachments dir: nothing to commit" "$(attdir f 'echo ".claude/" > "$CWD/.gitignore" && git -C "$CWD" add -A && git -C "$CWD" commit -q -m two && '"$mk_manifest")"
+assert_eq "a checkout that cannot be read" "attachments dir: not read" "$( [ -z "$att_dir" ] || { CWD="$W/no-such-checkout"; N=1; eval "$att_dir" 2> /dev/null; } )"
+assert_true "the file says which commit carries the directory, and what a run that stops before it does" 'grep -qF "第 3 節的第一個 commit 把它一起加進去" "$DOC" && grep -qF "chore: record the attachment manifest (#N)" "$DOC" && grep -qF "branch 留在本機、不 push" "$DOC"'
+assert_true "it says an attachment git treats as binary is a doubt of the privacy check of the commits" 'grep -qF "當成 binary 的檔" "$DOC"'
+assert_true "it says the download reads every comment whoever wrote it, and what that means for the list" 'grep -qF "不分作者" "$DOC" && grep -qF "算「先看清單」第 3 項成立" "$DOC" && grep -qF "抓到了附件時" "$DOC"'
+assert_eq "the sentence that said the list already holds such a run back is gone" "0" "$(grep -cF '本來就擋住 A 與 B' "$DOC")"
 
 # ── writing the spec here: the link the file makes is the spectra the preflight looks for ──
 link_cmd=$(grep -m1 -F 'mkdir -p "$SPXA_DIR/bin"' "$DOC" | sed 's/^ *//')
@@ -645,7 +671,8 @@ assert_true "the run follows the copy that was loaded, and the report says the t
 assert_eq "the file no longer says to follow the copy of the checkout" "0" "$(grep -c '照 checkout 的那一份做' "$DOC")"
 
 # ── the two issue files: the file's own line, with gh replaced by a file ──
-iss_cmd=$(grep -m1 -F '> "$VERIFY_DIR/issue.md" && [ -s "$VERIFY_DIR/issue.md" ]' "$DOC" | sed 's/^ *//')
+iss_cmd=$(awk 'index($0, "> \"$VERIFY_DIR/issue.md\" && [ -s \"$VERIFY_DIR/issue.md\" ]"){f=1} f{print} f&&/^PY$/{exit}' "$DOC")
+assert_true "the command ends where its Python text ends" '[ "$(printf "%s\n" "$iss_cmd" | tail -1)" = PY ]'
 assert_true "the command that makes the issue files was found" '[ -n "$iss_cmd" ]'
 issue_files() { # the issue as JSON, or nothing for an issue that cannot be read → what the line printed
   ( VERIFY_DIR="$W/iss-$1/v"; BLIND_DIR="$W/iss-$1/b"; GITHUB_REPO=o/r; N=1; mkdir -p "$VERIFY_DIR" "$BLIND_DIR"
@@ -662,6 +689,21 @@ assert_eq "an issue that cannot be read: the line says the files were not made" 
 fenced='## Problem\n\nwrite it like this:\n\n```markdown\n## Current Status\nan example\n```\n\nTHE-TEXT-AFTER-THE-EXAMPLE\n\n~~~\n```\n## Current Status\n~~~\n\nTHE-SECOND-TEXT\n\n---\n## Current Status\n\n### Key Decisions\n- THE-DECISION-OF-THE-PLAN\n'
 issue_files e "{\"title\":\"t\",\"body\":\"$fenced\"}" > /dev/null
 assert_eq "a status heading inside a code fence does not cut the blind seat's file; the one outside does" "1 1 0" "$(grep -c 'THE-TEXT-AFTER-THE-EXAMPLE' "$W/iss-e/b/issue.md") $(grep -c 'THE-SECOND-TEXT' "$W/iss-e/b/issue.md") $(grep -c 'THE-DECISION-OF-THE-PLAN' "$W/iss-e/b/issue.md")"
+assert_eq "the rule above the status block goes with it" "0" "$(grep -c '^---$' "$W/iss-a/b/issue.md")"
+block='\n\n---\n## Current Status\n\n### Key Decisions\n- THE-DECISION-OF-THE-PLAN\n'
+blind() { # name, body → what the line printed | lines of the blind file with the text after the example | with the decision of the plan
+  local out; out=$(issue_files "$1" "{\"title\":\"t\",\"body\":\"$2\"}")
+  echo "$out | $(grep -c 'THE-TEXT-AFTER' "$W/iss-$1/b/issue.md" 2> /dev/null) | $(grep -c 'THE-DECISION-OF-THE-PLAN' "$W/iss-$1/b/issue.md" 2> /dev/null)"
+}
+assert_eq "a fence of four backticks that holds a line of three: the heading inside it does not count" " | 1 | 0" "$(blind f "## Problem\n\n\`\`\`\`markdown\n\`\`\`\n## Current Status\n\`\`\`\`\n\nTHE-TEXT-AFTER$block")"
+assert_eq "a line that opens a fence, inside a fence, does not close it" " | 1 | 0" "$(blind g "## Problem\n\n\`\`\`bash\n\`\`\`bash\n## Current Status\n\`\`\`\n\nTHE-TEXT-AFTER$block")"
+assert_eq "a heading inside an HTML comment does not count" " | 1 | 0" "$(blind h "## Problem\n\n<!--\n## Current Status\n-->\n\nTHE-TEXT-AFTER$block")"
+assert_eq "a heading with more words is not the block of the run: the block after it is cut" " | 1 | 0" "$(blind i "## Problem\n\n## Current Status (what the page shows today)\n\nTHE-TEXT-AFTER$block")"
+NOT_CUT='blind issue file: status block not cut'
+assert_eq "two such headings: the run would not replace either, so nothing is cut and the line says so" "$NOT_CUT | 1 | 1" "$(blind j "## Problem\n\n## Current Status\n\nTHE-TEXT-AFTER$block")"
+assert_eq "a heading after the block: the same" "$NOT_CUT | 1 | 1" "$(blind k "## Problem\n\nTHE-TEXT-AFTER$block\n## Notes\n\nmore\n")"
+assert_eq "a deeper heading after the block is part of it" " | 1 | 0" "$(blind l "## Problem\n\nTHE-TEXT-AFTER$block\n### Blocking\n\nnone\n")"
+assert_true "the file says what the line cuts, and what the report says when it printed that nothing was cut" 'grep -qF "和「Current Status 怎麼換」第 (2) 種是同一個條件" "$DOC" && grep -qF "盲驗拿到的是整份本文" "$DOC"'
 assert_true "the file says why the blind seat does not get the status block, and what an unreadable issue comes to" 'grep -qF "給了就不盲了" "$DOC" && grep -qF "三次都不行就不派 reviewer" "$DOC"'
 
 # ── the rules that have no command: the words the file must keep ──
@@ -727,11 +769,21 @@ assert_true "a tree that changed during the round is put to the user, not restor
 assert_true "from round 2 on the lens seats and the Devil's Advocate get the rows of the round before, and the blind seat does not" 'grep -qF "previous-findings.md" "$DOC" && grep -qF "盲驗不給" "$DOC"'
 assert_true "the plan of a fix round names every requirement it adds or modifies" 'grep -qF "列出這一輪新增或修改的每一條 requirement" "$DOC"'
 
+# fix round 5
+assert_eq "the item on closing reads as it does on main: the sentence a fix round added without a requirement is gone" "1 0" "$(grep -cxF -- '- **不自己做，也不提議代做，交給使用者**：合併 PR、關 issue、`/idd-close` 的 Closing Summary、刪 branch、release、任何 `--force`。只有一個例外：PR 合併之後，他自己在對話裡說要你結案，才照 `skills/idd-close/SKILL.md` 做（它的 gate 要求 PR 已合併、checklist 沒有未勾的項目）。' "$DOC") $(grep -cF 'not ported' "$DOC")"
+assert_true "the report says what its line about never closing speaks of" 'grep -qF "說的是這一次 run" "$DOC"'
+assert_true "the table of differences names the push on stop of the plugin's cloud run, which is not done here" 'grep -qF "keep-commits.sh" "$DOC"'
+assert_true "the guide to the commands says which comments wait for approval" 'grep -qF "the Implementation Plan of the Plan tier and of a fix round wait for approval" "$PLUGIN/../../docs/commands.md"'
+assert_true "with the scope Blocking the pull request says how many In-scope fix rows were left" 'grep -qF "In-scope fix finding(s) were left unfixed: this run fixed Blocking findings only." "$DOC" && grep -qF "\`gate.json\` 的 \`in_scope\`" "$DOC"'
+assert_true "a report of an earlier round that was edited is named where its rows would stand, and the run goes on" 'grep -qF "report edited after it was posted, not included" "$DOC" && grep -qF "不因此停下" "$DOC"'
+assert_true "the file says what happens when the user does not approve the plan of a fix round" 'grep -qF "改到他核准為止" "$DOC" && grep -qF "他說不要修" "$DOC"'
+
 # ── the directory of git after a spectra command: the file's own line, on a repository made here ──
 gd_cmd=$(grep -m1 -F -- '--git-common-dir' "$DOC" | sed 's/^ *//')
 assert_true "the line that records and checks the directory of git was found" '[ -n "$gd_cmd" ]'
-gitdir() { # what happens after the state was recorded → what the line prints then
+gitdir() { # what happens after the state was recorded [what was there before] → what the line prints then
   ( CWD="$W/gd-$1"; git_fixture_init "$CWD" -b main && git -C "$CWD" commit -q --allow-empty -m one
+    cp "$GIT_CONFIG_GLOBAL" "$W/gd-$1.gitconfig"; export GIT_CONFIG_GLOBAL="$W/gd-$1.gitconfig"; eval "${3:-:}" > /dev/null 2>&1
     GIT_STATE=; first=$(eval "$gd_cmd" 2> /dev/null); GIT_STATE=${first#GIT_STATE=}
     [ "$first" != "$GIT_STATE" ] || { echo "nothing was recorded"; exit 0; }
     eval "$2" > /dev/null 2>&1; eval "$gd_cmd" 2> /dev/null )
@@ -741,6 +793,11 @@ assert_eq "a commit, and the line of the file that hides spxa's directory" "git 
 assert_eq "a hook was written" "git dir: changed" "$(gitdir c 'printf "#!/bin/sh\\n" > "$CWD/.git/hooks/pre-commit"')"
 assert_eq "a setting was added" "git dir: changed" "$(gitdir d 'git -C "$CWD" config --local core.hooksPath /somewhere')"
 assert_eq "an attributes file was written" "git dir: changed" "$(gitdir e 'echo "* filter=x" > "$CWD/.git/info/attributes"')"
+assert_eq "a setting of the user was added, outside the checkout" "git dir: changed" "$(gitdir f 'git config --global core.hooksPath /somewhere')"
+assert_eq "another setting of the user changed its value" "git dir: changed" "$(gitdir g 'git config --global user.name another')"
+assert_eq "a file written into the directory core.hooksPath names" "git dir: changed" "$(gitdir h 'echo x > "$W/gd-h.hooks/pre-commit"' 'mkdir -p "$W/gd-h.hooks"; git config --global core.hooksPath "$W/gd-h.hooks"')"
+assert_eq "that directory left alone" "git dir: unchanged" "$(gitdir i ':' 'mkdir -p "$W/gd-i.hooks"; echo x > "$W/gd-i.hooks/pre-commit"; git config --global core.hooksPath "$W/gd-i.hooks"')"
+assert_true "the file says what the line still does not see" 'grep -qF "環境變數（\`GIT_CONFIG_*\` 這一類）不在裡面" "$DOC"'
 assert_eq "the checkout cannot be read" "git dir: not read" "$(CWD="$W/no-such-checkout"; GIT_STATE=x; eval "$gd_cmd" 2> /dev/null)"
 assert_true "the file says when the line is run and that no other git command comes first" 'grep -qF "任何別的 git 指令之前先跑它" "$DOC" && grep -qF "印別的就停" "$DOC"'
 assert_eq "the file no longer says the directory of git is not covered" "0" "$(grep -c '這一項檢查不涵蓋它們' "$DOC")"
@@ -754,13 +811,32 @@ plugin_at() { # what happens first → what the line prints. up: the repository,
     git clone -q "$up" "$cl" 2> /dev/null; export CLAUDE_PLUGIN_ROOT="$cl/plugins/issue-driven-dev"
     eval "$2" > /dev/null 2>&1; eval "$pm_cmd" 2> /dev/null )
 }
-NOT_AT='plugin checkout: not at origin/main, or not fetched'
 assert_eq "a clone nobody touched" "plugin checkout: at origin/main" "$(plugin_at a ':')"
-assert_eq "the repository moved on since the clone: only a fetch shows it" "$NOT_AT" "$(plugin_at b 'echo two > "$up/plugins/issue-driven-dev/f"; git -C "$up" commit -q -am two')"
-assert_eq "the repository cannot be reached" "$NOT_AT" "$(plugin_at c 'git -C "$cl" remote set-url origin "$W/pm-c/nowhere"')"
-assert_eq "a file of the clone changed" "$NOT_AT" "$(plugin_at d 'echo two > "$cl/plugins/issue-driven-dev/f"')"
-assert_eq "a commit that is only in the clone" "$NOT_AT" "$(plugin_at e 'git -C "$cl" commit -q --allow-empty -m local')"
-assert_true "the file says the checkout is moved only at the start of a run" 'grep -qF "之後不再移動這份 checkout" "$DOC"'
+assert_eq "the repository moved on since the clone: only a fetch shows it" "plugin checkout: behind origin/main" "$(plugin_at b 'echo two > "$up/plugins/issue-driven-dev/f"; git -C "$up" commit -q -am two')"
+assert_eq "the repository cannot be reached" "plugin checkout: not fetched" "$(plugin_at c 'git -C "$cl" remote set-url origin "$W/pm-c/nowhere"')"
+assert_eq "a file of the clone changed" "plugin checkout: not clean" "$(plugin_at d 'echo two > "$cl/plugins/issue-driven-dev/f"')"
+assert_eq "a commit that is only in the clone" "plugin checkout: not at origin/main" "$(plugin_at e 'git -C "$cl" commit -q --allow-empty -m local')"
+assert_eq "behind and with a changed file: it is not moved" "plugin checkout: not clean" "$(plugin_at f 'echo two > "$up/plugins/issue-driven-dev/f"; git -C "$up" commit -q -am two; echo three > "$cl/plugins/issue-driven-dev/f"')"
+assert_eq "behind and moved up the way the file says" "plugin checkout: at origin/main" "$(plugin_at g 'echo two > "$up/plugins/issue-driven-dev/f"; git -C "$up" commit -q -am two; git -C "$cl" fetch -q origin main; git -C "$cl" merge -q --ff-only origin/main')"
+assert_true "the file says the checkout is moved only at the start of a run, and only when it is behind" 'grep -qF "之後不再移動這份 checkout" "$DOC" && grep -qF "只有印 \`plugin checkout: behind origin/main\` 時才移動" "$DOC"'
+assert_eq "the line no longer gives one answer for three cases" "0" "$(grep -cF 'not at origin/main, or not fetched' "$DOC")"
+
+# ── the plugin's checkout stays where it stood when the run started: the file's two lines, on a repository made here (row 12) ──
+ph_rec=$(grep -m1 -F 'rev-parse HEAD > "$RUN_DIR/plugin-head"' "$DOC" | sed 's/^ *//')
+ph_cmp=$(grep -m1 -F 'echo "plugin checkout: moved since the run started"' "$DOC" | sed 's/^ *//')
+assert_true "the line that records where the plugin's checkout stands when the run starts was found" '[ -n "$ph_rec" ]'
+assert_true "the line that compares it when a round is frozen was found" '[ -n "$ph_cmp" ]'
+moved() { # what happens between the start of the run and the round → what the line of the round prints
+  ( RUN_DIR="$W/mv-$1/run"; pl="$W/mv-$1/pl"; mkdir -p "$RUN_DIR"; [ -n "$ph_rec" ] && [ -n "$ph_cmp" ] || exit 0
+    git_fixture_init "$pl" -b main && git -C "$pl" commit -q --allow-empty -m one; export CLAUDE_PLUGIN_ROOT="$pl"
+    eval "$ph_rec" 2> /dev/null; eval "$2" > /dev/null 2>&1; eval "$ph_cmp" 2> /dev/null; echo "PLUGIN_HEAD=${PLUGIN_HEAD:+set}" )
+}
+assert_eq "a checkout nobody moved, and the round has its commit recorded" "plugin checkout: where the run started
+PLUGIN_HEAD=set" "$(moved a ':')"
+assert_eq "a checkout that moved to another commit between two rounds" "plugin checkout: moved since the run started" "$(moved b 'git -C "$pl" commit -q --allow-empty -m two' | head -1)"
+assert_eq "the record of the start is gone" "plugin checkout: moved since the run started" "$(moved c 'rm "$RUN_DIR/plugin-head"' | head -1)"
+assert_eq "the checkout cannot be read" "plugin checkout: moved since the run started" "$(moved d 'CLAUDE_PLUGIN_ROOT="$W/nowhere"' | head -1)"
+assert_true "the file says the run stops when the line prints that the checkout moved" 'grep -qF "同一個 run 的每一輪要用同一份 gate 與停止規則來判" "$DOC"'
 
 # ── compiled files left in the plugin's checkout: the file's own line, then the plugin's close-stage.py ──
 py_env=$(grep -m1 -F 'PYTHONPYCACHEPREFIX=' "$DOC" | sed 's/^ *//')

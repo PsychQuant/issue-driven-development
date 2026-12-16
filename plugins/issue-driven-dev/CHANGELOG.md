@@ -77,8 +77,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a fix round lists every requirement the round adds or modifies, the earlier fixes it undoes and the behaviour it
   adds that the issue did not ask for; it waits for the user's approval unless the user said in the session to post
   directly. A round that stopped for a security finding leaves a mark the decision and ready-to-merge commands refuse
-  to pass. The plugin's checkout must stand at its `origin/main`, the checkouts are compared by the hash of their git
-  directory as well, and the helpers run with compiled files kept out of the plugin's checkout. The read-back also
+  to pass. The plugin's checkout must stand at its `origin/main` when the run starts (the line that checks it
+  prints one answer for each case, and only a checkout that is behind is moved) and must not move during the run.
+  Before the findings of a round are merged, one line compares HEAD, the working tree, the files marked so that git
+  does not look at them, and the settings, hooks and attributes below `.git/` of both checkouts with what was
+  recorded when the round was frozen; another line, run around every `spectra` command, compares those files of the
+  target's `.git/`, every setting git lists with its origin, and the directory `core.hooksPath` names. Neither looks
+  at ignored files, objects, refs or the index. The helpers run with compiled files kept out of the plugin's
+  checkout. The read-back also
   checks that the report was posted by the account the session acts as. An issue that carries reports of an earlier run while the remote has no branch
   stops the run. The file gives a command that compares the copy that was loaded with the repository's copy; the run
   follows the loaded copy and the report says when the two differ. People who saved an earlier copy as their own skill
