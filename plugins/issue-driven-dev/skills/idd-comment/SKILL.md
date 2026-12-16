@@ -754,7 +754,7 @@ HTML comment 在 GitHub 不渲染，但可 parse：
 - **任何 @xxx 必走 collaborator API**（v2.32.0+）：禁止從訓練記憶 / 聊天歷史 / git log 推測 handle。違反 = 通知錯人，不可逆。詳見 [`rules/tagging-collaborators.md`](../../rules/tagging-collaborators.md)。
 - **reply 是 closing summary 的加項**（v2.100.0+）：不取代 closing summary / verify report / 任何 audit-facing 產出；close gate 不接受 reply 作為 closing summary 替代。
 - **reply 的錨定先於 calibration**（v2.100.0+）：R1–R3 錨定完成後才進 R4 calibration；calibration 不得改動錨定事實（見 Reply drafting pipeline R5）。
-- **Spectra context 不可靜默忽略**（v2.32.0+）：Step 0.7 判定 `SPECTRA_BRIDGE_ACTIVE=1` 時必須印 resume prompt。使用者要不要回去 spectra 是他的事，但 skill 不能讓 context 默默掉地。這個判定只看 Step 0.7 的三個訊號，不從對話推斷（#525）。
+- **Spectra context 不可靜默忽略**（v2.32.0+）：Step 0.7 判定 `SPECTRA_BRIDGE_ACTIVE=1` 時必須印 resume prompt。使用者要不要回去 spectra 是他的事，但 skill 不能讓 context 默默掉地。這個判定只看 Step 0.7 的三個訊號，不從對話推斷（#525）。例外：主題是空的（`SPECTRA_TOPIC` 沒有值）時不印 resume prompt、不寫 bookmark，只印一行提示使用者帶 `--resume-spectra` 重跑（#524，`rules/spectra-bridge.md`）。
 
 ## 與其他 idd-* skill 的關係
 

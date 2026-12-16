@@ -25,7 +25,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   listing followed without punctuation by a remark about something else is caught; only the whole words `change`
   and `changes` are mentions, so `changed` and `changelog` no longer are; and rows for the two right brackets were
   added. The rule and `idd-comment` say that the user gives `--resume-spectra`, and that the model running the skill
-  does not add it from the conversation.
+  does not add it from the conversation. A negation cancels only the mention it follows, so a
+  clause that lists open changes and then says that another change does not count is a listing; the English words
+  are matched in any letter case (`CHANGES` too). The bracket cut points no longer change any answer on their own,
+  since punctuation between a mention and its negation already keeps it from negating; the spec says so. The rule
+  of `idd-comment` that a spectra context must not be ignored silently states the exception of
+  `rules/spectra-bridge.md`: with an empty topic no resume prompt is printed, only the line about running again
+  with `--resume-spectra`.
 
 - **`GIT_CONFIG` in the environment no longer moves the git config writes of `rest-queue.py` and `close-stage.py`
   (#667).** A run over all open issues does not start with it set (#674, below). `git config` takes

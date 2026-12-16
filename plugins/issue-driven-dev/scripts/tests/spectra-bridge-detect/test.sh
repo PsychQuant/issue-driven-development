@@ -76,21 +76,24 @@ assert_eq "八列都沒有呼叫 spectra" "" "$(cat "$W/calls.log")"
 # lists_open_changes <sentence> → succeeds when the sentence lists open changes as a signal, by the four steps of
 # the Example. The sentence is cut with the shell's own substitution and the patterns are plain alternations: a
 # bracket expression holding CJK punctuation would match single bytes under LC_ALL=C.
-# Step 2: change / changes as whole words (not changed, changelog). Step 3: the remark phrase refers back to the
-# mention — only spaces and the words in, the, repository, are may stand between them (#525 verify round 2).
-MENTION_WORD='(^|[^A-Za-z])[Cc]hanges?|變更|提案|spectra list|[Ii]n-flight'
-MENTION="(^|[^A-Za-z])[Cc]hanges?([^A-Za-z]|\$)|變更|提案|spectra list|[Ii]n-flight"
+# English words match in any letter case: the sentence is lowercased first (ASCII only; CJK is left as it is).
+# Step 2: change / changes as whole words (not changed, changelog). Step 3: a negation phrase cancels only the
+# mention it follows, and only when nothing but spaces and the words in, the, repository, are stand between them
+# (#525 verify round 2 and the review of the carried branch). Step 4: a mention left over lists the signal.
+MENTION_WORD='(^|[^a-z])changes?|變更|提案|spectra list|in-flight'
+MENTION="(^|[^a-z])changes?([^a-z]|\$)|變更|提案|spectra list|in-flight"
 BETWEEN='( +(in|the|repository|are))* *'
 REMARK="不算|不是訊號|not a signal|not signals|do not count|does not count|don't count|not counted"
 lists_open_changes() {
-  local s="$1" sep nl='
+  local s sep nl='
 '
+  s=$(printf '%s' "$1" | tr 'A-Z' 'a-z')
   for sep in '(' ')' '（' '）' ',' '，' '、' ';' '；' '。' '. '; do s=${s//$sep/$nl}; done            # step 1: clauses
-  printf '%s\n' "$s" | grep -E -- "$MENTION" | grep -Ev -- "($MENTION_WORD)$BETWEEN($REMARK)" | grep -q .   # steps 2 to 4
+  printf '%s\n' "$s" | sed -E "s/($MENTION_WORD)$BETWEEN($REMARK)/ <negated> /g" | grep -Eq -- "$MENTION"   # steps 2 to 4
 }
 assert_file_exists "讀得到 capability 的規格" "$SPEC"
 WORDING_ROWS=$(awk '/^##### Example: which wordings list open changes as a signal$/{f=1; next} f && /^#/{exit} f && /^\| /' "$SPEC" 2>/dev/null | sed '1,2d')
-assert_eq "規格裡這個 Example 的表有 35 列" "35" "$(printf '%s\n' "$WORDING_ROWS" | grep -c .)"
+assert_eq "規格裡這個 Example 的表有 38 列" "38" "$(printf '%s\n' "$WORDING_ROWS" | grep -c .)"
 ROW_NO=0
 while IFS= read -r row; do
   [ -n "$row" ] || continue
@@ -108,7 +111,7 @@ EOF
 # A table row may not mention open changes at all; a sentence may, as long as it only says they do not count.
 RULE_ROWS=$(awk '/^## Detection/{f=1; next} f && /^## /{exit} f && /^\|/' "$RULE")
 assert_true "規則的偵測表抽得出來" '[ "$(printf "%s\n" "$RULE_ROWS" | grep -c .)" -ge 4 ]'
-refute_grep_re "規則的偵測表沒有任何一列提到 Spectra change" "$MENTION" "$RULE_ROWS"
+refute_grep_re "規則的偵測表沒有任何一列提到 Spectra change" "$MENTION" "$(printf '%s' "$RULE_ROWS" | tr 'A-Z' 'a-z')"
 assert_grep "規則的偵測表寫的是 bridge 檔的 active_spectra_session" 'active_spectra_session' "$RULE_ROWS"
 
 TASK_LINE=$(grep -F 'name="detect_spectra_context"' "$SKILL")
@@ -157,5 +160,7 @@ IRON=$(grep -F -- 'Spectra context 不可靜默忽略' "$SKILL")
 assert_eq "idd-comment 只有一條「Spectra context 不可靜默忽略」" "1" "$(printf '%s\n' "$IRON" | grep -c .)"
 assert_grep "那一條以 SPECTRA_BRIDGE_ACTIVE=1 為準" 'SPECTRA_BRIDGE_ACTIVE=1' "$IRON"
 assert_grep "那一條寫明不從對話推斷" '不從對話推斷' "$IRON"
+assert_grep "那一條寫明主題是空的時的例外" '主題是空的' "$IRON"
+assert_grep "那一條寫明主題是空的時不印 resume prompt" '不印 resume prompt' "$IRON"
 
 print_summary "spectra-bridge-detect"
