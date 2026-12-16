@@ -326,9 +326,10 @@ BODY=$(gh api "repos/$GITHUB_REPO/issues/$NUMBER" --jq '.body // ""') \
   || { echo "✗ idd-update Step 5: could not read the body of #$NUMBER (gh's message above) — body not changed" >&2; exit 1; }
 # The body is read as CommonMark by scripts/lib/current_status_splice.py (the parser the plugin pins): the anchor is the first
 # level-2 heading `Current Status`; what is above it is kept verbatim, joined with one blank line (#413). When the joined
-# block would not be such a heading of its own (the body ends inside a code block or an HTML comment), nothing is written.
+# block would not be such a heading of its own, or the kept part has HTML or a lone CR (where GitHub ends an HTML block
+# cannot be told from CommonMark), nothing is written: IDD writes no HTML into a body, so this stops only on bodies a person edited.
 if ! UPDATED_BODY=$(printf '%s\n' "$BODY" | IDD_NEW_STATUS="$NEW_STATUS" python3 "${CLAUDE_PLUGIN_ROOT}/scripts/lib/current_status_splice.py"); then
-  echo "✗ idd-update Step 5: the Current Status block could not be joined to the body of #$NUMBER (the reason is above; a code block or an HTML comment the body leaves open is the usual one) — body not changed" >&2
+  echo "✗ idd-update Step 5: the Current Status block could not be joined to the body of #$NUMBER (the reason is above: a code block or an HTML comment the body leaves open, HTML above Current Status, or a lone carriage return) — body not changed; a person looks at the body" >&2
   exit 1
 fi
 # Send in this same call — UPDATED_BODY does not survive into another Bash call (#414).

@@ -35,8 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   missing, so a body lost between Bash calls can no longer overwrite the issue with the status alone. The
   body is read with the CommonMark parser the plugin pins (markdown-it-py, `scripts/lib/current_status_splice.py`):
   a heading in a code block, an HTML block or an HTML comment is not the anchor. When the body ends inside a code
-  block or a comment that is not closed, nothing is written and the reason is printed, since a block joined there
-  would not be a heading. The new idd-update-splice suite runs the block out of SKILL.md and parses the result
+  block or a comment that is not closed, when the part kept has an HTML block or a comment (GitHub's rendering of
+  `<details>` does not end where CommonMark's block does), or when it has a carriage return outside CRLF, nothing is
+  written and the reason is printed: the body is left for a person, never cut. The new idd-update-splice suite runs the block out of SKILL.md and parses the result
   with the same parser.
 
 - **`GIT_CONFIG` in the environment no longer moves the git config writes of `rest-queue.py` and `close-stage.py`

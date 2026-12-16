@@ -10,7 +10,8 @@ not with a pattern of lines: a heading in a code block, an HTML block or an HTML
 ways to write one are many (#413 verify). The anchor is the first level-2 heading whose text is `Current Status`.
 What stands above it is kept verbatim, without the blank lines and the thematic break right above it; without an
 anchor the whole body is kept. The two are joined with one blank line, so the last line of the body never becomes a
-setext heading. The result is parsed again, and it is written only when the joined block is a level-2 heading
+setext heading. A body with a carriage return outside CRLF, or with an HTML block in the part that is kept, is not
+changed at all: where GitHub ends such a block cannot be told from CommonMark. The result is parsed again, and it is written only when the joined block is a level-2 heading
 `Current Status` of its own, the only one, at the line where it was joined: otherwise (the body ends inside a code
 block or an HTML comment, for example) nothing is printed.
 
@@ -54,6 +55,12 @@ def main():
         print("current_status_splice: markdown-it-py is not installed (scripts/requirements-egress.txt)", file=sys.stderr)
         return 4
     body = sys.stdin.read()
+    if "\r" in body.replace("\r\n", ""):
+        # a CR that is not part of CRLF: the parser counts it as a line break and the lines below do not, so the two
+        # would disagree on where the anchor is (#413 verify). Nothing is written; a person looks at the body.
+        print("current_status_splice: the body has a carriage return that is not part of a CRLF line break — body not "
+              "changed; a person looks at it", file=sys.stderr)
+        return 3
     lines = body.split("\n")
     if lines and lines[-1] == "":
         lines.pop()   # the newline printf added
@@ -75,6 +82,13 @@ def main():
     while m > 0 and blank(plain[m - 1]):
         m -= 1
     head = lines[:m]
+    # HTML (<details>, <div>, a comment) in the part that is kept: GitHub's rendering of it does not follow CommonMark's
+    # blocks (a blank line ends an html_block, not the <details> GitHub shows), so where it ends cannot be told here.
+    # Nothing is written then: IDD writes no HTML into a body, and a person looks at one that has it (#413 verify).
+    if any(tok.type == "html_block" and tok.map and tok.map[0] < m for tok in tokens):
+        print("current_status_splice: the part of the body above Current Status has an HTML block (<details>, <div>, a "
+              "comment) — body not changed, since where it ends cannot be told; a person looks at it", file=sys.stderr)
+        return 3
     status_lines = status.rstrip("\n").split("\n")
     result = head + ([""] if head else []) + status_lines
     at = [line for line, tag in headings(parse("\n".join(l[:-1] if l.endswith("\r") else l for l in result))) if tag == "h2"]
