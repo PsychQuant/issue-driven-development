@@ -95,20 +95,34 @@ git_fixture_place() { # path that may not exist yet → FIXTURE_PLACE: the same 
 }
 
 git_fixture_init() { # directory under the sandbox root (made when missing), then init options
-  local fixture_path fixture_bare="" fixture_separate="" fixture_arg FIXTURE_PLACE=""
+  local fixture_path fixture_bare="" fixture_separate="" fixture_value="" fixture_arg FIXTURE_PLACE=""
   { [ "$#" -ge 1 ] && [ -n "$1" ]; } || git_fixture_die 'init requires a nonempty path'
   # setup cleared these; one that is set again would send init to another repository
   [ -z "${GIT_DIR+x}${GIT_WORK_TREE+x}${GIT_COMMON_DIR+x}${GIT_INDEX_FILE+x}${GIT_OBJECT_DIRECTORY+x}" ] \
     || git_fixture_die 'init with a repository location in the environment'
   git_fixture_place "$1"; fixture_path="$FIXTURE_PLACE"
   shift
+  # Only what the suites use reaches git. Anything else is refused, a second path above all: git init takes its
+  # last argument for the repository, whatever -C says, and would make (or reinitialize) that one unchecked.
   for fixture_arg in "$@"; do
+    if [ -n "$fixture_value" ]; then
+      case "$fixture_arg" in
+        ''|-*) git_fixture_die 'init option -b needs a branch name' ;;
+      esac
+      fixture_value=""
+      continue
+    fi
     case "$fixture_arg" in
+      -b) fixture_value=1 ;;
       --bare) fixture_bare=1 ;;
-      --separate-git-dir=/*) git_fixture_place "${fixture_arg#*=}"; fixture_separate="$FIXTURE_PLACE" ;;
-      --separate-git-dir*) git_fixture_die 'init takes --separate-git-dir=<absolute directory>' ;;
+      --object-format=sha1|--object-format=sha256) ;;
+      --separate-git-dir=/*)
+        [ -z "$fixture_separate" ] || git_fixture_die 'init takes one --separate-git-dir'
+        git_fixture_place "${fixture_arg#*=}"; fixture_separate="$FIXTURE_PLACE" ;;
+      *) git_fixture_die 'init takes -b <name>, --bare, --object-format=<sha1|sha256>, --separate-git-dir=<absolute directory>' ;;
     esac
   done
+  [ -z "$fixture_value" ] || git_fixture_die 'init option -b needs a branch name'
   # Do not reinitialize a checkout or follow a .git symlink/gitfile, including a
   # linked worktree. An ordinary fixture may already contain non-Git files.
   if [ -e "$fixture_path/.git" ] || [ -L "$fixture_path/.git" ] || [ -e "$fixture_path/HEAD" ] \

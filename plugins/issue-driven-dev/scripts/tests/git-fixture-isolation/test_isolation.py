@@ -34,6 +34,21 @@ def snapshot(root):
 
 # `git init` as a command, also with -C/-c/"${ARRAY[@]}" before the subcommand.
 RAW_INIT = re.compile(r'''\bgit(?:\s+(?:-[cC]\s+(?:"[^"]*"|\S+)|"\$\{\w+\[@\]\}"|--?[\w-]+(?:=\S+)?))*\s+init\b''')
+# The same in Python: the argument list of a process, over any number of lines, and a wrapper called git(…) or run(…).
+ARGV = re.compile(r'''[\[(]\s*(["'])(?:[^"'\n]*/)?git\1\s*,([^\])]*)''')
+ELEMENT = re.compile(r'''"[^"]*"|'[^']*'|[^,\s][^,]*''')
+WRAPPED_INIT = re.compile(r'''\b(?:\w*git\w*|run)\(\s*(?:\w+\s*,\s*)?(["'])init\1''')
+# Python that makes repositories without the helper, and why that is safe.
+PYTHON_INITS = {
+    "merge-completeness/bounded.py": "a search tool test.sh does not run",
+    "merge-completeness/bounded_sync.py": "a search tool test.sh does not run",
+    "merge-completeness/fuzzrename.py": "a search tool test.sh does not run",
+    "merge-completeness/fuzzrename2.py": "a search tool test.sh does not run",
+    "rest-queue/treecheck.py": "its self-test, started by test.sh inside the sandbox, uses a TemporaryDirectory",
+}
+# mktemp whose failure does not end the suite. `X="$(mktemp -d)/y"` is the worst of them: X becomes /y, and a later
+# `rm -rf "$(dirname "$X")"` names the root of the file system.
+UNCHECKED_MKTEMP = re.compile(r'''\$\((?:command\s+)?(?:git_fixture_)?mktemp\b[^()]*\)(?!"?\s*\|\|\s*(?:exit|return)\b)''')
 # Where a suite also runs git on the source checkout it lives in, under the user's own configuration and on purpose.
 SCANS_CHECKOUT = {"plan-routing-consistency"}
 
@@ -44,8 +59,72 @@ def suite_code(directory, pattern):
     # A suite can take its setup from the lib.sh of another one.
     for other in sorted(set(re.findall(r'\. "\$HERE/\.\./([\w-]+)/lib\.sh"', text))):
         text += "\n" + (directory.parent / other / "lib.sh").read_text()
+    return suite_code_of(text)
+
+
+def suite_code_of(text):
     code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
     return code.replace("\\\n", " ")
+
+
+def python_inits(code):
+    """Where Python code starts `git init`: the matched text of each place."""
+    found = [m.group(0) for m in WRAPPED_INIT.finditer(code)]
+    for m in ARGV.finditer(code):
+        words = iter(e.group(0).strip() for e in ELEMENT.finditer(m.group(2)))
+        for word in words:
+            if word[0] not in "\"'":   # *GUARD, a variable: options kept elsewhere
+                continue
+            if word[1:-1] in ("-C", "-c"):
+                next(words, None)
+            elif not word[1:-1].startswith("-"):
+                if word[1:-1] == "init":
+                    found.append(m.group(0))
+                break
+    return found
+
+
+def missing_end(suite, said):
+    """What shows that a run did not get to its end, or None. An exit code of 0 is no proof: a suite that stops half
+    way with `exit 0` has it too. The last lines must be a summary with checks in it and no failure."""
+    end = "\n".join([line for line in said.splitlines() if line.strip()][-4:])
+    runner = suite.parent / "run_parallel.py"
+    if runner.exists():
+        m = re.search(r"^─── [\w-]+ \((\d+) (?:scenarios|blocks)\b[^\n]*\nPASS: ([1-9]\d*)\nFAIL: 0$", end, re.M)
+        want = block_count(suite)
+        if not m:
+            return "no summary of the runner at the end"
+        return None if int(m.group(1)) == want else f"the runner ran {m.group(1)} of {want} blocks"
+    if re.search(r"^─── [^\n]+ ───\nPASS: [1-9]\d*\nFAIL: 0$", end, re.M):
+        return None
+    if re.search(r"^[\w -]+: [1-9]\d* passed, 0 failed$", end, re.M):   # the suites with a summary line of their own
+        return None
+    return "no summary at the end"
+
+
+def block_count(suite):
+    """How many blocks the file of a parallel suite marks, counted here and not taken from the runner's own word."""
+    marked = [line for line in suite.read_text().splitlines() if line.startswith("# ── block: ")]
+    if marked:
+        return len(marked)
+    starts = r"(?:pr_scenario|direct_scenario|wf_scenario|new_scenario|merged_run|for )\b"
+    blocks, inside = 0, None   # inside: what ends the function, loop or here-document this line stands in
+    for line in (suite.parent / "scenarios.sh").read_text().splitlines():
+        if inside is not None:
+            if line.startswith(inside) if inside == "done" else line.strip() == inside:
+                inside = None
+            continue
+        doc = re.search(r"<<'?(\w+)'?\s*$", line)
+        if re.match(r"\w+\(\) *\{", line):
+            if not line.rstrip().endswith("}"):
+                inside = "}"
+            continue
+        blocks += bool(re.match(starts, line))
+        if doc:
+            inside = doc.group(1)
+        elif line.startswith("for ") and not re.search(r"\bdone\b", line):
+            inside = "done"
+    return blocks
 
 
 def fixture_suites():
@@ -72,9 +151,12 @@ PROBE = '''
     repo=$(git_fixture_mktemp) || exit 1
     git_fixture_init "$repo" -b main
     # Intentionally use descendant shells and a clone, not only helper calls.
-    bash -c 'cd "$1"; printf content > unignored; git add unignored;
-             git commit -qm fixture; git tag -am fixture v1;
-             test "$(git ls-files)" = unignored' fixture "$repo"
+    bash -c 'set -e; cd "$1"; printf content > unignored; git add unignored
+             git commit -qm fixture; git tag -am fixture v1
+             test "$(git ls-files)" = unignored
+             git rev-parse -q --verify "HEAD^{commit}" > /dev/null
+             test "$(git cat-file -t refs/tags/v1)" = tag
+             test "$(git rev-parse "v1^{commit}")" = "$(git rev-parse HEAD)"' fixture "$repo"
     git clone -q "$repo" "$IDD_GIT_FIXTURE_ROOT/clone"
     git -C "$IDD_GIT_FIXTURE_ROOT/clone" status --porcelain >/dev/null
     printf 'updated\\n' > "$repo/unignored"
@@ -200,6 +282,18 @@ class IsolationTests(unittest.TestCase):
         self.assert_unchanged(before)
         self.assertEqual(p.returncode, 0, "plain fixture discovered its caller through TMPDIR")
 
+    def test_probe_fails_when_a_step_of_it_fails(self):
+        for step in ("add", "commit", "tag", "clone"):
+            with self.subTest(step=step):
+                shims = self.root / f"no-{step}"
+                self.executable(shims / "git", f'''#!/bin/sh
+[ "$1" != {step} ] || exit 1
+exec {shlex.quote(shutil.which("git"))} "$@"
+''')
+                p = self.probe(dict(self.env, PATH=str(shims) + os.pathsep + self.env["PATH"]))
+                self.assertNotEqual(p.returncode, 0, "the probe hid a failed step")
+                self.assertNotIn(b"fixture-ok", p.stdout)
+
     def test_global_system_and_command_scope_config_are_isolated(self):
         canary, settings = self.hostile_settings()
         config = self.root / "hostile-config"
@@ -209,8 +303,9 @@ class IsolationTests(unittest.TestCase):
         channels = {
             "global": dict(self.env, GIT_CONFIG_GLOBAL=str(config)),
             "system": dict(self.env, GIT_CONFIG_SYSTEM=str(config), GIT_CONFIG_NOSYSTEM="0"),
+            # git quotes the key and the value apart, also where a shell needs no quotes: 'key'='value'
             "parameters": dict(self.env, GIT_CONFIG_PARAMETERS=" ".join(
-                shlex.quote(k) + "=" + shlex.quote(v) for k, v in settings.items())),
+                "=".join("'" + part.replace("'", "'\\''") + "'" for part in pair) for pair in settings.items())),
         }
         pairs = dict(self.env, GIT_CONFIG_COUNT=str(len(settings)))
         for n, (key, value) in enumerate(settings.items()):
@@ -219,6 +314,10 @@ class IsolationTests(unittest.TestCase):
         channels["pairs"] = pairs
         for name, env in channels.items():
             with self.subTest(channel=name):
+                for key, value in settings.items():   # without the sandbox this channel does reach git
+                    p = self.run_cmd(["git", "config", "--get-all", key], env=env)
+                    self.assertEqual(p.stdout.decode().splitlines()[-1:], ["false" if key == "core.bare" and name in
+                                     ("global", "system") else value], f"{key} does not reach git through this channel")
                 before = snapshot(self.caller)
                 p = self.probe(env)
                 self.assertEqual(p.returncode, 0, "fixture could not commit/tag/clone under hostile config")
@@ -312,6 +411,27 @@ class IsolationTests(unittest.TestCase):
                 self.assertNotIn(b"should-not-continue", p.stdout)
                 self.assert_unchanged(before)
 
+    def test_init_refuses_arguments_it_does_not_know_before_git_runs(self):
+        marker = self.root / "git-ran"
+        shims = self.root / "git-marks"
+        self.executable(shims / "git", "#!/bin/sh\n: > " + shlex.quote(str(marker)) + "\nexit 0\n")
+        env = dict(self.env, PATH=str(shims) + os.pathsep + self.env["PATH"])
+        caller = str(self.caller)
+        for args in ([caller], ["-b", "main", caller], ["--", caller], ["-b"], ["-b", ""], ["-b", "--bare"], ["-bmain"],
+                     ["--separate-git-dir", caller], ["--separate-git-dir=gd"], ["--separate-git-dir=" + caller],
+                     ["--template=" + caller], ["--shared"], ["-q"], ["--initial-branch=main"], [""],
+                     ["--object-format=other"]):
+            with self.subTest(args=[a.replace(caller, "<caller>") for a in args]):
+                before = snapshot(self.caller)
+                p = self.run_cmd(["bash", "-c", '''. "$1"; shift; git_fixture_setup
+                                  git_fixture_init "$IDD_GIT_FIXTURE_ROOT/new" "$@"; printf should-not-continue''',
+                                  "fixture", str(HELPER), *args], env=env)
+                self.assertNotEqual(p.returncode, 0, "unknown init argument accepted")
+                self.assertIn(b"FATAL: Git fixture", p.stderr)
+                self.assertNotIn(b"should-not-continue", p.stdout)
+                self.assertFalse(marker.exists(), "git ran")
+                self.assert_unchanged(before)
+
     def test_init_makes_the_shapes_the_suites_use(self):
         p = self.probe(self.env, '''
             set -eu
@@ -323,6 +443,8 @@ class IsolationTests(unittest.TestCase):
             test "$(git symbolic-ref --short HEAD)" = trunk
             git_fixture_init "$TMPDIR/o/r.git" --bare
             test "$(git -C "$TMPDIR/o/r.git" rev-parse --is-bare-repository)" = true
+            git_fixture_init "$TMPDIR/both" --bare -b main --object-format=sha1
+            test "$(git -C "$TMPDIR/both" symbolic-ref --short HEAD)" = main
             git_fixture_init "$TMPDIR/gd/top" --separate-git-dir="$TMPDIR/gd"
             test "$(cd "$TMPDIR/gd/top" && git rev-parse --absolute-git-dir)" = "$TMPDIR/gd"
         ''')
@@ -408,6 +530,17 @@ export IDD_452_HOOK_ACTIVE=1
                 self.assertIn("git_fixture_setup", code, "new Git fixture suite bypasses common isolation")
                 self.assertIn("git_fixture_init", code, "new Git fixture suite bypasses checked initialization")
                 self.assertEqual([], RAW_INIT.findall(code), "git init outside git_fixture_init")
+                self.assertEqual([], python_inits(code), "git init in Python inside a shell file of the suite")
+                self.assertEqual([], UNCHECKED_MKTEMP.findall(code), "an allocation whose failure does not end the suite")
+                for tool in sorted(suite.parent.glob("*.py")):
+                    name = f"{suite.parent.name}/{tool.name}"
+                    inits = python_inits(suite_code_of(tool.read_text()))
+                    if name not in PYTHON_INITS:
+                        self.assertEqual([], inits, f"{name} runs git init outside git_fixture_init")
+                        continue
+                    self.assertTrue(inits, f"{name} has no git init: take it off the list")
+                    if "does not run" in PYTHON_INITS[name]:
+                        self.assertNotIn(tool.name, code, f"{name} is run by the suite")
 
     def test_raw_init_is_recognized(self):
         for line in ('git init -q x', 'git -C "$a b" init', 'git "${GIT[@]}" init -q', "git -C $R -c a.b=c init",
@@ -416,6 +549,40 @@ export IDD_452_HOOK_ACTIVE=1
         for line in ("git commit -q -m init", "git_fixture_init x", "git -C x submodule update --init",
                      'git -C "$R" commit -qm "init"'):
             self.assertFalse(RAW_INIT.search(line), line)
+
+    def test_python_init_is_recognized(self):
+        for code in ('subprocess.run(["git", "init", "-q", d])', "run(['git', 'init'])", 'x = ("git", "init", d)',
+                     'subprocess.run([\n    "git",\n    "-C", d,\n    "-c", "a.b=c",\n    "init",\n    "-q",\n])',
+                     'run(["/usr/bin/git", "--bare", *GUARD, "init"])', 'git(d, "init", "-q")', 'run("init", "-q")'):
+            self.assertEqual(1, len(python_inits(code)), code)
+        for code in ('run(["git", "commit", "-m", "init"])', 'run(["git", "-C", "init", "status"])', 'git(d, "commit", "-m", "init")',
+                     'run(["git", "submodule", "update", "--init"])', 'run(["git-lfs", "init"])', 'x = ["init"]'):
+            self.assertEqual([], python_inits(code), code)
+
+    def test_unchecked_allocation_is_recognized(self):
+        for line in ('S="$(mktemp -d)/ran"', 'S="$(git_fixture_mktemp)/ran" || exit 1', 'W=$(mktemp -d "${TMPDIR:-/tmp}/a.XXX")',
+                     'W="$(git_fixture_mktemp)"; cd "$W"', 'W="$(command mktemp)"'):
+            self.assertTrue(UNCHECKED_MKTEMP.search(line), line)
+        for line in ('W="$(git_fixture_mktemp)" || exit 1; S="$W/ran"', 'd=$(mktemp -d "$T/a.XXX") || return 1', 'I="$(mktemp)" || exit 1'):
+            self.assertFalse(UNCHECKED_MKTEMP.search(line), line)
+
+    def test_a_run_that_stops_half_way_is_recognized(self):
+        tests = SCRIPTS / "tests"
+        plain, parallel = tests / "doc-sync-sweep/test.sh", [tests / "close-stage/test.sh", tests / "rest-queue/test.sh"]
+        whole = "  ✓ a\n\n─── doc-sync-sweep ───\nPASS: 25\nFAIL: 0\n"
+        self.assertIsNone(missing_end(plain, whole))
+        self.assertIsNone(missing_end(plain, "x\nResults: 50 passed, 0 failed\nALL GREEN\n"))
+        self.assertIsNone(missing_end(plain, "idd-ci-gate: 83 passed, 0 failed\n"))
+        for said in ("", "  ✓ a\n", whole.replace("25", "0"), whole.replace("FAIL: 0", "FAIL: 1"),
+                     whole + "  ✓ b\n  ✓ c\n  ✓ d\n  ✓ e\n", "Results: 0 passed, 0 failed\n"):
+            self.assertIsNotNone(missing_end(plain, said), said)
+        for suite in parallel:
+            blocks = block_count(suite)
+            self.assertGreater(blocks, 20)
+            end = "─── {} ({} blocks in 9 processes, 4 at a time) ───\nPASS: 9\nFAIL: 0\n"
+            self.assertIsNone(missing_end(suite, end.format(suite.parent.name, blocks)))
+            self.assertIsNotNone(missing_end(suite, end.format(suite.parent.name, blocks - 1)))
+            self.assertIsNotNone(missing_end(suite, "─── block ───\nPASS: 9\nFAIL: 0\n"))
 
     # ── every suite, each under a disposable caller of its own ──
 
@@ -501,6 +668,9 @@ exec {shlex.quote(shutil.which("git"))} "$@"
         if p.returncode != 0:
             lines = [l for l in said.splitlines() if l.lstrip().startswith(("✗", "FAIL", "Failed:"))]
             problems.append(f"hostile caller: the suite exited {p.returncode}\n" + "\n".join(lines[:20] or said.splitlines()[-10:]))
+        elif missing_end(suite, p.stdout.decode(errors="replace")):
+            problems.append("hostile caller: the suite exited 0 but did not get to its end: "
+                            + missing_end(suite, p.stdout.decode(errors="replace")))
         return problems
 
     @staticmethod

@@ -521,7 +521,7 @@ mk_sentinel_repo() { # repo sentinel -> keepours-shaped branch; driver = touch s
   mk_keepours "$1"
   git -C "$1" config merge.sentinel.driver "touch '$2'"
 }
-S27="$(mktemp -d)/ran"
+S27D="$(git_fixture_mktemp)" || exit 1; S27="$S27D/ran"
 R="$(mk_repo)" || exit 1; printf 'a.py merge=sentinel\n' > "$R/.gitattributes"; git -C "$R" add -A && git -C "$R" commit -qm attrs
 mk_sentinel_repo "$R" "$S27"
 assert_exit "fixture-27a driver named in .gitattributes -> flagged" 3 "$(run_helper "$R" feat main)"
@@ -540,7 +540,7 @@ assert_exit "fixture-27d merge.default passed through the environment -> flagged
   "$(GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=merge.default GIT_CONFIG_VALUE_0=sentinel \
      GIT_CONFIG_KEY_1=merge.sentinel.driver GIT_CONFIG_VALUE_1="touch '$S27'" run_helper "$R" feat main)"
 assert_exit "fixture-27d the driver did not run" 1 "$([ -e "$S27" ]; echo $?)"
-rm -rf "$R" "$H27" "$(dirname "$S27")"
+rm -rf "$R" "$H27" "$S27D"
 R="$(mk_repo)" || exit 1; mk_rewrite_branch "$R"; squash_feat "$R"; edit_x "$R"
 B27=$(git -C "$R" count-objects | cut -d' ' -f1)
 run_helper "$R" feat main >/dev/null
@@ -551,7 +551,7 @@ rm -rf "$R"
 # Written for the scratch repository rounds 4-11 ran merge-tree in: GIT_COMMON_DIR
 # would point it at the user's own, GIT_OBJECT_DIRECTORY would send writes into the
 # user's store, GIT_CONFIG_PARAMETERS carries `git -c` config.
-S27="$(mktemp -d)/ran"
+S27D="$(git_fixture_mktemp)" || exit 1; S27="$S27D/ran"
 R="$(mk_repo)" || exit 1; mk_sentinel_repo "$R" "$S27"
 GIT_COMMON_DIR="$R/.git" run_helper "$R" feat main >/dev/null
 assert_exit "fixture-27f the repository's driver did not run" 1 "$([ -e "$S27" ]; echo $?)"
@@ -573,7 +573,7 @@ if git -C "$R" merge-tree --write-tree main main >/dev/null 2>&1; then
 fi
 GIT_CONFIG_PARAMETERS="'merge.default'='sentinel' 'merge.sentinel.driver'='touch $S27'" run_helper "$R" feat main >/dev/null
 assert_exit "fixture-27h GIT_CONFIG_PARAMETERS driver did not run" 1 "$([ -e "$S27" ]; echo $?)"
-rm -rf "$R" "$(dirname "$S27")"
+rm -rf "$R" "$S27D"
 # merge=union keeps both sides of a conflict, so a deletion that never landed can
 # look contained in C; the lines are then checked at C, where Z still is, instead
 # of at the tip, where it was changed. Attributes from the user's XDG file or from
@@ -1762,7 +1762,7 @@ rm -rf "$R"
 
 # 114: a git without --no-relative (before 2.28) answers the same: the two-way diffs
 # do not use it (the helper runs at the top level, where diff.relative changes nothing).
-R="$(mk112b)" || exit 1; W114="$(mktemp -d)"; G114="$(command -v git)"
+R="$(mk112b)" || exit 1; W114="$(git_fixture_mktemp)" || exit 1; G114="$(command -v git)"
 printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = --no-relative ] && { echo "error: unknown option" >&2; exit 129; }; done\nexec "%s" "$@"\n' "$G114" > "$W114/git"
 chmod +x "$W114/git"
 assert_exit "fixture-114 git without --no-relative: squash, then main edits the branch's line -> NOT flagged" 0 "$(PATH="$W114:$PATH" run_helper "$R" feat main)"
@@ -1802,7 +1802,7 @@ git -C "$R" checkout -q -b feat
 printf '1\n2\n4\n5\n' > "$R/f117.txt"; : > "$R/x117"; git -C "$R" add -A && git -C "$R" commit -qm "c1: drop 3, add x117 (never landed)"
 printf 'g\n' > "$R/g117.txt"; git -C "$R" add -A && git -C "$R" commit -qm "c2: g"
 git -C "$R" checkout -q main
-B117=$(printf 'z\n' | git -C "$R" hash-object -w --stdin); I117="$(mktemp)"; rm -f "$I117"
+B117=$(printf 'z\n' | git -C "$R" hash-object -w --stdin); I117="$(mktemp)" || exit 1; rm -f "$I117"
 GIT_INDEX_FILE="$I117" git -C "$R" read-tree main
 GIT_INDEX_FILE="$I117" git -C "$R" update-index --add --cacheinfo "100644,$B117,x117/q
 C	3	f117.txt"
@@ -2390,11 +2390,11 @@ git -C "$R" checkout -q main
 printf 'u\n' > "$R/u150.txt"; git -C "$R" add -A && git -C "$R" commit -qm "another PR"
 f132 C "" B > "$R/f150.txt"; git -C "$R" commit -qam "PR 1: squash b2"
 f132 B "" B > "$R/f150.txt"; git -C "$R" commit -qam "PR 2: squash b3"
-T150="$(mktemp -d)/trace"
+T150D="$(git_fixture_mktemp)" || exit 1; T150="$T150D/trace"
 CHECK_MERGE_COMPLETENESS_TRACE="$T150" "${BASH:-bash}" "$HELPER" --repo "$R" --branch feat --baseline main > /dev/null 2>&1
 assert_exit "fixture-150 a later commit's copy is not counted for an earlier prefix: b1 checked at the tip" 0 \
   "$(grep -qx "side $(git -C "$R" rev-parse feat~2) tip" "$T150"; echo $?)"
-rm -rf "$R" "$(dirname "$T150")"
+rm -rf "$R" "$T150D"
 
 # 151: a moved file checked at the tip. c1 (a debug line) never landed, so no commit
 # holds the branch's net change and every commit is checked at the tip; c2 moved
@@ -2498,11 +2498,11 @@ f132 B B "" > "$R/f155.txt"; git -C "$R" commit -qam "b2: slot 0 to B"
 git -C "$R" checkout -q main
 printf 'u\n' > "$R/u155.txt"; git -C "$R" add -A && git -C "$R" commit -qm "another PR"
 f132 B "" B > "$R/f155.txt"; git -C "$R" commit -qam "squash b2"
-T155="$(mktemp -d)/trace"
+T155D="$(git_fixture_mktemp)" || exit 1; T155="$T155D/trace"
 CHECK_MERGE_COMPLETENESS_TRACE="$T155" "${BASH:-bash}" "$HELPER" --repo "$R" --branch feat --baseline main > /dev/null 2>&1
 assert_exit "fixture-155 a move of repeated text is a touch: b1 checked at the tip, not at a landing by copies" 0 \
   "$(grep -qx "side $(git -C "$R" rev-parse feat~1) tip" "$T155"; echo $?)"
-rm -rf "$R" "$(dirname "$T155")"
+rm -rf "$R" "$T155D"
 
 # 156: found by bounded.py --landing merge. A release merge brings the squash of b2 and
 # another PR that adds a copy of A; b1 also added a copy of A and never landed. The
@@ -2520,11 +2520,11 @@ f132 A "" A > "$R/f156.txt"; git -C "$R" commit -qam "another PR: slot 2 A"
 git -C "$R" checkout -q main
 printf 'u\n' > "$R/u156.txt"; git -C "$R" add -A && git -C "$R" commit -qm "u2"
 git -C "$R" merge -q --no-ff -m "merge dev" dev >/dev/null 2>&1
-T156="$(mktemp -d)/trace"
+T156D="$(git_fixture_mktemp)" || exit 1; T156="$T156D/trace"
 CHECK_MERGE_COMPLETENESS_TRACE="$T156" "${BASH:-bash}" "$HELPER" --repo "$R" --branch feat --baseline main > /dev/null 2>&1
 assert_exit "fixture-156 copies are not counted at a merge commit: b1 checked at the tip" 0 \
   "$(grep -qx "side $(git -C "$R" rev-parse feat~1) tip" "$T156"; echo $?)"
-rm -rf "$R" "$(dirname "$T156")"
+rm -rf "$R" "$T156D"
 
 # 157: found by bounded.py (plain mode). b1 adds a copy of A and never landed; main's own
 # commit puts an A elsewhere. Every line of the net change is out of place in main's
@@ -2536,11 +2536,11 @@ git -C "$R" checkout -q -b feat
 f132 A A B > "$R/f157.txt"; git -C "$R" commit -qam "b1: slot 1 A (never landed)"
 git -C "$R" checkout -q main
 f132 A "" A > "$R/f157.txt"; git -C "$R" commit -qam "main: slot 2 A"
-T157="$(mktemp -d)/trace"
+T157D="$(git_fixture_mktemp)" || exit 1; T157="$T157D/trace"
 CHECK_MERGE_COMPLETENESS_TRACE="$T157" "${BASH:-bash}" "$HELPER" --repo "$R" --branch feat --baseline main > /dev/null 2>&1
 assert_exit "fixture-157 a commit of main's own adding the same text is not a landing: b1 checked at the tip" 0 \
   "$(grep -qx "side $(git -C "$R" rev-parse feat) tip" "$T157"; echo $?)"
-rm -rf "$R" "$(dirname "$T157")"
+rm -rf "$R" "$T157D"
 
 # ── Fixtures 158– (#399 round 15) ──
 # 158: found by round 14's verify. c1 adds a fix X to y.txt, c2 moves y.txt to lib/y.txt
@@ -2699,12 +2699,12 @@ printf 'g0\nX\ng1\ng2\nY\n' > "$R/g165.txt"; git -C "$R" commit -qam "c3: Y"
 git -C "$R" checkout -q main
 printf 'g0\nX\ng1\ng2\nY\n' > "$R/g165.txt"; git -C "$R" commit -qam "PR1: c1 and c3 (c2 dropped by hand)"
 printf 'a0\na1\nT\na2\na3\na4\na5\na6\na7\nT\n' > "$R/f165.txt"; git -C "$R" commit -qam "main: its own T at the end"
-T165="$(mktemp -d)/trace"
+T165D="$(git_fixture_mktemp)" || exit 1; T165="$T165D/trace"
 CHECK_MERGE_COMPLETENESS_TRACE="$T165" "${BASH:-bash}" "$HELPER" --repo "$R" --branch feat --baseline main > /dev/null 2>&1
 assert_exit "fixture-165 a commit of main's own adding a copy is not the landing commit" 1 \
   "$(grep -q "^landing $(git -C "$R" rev-parse main) " "$T165"; echo $?)"
 assert_exit "fixture-165 c2 is checked at the tip" 0 "$(grep -qx "side $(git -C "$R" rev-parse feat~1) tip" "$T165"; echo $?)"
-rm -rf "$R" "$(dirname "$T165")"
+rm -rf "$R" "$T165D"
 
 # 166: found by round 14's verify (logic). c2 moves one of two T lines and was dropped
 # from a squash edited by hand. The net change moves a T, so the number of copies does
@@ -2720,10 +2720,10 @@ printf 'g0\nX\ng1\ng2\nY\n' > "$R/g166.txt"; git -C "$R" commit -qam "c3: Y"
 git -C "$R" checkout -q main
 printf 'g0\nX\ng1\ng2\nY\n' > "$R/g166.txt"; git -C "$R" commit -qam "squash feat (c2 dropped by hand)"
 printf 'a0\nT\na1\na2\nT\na3\na4\na5 main\na6\n' > "$R/f166.txt"; git -C "$R" commit -qam "main: edits f later"
-T166="$(mktemp -d)/trace"
+T166D="$(git_fixture_mktemp)" || exit 1; T166="$T166D/trace"
 CHECK_MERGE_COMPLETENESS_TRACE="$T166" "${BASH:-bash}" "$HELPER" --repo "$R" --branch feat --baseline main > /dev/null 2>&1
 assert_exit "fixture-166 a moved copy is not counted: c2 checked at the tip" 0 "$(grep -qx "side $(git -C "$R" rev-parse feat~1) tip" "$T166"; echo $?)"
-rm -rf "$R" "$(dirname "$T166")"
+rm -rf "$R" "$T166D"
 
 # 167: found by round 14's verify (security). Above 64 KB of paths the trees are filtered
 # into a scratch index, and update-index skips a path it refuses (here GIT~1, an NTFS
@@ -2943,14 +2943,14 @@ rm -rf "$R"
 # call runs with core.hooksPath=/dev/null.
 R="$(mk_repo)" || exit 1; mkdir -p "$R/a_fairly_long_directory_name_for_paths"; wide139 "$R" 'v\n' 1200
 git -C "$R" add -A && git -C "$R" commit -qm wide178
-M178="$(mktemp -d)/ran"
+M178D="$(git_fixture_mktemp)" || exit 1; M178="$M178D/ran"
 printf '#!/bin/sh\necho ran >> "%s"\n' "$M178" > "$R/.git/hooks/post-index-change"; chmod +x "$R/.git/hooks/post-index-change"
 git -C "$R" checkout -q -b feat
 wide139 "$R" 'v\nw\n' 1200; git -C "$R" add -A && git -C "$R" commit -qm "c1: wide edit (never landed)"
 git -C "$R" checkout -q main; rm -f "$M178"
 assert_exit "fixture-178 a wide commit that never landed -> flagged" 3 "$(run_helper "$R" feat main)"
 assert_exit "fixture-178 the repository's post-index-change hook did not run" 1 "$([ -e "$M178" ]; echo $?)"
-rm -rf "$R" "$(dirname "$M178")"
+rm -rf "$R" "$M178D"
 
 # 179: an accepted limit (#399, 2026-10-31): two commits touch the same repeated text
 # (c1 deletes one of two equal lines, c2 adds another copy). The clean squash is not
@@ -2966,11 +2966,11 @@ git -C "$R" checkout -q main
 printf 'pad 0\npad 1\npad 2\nx = 1 # main\n    pass\n    pass\nx = 1\npad 3\npad 4\npad 5\n' > "$R/o179.txt"; git -C "$R" commit -qam "main edit"
 git -C "$R" merge -q --squash feat >/dev/null 2>&1 && git -C "$R" commit -qm squash >/dev/null 2>&1
 sed 's/^pad 5 = branch$/pad 5 = follow-up/' "$R/o179.txt" > "$R/t" && mv "$R/t" "$R/o179.txt"; git -C "$R" commit -qam follow-up
-T179="$(mktemp -d)/trace"
+T179D="$(git_fixture_mktemp)" || exit 1; T179="$T179D/trace"
 CHECK_MERGE_COMPLETENESS_TRACE="$T179" "${BASH:-bash}" "$HELPER" --repo "$R" --branch feat --baseline main > /dev/null 2>&1
 assert_exit "fixture-179 a text two commits touch: no landing commit, c1 checked at the tip" 0 \
   "$(grep -qx "landing - prefix -" "$T179" && grep -qx "side $(git -C "$R" rev-parse feat~1) tip" "$T179"; echo $?)"
-rm -rf "$R" "$(dirname "$T179")"
+rm -rf "$R" "$T179D"
 
 # 180: the other accepted limit: Rebase and merge (the commits picked one by one) whose
 # step fails on repeated text. Only c1's pick is found to hold a prefix; c2 is checked
@@ -2983,11 +2983,11 @@ git -C "$R" checkout -q main
 printf 'pad 0\npad 1\npad 2\nend # main\n}\n}\nend\npad 5\n' > "$R/o180.txt"; git -C "$R" commit -qam "main edit"
 git -C "$R" cherry-pick feat~1 >/dev/null 2>&1 && git -C "$R" cherry-pick feat >/dev/null 2>&1
 sed 's/^pad 5 = branch v2$/pad 5 = follow-up/' "$R/o180.txt" > "$R/t" && mv "$R/t" "$R/o180.txt"; git -C "$R" commit -qam follow-up
-T180="$(mktemp -d)/trace"
+T180D="$(git_fixture_mktemp)" || exit 1; T180="$T180D/trace"
 CHECK_MERGE_COMPLETENESS_TRACE="$T180" "${BASH:-bash}" "$HELPER" --repo "$R" --branch feat --baseline main > /dev/null 2>&1
 assert_exit "fixture-180 Rebase and merge failing on repeated text: c2 checked at the tip" 0 \
   "$(grep -qx "side $(git -C "$R" rev-parse feat) tip" "$T180"; echo $?)"
-rm -rf "$R" "$(dirname "$T180")"
+rm -rf "$R" "$T180D"
 
 # ── Fixtures 181– (#399 round 17): each file followed commit by commit ──
 
@@ -3142,7 +3142,7 @@ git -C "$R" checkout -q -b feat
 printf 'a\nb2\nc\nd\n' > "$R/h188.txt"; git -C "$R" commit -qam "c1: b2 (never landed)"
 git -C "$R" mv h188.txt g188.txt && git -C "$R" commit -qm "c2: move"
 git -C "$R" checkout -q main
-M188="$(mktemp -d)/ran"
+M188D="$(git_fixture_mktemp)" || exit 1; M188="$M188D/ran"
 git -C "$R" config hook.probe188.event post-index-change; git -C "$R" config hook.probe188.command "echo ran >> '$M188'"
 assert_exit "fixture-188 a branch that never landed, a moved file -> exit 4 (a move)" 4 "$(run_helper "$R" feat main)"
 assert_exit "fixture-188 a configured post-index-change hook did not run" 1 "$([ -e "$M188" ]; echo $?)"
@@ -3156,7 +3156,7 @@ git -C "$R" checkout -q main
 git -C "$R" config hook.probe188.event post-index-change; git -C "$R" config hook.probe188.command "echo ran >> '$M188'"
 assert_exit "fixture-188b a wide commit that never landed -> flagged" 3 "$(run_helper "$R" feat main)"
 assert_exit "fixture-188b a configured post-index-change hook did not run" 1 "$([ -e "$M188" ]; echo $?)"
-rm -rf "$R" "$(dirname "$M188")"
+rm -rf "$R" "$M188D"
 
 # 189: found by round 16's verify (requirements). In a partial clone git before 2.45
 # would fetch a blob it never fetched (the network, the user's credentials, a write

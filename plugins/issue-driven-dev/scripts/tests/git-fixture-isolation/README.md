@@ -18,7 +18,9 @@ git -C "$REPO" commit --allow-empty -qm fixture || exit 1
   cleanup as `trap 'cleanup; git_fixture_cleanup' EXIT`. Exports such as
   `GIT_AUTHOR_NAME` go after it: it clears every `GIT_*` variable.
 - `git_fixture_init <directory> [init options]` makes the directory when it is
-  missing. It takes `--bare` and `--separate-git-dir=<absolute directory>`. It
+  missing. It takes `-b <name>`, `--bare`, `--object-format=<sha1|sha256>` and
+  `--separate-git-dir=<absolute directory>`, and refuses any other argument before Git
+  runs: a second path would be the repository `git init` really makes. It
   refuses a path that is empty, outside the root, behind a link that leads out of
   it, or already a repository, and it refuses to run while `GIT_DIR` or a similar
   variable is set. It exits on failure; where a failure is an answer, put it in
@@ -78,9 +80,12 @@ targets. It never prints inherited values.
 
 The inventory is not written down here: the suites are found by their use of the
 helper or of `git init`/`git clone` in any `*.sh` or `*.py` of the suite. Each one
-found must call the setup, must not call `git init` itself, must stop before Git when
+found must call the setup, must not call `git init` itself (in a shell file or as a
+Python argument list; the few exceptions are listed with a reason), must check every
+`mktemp` before its result is used, must stop before Git when
 an allocation fails, and must stop with the caller unchanged when `git init` fails
 under a hostile caller. Each suite without a `timeout` file is then run from end to
-end under that caller. The long ones (those with a `timeout` file) would double the
+end under that caller, and has to reach its summary: an exit code of 0 alone does not
+count. The long ones (those with a `timeout` file) would double the
 time of the CI job, so they get the last step only with `IDD_ISOLATION_FULL=1`; a
 `SKIP` line names each of them, and the summary of `run-all-tests.sh` repeats it.
