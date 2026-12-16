@@ -72,6 +72,9 @@ case "$1 $2" in
     n=${2##*/}
     [ "${GH_STUB_API_FAIL:-0}" = 1 ] && { echo "Get \"https://api.github.com/$2\": dial tcp: connection refused" >&2; exit 1; }
     case " ${GH_STUB_MISSING:-} " in *" $n "*) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;; esac
+    case "$*" in *".html_url + "*)   # gh-egress.sh reads its target before it writes (#416)
+      printf 'https://github.com/test/repo/issues/%s' "$n"
+      case " ${GH_STUB_PRS:-} " in *" $n "*) echo " pull" ;; *) echo ;; esac; exit 0 ;; esac
     case " ${GH_STUB_PRS:-} " in *" $n "*) echo pr ;; *) echo issue ;; esac ;;
   "api "repos/*)
     [ "${GH_STUB_REPO_HIDDEN:-0}" = 1 ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
