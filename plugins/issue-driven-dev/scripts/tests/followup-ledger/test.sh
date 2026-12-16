@@ -502,6 +502,13 @@ assert_eq "read · indented examples: the real ledger is still current and nothi
 marked "$T/m_incons.md" '{"rounds":[{"r":1,"report":7717807400}],"rows":[{"id":"F1","issue":null,"title":"a","first":1,"last":1,"outcome":"filed","filed":1}]}'
 mkc "$T/c12.json" 10 alice OWNER 2026-12-01T00:00:00Z "$T/m_incons.md"
 read_case "a row filed without an issue" "$T/c12.json" error 10 3
+printf '[{"id": 1, "login": 0, "author_association": "OWNER", "created_at": "2026-12-01T00:00:00Z", "body": "x"}]' > "$T/login0.json"
+L0=$(python3 "$LEDGER" read --repo "$REPO" --issue 42 --comments "$T/login0.json" --me alice 2>/dev/null); rc=$?
+assert_exit "read · a comment whose login is 0: exit" 3 "$rc"
+printf '%s\nFiled: #778\n\n    <!-- idd:followup-ledger v1 {} -->\n' "$HEAD_LINE" > "$T/legacy8.md"
+mkc "$T/legacy8.json" 5 alice OWNER 2026-11-20T00:00:00Z "$T/legacy8.md"
+assert_eq "read · legacy: an indented marker shown as an example does not hide the comment" '[778]' \
+  "$(python3 "$LEDGER" read --repo "$REPO" --issue 42 --comments "$T/legacy8.json" --me alice 2>/dev/null | jget 'd["legacy"]')"
 printf '[{"id": 1, "user": {"login": "alice"}, "author_association": "OWNER", "created_at": "2026-12-01T00:00:00Z", "body": null}]' > "$T/nullbody.json"
 NB=$(python3 "$LEDGER" read --repo "$REPO" --issue 42 --comments "$T/nullbody.json" --me alice 2>/dev/null); rc=$?
 assert_exit "read · a comment whose body is null: exit" 3 "$rc"
@@ -573,6 +580,16 @@ assert_grep "Step 5b: a match with legacy carries the number of that existing is
 assert_grep "Step 5b: legacy is compared before a row without an issue is sent to the checkpoint" '先看 `legacy`' "$L_NOISSUE"
 assert_grep "Step 5b: a row without an issue that legacy answers is filed with that number, nothing new is filed" '不開新的' "$L_NOISSUE"
 assert_grep "Step 5b: a row both found again and judged not valid counts as found again" '以又出現為準' "$STEP5B"
+L_BOTHWAYS=$(printf '%s\n' "$STEP5B" | grep -F '以又出現為準')
+assert_grep "Step 5b: found again means no refuted, and the rest follows the rules for a match" '不寫 `refuted`，其餘照對到一列的規則' "$L_BOTHWAYS"
+refute_grep_re "Step 5b: found again is not reduced to matched alone" '只寫 `matched`' "$L_BOTHWAYS"
+L_RERUN=$(printf '%s\n' "$STEP5B" | grep -F '這份報告已經套用過')
+require "Step 5b has one rule for a report that was applied before" test "$(printf '%s\n' "$L_RERUN" | grep -c .)" -eq 1
+assert_grep "Step 5b: a report applied before is recognised from rounds, before anything is filed" '`rounds` 裡已經有這一份報告' "$L_RERUN"
+assert_grep "Step 5b: its findings are recognised by key and do not go through the checkpoint again" '不再進 checkpoint' "$L_RERUN"
+require "Step 5b: that rule comes before the filing step" test "$(pos '這份報告已經套用過')" -lt "$(pos '**4. 開 issue。**')"
+assert_grep "Step 5b: an issue of legacy fills a row of the same verified issue only" '同一張被驗證的 issue' "$L_NOISSUE"
+assert_grep "Step 5b: one issue of legacy fills one row" '只補回一列' "$L_NOISSUE"
 assert_grep "Step 5b: every new entry carries its key" '`key`' "$(printf '%s\n' "$STEP5B" | grep -F '`new` 的每一筆都要有')"
 assert_grep "Step 5b: a bypass writes new entries only for findings without a row" '只為對照表裡還沒有列的 finding' "$(printf '%s\n' "$STEP5B" | grep -F '整批略過時')"
 assert_grep "Step 5b: a refused reason of a new row is corrected in that entry" '那一筆的標題或 `reason`' "$L_REFUSE"

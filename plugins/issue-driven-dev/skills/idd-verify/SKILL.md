@@ -1679,14 +1679,14 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/followup-ledger.py" read --repo '<owner/r
 
 **2. 決定每一筆屬於哪一張對照表。** 只有一張被驗證的 issue 時就是它。多張 issue 共用一份報告（cluster、PR mode）時：finding 在報告的哪一節 `### #N`，它就屬於那一張；不屬於任何一節的，寫進號碼最小的那一張（以整數比較，`#9` 小於 `#10`）。每一筆只寫進一張。對到的列留在它原本的對照表。 這一步在開任何 issue 之前做：一筆 finding 能不能開、開了記在哪裡，都看它屬於的那一張 issue 的 `read` 結果（見最後一段）。
 
-**3. 對應。** 這一步是你的判斷，沒有 script 代勞。把這一輪每一筆 `Follow-up` finding 與所有對照表的列比對；`legacy` 列出的 issue 也要比（先用 `gh issue view` 讀它們的標題）：
+**3. 對應。** 先看這份報告已經套用過沒有：`read` 回的 `rounds` 裡已經有這一份報告的 `<REPORT_ID>` 時（這一步被重跑），`first` 是那一輪、`key` 相同的列就是這一筆 finding 上一次寫下的列，不必再判斷、也不再進 checkpoint，第 5 步照上一次的寫法再寫一次 `new`（`apply` 靠 `key` 認回那一列，不會多出列，也不會改掉它後來補上的 issue 或標題）。其餘的 finding 才做下面的比對。這之後是你的判斷，沒有 script 代勞。把這一輪每一筆 `Follow-up` finding 與所有對照表的列比對；`legacy` 列出的 issue 也要比（先用 `gh issue view` 讀它們的標題）：
 
 - 是同一個缺陷（同一處程式、同一個原因）→ 記為對到那一列，不再開 issue，也不在那張 follow-up issue 上留言。
 - 對到 `legacy` 列出的 issue → 同樣不再開 issue、不留言。它這時還沒有 `F` 編號，不能寫進 `matched`：第 5 步把它寫進 `legacy` 清單，寫那張既有 issue 的號碼（`"legacy": [778]`），放在 `legacy` 列出它的那一張被驗證 issue 的對照表；幾筆 finding 都對到同一張，那個號碼只寫一次。`apply` 會先收進那一列，再把它記成這一輪又出現，稽核行是 `Already tracked:`，不是 `Filed:`。
-- 對到的那一列沒有 issue（先前略過或沒開成，`issue` 是 `null`）→ 先看 `legacy`：上一輪若替它開了 issue、但對照表沒寫成，那張 issue 會在 `legacy` 裡。是的話不開新的，第 5 步在 `filed` 寫那個號碼（`{"id": "F2", "issue": 805}`），把它補回這一列。`legacy` 裡沒有它的 issue，才算還沒有開過，這一筆照新的 finding 進第 4 步的 checkpoint。同一輪有兩筆以上都對到這一列時，同一列只進一次 checkpoint：第一筆進，其餘寫進 `matched`。開成了就在第 5 步寫進 `filed`（`{"id": "F2", "issue": 805}`；帶 `parking-lot` 開出的加上 `"outcome": "parked-b"` 或 `"parked-c"`），那一列補上 issue 號；又沒開成（略過，或開 issue 被拒、失敗）就寫進 `matched`，不寫進 `new`（寫進 `new` 會多出一列），要換成這一輪的原因就在 `retitle` 寫 `{"F2": {"reason": "…"}}`。「對照表裡有一列」不等於「開過 issue」。
+- 對到的那一列沒有 issue（先前略過或沒開成，`issue` 是 `null`）→ 先看 `legacy`：上一輪若替它開了 issue、但對照表沒寫成，那張 issue 會在 `legacy` 裡。是的話不開新的，第 5 步在 `filed` 寫那個號碼（`{"id": "F2", "issue": 805}`），把它補回這一列。只用同一張被驗證的 issue 自己的 `legacy` 補它的列；`legacy` 裡的一張 issue 只補回一列，另有別的列也對到同一張時，那些列這一輪寫 `matched`。`legacy` 裡沒有它的 issue，才算還沒有開過，這一筆照新的 finding 進第 4 步的 checkpoint。同一輪有兩筆以上都對到這一列時，同一列只進一次 checkpoint：第一筆進，其餘寫進 `matched`。開成了就在第 5 步寫進 `filed`（`{"id": "F2", "issue": 805}`；帶 `parking-lot` 開出的加上 `"outcome": "parked-b"` 或 `"parked-c"`），那一列補上 issue 號；又沒開成（略過，或開 issue 被拒、失敗）就寫進 `matched`，不寫進 `new`（寫進 `new` 會多出一列），要換成這一輪的原因就在 `retitle` 寫 `{"F2": {"reason": "…"}}`。「對照表裡有一列」不等於「開過 issue」。
 - 拿不準就當成新的。多開一張的代價是多一張可以關掉的 issue；判錯的代價是一個新問題沒有 issue。
 - 一筆 finding 一張 issue，不把這一輪的幾筆 finding 合成一筆（維護者 2026-12-15 的決定，#753）。兩筆是不是同一個缺陷，只在和既有的列比對時判斷。
-- 這一輪的報告把對照表裡某一列判定為不成立（例如報告的 `Rejected` 指的就是那一列，或這一輪查證後確認它不是缺陷）→ 第 5 步寫進 `refuted`。那一列留著，備註欄寫哪一輪判定的；之後又出現就照常寫進 `matched`，備註會拿掉。同一輪裡同一列既被一筆 `Follow-up` 對到、又被判定不成立時，以又出現為準：只寫 `matched`，不寫 `refuted`（`apply` 不接受同一列兩邊都寫）。這一輪只是沒再提到的列，兩邊都不寫。
+- 這一輪的報告把對照表裡某一列判定為不成立（例如報告的 `Rejected` 指的就是那一列，或這一輪查證後確認它不是缺陷）→ 第 5 步寫進 `refuted`。那一列留著，備註欄寫哪一輪判定的；之後又出現就照常寫進 `matched`，備註會拿掉。同一輪裡同一列既被一筆 `Follow-up` 對到、又被判定不成立時，以又出現為準：不寫 `refuted`，其餘照對到一列的規則做（那一列有 issue 就寫 `matched`；沒有 issue 就照上面那一條，開成了寫 `filed`）。`apply` 不接受同一列同時在 `refuted` 與 `matched` 或 `filed`。這一輪只是沒再提到的列，兩邊都不寫。
 
 **4. 開 issue。** 只有新的 finding（以及對到一列還沒有 issue 的）進 checkpoint；屬於一張 `read` 回 `legacy` 是 `null` 的 issue 的 finding 不開（見最後一段）。其餘照舊 per IC_R011 follow-up filing checkpoint（見 [`references/ic-r011-checkpoint.md`](../../references/ic-r011-checkpoint.md)）：file by default（Section 1.1），略過要走三類分類（Section 1.4）。本 step 的差異：只收 `Follow-up` 分類（不含 `Blocking`、`In-scope fix`、`Rejected`）；issue 內文引用這一輪 verify 報告的留言網址。
 

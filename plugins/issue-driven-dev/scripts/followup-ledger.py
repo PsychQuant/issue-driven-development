@@ -178,7 +178,8 @@ def load_comments(opts):
             return ""
 
         # A deleted account has no user object, so a login may be absent or null; the other three may not be null.
-        login = c.get("login") or user.get("login") or ""
+        login = c.get("login") if c.get("login") is not None else user.get("login")
+        login = "" if login is None else login
         if not isinstance(login, str):
             raise Fail("a comment has a login, an association, a time or a body that is not text")
         out.append({"id": c.get("id"), "login": login,
@@ -264,8 +265,8 @@ def legacy_numbers(comments):
         if c["assoc"] not in TRUSTED or not first_line(c["body"]).startswith(LEGACY_HEAD):
             continue
         lines = c["body"].lstrip("\ufeff").splitlines()
-        if any(x.lstrip().startswith(MARKER) for x in lines):
-            continue        # it holds a marker, on some line: not a comment "without the marker"
+        if any(x.startswith(MARKER) for x in lines):
+            continue        # a line that begins with the marker: not a comment "without the marker"
         start = next(i for i, x in enumerate(lines) if x.strip())
         fence = None        # (character, length) of the open code block
         for line in lines[start + 1:]:

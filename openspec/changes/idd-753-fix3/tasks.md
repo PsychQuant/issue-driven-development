@@ -13,3 +13,9 @@
 - [x] 2.1 [after: 1.5] `followup-ledger.py`：`key`、`legacy` 清單、第一行不去縮排、`filed` 用 `legacy` 的 issue、一致性檢查、明寫的 `null`、列的鍵固定順序
 - [x] 2.2 [after: 2.1] `skills/idd-verify/SKILL.md` Step 5b 與 Step 0 的摘要、`references/ic-r011-checkpoint.md` 4.2
 - [x] 2.3 [after: 2.2] `CHANGELOG.md`；跑 `followup-ledger`、`verify-external-writes`、`verify-scratch-paths`、`skill-description-contract` 四組，結束碼都是 0
+
+## 3. 推上去之前的預審（一席 Codex 只審這一輪，2026-12-16）
+
+- [x] 3.1 為預審找到的情況加檢查並看到失敗（9 項）：同一列又出現又被判定不成立時「不寫 `refuted`、其餘照對到一列的規則」；這份報告已經套用過時在開 issue 之前靠 `rounds` 與 `key` 認出來；`legacy` 的 issue 只補同一張被驗證 issue 的一列；`login` 是 0 的留言；縮排的標記範例不讓整則舊留言被略過
+- [x] 3.2 [after: 3.1] 修 `followup-ledger.py`、Step 5b 與規格變更（拿掉和新規則矛盾的那一句、決策鍵清單補上 `legacy`）；驗證：`followup-ledger` 339 項通過
+
