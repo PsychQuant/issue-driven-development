@@ -159,7 +159,7 @@ Every GitHub call that `/idd-all #N` makes in a cloud session from its own bash 
 
 In a cloud session `/idd-all #N` SHALL behave as if `--review` was given: it pushes its branch, opens the pull request, stops at verified and says that it never merges or closes there. `close-stage.py init` SHALL record every cloud run with review on, whatever `--review` says. `close-stage.py run`, `confirm-close`, `delete-branch` and `push` SHALL exit 3 in a cloud session with the reason, before they read GitHub or write anything, and `settle-merge` SHALL do so when a result is there that may record a merge.
 
-A cloud run that ends in any way before Phase 5 pushed SHALL keep its commits with one shared step, `scripts/keep-commits.sh`: it pushes the branch of the issue and opens no pull request. This holds for an abort in Phase 2 or 3, a stop in Phase 4, a CI gate that did not pass in Phase 4.5, the meeting unwind with its manifest commit, and a stop of Phase 5 before its push. When a finding it stops on is a security finding, or the step is not told whether one is, it SHALL NOT push and SHALL say that the commits exist only in the container: they may hold a secret. It SHALL record the commit it withheld after a security finding in the git configuration of the clone, and it and Phase 5's own push SHALL refuse any push that would publish a commit withheld then, until the verify of the present commit, over all the commits of the branch, is clean, or the person says that they may be published. It SHALL NOT push a resumed branch whose commits verify has not judged. Outside a cloud session the step does nothing and prints nothing.
+A cloud run that ends in any way before Phase 5 pushed SHALL keep its commits with one shared step, `scripts/keep-commits.sh`: it pushes the branch of the issue and opens no pull request. This holds for an abort in Phase 2 or 3, a stop in Phase 4, a CI gate that did not pass in Phase 4.5, the meeting unwind with its manifest commit, and a stop of Phase 5 before its push. When a finding it stops on is a security finding, or the step is not told whether one is, it SHALL NOT push and SHALL say that the commits exist only in the container: they may hold a secret. After a security finding it SHALL record in the git configuration of the clone that the branch is withheld, and while that record is there it and Phase 5's own push SHALL refuse every push of the branch, whatever its history is by then. Only two things clear the record: the gate of the close stage answers `settled` for the present commit (clean, not degraded, nothing for a person to settle), or the person says that the commits may be published. Because a cloud verify is degraded, in a cloud session only the person clears it. Outside a cloud session the step does nothing and prints nothing.
 
 In a cloud session the answer 3 of the local CI gate (no command configured) SHALL be treated like 10 (remote), attended or not: the run pushes and opens its pull request, the remote CI decides, and the report says so. A new container never holds the untracked file that names the command.
 
@@ -210,18 +210,32 @@ In a cloud session the answer 3 of the local CI gate (no command configured) SHA
 - **WHEN** the run ends as the row says
 - **THEN** the branch is on origin or not as the row says, and there is no pull request
 
-##### Example: withheld commits stay withheld until verify is clean or the person says so
+##### Example: a withheld branch stays withheld until a complete clean verify or the person clears it
 
-| after a commit was withheld for a security finding, with one more commit on top | result |
+| after the branch was withheld for a security finding | result |
 | --- | --- |
-| an early stop without a security finding | not pushed |
-| Phase 5, no new verify report, a clean one of the older commit, or one of the last commit only | not pushed, no pull request |
-| Phase 5, a clean report of the present commit over the whole branch | pushed, one pull request; the record is gone |
+| an early stop that says `no` or `unverified`, also after the commit was amended | not pushed |
+| Phase 5 without a new report, with a clean but degraded one, or with a complete one of an older commit | not pushed, no pull request |
+| Phase 5 with a complete clean report of the present commit | pushed, one pull request; the record is gone |
 | the step, told that the person approved | pushed |
 
 - **GIVEN** the state of the row in a cloud session
 - **WHEN** the step or Phase 5 runs
 - **THEN** it ends as the row says
+
+
+<!-- @trace
+source: idd-416-fix2
+updated: 2026-12-16
+code:
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/keep-commits.sh
+  - plugins/issue-driven-dev/references/claude-code-remote-tools.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
+-->
 
 ---
 ### Requirement: What a cloud session cannot run is refused at the start

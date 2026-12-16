@@ -374,7 +374,6 @@ new resume; git checkout -q -b idd/7-earlier; git commit -q --allow-empty -m "fi
 tuple PR attended ""; step 'EW_JSON='; assert_eq "Step 0.5.1: a branch that is only in this clone → resume" resume "$(var EW_VERDICT)"
 step 'PR-mode-only preconditions' 'RESUME_BRANCH=idd/7-earlier'
 assert_eq "… and the branch block checks it out" "0 idd/7-earlier $H" "$RC $(git branch --show-current) $(git rev-parse HEAD)"; assert_grep "… and prints it" "→ Branch: idd/7-earlier" "$OUT"
-assert_eq "… and marks it as resumed" true "$(git config branch.idd/7-earlier.iddresumed)"
 git checkout -q main; git push -q origin "$(git commit-tree -p main -m other 'main^{tree}'):refs/heads/idd/7-earlier" 2>/dev/null
 git fetch -q origin; step 'PR-mode-only preconditions' 'RESUME_BRANCH=idd/7-earlier'
 assert_exit "… one that went another way on origin: stops" 1 "$RC"; assert_grep "… saying so" "have different commits" "$OUT"
@@ -427,23 +426,30 @@ done
 tuple PR unattended idd/7-x; step '--security "$SECURITY"' 'export CLAUDE_CODE_REMOTE=true'; assert_eq "the step of the skill, SECURITY not filled in: not pushed" "none 0" "$(keptrow)"
 keep --security no; assert_eq "BRANCH lost: the only branch of #7 is found" "0 kept 0" "$RC $(keptrow)"
 keep --security yes; assert_eq "nothing new since: nothing to say no to" 0 "$RC"; assert_grep "… and the line says so" "has no commit that is not on origin" "$OUT"
-# a refusal is remembered (PR #773 review): withheld, then an early stop, then a clean verify
-# spec-example: cloud-session-runtime / withheld commits stay withheld until verify is clean or the person says so
+# a refusal is remembered (PR #773 review): withheld, then an early stop, then a verify
+# spec-example: cloud-session-runtime / a withheld branch stays withheld until a complete clean verify or the person clears it
 p5() { tuple PR attended idd/7-x; step 'PRC_DIR=$(mktemp -d)' 'export CLAUDE_CODE_REMOTE=true'; }
 held() { new "$1"; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x (#7)"; init yes > /dev/null 2>&1; keep --branch idd/7-x --security yes; }
+whole() { python3 -I - "$CLOUD_GH/state.json" <<'PY'
+import json, re, sys
+d = json.load(open(sys.argv[1]))
+c = d["comments"]["7"][-1]   # the report with its Codex leg: no gap
+c["body_html"] = re.sub(r"<h3>Process Gaps</h3>.*", "", c["body_html"], flags=re.S).replace("Codex leg not run — cloud session (degraded: Claude-only)", "Codex")
+json.dump(d, open(sys.argv[1], "w"))
+PY
+}
 held withheld; assert_exit "a security finding: withheld" 3 "$RC"
-git commit -q --allow-empty -m "fix: more (#7)"; keep --branch idd/7-x --security no --repo o/r
-assert_eq "a later stop that says no: still withheld" "3 none 0" "$RC $(keptrow)"; assert_grep "… with the reason" "withheld because of a security finding" "$OUT"
-git checkout -q -b idd/7-z; keep --branch idd/7-z --security no --repo o/r; assert_exit "… another branch that holds the commit too" 3 "$RC"; git checkout -q idd/7-x
+for s in no unverified; do keep --branch idd/7-x --security $s --repo o/r
+  assert_eq "a later stop that says $s: still withheld" "3 none 0" "$RC $(keptrow)"; assert_grep "… with the reason" "withheld because of a security finding" "$OUT"; done
+git commit -q --amend --allow-empty -m "fix: rewritten (#7)"; keep --branch idd/7-x --security no --repo o/r; assert_eq "an amended commit: still withheld" "3 none 0" "$RC $(keptrow)"
 p5; assert_eq "Phase 5's own push honours it" "1 none 0" "$RC $(keptrow)"; assert_grep "… and says so" "withheld because of a security finding" "$OUT"
-report "$(git rev-parse HEAD~1)" "$(git rev-parse origin/main)"; p5; assert_eq "a clean verify of an older commit does not clear it" "1 none 0" "$RC $(keptrow)"
-report "$(git rev-parse HEAD)" "$(git rev-parse HEAD~1)"; p5; assert_eq "nor one of only the last commit" "1 none 0" "$RC $(keptrow)"
-report "$(git rev-parse HEAD)" "$(git rev-parse origin/main)"; p5; assert_eq "a clean verify of the present commit does: pushed, one pull request" "0 kept 1" "$RC $(keptrow)"
+report "$(git rev-parse HEAD)" "$(git rev-parse origin/main)"; p5; assert_eq "a clean but degraded verify does not clear it" "1 none 0" "$RC $(keptrow)"
+whole; git commit -q --allow-empty -m "fix: more (#7)"; p5; assert_eq "nor a complete one of an older commit" "1 none 0" "$RC $(keptrow)"
+report "$(git rev-parse HEAD)" "$(git rev-parse origin/main)"; whole; p5; assert_eq "a complete clean verify of the present commit does: pushed, one pull request" "0 kept 1" "$RC $(keptrow)"
 assert_eq "… and the record is gone" "" "$(git config --get-regexp iddwithheld)"
 held approved; keep --branch idd/7-x --security no --person-approved yes; assert_eq "the person said so: pushed" "0 kept 0" "$RC $(keptrow)"
-new unjudged; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x (#7)"; git config branch.idd/7-x.iddresumed true
-keep --branch idd/7-x --security unverified --repo o/r; assert_eq "a resumed branch that verify has not judged: not pushed" "3 none 0" "$RC $(keptrow)"
-git config --unset branch.idd/7-x.iddresumed; keep --branch idd/7-x --security unverified --repo o/r; assert_eq "… one this run made: pushed" "0 kept 0" "$RC $(keptrow)"
+new unjudged; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x (#7)"; keep --branch idd/7-x --security unverified --repo o/r
+assert_eq "no record and verify has not run: pushed" "0 kept 0" "$RC $(keptrow)"
 git branch idd/7-y; git checkout -q idd/7-y; git commit -q --allow-empty -m y; keep --security no; assert_exit "two branches of #7 and no --branch: exit 2" 2 "$RC"
 for b in main idd/70-x idd/7-none; do keep --branch "$b" --security no; assert_exit "--branch $b: exit 2" 2 "$RC"; done
 echo dirty >> f.txt; keep --branch idd/7-y --security no; assert_exit "pushed" 0 "$RC"; assert_grep "… and uncommitted changes are named" "not committed" "$OUT"

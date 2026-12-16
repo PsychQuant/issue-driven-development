@@ -1119,6 +1119,15 @@ def settled_stop(gate):
                    "a person reviews this one")
 
 
+def settled(gate):
+    """`settled` in the gate's answer: clean, and nothing a person has to settle. keep-commits.sh asks for it."""
+    try:
+        settled_stop(gate)
+    except Stop:
+        return False
+    return gate.get("status") == "clean"
+
+
 def run_since(cwd, n):
     return run_identity(cwd, n)["created_at"]
 
@@ -1182,6 +1191,7 @@ def cmd_gate(argv):
                          f"{exc.__class__.__name__}: {exc}", "comment_id": result.get("comment_id")}
         if isinstance(exc, Replaced):
             result["replaced"] = True     # #602 r1: Phase 4 stops; this is not a write that failed
+    result["settled"] = settled(result)
     if "--write-answer" in a:             # #623: the Phase 4 gate block, for its next block
         try:
             with rest_write(os.path.realpath(a["--cwd"]), a["--issue"], a.get("--rest-token")):   # an issue of a rest run (#478)

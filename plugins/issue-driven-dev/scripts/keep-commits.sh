@@ -9,13 +9,12 @@
 #   keep-commits.sh --check yes --cwd DIR --issue N --branch B --repo R      (Phase 5, before its own push; cloud or not)
 #
 #   --security  yes when verify reported a security vulnerability among the findings to fix: a commit can carry a secret,
-#               and a push publishes it, so nothing is pushed. unverified: verify has not judged the commits yet; a branch
-#               that was resumed (branch.<B>.iddresumed, set where it is checked out) is then of unknown content and not
-#               pushed, a new one is pushed. no: verify judged them and found none. Any other value does not push.
-#   yes is remembered: the tip of the branch goes into the git configuration of the clone (branch.<B>.iddwithheld). A later
-#   push that would publish any commit withheld then is refused, whatever --security says, until
-#     --repo R                 a clean verify report of the present tip, over all its commits, clears the record (asked here,
-#                              of close-stage.py gate), or
+#               and a push publishes it, so nothing is pushed. no: verify judged the commits and found none. unverified:
+#               verify has not judged them yet. The last two push; any other value does not.
+#   yes is remembered, per branch, in the git configuration of the clone (branch.<B>.iddwithheld). While the record is
+#   there every push of the branch is refused, whatever its history looks like by then. Two things clear it:
+#     --repo R                 the gate answers `settled` for the present tip (close-stage.py: clean, not degraded, nothing
+#                              for a person to settle). A cloud verify is degraded, so there only the person clears it.
 #     --person-approved yes    the person said in this session that these commits may be published.
 #   --check pushes nothing: exit 0 when the record allows a push, 3 when it does not.
 #   --branch    the branch of the run. Lost or empty: the branch named idd/N or idd/N-*, when there is exactly one.
@@ -38,24 +37,9 @@ while [ $# -gt 0 ]; do
 done
 [ "$CHECK" = yes ] || idd_is_cloud_session || exit 0
 
-unpushed() { git -C "$CWD" rev-list --count "$1" --not --remotes=origin 2>/dev/null; }
-withheld() { # does the branch hold a commit that was withheld and is not on origin? Prints the recorded tips that say so
-  local sha base
-  git -C "$CWD" config --local --get-regexp '^branch\..*\.iddwithheld$' 2>/dev/null | sed 's/.* //' | while IFS= read -r sha; do
-    base="$(git -C "$CWD" merge-base "$sha" "refs/heads/$BRANCH" 2>/dev/null)" || continue
-    [ "$(unpushed "$base")" = 0 ] || echo "$sha"
-  done; }
-release() { # forget the records that hold for this branch
-  local sha; for sha in $(withheld); do
-    git -C "$CWD" config --local --get-regexp '^branch\..*\.iddwithheld$' | grep -F " $sha" | sed "s/ $sha\$//" \
-      | while IFS= read -r key; do git -C "$CWD" config --local --unset-all "$key" "^$sha\$"; done
-  done; }
-cleared() { # a clean verify of the present tip, of everything that is not on the default branch
-  local tip def base
-  [ -n "$REPO" ] && tip="$(git -C "$CWD" rev-parse "refs/heads/$BRANCH")" \
-    && def="$(gh api "repos/$REPO" --jq .default_branch 2>/dev/null)" && base="$(git -C "$CWD" merge-base "origin/$def" "$tip" 2>/dev/null)" \
-    && [ "$(python3 -I "$HERE/close-stage.py" gate --cwd "$CWD" --repo "$REPO" --issue "$N" --sha "$tip" --base "$base" --read-only yes 2>/dev/null \
-            | jq -r '"\(.status) \(.rejected // 0)"' 2>/dev/null)" = "clean 0" ]; }
+settled() { # the close stage's own answer about the present tip of the branch
+  [ -n "$REPO" ] && [ "$(python3 -I "$HERE/close-stage.py" gate --cwd "$CWD" --repo "$REPO" --issue "$N" \
+    --sha "$(git -C "$CWD" rev-parse "refs/heads/$BRANCH")" --read-only yes 2>/dev/null | jq -r .settled 2>/dev/null)" = true ]; }
 
 LOST="They exist only in this container and are lost when the session ends"
 lost() { printf '⚠ The commits of this run were not pushed: %s. %s.\n' "$2" "$LOST"; exit "$1"; }
@@ -74,32 +58,30 @@ case "$BRANCH" in
 esac
 git -C "$CWD" show-ref --verify --quiet "refs/heads/$BRANCH" || lost 2 "there is no local branch '$BRANCH'"
 
-# the record of an earlier refusal comes before everything else
-if [ -n "$(withheld)" ]; then
-  if [ "$APPROVED" = yes ]; then release; echo "→ The record of withheld commits on $BRANCH was cleared: the person approved the push."
-  elif [ "$SECURITY" != yes ] && cleared; then release; echo "→ The record of withheld commits on $BRANCH was cleared: verify of its present tip is clean."; [ "$SECURITY" != unverified ] || SECURITY=no
+KEY="branch.$BRANCH.iddwithheld"
+if git -C "$CWD" config --local --get "$KEY" > /dev/null; then
+  if [ "$APPROVED" = yes ]; then why="the person approved the push"
+  elif [ "$SECURITY" != yes ] && settled; then why="verify of its present commit is clean"
   else
-    [ "$SECURITY" != yes ] || git -C "$CWD" config --local --add "branch.$BRANCH.iddwithheld" "$(git -C "$CWD" rev-parse "refs/heads/$BRANCH")"
-    printf '⚠ NOT pushed: %s holds commits that were withheld because of a security finding. %s. A clean verify of the present commit clears this, or a person who checked them says that they may be published (--person-approved yes).\n' "$BRANCH" "$LOST"
+    printf '⚠ NOT pushed: commits of %s were withheld because of a security finding. %s. A clean, complete verify of the present commit clears this, or a person who checked them says that they may be published (--person-approved yes).\n' "$BRANCH" "$LOST"
     exit 3
   fi
+  git -C "$CWD" config --local --unset-all "$KEY" || lost 3 "the record $KEY could not be cleared"
+  echo "→ $BRANCH is no longer withheld: $why."
 fi
 [ "$CHECK" != yes ] || exit 0
 [ "$APPROVED" != yes ] || SECURITY=no
-[ "$SECURITY" != unverified ] || [ "$(git -C "$CWD" config --local --get "branch.$BRANCH.iddresumed")" = true ] || SECURITY=no
 
 DIRTY=""
 [ -z "$(git -C "$CWD" status --porcelain 2>/dev/null)" ] || DIRTY=" The working tree also holds changes that are not committed: those are not kept."
-AHEAD="$(unpushed "refs/heads/$BRANCH")" || AHEAD=unknown
+AHEAD="$(git -C "$CWD" rev-list --count "refs/heads/$BRANCH" --not --remotes=origin 2>/dev/null)" || AHEAD=unknown
 [ "$AHEAD" != 0 ] || { echo "→ $BRANCH has no commit that is not on origin.$DIRTY"; exit 0; }
-if [ "$SECURITY" != no ]; then
-  case "$SECURITY" in
-    yes) why="verify reported a security vulnerability"
-         git -C "$CWD" config --local --add "branch.$BRANCH.iddwithheld" "$(git -C "$CWD" rev-parse "refs/heads/$BRANCH")" \
-           || why="$why (and that could not be recorded in this clone: do not push it later either)" ;;
-    unverified) why="verify has not judged these commits, and the branch comes from an earlier run" ;;
-    *) why="--security must be yes, no or unverified (got '$SECURITY')" ;;
-  esac
+if [ "$SECURITY" != no ] && [ "$SECURITY" != unverified ]; then
+  if [ "$SECURITY" = yes ]; then
+    why="verify reported a security vulnerability"
+    git -C "$CWD" config --local "$KEY" "$(git -C "$CWD" rev-parse "refs/heads/$BRANCH")" \
+      || why="$why (and that could not be recorded in this clone: do not push the branch later either)"
+  else why="--security must be yes, no or unverified (got '$SECURITY')"; fi
   printf '⚠ NOT pushed: %s, and a push would publish the commits of %s (%s). %s: check them, and push the branch yourself before that if they may be public.%s\n' \
     "$why" "$BRANCH" "$AHEAD" "$LOST" "$DIRTY"
   exit 3

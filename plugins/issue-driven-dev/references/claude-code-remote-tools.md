@@ -88,8 +88,9 @@ address that names no host, and a write for which no repository can be told is r
   direct-commit.
 - **However it ends before Phase 5**, the run keeps its commits with one step, `scripts/keep-commits.sh`: it pushes the
   branch, without a pull request, unless a finding is a security finding: the commits may hold a secret, so a person
-  looks first. The line it prints goes into the report. Commits withheld that way are remembered in the clone; no later
-  push publishes them until a verify of the present commit is clean or the person says that they may be published.
+  looks first. The line it prints goes into the report. A branch withheld that way is remembered in the clone and no later
+  push publishes it, until the person says that it may be published. A complete clean verify of the present commit clears
+  it too, but a cloud verify is Claude-only and does not count as complete.
 - **Without a local CI command the remote CI decides.** A new container has no `.claude/.idd/local.json`, so
   `idd-ci-gate.sh` answers 3 (not configured). In a cloud session that counts as remote mode: the run pushes and opens the
   pull request, and the report says that no local CI ran. A gate that fails, times out or cannot run still stops it.

@@ -31,8 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the CI gate answered "not configured" and an unattended run ended without a push. In a cloud session that answer now
   means that the remote CI decides. Every other end before Phase 5 goes through one step, `scripts/keep-commits.sh`,
   which pushes the branch without a pull request; after a security finding it does not push and says that the commits
-  exist only in the container, and it remembers that: a later stop or Phase 5 does not push them either, until a verify
-  of the present commit is clean or you say that they may be published. Local runs are unchanged.
+  exist only in the container, and it remembers that: a later stop or Phase 5 does not push them either, until you
+  say that they may be published, or a complete clean verify of the present commit (which a Claude-only one is not). Local runs are unchanged.
 - **The blocks of `/idd-all` stop on lost shell state (#416)**: making the branch, Phase 3a and Phase 5 without the mode or
   the branch, and Step 5.5 of `idd-implement` when it does not know whether its caller opens the pull request. Phase 5 also
   stops when it cannot read the login of the session, instead of taking the open pull request for another person's.

@@ -820,8 +820,6 @@ if [ "$PATH_AXIS" = "PR" ]; then
 
   # #3 fix: branch-already-exists is now a real AskUserQuestion handoff,
   # not a no-op `:` followed by guaranteed-fail `git checkout -b`.
-  # a branch of an earlier run: keep-commits.sh does not push it before verify has judged it
-  [ -z "${RESUME_BRANCH:-}" ] || git -C "$CWD" config --local "branch.$BRANCH.iddresumed" true
   if git -C "$CWD" show-ref --verify --quiet "refs/heads/$BRANCH" && [ -n "${RESUME_BRANCH:-}" ]; then
     # the branch of a run that stopped here: go on with it, and take in what origin has on top of it
     git -C "$CWD" checkout --no-overwrite-ignore "$BRANCH" || abort "Could not check out the local branch $BRANCH (git's reason is above)."
@@ -1746,7 +1744,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/keep-commits.sh" --cwd "$CWD" --issue "$N" -
 
 - 它印出的那一行照抄進回報：branch 已在 origin、沒有 PR；或 commit 沒有 push 出去與原因。
 - 唯一的例外是安全漏洞（unattended 的 abort，或 attended 交回使用者的那一輪）：**不 push、不進 Phase 5**，commit 可能帶著 secret，push 出去就公開了。那一行寫明 commit 只在這個 container 裡，請人檢查過之後、在 session 結束前自己 push。
-- 這個拒絕會記在 clone 的 git 設定裡（`branch.<branch>.iddwithheld`）。之後任何一次 push 只要會帶出當時扣下的 commit，就一律拒絕，Phase 5 自己的 push 也一樣，直到目前 HEAD 的 verify 乾淨（腳本自己問 gate），或使用者在這次對話裡明說這些 commit 可以公開（這時才加 `--person-approved yes`）。
+- 這個拒絕會記在 clone 的 git 設定裡（`branch.<branch>.iddwithheld`）。紀錄還在時，這條 branch 的任何一次 push 都拒絕，不論 history 後來有沒有改寫，Phase 5 自己的 push 也一樣，直到目前 HEAD 的 verify 乾淨而且完整（腳本自己問 gate 的 `settled`），或使用者在這次對話裡明說這些 commit 可以公開（這時才加 `--person-approved yes`）。雲端的 verify 是 Claude-only，不算完整，所以在雲端只有使用者明說才會解除。
 
 雲端的 `(PR, attended)` 交回 findings（沒有安全漏洞）時照常進 Phase 5：push、開 PR，PR 正文寫 gate 的狀態、不勾選。
 
@@ -1871,7 +1869,7 @@ elif [ "$PATH_AXIS" = "PR" ]; then
       python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" place --cwd "$CWD" --issue "$N" > /dev/null
       [ "$?" != 4 ] || { echo "Phase 5: a rest run that has not ended holds this folder, and this session has no token of it — not pushing; end this invocation (no record, no stop, no report)"; exit 4; } ;;
     esac
-    # commits withheld after a security finding stay withheld until verify of this commit is clean or the person says so (#416)
+    # a branch withheld after a security finding stays withheld until a clean, complete verify or the person clears it (#416)
     HELD=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/keep-commits.sh" --check yes --cwd "$CWD" --issue "$N" --branch "$BRANCH" --repo "$GITHUB_REPO")
     [ "$?" != 3 ] || abort "Phase 5: $HELD No PR opened."
     git -C "$CWD" push -u origin "$BRANCH" || abort "Phase 5: git push failed — no PR opened; the commits stay on the local branch $BRANCH"
