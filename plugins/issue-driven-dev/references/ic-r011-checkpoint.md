@@ -192,6 +192,7 @@ For each result of the checkpoint, write ONE of these lines (literal text matter
 | Skip (b) — infeasible | `Skipped: (b) infeasible — filed as #NNN with parking-lot label` |
 | Skip (c) — blocked-on-external | `Skipped: (c) blocked-on-external — filed as #NNN with parking-lot label` |
 | Empty surface | `(none surfaced)` |
+| Filing refused or failed (the wrapper exits with a code other than 0, #483) | `Not filed: {title} — {the line the command printed}` |
 | Env var bypass — user chose skip in reverted ask | `Skipped (AI_LOW_BAR_ISSUE_FILING=false — reverted to 3-option ask, user chose skip)` |
 | Unattended mode bypass | `Skipped (unattended mode + AI_LOW_BAR_ISSUE_FILING=false → implicit (a) skip)` |
 | Legacy ask (close-tier) — file all | `Filed: #NNN, #MMM` (with `(via legacy 3-option ask)` suffix when SHOULD-tier site) |

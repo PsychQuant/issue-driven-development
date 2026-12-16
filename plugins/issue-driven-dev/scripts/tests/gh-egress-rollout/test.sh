@@ -67,7 +67,7 @@ refute_output_grep "idd-update: raw body edit gone" \
   "$SK/idd-update/SKILL.md"
 
 # ── level resolution is cited, not re-invented per skill ──
-for sk in idd-comment idd-diagnose idd-implement idd-verify idd-close idd-update; do
+for sk in idd-comment idd-diagnose idd-plan idd-implement idd-verify idd-close idd-update; do
   assert_output_grep "$sk: cites privacy-scrubbing rule for \$SCRUB_LEVEL" "privacy-scrubbing" "$SK/$sk/SKILL.md"
 done
 
@@ -93,6 +93,7 @@ assert_output_grep "ic-r011 §1.2: keeps the P3 follow-up labels" '--label "$typ
 assert_output_grep "ic-r011 §1.2: cites the privacy-scrubbing rule for \$SCRUB_LEVEL" "rules/privacy-scrubbing.md" "$IC"
 refute_output_grep "ic-r011 §1.1: the procedure no longer loops raw gh issue create" 'Loop `gh issue create`' "$IC"
 assert_output_grep "ic-r011 §1.1: the procedure loops gh-egress.sh create" 'Loop `gh-egress.sh create`' "$IC"
+assert_output_grep "ic-r011 §4.2: a follow-up that was not filed leaves an audit line" "Not filed: {title}" "$IC"
 # The wrapper has to accept the verb the procedure now names.
 assert_output_grep "gh-egress.sh documents the create verb" "gh-egress.sh <create|" "$PLUGIN_ROOT/scripts/gh-egress.sh"
 
