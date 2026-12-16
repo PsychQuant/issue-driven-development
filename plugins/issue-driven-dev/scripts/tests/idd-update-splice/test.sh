@@ -58,8 +58,8 @@ from markdown_it import MarkdownIt
 out, prefix = os.environ["BODY_OUT"], os.environ["PREFIX"]
 toks = MarkdownIt("commonmark").enable("table").parse(out)
 setext = sum(1 for t in toks if t.type == "heading_open" and t.markup in ("-", "="))
-cs = sum(1 for i, t in enumerate(toks) if t.type == "inline" and t.content == "Current Status" and toks[i-1].type == "heading_open")
-hr_before_cs = any(t.type == "hr" for t in toks[:next((i for i, t in enumerate(toks) if t.type == "inline" and t.content == "Current Status"), 0)])
+cs = sum(1 for i, t in enumerate(toks) if t.type == "inline" and t.content == "Current Status" and toks[i-1].type == "heading_open" and toks[i-1].level == 0)
+hr_before_cs = any(t.type == "hr" for t in toks[:next((i for i, t in enumerate(toks) if t.type == "inline" and t.content == "Current Status" and toks[i-1].level == 0), 0)])
 print(f"setext={setext} cs={cs} hr={'yes' if hr_before_cs else 'no'} prefix={'yes' if out.startswith(prefix) else 'no'} old={'yes' if 'old status' in out else 'no'}")
 PY
 )"
@@ -101,6 +101,12 @@ refused "unclosed fence" $'Problem.\n\n```\nunclosed fence'
 refused "unclosed fence that quotes the heading" $'Problem.\n\nexample:\n```\n## Current Status\n**Phase**: x\n\nrest of the example'
 refused "the heading inside an HTML comment that is not closed" $'Problem.\n\n<!--\n## Current Status\nnote'
 assert_grep "and it says why" "a code block or an HTML comment the body leaves open" "$(cat "$TMP/err")"
+check "B, a heading in a quote is not the anchor" $'Problem.\n\n> ## Current Status\n> quoted\n\nthe rest of the problem' $'Problem.\n\n> ## Current Status\n> quoted\n\nthe rest of the problem'
+check "B, a heading in a list is not the anchor" $'Problem.\n\n- ## Current Status\n  item\n\nthe rest of the problem' $'Problem.\n\n- ## Current Status\n  item\n\nthe rest of the problem'
+check "B, a --- inside an HTML block is kept" $'Problem.\n\n<div>\n---\n</div>\n\n## Current Status\nold' $'Problem.\n\n<div>\n---\n</div>'
+CRLF_BODY=$'line one\r\nline two\r\n\r\n## Current Status\r\nold'
+OUT="$(splice "$CRLF_BODY")"; OUT="${OUT%<END>}"
+assert_eq "A, CRLF inside the kept part stays as it was" "$(printf 'line one\r\nline two\r')" "$(printf '%s' "$OUT" | head -2)"
 check "B, the heading inside an HTML block is not the anchor" $'## Problem\n\n<div>\n## Current Status\n</div>\n\nthe real problem' $'## Problem\n\n<div>\n## Current Status\n</div>\n\nthe real problem'
 check "A, a heading indented by three spaces is the anchor" $'Problem.\n\n   ## Current Status\nold status' $'Problem.'
 check "A, a heading with closing hashes is the anchor" $'Problem.\n\n## Current Status ##\nold status' $'Problem.'

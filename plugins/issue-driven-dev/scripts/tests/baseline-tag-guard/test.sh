@@ -91,6 +91,7 @@ case "${STUB_MODE:-ok}" in
   extra_path) echo "https://github.com/o/r/issues/42/comments/77" ;;
   two_lines)  printf 'https://github.com/o/r/issues/42\nhttps://github.com/x/y/issues/77\n' ;;
   case_diff)  echo "https://github.com/O/R/issues/80" ;;
+  url_noise_fail) printf 'https://github.com/o/r/issues/81\nwarning: something\n'; exit 1 ;;
 esac
 STUB
 chmod +x "$FR/scripts/gh-egress.sh"
@@ -120,6 +121,8 @@ for mode in garbage other_repo not_issue extra_path two_lines; do
   OUT="$(run3a "$mode")"; RC=$?
   assert_eq "Step 3.A, $mode: stops, says the issue may exist, and keeps no number" "1|1|1" "$RC|$(printf '%s\n' "$OUT" | grep -c 'the issue may exist')|$(printf '%s\n' "$OUT" | grep -c 'EXIT-NUMBER=\[\] EXIT-NEW=\[\]')"
 done
+OUT="$(run3a url_noise_fail)"; RC=$?
+assert_eq "Step 3.A, an issue URL and another line, then a failure: stops and says the issue may exist" "1|1|0" "$RC|$(printf '%s\n' "$OUT" | grep -c 'the issue may exist')|$(printf '%s\n' "$OUT" | grep -c 'issue was not created')"
 OUT="$(run3a case_diff)"; RC=$?
 assert_eq "Step 3.A, the repository name in another case: created, with the number" "0|1" "$RC|$(printf '%s\n' "$OUT" | grep -c '^NUMBER=\[80\]')"
 OUT="$(STUB_MODE=url_then_fail CLAUDE_PLUGIN_ROOT="$FR" GITHUB_REPO=o/r TITLE=T TYPE=bug SCRUB_LEVEL=warn bash -ec "$S3A" 2>&1)"; RC=$?

@@ -716,6 +716,11 @@ if [ -z "$NUMBER" ] && [ "$CREATE_RC" -eq 0 ]; then
   printf '✗ gh-egress succeeded but printed %s, not an issue URL of %s — the issue may exist; check it before re-running (stopping: Step 3.5 onward does not run)\n' "$(printf '%s' "$URL" | head -3 | tr '\n' ' ')" "$GITHUB_REPO" >&2
   exit 1
 fi
+if [ -z "$NUMBER" ] && printf '%s\n' "$URL_LC" | grep -qF "$PREFIX_LC"; then
+  # a failure, and an issue URL of this repository among what it printed: the issue may exist
+  echo "✗ gh-egress exited $CREATE_RC and printed an issue URL of $GITHUB_REPO among other output — the issue may exist; check it before re-running (stopping: Step 3.5 onward does not run)" >&2
+  exit 1
+fi
 if [ -z "$NUMBER" ]; then
   echo "✗ issue was not created (gh-egress exit $CREATE_RC; its message is above) — stopping: Step 3.5 onward (labels, baseline tag, attachments, Clarity) does not run" >&2
   exit 1

@@ -21,13 +21,17 @@ import os
 import sys
 
 
-def headings(text):
-    """(line, tag) of every heading whose text is Current Status, as CommonMark reads the text."""
+def parse(text):
     from markdown_it import MarkdownIt
-    tokens = MarkdownIt("commonmark").enable("table").parse(text)
+    return MarkdownIt("commonmark").enable("table").parse(text)
+
+
+def headings(tokens):
+    """(line, tag) of every heading of the document itself whose text is Current Status: not one in a quote or a list
+    (level 0 only), and not one in a code block, an HTML block or a comment (those are not headings at all)."""
     found = []
     for i, tok in enumerate(tokens):
-        if tok.type == "heading_open" and tok.map and i + 1 < len(tokens):
+        if tok.type == "heading_open" and tok.level == 0 and tok.map and i + 1 < len(tokens):
             if tokens[i + 1].type == "inline" and tokens[i + 1].content.strip() == "Current Status":
                 found.append((tok.map[0], tok.tag))
     return found
@@ -47,20 +51,27 @@ def main():
     lines = body.split("\n")
     if lines and lines[-1] == "":
         lines.pop()   # the newline printf added
-    lines = [l[:-1] if l.endswith("\r") else l for l in lines]
-    anchors = [line for line, tag in headings("\n".join(lines)) if tag == "h2"]
+    plain = [l[:-1] if l.endswith("\r") else l for l in lines]   # parsed without CR; the lines kept are the original ones
+    tokens = parse("\n".join(plain))
+    anchors = [line for line, tag in headings(tokens) if tag == "h2"]
     m = anchors[0] if anchors else len(lines)
     if anchors:
-        while m > 0 and not lines[m - 1].strip():
-            m -= 1
-        if m > 0 and lines[m - 1].strip().startswith("---") and set(lines[m - 1].strip()) <= {"-", " "}:
-            m -= 1
-    while m > 0 and not lines[m - 1].strip():
+        # the thematic break right above the heading goes with the old block: one the parser reads as a break, at
+        # the top level, with only blank lines between it and the heading
+        for tok in tokens:
+            if tok.type == "hr" and tok.level == 0 and tok.map and tok.map[1] <= m and all(not plain[k].strip() for k in range(tok.map[1], m)):
+                m = tok.map[0]
+            # an older idd-update joined `last line` + `---` and CommonMark reads the two as a setext heading: only its
+            # underline goes, and the line above it is kept (#413)
+            elif (tok.type == "heading_open" and tok.level == 0 and tok.markup == "-" and tok.map and tok.map[1] <= m
+                  and all(not plain[k].strip() for k in range(tok.map[1], m))):
+                m = tok.map[1] - 1
+    while m > 0 and not plain[m - 1].strip():
         m -= 1
     head = lines[:m]
     status_lines = status.rstrip("\n").split("\n")
     result = head + ([""] if head else []) + status_lines
-    at = [line for line, tag in headings("\n".join(result)) if tag == "h2"]
+    at = [line for line, tag in headings(parse("\n".join(l[:-1] if l.endswith("\r") else l for l in result))) if tag == "h2"]
     own = next((i for i, l in enumerate(status_lines) if l.strip() == "## Current Status"), None)
     if own is None or at != [len(head) + (1 if head else 0) + own]:
         print("current_status_splice: joined to this body, the block would not be a Current Status heading of its own "
