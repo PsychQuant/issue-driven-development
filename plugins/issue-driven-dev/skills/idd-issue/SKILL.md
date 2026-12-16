@@ -701,13 +701,20 @@ if URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create \
   --body "$BODY" \
   --label "$TYPE"); then CREATE_RC=0; else CREATE_RC=$?; fi
 URL="${URL%$'\r'}"   # a CR from a CRLF-printing gh would make the number non-numeric
-# only the one line `https://github.com/<this repository>/issues/<number>` is a created issue
-case "$URL" in "https://github.com/$GITHUB_REPO/issues/"*) NUMBER="${URL##*/}" ;; *) NUMBER="" ;; esac
+# only the one line `https://github.com/<this repository>/issues/<number>` is a created issue; GitHub compares the
+# repository name without regard to case, and everything after the prefix must be the number and nothing else
+URL_LC=$(printf '%s' "$URL" | tr '[:upper:]' '[:lower:]'); PREFIX_LC=$(printf 'https://github.com/%s/issues/' "$GITHUB_REPO" | tr '[:upper:]' '[:lower:]')
+case "$URL_LC" in "$PREFIX_LC"*) NUMBER="${URL:${#PREFIX_LC}}" ;; *) NUMBER="" ;; esac
 case "$NUMBER" in ''|0*|*[!0-9]*) NUMBER="" ;; esac
 if [ "$CREATE_RC" -ne 0 ] && [ -n "$NUMBER" ]; then
   # an issue URL and a failure together: the issue may exist — a blind retry would file a duplicate
   echo "✗ gh-egress exited $CREATE_RC after printing $URL — the issue may exist; check it before re-running (stopping: Step 3.5 onward does not run)" >&2
   NUMBER=""; exit 1
+fi
+if [ -z "$NUMBER" ] && [ "$CREATE_RC" -eq 0 ]; then
+  # it reported success, but what it printed is not an issue URL of this repository: it may exist
+  printf '✗ gh-egress succeeded but printed %s, not an issue URL of %s — the issue may exist; check it before re-running (stopping: Step 3.5 onward does not run)\n' "$(printf '%s' "$URL" | head -3 | tr '\n' ' ')" "$GITHUB_REPO" >&2
+  exit 1
 fi
 if [ -z "$NUMBER" ]; then
   echo "✗ issue was not created (gh-egress exit $CREATE_RC; its message is above) — stopping: Step 3.5 onward (labels, baseline tag, attachments, Clarity) does not run" >&2

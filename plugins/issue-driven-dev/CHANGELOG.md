@@ -33,10 +33,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   change content outside the managed zone". The splice reads the body itself (REST), joins it and sends it through
   `gh-egress.sh edit` in one Bash call, and stops when the read, `NUMBER`, `GITHUB_REPO` or the new block is
   missing, so a body lost between Bash calls can no longer overwrite the issue with the status alone. The
-  `## Current Status` anchor follows CommonMark fences (``` and ~~~, fence length): a heading quoted inside a fence
-  is not the anchor, and with a fence left open at the end the status an earlier run appended is replaced instead
-  of appended again (#290 grew one block per run). The new idd-update-splice suite runs the block out of SKILL.md
-  and parses the result with markdown-it-py.
+  body is read with the CommonMark parser the plugin pins (markdown-it-py, `scripts/lib/current_status_splice.py`):
+  a heading in a code block, an HTML block or an HTML comment is not the anchor. When the body ends inside a code
+  block or a comment that is not closed, nothing is written and the reason is printed, since a block joined there
+  would not be a heading. The new idd-update-splice suite runs the block out of SKILL.md and parses the result
+  with the same parser.
 
 - **`GIT_CONFIG` in the environment no longer moves the git config writes of `rest-queue.py` and `close-stage.py`
   (#667).** A run over all open issues does not start with it set (#674, below). `git config` takes

@@ -23,7 +23,7 @@ SKILL="$PLUGIN/skills/idd-update/SKILL.md"
 
 python3 -c 'import markdown_it' 2>/dev/null || { echo "✗ markdown-it-py missing (scripts/requirements-egress.txt)" >&2; exit 1; }
 
-SPLICE="$(awk '/^```bash/{buf=""; f=1; next} f&&/^```/{if (index(buf, "HEAD_PART=")) {printf "%s", buf; exit} f=0; next} f{buf=buf $0 "\n"}' "$SKILL")"
+SPLICE="$(awk '/^```bash/{buf=""; f=1; next} f&&/^```/{if (index(buf, "current_status_splice.py")) {printf "%s", buf; exit} f=0; next} f{buf=buf $0 "\n"}' "$SKILL")"
 assert_true "Step 5 splice block is extractable" '[ -n "$SPLICE" ]'
 
 NEW_STATUS=$'---\n\n## Current Status\n\n**Phase**: diagnosed\n\n### Blocking\n- (none)'
@@ -39,7 +39,7 @@ printf '%s\n' "$STUB_BODY"
 STUB
 chmod +x "$TMP/bin/gh"
 # the block also sends the result (gh-egress edit) in the same call; the stub records what would be sent
-mkdir -p "$TMP/root/scripts"
+mkdir -p "$TMP/root/scripts/lib"; cp "$PLUGIN/scripts/lib/current_status_splice.py" "$TMP/root/scripts/lib/"
 cat > "$TMP/root/scripts/gh-egress.sh" <<'STUB'
 #!/usr/bin/env bash
 while [ $# -gt 0 ]; do case "$1" in --body) printf '%s' "$2" > "$SENT"; shift 2 ;; *) shift ;; esac; done
@@ -100,7 +100,11 @@ refused() { # $1 = label, $2 = body → the block exits 1 and sends nothing
 refused "unclosed fence" $'Problem.\n\n```\nunclosed fence'
 refused "unclosed fence that quotes the heading" $'Problem.\n\nexample:\n```\n## Current Status\n**Phase**: x\n\nrest of the example'
 refused "the heading inside an HTML comment that is not closed" $'Problem.\n\n<!--\n## Current Status\nnote'
-assert_grep "and it says what to do" "close the block or the comment" "$(cat "$TMP/err")"
+assert_grep "and it says why" "a code block or an HTML comment the body leaves open" "$(cat "$TMP/err")"
+check "B, the heading inside an HTML block is not the anchor" $'## Problem\n\n<div>\n## Current Status\n</div>\n\nthe real problem' $'## Problem\n\n<div>\n## Current Status\n</div>\n\nthe real problem'
+check "A, a heading indented by three spaces is the anchor" $'Problem.\n\n   ## Current Status\nold status' $'Problem.'
+check "A, a heading with closing hashes is the anchor" $'Problem.\n\n## Current Status ##\nold status' $'Problem.'
+check "B, a comment marker in inline code is not a comment" $'Problem with `<!--` in it.\n\n## Current Status\nold status' $'Problem with `<!--` in it.'
 check "B, the heading inside a closed HTML comment is not the anchor" $'## Problem\n\n<!--\n## Current Status\nhow to fill it\n-->\n\nthe real problem' $'## Problem\n\n<!--\n## Current Status\nhow to fill it\n-->\n\nthe real problem'
 
 # the first Current Status outside fences is the anchor: duplicates an older run left are merged into one

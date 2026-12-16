@@ -324,44 +324,13 @@ case "${NUMBER:-}" in ''|0*|*[!0-9]*) echo "✗ idd-update Step 5: NUMBER '${NUM
 [ -n "${NEW_STATUS:-}" ] || { echo "✗ idd-update Step 5: NEW_STATUS is empty (shell state lost?) — set it from Step 4 and re-run; body not changed" >&2; exit 1; }
 BODY=$(gh api "repos/$GITHUB_REPO/issues/$NUMBER" --jq '.body // ""') \
   || { echo "✗ idd-update Step 5: could not read the body of #$NUMBER (gh's message above) — body not changed" >&2; exit 1; }
-# Branch A: keep what is above the first `## Current Status` outside code fences, minus the `---` right above it.
-# Fences follow CommonMark: ``` or ~~~, at least as long to close, up to 3 spaces of indent, no backtick in a
-# backtick fence's info string. A fence left open at the end hides everything after it; then the last
-# `## Current Status` inside it is the one an earlier run appended, and is used as the anchor so the status is
-# replaced instead of appended again (#290 grew one block per run).
-# Both branches: drop trailing blank lines and newlines, then join with exactly one blank line (#413).
-if ! HEAD_PART=$(printf '%s\n' "$BODY" | awk '
-  { n++; L[n] = $(0); t = $(0); sub(/\r$/, "", t)
-    sp = match(t, /^ */) ? RLENGTH : 0; rest = substr(t, sp + 1)
-    if (fch == "" && cmt) {   # inside an HTML comment: GitHub shows nothing of it, so it holds no heading
-      if (index(t, "-->")) cmt = 0
-      next
-    }
-    if (fch == "") {
-      if (index(t, "<!--") && !index(substr(t, index(t, "<!--") + 4), "-->")) { cmt = 1; next }
-      if (sp <= 3 && (substr(rest, 1, 3) == "```" || substr(rest, 1, 3) == "~~~")) {
-        c = substr(rest, 1, 1); k = 0; while (substr(rest, k + 1, 1) == c) k++
-        if (!(c == "`" && index(substr(rest, k + 1), "`"))) { fch = c; flen = k; fopen = n; incode = 0; next }
-      }
-      if (!anchor && t ~ /^## Current Status[ \t]*$/) anchor = n
-    } else {
-      if (sp <= 3) { k = 0; while (substr(rest, k + 1, 1) == fch) k++
-        if (k >= flen && substr(rest, k + 1) ~ /^[ \t]*$/) { fch = ""; next } }
-    }
-  }
-  END {
-    # no heading outside a code block or a comment, and the body ends inside one: a block joined at the end would land
-    # in it, and one found in it may be text a person wrote there. Nothing is written; a person closes it (#413 verify).
-    if (!anchor && (fch != "" || cmt)) exit 3
-    m = anchor ? anchor - 1 : n
-    if (anchor) { while (m > 0 && L[m] ~ /^[[:space:]]*$/) m--; if (m > 0 && L[m] ~ /^---[[:space:]]*$/) m-- }
-    while (m > 0 && L[m] ~ /^[[:space:]]*$/) m--
-    for (i = 1; i <= m; i++) print L[i]
-  }'); then
-  echo "✗ idd-update Step 5: the body of #$NUMBER ends inside a code block or an HTML comment that is not closed, and has no Current Status outside it — body not changed; close the block or the comment in the body, then run this again" >&2
+# The body is read as CommonMark by scripts/lib/current_status_splice.py (the parser the plugin pins): the anchor is the first
+# level-2 heading `Current Status`; what is above it is kept verbatim, joined with one blank line (#413). When the joined
+# block would not be such a heading of its own (the body ends inside a code block or an HTML comment), nothing is written.
+if ! UPDATED_BODY=$(printf '%s\n' "$BODY" | IDD_NEW_STATUS="$NEW_STATUS" python3 "${CLAUDE_PLUGIN_ROOT}/scripts/lib/current_status_splice.py"); then
+  echo "✗ idd-update Step 5: the Current Status block could not be joined to the body of #$NUMBER (the reason is above; a code block or an HTML comment the body leaves open is the usual one) — body not changed" >&2
   exit 1
 fi
-UPDATED_BODY="${HEAD_PART}"$'\n\n'"${NEW_STATUS}"
 # Send in this same call — UPDATED_BODY does not survive into another Bash call (#414).
 # （#226）egress 經 gh-egress.sh 派送：$SCRUB_LEVEL 依 rules/privacy-scrubbing.md 解析
 # （third-party=enforce / own-public=warn / private=light），派送前先跑 LLM 隱私自審；
