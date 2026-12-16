@@ -13,7 +13,7 @@ front and its own $WORK, IDD_TEST_JOBS of them at a time (default: the number of
 The suite fails when a block ends before its summary, exits with a code other than 0, runs no
 check, or when the blocks that ran are not the blocks the file marks: a block that stopped half
 way cannot read as a pass with fewer checks. A block gets nothing another block defines, so a
-function defined after the first block line is refused before any block runs, and a block in
+function defined after the first block line, indented or not, is refused before any block runs, and a block in
 which bash reports a variable of this file as not set fails (inside $( ) such a read ends only
 the $( ), and the checks after it would run on an empty value). How bash words that report is
 read from bash itself before any block runs, in the environment the blocks get: in a locale with
@@ -37,7 +37,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PREFIX = "# ── block:"
 MARK = re.compile(r"^# ── block: ([a-z0-9][a-z0-9-]*)(?: \((serial|rows)\))? ──$")
 ROWS = re.compile(r"^idd-rq-rows: (\d+) of (\d+)$", re.M)
-FUNC = re.compile(r"^(?:function\s+([A-Za-z_][A-Za-z0-9_-]*)|([A-Za-z_][A-Za-z0-9_-]*)\s*\(\))")
+FUNC = re.compile(r"^\s*(?:function\s+([A-Za-z_][A-Za-z0-9_-]*)|([A-Za-z_][A-Za-z0-9_-]*)\s*\(\))")
 PROBE = "idd_rq_probe_never_set"
 SHELL = ["bash", "-c", 'eval "$(cat)"']   # the script arrives on stdin (an argument has a size limit); the file is $0, as bash file has it
 

@@ -12,6 +12,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 # bash of its own (#593). IDD_RQ_SERIAL=1 runs it as one shell, from the first line to the last.
 # PYTHONCOERCECLOCALE=0: Python would otherwise set LC_CTYPE where no locale is set, and the blocks would not run in
 # the locale of whoever ran this file. IDD_RQ_COERCE carries the caller's own value to the blocks.
+# The runner gives a block its script on stdin, so only a block has no BASH_SOURCE here: started as a file, this is not
+# a block, and a block name or row number left in the environment must not make it skip the runner and the rows.
+[ -z "${BASH_SOURCE[0]:-}" ] || unset IDD_RQ_BLOCK IDD_RQ_ROW
 [ -n "${IDD_RQ_SERIAL:-}${IDD_RQ_BLOCK:-}" ] || IDD_RQ_COERCE="${PYTHONCOERCECLOCALE:-}" PYTHONCOERCECLOCALE=0 exec python3 "$HERE/run_parallel.py"
 [ -n "${IDD_RQ_BLOCK:-}" ] || unset IDD_RQ_ROW   # the number of one row is the runner's to give: as one shell, every row runs
 . "$HERE/../../lib/assert-helpers.sh"
@@ -38,6 +41,7 @@ learnt() { # the line bash printed for the probe → the variables the pattern m
 p = "/x/test.sh"; pat = r.unset_pattern(sys.argv[2].replace("@", r.PROBE), p)
 print("none" if pat is None else "|".join(pat.findall(sys.argv[3])))' "$HERE" "$1" "$2"
 }
+in_place_of_python() { sh -c 'printf "%s|%s|%s" "${PYTHONCOERCECLOCALE-unset}" "${IDD_RQ_COERCE-unset}" "${1##*/}"' sh "$1"; exit; }   # for the check of the line that starts the runner
 last3() { tail -3 "$1" | tr '\n' '|' | sed 's/|$//'; }
 recheck_premise() { # ISSUE spec of #5 → the exit code of recheck, and its reason line in $S/err
   new "premise-$1" 5; run start --path PR --review no > /dev/null 2>&1; run next > /dev/null 2>&1; issues "5${2:+:$2}"
@@ -257,6 +261,19 @@ runner latefunc; rc=$?
 assert_exit "runner: a function defined after the first block line exits 1" 1 "$rc"
 assert_output_grep "runner: the function and its line are named" "line 6: the function late_helper is defined after the first block line" "$WORK/runner-latefunc.out"
 assert_eq "runner: and no block was run with it" "─── runner-latefunc.sh (no block was run) ───|PASS: 0|FAIL: 1" "$(last3 "$WORK/runner-latefunc.out")"
+sed 's/^late_helper/  late_helper/' "$HERE/fixtures/runner-latefunc.sh" > "$WORK/indented.sh"
+python3 "$HERE/run_parallel.py" "$WORK/indented.sh" > "$WORK/indented.out" 2>&1; rc=$?
+assert_exit "runner: an indented function after the first block line exits 1 too" 1 "$rc"
+assert_output_grep "runner: and it is named" "line 6: the function late_helper is defined after the first block line" "$WORK/indented.out"
+{ grep -m1 -F '[ -z "${BASH_SOURCE[0]:-}" ]' "$HERE/test.sh"; echo 'echo "${IDD_RQ_BLOCK-unset}|${IDD_RQ_ROW-unset}"'; } > "$WORK/entry.sh"
+assert_eq "runner: a block name and a row left in the environment do not make this file, started as a file, a block" "unset|unset" \
+  "$(IDD_RQ_BLOCK=x IDD_RQ_ROW=0 bash "$WORK/entry.sh" 2>&1)"
+assert_eq "runner: and a block, whose script arrives on stdin, keeps them" "x|0" \
+  "$(IDD_RQ_BLOCK=x IDD_RQ_ROW=0 bash -c 'eval "$(cat)"' "$WORK/entry.sh" < "$WORK/entry.sh" 2>&1)"
+mkdir "$WORK/logs" "$WORK/nocat"; echo "OK x" > "$WORK/logs/a.log"
+ln -s "$(type -P false)" "$WORK/nocat/cat"   # find starts this one: a log that cannot be read
+assert_eq "runner: a log of another block that cannot be read is reported, not passed over" "0|1" \
+  "$(SPAWN_LOGS="$WORK/logs"; spawn_bad | grep -c .)|$(SPAWN_LOGS="$WORK/logs"; PATH="$WORK/nocat:$PATH"; spawn_bad | grep -c 'a log of the watcher cannot be read')"
 # A check over the whole suite (#677: every process the helpers started) needs what every block saw: the runner names
 # one folder for the run, and the block that runs last reads the logs the others left there.
 runner logs; rc=$?
@@ -285,7 +302,6 @@ assert_eq "runner: and a PYTHONCOERCECLOCALE the caller had set reaches the bloc
 # The line is run with every `exec python3` in it replaced by a function that ends the subshell, as exec would: this
 # check starts no Python, so it cannot start this suite again. A line that still holds an exec is not run.
 handed=$( (unset IDD_RQ_SERIAL IDD_RQ_BLOCK; PYTHONCOERCECLOCALE=warn; export PYTHONCOERCECLOCALE
-           in_place_of_python() { sh -c 'printf "%s|%s|%s" "${PYTHONCOERCECLOCALE-unset}" "${IDD_RQ_COERCE-unset}" "${1##*/}"' sh "$1"; exit; }
            line=$(grep -m1 -F 'exec python3 "$HERE/run_parallel.py"' "$HERE/test.sh" | head -n 1); run=${line//exec python3/in_place_of_python}
            [ -n "$run" ] && [ "${run#*exec }" = "$run" ] && eval "$run") 2>&1)
 assert_eq "runner: the line of this file that starts it tells Python to leave the locale alone, and passes on what the caller had set" \

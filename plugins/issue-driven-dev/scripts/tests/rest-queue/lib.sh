@@ -21,7 +21,7 @@ export IDD_SPAWN_AUDIT="$WORK/spawn-audit.log" PYTHONPATH="$RQT/../spawn-audit${
 : > "$IDD_SPAWN_AUDIT"
 spawn_all() { # → every line the watcher wrote: in this shell, or under the runner in every block that has run
   [ -r "$IDD_SPAWN_AUDIT" ] || { echo "BAD the log of the watcher cannot be read"; return; }
-  if [ -n "$SPAWN_LOGS" ]; then find "$SPAWN_LOGS" -type f -name '*.log' -exec cat {} +; else cat "$IDD_SPAWN_AUDIT"; fi
+  if [ -n "$SPAWN_LOGS" ]; then find "$SPAWN_LOGS" -type f -name '*.log' -exec cat {} + || echo "BAD a log of the watcher cannot be read"; else cat "$IDD_SPAWN_AUDIT"; fi
 }
 spawn_bad() { spawn_all | grep '^BAD ' | LC_ALL=C sort | uniq -c; }           # the starts that were not allowed, counted
 spawn_ok() { spawn_all | grep -c "^OK ${1:-}" || true; }                       # [helper] → how many allowed starts were seen
