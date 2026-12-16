@@ -86,6 +86,8 @@ case "${STUB_MODE:-ok}" in
   garbage) echo "oops" ;;
   crlf)    printf 'https://github.com/o/r/issues/79\r\n' ;;
   url_then_fail) echo "https://github.com/o/r/issues/78"; echo "gh: later step failed" >&2; exit 1 ;;
+  other_repo) echo "https://github.com/x/y/issues/77" ;;
+  not_issue)  echo "https://github.com/o/r/pull/77" ;;
 esac
 STUB
 chmod +x "$FR/scripts/gh-egress.sh"
@@ -97,7 +99,7 @@ OUT="$(run3a ok)"; RC=$?
 assert_exit "Step 3.A, created: continues" 0 "$RC"
 assert_grep "Step 3.A, created: NUMBER is the new issue's number" "NUMBER=[77]" "$OUT"
 assert_grep "Step 3.A, created: Step 4.6's NEW_ISSUE_NUMBER is set" "NEW=[77]" "$OUT"
-for mode in fail refused garbage; do
+for mode in fail refused garbage other_repo not_issue; do
   OUT="$(run3a "$mode")"; RC=$?
   assert_exit "Step 3.A, $mode: stops" 1 "$RC"
   assert_grep "Step 3.A, $mode: says the issue was not created" "issue was not created" "$OUT"
@@ -111,6 +113,8 @@ OUT="$(run3a url_then_fail)"; RC=$?
 assert_exit "Step 3.A, URL printed but non-zero exit: stops" 1 "$RC"
 assert_grep "…saying the issue may exist (no blind retry)" "the issue may exist" "$OUT"
 refute_grep "…and not claiming it was not created" "issue was not created" "$OUT"
+OUT="$(STUB_MODE=url_then_fail CLAUDE_PLUGIN_ROOT="$FR" GITHUB_REPO=o/r TITLE=T TYPE=bug SCRUB_LEVEL=warn bash -ec "$S3A" 2>&1)"; RC=$?
+assert_eq "Step 3.A under set -e, URL printed but non-zero exit: stops and still says the issue may exist" "1|1" "$RC|$(printf '%s\n' "$OUT" | grep -c 'the issue may exist')"
 
 # ── --from-discussion (#372): its body block is followed by the same create block, so the same checks apply ──
 SDISC="$(fenced_block_with 'cat "$DISC_QUOTE_FILE"')"
