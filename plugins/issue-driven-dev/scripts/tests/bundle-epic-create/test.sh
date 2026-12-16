@@ -36,9 +36,11 @@ refute_output_grep "the number is not taken with '| basename' (basename ignores 
 assert_output_grep "the epic label is probed with an exact match first" "grep -qx" "$TMP/step1.sh"
 refute_output_grep "the label is not passed unconditionally on the create line" '--label "epic" --scrub-attested' "$TMP/step1.sh"
 
-# The probe is the same shape as Step 3.5's label_exists (#142 Safeguard 2).
-assert_grep "Step 3.5's label_exists is still the exact-match probe this mirrors" \
-  "--json name --jq '.[].name' | grep -qx" "$(grep -A3 '^label_exists()' "$SKILL")"
+# This probe was the shape of Step 3.5's label_exists (#142 Safeguard 2). label_exists became an exact REST
+# lookup (#411); this probe was not changed with it, and the skill's comment says so.
+assert_grep "Step 3.5's label_exists is the REST lookup (#411)" \
+  'gh api "repos/$GITHUB_REPO/labels/' "$(awk '/^label_exists\(\) \{/{f=1} f{print} f&&/^\}/{exit}' "$SKILL")"
+assert_output_grep "the epic probe's comment says it still differs from label_exists" '這裡仍是舊的 --search 寫法' "$SKILL"
 
 # --- stubs -------------------------------------------------------------------
 mkdir -p "$TMP/bin" "$TMP/plugin/scripts"

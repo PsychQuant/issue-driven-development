@@ -659,13 +659,10 @@ if new_match exists AND new_match != tentative_default:
 
 #### 3.A — Single repo creation
 
+兩段放在同一次 Bash 呼叫裡跑：先組 body，再建立。shell 變數不會留到下一次工具呼叫（#414）。
+
 ```bash
-# egress via privacy-scrubbing choke-point wrapper (Step 0.6 / #202) — never raw `gh issue create`
-bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create \
-  --repo $GITHUB_REPO \
-  --title "$TITLE" \
-  --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"} \
-  --body "$(cat <<'EOF'
+BODY="$(cat <<'EOF'
 ## Problem
 
 > **Original text**:
@@ -686,11 +683,61 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create \
 ## Impact
 ...
 EOF
-)" \
-  --label "$TYPE"
+)"
 ```
 
-**`--from-discussion`（#372）**：`## Provenance` 裡的原文引用**不重打**，接 Step 1.7 產生的檔案。shell 變數不會留到下一次工具呼叫：先把 `DISC_QUOTE_FILE` 設回 Step 1.7 印出的路徑，與下面的區塊放在同一次呼叫裡。讀不到檔案就不建立 issue；再驗檔案每一行仍以 `>` 開頭，然後組 body，然後照上面的指令建立（`--body "$BODY"`）：
+```bash
+# egress via privacy-scrubbing choke-point wrapper (Step 0.6 / #202) — never raw `gh issue create`
+# Capture the URL and check the number (#412). On every failure — gh's own error, a missing label, a
+# gh-egress refusal (exit 10-15) — stdout is empty, so an unchecked capture became NUMBER="" and Step 3.6
+# tagged `idd--baseline`. Reset first, so a number left over from an earlier step cannot survive a failure.
+# Messages go to stderr: bundle mode captures this block's stdout (CHILD_NUM=$(…), #359).
+NUMBER=""; NEW_ISSUE_NUMBER=""
+# `if`: under `set -e` a failing capture would end the shell before CREATE_RC is read, and the warning below is lost
+if URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create \
+  --repo "$GITHUB_REPO" \
+  --title "$TITLE" \
+  --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"} \
+  --body "$BODY" \
+  --label "$TYPE"); then CREATE_RC=0; else CREATE_RC=$?; fi
+URL="${URL%$'\r'}"   # a CR from a CRLF-printing gh would make the number non-numeric
+# only the one line `https://github.com/<this repository>/issues/<number>` is a created issue; GitHub compares the
+# repository name without regard to case, and everything after the prefix must be the number and nothing else
+URL_LC=$(printf '%s' "$URL" | tr '[:upper:]' '[:lower:]'); PREFIX_LC=$(printf 'https://github.com/%s/issues/' "$GITHUB_REPO" | tr '[:upper:]' '[:lower:]')
+case "$URL_LC" in "$PREFIX_LC"*) NUMBER="${URL:${#PREFIX_LC}}" ;; *) NUMBER="" ;; esac
+case "$NUMBER" in ''|0*|*[!0-9]*) NUMBER="" ;; esac
+if [ "$CREATE_RC" -ne 0 ] && [ -n "$NUMBER" ]; then
+  # an issue URL and a failure together: the issue may exist — a blind retry would file a duplicate
+  echo "✗ gh-egress exited $CREATE_RC after printing $URL — the issue may exist; check it before re-running (stopping: Step 3.5 onward does not run)" >&2
+  NUMBER=""; exit 1
+fi
+if [ -z "$NUMBER" ] && [ "$CREATE_RC" -eq 0 ]; then
+  # it reported success, but what it printed is not an issue URL of this repository: it may exist
+  printf '✗ gh-egress succeeded but printed %s, not an issue URL of %s — the issue may exist; check it before re-running (stopping: Step 3.5 onward does not run)\n' "$(printf '%s' "$URL" | head -3 | tr '\n' ' ')" "$GITHUB_REPO" >&2
+  exit 1
+fi
+if [ -z "$NUMBER" ] && printf '%s\n' "$URL_LC" | grep -qF "$PREFIX_LC"; then
+  # a failure, and an issue URL of this repository among what it printed: the issue may exist
+  echo "✗ gh-egress exited $CREATE_RC and printed an issue URL of $GITHUB_REPO among other output — the issue may exist; check it before re-running (stopping: Step 3.5 onward does not run)" >&2
+  exit 1
+fi
+if [ -z "$NUMBER" ]; then
+case "$CREATE_RC" in
+  1[0-5]) # gh-egress refused before it sent anything (exit 10-15): no issue was created
+    echo "✗ issue was not created (gh-egress refused it, exit $CREATE_RC; its message is above) — stopping: Step 3.5 onward (labels, baseline tag, attachments, Clarity) does not run" >&2 ;;
+  *)      # gh itself failed: the request may have reached GitHub and only the answer was lost
+    echo "✗ no issue URL came back (gh-egress exit $CREATE_RC; its message is above) — the issue may or may not exist; check $GITHUB_REPO before re-running (stopping: Step 3.5 onward does not run)" >&2 ;;
+esac
+exit 1
+fi
+NEW_ISSUE_NUMBER="$NUMBER"   # the name Step 4.6 reads
+echo "→ created $URL" >&2
+printf '%s\n' "$NUMBER"   # the one line on stdout: bundle mode takes the number of a child from it (CHILD_NUM=$(…))
+```
+
+建立失敗就停在這裡，Step 5 回報失敗原因（gh-egress 已把 gh 的訊息或拒絕原因印在上面）；之後的 Step 3.5～4.6 都需要一個真的 issue 號（#412）。
+
+**`--from-discussion`（#372）**：`## Provenance` 裡的原文引用**不重打**，接 Step 1.7 產生的檔案。shell 變數不會留到下一次工具呼叫：先把 `DISC_QUOTE_FILE` 設回 Step 1.7 印出的路徑，與下面的區塊放在同一次呼叫裡。讀不到檔案就不建立 issue；再驗檔案每一行仍以 `>` 開頭，然後組 body。這一段取代上面組 body 的區塊，後面在同一次呼叫裡接上面的建立區塊（URL 擷取與號碼檢查照舊，#412）：
 
 ```bash
 [ -r "${DISC_QUOTE_FILE:-}" ] || { echo "✗ no provenance quote file (DISC_QUOTE_FILE='${DISC_QUOTE_FILE:-}') — give the path Step 1.7 printed, or make the quote again; not filing" >&2; exit 1; }
@@ -897,8 +944,8 @@ if [[ ${#ITEMS[@]} -lt 2 ]]; then
 fi
 
 # 1. 建 epic parent(用 bundle-level title;若 input 沒 epic title 則 AskUserQuestion 索取)
-# `epic` 不是 repo 預設 label:先驗存在才帶(#142 Safeguard 2 的 exact-match probe,同 Step 3.5 的
-# label_exists)。不存在就不帶 label 建 epic 並明講 — `create --label <不存在>` 會整個失敗,
+# `epic` 不是 repo 預設 label:先驗存在才帶(#142 Safeguard 2 的 exact-match probe。Step 3.5 的 label_exists
+# 已改成 REST 精確查詢(#411),這裡仍是舊的 --search 寫法)。不存在就不帶 label 建 epic 並明講 — `create --label <不存在>` 會整個失敗,
 # 也不 blind add(#356)。要這個 label → 走 Step 3.5 的 auto-create(Safeguard 1)後再 add。
 EPIC_LABEL_ARGS=()
 if gh label list --repo "$GITHUB_REPO" --search "epic" --json name --jq '.[].name' | grep -qx "epic"; then
@@ -1069,7 +1116,7 @@ TaskCreate(name="discussion_metadata_helper",
 #### Interaction 模式（surface-only 契約，CRITICAL）
 
 - **attended**：以下每個 sub-step 用 `AskUserQuestion`（Claude runtime tool，非 shell）問使用者，選 Yes 才實際 `gh issue edit`。
-- **repo 一律用 `$GITHUB_REPO`（`owner/repo`）**，不用 `$REPO`：Step 2.6 的 `$REPO` 是去掉 owner 的 repo 名稱，而且只在 body 有 mention 時才會設。把它當 `--repo` 或放進 `repos/…` 路徑，gh 會拒絕（要 `OWNER/REPO` 格式）或 404；沒設時 `--repo ""` 會落到 cwd 的 repo，cross-target 時就是改錯 repo（#440）。(b) label 那一段的 `$REPO` 由 #411 一併處理。
+- **repo 一律用 `$GITHUB_REPO`（`owner/repo`）**，不用 `$REPO`：Step 2.6 的 `$REPO` 是去掉 owner 的 repo 名稱，而且只在 body 有 mention 時才會設。把它當 `--repo` 或放進 `repos/…` 路徑，gh 會拒絕（要 `OWNER/REPO` 格式）或 404；沒設時 `--repo ""` 會落到 cwd 的 repo，cross-target 時就是改錯 repo（#440）。(b) label 那一段也用 `$GITHUB_REPO`（#411）。
 - **assignee / milestone 的 edit 走 `scripts/gh-egress.sh edit`**（metadata-only、沒有 drafted body，仍過同一道 gate —— 與 Step 4.5 的 milestone 指派一致，#202）。
 - **unattended**（`/idd-all #N --pr` 等）：`AskUserQuestion` 被抑制 → **不呼叫任何 `gh issue edit --add-assignee/--add-label/--milestone`**，改成在 Step 5 report 印一段「建議的 metadata（未套用）」讓人事後手動決定。**outward-facing metadata 在 unattended 下絕不 auto-set**（#141 Key Decision）。
 
@@ -1102,15 +1149,25 @@ AskUserQuestion:
 **#142 Safeguard 2 — Pre-add existence check**（`--add-label` 路徑，label 已存在的假設要先驗）。`gh issue edit --add-label X` 對不存在的 label 行為 inconsistent（有時 error、有時 server-side 用 default 白色 silently auto-create），故 add 前先讀：
 
 ```bash
-label_exists() { # ${1}=name — exact-match probe（--search 是 fuzzy，靠 grep -qx 收斂成精確比對，
-                 # 且不把 name 裸插進 jq 表達式 → 對含引號的 custom label 名也安全）
-  gh label list --repo "$REPO" --search "${1}" --json name --jq '.[].name' | grep -qx "${1}"
+label_exists() { # ${1}=name → 0 exists · 1 missing · 2 lookup failed — exact REST lookup (#411)
+  # Not `gh label list --search`: that is a best-match search capped at 30 results (an existing label can be
+  # absent from it), it is GraphQL (blocked in cloud sessions), and `grep -qx` read the name as a pattern.
+  # GitHub matches label names ignoring case, as `gh issue edit --add-label` does.
+  # `.`/`..` as the name or as a `/`-separated part: `labels/.` resolves to the list endpoint, and a proxy that
+  # decodes %2F normalises `./bug` (and an empty part: `/bug`, `bug/`) to `bug` — all would answer "exists"
+  case "/${1}/" in *//*|*/./*|*/../*) return 1 ;; esac
+  local enc err
+  enc=$(printf '%s' "${1}" | jq -sRr @uri) || return 2
+  err=$(gh api "repos/$GITHUB_REPO/labels/$enc" --silent 2>&1) && return 0
+  case "$err" in *"HTTP 404"*) return 1 ;; esac
+  printf '⚠ label lookup for %s failed: %s\n' "${1}" "$err" >&2   # auth / rate limit / network — not "missing"
+  return 2
 }
 # 只對非 default-set label 跑（discussion / epic / custom）；bug/feature/refactor/docs 是 repo 預設，跳過。
 if label_exists "$LABEL_NAME"; then
-  gh issue edit "$NUMBER" --repo "$REPO" --add-label "$LABEL_NAME"   # verified-exist → 安全 add
+  gh issue edit "$NUMBER" --repo "$GITHUB_REPO" --add-label "$LABEL_NAME"   # verified-exist → 安全 add
 else
-  echo "⚠ Label '$LABEL_NAME' 不存在於 $REPO — 不 blind add（--add-label 對不存在 label 行為 inconsistent，"
+  echo "⚠ Label '$LABEL_NAME' 不存在於 $GITHUB_REPO（或查詢失敗，訊息見上）— 不 blind add（--add-label 對不存在 label 行為 inconsistent，"
   echo "  有時 server-side 用 default 白色 silently auto-create，正是 #142 S2 要防的 edge case）。"
   echo "  → 回上面 AskUserQuestion：option 2（auto-create，走下方 Safeguard 1 的 verify-by-read）或 option 3（skip）。"
   # 兩條路都不落到未驗證的 blind add：auto-create 建好 + verify 後才 add；skip 則不 add。
@@ -1120,14 +1177,15 @@ fi
 **#142 Safeguard 1 — VERIFY by reading back**（auto-create 路徑）。`gh label create` 成功時**無 stdout**，且對「已存在」case 也 silently noop —— exit code + stdout 無法區分「剛建成」「早就有」「靜默失敗」。唯一可靠偵測是建完再讀回：
 
 ```bash
-gh label create "$LABEL_NAME" --repo "$REPO" \
+# label_exists() is the function from the Safeguard 2 block — define it in this same Bash call (#414)
+gh label create "$LABEL_NAME" --repo "$GITHUB_REPO" \
   --description "$LABEL_DESC" --color "$LABEL_COLOR" 2>/dev/null
 if label_exists "$LABEL_NAME"; then
-  echo "✓ Label '$LABEL_NAME' verified in $REPO"
+  echo "✓ Label '$LABEL_NAME' verified in $GITHUB_REPO"
   FRESH_LABEL_CREATED=1        # 給 Step 5 Safeguard 3 hint 用（只在真的新建時提示）
 else
-  echo "✗ ABORT: gh label create 回報成功但 label 不在 list — 查 API quota / 權限 / 網路後重跑"
-  return 1
+  echo "✗ ABORT: gh label create 之後讀不回 label（不存在，或讀取失敗、訊息見上）— 查 API quota / 權限 / 網路後重跑"
+  exit 1
 fi
 ```
 
@@ -1152,7 +1210,7 @@ AskUserQuestion:
 
 ### Step 3.6: Baseline auto-tag（rollback anchor，v2.94.0+，#85）
 
-Issue 建立成功、拿到 `$NUMBER` 之後，`tag_baseline` step 在當前 repo 打一個 **rollback baseline** tag，標記「issue 開案當下**遠端**預設分支所指的 commit」（#628：不是本機的 HEAD），方便日後一秒切回開工前的乾淨狀態（`git checkout idd-{N}-baseline`），不用記 commit hash。
+Issue 建立成功、拿到 Step 3.A 驗證過的 `$NUMBER` 之後，`tag_baseline` step 在當前 repo 打一個 **rollback baseline** tag，標記「issue 開案當下**遠端**預設分支所指的 commit」（#628：不是本機的 HEAD），方便日後一秒切回開工前的乾淨狀態（`git checkout idd-{N}-baseline`），不用記 commit hash。
 
 `$NUMBER` 是哪一張 issue，依 Step 3 的建立模式而定（#438）：
 
@@ -1176,11 +1234,17 @@ AUTO_TAG_ENABLED=$(jq -r '.auto_tag.enabled // true' "$CONFIG_PATH" 2>/dev/null 
 ```bash
 BASELINE_FMT=$(jq -r '.auto_tag.baseline_format // "idd-{N}-baseline"' "$CONFIG_PATH" 2>/dev/null || echo "idd-{N}-baseline")
 PUSH_REMOTE=$(jq -r '.auto_tag.push_remote // "origin"' "$CONFIG_PATH" 2>/dev/null || echo origin)
-TAG="${BASELINE_FMT/\{N\}/$NUMBER}"                       # idd-{N}-baseline → idd-42-baseline
-DEFAULT_BRANCH=$(gh repo view "$GITHUB_REPO" --json defaultBranchRef -q .defaultBranchRef.name)
+TAG="${BASELINE_FMT/\{N\}/${NUMBER:-}}"                   # idd-{N}-baseline → idd-42-baseline (guarded below)
+# #412: tag only a real issue number. An empty or non-numeric $NUMBER (the issue was not created, or a mode
+# that keeps its number in another variable) would tag `idd--baseline`, and the idempotent check below would
+# then hide every later failure as "already exists". Checked before anything is asked of GitHub.
+case "${NUMBER:-}" in ''|0*|*[!0-9]*) BASELINE_SKIP="no valid issue number ('${NUMBER:-}')" ;; *) BASELINE_SKIP="" ;; esac
+[ -n "$BASELINE_SKIP" ] || DEFAULT_BRANCH=$(gh repo view "$GITHUB_REPO" --json defaultBranchRef -q .defaultBranchRef.name)
 
+if [ -n "$BASELINE_SKIP" ]; then
+    echo "⚠ auto_tag baseline: $BASELINE_SKIP — graceful-skip, not tagging"
 # idempotent: a tag that already exists is skipped (re-running idd-issue never re-tags)
-if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+elif git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
     echo "→ $TAG already exists — skip (idempotent)"
 else
     # #628: baseline = the commit the REMOTE default branch points to now, read by a fetch.
