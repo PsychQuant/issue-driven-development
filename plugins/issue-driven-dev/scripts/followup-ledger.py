@@ -57,16 +57,16 @@ LIMIT = 60000        # GitHub refuses a comment over 65536 characters
 TITLE_WIDTH = 120
 OUTCOMES = ("filed", "skipped-a", "parked-b", "parked-c")
 DECISION_KEYS = {"matched", "new", "bypass", "refuted", "filed", "retitle"}
-SEVERITY_RE = re.compile(r"^[A-Za-z0-9-]{1,12}$")
+SEVERITY_RE = re.compile(r"^[A-Za-z0-9-]{1,12}\Z")     # \Z, not $: $ also matches before a final line break
 REASON_WIDTH = 200
 FENCE_RE = re.compile(r"^\s*(```|~~~)")
 HEAD_RE = re.compile(r"^#{1,6}\s")
 BYPASSES = {None: None,
             "env-skip": "Skipped (AI_LOW_BAR_ISSUE_FILING=false — reverted to 3-option ask, user chose skip)",
             "unattended-skip": "Skipped (unattended mode + AI_LOW_BAR_ISSUE_FILING=false → implicit (a) skip)"}
-REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
-NUM_RE = re.compile(r"^[1-9][0-9]*$")
-ROW_ID_RE = re.compile(r"^F([1-9][0-9]*)$")
+REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
+NUM_RE = re.compile(r"^[1-9][0-9]*\Z")
+ROW_ID_RE = re.compile(r"^F([1-9][0-9]*)\Z")
 ROW_KEYS = ("id", "issue", "title", "first", "last", "outcome")
 OPTIONS = {"read": ({"--repo", "--issue", "--comments", "--me"}, ("--repo", "--issue")),
            "apply": ({"--repo", "--issue", "--report-id", "--decisions", "--out", "--titles", "--comments", "--me"},
@@ -130,7 +130,7 @@ def is_severity(value):
 
 
 def is_reason(value):
-    return value is None or (isinstance(value, str) and bool(value.strip()) and "\n" not in value
+    return value is None or (isinstance(value, str) and bool(value.strip()) and "\n" not in value and "\r" not in value
                              and len(value) <= REASON_WIDTH and text_ok(value))
 
 
@@ -160,11 +160,17 @@ def load_comments(opts):
         if not isinstance(c, dict):
             raise Fail("a comment is not an object")
         user = c.get("user") if isinstance(c.get("user"), dict) else {}
-        out.append({"id": c.get("id"), "login": c.get("login") or user.get("login") or "",
-                    "assoc": c.get("assoc") or c.get("author_association") or "",
-                    "created_at": c.get("created_at") or "", "body": c.get("body") or ""})
+        item = {"id": c.get("id"), "login": c.get("login") or user.get("login") or "",
+                "assoc": c.get("assoc") or c.get("author_association") or "",
+                "created_at": c.get("created_at") or "", "body": c.get("body") or ""}
+        if not all(isinstance(item[k], str) for k in ("login", "assoc", "created_at", "body")):
+            raise Fail("a comment has a login, an association, a time or a body that is not text")
+        out.append(item)
     # GitHub returns them oldest first; sorting by time keeps "newest" true for a file in another order.
-    return sorted(out, key=lambda c: ts(c["created_at"]))
+    try:
+        return sorted(out, key=lambda c: ts(c["created_at"]))
+    except (TypeError, ValueError, Stop):
+        raise Fail("a comment has a time that cannot be read")
 
 
 def session(opts):
@@ -350,8 +356,13 @@ def decisions(path, rows):
         raise Fail(f"{both[0]} is both matched and refuted; a finding is one or the other in a round")
     filed = []
     for item in d.get("filed", []):
-        if not isinstance(item, dict) or item.get("id") not in by_id or not is_issue(item.get("issue")):
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str) or item["id"] not in by_id \
+                or not is_issue(item.get("issue")):
             raise Fail("an entry of filed must name a row of the ledger and the issue it was filed as")
+        if any(f["id"] == item["id"] or f["issue"] == item["issue"] for f in filed):
+            raise Fail("filed names one row or one issue twice")
+        if item["id"] in d.get("refuted", []):
+            raise Fail(f"{item['id']} is both refuted and filed; a finding is one or the other in a round")
         outcome = item.get("outcome", "filed")
         if outcome not in ("filed", "parked-b", "parked-c"):
             raise Fail("an entry of filed has an outcome other than filed, parked-b and parked-c")
@@ -385,13 +396,23 @@ def decisions(path, rows):
             raise Fail(f"a finding that was not filed must say why in reason (one line, at most {REASON_WIDTH} characters)")
         new.append({"title": item["title"].strip(), "issue": issue, "outcome": outcome, "severity": severity,
                     "reason": reason.strip() if reason else None})
+    taken = {f["issue"] for f in filed}
+    if any(item["issue"] in taken for item in new):
+        raise Fail("one issue is named in both filed and new; it belongs to the row filed names")
+    refuted_issues = {by_id[rid]["issue"] for rid in d.get("refuted", [])} - {None}
+    if any(item["issue"] in refuted_issues for item in new):
+        raise Fail("new names the issue of a row that refuted also names; a finding is one or the other in a round")
     return {"matched": d["matched"], "refuted": d.get("refuted", []), "filed": filed, "retitle": retitle, "new": new,
             "bypass": d.get("bypass")}
 
 
 def cmd_read(opts):
-    comments = load_comments(opts)
-    me = session(opts)
+    comments = load_comments(opts)      # unreadable: main prints legacy null, which is not "no issue was filed"
+    try:
+        me = session(opts)
+    except Fail as exc:
+        return {"comment_id": None, "author": None, "editable": False, "status": "error", "rounds": [], "rows": [],
+                "legacy": legacy_numbers(comments), "reason": str(exc)}, 3
     marked = [c for c in comments if c["assoc"] in TRUSTED and first_line(c["body"]).startswith(MARKER)]
     head = {"comment_id": marked[-1]["id"], "author": marked[-1]["login"],
             "editable": marked[-1]["login"] == me} if marked else {"comment_id": None, "author": None, "editable": False}
@@ -441,22 +462,30 @@ def cmd_apply(opts):
     for rid in dec["matched"]:
         seen_again(by_id[rid])
     for rid in dec["refuted"]:
-        if by_id[rid]["last"] <= number:      # a later round saw it again: that judgement stands
-            by_id[rid]["refuted"] = number
+        row = by_id[rid]
+        # a later round that saw it again, or judged it again, stands
+        if row["last"] <= number and (row["refuted"] is None or row["refuted"] <= number):
+            row["refuted"] = number
     for item in dec["filed"]:
         row = by_id[item["id"]]
+        if by_issue.get(item["issue"], row) is not row:      # a row imported in this run already has that issue
+            raise Fail(f"issue #{item['issue']} is already the issue of another row")
         if row["issue"] is None:
             row.update(issue=item["issue"], outcome=item["outcome"], reason=None, filed=number)
             by_issue[row["issue"]] = row
         seen_again(row)
     assigned = []
+    before = list(rows)      # a finding without an issue is one a run before this one wrote; two of this run are two rows
     for item in dec["new"]:
         if item["issue"] in by_issue:      # already a row: this report applied again, or filed by an earlier round
             seen_again(by_issue[item["issue"]])
             continue
-        if item["issue"] is None and any(r["issue"] is None and r["first"] == number and r["title"] == item["title"]
-                                         for r in rows):
-            continue
+        if item["issue"] is None:
+            twin = next((r for r in before if r["issue"] is None and r["first"] == number
+                         and r["title"] == item["title"]), None)
+            if twin is not None:
+                before.remove(twin)      # each row written before answers for one finding of this run
+                continue
         row = {"id": f"F{next_id}", "issue": item["issue"], "title": item["title"], "first": number, "last": number,
                "outcome": item["outcome"], "severity": item["severity"], "reason": item["reason"], "refuted": None,
                "filed": number if item["issue"] else None}
@@ -492,6 +521,8 @@ def main(argv):
         result, code = cmd_read(opts) if command == "read" else cmd_apply(opts)
     except Fail as exc:
         result, code = {"status": "error", "reason": str(exc)}, 3
+        if command == "read":
+            result["legacy"] = None
     print(json.dumps(result, ensure_ascii=False))
     return code
 

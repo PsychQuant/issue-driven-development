@@ -2,9 +2,9 @@
 
 ### Requirement: Rows record severity, why no issue was filed, and a refutation
 
-Each row SHALL hold, besides its identifier, title, issue and rounds: `severity`, the severity the report gave the finding; `reason`, one line that says why no issue was filed; and `refuted`, the number of the round whose report judged the finding not valid. Each of the three MAY be `null`. A row read from a ledger that lacks one of these keys SHALL be read with `null` for it. `apply` SHALL refuse an entry of `new` without a `severity` of 1 to 12 letters, digits or `-`, and an entry with the outcome `skipped-a` without a `reason` of one line of at most 200 characters. The `Severity` column SHALL show the severity or `—`. The `Note` column SHALL show `not filed: <reason>` for a row without an issue that has a reason, and `judged not valid in R<n>` for a row whose `refuted` is set, joined by `; ` when both apply, and SHALL be empty otherwise.
+Each row SHALL hold, besides its identifier, title, issue and rounds: `severity`, the severity the report gave the finding; `reason`, one line that says why no issue was filed; `refuted`, the number of the round whose report judged the finding not valid; and `filed`, the number of the round in which its issue was filed (0 for an imported row), from which the `Filed:` and `Skipped: (b)` / `(c)` audit lines of the latest round are derived. Each of the four MAY be `null`; a row that lacks the key `filed` SHALL be read as filed in its first round when it has an issue. A row read from a ledger that lacks `severity`, `reason` or `refuted` SHALL be read with `null` for it. `apply` SHALL refuse an entry of `new` without a `severity` of 1 to 12 letters, digits or `-`, and an entry with the outcome `skipped-a` without a `reason` of one line of at most 200 characters. The `Severity` column SHALL show the severity or `—`. The `Note` column SHALL show `not filed: <reason>` for a row without an issue that has a reason, and `judged not valid in R<n>` for a row whose `refuted` is set, joined by `; ` when both apply, and SHALL be empty otherwise.
 
-The decisions MAY hold three more keys. `refuted` is a list of row identifiers: `apply` SHALL set `refuted` of each to the current round unless the row's last round is later, and SHALL write the audit line `Judged not valid: ` followed by the identifiers, separated by `, `. A row named in `matched`, or matched through `new` or `filed`, in the same or a later round SHALL have its `refuted` cleared. `filed` is a list of `{"id", "issue"}` with an optional `outcome` of `filed`, `parked-b` or `parked-c`: for a row without an issue `apply` SHALL set the issue and the outcome, clear the reason, set the last round as for a matched row, and write the audit line of that outcome for the current round; it SHALL NOT list the row in `assigned`. `retitle` is an object from row identifier to title: `apply` SHALL replace the title of each named row. `apply` SHALL print status `error`, exit 3 and write no output file when `refuted`, `filed` or `retitle` names an identifier that is not in the ledger, when one identifier is in both `matched` and `refuted`, when `filed` names a row that has a different issue or an issue that another row has, or when a title of `retitle` is empty.
+The decisions MAY hold three more keys. `refuted` is a list of row identifiers: `apply` SHALL set `refuted` of each to the current round unless the row's last round or its `refuted` is later, and SHALL write the audit line `Judged not valid: ` followed by the identifiers, separated by `, `. A row named in `matched`, or matched through `new` or `filed`, in the same or a later round SHALL have its `refuted` cleared. `filed` is a list of `{"id", "issue"}` with an optional `outcome` of `filed`, `parked-b` or `parked-c`: for a row without an issue `apply` SHALL set the issue and the outcome, clear the reason, set the last round as for a matched row, and write the audit line of that outcome for the current round; it SHALL NOT list the row in `assigned`. `retitle` is an object from row identifier to title: `apply` SHALL replace the title of each named row. `apply` SHALL print status `error`, exit 3 and write no output file when `refuted`, `filed` or `retitle` names an identifier that is not in the ledger, when one identifier is in both `matched` and `refuted` or in both `refuted` and `filed`, when `new` names the issue of a row that `refuted` names, when `filed` names a row that has a different issue, an issue that another row has (a row imported in the same run included), one row twice, one issue twice, or an issue that `new` also names, or when a title of `retitle` is empty.
 
 #### Scenario: A finding is judged not valid in a later round
 
@@ -21,7 +21,7 @@ The decisions MAY hold three more keys. `refuted` is a list of row identifiers: 
 
 - **GIVEN** the same ledger
 - **WHEN** `apply` runs for a second report with decisions `{"matched": [], "filed": [{"id": "F2", "issue": 805}], "new": [], "bypass": null}`
-- **THEN** the output holds `| F2 | LOW | b | #805 | R1 | R2 |  |`, the audit lines are exactly `Filed: #805` and `Already tracked: F2 (#805)`, and `assigned` is `[]`; decisions whose `filed` names `F1`, which already has issue 778, with issue 806 are refused with status `error` and no output file
+- **THEN** the output holds `| F2 | LOW | b | #805 | R1 | R2 |  |`, the audit lines are exactly `Filed: #805` and `Already tracked: F2 (#805)`, and `assigned` is `[]`; with `"outcome": "parked-b"` in that entry the audit lines hold `Skipped: (b) infeasible — filed as #805 with parking-lot label`; decisions whose `filed` names `F1`, which already has issue 778, with issue 806 are refused with status `error` and no output file, and so are a `filed` that names two rows with one issue, one row twice, an issue listed in an unmarked comment, an issue that `new` also names, an entry whose `id` is a list, and a row that `refuted` also names
 
 ##### Example: the title of an existing row is corrected
 
@@ -32,7 +32,7 @@ The decisions MAY hold three more keys. `refuted` is a list of row identifiers: 
 ---
 ### Requirement: Damaged data is reported with a reason
 
-`read` and `apply` SHALL print status `error` with a reason and exit 3, and SHALL NOT end with a traceback, when a row of the current ledger lacks one of the keys `id`, `issue`, `title`, `first`, `last` or `outcome`, when a title, a reason or a severity cannot be written as UTF-8, or when one report id is listed in two rounds. `apply` SHALL do the same, and SHALL write no output file, when the decisions hold a key other than `matched`, `new`, `bypass`, `refuted`, `filed` and `retitle`, or lack the list `matched` or the list `new`. `apply` SHALL encode the comment before it opens the output file.
+`read` and `apply` SHALL print status `error` with a reason and exit 3, and SHALL NOT end with a traceback, when a row of the current ledger lacks one of the keys `id`, `issue`, `title`, `first`, `last` or `outcome`, when a title, a reason or a severity cannot be written as UTF-8, when a severity ends with a line break, when one report id is listed in two rounds, or when a comment of the comments file has a login, an association, a time or a body that is not text. `apply` SHALL do the same, and SHALL write no output file, when the decisions hold a key other than `matched`, `new`, `bypass`, `refuted`, `filed` and `retitle`, or lack the list `matched` or the list `new`. `apply` SHALL encode the comment before it opens the output file.
 
 #### Scenario: The decisions file has a misspelled key
 
@@ -51,6 +51,8 @@ The decisions MAY hold three more keys. `refuted` is a list of row identifiers: 
 | a new entry whose title holds the lone surrogate `\ud800` | apply | error, no output file | 3 |
 | a row of the ledger without the key `issue` | read | error | 3 |
 | rounds 1 and 2 of the ledger both name report 7717807400 | read | error | 3 |
+| a new entry with severity `LOW` followed by a line break | apply | error, no output file | 3 |
+| a comments file whose one comment has a list as association and numbers as time and body | read | error | 3 |
 
 ## MODIFIED Requirements
 
@@ -191,12 +193,12 @@ When a round has no finding classified `Follow-up`, `idd-verify` SHALL still run
 
 - **GIVEN** the text of Step 5b in `skills/idd-verify/SKILL.md`
 - **WHEN** it is searched for the rules on merging and on a first round without a finding
-- **THEN** it says that the findings of a round are not merged into one, it no longer says that similar findings may be merged, it says that no empty ledger is created, and every path placeholder in its commands is in single quotes
+- **THEN** it says that the findings of a round are not merged into one, it no longer says that similar findings may be merged, it says that no empty ledger is created, and every path placeholder in its commands is in single quotes, and a row filed later with the parking-lot label names its outcome
 
 ---
 ### Requirement: A ledger that cannot be read does not block the verify round
 
-`read` SHALL print the `legacy` list also when it prints status `error`: the issues named in the comments without the marker do not depend on the damaged ledger.
+`read` SHALL print the `legacy` list also when it prints status `error` because the current ledger cannot be read or because the login of the session cannot be found: the issues named in the comments without the marker depend on neither. When the comments themselves cannot be read, `read` SHALL print `legacy` as `null`, and `idd-verify` SHALL file no follow-up issue for that verified issue in that round.
 
 When `read` exits with a code other than 0 for a verified issue, no issue has been filed yet. `idd-verify` SHALL compare the `Follow-up` findings assigned to that issue with the issues in `legacy`, SHALL NOT file a finding it matches to one of them, SHALL file the others through the IC_R011 checkpoint, and SHALL NOT run `apply` for that issue.
 
@@ -227,4 +229,26 @@ When `gh-egress.sh` refuses the output of `apply` because of a title, `idd-verif
 
 - **GIVEN** a comment by `OWNER` without the marker whose lines are `### Follow-up Findings Filed` and `Filed: #778, #779`, and a newer marked comment by `OWNER` whose first line holds `{not json`
 - **WHEN** `read` runs
-- **THEN** it exits 3 with status `error` and `legacy` `[778, 779]`
+- **THEN** it exits 3 with status `error` and `legacy` `[778, 779]`; `read` without `--me` and without `gh` on the path, on a comments file that holds only the unmarked comment, exits 3 with `legacy` `[778, 779]`; and `read` on a comments file that does not exist exits 3 with `legacy` `null`
+
+---
+### Requirement: A round is identified by its verify report
+
+The `rounds` list SHALL hold one entry for each verify report, identified by the id of the report comment, numbered from 1 in the order the entries were added. When `apply` is given a report id that is already in the list it SHALL reuse that round and SHALL NOT add a round. `apply` SHALL NOT add a new row whose issue number is already in the ledger, and SHALL NOT add a row without an issue for an entry whose title equals that of a row without an issue that the ledger held before this run and that was first seen in the same round; each such row answers for one entry, so two entries of one run with one title are two rows.
+
+#### Scenario: Step 5b is run twice for one report
+
+- **WHEN** `apply` is run a second time with the report id and the decisions of the run before, on the ledger that run produced
+- **THEN** the output of the second run equals the ledger it was given
+
+##### Example: the same report applied twice
+
+- **GIVEN** the output of `apply --report-id 7724000001` with one new finding filed as issue 801 and one new finding with outcome `skipped-a` titled `statistical race`
+- **WHEN** `apply` runs again on that output with the same report id and the same decisions
+- **THEN** the second output is byte-for-byte equal to the first and the result's `round` is the same number
+
+##### Example: two findings of one round with one title
+
+- **GIVEN** a ledger with row `F1` from round 1
+- **WHEN** `apply` runs for a second report whose `new` holds two entries with the outcome `skipped-a` and the title `flaky`, and then runs again with that report and those decisions on its own output
+- **THEN** the first result's `assigned` is `[{"id": "F2", "issue": null}, {"id": "F3", "issue": null}]`, the second result's `assigned` is `[]`, and the second output is byte-for-byte equal to the first

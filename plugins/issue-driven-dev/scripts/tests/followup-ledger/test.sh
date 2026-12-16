@@ -204,7 +204,11 @@ assert_eq "apply · the same report twice: the round is the same" "$R1" "$R2"
 assert_eq "apply · the same report twice: that round is 2" '2' "$R2"
 
 # spec-example: verify-followup-ledger / an unmarked comment is imported once
-printf '%s\nFiled: #778, #779\n- Skipped: (b) infeasible — filed as #790 with parking-lot label\n' "$HEAD_LINE" > "$T/legacy.md"
+printf '%s\nFiled: #778, #779\nSkipped: (b) infeasible — filed as #790 with parking-lot label\n' "$HEAD_LINE" > "$T/legacy.md"
+printf '%s\n- Filed: #778\n- Skipped: (c) blocked-on-external — filed as #791 with parking-lot label\n' "$HEAD_LINE" > "$T/legacy_list.md"
+mkc "$T/legacy_list.json" 5 alice OWNER 2026-11-20T00:00:00Z "$T/legacy_list.md"
+assert_eq "read · unmarked comments: lines with a list marker are read too" '[778, 791]' \
+  "$(python3 "$LEDGER" read --repo "$REPO" --issue 42 --comments "$T/legacy_list.json" --me alice 2>/dev/null | jget 'd["legacy"]')"
 printf '### Follow-up Findings Filed\nFiled: #999\n' > "$T/outsider.md"
 mkc "$T/legacy.json" 5 alice OWNER 2026-11-20T00:00:00Z "$T/legacy.md" 6 mallory NONE 2026-11-21T00:00:00Z "$T/outsider.md"
 assert_eq "read · unmarked comments: legacy lists the trusted numbers" '[778, 779, 790]' \
@@ -289,6 +293,22 @@ assert_exit "apply · filed later: exit" 0 "$APPLY_RC"
 assert_output_grep "apply · filed later: the row has the issue and no reason" '| F2 | LOW | b | #805 | R1 | R2 |  |' "$T/out.md"
 assert_eq "apply · filed later: the audit lines" "$(printf 'Filed: #805\nAlready tracked: F2 (#805)')" "$(audit_lines "$T/out.md" 2>/dev/null)"
 assert_eq "apply · filed later: nothing is assigned a new identifier" '[]' "$(printf '%s' "$APPLY_OUT" | jget 'd["assigned"]')"
+SEV3='{"rounds":[{"r":1,"report":7717807400}],"rows":[{"id":"F1","issue":778,"title":"a","first":1,"last":1,"outcome":"filed"},{"id":"F2","issue":null,"title":"b","first":1,"last":1,"outcome":"skipped-a","reason":"r"},{"id":"F3","issue":null,"title":"c","first":1,"last":1,"outcome":"skipped-a","reason":"r"}]}'
+marked "$T/m_sev3.md" "$SEV3"
+mkc "$T/sev3.json" 4 alice OWNER 2026-11-20T00:00:00Z "$T/legacy2.md" 20 alice OWNER 2026-12-01T00:00:00Z "$T/m_sev3.md"
+refused3() { apply "$T/sev3.json" 7724000001 "$2"
+  assert_eq "apply · refused · $1: status" '"error"' "$(printf '%s' "$APPLY_OUT" | jget 'd["status"]')"
+  assert_exit "apply · refused · $1: exit" 3 "$APPLY_RC"; assert_file_absent "apply · refused · $1: no output file" "$T/out.md"; }
+refused3 "two rows filed as one issue" '{"matched": [], "filed": [{"id": "F2", "issue": 805}, {"id": "F3", "issue": 805}], "new": []}'
+refused3 "one row filed twice" '{"matched": [], "filed": [{"id": "F2", "issue": 805}, {"id": "F2", "issue": 806}], "new": []}'
+refused3 "filed as an issue an unmarked comment already lists" '{"matched": [], "filed": [{"id": "F2", "issue": 779}], "new": []}'
+refused3 "filed and new name one issue" '{"matched": [], "filed": [{"id": "F2", "issue": 805}], "new": [{"severity": "LOW", "title": "z", "issue": 805, "outcome": "filed"}]}'
+refused3 "a filed entry whose id is a list" '{"matched": [], "filed": [{"id": ["F2"], "issue": 805}], "new": []}'
+refused3 "a row both refuted and filed" '{"matched": [], "refuted": ["F2"], "filed": [{"id": "F2", "issue": 805}], "new": []}'
+refused3 "a row refuted while new names its issue" '{"matched": [], "refuted": ["F1"], "new": [{"severity": "LOW", "title": "z", "issue": 778, "outcome": "filed"}]}'
+refused3 "a severity that ends with a line break" '{"matched": [], "new": [{"severity": "LOW\n", "title": "z", "issue": 840, "outcome": "filed"}]}'
+apply "$T/sev3.json" 7724000001 '{"matched": [], "filed": [{"id": "F2", "issue": 805, "outcome": "parked-b"}], "new": []}'
+assert_grep "apply · filed later as parked: the audit line of that outcome" 'Skipped: (b) infeasible — filed as #805 with parking-lot label' "$(audit_lines "$T/out.md" 2>/dev/null)"
 refused "filed names a row that already has an issue" '{"matched": [], "filed": [{"id": "F1", "issue": 806}], "new": [], "bypass": null}'
 
 # spec-example: verify-followup-ledger / the title of an existing row is corrected
@@ -322,6 +342,22 @@ apply "$T/later.json" 7724000001 '{"matched": ["F1"], "new": [], "bypass": null}
 assert_eq "apply · an earlier report again: round" '2' "$(printf '%s' "$APPLY_OUT" | jget 'd["round"]')"
 assert_output_grep "apply · an earlier report again: last stays R3" '| F1 | — | a | #778 | R1 | R3 |  |' "$T/out.md"
 
+# A refutation never moves back either.
+LATER2='{"rounds":[{"r":1,"report":7717807400},{"r":2,"report":7724000001},{"r":3,"report":7724000002}],"rows":[{"id":"F1","issue":778,"title":"a","first":1,"last":1,"outcome":"filed","refuted":3}]}'
+marked "$T/m_later2.md" "$LATER2"
+mkc "$T/later2.json" 20 alice OWNER 2026-12-01T00:00:00Z "$T/m_later2.md"
+apply "$T/later2.json" 7724000001 '{"matched": [], "refuted": ["F1"], "new": []}'
+assert_output_grep "apply · an earlier report again: the refutation stays at R3" '| F1 | — | a | #778 | R1 | R1 | judged not valid in R3 |' "$T/out.md"
+
+# spec-example: verify-followup-ledger / two findings of one round with one title
+apply "$T/one.json" 7724000001 '{"matched": [], "new": [{"severity": "LOW", "title": "flaky", "issue": null, "outcome": "skipped-a", "reason": "one"}, {"severity": "HIGH", "title": "flaky", "issue": null, "outcome": "skipped-a", "reason": "two"}]}'
+assert_eq "apply · one title twice in a round: both get a row" '[{"id": "F2", "issue": null}, {"id": "F3", "issue": null}]' "$(printf '%s' "$APPLY_OUT" | jget 'd["assigned"]')"
+cp "$T/out.md" "$T/flaky.md" 2>/dev/null
+mkc "$T/flaky.json" 20 alice OWNER 2026-12-01T00:00:00Z "$T/flaky.md"
+apply "$T/flaky.json" 7724000001 '{"matched": [], "new": [{"severity": "LOW", "title": "flaky", "issue": null, "outcome": "skipped-a", "reason": "one"}, {"severity": "HIGH", "title": "flaky", "issue": null, "outcome": "skipped-a", "reason": "two"}]}'
+assert_eq "apply · one title twice in a round: the report applied again adds none" '[]' "$(printf '%s' "$APPLY_OUT" | jget 'd["assigned"]')"
+require "apply · one title twice in a round: the second output equals the first" cmp -s "$T/flaky.md" "$T/out.md"
+
 # spec-example: verify-followup-ledger / only the lines of the section are imported
 printf '%s\nFiled: #778\n\n### Format example\n```\nFiled: #999\n```\nFiled: #998\n' "$HEAD_LINE" > "$T/legacy3.md"
 printf '%s\n```\nFiled: #997\n```\nFiled: #779\n' "$HEAD_LINE" > "$T/legacy4.md"
@@ -335,6 +371,18 @@ mkc "$T/broken_legacy.json" 5 alice OWNER 2026-11-20T00:00:00Z "$T/legacy2.md" 2
 BL=$(python3 "$LEDGER" read --repo "$REPO" --issue 42 --comments "$T/broken_legacy.json" --me alice 2>/dev/null); rc=$?
 assert_exit "read · damaged ledger with unmarked comments: exit" 3 "$rc"
 assert_eq "read · damaged ledger with unmarked comments: status and legacy" '["error", [778, 779]]' "$(printf '%s' "$BL" | jget '[d["status"], d["legacy"]]')"
+# the account cannot be found (gh is not on PATH): the comments were read, so legacy is still listed
+NOGH=$(PATH=/usr/bin:/bin python3 "$LEDGER" read --repo "$REPO" --issue 42 --comments "$T/legacy2.json" 2>/dev/null); rc=$?
+assert_exit "read · the account cannot be found: exit" 3 "$rc"
+assert_eq "read · the account cannot be found: legacy is listed" '["error", [778, 779]]' "$(printf '%s' "$NOGH" | jget '[d["status"], d["legacy"]]')"
+# the comments themselves cannot be read: legacy is null, which is not an empty list
+NOC=$(python3 "$LEDGER" read --repo "$REPO" --issue 42 --comments "$T/does-not-exist.json" --me alice 2>/dev/null); rc=$?
+assert_exit "read · the comments cannot be read: exit" 3 "$rc"
+assert_eq "read · the comments cannot be read: legacy is null" '["error", null]' "$(printf '%s' "$NOC" | jget '[d["status"], d["legacy"]]')"
+printf '[{"id": 1, "user": {"login": "alice"}, "author_association": ["OWNER"], "created_at": 5, "body": 7}]' > "$T/badtypes.json"
+BT=$(python3 "$LEDGER" read --repo "$REPO" --issue 42 --comments "$T/badtypes.json" --me alice 2>/dev/null); rc=$?
+assert_exit "read · a comments file with the wrong types: exit" 3 "$rc"
+assert_eq "read · a comments file with the wrong types: status" '"error"' "$(printf '%s' "$BT" | jget 'd["status"]')"
 
 # The helper computes; idd-verify posts through gh-egress.sh. It runs gh only to read: the comments
 # (`gh api <path> --paginate`, a GET) and the account. No sub-command of gh that writes may appear.
@@ -420,7 +468,12 @@ assert_grep "Step 5b: when read fails, the findings are compared with legacy fir
 assert_grep "Step 5b: when read fails, apply is not run" '不跑 `apply`' "$L_READ"
 assert_grep "Step 5b: when apply fails, nothing is filed again" '不要再開一次' "$L_APPLY"
 assert_grep "Step 5b: when apply fails, the coordinator does not return to step 3" '也不要回第 3 步' "$L_APPLY"
-refute_grep_re "Step 5b does not promise that the next round imports the fallback comment" '下一輪會把這則留言裡的 issue 收進對照表' "$STEP5B"
+refute_grep_re "Step 5b does not promise that the next round imports the fallback comment" '下一輪[^。]*收進' "$STEP5B"
+assert_grep "Step 5b: a refused title of an imported row is corrected in the titles file" '匯入的列改 titles 檔' "$L_REFUSE"
+assert_grep "Step 5b: when the comments cannot be read, nothing is filed" '`legacy` 是 `null`' "$L_READ"
+SEC42=$(awk '/^### 4\.2 / { f = 1 } /^### 4\.3 / { f = 0 } f' "$REF")
+assert_grep "the reference lists the new audit literal" 'Already tracked: F<n> (#<issue>)' "$SEC42"
+assert_grep "the reference lists the literal for a refuted row" 'Judged not valid: F<n>' "$SEC42"
 
 # spec-example: verify-followup-ledger / Step 5b sends a matched row without an issue through the checkpoint
 L_NOISSUE=$(printf '%s\n' "$STEP5B" | grep -F -- '- 對到的那一列沒有 issue')
@@ -434,10 +487,8 @@ assert_grep "Step 5b: findings of a round are not merged" '不把這一輪的幾
 refute_grep_re "Step 5b no longer allows merging similar findings" '可以先合併成一筆' "$STEP5B"
 assert_grep "Step 5b: the first round without a finding is the one exception" '不建一張空的對照表' "$STEP5B"
 assert_grep "Step 5b: the values are written in single quotes" "--decisions '<VERIFY_DIR>/ledger-<N>.json'" "$STEP5B"
-refute_grep_re "Step 5b puts no path placeholder in double quotes" '"<VERIFY_DIR>' "$STEP5B"
+refute_grep_re "Step 5b puts no placeholder in double quotes" '"<[A-Za-z_/]+>' "$STEP5B"
+assert_grep "Step 5b: a row filed later as parked names its outcome" '"outcome": "parked-b"' "$L_NOISSUE"
 assert_grep "Step 5b: where the scratch directory comes from" 'resolve_scratch_dir' "$STEP5B"
-SEC42=$(awk '/^### 4\.2 / { f = 1 } /^### 4\.3 / { f = 0 } f' "$REF")
-assert_grep "the reference lists the new audit literal" 'Already tracked: F<n> (#<issue>)' "$SEC42"
-assert_grep "the reference lists the literal for a refuted row" 'Judged not valid: F<n>' "$SEC42"
 
 print_summary "followup-ledger"

@@ -20,3 +20,8 @@
 ## 4. 收尾
 
 - [x] 4.1 [after: 3.3] 跑 `followup-ledger`、`verify-external-writes`、`verify-scratch-paths`、`skill-description-contract` 四組；驗證：四組結束碼都是 0。全套 `run-all-tests.sh` 交給 PR 的 CI
+
+## 5. 封存前核對找到的（spectra-verify，2026-12-16）
+
+- [x] 5.1 為下列情況加檢查並看到失敗（32 項）：`filed` 撞號的四種與 `id` 不是字串、同一列同時 `refuted` 與 `filed`、嚴重度以換行結尾、`read` 在帳號查不到時仍印 `legacy`、留言讀不到時 `legacy` 是 `null`、留言檔型別不對、判定不成立不倒退、requirement "A round is identified by its verify report" 的 Example "two findings of one round with one title"、不帶清單符號的 `Skipped:`
+- [x] 5.2 [after: 5.1] `followup-ledger.py` 照 5.1 修；Step 5b 的 placeholder 全部改成單引號、`filed` 寫明可以帶 `outcome`、寫明 `legacy` 是 `null` 時不開 issue；驗證：`followup-ledger` 全部通過
