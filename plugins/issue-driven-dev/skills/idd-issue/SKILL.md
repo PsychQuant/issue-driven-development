@@ -924,8 +924,8 @@ if [[ ${#ITEMS[@]} -lt 2 ]]; then
 fi
 
 # 1. 建 epic parent(用 bundle-level title;若 input 沒 epic title 則 AskUserQuestion 索取)
-# `epic` 不是 repo 預設 label:先驗存在才帶(#142 Safeguard 2 的 exact-match probe,同 Step 3.5 的
-# label_exists)。不存在就不帶 label 建 epic 並明講 — `create --label <不存在>` 會整個失敗,
+# `epic` 不是 repo 預設 label:先驗存在才帶(#142 Safeguard 2 的 exact-match probe。Step 3.5 的 label_exists
+# 已改成 REST 精確查詢(#411),這裡仍是舊的 --search 寫法)。不存在就不帶 label 建 epic 並明講 — `create --label <不存在>` 會整個失敗,
 # 也不 blind add(#356)。要這個 label → 走 Step 3.5 的 auto-create(Safeguard 1)後再 add。
 EPIC_LABEL_ARGS=()
 if gh label list --repo "$GITHUB_REPO" --search "epic" --json name --jq '.[].name' | grep -qx "epic"; then
