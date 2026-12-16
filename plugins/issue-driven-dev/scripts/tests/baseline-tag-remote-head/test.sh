@@ -20,13 +20,11 @@ README="$PLUGIN_ROOT/README.md"
 HELPERS="$HERE/../../lib/assert-helpers.sh"
 [ -f "$HELPERS" ] || { echo "✗ missing $HELPERS — cannot run suite" >&2; exit 1; }
 . "$HELPERS"
+. "$HERE/../../lib/git-fixture-helpers.sh"
+git_fixture_setup
 
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+TMP="$(git_fixture_mktemp)" || exit 1
 
-# Keep the caller's git state out of the fixtures.
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_CONFIG GIT_CONFIG_COUNT 2>/dev/null
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 
 # ── cut the block out of SKILL.md ──
@@ -54,7 +52,7 @@ chmod +x "$TMP/bin/gh"
 # new_fixture <name>: bare remote with one commit on main, and a clone of it
 new_fixture() {
     F="$TMP/$1"; mkdir -p "$F"
-    git init -q --bare -b main "$F/remote.git"
+    git_fixture_init "$F/remote.git" --bare -b main
     git clone -q "$F/remote.git" "$F/clone" 2>/dev/null
     ( cd "$F/clone" && git checkout -q -b main 2>/dev/null; echo base > f && git add f && git commit -q -m base && git push -q origin main )
     REMOTE="$F/remote.git"; CLONE="$F/clone"
@@ -144,7 +142,7 @@ for SH in $SHELLS; do
 
     # ── 8. A configured remote and format are honoured ──
     new_fixture "config-$SH"
-    git init -q --bare -b main "$F/fork.git"
+    git_fixture_init "$F/fork.git" --bare -b main
     ( cd "$CLONE" && git remote add mine "$F/fork.git" && git push -q mine main && echo a > a && git add a && git commit -q -m "local only" )
     LOCAL_HEAD=$(git -C "$CLONE" rev-parse HEAD)
     printf '{"auto_tag": {"push_remote": "mine", "baseline_format": "start-{N}"}}\n' > "$CONFIG"

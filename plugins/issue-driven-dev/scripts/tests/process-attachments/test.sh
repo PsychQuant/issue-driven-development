@@ -18,9 +18,11 @@ set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/../../process-attachments.sh"
 . "$HERE/../../lib/assert-helpers.sh"
+. "$HERE/../../lib/git-fixture-helpers.sh"
+git_fixture_setup
 
 # --- gh stub -----------------------------------------------------------------
-STUB="$(mktemp -d)"
+STUB="$(git_fixture_mktemp)" || exit 1
 cat > "$STUB/gh" <<'GHSTUB'
 #!/usr/bin/env bash
 # Fixtures 18+ (#636) read which repository was asked: every call is appended
@@ -133,7 +135,7 @@ run_pa() { # cmd issue-number  (cwd must be the fixture workdir)
 echo "process-attachments zero-attachment contract"
 
 # ── Fixture 1 (download call site): zero-attachment download → exit 0 + empty manifest ──
-W="$(mktemp -d)"; cd "$W"
+W="$(git_fixture_mktemp)" || exit 1; cd "$W"
 export GH_STUB_MODE=empty
 run_pa download 7 > "$W/out1.txt" 2>&1; RC=$?
 assert_exit "f1a download exit 0 on zero attachments" 0 "$RC"
@@ -148,14 +150,14 @@ assert_exit "f2 check exit 0 (manifest exists, zero attachments — CURRENT= cal
 cd /; rm -rf "$W"
 
 # ── Fixture 3 (check no-manifest call site): zero-attachment check with NO manifest → exit 0 ──
-W="$(mktemp -d)"; cd "$W"
+W="$(git_fixture_mktemp)" || exit 1; cd "$W"
 run_pa check 8 > "$W/out3.txt" 2>&1; RC=$?
 assert_exit "f3a check exit 0 (no manifest, zero attachments — no-manifest call site)" 0 "$RC"
 require "f3b says no manifest needed"  grep -q 'no attachments' "$W/out3.txt"
 cd /; rm -rf "$W"
 
 # ── Fixture 4 (regression guard): with-attachment behavior unchanged ──
-W="$(mktemp -d)"; cd "$W"
+W="$(git_fixture_mktemp)" || exit 1; cd "$W"
 export GH_STUB_MODE=with_url
 run_pa check 9 > "$W/out4.txt" 2>&1; RC=$?
 assert_exit "f4a check exit 1 when attachments exist but manifest missing" 1 "$RC"
@@ -165,7 +167,7 @@ require "f4b warning mentions manifest missing"  grep -q 'manifest missing' "$W/
 cd /; rm -rf "$W"
 
 # ── Fixture 5 (loud-failure contract): gh failure must NOT become an empty manifest ──
-W="$(mktemp -d)"; cd "$W"
+W="$(git_fixture_mktemp)" || exit 1; cd "$W"
 export GH_STUB_MODE=fail
 run_pa download 10 >/dev/null 2>&1
 RC=$?
@@ -175,7 +177,7 @@ cd /; rm -rf "$W"
 
 # ── Fixture 6 (#189): corrupt manifest → check loud-fails (NOT false "up-to-date") ──
 #    jq parse error was swallowed (2>/dev/null + || true) → empty KNOWN → false PASS.
-W="$(mktemp -d)"; cd "$W"; mkdir -p .claude/.idd/attachments/issue-11
+W="$(git_fixture_mktemp)" || exit 1; cd "$W"; mkdir -p .claude/.idd/attachments/issue-11
 export GH_STUB_MODE=empty
 printf '{ broken json <<<<<<< HEAD\n' > .claude/.idd/attachments/issue-11/_manifest.json
 run_pa check 11 > "$W/out6.txt" 2>&1; RC6=$?
@@ -186,7 +188,7 @@ cd /; rm -rf "$W"
 # ── Fixture 7 (#189): corrupt manifest → verify loud-fails (verify IS idd-close Step 1.4 gate) ──
 #    process-substitution `< <(jq ... 2>/dev/null)` never propagated jq exit → MISSING=0 → false PASS.
 #    Realistic corruption: git merge-conflict markers (manifest is git-tracked).
-W="$(mktemp -d)"; cd "$W"; mkdir -p .claude/.idd/attachments/issue-12
+W="$(git_fixture_mktemp)" || exit 1; cd "$W"; mkdir -p .claude/.idd/attachments/issue-12
 printf '{\n  "issue": 12,\n<<<<<<< HEAD\n  "files": []\n=======\n  "files": [{"filename":"a.png"}]\n>>>>>>> branch\n}\n' \
   > .claude/.idd/attachments/issue-12/_manifest.json
 run_pa verify 12 > "$W/out7.txt" 2>&1; RC7=$?
@@ -195,7 +197,7 @@ require "f7b verify says manifest corrupt (loud)"  grep -qi 'corrupt' "$W/out7.t
 cd /; rm -rf "$W"
 
 # ── Fixture 8 (regression guard): VALID manifest → check + verify behavior unchanged ──
-W="$(mktemp -d)"; cd "$W"; mkdir -p .claude/.idd/attachments/issue-13
+W="$(git_fixture_mktemp)" || exit 1; cd "$W"; mkdir -p .claude/.idd/attachments/issue-13
 printf 'content' > .claude/.idd/attachments/issue-13/a.png
 cat > .claude/.idd/attachments/issue-13/_manifest.json <<'JSON'
 {"issue":13,"fetched_at":"x","fetched_by":"test","files":[{"filename":"a.png","url":"https://github.com/user-attachments/files/1/a.png","sha256":"x","size_bytes":7}]}
@@ -207,7 +209,7 @@ cd /; rm -rf "$W"
 
 # ── Fixture 9 (#189 verify): 0-byte manifest (truncated/interrupted write) → loud-fail ──
 #    Parses past `jq empty` but is NOT a manifest — verify (idd-close's gate) must not false-PASS.
-W="$(mktemp -d)"; cd "$W"; mkdir -p .claude/.idd/attachments/issue-14
+W="$(git_fixture_mktemp)" || exit 1; cd "$W"; mkdir -p .claude/.idd/attachments/issue-14
 : > .claude/.idd/attachments/issue-14/_manifest.json            # 0 bytes
 run_pa verify 14 > "$W/out9.txt" 2>&1; RC9=$?
 refute  "f9a 0-byte manifest → verify exits non-zero"  test "$RC9" -eq 0
@@ -215,7 +217,7 @@ require "f9b 0-byte manifest → verify says corrupt/malformed (loud)"  grep -qi
 cd /; rm -rf "$W"
 
 # ── Fixture 10 (#189 verify): valid JSON but not a manifest (no .files) → loud-fail ──
-W="$(mktemp -d)"; cd "$W"; mkdir -p .claude/.idd/attachments/issue-15
+W="$(git_fixture_mktemp)" || exit 1; cd "$W"; mkdir -p .claude/.idd/attachments/issue-15
 printf '{"foo":1}\n' > .claude/.idd/attachments/issue-15/_manifest.json
 export GH_STUB_MODE=empty
 run_pa check 15 > "$W/out10.txt" 2>&1; RC10=$?
@@ -229,7 +231,7 @@ cd /; rm -rf "$W"
 # of a sentence kept the full stop. Each of those downloads 404s, and a file
 # that cannot be downloaded is a source that gets ignored — the one thing the
 # attachment rule says must never happen quietly.
-W="$(mktemp -d)"; cd "$W"
+W="$(git_fixture_mktemp)" || exit 1; cd "$W"
 export GH_STUB_MODE=wrapped
 run_pa download 21 > "$W/out11.txt" 2>&1
 MAN11=".claude/.idd/attachments/issue-21/_manifest.json"
@@ -304,7 +306,7 @@ refute "f12h a name that decodes to '..' is refused outright" \
 # `set -euo pipefail` that aborted the whole download — every attachment after
 # the unsafe one lost, with a partial manifest written or none at all. The
 # refusal was correct; leaving it to errexit was not.
-W="$(mktemp -d)"; cd "$W"
+W="$(git_fixture_mktemp)" || exit 1; cd "$W"
 export GH_STUB_MODE=refusable
 # stderr kept SEPARATE. This block used to fold `2>&1` and then assert the
 # refusal was "visible on stderr" — which an implementation printing only to
@@ -433,7 +435,7 @@ assert_eq "f15f ...and a percent-encoded space still decodes" \
 # overwrite each other. The manifest keeps BOTH rows — same filename, different
 # url, different sha256 — and `verify` only checks that the path exists, so it
 # reports success over an attachment that is irrecoverably gone.
-W="$(mktemp -d)"; cd "$W"
+W="$(git_fixture_mktemp)" || exit 1; cd "$W"
 export GH_STUB_MODE=collide
 run_pa download 33 > "$W/out16.txt" 2>&1
 MAN16=".claude/.idd/attachments/issue-33/_manifest.json"
@@ -506,7 +508,7 @@ assert_eq "f18o 'manifest.json' is an ordinary name" \
 
 # … then a whole download: nothing reserved reaches the disk, every refusal is
 # recorded with its reason, and the ordinary attachment after them is collected.
-W="$(mktemp -d)"; cd "$W"
+W="$(git_fixture_mktemp)" || exit 1; cd "$W"
 export GH_STUB_MODE=reserved
 run_pa download 44 > "$W/out18.txt" 2> "$W/err18.txt"; RC18=$?
 D18=".claude/.idd/attachments/issue-44"
@@ -543,7 +545,7 @@ assert_output_grep "f18B3 check reports them as permanently unavailable" 'perman
 # With the documented ignore example in place, a private file beside the
 # attachments stays ignored after the download — the #420 situation the
 # reserved names protect.
-git init -q -b main . 2>/dev/null
+git_fixture_init . -b main
 printf '%s\n' '.claude/.idd/attachments/*/*' '!.claude/.idd/attachments/*/_manifest.json' > .gitignore
 printf 'private\n' > "$D18/private-notes.txt"
 require "f18C a private file beside the attachments is still ignored" git check-ignore -q "$D18/private-notes.txt"
@@ -552,7 +554,7 @@ cd /; rm -rf "$W"
 
 # ── Fixture 17 (#394): transient failures are visible to the caller ──
 for mode in all_fail mixed success; do
-  W="$(mktemp -d)"; cd "$W"
+  W="$(git_fixture_mktemp)" || exit 1; cd "$W"
   export GH_STUB_MODE=collide CURL_STUB_MODE="$mode"
   run_pa download 34 > "$W/out.txt" 2> "$W/err.txt"; RC=$?
   MAN=".claude/.idd/attachments/issue-34/_manifest.json"
@@ -588,7 +590,7 @@ unset CURL_STUB_MODE
 API18="https://api.github.com/repos/stub/priv/releases/assets"
 BROWSER18="https://github.com/stub/priv/releases/download/attachments"
 run18() {   # gh-issue-mode gh-api-mode curl-mode issue → $W/out $W/err $W/rc $W/curl.log $W/api.log
-  W="$(mktemp -d)"; cd "$W"
+  W="$(git_fixture_mktemp)" || exit 1; cd "$W"
   export GH_STUB_MODE="$1" GH_API_MODE="$2" CURL_STUB_MODE="$3" CURL_LOG="$W/curl.log" GH_API_LOG="$W/api.log"
   : > "$CURL_LOG"; : > "$GH_API_LOG"
   run_pa download "$4" > "$W/out" 2> "$W/err"; echo $? > "$W/rc"
@@ -666,13 +668,13 @@ end18
 export GH_STUB_MODE=empty
 asked() { sed -n 's/.*--repo \([^ ]*\).*/\1/p' "$1" | sort -u | tr '\n' ' '; }
 new_repo() { # dir [origin-url]
-  mkdir -p "$1"; git init -q "$1" >/dev/null 2>&1
+  git_fixture_init "$1"
   [ -z "${2:-}" ] || git -C "$1" remote add origin "$2"
 }
 
 # f18: the case of #636. Inner clone under an outer repo; the inner configuration
 # sets only `ci`. The outer github_repo must not be used.
-W="$(mktemp -d)"; W="$(cd "$W" && pwd -P)"; export GH_STUB_LOG="$W/gh.log"
+W="$(git_fixture_mktemp)" || exit 1; export GH_STUB_LOG="$W/gh.log"
 new_repo "$W/outer" "https://github.com/outer-owner/outer.git"
 mkdir -p "$W/outer/.claude/.idd"; printf '{"github_repo":"outer-owner/outer"}\n' > "$W/outer/.claude/.idd/local.json"
 new_repo "$W/outer/tools/inner" "git@github.com:inner-owner/inner.git"
@@ -690,7 +692,7 @@ cd /; rm -rf "$W"
 
 # f19 (#321): no configuration anywhere, origin names the repo (https and scp forms, with and without .git).
 for url in "https://github.com/solo-owner/solo.git" "git@github.com:solo-owner/solo.git" "https://github.com/solo-owner/solo" "ssh://git@github.com/solo-owner/solo.git/"; do
-  W="$(mktemp -d)"; W="$(cd "$W" && pwd -P)"; export GH_STUB_LOG="$W/gh.log"
+  W="$(git_fixture_mktemp)" || exit 1; export GH_STUB_LOG="$W/gh.log"
   new_repo "$W/solo" "$url"; mkdir -p "$W/solo/sub/dir"; cd "$W/solo/sub/dir"
   HOME="$W/home" bash "$SCRIPT" download 6 >/dev/null 2>&1; RC=$?
   assert_exit "f19a no configuration, origin $url: download exits 0" 0 "$RC"
@@ -700,7 +702,7 @@ done
 
 # f20: a clone with no configuration of its own under a directory that has one
 # still takes the configuration above it (cascading configuration is unchanged).
-W="$(mktemp -d)"; W="$(cd "$W" && pwd -P)"; export GH_STUB_LOG="$W/gh.log"
+W="$(git_fixture_mktemp)" || exit 1; export GH_STUB_LOG="$W/gh.log"
 new_repo "$W/outer" "https://github.com/outer-owner/outer.git"
 mkdir -p "$W/outer/.claude/.idd"; printf '{"github_repo":"tracker-owner/tracker"}\n' > "$W/outer/.claude/.idd/local.json"
 new_repo "$W/outer/.claude/worktrees/rest-7" "https://github.com/outer-owner/outer.git"
@@ -710,7 +712,7 @@ assert_eq   "f20 a clone without a configuration takes github_repo from the conf
 cd /; rm -rf "$W"
 
 # f21: a configuration at the boundary that names github_repo wins over origin.
-W="$(mktemp -d)"; W="$(cd "$W" && pwd -P)"; export GH_STUB_LOG="$W/gh.log"
+W="$(git_fixture_mktemp)" || exit 1; export GH_STUB_LOG="$W/gh.log"
 new_repo "$W/r" "https://github.com/code-owner/code.git"
 mkdir -p "$W/r/.claude/.idd"; printf '{"github_repo":"tracker-owner/tracker"}\n' > "$W/r/.claude/.idd/local.json"
 cd "$W/r"
@@ -720,7 +722,7 @@ cd /; rm -rf "$W"
 
 # f22: boundary without github_repo and without a usable origin -> exit 2, nothing asked, no manifest.
 for origin in "" "/srv/git/outer-owner/outer.git" "file:///srv/git/outer-owner/outer.git"; do
-  W="$(mktemp -d)"; W="$(cd "$W" && pwd -P)"; export GH_STUB_LOG="$W/gh.log"; : > "$GH_STUB_LOG"
+  W="$(git_fixture_mktemp)" || exit 1; export GH_STUB_LOG="$W/gh.log"; : > "$GH_STUB_LOG"
   new_repo "$W/outer" "https://github.com/outer-owner/outer.git"
   mkdir -p "$W/outer/.claude/.idd"; printf '{"github_repo":"outer-owner/outer"}\n' > "$W/outer/.claude/.idd/local.json"
   new_repo "$W/outer/tools/inner" "$origin"
@@ -735,7 +737,7 @@ for origin in "" "/srv/git/outer-owner/outer.git" "file:///srv/git/outer-owner/o
 done
 
 # f23: --repo still wins over everything (unchanged).
-W="$(mktemp -d)"; W="$(cd "$W" && pwd -P)"; export GH_STUB_LOG="$W/gh.log"
+W="$(git_fixture_mktemp)" || exit 1; export GH_STUB_LOG="$W/gh.log"
 new_repo "$W/r" "https://github.com/code-owner/code.git"; cd "$W/r"
 HOME="$W/home" bash "$SCRIPT" download 10 --repo flag-owner/flag >/dev/null 2>&1
 assert_eq   "f23 --repo wins over the origin remote" "flag-owner/flag " "$(asked "$GH_STUB_LOG")"

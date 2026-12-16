@@ -1004,7 +1004,7 @@ printf '%s\n' "$T/.git" > "$D/.git/commondir"
 here "$D" 5 > /dev/null; assert_exit "here: a commondir file in its git directory that names T's: exit 1" 1 "$?"
 assert_output_grep "here: and the reason says the directory is not bound to #5 (commondir)" "is not bound to #5" "$S/err"
 rm "$D/.git/commondir"
-mkdir -p "$S/nowhere"; git init -q "$S/nowhere"
+git_fixture_init "$S/nowhere"
 here "$S/nowhere" 5 > /dev/null; assert_exit "here: a directory that is not below a working tree with a run: exit 1" 1 "$?"
 assert_output_grep "here: and the reason says no rest run has #5 in flight there" "no rest run has #5 in flight" "$S/err"
 here "$D" 5 "$T" > /dev/null; assert_exit "here: the directory of #5 with the process in T: exit 1" 1 "$?"
@@ -1400,7 +1400,7 @@ assert_true "origin with two URLs: and begins no run" '[ ! -e "$(state_file)" ]'
 
 # spec-example: idd-all-rest / origin is read once, when the run starts
 new origin-once 5
-git init -q --bare -b main "$S/B.git"; git -C "$T" push -q "$S/B.git" main 2> /dev/null
+git_fixture_init "$S/B.git" --bare -b main; git -C "$T" push -q "$S/B.git" main 2> /dev/null
 git clone -q "$S/B.git" "$S/bwork" 2> /dev/null; printf 'b\n' > "$S/bwork/b.txt"
 git -C "$S/bwork" add b.txt && git -C "$S/bwork" commit -q -m b && git -C "$S/bwork" push -q origin main 2> /dev/null
 run start --path PR --review no > /dev/null 2>&1
@@ -2196,7 +2196,7 @@ assert_eq "push: nothing changed: exits 0 and origin has the branch" "0|yes" "$?
 push_setup push-url; git -C "$D" config remote.origin.pushurl "$S/elsewhere/o/x.git"
 python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" > /dev/null 2>&1
 assert_eq "push: the pushurl changed after here: exits 4 (no longer bound) and origin does not have the branch" "4|no" "$?|$(on_origin)"
-push_setup push-stored-elsewhere; git init -q --bare "$S/elsewhere/o/x.git"; git -C "$D" config remote.origin.pushurl "$S/elsewhere/o/x.git"   # a repository a push would reach
+push_setup push-stored-elsewhere; git_fixture_init "$S/elsewhere/o/x.git" --bare; git -C "$D" config remote.origin.pushurl "$S/elsewhere/o/x.git"   # a repository a push would reach
 python3 -c 'import json,sys; p=sys.argv[1]; s=json.load(open(p)); [a.update(push=sys.argv[2]) for a in s["attempts"] if a["issue"]==5]; json.dump(s,open(p,"w"))' "$(state_file)" "$S/elsewhere/o/x.git"
 python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" > /dev/null 2>&1
 assert_eq "push: a push URL that matches what is recorded but does not name the repository: exits 3, origin does not have the branch" "3|no" "$?|$(on_origin)"
@@ -2291,7 +2291,7 @@ git -C "$D/fixture" checkout -q -b idd/5-x; printf 'n\n' > "$D/fixture/n.txt"; g
 python3 "$CS" push --cwd "$D/fixture" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" > /dev/null 2>&1
 assert_eq "push from a repository inside the directory of #5: exits 4, and origin does not have the branch (r17 #6)" "4|no" "$?|$(on_origin)"
 push_setup push-submodule
-git init -q --bare "$S/sub.git"; git clone -q "$S/sub.git" "$S/subw" 2> /dev/null; printf 's\n' > "$S/subw/s.txt"; git -C "$S/subw" add s.txt
+git_fixture_init "$S/sub.git" --bare; git clone -q "$S/sub.git" "$S/subw" 2> /dev/null; printf 's\n' > "$S/subw/s.txt"; git -C "$S/subw" add s.txt
 git -C "$S/subw" -c user.email=t@example.test -c user.name=t commit -q -m s; git -C "$S/subw" push -q origin HEAD 2> /dev/null
 git -C "$D" config protocol.file.allow always
 git -C "$D" -c protocol.file.allow=always submodule add -q "$S/sub.git" sub > /dev/null 2>&1
@@ -2352,7 +2352,7 @@ assert_true "GIT_CONFIG at the config of T: next leaves that file as it was (#66
 assert_eq "GIT_CONFIG at the config of T: the repository of the existing-work check has the URL of origin the run stored" "$STORED" "$(git --git-dir "$T/.claude/.idd/state/rest-check.git" config --get remote.origin.url 2>/dev/null)"
 assert_eq "GIT_CONFIG at the config of T: the clone of #5 has user.name of T" "Tester At T" "$(git -C "$(dir_of 5)" config --get user.name 2>/dev/null)"
 printf '[branch "x"]\n\tremote = origin\n' > "$S/elsewhere.cfg"; cp "$S/elsewhere.cfg" "$S/elsewhere-before"
-git init -q "$S/clone2"; git -C "$S/clone2" config branch.x.remote origin
+git_fixture_init "$S/clone2"; git -C "$S/clone2" config branch.x.remote origin
 GIT_CONFIG="$S/elsewhere.cfg" python3 - "$PLUGIN/scripts" "$S/clone2" <<'GHREAD_PY'
 import os, sys
 scripts, d = sys.argv[1:3]
@@ -2416,7 +2416,7 @@ refute_grep_re "the watcher: every case above started its process and the proces
 GIT_CONFIG="$S/x.cfg" IDD_SPAWN_AUDIT="$S/no-folder/audit.log" python3 "$S/fake/rest-queue.py" filtered > /dev/null 2>&1; rc=$?
 assert_true "the watcher: when its line cannot be written the start fails, so a missing line is not read as a clean run" '[ "$rc" != 0 ]'
 assert_eq "the watcher: a script that is not one of the two helpers is not watched" "" "$(audit_case none other.py)"
-git init -q "$S/r3"; git -C "$S/r3" config x.y repo; printf '[x]\n\ty = elsewhere\n' > "$S/x.cfg"
+git_fixture_init "$S/r3"; git -C "$S/r3" config x.y repo; printf '[x]\n\ty = elsewhere\n' > "$S/x.cfg"
 assert_eq "every process the helpers start: reststate._out with GIT_CONFIG at another file reads the repository's own value (verify r1 #6)" "repo" \
   "$(GIT_CONFIG="$S/x.cfg" python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import reststate; print(reststate._out(["git", "-C", sys.argv[2], "config", "--get", "x.y"]))' "$PLUGIN/scripts/lib" "$S/r3")"
 
