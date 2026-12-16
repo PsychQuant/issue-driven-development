@@ -14,4 +14,4 @@
 
 ## 3. 文件
 
-- [x] 3.1 `plugins/issue-driven-dev/CHANGELOG.md` 與 `docs/commands.md` 寫上這次的改動。驗證：`run-all-tests.sh` 通過。
+- [x] 3.1 `plugins/issue-driven-dev/CHANGELOG.md` 與 `docs/commands.md` 寫上這次的改動。驗證：`idd-online-doc` 全過；`run-all-tests.sh` 的結果與 `main` 相同（這個環境缺 zsh 等工具，有些 suite 在 `main` 上同樣失敗）。
