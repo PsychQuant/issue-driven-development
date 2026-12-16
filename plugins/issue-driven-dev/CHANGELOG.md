@@ -20,7 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bridge files exist only the one at the new path counts; the sentences that list the signals are read clause by
   clause, by a wording rule written out in the spec whose Example table the suite reads, so open changes listed
   again in Chinese are caught while a remark that they do not count is not; and Step 7 is headed as applying only
-  when the bridge is on. The detection block itself is unchanged.
+  when the bridge is on. The detection block itself is unchanged. The wording rule only counts a remark that
+  refers back to the mention (nothing but spaces and the words `in`, `the`, `repository`, `are` between them), so a
+  listing followed without punctuation by a remark about something else is caught; only the whole words `change`
+  and `changes` are mentions, so `changed` and `changelog` no longer are; and rows for the two right brackets were
+  added. The rule and `idd-comment` say that the user gives `--resume-spectra`, and that the model running the skill
+  does not add it from the conversation.
 
 - **`GIT_CONFIG` in the environment no longer moves the git config writes of `rest-queue.py` and `close-stage.py`
   (#667).** A run over all open issues does not start with it set (#674, below). `git config` takes

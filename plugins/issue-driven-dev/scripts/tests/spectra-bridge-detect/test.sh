@@ -76,17 +76,21 @@ assert_eq "八列都沒有呼叫 spectra" "" "$(cat "$W/calls.log")"
 # lists_open_changes <sentence> → succeeds when the sentence lists open changes as a signal, by the four steps of
 # the Example. The sentence is cut with the shell's own substitution and the patterns are plain alternations: a
 # bracket expression holding CJK punctuation would match single bytes under LC_ALL=C.
-MENTION='(^|[^A-Za-z])[Cc]hange|變更|提案|spectra list|[Ii]n-flight'
+# Step 2: change / changes as whole words (not changed, changelog). Step 3: the remark phrase refers back to the
+# mention — only spaces and the words in, the, repository, are may stand between them (#525 verify round 2).
+MENTION_WORD='(^|[^A-Za-z])[Cc]hanges?|變更|提案|spectra list|[Ii]n-flight'
+MENTION="(^|[^A-Za-z])[Cc]hanges?([^A-Za-z]|\$)|變更|提案|spectra list|[Ii]n-flight"
+BETWEEN='( +(in|the|repository|are))* *'
 REMARK="不算|不是訊號|not a signal|not signals|do not count|does not count|don't count|not counted"
 lists_open_changes() {
   local s="$1" sep nl='
 '
   for sep in '(' ')' '（' '）' ',' '，' '、' ';' '；' '。' '. '; do s=${s//$sep/$nl}; done            # step 1: clauses
-  printf '%s\n' "$s" | grep -E -- "$MENTION" | grep -Ev -- "($MENTION).*($REMARK)" | grep -q .   # steps 2 to 4
+  printf '%s\n' "$s" | grep -E -- "$MENTION" | grep -Ev -- "($MENTION_WORD)$BETWEEN($REMARK)" | grep -q .   # steps 2 to 4
 }
 assert_file_exists "讀得到 capability 的規格" "$SPEC"
 WORDING_ROWS=$(awk '/^##### Example: which wordings list open changes as a signal$/{f=1; next} f && /^#/{exit} f && /^\| /' "$SPEC" 2>/dev/null | sed '1,2d')
-assert_eq "規格裡這個 Example 的表有 29 列" "29" "$(printf '%s\n' "$WORDING_ROWS" | grep -c .)"
+assert_eq "規格裡這個 Example 的表有 35 列" "35" "$(printf '%s\n' "$WORDING_ROWS" | grep -c .)"
 ROW_NO=0
 while IFS= read -r row; do
   [ -n "$row" ] || continue
@@ -138,12 +142,16 @@ RULE_NOTE=$(printf '%s\n' "$RULE_BELOW" | grep -E -- '[Cc]onversation context is
 assert_eq "規則的偵測表下方有一行寫明對話脈絡不是訊號" "1" "$(printf '%s\n' "$RULE_NOTE" | grep -c .)"
 assert_grep "那一行寫明從 spectra-discuss 中途呼叫要帶 --resume-spectra" '--resume-spectra' "$RULE_NOTE"
 assert_grep "那一行說的是 spectra-discuss 的討論中途" 'spectra-discuss' "$RULE_NOTE"
+assert_grep "那一行寫明旗標由使用者帶" 'The user gives' "$RULE_NOTE"
+assert_grep "那一行寫明模型不從對話自己補上旗標" 'does not add it from the conversation' "$RULE_NOTE"
 # Row 4: below the block of Step 0.7 in the skill.
 STEP07_BELOW=$(awk '/^### Step 0\.7/{f=1; next} f && /^### Step /{exit} f && /^```$/{t=1; next} f && t' "$SKILL")
 SKILL_NOTE=$(printf '%s\n' "$STEP07_BELOW" | grep -F -- '對話脈絡')
 assert_eq "idd-comment Step 0.7 的區塊下方有一行提到對話脈絡" "1" "$(printf '%s\n' "$SKILL_NOTE" | grep -c .)"
 assert_grep_re "那一行寫的是對話脈絡不是訊號" '對話脈絡.*不是訊號' "$SKILL_NOTE"
 assert_grep "那一行寫明要帶 --resume-spectra" '--resume-spectra' "$SKILL_NOTE"
+assert_grep "那一行寫明旗標由使用者帶" '由使用者帶' "$SKILL_NOTE"
+assert_grep "那一行寫明模型不從對話自己補上旗標" '不從對話自己補上' "$SKILL_NOTE"
 # Row 5: the skill's rule that a spectra context must not be ignored silently.
 IRON=$(grep -F -- 'Spectra context 不可靜默忽略' "$SKILL")
 assert_eq "idd-comment 只有一條「Spectra context 不可靜默忽略」" "1" "$(printf '%s\n' "$IRON" | grep -c .)"

@@ -145,7 +145,7 @@ fi
 
 repo 裡有開著的 Spectra change **不是**訊號（#502）：它說的是 repo 的狀態，不是這次呼叫從哪裡來。這一步不執行 `spectra`。
 
-對話脈絡也不是訊號（#525）：這一步只看上面三個訊號。從 spectra-discuss 的討論中途呼叫時，要帶 `--resume-spectra="<主題>"`。
+對話脈絡也不是訊號（#525）：這一步只看上面三個訊號。從 spectra-discuss 的討論中途呼叫時，由使用者帶 `--resume-spectra="<主題>"`；執行 skill 的模型不從對話自己補上這個旗標。
 
 ### Step 1: Parse arguments
 
