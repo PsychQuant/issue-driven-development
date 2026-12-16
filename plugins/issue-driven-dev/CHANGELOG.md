@@ -28,7 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   missing without a request. The new label-exists suite runs the function out of SKILL.md against a stub `gh`.
 
 - **`idd-update` no longer writes a setext heading above Current Status (#413).** Step 5 joins the new block with
-  exactly one blank line after stripping the body's trailing newlines, in both branches; A body an older Branch B
+  exactly one blank line after stripping the body's trailing newlines, in both branches. A body an older Branch B
   left as `last line\n---` keeps that line as it is, since it cannot be told from a heading a person wrote. That blank line is the one stated exception to "never
   change content outside the managed zone". The splice reads the body itself (REST), joins it and sends it through
   `gh-egress.sh edit` in one Bash call, and stops when the read, `NUMBER`, `GITHUB_REPO` or the new block is
@@ -36,7 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   body is read with the CommonMark parser the plugin pins (markdown-it-py, `scripts/lib/current_status_splice.py`):
   a heading in a code block, an HTML block or an HTML comment is not the anchor. When the body ends inside a code
   block or a comment that is not closed, when the part kept has HTML other than a comment whole on one line (GitHub's rendering of
-  `<details>` does not end where CommonMark's block does), or when it has a carriage return outside CRLF, nothing is
+  `<details>` does not end where CommonMark's block does), when it has two `## Current Status`
+  headings or a `#`/`##` heading after that one, or when it has a carriage return outside CRLF, nothing is
   written and the reason is printed: the body is left for a person, never cut. The new idd-update-splice suite runs the block out of SKILL.md and parses the result
   with the same parser.
 - **Conversation context is not a spectra bridge signal (#525).** The detection table of `rules/spectra-bridge.md`
