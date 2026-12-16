@@ -101,6 +101,13 @@ refused "unclosed fence" $'Problem.\n\n```\nunclosed fence'
 refused "unclosed fence that quotes the heading" $'Problem.\n\nexample:\n```\n## Current Status\n**Phase**: x\n\nrest of the example'
 refused "the heading inside an HTML comment that is not closed" $'Problem.\n\n<!--\n## Current Status\nnote'
 assert_grep "and it says why" "a code block or an HTML comment the body leaves open" "$(cat "$TMP/err")"
+keeps() { # $1 label, $2 body, $3 the part that must stay verbatim → it stays, the old status goes, one `## Current Status`
+  local out kept=no; out="$(splice "$2")"; out="${out%<END>}"
+  [ "${out:0:${#3}}" = "$3" ] && kept=yes   # bash 3.2 does not take `case` inside $( )
+  assert_eq "$1" "yes|1|no" "$kept|$(printf '%s\n' "$out" | grep -c '^## Current Status$')|$(printf '%s' "$out" | grep -q 'old status' && echo yes || echo no)"
+}
+keeps "B, a setext heading named Current Status is text, not the anchor" $'Incident.\n\nCurrent Status\n--------------\nwhat we saw\n\n---\n\n## Current Status\nold status' $'Incident.\n\nCurrent Status\n--------------\nwhat we saw'
+keeps "A, a setext heading of the user right above is kept" $'Release notes\n-------------\n\n## Current Status\nold status' $'Release notes\n-------------'
 check "B, a heading in a quote is not the anchor" $'Problem.\n\n> ## Current Status\n> quoted\n\nthe rest of the problem' $'Problem.\n\n> ## Current Status\n> quoted\n\nthe rest of the problem'
 check "B, a heading in a list is not the anchor" $'Problem.\n\n- ## Current Status\n  item\n\nthe rest of the problem' $'Problem.\n\n- ## Current Status\n  item\n\nthe rest of the problem'
 check "B, a --- inside an HTML block is kept" $'Problem.\n\n<div>\n---\n</div>\n\n## Current Status\nold' $'Problem.\n\n<div>\n---\n</div>'

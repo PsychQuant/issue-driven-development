@@ -722,8 +722,13 @@ if [ -z "$NUMBER" ] && printf '%s\n' "$URL_LC" | grep -qF "$PREFIX_LC"; then
   exit 1
 fi
 if [ -z "$NUMBER" ]; then
-  echo "✗ issue was not created (gh-egress exit $CREATE_RC; its message is above) — stopping: Step 3.5 onward (labels, baseline tag, attachments, Clarity) does not run" >&2
-  exit 1
+case "$CREATE_RC" in
+  1[0-5]) # gh-egress refused before it sent anything (exit 10-15): no issue was created
+    echo "✗ issue was not created (gh-egress refused it, exit $CREATE_RC; its message is above) — stopping: Step 3.5 onward (labels, baseline tag, attachments, Clarity) does not run" >&2 ;;
+  *)      # gh itself failed: the request may have reached GitHub and only the answer was lost
+    echo "✗ no issue URL came back (gh-egress exit $CREATE_RC; its message is above) — the issue may or may not exist; check $GITHUB_REPO before re-running (stopping: Step 3.5 onward does not run)" >&2 ;;
+esac
+exit 1
 fi
 NEW_ISSUE_NUMBER="$NUMBER"   # the name Step 4.6 reads
 echo "→ created $URL" >&2

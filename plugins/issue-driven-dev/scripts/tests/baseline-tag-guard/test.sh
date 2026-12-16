@@ -106,7 +106,8 @@ assert_grep "Step 3.A, created: Step 4.6's NEW_ISSUE_NUMBER is set" "NEW=[77]" "
 for mode in fail refused; do
   OUT="$(run3a "$mode")"; RC=$?
   assert_exit "Step 3.A, $mode: stops" 1 "$RC"
-  assert_grep "Step 3.A, $mode: says the issue was not created" "issue was not created" "$OUT"
+  if [ "$mode" = refused ]; then assert_grep "Step 3.A, refused before sending: says the issue was not created" "issue was not created" "$OUT"
+  else assert_grep "Step 3.A, gh failed: says the issue may or may not exist, not that it was not created" "may or may not exist" "$OUT"; fi
   assert_grep "Step 3.A, $mode: a stale number from before is not kept" "EXIT-NUMBER=[] EXIT-NEW=[]" "$OUT"
 done
 
@@ -150,7 +151,8 @@ assert_grep "--from-discussion: the body sent holds the quote file verbatim" "> 
 for mode in fail refused; do
   OUT="$(rundisc "$mode")"; RC=$?
   assert_exit "--from-discussion, $mode: stops" 1 "$RC"
-  assert_grep "--from-discussion, $mode: says the issue was not created" "issue was not created" "$OUT"
+  if [ "$mode" = fail ]; then assert_grep "--from-discussion, gh failed: says the issue may or may not exist" "may or may not exist" "$OUT"
+  else assert_grep "--from-discussion, $mode: says the issue was not created" "issue was not created" "$OUT"; fi
   assert_grep "--from-discussion, $mode: a stale number from before is not kept" "EXIT-NUMBER=[] EXIT-NEW=[]" "$OUT"
 done
 OUT="$(rundisc garbage)"; RC=$?

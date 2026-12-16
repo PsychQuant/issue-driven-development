@@ -26,12 +26,18 @@ def parse(text):
     return MarkdownIt("commonmark").enable("table").parse(text)
 
 
+def blank(line):
+    """A blank line as CommonMark reads one: spaces and tabs only (a no-break space is text)."""
+    return line.strip(" \t") == ""
+
+
 def headings(tokens):
     """(line, tag) of every heading of the document itself whose text is Current Status: not one in a quote or a list
     (level 0 only), and not one in a code block, an HTML block or a comment (those are not headings at all)."""
     found = []
     for i, tok in enumerate(tokens):
-        if tok.type == "heading_open" and tok.level == 0 and tok.map and i + 1 < len(tokens):
+        # ATX only (`## Current Status`, the form idd-update writes): a setext one with that text is text a person wrote
+        if tok.type == "heading_open" and tok.level == 0 and tok.markup.startswith("#") and tok.map and i + 1 < len(tokens):
             if tokens[i + 1].type == "inline" and tokens[i + 1].content.strip() == "Current Status":
                 found.append((tok.map[0], tok.tag))
     return found
@@ -59,14 +65,14 @@ def main():
         # the thematic break right above the heading goes with the old block: one the parser reads as a break, at
         # the top level, with only blank lines between it and the heading
         for tok in tokens:
-            if tok.type == "hr" and tok.level == 0 and tok.map and tok.map[1] <= m and all(not plain[k].strip() for k in range(tok.map[1], m)):
+            if tok.type == "hr" and tok.level == 0 and tok.map and tok.map[1] <= m and all(blank(plain[k]) for k in range(tok.map[1], m)):
                 m = tok.map[0]
             # an older idd-update joined `last line` + `---` and CommonMark reads the two as a setext heading: only its
             # underline goes, and the line above it is kept (#413)
             elif (tok.type == "heading_open" and tok.level == 0 and tok.markup == "-" and tok.map and tok.map[1] <= m
-                  and all(not plain[k].strip() for k in range(tok.map[1], m))):
+                  and plain[tok.map[1] - 1] == "---" and all(blank(plain[k]) for k in range(tok.map[1], m))):
                 m = tok.map[1] - 1
-    while m > 0 and not plain[m - 1].strip():
+    while m > 0 and blank(plain[m - 1]):
         m -= 1
     head = lines[:m]
     status_lines = status.rstrip("\n").split("\n")
