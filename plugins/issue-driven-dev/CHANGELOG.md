@@ -19,6 +19,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a graceful-skip reason otherwise; the tag is still taken at the remote default branch (#628). The new
   baseline-tag-guard suite runs both blocks out of SKILL.md against stubs.
 
+- **`idd-issue`'s `label_exists()` finds labels that exist (#411).** It GETs `repos/$GITHUB_REPO/labels/<name>`
+  instead of `gh label list --search … | grep -qx`, which missed labels outside the 30 best matches, treated the
+  name as a regex and is GraphQL (blocked in cloud sessions). A failed lookup is reported as such (exit 2), not as
+  a missing label, and Step 3.5 (b) uses `$GITHUB_REPO` instead of the bare repo name; the read-back after
+  `gh label create` stops with `exit 1` instead of `return 1` outside a function. Names match ignoring case, as
+  GitHub and `gh issue edit --add-label` do; a name that is or contains a `.`/`..` or empty path part is reported
+  missing without a request. The new label-exists suite runs the function out of SKILL.md against a stub `gh`.
+
 - **`GIT_CONFIG` in the environment no longer moves the git config writes of `rest-queue.py` and `close-stage.py`
   (#667).** A run over all open issues does not start with it set (#674, below). `git config` takes
   `GIT_CONFIG` for the file it reads and writes, and the helpers passed the caller's environment on. With it set,
