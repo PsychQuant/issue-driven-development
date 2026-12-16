@@ -28,8 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   missing without a request. The new label-exists suite runs the function out of SKILL.md against a stub `gh`.
 
 - **`idd-update` no longer writes a setext heading above Current Status (#413).** Step 5 joins the new block with
-  exactly one blank line after stripping the body's trailing newlines, in both branches; Branch A therefore also
-  repairs bodies an older Branch B wrote as `last line\n---`. That blank line is the one stated exception to "never
+  exactly one blank line after stripping the body's trailing newlines, in both branches; A body an older Branch B
+  left as `last line\n---` keeps that line as it is, since it cannot be told from a heading a person wrote. That blank line is the one stated exception to "never
   change content outside the managed zone". The splice reads the body itself (REST), joins it and sends it through
   `gh-egress.sh edit` in one Bash call, and stops when the read, `NUMBER`, `GITHUB_REPO` or the new block is
   missing, so a body lost between Bash calls can no longer overwrite the issue with the status alone. The

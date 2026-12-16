@@ -10,7 +10,7 @@
 # The splice is RUN out of SKILL.md and its output parsed with the same pinned
 # CommonMark parser the correction helper uses (markdown-it-py, table rule on). Branch
 # A (an existing Current Status) is checked too: per the 2026-10-26 maintainer decision
-# it re-joins with a blank line, which repairs bodies an older Branch B wrote as setext.
+# it re-joins with a blank line. A setext shape an older Branch B left is kept: it cannot be told from one a person wrote.
 #
 # Usage: bash test.sh   (exit 0 = pass, 1 = fail)
 
@@ -81,7 +81,7 @@ check "B, table"                         $'| a | b |\n|---|---|\n| 1 | 2 |'     
 check "B, fenced block naming the heading" $'```\n## Current Status\n```'              $'```\n## Current Status\n```'
 # Branch A — an existing Current Status is replaced from the --- above it
 check "A, normal shape"                  $'Problem.\n\n---\n\n## Current Status\n\nold status' $'Problem.'
-check "A, setext shape an old Branch B wrote" $'Problem line\n---\n\n## Current Status\n\nold status' $'Problem line'
+keeps "A, the setext shape an older Branch B wrote is kept as it is (it cannot be told from a heading a person wrote)" $'Problem line\n---\n\n## Current Status\n\nold status' $'Problem line\n---'
 check "A, no --- above the heading"      $'Problem.\n\n## Current Status\n\nold status' $'Problem.'
 check "A, audit block above is kept"     $'Problem.\n\n---\n\n### Clarity Surface\n\n| t |\n|---|\n| x |\n\n---\n\n## Current Status\nold status' $'Problem.\n\n---\n\n### Clarity Surface\n\n| t |\n|---|\n| x |'
 
@@ -100,6 +100,7 @@ refused() { # $1 = label, $2 = body → the block exits 1 and sends nothing
 refused "an HTML block above the anchor" $'## Problem\n\n<div>\n## Current Status\n</div>\n\nthe real problem'
 refused "a <details> block with an example heading and a blank line" $'Problem.\n\n<details>\n\n## Current Status\nexample\n\n</details>\n\nmore text\n\n## Current Status\nold'
 refused "a closed HTML comment above the anchor" $'## Problem\n\n<!--\n## Current Status\nhow to fill it\n-->\n\nthe real problem'
+refused "a <details> opened inline after text, with an example heading" $'Problem text <details>\n\n## Current Status\nexample\n\n</details>\n\nmore\n\n## Current Status\nold'
 refused "a carriage return that is not part of CRLF" $'Problem.\rmore\n\n---\n\n## Current Status\nold'
 check "A, HTML only inside the old status is not looked at" $'Problem.\n\n## Current Status\n<details>old</details>' $'Problem.'
 refused "unclosed fence" $'Problem.\n\n```\nunclosed fence'

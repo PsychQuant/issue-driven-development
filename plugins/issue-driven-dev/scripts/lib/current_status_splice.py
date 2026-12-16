@@ -74,20 +74,24 @@ def main():
         for tok in tokens:
             if tok.type == "hr" and tok.level == 0 and tok.map and tok.map[1] <= m and all(blank(plain[k]) for k in range(tok.map[1], m)):
                 m = tok.map[0]
-            # an older idd-update joined `last line` + `---` and CommonMark reads the two as a setext heading: only its
-            # underline goes, and the line above it is kept (#413)
-            elif (tok.type == "heading_open" and tok.level == 0 and tok.markup == "-" and tok.map and tok.map[1] <= m
-                  and plain[tok.map[1] - 1] == "---" and all(blank(plain[k]) for k in range(tok.map[1], m))):
-                m = tok.map[1] - 1
+            # A setext underline right above is kept: from the body alone it cannot be told whether an older idd-update
+            # joined it (`last line` + `---`) or a person wrote the heading, and removing it changes a person's text.
     while m > 0 and blank(plain[m - 1]):
         m -= 1
     head = lines[:m]
     # HTML (<details>, <div>, a comment) in the part that is kept: GitHub's rendering of it does not follow CommonMark's
     # blocks (a blank line ends an html_block, not the <details> GitHub shows), so where it ends cannot be told here.
     # Nothing is written then: IDD writes no HTML into a body, and a person looks at one that has it (#413 verify).
-    if any(tok.type == "html_block" and tok.map and tok.map[0] < m for tok in tokens):
-        print("current_status_splice: the part of the body above Current Status has an HTML block (<details>, <div>, a "
-              "comment) — body not changed, since where it ends cannot be told; a person looks at it", file=sys.stderr)
+    def html_in_kept(toks):
+        for tok in toks:
+            if tok.map and tok.map[0] >= m:
+                continue
+            if tok.type in ("html_block", "html_inline") or (tok.children and any(c.type == "html_inline" for c in tok.children)):
+                return True
+        return False
+    if html_in_kept(tokens):
+        print("current_status_splice: the part of the body above Current Status has HTML (<details>, <div>, a comment, in "
+              "a block or inline) — body not changed, since where it ends cannot be told; a person looks at it", file=sys.stderr)
         return 3
     status_lines = status.rstrip("\n").split("\n")
     result = head + ([""] if head else []) + status_lines
