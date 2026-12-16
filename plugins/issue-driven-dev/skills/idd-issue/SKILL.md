@@ -659,13 +659,10 @@ if new_match exists AND new_match != tentative_default:
 
 #### 3.A — Single repo creation
 
+兩段放在同一次 Bash 呼叫裡跑：先組 body，再建立。shell 變數不會留到下一次工具呼叫（#414）。
+
 ```bash
-# egress via privacy-scrubbing choke-point wrapper (Step 0.6 / #202) — never raw `gh issue create`
-bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create \
-  --repo $GITHUB_REPO \
-  --title "$TITLE" \
-  --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"} \
-  --body "$(cat <<'EOF'
+BODY="$(cat <<'EOF'
 ## Problem
 
 > **Original text**:
@@ -686,11 +683,41 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create \
 ## Impact
 ...
 EOF
-)" \
-  --label "$TYPE"
+)"
 ```
 
-**`--from-discussion`（#372）**：`## Provenance` 裡的原文引用**不重打**，接 Step 1.7 產生的檔案。shell 變數不會留到下一次工具呼叫：先把 `DISC_QUOTE_FILE` 設回 Step 1.7 印出的路徑，與下面的區塊放在同一次呼叫裡。讀不到檔案就不建立 issue；再驗檔案每一行仍以 `>` 開頭，然後組 body，然後照上面的指令建立（`--body "$BODY"`）：
+```bash
+# egress via privacy-scrubbing choke-point wrapper (Step 0.6 / #202) — never raw `gh issue create`
+# Capture the URL and check the number (#412). On every failure — gh's own error, a missing label, a
+# gh-egress refusal (exit 10-15) — stdout is empty, so an unchecked capture became NUMBER="" and Step 3.6
+# tagged `idd--baseline`. Reset first, so a number left over from an earlier step cannot survive a failure.
+# Messages go to stderr: bundle mode captures this block's stdout (CHILD_NUM=$(…), #359).
+NUMBER=""; NEW_ISSUE_NUMBER=""
+URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create \
+  --repo "$GITHUB_REPO" \
+  --title "$TITLE" \
+  --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"} \
+  --body "$BODY" \
+  --label "$TYPE"); CREATE_RC=$?
+URL="${URL%$'\r'}"   # a CR from a CRLF-printing gh would make the number non-numeric
+NUMBER="${URL##*/}"
+case "$NUMBER" in ''|0*|*[!0-9]*) NUMBER="" ;; esac
+if [ "$CREATE_RC" -ne 0 ] && [ -n "$NUMBER" ]; then
+  # an issue URL and a failure together: the issue may exist — a blind retry would file a duplicate
+  echo "✗ gh-egress exited $CREATE_RC after printing $URL — the issue may exist; check it before re-running (stopping: Step 3.5 onward does not run)" >&2
+  NUMBER=""; exit 1
+fi
+if [ -z "$NUMBER" ]; then
+  echo "✗ issue was not created (gh-egress exit $CREATE_RC; its message is above) — stopping: Step 3.5 onward (labels, baseline tag, attachments, Clarity) does not run" >&2
+  exit 1
+fi
+NEW_ISSUE_NUMBER="$NUMBER"   # the name Step 4.6 reads
+echo "→ created $URL" >&2
+```
+
+建立失敗就停在這裡，Step 5 回報失敗原因（gh-egress 已把 gh 的訊息或拒絕原因印在上面）；之後的 Step 3.5～4.6 都需要一個真的 issue 號（#412）。
+
+**`--from-discussion`（#372）**：`## Provenance` 裡的原文引用**不重打**，接 Step 1.7 產生的檔案。shell 變數不會留到下一次工具呼叫：先把 `DISC_QUOTE_FILE` 設回 Step 1.7 印出的路徑，與下面的區塊放在同一次呼叫裡。讀不到檔案就不建立 issue；再驗檔案每一行仍以 `>` 開頭，然後組 body。這一段取代上面組 body 的區塊，後面在同一次呼叫裡接上面的建立區塊（URL 擷取與號碼檢查照舊，#412）：
 
 ```bash
 [ -r "${DISC_QUOTE_FILE:-}" ] || { echo "✗ no provenance quote file (DISC_QUOTE_FILE='${DISC_QUOTE_FILE:-}') — give the path Step 1.7 printed, or make the quote again; not filing" >&2; exit 1; }
@@ -1152,7 +1179,7 @@ AskUserQuestion:
 
 ### Step 3.6: Baseline auto-tag（rollback anchor，v2.94.0+，#85）
 
-Issue 建立成功、拿到 `$NUMBER` 之後，`tag_baseline` step 在當前 repo 打一個 **rollback baseline** tag，標記「issue 開案當下**遠端**預設分支所指的 commit」（#628：不是本機的 HEAD），方便日後一秒切回開工前的乾淨狀態（`git checkout idd-{N}-baseline`），不用記 commit hash。
+Issue 建立成功、拿到 Step 3.A 驗證過的 `$NUMBER` 之後，`tag_baseline` step 在當前 repo 打一個 **rollback baseline** tag，標記「issue 開案當下**遠端**預設分支所指的 commit」（#628：不是本機的 HEAD），方便日後一秒切回開工前的乾淨狀態（`git checkout idd-{N}-baseline`），不用記 commit hash。
 
 `$NUMBER` 是哪一張 issue，依 Step 3 的建立模式而定（#438）：
 
@@ -1176,11 +1203,17 @@ AUTO_TAG_ENABLED=$(jq -r '.auto_tag.enabled // true' "$CONFIG_PATH" 2>/dev/null 
 ```bash
 BASELINE_FMT=$(jq -r '.auto_tag.baseline_format // "idd-{N}-baseline"' "$CONFIG_PATH" 2>/dev/null || echo "idd-{N}-baseline")
 PUSH_REMOTE=$(jq -r '.auto_tag.push_remote // "origin"' "$CONFIG_PATH" 2>/dev/null || echo origin)
-TAG="${BASELINE_FMT/\{N\}/$NUMBER}"                       # idd-{N}-baseline → idd-42-baseline
+TAG="${BASELINE_FMT/\{N\}/${NUMBER:-}}"                   # idd-{N}-baseline → idd-42-baseline (guarded below)
 DEFAULT_BRANCH=$(gh repo view "$GITHUB_REPO" --json defaultBranchRef -q .defaultBranchRef.name)
+# #412: tag only a real issue number. An empty or non-numeric $NUMBER (the issue was not created, or a mode
+# that keeps its number in another variable) would tag `idd--baseline`, and the idempotent check below would
+# then hide every later failure as "already exists".
+case "${NUMBER:-}" in ''|0*|*[!0-9]*) BASELINE_SKIP="no valid issue number ('${NUMBER:-}')" ;; *) BASELINE_SKIP="" ;; esac
 
+if [ -n "$BASELINE_SKIP" ]; then
+    echo "⚠ auto_tag baseline: $BASELINE_SKIP — graceful-skip, not tagging"
 # idempotent: a tag that already exists is skipped (re-running idd-issue never re-tags)
-if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+elif git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
     echo "→ $TAG already exists — skip (idempotent)"
 else
     # #628: baseline = the commit the REMOTE default branch points to now, read by a fetch.

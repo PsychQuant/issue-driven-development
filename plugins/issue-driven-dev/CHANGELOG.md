@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`idd-issue` no longer tags `idd--baseline` when the issue was not created (#412).** Step 3.A captures the URL
+  from `gh-egress.sh`, checks that it ends in an issue number and stops otherwise (every failure — gh's error, a
+  missing label, a gate refusal — leaves stdout empty); it also sets `NEW_ISSUE_NUMBER`, which Step 4.6 reads, and
+  prints its own messages on stderr, since bundle mode captures the block's stdout. The `--from-discussion` path
+  (#372) now builds its body in a block of its own and goes through the same create block, so the same check
+  applies there. When gh-egress prints an issue URL but still exits non-zero, Step 3.A says the issue may exist
+  instead of "not created", so it is not retried into a duplicate. Step 3.6 tags only a numeric `$NUMBER` and prints
+  a graceful-skip reason otherwise; the tag is still taken at the remote default branch (#628). The new
+  baseline-tag-guard suite runs both blocks out of SKILL.md against stubs.
+
 - **`GIT_CONFIG` in the environment no longer moves the git config writes of `rest-queue.py` and `close-stage.py`
   (#667).** A run over all open issues does not start with it set (#674, below). `git config` takes
   `GIT_CONFIG` for the file it reads and writes, and the helpers passed the caller's environment on. With it set,
