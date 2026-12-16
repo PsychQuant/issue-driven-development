@@ -90,6 +90,11 @@ assert_eq "read · found: editable for the author" 'true' "$(printf '%s' "$LAST_
 mkc "$T/c5.json" 10 alice OWNER 2026-12-01T00:00:00Z "$T/m_valid.md" 20 alice OWNER 2026-12-02T00:00:00Z "$T/m_broken.md"
 read_case "the newest is damaged: error, no fallback to the older" "$T/c5.json" error 20 3
 
+# A bypass that is a list cannot be looked up; it is still an unreadable ledger (status error, exit 3), not a traceback.
+marked "$T/m_listbypass.md" '{"rounds":[{"r":1,"report":7717807400,"bypass":[]}],"rows":['"$ROW778"']}'
+mkc "$T/c6.json" 10 alice OWNER 2026-12-01T00:00:00Z "$T/m_listbypass.md"
+read_case "a bypass that is a list" "$T/c6.json" error 10 3
+
 python3 "$LEDGER" read --repo "$REPO" >/dev/null 2>&1; rc=$?
 assert_exit "read · missing --issue: exit" 64 "$rc"
 python3 "$LEDGER" read --repo 'not a repo' --issue 42 --comments "$T/c1.json" --me alice >/dev/null 2>&1; rc=$?
@@ -184,6 +189,7 @@ refused "skipped-a with an issue number" '{"matched": [], "new": [{"title": "x",
 refused "filed without an issue number" '{"matched": [], "new": [{"title": "x", "issue": null, "outcome": "filed"}], "bypass": null}'
 refused "an outcome outside the four" '{"matched": [], "new": [{"title": "x", "issue": 813, "outcome": "done"}], "bypass": null}'
 refused "decisions that are not JSON" '{not json'
+refused "a bypass that is a list" '{"matched": [], "new": [], "bypass": []}'
 
 # spec-example: verify-followup-ledger / the same report applied twice
 TWICE='{"matched": [], "new": [{"title": "late write", "issue": 801, "outcome": "filed"}, {"title": "statistical race", "issue": null, "outcome": "skipped-a"}], "bypass": null}'

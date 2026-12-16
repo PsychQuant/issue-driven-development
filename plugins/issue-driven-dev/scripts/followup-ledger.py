@@ -104,6 +104,11 @@ def is_issue(value):
     return is_count(value) and value > 0
 
 
+def is_bypass(value):
+    # A list or an object cannot be looked up in BYPASSES (TypeError), so the type is checked first.
+    return value is None or (isinstance(value, str) and value in BYPASSES)
+
+
 def load_json(path, what):
     try:
         with open(path, encoding="utf-8") as fh:
@@ -163,7 +168,7 @@ def decode(line):
         raise Fail("the data on the first line of the ledger has no rounds and rows lists")
     rounds, rows, seen = [], [], set()
     for i, r in enumerate(data["rounds"], 1):
-        if not isinstance(r, dict) or r.get("r") != i or not is_issue(r.get("report")) or r.get("bypass") not in BYPASSES:
+        if not isinstance(r, dict) or r.get("r") != i or not is_issue(r.get("report")) or not is_bypass(r.get("bypass")):
             raise Fail("a round of the ledger is not numbered in order, names no report, or has an unknown bypass")
         rounds.append({"r": i, "report": r["report"], "bypass": r.get("bypass")})
     for row in data["rows"]:
@@ -264,7 +269,7 @@ def decisions(path, rows):
     d = load_json(path, "the decisions file")
     if not isinstance(d, dict) or not isinstance(d.get("matched", []), list) or not isinstance(d.get("new", []), list):
         raise Fail("the decisions are not an object with the lists matched and new")
-    if d.get("bypass") not in BYPASSES:
+    if not is_bypass(d.get("bypass")):
         raise Fail("the decisions name a bypass other than env-skip and unattended-skip")
     known = {r["id"] for r in rows}
     matched = d.get("matched", [])

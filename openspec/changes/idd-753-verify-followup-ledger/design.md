@@ -41,7 +41,7 @@
 
 條件有三個，都要成立：留言的第一個非空行以 `<!-- idd:followup-ledger v1 ` 開頭；`author_association` 是 `OWNER`、`MEMBER` 或 `COLLABORATOR`；在符合前兩項的留言裡建立時間最晚。
 
-理由：公開 repo 上任何人都能貼一則帶標記的留言，所以要看作者；信任的範圍與 external-writes 收集器相同。取最新一則而不是最早一則，是因為下一項決定會在帳號不同時另貼一則。dashboard 留言取最早一則，那裡沒有「換帳號就另貼」的情況。
+理由：公開 repo 上任何人都能貼一則帶標記的留言，所以要看作者；信任的範圍是 `OWNER`、`MEMBER`、`COLLABORATOR`，與 external-writes 收集器相同，但不含收集器另外收的 bot。取最新一則而不是最早一則，是因為下一項決定會在帳號不同時另貼一則。dashboard 留言取最早一則，那裡沒有「換帳號就另貼」的情況。
 
 ### 只就地改寫自己帳號貼的對照表
 
@@ -116,7 +116,7 @@ Already tracked: F1 (#778)
 
 **`idd-verify` Step 5b**：依序是讀每一張被驗證的 issue 的對照表、協調者對應、只為新的發現開 issue、對每一張有變動的 issue 跑 `apply`、依 `action` 以 `gh-egress.sh comment`（`create`）或 `gh-egress.sh edit-comment`（`edit`）貼出 `--out` 的內容。這一輪沒有 Follow-up 發現時：有對照表的 issue 仍然重寫（記下這一輪、稽核行寫 `(none surfaced)`），沒有對照表也沒有可匯入的舊留言的 issue 不貼任何留言。
 
-**驗收**：`scripts/tests/followup-ledger/test.sh` 全部通過，其中每個 Example 有一項帶 `spec-example: verify-followup-ledger / <標題>` 標記的檢查；`scripts/tests/verify-external-writes/test.sh` 維持通過；`scripts/run-all-tests.sh` 通過。
+**驗收**：`scripts/tests/followup-ledger/test.sh` 全部通過，其中每個 Example 有一項帶 `spec-example: verify-followup-ledger / <標題>` 標記的檢查；`scripts/tests/verify-external-writes/test.sh` 維持通過；`scripts/run-all-tests.sh` 的 81 組中 80 組通過，`followup-ledger` 在其中。未通過的 `close-stage` 只有 `rest-*` 的鎖時序檢查失敗，記錄在 #757（2026-12-16 經維護者同意，原條件是全套通過；實測見 tasks 5.2）。
 
 **範圍外**：`check_others` 與其他合併閘門的程式不改；external-writes 收集器的 `EW_SECTIONS` 不改。
 
