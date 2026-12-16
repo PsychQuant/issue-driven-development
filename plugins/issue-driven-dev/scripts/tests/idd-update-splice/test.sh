@@ -122,9 +122,13 @@ assert_eq "A, CRLF inside the kept part stays as it was" "$(printf 'line one\r\n
 check "B, a comment marker in inline code is not a comment" $'Problem with `<!--` in it.\n\n## Current Status\nold status' $'Problem with `<!--` in it.'
 
 # the first Current Status outside fences is the anchor: duplicates an older run left are merged into one
+M='<!-- idd:edit mode="correct" backup-id="issue-1-body-20261212T012701Z" date="2026-12-12" reason="r" -->'
+keeps "A, the marker /idd-edit --correct leaves does not stop an update" "## Problem"$'\n\n'"$M"$'\n\ntext\n\n---\n\n## Current Status\nold status' "## Problem"$'\n\n'"$M"$'\n\ntext'
+refused "a one-line comment followed by a tag on the same line" $'Problem.\n\n<!-- a --><details>\n\n## Current Status\nexample'
 refused "two Current Status headings" $'Problem.\n\n---\n\n## Current Status\nold status\n\n---\n\n## Current Status\nold status again'
 refused "two Current Status headings with a person's text between them" $'Problem.\n\n## Current Status\nexample\n\n## Impact\nreal text\n\n## Current Status\nold'
 refused "a heading with closing hashes (a person wrote it) followed by the rest of the body" $'Problem.\n\n## Current Status ##\nsteps\n\n## Steps to reproduce\n1. a'
+refused "the heading with trailing spaces (not the line idd-update writes)" $'Problem.\n\n## Current Status  \nreal text'
 refused "a ## heading after the anchor" $'Problem.\n\n---\n\n## Current Status\nold\n\n## Impact\nreal text'
 keeps "A, ### sections after the anchor go with the old status" $'Problem.\n\n---\n\n## Current Status\nold status\n\n### Key Decisions\n- d' $'Problem.'
 keeps "A, a break written as *** is kept" $'Problem.\n\n***\n\n## Current Status\nold status' $'Problem.\n\n***'

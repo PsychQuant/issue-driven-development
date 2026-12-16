@@ -19,7 +19,10 @@ Exit: 0 printed · 3 the result would not hold the block as its own heading: not
 installed · 64 IDD_NEW_STATUS is empty.
 """
 import os
+import re
 import sys
+
+ONE_LINE_COMMENT = re.compile(r"<!--(?!-?>)(?:(?!--)[^\n])*-->")
 
 
 def parse(text):
@@ -68,7 +71,7 @@ def main():
     tokens = parse("\n".join(plain))
     # only the line idd-update writes, `## Current Status`, is an anchor; `## Current Status ##` or an indented one is
     # a person's heading
-    anchors = [line for line, tag in headings(tokens) if tag == "h2" and plain[line].rstrip(" \t") == "## Current Status"]
+    anchors = [line for line, tag in headings(tokens) if tag == "h2" and plain[line] == "## Current Status"]
     if len(anchors) > 1:
         # which of them starts the status idd-update wrote cannot be told: what stands between them may be a person's
         # text, and taking the first would cut it (#413 verify)
@@ -98,10 +101,14 @@ def main():
     head = lines[:m]
     # HTML (<details>, <div>, a comment) in the part that is kept: GitHub's rendering of it does not follow CommonMark's
     # blocks (a blank line ends an html_block, not the <details> GitHub shows), so where it ends cannot be told here.
-    # Nothing is written then: IDD writes no HTML into a body, and a person looks at one that has it (#413 verify).
+    # Nothing is written then: the only HTML IDD writes into a body is a one-line comment, and a person looks at one that has it (#413 verify).
     def html_in_kept(toks):
         for tok in toks:
             if tok.map and tok.map[0] >= m:
+                continue
+            # a comment that is whole on one line ends there for GitHub too: `/idd-edit --correct` leaves such markers
+            # (`<!-- idd:edit ... -->`) in a body, and they do not stop an update
+            if tok.type == "html_block" and ONE_LINE_COMMENT.fullmatch(tok.content.strip()):
                 continue
             if tok.type in ("html_block", "html_inline") or (tok.children and any(c.type == "html_inline" for c in tok.children)):
                 return True
