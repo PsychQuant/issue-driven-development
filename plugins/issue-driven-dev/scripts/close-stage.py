@@ -1791,6 +1791,8 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None):
     me = session_login()
     comments = issue_comments(repo, n)
     check_others(me, since, comments, issue_meta(repo, n))
+    if st.get("rest_root") not in (None, "none"):   # the Diagnosis can have changed during the wait as well (#673)
+        check_premise(comments)
     check_pr_people(repo, pr["number"], me)
     remote = {}
     if local == "pass":
@@ -1972,14 +1974,13 @@ def cmd_run(argv):
                 earlier = earlier_merge(cwd, n, repo, (rec or {}).get("run_id"))
                 if earlier is None or earlier[0] == "settled":
                     changed = False
-                    try:   # looked at again under the lock of the issue: a result written since it was read stays (#668)
-                        if os.path.exists(result_path(cwd, n)):
-                            with state_lock(cwd, n):
-                                changed = result_kind(cwd, n) != was
-                                if not changed and (earlier is not None or removable(cwd, n)):
-                                    os.unlink(result_path(cwd, n))
-                    except (OSError, Stop):
-                        pass
+                    if was[0] != "none" or os.path.lexists(result_path(cwd, n)):
+                        # looked at again under the lock of the issue: a result written, or settled and removed, since it was
+                        # read is not this call's to go on from (#668). A lock or a removal that fails stops the call below.
+                        with state_lock(cwd, n):
+                            changed = result_kind(cwd, n) != was
+                            if not changed and (earlier is not None or removable(cwd, n)):
+                                os.unlink(result_path(cwd, n))
                     earlier = ("unknown", "the result here was changed by another command while the pull request was read: it "
                                "is kept — run the close stage again") if changed else None
                 elif earlier[0] == "merged" and earlier[1].get("answered_before"):
@@ -1992,10 +1993,15 @@ def cmd_run(argv):
                     mine = reststate.digest(token) if token_given(token) and reststate.TOKEN_RE.match(token) else ""
                     found = dict(earlier[1], answered_to=mine, closes=True, claim="mine")
                     try:   # a merge is recorded whatever the token is by then; here it is still the run's
-                        write_result(cwd, n, found)
-                    except (OSError, Stop) as exc:   # answered merged all the same, but the claim is not on disk (r16 #7)
+                        if result_kind(cwd, n) != was:   # over the result that was read only (#668): one changed meanwhile stays
+                            raise Stop("the result here was changed by another command while the pull request was read")
+                        write_result(cwd, n, found)   # under the lock of the issue
+                    except Stop as exc:
+                        earlier = ("unknown", f"{exc}: it is kept — run the close stage again")
+                    except OSError as exc:   # answered merged all the same, but the claim is not on disk (r16 #7)
                         found = dict(found, result_file=f"not written: {exc}", closes=False, claim="unwritten")
-                    earlier = ("merged", found)
+                    if earlier[0] == "merged":
+                        earlier = ("merged", found)
     except Stop as exc:   # the lock is held beyond the wait, or cannot be taken: nothing is written either
         why = f"{exc}, so the token cannot be checked"
     except OSError as exc:
@@ -2170,7 +2176,7 @@ def cmd_settle(argv):
                     with state_lock(cwd, n):
                         if (*result_kind(cwd, n), the_record(cwd, int(n))) != seen:   # changed while GitHub was read
                             return answer("unsettled", 3, reason=changed)
-                        for path in (result_path(cwd, n), state_path(cwd, n)):
+                        for path in (state_path(cwd, n), result_path(cwd, n)):   # the record of the merge goes last
                             if os.path.lexists(path):
                                 os.unlink(path)
                     return answer("not-merged", pr=prior.get("pr"))

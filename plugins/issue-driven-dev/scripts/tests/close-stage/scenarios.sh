@@ -2873,6 +2873,22 @@ premise_row() { # score — not a `for` at the start of a line: run_parallel.py 
   else stop_case "rest: the premise of the issue scores $1" "may no longer hold ($1 of 6"; fi
 }
 premise_row 3; premise_row 4; premise_row 6
+rest_scenario rest-premise-meanwhile   # the Diagnosis says 5 from the second read of the comments on: after the CI wait
+cp -p "$FAKE" "$S/late-gh"
+python3 - "$S/late-gh" "$S/gh/comments.json" "$S/reads" "$FAKE" <<'LATE_PY'
+import sys
+gh, comments, reads, fake = sys.argv[1:5]
+open(gh, "w").write("#!/usr/bin/env python3\nimport json, os, sys\n"
+    f"if any(a.startswith('repos/') and '/issues/7/comments' in a for a in sys.argv[1:]):\n"
+    f"    n = int(open({reads!r}).read()) if os.path.exists({reads!r}) else 0\n"
+    f"    open({reads!r}, 'w').write(str(n + 1))\n"
+    f"    if os.environ.get('LATE') and n >= int(os.environ['LATE']):\n"
+    f"        cs = json.load(open({comments!r})); cs[0]['body'] = cs[0]['body'].replace('**Premise**: 1', '**Premise**: 5'); json.dump(cs, open({comments!r}, 'w'))\n"
+    f"os.execv(sys.executable, [sys.executable, {fake!r}, *sys.argv[1:]])\n")
+LATE_PY
+IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "$(base_of "$SHA")" --rest-token "$RTOKEN" >/dev/null 2>&1
+OUT=$(LATE=2 IDD_GH="$S/late-gh" FAKE_GH_DIR="$S/gh" python3 "$CS" run --cwd "$C" --repo $REPO --issue $N --ci-timeout 0.5 --ci-grace 0 --rest-token "$RTOKEN" 2>"$S/err"); RC=$?
+stop_case "rest: the Diagnosis says the premise is gone after the CI wait" "may no longer hold (5 of 6"
 rest_scenario rest-premise-none; set_premise ""; rest_stage
 stop_case "rest: the Diagnosis says nothing of the premise" "does not say whether the premise"
 rest_scenario rest-no-token; rest_stage -
@@ -3077,6 +3093,18 @@ OUT=$(IDD_GH="$S/racing-gh" FAKE_GH_DIR="$S/gh" python3 "$CS" settle-merge --cwd
 assert_eq "settle-merge: and that case asked for no merge either" "0" "$(calls_with '"pr", "merge"')"
 assert_eq "settle-merge: a run recorded while the pull request was read is not written over, nor is the result" "3|unsettled|merge-unconfirmed|ffffffffffffffff|delete" \
   "$RC|$(printf '%s' "$OUT" | field status)|$(field status < "$C/.claude/.idd/state/idd-all-result-7.json")|$(field run_id < "$C/.claude/.idd/state/idd-all-run-7.json")|$(field merged_branch < "$C/.claude/.idd/state/idd-all-run-7.json")"
+pr_scenario run-raced; pending_result; merged_earlier   # run reads the PR as merged while another command replaces the result
+cp -p "$FAKE" "$S/racing-gh"
+python3 - "$S/racing-gh" "$C/.claude/.idd/state/idd-all-result-7.json" "$FAKE" <<'RACE_PY'
+import sys
+gh, result, fake = sys.argv[1:4]
+open(gh, "w").write("#!/usr/bin/env python3\nimport os, sys\n"
+                    f"open({result!r}, 'w').write('{{\"status\": \"merged\", \"pr\": 9, \"answered_to\": \"x\"}}')\n"
+                    f"os.execv(sys.executable, [sys.executable, {fake!r}, *sys.argv[1:]])\n")
+RACE_PY
+OUT=$(IDD_GH="$S/racing-gh" FAKE_GH_DIR="$S/gh" python3 "$CS" run --cwd "$C" --repo o/r --issue $N --ci-timeout 0.5 --ci-grace 0 2> "$S/err"); RC=$?
+assert_eq "run: a result written while it read the pull request is kept, and run stops without a merge" "3|merge-unconfirmed|x|0" \
+  "$RC|$(printf '%s' "$OUT" | field status)|$(field answered_to < "$C/.claude/.idd/state/idd-all-result-7.json")|$(calls_with '"pr", "merge"')"
 pr_scenario settle-unread; pending_result; cp "$C/.claude/.idd/state/idd-all-result-7.json" "$S/res-before.json"; echo 1 > "$S/gh/earlier-pr.rc"
 assert_eq "settle-merge: the pull request cannot be read: unsettled, exit 3" "3|unsettled|<missing>" "$(settle_case)"
 assert_true "settle-merge: and the result and the run are kept" 'cmp -s "$S/res-before.json" "$C/.claude/.idd/state/idd-all-result-7.json" && [ -f "$C/.claude/.idd/state/idd-all-run-7.json" ]'

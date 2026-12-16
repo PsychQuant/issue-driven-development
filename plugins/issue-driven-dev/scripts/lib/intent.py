@@ -204,7 +204,7 @@ def premise(comments):
                 sections[-1].append(line)   # the section begins with a code block, not with the score
             continue
         if re.match(r"^ {0,3}#{1,3}([ \t]|$)", line):   # up to three spaces: GitHub draws it as a heading all the same
-            inside = re.sub(r"[ \t]+#+$", "", line.strip()) == "### Premise"
+            inside = re.fullmatch(r"###\s+Premise(\s+#+)?", line.strip()) is not None   # any run of white space
             if inside:
                 sections.append([])
         elif inside and line.strip():

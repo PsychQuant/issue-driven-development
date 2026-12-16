@@ -354,13 +354,13 @@ D = "## Diagnosis\n\n### Type\nbug\n\n"; L = "- **Premise**: 2 — ok\n"
 def said(body, assoc="OWNER", more=()):
     return intent.premise([{"assoc": assoc, "body": body}, *more])
 print(said(D + "### Premise\n" + L), said(D + "### Premise\n\n" + L), said(D + "```\n### Premise\n" + L + "```\n"),
-      said(D + "### Premise\n" + L + "\n  ### Premise ##\n- **Premise**: 5 — gone\n"), said(D + "```x``` is text\n\n```\n### Premise\n" + L + "```\n"), said(D + "### Premise\n    " + L), said(D + "### Premise\n```\nx\n```\n" + L), said(D + "```\nx\n```~\n### Premise\n" + L + "```\n"), said(D + "### Premise\n" + L + "\n### Premise\n" + L), said(D + "### Premise\n- **Premise**: 7 — ok\n"),
+      said(D + "### Premise\n" + L + "\n###   Premise\n- **Premise**: 5 — gone\n"), said(D + "### Premise\n" + L + "\n###\tPremise\n- **Premise**: 5 — gone\n"), said(D + "### Premise\n" + L + "\n  ### Premise ##\n- **Premise**: 5 — gone\n"), said(D + "```x``` is text\n\n```\n### Premise\n" + L + "```\n"), said(D + "### Premise\n    " + L), said(D + "### Premise\n```\nx\n```\n" + L), said(D + "```\nx\n```~\n### Premise\n" + L + "```\n"), said(D + "### Premise\n" + L + "\n### Premise\n" + L), said(D + "### Premise\n- **Premise**: 7 — ok\n"),
       said(D + "### Premise\n- **Premise**: 2 —\n"), said(D + "### Premise\n\n### Impact\n" + L), said(D + "### Premise\n" + L, "NONE"),
       said(D + "### Premise\n" + L, more=[{"assoc": "OWNER", "body": D + "### Premise\n- **Premise**: 5 — gone\n"}]), sep="|")
 PREMISE_PY
 )
 assert_eq "premise: read from the newest trusted Diagnosis, one section outside a fence, score and reason both there" \
-  "(2, 'ok')|(2, 'ok')|None|None|None|None|None|None|None|None|None|None|None|(5, 'gone')" "$OUT"
+  "(2, 'ok')|(2, 'ok')|None|None|None|None|None|None|None|None|None|None|None|None|None|(5, 'gone')" "$OUT"
 DIAG_SKILL="$PLUGIN/skills/idd-diagnose/SKILL.md"
 S25=$(awk '/^### Step 2.5: Premise check/{f=1; next} f&&/^### /{exit} f' "$DIAG_SKILL")
 assert_eq "skill: idd-diagnose Step 2.5 has one row for each score, 1 to 6" "1 2 3 4 5 6" "$(printf '%s\n' "$S25" | sed -n 's/^| \([0-9]\) |.*| .*|$/\1/p' | tr '\n' ' ' | sed 's/ $//')"
@@ -2065,7 +2065,7 @@ python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-t
 assert_eq "push of an issue the run recorded, with the token of the run: exits 3, and origin does not have the branch (#669)" "3|no" "$?|$(on_origin)"
 assert_output_grep "push of an issue the run recorded: says the run does not have #5 in flight" "does not have #5 in flight" "$S/err"
 assert_true "push of an issue the run recorded: no pull request is opened or changed, and the run state is as it was" '! grep -qE "\"pr\", \"(create|edit)\"" "$G/calls.log" && cmp -s "$S/state-before" "$(state_file)"'
-push_setup push-stopped; run stop --reason x > /dev/null 2>&1; : > "$G/calls.log"
+push_setup push-stopped; run stop --reason x > /dev/null 2>&1; : > "$G/calls.log"; printf 'a title\n' > "$S/title"; printf 'a body\n' > "$S/body"
 python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" --base main --pr-title-file "$S/title" --pr-body-file "$S/body" > /dev/null 2> "$S/err"
 assert_eq "push of the issue in flight of a run that was stopped: exits 3, and origin does not have the branch (#669)" "3|no" "$?|$(on_origin)"
 assert_output_grep "push in a run that was stopped: says the run was stopped" "the rest run was stopped" "$S/err"
