@@ -51,7 +51,7 @@ def read(path):
     """("none", None) when nothing is at the path · ("ok", value) when a file there holds JSON · ("unreadable", None)
     otherwise. The file is opened without following a symbolic link (O_NOFOLLOW): a link at the path is unreadable,
     whatever it points at, and no check before the open can be outrun by a swap."""
-    if not os.path.lexists(path):
+    if looked_at(path) == "absent":   # "unknown" (the path cannot be looked at, #669) is not "none": the open below fails
         return "none", None
     nonblock = getattr(os, "O_NONBLOCK", None)
     if nonblock is None:   # a platform without it: what is not a regular file is not opened at all (a FIFO would wait)
@@ -64,7 +64,7 @@ def read(path):
         fd = os.open(path, os.O_RDONLY | (nonblock or 0) | getattr(os, "O_NOFOLLOW", 0))
     except FileNotFoundError:
         return "none", None
-    except OSError:
+    except (OSError, ValueError):   # ValueError: a NUL or a lone surrogate in the path
         return "unreadable", None
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):   # only a regular file is a state
@@ -74,6 +74,19 @@ def read(path):
             return "ok", json.load(fh)
     except (OSError, ValueError):
         return "unreadable", None
+
+
+def looked_at(path):
+    """What is at the path, a symbolic link itself included: "there" · "absent" (nothing is there: the path, or a folder
+    of it, does not exist) · "unknown" when it cannot be looked at (a folder of the path cannot be searched, or another
+    error). os.path.lexists answers False for the last one too, and "this run has ended" was read from that (#669)."""
+    try:
+        os.lstat(path)
+        return "there"
+    except FileNotFoundError:
+        return "absent"
+    except (OSError, ValueError):   # a file where a folder of the path should be (ENOTDIR) is not "nothing was ever there"
+        return "unknown"
 
 
 def age(path, now):
@@ -340,8 +353,9 @@ def run_at(root):
 
 def state_there(root):
     """True when something is at the place of the state of the run at `root` (a file, or a folder of the path reached
-    through a symbolic link), usable or not. A run whose state is there but cannot be used has an owner that cannot be
-    read; one whose state is not there has ended (its report deleted it) or never was."""
+    through a symbolic link), usable or not, or when that place cannot be looked at (#669). A run whose state is there
+    but cannot be used, or cannot be looked at, has an owner that cannot be read; only one whose state is known not to
+    be there has ended (its report deleted it) or never was."""
     if not isinstance(root, str) or not root:
         return False
     p = root
@@ -349,7 +363,7 @@ def state_there(root):
         p = os.path.join(p, part)
         if os.path.islink(p):
             return True
-    return os.path.lexists(os.path.join(p, STATE_NAME))
+    return looked_at(os.path.join(p, STATE_NAME)) != "absent"
 
 
 def is_handout(attempt, folder):
@@ -465,6 +479,10 @@ def may_write(cwd, n, token, record=False):
                     "folder a rest run made")
         st = run_at(root)
         if st is None and state_there(root):   # its owner cannot be read: no write goes on unchecked (r17 #3)
+            if looked_at(os.path.join(root, ".claude", ".idd", "state", STATE_NAME)) == "unknown":   # #669
+                return (f"the state of the rest run at {root!r} cannot be looked at (a folder of its path cannot be "
+                        "searched by this account, or cannot be read), so whether a rest run holds this directory cannot "
+                        "be read: nothing is written — make .claude/.idd/state there readable again, then run this again")
             return (f"the state of the rest run at {root!r} is there but cannot be used (not a state this helper can "
                     "read, or reached through a symbolic link), so whose directory this is cannot be read: nothing is "
                     "written — when no rest run is going on there, delete .claude/.idd/state/idd-all-rest.json there")

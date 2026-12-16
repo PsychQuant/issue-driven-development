@@ -63,6 +63,7 @@ TaskCreate(name="clarity_gate_check", description="Step 0.5 (v2.71.0+, #135): gr
 TaskCreate(name="existing_work", description="Step 1.6 (#366): 呼叫 scripts/check-existing-work.sh，把證據寫進 Diagnosis 的 `### Existing work`（含 unknown 與 (none)）;只報告，任何 verdict 都不停止")
 TaskCreate(name="download_attachments", description="偵測 issue body/comments 的 attachment URL 全部下載到 .claude/.idd/attachments/issue-NNN/,寫 _manifest.json,parse(MCP-first: che-word-mcp / che-pdf-mcp / Read for images)。依 rules/process-attachments.md。忽略附件 = 忽略來源,違反鐵律。")
 TaskCreate(name="diagnose_by_type", description="依 issue type 做診斷: bug→RCA / feature→需求分析 / refactor→現狀分析 / docs→敘述性審查 / meeting→Phase A/B/C 審議 Strategy（見 Step 3 meeting-adapted Diagnosis）")
+TaskCreate(name="premise_check", description="Step 2.5 (#673): 查證 issue 的前提現在還成不成立，以 6 分量表評分並寫進 Diagnosis 的 `### Premise`（分數 + 一句引證據的理由）；meeting 不評；只寫判斷，不因此停止")
 TaskCreate(name="post_diagnosis_report", description="產出 Diagnosis Report 並 comment 到 issue(非只在對話中顯示)")
 TaskCreate(name="vagueness_precheck", description="Step 3.4 (v2.50+): Layer V Vagueness Pre-check — 用 .claude/rules/attribute-assessment.md 的 6-point Likert anchors 評 V1 + V4,trigger ≥ 4 跳 Hybrid 3-option (clarify/proceed/escalate),audit trail PATCH 到 Diagnosis comment。Unattended mode 自動 proceed + audit trail。#57: type=meeting 直接短路跳過整個 Layer V,不評 V1/V4")
 TaskCreate(name="complexity_assessment", description="Step 3.5: meeting-first 7-step routing 判定 Simple / Plan / Spectra(或 meeting 分支)並寫入 report 的 Complexity 欄位。序列: (1) type=meeting → (2) Layer 1 → (3) Layer V → (4) Spectra → (5) #129 硬閘 → (6) Layer P → (7) Simple 預設(v2.36+ Spectra rename;v2.50+ Layer V;#129 硬閘 + #57 meeting 分支)")
@@ -110,7 +111,11 @@ if echo "$BODY_SCAN" | grep -q '^### Clarity Surface'; then
   # collapses on line 1 because start regex matches end regex (both `^### `),
   # losing all rows. Use flag-based pattern instead — also removes GNU-only
   # `head -n -1` dependency (errors on BSD/macOS).
-  BLOCK=$(echo "$BODY_SCAN" | awk '/^### Clarity Surface/{flag=1; print; next} flag && /^### /{flag=0} flag')
+  # The block ends at the next heading of level 1–3 (#322 defect 2). Stopping
+  # only on `### ` read on through `## Current Status` until some later `### `,
+  # so a `| surfaced |` cell in an unrelated table there counted as an
+  # unresolved clarity row and refused a clean diagnose.
+  BLOCK=$(echo "$BODY_SCAN" | awk '/^### Clarity Surface/{flag=1; print; next} flag && /^(#|##|###) /{flag=0} flag')
   SURFACED_COUNT=$(echo "$BLOCK" | grep -cE '\| surfaced \|')
 
   # v2.74.0+ #137 — per-row reason-pattern scan for deferred rows:
@@ -220,7 +225,8 @@ printf '#%s issue author association: %s → BODY_MEETING_TRUSTED=%s\n' "$ISSUE_
 依 [`rules/process-attachments.md`](../../rules/process-attachments.md),helper script 處理機械工作:
 
 ```bash
-IDD_CALLER=idd-diagnose bash ${CLAUDE_PLUGIN_ROOT}/scripts/process-attachments.sh download $NUMBER
+# #325: 帶上已解析好的 $CWD 與 $GITHUB_REPO。不帶時 script 從 session cwd 找 target repo、把附件寫在 session cwd,`--cwd` 跑的 issue 會被當成沒有附件
+IDD_CALLER=idd-diagnose bash "${CLAUDE_PLUGIN_ROOT}/scripts/process-attachments.sh" download "$NUMBER" --cwd "${CWD:-$PWD}" --repo "$GITHUB_REPO"
 ```
 
 Exit code:
@@ -311,6 +317,27 @@ printf '%s' "$EW_JSON" | jq -r --arg n "$NUMBER" '.issues[$n] // {verdict:"unkno
 
 **Canonical 順序**：deep research **接在 diagnose 上**（diagnose 之前或之中，作為診斷輸入）— **不是** plan 之後、verify 之前。research 與 implement **不互斥**：research 是 diagnose 的補強輸入（回顧 / 事實），implement 是規劃定案後的實踐 — 兩者是不同 phase 的不同工作，不是二選一。
 
+### Step 2.5: Premise check（#673）
+
+寫 report 之前，判斷這張 issue 的前提現在還成不成立，寫進 Diagnosis 的 `### Premise`。舊 issue 的問題可能已經被別的改動解決、它提到的檔或行為可能已經不存在，或後來的決定已經取代它；label 與 Complexity 都不帶這件事。`type=meeting` 不評、不寫這一段。
+
+先查證，再評分。至少做到：正文指名的檔、函式、指令、設定，現在還在不在；正文描述的行為，現在的程式還是不是那樣；issue 建立之後，有沒有 comment、別的 issue 或已合併的 PR 改掉或取代了它。
+
+評分用 6 分量表，沒有中間點。看內容，不看用詞或建立多久：「很久了」本身不是前提不成立的證據。
+
+| 分數 | 意思 | 例子 |
+|------|------|------|
+| 1 | 確定成立 | 重現了問題，或在現在的程式裡指得出缺少的行為 |
+| 2 | 成立 | 沒有重現，但正文指的程式還在、行為與描述相同 |
+| 3 | 大致成立 | 檔搬了或改了名，或一部分已經做掉，剩下的部分還值得做 |
+| 4 | 不確定 | 查不到正文描述的行為，也查不到它被改掉的證據 |
+| 5 | 大概不成立 | 後來的 PR 看起來已經解決它，或後來的決定與它的 Expected 相反 |
+| 6 | 確定不成立 | 指名的檔或功能已經移除，或問題已經修好而且有測試 |
+
+格式固定（`/idd-all` 的 rest mode 以程式讀這一行）：`- **Premise**: <分數> — <理由>`，一行，理由引用證據（檔與行號、commit、PR 或 comment），不寫「感覺過時」。
+
+**這一步只寫判斷，不停止診斷，也不關 issue。** 使用者指名這張 issue 時照常往下走，4 分以上在對話裡說出來，由使用者決定。不指名 issue 的 `/idd-all`（rest mode）在實作之前讀這個分數：4 到 6 分、或沒有這一行，就不實作、列進總報告由人決定。
+
 ### Step 3: 輸出 Diagnosis Report
 
 產生 diagnosis report 並 **comment 到 issue 底下**（預設行為）：
@@ -328,6 +355,9 @@ printf '%s' "$EW_JSON" | jq -r --arg n "$NUMBER" '.issues[$n] // {verdict:"unkno
 
 ### Existing work
 {Step 1.6 的結果：每條證據一行（E1/E2/E3/E4/E6 + PR 或 branch + 連結）；沒有則寫 `(none)`；查詢失敗寫 `unknown` 與原因}
+
+### Premise
+- **Premise**: {1-6} — {一句理由，引用查到的證據；見 Step 2.5。meeting 不寫這一段}
 
 ### Impact
 - 影響的檔案：...
@@ -707,9 +737,9 @@ Diagnosis 完成 + Step 3.4 Vagueness Pre-check 結束後（`type=meeting` 已�
 - **Issue title suffix**: `(sister concern from #$NNN)` — distinguishes diagnose-surfaced from other sites' suffixes (e.g. plan: "mid-plan tangential", verify: "follow-up finding")
 - **Chain manifest write** (per [`references/spawn-manifest.md`](../../references/spawn-manifest.md), v2.55+ #44 / v2.60+ #46 schema v2): when filing a candidate, classify `spawn_kind` (`sister-concern` for same-root-cause-different-file vs `upstream-tracking` for cross-cutting), pass `same_file` / `same_skill` flags, and call `manifest-append.sh` with `ROOT_ID_FOR_MANIFEST="${IDD_CHAIN_CURRENT_ROOT_ID:-${NNN:-}}"` (silent skip when chain context inactive — additive behavior, baseline unchanged).
 
-**Audit trail target**: `### Sister Concerns Filed (mid-diagnose, v2.47.0+ #528)` section appended to the Diagnosis comment (Step 3 已 post) via `gh api PATCH /repos/$GITHUB_REPO/issues/comments/$COMMENT_ID`. Audit line formats per canonical §4.2. **`(category: audit-block-append, scope: "### Sister Concerns Filed")` per [`rules/append-vs-modify.md`](../../rules/append-vs-modify.md)** — adds new audit block to named section without modifying existing Diagnosis prose.
+**Audit trail target**: `### Sister Concerns Filed (mid-diagnose)` section (since v2.47.0; the heading itself carries no version or issue number, canonical §4.1) appended to the Diagnosis comment (Step 3 已 post) via `gh api PATCH /repos/$GITHUB_REPO/issues/comments/$COMMENT_ID`. Audit line formats per canonical §4.2. **`(category: audit-block-append, scope: "### Sister Concerns Filed")` per [`rules/append-vs-modify.md`](../../rules/append-vs-modify.md)** — adds new audit block to named section without modifying existing Diagnosis prose.
 
-**Default behavior (v2.72.0+)**: File by default per canonical §1.1. Skip path requires per-candidate 3-category taxonomy per §1.4 ((a) unactionable / (b) infeasible / (c) blocked-on-external). Legacy 3-option ask preserved only under `AI_LOW_BAR_ISSUE_FILING=false` env var or `# Disable IC_R011` repo CLAUDE.md flag (per §5 escape hatches);unattended mode falls back to implicit (a) skip per §5.4.
+**Default behavior (v2.72.0+)**: File by default per canonical §1.1. Skip path requires per-candidate 3-category taxonomy per §1.4 ((a) unactionable / (b) infeasible / (c) blocked-on-external). Legacy 3-option ask preserved only under `AI_LOW_BAR_ISSUE_FILING=false` env var or `# Disable IC_R011` repo CLAUDE.md flag (per §5 escape hatches). **Unattended mode by itself does not skip**: an unattended run (`/idd-all`, `/loop`) files by default, because the default file path asks nothing. It falls back to implicit (a) skip **only when one of those two bypasses is also set** (§5.4), and then the audit line is `Skipped (unattended mode + AI_LOW_BAR_ISSUE_FILING=false → implicit (a) skip)`. Do not write "none — unattended mode, implicit skip" when no bypass is set: that drops the sister concerns on a basis §5.4 does not give (#367).
 
 > **Why is this SHALL not SHOULD?** Diagnosis is a **deliberation moment** (per canonical eligibility criteria §6) — Strategy authoring is when sister concerns naturally surface. Closing tier (`#527` Step 3.5) is SHOULD because it's an after-the-fact text scan;diagnosis is a creative + analytical authoring moment where the mention is fresh + actionable.
 

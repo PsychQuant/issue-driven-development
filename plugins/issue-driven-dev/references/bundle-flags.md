@@ -175,6 +175,8 @@ ID 用 `-f`(字串)不用 `-F`:`-F` 對 `@` 開頭的值會去讀本機檔案,�
 (其餘 body...)
 ```
 
+每一行結尾是真的換行,blockquote 與原本的 body 之間空一行。重複的目標只寫一行;child body 已經有的 `> Blocked by #M` 不再加(#359)。
+
 **為什麼一律執行**:Layer 1 native dep 在 `gh issue view --web` 才看得到,但 body blockquote 在 CLI / API / 任何 markdown viewer 都看得到。雙重保險的代價只是 1 行 body 內容,benefit 是「永遠有可讀的 dependency 標註」。
 
 ### Layer 3 — Parent task list annotation(僅 `--parent` co-used 時)
@@ -207,7 +209,7 @@ Bundle 或 multi-target 操作的失敗情境分類處理:
 | 操作 | Idempotent? | 機制 |
 |------|------------|------|
 | `--parent <N>` 重複呼叫(同一 child) | ✅ | Edit algorithm Step 2 掃 `#N` reference;already-exists → no-op skip |
-| `--blocked-by` 對同一 child 列出重複目標(如 `50,50`) | ❌(body)/ ✅(GraphQL) | Layer 2 目前不去重,會寫兩行 `> Blocked by #50`,Layer 3 的 entry 也會重複(#359)。GraphQL 第二次呼叫回 rc=1 與 `Target issue has already been taken`、狀態不變,skill 視為已連結。重跑 `idd-issue` 會建新的 child,不會碰到同一個 child |
+| `--blocked-by` 對同一 child 列出重複目標(如 `50,50`) | ✅ | Pre-flight Gate 3 驗證每個值是正整數並去重,重複的目標只留第一個,所以 Layer 2 的 blockquote、Layer 3 的 parent entry、Layer 1 的 mutation 都只做一次(#359)。Layer 2 寫入前另外逐行比對,child body 已有的 `> Blocked by #M` 不再加。依賴若已由他處建立,GraphQL 回 rc=1 與 `Target issue has already been taken`、狀態不變,skill 視為已連結。重跑 `idd-issue` 會建新的 child,不會碰到同一個 child |
 | `--bundle-mode` 重複呼叫(同樣 input) | ❌ | bundle 必然建新 epic + 新 children;使用者責任避免重複呼叫 |
 
 **為什麼 `--bundle-mode` 不 idempotent**:bundle 把 N 個 child 視為一次性 transaction,沒有 stable identifier 可掃。idempotency 只在「個別 child 的 parent / blocked-by 標註」層級保證。

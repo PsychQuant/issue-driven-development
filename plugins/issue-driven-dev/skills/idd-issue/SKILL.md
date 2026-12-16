@@ -113,7 +113,7 @@ TaskCreate(name="attach_images", description="上傳圖片到 attachments releas
 TaskCreate(name="create_milestone", description="來源為文件時自動建立 milestone 並指派(見 Step 4.5)")
 TaskCreate(name="clarity_surface", description="Step 4.6: delegate to /idd-clarify $NEW_ISSUE_NUMBER per IC clarity axis (skip in --multi-finding mode); failure → emit 'deferred' placeholder block + continue to Step 4.7 (per #135 v4 composable primitive design)")
 TaskCreate(name="linked_context_sister_sweep", description="Step 4.7: scan body draft + linked attachments + recent session conversation for sibling-concern markers (also / additionally / 另外 / 順便 / etc); if hits AskUserQuestion 3-option per canonical references/ic-r011-checkpoint.md; PATCH just-created issue body with `### Linked-Context Siblings Filed` audit trail (advisory, non-blocking, per IC_R011 #529)")
-TaskCreate(name="tag_baseline", description="Step 3.6 (#85): if config auto_tag.enabled (default on), tag idd-{N}-baseline at the local default-branch HEAD (rollback anchor) + git push push_remote. Idempotent (tag exists → skip + note); graceful-skip on push failure (never abort). Skip when auto_tag.enabled=false.")
+TaskCreate(name="tag_baseline", description="Step 3.6 (#85): if config auto_tag.enabled (default on), tag idd-{N}-baseline at the commit the remote default branch points to (fetched; never the local HEAD, #628) (rollback anchor) + git push push_remote. Idempotent (tag exists → skip + note); graceful-skip on push failure (never abort). Skip when auto_tag.enabled=false.")
 TaskCreate(name="report_and_stop", description="回報 issue number/URL(group 模式列全部 + cross-link),停下等使用者決定下一步")
 ```
 
@@ -282,13 +282,13 @@ fi
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/scripts/git-ignore-block.sh" \
-  --target "$(git rev-parse --git-dir)/info/exclude" \
+  --target "$(git rev-parse --git-path info/exclude)" \
   --marker "IDD third-party clone config (#192)" \
   --direction exclude \
   ".claude/.idd/" ".claude/issue-driven-dev.local.json" ".claude/issue-driven-dev.local.md"
 ```
 
-   helper 是 idempotent（重跑不重複、stale block 原地替換）。寫完 `git check-ignore .claude/.idd/local.json` 應回報 ignored、`git status` 不該出現任何 IDD 檔。為什麼用 `.git/info/exclude` 不改 `.gitignore`:後者是 tracked 檔,改它＝在對方 history 疊 commit＝污染;前者住 `.git/` 內、永不 push、別人 clone 拿不到。
+   helper 是 idempotent（重跑不重複、stale block 原地替換）。寫完 `git check-ignore .claude/.idd/local.json` 應回報 ignored、`git status` 不該出現任何 IDD 檔。target 用 `git rev-parse --git-path info/exclude` 而不是 `--git-dir` 拼出來的路徑:linked worktree 裡 `--git-dir` 是 `.git/worktrees/<name>`,git 不讀那底下的 `info/exclude`,只讀所有 worktree 共用的那一份（#446）。為什麼用 `.git/info/exclude` 不改 `.gitignore`:後者是 tracked 檔,改它＝在對方 history 疊 commit＝污染;前者住 `.git/` 內、永不 push、別人 clone 拿不到。
 
 下次執行時 walked-up config 已存在,走 Step 0.5.B → C 路徑,不再詢問。
 
@@ -527,7 +527,7 @@ echo "  3) 全部存好後告訴我「ok」，skill 會接手 upload + 嵌入 is
 
 1. **Fetch**：以 reference 的 single-discussion query 讀 title / body / url / author / category / `answerChosenAt` / node `id`（回文用）
 2. **已答警示**：`answerChosenAt != null` → 印 warning「此 discussion 已有選定答案（可能已解決）」但**不擋**（人已顯式指名，人判斷）
-3. **Seed 草稿 body**：開頭插入 `## Provenance` 段 — Discussion URL + author + category + **opening post 的 verbatim blockquote**（原文引用紀律：逐行 `>`）；title 預設沿用 discussion title（Step 2 可改）
+3. **Seed 草稿 body**：開頭插入 `## Provenance` 段 — Discussion URL + author + category + **opening post 的 verbatim blockquote**；title 預設沿用 discussion title（Step 2 可改）。**引用由指令產生，不逐行手打（#372）**：照 reference「引用由指令產生」一節，把 opening post 過 `sed -e 's/^/> /' -e 's/^> $/>/'` 寫進 `$DISC_QUOTE_FILE`。opening post 是第三方文字，漏掉一行的 `>` 就可能讓 gate 讀不到這張 issue 自己的 `### Blocking`
 4. **正常 pipeline**：其餘照 Step 2 起流程走（type / priority / privacy gate / gh-egress）— seeding 不繞過任何既有 gate
 5. **Back-reference 回文（建案成功後）**：draft 回文 `Filed as <issue-url> — follow-up there.`，**draft-and-confirm**：
    - **attended**：AskUserQuestion 確認 → 才跑 reference 的 `addDiscussionComment` mutation
@@ -555,7 +555,7 @@ echo "  3) 全部存好後告訴我「ok」，skill 會接手 upload + 嵌入 is
 
 ```bash
 sanitize_title() {
-  local raw="$1"
+  local raw="${1}"
   echo "$raw" \
     | tr -cd '[:print:]\t ' \
     | tr -s '\t ' ' ' \
@@ -590,7 +590,7 @@ TAG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/idd-tagging-XXXXXX") || {
 # route into the same silent pass (missing file, missing value, now a swallowed
 # signal); this one dies the way the sender asked.
 idd_tag_cleanup() { rm -rf "$TAG_DIR"; }
-idd_tag_on_signal() { sig="$1"; idd_tag_cleanup; trap - "$sig"; kill -s "$sig" $$; }
+idd_tag_on_signal() { sig="${1}"; idd_tag_cleanup; trap - "$sig"; kill -s "$sig" $$; }
 trap idd_tag_cleanup EXIT
 for sig in HUP INT TERM; do
   # shellcheck disable=SC2064  — $sig must expand NOW, one handler per signal
@@ -659,13 +659,10 @@ if new_match exists AND new_match != tentative_default:
 
 #### 3.A — Single repo creation
 
+兩段放在同一次 Bash 呼叫裡跑：先組 body，再建立。shell 變數不會留到下一次工具呼叫（#414）。
+
 ```bash
-# egress via privacy-scrubbing choke-point wrapper (Step 0.6 / #202) — never raw `gh issue create`
-bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create \
-  --repo $GITHUB_REPO \
-  --title "$TITLE" \
-  --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"} \
-  --body "$(cat <<'EOF'
+BODY="$(cat <<'EOF'
 ## Problem
 
 > **Original text**:
@@ -686,8 +683,75 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create \
 ## Impact
 ...
 EOF
-)" \
-  --label "$TYPE"
+)"
+```
+
+```bash
+# egress via privacy-scrubbing choke-point wrapper (Step 0.6 / #202) — never raw `gh issue create`
+# Capture the URL and check the number (#412). On every failure — gh's own error, a missing label, a
+# gh-egress refusal (exit 10-15) — stdout is empty, so an unchecked capture became NUMBER="" and Step 3.6
+# tagged `idd--baseline`. Reset first, so a number left over from an earlier step cannot survive a failure.
+# Messages go to stderr: bundle mode captures this block's stdout (CHILD_NUM=$(…), #359).
+NUMBER=""; NEW_ISSUE_NUMBER=""
+# `if`: under `set -e` a failing capture would end the shell before CREATE_RC is read, and the warning below is lost
+if URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create \
+  --repo "$GITHUB_REPO" \
+  --title "$TITLE" \
+  --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"} \
+  --body "$BODY" \
+  --label "$TYPE"); then CREATE_RC=0; else CREATE_RC=$?; fi
+URL="${URL%$'\r'}"   # a CR from a CRLF-printing gh would make the number non-numeric
+# only the one line `https://github.com/<this repository>/issues/<number>` is a created issue; GitHub compares the
+# repository name without regard to case, and everything after the prefix must be the number and nothing else
+URL_LC=$(printf '%s' "$URL" | tr '[:upper:]' '[:lower:]'); PREFIX_LC=$(printf 'https://github.com/%s/issues/' "$GITHUB_REPO" | tr '[:upper:]' '[:lower:]')
+case "$URL_LC" in "$PREFIX_LC"*) NUMBER="${URL:${#PREFIX_LC}}" ;; *) NUMBER="" ;; esac
+case "$NUMBER" in ''|0*|*[!0-9]*) NUMBER="" ;; esac
+if [ "$CREATE_RC" -ne 0 ] && [ -n "$NUMBER" ]; then
+  # an issue URL and a failure together: the issue may exist — a blind retry would file a duplicate
+  echo "✗ gh-egress exited $CREATE_RC after printing $URL — the issue may exist; check it before re-running (stopping: Step 3.5 onward does not run)" >&2
+  NUMBER=""; exit 1
+fi
+if [ -z "$NUMBER" ] && [ "$CREATE_RC" -eq 0 ]; then
+  # it reported success, but what it printed is not an issue URL of this repository: it may exist
+  printf '✗ gh-egress succeeded but printed %s, not an issue URL of %s — the issue may exist; check it before re-running (stopping: Step 3.5 onward does not run)\n' "$(printf '%s' "$URL" | head -3 | tr '\n' ' ')" "$GITHUB_REPO" >&2
+  exit 1
+fi
+if [ -z "$NUMBER" ] && printf '%s\n' "$URL_LC" | grep -qF "$PREFIX_LC"; then
+  # a failure, and an issue URL of this repository among what it printed: the issue may exist
+  echo "✗ gh-egress exited $CREATE_RC and printed an issue URL of $GITHUB_REPO among other output — the issue may exist; check it before re-running (stopping: Step 3.5 onward does not run)" >&2
+  exit 1
+fi
+if [ -z "$NUMBER" ]; then
+case "$CREATE_RC" in
+  1[0-5]) # gh-egress refused before it sent anything (exit 10-15): no issue was created
+    echo "✗ issue was not created (gh-egress refused it, exit $CREATE_RC; its message is above) — stopping: Step 3.5 onward (labels, baseline tag, attachments, Clarity) does not run" >&2 ;;
+  *)      # gh itself failed: the request may have reached GitHub and only the answer was lost
+    echo "✗ no issue URL came back (gh-egress exit $CREATE_RC; its message is above) — the issue may or may not exist; check $GITHUB_REPO before re-running (stopping: Step 3.5 onward does not run)" >&2 ;;
+esac
+exit 1
+fi
+NEW_ISSUE_NUMBER="$NUMBER"   # the name Step 4.6 reads
+echo "→ created $URL" >&2
+printf '%s\n' "$NUMBER"   # the one line on stdout: bundle mode takes the number of a child from it (CHILD_NUM=$(…))
+```
+
+建立失敗就停在這裡，Step 5 回報失敗原因（gh-egress 已把 gh 的訊息或拒絕原因印在上面）；之後的 Step 3.5～4.6 都需要一個真的 issue 號（#412）。
+
+**`--from-discussion`（#372）**：`## Provenance` 裡的原文引用**不重打**，接 Step 1.7 產生的檔案。shell 變數不會留到下一次工具呼叫：先把 `DISC_QUOTE_FILE` 設回 Step 1.7 印出的路徑，與下面的區塊放在同一次呼叫裡。讀不到檔案就不建立 issue；再驗檔案每一行仍以 `>` 開頭，然後組 body。這一段取代上面組 body 的區塊，後面在同一次呼叫裡接上面的建立區塊（URL 擷取與號碼檢查照舊，#412）：
+
+```bash
+[ -r "${DISC_QUOTE_FILE:-}" ] || { echo "✗ no provenance quote file (DISC_QUOTE_FILE='${DISC_QUOTE_FILE:-}') — give the path Step 1.7 printed, or make the quote again; not filing" >&2; exit 1; }
+if grep -qv '^>' "$DISC_QUOTE_FILE"; then echo "✗ provenance quote has a line without the leading > — not filing" >&2; exit 1; fi
+# PROVENANCE_SOURCE_LINE = reference 格式裡以「> Source:」開頭的那一行
+BODY="$(
+  printf '## Provenance\n\n%s\n\n原文（opening post，verbatim blockquote）：\n\n' "$PROVENANCE_SOURCE_LINE"
+  cat "$DISC_QUOTE_FILE"
+  printf '\n'
+  cat <<'EOF'
+## Problem
+{其餘段落照上面的模板}
+EOF
+)"
 ```
 
 > **CRITICAL**: 來自文件的 issue **必須**逐字引用原文。AI 摘要會失真，原文是唯一不會漂移的東西。
@@ -703,11 +767,14 @@ EOF
 ##### Pre-flight Gates(必須先過)
 
 ```bash
+# 3.B 的訊息一律寫 stderr（#359）：--bundle-mode 用 CHILD_NUM=$(…) 擷取 stdout，
+# 印在 stdout 的拒絕訊息會被吃掉，還會被當成 child 編號往下傳。
+
 # Gate 1:Bundle 與 Group 模式互斥
 if [[ -n "$BUNDLE_MODE" && "$RESOLVED" == group:* ]]; then
-  echo "✗ refuse: --bundle-mode 和 group mode 互斥"
-  echo "  group mode 已 implicitly 表達多 issue + cross-link;"
-  echo "  bundle 是同 repo parent-child + dependency,語意不同。請選一個。"
+  { echo "✗ refuse: --bundle-mode 和 group mode 互斥"
+    echo "  group mode 已 implicitly 表達多 issue + cross-link;"
+    echo "  bundle 是同 repo parent-child + dependency,語意不同。請選一個。"; } >&2
   exit 1
 fi
 
@@ -716,12 +783,40 @@ if [[ -n "$PARENT_NUM" ]]; then
   PARENT_REPO=$(gh issue view "$PARENT_NUM" --json repository \
     --jq '.repository.nameWithOwner' 2>/dev/null)
   if [[ "$PARENT_REPO" != "$GITHUB_REPO" ]]; then
-    echo "✗ refuse: parent #$PARENT_NUM 在 '$PARENT_REPO',target repo 是 '$GITHUB_REPO'"
-    echo "  Bundle mechanism is same-repo only."
-    echo "  跨 repo coordinated issues 用 'groups' 機制,見 CLAUDE.md § Configuration § groups"
+    { echo "✗ refuse: parent #$PARENT_NUM 在 '$PARENT_REPO',target repo 是 '$GITHUB_REPO'"
+      echo "  Bundle mechanism is same-repo only."
+      echo "  跨 repo coordinated issues 用 'groups' 機制,見 CLAUDE.md § Configuration § groups"; } >&2
     exit 1
   fi
 fi
+
+# Gate 3:--blocked-by 的每個值都必須是正整數（#359）
+# 在建 child 之前檢查，壞的值不會留下一個建到一半的 child。
+# 逐一用參數展開切開，不經未加引號的 $(…)：不做 word splitting、不做 pathname expansion；
+# 以 - 開頭的值在這裡就被擋下，不會被 gh 當成選項。重複的目標只留第一個，
+# 所以 Layer 2 的 blockquote、Layer 3 的 parent entry 都不會重複。
+# >>> blocked-by-gate
+BLOCKED_TARGETS=""                 # 已驗證、已去重，空白分隔，例："50 51"
+BLOCKED_BY_LIST_FORMATTED=""       # 給 parent entry 用，例："#50, #51"
+BLOCKED_TARGETS_OF="${BLOCKED_BY_LIST:-}"   # 這份結果是從哪個清單算出來的；handler 用它確認沒有拿到別的 child 的
+if [[ -n "$BLOCKED_BY_LIST" ]]; then
+  BB_REST="${BLOCKED_BY_LIST},"
+  while [[ -n "$BB_REST" ]]; do
+    M="${BB_REST%%,*}"; BB_REST="${BB_REST#*,}"
+    M="${M#"${M%%[! ]*}"}"; M="${M%"${M##*[! ]}"}"      # 去掉逗號兩側的空白
+    case "$M" in
+      ''|0*|*[!0-9]*)
+        echo "✗ refuse: --blocked-by 的每個值必須是正整數，拿到的是 '${M}'" >&2
+        exit 1 ;;
+    esac
+    case " $BLOCKED_TARGETS " in
+      *" $M "*) ;;                                     # 重複的目標
+      *) BLOCKED_TARGETS="${BLOCKED_TARGETS:+$BLOCKED_TARGETS }$M"
+         BLOCKED_BY_LIST_FORMATTED="${BLOCKED_BY_LIST_FORMATTED:+$BLOCKED_BY_LIST_FORMATTED, }#$M" ;;
+    esac
+  done
+fi
+# <<< blocked-by-gate
 ```
 
 ##### `--parent <N>` Handler(child 建完後 PATCH parent body)
@@ -729,24 +824,32 @@ fi
 走完 3.A 建好 child(`$CHILD_NUM`)後執行:
 
 ```bash
+# >>> parent-handler
+# 0. child 編號必須是正整數（#359）：bundle-mode 把上一步的 stdout 當成編號傳進來
+case "$CHILD_NUM" in
+  ''|0*|*[!0-9]*) echo "✗ abort: --parent 需要 child 的編號，拿到的是 '${CHILD_NUM}'" >&2; exit 1 ;;
+esac
+
 # 1. 抓 parent body
 PARENT_BODY=$(gh issue view "$PARENT_NUM" --repo "$GITHUB_REPO" --json body --jq '.body')
 
 # 2. Idempotency check:scan #N references in existing task list
 if echo "$PARENT_BODY" | grep -qE "^- \[[ x]\] #${CHILD_NUM}\b"; then
-  echo "→ #${CHILD_NUM} already in parent #${PARENT_NUM} task list, skip (idempotent)"
+  echo "→ #${CHILD_NUM} already in parent #${PARENT_NUM} task list, skip (idempotent)" >&2
 else
   # 3. 找第一個連續 task list 段落,append `- [ ] #child`(若 --blocked-by 同時 used,加註解)
   ENTRY="- [ ] #${CHILD_NUM}"
-  if [[ -n "$BLOCKED_BY_LIST" ]]; then
-    ENTRY="${ENTRY} (blocked by ${BLOCKED_BY_LIST_FORMATTED})"  # e.g. "(blocked by #50, #51)"
+  if [[ -n "$BLOCKED_BY_LIST_FORMATTED" ]]; then
+    ENTRY="${ENTRY} (blocked by ${BLOCKED_BY_LIST_FORMATTED})"  # Gate 3 算好的，已去重，e.g. "(blocked by #50, #51)"
   fi
 
   # Algorithm: append to first contiguous "- [ ]"/"- [x]" section, OR append fresh `## Children` anchor
   NEW_BODY=$(append_to_task_list "$PARENT_BODY" "$ENTRY")
 
-  bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$PARENT_NUM" --repo "$GITHUB_REPO" --body "$NEW_BODY" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}
+  # >&2：wrapper 最後 exec `gh issue edit`，會把 issue URL 印到 stdout（#359）
+  bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$PARENT_NUM" --repo "$GITHUB_REPO" --body "$NEW_BODY" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"} >&2
 fi
+# <<< parent-handler
 ```
 
 > **Edit algorithm 細節** — 演算法在 `references/bundle-flags.md § Edit Algorithm` 有完整定義:找第一個連續 `- [ ]`/`- [x]` 區段 → scan `#child` reference → append-if-absent → fallback `## Children` anchor。重複呼叫保證 idempotent。
@@ -756,23 +859,54 @@ fi
 走完 3.A 建好 child 後,**三層全部執行**:
 
 ```bash
+# >>> blocked-by-handler
+# 目標清單 BLOCKED_TARGETS 來自 Pre-flight 的 Gate 3，每個 child 各跑一次：bundle 的 ordered 模式給每個 child
+# 自己的 --blocked-by。沒有替這個清單跑過就停下，不悄悄少寫，也不用上一個 child 的清單。
+if [[ "${BLOCKED_TARGETS_OF-}" != "${BLOCKED_BY_LIST:-}" ]]; then
+  echo "✗ abort: --blocked-by '${BLOCKED_BY_LIST:-}' 還沒有經過 Gate 3（手上的結果是 '${BLOCKED_TARGETS_OF-}' 的）：先替這個 child 跑 Gate 3，再跑這一段" >&2; exit 1
+fi
+# child 編號必須是正整數（#359）。
+case "$CHILD_NUM" in
+  ''|0*|*[!0-9]*) echo "✗ abort: --blocked-by 需要 child 的編號，拿到的是 '${CHILD_NUM}'" >&2; exit 1 ;;
+esac
+
 # Layer 2:Body blockquote 標註(無條件,先做)
+# 換行用 $'\n'：雙引號裡的 \n 在 bash 不會變成換行，寫出去的是字面上的兩個字元（#359）。
+# body 裡已經有的 `> Blocked by #M`（整行相同）不再加，重跑不會多出一行。
+# 下面的 $(… | tr ' ' '\n') 只展開 Gate 3 驗過的純數字，沒有東西可以被 glob。
 BLOCKED_BLOCKQUOTE=""
-for M in $(echo "$BLOCKED_BY_LIST" | tr ',' '\n'); do
-  BLOCKED_BLOCKQUOTE="${BLOCKED_BLOCKQUOTE}> Blocked by #${M}\n"
+for M in $(printf '%s' "$BLOCKED_TARGETS" | tr ' ' '\n'); do
+  if printf '%s\n' "$ORIGINAL_BODY" | grep -qxF "> Blocked by #${M}"; then continue; fi
+  BLOCKED_BLOCKQUOTE="${BLOCKED_BLOCKQUOTE}> Blocked by #${M}"$'\n'
 done
-NEW_CHILD_BODY="${BLOCKED_BLOCKQUOTE}\n${ORIGINAL_BODY}"
-bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$CHILD_NUM" --repo "$GITHUB_REPO" --body "$NEW_CHILD_BODY" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}
+if [[ -n "$BLOCKED_BLOCKQUOTE" ]]; then
+  NEW_CHILD_BODY="${BLOCKED_BLOCKQUOTE}"$'\n'"${ORIGINAL_BODY}"
+  # >&2：wrapper 最後 exec `gh issue edit`，會把 issue URL 印到 stdout（#359）
+  bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$CHILD_NUM" --repo "$GITHUB_REPO" --body "$NEW_CHILD_BODY" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"} >&2
+fi
 
 # Layer 1:GraphQL native dependency(嘗試,失敗不 abort)
 # Mutation 是 addBlockedBy(input:{issueId, blockingIssueId})——GitHub 現行 schema 裡的名稱（#353）。
 # GitHub 的錯誤原樣印出，不猜原因。v2.52.0 起這裡用的名稱不在現行 schema 裡，錯誤又被丟進
 # /dev/null、改印三個寫死的猜測原因；據此判斷，原生依賴應從未建立過。
 # 這一層的訊息一律走 stderr：bundle-mode 用 CHILD_NUM=$(…) 擷取 stdout，訊息若走 stdout 會被吃掉，
-# 還會被當成下一個 child 的 --blocked-by 值。同一個 handler 的 Layer 2 與 --parent 仍會寫 stdout，見 #359。
-CHILD_NODE_ID=$(gh issue view "$CHILD_NUM" --repo "$GITHUB_REPO" --json id --jq '.id')
-for M in $(echo "$BLOCKED_BY_LIST" | tr ',' '\n'); do
-  M_NODE_ID=$(gh issue view "$M" --repo "$GITHUB_REPO" --json id --jq '.id')
+# 還會被當成下一個 child 的 --blocked-by 值。Layer 2 與 --parent 的輸出也都導到 stderr（#359）。
+# node ID 查不到就不送 mutation（#359）：空的 ID 照送的話，警告印出來的是 GitHub 對空 ID 的錯誤，
+# 看不出其實是 #M 不存在或 gh 暫時失敗。查不到 child 的 ID 時整層略過；查不到某個目標的，
+# 印出 gh 的原話、略過那一個、繼續下一個。ID 是單一個字串，含空白的輸出一律當成沒查到。
+if ! CHILD_NODE_ID=$(gh issue view "$CHILD_NUM" --repo "$GITHUB_REPO" --json id --jq '.id' 2>&1) || [[ -z "$CHILD_NODE_ID" || "$CHILD_NODE_ID" == *[[:space:]]* ]]; then
+  { echo "⚠ 查不到 #${CHILD_NUM} 的 node ID，略過原生依賴（Layer 1）。gh 回傳："
+    printf '%s\n' "$CHILD_NODE_ID" | sed 's/^/    /'; } >&2
+  BLOCKED_TARGETS_L1=""
+else
+  BLOCKED_TARGETS_L1="$BLOCKED_TARGETS"
+fi
+for M in $(printf '%s' "$BLOCKED_TARGETS_L1" | tr ' ' '\n'); do
+  if ! M_NODE_ID=$(gh issue view "$M" --repo "$GITHUB_REPO" --json id --jq '.id' 2>&1) || [[ -z "$M_NODE_ID" || "$M_NODE_ID" == *[[:space:]]* ]]; then
+    { echo "⚠ 查不到 #${M} 的 node ID，略過這個目標的原生依賴。gh 回傳："
+      printf '%s\n' "$M_NODE_ID" | sed 's/^/    /'; } >&2
+    continue
+  fi
   # ID 用 -f（字串）不用 -F：-F 對 @ 開頭的值會去讀本機檔案，而失敗時這段輸出會原樣印出。
   if GQL_OUT=$(gh api graphql -f query='
     mutation($i:ID!,$b:ID!){addBlockedBy(input:{issueId:$i,blockingIssueId:$b}){issue{number}}}
@@ -793,6 +927,7 @@ done
 
 # Layer 3:Parent task list annotation(僅 --parent co-used 時)
 # 已由上面 --parent handler 的 ENTRY 計算邏輯處理(若 BLOCKED_BY_LIST set,task list entry 含 `(blocked by ...)`)
+# <<< blocked-by-handler
 ```
 
 > **三層全執行 vs 階層式 fallback** — 詳見 `references/bundle-flags.md § Fallback Chain`。Layer 2 在所有情境下執行(可讀性最高);Layer 1 只是錦上添花(GitHub UI native warning);Layer 3 只在 `--parent` 同時 used 時才有意義。
@@ -809,10 +944,27 @@ if [[ ${#ITEMS[@]} -lt 2 ]]; then
 fi
 
 # 1. 建 epic parent(用 bundle-level title;若 input 沒 epic title 則 AskUserQuestion 索取)
-EPIC_NUM=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create --repo "$GITHUB_REPO" \
+# `epic` 不是 repo 預設 label:先驗存在才帶(#142 Safeguard 2 的 exact-match probe。Step 3.5 的 label_exists
+# 已改成 REST 精確查詢(#411),這裡仍是舊的 --search 寫法)。不存在就不帶 label 建 epic 並明講 — `create --label <不存在>` 會整個失敗,
+# 也不 blind add(#356)。要這個 label → 走 Step 3.5 的 auto-create(Safeguard 1)後再 add。
+EPIC_LABEL_ARGS=()
+if gh label list --repo "$GITHUB_REPO" --search "epic" --json name --jq '.[].name' | grep -qx "epic"; then
+  EPIC_LABEL_ARGS=(--label "epic")
+else
+  echo "⚠ Label 'epic' 不存在於 $GITHUB_REPO — epic issue 不帶 label 建立(不 blind add;要 label 走 Step 3.5 auto-create)" >&2
+fi
+EPIC_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create --repo "$GITHUB_REPO" \
   --title "$EPIC_TITLE" \
   --body "Epic for ${#ITEMS[@]}-item bundle (${BUNDLE_MODE})\n\n## Children\n" \
-  --label "epic" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"} | basename)
+  "${EPIC_LABEL_ARGS[@]}" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"})
+# 編號取自 create 印出的 issue URL。`… | basename` 拿不到:basename 不讀 stdin,EPIC_NUM 會是空字串,
+# 之後每個 child 的 --parent 都落空(#356)。
+EPIC_NUM=$(basename "$EPIC_URL")
+case "$EPIC_NUM" in
+  ''|*[!0-9]*)
+    echo "✗ abort: 拿不到 epic issue 編號(create 輸出: '${EPIC_URL}')— 不建 children,免得 --parent 指向空值" >&2
+    exit 1 ;;
+esac
 
 # 2. 建 N children,逐個 auto-apply --parent <epic> + (ordered 時)--blocked-by <prev>
 PREV_CHILD=""
@@ -824,6 +976,7 @@ for ITEM in "${ITEMS[@]}"; do
   fi
 
   # 遞迴呼叫 idd-issue 邏輯(內部 reuse 3.A + 上面的 --parent / --blocked-by handler)
+  # 每個 child 先以自己的 --blocked-by 重跑 Pre-flight 的 Gate 3(blocked-by-gate 那一段),再建 child、跑 handler
   CHILD_NUM=$(create_child_with_parent "$ITEM" "$EPIC_NUM" "${EXTRA_FLAGS[@]}")
   PREV_CHILD="$CHILD_NUM"
 done
@@ -871,8 +1024,25 @@ PRIMARY_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create \
   --repo $PRIMARY_REPO \
   --title "$TITLE" \
   --body "$FULL_BODY" \
-  --label "$TYPE" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"})
-PRIMARY_NUM=$(basename "$PRIMARY_URL")
+  --label "$TYPE" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}); PRIMARY_RC=$?
+PRIMARY_URL="${PRIMARY_URL%$'\r'}"   # a CR from a CRLF-printing gh would make the number non-numeric
+PRIMARY_NUM="${PRIMARY_URL##*/}"
+case "$PRIMARY_NUM" in ''|0*|*[!0-9]*) PRIMARY_NUM="" ;; esac
+
+# 1b. primary 沒建成就停（#438）。create 失敗時（label 不存在、gh-egress 拒絕 exit 10-15、網路）
+#     PRIMARY_URL 是空的；繼續往下會在每個 tracking repo 建一張 body 是「Tracking primary: owner/repo#」
+#     的 issue（別人 repo 上的懸空引用），再對 issue '' 留 cross-link comment。
+if [ "$PRIMARY_RC" -ne 0 ] || [ -z "$PRIMARY_NUM" ]; then
+  if [ -n "$PRIMARY_NUM" ]; then
+    # an issue URL and a failure together: the issue may exist — a blind retry would file a duplicate
+    echo "✗ group: gh-egress exited $PRIMARY_RC after printing $PRIMARY_URL — the primary issue may exist in $PRIMARY_REPO; check it before re-running" >&2
+  else
+    echo "✗ group: the primary issue was not created in $PRIMARY_REPO (gh-egress exit $PRIMARY_RC; its message is above)" >&2
+  fi
+  echo "  stopping: no tracking issue is created and no cross-link comment is posted" >&2
+  exit 1
+fi
+NUMBER="$PRIMARY_NUM"   # group mode 之後的步驟（Step 3.5 / 3.6 / 4）用 $NUMBER 指 primary issue
 
 # 2. 在每個 tracking repo 建追蹤 issue
 TRACKING_REFS=()
@@ -903,6 +1073,8 @@ $(for ref in "${TRACKING_REFS[@]}"; do echo "- $ref"; done)
 EOF
 )"
 ```
+
+**Primary 失敗處理**(#438):primary 沒建成（`gh-egress.sh create` 非 0 結束，或印出來的不是以 issue 號結尾的 URL）→ 整個 group flow 停在步驟 1b：不建任何 tracking issue、不留 cross-link comment，Step 5 回報失敗原因。Step 3.5 之後的步驟都需要一個真的 primary issue 號。
 
 **部分失敗處理**:若 primary 建好但某個 tracking 失敗:
 - **不**回滾已建的 issues(手動清理比較透明)
@@ -944,6 +1116,8 @@ TaskCreate(name="discussion_metadata_helper",
 #### Interaction 模式（surface-only 契約，CRITICAL）
 
 - **attended**：以下每個 sub-step 用 `AskUserQuestion`（Claude runtime tool，非 shell）問使用者，選 Yes 才實際 `gh issue edit`。
+- **repo 一律用 `$GITHUB_REPO`（`owner/repo`）**，不用 `$REPO`：Step 2.6 的 `$REPO` 是去掉 owner 的 repo 名稱，而且只在 body 有 mention 時才會設。把它當 `--repo` 或放進 `repos/…` 路徑，gh 會拒絕（要 `OWNER/REPO` 格式）或 404；沒設時 `--repo ""` 會落到 cwd 的 repo，cross-target 時就是改錯 repo（#440）。(b) label 那一段也用 `$GITHUB_REPO`（#411）。
+- **assignee / milestone 的 edit 走 `scripts/gh-egress.sh edit`**（metadata-only、沒有 drafted body，仍過同一道 gate —— 與 Step 4.5 的 milestone 指派一致，#202）。
 - **unattended**（`/idd-all #N --pr` 等）：`AskUserQuestion` 被抑制 → **不呼叫任何 `gh issue edit --add-assignee/--add-label/--milestone`**，改成在 Step 5 report 印一段「建議的 metadata（未套用）」讓人事後手動決定。**outward-facing metadata 在 unattended 下絕不 auto-set**（#141 Key Decision）。
 
 #### (a) Assignee suggestion
@@ -954,8 +1128,8 @@ TaskCreate(name="discussion_metadata_helper",
 AskUserQuestion:
   "偵測到討論型 issue，body 內驗證過的 recipient：@<login>。設為 assignee？"
   options:
-    - "Yes, assign @<login>"          → gh issue edit "$NUMBER" --repo "$REPO" --add-assignee "<login>"
-    - "Pick different assignee"        → 二層：列 collaborators（gh api repos/$REPO/collaborators）
+    - "Yes, assign @<login>"          → bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$NUMBER" --repo "$GITHUB_REPO" --add-assignee "<login>" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}
+    - "Pick different assignee"        → 二層：列 collaborators（gh api repos/$GITHUB_REPO/collaborators）
     - "Skip — 不設 assignee"
 ```
 
@@ -975,15 +1149,25 @@ AskUserQuestion:
 **#142 Safeguard 2 — Pre-add existence check**（`--add-label` 路徑，label 已存在的假設要先驗）。`gh issue edit --add-label X` 對不存在的 label 行為 inconsistent（有時 error、有時 server-side 用 default 白色 silently auto-create），故 add 前先讀：
 
 ```bash
-label_exists() { # $1=name — exact-match probe（--search 是 fuzzy，靠 grep -qx 收斂成精確比對，
-                 # 且不把 name 裸插進 jq 表達式 → 對含引號的 custom label 名也安全）
-  gh label list --repo "$REPO" --search "$1" --json name --jq '.[].name' | grep -qx "$1"
+label_exists() { # ${1}=name → 0 exists · 1 missing · 2 lookup failed — exact REST lookup (#411)
+  # Not `gh label list --search`: that is a best-match search capped at 30 results (an existing label can be
+  # absent from it), it is GraphQL (blocked in cloud sessions), and `grep -qx` read the name as a pattern.
+  # GitHub matches label names ignoring case, as `gh issue edit --add-label` does.
+  # `.`/`..` as the name or as a `/`-separated part: `labels/.` resolves to the list endpoint, and a proxy that
+  # decodes %2F normalises `./bug` (and an empty part: `/bug`, `bug/`) to `bug` — all would answer "exists"
+  case "/${1}/" in *//*|*/./*|*/../*) return 1 ;; esac
+  local enc err
+  enc=$(printf '%s' "${1}" | jq -sRr @uri) || return 2
+  err=$(gh api "repos/$GITHUB_REPO/labels/$enc" --silent 2>&1) && return 0
+  case "$err" in *"HTTP 404"*) return 1 ;; esac
+  printf '⚠ label lookup for %s failed: %s\n' "${1}" "$err" >&2   # auth / rate limit / network — not "missing"
+  return 2
 }
 # 只對非 default-set label 跑（discussion / epic / custom）；bug/feature/refactor/docs 是 repo 預設，跳過。
 if label_exists "$LABEL_NAME"; then
-  gh issue edit "$NUMBER" --repo "$REPO" --add-label "$LABEL_NAME"   # verified-exist → 安全 add
+  gh issue edit "$NUMBER" --repo "$GITHUB_REPO" --add-label "$LABEL_NAME"   # verified-exist → 安全 add
 else
-  echo "⚠ Label '$LABEL_NAME' 不存在於 $REPO — 不 blind add（--add-label 對不存在 label 行為 inconsistent，"
+  echo "⚠ Label '$LABEL_NAME' 不存在於 $GITHUB_REPO（或查詢失敗，訊息見上）— 不 blind add（--add-label 對不存在 label 行為 inconsistent，"
   echo "  有時 server-side 用 default 白色 silently auto-create，正是 #142 S2 要防的 edge case）。"
   echo "  → 回上面 AskUserQuestion：option 2（auto-create，走下方 Safeguard 1 的 verify-by-read）或 option 3（skip）。"
   # 兩條路都不落到未驗證的 blind add：auto-create 建好 + verify 後才 add；skip 則不 add。
@@ -993,14 +1177,15 @@ fi
 **#142 Safeguard 1 — VERIFY by reading back**（auto-create 路徑）。`gh label create` 成功時**無 stdout**，且對「已存在」case 也 silently noop —— exit code + stdout 無法區分「剛建成」「早就有」「靜默失敗」。唯一可靠偵測是建完再讀回：
 
 ```bash
-gh label create "$LABEL_NAME" --repo "$REPO" \
+# label_exists() is the function from the Safeguard 2 block — define it in this same Bash call (#414)
+gh label create "$LABEL_NAME" --repo "$GITHUB_REPO" \
   --description "$LABEL_DESC" --color "$LABEL_COLOR" 2>/dev/null
 if label_exists "$LABEL_NAME"; then
-  echo "✓ Label '$LABEL_NAME' verified in $REPO"
+  echo "✓ Label '$LABEL_NAME' verified in $GITHUB_REPO"
   FRESH_LABEL_CREATED=1        # 給 Step 5 Safeguard 3 hint 用（只在真的新建時提示）
 else
-  echo "✗ ABORT: gh label create 回報成功但 label 不在 list — 查 API quota / 權限 / 網路後重跑"
-  return 1
+  echo "✗ ABORT: gh label create 之後讀不回 label（不存在，或讀取失敗、訊息見上）— 查 API quota / 權限 / 網路後重跑"
+  exit 1
 fi
 ```
 
@@ -1008,7 +1193,7 @@ fi
 
 #### (c) Milestone suggestion（只在偵測到 time-bound signal）
 
-僅當 body 含 **time-bound** deadline reference（「next meeting」「下次 advisor meeting」「下週」「month-end」等）才問；否則整段 skip（討論 issue 多數不綁時間）。命中時 reuse 既有 **Step 4.5 auto-milestone machinery**（`gh api repos/$REPO/milestones` 建 / 列、`--milestone` 指派），不重造：
+僅當 body 含 **time-bound** deadline reference（「next meeting」「下次 advisor meeting」「下週」「month-end」等）才問；否則整段 skip（討論 issue 多數不綁時間）。命中時 reuse 既有 **Step 4.5 auto-milestone machinery**（`gh api repos/$GITHUB_REPO/milestones` 建 / 列、`gh-egress.sh edit "$NUMBER" --repo "$GITHUB_REPO" --milestone …` 指派），不重造：
 
 ```
 AskUserQuestion:
@@ -1025,7 +1210,17 @@ AskUserQuestion:
 
 ### Step 3.6: Baseline auto-tag（rollback anchor，v2.94.0+，#85）
 
-Issue 建立成功、拿到 `$NUMBER` 之後，`tag_baseline` step 在當前 repo 打一個 **rollback baseline** tag，標記「issue 開案當下的 main HEAD」，方便日後一秒切回開工前的乾淨狀態（`git checkout idd-{N}-baseline`），不用記 commit hash。
+Issue 建立成功、拿到 Step 3.A 驗證過的 `$NUMBER` 之後，`tag_baseline` step 在當前 repo 打一個 **rollback baseline** tag，標記「issue 開案當下**遠端**預設分支所指的 commit」（#628：不是本機的 HEAD），方便日後一秒切回開工前的乾淨狀態（`git checkout idd-{N}-baseline`），不用記 commit hash。
+
+`$NUMBER` 是哪一張 issue，依 Step 3 的建立模式而定（#438）：
+
+| 模式 | `$NUMBER` |
+|------|-----------|
+| Single repo（3.A） | 剛建好的那張 issue |
+| Group（3.G） | **primary** issue —— 3.G 在 primary 建成後設 `NUMBER="$PRIMARY_NUM"`。tracking issue 只是指向 primary 的指標，不另外打 tag |
+| Bundle（3.B） | 編號擷取的問題另由 #356 追蹤，本表不定義 |
+
+Group mode 的 primary 沒建成時 3.G 已經停下，不會走到這一步。
 
 **Config gate（預設 on，可 opt-out）** — 讀 walked-up config 的 `auto_tag`（schema 見 [`references/config-protocol.md`](../../references/config-protocol.md#auto_tag-field)）：
 
@@ -1039,19 +1234,44 @@ AUTO_TAG_ENABLED=$(jq -r '.auto_tag.enabled // true' "$CONFIG_PATH" 2>/dev/null 
 ```bash
 BASELINE_FMT=$(jq -r '.auto_tag.baseline_format // "idd-{N}-baseline"' "$CONFIG_PATH" 2>/dev/null || echo "idd-{N}-baseline")
 PUSH_REMOTE=$(jq -r '.auto_tag.push_remote // "origin"' "$CONFIG_PATH" 2>/dev/null || echo origin)
-TAG="${BASELINE_FMT/\{N\}/$NUMBER}"                       # idd-{N}-baseline → idd-42-baseline
-DEFAULT_BRANCH=$(gh repo view "$GITHUB_REPO" --json defaultBranchRef -q .defaultBranchRef.name)
+TAG="${BASELINE_FMT/\{N\}/${NUMBER:-}}"                   # idd-{N}-baseline → idd-42-baseline (guarded below)
+# #412: tag only a real issue number. An empty or non-numeric $NUMBER (the issue was not created, or a mode
+# that keeps its number in another variable) would tag `idd--baseline`, and the idempotent check below would
+# then hide every later failure as "already exists". Checked before anything is asked of GitHub.
+case "${NUMBER:-}" in ''|0*|*[!0-9]*) BASELINE_SKIP="no valid issue number ('${NUMBER:-}')" ;; *) BASELINE_SKIP="" ;; esac
+[ -n "$BASELINE_SKIP" ] || DEFAULT_BRANCH=$(gh repo view "$GITHUB_REPO" --json defaultBranchRef -q .defaultBranchRef.name)
 
+if [ -n "$BASELINE_SKIP" ]; then
+    echo "⚠ auto_tag baseline: $BASELINE_SKIP — graceful-skip, not tagging"
 # idempotent: a tag that already exists is skipped (re-running idd-issue never re-tags)
-if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+elif git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
     echo "→ $TAG already exists — skip (idempotent)"
 else
-    # baseline = the LOCAL default-branch HEAD (where main was when the issue opened)
-    git tag "$TAG" "$DEFAULT_BRANCH" && git push "$PUSH_REMOTE" "$TAG" \
-        && echo "→ tagged $TAG at $DEFAULT_BRANCH HEAD + pushed to $PUSH_REMOTE" \
-        || echo "⚠ auto_tag baseline: git tag/push failed (fork / no push permission / rejected) — graceful-skip, continuing"
+    # #628: baseline = the commit the REMOTE default branch points to now, read by a fetch.
+    # A tag on the local branch would make `git push <remote> <tag>` upload every local commit the remote
+    # does not have yet: opening an issue would publish work nobody chose to push.
+    REMOTE_REF="refs/remotes/$PUSH_REMOTE/$DEFAULT_BRANCH"
+    if [ -n "$DEFAULT_BRANCH" ] \
+       && git fetch -q "$PUSH_REMOTE" "+refs/heads/$DEFAULT_BRANCH:$REMOTE_REF" 2>/dev/null \
+       && BASE_SHA=$(git rev-parse -q --verify "$REMOTE_REF^{commit}"); then
+        if git tag "$TAG" "$BASE_SHA" && git push "$PUSH_REMOTE" "$TAG"; then
+            echo "→ tagged $TAG at $PUSH_REMOTE/$DEFAULT_BRANCH ($BASE_SHA) + pushed to $PUSH_REMOTE"
+            # Say so when the local branch has commits the baseline does not include.
+            AHEAD=$(git rev-list --count "$BASE_SHA..refs/heads/$DEFAULT_BRANCH" 2>/dev/null || echo "")
+            case "$AHEAD" in
+                ''|0) ;;
+                *) echo "  ℹ local $DEFAULT_BRANCH is $AHEAD commit(s) ahead of $PUSH_REMOTE/$DEFAULT_BRANCH: the baseline does not include them, and they were not pushed" ;;
+            esac
+        else
+            echo "⚠ auto_tag baseline: git tag/push failed (fork / no push permission / rejected) — graceful-skip, continuing"
+        fi
+    else
+        echo "⚠ auto_tag baseline: could not read $PUSH_REMOTE/$DEFAULT_BRANCH from the remote — no tag (graceful-skip, continuing)"
+    fi
 fi
 ```
+
+**為什麼打在遠端的 commit，不打在本機 HEAD（#628）**：`git push <remote> <tag>` 會把 tag 指向的 commit 和它所有的祖先一起上傳。本機預設分支領先遠端時（有還沒推送的 commit），把 tag 打在本機 HEAD 再推，等於開一張 issue 就把那些 commit 公開。所以先 fetch，tag 打在 `refs/remotes/<push_remote>/<default>`：推送這個 tag 不會帶上任何遠端還沒有的 commit。這也是 skill-best-practices Practice 8 把 baseline tag 列為「做完回報、不必先問」的前提。本機領先時，輸出會多一行說明 baseline 不含本機多出來的 commit；fetch 失敗（離線、remote 沒有這個分支）就不打 tag，不退回本機 HEAD。
 
 **鐵律 — graceful-skip，never abort**：tag 或 push 失敗（fork 無 push 權限、remote reject、default-branch 解析失敗等）**只 warn，絕不 abort** `idd-issue`（per IDD warn-continue pattern）。tag 是便利 checkpoint，不是 issue 建立的成敗條件。fork-aware：tag 打在當前 cwd 的 repo（Step 0.5 解析結果），push 到 `push_remote`（預設 `origin`）。intermediate step（diagnose / plan / implement）不 tag；phase-level tag 留手動。
 
@@ -1249,7 +1469,7 @@ Empty surface list = legitimate silent no-op(per canonical §4 `(none surfaced)`
 **Per-step deviation**:
 - **Light-touch surfacing** — per canonical §6, `/idd-issue` is light-touch (filing-active moment, double-prompt risk)。Heuristic 須**明顯命中** linked context 才 surface;乾淨的 single-issue invocation(無附件、無 scout history)預期 empty,直接跳過 audit trail 的 `(none surfaced)` 也可。
 - **Parent direction** — Sibling issues reference the just-created `#NEW_ISSUE` as parent context, **NOT** vice versa。Just-created issue body stays focused on user's primary concern;sibling issue 的 title 用 `(sibling concern from #$NEW_ISSUE)` suffix,body 含 canonical §7 footer。
-- **Audit trail target**:`### Linked-Context Siblings Filed (v2.48.0+ #529)` PATCHed into the just-created issue body(per canonical §4.1 heading conventions table)。 `(category: audit-block-append, scope: "### Linked-Context Siblings Filed")` per [`rules/append-vs-modify.md`](../../rules/append-vs-modify.md)。
+- **Audit trail target**:`### Linked-Context Siblings Filed` (since v2.48.0; the heading itself carries no version or issue number, canonical §4.1) PATCHed into the just-created issue body(per canonical §4.1 heading conventions table)。 `(category: audit-block-append, scope: "### Linked-Context Siblings Filed")` per [`rules/append-vs-modify.md`](../../rules/append-vs-modify.md)。
 - **Non-blocking** — user skip / empty list 都不阻擋 Step 5 報告完成。
 
 **Default behavior (v2.72.0+)**: File by default per canonical §1.1。Skip requires 3-category taxonomy per canonical §1.4((a) unactionable / (b) infeasible / (c) blocked-on-external → filed with `parking-lot`（#316 收斂：`blocker:*` 從未建立過；`parking-lot` 是 actionability gate 的一級訊號，貼了即 parked）)。Escape hatch(`AI_LOW_BAR_ISSUE_FILING=false` env var / `# Disable IC_R011` CLAUDE.md flag)reverts to legacy 3-option ask per canonical §5。
@@ -1291,7 +1511,7 @@ options:
   - file fresh (override, 表示 commit 不完整或要做 follow-up work)
 ```
 
-**Audit trail**:不論選哪個,在 sub-issue body 加 `### Pre-flight scan (v2.54+ #11)` section 紀錄:
+**Audit trail**:不論選哪個,在 sub-issue body 加 `### Pre-flight scan` section（v2.54 起；標題本身不帶版本與 issue 號，#511）紀錄:
 - 找到的 commits / archive entries
 - 使用者選擇
 - Reason
@@ -1784,7 +2004,7 @@ if [ -z "${JSONL_GITIGNORE_DECISION:-}" ]; then
       #                               — all fixable by writing the 5-line carve-out block into root
       #                               `.gitignore` (the `!.claude` parent re-include neutralizes any
       #                               outer source via git's last-matching rule).
-      SOURCE_FILE=$(printf '%s\n' "$IGNORE_SOURCE" | awk -F: '{print $1}')
+      SOURCE_FILE=$(printf '%s\n' "$IGNORE_SOURCE" | awk -F: '{print $(1)}')
       IS_NESTED_GITIGNORE=false
       # ORDER MATTERS (per /idd-verify --pr 71 round 5 P1.2): the `*/.gitignore`
       # glob matches absolute paths like `/Users/X/.config/git/ignore` when
@@ -1927,15 +2147,15 @@ case "$JSONL_GITIGNORE_DECISION" in
                || line == ".claude/.idd/*" \
                || line == "!.claude/.idd/issue-runs")
         }
-        $0 == marker { skip = 1; state = 1; next }
+        $(0) == marker { skip = 1; state = 1; next }
         skip && state == 1 {
-          if ($0 ~ /^#/) { next }
-          if (is_block_pattern($0)) { state = 2; next }
+          if ($(0) ~ /^#/) { next }
+          if (is_block_pattern($(0))) { state = 2; next }
           skip = 0
         }
         skip && state == 2 {
-          if ($0 == "!.claude/.idd/issue-runs") { skip = 0; next }
-          if (is_block_pattern($0)) { next }
+          if ($(0) == "!.claude/.idd/issue-runs") { skip = 0; next }
+          if (is_block_pattern($(0))) { next }
           skip = 0
         }
         { print }
@@ -2139,7 +2359,7 @@ verbatim source ─────┤   (CAUTION banner above schema)
 
 ```bash
 sanitize_source_label() {
-  local raw="$1"
+  local raw="${1}"
   # v2.67.0+ #75 F2 — UTF-8-safe sanitization.
   #
   # CORRECTNESS: `tr -d '\200-\237'` operates at the BYTE level and would mangle

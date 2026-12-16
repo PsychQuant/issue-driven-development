@@ -105,6 +105,8 @@ TaskCreate(name="report_update", description="輸出 ✓ Issue #NNN status updat
 gh issue view $NUMBER --repo $GITHUB_REPO --json title,body,labels,state,comments
 ```
 
+`comments` 的每一則都帶 `authorAssociation`（`OWNER` / `MEMBER` / `COLLABORATOR` / `CONTRIBUTOR` / `NONE` …）。Step 2 的 Meeting Plan 那一列要用它（#386）。
+
 ### Step 2: 判斷當前 Phase
 
 從 comments 中推斷 issue 目前所在階段：
@@ -120,6 +122,8 @@ gh issue view $NUMBER --repo $GITHUB_REPO --json title,body,labels,state,comment
 | Verify (FAIL / findings) | `needs-fix` |
 | Closing Summary | `closed` |
 
+Meeting Plan 那一列只算作者是 OWNER / MEMBER / COLLABORATOR 的 comment（#386，見下）。
+
 判斷依據：掃描 comments 中的 `## Diagnosis`、`## Implementation Plan`、`## Meeting Plan`（type=meeting 的計畫，heading 以 `## Meeting Plan` 開頭即命中，#383）、`## Implementation Complete`、`## Verify`、`## Closing Summary` 標題。**比對大小寫不敏感、1-6 個井號、井號與字之間的裝飾字元（emoji）**（#295）—— 這些 heading 全部由 LLM 依模板生成、寫入端沒有任何 normalization，所以 `## Closing summary` 這類漂移是預期而非例外；此處硬要求大小寫只會讓 phase 停在舊值，而 phase 停在舊值正是 `idd-close` Step 6 存在的理由。
 
 **比對維持寬鬆（`present_re` 那一側），但 `Closing Summary → closed` 這一條額外要求 issue 的 GitHub `state` 真的是 `CLOSED`。**
@@ -134,6 +138,14 @@ gh issue view $NUMBER --repo $GITHUB_REPO --json title,body,labels,state,comment
 > - **併進 IC 的真 summary**：issue 已關 → `state == CLOSED` → phase 正確推到 `closed`。回歸修好了。
 >
 > 其餘五個 heading（Diagnosis / Implementation Plan / Meeting Plan / Implementation Complete / Verify）沒有對應的權威狀態欄位，維持寬鬆比對：它們推錯的代價是 phase 顯示錯（良性、下一次 sync 會更正），不是宣告一張開著的 issue 已結案。
+
+**`Meeting Plan → planning` 這一條只認受信任帳號寫的 comment（#386）。** `authorAssociation` 不是 `OWNER` / `MEMBER` / `COLLABORATOR` 的 comment，即使 heading 是 `## Meeting Plan`，也**不算** Meeting Plan：跳過它，phase 由其餘 comment 決定。
+
+> 這一條和其他四個 heading 的差別在下游。`planning` 寫進 body 之後，`idd-list` 對 `type=meeting` 的 issue 會把下一步從 `/idd-plan` 換成 `/idd-close`；`idd-close` 的 meeting gate 掃的也是 Meeting Plan。Public repo 上任何帳號都能留言，所以一則外部帳號貼的 `## Meeting Plan` 不該能把 phase 推到 `planning`。actionability gate 讀 `## Diagnosis` 時用的是同一個名單。
+>
+> 沒有 `authorAssociation` 可讀時（例如 comments 是從別的來源拿到的、沒有這個欄位），當成不受信任：寧可 phase 停在 `diagnosed`、下一步多建議一次 `/idd-plan`，也不要讓 `idd-list` 因為一則來源不明的 comment 建議 `/idd-close`。
+>
+> 其餘 heading（Diagnosis / Implementation Plan / Implementation Complete / Verify）在這一步仍然不看作者，維持原樣；要不要一併加上作者條件，留在 #386 討論。
 
 > **本步是這個 marker 的寫端 reader（#295 family-wide scope 的第 6 個）**。它**不做**四分類分流。分類的 normative source 是 [`scripts/check-closed-without-summary.sh`](../../scripts/check-closed-without-summary.sh)，消費者是 `--audit-closes` 與 `--retroactive`。
 
@@ -227,7 +239,7 @@ checkbox 的檔案」，樹內不出現任何外部工具的目錄名。
 ```bash
 RAW="$TASKS_FILE"                      # 訊息要印**使用者給的**值，不是解析後的
 refuse() { printf '✗ --tasks-file 拒絕採用：%s\n    給定路徑：%s\n    當前 toplevel：%s\n' \
-             "$1" "$RAW" "${TOP:-<無法解析>}" >&2; TASKS_FILE=""; }
+             "${1}" "$RAW" "${TOP:-<無法解析>}" >&2; TASKS_FILE=""; }
 
 # (1) toplevel 解析失敗 → **fail-closed**。少了這一步，TOP="" 會讓 pattern 變成
 #     `/*`，任何絕對路徑都通過——圍籬整個失效。
@@ -291,24 +303,48 @@ Phase 4     idd-verify 的 Auto-Update → idd-update（無 flag）→ 整段重
 兩者在 gate 層等價。選擇不 emit **不是可讀性偏好**——一個空的 `### Tasks` 出現在 issue 上，
 讀的人會問「這是壞了還是本來就沒有」，那是需要解釋的雜訊。不製造它。
 
+Step 5 的區塊從 `NEW_STATUS` 讀這裡組好的區塊：在同一次 Bash 呼叫裡先 `NEW_STATUS=$(cat <<'IDD_STATUS'` …（上面的區塊，以 `---` 開頭）… `IDD_STATUS` 換行接 `)`，再跑 Step 5 的區塊。
+
 ### Step 5: 更新 Issue Body
 
 Managed zone 錨在 **`## Current Status` heading**，**不是**第一個 `---`。依 body 現狀走兩分支：
 
-**Branch A — body 已有 `## Current Status`**：從該 heading 起（含其上**緊鄰**的 `---`，若有）到 body 結尾，整段替換為新的 Current Status 區塊。`## Current Status` 以上的所有內容（原始記錄 + 任何 audit blocks）**逐字保留**。
+**Branch A — body 已有 `## Current Status`**：從該 heading 起（含其上**緊鄰**的 `---`，若有）到 body 結尾，整段替換為新的 Current Status 區塊。`## Current Status` 以上的所有內容（原始記錄 + 任何 audit blocks）**逐字保留**，只有一個例外：接合處一律是一個空行（見下方接合規則）。
 
-**Branch B — body 無 `## Current Status`**：**append** 新區塊（`\n---\n\n## Current Status...`）到 body 結尾，**保留所有既有內容**，不論 body 有幾個 `---`、`---` 下是什麼。
+**Branch B — body 無 `## Current Status`**：把新區塊接在 body 結尾，**保留所有既有內容**，不論 body 有幾個 `---`、`---` 下是什麼。
+
+**接合規則（兩個分支都一樣，#413）**：先去掉 body 結尾的換行，再以 `\n\n` 接上 Step 4 組好的區塊（以 `---` 開頭）。body 的最後一行絕不能直接接著 `---`：CommonMark 會把「段落的最後一行＋`---`」讀成 setext 標題，之後 `/idd-edit --correct` 就拒絕更正 Current Status 上一節。GitHub 網頁編輯的 body 常常沒有結尾換行，經過 `$(...)` 取得的 body 更是一律被刪掉結尾換行，所以不能依賴 body 自帶換行。Branch A 照同樣規則重接。舊版 Branch B 寫出的 setext 形狀（本 repo 有 23 個）保留原樣：只看正文分不出那是舊版接錯的，還是人寫的標題，不得自行改動正文。正文有兩個以上 `## Current Status`、`## Current Status` 之後還有 `#`／`##` 標題（IDD 寫的區塊只有 `###` 小節）、要保留的部分有 HTML（單行且完整的 `<!-- … -->` 除外，`/idd-edit --correct` 會留下這種標記）、或有單獨的 CR 時，不寫入，留給人處理。
+
+```bash
+# NEW_STATUS = Step 4 組好的區塊（以 `---` 開頭）。這段要在同一個 Bash 呼叫裡跑完：shell 狀態不跨呼叫（#414），
+# 所以 body 在這裡讀、讀取失敗就停 —— 沿用前一個呼叫的 BODY 會是空字串，接上去等於把整個 issue 覆蓋成只剩
+# Current Status（verify r1）。
+case "${NUMBER:-}" in ''|0*|*[!0-9]*) echo "✗ idd-update Step 5: NUMBER '${NUMBER:-}' is not an issue number (shell state lost?) — body not changed" >&2; exit 1 ;; esac
+[ -n "${GITHUB_REPO:-}" ] || { echo "✗ idd-update Step 5: GITHUB_REPO is empty (shell state lost?) — body not changed" >&2; exit 1; }
+[ -n "${NEW_STATUS:-}" ] || { echo "✗ idd-update Step 5: NEW_STATUS is empty (shell state lost?) — set it from Step 4 and re-run; body not changed" >&2; exit 1; }
+BODY=$(gh api "repos/$GITHUB_REPO/issues/$NUMBER" --jq '.body // ""') \
+  || { echo "✗ idd-update Step 5: could not read the body of #$NUMBER (gh's message above) — body not changed" >&2; exit 1; }
+# The body is read as CommonMark by scripts/lib/current_status_splice.py (the parser the plugin pins): the anchor is the first
+# level-2 heading `Current Status`; what is above it is kept verbatim, joined with one blank line (#413). When the joined
+# block would not be such a heading of its own, or the kept part has HTML or a lone CR (where GitHub ends an HTML block
+# cannot be told from CommonMark), nothing is written: the one-line `<!-- idd:edit … -->` markers of
+# /idd-edit are fine.
+if ! UPDATED_BODY=$(printf '%s\n' "$BODY" | IDD_NEW_STATUS="$NEW_STATUS" python3 "${CLAUDE_PLUGIN_ROOT}/scripts/lib/current_status_splice.py"); then
+  echo "✗ idd-update Step 5: the Current Status block could not be joined to the body of #$NUMBER (the reason is above: a code block or an HTML comment the body leaves open, HTML above Current Status, or a lone carriage return) — body not changed; a person looks at the body" >&2
+  exit 1
+fi
+# Send in this same call — UPDATED_BODY does not survive into another Bash call (#414).
+# （#226）egress 經 gh-egress.sh 派送：$SCRUB_LEVEL 依 rules/privacy-scrubbing.md 解析
+# （third-party=enforce / own-public=warn / private=light），派送前先跑 LLM 隱私自審；
+# 有 @mention 時另帶 --mention-attested（rules/tagging-collaborators.md 5-step 後）。
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$NUMBER" --repo "$GITHUB_REPO" --body "$UPDATED_BODY" --scrub-attested "$SCRUB_LEVEL"
+```
 
 > **為何不錨在第一個 `---`（#178）**：`/idd-issue` 的 parking-lot seed 在第一個 `---` 下放的是 **audit blocks**（`### Clarity Surface` / `### Linked-Context Siblings`），不是 Current Status。錨在「第一個 `---` 以下全替換」會**靜默刪掉**這些 audit。`---` 在 IDD body 語意不唯一（既分隔 original/audit，也分隔 audit/status），不能當 managed-zone 的唯一錨。
 >
 > **Backward-compat**：既有「`---` 緊鄰 `## Current Status`」的 body，Branch A 與舊「replace below first `---`」產出**同結果**。只有「多個 `---`、audit 夾在中間」的 body 行為改變 —— 那正是修復（舊邏輯誤刪、新邏輯保留）。Fix **strictly safer**：只保留更多、不刪更多。
 
-```bash
-# （#226）egress 經 gh-egress.sh 派送：$SCRUB_LEVEL 依 rules/privacy-scrubbing.md 解析
-# （third-party=enforce / own-public=warn / private=light），派送前先跑 LLM 隱私自審；
-# 有 @mention 時另帶 --mention-attested（rules/tagging-collaborators.md 5-step 後）。
-bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit $NUMBER --repo $GITHUB_REPO --body "$UPDATED_BODY" --scrub-attested "$SCRUB_LEVEL"
-```
+寫回在上面同一段裡送出（經 `gh-egress.sh edit`）：接合結果只活在那一個 Bash 呼叫裡。
 
 ### Step 6: Report Update
 
@@ -363,7 +399,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit $NUMBER --repo $GITHUB_RE
 
 ## 鐵律
 
-- **永遠不改 `## Current Status` managed zone 以外的內容**。原始記錄 + audit blocks（`### Clarity Surface` / `### Linked-Context Siblings` 等）都是審計軌跡。錨在 `## Current Status` heading，**不是**第一個 `---`（`---` 語意不唯一，錨在它會誤刪 audit — #178）。
+- **永遠不改 `## Current Status` managed zone 以外的內容**（唯一例外：Step 5 的接合規則確保 managed zone 上方有一個空行，#413）。原始記錄 + audit blocks（`### Clarity Surface` / `### Linked-Context Siblings` 等）都是審計軌跡。錨在 `## Current Status` heading，**不是**第一個 `---`（`---` 語意不唯一，錨在它會誤刪 audit — #178）。
 - **Key Decisions 每次重建**：每次執行都從 comments 目前的內容重新推導，不沿用上一版。來源被 `/idd-edit --correct` 就地更正的決定，下次執行就會消失；來源是別人的 comment、只能另貼 errata 的，由 errata 指名的決定在重建時排除（#351）。
 - **簡潔**。每個 bullet 一行，不超過 100 字。
 - **Phase 必須準確**。如果推斷不出來，標 `unknown` 並提醒使用者。

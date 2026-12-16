@@ -18,11 +18,17 @@
 #     time alone on that Mac, and was cut off at the default with no failing check; the close-stage
 #     suite took 151 s on the GitHub runner on main and, with the rows of #478, was cut off at the
 #     default with no failing check)
+#   - lists every `SKIP ...` line a suite printed, under the table (#361): a suite that
+#     skipped a check still reads PASS, and PASS must not be read as "every check ran"
 #   - exit 0 iff every suite passed; 1 otherwise
 #
 # Env:
 #   IDD_TESTS_DIR      override the suites dir (aggregator self-tests use this)
 #   IDD_SUITE_TIMEOUT  per-suite seconds (default 180)
+#
+# Logs: one <suite>.log per suite, in a directory made for this run under $TMPDIR. When a
+# suite failed, the summary's last line (`logs: <dir>`) names the directory and it is left
+# in place; when every suite passed, the directory is removed.
 
 set -u
 
@@ -43,7 +49,14 @@ run_with_timeout() { # seconds cmd... — portable watchdog (macOS has no coreut
   fi
   "$@" &
   local pid=$!
-  ( sleep "$secs"; kill -TERM "$pid" 2>/dev/null ) &
+  # The watchdog keeps its sleep as a child it can stop (#527): a TERM to a subshell that
+  # runs `sleep` in the foreground ends the subshell and leaves the sleep running to its
+  # limit — one stray process per suite, an hour for the longest. Here the sleep runs in
+  # the background, the subshell waits on it, and its TERM trap stops the sleep first.
+  ( s=""
+    trap '[ -n "$s" ] && kill "$s" 2>/dev/null; exit 0' TERM
+    sleep "$secs" & s=$!
+    wait "$s" && kill -TERM "$pid" 2>/dev/null ) &
   local wd=$!
   wait "$pid" 2>/dev/null
   local rc=$?
@@ -51,8 +64,15 @@ run_with_timeout() { # seconds cmd... — portable watchdog (macOS has no coreut
   return $rc
 }
 
-TOTAL=0; FAILED=0
+# Each run keeps its suite logs in a directory of its own (#518). A fixed name in the
+# shared temp dir let two runs on one machine — or a nested run with a suite of the same
+# name — overwrite each other's logs, and the path was predictable in a directory other
+# users can write to. `mktemp -d` gives a fresh directory only this user can read.
+LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/idd-suites.XXXXXX")" || { echo "✗ could not create a log directory" >&2; exit 2; }
+
+TOTAL=0; FAILED=0; SKIPPED=0
 declare -a ROWS=()
+declare -a SKIPS=()
 shopt -s nullglob
 for t in "$TESTS_DIR"/*/test.sh; do
   name="$(basename "$(dirname "$t")")"
@@ -63,21 +83,45 @@ for t in "$TESTS_DIR"/*/test.sh; do
     [ -n "$own" ] && [ "$own" -gt "$secs" ] && secs="$own"
   fi
   start=$(date +%s)
-  if run_with_timeout "$secs" bash "$t" > /tmp/idd-suite-"$name".log 2>&1; then
+  if run_with_timeout "$secs" bash "$t" > "$LOG_DIR/$name.log" 2>&1; then
     rc=0; verdict="PASS"
   else
     rc=$?; FAILED=$((FAILED + 1))
     if [ "$rc" -ge 124 ]; then verdict="TIMEOUT(${secs}s)"; else verdict="FAIL(rc=$rc)"; fi
   fi
   dur=$(( $(date +%s) - start ))
-  ROWS+=("$(printf '%-32s %-14s %3ss' "$name" "$verdict" "$dur")")
+  # A check a suite skipped (#361). Suites announce one with a line that starts with SKIP,
+  # after optional indentation or a list dash, e.g. the live schema check of
+  # blocked-by-mutation without IDD_LIVE_GH=1. The log of a passing suite is never shown,
+  # so without this the summary said PASS and nothing else. Read here, while the log exists.
+  nskip=0
+  while IFS= read -r skipline; do
+    nskip=$((nskip + 1))
+    SKIPS+=("$name: $skipline")
+  done < <(sed -n 's/^[[:space:]]*\(-[[:space:]]\{1,\}\)\{0,1\}\(SKIP[[:space:]].*\)$/\2/p' "$LOG_DIR/$name.log" 2>/dev/null)
+  SKIPPED=$((SKIPPED + nskip))
+  note=""
+  [ "$nskip" -gt 0 ] && note="  ($nskip skipped)"
+  ROWS+=("$(printf '%-32s %-14s %3ss%s' "$name" "$verdict" "$dur" "$note")")
   # surface the tail of failing suites immediately (CI log ergonomics)
-  [ "$rc" -ne 0 ] && { echo "── $name output tail ──"; tail -15 /tmp/idd-suite-"$name".log; echo; }
+  [ "$rc" -ne 0 ] && { echo "── $name output tail ──"; tail -15 "$LOG_DIR/$name.log"; echo; }
 done
 shopt -u nullglob
 
 echo "══════ run-all-tests summary ══════"
 printf '%s\n' "${ROWS[@]:-"(no suites found)"}"
+if [ "$SKIPPED" -gt 0 ]; then
+  echo "── skipped checks: $SKIPPED (a PASS above does not cover these) ──"
+  printf '%s\n' "${SKIPS[@]}"
+fi
 echo "───────────────────────────────────"
 echo "suites: $TOTAL, failed: $FAILED"
+# The logs are kept when something failed, which is when they are read; a run where every
+# suite passed removes its own directory, so repeated runs do not pile directories up.
+if [ "$TOTAL" -gt 0 ] && [ "$FAILED" -eq 0 ]; then
+  rm -f "$LOG_DIR"/*.log 2>/dev/null; rmdir "$LOG_DIR" 2>/dev/null
+  echo "logs: removed (every suite passed)"
+else
+  echo "logs: $LOG_DIR"
+fi
 [ "$TOTAL" -gt 0 ] && [ "$FAILED" -eq 0 ]

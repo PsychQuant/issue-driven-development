@@ -7,7 +7,7 @@ ISSUE is `number[:key=value[,key=value…]]`. Keys:
   author=LOGIN (default me; `none` = the account is gone)   editor=LOGIN (the body was edited by LOGIN)
   edited=yes (the body was edited and GitHub returns no account for the editor)
   labels=a+b                                                html=FIXTURE (fixtures/FIXTURE.html and .md)
-  diag=Simple|Plan|Spectra|meeting|parked                    (a trusted Diagnosis comment)
+  diag=Simple|Plan|Spectra|meeting|parked|premise1…6                    (a trusted Diagnosis comment)
   blocking=TEXT                                             (a non-empty ### Blocking in the body)
   comments=N                                                (total comment count the query reports)
   commenter=LOGIN                                           (one more comment, by that account)
@@ -25,6 +25,10 @@ DIAG = {
     "meeting": "## Diagnosis\n\n### Type\nmeeting\n\n### Strategy (meeting deliberation)\nPhase A\n",
     "parked": "## Diagnosis\n\n### Type\nbug\n\n### Complexity\nSimple when triggered\n",
 }
+
+
+for score in range(1, 7):   # diag=premise4: a Diagnosis that says how far the premise of the issue still holds (#673)
+    DIAG[f"premise{score}"] = DIAG["Simple"] + f"\n### Premise\n- **Premise**: {score} — src/old.py of the body (line 3) is read\n"
 
 
 def fixture(name, ext):

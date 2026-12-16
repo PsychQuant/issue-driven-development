@@ -18,8 +18,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`docs/idd-online/SKILL.md`: `/idd-all` for a cloud session that cannot load the plugin (#752).** One file to save
+  as your own skill; the plugin does not load it. It runs `/idd-all #N --pr --review` with REST calls only. The
+  Diagnosis, the reports, the push and the pull request no longer wait for a yes: they are done and then reported with
+  how to undo each. The texts are shown first when one of seven listed conditions holds (a privacy doubt, text by
+  someone without write access, a change to `.github/`, and so on). New issues, merging and closing stay with the
+  user. The new suite idd-online-doc runs its privacy line, its pull request
+  query and its branch name, and compares what it copies from `idd-all`.
+
+- **`idd-issue` no longer tags `idd--baseline` when the issue was not created (#412).** Step 3.A captures the URL
+  from `gh-egress.sh`, checks that it ends in an issue number and stops otherwise (every failure — gh's error, a
+  missing label, a gate refusal — leaves stdout empty); it also sets `NEW_ISSUE_NUMBER`, which Step 4.6 reads, and
+  prints its own messages on stderr, since bundle mode captures the block's stdout. The `--from-discussion` path
+  (#372) now builds its body in a block of its own and goes through the same create block, so the same check
+  applies there. When gh-egress prints an issue URL but still exits non-zero, Step 3.A says the issue may exist
+  instead of "not created", so it is not retried into a duplicate. Step 3.6 tags only a numeric `$NUMBER` and prints
+  a graceful-skip reason otherwise; the tag is still taken at the remote default branch (#628). The new
+  baseline-tag-guard suite runs both blocks out of SKILL.md against stubs.
+
+- **`idd-issue`'s `label_exists()` finds labels that exist (#411).** It GETs `repos/$GITHUB_REPO/labels/<name>`
+  instead of `gh label list --search … | grep -qx`, which missed labels outside the 30 best matches, treated the
+  name as a regex and is GraphQL (blocked in cloud sessions). A failed lookup is reported as such (exit 2), not as
+  a missing label, and Step 3.5 (b) uses `$GITHUB_REPO` instead of the bare repo name; the read-back after
+  `gh label create` stops with `exit 1` instead of `return 1` outside a function. Names match ignoring case, as
+  GitHub and `gh issue edit --add-label` do; a name that is or contains a `.`/`..` or empty path part is reported
+  missing without a request. The new label-exists suite runs the function out of SKILL.md against a stub `gh`.
+
+- **`idd-update` no longer writes a setext heading above Current Status (#413).** Step 5 joins the new block with
+  exactly one blank line after stripping the body's trailing newlines, in both branches. A body an older Branch B
+  left as `last line\n---` keeps that line as it is, since it cannot be told from a heading a person wrote. That blank line is the one stated exception to "never
+  change content outside the managed zone". The splice reads the body itself (REST), joins it and sends it through
+  `gh-egress.sh edit` in one Bash call, and stops when the read, `NUMBER`, `GITHUB_REPO` or the new block is
+  missing, so a body lost between Bash calls can no longer overwrite the issue with the status alone. The
+  body is read with the CommonMark parser the plugin pins (markdown-it-py, `scripts/lib/current_status_splice.py`):
+  a heading in a code block, an HTML block or an HTML comment is not the anchor. When the body ends inside a code
+  block or a comment that is not closed, when the part kept has HTML other than a comment whole on one line (GitHub's rendering of
+  `<details>` does not end where CommonMark's block does), when it has two `## Current Status`
+  headings or a `#`/`##` heading after that one, or when it has a carriage return outside CRLF, nothing is
+  written and the reason is printed: the body is left for a person, never cut. The new idd-update-splice suite runs the block out of SKILL.md and parses the result
+  with the same parser.
+- **Conversation context is not a spectra bridge signal (#525).** The detection table of `rules/spectra-bridge.md`
+  had a fourth row, "Conversation context", although nothing in `/idd-comment` reads the conversation: Step 0.7
+  checks three signals, and the skill does not ask the model to judge. The row is removed, and the rule now says
+  that a call made in the middle of a spectra-discuss session passes `--resume-spectra="<topic>"`, which the user
+  gives; the model running the skill does not add it from the conversation, and the maintainer chose not to add an
+  automatic path. `idd-comment` says the same below the Step 0.7 block. Its rule that a spectra context must not be
+  ignored silently now refers to the result of Step 0.7, says that it is not inferred from the conversation, and
+  states the exception of `rules/spectra-bridge.md`: with an empty topic no resume prompt is printed, only the line
+  about running again with `--resume-spectra`. The `spectra-bridge-detection` capability states all of this and no
+  longer has a line without an executable check. The spectra-bridge-detect suite gains these checks: when both
+  bridge files exist only the one at the new path counts; Step 7 is headed as applying only when the bridge is on;
+  and the three sentences that list the signals (the `detect_spectra_context` task description of `idd-comment`
+  and the "Step 0.7 Detect" sentence of the plugin's CLAUDE.md and README) are pinned verbatim. A changed sentence
+  fails the suite with a message that a person must review it and update the pin. Three rounds of review each found
+  a new wording that a text judgment of those sentences read wrongly, so the maintainer chose the pin over a
+  wording rule. The detection block itself is unchanged.
+
 - **`GIT_CONFIG` in the environment no longer moves the git config writes of `rest-queue.py` and `close-stage.py`
-  (#667).** The other steps of `/idd-all` in the folder of an issue still inherit it (#674). `git config` takes
+  (#667).** A run over all open issues does not start with it set (#674, below). `git config` takes
   `GIT_CONFIG` for the file it reads and writes, and the helpers passed the caller's environment on. With it set,
   `rest-queue.py next` wrote the origin URL and fetch refspec of its existing-work repository into that file (the
   starting repository's config when it named that), and could then hand nothing out when that repository had no
@@ -29,7 +85,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `GIT_CONFIG` now. The rest-queue and close-stage test suites watch every process the two helpers start while
   they run (an audit hook, `scripts/tests/spawn-audit/sitecustomize.py`) and fail when one is given no environment
   of its own or one that has `GIT_CONFIG`. This covers the paths the suites run as the helpers' own scripts, not a
-  process started without an audit event (`ctypes`, the spawn way of `multiprocessing`).
+  process started without an audit event (`ctypes`, the spawn way of `multiprocessing`), nor an environment that
+  `start` copied before its first process (#674).
+
+- **`/idd-all` without an issue does not begin a run while `GIT_CONFIG` is set (#674).** `git config` reads and writes
+  the file it names instead of the repository's own, and the steps of an issue's pipeline run git in the session's
+  environment. `rest-queue.py start` now exits 3 and names the variable, as it does for `GIT_DIR` and the other
+  variables that name a repository location (every one that is set is named in one answer); unset it and start again.
+  This change does not reach `/idd-all #N`, which does not go through `start`: there the `git config` commands of the
+  session still read and write the file `GIT_CONFIG` names.
+
+- **A rest run no longer pushes an issue it has finished with, and no longer takes a state it cannot look at for a run
+  that ended (#669).** `close-stage.py push` checked the token and the directory but not whether the work was still
+  going on: after `record` or `stop` it still pushed the branch and opened the pull request. It now exits 3 then.
+  When the state folder of a run could not be searched, commands without a token went on as after a run that ended,
+  and could write in a directory that run still held; they are refused now. `push` without `--rest-token`
+  exits 4, as with `none`.
+
+- **A merge whose session stopped before it closed the issue can be closed by the session that takes the run over, and a
+  run that names its issue no longer goes on with the flags of an earlier call (#668).** The result of a merge recorded
+  who was given the close, not whether it happened, so after a take-over nobody closed the issue. The new
+  `close-stage.py settle-merge` settles what an earlier close stage left and merges nothing; it hands the close to the
+  session that holds the token of the run when the issue is still open on GitHub. Before a take-over a person still makes
+  sure that the earlier session has stopped. Step 0.7 of `/idd-all` runs it after an `init` that kept an earlier run
+  (exit 3), in rest mode with the token of the run, and then records its own run; it stops when the earlier record cannot be replaced. A branch that either call
+  asked to keep is kept.
+
+- **A rest run no longer implements an issue whose diagnosis asks a person something (#666).** Whether an issue waits for
+  a person was read only before it was handed out; a question its diagnosis wrote into the body was implemented on a
+  guess, pushed and opened as a pull request, and only the merge was stopped. `rest-queue.py recheck` now reads the issue
+  again between the diagnosis and the implementation; an open question records the issue as stopped with the question,
+  and the run goes on with the next one. `/idd-all #N` is not changed.
+
+- **A rest run no longer implements an issue whose premise is gone (#673).** `/idd-diagnose` now judges whether the
+  premise of an issue still holds, on a six-point scale with its evidence, and writes it into the Diagnosis
+  (`### Premise`). `/idd-all` without an issue implements only an issue with a score of 1 to 3; one that scores higher,
+  or whose Diagnosis does not say, is recorded with the reason and listed in the report for a person to decide. The close stage looks at the score again
+  before it merges an issue of such a run.
+  `/idd-all #N` goes on whatever the score is.
+
+- **`close-stage.py init` exits 4, not 3, when it is given no token and the lock of the rest run that made the directory
+  cannot be opened (#681).** A session that had lost its variables took the 3 for "no run state" and went on in the
+  directory of a run that had not ended; it now ends, as it already did when the lock was held.
 
 ## [6.0.0] - 2026-12-07
 

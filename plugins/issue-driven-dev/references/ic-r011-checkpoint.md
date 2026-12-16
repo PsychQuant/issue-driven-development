@@ -32,19 +32,23 @@ When a SHALL-tier filing checkpoint site surfaces tangential discoveries, the sk
 1. Surface candidate list (with proposed title + type + labels per Section 2 heuristic)
 2. Print: "Filing N candidates as P3 follow-ups (per IC_R011 default-flip, v2.72.0+):"
    - List each candidate with its proposed title + 1-line description
-3. Loop `gh issue create` per candidate (sequential, NOT batched — each issue gets its own audit line)
+3. Loop `gh-egress.sh create` per candidate (sequential, NOT batched — each issue gets its own audit line). Each title and body goes through the privacy self-review first (Section 1.2); never raw `gh issue create` (#202, #483)
 4. PATCH originating comment with audit-trail block (Section 4 format)
 ```
 
 ### 1.2 Filing command (literal `gh` invocation)
 
 ```bash
-gh issue create \
+# egress via the privacy-scrubbing choke-point wrapper (#202) — never raw `gh issue create` (#483)
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create \
   --repo "$GITHUB_REPO" \
   --title "[$type] $description (mid-{stage} tangential from #$NNN)" \
   --body "$BODY_WITH_SOURCE_LINK" \
-  --label "$type,confidence:confirmed,priority:P3"
+  --label "$type,confidence:confirmed,priority:P3" \
+  --scrub-attested "$SCRUB_LEVEL"
 ```
+
+Before this call the title and the body MUST pass the privacy self-review in [`rules/privacy-scrubbing.md`](../rules/privacy-scrubbing.md). `$SCRUB_LEVEL` is the level that review resolved for `$GITHUB_REPO` (`enforce` | `warn` | `light`); it states that the review was done, it does not skip it. The wrapper refuses to dispatch without `--scrub-attested`. A follow-up filed by an unattended run gets the same review: nobody is there to read the body before it is public (#483). When the body mentions someone, complete [`rules/tagging-collaborators.md`](../rules/tagging-collaborators.md) and add `--mention-attested login1,login2`.
 
 Issue body MUST include the canonical **Source footer** (see Section 7) for traceability.
 
@@ -166,16 +170,18 @@ Each skill PATCHes its own primary comment to add an audit-trail section after t
 
 ### 4.1 Per-skill heading conventions
 
-| Skill | Audit section heading | Where it lives |
-|---|---|---|
-| `/idd-plan` | `### Tangential Observations (filed mid-plan, v2.42.0+ #524)` | Implementation Plan comment |
-| `/idd-implement` | `### Sister Bugs Filed (mid-impl, v2.44.0+ #526)` | Implementation Complete comment |
-| `/idd-close` | `### Closing Follow-ups Filed (v2.45.0+ #527)` | Closing summary comment |
-| `/idd-diagnose` | `### Sister Concerns Filed (mid-diagnose, v2.47.0+ #528)` | Diagnosis comment |
-| `/idd-issue` | `### Linked-Context Siblings Filed (v2.48.0+ #529)` | New issue body |
-| `/idd-verify` | `### Follow-up Findings Filed (v2.72.0+ #148)` | 被驗證的 issue 上帶標記的對照表留言，第二行是這個標題，每一輪整則重寫（#753）；不編輯 verify report（#392）。對照表讀不到時是不帶標記的獨立 comment |
-| `/spectra-discuss` | `### Tangential Observations (post-discuss, v1.1.0+ #530)` | Discussion artifact |
-| `/spectra-propose` | `### Tangential Observations (post-propose, v1.1.0+ #530)` | Proposal artifact |
+| Skill | Audit section heading | Since | Where it lives |
+|---|---|---|---|
+| `/idd-plan` | `### Tangential Observations (filed mid-plan)` | v2.42.0 | Implementation Plan comment |
+| `/idd-implement` | `### Sister Bugs Filed (mid-impl)` | v2.44.0 | Implementation Complete comment |
+| `/idd-close` | `### Closing Follow-ups Filed` | v2.45.0 | Closing summary comment |
+| `/idd-diagnose` | `### Sister Concerns Filed (mid-diagnose)` | v2.47.0 | Diagnosis comment |
+| `/idd-issue` | `### Linked-Context Siblings Filed` | v2.48.0 | New issue body |
+| `/idd-verify` | `### Follow-up Findings Filed` | v2.72.0 | 被驗證的 issue 上帶標記的對照表留言，第二行是這個標題，每一輪整則重寫（#753）；不編輯 verify report（#392）。對照表讀不到時是不帶標記的獨立 comment |
+| `/spectra-discuss` | `### Tangential Observations (post-discuss)` | v1.1.0 | Discussion artifact |
+| `/spectra-propose` | `### Tangential Observations (post-propose)` | v1.1.0 | Proposal artifact |
+
+**The heading carries no version and no issue number** (#511). It is written into a comment or an issue body in the user's repo, and GitHub reads `#N` there as that repo's issue N: the comment would link an unrelated issue and add a mention to its timeline. Version and origin notes belong in this file and in each SKILL.md, outside the heading. Readers match these headings by their leading words (`idd-verify` collects them by prefix), so a comment posted with an older, longer heading is still read.
 
 ### 4.2 Uniform contents — literal audit string formats
 
@@ -188,6 +194,7 @@ For each result of the checkpoint, write ONE of these lines (literal text matter
 | Skip (b) — infeasible | `Skipped: (b) infeasible — filed as #NNN with parking-lot label` |
 | Skip (c) — blocked-on-external | `Skipped: (c) blocked-on-external — filed as #NNN with parking-lot label` |
 | Empty surface | `(none surfaced)` |
+| Filing refused or failed (the wrapper exits with a code other than 0, #483) | `Not filed: {title} — {the line the command printed}` |
 | Env var bypass — user chose skip in reverted ask | `Skipped (AI_LOW_BAR_ISSUE_FILING=false — reverted to 3-option ask, user chose skip)` |
 | Unattended mode bypass | `Skipped (unattended mode + AI_LOW_BAR_ISSUE_FILING=false → implicit (a) skip)` |
 | Legacy ask (close-tier) — file all | `Filed: #NNN, #MMM` (with `(via legacy 3-option ask)` suffix when SHOULD-tier site) |

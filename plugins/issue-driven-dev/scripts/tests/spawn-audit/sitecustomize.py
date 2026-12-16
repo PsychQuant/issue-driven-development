@@ -11,12 +11,15 @@ that starts it is written (but see the end for what raises no event). The hook w
 
 When the caller of a helper has no GIT_CONFIG, this file sets one (CANARY) in the helper's own environment, so that every
 start which passes that environment on is seen, on every path the suites run, and not only in the few cases that set
-GIT_CONFIG themselves (verify round 5). The helpers read no GIT_CONFIG; what they start goes without it.
+GIT_CONFIG themselves (verify round 5 of #667). What the helpers start goes without it. `rest-queue.py start` looks for
+GIT_CONFIG in its environment and begins no run when it is there (#674); for that command the file sets it when the
+first process starts, which is after that look. So, for `start` alone, an environment copied before the first process
+starts is not seen, whichever of its processes it is then given to.
 
 The hook does not stop a start that is not allowed: it writes the line, and the suites, which read the log, fail on it.
 When it cannot write the line it raises, which stops the start, so that a missing line is not read as a clean run.
 
-What it does not see: a path of the helpers no scenario runs; the code of a helper that a test runs under another script
+What it does not see: what is said of `start` above; a path of the helpers no scenario runs; the code of a helper that a test runs under another script
 name or imports into a process of its own; and a process started without an audit event (ctypes calling the C library;
 the spawn and forkserver ways of multiprocessing, which call _posixsubprocess directly, seen on Python 3.12 and 3.13).
 
@@ -38,7 +41,9 @@ def _install():
     if not log or script not in HELPERS:
         return
 
-    os.environ.setdefault("GIT_CONFIG", CANARY)
+    late = script == "rest-queue.py" and sys.argv[1:2] == ["start"]   # start refuses a GIT_CONFIG it finds (#674)
+    if not late:
+        os.environ.setdefault("GIT_CONFIG", CANARY)
 
     def note(line):
         fd = os.open(log, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)   # an error here goes up: the start fails
@@ -48,6 +53,8 @@ def _install():
             os.close(fd)
 
     def hook(event, args):
+        if late and (event in NO_ENV or event in WITH_ENV):
+            os.environ.setdefault("GIT_CONFIG", CANARY)
         if event in NO_ENV:
             note(f"BAD {script} {event} starts a process without an environment of its own")
         elif event in WITH_ENV:
