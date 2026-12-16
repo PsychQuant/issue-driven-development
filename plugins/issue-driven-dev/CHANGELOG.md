@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - 對到一列先前略過、還沒有 issue 的列時，這一筆仍進 checkpoint；開成了就把 issue 號補進那一列。
   - 連留言都讀不到時，這一輪不開也不貼，只在輸出說明；對照表讀不到時，先和舊留言裡開過的 issue 比對，其餘才開；對照表寫不出來時，這一輪已經開的 issue 不再開。兩種情況都另貼一則不帶標記的留言並在輸出說明；那則留言裡的 issue 要等對照表修好才會成為表裡的列。
   - 標題含本機路徑之類的內容而被 `gh-egress.sh` 拒絕時，既有的列用 decisions 的 `retitle` 改標題。
+  - 同一份報告重跑這一步不會多出列：每一筆新發現帶著它在報告裡的編號，重跑時靠它認回原本的列。對到舊留言裡開過的 issue 另外寫在一份清單。
   - 讀取、編號與算出新內容由 `scripts/followup-ledger.py` 做；IC_R011 新增稽核字串 `Already tracked: F<n> (#<issue>)` 與 `Judged not valid: F<n>`。
 
 ### Fixed
