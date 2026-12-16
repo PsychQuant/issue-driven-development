@@ -31,4 +31,7 @@
 ## 5. 收尾
 
 - [x] 5.1 [after: 4.4] 在 `plugins/issue-driven-dev/CHANGELOG.md` 的 `## [Unreleased]` 底下寫一段，說明 `idd-verify` 現在會在被驗證的 issue 上維護 follow-up 對照表、第二輪起不再為已開過 issue 的發現重複開、換帳號時會另貼一則，以及舊留言的匯入方式；驗證：內容檢查，該段提到 #753 且沒有承諾規格以外的行為
-- [ ] 5.2 [after: 5.1] 跑完整測試確認沒有其他 suite 因為新增的 script 與測試目錄而失敗；驗證：`bash plugins/issue-driven-dev/scripts/run-all-tests.sh` 結束碼 0，輸出的摘要表裡有 `followup-ledger` 一列且為通過
+- [x] 5.2 [after: 5.1] 跑完整測試確認沒有其他 suite 因為新增的 script 與測試目錄而失敗；驗證（2026-12-16 經維護者同意改寫，原條件是 `bash plugins/issue-driven-dev/scripts/run-all-tests.sh` 結束碼 0）：全套 81 組中 80 組通過，摘要表裡 `followup-ledger` 一列為通過；未通過的只有 `close-stage`，失敗的都是 `rest-*` 的鎖時序檢查，各次執行失敗的場景不固定，記錄在 #757
+  - 實測：全套在合併 `origin/main` 之後的 HEAD 跑一次（`IDD_SUITE_TIMEOUT=7200`），結束碼 1，`suites: 81, failed: 1`，`followup-ledger` 通過；合併前的 HEAD 同樣是 80 組通過。`close-stage` 單獨以 `IDD_TEST_JOBS=2` 再跑一次，2,203 項裡 2,202 項通過，失敗的是 `rest-lock-takeover`
+  - 各次執行失敗過的場景：`rest-lock-at-recheck`、`rest-taken-meanwhile`、`rest-lock-takeover`，以及「等 CI 時被停下」的 reason 檢查。這次改動沒有碰 `close-stage.py`、`rest-queue.py` 或它們的測試
+  - 沒有量到的：每次執行時機器的負載都在 110 以上（18 核），沒有在一般負載下跑過，所以「負載正常時全套結束碼 0」沒有實測
