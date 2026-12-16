@@ -407,7 +407,7 @@ assert_grep "… with the issue number from NUMBER or N" '${NUMBER:-${N:-}}' "$S
 refute_grep "step 5's JSON readers run isolated: no python3 -c without -I (idd-547-fix2)" "python3 -c 'import json" "$STEP5"
 # idd-547-fix2: run the step-5 block as written. In local mode a link-base error stops with its reason and
 # does not go on to print the failed-fetch message.
-mkdir -p "$WORK/ghok"; printf '#!/bin/sh\ncase "$1 $2" in "repo view") echo main ;; *) exit 1 ;; esac\n' > "$WORK/ghok/gh"
+mkdir -p "$WORK/ghok"; printf '#!/bin/sh\ncase "$1 $2" in "api repos/o/r") echo main ;; *) exit 1 ;; esac\n' > "$WORK/ghok/gh"
 python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o755)' "$WORK/ghok/gh"
 printf '%s\n' "$STEP5" | awk '/^```bash$/{b=1; next} b && /^```$/{exit} b' > "$WORK/step5.sh"
 S5OUT=$(cd "$WORK/lb3/repo" && env HOME="$WORK" CWD="$WORK/lb3/repo" NUMBER=14 GITHUB_REPO=o/r CLAUDE_PLUGIN_ROOT="$PLUGIN" \

@@ -16,9 +16,9 @@ description: "在雲端 session（例如 Claude Duet）照 issue-driven-developm
 | verify 乾淨就 squash-merge 並 `/idd-close`（Phase 5c） | 不做。等同 `--review`：開 PR 後回報，合併與結案由使用者決定 |
 | unattended 時留言、開 issue 都先做再回報 | 留言（Plan tier 的 plan 除外，它要先核准）、Current Status、dashboard、push、開 PR、verified tag：「先看清單」（在「停下來的地方」）一項都不成立時**直接做，做完再回報**做了什麼與怎麼復原。其餘照「停下來的地方」 |
 | `gh issue …`、`gh pr …`、`gh repo view`、GraphQL | 這裡都被拒絕，改用 `gh api` REST（見「REST 對照」） |
-| `gh-egress.sh` 貼留言 | 它的 create／comment／edit 走 `gh issue`，跑不了；`check` 需要 `markdown_it`。隱私檢查改照第 5 節做，再用 REST 貼 |
-| `close-stage.py` 的 run-state、`gate`、`next`、`run` | `gate` 與 `run` 用 GraphQL，跑不了。verify 判定直接跑 `verify-gate.py`；輪數自己數（最多 2 輪）。`close-stage.py pr-check` 可以跑 |
-| rest mode（不帶 issue 號）、`check-existing-work.sh`、`idd-worktree.sh` | `rest-queue.py` 等用 GraphQL 或 `gh pr list`，跑不了。請使用者指名 issue；已有的 PR 與 branch 用 REST 查 |
+| `gh-egress.sh` 貼留言 | 它走 REST（#416），但需要 `markdown_it`，這裡沒有裝。隱私檢查改照第 5 節做，再用 REST 貼 |
+| `close-stage.py` 的 run-state、`gate`、`next`、`run` | `run` 在雲端 session 一律拒絕，`gate` 要有 plugin 那條流程記下的 run-state。這裡沒有，所以 verify 判定直接跑 `verify-gate.py`；輪數自己數（最多 2 輪）。`close-stage.py pr-check` 可以跑 |
+| rest mode（不帶 issue 號）、`check-existing-work.sh`、`idd-worktree.sh` | rest mode 在雲端 session 一律拒絕（它會合併與結案），請使用者指名 issue。已有的 PR 與 branch 照第 1 節第 4 步查：它不把別人 PR 的文字印出來 |
 | verify：5 個 Claude reviewer 加 Codex | 沒有 Codex。只派 5 個 Agent，報告裡寫明沒有 cross-model 那一席 |
 | Spectra tier、每張 issue 的 spec change（#480） | 沒有 Spectra（macOS 才裝得起來）。見第 3 節的「規格」 |
 | superpowers、ralph-loop 的 pre-flight | 這裡沒有 plugin。跳過檢查，TDD 自己照 `idd-implement` 寫的順序做 |

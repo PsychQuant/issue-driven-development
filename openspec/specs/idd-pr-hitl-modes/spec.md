@@ -14,14 +14,18 @@ Resolution precedence (first match wins):
 
 1. `--in-chain` flag → `(direct-commit, unattended)` — chain context tuple introduced for `/idd-all-chain` recursive invocations
 2. `--pr` flag → `(PR, unattended)`
-3. `--no-pr` flag → `(direct-commit, attended)`
+3. `--no-pr` flag → `(direct-commit, attended)`; in a Claude Code cloud session (capability `cloud-session-runtime`) it does not count, the cloud rule below applies, and the notice says that it was overridden
 4. Fork detected (`gh repo view --json isFork` returns true) → `(PR, unattended)` regardless of config
 5. `pr_policy: always` → `(PR, unattended)`
 6. `pr_policy: never` → `(direct-commit, attended)`
 7. `pr_policy: ask` (explicitly set) → `AskUserQuestion`; first answer locks the tuple for the invocation. In rest mode (capability `idd-all-rest`) the question is asked once, before the run starts, and only offers to start the run on the PR path
 8. `pr_policy` absent (no config file, or field missing) → `(PR, unattended)` — v2.40.0 backward-compat default; protects existing `/loop` automation callers from interactive hang
 
+A Claude Code cloud session is looked at between steps 3 and 4: it resolves to `(PR, attended)` when a person attends it and to `(PR, unattended)` otherwise, whatever the repository and `pr_policy` say, because a commit that was not pushed is lost with the container. The run then stops at verified as with `--review`.
+
 The resolved tuple MUST be printed as a one-line notice before any state-mutating action, e.g. `→ Path: direct-commit (attended) — pr_policy=never` or `→ Path: direct-commit (unattended) — flag=--in-chain`.
+
+In a Claude Code cloud session `--in-chain` MUST be refused, because its commits are not pushed.
 
 The `--in-chain` flag MUST NOT be combined with `--pr` or `--no-pr` in the same invocation. Combining them MUST cause `idd-all` to abort with a conflict error before Phase 0.3 universal pre-flight gates run.
 
@@ -86,50 +90,33 @@ When tuple is `(direct-commit, unattended)` resolved from `--in-chain`, `idd-all
 - **THEN** `idd-all` aborts with a conflict error message naming both flags and instructing the user to pick exactly one
 - **AND** does NOT proceed to Phase 0.3 universal pre-flight gates
 
-
-<!-- @trace
-source: add-idd-all-chain-skill
-updated: 2026-05-10
-code:
-  - .spectra.yaml
-  - .agents/skills/spectra-ingest/SKILL.md
-  - plugins/issue-driven-dev/scripts/manifest-append.sh
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/CLAUDE.md
-  - .agents/skills/spectra-archive/SKILL.md
-  - .agents/skills/spectra-audit/SKILL.md
-  - .agents/skills/spectra-apply/SKILL.md
-  - plugins/issue-driven-dev/.claude-plugin/plugin.json
-  - plugins/issue-driven-dev/references/spawn-manifest.md
-  - .agents/skills/spectra-commit/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
-  - plugins/issue-driven-dev/references/usecase-routing.md
-  - plugins/issue-driven-dev/skills/idd-plan/SKILL.md
-  - .agents/skills/spectra-discuss/SKILL.md
-  - .claude-plugin/marketplace.json
-  - .agents/skills/spectra-drift/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - docs/design-patterns/default-dilemma.md
-  - plugins/issue-driven-dev/references/chain-flow.md
-  - .agents/skills/spectra-debug/SKILL.md
-  - .agents/skills/spectra-propose/SKILL.md
-  - .agents/skills/spectra-ask/SKILL.md
-  - AGENTS.md
--->
-
 ##### Example: the skill asks once in rest mode and offers only the PR path
 
 - **GIVEN** `skills/idd-all/SKILL.md`
 - **WHEN** the preflight step of its rest section and its Step 0.5 are read
 - **THEN** the preflight step says that `pr_policy: ask` is asked once there, that the question is whether to start the run on the PR path, and that direct-commit is not offered; and Step 0.5 says that in rest mode the path is not resolved again for each issue
 
+##### Example: how a cloud session resolves the mode
+
+| `CLAUDE_CODE_REMOTE` | attended signal | flag | `pr_policy` | result |
+| --- | --- | --- | --- | --- |
+| `true` | `1` | none | `never` | `(PR, attended)` |
+| `true` | unset | none | `never` | `(PR, unattended)` |
+| `true` | `1` | none | `always` | `(PR, attended)` |
+| `true` | `1` | `--no-pr` | `always` | `(PR, attended)`, and the notice says that `--no-pr` was overridden |
+| `true` | `1` | `--pr` | `never` | `(PR, unattended)` |
+| `true` | `1` | `--in-chain` | `never` | stops |
+| unset | unset | `--no-pr` | `always` | `(direct-commit, attended)` |
+| unset | unset | `--in-chain` | `always` | `(direct-commit, unattended)` |
+
+- **GIVEN** the environment, flag and config of the row
+- **WHEN** the resolution block of Step 0.5 runs
+- **THEN** it ends with the result of the row
+
 ---
 ### Requirement: PR path preserves v2.40.0 behavior
 
-When the resolved path is `PR`, `idd-all` SHALL behave identically to v2.40.0 up to and including PR creation: enforce a feature branch off the default branch, pass an unattended hint to every sub-skill invocation, push the branch, and create a PR after verify PASS. After the PR is created, the run SHALL continue under the requirement "Clean verify leads to merge and close"; callers such as `/loop` automation therefore observe the issue closed, not left open at verified, unless the run carries `--review`, stops at a guardrail, or stops because its intent was not confirmed or someone else became involved (requirements "The close stage merges only runs whose intent was confirmed" and "The close stage stops when someone else became involved").
+When the resolved path is `PR`, `idd-all` SHALL behave identically to v2.40.0 up to and including PR creation: enforce a feature branch off the default branch, pass an unattended hint to every sub-skill invocation when the interaction is `unattended` (on the PR path it is `attended` only in a Claude Code cloud session that a person attends), push the branch, and create a PR after verify PASS. `idd-all` SHALL be the one that pushes and opens the pull request: it SHALL call `idd-implement`, directly or through `idd-plan`, with `--pr-by-caller`, and `idd-implement` SHALL then neither push nor open one, so that no pull request exists before verify and `pr-check` have run. After the PR is created, the run SHALL continue under the requirement "Clean verify leads to merge and close"; callers such as `/loop` automation therefore observe the issue closed, not left open at verified, unless the run carries `--review`, stops at a guardrail, or stops because its intent was not confirmed or someone else became involved (requirements "The close stage merges only runs whose intent was confirmed" and "The close stage stops when someone else became involved").
 
 #### Scenario: PR path enforces feature branch
 
@@ -149,7 +136,13 @@ When the resolved path is `PR`, `idd-all` SHALL behave identically to v2.40.0 up
 - **GIVEN** Phase 4 verify reports zero blocking findings
 - **AND** resolved path is `PR`
 - **WHEN** Phase 5 executes
-- **THEN** `idd-all` runs `git push -u origin <branch>` followed by `gh pr create` with body containing `Refs #<N>` and forbidding any `Closes` / `Fixes` / `Resolves` trailer
+- **THEN** `idd-all` runs `git push -u origin <branch>` and opens the pull request over REST (`POST repos/<owner>/<repo>/pulls`) with a body containing `Refs #<N>` and forbidding any `Closes` / `Fixes` / `Resolves` trailer
+
+##### Example: the pull request is opened by idd-all after verify
+
+- **GIVEN** a feature branch with commits and the Step 5.5 block of `idd-implement`
+- **WHEN** it runs with `PR_BY_CALLER` filled in as `yes`, which the skill does when its arguments hold `--pr-by-caller`
+- **THEN** it ends with 0, nothing is pushed and GitHub is not called; and `idd-all` and `idd-plan` name `--pr-by-caller` where they call `idd-implement`
 
 ---
 ### Requirement: Direct-commit path stays on current branch and skips PR

@@ -260,16 +260,19 @@ The check is signal-based, not state-based: if a PR ref exists, IDD assumes PR p
 | Resolved | `(path, interaction)` | When |
 |----------|----------------------|------|
 | `--pr` flag | `(PR, unattended)` | Explicit override; matches v2.40.0 default + `/loop` automation |
-| `--no-pr` flag | `(direct-commit, attended)` | Explicit HITL override |
+| `--no-pr` flag | `(direct-commit, attended)` | Explicit HITL override; overridden with a notice in a Claude Code cloud session |
+| Claude Code cloud session (#416) | `(PR, attended)` when `CLAUDE_CODE_SESSION_ATTENDED=1`, else `(PR, unattended)` | Before the fork probe and `pr_policy`; the run stops at verified as with `--review`. `--in-chain` is refused there |
 | Fork detected | `(PR, unattended)` | Always — overrides `pr_policy: never` |
 | `pr_policy: always` | `(PR, unattended)` | Config-driven |
 | `pr_policy: never` | `(direct-commit, attended)` | Config-driven HITL |
 | `pr_policy: ask` (explicitly set) | first answer locks both axes | Interactive prompt via `AskUserQuestion` (Claude tool) |
 | `pr_policy` absent (no config / field missing) | `(PR, unattended)` | v2.40.0 backward-compat default; `/loop` callers never hang |
 
-**Why "two axes from one source"**: a `(PR, attended)` mix would mean opening a PR but pausing on every sub-skill prompt — defeats automation. A `(direct-commit, unattended)` mix would mean fire-and-forget commits to whatever branch the user happened to be on — too dangerous. The two paired tuples cover the real-world use cases (`/loop` automation vs solo HITL); orthogonal flags would just multiply the failure modes. If a future use case demands a mixed tuple, an explicit `--attended/--unattended` flag can be added without restructuring this contract.
+**Why "two axes from one source"**: a `(PR, attended)` mix would mean opening a PR but pausing on every sub-skill prompt — defeats automation on a local machine, where no rule produces it. A `(direct-commit, unattended)` mix would mean fire-and-forget commits to whatever branch the user happened to be on — too dangerous. The two paired tuples cover the real-world use cases (`/loop` automation vs solo HITL); orthogonal flags would just multiply the failure modes. If a future use case demands a mixed tuple, an explicit `--attended/--unattended` flag can be added without restructuring this contract.
 
-**End of the run (#392)**: in both tuples, a clean verify gate leads to the close stage — `(PR, …)` squash-merges the PR after the CI, auto-close-trap and squash-message guardrails pass; `(direct-commit, …)` pushes only when the current branch is the default branch, after scanning the outgoing commits for close keywords — and then runs `/idd-close` with the `ORCHESTRATED BY /idd-all` directive. After it merged the PR, `(PR, …)` also deletes the run's branch, on the remote and in the clone, unless the run carries `--keep-branch` or the config sets `merged_branch: keep` (#644). `--review` and `--in-chain` stop at verified. Details: `skills/idd-all/SKILL.md` Phase 5c.
+**`(PR, attended)` in a cloud session (#416)**: the person is there (web or mobile) but the container is temporary, so the work has to leave it as a pushed branch and a pull request while the sub-skills keep asking. Both axes still come from one source, `scripts/lib/cloud-session.sh`; a missing attended signal means `unattended`, because the questions of an attended run never time out. Full contract: [`claude-code-remote-tools.md`](claude-code-remote-tools.md).
+
+**End of the run (#392)**: in both tuples, a clean verify gate leads to the close stage — `(PR, …)` squash-merges the PR after the CI, auto-close-trap and squash-message guardrails pass; `(direct-commit, …)` pushes only when the current branch is the default branch, after scanning the outgoing commits for close keywords — and then runs `/idd-close` with the `ORCHESTRATED BY /idd-all` directive. After it merged the PR, `(PR, …)` also deletes the run's branch, on the remote and in the clone, unless the run carries `--keep-branch` or the config sets `merged_branch: keep` (#644). `--review`, `--in-chain` and a Claude Code cloud session (#416) stop at verified. Details: `skills/idd-all/SKILL.md` Phase 5c.
 
 **Resolved-tuple notice**: `idd-all` MUST print one line before any state-mutating action, e.g. `→ Path: direct-commit (attended) — pr_policy=never`. The notice line cites the precedence reason (flag, fork, or config) so the user can see which gate fired.
 

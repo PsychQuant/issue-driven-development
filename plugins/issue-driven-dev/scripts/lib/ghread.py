@@ -15,6 +15,7 @@ import re
 import subprocess
 import time
 
+import cloudsession
 import rendered
 
 TEST = os.environ.get("IDD_CLOSE_STAGE_TEST") == "1"
@@ -96,10 +97,15 @@ def child_env(base=None):
     return {k: v for k, v in (os.environ if base is None else base).items() if k not in CHILD_ENV_DROPPED}
 
 
-def run_cmd(cmd, cwd=None):
+def run_cmd(cmd, cwd=None, stdin=None):
+    """Run one command: (exit code, stdout, stderr); Stop when it cannot be started. `stdin` is an open file, or None
+    to leave the process's own. In a cloud session a gh call that needs GraphQL is refused here, with the reason,
+    before it is sent (#416): GitHub answers it with a bare 403."""
+    if cmd[0] == GH and cloudsession.is_cloud() and cloudsession.needs_graphql(cmd[1:]):
+        raise Stop(f"gh {' '.join(cmd[1:3])}: {cloudsession.GRAPHQL}")
     try:
-        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                              env=child_env())
+        proc = subprocess.run(cmd, cwd=cwd, stdin=stdin, capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", env=child_env())
     except OSError as exc:
         raise Stop(f"could not run {cmd[0]}: {exc.strerror or exc}")
     return proc.returncode, proc.stdout, proc.stderr
@@ -162,11 +168,27 @@ def can_write(repo, login):
 
 
 def issue_comments(repo, n):
-    """The issue's comments, each with GitHub's own rendering (`body_html`)."""
+    """The issue's comments, each with GitHub's own rendering (`body_html`). In a cloud session each also says whether
+    it is hidden, as REST has it (#416; comment_hidden reads it)."""
+    hidden = ', hidden: (if has("minimized") then .minimized != null else "unknown" end)' if cloudsession.is_cloud() else ""
     return gh_paginated(f"repos/{repo}/issues/{n}/comments",
                         "[.[] | {id, node_id, html_url, login: .user.login, type: .user.type, assoc: .author_association, "
-                        "created_at, updated_at, body, body_html}]",
+                        f"created_at, updated_at, body, body_html{hidden}}}]",
                         f"the comments of #{n}", accept="application/vnd.github.full+json")
+
+
+def comment_hidden(comment):
+    """Whether a comment of issue_comments is hidden on GitHub. Locally GraphQL says it (isMinimized). A cloud session
+    has no GraphQL: there the comment itself carries what REST said (`minimized`: null, or why it was hidden), and an
+    answer without that field stops."""
+    if cloudsession.is_cloud():
+        if not isinstance(comment.get("hidden"), bool):
+            raise Stop("could not tell whether the verify report is hidden (GitHub's REST answer has no `minimized` field)")
+        return comment["hidden"]
+    q = "query($id:ID!){node(id:$id){... on IssueComment{isMinimized}}}"
+    node = (gh_json(["api", "graphql", "-f", f"query={q}", "-f", f"id={comment['node_id']}"],
+                    "whether the verify report is hidden").get("data") or {}).get("node") or {}
+    return bool(node.get("isMinimized"))
 
 
 def issue_view(repo, n):

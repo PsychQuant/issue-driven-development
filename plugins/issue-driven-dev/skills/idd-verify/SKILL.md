@@ -29,6 +29,8 @@ allowed-tools:
 
 # /idd-verify — 驗證實作
 
+> **Cloud session（#416）**：在 Claude Code 雲端 session（`CLAUDE_CODE_REMOTE=true`）裡，GitHub GraphQL 被封鎖：本 skill 的 `gh issue|pr|label|repo` porcelain 與 `gh auth status` 依 [`references/claude-code-remote-tools.md`](../../references/claude-code-remote-tools.md) 改走 REST（讀取用 `scripts/lib/gh-rest.sh`，issue 寫入仍經 `scripts/gh-egress.sh`）。
+
 6 個獨立 AI 交叉驗證。Claude 修、獨立 AI 群驗。
 
 ## 核心原則
@@ -188,6 +190,13 @@ esac
 # 共通前置（Tier 1/2 都需要）
 write $DIFF 到 temp 檔 $DIFF_FILE   # 大 diff 不塞 inline args (Workflow tool 會把 args JSON-stringify；兩個引擎都防禦性 parse 並支援 diffFile 讓 agents 用 file-read tool 讀)
 
+# ── 雲端 session：只有 Claude（#416）──
+# Claude Code 雲端 container 沒有 Codex 的憑證與 executable：codex leg 一定失敗，fail-closed 會把它合成 integrity
+# finding。所以派發前就不跑它，並在報告寫明；少了 Codex 本身不是 blocking finding。
+. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh"
+if idd_is_cloud_session; then CODEX_ENABLED=false; CODEX_SKIP_NOTE="Codex leg not run — cloud session (degraded: Claude-only)"
+else CODEX_ENABLED=true; CODEX_SKIP_NOTE=""; fi
+
 # ── codex 通道依賴解析（#264：完全依賴，superpowers 形狀 — vendored codex-call 已刪除）──
 # executable 歸 pai（design D3 分工）：PAI_DIR 前置先解析，engine 路徑與 codex-call 路徑兩用。
 PAI_DIR=$(ls -d ~/.claude/plugins/cache/parallel-ai-agents/parallel-ai-agents/*/ 2>/dev/null | grep -E '/[0-9]+\.[0-9]+\.[0-9]+/$' | sort -V | tail -1)   # semver 目錄才參賽（防 latest/current 誤入版本比較）
@@ -196,6 +205,8 @@ PAI_CODEX_CALL="${PAI_DIR}bin/codex-call"   # 取代舊 vendored copy（divergen
 
 # 治理歸 codex-pro（EXTERNAL-CONSUMER CONTRACT：references/profile-contract.md + defaults.json）——
 # IDD pin 契約不 pin 值：樹內零 model 字面，換代只動 codex-pro 一處。
+# CODEX_ENABLED=false（雲端，#416）時跳過以下到「# （Tier 2 manual fan-out 消費」為止的治理解析，含 fail-fast abort；
+# CODEX_MODEL／CODEX_EFFORT／CODEX_MAX_TIME 留空。
 MIN_CODEX_PRO="0.7.0"   # defaults.json + profile-contract 起點（codex-pro#7）
 CP_DIR=$(ls -d ~/.claude/plugins/cache/codex-pro/codex-pro/*/ 2>/dev/null | grep -E '/[0-9]+\.[0-9]+\.[0-9]+/$' | sort -V | tail -1)
 CP_VER=$(basename "$CP_DIR" 2>/dev/null)
@@ -688,7 +699,7 @@ PAI_ENGINE="${PAI_DIR}workflows/ensemble-workflow.js"
                               daFocus: "adversarially refute the other reviewers' judgments: hunt for defects where they passed, false positives in their findings, and requirements-coverage claims the diff does not actually satisfy." + $DA_FOCUS_SUFFIX,
                               contextBlock: $CONTEXT_BLOCK,
                               diffFile: $DIFF_FILE,
-                              codexEnabled, codexCallPath: $PAI_CODEX_CALL,
+                              codexEnabled: $CODEX_ENABLED, codexCallPath: $PAI_CODEX_CALL,   # JSON boolean，不是字串：pai 用 !! 判斷，字串 "false" 會把 Codex 打開（#416）
                               codexModel: $CODEX_MODEL, codexEffort: $CODEX_EFFORT,   # #264：codex-pro 治理值（pai 2.19.0 契約 args）
                               agentModel: $AGENT_MODEL})   # = Step 2 前解析的 IDD_AGENT_MODEL 值（#205）；pai 端顯式非法值派發前 throw
     BACKEND_DESC="pai-ensemble ${PAI_VER} (canonical #207) — 4 IDD lenses + DA + Codex (gpt-5.x)"
@@ -703,6 +714,9 @@ PAI_ENGINE="${PAI_DIR}workflows/ensemble-workflow.js"
     findings = Step 2 manual fan-out
     BACKEND_DESC="manual fan-out (4 lens Agents + sequenced DA, model: ${AGENT_MODEL}, file-based output) + Codex (gpt-5.x, run_in_background)"
     印一行 notice: "→ verify backend: manual fan-out"
+
+# 雲端（#416）：Engine 行不寫 Codex，改寫它沒有跑
+若 [ -n "$CODEX_SKIP_NOTE" ]: BACKEND_DESC="${BACKEND_DESC% + Codex*} — ${CODEX_SKIP_NOTE}"
 ```
 
 **customLenses focus 字面即 Implementation Contract**（#219 後 vendored 引擎已刪，contract 固定於本檔）；lens 鍵沿用 IDD 命名，pai harness 強制 attribution，master report 的 Source 欄零改動。canonical tier 的 Engine 行揭露 `pai-ensemble <ver> (model: <stats.dispatchModel>)`。
@@ -738,7 +752,7 @@ TaskCreate(name="get_diff_and_issue", description="依 input source 取 diff（g
 TaskCreate(name="check_attachments", description="確認 .claude/.idd/attachments/issue-NNN/ 存在,把 attachment 路徑塞進 reviewer agent prompt 作為 source-of-truth context。manifest 缺漏 → 警告繼續(reviewer 仍跑,但 verification 完整度受限)。依 rules/process-attachments.md。")
 TaskCreate(name="collect_external_writes", description="#315: 用 REST --paginate 抓每個 refd issue 的**全部** comment **以及 issue body**(`Linked-Context Siblings Filed` 是 PATCH 進 body 的,只掃 comment 會讓那一類永遠回報 UNKNOWN),掃 $EW_SECTIONS 列出的 audit-trail heading(它們散在不同 comment 裡),組成 $EW_BLOCK。**不要**用 gh issue view --json comments —— 那是只回最舊 100 則的 connection,而要找的紀錄通常較新。$EW_BLOCK 兩個 backend 共用(Tier 1 併進 CONTEXT_BLOCK、manual fan-out 進每個 prompt + codex --instructions)。**沒有紀錄時報 UNKNOWN,不報「沒有外部寫入」** —— 漏跑的 sweep 與跑了沒找到的 sweep 痕跡一樣")
 TaskCreate(name="resolve_dispatch_model", description="解析 $AGENT_MODEL — IDD_AGENT_MODEL 未設 → opus；非法值 → abort with usage error（#205；兩個 backend 共用，Workflow args 傳 agentModel、manual 模板填 model）；#264 同步解析 codex 治理（check-plugin-presence.sh codex-pro codex-pro → CP defaults.json + profile.yaml 兩層 → CODEX_MODEL/EFFORT/MAX_TIME，缺席 fail-fast）")
-TaskCreate(name="launch_parallel_reviewers", description="第一波 5 個 tool calls 同一 message: 4 lens Agent(subagent_type=general-purpose, model=$AGENT_MODEL) for requirements/logic/security/regression + 1 Bash codex(run_in_background:true)；DA 不在此波（#130 sequenced）。prompt 引用 attachment 路徑 + 強制 file-output rule (per #52)")
+TaskCreate(name="launch_parallel_reviewers", description="第一波 5 個 tool calls 同一 message: 4 lens Agent(subagent_type=general-purpose, model=$AGENT_MODEL) for requirements/logic/security/regression + 1 Bash codex(run_in_background:true；雲端 CODEX_ENABLED=false 時不派，第一波 4 個，#416)；DA 不在此波（#130 sequenced）。prompt 引用 attachment 路徑 + 強制 file-output rule (per #52)")
 TaskCreate(name="spawn_sequenced_da", description="#130: 4 份 lens findings 檔全部就緒（non-empty）後，coordinator 序列 spawn Devil's Advocate（model=$AGENT_MODEL，prompt 直附 4 檔路徑，無 polling）")
 TaskCreate(name="wait_for_claude_agents", description="4 lens Agent calls return 後逐檔檢查 4 個 lens findings 檔 non-empty（下方鐵律的 findings-presence 迴圈：每個路徑各自 [ -s ]，不用 findings_*.md glob — zsh 對沒有 match 的 glob 會中止整條命令，#328；DA 檔在 sequenced spawn 後另計）;缺者進 Step 2.5 Recovery Protocol")
 TaskCreate(name="recovery_protocol", description="Step 2.5 (NEW per #52): 缺 findings 檔者 SendMessage retry with FULL context re-paste(不假設 context 倖存 idle/wake);二次 idle → coordinator self-review for that role + 在 master report 標 process gap")
@@ -1241,6 +1255,8 @@ If you receive a later SendMessage with the same prompt re-pasted, treat as retr
 
 #### 2b. Codex（背景執行，via vendored `codex-call` HTTP wrapper，#147）
 
+> **雲端 session（#416）**：`CODEX_ENABLED=false` 時不執行本步，等待清單（`findings-presence` 迴圈）印出的 `MISSING  codex.md` 是正常的，`wait_for_codex` 直接標完成。報告的 `### Engine` 行寫 `Codex leg not run — cloud session (degraded: Claude-only)`，`R / T reviewers completed` 的 T 只算派出的 Claude reviewer，並在 `### Process Gaps` 寫一行 `- codex: Codex leg not run — cloud session (degraded: Claude-only)`（這一行讓 close stage 把報告當成降級跑的，日後在本機也不會只憑它自動 merge）。少了 Codex 本身不是 finding。
+
 透過 pai 的 `codex-call`（`$PAI_CODEX_CALL`；HTTP，非 `codex exec` subprocess → 無 pipe hang）執行 review，model/effort 帶共通前置解析的 codex-pro 治理值（#264）。**注意語意差異**：`codex exec --full-auto` 是 agentic（codex 自己讀 working-tree diff）；`codex-call` 是單次 completion（非 agentic），所以 diff 必須**顯式**用 `--prompt-file` 餵進去 —— 用 Step 1 已寫好的 `"$VERIFY_DIR/diff.patch"`，review 框架放 `--instructions`：
 
 ```bash
@@ -1629,6 +1645,8 @@ for N in $ISSUE_NUMBERS; do                                # cluster: tag each r
 done
 ```
 
+**雲端 session（#416）**：proxy 不接受推 tag，也不接受 `POST repos/…/git/refs`，所以這裡一定走 graceful-skip，tag 只留在 container 裡。要 verified tag 就在本機補打，不要找別的 API 繞過。
+
 **鐵律 — graceful-skip，never abort**：同 baseline —— tag/push 失敗只 warn，絕不 abort verify（結果已 post，tag 是附加便利）。**Aggregate PASS 是唯一觸發條件**；FAIL run 不留 verified tag，避免把未過的 code 標成「已驗證」。cluster mode（多 `#N`）每個 issue 各打自己的 `idd-{N}-verified`。
 
 ### Step 5: 後續動作
@@ -1798,6 +1816,12 @@ Full integration contract: [`references/agent-routing.md`](../../references/agen
 只用 Codex，不開 team。適合小改動：
 
 ```bash
+# 雲端 session 沒有 Codex（#416），而這個 engine 只有 Codex：說明後停下
+. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh"
+if idd_is_cloud_session; then
+  echo "✗ --engine codex needs Codex, which a Claude Code cloud session does not have — use the default engine (Claude-only there), or run this from a local session" >&2
+  exit 1
+fi
 # codex-call 是單次 completion（非 agentic）→ 顯式把 diff 餵進去
 QUICK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/idd-quick-XXXXXX")
 git diff > "$QUICK_DIR/diff.patch"

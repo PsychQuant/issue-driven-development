@@ -106,7 +106,7 @@ mkrec() {
 import json, sys
 path, login, assoc, body = sys.argv[1:]
 json.dump({"body": body, "user": {"login": login}, "author_association": assoc,
-           "html_url": "https://github.com/o/r/x"}, open(path, "w"))
+           "html_url": "https://github.com/o/r/issues/1"}, open(path, "w"))
 PY
 }
 body_of() { python3 -c 'import json,sys;sys.stdout.write(json.load(open(sys.argv[1]))["body"])' "$FAKE_GH_STORE/$1"; }
@@ -538,7 +538,7 @@ mkrec_in() {
 import json, sys
 path, login, issue, body = sys.argv[1:]
 json.dump({"body": body, "user": {"login": login}, "author_association": "MEMBER",
-           "html_url": "https://github.com/o/r/x", "issue_url": f"https://api.github.com/repos/o/r/issues/{issue}"},
+           "html_url": "https://github.com/o/r/issues/1", "issue_url": f"https://api.github.com/repos/o/r/issues/{issue}"},
           open(path, "w"))
 PY
 }
@@ -692,7 +692,7 @@ h a10ef finish --run "$RUN"
 python3 - "$FAKE_GH_STORE/comment-255.json" <<'PY'
 import json, sys
 json.dump({"body": "line one\x0cstill one\nlast", "user": {"login": "kiki830621"}, "author_association": "MEMBER",
-           "html_url": "https://github.com/o/r/x"}, open(sys.argv[1], "w"))
+           "html_url": "https://github.com/o/r/issues/1"}, open(sys.argv[1], "w"))
 PY
 start a10f comment:255 --append --body-file "$WORK/fix.md" --reason r
 h a10fp prepare --run "$RUN" --target comment:255
@@ -752,7 +752,7 @@ assert_output_grep "/PRIVATE/ETC is a system path" "refuses sensitive system pat
 python3 - "$FAKE_GH_STORE/comment-261.json" <<'PY'
 import json, sys
 json.dump({"body": "x\ry\n", "user": {"login": "kiki830621"}, "author_association": "MEMBER",
-           "html_url": "https://github.com/o/r/x"}, open(sys.argv[1], "w"))
+           "html_url": "https://github.com/o/r/issues/1"}, open(sys.argv[1], "w"))
 PY
 start a11g comment:261 --append --body-file "$WORK/fix.md" --reason r
 h a11gp prepare --run "$RUN" --target comment:261

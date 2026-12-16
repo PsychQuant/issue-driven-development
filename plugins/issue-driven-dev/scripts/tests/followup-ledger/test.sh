@@ -139,17 +139,19 @@ assert_eq "apply · hostile title: read returns it unchanged" '"drop --> and <b>
 # spec-example: verify-followup-ledger / a title that looks like a mention
 # The file goes through the real gh-egress.sh, with a gh on PATH that only prints how it was called.
 mkdir -p "$T/bin"
-printf '#!/bin/bash\nprintf "GH-CALLED"; printf " [%%s]" "$@"; echo\n' > "$T/bin/gh"
+printf '#!/bin/bash\n{ printf "GH-CALLED"; printf " [%%s]" "$@"; echo; } >> "%s"\necho "https://github.com/$(echo "$2" | cut -d/ -f2,3)/issues/42"\n' "$T/gh.log" > "$T/bin/gh"
 chmod +x "$T/bin/gh"
 EGRESS="$PLUGIN/scripts/gh-egress.sh"
 apply "$T/empty.json" 7724000001 '{"matched": [], "new": [{"key": "k1", "severity": "LOW", "title": "uses `@State` and @MainActor", "issue": 803, "outcome": "filed"}], "bypass": null}'
 cp "$T/out.md" "$T/mention.md" 2>/dev/null
 SENT=$(PATH="$T/bin:$PATH" bash "$EGRESS" comment 42 --repo "$REPO" --body-file "$T/mention.md" --scrub-attested warn 2>&1); rc=$?
+SENT="$SENT $(cat "$T/gh.log" 2>/dev/null)"
 assert_exit "egress · a title like a mention: comment exits" 0 "$rc"
-assert_grep "egress · a title like a mention: comment reaches gh" 'GH-CALLED [issue] [comment] [42]' "$SENT"
+assert_grep "egress · a title like a mention: comment reaches gh" 'GH-CALLED [api] [repos/octo/demo/issues/42/comments] [-X] [POST]' "$SENT"
 SENT=$(PATH="$T/bin:$PATH" bash "$EGRESS" edit-comment 555 --repo "$REPO" --body-file "$T/mention.md" --scrub-attested warn 2>&1); rc=$?
+SENT="$SENT $(cat "$T/gh.log" 2>/dev/null)"
 assert_exit "egress · a title like a mention: edit-comment exits" 0 "$rc"
-assert_grep "egress · a title like a mention: edit-comment reaches gh" 'GH-CALLED [api] [repos/octo/demo/issues/comments/555]' "$SENT"
+assert_grep "egress · a title like a mention: edit-comment reaches gh" 'GH-CALLED [api] [repos/octo/demo/issues/comments/555] [-X] [PATCH]' "$SENT"
 assert_eq "apply · a title like a mention: no @ in the file" 0 "$(grep -c '@' "$T/mention.md")"
 mkc "$T/mention.json" 30 alice OWNER 2026-12-03T00:00:00Z "$T/mention.md"
 assert_eq "apply · a title like a mention: read returns it unchanged" '"uses `@State` and @MainActor"' \

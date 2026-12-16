@@ -9,7 +9,7 @@
 ## 1. Preflight（建立任何東西之前）
 
 ```bash
-PERM=$(gh repo view "$GITHUB_REPO" --json viewerPermission -q .viewerPermission 2>/dev/null)
+PERM=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/lib/gh-rest.sh" repo-view --repo "$GITHUB_REPO" --json viewerPermission 2>/dev/null | jq -r '.viewerPermission // ""' 2>/dev/null)
 case "$PERM" in
   WRITE|MAINTAIN|ADMIN) CAN_WRITE=yes ;;
   READ|TRIAGE|NONE) CAN_WRITE=no ;;
@@ -157,7 +157,7 @@ elif [ "$LB_STATUS" = remote ]; then
   # Only a repository that has a remote is fetched: without one, git would read a local path named origin.
   LB_HAS_REMOTE=$(printf '%s' "$LB" | python3 -I -c 'import json,sys; print(json.loads(sys.stdin.read() or "{}").get("has_remote") is True)' 2>/dev/null)
   if [ "$LB_HAS_REMOTE" = True ]; then
-    DEFAULT_BRANCH=$(gh repo view "$GITHUB_REPO" --json defaultBranchRef -q .defaultBranchRef.name 2>/dev/null) || DEFAULT_BRANCH=""
+    DEFAULT_BRANCH=$(gh api "repos/$GITHUB_REPO" --jq .default_branch 2>/dev/null) || DEFAULT_BRANCH=""
     if [ -n "$DEFAULT_BRANCH" ] && git -C "$CWD" fetch -q origin -- "$DEFAULT_BRANCH" 2>/dev/null; then
       SPEC_BASE=$(git -C "$CWD" merge-base HEAD FETCH_HEAD 2>/dev/null)
     fi
@@ -174,7 +174,7 @@ fi
 if [ -n "$SPEC_BASE" ]; then
   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" links --base "$SPEC_BASE" --cwd "$CWD"
 elif [ "$LB_STATUS" = remote ] && [ "${LB_HAS_REMOTE:-}" = True ]; then
-  echo "✗ spec close-out: cannot find where this branch left the default branch (gh repo view, git fetch or git merge-base failed)$(printf '%s' "$LB" | python3 -I -c 'import json,sys
+  echo "✗ spec close-out: cannot find where this branch left the default branch (reading the default branch from GitHub, git fetch or git merge-base failed)$(printf '%s' "$LB" | python3 -I -c 'import json,sys
 try: r = json.loads(sys.stdin.read()).get("reason", "")
 except Exception: r = ""
 print("; link-base: " + r if r else "")' 2>/dev/null); stopping" >&2

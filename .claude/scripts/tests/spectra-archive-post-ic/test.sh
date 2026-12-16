@@ -64,10 +64,17 @@ case "$1 $2" in
         [ "${GH_STUB_REPO:-ADMIN/false}" = fail ] && exit 1
         printf '%s\n' "${GH_STUB_REPO:-ADMIN/false}" ;;
     esac ;;
+  "api "repos/*/issues/*/comments)   # how gh-egress.sh posts a comment: {"body": …} on stdin (#416)
+    [ "${GH_STUB_POST_FAIL:-0}" = 1 ] && { echo "gh: Could not resolve to an issue (HTTP 422)" >&2; exit 1; }
+    jq -j .body > "${GH_STUB_BODY:-/dev/null}"
+    n=${2%/comments}; printf 'https://github.com/test/repo/issues/%s#issuecomment-1\n' "${n##*/}" ;;
   "api "repos/*/issues/*)
     n=${2##*/}
     [ "${GH_STUB_API_FAIL:-0}" = 1 ] && { echo "Get \"https://api.github.com/$2\": dial tcp: connection refused" >&2; exit 1; }
     case " ${GH_STUB_MISSING:-} " in *" $n "*) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;; esac
+    case "$*" in *".html_url + "*)   # gh-egress.sh reads its target before it writes (#416)
+      printf 'https://github.com/test/repo/issues/%s' "$n"
+      case " ${GH_STUB_PRS:-} " in *" $n "*) echo " pull" ;; *) echo ;; esac; exit 0 ;; esac
     case " ${GH_STUB_PRS:-} " in *" $n "*) echo pr ;; *) echo issue ;; esac ;;
   "api "repos/*)
     [ "${GH_STUB_REPO_HIDDEN:-0}" = 1 ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
@@ -78,14 +85,6 @@ case "$1 $2" in
       *" title "*) printf '%s\n' "${GH_STUB_TITLE:-stub title}" ;;
       *" comments "*) printf '%s\n' "${GH_STUB_COMMENTS:-}" ;;
     esac ;;
-  "issue comment")
-    [ "${GH_STUB_POST_FAIL:-0}" = 1 ] && { echo "GraphQL: Could not resolve to an issue" >&2; exit 1; }
-    n=$3
-    while [ $# -gt 0 ]; do
-      [ "$1" = --body-file ] && cp "$2" "${GH_STUB_BODY:-/dev/null}"
-      shift
-    done
-    printf 'https://github.com/test/repo/issues/%s#issuecomment-1\n' "$n" ;;
 esac
 STUB
 chmod +x "$SCN/bin/gh"
@@ -252,7 +251,7 @@ review_then_post() {   # review_then_post <cwd> <args...> --scrub-attested L: th
   run_post "$dir" "$@" "${named[@]}"
 }
 outcome_starts() { [[ "$OUT" == "$1"* ]]; }
-posted() { grep -q '^issue comment' "$SCN/gh.log"; }
+posted() { grep -qE '^api repos/[^ ]+/issues/[0-9]+/comments -X POST ' "$SCN/gh.log"; }
 
 # A change that was archived and committed: tracker #7, tasks in place.
 R1="$SCN/r1"
@@ -301,7 +300,7 @@ scenario bad-attestation-usage-error "$([ "$RC" = 2 ] && ! posted; echo $?)"
 review_then_post "$R1" --change-name demo --archive-dir "$R1/$A1" --gh-repo test/repo --scrub-attested warn
 scenario egress-posts-url "$([ "$OUT" = 'https://github.com/test/repo/issues/7#issuecomment-1' ] && [ "$RC" = 0 ]; echo $?)"
 scenario egress-sends-relative-body "$(grep -qF "$A1/" "$SCN/body.md" && ! grep -qF "$SCN" "$SCN/body.md"; echo $?)"
-scenario egress-drops-attestation "$(grep -q '^issue comment 7 --repo test/repo' "$SCN/gh.log" && ! grep -q 'scrub-attested' "$SCN/gh.log"; echo $?)"
+scenario egress-drops-attestation "$(grep -q '^api repos/test/repo/issues/7/comments -X POST ' "$SCN/gh.log" && ! grep -q 'scrub-attested' "$SCN/gh.log"; echo $?)"
 
 # 6. The gate refuses: nothing is posted and the outcome says why.
 review_then_post "$R1" --change-name demo --archive-dir "$R1/$A1" --gh-repo test/repo --scrub-attested warn --spec-deltas '/Users/someone/private'

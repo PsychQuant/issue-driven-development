@@ -16,6 +16,8 @@ allowed-tools:
 
 # /idd-plan — Plan-mode 實作
 
+> **Cloud session（#416）**：在 Claude Code 雲端 session（`CLAUDE_CODE_REMOTE=true`）裡，GitHub GraphQL 被封鎖：本 skill 的 `gh issue|pr|label|repo` porcelain 與 `gh auth status` 依 [`references/claude-code-remote-tools.md`](../../references/claude-code-remote-tools.md) 改走 REST（讀取用 `scripts/lib/gh-rest.sh`，issue 寫入仍經 `scripts/gh-egress.sh`）。
+
 「**Think before leap, but no spec contract**」的 IDD 路徑。在 TDD execution 之前插入 `EnterPlanMode` approval gate — 使用者在 plan-mode UI 看完整 Implementation Plan，approve 後才執行任何 stateful tool。
 
 ## 核心原則
@@ -102,7 +104,7 @@ print(ds[-1]["body"] if ds else "")') \
     || { echo "FATAL: gate #$NUMBER: comment fold failed — gate not evaluated" >&2; exit 1; }
 
 # 2. 另外兩個訊號：labels，與 body 的 ### Blocking（經 helper 讀；idd-update 的 `- (none)` placeholder 算空）
-ISSUE_JSON=$(gh issue view "$NUMBER" --repo "$GITHUB_REPO" --json labels,body) \
+ISSUE_JSON=$(gh api "repos/$GITHUB_REPO/issues/$NUMBER" --jq '{labels: [.labels[] | {name}], body}') \
     || { echo "FATAL: gate #$NUMBER: issue fetch failed — gate not evaluated" >&2; exit 1; }
 HAS_PARKING=$(jq -r 'if any(.labels[]; .name == "parking-lot") then "yes" else "no" end' <<<"$ISSUE_JSON")
 BLOCK_LINE=$(idd_blocking_section "$(jq -r '.body // ""' <<<"$ISSUE_JSON")")
@@ -292,7 +294,7 @@ Skill(skill="issue-driven-dev:idd-implement", args="#NNN")                      
 Skill(skill="issue-driven-dev:idd-implement", args="#NNN --spec-change <名稱>")     # 要寫規格時（#480）
 ```
 
-本 skill 是帶 `--cwd` 被呼叫的話（#389），兩種寫法的 args 都再加上 `--cwd $CWD`（例：`args="#NNN --cwd $CWD"`），讓 idd-implement 在同一個 local clone 上建 branch 與 commit；不帶的話它會落在 session cwd。
+本 skill 是帶 `--cwd` 被呼叫的話（#389），兩種寫法的 args 都再加上 `--cwd $CWD`（例：`args="#NNN --cwd $CWD"`），讓 idd-implement 在同一個 local clone 上建 branch 與 commit；不帶的話它會落在 session cwd。本 skill 的 args 帶 `--pr --pr-by-caller`（`/idd-all` 的 PR path，#416）時也原樣轉給 idd-implement：PR 由 idd-all 在 verify 之後開，idd-implement 不先開一個。
 
 idd-implement 會偵測到 issue 已有 `## Implementation Plan` comment（Step 2 post 的），不另貼 plan：要寫規格時在它的 Step 2 用核准的名稱以輕量形式 propose，propose 完把 change 的 tasks 另貼成一則 `## Spec tasks (change <名稱>)` 留言，這則核准過的 Implementation Plan 一個字都不改（#499）；有 change 時 Step 2.5 只略過 TaskList（進度記在 `tasks.md`）；不寫規格時照舊在 Step 2.5 bootstrap TaskList。之後進 Step 3 TDD loop。
 

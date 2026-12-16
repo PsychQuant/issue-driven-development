@@ -1,0 +1,25 @@
+## 1. The cloud session capability
+
+- [x] 1.1 Requirement "Two environment variables say what a cloud session is", Example "which values mean a cloud session" (marker spec-example: cloud-session-runtime / which values mean a cloud session in plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh). Verified by that suite.
+- [x] 1.2 Requirement "Issue writes pass the gates and leave over REST", Example "what the gates see is what is sent" (marker spec-example: cloud-session-runtime / what the gates see is what is sent in plugins/issue-driven-dev/scripts/tests/gh-egress/test.sh). Verified by that suite.
+- [x] 1.3 Requirement "Scripts read GitHub with one REST helper", Example "REST answers in the shape of gh --json" (marker spec-example: cloud-session-runtime / REST answers in the shape of gh --json in plugins/issue-driven-dev/scripts/tests/gh-rest/test.sh). Verified by that suite.
+- [x] 1.4 Requirement "Nothing on the path of a cloud run needs GraphQL", Example "every script of the path answers over REST" (marker spec-example: cloud-session-runtime / every script of the path answers over REST in plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh). Verified by that suite.
+- [x] 1.5 Requirement "Nothing on the path of a cloud run needs GraphQL", Example "a hidden verify report does not read clean" (marker spec-example: cloud-session-runtime / a hidden verify report does not read clean in plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh). Verified by that suite.
+- [x] 1.6 Requirement "Nothing on the path of a cloud run needs GraphQL", Example "the skills and the reference agree" (marker spec-example: cloud-session-runtime / the skills and the reference agree in plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh). Verified by that suite.
+- [x] 1.7 Requirement "A cloud run ends at verified", Example "a cloud run is recorded with review and cannot merge" (marker spec-example: cloud-session-runtime / a cloud run is recorded with review and cannot merge in plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh). Verified by that suite.
+- [x] 1.8 Requirement "A cloud run ends at verified", Example "a cloud run ends with an open pull request at verified" (marker spec-example: cloud-session-runtime / a cloud run ends with an open pull request at verified in plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh). Verified by that suite.
+- [x] 1.9 Requirement "What a cloud session cannot run is refused at the start", Example "rest mode and --in-chain are refused at the first step" (marker spec-example: cloud-session-runtime / rest mode and --in-chain are refused at the first step in plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh). Verified by that suite.
+- [x] 1.10 Requirement "What a cloud session cannot run is refused at the start", Example "Discussions are refused before any request" (marker spec-example: cloud-session-runtime / Discussions are refused before any request in plugins/issue-driven-dev/scripts/tests/discussion-reader/test_reader.py). Verified by that suite.
+- [x] 1.11 Requirement "A lost answer stops a cloud run", Example "a step that lost its state or GitHub's answer stops" (marker spec-example: cloud-session-runtime / a step that lost its state or GitHub's answer stops in plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh). Verified by that suite.
+- [x] 1.12 Requirement "A lost answer stops a cloud run", Example "without Spectra the run stops with the contract's message" (marker spec-example: cloud-session-runtime / without Spectra the run stops with the contract's message in plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh). Verified by that suite.
+- [x] 1.13 Requirement "Verify in a cloud session is Claude-only and says so", Example "the report of a cloud verify names the missing leg" (marker spec-example: cloud-session-runtime / the report of a cloud verify names the missing leg in plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh). Verified by that suite.
+
+## 2. The mode of a cloud run and who opens the pull request
+
+- [x] 2.1 Requirement "Mode resolution from pr_policy and flags", Example "how a cloud session resolves the mode" (marker spec-example: idd-pr-hitl-modes / how a cloud session resolves the mode in plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh). Verified by the cloud-session suite.
+- [x] 2.2 Requirement "PR path preserves v2.40.0 behavior", Example "the pull request is opened by idd-all after verify" (marker spec-example: idd-pr-hitl-modes / the pull request is opened by idd-all after verify in plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh). Verified by the cloud-session suite.
+
+## 3. Text
+
+- [x] 3.1 The runtime notes of the thirteen skills, references/claude-code-remote-tools.md, references/pr-flow.md, the READMEs, the plugin's CLAUDE.md and the CHANGELOG say what a cloud session does. Verified by the cloud-session suite (notes, mapping, setup script) and by reading.
+- [x] 3.2 The stand-ins for gh in the suites that run the changed scripts and bash blocks answer REST. Verified by those suites.

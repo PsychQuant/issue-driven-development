@@ -12,10 +12,10 @@ Files read (all optional unless the call needs them):
   state-<n>            state of issue n for `gh issue view --json state` (default OPEN)
   issue-<n>.fail       when present, reading issue n alone (`gh api repos/O/R/issues/<n>`) fails with HTTP 500; the issue
                        is otherwise answered from issues.json
-  default-branch       the default branch `gh repo view --json defaultBranchRef` answers (default main)
+  default-branch       the default branch of the repository, over REST and for `gh repo view` (default main)
   perm-<login>.403     when present, the permission request fails with HTTP 403
-  prs-open.json        what `gh pr list --state open` answers (default: no pull request); prs-merged.json likewise
-  prs-open.fail        when present, `gh pr list --state open` exits 1
+  prs-open.json        the open pull requests, as `gh pr list --json` gives them, over REST too (default: none); prs-merged.json likewise
+  prs-open.fail        when present, reading the open pull requests fails
   created-<n>          when issue n was created, for `gh issue view --json createdAt,state` (default 2020-01-01T00:00:00Z)
   login                the login `gh api user` answers (default tester)
   earlier-pr.json      what `gh pr view --json state,mergeCommit,mergedAt,headRefOid` answers (default: the call exits 1)
@@ -92,7 +92,7 @@ if argv[:1] == ["api"] and len(argv) > 1 and "/issues/" in argv[1] and argv[1].s
     if node is None:
         sys.stderr.write("gh: Not Found (HTTP 404)\n"); sys.exit(1)
     print(json.dumps({"number": n, "state": (read(f"state-{n}", "OPEN") or "OPEN").strip().lower(), "title": node.get("title", ""),
-                      "labels": [], "body": node["body"], "body_html": node["bodyHTML"]})); sys.exit(0)
+                      "created_at": (read(f"created-{n}", "2020-01-01T00:00:00Z") or "").strip(), "labels": [], "body": node["body"], "body_html": node["bodyHTML"]})); sys.exit(0)
 
 if argv[:2] == ["repo", "view"]:
     print(json.dumps({"defaultBranchRef": {"name": (read("default-branch", "main") or "main").strip()}})); sys.exit(0)
@@ -101,6 +101,20 @@ if argv[:2] == ["issue", "view"]:
     n = argv[2]
     print(json.dumps({"state": (read(f"state-{n}", "OPEN") or "OPEN").strip(),
                       "createdAt": (read(f"created-{n}", "2020-01-01T00:00:00Z") or "").strip()})); sys.exit(0)
+
+# scripts/check-existing-work.sh, which rest-queue.py next asks, reads over REST (#416): the repository, and the pull
+# requests of prs-open.json and prs-merged.json, written there as `gh pr list --json` gives them
+if argv[:2] == ["api", "repos/o/r"]:
+    print(json.dumps({"full_name": "o/r", "default_branch": (read("default-branch", "main") or "main").strip()})); sys.exit(0)
+
+if argv[:1] == ["api"] and len(argv) > 1 and argv[1].startswith("repos/o/r/pulls?"):
+    state = "open" if "state=open" in argv[1] else "merged"
+    if read(f"prs-{state}.fail") is not None:
+        sys.stderr.write("fake gh: HTTP 502\n"); sys.exit(1)
+    print(json.dumps([{"number": p.get("number"), "body": p.get("body"), "html_url": p.get("url"), "created_at": p.get("createdAt"),
+                       "merged_at": p.get("mergedAt"), "state": "open" if state == "open" else "closed",
+                       "head": {"ref": p.get("headRefName"), "sha": p.get("headRefOid")}}
+                      for p in json.loads(read(f"prs-{state}.json", "[]"))])); sys.exit(0)
 
 if argv[:2] == ["api", "user"]:
     login = (read("login", "tester") or "tester").strip()
@@ -118,7 +132,7 @@ if argv[:2] == ["pr", "create"]:
 if argv[:2] == ["pr", "edit"]:
     sys.exit(0)
 
-if argv[:2] == ["pr", "list"]:   # scripts/check-existing-work.sh, which rest-queue.py next asks
+if argv[:2] == ["pr", "list"]:   # close-stage.py push: the open pull request of the branch
     state = argv[argv.index("--state") + 1] if "--state" in argv else "open"
     if read(f"prs-{state}.fail") is not None:
         sys.stderr.write("fake gh: HTTP 502\n"); sys.exit(1)

@@ -36,7 +36,8 @@ cat > "$W/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\t%s\n' "$PWD" "$*" >> "$GH_LOG"
 case "$1 $2" in
-  "issue view") cat "$GH_BODY" ;;
+  "api repos/"*/issues/*/comments\?*) jq '[.comments[] | {body}]' "$GH_BODY" ;;   # the issue is read over REST (#416)
+  "api repos/"*/issues/*) jq '{body}' "$GH_BODY" ;;
   *) echo "stub gh: unexpected call: $*" >&2; exit 1 ;;
 esac
 STUB
@@ -57,13 +58,13 @@ run_from "$W/session" download 7 --cwd "$W/target"
 assert_eq "download --cwd: exit 0" 0 "$RC"
 assert_file_exists "download --cwd: manifest written in the target clone" "$W/target/$ATT/_manifest.json"
 assert_file_absent "download --cwd: nothing written in the session directory" "$W/session/.claude/.idd/attachments"
-assert_output_grep "download --cwd: the issue is asked of the target's repo" '--repo octo/target' "$GH_LOG"
+assert_output_grep "download --cwd: the issue is asked of the target's repo" 'api repos/octo/target/issues/7' "$GH_LOG"
 refute_output_grep "download --cwd: the session's repo is never asked" 'wrong/repo' "$GH_LOG"
 assert_eq "download --cwd: gh runs in the target clone" "$W/target" "$(cut -f1 "$GH_LOG" | sort -u)"
 
 # --repo still wins over the target's configuration
 run_from "$W/session" download 7 --cwd "$W/target" --repo octo/explicit
-assert_output_grep "download --cwd --repo: the explicit repo is asked" '--repo octo/explicit' "$GH_LOG"
+assert_output_grep "download --cwd --repo: the explicit repo is asked" 'api repos/octo/explicit/issues/7' "$GH_LOG"
 refute_output_grep "download --cwd --repo: not the configured one"     'octo/target'          "$GH_LOG"
 run_from "$W/session" download 7 --repo octo/explicit --cwd "$W/target"
 assert_file_exists "flag order does not matter" "$W/target/$ATT/_manifest.json"
@@ -72,7 +73,7 @@ assert_file_absent "flag order: still nothing in the session directory" "$W/sess
 # what the fix removes: the same call without --cwd works on the session's repo
 rm -rf -- "$W/target/.claude/.idd/attachments"
 run_from "$W/session" download 7
-assert_output_grep "without --cwd: the session's repo is asked (the case #325 hit)" '--repo wrong/repo' "$GH_LOG"
+assert_output_grep "without --cwd: the session's repo is asked (the case #325 hit)" 'api repos/wrong/repo/issues/7' "$GH_LOG"
 assert_file_absent "without --cwd: the target clone gets no manifest" "$W/target/$ATT/_manifest.json"
 rm -rf -- "$W/session/.claude/.idd/attachments"
 

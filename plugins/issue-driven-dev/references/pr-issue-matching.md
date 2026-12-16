@@ -58,7 +58,7 @@ MATCHED=$(printf '%s' "$MATCHED" | jq --arg t "$ISSUE_CREATED" 'map(select(.crea
 | E1 | open PR，宣告該 issue（上表）；head 是 `idd/N`／`idd/N-*` 時為自家的 resume | 擋 |
 | E2 | open PR，只提及 | 只顯示 |
 | E3 | 已 merge 的宣告 PR，issue 仍 OPEN；merge 之後 issue 被 reopen 過則只顯示 | 擋 |
-| E4 | remote branch `idd/N` 或 `idd/N-*`，且不是已 merge 的殘留 | 只顯示，verdict `resume` |
+| E4 | remote branch `idd/N` 或 `idd/N-*`，且不是已 merge 的殘留；或只在這個 clone 裡、同樣命名、有預設 branch 以外 commit 的 branch（`"local": true`：先前的 run 在 push 之前停下） | 只顯示，verdict `resume` |
 | E6 | 不在預設 branch 上、commit 訊息有以 `Refs` 開頭的一行帶 `#N`，且 branch 不是已 merge 的殘留 | 只顯示 |
 
 - **為什麼沒有「其他前綴的 branch」**：多個 issue 的 branch 名（`codex/119-124-…`）只會被認出第一個號碼，範圍與成對也無法由名稱分辨；沒開 PR 的 branch 由 E6 兜底。

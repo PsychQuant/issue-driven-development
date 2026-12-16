@@ -227,7 +227,7 @@ print(ds[-1]["body"] if ds else "")') \
     || { echo "FATAL: gate #$N: comment fold failed — gate not evaluated" >&2; exit 1; }
 
 # 2. The other two signals — labels, and the body's ### Blocking section (via the helper).
-ISSUE_JSON=$(gh issue view "$N" --repo "$GITHUB_REPO" --json labels,body) \
+ISSUE_JSON=$(gh api "repos/$GITHUB_REPO/issues/$N" --jq '{labels: [.labels[] | {name}], body}') \
     || { echo "FATAL: gate #$N: issue fetch failed — gate not evaluated" >&2; exit 1; }
 HAS_PARKING=$(jq -r 'if any(.labels[]; .name == "parking-lot") then "yes" else "no" end' <<<"$ISSUE_JSON")
 BLOCK_LINE=$(idd_blocking_section "$(jq -r '.body // ""' <<<"$ISSUE_JSON")")
