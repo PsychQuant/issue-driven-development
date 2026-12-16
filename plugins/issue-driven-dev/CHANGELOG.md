@@ -27,6 +27,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   GitHub and `gh issue edit --add-label` do; a name that is or contains a `.`/`..` or empty path part is reported
   missing without a request. The new label-exists suite runs the function out of SKILL.md against a stub `gh`.
 
+- **`idd-update` no longer writes a setext heading above Current Status (#413).** Step 5 joins the new block with
+  exactly one blank line after stripping the body's trailing newlines, in both branches; Branch A therefore also
+  repairs bodies an older Branch B wrote as `last line\n---`. That blank line is the one stated exception to "never
+  change content outside the managed zone". The splice reads the body itself (REST), joins it and sends it through
+  `gh-egress.sh edit` in one Bash call, and stops when the read, `NUMBER`, `GITHUB_REPO` or the new block is
+  missing, so a body lost between Bash calls can no longer overwrite the issue with the status alone. The
+  `## Current Status` anchor follows CommonMark fences (``` and ~~~, fence length): a heading quoted inside a fence
+  is not the anchor, and with a fence left open at the end the status an earlier run appended is replaced instead
+  of appended again (#290 grew one block per run). The new idd-update-splice suite runs the block out of SKILL.md
+  and parses the result with markdown-it-py.
+
 - **`GIT_CONFIG` in the environment no longer moves the git config writes of `rest-queue.py` and `close-stage.py`
   (#667).** A run over all open issues does not start with it set (#674, below). `git config` takes
   `GIT_CONFIG` for the file it reads and writes, and the helpers passed the caller's environment on. With it set,
