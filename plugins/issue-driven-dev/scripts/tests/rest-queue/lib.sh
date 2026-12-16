@@ -11,10 +11,20 @@ unset GIT_CONFIG   # git config takes it for its file, -C or not: the fixtures w
 export IDD_CLOSE_STAGE_TEST=1 IDD_GH="$RQT/fake-gh.py"
 # Every process the two helpers start in this suite is watched (../spawn-audit/sitecustomize.py, #667): the log gets one
 # line for each, and the suite ends by reading it. Python finds the watcher on PYTHONPATH when a helper starts.
+# Under run_parallel.py (#593) every block is a process of its own with a $WORK of its own: the runner names one folder
+# for the whole run in IDD_RQ_AUDIT_DIR, each block (and each row of a table) writes its log there, and the check at the
+# end of the suite reads every log of the folder. Run as one shell, there is the one log in $WORK.
+SPAWN_LOGS=
+[ -z "${IDD_RQ_BLOCK:-}" ] || [ ! -d "${IDD_RQ_AUDIT_DIR:-}" ] || SPAWN_LOGS="$IDD_RQ_AUDIT_DIR"
 export IDD_SPAWN_AUDIT="$WORK/spawn-audit.log" PYTHONPATH="$RQT/../spawn-audit${PYTHONPATH:+:$PYTHONPATH}"
+[ -z "$SPAWN_LOGS" ] || IDD_SPAWN_AUDIT="$SPAWN_LOGS/$IDD_RQ_BLOCK${IDD_RQ_ROW:+.row-$IDD_RQ_ROW}.log"
 : > "$IDD_SPAWN_AUDIT"
-spawn_bad() { [ -r "$IDD_SPAWN_AUDIT" ] || { echo "the log of the watcher cannot be read"; return; }; grep '^BAD ' "$IDD_SPAWN_AUDIT" | LC_ALL=C sort | uniq -c; }           # the starts that were not allowed, counted
-spawn_ok() { grep -c "^OK ${1:-}" "$IDD_SPAWN_AUDIT" 2> /dev/null || true; }                       # [helper] → how many allowed starts were seen
+spawn_all() { # → every line the watcher wrote: in this shell, or under the runner in every block that has run
+  [ -r "$IDD_SPAWN_AUDIT" ] || { echo "BAD the log of the watcher cannot be read"; return; }
+  if [ -n "$SPAWN_LOGS" ]; then find "$SPAWN_LOGS" -type f -name '*.log' -exec cat {} +; else cat "$IDD_SPAWN_AUDIT"; fi
+}
+spawn_bad() { spawn_all | grep '^BAD ' | LC_ALL=C sort | uniq -c; }           # the starts that were not allowed, counted
+spawn_ok() { spawn_all | grep -c "^OK ${1:-}" || true; }                       # [helper] → how many allowed starts were seen
 # git in the scenarios reads no configuration of this machine: hooks, signing and templates there cannot change a result
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
   GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid

@@ -33,7 +33,16 @@ rows_end() { [ -z "${IDD_RQ_ROW:-}" ] || printf 'idd-rq-rows: %s of %s\n' "$ROWS
 runner() { # file [jobs] → run_parallel.py on fixtures/runner-<file>.sh; its output in $WORK/runner-<file>.out
   IDD_RQ_VERBOSE= IDD_TEST_JOBS="${2:-2}" python3 "$HERE/run_parallel.py" "$HERE/fixtures/runner-$1.sh" > "$WORK/runner-$1.out" 2>&1
 }
+learnt() { # the line bash printed for the probe → the variables the pattern made from it finds in a block's output
+  python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import run_parallel as r
+p = "/x/test.sh"; pat = r.unset_pattern(sys.argv[2].replace("@", r.PROBE), p)
+print("none" if pat is None else "|".join(pat.findall(sys.argv[3])))' "$HERE" "$1" "$2"
+}
 last3() { tail -3 "$1" | tr '\n' '|' | sed 's/|$//'; }
+recheck_premise() { # ISSUE spec of #5 → the exit code of recheck, and its reason line in $S/err
+  new "premise-$1" 5; run start --path PR --review no > /dev/null 2>&1; run next > /dev/null 2>&1; issues "5${2:+:$2}"
+  run recheck --issue 5 > "$S/out" 2> "$S/err"; echo $?
+}
 stopped_block() { awk '/^stopped \(/{f=1; next} f&&/^[^ ]/{exit} f' "$1"; }
 unmade() { python3 -c 'import json,sys; p=sys.argv[1]; s=json.load(open(p)); s["attempts"][0]["made"]=False; json.dump(s, open(p,"w"))' "$(state_file)"; }
 wait_tmp() { # issue → returns once next has made the temporary folder of its clone (it then waits before the clone)
@@ -73,6 +82,11 @@ init() { # review [directory] [rest root] [token] → close-stage.py init for #5
   python3 "$CS" init --cwd "${2:-$(dir_of 5)}" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch idd/5-x --default main --review "$1" --in-chain no --stop none --merged-branch delete --rest-root "$rr" --rest-token "$tk"
 }
 runstate() { [ -f "${1:-$(dir_of 5)}/.claude/.idd/state/idd-all-run-5.json" ] && echo yes || echo no; }
+settle_at() { python3 "$CS" settle-merge --cwd "$D" --repo "$REPO" --issue 5 "$@" 2> "$S/err"; }
+sres_same() { cmp -s "$S/res-before" "$SRES" && echo same || echo changed; }
+audit_case() { # kind script → the lines the watcher wrote for that run, with GIT_CONFIG set in the caller
+  : > "$S/audit.log"; GIT_CONFIG="$S/x.cfg" IDD_SPAWN_AUDIT="$S/audit.log" python3 "$S/fake/$2" "$1" > /dev/null 2> "$S/audit.err" || echo "the script failed: $(tail -1 "$S/audit.err")"; cat "$S/audit.log"
+}
 rec_root() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("rest_root"))' "$(dir_of 5)/.claude/.idd/state/idd-all-run-5.json" 2> /dev/null || echo none; }
 bind_row() { # name what-happened init-args exit the-run-of-#5-afterwards
   new "bind-$1" 5 9; begin; D=$(dir_of 5)
@@ -243,6 +257,24 @@ runner latefunc; rc=$?
 assert_exit "runner: a function defined after the first block line exits 1" 1 "$rc"
 assert_output_grep "runner: the function and its line are named" "line 6: the function late_helper is defined after the first block line" "$WORK/runner-latefunc.out"
 assert_eq "runner: and no block was run with it" "─── runner-latefunc.sh (no block was run) ───|PASS: 0|FAIL: 1" "$(last3 "$WORK/runner-latefunc.out")"
+# A check over the whole suite (#677: every process the helpers started) needs what every block saw: the runner names
+# one folder for the run, and the block that runs last reads the logs the others left there.
+runner logs; rc=$?
+assert_exit "runner: a file in which one block leaves no log in the folder of the run, and the others do, exits 1" 1 "$rc"
+assert_output_grep "runner: the process without a log is named" "✗ runner-logs.sh: 1 of 6 processes left no log in the folder of the run, and the others did: leaves-none" "$WORK/runner-logs.out"
+assert_eq "runner: the last block read the logs of the two blocks and of the three processes of the table: its five checks pass, the one failure is the missing log" \
+  "─── runner-logs.sh (4 blocks in 6 processes, 2 at a time) ───|PASS: 5|FAIL: 1" "$(last3 "$WORK/runner-logs.out")"
+assert_eq "runner: a file whose blocks leave no log at all is not asked for one" "0" "$(grep -c 'left no log' "$WORK/runner-passes.out")"
+# How bash words its report of a variable that is not set is read from bash, not written in the runner: with translated
+# messages (LANG=zh_TW.UTF-8, say) the words and the word for "line" differ, and an English pattern would match nothing.
+assert_eq "runner: from bash's English line it finds the variable in a later line of a block" "FOO" \
+  "$(learnt '/x/test.sh: line 2: @: unbound variable' "$(printf 'a\n/x/test.sh: line 731: FOO: unbound variable\nb')")"
+assert_eq "runner: from a translated line it finds the variable in a line with the same words" "FOO|BAR" \
+  "$(learnt '/x/test.sh: 列 2: @: 未綁定的變數' "$(printf '/x/test.sh: 列 12: FOO: 未綁定的變數\n/x/test.sh: 列 3: BAR: 未綁定的變數\n/x/test.sh: line 3: BAZ: unbound variable')")"
+assert_eq "runner: a line that is not the report (another file, no line number, nothing after the name) gives no pattern" "none|none|none" \
+  "$(learnt 'other.sh: line 2: @: unbound variable' x)|$(learnt '/x/test.sh: @: unbound variable' x)|$(learnt '/x/test.sh: line 2: @' x)"
+assert_eq "runner: asked here, bash's own line gives a pattern (the check of the block reads-unset above rests on it)" "yes" \
+  "$(python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import run_parallel as r; print("yes" if r.learn_unset(sys.argv[2])[0] else "no")' "$HERE" "$HERE/test.sh")"
 # What a block is given (#593 verify): the locale and the row setting of whoever ran `bash test.sh`, not the runner's.
 (unset LC_ALL LC_CTYPE LANG; export IDD_RQ_COERCE= PYTHONCOERCECLOCALE=0 IDD_RQ_ROW=7 RUNNER_MARKS="$WORK/runner-marks"; runner env)
 assert_eq "runner: started with no locale set, it gives a block no LC_CTYPE, no PYTHONCOERCECLOCALE and no row number of the caller" \
@@ -589,10 +621,6 @@ rm "$G/issue-9.fail"; issues 9:html=body-comment-only
 run recheck --issue 9 > /dev/null 2> "$S/err"; rc=$?
 assert_eq "recheck: a body GitHub renders as nothing: exits 1 and says it cannot be read" "1|1" "$rc|$(grep -c 'cannot be read as GitHub renders it' "$S/err")"
 # spec-example: idd-all-rest / the diagnosis says whether the premise of the issue still holds
-recheck_premise() { # ISSUE spec of #5 → the exit code of recheck, and its reason line in $S/err
-  new "premise-$1" 5; run start --path PR --review no > /dev/null 2>&1; run next > /dev/null 2>&1; issues "5${2:+:$2}"
-  run recheck --issue 5 > "$S/out" 2> "$S/err"; echo $?
-}
 for k in 1 2 3; do assert_eq "recheck (premise $k of 6): exits 0" "0" "$(recheck_premise "s$k" "diag=premise$k")"; done
 for k in 4 5 6; do
   assert_eq "recheck (premise $k of 6): exits 1" "1" "$(recheck_premise "s$k" "diag=premise$k")"
@@ -1831,7 +1859,8 @@ for row in "holds refused" "heldrecorded refused" "heldsub refused" "ended goes"
     assert_grep "named run ($what): run after init stops at a guardrail of its own, not for the rest run" "the close stage runs only where it can write" "$(without run 2> /dev/null | jget reason)"
   fi
 done
-
+rows_end
+# ── block: a-run-that-names-the-issue-2 ──
 # spec-example: idd-all-rest / the lock of the run that made the directory cannot be opened
 row_setup "init-no-lock" holds
 rm -f "$T/.claude/.idd/state/idd-all-rest.lock"; mkdir "$T/.claude/.idd/state/idd-all-rest.lock"; before=$(fp)
@@ -1861,7 +1890,6 @@ for c in init reset gate run place; do
   find "$D" -path '*/.claude/.idd/state/*' -type f | LC_ALL=C sort | while IFS= read -r f; do printf '%s ' "$f"; shasum < "$f"; done > "$S/d-after"
   assert_true "a file is where the state folder of the run should be: $c without a token is refused and changes nothing (#669)" '[ "$rc" != 0 ] && cmp -s "$S/d-before" "$S/d-after"'
 done
-rows_end
 # ── block: the-review-flag-2 ──
 
 # spec-example: idd-all-rest / another spelling of the directory of an issue is the same directory
@@ -2020,9 +2048,7 @@ OUT=$(python3 "$CS" run --cwd "$D" --repo "$REPO" --issue 5 --rest-token "$(run_
 assert_eq "a merge answered to K: run with the new token answers merged, closes false" "merged|false" "$(printf '%s' "$OUT" | jget status)|$(printf '%s' "$OUT" | jget closes)"
 
 # spec-example: idd-all-rest / the session that took the run over takes the close of one that stopped
-settle_at() { python3 "$CS" settle-merge --cwd "$D" --repo "$REPO" --issue 5 "$@" 2> "$S/err"; }
 SRES="$D/.claude/.idd/state/idd-all-result-5.json"; L=$(run_token)
-sres_same() { cmp -s "$S/res-before" "$SRES" && echo same || echo changed; }
 printf 'CLOSED\n' > "$G/state-5"; cp "$SRES" "$S/res-before"; OUT=$(settle_at --rest-token "$L"); rc=$?
 assert_eq "settle-merge with the new token, #5 closed: merged, closes false, claim other, and the result is as it was" "0|merged|false|other|same" "$rc|$(printf '%s' "$OUT" | jget status)|$(printf '%s' "$OUT" | jget closes)|$(printf '%s' "$OUT" | jget claim)|$(sres_same)"
 rm "$G/state-5"   # #5 is open from here on: the state in which the close can be handed over
@@ -2358,9 +2384,6 @@ elif kind == "start":   # the real one refuses a GIT_CONFIG it finds (#674)
         subprocess.run(["true"], env=dict(os.environ), check=True)
 FAKE_PY
 cp "$S/fake/rest-queue.py" "$S/fake/other.py"
-audit_case() { # kind script → the lines the watcher wrote for that run, with GIT_CONFIG set in the caller
-  : > "$S/audit.log"; GIT_CONFIG="$S/x.cfg" IDD_SPAWN_AUDIT="$S/audit.log" python3 "$S/fake/$2" "$1" > /dev/null 2> "$S/audit.err" || echo "the script failed: $(tail -1 "$S/audit.err")"; cat "$S/audit.log"
-}
 assert_grep "the watcher: a start with no environment given is reported" "BAD rest-queue.py subprocess.Popen no environment given" "$(audit_case none rest-queue.py)"
 assert_grep "the watcher: a start whose environment has GIT_CONFIG is reported" "BAD rest-queue.py subprocess.Popen the environment has GIT_CONFIG" "$(audit_case inherited rest-queue.py)"
 assert_grep "the watcher: os.system is reported" "BAD rest-queue.py os.system" "$(audit_case system rest-queue.py)"
@@ -2920,6 +2943,9 @@ assert_grep "skill: the question is whether to start the run on the PR path" "�
 assert_grep "skill: and direct-commit is not offered" "不提供 direct-commit" "$PRE"
 assert_grep "skill: Step 0.5 says rest does not resolve the path again for each issue" "不再重新解析 path 與 interaction" "$(grep -F '**rest mode（`## Rest mode`）**' "$SKILL")"
 
+# ── block: every-process-the-suite-started (serial) ──
+# The last block of the file, and serial: it runs after every other block has ended, and reads what the watcher wrote
+# in all of them (lib.sh gives every block a log of its own in one folder, and spawn_bad and spawn_ok read the folder).
 # spec-example: idd-all-rest / every process the helpers start goes without GIT_CONFIG (row 1, this suite)
 assert_eq "every process rest-queue.py and close-stage.py started in this suite got an environment without GIT_CONFIG" "" "$(spawn_bad)"
 assert_true "and the watcher saw starts of both helpers (it was on)" '[ "$(spawn_ok rest-queue.py)" -ge 100 ] && [ "$(spawn_ok close-stage.py)" -ge 100 ]'
