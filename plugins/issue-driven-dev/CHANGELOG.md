@@ -54,6 +54,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   when the default branch cannot be read, and Phase 5 without `PATH_AXIS` says that nothing was pushed instead of ending
   with 0.
 
+- **`docs/idd-online/SKILL.md`: `/idd-all` for a cloud session that cannot load the plugin (#752).** One file to save
+  as your own skill; the plugin does not load it. It runs `/idd-all #N --pr --review` with REST calls only. The
+  Diagnosis, the reports, the push and the pull request no longer wait for a yes: they are done and then reported with
+  how to undo each. The texts are shown first when one of seven listed conditions holds (a privacy doubt, text by
+  someone without write access, a change to `.github/`, and so on). New issues, merging and closing stay with the
+  user. The new suite idd-online-doc runs its privacy line, its pull request
+  query and its branch name, and compares what it copies from `idd-all`.
+
 - **`idd-issue` no longer tags `idd--baseline` when the issue was not created (#412).** Step 3.A captures the URL
   from `gh-egress.sh`, checks that it ends in an issue number and stops otherwise (every failure — gh's error, a
   missing label, a gate refusal — leaves stdout empty); it also sets `NEW_ISSUE_NUMBER`, which Step 4.6 reads, and
