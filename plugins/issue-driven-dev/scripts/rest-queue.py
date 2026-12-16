@@ -7,6 +7,7 @@
   rest-queue.py next   --cwd C --repo O/R --token K
   rest-queue.py where  --cwd C --repo O/R --token K
   rest-queue.py here   --cwd D --repo O/R --issue N --token K
+  rest-queue.py recheck --cwd C --repo O/R --issue N --token K
   rest-queue.py record --cwd C --repo O/R --issue N --token K [--reason TEXT | --reason-stdin]
   rest-queue.py stop   --cwd C [--repo O/R] --token K --reason TEXT | --reason-stdin
   rest-queue.py report --cwd C --repo O/R --token K
@@ -40,6 +41,10 @@ where   prints the directory of the issue in flight, and nothing else; exit 1, w
 here    exits 0 when D is the directory this run made for issue N, bound to it, N is in flight, K is the token of
         the run, and the process is in D; the pipeline of an issue starts only there. The run of D is found by its
         place, R/.claude/worktrees/rest-<N>. A D that is not there is a reason line (exit 1), not a wrong call.
+recheck reads the issue in flight again after it was diagnosed and before it is implemented (#666): exit 0 when its body
+        shows no open clarity question and its newest trusted Diagnosis says that its premise still holds (a score
+        of 1 to 3, #673); exit 1, with a reason line that holds the questions or the score, when it shows one, when
+        the premise may no longer hold or the Diagnosis does not say, or when the body cannot be read as GitHub renders it. The skill then records the issue as stopped with that line.
 record  writes the outcome of the issue in flight: closed when GitHub says the issue is closed, stopped otherwise.
         It does nothing to the directory of the issue: rest mode removes no directory, the report names it.
 stop    marks the whole run as stopped; next hands out nothing afterwards.
@@ -64,7 +69,7 @@ the local exclude file of the git directory (the rule for .claude/worktrees/, wh
 it does not fetch there.
 
 Exit: 0 done · 1 refused (args says refuse; no run; not the issue in flight; where: the directory is gone or not bound;
-here: not the directory of that issue) ·
+here: not the directory of that issue; recheck: the issue waits for a person) ·
 4 another session has this run, or may have it: a command of it holds the lock, a command was given a token that is
 not the run's, or start found an unfinished run without --take-over (end the invocation; no stop, no report, no
 next) · 2 usage · 3 GitHub, git or a helper could not be read, the run state could not be written, the clone of an
@@ -91,7 +96,7 @@ import intent  # noqa: E402  open clarity rows, the close stage's reading
 import rendered  # noqa: E402  GitHub's rendering of a body
 import reststate  # noqa: E402  what a run state is: read here and by the close stage
 from reststate import STATE_NAME, STATE_TTL, STATE_VERSION  # noqa: E402
-from ghread import (TEST, Stop, can_write, gh_json, html_root, iso, issue_comments, latest_diagnosis,  # noqa: E402
+from ghread import (TEST, Stop, can_write, gh_json, html_root, iso, issue_comments, issue_view, latest_diagnosis,  # noqa: E402
                     child_env, no_userinfo, now, origin_mismatch, parse_iso, ts)
 
 _STEPS = [0]
@@ -532,7 +537,7 @@ def read_state(cwd, repo=None):
     if kind == "none":
         return None, ""
     if kind != "ok":
-        return None, "it cannot be read (a symbolic link, or not JSON)"
+        return None, "it cannot be read (a symbolic link, not JSON, or in a folder this account cannot search)"
     if not reststate.usable(st, cwd):
         try:
             copied = not reststate.belongs(st, cwd)
@@ -1478,6 +1483,39 @@ def cmd_here(argv):
     return emit({"here": n, "root": root_dir})
 
 
+def cmd_recheck(argv):
+    """The issue in flight, read again: does its body show an open clarity question now (#666). The class of an issue is
+    decided before it is handed out; a question its diagnosis wrote into it comes after that. And does its Diagnosis say
+    that its premise still holds (#673)."""
+    a = common(argv, {"--cwd", "--repo", "--issue", "--token"}, ["--cwd", "--repo", "--issue", "--token"])
+    if a is None:
+        return usage("recheck --cwd C --repo O/R --issue N --token K")
+    repo, n = a["--repo"], int(a["--issue"])
+    st = owned_state(a["--cwd"], repo, a["--token"], "do not go on with the issue")
+    if st is None:
+        return refuse(NO_RUN)
+    flight = in_flight(st)
+    if not flight or flight["issue"] != n:
+        return refuse(f"#{n} is not the issue in flight")
+    issue = issue_view(repo, n)   # a read that fails goes up: exit 3, and nothing is taken to be answered
+    try:
+        rows = intent.open_clarity_rows(issue)
+    except Exception as exc:   # Stop, or anything else the rendering of this body set off (as in read_classes)
+        return refuse(f"the body of #{n} cannot be read as GitHub renders it, so whether it has an open question is not "
+                      f"known ({one_line(exc, 120)}) — it is not implemented")
+    if rows:
+        return refuse(f"#{n} has {len(rows)} open question(s) for a person, so it is not implemented: "
+                      + " ‖ ".join(one_line(row, 600) for row in rows))
+    said = intent.premise(issue_comments(repo, n))   # #673: what the diagnosis says of the premise of the issue
+    if said is None:   # not read as "it holds"
+        return refuse(f"the Diagnosis of #{n} does not say whether the premise of the issue still holds (### Premise, "
+                      "idd-diagnose Step 2.5) — it is not implemented; a person decides")
+    if said[0] >= intent.PREMISE_STOPS:
+        return refuse(f"the premise of #{n} may no longer hold ({said[0]} of 6: {one_line(said[1], 600)}) — it is not "
+                      "implemented; a person decides whether it is still worth doing")
+    return emit({"recheck": n, "questions": 0, "premise": said[0]})
+
+
 def reason_given(a):
     """The reason of record or stop: the value of --reason, or all of standard input with --reason-stdin (text
     from outside does not have to pass through a shell argument). None when both forms are given."""
@@ -1623,7 +1661,7 @@ def cmd_report(argv):
 
 
 COMMANDS = {"args": cmd_args, "list": cmd_list, "start": cmd_start, "next": cmd_next, "where": cmd_where, "here": cmd_here,
-            "record": cmd_record, "stop": cmd_stop, "report": cmd_report}
+            "recheck": cmd_recheck, "record": cmd_record, "stop": cmd_stop, "report": cmd_report}
 # The commands that do not take the token of a run (closed list): every other command is given it and refuses another.
 NO_TOKEN = ("args", "list", "start")
 

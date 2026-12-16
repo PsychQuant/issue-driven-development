@@ -1,0 +1,6 @@
+## 1. Findings of verify round 2
+
+- [x] 1.1 Requirement "A rest run keeps its review flag", Example "an earlier close stage is settled without a merge": the row in which init records another run meanwhile (marker spec-example: idd-all-rest / an earlier close stage is settled without a merge in plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh). Verified by the close-stage suite.
+- [x] 1.2 Requirement "The commands of one rest run do not overlap", Example "the lock of the run that made the directory cannot be opened": the row of a new run that did not hand out #5 (marker spec-example: idd-all-rest / the lock of the run that made the directory cannot be opened in plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh). Verified by the rest-queue suite.
+- [x] 1.3 Requirement "The Diagnosis says whether the premise of the issue still holds": a score in or after a code block is none. Verified by the rest-queue suite.
+- [x] 1.4 Requirement "idd-all runs rest mode as a loop over the single-issue pipeline": step 4 of the rest mode goes by the exit code of the whole block. Verified by the rest-queue suite, which reads that sentence, and by reading the skill against the requirement.
