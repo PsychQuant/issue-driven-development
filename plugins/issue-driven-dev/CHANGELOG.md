@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The temporary repositories of the test suites no longer take in the caller's git state (#452).** Run from a git
+  hook, `rebase --exec` or an alias in a linked worktree, a suite could inherit `GIT_DIR` or `GIT_INDEX_FILE` and
+  write its fixtures into the caller's own repository; a global ignore file, hook or signing setting could change a
+  result. All 30 suites that build a repository now use `scripts/lib/git-fixture-helpers.sh`: it clears every
+  inherited `GIT_*` variable, gives git a private global config, template and ignore and attributes files, stops
+  discovery above the suite's temporary root, and ends the suite when a directory or a repository cannot be made. It
+  replaces the isolation some suites did in part by themselves. The new git-fixture-isolation suite runs every one of
+  them with a failing `mktemp`, with a failing `git init`, and, except the five long suites (a `SKIP` line names
+  them), from end to end under a hostile disposable caller; it fails a new suite that calls `git init` without the
+  helper. Only tests change.
+
 - **`idd-issue` no longer tags `idd--baseline` when the issue was not created (#412).** Step 3.A captures the URL
   from `gh-egress.sh`, checks that it ends in an issue number and stops otherwise (every failure — gh's error, a
   missing label, a gate refusal — leaves stdout empty); it also sets `NEW_ISSUE_NUMBER`, which Step 4.6 reads, and
