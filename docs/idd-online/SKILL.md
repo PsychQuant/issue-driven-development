@@ -46,8 +46,8 @@ GITHUB_REPO=<owner/name>   # 取自 $CWD/.claude/.idd/local.json 或 .claude/iss
      gh api --paginate "repos/$GITHUB_REPO/pulls?state=open&per_page=100" --jq ".[] | select((.head.ref | startswith(\"idd/$N-\")) or ((.body // \"\") | test(\"Refs #$N\\\\b\"))) | .number"
      ```
 
-   - 有別人的 PR：不開始，告訴使用者；有自己上次留下的 branch：問使用者要接著做還是重來。要接著做時，遠端有就 `git -C "$CWD" fetch origin "$BRANCH"` 之後 checkout 它，不跑下一步的 `checkout -b`；重來時請使用者決定舊的 branch 怎麼處理，不自己刪。
-5. 工作樹要乾淨、而且在預設 branch 上；不是就停。然後開 branch（名稱規則照原版）：
+   - 有別人的 PR：不開始，告訴使用者；有自己上次留下的 branch：問使用者要接著做還是重來。要接著做時，遠端有就 `git -C "$CWD" fetch origin "$BRANCH"` 之後 checkout 它（工作樹不乾淨就停），不開新 branch；重來時請使用者決定舊的 branch 怎麼處理，不自己刪。
+5. 工作樹要乾淨；不是就停。接著做既有的 branch 時到這裡為止。開新 branch 時還要在預設 branch 上；不是就停。然後開 branch（名稱規則照原版）：
 
 ```bash
 DEFAULT=<上面讀到的 default_branch>
@@ -137,7 +137,7 @@ grep -nE '/(Users|home)/[^/<[:space:]]|/(root|mnt|private|tmp|var/folders)/|gh[o
 
 不論 repo 是公開還是私有，**有疑慮就先停**（原版的 warn 是列一行然後繼續；這裡貼出之前沒有人先看）：把那一則的全文與有疑慮的那一行給使用者看，他說好才貼。token、密碼、私鑰不論他怎麼說都不貼、不 commit、不 push。使用者同意安裝 `scripts/requirements-egress.txt` 時，可以再加跑 `bash "$CLAUDE_PLUGIN_ROOT/scripts/gh-egress.sh" check --body-file <檔> --scrub-attested <等級>`（private 是 light，公開是 warn）；沒同意就不裝。
 
-**要 push 的 commit** 在凍結之前做（第 4 節第 1 步）：`git -C "$CWD" log -p -m --format=%B "origin/$DEFAULT..HEAD"` 印出**每一個** commit 的訊息與改動（`-m`：合併 commit 也印），存成檔，看訊息與 `+` 開頭的行，照上面兩步。輸出裡有 `Binary files … differ` 或 `Subproject commit` 時，那個檔或 submodule 的內容看不到，算有疑慮：先打開檔案看過，看不了就問使用者。不要只看最後的 diff：前一個 commit 加進去、後一個刪掉的內容仍然會跟著 branch 推出去。檔案裡有疑慮的東西一開始就不要 commit。作者與 committer（`git -C "$CWD" log --format='%an <%ae> | %cn <%ce>' "origin/$DEFAULT..HEAD" | sort -u`）另外看，不算進 email 那一項：是使用者自己的身分，或是工具的通用身分（noreply 之類）就沒有疑慮；是別人就有。
+**要 push 的 commit** 在凍結之前做（第 4 節第 1 步）：`git -C "$CWD" log -p -m --format=%B "origin/$DEFAULT..HEAD"` 印出**每一個** commit 的訊息與改動（`-m`：合併 commit 也印），存成檔，看訊息與 `+` 開頭的行，照上面兩步。輸出裡有下面三種時，內容看不到，算有疑慮：`Binary files … differ`、`Subproject commit`、Git LFS 的指標（`version https://git-lfs.github.com/spec` 那幾行，push 時會上傳它指的檔）。要看的是**那個 commit 裡的版本**（`git -C "$CWD" show <commit>:<路徑>`，LFS 再接 `| git lfs smudge`），不是工作樹上現在的檔；每個有這種改動的 commit 都看，看不了就問使用者。不要只看最後的 diff：前一個 commit 加進去、後一個刪掉的內容仍然會跟著 branch 推出去。檔案裡有疑慮的東西一開始就不要 commit。作者與 committer（`git -C "$CWD" log --format='%an <%ae> | %cn <%ce>' "origin/$DEFAULT..HEAD" | sort -u`）另外看，不算進 email 那一項：是使用者自己的身分，或是工具的通用身分（noreply 之類）就沒有疑慮；是別人就有。
 
 PR 標題 `<issue 標題> (#N)`，本文照原版 Phase 5：
 
@@ -233,7 +233,7 @@ Next: review PR <PR 網址>, merge after acceptance, then run /idd-close #N
 - 仍然要停，照各節寫的做：Plan tier 的 plan 要他核准；前提分數 4 以上；行為會變而沒有 Spectra 時要他選；別人已經在做這張 issue；開新 issue（from-scratch、follow-up）；安裝任何套件；第 4 節的三種（第 2 輪還有 Blocking、finding 是安全漏洞、CI gate 回 1、2、4）。
 - 這份說明沒有列出的對外動作一律先問。
 - 沒有 `push` 權限的 repo：不貼留言、不 push、不開 PR（第 1 節第 2 步），A 與 B 的「直接做」不適用。
-- **不做，交給使用者**：合併 PR、關 issue、`/idd-close` 的 Closing Summary、刪 branch、release、任何 `--force`。PR 合併之後他說要結案，才照 `skills/idd-close/SKILL.md` 做（它的 gate 要求 PR 已合併、checklist 沒有未勾的項目）。
+- **不自己做，也不提議代做，交給使用者**：合併 PR、關 issue、`/idd-close` 的 Closing Summary、刪 branch、release、任何 `--force`。只有一個例外：PR 合併之後，他自己在對話裡說要你結案，才照 `skills/idd-close/SKILL.md` 做（它的 gate 要求 PR 已合併、checklist 沒有未勾的項目）。
 
 ## 鐵律
 

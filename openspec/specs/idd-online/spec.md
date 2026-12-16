@@ -26,7 +26,7 @@ When the cloud version of `/idd-all` (`docs/idd-online/SKILL.md`, a file people 
 | Row | Condition | What it holds back |
 | --- | --- | --- |
 | 1 | the user said they want to see the texts first | what they named; everything when they named nothing |
-| 2 | the privacy check has a doubt | the text with the doubt |
+| 2 | the privacy check has a doubt | the text with the doubt; for a doubt in a commit, the push, the pull request and the tag |
 | 3 | the author of the issue or of a comment read is not OWNER, MEMBER or COLLABORATOR, or cannot be read | A and B |
 | 4 | a `SKILL.md`, script, hook or rule changed and `no behaviour change` is to be declared | B |
 | 5 | the range touches `.github/` | the push, the pull request and the tag |
@@ -66,10 +66,20 @@ tests:
   - plugins/issue-driven-dev/scripts/tests/idd-online-doc/test.sh
 -->
 
+
+<!-- @trace
+source: idd-752-fix3
+updated: 2026-12-16
+code:
+  - docs/idd-online/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-online-doc/test.sh
+-->
+
 ---
 ### Requirement: Every text and every commit passes a privacy check that needs no installation
 
-Before a text is posted the skill SHALL read it sentence by sentence and SHALL run one `grep` line that is written out in the file and needs nothing installed. A line printed by it, or a text known to come from a private conversation, a private repository or another person's own words, SHALL be a doubt. No output SHALL NOT by itself mean that the text is clean. The message, the added lines and the author and committer identities of every commit that would be pushed SHALL be checked, one commit at a time, merge commits included, and not as the final difference only, before the range is frozen, where they can still be corrected. A binary file or a submodule in that output SHALL be a doubt until its content was looked at. The push SHALL name the frozen commit and one branch, SHALL send no tag and no submodule, and SHALL go only to URLs whose host is `github.com` or the git proxy of the environment and whose path is the repository. A token, a password or a private key SHALL NOT be posted, committed or pushed, whatever the user answers.
+Before a text is posted the skill SHALL read it sentence by sentence and SHALL run one `grep` line that is written out in the file and needs nothing installed. A line printed by it, or a text known to come from a private conversation, a private repository or another person's own words, SHALL be a doubt. No output SHALL NOT by itself mean that the text is clean. The message, the added lines and the author and committer identities of every commit that would be pushed SHALL be checked, one commit at a time, merge commits included, and not as the final difference only, before the range is frozen, where they can still be corrected. A binary file, a submodule or a Git LFS pointer in that output SHALL be a doubt until its content was looked at in the version of that commit, not in the working tree. The push SHALL name the frozen commit and one branch, SHALL send no tag and no submodule, and SHALL go only to URLs whose host is `github.com` or the git proxy of the environment and whose path is the repository. A token, a password or a private key SHALL NOT be posted, committed or pushed, whatever the user answers.
 
 #### Scenario: A text holds a local path
 
@@ -118,6 +128,16 @@ tests:
 
 <!-- @trace
 source: idd-752-fix2
+updated: 2026-12-16
+code:
+  - docs/idd-online/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-online-doc/test.sh
+-->
+
+
+<!-- @trace
+source: idd-752-fix3
 updated: 2026-12-16
 code:
   - docs/idd-online/SKILL.md
