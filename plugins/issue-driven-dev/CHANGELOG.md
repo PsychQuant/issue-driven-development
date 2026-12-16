@@ -60,19 +60,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the coordinator stands in, and the blind seat is never stood in for; reviewers get the external-writes and spec
   blocks, and from round 2 on the rows of every round before. One line of the file checks both checkouts before the
   findings are merged, and a checkout that changed during a round is put to the user. Attachments of the issue are
-  listed from the issue text, release assets included, and are not downloaded; an issue whose requirement is only in
-  an attachment gets no pull request in the cloud. A finding that is a security vulnerability, whatever its Action, is
+  handled as in the plugin (Step 1.5; its script reads the issue over REST since #416): one line of the file downloads
+  them at Diagnose, two lines check them in every verify round (the script's `check`, and its `verify` for the files on
+  the disk, because `check` alone answers 0 after a download that failed), and every reviewer's prompt lists each file
+  path; an issue whose requirement is only in an attachment that could not be fetched gets no pull request in the
+  cloud. Every report carries the plugin's cloud-session Engine suffix and `### Process Gaps` line for the Codex leg
+  (#416), so the gate reads every round as degraded and a later local close stage does not merge on such a report
+  alone; the line that allows "ready to merge" therefore no longer asks for a report without process gaps, and the
+  pull request and the closing report use the plugin's cloud-session wording. The follow-up ledger of #753 is not kept
+  unless the user says to file follow-up issues, and the file says that a cloud session's proxy refuses tag pushes. A finding that is a security vulnerability, whatever its Action, is
   neither fixed nor posted; a round without one says so in its report, with the reason. Where `spectra` is missing,
   the file now asks once whether the npm package `@kaochenlong/spxa` may be installed (without running its install
   scripts), and with a yes writes the issue's spec change in the cloud session and pushes it with the pull request;
   the `spectra` link runs it with `PATH` and `HOME` only, and one line keeps spxa's own `.spectra/` directory out of
   git's sight in that checkout. The Implementation Complete is posted before the first round, and the plan comment of
   a fix round lists every requirement the round adds or modifies, the earlier fixes it undoes and the behaviour it
-  adds that the issue did not ask for. An issue that carries reports of an earlier run while the remote has no branch
+  adds that the issue did not ask for; it waits for the user's approval unless the user said in the session to post
+  directly. A round that stopped for a security finding leaves a mark the decision and ready-to-merge commands refuse
+  to pass. The plugin's checkout must stand at its `origin/main`, the checkouts are compared by the hash of their git
+  directory as well, and the helpers run with compiled files kept out of the plugin's checkout. The read-back also
+  checks that the report was posted by the account the session acts as. An issue that carries reports of an earlier run while the remote has no branch
   stops the run. The file gives a command that compares the copy that was loaded with the repository's copy; the run
   follows the loaded copy and the report says when the two differ. People who saved an earlier copy as their own skill
-  need to save the new one. The idd-online-doc suite runs the file's read-back, decision, ready-to-merge, attachment,
-  copy-comparison, checkout-check and issue-file commands on reports the real gate reads, its two Engine lines, the
+  need to save the new one. The idd-online-doc suite runs the file's read-back, decision, ready-to-merge,
+  copy-comparison, checkout-check and issue-file commands on reports the real gate reads, its attachment lines on
+  the plugin's script with `gh` and `curl` replaced, its two Engine lines, the
   report forms the gate cannot read past, and its `spectra` link.
 - **A cloud run of `/idd-all` keeps its commits however it ends (#416).** A new cloud container has no local CI command, so
   the CI gate answered "not configured" and an unattended run ended without a push. In a cloud session that answer now

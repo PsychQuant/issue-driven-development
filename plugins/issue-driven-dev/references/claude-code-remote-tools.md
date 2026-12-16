@@ -99,8 +99,10 @@ changes, so one more GET; `edit` refuses a pull request. A login GitHub does not
   preflight where `spectra` is missing, with the contract's message: after the diagnosis, before anything is
   implemented. Step 0.35 warns about it at the start. The desktop app that installs the command exists for macOS and Windows, so a Linux container does not
   have it unless your setup script provides it. Spectra's npm package (`@kaochenlong/spxa`) runs on Linux and names the
-  command `spxa`, which IDD does not call; nobody has tried it under the name `spectra` with this plugin. A clone you
-  cannot write to needs no Spectra.
+  command `spxa`, which IDD does not call; nobody has tried it under the name `spectra` with `/idd-all` in a cloud
+  session. `docs/idd-online/SKILL.md` links it under that name outside the checkout: `spec-change.py preflight` found
+  it there, and the spec changes of one issue were written and archived with spxa 0.2.1 (#776). A clone you cannot
+  write to needs no Spectra.
 
 ### What a cloud run calls on GitHub, in order
 
