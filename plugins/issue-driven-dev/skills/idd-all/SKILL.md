@@ -915,10 +915,10 @@ if [ "$PATH_AXIS" = "PR" ] && [ "$INTERACTION" = "unattended" ]; then
     echo "  To restore (PR, unattended): claude plugin install ralph-loop@claude-plugins-official"
     echo ""
 
-    # BRANCH is shell state too: lost while the issue's branch is checked out, the unwind below would be skipped and the
-    # degrade would commit on it (#416). Before rest mode's start there is no branch yet, and none is checked out.
+    # BRANCH is shell state too: lost while the branch of #N is checked out, the unwind below would be skipped and the
+    # degrade would commit on it (#416). Rest mode runs this once before its start, with no N and no branch of its own.
     case "${BRANCH:-}:$(git -C "$CWD" branch --show-current)" in
-      :idd/*) echo "FATAL: Step 0.6: BRANCH is empty, and an idd/ branch is checked out — set BRANCH to it and run this block again" >&2; exit 1 ;;
+      ":idd/${N:-none}-"*) echo "FATAL: Step 0.6: BRANCH is empty, and the branch of #$N is checked out — set BRANCH to it and run this block again" >&2; exit 1 ;;
     esac
 
     # F2 fix: Phase 0.5 PR mode branch setup already created `idd/<N>-<slug>`

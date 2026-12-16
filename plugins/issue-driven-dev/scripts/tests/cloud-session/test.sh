@@ -313,7 +313,10 @@ assert_grep "… in a local session it degrades as before" "→ Path: direct-com
 new ralph3; git checkout -q -b idd/7-x; echo repos/o/r > "$CLOUD_GH/fail"; ralph PR unattended idd/7-x
 assert_exit "… when the default branch cannot be read it stops, and does not degrade onto the branch" 1 "$RC"
 refute_grep "… (no degrade)" "Path: direct-commit" "$OUT"
-ralph PR unattended ""; assert_exit "Step 0.6 without BRANCH, on the issue's branch: stops" 1 "$RC"; refute_grep "… (no degrade)" "Path: direct-commit" "$OUT"
+export N=7; ralph PR unattended ""; assert_exit "Step 0.6 without BRANCH, on the branch of #7: stops" 1 "$RC"; refute_grep "… (no degrade)" "Path: direct-commit" "$OUT"
+unset N; rm "$CLOUD_GH/fail"; ralph PR unattended ""
+assert_grep "Step 0.6 before the start of rest mode, from a tree on somebody's idd/ branch: degrades, so that start refuses" "→ Path: direct-commit (attended)" "$OUT"
+assert_eq "… and leaves that branch alone" "idd/7-x" "$(git branch --show-current)"
 ralph "" unattended idd/7-x; assert_exit "Step 0.6 without PATH_AXIS stops instead of skipping the check" 1 "$RC"
 k=0
 for what in repos/o/r repos/o/r/issues/7; do
