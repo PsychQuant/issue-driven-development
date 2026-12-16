@@ -8,18 +8,18 @@ When the cloud version of `/idd-all` (`docs/idd-online/SKILL.md`, a file people 
 
 ### Requirement: Texts are posted without asking unless a listed condition holds
 
-`docs/idd-online/SKILL.md` SHALL post the Diagnosis, the Implementation Complete, the Verify report, the `## Current Status` block and the dashboard, and SHALL push the branch, open the pull request and push the verified tag, without asking the user first, and SHALL then report each of these actions with its address and how to undo it. It SHALL show the full texts to the user and wait for their consent when any condition of the Example below holds. The conditions are a closed list of seven; a case that only resembles one of them SHALL NOT be added by the agent. The same list SHALL apply where section 4 posts the two comments of a run that stops. Creating an issue, an Implementation Plan, merging, closing, a release and a forced push SHALL NOT be done without the user.
+`docs/idd-online/SKILL.md` SHALL do the steps of point A and point B without asking the user first, each step only when its own precondition holds, and SHALL then report each action it took with its address and how to undo it. Point A posts the Diagnosis, the `## Current Status` block and the dashboard. Point B posts the Implementation Complete (when the issue has one to declare), the Verify report, the status block and the dashboard; then, when the frozen commit, the push destination, the privacy check and `pr-check` all pass, pushes the branch and opens the pull request; then, when it pushed, the report is PASS and `auto_tag` is on, pushes the verified tag. When a condition of the Example below holds, the skill SHALL show the user the whole of every text that the steps it holds back would make public, and SHALL wait for their consent before those steps; steps it does not hold back go on. The conditions are a closed list of seven; a case that only resembles one of them SHALL NOT be added by the agent. The same list SHALL apply where section 4 posts the comments of a run that stops. An issue, a follow-up issue and an Implementation Plan SHALL be shown before they are posted; merging, closing, a release and a forced push SHALL NOT be done without the user.
 
 #### Scenario: Nothing on the list holds
 
 - **GIVEN** an issue and comments written by owners, members or collaborators, a privacy check without a doubt, and a pull request text for which `pr-check` prints `open`
 - **WHEN** the run reaches point A or point B
-- **THEN** it posts, pushes and opens the pull request without a question, and the report lists every one of these actions
+- **THEN** it takes the steps of that point whose preconditions hold without a question, and the report lists every one of them
 
 #### Scenario: A listed condition holds
 
 - **WHEN** one condition of the list holds at point A or point B
-- **THEN** the full texts are shown to the user before anything is posted at that point
+- **THEN** the full texts of the steps it holds back, the status block and the dashboard included, are shown to the user before those steps
 
 ##### Example: when the texts are shown first
 
@@ -45,15 +45,31 @@ tests:
   - plugins/issue-driven-dev/scripts/tests/idd-online-doc/test.sh
 -->
 
+
+<!-- @trace
+source: idd-752-fix1
+updated: 2026-12-16
+code:
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - docs/idd-online/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-online-doc/test.sh
+-->
+
 ---
 ### Requirement: Every text and every commit passes a privacy check that needs no installation
 
-Before a text is posted the skill SHALL read it sentence by sentence and SHALL run one `grep` line that is written out in the file and needs nothing installed. A line printed by it, or a text known to come from a private conversation, a private repository or another person's own words, SHALL be a doubt. No output SHALL NOT by itself mean that the text is clean. The messages, the added lines and the author and committer identities of the commits SHALL be checked before the range is frozen, where they can still be corrected. A token, a password or a private key SHALL NOT be posted, committed or pushed, whatever the user answers.
+Before a text is posted the skill SHALL read it sentence by sentence and SHALL run one `grep` line that is written out in the file and needs nothing installed. A line printed by it, or a text known to come from a private conversation, a private repository or another person's own words, SHALL be a doubt. No output SHALL NOT by itself mean that the text is clean. The message, the added lines and the author and committer identities of every commit that would be pushed SHALL be checked, one commit at a time and not as the final difference only, before the range is frozen, where they can still be corrected. The push SHALL name the frozen commit and one branch, SHALL send no tag, and SHALL go only to URLs whose host is `github.com` or the git proxy of the environment and whose path is the repository. A token, a password or a private key SHALL NOT be posted, committed or pushed, whatever the user answers.
 
 #### Scenario: A text holds a local path
 
 - **WHEN** a text holds an absolute path of a person's home directory
 - **THEN** the line prints it, and the text is shown to the user before it is posted
+
+#### Scenario: A later commit removes what an earlier one added
+
+- **WHEN** one commit adds a local path to a file and a later commit of the same branch removes it
+- **THEN** the check finds it, since the earlier commit would be pushed too
 
 ##### Example: what the mechanical privacy line prints
 
@@ -72,6 +88,17 @@ source: idd-752-idd-online
 updated: 2026-12-16
 code:
   - docs/commands.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - docs/idd-online/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-online-doc/test.sh
+-->
+
+
+<!-- @trace
+source: idd-752-fix1
+updated: 2026-12-16
+code:
   - plugins/issue-driven-dev/CHANGELOG.md
   - docs/idd-online/SKILL.md
 tests:

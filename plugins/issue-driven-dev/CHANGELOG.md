@@ -14,7 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Diagnosis, the reports, the push and the pull request no longer wait for a yes: they are done and then reported with
   how to undo each. The texts are shown first when one of seven listed conditions holds (a privacy doubt, text by
   someone without write access, a change to `.github/`, and so on). New issues, merging and closing stay with the
-  user. The new suite idd-online-doc runs the commands of the file and compares what it copies from `idd-all`.
+  user. The new suite idd-online-doc runs its privacy line, its pull request
+  query and its branch name, and compares what it copies from `idd-all`.
 
 - **`idd-issue` no longer tags `idd--baseline` when the issue was not created (#412).** Step 3.A captures the URL
   from `gh-egress.sh`, checks that it ends in an issue number and stops otherwise (every failure — gh's error, a

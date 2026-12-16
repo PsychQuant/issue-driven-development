@@ -6,7 +6,7 @@
 #
 # Nothing loads this file: people save it as their own skill. What it copies from the plugin (the branch name, the pull
 # request text, the paths and the Diagnosis sections) can therefore drift without anyone seeing it. This suite takes the
-# commands out of the file and runs them, and compares what is copied with the place it was copied from.
+# privacy line, the pull request query and the branch name out of the file and runs them, and compares what is copied with the place it was copied from.
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/../../lib/assert-helpers.sh"
@@ -17,7 +17,7 @@ W=$(mktemp -d) || exit 1
 trap 'rm -rf "$W"' EXIT
 
 # ── the seven conditions, pinned by number and first words ──
-sed -n '/^\*\*先看清單\*\*/,/^其他要停或不做的/p' "$DOC" | grep -E '^[0-9]+\. ' | cut -c1-200 > "$W/list"
+sed -n '/^\*\*先看清單\*\*/,/^其他要停或不做的/p' "$DOC" | grep -E '^[0-9]+\. ' | cat > "$W/list"
 assert_eq "the list says it is closed at seven" "1" "$(grep -c '這是封閉列舉，只有這七項' "$DOC")"
 assert_eq "it has seven rows" "7" "$(grep -c . "$W/list")"
 n=0
@@ -33,7 +33,14 @@ done <<'ROWS'
 `pr-check` 回 `ask`
 執行環境自己的規則
 ROWS
-assert_true "A, B and the two early stops of section 4 all name the list" '[ "$(grep -c "先看清單" "$DOC")" -ge 7 ]'
+assert_eq "every row says which steps it holds back" "7" "$(grep -cE '擋' "$W/list")"
+names_list() { grep -F -- "$2" "$DOC" | grep -c '先看清單' | sed "s/^1$/yes/"; }   # label, the words that mark the paragraph
+for place in '**貼出（A，預設不停）**' '**貼出與開 PR（B，預設不停）**' '第 2 輪還有 Blocking 就停，留著 branch' '6. CI gate（Phase 4.5）'; do
+  assert_eq "this paragraph names the list: $place" "yes" "$(names_list x "$place")"
+done
+# the push sends one branch and no tag, and the commits are read one by one
+assert_eq "one push of the branch, by the frozen commit, without tags" "1" "$(grep -cF 'push --no-follow-tags origin "$FROZEN_SHA:refs/heads/$BRANCH"' "$DOC")"
+assert_eq "every commit is read, not the final diff" "1" "$(grep -cF 'log -p --format=%B "origin/$DEFAULT..HEAD"' "$DOC")"
 
 # ── the mechanical privacy line ──
 line=$(grep -m1 -F "grep -nE '/(Users|home)/" "$DOC"); pat=${line#grep -nE \'}; pat=${pat%\' <檔>}
