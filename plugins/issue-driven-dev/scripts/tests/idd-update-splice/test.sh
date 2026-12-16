@@ -119,13 +119,14 @@ check "B, a heading in a list is not the anchor" $'Problem.\n\n- ## Current Stat
 CRLF_BODY=$'line one\r\nline two\r\n\r\n## Current Status\r\nold'
 OUT="$(splice "$CRLF_BODY")"; OUT="${OUT%<END>}"
 assert_eq "A, CRLF inside the kept part stays as it was" "$(printf 'line one\r\nline two\r')" "$(printf '%s' "$OUT" | head -2)"
-check "A, a heading indented by three spaces is the anchor" $'Problem.\n\n   ## Current Status\nold status' $'Problem.'
-check "A, a heading with closing hashes is the anchor" $'Problem.\n\n## Current Status ##\nold status' $'Problem.'
 check "B, a comment marker in inline code is not a comment" $'Problem with `<!--` in it.\n\n## Current Status\nold status' $'Problem with `<!--` in it.'
 
 # the first Current Status outside fences is the anchor: duplicates an older run left are merged into one
 refused "two Current Status headings" $'Problem.\n\n---\n\n## Current Status\nold status\n\n---\n\n## Current Status\nold status again'
 refused "two Current Status headings with a person's text between them" $'Problem.\n\n## Current Status\nexample\n\n## Impact\nreal text\n\n## Current Status\nold'
+refused "a heading with closing hashes (a person wrote it) followed by the rest of the body" $'Problem.\n\n## Current Status ##\nsteps\n\n## Steps to reproduce\n1. a'
+refused "a ## heading after the anchor" $'Problem.\n\n---\n\n## Current Status\nold\n\n## Impact\nreal text'
+keeps "A, ### sections after the anchor go with the old status" $'Problem.\n\n---\n\n## Current Status\nold status\n\n### Key Decisions\n- d' $'Problem.'
 keeps "A, a break written as *** is kept" $'Problem.\n\n***\n\n## Current Status\nold status' $'Problem.\n\n***'
 # what is sent is exactly the spliced body
 : > "$SENT"; OUT="$(splice $'Text\n')"; OUT="${OUT%<END>}"

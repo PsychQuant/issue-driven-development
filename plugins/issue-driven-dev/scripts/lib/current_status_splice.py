@@ -66,7 +66,9 @@ def main():
         lines.pop()   # the newline printf added
     plain = [l[:-1] if l.endswith("\r") else l for l in lines]   # parsed without CR; the lines kept are the original ones
     tokens = parse("\n".join(plain))
-    anchors = [line for line, tag in headings(tokens) if tag == "h2"]
+    # only the line idd-update writes, `## Current Status`, is an anchor; `## Current Status ##` or an indented one is
+    # a person's heading
+    anchors = [line for line, tag in headings(tokens) if tag == "h2" and plain[line].rstrip(" \t") == "## Current Status"]
     if len(anchors) > 1:
         # which of them starts the status idd-update wrote cannot be told: what stands between them may be a person's
         # text, and taking the first would cut it (#413 verify)
@@ -74,6 +76,13 @@ def main():
               "person looks at it", file=sys.stderr)
         return 3
     m = anchors[0] if anchors else len(lines)
+    if anchors and any(tok.type == "heading_open" and tok.level == 0 and tok.tag in ("h1", "h2") and tok.map
+                       and tok.map[0] > m for tok in tokens):
+        # the block idd-update writes holds `###` sections only: a top-level `#` or `##` heading after the anchor is a
+        # person's text, and cutting at the anchor would remove it (#413 verify)
+        print("current_status_splice: a `#` or `##` heading follows Current Status, so the end of the block idd-update "
+              "wrote cannot be told — body not changed; a person looks at it", file=sys.stderr)
+        return 3
     if anchors:
         # the thematic break right above the heading goes with the old block: one the parser reads as a break, at
         # the top level, with only blank lines between it and the heading
