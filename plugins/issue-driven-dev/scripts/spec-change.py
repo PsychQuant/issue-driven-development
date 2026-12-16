@@ -378,6 +378,25 @@ def lines_of(text):
     return LINE_SPLIT_RE.split(text)
 
 
+def grep_records(out):
+    """The (file, line) pairs in the output of `git grep -I -z`, which is a run of `<file>\0<line>\n` records.
+
+    A file name can hold a newline and a matched line cannot, so the name ends at the first NUL and the line at
+    the next newline. Cutting the output at every newline put a match in `a\nb.sh` under the path `b.sh`, and
+    the checks that leave out the spec directory and `.md` files then read the wrong path (#495).
+    """
+    pos = 0
+    while True:
+        nul = out.find("\0", pos)
+        if nul < 0:
+            return
+        end = out.find("\n", nul + 1)
+        if end < 0:
+            end = len(out)
+        yield out[pos:nul], out[nul + 1:end]
+        pos = end + 1
+
+
 def fence_step(line, fence):
     """CommonMark fences: (fence after this line, whether this line is a fence delimiter).
 
@@ -641,17 +660,16 @@ def marker_files(top, head, needle, sd, cache):
             cached["lacks_objects"] = submodule_lacks_objects(directory, rev)
         # --no-recurse-submodules: with submodule.recurse set, git grep would walk the submodules itself, skip one
         # that is not checked out without saying so, and die on a recorded commit it cannot read.
-        args = ("grep", "--no-recurse-submodules", "-z", "-F", "-e", needle, rev, "--", ".")
+        # -I: a binary file is reported as one line without a NUL ("Binary file … matches"), which never counted
+        # as a marker; leaving those lines out makes the output nothing but `<file>\0<line>\n` records.
+        args = ("grep", "--no-recurse-submodules", "-I", "-z", "-F", "-e", needle, rev, "--", ".")
         p = submodule_git(directory, *args) if link is not None else git(directory, *args, check=False)
         if link is None and p.returncode not in (0, 1):   # the main repository: as before this branch
             raise Fail("git grep failed: " + p.stderr.decode("utf-8", "replace").strip()[:200])
         # A search of a submodule that ended with another code printed as much as its worker threads got to:
         # that output is not used, or the same repository would answer ok on one run and error on the next.
         search_died = link is not None and p.returncode not in (0, 1)
-        for line in ([] if search_died else p.stdout.decode("utf-8", "replace").split("\n")):
-            if not line:
-                continue
-            where, _, content = line.partition("\0")
+        for where, content in ([] if search_died else grep_records(p.stdout.decode("utf-8", "replace"))):
             content = lines_of(content)[0]   # CommonMark line endings: text after U+2028 stays on this line
             path = prefix + (where[len(rev) + 1:] if where.startswith(rev + ":") else where)
             if path.startswith(sd + "/") or path.lower().endswith(".md"):

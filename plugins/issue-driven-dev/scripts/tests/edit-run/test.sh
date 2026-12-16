@@ -33,30 +33,36 @@ trap cleanup EXIT
 # Once, at a load near 50 and with another full run using the same working tree, the aggregator cut it off at its
 # 180 s default with no failing check; that has not been reproduced. The `timeout` file next to this script raises
 # the limit for this suite only. The limit has two bounds. It has to be well above the default. And it has to
-# leave the aggregator time to report a hung run, with its summary, before the CI job's own limit (1200 s) cancels
-# the job: of the 28 runs of the tests workflow on 2026-11-10 to 11-12 (UTC), the slowest job took 654 s from its
-# start to its end, so a run that hangs here ends at about 654 + 480 = 1134 s. A limit above 480 s does not leave
-# that minute; measure the jobs again before raising it (`gh run list --workflow tests.yml`, then each run's job).
+# leave the aggregator time to report a hung run, with its summary, before the CI job's own limit cancels the job.
+# That limit is 1800 s (30 minutes in .github/workflows/tests.yml, raised from 20 with #478). Of the 45 jobs of the
+# tests workflow that passed from 2026-12-07 to 12-11 (UTC), the slowest took 1280 s from its start to its end, so
+# a run that hangs here ends at about 1280 + 480 = 1760 s, 40 s before the job's limit (#529; when the bound was
+# set, on 28 runs of 2026-11-10 to 11-12, it was 654 + 480 = 1134 s against 1200 s, 66 s before). A limit above
+# 480 s leaves less than those 40 s; measure the jobs again before raising it (`gh run list --workflow tests.yml`,
+# then each run's job).
 LIMIT_MIN=360; LIMIT_MAX=480
 limit_in_bounds() { [ "${1:-0}" -ge "$LIMIT_MIN" ] 2>/dev/null && [ "$1" -le "$LIMIT_MAX" ] 2>/dev/null; }
 refute  "359 s is below the lower bound" limit_in_bounds 359
 require "360 s, twice the default, is the lower bound" limit_in_bounds 360
 require "480 s is the upper bound" limit_in_bounds 480
 refute  "481 s is above the upper bound" limit_in_bounds 481
-refute  "600 s, half the CI job's limit, is above the upper bound" limit_in_bounds 600
+refute  "600 s, a third of the CI job's limit, is above the upper bound" limit_in_bounds 600
 LIMIT_FILE="$HERE/timeout"
 assert_file_exists "this suite has a timeout file" "$LIMIT_FILE"
 LIMIT_SECS="$(tr -cd '0-9' < "$LIMIT_FILE" 2>/dev/null)"
 assert_eq "the file holds one number and nothing else (the aggregator keeps every digit it finds)" "${LIMIT_SECS:-no number}" "$(cat "$LIMIT_FILE" 2>/dev/null)"
 require "this suite's limit is within the bounds" limit_in_bounds "${LIMIT_SECS:-0}"
-# The aggregator applies the file. The stand-in suite must not carry the name of a real suite: the aggregator
-# names each suite's log after the suite alone, so a stand-in called edit-run empties the log of this very run (#518).
+# The aggregator applies the file. The stand-in suite does not carry the name of a real suite. The aggregator used
+# to name each suite's log after the suite alone, so a stand-in called edit-run emptied the log of this very run;
+# since #518 each run has a log directory of its own, and the distinct name is kept only to read the output easily.
 STANDIN="er-limit"
 [ ! -e "$HERE/../$STANDIN" ]
 assert_exit "the stand-in suite's name is not the name of a real suite" 0 $?
-# The nested runs work inside $WORK, below the EXIT trap set above. bash runs that trap on TERM, INT and HUP too,
-# so a run that is interrupted here removes its sandbox with the rest of $WORK (#519). Nothing else is cleaned up:
-# the log the aggregator writes under /tmp for the stand-in suite stays (#518), and when the signal reaches this
+# The nested runs work inside $WORK, below the EXIT trap set above. TERM and HUP interrupt this suite at once, and
+# bash runs that trap on the way out. INT (Ctrl-C included) does not interrupt it while a nested run is going: the
+# suite runs to its end and the trap runs then (measured with bash 5.3 and 3.2, #529). Either way the sandbox is
+# removed with the rest of $WORK (#519). The nested aggregator's log directory is made inside the sandbox too (TMPDIR
+# below, #518), so it goes with it. When the signal reaches this
 # shell alone the nested aggregator is not stopped; it runs on until its stand-in suite ends, 3 s after it started.
 LIMIT_SB="$WORK/limit"; mkdir -p "$LIMIT_SB"
 # limit_run <sandbox name> <timeout file to copy in, or ''> → the aggregator's exit code; its output is in <sandbox>/out.
@@ -66,7 +72,7 @@ limit_run() {
   mkdir -p "$sb/tests/$STANDIN"
   printf '#!/usr/bin/env bash\nsleep 3\n' > "$sb/tests/$STANDIN/test.sh"
   [ -n "$2" ] && cp "$2" "$sb/tests/$STANDIN/timeout"
-  IDD_TESTS_DIR="$sb/tests" IDD_SUITE_TIMEOUT=1 bash "$PLUGIN/scripts/run-all-tests.sh" > "$sb/out" 2>&1
+  TMPDIR="$sb" IDD_TESTS_DIR="$sb/tests" IDD_SUITE_TIMEOUT=1 bash "$PLUGIN/scripts/run-all-tests.sh" > "$sb/out" 2>&1
 }
 # limit_applied <check name> <sandbox name> <timeout file or ''> → passes when the aggregator exits 0. When it does
 # not, the failure line carries its exit code and the end of its output, so the reason can be read off the log (#519).
@@ -323,7 +329,20 @@ h a5uf finish --run "$RUN"
 N288="$(body_of comment-288.json)"
 assert_eq "one visible line after two corrections" "1" "$(printf '%s\n' "$N288" | grep -c '^_更正於 ')"
 assert_grep "the new visible line is the one kept" "_更正於 ${TODAY}：two_" "$N288"
-assert_eq "the first backup id stays once" "1" "$(printf '%s\n' "$N288" | grep -c "$FIRST_ID")"
+# count_backup_id <body> <id> → the number of lines whose backup-id is exactly <id>. The closing quote is part of
+# the match: a second correction of the same target in the same second gets "<id>-2", which contains <id>, and
+# counting lines that merely contain <id> then gave 2 (#534; it failed in CI whenever both landed in one second).
+count_backup_id() { printf '%s\n' "$1" | grep -cF -- "backup-id=\"$2\""; }
+assert_eq "the first backup id stays once" "1" "$(count_backup_id "$N288" "$FIRST_ID")"
+# The same count on two markers whose ids differ only by the sequence number, which is what two corrections in
+# one second leave behind. This does not depend on when the two corrections above ran.
+SAME_SEC_ID="comment-288-20261113T020301Z"
+SAME_SEC_BODY="right text
+<!-- idd:edit mode=\"correct\" backup-id=\"$SAME_SEC_ID\" date=\"2026-11-13\" -->
+<!-- idd:edit mode=\"correct\" backup-id=\"$SAME_SEC_ID-2\" date=\"2026-11-13\" -->"
+assert_eq "two ids from the same second: the first is counted once (#534)" "1" "$(count_backup_id "$SAME_SEC_BODY" "$SAME_SEC_ID")"
+assert_eq "two ids from the same second: the second is counted once (#534)" "1" "$(count_backup_id "$SAME_SEC_BODY" "$SAME_SEC_ID-2")"
+assert_eq "the old count, lines that contain the id, gave 2 for that body (#534)" "2" "$(printf '%s\n' "$SAME_SEC_BODY" | grep -c "$SAME_SEC_ID")"
 assert_eq "two correct markers: the carried one and the new one" "2" "$(printf '%s\n' "$N288" | grep -c 'idd:edit mode="correct"')"
 
 echo "A5r9. round 9: the edges of the trailing group"

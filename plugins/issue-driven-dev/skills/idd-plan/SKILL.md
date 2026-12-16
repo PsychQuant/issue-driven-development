@@ -5,6 +5,7 @@ description: |
   介於 Simple（直接 implement）和 Spectra（完整 spec/proposal/tasks artifacts）之間的中間層。
   Use when: 已跑過 `/idd-diagnose #N`、且該 diagnosis 的 Complexity 判為 Plan tier 之後；或 Diagnosis 的 `### Type` 是 meeting 時（寫 Meeting Plan，不接 implement，#383）。本 skill 不做診斷 —— issue 上沒有 Diagnosis comment 會直接 abort，此時該跑的是 `/idd-diagnose #N` 而不是本 skill。
   防止的失敗：跳過 diagnose 直接 plan —— 還沒查出 root cause 就開始寫實作計畫，等於為錯的問題做規劃。
+argument-hint: "#issue [--pr | --no-pr] [--cwd /path/to/clone] e.g. '#42', '#42 --cwd /path/to/clone'"
 allowed-tools:
   - Bash(gh:*)
   - Bash(spectra:*)
@@ -39,6 +40,19 @@ allowed-tools:
 ## Configuration
 
 按 [config-protocol](../../references/config-protocol.md) 解析 target repo。同 idd-implement 的 config protocol。
+
+## Cross-repo invocation（#389）
+
+支援 `--cwd /path/to/local/clone` flag,讓 plan 在指定 local clone 上跑(不依賴 Claude Code session cwd)。**在 Step 1 的第一個 `gh` 呼叫之前**,依 [`references/cross-repo-cwd.md`](../../references/cross-repo-cwd.md) 的 Resolution Algorithm 解析 `--cwd`,綁定 `$CWD` 與 `$GITHUB_REPO`(由該 clone 的 `origin` 推導);之後所有 `git`/`gh` 命令依同一份文件的 substitution rule 改寫:
+
+- `git X` → `git -C "$CWD" X`(包含 Phase 0.5 的 fork detection 與建 feature branch)
+- `gh issue/pr/repo X` → `gh ... X -R "$GITHUB_REPO"`;`gh api` 的路徑用 `repos/$GITHUB_REPO/...`
+
+**為什麼這條不能省**:沒有 `--cwd` 時本 skill 從 session cwd 解析 `GITHUB_REPO`。`/idd-all #N --cwd <另一個 repo>` 走到 Phase 3p／3m 時,gate 讀的、Plan(或 Meeting Plan)貼上去的,會是 session 所在 repo 的 #N —— 另一個 repo 的同號 issue。
+
+Step 6 chain 到 `/idd-implement` 時,收到的 `--cwd` 原樣帶下去(見該步)。沒給 `--cwd` 時行為與之前相同。
+
+**本 skill 內所有 bash 範例為 cwd-only 寫法以保持可讀性,執行時請套用 substitution rule。**
 
 ## Execution
 
@@ -185,7 +199,7 @@ printf '→ idd-plan change lookup: %s\n' "$PLAN_LOOKUP"
 ### Out-of-scope (will NOT be touched)
 {明確列出 diagnosis 提過但本 PR 不做的，避免 scope creep}
 
-### Tangential Observations (filed mid-plan, v2.42.0+ #524)
+### Tangential Observations (filed mid-plan)
 {由 Step 2.5 填入：filed issue numbers list / `none surfaced` / `skipped per user choice` / `skipped (AI_LOW_BAR_ISSUE_FILING=false)`}
 ```
 
@@ -219,12 +233,13 @@ gh issue comment $NUMBER --repo $GITHUB_REPO --body "$IMPLEMENTATION_PLAN"
 
 **Per-step deviation**:
 
+- **`$SCRUB_LEVEL`**（#483）：本 skill 前面沒有解析過它。照 canonical §1.2 建 issue 之前，先依 [`rules/privacy-scrubbing.md`](../../rules/privacy-scrubbing.md) 解析（`enforce` / `warn` / `light`），與建立指令放在同一次工具呼叫裡；留空時 `gh-egress.sh` 會拒絕，follow-up 就沒有建立。
 - **Mid-plan deliberation window**：本 step 的 surface 來源是 Plan-tier deliberation 三個 phase（Phase 1 Explore agents return summary 提到 unrelated file/function quality issue / Phase 2 Design 起草時 grep / file read 撞到 sister bug / drift / misleading TODO / Phase 3 Review 期間 user inline-mention 的 sub-concern beyond plan focus）。
 - **Out-of-scope 區塊互補**：surface 對象特別包括 Plan 結尾 Out-of-scope 區塊**沒**列出但 user 後續 close 時可能忘的「曾提到但無 categorization」項目。
 - **Plan body PATCH**：當 default file path 完成或 skip 結果出爐後，必須 PATCH Step 2 已 post 的 Implementation Plan comment 的 `### Tangential Observations` section（不是新 comment），保持 plan artifact single source of truth。
 - **Chain context manifest write**：filing 時若 `IDD_CHAIN_CURRENT_ROOT_ID` env var set（fallback `$NNN`），呼叫 `scripts/manifest-append.sh` 以 `spawn_kind=tangential` + `same_file` / `same_skill` evidence 寫入 spawn manifest（per [`references/spawn-manifest.md`](../../references/spawn-manifest.md) v2.60+ #46 schema v2）。無 chain context 時 helper 靜默 exit 0，baseline behavior 不變。
 
-**Audit trail target**: `### Tangential Observations (filed mid-plan, v2.42.0+ #524)` in Implementation Plan comment
+**Audit trail target**: `### Tangential Observations (filed mid-plan)` in Implementation Plan comment (since v2.42.0; the heading itself carries no version or issue number, canonical §4.1)
 
 **Default behavior (v2.72.0+)**: File by default per canonical Section 1.1。Skip requires 3-category taxonomy per Section 1.4。Source footer per Section 7.2：`**Source**: surfaced during /idd-plan #N tangential sweep (Step 2.5)`。Escape hatches (`AI_LOW_BAR_ISSUE_FILING=false` env var / `# Disable IC_R011` repo flag) per Section 5。
 
@@ -276,6 +291,8 @@ User approved → invoke idd-implement skill 繼續 TDD loop：
 Skill(skill="issue-driven-dev:idd-implement", args="#NNN")                          # 不寫規格時
 Skill(skill="issue-driven-dev:idd-implement", args="#NNN --spec-change <名稱>")     # 要寫規格時（#480）
 ```
+
+本 skill 是帶 `--cwd` 被呼叫的話（#389），兩種寫法的 args 都再加上 `--cwd $CWD`（例：`args="#NNN --cwd $CWD"`），讓 idd-implement 在同一個 local clone 上建 branch 與 commit；不帶的話它會落在 session cwd。
 
 idd-implement 會偵測到 issue 已有 `## Implementation Plan` comment（Step 2 post 的），不另貼 plan：要寫規格時在它的 Step 2 用核准的名稱以輕量形式 propose，propose 完把 change 的 tasks 另貼成一則 `## Spec tasks (change <名稱>)` 留言，這則核准過的 Implementation Plan 一個字都不改（#499）；有 change 時 Step 2.5 只略過 TaskList（進度記在 `tasks.md`）；不寫規格時照舊在 Step 2.5 bootstrap TaskList。之後進 Step 3 TDD loop。
 

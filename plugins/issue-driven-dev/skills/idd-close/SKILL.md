@@ -37,8 +37,8 @@ allowed-tools:
 `type=meeting` 的 issue closing 語意不同 —— closing summary 用 **decision→action mapping**（每個拍板決策 → 對應 follow-up action + owner），而非 code-centric 的 Problem / Root Cause / Solution / Verification / Changes 五段式。meeting 是使用者驅動的審議、不是 code change，其品質閘是 decision→action mapping 的完整性 + 人工 review，**無 /idd-verify TDD pass**（`/idd-verify` 的 6-AI code verify 對 meeting 是 dead weight，不作為 close 前置；PR gate / merge-completeness gate 同理不適用純 deliberation 的 meeting issue）。**Meeting gate（`type=meeting` 專屬 close gate；#57，round-4 verify CRITICAL fix — 取代 round-3 的 generic-whitelist bolt-on）**：meeting 不走 Step 0 的 generic checklist gate（見 Step 0 的 meeting 分支）。meeting close 自成一個 self-contained gate：
 
 - **Authoritative meeting deliverable（source resolution — 可機械判定；round-5 verify HIGH fix）**：依序解析（第一個命中者勝）——
-  1. issue comments 中 **heading 以 `## Meeting Plan` 開頭**的**最新一則**（by `createdAt`；`idd-plan` Step 2 寫回；**prefix 比對**，故實際 heading `## Meeting Plan: Issue #NNN` 也命中）；
-  2. 無 Meeting Plan → 退回 **heading 以 `### Strategy (meeting deliberation)` 開頭**的最新一則（`idd-diagnose` 寫回）；
+  1. issue comments 中，**由 OWNER / MEMBER / COLLABORATOR 寫的**、**heading 以 `## Meeting Plan` 開頭**的**最新一則**（by `createdAt`；`idd-plan` Step 2 寫回；**prefix 比對**，故實際 heading `## Meeting Plan: Issue #NNN` 也命中）；
+  2. 無（受信任的）Meeting Plan → 退回同樣**由 OWNER / MEMBER / COLLABORATOR 寫的**、**heading 以 `### Strategy (meeting deliberation)` 開頭**的最新一則（`idd-diagnose` 寫回）；
   3. **兩者皆無 → 擋 close**（不 vacuous pass），提示「先跑 `/idd-diagnose` 產生 meeting Strategy，或提供 Meeting Plan」。
   掃描目標是該 deliverable 內的 **`### Phase C` 行動項 `- [ ]` 行**（只掃 `- [ ]` checkbox 行，不論 Phase C 是 heading 或粗體標記；Phase A 議程 / Phase B 決策點的非 checkbox 條列不計）。**用「最新一則 Meeting Plan comment」而非「approved」**：`idd-plan` 的 plan comment 在 Step 2（ExitPlanMode approve **之前**）就 post，故「comment 存在 ≠ 已核准」——以 recency 定 precedence 可機械判定，不需一個未實作的 approval 檢查。此 precedence 就地決定，**不**依賴 code-issue 的 `authoritative_source` / supersession 機制（那是為 `Strategy → Implementation Complete` 鏈設計、不含 meeting 標題）。
 - **執行順序（先決定 disposition 再跑 blocking check；round-5 verify HIGH fix）**：(1) 依上面解析 authoritative deliverable → (2) 對其每個 Phase C `- [ ]`，經 decision→action mapping 決定 disposition 並 **PATCH 該 deliverable comment** 成帶 marker 的行（不是只寫在 closing summary）→ (3) **才**跑 blocking check（掃剩餘 bare `- [ ]`）→ (4) 通過才 post closing summary + close。順序固定，避免「gate 先於 disposition 產生 → bare checkbox 直接擋」的假 deadlock。
@@ -46,6 +46,27 @@ allowed-tools:
 - **Blocking**：PATCH 後仍是 bare `- [ ]` 且無 disposition（未給 owner / 未決）→ **擋 close**（未決 = 不算談完）。
 
 四點同時成立：source 可機械解析（含 no-deliverable block）、順序固定解 deadlock、disposition 三態、契約不鬆。
+
+**Source resolution 用指令做，不用眼睛挑（#386）**。Public repo 上任何帳號都能留言；只看 recency 的話，外部帳號晚一點貼一則以 `## Meeting Plan` 開頭、Phase C 空白的 comment，就會取代真正的 plan 成為 gate 掃的對象。actionability gate 讀 `## Diagnosis` 時只信任 OWNER / MEMBER / COLLABORATOR，這裡用同一條規則：
+
+```bash
+# #386: the deliverable is the latest Meeting Plan (else Strategy) written by OWNER / MEMBER / COLLABORATOR.
+MEETING_COMMENTS=$(mktemp)
+if gh api "repos/$GITHUB_REPO/issues/$NUMBER/comments" --paginate > "$MEETING_COMMENTS" 2>/dev/null; then
+  MEETING_SRC=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/meeting-deliverable.py" --comments-file "$MEETING_COMMENTS"); MEETING_RC=$?
+else
+  MEETING_SRC=''; MEETING_RC=2
+fi
+rm -f "$MEETING_COMMENTS"
+```
+
+| `MEETING_RC` | 意義 | 動作 |
+|---|---|---|
+| `0` | `MEETING_SRC` 的 `source` 是 `meeting-plan` 或 `strategy`；`comment_id` / `body` 就是 authoritative deliverable | 只掃這一則的 Phase C；disposition 的 PATCH 也只打這個 `comment_id` |
+| `3` | 沒有受信任帳號寫的 deliverable（`source` = `none`）| **擋 close**（同上面第 3 點）。`ignored_untrusted` 不是 0 時，照 stderr 那一行告訴使用者：有幾則 Meeting Plan / Strategy 因為作者不是 OWNER / MEMBER / COLLABORATOR 而沒被採用 |
+| 其他（`2` 讀不到 comments、`65` 讀到的不是 JSON …）| 無法判定 | **擋 close**，回報讀取失敗；不退回用眼睛挑「看起來最新的那一則」 |
+
+外部帳號貼的 Meeting Plan 不會被採用，也**不會**被 PATCH；它比真正的 plan 新也一樣。`ignored_untrusted` 不是 0 而 `MEETING_RC` 是 `0` 時，close 照常進行，closing summary 之前提一句有幾則沒被採用即可。
 
 ## Retroactive remediation mode（`--retroactive`, v2.76.0+, #176）
 
@@ -394,13 +415,19 @@ git log --oneline --grep="#$NUMBER" | head -10
 依 [`rules/process-attachments.md`](../../rules/process-attachments.md):
 
 ```bash
-IDD_CALLER=idd-close bash ${CLAUDE_PLUGIN_ROOT}/scripts/process-attachments.sh verify $NUMBER
+# >>> attachments-verify
+# #550: 帶上已解析好的 $GITHUB_REPO。不帶時,在沒有 IDD config 的 clone 裡 script 解析不到 target repo 就 exit 2,manifest 根本沒被讀到
+# #325: 也帶上 $CWD —— manifest 在 target clone 裡,不在 session cwd;不帶時找不到 manifest 會被當成「沒有 manifest → 跳過」
+IDD_CALLER=idd-close bash "${CLAUDE_PLUGIN_ROOT}/scripts/process-attachments.sh" verify "$NUMBER" --cwd "${CWD:-$PWD}" --repo "$GITHUB_REPO"
+# <<< attachments-verify
 ```
 
 Exit code:
 - `0` — manifest 列出的檔案在 disk 上都還在(closing comment 的 path 引用安全)
 - `1` — 至少一個檔案被搬走 / 刪掉 → 警告使用者(closing comment 寫到失效引用)。**不 abort close**,讓使用者決定是否搬回或修改 closing comment 引用
-- `2` — manifest 損毀/格式錯(0-byte / 非 JSON object / 缺 `files` array,#189)→ verify 無法判讀,**不可當成 exit 0「全在」放行**;引導使用者重跑 `download` 重建 manifest。修正前 #189 此情況會 false-PASS exit 0,讓 close gate 漏判
+- `2` — verify 無法判讀,**不可當成 exit 0「全在」放行**。同一個 exit code 有兩種情況,看 stderr 印的那一行分辨(#550):
+  - `✗ Manifest is corrupt or malformed …` — manifest 損毀/格式錯(0-byte / 非 JSON object / 缺 `files` array,#189)→ 引導使用者重跑 `download` 重建 manifest。修正前 #189 此情況會 false-PASS exit 0,讓 close gate 漏判
+  - `✗ Cannot resolve target repo …` — script 沒拿到 target repo,manifest 還沒被讀到,**不是 manifest 損毀,不要重建它**。確認 `$GITHUB_REPO` 有值、指令有帶 `--repo` 後重跑 verify
 
 無 manifest(issue 從未處理 attachment)→ 跳過此 step,exit 0。
 
@@ -620,7 +647,7 @@ Step 0 的 structural gate 防 **honest forgetting**(`- [ ]` 沒打勾不能關)
 
 | # | Pattern (regex / keyword) | Semantic check | Skip 條件 |
 |---|---------------------------|----------------|----------|
-| 1 | `(?i)\b(test|tests|regression|unit test|integration test|e2e|coverage)\b` | `git log --oneline --grep="#${N}" -- '**/*test*' '**/test/**' '**/tests/**' '**/__tests__/**' '**/spec/**' '**/*_test.*' '**/*.test.*' '**/*.spec.*'` 必須返回 ≥1 commit | SDD path(spectra-apply 管 tasks.md;不重檢) |
+| 1 | `(?i)\b(test|tests|regression|unit test|integration test|e2e|coverage)\b` | `git log --oneline --grep="#${N}" -- "${TEST_PATHSPECS[@]}"` 必須返回 ≥1 commit(`TEST_PATHSPECS` 定義在下方實作的 `# >>> test-file-pattern` 區塊;不分大小寫,所以 Swift 的 `Tests/<Target>Tests/<Name>Tests.swift`、Java 的 `src/test/…/FooTest.java` 都算,#577) | SDD path(spectra-apply 管 tasks.md;不重檢) |
 | 2 | `openspec/changes/[\w-]+/(?:proposal|design|tasks|spec)\.md` 或 backtick 包的 spec artifact path | 對應 file 存在 | — |
 | 3 | bullet 含 `` `path/like/this.ext` `` (backtick + 相對 path + 副檔名) | 該 path 出現在 `git log --oneline --grep="#${N}" --name-only` 輸出中 | 純 doc bullet (file 是 `*.md` 在 README/docs/ 下) |
 | _其他_ | (無命中)| skip,計入 "unchecked" 統計 | — |
@@ -640,6 +667,13 @@ if [ -z "$COMMIT_LOG" ]; then
     exit 0
 fi
 
+# 2.5 Pattern 1 的檔案那一側(#577):不分大小寫。下面三行照原文執行(scripts/tests/close-test-file-pattern)。
+# >>> test-file-pattern
+TEST_FILE_RE='(^|/)(tests?|__tests__|spec)/|tests?\.[^/]*$|(^|/)test_[^/]*$|[._]spec\.[^/]*$'
+TEST_PATHSPECS=(':(icase)*test*' ':(icase)**/spec/**' ':(icase)spec/**' ':(icase)*.spec.*' ':(icase)*_spec.*')
+TEST_FILES_CHANGED=$(printf '%s\n' "$CHANGED_FILES" | grep -iE -- "$TEST_FILE_RE" || true)
+# <<< test-file-pattern
+
 # 3. 逐 bullet 套 pattern
 WARNINGS=()
 UNCHECKED=0
@@ -647,7 +681,7 @@ PASSED=0
 
 for bullet in CHECKED_BULLETS:
     if matches Pattern 1 (test keyword):
-        if not (CHANGED_FILES grep '/test/\|test\.\|\.test\.\|\.spec\.\|/tests/\|__tests__/\|/spec/'):
+        if TEST_FILES_CHANGED is empty:   # 上面 2.5 算出的清單;樣式不分大小寫
             WARNINGS.append((bullet, "claims test work but no test file changed in #${N} commits"))
         else:
             PASSED++
@@ -765,7 +799,7 @@ options:
 - Audit block PATCH `### Closing Follow-ups Filed` to the Closing Summary comment after publish — `(category: audit-block-append, scope: "### Closing Follow-ups Filed")`. Adds new audit block without modifying existing summary text.
 - Issue body MUST contain `**Source**: surfaced during /idd-close #$NNN closing summary scan (Step 3.5)` per canonical Section 7
 
-**Audit trail target**: `### Closing Follow-ups Filed (v2.45.0+ #527)` in Closing Summary comment
+**Audit trail target**: `### Closing Follow-ups Filed` in Closing Summary comment (since v2.45.0; the heading itself carries no version or issue number, canonical §4.1)
 
 **Default behavior**: Per canonical Section 1.6 (legacy 3-option ask) — NOT default file.
 
@@ -790,9 +824,35 @@ options:
 # which SILENTLY SKIPS the residue acknowledgement that Step 3.6 exists to
 # perform, while recording an audit reason ("legacy issue or pre-v2.64.0") that
 # is simply FALSE. Both halves of that failure are invisible to the operator.
+#
+# The heading is looked for on the comment's LEAD line, not its line 1 (#365).
+# `/idd-edit --prepend-note` writes `> ⚠️ **Edit <date>**: <reason>`, a blank
+# line, `---` and another blank line ABOVE the existing body, so an errata'd
+# Diagnosis has its heading on line 5. Reading line 1 made that comment
+# invisible here — the same silent skip and the same false audit reason as
+# #296, reached through IDD's own edit mode. `lead_line` therefore steps over a
+# leading note: when the comment opens with a blockquote, everything through
+# the note's `---` separator is skipped (only when that separator comes before
+# any heading — a `---` further down the Diagnosis is not the note's), and
+# blank and blockquote lines are skipped either way. Lines may end in CR: a
+# comment written in the web UI comes back with CRLF.
 DIAG_BODY=$(gh issue view "$NUMBER" --repo "$GITHUB_REPO" --json comments \
-  --jq '[.comments[]
-         | select((.body // "") | split("\n")[0]
+  --jq 'def blank: test("^[ \t\r]*$");
+        def quote: test("^ {0,3}>");
+        def lead_line:
+          ((. // "") | split("\n")) as $l
+          | ($l | map(blank | not) | index(true)) as $first
+          | if $first == null then ""
+            elif ($l[$first] | quote | not) then $l[$first]
+            else
+              ([range($first; $l | length) | select($l[.] | test("^ {0,3}(-{3,}[ \t\r]*$|#)"))] | first) as $stop
+              | if $stop != null and ($l[$stop] | test("^ {0,3}-"))
+                then ($l[$stop + 1:] | join("\n") | lead_line)     # past this note; another may follow
+                else ($l[$first:] | map(select((blank or quote) | not)) | first // "")
+                end
+            end;
+        [.comments[]
+         | select(.body | lead_line
                   | test("^ {0,3}#{1,6}[^\\p{L}\\p{N}]*diagnosis"; "i"))]
         | sort_by(.createdAt) | reverse | .[0].body // ""')
 
@@ -929,27 +989,39 @@ If `idd-route` is installed, append a final outcome record (corresponds to the `
 > **NOTE**: `update-outcome` ships in `idd-route-swift` v0.3.0 (P2 of plan). Until then, this Step gracefully no-ops on `command not found`.
 
 ```bash
+# >>> routing-outcome
 if command -v idd-route &>/dev/null; then
   REPO_PATH=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
   STATS="$REPO_PATH/.claude/.idd/routing-stats.jsonl"
 
-  # Determine outcome:
-  #   - PR was merged → merged
-  #   - Issue closed without merge (wontfix, abandoned) → abandoned
-  if [[ -n "$PR_NUMBER" ]] && \
-     gh pr view "$PR_NUMBER" --repo "$GITHUB_REPO" --json merged -q .merged 2>/dev/null | grep -q true; then
-    OUTCOME="merged"
-  else
-    OUTCOME="abandoned"
+  # Determine outcome (#601):
+  #   - the PR's state is MERGED → merged
+  #   - the PR's state was read and is OPEN or CLOSED, or there is no PR → abandoned
+  #   - the PR's state could not be read → no outcome is written (unreadable is not unmerged)
+  # `gh pr view --json` has no `merged` field; `state` is MERGED, OPEN or CLOSED.
+  OUTCOME="abandoned"
+  if [[ -n "${PR_NUMBER:-}" ]]; then
+    PR_STATE=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPO" --json state -q .state 2>/dev/null) || PR_STATE=""
+    case "$PR_STATE" in
+      MERGED) OUTCOME="merged" ;;
+      OPEN|CLOSED) OUTCOME="abandoned" ;;
+      *) OUTCOME=""
+         echo "routing outcome not recorded: the state of PR #$PR_NUMBER could not be read (non-fatal)" >&2 ;;
+    esac
   fi
 
-  idd-route update-outcome \
-    --stats-file "$STATS" \
-    --issue "$NUMBER" --issue-repo "$GITHUB_REPO" \
-    --outcome "$OUTCOME" \
-    2>/dev/null || echo "idd-route update-outcome failed or unavailable (non-fatal)" >&2
+  if [[ -n "$OUTCOME" ]]; then
+    idd-route update-outcome \
+      --stats-file "$STATS" \
+      --issue "$NUMBER" --issue-repo "$GITHUB_REPO" \
+      --outcome "$OUTCOME" \
+      2>/dev/null || echo "idd-route update-outcome failed or unavailable (non-fatal)" >&2
+  fi
 fi
+# <<< routing-outcome
 ```
+
+PR 的狀態讀不到時（`gh` 失敗、或印出的不是 `MERGED`／`OPEN`／`CLOSED`）不寫 outcome，只印一行原因：讀不到不等於沒合併（#601）。這一段由 `scripts/tests/close-routing-outcome/test.sh` 照原文執行。
 
 Append-only — original `in_review` record from `idd-verify` Step 5d stays for audit trail.
 
@@ -987,7 +1059,7 @@ Skill(skill="issue-driven-dev:idd-update", args="#NNN")
 
 > 使用者原話（#220）：「idd-close 的時候更新所有 README 跟 CLAUDE.md 這可能是最後一步吧」— close 是「改動最終狀態確定」的唯一時點，本步把文件 drift 的攔截制度化（motivating incident：che-ical v1.14.0 三處 stale docs 全靠人工 review 才抓到，其中 `README_zh-TW.md` 整份被字面 glob 漏掉）。
 
-**位置**：issue 已關閉、closing summary 已貼出之後（Step 4 與 Step 6 body sync 之後），Step 6.5 distribution sync 之前。到這一步時 issue 已經關了，所以它不擋結案；發現過時的文件照 6.3.3 處置。
+**位置**：issue 已關閉、closing summary 已貼出之後（Step 4 與 Step 6 body sync 之後），Step 6.5 distribution sync 之前。到這一步時 issue 已經關了，所以它不擋結案；發現過時的文件照 6.3.3 處置。這一步與 Step 6.5 的結果是摘要貼出之後才追加的，不在關閉 issue 那一次的通知裡（#512 選了留在關閉之後，這是它的代價）。
 
 #### 6.3.1 機械枚舉（防 glob 漏 — incident 教訓）
 
@@ -1055,7 +1127,7 @@ fi
 # captured in Step 4 ($CLOSING_COMMENT_ID). All silent-skip and prompt-resolution
 # paths in this step call this helper, so define it FIRST.
 patch_closing_comment_append() {
-  local append_block="$1"
+  local append_block="${1}"
   local existing
   existing=$(gh api "/repos/${GITHUB_REPO}/issues/comments/${CLOSING_COMMENT_ID}" -q .body 2>/dev/null) || {
     echo "WARN: gh api fetch failed for comment $CLOSING_COMMENT_ID — audit trail PATCH skipped" >&2
@@ -1081,7 +1153,7 @@ patch_closing_comment_append() {
 # (called AFTER is_plugin_marketplace_member returned true; required for SKILL_NAME
 # composition `/plugin-tools:plugin-update <plugin-name>`)
 resolve_plugin_name() {
-  local repo_root="$1"
+  local repo_root="${1}"
   local resolved_root
   resolved_root=$(cd "$repo_root" 2>/dev/null && pwd -P) || resolved_root="$repo_root"
   local current="$resolved_root"
@@ -1113,7 +1185,7 @@ resolve_plugin_name() {
 
 # is_plugin_marketplace_member — walk-up scan for marketplace.json listing this repo
 is_plugin_marketplace_member() {
-  local repo_root="$1"
+  local repo_root="${1}"
   local resolved_root
   resolved_root=$(cd "$repo_root" 2>/dev/null && pwd -P) || resolved_root="$repo_root"
   local current="$resolved_root"
@@ -1143,17 +1215,18 @@ is_plugin_marketplace_member() {
   echo "false"
 }
 
-# has_binary_wrapper — scan bin/*.sh for GitHub release patterns (line-agnostic)
+# has_binary_wrapper — scan every regular file in bin/ for GitHub release patterns (line-agnostic).
+# `*`, not `*.sh`: a wrapper run as a bare command has no extension (#344). -I skips binary files.
 has_binary_wrapper() {
-  local repo_root="$1"
+  local repo_root="${1}"
   local bin_dir="$repo_root/bin"
   [ -d "$bin_dir" ] || { echo "false"; return; }
   local pattern='gh release download|gh api[[:space:]]+.*/releases|api\.github\.com/.*/releases|github\.com/.*/releases/(download|tags|latest)'
-  local match=""
+  local match="" f
   shopt -s nullglob 2>/dev/null
-  for f in "$bin_dir"/*.sh; do
+  for f in "$bin_dir"/*; do
     [ -f "$f" ] || continue
-    if grep -qE "$pattern" "$f" 2>/dev/null; then match="$f"; break; fi
+    if grep -qIE "$pattern" "$f" 2>/dev/null; then match="$f"; break; fi
   done
   shopt -u nullglob 2>/dev/null
   [ -n "$match" ] && echo "true" || echo "false"
@@ -1161,13 +1234,17 @@ has_binary_wrapper() {
 
 # infer_distribution_type — orchestrator returning plugin/mcp/cli/plugin+mcp/plugin+cli/n/a
 infer_distribution_type() {
-  local repo_root="$1"
+  local repo_root="${1}"
   local is_plugin=$(is_plugin_marketplace_member "$repo_root")
   local has_wrapper=$(has_binary_wrapper "$repo_root")
   local binary_kind=""
   if [ "$has_wrapper" = "true" ]; then
-    local mcp_match=$(ls "$repo_root/bin"/*.sh 2>/dev/null \
-      | grep -E '(-mcp-wrapper\.sh$|/[^/]*mcp[^/]*\.sh$)' | head -1)
+    # same files has_binary_wrapper reads: an extensionless `bin/foo-mcp` is mcp too (#344)
+    local f mcp_match=""
+    for f in "$repo_root/bin"/*; do
+      [ -f "$f" ] || continue
+      case "${f##*/}" in *mcp*) mcp_match="$f"; break ;; esac
+    done
     [ -n "$mcp_match" ] && binary_kind="mcp" || binary_kind="cli"
   fi
   if [ "$is_plugin" = "true" ] && [ -n "$binary_kind" ]; then
@@ -1383,14 +1460,20 @@ else
     # 其他非零(generic / not-git / usage)— 同樣 warn-only,不影響已完成的 close。
     echo "⚠️  worktree GC failed (exit $WT_RC): .claude/worktrees/idd-$NUMBER/ 可能殘留。手動跑 idd-worktree.sh cleanup $NUMBER 查看。" >&2
   fi
-  # WT_RC=0 → worktree 已移除(或本來就不存在,idempotent no-op),靜默成功。
+  # WT_RC=0 → 兩種情況,由 helper 的 stderr 區分(#323):
+  #   - 沒有任何輸出 → worktree 已移除。
+  #   - 印出 `note: no worktree registered at … — nothing removed.` → 沒有 idd-$NUMBER 可清(no-op)。
+  #     若同一則 note 列出「look like issue #N」的 worktree(例如 harness 自己建的
+  #     idd-$NUMBER-<slug>),那些**還在**,helper 不會動它們 — 把這段 note 原樣留在輸出裡,
+  #     不要當成「已清理」回報。
 fi
 ```
 
 | 結果 | exit code | 行為 |
 |------|-----------|------|
 | Helper 缺席(older plugin) | — | 🟡 一行 warning(建議手動 cleanup),close 已完成 |
-| Worktree 移除成功 / 本來就不存在 | `0` | ✅ 靜默(idempotent no-op 也算成功) |
+| Worktree 移除成功 | `0`,無輸出 | ✅ 靜默 |
+| 沒有 `idd-<N>` worktree 可清(no-op) | `0`,stderr 一行 `note:` | ℹ️ **可見的 skip**(#323):helper 印 `note: no worktree registered at …`;若有其他機制建的 `idd-<N>-<slug>` worktree,一併列出並保留。close 已完成;回報時照 note 講,不說「已清理」 |
 | Dirty-refuse(未提交變更,無 `--force`) | `5` | 🟡 一行 warning(保留 worktree + 提示 commit/stash 或 `--force`),close 已完成 |
 | 其他錯誤(generic / not-git / usage) | `1`/`2`/`3`/`4` | 🟡 一行 warning,close 已完成 |
 

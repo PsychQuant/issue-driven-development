@@ -135,13 +135,19 @@ if command -v idd-route &>/dev/null; then
   #   - PR was merged → merged
   #   - Issue closed without merge (e.g., wontfix) → abandoned
   #   - Issue reopened later → reverted (rare; not handled here)
-  if [[ -n "$PR_NUMBER" ]] && gh pr view "$PR_NUMBER" --json merged -q .merged | grep -q true; then
-    OUTCOME="merged"
-  else
-    OUTCOME="abandoned"
+  #   - PR state could not be read → write nothing (unreadable is not unmerged, #601)
+  # `gh pr view --json` has no `merged` field; read `state` (MERGED / OPEN / CLOSED).
+  OUTCOME="abandoned"
+  if [[ -n "$PR_NUMBER" ]]; then
+    PR_STATE=$(gh pr view "$PR_NUMBER" --json state -q .state 2>/dev/null) || PR_STATE=""
+    case "$PR_STATE" in
+      MERGED) OUTCOME="merged" ;;
+      OPEN|CLOSED) OUTCOME="abandoned" ;;
+      *) OUTCOME="" ;;
+    esac
   fi
 
-  idd-route update-outcome \
+  [[ -z "$OUTCOME" ]] || idd-route update-outcome \
     --stats-file "$STATS" \
     --issue "$ISSUE_NUMBER" --issue-repo "$REPO" \
     --outcome "$OUTCOME"

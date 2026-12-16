@@ -1,6 +1,6 @@
 # Cross-Repo CWD — `--cwd` Flag Convention
 
-> **Applies to**: `idd-all`, `idd-diagnose`, `idd-implement`, `idd-verify` (v2.40.0+)
+> **Applies to**: `idd-all`, `idd-diagnose`, `idd-implement`, `idd-verify` (v2.40.0+); `idd-plan` (#389)
 > **Purpose**: Decouple IDD skills from Claude Code session-level working directory so cross-repo invocation works without session restart.
 
 ## The Problem
@@ -15,9 +15,10 @@ All cwd-aware IDD skills accept `--cwd /path/to/local/clone`:
 
 ```bash
 /idd-diagnose #43 --cwd /Users/che/Developer/macdoc/packages/ooxml-swift
+/idd-plan #43 --cwd /path/to/clone
 /idd-implement #43 --pr --cwd /path/to/clone
 /idd-verify #43 --cwd /path/to/clone
-/idd-all #43 --cwd /path/to/clone   # forwards --cwd to its sub-skill calls
+/idd-all #43 --cwd /path/to/clone   # forwards --cwd to its sub-skill calls (diagnose, plan, implement, verify)
 ```
 
 ## Resolution Algorithm (apply at Step 0 of every cwd-aware skill)
@@ -61,6 +62,15 @@ Once `$CWD` and `$GITHUB_REPO` are bound, **every subsequent bash example in thi
 | `gh api X` (with `repos/...` paths) | use `repos/$GITHUB_REPO/...` in the path |
 
 **The substitution applies even if the skill's bash example shows the bare command.** Skill bodies are written in cwd-only style for readability; the LLM interpreting the skill is responsible for applying `--cwd` consistently.
+
+**A helper script the skill calls is outside this rule (#325).** The substitution rewrites the commands written in the skill. It does not reach inside a script: the script looks up its repo and its files from the directory the process runs in, which is the session's. So the call hands the resolved values over itself:
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/process-attachments.sh" check "$NUMBER" --cwd "$CWD" --repo "$GITHUB_REPO"
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/check-existing-work.sh" --cwd "$CWD" "$GITHUB_REPO" "$NUMBER"
+```
+
+Without `--cwd`, `process-attachments.sh` asked the session directory's repo for the issue and kept `.claude/.idd/attachments/` there: an issue with attachments, run with `--cwd`, went through the pipeline as if it had none.
 
 ## Failure Modes
 
