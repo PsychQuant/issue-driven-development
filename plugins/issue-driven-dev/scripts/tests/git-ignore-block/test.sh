@@ -13,17 +13,18 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/../../git-ignore-block.sh"
 
 . "$HERE/../../lib/assert-helpers.sh"
+. "$HERE/../../lib/git-fixture-helpers.sh"
+git_fixture_setup
 
-# Every throwaway repo lives under one root, so the EXIT trap removes all of them
+# Every throwaway repo lives under one root, which the EXIT trap of git_fixture_setup removes
 # (a list appended inside "$(mk)" was lost with the subshell). A repo that cannot
 # be created stops the run: with R="" every "$R/..." below is a path at the
 # filesystem root (#431 verify).
-TROOT="$(mktemp -d)" || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
-trap 'rm -rf "$TROOT"' EXIT
+TROOT="$(git_fixture_mktemp)" || exit 1
 new_repo() {
   local d
-  d="$(mktemp -d "$TROOT/repo.XXXXXX")" || return 1
-  git -C "$d" init -b main -q || return 1
+  d="$(git_fixture_mktemp "$TROOT/repo.XXXXXX")" || exit 1
+  git_fixture_init "$d" -b main
   git -C "$d" config user.email t@t.t
   git -C "$d" config user.name t
   git -C "$d" rev-parse --show-toplevel
@@ -153,7 +154,7 @@ git -C "$RW" commit -q --allow-empty -m init
 git -C "$RW" worktree add -q "$TROOT/wt-gitfile" 2>/dev/null
 bash "$SCRIPT" --target "$TROOT/wt-gitfile/.git/info/exclude" --marker m --direction exclude ".x" 2>/dev/null
 assert_exit "#431: a .git file (gitfile) as the git dir rejected → exit 2" 2 $?
-NG="$(mktemp -d "$TROOT/nongit.XXXXXX")" || exit 1
+NG="$(git_fixture_mktemp "$TROOT/nongit.XXXXXX")" || exit 1
 bash "$SCRIPT" --target "$NG/info/exclude" --marker m --direction exclude ".x" 2>/dev/null
 assert_exit "#431: info/exclude under a non-git dir rejected → exit 2" 2 $?
 assert_file_absent "#431: non-git info/ not created" "$NG/info"
@@ -238,7 +239,7 @@ git -C "$RD" worktree add -q "$TROOT/wt-446-gitdir" 2>/dev/null
 refute "#446: a block under .git/worktrees/<name>/info is not read by git" git -C "$TROOT/wt-446-gitdir" check-ignore -q .claude/.idd/local.json
 # Outside any repository --git-path prints nothing, so the target is empty and
 # the helper stops on its usage check instead of writing /info/exclude.
-NG446="$(mktemp -d "$TROOT/nongit446.XXXXXX")" || exit 1
+NG446="$(git_fixture_mktemp "$TROOT/nongit446.XXXXXX")" || exit 1
 ( cd "$NG446" && GIT_CEILING_DIRECTORIES="$TROOT" bash "$SCRIPT" --target "$(GIT_CEILING_DIRECTORIES="$TROOT" git rev-parse --git-path info/exclude 2>/dev/null)" --marker m --direction exclude ".x" ) 2>/dev/null
 assert_exit "#446: outside a repository the --git-path target is empty → exit 2" 2 $?
 assert_file_absent "#446: nothing created outside a repository" "$NG446/info"

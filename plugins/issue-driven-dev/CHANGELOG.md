@@ -24,6 +24,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`scripts/lib/gh-rest.sh` reads GitHub over REST with the field names of `gh … --json` (#416)**: `issue-view`,
   `issue-list`, `pr-list`, `pr-view` and `repo-view`, all pages, with a hint when a cloud session has no access to the
   repository.
+- **`idd-verify` 在被驗證的 issue 上維護 follow-up 發現的對照表**（#753）。`### Follow-up Findings Filed` 留言現在帶標記，每一輪 verify 整則重寫，列出每一筆 Follow-up 發現的編號（`F1`、`F2`…）、嚴重度、開成哪一張 issue 或沒開的原因、第一次與最近一次出現在哪一輪，以及哪一輪判定它不成立。第二輪起，開 issue 之前先讀對照表，協調者判斷是同一個缺陷的就不再開一張，拿不準就當成新的。
+  - 多張 issue 共用一份報告時，每一張各有自己的對照表；不屬於任何一張的發現收進號碼最小的那一張。
+  - 現行的對照表是別的帳號貼的時，另貼一則帶著所有列的新留言，不改別人的留言：`/idd-all` 的 close stage 看到別的帳號的留言在 run 期間被修改會停下。
+  - 沒有標記的舊留言不改，裡面開過的 issue 會收進對照表。只收以 `### Follow-up Findings Filed` 開頭的獨立留言；更早的版本把這一節寫在 verify 報告裡面，那些不會收，要沿用就先在該 issue 另貼一則同樣開頭、帶 `Filed: #N` 的留言。
+  - 每一筆 Follow-up 發現都有一列：開 issue 被拒或失敗的記成 `not-filed` 並附原因，整批略過時也各有一列。
+  - 一筆發現一張 issue，不把同一輪的幾筆合成一筆。第一次 verify 沒有任何 Follow-up 發現、也沒有舊留言可收時，不建空的對照表。
+  - 對到一列先前略過、還沒有 issue 的列時，這一筆仍進 checkpoint；開成了就把 issue 號補進那一列。
+  - 連留言都讀不到時，這一輪不開也不貼，只在輸出說明；對照表讀不到時，先和舊留言裡開過的 issue 比對，其餘才開；對照表寫不出來時，這一輪已經開的 issue 不再開。兩種情況都另貼一則不帶標記的留言並在輸出說明；那則留言裡的 issue 要等對照表修好才會成為表裡的列。
+  - 標題含本機路徑之類的內容而被 `gh-egress.sh` 拒絕時，既有的列用 decisions 的 `retitle` 改標題。
+  - 同一份報告重跑這一步不會多出列：每一筆新發現帶著它在報告裡的編號，重跑時靠它認回原本的列。對到舊留言裡開過的 issue 另外寫在一份清單。
+  - 讀取、編號與算出新內容由 `scripts/followup-ledger.py` 做；IC_R011 新增稽核字串 `Already tracked: F<n> (#<issue>)` 與 `Judged not valid: F<n>`。
 
 ### Changed
 
@@ -81,6 +92,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unreadable issue title no longer becomes part of a branch name, Step 0.6 no longer degrades onto the feature branch
   when the default branch cannot be read, and Phase 5 without `PATH_AXIS` says that nothing was pushed instead of ending
   with 0.
+- **The temporary repositories of the test suites no longer take in the caller's git state (#452).** Run from a git
+  hook, `rebase --exec` or an alias in a linked worktree, a suite could inherit `GIT_DIR` or `GIT_INDEX_FILE` and
+  write its fixtures into the caller's own repository; a global ignore file, hook or signing setting could change a
+  result. All 30 suites that build a repository now use `scripts/lib/git-fixture-helpers.sh`: it clears every
+  inherited `GIT_*` variable, gives git a private global config, template and ignore and attributes files, stops
+  discovery above the suite's temporary root, and ends the suite when a directory or a repository cannot be made. It
+  replaces the isolation some suites did in part by themselves. The new git-fixture-isolation suite runs every one of
+  them with a failing `mktemp`, with a failing `git init`, and, except the five long suites (a `SKIP` line names
+  them), from end to end under a hostile disposable caller; it fails a new suite that calls `git init` without the
+  helper. Only tests change.
 
 - **`docs/idd-online/SKILL.md`: `/idd-all` for a cloud session that cannot load the plugin (#752).** One file to save
   as your own skill; the plugin does not load it. It runs `/idd-all #N --pr --review` with REST calls only. The

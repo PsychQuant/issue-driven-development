@@ -18,8 +18,10 @@ set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HELPER="$HERE/../../idd-tree-lock.sh"
 . "$HERE/../../lib/assert-helpers.sh"
+. "$HERE/../../lib/git-fixture-helpers.sh"
+git_fixture_setup
 
-mk_repo() { local d; d="$(mktemp -d)"; git -C "$d" init -q; printf '%s\n' "$d"; }
+mk_repo() { local d; d="$(git_fixture_mktemp)" || exit 1; git_fixture_init "$d"; printf '%s\n' "$d"; }
 acq()  { bash "$HELPER" acquire --repo "$1" --id "$2" --pid "$3"; }   # repo id pid
 rel()  { bash "$HELPER" release --repo "$1" --id "$2"; }
 lockpid()        { sed -n 's/^pid=//p'    "$1/.claude/.idd/tree-lock" | head -1; }
@@ -28,7 +30,7 @@ lockpid_holder() { sed -n 's/^holder=//p' "$1/.claude/.idd/tree-lock" | head -1;
 echo "idd-tree-lock (cross-terminal, $PPID-keyed)"
 
 # ── Fixture 1 (Example): acquire / held / release / re-acquire over a LIVE holder ──
-R="$(mk_repo)"; sleep 60 & HOLD=$!     # a real, controllable "session" process
+R="$(mk_repo)" || exit 1; sleep 60 & HOLD=$!     # a real, controllable "session" process
 acq "$R" A "$HOLD" >/dev/null 2>&1; assert_exit "f1a A acquires (live holder pid)"     0 $?
 acq "$R" B "$HOLD" >/dev/null 2>&1; assert_exit "f1b B sees live holder -> held"        3 $?
 rel "$R" A         >/dev/null 2>&1; assert_exit "f1c A releases"                        0 $?
@@ -36,14 +38,14 @@ acq "$R" B "$HOLD" >/dev/null 2>&1; assert_exit "f1d B re-acquires after release
 kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null; rm -rf "$R"
 
 # ── Fixture 2: holder process EXITS (instance closed) -> reclaim ──
-R="$(mk_repo)"; sleep 60 & HOLD=$!
+R="$(mk_repo)" || exit 1; sleep 60 & HOLD=$!
 acq "$R" A "$HOLD" >/dev/null 2>&1; assert_exit "f2a A acquires (live holder)"          0 $?
 kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null    # holder's instance exits → pid dead
 acq "$R" B "$$"    >/dev/null 2>&1; assert_exit "f2b dead holder -> reclaimed"          0 $?
 rm -rf "$R"
 
 # ── Fixture 3: live holder -> NOT reclaimed (the real isolation guarantee) ──
-R="$(mk_repo)"; sleep 60 & HOLD=$!
+R="$(mk_repo)" || exit 1; sleep 60 & HOLD=$!
 acq "$R" A "$HOLD" >/dev/null 2>&1; assert_exit "f3a A acquires (live)"                 0 $?
 acq "$R" B "$$"    >/dev/null 2>&1; assert_exit "f3b live holder -> held, not stolen"   3 $?
 kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null; rm -rf "$R"
@@ -51,7 +53,7 @@ kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null; rm -rf "$R"
 # ── Fixture 4 (B1 REGRESSION): default acquire records a PERSISTENT pid, not the
 #    ephemeral helper $$. This is the fixture that would have caught the no-op:
 #    after the acquire subprocess exits, the recorded pid MUST still be alive. ──
-R="$(mk_repo)"
+R="$(mk_repo)" || exit 1
 bash "$HELPER" acquire --repo "$R" --id A >/dev/null 2>&1   # NO --pid → default $PPID (this test shell)
 REC="$(lockpid "$R")"
 require "f4a default-pid acquire recorded a numeric pid"  bash -c "printf '%s' '$REC' | grep -qE '^[0-9]+$'"
@@ -62,41 +64,41 @@ assert_eq "f4c recorded pid == invoking persistent shell (helper's \$PPID)" "$$"
 rm -rf "$R"
 
 # ── Fixture 5: unwritable lock location -> exit 4 (caller fails open) ──
-R="$(mk_repo)"; touch "$R/.claude" # cannot be a directory, even as root
+R="$(mk_repo)" || exit 1; touch "$R/.claude" # cannot be a directory, even as root
 bash "$HELPER" acquire --repo "$R" --id A --pid "$$" >/dev/null 2>&1; rc=$?
 rm -rf "$R"
 assert_exit "f5 unwritable lock dir -> exit 4 (fail-open signal)" 4 "$rc"
 
 # ── Fixture 6: release is holder-scoped — B cannot release A's live lock ──
-R="$(mk_repo)"; sleep 60 & HOLD=$!
+R="$(mk_repo)" || exit 1; sleep 60 & HOLD=$!
 acq "$R" A "$HOLD" >/dev/null 2>&1
 rel "$R" B         >/dev/null 2>&1               # B is not the holder → must not remove A's lock
 acq "$R" C "$$"    >/dev/null 2>&1; assert_exit "f6 non-holder release leaves lock held" 3 $?
 kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null; rm -rf "$R"
 
 # ── Fixture 7 (S-1): a planted pid=0 must NOT wedge the lock (kill -0 0 is special) ──
-R="$(mk_repo)"; mkdir -p "$R/.claude/.idd"
+R="$(mk_repo)" || exit 1; mkdir -p "$R/.claude/.idd"
 printf 'holder=X\npid=0\nheartbeat=z\nepoch=100\n' > "$R/.claude/.idd/tree-lock"   # old/stale epoch
 acq "$R" A "$$"    >/dev/null 2>&1; assert_exit "f7 planted pid=0 + stale -> reclaimable" 0 $?
 rm -rf "$R"
 
 # ── Fixture 8 (B2): a half-written / unreadable-pid lock that is FRESH is treated
 #    as held (mid-acquire), not stolen — closes the create/write window. ──
-R="$(mk_repo)"; mkdir -p "$R/.claude/.idd"
+R="$(mk_repo)" || exit 1; mkdir -p "$R/.claude/.idd"
 : > "$R/.claude/.idd/tree-lock"                   # empty (fresh mtime) = mid-acquire window
 acq "$R" A "$$"    >/dev/null 2>&1; assert_exit "f8 fresh unreadable lock -> held (not stolen)" 3 $?
 rm -rf "$R"
 
 # ── Fixture 9 (R2 F1): same-id re-acquire (aborted issue, sequential same instance)
 #    must RE-OWN the lock, not see its own live pid as a "live other" and escalate. ──
-R="$(mk_repo)"; sleep 60 & HOLD=$!
+R="$(mk_repo)" || exit 1; sleep 60 & HOLD=$!
 acq "$R" same "$HOLD" >/dev/null 2>&1; assert_exit "f9a acquires (id=same)"                        0 $?
 acq "$R" same "$HOLD" >/dev/null 2>&1; assert_exit "f9b re-acquire same id (no release) -> re-own" 0 $?
 kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null; rm -rf "$R"
 
 # ── Fixture 10 (R2-1): reclaiming a stale lock leaves exactly ONE valid lock and no
 #    orphan reclaim-mutex dir (the mkdir-mutex critical section cleans up). ──
-R="$(mk_repo)"; mkdir -p "$R/.claude/.idd"
+R="$(mk_repo)" || exit 1; mkdir -p "$R/.claude/.idd"
 printf 'holder=ghost\npid=999999\nheartbeat=z\nepoch=100\n' > "$R/.claude/.idd/tree-lock"   # dead + stale
 acq "$R" new "$$" >/dev/null 2>&1; assert_exit "f10a stale lock reclaimed"                  0 $?
 assert_eq "f10b exactly one holder after reclaim" "new" "$(lockpid_holder "$R")"
@@ -110,9 +112,9 @@ rm -rf "$R"
 #    on macOS, fails on the Linux CI runner). We shim a GNU-semantics `stat` onto
 #    PATH so the Linux-only failure reproduces on ANY host: RED while file_mtime
 #    tries `-f` first, GREEN once it tries `-c %Y` first. ──
-R="$(mk_repo)"; mkdir -p "$R/.claude/.idd"
+R="$(mk_repo)" || exit 1; mkdir -p "$R/.claude/.idd"
 : > "$R/.claude/.idd/tree-lock"                   # empty + fresh = mid-acquire window (as f8)
-SHIMDIR="$(mktemp -d)"
+SHIMDIR="$(git_fixture_mktemp)" || exit 1
 cat > "$SHIMDIR/stat" <<'SHIM'
 #!/bin/sh
 # GNU-coreutils `stat` semantics, for the #245 regression only:
@@ -131,7 +133,7 @@ assert_exit "f11 GNU-stat shim: fresh empty lock still held (BSD-first file_mtim
 rm -rf "$R" "$SHIMDIR"
 
 # ── Fixture 12 (#346/#396): per-clone excludes, no tracked-file writes ──
-R="$(mk_repo)"
+R="$(mk_repo)" || exit 1
 printf '.claude/.idd/*\n!.claude/.idd/local.json\n' > "$R/.gitignore"
 cp "$R/.gitignore" "$R/original-ignore"
 printf '# custom rule\n*.local-only\n' > "$R/.git/info/exclude"
@@ -155,8 +157,8 @@ require "f12k no-op release reports already free" grep -q 'already free' "$R/err
 rm -rf "$R"
 
 # ── Fixture 13: an rm failure must not be reported as successful release ──
-R="$(mk_repo)"; acq "$R" A "$$" >/dev/null 2>&1
-SHIMDIR="$(mktemp -d)"
+R="$(mk_repo)" || exit 1; acq "$R" A "$$" >/dev/null 2>&1
+SHIMDIR="$(git_fixture_mktemp)" || exit 1
 printf '#!/bin/sh\nexit 1\n' > "$SHIMDIR/rm"; chmod +x "$SHIMDIR/rm"
 PATH="$SHIMDIR:$PATH" bash "$HELPER" release --repo "$R" --id A > "$R/out" 2> "$R/err"
 assert_exit "f13a failed removal returns infrastructure error" 4 $?
@@ -165,7 +167,7 @@ require "f13c failed removal leaves lock available for inspection" test -f "$R/.
 rm -rf "$R" "$SHIMDIR"
 
 # ── Fixture 14: the actual close snippet must preserve release diagnostics ──
-R="$(mk_repo)"; acq "$R" A "$$" >/dev/null 2>&1
+R="$(mk_repo)" || exit 1; acq "$R" A "$$" >/dev/null 2>&1
 CLOSE_SNIPPET="$(python3 - "$HERE/../../../skills/idd-close/SKILL.md" <<'PY'
 import pathlib, re, sys
 text = pathlib.Path(sys.argv[1]).read_text().split('### Step 6.8: Tree-lock Release', 1)[1]
@@ -176,7 +178,7 @@ require "f14a close release snippet is present" test -n "$CLOSE_SNIPPET"
 CLAUDE_PLUGIN_ROOT="$HERE/../../.." CWD="$R" IDD_SESSION_ID=B bash -e -c "$CLOSE_SNIPPET" > "$R/out" 2> "$R/err"
 assert_exit "f14b different holder remains best-effort" 0 $?
 require "f14c close displays the different holder" grep -q 'held by A, not B' "$R/err"
-SHIMDIR="$(mktemp -d)"
+SHIMDIR="$(git_fixture_mktemp)" || exit 1
 printf '#!/bin/sh\nexit 1\n' > "$SHIMDIR/rm"; chmod +x "$SHIMDIR/rm"
 PATH="$SHIMDIR:$PATH" CLAUDE_PLUGIN_ROOT="$HERE/../../.." CWD="$R" IDD_SESSION_ID=A bash -e -c "$CLOSE_SNIPPET" > "$R/out" 2> "$R/err"
 assert_exit "f14d failed release does not abort an already completed close" 0 $?

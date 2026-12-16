@@ -26,9 +26,8 @@ SCRIPT="$HERE/../../gh-egress.sh"
 
 . "$HERE/../../lib/assert-helpers.sh"
 
-WORK="$(mktemp -d)"
-cleanup() { rm -rf "$WORK"; }
-trap cleanup EXIT
+. "$HERE/../../lib/git-fixture-helpers.sh"; git_fixture_setup   # its root holds $WORK, and goes at the end
+WORK="$(git_fixture_mktemp)" || exit 1
 
 # --- stub gh: record argv (last call NUL-delimited + every call one line), save
 # the stdin payload of `--input -` calls, answer the two lookups the REST
@@ -721,7 +720,7 @@ edit|-F|
 edit-comment|-F|own
 edit|-F=|
 ROWS
-left="$(mktemp -d)"; printf '%s' "$GOOD" > "$VICTIM"
+left="$(git_fixture_mktemp)" || exit 1; printf '%s' "$GOOD" > "$VICTIM"
 TMPDIR="$left" bash "$SCRIPT" edit 9 --repo o/r --body-file "$VICTIM" "${ATT[@]}" >/dev/null 2>&1
 assert_eq "the private copy is removed after the call" "" "$(ls -A "$left")"; rm -rf "$left"
 for verb in "create --title T" "comment 9" "edit 9" "edit-comment 9"; do
@@ -738,10 +737,10 @@ done
 # H4. The host of the repository is always named to gh when it is known.
 hosted() { calls_reset; ( cd "$1" && shift && "$@" ) >/dev/null 2>"$WORK/err"; HRC=$?; HCALL="$(call_n "$(ncalls)")"; }
 OUTSIDE="$WORK/outside"; GHES="$WORK/ghes"; DUO="$WORK/duo"; mkdir -p "$OUTSIDE"
-for d in "$GHES" "$DUO"; do git init -q "$d"; done
+for d in "$GHES" "$DUO"; do git_fixture_init "$d"; done
 git -C "$GHES" remote add origin git@ghe.example.com:o/r.git
 git -C "$DUO" remote add origin https://github.com/me/fork.git; git -C "$DUO" remote add upstream https://github.com/o/r
-export GIT_CEILING_DIRECTORIES="$WORK"; unset GH_REPO GH_HOST
+unset GH_REPO GH_HOST
 hosted "$OUTSIDE" bash "$SCRIPT" comment 5 --repo github.com/o/r --body hello "${ATT[@]}"
 assert_grep "--repo github.com/o/r → --hostname github.com" "--hostname github.com" "$HCALL"
 hosted "$OUTSIDE" bash "$SCRIPT" comment https://github.com/o/r/issues/5 --body hello "${ATT[@]}"

@@ -16,6 +16,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RULE="$HERE/../../../rules/process-attachments.md"
 
 . "$HERE/../../lib/assert-helpers.sh"
+. "$HERE/../../lib/git-fixture-helpers.sh"
+git_fixture_setup
 
 # First fenced block after the `## .gitignore guidance` heading, comment lines dropped.
 # A `## ` line ends the section only outside the block: inside it, it is a comment
@@ -30,15 +32,12 @@ assert_true "example block found under '## .gitignore guidance'" '[ -n "$EXAMPLE
 
 # Only the example may decide what is ignored: no user or system git config
 # (core.excludesFile, ~/.config/git/ignore) and no repo inherited from the caller
-# (GIT_DIR / GIT_INDEX_FILE are set when this runs inside a git hook).
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-R="$(mktemp -d)" || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
-trap 'rm -rf "$R"' EXIT
-git -C "$R" init -q -b main || exit 1
+# (GIT_DIR / GIT_INDEX_FILE are set when this runs inside a git hook). That is
+# what git_fixture_setup above sees to.
+R="$(git_fixture_mktemp)" || exit 1
+git_fixture_init "$R" -b main
 git -C "$R" config user.email t@t.t
 git -C "$R" config user.name t
-git -C "$R" config core.excludesFile /dev/null
 printf '%s\n' "$EXAMPLE" > "$R/.gitignore"
 A=".claude/.idd/attachments/issue-7"
 mkdir -p "$R/$A/sub"

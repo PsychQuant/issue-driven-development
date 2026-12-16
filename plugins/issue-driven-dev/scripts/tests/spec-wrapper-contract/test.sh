@@ -10,6 +10,8 @@
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/../../lib/assert-helpers.sh"
+. "$HERE/../../lib/git-fixture-helpers.sh"
+git_fixture_setup
 PLUGIN="$(cd "$HERE/../../.." && pwd)"
 REF="$PLUGIN/references/spec-wrapper.md"
 IMPL="$PLUGIN/skills/idd-implement/SKILL.md"
@@ -185,8 +187,10 @@ echo "spec-wrapper-contract: the preflight call, run (idd-480-fix2)"
 # spec-example: spec-on-every-issue / the preflight call routes by permission and Spectra
 # The bash of contract step 1 and of idd-all Step 3b.0 is run as written, with a stand-in gh that reports
 # $FAKE_PERM and a PATH that has or lacks a stand-in spectra. Both copies must give the same status.
-W2=$(mktemp -d "${TMPDIR:-/tmp}/idd-swc.XXXXXX"); trap 'rm -rf "$W2"' EXIT
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+W2=$(git_fixture_mktemp) || exit 1
+# env -i drops what git_fixture_setup exported, and HOME stays the real one: these hand it on.
+GITENV=(GIT_CONFIG_GLOBAL="$GIT_CONFIG_GLOBAL" GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 XDG_CONFIG_HOME="$XDG_CONFIG_HOME"
+  GIT_CEILING_DIRECTORIES="$GIT_CEILING_DIRECTORIES" TMPDIR="$TMPDIR")
 mkdir -p "$W2/base" "$W2/withspectra"
 for tool in python3 git jq; do ln -s "$(command -v "$tool")" "$W2/base/$tool"; done
 printf '#!/bin/sh\n' > "$W2/base/gh"; cat >> "$W2/base/gh" <<'GH'
@@ -203,19 +207,19 @@ printf '{"full_name":"o/r","permissions":{%s}}\n' "$p"
 GH
 printf '#!/bin/sh\nexit 0\n' > "$W2/withspectra/spectra"
 chmod +x "$W2/base/gh" "$W2/withspectra/spectra"
-git init -q "$W2/present"; mkdir -p "$W2/present/openspec/specs"
-git init -q "$W2/absent"
+git_fixture_init "$W2/present"; mkdir -p "$W2/present/openspec/specs"
+git_fixture_init "$W2/absent"
 awk '/^## 1\. /{f=1} f && /^```bash$/{b=1; next} b && /^```$/{exit} b' "$REF" > "$W2/contract.sh"
 awk '/^#### Step 3b.0: Spec preflight/{f=1} f && /^```bash$/{b=1; next} b && /^```$/{exit} b' "$ALL" > "$W2/all.sh"
 pf_status() { # block perm spectra(yes|no) specdir(present|absent) → printed status
   local p="$W2/base:/usr/bin:/bin"; [ "$3" = yes ] && p="$W2/withspectra:$p"
   env -i HOME="$HOME" PATH="$p" FAKE_PERM="$2" GITHUB_REPO=o/r CWD="$W2/$4" CLAUDE_PLUGIN_ROOT="$PLUGIN" \
-    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 bash --norc --noprofile -c '. "$1" >/dev/null 2>&1; printf "%s" "$PF" | python3 -c "import json,sys; print(json.loads(sys.stdin.read() or \"{}\").get(\"status\", \"none\"))"' _ "$W2/$1" </dev/null
+    "${GITENV[@]}" bash --norc --noprofile -c '. "$1" >/dev/null 2>&1; printf "%s" "$PF" | python3 -c "import json,sys; print(json.loads(sys.stdin.read() or \"{}\").get(\"status\", \"none\"))"' _ "$W2/$1" </dev/null
 }
 pf_rc() { # block perm spectra specdir → PF_RC the block leaves
   local p="$W2/base:/usr/bin:/bin"; [ "$3" = yes ] && p="$W2/withspectra:$p"
   env -i HOME="$HOME" PATH="$p" FAKE_PERM="$2" GITHUB_REPO=o/r CWD="$W2/$4" CLAUDE_PLUGIN_ROOT="$PLUGIN" \
-    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 bash --norc --noprofile -c '. "$1" >/dev/null 2>&1; printf "%s" "${PF_RC:-unset}"' _ "$W2/$1" </dev/null
+    "${GITENV[@]}" bash --norc --noprofile -c '. "$1" >/dev/null 2>&1; printf "%s" "${PF_RC:-unset}"' _ "$W2/$1" </dev/null
 }
 for row in "WRITE yes present ready" "ADMIN no present install-spectra" "READ no absent third-party" \
            "TRIAGE yes present third-party" "- yes present error" "SOMETHING_ELSE yes present error"; do
@@ -264,7 +268,7 @@ printf '#!/bin/sh\nprintf AAAAAAAAAAAA\n' > "$W2/vbin/head"
 printf '#!/bin/sh\ncase "$1" in api) cat "$FAKE_COMMENTS" ;; *) exit 1 ;; esac\n' > "$W2/vbin/gh"
 chmod +x "$W2/vbin/head" "$W2/vbin/gh"
 TOKEN=SPEC_DATA_414141414141414141414141
-git init -q "$W2/vrepo"; mkdir -p "$W2/vrepo/openspec/specs/cap"; printf 'x\n' > "$W2/vrepo/openspec/specs/cap/spec.md"
+git_fixture_init "$W2/vrepo"; mkdir -p "$W2/vrepo/openspec/specs/cap"; printf 'x\n' > "$W2/vrepo/openspec/specs/cap/spec.md"
 git -C "$W2/vrepo" add -A; git -C "$W2/vrepo" -c user.name=t -c user.email=t@example.test commit -q -m base
 VB=$(git -C "$W2/vrepo" rev-parse HEAD)
 printf 'y\n' > "$W2/vrepo/README.txt"; git -C "$W2/vrepo" add -A; git -C "$W2/vrepo" -c user.name=t -c user.email=t@example.test commit -q -m head
@@ -274,7 +278,7 @@ specctx() { # profile base head → OUT (SPEC_BLOCK set?|CONTEXT_BLOCK|DA_FOCUS_
   rm -rf "$W2/vdir"; mkdir -p "$W2/vdir"
   OUT=$(env -i HOME="$HOME" PATH="$W2/vbin:/usr/bin:/bin" VERIFY_DIR="$W2/vdir" CLAUDE_PLUGIN_ROOT="$PLUGIN" \
         VERIFY_PROFILE="$1" BASE_SHA="$2" FROZEN_SHA="$3" CWD="$W2/vrepo" GITHUB_REPO=o/r NUMBER=1 FAKE_COMMENTS="$W2/comments.json" \
-        GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+        "${GITENV[@]}" \
         bash --norc --noprofile -c 'CONTEXT_BLOCK="ctx"; DA_FOCUS_SUFFIX="base"; . "$1" 2>/dev/null; S1=$(grep -n "^DA_FOCUS_SUFFIX=" "$2" | tail -1 | cut -d: -f1); eval "$(sed -n "$((S1 + 1))p" "$2")"; printf "%s|%s|%s" "$([ -n "$SPEC_BLOCK" ] && echo set || echo EMPTY)" "${CONTEXT_BLOCK%%$'"'"'\n'"'"'*}" "$DA_FOCUS_SUFFIX"' _ "$W2/specctx.sh" "$VERIFY" </dev/null)
 }
 specctx prose "" ""
@@ -682,7 +686,7 @@ assert_grep "idd-implement's pointer to step 3 says the same" '寫不出的不�
 links_status() { # body lines of requirement Alpha… — prints the status `links` gives
   local r="$W2/links-$1"; shift
   mkdir -p "$r/openspec/specs/cap" || { printf 'setup-failed'; return; }
-  git -C "$r" init -q 2>/dev/null || { printf 'setup-failed'; return; }
+  git_fixture_init "$r"
   printf '## Purpose\n\nFixture.\n\n## Requirements\n\n### Requirement: Base\n\nThe system SHALL do Base.\n\n#### Scenario: s\n\n- **WHEN** a\n- **THEN** b\n' > "$r/openspec/specs/cap/spec.md"
   git -C "$r" add -A && git -C "$r" -c user.name=t -c user.email=t@example.invalid commit -q -m base || { printf 'setup-failed'; return; }
   local base; base=$(git -C "$r" rev-parse HEAD)

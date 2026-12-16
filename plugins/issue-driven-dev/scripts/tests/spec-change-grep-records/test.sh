@@ -17,15 +17,17 @@
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/../../lib/assert-helpers.sh"
+. "$HERE/../../lib/git-fixture-helpers.sh"
+git_fixture_setup
 SC="$HERE/../../spec-change.py"
 PY="${PYTHON:-python3}"
-W=$(mktemp -d "${TMPDIR:-/tmp}/idd-scgr.XXXXXX"); trap 'rm -rf "$W"' EXIT
+W=$(git_fixture_mktemp) || exit 1
 G() { git -C "$REPO" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
 
 REQ_TAIL='\n\n#### Scenario: s\n\n- **WHEN** a\n- **THEN** b\n'
 fixture() { # name — a repository whose head adds requirement Alpha with the Example "alpha table"; sets REPO, BASE
   REPO="$W/$1"; mkdir -p "$REPO/openspec/specs/cap" || return 1
-  git -C "$REPO" init -q 2>/dev/null || return 1
+  git_fixture_init "$REPO"
   printf "## Purpose\n\nFixture.\n\n## Requirements\n\n### Requirement: Base\n\nThe system SHALL do Base.$REQ_TAIL" > "$REPO/openspec/specs/cap/spec.md"
   G add -A && G commit -q -m base || return 1
   BASE=$(G rev-parse HEAD)

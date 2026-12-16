@@ -7,7 +7,8 @@ set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/../../lib/assert-helpers.sh"
 HELPER="$HERE/../../lib/gh-rest.sh"
-W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
+. "$HERE/../../lib/git-fixture-helpers.sh"; git_fixture_setup
+W="$(git_fixture_mktemp)" || exit 1
 FX="$W/fx"; mkdir -p "$FX"
 
 cat > "$W/fake-gh" <<'SHIM'
@@ -66,12 +67,12 @@ assert_eq "issue URL resolves repo and number" "9" "$(printf '%s' "$OUT" | j "d[
 
 # ── issue-view: no --repo → gh placeholder resolves the current repo ────────
 reset; fx "repos/{owner}/{repo}/issues/9" "$ISSUE9"; fx "repos/o/r/issues/9" "$ISSUE9"
-export GIT_CEILING_DIRECTORIES="$W"; unset GH_REPO GH_HOST; mkdir -p "$W/none"; cd "$W/none" || exit 1
+unset GH_REPO GH_HOST; mkdir -p "$W/none"; cd "$W/none" || exit 1
 OUT="$(run issue-view 9 --json title)"
 assert_eq "no --repo and no remote: gh's {owner}/{repo} placeholder, so gh answers" "T9" "$(printf '%s' "$OUT" | j "d['title']")"
 for row in "git@ghe.example.com:o/r.git|ghe.example.com" "https://user:secret@github.com/o/r|github.com" \
            "ssh://git@ghe.example.com:2222/o/r.git|ghe.example.com" "ssh://git@ssh.github.com:443/o/r.git|github.com"; do
-  rm -rf "$W/clone"; git init -q "$W/clone"; git -C "$W/clone" remote add origin "${row%|*}"; : > "$FX/calls.log"
+  rm -rf "$W/clone"; git_fixture_init "$W/clone"; git -C "$W/clone" remote add origin "${row%|*}"; : > "$FX/calls.log"
   ( cd "$W/clone" && run issue-view 9 --json title > /dev/null )
   assert_eq "no --repo, origin ${row##*@}: the host and the name of the remote" "api repos/o/r/issues/9 --hostname ${row#*|}" "$(cat "$FX/calls.log")"
 done

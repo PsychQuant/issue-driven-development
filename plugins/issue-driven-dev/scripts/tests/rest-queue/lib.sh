@@ -5,9 +5,13 @@ RQT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RQ="$RQT/../../rest-queue.py"
 PLUGIN="$(cd "$RQT/../../.." && pwd)"
 SKILL="$PLUGIN/skills/idd-all/SKILL.md"
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/idd-rest-queue-test.XXXXXX")
-trap '/bin/chmod -R u+rwX "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT   # a test may leave a folder that cannot be listed
-unset GIT_CONFIG   # git config takes it for its file, -C or not: the fixtures would write there (#667). A case sets its own.
+# Every block of run_parallel.py runs these lines, so each has a sandbox of its own (#452): no GIT_* variable of the
+# caller is left, GIT_CONFIG (#667) among them, git reads no configuration of this machine, and the EXIT trap removes
+# it all, also a folder a test left that cannot be listed. A case that is about one of those variables sets its own.
+. "$RQT/../../lib/git-fixture-helpers.sh"
+git_fixture_setup
+: > "$GIT_CONFIG_GLOBAL"   # no identity there: next carries the user.name it finds at the starting tree into each clone
+WORK=$(git_fixture_mktemp) || exit 1
 export IDD_CLOSE_STAGE_TEST=1 IDD_GH="$RQT/fake-gh.py"
 # Every process the two helpers start in this suite is watched (../spawn-audit/sitecustomize.py, #667): the log gets one
 # line for each, and the suite ends by reading it. Python finds the watcher on PYTHONPATH when a helper starts.
@@ -25,8 +29,7 @@ spawn_all() { # → every line the watcher wrote: in this shell, or under the ru
 }
 spawn_bad() { spawn_all | grep '^BAD ' | LC_ALL=C sort | uniq -c; }           # the starts that were not allowed, counted
 spawn_ok() { spawn_all | grep -c "^OK ${1:-}" || true; }                       # [helper] → how many allowed starts were seen
-# git in the scenarios reads no configuration of this machine: hooks, signing and templates there cannot change a result
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+export GIT_TERMINAL_PROMPT=0 \
   GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
 REPO=o/r
 SHIM="$WORK/shim"; mkdir -p "$SHIM"
@@ -38,8 +41,8 @@ WORK=$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$WORK"
 git_tree() { # dir → a clone of a bare origin whose main holds a.txt; the run state is ignored. The origin is at
             # dir.origin/o/r.git (an absolute path whose last two names are the repository, which the origin check of
             # both helpers takes for github.com/o/r under the test suite), and dir.origin.git is a link to it
-  git init -q --bare -b main "$1.origin/o/r.git" && ln -s "$1.origin/o/r.git" "$1.origin.git"
-  git init -q -b main "$1"
+  git_fixture_init "$1.origin/o/r.git" --bare -b main && ln -s "$1.origin/o/r.git" "$1.origin.git"
+  git_fixture_init "$1" -b main
   printf '.claude/.idd/state/\n' >> "$1/.git/info/exclude"
   printf 'a\n' > "$1/a.txt"
   git -C "$1" add a.txt && git -C "$1" commit -q -m init
