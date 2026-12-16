@@ -76,7 +76,7 @@ idd-issue source.docx       # auto-trigger when source contains ≥2 findings
 
 ```
 TaskCreate(name="parse_args", description="Parse #NNN + --type + --body / --quote / --source / --target / --target-comment / --correction-file / --deadline / --mention / --resume-spectra 等 options")
-TaskCreate(name="detect_spectra_context", description="Step 0.7: 偵測是否從 spectra-discuss 中斷進來（--resume-spectra flag / --source 含 spectra / .claude/.idd/state/bridge.json 的 active_spectra_session（legacy fallback: .claude/state/idd-bridge.json）；repo 裡有開著的 change 不算 — 詳見 rules/spectra-bridge.md")
+TaskCreate(name="detect_spectra_context", description="Step 0.7: 偵測是否從 spectra-discuss 中斷進來（--resume-spectra flag / --source 含 spectra-discuss / .claude/.idd/state/bridge.json 的 active_spectra_session（legacy fallback: .claude/state/idd-bridge.json）；repo 裡有開著的 change 不算 — 詳見 rules/spectra-bridge.md")
 TaskCreate(name="validate_type_requirements", description="依 type 檢查必填欄位（decision 要 quote、note 要 source、link 要 target、errata 要 target-comment）")
 TaskCreate(name="route_errata", description="（errata 專屬）validate-target --correct 解析 target comment 作者：你自己 → 委派 /idd-edit --correct（更正內容取自 --correction-file）、不 post；其他作者（含 OWNER 與 bot）→ 只 post errata comment（Template: errata）")
 TaskCreate(name="errata_pointer", description="（errata 專屬）就地更正被拒或寫入失敗（idd-edit exit 4）、改貼 errata 之後：原 comment 的第一個非空行不是 ATX 標題或 IDD 標記時，提議 /idd-edit --prepend-note 指向 errata（走 idd-edit 的預覽與確認）；其他作者的 comment 不加")
@@ -144,6 +144,8 @@ fi
 `SPECTRA_BRIDGE_ACTIVE=1` 而 `SPECTRA_TOPIC` 是空的（只有 `--source` 這個訊號，或 bridge 檔沒有 `topic`）時，沒有主題可以接續：Step 7 不寫 bookmark、不印 resume prompt，只印一行提示（#524）。這時不要說末尾會有 resume block。
 
 repo 裡有開著的 Spectra change **不是**訊號（#502）：它說的是 repo 的狀態，不是這次呼叫從哪裡來。這一步不執行 `spectra`。
+
+對話脈絡也不是訊號（#525）：這一步只看上面三個訊號。從 spectra-discuss 的討論中途呼叫時，由使用者帶 `--resume-spectra="<主題>"`；執行 skill 的模型不從對話自己補上這個旗標。
 
 ### Step 1: Parse arguments
 
@@ -752,7 +754,7 @@ HTML comment 在 GitHub 不渲染，但可 parse：
 - **任何 @xxx 必走 collaborator API**（v2.32.0+）：禁止從訓練記憶 / 聊天歷史 / git log 推測 handle。違反 = 通知錯人，不可逆。詳見 [`rules/tagging-collaborators.md`](../../rules/tagging-collaborators.md)。
 - **reply 是 closing summary 的加項**（v2.100.0+）：不取代 closing summary / verify report / 任何 audit-facing 產出；close gate 不接受 reply 作為 closing summary 替代。
 - **reply 的錨定先於 calibration**（v2.100.0+）：R1–R3 錨定完成後才進 R4 calibration；calibration 不得改動錨定事實（見 Reply drafting pipeline R5）。
-- **Spectra context 不可靜默忽略**（v2.32.0+）：偵測到從 spectra-discuss 進來必須印 resume prompt。使用者要不要回去 spectra 是他的事，但 skill 不能讓 context 默默掉地。
+- **Spectra context 不可靜默忽略**（v2.32.0+）：Step 0.7 判定 `SPECTRA_BRIDGE_ACTIVE=1` 時必須印 resume prompt。使用者要不要回去 spectra 是他的事，但 skill 不能讓 context 默默掉地。這個判定只看 Step 0.7 的三個訊號，不從對話推斷（#525）。例外：主題是空的（`SPECTRA_TOPIC` 沒有值）時不印 resume prompt、不寫 bookmark，只印一行提示使用者帶 `--resume-spectra` 重跑（#524，`rules/spectra-bridge.md`）。
 
 ## 與其他 idd-* skill 的關係
 
