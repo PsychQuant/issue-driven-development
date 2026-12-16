@@ -95,7 +95,7 @@ run() { # subcommand args… → rest-queue.py at T; start keeps the token it pr
       [ -n "$tok" ] && printf '%s' "$tok" > "$S/token"
       [ -n "$out" ] && printf '%s\n' "$out"
       return "$rc" ;;
-    next|where|record|stop|report)
+    next|where|recheck|record|stop|report)
       case " $* " in *" --token "*) ;; *) set -- "$@" --token "$(run_token)" ;; esac ;;
   esac
   rq "$sub" --cwd "$T" --repo "$REPO" "$@"
