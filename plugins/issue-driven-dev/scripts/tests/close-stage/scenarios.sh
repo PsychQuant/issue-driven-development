@@ -13,12 +13,15 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 . "$HERE/../../lib/assert-helpers.sh"
 CS="$HERE/../../close-stage.py"
 FAKE="$HERE/fake-gh.py"
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/idd-close-stage-test.XXXXXX")
-trap 'rm -rf "$WORK"' EXIT
+# run_parallel.py puts these lines in front of every scenario, so each has a sandbox of its own (#452): no GIT_*
+# variable of the caller is left, GIT_CONFIG (#667) among them, git reads no configuration of this machine, and the
+# EXIT trap removes it all. A case that is about one of those variables sets its own.
+. "$HERE/../../lib/git-fixture-helpers.sh"
+git_fixture_setup
+WORK=$(git_fixture_mktemp) || exit 1
 # #630: every temporary file of a block, and Python's last-resort probe of the current directory (`tempfile` writes
 # a file holding "blat" there when it finds no other directory usable), lands in a directory the block removes on exit.
 mkdir -p "$WORK/tmp"; export TMPDIR="$WORK/tmp"; cd "$WORK" || exit 1
-unset GIT_CONFIG   # git config takes it for its file, -C or not: the fixtures would write there (#667). A case sets its own.
 export IDD_CLOSE_STAGE_TEST=1 IDD_SLEEP=0
 # Every process close-stage.py starts in a scenario is watched (../spawn-audit/sitecustomize.py, #667): the log gets one
 # line for each, and run_parallel.py ends every scenario with spawn_audit_check.
@@ -26,8 +29,6 @@ export IDD_SPAWN_AUDIT="$WORK/spawn-audit.log" PYTHONPATH="$HERE/../spawn-audit$
 : > "$IDD_SPAWN_AUDIT"
 # The local CI gate is replaced by fake-ci-gate.py (exit code from <scenario>/gh/ci-gate.rc, default 10 = remote mode).
 export IDD_CI_GATE="$HERE/fake-ci-gate.py"
-# Isolate git from the caller's configuration (#452 lesson).
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.test
 REPO=o/r; N=7
 export FX="$HERE/fixtures"   # GitHub's rendering of fixtures/*.md (../verify-gate/render-fixtures.sh <paths>)
@@ -38,8 +39,8 @@ field() { python3 -c 'import json,sys; d=json.loads(sys.stdin.read() or "{}"); v
 
 new_scenario() { # name [workflow-file-content-on-main] → sets S (scenario dir), C (clone), SHA
   S="$WORK/$1"; mkdir -p "$S/gh" "$S/o"; C="$S/clone"
-  git init -q -b main "$S/o/r.git" --bare
-  git init -q -b main "$C"
+  git_fixture_init "$S/o/r.git" -b main --bare
+  git_fixture_init "$C" -b main
   git -C "$C" remote add origin "$S/o/r.git"
   echo base > "$C/f.txt"; git -C "$C" add f.txt
   if [ -n "${2:-}" ]; then mkdir -p "$C/.github/workflows"; printf '%s\n' "$2" > "$C/.github/workflows/w.yml"; git -C "$C" add .github; fi

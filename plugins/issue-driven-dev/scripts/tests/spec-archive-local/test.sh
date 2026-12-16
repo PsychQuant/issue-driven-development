@@ -13,17 +13,17 @@
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/../../lib/assert-helpers.sh"
+. "$HERE/../../lib/git-fixture-helpers.sh"
+git_fixture_setup
 PLUGIN="$(cd "$HERE/../../.." && pwd)"
 SC="$PLUGIN/scripts/spec-change.py"
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/idd-spec-archive-local.XXXXXX")
-WORK=$(cd "$WORK" && pwd -P)
-trap 'rm -rf "$WORK"' EXIT
-export HOME="$WORK" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+WORK=$(git_fixture_mktemp) || exit 1
+export HOME="$WORK"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.test
 field() { python3 -c 'import json,sys; d=json.loads(sys.stdin.read() or "{}"); print(d.get(sys.argv[1], "<missing>"))' "$1"; }
 
 mkrepo() { # dir → a repository with one commit on master
-  mkdir -p "$1"; git init -q -b master "$1"
+  mkdir -p "$1"; git_fixture_init "$1" -b master
   git -C "$1" commit -q --allow-empty -m base
 }
 conf() { # parent-dir json → writes <parent>/.claude/.idd/local.json
@@ -180,7 +180,7 @@ lb "$B" 14
 assert_eq "only #142 names a 14 → error" error "$ST"
 assert_exit "… exit 2" 2 "$RC"
 
-B="$WORK/lb4/repo"; mkdir -p "$B"; git init -q -b master "$B"; conf "$WORK/lb4" "{\"spec_archive\": {\"repo\": $OPT}}"
+B="$WORK/lb4/repo"; mkdir -p "$B"; git_fixture_init "$B" -b master; conf "$WORK/lb4" "{\"spec_archive\": {\"repo\": $OPT}}"
 git -C "$B" commit -q --allow-empty -m "start (#14)"
 lb "$B" 14
 assert_eq "the first commit with #14 is the root commit → error" error "$ST"
@@ -234,7 +234,7 @@ assert_eq "HEAD on another branch → ref is still master's commit" "$(git -C "$
 git -C "$WORK/a4/sub" checkout -q master
 
 # idd-547-fix2 rows — how a spec_archive entry resolves
-mkdir -p "$WORK/c1"; conf "$WORK/c1" "{\"spec_archive\": {\".\": $OPT}}"; git init -q -b master "$WORK/c1"; git -C "$WORK/c1" commit -q --allow-empty -m base
+mkdir -p "$WORK/c1"; conf "$WORK/c1" "{\"spec_archive\": {\".\": $OPT}}"; git_fixture_init "$WORK/c1" -b master; git -C "$WORK/c1" commit -q --allow-empty -m base
 mkrepo "$WORK/c1/odd "
 ar "$WORK/c1/odd "
 assert_eq "a repository whose path cannot be a key does not fall back to . → remote" remote "$ST"
@@ -253,7 +253,7 @@ ar "$WORK/c4/sub"
 assert_eq "a legacy remotes/origin file counts → error" error "$ST"
 assert_grep "… naming the remote (idd-547-fix3)" "origin" "$(printf '%s' "$OUT" | field reason)"
 mkdir -p "$WORK/c5" "$WORK/c5gd"; conf "$WORK/c5" "{\"spec_archive\": {\"sub\": $OPT}}"
-git init -q -b master --separate-git-dir "$WORK/c5gd/.git" "$WORK/c5/sub"; git -C "$WORK/c5/sub" commit -q --allow-empty -m base
+git_fixture_init "$WORK/c5/sub" -b master --separate-git-dir="$WORK/c5gd/.git"; git -C "$WORK/c5/sub" commit -q --allow-empty -m base
 ar "$WORK/c5/sub"
 assert_eq "a repository made with --separate-git-dir is keyed by its top level → local" local "$ST"
 assert_eq "… with the key sub (idd-547-fix3)" sub "$(printf '%s' "$OUT" | field key)"
@@ -292,7 +292,7 @@ assert_eq "a file named HEAD at the top level → still ok" "$BASE" "$(printf '%
 
 # idd-547-fix3 rows — how a spec_archive entry resolves
 mkdir -p "$WORK/d1" "$WORK/d1gd"; conf "$WORK/d1" "{\"spec_archive\": {\"sub\": $OPT}}"
-git init -q -b master --separate-git-dir "$WORK/d1gd/meta.git" "$WORK/d1/sub"; git -C "$WORK/d1/sub" commit -q --allow-empty -m base
+git_fixture_init "$WORK/d1/sub" -b master --separate-git-dir="$WORK/d1gd/meta.git"; git -C "$WORK/d1/sub" commit -q --allow-empty -m base
 git -C "$WORK/d1/sub" worktree add -q "$WORK/d1/wt" -b wt 2>/dev/null
 ar "$WORK/d1/wt"
 assert_eq "a linked worktree of a --separate-git-dir main tree → remote (no key is guessed)" remote "$ST"
@@ -338,7 +338,7 @@ lb "$B" 14
 assert_eq "i18n.logOutputEncoding UTF-16 → still the commit before a (#14)" "$BASE" "$(printf '%s' "$OUT" | field base)"
 
 # idd-547-fix3 — a top level whose name ends in a space
-mkdir -p "$WORK/sp"; git init -q -b main "$WORK/sp/odd "; git init -q -b main "$WORK/sp/odd"
+mkdir -p "$WORK/sp"; git_fixture_init "$WORK/sp/odd " -b main; git_fixture_init "$WORK/sp/odd" -b main
 for r in "$WORK/sp/odd " "$WORK/sp/odd"; do mkdir -p "$r/openspec/specs"; echo x > "$r/openspec/specs/.keep"; git -C "$r" add -A; git -C "$r" commit -q -m base; done
 mkdir -p "$WORK/sp/odd /openspec/changes/archive/2026-11-14-idd-9-c1"; echo p > "$WORK/sp/odd /openspec/changes/archive/2026-11-14-idd-9-c1/proposal.md"
 git -C "$WORK/sp/odd " add -A; git -C "$WORK/sp/odd " commit -q -m "archive c1"
@@ -357,17 +357,17 @@ OUT=$(python3 "$SC" links --base "$SPB" --cwd "$WORK/sp/odd " 2>/dev/null)
 assert_eq "links on 'odd ' with a sibling 'odd' → missing (reads 'odd ')" missing "$(printf '%s' "$OUT" | field status)"
 # idd-547-fix4: a top level whose name ends in a newline, with a sibling without it
 NL="$WORK/sp/nl"$'\n'
-git init -q -b main "$NL"; mkdir -p "$NL/openspec/specs"; echo x > "$NL/openspec/specs/.keep"; git -C "$NL" add -A; git -C "$NL" commit -q -m base
+git_fixture_init "$NL" -b main; mkdir -p "$NL/openspec/specs"; echo x > "$NL/openspec/specs/.keep"; git -C "$NL" add -A; git -C "$NL" commit -q -m base
 mkdir -p "$NL/openspec/changes/archive/2026-11-14-idd-9-c1"; echo p > "$NL/openspec/changes/archive/2026-11-14-idd-9-c1/proposal.md"
 git -C "$NL" add -A; git -C "$NL" commit -q -m "archive c1"
-git init -q -b main "$WORK/sp/nl"; mkdir -p "$WORK/sp/nl/openspec/changes/idd-9-c1"; echo p > "$WORK/sp/nl/openspec/changes/idd-9-c1/proposal.md"
+git_fixture_init "$WORK/sp/nl" -b main; mkdir -p "$WORK/sp/nl/openspec/changes/idd-9-c1"; echo p > "$WORK/sp/nl/openspec/changes/idd-9-c1/proposal.md"
 git -C "$WORK/sp/nl" add -A; git -C "$WORK/sp/nl" commit -q -m "open c1"
 OUT=$(python3 "$SC" archived --file "$WORK/sp/ic.md" --cwd "$NL" --ref HEAD 2>/dev/null)
 assert_eq "archived on a top level ending in a newline, with a sibling without it → reads itself (pass)" pass "$(printf '%s' "$OUT" | field status)"
 # preflight, too (round 4 pre-check): 'pf ' has openspec/, its sibling 'pf' does not; a stub spectra on PATH
 mkdir -p "$WORK/stubsp"; printf '#!/bin/sh\nexit 0\n' > "$WORK/stubsp/spectra"; python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o755)' "$WORK/stubsp/spectra"
-git init -q -b main "$WORK/sp/pf "; git -C "$WORK/sp/pf " commit -q --allow-empty -m base; mkdir -p "$WORK/sp/pf /openspec/specs"
-git init -q -b main "$WORK/sp/pf"; git -C "$WORK/sp/pf" commit -q --allow-empty -m base
+git_fixture_init "$WORK/sp/pf " -b main; git -C "$WORK/sp/pf " commit -q --allow-empty -m base; mkdir -p "$WORK/sp/pf /openspec/specs"
+git_fixture_init "$WORK/sp/pf" -b main; git -C "$WORK/sp/pf" commit -q --allow-empty -m base
 OUT=$(PATH="$WORK/stubsp:$PATH" python3 "$SC" preflight --cwd "$WORK/sp/pf " --can-write yes 2>/dev/null)
 assert_eq "preflight on 'pf ' with a sibling 'pf' → reads 'pf ' (ready)" ready "$(printf '%s' "$OUT" | field status)"
 mv "$WORK/sp/pf" "$WORK/sp/pf-away"
@@ -383,7 +383,7 @@ for U in " " ""; do
   assert_grep "… naming it" "origin" "$(printf '%s' "$OUT" | field reason)"
 done
 # a bare main repository: its linked worktree is keyed by its own path
-mkdir -p "$WORK/bare"; git init -q --bare -b master "$WORK/bare/main.git"
+mkdir -p "$WORK/bare"; git_fixture_init "$WORK/bare/main.git" --bare -b master
 git clone -q "$WORK/bare/main.git" "$WORK/bare/seed" 2>/dev/null; git -C "$WORK/bare/seed" commit -q --allow-empty -m base
 git -C "$WORK/bare/seed" push -q origin HEAD:master 2>/dev/null
 git -C "$WORK/bare/main.git" worktree add -q "$WORK/bare/wt" master 2>/dev/null
@@ -393,7 +393,7 @@ assert_eq "a linked worktree of a bare repository → local" local "$ST"
 assert_eq "… keyed by its own path" wt "$(printf '%s' "$OUT" | field key)"
 # --separate-git-dir <dir>/.git: git reports <dir> as the main working tree, and that path is the key
 mkdir -p "$WORK/sg/store" "$WORK/sg/iss"; conf "$WORK/sg" "{\"spec_archive\": {\"store\": $OPT}}"
-git init -q -b master --separate-git-dir "$WORK/sg/store/.git" "$WORK/sg/iss/sub"; git -C "$WORK/sg/iss/sub" commit -q --allow-empty -m base
+git_fixture_init "$WORK/sg/iss/sub" -b master --separate-git-dir="$WORK/sg/store/.git"; git -C "$WORK/sg/iss/sub" commit -q --allow-empty -m base
 git -C "$WORK/sg/iss/sub" worktree add -q "$WORK/sg/wt" -b wt 2>/dev/null
 ar "$WORK/sg/wt"
 assert_eq "a linked worktree of a --separate-git-dir <dir>/.git repository → keyed by <dir>" store "$(printf '%s' "$OUT" | field key)"
@@ -418,7 +418,7 @@ S5OK=$(cd "$WORK/lb2/repo" && env HOME="$WORK" CWD="$WORK/lb2/repo" NUMBER=14 GI
   bash --norc --noprofile "$WORK/step5.sh" 2>&1 </dev/null)
 assert_grep "step 5, local mode with a base → runs the link check from it" "link check from" "$S5OK"
 # idd-547-fix4: step 5 on a repository with a fetchable origin and no entry → the fetch, merge-base and links path
-RM="$WORK/rm"; git init -q --bare -b main "$RM/o.git"; git clone -q "$RM/o.git" "$RM/c" 2>/dev/null
+RM="$WORK/rm"; git_fixture_init "$RM/o.git" --bare -b main; git clone -q "$RM/o.git" "$RM/c" 2>/dev/null
 git -C "$RM/c" checkout -q -B main; mkdir -p "$RM/c/openspec/specs"; echo x > "$RM/c/openspec/specs/.keep"
 git -C "$RM/c" add -A; git -C "$RM/c" commit -q -m base; git -C "$RM/c" push -q origin main 2>/dev/null
 git -C "$RM/c" checkout -q -b feat; git -C "$RM/c" commit -q --allow-empty -m "work (#14)"

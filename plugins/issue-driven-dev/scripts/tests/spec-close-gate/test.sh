@@ -13,12 +13,12 @@
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/../../lib/assert-helpers.sh"
+. "$HERE/../../lib/git-fixture-helpers.sh"
+git_fixture_setup
 PLUGIN="$(cd "$HERE/../../.." && pwd)"
 SC="$PLUGIN/scripts/spec-change.py"
 CLOSE="$PLUGIN/skills/idd-close/SKILL.md"
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/idd-spec-close-gate.XXXXXX")
-trap 'rm -rf "$WORK"' EXIT
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+WORK=$(git_fixture_mktemp) || exit 1
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.test
 MARK='<!-- idd:comment type=implementation-complete -->'
 field() { python3 -c 'import json,sys; d=json.loads(sys.stdin.read() or "{}"); print(d.get(sys.argv[1], "<missing>"))' "$1"; }
@@ -28,7 +28,7 @@ gate() { # comment-body → OUT, RC  (the call Step 1.57 makes, against origin's
 }
 
 # A remote whose main has the change archived for #42 only after merge; the issue branch has it archived.
-git init -q --bare -b main "$WORK/o.git"; C="$WORK/clone"; git init -q -b main "$C"; git -C "$C" remote add origin "$WORK/o.git"
+git_fixture_init "$WORK/o.git" --bare -b main; C="$WORK/clone"; git_fixture_init "$C" -b main; git -C "$C" remote add origin "$WORK/o.git"
 mkdir -p "$C/openspec/specs"; echo x > "$C/openspec/specs/.keep"; git -C "$C" add -A; git -C "$C" commit -q -m base; git -C "$C" push -q origin main
 git -C "$C" checkout -q -b idd/42-x
 mkdir -p "$C/openspec/changes/archive/2026-11-10-idd-42-fix-timeout"; echo p > "$C/openspec/changes/archive/2026-11-10-idd-42-fix-timeout/proposal.md"
@@ -120,7 +120,7 @@ echo "spec-close-gate: a repository without a remote, opted into its local branc
 # fails in these rows, so a pass shows the gate did not go to the remote at all.
 L="$WORK/issue-repo"; LR="$L/code"; mkdir -p "$L/.claude/.idd" "$LR"
 printf '%s\n' '{"spec_archive": {"code": {"ref": "local", "branch": "master"}}}' > "$L/.claude/.idd/local.json"
-git init -q -b master "$LR"; mkdir -p "$LR/openspec/specs"; echo x > "$LR/openspec/specs/.keep"
+git_fixture_init "$LR" -b master; mkdir -p "$LR/openspec/specs"; echo x > "$LR/openspec/specs/.keep"
 git -C "$LR" add -A; git -C "$LR" commit -q -m base
 step157_in() { # dir comments-json → STATUS, GRC, OUTALL
   printf '%s' "$2" > "$WORK/comments.json"
@@ -148,7 +148,7 @@ refute_grep "the local-mode line does not print the configuration file's path (i
 # idd-547-fix1: HEAD on the issue's branch, where the change is archived; the configured master does not have it.
 LH="$WORK/issue-repo-h"; LHR="$LH/code"; mkdir -p "$LH/.claude/.idd" "$LHR"
 printf '%s\n' '{"spec_archive": {"code": {"ref": "local", "branch": "master"}}}' > "$LH/.claude/.idd/local.json"
-git init -q -b master "$LHR"; mkdir -p "$LHR/openspec/specs"; echo x > "$LHR/openspec/specs/.keep"
+git_fixture_init "$LHR" -b master; mkdir -p "$LHR/openspec/specs"; echo x > "$LHR/openspec/specs/.keep"
 git -C "$LHR" add -A; git -C "$LHR" commit -q -m base; git -C "$LHR" checkout -q -b idd/42-x
 mkdir -p "$LHR/openspec/changes/archive/2026-11-14-idd-42-fix-timeout"; echo p > "$LHR/openspec/changes/archive/2026-11-14-idd-42-fix-timeout/proposal.md"
 git -C "$LHR" add -A; git -C "$LHR" commit -q -m "chore: archive idd-42-fix-timeout (#42)"
@@ -156,7 +156,7 @@ step157_in "$LHR" "$IC_OK"
 assert_eq "no remote, opted into master, HEAD on the issue's branch with the archive, master without → stops" refuse "$STATUS"
 assert_eq "… naming the change (idd-547-fix4)" idd-42-fix-timeout "$NA"
 # idd-547-fix1: no remote and no spec_archive entry → stops, and the reason says why archive-ref answered remote
-LN="$WORK/noentry"; mkdir -p "$LN/.claude/.idd"; git init -q -b master "$LN/code"
+LN="$WORK/noentry"; mkdir -p "$LN/.claude/.idd"; git_fixture_init "$LN/code" -b master
 printf '%s\n' '{"github_repo": "o/r"}' > "$LN/.claude/.idd/local.json"
 mkdir -p "$LN/code/openspec/specs"; echo x > "$LN/code/openspec/specs/.keep"; git -C "$LN/code" add -A; git -C "$LN/code" commit -q -m base
 step157_in "$LN/code" "$IC_OK"
@@ -177,7 +177,7 @@ assert_grep "a directory that is not a git repository → the reason is labelled
 refute_grep "… not spec_archive:" "spec_archive:" "$NG_REASON"
 # idd-547-fix3: no remote and no entry, with a local repository named origin beside it whose main has the archive.
 # git fetch origin would read that path; the gate must stop without fetching.
-LO="$WORK/originbeside"; mkdir -p "$LO"; git init -q -b master "$LO/code"
+LO="$WORK/originbeside"; mkdir -p "$LO"; git_fixture_init "$LO/code" -b master
 mkdir -p "$LO/code/openspec/specs"; echo x > "$LO/code/openspec/specs/.keep"; git -C "$LO/code" add -A; git -C "$LO/code" commit -q -m base
 git clone -q --bare "$LO/code" "$LO/code/origin" 2>/dev/null
 OC="$WORK/originsrc"; git clone -q "$LO/code/origin" "$OC" 2>/dev/null; git -C "$OC" checkout -q -B main

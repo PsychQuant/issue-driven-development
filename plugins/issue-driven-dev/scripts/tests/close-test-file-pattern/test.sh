@@ -18,6 +18,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SKILL="$HERE/../../../skills/idd-close/SKILL.md"
 
 . "$HERE/../../lib/assert-helpers.sh"
+. "$HERE/../../lib/git-fixture-helpers.sh"
+git_fixture_setup
 
 BLOCK="$(awk '
   /^# <<< test-file-pattern[[:space:]]*$/ { exit }
@@ -37,8 +39,7 @@ assert_true "Step 1.6 table row uses TEST_PATHSPECS" \
 assert_true "the old lowercase-only pathspec list is gone" \
   '! printf "%s\n" "$S16" | grep -qF "**/__tests__/**"'
 
-W="$(mktemp -d)" || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
-trap 'rm -rf "$W"' EXIT
+W="$(git_fixture_mktemp)" || exit 1
 printf '%s\n' "$BLOCK" > "$W/block.sh"
 
 # Paths that are test files, and paths that are not.
@@ -70,11 +71,9 @@ run_block() {
 }
 
 # A repo with one commit per path, each subject referencing #7.
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 R="$W/repo"
 mkdir -p "$R"
-git -C "$R" init -q -b main || exit 1
+git_fixture_init "$R" -b main
 git -C "$R" config user.email t@t.t
 git -C "$R" config user.name t
 git -C "$R" config core.ignorecase false

@@ -31,6 +31,10 @@
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/../../lib/assert-helpers.sh"
+. "$HERE/../../lib/git-fixture-helpers.sh"
+git_fixture_setup
+# Every fixture lives under $WORK and the suite removes paths below it: without it the suite must not start.
+WORK=$(git_fixture_mktemp) || exit 1
 SC="$HERE/../../spec-change.py"
 PY=$(command -v python3)
 GIT=$(command -v git)
@@ -42,21 +46,9 @@ sys.exit(0 if m and (int(m.group(1)), int(m.group(2))) >= (2, 45) else 1)'; then
   echo "FATAL: spec-change suite: this suite needs git 2.45 or later; found: ${GIT_VERSION_TEXT:-no git version}" >&2
   exit 1
 fi
-# Every fixture lives under $WORK and the suite removes paths below it: without it the suite must not start.
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/idd-spec-change.XXXXXX") || WORK=""
-if [ -z "$WORK" ] || [ ! -d "$WORK" ]; then
-  echo "FATAL: spec-change suite: could not create a temporary directory under ${TMPDIR:-/tmp}" >&2
-  exit 1
-fi
-trap 'rm -rf "$WORK"' EXIT
-# Isolate git from the caller's configuration (#452 lesson).
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-# Nothing of the caller's git environment may reach the fixtures. Inside a git hook GIT_DIR would send every
-# fixture commit to the caller's own repository; GIT_TRACE lengthens every message git writes. The rows that
-# need one of these variables set it for the one call under test.
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR \
-  GIT_NAMESPACE GIT_TRACE GIT_TRACE2 GIT_TRACE2_EVENT GIT_TRACE2_PERF GIT_TRACE_SETUP GIT_TRACE_PACKET \
-  GIT_TRACE_PERFORMANCE
+# git_fixture_setup lets nothing of the caller's git environment reach the fixtures: inside a git hook GIT_DIR would
+# send every fixture commit to the caller's own repository, and GIT_TRACE lengthens every message git writes. The rows
+# that need one of these variables set it for the one call under test.
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.test
 
 MARK='<!-- idd:comment type=implementation-complete -->'
@@ -85,7 +77,7 @@ setup_failed() { # what — a fixture step failed: say so before the suite ends 
 newrepo() { # name → REPO (an empty git repo with one empty commit)
   REPO="$WORK/$1"
   mkdir -p "$REPO" || setup_failed "create repository directory"
-  git -C "$REPO" init -q -b main || setup_failed "initialize repository"
+  git_fixture_init "$REPO" -b main
   git -C "$REPO" commit -q --allow-empty -m init || setup_failed "commit empty repository"
 }
 put() { # path [content] — write a file into $REPO
@@ -1063,7 +1055,7 @@ submodule_reason 57 outer/l/inner 'not checked out'
 # searched as usual.
 INSIDE="$WORK/l-sub-top-inside-gitdir"
 mkdir -p "$INSIDE" || setup_failed "row 58: create the parent directory"
-git init -q -b main --separate-git-dir "$INSIDE/gd" "$INSIDE/gd/top" || setup_failed "row 58: initialize a repository whose top directory lies inside its git directory"
+git_fixture_init "$INSIDE/gd/top" -b main --separate-git-dir="$INSIDE/gd"   # a repository whose top directory lies inside its git directory
 REPO="$INSIDE/gd/top"
 git -C "$REPO" commit -q --allow-empty -m init || setup_failed "row 58: commit the empty repository"
 put openspec/specs/cap/spec.md "$(spec "$(req Base)")" || setup_failed "row 58: write the base spec"
