@@ -284,6 +284,16 @@ refute "a cut with a command the handler never uses is not run" safe blocked-by-
 refute "an empty cut is not run"                      safe blocked-by-handler "$TMP/bad4.sh"
 refute "a marker that is not in SKILL.md is not run"  safe no-such-marker "$HANDLER"
 
+# bundle-mode ordered gives each child its own --blocked-by: the handler refuses the result of another list, or of none
+run nogate "$HANDLER" BLOCKED_BY_LIST=50
+assert_eq "the handler without Gate 3 for its list: refused, nothing written" "1|0|0" "$(rc nogate)|$(edits)|$(gql)"
+printf 'BLOCKED_BY_LIST=51\n' > "$TMP/next-child.sh"
+run stale "$GATE $TMP/next-child.sh $HANDLER" BLOCKED_BY_LIST=50
+assert_eq "the handler with the result of another child: refused, nothing written" "1|0|0" "$(rc stale)|$(edits)|$(gql)"
+run again "$GATE $TMP/next-child.sh $GATE $HANDLER" BLOCKED_BY_LIST=50
+assert_eq "Gate 3 run again for this child: its own target is written" "0|> Blocked by #51" "$(rc again)|$(head -1 "$TMP/egress/call-1/body" 2>/dev/null)"
+assert_grep "the bundle loop says that Gate 3 runs for each child" '每個 child 先以自己的 --blocked-by 重跑 Pre-flight 的 Gate 3' "$(cat "$SKILL")"
+
 ROW=$(grep -F '列出重複目標' "$REFDOC")
 assert_eq "bundle-flags.md has one Idempotency row for repeated targets" 1 "$(printf '%s\n' "$ROW" | grep -c .)"
 refute_grep "…and it no longer says Layer 2 does not de-duplicate" '不去重' "$ROW"

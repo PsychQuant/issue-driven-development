@@ -734,6 +734,7 @@ fi
 # >>> blocked-by-gate
 BLOCKED_TARGETS=""                 # 已驗證、已去重，空白分隔，例："50 51"
 BLOCKED_BY_LIST_FORMATTED=""       # 給 parent entry 用，例："#50, #51"
+BLOCKED_TARGETS_OF="${BLOCKED_BY_LIST:-}"   # 這份結果是從哪個清單算出來的；handler 用它確認沒有拿到別的 child 的
 if [[ -n "$BLOCKED_BY_LIST" ]]; then
   BB_REST="${BLOCKED_BY_LIST},"
   while [[ -n "$BB_REST" ]]; do
@@ -795,7 +796,12 @@ fi
 
 ```bash
 # >>> blocked-by-handler
-# child 編號必須是正整數（#359）；目標清單 BLOCKED_TARGETS 來自 Pre-flight 的 Gate 3。
+# 目標清單 BLOCKED_TARGETS 來自 Pre-flight 的 Gate 3，每個 child 各跑一次：bundle 的 ordered 模式給每個 child
+# 自己的 --blocked-by。沒有替這個清單跑過就停下，不悄悄少寫，也不用上一個 child 的清單。
+if [[ "${BLOCKED_TARGETS_OF-}" != "${BLOCKED_BY_LIST:-}" ]]; then
+  echo "✗ abort: --blocked-by '${BLOCKED_BY_LIST:-}' 還沒有經過 Gate 3（手上的結果是 '${BLOCKED_TARGETS_OF-}' 的）：先替這個 child 跑 Gate 3，再跑這一段" >&2; exit 1
+fi
+# child 編號必須是正整數（#359）。
 case "$CHILD_NUM" in
   ''|0*|*[!0-9]*) echo "✗ abort: --blocked-by 需要 child 的編號，拿到的是 '${CHILD_NUM}'" >&2; exit 1 ;;
 esac
@@ -889,6 +895,7 @@ for ITEM in "${ITEMS[@]}"; do
   fi
 
   # 遞迴呼叫 idd-issue 邏輯(內部 reuse 3.A + 上面的 --parent / --blocked-by handler)
+  # 每個 child 先以自己的 --blocked-by 重跑 Pre-flight 的 Gate 3(blocked-by-gate 那一段),再建 child、跑 handler
   CHILD_NUM=$(create_child_with_parent "$ITEM" "$EPIC_NUM" "${EXTRA_FLAGS[@]}")
   PREV_CHILD="$CHILD_NUM"
 done
