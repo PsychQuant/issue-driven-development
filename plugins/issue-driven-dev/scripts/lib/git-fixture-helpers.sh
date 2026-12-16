@@ -129,6 +129,14 @@ git_fixture_init() { # directory under the sandbox root (made when missing), the
     || { [ -n "$fixture_separate" ] && [ -e "$fixture_separate/HEAD" ]; }; then
     git_fixture_die 'init target already has Git metadata'
   fi
+  # The directory that becomes the Git directory holds none of its parts yet: an `objects` that is a link would
+  # send every later object to where it leads.
+  local fixture_gitdir="${fixture_separate:-${fixture_bare:+$fixture_path}}" fixture_part
+  for fixture_part in objects refs hooks info config packed-refs; do
+    [ -n "$fixture_gitdir" ] || break
+    { [ ! -e "$fixture_gitdir/$fixture_part" ] && [ ! -L "$fixture_gitdir/$fixture_part" ]; } \
+      || git_fixture_die 'init target already has Git metadata'
+  done
   mkdir -p -- "$fixture_path" || git_fixture_die 'cannot create init path'
   git -C "$fixture_path" init -q "$@" || git_fixture_die 'init failed'
   if [ -n "$fixture_separate" ]; then [ -f "$fixture_path/.git" ] && [ -f "$fixture_separate/HEAD" ]

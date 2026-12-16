@@ -10,6 +10,7 @@ ones) from end to end under the hostile caller. Without it they are run up to
 their first repository only, and a SKIP line says so.
 """
 from concurrent.futures import ThreadPoolExecutor
+import inspect
 import os
 from pathlib import Path
 import re
@@ -48,7 +49,9 @@ PYTHON_INITS = {
 }
 # mktemp whose failure does not end the suite. `X="$(mktemp -d)/y"` is the worst of them: X becomes /y, and a later
 # `rm -rf "$(dirname "$X")"` names the root of the file system.
-UNCHECKED_MKTEMP = re.compile(r'''\$\((?:command\s+)?(?:git_fixture_)?mktemp\b[^()]*\)(?!"?\s*\|\|\s*(?:exit|return)\b)''')
+UNCHECKED_MKTEMP = re.compile(r'''\$\((?:command\s+)?(?:git_fixture_)?mktemp\b[^()]*\)(?!"?\s*\|\|\s*(?:exit|return)\b)'''
+                              # `export W=$(mktemp) || exit` tests the export, which never fails
+                              r'''|\b(?:export|local|declare|typeset|readonly)\s[^;\n]*\$\((?:command\s+)?(?:git_fixture_)?mktemp\b''')
 # Where a suite also runs git on the source checkout it lives in, under the user's own configuration and on purpose.
 SCANS_CHECKOUT = {"plan-routing-consistency"}
 
@@ -136,7 +139,7 @@ def fixture_suites():
         if suite.parent.name == "git-fixture-isolation":
             continue
         code = suite_code(suite.parent, "*.sh") + suite_code(suite.parent, "*.py")
-        if "git_fixture_setup" in code or re.search(r"\bgit\b[^;\n]*\b(init|clone)\b", code):
+        if "git_fixture_setup" in code or re.search(r"\bgit\b[^;\n]*\b(init|clone)\b", code) or python_inits(code):
             yield suite
 
 
@@ -262,7 +265,7 @@ class IsolationTests(unittest.TestCase):
         self.git("worktree", "add", "-qb", "linked", str(linked))
         before = snapshot(self.caller)
         linked_before = snapshot(linked)
-        p = self.run_cmd(["git", "-c", f"alias.fixture=!bash {DOC_SUITE}", "fixture"], cwd=linked)
+        p = self.run_cmd(["git", "-c", "alias.fixture=!bash " + shlex.quote(str(DOC_SUITE)), "fixture"], cwd=linked)
         self.assert_unchanged(before)
         self.assertTrue(snapshot(linked) == linked_before, "suite modified linked worktree")
         self.assertEqual(p.returncode, 0, "linked alias fixture failed")
@@ -384,7 +387,7 @@ exec {shlex.quote(shutil.which("git"))} "$@"
 
     def test_init_rejects_empty_outside_existing_and_symlink_paths(self):
         for target in ("empty", "outside", "outside-new", "existing", "symlink", "below-symlink", "parent",
-                       "separate-outside", "git-dir-set"):
+                       "separate-outside", "git-dir-set", "objects-link"):
             with self.subTest(target=target):
                 before = snapshot(self.caller)
                 env = dict(self.env, FIXTURE_CALLER=str(self.caller), FIXTURE_TARGET=target)
@@ -399,6 +402,8 @@ exec {shlex.quote(shutil.which("git"))} "$@"
                       parent) target="$IDD_GIT_FIXTURE_ROOT/../new" ;;
                       separate-outside) target="$IDD_GIT_FIXTURE_ROOT/new"; set -- "--separate-git-dir=$FIXTURE_CALLER/gd" ;;
                       git-dir-set) target="$IDD_GIT_FIXTURE_ROOT/new"; export GIT_DIR="$FIXTURE_CALLER/.git" ;;
+                      objects-link) target=$(git_fixture_mktemp) || exit 1; set -- --bare
+                                    ln -s "$FIXTURE_CALLER/.git/objects" "$target/objects" ;;
                       existing) target=$(git_fixture_mktemp) || exit 1
                                 git_fixture_init "$target" ;;
                       symlink) target="$IDD_GIT_FIXTURE_ROOT/link"
@@ -550,6 +555,10 @@ export IDD_452_HOOK_ACTIVE=1
                      'git -C "$R" commit -qm "init"'):
             self.assertFalse(RAW_INIT.search(line), line)
 
+    def test_a_suite_whose_only_init_is_in_python_is_in_the_inventory(self):
+        self.assertTrue(python_inits('subprocess.run([\n    "git",\n    "init",\n    path])'))
+        self.assertIn("or python_inits(code)", inspect.getsource(fixture_suites))
+
     def test_python_init_is_recognized(self):
         for code in ('subprocess.run(["git", "init", "-q", d])', "run(['git', 'init'])", 'x = ("git", "init", d)',
                      'subprocess.run([\n    "git",\n    "-C", d,\n    "-c", "a.b=c",\n    "init",\n    "-q",\n])',
@@ -561,7 +570,8 @@ export IDD_452_HOOK_ACTIVE=1
 
     def test_unchecked_allocation_is_recognized(self):
         for line in ('S="$(mktemp -d)/ran"', 'S="$(git_fixture_mktemp)/ran" || exit 1', 'W=$(mktemp -d "${TMPDIR:-/tmp}/a.XXX")',
-                     'W="$(git_fixture_mktemp)"; cd "$W"', 'W="$(command mktemp)"'):
+                     'W="$(git_fixture_mktemp)"; cd "$W"', 'W="$(command mktemp)"',
+                     'export W="$(git_fixture_mktemp)" || exit 1', 'local d=$(mktemp -d) || return 1'):
             self.assertTrue(UNCHECKED_MKTEMP.search(line), line)
         for line in ('W="$(git_fixture_mktemp)" || exit 1; S="$W/ran"', 'd=$(mktemp -d "$T/a.XXX") || return 1', 'I="$(mktemp)" || exit 1'):
             self.assertFalse(UNCHECKED_MKTEMP.search(line), line)
