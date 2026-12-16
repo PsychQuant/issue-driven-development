@@ -106,7 +106,7 @@ gh issue list \
 > for n in $(printf '%s' "$ISSUES_JSON" | jq -r '.[] | select((.comments|length) >= 100) | .number'); do
 >   case "$n" in ''|*[!0-9]*) continue ;; esac      # .number 會進 API 路徑，先驗型
 >   FULL=$(gh api "repos/$GITHUB_REPO/issues/$n/comments" --paginate \
->            --jq '[.[] | {body}]' 2>/dev/null | jq -s 'add // []' 2>/dev/null)
+>            --jq '[.[] | {body, authorAssociation: .author_association}]' 2>/dev/null | jq -s 'add // []' 2>/dev/null)
 >   # 補抓失敗、或補回來的比原本更少（部分頁）→ 標記，**永不判 missing**
 >   ...
 > done

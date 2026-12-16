@@ -185,4 +185,18 @@ assert_grep "update: a missing association is treated as untrusted" "當成不�
 
 assert_grep "list: the heading fallback carries the author rule" "\`## Meeting Plan\` → \`planning\`（#383）（只算 \`authorAssociation\` 是 OWNER / MEMBER / COLLABORATOR 的 comment，其他帳號貼的 \`## Meeting Plan\` 跳過，#386）" "$L"
 
+# ── the heading as models write it (#295), and fences of other lengths ──
+n=0
+for h in '## Meeting plan' '## 🎯 Meeting Plan: Issue #9' '### MEETING PLAN' '##   Meeting Plan'; do n=$((n + 1))
+    run "drift-$n" '[{"id": 1, "author_association": "OWNER", "created_at": "2026-10-01T00:00:00Z", "body": "### Strategy (meeting deliberation)\nold"},
+ {"id": 2, "author_association": "OWNER", "created_at": "2026-10-02T00:00:00Z", "body": "'"$h"'\n\n- [ ] real item"}]'
+    assert_eq "'$h' is the Meeting Plan, not the older Strategy" "meeting-plan 2" "$(get "drift-$n" 'd["source"]+" "+str(d["comment_id"])')"
+done
+run long-fence '[{"id": 1, "author_association": "OWNER", "created_at": "2026-10-01T00:00:00Z", "body": "## Meeting Plan\n- [ ] a"},
+ {"id": 2, "author_association": "OWNER", "created_at": "2026-10-02T00:00:00Z", "body": "````\n```\n## Meeting Plan\n```\n````"}]'
+assert_eq "a template inside a longer fence is not a plan" "1" "$(get long-fence 'd["comment_id"]')"
+run prose '[{"id": 1, "author_association": "OWNER", "created_at": "2026-10-01T00:00:00Z", "body": "## About the Meeting Plan\nx"}]'
+assert_eq "a heading that only mentions it is not a plan" "none" "$(get prose 'd["source"]')"
+assert_output_grep "idd-list reads the author of the comments it fetches again" 'authorAssociation: .author_association' "$LIST"
+
 print_summary "meeting-deliverable"

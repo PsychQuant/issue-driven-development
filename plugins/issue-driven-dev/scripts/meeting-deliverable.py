@@ -33,11 +33,13 @@ Exit status:
     64  bad usage
     65  FILE is missing or is not the JSON described above
 
-A heading counts when a line outside a fenced code block starts with it, so a
-quoted (`> ## Meeting Plan`) or fenced copy of the template does not.
+A heading counts when a line outside a fenced code block is it, so a quoted
+(`> ## Meeting Plan`) or fenced copy of the template does not. Letter case, the
+number of `#` and an emoji before the words do not matter.
 """
 import argparse
 import json
+import re
 import sys
 
 TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
@@ -83,18 +85,28 @@ def load_comments(path):
     return comments
 
 
+# As idd-update and idd-list read it (#295): models write these headings, and the case, the number of # and an emoji
+# between them and the words drift.
+HEADINGS = {
+    PLAN_PREFIX: re.compile(r"^ {0,3}#{1,6}[^\w(]*meeting plan", re.IGNORECASE),
+    STRATEGY_PREFIX: re.compile(r"^ {0,3}#{1,6}[^\w(]*strategy\s*\(meeting deliberation\)", re.IGNORECASE),
+}
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+
+
 def has_heading(body, prefix):
     fence = None
     for line in body.splitlines():
-        stripped = line.lstrip()
-        if fence is None:
-            if stripped.startswith("```") or stripped.startswith("~~~"):
-                fence = stripped[:3]
-                continue
-            if line.startswith(prefix):
-                return True
-        elif stripped.startswith(fence):
-            fence = None
+        mark = FENCE.match(line)
+        if fence is not None:   # it ends at a run of the same character that is as long, with nothing after it
+            if mark and mark.group(1)[0] == fence[0] and len(mark.group(1)) >= len(fence) and not mark.group(2).strip():
+                fence = None
+            continue
+        if mark and not (mark.group(1)[0] == "`" and "`" in mark.group(2)):
+            fence = mark.group(1)
+            continue
+        if HEADINGS[prefix].match(line):
+            return True
     return False
 
 
