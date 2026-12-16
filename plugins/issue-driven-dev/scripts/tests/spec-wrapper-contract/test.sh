@@ -193,7 +193,18 @@ GITENV=(GIT_CONFIG_GLOBAL="$GIT_CONFIG_GLOBAL" GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NO
   GIT_CEILING_DIRECTORIES="$GIT_CEILING_DIRECTORIES" TMPDIR="$TMPDIR")
 mkdir -p "$W2/base" "$W2/withspectra"
 for tool in python3 git jq; do ln -s "$(command -v "$tool")" "$W2/base/$tool"; done
-printf '#!/bin/sh\ncase "$1 $2" in "repo view") [ -n "$FAKE_PERM" ] || exit 1; echo "$FAKE_PERM" ;; *) exit 1 ;; esac\n' > "$W2/base/gh"
+printf '#!/bin/sh\n' > "$W2/base/gh"; cat >> "$W2/base/gh" <<'GH'
+# the permission as REST gives it (#416); a value that is no GitHub permission is an answer without one
+[ "$1 $2" = "api repos/o/r" ] && [ -n "$FAKE_PERM" ] || exit 1
+case "$FAKE_PERM" in
+  ADMIN) p='"admin":true,"push":true,"pull":true' ;;
+  WRITE) p='"admin":false,"push":true,"pull":true' ;;
+  TRIAGE) p='"push":false,"triage":true,"pull":true' ;;
+  READ) p='"push":false,"pull":true' ;;
+  *) p='' ;;
+esac
+printf '{"full_name":"o/r","permissions":{%s}}\n' "$p"
+GH
 printf '#!/bin/sh\nexit 0\n' > "$W2/withspectra/spectra"
 chmod +x "$W2/base/gh" "$W2/withspectra/spectra"
 git_fixture_init "$W2/present"; mkdir -p "$W2/present/openspec/specs"

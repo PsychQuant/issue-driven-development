@@ -16,10 +16,10 @@ description: "在雲端 session（例如 Claude Duet）照 issue-driven-developm
 | verify 乾淨就 squash-merge 並 `/idd-close`（Phase 5c） | 不做。等同 `--review`：開 PR 後回報，合併與結案由使用者決定 |
 | unattended 時留言、開 issue 都先做再回報 | 留言（Plan tier 的 plan 與修正輪的 plan 除外，它們要先核准；Spec tasks 算在 B 裡）、Current Status、dashboard、push、開 PR、verified tag：「先看清單」（在「停下來的地方」）一項都不成立時**直接做，做完再回報**做了什麼與怎麼復原。其餘照「停下來的地方」 |
 | `gh issue …`、`gh pr …`、`gh repo view`、GraphQL | 這裡都被拒絕，改用 `gh api` REST（見「REST 對照」） |
-| `gh-egress.sh` 貼留言 | 它的 create／comment／edit 走 `gh issue`，跑不了；`check` 需要 `markdown_it`。隱私檢查改照第 5 節做，再用 REST 貼 |
-| `close-stage.py` 的 run-state、`gate`、`next`、`run` | `gate` 與 `run` 用 GraphQL，跑不了。verify 判定由第 4 節第 4 步的判定指令去跑原版的 `verify-gate.py`；每一輪的結果記在本機的 `$RUN_DIR/state.json`，要不要再修一輪交給原版的 `scripts/lib/stopmode.py` 判定。`close-stage.py pr-check` 可以跑 |
+| `gh-egress.sh` 貼留言 | 它走 REST（#416），但需要 `markdown_it`，這裡沒有裝。隱私檢查改照第 5 節做，再用 REST 貼 |
+| `close-stage.py` 的 run-state、`gate`、`next`、`run` | `run` 在雲端 session 一律拒絕，`gate` 要有 plugin 那條流程記下的 run-state。這裡沒有，所以 verify 判定由第 4 節第 4 步的判定指令去跑原版的 `verify-gate.py`；每一輪的結果記在本機的 `$RUN_DIR/state.json`，要不要再修一輪交給原版的 `scripts/lib/stopmode.py` 判定。`close-stage.py pr-check` 可以跑 |
 | `--review` 的修正迴圈：只修 Blocking，沒設 stop mode 時以兩輪為限 | 修正範圍與停止條件照原版的 `exhaustive-all`：Blocking 與 In-scope fix（LOW 也算）都修，不限輪數，修到沒有要修的列才停；使用者說只修 Blocking 時改照原版的 `exhaustive-blocking`。停止條件有兩處是雲端版自己的：修了卻沒有新的 commit 就停；gate 讀不出報告而問題在報告的寫法時，補貼一則再判一次（原版設了 stop mode 的迴圈在這裡直接停）。仍然不合併 |
-| rest mode（不帶 issue 號）、`check-existing-work.sh`、`idd-worktree.sh` | `rest-queue.py` 等用 GraphQL 或 `gh pr list`，跑不了。請使用者指名 issue；已有的 PR 與 branch 用 REST 查 |
+| rest mode（不帶 issue 號）、`check-existing-work.sh`、`idd-worktree.sh` | rest mode 在雲端 session 一律拒絕（它會合併與結案），請使用者指名 issue。已有的 PR 與 branch 照第 1 節第 4 步查：它不把別人 PR 的文字印出來 |
 | verify：5 個 Claude reviewer 加 Codex | 沒有 Codex。第六席改成一個盲驗 Agent：只給 issue 的標題與本文、diff，以及原版也交給 Codex 那一席的兩個區塊（external-writes 與規格），用和主 session 不同的模型（同一家的另一個模型，不算跨模型審查，報告裡寫明）；Agent 工具不能指定模型時這一席不派，報告裡寫明。其餘五席照原版「Dispatch model 解析」的規則，每一次派發都帶明確的模型（第 4 節第 2 步）。reviewer 沒交出結果時照原版 Step 2.5 重派一次，再不行才代審（盲驗那一席不代審） |
 | verify Step 1.5 的附件檢查（`process-attachments.sh`） | 它內部用 `gh issue view`，跑不了。改成從 REST 讀回的 issue 本文與留言裡找附件的網址，不下載；issue 的要求要看了附件才知道時，這裡開不了 PR（第 4 節第 2 步） |
 | Spectra tier、每張 issue 的 spec change（#480） | Spectra 的桌面版這裡裝不了。每張 issue 的 spec change 在使用者同意後用 npm 的 `@kaochenlong/spxa` 寫（第 3 節的「規格」）；Spectra tier 仍然停在 diagnosed |

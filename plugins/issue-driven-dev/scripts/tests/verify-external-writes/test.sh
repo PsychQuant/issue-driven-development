@@ -32,7 +32,11 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN="$(cd "$HERE/../../.." && pwd)"
 . "$(cd "$HERE/../../lib" && pwd)/assert-helpers.sh"
 
-MD=$(cat "$PLUGIN/skills/idd-verify/SKILL.md")
+MD_FILE="$PLUGIN/skills/idd-verify/SKILL.md"
+MD=$(cat "$MD_FILE")
+# A check that starts another program reads the file through its path, never through an argument that holds
+# the text: Linux refuses one argument over 128 KiB, and SKILL.md is larger than that (#753 — three checks
+# failed on the CI runner and passed on macOS, which has no such limit).
 
 echo "── acquisition ──"
 assert_grep "the external-writes list is collected as a Step 0 task" \
@@ -242,7 +246,7 @@ assert_grep "the manual codex leg receives it too" '--instructions "You are veri
 # And the benign path already carried a `"`: the placeholder was written with
 # backslash-escaped quotes, which bash resolves to a literal `"` in the value.
 require "the manual codex --instructions carries the block, read from a file" \
-  bash -c 'printf "%s" "$0" | grep -A3 -- "--instructions \"You are verifying" | grep -q "cat \"\$VERIFY_DIR/ew-block.md\""' "$MD"
+  bash -c 'grep -A3 -- "--instructions \"You are verifying" "$0" | grep -q "cat \"\$VERIFY_DIR/ew-block.md\""' "$MD_FILE"
 assert_grep "...and the block is staged to that file where it is built" \
   'printf '"'"'%s'"'"' "$EW_BLOCK" > "$VERIFY_DIR/ew-block.md"' "$MD"
 refute_grep "the untrusted body is never interpolated into the codex command" \
@@ -515,7 +519,7 @@ assert_grep "the FETCH emits a sentinel between comment bodies" \
 assert_grep "...and the SCANNER resets its section state on it" \
   '/^EW_COMMENT_SEP$/ { f = 0; next }' "$MD"
 require "...and the issue body is separated from the comments too" \
-  bash -c 'printf "%s\n" "$0" | grep -q "printf .EW_COMMENT_SEP" ' "$MD"
+  bash -c 'grep -q "printf .EW_COMMENT_SEP" "$0"' "$MD_FILE"
 
 # (3) The collector reads every comment body and asks nothing about the author,
 #     so any commenter writing `### Sister Bugs Filed` injects text into EVERY
@@ -524,7 +528,7 @@ require "...and the issue body is separated from the comments too" \
 assert_grep "the collector fetches the author association" \
   'author_association' "$MD"
 require "...and filters on it before scanning" \
-  bash -c 'printf "%s\n" "$0" | grep -q "OWNER.*MEMBER.*COLLABORATOR\|select(.*author_association"' "$MD"
+  bash -c 'grep -q "OWNER.*MEMBER.*COLLABORATOR\|select(.*author_association" "$0"' "$MD_FILE"
 
 # (4) The digest reads the issue number from `--- #N ---` with
 #     `gsub(/[^0-9]/, "", iss)` — so `--- #abc123 ---` in a comment normalises

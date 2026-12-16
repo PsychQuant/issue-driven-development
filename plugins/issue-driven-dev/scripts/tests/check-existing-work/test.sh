@@ -14,28 +14,37 @@ W="$(git_fixture_mktemp)" || exit 1; trap 'rm -rf "$W"; git_fixture_cleanup' EXI
 GIT_ENV=(-c user.name=t -c user.email=t@t -c init.defaultBranch=main)
 
 # ── hermetic gh ─────────────────────────────────────────────────────────────
+# REST only (#416): the script reads through scripts/lib/gh-rest.sh, so the shim answers `gh api` paths and
+# refuses porcelain. Fixtures stay in the porcelain shape the assertions read; the shim serves them in the
+# REST shape (head.ref, created_at, lower-case state …), which is exactly what gh-rest has to undo.
 FX="$W/fx"; mkdir -p "$W/bin" "$FX"
 cat > "$W/bin/gh" <<'SHIM'
 #!/usr/bin/env bash
 echo "$*" >> "$FX/calls.log"
-case "$1 $2" in
-  "pr list")
-    state=open; prev=""
-    for a in "$@"; do [ "$prev" = "--state" ] && state="$a"; prev="$a"; done
-    [ -f "$FX/fail_pr_$state" ] && { echo "boom" >&2; exit 1; }
-    if [ -f "$FX/pr_$state.jsonl" ]; then jq -s . "$FX/pr_$state.jsonl"; else echo '[]'; fi ;;
-  "repo view")
-    [ -f "$FX/fail_repo_view" ] && { echo "boom" >&2; exit 1; }
-    echo '{"defaultBranchRef":{"name":"main"}}' ;;
-  "issue view")
-    n="$3"; [ -f "$FX/issue_$n.json" ] && cat "$FX/issue_$n.json" || { echo "no issue" >&2; exit 1; } ;;
-  "api repos"*|"api "*)
-    case "$2" in
-      repos/*/issues/*/events) n="${2#repos/*/issues/}"; n="${n%/events}"
-        [ -f "$FX/events_$n.json" ] && cat "$FX/events_$n.json" || echo '[]' ;;
-      *) echo "unexpected api $2" >&2; exit 1 ;;
+[ "$1" = "api" ] || { echo "unexpected porcelain gh $*" >&2; exit 1; }
+path="$2"
+rest_prs() { # porcelain jsonl → REST pulls array
+  if [ -f "$1" ]; then
+    jq -s 'map({number, body, html_url:.url, created_at:.createdAt, merged_at:.mergedAt,
+                state:(if .mergedAt then "closed" else "open" end), head:{ref:.headRefName, sha:.headRefOid}})' "$1"
+  else echo '[]'; fi; }
+case "$path" in
+  repos/*/issues/*/events) n="${path#repos/*/issues/}"; n="${n%/events}"
+    [ -f "$FX/events_$n.json" ] && cat "$FX/events_$n.json" || echo '[]' ;;
+  repos/*/pulls\?*)
+    case "$path" in *"&page=1") : ;; *) echo '[]'; exit 0 ;; esac
+    case "$path" in
+      *state=open*)   [ -f "$FX/fail_pr_open" ] && { echo "boom" >&2; exit 1; }; rest_prs "$FX/pr_open.jsonl" ;;
+      *state=closed*) [ -f "$FX/fail_pr_merged" ] && { echo "boom" >&2; exit 1; }; rest_prs "$FX/pr_merged.jsonl" ;;
+      *) echo "unexpected pulls query $path" >&2; exit 1 ;;
     esac ;;
-  *) echo "unexpected gh $*" >&2; exit 1 ;;
+  repos/*/issues/*) n="${path##*/}"
+    [ -f "$FX/issue_$n.json" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    jq '{created_at:.createdAt, state:(.state|ascii_downcase)}' "$FX/issue_$n.json" ;;
+  repos/*/*)
+    [ -f "$FX/fail_repo_view" ] && { echo "boom" >&2; exit 1; }
+    echo '{"full_name":"test/repo","default_branch":"main"}' ;;
+  *) echo "unexpected api $path" >&2; exit 1 ;;
 esac
 SHIM
 chmod +x "$W/bin/gh"
@@ -168,8 +177,9 @@ assert_eq "…and an issue without evidence is unknown, not clear" "unknown" "$(
 # ── 8. one fetch for the whole call ─────────────────────────────────────────
 reset_fx; issue 1 OPEN $ISSUE_T; issue 2 OPEN $ISSUE_T; issue 3 OPEN $ISSUE_T
 run 1 2 3 >/dev/null
-assert_eq "open PR list fetched once for three issues" "1" "$(grep -c 'pr list.*--state open' "$FX/calls.log")"
-assert_eq "merged PR list fetched once for three issues" "1" "$(grep -c 'pr list.*--state merged' "$FX/calls.log")"
+assert_eq "open PR list fetched once for three issues" "1" "$(grep -c 'pulls?state=open' "$FX/calls.log")"
+assert_eq "merged PR list fetched once for three issues" "1" "$(grep -c 'pulls?state=closed' "$FX/calls.log")"
+refute_grep_re "no porcelain call reaches gh (#416)" '^(pr|issue|repo) ' "$(cat "$FX/calls.log")"
 assert_eq "one entry per issue" "['1', '2', '3']" "$(field "$(run 1 2 3)" "sorted(d['issues'])")"
 
 # ── 9. usage ────────────────────────────────────────────────────────────────
@@ -316,5 +326,27 @@ rm -f "$FX/fail_repo_view"
 assert_eq "idd-close: archive-ref answers error → Step 1.5 does not pass --skip-branches" "[]" \
   "$(printf '%s\n' "$ERR_OUT" | sed -n 's/^EWNOTES=//p')"
 assert_eq "a repeated --cwd is a usage error (exit 2)" 2 "$RC_DUP"
+
+# ── a branch that is only in the clone (PR #773 review) ─────────────────────
+# spec-example: idd-existing-work-lookup / a branch that was never pushed is resumed
+LC="$W/localonly"; git "${GIT_ENV[@]}" clone -q "$W/origin.git" "$LC" 2>/dev/null
+lbr() { git "${GIT_ENV[@]}" -C "$LC" checkout -q -b "$1" origin/main; [ -z "${2:-}" ] || git "${GIT_ENV[@]}" -C "$LC" commit -q --allow-empty -m "$2"; git -C "$LC" rev-parse HEAD; }
+reset_fx; for n in 701 702 703 70 704; do issue $n OPEN $ISSUE_T; done
+lbr idd/701-stopped "fix: half done (#701)" > /dev/null; lbr idd/702-empty > /dev/null
+pr merged 90 "idd/703-done" "$(lbr idd/703-done "fix: merged (#703)")" $NEWER $NEWER "nothing"
+git "${GIT_ENV[@]}" -C "$LC" checkout -q -B main origin/main
+OUT=$(PATH="$W/bin:$PATH" bash "$SCRIPT" --cwd "$LC" test/repo 701 702 703 70 2>"$W/stderr")
+assert_eq "a local idd/701-… with a commit: resume" "resume" "$(verdict "$OUT" 701)"
+assert_eq "… as E4, which names the branch and says that it is local" "E4 idd/701-stopped True local branch idd/701-stopped" \
+  "$(field "$OUT" "'%s %s %s %s' % tuple(d['issues']['701']['evidence'][0][k] for k in ('kind','branch','local','ref'))")"
+assert_eq "a local branch without a commit of its own is no work: clear" "clear" "$(verdict "$OUT" 702)"
+assert_eq "a local leftover of a merged pull request: clear" "clear" "$(verdict "$OUT" 703)"
+assert_eq "#70 is not #701: clear" "clear" "$(verdict "$OUT" 70)"
+git "${GIT_ENV[@]}" -C "$LC" push -q origin idd/701-stopped 2>/dev/null
+OUT=$(PATH="$W/bin:$PATH" bash "$SCRIPT" --cwd "$LC" test/repo 701 2>"$W/stderr")
+assert_eq "once pushed it is reported once, as the remote branch" "['branch idd/701-stopped']" "$(field "$OUT" "[e['ref'] for e in d['issues']['701']['evidence']]")"
+git "${GIT_ENV[@]}" -C "$LC" push -q origin :idd/701-stopped 2>/dev/null
+OUT=$(PATH="$W/bin:$PATH" bash "$SCRIPT" --cwd "$LC" --skip-branches test/repo 701 2>"$W/stderr")
+assert_eq "--skip-branches reads no local branch either" "clear" "$(verdict "$OUT" 701)"
 
 print_summary "check-existing-work"

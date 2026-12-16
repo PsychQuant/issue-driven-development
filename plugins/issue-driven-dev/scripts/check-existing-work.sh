@@ -20,16 +20,22 @@
 #   E2 open PR that holds #N otherwise                                                                   → shown
 #   E3 merged PR that satisfies E1 while the issue is still OPEN                                         → blocks
 #      (shown only when the issue was reopened after the PR's merge)
-#   E4 remote branch idd/N or idd/N-* that is not a stale merged leftover                                → resume
+#   E4 remote branch idd/N or idd/N-* that is not a stale merged leftover; or such a branch that is only
+#      in --cwd, with a commit that is not on the default branch (`"local": true`, #416)                 → resume
 #   E6 commit not on the default branch with a line `Refs #N`, on a branch that is not stale-merged      → shown
 # `#N` matches only when the char before it is not [A-Za-z0-9_/-] and the char after the digits is not a digit.
 # A PR created before the issue is never reported (pr-issue-matching.md, #305).
 # stale-merged: the branch tip equals the head commit of a merged PR (decided by commit, not by name).
 # Branches come from `git fetch` + remote-tracking refs, so --cwd must be a clone of the repo. The default branch
-# comes from `gh repo view`, not from the clone's origin/HEAD (which can be stale).
+# comes from GitHub (repo-view), not from the clone's origin/HEAD (which can be stale).
+# GitHub is read through lib/gh-rest.sh (REST, porcelain field names): porcelain `gh pr list` / `gh repo view` /
+# `gh issue view` are GraphQL, which Claude Code cloud sessions block (#416). The messages keep naming the porcelain
+# form of each read: idd-close Step 1.5 matches them.
 set -u
-exec python3 - "$@" <<'PY'
-import json, re, subprocess, sys
+IDD_GH_REST="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gh-rest.sh" exec python3 -I - "$@" <<'PY'
+import json, os, re, subprocess, sys
+
+GH_REST = ["bash", os.environ["IDD_GH_REST"]]
 
 LIMIT = 100
 DECL = re.compile(r'^\s*(refs|closes|fixes|resolves)\b', re.I)
@@ -104,7 +110,7 @@ def own(head, n):   # the same naming rule as BRANCH_OF in scripts/rest-queue.py
 
 
 # ── fetch once for the whole call ────────────────────────────────────────────
-base = ["gh", "pr", "list", "--repo", repo, "--limit", str(LIMIT)]
+base = GH_REST + ["pr-list", "--repo", repo, "--limit", str(LIMIT)]
 open_prs = gh_json(base + ["--state", "open", "--json", "number,body,headRefName,headRefOid,createdAt,url"], "gh pr list --state open")
 merged_prs = gh_json(base + ["--state", "merged", "--json", "number,body,headRefName,headRefOid,createdAt,mergedAt,url"], "gh pr list --state merged")
 open_prs = open_prs or []
@@ -133,12 +139,20 @@ else:
                 branches[name[len("origin/"):]] = oid
     else:
         errors.append("git for-each-ref failed")
+local_only = {}   # idd/N[-*] branches of the clone that origin does not have: a run that stopped before its push
+if not skip_branches:
+    r = run(["git", "-C", cwd, "for-each-ref", "--format=%(refname:lstrip=2)\t%(objectname)", "refs/heads/idd"])
+    if r.returncode == 0:
+        local_only = {name: oid for name, _, oid in (line.partition("\t") for line in r.stdout.splitlines())
+                      if name not in branches}
+    else:
+        errors.append("git for-each-ref failed")
 # The default branch comes from GitHub. The clone's refs/remotes/origin/HEAD is a snapshot from clone time and can
 # point at an old feature branch (seen on a real clone), which makes every commit on the real default branch look
 # unmerged. It is only the fallback when GitHub cannot be asked. With --skip-branches there are no branches to
 # compare, so the default branch is not looked up at all (and origin/HEAD, a remote-tracking ref, is not read; #547).
 if not skip_branches:
-    rv = gh_json(["gh", "repo", "view", repo, "--json", "defaultBranchRef"], "gh repo view")
+    rv = gh_json(GH_REST + ["repo-view", "--repo", repo, "--json", "defaultBranchRef"], "gh repo view")
     default = ((rv or {}).get("defaultBranchRef") or {}).get("name")
     if default is None:
         h = run(["git", "-C", cwd, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
@@ -151,6 +165,11 @@ if not skip_branches:
 
 merged_heads = {p["headRefOid"] for p in merged_prs}
 stale = {b for b, oid in branches.items() if oid in merged_heads}
+
+def unmerged(oid):   # an empty branch, or one merged by rebase or fast-forward, holds no work to continue
+    r = run(["git", "-C", cwd, "rev-list", "--count", oid, "^" + f"refs/remotes/origin/{default}"]) if default in branches else None
+    return r is None or r.returncode != 0 or r.stdout.strip() != "0"
+
 
 commit_refs = {}  # branch -> [commit message, ...] not on the default branch
 if default:
@@ -182,7 +201,7 @@ def reopened_after(n, when):
 
 out = {}
 for n in issues:
-    meta = gh_json(["gh", "issue", "view", str(n), "--repo", repo, "--json", "createdAt,state"], f"gh issue view {n}")
+    meta = gh_json(GH_REST + ["issue-view", str(n), "--repo", repo, "--json", "createdAt,state"], f"gh issue view {n}")
     ev, issue_errs = [], []
     if meta is None:
         out[str(n)] = {"verdict": "unknown", "reason": f"could not read issue #{n}", "evidence": []}
@@ -210,6 +229,9 @@ for n in issues:
             ev.append({"kind": "E4", "ref": f"branch {b}", "branch": b})
         if any(declares(m, n, COMMIT_REFS) for m in commit_refs.get(b, [])):
             ev.append({"kind": "E6", "ref": f"commit on {b}", "branch": b})
+    for b in sorted(local_only):
+        if own(b, n) and local_only[b] not in merged_heads and unmerged(local_only[b]):
+            ev.append({"kind": "E4", "ref": f"local branch {b}", "branch": b, "local": True})
 
     blocking = [e for e in ev if (e["kind"] == "E1" and not e["own"]) or (e["kind"] == "E3" and not e["excused"])]
     resume = [e for e in ev if (e["kind"] == "E1" and e["own"]) or e["kind"] == "E4"]

@@ -31,6 +31,9 @@
 # in place; when every suite passed, the directory is removed.
 
 set -u
+# The suites describe a local session; the cloud-session suite sets these two itself (#416). Inherited from a Claude Code
+# cloud session they would make every helper refuse what it refuses there.
+unset CLAUDE_CODE_REMOTE CLAUDE_CODE_SESSION_ATTENDED
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TESTS_DIR="${IDD_TESTS_DIR:-$HERE/tests}"

@@ -29,6 +29,26 @@ Runtime mapping references:
 
 - [`references/claude-code-tools.md`](references/claude-code-tools.md) — native Claude Code tool contracts
 - [`references/codex-tools.md`](references/codex-tools.md) — Codex compatibility mapping and degraded fallback rules
+- [`references/claude-code-remote-tools.md`](references/claude-code-remote-tools.md) — Claude Code cloud sessions (web, mobile, scheduled): GraphQL is blocked there, so GitHub is reached through REST
+
+### Claude Code cloud sessions (#416)
+
+`/idd-all #N` runs in a Claude Code cloud session for repositories attached to it. It differs from a local session in
+this:
+
+- **It ends at verified.** The run pushes its branch, opens the pull request and stops, as with `--review`. It never
+  merges or closes: review and merge the pull request, then run `/idd-close #N` from a local session.
+- **PR path only**, because a commit that was not pushed is lost with the container. When a person is present the
+  sub-skills still ask their questions.
+- **Verify is Claude-only** and the report says that the Codex leg did not run.
+- **Refused, with the reason:** `/idd-all` without an issue, `--in-chain`, `idd-find`, `idd-ask`, `idd-report` and
+  `idd-discuss`. `idd-list` works. `idd-close`, `idd-comment`, `idd-edit`, `idd-config` and `idd-reorganize` are not
+  ported.
+- **The spec stage needs the `spectra` command**, which a Linux container does not have by itself: in a repository you
+  can write to, a run stops there after the diagnosis. See the reference.
+
+This is experimental: `/idd-all` from start to end in a cloud session has not been tried yet. The setup script, the
+mapping and what was checked are in the [reference](references/claude-code-remote-tools.md).
 
 The project does not maintain a `skills-codex/` fork. Forked skill trees are a last resort and need
 a documented incompatibility that cannot be handled through references, adapters, or plugin shell
@@ -311,7 +331,7 @@ IDD 遵循「**深度整合 >> hard-coded**」原則（#209/#214）：生態系�
 |------|-----------------|-------------|-----|---------------------|
 | `idd-implement`（TDD / 完成前驗證）+ `idd-diagnose`（bug RCA） | `superpowers` | `claude-plugins-official` | process-discipline delegation（#209 hard dependency；正常情況由 `dependencies` 自動安裝，不會缺席） | **fail-fast abort** + install hint |
 | `idd-verify --loop` | `ralph-loop` | `claude-plugins-official` | outer driver for verify-fix loop | **fail-fast abort** + install hint |
-| `idd-all` (PR, unattended) (default) | `ralph-loop` | 同上 | unattended 在 verify findings 後需 driver 觸發下一輪 | **graceful degrade** to `(direct-commit, attended)` + warning(保護 v2.40.0 caller backward compat)；rest mode（不帶 issue）不降級，拒絕開始並說明要先安裝（#583） |
+| `idd-all` (PR, unattended) (default) | `ralph-loop` | 同上 | unattended 在 verify findings 後需 driver 觸發下一輪 | **graceful degrade** to `(direct-commit, attended)` + warning(保護 v2.40.0 caller backward compat)；rest mode（不帶 issue）不降級，拒絕開始並說明要先安裝（#583）；Claude Code 雲端 session 也不降級，收掉剛建的 branch 後停下（#416） |
 | `idd-all #N --no-pr` (direct-commit, attended) | (none) | n/a | user 在 keyboard 自然推進 | n/a |
 | Single-skill calls (no `--loop`) | (none) | n/a | atomic skill 自完成 | n/a |
 

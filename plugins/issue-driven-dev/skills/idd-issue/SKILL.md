@@ -19,6 +19,8 @@ allowed-tools:
 
 # /issue — 定義問題
 
+> **Cloud session（#416）**：在 Claude Code 雲端 session（`CLAUDE_CODE_REMOTE=true`）裡，GitHub GraphQL 被封鎖：本 skill 的 `gh issue|pr|label|repo` porcelain 與 `gh auth status` 依 [`references/claude-code-remote-tools.md`](../../references/claude-code-remote-tools.md) 改走 REST（讀取用 `scripts/lib/gh-rest.sh`，issue 寫入仍經 `scripts/gh-egress.sh`）。
+
 每個改動都從 issue 開始。Issue 是人和 AI 的介面。
 
 ## Configuration
@@ -351,8 +353,9 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" <create|comment|edit> <原本�
 
 wrapper deterministically enforce「自審跑過」(缺 `--scrub-attested` → refuse,
 exit 3)+ 攔 2 個 zero-tolerance 機械項(literal `/Users/<name>` 與 verbatim
-`~/.claude.json` 內容,exit 4)。wrapper stdout/exit code 與 raw `gh issue` 位元一致
-(捕捉 `URL=$(...)` 的既有 site 不受影響)。**`sanitize_source_label`（#75）不變** —
+`~/.claude.json` 內容,exit 4)。wrapper 經 GitHub REST 送出(#416,本機與雲端相同)：
+成功時 stdout 只有一行 issue 或 comment 的 URL(捕捉 `URL=$(...)` 的既有 site 不受影響)；失敗時 stdout 是空的，
+exit code 是 `gh` 的(< 10)；不支援的旗標、不存在的 label 與 milestone 以 exit 14 拒絕。**`sanitize_source_label`（#75）不變** —
 privacy scrubbing 是疊在上面的新語意層。
 
 ---
@@ -780,8 +783,10 @@ fi
 
 # Gate 2:--parent 必須在同 repo
 if [[ -n "$PARENT_NUM" ]]; then
-  PARENT_REPO=$(gh issue view "$PARENT_NUM" --json repository \
-    --jq '.repository.nameWithOwner' 2>/dev/null)
+  # REST: `gh issue view` has no `repository` field (#774). repository_url is the repository the issue is in now, so a
+  # transferred issue names its new one; a pull request is no parent
+  PARENT_REPO=$(gh api "repos/$GITHUB_REPO/issues/$PARENT_NUM" \
+    --jq 'if .pull_request then "a pull request" else (.repository_url | sub("^.*/repos/"; "")) end' 2>/dev/null) || PARENT_REPO=""
   if [[ "$PARENT_REPO" != "$GITHUB_REPO" ]]; then
     { echo "✗ refuse: parent #$PARENT_NUM 在 '$PARENT_REPO',target repo 是 '$GITHUB_REPO'"
       echo "  Bundle mechanism is same-repo only."
@@ -1827,9 +1832,9 @@ drafted body（含 footer）在 dispatch 前過 repo-aware privacy gate:
 
 | Action | Command |
 |--------|---------|
-| `create` | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create --title ... --body ... --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}`(body 含 footer) |
-| `comment` | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $N --body ... --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}`(body 含 footer) |
-| `edit` | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit $N --body "$NEW_BODY_WITH_FOOTER" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}` |
+| `create` | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create --repo "$GITHUB_REPO" --title ... --body ... --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}`(body 含 footer) |
+| `comment` | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $N --repo "$GITHUB_REPO" --body ... --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}`(body 含 footer) |
+| `edit` | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit $N --repo "$GITHUB_REPO" --body "$NEW_BODY_WITH_FOOTER" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}` |
 | `update` | call `idd-update` skill on #N |
 | `skip` | no-op |
 | `merged-into` | no separate dispatch(content 已在 partner action body) |

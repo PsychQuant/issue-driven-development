@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`/idd-all #N` in a Claude Code cloud session (#416, experimental).** Cloud sessions (web, mobile, scheduled) block
+  GitHub GraphQL, so every `gh issue …`, `gh pr …` and `gh repo view` call fails there with HTTP 403. The scripts and
+  bash blocks on the `/idd-all` path now use REST. A cloud run takes the PR path whatever `pr_policy` and `--no-pr`
+  say, asks its questions when a person attends the session (`CLAUDE_CODE_SESSION_ATTENDED=1`), and ends at verified:
+  it pushes, opens the pull request and says that it never merges or closes. `close-stage.py init` records every cloud
+  run as a `--review` run, and `run`, `confirm-close`, `delete-branch` and `push` refuse there on their own. A call
+  without an issue number and `--in-chain` are refused at Step 0.1 with what to do instead. Verify is Claude-only and
+  the report says so; `idd-find`, `idd-ask`, `idd-report` and `idd-discuss` stop with the reason; `idd-list` works.
+  In a repository you can write to, a cloud run needs the `spectra` command for the spec stage (#480) and stops there
+  with the contract's message without it; Spectra's desktop app has no Linux build. `/idd-all` from start to end in a
+  cloud session has not been tried yet. The mapping from porcelain to REST, the list of what is unsupported and the
+  setup script are in `references/claude-code-remote-tools.md`.
+- **`scripts/lib/gh-rest.sh` reads GitHub over REST with the field names of `gh … --json` (#416)**: `issue-view`,
+  `issue-list`, `pr-list`, `pr-view` and `repo-view`, all pages, with a hint when a cloud session has no access to the
+  repository.
+- **`idd-verify` 在被驗證的 issue 上維護 follow-up 發現的對照表**（#753）。`### Follow-up Findings Filed` 留言現在帶標記，每一輪 verify 整則重寫，列出每一筆 Follow-up 發現的編號（`F1`、`F2`…）、嚴重度、開成哪一張 issue 或沒開的原因、第一次與最近一次出現在哪一輪，以及哪一輪判定它不成立。第二輪起，開 issue 之前先讀對照表，協調者判斷是同一個缺陷的就不再開一張，拿不準就當成新的。
+  - 多張 issue 共用一份報告時，每一張各有自己的對照表；不屬於任何一張的發現收進號碼最小的那一張。
+  - 現行的對照表是別的帳號貼的時，另貼一則帶著所有列的新留言，不改別人的留言：`/idd-all` 的 close stage 看到別的帳號的留言在 run 期間被修改會停下。
+  - 沒有標記的舊留言不改，裡面開過的 issue 會收進對照表。只收以 `### Follow-up Findings Filed` 開頭的獨立留言；更早的版本把這一節寫在 verify 報告裡面，那些不會收，要沿用就先在該 issue 另貼一則同樣開頭、帶 `Filed: #N` 的留言。
+  - 每一筆 Follow-up 發現都有一列：開 issue 被拒或失敗的記成 `not-filed` 並附原因，整批略過時也各有一列。
+  - 一筆發現一張 issue，不把同一輪的幾筆合成一筆。第一次 verify 沒有任何 Follow-up 發現、也沒有舊留言可收時，不建空的對照表。
+  - 對到一列先前略過、還沒有 issue 的列時，這一筆仍進 checkpoint；開成了就把 issue 號補進那一列。
+  - 連留言都讀不到時，這一輪不開也不貼，只在輸出說明；對照表讀不到時，先和舊留言裡開過的 issue 比對，其餘才開；對照表寫不出來時，這一輪已經開的 issue 不再開。兩種情況都另貼一則不帶標記的留言並在輸出說明；那則留言裡的 issue 要等對照表修好才會成為表裡的列。
+  - 標題含本機路徑之類的內容而被 `gh-egress.sh` 拒絕時，既有的列用 decisions 的 `retitle` 改標題。
+  - 同一份報告重跑這一步不會多出列：每一筆新發現帶著它在報告裡的編號，重跑時靠它認回原本的列。對到舊留言裡開過的 issue 另外寫在一份清單。
+  - 讀取、編號與算出新內容由 `scripts/followup-ledger.py` 做；IC_R011 新增稽核字串 `Already tracked: F<n> (#<issue>)` 與 `Judged not valid: F<n>`。
+
 ### Changed
 
 - **`docs/idd-online/SKILL.md`: the cloud version now runs the whole verify (#776).** The fix loop no longer stops
@@ -45,9 +74,63 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   need to save the new one. The idd-online-doc suite runs the file's read-back, decision, ready-to-merge, attachment,
   copy-comparison, checkout-check and issue-file commands on reports the real gate reads, its two Engine lines, the
   report forms the gate cannot read past, and its `spectra` link.
+- **A cloud run of `/idd-all` keeps its commits however it ends (#416).** A new cloud container has no local CI command, so
+  the CI gate answered "not configured" and an unattended run ended without a push. In a cloud session that answer now
+  means that the remote CI decides. Every other end before Phase 5 goes through one step, `scripts/keep-commits.sh`,
+  which pushes the branch without a pull request; after a security finding it does not push and says that the commits
+  exist only in the container, and it remembers that: a later stop or Phase 5 does not push them either, until you
+  say that they may be published, or a complete clean verify of the present commit (which a Claude-only one is not). Local runs are unchanged.
+- **The blocks of `/idd-all` stop on lost shell state (#416)**: making the branch, Phase 3a and Phase 5 without the mode or
+  the branch, and Step 5.5 of `idd-implement` when it does not know whether its caller opens the pull request. Phase 5 also
+  stops when it cannot read the login of the session, instead of taking the open pull request for another person's.
+- **`check-existing-work.sh` answers `resume` for a branch `idd/N-…` that exists only in the clone and has a commit of its
+  own (#416)**, so a run goes on with the work of one that stopped before its push. `/idd-all` checks that branch out.
+- **`gh-egress.sh` sends issue writes through GitHub's REST API, in every environment (#416).** The gates, the exit
+  codes and the one-line URL on stdout are the same. What differs from `gh issue`: a flag outside the documented list
+  is refused with exit 14 (`--project`, `--template`, `--web` and others), `create` needs a title and a body, a label
+  that the repository does not have is refused before anything is written, and stdout is empty on every failure. A
+  login that cannot be assigned is left out by GitHub without an error; a warning on stderr names it.
+- **`idd-implement` no longer opens a pull request before verify when `/idd-all` calls it (#416).** `/idd-all` passes
+  `--pr-by-caller`, also through `/idd-plan`, and Phase 5 pushes and opens the pull request after verify and `pr-check`.
+  Before, Step 5.5 pushed the branch and opened one without `pr-check`.
+- **`check-existing-work.sh`, `check-diagnosis-readiness.sh`, `check-closed-without-summary.sh`,
+  `process-attachments.sh`, `idd-worktree.sh` and the bash blocks of `idd-all` read over REST (#416)**, with the same
+  results and messages. `check-closed-without-summary.sh --dry-run` prints the `gh-rest.sh` call, `--since` says when
+  the date is not one, and its filter on who wrote a comment now also works in audit mode.
+- `/idd-all` opens and edits its pull request over REST, and its auth check accepts `gh api user` when
+  `gh auth status` fails (#416).
 
 ### Fixed
 
+- **`gh-egress.sh`, found in the review of #416.** Several of these were there before #416.
+  - A login directly after a CJK letter (`請@name`) passed the mention gate in a UTF-8 locale. The gate now gives the same
+    answer in every locale.
+  - A body file is read once, into a private copy that is scanned and sent. Before, it was read again by its path: a file
+    rewritten in between was sent unscanned, and `/dev/stdin` sent an empty body. Devices, FIFOs and directories are
+    refused for every verb.
+  - Python started by the wrapper no longer imports a `json.py` or `pathlib.py` of the working directory.
+  - The host of `HOST/OWNER/REPO`, of a URL, of `GH_REPO` or of the git remote is named to `gh`; a clone of a GitHub
+    Enterprise repository wrote to `gh`'s default host. Without a repository to be found the write is refused.
+  - Every write is preceded by one read that settles the repository's present name: GitHub redirects a write for a
+    renamed repository, and the write is lost. When that read fails, nothing is written. `edit` refuses a pull request.
+  - A remote behind an ssh alias (`git@work:o/r`) is resolved, also in a partial clone. When the remote `gh` would take
+    cannot be told, the call is refused instead of going to another remote.
+  - `--label` and `--assignee` are read as CSV, as `gh` does: `'"a,b",c'` is two labels.
+  - `edit-comment` refuses unknown flags and extra arguments instead of ignoring them.
+  - A body of zero-width characters counts as empty; success without a URL and a killed `gh` are failures; removing a label
+    fails when the issue, and not the label, is what GitHub does not find.
+- **`idd-issue --parent` works again (#774).** It asked `gh issue view` for a field that does not exist. The commands that
+  `idd-issue` shows for creating, commenting and editing name the repository.
+- **A pull request number given to `/idd-all` is refused at Step 0.4 (#416)**: REST answers `issues/N` for pull requests too.
+- **The gates of `gh-egress.sh` read the arguments as they are sent (#416).** A value that looks like a flag
+  (`-b "--title=…"`), `-b=X`, and a flag whose value was taken for another flag (`--remove-label -b --body-file=F`)
+  made the gates scan something other than what `gh` sent. Two bodies in one call passed the empty-body guard while
+  only the last was sent; a call now takes one. A body file whose name starts with `-` was scanned as empty text. An
+  issue URL whose owner or repository has `#`, `?` or `..` is refused, and so is such a `--repo` of `edit-comment`.
+- **`/idd-all` stops when GitHub does not answer or its shell state was lost (#416)**, instead of going on: an
+  unreadable issue title no longer becomes part of a branch name, Step 0.6 no longer degrades onto the feature branch
+  when the default branch cannot be read, and Phase 5 without `PATH_AXIS` says that nothing was pushed instead of ending
+  with 0.
 - **The temporary repositories of the test suites no longer take in the caller's git state (#452).** Run from a git
   hook, `rebase --exec` or an alias in a linked worktree, a suite could inherit `GIT_DIR` or `GIT_INDEX_FILE` and
   write its fixtures into the caller's own repository; a global ignore file, hook or signing setting could change a

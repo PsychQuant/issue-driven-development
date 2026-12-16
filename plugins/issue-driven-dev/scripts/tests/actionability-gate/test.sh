@@ -703,7 +703,7 @@ assert_grep_re "idd-all: Layer-V sub-issue scan filters author"     'issues/\$su
 assert_output_grep "idd-all: sub-issue number digit-checked"        'case "$sub_n" in' "$IA"
 # …and digit-checked BEFORE the first use of $sub_n, not between two uses (verify #318 round 4, regression R4-M4)
 subcase_ln=$(grep -n 'case "$sub_n" in' "$IA" | head -1 | cut -d: -f1)
-subview_ln=$(grep -n 'SUB_BODY=$(gh issue view "$sub_n"' "$IA" | head -1 | cut -d: -f1)
+subview_ln=$(grep -n 'SUB_BODY=$(gh api "repos/$GITHUB_REPO/issues/$sub_n"' "$IA" | head -1 | cut -d: -f1)
 assert_true "idd-all: sub-issue digit check precedes its first gh call (case@${subcase_ln:-?} < view@${subview_ln:-?})" "[ -n '$subcase_ln' ] && [ -n '$subview_ln' ] && [ '$subcase_ln' -lt '$subview_ln' ]"
 subnorm_ln=$(grep -nF 'sub_n=${sub_n#\#}' "$IA" | head -1 | cut -d: -f1)
 assert_true "idd-all: a '#'-prefixed sub-issue is normalised before the digit check (norm@${subnorm_ln:-?} < case@${subcase_ln:-?})" "[ -n '$subnorm_ln' ] && [ '$subnorm_ln' -lt '$subcase_ln' ]"
@@ -756,9 +756,28 @@ for c in idd-implement:2 idd-plan:1 idd-all:1; do
     '(^|[^A-Za-z_])(VEXIT|TIER|REASONS|CEXIT|BLOCKING|HAS_PARKING|LATEST_DIAGNOSIS|BLOCK_LINE)=|gate #' "$outside"
 done
 refute_grep "idd-all: its gate block never says \$NUMBER (idd-all defines only \$N)" '$NUMBER' "$(gate_blocks "$IA")"
+# #416: the blocks read an issue, the default branch and the pull requests through REST (`gh api …`), because a cloud
+# session has no GraphQL. The stand-ins below keep answering by kind: `api` is a comment list, `issue` an issue,
+# `repo` the default branch, `pr` a pull-request call. rest_stub TEXT is the stand-in TEXT with each REST path sent to
+# its kind; porcelain that would reach GitHub's GraphQL answers as in a cloud session.
+rest_stub() { printf '%s\n' "${1/gh() /kind() }"; cat <<'REST'
+gh() {
+  [ "$1" = api ] || { echo "HTTP 403: GitHub GraphQL is not available from Claude Code sessions; use the REST API" >&2; echo "PORCELAIN: gh $*" >&2; return 1; }
+  case "$2" in
+    user) echo me ;;
+    repos/*/issues/*/comments*) kind "$@" ;;
+    repos/*/issues/*) kind issue view "${2##*/}" ;;
+    repos/*/pulls*) case " $* " in *" -X POST "*) cat >/dev/null; kind pr create ;; *" -X PATCH "*) cat >/dev/null; kind pr edit ;; *) kind pr list ;; esac ;;
+    repos/*/*/*) kind "$@" ;;
+    repos/*/*) kind repo view ;;
+    *) kind "$@" ;;
+  esac
+}
+REST
+}
 GB_RUN=$(git_fixture_mktemp) || exit 1; printf '%s' "$gb_035" > "$GB_RUN/block.sh"
 gb_stub='gh() { case "$1" in api) [ "$STUB" = commentfail ] && return 1; case "$STUB" in meetingdiag) echo "[{\"body\":\"## Diagnosis\\n\\n### Type\\nmeeting\\n\"}]" ;; bodyflip) echo "[{\"body\":\"## Diagnosis\\n\\n### Type\\nbug\\n\\n### Complexity\\n\\nSimple when triggered\\n\"}]" ;; *) echo "[]" ;; esac ;; issue) [ "$STUB" = issuefail ] && return 1; case "$STUB" in meeting|meetingdiag) echo "{\"labels\":[{\"name\":\"meeting\"}],\"body\":\"\"}" ;; bodyflip) echo "{\"labels\":[],\"body\":\"## Type\\nmeeting\\n\"}" ;; *) echo "{\"labels\":[],\"body\":\"\"}" ;; esac ;; esac; }'
-run_block() { ( cd "$GB_RUN" && STUB="$1" NUMBER=316 GITHUB_REPO=o/r CLAUDE_PLUGIN_ROOT="$HERE/../../.." bash -c "$gb_stub"$'\n'"$(cat block.sh)" 2>&1 ); }
+run_block() { ( cd "$GB_RUN" && STUB="$1" NUMBER=316 GITHUB_REPO=o/r CLAUDE_PLUGIN_ROOT="$HERE/../../.." bash -c "$(rest_stub "$gb_stub")"$'\n'"$(cat block.sh)" 2>&1 ); }
 out=$(run_block commentfail); rc=$?
 assert_eq "gate block (run): a failed comment fetch exits 1" "1" "$rc"
 assert_grep "gate block (run): a failed comment fetch says so" 'comment fetch failed' "$out"
@@ -1089,7 +1108,7 @@ uw_stub='gh() { case "$1" in repo) echo main ;; api) echo "[\"## Diagnosis\\n\\n
 uw_run() {   # $1 repo, $2 type
   ( cd "$1" && UW_TYPE="$2" N=7 GITHUB_REPO=o/r CWD="$1" PATH_AXIS=PR BRANCH=idd/7-x CLAUDE_PLUGIN_ROOT="$HERE/../../.." \
       GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t \
-      bash -c "$uw_stub"$'\n'"$UW_SRC" 2>&1 )
+      bash -c "$(rest_stub "$uw_stub")"$'\n'"$UW_SRC" 2>&1 )
 }
 UWD=$(git_fixture_mktemp) || exit 1
 mkdir "$UWD/a" && uw_repo "$UWD/a" && out=$(uw_run "$UWD/a" bug); rc=$?
@@ -1111,13 +1130,13 @@ assert_grep "unwind (run): it reports the removal only after it happened" 'remov
 # r3 #2: lost shell state is a loud failure, not "no branch to unwind"
 mkdir "$UWD/d" && uw_repo "$UWD/d" && mkdir -p "$UWD/d/.claude/.idd/attachments/issue-7" \
   && printf '{"files": []}\n' > "$UWD/d/.claude/.idd/attachments/issue-7/_manifest.json"
-out=$( cd "$UWD/d" && UW_TYPE=meeting N=7 GITHUB_REPO=o/r CWD="$UWD/d" CLAUDE_PLUGIN_ROOT="$HERE/../../.." bash -c "$uw_stub"$'\n'"$UW_SRC" 2>&1 ); rc=$?
+out=$( cd "$UWD/d" && UW_TYPE=meeting N=7 GITHUB_REPO=o/r CWD="$UWD/d" CLAUDE_PLUGIN_ROOT="$HERE/../../.." bash -c "$(rest_stub "$uw_stub")"$'\n'"$UW_SRC" 2>&1 ); rc=$?
 assert_eq "unwind (run): an unset PATH_AXIS is a loud failure (r3 #2)" "1" "$rc"
 assert_grep "unwind (run): ... naming the lost shell state" 'PATH_AXIS' "$out"
 assert_eq "unwind (run): ... and the branch is left as is" "idd/7-x" "$(git -C "$UWD/d" branch --show-current)"
 # r4 #3/#8: a NON-meeting run with PATH_AXIS lost must not abort at the unwind
 mkdir "$UWD/h" && uw_repo "$UWD/h"
-out=$( cd "$UWD/h" && UW_TYPE=bug N=7 GITHUB_REPO=o/r CWD="$UWD/h" CLAUDE_PLUGIN_ROOT="$HERE/../../.." bash -c "$uw_stub"$'\n'"$UW_SRC" 2>&1 ); rc=$?
+out=$( cd "$UWD/h" && UW_TYPE=bug N=7 GITHUB_REPO=o/r CWD="$UWD/h" CLAUDE_PLUGIN_ROOT="$HERE/../../.." bash -c "$(rest_stub "$uw_stub")"$'\n'"$UW_SRC" 2>&1 ); rc=$?
 assert_eq "unwind (run): a non-meeting run with PATH_AXIS unset exits 0 (r4 #3)" "0" "$rc"
 assert_eq "unwind (run): ... and keeps its branch" "idd/7-x" "$(git -C "$UWD/h" branch --show-current)"
 # r4 #19: the issue body says meeting but the trusted Diagnosis says bug → no unwind
@@ -1139,11 +1158,11 @@ mkdir "$UWD/g" && uw_repo "$UWD/g" && mkdir -p "$UWD/g/.claude/.idd/attachments/
 assert_grep "unwind (run): the kept-branch line says what to do with it (r3 #3)" 'push it with a later PR' "$out"
 # r5 #10: a lost CWD is loud for a meeting run, and harmless for a non-meeting one
 mkdir "$UWD/j" && uw_repo "$UWD/j"
-out=$( cd "$UWD/j" && UW_TYPE=meeting N=7 GITHUB_REPO=o/r CWD= PATH_AXIS=PR CLAUDE_PLUGIN_ROOT="$HERE/../../.." bash -c "$uw_stub"$'\n'"$UW_SRC" 2>&1 ); rc=$?
+out=$( cd "$UWD/j" && UW_TYPE=meeting N=7 GITHUB_REPO=o/r CWD= PATH_AXIS=PR CLAUDE_PLUGIN_ROOT="$HERE/../../.." bash -c "$(rest_stub "$uw_stub")"$'\n'"$UW_SRC" 2>&1 ); rc=$?
 assert_eq "unwind (run): a meeting run with CWD lost is a loud failure (r5 #10)" "1" "$rc"
 assert_grep "unwind (run): ... naming CWD" 'CWD is empty' "$out"
 assert_eq "unwind (run): ... and the branch is left as is" "idd/7-x" "$(git -C "$UWD/j" branch --show-current)"
-out=$( cd "$UWD/j" && UW_TYPE=bug N=7 GITHUB_REPO=o/r CWD= PATH_AXIS=PR CLAUDE_PLUGIN_ROOT="$HERE/../../.." bash -c "$uw_stub"$'\n'"$UW_SRC" 2>&1 ); rc=$?
+out=$( cd "$UWD/j" && UW_TYPE=bug N=7 GITHUB_REPO=o/r CWD= PATH_AXIS=PR CLAUDE_PLUGIN_ROOT="$HERE/../../.." bash -c "$(rest_stub "$uw_stub")"$'\n'"$UW_SRC" 2>&1 ); rc=$?
 assert_eq "unwind (run): a non-meeting run with CWD lost exits 0 (r5 #10)" "0" "$rc"
 # r5 #14: a failed comment fetch leaves the branch and does not abort the run
 mkdir "$UWD/k" && uw_repo "$UWD/k"
@@ -1185,7 +1204,7 @@ assert_output_grep "idd-all: the abort table lists the Phase 4 guard (r5 #11)" '
 P5_SRC=$(ia_block_after '**Conditional push + PR creation**')
 assert_true "idd-all: the Phase 5 block is extractable" "[ -n \"\$P5_SRC\" ]"
 p5_stub='git() { case "$*" in *push*) echo "PUSH-CALLED"; return 0 ;; esac; command git "$@"; }; gh() { case "$1" in api) if [ "$UW_TYPE" = meeting ]; then echo "[\"## Diagnosis\\n\\n### Type\\nmeeting\\n\"]"; else return 1; fi ;; pr) echo "PR-CALLED" ;; esac; }'
-p5_run() { ( UW_TYPE="$1" N=7 GITHUB_REPO=o/r CWD=/nonexistent PATH_AXIS="$2" IN_CHAIN="${3:-}" BRANCH=idd/7-x CLAUDE_PLUGIN_ROOT="$HERE/../../.." bash -c "$p5_stub"$'\n'"$P5_SRC" 2>&1 ); }
+p5_run() { ( UW_TYPE="$1" N=7 GITHUB_REPO=o/r CWD=/nonexistent PATH_AXIS="$2" IN_CHAIN="${3:-}" BRANCH=idd/7-x CLAUDE_PLUGIN_ROOT="$HERE/../../.." bash -c "$(rest_stub "$p5_stub")"$'\n'"$P5_SRC" 2>&1 ); }
 out=$(p5_run meeting PR); rc=$?
 assert_eq "phase 5 (run): a meeting Diagnosis at Phase 5 fails closed (r5 #11)" "1" "$rc"
 assert_grep "phase 5 (run): ... saying the type changed after Phase 2 routed it" 'now records meeting, but Phase 2 routed this run as code work' "$out"
@@ -1193,11 +1212,11 @@ refute_grep "phase 5 (run): a meeting issue never reaches git push (r2 #12, C2)"
 refute_grep "phase 5 (run): a meeting issue never opens a PR" 'PR-CALLED' "$out"
 # r3 #27: positive control — a non-meeting PR run still reaches git push
 # r4 #35: the issue body says meeting (as if the author rewrote it after implement); the trusted Diagnosis says bug
-p5ok_stub='git() { case "$*" in *push*) echo "PUSH-CALLED"; return 0 ;; esac; return 0; }; gh() { case "$1" in api) echo "[\"## Diagnosis\\n\\n### Type\\nbug\\n\"]" ;; issue) echo "{\"labels\":[],\"body\":\"## Type\\nmeeting\\n\"}" ;; pr) echo "PR-CALLED" ;; *) return 0 ;; esac; }'
-out=$( UW_TYPE=bug N=7 GITHUB_REPO=o/r CWD=/nonexistent PATH_AXIS=PR IN_CHAIN= BRANCH=idd/7-x CLAUDE_PLUGIN_ROOT="$HERE/../../.." bash -c "$p5ok_stub"$'\n'"$P5_SRC" 2>&1 )
+p5ok_stub='git() { case "$*" in *push*) echo "PUSH-CALLED"; return 0 ;; esac; return 0; }; gh() { case "$1" in api) echo "[\"## Diagnosis\\n\\n### Type\\nbug\\n\"]" ;; issue) echo "{\"labels\":[],\"body\":\"## Type\\nmeeting\\n\"}" ;; pr) echo "PR-CALLED" >&2; [ "$2" != list ] || echo "[]" ;; repo) echo main ;; *) return 0 ;; esac; }'
+out=$( UW_TYPE=bug N=7 GITHUB_REPO=o/r CWD=/nonexistent PATH_AXIS=PR IN_CHAIN= BRANCH=idd/7-x CLAUDE_PLUGIN_ROOT="$HERE/../../.." bash -c "$(rest_stub "$p5ok_stub")"$'\n'"$P5_SRC" 2>&1 )
 assert_grep "phase 5 (run): a non-meeting PR run does call git push (positive control)" 'PUSH-CALLED' "$out"
 assert_grep "phase 5 (run): ... even when the issue body was rewritten to meeting after implement (r4 #35)" 'PR-CALLED' "$out"
-out=$( UW_TYPE=bug N='7/../x' GITHUB_REPO=o/r CWD=/nonexistent PATH_AXIS=PR IN_CHAIN= BRANCH=idd/7-x CLAUDE_PLUGIN_ROOT="$HERE/../../.." bash -c "$p5ok_stub"$'\n'"$P5_SRC" 2>&1 ); rc=$?
+out=$( UW_TYPE=bug N='7/../x' GITHUB_REPO=o/r CWD=/nonexistent PATH_AXIS=PR IN_CHAIN= BRANCH=idd/7-x CLAUDE_PLUGIN_ROOT="$HERE/../../.." bash -c "$(rest_stub "$p5ok_stub")"$'\n'"$P5_SRC" 2>&1 ); rc=$?
 assert_eq "phase 5 (run): a non-numeric issue number stops before any fetch (r5 #12)" "1" "$rc"
 refute_grep "phase 5 (run): ... and never pushes" 'PUSH-CALLED' "$out"
 out=$(p5_run bug direct-commit); rc=$?
@@ -1205,7 +1224,7 @@ assert_eq "phase 5 (run): direct-commit makes no issue fetch, so a failing gh ca
 out=$(p5_run bug PR "" ); rc=$?
 assert_eq "phase 5 (run): a failed comment fetch on the PR path stops before pushing" "1" "$rc"
 refute_grep "phase 5 (run): ... and never pushes" 'PUSH-CALLED' "$out"
-out=$( UW_TYPE=bug N=7 GITHUB_REPO= CWD=/nonexistent PATH_AXIS=PR IN_CHAIN= BRANCH=idd/7-x CLAUDE_PLUGIN_ROOT="$HERE/../../.." bash -c "$p5ok_stub"$'\n'"$P5_SRC" 2>&1 ); rc=$?
+out=$( UW_TYPE=bug N=7 GITHUB_REPO= CWD=/nonexistent PATH_AXIS=PR IN_CHAIN= BRANCH=idd/7-x CLAUDE_PLUGIN_ROOT="$HERE/../../.." bash -c "$(rest_stub "$p5ok_stub")"$'\n'"$P5_SRC" 2>&1 ); rc=$?
 assert_eq "phase 5 (run): a lost GITHUB_REPO stops before pushing (r6 #14)" "1" "$rc"
 refute_grep "phase 5 (run): ... and never pushes" 'PUSH-CALLED' "$out"
 out=$( N=7 GITHUB_REPO=o/r CWD=/nonexistent PATH_AXIS=PR IN_CHAIN= BRANCH=idd/7-x CLAUDE_PLUGIN_ROOT="$HERE/../../.." bash -c 'git() { case "$*" in *push*) echo PUSH-CALLED ;; esac; return 0; }; gh() { case "$1" in api) echo "not json" ;; pr) echo PR-CALLED ;; esac; }'$'\n'"$P5_SRC" 2>&1 ); rc=$?
@@ -1229,7 +1248,7 @@ P6_SRC=$(ia_block_after '#### Phase 6 Action items surface')
 assert_true "idd-all: the Phase 6 Action-items block is extractable" "[ -n \"\$P6_SRC\" ]"
 p6_run() {   # $1 = Diagnosis type, $2 = issue body (\n escapes), $3 = gh mode, $4 = EXISTING_WORK_ITEMS, $5 = INTERACTION, $6 = N, $7 = CWD
   ( N="${6-7}" INTERACTION="${5-unattended}" IDD_ALL_UNATTENDED= GITHUB_REPO=o/r CWD="${7-/nonexistent}" CLAUDE_PLUGIN_ROOT="$HERE/../../.." P6D="$1" P6B="$2" P6M="${3:-ok}" EXISTING_WORK_ITEMS="${4:-}" \
-      bash -c 'gh() { [ "$P6M" = fail ] && return 1; case "$1" in issue) [ -z "$3" ] && return 1; printf "%b\n" "$P6B" ;; api) case "$2" in *"/issues//"*) return 1 ;; esac; echo "[\"## Diagnosis\\n\\n### Type\\n$P6D\\n\"]" ;; esac; }; git() { return 0; }'$'\n'"$P6_SRC" 2>&1 )
+      bash -c "$(rest_stub 'gh() { [ "$P6M" = fail ] && return 1; case "$1" in issue) [ -z "$3" ] && return 1; printf "%b\n" "$P6B" ;; api) case "$2" in *"/issues//"*) return 1 ;; esac; echo "[\"## Diagnosis\\n\\n### Type\\n$P6D\\n\"]" ;; esac; }; git() { return 0; }')"$'\n'"$P6_SRC" 2>&1 )
 }
 out=$(p6_run bug '## Problem\n\n---\n\n## Current Status\n\n**Phase**: diagnosed\n')
 assert_eq "phase 6 (run): a non-meeting unattended run prints no Action items (r3 #4)" "" "$out"
@@ -1258,7 +1277,7 @@ assert_grep "phase 6 (run): an unattended run that lost N says so" 'issue number
 out=$(p6_run meeting '' fail '' attended)
 assert_eq "phase 6 (run): an attended run makes no type lookup (r5 #13)" "" "$out"
 out=$( N=7 INTERACTION=unattended IDD_ALL_UNATTENDED= GITHUB_REPO=o/r CWD=/nonexistent CLAUDE_PLUGIN_ROOT="$HERE/../../.." \
-  bash -c 'gh() { case "$1" in issue) echo BODY-FETCHED >&2 ;; api) echo "[\"## Diagnosis\\n\\n### Type\\nbug\\n\"]" ;; esac; }; git() { return 0; }'$'\n'"$P6_SRC" 2>&1 )
+  bash -c "$(rest_stub 'gh() { case "$1" in issue) echo BODY-FETCHED >&2 ;; api) echo "[\"## Diagnosis\\n\\n### Type\\nbug\\n\"]" ;; esac; }; git() { return 0; }')"$'\n'"$P6_SRC" 2>&1 )
 assert_eq "phase 6 (run): a non-meeting unattended run does not fetch the issue body (r5 #13)" "" "$out"
 # INTERACTION lost but the unattended state file is still there → treated as unattended
 P6S=$(git_fixture_mktemp) || exit 1
@@ -1301,23 +1320,23 @@ gh() {
 EOS
 )
 raw_env() { env RAWC="$1" N=7 GITHUB_REPO=o/r IDD_ALL_UNATTENDED= CLAUDE_PLUGIN_ROOT="$HERE/../../.." "${@:2}"; }
-out=$(raw_env "$RAW_UNTRUSTED" bash -c "$RAWC_STUB"$'\n'"$P4_SRC" 2>&1); rc=$?
+out=$(raw_env "$RAW_UNTRUSTED" bash -c "$(rest_stub "$RAWC_STUB")"$'\n'"$P4_SRC" 2>&1); rc=$?
 assert_eq "author filter (run): Phase 4 ignores an outside author's meeting Diagnosis (r6 #3)" "0" "$rc"
-out=$(raw_env "$RAW_TRUSTED" bash -c "$RAWC_STUB"$'\n'"$P4_SRC" 2>&1); rc=$?
+out=$(raw_env "$RAW_TRUSTED" bash -c "$(rest_stub "$RAWC_STUB")"$'\n'"$P4_SRC" 2>&1); rc=$?
 assert_eq "author filter (run): ... positive control: a MEMBER's meeting Diagnosis stops Phase 4" "1" "$rc"
-out=$(raw_env "$RAW_UNTRUSTED" CWD=/nonexistent PATH_AXIS=PR IN_CHAIN= BRANCH=idd/7-x bash -c 'git() { case "$*" in *push*) echo PUSH-CALLED ;; esac; return 0; }'$'\n'"$RAWC_STUB"$'\n'"$P5_SRC" 2>&1)
+out=$(raw_env "$RAW_UNTRUSTED" CWD=/nonexistent PATH_AXIS=PR IN_CHAIN= BRANCH=idd/7-x bash -c 'git() { case "$*" in *push*) echo PUSH-CALLED ;; esac; return 0; }'$'\n'"$(rest_stub "$RAWC_STUB")"$'\n'"$P5_SRC" 2>&1)
 assert_grep "author filter (run): Phase 5 ignores an outside author's meeting Diagnosis and pushes (r6 #3)" 'PUSH-CALLED' "$out"
-out=$(raw_env "$RAW_TRUSTED" CWD=/nonexistent PATH_AXIS=PR IN_CHAIN= BRANCH=idd/7-x bash -c 'git() { case "$*" in *push*) echo PUSH-CALLED ;; esac; return 0; }'$'\n'"$RAWC_STUB"$'\n'"$P5_SRC" 2>&1)
+out=$(raw_env "$RAW_TRUSTED" CWD=/nonexistent PATH_AXIS=PR IN_CHAIN= BRANCH=idd/7-x bash -c 'git() { case "$*" in *push*) echo PUSH-CALLED ;; esac; return 0; }'$'\n'"$(rest_stub "$RAWC_STUB")"$'\n'"$P5_SRC" 2>&1)
 refute_grep "author filter (run): ... positive control: a MEMBER's meeting Diagnosis stops the push" 'PUSH-CALLED' "$out"
 CS6='## Problem\n\n---\n\n## Current Status\n\n**Phase**: diagnosed\n'
-out=$(raw_env "$RAW_UNTRUSTED" INTERACTION=unattended CWD=/nonexistent P6B="$CS6" bash -c 'git() { return 0; }'$'\n'"$RAWC_STUB"$'\n'"$P6_SRC" 2>&1)
+out=$(raw_env "$RAW_UNTRUSTED" INTERACTION=unattended CWD=/nonexistent P6B="$CS6" bash -c 'git() { return 0; }'$'\n'"$(rest_stub "$RAWC_STUB")"$'\n'"$P6_SRC" 2>&1)
 assert_eq "author filter (run): Phase 6 ignores an outside author's meeting Diagnosis (r6 #3)" "" "$out"
-out=$(raw_env "$RAW_TRUSTED" INTERACTION=unattended CWD=/nonexistent P6B="$CS6" bash -c 'git() { return 0; }'$'\n'"$RAWC_STUB"$'\n'"$P6_SRC" 2>&1)
+out=$(raw_env "$RAW_TRUSTED" INTERACTION=unattended CWD=/nonexistent P6B="$CS6" bash -c 'git() { return 0; }'$'\n'"$(rest_stub "$RAWC_STUB")"$'\n'"$P6_SRC" 2>&1)
 assert_grep "author filter (run): ... positive control: a MEMBER's meeting Diagnosis gets the item" '#7: type=meeting — stopped at diagnosed' "$out"
 RWD=$(git_fixture_mktemp) || exit 1
-mkdir "$RWD/a" && uw_repo "$RWD/a" && out=$( cd "$RWD/a" && raw_env "$RAW_UNTRUSTED" CWD="$RWD/a" PATH_AXIS=PR GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t bash -c "$RAWC_STUB"$'\n'"$UW_SRC" 2>&1 )
+mkdir "$RWD/a" && uw_repo "$RWD/a" && out=$( cd "$RWD/a" && raw_env "$RAW_UNTRUSTED" CWD="$RWD/a" PATH_AXIS=PR GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t bash -c "$(rest_stub "$RAWC_STUB")"$'\n'"$UW_SRC" 2>&1 )
 assert_eq "author filter (run): the unwind ignores an outside author's meeting Diagnosis (r6 #3)" "idd/7-x" "$(git -C "$RWD/a" branch --show-current)"
-mkdir "$RWD/b" && uw_repo "$RWD/b" && out=$( cd "$RWD/b" && raw_env "$RAW_TRUSTED" CWD="$RWD/b" PATH_AXIS=PR GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t bash -c "$RAWC_STUB"$'\n'"$UW_SRC" 2>&1 )
+mkdir "$RWD/b" && uw_repo "$RWD/b" && out=$( cd "$RWD/b" && raw_env "$RAW_TRUSTED" CWD="$RWD/b" PATH_AXIS=PR GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t bash -c "$(rest_stub "$RAWC_STUB")"$'\n'"$UW_SRC" 2>&1 )
 assert_eq "author filter (run): ... positive control: a MEMBER's meeting Diagnosis is unwound" "main" "$(git -C "$RWD/b" branch --show-current)"
 # r6 #14 / #12 in the unwind: lost GITHUB_REPO is loud; an unreadable list only warns
 mkdir "$RWD/c" && uw_repo "$RWD/c" && out=$( cd "$RWD/c" && N=7 GITHUB_REPO= CWD="$RWD/c" PATH_AXIS=PR CLAUDE_PLUGIN_ROOT="$HERE/../../.." bash -c 'gh() { echo GH-CALLED; }'$'\n'"$UW_SRC" 2>&1 ); rc=$?

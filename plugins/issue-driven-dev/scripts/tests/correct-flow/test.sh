@@ -35,7 +35,7 @@ mkrec() {
 import json, sys
 path, login, assoc, body = sys.argv[1:]
 json.dump({"body": body, "user": {"login": login}, "author_association": assoc,
-           "html_url": "https://github.com/o/r/x"}, open(path, "w"))
+           "html_url": "https://github.com/o/r/issues/1"}, open(path, "w"))
 PY
 }
 body_of() { python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["body"])' "$FAKE_GH_STORE/$1"; }
@@ -167,7 +167,7 @@ assert_exit "apply succeeds for an issue body" 0 "$RC"
 body_of issue-351.json >"$WORK/e8.body"
 assert_output_grep "the issue body is corrected" "the right claim" "$WORK/e8.body"
 assert_output_grep "Current Status is untouched" "**Phase**: diagnosed" "$WORK/e8.body"
-assert_output_grep "the issue body is written through gh issue edit" "issue edit 351" "$FAKE_GH_STORE/calls.log"
+assert_output_grep "the issue body is written through gh-egress's REST PATCH (#416)" "api repos/o/r/issues/351 -X PATCH --input -" "$FAKE_GH_STORE/calls.log"
 
 # ── E9. a bot's comment ────────────────────────────────────────────────────
 echo "E9. bot author"
@@ -366,7 +366,7 @@ assert_eq "another repository's comment is not this one" "fetch-failed" "$(val R
 python3 - "$FAKE_GH_STORE/comment-406.json" <<'PYX'
 import json, sys
 json.dump({"body": "## Notes\r\nwrong text\r\n\r\n## Next\r\n- keep me", "user": {"login": "kiki830621"},
-           "author_association": "MEMBER", "html_url": "https://github.com/o/r/x"}, open(sys.argv[1], "w"))
+           "author_association": "MEMBER", "html_url": "https://github.com/o/r/issues/1"}, open(sys.argv[1], "w"))
 PYX
 helper r88p correct-prepare --target comment:406 --repo o/r --section "## Notes" --body-file "$WORK/fix.md" --scrub-attested warn
 helper r88a correct-apply --work "$(val WORK "$WORK/r88p.out")" --state "$(val STATE "$WORK/r88p.out")"
@@ -398,7 +398,7 @@ assert_eq "the marker appears once" "1" "$(body_of comment-408.json | grep -c 'i
 python3 - "$FAKE_GH_STORE/comment-409.json" <<'PYX'
 import json, sys
 json.dump({"body": None, "user": {"login": "kiki830621"}, "author_association": "MEMBER",
-           "html_url": "https://github.com/o/r/x"}, open(sys.argv[1], "w"))
+           "html_url": "https://github.com/o/r/issues/1"}, open(sys.argv[1], "w"))
 PYX
 helper r811 correct-prepare --target comment:409 --repo o/r --scope whole-comment --body-file "$WORK/fix.md" --scrub-attested warn
 assert_eq "a null comment body is fetch-failed" "fetch-failed" "$(val REASON "$WORK/r811.out")"
@@ -526,7 +526,7 @@ refute_output_grep "and none of its entries is offered" "BACKUP_ID=" "$WORK/r122
 python3 - "$FAKE_GH_STORE/comment-460.json" <<'PYX'
 import json, sys
 json.dump({"body": "## Notes\nwrong\n<!-- idd:comment type=reply date=2026-10-01 points-from=user-pasted calibrated=no -->",
-           "user": {"login": "kiki830621"}, "author_association": "MEMBER", "html_url": "https://github.com/o/r/x"}, open(sys.argv[1], "w"))
+           "user": {"login": "kiki830621"}, "author_association": "MEMBER", "html_url": "https://github.com/o/r/issues/1"}, open(sys.argv[1], "w"))
 PYX
 helper r123p correct-prepare --target comment:460 --repo o/r --section "## Notes" --body-file "$WORK/fix.md" --scrub-attested light
 assert_eq "standalone prepare prints FLOOR=272" "272" "$(val FLOOR "$WORK/r123p.out")"
@@ -551,7 +551,7 @@ python3 - "$FAKE_GH_STORE/comment-440.json" "$TMPFIX/quote.md" <<'PYX'
 import json, sys
 json.dump({"body": "## Notes\r\n> **Original text**: keep me\r\n\r\nwrong text\r\n\r\n## Next\r\n- keep me",
            "user": {"login": "kiki830621"}, "author_association": "MEMBER",
-           "html_url": "https://github.com/o/r/x"}, open(sys.argv[1], "w"))
+           "html_url": "https://github.com/o/r/issues/1"}, open(sys.argv[1], "w"))
 open(sys.argv[2], "w").write("> **Original text**: keep me\n\nright text\n")
 PYX
 helper r101p correct-prepare --target comment:440 --repo o/r --section "## Notes" --body-file "$TMPFIX/quote.md" --scrub-attested warn

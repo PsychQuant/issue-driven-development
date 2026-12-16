@@ -68,6 +68,9 @@ In the repository at C this helper writes at three places only: that state folde
 the local exclude file of the git directory (the rule for .claude/worktrees/, when git does not ignore that folder yet);
 it does not fetch there.
 
+In a Claude Code cloud session (CLAUDE_CODE_REMOTE=true, #416) args refuses a rest invocation and --in-chain, and every
+other subcommand ends with 3 and the reason.
+
 Exit: 0 done · 1 refused (args says refuse; no run; not the issue in flight; where: the directory is gone or not bound;
 here: not the directory of that issue; recheck: the issue waits for a person) ·
 4 another session has this run, or may have it: a command of it holds the lock, a command was given a token that is
@@ -96,6 +99,7 @@ import intent  # noqa: E402  open clarity rows, the close stage's reading
 import rendered  # noqa: E402  GitHub's rendering of a body
 import reststate  # noqa: E402  what a run state is: read here and by the close stage
 from reststate import STATE_NAME, STATE_TTL, STATE_VERSION  # noqa: E402
+import cloudsession  # noqa: E402  scripts/lib/cloudsession.py (#416)
 from ghread import (TEST, Stop, can_write, gh_json, html_root, iso, issue_comments, issue_view, latest_diagnosis,  # noqa: E402
                     child_env, no_userinfo, now, origin_mismatch, parse_iso, ts)
 
@@ -1136,7 +1140,13 @@ def common(argv, valued, need, switches=(), cwd_there=True):
 
 
 def cmd_args(argv):
-    mode, reason = classify_args(argv[1:] if argv[:1] == ["--"] else argv)
+    given = argv[1:] if argv[:1] == ["--"] else argv
+    mode, reason = classify_args(given)
+    if cloudsession.is_cloud() and mode != "refuse":   # #416: what a cloud session cannot run is refused at the first step
+        if mode == "rest":
+            mode, reason = "refuse", cloudsession.NO_REST
+        elif "--in-chain" in given:
+            mode, reason = "refuse", cloudsession.NO_CHAIN
     return emit({"mode": mode, "reason": reason} if mode == "refuse" else {"mode": mode}, 1 if mode == "refuse" else 0)
 
 
@@ -1670,6 +1680,8 @@ def main(argv):
     if not argv or argv[0] not in COMMANDS:
         return usage("unknown or missing subcommand")
     try:
+        if cloudsession.is_cloud() and argv[0] != "args":   # #416: one reason, not GitHub's 403 halfway through a run
+            raise Stop(cloudsession.NO_REST)
         return COMMANDS[argv[0]](argv[1:])
     except Busy as exc:
         print("rest-queue: " + one_line(exc, 400), file=sys.stderr)
