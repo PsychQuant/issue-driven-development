@@ -11,7 +11,8 @@ Two commands, both print one JSON line:
     read  --repo O/R --issue N [--comments FILE] [--me LOGIN]
         {"status": "found" | "none" | "error", "comment_id", "author", "editable",
          "rounds", "rows", "legacy", "reason"}
-        exit: found 0 · none 0 · error 3
+        exit: found 0 · none 0 · error 3 (legacy is still listed: the coordinator
+        matches against it before it files anything)
 
     apply --repo O/R --issue N --report-id ID --decisions FILE --out FILE
           [--titles FILE] [--comments FILE] [--me LOGIN]
@@ -50,17 +51,23 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib
 from ghread import Stop, TRUSTED, gh_paginated, session_login, ts  # noqa: E402
 
 MARKER = "<!-- idd:followup-ledger v1 "
-HEADING = "### Follow-up Findings Filed (v2.72.0+ #148)"
+HEADING = "### Follow-up Findings Filed"     # no version and no issue number in it (#511)
 LEGACY_HEAD = "### Follow-up Findings Filed"
 LIMIT = 60000        # GitHub refuses a comment over 65536 characters
 TITLE_WIDTH = 120
 OUTCOMES = ("filed", "skipped-a", "parked-b", "parked-c")
+DECISION_KEYS = {"matched", "new", "bypass", "refuted", "filed", "retitle"}
+SEVERITY_RE = re.compile(r"^[A-Za-z0-9-]{1,12}$")
+REASON_WIDTH = 200
+FENCE_RE = re.compile(r"^\s*(```|~~~)")
+HEAD_RE = re.compile(r"^#{1,6}\s")
 BYPASSES = {None: None,
             "env-skip": "Skipped (AI_LOW_BAR_ISSUE_FILING=false — reverted to 3-option ask, user chose skip)",
             "unattended-skip": "Skipped (unattended mode + AI_LOW_BAR_ISSUE_FILING=false → implicit (a) skip)"}
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 NUM_RE = re.compile(r"^[1-9][0-9]*$")
 ROW_ID_RE = re.compile(r"^F([1-9][0-9]*)$")
+ROW_KEYS = ("id", "issue", "title", "first", "last", "outcome")
 OPTIONS = {"read": ({"--repo", "--issue", "--comments", "--me"}, ("--repo", "--issue")),
            "apply": ({"--repo", "--issue", "--report-id", "--decisions", "--out", "--titles", "--comments", "--me"},
                      ("--repo", "--issue", "--report-id", "--decisions", "--out"))}
@@ -107,6 +114,24 @@ def is_issue(value):
 def is_bypass(value):
     # A list or an object cannot be looked up in BYPASSES (TypeError), so the type is checked first.
     return value is None or (isinstance(value, str) and value in BYPASSES)
+
+
+def text_ok(value):
+    """A string that can be written to the comment: one that UTF-8 can encode (a lone surrogate cannot)."""
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def is_severity(value):
+    return value is None or (isinstance(value, str) and bool(SEVERITY_RE.match(value)))
+
+
+def is_reason(value):
+    return value is None or (isinstance(value, str) and bool(value.strip()) and "\n" not in value
+                             and len(value) <= REASON_WIDTH and text_ok(value))
 
 
 def load_json(path, what):
@@ -170,18 +195,30 @@ def decode(line):
     for i, r in enumerate(data["rounds"], 1):
         if not isinstance(r, dict) or r.get("r") != i or not is_issue(r.get("report")) or not is_bypass(r.get("bypass")):
             raise Fail("a round of the ledger is not numbered in order, names no report, or has an unknown bypass")
+        if any(x["report"] == r["report"] for x in rounds):
+            raise Fail("a report of the ledger is listed in two rounds")
         rounds.append({"r": i, "report": r["report"], "bypass": r.get("bypass")})
     for row in data["rows"]:
-        ok = (isinstance(row, dict) and isinstance(row.get("id"), str) and ROW_ID_RE.match(row["id"])
-              and row["id"] not in seen and isinstance(row.get("title"), str)
-              and (row.get("issue") is None or is_issue(row.get("issue")))
-              and row.get("outcome") in OUTCOMES + ("imported",)
-              and is_count(row.get("first")) and is_count(row.get("last"))
-              and row["first"] <= len(rounds) and row["last"] <= len(rounds))
+        # Every key the rest of the helper indexes must be present: a missing one is a damaged ledger,
+        # reported with a reason, not a KeyError (verify round 1 of #753).
+        ok = (isinstance(row, dict) and all(k in row for k in ROW_KEYS)
+              and isinstance(row["id"], str) and ROW_ID_RE.match(row["id"])
+              and row["id"] not in seen and isinstance(row["title"], str) and text_ok(row["title"])
+              and (row["issue"] is None or is_issue(row["issue"]))
+              and isinstance(row["outcome"], str) and row["outcome"] in OUTCOMES + ("imported",)
+              and is_count(row["first"]) and is_count(row["last"])
+              and row["first"] <= len(rounds) and row["last"] <= len(rounds)
+              and is_severity(row.get("severity")) and is_reason(row.get("reason"))
+              and (row.get("refuted") is None or (is_issue(row.get("refuted")) and row["refuted"] <= len(rounds)))
+              and (row.get("filed") is None or (is_count(row.get("filed")) and row["filed"] <= len(rounds))))
         if not ok:
             raise Fail("a row of the ledger is not readable")
         seen.add(row["id"])
-        rows.append({k: row[k] for k in ("id", "issue", "title", "first", "last", "outcome")})
+        out = {k: row[k] for k in ROW_KEYS}
+        out.update(severity=row.get("severity"), reason=row.get("reason"), refuted=row.get("refuted"),
+                   # the round its issue was filed in; a row written before this key existed was filed when first seen
+                   filed=row["filed"] if "filed" in row else (row["first"] if row["issue"] else None))
+        rows.append(out)
     return rounds, rows
 
 
@@ -191,7 +228,18 @@ def legacy_numbers(comments):
     for c in comments:
         if c["assoc"] not in TRUSTED or not first_line(c["body"]).startswith(LEGACY_HEAD):
             continue
-        for line in c["body"].splitlines():
+        lines = c["body"].lstrip("\ufeff \t\r\n").splitlines()
+        if any(x.lstrip().startswith(MARKER) for x in lines):
+            continue        # it holds a marker, on some line: not a comment "without the marker"
+        fenced = False
+        for line in lines[1:]:
+            if FENCE_RE.match(line):
+                fenced = not fenced
+                continue
+            if fenced:
+                continue    # an example in a code block files nothing
+            if HEAD_RE.match(line):
+                break       # the section ends at the next heading
             line = line.strip()
             if line.startswith("- "):
                 line = line[2:].lstrip()
@@ -226,19 +274,23 @@ def audit_lines(rounds, rows):
     """The IC_R011 lines of the latest round, derived from the rows so that applying a report twice gives the same text."""
     latest = len(rounds)
     new = [r for r in rows if r["first"] == latest and latest]
+    got_issue = [r for r in rows if r["filed"] == latest and latest]     # new rows, and older rows filed this round
     lines = []
-    filed = [f"#{r['issue']}" for r in new if r["outcome"] == "filed"]
+    filed = [f"#{r['issue']}" for r in got_issue if r["outcome"] == "filed"]
     if filed:
         lines.append("Filed: " + ", ".join(filed))
-    for r in new:
-        if r["outcome"] == "skipped-a":
+    for r in rows:
+        if r in new and r["outcome"] == "skipped-a":
             lines.append(f"Skipped: (a) unactionable observation ({r['id']})")
-        elif r["outcome"] == "parked-b":
+        elif r in got_issue and r["outcome"] == "parked-b":
             lines.append(f"Skipped: (b) infeasible — filed as #{r['issue']} with parking-lot label")
-        elif r["outcome"] == "parked-c":
+        elif r in got_issue and r["outcome"] == "parked-c":
             lines.append(f"Skipped: (c) blocked-on-external — filed as #{r['issue']} with parking-lot label")
-    if not new:
+    if not new and not got_issue:
         lines.append("(none surfaced)")
+    refuted = [r["id"] for r in rows if r["refuted"] == latest and latest]
+    if refuted:
+        lines.append("Judged not valid: " + ", ".join(refuted))
     bypass = BYPASSES[rounds[-1]["bypass"]] if rounds else None
     if bypass:
         lines.append(bypass)
@@ -251,44 +303,90 @@ def audit_lines(rounds, rows):
 
 def render(rounds, rows):
     stored = [{k: v for k, v in r.items() if not (k == "bypass" and v is None)} for r in rounds]
-    data = json.dumps({"rounds": stored, "rows": rows}, ensure_ascii=False, separators=(",", ":"))
+    kept = [{k: v for k, v in r.items() if k in ROW_KEYS or v is not None} for r in rows]
+    data = json.dumps({"rounds": stored, "rows": kept}, ensure_ascii=False, separators=(",", ":"))
     # These characters occur only inside JSON strings; written as escapes, no title can end the comment or be
     # taken for a mention by gh-egress.sh.
     for ch in "&<>@":
         data = data.replace(ch, f"\\u{ord(ch):04x}")
-    out = [f"{MARKER}{data} -->", HEADING, "", "| ID | Finding | Issue | First | Last |", "|---|---|---|---|---|"]
+    out = [f"{MARKER}{data} -->", HEADING, "", "| ID | Severity | Finding | Issue | First | Last | Note |",
+           "|---|---|---|---|---|---|---|"]
     for r in rows:
         issue = f"#{r['issue']}" if r["issue"] else "—"
-        out.append(f"| {r['id']} | {cell(r['title'])} | {issue} | {round_cell(r['first'])} | {round_cell(r['last'])} |")
+        note = []
+        if not r["issue"] and r["reason"]:
+            note.append("not filed: " + cell(r["reason"]))
+        if r["refuted"]:
+            note.append(f"judged not valid in R{r['refuted']}")
+        out.append(f"| {r['id']} | {r['severity'] or '—'} | {cell(r['title'])} | {issue} | {round_cell(r['first'])} | "
+                   f"{round_cell(r['last'])} | {'; '.join(note)} |")
     out += ["", "Rounds: " + " · ".join(f"R{r['r']} = comment {r['report']}" for r in rounds), "",
             f"Latest round (R{len(rounds)}):"] + audit_lines(rounds, rows)
     return "\n".join(out) + "\n"
 
 
 def decisions(path, rows):
+    """The coordinator's decisions, checked key by key. Returns them as one dict."""
     d = load_json(path, "the decisions file")
-    if not isinstance(d, dict) or not isinstance(d.get("matched", []), list) or not isinstance(d.get("new", []), list):
-        raise Fail("the decisions are not an object with the lists matched and new")
+    if not isinstance(d, dict):
+        raise Fail("the decisions are not an object")
+    extra = sorted(str(k)[:20] for k in d if k not in DECISION_KEYS)
+    if extra:
+        raise Fail(f"the decisions hold the key {extra[0]!r}; the keys are {', '.join(sorted(DECISION_KEYS))}")
+    if not isinstance(d.get("matched"), list) or not isinstance(d.get("new"), list):
+        raise Fail("the decisions must hold the lists matched and new")
+    if not isinstance(d.get("refuted", []), list) or not isinstance(d.get("filed", []), list) \
+            or not isinstance(d.get("retitle", {}), dict):
+        raise Fail("refuted and filed must be lists, and retitle an object")
     if not is_bypass(d.get("bypass")):
         raise Fail("the decisions name a bypass other than env-skip and unattended-skip")
-    known = {r["id"] for r in rows}
-    matched = d.get("matched", [])
-    for rid in matched:
-        if not isinstance(rid, str) or rid not in known:
-            raise Fail(f"matched names {str(rid)[:20]!r}, which is not a row of the ledger")
+    by_id = {r["id"]: r for r in rows}
+    for name in ("matched", "refuted"):
+        for rid in d.get(name, []):
+            if not isinstance(rid, str) or rid not in by_id:
+                raise Fail(f"{name} names {str(rid)[:20]!r}, which is not a row of the ledger")
+    both = sorted(set(d["matched"]) & set(d.get("refuted", [])))
+    if both:
+        raise Fail(f"{both[0]} is both matched and refuted; a finding is one or the other in a round")
+    filed = []
+    for item in d.get("filed", []):
+        if not isinstance(item, dict) or item.get("id") not in by_id or not is_issue(item.get("issue")):
+            raise Fail("an entry of filed must name a row of the ledger and the issue it was filed as")
+        outcome = item.get("outcome", "filed")
+        if outcome not in ("filed", "parked-b", "parked-c"):
+            raise Fail("an entry of filed has an outcome other than filed, parked-b and parked-c")
+        row = by_id[item["id"]]
+        if row["issue"] is not None and row["issue"] != item["issue"]:
+            raise Fail(f"{row['id']} already has issue #{row['issue']}; the issue of a row is not changed")
+        if any(r["issue"] == item["issue"] and r is not row for r in rows):
+            raise Fail(f"issue #{item['issue']} is already the issue of another row")
+        filed.append({"id": item["id"], "issue": item["issue"], "outcome": outcome})
+    retitle = {}
+    for rid, title in d.get("retitle", {}).items():
+        if rid not in by_id or not isinstance(title, str) or not title.strip() or not text_ok(title):
+            raise Fail("retitle must map a row of the ledger to a title that is not empty")
+        retitle[rid] = title.strip()
     new = []
-    for item in d.get("new", []):
+    for item in d["new"]:
         if not isinstance(item, dict) or not isinstance(item.get("title"), str) or not item["title"].strip():
             raise Fail("a new finding has no title")
-        outcome, issue = item.get("outcome"), item.get("issue")
-        if outcome not in OUTCOMES:
+        if not text_ok(item["title"]):
+            raise Fail("a new finding has a title that cannot be written as UTF-8")
+        outcome, issue, severity, reason = item.get("outcome"), item.get("issue"), item.get("severity"), item.get("reason")
+        if not isinstance(outcome, str) or outcome not in OUTCOMES:
             raise Fail(f"a new finding has the outcome {str(outcome)[:20]!r}; it must be one of {', '.join(OUTCOMES)}")
         if outcome == "skipped-a" and issue is not None:
             raise Fail("a finding skipped as (a) was not filed, so it cannot name an issue")
         if outcome != "skipped-a" and not is_issue(issue):
             raise Fail(f"a finding with the outcome {outcome} must name the issue it was filed as")
-        new.append({"title": item["title"].strip(), "issue": issue, "outcome": outcome})
-    return matched, new, d.get("bypass")
+        if severity is None or not is_severity(severity):
+            raise Fail("a new finding must carry its severity (letters, digits and -, at most 12 characters)")
+        if not is_reason(reason) or (outcome == "skipped-a" and reason is None):
+            raise Fail(f"a finding that was not filed must say why in reason (one line, at most {REASON_WIDTH} characters)")
+        new.append({"title": item["title"].strip(), "issue": issue, "outcome": outcome, "severity": severity,
+                    "reason": reason.strip() if reason else None})
+    return {"matched": d["matched"], "refuted": d.get("refuted", []), "filed": filed, "retitle": retitle, "new": new,
+            "bypass": d.get("bypass")}
 
 
 def cmd_read(opts):
@@ -300,7 +398,9 @@ def cmd_read(opts):
     try:
         ledger, rounds, rows, legacy = current(comments, me)
     except Fail as exc:
-        return dict(head, status="error", rounds=[], rows=[], legacy=[], reason=str(exc)), 3
+        # The rows cannot be read, the unmarked comments can: the coordinator still matches against the issues
+        # they filed, so a damaged ledger does not make every round file them again (verify round 1 of #753).
+        return dict(head, status="error", rounds=[], rows=[], legacy=legacy_numbers(comments), reason=str(exc)), 3
     return dict(head, status="found" if ledger else "none", rounds=rounds, rows=rows, legacy=legacy, reason=""), 0
 
 
@@ -308,7 +408,8 @@ def cmd_apply(opts):
     comments = load_comments(opts)
     me = session(opts)
     ledger, rounds, rows, legacy = current(comments, me)
-    matched, new, bypass = decisions(opts["--decisions"], rows)
+    dec = decisions(opts["--decisions"], rows)
+    bypass = dec["bypass"]
     titles = load_json(opts["--titles"], "the titles file") if "--titles" in opts else {}
     if not isinstance(titles, dict):
         raise Fail("the titles file is not an object")
@@ -322,24 +423,43 @@ def cmd_apply(opts):
     next_id = max([int(ROW_ID_RE.match(r["id"]).group(1)) for r in rows] or [0]) + 1
     for n in legacy:
         title = titles.get(str(n))
-        rows.append({"id": f"F{next_id}", "issue": n, "title": title.strip() if isinstance(title, str) else "",
-                     "first": 0, "last": 0, "outcome": "imported"})
+        title = title.strip() if isinstance(title, str) and text_ok(title) else ""
+        rows.append({"id": f"F{next_id}", "issue": n, "title": title, "first": 0, "last": 0, "outcome": "imported",
+                     "severity": None, "reason": None, "refuted": None, "filed": 0})
         next_id += 1
     by_id = {r["id"]: r for r in rows}
     by_issue = {r["issue"]: r for r in rows if r["issue"]}
-    for rid in matched:
-        by_id[rid]["last"] = max(by_id[rid]["last"], number)
+
+    def seen_again(row):
+        # The last round never moves back: an earlier report applied again leaves a later round in place.
+        row["last"] = max(row["last"], number)
+        if row["refuted"] is not None and row["refuted"] <= number:
+            row["refuted"] = None
+
+    for rid, title in dec["retitle"].items():
+        by_id[rid]["title"] = title
+    for rid in dec["matched"]:
+        seen_again(by_id[rid])
+    for rid in dec["refuted"]:
+        if by_id[rid]["last"] <= number:      # a later round saw it again: that judgement stands
+            by_id[rid]["refuted"] = number
+    for item in dec["filed"]:
+        row = by_id[item["id"]]
+        if row["issue"] is None:
+            row.update(issue=item["issue"], outcome=item["outcome"], reason=None, filed=number)
+            by_issue[row["issue"]] = row
+        seen_again(row)
     assigned = []
-    for item in new:
+    for item in dec["new"]:
         if item["issue"] in by_issue:      # already a row: this report applied again, or filed by an earlier round
-            row = by_issue[item["issue"]]
-            row["last"] = max(row["last"], number)
+            seen_again(by_issue[item["issue"]])
             continue
         if item["issue"] is None and any(r["issue"] is None and r["first"] == number and r["title"] == item["title"]
                                          for r in rows):
             continue
         row = {"id": f"F{next_id}", "issue": item["issue"], "title": item["title"], "first": number, "last": number,
-               "outcome": item["outcome"]}
+               "outcome": item["outcome"], "severity": item["severity"], "reason": item["reason"], "refuted": None,
+               "filed": number if item["issue"] else None}
         next_id += 1
         rows.append(row)
         if row["issue"]:
@@ -349,8 +469,12 @@ def cmd_apply(opts):
     if len(body) > LIMIT:
         raise Fail(f"the ledger would be {len(body)} characters, over the {LIMIT}-character limit of this helper")
     try:
-        with open(opts["--out"], "w", encoding="utf-8") as fh:
-            fh.write(body)
+        encoded = body.encode("utf-8")      # before the file is opened: a failure here must leave no file
+    except UnicodeEncodeError:
+        raise Fail("the ledger holds text that cannot be written as UTF-8")
+    try:
+        with open(opts["--out"], "wb") as fh:
+            fh.write(encoded)
     except OSError as exc:
         raise Fail(f"could not write the output file: {exc.strerror or exc}")
     edit = ledger is not None and ledger["login"] == me
