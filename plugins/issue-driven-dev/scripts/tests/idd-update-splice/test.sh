@@ -92,10 +92,16 @@ check "B, 4-backtick fence holding a 3-backtick line" $'````\n```\n## Current St
 # later fences would leave it closed, so the old status would be kept and a second one appended
 check "A, a line starting with inline triple backticks is not a fence" $'```x``` is inline\n\n## Current Status\nold status\n\n```\ncode\n```' $'```x``` is inline'
 # an unclosed fence (#290): repeated runs must not keep appending Current Status blocks
-U=$'Problem.\n\n```\nunclosed fence'
-for run in 1 2 3; do U="$(splice "$U")"; U="${U%<END>}"; done
-assert_eq "unclosed fence: three runs leave one Current Status line" "1" "$(printf '%s\n' "$U" | grep -c '^## Current Status$')"
-assert_grep "unclosed fence: the original text is still there" "unclosed fence" "$U"
+# the block would land inside it, and a heading in it is the user's text: nothing is written (#413 verify)
+refused() { # $1 = label, $2 = body → the block exits 1 and sends nothing
+  rm -f "$SENT"; splice "$2" > /dev/null 2> "$TMP/err"; local rc=$?
+  assert_eq "$1: refused, nothing sent" "1|no" "$rc|$([ -e "$SENT" ] && echo yes || echo no)"
+}
+refused "unclosed fence" $'Problem.\n\n```\nunclosed fence'
+refused "unclosed fence that quotes the heading" $'Problem.\n\nexample:\n```\n## Current Status\n**Phase**: x\n\nrest of the example'
+refused "the heading inside an HTML comment that is not closed" $'Problem.\n\n<!--\n## Current Status\nnote'
+assert_grep "and it says what to do" "close the block or the comment" "$(cat "$TMP/err")"
+check "B, the heading inside a closed HTML comment is not the anchor" $'## Problem\n\n<!--\n## Current Status\nhow to fill it\n-->\n\nthe real problem' $'## Problem\n\n<!--\n## Current Status\nhow to fill it\n-->\n\nthe real problem'
 
 # the first Current Status outside fences is the anchor: duplicates an older run left are merged into one
 check "A, two Current Status blocks are merged" $'Problem.\n\n---\n\n## Current Status\nold status\n\n---\n\n## Current Status\nold status again' $'Problem.'

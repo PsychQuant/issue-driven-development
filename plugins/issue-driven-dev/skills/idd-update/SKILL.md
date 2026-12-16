@@ -303,6 +303,8 @@ Phase 4     idd-verify 的 Auto-Update → idd-update（無 flag）→ 整段重
 兩者在 gate 層等價。選擇不 emit **不是可讀性偏好**——一個空的 `### Tasks` 出現在 issue 上，
 讀的人會問「這是壞了還是本來就沒有」，那是需要解釋的雜訊。不製造它。
 
+Step 5 的區塊從 `NEW_STATUS` 讀這裡組好的區塊：在同一次 Bash 呼叫裡先 `NEW_STATUS=$(cat <<'IDD_STATUS'` …（上面的區塊，以 `---` 開頭）… `IDD_STATUS` 換行接 `)`，再跑 Step 5 的區塊。
+
 ### Step 5: 更新 Issue Body
 
 Managed zone 錨在 **`## Current Status` heading**，**不是**第一個 `---`。依 body 現狀走兩分支：
@@ -328,10 +330,15 @@ BODY=$(gh api "repos/$GITHUB_REPO/issues/$NUMBER" --jq '.body // ""') \
 # `## Current Status` inside it is the one an earlier run appended, and is used as the anchor so the status is
 # replaced instead of appended again (#290 grew one block per run).
 # Both branches: drop trailing blank lines and newlines, then join with exactly one blank line (#413).
-HEAD_PART=$(printf '%s\n' "$BODY" | awk '
+if ! HEAD_PART=$(printf '%s\n' "$BODY" | awk '
   { n++; L[n] = $(0); t = $(0); sub(/\r$/, "", t)
     sp = match(t, /^ */) ? RLENGTH : 0; rest = substr(t, sp + 1)
+    if (fch == "" && cmt) {   # inside an HTML comment: GitHub shows nothing of it, so it holds no heading
+      if (index(t, "-->")) cmt = 0
+      next
+    }
     if (fch == "") {
+      if (index(t, "<!--") && !index(substr(t, index(t, "<!--") + 4), "-->")) { cmt = 1; next }
       if (sp <= 3 && (substr(rest, 1, 3) == "```" || substr(rest, 1, 3) == "~~~")) {
         c = substr(rest, 1, 1); k = 0; while (substr(rest, k + 1, 1) == c) k++
         if (!(c == "`" && index(substr(rest, k + 1), "`"))) { fch = c; flen = k; fopen = n; incode = 0; next }
@@ -340,16 +347,20 @@ HEAD_PART=$(printf '%s\n' "$BODY" | awk '
     } else {
       if (sp <= 3) { k = 0; while (substr(rest, k + 1, 1) == fch) k++
         if (k >= flen && substr(rest, k + 1) ~ /^[ \t]*$/) { fch = ""; next } }
-      if (t ~ /^## Current Status[ \t]*$/) incode = n
     }
   }
   END {
-    if (!anchor && fch != "" && incode > fopen) anchor = incode
+    # no heading outside a code block or a comment, and the body ends inside one: a block joined at the end would land
+    # in it, and one found in it may be text a person wrote there. Nothing is written; a person closes it (#413 verify).
+    if (!anchor && (fch != "" || cmt)) exit 3
     m = anchor ? anchor - 1 : n
     if (anchor) { while (m > 0 && L[m] ~ /^[[:space:]]*$/) m--; if (m > 0 && L[m] ~ /^---[[:space:]]*$/) m-- }
     while (m > 0 && L[m] ~ /^[[:space:]]*$/) m--
     for (i = 1; i <= m; i++) print L[i]
-  }')
+  }'); then
+  echo "✗ idd-update Step 5: the body of #$NUMBER ends inside a code block or an HTML comment that is not closed, and has no Current Status outside it — body not changed; close the block or the comment in the body, then run this again" >&2
+  exit 1
+fi
 UPDATED_BODY="${HEAD_PART}"$'\n\n'"${NEW_STATUS}"
 # Send in this same call — UPDATED_BODY does not survive into another Bash call (#414).
 # （#226）egress 經 gh-egress.sh 派送：$SCRUB_LEVEL 依 rules/privacy-scrubbing.md 解析

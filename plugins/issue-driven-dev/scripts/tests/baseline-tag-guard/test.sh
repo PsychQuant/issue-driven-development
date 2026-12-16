@@ -146,6 +146,6 @@ assert_grep "…saying the issue may exist" "the issue may exist" "$OUT"
 
 # the create block keeps stdout empty: bundle mode captures it (CHILD_NUM=$(…), #359)
 STDOUT="$(STUB_MODE=ok CLAUDE_PLUGIN_ROOT="$FR" GITHUB_REPO=o/r TITLE=T TYPE=bug SCRUB_LEVEL=warn bash -c "$S3A" 2>/dev/null)"
-assert_eq "Step 3.A, created: nothing on stdout (messages go to stderr)" "" "$STDOUT"
+assert_eq "Step 3.A, created: stdout is the number alone (messages go to stderr; bundle mode reads it)" "77" "$STDOUT"
 
 print_summary "baseline-tag-guard (#412)"

@@ -693,14 +693,16 @@ EOF
 # tagged `idd--baseline`. Reset first, so a number left over from an earlier step cannot survive a failure.
 # Messages go to stderr: bundle mode captures this block's stdout (CHILD_NUM=$(…), #359).
 NUMBER=""; NEW_ISSUE_NUMBER=""
-URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create \
+# `if`: under `set -e` a failing capture would end the shell before CREATE_RC is read, and the warning below is lost
+if URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create \
   --repo "$GITHUB_REPO" \
   --title "$TITLE" \
   --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"} \
   --body "$BODY" \
-  --label "$TYPE"); CREATE_RC=$?
+  --label "$TYPE"); then CREATE_RC=0; else CREATE_RC=$?; fi
 URL="${URL%$'\r'}"   # a CR from a CRLF-printing gh would make the number non-numeric
-NUMBER="${URL##*/}"
+# only the one line `https://github.com/<this repository>/issues/<number>` is a created issue
+case "$URL" in "https://github.com/$GITHUB_REPO/issues/"*) NUMBER="${URL##*/}" ;; *) NUMBER="" ;; esac
 case "$NUMBER" in ''|0*|*[!0-9]*) NUMBER="" ;; esac
 if [ "$CREATE_RC" -ne 0 ] && [ -n "$NUMBER" ]; then
   # an issue URL and a failure together: the issue may exist — a blind retry would file a duplicate
@@ -713,6 +715,7 @@ if [ -z "$NUMBER" ]; then
 fi
 NEW_ISSUE_NUMBER="$NUMBER"   # the name Step 4.6 reads
 echo "→ created $URL" >&2
+printf '%s\n' "$NUMBER"   # the one line on stdout: bundle mode takes the number of a child from it (CHILD_NUM=$(…))
 ```
 
 建立失敗就停在這裡，Step 5 回報失敗原因（gh-egress 已把 gh 的訊息或拒絕原因印在上面）；之後的 Step 3.5～4.6 都需要一個真的 issue 號（#412）。
@@ -1215,11 +1218,11 @@ AUTO_TAG_ENABLED=$(jq -r '.auto_tag.enabled // true' "$CONFIG_PATH" 2>/dev/null 
 BASELINE_FMT=$(jq -r '.auto_tag.baseline_format // "idd-{N}-baseline"' "$CONFIG_PATH" 2>/dev/null || echo "idd-{N}-baseline")
 PUSH_REMOTE=$(jq -r '.auto_tag.push_remote // "origin"' "$CONFIG_PATH" 2>/dev/null || echo origin)
 TAG="${BASELINE_FMT/\{N\}/${NUMBER:-}}"                   # idd-{N}-baseline → idd-42-baseline (guarded below)
-DEFAULT_BRANCH=$(gh repo view "$GITHUB_REPO" --json defaultBranchRef -q .defaultBranchRef.name)
 # #412: tag only a real issue number. An empty or non-numeric $NUMBER (the issue was not created, or a mode
 # that keeps its number in another variable) would tag `idd--baseline`, and the idempotent check below would
-# then hide every later failure as "already exists".
+# then hide every later failure as "already exists". Checked before anything is asked of GitHub.
 case "${NUMBER:-}" in ''|0*|*[!0-9]*) BASELINE_SKIP="no valid issue number ('${NUMBER:-}')" ;; *) BASELINE_SKIP="" ;; esac
+[ -n "$BASELINE_SKIP" ] || DEFAULT_BRANCH=$(gh repo view "$GITHUB_REPO" --json defaultBranchRef -q .defaultBranchRef.name)
 
 if [ -n "$BASELINE_SKIP" ]; then
     echo "⚠ auto_tag baseline: $BASELINE_SKIP — graceful-skip, not tagging"
