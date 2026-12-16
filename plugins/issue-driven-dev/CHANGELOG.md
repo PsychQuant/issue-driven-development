@@ -10,24 +10,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **`docs/idd-online/SKILL.md`: the cloud version now runs the whole verify (#776).** The fix loop no longer stops
-  after two rounds and no longer fixes Blocking findings only: after every round the report is posted and read by
-  `verify-gate.py`, and the plugin's own `stopmode.decide` answers, with the stop mode `exhaustive-all`, whether to
-  fix or to stop. A fix round fixes every Blocking and In-scope fix finding, LOW included, and the whole round runs
-  again; there is no round limit unless the user names one, and the run still never merges. The cloud version adds
-  one stop of its own: a fix round that made no commit ends the loop. A stop opens the pull request only when no
-  Blocking finding is left and the gate result was readable. The report is read back only when it was not edited
-  after it was posted, and the gate checks both ends of the reviewed range. A sixth, blind reviewer on a second model
-  of the same vendor takes the place of the Codex seat, and the report says it is not a cross-model review (the seat
-  is left out, and the report says so, where the Agent tool cannot choose a model); a reviewer that returns nothing is
-  dispatched once more before the coordinator stands in, and the blind seat is never stood in for; reviewers get the
-  external-writes and spec blocks. Attachments of the issue are listed from the issue text and are not downloaded.
-  A finding that is a security vulnerability, whatever its Action, is neither fixed nor posted. Where `spectra` is
-  missing, the file now asks once whether the npm package `@kaochenlong/spxa` may be installed (without running its
-  install scripts), and with a yes writes the issue's spec change in the cloud session and pushes it with the pull
-  request. The Implementation Complete is posted before the first round. People who saved an earlier copy as their
-  own skill need to save the new one. The idd-online-doc suite runs the file's read-back, gate, decision,
-  ready-to-merge and attachment commands on reports the real gate reads, its two Engine lines, and its `spectra`
-  link.
+  after two rounds and no longer fixes Blocking findings only. After every round the report is posted and read back,
+  and one command of the file runs the plugin's `verify-gate.py` on it and asks the plugin's own `stopmode.decide`,
+  with the stop mode `exhaustive-all`, whether to fix or to stop. A fix round fixes every Blocking and In-scope fix
+  finding, LOW included, and the whole round runs again; there is no round limit unless the user names one, and the
+  run still never merges. A user who asks for Blocking findings only gets the plugin's `exhaustive-blocking`. The
+  cloud version adds one stop of its own: a fix round that made no commit ends the loop. A stop opens the pull
+  request only when no Blocking finding is left and the gate result was readable. A report is judged once: asked
+  again, the command prints the answer it stored, and a report posted again for its format on the same commit takes
+  the place of the round that could not be read. The report is read back only when it was not edited after it was
+  posted, belongs to the issue and was written by someone with write access; the gate checks both ends of the
+  reviewed range, and the line that allows "ready to merge" also checks that the gate result is the one of the frozen
+  commit and of the last report. A sixth, blind reviewer on a second model of the same vendor takes the place of the
+  Codex seat, in a directory of its own, and the report says it is not a cross-model review (the seat is left out,
+  and the report says so, where the Agent tool cannot choose a model); a reviewer that returns nothing is dispatched
+  once more before the coordinator stands in, and the blind seat is never stood in for; reviewers get the
+  external-writes and spec blocks, and from round 2 on the rows of the round before. A working tree or plugin
+  checkout that changed during a round is put to the user. Attachments of the issue are listed from the issue text,
+  release assets included, and are not downloaded; an issue whose requirement is only in an attachment gets no pull
+  request in the cloud. A finding that is a security vulnerability, whatever its Action, is neither fixed nor
+  posted. Where `spectra` is missing, the file now asks once whether the npm package `@kaochenlong/spxa` may be
+  installed (without running its install scripts), and with a yes writes the issue's spec change in the cloud
+  session and pushes it with the pull request; the `spectra` link runs it with `PATH` and `HOME` only. The
+  Implementation Complete is posted before the first round, and the plan comment of a fix round lists every
+  requirement the round adds or modifies. The file gives a command that compares the copy that was loaded with the
+  repository's copy; the run follows the loaded copy and the report says when the two differ. People who saved an
+  earlier copy as their own skill need to save the new one. The idd-online-doc suite runs the file's read-back,
+  decision, ready-to-merge, attachment and copy-comparison commands on reports the real gate reads, its two Engine
+  lines, the report forms the gate cannot read past, and its `spectra` link.
 
 ### Fixed
 

@@ -11,10 +11,12 @@
 # spec-example: idd-online / which attachments the command lists
 # spec-example: idd-online / how the gate reads a report that proposes corrections
 # spec-example: idd-online / when the pull request may say ready to merge
+# spec-example: idd-online / what the comparison of the two copies prints
+# spec-example: idd-online / which report lines the gate cannot read past
 #
 # Nothing loads this file: people save it as their own skill. What it copies from the plugin (the branch name, the pull
 # request text, the paths and the Diagnosis sections) can therefore drift without anyone seeing it. This suite takes the
-# privacy line, the pull request query, the branch name, the fix-loop commands (read-back, gate, decision, ready to merge), the attachment command and the spectra link out of the file and runs them, and compares what is copied with the place it was copied from.
+# privacy line, the pull request query, the branch name, the fix-loop commands (read-back, decision, ready to merge), the attachment command, the comparison of the two copies and the spectra link out of the file and runs them, and compares what is copied with the place it was copied from.
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/../../lib/assert-helpers.sh"
@@ -116,16 +118,15 @@ assert_eq "every plugin file it names exists" "" "$missing"
 
 # ── the fix loop (#776): the file's own commands, run on reports the real gate reads ──
 read_cmd=$(grep -m1 -F 'gh api -H "Accept: application/vnd.github.full+json" repos/$GITHUB_REPO/issues/comments/$REPORT_ID --jq' "$DOC" | sed 's/^ *//')
-gate_cmd=$(grep -m1 -F 'scripts/verify-gate.py" --html-file "$RUN_DIR/r.html"' "$DOC" | sed 's/^ *//')
-decide_cmd=$(awk '/^python3 -I - "\$CLAUDE_PLUGIN_ROOT\/scripts\/lib" /{f=1} f{print} f&&/^PY$/{exit}' "$DOC")
+decide_cmd=$(awk '/^python3 -I - "\$CLAUDE_PLUGIN_ROOT\/scripts" /{f=1} f{print} f&&/^PY$/{exit}' "$DOC")
 ready_cmd=$(grep -m1 -F "python3 -I -c 'import json, sys; g = json.load(open(sys.argv[1]))" "$DOC" | sed 's/^ *//')
 assert_true "the command that reads the report back was found" '[ -n "$read_cmd" ]'
-assert_true "the command that runs the gate was found" '[ -n "$gate_cmd" ]'
 assert_true "the command that asks whether to fix or stop was found" '[ -n "$decide_cmd" ]'
 assert_true "the command that says whether the pull request may say ready to merge was found" '[ -n "$ready_cmd" ]'
 assert_grep "it asks the plugin's own stop rule, not a copy" 'stopmode.decide(' "$decide_cmd"
-assert_grep "the stop mode is the one that fixes every row" '"verify_stop": "exhaustive-all"' "$decide_cmd"
-assert_grep "the gate checks the start of the reviewed range too" '--expect-base "$BASE_SHA"' "$gate_cmd"
+assert_grep "the stop mode is the one that fixes every row" '"exhaustive-all"' "$decide_cmd"
+assert_grep "the command runs the plugin's gate itself, on the frozen commit and the start of the reviewed range" '"--expect-sha", sha, "--expect-base", base' "$decide_cmd"
+assert_eq "the gate has no line of its own in the file, so no round can skip it" "0" "$(grep -cF 'verify-gate.py" --html-file' "$DOC")"
 S1=1111111111111111111111111111111111111111; S2=2222222222222222222222222222222222222222; B0=0000000000000000000000000000000000000000
 ENGINE='manual fan-out'; NOTE=''; EXTRA=''
 report() { # reviewers-done reviewers-total "VERDICT — counts" coverage reviewed-sha [SEVERITY|Action]... → $W/r.html
@@ -145,18 +146,21 @@ report() { # reviewers-done reviewers-total "VERDICT — counts" coverage review
     printf '</table></markdown-accessiblity-table>\n<h3 dir="auto">Scope Check</h3>\n<p dir="auto">in scope</p>\n%s' "$EXTRA"
   } > "$W/r.html"
 }
-ask() { # run-dir frozen-sha report-id [max-rounds] → "<gate status> <decision> <Blocking left>", from the report in $W/r.html
-  ( export CLAUDE_PLUGIN_ROOT="$PLUGIN"; RUN_DIR="$W/$1"; FROZEN_SHA=$2; REPORT_ID=$3; BASE_SHA=${BASE:-$B0}; MAX_ROUNDS=${4:-}
-    mkdir -p "$RUN_DIR"; cp "$W/r.html" "$RUN_DIR/r.html"
-    eval "$gate_cmd" > /dev/null 2>&1
-    status=$(jq -r '.status' "$RUN_DIR/gate.json" 2> /dev/null)
-    eval "$decide_cmd" > "$RUN_DIR/answer.json" 2> "$RUN_DIR/answer.err"
+ask() { # run-dir frozen-sha report-id [max-rounds] → "<gate status> <decision> <Blocking left>", or "exit <code>"; the report is $W/r.html
+  # SCOPE=blocking: the user's narrower scope. ROOT: another plugin root. NOFILE=1: the read-back line was never run for this report.
+  ( export CLAUDE_PLUGIN_ROOT="${ROOT:-$PLUGIN}"; RUN_DIR="$W/$1"; FROZEN_SHA=$2; REPORT_ID=$3; BASE_SHA=${BASE:-$B0}; MAX_ROUNDS=${4:-}; FIX_SCOPE=${SCOPE:-}
+    mkdir -p "$RUN_DIR"; [ -n "${NOFILE:-}" ] || cp "$W/r.html" "$RUN_DIR/r-$REPORT_ID.html"
+    eval "$decide_cmd" > "$RUN_DIR/answer.json" 2> "$RUN_DIR/answer.err"; code=$?
+    [ "$code" -eq 0 ] || { echo "exit $code"; exit 0; }
+    status=$(jq -r --arg id "$REPORT_ID" 'select(.report_id == $id) | .status' "$RUN_DIR/gate.json" 2> /dev/null)
     printf '%s %s\n' "${status:-none}" "$(jq -r '[.decision, (.blocking_left | tostring)] | join(" ")' "$RUN_DIR/answer.json")" )
 }
 report 6 6 'PASS — 0 blocking, 1 in-scope fix, 0 follow-up' '1 / 1' "$S1" 'LOW|In-scope fix'
 assert_eq "a LOW In-scope fix row is fixed, though the gate calls the report clean" "clean fix 0" "$(ask a "$S1" 101)"
 assert_eq "the answer carries the round and how many rows are left to fix" "1 1" "$(jq -r '[.round, .to_fix_left] | join(" ")' "$W/a/answer.json")"
-assert_eq "the same result asked again, with no new commit or report, stops" "clean stop 0" "$(ask a "$S1" 101)"
+: > "$W/r.html"
+assert_eq "the same report asked again gets the answer it got, whatever the file holds by then" "clean fix 0" "$(ask a "$S1" 101)"
+assert_eq "and asking again recorded no round" "1" "$(jq '.rounds | length' "$W/a/state.json")"
 report 6 6 'PASS — 0 blocking, 0 in-scope fix, 0 follow-up' '1 / 1' "$S2"
 assert_eq "a round with no row to fix stops, with nothing blocking a pull request" "clean stop 0" "$(ask a "$S2" 102)"
 assert_eq "the record holds one round per report" "2" "$(jq '.rounds | length' "$W/a/state.json")"
@@ -164,6 +168,7 @@ report 6 6 'FAIL — 0 blocking, 1 in-scope fix, 1 follow-up' '1 / 1' "$S1" 'MED
 assert_eq "an In-scope fix row above LOW is fixed, and a Follow-up row is not counted" "not_clean fix 0" "$(ask b "$S1" 201)"
 report 6 6 'FAIL — 1 blocking, 0 in-scope fix, 0 follow-up' '1 / 2' "$S1" 'HIGH|Blocking'
 assert_eq "an incomplete coverage line counts as one more Blocking" "not_clean fix 2" "$(ask c "$S1" 301)"
+assert_eq "the rows left to fix are the rows of the table: the coverage gap is not counted a second time" "1" "$(jq -r '.to_fix_left' "$W/c/answer.json")"
 report 6 6 'PASS — 0 blocking, 0 in-scope fix, 0 follow-up, 1 rejected' '1 / 1' "$S1" 'HIGH|Rejected'
 assert_eq "a Rejected row stops the loop: a person decides" "clean stop 0" "$(ask d "$S1" 401)"
 report 6 6 'FAIL — 1 blocking, 0 in-scope fix, 0 follow-up, 1 rejected' '1 / 1' "$S1" 'HIGH|Blocking' 'HIGH|Rejected'
@@ -173,12 +178,23 @@ assert_eq "a report of another commit than the frozen one is not readable, and s
 assert_eq "a report whose range starts at another commit than the base is not readable either" "unparseable stop null" "$(BASE=$S2 ask f2 "$S1" 602)"
 printf '<p dir="auto">not a report</p>\n' > "$W/r.html"
 assert_eq "a comment the gate cannot read stops, with the Blocking count unknown" "unparseable stop null" "$(ask g "$S1" 701)"
+# a gate that prints nothing: a plugin root whose gate is silent, with the real stop rule beside it
+mkdir -p "$W/silent/scripts/lib"; cp "$PLUGIN/scripts/lib/stopmode.py" "$W/silent/scripts/lib/"; printf 'import sys\nsys.exit(0)\n' > "$W/silent/scripts/verify-gate.py"
+report 6 6 'PASS — 0 blocking, 0 in-scope fix, 0 follow-up' '1 / 1' "$S1"
+assert_eq "no output of the gate stops, with the Blocking count unknown" "unparseable stop null" "$(ROOT="$W/silent" ask g2 "$S1" 702)"
+assert_output_grep "and the reason says the gate printed nothing" 'printed no JSON line' "$W/g2/answer.json"
+# a report that could not be read back: the read-back line leaves an empty file
 : > "$W/r.html"
 assert_eq "a report that could not be read back stops" "unparseable stop null" "$(ask h "$S1" 801)"
-assert_eq "the answer has no round count to show for it" "null" "$(jq -r '.to_fix_left' "$W/h/answer.json")"
+assert_eq "the answer has no row count to show for it" "null" "$(jq -r '.to_fix_left' "$W/h/answer.json")"
 report 6 6 'FAIL — 1 blocking, 0 in-scope fix, 0 follow-up' '1 / 1' "$S1" 'HIGH|Blocking'
-assert_eq "the same report read again once it can be read is judged, and fixed" "not_clean fix 1" "$(ask h "$S1" 801)"
-assert_eq "reading it again added no round" "1" "$(jq '.rounds | length' "$W/h/state.json")"
+assert_eq "that report is not judged a second time" "unparseable stop null" "$(ask h "$S1" 801)"
+assert_eq "the report posted again on the same commit is judged, and fixed" "not_clean fix 1" "$(ask h "$S1" 802)"
+assert_eq "it took the place of the round that was not read: still round 1" "1 1" "$(jq -r '.round' "$W/h/answer.json") $(jq '.rounds | length' "$W/h/state.json")"
+: > "$W/r.html"
+ask h2 "$S1" 811 > /dev/null; ask h2 "$S1" 812 > /dev/null; ask h2 "$S1" 813 > /dev/null
+assert_eq "only one report posted again takes the place of a round" "2" "$(jq '.rounds | length' "$W/h2/state.json")"
+assert_eq "a report the read-back line never wrote a file for is refused, and nothing is recorded" "exit 64 none" "$(NOFILE=1 ask h3 "$S1" 821) $([ -e "$W/h3/state.json" ] && echo written || echo none)"
 # a fix round that made no commit: the next report is about the commit that was already answered fix
 report 6 6 'FAIL — 1 blocking, 0 in-scope fix, 0 follow-up' '1 / 1' "$S1" 'HIGH|Blocking'
 assert_eq "round 1 of a commit with a Blocking row is fixed" "not_clean fix 1" "$(ask i "$S1" 901)"
@@ -192,38 +208,61 @@ assert_eq "round 1 of 2 is fixed" "not_clean fix 1" "$(ask j "$S1" 1001 2)"
 report 6 6 'FAIL — 1 blocking, 0 in-scope fix, 0 follow-up' '1 / 1' "$S2" 'HIGH|Blocking'
 assert_eq "round 2 of 2 stops, with the Blocking row left" "not_clean stop 1" "$(ask j "$S2" 1002 2)"
 assert_output_grep "and the reason names the limit" 'limit of 2 round' "$W/j/answer.json"
+: > "$W/r.html"; ask j2 "$S1" 1011 2 > /dev/null
+report 6 6 'FAIL — 1 blocking, 0 in-scope fix, 0 follow-up' '1 / 1' "$S1" 'HIGH|Blocking'
+assert_eq "a report posted again for its format does not use up a round of the limit" "not_clean fix 1" "$(ask j2 "$S1" 1012 2)"
+# the user's narrower scope: only Blocking rows are fixed, by the plugin's own rule for that
+report 6 6 'FAIL — 1 blocking, 1 in-scope fix, 0 follow-up' '1 / 1' "$S1" 'HIGH|Blocking' 'MEDIUM|In-scope fix'
+assert_eq "with the scope Blocking, a round with a Blocking row is fixed" "not_clean fix 1" "$(SCOPE=blocking ask s "$S1" 1101)"
+assert_eq "and the rows left to fix count only the Blocking row" "1" "$(jq -r '.to_fix_left' "$W/s/answer.json")"
+assert_eq "the stop rule asked is the plugin's exhaustive-blocking" "exhaustive-blocking" "$(jq -r '.verify_stop' "$W/s/state.json")"
+report 6 6 'PASS — 0 blocking, 1 in-scope fix, 0 follow-up' '1 / 1' "$S2" 'MEDIUM|In-scope fix'
+assert_eq "with the scope Blocking, a round with only an In-scope fix row stops, though the gate does not call it clean" "not_clean stop 0" "$(SCOPE=blocking ask s "$S2" 1102)"
 # values that are not set stop the command before it records anything
-bad() { # frozen-sha report-id run-dir → the exit code, and whether a record was written
-  ( export CLAUDE_PLUGIN_ROOT="$PLUGIN"; RUN_DIR=$3; FROZEN_SHA=$1; REPORT_ID=$2; MAX_ROUNDS=
-    eval "$decide_cmd" > /dev/null 2>&1; printf '%s %s\n' "$?" "$([ -e "$W/bad/state.json" ] && echo written || echo none)" )
+mkdir -p "$W/bad" "$W/bad-cwd"
+report 6 6 'FAIL — 1 blocking, 0 in-scope fix, 0 follow-up' '1 / 1' "$S1" 'HIGH|Blocking'; cp "$W/r.html" "$W/bad/r-1.html"; cp "$W/r.html" "$W/bad-cwd/r-1.html"
+bad() { # frozen-sha report-id run-dir [base-sha] [scope] → the exit code, and how many records were written where one could be
+  ( export CLAUDE_PLUGIN_ROOT="$PLUGIN"; RUN_DIR=$3; FROZEN_SHA=$1; REPORT_ID=$2; BASE_SHA=${4-$B0}; MAX_ROUNDS=; FIX_SCOPE=${5:-}
+    cd "$W/bad-cwd" || exit 1
+    eval "$decide_cmd" > /dev/null 2>&1; printf '%s %s\n' "$?" "$(ls "$W/bad" "$W/bad-cwd" | grep -cE '^(state|gate)\.json$')" )
 }
-mkdir -p "$W/bad"; cp "$W/i/gate.json" "$W/bad/gate.json"
-assert_eq "an empty report id is refused" "64 none" "$(bad "$S1" '' "$W/bad")"
-assert_eq "a commit that is not forty hex digits is refused" "64 none" "$(bad abc 1 "$W/bad")"
-assert_eq "an empty run directory is refused" "64 none" "$(bad "$S1" 1 '')"
+assert_eq "an empty report id is refused" "64 0" "$(bad "$S1" '' "$W/bad")"
+assert_eq "a commit that is not forty hex digits is refused" "64 0" "$(bad abc 1 "$W/bad")"
+assert_eq "a base that is not forty hex digits is refused" "64 0" "$(bad "$S1" 1 "$W/bad" '')"
+assert_eq "an empty run directory is refused, and nothing is written to the directory the command runs in" "64 0" "$(bad "$S1" 1 '')"
+assert_eq "a scope the file does not name is refused" "64 0" "$(bad "$S1" 1 "$W/bad" "$B0" some)"
+assert_eq "the same values, all set, are answered: the refusals above were about the values" "0 2" "$(bad "$S1" 1 "$W/bad")"
 # a file named like a module in the directory the command runs in is not loaded
-mkdir -p "$W/planted"; printf 'raise SystemExit("the planted json.py was loaded")\n' > "$W/planted/json.py"
-got=$(cd "$W/planted" && export CLAUDE_PLUGIN_ROOT="$PLUGIN" && RUN_DIR="$W/bad" FROZEN_SHA=$S1 REPORT_ID=1101 MAX_ROUNDS= && eval "$decide_cmd" 2>&1 | jq -r .decision)
+mkdir -p "$W/planted" "$W/planted-run"; printf 'raise SystemExit("the planted json.py was loaded")\n' > "$W/planted/json.py"; cp "$W/r.html" "$W/planted-run/r-1.html"
+got=$(cd "$W/planted" && export CLAUDE_PLUGIN_ROOT="$PLUGIN" && RUN_DIR="$W/planted-run" FROZEN_SHA=$S1 BASE_SHA=$B0 REPORT_ID=1 MAX_ROUNDS= FIX_SCOPE= && eval "$decide_cmd" 2>&1 | jq -r .decision)
 assert_eq "the command does not import from the current directory" "fix" "$got"
 assert_eq "the file no longer caps the rounds at two" "0" "$(grep -c '最多 2 輪' "$DOC")"
 assert_true "a fix that leaves HEAD where it was starts no new round" 'grep -qF "修完 HEAD 還是 \`FROZEN_SHA\`" "$DOC"'
 
 # ── reading the report back: the file's own line, with gh replaced by a file ──
-readback() { # created updated → "<what the line printed> <bytes in r.html>"
-  ( RUN_DIR="$W/rb"; REPORT_ID=1; GITHUB_REPO=o/r; mkdir -p "$RUN_DIR"
-    jq -n --arg c "$1" --arg u "$2" '{created_at: $c, updated_at: $u, body_html: "<p>report</p>"}' > "$W/comment.json"
+# The real gh was checked by hand on 2026-12-16 (gh 2.x, its built-in jq): when the filter calls error(), gh exits 1 and
+# prints nothing on stdout, as the jq that stands in for it here does (exit 5, nothing on stdout).
+readback() { # created updated [issue number of the comment] [association of its author] → "<what the line printed> <bytes in the file>"
+  ( RUN_DIR="$W/rb"; REPORT_ID=1; GITHUB_REPO=o/r; N=42; mkdir -p "$RUN_DIR"
+    jq -n --arg c "$1" --arg u "$2" --arg i "https://api.github.com/repos/o/r/issues/${3:-42}" --arg a "${4:-MEMBER}" \
+      '{created_at: $c, updated_at: $u, issue_url: $i, author_association: $a, body_html: "<p>report</p>"}' > "$W/comment.json"
     gh() { jq -r "${!#}" "$W/comment.json" 2> /dev/null; }
-    out=$(eval "$read_cmd" 2> /dev/null); printf '%s %s\n' "${out:-read}" "$(wc -c < "$RUN_DIR/r.html" | tr -d ' ')" )
+    out=$(eval "$read_cmd" 2> /dev/null); printf '%s %s\n' "${out:-read}" "$(wc -c < "$RUN_DIR/r-1.html" | tr -d ' ')" )
 }
-assert_eq "a report that was not edited is read" "read 14" "$(readback 2026-01-01T00:00:00Z 2026-01-01T00:00:00Z)"
-assert_eq "a report edited after it was posted is not read: the gate gets an empty file" "read-back failed 0" "$(readback 2026-01-01T00:00:00Z 2026-01-02T00:00:00Z)"
+T1=2026-01-01T00:00:00Z; T2=2026-01-02T00:00:00Z
+assert_eq "a report that was not edited is read" "read 14" "$(readback $T1 $T1)"
+assert_eq "a report edited after it was posted is not read: the gate gets an empty file" "read-back failed 0" "$(readback $T1 $T2)"
+assert_eq "a comment of another issue is not read" "read-back failed 0" "$(readback $T1 $T1 142)"
+assert_eq "a comment by an account without write access is not read" "read-back failed 0" "$(readback $T1 $T1 42 NONE)"
 
 # ── whether the pull request may say ready to merge: the file's own line, on what the gate printed ──
-ready() { # run-dir of an earlier ask → what the line prints
-  ( RUN_DIR="$W/$1"; eval "$ready_cmd" 2> /dev/null )
+ready() { # run-dir of an earlier ask [frozen-sha] [report-id] → what the line prints
+  ( RUN_DIR="$W/$1"; FROZEN_SHA=${2:-$S1}; REPORT_ID=${3:-1}; eval "$ready_cmd" 2> /dev/null )
 }
 report 6 6 'PASS — 0 blocking, 0 in-scope fix, 0 follow-up' '1 / 1' "$S1"; ask r1 "$S1" 1 > /dev/null
 assert_eq "a clean report with nothing left is ready" "ready" "$(ready r1)"
+assert_eq "the same gate result is not ready for another commit than the one it judged" "not ready" "$(ready r1 "$S2" 1)"
+assert_eq "nor for another report than the one it read" "not ready" "$(ready r1 "$S1" 2)"
 report 6 6 'PASS — 0 blocking, 1 in-scope fix, 0 follow-up' '1 / 1' "$S1" 'LOW|In-scope fix'; ask r2 "$S1" 1 > /dev/null
 assert_eq "a clean report with a LOW row left to fix is not" "not ready" "$(ready r2)"
 report 6 6 'PASS — 0 blocking, 0 in-scope fix, 0 follow-up, 1 rejected' '1 / 1' "$S1" 'LOW|Rejected'; ask r3 "$S1" 1 > /dev/null
@@ -285,6 +324,35 @@ fixes='<h3 dir="auto">Proposed Corrections</h3>
 '
 assert_eq "a report that proposes corrections reads the same as one without" "$(seats "$six" 6 6)" "$(EXTRA=$fixes seats "$six" 6 6)"
 assert_true "the file says the corrections are proposed, never applied by the run" 'grep -qF "### Proposed Corrections" "$DOC" && grep -qF "不自己改那則留言或 issue 本文" "$DOC"'
+# what the gate cannot read past: each form the file forbids, added to a report that is clean without it
+reads() { EXTRA=$1 seats "$six" 6 6 | cut -d' ' -f1,2; }   # html after Scope Check → "<status> <process_gaps>"
+assert_eq "the report these are added to is clean" "clean false" "$(reads '')"
+assert_eq "a line that starts with a bold word in capitals is not readable" "unparseable null" "$(reads '<p dir="auto"><strong>NOTE</strong> the suite ran twice</p>
+')"
+assert_eq "a cell that starts with an Action word, in a table without an Action column, is not readable" "unparseable null" "$(reads '<markdown-accessiblity-table><table role="table">
+<thead>
+<tr>
+<th>#</th>
+<th>What</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>Follow-up of row 3</td>
+</tr>
+</tbody>
+</table></markdown-accessiblity-table>
+')"
+assert_eq "a second line that counts requirements is not readable" "unparseable false" "$(reads '<p dir="auto">2 / 3 requirements addressed</p>
+')"
+assert_eq "a heading that holds a verdict word is not readable" "unparseable null" "$(reads '<h3 dir="auto">Tests PASSED on the branch</h3>
+')"
+assert_eq "the words process gaps in a sentence make the round degraded" "clean true" "$(reads '<p dir="auto">a reviewer wrote that there are no process gaps</p>
+')"
+for words in '粗體的全大寫英文字' '沒有 Action 欄的表格' '第二行' '標題裡含有' 'scripts/verify-gate.py'; do
+  assert_true "the file names this among what a report must not hold: $words" 'sed -n "/會讀的幾行，一行都不能少/,/^4\\. 貼報告/p" "$DOC" | grep -qF -- "$words"'
+done
 
 # ── attachments: the file's own command, with gh replaced by two files ──
 att_cmd=$(awk '/^ *gh api repos\/\$GITHUB_REPO\/issues\/\$N --jq .\.body \/\/ "". > "\$VERIFY_DIR\/issue-texts\.md"/{f=1} f{print} f&&/echo "attachments: not read"/{exit}' "$DOC")
@@ -302,7 +370,18 @@ assert_eq "a file in the body and a picture in a member's comment are found; a s
   "attachments: 2 https://github.com/user-attachments/assets/abc-123 https://github.com/user-attachments/files/1/a.docx " "$got"
 got=$( VERIFY_DIR="$W/att2"; GITHUB_REPO=o/r; N=1; mkdir -p "$VERIFY_DIR"; gh() { return 1; }; eval "$att_cmd" 2> /dev/null )
 assert_eq "when the issue cannot be read the command says so, and does not say there are none" "attachments: not read" "$got"
+assert_eq "a file kept as a release asset, the form idd-issue writes, is found" "attachments: 1 https://github.com/o/r/releases/download/attachments/brief.pdf" \
+  "$(attachments 'the brief is at https://github.com/o/r/releases/download/attachments/brief.pdf.' "$none" | sed 's/ *$//')"
+# the same addresses as the plugin's process-attachments.sh finds (its own grep line, taken out of the script)
+sample='see [a](https://github.com/user-attachments/files/1/a.docx), ![p](https://github.com/user-attachments/assets/abc-123) and https://github.com/o/r/files/22/b.pdf. Also https://github.com/o/r/releases/download/attachments/c.zip; https://user-images.githubusercontent.com/1/x.png, https://private-user-images.githubusercontent.com/2/y.png?jwt=abc and https://github.com/o/r/issues/5'
+plug=$(grep -m1 -F '| grep -oE "https://(github\.com/(user-attachments' "$PLUGIN/scripts/process-attachments.sh" | sed -e 's/^ *| //' -e 's/ *\\$//')
+assert_true "the plugin's line that finds attachment addresses was found" '[ -n "$plug" ]'
+theirs=$(u='[^)<>"'"'"'[:space:]]'; printf '%s\n' "$sample" | eval "$plug" | sed 's/[.,;:!?]$//' | sort -u | tr '\n' ' ')
+ours=$(attachments "$sample" "$none" | sed 's/^attachments: [0-9]* //')
+assert_eq "the plugin finds six addresses in the sample" "6" "$(printf '%s' "$theirs" | wc -w | tr -d ' ')"
+assert_eq "the command finds the addresses the plugin's script finds" "$theirs" "$ours"
 assert_true "the file says attachments are not downloaded and the report says so" 'grep -qF "不下載" "$DOC" && grep -qF "內容沒有讀" "$DOC"'
+assert_true "it says a count of 0 is about the texts that were read, and what an issue that needs an attachment comes to" 'grep -qF "讀過的文字裡沒有找到" "$DOC" && grep -qF "開不了 PR" "$DOC"'
 
 # ── writing the spec here: the link the file makes is the spectra the preflight looks for ──
 link_cmd=$(grep -m1 -F 'mkdir -p "$SPXA_DIR/bin"' "$DOC" | sed 's/^ *//')
@@ -310,18 +389,18 @@ assert_true "the command that makes the spectra link was found" '[ -n "$link_cmd
 assert_eq "the install names the one package, outside the checkout, and runs none of its scripts" "1" "$(grep -cF 'npm install --ignore-scripts --prefix "$SPXA_DIR" @kaochenlong/spxa' "$DOC")"
 assert_eq "it is the only install command in the file" "1" "$(grep -c 'npm install' "$DOC")"
 assert_eq "the directory is made by mktemp, so it is absolute" "1" "$(grep -cE '^SPXA_DIR=[$][(]mktemp -d[)]' "$DOC")"
-mkdir -p "$W/clean"; for tool in python3 git; do ln -s "$(command -v "$tool")" "$W/clean/$tool"; done   # a PATH without any spectra
+clean=$(printf '%s' "$PATH" | tr ':' '\n' | while IFS= read -r d; do [ -n "$d" ] && [ ! -e "$d/spectra" ] && printf '%s:' "$d"; done); clean=${clean%:}   # this PATH without the directories that hold a spectra
 (
   SPXA_DIR="$W/spxa"; mkdir -p "$SPXA_DIR/node_modules/.bin"
-  printf '#!/bin/sh\necho "spxa got: $* token=${GH_TOKEN:-unset}${GITHUB_TOKEN:-unset}"\n' > "$SPXA_DIR/node_modules/.bin/spxa"; chmod +x "$SPXA_DIR/node_modules/.bin/spxa"
+  printf '#!/bin/sh\necho "spxa got: $* token=${GH_TOKEN:-unset}${GITHUB_TOKEN:-unset}${NPM_TOKEN:-unset}${ANY_OTHER_VALUE:-unset} home=${HOME:+set} path=${PATH:+set}"\n' > "$SPXA_DIR/node_modules/.bin/spxa"; chmod +x "$SPXA_DIR/node_modules/.bin/spxa"
   eval "$link_cmd"
   git_fixture_init "$W/target" -b main && mkdir "$W/target/openspec"
-  GH_TOKEN=secret GITHUB_TOKEN=secret PATH="$SPXA_DIR/bin:$PATH" spectra validate a-change > "$W/link.out" 2>&1
-  PATH="$W/clean" python3 "$PLUGIN/scripts/spec-change.py" preflight --cwd "$W/target" --can-write yes > "$W/preflight-without.out" 2>&1
-  PATH="$SPXA_DIR/bin:$W/clean" python3 "$PLUGIN/scripts/spec-change.py" preflight --cwd "$W/target" --can-write yes > "$W/preflight.out" 2>&1
+  GH_TOKEN=secret GITHUB_TOKEN=secret NPM_TOKEN=secret ANY_OTHER_VALUE=secret PATH="$SPXA_DIR/bin:$PATH" spectra validate a-change > "$W/link.out" 2>&1
+  PATH="$clean" python3 "$PLUGIN/scripts/spec-change.py" preflight --cwd "$W/target" --can-write yes > "$W/preflight-without.out" 2>&1
+  PATH="$SPXA_DIR/bin:$clean" python3 "$PLUGIN/scripts/spec-change.py" preflight --cwd "$W/target" --can-write yes > "$W/preflight.out" 2>&1
 )
 assert_output_grep "the link passes its arguments to spxa" 'spxa got: validate a-change' "$W/link.out"
-assert_output_grep "the link does not pass the session's GitHub tokens on" 'token=unsetunset' "$W/link.out"
+assert_output_grep "the link passes on no value of the session but PATH and HOME: no token of any name" 'token=unsetunsetunsetunset home=set path=set' "$W/link.out"
 assert_eq "without the link the preflight asks for an install" "install-spectra" "$(jq -r '.status' "$W/preflight-without.out" 2> /dev/null)"
 assert_eq "with the link on PATH the preflight answers ready" "ready" "$(jq -r '.status' "$W/preflight.out" 2> /dev/null)"
 assert_true "the install is asked for, once, and a no leaves the two choices" 'grep -qF "問使用者一次" "$DOC" && grep -qF "規格先欠著" "$DOC"'
@@ -329,10 +408,35 @@ assert_true "the question says what else the install brings" 'grep -qF "預先�
 assert_true "tasks are ticked through the CLI, which records the files a trace block lists" 'grep -qF "spectra task done --change" "$DOC" && grep -qF "@trace" "$DOC"'
 assert_true "a spec that is owed never reads ready to merge" 'grep -qF "規格欠著時不論 gate 怎麼說都不寫 ready to merge" "$DOC"'
 
+# ── the saved copy and the repository's copy: the file's own line, on a repository made here ──
+copy_cmd=$(grep -m1 -F 'show origin/main:docs/idd-online/SKILL.md' "$DOC" | sed 's/^ *//')
+assert_true "the command that compares the two copies was found" '[ -n "$copy_cmd" ]'
+(
+  root="$W/idd"; git_fixture_init "$root" -b main && mkdir -p "$root/docs/idd-online" "$root/plugins/issue-driven-dev"
+  printf 'the text of the skill\n' > "$root/docs/idd-online/SKILL.md"; : > "$root/plugins/issue-driven-dev/keep"
+  git -C "$root" add -A && git -C "$root" commit -q -m one && git -C "$root" update-ref refs/remotes/origin/main HEAD
+  printf 'the text of the skill\n' > "$W/same.md"; printf 'an older text\n' > "$W/older.md"; : > "$W/empty.md"
+  export CLAUDE_PLUGIN_ROOT="$root/plugins/issue-driven-dev"
+  SKILL_COPY="$W/same.md"; eval "$copy_cmd" > "$W/copy-same.out" 2>&1
+  SKILL_COPY="$W/older.md"; eval "$copy_cmd" > "$W/copy-older.out" 2>&1
+  SKILL_COPY=; eval "$copy_cmd" > "$W/copy-unset.out" 2>&1
+  SKILL_COPY="$W/empty.md"; CLAUDE_PLUGIN_ROOT="$W/nowhere"; eval "$copy_cmd" > "$W/copy-norepo.out" 2>&1
+)
+assert_eq "the same text in both copies" "skill copy: same" "$(cat "$W/copy-same.out")"
+assert_eq "an older saved copy" "skill copy: differs or not compared" "$(cat "$W/copy-older.out")"
+assert_eq "no path of the saved copy is known" "skill copy: differs or not compared" "$(cat "$W/copy-unset.out")"
+assert_eq "the repository's copy cannot be read: an empty saved copy does not pass as the same" "skill copy: differs or not compared" "$(cat "$W/copy-norepo.out")"
+assert_true "the run follows the copy that was loaded, and the report says the two differ" 'grep -qF "照你載入的這一份做" "$DOC" && grep -qF "存在帳號裡的這份 skill 和 repo 的不一樣" "$DOC"'
+assert_eq "the file no longer says to follow the copy of the checkout" "0" "$(grep -c '照 checkout 的那一份做' "$DOC")"
+
 # ── the rules that have no command: the words the file must keep ──
 assert_true "a security vulnerability in any row is neither fixed nor posted" 'grep -qF "不論 Action 是哪一種" "$DOC" && grep -qF "這一輪的報告不貼" "$DOC"'
 assert_true "the Implementation Complete is posted before round 1" 'grep -qF "第 1 輪開始之前" "$DOC"'
 assert_true "every reviewer prompt opens with the same fixed rules" 'grep -qF "每一份 prompt 的開頭都放同一段固定規則" "$DOC"'
 assert_true "the working tree is checked as well as HEAD before the findings are merged" 'grep -qF "status --porcelain" "$DOC"'
+assert_eq "a security vulnerability is not defined by where the problem lies" "0" "$(grep -c '還沒 push 的 branch 裡的問題不算' "$DOC")"
+assert_true "a tree that changed during the round is put to the user, not restored by the run" 'grep -qF "不自己還原" "$DOC"'
+assert_true "from round 2 on the lens seats and the Devil's Advocate get the rows of the round before, and the blind seat does not" 'grep -qF "previous-findings.md" "$DOC" && grep -qF "盲驗不給" "$DOC"'
+assert_true "the plan of a fix round names every requirement it adds or modifies" 'grep -qF "列出這一輪新增或修改的每一條 requirement" "$DOC"'
 
 print_summary "idd-online-doc"
