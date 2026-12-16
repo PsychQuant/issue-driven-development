@@ -585,8 +585,14 @@ abort() { printf 'ABORT: %s\n' "$*" >&2; exit 1; }
 # spectra — Phase 0 只 warn（complexity 尚未判定，SDD path 不一定觸發）；
 # 真正的判定在 spec preflight（Step 3b.0 與 wrapper 的 Step 0.6）：沒有寫入權的 clone 不需要 Spectra，照常往下
 if ! command -v spectra >/dev/null 2>&1; then
-  echo "⚠ spectra CLI not on PATH — in a repository you can write to, any issue that writes a spec stops at the spec preflight (#480)."
-  echo "  Pre-empt: install the Spectra plugin/CLI before long unattended runs."
+  . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh"
+  if ! idd_is_cloud_session; then
+    echo "⚠ spectra CLI not on PATH — in a repository you can write to, any issue that writes a spec stops at the spec preflight (#480)."
+    echo "  Pre-empt: install the Spectra plugin/CLI before long unattended runs."
+  elif [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push)" != false ]; then   # unreadable: warn too
+    echo "⚠ spectra command not found in this cloud session, and you can write to $GITHUB_REPO: this run will diagnose the issue and then stop at the spec stage, before anything is implemented (#480, #742)."
+    echo "  Spectra's desktop app has no Linux build. Run the issue from a local session that has the command, or provide it in the setup script of the environment."
+  fi
 fi
 ```
 

@@ -75,7 +75,14 @@ fi
 
 DIRTY=""
 [ -z "$(git -C "$CWD" status --porcelain 2>/dev/null)" ] || DIRTY=" The working tree also holds changes that are not committed: those are not kept."
-AHEAD="$(git -C "$CWD" rev-list --count "refs/heads/$BRANCH" --not --remotes=origin 2>/dev/null)" || AHEAD=unknown
+# Are the commits safe without a push? Ask origin, not the tracking refs, which can be old: it has the branch at this tip, or
+# the tip is in its default branch. When origin does not answer, push.
+TIP="$(git -C "$CWD" rev-parse "refs/heads/$BRANCH")"; AHEAD="an unknown number of"
+DEF="$(git -C "$CWD" ls-remote --symref origin HEAD 2>/dev/null | sed -n 's#^ref: refs/heads/\(.*\)[[:space:]]HEAD$#\1#p')"
+if [ "$(git -C "$CWD" ls-remote origin "refs/heads/$BRANCH" 2>/dev/null | cut -f1)" = "$TIP" ]; then AHEAD=0
+elif [ -n "$DEF" ] && git -C "$CWD" fetch -q origin "refs/heads/$DEF" 2>/dev/null; then
+  AHEAD="$(git -C "$CWD" rev-list --count "FETCH_HEAD..$TIP" 2>/dev/null)" || AHEAD="an unknown number of"
+fi
 [ "$AHEAD" != 0 ] || { echo "→ $BRANCH has no commit that is not on origin.$DIRTY"; exit 0; }
 if [ "$SECURITY" != no ] && [ "$SECURITY" != unverified ]; then
   if [ "$SECURITY" = yes ]; then

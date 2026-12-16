@@ -53,7 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   codes and the one-line URL on stdout are the same. What differs from `gh issue`: a flag outside the documented list
   is refused with exit 14 (`--project`, `--template`, `--web` and others), `create` needs a title and a body, a label
   that the repository does not have is refused before anything is written, and stdout is empty on every failure. A
-  login that cannot be assigned is skipped by GitHub without an error.
+  login that cannot be assigned is left out by GitHub without an error; a warning on stderr names it.
 - **`idd-implement` no longer opens a pull request before verify when `/idd-all` calls it (#416).** `/idd-all` passes
   `--pr-by-caller`, also through `/idd-plan`, and Phase 5 pushes and opens the pull request after verify and `pr-check`.
   Before, Step 5.5 pushed the branch and opened one without `pr-check`.
@@ -75,7 +75,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Python started by the wrapper no longer imports a `json.py` or `pathlib.py` of the working directory.
   - The host of `HOST/OWNER/REPO`, of a URL, of `GH_REPO` or of the git remote is named to `gh`; a clone of a GitHub
     Enterprise repository wrote to `gh`'s default host. Without a repository to be found the write is refused.
-  - A write to a renamed repository is sent once more to its new name. `gh api` does not follow that redirect.
+  - Every write is preceded by one read that settles the repository's present name: GitHub redirects a write for a
+    renamed repository, and the write is lost. When that read fails, nothing is written. `edit` refuses a pull request.
+  - A remote behind an ssh alias (`git@work:o/r`) is resolved, also in a partial clone. When the remote `gh` would take
+    cannot be told, the call is refused instead of going to another remote.
   - `--label` and `--assignee` are read as CSV, as `gh` does: `'"a,b",c'` is two labels.
   - `edit-comment` refuses unknown flags and extra arguments instead of ignoring them.
   - A body of zero-width characters counts as empty; success without a URL and a killed `gh` are failures; removing a label

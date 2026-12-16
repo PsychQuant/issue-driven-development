@@ -99,7 +99,7 @@ def parse_repo_url(url):
     parts = re.sub(r"\.git$", "", m["p"].strip("/")).split("/")
     if len(parts) != 2 or not _HOST.fullmatch(m["h"]) or not all(_name_ok(p) for p in parts):
         return None
-    return _host(m["h"]), "/".join(parts), (m["s"] or "") not in ("http", "https", "git")
+    return _host(m["h"]), "/".join(parts), not re.match(r"(https?|git)://", url)
 
 
 def split_repo(spec):
@@ -136,38 +136,38 @@ def _ssh_host(host):
 
 def current_repo():
     """The repository gh means without --repo: GH_REPO, else a remote of the current directory — the one `gh repo
-    set-default` marked, else upstream, github, origin, then the others, among the hosts gh has a login for. Host and name
-    come from the same source. (None, the gh placeholder) when none can be read: a write then refuses, and a read leaves
-    the answer to gh."""
+    set-default` marked, else upstream, github, origin, then the others. Host and name come from the same source. That
+    remote or none: when it names no repository or a host gh has no login for, while another remote does, this refuses. (None,
+    the gh placeholder) when no remote names a repository: a write then refuses, and a read leaves the answer to gh."""
     if os.environ.get("GH_REPO"):
         return split_repo(os.environ["GH_REPO"])
-    remotes, seen = [], set()
+    remotes = {}   # name -> (host, repo), or None for a URL that names no repository on a host
     for line in _lines(["git", "remote", "-v"]):
         name, _, rest = line.partition("\t")
-        found = parse_repo_url(rest[:-len(" (fetch)")]) if rest.endswith(" (fetch)") else None
-        if found and name not in seen:
-            seen.add(name)
-            remotes.append((name, _ssh_host(found[0]) if found[2] else found[0], found[1]))
+        m = re.fullmatch(r"(.*) \(fetch\)(?: \[[^\]]*\])?", rest)   # a partial clone adds its filter: `(fetch) [blob:none]`
+        if m and name not in remotes:
+            found = parse_repo_url(m[1])
+            remotes[name] = found and (_ssh_host(found[0]) if found[2] else found[0], found[1])
+    if os.environ.get("GH_HOST"):   # the person named the host: gh looks at its remotes only
+        remotes = {n: r for n, r in remotes.items() if r and r[0] == _host(os.environ["GH_HOST"])}
+    if not any(remotes.values()):
+        return None, PLACEHOLDER
     order = {"upstream": 0, "github": 1, "origin": 2}
-    remotes.sort(key=lambda r: order.get(r[0].lower(), 3))
-    hosts = {r[1] for r in remotes}
-    if os.environ.get("GH_HOST"):
-        known = {_host(os.environ["GH_HOST"])}
-    elif len(hosts) > 1:   # gh looks only at hosts it has a login for (the token itself is dropped here)
-        known = {h for h in hosts if _lines([gh_bin(), "auth", "token", "--hostname", h])} or hosts & {"github.com"}
-    else:
-        known = hosts
-    remotes = [r for r in remotes if r[1] in known]
+    names = sorted(remotes, key=lambda n: order.get(n.lower(), 3))
     marks = dict(line.split(" ", 1) for line in _lines(["git", "config", "--get-regexp", r"^remote\..*\.gh-resolved$"])
                  if " " in line)
-    for name, host, repo in remotes:
-        mark = marks.get(f"remote.{name}.gh-resolved")
-        if mark == "base":
-            return host, repo
-        if mark:
-            other = split_repo(mark)
-            return other[0] or host, other[1]
-    return (remotes[0][1], remotes[0][2]) if remotes else (None, PLACEHOLDER)
+    marked = next((n for n in names if marks.get(f"remote.{n}.gh-resolved")), None)
+    name = marked or names[0]
+    chosen = remotes[name]
+    if not chosen or (len({r[0] for r in remotes.values() if r}) > 1 and chosen[0] != "github.com"
+                      and not _lines([gh_bin(), "auth", "token", "--hostname", chosen[0]])):   # the token is dropped here
+        raise UsageError(f"cannot tell the repository from the remote '{name}', and it is not the only one: pass --repo "
+                         f"[HOST/]OWNER/REPO")
+    mark = marks.get(f"remote.{name}.gh-resolved", "base")
+    if mark == "base":
+        return chosen
+    other = split_repo(mark)
+    return other[0] or chosen[0], other[1]
 
 
 def parse_issue_ref(ref, repo_flag):
@@ -405,7 +405,9 @@ def issue_list(a):
     since = None
     if a.closed_since:   # REST `since` is update time — closing updates an issue, so it only narrows
         since = closed_since_utc(a.closed_since)
-        query += f"&since={since}"
+        # one second earlier: `since` can leave out an issue updated exactly then; `keep` draws the exact line
+        asked = (datetime.datetime.strptime(since, "%Y-%m-%dT%H:%M:%SZ") - datetime.timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        query += f"&since={asked}"
     def keep(it):
         if "pull_request" in it:
             return False

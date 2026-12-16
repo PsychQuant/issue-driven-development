@@ -133,7 +133,7 @@ def main(argv):
         body = rec.get("body") or ""
         if jq == ".body":
             print(body)
-        elif jq == ".html_url":
+        elif jq and jq.startswith(".html_url"):   # alone, or with ` pull` for a pull request (the read before a write)
             print(rec.get("html_url", ""))
         elif jq == ".issue_url":
             print(rec.get("issue_url", ""))

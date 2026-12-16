@@ -36,7 +36,9 @@ The wrapper SHALL read its arguments as the transport does, so that the gates se
 
 What is sent SHALL be what the gates scanned: the wrapper SHALL read a body file once, into a private copy that it scans, sends and removes. The gates SHALL give the same answer in every locale: a login directly after a letter outside ASCII is a mention. A body of white space and invisible characters SHALL count as empty. Every Python process of the wrapper SHALL run isolated from the working directory and `PYTHONPATH`, and SHALL still find the Markdown parser in the user's site-packages.
 
-The repository and its host SHALL come from one source: `--repo` as `HOST/OWNER/REPO` or a URL, the issue URL, else `GH_REPO`, else the git remote that `gh` would take. The host SHALL be passed to `gh` whenever one of these names it; a bare `OWNER/REPO` means `gh`'s default host. A write for which no repository can be told SHALL be refused with exit 14. When GitHub answers a write with a redirect, or answers a change with the address of another repository, the wrapper SHALL ask for the present name of the repository and send the write once more to it, and SHALL fail when there is no other name; it SHALL NOT repeat a write that created something.
+The repository and its host SHALL come from one source: `--repo` as `HOST/OWNER/REPO` or a URL, the issue URL, else `GH_REPO`, else the git remote that `gh` would take. The host SHALL be passed to `gh` whenever one of these names it; a bare `OWNER/REPO` means `gh`'s default host. A write for which no repository can be told SHALL be refused with exit 14. When the remote `gh` would take names no repository, or a host `gh` has no login for, and another remote does name one, the call SHALL be refused instead of going to that other remote.
+
+Before its first write the wrapper SHALL read what it is about to change (the repository for `create`, the issue or the comment otherwise) and SHALL send every write to the repository name in that answer, because GitHub redirects a write for a renamed repository and the write is lost. When the read fails or gives no address, nothing SHALL be written. `edit` SHALL refuse a pull request, and `comment` SHALL accept one; an issue that was moved to another repository under another number SHALL be refused. When GitHub leaves out an assignee that was asked for, stderr SHALL name that login, and the exit code SHALL stay 0, because the issue was written.
 
 #### Scenario: an issue URL that points elsewhere
 
@@ -72,6 +74,8 @@ The repository and its host SHALL come from one source: `--repo` as `HOST/OWNER/
 | none | — | `origin` at `git@ghe.example.com:o/r.git` | `o/r`, `--hostname ghe.example.com` |
 | none | — | `origin` `me/fork` and `upstream` `o/r` | `o/r`; `me/fork` once `gh repo set-default` marked `origin` |
 | none | `ghe2.example.com/a/b` | any | `a/b`, `--hostname ghe2.example.com` |
+| none | — | `origin` at `git@work:o/r.git`, where ssh resolves `work` to `github.com`, alone or beside another remote | `o/r`, `--hostname github.com` |
+| none | — | `origin` at a path or an unknown host, beside a remote at `github.com` | exit 14; no call |
 | none | — | none | exit 14; no call |
 
 - **GIVEN** the state of the row
@@ -80,21 +84,60 @@ The repository and its host SHALL come from one source: `--repo` as `HOST/OWNER/
 
 ##### Example: a write to a renamed repository
 
-| GitHub's answer for the old name `o/old` | result |
-| --- | --- |
-| HTTP 307 or 301 to a `create`, `comment`, `edit` or `edit-comment` | sent once more to `o/new`; one URL on stdout |
-| the address of an issue of `o/new`, as when a change was followed as a read | sent once more to `o/new`, the label step of the same `edit` included |
-| HTTP 307 while the repository still has the same name | exit 1 after one write |
+- **GIVEN** a repository `o/old` that is now `o/new`: a read follows the redirect, and a write to the old name changes nothing
+- **WHEN** `create`, `comment 7`, `edit 7`, `edit 7 --add-label x` or `edit-comment 9` names `o/old`
+- **THEN** every write goes to `o/new` and stdout is one URL; when the read shows issue 7 as `o/new` #31, the call exits 14 and nothing is written
 
-- **GIVEN** a repository `o/old` that is now `o/new`
-- **WHEN** a write names `o/old`
+##### Example: what is read before a write
+
+| call | what the read gives | result |
+| --- | --- | --- |
+| `edit 7`, text or labels | a pull request | exit 14; nothing written |
+| `comment 7` | a pull request | written |
+| `edit`, `create` | the read fails | exit 1; nothing written |
+| `edit`, `comment` | no address | exit 1; nothing written |
+
+- **GIVEN** the answer of the row
+- **WHEN** the call runs
 - **THEN** it ends as the row says
+
+##### Example: an assignee GitHub leaves out is named
+
+| asked | assigned in the answer | stderr |
+| --- | --- | --- |
+| `create --assignee Bob,eve` | `bob` | names `eve` |
+| `create --assignee Bob` | `bob` | nothing |
+| `edit 7 --add-assignee bob,eve` | `amy` | names `bob` and `eve` |
+
+- **GIVEN** the answer of the row
+- **WHEN** the call runs
+- **THEN** it exits 0, stdout is the URL, and stderr is as the row says
 
 ##### Example: code in the working directory is not run
 
 - **GIVEN** a working directory with its own `json.py`, `pathlib.py`, `re.py`, `html.py` and `os.py`, with and without `PYTHONPATH` naming it
 - **WHEN** each verb runs there
 - **THEN** none of those files runs, and a body with a path of `~/.claude.json` is still refused
+
+
+<!-- @trace
+source: idd-416-fix3
+updated: 2026-12-17
+code:
+  - plugins/issue-driven-dev/references/claude-code-remote-tools.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/lib/gh_egress_rest.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/gh-rest.sh
+  - plugins/issue-driven-dev/scripts/lib/gh_rest.py
+  - plugins/issue-driven-dev/scripts/keep-commits.sh
+tests:
+  - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
+  - plugins/issue-driven-dev/scripts/tests/followup-ledger/test.sh
+  - plugins/issue-driven-dev/scripts/tests/gh-egress/test.sh
+  - plugins/issue-driven-dev/scripts/tests/gh-rest/test.sh
+  - plugins/issue-driven-dev/scripts/tests/cloud-session/fake-gh.py
+-->
 
 ---
 ### Requirement: Scripts read GitHub with one REST helper
@@ -159,7 +202,7 @@ Every GitHub call that `/idd-all #N` makes in a cloud session from its own bash 
 
 In a cloud session `/idd-all #N` SHALL behave as if `--review` was given: it pushes its branch, opens the pull request, stops at verified and says that it never merges or closes there. `close-stage.py init` SHALL record every cloud run with review on, whatever `--review` says. `close-stage.py run`, `confirm-close`, `delete-branch` and `push` SHALL exit 3 in a cloud session with the reason, before they read GitHub or write anything, and `settle-merge` SHALL do so when a result is there that may record a merge.
 
-A cloud run that ends in any way before Phase 5 pushed SHALL keep its commits with one shared step, `scripts/keep-commits.sh`: it pushes the branch of the issue and opens no pull request. This holds for an abort in Phase 2 or 3, a stop in Phase 4, a CI gate that did not pass in Phase 4.5, the meeting unwind with its manifest commit, and a stop of Phase 5 before its push. When a finding it stops on is a security finding, or the step is not told whether one is, it SHALL NOT push and SHALL say that the commits exist only in the container: they may hold a secret. After a security finding it SHALL record in the git configuration of the clone that the branch is withheld, and while that record is there it and Phase 5's own push SHALL refuse every push of the branch, whatever its history is by then. Only two things clear the record: the gate of the close stage answers `settled` for the present commit (clean, not degraded, nothing for a person to settle), or the person says that the commits may be published. Because a cloud verify is degraded, in a cloud session only the person clears it. Outside a cloud session the step does nothing and prints nothing.
+A cloud run that ends in any way before Phase 5 pushed SHALL keep its commits with one shared step, `scripts/keep-commits.sh`: it pushes the branch of the issue and opens no pull request. It SHALL find that nothing has to be kept only when origin itself says that it has the branch at its present commit, or that the commit is in its default branch; a tracking ref is no proof, and when origin does not answer it pushes. This holds for an abort in Phase 2 or 3, a stop in Phase 4, a CI gate that did not pass in Phase 4.5, the meeting unwind with its manifest commit, and a stop of Phase 5 before its push. When a finding it stops on is a security finding, or the step is not told whether one is, it SHALL NOT push and SHALL say that the commits exist only in the container: they may hold a secret. After a security finding it SHALL record in the git configuration of the clone that the branch is withheld, and while that record is there it and Phase 5's own push SHALL refuse every push of the branch, whatever its history is by then. Only two things clear the record: the gate of the close stage answers `settled` for the present commit (clean, not degraded, nothing for a person to settle), or the person says that the commits may be published. Because a cloud verify is degraded, in a cloud session only the person clears it. Outside a cloud session the step does nothing and prints nothing.
 
 In a cloud session the answer 3 of the local CI gate (no command configured) SHALL be treated like 10 (remote), attended or not: the run pushes and opens its pull request, the remote CI decides, and the report says so. A new container never holds the untracked file that names the command.
 
@@ -225,16 +268,22 @@ In a cloud session the answer 3 of the local CI gate (no command configured) SHA
 
 
 <!-- @trace
-source: idd-416-fix2
-updated: 2026-12-16
+source: idd-416-fix3
+updated: 2026-12-17
 code:
-  - plugins/issue-driven-dev/scripts/close-stage.py
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/scripts/keep-commits.sh
   - plugins/issue-driven-dev/references/claude-code-remote-tools.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/lib/gh_egress_rest.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/gh-rest.sh
+  - plugins/issue-driven-dev/scripts/lib/gh_rest.py
+  - plugins/issue-driven-dev/scripts/keep-commits.sh
 tests:
   - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
+  - plugins/issue-driven-dev/scripts/tests/followup-ledger/test.sh
+  - plugins/issue-driven-dev/scripts/tests/gh-egress/test.sh
+  - plugins/issue-driven-dev/scripts/tests/gh-rest/test.sh
+  - plugins/issue-driven-dev/scripts/tests/cloud-session/fake-gh.py
 -->
 
 ---
@@ -268,7 +317,7 @@ In a cloud session `rest-queue.py args` SHALL answer `refuse`, with the reason a
 ---
 ### Requirement: A lost answer stops a cloud run
 
-A bash block of `idd-all` SHALL stop, and not go on with a guess, when the shell state it depends on was lost or GitHub did not answer: Step 0.5 without the path, the default branch or the issue title, Step 0.6 without the mode or without the default branch it would return to, Phase 3a without the mode, Step 5.5 of `idd-implement` without an answer to whether its caller opens the pull request, and Phase 5 without the path, a branch of the issue, the default branch or the login of the session. Step 0.5 SHALL print the branch it made or took. In a cloud session Phase 5 SHALL refuse the path `direct-commit`. Names that come from the repository SHALL enter a request encoded and a `jq` program as values. In a cloud session Step 0.6 SHALL NOT degrade an unattended run without the ralph-loop plugin to direct-commit: it removes the branch it made and stops, with the install command. Where the `spectra` command is missing, the spec preflight SHALL give its usual answer, `install-spectra`, and the run stops there.
+A bash block of `idd-all` SHALL stop, and not go on with a guess, when the shell state it depends on was lost or GitHub did not answer: Step 0.5 without the path, the default branch or the issue title, Step 0.6 without the mode or without the default branch it would return to, Phase 3a without the mode, Step 5.5 of `idd-implement` without an answer to whether its caller opens the pull request, and Phase 5 without the path, a branch of the issue, the default branch or the login of the session. Step 0.5 SHALL print the branch it made or took. In a cloud session Phase 5 SHALL refuse the path `direct-commit`. Names that come from the repository SHALL enter a request encoded and a `jq` program as values. In a cloud session Step 0.6 SHALL NOT degrade an unattended run without the ralph-loop plugin to direct-commit: it removes the branch it made and stops, with the install command. Where the `spectra` command is missing, the spec preflight SHALL give its usual answer, `install-spectra`, and the run stops there; in a cloud session with write access Step 0.35 SHALL say so beforehand, as a warning.
 
 #### Scenario: GitHub answers with an error
 
@@ -303,6 +352,32 @@ A bash block of `idd-all` SHALL stop, and not go on with a guess, when the shell
 - **GIVEN** a cloud session, write access to the repository, and no `spectra` on the PATH
 - **WHEN** the preflight block of the spec wrapper and that of `idd-all` run
 - **THEN** both print `install-spectra` and the contract's message, not that the permission could not be read
+
+##### Example: a cloud run without Spectra says at Step 0 where it will stop
+
+- **GIVEN** a cloud session without the `spectra` command
+- **WHEN** Step 0.35 runs for a repository you can write to, and for one you cannot
+- **THEN** the first prints that the run will diagnose the issue and then stop at the spec stage, without naming an installer, and goes on; the second prints nothing
+
+
+<!-- @trace
+source: idd-416-fix3
+updated: 2026-12-17
+code:
+  - plugins/issue-driven-dev/references/claude-code-remote-tools.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/lib/gh_egress_rest.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/gh-rest.sh
+  - plugins/issue-driven-dev/scripts/lib/gh_rest.py
+  - plugins/issue-driven-dev/scripts/keep-commits.sh
+tests:
+  - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
+  - plugins/issue-driven-dev/scripts/tests/followup-ledger/test.sh
+  - plugins/issue-driven-dev/scripts/tests/gh-egress/test.sh
+  - plugins/issue-driven-dev/scripts/tests/gh-rest/test.sh
+  - plugins/issue-driven-dev/scripts/tests/cloud-session/fake-gh.py
+-->
 
 ---
 ### Requirement: Verify in a cloud session is Claude-only and says so

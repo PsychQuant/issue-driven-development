@@ -72,7 +72,8 @@ dispatch is REST everywhere. Never write an issue or a comment with a raw `gh ap
 
 `--repo` takes `OWNER/REPO`, `HOST/OWNER/REPO` or a repository URL. Without it both helpers take `GH_REPO`, then the git
 remote `gh` would take, with its host; name the repository all the same: in a cloud session the remote can be a proxy
-address that names no host, and a write for which no repository can be told is refused. Labels and assignees are CSV
+address that names no host, and a write for which no repository can be told is refused. Each call first reads what it
+changes, so one more GET; `edit` refuses a pull request. A login GitHub does not assign is named in a warning on stderr. Labels and assignees are CSV
 (`--label '"a,b",c'` is two labels), with spaces kept.
 
 ## `idd-all`
@@ -96,7 +97,7 @@ address that names no host, and a write for which no repository can be told is r
   pull request, and the report says that no local CI ran. A gate that fails, times out or cannot run still stops it.
 - **The spec stage needs the `spectra` CLI (#480).** In a repository you can write to, every issue stops at the spec
   preflight where `spectra` is missing, with the contract's message: after the diagnosis, before anything is
-  implemented. The desktop app that installs the command exists for macOS and Windows, so a Linux container does not
+  implemented. Step 0.35 warns about it at the start. The desktop app that installs the command exists for macOS and Windows, so a Linux container does not
   have it unless your setup script provides it. Spectra's npm package (`@kaochenlong/spxa`) runs on Linux and names the
   command `spxa`, which IDD does not call; nobody has tried it under the name `spectra` with this plugin. A clone you
   cannot write to needs no Spectra.

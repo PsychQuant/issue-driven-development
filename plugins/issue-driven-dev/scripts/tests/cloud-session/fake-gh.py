@@ -57,7 +57,11 @@ while i < len(args):
         method, i = args[i + 1], i + 2
     elif a in ("--jq", "-q"):
         jq, i = args[i + 1], i + 2
-    elif a in ("-H", "--header", "--hostname"):
+    elif a == "--hostname":   # this GitHub is github.com; a call for another host must not read as answered
+        if args[i + 1] != "github.com":
+            reject(f"fake gh: unexpected host {args[i + 1]}")
+        i += 2
+    elif a in ("-H", "--header"):
         i += 2
     elif a in ("-f", "-F"):
         key, value = args[i + 1].split("=", 1)

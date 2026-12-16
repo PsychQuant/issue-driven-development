@@ -13,4 +13,4 @@
 #
 # Stdout JSON · exit 0 ok · 1 GitHub/gh failure (stderr: the failure plus an optional `hint:` line) ·
 # 2 usage error. Fields, paging and hints: references/claude-code-remote-tools.md.
-exec python3 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/gh_rest.py" "$@"
+exec python3 -I "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/gh_rest.py" "$@"

@@ -451,6 +451,12 @@ assert_eq "… and the record is gone" "" "$(git config --get-regexp iddwithheld
 held approved; keep --branch idd/7-x --security no --person-approved yes; assert_eq "the person said so: pushed" "0 kept 0" "$RC $(keptrow)"
 new unjudged; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x (#7)"; keep --branch idd/7-x --security unverified --repo o/r
 assert_eq "no record and verify has not run: pushed" "0 kept 0" "$RC $(keptrow)"
+# the tracking refs can be old: only origin knows what it has
+new stale; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x (#7)"; git push -q origin idd/7-x 2>/dev/null; git -C "$O" update-ref -d refs/heads/idd/7-x
+keep --branch idd/7-x --security no; assert_eq "the branch is gone on origin, its tracking ref is not: pushed" "0 kept 0" "$RC $(keptrow)"
+new merged; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x (#7)"; git push -q origin HEAD:main 2>/dev/null; git update-ref refs/remotes/origin/main HEAD~1
+keep --branch idd/7-x --security no; assert_eq "its tip is in origin's default branch: nothing to keep" "0 none 0" "$RC $(keptrow)"; assert_grep "… and the line says so" "has no commit that is not on origin" "$OUT"
+new backtwo; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x (#7)"; git push -q origin idd/7-x 2>/dev/null
 git branch idd/7-y; git checkout -q idd/7-y; git commit -q --allow-empty -m y; keep --security no; assert_exit "two branches of #7 and no --branch: exit 2" 2 "$RC"
 for b in main idd/70-x idd/7-none; do keep --branch "$b" --security no; assert_exit "--branch $b: exit 2" 2 "$RC"; done
 echo dirty >> f.txt; keep --branch idd/7-y --security no; assert_exit "pushed" 0 "$RC"; assert_grep "… and uncommitted changes are named" "not committed" "$OUT"
@@ -461,6 +467,17 @@ new lost; git checkout -q -b idd/7-x; tuple "" attended idd/7-x; step 'PRC_DIR='
 assert_exit "Phase 5 without PATH_AXIS stops" 1 "$RC"; assert_grep "… and says that nothing was pushed" "nothing was pushed" "$OUT"
 new base; git checkout -q -b idd/7-x; tuple PR attended idd/7-x; echo repos/o/r > "$CLOUD_GH/fail"; step 'PRC_DIR='
 assert_exit "Phase 5: the default branch cannot be read: stops" 1 "$RC"; assert_eq "… and opens no pull request" 0 "$(st 'len(d["pulls"])')"
+
+# spec-example: cloud-session-runtime / a cloud run without Spectra says at Step 0 where it will stop
+new early; mkdir -p "$W/early/bin"
+for t in bash env git jq python3 dirname cat; do ln -sf "$(command -v "$t")" "$W/early/bin/$t"; done; ln -sf "$W/bin/gh" "$W/early/bin/gh"
+{ echo 'GITHUB_REPO=o/r'; block 'command -v spectra' | sed '/check-plugin-presence/d; /claude-plugins-official superpowers/d'; } > "$W/early.sh"
+early() { OUT="$(env CLAUDE_CODE_REMOTE="$1" PATH="$W/early/bin" CLAUDE_PLUGIN_ROOT="$PLUGIN" bash --norc --noprofile "$W/early.sh" 2>&1)"; RC=$?; }
+early true; assert_exit "Step 0.35, cloud, no spectra command: goes on" 0 "$RC"; assert_grep "… and says where the run will stop" "diagnose the issue and then stop at the spec stage" "$OUT"
+refute_grep "… without naming an installer Linux does not have" "brew" "$OUT"
+early ""; assert_grep "… a local session says what it said before" "Pre-empt: install the Spectra plugin/CLI" "$OUT"; refute_grep "… and nothing about a cloud session" "cloud session" "$OUT"
+python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["repo"]["permissions"]["push"]=False; json.dump(d, open(p,"w"))' "$CLOUD_GH/state.json"
+early true; assert_eq "… a repository you cannot write to needs no Spectra: no warning" "" "$OUT"
 
 # spec-example: cloud-session-runtime / without Spectra the run stops with the contract's message
 echo "cloud-session: the spec stage"

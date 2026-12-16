@@ -11,17 +11,19 @@ sessions block; REST works everywhere, so this is the transport in every environ
   create        gh api repos/R/issues -X POST --input - --jq .html_url               stdin {"title",…}
   comment       gh api repos/R/issues/N/comments -X POST --input - --jq .html_url    stdin {"body"}
   edit-comment  gh api repos/R/issues/comments/ID -X PATCH --input - --jq .html_url  stdin {"body"}
-  edit          with label / assignee flags: gh api repos/R/issues/N --jq .html_url, then the add & remove calls
-                (--silent); then
+  edit          the label / assignee add & remove calls (--silent), then
                 gh api repos/R/issues/N -X PATCH --input - --jq .html_url            stdin {"title","body","milestone"}
-                (no PATCH fields → a GET of the issue, to print the URL)
+                (no PATCH fields: the URL of the first read is printed)
 
 Every call carries `--hostname` when the host is known: from HOST/OWNER/REPO, a URL, GH_REPO or the git remote. A bare
 `--repo OWNER/REPO` means gh's default host, as in `gh issue … --repo`. Without --repo, and with no GH_REPO and no
 remote to read, the call is refused.
 
-A renamed repository answers a write with a redirect that `gh api` does not follow, or follows as a GET. The write is then
-sent once more, to the name GitHub gives for the repository now (class Target).
+Before the first write, one GET settles the repository's present name (create: the repository; the others: the issue or
+comment), because GitHub answers a write for a renamed repository with a redirect that loses it. When that read fails
+or gives no address, nothing is written. `edit` refuses a pull request, as `gh issue edit` does; `comment` takes one.
+
+A login GitHub does not assign is named in a warning on stderr; the exit code stays 0, because the issue was written.
 
 Stdout on success: one URL line (issue URL for create / edit, comment URL for comment / edit-comment); on failure
 stdout stays empty (gh's JSON error body goes to stderr with gh's message and an optional `hint:`). An answer without a
@@ -132,13 +134,18 @@ def body_of(opts):
     return opts.get("body")
 
 
-REDIRECT = re.compile(r"\(HTTP 30[1278]\)|Moved Permanently|Temporary Redirect")
 URL = re.compile(r"https?://[^/\s]+/([^/\s]+/[^/\s]+)/(?:issues|pull)/\S+")
+# what is at a path: its address, and whether it is a pull request
+WHERE = '.html_url + (if .pull_request then " pull" else "" end)'
+WRITE = ["--input", "-", "--jq", ".html_url"]
+ASSIGNED = "([.assignees[]?.login] | tojson)"
 
 
 class Target:
-    """The repository of one call of the wrapper: host, name, what to call it in messages. The name changes once, when
-    GitHub says that the repository was renamed, and every later call of the same edit uses the new one."""
+    """The repository of one call of the wrapper: host, name, what to call it in messages.
+
+    The name is settled once, before the first write (`settle`): GitHub redirects the requests for a renamed repository,
+    gh follows a read, but a write arrives as a read or not at all."""
 
     def __init__(self, spec, n=None):
         self.n = n
@@ -154,21 +161,25 @@ class Target:
     def subj(self):
         return self.repo + (f"#{self.n}" if self.n else "")
 
-    def elsewhere(self, url):
-        """Whether a URL GitHub answered with names another repository: a write that a redirect turned into a read."""
-        m = URL.fullmatch(url)
-        return bool(m) and m[1].lower() != self.repo.lower()
-
-    def renamed(self):
-        """Take the name the repository has now; False when it is the one already used."""
-        data = gh_rest.api(f"repos/{self.repo}", self.host, "repository lookup", self.repo)
-        name = data.get("full_name") if isinstance(data, dict) else None
-        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", name) \
-                or name.lower() == self.repo.lower():
-            return False
-        print(f"gh-egress: {self.repo} is now {name}; sending there", file=sys.stderr)
-        self.repo = name
-        return True
+    def settle(self, tail=""):
+        """Read what is at `tail`, take the repository's present name from its address; (address, is a pull request).
+        Raises GhError when it cannot be read: nothing was written yet."""
+        r = self.call(tail, ["--jq", WHERE])
+        if r.returncode != 0:
+            said = ((r.stderr or "").strip() or (r.stdout or "").strip()).split("\n")[0]
+            raise gh_rest.GhError(f"could not read {self.subj}, so nothing was written: {said or f'gh exited {r.returncode}'}",
+                                  gh_rest.hint_for(r.stderr or "", self.subj), r.returncode)
+        url, _, kind = (r.stdout or "").strip().partition(" ")
+        m = re.fullmatch(r"https?://[^/\s]+/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(/\S*)?", url)
+        if not m or (tail and not m[2]):
+            raise gh_rest.GhError(f"GitHub gave no address for {self.subj}, so nothing was written: check it before you send "
+                                  f"it again")
+        if m[1].lower() != self.repo.lower():
+            if self.n and (m[2] or "").split("/")[-1] != str(self.n):   # transferred: there the number is another issue's
+                raise Refuse(f"{self.subj} was moved to {url}; name it there")
+            print(f"gh-egress: {self.repo} is now {m[1]}; sending there", file=sys.stderr)
+            self.repo = m[1]
+        return url, kind == "pull"
 
     def call(self, tail, args, payload=None):
         """gh api repos/R<tail> with payload on stdin (an unlinked temp file)."""
@@ -186,27 +197,26 @@ class Target:
             if stdin:
                 stdin.close()
 
-    def run(self, tail, args, payload=None, quiet=False, label=None):
-        """One request, sent once more when it met a renamed repository. Returns the exit code.
+    def run(self, tail, args, payload=None, quiet=False, label=None, assignees=()):
+        """One request. Returns the exit code.
 
         Success: the URL GitHub answered with is printed (unless quiet). Failure: stdout stays empty — `gh api` prints the
         JSON error body to stdout, which a `URL=$(…)` caller would otherwise capture as a URL — and gh's stderr, that JSON
-        body and a `hint:` line go to stderr. label: the label a DELETE takes off; that the issue does not carry it is fine."""
-        patch = "PATCH" in args
+        body and a `hint:` line go to stderr. label: the label a DELETE takes off; that the issue does not carry it is fine.
+        assignees: who was asked for; the last line of the answer lists who is assigned."""
         r = self.call(tail, args, payload)
-        # a POST whose answer names another repository was made, by a gh that follows the redirect: never sent twice
-        if (r.returncode != 0 and REDIRECT.search((r.stderr or "") + (r.stdout or ""))
-                or patch and r.returncode == 0 and self.elsewhere((r.stdout or "").strip())) and self.renamed():
-            r = self.call(tail, args, payload)
         if r.returncode == 0:
-            url = (r.stdout or "").strip()
+            lines = (r.stdout or "").strip().split("\n")
+            if assignees:
+                warn_unassigned(assignees, lines[-1], self.subj)
             if quiet:
                 return 0
-            if not URL.fullmatch(url) or patch and self.elsewhere(url):
+            m = URL.fullmatch(lines[0])
+            if not m or m[1].lower() != self.repo.lower():
                 print(f"✗ gh-egress: GitHub's answer for {self.subj} does not show that this was written (no URL of it). Look "
                       f"at {self.subj} before you send it again: it may have been.", file=sys.stderr)
                 return 1
-            print(url)
+            print(lines[0])
             return 0
         said = (r.stderr or "") + (r.stdout or "")
         if label is not None and "HTTP 404" in (r.stderr or "") and "Label does not exist" in said:
@@ -219,6 +229,19 @@ class Target:
         if hint:
             print(hint, file=sys.stderr)
         return own_code(r.returncode)
+
+
+def warn_unassigned(asked, answer, subj):
+    """GitHub leaves out a login it cannot assign and says nothing. The issue is written, so this only warns."""
+    try:
+        have = {str(login).lower() for login in json.loads(answer)}
+    except (ValueError, TypeError):
+        print(f"⚠ gh-egress: could not tell whether {', '.join(asked)} was assigned to {subj}", file=sys.stderr)
+        return
+    missing = [a for a in asked if a.lower() not in have]
+    if missing:
+        print(f"⚠ gh-egress: GitHub did not assign {', '.join(missing)} on {subj} (not a login that can be assigned there)",
+              file=sys.stderr)
 
 
 def own_code(code):
@@ -265,9 +288,6 @@ def resolve_assignees(names, host, cache):
     return out
 
 
-WRITE = ["--input", "-", "--jq", ".html_url"]
-
-
 def issue_target(pos, opts, verb):
     if len(pos) != 1:
         raise Refuse(f"`{verb}` needs exactly one issue (number or URL); got {len(pos)}: {' '.join(pos) or '(none)'}")
@@ -287,6 +307,7 @@ def create(opts, pos):
     body = body_of(opts)
     if body is None:   # non-interactive `gh issue create` refuses a missing body; it catches a body lost upstream
         raise Refuse("`create` needs --body or --body-file (gh issue create refuses without one when not interactive)")
+    to.settle()
     payload = {"title": opts["title"], "body": body}
     if opts.get("label"):
         check_labels(opts["label"], to.host, to.repo)
@@ -295,6 +316,9 @@ def create(opts, pos):
         payload["assignees"] = resolve_assignees(opts["assignee"], to.host, {})
     if opts.get("milestone"):
         payload["milestone"] = lookup_milestone(opts["milestone"], to.host, to.repo)
+    if payload.get("assignees"):
+        return to.run("/issues", ["-X", "POST", "--input", "-", "--jq", f".html_url, {ASSIGNED}"], payload,
+                      assignees=payload["assignees"])
     return to.run("/issues", ["-X", "POST"] + WRITE, payload)
 
 
@@ -303,6 +327,7 @@ def comment(opts, pos):
     body = body_of(opts)
     if body is None:
         raise Refuse("`comment` needs --body or --body-file")
+    to.settle(f"/issues/{to.n}")
     return to.run(f"/issues/{to.n}/comments", ["-X", "POST"] + WRITE, {"body": body})
 
 
@@ -315,6 +340,7 @@ def edit_comment(opts, pos):
     body = body_of(opts)
     if body is None:
         raise Refuse("`edit-comment` needs --body-file")
+    to.settle(f"/issues/comments/{pos[0]}")
     return to.run(f"/issues/comments/{pos[0]}", ["-X", "PATCH"] + WRITE, {"body": body})
 
 
@@ -328,6 +354,12 @@ def edit(opts, pos):
     body = body_of(opts)
     if body is not None:
         patch["body"] = body
+    for name in opts.get("remove_label", []):
+        if name in (".", ".."):   # a path segment, not a label: `labels/..` would address the label collection
+            raise Refuse(f"label name '{name}' cannot be removed through a REST path")
+    url, is_pull = to.settle(f"/issues/{to.n}")
+    if is_pull:
+        raise Refuse(f"{to.subj} is a pull request; `edit` changes issues, as `gh issue edit` does")
     if opts.get("milestone"):
         patch["milestone"] = lookup_milestone(opts["milestone"], to.host, to.repo)
     if opts.get("remove_milestone") or opts.get("milestone") == "":   # gh: `--milestone ""` removes it
@@ -341,24 +373,20 @@ def edit(opts, pos):
     if opts.get("add_label"):
         steps.append((f"{base}/labels", ["-X", "POST", "--input", "-", "--silent"], {"labels": opts["add_label"]}, None))
     for name in opts.get("remove_label", []):
-        if name in (".", ".."):   # a path segment, not a label: `labels/..` would address the label collection
-            raise Refuse(f"label name '{name}' cannot be removed through a REST path")
         steps.append((f"{base}/labels/{urllib.parse.quote(name, safe='')}", ["-X", "DELETE", "--silent"], None, name))
     if add_assignees:
-        steps.append((f"{base}/assignees", ["-X", "POST", "--input", "-", "--silent"], {"assignees": add_assignees}, None))
+        steps.append((f"{base}/assignees", ["-X", "POST", "--input", "-", "--jq", ASSIGNED], {"assignees": add_assignees}, None))
     if remove_assignees:
         steps.append((f"{base}/assignees", ["-X", "DELETE", "--input", "-", "--silent"], {"assignees": remove_assignees}, None))
-    if steps:   # these answers are silent, so a redirect followed as a read would not show: take today's name first
-        r = to.call(base, ["--jq", ".html_url"])
-        if r.returncode == 0 and to.elsewhere((r.stdout or "").strip()):
-            to.renamed()
     for tail, args, payload, label in steps:
-        rc = to.run(tail, args, payload, quiet=True, label=label)
+        rc = to.run(tail, args, payload, quiet=True, label=label,
+                    assignees=add_assignees if ASSIGNED in args else ())
         if rc != 0:
             return rc
     if patch:
         return to.run(base, ["-X", "PATCH"] + WRITE, patch)
-    return to.run(base, ["--jq", ".html_url"])
+    print(url)
+    return 0
 
 
 def main(argv):

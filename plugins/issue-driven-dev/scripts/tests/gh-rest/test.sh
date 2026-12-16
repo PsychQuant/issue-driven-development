@@ -83,6 +83,11 @@ assert_eq "--repo takes a repository URL" "api repos/o/r/issues/9 --hostname git
 : > "$FX/calls.log"; run issue-view 9 --repo o/r --json title > /dev/null
 assert_eq "a bare OWNER/REPO is on gh's default host, as for gh issue --repo" "api repos/o/r/issues/9" "$(cat "$FX/calls.log")"
 
+# no module of the working directory or of PYTHONPATH is run
+reset; fx "repos/o/r/issues/9" "$ISSUE9"; printf 'raise SystemExit("ran")\n' > "$W/none/json.py"
+OUT="$(PYTHONPATH="$W/none" run issue-view 9 --repo o/r --json title)"; rm "$W/none/json.py"
+assert_eq "a json.py on PYTHONPATH is not run" "T9" "$(printf '%s' "$OUT" | j "d['title']")"
+
 # spec-example: cloud-session-runtime / a pull request is not an issue
 # ── issue-view: REST serves a pull request from issues/N too ────────────────
 reset; fx "repos/o/r/issues/12" '{"number":12,"title":"P","state":"closed","body":"","pull_request":{"merged_at":"2026-10-04T00:00:00Z"}}'
@@ -144,7 +149,7 @@ run issue-view "$(printf '9%.0s' $(seq 1 5000))" --repo o/r --json number >/dev/
 # --closed-since (check-closed-without-summary's audit): REST `since` narrows by update time, the filter keeps
 # issues CLOSED on/after the date, and --limit counts kept issues (not the raw page)
 reset
-fx "repos/o/r/issues?state=closed&since=2026-01-01T00:00:00Z&per_page=100&page=1" '[{"number":5,"state":"closed","closed_at":"2026-02-01T00:00:00Z"},{"number":4,"state":"closed","closed_at":"2025-12-30T00:00:00Z"},{"number":3,"state":"closed","closed_at":"2026-01-01T09:00:00Z"}]'
+fx "repos/o/r/issues?state=closed&since=2025-12-31T23:59:59Z&per_page=100&page=1" '[{"number":5,"state":"closed","closed_at":"2026-02-01T00:00:00Z"},{"number":4,"state":"closed","closed_at":"2025-12-30T00:00:00Z"},{"number":3,"state":"closed","closed_at":"2026-01-01T09:00:00Z"}]'
 OUT="$(run issue-list --repo o/r --state closed --closed-since 2026-01-01 --limit 2 --json number,closedAt)"
 assert_eq "--closed-since keeps issues closed on/after the date, limit after the filter" "[5, 3]" "$(printf '%s' "$OUT" | j "[i['number'] for i in d]")"
 run issue-list --repo o/r --state closed --closed-since 'yesterday' --json number >/dev/null; assert_exit "--closed-since needs a date (exit 2)" 2 $?
@@ -152,11 +157,11 @@ run issue-list --repo o/r --state closed --closed-since 2026-02-30 --json number
 # what search's `closed:>=` accepted still works: a single-digit date, and an offset timestamp (normalised to UTC Z,
 # the form closed_at uses — otherwise the string compare in the filter is wrong)
 reset
-fx "repos/o/r/issues?state=closed&since=2026-01-05T00:00:00Z&per_page=100&page=1" '[{"number":7,"state":"closed","closed_at":"2026-01-05T00:00:00Z"}]'
+fx "repos/o/r/issues?state=closed&since=2026-01-04T23:59:59Z&per_page=100&page=1" '[{"number":7,"state":"closed","closed_at":"2026-01-05T00:00:00Z"},{"number":9,"state":"closed","closed_at":"2026-01-04T23:59:59Z"}]'
 OUT="$(run issue-list --repo o/r --state closed --closed-since 2026-1-5 --json number)"
-assert_eq "--closed-since YYYY-M-D is zero-padded" "[7]" "$(printf '%s' "$OUT" | j "[i['number'] for i in d]")"
+assert_eq "--closed-since YYYY-M-D is zero-padded; one closed exactly then is kept, one a second earlier is not" "[7]" "$(printf '%s' "$OUT" | j "[i['number'] for i in d]")"
 reset
-fx "repos/o/r/issues?state=closed&since=2026-01-01T00:00:00Z&per_page=100&page=1" '[{"number":8,"state":"closed","closed_at":"2026-01-01T00:30:00Z"},{"number":6,"state":"closed","closed_at":"2025-12-31T23:59:00Z"}]'
+fx "repos/o/r/issues?state=closed&since=2025-12-31T23:59:59Z&per_page=100&page=1" '[{"number":8,"state":"closed","closed_at":"2026-01-01T00:30:00Z"},{"number":6,"state":"closed","closed_at":"2025-12-31T23:59:00Z"}]'
 OUT="$(run issue-list --repo o/r --state closed --closed-since 2026-01-01T08:00:00+08:00 --json number)"
 assert_eq "--closed-since with an offset compares in UTC" "[8]" "$(printf '%s' "$OUT" | j "[i['number'] for i in d]")"
 

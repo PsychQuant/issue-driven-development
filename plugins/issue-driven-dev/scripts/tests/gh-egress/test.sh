@@ -37,6 +37,9 @@ cat > "$STUB" <<'STUBEOF'
 #!/usr/bin/env bash
 : > "$FAKE_GH_ARGV"
 for a in "$@"; do printf '%s\0' "$a" >> "$FAKE_GH_ARGV"; done
+here="https://github.com/$(printf '%s' "${2#repos/}" | cut -d/ -f1,2)/issues/123"
+# the read before the first write has a log of its own, so the calls below are numbered from the first lookup or write
+case " $* " in *"(if .pull_request "*) echo "$*" >> "$FAKE_GH_CALLS.read"; echo "${FAKE_GH_WHERE-$here}"; exit "${FAKE_GH_WHERE_RC:-0}" ;; esac
 printf '%s\n' "$*" >> "$FAKE_GH_CALLS"
 n="$(wc -l < "$FAKE_GH_CALLS" | tr -d ' ')"
 for a in "$@"; do [ "$a" = "--input" ] && { cat > "$FAKE_GH_STDIN.$n"; break; }; done
@@ -46,17 +49,19 @@ case "${2:-}" in
   repos/o/r/labels/missing|repos/o/r/labels/nope)
                  echo "gh: Not Found (HTTP 404)" >&2; echo '{"message":"Not Found"}'; exit 1 ;;
   repos/o/r/labels/*) echo '{"name":"x"}'; exit 0 ;;
+  repos/*/assignees) echo "${FAKE_GH_ASSIGNED-[\"me-login\"]}"; exit 0 ;;
   repos/o/r/issues/*/labels/notthere)
                  echo "gh: Label does not exist (HTTP 404)" >&2; echo '{"message":"Label does not exist"}'; exit 1 ;;
 esac
 case " $* " in *" --silent "*) exit 0 ;; esac
-echo "https://github.com/o/r/issues/123"
+echo "$here"
+case " $* " in *assignees*) echo "${FAKE_GH_ASSIGNED-[\"me-login\"]}" ;; esac
 STUBEOF
 chmod +x "$STUB"
 export IDD_GH_BIN="$STUB"
 export FAKE_GH_ARGV="$WORK/argv" FAKE_GH_CALLS="$WORK/calls" FAKE_GH_STDIN="$WORK/stdin"
 : > "$FAKE_GH_CALLS"
-calls_reset() { : > "$FAKE_GH_CALLS"; rm -f "$FAKE_GH_STDIN".*; }
+calls_reset() { : > "$FAKE_GH_CALLS"; : > "$FAKE_GH_CALLS.read"; rm -f "$FAKE_GH_STDIN".*; }
 call_n() { sed -n "${1}p" "$FAKE_GH_CALLS"; }          # the n-th gh call of the last dispatch, space-joined
 ncalls() { wc -l < "$FAKE_GH_CALLS" | tr -d ' '; }
 payload() { python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1])), sort_keys=True))' "$FAKE_GH_STDIN.$1" 2>/dev/null; }
@@ -167,17 +172,17 @@ assert_eq "comment on an issue URL → that repo's comments endpoint, its host n
 calls_reset
 bash "$SCRIPT" edit 7 --repo o/r --add-label triage --remove-label "needs review" --body "new body text here" "${ATT[@]}" >/dev/null 2>&1
 assert_eq "edit call 1: label lookup"        "api repos/o/r/labels/triage" "$(call_n 1)"
-assert_eq "edit call 2: the issue's URL, so a renamed repository is known before the silent writes" "api repos/o/r/issues/7 --jq .html_url" "$(call_n 2)"
-assert_eq "edit call 3: add labels"          "api repos/o/r/issues/7/labels -X POST --input - --silent" "$(call_n 3)"
-assert_eq "edit call 3 payload"              '{"labels": ["triage"]}' "$(payload 3)"
-assert_eq "edit call 4: remove label (url-encoded)" "api repos/o/r/issues/7/labels/needs%20review -X DELETE --silent" "$(call_n 4)"
-assert_eq "edit call 5: PATCH body last"     "api repos/o/r/issues/7 -X PATCH --input - --jq .html_url" "$(call_n 5)"
-assert_eq "edit PATCH payload"               '{"body": "new body text here"}' "$(payload 5)"
+assert_grep "edit reads the issue before all of them" "api repos/o/r/issues/7 --jq" "$(cat "$FAKE_GH_CALLS.read")"
+assert_eq "edit call 2: add labels"          "api repos/o/r/issues/7/labels -X POST --input - --silent" "$(call_n 2)"
+assert_eq "edit call 2 payload"              '{"labels": ["triage"]}' "$(payload 2)"
+assert_eq "edit call 3: remove label (url-encoded)" "api repos/o/r/issues/7/labels/needs%20review -X DELETE --silent" "$(call_n 3)"
+assert_eq "edit call 4: PATCH body last"     "api repos/o/r/issues/7 -X PATCH --input - --jq .html_url" "$(call_n 4)"
+assert_eq "edit PATCH payload"               '{"body": "new body text here"}' "$(payload 4)"
 
 calls_reset
 bash "$SCRIPT" edit 7 --repo o/r --remove-milestone --add-assignee @me "${ATT[@]}" >/dev/null 2>&1
-assert_eq "remove-assignee/add-assignee resolve @me" '{"assignees": ["me-login"]}' "$(payload 3)"
-assert_eq "--remove-milestone → milestone null" '{"milestone": null}' "$(payload 4)"
+assert_eq "remove-assignee/add-assignee resolve @me" '{"assignees": ["me-login"]}' "$(payload 2)"
+assert_eq "--remove-milestone → milestone null" '{"milestone": null}' "$(payload 3)"
 
 calls_reset
 bash "$SCRIPT" create --repo ghe.example.com/o/r --title T --body x "${ATT[@]}" >/dev/null 2>&1
@@ -518,7 +523,7 @@ calls_reset
 bash "$SCRIPT" edit 7 --repo o/r --remove-assignee @me "${ATT[@]}" >/dev/null 2>&1
 assert_exit "remove-assignee @me dispatches" 0 $?
 assert_grep "…as a DELETE on the assignees endpoint" "repos/o/r/issues/7/assignees -X DELETE" "$(cat "$FAKE_GH_CALLS")"
-assert_eq "…with the resolved login in the body" '{"assignees": ["me-login"]}' "$(payload 3)"
+assert_eq "…with the resolved login in the body" '{"assignees": ["me-login"]}' "$(payload 2)"
 # edit-comment's --repo enters a REST path too (pre-existing, #273)
 printf '%s' "a clean replacement body for the edit-comment repo checks" > "$WORK/ec-body.md"
 for bad in 'o/r#' 'o/r/issues/comments/999?' '../r' 'orepo'; do
@@ -783,48 +788,84 @@ a,|refused
 ROWS
 
 # spec-example: cloud-session-runtime / a write to a renamed repository
-# M6. A renamed repository: a write with a body gets 307, which gh does not follow; a PATCH answered 301 becomes a GET.
+# M6. A renamed repository: gh follows the redirect of a read, but a write arrives as a read or not at all. The name is
+# settled by one read before the first write.
 MOVED="$WORK/moved-gh"
 cat > "$MOVED" <<'STUBEOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FAKE_GH_CALLS"; for a in "$@"; do [ "$a" != --input ] || cat > "$FAKE_GH_STDIN"; done
+new=https://github.com/o/new
 case "$2" in
   */labels/x) echo '{"name":"x"}'; exit 0 ;;
-  repos/o/old) echo "{\"full_name\":\"$MOVED_TO\"}"; exit 0 ;;
-  repos/o/old/*)
-    case " $* " in *" -X "*)
-      if [ "$MOVED_AS" = get ]; then echo "https://github.com/o/new/issues/7"; exit 0; fi
-      echo '{"message":"Moved Permanently","url":"https://api.github.com/repositories/1"}'; echo "gh: Moved Permanently (HTTP $MOVED_AS)" >&2; exit 1 ;; esac ;;
-  repos/o/new/issues/comments/*) echo "https://github.com/o/new/issues/7#issuecomment-9"; exit 0 ;;
+  repos/o/old/*|repos/o/old)   # a read follows the redirect; a write is answered as a read and writes nothing
+    case "$2" in repos/o/old) echo "$new" ;; */issues/comments/9) echo "$new/issues/7#issuecomment-9" ;; *) echo "$new/issues/${MOVED_N:-7}" ;; esac; exit 0 ;;
+  repos/o/new/issues/comments/*) echo "$new/issues/7#issuecomment-9"; exit 0 ;;
 esac
-case " $* " in *" --silent "*) exit 0 ;; esac
-echo "https://github.com/o/new/issues/7"
+echo "$new/issues/7"
 STUBEOF
-chmod +x "$MOVED"; export MOVED_TO=o/new MOVED_AS
-for MOVED_AS in 307 301; do
-  while IFS='|' read -r what args; do
-    calls_reset
-    # shellcheck disable=SC2086
-    OUT="$(IDD_GH_BIN="$MOVED" bash "$SCRIPT" $args --repo o/old --body-file "$WORK/ec.md" "${ATT[@]}" 2>"$WORK/err")"; RC=$?
-    assert_exit "$what to a renamed repository (HTTP $MOVED_AS): sent to the new name" 0 "$RC"
-    assert_grep "… the last write names it" "api repos/o/new/issues" "$(grep -- '-X' "$FAKE_GH_CALLS" | tail -1)"
-    assert_eq "… one line on stdout, its URL" 1 "$(printf '%s\n' "$OUT" | grep -c '^https://github.com/o/new/issues/7')"
-    assert_eq "… with the body" "$GOOD|" "$(sent_body "$FAKE_GH_STDIN")"
-  done <<'ROWS'
+chmod +x "$MOVED"
+while IFS='|' read -r what args; do
+  calls_reset
+  # shellcheck disable=SC2086
+  OUT="$(IDD_GH_BIN="$MOVED" bash "$SCRIPT" $args --repo o/old --body-file "$WORK/ec.md" "${ATT[@]}" 2>"$WORK/err")"; RC=$?
+  assert_exit "$what to a renamed repository" 0 "$RC"
+  assert_eq "… no write names the old one" "" "$(grep -- '-X' "$FAKE_GH_CALLS" | grep o/old)"
+  assert_grep "… the last write names the new one" "api repos/o/new/issues" "$(grep -- '-X' "$FAKE_GH_CALLS" | tail -1)"
+  assert_eq "… one line on stdout, its URL" 1 "$(printf '%s\n' "$OUT" | grep -c '^https://github.com/o/new/issues/7')"
+  assert_eq "… with the body" "$GOOD|" "$(sent_body "$FAKE_GH_STDIN")"
+done <<'ROWS'
 create|create --title T
 comment|comment 7
 edit|edit 7
+edit with a label|edit 7 --add-label x
 edit-comment|edit-comment 9
 ROWS
+calls_reset; MOVED_N=31 IDD_GH_BIN="$MOVED" bash "$SCRIPT" comment 7 --repo o/old --body hello "${ATT[@]}" >/dev/null 2>"$WORK/err"
+assert_exit "an issue transferred to another repository, with another number: refused" 14 $?; assert_eq "… nothing was written" "" "$(grep -- '-X' "$FAKE_GH_CALLS")"
+
+# spec-example: cloud-session-runtime / what is read before a write
+while IFS='|' read -r name where rc want args; do
+  calls_reset
+  # shellcheck disable=SC2086
+  FAKE_GH_WHERE="$where" FAKE_GH_WHERE_RC="$rc" bash "$SCRIPT" $args --repo o/r "${ATT[@]}" >"$WORK/out" 2>"$WORK/err"; got=$?
+  assert_exit "$name: exit $want" "$want" "$got"
+  if [ "$want" != 0 ]; then assert_eq "… nothing was written" "" "$(grep -- '-X' "$FAKE_GH_CALLS")"; assert_eq "… and stdout is empty" "" "$(cat "$WORK/out")"; fi
+done <<'ROWS'
+edit of a pull request|https://github.com/o/r/pull/7 pull|0|14|edit 7 --title T
+edit of its labels|https://github.com/o/r/pull/7 pull|0|14|edit 7 --add-label bug
+comment on a pull request|https://github.com/o/r/pull/7 pull|0|0|comment 7 --body hello
+edit, the read fails|{"message":"Server Error"}|1|1|edit 7 --add-label bug
+edit, no address comes back||0|1|edit 7 --title T
+create, the read fails|{"message":"Not Found"}|1|1|create --title T --body x
+comment, no address comes back|null|0|1|comment 7 --body hello
+ROWS
+# spec-example: cloud-session-runtime / an assignee GitHub leaves out is named
+while IFS='|' read -r args answer warn; do
+  # shellcheck disable=SC2086
+  OUT="$(FAKE_GH_ASSIGNED="$answer" bash "$SCRIPT" $args --repo o/r "${ATT[@]}" 2>"$WORK/err")"; RC=$?
+  assert_eq "$args, assigned $answer: exit 0, the URL alone" "0 https://github.com/o/r/issues/123" "$RC $OUT"
+  if [ -n "$warn" ]; then assert_grep "… the warning names $warn" "did not assign $warn on" "$(cat "$WORK/err")"; else assert_eq "… no warning" "" "$(cat "$WORK/err")"; fi
+done <<'ROWS'
+create --title T --body x --assignee Bob,eve|["bob"]|eve
+create --title T --body x --assignee Bob|["bob"]|
+edit 7 --add-assignee bob,eve|["amy"]|bob, eve
+edit 7 --add-assignee bob|["amy","Bob"]|
+ROWS
+# a git remote through an ssh alias: `git@work:o/r`, with a HostName of its own
+mkdir -p "$WORK/sshbin"
+printf '#!/bin/sh\n[ "$1" = -G ] || exit 1\ncase "$2" in work) echo "hostname github.com" ;; *) echo "hostname $2" ;; esac\n' > "$WORK/sshbin/ssh"; chmod +x "$WORK/sshbin/ssh"
+printf '#!/usr/bin/env bash\n[ "$1" != auth ] || exit 1\nexec "%s" "$@"\n' "$STUB" > "$WORK/nologin-gh"; chmod +x "$WORK/nologin-gh"
+AL="$WORK/alias"; git_fixture_init "$AL"; git -C "$AL" remote add origin git@work:o/r.git
+alias_comment() { hosted "$AL" env PATH="$WORK/sshbin:$PATH" IDD_GH_BIN="$WORK/nologin-gh" bash "$SCRIPT" comment 5 --body hello "${ATT[@]}"; }
+alias_comment; assert_eq "origin git@alias:o/r, its HostName github.com" "api repos/o/r/issues/5/comments -X POST --input - --jq .html_url --hostname github.com" "$HCALL"
+git -C "$AL" remote add zother https://github.com/x/y
+alias_comment; assert_grep "… beside another remote: still origin" "api repos/o/r/issues/5/comments" "$HCALL"
+for url in "$WORK/ghes" git@unknown:o/r.git; do
+  git -C "$AL" remote set-url origin "$url"; alias_comment
+  assert_exit "origin cannot be told (${url##*/}), another remote can: refused, not sent there" 14 "$HRC"; assert_eq "… nothing was sent" 0 "$(ncalls)"
 done
-MOVED_AS=get; calls_reset
-IDD_GH_BIN="$MOVED" bash "$SCRIPT" edit 7 --repo o/old --add-label x --body-file "$WORK/ec.md" "${ATT[@]}" >/dev/null 2>"$WORK/err"
-assert_exit "a PATCH answered as a GET of the new name is sent again" 0 $?
-assert_eq "… the body to the new name" 1 "$(grep -c 'repos/o/new/issues/7 -X PATCH' "$FAKE_GH_CALLS")"
-assert_eq "… and the label, whose answer is silent" 1 "$(grep -c 'repos/o/new/issues/7/labels -X POST' "$FAKE_GH_CALLS")"
-MOVED_AS=307 MOVED_TO=o/old; calls_reset
-IDD_GH_BIN="$MOVED" bash "$SCRIPT" comment 7 --repo o/old --body hello "${ATT[@]}" >/dev/null 2>"$WORK/err"
-assert_exit "a redirect that is no rename fails" 1 $?; assert_eq "… after one write" 1 "$(grep -c -- '-X POST' "$FAKE_GH_CALLS")"
+git -C "$AL" remote set-url origin https://github.com/o/r; git -C "$AL" remote remove zother; git -C "$AL" config remote.origin.promisor true; git -C "$AL" config remote.origin.partialclonefilter blob:none
+alias_comment; assert_grep "a partial clone ($(git -C "$AL" remote -v | sed -n 's/.*(fetch) //p')): its remote is read all the same" "api repos/o/r/issues/5/comments" "$HCALL"
 
 # spec-example: cloud-session-runtime / code in the working directory is not run
 # M7. No python of this path runs code of the working directory.
@@ -883,6 +924,8 @@ assert_exit "… and invisible characters do not lift a short body over the floo
 odd() { printf '#!/usr/bin/env bash\n%s\n' "$1" > "$WORK/odd-gh"; chmod +x "$WORK/odd-gh"
   OUT="$(IDD_GH_BIN="$WORK/odd-gh" bash "$SCRIPT" "${@:2}" --repo o/r "${ATT[@]}" 2>"$WORK/err")"; RC=$?; }
 odd 'exit 0' comment 5 --body hello; assert_exit "gh succeeds and prints nothing: exit 1" 1 "$RC"; assert_grep "… saying to look before trying again" "before you send it again" "$(cat "$WORK/err")"
+odd 'case "$*" in *pull_request*) echo https://github.com/o/r ;; esac' create --title T --body hello
+assert_exit "the write succeeds and prints no URL: exit 1" 1 "$RC"; assert_grep "… it may have been written" "it may have been" "$(cat "$WORK/err")"
 odd 'echo null' create --title T --body hello; assert_exit "gh prints no URL: exit 1" 1 "$RC"; assert_eq "… and stdout is empty" "" "$OUT"
 odd 'kill -9 $$' comment 5 --body hello; assert_exit "gh is killed: exit 1, not 247" 1 "$RC"
 odd 'exit 42' comment 5 --body hello; assert_exit "gh exits 42: exit 1, below the wrapper's own band" 1 "$RC"
