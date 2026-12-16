@@ -9,6 +9,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`idd-issue` no longer tags `idd--baseline` when the issue was not created (#412).** Step 3.A captures the URL
+  from `gh-egress.sh`, checks that it ends in an issue number and stops otherwise (every failure — gh's error, a
+  missing label, a gate refusal — leaves stdout empty); it also sets `NEW_ISSUE_NUMBER`, which Step 4.6 reads, and
+  prints its own messages on stderr, since bundle mode captures the block's stdout. The `--from-discussion` path
+  (#372) now builds its body in a block of its own and goes through the same create block, so the same check
+  applies there. When gh-egress prints an issue URL but still exits non-zero, Step 3.A says the issue may exist
+  instead of "not created", so it is not retried into a duplicate. Step 3.6 tags only a numeric `$NUMBER` and prints
+  a graceful-skip reason otherwise; the tag is still taken at the remote default branch (#628). The new
+  baseline-tag-guard suite runs both blocks out of SKILL.md against stubs.
+
+- **`idd-issue`'s `label_exists()` finds labels that exist (#411).** It GETs `repos/$GITHUB_REPO/labels/<name>`
+  instead of `gh label list --search … | grep -qx`, which missed labels outside the 30 best matches, treated the
+  name as a regex and is GraphQL (blocked in cloud sessions). A failed lookup is reported as such (exit 2), not as
+  a missing label, and Step 3.5 (b) uses `$GITHUB_REPO` instead of the bare repo name; the read-back after
+  `gh label create` stops with `exit 1` instead of `return 1` outside a function. Names match ignoring case, as
+  GitHub and `gh issue edit --add-label` do; a name that is or contains a `.`/`..` or empty path part is reported
+  missing without a request. The new label-exists suite runs the function out of SKILL.md against a stub `gh`.
+
+- **`idd-update` no longer writes a setext heading above Current Status (#413).** Step 5 joins the new block with
+  exactly one blank line after stripping the body's trailing newlines, in both branches. A body an older Branch B
+  left as `last line\n---` keeps that line as it is, since it cannot be told from a heading a person wrote. That blank line is the one stated exception to "never
+  change content outside the managed zone". The splice reads the body itself (REST), joins it and sends it through
+  `gh-egress.sh edit` in one Bash call, and stops when the read, `NUMBER`, `GITHUB_REPO` or the new block is
+  missing, so a body lost between Bash calls can no longer overwrite the issue with the status alone. The
+  body is read with the CommonMark parser the plugin pins (markdown-it-py, `scripts/lib/current_status_splice.py`):
+  a heading in a code block, an HTML block or an HTML comment is not the anchor. When the body ends inside a code
+  block or a comment that is not closed, when the part kept has HTML other than a comment whole on one line (GitHub's rendering of
+  `<details>` does not end where CommonMark's block does), when it has two `## Current Status`
+  headings or a `#`/`##` heading after that one, or when it has a carriage return outside CRLF, nothing is
+  written and the reason is printed: the body is left for a person, never cut. The new idd-update-splice suite runs the block out of SKILL.md and parses the result
+  with the same parser.
+- **Conversation context is not a spectra bridge signal (#525).** The detection table of `rules/spectra-bridge.md`
+  had a fourth row, "Conversation context", although nothing in `/idd-comment` reads the conversation: Step 0.7
+  checks three signals, and the skill does not ask the model to judge. The row is removed, and the rule now says
+  that a call made in the middle of a spectra-discuss session passes `--resume-spectra="<topic>"`, which the user
+  gives; the model running the skill does not add it from the conversation, and the maintainer chose not to add an
+  automatic path. `idd-comment` says the same below the Step 0.7 block. Its rule that a spectra context must not be
+  ignored silently now refers to the result of Step 0.7, says that it is not inferred from the conversation, and
+  states the exception of `rules/spectra-bridge.md`: with an empty topic no resume prompt is printed, only the line
+  about running again with `--resume-spectra`. The `spectra-bridge-detection` capability states all of this and no
+  longer has a line without an executable check. The spectra-bridge-detect suite gains these checks: when both
+  bridge files exist only the one at the new path counts; Step 7 is headed as applying only when the bridge is on;
+  and the three sentences that list the signals (the `detect_spectra_context` task description of `idd-comment`
+  and the "Step 0.7 Detect" sentence of the plugin's CLAUDE.md and README) are pinned verbatim. A changed sentence
+  fails the suite with a message that a person must review it and update the pin. Three rounds of review each found
+  a new wording that a text judgment of those sentences read wrongly, so the maintainer chose the pin over a
+  wording rule. The detection block itself is unchanged.
+
 - **`GIT_CONFIG` in the environment no longer moves the git config writes of `rest-queue.py` and `close-stage.py`
   (#667).** A run over all open issues does not start with it set (#674, below). `git config` takes
   `GIT_CONFIG` for the file it reads and writes, and the helpers passed the caller's environment on. With it set,
