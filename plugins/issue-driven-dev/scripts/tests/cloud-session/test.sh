@@ -445,6 +445,7 @@ git commit -q --amend --allow-empty -m "fix: rewritten (#7)"; keep --branch idd/
 p5; assert_eq "Phase 5's own push honours it" "1 none 0" "$RC $(keptrow)"; assert_grep "… and says so" "withheld because of a security finding" "$OUT"
 report "$(git rev-parse HEAD)" "$(git rev-parse origin/main)"; p5; assert_eq "a clean but degraded verify does not clear it" "1 none 0" "$RC $(keptrow)"
 whole; git commit -q --allow-empty -m "fix: more (#7)"; p5; assert_eq "nor a complete one of an older commit" "1 none 0" "$RC $(keptrow)"
+report "$(git rev-parse HEAD)" "$(git rev-parse HEAD~1)"; whole; p5; assert_eq "nor one that reviewed only the last commit" "1 none 0" "$RC $(keptrow)"
 report "$(git rev-parse HEAD)" "$(git rev-parse origin/main)"; whole; p5; assert_eq "a complete clean verify of the present commit does: pushed, one pull request" "0 kept 1" "$RC $(keptrow)"
 assert_eq "… and the record is gone" "" "$(git config --get-regexp iddwithheld)"
 held approved; keep --branch idd/7-x --security no --person-approved yes; assert_eq "the person said so: pushed" "0 kept 0" "$RC $(keptrow)"

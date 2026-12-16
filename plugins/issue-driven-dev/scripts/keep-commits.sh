@@ -37,9 +37,10 @@ while [ $# -gt 0 ]; do
 done
 [ "$CHECK" = yes ] || idd_is_cloud_session || exit 0
 
-settled() { # the close stage's own answer about the present tip of the branch
-  [ -n "$REPO" ] && [ "$(python3 -I "$HERE/close-stage.py" gate --cwd "$CWD" --repo "$REPO" --issue "$N" \
-    --sha "$(git -C "$CWD" rev-parse "refs/heads/$BRANCH")" --read-only yes 2>/dev/null | jq -r .settled 2>/dev/null)" = true ]; }
+settled() { # the close stage's own answer about the present tip of the branch, over everything it adds to the default branch
+  local def base; [ -n "$REPO" ] && def="$(gh api "repos/$REPO" --jq .default_branch 2>/dev/null)" \
+    && base="$(git -C "$CWD" merge-base "origin/$def" "refs/heads/$BRANCH" 2>/dev/null)" && [ "$(python3 -I "$HERE/close-stage.py" gate --cwd "$CWD" --repo "$REPO" --issue "$N" \
+    --sha "$(git -C "$CWD" rev-parse "refs/heads/$BRANCH")" --base "$base" --read-only yes 2>/dev/null | jq -r .settled 2>/dev/null)" = true ]; }
 
 LOST="They exist only in this container and are lost when the session ends"
 lost() { printf '⚠ The commits of this run were not pushed: %s. %s.\n' "$2" "$LOST"; exit "$1"; }
