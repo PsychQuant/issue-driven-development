@@ -67,12 +67,20 @@ def main():
     plain = [l[:-1] if l.endswith("\r") else l for l in lines]   # parsed without CR; the lines kept are the original ones
     tokens = parse("\n".join(plain))
     anchors = [line for line, tag in headings(tokens) if tag == "h2"]
+    if len(anchors) > 1:
+        # which of them starts the status idd-update wrote cannot be told: what stands between them may be a person's
+        # text, and taking the first would cut it (#413 verify)
+        print("current_status_splice: the body has more than one `## Current Status` heading — body not changed; a "
+              "person looks at it", file=sys.stderr)
+        return 3
     m = anchors[0] if anchors else len(lines)
     if anchors:
         # the thematic break right above the heading goes with the old block: one the parser reads as a break, at
         # the top level, with only blank lines between it and the heading
         for tok in tokens:
-            if tok.type == "hr" and tok.level == 0 and tok.map and tok.map[1] <= m and all(blank(plain[k]) for k in range(tok.map[1], m)):
+            # only the `---` idd-update writes; a break a person wrote another way (`***`, `- - -`) is kept as it is
+            if (tok.type == "hr" and tok.level == 0 and tok.map and tok.map[1] <= m and plain[tok.map[0]].strip(" \t") == "---"
+                    and all(blank(plain[k]) for k in range(tok.map[1], m))):
                 m = tok.map[0]
             # A setext underline right above is kept: from the body alone it cannot be told whether an older idd-update
             # joined it (`last line` + `---`) or a person wrote the heading, and removing it changes a person's text.

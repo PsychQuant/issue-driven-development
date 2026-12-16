@@ -81,7 +81,6 @@ check "B, table"                         $'| a | b |\n|---|---|\n| 1 | 2 |'     
 check "B, fenced block naming the heading" $'```\n## Current Status\n```'              $'```\n## Current Status\n```'
 # Branch A — an existing Current Status is replaced from the --- above it
 check "A, normal shape"                  $'Problem.\n\n---\n\n## Current Status\n\nold status' $'Problem.'
-keeps "A, the setext shape an older Branch B wrote is kept as it is (it cannot be told from a heading a person wrote)" $'Problem line\n---\n\n## Current Status\n\nold status' $'Problem line\n---'
 check "A, no --- above the heading"      $'Problem.\n\n## Current Status\n\nold status' $'Problem.'
 check "A, audit block above is kept"     $'Problem.\n\n---\n\n### Clarity Surface\n\n| t |\n|---|\n| x |\n\n---\n\n## Current Status\nold status' $'Problem.\n\n---\n\n### Clarity Surface\n\n| t |\n|---|\n| x |'
 
@@ -112,6 +111,7 @@ keeps() { # $1 label, $2 body, $3 the part that must stay verbatim → it stays,
   [ "${out:0:${#3}}" = "$3" ] && kept=yes   # bash 3.2 does not take `case` inside $( )
   assert_eq "$1" "yes|1|no" "$kept|$(printf '%s\n' "$out" | grep -c '^## Current Status$')|$(printf '%s' "$out" | grep -q 'old status' && echo yes || echo no)"
 }
+keeps "A, the setext shape an older Branch B wrote is kept as it is (it cannot be told from a heading a person wrote)" $'Problem line\n---\n\n## Current Status\n\nold status' $'Problem line\n---'
 keeps "B, a setext heading named Current Status is text, not the anchor" $'Incident.\n\nCurrent Status\n--------------\nwhat we saw\n\n---\n\n## Current Status\nold status' $'Incident.\n\nCurrent Status\n--------------\nwhat we saw'
 keeps "A, a setext heading of the user right above is kept" $'Release notes\n-------------\n\n## Current Status\nold status' $'Release notes\n-------------'
 check "B, a heading in a quote is not the anchor" $'Problem.\n\n> ## Current Status\n> quoted\n\nthe rest of the problem' $'Problem.\n\n> ## Current Status\n> quoted\n\nthe rest of the problem'
@@ -124,7 +124,9 @@ check "A, a heading with closing hashes is the anchor" $'Problem.\n\n## Current 
 check "B, a comment marker in inline code is not a comment" $'Problem with `<!--` in it.\n\n## Current Status\nold status' $'Problem with `<!--` in it.'
 
 # the first Current Status outside fences is the anchor: duplicates an older run left are merged into one
-check "A, two Current Status blocks are merged" $'Problem.\n\n---\n\n## Current Status\nold status\n\n---\n\n## Current Status\nold status again' $'Problem.'
+refused "two Current Status headings" $'Problem.\n\n---\n\n## Current Status\nold status\n\n---\n\n## Current Status\nold status again'
+refused "two Current Status headings with a person's text between them" $'Problem.\n\n## Current Status\nexample\n\n## Impact\nreal text\n\n## Current Status\nold'
+keeps "A, a break written as *** is kept" $'Problem.\n\n***\n\n## Current Status\nold status' $'Problem.\n\n***'
 # what is sent is exactly the spliced body
 : > "$SENT"; OUT="$(splice $'Text\n')"; OUT="${OUT%<END>}"
 assert_eq "the body sent through gh-egress is the spliced body" "$OUT" "$(cat "$SENT")"
