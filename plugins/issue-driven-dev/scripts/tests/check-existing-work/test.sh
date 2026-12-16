@@ -8,7 +8,9 @@ set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/../../check-existing-work.sh"
 . "$HERE/../../lib/assert-helpers.sh"
-W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
+. "$HERE/../../lib/git-fixture-helpers.sh"
+git_fixture_setup
+W="$(git_fixture_mktemp)" || exit 1; trap 'rm -rf "$W"; git_fixture_cleanup' EXIT
 GIT_ENV=(-c user.name=t -c user.email=t@t -c init.defaultBranch=main)
 
 # ── hermetic gh ─────────────────────────────────────────────────────────────
@@ -40,8 +42,9 @@ chmod +x "$W/bin/gh"
 export FX
 
 # ── real git origin ─────────────────────────────────────────────────────────
-git "${GIT_ENV[@]}" init -q --bare "$W/origin.git"
-git "${GIT_ENV[@]}" clone -q "$W/origin.git" "$W/work" 2>/dev/null
+mkdir -p "$W/origin.git" || exit 1
+git_fixture_init "$W/origin.git" --bare -b main
+git "${GIT_ENV[@]}" clone -q --template= "$W/origin.git" "$W/work" 2>/dev/null || exit 1
 ( cd "$W/work" && git "${GIT_ENV[@]}" checkout -q -b main && git "${GIT_ENV[@]}" commit -q --allow-empty -m "init" \
   && git "${GIT_ENV[@]}" push -q origin main 2>/dev/null && git "${GIT_ENV[@]}" remote set-head origin main >/dev/null 2>&1 )
 
@@ -231,8 +234,8 @@ assert_grep "idd-close: and says why" "refusing to close" "$CLOSE_OUT"
 
 # ── the branch lookup can be skipped (#547) ─────────────────────────────────
 # spec-example: idd-existing-work-lookup / the branch lookup can be skipped
-NR="$W/noremote"; git "${GIT_ENV[@]}" init -q "$NR"; ( cd "$NR" && git "${GIT_ENV[@]}" commit -q --allow-empty -m init )
-BR="$W/badremote"; git "${GIT_ENV[@]}" init -q "$BR"; ( cd "$BR" && git "${GIT_ENV[@]}" commit -q --allow-empty -m init )
+NR="$W/noremote"; git_fixture_init "$NR" -b main; ( cd "$NR" && git "${GIT_ENV[@]}" commit -q --allow-empty -m init )
+BR="$W/badremote"; git_fixture_init "$BR" -b main; ( cd "$BR" && git "${GIT_ENV[@]}" commit -q --allow-empty -m init )
 git -C "$BR" remote add origin "$W/no-such-origin.git"
 runin() { PATH="$W/bin:$PATH" bash "$SCRIPT" "$@" 2>"$W/stderr"; }
 reset_fx; issue 61 OPEN $ISSUE_T
@@ -255,7 +258,7 @@ assert_eq "… verdict unknown" "unknown" "$(verdict "$OUT" 61)"
 rm -f "$FX/fail_pr_open"
 
 # idd-close Step 1.5 passes --skip-branches only when archive-ref says local
-OPTP="$W/opted"; mkdir -p "$OPTP/.claude/.idd"; git "${GIT_ENV[@]}" init -q "$OPTP/code"
+OPTP="$W/opted"; mkdir -p "$OPTP/.claude/.idd"; git_fixture_init "$OPTP/code" -b main
 ( cd "$OPTP/code" && git "${GIT_ENV[@]}" checkout -q -b master && git "${GIT_ENV[@]}" commit -q --allow-empty -m init )
 printf '%s\n' '{"spec_archive": {"code": {"ref": "local", "branch": "master"}}}' > "$OPTP/.claude/.idd/local.json"
 OPT_OUT=$(HOME="$W" CLAUDE_PLUGIN_ROOT="$HERE/../../.." WORKDIR="$OPTP/code" GITHUB_REPO=test/repo NUMBER=61 PATH="$W/bin:$PATH" \
@@ -294,7 +297,7 @@ OUT=$(PATH="$W/gitlog:$W/bin:$PATH" bash "$SCRIPT" --cwd "$TR" test/repo 61 2>"$
 assert_grep "without the flag the helper fetches" "fetch" "$(cat "$W/gitlog/calls")"
 assert_eq "… and reads idd/61-x as E4" "['E4']" "$(kinds "$OUT" 61)"
 # archive-ref answers error (spec_archive is a list): Step 1.5 does not pass the flag
-ERRP="$W/errconf"; mkdir -p "$ERRP/.claude/.idd"; git "${GIT_ENV[@]}" init -q "$ERRP/code"
+ERRP="$W/errconf"; mkdir -p "$ERRP/.claude/.idd"; git_fixture_init "$ERRP/code" -b main
 ( cd "$ERRP/code" && git "${GIT_ENV[@]}" commit -q --allow-empty -m init )
 printf '%s\n' '{"spec_archive": ["code"]}' > "$ERRP/.claude/.idd/local.json"
 ERR_OUT=$(HOME="$W" CLAUDE_PLUGIN_ROOT="$HERE/../../.." WORKDIR="$ERRP/code" GITHUB_REPO=test/repo NUMBER=61 PATH="$W/bin:$PATH" \

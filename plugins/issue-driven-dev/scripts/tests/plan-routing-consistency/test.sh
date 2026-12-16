@@ -16,13 +16,20 @@ set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN="$(cd "$HERE/../../.." && pwd)"
 . "$(cd "$HERE/../../lib" && pwd)/assert-helpers.sh"
-# The scan and the throwaway repo below run git; neither may act on a repository
+. "$(cd "$HERE/../../lib" && pwd)/git-fixture-helpers.sh"
+# The scan and the throwaway repos below run git; neither may act on a repository
 # or config inherited from the caller. git exports GIT_DIR to hooks, `rebase -x`,
 # `bisect run` and `!` aliases in a linked worktree, and GIT_INDEX_FILE to a
-# pre-commit hook in any worktree (#335 verify). `--local-env-vars` is git's own
-# list of repository-local variables (GIT_CONFIG and inherited `-c` included) —
-# the list `git submodule foreach` clears.
-unset $(git rev-parse --local-env-vars 2>/dev/null)
+# pre-commit hook in any worktree (#335 verify). git_fixture_setup clears them.
+# The scan of the real checkout is the one thing here that has to honour the
+# user's own ignore rules, so it runs under `as_user`.
+USER_XDG="${XDG_CONFIG_HOME-}"
+git_fixture_setup
+as_user() ( # command… → run where git reads the user's own configuration, but no inherited GIT_* variable
+  git_fixture_clear_environment
+  if [ -n "$USER_XDG" ]; then export XDG_CONFIG_HOME="$USER_XDG"; else unset XDG_CONFIG_HOME; fi
+  "$@"
+)
 
 # One cleanup for everything this suite creates, registered before the first
 # thing is created (#451). The earlier traps removed the temp dirs on HUP/INT/TERM
@@ -42,6 +49,8 @@ cleanup() {
   for c in ${SCOPE_CANARIES[@]+"${SCOPE_CANARIES[@]}"}; do
     [ -n "$c" ] && rm -f "$c"
   done
+  # the children below run this block without the helper
+  if type git_fixture_cleanup >/dev/null 2>&1; then git_fixture_cleanup; fi
   return 0
 }
 trap cleanup EXIT
@@ -268,7 +277,7 @@ restating_files() {   # $1 = tree to scan
       done
 }
 
-BAD=$(restating_files "$ROOT" || true)
+BAD=$(as_user restating_files "$ROOT" || true)
 require "no file restates idd-all's Plan routing without deferring to it" \
   bash -c '[ -z "$0" ] || { printf "%s\n" "$0"; exit 1; }' "$BAD"
 
@@ -280,7 +289,7 @@ require "no file restates idd-all's Plan routing without deferring to it" \
 # mutation. A control that exercises a different function than the assertion is
 # not a control. This one plants a restatement and requires the DETECTOR to name
 # it, and plants a deferring file and requires the detector to stay silent.
-PC_DIR=$(mktemp -d) || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
+PC_DIR=$(git_fixture_mktemp) || exit 1
 cat > "$PC_DIR/restates.md" <<'CANARY'
 Under unattended mode a Plan tier issue still reaches EnterPlanMode via Phase 3a.
 CANARY
@@ -415,7 +424,7 @@ require "positive control: a deference elsewhere in the file does NOT amnesty a 
 # the file list from stdin as its input, and `zz-after.md` was never opened.
 # Both enumerations had the defect, so both are planted: a plain directory (the
 # disk walk) and a throwaway repository (git grep).
-NL_DIR=$(mktemp -d) || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
+NL_DIR=$(git_fixture_mktemp) || exit 1
 NL_RESTATEMENT='Under unattended mode a Plan tier issue still reaches EnterPlanMode via Phase 3a.'
 NL_NAME=$'a-first\nmode=zzz.md'
 mkdir -p "$NL_DIR/plain" "$NL_DIR/repo"
@@ -424,11 +433,7 @@ for d in "$NL_DIR/plain" "$NL_DIR/repo"; do
   printf '%s\n' "$NL_RESTATEMENT" > "$d/zz-after.md"
 done
 require "#451 fixture: the file with a newline in its name exists" test -f "$NL_DIR/plain/$NL_NAME"
-(
-  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-  git -C "$NL_DIR/repo" init -q --template= &&
-  git -C "$NL_DIR/repo" config core.excludesFile /dev/null
-) || fail "#451: throwaway repo set up" "git init in $NL_DIR/repo failed"
+git_fixture_init "$NL_DIR/repo"
 for kind in plain repo; do
   NL_OUT=$(restating_files "$NL_DIR/$kind" || true)
   assert_eq "#451 ($kind): the file AFTER a newline-named file is still scanned" \
@@ -447,7 +452,7 @@ assert_eq "#451: the detector reads its file, not stdin" \
 # "Owned by another uid" cannot be staged without a second user, but the branch
 # it takes can: a `.git` file that points nowhere makes the same call —
 # `git rev-parse --show-toplevel` — fail in a tree that plainly has a `.git`.
-UNREADABLE_DIR=$(mktemp -d) || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
+UNREADABLE_DIR=$(git_fixture_mktemp) || exit 1
 printf 'gitdir: %s/no-such-git-dir\n' "$UNREADABLE_DIR" > "$UNREADABLE_DIR/.git"
 printf '%s\n' "$NL_RESTATEMENT" > "$UNREADABLE_DIR/would-be-found-on-disk.md"
 git_reads() { git -C "$1" rev-parse --show-toplevel >/dev/null 2>&1; }
@@ -464,7 +469,7 @@ else
 fi
 # The real tree is readable — stated, so a red run names the cause first.
 if [ -e "$ROOT/.git" ]; then
-  require "#451: git can read the repository being scanned" git_reads "$ROOT"
+  require "#451: git can read the repository being scanned" as_user git_reads "$ROOT"
 fi
 
 # ── a signal cleans up and STOPS (#451) ──
@@ -473,7 +478,7 @@ fi
 # temp dir and a scope canary the same way the suite does, then sends itself
 # TERM. Exit status 143, nothing left behind, and the line after the kill never
 # runs — the old trap returned and the script carried on.
-SC_DIR=$(mktemp -d) || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
+SC_DIR=$(git_fixture_mktemp) || exit 1
 {
   printf 'set -u\n'
   sed -n '/^# >>> cleanup-trap$/,/^# <<< cleanup-trap$/p' "${BASH_SOURCE[0]}"
@@ -626,14 +631,9 @@ assert_eq "self-contra control: no EnterPlanMode on the line, no finding" "0" \
 # files must stay out; untracked ones that are not ignored must stay in, or the
 # scope canaries below could no longer be planted. Checked in a throwaway repo,
 # never by planting files in the real one.
-GI_REPO=$(mktemp -d) || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
-# This is the suite's only git write: it must land in GI_REPO (the GIT_* unset at
-# the top) and run nothing of the caller's — no global or system config
-# (hooksPath, signing, fsmonitor), no template hooks.
+GI_REPO=$(git_fixture_mktemp) || exit 1
+git_fixture_init "$GI_REPO"
 (
-  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-  git -C "$GI_REPO" init -q --template= &&
-  git -C "$GI_REPO" config core.excludesFile /dev/null &&   # ~/.config/git/ignore is read even without global config
   printf '.spectra/\n' > "$GI_REPO/.gitignore" &&
   mkdir -p "$GI_REPO/.spectra/snapshots/old/specs" "$GI_REPO/notes" &&
   RESTATEMENT='Under unattended mode a Plan tier issue still reaches EnterPlanMode via Phase 3a.' &&
@@ -644,8 +644,8 @@ GI_REPO=$(mktemp -d) || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
   printf '%s\n' 'PLAN TIER, unattended: EnterPlanMode still fires via Phase 3a.' > "$GI_REPO/notes/gi-upper.md" &&
   printf '%s\n' "$RESTATEMENT" > "$GI_REPO/notes/計畫-gi.md" &&
   git -C "$GI_REPO" add .gitignore gi-committed.md &&
-  git -C "$GI_REPO" -c user.email=t@t.t -c user.name=t -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -q -m init
-) || fail "#335: throwaway repo set up" "git init/add/commit in $GI_REPO failed"
+  git -C "$GI_REPO" commit -q -m init
+) || fail "#335: throwaway repo set up" "git add/commit in $GI_REPO failed"
 require "#335: the throwaway repo has a commit" git -C "$GI_REPO" cat-file -e HEAD
 GI_SEEN=$(restating_files "$GI_REPO" || true)
 assert_eq "#335: a restatement in a gitignored path is not reported" \
@@ -679,9 +679,9 @@ for SCOPE_DIR in "$ROOT/docs" "$ROOT/openspec/specs"; do
     '- Plan tier routes through EnterPlanMode' > "$SC"
   # The scan honors the user's ignore rules; if they hide the canary path, the
   # control cannot say anything — report that instead of a false red.
-  if git -C "$ROOT" check-ignore -q "$SC" 2>/dev/null; then
-    echo "  SKIP scope control: ${SCOPE_DIR#$ROOT/} — the canary path is ignored by local excludes ($(git -C "$ROOT" check-ignore -v "$SC" | cut -f1))"
-  elif restating_files "$ROOT" | grep -q 'plan-routing-scope-canary'; then
+  if as_user git -C "$ROOT" check-ignore -q "$SC" 2>/dev/null; then
+    echo "  SKIP scope control: ${SCOPE_DIR#$ROOT/} — the canary path is ignored by local excludes ($(as_user git -C "$ROOT" check-ignore -v "$SC" | cut -f1))"
+  elif as_user restating_files "$ROOT" | grep -q 'plan-routing-scope-canary'; then
     pass "scope control: a restatement planted in ${SCOPE_DIR#$ROOT/} is detected"
   else
     fail "scope control: a restatement planted in ${SCOPE_DIR#$ROOT/} is detected" \

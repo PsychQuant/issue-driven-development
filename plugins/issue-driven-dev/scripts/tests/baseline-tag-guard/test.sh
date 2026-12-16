@@ -22,8 +22,9 @@ PLUGIN="$(cd "$HERE/../../.." && pwd)"
 SKILL="$PLUGIN/skills/idd-issue/SKILL.md"
 . "$PLUGIN/scripts/lib/assert-helpers.sh"
 
-TMP=$(mktemp -d "${TMPDIR:-/tmp}/baseline-tag-guard-XXXXXX") || exit 1
-trap 'rm -rf "$TMP"' EXIT
+. "$PLUGIN/scripts/lib/git-fixture-helpers.sh"
+git_fixture_setup
+TMP=$(git_fixture_mktemp) || exit 1
 
 fenced_block_with() { # $1 = needle → the first fenced bash block (in $SKILL) that contains it
   awk -v needle="$1" '/^```bash/{buf=""; f=1; next} f&&/^```/{if (index(buf, needle)) {printf "%s", buf; exit} f=0; next} f{buf=buf $0 "\n"}' "$SKILL"
@@ -40,7 +41,7 @@ printf '#!/usr/bin/env bash\ncase "$*" in *defaultBranchRef*) echo main ;; *) ec
 chmod +x "$TMP/bin/gh"
 newrepo() { # $1 → $TMP/r-$1 (main, one commit) with a bare origin
   local r="$TMP/r-$1"
-  git "${GIT[@]}" init -q --bare "$r.git" && git "${GIT[@]}" clone -q "$r.git" "$r" 2>/dev/null
+  git_fixture_init "$r.git" --bare -b main && git "${GIT[@]}" clone -q "$r.git" "$r" 2>/dev/null
   ( cd "$r" && git "${GIT[@]}" checkout -q -b main && git "${GIT[@]}" commit -q --allow-empty -m init && git "${GIT[@]}" push -q origin main 2>/dev/null )
 }
 run36() { # $1 repo, $2 NUMBER, $3 block → combined output; returns the block's exit code

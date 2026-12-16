@@ -3,8 +3,9 @@
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GATE="$HERE/../../idd-ci-gate.sh"
-W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
-W="$(cd "$W" && pwd -P)"
+. "$HERE/../../lib/git-fixture-helpers.sh"
+git_fixture_setup
+W="$(git_fixture_mktemp)" || exit 1
 export TMPDIR="$W/tmp"; mkdir -p "$TMPDIR"
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -13,7 +14,7 @@ n=0
 ci() { git -C "$R" add -A; git -C "$R" -c user.name=t -c user.email=t@t commit -qm "$1"; SHA=$(git -C "$R" rev-parse HEAD); }
 repo() { # new clone with one commit; config ignored unless told otherwise
   n=$((n+1)); R="$W/r$n"; mkdir -p "$R"
-  git -C "$R" -c init.defaultBranch=main init -q
+  git_fixture_init "$R" -b main
   printf '.claude/.idd/\n' > "$R/.gitignore"
   mkdir -p "$R/scripts"; printf 'echo shipped > "$MARK"\n' > "$R/scripts/ci.sh"
   ci init
@@ -43,7 +44,7 @@ repo; cfg '{"ci":{"command":["true"]}}'; run; expect "non-string command" 4 erro
 
 # A bare repository planted in the config directory must not answer the tracked check
 repo; printf '' > "$R/.gitignore"; cfg "$MARKCMD"; ci cfg
-git -c init.defaultBranch=main init -q --bare "$W/bare$n"; for e in HEAD objects refs config; do cp -pR "$W/bare$n/$e" "$R/.claude/.idd/$e"; done
+git_fixture_init "$W/bare$n" --bare -b main; for e in HEAD objects refs config; do cp -pR "$W/bare$n/$e" "$R/.claude/.idd/$e"; done
 run; expect "tracked config with planted bare repo" 4 error; notrun "planted bare repo"
 # A config tracked under another case must not run, whichever way the filesystem resolves it
 repo; printf '' > "$R/.gitignore"; mkdir -p "$R/.claude/.idd"; printf '%s' "$MARKCMD" > "$R/.claude/.idd/LOCAL.JSON"; ci cfg
@@ -58,14 +59,14 @@ repo; cfg "$MARKCMD"; chmod g+w "$R/.claude/.idd/local.json"; run; expect "group
 repo; cfg "$MARKCMD"; chmod o+w "$R/.claude/.idd"; run; expect "world-writable directory" 4 error; notrun "world-writable directory"
 # No walking above the repository
 n=$((n+1)); O="$W/o$n"; mkdir -p "$O/.claude/.idd"; printf '%s' "$MARKCMD" > "$O/.claude/.idd/local.json"
-R="$O/inner"; mkdir -p "$R"; git -C "$R" -c init.defaultBranch=main init -q; echo x > "$R/f"; ci i
+R="$O/inner"; mkdir -p "$R"; git_fixture_init "$R" -b main; echo x > "$R/f"; ci i
 run; expect "config above the repository" 3 not-configured; notrun "config above the repository"
 # A linked worktree uses the main worktree's config
 repo; cfg '{"ci":{"command":"true"}}'; git -C "$R" worktree add -q --detach "$W/lw$n" "$SHA"
 OUT=$(bash "$GATE" run --commit "$SHA" --cwd "$W/lw$n" 2>"$W/err"); RC=$?; expect "linked worktree" 0 pass
 
 # .claude as a submodule shows only as a gitlink
-n=$((n+1)); SUB="$W/sub$n"; mkdir -p "$SUB/.idd"; git -C "$SUB" -c init.defaultBranch=main init -q; printf '%s' "$MARKCMD" > "$SUB/.idd/local.json"
+n=$((n+1)); SUB="$W/sub$n"; mkdir -p "$SUB/.idd"; git_fixture_init "$SUB" -b main; printf '%s' "$MARKCMD" > "$SUB/.idd/local.json"
 git -C "$SUB" add -A; git -C "$SUB" -c user.name=t -c user.email=t@t commit -qm s
 repo; git -C "$R" -c protocol.file.allow=always submodule add -q "$SUB" .claude; ci sub
 run; expect "submodule at .claude" 4 error; notrun "submodule at .claude"

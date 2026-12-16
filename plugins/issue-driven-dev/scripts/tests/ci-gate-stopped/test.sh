@@ -13,16 +13,17 @@
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/../../lib/assert-helpers.sh"
+. "$HERE/../../lib/git-fixture-helpers.sh"
+git_fixture_setup
 PLUGIN="$(cd "$HERE/../../.." && pwd)"
 GATE="$PLUGIN/scripts/idd-ci-gate.sh"
 ALL="$PLUGIN/skills/idd-all/SKILL.md"
 
-# Stop here when there is no folder: in bash 3.2 `cd ""` succeeds and stays, and the trap below would remove that folder.
-W=$(mktemp -d "${TMPDIR:-/tmp}/idd-cgs.XXXXXX") && [ -d "$W" ] || { echo "FATAL: no temporary folder could be made" >&2; exit 1; }
-W="$(cd "$W" && pwd -P)"
+# Stop here when there is no folder: in bash 3.2 `cd ""` succeeds and stays.
+W=$(git_fixture_mktemp) || exit 1
 export TMPDIR="$W/tmp"; mkdir -p "$TMPDIR"
 PIDS=""
-trap 'for p in $PIDS; do kill -9 "$p" 2>/dev/null; done; rm -rf "$W"' EXIT
+trap 'for p in $PIDS; do kill -9 "$p" 2>/dev/null; done; git_fixture_cleanup' EXIT
 
 alive() { kill -0 "$1" 2>/dev/null; }
 gone_within() { # seconds pid… — 0 when every pid is gone before the time is up
@@ -38,7 +39,7 @@ gone_within() { # seconds pid… — 0 when every pid is gone before the time is
 stopped_by() { # signal-name — start a gate whose check sleeps, stop the gate with the signal, report what is left
   local sig="$1" R="$W/r-$1"
   mkdir -p "$R/.claude/.idd"
-  git -C "$R" -c init.defaultBranch=main init -q
+  git_fixture_init "$R" -b main
   printf '.claude/.idd/\n' > "$R/.gitignore"
   git -C "$R" add -A; git -C "$R" -c user.name=t -c user.email=t@t commit -qm init
   # The check writes its own pid and the pid of a child it starts, then waits.

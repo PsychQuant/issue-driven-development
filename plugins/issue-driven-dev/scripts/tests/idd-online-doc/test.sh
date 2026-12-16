@@ -10,11 +10,12 @@
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/../../lib/assert-helpers.sh"
+. "$HERE/../../lib/git-fixture-helpers.sh"
+git_fixture_setup
 PLUGIN="$HERE/../../.."
 DOC="$PLUGIN/../../docs/idd-online/SKILL.md"
 ALL="$PLUGIN/skills/idd-all/SKILL.md"
-W=$(mktemp -d) || exit 1
-trap 'rm -rf "$W"' EXIT
+W=$(git_fixture_mktemp) || exit 1
 
 # ── the seven conditions, pinned by number and first words ──
 sed -n '/^\*\*先看清單\*\*/,/^其他要停或不做的/p' "$DOC" | grep -E '^[0-9]+\. ' | cat > "$W/list"
@@ -43,11 +44,8 @@ assert_eq "one push of the branch, by the frozen commit, without tags" "1" "$(gr
 log=$(grep -oF 'git -C "$CWD" log -p -m --format=%B "origin/$DEFAULT..HEAD"' "$DOC" | head -1)
 assert_true "the command that reads the commits was found" '[ -n "$log" ]'
 (
-  # a hook or a wrapper may have exported the caller's repository: none of it may reach this one (#452)
-  for v in $(env | sed -n 's/^\(GIT_[A-Za-z_0-9]*\)=.*/\1/p'); do unset "$v"; done
-  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
   CWD="$W/repo"; DEFAULT=main; g() { git -C "$CWD" "$@"; }
-  git init -q -b main "$CWD" && g commit -q --allow-empty -m base && g update-ref refs/remotes/origin/main HEAD
+  git_fixture_init "$CWD" -b main && g commit -q --allow-empty -m base && g update-ref refs/remotes/origin/main HEAD
   echo added-then-removed > "$CWD/a"; g add a; g commit -q -m one; g rm -q a; g commit -q -m two
   g checkout -q -b side HEAD~1; echo x > "$CWD/s"; g add s; g commit -q -m side; g checkout -q main
   g merge -q --no-ff --no-commit side > /dev/null 2>&1; echo only-in-the-merge > "$CWD/m"; g add m; g commit -q -m merge
