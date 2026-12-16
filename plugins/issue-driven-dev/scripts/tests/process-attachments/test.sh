@@ -26,8 +26,10 @@ cat > "$STUB/gh" <<'GHSTUB'
 # Fixtures 18+ (#636) read which repository was asked: every call is appended
 # to $GH_STUB_LOG when that is set.
 [ -z "${GH_STUB_LOG:-}" ] || printf '%s\n' "$*" >> "$GH_STUB_LOG"
-case "${1:-}" in
-  issue)  # gh issue view N --repo R --json body,comments
+# The script reads the issue through lib/gh-rest.sh (#416): `gh api repos/R/issues/N` and `…/comments?…&page=K`.
+# porcelain() keeps each mode's issue in the shape of `gh issue view --json body,comments`; the api branch serves
+# it in the REST shape.
+porcelain() {
     case "${GH_STUB_MODE:-empty}" in
       empty)    printf '{"body":"## Problem\\nno attachment urls here","comments":[{"body":"plain comment"}]}\n' ;;
       with_url) printf '{"body":"spec: https://github.com/user-attachments/files/123/spec.docx ok","comments":[]}\n' ;;
@@ -59,7 +61,17 @@ case "${1:-}" in
       # manifest name, and one ordinary attachment AFTER them.
       reserved) printf '{"body":"a https://github.com/o/r/releases/download/v1/.gitignore b https://github.com/o/r/releases/download/v1/notes.txt?/.gitignore c https://github.com/user-attachments/files/123/notes.txt?x=/%%2Egitignore d https://github.com/o/r/releases/download/v1/.gitattributes e https://github.com/user-attachments/files/5/%%5Fmanifest.json f https://github.com/user-attachments/files/6/_MANIFEST.json g https://github.com/user-attachments/files/7/safe.pdf","comments":[]}\n' ;;
       fail)     echo "gh: network error (stub)" >&2; exit 1 ;;
-    esac ;;
+    esac
+}
+case "${1:-} ${2:-}" in
+  "api repos/"*/issues/*/comments\?*)
+    json="$(porcelain)" || exit 1
+    case "$2" in *"&page=1") printf '%s' "$json" | jq '[.comments[] | {body}]' ;; *) echo '[]' ;; esac; exit 0 ;;
+  "api repos/"*/issues/*)
+    json="$(porcelain)" || exit 1
+    printf '%s' "$json" | jq '{body}'; exit 0 ;;
+esac
+case "${1:-}" in
   auth)   echo "stub-token" ;;
   api)    # gh api repos/{owner}/{repo}/releases/tags/{tag}   (#382)
     [ -n "${GH_API_LOG:-}" ] && printf '%s\n' "$2" >> "$GH_API_LOG"
@@ -664,7 +676,7 @@ end18
 # HOME is a directory outside the fixture so that only the boundary rule, not
 # the $HOME stop, can end the walk.
 export GH_STUB_MODE=empty
-asked() { sed -n 's/.*--repo \([^ ]*\).*/\1/p' "$1" | sort -u | tr '\n' ' '; }
+asked() { sed -n 's#^api repos/\([^/]*/[^/]*\)/issues/.*#\1#p' "$1" | sort -u | tr '\n' ' '; }
 new_repo() { # dir [origin-url]
   mkdir -p "$1"; git init -q "$1" >/dev/null 2>&1
   [ -z "${2:-}" ] || git -C "$1" remote add origin "$2"

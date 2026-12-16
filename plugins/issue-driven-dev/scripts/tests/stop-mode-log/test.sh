@@ -297,7 +297,7 @@ print(", ".join(out))
 EOF
 )
 assert_eq "… gh reads the repository, git fetches, reads the head and the merge base, python3 runs the gate" \
-  "repo view, fetch, rev-parse, merge-base, gate" "$RBSUB"
+  "api repos/o/r, fetch, rev-parse, merge-base, gate" "$RBSUB"
 RBCMDS=$(python3 - "$RB/trace" <<'EOF'
 import re, sys
 def command_word(line):     # the first word once leading assignments (NAME=value, the value balanced) are taken off

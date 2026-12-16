@@ -6,7 +6,7 @@ description: |
   支援 cluster-PR mode（v2.34.0+）：多個 #N 共用 1 feature branch + 1 PR（如 `#34 #36 #38 --pr`），每個 commit 用 `Refs #N` 紀律標示。
   Use when: diagnosis 確認後、開始寫 code 時。
   防止的失敗：scope creep — 改 #42 順手重構了三個不相關的檔案。
-argument-hint: "#issue [#issue ...] [--pr | --no-pr] [--existing-work-checked] [--cwd /path/to/clone] [--with-skill <skill>] [--extra '<requirement>'] e.g. '#42 --with-skill perspective-writer --extra ''要 500–800 字''' or '#34 #36 #38 --pr' (cluster-PR mode) or '#43 --pr --cwd /path/to/other/repo' (cross-repo)"
+argument-hint: "#issue [#issue ...] [--pr | --no-pr] [--existing-work-checked] [--pr-by-caller] [--cwd /path/to/clone] [--with-skill <skill>] [--extra '<requirement>'] e.g. '#42 --with-skill perspective-writer --extra ''要 500–800 字''' or '#34 #36 #38 --pr' (cluster-PR mode) or '#43 --pr --cwd /path/to/other/repo' (cross-repo)"
 allowed-tools:
   - Bash(gh:*)
   - Bash(git:*)
@@ -24,6 +24,8 @@ allowed-tools:
 ---
 
 # /implement — 紀律實作
+
+> **Cloud session（#416）**：在 Claude Code 雲端 session（`CLAUDE_CODE_REMOTE=true`）裡，GitHub GraphQL 被封鎖：本 skill 的 `gh issue|pr|label|repo` porcelain 與 `gh auth status` 依 [`references/claude-code-remote-tools.md`](../../references/claude-code-remote-tools.md) 改走 REST（讀取用 `scripts/lib/gh-rest.sh`，issue 寫入仍經 `scripts/gh-egress.sh`）。
 
 按 diagnosis 的策略寫 code，不多做也不少做。每個 checklist item 都有 TaskList 條目追蹤，`idd-close` 會強制驗收。
 
@@ -125,7 +127,7 @@ print(ds[-1]["body"] if ds else "")') \
     || { echo "FATAL: gate #$NUMBER: comment fold failed — gate not evaluated" >&2; exit 1; }
 
 # 2. 另外兩個訊號：labels，與 body 的 ### Blocking（經 helper 讀；idd-update 的 `- (none)` placeholder 算空）
-ISSUE_JSON=$(gh issue view "$NUMBER" --repo "$GITHUB_REPO" --json labels,body) \
+ISSUE_JSON=$(gh api "repos/$GITHUB_REPO/issues/$NUMBER" --jq '{labels: [.labels[] | {name}], body}') \
     || { echo "FATAL: gate #$NUMBER: issue fetch failed — gate not evaluated" >&2; exit 1; }
 HAS_PARKING=$(jq -r 'if any(.labels[]; .name == "parking-lot") then "yes" else "no" end' <<<"$ISSUE_JSON")
 BLOCK_LINE=$(idd_blocking_section "$(jq -r '.body // ""' <<<"$ISSUE_JSON")")
@@ -505,7 +507,7 @@ print(ds[-1]["body"] if ds else "")') \
     || { echo "FATAL: gate #$NUMBER: comment fold failed — gate not evaluated" >&2; exit 1; }
 
 # 2. 另外兩個訊號：labels，與 body 的 ### Blocking（經 helper 讀；idd-update 的 `- (none)` placeholder 算空）
-ISSUE_JSON=$(gh issue view "$NUMBER" --repo "$GITHUB_REPO" --json labels,body) \
+ISSUE_JSON=$(gh api "repos/$GITHUB_REPO/issues/$NUMBER" --jq '{labels: [.labels[] | {name}], body}') \
     || { echo "FATAL: gate #$NUMBER: issue fetch failed — gate not evaluated" >&2; exit 1; }
 HAS_PARKING=$(jq -r 'if any(.labels[]; .name == "parking-lot") then "yes" else "no" end' <<<"$ISSUE_JSON")
 BLOCK_LINE=$(idd_blocking_section "$(jq -r '.body // ""' <<<"$ISSUE_JSON")")
@@ -746,13 +748,14 @@ EOF
 
 ### Step 5.5: Open PR (PR path only, idempotent)
 
-**Skip if direct-commit path was chosen in Step 0.5.**
+**Skip if direct-commit path was chosen in Step 0.5, or if the args carry `--pr-by-caller`**（#416）：`/idd-all` 自己在 verify 與 `pr-check` 之後 push 並開 PR，這裡不 push、不開 PR，commit 留在目前的 branch 上。
 
-Idempotent — if a PR already targeting `$BRANCH` is open, skip creation. This makes orchestration safe: `idd-all` may have pre-created a PR; verify-fix iterations re-running idd-implement won't duplicate.
+Idempotent — if a PR already targeting `$BRANCH` is open, skip creation. verify-fix iterations re-running idd-implement won't duplicate.
 
 ```bash
-# Re-confirm: only proceed if PR path
+# Re-confirm: only proceed if PR path, and not when the caller pushes and opens the PR (--pr-by-caller, #416)
 [ "$PATH_CHOICE" != "pr" ] && exit 0
+case " $* " in *" --pr-by-caller "*) echo "→ --pr-by-caller: not pushing and not opening a PR here; the caller does, after verify"; exit 0 ;; esac
 
 # Idempotency check
 EXISTING_PR=$(gh pr list --repo "$GITHUB_REPO" --head "$BRANCH" --state open --json number -q '.[0].number')

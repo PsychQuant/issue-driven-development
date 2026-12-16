@@ -7,7 +7,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`/idd-all #N` in a Claude Code cloud session (#416, experimental).** Cloud sessions (web, mobile, scheduled) block
+  GitHub GraphQL, so every `gh issue …`, `gh pr …` and `gh repo view` call fails there with HTTP 403. The scripts and
+  bash blocks on the `/idd-all` path now use REST. A cloud run takes the PR path whatever `pr_policy` and `--no-pr`
+  say, asks its questions when a person attends the session (`CLAUDE_CODE_SESSION_ATTENDED=1`), and ends at verified:
+  it pushes, opens the pull request and says that it never merges or closes. `close-stage.py init` records every cloud
+  run as a `--review` run, and `run`, `confirm-close`, `delete-branch` and `push` refuse there on their own. A call
+  without an issue number and `--in-chain` are refused at Step 0.1 with what to do instead. Verify is Claude-only and
+  the report says so; `idd-find`, `idd-ask`, `idd-report` and `idd-discuss` stop with the reason; `idd-list` works.
+  In a repository you can write to, a cloud run needs the `spectra` command for the spec stage (#480) and stops there
+  with the contract's message without it; Spectra's desktop app has no Linux build. `/idd-all` from start to end in a
+  cloud session has not been tried yet. The mapping from porcelain to REST, the list of what is unsupported and the
+  setup script are in `references/claude-code-remote-tools.md`.
+- **`scripts/lib/gh-rest.sh` reads GitHub over REST with the field names of `gh … --json` (#416)**: `issue-view`,
+  `issue-list`, `pr-list`, `pr-view` and `repo-view`, all pages, with a hint when a cloud session has no access to the
+  repository.
+
+### Changed
+
+- **`gh-egress.sh` sends issue writes through GitHub's REST API, in every environment (#416).** The gates, the exit
+  codes and the one-line URL on stdout are the same. What differs from `gh issue`: a flag outside the documented list
+  is refused with exit 14 (`--project`, `--template`, `--web` and others), `create` needs a title and a body, a label
+  that the repository does not have is refused before anything is written, and stdout is empty on every failure. A
+  login that cannot be assigned is skipped by GitHub without an error.
+- **`idd-implement` no longer opens a pull request before verify when `/idd-all` calls it (#416).** `/idd-all` passes
+  `--pr-by-caller`, also through `/idd-plan`, and Phase 5 pushes and opens the pull request after verify and `pr-check`.
+  Before, Step 5.5 pushed the branch and opened one without `pr-check`.
+- **`check-existing-work.sh`, `check-diagnosis-readiness.sh`, `check-closed-without-summary.sh`,
+  `process-attachments.sh`, `idd-worktree.sh` and the bash blocks of `idd-all` read over REST (#416)**, with the same
+  results and messages. `check-closed-without-summary.sh --dry-run` prints the `gh-rest.sh` call, `--since` says when
+  the date is not one, and its filter on who wrote a comment now also works in audit mode.
+- `/idd-all` opens and edits its pull request over REST, and its auth check accepts `gh api user` when
+  `gh auth status` fails (#416).
+
 ### Fixed
+
+- **The gates of `gh-egress.sh` read the arguments as they are sent (#416).** A value that looks like a flag
+  (`-b "--title=…"`), `-b=X`, and a flag whose value was taken for another flag (`--remove-label -b --body-file=F`)
+  made the gates scan something other than what `gh` sent. Two bodies in one call passed the empty-body guard while
+  only the last was sent; a call now takes one. A body file whose name starts with `-` was scanned as empty text. An
+  issue URL whose owner or repository has `#`, `?` or `..` is refused, and so is such a `--repo` of `edit-comment`.
+- **`/idd-all` stops when GitHub does not answer or its shell state was lost (#416)**, instead of going on: an
+  unreadable issue title no longer becomes part of a branch name, Step 0.6 no longer degrades onto the feature branch
+  when the default branch cannot be read, and Phase 5 without `PATH_AXIS` says that nothing was pushed instead of ending
+  with 0.
 
 - **`idd-issue` no longer tags `idd--baseline` when the issue was not created (#412).** Step 3.A captures the URL
   from `gh-egress.sh`, checks that it ends in an issue number and stops otherwise (every failure — gh's error, a

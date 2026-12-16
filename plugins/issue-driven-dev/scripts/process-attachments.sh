@@ -37,6 +37,7 @@ set -euo pipefail
 CMD="${1:-}"
 NUMBER="${2:-}"
 REPO=""
+GH_REST="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gh-rest.sh"
 # --cwd <path> (#325): the local clone to work in. The target repo is looked up
 # from there and `.claude/.idd/attachments/` is read and written there, not in
 # the directory the caller happens to be in. A skill run with `--cwd` passes its
@@ -175,7 +176,9 @@ detect_urls() {
   # default (bash `inherit_errexit` is opt-in since 4.4) — relying on set -e
   # here silently downgrades a gh outage into "no attachments".
   local raw content
-  raw=$(gh issue view "$NUMBER" --repo "$REPO" --json body,comments) || return 2
+  # Read through lib/gh-rest.sh (REST, porcelain field names): the porcelain issue read is
+  # GraphQL, which Claude Code cloud sessions block (#416).
+  raw=$(bash "$GH_REST" issue-view "$NUMBER" --repo "$REPO" --json body,comments) || return 2
   content=$(printf '%s\n' "$raw" | jq -r '.body, .comments[].body') || return 2
   # The character class excluded `)` and whitespace only, which covers a
   # markdown link and nothing else. Real issue bodies wrap URLs three more ways,

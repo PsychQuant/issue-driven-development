@@ -1,0 +1,161 @@
+# Claude Code Cloud Session Tool Contracts
+
+Claude Code on the web, in the mobile app and in scheduled cloud sessions runs IDD inside a remote container. It is the
+same Claude Code runtime as a local session (see [`claude-code-tools.md`](claude-code-tools.md)) with another way to
+reach GitHub: GraphQL is blocked and REST works. This reference says what differs and how the skills keep their meaning
+there (#416, capability `cloud-session-runtime`).
+
+Each in-scope `SKILL.md` carries one runtime note that points here. `idd-all`'s own bash blocks, the contract of
+`references/spec-wrapper.md` and every script are written in REST already; in the other in-scope skills the agent applies
+the mapping below wherever the skill shows `gh` porcelain.
+
+## Detection
+
+Source `scripts/lib/cloud-session.sh`; Python code imports `scripts/lib/cloudsession.py`.
+
+| Signal | Meaning |
+|---|---|
+| `CLAUDE_CODE_REMOTE` is exactly `true` | cloud session (`idd_is_cloud_session` exits 0) |
+| `CLAUDE_CODE_SESSION_ATTENDED` is exactly `1` | a person is attending (`idd_cloud_interaction` prints `attended`) |
+| anything else, unset included | not cloud, or `unattended` |
+
+Unattended is the safe side: the questions of an attended run never time out, so a session nobody watches would wait
+forever. Never infer a cloud session from a GitHub error.
+
+## GitHub access in a cloud session
+
+| Works | Does not work |
+|---|---|
+| `gh api repos/{owner}/{repo}/…` (REST) for repositories attached to the session | GitHub GraphQL, so every `gh issue …`, `gh pr …`, `gh label list` and `gh repo view` (HTTP 403 `GitHub GraphQL is not available from Claude Code sessions; use the REST API`) |
+| `gh api user` | `gh auth status` (the session's `GH_TOKEN` is a placeholder; the proxy injects the credential) |
+| `git fetch`, and `git push` of a branch, for attached repositories | pushing a tag, `gh api search/…`, and repositories not attached to the session (HTTP 403 `GitHub access to this repository is not enabled for this session`) |
+
+## Porcelain to REST
+
+`R` is `OWNER/REPO`; `gh-rest.sh` stands for `bash "${CLAUDE_PLUGIN_ROOT}/scripts/lib/gh-rest.sh"` and `gh-egress.sh` for
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh"`. `gh-rest.sh` prints JSON with the field names and shapes of
+`gh … --json`, reads every page, and adds a `hint:` line when the cloud session refuses. Where a skill uses `--jq EXPR`
+or `-q EXPR`, pipe the output to `jq -r EXPR`. `gh api` prints the error body on stdout when a request fails: decide by
+its exit code, never by its output.
+
+| Porcelain in a skill | In a cloud session |
+|---|---|
+| `gh issue view N --repo R --json F` | `gh-rest.sh issue-view N --repo R --json F` — fields `number,title,state,body,url,createdAt,updatedAt,closedAt,author,labels,assignees,milestone,comments,id`; `comments` is every comment, not the oldest 100; for `repository`: `gh api repos/R/issues/N --jq .repository_url` |
+| `gh issue list --repo R --state S --label L --limit K --json F` | `gh-rest.sh issue-list --repo R --state S --label L --limit K --json F` — the same fields; pull requests are left out; `comments` costs one call per issue |
+| `gh issue list … --search "sort:updated-desc"` (`idd-list`) | `gh-rest.sh issue-list … --sort updated` (GitHub sorts before the limit cuts, #299); `--search "closed:>=DATE"` is `--closed-since DATE`. Any other `--search` needs the search API: unsupported, say so |
+| `gh issue create …` | `gh-egress.sh create …` with the same arguments |
+| `gh issue comment N …` | `gh-egress.sh comment N …` |
+| `gh issue edit N …` | `gh-egress.sh edit N …` |
+| `gh pr list --repo R --state S --head B --limit K --json F` | `gh-rest.sh pr-list --repo R --state S --head B --limit K --json F` — fields `number,title,body,state,url,createdAt,updatedAt,closedAt,mergedAt,headRefName,headRefOid,baseRefName,isDraft,author,mergeable,isCrossRepository`; `mergeable` costs one call per pull request; `--search` is unsupported |
+| `gh pr view P --repo R --json F` | `gh-rest.sh pr-view P --repo R --json F` — the fields of `pr-list`. `commits`: `gh api "repos/R/pulls/P/commits?per_page=100" --paginate`. `closingIssuesReferences` is GraphQL only: unsupported, the step that reads it prints its own "skipped" note |
+| `gh pr diff P --repo R` | `gh api repos/R/pulls/P -H "Accept: application/vnd.github.diff"` |
+| `gh pr checkout P --repo R` | `git fetch origin pull/P/head:pr-P && git checkout pr-P` |
+| `gh pr comment P …` | `gh-egress.sh comment P …` (a pull request takes issue comments by its number) |
+| `gh pr create --title T --body-file B --base D --head H` | `gh api repos/R/pulls -X POST -f title=T -f head=H -f base=D -F body=@B --jq .html_url` |
+| `gh pr edit P --body-file B` | `gh api repos/R/pulls/P -X PATCH -F body=@B` |
+| `gh repo view R --json F` | `gh-rest.sh repo-view --repo R --json F` — fields `nameWithOwner,defaultBranchRef,isFork,parent,visibility,isPrivate,url,viewerPermission` |
+| `gh label list --repo R` | `gh api "repos/R/labels?per_page=100" --paginate --jq '.[].name'` |
+| `gh label create NAME …` | `gh api repos/R/labels -X POST -f name=NAME -f color=… -f description=…` |
+| `gh issue close N --reason "not planned"`, only where the skill cleans up an issue it made itself | `gh api repos/R/issues/N -X PATCH -f state=closed -f state_reason=not_planned` |
+| `gh release view`, `gh release create`, `gh release upload` (attachments) | not verified in a cloud session; when one fails, say that the attachment was not uploaded |
+| `gh auth status` | `gh auth status \|\| gh api user --jq .login`: the first always fails in a cloud session, the second asks the API the run will use |
+
+Issue writes go through `scripts/gh-egress.sh`, cloud or not: it runs the privacy, mention and attestation gates, and its
+dispatch is REST everywhere. Never write an issue or a comment with a raw `gh api -X POST`.
+
+`gh-egress.sh` accepts a closed list of flags and refuses any other with exit 14, instead of dropping it:
+
+- `create`: `--repo --title --body --body-file --label --assignee --milestone`
+- `comment`: the issue (number or URL), `--repo --body --body-file`
+- `edit`: the issue, `--repo --title --body --body-file --add-label --remove-label --add-assignee --remove-assignee --milestone --remove-milestone`
+
+## `idd-all`
+
+- **PR path, always.** A commit that was not pushed is lost with the container. The interaction follows
+  `idd_cloud_interaction`; `--no-pr` is overridden with a notice; `--pr` is `(PR, unattended)` as anywhere. Spec:
+  `idd-pr-hitl-modes`.
+- **It stops at verified.** A cloud run behaves as if `--review` was given: it pushes, opens the pull request and says
+  that it never merges or closes. `close-stage.py init` records every cloud run as a `--review` run, and `run`,
+  `confirm-close` and `delete-branch` refuse on their own, so a lost flag cannot merge.
+- **Rest mode and `--in-chain` are refused** at Step 0.1, with what to do instead.
+- **Without ralph-loop** a `(PR, unattended)` run removes the branch it made and stops; it does not degrade to
+  direct-commit.
+- **Before it stops early**, the run pushes its branch (without a pull request), unless a finding is a security finding:
+  the commits may hold a secret, so a person looks first.
+- **The spec stage needs the `spectra` CLI (#480).** In a repository you can write to, every issue stops at the spec
+  preflight where `spectra` is missing, with the contract's message: after the diagnosis, before anything is
+  implemented. The desktop app that installs the command exists for macOS and Windows, so a Linux container does not
+  have it unless your setup script provides it. Spectra's npm package (`@kaochenlong/spxa`) runs on Linux and names the
+  command `spxa`, which IDD does not call; nobody has tried it under the name `spectra` with this plugin. A clone you
+  cannot write to needs no Spectra.
+
+### What a cloud run calls on GitHub, in order
+
+| Step | Call | How it reads or writes |
+|---|---|---|
+| 0.1 | `rest-queue.py args` | no GitHub call; refuses rest mode and `--in-chain` |
+| 0.3 | `gh auth status`, then `gh api user` | REST after the first fails |
+| 0.4 | issue state; `close-stage.py place` | `GET issues/N`; none |
+| 0.5 | none: the cloud rule comes before the fork and permission probes | — |
+| 0.5.1 | `check-existing-work.sh`; `close-stage.py reset` | `gh-rest.sh pr-list`, `repo-view`, `issue-view`, `GET issues/N/events`; none |
+| 0.5 branch | default branch, issue title | `GET repos/R`, `GET issues/N` |
+| 0.6 | default branch, only when it unwinds | `GET repos/R` |
+| 0.7 | default branch; `close-stage.py init` | `GET repos/R`; none |
+| 2 | sub-skill; actionability gate | mapping above; `GET issues/N/comments`, `GET issues/N` |
+| 3 | sub-skill; spec preflight, issue text, spec close-out | mapping above; `gh-rest.sh repo-view`, `GET issues/N`, `GET repos/R` |
+| 4 | type guard; `idd-verify`; `close-stage.py gate`, `next` | `GET issues/N/comments`; mapping above; `GET user`, `GET issues/N/comments` (whether the report is hidden is its `minimized` field); none |
+| 4.5 | repository facts; `idd-ci-gate.sh`; the record | `GET repos/R`; none; `gh-egress.sh comment` |
+| 5 | type guard, default branch; `git push`; `rest-review`, `gate`, `next`, `pr-check`; the pull request | `GET issues/N/comments`, `GET repos/R`; git; as in 4, `pr-check` uses git only; `GET user`, `GET pulls?head=`, `POST pulls` or `PATCH pulls/P` |
+| 5c | not entered; `run`, `confirm-close`, `delete-branch` refuse | none |
+| 6 | deferred records | `GET issues/N`, `GET issues/N/comments` |
+
+## Verify
+
+`idd-verify` runs Claude-only: there is no Codex credential or executable in the container. The cross-model leg is
+skipped before anything is dispatched (`codexEnabled: false`), codex-pro is not resolved, and the report says
+`Codex leg not run — cloud session (degraded: Claude-only)` in its engine line and under Process Gaps. `--engine codex`
+stops.
+
+## Unsupported in a cloud session
+
+These stop and say why. Run them from a local session.
+
+| Surface | Why | What the user sees |
+|---|---|---|
+| `idd-find`, `idd-ask` | GitHub's search API is blocked | the skill stops at its runtime note |
+| `idd-report`, `idd-discuss` | Discussions exist only in GraphQL | the runtime note; `discussions_api.py` refuses before any request |
+| `/idd-all` without an issue, `/idd-all rest` | reads the issues through GraphQL, merges and closes | `rest-queue.py args` answers `refuse` with the reason; its other subcommands exit 3 with it |
+| `/idd-all … --in-chain`, `idd-all-chain` | commits are not pushed and are lost | refused at Step 0.1 |
+| merge and close: `close-stage.py run`, `confirm-close`, `delete-branch`, `push` | a cloud run ends at verified | exit 3 and the reason |
+| `idd-issue --blocked-by` as a native relation | GraphQL mutation | GitHub's 403 is printed; the blockquote in the body is still written |
+| `--target` or a group issue in a repository that is not attached | the session is bound to its repositories | `hint: this cloud session cannot reach R; attach the repository …` |
+| the tags `idd-N-baseline` and `idd-N-verified` | the proxy refuses tag pushes | the graceful-skip warning of the step |
+| `idd-close`, `idd-comment`, `idd-edit`, `idd-config`, `idd-reorganize` | not ported: outside the `/idd-all` path | their porcelain fails with GitHub's 403; what they send through `gh-egress.sh` works |
+| attachments of a private repository (`process-attachments.sh download`), uploads (`gh release upload`) | they authenticate with `gh auth token`, a placeholder there | not verified; a failed download is recorded in the manifest and reported |
+
+## Status
+
+Checked in a cloud container (2026-10): GraphQL and `gh auth status` fail while REST works; `gh-rest.sh` reads an issue,
+a repository and pull requests, and gives the hint for a repository that is not attached; an issue comment was posted
+through `gh-egress.sh`'s REST dispatch; plugins installed in the user scope load after a restart; tag pushes are refused.
+Not checked: a session started from the setup script below, `/idd-all` from start to end in a cloud session, and
+whether the proxy passes the `permissions` of a repository and the `minimized` field of a comment on. A run stops with a reason when either is
+missing.
+
+## Setup script
+
+Plugins load when a session starts, so install them in the setup script of the cloud environment. The versions are those
+of `scripts/requirements-egress.txt`, written out because the script may run before the repository is checked out.
+
+```bash
+claude plugin marketplace add PsychQuant/issue-driven-development
+claude plugin marketplace add anthropics/claude-plugins-official
+claude plugin marketplace add PsychQuant/parallel-ai-agents
+claude plugin marketplace add PsychQuant/codex-pro
+claude plugin install issue-driven-dev@issue-driven-development
+claude plugin install ralph-loop@claude-plugins-official
+python3 -m pip install markdown-it-py==4.0.0 linkify-it-py==2.0.3 uc-micro-py==2.0.0
+```
+
+All four marketplaces are needed: `issue-driven-dev` declares superpowers, parallel-ai-agents and codex-pro as
+dependencies and does not load without them.

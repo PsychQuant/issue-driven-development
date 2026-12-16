@@ -37,11 +37,13 @@ FIX="$TMP/fix"; BIN="$TMP/bin"; mkdir -p "$FIX" "$BIN"
 cat > "$BIN/gh" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$GH_LOG"
-if [ "$1 $2" = "issue view" ]; then
-  n="$3"
-  [ -f "$FIX/$n.body" ] && cat "$FIX/$n.body"
-  exit 0
-fi
+case "$1 $2" in   # the body, read through REST (#416)
+  "api repos/"*/issues/*/comments) ;;
+  "api repos/"*/issues/*)
+    n="${2##*/}"
+    [ -f "$FIX/$n.body" ] && cat "$FIX/$n.body"
+    exit 0 ;;
+esac
 if [ "$1" = "api" ]; then
   n=$(printf '%s' "$2" | sed -E 's#.*/issues/([0-9]+)/comments#\1#')
   # what `--paginate --jq '[… | .body]'` prints: one JSON array per page
@@ -83,13 +85,13 @@ for sh in "${SHELLS[@]}"; do
     "- #77: 2 row(s) auto-deferred at /idd-clarify Step 4.8" "$OUT"
   assert_grep "$sh: the root's Layer V record is an action item" "- #77: 1 Layer V deferred record(s)" "$OUT"
   assert_grep "$sh: the root's choice default is an action item" "- #77: 1 choice default(s)" "$OUT"
-  assert_eq "$sh: the root's body was read once" "1" "$(grep -c '^issue view 77 ' "$TMP/gh.log" || true)"
+  assert_eq "$sh: the root's body was read once" "1" "$(grep -c '^api repos/acme/tool/issues/77 ' "$TMP/gh.log" || true)"
   assert_eq "$sh: nothing on stderr" "" "$(cat "$TMP/err")"
 
   # 2. a root with nothing deferred gives no items (the report stays quiet)
   OUT=$(run "$sh" 'N=60')
   assert_eq "$sh: a clean root gives no action items" "" "$OUT"
-  assert_eq "$sh: …but it WAS scanned" "1" "$(grep -c '^issue view 60 ' "$TMP/gh.log" || true)"
+  assert_eq "$sh: …but it WAS scanned" "1" "$(grep -c '^api repos/acme/tool/issues/60 ' "$TMP/gh.log" || true)"
 
   # 3. root plus manifest
   OUT=$(run "$sh" 'N=77; SPAWNED_ISSUES=("#91")')
@@ -99,7 +101,7 @@ for sh in "${SHELLS[@]}"; do
   # 4. the root is on the manifest too: scanned once, listed once
   OUT=$(run "$sh" 'N=77; SPAWNED_ISSUES=("#91" "77" "#77")')
   assert_eq "$sh: a root that is also on the manifest is listed once" "1" "$(count "$OUT" '^- #77: 2 row(s)')"
-  assert_eq "$sh: …and read once" "1" "$(grep -c '^issue view 77 ' "$TMP/gh.log" || true)"
+  assert_eq "$sh: …and read once" "1" "$(grep -c '^api repos/acme/tool/issues/77 ' "$TMP/gh.log" || true)"
   assert_eq "$sh: …and the other manifest entry is still listed" "1" "$(count "$OUT" '^- #91: 1 row(s)')"
 
   # 5. a caller that does set ROOT_N is obeyed

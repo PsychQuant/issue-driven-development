@@ -22,6 +22,7 @@ skill source tree；既有 `SKILL.md` 可以繼續使用 Claude-native tool cont
 - 不把 canonical `SKILL.md` 大量改寫成平台中立抽象語言。
 - 只有在具體 skill 證明無法透過 compatibility mapping 保留語意時，才可提案局部 fork。
 - Runtime 對照表見 [`references/claude-code-tools.md`](references/claude-code-tools.md) 與 [`references/codex-tools.md`](references/codex-tools.md)。
+- Claude Code 雲端 session 是同一個 runtime、不同的 GitHub 存取路徑：GraphQL 被封鎖，讀寫走 REST（#416）。script 讀 GitHub 用 `scripts/lib/gh-rest.sh`（close stage 與 rest mode 用 `lib/ghread.py`），issue 寫入用 `scripts/gh-egress.sh`，`idd-all` 自己的 bash 區塊直接寫 `gh api`；其他 skill 只加一行 runtime note，不改寫 porcelain。在 `/idd-all` 路徑上新增 GitHub 呼叫時，porcelain 或 GraphQL 會讓 cloud-session suite 失敗。對照與不支援清單見 [`references/claude-code-remote-tools.md`](references/claude-code-remote-tools.md)。
 
 ## 鐵律:Step 0 Bootstrap Stage Task List(v2.18.0+)
 

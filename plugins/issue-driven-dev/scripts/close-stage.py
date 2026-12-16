@@ -100,6 +100,11 @@ Subcommands
         looked at (also when one was kept or a deletion failed) or the run keeps
         its branch, 3 when there is nothing to act on (reason in the JSON), 64 usage.
 
+In a Claude Code cloud session (CLAUDE_CODE_REMOTE=true, #416) a run ends at verified: init records every run as with
+--review; run, confirm-close, delete-branch and push do nothing and say so (exit 3), and settle-merge does when a result
+is there that may record a merge. init, place, reset, gate, next, rest-review and pr-check work there over REST and git;
+gate reads whether the report is hidden from the comment REST returns, not from GraphQL.
+
 Fail closed throughout: anything that cannot be read or checked stops the
 stage. Nothing here asks a person; a stop is reported, not negotiated.
 
@@ -143,9 +148,10 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(HERE, "lib"))
+import cloudsession  # noqa: E402  scripts/lib/cloudsession.py — is this a Claude Code cloud session? (#416)
 import reststate  # noqa: E402  scripts/lib/reststate.py — what the state of a rest run is
 import workflows  # noqa: E402  scripts/lib/workflows.py — does a push to the default branch publish?
-from ghread import (CI_GATE_RESULTS, GH, GIT, SLEEP, TEST, Stop, gh_json, git, issue_comments, issue_view, iso,  # noqa: E402
+from ghread import (CI_GATE_RESULTS, GH, GIT, SLEEP, TEST, Stop, comment_hidden, gh_json, git, issue_comments, issue_view, iso,  # noqa: E402
                     local_ci, now, gh_paginated, origin_mismatch, parse_iso, run_cmd, session_login, ts, first_line)
 from intent import (check_intent, check_premise, check_issue_authors, check_meeting, check_others,  # noqa: E402
                     check_pr_people, issue_meta)
@@ -731,7 +737,7 @@ def write_record(a, cwd, root):
         "repo": a["--repo"], "issue": int(a["--issue"]), "path": a["--path"],
         "requested_path": a["--requested-path"], "interaction": a["--interaction"],
         "branch": a["--branch"], "default": a["--default"],
-        "review": a["--review"] == "yes", "in_chain": a["--in-chain"] == "yes",
+        "review": a["--review"] == "yes" or cloudsession.is_cloud(), "in_chain": a["--in-chain"] == "yes",
         # the rest run of this issue, or none: run stops when that run can no longer be found
         "rest_root": root,
         "verify_stop": None if a["--stop"] == "none" else a["--stop"], "rounds": [], "attempts": [], "last_gate": None,
@@ -747,6 +753,9 @@ def write_record(a, cwd, root):
         return 3
     if os.path.exists(rpath) and removable(cwd, a["--issue"], a.get("--rest-token")):
         os.unlink(rpath)
+    if cloudsession.is_cloud() and a["--review"] == "no":   # #416: whatever the caller passed, so that a lost flag cannot merge
+        print("close-stage: cloud session — the run is recorded as with --review: it stops at verified and never merges or "
+              "closes", file=sys.stderr)
     print(spath)
     return 0
 
@@ -868,6 +877,9 @@ def cmd_push(argv):
     pr = [a.get(k) for k in ("--base", "--pr-title-file", "--pr-body-file")]
     if any(pr) and not all(pr):
         return usage("push: --base, --pr-title-file and --pr-body-file are given together, or not at all")
+    if cloudsession.is_cloud():
+        print(f"close-stage: {cloudsession.NO_REST} — not pushing", file=sys.stderr)
+        return 3
     n, branch = int(a["--issue"]), a["--branch"]
     if not (token_given(a.get("--rest-token")) and reststate.TOKEN_RE.match(a["--rest-token"])):
         # the writer of a rest run only: a run that names an issue pushes with git push (r17 #4). The option left out is
@@ -1057,10 +1069,7 @@ def judge_report(repo, n, sha, base, since):
         return 2, dict(named, status="unparseable", reason="the verify report was edited after it was posted — run verify again")
     if not report.get("node_id"):
         return 2, dict(named, status="unparseable", reason="could not tell whether the verify report is hidden (no node id)")
-    q = "query($id:ID!){node(id:$id){... on IssueComment{isMinimized}}}"
-    node = (gh_json(["api", "graphql", "-f", f"query={q}", "-f", f"id={report['node_id']}"],
-                    "whether the verify report is hidden").get("data") or {}).get("node") or {}
-    if node.get("isMinimized"):
+    if comment_hidden(report):
         return 2, dict(named, status="unparseable", reason="the verify report is hidden on GitHub — a person set it aside")
     html = report.get("body_html")
     if not html:
@@ -1954,6 +1963,9 @@ def cmd_run(argv):
         assert math.isfinite(timeout) and math.isfinite(grace) and timeout >= 0 and grace >= 0
     except (ValueError, AssertionError):
         return usage("--ci-timeout and --ci-grace are non-negative seconds")
+    if cloudsession.is_cloud():   # #416: before anything is read or written, whatever the run state says
+        print(json.dumps({"status": "stopped", "reason": cloudsession.NO_MERGE, "interaction": "unknown"}, ensure_ascii=False))
+        return 3
     cwd, repo, n = os.path.realpath(a["--cwd"]), a["--repo"], a["--issue"]
     rec = the_record(cwd, int(n))
     root = rec.get("rest_root") if rec else None
@@ -2143,6 +2155,8 @@ def cmd_settle(argv):
         print(json.dumps(dict(more, status=status), ensure_ascii=False))
         return exit_code
 
+    if cloudsession.is_cloud() and result_kind(cwd, n)[0] not in ("none", "other"):   # #416: a merge is not closed from here
+        return answer("unsettled", 3, reason=f"the result here may record a merge, and {cloudsession.NO_MERGE}")
     try:
         root = lock_root_of(cwd, int(n))
         with (rest_lock(root) if root else contextlib.nullcontext()):
@@ -2202,6 +2216,9 @@ def cmd_confirm(argv):
     a = parse(argv, {"--cwd": "value", "--repo": "value", "--issue": "value"})
     if a is None or not common_ok(a):
         return usage("confirm-close needs --cwd --repo --issue")
+    if cloudsession.is_cloud():   # #416
+        print(json.dumps({"status": "not_confirmed", "reason": cloudsession.NO_MERGE}, ensure_ascii=False))
+        return 3
     cwd, repo, n = a["--cwd"], a["--repo"], a["--issue"]
     try:
         try:
@@ -2409,6 +2426,9 @@ def cmd_delete_branch(argv):
     a = parse(argv, {"--cwd": "value", "--repo": "value", "--issue": "value"})
     if a is None or not common_ok(a):
         return usage("delete-branch needs --cwd <dir> --repo owner/repo --issue <digits>")
+    if cloudsession.is_cloud():   # #416
+        print(json.dumps({"status": "skipped", "reason": f"{cloudsession.NO_MERGE}; no branch is deleted"}, ensure_ascii=False))
+        return 3
     cwd, repo, n = os.path.realpath(a["--cwd"]), a["--repo"], a["--issue"]
     try:
         try:
