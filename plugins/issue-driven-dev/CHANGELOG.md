@@ -59,6 +59,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   This change does not reach `/idd-all #N`, which does not go through `start`: there the `git config` commands of the
   session still read and write the file `GIT_CONFIG` names.
 
+- **A rest run no longer pushes an issue it has finished with, and no longer takes a state it cannot look at for a run
+  that ended (#669).** `close-stage.py push` checked the token and the directory but not whether the work was still
+  going on: after `record` or `stop` it still pushed the branch and opened the pull request. It now exits 3 then.
+  When the state folder of a run could not be searched, commands without a token went on as after a run that ended,
+  and could write in a directory that run still held; they are refused now. `push` without `--rest-token`
+  exits 4, as with `none`.
+
+- **A merge whose session stopped before it closed the issue can be closed by the session that takes the run over, and a
+  run that names its issue no longer goes on with the flags of an earlier call (#668).** The result of a merge recorded
+  who was given the close, not whether it happened, so after a take-over nobody closed the issue. The new
+  `close-stage.py settle-merge` settles what an earlier close stage left and merges nothing; it hands the close to the
+  session that holds the token of the run when the issue is still open on GitHub. Before a take-over a person still makes
+  sure that the earlier session has stopped. Step 0.7 of `/idd-all` runs it after an `init` that kept an earlier run
+  (exit 3), in rest mode with the token of the run, and then records its own run; it stops when the earlier record cannot be replaced. A branch that either call
+  asked to keep is kept.
+
+- **A rest run no longer implements an issue whose diagnosis asks a person something (#666).** Whether an issue waits for
+  a person was read only before it was handed out; a question its diagnosis wrote into the body was implemented on a
+  guess, pushed and opened as a pull request, and only the merge was stopped. `rest-queue.py recheck` now reads the issue
+  again between the diagnosis and the implementation; an open question records the issue as stopped with the question,
+  and the run goes on with the next one. `/idd-all #N` is not changed.
+
+- **A rest run no longer implements an issue whose premise is gone (#673).** `/idd-diagnose` now judges whether the
+  premise of an issue still holds, on a six-point scale with its evidence, and writes it into the Diagnosis
+  (`### Premise`). `/idd-all` without an issue implements only an issue with a score of 1 to 3; one that scores higher,
+  or whose Diagnosis does not say, is recorded with the reason and listed in the report for a person to decide. The close stage looks at the score again
+  before it merges an issue of such a run.
+  `/idd-all #N` goes on whatever the score is.
+
+- **`close-stage.py init` exits 4, not 3, when it is given no token and the lock of the rest run that made the directory
+  cannot be opened (#681).** A session that had lost its variables took the 3 for "no run state" and went on in the
+  directory of a run that had not ended; it now ends, as it already did when the lock was held.
+
 ## [6.0.0] - 2026-12-07
 
 Ships #478 (BREAKING).

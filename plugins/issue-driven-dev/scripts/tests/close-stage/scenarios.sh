@@ -378,6 +378,13 @@ run_stage; merged_case "Proposed Corrections answered by a later Decision commen
 # r7 #15: a subheading inside the section does not end it.
 pr_scenario corrections-sub; diag_fixture diag-corrections-sub; run_stage
 merged_case "Proposed Corrections whose table stands under a subheading"; corr "under a subheading" 1
+set_premise() { # line — the Diagnosis (comment 0) gets a ### Premise section with that line; '' takes the section away
+  python3 - "$S/gh/comments.json" "$1" <<'EOF'
+import json, sys
+cs = json.load(open(sys.argv[1])); cs[0]["body"] = cs[0]["body"].split("\n### Premise\n")[0] + (f"\n### Premise\n{sys.argv[2]}\n" if sys.argv[2] else "")
+json.dump(cs, open(sys.argv[1], "w"))
+EOF
+}
 set_tier() { python3 - "$S/gh/comments.json" "$1" <<'EOF'
 import json, sys
 cs = json.load(open(sys.argv[1])); cs[0]["body"] = cs[0]["body"].replace("### Complexity\nSimple", "### Complexity\n" + sys.argv[2])
@@ -386,6 +393,8 @@ EOF
 }
 # Decision of 2026-11-10 (#392 comment 6761899504): the tier does not decide the merge (spec Example "result by tier and
 # interaction"). An unreadable tier still stops.
+pr_scenario named-premise-6; set_premise "- **Premise**: 6 — gone"; run_stage
+merged_case "a run that names the issue, whose premise scores 6"
 pr_scenario simple-unattended; run_stage; merged_case "Simple tier in an unattended run"
 pr_scenario plan-unattended; set_tier Plan; run_stage; merged_case "Plan tier in an unattended run"
 pr_scenario spectra-unattended; set_tier "Spectra（decision-heavy）"; run_stage; merged_case "Spectra tier in an unattended run"
@@ -2854,6 +2863,7 @@ json.dump({"version": 7, "repo": "o/r", "path": "PR", "default": "main", "origin
           open(f"{root}/.claude/.idd/state/idd-all-rest.json", "w"))
 json.dump({"mark": "m" * 32}, open(f"{d}/.git/idd-rest-mark", "w"))
 REST_PY
+  set_premise "- **Premise**: 1 — src/thing.py still does it"
   python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x \
     --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$RR" --rest-token "$RTOKEN" > /dev/null
 }
@@ -2867,6 +2877,31 @@ rest_stage() { # [token] → OUT, RC of close-stage.py run in the directory of #
 retoken() { python3 -c 'import hashlib,json,sys; p=sys.argv[1]; s=json.load(open(p)); s["token_digest"]=hashlib.sha256(sys.argv[2].encode()).hexdigest(); json.dump(s, open(p,"w"))' "$RR/.claude/.idd/state/idd-all-rest.json" "$1"; }
 rest_scenario rest-happy; rest_stage
 assert_eq "rest: with the token of the run, the issue is merged" "merged" "$(printf '%s' "$OUT" | field status)"
+# spec-example: idd-all-rest / a rest run does not merge an issue whose premise is gone
+premise_row() { # score — not a `for` at the start of a line: run_parallel.py would begin a block of its own there
+  rest_scenario "rest-premise-$1"; set_premise "- **Premise**: $1 — src/thing.py was looked at"; rest_stage
+  if [ "$1" -le 3 ]; then assert_eq "rest: the premise of the issue scores $1: merged" "merged" "$(printf '%s' "$OUT" | field status)"
+  else stop_case "rest: the premise of the issue scores $1" "may no longer hold ($1 of 6"; fi
+}
+premise_row 3; premise_row 4; premise_row 6
+rest_scenario rest-premise-meanwhile   # the Diagnosis says 5 from the second read of the comments on: after the CI wait
+cp -p "$FAKE" "$S/late-gh"
+python3 - "$S/late-gh" "$S/gh/comments.json" "$S/reads" "$FAKE" <<'LATE_PY'
+import sys
+gh, comments, reads, fake = sys.argv[1:5]
+open(gh, "w").write("#!/usr/bin/env python3\nimport json, os, sys\n"
+    f"if any(a.startswith('repos/') and '/issues/7/comments' in a for a in sys.argv[1:]):\n"
+    f"    n = int(open({reads!r}).read()) if os.path.exists({reads!r}) else 0\n"
+    f"    open({reads!r}, 'w').write(str(n + 1))\n"
+    f"    if os.environ.get('LATE') and n >= int(os.environ['LATE']):\n"
+    f"        cs = json.load(open({comments!r})); cs[0]['body'] = cs[0]['body'].replace('**Premise**: 1', '**Premise**: 5'); json.dump(cs, open({comments!r}, 'w'))\n"
+    f"os.execv(sys.executable, [sys.executable, {fake!r}, *sys.argv[1:]])\n")
+LATE_PY
+IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "$(base_of "$SHA")" --rest-token "$RTOKEN" >/dev/null 2>&1
+OUT=$(LATE=2 IDD_GH="$S/late-gh" FAKE_GH_DIR="$S/gh" python3 "$CS" run --cwd "$C" --repo $REPO --issue $N --ci-timeout 0.5 --ci-grace 0 --rest-token "$RTOKEN" 2>"$S/err"); RC=$?
+stop_case "rest: the Diagnosis says the premise is gone after the CI wait" "may no longer hold (5 of 6"
+rest_scenario rest-premise-none; set_premise ""; rest_stage
+stop_case "rest: the Diagnosis says nothing of the premise" "does not say whether the premise"
 rest_scenario rest-no-token; rest_stage -
 stop_case "rest: without --rest-token" "no token of the rest run was given"
 rest_scenario rest-other-token; retoken "$OTHER"; rest_stage
@@ -3021,7 +3056,73 @@ init_state PR 2> "$S/init.err"
 assert_exit "a result that may record a merge: init writes no run state and exits 3 (r17 #2)" 3 "$?"
 require "a result that may record a merge: init keeps it" cmp -s "$S/res-before.json" "$C/.claude/.idd/state/idd-all-result-7.json"
 assert_true "a result that may record a merge: and the run it goes with is as it was" 'cmp -s "$S/run-before.json" "$C/.claude/.idd/state/idd-all-run-7.json"'
-assert_grep "a result that may record a merge: init says to settle it with run first" "settle it first: run close-stage.py run here" "$(cat "$S/init.err")"
+assert_grep "a result that may record a merge: init says to settle it first" "settle it first: run close-stage.py settle-merge here" "$(cat "$S/init.err")"
+settle_case() { # → the exit code|the status|closes
+  local out rc; out=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" settle-merge --cwd "$C" --repo o/r --issue $N "$@" 2> "$S/err"); rc=$?
+  printf '%s|%s|%s' "$rc" "$(printf '%s' "$out" | field status)" "$(printf '%s' "$out" | field closes)"
+  [ "$(calls_with '"pr", "merge"')" = 0 ] || printf '|A MERGE WAS ASKED FOR'   # no row of the Example merges anything
+}
+pending_result() { python3 -c 'import json,sys; json.dump({"status":"merge-unconfirmed","merge_attempted":True,"pr":9,"verified_sha":sys.argv[2],"run_id":"0"*16,"repo":"o/r","issue":7},open(sys.argv[1],"w"))' "$C/.claude/.idd/state/idd-all-result-7.json" "$SHA"; }
+left_of_7() { ls "$C/.claude/.idd/state" | grep -E '^idd-all-(run|result)-7.json$' | tr '\n' ' '; }
+# spec-example: idd-all-rest / an earlier close stage is settled without a merge
+pr_scenario settle-open; pending_result
+assert_eq "settle-merge: the pull request is open: not-merged" "0|not-merged|<missing>" "$(settle_case)"
+assert_eq "settle-merge: and the result and the run it goes with are removed" "" "$(left_of_7)"
+assert_true "settle-merge: and nothing was merged" '! grep -q "\"merge\"" "$S/gh/calls.log"'
+init_state PR > /dev/null 2>&1; assert_exit "settle-merge: init then records the run of this call" 0 "$?"
+merged_earlier() { printf '{"state":"MERGED","mergeCommit":{"oid":"%s"},"mergedAt":"2026-12-07T00:00:00Z","headRefOid":"%s"}\n' "$(printf 'b%.0s' $(seq 1 40))" "$SHA" > "$S/gh/earlier-pr.json"; }
+pr_scenario settle-merged; pending_result; merged_earlier
+assert_eq "settle-merge: the pull request is merged at the verified commit: merged, closes true" "0|merged|True" "$(settle_case)"
+assert_eq "settle-merge: and the result says merged" "merged" "$(field status < "$C/.claude/.idd/state/idd-all-result-7.json")"
+assert_eq "settle-merge: without --merged-branch the record of the run is as it was" "delete" "$(field merged_branch < "$C/.claude/.idd/state/idd-all-run-7.json")"
+pr_scenario settle-keep; pending_result; merged_earlier
+assert_eq "settle-merge: merged, and this call keeps the branch (--merged-branch keep)" "0|merged|True|keep" "$(settle_case --merged-branch keep)|$(field merged_branch < "$C/.claude/.idd/state/idd-all-run-7.json")"
+python3 -c 'import json,sys; p=sys.argv[1]; s=json.load(open(p)); s["merged_branch"]="delete"; json.dump(s,open(p,"w"))' "$C/.claude/.idd/state/idd-all-run-7.json"
+assert_eq "settle-merge: again, over the merged result this call was answered before: the branch is kept too" "0|merged|True|keep" "$(settle_case --merged-branch keep)|$(field merged_branch < "$C/.claude/.idd/state/idd-all-run-7.json")"
+pr_scenario settle-raced; pending_result   # another close stage confirms the merge while settle-merge reads the pull request
+cp -p "$FAKE" "$S/racing-gh"   # the copy can be executed; its content is replaced
+python3 - "$S/racing-gh" "$C/.claude/.idd/state/idd-all-result-7.json" "$FAKE" <<'RACE_PY'
+import sys
+gh, result, fake = sys.argv[1:4]
+open(gh, "w").write("#!/usr/bin/env python3\nimport os, sys\n"
+                    f"open({result!r}, 'w').write('{{\"status\": \"merged\", \"pr\": 9}}')\n"
+                    f"os.execv(sys.executable, [sys.executable, {fake!r}, *sys.argv[1:]])\n")
+RACE_PY
+OUT=$(IDD_GH="$S/racing-gh" FAKE_GH_DIR="$S/gh" python3 "$CS" settle-merge --cwd "$C" --repo o/r --issue $N 2> "$S/err"); RC=$?
+assert_eq "settle-merge: and that case asked for no merge" "0" "$(calls_with '"pr", "merge"')"
+assert_eq "settle-merge: a result written while the pull request was read is not removed, nor its run" "3|unsettled|merged|idd-all-result-7.json idd-all-run-7.json " "$RC|$(printf '%s' "$OUT" | field status)|$(field status < "$C/.claude/.idd/state/idd-all-result-7.json")|$(left_of_7)"
+pr_scenario settle-raced-merged; pending_result; merged_earlier   # another command writes another run meanwhile (the fake gh does it), and GitHub says merged
+cp -p "$FAKE" "$S/racing-gh"
+python3 - "$S/racing-gh" "$C/.claude/.idd/state/idd-all-run-7.json" "$FAKE" <<'RACE_PY'
+import sys
+gh, run, fake = sys.argv[1:4]
+open(gh, "w").write("#!/usr/bin/env python3\nimport json, os, sys\n"
+                    f"s = json.load(open({run!r})); s['run_id'] = 'f' * 16; json.dump(s, open({run!r}, 'w'))\n"
+                    f"os.execv(sys.executable, [sys.executable, {fake!r}, *sys.argv[1:]])\n")
+RACE_PY
+OUT=$(IDD_GH="$S/racing-gh" FAKE_GH_DIR="$S/gh" python3 "$CS" settle-merge --cwd "$C" --repo o/r --issue $N --merged-branch keep 2> "$S/err"); RC=$?
+assert_eq "settle-merge: and that case asked for no merge either" "0" "$(calls_with '"pr", "merge"')"
+assert_eq "settle-merge: a run recorded while the pull request was read is not written over, nor is the result" "3|unsettled|merge-unconfirmed|ffffffffffffffff|delete" \
+  "$RC|$(printf '%s' "$OUT" | field status)|$(field status < "$C/.claude/.idd/state/idd-all-result-7.json")|$(field run_id < "$C/.claude/.idd/state/idd-all-run-7.json")|$(field merged_branch < "$C/.claude/.idd/state/idd-all-run-7.json")"
+pr_scenario run-raced; pending_result; merged_earlier   # run reads the PR as merged while another command replaces the result
+cp -p "$FAKE" "$S/racing-gh"
+python3 - "$S/racing-gh" "$C/.claude/.idd/state/idd-all-result-7.json" "$FAKE" <<'RACE_PY'
+import sys
+gh, result, fake = sys.argv[1:4]
+open(gh, "w").write("#!/usr/bin/env python3\nimport os, sys\n"
+                    f"open({result!r}, 'w').write('{{\"status\": \"merged\", \"pr\": 9, \"answered_to\": \"x\"}}')\n"
+                    f"os.execv(sys.executable, [sys.executable, {fake!r}, *sys.argv[1:]])\n")
+RACE_PY
+OUT=$(IDD_GH="$S/racing-gh" FAKE_GH_DIR="$S/gh" python3 "$CS" run --cwd "$C" --repo o/r --issue $N --ci-timeout 0.5 --ci-grace 0 2> "$S/err"); RC=$?
+assert_eq "run: a result written while it read the pull request is kept, and run stops without a merge" "3|merge-unconfirmed|x|0" \
+  "$RC|$(printf '%s' "$OUT" | field status)|$(field answered_to < "$C/.claude/.idd/state/idd-all-result-7.json")|$(calls_with '"pr", "merge"')"
+pr_scenario settle-unread; pending_result; cp "$C/.claude/.idd/state/idd-all-result-7.json" "$S/res-before.json"; echo 1 > "$S/gh/earlier-pr.rc"
+assert_eq "settle-merge: the pull request cannot be read: unsettled, exit 3" "3|unsettled|<missing>" "$(settle_case)"
+assert_true "settle-merge: and the result and the run are kept" 'cmp -s "$S/res-before.json" "$C/.claude/.idd/state/idd-all-result-7.json" && [ -f "$C/.claude/.idd/state/idd-all-run-7.json" ]'
+pr_scenario settle-none
+assert_eq "settle-merge: no result: none" "0|none|<missing>" "$(settle_case)"
+assert_eq "settle-merge: no result: and no pull request is read" "0" "$(calls_with '"pr", "view"')"
+assert_eq "settle-merge: and the run is kept" "idd-all-run-7.json " "$(left_of_7)"
 pr_scenario kept-reset-unreadable; printf 'not json' > "$C/.claude/.idd/state/idd-all-result-7.json"
 python3 "$CS" reset --cwd "$C" --issue $N > /dev/null 2>&1
 assert_eq "a result that cannot be read: reset keeps it" "not json" "$(cat "$C/.claude/.idd/state/idd-all-result-7.json" 2> /dev/null)"
