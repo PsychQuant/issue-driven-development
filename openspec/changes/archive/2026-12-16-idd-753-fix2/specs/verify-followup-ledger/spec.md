@@ -1,0 +1,260 @@
+## MODIFIED Requirements
+
+### Requirement: The ledger comment carries its data on the first line
+
+A ledger comment SHALL begin with a single line of the form `<!-- idd:followup-ledger v1 <JSON> -->`, where the JSON object holds a `rounds` list and a `rows` list. The second line SHALL be the heading `### Follow-up Findings Filed`, with no version and no issue number in it. Below the heading the comment SHALL hold a table with the columns `ID`, `Severity`, `Finding`, `Issue`, `First`, `Last`, `Note`, one line that names the report of every round, and the audit lines of the latest round only. `followup-ledger.py` SHALL read the rows from the JSON on the first line and SHALL NOT read them from the table. In the JSON the characters `<`, `>`, `&` and `@` SHALL be written as `\u003c`, `\u003e`, `\u0026` and `\u0040`. In the `Finding` column a `|` SHALL be written as `\|`, an `@` SHALL be written as the full-width `＠` so that GitHub reads no mention in it, a line break SHALL be replaced by a space, and a title longer than 120 characters SHALL be cut at 120 characters and followed by `…`. The `Note` column SHALL show a reason whole, with the same replacements and no cut.
+
+The audit lines of the latest round SHALL use the literals of `references/ic-r011-checkpoint.md` section 4.2. The lines are derived from the rows: a row whose first round is the latest round is new in that round, and a row whose last round is the latest round and whose first round is earlier was matched in it. When the latest round added no row and filed no issue for an existing row the lines SHALL include `(none surfaced)`. When the latest round matched one or more existing rows the lines SHALL include one line `Already tracked: ` followed by each matched row as `F<n> (#<issue>)`, separated by `, `; a matched row without an issue is written as `F<n>`.
+
+#### Scenario: A ledger with two rows is rendered
+
+- **WHEN** `followup-ledger.py apply` writes a ledger that holds two rows after its second round
+- **THEN** the first line of the output is the marker with the JSON, the second line is the heading, and the table has one line for each row
+
+##### Example: two rows after the second round
+
+- **GIVEN** a ledger with row `F1` (issue 778, first round 1) from report 7717807400
+- **WHEN** `apply` runs with `--report-id 7724000001` and decisions `{"matched": ["F1"], "new": [{"severity": "LOW", "title": "retry | loop", "issue": 801, "outcome": "filed"}], "bypass": null}`
+- **THEN** the output holds the table lines `| F1 | — | <title of F1> | #778 | R1 | R2 |  |` and `| F2 | LOW | retry \| loop | #801 | R2 | R2 |  |`, the line `Filed: #801`, and the line `Already tracked: F1 (#778)`
+
+##### Example: a title that would end the comment early
+
+- **GIVEN** a new finding whose title is `drop --> and <b>`
+- **WHEN** `apply` writes the ledger
+- **THEN** the first line of the output contains `\u003e` and `\u003c`, contains exactly one `-->`, and `read` on that output returns the title `drop --> and <b>`
+
+##### Example: a title that looks like a mention
+
+- **GIVEN** a new finding whose title is ``uses `@State` and @MainActor``
+- **WHEN** `apply` writes the ledger and the file is passed to `gh-egress.sh comment` and to `gh-egress.sh edit-comment` without `--mention-attested`
+- **THEN** both calls reach `gh`, the file holds no `@`, and `read` on it returns the title unchanged
+
+---
+### Requirement: The current ledger is the newest marked comment by an account with write access
+
+`followup-ledger.py read` SHALL treat a comment as a ledger only when its first non-empty line begins with `<!-- idd:followup-ledger v1 ` and its `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR`. Among those comments the one created last SHALL be the current ledger. With no such comment `read` SHALL print status `none` and exit 0. `read` SHALL NOT need the login of the session to return the rows and `legacy`: when the login cannot be found it SHALL print them as usual, with `editable` as `null` and the cause in `reason`, and exit with the code the ledger alone decides. `apply`, which chooses between `create` and `edit`, SHALL print status `error` and exit 3 when the login cannot be found. When the JSON on the first line of the current ledger cannot be parsed or does not hold the `rounds` and `rows` lists, `read` SHALL print status `error` with a reason and exit 3, and SHALL NOT fall back to an older ledger.
+
+#### Scenario: Marked comments from several authors
+
+- **WHEN** an issue holds marked comments from accounts with and without write access
+- **THEN** `read` returns the newest one whose author has write access and ignores the others
+
+##### Example: which comment is the current ledger
+
+| Comments on the issue (oldest first) | status | comment_id |
+| --- | --- | --- |
+| marker on line 1, association `NONE` | none | null |
+| marker quoted on line 5 of a comment by `OWNER` | none | null |
+| id 10 marked by `OWNER`; id 20 marked by `COLLABORATOR` | found | 20 |
+| id 10 marked by `OWNER`; id 20 marked by `CONTRIBUTOR` | found | 10 |
+| id 10 marked by `OWNER` with valid JSON; id 20 marked by `OWNER` with `{not json` | error | 20 |
+
+---
+### Requirement: Issues filed in comments without the marker are imported
+
+On every `apply`, `followup-ledger.py` SHALL read the comments whose `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR`, whose first non-empty line begins with `### Follow-up Findings Filed`, and in which no line begins with the marker. It SHALL read only the lines between that heading and the next heading line (up to three spaces, one to six `#`, then whitespace or the end of the line), and SHALL skip the lines inside a fenced code block: a block opened by three or more backticks or tildes, indented by up to three spaces, ends only at a line of the same character, at least as many of them, and nothing else. From a line that begins with `Filed: ` (after leading whitespace and a `- ` list marker) it SHALL take only the numbers of the list `#<number>, #<number>…` that follows directly, and SHALL NOT take a number that appears later on the line. From a line that begins with `Skipped: (b)` or `Skipped: (c)` it SHALL take the number after `filed as #`. Imported rows are added in ascending order of issue number, before the new rows of the round. For each number that is not the issue of a row it SHALL add one row with that issue, first and last round 0, and the title given for that number in the `--titles` file, or an empty title when the file is absent or does not hold the number. It SHALL list the added numbers in the result's `imported`. A row with first round 0 is shown in the table with `earlier` in the `First` and `Last` columns until a round matches it. `followup-ledger.py` SHALL NOT produce an edit of a comment without the marker.
+
+An imported row gets its identifier during `apply`, so a finding that matches an issue listed in `legacy` cannot be named in `matched`. It is given as an entry of `new` with that issue number and the outcome `filed`. `apply` SHALL then set the last round of the imported row to the current round, SHALL keep its first round 0 and its title, and SHALL NOT list it in `assigned`.
+
+#### Scenario: The first round after upgrading
+
+- **WHEN** an issue holds one comment without the marker that filed three issues, and no ledger
+- **THEN** `apply` writes a ledger whose rows include those three issues, with action `create`
+
+##### Example: an unmarked comment is imported once
+
+- **GIVEN** a comment by `OWNER` whose lines are `### Follow-up Findings Filed`, `Filed: #778, #779` and `Skipped: (b) infeasible — filed as #790 with parking-lot label`, and a comment by an account with association `NONE` whose lines are `### Follow-up Findings Filed` and `Filed: #999`
+- **WHEN** `apply` runs with a `--titles` file `{"778": "cache key"}` and then runs again for a second report on its own output
+- **THEN** the first result's `imported` is `[778, 779, 790]`, row `F1` has the title `cache key`, rows `F2` and `F3` have an empty title, no row has issue 999, and the second result's `imported` is `[]`
+
+##### Example: a finding that matches an imported issue
+
+- **GIVEN** no ledger, and a comment by `OWNER` without the marker whose lines are `### Follow-up Findings Filed` and `Filed: #778, #779`
+- **WHEN** `apply` runs with a `--titles` file `{"778": "cache key"}` and decisions `{"matched": [], "new": [{"severity": "LOW", "title": "key collision", "issue": 778, "outcome": "filed"}], "bypass": null}`
+- **THEN** `imported` is `[778, 779]`, `assigned` is `[]`, the table holds the line `| F1 | — | cache key | #778 | earlier | R1 |  |`, and the audit lines are exactly `(none surfaced)` and `Already tracked: F1 (#778)`
+
+##### Example: only the lines of the section are imported
+
+- **GIVEN** three comments by `OWNER` that begin with `### Follow-up Findings Filed`: one with `Filed: #778`, then a heading `### Format example`, a fenced block holding `Filed: #999`, and `Filed: #998`; one with a fenced block holding `Filed: #997` followed by `Filed: #779`; and one whose second line begins with the marker, followed by `Filed: #996`
+- **WHEN** `read` runs
+- **THEN** `legacy` is `[778, 779]`
+
+##### Example: a code block, an indented heading and a number in the text
+
+- **GIVEN** a comment by `OWNER` that begins with `### Follow-up Findings Filed`, then a block opened by four backticks that holds a line of three backticks and `Filed: #995` and is closed by four backticks, then a block opened by three backticks that holds a line `~~~` and `Filed: #994`, then a line `  ### Indented heading` and `Filed: #993`; and a second comment with the lines `Filed: #801 — retry loop (see #42)`, `Filed: #802, #803 (via legacy 3-option ask)`, `Filed #804` and `Skipped: (b) infeasible — filed as #805 with parking-lot label, like #43`
+- **WHEN** `read` runs on each
+- **THEN** `legacy` is `[]` for the first and `[801, 802, 803, 805]` for the second
+
+---
+### Requirement: idd-verify consults the ledgers before it files a follow-up issue
+
+In Step 5b `idd-verify` SHALL run `followup-ledger.py read` for every verified issue before it files any follow-up issue, and SHALL decide which verified issue each finding belongs to before it files any. The coordinator SHALL compare each finding classified `Follow-up` with the rows of all those ledgers and with the issues listed in `legacy`. A finding that the coordinator judges to be the same defect as an existing row that has an issue, or as an issue listed in `legacy`, SHALL be recorded as matched and SHALL NOT be filed again; a finding that matches a row without an issue SHALL go through the IC_R011 checkpoint like a new finding, and SHALL be written to `filed` with the id of that row when the checkpoint files it and to `matched` when it does not; when several findings of one round match the same row without an issue, only the first SHALL go through the checkpoint and the others SHALL be written to `matched`; a match with an issue listed in `legacy` SHALL be written to the ledger of the verified issue whose `legacy` lists it; when the coordinator is not sure, the finding SHALL be treated as new. A new finding goes through the IC_R011 checkpoint unchanged. Each finding SHALL be one entry: `idd-verify` SHALL NOT merge several findings of a round into one before it files them. A row that the round's report judges not valid SHALL be written to `refuted`. Every finding classified `Follow-up` SHALL get a row: a finding whose filing was refused or failed SHALL be written to `new` with the outcome `not-filed` and, as its reason, the line the command printed, on one line and cut to 200 characters; this applies to a finding that has no row yet, and a finding that matches a row without an issue and is again not filed SHALL be written to `matched`, never to `new`; and when a bypass skips the round as a whole each finding SHALL be written to `new` with the outcome `skipped-a` and a reason. `idd-verify` SHALL NOT post a comment on a follow-up issue to say that its finding appeared again.
+
+When several issues share one report, a new row SHALL be written to the ledger of the issue whose section of the report holds the finding, and a finding that belongs to no section SHALL be written to the ledger of the verified issue with the lowest number, compared as integers. Each finding SHALL be written to exactly one ledger.
+
+When a round has no finding classified `Follow-up`, `idd-verify` SHALL still run `apply` for a verified issue that has a ledger or a non-empty `legacy`, and SHALL post no follow-up comment on a verified issue that has neither. That is the one case in which a verified issue gets no ledger: an empty ledger is not created.
+
+#### Scenario: The second round repeats a finding of the first
+
+- **WHEN** the second verify round of an issue reports a finding that the coordinator judges to be the same as row `F1` of the issue's ledger
+- **THEN** no issue is filed for it, the ledger is rewritten with the last round of `F1` set to 2, and the issue of `F1` receives no comment
+
+##### Example: Step 5b names the ledger steps in order
+
+- **GIVEN** the text of Step 5b in `skills/idd-verify/SKILL.md`
+- **WHEN** it is searched for `followup-ledger.py" read`, the sentence that an uncertain match is treated as new, `followup-ledger.py" apply`, and `gh-egress.sh" edit-comment`
+- **THEN** all four are present, `read` comes before the reference to filing through IC_R011, and `apply` comes after it
+
+##### Example: Step 5b says how to record a match with an issue in legacy
+
+- **GIVEN** the text of Step 5b in `skills/idd-verify/SKILL.md`
+- **WHEN** it is searched for the rule on a finding that matches an issue listed in `legacy`
+- **THEN** the text says that the finding goes into `new` with that issue number and the outcome `filed`, that no issue is filed for it, and that it is written to the ledger of the verified issue whose `legacy` lists it
+
+##### Example: the lowest-numbered issue takes a finding that belongs to no section
+
+- **GIVEN** the text of Step 5b in `skills/idd-verify/SKILL.md`
+- **WHEN** it is searched for the rule on a finding that belongs to no section of a shared report
+- **THEN** the text names the verified issue with the lowest number compared as integers, says that every verified issue's ledger is read before matching, and puts the step that assigns each finding to a ledger before the matching step and the filing step
+
+##### Example: Step 5b sends a matched row without an issue through the checkpoint
+
+- **GIVEN** the text of Step 5b in `skills/idd-verify/SKILL.md`
+- **WHEN** it is searched for the rule on a finding that matches a row whose issue is `null`
+- **THEN** one line says that the finding goes through the checkpoint of the filing step, that one row goes through it once in a round, and that it is written to `filed` when an issue is filed; the text says that a row judged not valid is written to `refuted`, and the task list of Step 0 names the matched row without an issue too
+
+##### Example: Step 5b files one issue for each finding
+
+- **GIVEN** the text of Step 5b in `skills/idd-verify/SKILL.md`
+- **WHEN** it is searched for the rules on merging and on a first round without a finding
+- **THEN** it says that the findings of a round are not merged into one, it no longer says that similar findings may be merged, it says that no empty ledger is created, that a finding whose filing failed is written with the outcome `not-filed` and that a round skipped as a whole still writes each finding; every placeholder in every command is inside single quotes, the text says how a value that holds a single quote is written, and a row filed later with the parking-lot label names its outcome
+
+---
+### Requirement: A ledger that cannot be read does not block the verify round
+
+`read` SHALL print the `legacy` list also when it prints status `error` because the current ledger cannot be read: the issues named in the comments without the marker do not depend on it. When the comments themselves cannot be read, `read` SHALL print `legacy` as `null`; `idd-verify` SHALL then file no follow-up issue for the findings that belong to that verified issue, SHALL post no comment for it, and SHALL state in its output that the ledger was not updated.
+
+When `read` exits with a code other than 0 and prints a `legacy` list for a verified issue, no issue has been filed yet. `idd-verify` SHALL compare the `Follow-up` findings assigned to that issue with the issues in `legacy`, SHALL NOT file a finding it matches to one of them, SHALL file the others through the IC_R011 checkpoint, and SHALL NOT run `apply` for that issue.
+
+When `apply` exits with a code other than 0 for a verified issue, the issues of the round have already been filed. `idd-verify` SHALL NOT file any of them a second time and SHALL NOT return to the filing step.
+
+In these two cases `idd-verify` SHALL post a comment that begins with `### Follow-up Findings Filed` without the marker, whose `Filed:` line opens with the issues the round filed, and SHALL state in its output that the ledger of that issue was not updated, with the reason the script printed. The text of Step 5b SHALL NOT say that a later round imports that comment into the ledger: while the newest marked comment cannot be read, or the ledger is over the size limit, every round ends the same way until a person repairs it.
+
+When `gh-egress.sh` refuses the output of `apply` because of a title, `idd-verify` SHALL correct that title and run `apply` again: in the decisions file for a row the round adds, in the `--titles` file for an imported row, and through `retitle` for a row the ledger already holds. When the ledger still cannot be posted, it SHALL post the comment without the marker that lists the issues this round filed, and SHALL state in its output that the ledger was not updated. It SHALL NOT file an issue a second time for that reason. `apply` SHALL print status `error` and exit 3 when the comment it would write is longer than 60000 characters. A failure of the ledger SHALL NOT change the verdict of the verify report.
+
+#### Scenario: The ledger's first line was damaged by hand
+
+- **WHEN** `read` exits 3 because the JSON on the first line of the current ledger cannot be parsed
+- **THEN** `idd-verify` files the round's follow-up findings that match no issue in `legacy`, posts the unmarked comment, and reports that the ledger was not updated
+
+##### Example: a ledger past the size limit
+
+- **GIVEN** a ledger with 300 rows whose titles are 120 characters long
+- **WHEN** `apply` runs with one new finding
+- **THEN** it prints status `error` with a reason that names the 60000-character limit, exits 3, and writes no output file
+
+##### Example: Step 5b states the fallback
+
+- **GIVEN** the text of Step 5b in `skills/idd-verify/SKILL.md` and section 4.2 of `references/ic-r011-checkpoint.md`
+- **WHEN** they are searched for the fallback and for the literal `Already tracked:`
+- **THEN** Step 5b says that a non-zero exit of `read` is followed by matching against `legacy` and no `apply`, that a non-zero exit of `apply` files nothing again and does not return to step 3, that these two fall back to the comment without the marker, that a `legacy` of `null` files nothing and posts nothing, that all three are reported in the output, says for a refused ledger which file or key corrects the title and that `apply` is run again, does not say that a later round imports the fallback comment, and section 4.2 lists `Already tracked: F<n> (#<issue>)` and `Judged not valid: F<n>`
+
+##### Example: a damaged ledger still lists the issues of unmarked comments
+
+- **GIVEN** a comment by `OWNER` without the marker whose lines are `### Follow-up Findings Filed` and `Filed: #778, #779`, and a newer marked comment by `OWNER` whose first line holds `{not json`
+- **WHEN** `read` runs
+- **THEN** it exits 3 with status `error` and `legacy` `[778, 779]`; `read` on a comments file that does not exist exits 3 with `legacy` `null`; and `read` without `--me`, with no `gh` to be found, on a readable ledger with row `F1` exits 0 with status `found`, row `F1` and `editable` `null`, while `apply` in the same situation exits 3 and writes no output file
+
+---
+### Requirement: Rows record severity, why no issue was filed, and a refutation
+
+Each row SHALL hold, besides its identifier, title, issue and rounds: `severity`, the severity the report gave the finding; `reason`, one line that says why no issue was filed; `refuted`, the number of the round whose report judged the finding not valid; and `filed`, the number of the round in which its issue was filed (0 for an imported row), from which the `Filed:` and `Skipped: (b)` / `(c)` audit lines of the latest round are derived. Each of the four MAY be `null`; a row that lacks the key `filed` SHALL be read as filed in its first round when it has an issue. A row read from a ledger that lacks `severity`, `reason` or `refuted` SHALL be read with `null` for it. `apply` SHALL refuse an entry of `new` without a `severity` of 1 to 12 letters, digits or `-`, and an entry with the outcome `skipped-a` or `not-filed` without a `reason` of one line of at most 200 characters. `not-filed` is the outcome of a finding whose filing was refused or failed: it has no issue, and its audit line is `Not filed: <title> — <reason>`. The `Severity` column SHALL show the severity or `—`. The `Note` column SHALL show `not filed: <reason>` for a row without an issue that has a reason, and `judged not valid in R<n>` for a row whose `refuted` is set, joined by `; ` when both apply, and SHALL be empty otherwise.
+
+The decisions MAY hold three more keys. `refuted` is a list of row identifiers: `apply` SHALL set `refuted` of each to the current round unless the row's last round or its `refuted` is later, and SHALL write the audit line `Judged not valid: ` followed by the identifiers, separated by `, `. A row named in `matched`, or matched through `new` or `filed`, in the same or a later round SHALL have its `refuted` cleared. `filed` is a list of `{"id", "issue"}` with an optional `outcome` of `filed`, `parked-b` or `parked-c`: for a row without an issue `apply` SHALL set the issue and the outcome, clear the reason, set the last round as for a matched row, and write the audit line of that outcome for the current round; it SHALL NOT list the row in `assigned`. `retitle` is an object from row identifier to a title, or to an object with `title`, `reason` or both: `apply` SHALL replace the title, the reason, or both of each named row. `apply` SHALL print status `error`, exit 3 and write no output file when `refuted`, `filed` or `retitle` names an identifier that is not in the ledger, when one identifier is in both `matched` and `refuted` or in both `refuted` and `filed`, when `new` names the issue of a row that `refuted` names, when `filed` names a row that has a different issue, an issue that another row has (a row imported in the same run included), one row twice, one issue twice, an issue that `new` also names, or a row that was first seen in a round later than the current one, when two entries of `new` name one issue, when a row named in `refuted` is also found again through an entry of `new` without an issue, or when a title or a reason of `retitle` is empty.
+
+#### Scenario: A finding is judged not valid in a later round
+
+- **WHEN** the second round's decisions name row `F1` in `refuted`
+- **THEN** `F1` stays in the ledger, its `Note` says that round 2 judged it not valid, and a third round that matches it again clears the note
+
+##### Example: a row with severity, a reason and a refutation
+
+- **GIVEN** a ledger with row `F1` (issue 778, severity `HIGH`) and row `F2` (no issue, outcome `skipped-a`, severity `LOW`, reason `seen once`), both from round 1
+- **WHEN** `apply` runs for a second report with decisions `{"matched": [], "refuted": ["F1"], "new": [{"severity": "MEDIUM", "title": "c", "issue": null, "outcome": "skipped-a", "reason": "cannot act | yet"}], "bypass": null}`, and then for a third report with `F1` in `matched`
+- **THEN** the second output holds the header `| ID | Severity | Finding | Issue | First | Last | Note |`, the lines `| F1 | HIGH | a | #778 | R1 | R1 | judged not valid in R2 |`, `| F2 | LOW | b | — | R1 | R1 | not filed: seen once |` and `| F3 | MEDIUM | c | — | R2 | R2 | not filed: cannot act \| yet |`, and the audit lines `Skipped: (a) unactionable observation (F3)` and `Judged not valid: F1`; `read` on it returns the three severities, the two reasons and `refuted` 2 for `F1`; the third output holds `| F1 | HIGH | a | #778 | R1 | R3 |  |`
+
+##### Example: a row without an issue is filed in a later round
+
+- **GIVEN** the same ledger
+- **WHEN** `apply` runs for a second report with decisions `{"matched": [], "filed": [{"id": "F2", "issue": 805}], "new": [], "bypass": null}`
+- **THEN** the output holds `| F2 | LOW | b | #805 | R1 | R2 |  |`, the audit lines are exactly `Filed: #805` and `Already tracked: F2 (#805)`, and `assigned` is `[]`; with `"outcome": "parked-b"` in that entry the audit lines hold `Skipped: (b) infeasible — filed as #805 with parking-lot label`; decisions whose `filed` names `F1`, which already has issue 778, with issue 806 are refused with status `error` and no output file, and so are a `filed` that names two rows with one issue, one row twice, an issue listed in an unmarked comment, an issue that `new` also names, an entry whose `id` is a list, and a row that `refuted` also names
+
+##### Example: the title of an existing row is corrected
+
+- **GIVEN** a ledger with row `F1` (issue 778, title `cache key`)
+- **WHEN** `apply` runs with decisions `{"matched": [], "retitle": {"F1": "cache key (path removed)"}, "new": [], "bypass": null}`
+- **THEN** the output holds `| F1 | — | cache key (path removed) | #778 | R1 | R1 |  |`
+
+##### Example: a finding whose filing failed keeps a row
+
+- **GIVEN** no ledger
+- **WHEN** `apply` runs with one entry of `new` whose outcome is `not-filed`, severity `HIGH`, title `lost update`, issue `null` and a reason of 150 characters
+- **THEN** the action is `create`, `assigned` is `[{"id": "F1", "issue": null}]`, the table line is `| F1 | HIGH | lost update | — | R1 | R1 | not filed: <the 150 characters> |`, and the audit line is `Not filed: lost update — <the 150 characters>`; an entry with the outcome `not-filed` and an issue number, or without a reason, is refused with status `error` and no output file
+
+---
+### Requirement: Damaged data is reported with a reason
+
+`read` and `apply` SHALL print their one line of JSON in ASCII, with every other character written as an escape, so that it prints whatever the encoding of the terminal. They SHALL print one line of JSON with status `error` and a reason and exit 3, and SHALL NOT end with a traceback, whatever goes wrong, including a failure this requirement does not name. They SHALL do so in particular when two rows of the ledger have one issue, when a value of the titles file is not text or cannot be written as UTF-8, when the JSON of the first line is nested too deep to read, when a row of the current ledger lacks one of the keys `id`, `issue`, `title`, `first`, `last` or `outcome`, when a title, a reason or a severity cannot be written as UTF-8, when a severity ends with a line break, when one report id is listed in two rounds, or when a comment of the comments file has a login, an association, a time or a body that is present and is not text (`0`, `false` and an empty list included). `apply` SHALL do the same, and SHALL write no output file, when the decisions hold a key other than `matched`, `new`, `bypass`, `refuted`, `filed` and `retitle`, or lack the list `matched` or the list `new`. `apply` SHALL encode the comment before it opens the output file.
+
+#### Scenario: The decisions file has a misspelled key
+
+- **WHEN** the decisions hold `match` instead of `matched`
+- **THEN** `apply` refuses them and the ledger is not rewritten as if the round were empty
+
+##### Example: data that is refused instead of raised
+
+| Input | Command | status | exit |
+| --- | --- | --- | --- |
+| decisions `{"match": ["F1"], "new": [], "bypass": null}` | apply | error, no output file | 3 |
+| decisions `{"new": [], "bypass": null}` | apply | error, no output file | 3 |
+| a new entry without `severity` | apply | error, no output file | 3 |
+| a new entry with outcome `skipped-a` and no `reason` | apply | error, no output file | 3 |
+| `F1` in both `matched` and `refuted` | apply | error, no output file | 3 |
+| a new entry whose title holds the lone surrogate `\ud800` | apply | error, no output file | 3 |
+| a row of the ledger without the key `issue` | read | error | 3 |
+| rounds 1 and 2 of the ledger both name report 7717807400 | read | error | 3 |
+| a new entry with severity `LOW` followed by a line break | apply | error, no output file | 3 |
+| a comments file whose one comment has a list as association and numbers as time and body | read | error | 3 |
+| a comment whose body is `0`, `false` or `[]`, whose association is `[]`, or whose time is `0` | read | error | 3 |
+| a ledger whose first line nests 100000 lists, beside an unmarked comment that filed #778 and #779 | read | error with `legacy` `[778, 779]`, no traceback | 3 |
+| a ledger whose rows `F1` and `F2` both have issue 778 | read | error | 3 |
+| a titles file whose value is a number, or holds a lone surrogate | apply | error, no output file | 3 |
+| two entries of `new` with the outcome `filed` and issue 870 | apply | error, no output file | 3 |
+
+---
+### Requirement: A round is identified by its verify report
+
+The `rounds` list SHALL hold one entry for each verify report, identified by the id of the report comment, numbered from 1 in the order the entries were added. When `apply` is given a report id that is already in the list it SHALL reuse that round and SHALL NOT add a round. `apply` SHALL NOT add a new row whose issue number is already in the ledger, and SHALL NOT add a row without an issue for an entry whose title equals that of a row without an issue that the ledger held before this run, that was first seen in the same round, and that is still without an issue or was filed by a later round; each such row answers for one entry, so two entries of one run with one title are two rows.
+
+#### Scenario: Step 5b is run twice for one report
+
+- **WHEN** `apply` is run a second time with the report id and the decisions of the run before, on the ledger that run produced
+- **THEN** the output of the second run equals the ledger it was given
+
+##### Example: the same report applied twice
+
+- **GIVEN** the output of `apply --report-id 7724000001` with one new finding filed as issue 801 and one new finding with outcome `skipped-a` titled `statistical race`
+- **WHEN** `apply` runs again on that output with the same report id and the same decisions
+- **THEN** the second output is byte-for-byte equal to the first and the result's `round` is the same number
+
+##### Example: two findings of one round with one title
+
+- **GIVEN** a ledger with row `F1` from round 1
+- **WHEN** `apply` runs for a second report whose `new` holds two entries with the outcome `skipped-a` and the title `flaky`, and then runs again with that report and those decisions on its own output
+- **THEN** the first result's `assigned` is `[{"id": "F2", "issue": null}, {"id": "F3", "issue": null}]`, the second result's `assigned` is `[]`, and the second output is byte-for-byte equal to the first
+
+##### Example: an earlier round applied again after a later round filed its row
+
+- **GIVEN** a ledger made by round 1, whose `new` held one entry with the outcome `skipped-a` and the title `flaky`, and then by round 2, whose `filed` gave that row issue 805
+- **WHEN** `apply` runs again with the report and the decisions of round 1
+- **THEN** `assigned` is `[]` and the output is byte-for-byte equal to the ledger it was given
