@@ -233,6 +233,7 @@ gh issue comment $NUMBER --repo $GITHUB_REPO --body "$IMPLEMENTATION_PLAN"
 
 **Per-step deviation**:
 
+- **`$SCRUB_LEVEL`**（#483）：本 skill 前面沒有解析過它。照 canonical §1.2 建 issue 之前，先依 [`rules/privacy-scrubbing.md`](../../rules/privacy-scrubbing.md) 解析（`enforce` / `warn` / `light`），與建立指令放在同一次工具呼叫裡；留空時 `gh-egress.sh` 會拒絕，follow-up 就沒有建立。
 - **Mid-plan deliberation window**：本 step 的 surface 來源是 Plan-tier deliberation 三個 phase（Phase 1 Explore agents return summary 提到 unrelated file/function quality issue / Phase 2 Design 起草時 grep / file read 撞到 sister bug / drift / misleading TODO / Phase 3 Review 期間 user inline-mention 的 sub-concern beyond plan focus）。
 - **Out-of-scope 區塊互補**：surface 對象特別包括 Plan 結尾 Out-of-scope 區塊**沒**列出但 user 後續 close 時可能忘的「曾提到但無 categorization」項目。
 - **Plan body PATCH**：當 default file path 完成或 skip 結果出爐後，必須 PATCH Step 2 已 post 的 Implementation Plan comment 的 `### Tangential Observations` section（不是新 comment），保持 plan artifact single source of truth。
