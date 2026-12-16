@@ -39,8 +39,24 @@ for place in '**貼出（A，預設不停）**' '**貼出與開 PR（B，預設�
   assert_eq "this paragraph names the list: $place" "yes" "$(names_list x "$place")"
 done
 # the push sends one branch and no tag, and the commits are read one by one
-assert_eq "one push of the branch, by the frozen commit, without tags" "1" "$(grep -cF 'push --no-follow-tags origin "$FROZEN_SHA:refs/heads/$BRANCH"' "$DOC")"
-assert_eq "every commit is read, not the final diff" "1" "$(grep -cF 'log -p --format=%B "origin/$DEFAULT..HEAD"' "$DOC")"
+assert_eq "one push of the branch, by the frozen commit, without tags" "1" "$(grep -cF 'push --no-follow-tags --recurse-submodules=no origin "$FROZEN_SHA:refs/heads/$BRANCH"' "$DOC")"
+log=$(grep -oF 'git -C "$CWD" log -p -m --format=%B "origin/$DEFAULT..HEAD"' "$DOC" | head -1)
+assert_true "the command that reads the commits was found" '[ -n "$log" ]'
+(
+  # a hook or a wrapper may have exported the caller's repository: none of it may reach this one (#452)
+  for v in $(env | sed -n 's/^\(GIT_[A-Za-z_0-9]*\)=.*/\1/p'); do unset "$v"; done
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
+  CWD="$W/repo"; DEFAULT=main; g() { git -C "$CWD" "$@"; }
+  git init -q -b main "$CWD" && g commit -q --allow-empty -m base && g update-ref refs/remotes/origin/main HEAD
+  echo added-then-removed > "$CWD/a"; g add a; g commit -q -m one; g rm -q a; g commit -q -m two
+  g checkout -q -b side HEAD~1; echo x > "$CWD/s"; g add s; g commit -q -m side; g checkout -q main
+  g merge -q --no-ff --no-commit side > /dev/null 2>&1; echo only-in-the-merge > "$CWD/m"; g add m; g commit -q -m merge
+  printf 'a\000b' > "$CWD/bin"; g add bin; g commit -q -m binary
+  eval "$log" > "$W/log"
+)
+assert_output_grep "it shows what a later commit removed" '^+added-then-removed' "$W/log"
+assert_output_grep "it shows what only a merge commit added" '^+only-in-the-merge' "$W/log"
+assert_output_grep "it names a binary file, which the text says to open" 'Binary files .* differ' "$W/log"
 
 # ── the mechanical privacy line ──
 line=$(grep -m1 -F "grep -nE '/(Users|home)/" "$DOC"); pat=${line#grep -nE \'}; pat=${pat%\' <檔>}

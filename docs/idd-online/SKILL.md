@@ -26,16 +26,17 @@ description: "在雲端 session（例如 Claude Duet）照 issue-driven-developm
 
 ## 1. 開始之前（Phase 0）
 
-每個 Bash 指令開頭都重新設這三個變數，shell 不會記住；後面出現的 `N`、`DEFAULT`、`BRANCH`、`BASE_SHA`、`FROZEN_SHA` 也一樣，用到時把記下的值重新設一次：
+每個 Bash 指令開頭都重新設這幾個變數，shell 不會記住；後面出現的 `N`、`DEFAULT`、`BRANCH`、`BASE_SHA`、`FROZEN_SHA` 也一樣，用到時把記下的值重新設一次：
 
 ```bash
+export GH_HOST=github.com   # 讀權限、貼留言與 push 的是同一個 repo
 export CLAUDE_PLUGIN_ROOT=<issue-driven-development 的 checkout>/plugins/issue-driven-dev
 CWD=<目標 repo 的 checkout>
 GITHUB_REPO=<owner/name>   # 取自 $CWD/.claude/.idd/local.json 或 .claude/issue-driven-dev.local.json 的 github_repo，沒有就取 origin
 ```
 
 1. 兩個 repo 都要在這個 session 裡：目標 repo，以及 `PsychQuant/issue-driven-development`（讀 skill 與 script 用）。少一個就停下來告訴使用者。後者的 checkout 要在它的 `origin/main`、工作樹乾淨。目標 repo 就是它自己時，`CLAUDE_PLUGIN_ROOT` 指到另一份停在 `origin/main` 的 worktree（`git worktree add --detach <目錄> origin/main`），不指到正在改的 branch：決定能不能 push 的檢查不能來自被審的程式。
-2. 讀權限與預設 branch：`gh api repos/$GITHUB_REPO --jq '{private, push: .permissions.push, default_branch}'`。`push` 是 `false` 就是別人的 repo：不 push、不開 PR、不貼留言。下一步的 gate 只讀貼出的 Diagnosis，所以停在這裡：寫出 Diagnosis 給使用者看，說明後面由他決定。`push` 是 `true` 時再確認要 push 的地方就是它：`git -C "$CWD" remote get-url --push --all origin` 的每一行都要過兩關，有一行不過就停：主機是 `github.com`，或是這個雲端環境自己的 git 代理（`127.0.0.1`、`localhost`）；去掉 `.git` 之後，路徑的最後兩段就是 `$GITHUB_REPO`（不分大小寫）。
+2. 讀權限與預設 branch：`gh api repos/$GITHUB_REPO --jq '{private, push: .permissions.push, default_branch}'`。`push` 是 `false` 就是別人的 repo：不 push、不開 PR、不貼留言。下一步的 gate 只讀貼出的 Diagnosis，所以停在這裡：寫出 Diagnosis 給使用者看，說明後面由他決定。`push` 是 `true` 時再確認 origin 就是它：`git -C "$CWD" remote get-url origin` 與 `git -C "$CWD" remote get-url --push --all origin` 的每一行都要過兩關，有一行不過就停（不自己改 origin 的網址讓它過）：主機是 `github.com`，或是這個雲端環境自己的 git 代理（`127.0.0.1`、`localhost`）；去掉 `.git` 之後，路徑的最後兩段就是 `$GITHUB_REPO`（不分大小寫）。
 3. issue 必須存在且 open：`gh api repos/$GITHUB_REPO/issues/$N --jq '{state, title, pr: has("pull_request"), assoc: .author_association}'`。closed 或其實是 PR 就停。`assoc` 記下來，「先看清單」要用。
 4. 已經有人在做嗎（原版 Step 0.5.1）：
    - `gh api repos/$GITHUB_REPO/git/matching-refs/heads/idd/$N-`（有沒有 `idd/N-*` branch）
@@ -45,7 +46,7 @@ GITHUB_REPO=<owner/name>   # 取自 $CWD/.claude/.idd/local.json 或 .claude/iss
      gh api --paginate "repos/$GITHUB_REPO/pulls?state=open&per_page=100" --jq ".[] | select((.head.ref | startswith(\"idd/$N-\")) or ((.body // \"\") | test(\"Refs #$N\\\\b\"))) | .number"
      ```
 
-   - 有別人的 PR：不開始，告訴使用者；有自己上次留下的 branch：問使用者要接著做還是重來。
+   - 有別人的 PR：不開始，告訴使用者；有自己上次留下的 branch：問使用者要接著做還是重來。要接著做時，遠端有就 `git -C "$CWD" fetch origin "$BRANCH"` 之後 checkout 它，不跑下一步的 `checkout -b`；重來時請使用者決定舊的 branch 怎麼處理，不自己刪。
 5. 工作樹要乾淨、而且在預設 branch 上；不是就停。然後開 branch（名稱規則照原版）：
 
 ```bash
@@ -59,7 +60,7 @@ git -C "$CWD" fetch -q origin "$DEFAULT"
 git -C "$CWD" checkout --no-overwrite-ignore --no-track -b "$BRANCH" "origin/$DEFAULT"
 ```
 
-使用者給的是一段描述而不是 issue 號時（from-scratch）：照 `skills/idd-issue/SKILL.md` 寫出 issue 的標題與本文，給使用者看，他說好才用 `gh api -X POST repos/$GITHUB_REPO/issues -f title=… -F body=@<檔>` 開，再從上面第 3 步接下去。一次給好幾個 issue 號時一張一張跑，每張都從 `origin/$DEFAULT` 開自己的 branch。
+使用者給的是一段描述而不是 issue 號時（from-scratch）：照 `skills/idd-issue/SKILL.md` 寫出 issue 的標題與本文，給使用者看，他說好才用 `gh api -X POST repos/$GITHUB_REPO/issues -f title=… -F body=@<檔>` 開，再從上面第 3 步接下去。一次給好幾個 issue 號時一張一張跑，每張都從 `origin/$DEFAULT` 開自己的 branch；一張結束（或停下）之後，工作樹乾淨就 `git -C "$CWD" checkout "$DEFAULT"` 再開始下一張，不乾淨就停。
 
 ## 2. Diagnose（Phase 2）
 
@@ -69,7 +70,7 @@ git -C "$CWD" checkout --no-overwrite-ignore --no-track -b "$BRANCH" "origin/$DE
 - `### Type` 是 `meeting` 時不進實作。
 - `### Premise` 底下一行 `- **Premise**: <1-6> — <引證據的理由>`（`idd-diagnose` Step 2.5）。4 分以上表示這張的前提可能已經不成立：貼出 Diagnosis 之後停在 diagnosed，把理由告訴使用者，他說還是要做才進第 3 節。
 
-**貼出（A，預設不停）**：Diagnosis 先過第 5 節的隱私檢查。「先看清單」一項都不成立時直接貼出，並更新 issue 本文結尾的 `## Current Status`（內容照 `skills/idd-update/SKILL.md` Step 4，怎麼換見「Current Status 怎麼換」）、照 `references/dashboard-comment.md` 建或更新那一則 dashboard 留言；貼了什麼在回報裡列出。有一項成立時，先把全文給使用者看，等他說好再貼。Diagnosis 不能留到 B 才貼，因為下一步的 gate 讀的是貼出的留言；使用者說「最後一起看」時告訴他這一點，Diagnosis 在這裡先給他看。
+**貼出（A，預設不停）**：Diagnosis 先過第 5 節的隱私檢查。「先看清單」沒有任何一項擋住 A 時直接貼出，並更新 issue 本文結尾的 `## Current Status`（內容照 `skills/idd-update/SKILL.md` Step 4，怎麼換見「Current Status 怎麼換」）、照 `references/dashboard-comment.md` 建或更新那一則 dashboard 留言；貼了什麼在回報裡列出。有一項擋住 A 時，先把全文給使用者看，等他說好再貼。Diagnosis 不能留到 B 才貼，因為下一步的 gate 讀的是貼出的留言；使用者說「最後一起看」時告訴他這一點，Diagnosis 在這裡先給他看。
 
 貼出後過 actionability gate。原版 Phase 2 那段 bash 照抄，只換兩處：讀留言改成分頁的 REST（只信 `author_association` 是 OWNER、MEMBER、COLLABORATOR 的留言），`gh issue view … --json labels,body` 改成 `gh api repos/$GITHUB_REPO/issues/$N`。判定只用 `scripts/lib/actionability.sh` 的 `idd_parse_complexity`、`idd_blocking_section`、`idd_diagnosis_type`、`idd_actionability_verdict`，不自己寫 regex。
 
@@ -112,7 +113,7 @@ python3 "$CLAUDE_PLUGIN_ROOT/scripts/spec-change.py" archived --file <檔> --cwd
 ## 4. Verify（Phase 4）
 
 1. 先對要凍結的 commit 做第 5 節的隱私檢查（commit 那一段）；有疑慮就在這裡改好（commit 還沒 push，可以重寫），改不掉的先問使用者。然後凍結範圍：`FROZEN_SHA=$(git -C "$CWD" rev-parse HEAD)`、`BASE_SHA=$(git -C "$CWD" merge-base "origin/$DEFAULT" HEAD)`。verify 期間不 commit；彙整前 HEAD 必須還是 `FROZEN_SHA`。
-2. 從 `skills/idd-verify/SKILL.md` 取五個 reviewer 的 prompt（Requirements、Logic、Security、Regression、Devil's Advocate），四個 lens 用 Agent 平行派出，都回來之後才派 Devil's Advocate（它要讀前四份），各自把結果寫進 `$VERIFY_DIR/findings_<role>.md`。交給 reviewer 的是 issue、Diagnosis、diff 與 prompt，不交自己的結論。
+2. 從 `skills/idd-verify/SKILL.md` 取五個 reviewer 的 prompt（Requirements、Logic、Security、Regression、Devil's Advocate），先建輸出目錄 `VERIFY_DIR=$(mktemp -d)`，記下它的絕對路徑，寫進每個 reviewer 的 prompt。四個 lens 用 Agent 平行派出，都回來之後才派 Devil's Advocate（它要讀前四份），各自把結果寫進 `$VERIFY_DIR/findings_<role>.md`。交給 reviewer 的是 issue、Diagnosis、diff 與 prompt，不交自己的結論。
 3. 照 `idd-verify` Step 4 的樣板寫 `## Verify: #N`。`verify-gate.py` 會讀的幾行，一行都不能少：
    - `### Engine` 底下一行引擎說明，加恰好一行 `R / T reviewers completed`（這裡 T 是 5）。引擎說明寫 `manual fan-out (4 lens Agents + sequenced DA, file-based output), without the cross-model seat`，下一段用一句話說明這一輪沒有 Codex、原因是雲端 session 沒有它。
    - `### Aggregate` 底下恰好一行以 `**PASS**` 或 `**FAIL**` 開頭：`**PASS** — N blocking, M in-scope fix, K follow-up`。
@@ -136,7 +137,7 @@ grep -nE '/(Users|home)/[^/<[:space:]]|/(root|mnt|private|tmp|var/folders)/|gh[o
 
 不論 repo 是公開還是私有，**有疑慮就先停**（原版的 warn 是列一行然後繼續；這裡貼出之前沒有人先看）：把那一則的全文與有疑慮的那一行給使用者看，他說好才貼。token、密碼、私鑰不論他怎麼說都不貼、不 commit、不 push。使用者同意安裝 `scripts/requirements-egress.txt` 時，可以再加跑 `bash "$CLAUDE_PLUGIN_ROOT/scripts/gh-egress.sh" check --body-file <檔> --scrub-attested <等級>`（private 是 light，公開是 warn）；沒同意就不裝。
 
-**要 push 的 commit** 在凍結之前做（第 4 節第 1 步）：`git -C "$CWD" log -p --format=%B "origin/$DEFAULT..HEAD"` 印出**每一個** commit 的訊息與改動，存成檔，看訊息與 `+` 開頭的行，照上面兩步。不要只看最後的 diff：前一個 commit 加進去、後一個刪掉的內容仍然會跟著 branch 推出去。檔案裡有疑慮的東西一開始就不要 commit。作者與 committer（`git -C "$CWD" log --format='%an <%ae> | %cn <%ce>' "origin/$DEFAULT..HEAD" | sort -u`）另外看，不算進 email 那一項：是使用者自己的身分，或是工具的通用身分（noreply 之類）就沒有疑慮；是別人就有。
+**要 push 的 commit** 在凍結之前做（第 4 節第 1 步）：`git -C "$CWD" log -p -m --format=%B "origin/$DEFAULT..HEAD"` 印出**每一個** commit 的訊息與改動（`-m`：合併 commit 也印），存成檔，看訊息與 `+` 開頭的行，照上面兩步。輸出裡有 `Binary files … differ` 或 `Subproject commit` 時，那個檔或 submodule 的內容看不到，算有疑慮：先打開檔案看過，看不了就問使用者。不要只看最後的 diff：前一個 commit 加進去、後一個刪掉的內容仍然會跟著 branch 推出去。檔案裡有疑慮的東西一開始就不要 commit。作者與 committer（`git -C "$CWD" log --format='%an <%ae> | %cn <%ce>' "origin/$DEFAULT..HEAD" | sort -u`）另外看，不算進 email 那一項：是使用者自己的身分，或是工具的通用身分（noreply 之類）就沒有疑慮；是別人就有。
 
 PR 標題 `<issue 標題> (#N)`，本文照原版 Phase 5：
 
@@ -165,7 +166,7 @@ Refs #N
 
 標題與本文在 B 的第 4 步、gate 狀態填進本文之後過 `python3 "$CLAUDE_PLUGIN_ROOT/scripts/close-stage.py" pr-check --cwd "$CWD" --default "$DEFAULT" --title-file <檔> --body-file <檔>`：印 `{"status": "open"}` 才 push、開 PR。結束碼 3 是 `ask`：把 `reason` 與 PR 的標題、本文給使用者看，他對那個原因明白說好，就代替 `open`（只限那個原因、那份標題與本文；文字改了就重跑）；他沒說好就不 push、不開 PR；`pr-check` 不看留言，所以已經貼的留言不受影響。其他結果（結束碼 64、沒有輸出、不是一行 JSON）：不 push、不開 PR，回報。
 
-**貼出與開 PR（B，預設不停）**：第 4 節沒有停下來、「先看清單」也一項都不成立時，照下面的順序直接做，不先問。有一項成立時，它擋住的每一步（清單每一項都寫了擋哪裡）先給他看、等他說好，沒被擋的照做。給他看的是那幾步會公開的**全部**文字：Implementation Complete、Verify 報告、`## Current Status`、dashboard、PR 標題與本文，以及 commit 清單與 `git diff --stat`（他要看 diff 就給）。他看過之後只有 gate 狀態那一行填進去，不必再給一次，其他地方改了就要：
+**貼出與開 PR（B，預設不停）**：第 4 節沒有停下來、「先看清單」也一項都不成立時，照下面的順序直接做，不先問。有一項成立時，它擋住的每一步（清單每一項都寫了擋哪裡）先給他看、等他說好，沒被擋的照做。給他看的是那幾步會公開的**全部**文字：Implementation Complete、Verify 報告、`## Current Status`、dashboard、PR 標題與本文。程式碼給 commit 清單與 `git diff --stat`，告訴他要看完整的 diff 可以說（擋住的原因在 commit 裡時，直接把那幾行給他看）。他看過之後只有 gate 狀態那一行填進去，不必再給一次，其他地方改了就要：
 
 1. 貼 Implementation Complete（有的話）。
 2. 貼 Verify 報告，然後讀回 GitHub 渲染的結果過 gate：
@@ -177,7 +178,7 @@ python3 "$CLAUDE_PLUGIN_ROOT/scripts/verify-gate.py" --html-file r.html --expect
 
    PR 本文的 gate 狀態寫它印出的 `status`（`clean`、`not_clean`、`unparseable`），不寫 `reason`。貼出的報告不再改；格式有錯就貼一則新的，只補貼一次，還是 `unparseable` 就不 push、不開 PR，回報。
 3. 更新 `## Current Status`（見「Current Status 怎麼換」）與 dashboard 留言（phase 照留言標題推：有 `## Verify` 且 PASS 是 verified，FAIL 是 needs-fix）。這兩段文字寫好也先過隱私檢查；issue 本文保留的部分逐字不變、本來就已經公開，不必重查。
-4. 把 gate 狀態填進 PR 本文，對定稿的標題與本文做隱私檢查與 `pr-check`，確認 `git -C "$CWD" rev-parse HEAD` 還是 `FROZEN_SHA`（commit 在凍結之前查過，HEAD 沒變就不必再查）、push 的目的地仍通過第 1 節第 2 步的比對。都過了（`pr-check` 印 `open`，或使用者同意了那個 `ask` 的原因）才 `git -C "$CWD" push --no-follow-tags origin "$FROZEN_SHA:refs/heads/$BRANCH"`，開 PR。有一項沒過：不 push、不開 PR，已經貼出的留言留著，回報停在哪一項。
+4. 把 gate 狀態填進 PR 本文，對定稿的標題與本文做隱私檢查與 `pr-check`，確認 `git -C "$CWD" rev-parse HEAD` 還是 `FROZEN_SHA`（commit 在凍結之前查過，HEAD 沒變就不必再查）、push 的目的地仍通過第 1 節第 2 步的比對。都過了（`pr-check` 印 `open`，或使用者同意了那個 `ask` 的原因）才 `git -C "$CWD" push --no-follow-tags --recurse-submodules=no origin "$FROZEN_SHA:refs/heads/$BRANCH"`，開 PR。有一項沒過：不 push、不開 PR，已經貼出的留言留著，回報停在哪一項。
 5. 第 4 步真的 push 了、報告是 PASS、而且 config 的 `auto_tag` 沒關時，照 `idd-verify` Step 4.5 在 `FROZEN_SHA` 打 `idd-<N>-verified` tag 並 push；失敗只警告，不停。
 
 **Current Status 怎麼換**：先讀回最新的 issue 本文。只在下面兩種情形自己換，只有這兩種：(1) 本文沒有任何一行是 `## Current Status`，而且沒有 HTML 標籤、code fence 都有收尾：在本文後面空一行接上新的區塊；(2) 恰好一行是 `## Current Status`，它不在 code fence 或 HTML 裡，它後面也沒有別的 `#` 或 `##` 標題：從它（連同緊鄰上方的 `---`）換到結尾。其他情形不改本文，回報裡寫明。理由：這一段是整段換掉，讀不準時會刪到別人寫的字。
