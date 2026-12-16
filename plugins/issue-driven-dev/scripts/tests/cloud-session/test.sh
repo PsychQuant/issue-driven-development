@@ -60,7 +60,7 @@ import json, sys
 json.dump({"repo": {"id": 1, "full_name": "o/r", "name": "r", "owner": {"login": "o"}, "default_branch": "main", "fork": False,
                     "private": True, "html_url": "https://github.com/o/r", "permissions": {"admin": True, "push": True, "pull": True}},
            "issues": {"7": {"number": 7, "title": "Fix the login crash!", "state": "open", "body": "## Problem\n\nIt crashes.\n",
-                            "html_url": "https://github.com/o/r/issues/7", "labels": [{"name": "bug"}], "assignees": [],
+                            "repository_url": "https://api.github.com/repos/o/r", "html_url": "https://github.com/o/r/issues/7", "labels": [{"name": "bug"}], "assignees": [],
                             "user": {"login": "me"}, "created_at": "2026-01-01T00:00:00Z", "milestone": None}},
            "comments": {"7": [{"id": 1, "node_id": "IC_1", "html_url": "https://github.com/o/r/issues/7#issuecomment-1",
                                "user": {"login": "me", "type": "User"}, "author_association": "OWNER", "minimized": None,
@@ -113,7 +113,7 @@ assert_eq "… and logs each refusal" 6 "$(refused | grep -c .)"
 echo "cloud-session: the scripts of the path"
 new scripts; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: crash (#7)"; HEAD=$(git rev-parse HEAD); BASE=$(git rev-parse main)
 out="$(cloud bash "$PLUGIN/scripts/check-existing-work.sh" --cwd "$C" o/r 7)"
-assert_eq "check-existing-work.sh: clear, with no error" "clear" "$(printf '%s' "$out" | python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(d["issues"]["7"]["verdict"] + "".join(d["errors"]))')"
+assert_eq "check-existing-work.sh: the branch with a commit that is only here, with no error" "resume" "$(printf '%s' "$out" | python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(d["issues"]["7"]["verdict"] + "".join(d["errors"]))')"
 assert_eq "check-diagnosis-readiness.sh: the issue is diagnosed" '{"ready":[7],"not_ready":[]}' "$(cloud bash "$PLUGIN/scripts/check-diagnosis-readiness.sh" o/r 7)"
 cloud bash "$PLUGIN/scripts/process-attachments.sh" download 7 --repo o/r > "$W/out" 2>&1; assert_exit "process-attachments.sh download: no attachment, exit 0" 0 $?
 out="$(cloud bash "$PLUGIN/scripts/check-closed-without-summary.sh" --issue 7 --repo o/r 2>/dev/null)"; assert_grep "check-closed-without-summary.sh --issue reads the issue" 'issue #7 is not CLOSED' "$out"
@@ -224,9 +224,9 @@ SH=bash
 step() { # needle [leading code] → runs the block as the Bash tool does, each in a shell of its own; what the model
          # carries from one call to the next is kept in $W/vars. The output is in OUT, the exit code in RC.
   local b; b="$(block "$1")"; [ -n "$b" ] || { fail "idd-all has a bash block with: $1" "not found in SKILL.md"; OUT=""; RC=99; return; }
-  { [ ! -f "$W/vars" ] || cat "$W/vars"; printf '%s\n' "${2:-}"; printf '%s\n' "$b" | sed 's/^  N="19" .*$/  N=7/'
+  { [ ! -f "$W/vars" ] || cat "$W/vars"; printf '%s\n' "${2:-}"; printf '%s\n' "$b" | sed 's/^  N="19" .*$/  N=7/; s/^Skill(skill=.*/echo "CALLED ${IMPL_ARGS:-}"/'
     printf ': > "%s"\nfor v in %s; do eval "x=\\${$v-}"; printf "%%s=%%q\\n" "$v" "$x" >> "%s"; done\n' "$W/vars" "$VARS" "$W/vars"; } > "$W/block.sh"
-  OUT="$(cd "$C" && CLAUDE_PLUGIN_ROOT="$PLUGIN" N=7 COMMIT_COUNT=1 $SH "$W/block.sh" 2>&1)"; RC=$?; }
+  OUT="$(cd "$C" && CLAUDE_PLUGIN_ROOT="${ROOT:-$PLUGIN}" N=7 COMMIT_COUNT=1 $SH "$W/block.sh" 2>&1)"; RC=$?; }
 var() { sed -n "s/^$1=//p" "$W/vars"; }
 
 # spec-example: cloud-session-runtime / a cloud run ends with an open pull request at verified
@@ -241,7 +241,7 @@ whole_run() { # shell name
   step 'PR_POLICY="absent"'; step 'Resolved-tuple notice'
   assert_grep "Step 0.5: pr_policy never, still the PR path" "→ Path: PR (attended) — cloud session" "$OUT"
   step 'EW_JSON='; assert_eq "Step 0.5.1: the existing-work check answers" clear "$(var EW_VERDICT)"
-  step 'PR-mode-only preconditions'; assert_exit "Step 0.5: the branch is made" 0 "$RC"
+  step 'PR-mode-only preconditions'; assert_exit "Step 0.5: the branch is made" 0 "$RC"; assert_grep "… and printed" "→ Branch: $B" "$OUT"
   assert_eq "… named from the issue title" "$B" "$(git branch --show-current)"
   step 'check-ralph-loop.sh'; assert_exit "Step 0.6: a person is present, no loop driver is needed" 0 "$RC"
   step 'run_init() {' 'REVIEW_YN=no'; assert_exit "Step 0.7, with the review value lost" 0 "$RC"
@@ -272,6 +272,26 @@ export CLAUDE_CODE_REMOTE=true CLAUDE_CODE_SESSION_ATTENDED=1
 whole_run bash
 if command -v zsh > /dev/null 2>&1; then SH="zsh -f"; whole_run zsh; SH=bash; fi   # the shell of the agent's Bash tool on macOS
 unset CLAUDE_CODE_REMOTE CLAUDE_CODE_SESSION_ATTENDED
+
+# the usual cloud session: a fresh container has no .claude/.idd/local.json, and nobody is there to ask for a CI command
+# spec-example: cloud-session-runtime / a fresh container without a CI command still ends with a pull request
+echo "cloud-session: the whole run, unattended, without local.json"
+mkdir -p "$W/loop/scripts"; ln -s "$PLUGIN/scripts/"* "$W/loop/scripts/"; rm "$W/loop/scripts/check-ralph-loop.sh"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$W/loop/scripts/check-ralph-loop.sh"; chmod +x "$W/loop/scripts/check-ralph-loop.sh"
+export CLAUDE_CODE_REMOTE=true; ROOT="$W/loop"
+new fresh; rm -rf .claude "$W/vars"; B=idd/7-fix-the-login-crash
+step '>>> cloud-review' 'set -- "#7" --cwd "$PWD"'; step '必須 gh auth'; step 'the place first (#478)'
+step 'PR_POLICY="absent"'; step 'Resolved-tuple notice'; assert_grep "unattended, on the PR path" "→ Path: PR (unattended) — cloud session" "$OUT"
+step 'EW_JSON='; step 'PR-mode-only preconditions'; step 'check-ralph-loop.sh'; assert_exit "Step 0.6, with ralph-loop installed" 0 "$RC"
+step 'run_init() {'; step 'VERDICT=$(idd_actionability_verdict'; step 'IMPL_ARGS="#$N'
+echo fix >> f.txt; git commit -q -am "fix: the login crash (#7)"; H=$(git rev-parse HEAD); report "$H" "$(git rev-parse origin/main)"
+step 'GATE_JSON=$(python3'; step 'NEXT_JSON=$(python3'
+step 'GATE_RECORD='; assert_grep "Phase 4.5: no command is configured" "RESULT=not-configured" "$OUT"
+assert_grep "… and the run goes on: the remote CI decides" "go on to Phase 5 — no local CI gate in this cloud session" "$OUT"
+step 'PRC_DIR=$(mktemp -d)'; assert_exit "Phase 5" 0 "$RC"
+assert_eq "… the verified commit is on origin, with one pull request" "$H 1" "$(git -C "$O" rev-parse "refs/heads/$B" 2>/dev/null) $(st 'len(d["pulls"])')"
+assert_eq "no call of that run was refused" "" "$(refused)"
+unset CLAUDE_CODE_REMOTE ROOT
 
 # spec-example: idd-pr-hitl-modes / how a cloud session resolves the mode
 echo "cloud-session: mode resolution"
@@ -323,6 +343,113 @@ for what in repos/o/r repos/o/r/issues/7; do
   k=$((k + 1)); new "setup$k"; tuple PR attended ""; echo "$what" > "$CLOUD_GH/fail"; step 'PR-mode-only preconditions'
   assert_exit "Step 0.5: GET $what fails: stops" 1 "$RC"; assert_eq "… and no branch is made of the error text" "* main" "$(git branch --list)"
 done
+new notuple; tuple "" attended ""; step 'PR-mode-only preconditions'
+assert_exit "Step 0.5 without PATH_AXIS stops instead of making no branch" 1 "$RC"; assert_grep "… naming it" "PATH_AXIS is ''" "$OUT"
+tuple direct-commit attended ""; step 'PR-mode-only preconditions'; assert_exit "… direct-commit makes no branch, as before" 0 "$RC"
+for t in "|attended" "PR|" "pr|attended"; do
+  tuple "${t%|*}" "${t#*|}" idd/7-x; step 'IMPL_ARGS="#$N'
+  assert_exit "Phase 3a with the tuple '$t' stops" 1 "$RC"; refute_grep "… and idd-implement is not called" CALLED "$OUT"
+done
+tuple PR attended idd/7-x; step 'IMPL_ARGS="#$N'; assert_grep "… and a whole tuple passes --pr-by-caller on" "--pr-by-caller" "$OUT"
+mainwork() { new "$1"; echo stray >> f.txt; git commit -q -am "fix: stray (#7)"; }   # what a lost branch block leads to: commits on main
+for b in "" main; do
+  mainwork "wrong${b:-none}"; tuple PR attended "$b"; step 'PRC_DIR=$(mktemp -d)'
+  assert_exit "Phase 5 with BRANCH '$b' stops" 1 "$RC"; assert_grep "… and says so" "BRANCH is '$b'" "$OUT"
+  assert_eq "… origin's main did not move, and no pull request was opened" "base 0" "$(git -C "$O" log -1 --format=%s main) $(st 'len(d["pulls"])')"
+done
+for where in true ""; do
+  new "direct$where"; tuple direct-commit attended idd/7-x; step 'PRC_DIR=$(mktemp -d)' "export CLAUDE_CODE_REMOTE=$where"
+  if [ "$where" = true ]; then assert_exit "Phase 5, cloud, direct-commit: refused" 1 "$RC"; assert_grep "… with what to do" "Set PATH_AXIS=PR" "$OUT"
+  else assert_exit "Phase 5, local, direct-commit: nothing to do, as before" 0 "$RC"; fi
+done
+# a branch name that would change the query or the jq program, and an existing pull request of it
+odd='idd/7-x&state=all#"]|1'; new oddname; git checkout -q -b "$odd"; git commit -q --allow-empty -m "fix: x (#7)"; tuple PR attended "$odd"
+step 'PRC_DIR=$(mktemp -d)'; assert_exit "Phase 5 with a branch named $odd" 0 "$RC"
+step 'PRC_DIR=$(mktemp -d)'; assert_grep "… again: its pull request is found" "reusing https://github.com/o/r/pull/77" "$OUT"; assert_eq "… and stays the only one" 1 "$(st 'len(d["pulls"])')"
+echo user > "$CLOUD_GH/fail"; step 'PRC_DIR=$(mktemp -d)'; rm "$CLOUD_GH/fail"
+assert_exit "Phase 5 when GET user fails: stops" 1 "$RC"; assert_eq "… and opens no second pull request" 1 "$(st 'len(d["pulls"])')"
+
+# a local branch of a run that stopped before its push (check-existing-work.sh answers resume)
+new resume; git checkout -q -b idd/7-earlier; git commit -q --allow-empty -m "fix: half (#7)"; H=$(git rev-parse HEAD); git checkout -q main
+tuple PR attended ""; step 'EW_JSON='; assert_eq "Step 0.5.1: a branch that is only in this clone → resume" resume "$(var EW_VERDICT)"
+step 'PR-mode-only preconditions' 'RESUME_BRANCH=idd/7-earlier'
+assert_eq "… and the branch block checks it out" "0 idd/7-earlier $H" "$RC $(git branch --show-current) $(git rev-parse HEAD)"; assert_grep "… and prints it" "→ Branch: idd/7-earlier" "$OUT"
+assert_eq "… and marks it as resumed" true "$(git config branch.idd/7-earlier.iddresumed)"
+git checkout -q main; git push -q origin "$(git commit-tree -p main -m other 'main^{tree}'):refs/heads/idd/7-earlier" 2>/dev/null
+git fetch -q origin; step 'PR-mode-only preconditions' 'RESUME_BRANCH=idd/7-earlier'
+assert_exit "… one that went another way on origin: stops" 1 "$RC"; assert_grep "… saying so" "have different commits" "$OUT"
+
+# an issue number that is a pull request's
+expr="$(grep -o "if .pull_request then \"pull request\" else .state end" "$ALL" | head -1)"
+assert_eq "Step 0.4: an issue answers its state, a pull request says so" "open|pull request" \
+  "$(printf '{"state":"open"}' | jq -r "$expr")|$(printf '{"state":"open","pull_request":{}}' | jq -r "$expr")"
+# idd-issue --parent (#774)
+new parent; printf 'PARENT_NUM=7\nBUNDLE_MODE=1\nRESOLVED=\n' > "$W/pv"
+parent() { { cat "$W/pv"; echo "GITHUB_REPO=$1"; block 'PARENT_REPO=' "$SK/idd-issue/SKILL.md" | sed '/^# Gate 3/,$d'; echo 'echo PASSED'; } > "$W/block.sh"; OUT="$(cloud bash "$W/block.sh" 2>&1)"; }
+parent o/r; assert_grep "idd-issue --parent: a parent in the same repository passes" PASSED "$OUT"; assert_eq "… over REST" "" "$(refused)"
+echo repos/o/r/issues/7 > "$CLOUD_GH/fail"; parent o/r; rm "$CLOUD_GH/fail"; refute_grep "… an unreadable one is refused" PASSED "$OUT"
+
+# every way a cloud run ends before Phase 5 keeps its commits
+# spec-example: cloud-session-runtime / every early stop of a cloud run keeps its commits
+echo "cloud-session: commits are kept"
+MEETING='## Diagnosis\n\n### Type\nmeeting\n\n### Complexity\n\nSimple\n'
+keptrow() { # name — the state after a stop: what of idd/7-x is on origin, and how many pull requests there are
+  printf '%s %s' "$(git -C "$O" rev-parse -q --verify refs/heads/idd/7-x > /dev/null && { [ "$(git -C "$O" rev-parse refs/heads/idd/7-x)" = "$(git rev-parse idd/7-x)" ] && echo kept || echo other; } || echo none)" "$(st 'len(d["pulls"])')"; }
+stopcase() { # name needle setup
+  local where; for where in true ""; do
+    DIAG_WAS="$DIAG"; [ "$3" != meeting ] && [ "$3" != unwind ] || DIAG="$MEETING"
+    new "stop-$1-${where:-local}"; DIAG="$DIAG_WAS"; git checkout -q -b idd/7-x
+    if [ "$3" = unwind ]; then mkdir -p .claude/.idd/attachments/issue-7; echo '{}' > .claude/.idd/attachments/issue-7/manifest.json; : > .git/info/exclude; printf '.claude/.idd/local.json\n' > .git/info/exclude
+    else git commit -q --allow-empty -m "fix: x (#7)"; fi
+    case "$3" in cifail) printf '{"ci":{"command":"false"}}\n' > .claude/.idd/local.json ;; cierror) printf '{"ci":{"mode":"bogus"}}\n' > .claude/.idd/local.json ;;
+      comments) echo repos/o/r/issues/7/comments > "$CLOUD_GH/fail" ;; repo) echo repos/o/r > "$CLOUD_GH/fail" ;; esac
+    tuple PR unattended idd/7-x; step "$2" "export CLAUDE_CODE_REMOTE=$where"; rm -f "$CLOUD_GH/fail"
+    if [ -n "$where" ]; then
+      assert_eq "$1, cloud: the branch is on origin, no pull request" "kept 0" "$(keptrow)"; assert_grep "… and the output says so" "pushed idd/7-x" "$OUT"
+    else assert_eq "$1, local: nothing is pushed, as before" "none 0" "$(keptrow)"; refute_grep "… and nothing is said about it" "in this container" "$OUT"; fi
+  done; }
+stopcase "Phase 4, the issue became a meeting" 'P4_TYPE=unknown' meeting
+stopcase "Phase 4.5, the CI command fails" 'GATE_RECORD=' cifail
+stopcase "Phase 4.5, the gate cannot run" 'GATE_RECORD=' cierror
+stopcase "Phase 5, the issue became a meeting" 'PRC_DIR=$(mktemp -d)' meeting
+stopcase "Phase 5, the comments cannot be read" 'PRC_DIR=$(mktemp -d)' comments
+stopcase "the meeting unwind, with its manifest commit" 'UW_TYPE=' unwind
+assert_eq "… and the clone is back on main" main "$(git branch --show-current)"
+new notconf; git checkout -q -b idd/7-x; rm .claude/.idd/local.json; tuple PR unattended idd/7-x; step 'GATE_RECORD='
+assert_grep "Phase 4.5, local, not configured: as before" "go to Phase 6" "$OUT"
+KC="$PLUGIN/scripts/keep-commits.sh"
+keep() { OUT="$(cloud bash "$KC" --cwd "$C" --issue 7 "$@" 2>/dev/null)"; RC=$?; }
+for s in yes "" maybe; do
+  new "sec$s"; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x (#7)"; keep --branch idd/7-x --security "$s"
+  assert_eq "a security finding ('$s'): nothing is pushed, exit 3" "3 none 0" "$RC $(keptrow)"
+  assert_grep "… and the line says where the commits are" "They exist only in this container" "$OUT"
+done
+tuple PR unattended idd/7-x; step '--security "$SECURITY"' 'export CLAUDE_CODE_REMOTE=true'; assert_eq "the step of the skill, SECURITY not filled in: not pushed" "none 0" "$(keptrow)"
+keep --security no; assert_eq "BRANCH lost: the only branch of #7 is found" "0 kept 0" "$RC $(keptrow)"
+keep --security yes; assert_eq "nothing new since: nothing to say no to" 0 "$RC"; assert_grep "… and the line says so" "has no commit that is not on origin" "$OUT"
+# a refusal is remembered (PR #773 review): withheld, then an early stop, then a clean verify
+# spec-example: cloud-session-runtime / withheld commits stay withheld until verify is clean or the person says so
+p5() { tuple PR attended idd/7-x; step 'PRC_DIR=$(mktemp -d)' 'export CLAUDE_CODE_REMOTE=true'; }
+held() { new "$1"; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x (#7)"; init yes > /dev/null 2>&1; keep --branch idd/7-x --security yes; }
+held withheld; assert_exit "a security finding: withheld" 3 "$RC"
+git commit -q --allow-empty -m "fix: more (#7)"; keep --branch idd/7-x --security no --repo o/r
+assert_eq "a later stop that says no: still withheld" "3 none 0" "$RC $(keptrow)"; assert_grep "… with the reason" "withheld because of a security finding" "$OUT"
+git checkout -q -b idd/7-z; keep --branch idd/7-z --security no --repo o/r; assert_exit "… another branch that holds the commit too" 3 "$RC"; git checkout -q idd/7-x
+p5; assert_eq "Phase 5's own push honours it" "1 none 0" "$RC $(keptrow)"; assert_grep "… and says so" "withheld because of a security finding" "$OUT"
+report "$(git rev-parse HEAD~1)" "$(git rev-parse origin/main)"; p5; assert_eq "a clean verify of an older commit does not clear it" "1 none 0" "$RC $(keptrow)"
+report "$(git rev-parse HEAD)" "$(git rev-parse HEAD~1)"; p5; assert_eq "nor one of only the last commit" "1 none 0" "$RC $(keptrow)"
+report "$(git rev-parse HEAD)" "$(git rev-parse origin/main)"; p5; assert_eq "a clean verify of the present commit does: pushed, one pull request" "0 kept 1" "$RC $(keptrow)"
+assert_eq "… and the record is gone" "" "$(git config --get-regexp iddwithheld)"
+held approved; keep --branch idd/7-x --security no --person-approved yes; assert_eq "the person said so: pushed" "0 kept 0" "$RC $(keptrow)"
+new unjudged; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x (#7)"; git config branch.idd/7-x.iddresumed true
+keep --branch idd/7-x --security unverified --repo o/r; assert_eq "a resumed branch that verify has not judged: not pushed" "3 none 0" "$RC $(keptrow)"
+git config --unset branch.idd/7-x.iddresumed; keep --branch idd/7-x --security unverified --repo o/r; assert_eq "… one this run made: pushed" "0 kept 0" "$RC $(keptrow)"
+git branch idd/7-y; git checkout -q idd/7-y; git commit -q --allow-empty -m y; keep --security no; assert_exit "two branches of #7 and no --branch: exit 2" 2 "$RC"
+for b in main idd/70-x idd/7-none; do keep --branch "$b" --security no; assert_exit "--branch $b: exit 2" 2 "$RC"; done
+echo dirty >> f.txt; keep --branch idd/7-y --security no; assert_exit "pushed" 0 "$RC"; assert_grep "… and uncommitted changes are named" "not committed" "$OUT"
+git commit -q -am z; git remote set-url origin "$W/nowhere"; keep --branch idd/7-y --security no; assert_exit "a push that fails: exit 1" 1 "$RC"; assert_grep "… with the warning" "were not pushed" "$OUT"
+OUT="$(bash "$KC" --cwd "$C" --issue 7 --security no 2>&1)"; assert_eq "outside a cloud session: nothing, silently" "0 " "$? $OUT"
+
 new lost; git checkout -q -b idd/7-x; tuple "" attended idd/7-x; step 'PRC_DIR=$(mktemp -d)'
 assert_exit "Phase 5 without PATH_AXIS stops" 1 "$RC"; assert_grep "… and says that nothing was pushed" "nothing was pushed" "$OUT"
 new base; git checkout -q -b idd/7-x; tuple PR attended idd/7-x; echo repos/o/r > "$CLOUD_GH/fail"; step 'PRC_DIR=$(mktemp -d)'
@@ -351,7 +478,7 @@ for s in idd-find idd-report idd-discuss idd-ask; do
 done
 python3 -I "$HERE/text-check.py" "$PLUGIN" > "$W/text"; assert_exit "the text check ran" 0 $?
 while IFS= read -r line; do assert_grep "${line%%: [*}" ": []" "$line"; done < "$W/text"
-assert_eq "… all nine answers" 9 "$(grep -c . "$W/text")"
+assert_eq "… all ten answers" 10 "$(grep -c . "$W/text")"
 while IFS= read -r req; do case "$req" in ''|'#'*) ;; *) assert_output_grep "the setup script pins $req" "$req" "$REF" ;; esac; done < "$PLUGIN/scripts/requirements-egress.txt"
 
 # spec-example: cloud-session-runtime / the report of a cloud verify names the missing leg
@@ -363,9 +490,11 @@ assert_true "idd-verify: the engine line and Process Gaps name the missing leg" 
 # spec-example: idd-pr-hitl-modes / the pull request is opened by idd-all after verify
 for s in idd-all idd-plan idd-implement; do assert_output_grep "$s: no pull request before verify (--pr-by-caller)" '--pr-by-caller' "$SK/$s/SKILL.md"; done
 new bycaller; git checkout -q -b idd/7-x
-block '--pr-by-caller "*)' "$SK/idd-implement/SKILL.md" > "$W/impl.sh"
-OUT="$(PATH_CHOICE=pr BRANCH=idd/7-x NUMBER=7 GITHUB_REPO=o/r bash "$W/impl.sh" '#7' --pr --pr-by-caller 2>&1)"; RC=$?
-assert_exit "idd-implement Step 5.5 with --pr-by-caller ends" 0 "$RC"
-assert_eq "… without a push and without a call to GitHub" " " "$(git -C "$O" branch --list 'idd/*') $(cat "$CLOUD_GH/calls.log")"
+block 'PR_BY_CALLER=""' "$SK/idd-implement/SKILL.md" > "$W/impl.sh"
+impl() { sed "s/^PR_BY_CALLER=\"\"\$/PR_BY_CALLER=$1/" "$W/impl.sh" > "$W/impl2.sh"
+  OUT="$(PATH_CHOICE=pr BRANCH=idd/7-x NUMBER=7 GITHUB_REPO=o/r bash "$W/impl2.sh" 2>&1)"; RC=$?; }
+impl ""; assert_exit "idd-implement Step 5.5, the answer about --pr-by-caller not filled in: stops" 1 "$RC"
+impl yes; assert_exit "idd-implement Step 5.5 with --pr-by-caller ends" 0 "$RC"
+assert_eq "… both without a push and without a call to GitHub" " " "$(git -C "$O" branch --list 'idd/*') $(cat "$CLOUD_GH/calls.log")"
 
 print_summary "cloud-session (#416)"

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """What the text of the skills and of references/claude-code-remote-tools.md must agree on (#416).
 
-Usage: text-check.py <plugin root>. Prints nine lines `<what>: [...]`; every list must be empty.
+Usage: text-check.py <plugin root>. Prints ten lines `<what>: [...]`; every list must be empty.
 """
+import glob
 import re
 import sys
 
@@ -47,6 +48,15 @@ for path in ("skills/idd-all/SKILL.md", "references/spec-wrapper.md"):
         if PORCELAIN.search(line) and not any(a in line for a in LOCAL_ONLY):
             left.append(f"{path}: {line.strip()[:120]}")
 print("porcelain in idd-all's blocks and the spec wrapper:", left)
+
+# a write without --repo goes to whatever remote the current directory has (PR #773 review); `…sh" create` is a command, not prose
+bare = []
+for path in sorted(glob.glob(ROOT + "/skills/*/SKILL.md")):
+    with open(path, encoding="utf-8") as fh:
+        for m in re.finditer(r'gh-egress\.sh" (?:create|comment|edit|edit-comment)\b.*', re.sub(r"\\\n\s*", " ", fh.read())):
+            if "--repo" not in m.group(0):
+                bare.append(path.split("/")[-2] + ": " + m.group(0)[:100])
+print("writes of a skill that do not name the repository:", bare)
 
 mapped = {m.group(0) for row in rows for m in PORCELAIN.finditer(row)}
 names = {"issue view": gh_rest.ISSUE_FIELDS, "issue list": gh_rest.ISSUE_FIELDS, "pr view": gh_rest.PR_FIELDS,

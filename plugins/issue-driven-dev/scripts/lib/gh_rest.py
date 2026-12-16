@@ -11,7 +11,7 @@ Read-only by construction: there is no write subcommand. Issue writes go through
 whose transport (gh_egress_rest.py) imports the shared helpers below.
 
 Usage (stdout: JSON; exit 0 ok · 1 GitHub/gh failure · 2 usage error):
-  gh-rest.sh issue-view <N|issue URL> [--repo R] --json f1,f2,…
+  gh-rest.sh issue-view <N|issue URL> [--repo R] [--allow-pr] --json f1,f2,…
   gh-rest.sh issue-list [--repo R] [--state open|closed|all] [--label L]… [--sort created|updated]
                         [--closed-since DATE] [--limit N] --json …
                         (comments: fully paged per issue — one call per issue; --closed-since keeps issues
@@ -22,12 +22,15 @@ Usage (stdout: JSON; exit 0 ok · 1 GitHub/gh failure · 2 usage error):
                          --head: pull requests whose head branch has that name, a fork's included, as `gh pr list --head`)
   gh-rest.sh pr-view    <N|pull request URL> [--repo R] --json …
   gh-rest.sh repo-view  [--repo R] --json …
-R is OWNER/REPO or HOST/OWNER/REPO; without it gh resolves {owner}/{repo} from the current
-directory's git remote, as `gh issue … ` does without --repo.
+R is OWNER/REPO, HOST/OWNER/REPO or a repository URL. Without it: GH_REPO, then the git remotes of the current
+directory, in gh's own order (current_repo). The host goes to gh as --hostname whenever it is known; a bare
+OWNER/REPO means gh's default host, as it does for `gh issue … --repo`.
+issue-view refuses a pull request (REST serves both from issues/N); --allow-pr reads it, its state MERGED included.
 
 Test override: IDD_GH_BIN (gh binary to call; default gh).
 """
 import argparse
+import concurrent.futures
 import datetime
 import json
 import os
@@ -79,27 +82,102 @@ def gh_bin():
     return os.environ.get("IDD_GH_BIN") or "gh"
 
 
+def _host(name):
+    """gh's normalisation: lower case, without `www.`; ssh.github.com is GitHub's SSH-over-HTTPS host."""
+    name = re.sub(r"^www\.", "", name.lower())
+    return "github.com" if name == "ssh.github.com" else name
+
+
+def parse_repo_url(url):
+    """(host, 'OWNER/REPO', over ssh) of https://HOST/O/R[.git], ssh://[user@]HOST[:port]/O/R or [user@]HOST:O/R, else
+    None. The URL of a remote can hold a credential: callers never print it."""
+    m = (re.fullmatch(r"(?P<s>https?)://(?:[^/@]*@)?(?P<h>[^/@]+)/(?P<p>[^?#]+)", url)
+         or re.fullmatch(r"(?P<s>(?:git\+)?ssh|git)://(?:[^/@]*@)?(?P<h>[^/@:]+)(?::[0-9]*)?/(?P<p>[^?#]+)", url)
+         or re.fullmatch(r"(?:(?P<s>[^/@:]+)@)?(?P<h>[^/@:]+):(?P<p>(?!//)[^:?#]+)", url))
+    if not m:
+        return None
+    parts = re.sub(r"\.git$", "", m["p"].strip("/")).split("/")
+    if len(parts) != 2 or not _HOST.fullmatch(m["h"]) or not all(_name_ok(p) for p in parts):
+        return None
+    return _host(m["h"]), "/".join(parts), (m["s"] or "") not in ("http", "https", "git")
+
+
 def split_repo(spec):
-    """OWNER/REPO | HOST/OWNER/REPO | None → (host or None, 'OWNER/REPO' or the gh placeholder)."""
+    """OWNER/REPO | HOST/OWNER/REPO | a repository URL | None → (host or None, 'OWNER/REPO' or the gh placeholder).
+    None as the host: a bare OWNER/REPO, which gh takes to be on its default host."""
     if not spec:
-        return None, PLACEHOLDER
+        return current_repo()
     parts = spec.split("/")
     if len(parts) == 2 and all(_name_ok(p) for p in parts):
         return None, spec
     if len(parts) == 3 and _HOST.fullmatch(parts[0]) and all(_name_ok(p) for p in parts[1:]):
-        host = parts[0]
-        return (None if host == "github.com" else host), f"{parts[1]}/{parts[2]}"
-    raise UsageError(f"bad repository '{spec}' (expected OWNER/REPO or HOST/OWNER/REPO)")
+        return _host(parts[0]), f"{parts[1]}/{parts[2]}"
+    url = parse_repo_url(spec) if re.match(r"(https?|ssh)://|git@", spec) else None
+    if url:
+        return (_ssh_host(url[0]) if url[2] else url[0]), url[1]
+    raise UsageError(f"bad repository '{spec}' (expected OWNER/REPO, HOST/OWNER/REPO or a repository URL)")
+
+
+def _lines(cmd):
+    try:
+        rc, out, _ = ghread.run_cmd(cmd)
+    except ghread.Stop:
+        return []
+    return out.splitlines() if rc == 0 else []
+
+
+def _ssh_host(host):
+    """The HostName of an ssh alias (`git@github-work:o/r`), as gh reads it."""
+    if host == "github.com":
+        return host
+    name = next((line.split(" ", 1)[1] for line in _lines(["ssh", "-G", host]) if line.startswith("hostname ")), host)
+    return _host(name) if _HOST.fullmatch(name) else host
+
+
+def current_repo():
+    """The repository gh means without --repo: GH_REPO, else a remote of the current directory — the one `gh repo
+    set-default` marked, else upstream, github, origin, then the others, among the hosts gh has a login for. Host and name
+    come from the same source. (None, the gh placeholder) when none can be read: a write then refuses, and a read leaves
+    the answer to gh."""
+    if os.environ.get("GH_REPO"):
+        return split_repo(os.environ["GH_REPO"])
+    remotes, seen = [], set()
+    for line in _lines(["git", "remote", "-v"]):
+        name, _, rest = line.partition("\t")
+        found = parse_repo_url(rest[:-len(" (fetch)")]) if rest.endswith(" (fetch)") else None
+        if found and name not in seen:
+            seen.add(name)
+            remotes.append((name, _ssh_host(found[0]) if found[2] else found[0], found[1]))
+    order = {"upstream": 0, "github": 1, "origin": 2}
+    remotes.sort(key=lambda r: order.get(r[0].lower(), 3))
+    hosts = {r[1] for r in remotes}
+    if os.environ.get("GH_HOST"):
+        known = {_host(os.environ["GH_HOST"])}
+    elif len(hosts) > 1:   # gh looks only at hosts it has a login for (the token itself is dropped here)
+        known = {h for h in hosts if _lines([gh_bin(), "auth", "token", "--hostname", h])} or hosts & {"github.com"}
+    else:
+        known = hosts
+    remotes = [r for r in remotes if r[1] in known]
+    marks = dict(line.split(" ", 1) for line in _lines(["git", "config", "--get-regexp", r"^remote\..*\.gh-resolved$"])
+                 if " " in line)
+    for name, host, repo in remotes:
+        mark = marks.get(f"remote.{name}.gh-resolved")
+        if mark == "base":
+            return host, repo
+        if mark:
+            other = split_repo(mark)
+            return other[0] or host, other[1]
+    return (remotes[0][1], remotes[0][2]) if remotes else (None, PLACEHOLDER)
 
 
 def parse_issue_ref(ref, repo_flag):
-    """'9' / '#9' / 'https://HOST/OWNER/REPO/issues/9' → (host, repo, number)."""
-    m = re.fullmatch(r"https?://([^/]+)/([^/]+)/([^/]+)/(?:issues|pull)/([1-9][0-9]{0,9})/?", ref or "")
+    """'9' / '#9' / 'https://HOST/OWNER/REPO/issues/9[#issuecomment-…]' → (host, repo, number)."""
+    m = re.fullmatch(r"https?://([^/]+)/([^/]+)/([^/]+)/(?:issues|pull)/([1-9][0-9]{0,9})/?(?:#[A-Za-z0-9_-]*)?", ref or "")
     if m:
         host, owner, name = m.group(1), m.group(2), m.group(3)
         if not (_HOST.fullmatch(host) and _name_ok(owner) and _name_ok(name)):
             raise UsageError(f"bad issue URL '{ref}' (host, owner or repository has characters a REST path cannot carry)")
-        return (None if host == "github.com" else host), f"{owner}/{name}", int(m.group(4))
+        return _host(host), f"{owner}/{name}", int(m.group(4))
     if (ref or "").startswith(("http://", "https://")):
         raise UsageError(f"bad issue URL '{ref}' (expected https://HOST/OWNER/REPO/issues/N)")
     m = re.fullmatch(r"#?([1-9][0-9]{0,9})", ref or "")   # bounded: int() refuses 4300+ digits
@@ -260,13 +338,30 @@ def fields_of(spec, allowed, sub):
     return fields
 
 
+def each(fn, items):
+    """fn over items, eight at a time, in the order of items. The first failure is raised and nothing more is started."""
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        jobs = [pool.submit(fn, item) for item in items]
+        try:
+            return [job.result() for job in jobs]
+        finally:
+            for job in jobs:
+                job.cancel()
+
+
 def issue_view(a):
     fields = fields_of(a.json, ISSUE_FIELDS, "issue-view")
     host, repo, n = parse_issue_ref(a.issue, a.repo)
     subj = f"{subject(repo)}#{n}"
     out = {}
-    base = [f for f in fields if f != "comments"]
-    obj = api(f"repos/{repo}/issues/{n}", host, "issue-view", subj) if base else {}
+    obj = api(f"repos/{repo}/issues/{n}", host, "issue-view", subj)   # also for comments alone: it says what #N is
+    if not isinstance(obj, dict):
+        raise GhError("issue-view returned a non-object")
+    if isinstance(obj.get("pull_request"), dict):
+        if not a.allow_pr:
+            raise GhError(f"issue-view: {subj} is a pull request, not an issue")
+        if obj["pull_request"].get("merged_at"):
+            obj = dict(obj, state="merged")
     for f in fields:
         if f == "comments":
             out[f] = [comment_shape(c) for c in pages(f"repos/{repo}/issues/{n}/comments", "", host,
@@ -316,8 +411,8 @@ def issue_list(a):
             return False
         return since is None or (it.get("closed_at") or "") >= since
     items = pages(f"repos/{repo}/issues", query, host, "issue-list", subject(repo), a.limit, keep=keep)
-    out = []
-    for it in items:
+
+    def row_of(it):
         row = {}
         for f in fields:
             if f == "comments":   # every comment, not gh's oldest-100 cap
@@ -328,8 +423,8 @@ def issue_list(a):
                                                           "issue-list comments", f"{subject(repo)}#{n}")]
             else:
                 row[f] = _issue_value(it, f)
-        out.append(row)
-    return out
+        return row
+    return each(row_of, items)
 
 
 def pr_list(a):
@@ -343,8 +438,8 @@ def pr_list(a):
         by_state = keep
         keep = lambda it: by_state(it) and (it.get("head") or {}).get("ref") == a.head   # noqa: E731
     items = pages(f"repos/{repo}/pulls", f"state={rest_state}", host, "pr-list", subject(repo), a.limit, keep)
-    out = []
-    for it in items:
+
+    def row_of(it):
         row = {}
         for f in fields:
             if f == "mergeable":   # only the single-PR endpoint computes it; null while GitHub is computing
@@ -355,8 +450,8 @@ def pr_list(a):
                 row[f] = _pr_value(one if isinstance(one, dict) else {}, f)
             else:
                 row[f] = _pr_value(it, f)
-        out.append(row)
-    return out
+        return row
+    return each(row_of, items)
 
 
 def pr_view(a):
@@ -393,6 +488,7 @@ def build_parser():
         s.add_argument("--json")
         if name == "issue-view":
             s.add_argument("issue", nargs="?")
+            s.add_argument("--allow-pr", action="store_true")
         if name == "pr-view":
             s.add_argument("pr", nargs="?")
         if name == "pr-list":

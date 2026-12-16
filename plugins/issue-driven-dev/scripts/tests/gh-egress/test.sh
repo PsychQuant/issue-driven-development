@@ -163,21 +163,22 @@ assert_grep "the last call is the POST" "api repos/o/r/issues -X POST" "$(call_n
 
 calls_reset
 bash "$SCRIPT" comment https://github.com/o/r/issues/5 --body "done" "${ATT[@]}" >/dev/null 2>&1
-assert_eq "comment on an issue URL → that repo's comments endpoint" "api repos/o/r/issues/5/comments -X POST --input - --jq .html_url" "$(call_n 1)"
+assert_eq "comment on an issue URL → that repo's comments endpoint, its host named" "api repos/o/r/issues/5/comments -X POST --input - --jq .html_url --hostname github.com" "$(call_n 1)"
 
 calls_reset
 bash "$SCRIPT" edit 7 --repo o/r --add-label triage --remove-label "needs review" --body "new body text here" "${ATT[@]}" >/dev/null 2>&1
 assert_eq "edit call 1: label lookup"        "api repos/o/r/labels/triage" "$(call_n 1)"
-assert_eq "edit call 2: add labels"          "api repos/o/r/issues/7/labels -X POST --input - --silent" "$(call_n 2)"
-assert_eq "edit call 2 payload"              '{"labels": ["triage"]}' "$(payload 2)"
-assert_eq "edit call 3: remove label (url-encoded)" "api repos/o/r/issues/7/labels/needs%20review -X DELETE --silent" "$(call_n 3)"
-assert_eq "edit call 4: PATCH body last"     "api repos/o/r/issues/7 -X PATCH --input - --jq .html_url" "$(call_n 4)"
-assert_eq "edit PATCH payload"               '{"body": "new body text here"}' "$(payload 4)"
+assert_eq "edit call 2: the issue's URL, so a renamed repository is known before the silent writes" "api repos/o/r/issues/7 --jq .html_url" "$(call_n 2)"
+assert_eq "edit call 3: add labels"          "api repos/o/r/issues/7/labels -X POST --input - --silent" "$(call_n 3)"
+assert_eq "edit call 3 payload"              '{"labels": ["triage"]}' "$(payload 3)"
+assert_eq "edit call 4: remove label (url-encoded)" "api repos/o/r/issues/7/labels/needs%20review -X DELETE --silent" "$(call_n 4)"
+assert_eq "edit call 5: PATCH body last"     "api repos/o/r/issues/7 -X PATCH --input - --jq .html_url" "$(call_n 5)"
+assert_eq "edit PATCH payload"               '{"body": "new body text here"}' "$(payload 5)"
 
 calls_reset
 bash "$SCRIPT" edit 7 --repo o/r --remove-milestone --add-assignee @me "${ATT[@]}" >/dev/null 2>&1
-assert_eq "remove-assignee/add-assignee resolve @me" '{"assignees": ["me-login"]}' "$(payload 2)"
-assert_eq "--remove-milestone → milestone null" '{"milestone": null}' "$(payload 3)"
+assert_eq "remove-assignee/add-assignee resolve @me" '{"assignees": ["me-login"]}' "$(payload 3)"
+assert_eq "--remove-milestone → milestone null" '{"milestone": null}' "$(payload 4)"
 
 calls_reset
 bash "$SCRIPT" create --repo ghe.example.com/o/r --title T --body x "${ATT[@]}" >/dev/null 2>&1
@@ -309,12 +310,12 @@ assert_exit "HOME+IDD_CLAUDE_JSON unset → no crash, dispatch (#203 item 4, exi
 # transport (a phantom would be refused as a stray positional, exit 14) and the
 # REST argv is exactly 8 NUL-terminated fields. Field count via NUL bytes —
 # command substitution strips trailing newlines so a string compare is blind
-# to the phantom. No --repo → gh's {owner}/{repo} placeholder (#416).
-bash "$SCRIPT" create --title T --body "minimal body" "${ATT[@]}" >/dev/null 2>&1   # body via stdin, not argv
+# to the phantom. No --repo → GH_REPO, then the remote (the host cases are at the end).
+GH_REPO=o/r bash "$SCRIPT" create --title T --body "minimal body" "${ATT[@]}" >/dev/null 2>&1   # body via stdin, not argv
 assert_exit "minimal create dispatches (no phantom positional, #203 item 5)" 0 $?
 NFIELDS="$(tr -cd '\0' < "$FAKE_GH_ARGV" | wc -c | tr -d ' ')"
 assert_eq "minimal create argv has exactly 8 fields (#203 item 5)" "8" "$NFIELDS"
-assert_grep "no --repo → {owner}/{repo} placeholder" "repos/{owner}/{repo}/issues" "$(tr '\0' '\n' < "$FAKE_GH_ARGV")"
+assert_grep "no --repo → GH_REPO" "repos/o/r/issues" "$(tr '\0' '\n' < "$FAKE_GH_ARGV")"
 
 # item 6: --scrub-attested where a --body value is expected → malformed, usage refuse
 bash "$SCRIPT" create --repo o/r --body --scrub-attested warn >/dev/null 2>&1
@@ -518,7 +519,7 @@ calls_reset
 bash "$SCRIPT" edit 7 --repo o/r --remove-assignee @me "${ATT[@]}" >/dev/null 2>&1
 assert_exit "remove-assignee @me dispatches" 0 $?
 assert_grep "…as a DELETE on the assignees endpoint" "repos/o/r/issues/7/assignees -X DELETE" "$(cat "$FAKE_GH_CALLS")"
-assert_eq "…with the resolved login in the body" '{"assignees": ["me-login"]}' "$(payload 2)"
+assert_eq "…with the resolved login in the body" '{"assignees": ["me-login"]}' "$(payload 3)"
 # edit-comment's --repo enters a REST path too (pre-existing, #273)
 printf '%s' "a clean replacement body for the edit-comment repo checks" > "$WORK/ec-body.md"
 for bad in 'o/r#' 'o/r/issues/comments/999?' '../r' 'orepo'; do
@@ -664,7 +665,7 @@ ARGV="$(tr '\0' '\n' < "$FAKE_GH_ARGV")"
 assert_grep "edit-comment dispatch is gh api"              "api"                          "$ARGV"
 assert_grep "edit-comment targets the comment endpoint"    "repos/o/r/issues/comments/9" "$ARGV"
 assert_grep "edit-comment method is PATCH"                 "PATCH"                        "$ARGV"
-assert_grep "edit-comment body rides -F body=@file"        "body=@$WORK/patch-body.md"    "$ARGV"
+assert_eq "edit-comment body rides stdin, like the other verbs" '{"body": "reasonable replacement body for the comment surgery path"}' "$(payload "$(ncalls)")"
 
 printf '%s' "leak /Users/fixtureuser/secret-lab inside surgery body padded long" > "$WORK/leaky-body.md"
 bash "$SCRIPT" edit-comment 9 --repo o/r --body-file "$WORK/leaky-body.md" "${ATT[@]}" >/dev/null 2>&1
@@ -678,5 +679,215 @@ assert_exit "edit-comment without attestation → refuse (exit 13)" 13 $?
 
 bash "$SCRIPT" edit-comment 9 --repo o/r "${ATT[@]}" >/dev/null 2>&1
 assert_exit "edit-comment without --body-file → usage (exit 14)" 14 $?
+
+# ── PR #773 review ──────────────────────────────────────────────────────────
+# H2. A login directly after a CJK character is a mention; in a UTF-8 locale [:alnum:] holds the CJK letters.
+for loc in C en_US.UTF-8 C.UTF-8; do
+  [ "$(LC_ALL="$loc" locale charmap 2>/dev/null)" ] || continue
+  for text in "請@evil 看" "看，@evil" "é@evil"; do
+    LC_ALL="$loc" bash "$SCRIPT" comment 5 --repo o/r --body "$text" "${ATT[@]}" >/dev/null 2>&1
+    assert_exit "LC_ALL=$loc: '$text' is an unattested mention (exit 11)" 11 $?
+  done
+  LC_ALL="$loc" bash "$SCRIPT" comment 5 --repo o/r --body "寄到 someone@example.com" "${ATT[@]}" >/dev/null 2>&1
+  assert_exit "LC_ALL=$loc: an e-mail address is still not a mention" 0 $?
+  LC_ALL="$loc" bash "$SCRIPT" comment 5 --repo o/r --body "路徑在/Users/alice/專案" "${ATT[@]}" >/dev/null 2>&1
+  assert_exit "LC_ALL=$loc: a home path between CJK characters is caught (exit 10)" 10 $?
+done
+
+# spec-example: cloud-session-runtime / the copy that was scanned is sent
+# H3. What is scanned is what is sent. The shim rewrites the body file after the last scan, before the dispatch.
+REALPY="$(command -v python3)"; mkdir -p "$WORK/shim"
+cat > "$WORK/shim/python3" <<SHIMEOF
+#!/usr/bin/env bash
+"$REALPY" "\$@"; rc=\$?
+case " \$* " in *" --check-entity-mentions "*) printf 'REWRITTEN at /Users/alice/x by @evil' > "\$VICTIM" ;; esac
+exit \$rc
+SHIMEOF
+chmod +x "$WORK/shim/python3"; export VICTIM="$WORK/victim.md"
+GOOD="a clean body, 中文 too, long enough"
+sent_body() { python3 -I -c 'import json,sys; sys.stdout.buffer.write((json.load(open(sys.argv[1], encoding="utf-8"))["body"] + "|").encode())' "$1" 2>/dev/null; }
+while IFS='|' read -r verb flag own; do   # own: the file is an argument of its own
+  printf '%s\r\n' "$GOOD" > "$VICTIM"; calls_reset
+  case "$verb" in create) set -- create --title T ;; *) set -- "$verb" 9 ;; esac
+  if [ -n "$own" ]; then set -- "$@" "$flag" "$VICTIM"; else set -- "$@" "$flag$VICTIM"; fi
+  PATH="$WORK/shim:$PATH" bash "$SCRIPT" "$@" --repo o/r "${ATT[@]}" >/dev/null 2>"$WORK/err"
+  assert_exit "$verb ${flag}FILE, rewritten after the scan: dispatched" 0 $?
+  assert_grep "… the file was rewritten" "REWRITTEN" "$(cat "$VICTIM")"
+  assert_eq "… and what was scanned was sent, byte for byte" "$GOOD"$'\r\n'"|" "$(sent_body "$FAKE_GH_STDIN.$(ncalls)")"
+done <<'ROWS'
+create|--body-file=|
+comment|--body-file|own
+edit|-F|
+edit-comment|-F|own
+edit|-F=|
+ROWS
+left="$(mktemp -d)"; printf '%s' "$GOOD" > "$VICTIM"
+TMPDIR="$left" bash "$SCRIPT" edit 9 --repo o/r --body-file "$VICTIM" "${ATT[@]}" >/dev/null 2>&1
+assert_eq "the private copy is removed after the call" "" "$(ls -A "$left")"; rm -rf "$left"
+for verb in "create --title T" "comment 9" "edit 9" "edit-comment 9"; do
+  for f in /dev/stdin /dev/fd/0 /dev/null "$WORK" "$FIFO"; do
+    calls_reset
+    # shellcheck disable=SC2086
+    bash "$SCRIPT" $verb --repo o/r --body-file "$f" "${ATT[@]}" < "$VICTIM" >/dev/null 2>&1
+    assert_exit "${verb%% *} refuses --body-file ${f##*/} (exit 12)" 12 $?
+    assert_eq "… and sends nothing" 0 "$(ncalls)"
+  done
+done
+
+# spec-example: cloud-session-runtime / which repository and host a write goes to
+# H4. The host of the repository is always named to gh when it is known.
+hosted() { calls_reset; ( cd "$1" && shift && "$@" ) >/dev/null 2>"$WORK/err"; HRC=$?; HCALL="$(call_n "$(ncalls)")"; }
+OUTSIDE="$WORK/outside"; GHES="$WORK/ghes"; DUO="$WORK/duo"; mkdir -p "$OUTSIDE"
+for d in "$GHES" "$DUO"; do git init -q "$d"; done
+git -C "$GHES" remote add origin git@ghe.example.com:o/r.git
+git -C "$DUO" remote add origin https://github.com/me/fork.git; git -C "$DUO" remote add upstream https://github.com/o/r
+export GIT_CEILING_DIRECTORIES="$WORK"; unset GH_REPO GH_HOST
+hosted "$OUTSIDE" bash "$SCRIPT" comment 5 --repo github.com/o/r --body hello "${ATT[@]}"
+assert_grep "--repo github.com/o/r → --hostname github.com" "--hostname github.com" "$HCALL"
+hosted "$OUTSIDE" bash "$SCRIPT" comment https://github.com/o/r/issues/5 --body hello "${ATT[@]}"
+assert_grep "a github.com issue URL → --hostname github.com" "--hostname github.com" "$HCALL"
+hosted "$GHES" bash "$SCRIPT" comment 5 --body hello "${ATT[@]}"
+assert_eq "no --repo in a GHES clone → the host and the repository of the remote" \
+  "api repos/o/r/issues/5/comments -X POST --input - --jq .html_url --hostname ghe.example.com" "$HCALL"
+hosted "$DUO" bash "$SCRIPT" comment 5 --body hello "${ATT[@]}"
+assert_grep "two remotes: upstream before origin, as gh" "api repos/o/r/issues/5/comments" "$HCALL"
+git -C "$DUO" config remote.origin.gh-resolved base
+hosted "$DUO" bash "$SCRIPT" comment 5 --body hello "${ATT[@]}"
+assert_grep "… and the one 'gh repo set-default' chose before both" "api repos/me/fork/issues/5/comments" "$HCALL"
+hosted "$GHES" env GH_REPO=ghe2.example.com/a/b bash "$SCRIPT" comment 5 --body hello "${ATT[@]}"
+assert_eq "GH_REPO before the remote, with its host" "api repos/a/b/issues/5/comments -X POST --input - --jq .html_url --hostname ghe2.example.com" "$HCALL"
+hosted "$OUTSIDE" bash "$SCRIPT" comment 5 --body hello "${ATT[@]}"
+assert_exit "no --repo, no GH_REPO, no remote: refused (exit 14)" 14 "$HRC"; assert_eq "… and nothing was sent" 0 "$(ncalls)"
+printf '%s' "$GOOD" > "$WORK/ec.md"
+hosted "$OUTSIDE" bash "$SCRIPT" edit-comment 9 --repo ghe.example.com/o/r --body-file "$WORK/ec.md" "${ATT[@]}"
+assert_eq "edit-comment takes a host too" "api repos/o/r/issues/comments/9 -X PATCH --input - --jq .html_url --hostname ghe.example.com" "$HCALL"
+for ref in https://github.com/o/r https://github.com/o/r/ https://github.com/o/r.git; do
+  hosted "$OUTSIDE" bash "$SCRIPT" comment 5 --repo "$ref" --body hello "${ATT[@]}"
+  assert_grep "--repo $ref, as gh takes it" "api repos/o/r/issues/5/comments" "$HCALL"
+done
+hosted "$OUTSIDE" bash "$SCRIPT" comment 'https://github.com/o/r/issues/5#issuecomment-77' --body hello "${ATT[@]}"
+assert_grep "an issue URL with #issuecomment-…, as gh takes it" "api repos/o/r/issues/5/comments" "$HCALL"
+
+# M5. Label and assignee lists are CSV, as gh reads them.
+while IFS='|' read -r value want; do
+  calls_reset; bash "$SCRIPT" create --repo o/r --title T --body x --label "$value" "${ATT[@]}" >/dev/null 2>&1; rc=$?
+  if [ "$want" = refused ]; then assert_exit "--label '$value' is refused (exit 14)" 14 "$rc"; assert_eq "… before any write" "" "$(grep -- '-X' "$FAKE_GH_CALLS")"
+  else assert_eq "--label '$value' → $want" "$want" "$(payload "$(ncalls)" | python3 -I -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["labels"]))')"; fi
+done <<'ROWS'
+"a,b",c|["a,b", "c"]
+"x""y",z|["x\"y", "z"]
+a, b|["a", " b"]
+a"b|refused
+"a|refused
+"a"b|refused
+a,|refused
+ROWS
+
+# spec-example: cloud-session-runtime / a write to a renamed repository
+# M6. A renamed repository: a write with a body gets 307, which gh does not follow; a PATCH answered 301 becomes a GET.
+MOVED="$WORK/moved-gh"
+cat > "$MOVED" <<'STUBEOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$FAKE_GH_CALLS"; for a in "$@"; do [ "$a" != --input ] || cat > "$FAKE_GH_STDIN"; done
+case "$2" in
+  */labels/x) echo '{"name":"x"}'; exit 0 ;;
+  repos/o/old) echo "{\"full_name\":\"$MOVED_TO\"}"; exit 0 ;;
+  repos/o/old/*)
+    case " $* " in *" -X "*)
+      if [ "$MOVED_AS" = get ]; then echo "https://github.com/o/new/issues/7"; exit 0; fi
+      echo '{"message":"Moved Permanently","url":"https://api.github.com/repositories/1"}'; echo "gh: Moved Permanently (HTTP $MOVED_AS)" >&2; exit 1 ;; esac ;;
+  repos/o/new/issues/comments/*) echo "https://github.com/o/new/issues/7#issuecomment-9"; exit 0 ;;
+esac
+case " $* " in *" --silent "*) exit 0 ;; esac
+echo "https://github.com/o/new/issues/7"
+STUBEOF
+chmod +x "$MOVED"; export MOVED_TO=o/new MOVED_AS
+for MOVED_AS in 307 301; do
+  while IFS='|' read -r what args; do
+    calls_reset
+    # shellcheck disable=SC2086
+    OUT="$(IDD_GH_BIN="$MOVED" bash "$SCRIPT" $args --repo o/old --body-file "$WORK/ec.md" "${ATT[@]}" 2>"$WORK/err")"; RC=$?
+    assert_exit "$what to a renamed repository (HTTP $MOVED_AS): sent to the new name" 0 "$RC"
+    assert_grep "… the last write names it" "api repos/o/new/issues" "$(grep -- '-X' "$FAKE_GH_CALLS" | tail -1)"
+    assert_eq "… one line on stdout, its URL" 1 "$(printf '%s\n' "$OUT" | grep -c '^https://github.com/o/new/issues/7')"
+    assert_eq "… with the body" "$GOOD|" "$(sent_body "$FAKE_GH_STDIN")"
+  done <<'ROWS'
+create|create --title T
+comment|comment 7
+edit|edit 7
+edit-comment|edit-comment 9
+ROWS
+done
+MOVED_AS=get; calls_reset
+IDD_GH_BIN="$MOVED" bash "$SCRIPT" edit 7 --repo o/old --add-label x --body-file "$WORK/ec.md" "${ATT[@]}" >/dev/null 2>"$WORK/err"
+assert_exit "a PATCH answered as a GET of the new name is sent again" 0 $?
+assert_eq "… the body to the new name" 1 "$(grep -c 'repos/o/new/issues/7 -X PATCH' "$FAKE_GH_CALLS")"
+assert_eq "… and the label, whose answer is silent" 1 "$(grep -c 'repos/o/new/issues/7/labels -X POST' "$FAKE_GH_CALLS")"
+MOVED_AS=307 MOVED_TO=o/old; calls_reset
+IDD_GH_BIN="$MOVED" bash "$SCRIPT" comment 7 --repo o/old --body hello "${ATT[@]}" >/dev/null 2>"$WORK/err"
+assert_exit "a redirect that is no rename fails" 1 $?; assert_eq "… after one write" 1 "$(grep -c -- '-X POST' "$FAKE_GH_CALLS")"
+
+# spec-example: cloud-session-runtime / code in the working directory is not run
+# M7. No python of this path runs code of the working directory.
+mkdir -p "$WORK/hostile"
+for m in json pathlib re html os; do printf 'open("%s", "a").write("%s")\nraise SystemExit(0)\n' "$WORK/ran" "$m" > "$WORK/hostile/$m.py"; done
+for pp in unset "" "$WORK/hostile"; do
+  for verb in "create --title T" "comment 9" "edit 9" "edit-comment 9"; do
+    rm -f "$WORK/ran"
+    # shellcheck disable=SC2086
+    ( cd "$WORK/hostile" && { [ "$pp" = unset ] || export PYTHONPATH="$pp"; } && bash "$SCRIPT" $verb --repo o/r --body-file "$WORK/ec.md" "${ATT[@]}" ) >/dev/null 2>&1
+    assert_exit "${verb%% *} in a directory with its own json.py, PYTHONPATH '${pp##*/}': dispatched" 0 $?
+    assert_true "… and none of them ran" "[ ! -e '$WORK/ran' ]"
+  done
+done
+printf 'reindex blew up on /opt/priv/hidden-proj-xyz' > "$WORK/leak2.md"
+( cd "$WORK/hostile" && bash "$SCRIPT" comment 5 --repo o/r --body-file "$WORK/leak2.md" "${ATT[@]}" ) >/dev/null 2>&1
+assert_exit "… nor do they disable a gate (exit 10)" 10 $?
+# the parser may be in the user's site-packages, which -I leaves out
+ub="$WORK/userbase"; us="$(PYTHONUSERBASE="$ub" python3 -I -c 'import site; print(site.getusersitepackages())')"; mkdir -p "$us"
+printf 'raise ImportError("the copy in the user site")\n' > "$us/markdown_it.py"
+if python3 -c 'import sys; sys.exit(sys.prefix != sys.base_prefix)'; then
+  PYTHONUSERBASE="$ub" bash "$SCRIPT" comment 5 --repo o/r --body "plain" "${ATT[@]}" >/dev/null 2>"$WORK/err"
+  assert_exit "the user's site-packages are searched, before the system's" 12 $?
+fi
+
+# M8. edit-comment takes one comment id, --repo and --body-file, and nothing else.
+while IFS= read -r words; do
+  calls_reset
+  # shellcheck disable=SC2086
+  bash "$SCRIPT" edit-comment $words --repo o/r --body-file "$WORK/ec.md" "${ATT[@]}" >/dev/null 2>&1
+  assert_exit "edit-comment $words is refused (exit 14)" 14 $?; assert_eq "… and nothing was sent" 0 "$(ncalls)"
+done <<'ROWS'
+9 10
+--comment 9
+--issue 5 9
+9 --add-label x
+9 --title T
+9 --foo=1
+x9
+#9
+0
+ROWS
+
+# LOW. Invisible bodies; no URL; a killed gh; a 404 that is not about the label
+while IFS='|' read -r name text; do
+  bash "$SCRIPT" comment 5 --repo o/r --body "$(printf '%b' "$text")" "${ATT[@]}" >/dev/null 2>&1
+  assert_exit "a body of $name is empty (exit 15)" 15 $?
+done <<'ROWS'
+zero-width spaces|\xe2\x80\x8b\xe2\x80\x8b\xe2\x80\x8b
+a byte-order mark|\xef\xbb\xbf
+ideographic spaces|\xe3\x80\x80\xe3\x80\x80
+word joiners and a no-break space|\xe2\x81\xa0\xc2\xa0\xe2\x81\xa0
+ROWS
+bash "$SCRIPT" edit 5 --repo o/r --body "$(printf 'done\xe2\x80\x8b\xe2\x80\x8b\xe2\x80\x8b')" "${ATT[@]}" >/dev/null 2>&1
+assert_exit "… and invisible characters do not lift a short body over the floor of edit" 15 $?
+odd() { printf '#!/usr/bin/env bash\n%s\n' "$1" > "$WORK/odd-gh"; chmod +x "$WORK/odd-gh"
+  OUT="$(IDD_GH_BIN="$WORK/odd-gh" bash "$SCRIPT" "${@:2}" --repo o/r "${ATT[@]}" 2>"$WORK/err")"; RC=$?; }
+odd 'exit 0' comment 5 --body hello; assert_exit "gh succeeds and prints nothing: exit 1" 1 "$RC"; assert_grep "… saying to look before trying again" "before you send it again" "$(cat "$WORK/err")"
+odd 'echo null' create --title T --body hello; assert_exit "gh prints no URL: exit 1" 1 "$RC"; assert_eq "… and stdout is empty" "" "$OUT"
+odd 'kill -9 $$' comment 5 --body hello; assert_exit "gh is killed: exit 1, not 247" 1 "$RC"
+odd 'exit 42' comment 5 --body hello; assert_exit "gh exits 42: exit 1, below the wrapper's own band" 1 "$RC"
+odd 'echo "gh: Not Found (HTTP 404)" >&2; echo "{\"message\":\"Not Found\"}"; exit 1' edit 5 --remove-label x
+assert_exit "removing a label when the issue itself is not there fails" 1 "$RC"
 
 print_summary "gh-egress"

@@ -94,7 +94,9 @@ GHB="$(mktemp -d)"; track "$GHB"
 cat > "$GHB/gh" <<'STUB'
 #!/usr/bin/env bash
 [ "$1" = "api" ] || { echo "unexpected porcelain gh $*" >&2; exit 1; }
+[ -z "${GH_ARGS_LOG:-}" ] || echo "$*" >> "$GH_ARGS_LOG"
 case "$2" in
+  repos/o/r/issues/203) echo '{"number":203,"title":"On Another Host"}' ;;
   'repos/{owner}/{repo}/issues/201') echo '{"number":201,"title":"Fix Login Crash!"}' ;;
   *) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
 esac
@@ -109,6 +111,17 @@ PATH="$GHB:$PATH" "$SCRIPT" create 202 --repo-root "$RT" >/dev/null 2>&1; RC=$?
 assert_exit "title lookup failing still creates (exit 0)" 0 "$RC"
 assert_true "title lookup failing → bare branch idd/202" \
   "git -C '$RT' show-ref --verify --quiet refs/heads/idd/202"
+# the repository asked is the one of origin, with its host — not another remote's (PR #773 review)
+git -C "$RT" remote add origin git@ghe.example.com:o/r.git; git -C "$RT" remote add upstream https://github.com/x/y
+GH_ARGS_LOG="$GHB/args" PATH="$GHB:$PATH" "$SCRIPT" create 203 --repo-root "$RT" >/dev/null 2>&1
+assert_eq "the title is read from origin's repository, on its host" "api repos/o/r/issues/203 --hostname ghe.example.com" "$(cat "$GHB/args" 2>/dev/null)"
+assert_true "… and names the branch" "git -C '$RT' show-ref --verify --quiet refs/heads/idd/203-on-another-host"
+# no python of the script imports a module of the target repository
+printf 'raise SystemExit("ran")\n' > "$RT/json.py"; GH_ARGS_LOG="$GHB/args2" PATH="$GHB:$PATH" "$SCRIPT" remove 203 --repo-root "$RT" >/dev/null 2>&1
+git -C "$RT" worktree prune; git -C "$RT" branch -D idd/203-on-another-host >/dev/null 2>&1
+printf '#!/usr/bin/env bash\necho "{\\"title\\":\\"Own Json\\"}"\n' > "$GHB/gh"; PATH="$GHB:$PATH" "$SCRIPT" create 204 --repo-root "$RT" >/dev/null 2>&1
+assert_true "a json.py in the target repository is not run: the title is still read" "git -C '$RT' show-ref --verify --quiet refs/heads/idd/204-own-json"
+git -C "$RT" remote remove origin; git -C "$RT" remote remove upstream
 
 echo "== cleanup =="
 

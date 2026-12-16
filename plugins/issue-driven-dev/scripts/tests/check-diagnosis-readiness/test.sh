@@ -19,6 +19,7 @@ cat > "$W/bin/gh" <<'SHIM'
 case "$2" in
   repos/test/repo/issues/*/comments\?*"&page=1") n="${2#repos/test/repo/issues/}"; n="${n%%/*}" ;;
   repos/test/repo/issues/*/comments\?*) echo '[]'; exit 0 ;;
+  repos/test/repo/issues/*) echo "{\"number\":${2##*/},\"state\":\"open\"}"; exit 0 ;;   # what it is: an issue, no pull request
   *) echo "unexpected api $2" >&2; exit 1 ;;
 esac
 body_file="$FIXTURE_BODIES/$n.txt"

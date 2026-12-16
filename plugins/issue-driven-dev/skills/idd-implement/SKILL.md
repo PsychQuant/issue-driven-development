@@ -755,7 +755,14 @@ Idempotent — if a PR already targeting `$BRANCH` is open, skip creation. verif
 ```bash
 # Re-confirm: only proceed if PR path, and not when the caller pushes and opens the PR (--pr-by-caller, #416)
 [ "$PATH_CHOICE" != "pr" ] && exit 0
-case " $* " in *" --pr-by-caller "*) echo "→ --pr-by-caller: not pushing and not opening a PR here; the caller does, after verify"; exit 0 ;; esac
+# Fill in from the arguments of this skill: yes when they hold --pr-by-caller, no when they do not. A block runs in a
+# shell of its own, where $* is always empty, so the answer cannot be read here; left empty, the block stops.
+PR_BY_CALLER=""
+case "$PR_BY_CALLER" in
+  yes) echo "→ --pr-by-caller: not pushing and not opening a PR here; the caller does, after verify"; exit 0 ;;
+  no) ;;
+  *) echo "STOP: Step 5.5: set PR_BY_CALLER to yes or no from the arguments of this skill, and run this block again — nothing was pushed" >&2; exit 1 ;;
+esac
 
 # Idempotency check
 EXISTING_PR=$(gh pr list --repo "$GITHUB_REPO" --head "$BRANCH" --state open --json number -q '.[0].number')

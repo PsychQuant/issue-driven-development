@@ -300,6 +300,8 @@ case "$2" in
   'repos/foo/bar/issues/101/comments?per_page=100&page=1') echo '[{"body":"## Diagnosis\n\nx","author_association":"OWNER"}]' ;;
   'repos/foo/bar/issues/100/comments?per_page=100&page=1') echo '[{"body":"## Closing Summary\n\n### Problem\nfoo","author_association":"OWNER"}]' ;;
   repos/foo/bar/issues/101) echo '{"number":101,"title":"no summary","state":"closed"}' ;;
+  repos/foo/bar/issues/765) echo '{"number":765,"title":"a pull request","state":"closed","pull_request":{"merged_at":"2026-02-01T00:00:00Z"}}' ;;
+  repos/foo/bar/issues/765/comments) echo '[]' ;;
   repos/foo/bar/issues/101/comments) echo '[{"body":"## Diagnosis\n\nx","author_association":"OWNER"}]' ;;
   *) echo "unexpected api $2" >&2; exit 1 ;;
 esac
@@ -315,6 +317,10 @@ refute_grep "live audit: no porcelain call" "unexpected porcelain" "$LIVE_OUT"
 GATE_LIVE=$(PATH="$LIVE:$PATH" bash "$HELPER" --repo foo/bar --issue 101 2>/dev/null)
 assert_eq "live gate (REST): #101 has no recognised marker" "unrecognised" "$(printf '%s' "$GATE_LIVE" | jq -r .class 2>/dev/null)"
 assert_eq "live gate (REST): the full comment set was read" "true" "$(printf '%s' "$GATE_LIVE" | jq -r .comments_complete 2>/dev/null)"
+# a merged pull request: the answer `gh issue view` led to, MERGED and exit 2
+GATE_PR=$(PATH="$LIVE:$PATH" bash "$HELPER" --repo foo/bar --issue 765 2>/dev/null); GPRC=$?
+assert_exit "live gate: a merged pull request → exit 2" 2 "$GPRC"
+assert_eq "… state MERGED, no class" "MERGED null" "$(printf '%s' "$GATE_PR" | jq -r '"\(.state) \(.class)"' 2>/dev/null)"
 # a bad --since is a usage error, not an outage: the note says so (still advisory exit 0)
 BADSINCE=$(PATH="$LIVE:$PATH" bash "$HELPER" --repo foo/bar --since yesterday 2>&1); BSRC=$?
 assert_grep "bad --since: the note names the refused argument" "arguments were refused" "$BADSINCE"

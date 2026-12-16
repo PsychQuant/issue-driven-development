@@ -27,6 +27,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A cloud run of `/idd-all` keeps its commits however it ends (#416).** A new cloud container has no local CI command, so
+  the CI gate answered "not configured" and an unattended run ended without a push. In a cloud session that answer now
+  means that the remote CI decides. Every other end before Phase 5 goes through one step, `scripts/keep-commits.sh`,
+  which pushes the branch without a pull request; after a security finding it does not push and says that the commits
+  exist only in the container, and it remembers that: a later stop or Phase 5 does not push them either, until a verify
+  of the present commit is clean or you say that they may be published. Local runs are unchanged.
+- **The blocks of `/idd-all` stop on lost shell state (#416)**: making the branch, Phase 3a and Phase 5 without the mode or
+  the branch, and Step 5.5 of `idd-implement` when it does not know whether its caller opens the pull request. Phase 5 also
+  stops when it cannot read the login of the session, instead of taking the open pull request for another person's.
+- **`check-existing-work.sh` answers `resume` for a branch `idd/N-…` that exists only in the clone and has a commit of its
+  own (#416)**, so a run goes on with the work of one that stopped before its push. `/idd-all` checks that branch out.
 - **`gh-egress.sh` sends issue writes through GitHub's REST API, in every environment (#416).** The gates, the exit
   codes and the one-line URL on stdout are the same. What differs from `gh issue`: a flag outside the documented list
   is refused with exit 14 (`--project`, `--template`, `--web` and others), `create` needs a title and a body, a label
@@ -44,6 +55,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`gh-egress.sh`, found in the review of #416.** Several of these were there before #416.
+  - A login directly after a CJK letter (`請@name`) passed the mention gate in a UTF-8 locale. The gate now gives the same
+    answer in every locale.
+  - A body file is read once, into a private copy that is scanned and sent. Before, it was read again by its path: a file
+    rewritten in between was sent unscanned, and `/dev/stdin` sent an empty body. Devices, FIFOs and directories are
+    refused for every verb.
+  - Python started by the wrapper no longer imports a `json.py` or `pathlib.py` of the working directory.
+  - The host of `HOST/OWNER/REPO`, of a URL, of `GH_REPO` or of the git remote is named to `gh`; a clone of a GitHub
+    Enterprise repository wrote to `gh`'s default host. Without a repository to be found the write is refused.
+  - A write to a renamed repository is sent once more to its new name. `gh api` does not follow that redirect.
+  - `--label` and `--assignee` are read as CSV, as `gh` does: `'"a,b",c'` is two labels.
+  - `edit-comment` refuses unknown flags and extra arguments instead of ignoring them.
+  - A body of zero-width characters counts as empty; success without a URL and a killed `gh` are failures; removing a label
+    fails when the issue, and not the label, is what GitHub does not find.
+- **`idd-issue --parent` works again (#774).** It asked `gh issue view` for a field that does not exist. The commands that
+  `idd-issue` shows for creating, commenting and editing name the repository.
+- **A pull request number given to `/idd-all` is refused at Step 0.4 (#416)**: REST answers `issues/N` for pull requests too.
 - **The gates of `gh-egress.sh` read the arguments as they are sent (#416).** A value that looks like a flag
   (`-b "--title=…"`), `-b=X`, and a flag whose value was taken for another flag (`--remove-label -b --body-file=F`)
   made the gates scan something other than what `gh` sent. Two bodies in one call passed the empty-body guard while

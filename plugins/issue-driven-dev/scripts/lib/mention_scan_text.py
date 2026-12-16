@@ -6,9 +6,25 @@ rendered tokens and link helpers can decode entity-encoded mentions, which
 must remain subject to stricter refusal even when the login is attested.
 """
 import html
+import os
 import re
+import site
 import sys
 from urllib.parse import urlsplit
+
+
+def add_user_site():
+    """The wrapper runs this file isolated (python3 -I), which leaves the user's site-packages out, and that is where
+    `pip install` puts the parser for a person who may not write to the system's. Put them back in their usual place,
+    before the system's; the working directory and PYTHONPATH stay out."""
+    if not sys.flags.isolated or sys.prefix != sys.base_prefix or os.environ.get('PYTHONNOUSERSITE'):
+        return
+    end = len(sys.path)
+    site.addsitedir(site.getusersitepackages())   # nothing when the directory does not exist
+    added, sys.path[end:] = sys.path[end:], []
+    system = set(site.getsitepackages())
+    at = next((i for i, entry in enumerate(sys.path) if entry in system), end)
+    sys.path[at:at] = added
 
 
 def qualified_host(raw_url):
@@ -188,6 +204,7 @@ def has_entity_mention(text):
 
 def main():
     try:
+        add_user_site()
         source = sys.stdin.read()
         if sys.argv[1:] == ['--check-entity-mentions']:
             # Input is MSCAN, with inert ranges already removed and fragment

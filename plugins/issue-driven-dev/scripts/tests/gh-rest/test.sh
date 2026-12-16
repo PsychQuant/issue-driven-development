@@ -57,7 +57,7 @@ assert_eq "150 comments across two pages" "150" "$(printf '%s' "$OUT" | j "len(d
 assert_eq "comment shape like gh" "{'id': 'IC_101', 'databaseId': 101, 'author': {'login': 'u101'}, 'authorAssociation': 'MEMBER', 'body': 'c101', 'createdAt': '2026-10-01T00:00:00Z', 'url': 'https://x/c101'}" \
   "$(printf '%s' "$OUT" | j "d['comments'][100]")"
 refute_grep "no third page requested after a short page" "page=3" "$(cat "$FX/calls.log")"
-refute_grep_re "issue body fetch skipped when only comments are asked" '^api repos/o/r/issues/9$' "$(cat "$FX/calls.log")"
+assert_grep "the issue is read for comments alone too: it says whether #9 is a pull request" "api repos/o/r/issues/9" "$(head -1 "$FX/calls.log")"
 
 # ── issue-view: URL argument carries the repo ───────────────────────────────
 reset; fx "repos/o/r/issues/9" "$ISSUE9"
@@ -65,9 +65,34 @@ OUT="$(run issue-view https://github.com/o/r/issues/9 --json number)"
 assert_eq "issue URL resolves repo and number" "9" "$(printf '%s' "$OUT" | j "d['number']")"
 
 # ── issue-view: no --repo → gh placeholder resolves the current repo ────────
-reset; fx "repos/{owner}/{repo}/issues/9" "$ISSUE9"
+reset; fx "repos/{owner}/{repo}/issues/9" "$ISSUE9"; fx "repos/o/r/issues/9" "$ISSUE9"
+export GIT_CEILING_DIRECTORIES="$W"; unset GH_REPO GH_HOST; mkdir -p "$W/none"; cd "$W/none" || exit 1
 OUT="$(run issue-view 9 --json title)"
-assert_eq "no --repo uses the {owner}/{repo} placeholder" "T9" "$(printf '%s' "$OUT" | j "d['title']")"
+assert_eq "no --repo and no remote: gh's {owner}/{repo} placeholder, so gh answers" "T9" "$(printf '%s' "$OUT" | j "d['title']")"
+for row in "git@ghe.example.com:o/r.git|ghe.example.com" "https://user:secret@github.com/o/r|github.com" \
+           "ssh://git@ghe.example.com:2222/o/r.git|ghe.example.com" "ssh://git@ssh.github.com:443/o/r.git|github.com"; do
+  rm -rf "$W/clone"; git init -q "$W/clone"; git -C "$W/clone" remote add origin "${row%|*}"; : > "$FX/calls.log"
+  ( cd "$W/clone" && run issue-view 9 --json title > /dev/null )
+  assert_eq "no --repo, origin ${row##*@}: the host and the name of the remote" "api repos/o/r/issues/9 --hostname ${row#*|}" "$(cat "$FX/calls.log")"
+done
+: > "$FX/calls.log"; run issue-view 9 --repo github.com/o/r --json title > /dev/null
+assert_eq "--repo github.com/o/r names that host to gh" "api repos/o/r/issues/9 --hostname github.com" "$(cat "$FX/calls.log")"
+: > "$FX/calls.log"; run issue-view 9 --repo https://github.com/o/r --json title > /dev/null
+assert_eq "--repo takes a repository URL" "api repos/o/r/issues/9 --hostname github.com" "$(cat "$FX/calls.log")"
+: > "$FX/calls.log"; run issue-view 9 --repo o/r --json title > /dev/null
+assert_eq "a bare OWNER/REPO is on gh's default host, as for gh issue --repo" "api repos/o/r/issues/9" "$(cat "$FX/calls.log")"
+
+# spec-example: cloud-session-runtime / a pull request is not an issue
+# ── issue-view: REST serves a pull request from issues/N too ────────────────
+reset; fx "repos/o/r/issues/12" '{"number":12,"title":"P","state":"closed","body":"","pull_request":{"merged_at":"2026-10-04T00:00:00Z"}}'
+fx "repos/o/r/issues/13" '{"number":13,"title":"P","state":"closed","body":"","pull_request":{"merged_at":null}}'
+fx "repos/o/r/issues/12/comments?per_page=100&page=1" '[]'
+for f in number,state comments; do
+  run issue-view 12 --repo o/r --json $f > "$W/out"; assert_exit "issue-view --json $f of a pull request → exit 1" 1 $?
+  assert_grep "… saying what #12 is" "o/r#12 is a pull request, not an issue" "$(cat "$W/err")"; assert_eq "… with nothing on stdout" "" "$(cat "$W/out")"
+done
+assert_eq "--allow-pr reads it, merged" "MERGED" "$(run issue-view 12 --repo o/r --allow-pr --json state | j "d['state']")"
+assert_eq "--allow-pr reads it, closed unmerged" "CLOSED" "$(run issue-view 13 --repo o/r --allow-pr --json state | j "d['state']")"
 
 # ── issue-list: pull requests are excluded, limit applies ───────────────────
 reset
@@ -88,6 +113,23 @@ OUT="$(run issue-list --repo o/r --sort updated --json number,body,comments)"
 assert_exit "issue-list --sort updated with comments exits 0" 0 $?
 assert_eq "server-side order kept, comments attached per issue" "[(8, 2), (2, 0)]" "$(printf '%s' "$OUT" | j "[(i['number'], len(i['comments'])) for i in d]")"
 assert_eq "an empty body is \"\" like gh, not null" "''" "$(printf '%s' "$OUT" | j "repr(d[0]['body'])")"
+# the comments of several issues are read side by side, in the order of the list; one that fails fails the list
+cat > "$W/slow-gh" <<'SHIM'
+#!/usr/bin/env bash
+case "$2" in */comments*) echo + >> "$FX/live"; python3 -I -c 'import time; time.sleep(0.5)'; echo - >> "$FX/live" ;; esac
+case "$2" in repos/o/r/issues/7/comments*) [ -z "${FAIL7:-}" ] || { echo "gh: boom (HTTP 500)" >&2; exit 1; } ;; esac
+case "$2" in */comments*) n="${2#repos/o/r/issues/}"; echo "[{\"id\":${n%%/*}}]" ;; *) cat "$FX/list.json" ;; esac
+SHIM
+chmod +x "$W/slow-gh"; reset
+python3 -I -c 'import json; print(json.dumps([{"number": n, "state": "open"} for n in range(20, 0, -1)]))' > "$FX/list.json"
+OUT="$(IDD_GH_BIN="$W/slow-gh" run issue-list --repo o/r --json number,comments)"
+assert_eq "20 issues, each with its own comments, in order" "True" "$(printf '%s' "$OUT" | j "[(i['number'], i['comments'][0]['databaseId']) for i in d] == [(n, n) for n in range(20, 0, -1)]")"
+assert_eq "… read side by side, at most eight at a time" "True" \
+  "$(python3 -I -c 'import sys; n=top=0
+for line in open(sys.argv[1]): n += 1 if line[0] == "+" else -1; top = max(top, n)
+print(1 < top <= 8)' "$FX/live")"
+FAIL7=1 IDD_GH_BIN="$W/slow-gh" run issue-list --repo o/r --json number,comments > "$W/out"; assert_exit "one failing read → exit 1" 1 $?
+assert_eq "… and no partial list" "" "$(cat "$W/out")"
 run issue-list --repo o/r --sort bogus --json number >/dev/null; assert_exit "unknown --sort → exit 2" 2 $?
 # a fetched number goes into the comments path: it must be an integer, or the whole read fails (no partial rows)
 reset
@@ -127,6 +169,7 @@ assert_eq "merged = closed with merged_at" "[3]" "$(printf '%s' "$OUT" | j "[p['
 assert_eq "merged state label" "MERGED" "$(printf '%s' "$OUT" | j "d[0]['state']")"
 assert_eq "head ref/sha/base normalised" "idd/9-x abc main" "$(printf '%s' "$OUT" | j "' '.join([d[0]['headRefName'],d[0]['headRefOid'],d[0]['baseRefName']])")"
 OUT="$(run pr-list --repo o/r --state closed --json number,state,isDraft)"
+# measured with gh 2.96 on 2026-12-16: `gh pr list --state closed` returns merged pull requests too, and counts them in --limit
 assert_eq "closed includes merged (gh semantics)" "[(3, 'MERGED', False), (4, 'CLOSED', True)]" "$(printf '%s' "$OUT" | j "[(p['number'],p['state'],p['isDraft']) for p in d]")"
 reset; fx "repos/o/r/pulls?state=open&per_page=100&page=1" '[{"number":7,"state":"open","merged_at":null,"head":{"ref":"a","sha":"1"},"base":{"ref":"main"}}]'
 OUT="$(run pr-list --repo o/r --json number,state)"

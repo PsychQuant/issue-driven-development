@@ -79,7 +79,7 @@ fi
 
 parse_md_frontmatter() {
   # Extract github_repo from YAML frontmatter (legacy .local.md format)
-  python3 - "$1" <<'PY' 2>/dev/null || true
+  python3 -I - "$1" <<'PY' 2>/dev/null || true
 import sys, re
 with open(sys.argv[1]) as f:
     text = f.read()
@@ -283,7 +283,7 @@ decode_filename() {
   local seg dec rc
   seg=$(printf '%s' "$1" | sed 's/[)>"].*$//')
   seg=${seg##*/}
-  dec=$(printf '%s' "$seg" | python3 -c '
+  dec=$(printf '%s' "$seg" | python3 -I -c '
 import sys, urllib.parse
 raw = sys.stdin.buffer.read().strip()
 try:

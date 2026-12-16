@@ -276,7 +276,7 @@ else
     GATE_REPO="$REPO"
     [ -z "$GATE_REPO" ] && GATE_REPO=$(bash "$GH_REST" repo-view --json nameWithOwner 2>/dev/null | jq -r '.nameWithOwner // empty' 2>/dev/null)
     [ -n "$GATE_REPO" ] || gate_out "" "" false "could not resolve the target repo" 2
-    META=$(bash "$GH_REST" issue-view "$GATE_ISSUE" --repo "$GATE_REPO" --json number,title,state 2>/dev/null) \
+    META=$(bash "$GH_REST" issue-view "$GATE_ISSUE" --repo "$GATE_REPO" --allow-pr --json number,title,state 2>/dev/null) \
       || gate_out "" "" false "could not fetch issue #$GATE_ISSUE from $GATE_REPO" 2
     # `gh ... | jq -s 'add // []'` in one pipeline was the #320 CRITICAL, found
     # independently by four lenses. This script sets `set -u` and nothing else,

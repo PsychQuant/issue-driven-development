@@ -140,11 +140,14 @@ slugify() {
 resolve_slug() {
   if [ -n "$SLUG" ]; then slugify "$SLUG"; return; fi
   if [ -z "${IDD_WORKTREE_NO_GH:-}" ] && command -v gh >/dev/null 2>&1; then
-    local title
+    local title repo
     # REST through lib/gh-rest.sh (the porcelain issue read is GraphQL, which Claude Code cloud
-    # sessions block — #416), from the repo root so gh resolves that repository.
-    title="$(cd "$REPO_ROOT" && bash "$GH_REST" issue-view "$N" --json title 2>/dev/null \
-      | python3 -c 'import json,sys; print(json.load(sys.stdin).get("title") or "")' 2>/dev/null)" || title=""
+    # sessions block — #416). The repository and its host are named: those of the origin the worktree's
+    # branch starts from, not whatever another remote or GH_REPO says.
+    repo="$(git -C "$REPO_ROOT" remote get-url origin 2>/dev/null)" || repo=""
+    case "$repo" in https://*|ssh://*|git@*) ;; *) repo="" ;; esac   # a path or a proxy names no host
+    title="$(cd "$REPO_ROOT" && bash "$GH_REST" issue-view "$N" ${repo:+--repo "$repo"} --json title 2>/dev/null \
+      | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("title") or "")' 2>/dev/null)" || title=""
     if [ -n "$title" ]; then slugify "$title"; return; fi
   fi
   printf ''   # bare → branch idd/<N>

@@ -141,7 +141,7 @@ When the resolved path is `PR`, `idd-all` SHALL behave identically to v2.40.0 up
 ##### Example: the pull request is opened by idd-all after verify
 
 - **GIVEN** a feature branch with commits and the Step 5.5 block of `idd-implement`
-- **WHEN** it runs with the arguments `#7 --pr --pr-by-caller`
+- **WHEN** it runs with `PR_BY_CALLER` filled in as `yes`, which the skill does when its arguments hold `--pr-by-caller`
 - **THEN** it ends with 0, nothing is pushed and GitHub is not called; and `idd-all` and `idd-plan` name `--pr-by-caller` where they call `idd-implement`
 
 ---

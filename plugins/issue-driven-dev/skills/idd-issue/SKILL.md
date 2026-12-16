@@ -783,8 +783,10 @@ fi
 
 # Gate 2:--parent 必須在同 repo
 if [[ -n "$PARENT_NUM" ]]; then
-  PARENT_REPO=$(gh issue view "$PARENT_NUM" --json repository \
-    --jq '.repository.nameWithOwner' 2>/dev/null)
+  # REST: `gh issue view` has no `repository` field (#774). repository_url is the repository the issue is in now, so a
+  # transferred issue names its new one; a pull request is no parent
+  PARENT_REPO=$(gh api "repos/$GITHUB_REPO/issues/$PARENT_NUM" \
+    --jq 'if .pull_request then "a pull request" else (.repository_url | sub("^.*/repos/"; "")) end' 2>/dev/null) || PARENT_REPO=""
   if [[ "$PARENT_REPO" != "$GITHUB_REPO" ]]; then
     { echo "✗ refuse: parent #$PARENT_NUM 在 '$PARENT_REPO',target repo 是 '$GITHUB_REPO'"
       echo "  Bundle mechanism is same-repo only."
@@ -1830,9 +1832,9 @@ drafted body（含 footer）在 dispatch 前過 repo-aware privacy gate:
 
 | Action | Command |
 |--------|---------|
-| `create` | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create --title ... --body ... --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}`(body 含 footer) |
-| `comment` | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $N --body ... --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}`(body 含 footer) |
-| `edit` | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit $N --body "$NEW_BODY_WITH_FOOTER" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}` |
+| `create` | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create --repo "$GITHUB_REPO" --title ... --body ... --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}`(body 含 footer) |
+| `comment` | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $N --repo "$GITHUB_REPO" --body ... --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}`(body 含 footer) |
+| `edit` | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit $N --repo "$GITHUB_REPO" --body "$NEW_BODY_WITH_FOOTER" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}` |
 | `update` | call `idd-update` skill on #N |
 | `skip` | no-op |
 | `merged-into` | no separate dispatch(content 已在 partner action body) |

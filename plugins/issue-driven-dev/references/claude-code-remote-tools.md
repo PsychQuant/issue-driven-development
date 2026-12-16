@@ -40,7 +40,7 @@ its exit code, never by its output.
 
 | Porcelain in a skill | In a cloud session |
 |---|---|
-| `gh issue view N --repo R --json F` | `gh-rest.sh issue-view N --repo R --json F` — fields `number,title,state,body,url,createdAt,updatedAt,closedAt,author,labels,assignees,milestone,comments,id`; `comments` is every comment, not the oldest 100; for `repository`: `gh api repos/R/issues/N --jq .repository_url` |
+| `gh issue view N --repo R --json F` | `gh-rest.sh issue-view N --repo R --json F` — fields `number,title,state,body,url,createdAt,updatedAt,closedAt,author,labels,assignees,milestone,comments,id`; `comments` is every comment, not the oldest 100; a pull request is refused, unless `--allow-pr` is given. `gh` has no `repository` field; the repository an issue is in: `gh api repos/R/issues/N --jq '.repository_url \| sub("^.*/repos/"; "")'` |
 | `gh issue list --repo R --state S --label L --limit K --json F` | `gh-rest.sh issue-list --repo R --state S --label L --limit K --json F` — the same fields; pull requests are left out; `comments` costs one call per issue |
 | `gh issue list … --search "sort:updated-desc"` (`idd-list`) | `gh-rest.sh issue-list … --sort updated` (GitHub sorts before the limit cuts, #299); `--search "closed:>=DATE"` is `--closed-since DATE`. Any other `--search` needs the search API: unsupported, say so |
 | `gh issue create …` | `gh-egress.sh create …` with the same arguments |
@@ -68,6 +68,12 @@ dispatch is REST everywhere. Never write an issue or a comment with a raw `gh ap
 - `create`: `--repo --title --body --body-file --label --assignee --milestone`
 - `comment`: the issue (number or URL), `--repo --body --body-file`
 - `edit`: the issue, `--repo --title --body --body-file --add-label --remove-label --add-assignee --remove-assignee --milestone --remove-milestone`
+- `edit-comment`: the comment number, `--repo --body-file`
+
+`--repo` takes `OWNER/REPO`, `HOST/OWNER/REPO` or a repository URL. Without it both helpers take `GH_REPO`, then the git
+remote `gh` would take, with its host; name the repository all the same: in a cloud session the remote can be a proxy
+address that names no host, and a write for which no repository can be told is refused. Labels and assignees are CSV
+(`--label '"a,b",c'` is two labels), with spaces kept.
 
 ## `idd-all`
 
@@ -80,8 +86,13 @@ dispatch is REST everywhere. Never write an issue or a comment with a raw `gh ap
 - **Rest mode and `--in-chain` are refused** at Step 0.1, with what to do instead.
 - **Without ralph-loop** a `(PR, unattended)` run removes the branch it made and stops; it does not degrade to
   direct-commit.
-- **Before it stops early**, the run pushes its branch (without a pull request), unless a finding is a security finding:
-  the commits may hold a secret, so a person looks first.
+- **However it ends before Phase 5**, the run keeps its commits with one step, `scripts/keep-commits.sh`: it pushes the
+  branch, without a pull request, unless a finding is a security finding: the commits may hold a secret, so a person
+  looks first. The line it prints goes into the report. Commits withheld that way are remembered in the clone; no later
+  push publishes them until a verify of the present commit is clean or the person says that they may be published.
+- **Without a local CI command the remote CI decides.** A new container has no `.claude/.idd/local.json`, so
+  `idd-ci-gate.sh` answers 3 (not configured). In a cloud session that counts as remote mode: the run pushes and opens the
+  pull request, and the report says that no local CI ran. A gate that fails, times out or cannot run still stops it.
 - **The spec stage needs the `spectra` CLI (#480).** In a repository you can write to, every issue stops at the spec
   preflight where `spectra` is missing, with the contract's message: after the diagnosis, before anything is
   implemented. The desktop app that installs the command exists for macOS and Windows, so a Linux container does not
@@ -105,6 +116,7 @@ dispatch is REST everywhere. Never write an issue or a comment with a raw `gh ap
 | 3 | sub-skill; spec preflight, issue text, spec close-out | mapping above; `gh-rest.sh repo-view`, `GET issues/N`, `GET repos/R` |
 | 4 | type guard; `idd-verify`; `close-stage.py gate`, `next` | `GET issues/N/comments`; mapping above; `GET user`, `GET issues/N/comments` (whether the report is hidden is its `minimized` field); none |
 | 4.5 | repository facts; `idd-ci-gate.sh`; the record | `GET repos/R`; none; `gh-egress.sh comment` |
+| any stop before 5 pushes | `keep-commits.sh` | no GitHub call; `git push` of the branch |
 | 5 | type guard, default branch; `git push`; `rest-review`, `gate`, `next`, `pr-check`; the pull request | `GET issues/N/comments`, `GET repos/R`; git; as in 4, `pr-check` uses git only; `GET user`, `GET pulls?head=`, `POST pulls` or `PATCH pulls/P` |
 | 5c | not entered; `run`, `confirm-close`, `delete-branch` refuse | none |
 | 6 | deferred records | `GET issues/N`, `GET issues/N/comments` |

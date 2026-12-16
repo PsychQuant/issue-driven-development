@@ -52,7 +52,7 @@ def save(path, rec):
         json.dump(rec, fh)
 
 
-def write_body(path, body):
+def write_body(path, body, jq=None):
     if os.path.exists(os.path.join(STORE, "fail-patch")):
         print("HTTP 502: bad gateway", file=sys.stderr)
         sys.exit(1)
@@ -63,7 +63,8 @@ def write_body(path, body):
     if os.path.exists(os.path.join(STORE, "fail-after-patch")):
         print("HTTP 502: bad gateway", file=sys.stderr)
         sys.exit(1)
-    print(json.dumps({"html_url": rec.get("html_url", "")}))
+    url = rec.get("html_url", "")
+    print(url if jq == ".html_url" else json.dumps({"html_url": url}))   # gh applies --jq to a write's answer too
 
 
 def main(argv):
@@ -112,7 +113,7 @@ def main(argv):
         if method == "PATCH":
             if input_src is not None:   # gh-egress's REST transport: a JSON payload on stdin (#416)
                 raw = sys.stdin.read() if input_src == "-" else open(input_src, encoding="utf-8", newline="").read()
-                write_body(path, json.loads(raw)["body"])
+                write_body(path, json.loads(raw)["body"], jq)
                 return 0
             src = field.split("=@", 1)[1]
             body = sys.stdin.read() if src == "-" else open(src, encoding="utf-8", newline="").read()

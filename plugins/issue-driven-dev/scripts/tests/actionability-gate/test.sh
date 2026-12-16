@@ -762,7 +762,8 @@ rest_stub() { printf '%s\n' "${1/gh() /kind() }"; cat <<'REST'
 gh() {
   [ "$1" = api ] || { echo "HTTP 403: GitHub GraphQL is not available from Claude Code sessions; use the REST API" >&2; echo "PORCELAIN: gh $*" >&2; return 1; }
   case "$2" in
-    repos/*/issues/*/comments*|user) kind "$@" ;;
+    user) echo me ;;
+    repos/*/issues/*/comments*) kind "$@" ;;
     repos/*/issues/*) kind issue view "${2##*/}" ;;
     repos/*/pulls*) case " $* " in *" -X POST "*) cat >/dev/null; kind pr create ;; *" -X PATCH "*) cat >/dev/null; kind pr edit ;; *) kind pr list ;; esac ;;
     repos/*/*/*) kind "$@" ;;
@@ -1209,7 +1210,7 @@ refute_grep "phase 5 (run): a meeting issue never reaches git push (r2 #12, C2)"
 refute_grep "phase 5 (run): a meeting issue never opens a PR" 'PR-CALLED' "$out"
 # r3 #27: positive control — a non-meeting PR run still reaches git push
 # r4 #35: the issue body says meeting (as if the author rewrote it after implement); the trusted Diagnosis says bug
-p5ok_stub='git() { case "$*" in *push*) echo "PUSH-CALLED"; return 0 ;; esac; return 0; }; gh() { case "$1" in api) echo "[\"## Diagnosis\\n\\n### Type\\nbug\\n\"]" ;; issue) echo "{\"labels\":[],\"body\":\"## Type\\nmeeting\\n\"}" ;; pr) echo "PR-CALLED" ;; repo) echo main ;; *) return 0 ;; esac; }'
+p5ok_stub='git() { case "$*" in *push*) echo "PUSH-CALLED"; return 0 ;; esac; return 0; }; gh() { case "$1" in api) echo "[\"## Diagnosis\\n\\n### Type\\nbug\\n\"]" ;; issue) echo "{\"labels\":[],\"body\":\"## Type\\nmeeting\\n\"}" ;; pr) echo "PR-CALLED" >&2; [ "$2" != list ] || echo "[]" ;; repo) echo main ;; *) return 0 ;; esac; }'
 out=$( UW_TYPE=bug N=7 GITHUB_REPO=o/r CWD=/nonexistent PATH_AXIS=PR IN_CHAIN= BRANCH=idd/7-x CLAUDE_PLUGIN_ROOT="$HERE/../../.." bash -c "$(rest_stub "$p5ok_stub")"$'\n'"$P5_SRC" 2>&1 )
 assert_grep "phase 5 (run): a non-meeting PR run does call git push (positive control)" 'PUSH-CALLED' "$out"
 assert_grep "phase 5 (run): ... even when the issue body was rewritten to meeting after implement (r4 #35)" 'PR-CALLED' "$out"

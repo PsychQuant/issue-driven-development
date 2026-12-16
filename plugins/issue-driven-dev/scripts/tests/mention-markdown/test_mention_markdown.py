@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -14,6 +15,15 @@ class MentionMarkdownTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.work = Path(self.temp.name)
         self.env = dict(os.environ, IDD_CLAUDE_JSON=str(self.work / 'absent.json'))
+
+    def injected(self):
+        """The environment in which the gate's python loads the modules of self.work. The gate runs python3 -I, which
+        ignores PYTHONPATH; a python3 first on PATH that drops the flag lets a fixture break the parser all the same."""
+        shim = self.work / 'bin' / 'python3'
+        shim.parent.mkdir()
+        shim.write_text('#!/bin/sh\n[ "$1" = -I ] && shift\nexec "' + sys.executable + '" "$@"\n')
+        shim.chmod(0o755)
+        return dict(self.env, PYTHONPATH=str(self.work), PATH=str(shim.parent) + os.pathsep + self.env['PATH'])
 
     def check(self, body, expected, attested=None, env=None, verb='check'):
         bodyfile = self.work / 'body.md'
@@ -179,7 +189,7 @@ class MentionMarkdownTests(unittest.TestCase):
 
     def test_linkifier_dependency_failure_refuses_even_clean_body(self):
         (self.work / 'linkify_it.py').write_text('raise ImportError("fixture unavailable")\n')
-        env = dict(self.env, PYTHONPATH=str(self.work))
+        env = self.injected()
         self.check('ordinary prose', 12, env=env)
 
     def test_linkifier_runtime_failure_refuses_even_clean_body(self):
@@ -187,14 +197,14 @@ class MentionMarkdownTests(unittest.TestCase):
             'from linkify_it import LinkifyIt\n'
             'def fail(*a, **kw): raise RuntimeError("fixture linkifier failure")\n'
             'LinkifyIt.match = fail\n')
-        env = dict(self.env, PYTHONPATH=str(self.work))
+        env = self.injected()
         self.check('ordinary prose', 12, env=env)
 
     def test_unsupported_linkifier_version_refuses_even_clean_body(self):
         (self.work / 'sitecustomize.py').write_text(
             'import linkify_it\n'
             'linkify_it.__version__ = "999.0.0"\n')
-        env = dict(self.env, PYTHONPATH=str(self.work))
+        env = self.injected()
         self.check('ordinary prose', 12, env=env)
 
     def test_entity_derived_login_characters_are_refused_even_when_attested(self):
@@ -250,7 +260,7 @@ class MentionMarkdownTests(unittest.TestCase):
         (self.work / 'sitecustomize.py').write_text(
             'import html\n'
             'del html._charref\n')
-        env = dict(self.env, PYTHONPATH=str(self.work))
+        env = self.injected()
         self.check('ordinary prose', 12, env=env)
 
     def test_entity_decoder_failure_refuses_instead_of_empty_success(self):
@@ -258,13 +268,13 @@ class MentionMarkdownTests(unittest.TestCase):
             'import html\n'
             'def fail(*a, **kw): raise RuntimeError("fixture decoder failure")\n'
             'html.unescape = fail\n')
-        env = dict(self.env, PYTHONPATH=str(self.work))
+        env = self.injected()
         self.check('@&#97;lice', 12, env=env)
 
     def test_check_and_issue_dispatch_share_the_same_refusal(self):
         marker = self.work / 'dispatched'
         fake = self.work / 'gh'
-        fake.write_text('#!/bin/sh\nprintf done > "$DISPATCH_MARKER"\n')
+        fake.write_text('#!/bin/sh\nprintf done > "$DISPATCH_MARKER"\necho https://github.com/o/r/issues/5\n')
         fake.chmod(0o755)
         env = dict(self.env, IDD_GH_BIN=str(fake), DISPATCH_MARKER=str(marker))
         for verb in ['check', 'comment']:
@@ -293,7 +303,7 @@ class MentionMarkdownTests(unittest.TestCase):
             '        if token.type == "inline": token.type = "future_block"\n'
             '    return tokens\n'
             'MarkdownIt.parse = future_parse\n')
-        env = dict(self.env, PYTHONPATH=str(self.work))
+        env = self.injected()
         self.check('@octocat', 11, env=env)
         self.check('`@octocat`', 11, env=env)
 
@@ -301,12 +311,12 @@ class MentionMarkdownTests(unittest.TestCase):
         (self.work / 'sitecustomize.py').write_text(
             'import markdown_it\n'
             'markdown_it.__version__ = "999.0.0"\n')
-        env = dict(self.env, PYTHONPATH=str(self.work))
+        env = self.injected()
         self.check('ordinary prose', 12, env=env)
 
     def test_parser_import_failure_refuses_even_clean_body(self):
         (self.work / 'markdown_it.py').write_text('raise ImportError("fixture unavailable")\n')
-        env = dict(self.env, PYTHONPATH=str(self.work))
+        env = self.injected()
         self.check('ordinary prose', 12, env=env)
 
     def test_parser_runtime_failure_refuses_even_clean_body(self):
@@ -314,7 +324,7 @@ class MentionMarkdownTests(unittest.TestCase):
             'from markdown_it import MarkdownIt\n'
             'def fail(*a, **kw): raise RuntimeError("fixture parse failure")\n'
             'MarkdownIt.parse = fail\n')
-        env = dict(self.env, PYTHONPATH=str(self.work))
+        env = self.injected()
         self.check('ordinary prose', 12, env=env)
 
     def test_unicode_separators_do_not_shift_commonmark_source_lines(self):

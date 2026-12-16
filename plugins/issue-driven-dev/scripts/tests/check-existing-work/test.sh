@@ -324,4 +324,26 @@ assert_eq "idd-close: archive-ref answers error → Step 1.5 does not pass --ski
   "$(printf '%s\n' "$ERR_OUT" | sed -n 's/^EWNOTES=//p')"
 assert_eq "a repeated --cwd is a usage error (exit 2)" 2 "$RC_DUP"
 
+# ── a branch that is only in the clone (PR #773 review) ─────────────────────
+# spec-example: idd-existing-work-lookup / a branch that was never pushed is resumed
+LC="$W/localonly"; git "${GIT_ENV[@]}" clone -q "$W/origin.git" "$LC" 2>/dev/null
+lbr() { git "${GIT_ENV[@]}" -C "$LC" checkout -q -b "$1" origin/main; [ -z "${2:-}" ] || git "${GIT_ENV[@]}" -C "$LC" commit -q --allow-empty -m "$2"; git -C "$LC" rev-parse HEAD; }
+reset_fx; for n in 701 702 703 70 704; do issue $n OPEN $ISSUE_T; done
+lbr idd/701-stopped "fix: half done (#701)" > /dev/null; lbr idd/702-empty > /dev/null
+pr merged 90 "idd/703-done" "$(lbr idd/703-done "fix: merged (#703)")" $NEWER $NEWER "nothing"
+git "${GIT_ENV[@]}" -C "$LC" checkout -q -B main origin/main
+OUT=$(PATH="$W/bin:$PATH" bash "$SCRIPT" --cwd "$LC" test/repo 701 702 703 70 2>"$W/stderr")
+assert_eq "a local idd/701-… with a commit: resume" "resume" "$(verdict "$OUT" 701)"
+assert_eq "… as E4, which names the branch and says that it is local" "E4 idd/701-stopped True local branch idd/701-stopped" \
+  "$(field "$OUT" "'%s %s %s %s' % tuple(d['issues']['701']['evidence'][0][k] for k in ('kind','branch','local','ref'))")"
+assert_eq "a local branch without a commit of its own is no work: clear" "clear" "$(verdict "$OUT" 702)"
+assert_eq "a local leftover of a merged pull request: clear" "clear" "$(verdict "$OUT" 703)"
+assert_eq "#70 is not #701: clear" "clear" "$(verdict "$OUT" 70)"
+git "${GIT_ENV[@]}" -C "$LC" push -q origin idd/701-stopped 2>/dev/null
+OUT=$(PATH="$W/bin:$PATH" bash "$SCRIPT" --cwd "$LC" test/repo 701 2>"$W/stderr")
+assert_eq "once pushed it is reported once, as the remote branch" "['branch idd/701-stopped']" "$(field "$OUT" "[e['ref'] for e in d['issues']['701']['evidence']]")"
+git "${GIT_ENV[@]}" -C "$LC" push -q origin :idd/701-stopped 2>/dev/null
+OUT=$(PATH="$W/bin:$PATH" bash "$SCRIPT" --cwd "$LC" --skip-branches test/repo 701 2>"$W/stderr")
+assert_eq "--skip-branches reads no local branch either" "clear" "$(verdict "$OUT" 701)"
+
 print_summary "check-existing-work"

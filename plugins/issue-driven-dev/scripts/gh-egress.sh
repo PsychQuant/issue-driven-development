@@ -69,22 +69,26 @@
 #     comment  <issue|URL> --repo/-R --body/-b --body-file/-F
 #     edit     <issue|URL> --repo/-R --title/-t --body/-b --body-file/-F --add-label --remove-label
 #              --add-assignee --remove-assignee --milestone/-m --remove-milestone
+#     edit-comment <comment-id> --repo/-R --body-file/-F, and nothing else
+#   --repo is OWNER/REPO, HOST/OWNER/REPO or a repository URL; without it GH_REPO, then the git remote gh would take.
 #   Any other flag is refused (exit 14), never dropped. The body reaches gh on
 #   stdin, never in argv.
 #
 # EXIT CODES — wrapper-origin codes live in a dedicated refusal band >=10 (#227).
 #   INVARIANT: this wrapper never exits with its own code below 10; any exit <10
-#   observed by a caller is gh's OWN code flowing through the final `exec` (so an
+#   observed by a caller is gh's OWN code flowing through the transport (so an
 #   unattended caller can mechanically split "gate refusal -> fix content/args"
 #   from "gh failure -> fix auth/network" on $? alone).
-#   0   dispatched (the failing gh call's own exit code flows through, all <10)
+#   0   dispatched (the failing gh call's own exit code flows through, all <10; 1 when gh was killed, or answered
+#       without a URL)
 #   10  privacy net hit (absolute /Users/<name> path / verbatim ~/.claude.json content)
 #   11  mention net hit (unattested @login token / entity-encoded @ form)
-#   12  unscannable body (unreadable file or unavailable/failed Markdown parser; body file not UTF-8)
+#   12  unscannable body (unreadable file or unavailable/failed Markdown parser; body file that is a device, a
+#       FIFO or a directory, holds NUL bytes, or is not UTF-8)
 #   13  attestation missing/invalid (--scrub-attested absent or bad level)
 #   14  usage error (bad/missing verb, malformed/split-token args, flag missing its value, more than
 #       one --body / --body-file outside `check`; REST transport: unsupported flag, missing title / issue, stray
-#       positional, unknown label / milestone)
+#       positional, unknown label / milestone, a list that is not CSV, no repository to be found)
 #   15  empty/near-empty body on the body channel (#275 — the signature of upstream
 #       composition failing silently; edit additionally floors at 10 stripped chars
 #       because its overwrite semantics turn an empty dispatch into data loss.
@@ -109,43 +113,33 @@ case "$VERB" in
 esac
 
 # --- parse: pull out --scrub-attested, forward everything else verbatim -------
-read_bodyfile() { # path → FCONTENT. A failed read refuses: an unchecked `cat "-x.md"` (read as options)
-  # scanned "" while the transport sent the real file (#416 final review; older than #416).
-  FCONTENT="$(cat -- "$1")" || { echo "✗ gh-egress: REFUSED — could not read --body-file '$1'." >&2; exit 12; }
-}
-require_scannable_bodyfile() {
-  # Refuse '-' (stdin), FIFOs, process substitutions and anything that is not a
-  # readable REGULAR file (#203 item 3): the gate cannot scan a stream without
-  # consuming the bytes gh needs, and an unreadable file would dispatch unscanned.
-  if [ "$1" = "-" ] || [ ! -f "$1" ] || [ ! -r "$1" ]; then
-    echo "✗ gh-egress: REFUSED — --body-file '$1' is not a readable regular file." >&2
-    echo "  stdin ('-'), FIFOs and process substitutions cannot be scanned without consuming the stream." >&2
+# Every python of this script runs isolated (-I): `python3 -` puts the working directory on its import path, and a
+# json.py there was executed, or switched a gate off.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SNAP_DIR=""; SNAP_N=0
+trap '[ -z "$SNAP_DIR" ] || rm -rf "$SNAP_DIR"' EXIT
+trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+read_bodyfile() { # path → SNAP (a private copy) and FCONTENT, its text
+  # The file is read once. Every gate scans the copy and the copy is what is sent: a path read again later can hold
+  # something else by then, and /dev/stdin holds nothing. Refused: '-' (stdin), FIFOs, process substitutions, devices
+  # and anything that is not a readable REGULAR file (#203 item 3): the gate cannot scan a stream without consuming the
+  # bytes gh needs. Also refused: NUL bytes, which a shell variable drops (that can change Markdown delimiters before the
+  # mention scan), and text that is not UTF-8.
+  if [ -z "$SNAP_DIR" ]; then
+    SNAP_DIR="$(mktemp -d)" || { SNAP_DIR=""; echo "✗ gh-egress: REFUSED — no temporary directory for the body." >&2; exit 12; }
+  fi
+  SNAP_N=$((SNAP_N + 1)); SNAP="$SNAP_DIR/body-$SNAP_N"
+  if [ "$1" = "-" ] || ! python3 -I "$SCRIPT_DIR/lib/egress_body.py" snapshot "$1" "$SNAP"; then
+    echo "✗ gh-egress: REFUSED — --body-file '$1' is not a readable regular file of UTF-8 text." >&2
+    echo "  stdin ('-'), devices, FIFOs and process substitutions cannot be scanned without consuming the stream." >&2
     echo "  Write the body to a regular file first, then re-dispatch." >&2
     exit 12
   fi
-  # Bash command substitution drops NUL bytes, which can change Markdown
-  # delimiters before the mention scan. Reject on raw bytes before any cat
-  # result enters a shell variable; an unavailable byte check also refuses.
-  if ! python3 - "$1" <<'PYBODY'
-from pathlib import Path
-import sys
-try:
-    body = Path(sys.argv[1]).read_bytes()
-except OSError:
-    sys.exit(12)
-sys.exit(12 if b"\x00" in body else 0)
-PYBODY
-  then
-    echo "✗ gh-egress: REFUSED — body-file contains NUL bytes or its bytes could not be checked." >&2
-    exit 12
-  fi
+  FCONTENT="$(cat -- "$SNAP")" || { echo "✗ gh-egress: REFUSED — could not read --body-file '$1'." >&2; exit 12; }
 }
 
 ATTESTED=""
 ALLOW_EMPTY_BODY=""   # #275 escape hatch: explicit intent to dispatch an empty/short body
-EC_ID=""            # edit-comment: target comment id (first bare numeric positional, #273)
-EC_REPO=""          # edit-comment: owner/repo (from --repo)
-BODYFILE_PATH=""    # edit-comment: dispatch needs the PATH, not just the content
 BODY_SOURCES=0      # --body / --body-file values seen — at most one (#416 verify round 3)
 MENTION_ATTESTED=""   # comma-separated logins vetted via rules/tagging-collaborators.md 5-step (#117)
 GH_ARGS=()          # forwarded to gh, byte-identical minus the attestation flag
@@ -164,13 +158,12 @@ while [ $# -gt 0 ]; do
     case "$arg" in
       --mention-attested|--mention-attested=*|--scrub-attested|--scrub-attested=*|--allow-empty-body) : ;;
       *)
-        GH_ARGS+=("$arg")
+        [ "$next_is" = bodyfile ] || GH_ARGS+=("$arg")
         case "$next_is" in
           body)       SCAN_PARTS+=("$arg"); BODY_PARTS+=("$arg"); BODY_SOURCES=$((BODY_SOURCES + 1)) ;;
           title)      SCAN_PARTS+=("$arg") ;;
-          repo)       EC_REPO="$arg" ;;
-          meta)       : ;;   # label / assignee / milestone value: forwarded, not prose
-          bodyfile)   require_scannable_bodyfile "$arg"; BODYFILE_PATH="$arg"; read_bodyfile "$arg"
+          meta)       : ;;   # repository / label / assignee / milestone value: forwarded, not prose
+          bodyfile)   read_bodyfile "$arg"; GH_ARGS+=("$SNAP")
                       SCAN_PARTS+=("$FCONTENT"); BODY_PARTS+=("$FCONTENT"); BODY_SOURCES=$((BODY_SOURCES + 1)) ;;
         esac
         next_is=""; shift; continue ;;
@@ -218,10 +211,7 @@ while [ $# -gt 0 ]; do
       # Each of these takes the next token as its value in gh and in the transport, so it does here too:
       # otherwise `--remove-label -b --body-file=x` had this parser scan one thing while the transport
       # sent another (#416 verify round 2). Metadata values are forwarded, not scanned.
-      GH_ARGS+=("$arg"); case "$arg" in --repo|-R) next_is="repo" ;; *) next_is="meta" ;; esac
-      shift; continue ;;
-    --repo=*)
-      GH_ARGS+=("$arg"); EC_REPO="${arg#--repo=}"; shift; continue ;;
+      GH_ARGS+=("$arg"); next_is="meta"; shift; continue ;;
     -b|--body|-t|--title)
       GH_ARGS+=("$arg")
       case "$arg" in -t|--title) next_is="title" ;; *) next_is="body" ;; esac
@@ -238,26 +228,17 @@ while [ $# -gt 0 ]; do
       v="${arg#-t}"; v="${v#=}"
       GH_ARGS+=("$arg"); SCAN_PARTS+=("$v"); next_is=""; shift; continue ;;
     -F?*)
-      GH_ARGS+=("$arg"); f="${arg#-F}"; f="${f#=}"
-      require_scannable_bodyfile "$f"
-      BODYFILE_PATH="$f"
-      read_bodyfile "$f"; SCAN_PARTS+=("$FCONTENT"); BODY_PARTS+=("$FCONTENT"); BODY_SOURCES=$((BODY_SOURCES + 1)); next_is=""; shift; continue ;;
-    --body-file=*) GH_ARGS+=("$arg"); next_is=""; f="${arg#--body-file=}"
-      require_scannable_bodyfile "$f"
-      BODYFILE_PATH="$f"
-      read_bodyfile "$f"; SCAN_PARTS+=("$FCONTENT"); BODY_PARTS+=("$FCONTENT"); BODY_SOURCES=$((BODY_SOURCES + 1)); shift; continue ;;
+      f="${arg#-F}"; read_bodyfile "${f#=}"; GH_ARGS+=(--body-file "$SNAP"); SCAN_PARTS+=("$FCONTENT"); BODY_PARTS+=("$FCONTENT"); BODY_SOURCES=$((BODY_SOURCES + 1)); next_is=""; shift; continue ;;
+    --body-file=*)
+      read_bodyfile "${arg#--body-file=}"; GH_ARGS+=(--body-file "$SNAP"); SCAN_PARTS+=("$FCONTENT"); BODY_PARTS+=("$FCONTENT"); BODY_SOURCES=$((BODY_SOURCES + 1)); shift; continue ;;
     *)
       # a positional (pending values were taken above)
-      GH_ARGS+=("$arg")
-      if [ "$VERB" = "edit-comment" ] && [ -z "$EC_ID" ]; then
-        case "$arg" in ''|*[!0-9]*) : ;; *) EC_ID="$arg" ;; esac
-      fi
-      shift; continue ;;
+      GH_ARGS+=("$arg"); shift; continue ;;
   esac
 done
 
 # One body source per call (#416 verify round 3). gh and the REST transport keep only the LAST
-# --body / --body-file (edit-comment sends only the last file), while the nets and the #275 guard
+# --body / --body-file, while the nets and the #275 guard
 # read every one — so `--body "<long decoy>" --body ""` passed the guard and sent an empty body.
 # `check` sends nothing, so several inputs there are fine (each is scanned on its own markdown boundary).
 if [ "$VERB" != "check" ] && [ "$BODY_SOURCES" -gt 1 ]; then
@@ -299,7 +280,9 @@ SCAN=""
 if [ "${#BODY_PARTS[@]}" -gt 0 ] && [ "$ALLOW_EMPTY_BODY" != "1" ]; then
   _BODY_JOINED=""
   for p in "${BODY_PARTS[@]}"; do _BODY_JOINED+="$p"; done
-  _BODY_STRIPPED="$(printf '%s' "$_BODY_JOINED" | tr -d '[:space:]')"
+  # without white space and without the characters nobody sees (zero-width spaces, a byte-order mark, fillers)
+  _BODY_STRIPPED="$(printf '%s' "$_BODY_JOINED" | python3 -I "$SCRIPT_DIR/lib/egress_body.py" visible)" \
+    || { echo "✗ gh-egress: REFUSED — the body could not be checked for text (python3 is needed)." >&2; exit 12; }
   if [ -z "$_BODY_STRIPPED" ]; then
     echo "✗ gh-egress: REFUSED — the body channel is empty (whitespace-only)." >&2
     echo "  This is the signature of upstream composition failing silently (e.g. \"\$(cat file)\" on an empty file)." >&2
@@ -329,7 +312,7 @@ net_refuse() { echo "✗ gh-egress: REFUSED — mechanical net caught $1." >&2
 # 1. absolute macOS home path /Users/<name> — require a real name char right
 #    after the slash so the /Users/<name> placeholder (angle bracket) and a bare
 #    /Users/ do NOT match (design: "literal absolute home path", not a pattern set).
-if printf '%s' "$SCAN" | grep -qE '/Users/[A-Za-z0-9._-]'; then
+if printf '%s' "$SCAN" | LC_ALL=C grep -aqE '/Users/[A-Za-z0-9._-]'; then
   net_refuse "an absolute /Users/<name> home path"
 fi
 
@@ -359,7 +342,7 @@ CJSON="${IDD_CLAUDE_JSON:-${HOME:-}/.claude.json}"
 if [ -n "$SCAN" ] && [ -r "$CJSON" ]; then
   PY_OK=0
   if command -v python3 >/dev/null 2>&1; then
-    if KEYS_RAW="$(python3 - "$CJSON" <<'PYEOF' 2>/dev/null
+    if KEYS_RAW="$(python3 -I - "$CJSON" <<'PYEOF' 2>/dev/null
 import json, re, sys
 try:
     cfg = json.load(open(sys.argv[1]))
@@ -401,7 +384,7 @@ PYEOF
               | grep -E '/[^/]+/' \
               | sort -u)"
   fi
-  if [ -n "$KEYS" ] && printf '%s' "$SCAN" | grep -qFf <(printf '%s\n' "$KEYS"); then
+  if [ -n "$KEYS" ] && printf '%s' "$SCAN" | LC_ALL=C grep -aqFf <(printf '%s\n' "$KEYS"); then
     net_refuse "verbatim content copied from ~/.claude.json"
   fi
 fi
@@ -414,16 +397,16 @@ fi
 #    every raw token must either be escaped (backticks / fenced code — inert on
 #    GitHub, stripped before this scan) or covered by --mention-attested
 #    (set only after the 5-step protocol resolved the logins).
-#    Prefix guard [^[:alnum:]_] keeps email-like user@host out (GitHub does not
-#    notify on those either).
+#    Prefix guard [^A-Za-z0-9_] keeps email-like user@host out (GitHub does not
+#    notify on those either). ASCII ranges in the C locale: in a UTF-8 locale
+#    [:alnum:] holds the CJK letters too, and a login directly after one passed.
 # CommonMark parsing, including nested fences and exact inline delimiters,
 # belongs to a maintained parser. Never treat uncertain syntax as inert code.
 # Each body input is its own Markdown document: an opening fence or backtick
 # in one argument must not exempt a mention in a later body argument/file.
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MSCAN=""
 for p in "${BODY_PARTS[@]:-}"; do
-  if ! PART_SCAN="$(printf '%s' "$p" | python3 "$SCRIPT_DIR/lib/mention_scan_text.py")"; then
+  if ! PART_SCAN="$(printf '%s' "$p" | python3 -I "$SCRIPT_DIR/lib/mention_scan_text.py")"; then
     echo "✗ gh-egress: REFUSED — body could not be scanned for Markdown mentions." >&2
     echo "  Install the supported parser, then retry: python3 -m pip install -r \"$SCRIPT_DIR/requirements-egress.txt\"" >&2
     exit 12
@@ -436,7 +419,7 @@ done
 # Charrefs anywhere in a decoded mention (not just the @) require outright
 # refusal. This mode consumes already-filtered MSCAN; it does not parse Markdown
 # or join fragments again. Normalize failures to the wrapper's refusal band.
-if printf '%s' "$MSCAN" | python3 "$SCRIPT_DIR/lib/mention_scan_text.py" --check-entity-mentions; then
+if printf '%s' "$MSCAN" | python3 -I "$SCRIPT_DIR/lib/mention_scan_text.py" --check-entity-mentions; then
   :
 else
   case "$?" in
@@ -452,7 +435,7 @@ fi
 # prose use — discussing bypasses — which is rare and naturally backtick-escapable
 # (this guard runs AFTER fence/inline-code stripping, so `&#64;login` in code
 # spans already passes). Irreversible-notification risk outweighs the friction.
-if printf '%s' "$MSCAN" | grep -qiE '&#0*64;([a-z0-9-]|&#)|&#x0*40;([a-z0-9-]|&#)|&commat;([a-z0-9-]|&#)'; then
+if printf '%s' "$MSCAN" | LC_ALL=C grep -aqiE '&#0*64;([a-z0-9-]|&#)|&#x0*40;([a-z0-9-]|&#)|&commat;([a-z0-9-]|&#)'; then
   echo "✗ gh-egress: REFUSED — entity-encoded @-mention (e.g. &#64;login) in body." >&2
   echo "  Encoded forms can decode into live mentions on GitHub. Spell it as literal text in backticks instead." >&2
   exit 11
@@ -465,9 +448,9 @@ while IFS= read -r login; do
     *) UNATTESTED_MENTIONS="$UNATTESTED_MENTIONS @$login" ;;
   esac
 done < <(printf '%s\n' "$MSCAN" \
-           | grep -oE '(^|[^[:alnum:]_])@[A-Za-z0-9][A-Za-z0-9-]*' \
-           | grep -oE '@[A-Za-z0-9-]+' \
-           | sed 's/^@//' \
+           | LC_ALL=C grep -aoE '(^|[^A-Za-z0-9_])@[A-Za-z0-9][A-Za-z0-9-]*' \
+           | LC_ALL=C grep -aoE '@[A-Za-z0-9-]+' \
+           | LC_ALL=C sed 's/^@//' \
            | sort -u)
 if [ -n "$UNATTESTED_MENTIONS" ]; then
   echo "✗ gh-egress: REFUSED — unattested @-mention token(s):$UNATTESTED_MENTIONS" >&2
@@ -495,8 +478,8 @@ fi
 #    judgment, not this check's). Marker-less bodies bypass this backstop by construction —
 #    the SKILL-side confirm step is the primary gate; this is belt-and-suspenders.
 if [ "$ATTESTED" = "light" ] \
-   && printf '%s' "$SCAN" | grep -Fq -- 'type=reply' \
-   && printf '%s' "$SCAN" | grep -Fq -- 'points-from=user-pasted'; then
+   && printf '%s' "$SCAN" | LC_ALL=C grep -Fq -- 'type=reply' \
+   && printf '%s' "$SCAN" | LC_ALL=C grep -Fq -- 'points-from=user-pasted'; then
   echo "✗ gh-egress: REFUSED — reply with user-pasted third-party payload attested at 'light' (#272 tier floor)." >&2
   echo "  Layer-3 (user-pasted) reply content is new third-party verbatim material entering the remote;" >&2
   echo "  LIGHT does not apply regardless of repo visibility (rules/privacy-scrubbing.md § Reply layer-3 payload tier floor)." >&2
@@ -516,21 +499,9 @@ fi
 GH_BIN="${IDD_GH_BIN:-gh}"
 # ${arr[@]+...} idiom: empty array expands to NOTHING (":-" would yield one
 # phantom '' positional, #203 item 5); bash-3.2 safe.
-if [ "$VERB" = "edit-comment" ]; then
-  # #273: comment-PATCH surgery — same nets, different dispatch shape. The
-  # #226 rollout whitelisted this channel as "tracked separately"; retired here.
-  if [ -z "$EC_ID" ] || [ -z "$EC_REPO" ] || [ -z "$BODYFILE_PATH" ]; then
-    echo "✗ gh-egress: edit-comment needs <comment-id> --repo owner/repo --body-file <file>." >&2
-    usage; exit 14
-  fi
-  # --repo enters the REST path: OWNER/REPO only, no `.`/`..` segments (#416 verify round 2; #273 left it raw)
-  case "$EC_REPO" in
-    */*/*|.*/*|*/.|*/..|*[!A-Za-z0-9_./-]*|/*|*/|"${EC_REPO%%/*}")   # last: no slash at all
-      echo "✗ gh-egress: REFUSED — edit-comment --repo '$EC_REPO' is not OWNER/REPO." >&2; exit 14 ;;
-  esac
-  case "$EC_ID" in ''|0*|*[!0-9]*) echo "✗ gh-egress: REFUSED — comment id '$EC_ID' is not a number." >&2; exit 14 ;; esac
-  exec "$GH_BIN" api "repos/${EC_REPO}/issues/comments/${EC_ID}" -X PATCH -F body=@"$BODYFILE_PATH"
-fi
-# create / comment / edit: the forwarded `gh issue <verb>` args become REST calls.
-# The transport runs only past this line — every gate above has already passed.
-IDD_GH_BIN="$GH_BIN" exec python3 "$SCRIPT_DIR/lib/gh_egress_rest.py" "$VERB" ${GH_ARGS[@]+"${GH_ARGS[@]}"}
+# edit-comment (#273) is comment-PATCH surgery: same nets, same transport.
+# The transport runs only past this line — every gate above has already passed. Its own refusals are 12 and 14; any other
+# code of 10 or more is a killed process, and 1 keeps it out of the wrapper's band (#227).
+IDD_GH_BIN="$GH_BIN" python3 -I "$SCRIPT_DIR/lib/gh_egress_rest.py" "$VERB" ${GH_ARGS[@]+"${GH_ARGS[@]}"}
+RC=$?
+case "$RC" in [0-9]|12|14) exit "$RC" ;; *) exit 1 ;; esac
