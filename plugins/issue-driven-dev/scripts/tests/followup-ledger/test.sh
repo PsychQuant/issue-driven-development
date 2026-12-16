@@ -387,12 +387,12 @@ printf '%s\n```\nFiled: #997\n```\nFiled: #779\n' "$HEAD_LINE" > "$T/legacy4.md"
 printf '%s\n<!-- idd:followup-ledger v1 {} -->\nFiled: #996\n' "$HEAD_LINE" > "$T/legacy5.md"
 # spec-example: verify-followup-ledger / a code block, an indented heading and a number in the text
 printf '%s\n````\n```\nFiled: #995\n````\n```\n~~~\nFiled: #994\n```\n  ### Indented heading\nFiled: #993\n' "$HEAD_LINE" > "$T/legacy6.md"
-printf '%s\nFiled: #801 — retry loop (see #42)\nFiled: #802, #803 (via legacy 3-option ask)\nFiled #804\nSkipped: (b) infeasible — filed as #805 with parking-lot label, like #43\n' "$HEAD_LINE" > "$T/legacy7.md"
+printf '%s\nFiled: #801 — retry loop (see #42)\nFiled: #802, #803 (via legacy 3-option ask)\nFiled #804\nFiled: #806, #807. See #44\nSkipped: (b) infeasible — filed as #805 with parking-lot label, like #43\n' "$HEAD_LINE" > "$T/legacy7.md"
 mkc "$T/legacy6.json" 5 alice OWNER 2026-11-20T00:00:00Z "$T/legacy6.md"
 mkc "$T/legacy7.json" 5 alice OWNER 2026-11-20T00:00:00Z "$T/legacy7.md"
 assert_eq "read · legacy: a fence closes only on its own kind and length, an indented heading ends the section" '[]' \
   "$(python3 "$LEDGER" read --repo "$REPO" --issue 42 --comments "$T/legacy6.json" --me alice 2>/dev/null | jget 'd["legacy"]')"
-assert_eq "read · legacy: only the list of numbers that opens a Filed line, and the number after filed as" '[801, 802, 803, 805]' \
+assert_eq "read · legacy: only the list of numbers that opens a Filed line, and the number after filed as" '[801, 802, 803, 805, 806, 807]' \
   "$(python3 "$LEDGER" read --repo "$REPO" --issue 42 --comments "$T/legacy7.json" --me alice 2>/dev/null | jget 'd["legacy"]')"
 mkc "$T/legacy3.json" 5 alice OWNER 2026-11-20T00:00:00Z "$T/legacy3.md" 6 alice OWNER 2026-11-21T00:00:00Z "$T/legacy4.md" 7 alice OWNER 2026-11-22T00:00:00Z "$T/legacy5.md"
 assert_eq "read · legacy: other sections, fenced lines and a comment that holds the marker are left out" '[778, 779]' \
@@ -439,16 +439,38 @@ mkc "$T/c10.json" 4 alice OWNER 2026-11-20T00:00:00Z "$T/huge.md"
 HG=$(python3 "$LEDGER" read --repo "$REPO" --issue 42 --comments "$T/c10.json" --me alice 2>"$T/huge.err"); rc=$?
 assert_eq "read · a number too long to read: no traceback" 0 "$(grep -c Traceback "$T/huge.err")"
 assert_eq "read · a number too long to read: status is not-json-free" 'true' "$(printf '%s' "$HG" | jget 'd["status"] in ("none", "error")')"
+marked "$T/m_tw.md" '{"rounds":[{"r":1,"report":7717807400}],"rows":[{"id":"F1","issue":778,"title":"台灣","first":1,"last":1,"outcome":"filed"}]}'
+mkc "$T/tw.json" 10 alice OWNER 2026-12-01T00:00:00Z "$T/m_tw.md"
 marked "$T/m_dupissue.md" '{"rounds":[{"r":1,"report":7717807400}],"rows":[{"id":"F1","issue":778,"title":"a","first":1,"last":1,"outcome":"filed"},{"id":"F2","issue":778,"title":"b","first":1,"last":1,"outcome":"filed"}]}'
 mkc "$T/c11.json" 10 alice OWNER 2026-12-01T00:00:00Z "$T/m_dupissue.md"
 read_case "two rows with one issue" "$T/c11.json" error 10 3
 printf '{"778": "bad \\ud800"}' > "$T/badtitles.json"
 apply "$T/legacy2.json" 7724000001 "$NOTHING" --titles "$T/badtitles.json"
 assert_exit "apply · a title of the titles file that cannot be encoded: exit" 3 "$APPLY_RC"
+assert_eq "apply · a title of the titles file that cannot be encoded: status" '"error"' "$(printf '%s' "$APPLY_OUT" | jget 'd["status"]')"
+assert_file_absent "apply · a title of the titles file that cannot be encoded: no output file" "$T/out.md"
 printf '{"778": 5}' > "$T/badtitles2.json"
 apply "$T/legacy2.json" 7724000001 "$NOTHING" --titles "$T/badtitles2.json"
 assert_exit "apply · a title of the titles file that is not text: exit" 3 "$APPLY_RC"
+assert_eq "apply · a title of the titles file that is not text: status" '"error"' "$(printf '%s' "$APPLY_OUT" | jget 'd["status"]')"
+assert_file_absent "apply · a title of the titles file that is not text: no output file" "$T/out.md"
+# what the helper prints is ASCII: a title outside ASCII cannot break the one line of JSON, whatever the terminal
+AS=$(PYTHONIOENCODING=ascii python3 "$LEDGER" read --repo "$REPO" --issue 42 --comments "$T/tw.json" --me alice 2>"$T/tw.err"); rc=$?
+assert_exit "read · a title outside ASCII on an ASCII terminal: exit" 0 "$rc"
+assert_eq "read · a title outside ASCII on an ASCII terminal: the title comes back" '"台灣"' "$(printf '%s' "$AS" | jget 'd["rows"][0]["title"]')"
 printf '[{"id": 1, "user": {"login": "alice"}, "author_association": ["OWNER"], "created_at": 5, "body": 7}]' > "$T/badtypes.json"
+refused "two new findings filed as one issue" '{"matched": [], "new": [{"severity": "LOW", "title": "lost update", "issue": 870, "outcome": "filed"}, {"severity": "LOW", "title": "bad cache key", "issue": 870, "outcome": "filed"}], "bypass": null}'
+refused_on "$T/rf.json" 7724000001 "a row refuted and found again through new in one run" '{"matched": [], "refuted": ["F1"], "new": [{"severity": "LOW", "title": "flaky", "issue": null, "outcome": "skipped-a", "reason": "r"}]}'
+FL='{"rounds":[{"r":1,"report":7717807400},{"r":2,"report":7724000001}],"rows":[{"id":"F1","issue":805,"title":"flaky","first":2,"last":2,"outcome":"filed","filed":2}]}'
+marked "$T/m_fl.md" "$FL"; mkc "$T/fl.json" 20 alice OWNER 2026-12-01T00:00:00Z "$T/m_fl.md"
+refused_on "$T/fl.json" 7717807400 "filed again, by a round before the row was first seen" '{"matched": [], "filed": [{"id": "F1", "issue": 805}], "new": []}'
+# spec-example: verify-followup-ledger / an earlier round applied again after a later round filed its row
+R1D='{"matched": [], "new": [{"severity": "LOW", "title": "flaky", "issue": null, "outcome": "skipped-a", "reason": "r"}], "bypass": null}'
+apply "$T/empty.json" 7717807400 "$R1D"; cp "$T/out.md" "$T/re1.md" 2>/dev/null; mkc "$T/re1.json" 20 alice OWNER 2026-12-01T00:00:00Z "$T/re1.md"
+apply "$T/re1.json" 7724000001 '{"matched": [], "filed": [{"id": "F1", "issue": 805}], "new": []}'; cp "$T/out.md" "$T/re2.md" 2>/dev/null; mkc "$T/re2.json" 20 alice OWNER 2026-12-01T00:00:00Z "$T/re2.md"
+apply "$T/re2.json" 7717807400 "$R1D"
+assert_eq "apply · round 1 again after round 2 filed its row: no second row" '[]' "$(printf '%s' "$APPLY_OUT" | jget 'd["assigned"]')"
+require "apply · round 1 again after round 2 filed its row: the ledger is unchanged" cmp -s "$T/re2.md" "$T/out.md"
 BT=$(python3 "$LEDGER" read --repo "$REPO" --issue 42 --comments "$T/badtypes.json" --me alice 2>/dev/null); rc=$?
 assert_exit "read · a comments file with the wrong types: exit" 3 "$rc"
 assert_eq "read · a comments file with the wrong types: status" '"error"' "$(printf '%s' "$BT" | jget 'd["status"]')"
@@ -570,6 +592,10 @@ assert_grep "Step 5b: one row without an issue goes through the checkpoint once"
 assert_grep "Step 0: the task list says that a matched row without an issue is filed too" '對到沒開過的列' "$(grep -F 'TaskCreate(name="triage_followup_issues"' "$SKILL")"
 L_NULL=$(printf '%s\n' "$STEP5B" | grep -F -- '- **`legacy` 是 `null`**')
 assert_grep "Step 5b: when the comments cannot be read, nothing is filed and nothing is posted" '不開任何 follow-up issue，也不貼留言' "$L_NULL"
+refute_grep_re "Step 5b: the branch of a failed read does not say that nothing is posted" '不貼留言' "$L_READ"
+refute_grep_re "Step 5b: the branch of a failed apply does not say that nothing is posted" '不貼留言' "$L_APPLY"
+assert_grep "Step 5b: a matched row without an issue that is not filed again is written to matched, never to new" '不寫進 `new`' "$L_NOISSUE"
+assert_grep "Step 5b: a reason longer than the limit is shortened before it is written" '前 200 個字元' "$STEP5B"
 L_BOTH=$(printf '%s\n' "$STEP5B" | grep -F '這兩種情況都另貼一則')
 assert_grep "Step 5b: the unmarked comment belongs to the two failures that are not the null case" '`legacy` 是 `null` 時除外' "$L_BOTH"
 assert_grep "Step 5b: the warning line is written in all three cases" '三種情況都在 verify 的輸出寫一行' "$STEP5B"

@@ -62,7 +62,7 @@ SEVERITY_RE = re.compile(r"^[A-Za-z0-9-]{1,12}\Z")     # \Z, not $: $ also match
 REASON_WIDTH = 200
 FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 HEAD_RE = re.compile(r"^ {0,3}#{1,6}(\s|$)")
-FILED_RE = re.compile(r"^Filed: (#[1-9][0-9]{0,11}(?:, #[1-9][0-9]{0,11})*)(?:$|[ \t])")
+FILED_RE = re.compile(r"^Filed: (#[1-9][0-9]{0,11}(?:, #[1-9][0-9]{0,11})*)(?![0-9])")     # the list ends where it ends: at a space, a full stop, the line end
 PARKED_RE = re.compile(r"^Skipped: \([bc]\) .*?filed as #([1-9][0-9]{0,11})\b")
 BYPASSES = {None: None,
             "env-skip": "Skipped (AI_LOW_BAR_ISSUE_FILING=false — reverted to 3-option ask, user chose skip)",
@@ -423,6 +423,9 @@ def decisions(path, rows):
             raise Fail(f"a finding that was not filed must say why in reason (one line, at most {REASON_WIDTH} characters)")
         new.append({"title": item["title"].strip(), "issue": issue, "outcome": outcome, "severity": severity,
                     "reason": reason.strip() if reason else None})
+    numbers = [item["issue"] for item in new if item["issue"] is not None]
+    if len(numbers) != len(set(numbers)):
+        raise Fail("two entries of new name one issue; each finding is its own issue")
     taken = {f["issue"] for f in filed}
     if any(item["issue"] in taken for item in new):
         raise Fail("one issue is named in both filed and new; it belongs to the row filed names")
@@ -506,7 +509,7 @@ def cmd_apply(opts):
         row = by_id[item["id"]]
         if by_issue.get(item["issue"], row) is not row:      # a row imported in this run already has that issue
             raise Fail(f"issue #{item['issue']} is already the issue of another row")
-        if row["issue"] is None and number < row["first"]:
+        if number < row["first"]:
             raise Fail(f"{row['id']} was first seen in round {row['first']}; round {number} cannot have filed it")
         if row["issue"] is None:
             row.update(issue=item["issue"], outcome=item["outcome"], reason=None, filed=number)
@@ -519,9 +522,13 @@ def cmd_apply(opts):
             seen_again(by_issue[item["issue"]])
             continue
         if item["issue"] is None:
-            twin = next((r for r in before if r["issue"] is None and r["first"] == number
-                         and r["title"] == item["title"]), None)
+            # The row an earlier run of this report wrote for this entry: first seen in this round, same title,
+            # and either still without an issue or filed by a later round.
+            twin = next((r for r in before if r["first"] == number and r["title"] == item["title"]
+                         and (r["issue"] is None or (r["filed"] or 0) > number)), None)
             if twin is not None:
+                if twin["id"] in dec["refuted"]:
+                    raise Fail(f"{twin['id']} is refuted and also found again through new; it is one or the other")
                 before.remove(twin)      # each row written before answers for one finding of this run
                 seen_again(twin)
                 continue
@@ -564,7 +571,8 @@ def main(argv):
         result, code = {"status": "error", "reason": reason}, 3
         if command == "read":
             result["legacy"] = None
-    print(json.dumps(result, ensure_ascii=False))
+    # ASCII only: the one line of JSON must print whatever the encoding of the terminal is.
+    print(json.dumps(result, ensure_ascii=True))
     return code
 
 

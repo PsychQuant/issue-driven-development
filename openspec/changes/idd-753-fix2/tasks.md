@@ -13,3 +13,9 @@
 - [x] 2.1 [after: 1.5] `followup-ledger.py`：總閘、留言檔型別、兩列同 issue、`read` 不需帳號、`filed` 一律寫出且不早於第一次出現、匯入規則、`not-filed`、備註欄不截斷、`retitle` 的物件寫法；驗證：1.1 到 1.4 的檢查通過
 - [x] 2.2 [after: 2.1] `skills/idd-verify/SKILL.md` Step 5b 重排成「讀、決定歸屬、對應、開、重寫」，改寫失敗的三種情況，Step 0 的清單同步；驗證：1.5 的檢查通過
 - [x] 2.3 [after: 2.2] `CHANGELOG.md` 補上這一輪；跑 `followup-ledger`、`verify-external-writes`、`verify-scratch-paths`、`skill-description-contract` 四組，結束碼都是 0
+
+## 3. 推上去之前的預審（一席 Codex 只審這一輪，2026-12-16）
+
+- [x] 3.1 為預審找到的情況加檢查並看到失敗（14 項）：requirement "A round is identified by its verify report" 的 Example "an earlier round applied again after a later round filed its row"、兩筆 `new` 同一個 issue、`filed` 早於第一次出現（已有 issue 的列）、同一列 `refuted` 又經 `new` 對到、`Filed:` 清單後面緊接句點、ASCII 終端上的中文標題、titles 檔被拒時的狀態與沒有輸出檔、兩種失敗的段落不得說不貼留言、對到沒開過的列又沒開成時寫 `matched`、原因超過 200 字元的寫法
+- [x] 3.2 [after: 3.1] 修 `followup-ledger.py` 與 Step 5b；驗證：`followup-ledger` 292 項通過
+
