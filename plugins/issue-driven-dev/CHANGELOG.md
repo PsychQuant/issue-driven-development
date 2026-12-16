@@ -12,26 +12,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Conversation context is not a spectra bridge signal (#525).** The detection table of `rules/spectra-bridge.md`
   had a fourth row, "Conversation context", although nothing in `/idd-comment` reads the conversation: Step 0.7
   checks three signals, and the skill does not ask the model to judge. The row is removed, and the rule now says
-  that a call made in the middle of a spectra-discuss session passes `--resume-spectra="<topic>"`; the maintainer
-  chose not to add an automatic path. `idd-comment` says the same below the Step 0.7 block, and its rule that a
-  spectra context must not be ignored silently now refers to the result of Step 0.7 and says that it is not
-  inferred from the conversation. The `spectra-bridge-detection` capability states all of this and no longer has
-  a line without an executable check. The spectra-bridge-detect suite gains three kinds of check: when both
-  bridge files exist only the one at the new path counts; the sentences that list the signals are read clause by
-  clause, by a wording rule written out in the spec whose Example table the suite reads, so open changes listed
-  again in Chinese are caught while a remark that they do not count is not; and Step 7 is headed as applying only
-  when the bridge is on. The detection block itself is unchanged. The wording rule only counts a remark that
-  refers back to the mention (nothing but spaces and the words `in`, `the`, `repository`, `are` between them), so a
-  listing followed without punctuation by a remark about something else is caught; only the whole words `change`
-  and `changes` are mentions, so `changed` and `changelog` no longer are; and rows for the two right brackets were
-  added. The rule and `idd-comment` say that the user gives `--resume-spectra`, and that the model running the skill
-  does not add it from the conversation. A negation cancels only the mention it follows, so a
-  clause that lists open changes and then says that another change does not count is a listing; the English words
-  are matched in any letter case (`CHANGES` too). The bracket cut points no longer change any answer on their own,
-  since punctuation between a mention and its negation already keeps it from negating; the spec says so. The rule
-  of `idd-comment` that a spectra context must not be ignored silently states the exception of
-  `rules/spectra-bridge.md`: with an empty topic no resume prompt is printed, only the line about running again
-  with `--resume-spectra`.
+  that a call made in the middle of a spectra-discuss session passes `--resume-spectra="<topic>"`, which the user
+  gives; the model running the skill does not add it from the conversation, and the maintainer chose not to add an
+  automatic path. `idd-comment` says the same below the Step 0.7 block. Its rule that a spectra context must not be
+  ignored silently now refers to the result of Step 0.7, says that it is not inferred from the conversation, and
+  states the exception of `rules/spectra-bridge.md`: with an empty topic no resume prompt is printed, only the line
+  about running again with `--resume-spectra`. The `spectra-bridge-detection` capability states all of this and no
+  longer has a line without an executable check. The spectra-bridge-detect suite gains these checks: when both
+  bridge files exist only the one at the new path counts; Step 7 is headed as applying only when the bridge is on;
+  and the three sentences that list the signals (the `detect_spectra_context` task description of `idd-comment`
+  and the "Step 0.7 Detect" sentence of the plugin's CLAUDE.md and README) are pinned verbatim. A changed sentence
+  fails the suite with a message that a person must review it and update the pin. Three rounds of review each found
+  a new wording that a text judgment of those sentences read wrongly, so the maintainer chose the pin over a
+  wording rule. The detection block itself is unchanged.
 
 - **`GIT_CONFIG` in the environment no longer moves the git config writes of `rest-queue.py` and `close-stage.py`
   (#667).** A run over all open issues does not start with it set (#674, below). `git config` takes

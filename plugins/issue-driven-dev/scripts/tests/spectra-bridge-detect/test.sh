@@ -2,7 +2,7 @@
 # test.sh — which signals turn the spectra bridge on (#502, #525)
 # spec-example: spectra-bridge-detection / what turns the spectra bridge on
 # spec-example: spectra-bridge-detection / where the bridge signals are listed
-# spec-example: spectra-bridge-detection / which wordings list open changes as a signal
+# spec-example: spectra-bridge-detection / the three sentences that list the bridge signals
 # spec-example: spectra-bridge-detection / Step 7 applies only when the bridge is on
 # spec-example: spectra-bridge-detection / what the rule and the skill say about conversation context
 #
@@ -10,8 +10,8 @@
 # whenever the repository had any open Spectra change (#126, #502). This suite takes the bash block out of
 # SKILL.md and runs it, one signal at a time, in an empty directory with a stand-in `spectra` on PATH that
 # reports open changes and writes down every call. It then reads the four places that list the signals, the
-# heading of Step 7, and what the rule and the skill say about conversation context (#525). The sentences for the
-# wording rule come from the Example table in the capability's spec, so the table and the checks cannot differ.
+# heading of Step 7, and what the rule and the skill say about conversation context (#525). The three sentences that
+# list the signals are pinned verbatim: a change to one fails the suite and goes to a person.
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/../../lib/assert-helpers.sh"
@@ -72,57 +72,45 @@ world "$NONE"; bridge_file .claude/.idd/state/bridge.json false; bridge_file .cl
 assert_eq "新路徑的檔是 false、舊路徑的檔是 true → 不啟動（兩個檔都在時只讀新路徑的）" "0" "$(detect "" "")"
 assert_eq "八列都沒有呼叫 spectra" "" "$(cat "$W/calls.log")"
 
-# ── Example: which wordings list open changes as a signal (one check per row of the table in the spec) ──
-# lists_open_changes <sentence> → succeeds when the sentence lists open changes as a signal, by the four steps of
-# the Example. The sentence is cut with the shell's own substitution and the patterns are plain alternations: a
-# bracket expression holding CJK punctuation would match single bytes under LC_ALL=C.
-# English words match in any letter case: the sentence is lowercased first (ASCII only; CJK is left as it is).
-# Step 2: change / changes as whole words (not changed, changelog). Step 3: a negation phrase cancels only the
-# mention it follows, and only when nothing but spaces and the words in, the, repository, are stand between them
-# (#525 verify round 2 and the review of the carried branch). Step 4: a mention left over lists the signal.
-MENTION_WORD='(^|[^a-z])changes?|變更|提案|spectra list|in-flight'
-MENTION="(^|[^a-z])changes?([^a-z]|\$)|變更|提案|spectra list|in-flight"
-BETWEEN='( +(in|the|repository|are))* *'
-REMARK="不算|不是訊號|not a signal|not signals|do not count|does not count|don't count|not counted"
-lists_open_changes() {
-  local s sep nl='
-'
-  s=$(printf '%s' "$1" | tr 'A-Z' 'a-z')
-  for sep in '(' ')' '（' '）' ',' '，' '、' ';' '；' '。' '. '; do s=${s//$sep/$nl}; done            # step 1: clauses
-  printf '%s\n' "$s" | sed -E "s/($MENTION_WORD)$BETWEEN($REMARK)/ <negated> /g" | grep -Eq -- "$MENTION"   # steps 2 to 4
-}
+# ── Example: the three sentences that list the bridge signals, pinned verbatim ──
+# The maintainer decided (2026-12-16) to pin these sentences instead of judging their wording: three rounds of
+# review (#525 verify rounds 1 and 2, and a Codex review of the carried branch) each found a new wording that a
+# text judgment read wrongly. A changed sentence fails here; a person reads it and, if it is right, updates the pin.
 assert_file_exists "讀得到 capability 的規格" "$SPEC"
-WORDING_ROWS=$(awk '/^##### Example: which wordings list open changes as a signal$/{f=1; next} f && /^#/{exit} f && /^\| /' "$SPEC" 2>/dev/null | sed '1,2d')
-assert_eq "規格裡這個 Example 的表有 38 列" "38" "$(printf '%s\n' "$WORDING_ROWS" | grep -c .)"
-ROW_NO=0
-while IFS= read -r row; do
-  [ -n "$row" ] || continue
-  ROW_NO=$((ROW_NO + 1))
-  row=${row#| }; row=${row% |}
-  want=${row##* | }; sentence=${row% | *}
-  if [ "$want" = yes ]; then require "第 $ROW_NO 列算列入：$sentence" lists_open_changes "$sentence"
-  elif [ "$want" = no ]; then refute "第 $ROW_NO 列不算列入：$sentence" lists_open_changes "$sentence"
-  else fail "第 $ROW_NO 列的第二欄是 yes 或 no" "got [$want]"; fi
-done <<EOF
-$WORDING_ROWS
-EOF
+# pin <label> <file> <fixed string that finds the line> <expected line>
+pin() {
+  local got n
+  got=$(grep -F -- "$3" "$2")
+  n=$(printf '%s\n' "$got" | grep -c .)
+  assert_eq "$1：只有一行" "1" "$n"
+  if [ "$got" = "$4" ]; then pass "$1：與釘住的原文一字不差"
+  else fail "$1：與釘住的原文不同 — 這一句改過了。請由人讀過改後的句子（它不得把開著的 Spectra change 列為訊號），確認無誤後再更新本檔的釘選原文" "got:  $got"; fi
+}
+PIN_TASK=$(cat <<'PIN_EOF'
+TaskCreate(name="detect_spectra_context", description="Step 0.7: 偵測是否從 spectra-discuss 中斷進來（--resume-spectra flag / --source 含 spectra / .claude/.idd/state/bridge.json 的 active_spectra_session（legacy fallback: .claude/state/idd-bridge.json）；repo 裡有開著的 change 不算 — 詳見 rules/spectra-bridge.md")
+PIN_EOF
+)
+PIN_CLAUDE=$(cat <<'PIN_EOF'
+1. **Step 0.7 Detect** — `--resume-spectra="<topic>"` flag、`--source` 含 `spectra-discuss`、`.claude/.idd/state/bridge.json` 存在且 `active_spectra_session` 為 true — 任一觸發 `SPECTRA_BRIDGE_ACTIVE=1`（repo 裡有開著的 Spectra change 不算，#502）
+PIN_EOF
+)
+PIN_README=$(cat <<'PIN_EOF'
+- **Step 0.7 Detect** — `--resume-spectra="<topic>"` flag, `--source` contains `spectra-discuss`, or `.claude/.idd/state/bridge.json` exists with `active_spectra_session: true` (legacy fallback: `.claude/state/idd-bridge.json`) → `SPECTRA_BRIDGE_ACTIVE=1`. Open Spectra changes in the repository are not a signal (#502)
+PIN_EOF
+)
+pin "idd-comment 的 detect_spectra_context task 描述" "$SKILL" 'name="detect_spectra_context"' "$PIN_TASK"
+pin "CLAUDE.md 的 Step 0.7 Detect 那一句" "$PLUGIN/CLAUDE.md" 'Step 0.7 Detect' "$PIN_CLAUDE"
+pin "README.md 的 Step 0.7 Detect 那一句" "$PLUGIN/README.md" 'Step 0.7 Detect' "$PIN_README"
 
 # ── Example: where the bridge signals are listed ──
-# A table row may not mention open changes at all; a sentence may, as long as it only says they do not count.
+# A table row may not mention open changes at all (English words in any letter case).
+MENTION="(^|[^a-z])changes?([^a-z]|\$)|變更|提案|spectra list|in-flight"
 RULE_ROWS=$(awk '/^## Detection/{f=1; next} f && /^## /{exit} f && /^\|/' "$RULE")
 assert_true "規則的偵測表抽得出來" '[ "$(printf "%s\n" "$RULE_ROWS" | grep -c .)" -ge 4 ]'
 refute_grep_re "規則的偵測表沒有任何一列提到 Spectra change" "$MENTION" "$(printf '%s' "$RULE_ROWS" | tr 'A-Z' 'a-z')"
 assert_grep "規則的偵測表寫的是 bridge 檔的 active_spectra_session" 'active_spectra_session' "$RULE_ROWS"
-
-TASK_LINE=$(grep -F 'name="detect_spectra_context"' "$SKILL")
-assert_eq "idd-comment 只有一個 detect_spectra_context 的 task 描述" "1" "$(printf '%s\n' "$TASK_LINE" | grep -c .)"
-refute "task 描述沒有把開著的 change 列為訊號" lists_open_changes "$TASK_LINE"
-
 for doc in CLAUDE.md README.md; do
-  LINE=$(grep -F 'Step 0.7 Detect' "$PLUGIN/$doc")
-  assert_eq "$doc 只有一句列出訊號" "1" "$(printf '%s\n' "$LINE" | grep -c .)"
-  refute "$doc 那一句沒有把開著的 change 列為訊號" lists_open_changes "$LINE"
-  assert_grep "$doc 那一句寫的是 bridge 檔的 active_spectra_session" 'active_spectra_session' "$LINE"
+  assert_grep "$doc 那一句寫的是 bridge 檔的 active_spectra_session" 'active_spectra_session' "$(grep -F 'Step 0.7 Detect' "$PLUGIN/$doc")"
 done
 
 # ── Example: Step 7 applies only when the bridge is on ──

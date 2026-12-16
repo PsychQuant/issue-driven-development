@@ -8,7 +8,7 @@ Defines which signals tell an IDD skill that it was called in the middle of a sp
 
 ### Requirement: Open Spectra changes do not turn the spectra bridge on
 
-The detection block of `skills/idd-comment/SKILL.md` Step 0.7 SHALL set `SPECTRA_BRIDGE_ACTIVE=1` when at least one of these holds, and SHALL leave it `0` otherwise: the `--resume-spectra` value is not empty; the `--source` value contains `spectra-discuss`, in any letter case; a bridge file whose `active_spectra_session` is `true` exists at `.claude/.idd/state/bridge.json`, or at the legacy path `.claude/state/idd-bridge.json` when the new path has no file. When both files exist, the block SHALL read only the one at the new path. Open Spectra changes in the repository SHALL NOT be a signal, and the block SHALL NOT run the `spectra` command. The places that list the signals for a reader SHALL NOT list open or in-flight Spectra changes, whether the sentence is in English or in Chinese: the detection table of `rules/spectra-bridge.md`, the Step 0 task description of `idd-comment`, and the sentence of the plugin's `CLAUDE.md` and of its `README.md` that lists them. A remark in one of those places that open changes do not count is not a listing. A row of the detection table SHALL NOT mention Spectra changes at all; for the three sentences, the wording rule of the Example "which wordings list open changes as a signal" tells a listing from a remark, and a wording outside that rule is not recognised. Those two sentences SHALL name `active_spectra_session` for the bridge file. Step 7 of the skill, which writes the bookmark and prints the resume prompt, SHALL be headed as applying only when `SPECTRA_BRIDGE_ACTIVE=1`.
+The detection block of `skills/idd-comment/SKILL.md` Step 0.7 SHALL set `SPECTRA_BRIDGE_ACTIVE=1` when at least one of these holds, and SHALL leave it `0` otherwise: the `--resume-spectra` value is not empty; the `--source` value contains `spectra-discuss`, in any letter case; a bridge file whose `active_spectra_session` is `true` exists at `.claude/.idd/state/bridge.json`, or at the legacy path `.claude/state/idd-bridge.json` when the new path has no file. When both files exist, the block SHALL read only the one at the new path. Open Spectra changes in the repository SHALL NOT be a signal, and the block SHALL NOT run the `spectra` command. The places that list the signals for a reader SHALL NOT list open or in-flight Spectra changes, whether the sentence is in English or in Chinese: the detection table of `rules/spectra-bridge.md`, the Step 0 task description of `idd-comment`, and the sentence of the plugin's `CLAUDE.md` and of its `README.md` that lists them. A row of the detection table SHALL NOT mention Spectra changes at all. The three sentences may say that open changes do not count; they are checked as the requirement "The three sentences that list the bridge signals are pinned verbatim" says, not by a judgment of their wording. The `CLAUDE.md` and `README.md` sentences SHALL name `active_spectra_session` for the bridge file. Step 7 of the skill, which writes the bookmark and prints the resume prompt, SHALL be headed as applying only when `SPECTRA_BRIDGE_ACTIVE=1`.
 
 #### Scenario: A comment in a repository that has open changes
 
@@ -37,63 +37,9 @@ In every row the block does not run `spectra`.
 | Place | Lists open or in-flight Spectra changes | Names `active_spectra_session` for the bridge file |
 | --- | --- | --- |
 | the rows of the detection table in `rules/spectra-bridge.md` | no | yes |
-| the `detect_spectra_context` task description in `skills/idd-comment/SKILL.md` | no | not checked |
-| the "Step 0.7 Detect" sentence of the plugin's `CLAUDE.md` | no | yes |
-| the "Step 0.7 Detect" sentence of the plugin's `README.md` | no | yes |
-
-##### Example: which wordings list open changes as a signal
-
-The wording rule, in four steps. English words are matched in any letter case.
-
-1. The sentence is cut into clauses at every bracket (`(`, `)`, `（`, `）`), comma (`,`, `，`, `、`), semicolon (`;`, `；`), ideographic full stop (`。`) and full stop followed by a space.
-2. A clause mentions Spectra changes when it holds one of the whole words `change`, `changes` (in any letter case, so `Changes` and `CHANGES` too), or one of `變更`, `提案`, `spectra list`, `in-flight`, `In-flight`. A longer word that starts with `change`, such as `changed` or `changelog`, is not a mention.
-3. A mention is negated when one of these phrases follows it and refers back to it: `不算`, `不是訊號`, `not a signal`, `not signals`, `do not count`, `does not count`, `don't count`, `not counted`. The phrase refers back to the mention when nothing stands between the end of the mention and the phrase but spaces and the words `in`, `the`, `repository`, `are`. A negation cancels only the mention it follows: another mention in the same clause stays a mention, and a phrase that comes after other words, such as a remark about something else, negates nothing.
-4. The sentence lists open changes as a signal when at least one clause holds a mention that is not negated.
-
-The suite reads the rows of this table and runs the rule on each sentence.
-
-| Sentence | Lists open changes as a signal |
-| --- | --- |
-| --source 含 spectra-discuss、repo 裡有開著的 Spectra change — 任一觸發 | yes |
-| --source contains spectra-discuss, or the repository has open Spectra changes → on | yes |
-| --source contains spectra-discuss, or spectra list shows one → on | yes |
-| --source contains spectra-discuss, or an in-flight proposal → on | yes |
-| In-flight proposals turn it on | yes |
-| Changes left open turn it on | yes |
-| --source 含 spectra-discuss、repo 裡有進行中的變更 — 任一觸發 | yes |
-| --source 含 spectra-discuss、repo 裡有尚未封存的提案 — 任一觸發 | yes |
-| --source 含 spectra-discuss — 任一觸發（repo 裡有開著的 Spectra change 不算，#502） | no |
-| --source contains spectra-discuss → on. Open Spectra changes in the repository are not a signal (#502) | no |
-| --source contains spectra-discuss → on. Open Spectra changes do not count (#502) | no |
-| 開著的 change 不是訊號 | no |
-| Open changes are not signals | no |
-| An open change does not count | no |
-| Open changes don't count | no |
-| Open changes are not counted | no |
-| --source contains spectra-discuss and the default is unchanged → on | no |
-| --source 含 spectra-discuss、repo 裡有開著的 change — 任一觸發（repo 裡有開著的 Spectra change 不算，#502） | yes |
-| --source contains spectra-discuss, or open Spectra changes → on;Open Spectra changes are not a signal | yes |
-| --source 含 spectra-discuss、repo 裡有開著的 change — 任一觸發，對話脈絡不算 | yes |
-| --source 含 spectra-discuss、repo 裡有開著的 change 也算、舊路徑不算 | yes |
-| --source 含 spectra-discuss。repo 裡有開著的 change 算。其他不算 | yes |
-| --source 含 spectra-discuss — 任一觸發；repo 裡有開著的 change 算；其他不算 | yes |
-| --source contains spectra-discuss, or open Spectra changes → on, and a false bridge file is not a signal | yes |
-| Open Spectra changes turn it on. The legacy path does not count | yes |
-| --source contains spectra-discuss, or open Spectra changes (a false bridge file is not a signal) → on | yes |
-| --source 含 spectra-discuss、repo 裡有開著的 change 算（舊路徑不算） | yes |
-| --source 含 spectra-discuss — 任一觸發；其他不算但 repo 裡有開著的 change 算 | yes |
-| --source 含 spectra-discuss — 任一觸發；repo 裡有開著的 Spectra change（#502）不算 | yes |
-| Open Spectra changes turn it on and the legacy path does not count | yes |
-| --source 含 spectra-discuss、repo 裡有開著的 change 算其他不算 | yes |
-| --source contains spectra-discuss (changed in #502) → on | no |
-| --source 含 spectra-discuss — 任一觸發（見 changelog） | no |
-| --source contains spectra-discuss → on (open changes) do not count | yes |
-| --source 含 spectra-discuss — 任一觸發（開著的 change）不算 | yes |
-| 開著的 Spectra 變更會啟動 bridge 但 bridge 檔的變更不算 | yes |
-| Open Spectra changes turn it on but bridge file changes do not count | yes |
-| --source contains spectra-discuss, or open CHANGES → on | yes |
-
-Rows 18 to 27 each hold a listing next to a remark that sits in another clause. In row 28 the remark comes before the mention. In row 29 a bracket ends the clause before the remark, so the sentence counts as a listing: a remark has to follow the mention inside one clause. In rows 30 and 31 the listing is followed, without punctuation, by a remark about something else: other words stand between the mention and the phrase, so the phrase does not refer back to the mention. In rows 32 and 33 the only word that starts with `change` is `changed` or `changelog`, which is not a mention. In rows 34 and 35 a right bracket, `)` or `）`, stands between the mention and the phrase, so the phrase is in another clause and the mention is not negated. In rows 36 and 37 one clause holds two mentions and only the second is negated: the first still lists open changes. In row 38 the mention is written in capitals. Because a negation has to follow its mention with nothing but spaces and those four words between them, a bracket or other punctuation between them already keeps the mention from being negated: the cut points of step 1 do not change any answer of this rule on their own, and no row can show one of them doing so.
+| the `detect_spectra_context` task description in `skills/idd-comment/SKILL.md` | no, by the pinned text | not checked |
+| the "Step 0.7 Detect" sentence of the plugin's `CLAUDE.md` | no, by the pinned text | yes |
+| the "Step 0.7 Detect" sentence of the plugin's `README.md` | no, by the pinned text | yes |
 
 ##### Example: Step 7 applies only when the bridge is on
 
@@ -103,10 +49,8 @@ Rows 18 to 27 each hold a listing next to a remark that sits in another clause. 
 
 
 <!-- @trace
-source: idd-525-fix3
+source: idd-525-fix4
 updated: 2026-12-16
-code:
-  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/spectra-bridge-detect/test.sh
 -->
@@ -138,6 +82,32 @@ source: idd-525-fix3
 updated: 2026-12-16
 code:
   - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/spectra-bridge-detect/test.sh
+-->
+
+---
+### Requirement: The three sentences that list the bridge signals are pinned verbatim
+
+The suite spectra-bridge-detect SHALL hold the exact text of the three sentences that list the bridge signals for a reader: the `detect_spectra_context` task description in `skills/idd-comment/SKILL.md`, and the "Step 0.7 Detect" sentence of the plugin's `CLAUDE.md` and of its `README.md`. It SHALL fail when one of those lines differs from its pinned text, or when there is not exactly one such line, with a message that says a person must read the changed sentence and, when it does not list open Spectra changes as a signal, update the pin. No automated judgment of whether a sentence lists open changes SHALL be used for these sentences: three rounds of review of #525 (verify rounds 1 and 2, and a Codex review of the branch carried onto main) each found a new wording that the text judgment of the time read wrongly, so the maintainer chose on 2026-12-16 to pin the text and leave the reading to a person.
+
+#### Scenario: A sentence that lists the signals is edited
+
+- **GIVEN** the "Step 0.7 Detect" sentence of the plugin's `README.md` is changed in any way
+- **WHEN** the suite spectra-bridge-detect runs
+- **THEN** it fails, and the message says that a person must review the changed sentence and update the pin
+
+##### Example: the three sentences that list the bridge signals
+
+| Place | Found by the line that contains | Checked |
+| --- | --- | --- |
+| the task description in `skills/idd-comment/SKILL.md` | `name="detect_spectra_context"` | equal to the pinned text |
+| the plugin's `CLAUDE.md` | `Step 0.7 Detect` | equal to the pinned text |
+| the plugin's `README.md` | `Step 0.7 Detect` | equal to the pinned text |
+
+<!-- @trace
+source: idd-525-fix4
+updated: 2026-12-16
 tests:
   - plugins/issue-driven-dev/scripts/tests/spectra-bridge-detect/test.sh
 -->
