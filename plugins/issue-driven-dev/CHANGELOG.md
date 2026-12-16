@@ -28,6 +28,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   user. The new suite idd-online-doc runs its privacy line, its pull request
   query and its branch name, and compares what it copies from `idd-all`.
 
+- **`docs/idd-online/SKILL.md`: the cloud version now runs the whole verify (#776).** The fix loop no longer stops
+  after two rounds and no longer fixes Blocking findings only: after every round the report is posted and read by
+  `verify-gate.py`, and the plugin's own `stopmode.decide` answers, with the stop mode `exhaustive-all`, whether to
+  fix or to stop. A fix round fixes every Blocking and In-scope fix finding, LOW included, and the whole round runs
+  again; there is no round limit, and the run still never merges. A stop opens the pull request only when no Blocking
+  finding is left and the gate result was readable. A sixth, blind reviewer on a second model takes the place of the
+  Codex seat (it is left out, and the report says so, where the Agent tool cannot choose a model); a reviewer that
+  returns nothing is dispatched once more before the coordinator stands in; reviewers get the external-writes and
+  spec blocks. Where `spectra` is missing, the file now asks once whether the npm package `@kaochenlong/spxa` may be
+  installed, and with a yes writes the issue's spec change in the cloud session and pushes it with the pull request.
+  The Implementation Complete is posted before the first round. People who saved an earlier copy as their own skill
+  need to save the new one. The idd-online-doc suite runs the file's gate and decision commands on reports the real
+  gate reads, its two Engine lines, and its `spectra` link.
+
 - **`idd-issue` no longer tags `idd--baseline` when the issue was not created (#412).** Step 3.A captures the URL
   from `gh-egress.sh`, checks that it ends in an issue number and stops otherwise (every failure — gh's error, a
   missing label, a gate refusal — leaves stdout empty); it also sets `NEW_ISSUE_NUMBER`, which Step 4.6 reads, and
