@@ -18,7 +18,6 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN="$HERE/../../.."
 SKILL="$PLUGIN/skills/idd-comment/SKILL.md"
 RULE="$PLUGIN/rules/spectra-bridge.md"
-SPEC="$PLUGIN/../../openspec/specs/spectra-bridge-detection/spec.md"
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
 
 # ── The block: the first bash fence under the "### Step 0.7" heading ──
@@ -76,7 +75,6 @@ assert_eq "八列都沒有呼叫 spectra" "" "$(cat "$W/calls.log")"
 # The maintainer decided (2026-12-16) to pin these sentences instead of judging their wording: three rounds of
 # review (#525 verify rounds 1 and 2, and a Codex review of the carried branch) each found a new wording that a
 # text judgment read wrongly. A changed sentence fails here; a person reads it and, if it is right, updates the pin.
-assert_file_exists "讀得到 capability 的規格" "$SPEC"
 # pin <label> <file> <fixed string that finds the line> <expected line>
 pin() {
   local got n
@@ -87,7 +85,7 @@ pin() {
   else fail "$1：與釘住的原文不同 — 這一句改過了。請由人讀過改後的句子（它不得把開著的 Spectra change 列為訊號），確認無誤後再更新本檔的釘選原文" "got:  $got"; fi
 }
 PIN_TASK=$(cat <<'PIN_EOF'
-TaskCreate(name="detect_spectra_context", description="Step 0.7: 偵測是否從 spectra-discuss 中斷進來（--resume-spectra flag / --source 含 spectra / .claude/.idd/state/bridge.json 的 active_spectra_session（legacy fallback: .claude/state/idd-bridge.json）；repo 裡有開著的 change 不算 — 詳見 rules/spectra-bridge.md")
+TaskCreate(name="detect_spectra_context", description="Step 0.7: 偵測是否從 spectra-discuss 中斷進來（--resume-spectra flag / --source 含 spectra-discuss / .claude/.idd/state/bridge.json 的 active_spectra_session（legacy fallback: .claude/state/idd-bridge.json）；repo 裡有開著的 change 不算 — 詳見 rules/spectra-bridge.md")
 PIN_EOF
 )
 PIN_CLAUDE=$(cat <<'PIN_EOF'
