@@ -53,9 +53,9 @@ assert_grep "close-out runs in a fixed order" "順序固定" "$REF_TXT"
 echo "spec-wrapper-contract: unattended runs do not stop on Spectra's questions"
 assert_grep "the contract detects unattended runs through the unattended contract" 'is_unattended "$CWD"' "$REF_TXT"
 assert_grep "… and adds the UNATTENDED MODE note to the args" "UNATTENDED MODE" "$REF_TXT"
-assert_grep "the wrapper unparks the change itself before apply" 'spectra unpark "$CHANGE"' "$REF_TXT"
+assert_grep "the wrapper unparks the change itself before apply" '"$SPECTRA" unpark "$CHANGE"' "$REF_TXT"
 assert_true "… before it calls spectra-apply" \
-  "[ $(line_of "$REF" 'spectra unpark "$CHANGE"') -lt $(line_of "$REF" 'Skill(skill="spectra-apply"') ]"
+  "[ $(line_of "$REF" '"$SPECTRA" unpark "$CHANGE"') -lt $(line_of "$REF" 'Skill(skill="spectra-apply"') ]"
 refute_grep "the contract no longer leaves the unpark to spectra-apply" "會自己 unpark" "$REF_TXT"
 assert_grep "the unattended contract lists the spec wrapper as a detector" "spec-wrapper" "$(read_file "$PLUGIN/references/unattended-contract.md")"
 
@@ -421,7 +421,7 @@ refute_grep "the README no longer says idd-plan presents the proposal" "the Spec
 P139="$(grep -F '先寫規格（#480' "$PLAN")"
 # Since #499 the lookup is a bash block of Step 2; the note above it only names the line the block prints.
 awk '/^### Step 2: /{f=1} /^### Step 2\.5: /{f=0} f && /^```bash$/{b=1; buf=""; next} b && /^```$/{b=0; if (buf ~ /idd-plan change lookup/) {printf "%s", buf; exit} next} b {buf = buf $0 "\n"}' "$PLAN" > "$W2/plookup.sh"
-assert_grep "idd-plan looks up the issue's open change in the change list" "spectra list --parked --json" "$(cat "$W2/plookup.sh")"
+assert_grep "idd-plan looks up the issue's open change in the change list" "list --parked --json" "$(cat "$W2/plookup.sh")"
 assert_grep "… and its Step 2 note names the line the block prints" "→ idd-plan change lookup:" "$P139"
 assert_grep "… and may run spectra" "Bash(spectra:*)" "$(sed -n '1,20p' "$PLAN")"
 refute_grep "the Aborted row no longer claims there is no change yet" "這時還沒有 change" "$(grep -F '| Aborted |' "$PLAN")"
@@ -507,7 +507,7 @@ assert_eq "lookup: in those six cases no list command runs" "" "$(cat "$W2/plook
 # The same lookup lives in the contract's step 3 (run by idd-implement). The two copies are compared line for line,
 # so a change to one that is not made to the other fails here (one implementation for both is a follow-up of #499).
 lookup_lines() { # file → from the line that lists the changes to the line that sets EXISTING
-  awk '/^if A=\$\(spectra list --json/{f=1} f {print} f && /^  EXISTING=\$\(/{exit}' "$1"
+  awk '/^if A=\$\("\$SPECTRA" list --json/{f=1} f {print} f && /^  EXISTING=\$\(/{exit}' "$1"
 }
 awk '/^## 3\. /{f=1} /^## 4\. /{f=0} f' "$REF" > "$W2/step3.md"
 assert_eq "the contract's step 3 lookup is three lines" 3 "$(lookup_lines "$W2/step3.md" | wc -l | tr -d ' ')"

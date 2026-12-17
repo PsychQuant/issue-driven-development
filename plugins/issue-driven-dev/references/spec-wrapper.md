@@ -18,6 +18,16 @@ esac
 [ -n "$CAN_WRITE" ] || { echo "✗ spec preflight: cannot read this account's permission on $GITHUB_REPO ('$PERM'); stopping" >&2; PF='{"status": "error", "message": "the account permission on the repository could not be read"}'; PF_RC=2; }
 [ -n "$CAN_WRITE" ] && { PF=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" preflight --cwd "$CWD" --can-write "$CAN_WRITE"); PF_RC=$?; }
 printf '%s\n' "$PF" | jq -r '"→ spec preflight: \(.status) \(.message)"'
+# #742: the status and the exit code have to belong together; anything else stops
+PF_STATUS=$(printf '%s\n' "$PF" | jq -sr 'if length == 1 and (.[0] | type) == "object" and (.[0].status | type) == "string" then .[0].status else "" end' 2>/dev/null)
+case "$PF_STATUS:$PF_RC" in
+  ready:0|third-party:0|linked-worktree:1|install-spectra:1|init-openspec:1|error:2) ;;
+  *) echo "✗ spec preflight: status '${PF_STATUS:-unreadable}' and exit ${PF_RC:-none} do not go together; stopping" ;;
+esac
+if [ "$PF_STATUS:$PF_RC" = install-spectra:1 ] && [ "$(printf '%s\n' "$PF" | jq -r '.install // ""' 2>/dev/null)" = npm ]; then
+  . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh"
+  if is_unattended "$CWD"; then echo "→ spectra install: not in an unattended run"; else echo "→ spectra install: ask"; fi
+fi
 ```
 
 | `status` | 做什麼 |
@@ -25,11 +35,30 @@ printf '%s\n' "$PF" | jq -r '"→ spec preflight: \(.status) \(.message)"'
 | `ready` | 往下走第 2 步 |
 | `third-party` | 照沒有這份契約時的方式實作，不建立 `openspec/`；Implementation Complete 寫 `**Spec**: third-party clone` |
 | `linked-worktree` | 停下，不建立任何 artifact、不 commit。Spectra 在 linked worktree 裡會寫進主工作樹。改在主工作樹或獨立 clone 裡跑 |
-| `install-spectra` | 停下，把 `message` 原樣轉給使用者 |
+| `install-spectra` | 印了 `→ spectra install: ask` 時照下面的「安裝 Spectra 的指令」做；其他情況停下，把 `message` 原樣轉給使用者 |
 | `init-openspec` | 停下，把 `message` 原樣轉給使用者 |
-| `error`、exit 64、沒有輸出、不是一行 JSON、或上面沒列的 status | 停下，回報 |
+| `error`、exit 64、沒有輸出、不是一行 JSON、上面沒列的 status、或印了 `✗ spec preflight:` | 停下，回報 |
 
 讀不到權限（`gh` 失敗、回空值或其他值）時停下，不猜：猜 `no` 會讓自己 repo 的 issue 不寫規格，猜 `yes` 會在別人的 repo 建 `openspec/`。
+
+### 安裝 Spectra 的指令（#742）
+
+Spectra 的指令是 `spectra`（桌面版）或 `spxa`（npm 套件 `@kaochenlong/spxa`）；preflight 兩個都認。`message` 寫出裝不起來的原因（桌面版已裝但指令不在 PATH、Windows、平台不支援、沒有 Node.js、Node.js 太舊、沒有 npm）；只有可以用 npm 安裝時，JSON 才帶 `"install": "npm"`，區塊才印 `→ spectra install:`。
+
+- `→ spectra install: not in an unattended run`：不裝，停下，把 `message` 轉給人（裡面有安裝指令）。
+- `→ spectra install: ask`：用 AskUserQuestion 問一次要不要用 npm 安裝 Spectra 的指令 `spxa`，說明安裝即表示接受 Spectra 的授權（`message` 裡有授權條款的網址）。不同意就停下，把 `message` 轉給人。同意就用一次 Bash 呼叫（timeout 600000）跑下面這一段。指令照抄這裡，不從 preflight 的輸出取：
+
+  ```bash
+  npm install -g @kaochenlong/spxa@latest || echo "✗ spectra install: npm failed (exit $?); stopping"
+  ```
+
+  印出 `✗ spectra install:` 就停下，把那一行與 npm 最後幾行輸出轉給人（Linux 的 musl 系統沒有對應的版本，會停在這裡）。npm 成功就重跑一次本步的 preflight 區塊，照上表處理；仍是 `install-spectra` 就停下，告訴人 npm 裝好了但 `spxa` 不在 PATH 上：把 `npm prefix -g` 印出的目錄底下的 `bin` 加進 PATH 再跑。不問第二次。
+- 沒有寫入權的 clone（`third-party`）不裝任何東西。安裝不建連結、不寫狀態檔，也不跑裝好的指令。
+
+下文寫 `spectra` 的子指令（`spectra archive`、`spectra unpark` 等），PATH 上沒有 `spectra`、只有 `spxa` 時一律換成 `spxa`；bash 區塊在第一次呼叫之前自己選。
+Spectra 的 skill（`spectra-propose`、`spectra-apply`、`spectra-verify`）內文寫的是 `spectra`，所以只有 `spxa` 時，呼叫它們的 args 末尾附上這一行：
+
+> Spectra's command on this machine is spxa: run every `spectra <subcommand>` in your instructions as `spxa <subcommand>`.
 
 ## 2. 決定這張 issue 留下什麼
 
@@ -50,11 +79,12 @@ change 名稱是 `idd-<N>-<slug>`（slug 取 issue 標題，小寫英數與連�
 
 ```bash
 SPEC_STEP3=""; EXISTING=""
-if A=$(spectra list --json 2>/dev/null) && B=$(spectra list --parked --json 2>/dev/null) \
+SPECTRA=spectra; command -v spectra >/dev/null 2>&1 || SPECTRA=spxa   # #742: the npm package's command
+if A=$("$SPECTRA" list --json 2>/dev/null) && B=$("$SPECTRA" list --parked --json 2>/dev/null) \
    && printf '%s' "$A" | jq -e . >/dev/null 2>&1 && printf '%s' "$B" | jq -e . >/dev/null 2>&1; then
   EXISTING=$( { printf '%s' "$A" | jq -r '.changes[]?.name'; printf '%s' "$B" | jq -r '.parked[]?.name'; } | grep -E "^idd-${NUMBER}-" | head -1)
 else
-  SPEC_STEP3="stop: the change list could not be read (spectra list failed or did not print JSON); fix that and run again"
+  SPEC_STEP3="stop: the change list could not be read ($SPECTRA list failed or did not print JSON); fix that and run again"
 fi
 if [ -z "$SPEC_STEP3" ] && [ -z "$EXISTING" ]; then
   SPEC_STEP3="propose"
@@ -125,8 +155,9 @@ propose 之後、或印 `go on with` 沿用開著的 change 時，在任何 comm
 
 ```bash
 CHANGE="<change 名稱>"
-if spectra list --parked --json | jq -e --arg n "$CHANGE" 'any(.parked[]?; .name == $n)' >/dev/null; then
-  spectra unpark "$CHANGE" && echo "→ unparked $CHANGE"
+SPECTRA=spectra; command -v spectra >/dev/null 2>&1 || SPECTRA=spxa   # #742: the npm package's command
+if "$SPECTRA" list --parked --json | jq -e --arg n "$CHANGE" 'any(.parked[]?; .name == $n)' >/dev/null; then
+  "$SPECTRA" unpark "$CHANGE" && echo "→ unparked $CHANGE"
 fi
 ```
 

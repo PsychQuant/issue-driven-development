@@ -1489,8 +1489,9 @@ plan_case "the only Spec plan line inside a code fence" "[$PL_F]" none "" 0
 plan_case "two Spec plan lines" "[$PL_2]" invalid "" 1
 plan_case "the file is not JSON" "$(icj pl-notjson 'not json')" NOJSON "" 2
 
-pf_repo pf-hint no yes
-OUT=$(PATH="$BIN_WITHOUT" "$PY" "$SC" preflight --cwd "$TREE" --can-write yes 2>"$WORK/err")
+pf_repo pf-hint no yes; mkdir -p "$WORK/no-apps"
+# macOS without the desktop app (#742): --platform and --appdir keep this machine's own app out of the answer
+OUT=$(PATH="$BIN_WITHOUT" "$PY" "$SC" preflight --cwd "$TREE" --can-write yes --platform darwin-arm64 --appdir "$WORK/no-apps" 2>"$WORK/err")
 assert_grep "preflight: install-spectra names the command that installs Spectra (idd-480-fix5)" "brew install --cask spectra-app" "$(printf '%s' "$OUT" | field message)"
 assert_grep "… and the project's address" "github.com/kaochenlong/spectra-app" "$(printf '%s' "$OUT" | field message)"
 
@@ -1718,7 +1719,7 @@ assert_eq "… step 5 has one archive item, one scrub call and one archive-commi
   "$(printf '%s\n' "$SA_L_ARCH" | grep -c .) $(printf '%s\n' "$SA_L_CALL" | grep -c .) $(printf '%s\n' "$SA_L_COMMIT" | grep -c .)"
 assert_true "… in step 5 after spectra archive and before the archive commit" \
   "[ -n '$SA_L_CALL' ] && [ '${SA_L_ARCH:-0}' -lt '${SA_L_CALL:-0}' ] && [ '${SA_L_CALL:-0}' -lt '${SA_L_COMMIT:-0}' ]"
-SA_L4_UNPARK=$(printf '%s\n' "$SA_S4" | grep -n 'spectra unpark "\$CHANGE"' | cut -d: -f1)
+SA_L4_UNPARK=$(printf '%s\n' "$SA_S4" | grep -n '"\$SPECTRA" unpark "\$CHANGE"' | cut -d: -f1)
 SA_L4_CALL=$(printf '%s\n' "$SA_S4" | grep -nF "$SA_CALL" | cut -d: -f1)
 SA_L4_APPLY=$(printf '%s\n' "$SA_S4" | grep -n 'Skill(skill="spectra-apply"' | cut -d: -f1)
 assert_eq "… step 4 has one unpark line, one scrub call and one apply call" "1 1 1" \

@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Spectra's npm command `spxa` counts as Spectra, and an attended run can install it (#742).** The spec preflight
+  accepts `spectra` or `spxa` (the npm package `@kaochenlong/spxa`), and every bash block that calls Spectra takes
+  `spxa` when `spectra` is not on PATH. When neither is there, `install-spectra` now says why it cannot be installed
+  here: the desktop app is installed but its command is not on PATH (with how to link it), Windows (#745), a platform
+  without a build, no Node.js, Node.js older than 22.14, or no npm. Only when npm can install it does the answer carry
+  `"install": "npm"`; then an attended run asks once, runs `npm install -g @kaochenlong/spxa@latest` (installing it
+  accepts Spectra's licence) and runs the preflight again. An unattended run does not install and stops with the
+  command. On Linux the message no longer suggests `brew install --cask`. The preflight block of the contract and of
+  `idd-all` Step 3b.0 also stops when the status and the exit code do not belong together. Third-party clones install
+  nothing. Keeping Spectra up to date is #747.
+
 - **`/idd-all #N` in a Claude Code cloud session (#416, experimental).** Cloud sessions (web, mobile, scheduled) block
   GitHub GraphQL, so every `gh issue …`, `gh pr …` and `gh repo view` call fails there with HTTP 403. The scripts and
   bash blocks on the `/idd-all` path now use REST. A cloud run takes the PR path whatever `pr_policy` and `--no-pr`

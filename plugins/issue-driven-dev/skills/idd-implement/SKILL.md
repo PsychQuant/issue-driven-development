@@ -355,7 +355,7 @@ No branch operations. Whatever branch the user is on, commits land there.
 
 每一張實作的 issue 都要留下規格改動，或一個宣告過的豁免。照 [`references/spec-wrapper.md`](../../references/spec-wrapper.md) 第 1、2 步做，**在建立任何 artifact 或 commit 之前**：
 
-1. 跑 `spec-change.py" preflight`（指令在契約第 1 步）。`linked-worktree`、`install-spectra`、`init-openspec`、`error` → 停下，把 `message` 轉給使用者，不往下走。`third-party` → 照本 skill 原本的流程做，Implementation Complete 寫 `**Spec**: third-party clone`。
+1. 跑 `spec-change.py" preflight`（指令在契約第 1 步）。`install-spectra` 而且印了 `→ spectra install: ask` → 照契約第 1 步的安裝問一次，裝好、重跑 preflight 回 `ready` 才往下。`linked-worktree`、其他的 `install-spectra`、`init-openspec`、`error`、印了 `✗ spec preflight:` → 停下，把 `message` 轉給使用者，不往下走。`third-party` → 照本 skill 原本的流程做，Implementation Complete 寫 `**Spec**: third-party clone`。
 2. `ready` → 決定這張 issue 留下什麼（契約第 2 步）：會改變行為就寫規格（change 名稱 `idd-<N>-<slug>`）；不會，而且屬於契約列的四種之一，就宣告 `**Spec**: no behaviour change`。
 3. 把決定寫進 Step 2 的 Implementation Plan 留言（一行 `**Spec plan**: change <名稱>`、`**Spec plan**: no behaviour change (<a|b|c|d>)` 或 `**Spec plan**: third-party clone`），之後的步驟從那一行讀，不靠 shell 變數。
 
