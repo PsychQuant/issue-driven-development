@@ -667,7 +667,7 @@ When the session account can write to the repository and the preflight finds nei
 2. Windows: the message SHALL say that IDD does not install Spectra on Windows and name #745.
 3. Any other system than macOS or Linux, or a processor other than x64 or arm64: the message SHALL say that the npm package has no build for this platform.
 4. `node` is not on PATH: the message SHALL say that Node.js 22.14 or newer is needed.
-5. `node --version` does not print a version: the message SHALL say so.
+5. `node --version` does not print a version, including output that is not UTF-8 text: the message SHALL say so.
 6. The version is older than 22.14: the message SHALL name the version found and 22.14.
 7. `npm` is not on PATH: the message SHALL say so.
 8. Otherwise: the message SHALL name the command `npm install -g @kaochenlong/spxa@latest`, say that installing it accepts Spectra's licence with the licence's address, and say that an unattended run does not install it; the JSON SHALL carry `"install": "npm"`.
@@ -691,6 +691,7 @@ Only cause 8 SHALL carry the `install` field with the value `npm`; the others SH
 | `linux-x64` | no | no | (no `node`) | yes | (empty) | `Node.js 22.14` | `brew`, `npm install -g` |
 | `linux-arm64` | no | no | `v22.13.9` | yes | (empty) | `22.13.9`, `22.14` | `brew` |
 | `linux-x64` | no | no | `abc` | yes | (empty) | `did not print a version` | `brew` |
+| `linux-x64` | no | no | the bytes `ff fe` followed by `v22.14.0` | yes | (empty) | `did not print a version` | `brew` |
 | `linux-x64` | no | no | `v22.14.0` | no | (empty) | `npm` is not on PATH | `brew` |
 | `windows-x64` | no | no | `v22.14.0` | yes | (empty) | `#745` | `brew` |
 | `linux-riscv64` | no | no | `v22.14.0` | yes | (empty) | `no build for this platform` | `brew` |
@@ -700,9 +701,9 @@ Every row prints `install-spectra`, exits 1, prints one JSON line, and its messa
 ---
 ### Requirement: An attended run installs spxa after the person agrees once
 
-The preflight block of `references/spec-wrapper.md` step 1, and its copy in `idd-all` Step 3b.0, SHALL check the printed status against the exit code (`ready` and `third-party` with 0, `linked-worktree`, `install-spectra` and `init-openspec` with 1, `error` with 2), and SHALL print a line that begins with `✗ spec preflight:` when they do not belong together or the output is not one JSON object with a string `status`; the wrapper SHALL stop on that line. When the status is `install-spectra` with exit 1 and `install` is `npm`, the block SHALL print `→ spectra install: ask` in an attended run and `→ spectra install: not in an unattended run` in an unattended one (as `is_unattended` decides); otherwise it SHALL print no `→ spectra install:` line.
+The preflight block of `references/spec-wrapper.md` step 1, and its copy in `idd-all` Step 3b.0, SHALL check the printed status against the exit code (`ready` and `third-party` with 0, `linked-worktree`, `install-spectra` and `init-openspec` with 1, `error` with 2), and SHALL print a line that begins with `✗ spec preflight:`, and no `→ spec preflight:` line, when they do not belong together or the output is not one line holding one JSON object with a string `status`; a single object spread over two lines does not pass. The wrapper SHALL stop on that line. When the status is `install-spectra` with exit 1 and `install` is `npm`, the block SHALL print `→ spectra install: ask` in an attended run and `→ spectra install: not in an unattended run` in an unattended one (as `is_unattended` decides). When the helper that holds `is_unattended` cannot be loaded, or `is_unattended` reports a stale or unreadable marker, the block SHALL print a line that begins with `✗ spectra install:` instead of asking, and the wrapper SHALL stop. Otherwise it SHALL print no `→ spectra install:` line.
 
-On `→ spectra install: ask` the wrapper SHALL ask the person once whether to install Spectra's command with npm, saying that installing accepts Spectra's licence. On no, it SHALL stop with the preflight's message. On yes, it SHALL run the contract's install block in one Bash call, with the command written in the contract and not one taken from the preflight's output: `npm install -g @kaochenlong/spxa@latest`, followed by a line that begins with `✗ spectra install:` and names npm's exit code when npm fails. On that line the wrapper SHALL stop. When npm succeeds, the wrapper SHALL run the preflight block once more and SHALL go on only on `ready` or the stops of the table; on `install-spectra` it SHALL stop and say that npm finished but `spxa` is not on PATH. It SHALL NOT ask a second time. An unattended run, a run with no `→ spectra install:` line, and a third-party clone SHALL NOT run npm. The install SHALL NOT make a link, write a state file or run the installed command.
+On `→ spectra install: ask` the wrapper SHALL ask the person once whether to install Spectra's command with npm, saying that installing accepts Spectra's licence. On no, it SHALL stop with the preflight's message. When the person cannot be asked (a headless run such as `claude -p`, or no way to ask) or does not answer, that SHALL count as no. On yes, it SHALL run the contract's install block in one Bash call, with the command written in the contract and not one taken from the preflight's output: `npm install -g @kaochenlong/spxa@latest`, followed by a line that begins with `✗ spectra install:` and names npm's exit code when npm fails. On that line the wrapper SHALL stop. When npm succeeds, the wrapper SHALL run the preflight block once more and SHALL go on only on `ready` or the stops of the table; on `install-spectra` it SHALL stop and say that npm finished but `spxa` is not on PATH. It SHALL NOT ask a second time. An unattended run, a run with no `→ spectra install:` line, and a third-party clone SHALL NOT run npm. The install SHALL NOT make a link, write a state file or run the installed command.
 
 #### Scenario: The person agrees and npm puts spxa on PATH
 
@@ -719,12 +720,14 @@ On `→ spectra install: ask` the wrapper SHALL ask the person once whether to i
 | attended | `install-spectra`, `install` `npm` | exits 0, `spxa` not on PATH | nothing that begins with `✗` | `install-spectra` |
 | unattended (`IDD_ALL_UNATTENDED=1`) | `install-spectra`, `install` `npm` | not run | `→ spectra install: not in an unattended run` | not run |
 | attended | `install-spectra`, no `node` | not run | no `→ spectra install:` line | not run |
+| the helper cannot be loaded | `install-spectra`, `install` `npm` | not run | a line that begins with `✗ spectra install:`, no `ask` | not run |
+| a stale unattended marker | `install-spectra`, `install` `npm` | not run | a line that begins with `✗ spectra install:`, no `ask` | not run |
 
 The contract SHALL hold `npm install -g @kaochenlong/spxa@latest` in exactly one bash block, and `idd-all` Step 3b.0 and `idd-implement` SHALL send `install-spectra` to that step.
 
 ##### Example: status and exit that do not go together
 
-| Preflight prints | Exit | The block prints `✗ spec preflight:` |
+| Preflight prints | Exit | The block prints `✗ spec preflight:` and no `→ spec preflight:` line |
 | --- | --- | --- |
 | `{"status": "ready", "message": ""}` | 0 | no |
 | `{"status": "ready", "message": ""}` | 1 | yes |
@@ -732,19 +735,20 @@ The contract SHALL hold `npm install -g @kaochenlong/spxa@latest` in exactly one
 | `{"status": "error", "message": "x"}` | 2 | no |
 | two JSON lines with `ready` | 0 | yes |
 | `not json` | 1 | yes |
+| `{"status": "ready",` and `"message": ""}` on two lines | 0 | yes |
 
 Both the contract's block and `idd-all` Step 3b.0's block give these answers.
 
 ---
 ### Requirement: Every Spectra call takes spxa when spectra is absent
 
-Every bash block of the plugin that runs Spectra's command SHALL choose it in the same Bash call before the first call: `spectra` when it is on PATH, otherwise `spxa`. These are the contract's steps 3 and 4, `idd-plan`'s change lookup, and `idd-all` Step 0.35, Step 3b.0.5 and the tasks lookup of Step 3b. Prose that names a `spectra` subcommand SHALL be read the same way, as the contract states once. When only `spxa` is on PATH, the args of every call to `spectra-propose`, `spectra-apply` and `spectra-verify` SHALL end with the line the contract gives for it, because the text of those skills names `spectra`.
+Every bash block of the plugin that runs Spectra's command SHALL choose it in the same Bash call before the first call: the executable `spectra` when it is on PATH, otherwise the executable `spxa`, found with `type -P` so that an alias or a function named `spectra` is not taken, and SHALL run that path. These are the contract's steps 3 and 4, the archive of step 5, `idd-plan`'s change lookup, and `idd-all` Step 0.35, Step 3b.0.5 and the tasks lookup of Step 3b. Prose that names a `spectra` subcommand SHALL be read the same way, as the contract states once. When only `spxa` is on PATH, the args of every call to `spectra-discuss`, `spectra-propose`, `spectra-apply` and `spectra-verify` SHALL end with the line the contract gives for it, because the text of those skills names `spectra`.
 
 #### Scenario: Only the npm package is installed
 
 - **GIVEN** `spxa` on PATH and no `spectra`
 - **WHEN** the contract's steps 3 and 4 run on an issue whose change `idd-7-x` is parked
-- **THEN** step 3 reads the change list through `spxa` and step 4 unparks `idd-7-x` through `spxa`
+- **THEN** step 3 reads the change list through `spxa` and step 4 unparks `idd-7-x` through `spxa`, also when an alias named `spectra` is defined
 
 ##### Example: contract steps 3 and 4 with only spxa
 
@@ -758,3 +762,9 @@ Every bash block of the plugin that runs Spectra's command SHALL choose it in th
 | Where | Holds |
 | --- | --- |
 | `references/spec-wrapper.md` | the line `Spectra's command on this machine is spxa: run every spectra <subcommand> in your instructions as spxa <subcommand>.` |
+
+##### Example: the close-out archive with only spxa
+
+- **GIVEN** `spxa` on PATH, no `spectra` executable, and an alias named `spectra`
+- **WHEN** the archive block of the contract's step 5 runs for `idd-7-x`
+- **THEN** the only Spectra call is `spxa archive idd-7-x -y`
