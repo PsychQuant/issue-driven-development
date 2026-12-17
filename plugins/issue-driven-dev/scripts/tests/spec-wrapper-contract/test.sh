@@ -162,7 +162,7 @@ refute_grep "… and has no selection of its own" 'author_association ==' "$SB"
 assert_grep "reviewers judge No executable check reasons" 'No executable check:' "$(printf '%s' "$SB" | grep -F 'Every reviewer')"
 B3P="$(sed -n '/^### Phase 3b: /,/^#### Step 3b.1: /p' "$ALL")"
 assert_true "Phase 3b runs the preflight before it checks for Spectra" \
-  "[ $(printf '%s\n' "$B3P" | grep -nF 'spec-change.py" preflight' | head -1 | cut -d: -f1) -lt $(printf '%s\n' "$B3P" | grep -nF 'command -v spectra' | head -1 | cut -d: -f1) ]"
+  "[ $(printf '%s\n' "$B3P" | grep -nF 'spec-change.py" preflight' | head -1 | cut -d: -f1) -lt $(printf '%s\n' "$B3P" | grep -nF 'type -P spectra' | head -1 | cut -d: -f1) ]"
 assert_grep "Phase 3b reads the permission strictly" 'READ|TRIAGE|NONE) CAN_WRITE=no' "$B3P"
 assert_grep "the Spectra tier's propose args ask for Examples and markers" 'spec-example:' "$(sed -n '/^#### Step 3b.3: /,/^#### Step 3b.4: /p' "$ALL")"
 assert_grep "idd-all's fix rule covers a rejected exemption" "verify 否決" "$(sed -n '/^\*\*修正也留下規格（#480）\*\*/,/^\*\*乾淨的定義/p' "$ALL")"

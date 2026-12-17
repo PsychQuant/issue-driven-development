@@ -797,10 +797,11 @@ def node_version():
     if node is None:
         return "missing"
     try:
-        p = subprocess.run([node, "--version"], capture_output=True, text=True, timeout=20)
-    except (OSError, subprocess.SubprocessError):
+        p = subprocess.run([node, "--version"], capture_output=True, timeout=20)
+        out = p.stdout.decode("utf-8")
+    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):   # bytes that are not text: no usable version
         return None
-    m = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)\s*", p.stdout or "")
+    m = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)\s*", out)
     return tuple(int(x) for x in m.groups()) if p.returncode == 0 and m else None
 
 

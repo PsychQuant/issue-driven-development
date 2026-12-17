@@ -18,7 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   accepts Spectra's licence) and runs the preflight again. An unattended run does not install and stops with the
   command. On Linux the message no longer suggests `brew install --cask`. The preflight block of the contract and of
   `idd-all` Step 3b.0 also stops when the status and the exit code do not belong together. Third-party clones install
-  nothing. Keeping Spectra up to date is #747.
+  nothing. Keeping Spectra up to date is #747. The blocks pick the executable with `type -P` (an alias named
+  `spectra` is not taken), the close-out archive is a block of its own, and `spectra-discuss` also gets the note to
+  use `spxa`. The preflight block prints no routing status unless the output is one line of one JSON object whose
+  status fits the exit code. It stops instead of asking when the unattended state cannot be read or its marker is
+  stale, and a person who cannot be asked (`claude -p`) or does not answer counts as no.
 
 - **`/idd-all #N` in a Claude Code cloud session (#416, experimental).** Cloud sessions (web, mobile, scheduled) block
   GitHub GraphQL, so every `gh issue …`, `gh pr …` and `gh repo view` call fails there with HTTP 403. The scripts and

@@ -37,7 +37,7 @@ print(v if isinstance(v, str) else json.dumps(v))' "$1"
 
 # ── stand-ins ───────────────────────────────────────────────────────────────
 mkdir -p "$W/sys" "$W/node" "$W/npm" "$W/spxa" "$W/spectra" "$W/apps-with/Spectra.app" "$W/apps-without"
-for t in git jq python3 bash env cat dirname mkdir date rm basename; do ln -s "$(command -v "$t")" "$W/sys/$t"; done
+for t in git jq python3 bash env cat dirname mkdir date rm basename grep head mktemp tr wc sed cut; do ln -s "$(command -v "$t")" "$W/sys/$t"; done
 printf '#!/bin/sh\nprintf "%%s\\n" "$FAKE_NODE_OUT"\n' > "$W/node/node"
 printf '#!/bin/sh\n[ -n "${NPM_LOG:-}" ] && echo "npm $*" >> "$NPM_LOG"\n[ -n "${NPM_PUT:-}" ] && { printf "#!/bin/sh\\nexit 0\\n" > "$NPM_PUT/spxa"; /bin/chmod +x "$NPM_PUT/spxa"; }\nexit "${NPM_RC:-0}"\n' > "$W/npm/npm"
 # spxa/spectra: `list --json`, `list --parked --json` and `unpark` as Spectra answers them; each call is logged.
@@ -50,11 +50,13 @@ case "$1 $2" in
   "list --parked") printf '{"parked": [%s]}' "${FAKE_PARKED:-}" ;;
   "unpark "*) echo "$2" >> "$UNPARK_LOG" ;;
   "init "*|"init") exit 0 ;;
+  "archive "*) exit 0 ;;
   *) exit 1 ;;
 esac
 SH
 done
-chmod +x "$W/node/node" "$W/npm/npm" "$W/spxa/spxa" "$W/spectra/spectra"
+mkdir -p "$W/node-bytes"; printf '#!/bin/sh\nprintf "\\377\\376v22.14.0\\n"\n' > "$W/node-bytes/node"
+chmod +x "$W/node/node" "$W/npm/npm" "$W/spxa/spxa" "$W/spectra/spectra" "$W/node-bytes/node"
 
 REPO_SPEC="$W/repo-spec"; git_fixture_init "$REPO_SPEC" -b main; mkdir -p "$REPO_SPEC/openspec/specs"
 REPO_BARE="$W/repo-bare"; git_fixture_init "$REPO_BARE" -b main
@@ -119,6 +121,8 @@ cause "Linux, node too old" sys:node:npm linux-arm64 no v22.13.9 "" \
   "22.13.9" "22.14" -- "brew"
 cause "Linux, node prints no version" sys:node:npm linux-x64 no abc "" \
   "did not print a version" -- "brew"
+cause "Linux, node prints bytes that are not text (fix1)" sys:node-bytes:npm linux-x64 no ignored "" \
+  "did not print a version" -- "brew"
 cause "Linux, no npm" sys:node linux-x64 no v22.14.0 "" \
   '`npm` is not on PATH' -- "brew"
 cause "Windows" sys:node:npm windows-x64 no v22.14.0 "" \
@@ -142,6 +146,8 @@ FAKE="$W/fakeroot"; mkdir -p "$FAKE/scripts/lib"
 cp "$PLUGIN/scripts/lib/unattended-state.sh" "$FAKE/scripts/lib/"
 printf '#!/bin/sh\necho %s\n' "'{\"viewerPermission\": \"ADMIN\"}'" > "$FAKE/scripts/lib/gh-rest.sh"
 printf 'import os, sys\nsys.stdout.write(os.environ["FAKE_PF"])\nsys.exit(int(os.environ["FAKE_RC"]))\n' > "$FAKE/scripts/spec-change.py"
+# A root without the unattended helper.
+NOHELPER="$W/nohelper"; mkdir -p "$NOHELPER/scripts/lib"; cp "$FAKE/scripts/lib/gh-rest.sh" "$NOHELPER/scripts/lib/"; cp "$FAKE/scripts/spec-change.py" "$NOHELPER/scripts/"
 # The same root with the real spec-change.py, for the preflight run again after the install.
 REAL="$W/realroot"; mkdir -p "$REAL/scripts/lib"; cp "$FAKE/scripts/lib/"* "$REAL/scripts/lib/"
 # It adds --appdir with an empty directory: this machine's own desktop app must not decide the answer.
@@ -162,7 +168,9 @@ pair() { # label json rc yes|no
   for f in "$W/step1.sh" "$W/all1.sh"; do
     runblock "$f" "$FAKE" FAKE_PF="$2" FAKE_RC="$3"
     if [ "$4" = yes ]; then assert_grep "$1 ($(basename "$f")) — stops" "✗ spec preflight:" "$BOUT"
-    else refute_grep "$1 ($(basename "$f")) — no mismatch line" "✗ spec preflight:" "$BOUT"; fi
+      refute_grep "$1 ($(basename "$f")) — prints no routing status (fix1)" "→ spec preflight:" "$BOUT"
+    else refute_grep "$1 ($(basename "$f")) — no mismatch line" "✗ spec preflight:" "$BOUT"
+      assert_grep "$1 ($(basename "$f")) — prints the routing status" "→ spec preflight:" "$BOUT"; fi
   done
 }
 pair "ready with 0" '{"status": "ready", "message": ""}' 0 no
@@ -171,6 +179,7 @@ pair "install-spectra with 0" '{"status": "install-spectra", "message": "x"}' 0 
 pair "error with 2" '{"status": "error", "message": "x"}' 2 no
 pair "two JSON lines" "$(printf '%s\n%s' '{"status": "ready", "message": ""}' '{"status": "ready", "message": ""}')" 0 yes
 pair "not JSON" 'not json' 1 yes
+pair "one object across two lines (fix1)" "$(printf '%s\n%s' '{"status": "ready",' '"message": ""}')" 0 yes
 
 echo "spectra-install: the install step"
 # spec-example: spec-on-every-issue / the install step as written
@@ -187,6 +196,16 @@ for f in "$W/step1.sh" "$W/all1.sh"; do
   refute_grep "no install offered → no install line ($b)" "→ spectra install:" "$BOUT"
   runblock "$f" "$FAKE" FAKE_PF='{"status": "ready", "message": ""}' FAKE_RC=0
   refute_grep "ready → no install line ($b)" "→ spectra install:" "$BOUT"
+  # fix1: no helper, or a stale marker → stop instead of asking
+  runblock "$f" "$NOHELPER" FAKE_PF="$OFFER" FAKE_RC=1
+  assert_grep "the unattended helper cannot be loaded → stop ($b, fix1)" "✗ spectra install:" "$BOUT"
+  refute_grep "… and no ask ($b)" "→ spectra install: ask" "$BOUT"
+  mkdir -p "$REPO_SPEC/.claude/.idd/state"
+  printf '{"active":true,"by":"t","started_at":"2000-01-01T00:00:00Z"}\n' > "$REPO_SPEC/.claude/.idd/state/unattended.json"
+  runblock "$f" "$FAKE" FAKE_PF="$OFFER" FAKE_RC=1
+  assert_grep "a stale unattended marker → stop ($b, fix1)" "✗ spectra install:" "$BOUT"
+  refute_grep "… and no ask ($b)" "→ spectra install: ask" "$BOUT"
+  rm -rf "$REPO_SPEC/.claude"
 done
 # The install block itself, then the real preflight again.
 awk '/^ *```bash$/{b=1; buf=""; next} b && /^ *```$/{b=0; if (buf ~ /@kaochenlong\/spxa@latest/) {printf "%s", buf; n++} next} b {sub(/^  /, ""); buf = buf $0 "\n"} END {exit (n == 1 ? 0 : 1)}' "$REF" > "$W/install.sh"
@@ -214,6 +233,8 @@ REF_TXT=$(cat "$REF")
 assert_grep "the contract says to ask once" "問一次" "$REF_TXT"
 assert_grep "… names the licence" "授權" "$REF_TXT"
 assert_grep "… says what to do when spxa is still not on PATH" "npm prefix -g" "$REF_TXT"
+assert_grep "… a person who cannot be asked or does not answer counts as no (fix1)" "claude -p" "$REF_TXT"
+assert_grep "… and that is a no" "當作不同意" "$REF_TXT"
 assert_grep "idd-all Step 3b.0 sends install-spectra to the contract's install step" "契約第 1 步的安裝" "$(sed -n '/^#### Step 3b.0: Spec preflight/,/^#### Step 3b.0.5: /p' "$ALL")"
 assert_grep "idd-implement sends install-spectra to the contract's install step" "契約第 1 步的安裝" "$(grep -F 'spec-change.py" preflight' "$IMPL")"
 
@@ -223,12 +244,15 @@ echo "spectra-install: the blocks take spxa when spectra is absent"
 awk '/^## 3\. /{f=1} /^## 4\. /{f=0} f && /^```bash$/{b=1; buf=""; next} b && /^```$/{b=0; if (buf ~ /SPEC_STEP3=""/) {printf "%s", buf; exit} next} b {buf = buf $0 "\n"}' "$REF" > "$W/step3.sh"
 awk '/^## 4\. /{f=1} f && /^```bash$/{b=1; next} b && /^```$/{exit} b' "$REF" | sed 's/^CHANGE="<change 名稱>"$/CHANGE="idd-7-x"/' > "$W/step4.sh"
 printf '#!/bin/sh\nexit 1\n' > "$W/sys/gh"; chmod +x "$W/sys/gh"
+# PATH holds only the stand-ins and the tools the blocks use (fix1), and the blocks run in the test repository.
+# An alias named spectra is defined first: the blocks must run the executable, as the preflight does (fix1).
+ALIASED='cd "$2" && shopt -s expand_aliases && alias spectra=/nonexistent/spectra && . "$1"'
 s34() { # parked-json-items → S3 (step 3 line), S4 (unparked names), CALLS
   : > "$W/unpark.log"; : > "$W/calls.log"
-  S3=$(env -i HOME="$HOME" PATH="$W/spxa:$W/sys:/usr/bin:/bin" NUMBER=7 GITHUB_REPO=o/r CLAUDE_PLUGIN_ROOT="$PLUGIN" \
-       FAKE_PARKED="$1" CALL_LOG="$W/calls.log" bash --norc --noprofile -c '. "$1" 2>/dev/null' _ "$W/step3.sh" </dev/null)
-  env -i HOME="$HOME" PATH="$W/spxa:$W/sys:/usr/bin:/bin" FAKE_PARKED="$1" UNPARK_LOG="$W/unpark.log" CALL_LOG="$W/calls.log" \
-    bash --norc --noprofile -c '. "$1" >/dev/null 2>&1' _ "$W/step4.sh" </dev/null
+  S3=$(env -i HOME="$HOME" PATH="$W/spxa:$W/sys" NUMBER=7 GITHUB_REPO=o/r CLAUDE_PLUGIN_ROOT="$PLUGIN" \
+       FAKE_PARKED="$1" CALL_LOG="$W/calls.log" bash --norc --noprofile -c "$ALIASED 2>/dev/null" _ "$W/step3.sh" "$REPO_SPEC" </dev/null)
+  env -i HOME="$HOME" PATH="$W/spxa:$W/sys" FAKE_PARKED="$1" UNPARK_LOG="$W/unpark.log" CALL_LOG="$W/calls.log" \
+    bash --norc --noprofile -c "$ALIASED >/dev/null 2>&1" _ "$W/step4.sh" "$REPO_SPEC" </dev/null
   S4=$(tr '\n' ' ' < "$W/unpark.log" | sed 's/ $//'); [ -n "$S4" ] || S4=nothing
 }
 s34 '{"name": "idd-7-x"}'
@@ -238,10 +262,17 @@ assert_grep "… through spxa" "spxa unpark idd-7-x" "$(cat "$W/calls.log")"
 s34 '{"name": "idd-8-y"}'
 assert_eq "only spxa, only idd-8-y parked → step 3 proposes" "→ spec step 3: propose" "$S3"
 assert_eq "… step 4 unparks nothing" nothing "$S4"
+# spec-example: spec-on-every-issue / the close-out archive with only spxa
+awk '/^## 5\. /{f=1} /^## 6\. /{f=0} f && /^ *```bash$/{b=1; buf=""; next} b && /^ *```$/{b=0; if (buf ~ / archive "\$CHANGE" -y/) {printf "%s", buf; exit} next} b {sub(/^ +/, ""); buf = buf $0 "\n"}' "$REF" | sed 's/^CHANGE="<change 名稱>"$/CHANGE="idd-7-x"/' > "$W/step5.sh"
+assert_true "contract step 5 has the archive as a bash block (fix1)" "[ -s '$W/step5.sh' ]"
+: > "$W/calls.log"
+env -i HOME="$HOME" PATH="$W/spxa:$W/sys" CALL_LOG="$W/calls.log" \
+  bash --norc --noprofile -c "$ALIASED >/dev/null 2>&1" _ "$W/step5.sh" "$REPO_SPEC" </dev/null
+assert_eq "only spxa → step 5 archives through spxa" "spxa archive idd-7-x -y" "$(cat "$W/calls.log")"
 # Each block that calls Spectra chooses the command in the same Bash call before its first call.
 chooses() { # label block-text
   local first_call choose
-  choose=$(printf '%s\n' "$2" | grep -n 'command -v spectra' | head -1 | cut -d: -f1)
+  choose=$(printf '%s\n' "$2" | grep -n 'type -P spectra' | head -1 | cut -d: -f1)
   first_call=$(printf '%s\n' "$2" | grep -nE '(^|[^-a-z])"?\$SPECTRA"? |spectra (list|unpark|instructions)' | head -1 | cut -d: -f1)
   assert_true "$1: chooses spectra or spxa" "[ -n '$choose' ]"
   assert_grep "$1: falls back to spxa" "spxa" "$2"
@@ -249,19 +280,27 @@ chooses() { # label block-text
 }
 chooses "contract step 3" "$(cat "$W/step3.sh")"
 chooses "contract step 4" "$(cat "$W/step4.sh")"
+chooses "contract step 5" "$(cat "$W/step5.sh")"
 chooses "idd-plan lookup" "$(awk '/^PLAN_LOOKUP=""; EXISTING=""/{b=1} b {print} b && /^printf .→ idd-plan change lookup/{exit}' "$PLAN")"
 chooses "idd-all tasks lookup" "$(awk '/^```bash$/{b=1; buf=""; next} b && /^```$/{b=0; if (buf ~ /instructions apply --change/) {printf "%s", buf; exit} next} b {buf = buf $0 "\n"}' "$ALL")"
 S035=$(block_of "$ALL" '^#### Step 0.35: ')
-assert_grep "idd-all Step 0.35 warns only when neither spectra nor spxa is on PATH" 'command -v spxa' "$S035"
+assert_grep "idd-all Step 0.35 warns only when neither spectra nor spxa is on PATH" 'type -P spxa' "$S035"
+assert_grep "… and says when an attended run offers the install (fix1)" "Node.js 22.14" "$S035"
+assert_grep "… and that an unattended run never installs" "unattended" "$S035"
+refute_grep "… and no longer says the cloud run just stops" "this run will diagnose the issue and then stop at the spec stage, before" "$S035"
 S305=$(block_of "$ALL" '^#### Step 3b.0.5: ')
-assert_grep "idd-all Step 3b.0.5 accepts spxa" 'command -v spxa' "$S305"
+assert_grep "idd-all Step 3b.0.5 accepts spxa" 'type -P spxa' "$S305"
+for f in "$REF" "$ALL" "$IMPL" "$PLAN"; do
+  refute_grep "$(basename "$f" .md) in $(basename "$(dirname "$f")"): no block picks Spectra with command -v (fix1)" 'command -v spectra' "$(cat "$f")"
+done
 assert_grep "the contract says once that prose spectra means spxa when only spxa is installed" "只有 \`spxa\`" "$REF_TXT"
 
 # spec-example: spec-on-every-issue / the Spectra skills are told to use spxa
 assert_grep "the contract gives the line for the Spectra skills' args when only spxa is installed" \
   "Spectra's command on this machine is spxa: run every \`spectra <subcommand>\` in your instructions as \`spxa <subcommand>\`." "$REF_TXT"
-assert_grep "… and names the three skills" "\`spectra-propose\`、\`spectra-apply\`、\`spectra-verify\`" "$REF_TXT"
+assert_grep "… and names the four skills (fix1: spectra-discuss)" "\`spectra-discuss\`、\`spectra-propose\`、\`spectra-apply\`、\`spectra-verify\`" "$REF_TXT"
 
 assert_grep "idd-all's own Spectra skill calls add that line too" "第 1 步給的那一行" "$(cat "$ALL")"
+assert_grep "… spectra-discuss included (fix1)" "\`spectra-discuss\`、\`spectra-propose\`、\`spectra-apply\`、\`spectra-verify\` 的 args" "$(cat "$ALL")"
 
 print_summary "spectra-install"
