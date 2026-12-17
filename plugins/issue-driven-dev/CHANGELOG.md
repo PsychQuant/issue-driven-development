@@ -79,11 +79,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   directly. A round that stopped for a security finding leaves a mark the decision and ready-to-merge commands refuse
   to pass. The plugin's checkout must stand at its `origin/main` when the run starts (the line that checks it
   prints one answer for each case, and only a checkout that is behind is moved) and must not move during the run.
-  Before the findings of a round are merged, one line compares HEAD, the working tree, the files marked so that git
-  does not look at them, and the settings, hooks and attributes below `.git/` of both checkouts with what was
-  recorded when the round was frozen; another line, run around every `spectra` command, compares those files of the
-  target's `.git/`, every setting git lists with its origin, and the directory `core.hooksPath` names. Neither looks
-  at ignored files, objects, refs or the index. The helpers run with compiled files kept out of the plugin's
+  Before the findings of a round are merged, one line compares both checkouts with what was recorded when the round
+  was frozen: first the settings (the settings, hooks and attributes below `.git/`, every setting git lists with its
+  origin, those of the user and of the system included, and the directory `core.hooksPath` names), then HEAD, the
+  working tree and the files marked so that git does not look at them. The settings come first, so that no git
+  command that reads the working tree runs under settings that changed. Another line, run around every `spectra`
+  command, compares the same settings of both checkouts. Neither looks at ignored files, objects, refs, the index,
+  environment variables or other files below the home directory. The helpers run with compiled files kept out of the plugin's
   checkout. The read-back also
   checks that the report was posted by the account the session acts as. An issue that carries reports of an earlier run while the remote has no branch
   stops the run. The file gives a command that compares the copy that was loaded with the repository's copy; the run
