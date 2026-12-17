@@ -1026,11 +1026,11 @@ assert_true "there are at least four such commands" '[ "$(grep -oE "python3 [^|\
 (
   root="$W/iso/scripts"; mkdir -p "$root/lib" "$W/iso/home"; cp "$PLUGIN/scripts/close-stage.py" "$root/"; cp -R "$PLUGIN/scripts/lib/." "$root/lib/"; rm -rf "$root/lib/__pycache__"
   printf 'import os\nopen(os.environ["PLANT_MARK"], "w").write("loaded")\nraise ImportError("planted")\n' > "$root/json.py"
-  site=$(HOME="$W/iso/home" python3 -c 'import site; print(site.getusersitepackages())' 2> /dev/null)
+  site=$(unset PYTHONUSERBASE; HOME="$W/iso/home" python3 -c 'import site; print(site.getusersitepackages())' 2> /dev/null)   # a caller's PYTHONUSERBASE would move the site directory out of this home
   case "$site" in "$W/iso/home"/*) mkdir -p "$site" && printf 'import os; m = os.environ.get("PTH_MARK"); m and open(m, "w").write("loaded")\n' > "$site/planted.pth" ;; esac
 )
 started() { # plain: python3 alone; env: after the file's line; iso: the way the file starts a script → "<a script planted beside it> <a .pth file planted in the user's site directory>"
-  ( export PLANT_MARK="$W/iso/mark-$1" PTH_MARK="$W/iso/pth-$1" HOME="$W/iso/home"; unset PYTHONPYCACHEPREFIX PYTHONDONTWRITEBYTECODE PYTHONNOUSERSITE
+  ( export PLANT_MARK="$W/iso/mark-$1" PTH_MARK="$W/iso/pth-$1" HOME="$W/iso/home"; unset PYTHONPYCACHEPREFIX PYTHONDONTWRITEBYTECODE PYTHONNOUSERSITE PYTHONUSERBASE
     mktemp() { mkdir -p "$W/iso/prefix" && echo "$W/iso/prefix"; }
     [ "$1" = plain ] || eval "$py_env"
     set -- "$1" "$W/iso/scripts/close-stage.py" pr-check --cwd "$W" --default main --title-file /dev/null --body-file /dev/null
