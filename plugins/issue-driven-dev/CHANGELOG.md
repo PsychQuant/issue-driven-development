@@ -44,8 +44,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with the stop mode `exhaustive-all`, whether to fix or to stop. A fix round fixes every Blocking and In-scope fix
   finding, LOW included, and the whole round runs again; there is no round limit unless the user names one, and the
   run still never merges. A user who asks for Blocking findings only gets the plugin's `exhaustive-blocking`. The
-  cloud version differs from the plugin's loop in two places: a fix round that made no commit ends the loop, and a
-  report the gate cannot read for the way it is written is posted again once. A stop opens the pull request only when
+  cloud version differs from the plugin's loop in two places: a fix round that made no commit ends the loop even when
+  the report is a new one (the plugin's loop stops only when the same commit and the same report were already answered
+  with a fix), and a report the gate cannot read for the way it is written is posted again once. A stop opens the pull request only when
   no Blocking finding is left and the gate result was readable; a stop that keeps the branch tells the user that the
   branch exists only in the session. A report is judged once: asked again, the command prints the answer it stored,
   and a report posted again for its format on the same commit takes the place of the round that could not be read. A
@@ -80,13 +81,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to pass. The plugin's checkout must stand at its `origin/main` when the run starts (the line that checks it
   prints one answer for each case, and only a checkout that is behind is moved) and must not move during the run.
   Before the findings of a round are merged, one line compares both checkouts with what was recorded when the round
-  was frozen: first the settings (the settings, hooks and attributes below `.git/`, every setting git lists with its
-  origin, those of the user and of the system included, and the directory `core.hooksPath` names), then HEAD, the
+  was frozen: first the settings (the settings, hooks, attributes and exclude file below `.git/`, with links followed, every
+  setting git lists with its origin, those of the user and of the system included, the directory `core.hooksPath`
+  names, and the ignore and attributes files of the user), then HEAD, the
   working tree and the files marked so that git does not look at them. The settings come first, so that no git
   command that reads the working tree runs under settings that changed. Another line, run around every `spectra`
-  command, compares the same settings of both checkouts. Neither looks at ignored files, objects, refs, the index,
-  environment variables or other files below the home directory. The helpers run with compiled files kept out of the plugin's
-  checkout. The read-back also
+  command, compares the same settings of both checkouts. Every `git status` of the file lists untracked files whatever the user's settings say. The plugin's checkout
+  may hold no untracked and no ignored file other than Python's `__pycache__/` directories: that is checked when the
+  run starts, after every `spectra` command and before the findings are merged, because a file beside a script of the
+  plugin would be loaded. Ignored files of the target repository, objects, refs, the index, environment variables and
+  other files below the home directory are not looked at: the checks cover the changes a run can see and are not
+  isolation. The file starts the plugin's Python scripts in isolated mode, without compiled files from the checkout
+  and without the user's site directory; Python started through the plugin's shell scripts relies on environment
+  variables for the last two, and on the check of the checkout for the rest. The run stops at its start when git is
+  older than 2.31 or the account the session posts as cannot be read, and a round is not dispatched when the settings
+  or the marks could not be recorded. A finding that asks to change a decision stays a Follow-up only when a
+  maintainer wrote that decision in another open issue, or the user stated it in the conversation of this session and
+  it is recorded with its date in the issue's Current Status; the final report lists every row classed that way. A
+  local branch of the same name, left by a run that stopped before implementing, makes the run ask whether to continue
+  or to start over, and starting over waits until the user renamed or deleted the old branch. The attachment
+  directory enters the first commit and becomes public with the pull request, unless the target repository ignores it
+  (then it is not added); a run that stops before implementing commits it on the issue's branch and does not push. In
+  a repository the user cannot push to, the issue, the working tree and the branch are checked before the Diagnosis is
+  written and the attachments are fetched. A round that stops before its report is judged is not pushed, and the Current
+  Status and the dashboard say where it stopped. After `spectra archive` the plugin's `scrub-authors` runs once more,
+  after the comparison of `.git/` and of the plugin's checkout. The blind reviewer's issue file leaves out the run's
+  own Current Status block when that block is the last one, not inside HTML and not followed by another heading
+  (a line of text over a line of `===` or `---` counts as a heading); otherwise the whole body is given and the
+  report says so. The read-back also
   checks that the report was posted by the account the session acts as. An issue that carries reports of an earlier run while the remote has no branch
   stops the run. The file gives a command that compares the copy that was loaded with the repository's copy; the run
   follows the loaded copy and the report says when the two differ. People who saved an earlier copy as their own skill
