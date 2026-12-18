@@ -854,4 +854,73 @@ run_helper j9 compose-correction "$WORK/fmt-orig.md" "## Notes" "$WORK/r-fix.md"
 assert_exit "an unpaired tag elsewhere in the original does not refuse a clean replacement" 0 "$RC"
 assert_output_grep "idd-edit's gate table names the inline formatting tags" '`<s>`、`<strike>`、`<b>`、`<i>`、`<u>`、`<em>`、`<strong>`、`<code>`、`<tt>`、`<small>`、`<big>`、`<font>`、`<nobr>`、`<a>`' "$SKILLS/idd-edit/SKILL.md"
 
+# ── K. verbatim labels (#410) ──────────────────────────────────────────────
+# The list is closed: seven labels, matched as text inside a line of the quote.
+# spec-example: in-place-correction / verbatim labels
+echo "K. verbatim labels (#410)"
+# vb <label line> — a section whose quote carries that label
+vb() { printf '## Notes\n> %s\n> 「what was said」\n\nwrong\n\n## Next\nx\n' "$1" >"$WORK/vb.md"; }
+k=0
+for label in '**Original text**:' '**Original**:' '**Point 1**（review）：' \
+             '**Original observation**:' '**Original request (a user, a session)**:' '**Original reviewer finding:**' \
+             '**原始需求（逐字）**：' '**原文（使用者回饋）**：' '**User clarification (verbatim)**:' '使用者的話（逐字）：'; do
+  k=$((k + 1)); vb "$label"
+  printf '> %s\n> 「what was said」\n\nright\n' "$label" >"$WORK/vb-keep.md"
+  run_helper "k1-$k" check-correction "$WORK/vb.md" "## Notes" "$WORK/vb-keep.md"
+  assert_exit "label [$label]: the quote kept as it is → accepted" 0 "$RC"
+  printf '> %s\n> 「what was SAID」\n\nright\n' "$label" >"$WORK/vb-change.md"
+  run_helper "k2-$k" check-correction "$WORK/vb.md" "## Notes" "$WORK/vb-change.md"
+  assert_exit "label [$label]: one word of the quote changed → exit 6" 6 "$RC"
+  printf 'right\n' >"$WORK/vb-drop.md"
+  run_helper "k3-$k" check-correction "$WORK/vb.md" "## Notes" "$WORK/vb-drop.md"
+  assert_exit "label [$label]: the quote dropped → exit 6" 6 "$RC"
+done
+# not labels: an AI quoting its own diagnosis, a bare word, a label on the line before the quote
+for label in '**Quoted residue**:' '**Incident verbatim**:' 'copied verbatim from the log:' '原文如下：' '**Note**:' '**Source**: a discussion'; do
+  k=$((k + 1)); vb "$label"
+  run_helper "k4-$k" check-correction "$WORK/vb.md" "## Notes" "$WORK/vb-drop.md"
+  assert_exit "not a label [$label]: the quote may be dropped" 0 "$RC"
+done
+printf '## Notes\n使用者原話（逐字）：\n\n> 「what was said」\n\nwrong\n\n## Next\nx\n' >"$WORK/vb-before.md"
+run_helper k5 check-correction "$WORK/vb-before.md" "## Notes" "$WORK/vb-drop.md"
+assert_exit "a label on the line before the quote does not protect it" 0 "$RC"
+# the frozen corpus of this repository's own issues
+CORPUS="$HERE/verbatim-corpus.tsv"
+assert_file_exists "the frozen corpus is there" "$CORPUS"
+python3 - "$HELPER" "$CORPUS" >"$WORK/corpus.out" 2>"$WORK/corpus.err" <<'PYK'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("idd_edit_helper", sys.argv[1])
+helper = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helper)
+quotes = covered = others = wrongly = rows = 0
+for raw in open(sys.argv[2], encoding="utf-8"):
+    if raw.startswith("#") or not raw.strip():
+        continue
+    count, cls, shape = raw.rstrip("\n").split("\t")
+    assert cls in ("quote", "other"), cls
+    rows += 1
+    run = ["> " + line for line in shape.split(" ¦ ")] if shape else ["> …"]
+    protected = bool(helper._verbatim_spans(run))
+    if cls == "quote":
+        quotes += int(count); covered += int(count) * protected
+    else:
+        others += int(count); wrongly += int(count) * protected
+print(f"rows={rows} quotes={quotes} covered={covered} others={others} wrongly={wrongly}")
+print("enough" if covered * 100 >= quotes * 97 else "too few")
+PYK
+assert_exit "the corpus is read" 0 "$?"
+assert_output_grep "the corpus holds 213 quotes and 609 other runs" "quotes=213 covered=211 others=609 wrongly=0" "$WORK/corpus.out"
+assert_output_grep "at least 97 of 100 quotes are protected" "enough" "$WORK/corpus.out"
+refute_output_grep "the corpus keeps no local path" "/Users/" "$CORPUS"
+# every restatement of the list names the same seven labels
+for f in "$RULE" "$SKILLS/idd-edit/SKILL.md" "$SKILLS/idd-verify/SKILL.md" "$SKILLS/idd-diagnose/SKILL.md" "$SKILLS/idd-reorganize/SKILL.md"; do
+  for label in 'Original text' '**Original' '**Point ' '**原始' '**原文' '(verbatim)' '（逐字）'; do
+    assert_output_grep "${f#"$PLUGIN/"} names the label $label" "$label" "$f"
+  done
+  refute_output_grep "${f#"$PLUGIN/"} no longer says three labels" "three labels" "$f"
+done
+assert_output_grep "the discussion Provenance template puts its label inside the quote" '> **原文（opening post，逐字）**：' "$PLUGIN/references/discussions-intake.md"
+assert_output_grep "idd-issue writes that label line" '> **原文（opening post，逐字）**：' "$SKILLS/idd-issue/SKILL.md"
+refute_output_grep "the label is no longer written on the line before the quote" '原文（opening post，verbatim blockquote）：' "$SKILLS/idd-issue/SKILL.md"
+
 print_summary "in-place-correction"

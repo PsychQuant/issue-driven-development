@@ -53,6 +53,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`/idd-edit --correct` protects more of the quotations of what a person said: seven labels, not three (#410).**
+  A quote is a verbatim block, which a correction may not change or drop, when one of its lines holds a label of a
+  closed list. The list was `Original text`, `**Original**` and `**Point `; it is now `Original text`, `**Original`
+  (so `**Original observation**`, `**Original request (…)**` and the like count), `**Point `, `**原始`, `**原文`,
+  `(verbatim)` and `（逐字）`. The list stays closed: the bare words `verbatim`, `逐字`, `原文` are not labels, a label
+  on the line before the quote does not count, and an AI quoting its own analysis (`**Quoted residue**`) is not
+  protected. A frozen corpus (`scripts/tests/in-place-correction/verbatim-corpus.tsv`) keeps the label shape, not the
+  words, of the 822 blockquote runs of this repository's issues and comments: of 213 labelled quotations of a
+  person's words the seven labels protect 211 (the three protected 187), and of 609 other runs none. The Provenance
+  section `idd-issue --from-discussion` writes now puts its label inside the quote
+  (`> **原文（opening post，逐字）**：`), so the opening post is protected as well. The rule and the four skills that
+  restate the list name the same seven.
+
 - **A cloud run of `/idd-all` keeps its commits however it ends (#416).** A new cloud container has no local CI command, so
   the CI gate answered "not configured" and an unattended run ended without a push. In a cloud session that answer now
   means that the remote CI decides. Every other end before Phase 5 goes through one step, `scripts/keep-commits.sh`,

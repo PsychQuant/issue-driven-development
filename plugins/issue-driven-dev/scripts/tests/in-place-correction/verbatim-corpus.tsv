@@ -1,0 +1,60 @@
+# Frozen corpus for the verbatim-label list of `/idd-edit --correct` (#410).
+#
+# One row per distinct shape of blockquote run found outside code fences in this repository's issue bodies and issue
+# comments (pull requests excluded), read on 2026-12-18: 593 issues, 2136 comments, 822 runs.
+# Columns, tab-separated: how many runs have this shape, the class, the shape.
+# The shape keeps, for each line of the run that holds one, only the tokens the label list could react to: bold spans
+# that hold a label word, and the bare words `Original text`, `(verbatim)`, `（逐字）`, `verbatim`, `逐字`, `原文`,
+# `原始`, `原話`. Every other bold span is written `**…**`, the quoted words themselves are not kept, lines of one run
+# are joined by ` ¦ `, tokens of one line by ` … `. A bold span cut short was longer than the reader keeps.
+# Class `quote`: a quotation of what a person said or wrote, with its label inside the quote. Class `other`: any
+# other run (legends, notes, quoted rules, an AI quoting its own diagnosis such as `**Quoted residue**`).
+# The test builds a run from each shape and asks the helper whether it is a verbatim block. Done means: at least 97
+# of 100 `quote` runs protected, and no `other` run protected.
+95	quote	**Original text**
+62	quote	**Original**
+10	quote	**Original text** ¦ **…**
+6	quote	**Original observation**
+5	quote	**Original text** … 原話
+3	quote	**Original text** ¦ 原話
+2	quote	**Original text** … 逐字
+2	quote	**Original text（使用者原話）**
+2	quote	**原始需求（逐字）**
+1	quote	**Incident verbatim** ¦ **…**
+1	quote	**Original (user, 2026-05-10 session)** ¦ 逐字
+1	quote	**Original (user, 2026-06-03)**
+1	quote	**Original directive**
+1	quote	**Original feedback**
+1	quote	**Original observation** ¦ **…**
+1	quote	**Original proposal**
+1	quote	**Original report**
+1	quote	**Original request (使用
+1	quote	**Original request**
+1	quote	**Original request** … (verbatim)
+1	quote	**Original reviewer finding:**
+1	quote	**Original suggestion (verbatim)**
+1	quote	**Original text (user invocation of `/idd-issue` 2026-05-11)**
+1	quote	**Original text — Codex independent review of issue 331:**
+1	quote	**Original text — 使用者對話原文：**
+1	quote	**Original text** ¦ **…** ¦ **Original text**
+1	quote	**Original text** ¦ 逐字
+1	quote	**Original text** … verbatim
+1	quote	**Original user feedba
+1	quote	**User clarification (verbatim)**
+1	quote	**User observation, 2026-05-11 session**
+1	quote	**原始脈絡（逐字）**
+1	quote	**原文（使用者回饋，2026-06-19）**
+1	quote	Original text … **Original text** … verbatim
+1	quote	原話 … verbatim … Original text … **Original**
+397	other	
+198	other	**…**
+3	other	verbatim
+2	other	**Quoted residue**
+2	other	原文
+1	other	**Follow-up clarification**
+1	other	**verbatim**
+1	other	**…** ¦ verbatim ¦ **…**
+1	other	**…** ¦ verbatim … verbatim
+1	other	**…** … 原文
+1	other	原始 ¦ 原始 … **…**
+1	other	原文 … 逐字

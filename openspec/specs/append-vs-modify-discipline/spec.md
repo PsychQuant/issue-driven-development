@@ -265,7 +265,7 @@ code:
 ---
 ### Requirement: verbatim-preserve SHALL cover only original-source quotations and third-party content
 
-The `verbatim-preserve` category SHALL cover exactly two kinds of content: (1) blockquote runs that quote original source text, identified by a line within the run containing one of exactly three labels — `Original text`, `**Original**` (the decision template) or `**Point ` (the reply template's quotation of a reviewer), and (2) comments and issue bodies authored by anyone other than `OWNER`, a bot, or the authenticated `gh` user. A bot's comment is outside `verbatim-preserve`, but it is still a third party's words, so `in-place-correction` SHALL NOT rewrite it. Issue-body prose in an issue opened by the authenticated `gh` user — interpretation paragraphs, Expected, Actual, Impact, including text an IDD skill wrote there — SHALL NOT be `verbatim-preserve`; it SHALL be correctable through `in-place-correction`. For `in-place-correction` a narrower rule applies on top of (2): only content by the authenticated `gh` user is correctable, so an issue body opened by anyone else — the OWNER's included when someone else runs it — is not. Attributing a whole issue body to the person who opened it is an approximation, accepted by the user on 2026-10-17: text a maintainer or an IDD skill later wrote into someone else's issue body is not correctable in place (it is answered with `/idd-comment --type correction`), and text a collaborator wrote into the user's own issue body is.
+The `verbatim-preserve` category SHALL cover exactly two kinds of content: (1) blockquote runs that quote original source text, identified by a line within the run containing one of exactly seven labels — `Original text`, `**Original` (the decision template's `**Original**` and every bold label that starts with Original), `**Point ` (the reply template's quotation of a reviewer), `**原始`, `**原文`, `(verbatim)` or `（逐字）`; the list is closed and SHALL NOT be extended by analogy, and a label outside the run does not count — and (2) comments and issue bodies authored by anyone other than `OWNER`, a bot, or the authenticated `gh` user. A bot's comment is outside `verbatim-preserve`, but it is still a third party's words, so `in-place-correction` SHALL NOT rewrite it. Issue-body prose in an issue opened by the authenticated `gh` user — interpretation paragraphs, Expected, Actual, Impact, including text an IDD skill wrote there — SHALL NOT be `verbatim-preserve`; it SHALL be correctable through `in-place-correction`. For `in-place-correction` a narrower rule applies on top of (2): only content by the authenticated `gh` user is correctable, so an issue body opened by anyone else — the OWNER's included when someone else runs it — is not. Attributing a whole issue body to the person who opened it is an approximation, accepted by the user on 2026-10-17: text a maintainer or an IDD skill later wrote into someone else's issue body is not correctable in place (it is answered with `/idd-comment --type correction`), and text a collaborator wrote into the user's own issue body is.
 
 #### Scenario: Interpretation paragraph is correctable
 
@@ -277,12 +277,22 @@ The `verbatim-preserve` category SHALL cover exactly two kinds of content: (1) b
 - **WHEN** a replacement for `## Problem` alters the `Original text` blockquote
 - **THEN** the correction SHALL be refused as `verbatim-preserve`
 
+
 <!-- @trace
-source: idd-edit-in-place-correction
-updated: 2026-10-20
+source: idd-410-verbatim-labels
+updated: 2026-12-18
 code:
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/README.md
+  - plugins/issue-driven-dev/skills/idd-edit/SKILL.md
+  - plugins/issue-driven-dev/references/discussions-intake.md
+  - plugins/issue-driven-dev/skills/idd-reorganize/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
+  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
+  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+  - plugins/issue-driven-dev/rules/append-vs-modify.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/in-place-correction/test.sh
+  - plugins/issue-driven-dev/scripts/tests/in-place-correction/verbatim-corpus.tsv
 -->
 
 ---

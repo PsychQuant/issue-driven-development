@@ -86,7 +86,7 @@ The `scope` qualifier names the targeted section / field / artifact when relevan
 **Definition**: Absolute immutability. Once written, never modified by any action (AI or user), including `in-place-correction`. This is the IC_R007 zone.
 
 **Scope boundary**: Exactly two kinds of content (closed list, #351 — do not extend by analogy):
-1. **Original-source quotations** — a maximal run of consecutive lines starting with `>` in which some line contains one of exactly three labels: `Original text`, the decision-template label `**Original**`, or the reply-template label `**Point ` (`> **Point i**`, a reviewer's words quoted verbatim — verify #351 round 7). The quotation records what was actually said; it stays true as a record even when the judgment it led to turns out wrong.
+1. **Original-source quotations** — a maximal run of consecutive lines starting with `>` in which some line contains one of exactly seven labels (a closed list; it is not extended by analogy): `Original text`; a bold label that starts with `**Original` (the decision template's `**Original**`, and `**Original observation**`, `**Original request (…)**` and the like); the reply-template label `**Point ` (`> **Point i**`, a reviewer's words quoted verbatim — verify #351 round 7); a bold label that starts with `**原始` or with `**原文`; `(verbatim)`; `（逐字）` (#410). The label is read inside the quote: one written on the line before the quote does not count, and neither do the bare words `verbatim`, `逐字`, `原文` or an AI's quotation of its own analysis such as `**Quoted residue**`. The quotation records what was actually said; it stays true as a record even when the judgment it led to turns out wrong.
 2. **Third-party content** — comments, and issue bodies, whose author is neither the OWNER, a bot, nor the invoking user (the authenticated `gh` user). They are someone else's words; IDD proposes corrections to them but does not correct them in place. A bot's comment is outside this list (`--append` / `--replace` / `--prepend-note` may touch it), and so is the OWNER's content when someone else runs the edit, but both are still someone else's words to the person running it, so `--correct` refuses them (bot: verify #351 round 2; OWNER: user decision 2026-10-17). For an issue body the author is the person who opened the issue — an approximation: text an IDD skill or a maintainer later wrote into someone else's issue body counts as that person's, and text a collaborator wrote into yours counts as yours (user decision 2026-10-17).
 
 `--override-user-content --reason="..."` still exists for `--append` / `--replace` / `--prepend-note` as an explicit, audited exception for third-party comments; it is never accepted with `--correct`.
@@ -156,7 +156,7 @@ Does the action publish to a permanent place (GitHub comment, archived spec)?
 │   ├─ Yes  → category: inline-replace-before-publish
 │   └─ No   → Continue ↓
 │
-Is the target verbatim-preserve content (an Original-text / **Original** / **Point i** quotation,
+Is the target verbatim-preserve content (a quotation with one of the seven verbatim labels — Original text, **Original…, **Point i**, **原始…, **原文…, (verbatim), （逐字） —
 or a comment or issue body authored by someone other than the OWNER, a bot, or the invoking user)?
 ├─ Yes → REFUSE the action entirely (this zone is verbatim-preserve)
 │
@@ -188,7 +188,7 @@ This rule does NOT replace existing IDD principles — it codifies the modify-ac
 
 | IC principle | Concern | Boundary with this rule |
 |---|---|---|
-| **IC_R007** (verbatim source preservation) | "Don't modify original-source quotations (`Original text` / `**Original**` / `**Point i**`) or third-party content" | IC_R007 zones map to `verbatim-preserve` category in this rule. IC_R007 remains the authoritative source for *what counts as* verbatim; this rule says *how* the discipline is structurally enforced (refuse modification via category gate). |
+| **IC_R007** (verbatim source preservation) | "Don't modify original-source quotations (a quote that holds one of the seven labels `Original text`, `**Original`, `**Point `, `**原始`, `**原文`, `(verbatim)`, `（逐字）`) or third-party content" | IC_R007 zones map to `verbatim-preserve` category in this rule. IC_R007 remains the authoritative source for *what counts as* verbatim; this rule says *how* the discipline is structurally enforced (refuse modification via category gate). |
 | **IC_R010** (confidence-tagged routing) | "Tag confidence on automated decisions; defer low-confidence to review" | Orthogonal axis. IC_R010 governs *whether* an action should proceed; this rule governs *what scope* it operates on once proceeding. An IC_R010-confident action still SHALL declare its scope. |
 | **IC_R011** (follow-up filing checkpoint) | "Surface tangential concerns at deliberation moments; file by default" | IC_R011 audit blocks (`### Sister Concerns Filed` / `### Closing Follow-ups Filed` / `### Linked-Context Siblings Filed` / `### Distribution Sync` / `### Residue Acknowledgement`) are all instances of `audit-block-append` category under this rule. IC_R011 governs *when* and *why* to surface; this rule governs *how* the surface is structurally written (named-section append, not free modification). |
 

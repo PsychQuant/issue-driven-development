@@ -1111,11 +1111,23 @@ def _audit_marker(argv):
 #   3. verbatim blocks: a maximal run of lines starting with `>` in which some
 #      line contains `Original text`; it must survive byte-identical.
 _CURRENT_STATUS = "## Current Status"
-# Closed list of three labels (spec in-place-correction): the idd-issue
-# template's `Original text`, the idd-comment decision template's `**Original**`
-# and the idd-comment reply template's `**Point i**` (a reviewer's words quoted
-# verbatim — verify #351 round 7).
-_VERBATIM_LABELS = ("Original text", "**Original**", "**Point ")
+# Closed list of seven labels (spec in-place-correction; not extended by
+# analogy). A quote is a verbatim block when one of its lines holds one of them:
+#   `Original text`  the idd-issue template
+#   `**Original`     a bold label that starts with Original: the idd-comment
+#                    decision template's `**Original**`, and `**Original
+#                    observation**`, `**Original request (…)**` and the like
+#   `**Point `       the idd-comment reply template's `**Point i**` (a reviewer's
+#                    words quoted verbatim — verify #351 round 7)
+#   `**原始`, `**原文`  bold labels such as `**原始需求（逐字）**`, `**原文（…）**`
+#   `(verbatim)`, `（逐字）`  the two parenthesised marks, as written
+# #410: with the first three alone, 187 of the 213 labelled quotations in this
+# repository's issues were protected; with the seven, 211 (the frozen corpus is
+# scripts/tests/in-place-correction/verbatim-corpus.tsv). The bare words
+# `verbatim`, `逐字`, `原文` are not labels, and neither is `**Quoted residue**`
+# (an AI quoting its own diagnosis). A label on the line before the quote does
+# not count: the label is read inside the quote only.
+_VERBATIM_LABELS = ("Original text", "**Original", "**Point ", "**原始", "**原文", "(verbatim)", "（逐字）")
 _CLARITY_PREFIX = "### Clarity Surface"
 
 

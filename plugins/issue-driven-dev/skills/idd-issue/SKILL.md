@@ -747,7 +747,8 @@ printf '%s\n' "$NUMBER"   # the one line on stdout: bundle mode takes the number
 if grep -qv '^>' "$DISC_QUOTE_FILE"; then echo "✗ provenance quote has a line without the leading > — not filing" >&2; exit 1; fi
 # PROVENANCE_SOURCE_LINE = reference 格式裡以「> Source:」開頭的那一行
 BODY="$(
-  printf '## Provenance\n\n%s\n\n原文（opening post，verbatim blockquote）：\n\n' "$PROVENANCE_SOURCE_LINE"
+  # the label line is part of the quote (no blank line after it), so /idd-edit --correct protects the post (#410)
+  printf '## Provenance\n\n%s\n\n> **原文（opening post，逐字）**：\n' "$PROVENANCE_SOURCE_LINE"
   cat "$DISC_QUOTE_FILE"
   printf '\n'
   cat <<'EOF'

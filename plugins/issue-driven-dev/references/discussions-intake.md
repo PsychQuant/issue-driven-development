@@ -97,10 +97,12 @@ gh api graphql -f query='mutation($id:ID!,$body:String!){
 
 > Source: <discussion-url>（Discussion #<num>，author @<login>，category <name>）
 
-原文（opening post，verbatim blockquote）：
-
+> **原文（opening post，逐字）**：
 > <discussion body，逐行 blockquote>
 ```
+
+標籤那一行寫在引用區塊**裡面**、緊接在原文之前，中間不空行（#410）：`/idd-edit --correct` 只認引用區塊裡的
+標籤（`**原文` 是其中之一），寫在區塊前一行的標籤保護不到這段原文。
 
 原文一律 blockquote（plugin 原文引用紀律）；issue body 其餘段落照 idd-issue 正常 pipeline
 （type / priority / privacy gate / gh-egress）。
