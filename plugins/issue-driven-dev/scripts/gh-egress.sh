@@ -84,7 +84,8 @@
 #   10  privacy net hit (absolute /Users/<name> path / verbatim ~/.claude.json content)
 #   11  mention net hit (unattested @login token / entity-encoded @ form)
 #   12  unscannable body (unreadable file or unavailable/failed Markdown parser; body file that is a device, a
-#       FIFO or a directory, holds NUL bytes, or is not UTF-8)
+#       FIFO or a directory, holds NUL bytes, or is not UTF-8). The parser is unavailable only when no python3 of an
+#       absolute PATH entry loads it (#580): the message lists each interpreter tried and what it said
 #   13  attestation missing/invalid (--scrub-attested absent or bad level)
 #   14  usage error (bad/missing verb, malformed/split-token args, flag missing its value, more than
 #       one --body / --body-file outside `check`; REST transport: unsupported flag, missing title / issue, stray
@@ -427,12 +428,55 @@ fi
 # belongs to a maintained parser. Never treat uncertain syntax as inert code.
 # Each body input is its own Markdown document: an opening fence or backtick
 # in one argument must not exempt a mention in a later body argument/file.
+# Which python3 scans (#580). The scan starts with the `python3` the shell finds, like every other step of this script.
+# Only when that scan fails AND that interpreter cannot load the pinned parser (`--probe`, asked with the same -I) does
+# the wrapper look further: the `python3` of each later absolute PATH entry, in PATH order, the first that loads the
+# parser. A project's .venv/bin left at the front of PATH is the usual reason for the first one to lack it. An
+# interpreter that loads the parser and whose scan fails is never replaced: that failure is the answer. When none loads
+# it the refusal lists every interpreter tried and what it said, and names no `python3` to install into: the bare
+# command would install into the first one on PATH. PATH entries that are not absolute are not searched.
+MPY="python3"; MPY_SEARCHED=0
+mention_scan() { printf '%s' "$1" | "$MPY" -I "$SCRIPT_DIR/lib/mention_scan_text.py"; }
+mention_scan_refused() { echo "✗ gh-egress: REFUSED — body could not be scanned for Markdown mentions." >&2; }
+find_parser_python() { # body → after its failed scan: 0 = $MPY is now another interpreter that loads the parser; else it refused
+  local IFS=: d c why first tried="" seen=":"
+  MPY_SEARCHED=1
+  first="$(command -v python3 2>/dev/null)"
+  for d in $PATH; do
+    case "$d" in /*) ;; *) continue ;; esac
+    c="$d/python3"
+    [ -f "$c" ] && [ -x "$c" ] || continue
+    case "$seen" in *":$c:"*) continue ;; esac
+    seen="$seen$c:"
+    if why="$("$c" -I "$SCRIPT_DIR/lib/mention_scan_text.py" --probe </dev/null 2>&1)"; then
+      [ "$c" != "$first" ] || break   # the one that just failed loads the parser: the scan itself failed
+      MPY="$c"; return 0
+    fi
+    why="$(printf '%s' "$why" | tail -n 1 | cut -c1-200)"
+    tried="$tried    $c — ${why:-it did not run}"$'\n'
+  done
+  if [ -z "$tried" ]; then
+    mention_scan "$1" >/dev/null   # again, for what it says: the first attempt ran silent
+    mention_scan_refused
+    echo "  The scan ran with ${first:-python3}, which loads the pinned parser: the failure is in the scan itself (above)." >&2
+  else
+    mention_scan_refused
+    echo "  No python3 on PATH loads the pinned Markdown parser. Tried, in PATH order:" >&2
+    printf '%s' "$tried" >&2
+    echo "  Install the parser into the interpreter the wrapper should use, then retry:" >&2
+    echo "    <one of the interpreters above> -m pip install -r \"$SCRIPT_DIR/requirements-egress.txt\"" >&2
+    echo "  An interpreter of a project's virtual environment is rarely the right one: the install changes that project." >&2
+  fi
+  return 1
+}
 MSCAN=""
 for p in "${BODY_PARTS[@]:-}"; do
-  if ! PART_SCAN="$(printf '%s' "$p" | python3 -I "$SCRIPT_DIR/lib/mention_scan_text.py")"; then
-    echo "✗ gh-egress: REFUSED — body could not be scanned for Markdown mentions." >&2
-    echo "  Install the supported parser, then retry: python3 -m pip install -r \"$SCRIPT_DIR/requirements-egress.txt\"" >&2
-    exit 12
+  # the first attempt is silent: when another interpreter then scans the body, there was nothing to report
+  if ! PART_SCAN="$(mention_scan "$p" 2>/dev/null)"; then
+    # one search per call; a scan that fails with the interpreter the search chose is refused as it is
+    if [ "$MPY_SEARCHED" = 1 ]; then mention_scan "$p" >/dev/null; mention_scan_refused; echo "  The scan ran with $MPY." >&2; exit 12; fi
+    find_parser_python "$p" || exit 12
+    if ! PART_SCAN="$(mention_scan "$p")"; then mention_scan_refused; echo "  The scan ran with $MPY." >&2; exit 12; fi
   fi
   MSCAN+="$PART_SCAN"$'\n'
 done
@@ -442,7 +486,7 @@ done
 # Charrefs anywhere in a decoded mention (not just the @) require outright
 # refusal. This mode consumes already-filtered MSCAN; it does not parse Markdown
 # or join fragments again. Normalize failures to the wrapper's refusal band.
-if printf '%s' "$MSCAN" | python3 -I "$SCRIPT_DIR/lib/mention_scan_text.py" --check-entity-mentions; then
+if printf '%s' "$MSCAN" | "$MPY" -I "$SCRIPT_DIR/lib/mention_scan_text.py" --check-entity-mentions; then
   :
 else
   case "$?" in

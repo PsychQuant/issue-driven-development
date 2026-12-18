@@ -199,6 +199,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`gh-egress.sh` looks for another `python3` when the first one has no Markdown parser (#580).** The mention scan
+  ran with the first `python3` on `PATH`. When that one had no parser (a project's `.venv/bin` left at the front
+  of `PATH`), the wrapper refused, did not say which interpreter it had used, and advised
+  `python3 -m pip install`, which installs into that same wrong interpreter. Now a failed scan asks that
+  interpreter whether it loads the pinned parser (`lib/mention_scan_text.py --probe`); when it does not, the
+  `python3` of each later absolute `PATH` entry is asked in order and the first that loads the parser scans the
+  body. An interpreter that loads the parser and whose scan fails is not replaced. When none loads it the refusal
+  (exit 12) lists every interpreter tried with what it said, and the install line no longer names the bare
+  `python3`. A call whose first scan succeeds starts no extra interpreter. The tests that simulated a missing
+  parser by breaking the first `python3` on `PATH` now run with no other `python3` on `PATH`; they still expect
+  exit 12.
+
 - **Review of PR #809 (#533, #375, #494, #324, #385, #601, #549).** Seven corrections to the idd-close batch above.
   Step 1.55 asks for the merged pull requests with a limit of 1000 (gh cuts the list at 30 before the step's own
   filter, so thirty look-alikes in front hid the real one); a list that fills the limit without a match is reported

@@ -27,6 +27,31 @@ def add_user_site():
     sys.path[at:at] = added
 
 
+PINNED = {'markdown-it-py': '4.0.0', 'linkify-it-py': '2.0.3'}
+
+
+def probe():
+    """--probe (#580): can this interpreter run the scan? Exit 0 when it loads the pinned parser the way scan_text does;
+    otherwise one line saying why, exit 1. gh-egress.sh asks it of the python3 whose scan failed, then of the others on
+    PATH, and scans with the first that says yes."""
+    where = ' (a virtual environment)' if sys.prefix != sys.base_prefix else ''
+    try:
+        add_user_site()
+        from markdown_it import MarkdownIt, __version__ as markdown_version   # noqa: F401
+        from linkify_it import LinkifyIt, __version__ as linkify_version   # noqa: F401
+        from markdown_it.rules_inline.autolink import autolink   # noqa: F401
+        from markdown_it.rules_inline.backticks import backtick   # noqa: F401
+        from markdown_it.rules_inline.html_inline import html_inline   # noqa: F401
+    except Exception as error:
+        print(type(error).__name__ + ': ' + str(error).replace('\n', ' ') + where)
+        return 1
+    if (markdown_version, linkify_version) != (PINNED['markdown-it-py'], PINNED['linkify-it-py']):
+        print('markdown-it-py ' + markdown_version + ' and linkify-it-py ' + linkify_version + ', not the pinned '
+              + PINNED['markdown-it-py'] + ' and ' + PINNED['linkify-it-py'] + where)
+        return 1
+    return 0
+
+
 def qualified_host(raw_url):
     """Only complete ASCII dotted hosts with no userinfo receive exemptions."""
     try:
@@ -63,7 +88,7 @@ def scan_text(source):
 
     # Source maps and rule-state offsets are part of this security boundary;
     # upgrades require fixtures and review before accepting new grammar.
-    if markdown_version != '4.0.0' or linkify_version != '2.0.3':
+    if markdown_version != PINNED['markdown-it-py'] or linkify_version != PINNED['linkify-it-py']:
         raise RuntimeError('unsupported Markdown or URL parser version')
 
     # GFM splits table cells before inline parsing; CommonMark alone can
@@ -203,6 +228,8 @@ def has_entity_mention(text):
 
 
 def main():
+    if sys.argv[1:] == ['--probe']:
+        return probe()
     try:
         add_user_site()
         source = sys.stdin.read()
