@@ -918,7 +918,7 @@ python3 - "$A16B" "$WORK/a16-after.md" >"$WORK/a16-kept.out" <<'PYI'
 import sys
 old, new = (open(p, encoding="utf-8").read() for p in sys.argv[1:])
 cut = old.index("\n---\n\n## Current Status")
-print("kept" if new.startswith(old[:cut].rstrip("\n") + "\n\n## Edit ") and new.endswith(old[cut:]) else "changed")
+print("kept" if new.startswith(old[:cut + 1] + "## Edit ") and new.endswith(old[cut:]) else "changed")
 PYI
 assert_output_grep "the text above and the Current Status block below are unchanged" "kept" "$WORK/a16-kept.out"
 # idd-update's splice still replaces Current Status and leaves the appended text alone
@@ -945,6 +945,55 @@ h a16bf finish --run "$RUN"
 assert_exit "a second append exits 0" 0 "$RC"
 assert_eq "the second text comes after the first and before Current Status" "Measured Second Current" \
   "$(issue_body 60 | grep -oE '^(Measured|Second|## Current)' | sed 's/## //' | tr '\n' ' ' | sed 's/ $//')"
+
+# spec-example: append-vs-modify-discipline / no line of the body is dropped
+# No line of the old body is dropped (review of PR #799): blank lines above Current Status, or at the end of a
+# body without one, stay where they were. The old body is the new one with the section taken out.
+# kept_whole <issue> <old body file> → "whole" when the new body is the old one with the section put in right
+# above the `---` of Current Status (or at the end), every old byte on either side of it
+kept_whole() {
+  python3 - "$FAKE_GH_STORE/issue-$1.json" "$2" <<'PYI'
+import json, sys
+new = json.load(open(sys.argv[1], encoding="utf-8"))["body"]
+old = open(sys.argv[2], encoding="utf-8", newline="").read()
+cut = old.find("---\n\n## Current Status")
+cut = len(old) if cut == -1 else cut
+above, below = old[:cut], old[cut:]
+ok = new.startswith(above + "## Edit ") and new.endswith(below) and len(new) > len(old)
+print("whole" if ok else "lines lost: the new body starts %r" % new[:len(above) + 8])
+PYI
+}
+printf '## Problem\nx\n\n\n\n---\n\n## Current Status\n\n**Phase**: diagnosed\n' >"$WORK/blank-above.md"
+mkissue 66 kiki830621 MEMBER "$(cat "$WORK/blank-above.md"; printf x)"
+python3 - "$FAKE_GH_STORE/issue-66.json" "$WORK/blank-above.md" <<'PYI'
+import json, sys
+d = json.load(open(sys.argv[1])); d["body"] = open(sys.argv[2], newline="").read(); json.dump(d, open(sys.argv[1], "w"))
+PYI
+start a16m issue:66 --append --body-file "$WORK/addendum.md" --reason r
+h a16mp prepare --run "$RUN" --target issue:66
+h a16ma apply --run "$RUN" --target issue:66 --scrub-attested "$SCRUB"
+h a16mf finish --run "$RUN"
+assert_exit "a body with three blank lines above the --- of Current Status is appended to" 0 "$RC"
+assert_eq "and none of its lines is dropped" "whole" "$(kept_whole 66 "$WORK/blank-above.md")"
+printf '## Problem\nx\n\n\n' >"$WORK/blank-end.md"
+mkissue 67 kiki830621 MEMBER x
+python3 - "$FAKE_GH_STORE/issue-67.json" "$WORK/blank-end.md" <<'PYI'
+import json, sys
+d = json.load(open(sys.argv[1])); d["body"] = open(sys.argv[2], newline="").read(); json.dump(d, open(sys.argv[1], "w"))
+PYI
+start a16n issue:67 --append --body-file "$WORK/addendum.md" --reason r
+h a16np prepare --run "$RUN" --target issue:67
+h a16na apply --run "$RUN" --target issue:67 --scrub-attested "$SCRUB"
+h a16nf finish --run "$RUN"
+assert_exit "a body without Current Status that ends in blank lines is appended to" 0 "$RC"
+assert_eq "and its blank lines stay" "whole" "$(kept_whole 67 "$WORK/blank-end.md")"
+printf '%s' "$ISSUE_BODY" >"$WORK/issue-body.md"
+mkissue 68 kiki830621 MEMBER "$ISSUE_BODY"
+start a16o issue:68 --append --body-file "$WORK/addendum.md" --reason r
+h a16op prepare --run "$RUN" --target issue:68
+h a16oa apply --run "$RUN" --target issue:68 --scrub-attested "$SCRUB"
+h a16of finish --run "$RUN"
+assert_eq "the usual body is whole too" "whole" "$(kept_whole 68 "$WORK/issue-body.md")"
 
 # a body with no Current Status: the text goes at the end
 mkissue 61 kiki830621 MEMBER '## Problem
@@ -974,6 +1023,8 @@ assert_eq "text that leaves a fence open (it would swallow Current Status) is re
 printf 'more <details><summary>x</summary>\n\nhidden\n\n</details>\n' >"$WORK/ap-html.md"
 assert_eq "text with HTML is refused: idd-update does not rebuild a body that has HTML above Current Status" "protected" "$(refused_append a16g 62 "$WORK/ap-html.md")"
 assert_output_grep "and the refusal says why" "idd-update" "$WORK/a16gp.err"
+printf 'results:\n\n| run | time |\n|---|---|\n| 1 | <b>40 s</b> |\n' >"$WORK/ap-cell.md"
+assert_eq "text with inline HTML in a table cell is refused too" "protected" "$(refused_append a16g2 62 "$WORK/ap-cell.md")"
 assert_eq "none of the refused runs changed the body" "$ISSUE_BODY" "$(issue_body 62)"
 mkissue 63 kiki830621 MEMBER '## Problem
 x
@@ -1066,6 +1117,16 @@ assert_exit "--note-label with a value outside zh and en exits 2" 2 "$RC"
 assert_output_grep "and the message names the two values" "zh or en" "$WORK/a17f.err"
 h a17g run-start --default-repo o/r -- comment:520 --append --body-file "$WORK/fix-n.md" --reason r --note-label en
 assert_exit "--note-label on another mode exits 2" 2 "$RC"
+# spec-example: issue-write-back / an empty label that was given
+# an empty value is a value that was given, not the default (review of PR #799)
+h a17h run-start --default-repo o/r -- comment:520 --correct --section "## Notes" --body-file "$WORK/fix-n.md" --note-label=
+assert_exit "--note-label= (given, empty) exits 2" 2 "$RC"
+assert_output_grep "and the message names the two values" "zh or en" "$WORK/a17h.err"
+h a17i run-start --default-repo o/r -- comment:520 --correct --section "## Notes" --body-file "$WORK/fix-n.md" --note-label ""
+assert_exit "--note-label '' (given, empty) exits 2" 2 "$RC"
+h a17j run-start --default-repo o/r -- comment:520 --append --body-file "$WORK/fix-n.md" --reason r --note-label=
+assert_exit "--note-label= on another mode exits 2" 2 "$RC"
+assert_output_grep "and the message says the flag belongs to --correct" "belongs to --correct" "$WORK/a17j.err"
 assert_output_grep "the SKILL documents --note-label" "--note-label" "$SKILL"
 
 # ═══ Part B — the SKILL's own blocks, one fresh shell each ═════════════════

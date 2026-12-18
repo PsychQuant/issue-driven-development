@@ -78,7 +78,7 @@ In a repository that has an IDD config and where the invoking user's `viewerPerm
 ---
 ### Requirement: A corrected section SHALL carry a visible line
 
-`/idd-edit --correct` SHALL end the replaced text with one visible line placed before the marker, taking `<note>` from `--note`. The label of the line is chosen by `--note-label`, whose values are a closed list of two that SHALL NOT be extended by analogy: `zh`, the default, writes `_更正於 YYYY-MM-DD：<note>_`, and without `--note` `_更正於 YYYY-MM-DD_`; `en` writes `_Corrected YYYY-MM-DD: <note>_`, and without `--note` `_Corrected YYYY-MM-DD_`. Any other value SHALL exit 2, and any other mode given `--note-label` SHALL exit 2. The skill SHALL pass `--note-label en` when the issue body or comment being corrected is written in English, and SHALL NOT pass the flag otherwise. A line of either shape SHALL be recognised as a visible line whichever label is being written, by the helper and by `idd-close` Step 3.6. The trailing group of the replacement text (blank lines, visible lines of earlier corrections in either of the two shapes, and whole-line IDD markers) SHALL lose its visible lines and correction markers, other IDD markers kept; everything before that group SHALL be kept as it is, including text that only starts like a visible line. `--note` SHALL be one line of at most 200 characters without `<`, `>`, control characters, Unicode line or paragraph separators, or bidirectional controls; any other mode given `--note` SHALL exit 2. A replacement that holds nothing but IDD markers (whole-line `<!-- idd:... -->` comments) and visible lines SHALL be refused as empty.
+`/idd-edit --correct` SHALL end the replaced text with one visible line placed before the marker, taking `<note>` from `--note`. The label of the line is chosen by `--note-label`, whose values are a closed list of two that SHALL NOT be extended by analogy: `zh`, the default, writes `_更正於 YYYY-MM-DD：<note>_`, and without `--note` `_更正於 YYYY-MM-DD_`; `en` writes `_Corrected YYYY-MM-DD: <note>_`, and without `--note` `_Corrected YYYY-MM-DD_`. Any other value SHALL exit 2, and any other mode given `--note-label` SHALL exit 2. Whether the flag was given decides, not whether its value is empty: `--note-label=` and `--note-label ''` are a value outside the list and SHALL exit 2, also with another mode; the default `zh` applies only when the flag is absent. The skill SHALL pass `--note-label en` when the issue body or comment being corrected is written in English, and SHALL NOT pass the flag otherwise. A line of either shape SHALL be recognised as a visible line whichever label is being written, by the helper and by `idd-close` Step 3.6. The trailing group of the replacement text (blank lines, visible lines of earlier corrections in either of the two shapes, and whole-line IDD markers) SHALL lose its visible lines and correction markers, other IDD markers kept; everything before that group SHALL be kept as it is, including text that only starts like a visible line. `--note` SHALL be one line of at most 200 characters without `<`, `>`, control characters, Unicode line or paragraph separators, or bidirectional controls; any other mode given `--note` SHALL exit 2. A replacement that holds nothing but IDD markers (whole-line `<!-- idd:... -->` comments) and visible lines SHALL be refused as empty.
 
 #### Scenario: Line on a corrected section
 
@@ -123,18 +123,25 @@ In a repository that has an IDD config and where the invoking user's `viewerPerm
 | `real residue`, then `_Corrected 2026-11-03_` | `real residue` |
 | `(none)`, then `_Corrected later: the migration test is still missing_` | both lines (the second is not a visible line) |
 
+##### Example: an empty label that was given
+
+| Flags | run-start |
+| --- | --- |
+| `--correct … --note-label=` | exit 2, names `zh or en` |
+| `--correct … --note-label ''` | exit 2 |
+| `--append … --note-label=` | exit 2, says the flag belongs to `--correct` |
+| `--correct …` without the flag | accepted; the label is `zh` |
+
 
 <!-- @trace
-source: idd-531-note-label
+source: idd-531-fix1
 updated: 2026-12-18
 code:
+  - plugins/issue-driven-dev/CHANGELOG.md
   - plugins/issue-driven-dev/scripts/idd-edit-helper.py
-  - plugins/issue-driven-dev/rules/issue-write-back.md
-  - plugins/issue-driven-dev/skills/idd-edit/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/edit-run/test.sh
-  - plugins/issue-driven-dev/scripts/tests/issue-write-back/test.sh
+  - plugins/issue-driven-dev/scripts/tests/in-place-correction/test.sh
 -->
 
 ---

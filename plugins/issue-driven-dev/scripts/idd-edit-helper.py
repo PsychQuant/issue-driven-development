@@ -402,7 +402,7 @@ def _parse_args(argv):
         "section_flag": "",
         "reason": "",
         "note": "",
-        "note_label": "",
+        "note_label": None,   # None: the flag was not given; "" is a value that was given
         "body_input": "",
         "body_file": "",
         "repo": "",
@@ -855,19 +855,26 @@ class _Blocks:
         self.html_inline = False   # some inline HTML, of any name
         # Tables on, like the gh-egress scanner: without the rule a GFM table
         # followed by `---` reads as one setext heading (verify #351 round 4).
+        at = 0   # the line of the last token that carried one
         for token in MarkdownIt("commonmark").enable("table").parse("\n".join(lines)):
-            if token.map is None:
-                continue
-            if token.type == "html_block":
-                self.tags.extend(_tags_in(token.content, token.map[0]))
-            elif token.type == "inline":
-                line = token.map[0]
+            if token.map is not None:
+                at = token.map[0]
+            if token.type == "inline":
+                # An inline token without a line (a table cell, in parsers that
+                # give cells none) is still read: its tags count at the line of
+                # the token before it that had one — the row. Skipping it left
+                # the HTML of a table unchecked (review of PR #799).
+                line = at
                 for child in token.children or ():
                     if child.type in ("softbreak", "hardbreak"):
                         line += 1
                     elif child.type == "html_inline":
                         self.html_inline = True
                         self.tags.extend(_tags_in(child.content, line))
+            if token.map is None:
+                continue
+            if token.type == "html_block":
+                self.tags.extend(_tags_in(token.content, token.map[0]))
             if token.type in ("fence", "code_block", "html_block"):
                 self.opaque.update(range(*token.map))
                 if token.type == "html_block":
@@ -2348,11 +2355,13 @@ def run_start_subcmd(argv):
     if state["note"] and state["mode"] != "--correct":
         err("ERROR: --note belongs to --correct; the other modes say why with --reason")
         return 2
-    if state["note_label"] and state["mode"] != "--correct":
+    # Whether the flag was given decides, not whether its value is empty:
+    # `--note-label=` is a value outside the list, not the default (review of PR #799).
+    if state["note_label"] is not None and state["mode"] != "--correct":
         err("ERROR: --note-label belongs to --correct; the other modes write no visible correction line")
         return 2
-    if state["note_label"] and state["note_label"] not in NOTE_LABELS:
-        err(f"ERROR: --note-label must be zh or en (got: {state['note_label']}); zh is the default")
+    if state["note_label"] is not None and state["note_label"] not in NOTE_LABELS:
+        err(f"ERROR: --note-label must be zh or en (got: '{state['note_label']}'); zh is the default when the flag is not given")
         return 2
     if state["mode"] == "--correct":
         note = state["note"]
@@ -2381,7 +2390,7 @@ def run_start_subcmd(argv):
             err("Refuse: --correct needs the corrected text; the body holds only the target heading, IDD markers "
                 "or earlier visible lines (#351, #424).")
             return 2
-        state["body_input"] = "\n".join(lines) + "\n\n" + _correct_note_line(note, state["note_label"] or "zh") + "\n"
+        state["body_input"] = "\n".join(lines) + "\n\n" + _correct_note_line(note, "zh" if state["note_label"] is None else state["note_label"]) + "\n"
     repo = state["repo"] or default_repo or ""
     if not _REPO_RE.fullmatch(repo) or ".." in repo:
         err("ERROR: no repository: pass --repo owner/repo, or --default-repo from the IDD config")
@@ -2648,11 +2657,13 @@ def _issue_append(old_text, block):
                 m = rule
     else:
         m = len(plain)
-    top = m
-    while top > 0 and not plain[top - 1].strip(" \t"):
-        top -= 1
-    head, tail = lines[:top], lines[m:]
-    new_lines = head + ([eol[:-1]] if head else []) + [l + eol[:-1] for l in block] + ([eol[:-1]] + tail if tail else [])
+    # No line of the body is dropped: the blank lines that stand above the
+    # Current Status block (or at the end of a body without one) stay where
+    # they are, and the section goes in after them. A blank line is added
+    # before the section only where the line above it is not blank already.
+    head, tail = lines[:m], lines[m:]
+    gap = [eol[:-1]] if head and plain[m - 1].strip(" \t") else []
+    new_lines = head + gap + [l + eol[:-1] for l in block] + ([eol[:-1]] + tail if tail else [])
     # What was composed is read again: the block must not have changed what
     # follows it (a fence left open would swallow Current Status), and the
     # anchor must be the one heading it was, at the line it now stands on.
@@ -2664,7 +2675,7 @@ def _issue_append(old_text, block):
         return "parser-unavailable", None
     shift = len(new_lines) - len(tail) - m
     moved = [(m + k, m + k + shift) for k in range(len(tail))]
-    marker_at = [len(head) + (1 if head else 0) + i for i, l in enumerate(block) if _is_marker(l)]
+    marker_at = [len(head) + len(gap) + i for i, l in enumerate(block) if _is_marker(l)]
     if (new_anchors != [a + shift for a in anchors]
             or any((o in blocks.opaque) != (n in new_blocks.opaque) or (o in blocks.headings) != (n in new_blocks.headings)
                    or (o in blocks.rules) != (n in new_blocks.rules) for o, n in moved)

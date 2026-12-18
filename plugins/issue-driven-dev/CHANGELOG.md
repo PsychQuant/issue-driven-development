@@ -12,7 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`/idd-edit --correct --note-label en` writes the visible correction line with an English label (#531).** The
   line under a corrected section had one fixed Chinese label, `_更正於 YYYY-MM-DD：<note>_`, also on issues written
   in English. `--note-label` takes `zh` (the default, unchanged) or `en`, which writes
-  `_Corrected YYYY-MM-DD: <note>_`; another value, or the flag with another mode, exits 2. The skill passes `en`
+  `_Corrected YYYY-MM-DD: <note>_`; another value, or the flag with another mode, exits 2. An empty value that
+  was given (`--note-label=`) is another value, not the default (review of PR #799). The skill passes `en`
   when the body or comment being corrected is written in English. Both shapes are recognised wherever the line is
   read: the helper replaces an earlier line of either label at the end of the replacement text, and `idd-close`
   Step 3.6 skips both. Lines already written with the Chinese label stay recognised. The issue's own question (pick
@@ -26,7 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   heading to the end (#345); a body without `## Current Status` gets it at the end. It is a section of its own,
   `## Edit YYYY-MM-DD`, with the reason line, the text and a marker that says `target="issue-body"`; the heading
   ends a Clarity Surface block that stands right above, so the text is in no managed region. Everything the body
-  held stays byte for byte. Five cases are refused (`REASON=protected`): text that brings a `## Current Status` or
+  held stays byte for byte, blank lines included: the section goes in after the blank lines that stand above the
+  Current Status block or at the end of the body, and none of them is dropped (review of PR #799). Five cases are refused (`REASON=protected`): text that brings a `## Current Status` or
   `### Clarity Surface` line, text with HTML (`idd-update` does not rebuild a body that has HTML above Current
   Status), text after which the lines below would parse differently (an open code fence), a body with two
   `## Current Status` headings, and a body with a lone carriage return. The backup is
@@ -146,7 +148,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   closing tag where none of that name is open. The names are a closed list of fourteen: `s`, `strike`, `b`, `i`,
   `u`, `em`, `strong`, `code`, `tt`, `small`, `big`, `font`, `nobr`, `a`. The scan is the one #409 added (the parser's
   HTML tokens, so `<br>` is not `<b>` and a tag in code is text); the message lists the names that do not pair. Only
-  the replacement is read, for `--section` and for `--scope whole-comment`.
+  the replacement is read, for `--section` and for `--scope whole-comment`. Inline HTML in a table cell is read
+  like any other; a cell whose parser token carries no line number is no longer skipped, and counts at the line of
+  its row (review of PR #799; with the pinned parser cells do carry one).
 
 - **`/idd-edit --correct` refuses a replacement that changes what a `<details>` element folds (#409).** A
   `<details>` left open does not change how the lines after it parse, so the parse-based checks accepted it; rendered,

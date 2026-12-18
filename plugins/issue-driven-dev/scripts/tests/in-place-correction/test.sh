@@ -859,6 +859,43 @@ run_helper j9 compose-correction "$WORK/fmt-orig.md" "## Notes" "$WORK/r-fix.md"
 assert_exit "an unpaired tag elsewhere in the original does not refuse a clean replacement" 0 "$RC"
 assert_output_grep "idd-edit's gate table names the inline formatting tags" '`<s>`、`<strike>`、`<b>`、`<i>`、`<u>`、`<em>`、`<strong>`、`<code>`、`<tt>`、`<small>`、`<big>`、`<font>`、`<nobr>`、`<a>`' "$SKILLS/idd-edit/SKILL.md"
 
+# J10. inline HTML in a table cell (review of PR #799). With the pinned parser a cell's inline token carries the
+# line of its row, and the rows below are refused as any other line is. A token without a line was skipped whole,
+# with its children: the second block takes the line away, the way a parser that gives cells none would, and the
+# tags must still be found, at the line of the row.
+# spec-example: in-place-correction / inline HTML in a table cell
+printf 'new\n\n| a | b |\n|---|---|\n| 1 <s>k | 2 |\n' >"$WORK/r-cell-s.md"
+run_helper j10a compose-correction "$WORK/fold.md" "## Expected" "$WORK/r-cell-s.md" "$MARK"
+assert_exit "<s> left open in a table cell → exit 6" 6 "$RC"
+printf 'new\n\n| a | b |\n|---|---|\n| 1 | <details>2 |\n' >"$WORK/r-cell-det.md"
+run_helper j10b compose-correction "$WORK/fold.md" "## Expected" "$WORK/r-cell-det.md" "$MARK"
+assert_exit "<details> left open in a table cell → exit 6" 6 "$RC"
+printf 'new\n\n| a | b |\n|---|---|\n| 1 <s>k</s> | <b>2</b> |\n' >"$WORK/r-cell-pair.md"
+run_helper j10c compose-correction "$WORK/fold.md" "## Expected" "$WORK/r-cell-pair.md" "$MARK"
+assert_exit "paired tags in table cells are accepted" 0 "$RC"
+python3 - "$HELPER" >"$WORK/j10.out" 2>"$WORK/j10.err" <<'PYJ'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("idd_edit_helper", sys.argv[1])
+helper = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helper)
+import markdown_it
+real = markdown_it.MarkdownIt.parse
+def without_cell_lines(self, src, env=None):
+    tokens = real(self, src, env)
+    for prev, tok in zip(tokens, tokens[1:]):
+        if tok.type == "inline" and prev.type in ("td_open", "th_open"):
+            tok.map = None
+    return tokens
+markdown_it.MarkdownIt.parse = without_cell_lines
+lines = ["text", "", "| a | b |", "|---|---|", "| 1 <s>k | <details>2 |"]
+blocks = helper._Blocks(lines)
+print("tags", sorted((line, name) for line, name, closing in blocks.tags))
+print("inline", blocks.html_inline)
+PYJ
+assert_exit "the tags of a block are read with the lines taken off the cells" 0 "$?"
+assert_output_grep "tags in a cell whose token has no line are found, at the line of the row" "tags [(4, 'details'), (4, 's')]" "$WORK/j10.out"
+assert_output_grep "and the cell counts as holding inline HTML" "inline True" "$WORK/j10.out"
+
 # ── K. verbatim labels (#410) ──────────────────────────────────────────────
 # The list is closed: seven labels, matched as text inside a line of the quote.
 # spec-example: in-place-correction / verbatim labels

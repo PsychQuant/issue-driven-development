@@ -325,7 +325,7 @@ The `in-place-correction` category SHALL cover replacing content that is wrong, 
 
 `/idd-edit` SHALL accept the target `issue:<N>` (the issue body) with exactly two modes, `--correct` and `--append`; with `--replace` or `--prepend-note` `run-start` SHALL exit 2 and name the two modes. This list of two SHALL NOT be extended by analogy. A target written `#N` SHALL keep meaning a comment of issue N.
 
-For `issue:<N> --append` the helper SHALL insert the new text immediately above the Current Status block: above the top-level ATX heading whose line is `## Current Status`, and above a thematic break written `---` that stands right above that heading with only blank lines between. When the body has no such heading the text SHALL go at the end. The inserted text SHALL be a section of its own: the line `## Edit <YYYY-MM-DD>` (local date), a blank line, `**Edit <YYYY-MM-DD>**: <reason>`, a blank line, the text, a blank line, and the marker `<!-- idd:edit mode="append" target="issue-body" date="<YYYY-MM-DD>" -->`; with `--override-user-content` the override marker follows after a blank line. One blank line SHALL separate the section from what stands above and below it. Every byte the body held before SHALL be kept, above and below the section, with its line endings; in a body that uses CRLF the section SHALL use CRLF.
+For `issue:<N> --append` the helper SHALL insert the new text immediately above the Current Status block: above the top-level ATX heading whose line is `## Current Status`, and above a thematic break written `---` that stands right above that heading with only blank lines between. When the body has no such heading the text SHALL go at the end. The inserted text SHALL be a section of its own: the line `## Edit <YYYY-MM-DD>` (local date), a blank line, `**Edit <YYYY-MM-DD>**: <reason>`, a blank line, the text, a blank line, and the marker `<!-- idd:edit mode="append" target="issue-body" date="<YYYY-MM-DD>" -->`; with `--override-user-content` the override marker follows after a blank line. No line of the body SHALL be dropped: the section goes in after the blank lines that stand above the Current Status block (or at the end of a body that has none), so the new body is the old one with the section put in at one place. A blank line SHALL be added before the section only when the line above it is not blank, and one blank line SHALL follow the section when something stands below it. Every byte the body held before SHALL be kept, above and below the section, with its line endings; in a body that uses CRLF the section SHALL use CRLF.
 
 The run SHALL be the one comments get: the author gate, a backup (named `issue-<N>-body-<unix time>.md` in the backup directory), the preview and diff, the confirmation, the egress checks, the re-read before the write and the read-back after it.
 
@@ -362,12 +362,20 @@ The run SHALL be the one comments get: the author gate, a backup (named `issue-<
 | `issue:<N> --prepend-note …` | exit 2 |
 | `#N --last --append …` | the target is the last comment of issue N |
 
+##### Example: no line of the body is dropped
+
+| Body before | New body |
+| --- | --- |
+| `## Problem`, `x`, three blank lines, `---`, `## Current Status` … | begins with `## Problem`, `x`, the three blank lines, then `## Edit <date>`; ends with the old text from `---` on |
+| `## Problem`, `x`, two blank lines, no Current Status | begins with the whole old body, blank lines included, then `## Edit <date>` |
+| Problem, Clarity Surface table, one blank line, `---`, `## Current Status` | begins with the old text up to the `---`, then `## Edit <date>`; ends with the old text from `---` on |
+
 <!-- @trace
-source: idd-347-append-issue-body
+source: idd-347-fix1
 updated: 2026-12-18
 code:
   - plugins/issue-driven-dev/scripts/idd-edit-helper.py
-  - plugins/issue-driven-dev/skills/idd-edit/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/in-place-correction/test.sh
   - plugins/issue-driven-dev/scripts/tests/edit-run/test.sh
