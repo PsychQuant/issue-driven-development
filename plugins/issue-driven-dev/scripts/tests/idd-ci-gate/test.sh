@@ -227,7 +227,7 @@ repo; cfg '{"ci":{"command":"true","timeout_seconds":true}}'; run; expect "bool 
 repo; rm -f "$W/child"; cfg "{\"ci\":{\"command\":\"(sleep 3; touch $W/child) & sleep 30\",\"timeout_seconds\":1}}"; run; expect "timeout with child" 2 timeout
 /bin/sleep 3; [ -e "$W/child" ] && bad "background child survived" || ok
 
-# spec-example: local-ci-gate / The check starts with default SIGINT and SIGQUIT (#545)
+# spec-example: local-ci-gate / disposition at the gate's start
 # A shell without job control starts a background job with SIGINT and SIGQUIT ignored, and an ignored signal is
 # inherited: a check that tests its own Ctrl-C handling then fails whatever the commit holds.
 TRAPS='{"ci":{"command":"bash -c \"trap \\\"exit 0\\\" INT; kill -INT \\$\\$; exit 1\" && bash -c \"trap \\\"exit 0\\\" QUIT; kill -QUIT \\$\\$; exit 1\""}}'
