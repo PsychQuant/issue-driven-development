@@ -17,6 +17,13 @@ set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/../../lib/assert-helpers.sh"
 . "$HERE/../../lib/git-fixture-helpers.sh"
+# The sandbox root goes under /tmp, whatever TMPDIR the caller has (#794). $WORK is made inside the root and holds
+# the body files this suite hands to --body-file. The helper refuses a body file under /var unless it lies below the
+# temporary directory of the helper's own process, and that directory is the /var/tmp one set below, not the
+# caller's. With the root under the caller's TMPDIR, macOS's default (/var/folders/…/T) put every body file under
+# /private/var and outside the helper's temporary directory: run-start exited 5 and 172 checks failed. Before #452
+# $WORK was /tmp/idd-er-XXXXXX for the same reason.
+TMPDIR=/tmp; export TMPDIR
 git_fixture_setup
 PLUGIN="$(cd "$HERE/../../.." && pwd)"
 HELPER="$PLUGIN/scripts/idd-edit-helper.py"

@@ -81,6 +81,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The `edit-run` suite passes under macOS's default temporary directory (#794).** With `TMPDIR` in
+  `/var/folders/…` the suite had 172 failing checks. The cause was the suite, not the helper: since #452 its work
+  directory sat under the caller's `TMPDIR`, while the suite runs the helper with a `TMPDIR` of its own under
+  `/var/tmp`. Every body file was then under `/private/var` and outside the helper's temporary directory, and
+  `--body-file` refuses such a path. The suite's sandbox root is under `/tmp` again, as its work directory was before
+  #452. The helper itself reads a body file placed in the temporary directory of its own process, also on macOS.
+
 - **Review of PR #793 (#757, #756, #784).** Test code only. The take-over scenario of close-stage fails, instead of
   going on or hanging, when `init` does not reach its pause, when the lock is not free 300 s after `init` is let go,
   or when `init` does not end. The sleep gate loads the watcher of spawn-audit without `runpy`, which rewrote
