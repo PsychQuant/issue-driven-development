@@ -50,7 +50,7 @@ grep -q 'local.json.example' "$W/err" && bad "a directory was named as the templ
 # the template is never read as configuration
 repo; mkdir -p "$R/.claude/.idd"; printf '%s' "$MARKCMD" > "$R/.claude/.idd/local.json.example"; run; expect "template is not a config" 3 not-configured; notrun "template"
 
-# spec-example: local-ci-gate / The not-configured message names an old config file that holds a command (#635)
+# spec-example: local-ci-gate / old config path
 legacy() { mkdir -p "$R/.claude"; printf '%s' "$1" > "$R/.claude/issue-driven-dev.local.json"; }
 MIGRATE="$HERE/../../migrate-idd-config.sh"
 repo; legacy '{"ci":{"command":"touch \"$MARK\" # s3cret-word"}}'; run; expect "old config only" 3 not-configured; notrun "old config only"
