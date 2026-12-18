@@ -297,6 +297,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   warning as on every Step 1.6 warning. Step 1.6 also assigns `N` from `$NUMBER` now; it was read without being
   assigned.
 
+- **`/idd-close` reads the issue type from the trusted Diagnosis, and `/idd-diagnose` reads labels and the body
+  with one table (#385).** `idd-close` branched on `type=meeting` in four places and never said where the type
+  came from; the only issue read it prescribed was the body, which the issue author can edit. After a maintainer
+  diagnosed an issue as `bug`, the author could change the body to `## Type` / `meeting`, and a later close could
+  take the meeting branch: no generic checklist gate, no `/idd-verify` pass, PR and merge-completeness gates
+  treated as not applicable. It now reads the type once for each issue, before Step 0, from the `### Type` of the
+  latest Diagnosis written by OWNER / MEMBER / COLLABORATOR (`idd_diagnosis_type`, the value `idd-plan`,
+  `idd-implement`, `idd-list` and `idd-all` already use) and prints `close type #N: TYPE=…`. Only `TYPE=meeting`
+  takes the meeting branch. A label or body that says meeting while the Diagnosis does not is reported in one line
+  and the close goes on with the generic gate; when the comments cannot be read, the close stops. **Changed
+  behaviour**: a meeting issue that was never diagnosed (a hand-written Meeting Plan only) no longer takes the
+  meeting branch; the line says that a Diagnosis recording meeting is what is missing. In `idd-diagnose` Step 1 the
+  label / body rule had three undefined inputs. `scripts/issue-labels.py type-signals --repo R --issue N` now prints
+  them as one line (`LABEL`, `BODY`, `RESOLVED`, from closed sets), using the type → label table of `resolve` read
+  the other way: `enhancement` is `feature` and `documentation` is `docs`, as a label and as a body value; a value
+  outside the table is no signal; no alias gives `meeting`; `bug` with `enhancement` is two type labels. Step 1
+  writes `### Type` by the printed `RESOLVED`, and the first word under `### Type` is one of the five types (a
+  Diagnosis that recorded `enhancement` was read as `unknown` by the gate). The body-meeting trust check of #383
+  is unchanged.
+
 - **`/idd-edit --correct` refuses a replacement whose inline formatting tags do not pair (#441).** An inline
   formatting element left open is opened again in every block after it: the maintainer measured with GitHub's
   Markdown API that `foo <s>bar` puts the headings and lists below it inside `<s>`. `compose-correction` now exits 6

@@ -9,6 +9,7 @@
 #     a body value outside the five types means, or what may be written under `### Type`.
 #
 # Part 1 runs scripts/issue-labels.py type-signals against a stub `gh` that serves issue JSON.
+# Part 2 cuts the Step 1 signal block out of idd-diagnose and runs it as written.
 # Part 3 cuts the type-read block out of idd-close and runs it as written; the stub applies the
 #        block's own jq filter to raw comment lists, so the author filter is exercised, not assumed.
 # Part 4 checks the wording at the places that branch on the type.
@@ -126,6 +127,7 @@ for typ, names in t.items():
 assert_eq "the table has the seven label names of the five rows" "7" "$(printf '%s\n' "$PAIRS" | grep -c .)"
 while read -r name typ; do
   assert_eq "label $name reads back as $typ (TYPE_LABELS, one table)" "$typ" "$(sig_of "$name" '' | sed 's/.* RESOLVED=//')"
+  assert_grep_re "idd-diagnose: the table for readers has $name in the $typ row" "^\\| \`$typ\` \\|.*\`$name\`" "$(cat "$DIAGNOSE")"
   if [ "$typ" != meeting ]; then
     assert_eq "body value $name reads back as $typ" "$typ" "$(sig_of '' "## Type\\n$name\\n" | sed 's/.* RESOLVED=//')"
     refute_grep "…and $name never yields meeting" "meeting" "$(sig_of "$name" "## Type\\n$name\\n")"
@@ -154,6 +156,49 @@ run_block() { # shell, source, NUMBER → stdout+stderr; code in $?
     env -i PATH="$TMP/bin:$PATH" HOME="$TMP" GH_LOG="$GH_LOG" FX="$FX" NUMBER="$3" GITHUB_REPO=o/r CLAUDE_PLUGIN_ROOT="$PLUGIN" bash -c "$2" 2>&1
   fi
 }
+
+echo "Part 2 — idd-diagnose Step 1: the signal block"
+SG_SRC=$(block_after_in '**Type 訊號（#385）' "$DIAGNOSE")
+assert_true "idd-diagnose: the type-signal block is extractable" "[ -n \"\$SG_SRC\" ]"
+issue 11 enhancement '## Type\nbug\n'
+issue 12 '' '## Type\nmeeting\n'
+issue 13 bug,meeting '## Type\nchore\n'
+for sh in $SHELLS; do
+  # spec-example: idd-issue-labels / Step 1 prints the signals before it writes the type
+  out=$(run_block "$sh" "$SG_SRC" 11); rc=$?
+  assert_eq "diagnose ($sh): the block prints the signal line of its issue" "0|#11 type signals: LABEL=feature LABEL_NAMES=enhancement BODY=bug DECLARES_MEETING=no RESOLVED=feature" "$rc|$out"
+  out=$(run_block "$sh" "$SG_SRC" '#11')
+  assert_grep "diagnose ($sh): an issue number written as #11 is read" "#11 type signals: LABEL=feature" "$out"
+  out=$(run_block "$sh" "$SG_SRC" 12)
+  assert_grep "diagnose ($sh): a body meeting is left to the trust check" "RESOLVED=body-meeting" "$out"
+  refute_grep "diagnose ($sh): …and is not resolved to meeting by this block" "RESOLVED=meeting" "$out"
+  out=$(run_block "$sh" "$SG_SRC" 13)
+  assert_grep "diagnose ($sh): two type labels are named, and an out-of-set body gives infer" "LABEL=conflict LABEL_NAMES=bug,meeting BODY=out-of-set DECLARES_MEETING=yes RESOLVED=infer" "$out"
+  out=$(run_block "$sh" "$SG_SRC" 404)
+  assert_grep "diagnose ($sh): an unreadable issue prints unavailable" "#404 type signals: unavailable" "$out"
+  refute_grep "diagnose ($sh): …and no RESOLVED value" "RESOLVED=" "$out"
+  out=$(run_block "$sh" "$SG_SRC" '7/../x')
+  assert_grep "diagnose ($sh): a non-numeric issue number prints unavailable" "type signals: unavailable" "$out"
+  assert_eq "diagnose ($sh): …and no request is made" "" "$(cat "$GH_LOG")"
+done
+# what may be written under `### Type`: the five values the gate reads, nothing else
+. "$PLUGIN/scripts/lib/actionability.sh"
+for t in bug feature refactor docs meeting; do
+  assert_eq "### Type '$t' is read back as $t by the gate's reader" "$t" "$(idd_diagnosis_type "## Diagnosis"$'\n\n'"### Type"$'\n'"$t"$'\n')"
+done
+for t in enhancement documentation chore; do
+  assert_eq "### Type '$t' is read as unknown — a label name is not a type" "unknown" "$(idd_diagnosis_type "## Diagnosis"$'\n\n'"### Type"$'\n'"$t"$'\n')"
+done
+assert_output_grep "idd-diagnose: ### Type starts with one of the five values" '`### Type` 那一行的開頭只能是這五個值之一' "$DIAGNOSE"
+assert_output_grep "idd-diagnose: the type labels are a closed table"          'IDD type label 是封閉列舉' "$DIAGNOSE"
+assert_output_grep "idd-diagnose: the table is the helper's, not a second copy" '這張表只有一份，在 `scripts/issue-labels.py` 的 `TYPE_LABELS`' "$DIAGNOSE"
+assert_output_grep "idd-diagnose: enhancement is named as the feature alias"    '`enhancement` → `feature`' "$DIAGNOSE"
+assert_output_grep "idd-diagnose: documentation is named as the docs alias"     '`documentation` → `docs`' "$DIAGNOSE"
+assert_output_grep "idd-diagnose: the aliases never yield meeting"              '別名永遠不會產生 `meeting`' "$DIAGNOSE"
+assert_output_grep "idd-diagnose: RESOLVED=body-meeting goes through the trust check" '`RESOLVED=body-meeting`' "$DIAGNOSE"
+assert_output_grep "idd-diagnose: unavailable stops the diagnosis"              '印出 `unavailable` 時' "$DIAGNOSE"
+# the #383 trust block is still the first block after its own heading, untouched
+assert_grep "idd-diagnose: the body-meeting trust block is still there" 'BODY_MEETING_TRUSTED=yes' "$(block_after_in '**本文 meeting 的採信條件' "$DIAGNOSE")"
 
 echo "Part 3 — idd-close: the type is read once, from the latest trusted Diagnosis"
 CT_SRC=$(block_after_in '### Step 0 之前：讀 issue type（#385）' "$CLOSE")
