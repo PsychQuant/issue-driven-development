@@ -156,9 +156,9 @@ Case A 落地時會用的 harness primitive：**`Agent(isolation:"worktree")`** 
 
 **Lock 契約**（`scripts/idd-tree-lock.sh`）：
 
-- Lock = 檔案 `.claude/.idd/tree-lock`（`set -C` atomic），記錄 holder / pid / heartbeat / epoch；透過 common Git directory 的 `info/exclude` 排除，不改 tracked `.gitignore`。
+- Lock = 檔案 `.claude/.idd/tree-lock`（`set -C` atomic），記錄 holder / pid / heartbeat / epoch / pid_start（pid 的啟動時間，#540）；透過 common Git directory 的 `info/exclude` 排除，不改 tracked `.gitignore`。
 - **Scope = cross-terminal；anchor = `$PPID`**：lock 記錄的是 **`$PPID`（harness shell，持久跨 instance 的 Bash calls、instance 結束才死）**，不是 helper 自己的 `$$`（subprocess，一返回就死 → 會讓 lock 變 no-op，#183 verify B1）。所以 isolation 對「**分開 terminal / 分開 `claude` instance**」的並行（就是 ai_martech ~3 個並行 session 的真實情境）生效。`$PPID` 唯一分不出的——**同一 instance 內** sub-agent 共用 `$PPID`——正是 already-deferred 的 Case A（見上節），刻意 out of scope。
-- **Liveness, never doneness**：acquire 撞到既有 lock 時，用 **PID liveness**（`kill -0` recorded `$PPID`）判定 holder 是否還活著——dead → 自動 reclaim、alive → exit 3。**永不**問「holder 做完沒」。PID 不可驗時（含 atomic-create 的短暫窗）用 heartbeat / mtime-TTL（`IDD_TREE_LOCK_TTL`，預設 1800s）作 backup：fresh lock 視為 held、stale 才 reclaim。
+- **Liveness, never doneness**：acquire 撞到既有 lock 時，用 **PID liveness**（`kill -0` recorded `$PPID`）判定 holder 是否還活著——dead → 自動 reclaim、alive → exit 3。PID 活著但現在的啟動時間（`ps -o lstart=`）與 lock 記的 `pid_start` 不同，表示 PID 已被別的行程重用 → 當成 stale reclaim（#540）；lock 沒有 `pid_start`（舊格式）或 `ps` 讀不到時只看 PID，照舊當成 alive。**永不**問「holder 做完沒」。PID 不可驗時（含 atomic-create 的短暫窗）用 heartbeat / mtime-TTL（`IDD_TREE_LOCK_TTL`，預設 1800s）作 backup：fresh lock 視為 held、stale 才 reclaim。
 - **Atomicity**：lock 是用 `set -C`（noclobber）原子建立的**檔案**（create + 寫 content 一步到位，無 mkdir-then-write 窗），stale reclaim 先取得 `mkdir` mutex，再檢查 liveness 並重建，避免晚到的 reclaimer 抹掉別人剛拿到的新鎖。
 - **Asymmetric**：first-comer 免費持 tree（不預測未來）；later-comer 偵測 lock 自己隔離。沒有 session 會 retroactively 搬 tree。
 - **idle ≠ done 被繞過**：later session **不等** holder 結束——它立刻隔離。Lock 只回答「此 tree 還有別的 live session 嗎」，由 liveness 回收，從不由「做完了嗎」回收（這次 ai_martech incident 的 watcher 證明 process-quiet ≠ session-done）。

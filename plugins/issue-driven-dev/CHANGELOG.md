@@ -263,6 +263,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tool would leave both alone, so the message says to copy the `ci` object by hand. The command's text is not
   printed.
 
+- **The tree lock no longer treats a reused pid as a live holder (#540).** `idd-tree-lock.sh` judged the holder
+  alive with `kill -0` alone; once the holder's session had ended and the system gave its pid to an unrelated
+  process, `acquire` returned 3 for a lock nobody held, and `idd-implement` escalated into a linked worktree where
+  a spec change cannot be written. The lock now also records `pid_start=`, the start time of the recorded pid
+  (`ps -o lstart=` with `LC_ALL=C` and `TZ=UTC0`, whitespace collapsed). A live pid whose start time differs from
+  the recorded one is stale and is reclaimed, by `acquire` and by `reclaim-stale`. When either side has no start
+  time (a lock written before this change, or `ps` failing or printing nothing) the pid alone decides, as before.
+  Change `idd-540-tree-lock-pid-reuse`.
+
 - **`/idd-edit --correct` refuses a replacement whose inline formatting tags do not pair (#441).** An inline
   formatting element left open is opened again in every block after it: the maintainer measured with GitHub's
   Markdown API that `foo <s>bar` puts the headings and lists below it inside `<s>`. `compose-correction` now exits 6
