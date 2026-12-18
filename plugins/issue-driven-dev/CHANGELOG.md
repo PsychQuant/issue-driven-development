@@ -53,6 +53,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Cloud sessions run `/idd-all` itself; `idd-online` is folded into it (#778).** `docs/idd-online/SKILL.md` (#752),
+  the separately saved cloud version, its suite `idd-online-doc` and its capability are removed. Its rules now live in
+  `/idd-all`, for cloud sessions only: the outward steps are taken without asking unless one of a closed list of seven
+  show-first conditions holds (a person who said so, a privacy doubt, an author outside OWNER/MEMBER/COLLABORATOR, a
+  `no behaviour change` declared over a skill or script, a change below `.github/`, `pr-check` answering `ask`, the
+  environment's own rule), in which case an attended run shows the whole text first and an unattended run does not
+  take the step and reports it. Every text gets a sentence-by-sentence reading and a `grep` that needs nothing
+  installed (`idd_cloud_privacy_scan` in `scripts/lib/cloud-session.sh`). A new Step 0.5 block stops a cloud run
+  without push access, with an origin that goes elsewhere, or, unattended, with a comment by an outsider or a bot; a
+  new Phase 2 block stops it at diagnosed when the premise score is 4 or more. Follow-up issues are shown before they
+  are opened (unattended: listed, not opened), and the report lists every outward action with how to undo it. Every
+  cloud push (Phase 5, and `keep-commits.sh` after an early stop) first checks origin's URLs and reads every commit the
+  branch adds, merge commits included, for a privacy line, a binary file, a submodule, an LFS pointer, a path below
+  `.github/` and an identity that is not the session's; a doubt withholds the branch until the person approves.
+  **Note for unattended cloud runs**: an issue with a bot comment now stops at the start, and a repository whose
+  commits hold paths like the temporary folder in tests withholds the push until a person looks.
+  **Local runs**: one change, judged just as right there: Phase 5's push now passes `--no-follow-tags
+  --recurse-submodules=no`, so a clone with `push.followTags` or `push.recurseSubmodules` set pushes the branch alone.
+  Everything else is cloud-only. The cloud setup script installs the plugin from the marketplace (and, when wanted,
+  Spectra's `spxa`); the plugin "idd-online" uploaded to the account can be removed once this is released. Not moved:
+  #776's sixth, blind reviewer on a second model (a change to `idd-verify`'s cloud engine), its fix-until-zero default
+  (`/idd-all` has stop modes; a cloud run counts Blocking only, as with `--review`), and its rule of not replacing
+  `## Current Status` when another heading follows it (`current_status_splice.py` is shared with local runs).
+  **Enforced where things leave (#778 fix 1, after the reviews of PR #792).** In a cloud session `gh-egress.sh` scans
+  the exact title and body it sends (exit 16) and reads the session's hold (`$HOME/.claude/.idd/cloud-hold`, exit 17):
+  a `security` hold (written by `keep-commits.sh --security yes` and by `idd-verify` before it posts) posts nothing,
+  the Verify report included; a `show-first` hold posts nothing unattended, and attended only with
+  `--shown <sha256 of the body>`. Commits leave only through the new `scripts/publish-gate.sh` (keep-commits and Phase
+  5): the hold, origin (a local path is refused), the default branch confirmed by GitHub and origin (unknown stops
+  instead of pushing), every commit from the merge-base, the pull request text; it pushes the frozen commit as
+  `SHA:refs/heads/B`, and only its exit 0 is a push. Phase 5 runs `pr-check` before the push in a cloud session.
+  `--person-approved` of keep-commits now names the commit the person saw (`yes` and any other commit do not count,
+  and it never lifts `--security yes`); a token or key in the commits is never released. `--shown` is one digest of
+  everything sent (`idd_cloud_shown_sum`: title, body, other values, NUL-joined), shared by gh-egress and the gate. The helpers count a grep failure as a doubt, read submodules from mode 160000, and accept
+  only the session's own noreply address and `noreply@github.com`. Last review round (#778 fix 2): `--security yes`
+  writes the hold before anything else; a credential the gate finds holds the session too; `--sha` must be the branch's
+  tip; labels and other values are scanned; approvals count for nothing unattended; an error of a scan is never
+  released (`doubt: error:`, gh-egress exit 12); attended, `--shown` of exactly what is sent releases a privacy line that
+  is not a credential. Phase 5 stops on any exit of `keep-commits.sh --check` but 0, locally too (it went on for codes
+  other than 3). An outward action the flow does not list is asked
+  (attended) or not done and reported under `Stopped:` (unattended); `Undo:` lists every outward action. Local runs:
+  unchanged by this round.
+
 - **A cloud run of `/idd-all` keeps its commits however it ends (#416).** A new cloud container has no local CI command, so
   the CI gate answered "not configured" and an unattended run ended without a push. In a cloud session that answer now
   means that the remote CI decides. Every other end before Phase 5 goes through one step, `scripts/keep-commits.sh`,

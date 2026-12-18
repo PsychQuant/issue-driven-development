@@ -202,7 +202,7 @@ Every GitHub call that `/idd-all #N` makes in a cloud session from its own bash 
 
 In a cloud session `/idd-all #N` SHALL behave as if `--review` was given: it pushes its branch, opens the pull request, stops at verified and says that it never merges or closes there. `close-stage.py init` SHALL record every cloud run with review on, whatever `--review` says. `close-stage.py run`, `confirm-close`, `delete-branch` and `push` SHALL exit 3 in a cloud session with the reason, before they read GitHub or write anything, and `settle-merge` SHALL do so when a result is there that may record a merge.
 
-A cloud run that ends in any way before Phase 5 pushed SHALL keep its commits with one shared step, `scripts/keep-commits.sh`: it pushes the branch of the issue and opens no pull request. It SHALL find that nothing has to be kept only when origin itself says that it has the branch at its present commit, or that the commit is in its default branch; a tracking ref is no proof, and when origin does not answer it pushes. This holds for an abort in Phase 2 or 3, a stop in Phase 4, a CI gate that did not pass in Phase 4.5, the meeting unwind with its manifest commit, and a stop of Phase 5 before its push. When a finding it stops on is a security finding, or the step is not told whether one is, it SHALL NOT push and SHALL say that the commits exist only in the container: they may hold a secret. After a security finding it SHALL record in the git configuration of the clone that the branch is withheld, and while that record is there it and Phase 5's own push SHALL refuse every push of the branch, whatever its history is by then. Only two things clear the record: the gate of the close stage answers `settled` for the present commit (clean, not degraded, nothing for a person to settle), or the person says that the commits may be published. Because a cloud verify is degraded, in a cloud session only the person clears it. Outside a cloud session the step does nothing and prints nothing.
+A cloud run that ends in any way before Phase 5 pushed SHALL keep its commits with one shared step, `scripts/keep-commits.sh`: it pushes the branch of the issue and opens no pull request. It SHALL find that nothing has to be kept only when origin itself says that it has the branch at its present commit, or that the commit is in its default branch; a tracking ref is no proof, and when origin does not answer it pushes. This holds for an abort in Phase 2 or 3, a stop in Phase 4, a CI gate that did not pass in Phase 4.5, the meeting unwind with its manifest commit, and a stop of Phase 5 before its push. When a finding it stops on is a security finding, or the step is not told whether one is, it SHALL NOT push and SHALL say that the commits exist only in the container: they may hold a secret. Before it pushes, it SHALL also pass the checks of requirement "A cloud push sends only the branch, to the repository, after every commit it adds was read"; a doubt there SHALL be withheld as a security finding is. After a security finding or such a doubt it SHALL record in the git configuration of the clone that the branch is withheld, and while that record is there it and Phase 5's own push SHALL refuse every push of the branch, whatever its history is by then. Only two things clear the record: the gate of the close stage answers `settled` for the present commit (clean, not degraded, nothing for a person to settle), or the person says that the commits may be published. Because a cloud verify is degraded, in a cloud session only the person clears it. Outside a cloud session the step does nothing and prints nothing.
 
 In a cloud session the answer 3 of the local CI gate (no command configured) SHALL be treated like 10 (remote), attended or not: the run pushes and opens its pull request, the remote CI decides, and the report says so. A new container never holds the untracked file that names the command.
 
@@ -265,26 +265,6 @@ In a cloud session the answer 3 of the local CI gate (no command configured) SHA
 - **GIVEN** the state of the row in a cloud session
 - **WHEN** the step or Phase 5 runs
 - **THEN** it ends as the row says
-
-
-<!-- @trace
-source: idd-416-fix3
-updated: 2026-12-17
-code:
-  - plugins/issue-driven-dev/references/claude-code-remote-tools.md
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/scripts/lib/gh_egress_rest.py
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/scripts/lib/gh-rest.sh
-  - plugins/issue-driven-dev/scripts/lib/gh_rest.py
-  - plugins/issue-driven-dev/scripts/keep-commits.sh
-tests:
-  - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
-  - plugins/issue-driven-dev/scripts/tests/followup-ledger/test.sh
-  - plugins/issue-driven-dev/scripts/tests/gh-egress/test.sh
-  - plugins/issue-driven-dev/scripts/tests/gh-rest/test.sh
-  - plugins/issue-driven-dev/scripts/tests/cloud-session/fake-gh.py
--->
 
 ---
 ### Requirement: What a cloud session cannot run is refused at the start
@@ -394,3 +374,282 @@ In a cloud session `idd-verify` SHALL NOT start the Codex leg, on either backend
 - **GIVEN** `skills/idd-verify/SKILL.md`
 - **WHEN** its backend resolution, its Codex step and its report rules are read
 - **THEN** the cloud signal sets `CODEX_ENABLED=false`, the engine gets that value, and the sentence above is required in the engine line and under Process Gaps
+
+---
+### Requirement: A cloud run posts and pushes without asking unless a show-first condition holds
+
+In a cloud session `/idd-all` SHALL post its comments (its own and those of the sub-skills it calls), replace the `## Current Status` block, write the dashboard, push the branch and open the pull request without asking first, and its report SHALL list each of these actions with its address and how to undo it, notifications that cannot be called back included. When a condition of the Example "when the texts are shown first" holds, the steps it holds back SHALL wait: an attended run SHALL show the person the whole text those steps would make public (for a push, the list of commits and the size of their changes, and the lines themselves when they are the reason) and SHALL go on only with their consent; an unattended run SHALL NOT take those steps and SHALL report them under `Stopped:`. Steps it does not hold back go on. The conditions are a closed list of seven; a case that only resembles one of them SHALL NOT be added. A new issue (from scratch, or a follow-up finding of Phase 4) SHALL be shown before it is opened in a cloud session; an unattended run SHALL NOT open it and SHALL list it in the report. At the start (Step 0.5) a cloud run SHALL stop before it makes anything when the session cannot push to the repository, when origin fails the check of requirement "A cloud push sends only the branch, to the repository, after every commit it adds was read", or, in an unattended run, when the issue or a comment has an author outside OWNER, MEMBER and COLLABORATOR or the authors cannot be read; an attended run SHALL say then that every text is shown first. After the actionability gate of Phase 2 routed code work, a cloud run SHALL read the premise score of the newest trusted Diagnosis and SHALL stop at diagnosed when it is 4 or more, or when the comments cannot be read. A local run SHALL do none of this.
+
+#### Scenario: an outsider commented on the issue of an unattended cloud run
+
+- **GIVEN** an unattended cloud session and issue #7 with a comment by a bot
+- **WHEN** Step 0.5 runs
+- **THEN** the run stops before it makes a branch, naming the login
+
+##### Example: when the texts are shown first
+
+| Row | Condition | What it holds back |
+| --- | --- | --- |
+| 1 | the person said in the conversation that they want to see the texts first | what they named; every post and the push when they named nothing |
+| 2 | the privacy check has a doubt | the text with the doubt; for a doubt in a commit, the push and the pull request |
+| 3 | the author of the issue or of a comment read is not OWNER, MEMBER or COLLABORATOR, or cannot be read | every post and the push |
+| 4 | a `SKILL.md`, script, hook or rule changed and `no behaviour change` is to be declared | the Implementation Complete and every later post and the push |
+| 5 | the range touches `.github/` | the push and the pull request |
+| 6 | `pr-check` returns `ask` | the push and the pull request |
+| 7 | the environment itself requires the person's consent for public content | every post and the push |
+
+##### Example: what a cloud run checks at the start
+
+| Session | Interaction | State | Step 0.5 |
+| --- | --- | --- | --- |
+| cloud | unattended | issue and comments by members, push access, origin on GitHub | goes on, prints nothing |
+| cloud | unattended | a comment by a bot (`NONE`) | exit 1, names the login |
+| cloud | attended | a comment by a bot | goes on, says that every text is shown first |
+| cloud | unattended | the comments cannot be read | exit 1 |
+| cloud | attended | no push access | exit 1, says it cannot push |
+| cloud | attended | a push URL that names another repository | exit 1 |
+| local | unattended | a comment by a bot | goes on, prints nothing |
+
+##### Example: a doubtful premise stops a cloud run after the diagnosis
+
+| Session | Premise of the newest trusted Diagnosis | Result |
+| --- | --- | --- |
+| cloud | 2 | goes on |
+| cloud | 4 | exit 1, stop at diagnosed |
+| cloud | no `### Premise` section | goes on, says there is no readable score |
+| cloud | the comments cannot be read | exit 1 |
+| local | 5 | goes on, prints nothing |
+
+No executable check: whether the agent shows the texts and asks, opens no follow-up issue and lists each action with its undo in the report is the agent's conduct under the skill's prose; the suite pins the closed list of seven in `skills/idd-all/SKILL.md` instead.
+
+---
+### Requirement: Every text a cloud run posts passes a privacy check that needs no installation
+
+Before a text is posted in a cloud session, the agent SHALL read it sentence by sentence. `gh-egress.sh` SHALL itself run `idd_cloud_privacy_scan` of `scripts/lib/cloud-session.sh`, one `grep` line that needs nothing installed, on every part its nets scan (each title and body given, also the ones `check` carries besides the last) and every other text value it would send (labels, assignees, milestone), whatever `--shown` digests, and SHALL refuse with exit 16 when it prints a line, in a public and in a private repository alike, for every verb, `check` included; a sub-skill's post goes through the same wrapper. In an attended session a line that is not a credential SHALL pass only when `--shown` names `idd_cloud_shown_sum` of exactly what is sent; a credential SHALL never pass, and an unattended session SHALL refuse every line. A grep that cannot run (exit 2) or a file that cannot be read SHALL be an error of the scan (exit 2 of the helpers), never clean and never released by `--shown`: gh-egress SHALL refuse it with exit 12. A text known to come from a private conversation, a private repository or another person's own words SHALL be a doubt (row 2 of the show-first list); no output SHALL NOT by itself mean that the text is clean. A token, a password or a private key SHALL NOT be posted, committed or pushed, whatever the answer. The helper's own pattern SHALL NOT match its own source line. Outside a cloud session the wrapper SHALL NOT run this scan.
+
+#### Scenario: a text holds a local path
+
+- **WHEN** a text holds an absolute path below `/Users/` or `/home/`
+- **THEN** the scan prints it, and the text is a doubt
+
+##### Example: what the mechanical privacy line prints
+
+| Text holds | Printed |
+| --- | --- |
+| a home path on macOS or Linux, or a temporary folder | yes |
+| a GitHub token, an API key or a bearer value | yes |
+| a URL with a user name and a password | yes |
+| an email address | yes |
+| the placeholder `/Users/<name>/` | no |
+| a path inside the repository, an issue number, an ordinary URL | no |
+| a file that cannot be read | yes (a doubt) |
+
+##### Example: a failed scan is an error that no approval releases
+
+| Case | Result |
+| --- | --- |
+| grep exits 2 (a pattern it cannot use) | an error of the scan (2), not a hit (1) |
+| a file that cannot be read | an error of the scan (2) |
+| the secret scan on a token | printed |
+| the secret scan on an email address | not printed |
+
+##### Example: what gh-egress sends in a cloud session
+
+| Session | Hold | Text | `--shown` | Exit |
+| --- | --- | --- | --- | --- |
+| cloud | none | plain words | — | 0 |
+| cloud | none | a token, an email address, a home path in a body file, a temporary path in a title | — | 16, nothing sent |
+| cloud | none | a token, with `check` | — | 16 |
+| cloud | none | a label that is an email address | — | 16 |
+| cloud | none | `check`, an email address in a title that is not the last one | — | 16 |
+| cloud, unattended | none | an email address | its digest | 16 |
+| cloud, attended | none | an email address | none | 16 |
+| cloud, attended | none | an email address | its digest | 0 |
+| cloud, attended | none | a token | its digest | 16, nothing sent |
+| local | none | an email address | — | 0 |
+| cloud, unattended | show-first | any | — | 17, names the reason |
+| cloud, attended | show-first | any | none, or the sha256 of another text | 17 |
+| cloud, attended | show-first | a body file, no title | `idd_cloud_shown_sum` of an empty title and its exact bytes | 0 |
+| cloud, attended | show-first | a title and a body file | the sha256 of the body alone | 17: the title is part of what is sent |
+| cloud, attended | show-first | a title and a body file | `idd_cloud_shown_sum` of the title and the body | 0 |
+| cloud, attended | show-first | a title, a body file and a label | `idd_cloud_shown_sum` of the title and the body only | 17 |
+| cloud, attended | security | a Verify report | its sha256 | 17, nothing sent |
+| cloud, attended | a file that cannot be read | any | — | 17 |
+| local | security | plain words | — | 0 |
+
+---
+### Requirement: A cloud push sends only the branch, to the repository, after every commit it adds was read
+
+In a cloud session every push of the run's commits (Phase 5's, and that of `scripts/keep-commits.sh` after an early stop) SHALL be made by `scripts/publish-gate.sh`, and only its exit 0 SHALL be a push; any other code SHALL leave the commits local. The gate SHALL check, in this order, and stop at the first that fails: the session's hold (a `security` hold stops whatever is approved; a `show-first` hold stops an unattended run, and an attended one unless the commit and the pull request text were approved); the branch's withheld record (only an approval of that commit releases it); origin, through `idd_cloud_origin_check`, whose every fetch and push URL, as git will use it after `insteadOf`, SHALL go to `github.com` or the session's git proxy (`127.0.0.1`, `localhost`) and end in the repository (`.git` and case ignored), a local path SHALL be refused, and its reason SHALL NOT print the URL; the default branch, confirmed by GitHub and by origin, where anything that cannot be read stops (exit 2) and no tracking ref is guessed; every commit from the merge-base of that branch and the frozen commit, through `idd_cloud_commit_doubts`; the pull request title and body, through the privacy line. The commit check SHALL read each commit against each parent, merge commits included: the messages and the added lines through the privacy line (`doubt: secret:` for a credential), and as doubts a binary file, a Git LFS pointer, a submodule (mode 160000 in the raw difference, `--submodule=short --ignore-submodules=none` where diff text is read), a path below `.github/` (read separated by NUL, so that no quoted name slips past; a list that cannot be read is a doubt), and an author or committer whose address is not exactly the session's git identity, the session's own `<id>+<login>@users.noreply.github.com`, or `noreply@github.com`; the repository's diff drivers SHALL NOT hide a line. A doubt SHALL record the branch as withheld and print its lines. `--person-approved` SHALL name the commit the person was shown, and SHALL release only that commit: a later tip is checked and shown again. A credential in the commits or in the pull request text SHALL NOT be released by any approval. `--shown` SHALL be `idd_cloud_shown_sum` of the title file and the body file, so that a doubt in the title is released only when the title was shown. In `keep-commits.sh` an approval SHALL count only when it names the present tip, and SHALL NOT lift `--security yes`. The gate SHALL push the frozen commit as `SHA:refs/heads/BRANCH`, never the moving branch, with no tag, whatever `push.followTags` says, and no submodule. Phase 5 SHALL run `pr-check` on the final title and body before the push; when it asks, an unattended run SHALL NOT push, and an attended one SHALL push only after the person agreed to that reason and that text. Outside a cloud session the gate SHALL refuse (exit 64); Phase 5's local push SHALL keep `--no-follow-tags --recurse-submodules=no`.
+
+#### Scenario: a later commit removes what an earlier one added
+
+- **WHEN** one commit adds a local path and a later commit of the same branch removes it
+- **THEN** the check names the line, since the earlier commit would be pushed too
+
+##### Example: what the commit check reads
+
+| The range adds | Doubt |
+| --- | --- |
+| a plain commit by the session's identity | no; an `identity:` line names it |
+| a line a later commit removes again | yes, the line |
+| a line only a merge commit adds | yes |
+| a message line that starts with a dash and holds a home path | yes |
+| a binary file | yes: its content is not shown |
+| a line hidden by a diff driver of the repository | yes: the driver is not used |
+| a file below `.github/` | yes: it runs in CI once pushed |
+| a gitlink (mode 160000) | yes: a submodule |
+| a commit by another email address | yes |
+| a commit by the session's own `<id>+<login>@users.noreply.github.com`, or by `noreply@github.com` | no |
+| a commit by another account's noreply address, or an address that only contains `noreply` | yes |
+| a file below `.github/` whose name git would quote | yes |
+| a file `.githubx` | no |
+
+##### Example: where a push may go
+
+| origin URL | push URL | Result |
+| --- | --- | --- |
+| `https://github.com/o/r.git` | — | goes on |
+| `https://github.com/O/R/` | — | goes on |
+| the scp form on `github.com` | — | goes on |
+| the session's proxy on `127.0.0.1`, or `localhost`, with the path `/git/o/r` | — | goes on |
+| a local path or `file://` URL | — | stops |
+| `https://gitlab.com/o/r` or `https://github.com.example/o/r` | — | stops |
+| `https://github.com/o/other` | — | stops |
+| `https://github.com/o/r` | another host, or a local path | stops |
+| `:o/r` or `o/r` | — | stops |
+| `https://github.com/o/r`, rewritten by `insteadOf` to another host | — | stops |
+
+##### Example: a doubt in the commits withholds the push
+
+| State | Result |
+| --- | --- |
+| a commit adds a home path | `keep-commits.sh` exit 3, not pushed, the line printed |
+| the same, the step again with `unverified` | exit 3, still withheld |
+| the same, Phase 5 | exit 1, not pushed, no pull request |
+| `--person-approved yes` | exit 3: an approval names a commit |
+| `--security yes` with an approval of the tip | exit 3, not pushed, the hold is `security` |
+| no security answer, an approval of another commit | exit 3, not pushed: the approval does not count |
+| the person approved this tip | pushed |
+| then Phase 5 without the approval | not pushed again: the gate asks |
+| then Phase 5 with the approval of this commit | pushed, one pull request |
+| then a commit that adds another home path, Phase 5 with the old approval | not pushed |
+| locally, `--check` | exit 0, nothing read |
+| origin names another repository | exit 3, says so; Phase 5 stops too |
+| origin cannot be read | exit 3, nothing pushed |
+| `push.followTags` set and an annotated tag on the commit | the branch is pushed, the tag is not, by the step and by Phase 5 |
+
+##### Example: what the publish gate lets out
+
+| State | Result |
+| --- | --- |
+| two commits, the gate given the first | the first is on origin, not the later tip |
+| outside a cloud session | exit 64 |
+| an orphan branch (no merge-base) holding a token | exit 2, nothing pushed; through Phase 5 too, with no pull request |
+| a token in a commit, approved | exit 3, nothing pushed |
+| the default branch cannot be confirmed | exit 2, nothing pushed |
+| a security hold, approved | exit 3, nothing pushed |
+| a show-first hold, unattended | exit 3 |
+| a show-first hold, attended, not approved | exit 3 |
+| a show-first hold, attended, this commit approved | pushed |
+| a privacy doubt in the pull request text | exit 3; `--shown` of the body alone: exit 3; `--shown` of the title and the body: allowed |
+| a privacy line in the title, `--shown` of the body alone | exit 3 |
+| `pr-check` asks (CODEOWNERS), unattended, Phase 5 | nothing pushed, no pull request |
+
+---
+### Requirement: A cloud session keeps one hold that the places of egress read
+
+A cloud session SHALL keep one hold, a file at `$IDD_CLOUD_HOLD` or else `$HOME/.claude/.idd/cloud-hold`, of kind `show-first` or `security`, which `gh-egress.sh` and `scripts/publish-gate.sh` SHALL read before anything leaves. `/idd-all` SHALL write a `show-first` hold when a condition of the show-first list holds (Step 0.5 `cloud-start` writes it for row 3 and clears an earlier run's show-first hold). A security finding SHALL write a `security` hold (`keep-commits.sh --security yes`, and `idd-verify` before it posts its report in a cloud session); then nothing of the session SHALL be posted or pushed, the Verify report included, and no flag SHALL release it; it SHALL be cleared only when the person says so. A `security` hold SHALL NOT be lowered to `show-first`, and a file that cannot be read SHALL count as `security`. What a person saw SHALL be named by one digest, `idd_cloud_shown_sum` of `scripts/lib/cloud-session.sh`: the sha256 of the sent texts joined by one NUL each, in a fixed order (gh-egress: the title, the exact body bytes, then every other text value in argument order; the publish gate: the title, then the body); a missing title is empty. Outside a cloud session the hold SHALL NOT be read.
+
+#### Scenario: a security finding during verify
+
+- **WHEN** a finding is a security vulnerability in a cloud session
+- **THEN** the hold is `security`, and gh-egress refuses the Verify report
+
+##### Example: the hold of a cloud session
+
+| Step | Kind |
+| --- | --- |
+| no file | none |
+| set show-first | show-first |
+| set security, then show-first | security |
+| clear without `security` | security (refused) |
+| clear `security` | none |
+| a file that holds something else | security |
+
+##### Example: a security finding holds every post of the session
+
+| Step | Result |
+| --- | --- |
+| `keep-commits.sh --security yes` | the hold is `security` |
+| then gh-egress posts a Verify report | exit 17, nothing posted |
+
+---
+### Requirement: The Current Status of a cloud run is replaced only where its end is known
+
+A cloud run SHALL replace the `## Current Status` block through `idd-update`, whose `current_status_splice.py` SHALL NOT change the body when a `#` or `##` heading follows the block, since the text after it may be someone else's.
+
+#### Scenario: someone wrote below the Current Status
+
+- **WHEN** a `## Other` section follows `## Current Status`
+- **THEN** the splice exits 3 and the body is not changed
+
+##### Example: the Current Status of a cloud run is replaced only where its end is known
+
+| Body | Splice |
+| --- | --- |
+| `## Current Status` at the end | replaced (exit 0) |
+| `## Other` after `## Current Status` | not changed (exit 3) |
+
+---
+### Requirement: The publish gate releases nothing it could not check, and nothing unattended
+
+In a cloud session `scripts/publish-gate.sh` SHALL stop (exit 2) when `--sha` is not the present tip of `refs/heads/BRANCH`, or the branch is not there, and SHALL still push the frozen commit as `SHA:refs/heads/BRANCH`. An error of the commit check (`doubt: error:`: a temporary directory or file that cannot be made, a git log that fails, also one a later command of a pipe would have hidden, a grep that exits 2) or of the scan of the pull request text SHALL stop it (exit 2), whatever is approved. In an unattended session `--person-approved` and `--shown` SHALL count for nothing, in the gate and in `keep-commits.sh`: what needs an approval stops there. A credential found in the commits or in the pull request text SHALL write the session's `security` hold as well as the branch's withheld record. `keep-commits.sh --security yes` SHALL write the `security` hold first, before it looks at the branch, the withheld record, an approval or whether anything is ahead of origin. Phase 5 SHALL stop on any exit of `keep-commits.sh --check` but 0, locally too.
+
+#### Scenario: an approval in an unattended session
+
+- **WHEN** the gate runs unattended with `--person-approved` naming the tip of a branch whose commits hold a home path
+- **THEN** it exits 3 and nothing is pushed
+
+##### Example: the frozen commit is the branch's tip
+
+| State | Result |
+| --- | --- |
+| `--sha` is the tip | pushed as `SHA:refs/heads/BRANCH` |
+| the branch moved past `--sha` | exit 2, nothing new pushed |
+| the branch is not there | exit 2 |
+
+##### Example: a credential the gate finds holds the session
+
+| Where | Result |
+| --- | --- |
+| a token in a commit, approved | exit 3, the hold is `security` |
+| a token in the pull request body | exit 3, the hold is `security` |
+
+##### Example: nothing is approved in an unattended session
+
+| Step | Result |
+| --- | --- |
+| the gate, a doubt in the text, `--shown` of it | exit 3 |
+| the gate, a home path in a commit, an approval of the tip | exit 3, not pushed |
+| `keep-commits.sh`, the same | exit 3, not pushed |
+
+##### Example: a failed scan is an error that no approval releases (gate)
+
+| Failure | Result |
+| --- | --- |
+| `git log --raw` fails, the tip approved | exit 2, `doubt: error:`, not pushed |
+| the authors' `git log` fails | exit 2, not pushed |
+
+##### Example: a security finding holds the session before anything else
+
+| `keep-commits.sh --security yes` | Hold |
+| --- | --- |
+| the branch is already on origin at its tip | `security` (the step ends with exit 0) |
+| the branch is not there | `security` |
+
+##### Example: Phase 5 stops on any answer of the withheld check but 0
+
+| `keep-commits.sh --check` exits | Phase 5 |
+| --- | --- |
+| 2 | stops: nothing pushed, no pull request |

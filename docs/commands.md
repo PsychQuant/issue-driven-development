@@ -551,7 +551,7 @@ In cluster mode the gate runs for each issue. A `meeting` issue is refused with 
 
 **Goal**: Run the entire pipeline (issue → diagnose → plan-or-direct → implement → verify) in one call. Resolves a `(path, interaction)` tuple from `pr_policy` so the same `pr_policy:never` user gets `(direct-commit, attended)` (HITL — sub-skills are free to AskUserQuestion) and `pr_policy:always` user gets `(PR, unattended)` (automation-friendly; sub-skills suppress AskUserQuestion). When the verify gate reports clean and the merge guardrails pass, it merges the PR (PR mode) or pushes to the default branch (direct-commit mode) and runs `/idd-close` itself, then reports `Done:` and `Undo:` (#392). After it merged the PR it also deletes the run's branch, on the remote and in the clone, each only while its tip is the PR's head commit (the remote one also only while no other open PR uses it); when the local branch is deleted, the clone is on the default branch afterwards; `--keep-branch`, or `"merged_branch": "keep"` in the IDD config, keeps the branch (#644). Otherwise it stops at `verified` and reports `Stopped:`.
 
-**In a cloud session that cannot load the plugin**: [`docs/idd-online/SKILL.md`](idd-online/SKILL.md) is one file to save as your own skill. It runs `/idd-all #N --pr --review` with REST calls only, and posts the comments and opens the pull request without asking first, unless one of the seven conditions it lists holds (#752).
+**In a cloud session**: cloud sessions run `/idd-all` itself, from the plugin the setup script installs; it ends at `verified` with a pull request, and asks first only for the conditions it lists (#416, #778).
 
 **Syntax**: `/idd-all [#N | 'issue description' | rest] [--pr | --no-pr] [--review] [--keep-branch] [--cwd ...]`
 
