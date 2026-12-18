@@ -4242,4 +4242,4 @@ git -C "$R" checkout -q main; git -C "$R" merge -q --squash feat >/dev/null 2>&1
 git -C "$R" checkout -q feat; git -C "$R" merge -q --no-edit main >/dev/null 2>&1; printf 'w\n' > "$R/w254"; git -C "$R" add -A; git -C "$R" commit -qm c2
 assert_exit "fixture-254 a merge spanning main's separate delete and add -> exit 4" "4 moved" "$(rc_why "$R" feat main)"; rm -rf "$R"
 
-print_summary
+print_summary "merge-completeness"

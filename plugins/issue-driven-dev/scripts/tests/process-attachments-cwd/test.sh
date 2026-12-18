@@ -113,9 +113,11 @@ assert_eq "--cwd with no value → exit 2" 2 "$RC"
 run_from "$W/session" verify 7 --cwd ""
 assert_eq "--cwd with an empty value → exit 2" 2 "$RC"
 
-# a relative --cwd is taken from where the caller stands
+# a relative --cwd is taken from where the caller stands. Exit 0 alone does not show it: a helper that
+# ignored --cwd would find no manifest in $W, skip, and exit 0 as well (#784)
 run_from "$W" verify 7 --cwd target --repo octo/target
 assert_eq "relative --cwd → exit 0" 0 "$RC"
+assert_output_grep "relative --cwd: …and the target's files were checked" 'All attachments present for #7' "$W/out"
 
 # ── the four skills pass their resolved values ───────────────────────────────
 for pair in "idd-diagnose:download" "idd-implement:check" "idd-verify:check" "idd-close:verify"; do
@@ -141,6 +143,7 @@ assert_output_grep "…and reports the files present" 'All attachments present f
 rc=$( cd "$W/target" && PATH="$W/bin:$PATH" CLAUDE_PLUGIN_ROOT="$PLUGIN" NUMBER=7 GITHUB_REPO=octo/target \
         bash "$W/verify.sh" > "$W/out" 2>&1; echo $? )
 assert_eq "idd-close Step 1.4 without \$CWD: the current directory is used → exit 0" 0 "$rc"
+assert_output_grep "…and reports the files present there (a skip for no manifest exits 0 too, #784)" 'All attachments present for #7' "$W/out"
 
 # the convention says so where the --cwd rule is written down
 assert_output_grep "cross-repo-cwd.md: helper scripts are outside the substitution rule" \

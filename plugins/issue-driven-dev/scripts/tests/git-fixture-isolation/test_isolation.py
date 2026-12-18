@@ -87,22 +87,45 @@ def python_inits(code):
     return found
 
 
+def summary_label(suite):
+    """The label of the suite's own summary, read from its test.sh: the argument of its last top-level print_summary
+    (`─── <label> ───`), or the name in front of `: $PASS passed, $FAIL failed` for a suite that prints its own line.
+    None when the file shows neither."""
+    label = None
+    for line in suite.read_text().splitlines():
+        m = re.match(r"print_summary(?:\s+(\"[^\"]*\"|'[^']*'|\S+))?\s*$", line)
+        if m:
+            label = (m.group(1) or "Summary").strip("\"'")
+            continue
+        m = re.match(r'echo "([\w -]+): \$PASS passed, \$FAIL failed"\s*$', line)
+        if m:
+            label = m.group(1)
+    return label
+
+
 def missing_end(suite, said):
     """What shows that a run did not get to its end, or None. An exit code of 0 is no proof: a suite that stops half
-    way with `exit 0` has it too. The last lines must be a summary with checks in it and no failure."""
+    way with `exit 0` has it too. The last lines must be a summary with checks in it and no failure, and it must be
+    the summary of this suite (#784): a suite that runs another one and stops right after it ends with the summary
+    of the other."""
     end = "\n".join([line for line in said.splitlines() if line.strip()][-4:])
     runner = suite.parent / "run_parallel.py"
     if runner.exists():
-        m = re.search(r"^─── [\w-]+ \((\d+) (?:scenarios|blocks)\b[^\n]*\nPASS: ([1-9]\d*)\nFAIL: 0$", end, re.M)
+        m = re.search(r"^─── ([\w-]+) \((\d+) (?:scenarios|blocks)\b[^\n]*\nPASS: ([1-9]\d*)\nFAIL: 0$", end, re.M)
         want = block_count(suite)
         if not m:
             return "no summary of the runner at the end"
-        return None if int(m.group(1)) == want else f"the runner ran {m.group(1)} of {want} blocks"
-    if re.search(r"^─── [^\n]+ ───\nPASS: [1-9]\d*\nFAIL: 0$", end, re.M):
+        if m.group(1) != suite.parent.name:
+            return f"the summary at the end is the one of {m.group(1)}, not of {suite.parent.name}"
+        return None if int(m.group(2)) == want else f"the runner ran {m.group(2)} of {want} blocks"
+    label = summary_label(suite)
+    if label is None:
+        return "the suite's test.sh shows no summary of its own, so its end cannot be recognized"
+    if re.search(r"^─── " + re.escape(label) + r" ───\nPASS: [1-9]\d*\nFAIL: 0$", end, re.M):
         return None
-    if re.search(r"^[\w -]+: [1-9]\d* passed, 0 failed$", end, re.M):   # the suites with a summary line of their own
+    if re.search(r"^" + re.escape(label) + r": [1-9]\d* passed, 0 failed$", end, re.M):   # a summary line of its own
         return None
-    return "no summary at the end"
+    return f"no summary of {label!r} at the end"
 
 
 def block_count(suite):
@@ -581,11 +604,17 @@ export IDD_452_HOOK_ACTIVE=1
         plain, parallel = tests / "doc-sync-sweep/test.sh", [tests / "close-stage/test.sh", tests / "rest-queue/test.sh"]
         whole = "  ✓ a\n\n─── doc-sync-sweep ───\nPASS: 25\nFAIL: 0\n"
         self.assertIsNone(missing_end(plain, whole))
-        self.assertIsNone(missing_end(plain, "x\nResults: 50 passed, 0 failed\nALL GREEN\n"))
-        self.assertIsNone(missing_end(plain, "idd-ci-gate: 83 passed, 0 failed\n"))
+        self.assertIsNone(missing_end(tests / "idd-worktree/test.sh", "x\nResults: 50 passed, 0 failed\nALL GREEN\n"))
+        self.assertIsNone(missing_end(tests / "idd-ci-gate/test.sh", "idd-ci-gate: 83 passed, 0 failed\n"))
         for said in ("", "  ✓ a\n", whole.replace("25", "0"), whole.replace("FAIL: 0", "FAIL: 1"),
                      whole + "  ✓ b\n  ✓ c\n  ✓ d\n  ✓ e\n", "Results: 0 passed, 0 failed\n"):
             self.assertIsNotNone(missing_end(plain, said), said)
+        # #784: the summary at the end must be this suite's. A suite that runs another one and stops right after it
+        # ends with the other suite's summary, and that is not its own end.
+        for said in ("─── edit-run ───\nPASS: 25\nFAIL: 0\n", "─── Summary ───\nPASS: 25\nFAIL: 0\n",
+                     "Results: 50 passed, 0 failed\nALL GREEN\n", "idd-ci-gate: 83 passed, 0 failed\n"):
+            self.assertIsNotNone(missing_end(plain, said), said)
+        self.assertIsNotNone(missing_end(tests / "idd-ci-gate/test.sh", "x: 83 passed, 0 failed\n"))
         for suite in parallel:
             blocks = block_count(suite)
             self.assertGreater(blocks, 20)
@@ -593,6 +622,22 @@ export IDD_452_HOOK_ACTIVE=1
             self.assertIsNone(missing_end(suite, end.format(suite.parent.name, blocks)))
             self.assertIsNotNone(missing_end(suite, end.format(suite.parent.name, blocks - 1)))
             self.assertIsNotNone(missing_end(suite, "─── block ───\nPASS: 9\nFAIL: 0\n"))
+            other = "rest-queue" if suite.parent.name == "close-stage" else "close-stage"
+            self.assertIsNotNone(missing_end(suite, end.format(other, blocks)))
+
+    def test_every_fixture_suite_has_a_summary_of_its_own(self):
+        """missing_end needs each suite's summary to be its own: a label no other fixture suite ends with, and not the
+        generic one that print_summary uses without an argument (#784)."""
+        labels = {}
+        for suite in fixture_suites():
+            if (suite.parent / "run_parallel.py").exists():
+                continue
+            label = summary_label(suite)
+            with self.subTest(suite=suite.parent.name):
+                self.assertIsNotNone(label, "no print_summary and no summary line of its own")
+                self.assertNotIn(label, ("Summary", "block"), "the generic label of print_summary")
+            labels.setdefault(label, []).append(suite.parent.name)
+        self.assertEqual({}, {k: v for k, v in labels.items() if len(v) > 1}, "suites that end with the same summary")
 
     # ── every suite, each under a disposable caller of its own ──
 

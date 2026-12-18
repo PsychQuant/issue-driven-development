@@ -92,4 +92,37 @@ else
   pass "no helper pipes a haystack into grep -q"
 fi
 
+# 9. #784: a search that could not run is a failure for every helper, never a pass.
+#    Two stand-ins for grep, each in a child shell that sources the helpers:
+#      silent — prints nothing and exits 1: what a caller sees when bash cannot create the
+#               here-string's temporary file (grep never runs, the status is 1, as for "no match")
+#      broken — prints a message and exits 2: grep's own read error
+#    The child prints its PASS/FAIL counters; every helper must count a failure.
+mkdir -p "$WORK/silent" "$WORK/broken"
+printf '#!/bin/sh\nexit 1\n' > "$WORK/silent/grep"
+printf '#!/bin/sh\necho "grep: read error" >&2\nexit 2\n' > "$WORK/broken/grep"
+/bin/chmod u+x "$WORK/silent/grep" "$WORK/broken/grep"
+printf 'some text\n' > "$WORK/hay.txt"
+cat > "$WORK/cannot.sh" <<'CANNOT'
+set -u
+. "$1"
+PATH="$2:$PATH"
+"$3" "probe" "needle" "$4" >/dev/null 2>&1
+printf 'PASS=%s FAIL=%s\n' "$PASS" "$FAIL"
+CANNOT
+cannot() { bash "$WORK/cannot.sh" "$HERE/../../lib/assert-helpers.sh" "$@" 2>/dev/null; }
+for kind in silent broken; do
+  for helper in assert_grep refute_grep assert_grep_re refute_grep_re; do
+    assert_eq "$kind grep: $helper fails when the search could not run" "PASS=0 FAIL=1" "$(cannot "$WORK/$kind" "$helper" 'a haystack')"
+  done
+  for helper in assert_output_grep refute_output_grep; do
+    assert_eq "$kind grep: $helper fails when the search could not run" "PASS=0 FAIL=1" "$(cannot "$WORK/$kind" "$helper" "$WORK/hay.txt")"
+  done
+done
+# …and with the real grep the same helpers still answer both ways
+assert_eq "real grep: refute_grep passes on an absent needle" "PASS=1 FAIL=0" "$(cannot /nonexistent refute_grep 'a haystack')"
+assert_eq "real grep: refute_grep fails on a present needle" "PASS=0 FAIL=1" "$(cannot /nonexistent refute_grep 'the needle')"
+assert_eq "real grep: refute_output_grep passes on an absent needle" "PASS=1 FAIL=0" "$(cannot /nonexistent refute_output_grep "$WORK/hay.txt")"
+assert_eq "real grep: assert_output_grep fails on an absent needle" "PASS=0 FAIL=1" "$(cannot /nonexistent assert_output_grep "$WORK/hay.txt")"
+
 print_summary "assert-helpers"

@@ -757,4 +757,4 @@ cd /; rm -rf "$W"
 unset GH_STUB_LOG
 
 rm -rf "$STUB"
-print_summary
+print_summary "process-attachments"

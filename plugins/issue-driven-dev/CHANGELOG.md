@@ -81,6 +81,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Checks that passed without having looked (#784).** Test code only; no script a skill runs changed.
+  - `assert-helpers.sh`: `refute_grep`, `refute_grep_re` and `refute_output_grep` passed when the search could not run:
+    a here-string bash could not create gives status 1 like "no match", and grep's read error (status 2) was read the
+    same way. Every grep helper now decides on the count `grep -c` prints; a search that printed no count fails.
+  - `run-all-tests-self`: the check that no `sleep` is left counted 0 when `ps` failed. It now says `ps failed`, and
+    a running `sleep` is counted as 1 first.
+  - `ic-r011-unattended-wording`: the scan let any sentence with the word "bypass" through, and read a file it could
+    not read as one without the sentence. It now needs `AI_LOW_BAR_ISSUE_FILING=false` in the sentence (one warning
+    sentence of `idd-diagnose` is listed word for word), and a read error fails the scan. `skill-positional-params`:
+    the same for its scan of `$<digit>`.
+  - `process-attachments-cwd`: two checks passed on exit 0 alone, which is also the exit of "no manifest, skipped".
+    They now check that the files were found.
+  - `git-fixture-isolation`: the check that a suite ran to its end accepted any summary at the end. It now wants the
+    suite's own (the label of its `print_summary`, the name of a parallel runner), and every fixture suite has a label
+    no other one has (`idd-tree-lock`, `merge-completeness` and `process-attachments` used the generic `Summary`).
 - **`gh-egress.sh`, found in the review of #416.** Several of these were there before #416.
   - A login directly after a CJK letter (`請@name`) passed the mention gate in a UTF-8 locale. The gate now gives the same
     answer in every locale.
