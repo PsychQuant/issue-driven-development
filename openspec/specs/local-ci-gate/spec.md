@@ -514,7 +514,7 @@ tests:
 ---
 ### Requirement: The gate stores its result beside the run state
 
-When a run of the gate has ended with pass, fail or timeout and its verdict stands (the config did not change during the run), the gate SHALL write that result to `<work tree of --cwd>/.claude/.idd/state/idd-ci-gate-<full commit sha>.json`: the commit, the sha256 of the command in hex, the result, and the start and end times in UTC. The file SHALL NOT hold the command or its output. The gate SHALL write it only when `.claude`, `.claude/.idd` and `.claude/.idd/state` already exist there as real directories of the current user, none of them a symbolic link, and only when `git check-ignore` reports that git ignores the file there (an untracked result would show in `git status` and stop a later run that needs a clean working tree); it SHALL NOT create any of them, and SHALL NOT take the location from an argument. A later run for the same commit SHALL replace the file. A failure to write SHALL NOT change the gate's result or exit code. `status` SHALL NOT write it.
+When a run of the gate has ended with pass, fail or timeout and its verdict stands (the config did not change during the run), the gate SHALL write that result to `<work tree of --cwd>/.claude/.idd/state/idd-ci-gate-<full commit sha>.json`: the commit, the sha256 of the command in hex, the result, the start and end times in UTC, and `run_ids`: the `run_id` of every run state (`idd-all-run-<N>.json`) that was in that directory when the command started, read then and not when it ended (an empty list when there was none). The file SHALL NOT hold the command or its output. The gate SHALL write it only when `.claude`, `.claude/.idd` and `.claude/.idd/state` already exist there as real directories of the current user, none of them a symbolic link, and only when `git check-ignore` reports that git ignores the file there (an untracked result would show in `git status` and stop a later run that needs a clean working tree); it SHALL NOT create any of them, and SHALL NOT take the location from an argument. A later run for the same commit SHALL replace the file. A failure to write SHALL NOT change the gate's result or exit code. `status` SHALL NOT write it.
 
 #### Scenario: A pass is stored where the run state lives
 
@@ -531,6 +531,7 @@ When a run of the gate has ended with pass, fail or timeout and its verdict stan
 | `.claude/.idd/state` | Run ends with | Stored |
 | -------------------- | ------------- | ------ |
 | a directory | pass | a file with result `pass` |
+| a directory whose run state is replaced by another run's while the command runs | pass | a file whose `run_ids` holds the id from before the command started, not the new one |
 | a directory | fail | a file with result `fail` |
 | a directory, an earlier file for the commit | pass | the file is replaced |
 | absent | pass | nothing, and the directory is not made |
@@ -540,15 +541,17 @@ When a run of the gate has ended with pass, fail or timeout and its verdict stan
 
 
 <!-- @trace
-source: idd-659-fix2
+source: idd-659-fix3
 updated: 2026-12-19
 code:
   - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
   - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/references/working-tree-writers.md
   - plugins/issue-driven-dev/CHANGELOG.md
   - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/scripts/lib/ghread.py
 tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
   - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh
 -->
 
@@ -557,9 +560,9 @@ tests:
 
 Before it would run the gate for the CI guardrail, the close stage (`close-stage.py run`, on the PR path and on the direct-commit path) SHALL look for the stored result of the commit it is about to merge or push in its own run-state directory, and SHALL treat it as the gate exiting 0, without running the gate, only when every one of these holds (a closed list; nothing else counts):
 
-1. the file is a regular file, not a symbolic link, under the name `idd-ci-gate-<sha>.json` in the directory that this run's state recorded as `ci_results` when `close-stage.py init` wrote it, and that directory is the run-state directory of the clone the close stage runs in — no path is given to the close stage, and a run state without `ci_results` accepts nothing;
+1. the file is a regular file, not a symbolic link, under the name `idd-ci-gate-<sha>.json` in the directory that this run's state recorded as `ci_results` when `close-stage.py init` wrote it, and that directory is the run-state directory of the clone the close stage runs in, and `.claude`, `.claude/.idd` and `.claude/.idd/state` there are each a real directory of the current user and not a symbolic link (the check the gate makes before it writes) — no path is given to the close stage, and a run state without `ci_results` accepts nothing;
 2. its `commit` equals the sha about to be merged or pushed;
-3. its `result` is `pass`;
+3. its `result` is `pass`, and its `run_ids` holds the `run_id` of this run's state (a check that an earlier run started and that ends after this run began is not this run's; a result without `run_ids`, or a run state without `run_id`, accepts nothing);
 4. its end time is not before this run began and not ahead of the clock;
 5. its `command_sha256` equals the `COMMAND_SHA256` that `idd-ci-gate.sh status` prints now with exit 0.
 
@@ -587,17 +590,24 @@ In every other case, including a file that cannot be read or parsed and a `statu
 | pass, end time in the future | exit 0 | runs the gate |
 | not JSON, or not an object | exit 0 | runs the gate |
 | a symbolic link to a matching file | exit 0 | runs the gate |
+| pass, matching, in a state directory that is a symbolic link, or under a `.claude/.idd` that is one | (not asked) | runs the gate |
+| pass, matching, but `run_ids` names another run only, or is empty or absent | (not asked) | runs the gate |
 | pass, matching | exit 3 or 10 | runs the gate |
 | pass, matching | exit 0 without a hash | runs the gate |
 | absent | (not asked) | runs the gate |
 | pass, matching, but the run state records no `ci_results`, or another directory | (not asked) | runs the gate |
 
 <!-- @trace
-source: idd-659-fix1
-updated: 2026-12-18
+source: idd-659-fix3
+updated: 2026-12-19
 code:
+  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
   - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/references/config-protocol.md
   - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/scripts/lib/ghread.py
 tests:
   - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh
 -->

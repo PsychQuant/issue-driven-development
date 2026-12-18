@@ -150,6 +150,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A stored CI pass is accepted only by the run whose check produced it, and only through real directories
+  (#659).** The close stage accepted any stored pass for the commit and command that ended after the run began. A
+  check that an earlier run had started, still going when a new run began, would have been accepted by the new run.
+  The gate now reads the run ids of the run states in the state directory when the check starts and stores them
+  with the result; the close stage accepts a result only when it carries its own run's id. The reader also checks
+  `.claude`, `.claude/.idd` and `.claude/.idd/state` the way the writer does (a real directory of the user, not a
+  link), where it only refused a result file that was itself a link (review of PR #810).
+
 - **The CI gate stores its result only where git ignores it (#659).** Nothing guarantees that a repository ignores
   `.claude/.idd/state/`. In one that does not, the result file the gate leaves there would outlive the run state,
   show as an untracked file, and stop the next PR-mode run at "the working tree must be clean". The gate now asks

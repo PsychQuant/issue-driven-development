@@ -12,6 +12,7 @@ import calendar
 import json
 import os
 import re
+import stat
 import subprocess
 import time
 
@@ -245,20 +246,34 @@ def connection(obj, name, since, field, what):
 CI_STORED_SKEW = 300    # seconds a stored end time may lie ahead of this clock
 
 
-def stored_ci_pass(state_dir, cwd, sha, since):
+def stored_ci_pass(state_dir, cwd, sha, since, run_id):
     """#659: whether the gate itself left a pass for this commit and for the command it would run now, since this run
     began. The gate writes that file beside the run state when it ends (idd-ci-gate.sh store_result); no path is
     taken from the caller. All of these must hold (a closed list), and anything unreadable or in doubt is "no", after
-    which the gate runs as before: the file is a regular file reached through no link; it names this commit; its
-    result is pass; its end time is not before `since` and not in the future; and its command hash is the one the
-    gate's `status` prints now."""
+    which the gate runs as before: the file is a regular file reached through no link — the directory is
+    <cwd>/.claude/.idd/state and each of its three parts is a real directory of this user, as the writer requires;
+    it names this commit; its result is pass; the run ids it carries (the runs whose state was there when the check
+    started) include `run_id`, this run's — a check an earlier run started, ending after this run began, is not this
+    run's; its end time is not before `since` and not in the future; and its command hash is the one the gate's
+    `status` prints now."""
     path = os.path.join(state_dir, f"idd-ci-gate-{sha}.json")
     try:
-        if os.path.islink(path) or not os.path.isfile(path):
+        if not isinstance(run_id, str) or not run_id:
+            return False
+        current = os.path.realpath(cwd)
+        for part in (".claude", ".idd", "state"):
+            current = os.path.join(current, part)
+            st = os.lstat(current)
+            if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+                return False
+        if current != state_dir or os.path.islink(path) or not os.path.isfile(path):
             return False
         with open(path, encoding="utf-8") as fh:
             data = json.loads(fh.read(65536))
         if not isinstance(data, dict) or data.get("commit") != sha or data.get("result") != "pass":
+            return False
+        runs = data.get("run_ids")
+        if not isinstance(runs, list) or run_id not in runs:
             return False
         digest = data.get("command_sha256")
         if not isinstance(digest, str) or not re.match(r"^[0-9a-f]{64}$", digest):

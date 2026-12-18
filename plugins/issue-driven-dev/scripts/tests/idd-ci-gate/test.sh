@@ -319,17 +319,40 @@ OUT=$(bash "$GATE" nonsense --cwd "$R" 2>"$W/err"); RC=$?; expect "unknown subco
 
 # spec-example: local-ci-gate / what is stored
 stored() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2],""))' "$R/.claude/.idd/state/idd-ci-gate-$SHA.json" "$1" 2>/dev/null; }
-repo; cfg '{"ci":{"command":"true"}}'; mkdir -p "$R/.claude/.idd/state"; run; expect "stored: pass" 0 pass
+runstate() { printf '{"run_id":"%s"}' "$1" > "$R/.claude/.idd/state/idd-all-run-7.json"; }   # what close-stage.py init leaves, as far as the gate reads it
+repo; cfg '{"ci":{"command":"true"}}'; mkdir -p "$R/.claude/.idd/state"; runstate run-aaaa; run; expect "stored: pass" 0 pass
 [ "$(stored result)" = pass ] && [ "$(stored commit)" = "$SHA" ] && ok || bad "stored pass: result=$(stored result) commit=$(stored commit)"
 status; [ -n "$(field COMMAND_SHA256)" ] && [ "$(stored command_sha256)" = "$(field COMMAND_SHA256)" ] && ok || bad "stored hash is not the one status prints"
 stored ended_utc | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' && ok || bad "stored end time: $(stored ended_utc)"
 [ -z "$(git -C "$R" status --porcelain)" ] && ok || bad "the stored result shows in git status"
 { [ -f "$R/.claude/.idd/state/idd-ci-gate-$SHA.json" ] && ! grep -q 'true' "$R/.claude/.idd/state/idd-ci-gate-$SHA.json"; } && ok || bad "the stored result is missing or holds the command"
 # the close stage's reader (lib/ghread.py stored_ci_pass) accepts what the real gate wrote, and asks the real status
-accepts() { python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from ghread import stored_ci_pass; print(stored_ci_pass(sys.argv[2] + "/.claude/.idd/state", sys.argv[2], sys.argv[3], int(sys.argv[4])))' "$HERE/../../lib" "$R" "$SHA" "$1" 2>&1; }
+accepts() { # since [run id] — the reader is given this run's id, as the close stage gives it
+  python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from ghread import stored_ci_pass; print(stored_ci_pass(sys.argv[2] + "/.claude/.idd/state", sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5]))' "$HERE/../../lib" "$R" "$SHA" "$1" "${2-run-aaaa}" 2>&1; }
 [ "$(accepts 0)" = True ] && ok || bad "the close stage's reader does not accept the gate's own pass: $(accepts 0)"
 [ "$(accepts 4102444800)" = False ] && ok || bad "a pass from before the run began is accepted"
+# the result belongs to the runs whose state was there when the check STARTED (review of PR #810): a check that an
+# earlier run started and that ends after a new run began is not the new run's
+[ "$(stored run_ids)" = "['run-aaaa']" ] && ok || bad "the stored result does not name the run it was started under: $(stored run_ids)"
+[ "$(accepts 0 run-bbbb)" = False ] && ok || bad "a pass that another run's check produced is accepted"
+[ "$(accepts 0 '')" = False ] && ok || bad "a pass is accepted for a run without an id"
+# the reader goes through no link on the way to the file, as the writer does (review of PR #810)
+mv "$R/.claude/.idd/state" "$W/state-moved$n"; ln -s "$W/state-moved$n" "$R/.claude/.idd/state"
+[ "$(accepts 0)" = False ] && ok || bad "a pass behind a linked state directory is accepted"
+rm "$R/.claude/.idd/state"; mv "$W/state-moved$n" "$R/.claude/.idd/state"; [ "$(accepts 0)" = True ] && ok || bad "fixture: the pass is not accepted after the directory is put back"
+mv "$R/.claude/.idd" "$W/idd-moved$n"; ln -s "$W/idd-moved$n" "$R/.claude/.idd"
+[ "$(accepts 0)" = False ] && ok || bad "a pass behind a linked .claude/.idd is accepted"
+rm "$R/.claude/.idd"; mv "$W/idd-moved$n" "$R/.claude/.idd"
 cfg '{"ci":{"command":"true # changed"}}'; [ "$(accepts 0)" = False ] && ok || bad "a pass of another command is accepted"
+# a check that was running when a new run replaced the run state stores the id it started under, not the new one
+repo; mkdir -p "$R/.claude/.idd/state"; runstate run-old
+printf '{"run_id":"run-new"}' > "$W/newstate$n"; cfg "{\"ci\":{\"command\":\"cp $W/newstate$n $R/.claude/.idd/state/idd-all-run-7.json\"}}"; run; expect "stored: the run state is replaced while the check runs" 0 pass
+[ "$(stored run_ids)" = "['run-old']" ] && ok || bad "the result names a run that began after its check started: $(stored run_ids)"
+[ "$(accepts 0 run-new)" = False ] && ok || bad "the new run accepts the pass of the earlier run's check"
+# no run state: nothing names a run, and no run accepts the result
+repo; cfg '{"ci":{"command":"true"}}'; mkdir -p "$R/.claude/.idd/state"; run; expect "stored: no run state" 0 pass
+[ "$(stored run_ids)" = "[]" ] && ok || bad "a result without a run state names runs: $(stored run_ids)"
+[ "$(accepts 0)" = False ] && ok || bad "a pass that names no run is accepted"
 repo; cfg '{"ci":{"command":"false"}}'; mkdir -p "$R/.claude/.idd/state"; run; expect "stored: fail" 1 fail
 [ "$(stored result)" = fail ] && ok || bad "stored fail: result=$(stored result)"
 # a later run for the same commit replaces the earlier answer

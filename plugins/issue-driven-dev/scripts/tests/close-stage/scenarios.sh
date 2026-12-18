@@ -544,13 +544,16 @@ for rc in 1 2 3 4 7; do
   assert_eq "local CI gate exits $rc: the remote checks are not read" "0" "$(calls_with '"pr", "checks"')"
 done
 # spec-example: local-ci-gate / stored result and what the close stage does
-stored_ci() { # commit result command-hash [ended-utc] → the file the gate leaves beside the run state; the gate now runs the command whose hash is aaa…
+stored_ci() { # commit result command-hash [ended-utc] [run id | this | none] → the file the gate leaves beside the run state; the gate now runs the command whose hash is aaa…
   python3 -c '
-import json, sys, time
-path, commit, result, digest, ended = sys.argv[1:6]
+import json, os, sys, time
+path, commit, result, digest, ended, run = sys.argv[1:7]
 ended = ended or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-json.dump({"commit": commit, "command_sha256": digest, "result": result, "started_utc": ended, "ended_utc": ended}, open(path, "w"))
-' "$C/.claude/.idd/state/idd-ci-gate-$SHA.json" "$1" "$2" "$3" "${4:-}"
+if run == "this":   # the id of the run whose state init wrote, as the gate reads it when the check starts
+    run = json.load(open(os.path.join(os.path.dirname(path), "idd-all-run-7.json")))["run_id"]
+json.dump({"commit": commit, "command_sha256": digest, "result": result, "started_utc": ended, "ended_utc": ended,
+           "run_ids": [] if run == "none" else [run]}, open(path, "w"))
+' "$C/.claude/.idd/state/idd-ci-gate-$SHA.json" "$1" "$2" "$3" "${4:-}" "${5:-this}"
   echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa > "$S/gh/ci-gate.hash"
 }
 gate_runs() { calls_with '"ci-gate", "run"'; }
@@ -591,6 +594,10 @@ import json, sys
 st = json.load(open(sys.argv[1])); st["ci_results"] = "/tmp"; json.dump(st, open(sys.argv[1], "w"))
 ' "$C/.claude/.idd/state/idd-all-run-$N.json"; run_stage
 merged_case "a run state that records another place"; assert_eq "another place: the gate runs" "1" "$(gate_runs)"
+pr_scenario ci-stored-other-run; ci_gate 0; stored_ci "$SHA" pass aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "" 0123456789abcdef; run_stage
+merged_case "a stored pass of a check that another run started"; assert_eq "another run's check: the gate runs" "1" "$(gate_runs)"
+pr_scenario ci-stored-no-run; ci_gate 0; stored_ci "$SHA" pass aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "" none; run_stage
+merged_case "a stored pass that names no run"; assert_eq "no run named: the gate runs" "1" "$(gate_runs)"
 pr_scenario ci-stored-list; ci_gate 0; stored_ci "$SHA" pass aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; echo '["pass"]' > "$C/.claude/.idd/state/idd-ci-gate-$SHA.json"; run_stage
 merged_case "a stored result that is not an object"; assert_eq "not an object: the gate runs" "1" "$(gate_runs)"
 pr_scenario ci-remote-fail; ci_gate 10; echo '[{"name": "test", "bucket": "fail", "event": "pull_request"}]' > "$S/gh/checks-1.json"; run_stage

@@ -1590,10 +1590,10 @@ def ci_guardrail(cwd, sha, st):
     state recorded at init and is this clone's state directory; a run state without it (written before #659) accepts
     nothing."""
     try:
-        where, since = st.get("ci_results"), parse_iso(st["created_at"])
+        where, since, run_id = st.get("ci_results"), parse_iso(st["created_at"]), st.get("run_id")
     except (KeyError, ValueError, TypeError):
         where = None
-    if where and where == state_dir(cwd) and stored_ci_pass(where, cwd, sha, since):
+    if where and where == state_dir(cwd) and stored_ci_pass(where, cwd, sha, since, run_id):
         return "pass"
     rc = local_ci(cwd, sha)
     if rc == 0:
