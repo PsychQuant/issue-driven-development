@@ -302,6 +302,10 @@ fi
 - 永久改:直接編輯 `.claude/issue-driven-dev.local.json`
 - 全部重來:刪掉 config,讓 skill 重新跑 Step 0.5.E fork detection
 
+#### H. 用 repo 的現行名稱搜尋（#683）
+
+repo 改名或轉移之後，舊名稱的 `gh issue view`、`gh issue create`、`gh issue list` 都照常運作，只有搜尋會安靜地回零筆。本 skill 會搜尋既有 issue 的地方是 multi-finding 的 Step 2a：那個區塊在搜尋之前先跑 `scripts/repo-current.py` 取現行名稱。它在 stderr 印出 `ℹ`（名稱已經改了）或 `⚠`（讀不到現行名稱）時，把那一行轉告使用者；config 不改寫。規則與其他 skill 的呼叫點列在 [config-protocol.md](../../references/config-protocol.md#after-resolution-the-repositorys-current-name-683)。
+
 ---
 
 ### Step 0.6: Privacy-Scrubbing Gate（egress 前強制,v2.87.0+,#202）
@@ -1791,6 +1795,8 @@ These anchors do not eliminate LLM variance — they reduce it for the typical c
 NOUN_PHRASES=$(extract_keywords "$finding")  # e.g. "schultz scale 12 items environmental"
 
 # Search candidate issues
+# #683: under a name the repository no longer has (renamed, transferred) a search answers zero results, no error
+CUR=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/repo-current.py" --repo "$GITHUB_REPO") && [ -n "$CUR" ] && GITHUB_REPO="$CUR"
 gh issue list --repo "$GITHUB_REPO" --state open \
   --search "$NOUN_PHRASES" --limit 30 --json number,title,body
 ```

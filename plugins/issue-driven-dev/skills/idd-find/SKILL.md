@@ -68,6 +68,9 @@ TaskCreate(name="render_results", description="ranked 列表 + 邊界提示行�
 ### Step 2: Search（主 + fallback）
 
 ```bash
+# #683: under a name the repository no longer has (renamed, transferred) a search answers zero results, no error
+CUR=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/repo-current.py" --repo "$GITHUB_REPO") && [ -n "$CUR" ] && GITHUB_REPO="$CUR"
+
 # 主查詢：GitHub search relevance，open+closed 全語料
 gh search issues "$QUERY" --repo "$GITHUB_REPO" --state all --limit "$LIMIT" \
   --json number,title,state,updatedAt,url
@@ -78,6 +81,8 @@ gh issue list --search "$QUERY in:title,body" --repo "$GITHUB_REPO" \
 ```
 
 fallback 啟用時印一行 notice（排序品質可能較差）。
+
+**先取 repo 的現行名稱（#683）**：repo 改名或轉移之後，用舊名稱跑主查詢會失敗，fallback 則回零筆、沒有錯誤，看起來就像「沒有相關的 issue」。區塊第一行的 `repo-current.py` 把 `$GITHUB_REPO` 換成現行名稱；它在 stderr 印 `ℹ`（名稱改了）或 `⚠`（讀不到現行名稱，這次的零筆不可信）時，把那一行放進輸出。規則見 [config-protocol](../../references/config-protocol.md#after-resolution-the-repositorys-current-name-683)。
 
 ### Step 3: IDD overlay
 

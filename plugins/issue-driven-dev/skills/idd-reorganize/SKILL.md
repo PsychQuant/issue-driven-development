@@ -57,6 +57,8 @@ TaskCreate(name="sync_phase", description="Step 6: /idd-update 把 phase 退回�
 ### Step 2: 枚舉下游（機械，不憑印象）
 
 ```bash
+# #683: under a name the repository no longer has (renamed, transferred) a search answers zero results, no error
+CUR=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/repo-current.py" --repo "$REPO") && [ -n "$CUR" ] && REPO="$CUR"
 gh issue view $N --repo $REPO --json comments --jq '.comments[] | "\(.createdAt[0:10])  \((.body | split("\n")[0])[0:70])"'
 gh pr list --repo $REPO --state all --search "in:body \"#$N\""   # 精確比對見 references/pr-issue-matching.md
 git log --oneline --grep "#$N"

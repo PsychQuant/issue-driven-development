@@ -222,6 +222,8 @@ Identical to PR path: `<type>: <description> (#NNN)`, no auto-close trailers.
 `idd-close` queries open PRs referencing the issue:
 
 ```bash
+# #683: under a name the repository no longer has (renamed, transferred) a search answers zero results, no error
+CUR=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/repo-current.py" --repo "$GITHUB_REPO") && [ -n "$CUR" ] && GITHUB_REPO="$CUR"
 OPEN_PRS=$(gh pr list --repo "$GITHUB_REPO" --state open \
     --search "in:body \"#${N}\" OR in:body \"Refs #${N}\"" \
 

@@ -178,6 +178,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   under `/tmp` again, as their work directory was before #452. The helper itself reads a body file placed in the
   temporary directory of its own process, also on macOS.
 
+- **A search uses the repository's current name (#683).** After a repository is renamed or transferred, its old
+  name keeps working for `gh issue view`, `gh issue create`, `gh issue list` and `gh api repos/<old>/…`, so nothing
+  shows that the configured name is stale. A search does not follow the redirect: `gh issue list --search` and
+  `gh pr list --search` under the old name answer zero results with no error, and `gh search issues` fails. A
+  duplicate check then found nothing and a second issue was filed. The new `scripts/repo-current.py` reads the
+  current name over REST and prints the name to use: unchanged, or the new name with one `ℹ` line, or, when it cannot
+  read it, the name in hand with one `⚠` line. Every step that searches by repository name runs it first:
+  `idd-issue` multi-finding Step 2a, `idd-find`, `idd-list`, `idd-reorganize`, `idd-close` Step 1.55, `idd-report`
+  and the references `pr-flow.md`, `pr-issue-matching.md`, `discussions-intake.md` and `ic-r011-checkpoint.md`. The
+  list is in `references/config-protocol.md`, and the `repo-current-name` suite fails when a file searches without
+  being on it. The config file is not rewritten. Not covered: the pull-request search of `idd-verify`'s input
+  auto-detect, whose command names no repository.
 - **`idd-issue` makes the baseline tag in the repository of the issue (#645).** Step 3.6 ran `git tag` and `git push`
   in the current directory. With `--target <owner/repo>`, or a group whose primary is another repository, the tag
   landed in the current clone under the number of an issue that clone does not have, its own issue of that number

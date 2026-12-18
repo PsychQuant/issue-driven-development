@@ -21,7 +21,9 @@ Bridge **只 surface，人來判斷**。動機案例的 Discussion 被發現時*
 
 任何**既有 issue（open 或 closed）** body 內含該 Discussion URL → 該 Discussion 不列入
 actionable。搜尋方式：`gh issue list --repo <owner/repo> --state all --search "<discussion-url>" --json number`
-非空即視為已橋接。
+非空即視為已橋接。`<owner/repo>` 用 repo 的現行名稱（搜尋前先跑 `scripts/repo-current.py`，見
+[config-protocol.md](config-protocol.md#after-resolution-the-repositorys-current-name-683)）：repo 改名或轉移之後，
+舊名稱的搜尋回零筆、沒有錯誤，每個 Discussion 都會被當成還沒橋接（#683）。
 
 ### 3. resolution-detection — `answerChosenAt` 是機械邊界
 

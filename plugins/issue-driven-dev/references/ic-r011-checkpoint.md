@@ -156,7 +156,7 @@ Empty surface list is legitimate — Section 4 audit `(none surfaced)` covers it
 Even with file-by-default, the following do NOT surface as candidates:
 
 - **Pure exploration / academic theory brainstorm** — already routed via `confidence:exploratory` (per IC_R010, separate file)
-- **Existing issue already covers** — grep `gh issue list --search "<keywords>"` confirms duplicate;reference existing issue # in conversation instead
+- **Existing issue already covers** — grep `gh issue list --search "<keywords>"` confirms duplicate;reference existing issue # in conversation instead. Search under the repository's current name (`scripts/repo-current.py` first, see [config-protocol.md](config-protocol.md#after-resolution-the-repositorys-current-name-683)): under a name the repository no longer has, the search answers zero results and every candidate looks new (#683)
 - **AI hallucinated without codebase evidence** — per MP029 verify first;don't file what doesn't actually exist
 - **CONSTRAINT not TODO** — deliberate non-action (e.g. "this skill intentionally doesn't support Windows") is a design choice, not a tangential to track
 

@@ -19,6 +19,10 @@ $ gh pr list --state merged --search 'in:body "#10"' --json number
 **search 只當粗篩，判定一律在 client 端做。**
 
 ```bash
+# 0. 先取 repo 的現行名稱
+# #683: under a name the repository no longer has (renamed, transferred) a search answers zero results, no error
+CUR=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/repo-current.py" --repo "$REPO") && [ -n "$CUR" ] && REPO="$CUR"
+
 # 1. 粗篩（縮小結果集，允許誤中）
 CANDIDATES=$(gh pr list --repo "$REPO" --state "$STATE" \
                --search "in:body \"#${N}\"" \

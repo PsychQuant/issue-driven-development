@@ -497,6 +497,8 @@ else
   #    commit SHA that stays resolvable after GitHub auto-deletes the head branch
   #    on merge (a bare branch NAME does not; #184 DA-1). Fall back to a local
   #    idd/<N>-* branch ref.
+  # #683: under a name the repository no longer has (renamed, transferred) a search answers zero results, no error
+  CUR=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/repo-current.py" --repo "$GITHUB_REPO") && [ -n "$CUR" ] && GITHUB_REPO="$CUR"
   BRANCH_REF=$(gh pr list --repo "$GITHUB_REPO" --state merged \
       --search "in:body \"#${NUMBER}\"" --json number,body,createdAt,headRefOid 2>/dev/null \
   | jq -r --argjson n "$NUMBER" --arg t "$ISSUE_CREATED_AT" '
