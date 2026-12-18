@@ -183,6 +183,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`idd-close` asks the repository it fetches for the default branch's name (#494).** Step 1.55 and Step 1.57 fetch
+  the default branch from `origin` but took its name from `gh repo view` of the issue's repository. With `--repo`, a
+  configuration that points elsewhere, a separate code repository or a fork, those are two repositories. A new
+  helper, `scripts/origin-repo.py`, compares `origin` with the issue's repository and prints `same`,
+  `other <host/owner/repo>` or `unknown` (it never prints the URL, which can hold a credential). Only for `other` is
+  the name read from `origin` itself (`origin-repo.py default-branch`), and the step prints one line that says which
+  repository `origin` is; `same` and `unknown` (a local path, no origin) keep `gh repo view`. A different `origin`
+  does not stop the close: an issue tracker apart from the code is a supported setup. Step 1.55 now prints
+  `could not read the default branch … close continues` when the name cannot be read, where it used to fetch with
+  an empty name; Step 1.57 reports `error` and stops, as before. Pull requests are still looked up in the issue's
+  repository.
+
 - **`idd-close` Step 1.55 checks every merged pull request that mentions the issue, not the first one (#533).** With
   several candidates the step took the first and left the others unchecked. The first is often another issue's pull
   request that only mentions this one (the pull request that opened a follow-up issue always does), so the check

@@ -71,10 +71,10 @@ cat > "$STUB/gh" <<'GH'
 # The calls Step 1.55 makes. Anything else fails, as an unknown gh command does.
 printf '%s\n' "$*" >> "$GH_LOG"
 case "$1 $2" in
-  "api repos/"*)  printf '{"full_name": "o/r"}\n' ;;                    # repo-current.py
+  "api repos/"*)  printf '{"full_name": "%s"}\n' "${2#repos/}" ;;        # repo-current.py: the name is current
   "issue view")   [ "${GH_ISSUE_FAIL:-0}" = 1 ] && exit 1; printf '%s\n' "$GH_ISSUE_CREATED" ;;
   "pr list")      [ "${GH_PRS_FAIL:-0}" = 1 ] && { echo "gh: HTTP 502" >&2; exit 1; }; cat "$GH_PRS" ;;
-  "repo view")    echo main ;;
+  "repo view")    [ "${GH_VIEW_FAIL:-0}" = 1 ] && exit 1; printf '%s\n' "${GH_DEFAULT-main}" ;;
   *) echo "unknown gh call: $*" >&2; exit 1 ;;
 esac
 GH
@@ -87,8 +87,9 @@ run() {
   : > "$WORK/gh.log"; : > "$WORK/helper.log"
   ( cd "$C" && PATH="$STUB:$PATH" IDD_GH_BIN="$STUB/gh" GH_LOG="$WORK/gh.log" HELPER_LOG="$WORK/helper.log" \
       GH_PRS="$WORK/prs.json" GH_ISSUE_CREATED="${ISSUE_CREATED:-2026-01-01T00:00:00Z}" \
-      GH_PRS_FAIL="${PRS_FAIL:-0}" GH_ISSUE_FAIL="${ISSUE_FAIL:-0}" \
-      NUMBER="$2" GITHUB_REPO=o/r CWD="$C" CLAUDE_PLUGIN_ROOT="$ROOT" "$1" $f "$BLOCK" ) > "$WORK/out.txt" 2> "$WORK/err.txt"
+      GH_PRS_FAIL="${PRS_FAIL:-0}" GH_ISSUE_FAIL="${ISSUE_FAIL:-0}" GH_VIEW_FAIL="${VIEW_FAIL:-0}" GH_DEFAULT="${GH_DEFAULT-main}" \
+      IDD_CLOSE_STAGE_TEST="${STAGE:-0}" \
+      NUMBER="$2" GITHUB_REPO="${REPO:-o/r}" CWD="$C" CLAUDE_PLUGIN_ROOT="$ROOT" "$1" $f "$BLOCK" ) > "$WORK/out.txt" 2> "$WORK/err.txt"
 }
 out() { cat "$WORK/out.txt"; }
 helper_calls() { grep -c . "$WORK/helper.log" 2>/dev/null || true; }
@@ -180,6 +181,34 @@ for sh in $SHELLS; do
   run "$sh" 353
   assert_eq   "$sh: a head that is not a commit id → the helper is not called" 0 "$(helper_calls)"
   assert_grep "$sh: ...and the step says the lookup failed" "could not look up the merged pull requests for #353" "$(out)"
+
+  # (#494) the default branch is asked of the repository that is fetched.
+  # spec-example: idd-close-merge-completeness / the default branch comes from the repository that is fetched
+  # Under IDD_CLOSE_STAGE_TEST=1 the local origin .../o/r.git stands for github.com/o/r (origin-repo.py).
+  prs "[{\"number\":400,\"body\":\"Refs #353\",\"createdAt\":\"2026-02-01T00:00:00Z\",\"headRefOid\":\"$HEAD_OK\"}]"
+  STAGE=1 run "$sh" 353
+  assert_grep "$sh: origin is the issue's repository → gh is asked for the default branch" "repo view o/r" "$(cat "$WORK/gh.log")"
+  assert_grep "$sh: ...and the helper checks against it" "--baseline origin/main" "$(cat "$WORK/helper.log")"
+  refute_grep "$sh: ...with no line about another repository" "origin of this clone is" "$(out)"
+  # the issue lives in x/issues, whose default branch is trunk; origin is o/r, whose default branch is main
+  STAGE=1 REPO=x/issues GH_DEFAULT=trunk run "$sh" 353
+  assert_grep "$sh: origin is another repository → the baseline is origin's own default branch" "--baseline origin/main" "$(cat "$WORK/helper.log")"
+  refute_grep "$sh: ...not the default branch of the issue's repository" "origin/trunk" "$(cat "$WORK/helper.log")"
+  refute_grep "$sh: ...gh is not asked for it" "repo view" "$(cat "$WORK/gh.log")"
+  assert_grep "$sh: ...and one line says so" "origin of this clone is github.com/o/r, not x/issues — the default branch is read from origin" "$(out)"
+  # origin is another repository and does not answer
+  git -C "$C" remote set-url origin "$WORK/gone/o/r.git"
+  STAGE=1 REPO=x/issues GH_DEFAULT=trunk run "$sh" 353
+  assert_eq   "$sh: origin is another repository and does not answer → the helper is not called" 0 "$(helper_calls)"
+  assert_grep "$sh: ...the step says it could not verify, and the close continues" "could not read the default branch — merge-completeness was not verified; close continues" "$(out)"
+  git -C "$C" remote set-url origin "$O"
+  # origin cannot be read as a repository (a local path, no test mode): as before, gh is asked
+  REPO=x/issues run "$sh" 353
+  assert_grep "$sh: origin does not read as a repository → gh is asked, as before" "repo view x/issues" "$(cat "$WORK/gh.log")"
+  # the default branch cannot be read at all
+  VIEW_FAIL=1 run "$sh" 353
+  assert_eq   "$sh: gh repo view fails → the helper is not called" 0 "$(helper_calls)"
+  assert_grep "$sh: ...and the step says it could not verify" "could not read the default branch — merge-completeness was not verified; close continues" "$(out)"
 
   # an issue reference that is not a number never reaches gh or git
   run "$sh" '35x'

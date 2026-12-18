@@ -546,8 +546,22 @@ else
     if [ "$(printf '%s\n' "$CANDIDATES" | grep -c .)" -gt 1 ]; then
       echo "Step 1.55: $(printf '%s\n' "$CANDIDATES" | grep -c .) merged pull requests mention #$NUMBER — each one is checked: $(printf '%s\n' "$CANDIDATES" | cut -d' ' -f1 | tr '\n' ' ' | sed 's/ $//')"
     fi
-    DEFAULT=$(gh repo view "$GITHUB_REPO" --json defaultBranchRef -q .defaultBranchRef.name)
-    git -C "$WORKDIR" fetch -q origin -- "$DEFAULT" 2>/dev/null   # fresh baseline (-- guards $DEFAULT)
+    # #494: the default branch is asked of the repository that is FETCHED. origin-repo.py prints `same`,
+    # `other <host/owner/repo>` or `unknown`. Only when origin reads as another repository than $GITHUB_REPO (a
+    # separate code repository, --repo, a fork) is the name taken from origin itself; otherwise gh answers, as before.
+    ORIGIN_IS=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/origin-repo.py" --cwd "$WORKDIR" --repo "$GITHUB_REPO" 2>/dev/null) || ORIGIN_IS=unknown
+    case "$ORIGIN_IS" in
+      other\ *)
+        DEFAULT=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/origin-repo.py" default-branch --cwd "$WORKDIR" 2>/dev/null) || DEFAULT=""
+        echo "Step 1.55: origin of this clone is ${ORIGIN_IS#other }, not $GITHUB_REPO — the default branch is read from origin" ;;
+      *) DEFAULT=$(gh repo view "$GITHUB_REPO" --json defaultBranchRef -q .defaultBranchRef.name 2>/dev/null) || DEFAULT="" ;;
+    esac
+    if [ -z "$DEFAULT" ]; then
+      echo "note: Step 1.55 could not read the default branch — merge-completeness was not verified; close continues"
+      CANDIDATES=""
+    else
+      git -C "$WORKDIR" fetch -q origin -- "$DEFAULT" 2>/dev/null   # fresh baseline (-- guards $DEFAULT)
+    fi
     MC_UNLANDED=""   # the candidates with commits that did not land; any entry → the question below
     while IFS=' ' read -r CAND BRANCH_REF; do
       [ -n "$BRANCH_REF" ] || continue
@@ -578,6 +592,8 @@ fi
 
 這一段由 `scripts/tests/close-merge-lookup/test.sh` 照原文執行（bash 與 zsh）。查詢有三種結果，只有這三種：找到已合併的 PR、確實沒有（上面的「no merged PR / feature branch」那一行）、查不到（`gh` 失敗、issue 的建立時間讀不到、或回來的不是 jq 讀得懂的 JSON）。查不到時印「could not look up the merged pull requests」那一行，**不**印「no merged PR」：沒看到不等於沒有（#375）。查不到而本機有 `idd/<N>-*` branch 時仍檢查那條 branch。
 
+**預設 branch 的名稱向被 fetch 的那個 repo 問（#494）**。這一步從 `origin` fetch 預設 branch 當 baseline。`scripts/origin-repo.py` 比對 `origin` 與 `$GITHUB_REPO`，只有三種回答，不得類推第四種：`same`（照舊用 `gh repo view "$GITHUB_REPO"` 取名稱）、`other <host/owner/repo>`（`origin` 讀得出是另一個 repo：獨立的程式 repo、`--repo` 指到別處、fork；名稱改由 `origin` 自己回答，並印一行寫明）、`unknown`（沒有 `origin`，或它的 URL 讀不成一個 repo；照舊）。名稱讀不到時印「could not read the default branch」那一行、不檢查，結案繼續。PR 仍然在 `$GITHUB_REPO` 查：程式 repo 的 PR 開在別處時，這一步找不到它，會印「no merged PR」。
+
 **每一個候選都檢查（#533）**。提到這張 issue 的已合併 PR 不只一個時，逐一檢查，不取第一個：第一個常常是別張 issue 的 PR，只在說明裡提到這一張（開 follow-up issue 的那張 PR 一定提到它）。只檢查它，等於替別的 branch 回報「乾淨」。有幾個候選、各是哪一個，印成一行；每一則警告與 rc=4 的說明都帶上是哪一個 PR。不依 branch 名稱或 `Refs #N` 挑「自己的」那一個：挑錯就漏檢，全部檢查不會。任何一個候選回 rc=3 都走下面的詢問；被點名的 PR 屬於別張 issue 時，那些 commit 是那張 issue 的事，選 `close anyway` 並在註記寫明。
 
 > **ORCHESTRATED BY /idd-all**（#392）：不問，停下、不 close，原因寫進輸出（見〈Orchestrated close〉）。
@@ -603,7 +619,7 @@ fi
 這張 issue 宣告的 Spectra change，要在預設 branch 上已經封存，才能結案（capability `spec-on-every-issue`；判定在 `scripts/spec-change.py`，契約見 [`references/spec-wrapper.md`](../../references/spec-wrapper.md)）。
 
 1. 留言用 `gh api --paginate` 抓，用 `spec-change.py ic` 選出這張 issue 的 Implementation Complete：最新一則以 `## Implementation Complete` 開頭（或第一行是 `<!-- idd:comment type=implementation-complete -->`）、作者的 `author_association` 是 `OWNER`／`MEMBER`／`COLLABORATOR` 的留言（`author_association` 是寫入權的近似：API 不給留言者的權限）。`idd-verify` 用同一個指令，兩邊選到的一定是同一則。沒有 Implementation Complete 的 issue 不受這一道限制（`ic` 印出空的內容，讀成舊制留言）。
-2. 對遠端的預設 branch 跑封存檢查。程式 repo 沒有任何 remote、而且它上面的 IDD 設定用 `spec_archive` 把它指到本機 branch 時（`spec-change.py archive-ref` 回 `local`），改查那條本機 branch，不 fetch，並印出用的是本機 ref；設定見 [`references/config-protocol.md`](../../references/config-protocol.md) 的 `spec_archive` 一節（#547）。留言抓不到、或 `ic` 讀不了，一律當成 `error`，**不**當成「沒有 Implementation Complete」（verify 第 1 輪的 HIGH：舊寫法用了一個沒有任何步驟設定的變數，抓不到時讀到空檔就放行）：
+2. 對遠端的預設 branch 跑封存檢查。預設 branch 的名稱向被 fetch 的那個 repo 問（#494）：`scripts/origin-repo.py` 回 `other <repo>`（`origin` 讀得出是 `$GITHUB_REPO` 以外的 repo，例如獨立的程式 repo）時，名稱由 `origin` 自己回答並印一行寫明；回 `same` 或 `unknown` 時照舊用 `gh repo view "$GITHUB_REPO"`。程式 repo 沒有任何 remote、而且它上面的 IDD 設定用 `spec_archive` 把它指到本機 branch 時（`spec-change.py archive-ref` 回 `local`），改查那條本機 branch，不 fetch，並印出用的是本機 ref；設定見 [`references/config-protocol.md`](../../references/config-protocol.md) 的 `spec_archive` 一節（#547）。留言抓不到、或 `ic` 讀不了，一律當成 `error`，**不**當成「沒有 Implementation Complete」（verify 第 1 輪的 HIGH：舊寫法用了一個沒有任何步驟設定的變數，抓不到時讀到空檔就放行）：
 
 ```bash
 SPEC_JSON=$(mktemp); SPEC_IC=$(mktemp)
@@ -631,7 +647,15 @@ else
     # has a remote: without one, git would fetch a local path named origin (#547 round 3), so it stops below.
     ARCH_HAS_REMOTE=$(printf '%s' "$ARCH" | python3 -I -c 'import json,sys; print(json.loads(sys.stdin.read() or "{}").get("has_remote") is True)' 2>/dev/null)
     if [ "$ARCH_HAS_REMOTE" = True ]; then
-      DEFAULT_BRANCH=$(gh repo view "$GITHUB_REPO" --json defaultBranchRef -q .defaultBranchRef.name 2>/dev/null) || DEFAULT_BRANCH=""
+      # #494: the name is asked of the repository that is fetched. origin-repo.py prints `same`, `other <repo>` or
+      # `unknown`; only when origin reads as another repository than $GITHUB_REPO does origin answer for itself.
+      ORIGIN_IS=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/origin-repo.py" --cwd "${CWD:-$PWD}" --repo "$GITHUB_REPO" 2>/dev/null) || ORIGIN_IS=unknown
+      case "$ORIGIN_IS" in
+        other\ *)
+          DEFAULT_BRANCH=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/origin-repo.py" default-branch --cwd "${CWD:-$PWD}" 2>/dev/null) || DEFAULT_BRANCH=""
+          echo "→ spec archive gate: origin of this clone is ${ORIGIN_IS#other }, not $GITHUB_REPO — the default branch is read from origin" ;;
+        *) DEFAULT_BRANCH=$(gh repo view "$GITHUB_REPO" --json defaultBranchRef -q .defaultBranchRef.name 2>/dev/null) || DEFAULT_BRANCH="" ;;
+      esac
       # The commit the fetch returned (FETCH_HEAD), not origin/<default>: a fetch refspec that does not cover the
       # default branch leaves the tracking ref where it was (verify round 3).
       if [ -n "$DEFAULT_BRANCH" ] && git -C "${CWD:-$PWD}" fetch -q origin -- "$DEFAULT_BRANCH" 2>/dev/null; then
@@ -651,7 +675,7 @@ print(json.dumps({"status": "error", "not_archived": [], "reason": "archive-ref:
 try: d = json.loads(sys.stdin.read())
 except Exception: d = {}
 r = d.get("reason", "") if isinstance(d, dict) else ""
-why = " (gh repo view or git fetch failed)" if isinstance(d, dict) and d.get("has_remote") is True else ": this repository has no remote, so it was not fetched"
+why = " (gh repo view, origin-repo.py default-branch or git fetch failed)" if isinstance(d, dict) and d.get("has_remote") is True else ": this repository has no remote, so it was not fetched"
 print(json.dumps({"status": "error", "not_archived": [], "reason": "the default branch could not be read" + why + ("; archive-ref: " + r if r else "")}))'); GATE_RC=2
   else
     GATE=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" archived --file "$SPEC_IC" --cwd "${CWD:-$PWD}" --ref "$SPEC_REF"); GATE_RC=$?
