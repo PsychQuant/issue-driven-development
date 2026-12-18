@@ -7,6 +7,11 @@
 # in bash and (when installed) in zsh, inside a real clone with a real bare
 # remote. `gh` is a stub that answers the default branch name.
 #
+# Since #645 the block takes this git path only when the clone's origin names the
+# repository of the issue (o/r here). So origin is written as
+# https://github.com/o/r.git and a `url.<path>.insteadOf` sends git to the bare
+# repository. The other path (another repository, no clone) is baseline-tag-target.
+#
 # Usage: bash test.sh   (exit 0 = all pass, 1 = any fail)
 
 set -u
@@ -55,9 +60,18 @@ new_fixture() {
     git_fixture_init "$F/remote.git" --bare -b main
     git clone -q "$F/remote.git" "$F/clone" 2>/dev/null
     ( cd "$F/clone" && git checkout -q -b main 2>/dev/null; echo base > f && git add f && git commit -q -m base && git push -q origin main )
+    point_origin "$F/remote.git"
     REMOTE="$F/remote.git"; CLONE="$F/clone"
     BASE=$(git -C "$CLONE" rev-parse HEAD)
     printf '{}\n' > "$F/config.json"; CONFIG="$F/config.json"
+}
+
+# point_origin <bare repository>: origin stays the GitHub URL of o/r and git reaches that bare repository for it
+point_origin() {
+    git -C "$F/clone" config --unset-all "url.${ORIGIN_AT:-none}.insteadOf" 2>/dev/null
+    ORIGIN_AT="$1"
+    git -C "$F/clone" config "url.$1.insteadOf" "https://github.com/o/r.git"
+    git -C "$F/clone" remote set-url origin "https://github.com/o/r.git"
 }
 
 # has_commit <repo> <sha>: true when the repository holds that commit
@@ -67,7 +81,7 @@ has_commit() { git -C "$1" cat-file -e "$2^{commit}" 2>/dev/null; }
 run_block() {
     OUT="$TMP/out.$$.$RANDOM"
     local f=""; [ "$1" = zsh ] && f=-f   # zsh -f: without it zsh reads ~/.zshenv, which can put the real gh before the stub
-    ( cd "$CLONE" && PATH="$TMP/bin:$PATH" CONFIG_PATH="$CONFIG" NUMBER="$2" GITHUB_REPO=o/r "$1" $f "$BLOCK" ) > "$OUT" 2>&1
+    ( cd "$CLONE" && PATH="$TMP/bin:$PATH" CLAUDE_PLUGIN_ROOT="$PLUGIN_ROOT" CONFIG_PATH="$CONFIG" NUMBER="$2" GITHUB_REPO=o/r "$1" $f "$BLOCK" ) > "$OUT" 2>&1
     RC=$?
 }
 
@@ -122,7 +136,7 @@ for SH in $SHELLS; do
 
     # ── 5. The remote cannot be read: no tag at all, and no fallback to the local head ──
     new_fixture "offline-$SH"
-    ( cd "$CLONE" && echo a > a && git add a && git commit -q -m "local only" && git remote set-url origin "$F/gone.git" )
+    ( cd "$CLONE" && echo a > a && git add a && git commit -q -m "local only" ) && point_origin "$F/gone.git"
     run_block "$SH" 10
     assert_eq "[$SH] unreachable remote: the block still ends without an error status" 0 "$RC"
     refute "[$SH] unreachable remote: no local tag was made" git -C "$CLONE" rev-parse -q --verify refs/tags/idd-10-baseline

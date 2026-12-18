@@ -549,6 +549,8 @@ An OPTIONAL object that turns on **selective git-tag automation** at two high-va
 | `verified_format` | `idd-{N}-verified` | Tag placed by `idd-verify` on the Aggregate-PASS snapshot (PR head in PR mode, current HEAD in local mode). |
 | `push_remote` | `origin` | Remote the tags are pushed to. |
 
+**Where the baseline tag is made (#645).** `idd-issue` makes it in the repository of the issue. When the current directory is a clone whose `origin` names that repository, it is made with git and pushed to `push_remote`, as above. In every other case (`--target` names another repository, the directory is not a clone, there is no `origin`) nothing is tagged or pushed in the current directory: the tag is created through the API in the repository of the issue, on the commit its default branch points to, and `push_remote` is not used. A failure there is a warning, and the report of `idd-issue` says that no baseline tag was made.
+
 **Side-effect note (important).** Tag creation includes a `git push` to `push_remote` — a **repo-wide side effect** visible to everyone with the remote. Because the default is **ON**, a fresh IDD user gets `idd-{N}-baseline` / `idd-{N}-verified` tags on their remote without asking; `enabled: false` is the one-line opt-out. Tagging is **idempotent** (a tag that already exists is skipped, so re-runs never re-tag) and **graceful-skip** (a push failure on a fork / permission-denied / rejected remote warns and continues — it never aborts the `idd-issue` / `idd-verify` workflow). Intermediate lifecycle steps (`diagnose` / `plan` / `implement`) are deliberately **not** tagged; phase-level tagging stays manual.
 
 ### `sdd_bias` field

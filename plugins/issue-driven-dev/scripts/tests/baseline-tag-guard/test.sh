@@ -43,9 +43,11 @@ newrepo() { # $1 → $TMP/r-$1 (main, one commit) with a bare origin
   local r="$TMP/r-$1"
   git_fixture_init "$r.git" --bare -b main && git "${GIT[@]}" clone -q "$r.git" "$r" 2>/dev/null
   ( cd "$r" && git "${GIT[@]}" checkout -q -b main && git "${GIT[@]}" commit -q --allow-empty -m init && git "${GIT[@]}" push -q origin main 2>/dev/null )
+  # #645: Step 3.6 tags with git only in a clone whose origin names the issue's repository (o/r)
+  git -C "$r" config "url.$r.git.insteadOf" "https://github.com/o/r.git" && git -C "$r" remote set-url origin "https://github.com/o/r.git"
 }
 run36() { # $1 repo, $2 NUMBER, $3 block → combined output; returns the block's exit code
-  ( cd "$1" && PATH="$TMP/bin:$PATH" NUMBER="$2" GITHUB_REPO=o/r CONFIG_PATH="$TMP/no-config.json" bash -c "$3" 2>&1 )
+  ( cd "$1" && PATH="$TMP/bin:$PATH" CLAUDE_PLUGIN_ROOT="$PLUGIN" NUMBER="$2" GITHUB_REPO=o/r CONFIG_PATH="$TMP/no-config.json" bash -c "$3" 2>&1 )
 }
 remote_tags() { git -C "$1.git" tag --list; }
 
@@ -64,7 +66,7 @@ assert_eq "Step 3.6, NUMBER=42: tags idd-42-baseline on the remote" "idd-42-base
 
 # under `set -u` an unset NUMBER still skips gracefully (TAG is built before the guard)
 newrepo unset
-OUT="$( cd "$TMP/r-unset" && PATH="$TMP/bin:$PATH" GITHUB_REPO=o/r CONFIG_PATH="$TMP/no-config.json" bash -u -c "$S36" 2>&1 )"; RC=$?
+OUT="$( cd "$TMP/r-unset" && PATH="$TMP/bin:$PATH" CLAUDE_PLUGIN_ROOT="$PLUGIN" GITHUB_REPO=o/r CONFIG_PATH="$TMP/no-config.json" bash -u -c "$S36" 2>&1 )"; RC=$?
 assert_exit "Step 3.6 under set -u, NUMBER unset: never aborts" 0 "$RC"
 assert_grep "…and skips with a reason" "graceful-skip" "$OUT"
 

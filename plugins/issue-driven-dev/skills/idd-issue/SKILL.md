@@ -115,7 +115,7 @@ TaskCreate(name="attach_images", description="上傳圖片到 attachments releas
 TaskCreate(name="create_milestone", description="來源為文件時自動建立 milestone 並指派(見 Step 4.5)")
 TaskCreate(name="clarity_surface", description="Step 4.6: delegate to /idd-clarify $NEW_ISSUE_NUMBER per IC clarity axis (skip in --multi-finding mode); failure → emit 'deferred' placeholder block + continue to Step 4.7 (per #135 v4 composable primitive design)")
 TaskCreate(name="linked_context_sister_sweep", description="Step 4.7: scan body draft + linked attachments + recent session conversation for sibling-concern markers (also / additionally / 另外 / 順便 / etc); if hits AskUserQuestion 3-option per canonical references/ic-r011-checkpoint.md; PATCH just-created issue body with `### Linked-Context Siblings Filed` audit trail (advisory, non-blocking, per IC_R011 #529)")
-TaskCreate(name="tag_baseline", description="Step 3.6 (#85): if config auto_tag.enabled (default on), tag idd-{N}-baseline at the commit the remote default branch points to (fetched; never the local HEAD, #628) (rollback anchor) + git push push_remote. Idempotent (tag exists → skip + note); graceful-skip on push failure (never abort). Skip when auto_tag.enabled=false.")
+TaskCreate(name="tag_baseline", description="Step 3.6 (#85): if config auto_tag.enabled (default on), tag idd-{N}-baseline at the commit the remote default branch points to (fetched; never the local HEAD, #628) (rollback anchor) + git push push_remote. The tag is made in the repository of the issue (#645): by git only when this directory is a clone whose origin is that repository, otherwise through the API with no local tag and no push. Idempotent (tag exists → skip + note); graceful-skip on push failure (never abort). Skip when auto_tag.enabled=false.")
 TaskCreate(name="report_and_stop", description="回報 issue number/URL(group 模式列全部 + cross-link),停下等使用者決定下一步")
 ```
 
@@ -1096,7 +1096,7 @@ if [ "$PRIMARY_RC" -ne 0 ] || [ -z "$PRIMARY_NUM" ]; then
   echo "  stopping: no tracking issue is created and no cross-link comment is posted" >&2
   exit 1
 fi
-NUMBER="$PRIMARY_NUM"   # group mode 之後的步驟（Step 3.5 / 3.6 / 4）用 $NUMBER 指 primary issue
+NUMBER="$PRIMARY_NUM"; GITHUB_REPO="$PRIMARY_REPO"   # group mode 之後的步驟（Step 3.5 / 3.6 / 4）用 $NUMBER 與 $GITHUB_REPO 指 primary issue 與它的 repo（#645）
 
 # 2. 在每個 tracking repo 建追蹤 issue
 TRACKING_REFS=()
@@ -1259,17 +1259,26 @@ AskUserQuestion:
 
 ### Step 3.6: Baseline auto-tag（rollback anchor，v2.94.0+，#85）
 
-Issue 建立成功、拿到 Step 3.A 驗證過的 `$NUMBER` 之後，`tag_baseline` step 在當前 repo 打一個 **rollback baseline** tag，標記「issue 開案當下**遠端**預設分支所指的 commit」（#628：不是本機的 HEAD），方便日後一秒切回開工前的乾淨狀態（`git checkout idd-{N}-baseline`），不用記 commit hash。
+Issue 建立成功、拿到 Step 3.A 驗證過的 `$NUMBER` 之後，`tag_baseline` step 在 **issue 所在的 repo**（`$GITHUB_REPO`）打一個 **rollback baseline** tag，標記「issue 開案當下**遠端**預設分支所指的 commit」（#628：不是本機的 HEAD），方便日後一秒切回開工前的乾淨狀態（`git checkout idd-{N}-baseline`），不用記 commit hash。
 
 `$NUMBER` 是哪一張 issue，依 Step 3 的建立模式而定（#438）：
 
 | 模式 | `$NUMBER` |
 |------|-----------|
 | Single repo（3.A） | 剛建好的那張 issue |
-| Group（3.G） | **primary** issue —— 3.G 在 primary 建成後設 `NUMBER="$PRIMARY_NUM"`。tracking issue 只是指向 primary 的指標，不另外打 tag |
+| Group（3.G） | **primary** issue —— 3.G 在 primary 建成後設 `NUMBER="$PRIMARY_NUM"` 與 `GITHUB_REPO="$PRIMARY_REPO"`，所以 tag 打在 primary 的 repo（#645）。tracking issue 只是指向 primary 的指標，不另外打 tag |
 | Bundle（3.B） | 編號擷取的問題另由 #356 追蹤，本表不定義 |
 
 Group mode 的 primary 沒建成時 3.G 已經停下，不會走到這一步。
+
+**tag 打在哪裡（#645）** — `--target` 或 group 會讓 issue 所在的 repo 與目前所在的 clone 不是同一個。`scripts/baseline-tag.py place` 回答是哪一種。只有這兩種，不得依性質相似類推第三種：
+
+| `place` 的回答 | 條件 | 做法 |
+|------|------|------|
+| `cwd` | 目前的目錄在 git work tree 裡，而且 remote `origin` 寫的 URL 指向 `$GITHUB_REPO`（不分大小寫、有沒有 `.git` 都算） | 照下面的 git 流程：fetch、`git tag`、`git push "$PUSH_REMOTE"` |
+| `api` | 其餘全部：目錄不在 git work tree 裡、沒有 `origin` 或它沒有 URL、URL 不是 GitHub repo 的寫法、URL 指向別的 repo 或別的 host | 不在這個目錄建 tag，也不 push。`scripts/baseline-tag.py remote` 用 REST API 在 `$GITHUB_REPO` 遠端預設 branch 目前指向的 commit 上建立 tag |
+
+`api` 這一種不看目前 clone 裡有沒有同名的 tag：那是另一個 repo 的 tag。tag 已經在 `$GITHUB_REPO` 上時照樣略過（idempotent）。`place` 沒有回答（script 跑不起來）時不打 tag、印警告，不退回在目前的目錄打。
 
 **Config gate（預設 on，可 opt-out）** — 讀 walked-up config 的 `auto_tag`（schema 見 [`references/config-protocol.md`](../../references/config-protocol.md#auto_tag-field)）：
 
@@ -1288,10 +1297,22 @@ TAG="${BASELINE_FMT/\{N\}/${NUMBER:-}}"                   # idd-{N}-baseline →
 # that keeps its number in another variable) would tag `idd--baseline`, and the idempotent check below would
 # then hide every later failure as "already exists". Checked before anything is asked of GitHub.
 case "${NUMBER:-}" in ''|0*|*[!0-9]*) BASELINE_SKIP="no valid issue number ('${NUMBER:-}')" ;; *) BASELINE_SKIP="" ;; esac
-[ -n "$BASELINE_SKIP" ] || DEFAULT_BRANCH=$(gh repo view "$GITHUB_REPO" --json defaultBranchRef -q .defaultBranchRef.name)
+# #645: the tag belongs to the repository of the issue. `place` prints `cwd` only when this directory is a clone
+# whose origin is $GITHUB_REPO; `api` in every other case. No answer (the script could not run) → no tag at all.
+BASELINE_PLACE=""
+[ -n "$BASELINE_SKIP" ] || BASELINE_PLACE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/baseline-tag.py" place --repo "$GITHUB_REPO") || BASELINE_PLACE=""
+[ "$BASELINE_PLACE" != cwd ] || DEFAULT_BRANCH=$(gh repo view "$GITHUB_REPO" --json defaultBranchRef -q .defaultBranchRef.name)
 
 if [ -n "$BASELINE_SKIP" ]; then
     echo "⚠ auto_tag baseline: $BASELINE_SKIP — graceful-skip, not tagging"
+elif [ "$BASELINE_PLACE" = api ]; then
+    # Another repository than this clone's (or no clone here): no `git tag`, no `git push`, and the tags of this
+    # directory are not looked at. The script prints what it did; its failure is a warning, never an abort.
+    if python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/baseline-tag.py" remote --repo "$GITHUB_REPO" --tag "$TAG" 2>&1; then :; else
+        echo "⚠ auto_tag baseline: could not tag $TAG in $GITHUB_REPO through the API — no baseline tag (graceful-skip, continuing)"
+    fi
+elif [ "$BASELINE_PLACE" != cwd ]; then
+    echo "⚠ auto_tag baseline: could not tell whether this directory is a clone of $GITHUB_REPO — no baseline tag (graceful-skip, continuing)"
 # idempotent: a tag that already exists is skipped (re-running idd-issue never re-tags)
 elif git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
     echo "→ $TAG already exists — skip (idempotent)"
@@ -1322,7 +1343,7 @@ fi
 
 **為什麼打在遠端的 commit，不打在本機 HEAD（#628）**：`git push <remote> <tag>` 會把 tag 指向的 commit 和它所有的祖先一起上傳。本機預設分支領先遠端時（有還沒推送的 commit），把 tag 打在本機 HEAD 再推，等於開一張 issue 就把那些 commit 公開。所以先 fetch，tag 打在 `refs/remotes/<push_remote>/<default>`：推送這個 tag 不會帶上任何遠端還沒有的 commit。這也是 skill-best-practices Practice 8 把 baseline tag 列為「做完回報、不必先問」的前提。本機領先時，輸出會多一行說明 baseline 不含本機多出來的 commit；fetch 失敗（離線、remote 沒有這個分支）就不打 tag，不退回本機 HEAD。
 
-**鐵律 — graceful-skip，never abort**：tag 或 push 失敗（fork 無 push 權限、remote reject、default-branch 解析失敗等）**只 warn，絕不 abort** `idd-issue`（per IDD warn-continue pattern）。tag 是便利 checkpoint，不是 issue 建立的成敗條件。fork-aware：tag 打在當前 cwd 的 repo（Step 0.5 解析結果），push 到 `push_remote`（預設 `origin`）。intermediate step（diagnose / plan / implement）不 tag；phase-level tag 留手動。
+**鐵律 — graceful-skip，never abort**：tag 或 push 失敗（fork 無 push 權限、remote reject、default-branch 解析失敗等）**只 warn，絕不 abort** `idd-issue`（per IDD warn-continue pattern）。tag 是便利 checkpoint，不是 issue 建立的成敗條件。tag 打在 issue 所在的 repo（上表，#645）：`cwd` 那一種 push 到 `push_remote`（預設 `origin`），`api` 那一種不 push。沒有打成 baseline tag 時（輸出有 `⚠ auto_tag baseline:` 開頭的行），Step 5 的報告寫明沒有打 baseline tag 與原因。intermediate step（diagnose / plan / implement）不 tag；phase-level tag 留手動。
 
 ### Step 4: 附加所有原始素材（鐵律：預設全保留）
 
@@ -1576,6 +1597,7 @@ options:
 
 輸出：issue number、URL、labels、type。labels 寫實際帶上的那幾個；create 時有 label 沒帶上（Step 3 的輸出有 `⚠ labels` 開頭的行），把原因一併寫出（#439）。
 如果有 milestone：輸出 milestone name、URL、issue count。
+baseline tag：Step 3.6 的輸出有 `⚠ auto_tag baseline:` 開頭的行時，寫明這張 issue 沒有打 baseline tag，並附上那一行的原因（#645）。
 
 **#142 Safeguard 3 — label cache-sync hint（只在 Step 3.5 真的新建 label 時，即 `FRESH_LABEL_CREATED=1`；既有 label reuse 不印）**：
 

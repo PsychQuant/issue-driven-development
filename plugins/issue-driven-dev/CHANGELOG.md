@@ -178,6 +178,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   under `/tmp` again, as their work directory was before #452. The helper itself reads a body file placed in the
   temporary directory of its own process, also on macOS.
 
+- **`idd-issue` makes the baseline tag in the repository of the issue (#645).** Step 3.6 ran `git tag` and `git push`
+  in the current directory. With `--target <owner/repo>`, or a group whose primary is another repository, the tag
+  landed in the current clone under the number of an issue that clone does not have, its own issue of that number
+  later found the tag and skipped its baseline, and the repository of the issue got no tag. The new
+  `scripts/baseline-tag.py place` answers `cwd` only when the directory is a clone whose `origin` names the
+  repository of the issue; then the git path runs as before. In every other case (another repository, no clone, no
+  `origin`, another host) nothing is tagged or pushed locally and the local tags are not read:
+  `baseline-tag.py remote` creates the tag over REST on the commit the repository's default branch points to. A tag
+  that is already there is skipped. A failure is a `⚠ auto_tag baseline:` line, the run goes on, and the Step 5 report
+  says that no baseline tag was made. When the script gives no answer, no tag is made anywhere. Step 3.G now sets
+  `GITHUB_REPO` to the primary's repository, so Steps 3.5, 3.6 and 4 address the primary issue.
 - **`idd-issue` checks every label against the repository before it creates the issue (#439).** Step 3.A and both
   creates of Step 3.G passed the issue type as `--label`. GitHub's default labels have no `feature`, `refactor`,
   `docs` or `meeting`, and a label that does not exist makes the whole create fail, so on a default repository four of
