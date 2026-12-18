@@ -2873,7 +2873,7 @@ rest_stage() { # [token] → OUT, RC of close-stage.py run in the directory of #
   local tk=(--rest-token "${1:-$RTOKEN}"); [ "${1:-}" = - ] && tk=()
   IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "$(base_of "$SHA")" \
     --rest-token "$RTOKEN" >/dev/null 2>&1
-  OUT=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" run --cwd "$C" --repo $REPO --issue $N --ci-timeout 0.5 --ci-grace 0 "${tk[@]}" 2>"$S/err"); RC=$?
+  OUT=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" run --cwd "$C" --repo $REPO --issue $N --ci-timeout 0.5 --ci-grace 0 ${tk[@]+"${tk[@]}"} 2>"$S/err"); RC=$?   # ${tk[@]+…}: an empty array under set -u, bash 3.2 (#532)
 }
 retoken() { python3 -c 'import hashlib,json,sys; p=sys.argv[1]; s=json.load(open(p)); s["token_digest"]=hashlib.sha256(sys.argv[2].encode()).hexdigest(); json.dump(s, open(p,"w"))' "$RR/.claude/.idd/state/idd-all-rest.json" "$1"; }
 rest_scenario rest-happy; rest_stage
