@@ -36,7 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   parallel, and `classify` separates the ones that fail serially too (exit 1) from the ones that fail only in
   parallel (exit 2: a warning for a person, not a pass). The config field `project_tests` turns parallel runs off
   (`parallel`), fixes the worker count (`workers`) and names the project's own command (`test_command`, run as
-  written); a value outside the table stops with exit 4. Implementation Complete carries a `**Tests**:` line and
+  written); a value outside the table stops with exit 4. `test_command` is accepted under the conditions
+  `idd-ci-gate.sh` sets for `ci.command`: only from `.claude/.idd/local.json` at the top of the work tree, a real
+  file of the current user that git does not track and that group and others cannot write; one found anywhere
+  else (a parent directory, a subdirectory, a tracked file, behind a symbolic link) stops with exit 6. Implementation Complete carries a `**Tests**:` line and
   the verify report a `Tests:` line under Scope Check. Prose: `references/project-tests.md`; contract: capability
   `project-test-policy`. The issue's four open questions were answered with the defaults its own text gives.
 

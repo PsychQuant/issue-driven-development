@@ -15,7 +15,7 @@ anything and never edits a file. Contract: capability `project-test-policy`
 Three commands, each prints one JSON line on stdout:
 
     plan --cwd DIR --interaction attended|unattended
-         [--runner pytest|swift] [--python PROGRAM] [--without-xdist]
+         [--runner pytest|swift] [--python PROGRAM] [--without-xdist] [--owner-uid N]
         {"status": "ok", "runner": "pytest" | "swift" | "project",
          "mode": "parallel" | "serial" | "project", "workers": "auto" | N | null,
          "command": [argv…] | null, "shell": "…", "reason": "…", "report": "…"}
@@ -46,8 +46,9 @@ Three commands, each prints one JSON line on stdout:
         failure passed serially: a person has to look; it is not a pass).
 
 Other exits: 4 the config cannot be used (not one JSON object, or a
-`project_tests` value outside the table below) — nothing is printed on stdout;
-64 usage.
+`project_tests` value outside the table below); 6 a `test_command` was found
+that is not accepted (see below). Both print nothing on stdout and one sentence
+on stderr. 64 usage.
 
 Config: `project_tests` in the first `.claude/.idd/local.json` (else
 `.claude/issue-driven-dev.local.json`) found walking up from DIR, not above the
@@ -58,6 +59,19 @@ home directory. Keys, a closed list:
     test_command   a non-empty string         the project's own command; IDD
                                               runs it as written and adds no flag
 
+`test_command` is text a shell will run, so it is accepted from one file only,
+under the conditions idd-ci-gate.sh sets for `ci.command`: the file
+`.claude/.idd/local.json` at the top of the git work tree that holds DIR (no
+directory above or below the top is searched for it), and that file and the two
+directories on the way to it are real (no symbolic link), belong to the current
+user, are not writable by group or others, and the file is not tracked by git
+(`.claude` and `.claude/.idd` hold no `.git` entry and are not submodules). A
+`test_command` anywhere else — a config in a parent directory or a
+subdirectory, the legacy file name, a directory that is not in a git work tree
+— or one that fails a condition, exits 6: nothing is composed in its place.
+`parallel` and `workers` are not run by anything and keep the walk-up lookup.
+--owner-uid replaces the current user's id; for tests only.
+
 Which runner, when --runner is absent (a closed list; no other file counts):
 swift when DIR holds Package.swift; pytest when DIR holds one of pytest.ini,
 pyproject.toml, setup.cfg, tox.ini, setup.py, conftest.py.
@@ -66,12 +80,15 @@ import json
 import os
 import re
 import shlex
+import stat
 import subprocess
 import sys
+import unicodedata
 
 RUNNERS = ("pytest", "swift")
 PYTEST_MARKS = ("pytest.ini", "pyproject.toml", "setup.cfg", "tox.ini", "setup.py", "conftest.py")
 SWIFT_MARKS = ("Package.swift",)
+OWN_PARTS = (".claude", ".idd", "local.json")   # the only file a test_command is accepted from, under the work tree's top
 CONFIG_NAMES = (os.path.join(".claude", ".idd", "local.json"), os.path.join(".claude", "issue-driven-dev.local.json"))
 KEYS = ("parallel", "workers", "test_command")
 SKIP_DIRS = ("node_modules", "venv", "env", "build", "dist", "site-packages", "__pycache__")
@@ -84,6 +101,10 @@ class Usage(Exception):
 
 
 class BadConfig(Exception):
+    pass
+
+
+class Refused(Exception):
     pass
 
 
@@ -130,18 +151,93 @@ def need_runner(got, required):
 
 
 def read_config(cwd):
-    """The `project_tests` object of the first config found walking up from cwd; {} when there is none."""
+    """(path, `project_tests` object) of the first config found walking up from cwd; (None, {}) when there is none."""
     home = os.path.realpath(os.path.expanduser("~"))
     d = cwd
     while True:
         for name in CONFIG_NAMES:
             path = os.path.join(d, name)
             if os.path.isfile(path):
-                return parse_config(path)
+                return path, parse_config(path)
         parent = os.path.dirname(d)
         if d == home or parent == d:
-            return {}
+            return None, {}
         d = parent
+
+
+def git(cwd, *args):
+    try:
+        return subprocess.run(["git", "-C", cwd, *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              stdin=subprocess.DEVNULL, timeout=60, encoding="utf-8", errors="surrogateescape")
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def work_tree_top(cwd):
+    """The top of the git work tree that holds cwd, or None."""
+    got = git(cwd, "rev-parse", "--show-toplevel")
+    if got is None or got.returncode != 0 or not got.stdout.strip():
+        return None
+    return os.path.realpath(got.stdout.rstrip("\n"))
+
+
+def norm(path):
+    return unicodedata.normalize("NFC", path).casefold()
+
+
+def check_own(top, uid):
+    """Refuse the work tree's own config as a source of a command unless it is the user's own real file, untracked.
+
+    The conditions are those of check_config in idd-ci-gate.sh for `ci.command` (the two are separate copies: that
+    script is a bash file with its Python inline, so nothing can be imported from it)."""
+    shown, current = "", top
+    for part in OWN_PARTS:
+        current = os.path.join(current, part)
+        shown = part if not shown else shown + "/" + part
+        try:
+            st = os.lstat(current)
+        except OSError:
+            raise Refused(f"{shown} cannot be read")
+        if stat.S_ISLNK(st.st_mode):
+            raise Refused(f"{shown} is a symbolic link; the config must be a real file in this repository")
+        if st.st_uid != uid:
+            raise Refused(f"{shown} belongs to another user")
+        if st.st_mode & 0o022:
+            raise Refused(f"{shown} is writable by group or others")
+    if not stat.S_ISREG(st.st_mode):
+        raise Refused(f"{shown} is not a regular file")
+    for sub in (".claude", ".claude/.idd"):
+        if os.path.lexists(os.path.join(top, sub, ".git")):
+            raise Refused(f"{sub} holds a .git entry; a command from a nested repository is not accepted")
+    listed = git(top, "ls-files", "-s", "-z")
+    if listed is None or listed.returncode != 0:
+        raise Refused("git could not say whether the config is tracked")
+    target = norm("/".join(OWN_PARTS))
+    for entry in listed.stdout.split("\0"):
+        if not entry:
+            continue
+        meta, _, name = entry.partition("\t")
+        if norm(name) == target:
+            raise Refused(f"{shown} is tracked by git; a command in a tracked file is not accepted")
+        if meta.startswith("160000") and norm(name) in (norm(".claude"), norm(".claude/.idd")):
+            raise Refused(f"{name} is a submodule; a command from a nested repository is not accepted")
+
+
+def own_test_command(cwd, found_path, found, uid):
+    """The test_command of the work tree's own config, or None. Raises Refused for one that is not accepted."""
+    top = work_tree_top(cwd)
+    own = os.path.join(top, *OWN_PARTS) if top else None
+    if "test_command" in found and found_path != own:
+        why = ("the directory is not in a git work tree" if top is None else
+               "that file is not .claude/.idd/local.json at the top of this work tree")
+        raise Refused(f"a config found walking up from the directory sets project_tests.test_command, and {why}")
+    if own is None or not os.path.lexists(own):
+        return None
+    pt = found if found_path == own else parse_config(own)
+    if "test_command" not in pt:
+        return None
+    check_own(top, uid)
+    return pt["test_command"]
 
 
 def parse_config(path):
@@ -215,7 +311,7 @@ def workers_text(workers):
 
 
 def plan(argv):
-    got, rest = options(argv, {"--without-xdist"}, {"--cwd", "--interaction", "--runner", "--python"})
+    got, rest = options(argv, {"--without-xdist"}, {"--cwd", "--interaction", "--runner", "--python", "--owner-uid"})
     if rest:
         raise Usage("plan takes no positional argument")
     cwd = need_dir(got)
@@ -224,10 +320,13 @@ def plan(argv):
         raise Usage("--interaction must be attended or unattended")
     runner = need_runner(got, required=False)
     python = got.get("--python") or "python3"
-    cfg = read_config(cwd)
+    uid = got.get("--owner-uid")
+    if uid is not None and not re.fullmatch(r"[0-9]{1,10}", uid):
+        raise Usage("--owner-uid must be a number")
+    found_path, cfg = read_config(cwd)
+    text = own_test_command(cwd, found_path, cfg, os.getuid() if uid is None else int(uid))
 
-    if "test_command" in cfg:
-        text = cfg["test_command"]
+    if text is not None:
         return emit({"status": "ok", "runner": "project", "mode": "project", "workers": None, "command": None,
                      "shell": text, "reason": "project_tests.test_command is set; IDD runs it as written and adds no flag",
                      "report": "the project's own test command (project_tests.test_command); IDD added no parallel flag"}, 0)
@@ -344,6 +443,11 @@ def main(argv):
     except BadConfig as exc:
         print(f"project-test.py: {exc} — no test command is composed; correct the config", file=sys.stderr)
         return 4
+    except Refused as exc:
+        print(f"project-test.py: test_command is not accepted: {exc}. It is read only from .claude/.idd/local.json at "
+              "the top of the repository, a real file of yours that git does not track and that group and others "
+              "cannot write — no test command is composed", file=sys.stderr)
+        return 6
 
 
 if __name__ == "__main__":

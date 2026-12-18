@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # test.sh — scripts/project-test.py (#467): the command IDD composes for a project's own tests.
 # Parallel by default for pytest and `swift test`, serial rerun of what failed, no automatic install
-# of pytest-xdist, a config switch and the project's own test_command. No git repository is made here.
+# of pytest-xdist, a config switch and the project's own test_command, which is accepted only from the
+# repository's own untracked config (the conditions idd-ci-gate.sh sets for ci.command). Real git; no network.
 #
 # Usage: bash test.sh   (exit 0 = all pass, 1 = any fail)
 set -u
@@ -9,10 +10,10 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN_ROOT="$HERE/../../.."
 PT="$PLUGIN_ROOT/scripts/project-test.py"
 . "$HERE/../../lib/assert-helpers.sh"
-
-T="$(mktemp -d /tmp/idd-project-test.XXXXXX)" || exit 1
-trap 'rm -rf "$T"' EXIT
-export HOME="$T/home"; mkdir -p "$HOME"
+. "$HERE/../../lib/git-fixture-helpers.sh"
+git_fixture_setup
+T="$(git_fixture_mktemp)" || exit 1
+export HOME="$T/home"; mkdir -p "$HOME"   # the walk up for a config ends here
 
 # Stand-ins for the project's python: one has pytest-xdist, one does not; a third records each start.
 ln -s /usr/bin/true "$T/py-xdist"; ln -s /usr/bin/false "$T/py-plain"
@@ -90,17 +91,73 @@ proj py2; : > "$P/pytest.ini"; cfg '{"project_tests":{"workers":3}}'
 run plan --cwd "$P" --interaction unattended --python "$T/py-xdist"
 assert_eq "workers: pytest -n 3" "[\"$T/py-xdist\", \"-m\", \"pytest\", \"-n\", \"3\"]" "$(field command)"
 
-cfg '{"project_tests":{"test_command":"make test ARGS=\"-k fast\""}}'
-run plan --cwd "$P" --interaction unattended --python "$T/py-xdist"
-assert_exit "test_command: exit 0" 0 "$RC"
+# ── test_command: text a shell will run, so one source only ──
+TC='{"project_tests":{"test_command":"make test ARGS=\"-k fast\""}}'
+repo() { # a repository with one commit whose own config is ignored
+  proj "$1"; git_fixture_init "$P" -b main; : > "$P/pyproject.toml"; printf '.claude/.idd/\n' > "$P/.gitignore"
+  git -C "$P" add -A; git -C "$P" commit -qm init
+}
+tc_run() { run plan --cwd "${1:-$P}" --interaction unattended --runner pytest --python "$T/py-xdist"; }
+refused() { # name
+  assert_exit "$1: exit 6" 6 "$RC"
+  assert_eq "$1: nothing is composed" "" "$OUT"
+  assert_grep "$1: stderr says the command is not accepted" "test_command is not accepted" "$ERR"
+}
+mode_of() { python3 -c 'import os,sys; os.chmod(sys.argv[2], int(sys.argv[1], 8))' "$1" "$2"; }
+
+repo tc; cfg "$TC"; tc_run
+assert_exit "test_command in the repository's own untracked config: exit 0" 0 "$RC"
 assert_eq "test_command: taken as written" 'make test ARGS="-k fast"' "$(field shell)"
 assert_eq "test_command: runner is the project's" project "$(field runner)"
 assert_eq "test_command: mode is the project's own" project "$(field mode)"
 assert_eq "test_command: no argv is composed" null "$(field command)"
-mkdir -p "$P/sub/deep"
-run plan --cwd "$P/sub/deep" --interaction unattended --runner pytest --python "$T/py-xdist"
-assert_eq "the config is found walking up" project "$(field runner)"
+mkdir -p "$P/sub/deep"; tc_run "$P/sub/deep"
+assert_eq "test_command: read from the top of the work tree when run in a subdirectory" project "$(field runner)"
 
+# spec-example: project-test-policy / where a test_command is accepted from
+proj above; cfg "$TC"; ABOVE="$P"; P="$ABOVE/inner"; mkdir -p "$P"; git_fixture_init "$P" -b main; : > "$P/pyproject.toml"
+git -C "$P" add -A; git -C "$P" commit -qm init; tc_run
+refused "a config in a directory above the repository"
+P="$ABOVE"; cfg '{"project_tests":{"parallel":false}}'; P="$ABOVE/inner"; tc_run
+assert_eq "parallel: false in a directory above still applies (nothing runs it)" serial "$(field mode)"
+
+repo below; mkdir -p "$P/pkg"; ROOT="$P"; P="$ROOT/pkg"; cfg "$TC"; P="$ROOT"; tc_run "$ROOT/pkg"
+refused "a config in a subdirectory of the repository"
+
+proj nogit; : > "$P/pyproject.toml"; cfg "$TC"; tc_run
+refused "a directory that is not in a git work tree"
+
+repo tracked; cfg "$TC"; git -C "$P" add -f .claude/.idd/local.json; git -C "$P" commit -qm cfg; tc_run
+refused "a tracked config"
+assert_grep "a tracked config: the reason" "tracked by git" "$ERR"
+cfg '{"project_tests":{"workers":2}}'; tc_run
+assert_eq "a tracked config without test_command is read as before" 2 "$(field workers)"
+
+repo gw; cfg "$TC"; mode_of 664 "$P/.claude/.idd/local.json"; tc_run
+refused "a config writable by group"
+assert_grep "a config writable by group: the reason" "writable by group or others" "$ERR"
+repo ww; cfg "$TC"; mode_of 757 "$P/.claude"; tc_run
+refused "a .claude directory writable by others"
+mode_of 755 "$P/.claude"
+
+repo owner; cfg "$TC"; run plan --cwd "$P" --interaction unattended --runner pytest --python "$T/py-xdist" --owner-uid 4294967294
+refused "a config that belongs to another user"
+assert_grep "another user: the reason" "belongs to another user" "$ERR"
+
+repo link; mkdir -p "$P/.claude/.idd" "$T/elsewhere"; printf '%s\n' "$TC" > "$T/elsewhere/local.json"
+ln -s "$T/elsewhere/local.json" "$P/.claude/.idd/local.json"; tc_run
+refused "a config reached through a symbolic link"
+assert_grep "a symbolic link: the reason" "symbolic link" "$ERR"
+repo dirlink; mkdir -p "$T/elsewhere2/.idd"; printf '%s\n' "$TC" > "$T/elsewhere2/.idd/local.json"
+ln -s "$T/elsewhere2" "$P/.claude"; tc_run
+refused "a .claude that is a symbolic link"
+
+repo legacy; mkdir -p "$P/.claude"; printf '%s\n' "$TC" > "$P/.claude/issue-driven-dev.local.json"; tc_run
+refused "the legacy config file name"
+repo nested; cfg "$TC"; mkdir "$P/.claude/.git"; tc_run
+refused "a .claude that holds a .git entry"
+
+proj py2; : > "$P/pytest.ini"
 for bad in '{"project_tests":{"parallel":"no"}}' '{"project_tests":{"workers":0}}' '{"project_tests":{"workers":true}}' \
            '{"project_tests":{"test_command":""}}' '{"project_tests":{"test_command":["make"]}}' '{"project_tests":[]}' \
            '{"project_tests":{"paralel":false}}' '{"project_tests":' '[]'; do

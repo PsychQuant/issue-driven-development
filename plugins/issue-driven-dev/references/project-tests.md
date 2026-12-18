@@ -38,6 +38,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/project-test.py" plan --cwd "$CWD" --inte
 | 0 | 有指令 | 跑 `shell` |
 | 3 | 認不出 runner，或兩種都有 | 用專案自己的指令，或帶 `--runner` |
 | 4 | 設定檔讀不出來，或 `project_tests` 的值不在表內 | 停下，回報 stderr 那一行；不猜指令 |
+| 6 | 找到一個 `test_command`，但它的來源不被接受（見〈`test_command` 只從一個地方讀〉） | 停下，回報 stderr 那一行；不跑那個指令，也不改用 IDD 組的指令 |
 | 5 | attended，而且沒裝 `pytest-xdist` | 問使用者一次（見下） |
 
 helper 只印指令。它不跑測試、不安裝東西、不改檔案；唯一會啟動的程式是專案的 python，用來問一次 `import xdist`。
@@ -84,6 +85,20 @@ IDD **不自動安裝** `pytest-xdist`：安裝會改使用者的 Python 環境�
 ## 設定
 
 `.claude/.idd/local.json` 的 `project_tests`，欄位見 [`config-protocol.md`](config-protocol.md) 的 `project_tests` 一節：`parallel`（關掉平行）、`workers`（固定 worker 數）、`test_command`（專案自己的指令，IDD 照原樣跑、不加旗標）。
+
+### `test_command` 只從一個地方讀
+
+`test_command` 是會被 shell 執行的文字，所以來源比另外兩個鍵嚴，條件與 `idd-ci-gate.sh` 對 `ci.command` 的要求相同：
+
+- 只讀 git 工作樹最上層自己的 `.claude/.idd/local.json`。上層目錄的設定檔、repo 裡子目錄的設定檔、舊檔名（`.claude/issue-driven-dev.local.json`）、不在 git 工作樹裡的資料夾，都不接受。
+- 那個檔與通往它的兩層資料夾（`.claude`、`.claude/.idd`）必須是真的檔案與資料夾（不是 symbolic link）、屬於目前的使用者、group 與 others 不可寫。
+- 那個檔不能被 git 追蹤；`.claude` 與 `.claude/.idd` 不能有 `.git`，也不能是 submodule。
+
+以上是封閉列舉，不得依性質相似類推出別的可接受來源。任何一項不成立，`plan` 回 exit 6、stdout 不印東西、stderr 一句話說明原因；它不會退回 IDD 自己組的指令，因為專案既然寫了 `test_command`，預設指令很可能不是對的那一個。理由：上層目錄的設定檔可能不是這個 repo 的人放的，被追蹤的設定檔可能來自別人的 commit。
+
+`parallel` 與 `workers` 不會被執行，仍從往上找到的第一個設定檔讀（被追蹤的也可以）。
+
+這組檢查目前與 `idd-ci-gate.sh` 的 `check_config` 各有一份：那支 script 是 bash 檔、Python 寫在裡面，沒辦法 import。
 
 ## 報告要寫什麼
 
