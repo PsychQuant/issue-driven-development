@@ -25,6 +25,7 @@ history, and an add and a delete on a side branch that was merged with a merge
 commit then disappear from the answer. Renames are turned off for that query, so
 a rename is a delete of the old path and an add of the new one whatever
 `diff.renames` says; the new path is looked up afterwards for the report only.
+Signature output is turned off, so `log.showSignature` adds no lines.
 
 Exit 0: the list is complete (it may be empty). Exit 2: usage. Exit 3: git
 failed or printed a line this helper does not recognise; nothing is printed, so
@@ -85,7 +86,7 @@ def git(cwd, args):
 
 def changes_newest_first(cwd, grep):
     """[(sha, status, path)] in the order git log prints them (newest first)."""
-    out = git(cwd, ["log", "--grep=" + grep, "--topo-order", "--no-renames", "--name-status", "--format=@%h"])
+    out = git(cwd, ["log", "--grep=" + grep, "--topo-order", "--no-renames", "--no-show-signature", "--name-status", "--format=@%h"])
     rows = []
     sha = None
     for line in out.split("\n"):
@@ -105,7 +106,7 @@ def changes_newest_first(cwd, grep):
 
 def renamed_to(cwd, sha, path):
     """The path SHA renamed PATH to, or '' (also when that cannot be read)."""
-    cmd = ["git"] + (["-C", cwd] if cwd else []) + ["show", "-M", "--diff-filter=R", "--name-status", "--format=", sha]
+    cmd = ["git"] + (["-C", cwd] if cwd else []) + ["show", "-M", "--no-show-signature", "--diff-filter=R", "--name-status", "--format=", sha]
     try:
         proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     except OSError:

@@ -223,7 +223,7 @@ helper 的 `--issue N` 模式另外做了一件審計模式沒做的事：它用
 | 停點 | 預設 |
 |---|---|
 | Step 1.55 merge-completeness 回報有 commit 未落到預設 branch（rc=3） | 停下、不 close（等同 `abort + land orphans`），原因寫進輸出 |
-| Step 1.6 semantic check 有警告（打勾項目找不到對應 commit 或 artifact，或對應的 artifact 已被本 issue 刪除，#324） | 停下、不 close（等同 `Investigate`），原因寫進輸出 |
+| Step 1.6 semantic check 有警告（打勾項目找不到對應 commit 或 artifact，或對應的 artifact 已被本 issue 刪除，或最終狀態沒查成，#324） | 停下、不 close（等同 `Investigate`），原因寫進輸出 |
 | Step 3.5 closing summary 裡有 follow-up 關鍵字 | 照 IC_R011 預設：開 issue（等同 `file all`）；使用者設了 `AI_LOW_BAR_ISSUE_FILING=false`，或 repo 的 CLAUDE.md 有 `# Disable IC_R011` 時，改為 implicit (a) skip 並寫 audit 字面（同 unattended fall-back：要先問的人不在，就不開）。開了或略過的都列進輸出 |
 | Step 3.6 Diagnosis 的 Residue 非空 | 記為殘留、不開 issue（等同 `still residue — acknowledge as-is`），原文列進輸出 |
 | Step 6.3 doc-sync 判定某份文件過時 | 不 commit；照「過時但無法自動判定」那一列，在 closing summary 追加 `### Doc-sync 檢查` 並列進輸出 |
@@ -749,10 +749,13 @@ TEST_FILES_CHANGED=$(printf '%s\n' "$CHANGED_FILES" | grep -iE -- "$TEST_FILE_RE
 #     下面幾行照原文執行(scripts/tests/close-semantic-final-state)。
 #     ADDED_THEN_DELETED 每行三欄,以 tab 分隔:<刪除它的 commit>、<path>、<那個 commit 把它改名成的新 path,沒有就空>。
 #     path 的寫法與 CHANGED_FILES 相同。只被刪除(不是本 issue 新增)的、刪除後又加回來的,都不在裡面。
-#     FINAL_STATE_RC 不是 0 表示沒查成(helper 或 git 失敗):那不是「沒有被刪的」,第 3 步把它記成一條警告。
+#     FINAL_STATE_RC 不是 0 表示沒查成(issue 號不是純數字、helper 或 git 失敗):那不是「沒有被刪的」,第 3 步把它記成一條警告。
 #     TEST_FILES_KEPT = TEST_FILES_CHANGED 扣掉 ADDED_THEN_DELETED_PATHS。
 # >>> added-then-deleted
-ADDED_THEN_DELETED=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-final-state.py" --grep "#${N}") && FINAL_STATE_RC=0 || FINAL_STATE_RC=$?
+case "$N" in
+  ''|*[!0-9]*) ADDED_THEN_DELETED=""; FINAL_STATE_RC=2 ;;
+  *) ADDED_THEN_DELETED=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-final-state.py" --grep "#${N}") && FINAL_STATE_RC=0 || FINAL_STATE_RC=$? ;;
+esac
 ADDED_THEN_DELETED_PATHS=$(printf '%s\n' "$ADDED_THEN_DELETED" | cut -f2)
 TEST_FILES_KEPT=$(printf '%s\n' "$TEST_FILES_CHANGED" | grep -vxF -e "$ADDED_THEN_DELETED_PATHS") || [ $? -eq 1 ] || FINAL_STATE_RC=2
 # <<< added-then-deleted

@@ -291,8 +291,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Pattern 3 warns for a path in that list, before the pure-doc exemption (which now exempts only the "not in the
   issue's commits" warning, and is written in the pseudo-code as well as in the table); Pattern 1 warns when every
   test file of the issue is in the list. A file the issue only deleted, or added again after deleting it, is not
-  listed, so an item whose deliverable is a removal gets no warning. A query that fails is a warning of its own,
-  not "nothing was deleted". Choice (c) of the warning now says how to bring the checklist up to date: post a new
+  listed, so an item whose deliverable is a removal gets no warning. A query that fails, or that is not run because the issue
+  number is not a plain number, is a warning of its own, not "nothing was deleted". Choice (c) of the warning now says how to bring the checklist up to date: post a new
   `## Implementation Complete` with the item marked `- [-]` and the reason. An orchestrated close stops on this
   warning as on every Step 1.6 warning. Step 1.6 also assigns `N` from `$NUMBER` now; it was read without being
   assigned.

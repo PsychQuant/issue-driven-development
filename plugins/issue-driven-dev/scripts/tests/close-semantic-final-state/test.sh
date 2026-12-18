@@ -133,11 +133,11 @@ put "$S" scripts/kept.sh;    ci "$S" "squashed work (#52)"
 Z="$W/z"; new_repo "$Z"
 put "$Z" README.md;          ci "$Z" "init (#91)"
 
-# run SHELL DIR — runs the three blocks in DIR for issue 52; results land in $W/out/
+# run SHELL DIR — runs the three blocks in DIR for issue 52 (NUMBER_FOR_RUN replaces the number); results land in $W/out/
 run() {
   local f=""; [ "$1" = zsh ] && f=-f   # zsh -f: no ~/.zshenv, so nothing of the user's shell setup takes part
   rm -rf "$W/out"; mkdir -p "$W/out"
-  ( cd "$2" && NUMBER=52 CLAUDE_PLUGIN_ROOT="${ROOT_FOR_RUN:-$PLUGIN}" OUT="$W/out" "$1" $f -c '
+  ( cd "$2" && unset N && NUMBER="${NUMBER_FOR_RUN-52}" CLAUDE_PLUGIN_ROOT="${ROOT_FOR_RUN:-$PLUGIN}" OUT="$W/out" "$1" $f -c '
       . "$0"
       printf "%s\n" "$FINAL_STATE_RC"           > "$OUT/rc"
       printf "%s\n" "$ADDED_THEN_DELETED"       > "$OUT/atd"
@@ -225,6 +225,14 @@ tests/b/test.sh" "$(cat "$W/out/tests")"
   assert_eq "$sh: ...the test files all count as kept" "tests/a/test.sh
 tests/b/test.sh" "$(cat "$W/out/kept")"
 
+  # An issue number that is not a plain number selects other commits (`--grep="#"` matches every
+  # commit that names any issue): the check does not run, and says so.
+  for bad in "" "#52" "52 91" "52a"; do
+    NUMBER_FOR_RUN="$bad" run "$sh" "$A"
+    assert_true "$sh: issue number '$bad' → rc is set and not 0" '[ -n "$(cat "$W/out/rc")" ] && [ "$(cat "$W/out/rc")" != 0 ]'
+    assert_eq "$sh: ...and nothing is listed" "" "$(cat "$W/out/atd")"
+  done
+
   # The block does not end a step that runs under set -e.
   f=""; [ "$sh" = zsh ] && f=-f
   ( cd "$B" && NUMBER=52 CLAUDE_PLUGIN_ROOT="$PLUGIN" "$sh" $f -c 'set -e; . "$0"; [ -z "$TEST_FILES_KEPT" ] && [ "$FINAL_STATE_RC" = 0 ]' "$W/blocks.sh" ) >/dev/null 2>&1
@@ -288,6 +296,7 @@ assert_grep "option (c) says how to bring the list up to date" '補貼一則新�
 assert_grep "option (c) names the mark to use" '`- [-]`' "$S16"
 ORCH="$(sed -n '/^## Orchestrated close/,/^## Configuration/p' "$SKILL" | grep '^| Step 1.6 ')"
 assert_grep "orchestrated close: the Step 1.6 row covers a deleted artifact" '已被本 issue 刪除' "$ORCH"
+assert_grep "orchestrated close: ...and a check that could not run" '最終狀態沒查成' "$ORCH"
 assert_grep "orchestrated close: ...and still stops" '停下、不 close' "$ORCH"
 
 print_summary "close-semantic-final-state"
