@@ -1014,6 +1014,60 @@ assert_eq "the old lines keep CRLF and the status block is untouched" "True" \
   "$(python3 -c 'import json,sys;b=json.load(open(sys.argv[1]))["body"];print(b.startswith("## Problem\r\nx\r\n\r\n## Edit ") and b.endswith("\r\n---\r\n\r\n## Current Status\r\n\r\n**Phase**: diagnosed\r\n") and "\n" not in b.replace("\r\n",""))' "$FAKE_GH_STORE/issue-65.json")"
 assert_output_grep "the SKILL's target table says issue:<N> takes --append" '`--correct --section` 與 `--append`' "$SKILL"
 
+echo "A17. the visible line's label (#531)"
+# spec-example: issue-write-back / the label of the visible line
+mkrec comment-520.json kiki830621 MEMBER "$SECTION_BODY"
+start a17a comment:520 --correct --section "## Notes" --body-file "$WORK/fix-n.md" --note "plan B is used" --note-label en
+assert_exit "--note-label en is accepted" 0 "$RC"
+h a17ap prepare --run "$RUN" --target comment:520
+h a17aa apply --run "$RUN" --target comment:520 --scrub-attested warn --state "$(val STATE "$WORK/a17ap.out")"
+h a17af finish --run "$RUN"
+assert_exit "an English-labelled correction exits 0" 0 "$RC"
+assert_grep "the visible line has the English label" "_Corrected ${TODAY}: plan B is used_" "$(body_of comment-520.json)"
+refute_grep "and no Chinese label" "_更正於" "$(body_of comment-520.json)"
+mkrec comment-521.json kiki830621 MEMBER "$SECTION_BODY"
+start a17b comment:521 --correct --section "## Notes" --body-file "$WORK/fix-n.md" --note-label en
+h a17bp prepare --run "$RUN" --target comment:521
+h a17ba apply --run "$RUN" --target comment:521 --scrub-attested warn --state "$(val STATE "$WORK/a17bp.out")"
+h a17bf finish --run "$RUN"
+assert_grep "without --note the English line still marks the date" "_Corrected ${TODAY}_" "$(body_of comment-521.json)"
+mkrec comment-522.json kiki830621 MEMBER "$SECTION_BODY"
+start a17c comment:522 --correct --section "## Notes" --body-file "$WORK/fix-n.md" --note "改用方案 B" --note-label zh
+h a17cp prepare --run "$RUN" --target comment:522
+h a17ca apply --run "$RUN" --target comment:522 --scrub-attested warn --state "$(val STATE "$WORK/a17cp.out")"
+h a17cf finish --run "$RUN"
+assert_grep "--note-label zh writes the label that is the default" "_更正於 ${TODAY}：改用方案 B_" "$(body_of comment-522.json)"
+# an earlier line of either label at the end of the replacement is replaced, whatever label is written now
+k=522
+for pair in "en|_更正於 2026-01-01：old claim_" "zh|_Corrected 2026-01-01: old claim_" "en|_Corrected 2026-01-01_"; do
+  k=$((k + 1)); mkrec "comment-$k.json" kiki830621 MEMBER "$SECTION_BODY"
+  printf 'right text\n\n%s\n' "${pair#*|}" >"$WORK/fix-old-label.md"
+  start "a17d$k" "comment:$k" --correct --section "## Notes" --body-file "$WORK/fix-old-label.md" --note new --note-label "${pair%%|*}"
+  h "a17d${k}p" prepare --run "$RUN" --target "comment:$k"
+  h "a17d${k}a" apply --run "$RUN" --target "comment:$k" --scrub-attested warn --state "$(val STATE "$WORK/a17d${k}p.out")"
+  h "a17d${k}f" finish --run "$RUN"
+  assert_eq "an earlier line [${pair#*|}] is replaced when the ${pair%%|*} label is written: one visible line remains" "1" \
+    "$(body_of "comment-$k.json" | grep -cE '^_(更正於|Corrected) ')"
+  refute_grep "and the old claim is gone" "old claim" "$(body_of "comment-$k.json")"
+done
+# look-alikes are the user's text
+k=$((k + 1)); mkrec "comment-$k.json" kiki830621 MEMBER "$SECTION_BODY"
+printf 'the format:\n\n```text\n_Corrected 2026-01-01: an example_\n```\n\n_Corrected later in the discussion, this is prose_\n' >"$WORK/fix-en-fence.md"
+start a17e "comment:$k" --correct --section "## Notes" --body-file "$WORK/fix-en-fence.md" --note new --note-label en
+h a17ep prepare --run "$RUN" --target "comment:$k"
+h a17ea apply --run "$RUN" --target "comment:$k" --scrub-attested warn --state "$(val STATE "$WORK/a17ep.out")"
+h a17ef finish --run "$RUN"
+assert_grep "an English look-alike inside a code fence is kept" "_Corrected 2026-01-01: an example_" "$(body_of "comment-$k.json")"
+assert_grep "prose that only starts like the English line is kept" "_Corrected later in the discussion, this is prose_" "$(body_of "comment-$k.json")"
+assert_grep "and the new line is written" "_Corrected ${TODAY}: new_" "$(body_of "comment-$k.json")"
+# the flag's values are a closed list of two, and it belongs to --correct
+h a17f run-start --default-repo o/r -- comment:520 --correct --section "## Notes" --body-file "$WORK/fix-n.md" --note-label fr
+assert_exit "--note-label with a value outside zh and en exits 2" 2 "$RC"
+assert_output_grep "and the message names the two values" "zh or en" "$WORK/a17f.err"
+h a17g run-start --default-repo o/r -- comment:520 --append --body-file "$WORK/fix-n.md" --reason r --note-label en
+assert_exit "--note-label on another mode exits 2" 2 "$RC"
+assert_output_grep "the SKILL documents --note-label" "--note-label" "$SKILL"
+
 # ═══ Part B — the SKILL's own blocks, one fresh shell each ═════════════════
 # What an agent gets: Claude Code substitutes ${CLAUDE_PLUGIN_ROOT} when it
 # loads a plugin skill (only the braced form — verify #351 round 8), and the

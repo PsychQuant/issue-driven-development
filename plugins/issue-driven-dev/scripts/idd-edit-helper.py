@@ -384,6 +384,7 @@ _VALUE_FLAGS = {
     "--section": "section_flag",
     "--reason": "reason",
     "--note": "note",
+    "--note-label": "note_label",
     "--body": "body_input",
     "--body-file": "body_file",
     "--repo": "repo",
@@ -401,6 +402,7 @@ def _parse_args(argv):
         "section_flag": "",
         "reason": "",
         "note": "",
+        "note_label": "",
         "body_input": "",
         "body_file": "",
         "repo": "",
@@ -1730,21 +1732,29 @@ def _egress(args):
 
 
 NOTE_MAX = 200
-NOTE_LINE_PREFIX = "_更正於 "   # idd-close Step 3.6 skips this line when it reads a section
+# The label of the visible line, by --note-label (#531). A closed list of two;
+# `zh` is the default, so notes written before the flag existed stay as they
+# are. idd-close Step 3.6 skips both shapes when it reads a section.
+NOTE_LABELS = {"zh": ("_更正於 ", "："), "en": ("_Corrected ", ": ")}
+NOTE_LINE_PREFIX = NOTE_LABELS["zh"][0]
 
 
-# The line this helper writes. Only a line of exactly this shape counts as an
-# earlier visible line; prose that merely starts with the prefix is the user's text.
-NOTE_LINE_RE = re.compile(r"_更正於 \d{4}-\d{2}-\d{2}(?:：.*)?_")
+# The line this helper writes, with either label. Only a line of exactly one of
+# these shapes counts as an earlier visible line, whichever label is written
+# now; prose that merely starts with a prefix is the user's text.
+NOTE_LINE_RE = re.compile(
+    r"_更正於 \d{4}-\d{2}-\d{2}(?:：.*)?_|_Corrected \d{4}-\d{2}-\d{2}(?:: .*)?_"
+)
 CORRECT_MARKER_PREFIX = '<!-- idd:edit mode="correct"'
 IDD_MARKER_RE = re.compile(r"<!--\s*idd:(?:(?!-->).)*-->")
 
 
-def _correct_note_line(note):
+def _correct_note_line(note, label="zh"):
     """The line a reader sees: the marker is an HTML comment and an edit sends
     no notification (#424 verify round 1)."""
     day = datetime.date.today().isoformat()
-    return f"{NOTE_LINE_PREFIX}{day}：{note}_" if note else f"{NOTE_LINE_PREFIX}{day}_"
+    prefix, colon = NOTE_LABELS[label]
+    return f"{prefix}{day}{colon}{note}_" if note else f"{prefix}{day}_"
 
 
 def _correct_marker(backup_id):
@@ -2338,6 +2348,12 @@ def run_start_subcmd(argv):
     if state["note"] and state["mode"] != "--correct":
         err("ERROR: --note belongs to --correct; the other modes say why with --reason")
         return 2
+    if state["note_label"] and state["mode"] != "--correct":
+        err("ERROR: --note-label belongs to --correct; the other modes write no visible correction line")
+        return 2
+    if state["note_label"] and state["note_label"] not in NOTE_LABELS:
+        err(f"ERROR: --note-label must be zh or en (got: {state['note_label']}); zh is the default")
+        return 2
     if state["mode"] == "--correct":
         note = state["note"]
         if len(note) > NOTE_MAX or any(ch in "<>" or unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") for ch in note):
@@ -2365,7 +2381,7 @@ def run_start_subcmd(argv):
             err("Refuse: --correct needs the corrected text; the body holds only the target heading, IDD markers "
                 "or earlier visible lines (#351, #424).")
             return 2
-        state["body_input"] = "\n".join(lines) + "\n\n" + _correct_note_line(note) + "\n"
+        state["body_input"] = "\n".join(lines) + "\n\n" + _correct_note_line(note, state["note_label"] or "zh") + "\n"
     repo = state["repo"] or default_repo or ""
     if not _REPO_RE.fullmatch(repo) or ".." in repo:
         err("ERROR: no repository: pass --repo owner/repo, or --default-repo from the IDD config")

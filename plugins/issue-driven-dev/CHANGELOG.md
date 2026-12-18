@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`/idd-edit --correct --note-label en` writes the visible correction line with an English label (#531).** The
+  line under a corrected section had one fixed Chinese label, `_更正於 YYYY-MM-DD：<note>_`, also on issues written
+  in English. `--note-label` takes `zh` (the default, unchanged) or `en`, which writes
+  `_Corrected YYYY-MM-DD: <note>_`; another value, or the flag with another mode, exits 2. The skill passes `en`
+  when the body or comment being corrected is written in English. Both shapes are recognised wherever the line is
+  read: the helper replaces an earlier line of either label at the end of the replacement text, and `idd-close`
+  Step 3.6 skips both. Lines already written with the Chinese label stay recognised. The issue's own question (pick
+  the label from the issue's language automatically, or set it once in the IDD config) had no answer; the flag is
+  the smallest form that serves either, and a config default can be added on top of it.
+
 - **`/idd-edit issue:<N> --append` adds a section to an issue body (#347).** The issue body was a target of
   `--correct` only, so adding a paragraph to it had no entry with a backup, a preview and a marker. `issue:<N>` now
   takes `--append` as well (and still not `--replace` or `--prepend-note`; `#N` keeps meaning a comment). The text
