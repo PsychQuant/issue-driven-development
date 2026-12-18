@@ -582,7 +582,10 @@ else
 fi
 
 NEW_BODY="${CURRENT_BODY}${AUDIT_BLOCK}"
-gh api -X PATCH "/repos/$GITHUB_REPO/issues/comments/$COMMENT_ID" -f body="$NEW_BODY"
+# （#483）comment 的改寫也經 gh-egress.sh（edit-comment 只收 --body-file）；$SCRUB_LEVEL 同貼 Diagnosis 的那一次。
+PATCH_BODY=$(mktemp "${TMPDIR:-/tmp}/idd-diagnose-patch-XXXXXX") && printf '%s' "$NEW_BODY" > "$PATCH_BODY" \
+  && bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit-comment "$COMMENT_ID" --repo "$GITHUB_REPO" --body-file "$PATCH_BODY" --scrub-attested "$SCRUB_LEVEL" >/dev/null
+rm -f "${PATCH_BODY:-}"
 ```
 
 #### F. `idd-all` Unattended mode

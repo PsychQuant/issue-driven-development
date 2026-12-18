@@ -165,6 +165,9 @@ Every IDD egress skill (`idd-issue`, `idd-comment`, `idd-edit`, `idd-diagnose`,
    is a hard error for a single dispatch; in warn-continue batch dispatch
    (multi-finding Stage 4) it is recorded as a non-dispatched action and does
    NOT abort the remaining actions.
+5. **Unattended, and the post needs a person first** (the ENFORCE confirmation,
+   the reply layer-3 confirmation): do not send it. Record one line and go on —
+   `references/unattended-contract.md` § Not sent (#483).
 
 **Phasing (APPROVED):** the spec covers all sites; implementation lands
 `idd-issue` first (Phase 1, highest-risk authoring path). The other sites are

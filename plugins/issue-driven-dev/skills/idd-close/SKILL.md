@@ -1159,7 +1159,7 @@ The closing summary (Step 2 已 drafted but not yet posted, same pattern as Step
 # （third-party=enforce / own-public=warn / private=light），派送前先跑 LLM 隱私自審；
 # 有 @mention 時另帶 --mention-attested（rules/tagging-collaborators.md 5-step 後）。
 CLOSING_COMMENT_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $NUMBER --repo $GITHUB_REPO --body "$CLOSING_COMMENT" --scrub-attested "$SCRUB_LEVEL") || {
-  echo "ERROR: gh issue comment failed for #$NUMBER" >&2
+  echo "ERROR: the closing comment was not posted to #$NUMBER" >&2
   exit 1
 }
 
@@ -1421,13 +1421,15 @@ patch_closing_comment_append() {
   # is silent in the worst direction: the PATCH succeeds, with the other run's
   # text. Exactly the criterion #288 wrote down, in a file that scan never
   # reached.
-  PATCH_JSON=$(mktemp "${TMPDIR:-/tmp}/idd-close-patch-XXXXXX") || {
+  PATCH_BODY=$(mktemp "${TMPDIR:-/tmp}/idd-close-patch-XXXXXX") || {
     echo "WARN: cannot create a scratch file — audit trail PATCH skipped" >&2; return 0; }
-  jq -n --arg b "${existing}${append_block}" '{body: $b}' > "$PATCH_JSON"
-  gh api -X PATCH "/repos/${GITHUB_REPO}/issues/comments/${CLOSING_COMMENT_ID}" \
-    --input "$PATCH_JSON" -q '.html_url' >/dev/null || \
-    echo "WARN: gh api PATCH failed — audit trail incomplete" >&2
-  rm -f "$PATCH_JSON"
+  printf '%s%s' "${existing}" "${append_block}" > "$PATCH_BODY"
+  # （#483）comment 的改寫也經 gh-egress.sh（edit-comment 只收 --body-file）。整則重送、整則重掃：Step 4 帶過
+  # --mention-attested <名單> 的話，這一行補上同一個旗標與名單，否則原本確認過的 @login 會被拒（結束碼 11）。
+  bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit-comment "$CLOSING_COMMENT_ID" --repo "$GITHUB_REPO" \
+    --body-file "$PATCH_BODY" --scrub-attested "$SCRUB_LEVEL" >/dev/null || \
+    echo "WARN: the closing comment was not updated (gh-egress exit $?) — audit trail incomplete" >&2
+  rm -f "$PATCH_BODY"
 }
 
 # ── Marketplace half: one scan, by the one implementation (#549) ──

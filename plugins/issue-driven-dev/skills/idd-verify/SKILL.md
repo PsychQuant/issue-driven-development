@@ -1468,8 +1468,9 @@ fi
 #### PR mode（v2.37.0+）
 
 ```bash
-# 1. Post master to PR, capture URL
-MASTER_URL=$(gh pr comment $PR --repo $GITHUB_REPO --body-file "$VERIFY_DIR/master.md" 2>&1 | tail -1)
+# 1. Post master to PR, capture URL（#483：PR 的留言也經 gh-egress.sh，PR 號當 issue 號；後面不接管線，失敗就停）
+MASTER_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $PR --repo $GITHUB_REPO --body-file "$VERIFY_DIR/master.md" --scrub-attested "$SCRUB_LEVEL") \
+  || { echo "✗ master comment 沒有貼出（gh-egress 結束碼 $?）：不貼 pointer" >&2; exit 1; }
 
 # 2. Compose pointer body using captured PR comment URL
 sed "s|__MASTER_URL__|$MASTER_URL|g" "$VERIFY_DIR/pointer_template.md" > "$VERIFY_DIR/pointer.md"

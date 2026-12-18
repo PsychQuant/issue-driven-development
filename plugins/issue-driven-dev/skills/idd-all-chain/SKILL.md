@@ -691,6 +691,8 @@ echo "→ Cluster PR opened: $PR_URL"
 
 ### Phase 4: Final report and stop
 
+報告的最後、清理之前，印出 `. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && list_not_sent "$CWD"` 的每一行，以及 Step 0.4 印過的 `proceed-anyway audit not written` 各行（#483、#427；`references/unattended-contract.md`〈Not sent〉）。
+
 Phase 4 emits a forest-tree visualization (one tree per root) plus a per-root PASS/FAIL summary plus a flat list of filed-only-not-chained issues. Status icons: `✓` PASS, `✗` FAIL, `⊘` filed but unprocessed (cap or eligibility).
 
 ```bash

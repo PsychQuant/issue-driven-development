@@ -199,6 +199,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A scan finds every skill write that goes around `gh-egress.sh`; an unattended run does not send a post that
+  needs a person (#483).** PR #694 moved the IC_R011 follow-up command behind the wrapper; the other raw writes
+  and the unattended case were left. (1) New `scripts/egress-callsites.py` reads the code blocks of every skill,
+  reference and rule and lists each write that carries an issue body or a comment without the wrapper:
+  `gh issue create`, `gh issue comment`, `gh pr comment`, `gh issue edit` with a body flag, and `gh api` on an
+  `/issues` path with a `body=` field or `--input`. Edits without a body (labels, assignees, milestone),
+  `gh issue close` and writes to a pull request itself are not counted; a write that stays raw on purpose is
+  listed in the script with its reason (one today: the disaster-recovery command of `idd-edit`). The
+  `gh-egress-rollout` suite requires the scan to be clean, so a raw write added later fails the suite without a
+  new line in the test. What the scan found beyond #427 now goes through the wrapper: the PR-mode master comment
+  of `idd-verify` (it was also piped into `tail -1`), the master and pointer comments of
+  `references/external-agent-delegation.md`, the audit block `idd-close` appends to its closing comment, the
+  Vagueness audit `idd-diagnose` appends to its Diagnosis comment, and the manual retrofit example of
+  `idd-issue`. (2) Unattended, a post that needs a person first is not sent: the run records one line and goes
+  on, and `idd-all` (Phase 6) and `idd-all-chain` (Phase 4) print the lines before they clean up. The cases are a
+  closed list of two (an `enforce`-level review that found text to redact; a reply made of text the user pasted),
+  written in `references/unattended-contract.md` § Not sent with the helper calls (`record_not_sent`,
+  `list_not_sent` in `scripts/lib/unattended-state.sh`). Cloud-session exits 16 and 17 keep the rules of #778.
+
 - **The plan comment, the clarify write-back, the residue follow-up and the chain's audit block go through
   `gh-egress.sh` (#427).** #226 moved six skills' writes behind the wrapper and its rollout test named those six,
   so four raw `gh issue` writes stayed without turning any test red: `idd-plan` Step 2 (the Implementation Plan

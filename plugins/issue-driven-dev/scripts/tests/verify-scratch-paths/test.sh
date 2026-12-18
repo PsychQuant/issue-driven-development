@@ -432,7 +432,7 @@ EAD=$(cat "$PLUGIN/references/external-agent-delegation.md")
 refute_grep "the master-comment capture no longer folds stderr into the pipe" \
   'gh pr comment "$PR" --repo "$REPO" --body-file "$VERIFY_DIR/master.md" 2>&1 | tail -1' "$EAD"
 assert_grep "...it checks the command status instead" \
-  'if ! MASTER_URL=$(gh pr comment' "$EAD"
+  'if ! MASTER_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment "$PR"' "$EAD"
 assert_grep "...and refuses anything that is not a URL" \
   'the master comment did not return a URL' "$EAD"
 assert_grep "each issue gets its OWN pointer body file" \

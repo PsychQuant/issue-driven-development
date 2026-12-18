@@ -1683,7 +1683,7 @@ idd-issue --bundle-mode unordered "首頁優化:換 hero 圖; footer 對齊; 加
 
 ```bash
 # 1. 建 epic + 編 task list 引用既存 issues
-gh issue create --title "[Epic] 會員系統" --body "## Children
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create --repo "$GITHUB_REPO" --scrub-attested "$SCRUB_LEVEL" --title "[Epic] 會員系統" --body "## Children
 - [ ] #101 (建 schema)
 - [ ] #102 (加 API)
 - [ ] #103 (加 UI)"
@@ -2402,7 +2402,7 @@ type Action = {
   {"finding_id": 3, "finding_quote": "刪 H4-H6 cue hypotheses", "action": "edit", "issue_number": 14, "duration_ms": 1100, "merged_from": [4]},
   {"finding_id": 4, "finding_quote": "drop cue branch", "action": "merged-into", "merged_into": 3},
   {"finding_id": 5, "action": "skip", "reason": "user-decision"},
-  {"finding_id": 6, "finding_quote": "問卷 §5b Schultz 加 12 題", "action": "create", "error": "GraphQL: rate limit", "retry_hint": "rerun gh issue create with same title manually"}
+  {"finding_id": 6, "finding_quote": "問卷 §5b Schultz 加 12 題", "action": "create", "error": "GraphQL: rate limit", "retry_hint": "rerun gh-egress.sh create with same title manually"}
 ], "started_at": "2026-05-10T17:00:00", "completed_at": "2026-05-10T17:03:42", "succeeded": 4, "failed": 1, "skipped": 1}
 ```
 
