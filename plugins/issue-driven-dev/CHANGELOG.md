@@ -81,6 +81,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The watcher of the processes the helpers start, in the test suites (#756).** Test code only.
+  - The checks of its log (`spawn_audit_check` in close-stage, `spawn_bad` in rest-queue) took a log they could not
+    read (a folder, a failed `cat`, grep's exit 2) for a log without BAD lines. They now report it.
+  - A line the watcher writes only in part (a full disk) now fails the start, as a line it cannot write at all does.
+  - The `GIT_CONFIG` it sets is a file in a folder that is never made, next to its log in the suite's temporary
+    folder, instead of the fixed `/nonexistent/idd-spawn-audit-canary`.
+  - The self-test of a caller without `GIT_CONFIG` checks that the script's process ran (its exit code).
+  - The two checks that a branch's config section is gone, header included, compare the whole config file with the
+    one expected; a pattern for the header missed one spelt with escapes (`[branch "idd\/7-x"]`).
+  - The rest-queue-sweep suite reads the watcher's log at its end, as the rest-queue suite does.
+  - The CHANGELOG entry of #667 lists the same four things the watcher does not see as its header and the spec.
 - **The spec-change suite and a watchdog's TERM (#559, items 2, 3 and half of 8).** The suite trapped TERM to stop
   itself when a fixture step failed in a subshell. On a machine without a `timeout` program, the TERM that
   `run-all-tests.sh` sends at the limit then waited for the child in the foreground, and the suite was listed as
@@ -225,9 +236,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   file, when the file had one, and left the clone's. No process `rest-queue.py` or `close-stage.py` starts gets
   `GIT_CONFIG` now. The rest-queue and close-stage test suites watch every process the two helpers start while
   they run (an audit hook, `scripts/tests/spawn-audit/sitecustomize.py`) and fail when one is given no environment
-  of its own or one that has `GIT_CONFIG`. This covers the paths the suites run as the helpers' own scripts, not a
-  process started without an audit event (`ctypes`, the spawn way of `multiprocessing`), nor an environment that
-  `start` copied before its first process (#674).
+  of its own or one that has `GIT_CONFIG`. It does not cover a path of the helpers that no scenario of the two
+  suites runs, the code of a helper that a test runs under another script name or imports into a process of its own,
+  an environment that `start` copied before its first process (#674), or a process started without an audit event
+  (`ctypes` calling the C library; the spawn and forkserver ways of `multiprocessing`); the watcher's header and the
+  spec list the same four (#756).
 
 - **`/idd-all` without an issue does not begin a run while `GIT_CONFIG` is set (#674).** `git config` reads and writes
   the file it names instead of the repository's own, and the steps of an issue's pipeline run git in the session's

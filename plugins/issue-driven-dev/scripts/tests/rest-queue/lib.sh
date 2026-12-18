@@ -24,8 +24,10 @@ export IDD_SPAWN_AUDIT="$WORK/spawn-audit.log" PYTHONPATH="$RQT/../spawn-audit${
 [ -z "$SPAWN_LOGS" ] || IDD_SPAWN_AUDIT="$SPAWN_LOGS/$IDD_RQ_BLOCK${IDD_RQ_ROW:+.row-$IDD_RQ_ROW}.log"
 : > "$IDD_SPAWN_AUDIT"
 spawn_all() { # → every line the watcher wrote: in this shell, or under the runner in every block that has run
-  [ -r "$IDD_SPAWN_AUDIT" ] || { echo "BAD the log of the watcher cannot be read"; return; }
-  if [ -n "$SPAWN_LOGS" ]; then find "$SPAWN_LOGS" -type f -name '*.log' -exec cat {} + || echo "BAD a log of the watcher cannot be read"; else cat "$IDD_SPAWN_AUDIT"; fi
+  # A log that is not a readable file, or a read that fails, is a BAD line too: grep would read nothing and find no BAD (#756)
+  { [ -f "$IDD_SPAWN_AUDIT" ] && [ -r "$IDD_SPAWN_AUDIT" ]; } || { echo "BAD the log of the watcher cannot be read"; return; }
+  if [ -n "$SPAWN_LOGS" ]; then find "$SPAWN_LOGS" -type f -name '*.log' -exec cat {} + || echo "BAD a log of the watcher cannot be read"
+  else cat "$IDD_SPAWN_AUDIT" || echo "BAD the log of the watcher cannot be read"; fi
 }
 spawn_bad() { spawn_all | grep '^BAD ' | LC_ALL=C sort | uniq -c; }           # the starts that were not allowed, counted
 spawn_ok() { spawn_all | grep -c "^OK ${1:-}" || true; }                       # [helper] → how many allowed starts were seen

@@ -34,7 +34,14 @@ REPO=o/r; N=7
 export FX="$HERE/fixtures"   # GitHub's rendering of fixtures/*.md (../verify-gate/render-fixtures.sh <paths>)
 
 # spec-example: idd-all-rest / every process the helpers start goes without GIT_CONFIG (row 1, this suite)
-spawn_audit_check() { assert_eq "every process close-stage.py started in this scenario got an environment without GIT_CONFIG (#667)" "" "$([ -r "$IDD_SPAWN_AUDIT" ] || echo "the log of the watcher cannot be read"; grep '^BAD ' "$IDD_SPAWN_AUDIT" 2> /dev/null | LC_ALL=C sort | uniq -c)"; }
+spawn_audit_check() { assert_eq "every process close-stage.py started in this scenario got an environment without GIT_CONFIG (#667)" "" "$(spawn_audit_bad)"; }
+spawn_audit_bad() { # → the BAD lines of the watcher's log, counted; a log that cannot be read says so (grep's read error, exit 2, is not "no BAD", #756)
+  local bad rc
+  { [ -f "$IDD_SPAWN_AUDIT" ] && [ -r "$IDD_SPAWN_AUDIT" ]; } || { echo "the log of the watcher cannot be read"; return; }
+  bad=$(grep '^BAD ' "$IDD_SPAWN_AUDIT" 2> /dev/null); rc=$?
+  [ "$rc" -le 1 ] || { echo "the log of the watcher cannot be read (grep exit $rc)"; return; }
+  [ -z "$bad" ] || printf '%s\n' "$bad" | LC_ALL=C sort | uniq -c
+}
 field() { python3 -c 'import json,sys; d=json.loads(sys.stdin.read() or "{}"); v=d.get(sys.argv[1], "<missing>"); print(v)' "$1"; }
 
 new_scenario() { # name [workflow-file-content-on-main] → sets S (scenario dir), C (clone), SHA
@@ -2310,14 +2317,22 @@ merged_run db-git-config; land_squash
 printf '[branch "idd/7-x"]\n\tremote = elsewhere\n' > "$S/elsewhere.cfg"; cp "$S/elsewhere.cfg" "$S/elsewhere-before"
 assert_true "delete-branch under GIT_CONFIG: setup — the clone has a config section for the branch" '[ -n "$(git -C "$C" config --get-regexp "^branch\.idd/7-x\." 2>/dev/null)" ]'
 SEEN_BEFORE=$(grep -c '^OK close-stage.py' "$IDD_SPAWN_AUDIT" 2> /dev/null || true)
+# #756: what the clone's config is to be once the section is gone, header and all, however it is spelt: the file as it
+# is now, with the section removed by git from a copy
+CLONE_CFG=$(git -C "$C" rev-parse --path-format=absolute --git-path config)
+cp "$CLONE_CFG" "$S/clone-config-expected" && git config --file "$S/clone-config-expected" --remove-section branch.idd/7-x
 export GIT_CONFIG="$S/elsewhere.cfg"; delete_branch; unset GIT_CONFIG
-assert_true "delete-branch under GIT_CONFIG: the watcher saw the processes it started, and none got GIT_CONFIG (#667)" '[ "$(grep -c "^OK close-stage.py" "$IDD_SPAWN_AUDIT")" -gt "${SEEN_BEFORE:-0}" ] && ! grep -q "^BAD " "$IDD_SPAWN_AUDIT"'
+assert_true "delete-branch under GIT_CONFIG: the watcher saw the processes it started, and none got GIT_CONFIG (#667)" '[ "$(grep -c "^OK close-stage.py" "$IDD_SPAWN_AUDIT")" -gt "${SEEN_BEFORE:-0}" ] && [ -z "$(spawn_audit_bad)" ]'
+# #756: the check of the watcher's log fails when the log cannot be read, instead of finding no BAD line in it
+mkdir -p "$S/grep2"; printf '#!/bin/sh\nexit 2\n' > "$S/grep2/grep"; /bin/chmod u+x "$S/grep2/grep"
+assert_eq "the check of the watcher: a log that is a folder is not read as one without BAD lines" "the log of the watcher cannot be read" "$(IDD_SPAWN_AUDIT="$S" spawn_audit_bad)"
+assert_eq "the check of the watcher: a grep that cannot read the log is not read as no BAD line" "the log of the watcher cannot be read (grep exit 2)" "$(PATH="$S/grep2:$PATH" spawn_audit_bad)"
 db_expect "delete-branch under GIT_CONFIG" deleted deleted main
 assert_true "delete-branch under GIT_CONFIG: the file GIT_CONFIG names is as it was (#667)" 'cmp -s "$S/elsewhere-before" "$S/elsewhere.cfg"'
-# verify r2 #3: the config of the clone can be read, has no key of the branch, and no header of its section either
-# (git config --get-regexp prints nothing for an empty header and for a file it cannot read alike)
-assert_eq "delete-branch under GIT_CONFIG: the branch's config section is gone from the clone, header included (#667)" "readable|0|0" \
-  "$(git -C "$C" config --local --list > /dev/null 2>&1 && echo readable || echo unreadable)|$(git -C "$C" config --local --get-regexp '^branch\.idd/7-x\.' 2>/dev/null | grep -c .)|$(grep -c -i -E '^[[:space:]]*\[branch([[:space:]]+"idd/7-x"[[:space:]]*|\.idd/7-x[[:space:]]*)\]' "$(git -C "$C" rev-parse --path-format=absolute --git-path config)")"
+# verify r2 #3, #756: the config of the clone is the file it was with the branch's section removed, header included. A
+# pattern for the header missed one spelt with escapes (`[branch "idd\/7-x"]`); the whole file shows any spelling.
+assert_true "delete-branch under GIT_CONFIG: the branch's config section is gone from the clone, header included (#667)" \
+  'cmp -s "$S/clone-config-expected" "$CLONE_CFG"'
 
 merged_run db-remote-absent
 git -C "$S/o/r.git" update-ref -d refs/heads/idd/7-x
