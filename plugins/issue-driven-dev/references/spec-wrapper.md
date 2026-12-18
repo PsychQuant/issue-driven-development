@@ -84,20 +84,17 @@ Spectra 的 skill（`spectra-discuss`、`spectra-propose`、`spectra-apply`、`s
 
 ## 3. Propose
 
-change 名稱是 `idd-<N>-<slug>`（slug 取 issue 標題，小寫英數與連字號）。在 propose 或貼任何留言之前，先看這張 issue 有沒有開著的 change（上一次 propose 之後中斷時會有），有的話讀最新的 Implementation Plan 怎麼說：
+change 名稱是 `idd-<N>-<slug>`（slug 取 issue 標題，小寫英數與連字號）。在 propose 或貼任何留言之前，先看這張 issue 有沒有開著的 change（上一次 propose 之後中斷時會有），有的話讀最新的 Implementation Plan 怎麼說。「有沒有開著的 change」只有一個實作，`spec-change.py open-change`（#500）：它在 `--cwd` 裡呼叫 Spectra（Spectra 沒有目錄選項，在別的目錄呼叫會讀到別的 repo 的 change），issue 號不是十進位數字、清單讀不到、不是 JSON 或形狀不對時回 `error`，不讀成沒有 change。`idd-plan` Step 2 用同一個指令。
 
 ```bash
 SPEC_STEP3=""; EXISTING=""
-SPECTRA=$(type -P spectra || type -P spxa)   # #742: the executable, as the preflight finds it (spxa: the npm package)
-if A=$("$SPECTRA" list --json 2>/dev/null) && B=$("$SPECTRA" list --parked --json 2>/dev/null) \
-   && printf '%s' "$A" | jq -e . >/dev/null 2>&1 && printf '%s' "$B" | jq -e . >/dev/null 2>&1; then
-  EXISTING=$( { printf '%s' "$A" | jq -r '.changes[]?.name'; printf '%s' "$B" | jq -r '.parked[]?.name'; } | grep -E "^idd-${NUMBER}-" | head -1)
-else
-  SPEC_STEP3="stop: the change list could not be read ($SPECTRA list failed or did not print JSON); fix that and run again"
-fi
-if [ -z "$SPEC_STEP3" ] && [ -z "$EXISTING" ]; then
-  SPEC_STEP3="propose"
-elif [ -z "$SPEC_STEP3" ]; then
+OPEN=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" open-change --cwd "${CWD:-.}" --issue "${NUMBER:-0}")
+case "$(printf '%s' "$OPEN" | jq -r '.status // "error"' 2>/dev/null)" in
+  open) EXISTING=$(printf '%s' "$OPEN" | jq -r '.change') ;;
+  none) SPEC_STEP3="propose" ;;
+  *) SPEC_STEP3="stop: the change list could not be read ($(printf '%s' "$OPEN" | jq -r '.reason // "no answer"' 2>/dev/null)); fix that and run again" ;;
+esac
+if [ -z "$SPEC_STEP3" ]; then
   C_JSON=$(mktemp)
   if gh api "repos/$GITHUB_REPO/issues/$NUMBER/comments" --paginate > "$C_JSON" 2>/dev/null; then
     PLAN=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" plan --comments "$C_JSON")

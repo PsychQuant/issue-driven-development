@@ -50,10 +50,15 @@ file) and exits with a fixed code. A usage error prints to stderr and exits 64.
       body of the newest one by an OWNER, MEMBER or COLLABORATOR, or nothing; not JSON.
       exit 0 (printed or nothing), 2 (unreadable, empty, or not such JSON; prints nothing)
 
-  plan      --comments <file>
+  plan      --comments <file> [--spec-change <name>]
       What does the newest Implementation Plan by a writer say on its **Spec plan**: line?
-      {"form": proposed|change|no-behaviour-change|third-party-clone|none|invalid, "change": "...",
-       "reason": "..."}   exit 0, 1 (invalid), 2 (unreadable; no JSON)
+      {"form": proposed|change|no-behaviour-change|third-party-clone|none|invalid|mismatch, "change": "...",
+       "approved_plan": true|false, "reason": "..."}   exit 0, 1 (invalid, mismatch), 2 (unreadable; no JSON)
+      approved_plan (#500): that plan is the one idd-plan posted and the maintainer approved: its heading
+      line is exactly `## Implementation Plan (Plan tier)` and its form is change, no-behaviour-change or
+      third-party-clone. idd-implement posts no plan of its own then.
+      --spec-change <name>: the change name a caller handed over. When the plan line does not say
+      `change <name>`, the form is `mismatch` (exit 1) and `change` is what the plan line names.
 
   open-change --cwd <dir> --issue <N>                                           (#500)
       Does issue N have an open change? Runs Spectra's `list --json` and `list --parked --json` in <dir> and
@@ -960,8 +965,15 @@ def plan_of(body):
     return "invalid", "", f"unknown form {value[:60]!r}"
 
 
+APPROVED_HEADING_RE = re.compile(r"\s*## Implementation Plan \(Plan tier\)[ \t]*\r?(?:\n|$)")
+APPROVED_FORMS = ("change", "no-behaviour-change", "third-party-clone")
+
+
 def cmd_plan(argv):
-    a = parse(argv, {"--comments"}, ["--comments"])
+    a = parse(argv, {"--comments", "--spec-change"}, ["--comments"])
+    want = a.get("--spec-change")
+    if want is not None and not NAME_RE.match(want):
+        raise Usage("--spec-change is not a change name")
     try:
         with open(a["--comments"], encoding="utf-8") as fh:
             comments = comments_of(fh.read())
@@ -975,9 +987,15 @@ def cmd_plan(argv):
         if c.get("author_association") in TRUSTED and PLAN_RE.match(body):
             chosen = body
     if chosen is None:
-        return emit({"form": "none", "change": "", "reason": "no Implementation Plan comment by a writer"}, 0)
-    form, change, reason = plan_of(chosen)
-    return emit({"form": form, "change": change, "reason": reason}, 1 if form == "invalid" else 0)
+        form, change, reason, approved = "none", "", "no Implementation Plan comment by a writer", False
+    else:
+        form, change, reason = plan_of(chosen)
+        approved = bool(APPROVED_HEADING_RE.match(chosen)) and form in APPROVED_FORMS
+    if want is not None and form != "invalid" and not (form == "change" and change == want):
+        said = f"change {change}" if form == "change" else form
+        form, reason = "mismatch", f"the caller handed over the change {want}, but the newest plan says {said}"
+    return emit({"form": form, "change": change, "approved_plan": approved, "reason": reason},
+                1 if form in ("invalid", "mismatch") else 0)
 
 
 # ── archive-ref / link-base (#547) ──────────────────────────────────────────

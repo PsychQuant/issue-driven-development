@@ -100,6 +100,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Plan-tier hand-over from `idd-plan` to `idd-implement`: the approved plan is detected, and the lookup of an
+  open change has one implementation (#500).** `idd-plan` said that `idd-implement` detects the plan already on
+  the issue; `idd-implement` had no such step, so a chain that writes no spec (no `--spec-change` in the args)
+  posted a second plan. `spec-change.py plan` now answers `approved_plan` (the newest plan by a writer is headed
+  exactly `## Implementation Plan (Plan tier)` and is past `proposed`), and Step 2 posts no plan of its own when it
+  is true. `--spec-change <name>` is in the argument-hint and is checked: `plan --spec-change <name>` answers
+  `mismatch` (exit 1) when the plan line names something else, and the run stops. "Does this issue have an open
+  change" was two copies of the same lines, in the contract's step 3 and in `idd-plan` Step 2; both now call
+  `spec-change.py open-change`, which runs Spectra in `--cwd` and answers `error` for a list of the wrong shape
+  where the copies read "no change". A stop at the contract's step 3 deletes the branch Step 0.5 made when it has
+  no commit and releases the tree lock. `idd-all` says what it does with the two unfinished hand-overs (an aborted
+  `/idd-plan`; `→ spec step 3: stop:`). Three sentences of the spec that were wider than the skills are narrowed.
+  Not changed: an aborted `idd-plan` still sets the phase `needs-fix`, which `idd-update` and `idd-list` read as a
+  failed verify; which phase it should be is not decided.
+
 - **In a marketplace host, `idd-close` Step 6.5 offers a sync only for the plugins the issue's commits touched
   (#574).** A repository that holds its own `.claude-plugin/marketplace.json` and its plugins was `plugin` for
   every close: an issue that changed only a CLI or a test baseline was asked about a sync (unattended: recorded as

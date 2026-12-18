@@ -111,4 +111,44 @@ awk '/^## 3\. /{f=1} /^## 4\. /{f=0} f' "$REF" > "$WORK/step3.md"
 assert_output_grep "the contract's step 3 says a proposed change is parked and names the helper" 'spec-change.py" tasks --cwd "$CWD" --change' "$WORK/step3.md"
 assert_output_grep "…and that tasks.md is readable only after the unpark" 'unpark 之後才讀得到' "$WORK/step3.md"
 
+echo "spec-change plan: an approved plan is detected (#500)"
+# spec-example: spec-on-every-issue / idd-implement detects an approved plan
+pc() { # heading, Spec plan value, [association], [--spec-change NAME] → OUT, RC
+  local assoc="${3:-OWNER}"; printf '[{"author_association":"%s","body":"%s\\n\\n**Spec plan**: %s\\n"}]' "$assoc" "$1" "$2" > "$WORK/pc.json"
+  shift 2; [ $# -gt 0 ] && shift
+  OUT=$(python3 "$SC" plan --comments "$WORK/pc.json" "$@" 2>"$WORK/err"); RC=$?
+}
+pc '## Implementation Plan (Plan tier)' 'change idd-7-x'
+assert_exit "an approved Plan-tier plan: exit 0" 0 "$RC"; assert_eq "…approved_plan is true" true "$(f .approved_plan)"; assert_eq "…the form is still read" "change|idd-7-x" "$(f '.form + "|" + .change')"
+pc '## Implementation Plan (Plan tier)' 'no behaviour change (a)'; assert_eq "an approved plan that declares no behaviour change: true" true "$(f .approved_plan)"
+pc '## Implementation Plan (Plan tier)' 'third-party clone'; assert_eq "an approved plan in a third-party clone: true" true "$(f .approved_plan)"
+pc '## Implementation Plan (Plan tier)' 'proposed (change idd-7-x)'; assert_eq "a Plan-tier plan still proposed (not approved): false" false "$(f .approved_plan)"
+pc '## Implementation Plan' 'change idd-7-x'; assert_eq "idd-implement's own plan: false" false "$(f .approved_plan)"
+pc '## Implementation Plan (Plan tier) draft' 'change idd-7-x'; assert_eq "another heading that starts the same way: false" false "$(f .approved_plan)"
+pc '## Implementation Plan (Plan tier)' 'change idd-7-x' NONE; assert_eq "a Plan-tier plan by an account without write access: false" false "$(f .approved_plan)"
+pc '## Implementation Plan (Plan tier)' 'bogus'; assert_exit "an invalid plan line: exit 1" 1 "$RC"; assert_eq "…approved_plan false" false "$(f .approved_plan)"
+printf '[]' > "$WORK/pc.json"; OUT=$(python3 "$SC" plan --comments "$WORK/pc.json"); assert_eq "no plan at all: false" false "$(f .approved_plan)"
+pc '## Implementation Plan (Plan tier)' 'change idd-7-x' OWNER --spec-change idd-7-x
+assert_exit "--spec-change with the name of the plan line: exit 0" 0 "$RC"; assert_eq "…no mismatch reported" "" "$(f .reason)"
+pc '## Implementation Plan (Plan tier)' 'change idd-7-x' OWNER --spec-change idd-7-y
+assert_exit "--spec-change with another name: exit 1" 1 "$RC"; assert_grep "…the reason names both" "idd-7-y" "$(f .reason)"; assert_eq "…the form is mismatch" mismatch "$(f .form)"
+pc '## Implementation Plan (Plan tier)' 'no behaviour change (a)' OWNER --spec-change idd-7-x
+assert_exit "--spec-change but the plan declares no behaviour change: exit 1" 1 "$RC"; assert_eq "…mismatch" mismatch "$(f .form)"
+pc '## Implementation Plan (Plan tier)' 'change idd-7-x' OWNER --spec-change 'Not A Name'; refute "--spec-change with a value that is not a change name is refused" test "$RC" = 0
+
+echo "spec-change: the wrappers after #500"
+PLAN_SK="$PLUGIN/skills/idd-plan/SKILL.md"; ALL_SK="$PLUGIN/skills/idd-all/SKILL.md"
+assert_output_grep "idd-implement Step 2 detects the approved plan with the helper" '"approved_plan": true' "$WORK/s2.md"
+assert_output_grep "…and hands --spec-change to it" 'plan --comments "$C_JSON" ${SPEC_CHANGE:+--spec-change "$SPEC_CHANGE"}' "$WORK/s2.md"
+assert_grep "idd-implement's argument-hint lists --spec-change" '[--spec-change <name>]' "$(sed -n '/^argument-hint:/p' "$IMPL")"
+awk '/^### Step 0\.6: /{f=1} /^### Step 1: /{f=0} f' "$IMPL" > "$WORK/s06.md"
+assert_output_grep "a stop at contract step 3 gives back the branch and the lock (item 6)" '還沒有 commit 的 branch' "$WORK/s06.md"
+assert_output_grep "…releasing the lock with the id of the acquire" 'idd-tree-lock.sh" release' "$WORK/s06.md"
+assert_output_grep "Step 2.5's Plan row says when the question was asked (item 9)" 'attended、直接呼叫、沒有開著的 change 時已在 Step 0.6' "$IMPL"
+refute_output_grep "idd-plan no longer says the lookup is a second copy of the contract's lines" '逐行比對兩處' "$PLAN_SK"
+assert_output_grep "idd-plan's lookup goes through open-change" 'spec-change.py" open-change' "$PLAN_SK"
+assert_output_grep "the contract's step 3 goes through open-change" 'spec-change.py" open-change' "$WORK/step3.md"
+assert_output_grep "idd-all says what it does when /idd-plan is aborted or step 3 stops (item 5)" '只有這兩種，不得依性質相似類推' "$ALL_SK"
+assert_output_grep "…naming the stop line of step 3" '→ spec step 3: stop:' "$ALL_SK"
+
 print_summary
