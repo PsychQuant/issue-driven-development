@@ -254,6 +254,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `python3`. A call whose first scan succeeds starts no extra interpreter. The tests that simulated a missing
   parser by breaking the first `python3` on `PATH` now run with no other `python3` on `PATH`; they still expect
   exit 12.
+- **A follow-up finding is recorded in the ledger before its issue is filed (#768).** Step 5b created the issue
+  first and wrote the ledger afterwards. A run interrupted between the two (the issue was created but the answer
+  was lost, or the number was known but the ledger not yet posted) filed the same finding again on the rerun.
+  The order is now: `apply` writes a row with the outcome `pending`, the ledger is posted, the issue is created
+  with the row's key on the last line of its body (`<!-- idd:followup-key v1 <N>-F<n> -->`, printed by `apply`
+  as `pending[].marker`), and a second `apply` gives the row its number. No issue is created when the ledger was
+  not posted. A row left pending is looked up by `followup-ledger.py pending`, which searches the repository under
+  its current name, closed issues included, and checks every hit against the body it returned (the search matches
+  words, not the line; pull requests, the verified issue itself and issues by accounts without write access do not
+  count). Only `one` fills the row. `none`, `many` and `unknown` create nothing and leave the row for a person to
+  check: a search that found nothing cannot be told from a write whose result is not known, so it is never read
+  as "not filed yet". New decisions keys: `pending` (an existing row without an issue that is about to be filed),
+  `not_filed` (the command failed before a request was sent, or a person confirmed that nothing was filed) and
+  `keys` (which row each finding of the report matched, stored as `seen` of the round, so that a report applied
+  again from the start finds the same rows after a title changed). A failed `apply` or a refused ledger no longer
+  falls back to an unmarked comment: before the issues exist nothing is created, after they exist their pending
+  rows are already posted. The unmarked comment remains for the one case in which the ledger cannot be read at
+  all. Rules: `references/followup-ledger.md`. Not done: keeping two sessions apart that run Step 5b for one
+  issue at the same time, and measuring how long GitHub's search takes to show a new issue.
+
 - **The follow-up ledger checks write access itself, not the association of a comment (#771).** `followup-ledger.py`
   took a comment's `author_association` (`OWNER`, `MEMBER`, `COLLABORATOR`) as proof that its author can write to
   the repository. A member of an organisation is `MEMBER` also on a repository the member can only read, so a

@@ -202,6 +202,7 @@ For each result of the checkpoint, write ONE of these lines (literal text matter
 | Legacy ask (close-tier) — skip | `Skipped per user choice (N items: brief list of descriptions)` |
 | Already filed by an earlier verify round（只用在 `/idd-verify` 的對照表，#753） | `Already tracked: F<n> (#<issue>)`，多筆以 `, ` 分隔；沒有 issue 的列寫成 `F<n>` |
 | A row of the ledger judged not valid in this round（只用在 `/idd-verify` 的對照表，#753） | `Judged not valid: F<n>`，多筆以 `, ` 分隔 |
+| A row recorded before its issue is filed, with no number yet（只用在 `/idd-verify` 的對照表，#768） | `Pending: F<n> (key <N>-F<n>)`，多筆以 `, ` 分隔；`<N>` 是被驗證的 issue 號 |
 
 ### 4.3 Combined outcomes (file + skip mix)
 

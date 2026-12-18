@@ -8,9 +8,9 @@ Defines the follow-up ledger: one comment on each verified issue that records, a
 
 ### Requirement: The ledger comment carries its data on the first line
 
-A ledger comment SHALL begin with a single line of the form `<!-- idd:followup-ledger v1 <JSON> -->`, where the JSON object holds a `rounds` list and a `rows` list. The second line SHALL be the heading `### Follow-up Findings Filed`, with no version and no issue number in it. Below the heading the comment SHALL hold a table with the columns `ID`, `Severity`, `Finding`, `Issue`, `First`, `Last`, `Note`, one line that names the report of every round, and the audit lines of the latest round only. `followup-ledger.py` SHALL read the rows from the JSON on the first line and SHALL NOT read them from the table. In the JSON the characters `<`, `>`, `&` and `@` SHALL be written as `\u003c`, `\u003e`, `\u0026` and `\u0040`. In the `Finding` column a `|` SHALL be written as `\|`, an `@` SHALL be written as the full-width `＠` so that GitHub reads no mention in it, a line break SHALL be replaced by a space and a run of whitespace by one space, and a title longer than 120 characters SHALL be cut at 120 characters and followed by `…`. The `Note` column SHALL show a reason whole, with the same replacements and no cut. The keys of a row SHALL be written in one fixed order, so that the same rows give the same first line.
+A ledger comment SHALL begin with a single line of the form `<!-- idd:followup-ledger v1 <JSON> -->`, where the JSON object holds a `rounds` list and a `rows` list. The second line SHALL be the heading `### Follow-up Findings Filed`, with no version and no issue number in it. Below the heading the comment SHALL hold a table with the columns `ID`, `Severity`, `Finding`, `Issue`, `First`, `Last`, `Note`, one line that names the report of every round, and the audit lines of the latest round only. `followup-ledger.py` SHALL read the rows from the JSON on the first line and SHALL NOT read them from the table. In the JSON the characters `<`, `>`, `&` and `@` SHALL be written as `\u003c`, `\u003e`, `\u0026` and `\u0040`. In the `Finding` column a `|` SHALL be written as `\|`, an `@` SHALL be written as the full-width `＠` so that GitHub reads no mention in it, a line break SHALL be replaced by a space and a run of whitespace by one space, and a title longer than 120 characters SHALL be cut at 120 characters and followed by `…`. The `Note` column SHALL show a reason whole, with the same replacements and no cut. For a row with the outcome `pending` the `Note` column SHALL show `being filed: key <N>-F<n>`, where `<N>` is the number of the verified issue: the key without the comment signs, which would hide it. The keys of a row SHALL be written in one fixed order, so that the same rows give the same first line.
 
-The audit lines of the latest round SHALL use the literals of `references/ic-r011-checkpoint.md` section 4.2. The lines are derived from the rows: a row whose first round is the latest round is new in that round, and a row whose last round is the latest round and whose first round is earlier was matched in it. When the latest round added no row and filed no issue for an existing row the lines SHALL include `(none surfaced)`. When the latest round matched one or more existing rows the lines SHALL include one line `Already tracked: ` followed by each matched row as `F<n> (#<issue>)`, separated by `, `; a matched row without an issue is written as `F<n>`.
+The audit lines of the latest round SHALL use the literals of `references/ic-r011-checkpoint.md` section 4.2. The lines are derived from the rows: a row whose first round is the latest round is new in that round, and a row whose last round is the latest round and whose first round is earlier was matched in it. When one or more rows have the outcome `pending` the lines SHALL include one line `Pending: ` followed by each of them as `F<n> (key <N>-F<n>)`, separated by `, `, whatever round recorded them: the line states what is still open. When the latest round added no row, filed no issue for an existing row and recorded no row as pending the lines SHALL include `(none surfaced)`. When the latest round matched one or more existing rows the lines SHALL include one line `Already tracked: ` followed by each matched row as `F<n> (#<issue>)`, separated by `, `; a matched row without an issue is written as `F<n>`.
 
 #### Scenario: A ledger with two rows is rendered
 
@@ -34,6 +34,20 @@ The audit lines of the latest round SHALL use the literals of `references/ic-r01
 - **GIVEN** a new finding whose title is ``uses `@State` and @MainActor``
 - **WHEN** `apply` writes the ledger and the file is passed to `gh-egress.sh comment` and to `gh-egress.sh edit-comment` without `--mention-attested`
 - **THEN** both calls reach `gh`, the file holds no `@`, and `read` on it returns the title unchanged
+
+
+<!-- @trace
+source: idd-768-record-before-filing
+updated: 2026-12-19
+code:
+  - plugins/issue-driven-dev/references/ic-r011-checkpoint.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+  - plugins/issue-driven-dev/references/followup-ledger.md
+  - plugins/issue-driven-dev/scripts/followup-ledger.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/followup-ledger/test.sh
+-->
 
 ---
 ### Requirement: The current ledger is the newest marked comment by an account with write access
@@ -131,6 +145,8 @@ tests:
 
 The `rounds` list SHALL hold one entry for each verify report, identified by the id of the report comment, numbered from 1 in the order the entries were added. When `apply` is given a report id that is already in the list it SHALL reuse that round and SHALL NOT add a round. Every entry of `new` SHALL carry a `key`, 1 to 40 letters, digits, `.`, `_` or `-`, that names the finding within its report; `apply` SHALL refuse an entry without one and two entries with one key, and SHALL store the key in the row. An entry whose key equals that of a row first seen in the same round is that row: `apply` SHALL NOT add a row for it, whatever the title, the issue or the outcome of that row has become since. `apply` SHALL refuse an entry of `new` whose issue number is already the issue of a row and whose key matches no row of the round. Two entries of one run with one title and two keys are two rows.
 
+A finding that matched an existing row, or an issue listed in `legacy`, has no row of its own to carry its key. The decisions MAY hold `keys`, an object from the key of such a finding to the identifier of the row it matched, or to the number of the issue of `legacy` it matched. `apply` SHALL store each pair in the entry of the round as `seen`, an object from key to row identifier, with the keys written in sorted order, and SHALL omit `seen` from an entry that has none; a ledger written before `seen` existed SHALL be read as before. `apply` SHALL refuse `keys` that is not an object, a key that is not a key, a value that is neither a row of the ledger nor an issue a row holds after the import, a key that an entry of `new` of the same decisions or a row first seen in that round also carries, and a key that an earlier run of the report gave to another row. `read` SHALL print status `error` when `seen` names a row that is not in the ledger. When the report of the round is already in `rounds`, a finding whose key is in `seen` of that round is the finding that matched that row: `idd-verify` SHALL NOT judge it again and SHALL write it as it was written before.
+
 #### Scenario: Step 5b is run twice for one report
 
 - **WHEN** `apply` is run a second time with the report id and the decisions of the run before, on the ledger that run produced
@@ -159,6 +175,26 @@ The `rounds` list SHALL hold one entry for each verify report, identified by the
 - **GIVEN** a ledger made by round 1, whose `new` held one entry with the key `k1`, the outcome `skipped-a` and the title `flaky`, and then by round 2, whose `retitle` gave that row the title `flaky under load`
 - **WHEN** `apply` runs again with the report and the decisions of round 1
 - **THEN** `assigned` is `[]` and the row still has the title `flaky under load`; an entry of `new` without a key, two entries with one key, and an entry with a new key that names issue 778, the issue of row `F1`, are each refused with status `error` and no output file
+
+##### Example: a report applied again knows which row each finding matched
+
+- **GIVEN** a ledger with row `F1` (issue 778) and row `F2` (no issue, outcome `skipped-a`), both from round 1
+- **WHEN** `apply` runs for a second report with decisions `{"matched": ["F1"], "keys": {"3": "F1", "4": "F2"}, "pending": ["F2"], "new": [], "bypass": null}`, and then again with that report and those decisions on its own output
+- **THEN** `read` on the first output returns `{"3": "F1", "4": "F2"}` as `seen` of round 2 and no `seen` for round 1, and the second output is byte-for-byte equal to the first; with no ledger and an unmarked comment that filed #778 and #779, decisions `{"matched": [], "legacy": [778], "keys": {"4": 778}, "new": []}` give round 1 the `seen` `{"4": "F1"}`; `keys` that names `F9`, that names issue 4242, that is a list, that holds the key `a b`, or whose key an entry of `new` also carries is refused with status `error` and no output file, and so is `{"3": "F2"}` applied for the second report after `{"3": "F1"}`; a ledger whose round has `seen` `{"3": "F9"}` and no row `F9` is read with status `error`
+
+
+<!-- @trace
+source: idd-768-record-before-filing
+updated: 2026-12-19
+code:
+  - plugins/issue-driven-dev/references/ic-r011-checkpoint.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+  - plugins/issue-driven-dev/references/followup-ledger.md
+  - plugins/issue-driven-dev/scripts/followup-ledger.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/followup-ledger/test.sh
+-->
 
 ---
 ### Requirement: Issues filed in comments without the marker are imported
@@ -237,7 +273,7 @@ A ledger that the session account posted before an `/idd-all` run began and rewr
 ---
 ### Requirement: idd-verify consults the ledgers before it files a follow-up issue
 
-In Step 5b `idd-verify` SHALL run `followup-ledger.py read` for every verified issue before it files any follow-up issue, and SHALL decide which verified issue each finding belongs to before it files any. The coordinator SHALL compare each finding classified `Follow-up` with the rows of all those ledgers and with the issues listed in `legacy`. A finding that the coordinator judges to be the same defect as an existing row that has an issue, or as an issue listed in `legacy`, SHALL be recorded as matched and SHALL NOT be filed again; a finding that matches a row without an issue SHALL first be compared with `legacy`: when an issue listed there is the one an earlier round filed for it, no issue SHALL be filed and that number SHALL be written to `filed` with the id of the row; otherwise it SHALL go through the IC_R011 checkpoint like a new finding, and SHALL be written to `filed` with the id of that row when the checkpoint files it and to `matched` when it does not; when several findings of one round match the same row without an issue, only the first SHALL go through the checkpoint and the others SHALL be written to `matched`; a match with an issue listed in `legacy` SHALL be written to the ledger of the verified issue whose `legacy` lists it; when the coordinator is not sure, the finding SHALL be treated as new. A new finding goes through the IC_R011 checkpoint unchanged. Each finding SHALL be one entry: `idd-verify` SHALL NOT merge several findings of a round into one before it files them. A row that the round's report judges not valid SHALL be written to `refuted`, unless a `Follow-up` finding of the same round matches it, in which case it SHALL NOT be written to `refuted` and SHALL be handled as any matched row is. When the report of the round is already in `rounds`, a finding whose key equals that of a row first seen in that round SHALL NOT go through the checkpoint again and SHALL be written to `new` as before. An issue of `legacy` SHALL fill a row of the same verified issue only, and one row only. Every finding classified `Follow-up` SHALL get a row: a finding whose filing was refused or failed SHALL be written to `new` with the outcome `not-filed` and, as its reason, the line the command printed, on one line and cut to 200 characters; this applies to a finding that has no row yet, and a finding that matches a row without an issue and is again not filed SHALL be written to `matched`, never to `new`; and when a bypass skips the round as a whole each finding that matches no row and no issue of `legacy` SHALL be written to `new` with the outcome `skipped-a` and a reason, while the findings that match are written to `matched` and `legacy` as in any round. `idd-verify` SHALL NOT post a comment on a follow-up issue to say that its finding appeared again.
+In Step 5b `idd-verify` SHALL run `followup-ledger.py read` for every verified issue before it files any follow-up issue, and SHALL decide which verified issue each finding belongs to before it files any. The coordinator SHALL compare each finding classified `Follow-up` with the rows of all those ledgers and with the issues listed in `legacy`. A finding that the coordinator judges to be the same defect as an existing row that has an issue, or as an issue listed in `legacy`, SHALL be recorded as matched and SHALL NOT be filed again; a finding that matches a row without an issue SHALL first be compared with `legacy`: when an issue listed there is the one an earlier round filed for it, no issue SHALL be filed and that number SHALL be written to `filed` with the id of the row; otherwise it SHALL go through the IC_R011 checkpoint like a new finding, SHALL be recorded as pending before its issue is created when the checkpoint decides to file it, SHALL be written to `filed` with the id of that row when the issue is filed and to `matched` when the checkpoint skips it; a finding that matches a row with the outcome `pending` SHALL NOT go through the checkpoint and SHALL NOT be filed; when several findings of one round match the same row without an issue, only the first SHALL go through the checkpoint and the others SHALL be written to `matched`; a match with an issue listed in `legacy` SHALL be written to the ledger of the verified issue whose `legacy` lists it; when the coordinator is not sure, the finding SHALL be treated as new. A new finding goes through the IC_R011 checkpoint unchanged. Each finding SHALL be one entry: `idd-verify` SHALL NOT merge several findings of a round into one before it files them. A row that the round's report judges not valid SHALL be written to `refuted`, unless a `Follow-up` finding of the same round matches it, in which case it SHALL NOT be written to `refuted` and SHALL be handled as any matched row is. When the report of the round is already in `rounds`, a finding whose key equals that of a row first seen in that round SHALL NOT go through the checkpoint again and SHALL be written to `new` as before. An issue of `legacy` SHALL fill a row of the same verified issue only, and one row only. Every finding classified `Follow-up` SHALL get a row: a finding whose filing was refused before a request was sent already has a pending row, and SHALL be recorded through `not_filed` with the id of that row and, as its reason, the line the command printed, on one line and cut to 200 characters; a finding that matches a row without an issue and is skipped again SHALL be written to `matched`, never to `new`; and when a bypass skips the round as a whole each finding that matches no row and no issue of `legacy` SHALL be written to `new` with the outcome `skipped-a` and a reason, while the findings that match are written to `matched` and `legacy` as in any round. `idd-verify` SHALL NOT post a comment on a follow-up issue to say that its finding appeared again.
 
 When several issues share one report, a new row SHALL be written to the ledger of the issue whose section of the report holds the finding, and a finding that belongs to no section SHALL be written to the ledger of the verified issue with the lowest number, compared as integers. Each finding SHALL be written to exactly one ledger.
 
@@ -252,7 +288,7 @@ When a round has no finding classified `Follow-up`, `idd-verify` SHALL still run
 
 - **GIVEN** the text of Step 5b in `skills/idd-verify/SKILL.md`
 - **WHEN** it is searched for `followup-ledger.py" read`, the sentence that an uncertain match is treated as new, `followup-ledger.py" apply`, and `gh-egress.sh" edit-comment`
-- **THEN** all four are present, `read` comes before the reference to filing through IC_R011, and `apply` comes after it
+- **THEN** all four are present, `read` comes before the reference to the IC_R011 checkpoint, and `apply` comes after it
 
 ##### Example: Step 5b says how to record a match with an issue in legacy
 
@@ -276,7 +312,21 @@ When a round has no finding classified `Follow-up`, `idd-verify` SHALL still run
 
 - **GIVEN** the text of Step 5b in `skills/idd-verify/SKILL.md`
 - **WHEN** it is searched for the rules on merging and on a first round without a finding
-- **THEN** it says that the findings of a round are not merged into one, it no longer says that similar findings may be merged, it says that no empty ledger is created, that a finding whose filing failed is written with the outcome `not-filed` and that a round skipped as a whole still writes each finding; every placeholder in every command is inside single quotes, the text says how a value that holds a single quote is written, that every entry of `new` carries a key, that a bypass writes `new` entries only for findings without a row, that a row both found again and judged not valid counts as found again, and a row filed later with the parking-lot label names its outcome
+- **THEN** it says that the findings of a round are not merged into one, it no longer says that similar findings may be merged, it says that no empty ledger is created, that a finding whose filing was refused before a request was sent is recorded through `not_filed` and its row becomes `not-filed`, and that a round skipped as a whole still writes each finding; every placeholder in every command is inside single quotes, the text says how a value that holds a single quote is written, that every entry of `new` carries a key, that a bypass writes `new` entries only for findings without a row, that a row both found again and judged not valid counts as found again, and a row filed later with the parking-lot label names its outcome
+
+
+<!-- @trace
+source: idd-768-record-before-filing
+updated: 2026-12-19
+code:
+  - plugins/issue-driven-dev/references/ic-r011-checkpoint.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+  - plugins/issue-driven-dev/references/followup-ledger.md
+  - plugins/issue-driven-dev/scripts/followup-ledger.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/followup-ledger/test.sh
+-->
 
 ---
 ### Requirement: A ledger that cannot be read does not block the verify round
@@ -285,11 +335,11 @@ When a round has no finding classified `Follow-up`, `idd-verify` SHALL still run
 
 When `read` exits with a code other than 0 and prints a `legacy` list for a verified issue, no issue has been filed yet. `idd-verify` SHALL compare the `Follow-up` findings assigned to that issue with the issues in `legacy`, SHALL NOT file a finding it matches to one of them or to a row of another verified issue's ledger, SHALL file through the IC_R011 checkpoint only the findings that matching against every readable ledger left over, and SHALL NOT run `apply` for that issue.
 
-When `apply` exits with a code other than 0 for a verified issue, the issues of the round have already been filed. `idd-verify` SHALL NOT file any of them a second time and SHALL NOT return to the filing step.
+`apply` runs before the issues of a round are created and again after (requirement "A finding is recorded before its issue is filed"). When the run before exits with a code other than 0 and corrected decisions do not help, no issue has been created: `idd-verify` SHALL create none for that verified issue in the round. When the run after exits with a code other than 0, the issues of the round have already been filed and their rows are pending in the ledger that was posted: `idd-verify` SHALL NOT file any of them a second time and SHALL NOT return to the matching or the filing step. In neither case SHALL it post a comment without the marker.
 
-In these two cases `idd-verify` SHALL post a comment that begins with `### Follow-up Findings Filed` without the marker, whose `Filed:` line opens with the issues the round filed, and SHALL state in its output that the ledger of that issue was not updated, with the reason the script printed. The text of Step 5b SHALL NOT say that a later round imports that comment into the ledger: while the newest marked comment cannot be read, or the ledger is over the size limit, every round ends the same way until a person repairs it.
+Only when `read` exits with a code other than 0 and prints a `legacy` list SHALL `idd-verify` post a comment that begins with `### Follow-up Findings Filed` without the marker, whose `Filed:` line opens with the issues the round filed. No row can be recorded while the ledger cannot be read, so this is the one case in which an issue is filed without a row. In all three cases `idd-verify` SHALL state in its output that the ledger of that issue was not updated, with the reason the script printed. The text of Step 5b SHALL NOT say that a later round imports that comment into the ledger: while the newest marked comment cannot be read, or the ledger is over the size limit, every round ends the same way until a person repairs it.
 
-When `gh-egress.sh` refuses the output of `apply` because of a title, `idd-verify` SHALL correct that title and run `apply` again: in the decisions file for a row the round adds, in the `--titles` file for an imported row, and through `retitle` for a row the ledger already holds. When the ledger still cannot be posted, it SHALL post the comment without the marker that lists the issues this round filed, and SHALL state in its output that the ledger was not updated. It SHALL NOT file an issue a second time for that reason. `apply` SHALL print status `error` and exit 3 when the comment it would write is longer than 60000 characters. A failure of the ledger SHALL NOT change the verdict of the verify report.
+When `gh-egress.sh` refuses the output of `apply` because of a title, `idd-verify` SHALL correct that title and run `apply` again: in the decisions file for a row the round adds, in the `--titles` file for an imported row, and through `retitle` for a row the ledger already holds. When the ledger still cannot be posted before the issues of the round are created, it SHALL create none for that verified issue in the round; when it cannot be posted after they were created, it SHALL NOT file an issue a second time, and their pending rows stay in the ledger that was posted before. In both cases it SHALL state in its output that the ledger was not updated, and SHALL NOT post a comment without the marker. `apply` SHALL print status `error` and exit 3 when the comment it would write is longer than 60000 characters. A failure of the ledger SHALL NOT change the verdict of the verify report.
 
 #### Scenario: The ledger's first line was damaged by hand
 
@@ -306,7 +356,7 @@ When `gh-egress.sh` refuses the output of `apply` because of a title, `idd-verif
 
 - **GIVEN** the text of Step 5b in `skills/idd-verify/SKILL.md` and section 4.2 of `references/ic-r011-checkpoint.md`
 - **WHEN** they are searched for the fallback and for the literal `Already tracked:`
-- **THEN** Step 5b says that a non-zero exit of `read` is followed by matching against `legacy` and no `apply`, that a non-zero exit of `apply` files nothing again and does not return to step 3, that these two fall back to the comment without the marker, that a `legacy` of `null` files nothing and posts nothing, that all three are reported in the output, says for a refused ledger which file or key corrects the title or the reason, of a new row and of an existing one, and that `apply` is run again, says that the fallback takes only what matching left over, does not say that a later round imports the fallback comment, and section 4.2 lists `Already tracked: F<n> (#<issue>)` and `Judged not valid: F<n>`
+- **THEN** Step 5b says that a non-zero exit of `read` is followed by matching against `legacy` and no `apply`, that a non-zero exit of `apply` before anything was created creates nothing and after the issues were created files nothing again and does not return to step 3, that only the failed `read` falls back to the comment without the marker and that it is the one case in which an issue is filed without a row, that a `legacy` of `null` files nothing and posts nothing, that all three are reported in the output, says for a refused ledger which file or key corrects the title or the reason, of a new row and of an existing one, that `apply` is run again and that a ledger still refused before anything was created means nothing is created, says that the fallback takes only what matching left over, does not say that a later round imports the fallback comment, and section 4.2 lists `Already tracked: F<n> (#<issue>)` and `Judged not valid: F<n>`
 
 ##### Example: a damaged ledger still lists the issues of unmarked comments
 
@@ -316,12 +366,14 @@ When `gh-egress.sh` refuses the output of `apply` because of a title, `idd-verif
 
 
 <!-- @trace
-source: idd-771-ledger-write-access
+source: idd-768-record-before-filing
 updated: 2026-12-19
 code:
-  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
-  - plugins/issue-driven-dev/scripts/followup-ledger.py
+  - plugins/issue-driven-dev/references/ic-r011-checkpoint.md
   - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+  - plugins/issue-driven-dev/references/followup-ledger.md
+  - plugins/issue-driven-dev/scripts/followup-ledger.py
 tests:
   - plugins/issue-driven-dev/scripts/tests/followup-ledger/test.sh
 -->
@@ -329,7 +381,7 @@ tests:
 ---
 ### Requirement: Rows record severity, why no issue was filed, and a refutation
 
-Each row SHALL hold, besides its identifier, title, issue and rounds: `severity`, the severity the report gave the finding; `reason`, one line that says why no issue was filed; `refuted`, the number of the round whose report judged the finding not valid; and `filed`, the number of the round in which its issue was filed (0 for an imported row), from which the `Filed:` and `Skipped: (b)` / `(c)` audit lines of the latest round are derived. Each of the four MAY be `null`; a row that lacks the key `filed` SHALL be read as filed in its first round when it has an issue. A row read from a ledger that lacks `severity`, `reason` or `refuted` SHALL be read with `null` for it. `apply` SHALL refuse an entry of `new` without a `severity` of 1 to 12 letters, digits or `-`, and an entry with the outcome `skipped-a` or `not-filed` without a `reason` of one line of at most 200 characters. `not-filed` is the outcome of a finding whose filing was refused or failed: it has no issue, and its audit line is `Not filed: <title> — <reason>`. The `Severity` column SHALL show the severity or `—`. The `Note` column SHALL show `not filed: <reason>` for a row without an issue that has a reason, and `judged not valid in R<n>` for a row whose `refuted` is set, joined by `; ` when both apply, and SHALL be empty otherwise.
+Each row SHALL hold, besides its identifier, title, issue and rounds: `severity`, the severity the report gave the finding; `reason`, one line that says why no issue was filed; `refuted`, the number of the round whose report judged the finding not valid; and `filed`, the number of the round in which its issue was filed (0 for an imported row), from which the `Filed:` and `Skipped: (b)` / `(c)` audit lines of the latest round are derived. Each of the four MAY be `null`; a row that lacks the key `filed` SHALL be read as filed in its first round when it has an issue. A row read from a ledger that lacks `severity`, `reason` or `refuted` SHALL be read with `null` for it. `apply` SHALL refuse an entry of `new` without a `severity` of 1 to 12 letters, digits or `-`, and an entry with the outcome `skipped-a` or `not-filed` without a `reason` of one line of at most 200 characters. A row MAY also have the outcome `pending` (requirement "A finding is recorded before its issue is filed"); such a row has no issue and no reason. `not-filed` is the outcome of a finding whose filing was refused or failed: it has no issue, and its audit line is `Not filed: <title> — <reason>`. The `Severity` column SHALL show the severity or `—`. The `Note` column SHALL show `not filed: <reason>` for a row without an issue that has a reason, and `judged not valid in R<n>` for a row whose `refuted` is set, joined by `; ` when both apply, and SHALL be empty otherwise.
 
 The decisions MAY hold three more keys. `refuted` is a list of row identifiers: `apply` SHALL set `refuted` of each to the current round unless the row's last round or its `refuted` is later, and SHALL write the audit line `Judged not valid: ` followed by the identifiers, separated by `, `. A row named in `matched`, or matched through `new` or `filed`, in the same or a later round SHALL have its `refuted` cleared. `filed` is a list of `{"id", "issue"}` with an optional `outcome` of `filed`, `parked-b` or `parked-c`: for a row without an issue `apply` SHALL set the issue and the outcome, clear the reason, set the last round as for a matched row, and write the audit line of that outcome for the current round, except that an issue listed in `legacy` was filed by an earlier round, is recorded as filed in round 0 and gets no `Filed:` line; it SHALL NOT list the row in `assigned`. `retitle` is an object from row identifier to a title, or to an object with `title`, `reason` or both: `apply` SHALL replace the title, the reason, or both of each named row. `apply` SHALL print status `error`, exit 3 and write no output file when `refuted`, `filed` or `retitle` names an identifier that is not in the ledger, when one identifier is in both `matched` and `refuted` or in both `refuted` and `filed`, when `new` names the issue of a row that `refuted` names, when `filed` names a row that has a different issue, an issue that another row has (a row imported in the same run included), one row twice, one issue twice, an issue that `new` also names, or a row that was first seen in a round later than the current one, when two entries of `new` name one issue, when a row named in `refuted` is also found again through an entry of `new` without an issue, when `retitle` gives a reason to a row that `filed` names, or when a title or a reason of `retitle` is empty.
 
@@ -368,10 +420,24 @@ The decisions MAY hold three more keys. `refuted` is a list of row identifiers: 
 - **WHEN** `read` runs, and then `apply` for a second report with decisions `{"matched": [], "filed": [{"id": "F2", "issue": 805}], "new": []}`
 - **THEN** `read` returns `F2` without an issue and `legacy` `[805]`; `apply` exits 0 with `imported` `[]` and `assigned` `[]`, the output holds `| F2 | LOW | b | #805 | R1 | R2 |  |`, and its audit lines hold `Already tracked: F2 (#805)` and no `Filed:` line; decisions that give `F1` a reason in `retitle` and an issue in `filed` are refused
 
+
+<!-- @trace
+source: idd-768-record-before-filing
+updated: 2026-12-19
+code:
+  - plugins/issue-driven-dev/references/ic-r011-checkpoint.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+  - plugins/issue-driven-dev/references/followup-ledger.md
+  - plugins/issue-driven-dev/scripts/followup-ledger.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/followup-ledger/test.sh
+-->
+
 ---
 ### Requirement: Damaged data is reported with a reason
 
-`read` and `apply` SHALL print their one line of JSON in ASCII, with every other character written as an escape, so that it prints whatever the encoding of the terminal. They SHALL print one line of JSON with status `error` and a reason and exit 3, and SHALL NOT end with a traceback, whatever goes wrong, including a failure this requirement does not name. They SHALL do so in particular when two rows of the ledger have one issue, when a value of the titles file is not text or cannot be written as UTF-8, when the JSON of the first line is nested too deep to read, when a row of the current ledger lacks one of the keys `id`, `issue`, `title`, `first`, `last` or `outcome`, when a title, a reason or a severity cannot be written as UTF-8, when a severity ends with a line break, when one report id is listed in two rounds, or when a comment of the comments file has a login, an association, a time or a body that is present and is not text (`0`, `false`, an empty list and, for the association, the time and the body, `null` included; a login may be absent or `null`, and no other value that is not text). They SHALL do so as well when a row of the ledger has an issue with the outcome `skipped-a` or `not-filed`, has no issue with another outcome, or has no issue and a `filed` round. `apply` SHALL do the same, and SHALL write no output file, when the decisions hold a key other than `matched`, `new`, `bypass`, `refuted`, `filed`, `retitle` and `legacy`, or lack the list `matched` or the list `new`. `apply` SHALL encode the comment before it opens the output file.
+`read` and `apply` SHALL print their one line of JSON in ASCII, with every other character written as an escape, so that it prints whatever the encoding of the terminal. They SHALL print one line of JSON with status `error` and a reason and exit 3, and SHALL NOT end with a traceback, whatever goes wrong, including a failure this requirement does not name. They SHALL do so in particular when two rows of the ledger have one issue, when a value of the titles file is not text or cannot be written as UTF-8, when the JSON of the first line is nested too deep to read, when a row of the current ledger lacks one of the keys `id`, `issue`, `title`, `first`, `last` or `outcome`, when a title, a reason or a severity cannot be written as UTF-8, when a severity ends with a line break, when one report id is listed in two rounds, or when a comment of the comments file has a login, an association, a time or a body that is present and is not text (`0`, `false`, an empty list and, for the association, the time and the body, `null` included; a login may be absent or `null`, and no other value that is not text). They SHALL do so as well when a row of the ledger has an issue with the outcome `skipped-a` or `not-filed`, has no issue with another outcome, or has no issue and a `filed` round, or has the outcome `pending` without the round that recorded it, or names such a round without that outcome. `apply` SHALL do the same, and SHALL write no output file, when the decisions hold a key other than `matched`, `new`, `bypass`, `refuted`, `filed`, `retitle`, `legacy`, `pending`, `not_filed` and `keys`, or lack the list `matched` or the list `new`. `apply` SHALL encode the comment before it opens the output file.
 
 #### Scenario: The decisions file has a misspelled key
 
@@ -399,6 +465,20 @@ The decisions MAY hold three more keys. `refuted` is a list of row identifiers: 
 | a comment whose body is `null` | read | error | 3 |
 | a titles file whose value is a number, or holds a lone surrogate | apply | error, no output file | 3 |
 | two entries of `new` with the outcome `filed` and issue 870 | apply | error, no output file | 3 |
+
+
+<!-- @trace
+source: idd-768-record-before-filing
+updated: 2026-12-19
+code:
+  - plugins/issue-driven-dev/references/ic-r011-checkpoint.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+  - plugins/issue-driven-dev/references/followup-ledger.md
+  - plugins/issue-driven-dev/scripts/followup-ledger.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/followup-ledger/test.sh
+-->
 
 ---
 ### Requirement: An account without write access neither files follow-up issues nor posts a ledger
@@ -433,6 +513,153 @@ code:
   - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
   - plugins/issue-driven-dev/scripts/followup-ledger.py
   - plugins/issue-driven-dev/CHANGELOG.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/followup-ledger/test.sh
+-->
+
+---
+### Requirement: A finding is recorded before its issue is filed
+
+Filing a follow-up issue and writing the ledger are two writes. `idd-verify` SHALL make the ledger the first of them: before it creates the issue of a finding it SHALL record a row for that finding with the outcome `pending`, and SHALL post the ledger that holds it. Only after that ledger was posted SHALL it create the issue. When the ledger cannot be computed or posted, it SHALL create no issue for that verified issue in the round.
+
+A row with the outcome `pending` has no issue and no reason, and holds `intent`, the number of the round that recorded it. An entry of `new` MAY have the outcome `pending`, with `issue` `null` and no `reason`; `apply` SHALL refuse one that names an issue or gives a reason. The decisions MAY hold `pending`, a list of identifiers of rows: for a named row that has no issue, is not pending and whose last round is not later than the current round, `apply` SHALL set the outcome `pending`, clear the reason and set `intent` to the current round; for a named row that has an issue, or is pending already, it SHALL change nothing but the last round, which it sets as for a matched row. `apply` SHALL refuse `pending` that is not a list, that names an identifier that is not in the ledger, or that names a row `refuted` also names.
+
+The key of a pending row is the number of the verified issue and the identifier of the row. `apply` SHALL print `pending`, a list with one entry `{"id", "marker"}` for every row that has the outcome `pending` after the run, where `marker` is the line `<!-- idd:followup-key v1 <N>-F<n> -->`. `idd-verify` SHALL put that line, unchanged and on a line of its own, at the end of the body of the issue it creates for that row.
+
+After the issues were created `idd-verify` SHALL run `apply` again with the same report id and SHALL post the result. A pending row ends in one of three ways, and in no other:
+
+| What happened | Decisions | The row becomes |
+| --- | --- | --- |
+| the issue was created and its number is known, or `pending` (the command) found exactly one issue that carries the key | an entry of `filed` with the id of the row and the issue | a row with that issue, the outcome of the entry, and `filed` set to its `intent`: the round that recorded it filed it |
+| the command that creates the issue failed before a request was sent, so nothing was created | an entry of `not_filed`: the id of the row and a reason of one line of at most 200 characters | a row with the outcome `not-filed` and that reason |
+| a person checked and found that the issue was never created | the same | the same |
+
+`apply` SHALL apply an entry of `not_filed` only to a row that has the outcome `pending` and whose `intent` is not later than the current round, and SHALL change no other row for it. It SHALL refuse `not_filed` that is not an object, that names an identifier that is not in the ledger, that gives no reason, or that names a row `filed` also names. When the result of the command that creates the issue is not known (a timeout, a lost connection, an interrupted session), `idd-verify` SHALL write neither: the row stays pending.
+
+A set of decisions MAY name one row in `pending` and in `filed`, or in `pending` and in `not_filed`: `apply` SHALL then apply `pending` first. An entry of `new` whose key equals that of a row first seen in the same round stays that row, pending or not. So the decisions of the first run, extended with the results, are the decisions of the second run, and each run applied again gives the same output.
+
+Two sessions that run Step 5b for one verified issue at the same time are not kept apart.
+
+#### Scenario: The session is interrupted after the issue was created
+
+- **WHEN** a round records row `F1` as pending, posts the ledger, creates the issue with the key of `F1` in its body, and is interrupted before the second `apply`
+- **THEN** the ledger on the verified issue holds `F1` as pending with its key, and no later round files a second issue for it
+
+##### Example: a finding is recorded, filed, and given its number
+
+- **GIVEN** no ledger, and for verified issue 42 the decisions `{"matched": [], "new": [{"key": "5", "severity": "MEDIUM", "title": "lost update", "issue": null, "outcome": "pending"}], "bypass": null}`
+- **WHEN** `apply` runs with them for report 7724000001, then again on its own output, then with the same decisions extended by `"filed": [{"id": "F1", "issue": 801}]`, then twice more on that output: with the extended decisions and with the first ones
+- **THEN** the first result's `assigned` is `[{"id": "F1", "issue": null}]` and its `pending` is `[{"id": "F1", "marker": "<!-- idd:followup-key v1 42-F1 -->"}]`, the table line is `| F1 | MEDIUM | lost update | — | R1 | R1 | being filed: key 42-F1 |`, the audit lines are exactly `Pending: F1 (key 42-F1)`, and `read` returns the row with the outcome `pending`, no issue and `intent` 1; the second output equals the first; the third output holds `| F1 | MEDIUM | lost update | #801 | R1 | R1 |  |`, its audit lines are exactly `Filed: #801` and its `pending` is `[]`; the fourth and the fifth output equal the third; and the first output applied with `"not_filed": {"F1": "the wrapper refused the body"}` holds `| F1 | MEDIUM | lost update | — | R1 | R1 | not filed: the wrapper refused the body |` and the audit line `Not filed: lost update — the wrapper refused the body`
+
+##### Example: a row without an issue is recorded before it is filed
+
+- **GIVEN** a ledger with row `F1` (issue 778, severity `HIGH`) and row `F2` (no issue, outcome `skipped-a`, severity `LOW`, title `b`, reason `seen once`), both from round 1
+- **WHEN** `apply` runs for a second report with decisions `{"matched": [], "pending": ["F2"], "new": [], "bypass": null}`, and then again for that report with `"filed": [{"id": "F2", "issue": 805}]` added
+- **THEN** the first output holds `| F2 | LOW | b | — | R1 | R2 | being filed: key 42-F2 |`, its audit lines are exactly `Pending: F2 (key 42-F2)` and `Already tracked: F2`, `assigned` is `[]` and `pending` names `F2`; the second output holds `| F2 | LOW | b | #805 | R1 | R2 |  |` and its audit lines are exactly `Filed: #805` and `Already tracked: F2 (#805)`
+
+##### Example: a later round finds the issue of a pending row
+
+- **GIVEN** the first output of the example before, in which round 2 recorded `F2` as pending
+- **WHEN** `apply` runs for a third report with decisions `{"matched": [], "filed": [{"id": "F2", "issue": 805}], "new": [], "bypass": null}`
+- **THEN** the output holds `| F2 | LOW | b | #805 | R1 | R3 |  |`, its audit lines are exactly `(none surfaced)` and `Already tracked: F2 (#805)`, and `read` returns `filed` 2 for `F2`; with `"not_filed": {"F2": "never filed, checked by hand"}` in place of `filed` the output holds `| F2 | LOW | b | — | R1 | R3 | not filed: never filed, checked by hand |`, and the decisions of round 2 applied again on that output leave it byte-for-byte unchanged
+
+##### Example: decisions about a pending row that are refused
+
+| Decisions | status | output file |
+| --- | --- | --- |
+| `pending` names `F9`, which is not in the ledger | error | not written |
+| `pending` is a string | error | not written |
+| `F2` in both `pending` and `refuted` | error | not written |
+| `not_filed` names `F9`, which is not in the ledger | error | not written |
+| `not_filed` gives `F2` an empty reason | error | not written |
+| `F2` in both `filed` and `not_filed` | error | not written |
+| an entry of `new` with the outcome `pending` and issue 806 | error | not written |
+| an entry of `new` with the outcome `pending` and a reason | error | not written |
+
+A ledger whose row has the outcome `pending` and no `intent`, or the outcome `filed` and `intent` 1, is read with status `error` and exit 3.
+
+##### Example: Step 5b records a finding before it files it
+
+- **GIVEN** the text of Step 5b in `skills/idd-verify/SKILL.md` and section 4.2 of `references/ic-r011-checkpoint.md`
+- **WHEN** they are searched for the rules on recording before filing
+- **THEN** one paragraph of Step 5b says that a new finding to be filed is written to `new` with the outcome `pending` and an existing row to `pending`, that the issue is created only after the ledger was posted, that the `marker` goes unchanged into the last line of the body of the issue, that `apply` runs again with the same report id, that a result that is not known leaves the row pending, that no issue is created when the ledger was not posted, and that a match is recorded in `keys`; the paragraph comes after the `apply` command; the filing step says that it only decides; the rule on a row without an issue says that it is written to `pending` first; the rule on a report applied before names `seen`; the task list of Step 0 puts recording before creating; and section 4.2 lists `Pending: F<n> (key <N>-F<n>)`
+
+##### Example: the reference states how a pending row ends
+
+- **GIVEN** `references/followup-ledger.md`
+- **WHEN** it is searched for the rules on a pending row
+- **THEN** it says that a pending row ends in three ways and that no fourth is inferred, that a result that is not known writes nothing, that the marker goes unchanged and on a line of its own at the end of the body, that a failed first `apply` or a ledger that cannot be posted creates no issue, and that the mutual exclusion of two sessions was left out; and the marker it names is the one `apply` prints, with the two numbers replaced by their names
+
+
+<!-- @trace
+source: idd-768-record-before-filing
+updated: 2026-12-19
+code:
+  - plugins/issue-driven-dev/references/ic-r011-checkpoint.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+  - plugins/issue-driven-dev/references/followup-ledger.md
+  - plugins/issue-driven-dev/scripts/followup-ledger.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/followup-ledger/test.sh
+-->
+
+---
+### Requirement: The issue of a pending row is found again by its key
+
+`followup-ledger.py pending --repo <owner/repo> --issue <N>` SHALL print one line of JSON `{"status", "rows", "reason"}` and exit 0, or status `error` and exit 3 when the ledger cannot be read. `rows` SHALL hold one entry `{"id", "marker", "found", "issues", "reason"}` for every row of the current ledger that has the outcome `pending`. When there is none it SHALL print an empty list without asking GitHub for the name of the repository or for a search.
+
+For each pending row it SHALL search the issues of the repository, closed ones included, for the key, under the name the repository has on GitHub now (`scripts/repo-current.py`): a search under a name the repository no longer has answers with nothing and no error. The search SHALL be a GET whose query is part of the request path. The search matches words, not the line, so an issue the search returned SHALL count only when one line of its body, leading and trailing whitespace aside, is the marker and nothing else. A pull request, the verified issue itself, and an issue whose author cannot write to the repository (the two steps that decide it for a ledger) SHALL NOT count.
+
+`found` is one of four values, and no other:
+
+| `found` | When | `issues` |
+| --- | --- | --- |
+| `one` | exactly one issue counts | its number |
+| `none` | the search answered in full and no issue counts | empty |
+| `many` | two or more issues count | their numbers, ascending |
+| `unknown` | the current name of the repository could not be read, the search failed, GitHub marked the results incomplete or reported more hits than the page it returned, an issue it returned cannot be read, or the write access of the author of an issue that carries the marker cannot be read | empty |
+
+In Step 5b `idd-verify` SHALL run `pending` for a verified issue whose ledger holds a pending row, before it files anything for that row. Only `one` is an answer: `idd-verify` SHALL then create no issue and SHALL write that number to `filed` with the id of the row. For `none`, `many` and `unknown` alike it SHALL create no issue for the row, SHALL leave the row pending, and SHALL state in its output that the row waits for a person to check, with the reason. A search that found nothing SHALL NOT be read as "the issue was never filed": GitHub's search lags behind a new issue, and nothing found cannot be told from a write whose result is not known. Only that row is held; the other findings of the round are handled as usual.
+
+#### Scenario: The search does not find the issue that was just created
+
+- **WHEN** `pending` answers `none` for a row whose issue was created a moment before the session was interrupted
+- **THEN** `idd-verify` files no issue for that row and leaves it pending, and a later round whose search answers `one` gives the row its number
+
+##### Example: which issue carries the key of a pending row
+
+The ledger of verified issue 42 holds row `F1` with the outcome `pending`; its marker is `<!-- idd:followup-key v1 42-F1 -->`. The repository answers to the name `octo/demo` unless the row says otherwise.
+
+| What the search returns | found | issues |
+| --- | --- | --- |
+| #812 by `alice` (`OWNER`, closed) with the marker on a line of its own; #813 with the marker of `42-F10`; pull request #814 with the marker; #42 with the marker; #815 by `reader` (`MEMBER`) with the marker; #816 with the marker inside a sentence | one | `[812]` |
+| #812 by `alice` and #817 by `carol` (`COLLABORATOR`), each with the marker | many | `[812, 817]` |
+| #813 with the marker of `42-F10` only | none | `[]` |
+| the request fails | unknown | `[]` |
+| #812 by `ghost` (`MEMBER`) with the marker | unknown | `[]` |
+| the first answer with `incomplete_results` `true` | unknown | `[]` |
+| the first answer with `total_count` 250 | unknown | `[]` |
+| the name of the repository cannot be read; the reason holds `current name` | unknown | `[]` |
+| the first answer, and the repository now answers to `new/name`: the request path begins `search/issues?q=repo%3Anew%2Fname%20` | one | `[812]` |
+
+For the first row the one request is `search/issues?q=repo%3Aocto%2Fdemo%20is%3Aissue%20in%3Abody%20%22idd%3Afollowup-key%20v1%2042-F1%22&per_page=100`. A ledger without a pending row, and an issue without a ledger, give `rows` `[]`; for the first of them GitHub is asked for the write access of the ledger's author and for nothing else. A ledger whose first line cannot be read gives status `error` and exit 3.
+
+##### Example: Step 5b holds a row whose issue cannot be found
+
+- **GIVEN** the text of Step 5b in `skills/idd-verify/SKILL.md` and `references/followup-ledger.md`
+- **WHEN** they are searched for the rules on the answers of `pending`
+- **THEN** Step 5b runs `followup-ledger.py" pending` after the paragraph on recording before filing, and one line says that only `one` writes the number to `filed` and creates nothing, that `none`, `many` and `unknown` create no issue and leave the row, that a search that found nothing is not proof, that the output reports a row that waits for a person, and names the reference; the rule on a finding that matches a pending row says that it does not go through the checkpoint and is not filed; the reference says that `found` has four values with a fixed course each, that each of `none`, `many` and `unknown` creates nothing and leaves the row pending, that `one` creates nothing new, that `none` is not "never filed", and that only the row is held
+
+<!-- @trace
+source: idd-768-record-before-filing
+updated: 2026-12-19
+code:
+  - plugins/issue-driven-dev/references/ic-r011-checkpoint.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+  - plugins/issue-driven-dev/references/followup-ledger.md
+  - plugins/issue-driven-dev/scripts/followup-ledger.py
 tests:
   - plugins/issue-driven-dev/scripts/tests/followup-ledger/test.sh
 -->
