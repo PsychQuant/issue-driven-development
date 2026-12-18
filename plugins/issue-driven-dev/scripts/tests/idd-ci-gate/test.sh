@@ -35,7 +35,7 @@ repo; cfg '{"ci":{"mode":"remote","command":"touch \"$MARK\""}}'; run; expect "r
 repo; cfg '{"ci":{"mode":"cloud"}}'; run; expect "bad mode" 4 error
 repo; cfg '{"ci":{"command":"true"}}'; run; expect "mode absent is local" 0 pass
 
-# spec-example: local-ci-gate / The not-configured message names the template (#570)
+# spec-example: local-ci-gate / what the message says
 repo; mkdir -p "$R/.claude/.idd"; printf '{"ci":{"command":"true"}}' > "$R/.claude/.idd/local.json.example"; run; expect "template, no config" 3 not-configured
 grep -q 'copy .claude/.idd/local.json.example to .claude/.idd/local.json' "$W/err" && ok || bad "the message does not name the template: $(cat "$W/err")"
 repo; cfg '{"github_repo":"o/r"}'; printf '{}' > "$R/.claude/.idd/local.json.example"; run; expect "template, config without ci" 3 not-configured
