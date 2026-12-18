@@ -205,6 +205,14 @@ OUT=$(scan --repo-root "$W/notlist/tool")
 assert_eq "plugins is not a list: undetermined" "undetermined${TAB}marketplace.json (plugins is not a list)" \
   "$(rows verdict)${TAB}$(row3 unjudged)"
 
+# "plugins": null is a value that is not a list, like any other (review of PR #809): not "no marketplace"
+mkdir -p "$W/nulllist"; repo "$W/nulllist/tool" "https://github.com/acme/tool.git"
+mkdir -p "$W/nulllist/.claude-plugin"
+printf '{"plugins":null}\n' > "$W/nulllist/.claude-plugin/marketplace.json"
+OUT=$(scan --repo-root "$W/nulllist/tool")
+assert_eq "plugins is null: undetermined, not 'none'" "undetermined${TAB}marketplace.json (plugins is not a list)" \
+  "$(rows verdict)${TAB}$(row3 unjudged)"
+
 # the walk goes on past a marketplace that does not list the repository
 mkdir -p "$W/outer/inner"; repo "$W/outer/inner/tool" "https://github.com/acme/tool.git"
 manifest "$W/outer/inner" '[{"name":"x","source":{"source":"github","repo":"acme/x"}}]'

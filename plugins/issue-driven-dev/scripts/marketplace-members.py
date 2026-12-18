@@ -195,9 +195,10 @@ class Scan:
         except OSError:
             self.unjudged.append(("marketplace.json", "could not be read"))
             return []
-        plugins = data.get("plugins") if isinstance(data, dict) else None
-        if plugins is None and isinstance(data, dict):
+        if isinstance(data, dict) and "plugins" not in data:
             return []
+        # `"plugins": null` is a value that is not a list, as any other: not judged, never "lists nothing".
+        plugins = data.get("plugins") if isinstance(data, dict) else None
         if not isinstance(plugins, list):
             self.unjudged.append(("marketplace.json", "plugins is not a list"))
             return []
