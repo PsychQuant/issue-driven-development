@@ -237,6 +237,10 @@ gh pr list --repo $GITHUB_REPO --state merged --search "#$NUMBER" \
 # 搜尋 Discussions 中是否已有同主題報告
 # 搜尋字串的變數叫 $q，用 -f q= 傳。不要叫 $query：`gh api graphql` 的 GraphQL 文件
 # 本身就放在 `query` 這個欄位，再傳一次 -f query=… 會把文件蓋成搜尋字串（#360）。
+#
+# repo 的名稱寫在搜尋字串裡（repo:<名稱>）。repo 改名或轉移之後，舊名稱查不到既有的報告，會再建一則。
+# #683: under a name the repository no longer has (renamed, transferred) a search answers zero results, no error
+CUR=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/repo-current.py" --repo "$GITHUB_REPO") && [ -n "$CUR" ] && GITHUB_REPO="$CUR"
 # >>> report-search
 gh api graphql -f query='
 query($q: String!) {

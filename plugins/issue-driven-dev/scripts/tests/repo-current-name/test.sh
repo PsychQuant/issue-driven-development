@@ -158,6 +158,7 @@ references/pr-flow.md
 references/pr-issue-matching.md
 references/discussions-intake.md
 references/ic-r011-checkpoint.md
+references/discussion-capture.md
 references/config-protocol.md"
 # not wired, each with its reason — a file is added here only with one
 NOT_WIRED="skills/idd-verify/SKILL.md
@@ -165,12 +166,20 @@ references/usecase-routing.md
 references/external-agent-delegation.md
 references/claude-code-remote-tools.md
 scripts/check-closed-without-summary.sh
-scripts/repo-current.py"
-#   idd-verify, usecase-routing, external-agent-delegation: `gh pr list --search` with no --repo (gh reads the git remote)
+scripts/repo-current.py
+scripts/lib/discussions_api.py"
+#   idd-verify, usecase-routing, external-agent-delegation: `gh pr list --search` with no --repo (gh reads the git
+#     remote). Still affected after a transfer; config-protocol.md says so. Open work, not an exemption.
+#   discussions_api.py: the library builds `repo:<name> …` from the name it is given; the steps that call its
+#     command line (idd-ask, discussion-capture.md) take the current name first
 #   claude-code-remote-tools: the porcelain → REST table names the flag; it runs no search
 #   check-closed-without-summary.sh: two comments about a search it no longer makes
 #   repo-current.py: its own description of the problem
-FOUND=$(cd "$PLUGIN" && grep -rlE -- '--search|gh search (issues|prs)' skills references rules scripts hooks CLAUDE.md README.md 2>/dev/null \
+# a search by flag (`--search`, `gh search …`), or one that carries the name inside its query: GraphQL
+# `search(query: …)`, a `repo:<name>` qualifier built from a variable, the REST `search/issues` path, and the
+# Discussion reader's `search` command
+# -I: text files only; __pycache__ holds compiled copies of the scripts (a run of another suite leaves them)
+FOUND=$(cd "$PLUGIN" && grep -rlIE --exclude-dir=__pycache__ -- '--search|gh search (issues|prs)|search\(query:|repo:[$\{]|search/issues|idd-discussions-read\.py"? search' skills references rules scripts hooks CLAUDE.md README.md 2>/dev/null \
   | grep -v '^scripts/tests/' | sort)
 for f in $FOUND; do
   if printf '%s\n' "$WIRED" | grep -qxF "$f"; then
@@ -187,10 +196,18 @@ done
 assert_true "the scan found files at all" '[ -n "$FOUND" ]'
 # the executable call sites carry the line itself, not only a pointer
 for f in skills/idd-issue/SKILL.md skills/idd-find/SKILL.md skills/idd-list/SKILL.md skills/idd-reorganize/SKILL.md \
-         skills/idd-close/SKILL.md skills/idd-report/SKILL.md references/pr-flow.md references/pr-issue-matching.md; do
+         skills/idd-close/SKILL.md skills/idd-report/SKILL.md skills/idd-ask/SKILL.md references/pr-flow.md \
+         references/pr-issue-matching.md references/discussion-capture.md; do
   assert_output_grep "$f: the line keeps the name in hand when the script prints nothing" '&& [ -n "$CUR" ] &&' "$PLUGIN/$f"
 done
+# spec-example: repo-current-name / a report that is already a Discussion
+assert_eq "idd-report takes the current name twice: before the pull-request search and before the Discussion search" "2" \
+  "$(grep -c 'scripts/repo-current.py' "$PLUGIN/skills/idd-report/SKILL.md")"
+REPORT_STEP6="$(block_with "$PLUGIN/skills/idd-report/SKILL.md" '# >>> report-search')"
+assert_true "idd-report Step 6: the line comes before the search, in the same block" \
+  '[ "$(printf "%s\n" "$REPORT_STEP6" | grep -n "scripts/repo-current.py" | cut -d: -f1)" -lt "$(printf "%s\n" "$REPORT_STEP6" | grep -n "^# >>> report-search" | cut -d: -f1)" ]'
 P="$(cat "$PLUGIN/references/config-protocol.md")"
+assert_grep "config-protocol: the search without --repo is named as still affected, not as exempt" "Not wired, and still affected" "$P"
 assert_grep "config-protocol: the rule has its section" "## After resolution: the repository's current name (#683)" "$P"
 assert_grep "config-protocol: the list of steps is closed" "This list is closed" "$P"
 assert_grep "config-protocol: the config is not rewritten" "is not written back either" "$P"

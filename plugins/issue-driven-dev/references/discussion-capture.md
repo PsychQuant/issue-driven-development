@@ -93,6 +93,9 @@ mutation 前先記 pending，成功才記 posted。這是本地 journal＋遠端
 ## Reader 與引用
 
 ```bash
+# #683: the Discussion search puts the name into its query (`repo:<name> …`); under a name the repository no
+# longer has it finds nothing. Take the current name first.
+CUR=$(python3 -I "$CLAUDE_PLUGIN_ROOT/scripts/repo-current.py" --repo "$GITHUB_REPO") && [ -n "$CUR" ] && GITHUB_REPO="$CUR"
 python3 "$CLAUDE_PLUGIN_ROOT/scripts/idd-discussions-read.py" search \
   --repo "$GITHUB_REPO" --query "$QUERY" --limit 5
 python3 "$CLAUDE_PLUGIN_ROOT/scripts/idd-discussions-read.py" get \

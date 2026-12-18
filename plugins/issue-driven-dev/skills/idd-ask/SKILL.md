@@ -56,6 +56,8 @@ Issues 沿用 **`idd-find` 的 search backend** 契約（[Step 2](../idd-find/SK
 Discussions 使用 [discussion-capture 的 Reader 與引用契約](../../references/discussion-capture.md#reader-與引用)：
 
 ```bash
+# #683: under a name the repository no longer has (renamed, transferred) a search answers zero results, no error
+CUR=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/repo-current.py" --repo "$GITHUB_REPO") && [ -n "$CUR" ] && GITHUB_REPO="$CUR"
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-discussions-read.py" search \
   --repo "$GITHUB_REPO" --query "$QUERY" --limit "$LIMIT"
 ```

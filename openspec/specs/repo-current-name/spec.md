@@ -8,7 +8,7 @@ TBD - created by archiving change 'idd-683-search-under-current-repo-name'. Upda
 
 ### Requirement: A search by repository name uses the repository's current name
 
-A step that searches issues or pull requests of a repository by its name (`gh issue list --search`, `gh pr list --search`, `gh search issues`) SHALL first run `scripts/repo-current.py --repo <name>`, in the same Bash call, and search under the name that command prints. The command reads `full_name` of `GET repos/<name>` over REST and has only these three outcomes, all with exit status 0:
+A step that searches issues, pull requests or Discussions of a repository by its name (`gh issue list --search`, `gh pr list --search`, `gh search issues`, and a GraphQL `search` whose query holds `repo:<name>`) SHALL first run `scripts/repo-current.py --repo <name>`, in the same Bash call, and search under the name that command prints. The command reads `full_name` of `GET repos/<name>` over REST and has only these three outcomes, all with exit status 0:
 
 | outcome | stdout | stderr |
 | --- | --- | --- |
@@ -18,7 +18,7 @@ A step that searches issues or pull requests of a repository by its name (`gh is
 
 The command SHALL NOT be silent when it could not read the name. A usage error (no name, an empty or malformed one) is exit status 2 with nothing on stdout. A caller SHALL keep the name it has when the command prints nothing. The line on stderr SHALL be passed on to the person. The config file SHALL NOT be rewritten with the new name.
 
-The steps that search are a closed list, kept in `references/config-protocol.md`; a new search by repository name SHALL be added to that list and wired in the same change: `idd-issue` multi-finding Step 2a, `idd-find` Step 2 (which `idd-ask` uses), `idd-list` Step 2 and Step 2.7, `idd-reorganize` Step 2, `idd-close` Step 1.55, `idd-report`, and the references `pr-flow.md`, `pr-issue-matching.md`, `discussions-intake.md` and `ic-r011-checkpoint.md`. A search whose command names no repository (the pull-request search of `idd-verify`'s input auto-detect) is not in the list.
+The steps that search are a closed list, kept in `references/config-protocol.md`; a new search by repository name SHALL be added to that list and wired in the same change: `idd-issue` multi-finding Step 2a, `idd-find` Step 2 (which `idd-ask` uses), `idd-list` Step 2 and Step 2.7, `idd-reorganize` Step 2, `idd-close` Step 1.55, `idd-report` (the pull-request search, and Step 6, which looks for a Discussion that already holds the report), `idd-ask` Step 2 (the Discussion reader's `search`), and the references `pr-flow.md`, `pr-issue-matching.md`, `discussions-intake.md`, `ic-r011-checkpoint.md` and `discussion-capture.md`. The pull-request search of `idd-verify`'s input auto-detect names no repository in its command, so there is no name to replace: it is not wired, it can still answer zero results after a transfer, and `references/config-protocol.md` SHALL say so as open work, not as an exemption.
 
 #### Scenario: a duplicate check after the repository was transferred
 
@@ -58,29 +58,26 @@ The steps that search are a closed list, kept in `references/config-protocol.md`
 
 ##### Example: the files that search
 
-- **GIVEN** the files under the plugin's `skills`, `references`, `rules`, `scripts` (tests aside) and `hooks` that contain `--search` or `gh search issues`
+- **GIVEN** the files under the plugin's `skills`, `references`, `rules`, `scripts` (tests aside) and `hooks` that contain a search by flag (`--search`, `gh search issues`) or a search that holds the name in its query (GraphQL `search(query:`, a `repo:` qualifier built from a variable, the REST path `search/issues`, the Discussion reader's `search` command)
 - **WHEN** the `repo-current-name` suite runs
 - **THEN** each of them is on the list of wired files and contains `scripts/repo-current.py`, or is on the list of files that are not wired, which gives the reason for each
 - **AND** a file on neither list fails the suite, and so does a list entry that no longer names a search
 
+##### Example: a report that is already a Discussion
+
+- **GIVEN** Step 6 of `idd-report`, whose search string is `repo:<name> <report title>`
+- **WHEN** the block is read
+- **THEN** the line that runs `repo-current.py` stands before the search, in the same block, and outside the marked snippet that holds only the `gh api graphql` call
+
 <!-- @trace
-source: idd-683-search-under-current-repo-name
+source: idd-683-fix1
 updated: 2026-12-18
 code:
-  - plugins/issue-driven-dev/skills/idd-reorganize/SKILL.md
-  - plugins/issue-driven-dev/references/ic-r011-checkpoint.md
-  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
-  - plugins/issue-driven-dev/references/pr-issue-matching.md
-  - plugins/issue-driven-dev/skills/idd-list/SKILL.md
-  - plugins/issue-driven-dev/scripts/repo-current.py
-  - plugins/issue-driven-dev/references/pr-flow.md
-  - plugins/issue-driven-dev/skills/idd-report/SKILL.md
+  - plugins/issue-driven-dev/references/discussion-capture.md
   - plugins/issue-driven-dev/skills/idd-ask/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-report/SKILL.md
   - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/references/discussions-intake.md
-  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
   - plugins/issue-driven-dev/references/config-protocol.md
-  - plugins/issue-driven-dev/skills/idd-find/SKILL.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/repo-current-name/test.sh
 -->

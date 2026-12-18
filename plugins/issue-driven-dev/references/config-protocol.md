@@ -705,7 +705,7 @@ When `Group(repos)` is returned: see Mechanism 6 — primary + tracking issues w
 
 ## After resolution: the repository's current name (#683)
 
-A repository that was renamed or transferred keeps answering under its old name for most calls: `gh issue view`, `gh issue create`, `gh issue list` and `gh api repos/<old>/…` follow GitHub's redirect. A search does not. `gh issue list --search …` and `gh pr list --search …` under the old name answer **zero results and no error**, and `gh search issues --repo <old>` fails. A config file keeps the name it was written with (`github_repo`), so the stale name stays until someone edits it.
+A repository that was renamed or transferred keeps answering under its old name for most calls: `gh issue view`, `gh issue create`, `gh issue list` and `gh api repos/<old>/…` follow GitHub's redirect. A search does not. `gh issue list --search …` and `gh pr list --search …` under the old name answer **zero results and no error**, and `gh search issues --repo <old>` fails. A GraphQL `search(query: "repo:<old> …")`, which the Discussion searches use, carries the same name in its query. A config file keeps the name it was written with (`github_repo`), so the stale name stays until someone edits it.
 
 So a step that searches takes the current name first, in the same Bash call as the search (shell variables do not last to the next call):
 
@@ -734,11 +734,13 @@ The steps that search, and take the current name first. This list is closed — 
 | `idd-reorganize` Step 2 | pull requests and issues that cite the issue |
 | `idd-close` Step 1.55 | the merged pull request of the issue |
 | `idd-report` | merged pull requests of an issue |
+| `idd-report` Step 6 | a Discussion that already holds the report (the name is inside the query, `repo:<name>`) |
+| `idd-ask` Step 2 and [`discussion-capture.md`](discussion-capture.md) "Reader 與引用" | Discussions matching the query (`idd-discussions-read.py search`, whose library builds `repo:<name> …`) |
 | [`pr-flow.md`](pr-flow.md) "Interaction with `idd-close`" | open pull requests of the issue |
 | [`pr-issue-matching.md`](pr-issue-matching.md) | the coarse filter of the matching contract |
 | [`ic-r011-checkpoint.md`](ic-r011-checkpoint.md) "Existing issue already covers" | a duplicate of a candidate issue |
 
-Not in the list, because the command names no repository (gh takes it from the git remote of the current directory): the pull-request search of `idd-verify`'s input auto-detect, and the two documents that repeat it (`usecase-routing.md`, `external-agent-delegation.md`).
+**Not wired, and still affected.** The pull-request search of `idd-verify`'s input auto-detect, and the two documents that repeat it (`usecase-routing.md`, `external-agent-delegation.md`), run `gh pr list --search` without `--repo`. gh then takes the name from the git remote of the current directory, and a remote URL usually still holds the old name after a transfer, so that search can answer zero results too. There is no name in the command to replace; it is open work, not an exemption.
 
 ## When skills should write back to config
 
