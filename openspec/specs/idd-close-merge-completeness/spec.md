@@ -97,7 +97,7 @@ The command SHALL NOT print a URL of the remote (it can hold a credential): only
 #### Scenario: the code lives in another repository than the issue
 
 - **WHEN** the issue's repository has the default branch `trunk`, `origin` of the clone is another repository whose default branch is `main`, and a merged pull request mentions the issue
-- **THEN** Step 1.55 checks the head against `origin/main`, does not ask gh for the default branch, and prints that `origin` is another repository
+- **THEN** Step 1.55 checks the head against the tip of `main` that the fetch of `origin` returned, does not ask gh for the default branch, and prints that `origin` is another repository
 
 #### Scenario: origin is a local path
 
@@ -132,8 +132,8 @@ The command SHALL NOT print a URL of the remote (it can hold a credential): only
 
 | origin compared with the issue's repository | gh's default branch | origin's default branch | Step 1.55 |
 | --- | --- | --- | --- |
-| `same` | `main` | `main` | asks gh; baseline `origin/main` |
-| `other` | `trunk` | `main` | does not ask gh; baseline `origin/main`; one line names origin's repository |
+| `same` | `main` | `main` | asks gh; baseline: the fetched tip of `main` |
+| `other` | `trunk` | `main` | does not ask gh; baseline: the fetched tip of `main`; one line names origin's repository |
 | `other`, origin does not answer | `trunk` | unreadable | the helper is not called; `could not read the default branch`; close continues |
 | `unknown` | `main` | `main` | asks gh, as before |
 | `unknown`, `gh repo view` fails | unreadable | `main` | the helper is not called; `could not read the default branch`; close continues |
@@ -159,4 +159,49 @@ tests:
   - plugins/issue-driven-dev/scripts/tests/origin-repo/test.sh
   - plugins/issue-driven-dev/scripts/tests/close-merge-lookup/test.sh
   - plugins/issue-driven-dev/scripts/tests/spec-close-gate/test.sh
+-->
+
+
+<!-- @trace
+source: idd-375-fix1
+updated: 2026-12-19
+code:
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-merge-lookup/test.sh
+-->
+
+---
+### Requirement: Step 1.55 reads the whole list and checks against the fetched commit
+
+`idd-close` Step 1.55 SHALL ask for the merged pull requests with an explicit limit of 1000, because the limit is applied before the step's own filter. A list that holds as many entries as the limit was not read whole: when no entry of it matches, the step SHALL print that the list reached its limit and that the rest could not be read, and SHALL NOT print the `no merged PR` line; when an entry matches, the step SHALL check it and print that pull requests beyond the limit were not read.
+
+The baseline handed to `scripts/check-merge-completeness.sh` SHALL be the commit that a successful fetch of the default branch from `origin` returned (`FETCH_HEAD`), never the tracking ref `origin/<default>`. When the fetch fails or returns no commit, the step SHALL print one `could not fetch the default branch` note, SHALL NOT call the helper, and the close SHALL continue.
+
+#### Scenario: thirty false matches in front of the real pull request
+
+- **WHEN** the search returns 34 merged pull requests whose bodies only have `other/repo#353`, followed by one with `Refs #353`
+- **THEN** the helper is called with that pull request's head commit
+
+#### Scenario: the fetch fails
+
+- **WHEN** a merged pull request matches and `git fetch origin <default>` fails
+- **THEN** the helper is not called against the tracking ref an earlier fetch left, and the step says that nothing was verified
+
+##### Example: the list is read whole and the baseline is the fetched commit
+
+| what the search returns for issue 353 | fetch of the default branch | helper | printed |
+| --- | --- | --- | --- |
+| 34 false matches, then one pull request with `Refs #353` | succeeds | called with its head; the baseline is the fetched tip | neither note |
+| 1000 false matches | not reached | not called | `reached its limit`, and not `no merged PR` |
+| one pull request with `Refs #353` | fails | not called | `could not fetch the default branch`; `close continues` |
+| one pull request with `Refs #353` | succeeds; the tracking ref is one commit behind | called; the baseline is the fetched tip, not the tracking ref | neither note |
+
+<!-- @trace
+source: idd-375-fix1
+updated: 2026-12-19
+code:
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-merge-lookup/test.sh
 -->

@@ -51,6 +51,7 @@ git -C "$C" checkout -q -b idd/777-y HEAD~1
 echo b > "$C/b.txt"; git -C "$C" add -A; git -C "$C" commit -q -m "feat: b (#777)"
 HEAD_ORPHAN=$(git -C "$C" rev-parse HEAD)
 git -C "$C" checkout -q main; git -C "$C" branch -q -D idd/777-y
+MAIN_TIP=$(git -C "$O" rev-parse main)     # the baseline is the commit the fetch returned, not a tracking ref
 
 # --- stand-ins ----------------------------------------------------------------
 # The plugin root the block sees: the real scripts, with check-merge-completeness.sh
@@ -73,7 +74,10 @@ printf '%s\n' "$*" >> "$GH_LOG"
 case "$1 $2" in
   "api repos/"*)  printf '{"full_name": "%s"}\n' "${2#repos/}" ;;        # repo-current.py: the name is current
   "issue view")   [ "${GH_ISSUE_FAIL:-0}" = 1 ] && exit 1; printf '%s\n' "$GH_ISSUE_CREATED" ;;
-  "pr list")      [ "${GH_PRS_FAIL:-0}" = 1 ] && { echo "gh: HTTP 502" >&2; exit 1; }; cat "$GH_PRS" ;;
+  "pr list")      [ "${GH_PRS_FAIL:-0}" = 1 ] && { echo "gh: HTTP 502" >&2; exit 1; }
+                  # as gh does: at most --limit entries, 30 without the flag, cut BEFORE any filter of the caller
+                  lim=30; prev=""; for a in "$@"; do [ "$prev" = "--limit" ] && lim="$a"; prev="$a"; done
+                  jq -c --argjson n "$lim" '.[:$n]' "$GH_PRS" 2>/dev/null || cat "$GH_PRS" ;;
   "repo view")    [ "${GH_VIEW_FAIL:-0}" = 1 ] && exit 1; printf '%s\n' "${GH_DEFAULT-main}" ;;
   *) echo "unknown gh call: $*" >&2; exit 1 ;;
 esac
@@ -105,7 +109,7 @@ for sh in $SHELLS; do
   # (a) one merged pull request whose body has #N: the helper gets its head commit
   prs "[{\"number\":400,\"body\":\"Refs #353\",\"createdAt\":\"2026-02-01T00:00:00Z\",\"headRefOid\":\"$HEAD_OK\"}]"
   run "$sh" 353
-  assert_grep "$sh: one merged PR mentions #353 → the helper gets that PR's head commit" "--branch $HEAD_OK --baseline origin/main" "$(cat "$WORK/helper.log")"
+  assert_grep "$sh: one merged PR mentions #353 → the helper gets that PR's head commit" "--branch $HEAD_OK --baseline $MAIN_TIP" "$(cat "$WORK/helper.log")"
   refute_grep "$sh: ...the step does not say there is no merged PR" "$NO_PR" "$(out)"
   refute_grep "$sh: ...and jq prints no error" "jq: error" "$(cat "$WORK/err.txt")"
   refute_grep "$sh: ...and a branch whose content landed is not reported" "Merge-completeness:" "$(out)"
@@ -188,11 +192,11 @@ for sh in $SHELLS; do
   prs "[{\"number\":400,\"body\":\"Refs #353\",\"createdAt\":\"2026-02-01T00:00:00Z\",\"headRefOid\":\"$HEAD_OK\"}]"
   STAGE=1 run "$sh" 353
   assert_grep "$sh: origin is the issue's repository → gh is asked for the default branch" "repo view o/r" "$(cat "$WORK/gh.log")"
-  assert_grep "$sh: ...and the helper checks against it" "--baseline origin/main" "$(cat "$WORK/helper.log")"
+  assert_grep "$sh: ...and the helper checks against it" "--baseline $MAIN_TIP" "$(cat "$WORK/helper.log")"
   refute_grep "$sh: ...with no line about another repository" "origin of this clone is" "$(out)"
   # the issue lives in x/issues, whose default branch is trunk; origin is o/r, whose default branch is main
   STAGE=1 REPO=x/issues GH_DEFAULT=trunk run "$sh" 353
-  assert_grep "$sh: origin is another repository → the baseline is origin's own default branch" "--baseline origin/main" "$(cat "$WORK/helper.log")"
+  assert_grep "$sh: origin is another repository → the baseline is origin's own default branch" "--baseline $MAIN_TIP" "$(cat "$WORK/helper.log")"
   refute_grep "$sh: ...not the default branch of the issue's repository" "origin/trunk" "$(cat "$WORK/helper.log")"
   refute_grep "$sh: ...gh is not asked for it" "repo view" "$(cat "$WORK/gh.log")"
   assert_grep "$sh: ...and one line says so" "origin of this clone is github.com/o/r, not x/issues — the default branch is read from origin" "$(out)"
@@ -209,6 +213,35 @@ for sh in $SHELLS; do
   VIEW_FAIL=1 run "$sh" 353
   assert_eq   "$sh: gh repo view fails → the helper is not called" 0 "$(helper_calls)"
   assert_grep "$sh: ...and the step says it could not verify" "could not read the default branch — merge-completeness was not verified; close continues" "$(out)"
+
+  # (review of PR #809) gh cuts the list at --limit before the caller's filter sees it.
+  # spec-example: idd-close-merge-completeness / the list is read whole and the baseline is the fetched commit
+  # 34 pull requests that only look like a match, then the real one: with gh's default of 30 it is never seen.
+  jq -n --arg h "$HEAD_OK" '[range(0;34) | {number:(1000+.), body:"see other/repo#353", createdAt:"2026-02-01T00:00:00Z", headRefOid:$h}]
+      + [{number:400, body:"Refs #353", createdAt:"2026-02-01T00:00:00Z", headRefOid:$h}]' > "$WORK/prs.json"
+  run "$sh" 353
+  assert_grep "$sh: the real PR is the 35th result → it is still found" "--branch $HEAD_OK --baseline $MAIN_TIP" "$(cat "$WORK/helper.log")"
+  refute_grep "$sh: ...and the step does not say there is no merged PR" "$NO_PR" "$(out)"
+  # the list fills the limit and nothing in it matches: not "no merged PR"
+  jq -n --arg h "$HEAD_OK" '[range(0;1000) | {number:(1000+.), body:"see other/repo#353", createdAt:"2026-02-01T00:00:00Z", headRefOid:$h}]' > "$WORK/prs.json"
+  run "$sh" 353
+  refute_grep "$sh: the list reached its limit with only false matches → not 'no merged PR'" "$NO_PR" "$(out)"
+  assert_grep "$sh: ...the step says the list was cut and nothing was verified" "the list of merged pull requests for #353 reached its limit" "$(out)"
+
+  # (review of PR #809) the baseline is the commit a successful fetch returned.
+  prs "[{\"number\":400,\"body\":\"Refs #353\",\"createdAt\":\"2026-02-01T00:00:00Z\",\"headRefOid\":\"$HEAD_OK\"}]"
+  git -C "$C" remote set-url origin "$WORK/gone/o/r.git"
+  run "$sh" 353
+  assert_eq   "$sh: the fetch of the default branch fails → the helper is not called on the stale tracking ref" 0 "$(helper_calls)"
+  assert_grep "$sh: ...and the step says so, on a line of its own" "could not fetch the default branch" "$(out)"
+  assert_grep "$sh: ...and that the close continues" "merge-completeness was not verified; close continues" "$(out)"
+  git -C "$C" remote set-url origin "$O"
+  # a fetch refspec that does not cover main: the tracking ref stays where it was, the fetched commit is used
+  git -C "$C" config remote.origin.fetch '+refs/heads/nothing:refs/remotes/origin/nothing'
+  git -C "$C" update-ref refs/remotes/origin/main "$(git -C "$C" rev-parse main~1)"
+  run "$sh" 353
+  assert_grep "$sh: the tracking ref is stale → the baseline is the commit the fetch returned" "--baseline $MAIN_TIP" "$(cat "$WORK/helper.log")"
+  git -C "$C" config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'; git -C "$C" fetch -q origin
 
   # an issue reference that is not a number never reaches gh or git
   run "$sh" '35x'

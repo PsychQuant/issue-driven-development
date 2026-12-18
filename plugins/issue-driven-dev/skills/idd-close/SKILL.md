@@ -568,8 +568,17 @@ else
   # A PR created BEFORE the issue cannot be its feature branch (#305), so the issue's creation time is needed.
   ISSUE_CREATED_AT=$(gh issue view "$NUMBER" --repo "$GITHUB_REPO" --json createdAt --jq .createdAt 2>/dev/null) || ISSUE_CREATED_AT=""
   [ -n "$ISSUE_CREATED_AT" ] || LOOKUP=failed
-  PRS_JSON=$(gh pr list --repo "$GITHUB_REPO" --state merged \
+  # gh cuts the list at --limit (30 without it) BEFORE the filter below sees it: with 30 pull requests that only
+  # look like a match (owner/repo#N, #N0) in front, the real one was never read. The list is read up to MC_LIMIT,
+  # and a list that fills the limit is not a list that was read whole.
+  MC_LIMIT=1000
+  PRS_JSON=$(gh pr list --repo "$GITHUB_REPO" --state merged --limit "$MC_LIMIT" \
       --search "in:body \"#${NUMBER}\"" --json number,body,createdAt,headRefOid 2>/dev/null) || LOOKUP=failed
+  MC_CUT=no
+  if [ "$LOOKUP" = ok ]; then
+    MC_RAW=$(printf '%s' "$PRS_JSON" | jq -r 'length' 2>/dev/null) || MC_RAW=""
+    case "$MC_RAW" in ''|*[!0-9]*) LOOKUP=failed ;; *) [ "$MC_RAW" -lt "$MC_LIMIT" ] || MC_CUT=yes ;; esac
+  fi
   # #533: EVERY merged pull request that mentions the issue is checked. The first one is often another issue's
   # pull request that only mentions this one ("the rest is recorded in #N"), and checking it alone reported
   # "clean" about the wrong branch. CANDIDATES holds one "<label> <head>" line each.
@@ -588,6 +597,15 @@ else
       CANDIDATES=""; LOOKUP=failed
     fi
   fi
+  if [ "$LOOKUP" = ok ] && [ "$MC_CUT" = yes ]; then
+    # The search returned as many results as were asked for: more may exist. With no match among those read this
+    # is NOT "no merged PR"; with a match, the ones beyond the limit were not checked.
+    echo "note: Step 1.55 — the list of merged pull requests for #$NUMBER reached its limit ($MC_LIMIT); pull requests beyond it were not read"
+    [ -n "$CANDIDATES" ] || LOOKUP=cut
+  fi
+  if [ "$LOOKUP" = cut ]; then
+    echo "note: Step 1.55 found no match among the pull requests it read and could not read the rest — merge-completeness was not verified against a pull request; close continues"
+  fi
   if [ "$LOOKUP" = failed ]; then
     # Never the "no merged PR" sentence below: this step did not see that there is none, it could not look.
     echo "note: Step 1.55 could not look up the merged pull requests for #$NUMBER (gh or jq failed) — merge-completeness was not verified against a pull request; close continues"
@@ -597,7 +615,7 @@ else
       [ -z "$LOCAL_BRANCH" ] || CANDIDATES="branch $LOCAL_BRANCH"
   fi
 
-  if [ -z "$CANDIDATES" ] && [ "$LOOKUP" = failed ]; then
+  if [ -z "$CANDIDATES" ] && [ "$LOOKUP" != ok ]; then
     :   # said above; there is no local branch to check either
   elif [ -z "$CANDIDATES" ]; then
     # No merged PR + no local branch → most likely direct-commit path (no feature
@@ -622,7 +640,17 @@ else
       echo "note: Step 1.55 could not read the default branch — merge-completeness was not verified; close continues"
       CANDIDATES=""
     else
-      git -C "$WORKDIR" fetch -q origin -- "$DEFAULT" 2>/dev/null   # fresh baseline (-- guards $DEFAULT)
+      # The baseline is the commit a SUCCESSFUL fetch returned (FETCH_HEAD, as Step 1.57 reads it), never
+      # origin/<default>: after a failed fetch, or with a fetch refspec that does not cover the default branch,
+      # the tracking ref is where an earlier fetch left it, and a stale baseline can read as clean.
+      MC_BASE=""
+      if git -C "$WORKDIR" fetch -q origin -- "$DEFAULT" 2>/dev/null; then   # -- guards $DEFAULT
+        MC_BASE=$(git -C "$WORKDIR" rev-parse -q --verify 'FETCH_HEAD^{commit}' 2>/dev/null) || MC_BASE=""
+      fi
+      if [ -z "$MC_BASE" ]; then
+        echo "note: Step 1.55 could not fetch the default branch from origin — merge-completeness was not verified; close continues"
+        CANDIDATES=""
+      fi
     fi
     MC_UNLANDED=""   # the candidates with commits that did not land; any entry → the question below
     while IFS=' ' read -r CAND BRANCH_REF; do
@@ -630,7 +658,7 @@ else
       case "$CAND" in '#'*) CAND="PR $CAND" ;; *) CAND="local branch" ;; esac
       ERRF=$(mktemp)
       OUT=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/check-merge-completeness.sh" \
-              --repo "$WORKDIR" --branch "$BRANCH_REF" --baseline "origin/$DEFAULT" 2>"$ERRF")
+              --repo "$WORKDIR" --branch "$BRANCH_REF" --baseline "$MC_BASE" 2>"$ERRF")
       RC=$?
       # rc=4's reason: only the helper's own line (git's stderr can carry repository text)
       WHY=$(grep '^check-merge-completeness: ' "$ERRF" | tail -1 | sed 's/^check-merge-completeness: //'); rm -f "$ERRF"
@@ -653,6 +681,10 @@ fi
 ```
 
 這一段由 `scripts/tests/close-merge-lookup/test.sh` 照原文執行（bash 與 zsh）。查詢有三種結果，只有這三種：找到已合併的 PR、確實沒有（上面的「no merged PR / feature branch」那一行）、查不到（`gh` 失敗、issue 的建立時間讀不到、或回來的不是 jq 讀得懂的 JSON）。查不到時印「could not look up the merged pull requests」那一行，**不**印「no merged PR」：沒看到不等於沒有（#375）。查不到而本機有 `idd/<N>-*` branch 時仍檢查那條 branch。
+
+清單要讀完才比對（PR #809 的審查）：`gh pr list` 在 `--limit`（不給是 30）就截斷，截斷發生在上面的精確比對之前；前面排了夠多只是看起來像的結果（`owner/repo#N`、`#N0`）時，真正的那一個根本沒被讀到。所以清單讀到 `MC_LIMIT`（1000）筆；讀滿了就不算讀完：讀到的裡面沒有符合的，印「reached its limit」與「could not read the rest」兩行，**不**印「no merged PR」；有符合的，照常檢查並印出後面的沒有讀。
+
+baseline 是 fetch 成功之後的 `FETCH_HEAD`，不是 `origin/<default>`（同 Step 1.57）：fetch 失敗、或 fetch refspec 不含預設 branch 時，追蹤 ref 停在上一次的位置，拿它比會把沒落地的判成乾淨。fetch 不成功就印「could not fetch the default branch」那一行、不檢查、結案繼續。
 
 **預設 branch 的名稱向被 fetch 的那個 repo 問（#494）**。這一步從 `origin` fetch 預設 branch 當 baseline。`scripts/origin-repo.py` 比對 `origin` 與 `$GITHUB_REPO`，只有三種回答，不得類推第四種：`same`（照舊用 `gh repo view "$GITHUB_REPO"` 取名稱）、`other <host/owner/repo>`（`origin` 讀得出是另一個 repo：獨立的程式 repo、`--repo` 指到別處、fork；名稱改由 `origin` 自己回答，並印一行寫明）、`unknown`（沒有 `origin`，或它的 URL 讀不成一個 repo；照舊）。名稱讀不到時印「could not read the default branch」那一行、不檢查，結案繼續。PR 仍然在 `$GITHUB_REPO` 查：程式 repo 的 PR 開在別處時，這一步找不到它，會印「no merged PR」。
 
