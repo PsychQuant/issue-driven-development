@@ -491,6 +491,8 @@ Which check decides that a commit passes CI. Read only from the repository's own
 
 Exit codes of `idd-ci-gate.sh run --commit <sha> [--cwd <clone>]`: `0` pass, `1` fail, `2` timeout, `3` not-configured, `4` error (never counts as passing), `10` remote.
 
+Stdout of a run: `PGID=<id>` when the command starts (the process group it runs in, also written to a `pgid` file beside the log; #541), then `RECORD=<file>` and `LOG=<file>` when it has ended, then `RESULT=<name>`. A record whose exit code is negative says which signal ended the check: another process ended it, and the commit did not fail a test.
+
 In `local` mode a red remote check is reported and does not block merging. A release still requires green remote checks whatever the mode (`idd-close` Step 6.5), because only remote CI sees the older environments that users run.
 
 ### `spec_archive` field (#547)

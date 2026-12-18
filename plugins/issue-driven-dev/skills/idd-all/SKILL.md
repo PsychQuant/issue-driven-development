@@ -1912,7 +1912,7 @@ esac
 | 3 not-configured，本機 | attended：用 AskUserQuestion 問指令。可列 repo 裡找到的候選（如 `scripts/ci.sh`），**不執行它們**，並說明這類指令會以使用者的環境執行 repo 每個 commit 裡的內容，只適合信任的 repo；確認後才寫入 `ci.command`，再跑一次。unattended：不寫 config，跳到 Phase 6，列入 Action items，寫明怎麼設定 `ci.command` 或 `ci.mode` |
 | 1 fail、2 timeout、4 error | 不開 PR，跳到 Phase 6 回報結果與 `LOG=` 路徑。本機不 push；雲端 session 由上面的區塊 push branch（〈雲端保留 commit〉），回報寫明 branch 在 origin、沒有 PR |
 
-**同一台機器上別的 session 的閘門（#541）**：檢查在閘門自己開的 process group 裡跑。閘門結束時，不論是指令跑完、逾時，還是閘門被停掉（SIGTERM、SIGHUP、Ctrl-C），它都先停掉那一組行程才離開，所以停掉自己的閘門之後，沒有它留下的檢查要清。兩個例外：檢查自己另開 session 的 daemon，以及用 `kill -9` 停閘門（它來不及清）。同一台機器上可能有別的 session 的閘門正在跑同一個 `ci.command`：兩邊的指令列相同，`idd-ci-gate-*` 暫存目錄的名稱是隨機的，從 `ps` 分不出哪一組行程是誰的。**不得依指令列或 `idd-ci-gate-*` 目錄名稱終止行程**。要停自己的閘門，只停自己啟動的那一個（背景工作的 task id，或啟動時記下的 process id）。別的 session 的檢查被終止時，它的閘門回報 fail、紀錄的結束碼是負值（例如 `-15`），那一張 issue 白跑一輪本機 CI。
+**同一台機器上別的 session 的閘門（#541）**：檢查在閘門自己開的 process group 裡跑。閘門結束時，不論是指令跑完、逾時，還是閘門被停掉（SIGTERM、SIGHUP、Ctrl-C），它都先停掉那一組行程才離開，所以停掉自己的閘門之後，沒有它留下的檢查要清。兩個例外：檢查自己另開 session 的 daemon，以及用 `kill -9` 停閘門（它來不及清）。同一台機器上可能有別的 session 的閘門正在跑同一個 `ci.command`：兩邊的指令列相同，`idd-ci-gate-*` 暫存目錄的名稱是隨機的，從 `ps` 分不出哪一組行程是誰的。**不得依指令列或 `idd-ci-gate-*` 目錄名稱終止行程**。要停自己的閘門，只停自己啟動的那一個（背景工作的 task id，或啟動時記下的 process id）。閘門在檢查啟動時就在 stdout 印一行 `PGID=<id>`，同一個 id 也寫在 `LOG=` 所在資料夾的 `pgid` 檔：這是它自己那一組行程的 process group id，要確認某個行程是不是自己的閘門啟動的，只比對這個 id。別的 session 的檢查被終止時，它的閘門回報 fail、紀錄的結束碼是負值（例如 `-15`），紀錄在結束碼後面寫明檢查是被訊號終止、不是檢查自己結束，那一張 issue 白跑一輪本機 CI。
 
 ### Phase 5: Push + Open PR (PR mode only)
 

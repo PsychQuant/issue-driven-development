@@ -240,6 +240,16 @@ repo; cfg '{"ci":{"command":"false"}}'; OUT=$(trap '' INT; bash "$GATE" run --co
 grep -q 'SIGINT' "$(field RECORD)" && ok || bad "fail record lacks the note on SIGINT"
 grep -q 'SIGQUIT' "$(field RECORD)" && bad "fail record names SIGQUIT, which was not ignored" || ok
 
+# spec-example: local-ci-gate / The gate names its check's process group (#541)
+repo; cfg '{"ci":{"command":"ps -o pgid= -p $$ | tr -d \" \" > \"$MARK\"; false"}}'; run; expect "pgid" 1 fail
+[ -n "$(field PGID)" ] && [ "$(field PGID)" = "$(cat "$MARK")" ] && ok || bad "PGID=$(field PGID) is not the check's group $(cat "$MARK" 2>/dev/null)"
+[ -n "$(field LOG)" ] && [ "$(cat "$(dirname "$(field LOG)")/pgid")" = "$(field PGID)" ] && ok || bad "no pgid file beside the log"
+grep -q 'signal' "$(field RECORD)" && bad "a check that ended by itself is recorded as ended by a signal" || ok
+rm -f "$MARK"
+repo; run; expect "pgid, nothing ran" 3 not-configured; [ -z "$(field PGID)" ] && ok || bad "PGID printed although no check ran"
+repo; cfg '{"ci":{"command":"kill -KILL $$"}}'; run; expect "check killed itself" 1 fail
+grep -q 'ended by signal SIGKILL' "$(field RECORD)" && ok || bad "record lacks the signal sentence: $(cat "$(field RECORD)")"
+
 # Records hold no output and no command by default
 repo; cfg '{"ci":{"command":"printf secret-; printf output"}}'; run; expect "pass record" 0 pass
 REC=$(field RECORD); grep -q "$SHA" "$REC" && ok || bad "record lacks commit"

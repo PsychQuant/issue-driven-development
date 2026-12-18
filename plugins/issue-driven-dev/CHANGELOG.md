@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The CI gate prints the process group of its check, and its record says when a signal ended the check (#541).**
+  Two sessions on one machine that run the same `ci.command` could not tell their checks apart: the command lines
+  are the same and the gate's directory name is random. When the check starts, the gate now prints `PGID=<id>` on
+  stdout and writes the id to a `pgid` file beside the log. A check that was ended by a signal was recorded like a
+  failing test, apart from the negative exit code; the exit-code line now says which signal ended it and that the
+  check did not end by itself. The result is still `fail`. Phase 4.5 of `idd-all` says what `PGID=` is for. This
+  completes the issue; the rule against killing a process by its command line came with PR #731.
+
 - **The CI gate runs in a repository checked out as a git submodule (#535).** `idd-ci-gate.sh` answered `error`
   (exit 4) for every submodule checkout, so `/idd-all` on a repository kept under an umbrella repository always
   stopped at Phase 4.5 and could never merge. A submodule checkout is now its own repository for the gate: the

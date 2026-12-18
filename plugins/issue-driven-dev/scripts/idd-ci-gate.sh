@@ -2,7 +2,7 @@
 # idd-ci-gate.sh — does a commit pass the CI command configured on this machine? (#465, spec local-ci-gate)
 #
 # Usage: idd-ci-gate.sh run --commit <sha> [--cwd <clone>]
-# Stdout: RESULT=<...>, and when the command ran RECORD=<file> and LOG=<file>
+# Stdout: RESULT=<...>; when the command starts PGID=<its process group>, and when it ran RECORD=<file> and LOG=<file>
 # Exit (closed list):
 #   0 pass · 1 fail · 2 timeout · 3 not-configured · 4 error · 10 remote
 #
@@ -269,12 +269,14 @@ def default_signals():
         signal.signal(s, signal.SIG_DFL)
 
 
-def run_group(argv, checkout, log_path, timeout, env):
+def run_group(argv, checkout, log_path, timeout, env, started=None):
     """Returns the program's exit code, or None on timeout. No process of its process group outlives this call;
     a daemon that starts its own session (setsid) does."""
     with open(log_path, 'wb') as log:
         proc = subprocess.Popen(argv, cwd=checkout, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                                 start_new_session=True, env=env, preexec_fn=default_signals)
+    if started:
+        started(proc.pid)       # start_new_session: the child leads its own process group, so its pid is the group's id
     code = None
     try:
         code = proc.wait(timeout=timeout)
@@ -292,7 +294,29 @@ def run_group(argv, checkout, log_path, timeout, env):
 
 
 def run_command(command, checkout, log_path, timeout):
-    return run_group(['bash', '-c', command], checkout, log_path, timeout, ENV)
+    def announce(pgid):
+        """#541: which processes are this gate's. Two sessions that run the same command cannot tell their checks
+        apart by command line, and the directory name is random. Printed when the check starts, not at the end."""
+        try:
+            with open(os.path.join(os.path.dirname(log_path), 'pgid'), 'w') as f:
+                f.write(f'{pgid}\n')
+        except OSError:
+            pass
+        print(f'PGID={pgid}', flush=True)
+    return run_group(['bash', '-c', command], checkout, log_path, timeout, ENV, announce)
+
+
+def exit_text(code):
+    if code is None:
+        return '(timed out)'
+    if code >= 0:
+        return str(code)
+    try:
+        name = signal.Signals(-code).name
+    except ValueError:
+        name = f'number {-code}'
+    # #541: another process ended the check (another session, the system). That is not the commit failing a test.
+    return f'{code} — the check was ended by signal {name}; it did not end by itself, so this is not the commit failing a test'
 
 
 def init_submodules(checkout, log_path, timeout):
@@ -314,7 +338,7 @@ def write_record(path, result, sha, command, started, ended, code, checkout, log
     digest = hashlib.sha256(command.encode('utf-8')).hexdigest()[:12]
     lines = [f'## Local CI: {result}', '', f'- **Commit**: `{sha}`',
              f'- **Command**: sha256 `{digest}` (from local config)', f'- **Started**: {started}', f'- **Ended**: {ended}',
-             f'- **Exit code**: {"(timed out)" if code is None else code}']
+             f'- **Exit code**: {exit_text(code)}']
     if IGNORED_AT_START:
         lines.append(f'- **Signals**: {", ".join(IGNORED_AT_START)} ignored when the gate started; '
                      'the check ran with the default action for them')
