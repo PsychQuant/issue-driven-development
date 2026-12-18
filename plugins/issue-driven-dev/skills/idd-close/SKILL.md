@@ -80,6 +80,7 @@ rm -f "$MEETING_COMMENTS"
 
 | 正常 `/idd-close` step | `--retroactive` 行為 |
 |------------------------|----------------------|
+| Step 0 之前（讀 issue type，#385） | **照常**，但只用來選 Step 2 的 summary 格式（`TYPE=meeting` 用 meeting 變體，其他用五段式）；印出 `Close stopped: Step 0` 時不貼 retroactive summary |
 | Step 0 / 1.5 / 1.55 / 1.57 / 1.6 gates | **跳過**（issue 已關，gate moot；非 force bypass。Step 1.57 的封存檢查也一樣：issue 已關，沒有結案可擋。Step 1.55 的 merge 完整性檢查同理：它問的是「現在能不能關」，而 issue 早就關了；補寫的摘要也不宣稱 branch 的內容都已落地）|
 | Step 0.5 task list | **照常**（建立這一次要跑的步驟清單；跳過的步驟不建）|
 | Step 1 前置條件 | 由下一列的 Precondition **取代**（正常流程要 issue 是 open；這個模式要它已經 CLOSED 而且沒有結案摘要）|
@@ -237,7 +238,7 @@ helper 的 `--issue N` 模式另外做了一件審計模式沒做的事：它用
 - **Residue 記為殘留**：這是 #392 Clarity Surface 第 4 列的決定（2026-10-14），與手動流程的預設（#304：開 follow-up issue）不同。residue 原文會出現在 idd-all 的回報裡，人看得到；要開 issue 就照回報手動開。
 - **6.3 不 commit**：merge 之後才加的 commit 沒有經過 verify，自動 merge 路徑不讓未經 verify 的改動進預設 branch。
 
-其餘步驟照常執行：Step 0 checklist gate、Step 1.5 PR gate 與 Step 1.57 spec archive gate 擋下時就是停下、不 close；Step 3 的確認照「明確呼叫時可省略」處理（idd-all 不會帶 `--retroactive`）。
+其餘步驟照常執行：〈Step 0 之前〉讀不到 issue type（#385）、Step 0 checklist gate、Step 1.5 PR gate 與 Step 1.57 spec archive gate 擋下時就是停下、不 close；Step 1.55 查不到已合併的 PR 或讀不到預設 branch（#375、#494）只印一行說明、照常往下；Step 3 的確認照「明確呼叫時可省略」處理（idd-all 不會帶 `--retroactive`）。
 
 停下而沒有 close 時，輸出的最後一行是 `Close stopped: <step> — <reason>`，idd-all 照抄進它的 `Stopped:`。
 
