@@ -231,12 +231,20 @@ repo; rm -f "$W/child"; cfg "{\"ci\":{\"command\":\"(sleep 3; touch $W/child) & 
 # A shell without job control starts a background job with SIGINT and SIGQUIT ignored, and an ignored signal is
 # inherited: a check that tests its own Ctrl-C handling then fails whatever the commit holds.
 TRAPS='{"ci":{"command":"bash -c \"trap \\\"exit 0\\\" INT; kill -INT \\$\\$; exit 1\" && bash -c \"trap \\\"exit 0\\\" QUIT; kill -QUIT \\$\\$; exit 1\""}}'
-repo; cfg "$TRAPS"; run; expect "signals, gate in the foreground" 0 pass
-grep -qi 'ignored' "$(field RECORD)" && bad "foreground record speaks of ignored signals" || ok
-repo; cfg "$TRAPS"; OUT=$(trap '' INT QUIT; bash "$GATE" run --commit "$SHA" --cwd "$R" 2>"$W/err"); RC=$?; expect "signals, gate started with SIGINT and SIGQUIT ignored" 0 pass
+# The suite itself may have been started with these signals ignored (run-all-tests.sh starts each suite with `&`), and
+# bash cannot set an ignored signal back. So each case sets both dispositions itself, in Python, and then execs the gate.
+sigrun() { # <dfl|ign for SIGINT> <dfl|ign for SIGQUIT> command…
+  python3 -c 'import os, signal, sys
+for name, how in (("SIGINT", sys.argv[1]), ("SIGQUIT", sys.argv[2])):
+    signal.signal(getattr(signal, name), signal.SIG_IGN if how == "ign" else signal.SIG_DFL)
+os.execvp(sys.argv[3], sys.argv[3:])' "$@"
+}
+repo; cfg "$TRAPS"; OUT=$(sigrun dfl dfl bash "$GATE" run --commit "$SHA" --cwd "$R" 2>"$W/err"); RC=$?; expect "signals, gate started with the default dispositions" 0 pass
+{ [ -f "$(field RECORD)" ] && ! grep -qi 'ignored' "$(field RECORD)"; } && ok || bad "a record of a gate started with the default dispositions speaks of ignored signals"
+repo; cfg "$TRAPS"; OUT=$(sigrun ign ign bash "$GATE" run --commit "$SHA" --cwd "$R" 2>"$W/err"); RC=$?; expect "signals, gate started with SIGINT and SIGQUIT ignored" 0 pass
 grep -q 'SIGINT, SIGQUIT' "$(field RECORD)" && grep -qi 'ignored' "$(field RECORD)" && ok || bad "the record does not say which signals were ignored at start: $(cat "$(field RECORD)")"
 repo; cfg "$TRAPS"; bash "$GATE" run --commit "$SHA" --cwd "$R" >"$W/bg.out" 2>"$W/err" & wait $!; RC=$?; OUT=$(cat "$W/bg.out"); expect "signals, gate as a background job" 0 pass
-repo; cfg '{"ci":{"command":"false"}}'; OUT=$(trap '' INT; bash "$GATE" run --commit "$SHA" --cwd "$R" 2>"$W/err"); RC=$?; expect "a failing check with SIGINT ignored" 1 fail
+repo; cfg '{"ci":{"command":"false"}}'; OUT=$(sigrun ign dfl bash "$GATE" run --commit "$SHA" --cwd "$R" 2>"$W/err"); RC=$?; expect "a failing check with SIGINT ignored" 1 fail
 grep -q 'SIGINT' "$(field RECORD)" && ok || bad "fail record lacks the note on SIGINT"
 grep -q 'SIGQUIT' "$(field RECORD)" && bad "fail record names SIGQUIT, which was not ignored" || ok
 
