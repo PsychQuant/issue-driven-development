@@ -58,7 +58,7 @@ PY
   [ -n "$check" ] && [ -n "$child" ] || return 0
   require "$sig: the check runs while the gate runs" alive "$check"
   require "$sig: … and so does the child it started" alive "$child"
-  # spec-example: local-ci-gate / The gate names its check's process group (#541)
+  # spec-example: local-ci-gate / where the process group id is printed
   local pg; pg="$(ps -o pgid= -p "$check" | tr -d ' ')"
   assert_eq "$sig: stdout has PGID= while the check runs, and it is the check's process group" "$pg" "$(sed -n 's/^PGID=//p' "$W/out-$sig")"
   assert_eq "$sig: the same id is in a pgid file in one gate directory" 1 "$(grep -lx "$pg" "$TMPDIR"/idd-ci-gate-*/pgid 2>/dev/null | wc -l | tr -d ' ')"

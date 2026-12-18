@@ -394,14 +394,18 @@ When the command starts, and not only when it has ended, the gate SHALL print on
 - **WHEN** no `ci.command` is configured
 - **THEN** stdout has `RESULT=not-configured` and no `PGID=` line
 
+##### Example: where the process group id is printed
+
+| Run | `PGID=` on stdout | `pgid` file beside the log |
+| --- | ----------------- | -------------------------- |
+| the command is still running | yes, the process group of the command's shell | holds the same id |
+| the command ended with exit 1 | yes, once | holds the same id |
+| no `ci.command` (exit 3) | no | none |
+
+
 <!-- @trace
-source: idd-541-ci-gate-pgid-and-signal-record
-updated: 2026-12-18
-code:
-  - plugins/issue-driven-dev/references/config-protocol.md
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+source: idd-541-fix1
+updated: 2026-12-19
 tests:
   - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh
   - plugins/issue-driven-dev/scripts/tests/ci-gate-stopped/test.sh

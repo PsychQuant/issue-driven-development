@@ -240,7 +240,8 @@ repo; cfg '{"ci":{"command":"false"}}'; OUT=$(trap '' INT; bash "$GATE" run --co
 grep -q 'SIGINT' "$(field RECORD)" && ok || bad "fail record lacks the note on SIGINT"
 grep -q 'SIGQUIT' "$(field RECORD)" && bad "fail record names SIGQUIT, which was not ignored" || ok
 
-# spec-example: local-ci-gate / The gate names its check's process group (#541)
+# spec-example: local-ci-gate / where the process group id is printed
+# spec-example: local-ci-gate / the exit-code line
 repo; cfg '{"ci":{"command":"ps -o pgid= -p $$ | tr -d \" \" > \"$MARK\"; false"}}'; run; expect "pgid" 1 fail
 [ -n "$(field PGID)" ] && [ "$(field PGID)" = "$(cat "$MARK")" ] && ok || bad "PGID=$(field PGID) is not the check's group $(cat "$MARK" 2>/dev/null)"
 [ -n "$(field LOG)" ] && [ "$(cat "$(dirname "$(field LOG)")/pgid")" = "$(field PGID)" ] && ok || bad "no pgid file beside the log"
