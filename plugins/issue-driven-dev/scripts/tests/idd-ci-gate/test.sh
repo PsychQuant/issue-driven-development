@@ -35,6 +35,21 @@ repo; cfg '{"ci":{"mode":"remote","command":"touch \"$MARK\""}}'; run; expect "r
 repo; cfg '{"ci":{"mode":"cloud"}}'; run; expect "bad mode" 4 error
 repo; cfg '{"ci":{"command":"true"}}'; run; expect "mode absent is local" 0 pass
 
+# spec-example: local-ci-gate / The not-configured message names the template (#570)
+repo; mkdir -p "$R/.claude/.idd"; printf '{"ci":{"command":"true"}}' > "$R/.claude/.idd/local.json.example"; run; expect "template, no config" 3 not-configured
+grep -q 'copy .claude/.idd/local.json.example to .claude/.idd/local.json' "$W/err" && ok || bad "the message does not name the template: $(cat "$W/err")"
+repo; cfg '{"github_repo":"o/r"}'; printf '{}' > "$R/.claude/.idd/local.json.example"; run; expect "template, config without ci" 3 not-configured
+grep -q 'local.json.example' "$W/err" && ok || bad "config without ci: the message does not name the template"
+repo; run; expect "no template" 3 not-configured
+grep -q 'local.json.example' "$W/err" && bad "the message names a template that is not there" || ok
+grep -q 'set ci.command in .claude/.idd/local.json' "$W/err" && ok || bad "the message lost its first sentence"
+repo; mkdir -p "$R/.claude/.idd" "$W/tpl$n"; printf '{}' > "$W/tpl$n/x"; ln -s "$W/tpl$n/x" "$R/.claude/.idd/local.json.example"; run; expect "linked template" 3 not-configured
+grep -q 'local.json.example' "$W/err" && bad "a linked template was named" || ok
+repo; mkdir -p "$R/.claude/.idd/local.json.example"; run; expect "template is a directory" 3 not-configured
+grep -q 'local.json.example' "$W/err" && bad "a directory was named as the template" || ok
+# the template is never read as configuration
+repo; mkdir -p "$R/.claude/.idd"; printf '%s' "$MARKCMD" > "$R/.claude/.idd/local.json.example"; run; expect "template is not a config" 3 not-configured; notrun "template"
+
 # The command comes only from untracked local configuration
 repo; run; expect "shipped script not run" 3 not-configured; notrun "scripts/ci.sh"
 repo; printf '' > "$R/.gitignore"; cfg "$MARKCMD"; ci cfg; run; expect "tracked config" 4 error; notrun "tracked config"

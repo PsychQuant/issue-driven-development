@@ -26,6 +26,7 @@ TAIL_LINES = 40
 CONTROL = re.compile(r'\x1b\[[0-9;?]*[ -/]*[@-~]|[\x00-\x08\x0b-\x1f\x7f-\x9f]')
 GRACE_SECONDS = 5
 CONFIG_PARTS = ('.claude', '.idd', 'local.json')
+TEMPLATE_PARTS = ('.claude', '.idd', 'local.json.example')
 EXIT = {'pass': 0, 'fail': 1, 'timeout': 2, 'not-configured': 3, 'error': 4, 'remote': 10}
 
 
@@ -131,11 +132,27 @@ def check_config(root):
     return current
 
 
-def find_config(cwd):
-    root = repo_roots(cwd)
+def find_config(root):
     if os.path.lexists(os.path.join(root, *CONFIG_PARTS)) or os.path.islink(os.path.join(root, '.claude')):
         return check_config(root)
     return None
+
+
+def plain_file(path):
+    """A regular file that is not a link. Nothing is read from it."""
+    try:
+        return stat.S_ISREG(os.lstat(path).st_mode)
+    except OSError:
+        return False
+
+
+def not_configured(root):
+    """Why the gate ran nothing, and what is at hand in this repository to set it up (a closed list of hints)."""
+    said = ['set ci.command in .claude/.idd/local.json, or ci.mode to "remote" to use remote CI']
+    # #570: a template is named by its fixed path only; it is never read as configuration
+    if plain_file(os.path.join(root, *TEMPLATE_PARTS)):
+        said.append(f'this repository has a template: copy {"/".join(TEMPLATE_PARTS)} to .claude/.idd/local.json and edit it')
+    return '; '.join(said)
 
 
 def load_ci(path):
@@ -236,7 +253,8 @@ def main(argv):
     if git(cwd, 'rev-parse', '--git-dir').returncode != 0:
         finish('error', f'{cwd} is not a git repository')
 
-    config = find_config(cwd)
+    root = repo_roots(cwd)
+    config = find_config(root)
     ci = load_ci(config) if config else {}
 
     mode = ci.get('mode', 'local')
@@ -253,7 +271,7 @@ def main(argv):
     if mode == 'remote':
         finish('remote')
     if 'command' not in ci:
-        finish('not-configured', 'set ci.command in .claude/.idd/local.json, or ci.mode to "remote" to use remote CI')
+        finish('not-configured', not_configured(root))
     command = ci['command']
     with open(config, 'rb') as f:
         config_before = hashlib.sha256(f.read()).digest()

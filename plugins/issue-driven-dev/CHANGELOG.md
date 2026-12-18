@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The CI gate's not-configured message names the repository's template (#570).** `idd-ci-gate.sh` exits 3 when
+  no `ci.command` is set, and its message said only to set one. A repository can now ship a template at the fixed
+  path `.claude/.idd/local.json.example`: when that file is there (a regular file, not a link), the message also
+  says to copy it to `.claude/.idd/local.json` and edit it. The gate does not read the template and takes no command
+  from it. No config field was added.
+
 - **`/idd-edit --correct --note-label en` writes the visible correction line with an English label (#531).** The
   line under a corrected section had one fixed Chinese label, `_更正於 YYYY-MM-DD：<note>_`, also on issues written
   in English. `--note-label` takes `zh` (the default, unchanged) or `en`, which writes
