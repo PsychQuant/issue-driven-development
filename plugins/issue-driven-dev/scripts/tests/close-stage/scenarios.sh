@@ -2993,27 +2993,43 @@ assert_eq "rest: and the result of the earlier close stage is as it was" '{"stat
 # init pauses where IDD_REST_SLEEP_LOCKED puts it, holding the lock; sleep-gate/sitecustomize.py turns that pause into a
 # wait for $S/go, after writing $S/paused. The take-over then asks for the lock while init is known to hold it.
 rest_scenario rest-lock-takeover; rm -f "$(rec)"
+OK_BEFORE=$(grep -c '^OK close-stage.py' "$IDD_SPAWN_AUDIT" 2> /dev/null || true)
 ( PYTHONPATH="$HERE/sleep-gate:$PYTHONPATH" IDD_TEST_SLEEP_GATE="3:$S/paused:$S/go" IDD_REST_SLEEP_LOCKED=3 init7; echo "$?" > "$S/init.rc" ) & P=$!
-wait_for "$S/paused"
-python3 - "$RR/.claude/.idd/state/idd-all-rest.lock" "$S/waited" "$(rec)" "$S/go" <<'TAKE_PY'
-import errno, fcntl, sys
+# Every wait below has a limit and a way to fail: a signal that never comes is a failing check, not a hung suite.
+if wait_for "$S/paused"; then
+  python3 - "$RR/.claude/.idd/state/idd-all-rest.lock" "$S/waited" "$(rec)" "$S/go" <<'TAKE_PY'
+import errno, fcntl, os, sys, time
 lock, out, record, go = sys.argv[1:5]
 f = open(lock, "a")
-try:   # init is paused inside the lock: the lock must be held now
-    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+def take():   # True once the lock is ours, False while another process holds it
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError as exc:
+        if exc.errno not in (errno.EWOULDBLOCK, errno.EAGAIN):
+            raise
+        return False
+if take():   # init is paused inside the lock: the lock must be held now
     open(out, "w").write("the lock was free while init was paused inside it"); sys.exit()
-except OSError as exc:
-    if exc.errno not in (errno.EWOULDBLOCK, errno.EAGAIN):
-        raise
-open(go, "w").close()                  # init goes on …
-fcntl.flock(f, fcntl.LOCK_EX)          # … and what start --take-over does first waits for it
-import os
+open(go, "w").close()   # init goes on, and what start --take-over does first waits for it (at most 300 s)
+end = time.monotonic() + 300
+while not take():
+    if time.monotonic() > end:
+        open(out, "w").write("the lock was not free 300 s after init was let go"); sys.exit()
+    time.sleep(0.05)
 open(out, "w").write("held, then got it with the run written" if os.path.exists(record) else "got it before the run was written")
 TAKE_PY
-wait "$P"
+else
+  echo "init did not reach its pause inside the lock within 300 s" > "$S/waited"
+fi
+: > "$S/go"   # whatever happened above, a paused init is let go
+wait_for "$S/init.rc" || { echo "init did not end within 300 s" > "$S/init.rc"; kill "$P" 2> /dev/null; }
+wait "$P" 2> /dev/null
 assert_eq "rest: a take-over that starts while init holds the lock — init exits 0" "0" "$(cat "$S/init.rc")"
 assert_true "rest: and writes the run of #7" '[ -f "$(rec)" ]'
 assert_eq "rest: and a command that takes the lock meanwhile (as start --take-over does first) waits until init is done" "held, then got it with the run written" "$(cat "$S/waited" 2>/dev/null)"
+assert_true "rest: the gated init was still watched (the sleep gate keeps the watcher of spawn-audit on)" \
+  '[ "$(grep -c "^OK close-stage.py" "$IDD_SPAWN_AUDIT")" -gt "${OK_BEFORE:-0}" ]'
 
 # review of fix round 12: a session that was taken over writes nothing for its issue after the run recorded it
 recorded_by_other() { python3 -c 'import hashlib,json,sys,time; p=sys.argv[1]; s=json.load(open(p)); a=s["attempts"][0]; a["outcome"]="stopped"; a["reason"]="x"; a["recorded_at"]=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()); a["left"]="left"; s["token_digest"]=hashlib.sha256(sys.argv[2].encode()).hexdigest(); json.dump(s, open(p,"w"))' "$RR/.claude/.idd/state/idd-all-rest.json" "$OTHER"; }

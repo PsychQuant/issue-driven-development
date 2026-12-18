@@ -10,7 +10,6 @@ Python imports only the first module named sitecustomize it finds, so this one f
 (the watcher of ../../spawn-audit, which the suite puts on PYTHONPATH for every call).
 """
 import os
-import runpy
 import sys
 import time
 
@@ -20,7 +19,11 @@ def _chain():
     for d in sys.path:
         path = os.path.join(os.path.abspath(d or "."), "sitecustomize.py")
         if os.path.dirname(path) != here and os.path.isfile(path):
-            runpy.run_path(path, run_name="sitecustomize")
+            # Not runpy.run_path: it sets sys.argv[0] to the file it runs, and the watcher, which looks at sys.argv[0]
+            # for the helper's name, would then watch nothing.
+            with open(path, "rb") as fh:
+                code = compile(fh.read(), path, "exec")
+            exec(code, {"__name__": "sitecustomize", "__file__": path, "__builtins__": __builtins__})
             return
 
 

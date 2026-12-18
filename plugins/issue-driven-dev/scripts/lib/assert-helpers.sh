@@ -69,8 +69,13 @@ assert_true() { local n="$1"; shift; if eval "$@"; then pass "$n"; else fail "$n
 # helper fails on that.
 _ah_grep() { # F|E needle [file] — haystack on stdin when no file → prints found | absent | error
   local n rc
-  if [ "$#" -ge 3 ]; then n=$(grep -c"$1" -- "$2" "$3" 2>/dev/null); rc=$?
-  else n=$(grep -c"$1" -- "$2" 2>/dev/null); rc=$?; fi
+  # The status is taken in a conditional: under `set -e` a bare `n=$(grep …)` that gives 1 would end the caller's
+  # shell before any assertion ran.
+  if [ "$#" -ge 3 ]; then
+    if n=$(grep -c"$1" -- "$2" "$3" 2>/dev/null); then rc=0; else rc=$?; fi
+  else
+    if n=$(grep -c"$1" -- "$2" 2>/dev/null); then rc=0; else rc=$?; fi
+  fi
   case "$rc:$n" in
     0:[1-9]*) echo found ;;
     1:0) echo absent ;;

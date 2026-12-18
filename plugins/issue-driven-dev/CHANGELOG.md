@@ -81,6 +81,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Review of PR #793 (#757, #756, #784).** Test code only. The take-over scenario of close-stage fails, instead of
+  going on or hanging, when `init` does not reach its pause, when the lock is not free 300 s after `init` is let go,
+  or when `init` does not end. The sleep gate loads the watcher of spawn-audit without `runpy`, which rewrote
+  `sys.argv[0]` and left the gated `init` unwatched; the scenario now checks that it was watched. `spawn_bad`
+  reports a grep that fails (exit 2) on the watcher's log. The `$<digit>` scan of skill-positional-params tells a
+  directory it cannot enter from one with no hit. The grep helpers take grep's status in a conditional, so a no-match
+  and a failed search reach the assertion under `set -e` with `inherit_errexit`. The `ps` control of
+  run-all-tests-self looks again, for up to 10 s, until the child has become `sleep`.
 - **The CI job that runs every suite has 40 minutes, not 30 (#529).** A run that hangs in `edit-run` is ended by the
   aggregator at 480 s; with the slowest job at 1280 s, that left 40 s before the job's limit cancelled the job
   without the aggregator's summary. Now about 640 s are left. The comment in `edit-run/test.sh` gives the new numbers.

@@ -124,5 +124,19 @@ assert_eq "real grep: refute_grep passes on an absent needle" "PASS=1 FAIL=0" "$
 assert_eq "real grep: refute_grep fails on a present needle" "PASS=0 FAIL=1" "$(cannot /nonexistent refute_grep 'the needle')"
 assert_eq "real grep: refute_output_grep passes on an absent needle" "PASS=1 FAIL=0" "$(cannot /nonexistent refute_output_grep "$WORK/hay.txt")"
 assert_eq "real grep: assert_output_grep fails on an absent needle" "PASS=0 FAIL=1" "$(cannot /nonexistent assert_output_grep "$WORK/hay.txt")"
+# …and under `set -e` a no-match and a failed search both reach the assertion, which counts them (#784, PR #793 review)
+cat > "$WORK/errexit.sh" <<'ERREXIT'
+set -eu
+shopt -s inherit_errexit 2>/dev/null || :   # bash 4.4+: command substitutions inherit set -e, as under `set -o posix`
+. "$1"
+PATH="$2:$PATH"
+"$3" "probe" "needle" "$4" >/dev/null 2>&1
+printf 'PASS=%s FAIL=%s\n' "$PASS" "$FAIL"
+ERREXIT
+errexit() { bash "$WORK/errexit.sh" "$HERE/../../lib/assert-helpers.sh" "$@" 2>/dev/null; }
+assert_eq "set -e: refute_grep passes on an absent needle" "PASS=1 FAIL=0" "$(errexit /nonexistent refute_grep 'a haystack')"
+assert_eq "set -e: assert_grep fails on an absent needle and the shell goes on" "PASS=0 FAIL=1" "$(errexit /nonexistent assert_grep 'a haystack')"
+assert_eq "set -e: refute_output_grep passes on an absent needle" "PASS=1 FAIL=0" "$(errexit /nonexistent refute_output_grep "$WORK/hay.txt")"
+assert_eq "set -e: a search that fails is a failure and the shell goes on" "PASS=0 FAIL=1" "$(errexit "$WORK/broken" refute_grep 'a haystack')"
 
 print_summary "assert-helpers"

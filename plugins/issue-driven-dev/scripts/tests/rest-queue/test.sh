@@ -2430,6 +2430,9 @@ assert_true "the watcher: when only part of its line is written the start fails"
 # #756: a log that is not a readable file is reported by the check at the end, not read as one without BAD lines
 assert_eq "the check of the watcher: a log that is a folder is reported" "1 BAD the log of the watcher cannot be read" \
   "$(IDD_SPAWN_AUDIT="$S" SPAWN_LOGS=; spawn_bad | sed 's/^ *//')"
+mkdir -p "$S/grep2"; printf '#!/bin/sh\nexit 2\n' > "$S/grep2/grep"; /bin/chmod u+x "$S/grep2/grep"
+assert_eq "the check of the watcher: a grep that fails on the log (exit 2) is reported, not read as clean" \
+  "BAD the log of the watcher could not be searched (grep exit 2)" "$(PATH="$S/grep2:$PATH" spawn_bad)"
 # #674 verify r1: for start the watcher sets its GIT_CONFIG late; a watcher that never set it would report nothing
 : > "$S/audit.log"; env -u GIT_CONFIG IDD_SPAWN_AUDIT="$S/audit.log" python3 "$S/fake/rest-queue.py" start > /dev/null 2>&1; rc=$?
 assert_eq "the watcher: start finds no GIT_CONFIG before its first process, and the caller's environment passed on after it is reported" \

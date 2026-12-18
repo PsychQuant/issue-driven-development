@@ -66,7 +66,10 @@ sleeping() { # [limit] → how many `sleep <limit>` processes run now, or "ps fa
 }
 # the count sees a sleep that does run (a number of its own, so this one is the only one)
 sleep $((LIMIT + 1)) & LIVE=$!
-assert_eq "#527: the check counts a sleep that is running" "1" "$(sleeping $((LIMIT + 1)))"
+# the child may not have become `sleep` yet when ps first looks: look again, for at most 10 s
+n_live=$(sleeping $((LIMIT + 1))); tries=0
+while [ "$n_live" != 1 ] && [ "$tries" -lt 100 ]; do sleep 0.1; tries=$((tries + 1)); n_live=$(sleeping $((LIMIT + 1))); done
+assert_eq "#527: the check counts a sleep that is running" "1" "$n_live"
 kill "$LIVE" 2>/dev/null; wait "$LIVE" 2>/dev/null
 # …and a ps that cannot list the processes is not read as "none left"
 mkdir -p "$W/no-ps"; printf '#!/bin/sh\nexit 1\n' > "$W/no-ps/ps"; /bin/chmod u+x "$W/no-ps/ps"
