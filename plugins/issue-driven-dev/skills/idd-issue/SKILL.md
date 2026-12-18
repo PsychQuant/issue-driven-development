@@ -1279,8 +1279,8 @@ Group mode 的 primary 沒建成時 3.G 已經停下，不會走到這一步。
 
 | `place` 的回答 | 條件 | 做法 |
 |------|------|------|
-| `cwd` | 目前的目錄在 git work tree 裡，而且 `$PUSH_REMOTE`（`auto_tag.push_remote`，預設 `origin`；fetch 與 push 都用它）寫的 URL 與它的每一個 `pushurl` 都指向 `$GITHUB_REPO`（不分大小寫、有沒有 `.git` 都算） | 照下面的 git 流程：fetch、`git tag`、`git push "$PUSH_REMOTE"` |
-| `api` | 其餘全部：目錄不在 git work tree 裡、沒有 `$PUSH_REMOTE` 這個 remote 或它沒有 URL、URL 或某個 `pushurl` 不是 GitHub repo 的寫法、指向別的 repo 或別的 host | 不在這個目錄建 tag，也不 push。`scripts/baseline-tag.py remote` 用 REST API 在 `$GITHUB_REPO` 遠端預設 branch 目前指向的 commit 上建立 tag |
+| `cwd` | 目前的目錄在 git work tree 裡，而且 remote `origin` 寫的 URL 指向 `$GITHUB_REPO`（不分大小寫、有沒有 `.git` 都算） | 照下面的 git 流程：fetch、`git tag`、`git push "$PUSH_REMOTE"` |
+| `api` | 其餘全部：目錄不在 git work tree 裡、沒有 `origin` 或它沒有 URL、URL 不是 GitHub repo 的寫法、URL 指向別的 repo 或別的 host | 不在這個目錄建 tag，也不 push。`scripts/baseline-tag.py remote` 用 REST API 在 `$GITHUB_REPO` 遠端預設 branch 目前指向的 commit 上建立 tag |
 
 `api` 這一種不看目前 clone 裡有沒有同名的 tag：那是另一個 repo 的 tag。tag 已經在 `$GITHUB_REPO` 上時照樣略過（idempotent）。`place` 沒有回答（script 跑不起來）時不打 tag、印警告，不退回在目前的目錄打。
 
@@ -1304,7 +1304,7 @@ case "${NUMBER:-}" in ''|0*|*[!0-9]*) BASELINE_SKIP="no valid issue number ('${N
 # #645: the tag belongs to the repository of the issue. `place` prints `cwd` only when this directory is a clone
 # whose origin is $GITHUB_REPO; `api` in every other case. No answer (the script could not run) → no tag at all.
 BASELINE_PLACE=""
-[ -n "$BASELINE_SKIP" ] || BASELINE_PLACE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/baseline-tag.py" place --repo "$GITHUB_REPO" --remote "$PUSH_REMOTE") || BASELINE_PLACE=""
+[ -n "$BASELINE_SKIP" ] || BASELINE_PLACE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/baseline-tag.py" place --repo "$GITHUB_REPO") || BASELINE_PLACE=""
 [ "$BASELINE_PLACE" != cwd ] || DEFAULT_BRANCH=$(gh repo view "$GITHUB_REPO" --json defaultBranchRef -q .defaultBranchRef.name)
 
 if [ -n "$BASELINE_SKIP" ]; then

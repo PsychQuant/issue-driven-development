@@ -7,21 +7,18 @@ landed in the wrong repository, under the number of an issue that repository doe
 of the issue got none.
 
 Usage:
-    baseline-tag.py place  --repo R [--remote NAME]
+    baseline-tag.py place  --repo R
     baseline-tag.py remote --repo R --tag TAG
 
 R is the repository of the issue: OWNER/REPO, HOST/OWNER/REPO or a repository URL (gh_rest.split_repo).
 
 place — prints one word and exits 0:
-    cwd   the current directory is inside a git work tree, and every destination of the remote NAME names R
+    cwd   the current directory is inside a git work tree whose remote `origin` names R
     api   every other case. Only these, and each is `api`: the directory is not inside a git work tree; there
-          is no remote NAME, or it has no URL; a destination is not the URL of a repository on a GitHub host; a
-          destination names another repository or another host; NAME begins with `-` or is empty.
-  NAME is the remote Step 3.6 fetches from and pushes to (`auto_tag.push_remote`; `origin` when not given). Its
-  destinations are the URL written for it (`remote.NAME.url`, what a fetch reads) and every push URL written
-  for it (`remote.NAME.pushurl`, where a push goes instead when one is set). Comparing `origin` alone tagged
-  another repository when the push remote was not origin, or when origin pushed somewhere else than it fetched
-  from. Each is compared with R without regard to letter case and with or without `.git`. A bare OWNER/REPO is on gh's default host (GH_HOST, else github.com).
+          is no remote `origin`, or it has no URL; the URL is not one of a repository on a GitHub host; the URL
+          names another repository or another host.
+  The URL is the one written in the configuration (`remote.origin.url`), compared with R without regard to
+  letter case and with or without `.git`. A bare OWNER/REPO is on gh's default host (GH_HOST, else github.com).
   Exit 2 on a usage error, with nothing on stdout: the caller then makes no tag at all.
 
 remote — makes TAG in R through the REST API, on the commit R's default branch points to now. Nothing is
@@ -56,42 +53,28 @@ def default_host():
     return gh_rest._host(os.environ.get("GH_HOST") or "github.com")
 
 
-def destinations(name):
-    """The URLs written for remote `name` of the work tree the current directory is in — the one a fetch reads,
-    then every push URL — or None when there is no work tree, no such remote, or a value cannot be read."""
-    if not name or name.startswith("-") or any(ch.isspace() for ch in name):
-        return None
+def origin_url():
+    """The URL written for remote `origin` of the work tree the current directory is in, or None."""
     try:
         rc, out, _ = ghread.run_cmd(["git", "rev-parse", "--is-inside-work-tree"])
         if rc != 0 or out.strip() != "true":
             return None
-        rc, out, _ = ghread.run_cmd(["git", "config", "--get-all", f"remote.{name}.url"])
-        urls = [l.strip() for l in out.splitlines()] if rc == 0 else []
-        if len(urls) != 1 or not urls[0]:
-            return None   # no URL, or several: which one a fetch reads is not this script's guess
-        rc, out, _ = ghread.run_cmd(["git", "config", "--get-all", f"remote.{name}.pushurl"])
+        rc, out, _ = ghread.run_cmd(["git", "config", "--get", "remote.origin.url"])
     except ghread.Stop:
         return None
-    if rc not in (0, 1):   # 1: no pushurl is set
-        return None
-    pushes = [l.strip() for l in out.splitlines()] if rc == 0 else []
-    if any(not p for p in pushes):
-        return None
-    return urls + pushes
+    lines = out.splitlines() if rc == 0 else []
+    return lines[0].strip() if lines and lines[0].strip() else None
 
 
 def place(a):
     host, repo = gh_rest.split_repo(a.repo)
-    urls = destinations(a.remote)
-
-    def names_repo(url):
-        parsed = gh_rest.parse_repo_url(url)
-        if not parsed:
-            return False
-        url_host = gh_rest._ssh_host(parsed[0]) if parsed[2] else parsed[0]
-        return parsed[1].lower() == repo.lower() and url_host == (host or default_host())
-
-    print("cwd" if urls and all(names_repo(u) for u in urls) else "api")
+    url = origin_url()
+    parsed = gh_rest.parse_repo_url(url) if url else None
+    same = False
+    if parsed:
+        origin_host = gh_rest._ssh_host(parsed[0]) if parsed[2] else parsed[0]
+        same = parsed[1].lower() == repo.lower() and origin_host == (host or default_host())
+    print("cwd" if same else "api")
     return 0
 
 
@@ -154,8 +137,6 @@ def main(argv):
         s.add_argument("--repo", required=True)
         if name == "remote":
             s.add_argument("--tag", required=True)
-        else:
-            s.add_argument("--remote", default="origin")
         s.set_defaults(fn=fn)
     try:
         a = p.parse_args(argv)

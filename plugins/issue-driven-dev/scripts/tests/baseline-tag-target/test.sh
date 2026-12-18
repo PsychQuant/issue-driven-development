@@ -217,28 +217,6 @@ assert_eq "place: an empty --repo is a usage error with nothing on stdout" "2|" 
 ( cd "$CLONE" && python3 -I "$HELPER" place ) > "$TMP/place.out" 2>/dev/null; RC=$?
 assert_eq "place: no --repo is a usage error with nothing on stdout" "2|" "$RC|$(cat "$TMP/place.out")"
 
-# ── the remote that is fetched and pushed is the one compared (review of PR #799) ──
-# Step 3.6 fetches from and pushes to auto_tag.push_remote, not always origin, and a remote can push somewhere
-# else than it fetches from (pushurl). `cwd` only when every one of those destinations is the issue's repository.
-# spec-example: idd-issue-baseline-tag / the fetch and push destinations decide
-new_clone dest o/r
-git -C "$CLONE" remote add up https://github.com/o/other.git
-dest() { ( cd "$CLONE" && env -u GH_HOST python3 -I "$HELPER" place --repo o/r "$@" ); }
-assert_eq "place: origin is o/r, no --remote → cwd" "cwd" "$(dest)"
-assert_eq "place: --remote origin → cwd" "cwd" "$(dest --remote origin)"
-assert_eq "place: the push remote names another repository, origin names o/r → api" "api" "$(dest --remote up)"
-assert_eq "place: a push remote that does not exist → api" "api" "$(dest --remote nosuch)"
-assert_eq "place: a push remote name that begins with a dash → api" "api" "$(dest --remote=-x)"
-git -C "$CLONE" remote set-url up https://github.com/o/r.git
-assert_eq "place: the push remote names o/r → cwd" "cwd" "$(dest --remote up)"
-git -C "$CLONE" config remote.origin.pushurl https://github.com/o/other.git
-assert_eq "place: origin fetches from o/r but pushes to another repository (pushurl) → api" "api" "$(dest)"
-git -C "$CLONE" config remote.origin.pushurl https://github.com/o/r.git
-assert_eq "place: a pushurl that names o/r too → cwd" "cwd" "$(dest)"
-git -C "$CLONE" config --add remote.origin.pushurl https://github.com/o/mirror.git
-assert_eq "place: two pushurls, one of them another repository → api" "api" "$(dest)"
-assert_output_grep "Step 3.6 asks about the remote it fetches from and pushes to" 'place --repo "$GITHUB_REPO" --remote "$PUSH_REMOTE"' "$SKILL"
-
 # ── group mode: the later steps address the primary issue's repository ──
 G="$(awk '
   /^#### 3\.G /            { in_g = 1; next }
