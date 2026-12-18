@@ -342,6 +342,7 @@ TaskCreate(name="preflight", description="Phase 0: 解析 args(含 --pr/--no-pr/
 TaskCreate(name="parse_review_flag", description="Phase 0: 解析 --review flag → $REVIEW_FLAG (Phase 6 terminal report 切換 verify-gated default vs awaiting human acceptance; per #102 Foresay doctrine)")
 TaskCreate(name="resolve_mode", description="Phase 0.5: 從 pr_policy + flag + fork detection 解析 (path, interaction) tuple,印 notice line。PR mode 才檢查 git clean + on-default-branch + 建 feature branch;direct-commit mode 留在當前 branch。")
 TaskCreate(name="existing_work_check", description="Phase 0.5.1 (#366): 在建任何 branch 之前呼叫 scripts/check-existing-work.sh;blocked → attended 問三選項、unattended 停該張並記入 Phase 6 Action items;resume → 在該 PR/branch 上繼續;unknown → 印出並繼續")
+TaskCreate(name="ci_config", description="Step 0.65 (#588): scripts/ci-preflight.sh --stage start 問本機 CI 閘門的設定（不執行指令）;attended 沒設定就立刻問指令、unattended 立刻告訴使用者 code work 會在 Phase 3 之前停下;這一步只告知、不停。Phase 2.9: code work 進 Phase 3 之前跑 --stage implement,結束碼 3（attended 問、unattended 停）或 4（停）時不實作、不 verify,到 Phase 6;meeting 不跑")
 TaskCreate(name="record_run", description="Step 0.7 (#392): close-stage.py init 把 path/interaction/branch/default/--review/--in-chain/--stop（#595 停止模式）/--merged-branch（#644 合併後刪或保留 branch）/--rest-root 寫進 run-state（from-scratch 在 Phase 1 之後）")
 TaskCreate(name="ensure_issue", description="Phase 1: 若 from-scratch 則跑 idd-issue; from-issue 則 verify issue 存在")
 TaskCreate(name="diagnose", description="Phase 2: 跑 idd-diagnose,讀回 complexity 判定")
