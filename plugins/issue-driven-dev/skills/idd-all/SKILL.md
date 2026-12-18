@@ -165,6 +165,7 @@ rest 只走 PR path（PR、unattended）：每一張 issue 在自己的資料夾
    - Step 0.2、Step 0.3、Step 0.35 照單張流程做。`$GITHUB_REPO` 每一張沿用；Step 0.2 得出的 `$CWD` 所在 repo 的頂層存成 `REST_ROOT`（第 2 步）；它得出的 `REVIEW_YN` 只用在第 2 步的 `start`，之後每一張的值由 `next` 給（第 4 步）。
    - Step 0.5 只做解析 `(path, interaction)` 的那一段，到印出 `→ Path:` 為止。這時還沒有 issue：同一個程式區塊後面的 `mark_unattended` 與 PR mode 的 branch setup 這時都不跑。`pr_policy: ask` 在這裡只問一次，問的是要不要以 PR path 開始這次 run，不提供 direct-commit；回答不要就結束，不呼叫 `start`。
    - Step 0.6 的檢查照做。它把 path 降成 direct-commit 時不必 unwind（還沒有 branch）；降級後的 `PATH_AXIS` 照樣交給第 2 步，由 `start` 拒絕。
+   - Step 0.65 的告知照做，整個 run 只告知這一次（`--cwd` 用 Step 0.2 得出的 `$CWD`）；每一張的單張流程不再重做 Step 0.65，Phase 2.9 照常每一張各做一次。
 
    之後每一張都用這裡得到的 `PATH_AXIS=PR`、`REQUESTED_PATH=PR` 與 `INTERACTION=unattended`（Step 0.7 會用到這三個值；shell 變數遺失時照這裡重設，不重新解析）：單張流程的 Step 0.5 不再重新解析，Step 0.6 不再檢查、也不降級。每一張仍各自做 Step 0.5 的 unattended 標記、工作樹檢查與建 branch，都在它自己的資料夾裡。
 
@@ -341,6 +342,7 @@ TaskCreate(name="preflight", description="Phase 0: 解析 args(含 --pr/--no-pr/
 TaskCreate(name="parse_review_flag", description="Phase 0: 解析 --review flag → $REVIEW_FLAG (Phase 6 terminal report 切換 verify-gated default vs awaiting human acceptance; per #102 Foresay doctrine)")
 TaskCreate(name="resolve_mode", description="Phase 0.5: 從 pr_policy + flag + fork detection 解析 (path, interaction) tuple,印 notice line。PR mode 才檢查 git clean + on-default-branch + 建 feature branch;direct-commit mode 留在當前 branch。")
 TaskCreate(name="existing_work_check", description="Phase 0.5.1 (#366): 在建任何 branch 之前呼叫 scripts/check-existing-work.sh;blocked → attended 問三選項、unattended 停該張並記入 Phase 6 Action items;resume → 在該 PR/branch 上繼續;unknown → 印出並繼續")
+TaskCreate(name="ci_config", description="Step 0.65 (#588): scripts/ci-preflight.sh --stage start 問本機 CI 閘門的設定（不執行指令）;attended 沒設定就立刻問指令、unattended 立刻告訴使用者 code work 會在 Phase 3 之前停下;這一步只告知、不停。Phase 2.9: code work 進 Phase 3 之前跑 --stage implement,結束碼 3（attended 問、unattended 停）或 4（停）時不實作、不 verify,到 Phase 6;meeting 不跑")
 TaskCreate(name="record_run", description="Step 0.7 (#392): close-stage.py init 把 path/interaction/branch/default/--review/--in-chain/--stop（#595 停止模式）/--merged-branch（#644 合併後刪或保留 branch）/--rest-root 寫進 run-state（from-scratch 在 Phase 1 之後）")
 TaskCreate(name="ensure_issue", description="Phase 1: 若 from-scratch 則跑 idd-issue; from-issue 則 verify issue 存在")
 TaskCreate(name="diagnose", description="Phase 2: 跑 idd-diagnose,讀回 complexity 判定")
@@ -1024,6 +1026,25 @@ fi
 
 **對比 `/idd-verify --loop` Step 0a 是 fail-fast**: `--loop` 是 user explicit feature request,silent fallback 違反 user 預期。兩條 path 對缺失的處理不同,各有理由。
 
+#### Step 0.65: CI gate configuration（#588）
+
+Phase 4.5 的本機 CI 閘門要有 `ci.command`（或 `ci.mode: remote`）才過得去。這一步在開工前先問一次，使用者一開始就知道，不必等到 implement 與 verify 都跑完。它只問設定，不執行 `ci.command`、不寫任何檔；它是告知，不在這裡停下這次 run（這時還不知道 issue 是不是 meeting，meeting 不經過閘門）。code work 的停止在 Phase 2.9。
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/ci-preflight.sh" --stage start --interaction "${INTERACTION:-}" --cwd "${CWD:-}"
+```
+
+照印出的 `→ CI gate:` 那一行做（封閉列舉，不得類推）：
+
+| 那一行 | 動作 |
+|---|---|
+| `configured`、`remote mode`、`not configured in this cloud session` | 繼續 |
+| `not configured — attended` | 現在就用 AskUserQuestion 問指令，規則與 Phase 4.5 的「3 not-configured，本機」attended 那一格相同（可列候選、不執行它們、確認後才寫入 `ci.command`）。使用者這時不設定也繼續：Phase 2.9 會再問一次 |
+| `not configured — unattended` | 不寫 config。把這件事連同閘門印在 stderr 的訊息立刻告訴使用者（這次 run 的第一則訊息）：這次 run 的 code work 會在 Phase 3 之前停下，不實作、不 verify |
+| `cannot run here` | 把閘門印在 stderr 的訊息立刻告訴使用者：attended 與 unattended 都一樣，code work 會在 Phase 3 之前停下 |
+
+區塊以 2 結束是引數遺失（`INTERACTION` 或 `CWD`）：照它印的那一行補回來再跑，不當成可以繼續。
+
 #### Step 0.7: Record the run（#392）
 
 mode 定案之後（含 Step 0.6 的 degrade），把這次 run 的旗標寫進 run-state 檔。Phase 5c 的 helper 從這裡讀 `--review`、`--in-chain`、path、interaction 與 branch，不靠 shell 變數或模型記得。rest mode（`## Rest mode`）下，`REVIEW_YN` 取 `rest-queue.py next` 印出的 `review`，`IN_CHAIN_YN` 是 `no`，path 與 interaction 是該節第 1 步的結果；rest 的 run 帶著 `--review` 而這裡給 `--review no` 時，`init` 以 64 結束、不寫 run-state；rest mode 下看整個區塊的結束碼：0 往下跑，10 到 5c.1 結案，其餘不往下跑（`## Rest mode` 第 4 步）。Phase 5c 的 `run` 也會再讀一次 rest 的 run 狀態：
@@ -1278,6 +1299,26 @@ REST=$(git -C "$CWD" status --porcelain)
 > **SDD path under (direct-commit, attended)**: 三步同樣 chain,但**完全不傳** unattended hint。`spectra-discuss` 多輪節奏、`spectra-propose` Step 10 Park/Apply 問題、`spectra-apply` Step 4 continue-confirmation 都自然 fire。這是 HITL 的核心場景。
 
 ---
+
+### Phase 2.9: CI gate configuration check（#588）
+
+只有 code work 經過這一步：Phase 2 的分派表把這一張送到 Phase 3a 或 Phase 3b 時，在進去之前先跑。`TYPE=meeting`（Phase 3m 或停在 diagnosed）不跑，meeting 不經過 CI 閘門。它重新向閘門問一次（Step 0.65 之後使用者可能已經設好），不靠先前留下的 shell 變數。
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/ci-preflight.sh" --stage implement --interaction "${INTERACTION:-}" --cwd "${CWD:-}"; echo "→ Phase 2.9: ci-preflight exited $?"
+```
+
+依結束碼（封閉列舉，不得類推）：
+
+| 結束碼 | 動作 |
+|---|---|
+| 0 | 進 Phase 3a 或 Phase 3b |
+| 3，attended | 用 AskUserQuestion 問指令，規則與 Phase 4.5 的「3 not-configured，本機」attended 那一格相同；寫入之後再跑一次這個區塊。使用者不給指令：停下，到 Phase 6 |
+| 3，unattended | 停下，不寫 config，**不實作、不 verify**，到 Phase 6：`Stopped:` 寫本機 CI 閘門沒有設定，Action items 加一行，照閘門印在 stderr 的訊息寫明怎麼設定 `ci.command` 或 `ci.mode`（訊息會指出 repo 的範本或舊位置的設定檔，有的話） |
+| 4 | attended 與 unattended 都停下，到 Phase 6，回報閘門印在 stderr 的訊息（設定有誤，或這種工作副本閘門不支援） |
+| 2 | 引數遺失：照它印的那一行補回 `INTERACTION` 或 `CWD` 再跑，不當成可以繼續 |
+
+這張表與 Phase 4.5 對同樣結束碼的處置相同，只是提前到實作之前：會在 Phase 4.5 停下的 run，在這裡就停，不花 implement 與 verify。停在這裡時 Diagnosis 已經貼出，branch 上沒有這次 run 的 commit；雲端 session 不會停在這裡（沒有指令時由遠端 CI 決定）。rest mode 下這是那一張停下，記在那一張，下一張照跑。
 
 ### Phase 3a: Simple/Plan Path — idd-implement
 
@@ -1876,7 +1917,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/keep-commits.sh" --cwd "$CWD" --issue "$N" -
 
 ### Phase 4.5: CI gate（#465）
 
-`TYPE=meeting` 跳過。其餘在 verify 之後、push 或收尾之前，對目前的 commit 跑閘門。契約見 spec `local-ci-gate` 與 [`references/config-protocol.md`](../../references/config-protocol.md) 的 `ci` 欄位。
+`TYPE=meeting` 跳過。其餘在 verify 之後、push 或收尾之前，對目前的 commit 跑閘門。設定有沒有問題在 Step 0.65 與 Phase 2.9 已經問過一次（#588）；這裡仍照結束碼處理，因為設定在那之後可能被改掉。契約見 spec `local-ci-gate` 與 [`references/config-protocol.md`](../../references/config-protocol.md) 的 `ci` 欄位。
 
 ```bash
 # 隱私等級照 rules/privacy-scrubbing.md 解析（第三方 enforce、自己的 public warn、private light）；解析不到就用最嚴的
@@ -1902,7 +1943,7 @@ case "$GATE_RC" in
 esac
 ```
 
-紀錄送不出去不改變閘門結果，但要在 Phase 6 回報。Phase 5c 的 helper 會對同一個 commit 再跑一次這個閘門（#392）：這裡擋的是 push 與開 PR，那裡擋的是 merge 或 push 到預設 branch，而擋 merge 的檢查必須跟 merge 在同一個 process。依結束碼（封閉列舉）：
+紀錄送不出去不改變閘門結果，但要在 Phase 6 回報。Phase 5c 的 helper 在 merge 或 push 到預設 branch 之前也要過這一道（#392）：這裡擋的是 push 與開 PR，那裡擋的是 merge，而擋 merge 的判斷必須跟 merge 在同一個 process。同一個 commit 不必再跑一次檢查（#659）：閘門結束時自己把結果寫在 run-state 的資料夾（`$CWD/.claude/.idd/state/idd-ci-gate-<sha>.json`，這個資料夾在、而且 git 會忽略那個檔才寫），helper 在自己的 process 裡讀它，條件都成立才沿用，否則照舊對同一個 commit 再跑一次這個閘門。這個區塊不傳任何路徑給 helper，也不要自己寫或改那個檔。依結束碼（封閉列舉）：
 
 | 結束碼 | 動作 |
 |---|---|
@@ -1912,7 +1953,7 @@ esac
 | 3 not-configured，本機 | attended：用 AskUserQuestion 問指令。可列 repo 裡找到的候選（如 `scripts/ci.sh`），**不執行它們**，並說明這類指令會以使用者的環境執行 repo 每個 commit 裡的內容，只適合信任的 repo；確認後才寫入 `ci.command`，再跑一次。unattended：不寫 config，跳到 Phase 6，列入 Action items，寫明怎麼設定 `ci.command` 或 `ci.mode` |
 | 1 fail、2 timeout、4 error | 不開 PR，跳到 Phase 6 回報結果與 `LOG=` 路徑。本機不 push；雲端 session 由上面的區塊 push branch（〈雲端保留 commit〉），回報寫明 branch 在 origin、沒有 PR |
 
-**同一台機器上別的 session 的閘門（#541）**：檢查在閘門自己開的 process group 裡跑。閘門結束時，不論是指令跑完、逾時，還是閘門被停掉（SIGTERM、SIGHUP、Ctrl-C），它都先停掉那一組行程才離開，所以停掉自己的閘門之後，沒有它留下的檢查要清。兩個例外：檢查自己另開 session 的 daemon，以及用 `kill -9` 停閘門（它來不及清）。同一台機器上可能有別的 session 的閘門正在跑同一個 `ci.command`：兩邊的指令列相同，`idd-ci-gate-*` 暫存目錄的名稱是隨機的，從 `ps` 分不出哪一組行程是誰的。**不得依指令列或 `idd-ci-gate-*` 目錄名稱終止行程**。要停自己的閘門，只停自己啟動的那一個（背景工作的 task id，或啟動時記下的 process id）。別的 session 的檢查被終止時，它的閘門回報 fail、紀錄的結束碼是負值（例如 `-15`），那一張 issue 白跑一輪本機 CI。
+**同一台機器上別的 session 的閘門（#541）**：檢查在閘門自己開的 process group 裡跑。閘門結束時，不論是指令跑完、逾時，還是閘門被停掉（SIGTERM、SIGHUP、Ctrl-C），它都先停掉那一組行程才離開，所以停掉自己的閘門之後，沒有它留下的檢查要清。兩個例外：檢查自己另開 session 的 daemon，以及用 `kill -9` 停閘門（它來不及清）。同一台機器上可能有別的 session 的閘門正在跑同一個 `ci.command`：兩邊的指令列相同，`idd-ci-gate-*` 暫存目錄的名稱是隨機的，從 `ps` 分不出哪一組行程是誰的。**不得依指令列或 `idd-ci-gate-*` 目錄名稱終止行程**。要停自己的閘門，只停自己啟動的那一個（背景工作的 task id，或啟動時記下的 process id）。閘門在檢查啟動時就在 stdout 印一行 `PGID=<id>`，同一個 id 也寫在 `LOG=` 所在資料夾的 `pgid` 檔：這是它自己那一組行程的 process group id，要確認某個行程是不是自己的閘門啟動的，只比對這個 id。上面的區塊以 `$(…)` 接閘門的 stdout，所以這一行要等閘門結束才看得到，`LOG=` 也是；要在檢查還在跑的時候就拿到這個 id，啟動閘門時得把 stdout 導到一個檔案（背景工作的輸出檔也算）再從那裡讀。拿不到這個 id 時，照前面的規定：只停自己啟動的那一個，不依指令列或目錄名稱判斷。別的 session 的檢查被終止時，它的閘門回報 fail、紀錄的結束碼是負值（例如 `-15`），紀錄在結束碼後面寫明檢查是被訊號終止、不是檢查自己結束，那一張 issue 白跑一輪本機 CI。
 
 ### Phase 5: Push + Open PR (PR mode only)
 
@@ -2173,7 +2214,7 @@ helper 依序檢查，第一道不過就停，印一行 JSON（`"status": "stopp
 | 0 | run 本身 | run-state 存在、是這個 repo 與 issue、不超過 24 小時（有停止模式時從最後一輪 verify 算起，#595）；沒有 `--review`／`--in-chain`；沒有被降級；這個帳號對 repo 有 WRITE 以上的權限；clone 的 `origin` 的每個 fetch 與 push URL 都是 `github.com/<repo>`；最新受信任 Diagnosis 不是 meeting；issue 的作者與最後編輯者都有寫入權限；沒有別人插手、意圖確認過（上表「別人插手」與「意圖」兩列） |
 | 發佈 | 預設 branch 最新的 workflow | 沒有任何 workflow 在 push 到預設 branch（或 `workflow_run`）時發佈或部署（`gh release`、`npm publish`、`docker push`、`deploy-pages`、名稱帶 publish 或 deploy 的 action 之類，含它呼叫的本地 reusable workflow、composite action 與 `run:` 呼叫的本機 script）；呼叫別的 repo 的 reusable workflow 一律當成會發佈；只由 tag 觸發的不算。trigger 讀不懂（加引號的鍵、list 寫法以外的形式、否定或方括號的 branch pattern）就當成會在 push 時跑（`scripts/lib/workflows.py`，r5 #1）。有的話，merge 或 push 本身就是發版，停下要人帶 `--review`。這次改動動到 `.github/workflows` 或 `.github/actions` 也停下：改 CI 的改動由人 merge |
 | 1 | verify gate | 這次 run 開始之後、這個帳號貼的最新 verify comment 是 `## Verify: #N` 報告，貼出後沒有被編輯、沒有被藏起來，它的渲染結果經 `verify-gate.py --expect-sha --expect-base` 判定 `clean`（含完整的覆蓋率行），`**Reviewed**` 的範圍正好是要 merge（`merge-base(origin/<default>, PR head)..PR head`）或要 push（`origin/<default>..HEAD`）的那一段；報告裡沒有 `Rejected` 的 finding（被 run 自己判為不成立的意見，r4 #7）、沒有 Severity 是 CRITICAL／HIGH／P0／P1 的 Follow-up（嚴重的意見被歸為範圍外，r5 #4）、verify 沒有降級跑（報告任何地方都沒有 `Process Gaps` 字樣，reviewers 行是 `R / T` 且 R 等於 T；r5 #22、r7 #11、#14）。In-scope fix 只剩 LOW／INFO／P3 仍算 `clean`（`low_in_scope`）。沒有停止模式時（#591），無人值守 run 記到的 verify 輪數（`attempts`：每個新的 commit 或同一個 commit 上的新報告算一輪）超過 2 也停，最新的報告不在 round 紀錄裡（Phase 4 沒判過）也停。**有停止模式時（#595）**不要求 `clean`：最新的報告必須就是 round 紀錄最後一筆（同一則 comment、同一個 commit），判定表對它回 stop 並 merge；覆蓋率行與 reviewers 行要完整，Rejected、嚴重的 Follow-up、降級照樣擋 |
-| 2 | CI | helper 在同一個 process 裡跑本機 CI 閘門 `idd-ci-gate.sh run --commit <verified sha>`（capability `local-ci-gate`，#465），照結束碼：**0**（pass）就過，PR 的遠端 check 在 merge 前讀一次、不等待，失敗或取消的列在結果的 `remote_ci_failed`、還在跑的列在 `remote_ci_pending`，都不擋 merge；**10**（`ci.mode` 是 `remote`）才照遠端 check 判定：`gh pr checks` 的每一項都是 `pass` 或 `skipping`，`pending` 時等待、總共最多 15 分鐘，`fail`、`cancel` 即停，repo 有一個對每個 `pull_request` 都會跑的 workflow（沒有 path 篩選）時要等到至少一個 `pull_request` 事件的 check 出現，check 的集合連續 90 秒沒有變化才接受；**其他結束碼**（1 fail、2 timeout、3 沒設定指令、4 error，或清單外的值）即停。direct-commit 推送前也跑這一道，10 時沒有遠端結果可看（commit 還沒推），照舊直接推 |
+| 2 | CI | helper 先看閘門有沒有替這個 commit 留下可以沿用的 pass（#659，條件是封閉列舉，全部成立才沿用，當成結束碼 0：檔案在 run-state 記錄的位置（Step 0.7 的 `init` 寫進 run-state 的 `ci_results`，就是這個 clone 的 run-state 資料夾；沒有這一欄的 run-state 不沿用）、是一般檔案、不經連結（`.claude`、`.claude/.idd`、`.claude/.idd/state` 每一層都是自己的實體資料夾，與閘門寫入時的檢查相同）；記的 commit 就是要 merge 或 push 的 sha；結果是 `pass`；記的 `run_ids`（檢查啟動時 state 資料夾裡各個 run-state 的 `run_id`）含有這次 run 的 `run_id`，上一次 run 啟動、這次 run 開始之後才結束的檢查不算；結束時間不早於這次 run 開始、也不在未來；記的指令雜湊等於閘門 `status` 現在回報的 `COMMAND_SHA256`）。有任何一項不成立或讀不到，就照舊在同一個 process 裡跑本機 CI 閘門 `idd-ci-gate.sh run --commit <verified sha>`（capability `local-ci-gate`，#465），照結束碼：**0**（pass）就過，PR 的遠端 check 在 merge 前讀一次、不等待，失敗或取消的列在結果的 `remote_ci_failed`、還在跑的列在 `remote_ci_pending`，都不擋 merge；**10**（`ci.mode` 是 `remote`）才照遠端 check 判定：`gh pr checks` 的每一項都是 `pass` 或 `skipping`，`pending` 時等待、總共最多 15 分鐘，`fail`、`cancel` 即停，repo 有一個對每個 `pull_request` 都會跑的 workflow（沒有 path 篩選）時要等到至少一個 `pull_request` 事件的 check 出現，check 的集合連續 90 秒沒有變化才接受；**其他結束碼**（1 fail、2 timeout、3 沒設定指令、4 error，或清單外的值）即停。direct-commit 推送前也跑這一道，10 時沒有遠端結果可看（commit 還沒推），照舊直接推 |
 | 3 | auto-close trap 與 commit 歸屬（PR） | 同 `idd-verify` Step 0.8 的兩個 source（idd-all 以 branch 模式呼叫 verify，Step 0.8 沒有跑）：PR body 沒有 closing reference；每個 commit（從本機 git 讀完整範圍，`gh pr view --json commits` 有筆數上限）的 subject 與 body 沒有 close 類關鍵字接在 `#N`、`owner/repo#N` 或 issue／PR 網址前，而且都引用 `#N`（不是這次 run 的 commit 不 squash 進預設 branch，r5 #23）。連字號不豁免：GitHub 會把 `/idd-close #N` 拆開並關掉 issue（#173） |
 | 4 | squash message（PR） | subject（PR 標題加 `(#PR)`）與 body（`Refs #N` 加 verify 報告連結）同樣掃一次；標題來自 issue，外人寫得到 |
 | merge | PR | CI 等完之後重讀一次會變的東西：重新 fetch 預設 branch，branch 沒有落後它（落後的話 merge 的結果沒被審過，更新 branch 後重新 verify）、它最新的 workflow 不在 push 時發佈、這次改動不動 CI、沒有 merge queue（有的話停下，由人經 queue merge），gate 再判一次，沒有別人插手，PR 不是 draft、沒有 changes requested、沒有別人（非 bot）的 comment 或 review（verify r4 #1、#15）；剛好一個從 run 的 branch 開到預設 branch、不是 fork 的 open PR，它的 head 等於本機 HEAD；`gh pr merge --squash --subject --body --match-head-commit <verified sha>`（這一步不動 branch，5c.4 才刪）；merge 後重讀幾次確認 `MERGED` 且有 merge commit。仍是 OPEN 就關掉 auto-merge 並停下；讀不到確認時回報「可能已 merge」並保留 PR 號 |
@@ -2263,7 +2304,8 @@ esac
 > - **同一個帳號**：run 自己的 comment 與人用同一個帳號打的 comment 分不出來，所以「別人插手」只看別的帳號。要叫一個進行中的 run 停下，用別的帳號留言，或在 PR 上留言（run 從不在自己的 PR 上留言）。
 > - **最後檢查到 merge 之間的幾秒**：`--match-head-commit` 只釘住 PR head。最後一次讀預設 branch 之後、GitHub 實際 squash 之前，若有別的 PR 剛好落地，squash 會落在新的 tip 上；GitHub 沒有釘住 base 的 merge 參數。
 > - **direct-commit 不等遠端 CI**：推送前跑本機 CI 閘門；`ci.mode` 是 `remote` 時沒有 PR、沒有 check 可等，推上去之後由 repo 自己的 CI 跑。
-> - **本機 CI 對同一個 commit 跑兩次**：Phase 4.5 一次（擋 push 與開 PR）、close stage 一次（擋 merge）。指令跑得久的 repo，一張 issue 會多等一次。
+> - **本機 CI 對同一個 commit 只跑一次（#659）**：Phase 4.5 跑一次（擋 push 與開 PR），close stage 沿用閘門替同一個 commit、同一個指令留下的 pass。沿用不了時（Phase 4.5 之後多了 commit、`ci.command` 改過、Phase 4.5 是上一次 run 跑的、run-state 的資料夾當時不在或沒有被 git 忽略，或結果檔讀不到），close stage 照舊自己再跑一次。
+> - **run-state 超過 24 小時就要重新 verify，HEAD 與 merge base 沒變也一樣（#588）**：一次 run 只因為某一道閘門停下（例如本機 CI 沒設定），隔天補好設定再跑 close stage，會被「run-state 超過 24 小時」擋下，新的 run 需要一份在它開始之後貼出的 verify 報告。這不放寬，理由有三：(1) 24 小時這條線同時是「意圖確認還算不算數」與「報告是不是這次 run 的」兩件事的界線，close stage 只認 run 開始之後貼出的報告，才分得出這一份與更早的 run 留下的那一份；(2) HEAD 與 merge base 沒變，只代表被審的 diff 沒變，這段時間 issue 上的新留言、別人的插手、預設 branch 以外的前提都可能變了，close stage 重查的是其中一部分，不是全部；(3) 放寬需要把「上一份乾淨的報告」綁到 commit 與 base 上另外存一份並驗證它沒被改過，這是新的信任來源，不是改一個數字。Step 0.65 與 Phase 2.9 讓「沒設定本機 CI」這個最常見的原因在 verify 之前就停下，所以這種情況不會再花掉 verify。
 > - **direct-commit 不讀 branch protection**：admin 權限的 token 推送時，GitHub 會讓它越過要求 PR 或 check 的規則（#464）。
 > - **verify 報告格式走樣就停**：gate 只認 `idd-verify` 樣板的寫法（恰好一行判定、Findings 表、覆蓋率行、reviewers 行）。2026-11-10 拿本 repo 80 份既有的 verify 報告（都早於這份樣板）給 gate 讀，76 份是 `unparseable`。照樣板寫的報告才會自動 merge，其他一律停在 verified 由人處理。
 > - **發佈偵測是清單（維護者接受的限制，#392 第 7 輪後）**：清單外的發佈指令（`make ship`、`rsync`、遠端 action、repo 根目錄的 script）偵測不到，merge 就會發佈。會這樣發佈的 repo 帶 `--review`，repo 層級的設定在 #460。

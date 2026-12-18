@@ -31,7 +31,7 @@ code:
 ---
 ### Requirement: The command comes only from untracked local configuration
 
-The gate SHALL read the command only from `ci.command` in `.claude/.idd/local.json` at the repository root, or at the main worktree root for a linked worktree, and SHALL NOT search parent directories. It SHALL NOT execute or infer a command from any other repository file. The gate SHALL exit 4 without running anything when that file is tracked by git under any case variant of its name, when asking git fails, when the file or a directory on its path is a symbolic link, belongs to another user, or is writable by group or others. The tracked check SHALL run from the root, not from the config's directory. The gate SHALL also exit 4 when `.claude` or `.claude/.idd` is a submodule or holds a `.git` entry, when the root is not an ordinary work tree whose `.git` is what git reports, and when the config changes during the run. A linked worktree SHALL read only the main worktree's config. The gate SHALL exit 4 when the clone's own git config defines a filter or an include. It SHALL ignore relative `PATH` entries and `BASH_ENV`. Its Python SHALL NOT import from the current directory, and it SHALL NOT prune other worktrees' records. A symlinked `.git`, a submodule checkout, `--separate-git-dir` and worktrees of a bare repository SHALL exit 4 with a message naming them, and git older than 2.31 SHALL exit 4. Its checkout SHALL skip LFS downloads. The gate's git calls SHALL ignore repository hooks, bare-repository discovery and repository-local `GIT_*` variables.
+The gate SHALL read the command only from `ci.command` in `.claude/.idd/local.json` at one root, and SHALL NOT search parent directories or a superproject. The root is one of these three (a closed list): the repository root of an ordinary clone; the main worktree root for a linked worktree; the submodule's own work tree for a submodule checkout. A submodule checkout is recognised only when all three hold: `<root>/.git` is a regular file that is not a symbolic link, the git directory git reports is also its common directory and is the directory that file names, and `git rev-parse --show-superproject-working-tree` prints a path. Its config passes the same checks as any other. It SHALL NOT execute or infer a command from any other repository file. The gate SHALL exit 4 without running anything when that file is tracked by git under any case variant of its name, when asking git fails, when the file or a directory on its path is a symbolic link, belongs to another user, or is writable by group or others. The tracked check SHALL run from the root, not from the config's directory. The gate SHALL also exit 4 when `.claude` or `.claude/.idd` is a submodule or holds a `.git` entry, when the root is not an ordinary work tree whose `.git` is what git reports, and when the config changes during the run. A linked worktree SHALL read only the main worktree's config. The gate SHALL exit 4 when the clone's own git config defines a filter or an include. It SHALL ignore relative `PATH` entries and `BASH_ENV`. Its Python SHALL NOT import from the current directory, and it SHALL NOT prune other worktrees' records. A symlinked `.git`, `--separate-git-dir`, a linked worktree of a submodule and worktrees of a bare repository SHALL exit 4 with a message that says this kind of working copy is not supported and that a separate clone is to be used, and git older than 2.31 SHALL exit 4. Its checkout SHALL skip LFS downloads. The gate's git calls SHALL ignore repository hooks, bare-repository discovery and repository-local `GIT_*` variables.
 
 #### Scenario: Repository ships a CI script but no config
 
@@ -63,18 +63,42 @@ The gate SHALL read the command only from `ci.command` in `.claude/.idd/local.js
 - **WHEN** `.claude/.idd/local.json` is tracked by git and sets `ci.command`
 - **THEN** the gate exits 4 and the command is not executed
 
+#### Scenario: A submodule checkout uses its own config
+
+- **WHEN** the gate runs in a repository checked out as a submodule, whose own untracked `.claude/.idd/local.json` sets `ci.command`
+- **THEN** the command runs in a detached worktree of the submodule's commit, which holds the submodule's files and none of the superproject's
+
+#### Scenario: The superproject's config is not the submodule's
+
+- **WHEN** only the superproject has `.claude/.idd/local.json` with a command
+- **THEN** the gate run in the submodule exits 3 and the command is not executed
+
+##### Example: which root the config is read from
+
+| Working copy | Root | Exit when that root's config sets `true` |
+| ------------ | ---- | ---------------------------------------- |
+| ordinary clone (`.git` is a directory) | the clone's root | 0 |
+| linked worktree of an ordinary clone | the main worktree's root | 0 |
+| submodule checkout (`.git` is a file, a superproject is reported) | the submodule's work tree | 0 |
+| `--separate-git-dir` (no superproject) | none | 4 |
+| linked worktree of a submodule | none | 4 |
+
 
 <!-- @trace
-source: idd-local-ci-gate
-updated: 2026-11-02
+source: idd-535-ci-gate-submodule-checkout
+updated: 2026-12-18
 code:
-  - CLAUDE.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
+  - plugins/issue-driven-dev/references/config-protocol.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh
 -->
 
 ---
 ### Requirement: The command runs from a clean checkout of the named commit
 
-The gate SHALL run the command in a detached worktree of the given commit and SHALL remove that worktree on every exit path. A commit that does not exist locally SHALL exit 4.
+The gate SHALL run the command in a detached worktree of the given commit and SHALL remove that worktree on every exit path. A commit that does not exist locally SHALL exit 4. When the checkout of the commit has a `.gitmodules`, the gate SHALL run `git submodule update --init --recursive` in that worktree before the command, in its own process group, without a terminal prompt and within `ci.timeout_seconds`; when that step fails or times out the gate SHALL exit 4 without running the command, print `LOG=<file>` for the step's output, and SHALL NOT report `fail`. When the checkout has no `.gitmodules` the gate SHALL NOT run `git submodule` at all. The submodule content is what the commit records, not what the clone's own submodule directories hold.
 
 #### Scenario: Uncommitted files stay out
 
@@ -86,12 +110,35 @@ The gate SHALL run the command in a detached worktree of the given commit and SH
 - **WHEN** the command exits non-zero
 - **THEN** the gate exits 1 and `git worktree list` no longer shows the temporary worktree
 
+#### Scenario: The commit builds against a submodule
+
+- **WHEN** the commit has a submodule at `deps/lib` and the command tests for a file inside it
+- **THEN** the gate exits 0, and the temporary worktree and its record are gone afterwards
+
+#### Scenario: A submodule cannot be fetched
+
+- **WHEN** the commit has a submodule whose URL does not answer
+- **THEN** the gate exits 4 with `RESULT=error`, the command is not executed, and the message says the submodules could not be initialized
+
+##### Example: submodules in the checkout
+
+| Commit | Submodule fetch | Exit | RESULT | Command ran |
+| ------ | --------------- | ---- | ------ | ----------- |
+| no `.gitmodules` | (not attempted) | 0 | pass | yes |
+| a submodule, the command reads a file in it | succeeds | 0 | pass | yes |
+| a submodule that holds a submodule | succeeds | 0 | pass | yes |
+| a submodule | fails | 4 | error | no |
+
 
 <!-- @trace
-source: idd-local-ci-gate
-updated: 2026-11-02
+source: idd-655-ci-gate-init-submodules
+updated: 2026-12-18
 code:
-  - CLAUDE.md
+  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh
 -->
 
 ---
@@ -124,7 +171,7 @@ code:
 ---
 ### Requirement: Each run produces a record
 
-The gate SHALL write a record containing the commit, a hash of the command, start and end times with offset, and exit code. The record SHALL NOT contain the command or its output, except that with `ci.post_output_tail: true` a fail or timeout record SHALL contain the last 40 output lines with the home directory replaced by `~`, the checkout path replaced by `<checkout>`, control characters removed, and a code fence longer than any backtick run in them. A non-boolean value SHALL exit 4. The full output SHALL stay in a local log.
+The gate SHALL write a record containing the commit, a hash of the command, start and end times with offset, and exit code. The record SHALL NOT contain the command or its output, except that with `ci.post_output_tail: true` a fail or timeout record SHALL contain the last 40 output lines with the home directory replaced by `~`, the checkout path replaced by `<checkout>`, control characters removed, and a code fence longer than any backtick run in them. A non-boolean value SHALL exit 4. The full output SHALL stay in a local log. When the command was ended by a signal (its exit code is negative), the record SHALL say, on the exit-code line, that the check was ended by that signal, named, and did not end by itself; the result stays `fail`. A command that ended by itself SHALL NOT get that sentence.
 
 #### Scenario: Output stays out by default
 
@@ -136,12 +183,31 @@ The gate SHALL write a record containing the commit, a hash of the command, star
 - **WHEN** `ci.post_output_tail` is true and the command prints a path under the home directory and exits 1
 - **THEN** the record shows that path starting with `~` and does not contain the home directory
 
+#### Scenario: Another process ends the check
+
+- **WHEN** the check's process group is sent SIGTERM from outside the gate
+- **THEN** the gate exits 1 and the record's exit-code line says the check was ended by signal SIGTERM and did not end by itself
+
+##### Example: the exit-code line
+
+| How the command ended | Exit | Exit-code line |
+| --------------------- | ---- | -------------- |
+| `false` | 1 | `1`, no sentence about a signal |
+| killed by SIGKILL | 1 | `-9`, and "ended by signal SIGKILL" |
+| killed by SIGTERM from outside | 1 | `-15`, and "ended by signal SIGTERM" |
+
 
 <!-- @trace
-source: idd-local-ci-gate
-updated: 2026-11-02
+source: idd-541-ci-gate-pgid-and-signal-record
+updated: 2026-12-18
 code:
-  - CLAUDE.md
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/ci-gate-stopped/test.sh
 -->
 
 ---
@@ -195,4 +261,353 @@ source: idd-local-ci-gate
 updated: 2026-11-02
 code:
   - CLAUDE.md
+-->
+
+---
+### Requirement: The not-configured message names the template
+
+When the gate exits 3 and `.claude/.idd/local.json.example` at the root the config is read from is a regular file that is not a symbolic link, the message on stderr SHALL also say that this file can be copied to `.claude/.idd/local.json`. In every other case (the file is absent, is a symbolic link, or is not a regular file) the message SHALL be the one without that sentence. This is a closed list; no other file name is looked for and no configuration field names a template. The gate SHALL NOT read the template's content and SHALL NOT take a command from it.
+
+#### Scenario: A new clone with a template and no config
+
+- **WHEN** the repository has `.claude/.idd/local.json.example` and no `.claude/.idd/local.json`
+- **THEN** the gate exits 3, runs nothing, and its message names `.claude/.idd/local.json.example` as the file to copy
+
+#### Scenario: No template
+
+- **WHEN** the repository has neither file
+- **THEN** the gate exits 3 and its message does not mention a template
+
+##### Example: what the message says
+
+| `.claude/.idd/local.json.example` | Exit | Message names the template |
+| --------------------------------- | ---- | -------------------------- |
+| a regular file | 3 | yes |
+| a regular file holding `ci.command`, and no config | 3 | yes, and the command is not run |
+| absent | 3 | no |
+| a symbolic link | 3 | no |
+| a directory | 3 | no |
+
+<!-- @trace
+source: idd-570-ci-gate-template-hint
+updated: 2026-12-18
+code:
+  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh
+-->
+
+---
+### Requirement: The not-configured message names an old config file that holds a command
+
+The gate SHALL NOT run a command from `.claude/issue-driven-dev.local.json` (the old config path). When the gate exits 3 and that path, at the root the config is read from, is a regular file reached through no symbolic link whose JSON holds a non-empty string at `ci.command`, the message on stderr SHALL name that file and say that the gate does not read it, and SHALL continue with one of these two sentences (a closed list):
+
+| `.claude/.idd/local.json` | What the message says to do |
+| ------------------------- | --------------------------- |
+| absent | move the file with `migrate-idd-config.sh --apply <repository root>`, printed as a command with the root filled in |
+| present (without `ci.command`) | copy the `ci` object into `.claude/.idd/local.json` by hand; the move tool is not offered, because it leaves both files alone |
+
+The message SHALL NOT contain the old file's command. When the old path is absent, is a symbolic link, is not a regular file, does not parse, or holds no non-empty string at `ci.command`, the message SHALL NOT mention it. A config at the new path that sets `ci.command` SHALL be used as before, whatever the old path holds.
+
+#### Scenario: Only the old path holds a command
+
+- **WHEN** `.claude/issue-driven-dev.local.json` sets `ci.command` and `.claude/.idd/local.json` does not exist
+- **THEN** the gate exits 3, the command is not executed, and the message names the old file and prints the `migrate-idd-config.sh --apply` command for this repository
+
+#### Scenario: The printed command moves the file
+
+- **WHEN** that printed tool is run for the repository and the gate runs again
+- **THEN** the gate runs the command from `.claude/.idd/local.json`
+
+##### Example: old config path
+
+| Old path | New path | Exit | Message names the old file | Offers |
+| -------- | -------- | ---- | -------------------------- | ------ |
+| `ci.command` set | absent | 3 | yes | the move command |
+| `ci.command` set | present, no `ci.command` | 3 | yes | copying by hand |
+| `ci.command` set | `ci.command` set | (the new command's result) | no | nothing |
+| no `ci` object | absent | 3 | no | nothing |
+| `ci.mode` only | absent | 3 | no | nothing |
+| `ci.command` is `""` | absent | 3 | no | nothing |
+| not JSON | absent | 3 | no | nothing |
+| a symbolic link | absent | 3 | no | nothing |
+
+<!-- @trace
+source: idd-635-ci-gate-legacy-config-hint
+updated: 2026-12-18
+code:
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
+  - plugins/issue-driven-dev/references/config-protocol.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh
+-->
+
+---
+### Requirement: The check starts with default SIGINT and SIGQUIT
+
+The gate SHALL start the command, and the submodule step before it, with the default action for SIGINT and SIGQUIT, whatever their disposition was when the gate itself started. The verdict for a commit and a command SHALL NOT depend on whether the gate was started in the foreground, as a background job of a shell without job control, or under a parent that ignores these signals. When either signal was ignored at the gate's start, the record SHALL have one line that names the signals that were ignored and says the check ran with the default action; when neither was ignored the record SHALL NOT have that line. These two signals are a closed list.
+
+#### Scenario: The gate is a background job
+
+- **WHEN** a script without job control starts the gate with `&` and the command traps SIGINT, sends it to itself and exits 0 from the trap
+- **THEN** the gate exits 0 with `RESULT=pass`, as it does in the foreground
+
+#### Scenario: The record says what was ignored
+
+- **WHEN** the gate starts with SIGINT ignored and the command fails
+- **THEN** the gate exits 1 and the record names SIGINT as ignored at the start and does not name SIGQUIT
+
+##### Example: disposition at the gate's start
+
+| SIGINT at start | SIGQUIT at start | Command | Exit | Record line on signals |
+| --------------- | ---------------- | ------- | ---- | ---------------------- |
+| default | default | traps each, sends each to itself | 0 | none |
+| ignored | ignored | traps each, sends each to itself | 0 | names SIGINT, SIGQUIT |
+| ignored (background job) | ignored (background job) | traps each, sends each to itself | 0 | names SIGINT, SIGQUIT |
+| ignored | default | `false` | 1 | names SIGINT only |
+
+<!-- @trace
+source: idd-545-ci-gate-default-signals
+updated: 2026-12-18
+code:
+  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
+  - plugins/issue-driven-dev/CHANGELOG.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh
+-->
+
+---
+### Requirement: The gate names its check's process group
+
+When the command starts, and not only when it has ended, the gate SHALL print one line `PGID=<id>` on stdout, where `<id>` is the process group id the command runs in, and SHALL write the same id to a file named `pgid` in the directory that holds the local log. A run in which no command starts (exit 3, 4 before the command, 10) SHALL NOT print `PGID=`. `idd-all` Phase 4.5 SHALL say that this id is the way to tell a session's own check from another session's.
+
+#### Scenario: The id is available while the check runs
+
+- **WHEN** the gate's command is still running
+- **THEN** stdout already has `PGID=<id>`, `<id>` is the process group of the command's shell, and a `pgid` file in the gate's directory holds the same id
+
+#### Scenario: Nothing ran
+
+- **WHEN** no `ci.command` is configured
+- **THEN** stdout has `RESULT=not-configured` and no `PGID=` line
+
+##### Example: where the process group id is printed
+
+| Run | `PGID=` on stdout | `pgid` file beside the log |
+| --- | ----------------- | -------------------------- |
+| the command is still running | yes, the process group of the command's shell | holds the same id |
+| the command ended with exit 1 | yes, once | holds the same id |
+| no `ci.command` (exit 3) | no | none |
+
+
+<!-- @trace
+source: idd-541-fix1
+updated: 2026-12-19
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/ci-gate-stopped/test.sh
+-->
+
+---
+### Requirement: status answers without running anything
+
+`idd-ci-gate.sh status [--cwd <clone>]` SHALL read the configuration with the same checks as `run` and SHALL NOT run the command, make a worktree, write a record or a log, or print `PGID=`, `RECORD=` or `LOG=`. It takes no `--commit`. Its results are a closed list:
+
+| Configuration | Exit | Stdout |
+| ------------- | ---- | ------ |
+| `ci.command` is set and `run` would start it | 0 | `COMMAND_SHA256=<sha256 of the command, in hex>` then `RESULT=configured` |
+| `ci.mode` is `remote` | 10 | `RESULT=remote` |
+| no `ci.command` | 3 | `RESULT=not-configured`, with the same message on stderr as `run` |
+| anything `run` answers with exit 4 before it would start the command (an invalid field, a config that fails a check, a working copy that is not supported), or a wrong argument | 4 | `RESULT=error` |
+
+#### Scenario: A configured command is not run
+
+- **WHEN** `status` runs in a clone whose config sets a command that would create a file
+- **THEN** it exits 0 with `RESULT=configured` and the hash of that command, and the file is not created
+
+#### Scenario: Nothing configured
+
+- **WHEN** `status` runs in a clone without `ci.command`
+- **THEN** it exits 3 with `RESULT=not-configured` and prints no hash
+
+##### Example: results of status
+
+| Configuration | Exit | RESULT | `COMMAND_SHA256=` |
+| ------------- | ---- | ------ | ----------------- |
+| `ci.command` is set | 0 | configured | the sha256 of the command |
+| nothing is set | 3 | not-configured | not printed |
+| `ci.mode` is `remote` | 10 | remote | not printed |
+| `ci.timeout_seconds` is `abc` | 4 | error | not printed |
+| the config file is tracked | 4 | error | not printed |
+| `--commit` is given | 4 | error | not printed |
+| a submodule checkout whose own config sets a command | 0 | configured | the sha256 of the command |
+
+
+<!-- @trace
+source: idd-588-fix1
+updated: 2026-12-19
+tests:
+  - plugins/issue-driven-dev/scripts/tests/ci-preflight/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh
+-->
+
+---
+### Requirement: idd-all checks the gate's configuration before it implements
+
+`idd-all` SHALL ask the gate's `status`, through `scripts/ci-preflight.sh`, at two places, and SHALL NOT run the command at either.
+
+At Step 0.65 (after the mode is resolved, once per run; in rest mode once for the whole run) the answer is a notice and SHALL NOT stop the run: with no command on a local machine an attended run SHALL ask for the command at once by the rule of Phase 4.5, and an unattended run SHALL tell the user at once that code work will stop before Phase 3; with a gate error both SHALL tell the user at once.
+
+At Phase 2.9 (code work only, after the diagnosis has routed the issue to Phase 3a or 3b and before anything is implemented; an issue of type meeting does not pass it) the rows are a closed list, the ones Phase 4.5 applies to the same exit codes:
+
+| Gate status | Session | Interaction | `ci-preflight.sh --stage implement` exits | idd-all |
+| ----------- | ------- | ----------- | ----------------------------------------- | ------- |
+| configured (0) or remote (10) | any | any | 0 | goes on to Phase 3 |
+| not configured (3) | cloud | any | 0 | goes on to Phase 3; remote CI decides |
+| not configured (3) | local | attended | 3 | asks for the command, writes the config only after confirmation, asks the gate again; without a command it stops and reports |
+| not configured (3) | local | unattended | 3 | stops, writes no config, implements nothing, runs no verify round, and reports how to set `ci.command` or `ci.mode` |
+| error (4, or a code outside the list) | any | any | 4 | stops and reports the gate's message |
+
+A missing or unknown `--stage`, `--interaction` or `--cwd` SHALL exit 2 without a routing line and SHALL NOT be read as "go on".
+
+A run state older than 24 hours still requires a new verify report even when the head and the merge base are unchanged; `idd-all` documents why (the age limit separates this run's report and intent from an earlier run's).
+
+#### Scenario: Unattended run on a repository without a command
+
+- **WHEN** an unattended `idd-all` on a local machine reaches Phase 2.9 for a code issue and no `ci.command` is set
+- **THEN** it stops before Phase 3, nothing is implemented, no verify round runs, no config is written, and the report says how to set `ci.command` or `ci.mode`
+
+#### Scenario: A meeting issue is not stopped
+
+- **WHEN** the issue's diagnosis says type meeting and no `ci.command` is set
+- **THEN** Phase 2.9 is not run and the run proceeds as a meeting run does
+
+##### Example: what ci-preflight.sh prints and exits with
+
+| Stage | Gate status | Session | Interaction | Exit | The routing line says |
+| ----- | ----------- | ------- | ----------- | ---- | --------------------- |
+| start | configured | local | unattended | 0 | go on |
+| start | remote | local | unattended | 0 | go on; remote CI decides |
+| start | not configured | local | unattended | 0 | tell the user now; code work will stop before Phase 3 |
+| start | not configured | local | attended | 0 | ask for the command now |
+| start | not configured | cloud | unattended | 0 | go on; remote CI decides |
+| start | error | local | unattended | 0 | the gate cannot run here; tell the user now |
+| implement | configured | local | unattended | 0 | go on to Phase 3 |
+| implement | not configured | local | unattended | 3 | stop, go to Phase 6; nothing was implemented or verified |
+| implement | not configured | local | attended | 3 | ask for the command, then run the block again |
+| implement | not configured | cloud | unattended | 0 | go on to Phase 3; remote CI decides |
+| implement | error | local | attended | 4 | stop, go to Phase 6 |
+| implement | configured | local | (empty) | 2 | no routing line |
+
+
+<!-- @trace
+source: idd-588-fix1
+updated: 2026-12-19
+tests:
+  - plugins/issue-driven-dev/scripts/tests/ci-preflight/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh
+-->
+
+---
+### Requirement: The gate stores its result beside the run state
+
+When a run of the gate has ended with pass, fail or timeout and its verdict stands (the config did not change during the run), the gate SHALL write that result to `<work tree of --cwd>/.claude/.idd/state/idd-ci-gate-<full commit sha>.json`: the commit, the sha256 of the command in hex, the result, the start and end times in UTC, and `run_ids`: the `run_id` of every run state (`idd-all-run-<N>.json`) that was in that directory when the command started, read then and not when it ended (an empty list when there was none). The file SHALL NOT hold the command or its output. The gate SHALL write it only when `.claude`, `.claude/.idd` and `.claude/.idd/state` already exist there as real directories of the current user, none of them a symbolic link, and only when `git check-ignore` reports that git ignores the file there (an untracked result would show in `git status` and stop a later run that needs a clean working tree); it SHALL NOT create any of them, and SHALL NOT take the location from an argument. A later run for the same commit SHALL replace the file. A failure to write SHALL NOT change the gate's result or exit code. `status` SHALL NOT write it.
+
+#### Scenario: A pass is stored where the run state lives
+
+- **WHEN** the clone has `.claude/.idd/state` and the gate passes for a commit
+- **THEN** `idd-ci-gate-<sha>.json` there names that commit, the result `pass` and the hash that `status` prints for the configured command
+
+#### Scenario: No state directory
+
+- **WHEN** the clone has no `.claude/.idd/state`
+- **THEN** the gate's result is unchanged and no such directory or file is made
+
+##### Example: what is stored
+
+| `.claude/.idd/state` | Run ends with | Stored |
+| -------------------- | ------------- | ------ |
+| a directory | pass | a file with result `pass` |
+| a directory whose run state is replaced by another run's while the command runs | pass | a file whose `run_ids` holds the id from before the command started, not the new one |
+| a directory | fail | a file with result `fail` |
+| a directory, an earlier file for the commit | pass | the file is replaced |
+| absent | pass | nothing, and the directory is not made |
+| a directory that git does not ignore | pass | nothing |
+| a symbolic link to a directory | pass | nothing, in the link's target too |
+| a directory | error because the config changed during the run | nothing |
+
+
+<!-- @trace
+source: idd-659-fix3
+updated: 2026-12-19
+code:
+  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/scripts/lib/ghread.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh
+-->
+
+---
+### Requirement: The close stage accepts the gate's stored pass for the same commit and command
+
+Before it would run the gate for the CI guardrail, the close stage (`close-stage.py run`, on the PR path and on the direct-commit path) SHALL look for the stored result of the commit it is about to merge or push in its own run-state directory, and SHALL treat it as the gate exiting 0, without running the gate, only when every one of these holds (a closed list; nothing else counts):
+
+1. the file is a regular file, not a symbolic link, under the name `idd-ci-gate-<sha>.json` in the directory that this run's state recorded as `ci_results` when `close-stage.py init` wrote it, and that directory is the run-state directory of the clone the close stage runs in, and `.claude`, `.claude/.idd` and `.claude/.idd/state` there are each a real directory of the current user and not a symbolic link (the check the gate makes before it writes) — no path is given to the close stage, and a run state without `ci_results` accepts nothing;
+2. its `commit` equals the sha about to be merged or pushed;
+3. its `result` is `pass`, and its `run_ids` holds the `run_id` of this run's state (a check that an earlier run started and that ends after this run began is not this run's; a result without `run_ids`, or a run state without `run_id`, accepts nothing);
+4. its end time is not before this run began and not ahead of the clock;
+5. its `command_sha256` equals the `COMMAND_SHA256` that `idd-ci-gate.sh status` prints now with exit 0.
+
+In every other case, including a file that cannot be read or parsed and a `status` that does not exit 0, the close stage SHALL run the gate as it does without a stored result, and the gate's exit code decides. A stored result that is not `pass` SHALL NOT stop the close stage by itself. For the merge guardrails of `idd-pr-hitl-modes`, an accepted stored pass counts as the local CI gate exiting 0 for the verified head: the remote checks are read once and reported, as after a local pass.
+
+#### Scenario: Phase 4.5 already passed on this commit
+
+- **WHEN** the gate stored a pass for the PR head after this run began, and `status` reports the same command hash
+- **THEN** the close stage does not run the gate again and goes on to merge
+
+#### Scenario: The command changed after Phase 4.5
+
+- **WHEN** the stored pass carries another command hash than `status` reports now
+- **THEN** the close stage runs the gate, and its exit code decides
+
+##### Example: stored result and what the close stage does
+
+| Stored file for the sha | `status` now | Close stage |
+| ----------------------- | ------------ | ----------- |
+| pass, this commit, same hash, ended after the run began | exit 0, same hash | accepts it; the gate is not run |
+| pass, another commit | exit 0 | runs the gate |
+| pass, another command hash | exit 0 | runs the gate |
+| fail | exit 0 | runs the gate |
+| pass, ended before the run began | exit 0 | runs the gate |
+| pass, end time in the future | exit 0 | runs the gate |
+| not JSON, or not an object | exit 0 | runs the gate |
+| a symbolic link to a matching file | exit 0 | runs the gate |
+| pass, matching, in a state directory that is a symbolic link, or under a `.claude/.idd` that is one | (not asked) | runs the gate |
+| pass, matching, but `run_ids` names another run only, or is empty or absent | (not asked) | runs the gate |
+| pass, matching | exit 3 or 10 | runs the gate |
+| pass, matching | exit 0 without a hash | runs the gate |
+| absent | (not asked) | runs the gate |
+| pass, matching, but the run state records no `ci_results`, or another directory | (not asked) | runs the gate |
+
+<!-- @trace
+source: idd-659-fix3
+updated: 2026-12-19
+code:
+  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/scripts/lib/ghread.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh
 -->

@@ -18,11 +18,29 @@
 #
 # Exit:
 #   0 — plugin installed + enabled (or enabled-state inconclusive → disk
-#       evidence only, warning printed; or IDD_SKIP_PLUGIN_CHECK=1)
+#       evidence only, warning printed; or IDD_SKIP_PLUGIN_CHECK=1; or found
+#       in a directory declared in IDD_PLUGIN_DIRS, see below)
 #   1 — plugin missing, or skill missing from the highest installed version
+#       (or from the declared directory that holds the plugin)
 #   2 — usage error (wrong arg count, or invalid skill name)
 #   3 — plugin installed but DISABLED (#212) — Skill() would fail; stderr
 #       prints the one-step `claude plugin enable` command
+#
+# Sources, in this order (#403):
+#   1. IDD_SKIP_PLUGIN_CHECK=1 — operator override, exits 0 with a warning.
+#   2. IDD_PLUGIN_DIRS — directories the caller loaded with `claude --plugin-dir`
+#      or the Agent SDK's plugins=[{"type":"local","path":...}], which are not
+#      in the plugin cache. Set it to the same list the session was given:
+#        export IDD_PLUGIN_DIRS="/abs/path/superpowers:/abs/path/plugins"
+#      `:`-separated absolute paths; each entry is a plugin root (has its own
+#      .claude-plugin/plugin.json) or a folder whose subdirectories are plugins.
+#      Only plugin.json's "name" is compared; the marketplace argument is not.
+#      The first entry that holds the plugin decides: its skills/ answers the
+#      skill check, the plugin cache and the enabled state are not consulted,
+#      and stderr names the path. Parsing is in plugin-dirs.py; without python3
+#      the entries do not count. Unset or empty → no output differs from
+#      before #403.
+#   3. the plugin cache (below), then the enabled state (#212).
 #
 # Detect path is hardcoded against Claude Code 2025-Q4 plugin cache schema.
 # When schema changes upstream, see #35 (path schema watch-list).
@@ -37,6 +55,10 @@
 #   - Shared dev containers / CI runners / multi-user shared $HOME: a hostile
 #     party can plant an empty plugin.json skeleton in the cache path to fake
 #     detect → IDD will run --loop / source-type adapter as if plugin present
+#   - IDD_PLUGIN_DIRS is trusted the same way: a declared directory with a
+#     plugin.json of the right name counts, whether or not the session really
+#     loaded it. It grants nothing beyond IDD_SKIP_PLUGIN_CHECK=1 (whoever can
+#     set one can set the other), and it leaves a stderr line naming the path.
 #   - Caller's responsibility to harden if running in untrusted environment:
 #     either pre-validate the plugin install via `claude plugin list` or set
 #     IDD_SKIP_PLUGIN_CHECK=1 and accept the bypass cost
@@ -139,6 +161,57 @@ else:
   esac
 }
 
+# Plugins loaded from a path (#403). `claude --plugin-dir <path>` and the Agent
+# SDK's plugins=[{"type":"local","path":...}] load a plugin that is not in the
+# plugin cache, and this script (a Bash subprocess) cannot read the session's
+# list of loaded plugins. The caller that loaded them declares the same
+# directories in IDD_PLUGIN_DIRS; plugin-dirs.py reads the list (strict
+# parsing stays in Python). Unset or empty → nothing below runs and every
+# output is the same as before #403. Without python3 the declaration cannot be
+# read and does not count (fail closed); the plugin cache is still checked.
+DECLARED_DIR=""
+DECLARED_REPORT=""
+DECLARED_MISS=""
+if [ -n "${IDD_PLUGIN_DIRS:-}" ]; then
+  if command -v python3 >/dev/null 2>&1; then
+    declared_out="$(python3 "$(dirname "$0")/plugin-dirs.py" find --plugin "$PLUGIN" 2>/dev/null)"
+    declared_rc=$?
+    if [ "$declared_rc" -eq 0 ] && [ -n "$declared_out" ] && [ -d "$declared_out" ]; then
+      DECLARED_DIR="$declared_out"
+    elif [ "$declared_rc" -eq 1 ] && [ -n "$declared_out" ]; then
+      DECLARED_REPORT="$declared_out"
+      DECLARED_MISS=1
+    else
+      DECLARED_REPORT="IDD_PLUGIN_DIRS could not be read (plugin-dirs.py exit ${declared_rc}); no entry counts"
+      echo "⚠ ${DECLARED_REPORT}." >&2
+    fi
+  else
+    echo "⚠ IDD_PLUGIN_DIRS is set, but python3 is not on PATH — its entries cannot be read and do not count." >&2
+    DECLARED_REPORT="not read: python3 is not on PATH"
+  fi
+fi
+
+if [ -n "$DECLARED_DIR" ]; then
+  # A declared hit decides: the plugin cache and its enabled state are not
+  # consulted (a stale or disabled cache copy must not block the copy the
+  # session loaded). Like the IDD_SKIP_PLUGIN_CHECK warning, this leaves an
+  # audit trail on stderr.
+  echo "⚠ IDD_PLUGIN_DIRS: ${PLUGIN} found at ${DECLARED_DIR} — declared by the caller; the plugin cache and its enabled state were not checked." >&2
+  if [ -z "$SKILL" ]; then exit 0; fi
+  if [ -f "${DECLARED_DIR}/skills/${SKILL}/SKILL.md" ]; then exit 0; fi
+  cat >&2 <<EOF
+✗ ${PLUGIN} plugin is loaded from ${DECLARED_DIR} (IDD_PLUGIN_DIRS), but skill '${SKILL}' was not found in it.
+  Searched: ${DECLARED_DIR}/skills/${SKILL}/SKILL.md
+  The declared copy is the one the session loaded; the plugin cache is not consulted.
+
+  Point IDD_PLUGIN_DIRS at a copy that has the skill, or update/reinstall:
+    claude plugin install ${PLUGIN}@${MARKETPLACE}
+
+  Or bypass this check (advanced): export IDD_SKIP_PLUGIN_CHECK=1
+EOF
+  exit 1
+fi
+
 # Plugin cache layout (Claude Code 2025-Q4):
 #   ~/.claude/plugins/cache/<marketplace>/<plugin>/<version>/.claude-plugin/plugin.json
 # Match any installed version under the plugin dir.
@@ -150,6 +223,9 @@ files=( "${HOME}/.claude/plugins/cache/${MARKETPLACE}/${PLUGIN}"/*/.claude-plugi
 shopt -u nullglob
 
 if (( ${#files[@]} > 0 )); then
+  if [ -n "$DECLARED_MISS" ]; then
+    echo "ℹ IDD_PLUGIN_DIRS: no declared entry holds a plugin named ${PLUGIN} — using the plugin cache." >&2
+  fi
   # Plugin present. Without a skill arg, enabled-state is the last gate (#212).
   if [ -z "$SKILL" ]; then check_enabled_state; exit 0; fi
 
@@ -179,9 +255,20 @@ EOF
   exit 1
 fi
 
-cat >&2 <<EOF
+if [ -z "${IDD_PLUGIN_DIRS:-}" ]; then
+  cat >&2 <<EOF
 ✗ ${PLUGIN} plugin not found.
   Searched: ~/.claude/plugins/cache/${MARKETPLACE}/${PLUGIN}/*/.claude-plugin/plugin.json
+EOF
+else
+  cat >&2 <<EOF
+✗ ${PLUGIN} plugin not found.
+  Searched: ~/.claude/plugins/cache/${MARKETPLACE}/${PLUGIN}/*/.claude-plugin/plugin.json
+  Searched IDD_PLUGIN_DIRS (declared by the caller; only plugin.json's "name" is compared):
+EOF
+  printf '%s\n' "$DECLARED_REPORT" | sed 's/^/    /' >&2
+fi
+cat >&2 <<EOF
 
   Install (one step):
     claude plugin install ${PLUGIN}@${MARKETPLACE}
