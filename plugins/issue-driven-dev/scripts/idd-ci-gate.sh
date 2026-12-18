@@ -278,10 +278,12 @@ def run_group(argv, checkout, log_path, timeout, env, started=None):
     with open(log_path, 'wb') as log:
         proc = subprocess.Popen(argv, cwd=checkout, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                                 start_new_session=True, env=env, preexec_fn=default_signals)
-    if started:
-        started(proc.pid)       # start_new_session: the child leads its own process group, so its pid is the group's id
     code = None
     try:
+        # Inside the block that stops the group: announcing can fail (the reader of stdout is gone), and the check
+        # must not be left running because of it.
+        if started:
+            started(proc.pid)   # start_new_session: the child leads its own process group, so its pid is the group's id
         code = proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
         pass

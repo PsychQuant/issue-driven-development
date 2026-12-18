@@ -254,6 +254,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A CI gate whose stdout is gone no longer leaves its check running (#541).** The gate printed `PGID=` right after
+  it started the check and before the block that stops the check's process group. When the reader of the gate's
+  stdout had already gone, the print failed and the check stayed behind with nothing to stop it. The announcement
+  is now inside that block: the gate ends with an error and the check's process group is stopped (review of
+  PR #810).
+
 - **`idd-plan` pre-approves the tools its steps call (#341, part of it).** Its `allowed-tools` list had Bash
   prefixes only, although its steps call `EnterPlanMode` and `ExitPlanMode` (the reason the skill exists),
   `AskUserQuestion`, `TaskCreate`, `TaskUpdate`, `TaskList`, `Skill` and `Read`; each was a permission prompt, or a

@@ -255,6 +255,15 @@ repo; cfg '{"ci":{"command":"ps -o pgid= -p $$ | tr -d \" \" > \"$MARK\"; false"
 [ -n "$(field LOG)" ] && [ "$(cat "$(dirname "$(field LOG)")/pgid")" = "$(field PGID)" ] && ok || bad "no pgid file beside the log"
 grep -q 'signal' "$(field RECORD)" && bad "a check that ended by itself is recorded as ended by a signal" || ok
 rm -f "$MARK"
+# the reader of stdout is gone when the gate announces the group: the check must not be left running (review of PR #810)
+repo; rm -f "$W/orphan$n.pid"; cfg "{\"ci\":{\"command\":\"echo \$\$ > $W/orphan$n.pid; sleep 300\"}}"
+python3 -c 'import os, subprocess, sys
+r, w = os.pipe(); os.close(r)
+sys.exit(subprocess.call(sys.argv[1:], stdout=w, stderr=subprocess.DEVNULL))' bash "$GATE" run --commit "$SHA" --cwd "$R"; RC=$?
+[ "$RC" != 0 ] && ok || bad "closed stdout: the gate reported success"
+t=0; while [ ! -s "$W/orphan$n.pid" ] && [ "$t" -lt 30 ]; do /bin/sleep 0.1; t=$((t+1)); done   # absent: the check was stopped before it wrote
+if [ -s "$W/orphan$n.pid" ] && kill -0 "$(cat "$W/orphan$n.pid")" 2>/dev/null; then bad "closed stdout: the check is left running"; kill -9 "$(cat "$W/orphan$n.pid")" 2>/dev/null; else ok; fi
+if git -C "$R" worktree list | grep -q idd-ci-gate; then bad "closed stdout: worktree left behind"; else ok; fi
 repo; run; expect "pgid, nothing ran" 3 not-configured; [ -z "$(field PGID)" ] && ok || bad "PGID printed although no check ran"
 repo; cfg '{"ci":{"command":"kill -KILL $$"}}'; run; expect "check killed itself" 1 fail
 grep -q 'ended by signal SIGKILL' "$(field RECORD)" && ok || bad "record lacks the signal sentence: $(cat "$(field RECORD)")"
