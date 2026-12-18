@@ -360,6 +360,7 @@ assert_grep "#403: no python3 is reported" "python3 is not on PATH" "$ERR"
 mk_plugin "$H" claude-plugins-official superpowers 4.1.0
 ERR=$(HOME="$H" PATH="$NB" IDD_SKIP_PLUGIN_CHECK= IDD_PLUGIN_DIRS="$D/sp" "$RUNBASH" "$SCRIPT" claude-plugins-official superpowers 2>&1 >/dev/null)
 assert_exit "#403: no python3, cache copy present → 0 through the cache" 0 $?
+refute_grep "#403: no python3 is not reported as a declared miss" "no declared entry holds" "$ERR"
 
 # the helper failing (here: missing beside the script) is the same as python3 missing
 LONE="$(mk_home)"; cp "$SCRIPT" "$LONE/check-plugin-presence.sh"
@@ -367,6 +368,10 @@ H="$(mk_home)"; D="$(mk_home)"; mk_dplugin "$D/sp" superpowers; mk_claude_shim "
 ERR=$(HOME="$H" PATH="$H/bin:$PATH" IDD_SKIP_PLUGIN_CHECK= IDD_PLUGIN_DIRS="$D/sp" "$RUNBASH" "$LONE/check-plugin-presence.sh" claude-plugins-official superpowers 2>&1 >/dev/null)
 assert_exit "#403: helper fails, declared plugin only → 1 (fail closed)" 1 $?
 assert_grep "#403: helper failure is reported" "IDD_PLUGIN_DIRS could not be read" "$ERR"
+mk_plugin "$H" claude-plugins-official superpowers 4.1.0
+ERR=$(HOME="$H" PATH="$H/bin:$PATH" IDD_SKIP_PLUGIN_CHECK= IDD_PLUGIN_DIRS="$D/sp" "$RUNBASH" "$LONE/check-plugin-presence.sh" claude-plugins-official superpowers 2>&1 >/dev/null)
+assert_exit "#403: helper fails, cache copy present → 0 through the cache" 0 $?
+refute_grep "#403: a helper failure is not reported as a declared miss" "no declared entry holds" "$ERR"
 
 # IDD_SKIP_PLUGIN_CHECK=1 still comes first
 H="$(mk_home)"

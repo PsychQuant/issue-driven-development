@@ -20,9 +20,10 @@ is compared (a plugin loaded from a path has no marketplace). The first entry, i
 the plugin wins.
 
 An entry does not count, for exactly these reasons and no other: it is not an absolute path; it contains a
-line break; it does not exist; it is not a directory; it holds no plugin.json (itself or in a subdirectory);
-its plugin.json cannot be read, is not valid JSON, is not an object or has no string "name"; the name is a
-different one. Empty entries (`a::b`, a leading or trailing `:`) are skipped.
+line break; it does not exist; it is not a directory; it is a folder whose contents cannot be listed; it holds
+no plugin.json (itself or in a subdirectory); its plugin.json cannot be read, is not valid JSON, is not an
+object or has no string "name"; the name is a different one. Empty entries (`a::b`, a leading or trailing `:`)
+are skipped.
 
 Exit:
   0 — found; stdout is the plugin's directory, one line

@@ -171,6 +171,7 @@ else:
 # read and does not count (fail closed); the plugin cache is still checked.
 DECLARED_DIR=""
 DECLARED_REPORT=""
+DECLARED_MISS=""
 if [ -n "${IDD_PLUGIN_DIRS:-}" ]; then
   if command -v python3 >/dev/null 2>&1; then
     declared_out="$(python3 "$(dirname "$0")/plugin-dirs.py" find --plugin "$PLUGIN" 2>/dev/null)"
@@ -179,6 +180,7 @@ if [ -n "${IDD_PLUGIN_DIRS:-}" ]; then
       DECLARED_DIR="$declared_out"
     elif [ "$declared_rc" -eq 1 ] && [ -n "$declared_out" ]; then
       DECLARED_REPORT="$declared_out"
+      DECLARED_MISS=1
     else
       DECLARED_REPORT="IDD_PLUGIN_DIRS could not be read (plugin-dirs.py exit ${declared_rc}); no entry counts"
       echo "⚠ ${DECLARED_REPORT}." >&2
@@ -221,7 +223,7 @@ files=( "${HOME}/.claude/plugins/cache/${MARKETPLACE}/${PLUGIN}"/*/.claude-plugi
 shopt -u nullglob
 
 if (( ${#files[@]} > 0 )); then
-  if [ -n "${IDD_PLUGIN_DIRS:-}" ]; then
+  if [ -n "$DECLARED_MISS" ]; then
     echo "ℹ IDD_PLUGIN_DIRS: no declared entry holds a plugin named ${PLUGIN} — using the plugin cache." >&2
   fi
   # Plugin present. Without a skill arg, enabled-state is the last gate (#212).
