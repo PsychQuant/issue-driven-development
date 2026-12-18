@@ -199,6 +199,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Your own Diagnosis counts on a repository you cannot write to (#444).** The latest Diagnosis was chosen among
+  comments whose `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR`. With `github_repo` pointing at an
+  upstream the operator can only read, the operator's own Diagnosis has the association `NONE`, was dropped, and
+  the gate answered `complexity-missing`. A Diagnosis now also counts when its author's login is the login of the
+  account running the pipeline (`gh api user`, asked once and only when a Diagnosis comment is by an author who
+  cannot write; `scripts/latest-diagnosis.py --operator` names it without the lookup). A lookup that fails leaves
+  such comments untrusted. Other accounts' comments are treated as before. The readers of the Implementation Plan
+  and of Implementation Complete keep their own author filter.
+
 - **A comment headed `## Diagnosis Decisions` is no longer read as the Diagnosis (#458).** Every reader of the
   latest Diagnosis carried its own prefix match (`(?m)^## Diagnosis` or `startswith("## Diagnosis")`), so a later
   comment whose heading only began with those words was read in its place: the gate answered `complexity-missing`
