@@ -45,6 +45,10 @@ for entry in "${SOURCES[@]}"; do
   require "$name: infer_distribution_type was found" grep -q '^infer_distribution_type() {' "$TMP/$name.sh"
   require "$name: the two functions parse" bash -n "$TMP/$name.sh"
   refute_output_grep "$name: the scan is not limited to *.sh" '/*.sh' "$TMP/$name.sh"
+  # The marketplace half has one implementation, scripts/marketplace-members.py (#549): neither file
+  # carries a copy of it. Its behaviour is run by scripts/tests/marketplace-members.
+  require "$name: names scripts/marketplace-members.py" grep -qF 'scripts/marketplace-members.py' "$file"
+  refute_output_grep "$name: marketplace.json is not read with jq here" "jq -r '.plugins[]" "$file"
 done
 
 URL_API='API_URL="https://api.github.com/repos/acme/tool/releases/tags/v1"'

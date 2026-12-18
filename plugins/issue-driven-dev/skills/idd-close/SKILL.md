@@ -1194,13 +1194,13 @@ echo "→ doc-sync sweep: $(echo "$DOC_FILES" | grep -c .) file(s) enumerated"
 
 ### Step 6.5: Distribution Sync chain (v2.56.0+, #45)
 
-> **Monorepo host 消歧（v2.92+, #68）**：`resolve_plugin_name` 在 marketplace host（一 repo 多 plugin）下有歧義 — 改用 `. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/resolve-plugin-candidates.sh"` 的 `resolve_plugin_candidates "$CWD" "$PWD"`：0 候選 → silent skip；1 → proceed；N>1 → attended 用 AskUserQuestion（top-3 依 cwd specificity + Other）、unattended 取首位 + audit note。
+> **Monorepo host 消歧（v2.92+, #68）**：marketplace host（一個 repo 多個 plugin）會有多個候選。下方 detection 的 `$PLUGIN_CANDIDATES` 是全部候選，一行一個，最貼近 cwd 的在前；`$PLUGIN_NAME` 是第一個。0 個候選 → 不是 plugin 的結案；1 個 → 照常；多於 1 個 → 有人在場時用 AskUserQuestion（前三個加 Other），無人在場時取第一個並在 audit 註明。
 
 **Compliance**: this step implements close-tier distribution-sync checkpoint per IC_R011-style 3-option AskUserQuestion + audit trail pattern (canonical reference: [`references/ic-r011-checkpoint.md`](../../references/ic-r011-checkpoint.md)). Complements `che-claude-config/rules/common-release-flow.md` (release-tier trigger).
 
 **Why this step**: for plugin/MCP/CLI repos, fix lands in main but user-facing distribution channel (marketplace.json / binary release) needs separate sync. Without Step 6.5 mechanical checkpoint, "marketplace.json sync" relies on user memory → 「修了卻沒修」 anti-pattern (e.g. `che-apple-mail-mcp#72` PR #75 merged but marketplace.json not bumped → users `/plugin update` got old binary).
 
-**Rule**: Step 6 (auto-update phase=closed) completes → Step 6.5 runs detection. If detection returns `n/a` → silent skip + 1-line audit (`(detection: not a distribution repo)`). Otherwise AskUserQuestion 3-option per IC_R011 canonical pattern.
+**Rule**: Step 6 (auto-update phase=closed) completes → Step 6.5 runs detection. If detection returns `n/a` → silent skip + an audit whose `- **Detected**:` line is one of the texts listed under 〈The audit line when nothing is distributed〉 below. Otherwise AskUserQuestion 3-option per IC_R011 canonical pattern.
 
 **Placement rationale**: phase=closed locks audit at Step 6 (lifecycle gate complete);Step 6.5 is follow-up action not lifecycle gate. The closing comment's `### Distribution Sync` section heading clearly separates from main summary so audit trail timeline is unambiguous.
 
@@ -1209,6 +1209,7 @@ echo "→ doc-sync sweep: $(echo "$DOC_FILES" | grep -c .) file(s) enumerated"
 Per [`references/distribution-detection.md`](../../references/distribution-detection.md) canonical contract. **Helpers MUST be defined before first call** — the silent-skip path below references them, so define-then-call ordering matters (bash treats undefined function calls as `command not found` exit 127).
 
 ```bash
+# >>> distribution-detection
 # ── Step 6.5 prelude: resolve REPO_ROOT (must be non-empty before helpers fire) ──
 # Earlier steps don't define REPO_ROOT. Detection helpers depend on absolute path
 # resolution + walk-up — empty input causes infinite loops in `dirname` and false
@@ -1256,71 +1257,28 @@ patch_closing_comment_append() {
   rm -f "$PATCH_JSON"
 }
 
-# resolve_plugin_name — emit matched plugin's `name` field from marketplace entry
-# (called AFTER is_plugin_marketplace_member returned true; required for SKILL_NAME
-# composition `/plugin-tools:plugin-update <plugin-name>`)
-resolve_plugin_name() {
-  local repo_root="${1}"
-  local resolved_root
-  resolved_root=$(cd "$repo_root" 2>/dev/null && pwd -P) || resolved_root="$repo_root"
-  local current="$resolved_root"
-  while :; do
-    local manifest="$current/.claude-plugin/marketplace.json"
-    if [ -f "$manifest" ]; then
-      local manifest_dir
-      manifest_dir=$(cd "$(dirname "$manifest")/.." 2>/dev/null && pwd -P) || \
-        manifest_dir=$(dirname "$(dirname "$manifest")")
-      local name_match
-      name_match=$(jq -r '.plugins[]? | select(.source | type == "string") | "\(.name)\t\(.source)"' \
-        "$manifest" 2>/dev/null \
-        | while IFS=$'\t' read -r pname psrc; do
-            [ -z "$pname" ] && continue
-            local plugin_dir
-            plugin_dir=$(cd "$manifest_dir/$psrc" 2>/dev/null && pwd -P) || continue
-            case "$plugin_dir/" in
-              "$resolved_root/"|"$resolved_root/"*) echo "$pname"; break ;;
-            esac
-          done | head -1)
-      [ -n "$name_match" ] && { echo "$name_match"; return 0; }
-    fi
-    [ "$current" = "$HOME" ] && break
-    [ "$current" = "/" ] && break
-    current=$(dirname "$current")
-  done
-  echo ""
+# ── Marketplace half: one scan, by the one implementation (#549) ──
+# scripts/marketplace-members.py judges path sources and the object sources `github`, `url` and
+# `git-subdir`; its rows (verdict / candidate / unjudged / detected / note) are listed in
+# references/distribution-detection.md. A scan that did not run leaves no `detected` row, and the
+# audit then says "not determined": a check that did not judge never reads as "not a distribution repo".
+MARKET_SCAN=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/marketplace-members.py" scan \
+  --repo-root "$REPO_ROOT" --cwd "${CWD:-$PWD}") || MARKET_SCAN=""
+market_rows() {
+  local key="${1}"
+  printf '%s\n' "$MARKET_SCAN" | awk -F'\t' -v k="$key" '$(1) == k { print $(2) }'
 }
+PLUGIN_CANDIDATES=$(market_rows candidate)
+NA_DETECTED=$(market_rows detected | head -1)
+[ -n "$NA_DETECTED" ] || NA_DETECTED="not determined: the marketplace check gave no answer (skipped)"
+# further audit bullets (entries the scan did not judge): written into every audit block of this step
+MARKET_NOTES=$(market_rows note | sed 's/^/- /')
+[ -z "$MARKET_NOTES" ] || MARKET_NOTES="$MARKET_NOTES
+"
 
-# is_plugin_marketplace_member — walk-up scan for marketplace.json listing this repo
-is_plugin_marketplace_member() {
-  local repo_root="${1}"
-  local resolved_root
-  resolved_root=$(cd "$repo_root" 2>/dev/null && pwd -P) || resolved_root="$repo_root"
-  local current="$resolved_root"
-  while :; do
-    local manifest="$current/.claude-plugin/marketplace.json"
-    if [ -f "$manifest" ]; then
-      local manifest_dir
-      manifest_dir=$(cd "$(dirname "$manifest")/.." 2>/dev/null && pwd -P) || \
-        manifest_dir=$(dirname "$(dirname "$manifest")")
-      local match
-      match=$(jq -r '.plugins[]?.source // empty | select(type == "string")' \
-        "$manifest" 2>/dev/null \
-        | while IFS= read -r src; do
-            [ -z "$src" ] && continue
-            local plugin_dir
-            plugin_dir=$(cd "$manifest_dir/$src" 2>/dev/null && pwd -P) || continue
-            case "$plugin_dir/" in
-              "$resolved_root/"|"$resolved_root/"*) echo "match"; break ;;
-            esac
-          done | head -1)
-      [ -n "$match" ] && { echo "true"; return 0; }
-    fi
-    [ "$current" = "$HOME" ] && break
-    [ "$current" = "/" ] && break
-    current=$(dirname "$current")
-  done
-  echo "false"
-}
+# is_plugin_marketplace_member / resolve_plugin_name — answered from the scan above
+is_plugin_marketplace_member() { [ -n "$PLUGIN_CANDIDATES" ] && echo "true" || echo "false"; }
+resolve_plugin_name() { printf '%s\n' "$PLUGIN_CANDIDATES" | head -1; }
 
 # has_binary_wrapper — scan every regular file in bin/ for GitHub release patterns (line-agnostic).
 # `*`, not `*.sh`: a wrapper run as a bare command has no extension (#344). -I skips binary files.
@@ -1372,23 +1330,24 @@ case "$DISTRIBUTION_TYPE" in
   plugin|plugin+*)
     PLUGIN_NAME=$(resolve_plugin_name "$REPO_ROOT")
     if [ -z "$PLUGIN_NAME" ]; then
-      # Detection said plugin but name resolution failed — schema ambiguity.
-      # Demote to n/a (with audit) so we don't fire AskUserQuestion with
-      # malformed chain command.
+      # Detection said plugin but there is no name — demote to n/a so we don't
+      # fire AskUserQuestion with a malformed chain command. The audit says
+      # "not determined", not "not a distribution repo".
       echo "WARN: distribution type=$DISTRIBUTION_TYPE but plugin name unresolvable — demoting to n/a" >&2
       DISTRIBUTION_TYPE="n/a"
+      NA_DETECTED="not determined: a marketplace lists this repository but the plugin name could not be read (skipped)"
     fi
     ;;
 esac
 
-# Silent skip: non-distribution repo
+# Silent skip: nothing to sync. $NA_DETECTED is one of the texts listed below this block.
 if [ "$DISTRIBUTION_TYPE" = "n/a" ]; then
   AUDIT_LINE="
 
 ### Distribution Sync
 
-- **Detected**: not a distribution repo (skipped)
-- **At**: $(date -u +%Y-%m-%dT%H:%M:%SZ)
+- **Detected**: $NA_DETECTED
+${MARKET_NOTES}- **At**: $(date -u +%Y-%m-%dT%H:%M:%SZ)
 "
   patch_closing_comment_append "$AUDIT_LINE"
   # Silent skip — proceed to Step 7 (do NOT use `exit 0` here; in markdown-skill
@@ -1405,12 +1364,28 @@ if [ "$DISTRIBUTION_TYPE" != "n/a" ] && [ "$IDD_DISTRIBUTION_SYNC_PROMPT" = "fal
 
 - **Detected**: $DISTRIBUTION_TYPE
 - **Choice**: prompt skipped (IDD_DISTRIBUTION_SYNC_PROMPT=false, per IC_R011-style rollback)
-- **At**: $(date -u +%Y-%m-%dT%H:%M:%SZ)
+${MARKET_NOTES}- **At**: $(date -u +%Y-%m-%dT%H:%M:%SZ)
 "
   patch_closing_comment_append "$AUDIT_LINE"
   # Same agent-level advance: skip prompt, proceed to Step 7.
 fi
+# <<< distribution-detection
 ```
+
+##### The audit line when nothing is distributed
+
+When `DISTRIBUTION_TYPE` is `n/a`, the `- **Detected**:` line is `$NA_DETECTED`. It has only these texts, and a case is not given one of them by its likeness to another (#549):
+
+| Text | When |
+|------|------|
+| `not a distribution repo (skipped)` | The scan ran and judged: no `marketplace.json` on the way up to `$HOME`, or every entry of the ones found names another directory or another repository. And no wrapper in `bin/`. |
+| `not determined: N marketplace entry/entries could not be judged (skipped)` | The scan found at least one entry it did not judge, and no entry that is this repository. A `- **Marketplace entries not judged**:` bullet names each entry with the reason. |
+| `not determined: the marketplace check gave no answer (skipped)` | The scan did not run or printed no `detected` row (no `python3`, an unreadable script, a crash). |
+| `not determined: a marketplace lists this repository but the plugin name could not be read (skipped)` | The scan listed a candidate and its name came back empty. |
+
+"Not judged" is not "not a member". The source forms the scan judges are a closed list, kept in [`references/distribution-detection.md`](../../references/distribution-detection.md): a path string, and the object types `github`, `url` and `git-subdir`. An entry of any other form, an entry whose repository cannot be read, and every object entry when this repository's `origin` cannot be read are not judged. The same bullet is written when a sync is offered (`$MARKET_NOTES` in every audit block of this step), so an entry that was not judged is on record whatever the outcome.
+
+The scan reads only the `marketplace.json` files on the way up from the repository root. A marketplace kept somewhere else (the usual place for one that lists a plugin by `github` or `git-subdir`) is not found, and the audit then reads `not a distribution repo`.
 
 If detection returned a real type AND env var didn't suppress → first run the remote-CI gate below, then enter the AskUserQuestion deliberation moment described below.
 
@@ -1435,7 +1410,7 @@ fi
 echo "remote CI on ${SHA:-?}: $TOTAL check(s); not green: ${NOT_GREEN:-none}"
 ```
 
-Not green (a failing or running check, or `UNREADABLE`) → do not offer the sync: report those checks, write `- **Detected**: $DISTRIBUTION_TYPE; held, remote CI not green` as the `### Distribution Sync` audit, and skip to Step 7. **Zero checks is not green either:** they may not have registered yet, or remote CI may not be running at all. Ask the user whether this repository really has no remote CI; proceed only if they say so, and record that in the audit.
+Not green (a failing or running check, or `UNREADABLE`) → do not offer the sync: report those checks, write `- **Detected**: $DISTRIBUTION_TYPE; held, remote CI not green` as the `### Distribution Sync` audit (with `$MARKET_NOTES` under it when it is not empty), and skip to Step 7. **Zero checks is not green either:** they may not have registered yet, or remote CI may not be running at all. Ask the user whether this repository really has no remote CI; proceed only if they say so, and record that in the audit.
 
 > **ORCHESTRATED BY /idd-all**（#392）：args 沒有 `UNATTENDED MODE` 時照常詢問；有的話不問，取 `skip — I'll sync manually later`，要跑的命令列進輸出（見〈Orchestrated close〉）。
 
@@ -1478,7 +1453,7 @@ Per #45 Plan tier D3 + #66 audit dependency: until `plugin-update` Phase 1.5 cas
 | `plugin+mcp` | `/mcp-tools:mcp-deploy` → then `/plugin-tools:plugin-update <plugin-name>` |
 | `plugin+cli` | `/cli-tools:cli-deploy` → then `/plugin-tools:plugin-update <plugin-name>` |
 
-**Plugin name resolution**: `<plugin-name>` is the `name` field of the matched `marketplace.json` `plugins[]` entry (algorithm in `references/distribution-detection.md`).
+**Plugin name resolution**: `<plugin-name>` is the `name` field of the matched `marketplace.json` `plugins[]` entry, as `scripts/marketplace-members.py` prints it (`references/distribution-detection.md`).
 
 **Why ordering matters for mixed types**: bumping the binary first means `plugin-update`'s Phase 1.5 dependency check (if cascade exists) sees the already-bumped binary and skips its own cascade prompt — idempotent. If `plugin-update` doesn't cascade (per #66 audit risk), explicit ordering ensures both shells are still in sync. Either way safer than relying on superset behavior unverified.
 
@@ -1515,7 +1490,7 @@ AUDIT_BLOCK="
 - **Detected**: ${DISTRIBUTION_TYPE}
 - **Choice**: ${USER_CHOICE}
 - **Outcome**: ${OUTCOME}
-- **At**: $(date -u +%Y-%m-%dT%H:%M:%SZ)
+${MARKET_NOTES}- **At**: $(date -u +%Y-%m-%dT%H:%M:%SZ)
 "
 
 patch_closing_comment_append "$AUDIT_BLOCK"
@@ -1526,13 +1501,14 @@ patch_closing_comment_append "$AUDIT_BLOCK"
 | Scenario | Behavior |
 |----------|----------|
 | `REPO_ROOT` cannot be resolved (rare — `pwd` fallback covers non-git case;this branch fires only when both `git rev-parse` AND `pwd` fail or return non-existent dir) | Silent skip + 1-line audit `(REPO_ROOT not resolvable)`;close still completes |
-| Non-distribution repo (detection returns `n/a`) | Silent skip + 1-line audit `(detection: not a distribution repo)` |
+| Non-distribution repo (detection returns `n/a`, the scan judged every entry) | Silent skip + audit `not a distribution repo (skipped)` |
+| Detection returns `n/a` and the marketplace scan did not judge (an entry of a form outside the closed list, an unreadable repository or origin, a scan that did not run) | Silent skip + audit `not determined: …`, with the entries named (#549). Never `not a distribution repo` |
 | `IDD_DISTRIBUTION_SYNC_PROMPT=false` | Silent skip + 1-line audit citing env var |
 | Detection hit + user picks `chain` | Skill invoked + outcome appended to audit trail |
 | Detection hit + user picks `skip` | Manual command recorded for later use |
 | Detection hit + user picks `not applicable` | Reason recorded;close completes cleanly |
 | `gh api PATCH` fails (network / auth) | `patch_closing_comment_append` prints warning to stderr;close still proceeds (audit trail loss is non-blocking) |
-| Plugin name resolution fails (marketplace.json missing/malformed) | Demote `DISTRIBUTION_TYPE` to `n/a` + WARN to stderr;close completes via standard `n/a` path (no separate audit error category — keeps schema simple) |
+| Plugin name resolution fails (a candidate row with no name) | Demote `DISTRIBUTION_TYPE` to `n/a` + WARN to stderr;close completes via the `n/a` path with the audit `not determined: a marketplace lists this repository but the plugin name could not be read (skipped)` |
 
 > **Future hook for `idd-implement` Step 5.x early-surface**: same `infer_distribution_type` helper could power an earlier prompt (at PR-open time rather than close time). Out of scope for #45 v1 — separate follow-up if value confirmed.
 

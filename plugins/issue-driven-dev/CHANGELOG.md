@@ -256,6 +256,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   merged pull request, so its warning (commits that did not land) appears where it was silently skipped before, and
   an orchestrated close stops on it as designed.
 
+- **`idd-close` Step 6.5 recognises a plugin that a marketplace lists by an object source, and no longer writes
+  `not a distribution repo` about an entry it did not judge (#549).** The marketplace check kept only entries whose
+  `source` is a string, so a plugin listed by `git-subdir`, `github` or `url` was dropped before it was looked at:
+  no sync was offered, the remote CI check before a release did not run, and the closing comment's audit read
+  `not a distribution repo`. The check is now one script, `scripts/marketplace-members.py`, called by the skill,
+  the reference and `scripts/lib/resolve-plugin-candidates.sh` (the same jq filter had been written out in four
+  places, and no suite ran it). An object entry is a member when its repository is the one `origin` names; the
+  plugin name is the entry's `name`. The source forms that are judged are a closed list (a path string, `github`,
+  `url`, `git-subdir`). Any other entry, a repository or an origin that cannot be read, and a `marketplace.json`
+  that is not valid JSON are "not judged": the audit then reads `not determined: …` and names each entry with
+  the reason, also when a sync is offered for another reason. Still not found: a marketplace that is not in a
+  directory above the repository, which is the usual place for one that lists a plugin by `github` or
+  `git-subdir`; the check does not read Claude Code's list of registered marketplaces.
 - **`/idd-edit --correct` refuses a replacement whose inline formatting tags do not pair (#441).** An inline
   formatting element left open is opened again in every block after it: the maintainer measured with GitHub's
   Markdown API that `foo <s>bar` puts the headings and lists below it inside `<s>`. `compose-correction` now exits 6
