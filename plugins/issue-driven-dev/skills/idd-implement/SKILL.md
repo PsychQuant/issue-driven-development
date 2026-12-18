@@ -607,6 +607,8 @@ Routing **先看 `$VEXIT`**（gate 判定），`0` 才依 `$TIER` 決定行為�
 
 3. **TaskUpdate → `completed`**（確認該項真的做完了才打勾）
 
+**跑專案測試的指令（#467）**：專案沒有自己的測試指令時，全套件用 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/project-test.py" plan --cwd "$CWD" --interaction <attended|unattended>` 印的 `shell`（pytest 與 `swift test` 預設平行）。exit 5 問使用者一次、exit 3 用專案自己的指令、exit 4 停下；平行下有失敗先照 [`references/project-tests.md`](../../references/project-tests.md) 序列重跑再判定。`report` 那一行寫進 Step 5 的 `**Tests**`。
+
 **鐵律**：
 
 - 測試還在 red → 不能 `completed`
@@ -695,6 +697,8 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $NUMBER --repo $GITHUB
 ## Implementation Complete
 
 **Spec**: {change <名稱>[, <名稱>…] | no behaviour change | third-party clone}
+
+**Tests**: {`project-test.py plan` 的 `report`：parallel（幾個 worker）或 serial（原因）；平行下失敗、序列通過的測試照 `classify` 的 `report` 列出 | 專案自己的指令 | 沒有跑測試（原因）}
 
 ### Checklist (synced from {TaskList | tasks.md})
 - [x] {plan item 1} → commit {hash}

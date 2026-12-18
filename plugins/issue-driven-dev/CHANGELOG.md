@@ -27,6 +27,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and are judged by a structural property of the output; it fails on the commit before the fix, and the round
   goes back to `idd-verify` only after it passes. `idd-implement` points at the rule. Other Blocking fixes are
   unchanged, and verify checks what it checked before.
+- **IDD composes a parallel command for a project's pytest and `swift test` runs (#467).** No skill said how the
+  tests of the project being worked on are run, so each session chose, usually serially. The new helper
+  `scripts/project-test.py plan` prints the command: `python3 -m pytest -n auto` (with `--dist loadfile` when the
+  project has a module-scoped fixture) and `swift test --parallel`; these two runners only. It prints and never
+  runs, and never installs anything: without `pytest-xdist` an attended run is asked once and an unattended run
+  gets the serial command with the reason. `rerun` prints the serial command for the tests that failed in
+  parallel, and `classify` separates the ones that fail serially too (exit 1) from the ones that fail only in
+  parallel (exit 2: a warning for a person, not a pass). The config field `project_tests` turns parallel runs off
+  (`parallel`), fixes the worker count (`workers`) and names the project's own command (`test_command`, run as
+  written); a value outside the table stops with exit 4. Implementation Complete carries a `**Tests**:` line and
+  the verify report a `Tests:` line under Scope Check. Prose: `references/project-tests.md`; contract: capability
+  `project-test-policy`. The issue's four open questions were answered with the defaults its own text gives.
 
 - **`/idd-edit --correct --note-label en` writes the visible correction line with an English label (#531).** The
   line under a corrected section had one fixed Chinese label, `_更正於 YYYY-MM-DD：<note>_`, also on issues written

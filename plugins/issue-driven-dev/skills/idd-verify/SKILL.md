@@ -1434,6 +1434,7 @@ fi
 4. **severity 以最高為準**：如果 logic 說 P2 但 codex 說 P1 → P1
 5. Devil's Advocate 的反駁如果成立 → 升級 severity
 6. **規格對照（#480，code profile）**：讀 `$VERIFY_DIR/spec-block.md`。下列每一種各寫成 Findings 表的一列，Severity `HIGH`、Source `spec-change.py`、Action `Blocking`：links 不是 `ok`（每一項缺漏一列；`error` 或沒有印出 JSON 也算）、archived 不是 `pass`（`refuse`、`error`、沒有執行或沒有印出 JSON 都算）、宣告的形式是 `unreadable` 或 `invalid`。宣告是 `legacy` 或 `third-party-clone` 時不加這些列。
+7. **專案測試的跑法（#467）**：coordinator 或 reviewer 這一輪跑了專案測試時，指令照 [`references/project-tests.md`](../../references/project-tests.md)（`scripts/project-test.py plan`；pytest 與 `swift test` 預設平行），並在 `### Scope Check` 加一行 `Tests: <plan 的 report>`。只在平行下失敗、序列重跑通過的測試（`classify` exit 2）不算通過：把它的 `report` 原樣寫在同一行，交給人看。
 
 ### Step 3.5: Proposed Corrections（#351）
 

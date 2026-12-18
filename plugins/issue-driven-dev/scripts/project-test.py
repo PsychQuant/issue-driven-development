@@ -1,0 +1,350 @@
+#!/usr/bin/env python3
+"""project-test.py — the command IDD composes for a project's own tests (#467).
+
+When an IDD skill has to run the tests of the project it is working on and the
+project has not said how, this helper says which command to run. It runs the
+tests in parallel by default, for the two runners below and for no other:
+
+    pytest       <python> -m pytest -n auto [--dist loadfile]     (needs pytest-xdist)
+    swift test   swift test --parallel
+
+The helper prints the command. It never runs the tests, never installs
+anything and never edits a file. Contract: capability `project-test-policy`
+(openspec/specs/project-test-policy); prose: references/project-tests.md.
+
+Three commands, each prints one JSON line on stdout:
+
+    plan --cwd DIR --interaction attended|unattended
+         [--runner pytest|swift] [--python PROGRAM] [--without-xdist]
+        {"status": "ok", "runner": "pytest" | "swift" | "project",
+         "mode": "parallel" | "serial" | "project", "workers": "auto" | N | null,
+         "command": [argv…] | null, "shell": "…", "reason": "…", "report": "…"}
+        `command` is the argv IDD composed; `shell` is the same command quoted
+        for a shell. For the project's own `test_command`, `command` is null
+        and `shell` is the configured text, unchanged. `report` is the line for
+        the Implementation Complete comment and the verify summary.
+        exit 0.
+        {"status": "ask", "question": "…", "runner": "pytest"}      exit 5
+            attended, and pytest-xdist is not installed: ask the person once,
+            then call plan again — after they installed it, or with
+            --without-xdist when they chose a serial run.
+        {"status": "none" | "ambiguous", "reason": "…"}             exit 3
+            no runner of the two was recognised in DIR, or both were: IDD
+            composes nothing. Pass --runner, or use the project's own command.
+
+    rerun --cwd DIR --runner pytest|swift [--python PROGRAM] -- TEST…
+        the serial command that reruns the tests that failed in a parallel run:
+        {"status": "ok", "runner", "mode": "serial", "command": [argv…], "shell"}
+        exit 0.
+
+    classify --parallel-failed FILE --serial-failed FILE
+        FILE holds one test id per line: the tests that failed in the parallel
+        run, and those of them that failed again in the serial rerun.
+        {"verdict": "pass" | "warning" | "fail", "real_failures": […],
+         "parallel_only": […], "report": "…"}
+        exit: pass 0 · fail 1 (a test fails serially too) · warning 2 (every
+        failure passed serially: a person has to look; it is not a pass).
+
+Other exits: 4 the config cannot be used (not one JSON object, or a
+`project_tests` value outside the table below) — nothing is printed on stdout;
+64 usage.
+
+Config: `project_tests` in the first `.claude/.idd/local.json` (else
+`.claude/issue-driven-dev.local.json`) found walking up from DIR, not above the
+home directory. Keys, a closed list:
+
+    parallel       true (default) | false     false: serial commands
+    workers        a positive integer         pytest `-n N`, swift `--num-workers N`
+    test_command   a non-empty string         the project's own command; IDD
+                                              runs it as written and adds no flag
+
+Which runner, when --runner is absent (a closed list; no other file counts):
+swift when DIR holds Package.swift; pytest when DIR holds one of pytest.ini,
+pyproject.toml, setup.cfg, tox.ini, setup.py, conftest.py.
+"""
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+
+RUNNERS = ("pytest", "swift")
+PYTEST_MARKS = ("pytest.ini", "pyproject.toml", "setup.cfg", "tox.ini", "setup.py", "conftest.py")
+SWIFT_MARKS = ("Package.swift",)
+CONFIG_NAMES = (os.path.join(".claude", ".idd", "local.json"), os.path.join(".claude", "issue-driven-dev.local.json"))
+KEYS = ("parallel", "workers", "test_command")
+SKIP_DIRS = ("node_modules", "venv", "env", "build", "dist", "site-packages", "__pycache__")
+SCAN_LIMIT = 5000
+MODULE_FIXTURE = re.compile(r"""scope\s*=\s*["']module["']""")
+
+
+class Usage(Exception):
+    pass
+
+
+class BadConfig(Exception):
+    pass
+
+
+def emit(obj, code):
+    print(json.dumps(obj, ensure_ascii=False))
+    return code
+
+
+def options(argv, flags, values):
+    """Parse `--flag` and `--name VALUE`; everything after `--` is positional."""
+    got, rest, i = {}, [], 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--":
+            rest = argv[i + 1:]
+            break
+        if a in flags:
+            got[a] = True
+        elif a in values:
+            if i + 1 >= len(argv):
+                raise Usage(f"{a} needs a value")
+            i += 1
+            got[a] = argv[i]
+        else:
+            raise Usage(f"unknown argument {a!r}")
+        i += 1
+    return got, rest
+
+
+def need_dir(got):
+    cwd = got.get("--cwd")
+    if not cwd or not os.path.isdir(cwd):
+        raise Usage("--cwd must name a directory")
+    return os.path.realpath(cwd)
+
+
+def need_runner(got, required):
+    runner = got.get("--runner")
+    if runner is None and not required:
+        return None
+    if runner not in RUNNERS:
+        raise Usage("--runner must be pytest or swift")
+    return runner
+
+
+def read_config(cwd):
+    """The `project_tests` object of the first config found walking up from cwd; {} when there is none."""
+    home = os.path.realpath(os.path.expanduser("~"))
+    d = cwd
+    while True:
+        for name in CONFIG_NAMES:
+            path = os.path.join(d, name)
+            if os.path.isfile(path):
+                return parse_config(path)
+        parent = os.path.dirname(d)
+        if d == home or parent == d:
+            return {}
+        d = parent
+
+
+def parse_config(path):
+    where = os.path.join(*path.split(os.sep)[-3:])
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError) as exc:
+        raise BadConfig(f"{where} cannot be read as JSON ({type(exc).__name__})")
+    if not isinstance(data, dict):
+        raise BadConfig(f"{where} is not one JSON object")
+    if "project_tests" not in data:
+        return {}
+    pt = data["project_tests"]
+    if not isinstance(pt, dict):
+        raise BadConfig(f"project_tests in {where} is not an object")
+    for key in pt:
+        if key not in KEYS:
+            raise BadConfig(f"project_tests in {where} has the key {key!r}; the keys are {', '.join(KEYS)}")
+    if "parallel" in pt and not isinstance(pt["parallel"], bool):
+        raise BadConfig(f"project_tests.parallel in {where} is not true or false")
+    w = pt.get("workers")
+    if "workers" in pt and (isinstance(w, bool) or not isinstance(w, int) or w < 1):
+        raise BadConfig(f"project_tests.workers in {where} is not a positive integer")
+    tc = pt.get("test_command")
+    if "test_command" in pt and (not isinstance(tc, str) or not tc.strip()):
+        raise BadConfig(f"project_tests.test_command in {where} is not a non-empty string")
+    return pt
+
+
+def detect(cwd):
+    found = []
+    if any(os.path.isfile(os.path.join(cwd, m)) for m in PYTEST_MARKS):
+        found.append("pytest")
+    if any(os.path.isfile(os.path.join(cwd, m)) for m in SWIFT_MARKS):
+        found.append("swift")
+    return found
+
+
+def has_xdist(python):
+    """Whether the project's python can import xdist. The only program this helper starts."""
+    try:
+        return subprocess.run([python, "-c", "import xdist"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              stdin=subprocess.DEVNULL, timeout=60).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def module_fixture(cwd):
+    """True when a .py file of the project has a module-scoped fixture, or when the scan was cut short."""
+    seen = 0
+    for root, dirs, files in os.walk(cwd):
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in SKIP_DIRS)
+        for name in sorted(files):
+            if not name.endswith(".py"):
+                continue
+            seen += 1
+            if seen > SCAN_LIMIT:
+                return True   # unknown: grouping by file is the safe side
+            try:
+                with open(os.path.join(root, name), encoding="utf-8", errors="replace") as fh:
+                    if MODULE_FIXTURE.search(fh.read()):
+                        return True
+            except OSError:
+                return True
+    return False
+
+
+def workers_text(workers):
+    return "the worker count pytest or swift printed" if workers == "auto" else f"{workers} workers"
+
+
+def plan(argv):
+    got, rest = options(argv, {"--without-xdist"}, {"--cwd", "--interaction", "--runner", "--python"})
+    if rest:
+        raise Usage("plan takes no positional argument")
+    cwd = need_dir(got)
+    interaction = got.get("--interaction")
+    if interaction not in ("attended", "unattended"):
+        raise Usage("--interaction must be attended or unattended")
+    runner = need_runner(got, required=False)
+    python = got.get("--python") or "python3"
+    cfg = read_config(cwd)
+
+    if "test_command" in cfg:
+        text = cfg["test_command"]
+        return emit({"status": "ok", "runner": "project", "mode": "project", "workers": None, "command": None,
+                     "shell": text, "reason": "project_tests.test_command is set; IDD runs it as written and adds no flag",
+                     "report": "the project's own test command (project_tests.test_command); IDD added no parallel flag"}, 0)
+
+    if runner is None:
+        found = detect(cwd)
+        if not found:
+            return emit({"status": "none", "reason": "neither a pytest nor a Swift package marker is in the directory; "
+                         "IDD composes no test command here — use the project's own, or pass --runner"}, 3)
+        if len(found) > 1:
+            return emit({"status": "ambiguous", "reason": "both a pytest marker and Package.swift are in the directory; "
+                         "pass --runner pytest or --runner swift"}, 3)
+        runner = found[0]
+
+    parallel = cfg.get("parallel", True)
+    workers = cfg.get("workers", "auto")
+    reason = "parallel is the default"
+    if runner == "swift":
+        command = ["swift", "test"]
+        if parallel:
+            command.append("--parallel")
+            if workers != "auto":
+                command += ["--num-workers", str(workers)]
+    else:
+        command = [python, "-m", "pytest"]
+        if parallel and not has_xdist(python):
+            if interaction == "attended" and not got.get("--without-xdist"):
+                return emit({"status": "ask", "runner": "pytest",
+                             "question": "pytest-xdist is not installed for this project's python, so pytest cannot run in "
+                                         "parallel. IDD does not install it. Install it yourself and continue, or continue "
+                                         "with a serial run?"}, 5)
+            parallel = None
+            reason = "pytest-xdist is not installed (IDD does not install it)"
+        if parallel:
+            command += ["-n", str(workers)]
+            if module_fixture(cwd):
+                command += ["--dist", "loadfile"]
+                reason = "parallel is the default; a module-scoped fixture keeps each file on one worker (--dist loadfile)"
+    if parallel is False:
+        reason = "project_tests.parallel is false"
+    mode = "parallel" if parallel else "serial"
+    shown = shlex.join(command)
+    report = (f"parallel ({shown}; {workers_text(workers)})" if parallel else f"serial ({shown}) — {reason}")
+    return emit({"status": "ok", "runner": runner, "mode": mode, "workers": workers if parallel else None,
+                 "command": command, "shell": shown, "reason": reason, "report": report}, 0)
+
+
+def rerun(argv):
+    got, tests = options(argv, set(), {"--cwd", "--runner", "--python"})
+    need_dir(got)
+    runner = need_runner(got, required=True)
+    python = got.get("--python") or "python3"
+    if not tests:
+        raise Usage("rerun needs the failed tests after --")
+    for t in tests:
+        if not t.strip() or t.startswith("-") or "\n" in t or "\r" in t:
+            raise Usage("a test id is empty, starts with a dash, or spans lines")
+    if runner == "swift":
+        command = ["swift", "test", "--no-parallel"]
+        for t in tests:
+            command += ["--filter", t]
+    else:
+        command = [python, "-m", "pytest"] + (["-n", "0"] if has_xdist(python) else []) + tests
+    return emit({"status": "ok", "runner": runner, "mode": "serial", "command": command, "shell": shlex.join(command)}, 0)
+
+
+def read_ids(path, what):
+    if not path:
+        raise Usage(f"{what} is required")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            ids = [line.strip() for line in fh if line.strip()]
+    except OSError:
+        raise Usage(f"{what}: the file cannot be read")
+    return list(dict.fromkeys(ids))
+
+
+def classify(argv):
+    got, rest = options(argv, set(), {"--parallel-failed", "--serial-failed"})
+    if rest:
+        raise Usage("classify takes no positional argument")
+    par = read_ids(got.get("--parallel-failed"), "--parallel-failed")
+    ser = read_ids(got.get("--serial-failed"), "--serial-failed")
+    if any(t not in par for t in ser):
+        raise Usage("--serial-failed lists a test that is not in --parallel-failed: the serial rerun covers only "
+                    "the tests that failed in parallel")
+    real = [t for t in par if t in ser]
+    only = [t for t in par if t not in ser]
+    if real:
+        verdict, code = "fail", 1
+    elif only:
+        verdict, code = "warning", 2
+    else:
+        verdict, code = "pass", 0
+    parts = []
+    if real:
+        parts.append(f"{len(real)} test(s) failed in parallel and failed again when rerun serially: {', '.join(real)}")
+    if only:
+        parts.append(f"{len(only)} test(s) failed in parallel and passed when rerun serially: {', '.join(only)} — "
+                     "not counted as passed; a person has to look (shared state between workers is the usual cause)")
+    if not parts:
+        parts.append("no test failed in the parallel run")
+    return emit({"verdict": verdict, "real_failures": real, "parallel_only": only, "report": ". ".join(parts)}, code)
+
+
+def main(argv):
+    try:
+        if not argv or argv[0] not in ("plan", "rerun", "classify"):
+            raise Usage("the command is plan, rerun or classify")
+        return {"plan": plan, "rerun": rerun, "classify": classify}[argv[0]](argv[1:])
+    except Usage as exc:
+        print(f"project-test.py: {exc}", file=sys.stderr)
+        return 64
+    except BadConfig as exc:
+        print(f"project-test.py: {exc} — no test command is composed; correct the config", file=sys.stderr)
+        return 4
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
