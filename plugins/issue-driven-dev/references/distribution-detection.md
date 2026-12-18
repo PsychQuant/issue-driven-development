@@ -19,13 +19,13 @@ This contract specifies how `/idd-close` Step 6.5 detects whether the closing re
 | `cli` | Same wrapper detection as MCP, but wrapper script name does NOT match MCP heuristic | `/cli-tools:cli-deploy` |
 | `plugin+mcp` | Both signals trigger | `/mcp-tools:mcp-deploy` → then `/plugin-tools:plugin-update <plugin-name>` (D3 v1: explicit ordering, see below) |
 | `plugin+cli` | Both signals trigger | `/cli-tools:cli-deploy` → then `/plugin-tools:plugin-update <plugin-name>` (D3 v1: explicit ordering, see below) |
-| `n/a` | None of the above | — silent skip |
+| `n/a` | None of the above, or a marketplace host whose commits citing the issue touched no plugin and that has no wrapper (#574) | — silent skip |
 
 ## Detection helpers
 
 The marketplace half has one implementation, `scripts/marketplace-members.py`; `idd-close/SKILL.md` Step 6.5 and `scripts/lib/resolve-plugin-candidates.sh` call it and hold no copy of its logic. The wrapper half (`has_binary_wrapper`, `infer_distribution_type`) is written out here and inlined in Step 6.5; `scripts/tests/distribution-detection` runs both copies.
 
-### `marketplace-members.py scan --repo-root DIR [--cwd DIR]` (#549)
+### `marketplace-members.py scan --repo-root DIR [--cwd DIR] [--issue N]` (#549, #574)
 
 Is this repository a plugin of some marketplace, and under which name. It walks from `DIR` up to `$HOME` (inclusive; `/` is the bound when `DIR` is not below `$HOME`, the same convention as `find_idd_config` in `references/config-protocol.md`) and reads each `.claude-plugin/marketplace.json` on the way. It stops at the first one that lists this repository; one that does not list it does not end the walk. Paths are compared after resolving links.
 
@@ -56,13 +56,23 @@ A URL is never printed: it can hold a credential.
 
 | Row | Meaning |
 |-----|---------|
-| `verdict` + `member` \| `none` \| `undetermined` | Exactly one, first. `member`: at least one candidate. `none`: no `marketplace.json` on the way up, or every entry was judged and none is this repository. `undetermined`: no candidate, and at least one entry was not judged |
+| `verdict` + `member` \| `none` \| `undetermined` \| `untouched` | Exactly one, first. `member`: at least one candidate. `none`: no `marketplace.json` on the way up, or every entry was judged and none is this repository. `undetermined`: no candidate, and at least one entry was not judged. `untouched`: a marketplace host whose commits citing `#N` touched no plugin (no candidate) |
 | `candidate` + name | The plugin names. Plugins whose directory is an ancestor of `--cwd` come first, deepest first, then the rest in manifest order (#68; a directory whose name begins with another's is not inside it) |
 | `unjudged` + name + reason | One row for each entry that was not judged. An entry without a usable name is `entry <position>` |
-| `detected` + text | The text of the `- **Detected**:` audit line when nothing is distributed: `not a distribution repo (skipped)` for `none`, `not determined: N marketplace entry/entries could not be judged (skipped)` for `undetermined`. Absent for `member` |
-| `note` + text | Further audit bullets, for any verdict: `**Marketplace entries not judged**: name (reason); …` when there is an `unjudged` row |
+| `detected` + text | The text of the `- **Detected**:` audit line when nothing is distributed: `not a distribution repo (skipped)` for `none`, `not determined: N marketplace entry/entries could not be judged (skipped)` for `undetermined`, `no plugin touched (skipped)` for `untouched`. Absent for `member` |
+| `note` + text | Further audit bullets, for any verdict: `**Marketplace entries not judged**: name (reason); …` when there is an `unjudged` row; `**Commits read**: the K commit(s) citing #N (short hashes) changed no plugin source directory and not .claude-plugin/marketplace.json` for `untouched`; `**Plugins touched by the commits citing #N**: names (of M in this marketplace)` when a host's candidates were narrowed to some of them |
 
 **Callers.** `is_plugin_marketplace_member` is "there is a `candidate` row"; `resolve_plugin_name` is the first `candidate` row; the Step 6.5 caller contract for several candidates is unchanged (0 → not a plugin close; 1 → proceed; more than one, attended → AskUserQuestion with the first three and Other; unattended → the first, with an audit note). A caller that gets no rows at all (the scan did not run) writes `not determined: the marketplace check gave no answer (skipped)`. Tests: `scripts/tests/marketplace-members/`, `scripts/tests/resolve-plugin-candidates/`, and the Step 6.5 block as written in `scripts/tests/distribution-detection/`.
+
+**A marketplace host (#574).** A repository that holds its own `marketplace.json` and its plugins was `plugin` for every close, whatever the issue changed. With `--issue N` the candidates are narrowed to the plugins whose source directory holds a file that the commits citing `#N` changed; when they changed no plugin the verdict is `untouched`, and with no wrapper in `bin/` the distribution type is `n/a`. This turns a sync offer into a silent skip, so it happens only on positive evidence. All five conditions hold, or nothing is narrowed and the answer is the one without `--issue`. The list is closed, and a case is not narrowed by its likeness to one of these:
+
+1. `N` is a number.
+2. The `marketplace.json` that lists the candidates is `DIR`'s own (`DIR/.claude-plugin/marketplace.json`), and every candidate is a path entry.
+3. `DIR` is the top of a git working tree.
+4. `git log --grep="#N"` (the lookup of `idd-close` Step 1.6) runs and finds at least one commit.
+5. Those commits changed at least one file.
+
+A plugin is touched when a changed file is inside its source directory (a directory whose name begins with the plugin's is not inside it; a plugin at the root, `"./"`, is touched by every file). When `.claude-plugin/marketplace.json` itself was changed, every candidate is kept. The lookup counts a commit that only mentions the number, and `#31` also finds `#310` (PsychQuant/issue-driven-development#348): more commits can only add touched plugins. A wrong `untouched` needs `HEAD` to lack the issue's own commits while another commit mentions the number; the `Commits read` note names the commits used.
 
 **What the scan does not find.** Only the `marketplace.json` files on the way up from the repository root are read. A marketplace kept in another place (the usual place for one that lists a plugin by `github` or `git-subdir`) is not found, and the answer is then `none`. Reading Claude Code's list of registered marketplaces is not done.
 

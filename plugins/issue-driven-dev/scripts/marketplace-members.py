@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""marketplace-members.py — is this repository a plugin of some marketplace, and under which name (#549).
+"""marketplace-members.py — is this repository a plugin of some marketplace, and under which name (#549, #574).
 
 The marketplace half of idd-close Step 6.5 (references/distribution-detection.md). It was a jq filter written
 out in four places that kept only entries whose `source` is a string: an entry with an object source was dropped
@@ -7,7 +7,7 @@ before it was looked at, and the closing comment then said `not a distribution r
 had not judged. This is the one implementation; the skill, the reference and scripts/lib call it.
 
 Usage:
-    marketplace-members.py scan --repo-root DIR [--cwd DIR]
+    marketplace-members.py scan --repo-root DIR [--cwd DIR] [--issue N]
 
 Walks from DIR up to HOME (or `/`) and reads each `.claude-plugin/marketplace.json` on the way. It stops at the
 first one that lists this repository; one that does not list it does not end the walk.
@@ -26,16 +26,31 @@ and is not a member. Every other entry is NOT JUDGED, which is not the same as "
 be read as a repository, an origin that cannot be read, a `source` that is neither a string nor an object, and a
 marketplace.json that is not valid JSON or whose `plugins` is not a list.
 
+A marketplace host (#574). With --issue N, in a repository that holds its own marketplace.json, the candidates are
+narrowed to the plugins the issue's commits touched, and to none when they touched no plugin. This turns a sync
+offer into a silent skip, so it happens only on positive evidence. ALL of these hold, or nothing is narrowed and
+the answer is the one without --issue:
+    1. N is a number;
+    2. the marketplace.json that lists the candidates is DIR's own (DIR/.claude-plugin/marketplace.json), and every
+       candidate is a path entry;
+    3. DIR is the top of a git working tree;
+    4. `git log --grep="#N"` (the lookup of idd-close Step 1.6) runs and finds at least one commit;
+    5. those commits changed at least one file.
+A plugin is touched when a changed file is inside its source directory. When `.claude-plugin/marketplace.json`
+itself was changed, every candidate is kept: the file does not say which plugin the change is about.
+
 stdout — tab-separated rows, exit 0:
-    verdict    member | none | undetermined          exactly one row, first
+    verdict    member | none | undetermined | untouched     exactly one row, first
                  member        at least one candidate
                  none          no marketplace.json on the way up, or every entry was judged and none is this one
                  undetermined  no candidate, and at least one entry was not judged
+                 untouched     a host whose commits citing #N touched no plugin (no candidate)
     candidate  NAME                                  the plugin names, most specific to --cwd first, then in
                                                      manifest order
     unjudged   NAME  REASON                          one row for each entry that was not judged
     detected   TEXT                                  the text of the `- **Detected**:` audit line for the case
                                                      that nothing is distributed (absent when the verdict is member)
+                                                     — untouched: `no plugin touched (skipped)`
     note       TEXT                                  further audit bullets, for any verdict
 A URL is never printed: it can hold a credential.
 
@@ -51,6 +66,8 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "lib"))
 import gh_rest  # noqa: E402
+
+OWN = ".claude-plugin/marketplace.json"   # the host's own manifest, as git names it
 
 MANIFEST = os.path.join(".claude-plugin", "marketplace.json")
 NO_REPOSITORY = ("npm", "archive", "command")       # source types that name no repository
@@ -88,12 +105,49 @@ def origin_of(root):
     return repository_of(proc.stdout.strip(), shorthand=False, url=True)
 
 
+def git_lines(root, args, separator="\n"):
+    """The non-empty output items of `git -C root …`, or None when git cannot be run or fails."""
+    try:
+        proc = subprocess.run(["git", "-C", root] + args, capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    return [item for item in re.split(f"[{separator}\n]", proc.stdout) if item.strip()]
+
+
 class Scan:
     def __init__(self, root, cwd):
         self.root = os.path.realpath(root)
         self.cwd = os.path.realpath(cwd)
         self.unjudged = []      # (name, reason)
+        self.market = None      # the directory of the marketplace.json that lists the candidates
         self._origin = False    # False: not read yet
+
+    def touched(self, issue, found):
+        """(commits, the candidates the commits citing #issue touched), or None when nothing is narrowed: the
+        five conditions of the docstring."""
+        if not re.fullmatch(r"[0-9]+", issue or ""):
+            return None
+        if self.market != self.root or any(row[3] is None for row in found):
+            return None
+        top = git_lines(self.root, ["rev-parse", "--show-toplevel"])
+        if not top or os.path.realpath(top[0]) != self.root:
+            return None
+        grep = f"--grep=#{issue}"
+        commits = git_lines(self.root, ["log", grep, "--format=%h"])
+        files = git_lines(self.root, ["log", grep, "--name-only", "--format=", "-z"], separator="\0")
+        if not commits or not files:
+            return None
+        if OWN in files:
+            return commits, found
+        kept = []
+        for row in found:
+            inside = {os.path.relpath(row[3], self.root), row[4]}
+            if "." in inside or any(name == d or name.startswith(d + "/") for name in files for d in inside):
+                kept.append(row)
+        return commits, kept
 
     def origin(self):
         if self._origin is False:
@@ -120,7 +174,8 @@ class Scan:
         return "member" if named == self.origin() else "other"
 
     def manifest(self, path):
-        """The candidates of one marketplace.json: [(specificity, position, name, plugin directory or None)]."""
+        """The candidates of one marketplace.json:
+        [(specificity, position, name, plugin directory or None, the same as written in the entry)]."""
         try:
             with open(path, encoding="utf-8") as handle:
                 data = json.load(handle)
@@ -145,9 +200,10 @@ class Scan:
             name = entry.get("name")
             label = name if isinstance(name, str) and name and not _CONTROL.search(name) else f"entry {position}"
             source = entry.get("source")
-            directory = None
+            directory = written = None
             if isinstance(source, str):
                 directory = os.path.realpath(os.path.join(market, source))
+                written = os.path.normpath(source)
                 if not source or not os.path.isdir(directory) or not self.inside_root(directory):
                     continue
             elif isinstance(source, dict):
@@ -165,7 +221,7 @@ class Scan:
                 self.unjudged.append((label, reason))
                 continue
             inside = directory is not None and (self.cwd == directory or self.cwd.startswith(directory.rstrip("/") + "/"))
-            found.append((len(directory) if inside else 0, position, name, directory))
+            found.append((len(directory) if inside else 0, position, name, directory, written))
         return sorted(found, key=lambda row: (-row[0], row[1]))
 
     def walk(self):
@@ -180,6 +236,7 @@ class Scan:
             if os.path.isfile(path):
                 found = self.manifest(path)
                 if found:
+                    self.market = current
                     return found
             if current in stops or os.path.dirname(current) == current:
                 return []
@@ -192,8 +249,20 @@ def scan(args):
     state = Scan(args.repo_root, args.cwd or os.getcwd())
     found = state.walk()
     rows, notes, detected = [], [], None
-    if found:
+    narrowed = state.touched(args.issue, found) if found else None
+    if narrowed and not narrowed[1]:
+        commits = narrowed[0]
+        shown = ", ".join(commits[:5]) + (f" and {len(commits) - 5} more" if len(commits) > 5 else "")
+        verdict, found = "untouched", []
+        detected = "no plugin touched (skipped)"
+        notes.append(f"**Commits read**: the {len(commits)} commit{'' if len(commits) == 1 else 's'} citing "
+                     f"#{args.issue} ({shown}) changed no plugin source directory and not {OWN}")
+    elif found:
         verdict = "member"
+        if narrowed and len(narrowed[1]) < len(found):
+            notes.append(f"**Plugins touched by the commits citing #{args.issue}**: "
+                         + ", ".join(row[2] for row in narrowed[1]) + f" (of {len(found)} in this marketplace)")
+            found = narrowed[1]
     elif state.unjudged:
         verdict = "undetermined"
         count = len(state.unjudged)
@@ -231,9 +300,10 @@ def main(argv):
     one = sub.add_parser("scan", add_help=False)
     one.add_argument("--repo-root", required=True)
     one.add_argument("--cwd")
+    one.add_argument("--issue")
     args = parser.parse_args(argv)
     if args.command != "scan":
-        raise SystemExit(usage("expected: scan --repo-root DIR [--cwd DIR]"))
+        raise SystemExit(usage("expected: scan --repo-root DIR [--cwd DIR] [--issue N]"))
     return scan(args)
 
 

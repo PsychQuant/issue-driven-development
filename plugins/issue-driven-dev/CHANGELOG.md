@@ -100,6 +100,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **In a marketplace host, `idd-close` Step 6.5 offers a sync only for the plugins the issue's commits touched
+  (#574).** A repository that holds its own `.claude-plugin/marketplace.json` and its plugins was `plugin` for
+  every close: an issue that changed only a CLI or a test baseline was asked about a sync (unattended: recorded as
+  pending, with the command to run) although nothing had to be synced. `scripts/marketplace-members.py scan` takes
+  `--issue N` and narrows the candidates to the plugins whose source directory holds a file changed by the commits
+  citing `#N`. When they touched no plugin and there is no wrapper in `bin/`, the type is `n/a`, nothing is asked,
+  and the audit reads `no plugin touched (skipped)` with the commits that were read. A change to
+  `.claude-plugin/marketplace.json` itself keeps every plugin. The narrowing replaces a question with a silent
+  skip, so it needs positive evidence: the number is a number, the marketplace is the repository's own with path
+  entries only, the root is the top of a working tree, `git log --grep="#N"` finds at least one commit, and those
+  commits changed at least one file. Otherwise the answer is the one from before (`plugin`). The wrapper half is
+  unchanged. The lookup is the `--grep` of Step 1.6, without a word boundary (`#31` also finds `#310`, #348): more
+  commits can only add touched plugins.
 - **`/idd-edit --correct` protects more of the quotations of what a person said: seven labels, not three (#410).**
   A quote is a verbatim block, which a correction may not change or drop, when one of its lines holds a label of a
   closed list. The list was `Original text`, `**Original**` and `**Point `; it is now `Original text`, `**Original`

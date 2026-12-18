@@ -217,6 +217,129 @@ object_case "https://github.com/acme/tool.git" '[{"name":"bad\nname","source":{"
 assert_eq "a name with a control character: not a candidate, listed by position" \
   "undetermined${TAB}${TAB}entry 1 (its name has a control character)" "$(rows verdict)${TAB}$(rows candidate)${TAB}$(row3 unjudged)"
 
+# ── a marketplace host: only the plugins the issue's commits touched (#574) ──
+# A repository that holds its own marketplace.json and its plugins was `plugin`
+# for every close, also for an issue whose commits changed no plugin at all.
+# Issue numbers below are not prefixes of one another: `git log --grep="#31"`
+# also finds `#310`.
+commit_files() { # repository, message, file…
+  local r="$1" m="$2" f; shift 2
+  for f in "$@"; do
+    mkdir -p "$r/$(dirname "$f")"
+    case "$f" in
+      *.json) [ -e "$r/$f" ] || printf '{}\n' > "$r/$f" ;;   # a JSON file is changed by the caller, not appended to
+      *) printf 'x\n' >> "$r/$f" ;;
+    esac
+    git -C "$r" add -- "$f"
+  done
+  git -C "$r" commit -q -m "$m"
+}
+H="$W/h2"
+repo "$H" "https://github.com/acme/h2.git"
+mkdir -p "$H/plugins/alpha" "$H/plugins/beta"
+manifest "$H" '[{"name":"alpha","source":"./plugins/alpha"},{"name":"beta","source":"./plugins/beta"}]'
+commit_files "$H" "chore: marketplace and plugins" .claude-plugin/marketplace.json plugins/alpha/plugin.json plugins/beta/plugin.json
+commit_files "$H" "feat: a CLI flag (#31)" cli/main.swift tests/cli-test.sh
+commit_files "$H" "test: more of the CLI (#31)" tests/baseline.txt
+commit_files "$H" "feat: alpha learns a trick (#42)" plugins/alpha/skills/trick.md README.md
+manifest "$H" '[{"name":"alpha","source":"./plugins/alpha","description":"d"},{"name":"beta","source":"./plugins/beta"}]'
+commit_files "$H" "docs: marketplace description (#53)" .claude-plugin/marketplace.json
+commit_files "$H" "feat: both plugins (#64)" plugins/alpha/a.md plugins/beta/b.md
+commit_files "$H" "docs: a file beside the plugins (#75)" plugins/alphabet/notes.md plugins/alpha.md
+git -C "$H" commit -q --allow-empty -m "chore: nothing changed (#86)"
+
+host_case() { OUT=$(scan --repo-root "$H" --cwd "$H" "$@"); RC=$?; }
+
+# spec-example: distribution-detection / a host whose issue touched no plugin
+host_case --issue 31
+assert_exit "#31 (CLI and tests only): exit status 0" 0 "$RC"
+assert_eq "#31: verdict untouched, no candidate" "untouched${TAB}" "$(rows verdict)${TAB}$(rows candidate)"
+assert_eq "#31: the audit text" "no plugin touched (skipped)" "$(rows detected)"
+SHAS=$(git -C "$H" log --grep="#31" --format=%h | tr '\n' ' ' | sed 's/ $//; s/ /, /g')
+assert_eq "#31: the note counts and names the commits it read" \
+  "**Commits read**: the 2 commits citing #31 ($SHAS) changed no plugin source directory and not .claude-plugin/marketplace.json" \
+  "$(rows note)"
+host_case --issue 75
+assert_eq "#75 (a directory and a file whose names begin like a plugin's): untouched" "untouched${TAB}" \
+  "$(rows verdict)${TAB}$(rows candidate)"
+assert_eq "#75: one commit, singular" "1" "$(rows note | grep -c 'the 1 commit citing #75 (')"
+
+# spec-example: distribution-detection / a host whose issue touched some plugins
+host_case --issue 42
+assert_eq "#42 (alpha and a README): member, alpha only" "member${TAB}alpha" "$(rows verdict)${TAB}$(rows candidate)"
+assert_eq "#42: the note says which plugins, of how many" \
+  "**Plugins touched by the commits citing #42**: alpha (of 2 in this marketplace)" "$(rows note)"
+assert_eq "#42: no text for the n/a line" "" "$(rows detected)"
+host_case --issue 64
+assert_eq "#64 (both plugins): member, both, no note" "member${TAB}alpha
+beta${TAB}" "$(rows verdict)${TAB}$(rows candidate)${TAB}$(rows note)"
+host_case --issue 53
+assert_eq "#53 (marketplace.json only): member, every plugin, no note" "member${TAB}alpha
+beta${TAB}" "$(rows verdict)${TAB}$(rows candidate)${TAB}$(rows note)"
+
+# spec-example: distribution-detection / no positive evidence keeps the answer
+ALL="member${TAB}alpha
+beta${TAB}"
+host_case
+assert_eq "no --issue: every plugin" "$ALL" "$(rows verdict)${TAB}$(rows candidate)${TAB}$(rows note)"
+host_case --issue 97
+assert_eq "#97 (no commit cites it): every plugin" "$ALL" "$(rows verdict)${TAB}$(rows candidate)${TAB}$(rows note)"
+host_case --issue 86
+assert_eq "#86 (a commit that changed no file): every plugin" "$ALL" "$(rows verdict)${TAB}$(rows candidate)${TAB}$(rows note)"
+host_case --issue ""
+assert_eq "an empty issue number: every plugin" "$ALL" "$(rows verdict)${TAB}$(rows candidate)${TAB}$(rows note)"
+host_case --issue "31 --all"
+assert_eq "an issue number that is not a number: every plugin" "$ALL" "$(rows verdict)${TAB}$(rows candidate)${TAB}$(rows note)"
+
+# git cannot read the commits: a host directory that is not a repository
+mkdir -p "$W/nogit/plugins/alpha"
+manifest "$W/nogit" '[{"name":"alpha","source":"./plugins/alpha"}]'
+OUT=$(scan --repo-root "$W/nogit" --issue 31)
+assert_eq "not a git repository: the plugin stays" "member${TAB}alpha" "$(rows verdict)${TAB}$(rows candidate)"
+
+# the root given is a directory inside a larger repository: git paths are not from this root
+repo "$W/big"
+mkdir -p "$W/big/sub/plugins/alpha"
+manifest "$W/big/sub" '[{"name":"alpha","source":"./plugins/alpha"}]'
+commit_files "$W/big" "feat: elsewhere (#31)" other/file.txt
+OUT=$(scan --repo-root "$W/big/sub" --issue 31)
+assert_eq "a root that is not the top of the working tree: the plugin stays" "member${TAB}alpha" \
+  "$(rows verdict)${TAB}$(rows candidate)"
+
+# not a host: the marketplace.json is above the repository
+mkdir -p "$W/above"
+repo "$W/above/tool" "https://github.com/acme/tool.git"
+mkdir -p "$W/above/tool/plugin"
+manifest "$W/above" '[{"name":"tool","source":"./tool/plugin"}]'
+commit_files "$W/above/tool" "docs: readme (#31)" README.md
+OUT=$(scan --repo-root "$W/above/tool" --issue 31)
+assert_eq "the marketplace is above the repository: the plugin stays" "member${TAB}tool" "$(rows verdict)${TAB}$(rows candidate)"
+
+# not a host: a repository entry (the plugin is the repository itself)
+mkdir -p "$W/remote"
+repo "$W/remote/tool" "https://github.com/acme/tool.git"
+manifest "$W/remote" '[{"name":"tool","source":{"source":"github","repo":"acme/tool"}}]'
+commit_files "$W/remote/tool" "docs: readme (#31)" README.md
+OUT=$(scan --repo-root "$W/remote/tool" --issue 31)
+assert_eq "a repository entry: the plugin stays" "member${TAB}tool" "$(rows verdict)${TAB}$(rows candidate)"
+
+# a plugin at the root of the host (source "./"): every file is inside it
+repo "$W/rootplugin" "https://github.com/acme/rootplugin.git"
+manifest "$W/rootplugin" '[{"name":"whole","source":"./"}]'
+commit_files "$W/rootplugin" "docs: readme (#31)" README.md
+OUT=$(scan --repo-root "$W/rootplugin" --issue 31)
+assert_eq "a plugin at the root: any change touches it" "member${TAB}whole" "$(rows verdict)${TAB}$(rows candidate)"
+
+# untouched, and an entry that was not judged: both are on record
+repo "$W/h3" "https://github.com/acme/h3.git"
+mkdir -p "$W/h3/plugins/alpha" "$W/h3/bin"
+manifest "$W/h3" '[{"name":"alpha","source":"./plugins/alpha"},{"name":"pkg","source":{"source":"npm","package":"@acme/pkg"}}]'
+printf '#!/bin/sh\ngh release download v1 --repo acme/h3\n' > "$W/h3/bin/h3"
+commit_files "$W/h3" "feat: the tool (#31)" src/main.swift
+OUT=$(scan --repo-root "$W/h3" --issue 31)
+assert_eq "untouched beside an unjudged entry: untouched" "untouched" "$(rows verdict)"
+assert_eq "untouched beside an unjudged entry: two notes" "2" "$(rows note | grep -c .)"
+
 # ── the Step 6.5 block of idd-close, as written ─────────────────────────────
 # spec-example: distribution-detection / the audit line of idd-close Step 6.5
 SKILL="$PLUGIN/skills/idd-close/SKILL.md"
@@ -229,6 +352,7 @@ require "the Step 6.5 block is between its markers" grep -q '^infer_distribution
 require "the block calls the one implementation" grep -qF 'scripts/marketplace-members.py" scan' "$W/block.sh"
 refute_output_grep "the block has no string-only filter left" 'select(type == "string")' "$W/block.sh"
 refute_output_grep "the block has no jq read of marketplace.json left" '.plugins[]' "$W/block.sh"
+require "the block gives the scan the issue number" grep -qF -- '--issue "$NUMBER"' "$W/block.sh"
 printf '%s\n' 'printf "TYPE=%s\nNAME=%s\n" "$DISTRIBUTION_TYPE" "$PLUGIN_NAME"' >> "$W/block.sh"
 
 # A stand-in for gh, first on PATH.
@@ -329,6 +453,38 @@ NAME=tool" "$OUT"
   step65 "$shell" "$W/host"
   assert_eq "$sh_name: host → plugin, first candidate" "TYPE=plugin
 NAME=alpha" "$OUT"
+
+  # spec-example: distribution-detection / the audit of a host close
+  # a host, and the issue's commits touched no plugin: nothing to sync, and the audit says why (#574)
+  step65 "$shell" "$H" NUMBER=31
+  assert_eq "$sh_name: host, #31 touched no plugin → n/a" "TYPE=n/a
+NAME=" "$OUT"
+  assert_grep "$sh_name: host, #31 → the audit says no plugin was touched" \
+    "- **Detected**: no plugin touched (skipped)" "$BODY"
+  assert_grep "$sh_name: host, #31 → the commits it read are on record" \
+    "- **Commits read**: the 2 commits citing #31 (" "$BODY"
+  refute_grep "$sh_name: host, #31 → not 'not a distribution repo'" "not a distribution repo" "$BODY"
+
+  # the issue's commits touched one plugin of two: that one
+  step65 "$shell" "$H" NUMBER=42
+  assert_eq "$sh_name: host, #42 touched alpha → plugin alpha" "TYPE=plugin
+NAME=alpha" "$OUT"
+  step65 "$shell" "$H" NUMBER=64 CWD="$H/plugins/beta"
+  assert_eq "$sh_name: host, #64 touched both, cwd in beta → plugin beta first" "TYPE=plugin
+NAME=beta" "$OUT"
+
+  # no commit cites the issue: as before
+  step65 "$shell" "$H" NUMBER=97
+  assert_eq "$sh_name: host, no commit cites #97 → plugin, as before" "TYPE=plugin
+NAME=alpha" "$OUT"
+
+  # no plugin touched, but a wrapper in bin/: the wrapper half is as before, and the audit keeps both notes
+  step65 "$shell" "$W/h3" NUMBER=31 IDD_DISTRIBUTION_SYNC_PROMPT=false
+  assert_eq "$sh_name: host with a wrapper, #31 touched no plugin → cli" "TYPE=cli
+NAME=" "$OUT"
+  assert_grep "$sh_name: host with a wrapper → Detected: cli" "- **Detected**: cli" "$BODY"
+  assert_grep "$sh_name: host with a wrapper → the commits read" "- **Commits read**: the 1 commit citing #31 (" "$BODY"
+  assert_grep "$sh_name: host with a wrapper → the unjudged entry" "- **Marketplace entries not judged**: pkg (" "$BODY"
 done
 
 # ── usage ───────────────────────────────────────────────────────────────────
