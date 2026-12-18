@@ -254,6 +254,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `python3`. A call whose first scan succeeds starts no extra interpreter. The tests that simulated a missing
   parser by breaking the first `python3` on `PATH` now run with no other `python3` on `PATH`; they still expect
   exit 12.
+- **`idd-verify` Step 5b names which comment identifies a round (#767).** In PR mode and for a cluster of issues
+  Step 4 posts one master report and several pointer comments, and each of them has an address that ends in
+  `#issuecomment-<id>`. Step 5b said only that the report id comes from the address Step 4 printed. It now says
+  that the id is the master's, the same for the ledger of every verified issue of the round, and never a
+  pointer's: a rerun that took another comment's id would be counted as a second round. The rule that an issue
+  with a ledger, or with old comments to import, is rewritten in a round without a follow-up finding got the text
+  check it lacked. The other two points of the issue (two examples whose tests used other input, a stale comment
+  beside the external-writes collector) were already in line in the merged version of #753.
+
 - **A follow-up title that holds `<!--` no longer hides the rest of the ledger table (#766).** `followup-ledger.py`
   wrote a `<` of a title or a reason into the table as it was. On GitHub a `<!--` in a cell opens an HTML comment,
   so the rows after it and the audit lines were not shown; a reader of the page took those rows for absent. In

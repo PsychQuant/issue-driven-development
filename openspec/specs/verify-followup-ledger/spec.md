@@ -146,7 +146,7 @@ tests:
 ---
 ### Requirement: A round is identified by its verify report
 
-The `rounds` list SHALL hold one entry for each verify report, identified by the id of the report comment, numbered from 1 in the order the entries were added. When `apply` is given a report id that is already in the list it SHALL reuse that round and SHALL NOT add a round. Every entry of `new` SHALL carry a `key`, 1 to 40 letters, digits, `.`, `_` or `-`, that names the finding within its report; `apply` SHALL refuse an entry without one and two entries with one key, and SHALL store the key in the row. An entry whose key equals that of a row first seen in the same round is that row: `apply` SHALL NOT add a row for it, whatever the title, the issue or the outcome of that row has become since. `apply` SHALL refuse an entry of `new` whose issue number is already the issue of a row and whose key matches no row of the round. Two entries of one run with one title and two keys are two rows.
+The `rounds` list SHALL hold one entry for each verify report, identified by the id of the report comment, numbered from 1 in the order the entries were added. When a round posts one master report and pointer comments to it (PR mode, where the master is a comment on the pull request, and a cluster of issues that share one report), the id SHALL be that of the master comment, the same for the ledger of every verified issue of the round, and never the id of a pointer comment: a rerun that took another comment's id would be counted as a second round. When `apply` is given a report id that is already in the list it SHALL reuse that round and SHALL NOT add a round. Every entry of `new` SHALL carry a `key`, 1 to 40 letters, digits, `.`, `_` or `-`, that names the finding within its report; `apply` SHALL refuse an entry without one and two entries with one key, and SHALL store the key in the row. An entry whose key equals that of a row first seen in the same round is that row: `apply` SHALL NOT add a row for it, whatever the title, the issue or the outcome of that row has become since. `apply` SHALL refuse an entry of `new` whose issue number is already the issue of a row and whose key matches no row of the round. Two entries of one run with one title and two keys are two rows.
 
 A finding that matched an existing row, or an issue listed in `legacy`, has no row of its own to carry its key. The decisions MAY hold `keys`, an object from the key of such a finding to the identifier of the row it matched, or to the number of the issue of `legacy` it matched. `apply` SHALL store each pair in the entry of the round as `seen`, an object from key to row identifier, with the keys written in sorted order, and SHALL omit `seen` from an entry that has none; a ledger written before `seen` existed SHALL be read as before. `apply` SHALL refuse `keys` that is not an object, a key that is not a key, a value that is neither a row of the ledger nor an issue a row holds after the import, a key that an entry of `new` of the same decisions or a row first seen in that round also carries, and a key that an earlier run of the report gave to another row. `read` SHALL print status `error` when `seen` names a row that is not in the ledger. When the report of the round is already in `rounds`, a finding whose key is in `seen` of that round is the finding that matched that row: `idd-verify` SHALL NOT judge it again and SHALL write it as it was written before.
 
@@ -185,16 +185,19 @@ A finding that matched an existing row, or an issue listed in `legacy`, has no r
 - **WHEN** `apply` runs for a second report with decisions `{"matched": ["F1"], "keys": {"3": "F1", "4": "F2"}, "pending": ["F2"], "new": [], "bypass": null}`, and then again with that report and those decisions on its own output
 - **THEN** `read` on the first output returns `{"3": "F1", "4": "F2"}` as `seen` of round 2 and no `seen` for round 1, and the second output is byte-for-byte equal to the first; with no ledger and an unmarked comment that filed #778 and #779, decisions `{"matched": [], "legacy": [778], "keys": {"4": 778}, "new": []}` give round 1 the `seen` `{"4": "F1"}`; `keys` that names `F9`, that names issue 4242, that is a list, that holds the key `a b`, or whose key an entry of `new` also carries is refused with status `error` and no output file, and so is `{"3": "F2"}` applied for the second report after `{"3": "F1"}`; a ledger whose round has `seen` `{"3": "F9"}` and no row `F9` is read with status `error`
 
+##### Example: Step 5b names the comment a round is identified by
+
+- **GIVEN** the text of Step 4 and of Step 5b in `skills/idd-verify/SKILL.md`
+- **WHEN** they are searched for where the report id comes from
+- **THEN** one line of Step 5b says that the report id is the number after `#issuecomment-` in the address Step 4 printed, that with a master and pointers it is the master's, that every verified issue of the round uses the same number, and that a pointer's id is not used; and Step 4 captures the address of the master as `MASTER_URL` and, in PR mode, posts the master to the pull request and a pointer to every issue
+
 
 <!-- @trace
-source: idd-768-record-before-filing
+source: idd-767-ledger-report-id-and-text-checks
 updated: 2026-12-19
 code:
-  - plugins/issue-driven-dev/references/ic-r011-checkpoint.md
   - plugins/issue-driven-dev/CHANGELOG.md
   - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
-  - plugins/issue-driven-dev/references/followup-ledger.md
-  - plugins/issue-driven-dev/scripts/followup-ledger.py
 tests:
   - plugins/issue-driven-dev/scripts/tests/followup-ledger/test.sh
 -->
@@ -329,14 +332,19 @@ When a round has no finding classified `Follow-up`, `idd-verify` SHALL still run
 - **WHEN** it is searched for the rule that `new` holds only findings without a row, and for the rule on a finding that matches both another verified issue's `legacy` and a row without an issue of its own ledger
 - **THEN** the first says that an issue that is already the issue of a row is refused in `new`, except the entry of the same round and the same key when the report is applied again; the second is one line of the matching step and says that `legacy` decides and no issue is filed, that the number goes to the ledger whose `legacy` lists it, and that the row of its own ledger is written to `matched` and not filled from the other ledger; the rule on a row without an issue says that the number `legacy` answers is written to `filed` and that the reason of an existing row is changed through `retitle`
 
+##### Example: Step 5b says which issues get a ledger in a round without a finding
+
+- **GIVEN** the text of Step 5b in `skills/idd-verify/SKILL.md`
+- **WHEN** it is searched for the paragraph that opens the step that rewrites the ledger
+- **THEN** that paragraph lists among its conditions that the issue already has a ledger or that its `legacy` is not empty, and says that an issue that meets none of them gets no comment; and the step says that in a round without a `Follow-up` finding `matched` and `new` are both empty lists
+
 
 <!-- @trace
-source: idd-777-ledger-round4-leftovers
+source: idd-767-ledger-report-id-and-text-checks
 updated: 2026-12-19
 code:
-  - plugins/issue-driven-dev/scripts/followup-ledger.py
-  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
   - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/followup-ledger/test.sh
 -->

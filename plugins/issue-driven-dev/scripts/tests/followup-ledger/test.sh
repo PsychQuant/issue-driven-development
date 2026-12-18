@@ -992,6 +992,26 @@ assert_grep "Step 5b: it is the one case in which an issue is filed without a ro
 assert_grep "Step 5b: a failed apply before anything was filed files nothing" '這時還沒有建立任何 issue，這一張 issue 這一輪就不建立' "$L_APPLY"
 assert_grep "Step 5b: a failed apply after the issues were filed leaves their pending rows" 'pending 列已經貼在對照表上' "$L_APPLY"
 
+# spec-example: verify-followup-ledger / Step 5b says which issues get a ledger in a round without a finding
+L_WHICH=$(printf '%s\n' "$STEP5B" | grep -F '**5. 重寫對照表。**')
+require "Step 5b has one paragraph on which issues are rewritten" test "$(printf '%s\n' "$L_WHICH" | grep -c .)" -eq 1
+assert_grep "Step 5b: an issue that has a ledger, or old comments to import, is rewritten in every round" '它已經有對照表、或它的 `legacy` 不是空的' "$L_WHICH"
+assert_grep "Step 5b: an issue that meets none of the conditions gets no comment" '都不符合的 issue 不貼任何留言' "$L_WHICH"
+assert_grep "Step 5b: a round without a finding still writes the decisions, with two empty lists" '這一輪沒有 `Follow-up` finding 時，`matched` 與 `new` 都是空清單' "$STEP5B"
+
+# spec-example: verify-followup-ledger / Step 5b names the comment a round is identified by
+L_REPORT=$(printf '%s\n' "$STEP5B" | grep -F '`<REPORT_ID>` 是 Step 4')
+require "Step 5b has one line that says where the report id comes from" test "$(printf '%s\n' "$L_REPORT" | grep -c .)" -eq 1
+assert_grep "Step 5b: the report id is the number after #issuecomment-" '`#issuecomment-` 後面的數字' "$L_REPORT"
+assert_grep "Step 5b: with a master and pointers, the id is the master's" '用 master 那一則的' "$L_REPORT"
+assert_grep "Step 5b: every verified issue of the round uses the same id" '每一張被驗證的 issue 的對照表都用同一個數字' "$L_REPORT"
+assert_grep "Step 5b: never the id of a pointer" '不用 pointer 的' "$L_REPORT"
+# Step 4 does post one master and several pointers in those modes, and captures the master's URL
+STEP4=$(awk '/^### Step 4: Comment/ { f = 1 } /^### Step 4\.5:/ { f = 0 } f' "$SKILL")
+require "Step 4 is found in the skill" test -n "$STEP4"
+assert_grep "Step 4: the URL of the master is captured" 'MASTER_URL=' "$STEP4"
+assert_grep "Step 4: PR mode posts the master to the pull request and a pointer to every issue" '| **PR mode** | `gh pr comment $PR` | **每個** PR ref'"'"'d issue 都貼 pointer |' "$STEP4"
+
 # spec-example: verify-followup-ledger / Step 5b names the exception and the order of two matches
 L_NEWONLY=$(printf '%s\n' "$STEP5B" | grep -F '`new` 只放對照表裡還沒有列的 finding')
 assert_grep "Step 5b: an issue that is already a row is refused in new" 'issue 號已經是某一列的會被拒絕' "$L_NEWONLY"
