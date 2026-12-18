@@ -115,6 +115,25 @@ assert_eq "the remote dropped the archive, the local tracking ref did not move �
 assert_eq "… naming the change (idd-547-fix4)" idd-42-fix-timeout "$NA"
 git -C "$C" config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
 
+# #494: the default branch is asked of the repository that is fetched. Under IDD_CLOSE_STAGE_TEST=1 the local
+# origin stands for a repository of github.com that is not o/r (origin-repo.py): the name comes from origin itself,
+# and gh repo view — which answers for the issue's repository — is not what decides.
+# spec-example: idd-close-merge-completeness / the spec archive gate takes the default branch from the repository it fetches
+mkdir -p "$C2/openspec/changes/archive/2026-11-10-idd-42-fix-timeout"; echo p > "$C2/openspec/changes/archive/2026-11-10-idd-42-fix-timeout/proposal.md"
+git -C "$C2" add -A; git -C "$C2" commit -q -m "archive again"; git -C "$C2" push -q origin HEAD:main     # the archive is on main again
+step157 "$IC_OK" 0
+assert_eq "origin not readable as a repository, gh repo view answers → passes, as before" pass "$STATUS"
+export IDD_CLOSE_STAGE_TEST=1
+FAKE_VIEW_FAIL=1 step157 "$IC_OK" 0
+assert_eq "origin is another repository than GITHUB_REPO → its own default branch is read; gh repo view is not needed" pass "$STATUS"
+step157 "[{\"author_association\":\"OWNER\",\"body\":\"$MARK\\n**Spec**: change idd-42-other\"}]" 0
+assert_eq "...and a change not archived there still stops" refuse "$STATUS"
+git -C "$C" remote set-url origin "$WORK/gone/elsewhere.git"
+step157 "$IC_OK" 0
+assert_eq "origin is another repository and does not answer → stops with error" error "$STATUS"
+git -C "$C" remote set-url origin "$WORK/o.git"
+unset IDD_CLOSE_STAGE_TEST
+
 echo "spec-close-gate: a repository without a remote, opted into its local branch (#547)"
 # The configuration sits above the repository, keyed by its path; the repository has no remote. gh repo view
 # fails in these rows, so a pass shows the gate did not go to the remote at all.

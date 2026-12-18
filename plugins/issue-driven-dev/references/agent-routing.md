@@ -131,20 +131,26 @@ Runs after Step 4 (Publish + close issue).
 if command -v idd-route &>/dev/null; then
   STATS="$REPO_PATH/.claude/.idd/routing-stats.jsonl"
 
-  # Outcome:
-  #   - PR was merged → merged
-  #   - Issue closed without merge (e.g., wontfix) → abandoned
-  #   - Issue reopened later → reverted (rare; not handled here)
-  #   - PR state could not be read → write nothing (unreadable is not unmerged, #601)
+  # Outcome — the rows of idd-close Step 4.5 (#601); nothing is written when a row says so:
+  #   - the issue's PR was merged → merged
+  #   - the issue's PR is open or closed without a merge → abandoned
+  #   - the PR's state could not be read → write nothing (unreadable is not unmerged)
+  #   - no PR, a commit on origin's default branch names the issue → merged (direct-commit path)
+  #   - no PR, no such commit → abandoned (closed without a change, e.g. wontfix)
+  #   - no PR, origin's default branch could not be read → write nothing
+  #   - no PR seen, but git log failed or the clone is shallow → write nothing
+  #   - the lookup of merged PRs failed and no commit names the issue → write nothing
+  #   - issue reopened later → reverted (rare; not handled here)
   # `gh pr view --json` has no `merged` field; read `state` (MERGED / OPEN / CLOSED).
-  OUTCOME="abandoned"
+  OUTCOME=""
   if [[ -n "$PR_NUMBER" ]]; then
-    PR_STATE=$(gh pr view "$PR_NUMBER" --json state -q .state 2>/dev/null) || PR_STATE=""
+    PR_STATE=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json state -q .state 2>/dev/null) || PR_STATE=""
     case "$PR_STATE" in
       MERGED) OUTCOME="merged" ;;
       OPEN|CLOSED) OUTCOME="abandoned" ;;
-      *) OUTCOME="" ;;
     esac
+  else
+    : # the commits on origin's default branch decide — the block in skills/idd-close/SKILL.md Step 4.5 is the one to copy
   fi
 
   [[ -z "$OUTCOME" ]] || idd-route update-outcome \

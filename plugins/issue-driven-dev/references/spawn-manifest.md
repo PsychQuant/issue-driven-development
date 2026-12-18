@@ -70,6 +70,10 @@ The file lives **inside the target repo's git tree** under the `.claude/.idd/sta
 | `sister-concern` | `idd-diagnose` Step 3.6 | depends on `same_file` / `same_skill` |
 | `upstream-tracking` | `idd-diagnose` Step 3.6 (cross-cutting variant) | NO (always cross-cutting by definition) |
 
+The two lists above are closed: `spawned_by` has only these four skills and `spawn_kind` only these five kinds, and no further value is to be added by similarity. `scripts/manifest-append.sh` exits 2 for any other value, before it reads the manifest. A caller SHALL NOT hide that exit code (`2>/dev/null || true`): "no manifest" is already exit 0, so nothing needs to be swallowed for the silent skip.
+
+`idd-close` does not write the manifest (#539). The follow-up issues its Step 3.6 files for a Diagnosis's residue are opened when an issue is closed, and a chain stops at verified without closing: by the time someone closes the issue, the chain run that could have queued the follow-up is over.
+
 ## Chain eligibility heuristic (consumed by `idd-all-chain`)
 
 ```

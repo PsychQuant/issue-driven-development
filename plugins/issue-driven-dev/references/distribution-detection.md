@@ -14,75 +14,70 @@ This contract specifies how `/idd-close` Step 6.5 detects whether the closing re
 
 | Type | Detection signal | Sync skill |
 |------|-----------------|-----------|
-| `plugin` | Repo or any subdir is listed as `plugins[].source` (string `"./plugins/<name>"`) in some ancestor `.claude-plugin/marketplace.json` | `/plugin-tools:plugin-update <plugin-name>` |
+| `plugin` | Some ancestor `.claude-plugin/marketplace.json` has a `plugins[]` entry that is this repository: a path `source` that is the repository root or a directory inside it, or an object `source` (`github`, `url`, `git-subdir`) whose repository is this repository's `origin` | `/plugin-tools:plugin-update <plugin-name>` |
 | `mcp` | A regular file directly under `$REPO_ROOT/bin/` (any name — `foo-wrapper.sh` or a bare `foo`) contains GitHub release URL pattern (`gh release download` / `gh api .../releases` / `api.github.com/.../releases` / `github.com/.../releases/(download\|tags\|latest)` — line-agnostic, matches variable-substituted URLs) AND a file name under `bin/` contains `mcp` (`*-mcp-wrapper.sh`, or a bare `che-transport-mcp`) | `/mcp-tools:mcp-deploy` |
 | `cli` | Same wrapper detection as MCP, but wrapper script name does NOT match MCP heuristic | `/cli-tools:cli-deploy` |
 | `plugin+mcp` | Both signals trigger | `/mcp-tools:mcp-deploy` → then `/plugin-tools:plugin-update <plugin-name>` (D3 v1: explicit ordering, see below) |
 | `plugin+cli` | Both signals trigger | `/cli-tools:cli-deploy` → then `/plugin-tools:plugin-update <plugin-name>` (D3 v1: explicit ordering, see below) |
-| `n/a` | None of the above | — silent skip |
+| `n/a` | None of the above, or a marketplace host whose commits citing the issue touched no plugin and that has no wrapper (#574) | — silent skip |
 
 ## Detection helpers
 
-These are intended to be implemented inline in `idd-close/SKILL.md` Step 6.5 bash, but documented here as the canonical algorithm for any future caller.
+The marketplace half has one implementation, `scripts/marketplace-members.py`; `idd-close/SKILL.md` Step 6.5 and `scripts/lib/resolve-plugin-candidates.sh` call it and hold no copy of its logic. The wrapper half (`has_binary_wrapper`, `infer_distribution_type`) is written out here and inlined in Step 6.5; `scripts/tests/distribution-detection` runs both copies.
 
-### `is_plugin_marketplace_member(repo_root, github_repo) -> bool`
+### `marketplace-members.py scan --repo-root DIR [--cwd DIR] [--issue N]` (#549, #574)
 
-Walk-up parents from `$REPO_ROOT` looking for `.claude-plugin/marketplace.json`, **stop at `$HOME`** (same convention as `find_idd_config` in `references/config-protocol.md`).
+Is this repository a plugin of some marketplace, and under which name. It walks from `DIR` up to `$HOME` (inclusive; `/` is the bound when `DIR` is not below `$HOME`, the same convention as `find_idd_config` in `references/config-protocol.md`) and reads each `.claude-plugin/marketplace.json` on the way. It stops at the first one that lists this repository; one that does not list it does not end the walk. Paths are compared after resolving links.
 
-```bash
-is_plugin_marketplace_member() {
-  local repo_root="$1"
-  local github_repo="$2"   # owner/repo form (unused in v1 — kept for v2 git-remote variant)
-  local resolved_root
-  resolved_root=$(cd "$repo_root" 2>/dev/null && pwd -P) || resolved_root="$repo_root"
-  local current="$resolved_root"
+**The source forms that are judged.** Only these four, and no other form is judged by its likeness to one of them:
 
-  # Walk up to (and including) $HOME. The do-while-style first-pass check below
-  # ensures `$REPO_ROOT == $HOME` doesn't fall through unscanned.
-  while :; do
-    local manifest="$current/.claude-plugin/marketplace.json"
-    if [ -f "$manifest" ]; then
-      # Marketplace plugin schema: `"source": "./plugins/<name>"` (string, relative
-      # to manifest dir). Resolve each source path and compare to repo_root —
-      # match means this repo IS one of the plugins listed by the marketplace.
-      local manifest_dir
-      manifest_dir=$(cd "$(dirname "$manifest")/.." 2>/dev/null && pwd -P) || \
-        manifest_dir=$(dirname "$(dirname "$manifest")")
-      local match
-      match=$(jq -r '.plugins[]?.source // empty | select(type == "string")' \
-        "$manifest" 2>/dev/null \
-        | while IFS= read -r src; do
-            [ -z "$src" ] && continue
-            local plugin_dir
-            plugin_dir=$(cd "$manifest_dir/$src" 2>/dev/null && pwd -P) || continue
-            # Match if plugin_dir IS repo_root (repo == one plugin)
-            # OR plugin_dir is INSIDE repo_root (repo hosts plugins under plugins/, common monorepo layout).
-            # Trailing slash check prevents prefix collisions (e.g. repo=/foo, plugin_dir=/foobar).
-            case "$plugin_dir/" in
-              "$resolved_root/"|"$resolved_root/"*)
-                echo "match"
-                break
-                ;;
-            esac
-          done | head -1)
-      if [ -n "$match" ]; then
-        echo "true"
-        return 0
-      fi
-    fi
-    [ "$current" = "$HOME" ] && break
-    [ "$current" = "/" ] && break
-    current=$(dirname "$current")
-  done
-  echo "false"
-}
-```
+| `source` | Compared | A member when |
+|----------|----------|---------------|
+| a string, such as `"./plugins/<name>"` | the directory it names, from the marketplace root | it exists and is the repository root or a directory inside it (a repository that hosts several plugins gives several members) |
+| `{"source": "github", "repo": R}` | `R`, which is `OWNER/REPO` on github.com | it is the repository `origin` names |
+| `{"source": "url", "url": U}` | `U`, a git URL (`https://`, `http://`, `ssh://`, `git@host:owner/repo`); the shorthand is not accepted, as in Claude Code | it is the repository `origin` names |
+| `{"source": "git-subdir", "url": U, "path": …}` | `U`, a git URL or the `OWNER/REPO` shorthand (github.com) | it is the repository `origin` names |
 
-**Stop conditions**: walks up through `$HOME` itself (so repos cloned directly to `$HOME` are scanned), then breaks. `/` is a safety bound. Path resolution via `pwd -P` normalizes symlinks (handles macOS `/Users` ↔ `/private/var/...` cases).
+"The repository `origin` names" is what `git remote get-url origin` prints in `DIR`, read as host and `OWNER/REPO` by `gh_rest.split_repo`. Two repositories are the same when host and `OWNER/REPO` are equal, letter case and a trailing `.git` aside; an ssh alias is resolved the way `gh` resolves it. An object entry that names another repository is judged, and is not a member.
 
-**Match logic**: marketplace.json plugins use `"source": "./plugins/<name>"` (string, relative to manifest dir). For each plugin entry, resolve `<manifest_dir>/<source>` to absolute path and compare to canonicalized `$REPO_ROOT`. A match means this repo IS one of the plugins published by that marketplace — could be the marketplace's own repo (self-publishing) or a submodule path.
+**Entries that are not judged.** "Not judged" is not "not a member", and the audit never writes `not a distribution repo` for it. This list is closed too:
 
-**Schema note**: object form `{"source": {"git": "..."}}` is not currently used in any inspected real marketplace.json (37/37 use string form). If future marketplace.json adopts object form, jq filter would need a parallel branch — but the `select(type == "string")` guard makes the current filter safe (skips non-string sources rather than erroring).
+- the source types `npm`, `archive` and `command`: they name no repository;
+- an object whose `source` type is any other word, or is missing or not a word;
+- a `repo` or `url` that cannot be read as a repository (a path with more than two parts, a `file://` URL, the shorthand in a `url` source);
+- every `github`, `url` and `git-subdir` entry when the origin of the repository cannot be read (no remote named `origin`, a local path, a URL that is not a repository);
+- a `source` that is neither a string nor an object, and an entry that is not an object;
+- an entry that would be a member but has no name, or a name with a control character;
+- a `marketplace.json` that is not valid JSON, cannot be read, or whose `plugins` is not a list.
+
+A URL is never printed: it can hold a credential.
+
+**Output** (stdout, tab-separated rows, exit 0; exit 2 with nothing on stdout when `--repo-root` is missing or not a directory):
+
+| Row | Meaning |
+|-----|---------|
+| `verdict` + `member` \| `none` \| `undetermined` \| `untouched` | Exactly one, first. `member`: at least one candidate. `none`: no `marketplace.json` on the way up, or every entry was judged and none is this repository. `undetermined`: no candidate, and at least one entry was not judged. `untouched`: a marketplace host whose commits citing `#N` touched no plugin (no candidate) |
+| `candidate` + name | The plugin names. Plugins whose directory is an ancestor of `--cwd` come first, deepest first, then the rest in manifest order (#68; a directory whose name begins with another's is not inside it) |
+| `unjudged` + name + reason | One row for each entry that was not judged. An entry without a usable name is `entry <position>` |
+| `detected` + text | The text of the `- **Detected**:` audit line when nothing is distributed: `not a distribution repo (skipped)` for `none`, `not determined: N marketplace entry/entries could not be judged (skipped)` for `undetermined`, `no plugin touched (skipped)` for `untouched`. Absent for `member` |
+| `note` + text | Further audit bullets, for any verdict: `**Marketplace entries not judged**: name (reason); …` when there is an `unjudged` row; `**Commits read**: the K commit(s) citing #N (short hashes) changed no plugin source directory and not .claude-plugin/marketplace.json` for `untouched`; `**Plugins touched by the commits citing #N**: names (of M in this marketplace)` when a host's candidates were narrowed to some of them |
+
+**Callers.** `is_plugin_marketplace_member` is "there is a `candidate` row"; `resolve_plugin_name` is the first `candidate` row; the Step 6.5 caller contract for several candidates is unchanged (0 → not a plugin close; 1 → proceed; more than one, attended → AskUserQuestion with the first three and Other; unattended → the first, with an audit note). A caller that gets no rows at all (the scan did not run) writes `not determined: the marketplace check gave no answer (skipped)`. Tests: `scripts/tests/marketplace-members/`, `scripts/tests/resolve-plugin-candidates/`, and the Step 6.5 block as written in `scripts/tests/distribution-detection/`.
+
+**A marketplace host (#574).** A repository that holds its own `marketplace.json` and its plugins was `plugin` for every close, whatever the issue changed. With `--issue N` the candidates are narrowed to the plugins whose source directory holds a file that the commits citing `#N` changed; when they changed no plugin the verdict is `untouched`, and with no wrapper in `bin/` the distribution type is `n/a`. This turns a sync offer into a silent skip, so it happens only on positive evidence. All six conditions hold, or nothing is narrowed and the answer is the one without `--issue`. The list is closed, and a case is not narrowed by its likeness to one of these:
+
+1. `N` is a number.
+2. The `marketplace.json` that lists the candidates is `DIR`'s own (`DIR/.claude-plugin/marketplace.json`), and every candidate is a path entry.
+3. `DIR` is the top of a git working tree.
+4. `git log --grep="#N"` (the lookup of `idd-close` Step 1.6) runs and finds at least one commit.
+5. Those commits changed at least one file.
+6. When no candidate was touched: every entry of that `marketplace.json` is accounted for. None was left not judged, and every path entry is a directory in the repository. Otherwise the commits may be about the entry that is not accounted for, and the candidates stay as they were.
+
+Every changed path of every commit is read: a moved file counts at its old and its new path, and a merge commit counts with what it changed against its first parent. A plugin is touched when a changed file is inside its source directory (a directory whose name begins with the plugin's is not inside it; a plugin at the root, `"./"`, is touched by every file). When `.claude-plugin/marketplace.json` itself was changed, every candidate is kept. The lookup counts a commit that only mentions the number, and `#31` also finds `#310` (PsychQuant/issue-driven-development#348): more commits can only add touched plugins. A wrong `untouched` needs `HEAD` to lack the issue's own commits while another commit mentions the number; the `Commits read` note names the commits used.
+
+**What the scan does not find.** Only the `marketplace.json` files on the way up from the repository root are read. A marketplace kept in another place (the usual place for one that lists a plugin by `github` or `git-subdir`) is not found, and the answer is then `none`. Reading Claude Code's list of registered marketplaces is not done.
+
+**History.** Until #549 this was a jq filter, written out here and in Step 6.5, that kept string sources only (`select(type == "string")`): 37 of 37 marketplaces inspected at the time used strings, so an object source was skipped without an error. The first real one (a `git-subdir` entry) was closed with `not a distribution repo` in its audit.
 
 ### `has_binary_wrapper(repo_root) -> bool`
 
@@ -135,51 +130,6 @@ has_binary_wrapper() {
 - `github\.com/.../releases/(download|tags|latest)` — public release URLs (real-world pattern: `cacher-mcp-wrapper.sh` `asset_url=`)
 
 Empirically validated: matches all 13 PsychQuant MCP wrappers + `idd-route` CLI wrapper. Future patterns (wget, npm) covered by Extension protocol below.
-
-### `resolve_plugin_name(repo_root) -> string`
-
-Returns the **plugin `name` field** from the marketplace.json entry whose `source` resolves to `repo_root` (or a subdir of it). Required when chain target is `plugin-update <plugin-name>` — Step 6.5 calls this AFTER `is_plugin_marketplace_member` returns true. Empty output if no match (caller must check).
-
-```bash
-resolve_plugin_name() {
-  local repo_root="$1"
-  local resolved_root
-  resolved_root=$(cd "$repo_root" 2>/dev/null && pwd -P) || resolved_root="$repo_root"
-  local current="$resolved_root"
-  while :; do
-    local manifest="$current/.claude-plugin/marketplace.json"
-    if [ -f "$manifest" ]; then
-      local manifest_dir
-      manifest_dir=$(cd "$(dirname "$manifest")/.." 2>/dev/null && pwd -P) || \
-        manifest_dir=$(dirname "$(dirname "$manifest")")
-      # Iterate plugin entries with both name and source. For each, resolve source
-      # path and check if matches repo_root prefix; emit name on match.
-      local name_match
-      name_match=$(jq -r '.plugins[]? | select(.source | type == "string") | "\(.name)\t\(.source)"' \
-        "$manifest" 2>/dev/null \
-        | while IFS=$'\t' read -r pname psrc; do
-            [ -z "$pname" ] && continue
-            local plugin_dir
-            plugin_dir=$(cd "$manifest_dir/$psrc" 2>/dev/null && pwd -P) || continue
-            case "$plugin_dir/" in
-              "$resolved_root/"|"$resolved_root/"*)
-                echo "$pname"
-                break
-                ;;
-            esac
-          done | head -1)
-      [ -n "$name_match" ] && { echo "$name_match"; return 0; }
-    fi
-    [ "$current" = "$HOME" ] && break
-    [ "$current" = "/" ] && break
-    current=$(dirname "$current")
-  done
-  # No match — return empty (caller checks via [ -z "$NAME" ])
-  echo ""
-}
-```
-
-**Monorepo host case（v2, #68）**: `scripts/lib/resolve-plugin-candidates.sh` 的 `resolve_plugin_candidates <repo_root> [<cwd>]` 回**全部**匹配 plugin，依 cwd specificity 排序（plugin dir 是 cwd 祖先者最前、越深越前；path-boundary 安全 — `beta-extra` 不被 `beta` 前綴誤吃）。Caller（Step 6.5）契約：0 → silent skip（非 plugin close）；1 → proceed；N>1 attended → AskUserQuestion（top-3 + Other）；N>1 unattended → 取最 specific 候選 + audit note（non-blocking）。`resolve_plugin_name` 保留為 v1 相容 wrapper（首候選）。測試：`scripts/tests/resolve-plugin-candidates/`。
 
 ### `infer_distribution_type(repo_root, github_repo) -> string`
 
@@ -240,9 +190,9 @@ When `infer_distribution_type` returns `plugin+mcp` or `plugin+cli`, **chain BOT
 | `cli` | `/cli-tools:cli-deploy` |
 | `plugin+mcp` | `/mcp-tools:mcp-deploy` → then `/plugin-tools:plugin-update <plugin-name>` |
 | `plugin+cli` | `/cli-tools:cli-deploy` → then `/plugin-tools:plugin-update <plugin-name>` |
-| `n/a` | — silent skip, no chain |
+| `n/a` | — silent skip, no chain; the audit line is the `detected` row of the scan |
 
-**Plugin name resolution** (when `<plugin-name>` is needed): parse the matched `marketplace.json` entry — its `name` field IS the plugin name to pass to `plugin-update`.
+**Plugin name resolution** (when `<plugin-name>` is needed): the first `candidate` row of `marketplace-members.py scan`, which is the `name` field of the matched `marketplace.json` entry.
 
 ## Caller skill `--source-issue` flag
 
@@ -254,13 +204,13 @@ When sister issue lands flag support, this contract gains a v2 invocation form: 
 
 Env var `IDD_DISTRIBUTION_SYNC_PROMPT=false` silently skips Step 6.5 prompt entirely (still 1-line audit `Distribution sync prompt skipped (IDD_DISTRIBUTION_SYNC_PROMPT=false)` in closing comment for traceability).
 
-**Detection-based silent skip** (non-distribution repo) is **always-on** — env var only suppresses the prompt for distribution-detected repos.
+**Detection-based silent skip** (nothing to sync: a non-distribution repo, or a marketplace scan that could not judge) is **always-on** — env var only suppresses the prompt for distribution-detected repos.
 
 Rationale: CI / batch runs need disable to avoid AskUserQuestion blocking. Pattern-symmetric with IC_R011 `AI_LOW_BAR_ISSUE_FILING=false` rollback (see `references/ic-r011-checkpoint.md` §5).
 
 ## Extension protocol — adding distribution patterns
 
-If a user's wrapper uses unlisted keyword (e.g. `wget`, `npm install`, `brew install`):
+The marketplace half is extended in `scripts/marketplace-members.py` alone (a new source form is added to its closed list, to the table above and to `scripts/tests/marketplace-members`). For the wrapper half: if a user's wrapper uses unlisted keyword (e.g. `wget`, `npm install`, `brew install`):
 
 1. **Update the regex in TWO places** (helpers are inlined in skill, not sourced from this doc):
    - `has_binary_wrapper` regex in this contract (canonical spec)
@@ -272,7 +222,7 @@ If a user's wrapper uses unlisted keyword (e.g. `wget`, `npm install`, `brew ins
 
 ## Test fixtures (manual smoke matrix)
 
-(`scripts/tests/distribution-detection` runs `has_binary_wrapper` and `infer_distribution_type` as written here and in `idd-close` Step 6.5 — wrapper detection and the MCP/CLI name heuristic. The marketplace half below is still a manual matrix, covered by PsychQuant/issue-driven-development#62 follow-up.)
+(`scripts/tests/distribution-detection` runs `has_binary_wrapper` and `infer_distribution_type` as written here and in `idd-close` Step 6.5 — wrapper detection and the MCP/CLI name heuristic. The marketplace half is run by `scripts/tests/marketplace-members`; rows 1 and 4 below remain a manual check of real repositories.)
 
 | # | Repo | Setup | `infer_distribution_type` returns |
 |---|------|-------|-----------------------------------|
@@ -287,7 +237,8 @@ If a user's wrapper uses unlisted keyword (e.g. `wget`, `npm install`, `brew ins
 - `idd-close/SKILL.md` Step 6.5 — primary consumer of this contract
 - `che-claude-config/rules/common-release-flow.md` — complementary release-tier trigger (post-release marketplace sync)
 - `references/ic-r011-checkpoint.md` — canonical 3-option AskUserQuestion pattern that Step 6.5 conforms to
-- `references/config-protocol.md` `find_idd_config` — same walk-up convention used by `is_plugin_marketplace_member`
+- `references/config-protocol.md` `find_idd_config` — same walk-up convention used by `marketplace-members.py`
+- `scripts/marketplace-members.py` — the marketplace half (#549)
 - PsychQuant/issue-driven-development#66 — audit of `common-plugins.md` plugin-update Phase 1.5 cascade claim that D3 superset rule depends on
 - PsychQuant/issue-driven-development#62 — test infra follow-up (will eventually validate the smoke matrix above)
 

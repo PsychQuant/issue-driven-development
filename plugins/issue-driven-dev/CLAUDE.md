@@ -375,7 +375,7 @@ IDD 把 checkbox 當成**契約**，不是願望清單。`idd-implement` 會 boo
 | Gate | Check what | 防什麼失敗 | 失敗行為 |
 |------|-----------|-----------|---------|
 | Step 0 — **Structural** (v2.17.0+) | 有沒有 `- [ ]` 未勾 | Honest forgetting(忘了打勾) | 🔴 REFUSE close,不給 `--force` |
-| Step 1.6 — **Semantic** (v2.29.0+) | 打勾的 bullet 是否有對應 commit/artifact | Motivated cheating(打勾了但沒做) | 🟡 WARN + AskUserQuestion(proceed / investigate / edit) |
+| Step 1.6 — **Semantic** (v2.29.0+) | 打勾的 bullet 是否有對應 commit/artifact;點名的檔案是否由本 issue 新增後又被本 issue 刪除(#324) | Motivated cheating(打勾了但沒做);寫時為真、關時已假(清單過時) | 🟡 WARN + AskUserQuestion(proceed / investigate / edit) |
 
 兩層的差別:
 - **Structural** = audit completeness — 所有 todo 都 explicit。FALSE NEGATIVE 不可能(打了勾就是有條目)。FALSE POSITIVE 不可能(沒打勾就 refuse)。可以硬 refuse。

@@ -179,6 +179,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and its command hash is the one `idd-ci-gate.sh status` prints now. In every other case the gate runs as before.
   No path is passed from the skill. `ci_guardrail` in `close-stage.py` takes one more argument (when the run began).
 
+- **In a marketplace host, `idd-close` Step 6.5 offers a sync only for the plugins the issue's commits touched
+  (#574).** A repository that holds its own `.claude-plugin/marketplace.json` and its plugins was `plugin` for
+  every close: an issue that changed only a CLI or a test baseline was asked about a sync (unattended: recorded as
+  pending, with the command to run) although nothing had to be synced. `scripts/marketplace-members.py scan` takes
+  `--issue N` and narrows the candidates to the plugins whose source directory holds a file changed by the commits
+  citing `#N`. When they touched no plugin and there is no wrapper in `bin/`, the type is `n/a`, nothing is asked,
+  and the audit reads `no plugin touched (skipped)` with the commits that were read. A change to
+  `.claude-plugin/marketplace.json` itself keeps every plugin. The narrowing replaces a question with a silent
+  skip, so it needs positive evidence: the number is a number, the marketplace is the repository's own with path
+  entries only, the root is the top of a working tree, `git log --grep="#N"` finds at least one commit, those
+  commits changed at least one file, and, before the plugins are narrowed to none, the marketplace has no entry
+  left unaccounted for (one that was not judged, or a path that is no directory in the repository). A moved file
+  counts at both of its paths, and a merge commit with what it changed against its first parent. Otherwise the
+  answer is the one from before (`plugin`). The wrapper half is
+  unchanged. The lookup is the `--grep` of Step 1.6, without a word boundary (`#31` also finds `#310`, #348): more
+  commits can only add touched plugins.
 - **`/idd-edit --correct` protects more of the quotations of what a person said: seven labels, not three (#410).**
   A quote is a verbatim block, which a correction may not change or drop, when one of its lines holds a label of a
   closed list. The list was `Original text`, `**Original**` and `**Point `; it is now `Original text`, `**Original`
@@ -320,6 +336,139 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `GIT_COMMON_DIR` from the caller, which made a directory with a `HEAD` file pass as a git dir. A write that fails
   exits 1; Stage 4.5, `runtime-ignore.sh` and the correction archive already stop on any non-zero exit. The
   Stage 4.5 warning now says the reason is in the helper's message instead of guessing a corrupted block.
+- **Review of PR #809 (#533, #375, #494, #324, #385, #601, #549).** Seven corrections to the idd-close batch above.
+  Step 1.55 asks for the merged pull requests with a limit of 1000 (gh cuts the list at 30 before the step's own
+  filter, so thirty look-alikes in front hid the real one); a list that fills the limit without a match is reported
+  as cut, not as "no merged PR". Its baseline is the commit a successful fetch returned (`FETCH_HEAD`), not
+  `origin/<default>`; a failed fetch prints `could not fetch the default branch` and nothing is judged clean.
+  Step 1.6 checks every path an item names for added-then-deleted before the three exclusive patterns, so an item
+  that mentions tests and names a deleted file gets both warnings. `issue-labels.py type-signals` reads `## Type`
+  as a whole word (`## TypeScript compatibility` is another heading) and ends a code fence only at a run as long
+  as the one that opened it. Step 4.5 looks the declaring merged pull request up itself when nothing was handed
+  to it (`$EW_JSON` does not last into another Bash call), and writes `abandoned` only when that lookup succeeded
+  and `git log` searched a history that is not shallow; otherwise it writes nothing and says why.
+  `marketplace-members.py` treats `"plugins": null` as not judged.
+
+- **The table of `idd-close --retroactive` has a row for every step (#521).** Five steps had none (1.55, 3.5, 3.6,
+  6.3, 6.8), and the sentence above the table could be read as "a step that is not listed runs as usual" or as
+  "only the listed steps run". The table is now closed and says so. Step 1.55 (merge-completeness) is skipped with
+  the other gates; Step 3.5 (follow-up keywords in the draft) and Step 3.6 (residue of the Diagnosis) run; Step 6.3
+  (doc-sync) is skipped for the reason Step 6.5 already gave (the merge that closed the issue shipped long ago, and
+  the mode makes no commit); Step 6.8 (tree lock release) runs. Rows were also added for Steps 0.5, 1, 1.4, 5 and 7,
+  written as the mode already worked. A new suite, `close-retroactive-table`, fails when a `### Step` heading of the
+  skill has no row.
+
+- **`idd-close` Step 3.6 steps over a prepend-note whose continuation line begins with an issue reference (#365).**
+  When the reason of a `/idd-edit --prepend-note` errata ran onto a second, unquoted line that began with `#365 …`,
+  the search for the note's `---` separator took that line for a heading and stopped; the Diagnosis under the note
+  was not selected and the residue acknowledgement was skipped. In that search a heading is now one to six `#` not
+  followed by a digit or a seventh `#`. Left open on #365: the other detectors that read a comment's first line
+  (`spec-change.py ic`, `followup-ledger.py`, the Verify reading of `close-stage.py`,
+  `check-closed-without-summary.sh`, Step 0's checklist source) still do not see a comment after a prepend-note.
+
+- **`idd-close` Step 3.6 no longer calls `manifest-append.sh` with values the script rejects (#539).** After filing
+  a follow-up issue for a Diagnosis's residue, the step called the chain's manifest helper with spawned-by
+  `idd-close` and spawn-kind `residue-followup`. Neither is in the script's lists, so it exited 2 before reading
+  the manifest, and `2>/dev/null || true` hid the message behind a comment that called it a silent skip. The call
+  is removed: a residue follow-up is filed when an issue is closed, and a chain stops at verified without closing,
+  so no chain run is left to read the entry. `references/spawn-manifest.md` now says that the two lists are
+  closed, that `idd-close` does not write the manifest, and that a caller must not hide exit code 2 ("no manifest"
+  is already exit 0). A new suite, `manifest-append-callers`, checks the script's two lists and every literal call
+  in the skills.
+
+- **`idd-close` Step 4.5 no longer records an issue closed on the direct-commit path as `abandoned` (#601).** The
+  routing outcome was `abandoned` whenever the step had no pull request number, and no step of `idd-close` assigned
+  one, so every close that followed the skill as written took that branch (the suite passed the number in through
+  the environment). The outcome is now a closed table of six rows. With a pull request: `MERGED` → `merged`, `OPEN`
+  or `CLOSED` → `abandoned`, unreadable → nothing is written (unchanged). Without one: a commit on the default
+  branch of `origin` names the issue → `merged`; none does → `abandoned` (closed without a change); the default
+  branch cannot be read → nothing is written, with one line that says why. The pull request is the caller's number
+  or, without one, the merged pull request that declares the issue as Step 1.5's lookup reported it (evidence `E3`);
+  a pull request that only mentions the issue does not count. `references/agent-routing.md` shows the same rows and
+  its `gh pr view` now has `--repo`. The suite's stand-in `gh` refuses a `-q` expression that does not select the
+  field asked for and a call without `--repo` (both left by the review of PR #685).
+
+- **`idd-close` asks the repository it fetches for the default branch's name (#494).** Step 1.55 and Step 1.57 fetch
+  the default branch from `origin` but took its name from `gh repo view` of the issue's repository. With `--repo`, a
+  configuration that points elsewhere, a separate code repository or a fork, those are two repositories. A new
+  helper, `scripts/origin-repo.py`, compares `origin` with the issue's repository and prints `same`,
+  `other <host/owner/repo>` or `unknown` (it never prints the URL, which can hold a credential). Only for `other` is
+  the name read from `origin` itself (`origin-repo.py default-branch`), and the step prints one line that says which
+  repository `origin` is; `same` and `unknown` (a local path, no origin) keep `gh repo view`. A different `origin`
+  does not stop the close: an issue tracker apart from the code is a supported setup. Step 1.55 now prints
+  `could not read the default branch … close continues` when the name cannot be read, where it used to fetch with
+  an empty name; Step 1.57 reports `error` and stops, as before. Pull requests are still looked up in the issue's
+  repository.
+
+- **`idd-close` Step 1.55 checks every merged pull request that mentions the issue, not the first one (#533).** With
+  several candidates the step took the first and left the others unchecked. The first is often another issue's pull
+  request that only mentions this one (the pull request that opened a follow-up issue always does), so the check
+  reported "clean" about another branch while the issue's own pull request was not looked at. Each candidate's head
+  now goes to `check-merge-completeness.sh`; with more than one, a line gives their number and names them, and each
+  warning or could-not-verify note says which pull request it is about. No candidate is picked by its branch name
+  or a `Refs #N` line: a wrong pick would skip the check, checking all cannot. A head that is not a commit id is not
+  handed to git; the lookup then counts as failed.
+
+- **`idd-close` Step 1.55 runs: the merge-completeness check finds the merged pull request (#375).** The step's jq
+  filter had a doubled backslash before the issue number (`#\\($n)`), so jq stopped with a regex error, the lookup
+  came back empty, and the step printed "no merged PR / feature branch … direct-commit path" for an issue that had a
+  merged pull request. Since 2026-08-15 the check ran only when someone corrected the line by hand. The filter now
+  has the form `references/pr-issue-matching.md` gives, and the block reads the issue's creation time itself (it was
+  set only in a comment). The lookup has three results: found, none, and failed. When it failed (`gh` exits with an
+  error, the creation time cannot be read, or the answer is not JSON) the step prints
+  `could not look up the merged pull requests for #N … close continues` and never the "no merged PR" line. The block
+  is marked in the skill and a new suite, `close-merge-lookup`, runs it as written under bash and zsh against a
+  stand-in `gh` and a real origin and clone. What changes for a close: the check now runs on every issue with a
+  merged pull request, so its warning (commits that did not land) appears where it was silently skipped before, and
+  an orchestrated close stops on it as designed.
+
+- **`idd-close` Step 6.5 recognises a plugin that a marketplace lists by an object source, and no longer writes
+  `not a distribution repo` about an entry it did not judge (#549).** The marketplace check kept only entries whose
+  `source` is a string, so a plugin listed by `git-subdir`, `github` or `url` was dropped before it was looked at:
+  no sync was offered, the remote CI check before a release did not run, and the closing comment's audit read
+  `not a distribution repo`. The check is now one script, `scripts/marketplace-members.py`, called by the skill,
+  the reference and `scripts/lib/resolve-plugin-candidates.sh` (the same jq filter had been written out in four
+  places, and no suite ran it). An object entry is a member when its repository is the one `origin` names; the
+  plugin name is the entry's `name`. The source forms that are judged are a closed list (a path string, `github`,
+  `url`, `git-subdir`). Any other entry, a repository or an origin that cannot be read, and a `marketplace.json`
+  that is not valid JSON are "not judged": the audit then reads `not determined: …` and names each entry with
+  the reason, also when a sync is offered for another reason. Still not found: a marketplace that is not in a
+  directory above the repository, which is the usual place for one that lists a plugin by `github` or
+  `git-subdir`; the check does not read Claude Code's list of registered marketplaces.
+
+- **`/idd-close` Step 1.6 warns when a checked item names a file the issue added and then deleted (#324).** The
+  semantic check asked whether a path was touched by a commit of the issue; an add and a delete both count as
+  touched, so an item that was true when it was written passed after a later commit of the same issue removed the
+  file. A new helper, `scripts/close-final-state.py --grep <pattern>`, lists the files whose oldest change in the
+  issue's commits is an add and whose newest is a delete, with the deleting commit and, for a rename, the new path.
+  Pattern 3 warns for a path in that list, before the pure-doc exemption (which now exempts only the "not in the
+  issue's commits" warning, and is written in the pseudo-code as well as in the table); Pattern 1 warns when every
+  test file of the issue is in the list. A file the issue only deleted, or added again after deleting it, is not
+  listed, so an item whose deliverable is a removal gets no warning. A query that fails, or that is not run because the issue
+  number is not a plain number, is a warning of its own, not "nothing was deleted". Choice (c) of the warning now says how to bring the checklist up to date: post a new
+  `## Implementation Complete` with the item marked `- [-]` and the reason. An orchestrated close stops on this
+  warning as on every Step 1.6 warning. Step 1.6 also assigns `N` from `$NUMBER` now; it was read without being
+  assigned.
+
+- **`/idd-close` reads the issue type from the trusted Diagnosis, and `/idd-diagnose` reads labels and the body
+  with one table (#385).** `idd-close` branched on `type=meeting` in four places and never said where the type
+  came from; the only issue read it prescribed was the body, which the issue author can edit. After a maintainer
+  diagnosed an issue as `bug`, the author could change the body to `## Type` / `meeting`, and a later close could
+  take the meeting branch: no generic checklist gate, no `/idd-verify` pass, PR and merge-completeness gates
+  treated as not applicable. It now reads the type once for each issue, before Step 0, from the `### Type` of the
+  latest Diagnosis written by OWNER / MEMBER / COLLABORATOR (`idd_diagnosis_type`, the value `idd-plan`,
+  `idd-implement`, `idd-list` and `idd-all` already use) and prints `close type #N: TYPE=…`. Only `TYPE=meeting`
+  takes the meeting branch. A label or body that says meeting while the Diagnosis does not is reported in one line
+  and the close goes on with the generic gate; when the comments cannot be read, the close stops. **Changed
+  behaviour**: a meeting issue that was never diagnosed (a hand-written Meeting Plan only) no longer takes the
+  meeting branch; the line says that a Diagnosis recording meeting is what is missing. In `idd-diagnose` Step 1 the
+  label / body rule had three undefined inputs. `scripts/issue-labels.py type-signals --repo R --issue N` now prints
+  them as one line (`LABEL`, `BODY`, `RESOLVED`, from closed sets), using the type → label table of `resolve` read
+  the other way: `enhancement` is `feature` and `documentation` is `docs`, as a label and as a body value; a value
+  outside the table is no signal; no alias gives `meeting`; `bug` with `enhancement` is two type labels. Step 1
+  writes `### Type` by the printed `RESOLVED`, and the first word under `### Type` is one of the five types (a
+  Diagnosis that recorded `enhancement` was read as `unknown` by the gate). The body-meeting trust check of #383
+  is unchanged.
 
 - **`/idd-edit --correct` refuses a replacement whose inline formatting tags do not pair (#441).** An inline
   formatting element left open is opened again in every block after it: the maintainer measured with GitHub's

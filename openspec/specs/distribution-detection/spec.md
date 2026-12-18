@@ -1,0 +1,261 @@
+# distribution-detection Specification
+
+## Purpose
+
+How `idd-close` Step 6.5 decides whether the repository being closed ships through a plugin marketplace, under which plugin name, and what its audit says when there is nothing to sync.
+
+## Requirements
+
+### Requirement: Marketplace membership is judged from path and repository sources
+
+`idd-close` Step 6.5 SHALL decide whether the repository being closed is a plugin of a marketplace by running `scripts/marketplace-members.py scan --repo-root <root> [--cwd <dir>]`, which is the only implementation of that decision: the skill, `references/distribution-detection.md` and `scripts/lib/resolve-plugin-candidates.sh` SHALL call it and SHALL NOT carry a filter of their own over `marketplace.json`.
+
+The command SHALL read each `.claude-plugin/marketplace.json` from the repository root up to `$HOME` (or `/`), and SHALL stop at the first one that lists the repository. It SHALL NOT look for a `marketplace.json` anywhere else.
+
+An entry SHALL be judged by its `source`. Only these four forms are judged, and a form outside this list SHALL NOT be judged by its likeness to one of them:
+
+| `source` | a member when |
+| --- | --- |
+| a string (a path from the marketplace root) | the directory exists and is the repository root or lies inside it |
+| `{"source": "github", "repo": R}` with `R` an `OWNER/REPO` on github.com | `R` is the repository that `origin` names |
+| `{"source": "url", "url": U}` with `U` a git URL | `U` is the repository that `origin` names |
+| `{"source": "git-subdir", "url": U}` with `U` a git URL or the `OWNER/REPO` shorthand | `U` is the repository that `origin` names |
+
+Two repositories are the same when host and `OWNER/REPO` are equal, letter case and a trailing `.git` aside. The name of a member is the `name` of its entry. An object entry that names another repository is judged and is not a member.
+
+Every other entry is not judged: the source types `npm`, `archive` and `command`; any other or missing type; a `repo` or `url` that cannot be read as a repository; every repository entry when the `origin` of the repository cannot be read; a `source` that is neither a string nor an object; an entry that is not an object; a member with no name or with a control character in its name; and a `marketplace.json` that is not valid JSON, cannot be read, or whose `plugins` is not a list. The command SHALL print one `unjudged` row for each, with the reason, and SHALL NOT print a URL.
+
+#### Scenario: a plugin published by a git-subdir entry is closed
+
+- **WHEN** the repository being closed is listed by a `git-subdir` entry whose `url` is the repository's origin, in a `marketplace.json` above its root
+- **THEN** the distribution type is `plugin`, the plugin name is the entry's `name`, and the sync is offered
+
+##### Example: path sources
+
+- **GIVEN** a repository with its own `marketplace.json` listing `./plugins/alpha`, `./plugins/beta`, `./plugins/beta-extra` and a directory that does not exist
+- **WHEN** the scan runs from the root, from `plugins/beta` and from `plugins/beta-extra`
+- **THEN** the verdict is `member`, the candidates are the three existing plugins in manifest order, and the plugin that holds the working directory comes first
+- **AND** a repository below a marketplace directory that lists it as `./tool` is a member under that entry's name only
+- **AND** a repository with no `marketplace.json` up to `$HOME` gets the verdict `none`
+
+##### Example: object sources that name this repository
+
+| entry `source` | origin of the repository |
+| --- | --- |
+| `git-subdir`, `url` a full https URL, beside an entry for another repository | the same URL |
+| `github`, `repo` `acme/tool` | `https://github.com/acme/tool.git`; `https://github.com/Acme/Tool`; `git@github.com:acme/tool.git` |
+| `url`, `https://github.com/acme/tool` | `https://github.com/acme/tool.git` |
+| `url`, `git@github.com:acme/tool.git` | `https://github.com/acme/tool` |
+| `url`, on another host | the same URL on that host |
+| `git-subdir`, `url` the shorthand `acme/tool` | `https://github.com/acme/tool.git` |
+| `git-subdir`, `url` an https URL | `ssh://git@github.com/acme/tool.git` |
+
+- **GIVEN** a marketplace directory with the entry of the row, and the repository below it with the origin of the row
+- **WHEN** the scan runs
+- **THEN** the verdict is `member` and the only candidate is the entry's name
+
+##### Example: object sources that name another repository
+
+- **GIVEN** an entry for another repository name, another owner, the same path on another host, or a longer name that begins the same
+- **WHEN** the scan runs
+- **THEN** the verdict is `none`, there is no `unjudged` row, and the `detected` row is `not a distribution repo (skipped)`
+
+##### Example: entries that are not judged
+
+| entry | reason printed |
+| --- | --- |
+| type `npm`, `archive`, `command` | `source type <type> names no repository to compare` |
+| type `svn` | `source type svn is not a known type` |
+| an object without `source`, or with one that is not a word | `source has no type` |
+| `github` without `repo`, or with a URL in `repo` | `its repo could not be read as a repository` |
+| `url` with the shorthand, a `file://` URL; `git-subdir` with three path parts | `its url could not be read as a repository` |
+| a `github` entry, the repository has no origin or a local path as origin | `the origin of this repository could not be read` |
+| `source` is a number | `source is neither a path nor an object` |
+
+- **GIVEN** a marketplace directory whose only entry is the one of the row
+- **WHEN** the scan runs
+- **THEN** the verdict is `undetermined`, there is no candidate, the `unjudged` row gives the entry's name and the reason
+- **AND** the `detected` row is `not determined: 1 marketplace entry could not be judged (skipped)` and the `note` row names the entry
+- **AND** an entry without a name is listed as `entry <position>`, a URL with a credential in it is not printed, and a member beside an unjudged entry keeps the verdict `member` with the `note` row
+
+##### Example: a marketplace file that cannot be read
+
+- **GIVEN** a `marketplace.json` that is not valid JSON, and one whose `plugins` is an object
+- **WHEN** the scan runs
+- **THEN** the exit status is 0, the verdict is `undetermined`, and the `unjudged` row is `marketplace.json` with `not valid JSON` or `plugins is not a list`
+
+
+<!-- @trace
+source: idd-549-object-marketplace-source
+updated: 2026-12-18
+code:
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/marketplace-members.py
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/references/distribution-detection.md
+  - plugins/issue-driven-dev/scripts/lib/resolve-plugin-candidates.sh
+tests:
+  - plugins/issue-driven-dev/scripts/tests/distribution-detection/test.sh
+  - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
+-->
+
+---
+### Requirement: The scan prints one verdict and its candidates
+
+The command SHALL print exactly one `verdict` row, first: `untouched` when the candidates of a marketplace host were narrowed to none, `member` when there is at least one candidate, `undetermined` when there is none and at least one entry was not judged, `none` otherwise. It SHALL print one `candidate` row for each member, with the plugins whose directory is an ancestor of `--cwd` first, deepest first, then in manifest order.
+
+#### Scenario: several plugins in one repository
+
+- **WHEN** the repository lists three plugins by path and the working directory is inside the second
+- **THEN** the verdict is `member` and the second plugin is the first candidate
+
+##### Example: the verdict and the order of candidates
+
+- **GIVEN** a repository that lists `alpha`, `beta` and `beta-extra` by path, a repository with no marketplace, and one whose only marketplace entry is an `npm` source
+- **WHEN** the scan runs, for the first from inside `plugins/beta`
+- **THEN** each output has exactly one `verdict` row and it is the first row: `member`, `none`, `undetermined`
+- **AND** the candidates of the first are `beta`, `alpha`, `beta-extra`
+- **AND** a marketplace host whose commits citing the issue touched no plugin has the one verdict row `untouched`
+
+
+<!-- @trace
+source: idd-574-host-untouched-plugins
+updated: 2026-12-18
+code:
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/references/distribution-detection.md
+  - plugins/issue-driven-dev/scripts/marketplace-members.py
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
+-->
+
+---
+### Requirement: The audit line says when detection did not judge
+
+When Step 6.5 finds nothing to sync, the `- **Detected**:` line of the `### Distribution Sync` audit SHALL be one of these texts and no other:
+
+| text | when |
+| --- | --- |
+| `not a distribution repo (skipped)` | the scan judged every entry it found, none is this repository, and there is no wrapper in `bin/` |
+| `no plugin touched (skipped)` | a marketplace host whose commits citing the issue touched no plugin, and there is no wrapper in `bin/` |
+| `not determined: N marketplace entry/entries could not be judged (skipped)` | no entry is this repository and at least one entry was not judged |
+| `not determined: the marketplace check gave no answer (skipped)` | the scan did not run, or printed no `detected` row |
+| `not determined: a marketplace lists this repository but the plugin name could not be read (skipped)` | a candidate came back without a name |
+
+The audit SHALL NOT read `not a distribution repo` when the scan did not judge. Every `### Distribution Sync` block the step writes (nothing to sync, prompt switched off, held for remote CI, after the prompt) SHALL carry the `note` rows of the scan as bullets: `- **Marketplace entries not judged**:` with each entry and its reason whenever an entry was not judged, `- **Commits read**:` when a host's plugins were untouched, and `- **Plugins touched by the commits citing #N**:` when a host's candidates were narrowed.
+
+#### Scenario: the only entry is an npm source
+
+- **WHEN** the marketplace above the repository lists one plugin by an `npm` source
+- **THEN** no sync is offered, and the audit reads `not determined: 1 marketplace entry could not be judged (skipped)` with the entry named
+
+##### Example: the audit line of idd-close Step 6.5
+
+- **GIVEN** the Step 6.5 detection block of `idd-close` as written, a stand-in for `gh` that keeps the patched comment, and the fixture repositories of the Examples above
+- **WHEN** the block runs in bash, in `/bin/bash` 3.2 and in zsh
+- **THEN** a `git-subdir` member gives `plugin` with the entry's name and writes no audit before the prompt
+- **AND** with `IDD_DISTRIBUTION_SYNC_PROMPT=false` the audit has `- **Detected**: plugin` and the bullet for the other, unjudged entry
+- **AND** an `npm`-only marketplace gives `n/a` with `not determined: 1 marketplace entry could not be judged (skipped)`, the bullet between the Detected line and the At line, and no `not a distribution repo`
+- **AND** a repository without a marketplace gives `not a distribution repo (skipped)` and no bullet
+- **AND** a plugin root without the script gives `not determined: the marketplace check gave no answer (skipped)`
+- **AND** a `github` member with an MCP wrapper gives `plugin+mcp`, and a host with three plugins gives `plugin` with the first candidate as the name
+
+##### Example: the audit of a host close
+
+- **GIVEN** the same block and the host of the Examples above
+- **WHEN** it runs with the issue number 31, 42, 64 (from inside `plugins/beta`) and 97
+- **THEN** 31 gives `n/a` with `- **Detected**: no plugin touched (skipped)` and the `- **Commits read**:` bullet, and no `not a distribution repo`
+- **AND** 42 gives `plugin` with the name `alpha`, 64 gives `plugin` with the name `beta`, and 97, which no commit cites, gives `plugin` with the name `alpha`
+- **AND** a host with a wrapper in `bin/` and an untouched plugin gives `cli`, and with the prompt switched off its audit has `- **Detected**: cli` and the `- **Commits read**:` bullet
+- **AND** the same host with an `npm` entry besides gives `plugin+cli` with the plugin's name, and its audit has the `- **Marketplace entries not judged**:` bullet and no `Commits read`
+
+
+<!-- @trace
+source: idd-574-host-untouched-plugins
+updated: 2026-12-18
+code:
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/references/distribution-detection.md
+  - plugins/issue-driven-dev/scripts/marketplace-members.py
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
+-->
+
+---
+### Requirement: In a marketplace host only the plugins the issue touched are candidates
+
+`scripts/marketplace-members.py scan` SHALL accept `--issue N`, and `idd-close` Step 6.5 SHALL pass the number of the issue being closed. In a marketplace host the command SHALL narrow the candidates to the plugins whose source directory holds a file changed by the commits that cite `#N`. A changed file is inside a source directory when its path is that directory or below it; a path that only begins with the directory's name is not inside it. When those commits changed `.claude-plugin/marketplace.json` itself, every candidate SHALL be kept.
+
+Narrowing removes a sync offer without asking, so it SHALL happen only when all six of these hold. The list is closed; when any of them does not hold, the candidates SHALL be the ones the command prints without `--issue`, and a case SHALL NOT be narrowed by its likeness to one of these:
+
+1. `N` is a number.
+2. The `marketplace.json` that lists the candidates is the repository's own (`<root>/.claude-plugin/marketplace.json`), and every candidate is a path entry.
+3. `<root>` is the top of a git working tree.
+4. `git log --grep="#N"` runs and finds at least one commit.
+5. Those commits changed at least one file.
+6. When no candidate was touched: every entry of that `marketplace.json` is accounted for, which means that none was left not judged and every path entry is a directory in the repository.
+
+Every changed path of every commit SHALL be read: a file that a commit moved counts at its old and its new path, and a merge commit counts with what it changed against its first parent.
+
+When the conditions hold and no plugin was touched, the command SHALL print the verdict `untouched`, no `candidate` row, the `detected` row `no plugin touched (skipped)`, and a `note` row that gives the number of commits read and their short hashes. When some plugins were touched and others were not, it SHALL print the verdict `member`, the touched plugins as candidates in their usual order, and a `note` row that names them and the number of plugins listed.
+
+The wrapper half of the detection is not changed: a host with a release wrapper in `bin/` is `mcp` or `cli` when no plugin was touched.
+
+#### Scenario: an issue that changed only a CLI is closed in a marketplace host
+
+- **WHEN** the repository holds its own `marketplace.json` and two plugins, and the commits citing the issue changed only files outside both plugins
+- **THEN** no sync is offered, and the audit reads `no plugin touched (skipped)` with the commits that were read
+
+#### Scenario: no commit cites the issue
+
+- **WHEN** `git log --grep` finds no commit for the issue
+- **THEN** the distribution type is `plugin` and the sync is offered, as without `--issue`
+
+##### Example: a host whose issue touched no plugin
+
+- **GIVEN** a host with the plugins `alpha` and `beta`, two commits citing `#31` that changed `cli/main.swift`, `tests/cli-test.sh` and `tests/baseline.txt`, and one commit citing `#75` that changed `plugins/alphabet/notes.md` and `plugins/alpha.md`
+- **WHEN** the scan runs with `--issue 31` and with `--issue 75`
+- **THEN** the verdict is `untouched`, there is no candidate, the `detected` row is `no plugin touched (skipped)`
+- **AND** the `note` row is `**Commits read**: the 2 commits citing #31 (<short hashes>) changed no plugin source directory and not .claude-plugin/marketplace.json`, with `the 1 commit` for `#75`
+
+##### Example: a host whose issue touched some plugins
+
+| commits citing the issue changed | candidates | note |
+| --- | --- | --- |
+| `plugins/alpha/skills/trick.md`, `README.md` | `alpha` | `**Plugins touched by the commits citing #42**: alpha (of 2 in this marketplace)` |
+| `plugins/alpha/a.md`, `plugins/beta/b.md` | `alpha`, `beta` | none |
+| `.claude-plugin/marketplace.json` only | `alpha`, `beta` | none |
+
+- **GIVEN** the host above and a commit as in the row
+- **WHEN** the scan runs with that issue's number
+- **THEN** the verdict is `member`, and the candidates and the note are those of the row
+
+##### Example: no positive evidence keeps the answer
+
+- **GIVEN** the host above
+- **WHEN** the scan runs without `--issue`, with an issue no commit cites, with an issue whose only commit changed no file, with an empty number, and with `31 --all` as the number
+- **THEN** each time the verdict is `member` with both plugins and no note
+- **AND** a host directory that is not a git repository, a host that is a directory inside a larger working tree, a repository whose marketplace is above it, and a repository listed by a `github` entry keep their plugin when the commits citing the issue changed only other files
+- **AND** a plugin at the root of the host (`"./"`) is touched by any changed file
+- **AND** a host with one untouched plugin and one `npm` entry keeps its plugin, with the one `note` row about the entry that was not judged
+- **AND** a host with one untouched plugin and a path entry that names no directory keeps its plugin, and is narrowed as usual when the plugin was touched
+
+##### Example: every changed path of every commit is read
+
+- **GIVEN** the host above, a commit citing `#208` that moved `plugins/alpha/a.md` to `docs-a.md`, and for `#529` a merge commit that brought a change of `plugins/beta/c.md` made by a commit that does not cite the issue, followed by a commit that cites it and changed only `README.md`
+- **WHEN** the scan runs with `--issue 208` and with `--issue 529`
+- **THEN** the verdict is `member` both times, with `alpha` as the only candidate for 208 and `beta` as the only candidate for 529
+
+<!-- @trace
+source: idd-574-host-untouched-plugins
+updated: 2026-12-18
+code:
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/references/distribution-detection.md
+  - plugins/issue-driven-dev/scripts/marketplace-members.py
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
+-->

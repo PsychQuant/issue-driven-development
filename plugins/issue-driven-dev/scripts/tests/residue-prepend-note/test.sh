@@ -114,6 +114,26 @@ onto a second line that is not quoted
 OUT=$(select_diag "$(comment 2026-10-01T00:00:00Z "$MULTI")")
 assert_eq "B4 a note whose reason spills onto an unquoted line is stepped over" "$MULTI" "$OUT"
 
+# spec-example: idd-close-residue-acknowledgement / the lead line of a comment
+MULTI_REF='> ⚠️ **Edit 2026-10-04**: the wrong file was named, see
+#365 for the report and
+#366
+
+---
+
+'"$PLAIN"
+OUT=$(select_diag "$(comment 2026-10-01T00:00:00Z "$MULTI_REF")")
+assert_eq "B4b a note whose unquoted continuation lines begin with an issue reference is stepped over (#365)" "$MULTI_REF" "$OUT"
+assert_eq "B4c …and its Residue section is read" "- the retry path is still untested" "$(residue_of "$OUT")"
+SEVEN='> ⚠️ **Edit 2026-10-04**: reason
+####### seven marks are not a heading
+
+---
+
+'"$PLAIN"
+OUT=$(select_diag "$(comment 2026-10-01T00:00:00Z "$SEVEN")")
+assert_eq "B4d …so is one that begins with seven # marks, which is not a heading either" "$SEVEN" "$OUT"
+
 CRLF=$(printf '%s' "$ERRATA" | sed 's/$/\r/')
 OUT=$(select_diag "$(comment 2026-10-01T00:00:00Z "$CRLF")")
 assert_grep "B5 a prepend-noted Diagnosis with CRLF line ends is selected" "### Residue" "$OUT"
@@ -162,6 +182,13 @@ OUT=$(select_diag "$(comment 2026-10-01T00:00:00Z "> only a quote")" "$(comment 
 assert_eq "D5 quote-only, empty and blank comments select nothing and do not error" "" "$OUT"
 OUT=$(printf '%s\n' '{"createdAt":"2026-10-01T00:00:00Z","body":null}' | jq -s '{comments: .}' | jq -r -f "$TMP/prog.jq" 2>&1)
 assert_eq "D6 a null body selects nothing and does not error" "" "$OUT"
+
+NOT7='> see the earlier comment
+#12 is the related one
+
+## Diagnosis of my own setup'
+OUT=$(select_diag "$(comment 2026-10-01T00:00:00Z "$NOT7")")
+assert_eq "D7 a quote, an issue reference as prose, then a Diagnosis-like heading with no separator is not selected" "" "$OUT"
 
 echo "E. a Diagnosis that opens with its own quote (no note)"
 QUOTED_LEAD='> Source: the user report
