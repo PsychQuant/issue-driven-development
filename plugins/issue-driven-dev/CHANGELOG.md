@@ -82,11 +82,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`git clean -fx .`), and keeps it otherwise. From a working directory inside a repository that holds the archive,
   the folder directly above one, or one the guard cannot list, the hook now denies a Bash, PowerShell or Monitor
   command that holds a short flag with `x` or `X` and a git clean: a `git` program name and the word `clean`, or the
-  program name `git-clean` (with a path or `.exe`). The words are not attributed to commands. One spelling passes,
-  and only this one: the whole command is `git`, `clean`, and after them only flags from `f`, `x`, `X`, `q`, `n`,
-  `--force`, `--quiet`, `--dry-run` (`git clean -fx` as its own call). Anything before or after it — a `cd`, an
-  environment variable, `sudo`, `git -C`, a pipe, a redirection, a second command, a wrapper that adds arguments such
-  as `xargs`, `find -exec` or `env -S` — is denied, because it may add the path. Also not denied: a command without
+  program name `git-clean` (with a path or `.exe`). The words are not attributed to commands, and no spelling with
+  such a flag passes, a dry run included. A bare `git clean -fx` keeps the archive in the three layouts above, but
+  when a file in the archive's own directory is tracked git enters that directory and deletes the archive without
+  `-d` and without a path (review of PR #799, measured), and the command does not show which case it is; words
+  around the command (a `cd`, `xargs`, `find -exec`, `env -S`) may also add a path. Not denied: a command without
   such a flag (`git clean -fd`), and every `git clean` from a directory that is not near the archive. Limits of this
   rule: (a) a `git clean` that acts on a repository the working directory is not near: from such a directory
   `git -C <repository> clean -fdx`, `cd <repository> && git clean -fdx`, `--git-dir`, `--work-tree`, `GIT_DIR` and
@@ -1364,7 +1364,7 @@ the sixth, a decision that changes the diagnosis is written to both places, and 
   be determined; a missing Markdown parser is exit 8 with its own refusal reason. The archive is an ignored directory, so
   `git clean -fdx` and `git clean -fdX` delete it, and so does `-x` or `-X` with a path (`git clean -fx .`); without
   `-d` and without a path, `git clean -fx` and `-fX` keep it. Since #407 the read guard denies a `git clean` with `-x` or `-X`
-  when Claude runs it in a repository that holds the archive, except `git clean -fx` / `-fX` as the whole command; it cannot stop a person's own terminal. (This sentence said
+  when Claude runs it in a repository that holds the archive (a bare `git clean -fx` too: it deletes the archive when a file in the archive's directory is tracked); it cannot stop a person's own terminal. (This sentence said
   "`git clean -X` deletes it" until #407 corrected it.) The marker date's time zone is #406.
 
 ### Fixed (verify round 5, before release)

@@ -82,13 +82,14 @@ content (#407). With git 2.55 the archive is deleted when -x or -X comes with
 a working directory near the archive (as above), a command is refused when it
 holds — anywhere, the words not attributed to commands — a short-flag cluster
 with x or X and a git clean: a `git` program name and the word `clean`, or
-the program name `git-clean`. One spelling passes: the whole command is the
-word `git`, the word `clean`, and after them only flags from f, x, X, q, n,
---force, --quiet, --dry-run. The first round let a `git clean -fx` pass when
-no path followed the word clean; a wrapper adds the path from elsewhere
-(`… | xargs git clean -fx`, `env -S`), so anything around the command is
-refused now (round 2, coordinator decision 2026-12-18). A dry run with -d or
-a path is refused too. `git clean -fd`, and every `git clean` from a
+the program name `git-clean`. No spelling with such a flag passes. The first
+round let a `git clean -fx` pass when no path followed the word clean; a
+wrapper adds the path from elsewhere (`… | xargs git clean -fx`, `env -S`).
+The second round still let the bare `git clean -fx` pass as the whole command,
+because without -d and a path git does not enter an untracked directory; but
+when a file in the archive's directory is tracked git does enter it, and the
+archive is deleted (review of PR #799). A dry run is refused too: telling it
+from a real run means reading the flags. `git clean -fd`, and every `git clean` from a
 directory that is not near the archive, pass. Limits of this rule, the same
 list as the spec and the CHANGELOG: (a) a `git clean` that acts on a
 repository the working directory is not near: from such a directory
@@ -171,17 +172,14 @@ GIT_CLEAN_REASON = (
     "repository that holds the archive, is the folder directly above one, or "
     "cannot be listed, the guard denies every command that holds git clean (or "
     "git-clean) and a flag with x or X. The words are not attributed to "
-    "commands, so a search or a script that holds them counts too. One "
-    "spelling passes: git clean -fx (or git clean -fX) as the whole command — "
-    "nothing before git, and after clean only flags from f, x, X, q, n, "
-    "--force, --quiet, --dry-run. It removes ignored files and keeps the "
-    "archive, because without -d and without a path git does not enter the "
-    "archive directory. Run it as its own call, from the repository; no cd, "
-    "pipe, redirection, prefix or second command. To remove untracked "
-    "directories, run git clean -fd as a separate call. To see what is "
+    "commands, so a search or a script that holds them counts too. No "
+    "spelling with -x or -X passes, a dry run included: when a file in the "
+    "archive's directory is tracked, git clean -fx deletes the archive even "
+    "without -d and without a path. To remove untracked files and "
+    "directories that are not ignored, run git clean -fd. To see what is "
     "ignored, use git status --ignored. If the repository really needs "
-    "git clean -fdx, ask the user to run it in their own terminal; the "
-    "archive will be gone afterwards. If the words are only in a message, "
+    "ignored files removed, ask the user to run git clean in their own "
+    "terminal; the archive may be gone afterwards. If the words are only in a message, "
     "pass the text from a file (git commit -F, gh … --body-file)."
 )
 
@@ -439,28 +437,21 @@ def _recursive_permission_change(command, cwd, powershell=False):
 
 _GIT_NAMES = ("git", "git.exe")
 _GIT_CLEAN_NAMES = ("git-clean", "git-clean.exe")
-# the flags of the one spelling that passes: none takes a value, none is -d
-_BARE_CLEAN_FLAG = re.compile(r"-[fxXqn]+|--force|--quiet|--dry-run")
 
 
 def _git_clean_in(words):
     """One list of words holds a `git clean` that may delete the archive: a
     short-flag cluster with x or X, and a git clean — a git program name and
     the word clean, or the program name git-clean. Nothing is attributed to a
-    command. One spelling is let through, and it is the whole list: `git`,
-    `clean`, then only flags of _BARE_CLEAN_FLAG. Without -d and without a
-    path git clean does not enter the archive directory; any other word —
-    before, between or after — may be a wrapper that adds one (xargs, find
-    -exec, env -S), so it denies (#407, round 2)."""
+    command, and no spelling is let through: the bare `git clean -fx` keeps an
+    archive whose directory holds only untracked files, and deletes one whose
+    directory holds a tracked file (#407, review of PR #799)."""
     names = {os.path.basename(w).lstrip("=").casefold() for w in words}
     lowered = [w.casefold() for w in words]
     if not names & set(_GIT_CLEAN_NAMES) and not (names & set(_GIT_NAMES) and "clean" in lowered):
         return False
     clusters = [w[1:] for w in words if w.startswith("-") and not w.startswith("--")]
-    if not any("x" in c or "X" in c for c in clusters):
-        return False
-    bare = words[:2] == ["git", "clean"] and all(_BARE_CLEAN_FLAG.fullmatch(w) for w in words[2:])
-    return not bare
+    return any("x" in c or "X" in c for c in clusters)
 
 
 def _archive_deleting_git_clean(command, cwd, powershell=False):

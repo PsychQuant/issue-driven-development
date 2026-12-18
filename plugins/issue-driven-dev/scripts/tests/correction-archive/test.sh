@@ -638,6 +638,9 @@ clean_probe() { # <layout> <kept|deleted> <git clean arguments...>
     partly)  mkdir -p "$dir/.claude"; printf '{}\n' >"$dir/.claude/settings.json"
              git -C "$dir" add .claude/settings.json ;;
     ignored) printf '.claude/\n' >"$dir/.gitignore"; git -C "$dir" add .gitignore ;;
+    # a file in the archive's own directory is tracked (added by hand with -f, or before the archive was ignored)
+    inside)  mkdir -p "$dir/.claude/.idd/archive/edits"; printf 'n\n' >"$dir/.claude/.idd/archive/edits/note.txt"
+             git -C "$dir" add -f .claude/.idd/archive/edits/note.txt ;;
   esac
   git -C "$dir" add tracked && git -C "$dir" commit -q -m init || fail "clean fixture $CLEAN_N" "commit failed"
   mkdir -p "$dir/.claude/.idd/archive/edits"
@@ -677,6 +680,17 @@ for LAYOUT in partly untracked ignored; do
   clean_probe "$LAYOUT" deleted -fx .
   CLEAN_CWD=.
 done
+
+# Review of PR #799: with a tracked file in the archive's directory git enters it, and -x or -X deletes the
+# archive without -d and without a path. So no spelling with -x or -X keeps the archive for certain.
+# spec-example: correction-archive / a tracked file in the archive directory
+CLEAN_CWD=.
+clean_probe inside deleted -fx
+clean_probe inside deleted -fX
+clean_probe inside deleted -f -x
+clean_probe inside kept    -nx
+clean_probe inside kept    -fd
+clean_probe inside kept    -f
 
 # J2. The hook. clean_case <deny|allow> <label> <cwd> <command> [tool]
 clean_case() {
@@ -745,7 +759,7 @@ clean_case deny path-first "$REPO" 'git clean . -fx'
 clean_case deny x-then-cmd "$REPO" 'git clean -fx && git status'
 clean_case deny x-redirect "$REPO" 'git clean -fx 2>&1 | tail -3'
 # spec-example: correction-archive / the git clean rule applies only near the archive
-# spec-example: correction-archive / git clean with -x or -X passes only as the whole command
+# spec-example: correction-archive / git clean with -x or -X is denied whatever else it holds
 # (round 2: each of these passed while the rule looked only for -d or a word after clean)
 clean_case deny wrap-xargs "$REPO" 'echo . | xargs git clean -fx'
 clean_case deny wrap-xargs0 "$REPO" 'printf %s .claude | xargs -0 git clean -fX'
@@ -774,17 +788,20 @@ clean_case deny above      "$WORK" 'git -C repo clean -fdx'
 clean_case deny pwsh       "$REPO" 'git clean -fdx' PowerShell
 clean_case deny monitor    "$REPO" 'git clean -fdx' Monitor
 assert_output_grep "the denial says what would be lost" "only local copy" "$WORK/hook-clean-fdx.out"
-assert_output_grep "the denial names the form that keeps the archive" "git clean -fx" "$WORK/hook-clean-fdx.out"
+assert_output_grep "the denial names the form that keeps the archive" "git clean -fd" "$WORK/hook-clean-fdx.out"
+refute_output_grep "the denial no longer offers git clean -fx as a safe form" "git clean -fx (or git clean -fX) as the whole command" "$WORK/hook-clean-fdx.out"
 assert_output_grep "the denial leaves the full clean to the user" "ask the user" "$WORK/hook-clean-fdx.out"
 
+# (review of PR #799: each of these passed while the bare spelling was let through)
+clean_case deny fx          "$REPO" 'git clean -fx'
+clean_case deny fX          "$REPO" 'git clean -fX'
+clean_case deny f-x         "$REPO" 'git clean -f -x'
+clean_case deny fx-quiet    "$REPO" 'git clean -fx -q'
+clean_case deny fx-long     "$REPO" 'git clean --force -x --quiet'
+clean_case deny fx-dry      "$REPO" 'git clean -nx'
+clean_case deny x-alone     "$REPO" 'git clean -x'
 # spec-example: correction-archive / git clean forms that keep the archive are allowed
-# not denied: no -d and no path, no -x/-X, or a repository without an archive
-clean_case allow fx         "$REPO" 'git clean -fx'
-clean_case allow fX         "$REPO" 'git clean -fX'
-clean_case allow f-x        "$REPO" 'git clean -f -x'
-clean_case allow fx-quiet   "$REPO" 'git clean -fx -q'
-clean_case allow fx-long    "$REPO" 'git clean --force -x --quiet'
-clean_case allow fx-dry     "$REPO" 'git clean -nx'
+# not denied: no -x/-X, or a repository without an archive
 clean_case allow fd         "$REPO" 'git clean -fd'
 clean_case allow fd-path    "$REPO" 'git clean -fd build'
 clean_case allow f          "$REPO" 'git clean -f'
