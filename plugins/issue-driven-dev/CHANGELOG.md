@@ -81,6 +81,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The spec-change suite and a watchdog's TERM (#559, items 2, 3 and half of 8).** The suite trapped TERM to stop
+  itself when a fixture step failed in a subshell. On a machine without a `timeout` program, the TERM that
+  `run-all-tests.sh` sends at the limit then waited for the child in the foreground, and the suite was listed as
+  `FAIL(rc=1)` instead of `TIMEOUT`. A failed step now stops the suite with USR1, TERM keeps its default, and the
+  signal is sent whatever `BASH_SUBSHELL` says (bash 3.2 does not count a process substitution there). Row 49 now
+  checks, as rows 52 and 54 do, that its search fails. Test code only.
 - **Test suites under the bash 3.2 of macOS (#785, #532).** `rest-queue` did not parse (backquotes in a here-document
   inside `$(...)`), `actionability-gate` stopped at a `case` in such a here-document, and `spec-wrapper-contract`
   expanded an empty array under `set -u`, which bash before 4.4 takes for an unset variable; so did the rest scenarios
