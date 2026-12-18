@@ -75,6 +75,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - 標題含本機路徑之類的內容而被 `gh-egress.sh` 拒絕時，既有的列用 decisions 的 `retitle` 改標題。
   - 同一份報告重跑這一步不會多出列：每一筆新發現帶著它在報告裡的編號，重跑時靠它認回原本的列。對到舊留言裡開過的 issue 另外寫在一份清單。
   - 讀取、編號與算出新內容由 `scripts/followup-ledger.py` 做；IC_R011 新增稽核字串 `Already tracked: F<n> (#<issue>)` 與 `Judged not valid: F<n>`。
+- **The read guard denies a `git clean` that would delete the correction archive (#407).** The archive of
+  `/idd-edit --correct` stays where it is; it is an ignored directory, and the only local copy of the content from
+  before a correction. Checked with git 2.55 in three layouts (`.claude` partly tracked, untracked, ignored through
+  `.gitignore`): `git clean` deletes the archive when `-x` or `-X` comes with `-d` (`-fdx`, `-fdX`) or with a path
+  (`git clean -fx .`), and keeps it otherwise. From a working directory inside a repository that holds the archive,
+  the folder directly above one, or one the guard cannot list, the hook now denies a Bash, PowerShell or Monitor
+  command that holds a `git` program name, the word `clean`, a short flag with `x` or `X`, and either a short flag
+  with `d` or a word after `clean` that is not an option. The words are not attributed to commands, so
+  `git clean -fx 2>&1 | tail` and `git clean -fx && git status` are denied too, and so is a dry run (`-n`). Not
+  denied: `git clean -fx` and `git clean -fX` with nothing after the flags, `git clean -fd`, and every `git clean`
+  from a directory that is not near the archive. Limits of this rule: (a) a `git clean` that acts on a repository the
+  working directory is not near — after a `cd`, or through `git -C`, `--git-dir`, `--work-tree`, `GIT_DIR`,
+  `GIT_WORK_TREE`; (b) `git`, `clean` or a flag that is not written out — a git alias, a shell alias or function, a
+  script, a Makefile target, and limit 1 of the read guard (variables, globs, eval, …); (c) any other command that
+  deletes files (`rm -rf`, `git stash --all`, deleting the clone); (d) a person running `git clean` in their own
+  terminal, which no hook sees. The warning in `idd-edit` and in the 3.5.0 entry below said "`git clean -X` (or `-x`)
+  deletes it"; both now name the forms that delete.
 
 ### Changed
 
@@ -1299,8 +1316,11 @@ the sixth, a decision that changes the diagnosis is written to both places, and 
   case. The read guard denies a recursive `chmod`/`chown` on the archive or a directory above it, and treats `-m` as a
   message only for git, gh, hg, jj and svn.
 - `validate-target --correct` ignores `--override-user-content` and answers "unknown" (exit 1) when the gh user cannot
-  be determined; a missing Markdown parser is exit 8 with its own refusal reason. The archive is an ignored file, so
-  `git clean -X` deletes it — documented, with relocation tracked in #407; the marker date's time zone is #406.
+  be determined; a missing Markdown parser is exit 8 with its own refusal reason. The archive is an ignored directory, so
+  `git clean -fdx` and `git clean -fdX` delete it, and so does `-x` or `-X` with a path (`git clean -fx .`); without
+  `-d` and without a path, `git clean -fx` and `-fX` keep it. Since #407 the read guard denies the deleting forms when
+  Claude runs them in a repository that holds the archive; it cannot stop a person's own terminal. (This sentence said
+  "`git clean -X` deletes it" until #407 corrected it.) The marker date's time zone is #406.
 
 ### Fixed (verify round 5, before release)
 

@@ -345,7 +345,14 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-edit-helper.py" restore '<BACKUP_ID>'
 
 歸檔檔不經過 Claude 讀取（hook 會擋、檔案權限 0000）。人要看舊版時，在自己的終端機 `chmod u+r` 該檔後用編輯器開，不要透過 Claude；看完 `chmod 000` 改回，否則 `grep -r` 這類不寫出路徑的遞迴讀取會讀到它。
 
-歸檔是被 git ignore 的檔案：`git clean -X`（或 `-x`）會把它刪掉，而它是更正前內容在本機唯一能還原的一份 —— 在有歸檔的 clone 裡不要跑這兩個指令（移到更安全位置的討論在 #407）。
+歸檔是被 git ignore 的目錄，也是更正前內容在本機唯一能還原的一份。`git clean` 帶 `-x` 或 `-X` 時，在下面兩種情況會把它刪掉（git 2.55 實測，#407）。只有這兩種，不得類推：
+
+- 同時帶 `-d`：`git clean -fdx`、`git clean -fdX`（旗標分開寫、換順序都一樣）。
+- 後面接了路徑：`git clean -fx .`、`git clean -fX .claude`。
+
+不帶 `-d`、也不接路徑的 `git clean -fx` 與 `git clean -fX` 不會刪：git 不會進入歸檔所在的目錄。`git clean -fd`（沒有 `-x`、`-X`）也不會刪。
+
+read-guard hook 會擋 Claude 在有歸檔的 repo 裡執行上面兩種形式，加 `-n` 的試跑也擋。被擋時不要換寫法繞過：要清掉被 ignore 的檔案就單獨執行 `git clean -fx`，後面不接任何東西；真的需要 `git clean -fdx` 時請使用者自己在終端機執行，執行後歸檔就沒有了。hook 擋不到人在自己終端機執行的 `git clean`，在有歸檔的 clone 裡自己不要跑這兩種形式。
 
 歸檔只存在**執行 `--correct` 的那份 clone**（它的主 worktree）。同一個 repo 在別處的 clone 沒有這份歸檔，`restore` 會回報找不到；要還原就回到原本那份 clone 執行。
 

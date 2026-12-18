@@ -620,4 +620,146 @@ git -C "$TA" add -f .claude >/dev/null 2>&1
 run_in "$TA" i4 archive comment 21 --from-file "$WORK/old.md" --repo o/r
 assert_exit "archive in a repository that tracks the archive path → exit 7" 7 "$RC"
 
+# ── J. git clean (#407) ────────────────────────────────────────────────────
+echo "J. git clean"
+
+# J1. What git itself does. The archive is an ignored directory tree, so
+# `git clean` deletes it when -x or -X comes with -d or with any path
+# argument; without both, and in a dry run, it stays. Three layouts: .claude
+# partly tracked, wholly untracked, and ignored through .gitignore.
+# spec-example: correction-archive / what git clean deletes
+CLEAN_N=0
+clean_probe() { # <layout> <kept|deleted> <git clean arguments...>
+  local layout="$1" want="$2" got dir; shift 2
+  CLEAN_N=$((CLEAN_N + 1)); dir="$WORK/clean-$CLEAN_N"
+  git_fixture_init "$dir"
+  printf 'x\n' >"$dir/tracked"
+  case "$layout" in
+    partly)  mkdir -p "$dir/.claude"; printf '{}\n' >"$dir/.claude/settings.json"
+             git -C "$dir" add .claude/settings.json ;;
+    ignored) printf '.claude/\n' >"$dir/.gitignore"; git -C "$dir" add .gitignore ;;
+  esac
+  git -C "$dir" add tracked && git -C "$dir" commit -q -m init || fail "clean fixture $CLEAN_N" "commit failed"
+  mkdir -p "$dir/.claude/.idd/archive/edits"
+  printf 'old\n' >"$dir/.claude/.idd/archive/edits/a.md"
+  printf 'o/r\n' >"$dir/.claude/.idd/archive/edits/a.repo"
+  [ "$layout" = ignored ] || printf '.claude/.idd/archive/\n' >>"$dir/.git/info/exclude"
+  chmod 000 "$dir/.claude/.idd/archive/edits/a.md"
+  (cd "$dir" && git clean "$@") >/dev/null 2>&1
+  if [ -e "$dir/.claude/.idd/archive/edits/a.md" ]; then got=kept; else got=deleted; fi
+  assert_eq "git clean $* ($layout): archive $want" "$want" "$got"
+}
+for LAYOUT in partly untracked ignored; do
+  clean_probe "$LAYOUT" deleted -fdx
+  clean_probe "$LAYOUT" deleted -fdX
+  clean_probe "$LAYOUT" deleted -f -d -x
+  clean_probe "$LAYOUT" deleted -dfX
+  clean_probe "$LAYOUT" deleted -ffdx
+  clean_probe "$LAYOUT" deleted -fx .
+  clean_probe "$LAYOUT" deleted -fX .
+  clean_probe "$LAYOUT" deleted -fx .claude
+  clean_probe "$LAYOUT" deleted -fX -- .claude/.idd
+  clean_probe "$LAYOUT" deleted -fx :/
+  clean_probe "$LAYOUT" kept    -fx
+  clean_probe "$LAYOUT" kept    -fX
+  clean_probe "$LAYOUT" kept    -fd
+  clean_probe "$LAYOUT" kept    -f
+  clean_probe "$LAYOUT" kept    -ndx
+  clean_probe "$LAYOUT" kept    -fd -e nothing
+done
+
+# J2. The hook. clean_case <deny|allow> <label> <cwd> <command> [tool]
+clean_case() {
+  local json
+  json="$(python3 -c 'import json,sys; print(json.dumps({"tool_name": sys.argv[3], "cwd": sys.argv[1], "tool_input": {"command": sys.argv[2]}}))' "$3" "$4" "${5:-Bash}")"
+  if [ "$1" = deny ]; then
+    expect_deny "clean-$2" "$json"
+    assert_output_grep "clean-$2: the denial is the git clean text" "git clean" "$WORK/hook-clean-$2.out"
+  else
+    expect_allow "clean-$2" "$json"
+  fi
+}
+PLAIN="$WORK/plain"; git_fixture_init "$PLAIN"
+
+# spec-example: correction-archive / git clean with -d and -x or -X is denied near the archive
+# -x or -X together with -d, however the flags are written
+clean_case deny fdx        "$REPO" 'git clean -fdx'
+clean_case deny fdX        "$REPO" 'git clean -fdX'
+clean_case deny dfX        "$REPO" 'git clean -dfX'
+clean_case deny xdf        "$REPO" 'git clean -xdf'
+clean_case deny ffdx       "$REPO" 'git clean -ffdx'
+clean_case deny split      "$REPO" 'git clean -d -x'
+clean_case deny split3     "$REPO" 'git clean -f -d -X'
+clean_case deny split-rev  "$REPO" 'git clean -x -f -d'
+clean_case deny force-long "$REPO" 'git clean --force -d -x'
+clean_case deny no-force   "$REPO" 'git clean -dx'
+clean_case deny quoted     "$REPO" 'git clean "-fdx"'
+clean_case deny escaped    "$REPO" 'git clean -f\dx'
+clean_case deny exclude    "$REPO" "git clean -fdx -e '*.log'"
+# spec-example: correction-archive / a dry run of git clean is denied
+# a dry run and an interactive run are denied too
+clean_case deny dry        "$REPO" 'git clean -ndx'
+clean_case deny dry-long   "$REPO" 'git clean --dry-run -d -x'
+clean_case deny dry-undone "$REPO" 'git clean -n --no-dry-run -fdx'
+clean_case deny interact   "$REPO" 'git clean -idx'
+# spec-example: correction-archive / git clean is found among options, prefixes and other commands
+# options between git and clean, other program names, prefixes
+clean_case deny dash-C     "$REPO" 'git -C . clean -fdx'
+clean_case deny git-dir    "$REPO" 'git --git-dir=.git --work-tree=. clean -fdx'
+clean_case deny dash-c     "$REPO" 'git -c clean.requireForce=false clean -dx'
+clean_case deny abs-git    "$REPO" '/usr/bin/git clean -fdx'
+clean_case deny zsh-equals "$REPO" '=git clean -fdx'
+clean_case deny env        "$REPO" 'GIT_TRACE=1 git clean -fdx'
+clean_case deny env-cmd    "$REPO" 'env A=1 git clean -fdx'
+clean_case deny command    "$REPO" 'command git clean -fdx'
+clean_case deny sudo       "$REPO" 'sudo git clean -fdx'
+# several commands on one line
+clean_case deny and        "$REPO" 'git status && git clean -fdx'
+clean_case deny semi       "$REPO" 'git reset --hard; git clean -fdx; git status'
+clean_case deny glued      "$REPO" 'git status&&git clean -fdx'
+clean_case deny pipe       "$REPO" 'git clean -fdx | tail -3'
+clean_case deny subshell   "$REPO" '(git clean -fdx)'
+clean_case deny subst      "$REPO" 'echo "$(git clean -fdx)"'
+clean_case deny sh-c       "$REPO" 'sh -c "git clean -fdx"'
+clean_case deny newline    "$REPO" "$(printf 'git fetch\ngit clean -fdx')"
+clean_case deny contline   "$REPO" "$(printf 'git clean \\\n -fdx')"
+clean_case deny cd-sub     "$REPO" 'cd sub && git clean -fdx'
+clean_case deny two-cleans "$REPO" 'git clean -fd && git clean -fx'
+# spec-example: correction-archive / git clean with -x or -X and a path is denied
+# -x or -X with a word after clean that is not an option (a path)
+clean_case deny path-dot   "$REPO" 'git clean -fx .'
+clean_case deny path-X     "$REPO" 'git clean -fX .claude'
+clean_case deny path-dd    "$REPO" 'git clean -fx -- .claude/.idd'
+clean_case deny path-top   "$REPO" 'git clean -fx :/'
+clean_case deny path-first "$REPO" 'git clean . -fx'
+clean_case deny x-then-cmd "$REPO" 'git clean -fx && git status'
+clean_case deny x-redirect "$REPO" 'git clean -fx 2>&1 | tail -3'
+# spec-example: correction-archive / the git clean rule applies only near the archive
+# where: inside the repository, the folder directly above it, PowerShell and Monitor
+clean_case deny in-sub     "$REPO/sub" 'git clean -fdx'
+clean_case deny above      "$WORK" 'git -C repo clean -fdx'
+clean_case deny pwsh       "$REPO" 'git clean -fdx' PowerShell
+clean_case deny monitor    "$REPO" 'git clean -fdx' Monitor
+assert_output_grep "the denial says what would be lost" "only local copy" "$WORK/hook-clean-fdx.out"
+assert_output_grep "the denial names the form that keeps the archive" "git clean -fx" "$WORK/hook-clean-fdx.out"
+assert_output_grep "the denial leaves the full clean to the user" "ask the user" "$WORK/hook-clean-fdx.out"
+
+# spec-example: correction-archive / git clean forms that keep the archive are allowed
+# not denied: no -d and no path, no -x/-X, or a repository without an archive
+clean_case allow fx         "$REPO" 'git clean -fx'
+clean_case allow fX         "$REPO" 'git clean -fX'
+clean_case allow f-x        "$REPO" 'git clean -f -x'
+clean_case allow fx-quiet   "$REPO" 'git clean -fx -q'
+clean_case allow then-fx    "$REPO" 'git status && git clean -fX'
+clean_case allow fd         "$REPO" 'git clean -fd'
+clean_case allow fd-path    "$REPO" 'git clean -fd build'
+clean_case allow f          "$REPO" 'git clean -f'
+clean_case allow n          "$REPO" 'git clean -n'
+clean_case allow no-clean   "$REPO" 'git status -x -d'
+clean_case allow no-git     "$REPO" 'make clean -d -x'
+clean_case allow cleanup    "$REPO" 'git log -d -x --grep cleanup'
+clean_case allow plain-fdx  "$PLAIN" 'git clean -fdx'
+clean_case allow plain-path "$PLAIN" 'git clean -fx .'
+clean_case allow plain-pwsh "$PLAIN" 'git clean -fdx' PowerShell
+
 print_summary "correction-archive"

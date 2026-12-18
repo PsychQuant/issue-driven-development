@@ -75,6 +75,26 @@ targets, and it denied scripts in repositories that have no archive. The file
 ~/.cache/idd/archive-read-guard.disabled, created by a human, turns the guard
 off.
 
+A `git clean` that removes ignored files deletes the archive: the archive
+is an ignored directory tree, and it is the only local copy of the corrected
+content (#407). With git 2.55 the archive is deleted when -x or -X comes with
+-d or with any path argument (`git clean -fx .`), and kept without both. So,
+from a working directory near the archive (as above), a command is refused
+when it holds — anywhere, the words not attributed to commands — a `git`
+program name, the word `clean`, a short-flag cluster with x or X, and either
+a short-flag cluster with d, or a word after the first `clean` that does not
+start with `-`. A dry run (-n) and an interactive run (-i) are refused too:
+telling them apart means deciding which flag belongs to which command, and
+--no-dry-run undoes -n. `git clean -fx` / `-fX` alone, `git clean -fd`, and
+every `git clean` from a directory that is not near the archive pass. Limits
+of this rule, the same list as the spec and the CHANGELOG: (a) a `git clean`
+that acts on a repository the working directory is not near — after a cd, or
+through git -C, --git-dir, --work-tree, GIT_DIR, GIT_WORK_TREE; (b) `git` or
+`clean` or a flag not written out — a git alias, a shell alias or function, a
+script, a Makefile target, and limit 1 above; (c) any other command that
+deletes files (rm -rf, git stash --all, deleting the clone); (d) a person
+running git clean in their own terminal, which no hook sees.
+
 Input that is not a JSON object is allowed (a note goes to stderr): a bug in
 the caller must not block every tool call in the session, and the file mode
 still protects the archive. An error while checking a well-formed call denies
@@ -137,6 +157,26 @@ RELOCATED_REASON = (
     "directory in a separate call. If the words are only in a message, pass the "
     "text from a file (git commit -F, gh … --body-file); write file contents "
     "with the Write tool; search with the Grep tool."
+)
+
+GIT_CLEAN_REASON = (
+    "Blocked: this git clean would delete the IDD correction archive, the only "
+    "local copy of issue content from before it was corrected (#407). The "
+    "archive is an ignored directory, and git clean removes it when -x or -X "
+    "comes with -d or with a path. The guard denies a command that holds git, "
+    "clean, a flag with x or X, and either a flag with d or a word after clean "
+    "that is not an option, when the working directory is inside a repository "
+    "that holds the archive, is the folder directly above one, or cannot be "
+    "listed. A dry run (-n) is denied too, and the words are not attributed to "
+    "commands, so a pipe, a redirection or a second command after it counts. "
+    "To remove ignored files and keep the archive, run git clean -fx (or "
+    "git clean -fX) as its own call, with nothing after the flags: without -d "
+    "and without a path, git does not enter the archive directory. To remove "
+    "untracked directories, run git clean -fd as a separate call. To see what "
+    "is ignored, use git status --ignored. If the repository really needs "
+    "git clean -fdx, ask the user to run it in their own terminal; the "
+    "archive will be gone afterwards. If the words are only in a message, "
+    "pass the text from a file (git commit -F, gh … --body-file)."
 )
 
 PATH_FIELDS = {
@@ -391,6 +431,41 @@ def _recursive_permission_change(command, cwd, powershell=False):
     return any(_permission_change_in(r, cwd, powershell) for r in _variants(command, powershell))
 
 
+_GIT_NAMES = ("git", "git.exe")
+
+
+def _git_clean_in(words):
+    """One list of words holds a `git clean` that would delete the archive: a
+    git program name, the word clean, a short-flag cluster with x or X, and
+    either a short-flag cluster with d or — after the first clean — a word
+    that does not start with `-` (a path makes git clean enter ignored
+    directories, as -d does). Nothing is attributed to a command, and -n is
+    not an exemption (#407)."""
+    names = {os.path.basename(w).lstrip("=").casefold() for w in words}
+    lowered = [w.casefold() for w in words]
+    if not names & set(_GIT_NAMES) or "clean" not in lowered:
+        return False
+    clusters = [w[1:] for w in words if w.startswith("-") and not w.startswith("--")]
+    if not any("x" in c or "X" in c for c in clusters):
+        return False
+    if any("d" in c for c in clusters):
+        return True
+    return any(not w.startswith("-") for w in words[lowered.index("clean") + 1:])
+
+
+def _archive_deleting_git_clean(command, cwd, powershell=False):
+    """A `git clean` that would delete the archive, in either reading of the
+    command — and, when pwsh / powershell runs from Bash, in the PowerShell
+    reading as well — from a working directory near the archive."""
+    for reading in _variants(command, powershell):
+        lists = [_flat_words(reading, powershell)]
+        if not powershell and _runs_pwsh(reading):
+            lists.append(_flat_words(reading, True))
+        if any(_git_clean_in(words) for words in lists):
+            return _near_archive(cwd)
+    return False
+
+
 def _candidates(tool, tool_input):
     """Path-like strings of the call as written; string comparison only."""
     if tool in COMMAND_TOOLS:
@@ -497,6 +572,8 @@ def _decide(tool, tool_input, cwd):
     if command and _relocated_permission_change(command, cwd, tool == "PowerShell",
                                                 lambda: _names_archive_holder(named, cwd)):
         return RELOCATED_REASON
+    if command and _archive_deleting_git_clean(command, cwd, tool == "PowerShell"):
+        return GIT_CLEAN_REASON
     return None
 
 
