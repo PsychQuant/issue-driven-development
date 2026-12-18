@@ -894,7 +894,10 @@ options:
 # the note's `---` separator is skipped (only when that separator comes before
 # any heading — a `---` further down the Diagnosis is not the note's), and
 # blank and blockquote lines are skipped either way. Lines may end in CR: a
-# comment written in the web UI comes back with CRLF.
+# comment written in the web UI comes back with CRLF. "A heading" in that test
+# is one to six `#` not followed by a digit or a seventh `#`: an unquoted
+# continuation line of the note that begins with an issue reference (`#365 …`)
+# is prose, and used to end the search before the separator (review of PR #708).
 DIAG_BODY=$(gh issue view "$NUMBER" --repo "$GITHUB_REPO" --json comments \
   --jq 'def blank: test("^[ \t\r]*$");
         def quote: test("^ {0,3}>");
@@ -904,7 +907,7 @@ DIAG_BODY=$(gh issue view "$NUMBER" --repo "$GITHUB_REPO" --json comments \
           | if $first == null then ""
             elif ($l[$first] | quote | not) then $l[$first]
             else
-              ([range($first; $l | length) | select($l[.] | test("^ {0,3}(-{3,}[ \t\r]*$|#)"))] | first) as $stop
+              ([range($first; $l | length) | select($l[.] | test("^ {0,3}(-{3,}[ \t\r]*$|#{1,6}([^0-9#]|[ \t\r]*$))"))] | first) as $stop
               | if $stop != null and ($l[$stop] | test("^ {0,3}-"))
                 then ($l[$stop + 1:] | join("\n") | lead_line)     # past this note; another may follow
                 else ($l[$first:] | map(select((blank or quote) | not)) | first // "")

@@ -183,6 +183,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`idd-close` Step 3.6 steps over a prepend-note whose continuation line begins with an issue reference (#365).**
+  When the reason of a `/idd-edit --prepend-note` errata ran onto a second, unquoted line that began with `#365 …`,
+  the search for the note's `---` separator took that line for a heading and stopped; the Diagnosis under the note
+  was not selected and the residue acknowledgement was skipped. In that search a heading is now one to six `#` not
+  followed by a digit or a seventh `#`. Left open on #365: the other detectors that read a comment's first line
+  (`spec-change.py ic`, `followup-ledger.py`, the Verify reading of `close-stage.py`,
+  `check-closed-without-summary.sh`, Step 0's checklist source) still do not see a comment after a prepend-note.
+
 - **`idd-close` Step 3.6 no longer calls `manifest-append.sh` with values the script rejects (#539).** After filing
   a follow-up issue for a Diagnosis's residue, the step called the chain's manifest helper with spawned-by
   `idd-close` and spawn-kind `residue-followup`. Neither is in the script's lists, so it exited 2 before reading
