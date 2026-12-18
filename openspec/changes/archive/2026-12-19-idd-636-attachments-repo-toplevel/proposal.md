@@ -13,7 +13,8 @@
 
 - 在 git repo 裡，walk-up 只讀這個 repo：從工作目錄的實際路徑到 repo 的最上層。三種設定檔（`.claude/.idd/local.json`、`.claude/issue-driven-dev.local.json`、`.claude/issue-driven-dev.local.md`）都算設定。
 - repo 裡沒有設定寫 `github_repo` 時，用這個 repo 自己的 `origin`。
-- 唯一的例外：repo 裡完全沒有 IDD 設定檔，而上層的設定所在的 git repo，其 `origin` 與這個 repo 的 `origin` 是同一個 repository（同一個 repo 的另一份 clone 或 linked worktree）。這時沿用上層設定。main 上既有的行為（`.claude/worktrees/` 底下的 clone 沿用上層設定）因此不變。
+- 第一個例外：repo 裡完全沒有 IDD 設定檔，而上層的設定所在的 git repo，其 `origin` 與這個 repo 的 `origin` 是同一個 repository（同一個 repo 的另一份 clone 或 linked worktree）。這時沿用上層設定。main 上既有的行為（`.claude/worktrees/` 底下的 clone 沿用上層設定）因此不變。
+- 第二個例外：這個 repo 是 git submodule，上層設定在它的 superproject 裡而且寫了 `"submodules": "off"`（`references/config-protocol.md` 既有的選項）。這時沿用 superproject 的設定，並在 stderr 說明。
 - `origin` 由 `scripts/lib/gh_rest.py` 的 `parse_repo_url` 解析：本機路徑、路徑不是恰好兩段的 URL 都不算。主機必須是 gh 對一個不帶主機的 `OWNER/REPO` 會問的那一台（`GH_HOST`，沒設就是 `github.com`；ssh 別名先解成 HostName）。
 - 不在任何 git repo 裡時，walk-up 照舊（到 `$HOME` 或 `/`）。
 

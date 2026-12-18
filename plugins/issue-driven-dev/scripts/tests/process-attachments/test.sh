@@ -754,7 +754,7 @@ new_repo "$W/r" "https://github.com/code-owner/code.git"; cd "$W/r"
 HOME="$W/home" bash "$SCRIPT" download 10 --repo flag-owner/flag >/dev/null 2>&1
 assert_eq   "f23 --repo wins over the origin remote" "flag-owner/flag " "$(asked "$GH_STUB_LOG")"
 cd /; rm -rf "$W"
-# ── Fixtures 24-31 (#636, second part): the walk ends at the top of the git repository ──
+# ── Fixtures 24-32 (#636, second part): the walk ends at the top of the git repository ──
 # spec-example: issue-attachments / where the target comes from
 # run_in <dir> <issue> [env assignments...] -> RC; stdout/stderr in $W/out.txt, $W/err.txt
 run_in() {
@@ -853,6 +853,25 @@ git -C "$W/outer" commit -q --allow-empty -m init
 git -C "$W/outer" worktree add -q "$W/outer/.claude/worktrees/wt" -b wt >/dev/null 2>&1
 run_in "$W/outer/.claude/worktrees/wt" 30
 assert_eq   "f30b a linked worktree of the same repository takes it too" "tracker-owner/tracker " "$(asked "$GH_STUB_LOG")"
+cd /; rm -rf "$W"
+
+# f32: a git submodule. Its own origin answers (config-protocol: `submodules` defaults to `auto`), unless the
+# configuration of the superproject says `"submodules": "off"`, which keeps the superproject's routing.
+W="$(git_fixture_mktemp)" || exit 1; export GH_STUB_LOG="$W/gh.log"
+new_repo "$W/lib"; git -C "$W/lib" commit -q --allow-empty -m init
+outer_with_config
+git -C "$W/outer" -c protocol.file.allow=always submodule add -q "$W/lib" vendor/lib >/dev/null 2>&1
+git -C "$W/outer/vendor/lib" remote set-url origin "https://github.com/lib-owner/lib.git"
+run_in "$W/outer/vendor/lib" 32
+assert_eq   "f32a a submodule reads its own repository" "lib-owner/lib " "$(asked "$GH_STUB_LOG")"
+printf '{"github_repo":"outer-owner/outer","submodules":"off"}\n' > "$W/outer/.claude/.idd/local.json"
+run_in "$W/outer/vendor/lib" 32
+assert_eq   "f32b ...and the superproject's repository when its configuration says submodules off" "outer-owner/outer " "$(asked "$GH_STUB_LOG")"
+require     "f32c ...which stderr says" grep -q 'submodules' "$W/err.txt"
+# off is about submodules only: an unrelated inner clone is not routed by it
+new_repo "$W/outer/tools/inner" "https://github.com/inner-owner/inner.git"
+run_in "$W/outer/tools/inner" 32
+assert_eq   "f32d submodules off does not route an inner clone that is no submodule" "inner-owner/inner " "$(asked "$GH_STUB_LOG")"
 cd /; rm -rf "$W"
 
 # f31: --cwd is where the walk starts.
