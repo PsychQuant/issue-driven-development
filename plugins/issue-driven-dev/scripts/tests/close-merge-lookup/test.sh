@@ -129,7 +129,7 @@ for sh in $SHELLS; do
   # (d) the pull request's head holds a commit that never reached main
   prs "[{\"number\":410,\"body\":\"Refs #777\",\"createdAt\":\"2026-02-01T00:00:00Z\",\"headRefOid\":\"$HEAD_ORPHAN\"}]"
   run "$sh" 777
-  assert_grep "$sh: a head commit that never landed → the warning" "Merge-completeness: commits on the issue branch did NOT land in origin/main" "$(out)"
+  assert_grep "$sh: a head commit that never landed → the warning" "Merge-completeness: commits on the issue branch did NOT land in origin/main — PR #410:" "$(out)"
   assert_grep "$sh: ...naming the commit" "feat: b (#777)" "$(out)"
 
   # (e) the lookup itself fails: that is not "no merged PR"
@@ -146,6 +146,40 @@ for sh in $SHELLS; do
   ISSUE_FAIL=1 run "$sh" 353
   refute_grep "$sh: the issue's creation time cannot be read → not 'no merged PR'" "$NO_PR" "$(out)"
   assert_grep "$sh: ...the lookup-failed note" "could not look up the merged pull requests for #353" "$(out)"
+
+  # (#533) several merged pull requests mention the issue: every one is checked, not the first only.
+  # spec-example: idd-close-merge-completeness / every candidate is checked
+  # The first is another issue's pull request that only mentions #777 (its head landed); the second is #777's own.
+  prs "[{\"number\":520,\"body\":\"The rest is recorded in #777.\",\"createdAt\":\"2026-02-01T00:00:00Z\",\"headRefOid\":\"$HEAD_OK\"},
+        {\"number\":530,\"body\":\"Refs #777\",\"createdAt\":\"2026-02-02T00:00:00Z\",\"headRefOid\":\"$HEAD_ORPHAN\"}]"
+  run "$sh" 777
+  assert_eq   "$sh: two candidates → the helper runs once for each" 2 "$(helper_calls)"
+  assert_grep "$sh: ...for the first one's head" "--branch $HEAD_OK " "$(cat "$WORK/helper.log")"
+  assert_grep "$sh: ...and for the second one's head" "--branch $HEAD_ORPHAN " "$(cat "$WORK/helper.log")"
+  assert_grep "$sh: ...the step says how many there are and names them" "2 merged pull requests mention #777 — each one is checked: #520 #530" "$(out)"
+  assert_grep "$sh: ...the second one's commit that never landed is reported" "did NOT land in origin/main — PR #530" "$(out)"
+  refute_grep "$sh: ...and the first one, whose head landed, is not" "PR #520:" "$(out)"
+  # the other order: the unclean one first
+  prs "[{\"number\":530,\"body\":\"Refs #777\",\"createdAt\":\"2026-02-02T00:00:00Z\",\"headRefOid\":\"$HEAD_ORPHAN\"},
+        {\"number\":520,\"body\":\"The rest is recorded in #777.\",\"createdAt\":\"2026-02-01T00:00:00Z\",\"headRefOid\":\"$HEAD_OK\"}]"
+  run "$sh" 777
+  assert_eq   "$sh: the unclean one first → still both are checked" 2 "$(helper_calls)"
+  assert_grep "$sh: ...and the warning names it" "did NOT land in origin/main — PR #530" "$(out)"
+  # both clean
+  prs "[{\"number\":520,\"body\":\"see #353\",\"createdAt\":\"2026-02-01T00:00:00Z\",\"headRefOid\":\"$HEAD_OK\"},
+        {\"number\":400,\"body\":\"Refs #353\",\"createdAt\":\"2026-02-02T00:00:00Z\",\"headRefOid\":\"$HEAD_OK\"}]"
+  run "$sh" 353
+  assert_eq   "$sh: two candidates whose heads landed → both checked" 2 "$(helper_calls)"
+  refute_grep "$sh: ...and nothing is reported" "Merge-completeness:" "$(out)"
+  # one candidate: no count line
+  prs "[{\"number\":400,\"body\":\"Refs #353\",\"createdAt\":\"2026-02-01T00:00:00Z\",\"headRefOid\":\"$HEAD_OK\"}]"
+  run "$sh" 353
+  refute_grep "$sh: one candidate → no line about several" "merged pull requests mention" "$(out)"
+  # a head that is not a commit id is not handed to the helper as one
+  prs "[{\"number\":400,\"body\":\"Refs #353\",\"createdAt\":\"2026-02-01T00:00:00Z\",\"headRefOid\":\"--baseline\"}]"
+  run "$sh" 353
+  assert_eq   "$sh: a head that is not a commit id → the helper is not called" 0 "$(helper_calls)"
+  assert_grep "$sh: ...and the step says the lookup failed" "could not look up the merged pull requests for #353" "$(out)"
 
   # an issue reference that is not a number never reaches gh or git
   run "$sh" '35x'

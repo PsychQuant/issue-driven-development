@@ -183,6 +183,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`idd-close` Step 1.55 checks every merged pull request that mentions the issue, not the first one (#533).** With
+  several candidates the step took the first and left the others unchecked. The first is often another issue's pull
+  request that only mentions this one (the pull request that opened a follow-up issue always does), so the check
+  reported "clean" about another branch while the issue's own pull request was not looked at. Each candidate's head
+  now goes to `check-merge-completeness.sh`; with more than one, a line gives their number and names them, and each
+  warning or could-not-verify note says which pull request it is about. No candidate is picked by its branch name
+  or a `Refs #N` line: a wrong pick would skip the check, checking all cannot. A head that is not a commit id is not
+  handed to git; the lookup then counts as failed.
+
 - **`idd-close` Step 1.55 runs: the merge-completeness check finds the merged pull request (#375).** The step's jq
   filter had a doubled backslash before the issue number (`#\\($n)`), so jq stopped with a regex error, the lookup
   came back empty, and the step printed "no merged PR / feature branch … direct-commit path" for an issue that had a

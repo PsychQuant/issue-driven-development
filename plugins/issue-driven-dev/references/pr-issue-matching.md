@@ -84,7 +84,7 @@ MATCHED=$(printf '%s' "$MATCHED" | jq --arg t "$ISSUE_CREATED" 'map(select(.crea
 | `skills/idd-implement/SKILL.md` 入口 | 直接被呼叫時的開工前檢查 | helper | 同上 |
 | `skills/idd-diagnose/SKILL.md` Step 1 之後 | 寫進 Diagnosis 的 `### Existing work`，只報告 | helper | 診斷漏掉已有的 PR |
 | `skills/idd-close/SKILL.md` Step 1.5 | PR gate | helper（gate 語意不變：E1 與 E2 都擋） | 誤以為有未 merge 的 PR → **擋住合法的 close** |
-| `skills/idd-close/SKILL.md` Step 1.55 | branch resolution | 自帶 jq | 拿到別的 PR 的 headRefOid → merge-completeness 比對錯的 branch |
+| `skills/idd-close/SKILL.md` Step 1.55 | branch resolution | 自帶 jq；多筆命中時每一筆都檢查，不取第一筆（#533），由 `scripts/tests/close-merge-lookup` 照原文執行（#375） | 只檢查到別的 PR 的 headRefOid → 替錯的 branch 回報乾淨 |
 | `skills/idd-verify/SKILL.md` Step 0.5 | auto-detect input source | 自帶 jq | 對錯的 PR 跑 verify |
 | `skills/idd-report/SKILL.md` | 統計 | 自帶 jq | 數字偏誤 |
 | `skills/idd-list/SKILL.md` Step 3.5 | issue→PR 索引與 cluster | **私有 regex `#(\d{1,7})\b`，不符合本契約**（#368） | 跨 repo 形式與只提及都被算成「有 PR」 |
