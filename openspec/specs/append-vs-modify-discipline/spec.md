@@ -277,22 +277,32 @@ The `verbatim-preserve` category SHALL cover exactly two kinds of content: (1) b
 - **WHEN** a replacement for `## Problem` alters the `Original text` blockquote
 - **THEN** the correction SHALL be refused as `verbatim-preserve`
 
+##### Example: the seven verbatim labels
+
+Each row is a blockquote run in a section the invoking user wrote; the correction drops the run.
+
+| A line of the run holds | The run is `verbatim-preserve` | The correction |
+| --- | --- | --- |
+| `**Original text**:` | yes | refused |
+| `**Original**:` | yes | refused |
+| `**Original observation**:` | yes | refused |
+| `**Point 1**（review）：` | yes | refused |
+| `**原始需求（逐字）**：` | yes | refused |
+| `**原文（使用者回饋）**：` | yes | refused |
+| `**User clarification (verbatim)**:` | yes | refused |
+| `使用者的話（逐字）：` | yes | refused |
+| `**Quoted residue**:` | no | accepted |
+| `copied verbatim from the log:` | no | accepted |
+| `原文如下：` | no | accepted |
+
 
 <!-- @trace
-source: idd-410-verbatim-labels
+source: idd-410-fix1
 updated: 2026-12-18
 code:
-  - plugins/issue-driven-dev/skills/idd-edit/SKILL.md
-  - plugins/issue-driven-dev/references/discussions-intake.md
-  - plugins/issue-driven-dev/skills/idd-reorganize/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
-  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
-  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
   - plugins/issue-driven-dev/rules/append-vs-modify.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/in-place-correction/test.sh
-  - plugins/issue-driven-dev/scripts/tests/in-place-correction/verbatim-corpus.tsv
 -->
 
 ---

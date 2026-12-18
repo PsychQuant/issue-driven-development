@@ -101,6 +101,7 @@ QUOTE='> **Original text**:
 > — Source: a conversation'
 
 # Spec example table, row by row.
+# spec-example: in-place-correction / verbatim check outcomes
 printf '\n%s\n\nInterpretation B.\n\n' "$QUOTE" >"$WORK/r1.md"
 run_helper b1 check-correction "$WORK/body.md" "## Problem" "$WORK/r1.md"
 assert_exit "row 1: same blockquote + new paragraph → accepted" 0 "$RC"
@@ -861,6 +862,7 @@ assert_output_grep "idd-edit's gate table names the inline formatting tags" '`<s
 # ── K. verbatim labels (#410) ──────────────────────────────────────────────
 # The list is closed: seven labels, matched as text inside a line of the quote.
 # spec-example: in-place-correction / verbatim labels
+# spec-example: append-vs-modify-discipline / the seven verbatim labels
 echo "K. verbatim labels (#410)"
 # vb <label line> — a section whose quote carries that label
 vb() { printf '## Notes\n> %s\n> 「what was said」\n\nwrong\n\n## Next\nx\n' "$1" >"$WORK/vb.md"; }
@@ -923,6 +925,8 @@ for f in "$RULE" "$SKILLS/idd-edit/SKILL.md" "$SKILLS/idd-verify/SKILL.md" "$SKI
   done
   refute_output_grep "${f#"$PLUGIN/"} no longer says three labels" "three labels" "$f"
 done
+# spec-example: discussions-intake / the Provenance label line
+refute_output_grep "the template no longer writes the label on the line before the quote" '原文（opening post，verbatim blockquote）：' "$PLUGIN/references/discussions-intake.md"
 assert_output_grep "the discussion Provenance template puts its label inside the quote" '> **原文（opening post，逐字）**：' "$PLUGIN/references/discussions-intake.md"
 assert_output_grep "idd-issue writes that label line" '> **原文（opening post，逐字）**：' "$SKILLS/idd-issue/SKILL.md"
 refute_output_grep "the label is no longer written on the line before the quote" '原文（opening post，verbatim blockquote）：' "$SKILLS/idd-issue/SKILL.md"

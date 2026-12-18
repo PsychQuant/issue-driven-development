@@ -47,22 +47,21 @@ code:
 - **WHEN** the user runs `/idd-issue --from-discussion <its url>`
 - **THEN** the drafted body contains a Provenance section with the URL and a blockquote of the opening post that begins with the label line, and issue creation proceeds through the normal gates
 
+##### Example: the Provenance label line
+
+| File | Holds the line `> **原文（opening post，逐字）**：` | Holds the old line `原文（opening post，verbatim blockquote）：` outside the quote |
+| --- | --- | --- |
+| `references/discussions-intake.md` (the template) | yes | no |
+| `skills/idd-issue/SKILL.md` (the block that builds the body) | yes | no |
+
 
 <!-- @trace
-source: idd-410-verbatim-labels
+source: idd-410-fix1
 updated: 2026-12-18
 code:
-  - plugins/issue-driven-dev/skills/idd-edit/SKILL.md
-  - plugins/issue-driven-dev/references/discussions-intake.md
-  - plugins/issue-driven-dev/skills/idd-reorganize/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
-  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
-  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
   - plugins/issue-driven-dev/rules/append-vs-modify.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/in-place-correction/test.sh
-  - plugins/issue-driven-dev/scripts/tests/in-place-correction/verbatim-corpus.tsv
 -->
 
 ---

@@ -286,7 +286,7 @@ This rule defines the discipline; tooling-level enforcement is reserved for foll
 
 `/idd-edit` is the IDD plugin's existing comment-edit primitive. Per this rule's action-scoped discipline, the skill's invocation surface SHALL declare scope:
 
-- `--append` / `--prepend-note` modes: `audit-block-append` category (scope inherent in mode semantics — trailing block / leading errata marker). No additional flag required.
+- `--append` / `--prepend-note` modes: `audit-block-append` category (scope inherent in mode semantics — trailing block / leading errata marker). No additional flag required. `--append` also takes an issue body (`issue:<N>`, #347): the block goes right above the Current Status block, as a section of its own, and the rest of the body is kept byte for byte. `--prepend-note` and `--replace` do not take an issue body.
 - `--replace` mode: `bounded-section-replace` category. Invocations SHALL include `--scope whole-comment` (full-comment overwrite acknowledgment) OR `--section <heading-within-comment>` (named subsection scope).
 - `--correct` mode: `in-place-correction` category (#351). Same scope flags as `--replace`; an issue-body target (`issue:<N>`) accepts `--section` only. No `--override-user-content`.
 
