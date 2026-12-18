@@ -543,7 +543,7 @@ for rc in 1 2 3 4 7; do
   stop_case "local CI gate exits $rc" "guardrail 2 (CI)"
   assert_eq "local CI gate exits $rc: the remote checks are not read" "0" "$(calls_with '"pr", "checks"')"
 done
-# spec-example: local-ci-gate / The close stage accepts the gate's stored pass for the same commit and command (#659)
+# spec-example: local-ci-gate / stored result and what the close stage does
 stored_ci() { # commit result command-hash [ended-utc] → the file the gate leaves beside the run state; the gate now runs the command whose hash is aaa…
   python3 -c '
 import json, sys, time

@@ -299,7 +299,7 @@ subco; cfg '{"ci":{"command":"true"}}'; status; expect "status: submodule checko
 OUT=$(bash "$GATE" status --commit "$SHA" --cwd "$R" 2>"$W/err"); RC=$?; expect "status takes no --commit" 4 error
 OUT=$(bash "$GATE" nonsense --cwd "$R" 2>"$W/err"); RC=$?; expect "unknown subcommand" 4 error
 
-# spec-example: local-ci-gate / The gate stores its result beside the run state (#659)
+# spec-example: local-ci-gate / what is stored
 stored() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2],""))' "$R/.claude/.idd/state/idd-ci-gate-$SHA.json" "$1" 2>/dev/null; }
 repo; cfg '{"ci":{"command":"true"}}'; mkdir -p "$R/.claude/.idd/state"; run; expect "stored: pass" 0 pass
 [ "$(stored result)" = pass ] && [ "$(stored commit)" = "$SHA" ] && ok || bad "stored pass: result=$(stored result) commit=$(stored commit)"
