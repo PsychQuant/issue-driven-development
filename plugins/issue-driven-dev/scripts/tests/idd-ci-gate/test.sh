@@ -108,7 +108,7 @@ run; expect "config above the repository" 3 not-configured; notrun "config above
 repo; cfg '{"ci":{"command":"true"}}'; git -C "$R" worktree add -q --detach "$W/lw$n" "$SHA"
 OUT=$(bash "$GATE" run --commit "$SHA" --cwd "$W/lw$n" 2>"$W/err"); RC=$?; expect "linked worktree" 0 pass
 
-# spec-example: local-ci-gate / A submodule checkout is its own repository (#535)
+# spec-example: local-ci-gate / which root the config is read from
 subco() { # a superproject at $SUPER with a submodule checked out at $R (its .git is a file)
   n=$((n+1)); SRC="$W/src$n"; mkdir -p "$SRC"; git_fixture_init "$SRC" -b main
   printf '.claude/.idd/\n' > "$SRC/.gitignore"; echo sub > "$SRC/in-sub.txt"
