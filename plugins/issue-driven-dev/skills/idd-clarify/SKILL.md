@@ -72,7 +72,7 @@ TaskCreate(name="resolve_target", description="Step 2: target repo 解析(per co
 TaskCreate(name="read_issue_body", description="Step 3: gh issue view #N 讀 body")
 TaskCreate(name="dispatch_by_mode", description="Step 4: 依 args 走 scan mode(無 --status)或 update mode(有 --status)")
 TaskCreate(name="scan_or_update", description="Step 5: scan mode → 三類 detect + compose;update mode → grep row + patch status")
-TaskCreate(name="privacy_scrub_gate", description="每次寫到 GitHub 之前：依 rules/privacy-scrubbing.md 解析 $SCRUB_LEVEL（third-party=enforce / own-public=warn / private=light）、對要送出的全文做語意自審，一律經 scripts/gh-egress.sh … --scrub-attested 送出")
+TaskCreate(name="privacy_scrub_gate", description="每次寫到 GitHub 之前：依 rules/privacy-scrubbing.md 解析 $SCRUB_LEVEL、對全文做語意自審，一律經 gh-egress.sh --scrub-attested 送出")
 TaskCreate(name="patch_body", description="Step 6: 經 gh-egress.sh edit 寫回 annotated body；被拒就停，正文不變")
 TaskCreate(name="report_and_stop", description="Step 7: echo summary(N rows surfaced 或 row X marked Y)")
 ```
@@ -353,9 +353,8 @@ fi
 ### Step 6: PATCH body via gh-egress.sh edit
 
 ```bash
-# （#427）經 gh-egress.sh 寫回：$SCRUB_LEVEL 依 rules/privacy-scrubbing.md 解析（third-party=enforce / own-public=warn /
-# private=light），與這一行放在同一次工具呼叫；派送前先跑 LLM 隱私自審。後面不接管線：管線的結束碼是最後一個指令的，
-# wrapper 的拒絕會被當成成功。
+# （#427）經 gh-egress.sh 寫回；$SCRUB_LEVEL 依 rules/privacy-scrubbing.md 解析，與這一行同一次工具呼叫。
+# 後面不接管線：管線的結束碼是最後一個指令的，wrapper 的拒絕會被當成成功。
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$NUMBER" --repo "$GITHUB_REPO" --body "$NEW_BODY" --scrub-attested "$SCRUB_LEVEL" \
   || abort "gh-egress.sh edit 結束碼 $?：正文沒有變更（見 Failure modes）"
 ```

@@ -431,7 +431,7 @@ Gate check 通過後,用 `TaskCreate` 為 close stage 建 todo list(收到 `ORCH
 
 ```
 TaskCreate(name="read_issue_type", description="Step 0 之前 (#385): 跑〈Step 0 之前：讀 issue type〉的區塊，每張 issue 一次；印出的 close type #N: TYPE=… 決定之後走 meeting 分支或一般流程（最新受信任 Diagnosis 的 ### Type；label 與本文不決定）；Close stopped 就停下、不 close")
-TaskCreate(name="privacy_scrub_gate", description="每次寫到 GitHub 之前：依 rules/privacy-scrubbing.md 解析 $SCRUB_LEVEL（third-party=enforce / own-public=warn / private=light）、對要送出的全文做語意自審，一律經 scripts/gh-egress.sh … --scrub-attested 送出")
+TaskCreate(name="privacy_scrub_gate", description="每次寫到 GitHub 之前：依 rules/privacy-scrubbing.md 解析 $SCRUB_LEVEL、對全文做語意自審，一律經 gh-egress.sh --scrub-attested 送出")
 TaskCreate(name="check_prerequisites", description="gh issue view 確認 OPEN + git log --grep=#NNN 確認有 commit 引用")
 TaskCreate(name="check_attachments", description="確認 closing comment 即將引用的 attachment 在 .claude/.idd/attachments/issue-NNN/ 仍存在(防止使用者搬檔造成失效引用);manifest 對照 issue 當下 attachment list,新增的不重新 fetch(那是 idd-diagnose 工作)。依 rules/process-attachments.md。")
 TaskCreate(name="check_open_prs", description="Step 1.5: gh pr list 找引用 #NNN 的 open PR；若有 unmerged PR → refuse close")
