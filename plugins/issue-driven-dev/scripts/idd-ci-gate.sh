@@ -256,12 +256,25 @@ def kill_group(pgid, sig):
         return False
 
 
+# #545: SIGINT and SIGQUIT are ignored in a background job of a shell without job control, and under a parent that
+# ignores them. An ignored signal stays ignored across exec and setsid, and bash cannot trap one that was ignored
+# when it started, so a check that sends itself Ctrl-C would fail whatever the commit holds.
+RESTORED = (signal.SIGINT, signal.SIGQUIT)
+IGNORED_AT_START = [s.name for s in RESTORED if signal.getsignal(s) == signal.SIG_IGN]
+
+
+def default_signals():
+    """Runs in the child, before exec: the check starts with the default action for these signals."""
+    for s in RESTORED:
+        signal.signal(s, signal.SIG_DFL)
+
+
 def run_group(argv, checkout, log_path, timeout, env):
     """Returns the program's exit code, or None on timeout. No process of its process group outlives this call;
     a daemon that starts its own session (setsid) does."""
     with open(log_path, 'wb') as log:
-        proc = subprocess.Popen(argv, cwd=checkout, stdin=subprocess.DEVNULL,
-                                stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env=env)
+        proc = subprocess.Popen(argv, cwd=checkout, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                start_new_session=True, env=env, preexec_fn=default_signals)
     code = None
     try:
         code = proc.wait(timeout=timeout)
@@ -302,6 +315,9 @@ def write_record(path, result, sha, command, started, ended, code, checkout, log
     lines = [f'## Local CI: {result}', '', f'- **Commit**: `{sha}`',
              f'- **Command**: sha256 `{digest}` (from local config)', f'- **Started**: {started}', f'- **Ended**: {ended}',
              f'- **Exit code**: {"(timed out)" if code is None else code}']
+    if IGNORED_AT_START:
+        lines.append(f'- **Signals**: {", ".join(IGNORED_AT_START)} ignored when the gate started; '
+                     'the check ran with the default action for them')
     if result == 'pass':
         pass
     elif post_tail:

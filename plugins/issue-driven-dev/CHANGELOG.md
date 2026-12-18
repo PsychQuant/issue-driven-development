@@ -198,6 +198,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The CI gate's verdict no longer depends on how the gate was started (#545).** A shell script without job
+  control starts a background job (`gate … &`) with SIGINT and SIGQUIT ignored, and an ignored signal is inherited
+  through `exec` and `setsid`. The check then ran with both ignored, and a project whose tests send themselves
+  Ctrl-C failed whatever the commit held, with nothing in the record to say why. The gate now starts the check (and
+  the submodule step) with the default action for SIGINT and SIGQUIT. When either was ignored at the gate's start,
+  the record has one line that names them.
+
 - **The CI gate initializes the submodules of the commit it checks (#655).** The gate runs `ci.command` in a new
   detached worktree, which held no submodule content, so a repository whose build needs a submodule got `fail`
   (exit 1) before anything was built, and `/idd-all` opened no pull request for a commit that was fine. When the

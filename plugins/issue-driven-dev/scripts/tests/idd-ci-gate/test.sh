@@ -227,6 +227,19 @@ repo; cfg '{"ci":{"command":"true","timeout_seconds":true}}'; run; expect "bool 
 repo; rm -f "$W/child"; cfg "{\"ci\":{\"command\":\"(sleep 3; touch $W/child) & sleep 30\",\"timeout_seconds\":1}}"; run; expect "timeout with child" 2 timeout
 /bin/sleep 3; [ -e "$W/child" ] && bad "background child survived" || ok
 
+# spec-example: local-ci-gate / The check starts with default SIGINT and SIGQUIT (#545)
+# A shell without job control starts a background job with SIGINT and SIGQUIT ignored, and an ignored signal is
+# inherited: a check that tests its own Ctrl-C handling then fails whatever the commit holds.
+TRAPS='{"ci":{"command":"bash -c \"trap \\\"exit 0\\\" INT; kill -INT \\$\\$; exit 1\" && bash -c \"trap \\\"exit 0\\\" QUIT; kill -QUIT \\$\\$; exit 1\""}}'
+repo; cfg "$TRAPS"; run; expect "signals, gate in the foreground" 0 pass
+grep -qi 'ignored' "$(field RECORD)" && bad "foreground record speaks of ignored signals" || ok
+repo; cfg "$TRAPS"; OUT=$(trap '' INT QUIT; bash "$GATE" run --commit "$SHA" --cwd "$R" 2>"$W/err"); RC=$?; expect "signals, gate started with SIGINT and SIGQUIT ignored" 0 pass
+grep -q 'SIGINT, SIGQUIT' "$(field RECORD)" && grep -qi 'ignored' "$(field RECORD)" && ok || bad "the record does not say which signals were ignored at start: $(cat "$(field RECORD)")"
+repo; cfg "$TRAPS"; bash "$GATE" run --commit "$SHA" --cwd "$R" >"$W/bg.out" 2>"$W/err" & wait $!; RC=$?; OUT=$(cat "$W/bg.out"); expect "signals, gate as a background job" 0 pass
+repo; cfg '{"ci":{"command":"false"}}'; OUT=$(trap '' INT; bash "$GATE" run --commit "$SHA" --cwd "$R" 2>"$W/err"); RC=$?; expect "a failing check with SIGINT ignored" 1 fail
+grep -q 'SIGINT' "$(field RECORD)" && ok || bad "fail record lacks the note on SIGINT"
+grep -q 'SIGQUIT' "$(field RECORD)" && bad "fail record names SIGQUIT, which was not ignored" || ok
+
 # Records hold no output and no command by default
 repo; cfg '{"ci":{"command":"printf secret-; printf output"}}'; run; expect "pass record" 0 pass
 REC=$(field RECORD); grep -q "$SHA" "$REC" && ok || bad "record lacks commit"
