@@ -52,8 +52,12 @@ assert_exit "--correct + --override-user-content is refused with exit 2" 2 "$RC"
 assert_output_grep "refusal says --correct cannot override" "cannot override" "$WORK/a5.err"
 
 run_helper a6 parse-args issue:351 --replace --section "## Expected" --body x --reason r
-assert_exit "issue target with a mode other than --correct is refused with exit 2" 2 "$RC"
+assert_exit "issue target with --replace is refused with exit 2" 2 "$RC"
 assert_output_grep "refusal points to #347" "#347" "$WORK/a6.err"
+run_helper a6b parse-args issue:351 --append --body x --reason r
+assert_exit "issue target with --append is accepted (#347)" 0 "$RC"
+run_helper a6c parse-args issue:351 --prepend-note --reason r
+assert_exit "issue target with --prepend-note is refused with exit 2" 2 "$RC"
 
 run_helper a7 parse-args issue:abc --correct --section "## Expected" --body x --reason r
 assert_exit "non-numeric issue target is refused with exit 2" 2 "$RC"
@@ -433,7 +437,7 @@ assert_output_grep "a missing section has its own refusal reason" "section-not-f
 assert_output_grep "a declined preview cleans up and is reported" "declined" "$EDIT_SKILL"
 assert_output_grep "the preview shows the composed full text" '用 Read 工具讀 `PREVIEW=` 那一行的路徑：`--correct` **完整**顯示' "$EDIT_SKILL"
 assert_output_grep "the preview shows the diff" '用 Read 工具讀 `DIFF=` 那一行的路徑並完整顯示' "$EDIT_SKILL"
-assert_output_grep "validate-target receives the mode" 'validate_target_subcmd([num, repo, meta["override"], meta["mode"]])' "$HELPER"
+assert_output_grep "validate-target receives the mode" 'repo, meta["override"], meta["mode"]])' "$HELPER"
 
 # F5 / F9 / F10 / F12. doc contracts
 assert_output_grep "idd-comment errata routing asks with --correct, so a bot goes to errata" \

@@ -1,7 +1,7 @@
 ---
 name: idd-edit
 description: |
-  編輯既有 GitHub issue comment。支援 append/replace/prepend-note/correct 四種 mode；`--correct` 也能更正 issue 正文（`issue:<N>`，#351）。
+  編輯既有 GitHub issue comment。支援 append/replace/prepend-note/correct 四種 mode；`--correct` 也能更正 issue 正文（`issue:<N>`，#351），`--append` 也能在 issue 正文補一段（`issue:<N>`，#347）。
   必 show 原 body + preview 新 body；`--correct` 顯示後直接寫入並回報（#424），其他 mode 讓 user confirm。用 `gh api -F body=@file` 避免 backtick escape bug。
   支援 batch mode（v2.34.0+）：多個 comment 套同一段 edit（如 `comment:NNN comment:MMM --replace --body '...'`），每個 comment 仍逐一預覽。
   Use when: 補既有 comment 說明（如圖片下方解釋）；你自己寫的內容有錯（打錯字、事實錯誤、被推翻的結論都算）→ `--correct` 就地取代（舊版歸檔、AI 讀不到；別人寫的不改：comment 走 `/idd-comment --type errata`，issue 正文走 `--type correction`）。
@@ -56,10 +56,20 @@ idd-issue source.docx       # auto-trigger when source contains ≥2 findings
 
 | Mode | 動作 | 原 body | 適用 | 強制 flags |
 |------|------|--------|------|-----------|
-| `--append` | 在末尾加 `---\n**Edit YYYY-MM-DD**: {reason}\n\n{body}` | 保留 | 補充說明、不改原意（內容有錯改用 `--correct`，#351） | `--reason` |
+| `--append` | 在末尾加 `---\n**Edit YYYY-MM-DD**: {reason}\n\n{body}`；目標是 `issue:<N>` 時改插在 `## Current Status` 區塊之前（見下方〈`--append` 到 issue 正文〉） | 保留 | 補充說明、不改原意（內容有錯改用 `--correct`，#351） | `--reason` |
 | `--replace` | 完全替換 body 或指定 section | 寫入 backup 檔 | 大幅改寫（如補圖說明） | `--reason` + **`--scope whole-comment` OR `--section <heading>`**（R4 enforced）|
 | `--prepend-note` | 在最上方加 `> ⚠️ {reason}\n\n---\n\n` | 保留 | 標示「此 comment 已過時」 | `--reason` |
 | `--correct` | 就地取代確定錯誤的整則 comment 或指定 section，區段末尾加一行可見文字（`--note`）與帶 `backup-id` 的標記 | 歸檔到 correction archive（不進 git、權限 0000、hook 擋 AI 讀取） | 內容確定是錯的：使用者指出或在討論中定案，或在偵測 skill 提議時選了執行（#351、#424） | `--scope whole-comment` OR `--section <heading>`；選用 `--note`（一行、200 字內）；`issue:<N>` 只接受 `--section`；不接受 `--override-user-content` |
+
+### `--append` 到 issue 正文（#347）
+
+`/idd-edit issue:<N> --append --body-file=… --reason="…"` 在正文補一段，流程與 comment 的 `--append` 相同（備份、預覽、確認、作者閘門、egress）。差別只有位置與形狀：
+
+- **位置**：插在 `## Current Status` 區塊之前（連同它正上方的 `---`）；正文沒有 `## Current Status` 時加在結尾。`idd-update` 會從 `## Current Status` 重寫到正文結尾，加在那之後的文字下次同步就會消失（#345）。
+- **形狀**：自成一節 `## Edit YYYY-MM-DD`，其下是 `**Edit YYYY-MM-DD**: {reason}`、內文、標記 `<!-- idd:edit mode="append" target="issue-body" date="…" -->`。這個標題讓緊鄰在上方的 `### Clarity Surface` 區塊在此結束，補的文字不落在任何受管區裡。原有的內容（含 `Original text` 引文、Clarity Surface、Current Status）逐位元組不變。
+- **拒絕（`REASON=protected`，封閉列舉，只有這五種）**：內文有以 `## Current Status` 或 `### Clarity Surface` 開頭的行；內文含 HTML（`idd-update` 不重建「Current Status 上方有 HTML」的正文，加了之後狀態就不再更新）；加上去之後下方各行的解析結果會變（例如內文留下沒關的 code fence）；正文有不只一個 `## Current Status`；正文有不屬於 CRLF 的單獨 CR。
+- **備份**：使用者暫存目錄下的 `idd-edit-backup/issue-<N>-body-<unix time>.md`。
+- 回答 `### Clarity Surface` 的問題不走這裡：用 `/idd-clarify #N --status resolved=<列號>,<回答>`，回答會寫進該列的 Status 欄。
 
 ## 動作分類 (per [`#150` action-scoped modify discipline](../../rules/append-vs-modify.md))
 
@@ -109,7 +119,7 @@ Override pathway:`--override-user-content --reason="<rationale>"` 顯式同意�
 | `comment:<numeric-id>` | 直接用 GitHub comment ID（從 URL 尾部 `#issuecomment-<id>` 取） |
 | `#NNN --last` | issue #NNN 的**最後一個** comment |
 | `#NNN` | issue #NNN → 列出所有 comments 讓使用者選（AskUserQuestion） |
-| `issue:<N>` | issue #N 的**正文**（只限 `--correct --section`；其他模式見 #347） |
+| `issue:<N>` | issue #N 的**正文**（封閉列舉，只限 `--correct --section` 與 `--append` 兩種，不得類推到其他 mode；`--replace`、`--prepend-note` 不接受正文，#347）。`#NNN` 不帶 `issue:` 一律指 comment，不會落到正文 |
 
 ## Execution
 
@@ -288,7 +298,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-edit-helper.py" finish --run '<RUN>'
 
 ## 鐵律
 
-- **原 body 必 backup**：`--append`/`--replace`/`--prepend-note` 由 prepare 存到使用者暫存目錄下的 `idd-edit-backup/comment-<id>-<unix time>.md`（Step 2 印出 `BACKUP=`，run 結束後仍保留）；`--correct` 在 apply 時歸檔到 correction archive（永久、不進 git、AI 讀不到）；它的工作副本在使用者暫存目錄的 `idd-correct-*`，由 apply／discard／finish 刪除，未完成的一天後由下一次 prepare 清掉
+- **原 body 必 backup**：`--append`/`--replace`/`--prepend-note` 由 prepare 存到使用者暫存目錄下的 `idd-edit-backup/comment-<id>-<unix time>.md`（`issue:<N> --append` 是 `issue-<N>-body-<unix time>.md`）（Step 2 印出 `BACKUP=`，run 結束後仍保留）；`--correct` 在 apply 時歸檔到 correction archive（永久、不進 git、AI 讀不到）；它的工作副本在使用者暫存目錄的 `idd-correct-*`，由 apply／discard／finish 刪除，未完成的一天後由下一次 prepare 清掉
 - **Preview 必 show**：即使是 `--append` 也要 show 最終 body；`--correct` show 完直接寫入並回報（#424），其他 mode 讓使用者確認
 - **`-F body=@file` 不是 `-f body=""`**：避免 backtick escape（`gh api` 會把 heredoc 裡的 backtick escape 成 `\`）
 - **Metadata marker 不覆蓋**：每次 edit 加新 marker，保留 history

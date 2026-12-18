@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`/idd-edit issue:<N> --append` adds a section to an issue body (#347).** The issue body was a target of
+  `--correct` only, so adding a paragraph to it had no entry with a backup, a preview and a marker. `issue:<N>` now
+  takes `--append` as well (and still not `--replace` or `--prepend-note`; `#N` keeps meaning a comment). The text
+  goes right above the Current Status block, `---` included, because `idd-update` rewrites the body from that
+  heading to the end (#345); a body without `## Current Status` gets it at the end. It is a section of its own,
+  `## Edit YYYY-MM-DD`, with the reason line, the text and a marker that says `target="issue-body"`; the heading
+  ends a Clarity Surface block that stands right above, so the text is in no managed region. Everything the body
+  held stays byte for byte. Five cases are refused (`REASON=protected`): text that brings a `## Current Status` or
+  `### Clarity Surface` line, text with HTML (`idd-update` does not rebuild a body that has HTML above Current
+  Status), text after which the lines below would parse differently (an open code fence), a body with two
+  `## Current Status` headings, and a body with a lone carriage return. The backup is
+  `idd-edit-backup/issue-<N>-body-<unix time>.md`. The other half of the decision needed no code: answers to
+  Clarity Surface questions go through `/idd-clarify #N --status resolved=<row>,<answer>`, which already writes the
+  answer into the row.
+
 - **Spectra's npm command `spxa` counts as Spectra, and an attended run can install it (#742).** The spec preflight
   accepts `spectra` or `spxa` (the npm package `@kaochenlong/spxa`), and every bash block that calls Spectra takes
   `spxa` when `spectra` is not on PATH. When neither is there, `install-spectra` now says why it cannot be installed

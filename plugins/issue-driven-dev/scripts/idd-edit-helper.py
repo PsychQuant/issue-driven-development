@@ -523,10 +523,10 @@ def _parse_args(argv):
             "(mixing it with comment targets, or naming two issues, is not supported)."
         )
         return 2, None, None
-    if issue_targets and state["mode"] != "--correct":
+    if issue_targets and state["mode"] not in ("--correct", "--append"):
         err(
-            "Refuse: an issue:<N> (issue body) target is only accepted with --correct. "
-            "Other edit modes on the issue body are tracked in #347."
+            "Refuse: an issue:<N> (issue body) target is only accepted with --correct or --append "
+            "(#347). --replace and --prepend-note do not take an issue body."
         )
         return 2, None, None
     if state["mode"] == "--correct":
@@ -850,6 +850,7 @@ class _Blocks:
         self.atx, self.setext = set(), set()
         self.setext_spans = {}   # first line → (text lines…, underline) as a tuple
         self.tags = []
+        self.html_inline = False   # some inline HTML, of any name
         # Tables on, like the gh-egress scanner: without the rule a GFM table
         # followed by `---` reads as one setext heading (verify #351 round 4).
         for token in MarkdownIt("commonmark").enable("table").parse("\n".join(lines)):
@@ -863,6 +864,7 @@ class _Blocks:
                     if child.type in ("softbreak", "hardbreak"):
                         line += 1
                     elif child.type == "html_inline":
+                        self.html_inline = True
                         self.tags.extend(_tags_in(child.content, line))
             if token.type in ("fence", "code_block", "html_block"):
                 self.opaque.update(range(*token.map))
@@ -2492,8 +2494,8 @@ def prepare_subcmd(argv):
             _record(real, target, "refused", reason=result.get("REASON") or "check-failed", pick=pick)
         return rc
     kind, num = target.split(":", 1)
-    if kind != "comment":
-        err("Refuse: an issue:<N> target is only accepted with --correct")
+    if kind != "comment" and meta["mode"] != "--append":
+        err("Refuse: an issue:<N> target is only accepted with --correct or --append (#347)")
         return 2
     return _edit_prepare(real, meta, target, num, pick)
 
@@ -2511,13 +2513,19 @@ def _edit_refused(real, target, reason, pick=""):
     return 4
 
 
-def _edit_backup(num, text):
-    """A copy of the comment before the edit, kept after the run so it can be
-    put back: <temp dir>/idd-edit-backup/comment-<id>-<unix time>.md."""
+def _work_name(target):
+    """The run's folder for one target: comment-<id>, or issue-<n> (#347)."""
+    return target.replace(":", "-")
+
+
+def _edit_backup(num, text, kind="comment"):
+    """A copy of the comment or issue body before the edit, kept after the run
+    so it can be put back: <temp dir>/idd-edit-backup/comment-<id>-<unix time>.md,
+    or issue-<n>-body-<unix time>.md."""
     base = _backup_dir()
     if base is None:
         return None
-    stem = f"comment-{num}-{int(datetime.datetime.now().timestamp())}"
+    stem = f"{'comment-' + num if kind == 'comment' else 'issue-' + num + '-body'}-{int(datetime.datetime.now().timestamp())}"
     for k in range(1, 100):
         path = os.path.join(base, stem + ("" if k == 1 else f"-{k}") + ".md")
         try:
@@ -2568,7 +2576,91 @@ def _backup_ref(path):
     return os.path.join(os.path.basename(os.path.dirname(path)), os.path.basename(path))
 
 
-def _edit_compose(meta, old_text, body_path, backup, work):
+def _issue_append(old_text, block):
+    """(reason or None, new body): `block` (lines) put into an issue body right
+    above its Current Status block, or at the end when the body has none (#347).
+
+    idd-update rewrites the body from `## Current Status` (with the `---` right
+    above it) to the end, so text added below that line would be lost at the
+    next update (#345). The anchor is found the way idd-update's splice finds
+    it (scripts/lib/current_status_splice.py): the top-level ATX heading whose
+    line is `## Current Status`, read with the pinned parser. Everything that
+    was in the body stays byte for byte, above and below the new block."""
+    if "\r" in old_text.replace("\r\n", ""):
+        err("Refuse: the issue body has a carriage return that is not part of a CRLF line break, so where "
+            "Current Status begins cannot be told; nothing was changed (#347).")
+        return "protected", None
+    eol = "\r\n" if "\r\n" in old_text else "\n"
+    lines = old_text.split("\n")
+    ends_open = bool(lines) and lines[-1] == ""
+    if ends_open:
+        lines.pop()
+    plain = [l[:-1] if l.endswith("\r") else l for l in lines]
+
+    def anchors_of(rows):
+        blocks = _Blocks(rows)
+        return [i for i in sorted(blocks.atx) if blocks.headings[i] == 2 and rows[i] == _CURRENT_STATUS], blocks
+
+    for line in block:
+        if line.startswith(_CURRENT_STATUS) or line.startswith(_CLARITY_PREFIX):
+            err(f"Refuse: the text to append holds '{line}', a heading managed by "
+                f"{'idd-update' if line.startswith(_CURRENT_STATUS) else 'idd-clarify'}; nothing was changed (#347).")
+            return "protected", None
+    try:
+        anchors, blocks = anchors_of(plain)
+        added = _Blocks(block)
+    except ParserUnavailable as e:
+        err(f"ERROR: {e}; nothing was composed")
+        return "parser-unavailable", None
+    if len(anchors) > 1:
+        err("Refuse: the issue body has more than one '## Current Status' heading, so which one idd-update "
+            "owns cannot be told; nothing was changed (#347).")
+        return "protected", None
+    # HTML other than the edit markers (one-line comments, each its own block):
+    # idd-update does not rebuild a body that has HTML above Current Status,
+    # because where GitHub ends such a block cannot be told from the parse.
+    if any(i not in added.html_starts or not _is_marker(block[i]) for i in added.opaque - added.code) or added.html_inline:
+        err("Refuse: the text to append holds HTML. idd-update does not rebuild Current Status in a body that "
+            "has HTML above it, so the issue's status would stop being updated. Write the text in Markdown "
+            "and try again (#347).")
+        return "protected", None
+    if anchors:
+        m = anchors[0]
+        # the `---` idd-update writes right above the heading goes with its block
+        for rule in sorted(blocks.rules):
+            if rule < m and plain[rule].strip(" \t") == "---" and all(not plain[k].strip(" \t") for k in range(rule + 1, m)):
+                m = rule
+    else:
+        m = len(plain)
+    top = m
+    while top > 0 and not plain[top - 1].strip(" \t"):
+        top -= 1
+    head, tail = lines[:top], lines[m:]
+    new_lines = head + ([eol[:-1]] if head else []) + [l + eol[:-1] for l in block] + ([eol[:-1]] + tail if tail else [])
+    # What was composed is read again: the block must not have changed what
+    # follows it (a fence left open would swallow Current Status), and the
+    # anchor must be the one heading it was, at the line it now stands on.
+    new_plain = [l[:-1] if l.endswith("\r") else l for l in new_lines]
+    try:
+        new_anchors, new_blocks = anchors_of(new_plain)
+    except ParserUnavailable as e:
+        err(f"ERROR: {e}; nothing was composed")
+        return "parser-unavailable", None
+    shift = len(new_lines) - len(tail) - m
+    moved = [(m + k, m + k + shift) for k in range(len(tail))]
+    marker_at = [len(head) + (1 if head else 0) + i for i, l in enumerate(block) if _is_marker(l)]
+    if (new_anchors != [a + shift for a in anchors]
+            or any((o in blocks.opaque) != (n in new_blocks.opaque) or (o in blocks.headings) != (n in new_blocks.headings)
+                   or (o in blocks.rules) != (n in new_blocks.rules) for o, n in moved)
+            or any(i in new_blocks.code or i not in new_blocks.html_starts for i in marker_at)):
+        err("Refuse: with the text appended, the lines below it would no longer read as they did (the text "
+            "leaves a code block open, or ends in a line that joins the next one); nothing was changed. "
+            "Close the block and try again (#347).")
+        return "protected", None
+    return None, "\n".join(new_lines) + ("\n" if ends_open or not tail else "")
+
+
+def _edit_compose(meta, old_text, body_path, backup, work, kind="comment"):
     """(reason or None, new body) for --append / --replace / --prepend-note —
     the text the skill's Step 4 built in bash before (#351 round 9)."""
     with open(body_path, encoding="utf-8", newline="") as fh:
@@ -2576,6 +2668,21 @@ def _edit_compose(meta, old_text, body_path, backup, work):
     mode, reason = meta["mode"], meta["reason"]
     today = datetime.date.today().isoformat()   # local date, as `date +%Y-%m-%d`
     old = old_text.rstrip("\n")                  # as $(cat file) read it
+    if kind == "issue":
+        # An issue body takes --append only, and the text goes above Current
+        # Status under a heading of its own: the heading ends a Clarity Surface
+        # block that stands right above, so the text is in no managed region.
+        rc, marker = _audit_marker(["edit", "mode=append", "target=issue-body"])
+        if rc != 0:
+            return "check-failed", None
+        block = [f"## Edit {today}", "", f"**Edit {today}**: {reason}", ""]
+        block += body_input.replace("\r\n", "\n").replace("\r", "\n").strip("\n").split("\n") + ["", marker]
+        if meta["override"] == "true":
+            rc, override = _audit_marker(["override", "mode=append", f"reason={reason}"])
+            if rc != 0:
+                return "check-failed", None
+            block += ["", override]
+        return _issue_append(old_text, block)
     if mode == "--append":
         rc, marker = _audit_marker(["edit", "mode=append"])
         text = f"{old}\n\n---\n\n**Edit {today}**: {reason}\n\n{body_input}\n\n{marker}"
@@ -2611,18 +2718,19 @@ def _edit_compose(meta, old_text, body_path, backup, work):
 
 def _edit_prepare(real, meta, target, num, pick=""):
     repo = meta["repo"]
-    rc = validate_target_subcmd([num, repo, meta["override"], meta["mode"]])
+    kind = target.split(":", 1)[0]
+    rc = validate_target_subcmd([num if kind == "comment" else f"issue:{num}", repo, meta["override"], meta["mode"]])
     if rc == 4:
         return _edit_refused(real, target, "R5", pick)
     if rc != 0:
         return _edit_refused(real, target, "author-unknown" if rc == 1 else "check-failed", pick)
-    work = os.path.join(real, f"comment-{num}")
+    work = os.path.join(real, _work_name(target))
     # the target has no record yet: a copy here is from a PICK attempt whose
     # read failed and was not recorded (round 11)
     shutil.rmtree(work, ignore_errors=True)
     os.mkdir(work, 0o700)
     old = os.path.join(work, "old.md")
-    if not _fetch_body(_endpoint("comment", num, repo), old):
+    if not _fetch_body(_endpoint(kind, num, repo), old):
         err(f"✗ cannot read {target} — nothing changed")
         return _edit_refused(real, target, "fetch-failed", pick)
     ok, mentions = _existing_mentions(old)
@@ -2630,11 +2738,11 @@ def _edit_prepare(real, meta, target, num, pick=""):
         return _edit_refused(real, target, "egress", pick)
     with open(old, encoding="utf-8", newline="") as fh:
         old_text = fh.read()
-    backup = _edit_backup(num, old_text)
+    backup = _edit_backup(num, old_text, kind)
     if backup is None:
         err(f"✗ cannot write the backup of {target} — nothing changed")
         return _edit_refused(real, target, "stage-failed", pick)
-    reason, new_text = _edit_compose(meta, old_text, os.path.join(real, "body.md"), backup, work)
+    reason, new_text = _edit_compose(meta, old_text, os.path.join(real, "body.md"), backup, work, kind)
     if reason:
         return _edit_refused(real, target, reason, pick)
     new = os.path.join(work, "new.md")
@@ -2684,7 +2792,7 @@ def apply_subcmd(argv):
     if not last or last["outcome"] != "prepared":
         err(f"ERROR: {target} has no prepared edit in this run")
         return 2
-    folder = last.get("work") or os.path.join(real, f"comment-{target.split(':', 1)[1]}")
+    folder = last.get("work") or os.path.join(real, _work_name(target))
     bodies = [os.path.join(folder, n) for n in (("preview.md", "backup.md") if last.get("work") else ("new.md", "old.md"))]
     present = [b for b in bodies if os.path.isfile(b)]   # one missing must not skip the check (round 15)
     if present and _floor(attested, *present) != attested:
@@ -2730,8 +2838,8 @@ def apply_subcmd(argv):
 
 
 def _edit_apply(real, meta, target, stage):
-    num = target.split(":", 1)[1]
-    work = os.path.join(real, f"comment-{num}")
+    kind, num = target.split(":", 1)
+    work = os.path.join(real, _work_name(target))
     with open(os.path.join(work, "state.json"), encoding="utf-8") as fh:
         st = json.load(fh)
     new = os.path.join(work, "new.md")
@@ -2741,10 +2849,10 @@ def _edit_apply(real, meta, target, stage):
     # What prepare checked, checked again right before the write, as --correct
     # does: the author gate, then the target itself — an edit made after the
     # preview would otherwise be overwritten with the old text (round 9).
-    rc = validate_target_subcmd([num, meta["repo"], meta["override"], meta["mode"]])
+    rc = validate_target_subcmd([num if kind == "comment" else f"issue:{num}", meta["repo"], meta["override"], meta["mode"]])
     if rc != 0:
         return _edit_refused(real, target, "R5" if rc == 4 else ("author-unknown" if rc == 1 else "check-failed"))
-    endpoint = _endpoint("comment", num, meta["repo"])
+    endpoint = _endpoint(kind, num, meta["repo"])
     current = os.path.join(work, "current.md")
     if not _fetch_body(endpoint, current):
         err(f"✗ cannot re-read {target} — nothing written")
@@ -2755,8 +2863,8 @@ def _edit_apply(real, meta, target, stage):
     tier = meta["scrub"]
     print(f"SCRUB={tier}")   # the tier the write goes out at
     stage["writing"] = True
-    rc = _egress(["edit-comment", num, "--repo", meta["repo"], "--body-file", new,
-                  "--scrub-attested", tier] + _mention_args(st["mentions"]))
+    args = ["--repo", meta["repo"], "--body-file", new, "--scrub-attested", tier] + _mention_args(st["mentions"])
+    rc = _egress(["edit-comment", num] + args) if kind == "comment" else _egress(["edit", num] + args)
     if rc >= 10:
         # wrapper refusal band (#227): its own bucket, warn-continue (#273).
         # The run's exit is idd-edit's own space (any refusal = 4); the band
@@ -2811,7 +2919,7 @@ def discard_subcmd(argv):
         if work:
             shutil.rmtree(work, ignore_errors=True)
     else:
-        shutil.rmtree(os.path.join(real, f"comment-{target.split(':', 1)[1]}"), ignore_errors=True)
+        shutil.rmtree(os.path.join(real, _work_name(target)), ignore_errors=True)
     _record(real, target, "declined")
     print("RESULT=declined")
     return 0

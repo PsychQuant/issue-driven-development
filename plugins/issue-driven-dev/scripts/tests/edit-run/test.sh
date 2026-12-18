@@ -849,6 +849,171 @@ assert_output_grep "and prepare says which tag" "<s>" "$WORK/a15ap.err"
 h a15af finish --run "$RUN"
 assert_exit "and the run exits 4" 4 "$RC"
 
+echo "A16. --append on an issue body (#347)"
+# spec-example: append-vs-modify-discipline / --append on an issue body
+# mkissue <n> <login> <assoc> <body>
+mkissue() {
+  python3 - "$FAKE_GH_STORE/issue-$1.json" "$2" "$3" "$4" "$1" <<'PYI'
+import json, sys
+path, login, assoc, body, n = sys.argv[1:]
+json.dump({"body": body, "user": {"login": login}, "author_association": assoc,
+           "html_url": f"https://github.com/o/r/issues/{n}"}, open(path, "w"))
+PYI
+}
+issue_body() { python3 -c 'import json,sys;sys.stdout.write(json.load(open(sys.argv[1]))["body"])' "$FAKE_GH_STORE/issue-$1.json"; }
+ISSUE_BODY='## Problem
+
+> **Original text**:
+> 「what was said」
+
+It is slow.
+
+### Clarity Surface(idd-clarify run 2026-12-01T00:00:00Z)
+
+| Type | Source | Question for you | Status |
+|---|---|---|---|
+| ambiguity | "slow" | How slow? | surfaced |
+
+---
+
+## Current Status
+
+**Phase**: diagnosed
+
+### Key Decisions
+- a decision'
+printf 'Measured on the staging host: 40 s for 10k rows.\n' >"$WORK/addendum.md"
+mkissue 60 kiki830621 MEMBER "$ISSUE_BODY"
+start a16a issue:60 --append --body-file "$WORK/addendum.md" --reason "add the measurement"
+assert_eq "run-start takes issue:<N> with --append" "issue:60" "$(val TARGET "$WORK/a16a.out")"
+h a16ap prepare --run "$RUN" --target issue:60
+assert_exit "prepare succeeds" 0 "$RC"
+A16B="$(val BACKUP "$WORK/a16ap.out")"
+assert_eq "the backup holds the old body exactly" "$ISSUE_BODY" "$(cat "$A16B")"
+assert_grep "the backup is named after the issue body" "idd-edit-backup/issue-60-body-" "$A16B"
+h a16aa apply --run "$RUN" --target issue:60 --scrub-attested "$SCRUB"
+assert_exit "apply succeeds" 0 "$RC"
+assert_eq "it reports edited" "edited" "$(val RESULT "$WORK/a16aa.out")"
+h a16af finish --run "$RUN"
+assert_exit "the run exits 0" 0 "$RC"
+issue_body 60 >"$WORK/a16-after.md"
+# where the text went: after the Clarity Surface table, under a heading of its own, above the --- of Current Status
+python3 - "$WORK/a16-after.md" >"$WORK/a16-shape.out" <<'PYI'
+import sys
+lines = open(sys.argv[1], encoding="utf-8").read().split("\n")
+at = {name: next((i for i, l in enumerate(lines) if l.startswith(start)), -1) for name, start in (
+    ("clarity", "### Clarity Surface"), ("row", "| ambiguity"), ("edit", "## Edit "), ("reason", "**Edit "),
+    ("text", "Measured on the staging host"), ("marker", '<!-- idd:edit mode="append"'), ("status", "## Current Status"))}
+order = ["clarity", "row", "edit", "reason", "text", "marker", "status"]
+print("order ok" if all(at[a] != -1 and at[a] < at[b] for a, b in zip(order, order[1:])) else f"order wrong: {at}")
+print("rule kept" if lines[at["status"] - 2] == "---" and lines[at["marker"] + 2] == "---" else "rule moved")
+print("one status" if sum(l == "## Current Status" for l in lines) == 1 else "status repeated")
+PYI
+assert_output_grep "the text sits below Clarity Surface, under its own heading, above Current Status" "order ok" "$WORK/a16-shape.out"
+assert_output_grep "the --- above Current Status is still right above it, after the marker" "rule kept" "$WORK/a16-shape.out"
+assert_output_grep "the marker says the target is the issue body" 'target="issue-body"' "$WORK/a16-after.md"
+assert_output_grep "the reason line is the one comments get" "**: add the measurement" "$WORK/a16-after.md"
+# everything that was there is still there, byte for byte, on both sides of the insertion
+python3 - "$A16B" "$WORK/a16-after.md" >"$WORK/a16-kept.out" <<'PYI'
+import sys
+old, new = (open(p, encoding="utf-8").read() for p in sys.argv[1:])
+cut = old.index("\n---\n\n## Current Status")
+print("kept" if new.startswith(old[:cut].rstrip("\n") + "\n\n## Edit ") and new.endswith(old[cut:]) else "changed")
+PYI
+assert_output_grep "the text above and the Current Status block below are unchanged" "kept" "$WORK/a16-kept.out"
+# idd-update's splice still replaces Current Status and leaves the appended text alone
+NEW_STATUS='---
+
+## Current Status
+
+**Phase**: implemented'
+IDD_NEW_STATUS="$NEW_STATUS" python3 "$PLUGIN/scripts/lib/current_status_splice.py" <"$WORK/a16-after.md" >"$WORK/a16-spliced.md" 2>"$WORK/a16-splice.err"
+assert_exit "idd-update's splice accepts the body" 0 "$?"
+assert_output_grep "the appended text survives the Current Status rebuild" "Measured on the staging host" "$WORK/a16-spliced.md"
+assert_output_grep "and the status was rebuilt" "**Phase**: implemented" "$WORK/a16-spliced.md"
+refute_output_grep "the old status is gone" "**Phase**: diagnosed" "$WORK/a16-spliced.md"
+# idd-clarify's block (its own awk) ends before the appended heading
+awk '/^### Clarity Surface/{flag=1; print; next} flag && /^(#|##|###) /{flag=0} flag' "$WORK/a16-after.md" >"$WORK/a16-clarity.md"
+refute_output_grep "the appended text is outside the Clarity Surface block" "Measured on the staging host" "$WORK/a16-clarity.md"
+assert_output_grep "the block still holds its row" "| ambiguity" "$WORK/a16-clarity.md"
+# a second append goes below the first
+printf 'Second note.\n' >"$WORK/addendum2.md"
+start a16b issue:60 --append --body-file "$WORK/addendum2.md" --reason "more"
+h a16bp prepare --run "$RUN" --target issue:60
+h a16ba apply --run "$RUN" --target issue:60 --scrub-attested "$SCRUB"
+h a16bf finish --run "$RUN"
+assert_exit "a second append exits 0" 0 "$RC"
+assert_eq "the second text comes after the first and before Current Status" "Measured Second Current" \
+  "$(issue_body 60 | grep -oE '^(Measured|Second|## Current)' | sed 's/## //' | tr '\n' ' ' | sed 's/ $//')"
+
+# a body with no Current Status: the text goes at the end
+mkissue 61 kiki830621 MEMBER '## Problem
+It is slow.'
+start a16c issue:61 --append --body-file "$WORK/addendum.md" --reason r
+h a16cp prepare --run "$RUN" --target issue:61
+h a16ca apply --run "$RUN" --target issue:61 --scrub-attested "$SCRUB"
+h a16cf finish --run "$RUN"
+assert_exit "without ## Current Status the run exits 0" 0 "$RC"
+assert_eq "and the text is appended at the end, after the old body" "## Problem" "$(issue_body 61 | sed -n 1p)"
+assert_eq "the marker is the last line" '<!-- idd:edit mode="append"' "$(issue_body 61 | tail -n 1 | cut -c1-27)"
+
+# refusals: nothing is written
+refused_append() { # <label> <issue> <body file> → REASON
+  start "$1" "issue:$2" --append --body-file "$3" --reason r
+  h "$1p" prepare --run "$RUN" --target "issue:$2"
+  h "$1f" finish --run "$RUN"
+  val REASON "$WORK/$1p.out"
+}
+mkissue 62 kiki830621 MEMBER "$ISSUE_BODY"
+printf 'text\n\n## Current Status\n\n**Phase**: closed\n' >"$WORK/ap-status.md"
+assert_eq "text that brings its own ## Current Status is refused" "protected" "$(refused_append a16d 62 "$WORK/ap-status.md")"
+printf 'text\n\n### Clarity Surface\n\n| a |\n' >"$WORK/ap-clarity.md"
+assert_eq "text that brings a ### Clarity Surface heading is refused" "protected" "$(refused_append a16e 62 "$WORK/ap-clarity.md")"
+printf 'see:\n\n```bash\necho open\n' >"$WORK/ap-fence.md"
+assert_eq "text that leaves a fence open (it would swallow Current Status) is refused" "protected" "$(refused_append a16f 62 "$WORK/ap-fence.md")"
+printf 'more <details><summary>x</summary>\n\nhidden\n\n</details>\n' >"$WORK/ap-html.md"
+assert_eq "text with HTML is refused: idd-update does not rebuild a body that has HTML above Current Status" "protected" "$(refused_append a16g 62 "$WORK/ap-html.md")"
+assert_output_grep "and the refusal says why" "idd-update" "$WORK/a16gp.err"
+assert_eq "none of the refused runs changed the body" "$ISSUE_BODY" "$(issue_body 62)"
+mkissue 63 kiki830621 MEMBER '## Problem
+x
+
+## Current Status
+
+a
+
+## Current Status
+
+b'
+assert_eq "a body with two ## Current Status headings is refused" "protected" "$(refused_append a16h 63 "$WORK/addendum.md")"
+mkissue 64 reporter NONE "$ISSUE_BODY"
+assert_eq "someone else's issue body is refused by the author gate" "R5" "$(refused_append a16i 64 "$WORK/addendum.md")"
+# the other modes still do not take an issue body
+for m in "--replace --scope whole-comment" "--replace --section '## Problem'" "--prepend-note"; do
+  eval "h a16j run-start --default-repo o/r -- issue:62 $m --body-file \"\$WORK/addendum.md\" --reason r"
+  assert_exit "issue:<N> with $m is refused at run-start (exit 2)" 2 "$RC"
+  assert_output_grep "and the message names the two modes an issue body takes" "--correct or --append" "$WORK/a16j.err"
+done
+# #N without issue: still means comments
+printf '100\n' >"$FAKE_GH_STORE/issue-62-comment-ids"
+h a16k run-start --default-repo o/r -- '#62' --last --append --body-file "$WORK/addendum.md" --reason r
+assert_eq "#N --last still names a comment, not the body" "comment:100" "$(val TARGET "$WORK/a16k.out")"
+h a16kf finish --run "$(val RUN "$WORK/a16k.out")"
+# a CRLF body keeps its line endings around the insertion
+python3 - "$FAKE_GH_STORE/issue-65.json" <<'PYI'
+import json, sys
+json.dump({"body": "## Problem\r\nx\r\n\r\n---\r\n\r\n## Current Status\r\n\r\n**Phase**: diagnosed\r\n", "user": {"login": "kiki830621"},
+           "author_association": "MEMBER", "html_url": "https://github.com/o/r/issues/65"}, open(sys.argv[1], "w"))
+PYI
+start a16l issue:65 --append --body-file "$WORK/addendum.md" --reason r
+h a16lp prepare --run "$RUN" --target issue:65
+h a16la apply --run "$RUN" --target issue:65 --scrub-attested "$SCRUB"
+h a16lf finish --run "$RUN"
+assert_exit "a CRLF body is appended to" 0 "$RC"
+assert_eq "the old lines keep CRLF and the status block is untouched" "True" \
+  "$(python3 -c 'import json,sys;b=json.load(open(sys.argv[1]))["body"];print(b.startswith("## Problem\r\nx\r\n\r\n## Edit ") and b.endswith("\r\n---\r\n\r\n## Current Status\r\n\r\n**Phase**: diagnosed\r\n") and "\n" not in b.replace("\r\n",""))' "$FAKE_GH_STORE/issue-65.json")"
+assert_output_grep "the SKILL's target table says issue:<N> takes --append" '`--correct --section` 與 `--append`' "$SKILL"
+
 # ═══ Part B — the SKILL's own blocks, one fresh shell each ═════════════════
 # What an agent gets: Claude Code substitutes ${CLAUDE_PLUGIN_ROOT} when it
 # loads a plugin skill (only the braced form — verify #351 round 8), and the
@@ -989,6 +1154,12 @@ for SH in $SHELLS; do
   confirmed "$SH" "b$n" "comment:$a comment:$b" "comment:$a comment:$b --append --body-file '~/more.md' --reason r"
   assert_eq "$SH: a batch of two, body file as ~/… — exits 0 00 0" "0 00 0" "$START_RC $APPLY_RCS $RC"
   assert_output_grep "$SH: the batch report counts two edits" "edited: 2 / refused: 0" "$WORK/b$n-f.out"
+
+  n=$((n + 1)); mkissue "$n" kiki830621 MEMBER "$ISSUE_BODY"
+  confirmed "$SH" "b$n" "issue:$n" "issue:$n --append --body-file '$WORK/addendum.md' --reason 'add the measurement'"
+  assert_eq "$SH: --append on an issue body — start, apply and finish exit 0" "0 0 0" "$START_RC $APPLY_RCS $RC"
+  assert_eq "$SH: the text is in the body, above Current Status" "Measured Current" \
+    "$(issue_body "$n" | grep -oE '^(Measured|## Current)' | sed 's/## //' | tr '\n' ' ' | sed 's/ $//')"
 
   echo "B. $SH: backslash sequences reach GitHub byte for byte (#330)"
   # zsh's echo reads \n, \t, \e and \c in its argument: `echo "$BODY" > file` once turned \nu into a line feed
