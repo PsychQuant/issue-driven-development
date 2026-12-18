@@ -58,13 +58,16 @@ class Usage(Exception):
 def parse(argv):
     opts, files, i = {}, [], 0
     while i < len(argv):
-        key = argv[i]
+        key, eq, val = argv[i].partition("=")   # `--flag value` or `--flag=value`
         if key not in VALUE_FLAGS + ("--file", "--desc"):
             raise Usage(f"unknown argument {key!r}")
-        if i + 1 >= len(argv):
+        if eq:
+            i += 1
+        elif i + 1 >= len(argv):
             raise Usage(f"{key} needs a value")
-        val = argv[i + 1]
-        i += 2
+        else:
+            val = argv[i + 1]
+            i += 2
         if key == "--file":
             files.append({"path": val, "desc": None})
         elif key == "--desc":

@@ -122,6 +122,18 @@ fresh; run --repo up/stream --issue 7 --file "$SRC/shot one.png"
 assert_exit "c: no --scrub-level at all: usage error" 2 "$RC"
 assert_eq   "c: ...and gh is not called" "" "$(cat "$GH_LOG")"
 
+# a body with a mention: the attested logins are passed on to gh-egress.sh, in either flag form
+for form in "--mention-attested=someone" "--mention-attested someone"; do
+  fresh; printf 'thanks @someone\n' > "$GH_STATE/body"
+  # shellcheck disable=SC2086
+  run --repo up/stream --issue 7 --scrub-level enforce $form --file "$SRC/shot one.png"
+  assert_exit "c: [$form] a body with an attested mention is edited: exit 0" 0 "$RC"
+  assert_grep "c: [$form] ...and keeps the mention" "@someone" "$(patched_body)"
+done
+fresh; printf 'thanks @someone\n' > "$GH_STATE/body"
+run --repo up/stream --issue 7 --scrub-level enforce --file "$SRC/shot one.png"
+assert_exit "c: without the attestation gh-egress refuses the edit, and the step fails" 1 "$RC"
+
 echo "── (h) the list could not be written: the step fails, loudly ──"
 fresh; export GH_PATCH_RC=1; run --repo up/stream --issue 7 --scrub-level enforce --file "$SRC/shot one.png"
 assert_exit "h1 body edit refused: exit 1" 1 "$RC"
