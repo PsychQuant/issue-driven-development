@@ -516,8 +516,8 @@ fi
 if idd_is_cloud_session; then
   _CL_DIR="$(mktemp -d)" || { echo "✗ gh-egress: REFUSED — no temporary directory for the cloud check." >&2; exit 12; }
   _cl_fail() { rm -rf "$_CL_DIR"; echo "✗ gh-egress: REFUSED — cloud session: $1 (#778)." >&2; exit 12; }
-  # everything this call sends as text, in one fixed order: the title, the body (the exact bytes of a body file), then
-  # every other value (labels, assignees, milestone). The scan reads all of it; --shown names its digest
+  # the digest --shown names: everything this call sends as text, in one fixed order: the title, the body (the exact
+  # bytes of a body file), then every other value (labels, assignees, milestone)
   printf '%s' "$TITLE_TEXT" > "$_CL_DIR/0" || _cl_fail "the text to check could not be written"
   if [ -n "$BODY_SNAP" ]; then cp -- "$BODY_SNAP" "$_CL_DIR/1" || _cl_fail "the body could not be copied for the check"
   else for p in "${BODY_PARTS[@]:-}"; do printf '%s' "$p"; done > "$_CL_DIR/1" || _cl_fail "the body could not be written for the check"; fi
@@ -527,7 +527,9 @@ if idd_is_cloud_session; then
     printf '%s' "$p" > "$_CL_DIR/$_CL_K" || _cl_fail "a value could not be written for the check"
     _CL_FILES+=("$_CL_DIR/$_CL_K"); _CL_K=$((_CL_K + 1))
   done
-  { for f in "${_CL_FILES[@]}"; do cat -- "$f" && printf '\n'; done; } > "$_CL_DIR/text" || _cl_fail "the text to scan could not be assembled"
+  # what is scanned: every part the nets scan (each --body, --title and body file; `check` may carry several) and every
+  # other value — not the files of the digest, which hold only the last title and the body that is sent
+  { for p in "${SCAN_PARTS[@]:-}" "${META_PARTS[@]:-}"; do printf '%s\n' "$p"; done; } > "$_CL_DIR/text" || _cl_fail "the text to scan could not be assembled"
   _CL_SUM="$(idd_cloud_shown_sum "${_CL_FILES[@]}")" && [ -n "$_CL_SUM" ] || _cl_fail "the digest of the text could not be computed"
   _CL_SHOWN=no; [ "$(idd_cloud_interaction)" = attended ] && [ -n "$SHOWN" ] && [ "$SHOWN" = "$_CL_SUM" ] && _CL_SHOWN=yes
   _CL_SEC="$(idd_cloud_secret_scan "$_CL_DIR/text")"; _CL_SRC=$?
