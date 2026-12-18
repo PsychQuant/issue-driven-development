@@ -25,6 +25,8 @@
 #   E6 commit not on the default branch with a line `Refs #N`, on a branch that is not stale-merged      → shown
 # `#N` matches only when the char before it is not [A-Za-z0-9_/-] and the char after the digits is not a digit.
 # A PR created before the issue is never reported (pr-issue-matching.md, #305).
+# A PR list at its limit (100) makes the verdict `unknown`, with one exception (#471): the merged list, for an issue
+# created after the oldest merged PR that was read (the list is newest-created first, so no unread one qualifies).
 # stale-merged: the branch tip equals the head commit of a merged PR (decided by commit, not by name).
 # Branches come from `git fetch` + remote-tracking refs, so --cwd must be a clone of the repo. The default branch
 # comes from GitHub (repo-view), not from the clone's origin/HEAD (which can be stale).
@@ -118,9 +120,26 @@ merged_prs = merged_prs or []
 if len(open_prs) >= LIMIT:
     truncated = True
     errors.append(f"open PR list reached its limit ({LIMIT}); older PRs were not checked")
-if len(merged_prs) >= LIMIT:
+# The merged list at its limit (#471). The list arrives newest-created first (REST `pulls`, its default order), and
+# E3 never reports a PR created before the issue. So when the oldest PR read was created before the issue, every
+# unread merged PR was created earlier still and could not have been reported: the cut says nothing about that
+# issue. The bound is the creation time, not the merge time: a PR created early and merged late sits far down
+# the list. When the order is not the expected one, no issue is exempt.
+MERGED_LIMIT = f"merged PR list reached its limit ({LIMIT}); older merged PRs were not checked"
+merged_cut, merged_floor = len(merged_prs) >= LIMIT, None
+if merged_cut:
     truncated = True
-    errors.append(f"merged PR list reached its limit ({LIMIT}); older merged PRs were not checked")
+    times = [p.get("createdAt") or "" for p in merged_prs]
+    if all(times) and all(a >= b for a, b in zip(times, times[1:])):
+        merged_floor = times[-1]
+    else:
+        errors.append("merged PR list was not ordered newest-created first; the issue's creation time cannot bound it")
+merged_cut_matters = False
+
+
+def merged_cut_covers(created):
+    """True when the cut of the merged list cannot hide a PR that E3 would report for an issue created then."""
+    return merged_floor is not None and merged_floor < created
 
 branches, default = {}, None
 notes = []
@@ -207,6 +226,12 @@ for n in issues:
         out[str(n)] = {"verdict": "unknown", "reason": f"could not read issue #{n}", "evidence": []}
         continue
     created, state = meta["createdAt"], meta["state"]
+    if merged_cut and merged_cut_covers(created):
+        notes.append(f"merged PR list reached its limit ({LIMIT}); the oldest one read was created before #{n}, "
+                     f"so no unread merged PR could be reported for it")
+    elif merged_cut:
+        merged_cut_matters = True
+        issue_errs.append(MERGED_LIMIT)
     pat = precise(n)
     for p in open_prs:
         if p["createdAt"] < created or not pat.search(p.get("body") or ""):
@@ -239,12 +264,14 @@ for n in issues:
         verdict, reason = "blocked", "; ".join(f"{e['ref']} ({e['kind']})" for e in blocking)
     elif resume:
         verdict, reason = "resume", "; ".join(f"{e['ref']} ({e['kind']})" for e in resume)
-    elif errors:
-        verdict, reason = "unknown", "; ".join(errors)
+    elif errors or issue_errs:
+        verdict, reason = "unknown", "; ".join(errors + issue_errs)
     else:
         verdict, reason = "clear", ""
     out[str(n)] = {"verdict": verdict, "reason": reason, "evidence": ev}
 
+if merged_cut_matters:
+    errors.append(MERGED_LIMIT)
 result = {"repo": repo, "truncated": truncated, "errors": errors, "issues": out}
 if notes:
     result["notes"] = notes

@@ -260,6 +260,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `scripts/latest-diagnosis.py`. A parenthesised note after the heading (`## Diagnosis (re-run after
   clarification)`) still counts, because the close stage has a test on it; the issue asked for the bare heading
   only, and that point is left to the maintainer.
+- **`check-existing-work.sh` no longer answers `unknown` for every issue once a repository has 100 merged pull
+  requests (#471).** The merged list is read newest-created first, and a pull request created before the issue is
+  never reported. When the list reaches its limit and the oldest pull request read was created before the issue,
+  the cut cannot hide anything for that issue: its verdict is decided on the evidence and `notes` says why. The
+  bound is the creation time, not the merge time the issue proposed: a pull request created early and merged late
+  sits far down the list. Every other case stays `unknown` with the same reason; the open list keeps its limit.
 
 - **Review of PR #809 (#533, #375, #494, #324, #385, #601, #549).** Seven corrections to the idd-close batch above.
   Step 1.55 asks for the merged pull requests with a limit of 1000 (gh cuts the list at 30 before the step's own
