@@ -16,6 +16,7 @@ import subprocess
 import time
 
 import cloudsession
+import diagnosis
 import rendered
 
 TEST = os.environ.get("IDD_CLOSE_STAGE_TEST") == "1"
@@ -28,7 +29,7 @@ CI_GATE = [os.environ["IDD_CI_GATE"]] if (TEST and os.environ.get("IDD_CI_GATE")
 CI_GATE_RESULTS = {0: "pass", 1: "fail", 2: "timeout", 3: "not-configured", 4: "error", 10: "remote"}
 WRITE_ROLES = {"admin", "maintain", "write"}
 TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
-DIAGNOSIS_RE = re.compile(r"(?m)^[ ]{0,3}## Diagnosis")   # the selector idd-all Phase 2 routes on (r5 #11)
+DIAGNOSIS_RE = diagnosis.HEADING_RE   # the selector idd-all Phase 2 routes on (r5 #11); one definition (#458)
 FULL_JSON = "application/vnd.github.full+json"
 
 

@@ -776,7 +776,7 @@ gh() {
 REST
 }
 GB_RUN=$(git_fixture_mktemp) || exit 1; printf '%s' "$gb_035" > "$GB_RUN/block.sh"
-gb_stub='gh() { case "$1" in api) [ "$STUB" = commentfail ] && return 1; case "$STUB" in meetingdiag) echo "[{\"body\":\"## Diagnosis\\n\\n### Type\\nmeeting\\n\"}]" ;; bodyflip) echo "[{\"body\":\"## Diagnosis\\n\\n### Type\\nbug\\n\\n### Complexity\\n\\nSimple when triggered\\n\"}]" ;; *) echo "[]" ;; esac ;; issue) [ "$STUB" = issuefail ] && return 1; case "$STUB" in meeting|meetingdiag) echo "{\"labels\":[{\"name\":\"meeting\"}],\"body\":\"\"}" ;; bodyflip) echo "{\"labels\":[],\"body\":\"## Type\\nmeeting\\n\"}" ;; *) echo "{\"labels\":[],\"body\":\"\"}" ;; esac ;; esac; }'
+gb_stub='gh() { case "$1" in api) [ "$STUB" = commentfail ] && return 1; case "$STUB" in meetingdiag) echo "[{\"author_association\":\"OWNER\",\"body\":\"## Diagnosis\\n\\n### Type\\nmeeting\\n\"}]" ;; bodyflip) echo "[{\"author_association\":\"OWNER\",\"body\":\"## Diagnosis\\n\\n### Type\\nbug\\n\\n### Complexity\\n\\nSimple when triggered\\n\"}]" ;; *) echo "[]" ;; esac ;; issue) [ "$STUB" = issuefail ] && return 1; case "$STUB" in meeting|meetingdiag) echo "{\"labels\":[{\"name\":\"meeting\"}],\"body\":\"\"}" ;; bodyflip) echo "{\"labels\":[],\"body\":\"## Type\\nmeeting\\n\"}" ;; *) echo "{\"labels\":[],\"body\":\"\"}" ;; esac ;; esac; }'
 run_block() { ( cd "$GB_RUN" && STUB="$1" NUMBER=316 GITHUB_REPO=o/r CLAUDE_PLUGIN_ROOT="$HERE/../../.." bash -c "$(rest_stub "$gb_stub")"$'\n'"$(cat block.sh)" 2>&1 ); }
 out=$(run_block commentfail); rc=$?
 assert_eq "gate block (run): a failed comment fetch exits 1" "1" "$rc"
@@ -1104,7 +1104,7 @@ uw_repo() {   # $1 = scratch dir; leaves a repo on branch idd/7-x with no commit
   git_fixture_init "$1" -b main && git -C "$1" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init \
     && git -C "$1" checkout -q -b idd/7-x
 }
-uw_stub='gh() { case "$1" in repo) echo main ;; api) echo "[\"## Diagnosis\\n\\n### Type\\n$UW_TYPE\\n\"]" ;; issue) echo "{\"labels\":[],\"body\":\"## Type\\nmeeting\\n\"}" ;; esac; }'
+uw_stub='gh() { case "$1" in repo) echo main ;; api) echo "[{\"author_association\":\"OWNER\",\"body\":\"## Diagnosis\\n\\n### Type\\n$UW_TYPE\\n\"}]" ;; issue) echo "{\"labels\":[],\"body\":\"## Type\\nmeeting\\n\"}" ;; esac; }'
 uw_run() {   # $1 repo, $2 type
   ( cd "$1" && UW_TYPE="$2" N=7 GITHUB_REPO=o/r CWD="$1" PATH_AXIS=PR BRANCH=idd/7-x CLAUDE_PLUGIN_ROOT="$HERE/../../.." \
       GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t \
@@ -1178,7 +1178,7 @@ P4_SRC=$(ia_block_after '> **`TYPE=meeting` → 跳過 Phase 4')
 assert_true "idd-all: the Phase 4 guard is extractable" "[ -n \"\$P4_SRC\" ]"
 p4_run() {   # $1 = Diagnosis type (FAIL = the comment fetch fails), $2 = N
   ( P4T="$1" N="${2-7}" GITHUB_REPO=o/r CLAUDE_PLUGIN_ROOT="$HERE/../../.." \
-      bash -c 'gh() { echo GH-CALLED >&2; [ "$P4T" = FAIL ] && return 1; echo "[\"## Diagnosis\\n\\n### Type\\n$P4T\\n\"]"; }'$'\n'"$P4_SRC" 2>&1 )
+      bash -c 'gh() { echo GH-CALLED >&2; [ "$P4T" = FAIL ] && return 1; echo "[{\"author_association\":\"OWNER\",\"body\":\"## Diagnosis\\n\\n### Type\\n$P4T\\n\"}]"; }'$'\n'"$P4_SRC" 2>&1 )
 }
 out=$(p4_run meeting); rc=$?
 assert_eq "phase 4 (run): a meeting Diagnosis after implement stops the run (r5 #11)" "1" "$rc"
@@ -1209,7 +1209,7 @@ mkdir "$P5_ROOT/scripts"; for e in "$HERE/../.."/*; do [ "${e##*/}" = keep-commi
 printf '#!/usr/bin/env bash\nexit 0\n' > "$P5_ROOT/scripts/keep-commits.sh"
 P5_SRC=$(ia_block_after '**Conditional push + PR creation**')
 assert_true "idd-all: the Phase 5 block is extractable" "[ -n \"\$P5_SRC\" ]"
-p5_stub='git() { case "$*" in *push*) echo "PUSH-CALLED"; return 0 ;; esac; command git "$@"; }; gh() { case "$1" in api) if [ "$UW_TYPE" = meeting ]; then echo "[\"## Diagnosis\\n\\n### Type\\nmeeting\\n\"]"; else return 1; fi ;; pr) echo "PR-CALLED" ;; esac; }'
+p5_stub='git() { case "$*" in *push*) echo "PUSH-CALLED"; return 0 ;; esac; command git "$@"; }; gh() { case "$1" in api) if [ "$UW_TYPE" = meeting ]; then echo "[{\"author_association\":\"OWNER\",\"body\":\"## Diagnosis\\n\\n### Type\\nmeeting\\n\"}]"; else return 1; fi ;; pr) echo "PR-CALLED" ;; esac; }'
 p5_run() { ( UW_TYPE="$1" N=7 GITHUB_REPO=o/r CWD=/nonexistent PATH_AXIS="$2" IN_CHAIN="${3:-}" BRANCH=idd/7-x CLAUDE_PLUGIN_ROOT="$HERE/../../.." bash -c "$(rest_stub "$p5_stub")"$'\n'"$P5_SRC" 2>&1 ); }
 out=$(p5_run meeting PR); rc=$?
 assert_eq "phase 5 (run): a meeting Diagnosis at Phase 5 fails closed (r5 #11)" "1" "$rc"
@@ -1218,7 +1218,7 @@ refute_grep "phase 5 (run): a meeting issue never reaches git push (r2 #12, C2)"
 refute_grep "phase 5 (run): a meeting issue never opens a PR" 'PR-CALLED' "$out"
 # r3 #27: positive control — a non-meeting PR run still reaches git push
 # r4 #35: the issue body says meeting (as if the author rewrote it after implement); the trusted Diagnosis says bug
-p5ok_stub='git() { case "$*" in *push*) echo "PUSH-CALLED"; return 0 ;; esac; return 0; }; gh() { case "$1" in api) echo "[\"## Diagnosis\\n\\n### Type\\nbug\\n\"]" ;; issue) echo "{\"labels\":[],\"body\":\"## Type\\nmeeting\\n\"}" ;; pr) echo "PR-CALLED" >&2; [ "$2" != list ] || echo "[]" ;; repo) echo main ;; *) return 0 ;; esac; }'
+p5ok_stub='git() { case "$*" in *push*) echo "PUSH-CALLED"; return 0 ;; esac; return 0; }; gh() { case "$1" in api) echo "[{\"author_association\":\"OWNER\",\"body\":\"## Diagnosis\\n\\n### Type\\nbug\\n\"}]" ;; issue) echo "{\"labels\":[],\"body\":\"## Type\\nmeeting\\n\"}" ;; pr) echo "PR-CALLED" >&2; [ "$2" != list ] || echo "[]" ;; repo) echo main ;; *) return 0 ;; esac; }'
 out=$( UW_TYPE=bug N=7 GITHUB_REPO=o/r CWD=/nonexistent PATH_AXIS=PR IN_CHAIN= BRANCH=idd/7-x CLAUDE_PLUGIN_ROOT="$P5_ROOT" bash -c "$(rest_stub "$p5ok_stub")"$'\n'"$P5_SRC" 2>&1 )
 assert_grep "phase 5 (run): a non-meeting PR run does call git push (positive control)" 'PUSH-CALLED' "$out"
 assert_grep "phase 5 (run): ... even when the issue body was rewritten to meeting after implement (r4 #35)" 'PR-CALLED' "$out"
@@ -1254,7 +1254,7 @@ P6_SRC=$(ia_block_after '#### Phase 6 Action items surface')
 assert_true "idd-all: the Phase 6 Action-items block is extractable" "[ -n \"\$P6_SRC\" ]"
 p6_run() {   # $1 = Diagnosis type, $2 = issue body (\n escapes), $3 = gh mode, $4 = EXISTING_WORK_ITEMS, $5 = INTERACTION, $6 = N, $7 = CWD
   ( N="${6-7}" INTERACTION="${5-unattended}" IDD_ALL_UNATTENDED= GITHUB_REPO=o/r CWD="${7-/nonexistent}" CLAUDE_PLUGIN_ROOT="$HERE/../../.." P6D="$1" P6B="$2" P6M="${3:-ok}" EXISTING_WORK_ITEMS="${4:-}" \
-      bash -c "$(rest_stub 'gh() { [ "$P6M" = fail ] && return 1; case "$1" in issue) [ -z "$3" ] && return 1; printf "%b\n" "$P6B" ;; api) case "$2" in *"/issues//"*) return 1 ;; esac; echo "[\"## Diagnosis\\n\\n### Type\\n$P6D\\n\"]" ;; esac; }; git() { return 0; }')"$'\n'"$P6_SRC" 2>&1 )
+      bash -c "$(rest_stub 'gh() { [ "$P6M" = fail ] && return 1; case "$1" in issue) [ -z "$3" ] && return 1; printf "%b\n" "$P6B" ;; api) case "$2" in *"/issues//"*) return 1 ;; esac; case "$*" in *"| .body]"*) echo "[\"## Diagnosis\\n\\n### Type\\n$P6D\\n\"]" ;; *) echo "[{\"author_association\":\"OWNER\",\"body\":\"## Diagnosis\\n\\n### Type\\n$P6D\\n\"}]" ;; esac ;; esac; }; git() { return 0; }')"$'\n'"$P6_SRC" 2>&1 )
 }
 out=$(p6_run bug '## Problem\n\n---\n\n## Current Status\n\n**Phase**: diagnosed\n')
 assert_eq "phase 6 (run): a non-meeting unattended run prints no Action items (r3 #4)" "" "$out"
@@ -1283,7 +1283,7 @@ assert_grep "phase 6 (run): an unattended run that lost N says so" 'issue number
 out=$(p6_run meeting '' fail '' attended)
 assert_eq "phase 6 (run): an attended run makes no type lookup (r5 #13)" "" "$out"
 out=$( N=7 INTERACTION=unattended IDD_ALL_UNATTENDED= GITHUB_REPO=o/r CWD=/nonexistent CLAUDE_PLUGIN_ROOT="$HERE/../../.." \
-  bash -c "$(rest_stub 'gh() { case "$1" in issue) echo BODY-FETCHED >&2 ;; api) echo "[\"## Diagnosis\\n\\n### Type\\nbug\\n\"]" ;; esac; }; git() { return 0; }')"$'\n'"$P6_SRC" 2>&1 )
+  bash -c "$(rest_stub 'gh() { case "$1" in issue) echo BODY-FETCHED >&2 ;; api) case "$*" in *"| .body]"*) echo "[\"## Diagnosis\\n\\n### Type\\nbug\\n\"]" ;; *) echo "[{\"author_association\":\"OWNER\",\"body\":\"## Diagnosis\\n\\n### Type\\nbug\\n\"}]" ;; esac ;; esac; }; git() { return 0; }')"$'\n'"$P6_SRC" 2>&1 )
 assert_eq "phase 6 (run): a non-meeting unattended run does not fetch the issue body (r5 #13)" "" "$out"
 # INTERACTION lost but the unattended state file is still there → treated as unattended
 P6S=$(git_fixture_mktemp) || exit 1

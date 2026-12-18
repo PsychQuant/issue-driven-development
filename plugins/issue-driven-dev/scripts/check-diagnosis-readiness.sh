@@ -13,7 +13,8 @@
 #   2 — usage error
 #
 # Detection regex (per PsychQuant/issue-driven-development#53, refined in #64/#65):
-#   `test("(?m)^[ ]{0,3}## Diagnosis")` — line-anchored with CommonMark spec's
+#   the heading `## Diagnosis`, alone on its line or followed by a note in parentheses (#458: the same rule as
+#   scripts/lib/diagnosis.py, so `## Diagnosis Decisions` is not one) — line-anchored with CommonMark spec's
 #   1-3 space leading indent tolerance for ATX headings (#64). 4+ space leading
 #   indent is a CommonMark code block (not a heading) — `[ ]{0,3}` correctly
 #   excludes that. Tab indent (U+0009) is NOT a valid ATX heading indent.
@@ -83,7 +84,7 @@ for n in "$@"; do
   # Read through lib/gh-rest.sh (REST, porcelain field names): the porcelain issue read is
   # GraphQL, which Claude Code cloud sessions block (#416).
   count=$(bash "$GH_REST" issue-view "$n" --repo "$GITHUB_REPO" --json comments 2>/dev/null \
-    | jq -r '[.comments[] | select(.body | test("(?m)^[ ]{0,3}## Diagnosis"))] | length' \
+    | jq -r '[.comments[] | select(.body | test("(?m)^[ ]{0,3}## Diagnosis[ \\t]*([(（][^\\r\\n]*)?\\r?$"))] | length' \
     2>/dev/null)
 
   if ! [[ "$count" =~ ^[0-9]+$ ]]; then

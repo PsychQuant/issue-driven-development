@@ -199,6 +199,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A comment headed `## Diagnosis Decisions` is no longer read as the Diagnosis (#458).** Every reader of the
+  latest Diagnosis carried its own prefix match (`(?m)^## Diagnosis` or `startswith("## Diagnosis")`), so a later
+  comment whose heading only began with those words was read in its place: the gate answered `complexity-missing`
+  and the type came back `unknown`. One rule now decides, in `scripts/lib/diagnosis.py`: a line that is
+  `## Diagnosis` (at most three leading blanks), followed by nothing but blanks or by a note in parentheses. The
+  gate blocks of `idd-list`, `idd-all`, `idd-implement` and `idd-plan`, the type reads of `idd-all` and
+  `idd-close`, the close stage and `check-diagnosis-readiness.sh` all use it, the skills through the new
+  `scripts/latest-diagnosis.py`. A parenthesised note after the heading (`## Diagnosis (re-run after
+  clarification)`) still counts, because the close stage has a test on it; the issue asked for the bare heading
+  only, and that point is left to the maintainer.
+
 - **Review of PR #809 (#533, #375, #494, #324, #385, #601, #549).** Seven corrections to the idd-close batch above.
   Step 1.55 asks for the merged pull requests with a limit of 1000 (gh cuts the list at 30 before the step's own
   filter, so thirty look-alikes in front hid the real one); a list that fills the limit without a match is reported

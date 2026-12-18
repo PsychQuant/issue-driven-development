@@ -201,7 +201,7 @@ Delegated to `scripts/check-diagnosis-readiness.sh` (v2.57.0+, #51) — variadic
 ```bash
 # #656: the block stops by itself; it does not rely on an abort defined somewhere else
 abort() { printf 'ABORT: %s\n' "$*" >&2; exit 1; }
-# Helper script does the per-issue gh+jq detection (regex test("(?m)^## Diagnosis") per #53).
+# Helper script does the per-issue gh+jq detection (a comment whose heading is `## Diagnosis`, #53 and #458).
 # Returns: {"ready":[N,...],"not_ready":[N,...]} JSON to stdout.
 # Exit: 0 success / 1 gh-jq failure / 2 usage error.
 # Multi-root (v2.60+, #46): pass all roots in one invocation; helper aggregates.
