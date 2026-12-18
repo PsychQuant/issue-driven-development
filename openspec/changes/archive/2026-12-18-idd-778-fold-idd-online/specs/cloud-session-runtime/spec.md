@@ -139,7 +139,7 @@ Before a text is posted in a cloud session, the agent SHALL read it sentence by 
 
 ### Requirement: A cloud push sends only the branch, to the repository, after every commit it adds was read
 
-In a cloud session every push of the run's branch (Phase 5's, and that of `scripts/keep-commits.sh` after an early stop) SHALL first pass `keep-commits.sh`, in `--check` mode for Phase 5. It SHALL refuse with exit 3, recording nothing, when a fetch or push URL of origin, as git will use it after `insteadOf`, goes elsewhere than `github.com`, the session's git proxy (`127.0.0.1`, `localhost`) or a local path, or when its path does not end in the repository (`.git` and case ignored); its reason SHALL NOT print the URL. It SHALL then read every commit the branch adds to origin's default branch (the tracking ref stands in when origin does not answer), one at a time, merge commits included, through `idd_cloud_commit_doubts`: the messages and the added lines through the privacy line, and as doubts a binary file, a submodule, a Git LFS pointer, a path below `.github/`, and an author or committer that is neither the session's git identity nor a noreply address; the repository's diff drivers SHALL NOT hide a line. A doubt SHALL withhold the branch as a security finding does, with its lines printed, until the person says that the commits may be published (`--person-approved yes`); the commit they approved SHALL be recorded, and later checks SHALL read only the commits after it. The push SHALL send the branch only: no tag, whatever `push.followTags` says, and no submodule. Phase 5's push SHALL use the same flags locally, where it changes nothing else; outside a cloud session the checks SHALL NOT run.
+In a cloud session every push of the run's branch (Phase 5's, and that of `scripts/keep-commits.sh` after an early stop) SHALL first pass `keep-commits.sh`, in `--check` mode for Phase 5. It SHALL refuse with exit 3, recording nothing, when a fetch or push URL of origin, as git will use it after `insteadOf`, goes elsewhere than `github.com`, the session's git proxy (`127.0.0.1`, `localhost`) or a local path, or when its path does not end in the repository (`.git` and case ignored); its reason SHALL NOT print the URL. It SHALL then read every commit the branch adds to origin's default branch (the tracking ref stands in when origin does not answer), one at a time, merge commits included, through `idd_cloud_commit_doubts`: the messages and the added lines through the privacy line, and as doubts a binary file, a submodule, a Git LFS pointer, a path below `.github/` (read separated by NUL, so that no quoted name slips past; a list that cannot be read is a doubt), and an author or committer whose address is not exactly the session's git identity, an address ending in `@users.noreply.github.com`, or `noreply@github.com`; the repository's diff drivers SHALL NOT hide a line. A doubt SHALL withhold the branch as a security finding does, with its lines printed, until the person says that the commits may be published (`--person-approved yes`); the commit they approved SHALL be recorded, and later checks SHALL read only the commits after it. The push SHALL send the branch only: no tag, whatever `push.followTags` says, and no submodule. Phase 5's push SHALL use the same flags locally, where it changes nothing else; outside a cloud session the checks SHALL NOT run.
 
 #### Scenario: a later commit removes what an earlier one added
 
@@ -158,7 +158,10 @@ In a cloud session every push of the run's branch (Phase 5's, and that of `scrip
 | a line hidden by a diff driver of the repository | yes: the driver is not used |
 | a file below `.github/` | yes: it runs in CI once pushed |
 | a commit by another email address | yes |
-| a commit by a noreply address | no |
+| a commit by an address ending in `@users.noreply.github.com`, or by `noreply@github.com` | no |
+| a commit by an address that only contains `noreply` | yes |
+| a file below `.github/` whose name git would quote | yes |
+| a file `.githubx` | no |
 
 ##### Example: where a push may go
 

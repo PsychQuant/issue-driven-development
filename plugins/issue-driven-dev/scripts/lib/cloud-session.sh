@@ -29,8 +29,10 @@ idd_cloud_interaction() {
 #                                          exit 0 when none, 1 when some or when FILE cannot be read
 #   idd_cloud_commit_doubts DIR BASE TIP   print one `doubt:` line per thing in the commits BASE..TIP that a person must
 #                                          see before a push (a privacy line in a message or an added line, a binary file,
-#                                          a submodule, a Git LFS pointer, a path below .github/, an author or committer
-#                                          that is neither this session's git identity nor a noreply address), then one
+#                                          a submodule, a Git LFS pointer, a path below .github/ (read NUL-separated, so a
+#                                          quoted name does not slip past; a list that cannot be read is a doubt), an
+#                                          author or committer whose address is not exactly this session's identity, an
+#                                          address ending in @users.noreply.github.com or noreply@github.com), then one
 #                                          `identity:` line per author and committer; exit 0 when there is no doubt, 1
 #                                          otherwise. Every commit is read, merge commits included, not the
 #                                          final difference: what one commit adds and a later one removes is pushed too
@@ -55,24 +57,32 @@ idd_cloud_privacy_scan() {
 idd_cloud_commit_doubts() {
   local dir="$1" range="$2..$3" hits rc=0
   local g=(git -C "$dir" -c core.quotepath=false log --no-color --no-textconv --no-ext-diff)
-  local msgs diff
+  local msgs diff tmp
+  tmp="$(mktemp)" || { echo "doubt: no temporary file for the list of paths"; return 1; }
   msgs="$("${g[@]}" --format=%B "$range" 2>/dev/null)" && diff="$("${g[@]}" -p -m --format= "$range" 2>/dev/null)" \
-    || { echo "doubt: the commits $range cannot be read"; return 1; }
+    || { rm -f "$tmp"; echo "doubt: the commits $range cannot be read"; return 1; }
   # the messages, and the lines the range adds: a removed or unchanged line is not published by this push
   hits="$({ printf '%s\n' "$msgs"; printf '%s\n' "$diff" | grep -E '^\+'; } | grep -E "$IDD_CLOUD_PRIVACY_RE")" \
     && { printf '%s\n' "$hits" | sed 's/^/doubt: privacy line: /'; rc=1; }
   hits="$(printf '%s\n' "$diff" | grep -E '^Binary files .* differ$|^\+Subproject commit |^\+version https://git-lfs\.github\.com/spec')" \
     && { printf '%s\n' "$hits" | sed 's/^/doubt: content not shown, open it in that commit: /'; rc=1; }
-  hits="$("${g[@]}" -m --no-renames --name-only --format= "$range" 2>/dev/null | grep -E '^\.github/' | sort -u)"
+  # NUL-separated, so that git quotes no path (`".github/…"` would slip past a pattern); a list that cannot be read is a doubt
+  hits="$("${g[@]}" -m --no-renames --name-only --format= -z "$range" 2>/dev/null > "$tmp" \
+    && python3 -I -c 'import sys; names = open(sys.argv[1], "rb").read().split(b"\0")
+print("\n".join(sorted({repr(n.decode("utf-8", "backslashreplace"))[1:-1] for n in names if n == b".github" or n.startswith(b".github/")})))' "$tmp" \
+    || echo "(the changed paths cannot be read)")"
   [ -z "$hits" ] || { printf '%s\n' "$hits" | sed 's/^/doubt: runs in CI once pushed: /'; rc=1; }
-  # an author or committer other than this session's git identity, or a tool's noreply address, is someone else
+  # someone else: an author or committer whose address is not exactly this session's git identity, an address ending in
+  # @users.noreply.github.com, or noreply@github.com (an address that merely contains "noreply" is someone else)
   local self ids
   self="$(git -C "$dir" var GIT_COMMITTER_IDENT 2>/dev/null | sed -n 's/^.*<\(.*\)>.*$/\1/p')"
-  ids="$("${g[@]}" --format='%an <%ae>%n%cn <%ce>' "$range" 2>/dev/null | sort -u)"
-  hits="$(printf '%s\n' "$ids" | awk -v self="$self" 'NF { e = $0; sub(/^.*</, "", e); sub(/>$/, "", e)
-    if (e != self && tolower(e) !~ /noreply/) print }')"
+  ids="$("${g[@]}" --format='%an <%ae>%n%cn <%ce>' "$range" 2>/dev/null | sort -u)" \
+    || { echo "doubt: the authors of $range cannot be read"; rc=1; }
+  hits="$(printf '%s\n' "$ids" | awk -v self="$self" 'NF { e = $0; sub(/^.*</, "", e); sub(/>$/, "", e); l = tolower(e)
+    if (!((self != "" && e == self) || l ~ /^[^@<> ]+@users\.noreply\.github\.com$/ || l == "noreply@github.com")) print }')"
   [ -z "$hits" ] || { printf '%s\n' "$hits" | sed 's/^/doubt: identity of someone else: /'; rc=1; }
   [ -z "$ids" ] || printf '%s\n' "$ids" | sed 's/^/identity: /'
+  rm -f "$tmp"
   return "$rc"
 }
 

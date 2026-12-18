@@ -544,6 +544,16 @@ assert_eq "an author who is not this session's identity is a doubt" 1 "$(doubts)
 assert_output_grep "… named" "doubt: identity of someone else: t <someone${AT}example.org>" "$W/d"
 BASE=$(g rev-parse HEAD); GIT_AUTHOR_EMAIL="1+bot${AT}users.noreply.github.com" g commit -q --allow-empty -m tool
 assert_eq "a noreply address is not" 0 "$(doubts)"
+BASE=$(g rev-parse HEAD); GIT_COMMITTER_EMAIL="noreply${AT}github.com" g commit -q --allow-empty -m web
+assert_eq "nor GitHub's own noreply@github.com" 0 "$(doubts)"
+for e in "noreply${AT}example.org" "x.noreply${AT}evil.example" "1+bot${AT}users.noreply.github.com.evil.example"; do
+  BASE=$(g rev-parse HEAD); GIT_AUTHOR_EMAIL="$e" g commit -q --allow-empty -m other
+  assert_eq "an address that only contains noreply ($e) is someone else" 1 "$(doubts)"
+done
+BASE=$(g rev-parse HEAD); mkdir -p "$R/.github"; printf 'x\n' > "$R/.github/a\"b	c.yml"; g add .github; g commit -q -m quoted
+assert_eq "a path below .github/ that git would quote is a doubt" 1 "$(doubts)"; assert_output_grep "… named" 'doubt: runs in CI once pushed: .github/a"b' "$W/d"
+BASE=$(g rev-parse HEAD); printf 'x\n' > "$R/.githubx"; g add .githubx; g commit -q -m nearby
+assert_eq "a name that only starts like .github is not" 0 "$(doubts)"
 
 # spec-example: cloud-session-runtime / where a push may go
 R2="$W/origins"; git_fixture_init "$R2" -b main
