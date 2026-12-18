@@ -216,4 +216,4 @@ for sh in $SHELLS; do
   assert_eq   "$sh: ...and gh is not asked" "" "$(cat "$WORK/gh.log")"
 done
 
-print_summary
+print_summary close-merge-lookup

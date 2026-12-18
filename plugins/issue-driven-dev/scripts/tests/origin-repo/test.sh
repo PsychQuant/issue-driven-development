@@ -102,4 +102,4 @@ assert_exit "a remote with no commit: HEAD is not a branch there yet → exit 1"
 OUT=$(python3 -I "$OR" default-branch --cwd "$D" --repo o/r 2>/dev/null); RC=$?
 assert_exit "default-branch takes no --repo → exit 2" 2 "$RC"
 
-print_summary
+print_summary origin-repo

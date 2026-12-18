@@ -158,4 +158,4 @@ require "references/agent-routing.md has a 'gh pr view' call to check" grep -qF 
 # ...and it no longer starts from "abandoned", which made a close without a pull request abandoned
 refute "references/agent-routing.md does not start the outcome at abandoned" grep -qE '^  OUTCOME="abandoned"$' "$REF"
 
-print_summary
+print_summary close-routing-outcome

@@ -68,4 +68,4 @@ echo "manifest-append-callers: the reference says the same"
 REF="$PLUGIN/references/spawn-manifest.md"
 assert_grep "references/spawn-manifest.md says idd-close does not write the manifest" 'idd-close` does not write the manifest' "$(cat "$REF")"
 
-print_summary
+print_summary manifest-append-callers

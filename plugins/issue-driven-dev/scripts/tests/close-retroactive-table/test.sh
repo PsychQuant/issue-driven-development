@@ -77,4 +77,4 @@ assert_eq "every row says what the mode does at that step" "" "$BAD"
 # the sentence above the table no longer leaves it to the reader
 assert_grep "the text says the table is closed" "沒有列到的步驟不存在" "$(cat "$SKILL")"
 
-print_summary
+print_summary close-retroactive-table
