@@ -199,6 +199,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`idd-implement` Step 2 reads a change's tasks after unparking it, and never posts an empty list (#658).**
+  `spectra-propose` ends by parking the change, and a parked change is not in the working tree: Step 2 could not
+  read `tasks.md` and rewrote the Implementation Plan comment without its list, until the unpark of Step 3 put it
+  back. Step 2 now reads the tasks with the new `spec-change.py tasks --cwd <dir> --change <name>`, which unparks
+  the change first when the parked list names it. When the list or the file cannot be read, the unpark fails, or
+  the file holds no task, it prints `"status": "stop"` (exit 1) and Step 2 stops without rewriting the plan or
+  posting `## Spec tasks`. `references/spec-wrapper.md` step 3 says that a proposed change is parked.
+
 - **Your own Diagnosis counts on a repository you cannot write to (#444).** The latest Diagnosis was chosen among
   comments whose `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR`. With `github_repo` pointing at an
   upstream the operator can only read, the operator's own Diagnosis has the association `NONE`, was dropped, and

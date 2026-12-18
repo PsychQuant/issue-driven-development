@@ -156,7 +156,7 @@ is_unattended "$CWD" && echo "→ spec wrapper: unattended" || echo "→ spec wr
 > - Do not ask whether to park or apply. Do not ask whether to continue a parked change.
 > - Every commit references the issue as `(#<N>)` at the end of the subject.
 
-`spectra-propose` 結束時可能會 park 這個 change；第 4 步由 wrapper 自己 unpark，不交給 `spectra-apply` 去問。
+`spectra-propose` 結束時會 park 這個 change：parked 的 change 不在工作樹，`tasks.md` 要 unpark 之後才讀得到（#658）。propose 之後要讀 tasks 的 wrapper（`idd-implement` Step 2 改寫 plan 清單或貼 `## Spec tasks`）用 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" tasks --cwd "$CWD" --change <名稱>`：它先 unpark 再讀，印 `"status": "ok"` 與 `tasks`；印 `"status": "stop"`（清單讀不到、unpark 失敗、沒有 `tasks.md`、或一個 task 都沒有）時 wrapper 停下回報，不改也不貼留言。它 unpark 過（`"unparked": true`）就再跑一次下面的 `scrub-authors`。第 4 步的 unpark 照舊，已經 unpark 的不會再做一次，也不交給 `spectra-apply` 去問。
 
 propose 之後、或印 `go on with` 沿用開著的 change 時，在任何 commit 之前拿掉 Spectra 寫進 change metadata 的作者 email（#611）：跑 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" scrub-authors --cwd "$CWD"`。它只改規格目錄 `changes/` 底下未追蹤或與 HEAD 不同的 `.openspec.yaml`，把 `created_by`、`archived_by` 行尾 `<…@…>` 的部分拿掉、名字留著，其他位元組不動；已經 stage 的檔改完會再 stage 一次，暫存區不留舊的地址；先讀完、檢查完所有檔才寫，讀檔或檢查時出錯就一個檔都不改，寫檔或重新 stage 時出錯則在訊息裡列出已經改過的檔。印 `ok` 時，`cleaned` 有檔案就印 `→ spec metadata: removed the author's address from <檔案>`，沒有就印 `→ spec metadata: no address found`；印其他結果就停下回報，不 commit。每個 repo 都跑，不看它公開或私有。
 
