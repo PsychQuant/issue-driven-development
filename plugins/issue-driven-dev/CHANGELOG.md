@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The CI gate runs in a repository checked out as a git submodule (#535).** `idd-ci-gate.sh` answered `error`
+  (exit 4) for every submodule checkout, so `/idd-all` on a repository kept under an umbrella repository always
+  stopped at Phase 4.5 and could never merge. A submodule checkout is now its own repository for the gate: the
+  command comes from the untracked `.claude/.idd/local.json` in the submodule's own work tree, which passes the same
+  owner, link and untracked checks; the superproject's config is never read. It is recognised only when `.git` is a
+  plain file, the git directory is also the common directory, and git reports a superproject. The kinds of working
+  copy that stay unsupported (a symlinked `.git`, `--separate-git-dir`, a linked worktree of a submodule, a worktree
+  of a bare repository) still exit 4, and the message now says to use a separate clone.
+
 - **The CI gate's not-configured message names the repository's template (#570).** `idd-ci-gate.sh` exits 3 when
   no `ci.command` is set, and its message said only to set one. A repository can now ship a template at the fixed
   path `.claude/.idd/local.json.example`: when that file is there (a regular file, not a link), the message also

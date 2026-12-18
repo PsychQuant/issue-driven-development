@@ -7,7 +7,7 @@
 #   0 pass · 1 fail · 2 timeout · 3 not-configured · 4 error · 10 remote
 #
 # The command comes ONLY from ci.command in the repository's untracked .claude/.idd/local.json, which must be yours
-# and reached through no link (a linked worktree reads the main worktree's); nothing in the
+# and reached through no link (a linked worktree reads the main worktree's, a submodule checkout its own); nothing in the
 # repository is executed or inferred, so running this in someone else's clone runs only what you configured.
 # It runs in a detached worktree of the commit, removed on every exit path. Anything the gate cannot decide is
 # error (4), which never counts as passing.
@@ -62,9 +62,24 @@ def git(cwd, *args):
     return subprocess.run(['git', '-C', cwd, *GIT_GUARD, *args], capture_output=True, text=True, errors='surrogateescape', env=ENV)
 
 
+def pointed_at(dotgit):
+    """The directory a .git file names (its one "gitdir: <path>" line), resolved; None when it is anything else."""
+    try:
+        fd = os.open(dotgit, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd, encoding='utf-8', errors='surrogateescape') as f:
+            text = f.read(8192)
+    except OSError:
+        return None
+    lines = text.splitlines()
+    if len(lines) != 1 or not lines[0].startswith('gitdir: '):
+        return None
+    return os.path.realpath(os.path.join(os.path.dirname(dotgit), lines[0][len('gitdir: '):]))
+
+
 def repo_roots(cwd):
-    """The repository's own root, then the main worktree's (a linked worktree has no untracked config of its own).
-    Nothing above them is searched: a config in a parent directory is not this repository's."""
+    """The root the config is read from: the repository's own, the main worktree's for a linked worktree (which has
+    no untracked config of its own), or a submodule checkout's own. Nothing above it is searched: a config in a
+    parent directory, or in a superproject, is not this repository's."""
     top = git(cwd, 'rev-parse', '--show-toplevel')
     if top.returncode != 0 or not top.stdout.strip():
         finish('error', f'{cwd} has no work tree')
@@ -84,9 +99,22 @@ def repo_roots(cwd):
         if os.path.realpath(dotgit) != os.path.realpath(gitdir.stdout.strip()):
             finish('error', f'{dotgit} is not the git directory git reports')
         return root
-    if os.path.isfile(dotgit) and not os.path.islink(dotgit) and os.path.basename(common_dir) == '.git':
-        return os.path.dirname(common_dir)      # linked worktree: the main worktree's config, and only that
-    finish('error', f'{root} is not an ordinary work tree: a symlinked .git, a submodule checkout, --separate-git-dir and worktrees of a bare repository are not supported')
+    if os.path.isfile(dotgit) and not os.path.islink(dotgit):
+        git_dir = os.path.realpath(gitdir.stdout.strip())
+        if git_dir != common_dir:
+            if os.path.basename(common_dir) == '.git':
+                return os.path.dirname(common_dir)      # linked worktree: the main worktree's config, and only that
+        elif pointed_at(dotgit) == git_dir:
+            # #535: a submodule checkout is its own repository. Its config is the untracked file in its own work tree,
+            # which passes the same checks as any other; nothing of the superproject is read. All three must hold:
+            # .git is a plain file, the git directory is the common one (not a linked worktree), and git names a
+            # superproject.
+            sup = git(cwd, 'rev-parse', '--show-superproject-working-tree')
+            if sup.returncode == 0 and sup.stdout.strip():
+                return root
+    finish('error', f'{root} is a kind of working copy this gate does not support (a symlinked .git, --separate-git-dir, '
+                    'a linked worktree of a submodule, or a worktree of a bare repository); use a separate clone of the '
+                    'repository (git clone), set ci.command there, and run the gate in it')
 
 
 def norm(path):

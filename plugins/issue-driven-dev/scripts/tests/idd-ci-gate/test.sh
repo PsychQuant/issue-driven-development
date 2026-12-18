@@ -108,6 +108,33 @@ run; expect "config above the repository" 3 not-configured; notrun "config above
 repo; cfg '{"ci":{"command":"true"}}'; git -C "$R" worktree add -q --detach "$W/lw$n" "$SHA"
 OUT=$(bash "$GATE" run --commit "$SHA" --cwd "$W/lw$n" 2>"$W/err"); RC=$?; expect "linked worktree" 0 pass
 
+# spec-example: local-ci-gate / A submodule checkout is its own repository (#535)
+subco() { # a superproject at $SUPER with a submodule checked out at $R (its .git is a file)
+  n=$((n+1)); SRC="$W/src$n"; mkdir -p "$SRC"; git_fixture_init "$SRC" -b main
+  printf '.claude/.idd/\n' > "$SRC/.gitignore"; echo sub > "$SRC/in-sub.txt"
+  git -C "$SRC" add -A; git -C "$SRC" -c user.name=t -c user.email=t@t commit -qm s
+  SUPER="$W/super$n"; mkdir -p "$SUPER"; git_fixture_init "$SUPER" -b main; echo top > "$SUPER/in-super.txt"
+  git -C "$SUPER" -c protocol.file.allow=always submodule add -q "$SRC" mods/sub
+  git -C "$SUPER" add -A; git -C "$SUPER" -c user.name=t -c user.email=t@t commit -qm super
+  R="$SUPER/mods/sub"; SHA=$(git -C "$R" rev-parse HEAD)
+}
+subco; [ -f "$R/.git" ] && ok || bad "fixture: the submodule's .git is not a file"
+cfg '{"ci":{"command":"test -e in-sub.txt && test ! -e in-super.txt && test ! -e mods"}}'; run; expect "submodule checkout" 0 pass
+if git -C "$R" worktree list | grep -q idd-ci-gate; then bad "submodule checkout: worktree left behind"; else ok; fi
+subco; run; expect "submodule checkout without config" 3 not-configured
+# the superproject's config is not the submodule's
+subco; mkdir -p "$SUPER/.claude/.idd"; printf '%s' "$MARKCMD" > "$SUPER/.claude/.idd/local.json"; run; expect "superproject config is not read" 3 not-configured; notrun "superproject config"
+# the submodule's own config passes the same checks
+subco; printf '' > "$R/.gitignore"; cfg "$MARKCMD"; ci cfg; run; expect "submodule checkout, tracked config" 4 error; notrun "submodule tracked config"
+subco; cfg "$MARKCMD"; chmod g+w "$R/.claude/.idd/local.json"; run; expect "submodule checkout, group-writable config" 4 error; notrun "submodule group-writable config"
+# the other shapes are still refused, and the message says what to do
+n=$((n+1)); R="$W/sep$n"; mkdir -p "$R"; git init -q --separate-git-dir "$W/sepgit$n" -b main "$R"; echo x > "$R/f"; ci sep; cfg "$MARKCMD"
+run; expect "--separate-git-dir" 4 error; notrun "--separate-git-dir"
+grep -q 'use a separate clone' "$W/err" && ok || bad "the refusal does not say to use a separate clone: $(cat "$W/err")"
+subco; git -C "$R" worktree add -q --detach "$W/sublw$n" "$SHA"; cfg "$MARKCMD"
+OUT=$(bash "$GATE" run --commit "$SHA" --cwd "$W/sublw$n" 2>"$W/err"); RC=$?; expect "linked worktree of a submodule" 4 error; notrun "linked worktree of a submodule"
+grep -q 'use a separate clone' "$W/err" && ok || bad "linked worktree of a submodule: no advice"
+
 # .claude as a submodule shows only as a gitlink
 n=$((n+1)); SUB="$W/sub$n"; mkdir -p "$SUB/.idd"; git_fixture_init "$SUB" -b main; printf '%s' "$MARKCMD" > "$SUB/.idd/local.json"
 git -C "$SUB" add -A; git -C "$SUB" -c user.name=t -c user.email=t@t commit -qm s

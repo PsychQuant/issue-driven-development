@@ -468,7 +468,7 @@ Controls whether `idd-implement` opens a PR or commits directly.
 
 ### `ci` field (#465)
 
-Which check decides that a commit passes CI. Read only from the repository's own `.claude/.idd/local.json` (a linked worktree reads the main worktree's and not its own), by `scripts/idd-ci-gate.sh`. Unlike the other fields, parent directories are not searched.
+Which check decides that a commit passes CI. Read only from the repository's own `.claude/.idd/local.json` (a linked worktree reads the main worktree's and not its own; a repository checked out as a git submodule reads its own, never the superproject's, #535), by `scripts/idd-ci-gate.sh`. Unlike the other fields, parent directories are not searched. Other kinds of working copy (a symlinked `.git`, `--separate-git-dir`, a linked worktree of a submodule, a worktree of a bare repository) exit 4: use a separate clone for the gate.
 
 ```json
 { "ci": { "mode": "local", "command": "bash scripts/ci.sh", "timeout_seconds": 3600 } }
