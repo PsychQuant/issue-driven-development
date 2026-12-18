@@ -114,7 +114,7 @@ things and **only** these:
    *existence* of the gate deterministic even though its *content* is the LLM's.
    (Q1 resolution: mechanism (a), a required per-call flag — not an env var,
    which could be left globally set and silently satisfy every dispatch.)
-2. **A mechanical last-resort net** catching **only 4 mechanical
+2. **A mechanical last-resort net** catching **only these mechanical
    items** — an absolute `/Users/<name>` home path, verbatim `~/.claude.json`
    content, and an unattested raw `@login` mention token (#117) — as
    belt-and-suspenders if the LLM misses one. It is **level-independent**
@@ -123,6 +123,16 @@ things and **only** these:
    semantically-private identifier that is not one of these mechanical items
    (e.g. an unpublished project codename) is deliberately **not** caught by the
    wrapper — that breadth is the LLM self-review's job.
+3. **An email address or a `Message-ID:` header (#355), in a local session.**
+   Shape matching, with a closed list of addresses that name nobody
+   (`…@users.noreply.github.com`, `noreply@github.com`, the reserved
+   documentation domains, the `git@host:` of an scp-style remote). This item
+   is **level-dependent**: at ENFORCE it refuses (exit 10); at WARN and LIGHT
+   the text is sent and the wrapper prints one warning. After the user confirmed
+   at ENFORCE that an address may be posted (block-with-diff above), pass it
+   as `--email-attested <a,b>`. A cloud session keeps its own privacy line
+   (exit 16) and this item does not run there. It does not find every
+   identifier (no UUIDs, no names): the self-review still comes first.
 
 The wrapper MUST NOT grow a semantic check; the #202 D1/D2 boundary is
 "mechanical token matching only". The 2→3 growth (#117 mention net) and the

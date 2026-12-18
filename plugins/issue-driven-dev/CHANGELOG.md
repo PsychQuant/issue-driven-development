@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`gh-egress.sh` checks titles and bodies for email addresses and `Message-ID:` headers (#355).** The mechanical
+  net caught a home path, `~/.claude.json` content and unconfirmed mentions; an email address or a Message-ID went
+  out on the self-review alone. In a local session the wrapper now looks for both in every title and body: at
+  `enforce` (a repository the user cannot write to) a finding refuses the call (exit 10) and is named; at `warn`
+  and `light` the text is sent and one warning names it. Not counted, a closed list: `…@users.noreply.github.com`,
+  `noreply@github.com`, the reserved documentation domains (`example.com`, `.test`, …) and the `git@host:` of an
+  scp-style remote. New flag `--email-attested <a,b>` names what a person confirmed may be posted; the wrapper
+  consumes it. A cloud session keeps its own privacy line (exit 16, `--shown`) and this check does not run there.
+  UUIDs and names are not detected. The issue left the design open (refuse or warn, allow-list or not); what
+  shipped is the reading both of its candidates share, and the maintainer can still change it.
+
 - **`/idd-edit --correct --note-label en` writes the visible correction line with an English label (#531).** The
   line under a corrected section had one fixed Chinese label, `_更正於 YYYY-MM-DD：<note>_`, also on issues written
   in English. `--note-label` takes `zh` (the default, unchanged) or `en`, which writes

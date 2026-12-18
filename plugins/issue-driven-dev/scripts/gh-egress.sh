@@ -21,7 +21,7 @@
 #       guarantees the step EXISTS; it does not pretend to guarantee the
 #       judgment was correct (that is the LLM's + the ENFORCE block-with-diff's
 #       job — see rules/privacy-scrubbing.md).
-#   (b) A tiny mechanical LAST-RESORT net catching ONLY 4 MECHANICAL items, as
+#   (b) A tiny mechanical LAST-RESORT net catching ONLY 5 MECHANICAL items, as
 #       belt-and-suspenders for an LLM miss:
 #         1. an absolute macOS home path `/Users/<name>`
 #         2. verbatim `~/.claude.json` content (a project-path string copied out
@@ -31,10 +31,13 @@
 #         3. an unattested raw @login mention token (#117)
 #         4. reply layer-3 tier floor (#272): `type=reply` + `points-from=user-pasted`
 #            token substrings at attested `light`
+#         5. an email address or a Message-ID header (#355), local sessions: refused at
+#            `enforce`, sent with a warning at `warn` and `light`; `--email-attested`
+#            names what the person confirmed
 #       Items 1-3 are LEVEL-INDEPENDENT zero-tolerance nets (fire even at LIGHT:
 #       absolute leaks / irreversible notifications). Item 4 is LEVEL-DEPENDENT
 #       (fires only at `light`) — a tier-floor attestation check, not a content
-#       leak: the same body dispatches at warn/enforce.
+#       leak: the same body dispatches at warn/enforce. Item 5 is LEVEL-DEPENDENT too.
 #
 # WHAT IT MUST NOT DO
 #   No semantic pattern matching. No maintained denylist. No name detection. The
@@ -81,7 +84,8 @@
 #   from "gh failure -> fix auth/network" on $? alone).
 #   0   dispatched (the failing gh call's own exit code flows through, all <10; 1 when gh was killed, or answered
 #       without a URL)
-#   10  privacy net hit (absolute /Users/<name> path / verbatim ~/.claude.json content)
+#   10  privacy net hit (absolute /Users/<name> path / verbatim ~/.claude.json content; at `enforce`, an email
+#       address or a Message-ID header that --email-attested does not name, #355)
 #   11  mention net hit (unattested @login token / entity-encoded @ form)
 #   12  unscannable body (unreadable file or unavailable/failed Markdown parser; body file that is a device, a
 #       FIFO or a directory, holds NUL bytes, or is not UTF-8). The parser is unavailable only when no python3 of an
@@ -156,6 +160,7 @@ BODY_SNAP=""
 ALLOW_EMPTY_BODY=""   # #275 escape hatch: explicit intent to dispatch an empty/short body
 BODY_SOURCES=0      # --body / --body-file values seen — at most one (#416 verify round 3)
 MENTION_ATTESTED=""   # comma-separated logins vetted via rules/tagging-collaborators.md 5-step (#117)
+EMAIL_ATTESTED=""     # comma-separated addresses or Message-IDs the person confirmed may be posted (#355)
 GH_ARGS=()          # forwarded to gh, byte-identical minus the attestation flag
 SCAN_PARTS=()       # all drafted prose (--body / --title / --body-file) — privacy nets
 BODY_PARTS=()       # body-channel prose only — mention net (GitHub never notifies on
@@ -170,7 +175,7 @@ while [ $# -gt 0 ]; do
   # own flags still refuse as split tokens (#203 item 6) through their case arms below.
   if [ -n "$next_is" ]; then
     case "$arg" in
-      --mention-attested|--mention-attested=*|--scrub-attested|--scrub-attested=*|--allow-empty-body|--shown|--shown=*) : ;;
+      --mention-attested|--mention-attested=*|--scrub-attested|--scrub-attested=*|--allow-empty-body|--shown|--shown=*|--email-attested|--email-attested=*) : ;;
       *)
         [ "$next_is" = bodyfile ] || GH_ARGS+=("$arg")
         case "$next_is" in
@@ -213,6 +218,15 @@ while [ $# -gt 0 ]; do
           ATTESTED="$2"; shift 2; continue ;;
         *)
           ATTESTED="${arg#--scrub-attested=}"; shift; continue ;;
+      esac ;;
+    --email-attested|--email-attested=*)   # #355: addresses the person confirmed may be posted; consumed here
+      if [ -n "$next_is" ]; then
+        echo "✗ gh-egress: malformed args — '--email-attested' found where a value for --body/--title/--body-file was expected." >&2
+        exit 14
+      fi
+      case "$arg" in
+        --email-attested) [ $# -ge 2 ] || { echo "✗ gh-egress: --email-attested needs a value." >&2; exit 14; }; EMAIL_ATTESTED="$2"; shift 2; continue ;;
+        *) EMAIL_ATTESTED="${arg#--email-attested=}"; shift; continue ;;
       esac ;;
     --shown|--shown=*)
       if [ -n "$next_is" ]; then
@@ -601,6 +615,28 @@ if idd_is_cloud_session; then
     fi
   fi
   rm -rf "$_CL_DIR"
+fi
+
+# 5. email addresses and Message-ID headers (#355), local sessions only. A cloud session already scans addresses with
+#    its own line above (exit 16, released by --shown): this net does not run there, so that path is unchanged.
+#    Shape matching in lib/egress_body.py (`identifiers`), with a closed list of addresses that name nobody. LEVEL-
+#    DEPENDENT: at `enforce` (a repository the user cannot write to) a finding refuses with exit 10; at `warn` and
+#    `light` the text is sent and one warning names the findings. --email-attested <a,b> names what the person
+#    confirmed. Not a detector of every identifier: the self-review still comes first.
+if ! idd_is_cloud_session && [ -n "$SCAN" ]; then
+  _ID_HITS="$(printf '%s' "$SCAN" | python3 -I "$SCRIPT_DIR/lib/egress_body.py" identifiers "$EMAIL_ATTESTED")"; _ID_RC=$?
+  case "$_ID_RC" in
+    0) : ;;
+    1) _ID_LIST="$(printf '%s' "$_ID_HITS" | tr '\n' ';' | sed 's/;$//; s/;/; /g')"
+       if [ "$ATTESTED" = enforce ]; then
+         echo "✗ gh-egress: REFUSED — the text holds an email address or a Message-ID header: $_ID_LIST" >&2
+         echo "  This repository is not yours to write to (level enforce), and what is posted there cannot be taken back." >&2
+         echo "  Remove it. When the person confirmed that it may be posted, re-dispatch with --email-attested <value1,value2>." >&2
+         exit 10
+       fi
+       echo "⚠ gh-egress: the text holds an email address or a Message-ID header ($_ID_LIST); sent at level $ATTESTED. Check that it is meant to be there." >&2 ;;
+    *) echo "✗ gh-egress: REFUSED — the text could not be checked for email addresses (python3 is needed)." >&2; exit 12 ;;
+  esac
 fi
 
 # A passing check certifies that these bytes passed the mechanical gate only.

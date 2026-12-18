@@ -981,6 +981,74 @@ assert_exit "no parser anywhere, no attestation: the attestation refusal comes f
 PATH="$WORK/py-a:$TOOLS" bash "$SCRIPT" comment 5 --repo o/r --body "see /Users/alice/x" "${ATT[@]}" >/dev/null 2>&1
 assert_exit "no parser anywhere, a home path: the privacy net still answers (exit 10)" 10 $?
 
+# ── #355: email addresses and Message-ID headers ─────────────────────────────────────────────────────────────────────
+# spec-example: gh-egress-identifier-net / what the identifier net does with an address
+# Email-shaped strings and Message-ID headers were left to the self-review alone. Local sessions: at `enforce` (a
+# repository the user cannot write to) they are refused; at `warn` and `light` they are sent with one warning line.
+echo "gh-egress: email addresses and Message-ID headers (#355)"
+ATTE=(--scrub-attested enforce); ATTL=(--scrub-attested light); A=@
+idn() { calls_reset; OUT="$(bash "$SCRIPT" "$@" 2>"$WORK/err")"; RC=$?; }
+idn comment 5 --repo o/r --body "write to someone${A}corp-mail.io about it" "${ATTE[@]}"
+assert_exit "enforce: an email address is refused (exit 10)" 10 "$RC"; assert_eq "… nothing was sent" 0 "$(ncalls)"
+assert_grep "… the message names it" "someone${A}corp-mail.io" "$(cat "$WORK/err")"
+assert_grep "… and says how a confirmed address is sent" "--email-attested" "$(cat "$WORK/err")"
+for lv in warn light; do
+  idn comment 5 --repo o/r --body "write to someone${A}corp-mail.io about it" --scrub-attested "$lv"
+  assert_exit "$lv: the same body is sent" 0 "$RC"; assert_eq "… once" 1 "$(ncalls)"
+  assert_grep "… with one warning that names the address" "someone${A}corp-mail.io" "$(cat "$WORK/err")"
+done
+idn comment 5 --repo o/r --body "plain words, nothing to see" "${ATT[@]}"
+assert_eq "warn, no address: no warning" "" "$(cat "$WORK/err")"
+idn create --repo o/r --title "mail from boss${A}corp-mail.io bounced" --body "plain body text" "${ATTE[@]}"
+assert_exit "enforce: an address in the title is refused" 10 "$RC"
+printf 'From the log:\nMessage-ID: <CAF8xyz123%smail.corp-mail.io>\n' "$A" > "$WORK/mid.md"
+idn comment 5 --repo o/r --body-file "$WORK/mid.md" "${ATTE[@]}"
+assert_exit "enforce: a Message-ID header in a body file is refused" 10 "$RC"; assert_grep "… named as a Message-ID" "Message-ID" "$(cat "$WORK/err")"
+idn comment 5 --repo o/r --body $'> message-id:   <20261201.abc123.local-part>\nrest' "${ATTE[@]}"
+assert_exit "enforce: a quoted, lower-case Message-ID without an at sign is refused" 10 "$RC"
+idn check --body "write to someone${A}corp-mail.io" "${ATTE[@]}"
+assert_exit "enforce: check reports it too" 10 "$RC"
+# addresses that identify nobody: GitHub's own, the reserved documentation domains, an scp-style remote
+while IFS= read -r text; do
+  idn comment 5 --repo o/r --body "see $text here" "${ATTE[@]}"
+  assert_exit "enforce: '$text' is not an address of a person: sent" 0 "$RC"
+done <<ROWS
+12345+octo${A}users.noreply.github.com
+noreply${A}github.com
+git${A}github.com:o/r.git
+git${A}ghe.corp-mail.io:team/repo.git
+a.person${A}example.com
+b${A}mail.example.org
+c${A}host.test
+d${A}x.invalid
+react${A}18.2.0 and actions/checkout${A}v4.1.0
+user${A}host
+ROWS
+idn comment 5 --repo o/r --body "git${A}corp-mail.io is a mailbox, not a remote" "${ATTE[@]}"
+assert_exit "enforce: 'git' at a host with no colon after it is an address" 10 "$RC"
+# a confirmed address
+idn comment 5 --repo o/r --body "report to security${A}corp-mail.io" --email-attested "security${A}corp-mail.io" "${ATTE[@]}"
+assert_exit "enforce: an address named by --email-attested is sent" 0 "$RC"
+assert_eq "… and the flag does not reach gh" 0 "$(grep -c -- 'email-attested' "$FAKE_GH_CALLS")"
+idn comment 5 --repo o/r --body "report to security${A}corp-mail.io and other${A}corp-mail.io" --email-attested="Security${A}Corp-Mail.io" "${ATTE[@]}"
+assert_exit "enforce: an address the flag does not name is still refused" 10 "$RC"
+assert_grep "… and only that one is named" "other${A}corp-mail.io" "$(cat "$WORK/err")"
+assert_eq "… the confirmed one is not" 0 "$(grep -c "security${A}corp-mail.io" "$WORK/err")"
+idn comment 5 --repo o/r --body --email-attested "x${A}corp-mail.io" "${ATTE[@]}"
+assert_exit "--email-attested where a body is expected is a usage error (exit 14)" 14 "$RC"
+idn comment 5 --repo o/r --body "plain words" --email-attested
+assert_exit "--email-attested without a value is a usage error (exit 14)" 14 "$RC"
+# a cloud session keeps its own line (#778): the same text is exit 16 there, and what the person saw passes
+export IDD_CLOUD_HOLD="$WORK/cloud-hold-355"; rm -f "$IDD_CLOUD_HOLD"
+printf 'write to someone%scorp-mail.io\n' "$A" > "$WORK/cb355"; : > "$WORK/notitle355"
+. "$HERE/../../lib/cloud-session.sh"
+OUT="$(CLAUDE_CODE_REMOTE=true bash "$SCRIPT" comment 5 --repo o/r --body-file "$WORK/cb355" "${ATTE[@]}" 2>/dev/null)"
+assert_exit "cloud, enforce: the cloud line answers (16), not this net (10)" 16 $?
+OUT="$(CLAUDE_CODE_REMOTE=true CLAUDE_CODE_SESSION_ATTENDED=1 bash "$SCRIPT" comment 5 --repo o/r --body-file "$WORK/cb355" \
+  --shown "$(idd_cloud_shown_sum "$WORK/notitle355" "$WORK/cb355")" "${ATTE[@]}" 2>/dev/null)"
+assert_exit "cloud, attended, shown: sent as before, this net does not refuse it" 0 $?
+unset IDD_CLOUD_HOLD
+
 # ── §cloud (#778 fix 1): in a cloud session the wrapper itself scans the exact body and reads the run's hold ──────────
 # spec-example: cloud-session-runtime / what gh-egress sends in a cloud session
 echo "gh-egress: cloud session (#778)"

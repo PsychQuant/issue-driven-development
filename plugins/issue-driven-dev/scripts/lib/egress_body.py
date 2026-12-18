@@ -6,6 +6,11 @@
                      stderr, for anything but a regular file of UTF-8 text without NUL bytes, and for a device path.
   visible            stdin without the characters nobody sees (white space, control, format and filler characters):
                      what the empty-body guard counts
+  identifiers [A,B]  the email addresses and Message-ID headers of stdin (#355), one per line, without the ones the
+                     argument names (comma-separated, case ignored). Exit 0 when there are none, 1 when there are.
+                     Not counted, a closed list: `…@users.noreply.github.com` and `noreply@github.com`; the reserved
+                     documentation names (example.com, example.org, example.net and their subdomains; the top-level
+                     names example, test, invalid, localhost); `git@host:` at the start of an scp-style remote
 """
 import os
 import re
@@ -44,7 +49,51 @@ def visible(text):
     return "".join(c for c in text if unicodedata.category(c)[0] not in "ZC" and not FILLER.match(c))
 
 
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
+MESSAGE_ID = re.compile(r"(?im)^[ \t>]*message-id[ \t]*:[ \t]*<?([^>\s]+)>?")
+RESERVED_HOSTS = ("example.com", "example.org", "example.net")
+RESERVED_TLDS = ("example", "test", "invalid", "localhost")
+
+
+def names_nobody(address, after):
+    local, host = address.rsplit("@", 1)
+    host = host.lower()
+    if host == "users.noreply.github.com" or address.lower() == "noreply@github.com":
+        return True
+    if host in RESERVED_HOSTS or host.endswith(tuple("." + h for h in RESERVED_HOSTS)):
+        return True
+    if host.rsplit(".", 1)[-1] in RESERVED_TLDS:
+        return True
+    return local == "git" and after == ":"   # git@host:owner/repo.git
+
+
+def identifiers(text, attested):
+    """The findings in order of appearance, each once: (label, value)."""
+    found, seen = [], set()
+
+    def add(label, value):
+        if value.lower() not in attested and value.lower() not in seen:
+            seen.add(value.lower())
+            found.append((label, value))
+    in_header = set()
+    for m in MESSAGE_ID.finditer(text):
+        in_header.add(m.group(1).lower())
+        add("Message-ID", m.group(1))
+    for m in EMAIL.finditer(text):
+        address = m.group(0)
+        if address.lower() in in_header or names_nobody(address, text[m.end():m.end() + 1]):
+            continue
+        add("email address", address)
+    return found
+
+
 def main(argv):
+    if argv[:1] == ["identifiers"] and len(argv) <= 2:
+        attested = {a.strip().lower() for a in (argv[1] if len(argv) == 2 else "").split(",") if a.strip()}
+        found = identifiers(sys.stdin.buffer.read().decode("utf-8", "replace"), attested)
+        for label, value in found:
+            sys.stdout.buffer.write(f"{label}: {value}\n".encode("utf-8"))
+        return 1 if found else 0
     if len(argv) == 3 and argv[0] == "snapshot":
         reason = snapshot(argv[1], argv[2])
         if reason:
