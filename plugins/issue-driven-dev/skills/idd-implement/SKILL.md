@@ -83,6 +83,7 @@ TaskCreate(name="draft_implementation_plan", description="依 Strategy 起草 Im
 TaskCreate(name="bootstrap_strategy_tasklist", description="Step 2.5: Simple complexity → 為每個 - [ ] bullet 建 TaskCreate; SDD → 跳過(spectra-apply 管)")
 TaskCreate(name="execute_tdd_loop", description="Step 3: pre-flight superpowers（check-plugin-presence.sh 三參數，缺席 fail-fast）→ 對每個 strategy item invoke superpowers:test-driven-development 完成 TDD 執行 → commit (#NNN) → TaskUpdate completed（#209 delegation）")
 TaskCreate(name="scope_guard", description="實作中發現不相關問題 → 開新 issue,不混入本 #NNN")
+TaskCreate(name="propose_corrections", description="Step 5.2 (#379): 實作證明 Diagnosis 的根因或已發表的敘述有錯 → Implementation Complete 加 ### Proposed Corrections（規則照 idd-verify Step 3.5；unattended 只列不做）；沒有就標 completed")
 TaskCreate(name="spec_closeout", description="Step 4.5 (#480): 有 change 時照 references/spec-wrapper.md 第 5 步收尾：spectra-verify → spectra archive → 確認落在工作樹 → spec-change.py scrub-authors → commit → spec-change.py links / archived")
 TaskCreate(name="sync_checklist_and_summary", description="Step 5: 把最終 checklist 狀態寫回 Implementation Complete comment")
 TaskCreate(name="open_pr_if_pr_path", description="Phase 5.5: PR path 才執行 — git push + gh pr create with Refs #NNN body")
@@ -744,6 +745,12 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $NUMBER --repo $GITHUB
 EOF
 )"
 ```
+
+### Step 5.2: Proposed Corrections（#379）
+
+**觸發**：實作時發現的根因與 Diagnosis 不符，或 issue 正文、某則 comment **已發表**的敘述被實作證明是錯的。沒有這類項目就不加。
+
+在 Implementation Complete 留言末尾加 `### Proposed Corrections` 表，一項一列。表的欄位、每一格怎麼寫、目標不是你自己寫的內容時改提什麼、attended 逐項詢問後才以 `/idd-edit … --correct` 執行、**unattended 只列不做**、本 skill 永不自己 PATCH 目標：全部照 [`idd-verify` Step 3.5](../idd-verify/SKILL.md) 的規則，這裡不另寫一份。
 
 ### Step 5.5: Open PR (PR path only, idempotent)
 

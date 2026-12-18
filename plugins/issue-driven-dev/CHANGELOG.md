@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`idd-implement` proposes corrections when the implementation shows the Diagnosis was wrong (#379).** #351 gave
+  `idd-verify`, `idd-diagnose` and `idd-reorganize` a step that proposes `/idd-edit --correct` for a published
+  statement that turned out wrong. Implementing is when a wrong root cause is most often found, and
+  `idd-implement` had no such step. Its new Step 5.2 adds a `### Proposed Corrections` table to the Implementation
+  Complete comment: asked entry by entry when a person is present, listed only when unattended. The rules are those
+  of `idd-verify` Step 3.5, by reference; there is no fourth copy. `idd-close` gets no such step: it runs right
+  after verify, which has one.
+
 - **A Blocking fix on input-handling code needs a randomized test before the next verify round (#642).** In one
   run three verify rounds in a row failed on defects that the previous fix had put into the same text-transforming
   functions; a reviewer found them by feeding random inputs through the real pipeline, which takes seconds, while
