@@ -172,8 +172,9 @@ def exists(a):
     return state
 
 
-_FENCE = re.compile(r"^ {0,3}(```|~~~)")
-_TYPE_HEADING = re.compile(r"^##[ \t]+Type[ \t]*:?[ \t]*(.*)$")
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+# The word Type and no more: `## TypeScript compatibility` and `## Types` are other headings.
+_TYPE_HEADING = re.compile(r"^##[ \t]+Type(?![A-Za-z0-9_-])[ \t]*:?[ \t]*(.*)$")
 _LEAD = re.compile(r"^[ \t]*[*_`]*([A-Za-z]+)[*_`]*(.?)")
 
 
@@ -182,13 +183,14 @@ def type_line(body):
     fence, found = None, False
     for raw in (body or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
         m = _FENCE.match(raw)
-        if m:
-            if fence is None:
-                fence = m.group(1)
-            elif fence == m.group(1):
+        if fence is not None:
+            # A fence ends at a run of the same character that is at least as long as the one that opened it,
+            # with nothing after it: three backticks inside a four-backtick fence are text.
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not m.group(2).strip():
                 fence = None
             continue
-        if fence is not None:
+        if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
+            fence = m.group(1)
             continue
         if found:
             if raw.startswith("#"):
