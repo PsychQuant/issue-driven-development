@@ -32,8 +32,16 @@ trap 'rm -rf "$TMP"' EXIT
 
 # `$` + digit, not preceded by a backslash, in any SKILL.md under $1.
 # Prints file:line:text, repo-relative.
+# A scan that could not run (no such directory, no SKILL.md, a file it cannot read) prints a line that says so:
+# grep's read errors and a failed cd used to read as "no hit" (#784).
 placeholders() { # skills-dir
-  ( cd "$1" && grep -nE '(^|[^\\])\$[0-9]' -- */SKILL.md 2>/dev/null ) || true
+  local out rc
+  [ -d "$1" ] || { echo "the scan could not read the SKILL.md files under $1 (no such directory)"; return; }
+  # cd fails with 1, the status grep gives for "no match": it ends the subshell with 3 of its own
+  if out=$(cd "$1" 2>/dev/null || exit 3; grep -nE '(^|[^\\])\$[0-9]' -- */SKILL.md 2>/dev/null); then rc=0; else rc=$?; fi
+  [ "$rc" -ne 3 ] || { echo "the scan could not read the SKILL.md files under $1 (cannot enter it)"; return; }
+  [ "$rc" -le 1 ] || { echo "the scan could not read the SKILL.md files under $1 (exit $rc)"; return; }
+  [ -z "$out" ] || printf '%s\n' "$out"
 }
 
 echo "A. the skills"
@@ -56,6 +64,23 @@ CTRL=$(placeholders "$TMP/skills")
 assert_grep "a bare shell positional parameter is reported" 'a/SKILL.md:1:' "$CTRL"
 assert_grep "a bare awk field is reported" 'b/SKILL.md:1:' "$CTRL"
 refute_grep "the braced / parenthesised / escaped forms and \$\$ \$# \$@ \$? are not" 'c/SKILL.md' "$CTRL"
+# #784: a scan that cannot read is reported, never an empty answer
+assert_grep "a directory with no SKILL.md cannot be scanned and says so" "could not read" "$(placeholders "$TMP")"
+assert_grep "a directory that is not there cannot be scanned and says so" "could not read" "$(placeholders "$TMP/no-such-dir")"
+mkdir -p "$TMP/unreadable/d"; printf 'x\n' > "$TMP/unreadable/d/SKILL.md"; chmod 000 "$TMP/unreadable/d/SKILL.md"
+if [ -r "$TMP/unreadable/d/SKILL.md" ]; then
+  echo "SKIP the unreadable-file check: this user can read a file with mode 000"
+else
+  assert_grep "a SKILL.md the scan cannot read is reported" "could not read" "$(placeholders "$TMP/unreadable")"
+fi
+chmod 600 "$TMP/unreadable/d/SKILL.md"
+mkdir -p "$TMP/closed/d"; printf 'f() { x="$1"; }\n' > "$TMP/closed/d/SKILL.md"; chmod 000 "$TMP/closed"
+if ( cd "$TMP/closed" ) 2>/dev/null; then
+  echo "SKIP the unenterable-directory check: this user can enter a directory with mode 000"
+else
+  assert_grep "a directory that exists but cannot be entered is reported, not read as no hit" "cannot enter" "$(placeholders "$TMP/closed")"
+fi
+chmod 700 "$TMP/closed"
 
 echo "C. the replacement forms mean the same"
 for sh in bash zsh; do

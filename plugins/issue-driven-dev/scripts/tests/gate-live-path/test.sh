@@ -194,7 +194,7 @@ GATE_SRC=$(cat "$SCRIPT")
 assert_grep "the live comment fetch requests author_association" \
   '{body, author_association}' "$GATE_SRC"
 require "...on BOTH fetch paths (paginated and the fallback)" \
-  bash -c '[ "$(printf "%s" "$0" | grep -c "{body, author_association}")" -ge 2 ]' "$GATE_SRC"
+  bash -c '[ "$(printf "%s" "$0" | grep -cF -- "$1")" -ge 2 ]' "$GATE_SRC" '{body, author_association}'   # the needle as an argument: bash 3.2 brace-expands {a, b} inside "$(…)" (#532)
 refute_grep "no fetch path still asks for the body alone" \
   "--jq '[.[] | {body}]'" "$GATE_SRC"
 

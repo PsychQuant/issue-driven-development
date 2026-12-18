@@ -37,11 +37,11 @@ trap 'cleanup; git_fixture_cleanup' EXIT
 # 180 s default with no failing check; that has not been reproduced. The `timeout` file next to this script raises
 # the limit for this suite only. The limit has two bounds. It has to be well above the default. And it has to
 # leave the aggregator time to report a hung run, with its summary, before the CI job's own limit cancels the job.
-# That limit is 1800 s (30 minutes in .github/workflows/tests.yml, raised from 20 with #478). Of the 45 jobs of the
-# tests workflow that passed from 2026-12-07 to 12-11 (UTC), the slowest took 1280 s from its start to its end, so
-# a run that hangs here ends at about 1280 + 480 = 1760 s, 40 s before the job's limit (#529; when the bound was
-# set, on 28 runs of 2026-11-10 to 11-12, it was 654 + 480 = 1134 s against 1200 s, 66 s before). A limit above
-# 480 s leaves less than those 40 s; measure the jobs again before raising it (`gh run list --workflow tests.yml`,
+# That limit is 2400 s (40 minutes in .github/workflows/tests.yml: raised from 20 with #478, and from 30 with #529,
+# when the margin below was 40 s). Of the 45 jobs of the tests workflow that passed from 2026-12-07 to 12-11 (UTC),
+# the slowest took 1280 s from its start to its end, so a run that hangs here ends at about 1280 + 480 = 1760 s,
+# 640 s before the job's limit (when the bound was set, on 28 runs of 2026-11-10 to 11-12, it was 654 + 480 = 1134 s
+# against 1200 s, 66 s before). Measure the jobs again before raising the bound (`gh run list --workflow tests.yml`,
 # then each run's job).
 LIMIT_MIN=360; LIMIT_MAX=480
 limit_in_bounds() { [ "${1:-0}" -ge "$LIMIT_MIN" ] 2>/dev/null && [ "$1" -le "$LIMIT_MAX" ] 2>/dev/null; }
@@ -49,7 +49,7 @@ refute  "359 s is below the lower bound" limit_in_bounds 359
 require "360 s, twice the default, is the lower bound" limit_in_bounds 360
 require "480 s is the upper bound" limit_in_bounds 480
 refute  "481 s is above the upper bound" limit_in_bounds 481
-refute  "600 s, a third of the CI job's limit, is above the upper bound" limit_in_bounds 600
+refute  "600 s is above the upper bound" limit_in_bounds 600
 LIMIT_FILE="$HERE/timeout"
 assert_file_exists "this suite has a timeout file" "$LIMIT_FILE"
 LIMIT_SECS="$(tr -cd '0-9' < "$LIMIT_FILE" 2>/dev/null)"

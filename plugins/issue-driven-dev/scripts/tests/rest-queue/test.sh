@@ -646,7 +646,9 @@ for spec in "none|" "unsaid|diag=Simple"; do
   assert_eq "recheck (premise, ${spec%%|*}): exits 1" "1" "$(recheck_premise "${spec%%|*}" "${spec#*|}")"
   assert_grep "recheck (premise, ${spec%%|*}): its line says the Diagnosis does not say" "does not say whether the premise" "$(cat "$WORK/premise-${spec%%|*}/err")"
 done
-OUT=$(python3 - "$PLUGIN/scripts/lib" <<'PREMISE_PY'
+# The program is written to a file first, then run (#785): bash 3.2, the /bin/bash of macOS, cannot parse a
+# here-document with backquotes inside $(...).
+cat > "$WORK/premise.py" <<'PREMISE_PY'
 import sys
 sys.path.insert(0, sys.argv[1]); import intent
 D = "## Diagnosis\n\n### Type\nbug\n\n"; L = "- **Premise**: 2 — ok\n"
@@ -657,7 +659,7 @@ print(said(D + "### Premise\n" + L), said(D + "### Premise\n\n" + L), said(D + "
       said(D + "### Premise\n- **Premise**: 2 —\n"), said(D + "### Premise\n\n### Impact\n" + L), said(D + "### Premise\n" + L, "NONE"),
       said(D + "### Premise\n" + L, more=[{"assoc": "OWNER", "body": D + "### Premise\n- **Premise**: 5 — gone\n"}]), sep="|")
 PREMISE_PY
-)
+OUT=$(python3 "$WORK/premise.py" "$PLUGIN/scripts/lib")
 assert_eq "premise: read from the newest trusted Diagnosis, one section outside a fence, score and reason both there" \
   "(2, 'ok')|(2, 'ok')|None|None|None|None|None|None|None|None|None|None|None|None|None|(5, 'gone')" "$OUT"
 DIAG_SKILL="$PLUGIN/skills/idd-diagnose/SKILL.md"
@@ -2352,7 +2354,9 @@ assert_true "GIT_CONFIG at the config of T: next leaves that file as it was (#66
 assert_eq "GIT_CONFIG at the config of T: the repository of the existing-work check has the URL of origin the run stored" "$STORED" "$(git --git-dir "$T/.claude/.idd/state/rest-check.git" config --get remote.origin.url 2>/dev/null)"
 assert_eq "GIT_CONFIG at the config of T: the clone of #5 has user.name of T" "Tester At T" "$(git -C "$(dir_of 5)" config --get user.name 2>/dev/null)"
 printf '[branch "x"]\n\tremote = origin\n' > "$S/elsewhere.cfg"; cp "$S/elsewhere.cfg" "$S/elsewhere-before"
-git_fixture_init "$S/clone2"; git -C "$S/clone2" config branch.x.remote origin
+git_fixture_init "$S/clone2"; CLONE2_CFG=$(git -C "$S/clone2" rev-parse --path-format=absolute --git-path config)
+cp "$CLONE2_CFG" "$S/clone2-config-expected"   # #756: the config without the section is the config before it was added
+git -C "$S/clone2" config branch.x.remote origin
 GIT_CONFIG="$S/elsewhere.cfg" python3 - "$PLUGIN/scripts" "$S/clone2" <<'GHREAD_PY'
 import os, sys
 scripts, d = sys.argv[1:3]
@@ -2363,9 +2367,10 @@ sys.exit(rc)
 GHREAD_PY
 assert_exit "GIT_CONFIG at another file: the git config write of the close stage succeeds" 0 "$?"
 assert_true "GIT_CONFIG at another file: a git config write of the close stage leaves that file as it was" 'cmp -s "$S/elsewhere-before" "$S/elsewhere.cfg"'
-# verify r4: the config of the clone can be read, and has no key and no header of the section, however the header is spelt
-assert_eq "GIT_CONFIG at another file: and removes the section from the clone, header included" "readable|0|0" \
-  "$(git -C "$S/clone2" config --local --list > /dev/null 2>&1 && echo readable || echo unreadable)|$(git -C "$S/clone2" config --local --get-regexp '^branch\.x\.' 2>/dev/null | grep -c .)|$(grep -c -i -E '^[[:space:]]*\[branch([[:space:]]+"x"[[:space:]]*|\.x[[:space:]]*)\]' "$(git -C "$S/clone2" rev-parse --path-format=absolute --git-path config)")"
+# verify r4, #756: the config of the clone is again the file it was before the section was added, header included,
+# however the header is spelt (a pattern for it missed one spelt with escapes)
+assert_true "GIT_CONFIG at another file: and removes the section from the clone, header included" \
+  'cmp -s "$S/clone2-config-expected" "$CLONE2_CFG"'
 new git-config-read 5 9   # the read side (verify r1 #4): GIT_CONFIG names a file that has another user.name
 git -C "$T" config user.name "Tester At T"
 printf '[user]\n\tname = Someone Else\n' > "$S/other.cfg"; cp "$S/other.cfg" "$S/other-before"
@@ -2393,6 +2398,12 @@ elif kind == "spawn":
     sys.exit(os.waitpid(pid, 0)[1])
 elif kind == "filtered":
     subprocess.run(["true"], env={k: v for k, v in os.environ.items() if k != "GIT_CONFIG"}, check=True)
+elif kind == "half":   # #756: the disk takes half of the watcher's line
+    real = os.write
+    os.write = lambda fd, data: real(fd, data[: len(data) // 2])
+    subprocess.run(["true"], env={k: v for k, v in os.environ.items() if k != "GIT_CONFIG"}, check=True)
+elif kind == "show":   # the GIT_CONFIG the watcher gave this helper
+    print(os.environ.get("GIT_CONFIG", ""))
 elif kind == "start":   # the real one refuses a GIT_CONFIG it finds (#674)
     if "GIT_CONFIG" in os.environ:
         sys.exit("GIT_CONFIG was there before the first process")
@@ -2406,8 +2417,22 @@ assert_grep "the watcher: os.system is reported" "BAD rest-queue.py os.system" "
 assert_grep "the watcher: os.posix_spawn with GIT_CONFIG is reported" "BAD rest-queue.py os.posix_spawn the environment has GIT_CONFIG" "$(audit_case spawn rest-queue.py)"
 OUT=$(audit_case filtered rest-queue.py)
 assert_eq "the watcher: a start with an environment without GIT_CONFIG is allowed, and counted" "0|1" "$(printf '%s\n' "$OUT" | grep -c '^BAD ')|$(printf '%s\n' "$OUT" | grep -c '^OK rest-queue.py subprocess.Popen')"
-: > "$S/audit.log"; IDD_SPAWN_AUDIT="$S/audit.log" python3 "$S/fake/rest-queue.py" inherited > /dev/null 2>&1
+: > "$S/audit.log"; env -u GIT_CONFIG IDD_SPAWN_AUDIT="$S/audit.log" python3 "$S/fake/rest-queue.py" inherited > /dev/null 2> "$S/audit.err"; rc=$?
+assert_exit "the watcher: with no GIT_CONFIG in the caller the script started its process and it succeeded (#756)" 0 "$rc"
 assert_grep "the watcher: the caller's environment passed on is reported also when the caller has no GIT_CONFIG (verify r5)" "BAD rest-queue.py subprocess.Popen the environment has GIT_CONFIG" "$(cat "$S/audit.log")"
+# #756: the GIT_CONFIG the watcher sets is a file in a folder that is not there, next to the log (the suite's own folder)
+SHOWN=$(env -u GIT_CONFIG IDD_SPAWN_AUDIT="$S/audit.log" python3 "$S/fake/rest-queue.py" show 2> /dev/null)
+assert_eq "the watcher: the GIT_CONFIG it sets is in a folder next to its log" "$S/idd-spawn-audit-canary-folder-never-made/config" "$SHOWN"
+assert_true "the watcher: and that folder is not there" '[ ! -e "$S/idd-spawn-audit-canary-folder-never-made" ]'
+# #756: half a line written (a full disk) fails the start, as a line that cannot be written at all does
+: > "$S/audit.log"; GIT_CONFIG="$S/x.cfg" IDD_SPAWN_AUDIT="$S/audit.log" python3 "$S/fake/rest-queue.py" half > /dev/null 2> "$S/audit.err"; rc=$?
+assert_true "the watcher: when only part of its line is written the start fails" '[ "$rc" != 0 ] && grep -q "the watcher wrote" "$S/audit.err"'
+# #756: a log that is not a readable file is reported by the check at the end, not read as one without BAD lines
+assert_eq "the check of the watcher: a log that is a folder is reported" "1 BAD the log of the watcher cannot be read" \
+  "$(IDD_SPAWN_AUDIT="$S" SPAWN_LOGS=; spawn_bad | sed 's/^ *//')"
+mkdir -p "$S/grep2"; printf '#!/bin/sh\nexit 2\n' > "$S/grep2/grep"; /bin/chmod u+x "$S/grep2/grep"
+assert_eq "the check of the watcher: a grep that fails on the log (exit 2) is reported, not read as clean" \
+  "BAD the log of the watcher could not be searched (grep exit 2)" "$(PATH="$S/grep2:$PATH" spawn_bad)"
 # #674 verify r1: for start the watcher sets its GIT_CONFIG late; a watcher that never set it would report nothing
 : > "$S/audit.log"; env -u GIT_CONFIG IDD_SPAWN_AUDIT="$S/audit.log" python3 "$S/fake/rest-queue.py" start > /dev/null 2>&1; rc=$?
 assert_eq "the watcher: start finds no GIT_CONFIG before its first process, and the caller's environment passed on after it is reported" \
@@ -2732,7 +2757,7 @@ assert_true "skill: report comes last" "[ ${L_REPORT:-0} -gt ${L_RECORD:-0} ] &&
 assert_eq "skill: no line of the skill calls settle" "0" "$(grep -c 'rest-queue.py" settle' "$SKILL")"
 # spec-example: idd-all-rest / the skill runs each issue in its directory
 RUN4=$(printf '%s\n' "$FLOW" | awk '/^4\. /{f=1} f&&/^5\. /{exit} f')
-FENCES4=$(python3 - "$SKILL" <<'FENCES_PY'
+cat > "$WORK/fences.py" <<'FENCES_PY'   # a file first: bash 3.2 cannot parse backquotes in a here-document in $(...) (#785)
 import re, sys
 text = open(sys.argv[1], encoding="utf-8").read()
 rest = text.split("\n## Rest mode", 1)[1].split("\n## ", 1)[0]
@@ -2740,7 +2765,7 @@ step = rest.split("\n4. ", 1)[1].split("\n5. ", 1)[0]
 for i, fence in enumerate(re.findall(r"^[ \t]*```bash\n(.*?)^[ \t]*```", step, flags=re.S | re.M)):
     print(f"#-- block {i} --"); print(fence, end="")
 FENCES_PY
-)
+FENCES4=$(python3 "$WORK/fences.py" "$SKILL")
 CDBLOCK=$(printf '%s\n' "$FENCES4" | awk '/^#-- block 0 --$/{f=1; next} /^#-- block /{f=0} f')
 HEREBLOCK=$(printf '%s\n' "$FENCES4" | awk '/^#-- block 1 --$/{f=1; next} /^#-- block /{f=0} f')
 assert_grep "skill: the first block of step 4 sets CWD from the output of where" 'CWD="$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" where' "$CDBLOCK"

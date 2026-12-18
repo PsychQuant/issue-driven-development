@@ -58,7 +58,22 @@ assert_true "#527: the PATH built for this check has no timeout command" \
   '! PATH="$NT" bash -c "command -v timeout" >/dev/null 2>&1'
 # a limit no other process is likely to be sleeping for, so the sleep can be found by its arguments
 LIMIT=$((20000 + RANDOM % 9000))
-sleeping() { ps -A -o args= 2>/dev/null | grep -cx "sleep $LIMIT"; }
+# #784: a ps that fails or lists nothing (it always lists at least itself) is "cannot tell", never 0.
+sleeping() { # [limit] → how many `sleep <limit>` processes run now, or "ps failed"
+  local list
+  list=$(ps -A -o args= 2>/dev/null) && [ -n "$list" ] || { echo "ps failed"; return; }
+  printf '%s\n' "$list" | grep -cx "sleep ${1:-$LIMIT}"
+}
+# the count sees a sleep that does run (a number of its own, so this one is the only one)
+sleep $((LIMIT + 1)) & LIVE=$!
+# the child may not have become `sleep` yet when ps first looks: look again, for at most 10 s
+n_live=$(sleeping $((LIMIT + 1))); tries=0
+while [ "$n_live" != 1 ] && [ "$tries" -lt 100 ]; do sleep 0.1; tries=$((tries + 1)); n_live=$(sleeping $((LIMIT + 1))); done
+assert_eq "#527: the check counts a sleep that is running" "1" "$n_live"
+kill "$LIVE" 2>/dev/null; wait "$LIVE" 2>/dev/null
+# …and a ps that cannot list the processes is not read as "none left"
+mkdir -p "$W/no-ps"; printf '#!/bin/sh\nexit 1\n' > "$W/no-ps/ps"; /bin/chmod u+x "$W/no-ps/ps"
+assert_eq "#784: a ps that fails is not counted as no sleep left" "ps failed" "$(PATH="$W/no-ps:$PATH" sleeping)"
 mkdir -p "$W/nt-tests/quick"
 printf '#!/usr/bin/env bash\nsleep 1\nexit 0\n' > "$W/nt-tests/quick/test.sh"
 PATH="$NT" IDD_TESTS_DIR="$W/nt-tests" IDD_SUITE_TIMEOUT="$LIMIT" bash "$AGG" > "$W/out7" 2>&1

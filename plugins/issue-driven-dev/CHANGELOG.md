@@ -81,6 +81,73 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Review of PR #793 (#757, #756, #784).** Test code only. The take-over scenario of close-stage fails, instead of
+  going on or hanging, when `init` does not reach its pause, when the lock is not free 300 s after `init` is let go,
+  or when `init` does not end. The sleep gate loads the watcher of spawn-audit without `runpy`, which rewrote
+  `sys.argv[0]` and left the gated `init` unwatched; the scenario now checks that it was watched. `spawn_bad`
+  reports a grep that fails (exit 2) on the watcher's log. The `$<digit>` scan of skill-positional-params tells a
+  directory it cannot enter from one with no hit. The grep helpers take grep's status in a conditional, so a no-match
+  and a failed search reach the assertion under `set -e` with `inherit_errexit`. The `ps` control of
+  run-all-tests-self looks again, for up to 10 s, until the child has become `sleep`.
+- **The CI job that runs every suite has 40 minutes, not 30 (#529).** A run that hangs in `edit-run` is ended by the
+  aggregator at 480 s; with the slowest job at 1280 s, that left 40 s before the job's limit cancelled the job
+  without the aggregator's summary. Now about 640 s are left. The comment in `edit-run/test.sh` gives the new numbers.
+- **`spec-change` gets its own limit in `run-all-tests.sh` (#758).** On a busy Mac the full run cut it off at the
+  default 180 s with every check passing (it took 231 s alone at a load of 110 to 200, and 129 s at a load near 90 on
+  2026-12-18). Its `timeout` file now gives it 420 s. `rest-queue` keeps its 720 s: since #593 it takes 261 s at a
+  load near 80 (it was 1482 s before). git-fixture-isolation now counts a suite as long only from a limit of 480 s, so
+  spec-change still runs whole under its hostile caller.
+- **The watcher of the processes the helpers start, in the test suites (#756).** Test code only.
+  - The checks of its log (`spawn_audit_check` in close-stage, `spawn_bad` in rest-queue) took a log they could not
+    read (a folder, a failed `cat`, grep's exit 2) for a log without BAD lines. They now report it.
+  - A line the watcher writes only in part (a full disk) now fails the start, as a line it cannot write at all does.
+  - The `GIT_CONFIG` it sets is a file in a folder that is never made, next to its log in the suite's temporary
+    folder, instead of the fixed `/nonexistent/idd-spawn-audit-canary`.
+  - The self-test of a caller without `GIT_CONFIG` checks that the script's process ran (its exit code).
+  - The two checks that a branch's config section is gone, header included, compare the whole config file with the
+    one expected; a pattern for the header missed one spelt with escapes (`[branch "idd\/7-x"]`).
+  - The rest-queue-sweep suite reads the watcher's log at its end, as the rest-queue suite does.
+  - The CHANGELOG entry of #667 lists the same four things the watcher does not see as its header and the spec.
+- **The spec-change suite and a watchdog's TERM (#559, items 2, 3 and half of 8).** The suite trapped TERM to stop
+  itself when a fixture step failed in a subshell. On a machine without a `timeout` program, the TERM that
+  `run-all-tests.sh` sends at the limit then waited for the child in the foreground, and the suite was listed as
+  `FAIL(rc=1)` instead of `TIMEOUT`. A failed step now stops the suite with USR1, TERM keeps its default, and the
+  signal is sent whatever `BASH_SUBSHELL` says (bash 3.2 does not count a process substitution there). Row 49 now
+  checks, as rows 52 and 54 do, that its search fails. Test code only.
+- **Test suites under the bash 3.2 of macOS (#785, #532).** `rest-queue` did not parse (backquotes in a here-document
+  inside `$(...)`), `actionability-gate` stopped at a `case` in such a here-document, and `spec-wrapper-contract`
+  expanded an empty array under `set -u`, which bash before 4.4 takes for an unset variable; so did the rest scenarios
+  of `close-stage`, and one check of `gate-live-path` had an `{a, b}` that bash 3.2 brace-expands inside `"$(…)"`.
+  One scenario of `close-stage` did not parse: bash 3.2 read the quote in a comment of a here-document inside `$(...)`
+  as the start of a string.
+  A new CI job on a macOS
+  runner runs these suites with `/bin/bash` (3.2) first on PATH, so that every nested `bash` is 3.2 too, and stops
+  when the `bash` there is not 3.2. Test code and CI only. The epic block of `idd-issue` (an empty array under
+  `set -u`) is in a skill and is not changed here.
+- **The close-stage suite no longer orders its `rest-*` scenarios by fixed sleeps (#757, #756 item 8).** On a busy
+  machine these scenarios failed although nothing was wrong (a different one each run): the take-over, the stop and
+  the lock that had to come "while the close stage ran" came after a fixed number of seconds, and Python can take
+  longer than that to start. They now come inside the first `gh pr checks` of `run` (the CI wait), where the stand-in
+  gh runs `on-checks.sh` and answers only when it has ended; a process that holds the lock of the rest run says when
+  it has it and holds it until the scenario lets it go; and the take-over scenario stops `init` inside its lock
+  (`close-stage/sleep-gate/sitecustomize.py` turns the pause `IDD_REST_SLEEP_LOCKED` asks for into a wait for the
+  test) instead of measuring how long the other command waited. With every start of `close-stage.py` held back by
+  5 seconds the old scenarios had 14 failing checks; the new ones pass. Test code only.
+- **Checks that passed without having looked (#784).** Test code only; no script a skill runs changed.
+  - `assert-helpers.sh`: `refute_grep`, `refute_grep_re` and `refute_output_grep` passed when the search could not run:
+    a here-string bash could not create gives status 1 like "no match", and grep's read error (status 2) was read the
+    same way. Every grep helper now decides on the count `grep -c` prints; a search that printed no count fails.
+  - `run-all-tests-self`: the check that no `sleep` is left counted 0 when `ps` failed. It now says `ps failed`, and
+    a running `sleep` is counted as 1 first.
+  - `ic-r011-unattended-wording`: the scan let any sentence with the word "bypass" through, and read a file it could
+    not read as one without the sentence. It now needs `AI_LOW_BAR_ISSUE_FILING=false` in the sentence (one warning
+    sentence of `idd-diagnose` is listed word for word), and a read error fails the scan. `skill-positional-params`:
+    the same for its scan of `$<digit>`.
+  - `process-attachments-cwd`: two checks passed on exit 0 alone, which is also the exit of "no manifest, skipped".
+    They now check that the files were found.
+  - `git-fixture-isolation`: the check that a suite ran to its end accepted any summary at the end. It now wants the
+    suite's own (the label of its `print_summary`, the name of a parallel runner), and every fixture suite has a label
+    no other one has (`idd-tree-lock`, `merge-completeness` and `process-attachments` used the generic `Summary`).
 - **`gh-egress.sh`, found in the review of #416.** Several of these were there before #416.
   - A login directly after a CJK letter (`請@name`) passed the mention gate in a UTF-8 locale. The gate now gives the same
     answer in every locale.
@@ -187,9 +254,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   file, when the file had one, and left the clone's. No process `rest-queue.py` or `close-stage.py` starts gets
   `GIT_CONFIG` now. The rest-queue and close-stage test suites watch every process the two helpers start while
   they run (an audit hook, `scripts/tests/spawn-audit/sitecustomize.py`) and fail when one is given no environment
-  of its own or one that has `GIT_CONFIG`. This covers the paths the suites run as the helpers' own scripts, not a
-  process started without an audit event (`ctypes`, the spawn way of `multiprocessing`), nor an environment that
-  `start` copied before its first process (#674).
+  of its own or one that has `GIT_CONFIG`. It does not cover a path of the helpers that no scenario of the two
+  suites runs, the code of a helper that a test runs under another script name or imports into a process of its own,
+  an environment that `start` copied before its first process (#674), or a process started without an audit event
+  (`ctypes` calling the C library; the spawn and forkserver ways of `multiprocessing`); the watcher's header and the
+  spec list the same four (#756).
 
 - **`/idd-all` without an issue does not begin a run while `GIT_CONFIG` is set (#674).** `git config` reads and writes
   the file it names instead of the repository's own, and the steps of an issue's pipeline run git in the session's

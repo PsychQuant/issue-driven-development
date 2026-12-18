@@ -59,22 +59,51 @@ assert_true() { local n="$1"; shift; if eval "$@"; then pass "$n"; else fail "$n
 # pipeline returned 141, which read as "not found" — assert_grep failed on a
 # needle that was there, and refute_grep PASSED on it. A here-string has no
 # writer process, so the answer does not depend on size or on shell options.
+#
+# The answer is taken from what grep printed, not from its exit code alone (#784). A
+# here-string that bash cannot create (its temporary file) gives status 1, the same as
+# "no match", and grep's own read error (status 2) was read as "no match" too: refute_grep
+# and refute_output_grep then PASSED without having looked. `grep -c` prints a count
+# whenever it ran to the end, so: a count above 0 with status 0 is found, a count of 0
+# with status 1 is not found, anything else is "the check could not run", and every
+# helper fails on that.
+_ah_grep() { # F|E needle [file] — haystack on stdin when no file → prints found | absent | error
+  local n rc
+  # The status is taken in a conditional: under `set -e` a bare `n=$(grep …)` that gives 1 would end the caller's
+  # shell before any assertion ran.
+  if [ "$#" -ge 3 ]; then
+    if n=$(grep -c"$1" -- "$2" "$3" 2>/dev/null); then rc=0; else rc=$?; fi
+  else
+    if n=$(grep -c"$1" -- "$2" 2>/dev/null); then rc=0; else rc=$?; fi
+  fi
+  case "$rc:$n" in
+    0:[1-9]*) echo found ;;
+    1:0) echo absent ;;
+    *) echo error ;;
+  esac
+}
+_ah_find() { # name kind(F|E) needle haystack want(found|absent) failure-text
+  local got; got=$(_ah_grep "$2" "$3" <<<"$4")
+  if [ "$got" = "$5" ]; then pass "$1"
+  elif [ "$got" = error ]; then fail "$1" "the search could not run (grep or the here-string failed): [$3]"
+  else fail "$1" "$6: [$3]"; fi
+}
 assert_grep() { # name needle haystack
-  if grep -qF -- "$2" <<<"$3"; then pass "$1"; else fail "$1" "needle not found: [$2]"; fi
+  _ah_find "$1" F "$2" "$3" found "needle not found"
 }
 refute_grep() { # name needle haystack
-  if grep -qF -- "$2" <<<"$3"; then fail "$1" "needle unexpectedly found: [$2]"; else pass "$1"; fi
+  _ah_find "$1" F "$2" "$3" absent "needle unexpectedly found"
 }
 # Regex variant when the needle is an ERE pattern (still `--`-safe for the pattern).
 assert_grep_re() { # name ere_pattern haystack
-  if grep -qE -- "$2" <<<"$3"; then pass "$1"; else fail "$1" "pattern not matched: [$2]"; fi
+  _ah_find "$1" E "$2" "$3" found "pattern not matched"
 }
 # The negative form. Worth having as a helper rather than an inline `! grep`,
 # because a fixed-string refutation is the easiest assertion in this repo to get
 # wrong: a payload that legitimately appears INSIDE a line makes `refute_grep`
 # fail for a reason the test did not intend to check. Anchoring needs a regex.
 refute_grep_re() { # name ere_pattern haystack
-  if grep -qE -- "$2" <<<"$3"; then fail "$1" "pattern unexpectedly matched: [$2]"; else pass "$1"; fi
+  _ah_find "$1" E "$2" "$3" absent "pattern unexpectedly matched"
 }
 
 # ── output-file grep family (#188 — the safe form for captured output) ──
@@ -85,11 +114,19 @@ refute_grep_re() { # name ere_pattern haystack
 # an unreadable capture is a broken test, never a silent pass.
 assert_output_grep() { # name needle file
   if [ ! -r "$3" ]; then fail "$1" "output file missing/unreadable: $3"; return; fi
-  if grep -qF -- "$2" "$3"; then pass "$1"; else fail "$1" "needle not found in $3: [$2]"; fi
+  case "$(_ah_grep F "$2" "$3")" in
+    found) pass "$1" ;;
+    absent) fail "$1" "needle not found in $3: [$2]" ;;
+    *) fail "$1" "the search of $3 could not run: [$2]" ;;
+  esac
 }
 refute_output_grep() { # name needle file
   if [ ! -r "$3" ]; then fail "$1" "output file missing/unreadable: $3"; return; fi
-  if grep -qF -- "$2" "$3"; then fail "$1" "needle unexpectedly found in $3: [$2]"; else pass "$1"; fi
+  case "$(_ah_grep F "$2" "$3")" in
+    absent) pass "$1" ;;
+    found) fail "$1" "needle unexpectedly found in $3: [$2]" ;;
+    *) fail "$1" "the search of $3 could not run: [$2]" ;;
+  esac
 }
 
 # ── filesystem family ──

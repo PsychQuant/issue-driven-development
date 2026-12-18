@@ -29,12 +29,24 @@ trap 'rm -rf "$TMP"' EXIT
 # Sentence by sentence, not line by line: a skill paragraph is one long line,
 # and the sentence of #367 sat on a line that named the bypass for a DIFFERENT
 # clause. A sentence ends at `;`, `；`, `。` or `. `.
+#
+# A sentence passes when it names the bypass itself (AI_LOW_BAR_ISSUE_FILING=false, or the comment that
+# sets it). The word "bypass" alone is not enough (#784): "unattended: implicit (a) skip, no bypass needed"
+# says the opposite of §5.4 and used to pass. A sentence that warns against the restatement without naming
+# the variable is listed in ALLOWED, word for word; the list is closed, a new one is added here on purpose.
+ALLOWED='Do not write "none — unattended mode, implicit skip" when no bypass is set: that drops the sister concerns on a basis §5.4 does not give (#367).'
 unconditioned() { # dir
-  grep -rhE --include='*.md' 'implicit \(a\) skip|implicit skip' "$1" 2>/dev/null \
+  local found rc
+  # A file the scan cannot read is a failure of the scan, not a file without the sentence (#784).
+  found=$(grep -rhE --include='*.md' 'implicit \(a\) skip|implicit skip' "$1" 2>/dev/null); rc=$?
+  [ "$rc" -le 1 ] || { echo "the scan could not read every file under $1 (grep exit $rc)"; return; }
+  printf '%s\n' "$found" \
     | sed -e 's/;/\n/g' -e 's/；/\n/g' -e 's/。/\n/g' -e 's/\. /\n/g' \
     | grep -E 'implicit \(a\) skip|implicit skip' \
     | grep -iE 'unattended' \
-    | grep -viE 'AI_LOW_BAR_ISSUE_FILING=false|# Disable IC_R011|bypass' || true
+    | grep -viE 'AI_LOW_BAR_ISSUE_FILING=false|# Disable IC_R011' \
+    | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' \
+    | grep -vxF -- "$ALLOWED" || true
 }
 
 echo "A. the canonical reference still says what this suite holds the skills to"
@@ -64,5 +76,19 @@ printf '%s\n' 'Legacy ask preserved only under `AI_LOW_BAR_ISSUE_FILING=false` (
 assert_eq "the old sentence is reported" "1" "$(unconditioned "$TMP/skills" | grep -c .)"
 printf '%s\n' 'Unattended and AI_LOW_BAR_ISSUE_FILING=false: implicit (a) skip.' > "$TMP/skills/x/SKILL.md"
 assert_eq "a sentence that names the bypass is not reported" "" "$(unconditioned "$TMP/skills")"
+# #784: the word "bypass" is not the condition
+printf '%s\n' 'Unattended mode needs no bypass: implicit (a) skip.' > "$TMP/skills/x/SKILL.md"
+assert_eq "a sentence that only says the word bypass is reported" "1" "$(unconditioned "$TMP/skills" | grep -c .)"
+printf '%s\n' "$ALLOWED" > "$TMP/skills/x/SKILL.md"
+assert_eq "the listed warning against the restatement is not reported" "" "$(unconditioned "$TMP/skills")"
+# #784: a file the scan cannot read fails the scan
+printf '%s\n' 'Unattended and AI_LOW_BAR_ISSUE_FILING=false: implicit (a) skip.' > "$TMP/skills/x/SKILL.md"
+mkdir -p "$TMP/skills/y"; printf 'x\n' > "$TMP/skills/y/SKILL.md"; chmod 000 "$TMP/skills/y/SKILL.md"
+if [ -r "$TMP/skills/y/SKILL.md" ]; then
+  echo "SKIP the unreadable-file check: this user can read a file with mode 000"
+else
+  assert_grep "a file the scan cannot read is reported" "could not read" "$(unconditioned "$TMP/skills")"
+fi
+chmod 600 "$TMP/skills/y/SKILL.md"
 
 print_summary

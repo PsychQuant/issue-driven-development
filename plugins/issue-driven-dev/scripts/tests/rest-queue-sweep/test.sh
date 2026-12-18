@@ -94,4 +94,8 @@ assert_eq "next: no point leaves the place of the directory taken (the clone is 
 assert_true "next: some points leave a temporary folder, which is recorded" "[ $TMP_SEEN -gt 0 ]"
 assert_true "next: it has more than five points" "[ $STEPS -gt 5 ]"
 
+# The watcher of ../spawn-audit is on here as well (lib.sh): read what it saw (#756), as the rest-queue suite does.
+assert_eq "every process rest-queue.py started in this suite got an environment without GIT_CONFIG" "" "$(spawn_bad)"
+assert_true "and the watcher saw starts of rest-queue.py (it was on)" '[ "$(spawn_ok rest-queue.py)" -ge 1 ]'
+
 print_summary "rest-queue-sweep"

@@ -67,11 +67,15 @@ comment() { # name body — write a comment file, print its path
   printf '%s\n' "$2" > "$WORK/$1.md"; printf '%s' "$WORK/$1.md"
 }
 MAIN_PID=$$
-trap 'exit 1' TERM
+# A failed fixture step stops the whole suite with USR1, not TERM (#559): TERM keeps its default, so the watchdog of
+# run-all-tests.sh (one TERM when there is no `timeout` program) ends the suite at once and it is listed as TIMEOUT.
+# A TERM trap ran only after the child in the foreground had ended, and the suite then ended with 1, listed as FAIL.
+trap 'exit 1' USR1
 setup_failed() { # what — a fixture step failed: say so before the suite ends without its summary
   echo "FATAL: spec-change suite: fixture setup failed: $1" >&2
-  # Inside $(...) an exit ends only the subshell (X=$(commit) would go on with an empty X): stop the suite too.
-  [ "${BASH_SUBSHELL:-0}" -eq 0 ] || kill -TERM "$MAIN_PID" 2>/dev/null
+  # Inside $(...) an exit ends only the subshell (X=$(commit) would go on with an empty X): stop the suite too. Always
+  # sent, whatever BASH_SUBSHELL says: in bash 3.2 a process substitution does not count as a subshell there (#559).
+  kill -USR1 "$MAIN_PID" 2>/dev/null
   exit 1
 }
 newrepo() { # name → REPO (an empty git repo with one empty commit)
@@ -89,6 +93,17 @@ commit() {
   git -C "$REPO" commit -q -m "${1:-c}" || setup_failed "commit fixture"
   git -C "$REPO" rev-parse HEAD || setup_failed "read fixture commit"
 }
+
+# #559: how a failed fixture step stops the suite. TERM keeps its default (the watchdog of run-all-tests.sh sends it),
+# and setup_failed stops the suite from a process substitution as well, where bash 3.2 does not count a subshell.
+echo "spec-change: how a failed fixture step stops the suite"
+assert_eq "TERM has no trap of this suite" "" "$(trap -p TERM)"
+STOPPED=$("${BASH:-bash}" -c "$(declare -f setup_failed)"'
+MAIN_PID=$$; trap "echo stopped; exit 1" USR1
+cat <(setup_failed "a step in a process substitution")
+sleep 30 & wait $!
+echo went-on' 2>/dev/null)
+assert_eq "setup_failed in a process substitution stops the suite" "stopped" "$STOPPED"
 
 # ── declared ────────────────────────────────────────────────────────────────
 echo "spec-change: declared (Example: reading the Spec line)"
@@ -858,6 +873,9 @@ mkdir -p "$DAMAGED_DIR" || setup_failed "create the object directory"
 printf 'this is not a compressed object' > "$DAMAGED_DIR/${DAMAGED:2}" || setup_failed "write the damaged blob"
 LACKING=$(git -C "$REPO/tests/sub" rev-list --objects --no-walk --missing=print HEAD) || setup_failed "ask which objects are lacking"
 if printf '%s\n' "$LACKING" | grep -q '^?'; then setup_failed "the damaged blob must count as present"; fi
+# The row is about a search that fails (#559): check that it does, as rows 52 and 54 do
+git -C "$REPO/tests/sub" grep --no-recurse-submodules -q -F -e 'spec-example: cap / alpha table' HEAD -- . >/dev/null 2>&1
+[ "$?" -gt 1 ] || setup_failed "the search of row 49 must end with a code other than 0 or 1"
 links_case "submodule row 49: no marker, a damaged blob" error 0 2
 submodule_reason 49 tests/sub 'its recorded commit could not be read'
 

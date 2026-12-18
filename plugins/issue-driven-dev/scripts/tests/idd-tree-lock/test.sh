@@ -185,4 +185,4 @@ assert_exit "f14d failed release does not abort an already completed close" 0 $?
 require "f14e close displays removal failure" grep -q 'release failed (exit 4)' "$R/err"
 rm -rf "$R" "$SHIMDIR"
 
-print_summary
+print_summary "idd-tree-lock"
