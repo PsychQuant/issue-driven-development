@@ -625,7 +625,7 @@ for c in idd-list idd-all idd-implement idd-plan; do
   assert_output_grep "$c: allowed-tools pre-approves jq"      'Bash(jq:*)' "$f"
   assert_output_grep "$c: allowed-tools pre-approves python3" 'Bash(python3:*)' "$f"
 done
-# spec-example: actionability-gate / idd-plan pre-approves the tools its steps call (#341)
+# spec-example: actionability-gate / tools in idd-plan's frontmatter
 # idd-plan's steps call these tools (Step 4 is EnterPlanMode / ExitPlanMode, the reason the skill exists), and its
 # list had Bash prefixes only. allowed-tools is pre-approval, so a missing entry is a permission prompt, or a stall
 # in an unattended run. Read from the frontmatter only: the body mentions every one of these names.
