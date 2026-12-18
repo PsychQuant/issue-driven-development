@@ -43,6 +43,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   says to copy it to `.claude/.idd/local.json` and edit it. The gate does not read the template and takes no command
   from it. No config field was added.
 
+- **`check-plugin-presence.sh` recognises plugins loaded from a path, declared in `IDD_PLUGIN_DIRS` (#403).** A
+  plugin loaded with `claude --plugin-dir` or the Agent SDK's `plugins=[{"type": "local", "path": ...}]` is not in
+  the plugin cache, so the check reported it missing: delegation sites that need superpowers aborted, and
+  `idd-all` Step 0.6 treated ralph-loop as absent. A skill's Bash subprocess cannot read the session's list of
+  loaded plugins, so the caller that loaded them now declares the same directories: `:`-separated absolute paths,
+  each a plugin root or a folder whose subdirectories are plugins. Only `plugin.json`'s `name` is compared. The
+  first declared entry that holds the plugin decides: the skill check looks in that directory, the plugin cache and
+  its enabled state are not consulted (a disabled or older cache copy no longer blocks the copy being developed),
+  and stderr names the path. When no entry matches, the cache is checked as before, and a not-found message lists
+  every declared location with its reason. The new `scripts/plugin-dirs.py` does the parsing; without `python3`
+  the declaration does not count. Unset or empty, every output and exit status is byte-identical to before
+  (checked against the previous script in eighteen cases). Spec `superpowers-integration` "Dual pre-flight at
+  delegation sites" now covers the declared directories; the README's Security model gives the trust model.
+  `idd-verify` and `idd-comment` still read three plugin directories straight from the cache; that is a separate
+  issue.
+
 - **`/idd-edit --correct --note-label en` writes the visible correction line with an English label (#531).** The
   line under a corrected section had one fixed Chinese label, `_更正於 YYYY-MM-DD：<note>_`, also on issues written
   in English. `--note-label` takes `zh` (the default, unchanged) or `en`, which writes
