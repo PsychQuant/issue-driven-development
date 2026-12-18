@@ -9,7 +9,8 @@
 # The command comes ONLY from ci.command in the repository's untracked .claude/.idd/local.json, which must be yours
 # and reached through no link (a linked worktree reads the main worktree's, a submodule checkout its own); nothing in the
 # repository is executed or inferred, so running this in someone else's clone runs only what you configured.
-# It runs in a detached worktree of the commit, removed on every exit path. Anything the gate cannot decide is
+# It runs in a detached worktree of the commit, removed on every exit path. When the commit has a .gitmodules its
+# submodules are initialized there first (git submodule update --init --recursive, which may use the network). Anything the gate cannot decide is
 # error (4), which never counts as passing.
 set -u
 # A relative PATH entry or BASH_ENV would resolve inside the clone, and a tracked bash could report a pass.
@@ -255,12 +256,12 @@ def kill_group(pgid, sig):
         return False
 
 
-def run_command(command, checkout, log_path, timeout):
-    """Returns the command's exit code, or None on timeout. No process of its process group outlives this call;
+def run_group(argv, checkout, log_path, timeout, env):
+    """Returns the program's exit code, or None on timeout. No process of its process group outlives this call;
     a daemon that starts its own session (setsid) does."""
     with open(log_path, 'wb') as log:
-        proc = subprocess.Popen(['bash', '-c', command], cwd=checkout, stdin=subprocess.DEVNULL,
-                                stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env=ENV)
+        proc = subprocess.Popen(argv, cwd=checkout, stdin=subprocess.DEVNULL,
+                                stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env=env)
     code = None
     try:
         code = proc.wait(timeout=timeout)
@@ -275,6 +276,23 @@ def run_command(command, checkout, log_path, timeout):
             kill_group(proc.pid, signal.SIGKILL)
         proc.wait()
     return code
+
+
+def run_command(command, checkout, log_path, timeout):
+    return run_group(['bash', '-c', command], checkout, log_path, timeout, ENV)
+
+
+def init_submodules(checkout, log_path, timeout):
+    """#655: a detached worktree holds no submodule content, and a commit that needs its submodules cannot build
+    without it. Only when the commit has a .gitmodules. Returns None when done, else why it could not be done: that
+    is the environment's failure (network, an unreachable URL), never the commit's."""
+    if not os.path.lexists(os.path.join(checkout, '.gitmodules')):
+        return None
+    env = dict(ENV, GIT_TERMINAL_PROMPT='0')    # a URL that asks for a password fails instead of waiting
+    code = run_group(['git', *GIT_GUARD, 'submodule', 'update', '--init', '--recursive'], checkout, log_path, timeout, env)
+    if code == 0:
+        return None
+    return 'timed out' if code is None else f'git submodule update exited {code}'
 
 
 def write_record(path, result, sha, command, started, ended, code, checkout, log_path, post_tail):
@@ -356,6 +374,11 @@ def main(argv):
         if add.returncode != 0:
             finish('error', f'checkout failed: {add.stderr.strip()}')
         added = True
+        why = init_submodules(checkout, log_path, timeout)
+        if why:
+            print(f'LOG={log_path}')
+            finish('error', f'the submodules of {sha[:12]} could not be initialized in the checkout ({why}); '
+                            'this is the environment, not a failing commit — see the log')
         started = now()
         code = run_command(command, checkout, log_path, timeout)
         result = 'timeout' if code is None else ('pass' if code == 0 else 'fail')

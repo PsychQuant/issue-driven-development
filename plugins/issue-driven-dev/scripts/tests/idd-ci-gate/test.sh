@@ -128,12 +128,42 @@ subco; mkdir -p "$SUPER/.claude/.idd"; printf '%s' "$MARKCMD" > "$SUPER/.claude/
 subco; printf '' > "$R/.gitignore"; cfg "$MARKCMD"; ci cfg; run; expect "submodule checkout, tracked config" 4 error; notrun "submodule tracked config"
 subco; cfg "$MARKCMD"; chmod g+w "$R/.claude/.idd/local.json"; run; expect "submodule checkout, group-writable config" 4 error; notrun "submodule group-writable config"
 # the other shapes are still refused, and the message says what to do
-n=$((n+1)); R="$W/sep$n"; mkdir -p "$R"; git init -q --separate-git-dir "$W/sepgit$n" -b main "$R"; echo x > "$R/f"; ci sep; cfg "$MARKCMD"
+n=$((n+1)); R="$W/sep$n"; git_fixture_init "$R" -b main "--separate-git-dir=$W/sepgit$n"; echo x > "$R/f"; ci sep; cfg "$MARKCMD"
 run; expect "--separate-git-dir" 4 error; notrun "--separate-git-dir"
 grep -q 'use a separate clone' "$W/err" && ok || bad "the refusal does not say to use a separate clone: $(cat "$W/err")"
 subco; git -C "$R" worktree add -q --detach "$W/sublw$n" "$SHA"; cfg "$MARKCMD"
 OUT=$(bash "$GATE" run --commit "$SHA" --cwd "$W/sublw$n" 2>"$W/err"); RC=$?; expect "linked worktree of a submodule" 4 error; notrun "linked worktree of a submodule"
 grep -q 'use a separate clone' "$W/err" && ok || bad "linked worktree of a submodule: no advice"
+
+# spec-example: local-ci-gate / Submodules of the checked commit are initialized (#655)
+# a file:// submodule needs this; it sits in the fixture's private global config, never in the gate
+git config --global protocol.file.allow always
+lib() { # a repository to use as a submodule: $1 = name, holds <name>.txt
+  mkdir -p "$W/lib-$1$n"; git_fixture_init "$W/lib-$1$n" -b main; echo "$1" > "$W/lib-$1$n/$1.txt"
+  git -C "$W/lib-$1$n" add -A; git -C "$W/lib-$1$n" -c user.name=t -c user.email=t@t commit -qm "$1"
+}
+repo; lib dep; git -C "$R" submodule add -q "$W/lib-dep$n" deps/lib; ci withsub
+cfg '{"ci":{"command":"test -e deps/lib/dep.txt"}}'; run; expect "submodule of the checked commit" 0 pass
+if git -C "$R" worktree list | grep -q idd-ci-gate; then bad "with a submodule: worktree left behind"; else ok; fi
+[ -z "$(ls "$R/.git/worktrees" 2>/dev/null)" ] && ok || bad "with a submodule: the worktree's record is left in .git/worktrees"
+# recursive: a submodule of the submodule
+repo; lib inner; lib outer; git -C "$W/lib-outer$n" submodule add -q "$W/lib-inner$n" in; git -C "$W/lib-outer$n" -c user.name=t -c user.email=t@t commit -qm nest
+git -C "$R" submodule add -q "$W/lib-outer$n" deps/outer; ci nested
+cfg '{"ci":{"command":"test -e deps/outer/outer.txt && test -e deps/outer/in/inner.txt"}}'; run; expect "nested submodule" 0 pass
+# the main clone's submodule may be uninitialized or dirty: the checkout gets the commit's own
+repo; lib dep; git -C "$R" submodule add -q "$W/lib-dep$n" deps/lib; ci withsub; echo dirty > "$R/deps/lib/dep.txt"
+cfg '{"ci":{"command":"test \"$(cat deps/lib/dep.txt)\" = dep"}}'; run; expect "submodule content is the commit's" 0 pass
+# a submodule that cannot be fetched is an error of the environment, not a failing commit
+repo; lib dep; git -C "$R" submodule add -q "$W/lib-dep$n" deps/lib; ci withsub
+mv "$W/lib-dep$n" "$W/lib-gone$n"   # the URL no longer answers
+cfg "$MARKCMD"; run; expect "submodule cannot be initialized" 4 error; notrun "submodule cannot be initialized"
+grep -q 'submodule' "$W/err" && ok || bad "the error does not say submodules: $(cat "$W/err")"
+[ -n "$(field LOG)" ] && grep -q . "$(field LOG)" && ok || bad "no log of the failed initialization"
+if git -C "$R" worktree list | grep -q idd-ci-gate; then bad "failed initialization: worktree left behind"; else ok; fi
+# no .gitmodules: git submodule is not run at all
+repo; cfg '{"ci":{"command":"true"}}'; mkdir -p "$W/nosub$n"
+printf '#!/bin/sh\nfor a; do [ "$a" = submodule ] && touch "%s"; done\nexec %s "$@"\n' "$MARK" "$(command -v git)" > "$W/nosub$n/git"; python3 -c 'import os,sys; os.chmod(sys.argv[1],0o755)' "$W/nosub$n/git"
+OUT=$(PATH="$W/nosub$n:$PATH" bash "$GATE" run --commit "$SHA" --cwd "$R" 2>"$W/err"); RC=$?; expect "no .gitmodules" 0 pass; notrun "git submodule without .gitmodules"
 
 # .claude as a submodule shows only as a gitlink
 n=$((n+1)); SUB="$W/sub$n"; mkdir -p "$SUB/.idd"; git_fixture_init "$SUB" -b main; printf '%s' "$MARKCMD" > "$SUB/.idd/local.json"

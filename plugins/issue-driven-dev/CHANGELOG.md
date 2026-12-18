@@ -198,6 +198,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The CI gate initializes the submodules of the commit it checks (#655).** The gate runs `ci.command` in a new
+  detached worktree, which held no submodule content, so a repository whose build needs a submodule got `fail`
+  (exit 1) before anything was built, and `/idd-all` opened no pull request for a commit that was fine. When the
+  checkout has a `.gitmodules`, the gate now runs `git submodule update --init --recursive` there first (in its own
+  process group, without a password prompt, within `ci.timeout_seconds`). When that step fails the gate answers
+  `error` (exit 4) and prints the step's `LOG=`: the environment failed, not the commit. A commit without
+  `.gitmodules` is checked exactly as before. `idd-worktree.sh create` has the same gap (#461) and is not changed
+  here.
+
 - **The CI gate says so when `ci.command` sits in the old config file (#635).** `idd-ci-gate.sh` reads only
   `.claude/.idd/local.json`. A repository whose config was still at `.claude/issue-driven-dev.local.json` got
   `not-configured` (exit 3) with a message that only said to set `ci.command`, although the old file had one. The
