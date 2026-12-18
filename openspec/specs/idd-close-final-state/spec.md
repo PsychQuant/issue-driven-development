@@ -81,13 +81,64 @@ A file that the issue's commits only deleted, a file they added again after dele
 - **WHEN** Step 1.6 runs
 - **THEN** the helper is not run, `FINAL_STATE_RC` is not 0, nothing is listed, and Step 1.6 adds a warning that the final state could not be determined
 
+##### Example: what the added-then-deleted block lists
+
+| what the commits of issue 52 (and of issue 91) did to the file | listed | third field |
+| --- | --- | --- |
+| 52 added it, 52 deleted it | yes, with the deleting commit | empty |
+| the same, for a `*.md` under `docs/` | yes | empty |
+| 52 added it, 52 changed it, 52 deleted it | yes | empty |
+| 52 added it, 52 renamed it | the old path, with the renaming commit | the new path |
+| the same file's new path | no | |
+| 52 added it and it is still there | no | |
+| 91 added it, 52 deleted it | no | |
+| 91 added it, 52 changed it, 52 deleted it | no | |
+| 52 added it, 52 deleted it, 52 added it again | no | |
+| 52 added it, 91 deleted it | no | |
+| 52 added it and 52 deleted it on a side branch merged with a merge commit | yes | empty |
+| the work of 52 was squashed into one commit without the file | no, and the path is not in `CHANGED_FILES` | |
+
+- **GIVEN** a throwaway repository whose commits are those of the row, and `NUMBER=52`
+- **WHEN** the `issue-commits`, `test-file-pattern` and `added-then-deleted` blocks of Step 1.6 run as written, in bash and in `zsh -f`
+- **THEN** `ADDED_THEN_DELETED` lists the file or not as the row says, `FINAL_STATE_RC` is 0, and a listed path is spelled as `CHANGED_FILES` spells it
+
+##### Example: test files that are kept
+
+| test files the commits of the issue touched | `TEST_FILES_KEPT` |
+| --- | --- |
+| one added and deleted, one added and still there | the one still there |
+| one, added and then deleted | empty |
+| one, added and then renamed | the new path |
+
+- **GIVEN** a throwaway repository whose commits are those of the row
+- **WHEN** the three blocks of Step 1.6 run as written, in bash and in `zsh -f`
+- **THEN** `TEST_FILES_KEPT` is what the row says, and the block ends with exit status 0 under `set -e`
+
+##### Example: a check that cannot run
+
+| situation | `FINAL_STATE_RC` | `ADDED_THEN_DELETED` |
+| --- | --- | --- |
+| the working directory is not a repository | not 0 | empty |
+| the helper is not where the plugin root says | not 0 | empty; every test file counts as kept |
+| the issue number is empty, `#52`, `52 91` or `52a` | not 0 | empty |
+| git prints a line the helper does not recognise | helper exit status 3 | no line on stdout |
+| git fails after printing a full answer | helper exit status 3 | no line on stdout |
+| `--grep` is missing or empty, or there is an unknown argument | helper exit status 2 | no line on stdout |
+
+- **GIVEN** the situation of the row
+- **WHEN** the blocks of Step 1.6 run as written (first three rows), or `close-final-state.py` runs with a stub `git` or the given arguments (last three rows)
+- **THEN** the result is that of the row
+
+##### Example: what Step 1.6 of the skill says
+
+- **GIVEN** `skills/idd-close/SKILL.md`
+- **WHEN** the `close-semantic-final-state` suite reads Step 1.6
+- **THEN** the pseudo-code checks `ADDED_THEN_DELETED_PATHS` before the pure-doc exemption and the exemption before the "not in the issue's commits" warning, whose text is unchanged
+- **AND** Pattern 1 warns when `TEST_FILES_KEPT` is empty, a `FINAL_STATE_RC` that is not 0 is a warning, and choice (c) says to post a new `## Implementation Complete` with the item marked `- [-]`
+
 <!-- @trace
-source: idd-324-fix1
+source: idd-324-fix2
 updated: 2026-12-18
-code:
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/scripts/close-final-state.py
-  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/close-semantic-final-state/test.sh
 -->

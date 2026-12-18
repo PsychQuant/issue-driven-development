@@ -157,6 +157,7 @@ SHELLS="bash zsh"
 command -v zsh >/dev/null 2>&1 || SHELLS="bash"
 
 for sh in $SHELLS; do
+  # spec-example: idd-close-final-state / what the added-then-deleted block lists
   run "$sh" "$A"
   assert_eq "$sh: the check ran (rc 0)" "0" "$(cat "$W/out/rc")"
 
@@ -188,6 +189,7 @@ for sh in $SHELLS; do
   utf="$(grep -F 'docs/' "$W/out/paths" | grep -vxF docs/upstream-report.md)"
   assert_true "$sh: a non-ASCII path is listed" '[ -n "$utf" ]'
   assert_eq "$sh: ...in the spelling CHANGED_FILES uses" "1" "$(changed "$utf")"
+  # spec-example: idd-close-final-state / test files that are kept
   # Pattern 1: one test file deleted, one kept
   assert_eq "$sh: test files of the issue" "tests/a/test.sh
 tests/b/test.sh" "$(cat "$W/out/tests")"
@@ -215,6 +217,7 @@ tests/b/test.sh" "$(cat "$W/out/tests")"
   run "$sh" "$Z"
   assert_eq "$sh: no commit of the issue → nothing listed, rc 0" "0:" "$(cat "$W/out/rc"):$(cat "$W/out/atd")"
 
+  # spec-example: idd-close-final-state / a check that cannot run
   # The check that cannot run says so: it does not read as "nothing was deleted".
   mkdir -p "$W/nogit"
   run "$sh" "$W/nogit"
@@ -271,6 +274,7 @@ PATH="$W/stub2:$PATH" python3 "$HELPER" --grep "#52" --cwd "$A" > "$W/h.out" 2> 
 assert_exit "helper: git fails after printing → exit 3" 3 $?
 assert_eq "helper: ...and prints no line" "" "$(cat "$W/h.out")"
 
+# spec-example: idd-close-final-state / what Step 1.6 of the skill says
 # ── what Step 1.6 says ────────────────────────────────────────────────────────
 PSEUDO="$(printf '%s\n' "$S16" | sed -n '/^# 3\. /,/^# 4\. /p')"
 ln() { printf '%s\n' "$PSEUDO" | grep -nF -- "$1" | sed -n '1s/:.*//p'; }
@@ -294,6 +298,7 @@ ROW1="$(printf '%s\n' "$S16" | grep '^| 1 |')"
 assert_grep "table row 1 mentions TEST_FILES_KEPT" 'TEST_FILES_KEPT' "$ROW1"
 assert_grep "option (c) says how to bring the list up to date" '補貼一則新的 `## Implementation Complete`' "$S16"
 assert_grep "option (c) names the mark to use" '`- [-]`' "$S16"
+# spec-example: idd-pr-hitl-modes / the Step 1.6 row of the orchestrated close table
 ORCH="$(sed -n '/^## Orchestrated close/,/^## Configuration/p' "$SKILL" | grep '^| Step 1.6 ')"
 assert_grep "orchestrated close: the Step 1.6 row covers a deleted artifact" '已被本 issue 刪除' "$ORCH"
 assert_grep "orchestrated close: ...and a check that could not run" '最終狀態沒查成' "$ORCH"

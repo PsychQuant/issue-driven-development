@@ -826,15 +826,16 @@ When `/idd-close` is invoked with the `ORCHESTRATED BY /idd-all` directive, it S
 - **WHEN** a user runs `/idd-close #<N>` without the orchestrated directive
 - **THEN** every existing question in `/idd-close` is asked exactly as before
 
+##### Example: the Step 1.6 row of the orchestrated close table
+
+- **GIVEN** the table of stops under `## Orchestrated close` in `skills/idd-close/SKILL.md`
+- **WHEN** the `close-semantic-final-state` suite reads the row for Step 1.6
+- **THEN** the row names a checked item whose artifact the issue deleted and a final-state check that could not run, and its default is to stop without closing
+
 
 <!-- @trace
-source: idd-324-semantic-gate-final-state
+source: idd-324-fix2
 updated: 2026-12-18
-code:
-  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
-  - plugins/issue-driven-dev/CLAUDE.md
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/scripts/close-final-state.py
 tests:
   - plugins/issue-driven-dev/scripts/tests/close-semantic-final-state/test.sh
 -->
