@@ -148,7 +148,22 @@ done
 # faithfully and then judged it itself. Deference is not enforcement. What makes
 # it a gate is that the skill runs the helper and obeys its exit code, so that
 # is what gets asserted — the invocation, and the fail-closed rule beside it.
-CLOSE_MD=$(cat "$PLUGIN/skills/idd-close/SKILL.md")
+CLOSE_PATH="$PLUGIN/skills/idd-close/SKILL.md"
+CLOSE_MD=$(cat "$CLOSE_PATH")
+# The checks below that run `bash -c` read the skill from its FILE ($CLOSE_PATH), never from an argument. Linux
+# refuses a single argument longer than 128 KiB (execve answers E2BIG), and the skill passed that size in PR #809:
+# every check that handed "$CLOSE_MD" to `bash -c` then failed on CI while it passed on macOS, which has no limit
+# for one argument. What each check looks for did not change.
+ARG_HANDED=$(python3 -I - "$HERE/test.sh" <<'PY'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+# every `bash -c '…'` program of this file, with the arguments that follow its closing quote on the same line
+for m in re.finditer(r"bash -c '(?:[^']|'\\'')*'([^\n]*)", text):
+    if '"$CLOSE_MD"' in m.group(1):
+        print(text.count("\n", 0, m.start()) + 1)
+PY
+)
+assert_eq "no check hands the whole skill to a child process as an argument (128 KiB limit for one argument on Linux)" "" "$ARG_HANDED"
 assert_grep "idd-close resolves the gate helper by path" \
   '/scripts/check-closed-without-summary.sh"' "$CLOSE_MD"
 assert_grep "idd-close INVOKES it in single-issue mode" \
@@ -208,24 +223,24 @@ done
 # what must not exist is one of them promising `--retroactive` a way through.
 require "no unattended/loop/cron branch offers --retroactive a way past the human" \
   bash -c '
-    bad=$(printf "%s\n" "$0" \
+    bad=$(cat "$0" \
       | grep -nE "unattended|/loop|cron|autopilot|noninteractive" \
       | grep -iE "retroactive" \
       | grep -vE "不再有無人值守|無無人值守|no unattended|沒有無人值守|除外|不得省略")
-    [ -z "$bad" ] || { printf "%s\n" "$bad"; exit 1; }' "$CLOSE_MD"
+    [ -z "$bad" ] || { printf "%s\n" "$bad"; exit 1; }' "$CLOSE_PATH"
 # ORDER: the confirmation step must be described before the publish step. A
 # mandate that lands after the post is not a gate.
 require "the confirmation is documented BEFORE the publish step" \
   bash -c '
-    C=$(printf "%s\n" "$0" | grep -n "拿到人的確認才 post" | head -1 | cut -d: -f1)
-    P=$(printf "%s\n" "$0" | grep -n "^### Step 4: Post\|publish_and_close" | head -1 | cut -d: -f1)
-    [ -n "$C" ] && [ -n "$P" ] && [ "$C" -lt "$P" ]' "$CLOSE_MD"
+    C=$(cat "$0" | grep -n "拿到人的確認才 post" | head -1 | cut -d: -f1)
+    P=$(cat "$0" | grep -n "^### Step 4: Post\|publish_and_close" | head -1 | cut -d: -f1)
+    [ -n "$C" ] && [ -n "$P" ] && [ "$C" -lt "$P" ]' "$CLOSE_PATH"
 
 # `GATE_RC` must be the helper`s exit status, not a number set nearby. The two
 # assertions above check two disconnected strings, so `bash "$HELPER" …` followed
 # by an unrelated `GATE_RC=10` passes both.
 require "GATE_RC is captured from the helper invocation itself" \
-  bash -c 'printf "%s\n" "$0" | grep -q "VERDICT=\$(bash \"\$HELPER\".*); GATE_RC=\$?"' "$CLOSE_MD"
+  bash -c 'cat "$0" | grep -q "VERDICT=\$(bash \"\$HELPER\".*); GATE_RC=\$?"' "$CLOSE_PATH"
 # ...and the helper path must be ABSOLUTE. `${CLAUDE_PLUGIN_ROOT:?}` only
 # requires non-empty: set it to a relative path and the gate resolves against
 # $PWD, which is the audited repo — the hole the `:?` was added to close, one
@@ -233,7 +248,7 @@ require "GATE_RC is captured from the helper invocation itself" \
 assert_grep "the gate helper path is required to be absolute" \
   '必須是絕對路徑' "$CLOSE_MD"
 require "...checked with a leading-slash case, not merely described" \
-  bash -c 'printf "%s\n" "$0" | grep -A1 "case .\${CLAUDE_PLUGIN_ROOT" | grep -qE "^ +/\*\)"' "$CLOSE_MD"
+  bash -c 'cat "$0" | grep -A1 "case .\${CLAUDE_PLUGIN_ROOT" | grep -qE "^ +/\*\)"' "$CLOSE_PATH"
 refute_grep "idd-close no longer tells anyone that exit 0 may proceed" \
   '只有 `rc == 0` 放行' "$CLOSE_MD"
 
@@ -265,11 +280,11 @@ assert_grep "the Step 3 BODY carries the mandate too, not just the retroactive t
 # unless it also names the retroactive exception.
 require "no line lets the confirmation step be skipped unconditionally" \
   bash -c '
-    bad=$(printf "%s\n" "$0" \
+    bad=$(cat "$0" \
       | grep -nE "省略|skip" \
       | grep -E "確認|confirm|review_with_user" \
       | grep -vE "retroactive")
-    [ -z "$bad" ] || { printf "%s\n" "$bad"; exit 1; }' "$CLOSE_MD"
+    [ -z "$bad" ] || { printf "%s\n" "$bad"; exit 1; }' "$CLOSE_PATH"
 refute_grep "idd-close no longer describes its own gate as prose-only" \
   "本 skill 並未呼叫它" "$CLOSE_MD"
 
