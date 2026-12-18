@@ -74,19 +74,28 @@ rm -f "$MEETING_COMMENTS"
 
 > **`--retroactive` 不是 `--force`。** `--force`（本 skill **不給**）是繞過 OPEN issue 的 gate —— 危險。`--retroactive` 處理的 issue **已經 CLOSED**：gate 本來就 moot（沒東西可繞）、也不會 re-close。它只補回缺失的 audit trail。
 
-本質上 retroactive mode = **正常 `/idd-close` 減掉 gate、減掉真正的 `gh issue close`**，reuse 既有 Step 2（draft）/ Step 4（publish）/ Step 6（body sync）machinery：
+本質上 retroactive mode = **正常 `/idd-close` 減掉 gate、減掉真正的 `gh issue close`**，reuse 既有 Step 2（draft）/ Step 4（publish）/ Step 6（body sync）machinery。下表是封閉的：本 skill 的每一個 Step 都有一列，寫明這個模式在那一步做什麼；**沒有列到的步驟不存在**，不得讀成「沒列的照常跑」或「只跑列出來的」（#521）。新增 Step 時要在表裡加一列，`scripts/tests/close-retroactive-table/test.sh` 會擋下漏列的。
 
 | 正常 `/idd-close` step | `--retroactive` 行為 |
 |------------------------|----------------------|
-| Step 0 / 1.5 / 1.57 / 1.6 gates | **跳過**（issue 已關，gate moot；非 force bypass。Step 1.57 的封存檢查也一樣：issue 已關，沒有結案可擋）|
+| Step 0 / 1.5 / 1.55 / 1.57 / 1.6 gates | **跳過**（issue 已關，gate moot；非 force bypass。Step 1.57 的封存檢查也一樣：issue 已關，沒有結案可擋。Step 1.55 的 merge 完整性檢查同理：它問的是「現在能不能關」，而 issue 早就關了；補寫的摘要也不宣稱 branch 的內容都已落地）|
+| Step 0.5 task list | **照常**（建立這一次要跑的步驟清單；跳過的步驟不建）|
+| Step 1 前置條件 | 由下一列的 Precondition **取代**（正常流程要 issue 是 open；這個模式要它已經 CLOSED 而且沒有結案摘要）|
 | **Precondition**（retroactive 專屬）| **兩段，缺一不可**。(a) **執行** `check-closed-without-summary.sh --issue N`：`rc != 10` 一律 abort。(b) `rc == 10` **不是許可** —— 你必須自己讀完該 issue 的全部 comment 才能決定，並把依據寫進 draft（見下方「許可由讀者供給」）。draft 前一次、post 前再一次（防 stale list / race / double-post）。|
+| Step 1.4 attachment 檢查 | **照常**（只警告、不擋：補寫的摘要同樣可能引用附件路徑）|
 | Step 2 draft | **reuse，但 `### Verification` section 特別處理** —— 從 `git log --grep "#N"`（Changes）+ 該 issue 既有的 `## Diagnosis` / `## Implementation Complete` / `## Verify` comments + body reconstruct 五段式。**標題改成** `## Closing Summary (retroactive — auto-closed via <channel>)`。reconstruct 不足 → 標 **「best-effort reconstruction」**，不假裝完整。**`### Verification` 的捏造風險最高 —— 見下方「Verification honesty 鐵律」。** |
 | Step 3 confirm | **強制，無無人值守路徑**（round 12）—— 把 draft 給 user 確認再 post。以前這是「預設」，也就是可以被關掉的；而在 helper 交出許可權之後，人是唯一還能回答「這張 issue 到底有沒有摘要」的環節，關掉它等於沒有任何一層在判斷。confirm 仍**不是** verification —— cold-read + batch 容易 rubber-stamp，所以下方鐵律把誠實寫死進 draft，不靠 confirm 兜底。|
+| Step 3.5 follow-up 關鍵字 | **照常**（掃的是 draft，在 Step 4 貼出之前；這個模式一定有人在場，所以照常詢問。重建出來的摘要提到的後續事項可能早就開過 issue：開之前先查有沒有同一件事的 issue）|
+| Step 3.6 Residue | **照常**（Diagnosis 宣告過的 residue 因為 gate 被繞過，從來沒有人確認過；補寫摘要時是補上這一步的時機）|
 | Step 4 publish + close | **publish comment，但跳過 `gh issue close`**（已關）。|
 | Step 4.5 idd-route outcome | **跳過** —— issue 是（可能幾週前）關的，現在補寫 `merged` / `abandoned` routing-stats record 會是錯的時間點 + 錯的因果歸因。|
+| Step 5 完成回報 | **照常**（回報貼出的是補寫的摘要，issue 的狀態沒有變）|
 | Step 6 body sync | **reuse** —— body Current Status phase → `closed`（若還停在舊值）。|
+| Step 6.3 doc-sync | **跳過** —— 與 Step 6.5 同一個理由：把它關掉的那次 merge 早就出貨了，文件現在過不過時已經不能歸給這一張 issue；這個模式只補 audit trail，不 commit。|
 | Step 6.5 distribution sync | **跳過** —— 把它 auto-close 的那個 merge 早就 ship 了，distribution 不是 retroactive 的事。|
 | Step 6.7 worktree GC | **跳過**。|
+| Step 6.8 tree lock 釋放 | **照常**（釋放只認自己這個 session 持有的鎖，沒有持有就是 no-op；issue 被自動關掉時沒有人跑過這一步，鎖若還在就在這裡還）|
+| Step 7 批次 | **照常**（一次補好幾張時，每一張各自走完上面的每一列、各寫各的摘要）|
 
 `<channel>` 來源：optional `--via <channel>` flag（例 `--via commit-body` / `--via pr-body`）；不給就用 generic `auto-close trap, /idd-close gate bypassed`。**不**做 GitHub timeline API 的精確 channel 偵測（重、out of scope）。
 

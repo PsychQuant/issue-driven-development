@@ -183,6 +183,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The table of `idd-close --retroactive` has a row for every step (#521).** Five steps had none (1.55, 3.5, 3.6,
+  6.3, 6.8), and the sentence above the table could be read as "a step that is not listed runs as usual" or as
+  "only the listed steps run". The table is now closed and says so. Step 1.55 (merge-completeness) is skipped with
+  the other gates; Step 3.5 (follow-up keywords in the draft) and Step 3.6 (residue of the Diagnosis) run; Step 6.3
+  (doc-sync) is skipped for the reason Step 6.5 already gave (the merge that closed the issue shipped long ago, and
+  the mode makes no commit); Step 6.8 (tree lock release) runs. Rows were also added for Steps 0.5, 1, 1.4, 5 and 7,
+  written as the mode already worked. A new suite, `close-retroactive-table`, fails when a `### Step` heading of the
+  skill has no row.
+
 - **`idd-close` Step 3.6 steps over a prepend-note whose continuation line begins with an issue reference (#365).**
   When the reason of a `/idd-edit --prepend-note` errata ran onto a second, unquoted line that began with `#365 …`,
   the search for the note's `---` separator took that line for a heading and stopped; the Diagnosis under the note
