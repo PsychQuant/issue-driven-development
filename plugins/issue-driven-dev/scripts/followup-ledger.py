@@ -398,7 +398,10 @@ def cell(title, width=TITLE_WIDTH):
     text = " ".join(title.split())
     text = text if not width or len(text) <= width else text[:width] + "…"
     # A full-width @: "@State" in a title is code, and GitHub (and gh-egress.sh) would read it as a mention.
-    return text.replace("|", "\\|").replace("@", "＠")
+    # A full-width <: "<!--" in a cell opens an HTML comment on GitHub, and the rest of the table and the audit
+    # lines are not shown (#766); a tag would be read as markup. Not an entity: inside a code span `&lt;` is
+    # shown as written, and titles that name a tag are usually in one. The JSON on the first line keeps the "<".
+    return text.replace("|", "\\|").replace("@", "＠").replace("<", "＜")
 
 
 def round_cell(n):

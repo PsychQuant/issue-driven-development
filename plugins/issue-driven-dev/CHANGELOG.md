@@ -254,6 +254,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `python3`. A call whose first scan succeeds starts no extra interpreter. The tests that simulated a missing
   parser by breaking the first `python3` on `PATH` now run with no other `python3` on `PATH`; they still expect
   exit 12.
+- **A follow-up title that holds `<!--` no longer hides the rest of the ledger table (#766).** `followup-ledger.py`
+  wrote a `<` of a title or a reason into the table as it was. On GitHub a `<!--` in a cell opens an HTML comment,
+  so the rows after it and the audit lines were not shown; a reader of the page took those rows for absent. In
+  the table and in the audit lines a `<` is now written as the full-width `＜`, the way an `@` already was written
+  as `＠`. It is a character and not `&lt;`, which GitHub shows as written inside a code span. The data on the
+  first line is unchanged, and `read` returns the title as it was given.
+
 - **Follow-up ledger: the in-scope findings of verify round 4 of PR #770 (#777).** An earlier report applied again
   no longer puts back a title or a reason that a later round replaced through `retitle`: a row records the round
   of its last retitle (`titled`). `read` refuses a ledger in which two rows of one round carry one key. In an

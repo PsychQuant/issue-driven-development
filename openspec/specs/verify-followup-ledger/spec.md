@@ -8,7 +8,7 @@ Defines the follow-up ledger: one comment on each verified issue that records, a
 
 ### Requirement: The ledger comment carries its data on the first line
 
-A ledger comment SHALL begin with a single line of the form `<!-- idd:followup-ledger v1 <JSON> -->`, where the JSON object holds a `rounds` list and a `rows` list. The second line SHALL be the heading `### Follow-up Findings Filed`, with no version and no issue number in it. Below the heading the comment SHALL hold a table with the columns `ID`, `Severity`, `Finding`, `Issue`, `First`, `Last`, `Note`, one line that names the report of every round, and the audit lines of the latest round only. `followup-ledger.py` SHALL read the rows from the JSON on the first line and SHALL NOT read them from the table. In the JSON the characters `<`, `>`, `&` and `@` SHALL be written as `\u003c`, `\u003e`, `\u0026` and `\u0040`. In the `Finding` column a `|` SHALL be written as `\|`, an `@` SHALL be written as the full-width `＠` so that GitHub reads no mention in it, a line break SHALL be replaced by a space and a run of whitespace by one space, and a title longer than 120 characters SHALL be cut at 120 characters and followed by `…`. The `Note` column SHALL show a reason whole, with the same replacements and no cut. For a row with the outcome `pending` the `Note` column SHALL show `being filed: key <N>-F<n>`, where `<N>` is the number of the verified issue: the key without the comment signs, which would hide it. The keys of a row SHALL be written in one fixed order, so that the same rows give the same first line.
+A ledger comment SHALL begin with a single line of the form `<!-- idd:followup-ledger v1 <JSON> -->`, where the JSON object holds a `rounds` list and a `rows` list. The second line SHALL be the heading `### Follow-up Findings Filed`, with no version and no issue number in it. Below the heading the comment SHALL hold a table with the columns `ID`, `Severity`, `Finding`, `Issue`, `First`, `Last`, `Note`, one line that names the report of every round, and the audit lines of the latest round only. `followup-ledger.py` SHALL read the rows from the JSON on the first line and SHALL NOT read them from the table. In the JSON the characters `<`, `>`, `&` and `@` SHALL be written as `\u003c`, `\u003e`, `\u0026` and `\u0040`. In the `Finding` column a `|` SHALL be written as `\|`, an `@` SHALL be written as the full-width `＠` so that GitHub reads no mention in it, a `<` SHALL be written as the full-width `＜` so that no title opens an HTML comment or a tag (on GitHub a `<!--` in a cell hides everything after it, the rest of the table and the audit lines included), a line break SHALL be replaced by a space and a run of whitespace by one space, and a title longer than 120 characters SHALL be cut at 120 characters and followed by `…`. The `Note` column SHALL show a reason whole, with the same replacements and no cut. The audit lines SHALL show a title and a reason with the same replacements, so that below its first line the comment holds no `<`. The replacement is a character and not the entity `&lt;`, which GitHub shows as written inside a code span. The JSON on the first line keeps the title and the reason as they were given. For a row with the outcome `pending` the `Note` column SHALL show `being filed: key <N>-F<n>`, where `<N>` is the number of the verified issue: the key without the comment signs, which would hide it. The keys of a row SHALL be written in one fixed order, so that the same rows give the same first line.
 
 The audit lines of the latest round SHALL use the literals of `references/ic-r011-checkpoint.md` section 4.2. The lines are derived from the rows: a row whose first round is the latest round is new in that round, and a row whose last round is the latest round and whose first round is earlier was matched in it. When one or more rows have the outcome `pending` the lines SHALL include one line `Pending: ` followed by each of them as `F<n> (key <N>-F<n>)`, separated by `, `, whatever round recorded them: the line states what is still open. When the latest round added no row, filed no issue for an existing row and recorded no row as pending the lines SHALL include `(none surfaced)`. When the latest round matched one or more existing rows the lines SHALL include one line `Already tracked: ` followed by each matched row as `F<n> (#<issue>)`, separated by `, `; a matched row without an issue is written as `F<n>`.
 
@@ -35,16 +35,19 @@ The audit lines of the latest round SHALL use the literals of `references/ic-r01
 - **WHEN** `apply` writes the ledger and the file is passed to `gh-egress.sh comment` and to `gh-egress.sh edit-comment` without `--mention-attested`
 - **THEN** both calls reach `gh`, the file holds no `@`, and `read` on it returns the title unchanged
 
+##### Example: a title that would hide the rest of the table
+
+- **GIVEN** no ledger, a new finding filed as issue 804 whose title is `see <!-- here`, and a new finding with the outcome `not-filed`, the title `a <details> block` and the reason `refused: <script> in the body`
+- **WHEN** `apply` writes the ledger
+- **THEN** the table lines are `| F1 | LOW | see ＜!-- here | #804 | R1 | R1 |  |` and `| F2 | LOW | a ＜details> block | — | R1 | R1 | not filed: refused: ＜script> in the body |`, the audit lines are exactly `Filed: #804` and `Not filed: a ＜details> block — refused: ＜script> in the body`, the output holds no `<` below its first line and exactly one on it, and `read` on that output returns both titles and the reason unchanged
+
 
 <!-- @trace
-source: idd-768-record-before-filing
+source: idd-766-ledger-cell-angle-bracket
 updated: 2026-12-19
 code:
-  - plugins/issue-driven-dev/references/ic-r011-checkpoint.md
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
-  - plugins/issue-driven-dev/references/followup-ledger.md
   - plugins/issue-driven-dev/scripts/followup-ledger.py
+  - plugins/issue-driven-dev/CHANGELOG.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/followup-ledger/test.sh
 -->

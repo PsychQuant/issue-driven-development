@@ -208,6 +208,19 @@ mkc "$T/hostile.json" 30 alice OWNER 2026-12-03T00:00:00Z "$T/hostile.md"
 assert_eq "apply · hostile title: read returns it unchanged" '"drop --> and <b>"' \
   "$(python3 "$LEDGER" read --repo "$REPO" --issue 42 --comments "$T/hostile.json" --me alice 2>/dev/null | jget 'd["rows"][0]["title"]')"
 
+# spec-example: verify-followup-ledger / a title that would hide the rest of the table
+# On GitHub a `<!--` in a cell opens an HTML comment: the rest of the table and the audit lines are not shown (#766).
+apply "$T/empty.json" 7724000001 '{"matched": [], "new": [{"key": "k1", "severity": "LOW", "title": "see <!-- here", "issue": 804, "outcome": "filed"}, {"key": "k2", "severity": "LOW", "title": "a <details> block", "issue": null, "outcome": "not-filed", "reason": "refused: <script> in the body"}], "bypass": null}'
+assert_exit "apply · a title with <!--: exit" 0 "$APPLY_RC"
+assert_output_grep "apply · a title with <!--: the cell holds no <" '| F1 | LOW | see ＜!-- here | #804 | R1 | R1 |  |' "$T/out.md"
+assert_output_grep "apply · a reason with a tag: the note holds no <" '| F2 | LOW | a ＜details> block | — | R1 | R1 | not filed: refused: ＜script> in the body |' "$T/out.md"
+assert_eq "apply · a title with <!--: the audit lines hold no <" "$(printf 'Filed: #804\nNot filed: a ＜details> block — refused: ＜script> in the body')" "$(audit_lines "$T/out.md" 2>/dev/null)"
+assert_eq "apply · a title with <!--: below the first line the comment holds no <" 0 "$(sed 1d "$T/out.md" | grep -c '<')"
+assert_eq "apply · a title with <!--: the first line holds one <, that of the marker" 1 "$(sed -n 1p "$T/out.md" | grep -o '<' | wc -l | tr -d ' ')"
+cp "$T/out.md" "$T/lt.md" 2>/dev/null; mkc "$T/lt.json" 30 alice OWNER 2026-12-03T00:00:00Z "$T/lt.md"
+assert_eq "apply · a title with <!--: read returns the titles and the reason unchanged" '["see <!-- here", "a <details> block", "refused: <script> in the body"]' \
+  "$(python3 "$LEDGER" read --repo "$REPO" --issue 42 --comments "$T/lt.json" --me alice 2>/dev/null | jget '[d["rows"][0]["title"], d["rows"][1]["title"], d["rows"][1]["reason"]]')"
+
 # spec-example: verify-followup-ledger / a title that looks like a mention
 # The file goes through the real gh-egress.sh, with a gh on PATH that only prints how it was called.
 mkdir -p "$T/bin"
