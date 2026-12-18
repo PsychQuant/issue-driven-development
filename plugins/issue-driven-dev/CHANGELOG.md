@@ -183,6 +183,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`idd-close` Step 3.6 no longer calls `manifest-append.sh` with values the script rejects (#539).** After filing
+  a follow-up issue for a Diagnosis's residue, the step called the chain's manifest helper with spawned-by
+  `idd-close` and spawn-kind `residue-followup`. Neither is in the script's lists, so it exited 2 before reading
+  the manifest, and `2>/dev/null || true` hid the message behind a comment that called it a silent skip. The call
+  is removed: a residue follow-up is filed when an issue is closed, and a chain stops at verified without closing,
+  so no chain run is left to read the entry. `references/spawn-manifest.md` now says that the two lists are
+  closed, that `idd-close` does not write the manifest, and that a caller must not hide exit code 2 ("no manifest"
+  is already exit 0). A new suite, `manifest-append-callers`, checks the script's two lists and every literal call
+  in the skills.
+
 - **`idd-close` Step 4.5 no longer records an issue closed on the direct-commit path as `abandoned` (#601).** The
   routing outcome was `abandoned` whenever the step had no pull request number, and no step of `idd-close` assigned
   one, so every close that followed the skill as written took that branch (the suite passed the number in through

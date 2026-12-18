@@ -977,20 +977,12 @@ for item in $selected_items; do
     --title "[<type>] <description> (residue from #${NUMBER})" \
     --body "$BODY_WITH_RESIDUE_QUOTE_AND_SOURCE_LINK" \
     --label "<type>,confidence:confirmed,priority:P3")
-
-  # Chain context manifest write (per spawn-manifest contract, v2.55+ #44; v2.60+ #46 schema v2)
-  ROOT_ID_FOR_MANIFEST="${IDD_CHAIN_CURRENT_ROOT_ID:-${NUMBER:-}}"
-  if [ -n "$ROOT_ID_FOR_MANIFEST" ]; then
-    NEW_ISSUE=$(basename "$NEW_ISSUE_URL")
-    bash "${CLAUDE_PLUGIN_ROOT}/scripts/manifest-append.sh" \
-      "$REPO_ROOT" "$NEW_ISSUE" "idd-close" "Step 3.6 residue acknowledgement" \
-      "residue-followup" "$item_same_file" "$item_same_skill" "$item_title" "$ROOT_ID_FOR_MANIFEST" \
-      2>/dev/null || true   # silent skip when chain context inactive
-  fi
 done
 ```
 
-Body MUST contain `**Source**: residue from #${NUMBER} at /idd-close time (Step 3.6)` for traceability. Manifest write is **additive** — when chain context inactive, helper exits 0 silently. See `references/spawn-manifest.md`.
+Body MUST contain `**Source**: residue from #${NUMBER} at /idd-close time (Step 3.6)` for traceability.
+
+**這一步不寫 chain 的 spawn manifest（#539）**。`scripts/manifest-append.sh` 的 `spawned-by` 與 `spawn-kind` 是封閉列舉（`references/spawn-manifest.md`），`idd-close` 與 residue follow-up 都不在裡面，不得類推加進去：residue follow-up 是結案時才開的，而 chain 停在 verified、不自己結案，等到有人結案時，能把它排進佇列的那一次 chain 已經結束。這裡原本有一段呼叫，帶的兩個值都不被接受，script 以結束碼 2 結束，錯誤被 `2>/dev/null || true` 吞掉；那段已經拿掉。
 
 #### Audit trail PATCH
 
