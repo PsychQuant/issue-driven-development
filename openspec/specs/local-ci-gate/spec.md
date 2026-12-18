@@ -433,16 +433,22 @@ tests:
 - **WHEN** `status` runs in a clone without `ci.command`
 - **THEN** it exits 3 with `RESULT=not-configured` and prints no hash
 
+##### Example: results of status
+
+| Configuration | Exit | RESULT | `COMMAND_SHA256=` |
+| ------------- | ---- | ------ | ----------------- |
+| `ci.command` is set | 0 | configured | the sha256 of the command |
+| nothing is set | 3 | not-configured | not printed |
+| `ci.mode` is `remote` | 10 | remote | not printed |
+| `ci.timeout_seconds` is `abc` | 4 | error | not printed |
+| the config file is tracked | 4 | error | not printed |
+| `--commit` is given | 4 | error | not printed |
+| a submodule checkout whose own config sets a command | 0 | configured | the sha256 of the command |
+
 
 <!-- @trace
-source: idd-588-ci-gate-preflight
-updated: 2026-12-18
-code:
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/scripts/ci-preflight.sh
-  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
-  - plugins/issue-driven-dev/references/config-protocol.md
+source: idd-588-fix1
+updated: 2026-12-19
 tests:
   - plugins/issue-driven-dev/scripts/tests/ci-preflight/test.sh
   - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh
@@ -479,15 +485,27 @@ A run state older than 24 hours still requires a new verify report even when the
 - **WHEN** the issue's diagnosis says type meeting and no `ci.command` is set
 - **THEN** Phase 2.9 is not run and the run proceeds as a meeting run does
 
+##### Example: what ci-preflight.sh prints and exits with
+
+| Stage | Gate status | Session | Interaction | Exit | The routing line says |
+| ----- | ----------- | ------- | ----------- | ---- | --------------------- |
+| start | configured | local | unattended | 0 | go on |
+| start | remote | local | unattended | 0 | go on; remote CI decides |
+| start | not configured | local | unattended | 0 | tell the user now; code work will stop before Phase 3 |
+| start | not configured | local | attended | 0 | ask for the command now |
+| start | not configured | cloud | unattended | 0 | go on; remote CI decides |
+| start | error | local | unattended | 0 | the gate cannot run here; tell the user now |
+| implement | configured | local | unattended | 0 | go on to Phase 3 |
+| implement | not configured | local | unattended | 3 | stop, go to Phase 6; nothing was implemented or verified |
+| implement | not configured | local | attended | 3 | ask for the command, then run the block again |
+| implement | not configured | cloud | unattended | 0 | go on to Phase 3; remote CI decides |
+| implement | error | local | attended | 4 | stop, go to Phase 6 |
+| implement | configured | local | (empty) | 2 | no routing line |
+
+
 <!-- @trace
-source: idd-588-ci-gate-preflight
-updated: 2026-12-18
-code:
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/scripts/ci-preflight.sh
-  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
-  - plugins/issue-driven-dev/references/config-protocol.md
+source: idd-588-fix1
+updated: 2026-12-19
 tests:
   - plugins/issue-driven-dev/scripts/tests/ci-preflight/test.sh
   - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh

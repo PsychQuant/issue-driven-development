@@ -32,7 +32,7 @@ MARK="$W/mark"; export MARK
 RAN='{"ci":{"command":"touch \"$MARK\""}}'
 
 echo "ci-preflight: the start stage tells, and never stops the run"
-# spec-example: local-ci-gate / idd-all checks the gate's configuration before it implements
+# spec-example: local-ci-gate / what ci-preflight.sh prints and exits with
 repo "$RAN"; pre start unattended
 assert_eq "start, configured: exit 0" 0 "$RC"
 assert_grep_re "start, configured: go on" '^→ CI gate: configured — go on$' "$OUT"

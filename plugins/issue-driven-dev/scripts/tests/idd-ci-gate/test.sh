@@ -283,7 +283,7 @@ assert fences[0] == fences[-1] and all(len(f) < len(fences[0]) for f in fences[1
 assert "\x1b" not in t
 CHECK
 
-# spec-example: local-ci-gate / status answers without running anything (#588)
+# spec-example: local-ci-gate / results of status
 status() { OUT=$(bash "$GATE" status --cwd "$R" 2>"$W/err"); RC=$?; }
 repo; cfg "$MARKCMD"; DIRS=$(ls "$TMPDIR" | grep -c idd-ci-gate); status; expect "status: a command is set" 0 configured; notrun "status"
 [ "$(field COMMAND_SHA256)" = "$(printf '%s' 'touch "$MARK"' | python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')" ] && ok || bad "status: COMMAND_SHA256=$(field COMMAND_SHA256)"
