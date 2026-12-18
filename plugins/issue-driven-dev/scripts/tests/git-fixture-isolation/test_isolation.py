@@ -166,8 +166,16 @@ def fixture_suites():
             yield suite
 
 
+LONG_RUN = 480   # seconds: a `timeout` file with this many or more marks a suite that takes minutes
+
+
 def is_long(suite):
-    return (suite.parent / "timeout").exists()
+    """A suite whose `timeout` file gives it LONG_RUN seconds or more. A smaller limit is room for a busy machine, not
+    a long run (spec-change has 420 s since #758), and such a suite still runs whole under the hostile caller."""
+    try:
+        return int("".join(c for c in (suite.parent / "timeout").read_text() if c.isdigit()) or 0) >= LONG_RUN
+    except FileNotFoundError:
+        return False
 
 
 PROBE = '''

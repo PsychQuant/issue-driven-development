@@ -81,6 +81,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`spec-change` gets its own limit in `run-all-tests.sh` (#758).** On a busy Mac the full run cut it off at the
+  default 180 s with every check passing (it took 231 s alone at a load of 110 to 200, and 129 s at a load near 90 on
+  2026-12-18). Its `timeout` file now gives it 420 s. `rest-queue` keeps its 720 s: since #593 it takes 261 s at a
+  load near 80 (it was 1482 s before). git-fixture-isolation now counts a suite as long only from a limit of 480 s, so
+  spec-change still runs whole under its hostile caller.
 - **The watcher of the processes the helpers start, in the test suites (#756).** Test code only.
   - The checks of its log (`spawn_audit_check` in close-stage, `spawn_bad` in rest-queue) took a log they could not
     read (a folder, a failed `cat`, grep's exit 2) for a log without BAD lines. They now report it.
