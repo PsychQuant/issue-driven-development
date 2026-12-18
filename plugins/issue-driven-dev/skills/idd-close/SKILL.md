@@ -497,6 +497,8 @@ else
   #    commit SHA that stays resolvable after GitHub auto-deletes the head branch
   #    on merge (a bare branch NAME does not; #184 DA-1). Fall back to a local
   #    idd/<N>-* branch ref.
+  # #683: under a name the repository no longer has (renamed, transferred) a search answers zero results, no error
+  CUR=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/repo-current.py" --repo "$GITHUB_REPO") && [ -n "$CUR" ] && GITHUB_REPO="$CUR"
   BRANCH_REF=$(gh pr list --repo "$GITHUB_REPO" --state merged \
       --search "in:body \"#${NUMBER}\"" --json number,body,createdAt,headRefOid 2>/dev/null \
   | jq -r --argjson n "$NUMBER" --arg t "$ISSUE_CREATED_AT" '
@@ -860,7 +862,7 @@ DIAG_BODY=$(gh issue view "$NUMBER" --repo "$GITHUB_REPO" --json comments \
 RESIDUE_CONTENT=$(printf '%s\n' "$DIAG_BODY" \
   | awk '/^### Residue/{flag=1; next} flag && /^###? /{flag=0} flag' \
   | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' \
-  | grep -vE '^(<!-- idd:edit .*-->|_更正於 [0-9]{4}-[0-9]{2}-[0-9]{2}(：.*)?_)$' \
+  | grep -vE '^(<!-- idd:edit .*-->|_更正於 [0-9]{4}-[0-9]{2}-[0-9]{2}(：.*)?_|_Corrected [0-9]{4}-[0-9]{2}-[0-9]{2}(: .*)?_)$' \
   | awk 'NF' \
   | head -c 4000)
 

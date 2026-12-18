@@ -1,0 +1,149 @@
+## MODIFIED Requirements
+
+### Requirement: The read guard SHALL deny a git clean that would delete the archive
+
+The archive is an ignored directory tree and the only local copy of the content from before a correction. `git clean` deletes it in two cases, and only these two (measured with git 2.55 in three layouts: `.claude` partly tracked, wholly untracked, and ignored through `.gitignore`); the list is closed and SHALL NOT be extended by analogy: (1) `-x` or `-X` together with `-d`; (2) `-x` or `-X` together with a path argument (`git clean -fx .`), with or without `-d`. Without `-d` and without a path argument, `git clean -fx` and `git clean -fX` keep the archive, because git does not enter an untracked or ignored directory; `git clean -fd` and `git clean -f` keep it because they do not remove ignored files.
+
+For Bash, PowerShell and Monitor commands, read as the words of the flat text in both readings (as defined for the read guard; when `pwsh` or `powershell` appears in a Bash command, the words of the PowerShell reading are checked as a separate list), the hook SHALL deny a command when the working directory is near the archive — inside a repository that holds the archive, the folder directly above such a repository, or a directory that cannot be listed, as defined for recursive permission changes — and one list of words holds (a) and (b), unless that list is the one spelling under (c). These conditions are a closed list and SHALL NOT be extended by analogy:
+
+- (a) a git clean, in one of two forms: a word whose base name, after a leading `=` is removed and compared without regard to letter case, is `git` or `git.exe`, together with the word `clean` compared without regard to letter case; or a word whose base name, read the same way, is `git-clean` or `git-clean.exe`;
+- (b) a short-flag cluster — a word that starts with one `-` and not with `--` — that contains `x` or `X`;
+- (c) the one spelling that passes: the whole list is the word `git`, then the word `clean`, then only words that are a cluster of the letters `f`, `x`, `X`, `q`, `n`, or one of `--force`, `--quiet`, `--dry-run`.
+
+The words SHALL NOT be attributed to commands. The hook SHALL NOT let a command through because no path follows the word `clean`: a word anywhere else in the command may be a wrapper that adds the path (`xargs`, `find -exec`, `env -S`), so every list that is not exactly the spelling under (c) is denied — a `cd`, an environment assignment, `sudo`, `command`, a path to git, an option between `git` and `clean`, a pipe, a redirection, a second command, an `-e` or `--exclude` (round 2, coordinator decision 2026-12-18: the first round denied only when a cluster held `d` or a word after `clean` did not start with `-`). When in doubt the hook denies. The hook SHALL NOT resolve or stat the target of `git -C`, `--git-dir`, `--work-tree` or a `cd`; the working directory alone sets the scope.
+
+The hook SHALL NOT deny, under this rule — a closed list that SHALL NOT be extended by analogy: the spelling under (c) (`git clean -fx`, `git clean -fX`, `git clean -f -x -q`, `git clean --force -x --quiet`, `git clean -nx`); a command with no cluster containing `x` or `X` (`git clean -fd`, `git clean -fd build`, `git clean -n`, `git-clean -fd`); a command without a git clean as defined in (a); and any command from a working directory that is not near the archive.
+
+The denial SHALL have its own text. It SHALL say that the command could delete the only local copy of the corrected content, that every command holding a git clean and a flag with `x` or `X` is denied near the archive, that the words are not attributed to commands, that `git clean -fx` or `git clean -fX` as the whole command keeps the archive, that `git clean -fd` goes in a separate call, that a full `git clean -fdx` is for the user to run in their own terminal, and that message text goes in a file (`-F`, `--body-file`).
+
+Limits of this rule — the complete list; the hook's docstring and the CHANGELOG repeat it: (a) a `git clean` that acts on a repository the working directory is not near — after a `cd` in an earlier call, or with `GIT_DIR` / `GIT_WORK_TREE` already in the environment; (b) `git`, `clean` or a flag that is not written out — a git alias, a shell alias or function, a script, a Makefile target, and limit (1) of the read guard (variables, globs, brace expansion, `$'…'` escapes, eval, command substitution); (c) any other command that deletes files (`rm -rf`, `git stash --all`, deleting the clone); (d) a person running `git clean` in their own terminal, which no hook sees (accepted by maintainer decision 2026-12-17).
+
+#### Scenario: git clean with -d and -x or -X
+
+- **WHEN** the working directory is inside a repository that holds the archive and Claude runs a `git clean` whose flags hold `d` and `x` or `X`
+- **THEN** the hook SHALL deny the call with the git clean denial text
+
+##### Example: git clean with -d and -x or -X is denied near the archive
+
+- **GIVEN** a working directory inside a repository that holds the archive
+- **WHEN** Claude runs `git clean -fdx`, `git clean -fdX`, `git clean -dfX`, `git clean -xdf`, `git clean -ffdx`, `git clean -d -x`, `git clean -f -d -X`, `git clean -x -f -d`, `git clean --force -d -x`, `git clean -dx`, `git clean "-fdx"`, `git clean -f\dx` or `git clean -fdx -e '*.log'`
+- **THEN** the hook denies each call, and the denial says that the only local copy would be lost, names `git clean -fx` as the form that keeps the archive, and says to ask the user for a full clean
+
+#### Scenario: A dry run is denied
+
+- **WHEN** the working directory is inside a repository that holds the archive and the command also holds `-n`, `--dry-run` or `-i`
+- **THEN** the hook SHALL deny the call
+
+##### Example: a dry run of git clean is denied
+
+- **GIVEN** a working directory inside a repository that holds the archive
+- **WHEN** Claude runs `git clean -ndx`, `git clean --dry-run -d -x`, `git clean -n --no-dry-run -fdx` or `git clean -idx`
+- **THEN** the hook denies each call
+
+#### Scenario: Options, prefixes and several commands
+
+- **WHEN** the working directory is inside a repository that holds the archive and the `git clean` comes with options between `git` and `clean`, another spelling of the program, a prefix, or other commands on the same line
+- **THEN** the hook SHALL deny the call
+
+##### Example: git clean is found among options, prefixes and other commands
+
+- **GIVEN** a working directory inside a repository that holds the archive
+- **WHEN** Claude runs `git -C . clean -fdx`, `git --git-dir=.git --work-tree=. clean -fdx`, `git -c clean.requireForce=false clean -dx`, `/usr/bin/git clean -fdx`, `=git clean -fdx`, `GIT_TRACE=1 git clean -fdx`, `env A=1 git clean -fdx`, `command git clean -fdx`, `sudo git clean -fdx`, `git status && git clean -fdx`, `git reset --hard; git clean -fdx; git status`, `git status&&git clean -fdx`, `git clean -fdx | tail -3`, `(git clean -fdx)`, `echo "$(git clean -fdx)"`, `sh -c "git clean -fdx"`, `cd sub && git clean -fdx`, `git clean -fd && git clean -fx`, or a command that puts `git clean -fdx` on a second line or splits it with a line continuation
+- **THEN** the hook denies each call
+
+#### Scenario: git clean with -x or -X and a path
+
+- **WHEN** the working directory is inside a repository that holds the archive and a `git clean` with `x` or `X` and without `d` is followed by a path, a pipe, a redirection or another command
+- **THEN** the hook SHALL deny the call
+
+##### Example: git clean with -x or -X and a path is denied
+
+- **GIVEN** a working directory inside a repository that holds the archive
+- **WHEN** Claude runs `git clean -fx .`, `git clean -fX .claude`, `git clean -fx -- .claude/.idd`, `git clean -fx :/`, `git clean . -fx`, `git clean -fx && git status` or `git clean -fx 2>&1 | tail -3`
+- **THEN** the hook denies each call
+
+#### Scenario: Words around a git clean with -x or -X
+
+- **WHEN** the working directory is inside a repository that holds the archive and a `git clean` with `x` or `X`, without `d` and without a path after `clean`, has any word before `git`, between `git` and `clean`, or a flag outside the list under (c)
+- **THEN** the hook SHALL deny the call
+
+##### Example: git clean with -x or -X passes only as the whole command
+
+- **GIVEN** a working directory inside a repository that holds the archive
+- **WHEN** Claude runs `echo . | xargs git clean -fx`, `printf %s .claude | xargs -0 git clean -fX`, `find . -maxdepth 1 -name .claude -exec git clean -fx`, `env -S "git clean -fx"`, `cd sub && git clean -fx`, `git status && git clean -fX`, `GIT_TRACE=1 git clean -fx`, `sudo git clean -fx`, `git -C . clean -fx`, `/usr/bin/git clean -fx`, `git clean -fx --exclude=keep` or `git clean -fxe`
+- **THEN** the hook denies each call
+
+#### Scenario: git-clean as a program name
+
+- **WHEN** the command names the program `git-clean`, with or without a path or `.exe`, and holds a cluster with `x` or `X`
+- **THEN** the hook SHALL deny the call near the archive, and SHALL allow it elsewhere or without such a cluster
+
+##### Example: git-clean as a program name
+
+| working directory | command | result |
+| --- | --- | --- |
+| a repository that holds the archive | `git-clean -fdx` | denied |
+| a repository that holds the archive | `/usr/libexec/git-core/git-clean -fdX` | denied |
+| a repository that holds the archive | `git-clean.exe -fdx` | denied |
+| a repository that holds the archive | `git-clean -fx` | denied |
+| a repository that holds the archive | `echo . \| xargs git-clean -fx` | denied |
+| a repository that holds the archive | `git-clean -fd` | allowed |
+| a repository without an archive, not directly above one | `git-clean -fdx` | allowed |
+
+#### Scenario: Where the rule applies
+
+- **WHEN** the working directory is near the archive
+- **THEN** the hook SHALL apply the rule, for the Bash, PowerShell and Monitor tools
+- **WHEN** the working directory is not near the archive
+- **THEN** the hook SHALL allow every `git clean`
+
+##### Example: the git clean rule applies only near the archive
+
+| working directory | tool | command | result |
+| --- | --- | --- | --- |
+| a subdirectory of a repository that holds the archive | Bash | `git clean -fdx` | denied |
+| the folder directly above that repository | Bash | `git -C repo clean -fdx` | denied |
+| the repository that holds the archive | PowerShell | `git clean -fdx` | denied |
+| the repository that holds the archive | Monitor | `git clean -fdx` | denied |
+| a repository without an archive, not directly above one | Bash | `git clean -fdx` | allowed |
+| a repository without an archive, not directly above one | Bash | `git clean -fx .` | allowed |
+| a repository without an archive, not directly above one | PowerShell | `git clean -fdx` | allowed |
+
+#### Scenario: Forms that keep the archive are allowed
+
+- **WHEN** the working directory is inside a repository that holds the archive and the command lacks condition (a) or (b), or is the spelling under (c)
+- **THEN** the hook SHALL allow the call
+
+##### Example: git clean forms that keep the archive are allowed
+
+- **GIVEN** a working directory inside a repository that holds the archive
+- **WHEN** Claude runs `git clean -fx`, `git clean -fX`, `git clean -f -x`, `git clean -fx -q`, `git clean --force -x --quiet`, `git clean -nx`, `git clean -fd`, `git clean -fd build`, `git clean -f`, `git clean -n`, `git status -x -d`, `make clean -d -x` or `git log -d -x --grep cleanup`
+- **THEN** the hook allows each call
+
+#### Scenario: What git itself deletes
+
+- **WHEN** a repository holds an archive entry of mode 0000 under an ignored `.claude/.idd/archive/` and a person runs `git clean`
+- **THEN** the entry is deleted exactly in the two cases this requirement names
+
+##### Example: what git clean deletes
+
+Each row holds in all three layouts: `.claude` partly tracked, wholly untracked, and ignored through `.gitignore`.
+
+| `git clean` arguments | archive entry |
+| --- | --- |
+| `-fdx` | deleted |
+| `-fdX` | deleted |
+| `-f -d -x` | deleted |
+| `-dfX` | deleted |
+| `-ffdx` | deleted |
+| `-fx .` | deleted |
+| `-fX .` | deleted |
+| `-fx .claude` | deleted |
+| `-fX -- .claude/.idd` | deleted |
+| `-fx :/` | deleted |
+| `-fx` | kept |
+| `-fX` | kept |
+| `-fd` | kept |
+| `-f` | kept |
+| `-ndx` | kept |
+| `-fd -e nothing` | kept |

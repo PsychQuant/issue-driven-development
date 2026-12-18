@@ -21,7 +21,9 @@ Bridge **只 surface，人來判斷**。動機案例的 Discussion 被發現時*
 
 任何**既有 issue（open 或 closed）** body 內含該 Discussion URL → 該 Discussion 不列入
 actionable。搜尋方式：`gh issue list --repo <owner/repo> --state all --search "<discussion-url>" --json number`
-非空即視為已橋接。
+非空即視為已橋接。`<owner/repo>` 用 repo 的現行名稱（搜尋前先跑 `scripts/repo-current.py`，見
+[config-protocol.md](config-protocol.md#after-resolution-the-repositorys-current-name-683)）：repo 改名或轉移之後，
+舊名稱的搜尋回零筆、沒有錯誤，每個 Discussion 都會被當成還沒橋接（#683）。
 
 ### 3. resolution-detection — `answerChosenAt` 是機械邊界
 
@@ -97,10 +99,12 @@ gh api graphql -f query='mutation($id:ID!,$body:String!){
 
 > Source: <discussion-url>（Discussion #<num>，author @<login>，category <name>）
 
-原文（opening post，verbatim blockquote）：
-
+> **原文（opening post，逐字）**：
 > <discussion body，逐行 blockquote>
 ```
+
+標籤那一行寫在引用區塊**裡面**、緊接在原文之前，中間不空行（#410）：`/idd-edit --correct` 只認引用區塊裡的
+標籤（`**原文` 是其中之一），寫在區塊前一行的標籤保護不到這段原文。
 
 原文一律 blockquote（plugin 原文引用紀律）；issue body 其餘段落照 idd-issue 正常 pipeline
 （type / priority / privacy gate / gh-egress）。

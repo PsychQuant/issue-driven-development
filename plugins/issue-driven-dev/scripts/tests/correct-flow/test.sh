@@ -9,6 +9,10 @@ set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/../../lib/assert-helpers.sh"
 . "$HERE/../../lib/git-fixture-helpers.sh"
+# The sandbox root goes under /tmp, whatever TMPDIR the caller has (#794): the body files this suite hands to
+# --body-file are made inside the root, and the helper refuses one under /var that is not below the temporary
+# directory of its own process. macOS's default TMPDIR is in /var/folders. edit-run/test.sh has the full account.
+TMPDIR=/tmp; export TMPDIR
 git_fixture_setup
 PLUGIN="$(cd "$HERE/../../.." && pwd)"
 HELPER="$PLUGIN/scripts/idd-edit-helper.py"

@@ -549,6 +549,8 @@ An OPTIONAL object that turns on **selective git-tag automation** at two high-va
 | `verified_format` | `idd-{N}-verified` | Tag placed by `idd-verify` on the Aggregate-PASS snapshot (PR head in PR mode, current HEAD in local mode). |
 | `push_remote` | `origin` | Remote the tags are pushed to. |
 
+**Where the baseline tag is made (#645).** `idd-issue` makes it in the repository of the issue. When the current directory is a clone whose `origin` names that repository, it is made with git and pushed to `push_remote`, as above. In every other case (`--target` names another repository, the directory is not a clone, there is no `origin`) nothing is tagged or pushed in the current directory: the tag is created through the API in the repository of the issue, on the commit its default branch points to, and `push_remote` is not used. A failure there is a warning, and the report of `idd-issue` says that no baseline tag was made.
+
 **Side-effect note (important).** Tag creation includes a `git push` to `push_remote` — a **repo-wide side effect** visible to everyone with the remote. Because the default is **ON**, a fresh IDD user gets `idd-{N}-baseline` / `idd-{N}-verified` tags on their remote without asking; `enabled: false` is the one-line opt-out. Tagging is **idempotent** (a tag that already exists is skipped, so re-runs never re-tag) and **graceful-skip** (a push failure on a fork / permission-denied / rejected remote warns and continues — it never aborts the `idd-issue` / `idd-verify` workflow). Intermediate lifecycle steps (`diagnose` / `plan` / `implement`) are deliberately **not** tagged; phase-level tagging stays manual.
 
 ### `sdd_bias` field
@@ -701,6 +703,45 @@ function reresolve_after_step2(initial, step2_context):
 When `Single(T)` is returned: ordinary issue creation in repo `T`.
 When `Group(repos)` is returned: see Mechanism 6 — primary + tracking issues with cross-linking.
 
+## After resolution: the repository's current name (#683)
+
+A repository that was renamed or transferred keeps answering under its old name for most calls: `gh issue view`, `gh issue create`, `gh issue list` and `gh api repos/<old>/…` follow GitHub's redirect. A search does not. `gh issue list --search …` and `gh pr list --search …` under the old name answer **zero results and no error**, and `gh search issues --repo <old>` fails. A GraphQL `search(query: "repo:<old> …")`, which the Discussion searches use, carries the same name in its query. A config file keeps the name it was written with (`github_repo`), so the stale name stays until someone edits it.
+
+So a step that searches takes the current name first, in the same Bash call as the search (shell variables do not last to the next call):
+
+```bash
+CUR=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/repo-current.py" --repo "$GITHUB_REPO") && [ -n "$CUR" ] && GITHUB_REPO="$CUR"
+```
+
+`repo-current.py` reads `full_name` of `GET repos/<name>` (REST, which follows the redirect and works in cloud sessions) and prints the name to use. It has three outcomes and no other:
+
+| outcome | stdout | stderr |
+|---|---|---|
+| the name is current (letter case aside) | the name as given | nothing |
+| the name changed | the current name | one `ℹ` line with both names — pass it on to the person |
+| the name cannot be read | the name as given | one `⚠` line: the name was not checked, and a search under it may find nothing — pass it on too |
+
+When the script prints nothing (it could not run), the line above keeps the name in hand. The new name is used for the rest of the run; the config is **not** rewritten (see the next section).
+
+The steps that search, and take the current name first. This list is closed — a new search by repository name is added here and wired in the same change (the `repo-current-name` suite fails otherwise):
+
+| step | what it searches for |
+|---|---|
+| `idd-issue` multi-finding Stage 2, Step 2a | open issues a finding may belong to |
+| `idd-find` Step 2 (and `idd-ask`, which uses it) | issues matching the query |
+| `idd-list` Step 2 | the issue list, sorted on the server |
+| `idd-list` Step 2.7 and [`discussions-intake.md`](discussions-intake.md) dedup | an issue that already cites a Discussion |
+| `idd-reorganize` Step 2 | pull requests and issues that cite the issue |
+| `idd-close` Step 1.55 | the merged pull request of the issue |
+| `idd-report` | merged pull requests of an issue |
+| `idd-report` Step 6 | a Discussion that already holds the report (the name is inside the query, `repo:<name>`) |
+| `idd-ask` Step 2 and [`discussion-capture.md`](discussion-capture.md) "Reader 與引用" | Discussions matching the query (`idd-discussions-read.py search`, whose library builds `repo:<name> …`) |
+| [`pr-flow.md`](pr-flow.md) "Interaction with `idd-close`" | open pull requests of the issue |
+| [`pr-issue-matching.md`](pr-issue-matching.md) | the coarse filter of the matching contract |
+| [`ic-r011-checkpoint.md`](ic-r011-checkpoint.md) "Existing issue already covers" | a duplicate of a candidate issue |
+
+**Not wired, and still affected.** The pull-request search of `idd-verify`'s input auto-detect, and the two documents that repeat it (`usecase-routing.md`, `external-agent-delegation.md`), run `gh pr list --search` without `--repo`. gh then takes the name from the git remote of the current directory, and a remote URL usually still holds the old name after a transfer, so that search can answer zero results too. There is no name in the command to replace; it is open work, not an exemption.
+
 ## When skills should write back to config
 
 Only `idd-issue` writes back to config, and only in these specific cases:
@@ -710,7 +751,7 @@ Only `idd-issue` writes back to config, and only in these specific cases:
 
 When writing config for the first time, also create `$PWD/.claude/.idd/local.md` with a brief frontmatter describing the resolution(matches the legacy `.md` companion file convention).
 
-In all other cases (--target override, candidates pick, walk-up to existing config), the config is **read-only**.
+In all other cases (--target override, candidates pick, walk-up to existing config), the config is **read-only**. A name that `repo-current.py` reports as changed (#683) is not written back either: the person edits `github_repo`.
 
 ## Implementing in a skill
 

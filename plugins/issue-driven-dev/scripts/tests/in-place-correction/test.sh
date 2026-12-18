@@ -8,6 +8,10 @@ set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/../../lib/assert-helpers.sh"
 . "$HERE/../../lib/git-fixture-helpers.sh"
+# The sandbox root goes under /tmp, whatever TMPDIR the caller has (#794): the body files this suite hands to
+# --body-file are made inside the root, and the helper refuses one under /var that is not below the temporary
+# directory of its own process. macOS's default TMPDIR is in /var/folders. edit-run/test.sh has the full account.
+TMPDIR=/tmp; export TMPDIR
 git_fixture_setup
 
 PLUGIN="$(cd "$HERE/../../.." && pwd)"
@@ -48,8 +52,12 @@ assert_exit "--correct + --override-user-content is refused with exit 2" 2 "$RC"
 assert_output_grep "refusal says --correct cannot override" "cannot override" "$WORK/a5.err"
 
 run_helper a6 parse-args issue:351 --replace --section "## Expected" --body x --reason r
-assert_exit "issue target with a mode other than --correct is refused with exit 2" 2 "$RC"
+assert_exit "issue target with --replace is refused with exit 2" 2 "$RC"
 assert_output_grep "refusal points to #347" "#347" "$WORK/a6.err"
+run_helper a6b parse-args issue:351 --append --body x --reason r
+assert_exit "issue target with --append is accepted (#347)" 0 "$RC"
+run_helper a6c parse-args issue:351 --prepend-note --reason r
+assert_exit "issue target with --prepend-note is refused with exit 2" 2 "$RC"
 
 run_helper a7 parse-args issue:abc --correct --section "## Expected" --body x --reason r
 assert_exit "non-numeric issue target is refused with exit 2" 2 "$RC"
@@ -93,6 +101,7 @@ QUOTE='> **Original text**:
 > — Source: a conversation'
 
 # Spec example table, row by row.
+# spec-example: in-place-correction / verbatim check outcomes
 printf '\n%s\n\nInterpretation B.\n\n' "$QUOTE" >"$WORK/r1.md"
 run_helper b1 check-correction "$WORK/body.md" "## Problem" "$WORK/r1.md"
 assert_exit "row 1: same blockquote + new paragraph → accepted" 0 "$RC"
@@ -429,7 +438,7 @@ assert_output_grep "a missing section has its own refusal reason" "section-not-f
 assert_output_grep "a declined preview cleans up and is reported" "declined" "$EDIT_SKILL"
 assert_output_grep "the preview shows the composed full text" '用 Read 工具讀 `PREVIEW=` 那一行的路徑：`--correct` **完整**顯示' "$EDIT_SKILL"
 assert_output_grep "the preview shows the diff" '用 Read 工具讀 `DIFF=` 那一行的路徑並完整顯示' "$EDIT_SKILL"
-assert_output_grep "validate-target receives the mode" 'validate_target_subcmd([num, repo, meta["override"], meta["mode"]])' "$HELPER"
+assert_output_grep "validate-target receives the mode" 'repo, meta["override"], meta["mode"]])' "$HELPER"
 
 # F5 / F9 / F10 / F12. doc contracts
 assert_output_grep "idd-comment errata routing asks with --correct, so a bot goes to errata" \
@@ -716,5 +725,247 @@ assert_output_grep "idd-comment errata passes --note" "--note" "$(awk '/^#### Te
 refute_output_grep "idd-comment no longer promises a confirmation for --correct" "預覽與確認後就地取代" "$SKILLS/idd-comment/SKILL.md"
 refute_output_grep "idd-edit archives at apply, not after a confirmation" "--correct\` 確認後歸檔" "$SKILLS/idd-edit/SKILL.md"
 refute_output_grep "the catalog no longer promises a confirmation" "\`--correct\` 確認後就地取代" "$SKILLS/../CLAUDE.md"
+
+# ── I. <details> (#409) ────────────────────────────────────────────────────
+# A <details> element does not change how the lines after it parse, so the
+# parse-based checks did not see it; rendered, one left open folds everything
+# after it, ## Current Status included, into a collapsed region, and a pair
+# around an Original text quotation hides the quotation.
+# spec-example: in-place-correction / <details> in a correction
+echo "I. <details> (#409)"
+cat >"$WORK/fold.md" <<'EOF'
+## Problem
+
+> **Original text**:
+> 「the quoted source」
+> — Source: a conversation
+
+Interpretation A.
+
+## Expected
+- old expectation
+
+---
+
+## Current Status
+
+**Phase**: diagnosed
+EOF
+printf 'new expected\n\n<details><summary>more</summary>\n\ninner\n' >"$WORK/r-det-open.md"
+run_helper i1 compose-correction "$WORK/fold.md" "## Expected" "$WORK/r-det-open.md" "$MARK"
+assert_exit "a replacement that leaves <details> open before ## Current Status → exit 6" 6 "$RC"
+assert_output_grep "the refusal names <details>" "<details>" "$WORK/i1.err"
+run_helper i1c check-correction "$WORK/fold.md" "## Expected" "$WORK/r-det-open.md"
+assert_exit "check-correction alone still accepts it (no quotation is involved)" 0 "$RC"
+printf 'new expected\n\n<details><summary>more</summary>\n\ninner\n\n</details>\n' >"$WORK/r-det-pair.md"
+run_helper i2 compose-correction "$WORK/fold.md" "## Expected" "$WORK/r-det-pair.md" "$MARK"
+assert_exit "a closed <details> pair around new text is accepted" 0 "$RC"
+assert_output_grep "and the pair is written" "</details>" "$WORK/i2.out"
+
+printf '<details><summary>q</summary>\n\n%s\n\n</details>\n\nInterpretation B.\n' "$QUOTE" >"$WORK/r-det-quote.md"
+run_helper i3 check-correction "$WORK/fold.md" "## Problem" "$WORK/r-det-quote.md"
+assert_exit "a closed <details> pair around the unchanged quotation → exit 6" 6 "$RC"
+assert_output_grep "the refusal says the quotation no longer shows" "<details>" "$WORK/i3.err"
+printf 'Interpretation B.\n\n<details><summary>q</summary>\n\n%s\n' "$QUOTE" >"$WORK/r-det-quote-open.md"
+run_helper i3b check-correction "$WORK/fold.md" "## Problem" "$WORK/r-det-quote-open.md"
+assert_exit "an open <details> before the unchanged quotation → exit 6" 6 "$RC"
+printf '%s\n\n<details><summary>q</summary>\n\nInterpretation B.\n\n</details>\n' "$QUOTE" >"$WORK/r-det-after.md"
+run_helper i3c check-correction "$WORK/fold.md" "## Problem" "$WORK/r-det-after.md"
+assert_exit "a closed pair after the quotation, around new text, is accepted" 0 "$RC"
+
+# the original already kept the quotation folded: keeping it so is no change
+printf '## Problem\n\n<details><summary>q</summary>\n\n%s\n\n</details>\n\nInterpretation A.\n\n## Expected\nx\n' "$QUOTE" >"$WORK/fold-orig.md"
+printf '<details><summary>q</summary>\n\n%s\n\n</details>\n\nInterpretation B.\n' "$QUOTE" >"$WORK/r-fold-keep.md"
+run_helper i4 check-correction "$WORK/fold-orig.md" "## Problem" "$WORK/r-fold-keep.md"
+assert_exit "a quotation the original kept in <details> may stay there" 0 "$RC"
+run_helper i4c compose-correction "$WORK/fold-orig.md" "## Problem" "$WORK/r-fold-keep.md" "$MARK"
+assert_exit "and it composes" 0 "$RC"
+
+# a </details> in the region closes an element opened above it
+printf '## Intro\n\n<details><summary>long</summary>\n\n## Notes\nwrong\n\n</details>\n\n## Next\nkeep\n' >"$WORK/fold-outer.md"
+printf 'right\n' >"$WORK/r-drop-close.md"
+run_helper i5 compose-correction "$WORK/fold-outer.md" "## Notes" "$WORK/r-drop-close.md" "$MARK"
+assert_exit "a replacement that drops the </details> of an element opened above the section → exit 6" 6 "$RC"
+printf 'right\n\n</details>\n' >"$WORK/r-keep-close.md"
+run_helper i5b compose-correction "$WORK/fold-outer.md" "## Notes" "$WORK/r-keep-close.md" "$MARK"
+assert_exit "one that keeps it is accepted" 0 "$RC"
+
+# forms of the tag
+printf 'new\n\n<DETAILS open>\n\ninner\n' >"$WORK/r-det-upper.md"
+run_helper i6a compose-correction "$WORK/fold.md" "## Expected" "$WORK/r-det-upper.md" "$MARK"
+assert_exit "<DETAILS open>, left open → exit 6" 6 "$RC"
+printf 'new text <details> and more\n' >"$WORK/r-det-inline.md"
+run_helper i6b compose-correction "$WORK/fold.md" "## Expected" "$WORK/r-det-inline.md" "$MARK"
+assert_exit "<details> inside a paragraph, left open → exit 6" 6 "$RC"
+printf 'new text <details\nopen> and more\n' >"$WORK/r-det-split.md"
+run_helper i6c compose-correction "$WORK/fold.md" "## Expected" "$WORK/r-det-split.md" "$MARK"
+assert_exit "a <details> tag split over two lines, left open → exit 6" 6 "$RC"
+printf 'new <details>a</details > b\n' >"$WORK/r-det-space.md"
+run_helper i6d compose-correction "$WORK/fold.md" "## Expected" "$WORK/r-det-space.md" "$MARK"
+assert_exit "</details > closes it" 0 "$RC"
+# what is not a <details> tag
+printf 'write `<details>` to fold\n\n```html\n<details>\n```\n\n<!-- <details> -->\n\n<detailsx>y</detailsx>\n' >"$WORK/r-det-text.md"
+run_helper i7 compose-correction "$WORK/fold.md" "## Expected" "$WORK/r-det-text.md" "$MARK"
+assert_exit "<details> in a code span, a fence or an HTML comment, and <detailsx>, are not tags" 0 "$RC"
+# the section is the last thing in the body: what a later skill adds below would be folded
+printf '## Problem\nx\n\n## Expected\nold\n' >"$WORK/fold-last.md"
+run_helper i8 compose-correction "$WORK/fold-last.md" "## Expected" "$WORK/r-det-open.md" "$MARK"
+assert_exit "left open in the last section of the body → exit 6" 6 "$RC"
+# a whole comment has nothing after it
+printf 'wrong\n' >"$WORK/fold-whole.md"
+run_helper i9 compose-correction "$WORK/fold-whole.md" - "$WORK/r-det-open.md" "$MARK"
+assert_exit "a whole-comment correction is not checked for this: nothing follows it" 0 "$RC"
+assert_output_grep "the rule names REASON=unclosed-block for it" "unclosed-block" "$SKILLS/idd-edit/SKILL.md"
+assert_output_grep "idd-edit's gate table names <details>" '`<details>`' "$SKILLS/idd-edit/SKILL.md"
+
+# ── J. inline formatting tags (#441) ───────────────────────────────────────
+# An inline formatting element left open is opened again in every block after
+# it (HTML's active formatting elements): `foo <s>bar` strikes through every
+# section below. compose-correction refuses a replacement whose tags of the
+# closed list do not pair.
+# spec-example: in-place-correction / inline formatting tags in a replacement
+echo "J. inline formatting tags (#441)"
+printf 'foo <s>bar\n' >"$WORK/r-s-open.md"
+run_helper j1 compose-correction "$WORK/fold.md" "## Expected" "$WORK/r-s-open.md" "$MARK"
+assert_exit "a replacement that leaves <s> open → exit 6" 6 "$RC"
+assert_output_grep "the refusal names <s>" "<s>" "$WORK/j1.err"
+for tag in s strike b i u em strong code tt small big font nobr a; do
+  printf 'new <%s>text\n' "$tag" >"$WORK/r-fmt-open.md"
+  run_helper "j2-$tag" compose-correction "$WORK/fold.md" "## Expected" "$WORK/r-fmt-open.md" "$MARK"
+  assert_exit "<$tag> left open → exit 6" 6 "$RC"
+  printf 'new <%s>text</%s> more\n' "$tag" "$tag" >"$WORK/r-fmt-pair.md"
+  run_helper "j3-$tag" compose-correction "$WORK/fold.md" "## Expected" "$WORK/r-fmt-pair.md" "$MARK"
+  assert_exit "<$tag>…</$tag> is accepted" 0 "$RC"
+done
+printf 'new </b>text<b> more\n' >"$WORK/r-fmt-rev.md"
+run_helper j4 compose-correction "$WORK/fold.md" "## Expected" "$WORK/r-fmt-rev.md" "$MARK"
+assert_exit "a closing tag before its opening tag → exit 6" 6 "$RC"
+printf 'new <S>text <A HREF="https://example.invalid/x">link\n' >"$WORK/r-fmt-upper.md"
+run_helper j5 compose-correction "$WORK/fold.md" "## Expected" "$WORK/r-fmt-upper.md" "$MARK"
+assert_exit "upper-case tags, one with an attribute, left open → exit 6" 6 "$RC"
+assert_output_grep "the refusal lists each tag left unpaired" "<a>, <s>" "$WORK/j5.err"
+# names that only start like a listed one, and tags that are text
+printf 'line<br>two <span>x <img src="x.png"> <abbr>y <summary>z <strike>k</strike> <sub>2\n\nwrite `<b>` for bold\n\n```html\n<i>\n```\n\n<!-- <u> -->\n\n<https://example.invalid/a>\n' >"$WORK/r-fmt-other.md"
+run_helper j6 compose-correction "$WORK/fold.md" "## Expected" "$WORK/r-fmt-other.md" "$MARK"
+assert_exit "<br>, <span>, <img>, <abbr>, <summary>, <sub>, and listed tags in code, a comment or an autolink, are not counted" 0 "$RC"
+printf 'one <b>bold\n\nstill </b> two\n' >"$WORK/r-fmt-across.md"
+run_helper j7 compose-correction "$WORK/fold.md" "## Expected" "$WORK/r-fmt-across.md" "$MARK"
+assert_exit "a pair that spans two paragraphs of the replacement is accepted" 0 "$RC"
+run_helper j8 compose-correction "$WORK/fold-whole.md" - "$WORK/r-s-open.md" "$MARK"
+assert_exit "a whole-comment correction is checked too" 6 "$RC"
+# what the original holds outside the replacement is not judged
+printf '## Intro\nold <b>bold\n\n## Notes\nwrong\n\n## Next\nkeep\n' >"$WORK/fmt-orig.md"
+run_helper j9 compose-correction "$WORK/fmt-orig.md" "## Notes" "$WORK/r-fix.md" "$MARK"
+assert_exit "an unpaired tag elsewhere in the original does not refuse a clean replacement" 0 "$RC"
+assert_output_grep "idd-edit's gate table names the inline formatting tags" '`<s>`、`<strike>`、`<b>`、`<i>`、`<u>`、`<em>`、`<strong>`、`<code>`、`<tt>`、`<small>`、`<big>`、`<font>`、`<nobr>`、`<a>`' "$SKILLS/idd-edit/SKILL.md"
+
+# J10. inline HTML in a table cell (review of PR #799). With the pinned parser a cell's inline token carries the
+# line of its row, and the rows below are refused as any other line is. A token without a line was skipped whole,
+# with its children: the second block takes the line away, the way a parser that gives cells none would, and the
+# tags must still be found, at the line of the row.
+# spec-example: in-place-correction / inline HTML in a table cell
+printf 'new\n\n| a | b |\n|---|---|\n| 1 <s>k | 2 |\n' >"$WORK/r-cell-s.md"
+run_helper j10a compose-correction "$WORK/fold.md" "## Expected" "$WORK/r-cell-s.md" "$MARK"
+assert_exit "<s> left open in a table cell → exit 6" 6 "$RC"
+printf 'new\n\n| a | b |\n|---|---|\n| 1 | <details>2 |\n' >"$WORK/r-cell-det.md"
+run_helper j10b compose-correction "$WORK/fold.md" "## Expected" "$WORK/r-cell-det.md" "$MARK"
+assert_exit "<details> left open in a table cell → exit 6" 6 "$RC"
+printf 'new\n\n| a | b |\n|---|---|\n| 1 <s>k</s> | <b>2</b> |\n' >"$WORK/r-cell-pair.md"
+run_helper j10c compose-correction "$WORK/fold.md" "## Expected" "$WORK/r-cell-pair.md" "$MARK"
+assert_exit "paired tags in table cells are accepted" 0 "$RC"
+python3 - "$HELPER" >"$WORK/j10.out" 2>"$WORK/j10.err" <<'PYJ'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("idd_edit_helper", sys.argv[1])
+helper = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helper)
+import markdown_it
+real = markdown_it.MarkdownIt.parse
+def without_cell_lines(self, src, env=None):
+    tokens = real(self, src, env)
+    for prev, tok in zip(tokens, tokens[1:]):
+        if tok.type == "inline" and prev.type in ("td_open", "th_open"):
+            tok.map = None
+    return tokens
+markdown_it.MarkdownIt.parse = without_cell_lines
+lines = ["text", "", "| a | b |", "|---|---|", "| 1 <s>k | <details>2 |"]
+blocks = helper._Blocks(lines)
+print("tags", sorted((line, name) for line, name, closing in blocks.tags))
+print("inline", blocks.html_inline)
+PYJ
+assert_exit "the tags of a block are read with the lines taken off the cells" 0 "$?"
+assert_output_grep "tags in a cell whose token has no line are found, at the line of the row" "tags [(4, 'details'), (4, 's')]" "$WORK/j10.out"
+assert_output_grep "and the cell counts as holding inline HTML" "inline True" "$WORK/j10.out"
+
+# ── K. verbatim labels (#410) ──────────────────────────────────────────────
+# The list is closed: seven labels, matched as text inside a line of the quote.
+# spec-example: in-place-correction / verbatim labels
+# spec-example: append-vs-modify-discipline / the seven verbatim labels
+echo "K. verbatim labels (#410)"
+# vb <label line> — a section whose quote carries that label
+vb() { printf '## Notes\n> %s\n> 「what was said」\n\nwrong\n\n## Next\nx\n' "$1" >"$WORK/vb.md"; }
+k=0
+for label in '**Original text**:' '**Original**:' '**Point 1**（review）：' \
+             '**Original observation**:' '**Original request (a user, a session)**:' '**Original reviewer finding:**' \
+             '**原始需求（逐字）**：' '**原文（使用者回饋）**：' '**User clarification (verbatim)**:' '使用者的話（逐字）：'; do
+  k=$((k + 1)); vb "$label"
+  printf '> %s\n> 「what was said」\n\nright\n' "$label" >"$WORK/vb-keep.md"
+  run_helper "k1-$k" check-correction "$WORK/vb.md" "## Notes" "$WORK/vb-keep.md"
+  assert_exit "label [$label]: the quote kept as it is → accepted" 0 "$RC"
+  printf '> %s\n> 「what was SAID」\n\nright\n' "$label" >"$WORK/vb-change.md"
+  run_helper "k2-$k" check-correction "$WORK/vb.md" "## Notes" "$WORK/vb-change.md"
+  assert_exit "label [$label]: one word of the quote changed → exit 6" 6 "$RC"
+  printf 'right\n' >"$WORK/vb-drop.md"
+  run_helper "k3-$k" check-correction "$WORK/vb.md" "## Notes" "$WORK/vb-drop.md"
+  assert_exit "label [$label]: the quote dropped → exit 6" 6 "$RC"
+done
+# not labels: an AI quoting its own diagnosis, a bare word, a label on the line before the quote
+for label in '**Quoted residue**:' '**Incident verbatim**:' 'copied verbatim from the log:' '原文如下：' '**Note**:' '**Source**: a discussion'; do
+  k=$((k + 1)); vb "$label"
+  run_helper "k4-$k" check-correction "$WORK/vb.md" "## Notes" "$WORK/vb-drop.md"
+  assert_exit "not a label [$label]: the quote may be dropped" 0 "$RC"
+done
+printf '## Notes\n使用者原話（逐字）：\n\n> 「what was said」\n\nwrong\n\n## Next\nx\n' >"$WORK/vb-before.md"
+run_helper k5 check-correction "$WORK/vb-before.md" "## Notes" "$WORK/vb-drop.md"
+assert_exit "a label on the line before the quote does not protect it" 0 "$RC"
+# the frozen corpus of this repository's own issues
+CORPUS="$HERE/verbatim-corpus.tsv"
+assert_file_exists "the frozen corpus is there" "$CORPUS"
+python3 - "$HELPER" "$CORPUS" >"$WORK/corpus.out" 2>"$WORK/corpus.err" <<'PYK'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("idd_edit_helper", sys.argv[1])
+helper = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helper)
+quotes = covered = others = wrongly = rows = 0
+for raw in open(sys.argv[2], encoding="utf-8"):
+    if raw.startswith("#") or not raw.strip():
+        continue
+    count, cls, shape = raw.rstrip("\n").split("\t")
+    assert cls in ("quote", "other"), cls
+    rows += 1
+    run = ["> " + line for line in shape.split(" ¦ ")] if shape else ["> …"]
+    protected = bool(helper._verbatim_spans(run))
+    if cls == "quote":
+        quotes += int(count); covered += int(count) * protected
+    else:
+        others += int(count); wrongly += int(count) * protected
+print(f"rows={rows} quotes={quotes} covered={covered} others={others} wrongly={wrongly}")
+print("enough" if covered * 100 >= quotes * 97 else "too few")
+PYK
+assert_exit "the corpus is read" 0 "$?"
+assert_output_grep "the corpus holds 213 quotes and 609 other runs" "quotes=213 covered=211 others=609 wrongly=0" "$WORK/corpus.out"
+assert_output_grep "at least 97 of 100 quotes are protected" "enough" "$WORK/corpus.out"
+refute_output_grep "the corpus keeps no local path" "/Users/" "$CORPUS"
+# every restatement of the list names the same seven labels
+for f in "$RULE" "$SKILLS/idd-edit/SKILL.md" "$SKILLS/idd-verify/SKILL.md" "$SKILLS/idd-diagnose/SKILL.md" "$SKILLS/idd-reorganize/SKILL.md"; do
+  for label in 'Original text' '**Original' '**Point ' '**原始' '**原文' '(verbatim)' '（逐字）'; do
+    assert_output_grep "${f#"$PLUGIN/"} names the label $label" "$label" "$f"
+  done
+  refute_output_grep "${f#"$PLUGIN/"} no longer says three labels" "three labels" "$f"
+done
+# spec-example: discussions-intake / the Provenance label line
+refute_output_grep "the template no longer writes the label on the line before the quote" '原文（opening post，verbatim blockquote）：' "$PLUGIN/references/discussions-intake.md"
+assert_output_grep "the discussion Provenance template puts its label inside the quote" '> **原文（opening post，逐字）**：' "$PLUGIN/references/discussions-intake.md"
+assert_output_grep "idd-issue writes that label line" '> **原文（opening post，逐字）**：' "$SKILLS/idd-issue/SKILL.md"
+refute_output_grep "the label is no longer written on the line before the quote" '原文（opening post，verbatim blockquote）：' "$SKILLS/idd-issue/SKILL.md"
 
 print_summary "in-place-correction"

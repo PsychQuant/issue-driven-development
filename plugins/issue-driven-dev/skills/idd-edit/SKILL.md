@@ -1,12 +1,12 @@
 ---
 name: idd-edit
 description: |
-  編輯既有 GitHub issue comment。支援 append/replace/prepend-note/correct 四種 mode；`--correct` 也能更正 issue 正文（`issue:<N>`，#351）。
+  編輯既有 GitHub issue comment。支援 append/replace/prepend-note/correct 四種 mode；`--correct` 也能更正 issue 正文（`issue:<N>`，#351），`--append` 也能在 issue 正文補一段（`issue:<N>`，#347）。
   必 show 原 body + preview 新 body；`--correct` 顯示後直接寫入並回報（#424），其他 mode 讓 user confirm。用 `gh api -F body=@file` 避免 backtick escape bug。
   支援 batch mode（v2.34.0+）：多個 comment 套同一段 edit（如 `comment:NNN comment:MMM --replace --body '...'`），每個 comment 仍逐一預覽。
   Use when: 補既有 comment 說明（如圖片下方解釋）；你自己寫的內容有錯（打錯字、事實錯誤、被推翻的結論都算）→ `--correct` 就地取代（舊版歸檔、AI 讀不到；別人寫的不改：comment 走 `/idd-comment --type errata`，issue 正文走 `--type correction`）。
   防止的失敗：手動 `gh api PATCH` 字串 escape 錯誤、誤覆蓋未 backup 的原內容。
-argument-hint: "comment:<id>[ comment:<id>...]|#issue --last|issue:<N> (--append|--replace [--scope whole-comment|--section <heading>]|--prepend-note|--correct (--scope whole-comment|--section <heading>) [--note <一句話>]) [--body=... | --body-file=...] [--reason=...] [--override-user-content --reason='...']"
+argument-hint: "comment:<id>[ comment:<id>...]|#issue --last|issue:<N> (--append|--replace [--scope whole-comment|--section <heading>]|--prepend-note|--correct (--scope whole-comment|--section <heading>) [--note <一句話>] [--note-label zh|en]) [--body=... | --body-file=...] [--reason=...] [--override-user-content --reason='...']"
 allowed-tools:
   - Bash(gh:*)
   - Read
@@ -56,10 +56,20 @@ idd-issue source.docx       # auto-trigger when source contains ≥2 findings
 
 | Mode | 動作 | 原 body | 適用 | 強制 flags |
 |------|------|--------|------|-----------|
-| `--append` | 在末尾加 `---\n**Edit YYYY-MM-DD**: {reason}\n\n{body}` | 保留 | 補充說明、不改原意（內容有錯改用 `--correct`，#351） | `--reason` |
+| `--append` | 在末尾加 `---\n**Edit YYYY-MM-DD**: {reason}\n\n{body}`；目標是 `issue:<N>` 時改插在 `## Current Status` 區塊之前（見下方〈`--append` 到 issue 正文〉） | 保留 | 補充說明、不改原意（內容有錯改用 `--correct`，#351） | `--reason` |
 | `--replace` | 完全替換 body 或指定 section | 寫入 backup 檔 | 大幅改寫（如補圖說明） | `--reason` + **`--scope whole-comment` OR `--section <heading>`**（R4 enforced）|
 | `--prepend-note` | 在最上方加 `> ⚠️ {reason}\n\n---\n\n` | 保留 | 標示「此 comment 已過時」 | `--reason` |
-| `--correct` | 就地取代確定錯誤的整則 comment 或指定 section，區段末尾加一行可見文字（`--note`）與帶 `backup-id` 的標記 | 歸檔到 correction archive（不進 git、權限 0000、hook 擋 AI 讀取） | 內容確定是錯的：使用者指出或在討論中定案，或在偵測 skill 提議時選了執行（#351、#424） | `--scope whole-comment` OR `--section <heading>`；選用 `--note`（一行、200 字內）；`issue:<N>` 只接受 `--section`；不接受 `--override-user-content` |
+| `--correct` | 就地取代確定錯誤的整則 comment 或指定 section，區段末尾加一行可見文字（`--note`）與帶 `backup-id` 的標記 | 歸檔到 correction archive（不進 git、權限 0000、hook 擋 AI 讀取） | 內容確定是錯的：使用者指出或在討論中定案，或在偵測 skill 提議時選了執行（#351、#424） | `--scope whole-comment` OR `--section <heading>`；選用 `--note`（一行、200 字內）與 `--note-label zh|en`（可見文字的標籤，預設 `zh`，#531）；`issue:<N>` 只接受 `--section`；不接受 `--override-user-content` |
+
+### `--append` 到 issue 正文（#347）
+
+`/idd-edit issue:<N> --append --body-file=… --reason="…"` 在正文補一段，流程與 comment 的 `--append` 相同（備份、預覽、確認、作者閘門、egress）。差別只有位置與形狀：
+
+- **位置**：插在 `## Current Status` 區塊之前（連同它正上方的 `---`）；正文沒有 `## Current Status` 時加在結尾。`idd-update` 會從 `## Current Status` 重寫到正文結尾，加在那之後的文字下次同步就會消失（#345）。
+- **形狀**：自成一節 `## Edit YYYY-MM-DD`，其下是 `**Edit YYYY-MM-DD**: {reason}`、內文、標記 `<!-- idd:edit mode="append" target="issue-body" date="…" -->`。這個標題讓緊鄰在上方的 `### Clarity Surface` 區塊在此結束，補的文字不落在任何受管區裡。原有的內容（含 `Original text` 引文、Clarity Surface、Current Status）逐位元組不變。
+- **拒絕（`REASON=protected`，封閉列舉，只有這五種）**：內文有以 `## Current Status` 或 `### Clarity Surface` 開頭的行；內文含 HTML（`idd-update` 不重建「Current Status 上方有 HTML」的正文，加了之後狀態就不再更新）；加上去之後下方各行的解析結果會變（例如內文留下沒關的 code fence）；正文有不只一個 `## Current Status`；正文有不屬於 CRLF 的單獨 CR。
+- **備份**：使用者暫存目錄下的 `idd-edit-backup/issue-<N>-body-<unix time>.md`。
+- 回答 `### Clarity Surface` 的問題不走這裡：用 `/idd-clarify #N --status resolved=<列號>,<回答>`，回答會寫進該列的 Status 欄。
 
 ## 動作分類 (per [`#150` action-scoped modify discipline](../../rules/append-vs-modify.md))
 
@@ -81,7 +91,7 @@ idd-issue source.docx       # auto-trigger when source contains ≥2 findings
 | **R5** (spec) | 作者不是 OWNER、bot 或你自己（目前的 gh 使用者），且沒有 `--override-user-content --reason="..."` → refuse；`--correct` 只放行你自己寫的（OWNER 由別人執行時也拒絕、bot 也拒絕、沒有 override；查不到 gh 使用者 → exit 1） | exit 4 |
 | `--correct` scope | 缺 `--scope`/`--section`，或 `issue:<N>` 用 whole scope → refuse | exit 3 |
 | `--correct` override | `--correct` 併用 `--override-user-content` → refuse（協作者 comment 只提議、不改） | exit 2 |
-| Protected regions | `check-correction`：目標是或包含 `## Current Status`／`### Clarity Surface`（含其下的子標題，逐行比對、與 idd-update 相同）、替換內容帶入這些標題、`Original text`／`**Original**`／`**Point i**`（reply 模板引用審稿人的原話）引用被改或後面緊接文字、整則更正拿掉開頭的型別標題 → refuse。`compose-correction`：替換內容留下沒關閉的 fence 或 HTML 註解 → refuse。段落邊界取自 Markdown parser（頂層 ATX 標題、分隔線；code 與 HTML 區塊裡的行不算）；`--correct` 範圍內有 setext 標題、或替換內容新增 setext 標題 → refuse（`REASON=setext`） | exit 6 |
+| Protected regions | `check-correction`：目標是或包含 `## Current Status`／`### Clarity Surface`（含其下的子標題，逐行比對、與 idd-update 相同）、替換內容帶入這些標題、原話引文（引用區塊裡某一行含下列七個標籤之一；封閉列舉，只有這七個，不得依性質相似類推：`Original text`、以 `**Original` 開頭的粗體標籤（含 `**Original**`）、`**Point i**`（比對 `**Point `）、`**原始`、`**原文`、`(verbatim)`、`（逐字）`）被改或後面緊接文字（`**Point i**` 是 reply 模板引用審稿人的原話；寫在引用區塊前一行的標籤不算，#410）、整則更正拿掉開頭的型別標題 → refuse。`compose-correction`：替換內容留下沒關閉的 fence 或 HTML 註解 → refuse；`--section` 的替換讓區段之後開著的 `<details>` 數目改變（留下沒關的 `<details>`，或拿掉用來關閉上方 `<details>` 的 `</details>`）→ refuse（prepare 記為 `REASON=unclosed-block`，#409）。替換內容裡下列行內格式標籤開關不成對（開的比關的多，或先關後開）→ refuse，同樣記為 `REASON=unclosed-block`（#441；封閉列舉，只有這 14 個，不得類推到其他標籤）：`<s>`、`<strike>`、`<b>`、`<i>`、`<u>`、`<em>`、`<strong>`、`<code>`、`<tt>`、`<small>`、`<big>`、`<font>`、`<nobr>`、`<a>`；`--section` 與 `--scope whole-comment` 都檢查，只看替換內容本身。`check-correction` 另把「引文被收進開著的 `<details>`、而原文沒有」視同藏起來 → refuse。段落邊界取自 Markdown parser（頂層 ATX 標題、分隔線；code 與 HTML 區塊裡的行不算）；`--correct` 範圍內有 setext 標題、或替換內容新增 setext 標題 → refuse（`REASON=setext`） | exit 6 |
 | Markdown parser | `section-replace`／`check-correction`／`compose-correction` 需要 `markdown-it-py` 4.0.0（`scripts/requirements-egress.txt`）；缺或版本不符 → refuse、不改任何東西 | exit 8 |
 | Ambiguous section | `--section` 的標題在原文出現不只一次 → refuse（不選第一個） | exit 9 |
 | Archive | `archive` 子命令：不在 git work tree、歸檔路徑沒被 ignore、寫入失敗 → refuse，不 PATCH。`--correct` 在 prepare（預覽之前）就檢查，記為 `REASON=archive` | exit 7 |
@@ -109,7 +119,7 @@ Override pathway:`--override-user-content --reason="<rationale>"` 顯式同意�
 | `comment:<numeric-id>` | 直接用 GitHub comment ID（從 URL 尾部 `#issuecomment-<id>` 取） |
 | `#NNN --last` | issue #NNN 的**最後一個** comment |
 | `#NNN` | issue #NNN → 列出所有 comments 讓使用者選（AskUserQuestion） |
-| `issue:<N>` | issue #N 的**正文**（只限 `--correct --section`；其他模式見 #347） |
+| `issue:<N>` | issue #N 的**正文**（封閉列舉，只限 `--correct --section` 與 `--append` 兩種，不得類推到其他 mode；`--replace`、`--prepend-note` 不接受正文，#347）。`#NNN` 不帶 `issue:` 一律指 comment，不會落到正文 |
 
 ## Execution
 
@@ -280,7 +290,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-edit-helper.py" finish --run '<RUN>'
   --body-file=~/notes/fixed-expected.md
 ```
 
-`--correct` 不發布 `--reason`：標記只帶 backup id 與日期（理由可能重述錯的內容）。段落尾的可見文字 `_更正於 YYYY-MM-DD：<note>_` 由 helper 加上；用 `--note` 帶一句話，寫現在正確的內容，不重述錯的值（#424）。
+`--correct` 不發布 `--reason`：標記只帶 backup id 與日期（理由可能重述錯的內容）。段落尾的可見文字 `_更正於 YYYY-MM-DD：<note>_` 由 helper 加上；用 `--note` 帶一句話，寫現在正確的內容，不重述錯的值（#424）。這一行的標籤由 `--note-label` 決定（#531；封閉列舉，只有兩個值，不得類推第三種語言）：`zh`（預設）寫 `_更正於 YYYY-MM-DD：<note>_`，`en` 寫 `_Corrected YYYY-MM-DD: <note>_`。目標那則 issue 正文或 comment 是用英文寫的，就帶 `--note-label en`，`--note` 也用英文寫；其他情況不帶。兩種標籤的舊行 helper 都認得：替換文字結尾留著的舊行會被換掉，`idd-close` Step 3.6 讀段落時兩種都略過。
 
 別人發的 comment（含 OWNER 由你以外的人執行時、bot）不用 `--correct`：改用 `/idd-comment --type errata` 另貼更正（`--correct` 沒有 override）；是你用另一個 GitHub 帳號寫的，就 `gh auth switch` 切過去再跑。issue 正文以開 issue 的人為作者，別人開的 issue 正文裡的錯誤改用 `/idd-comment --type correction`。
 
@@ -288,7 +298,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-edit-helper.py" finish --run '<RUN>'
 
 ## 鐵律
 
-- **原 body 必 backup**：`--append`/`--replace`/`--prepend-note` 由 prepare 存到使用者暫存目錄下的 `idd-edit-backup/comment-<id>-<unix time>.md`（Step 2 印出 `BACKUP=`，run 結束後仍保留）；`--correct` 在 apply 時歸檔到 correction archive（永久、不進 git、AI 讀不到）；它的工作副本在使用者暫存目錄的 `idd-correct-*`，由 apply／discard／finish 刪除，未完成的一天後由下一次 prepare 清掉
+- **原 body 必 backup**：`--append`/`--replace`/`--prepend-note` 由 prepare 存到使用者暫存目錄下的 `idd-edit-backup/comment-<id>-<unix time>.md`（`issue:<N> --append` 是 `issue-<N>-body-<unix time>.md`）（Step 2 印出 `BACKUP=`，run 結束後仍保留）；`--correct` 在 apply 時歸檔到 correction archive（永久、不進 git、AI 讀不到）；它的工作副本在使用者暫存目錄的 `idd-correct-*`，由 apply／discard／finish 刪除，未完成的一天後由下一次 prepare 清掉
 - **Preview 必 show**：即使是 `--append` 也要 show 最終 body；`--correct` show 完直接寫入並回報（#424），其他 mode 讓使用者確認
 - **`-F body=@file` 不是 `-f body=""`**：避免 backtick escape（`gh api` 會把 heredoc 裡的 backtick escape 成 `\`）
 - **Metadata marker 不覆蓋**：每次 edit 加新 marker，保留 history
@@ -335,7 +345,16 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-edit-helper.py" restore '<BACKUP_ID>'
 
 歸檔檔不經過 Claude 讀取（hook 會擋、檔案權限 0000）。人要看舊版時，在自己的終端機 `chmod u+r` 該檔後用編輯器開，不要透過 Claude；看完 `chmod 000` 改回，否則 `grep -r` 這類不寫出路徑的遞迴讀取會讀到它。
 
-歸檔是被 git ignore 的檔案：`git clean -X`（或 `-x`）會把它刪掉，而它是更正前內容在本機唯一能還原的一份 —— 在有歸檔的 clone 裡不要跑這兩個指令（移到更安全位置的討論在 #407）。
+歸檔是被 git ignore 的目錄，也是更正前內容在本機唯一能還原的一份。`git clean` 帶 `-x` 或 `-X` 時，在下面兩種情況會把它刪掉（git 2.55 實測，#407）。只有這兩種，不得類推：
+
+- 同時帶 `-d`：`git clean -fdx`、`git clean -fdX`（旗標分開寫、換順序都一樣）。
+- 後面接了路徑：`git clean -fx .`、`git clean -fX .claude`。
+
+不帶 `-d`、也不接路徑的 `git clean -fx` 與 `git clean -fX` 不會刪：git 不會進入歸檔所在的目錄。`git clean -fd`（沒有 `-x`、`-X`）也不會刪。
+
+另外，歸檔所在的目錄裡若有被 git 追蹤的檔案，git 會進入那個目錄，這時不帶 `-d`、也不接路徑的 `git clean -fx` 一樣會刪掉歸檔（PR #799 的審查實測）。所以沒有一種帶 `-x` 或 `-X` 的寫法能保證不刪。
+
+read-guard hook 擋得比這兩種寬：在有歸檔的 repo 裡，Claude 的指令只要有 `git clean`（或 `git-clean`）加上帶 `x` 或 `X` 的短旗標就擋，沒有放行的寫法，試跑（`-n`）也擋：單獨的 `git clean -fx` 在歸檔目錄有被追蹤的檔案時會刪掉歸檔，前後多出來的字也可能替它補上路徑（`… | xargs git clean -fx`）。`git clean -fd` 這類不帶 `x`、`X` 的不擋。被擋時不要換寫法繞過；真的需要清掉被 ignore 的檔案時請使用者自己在終端機執行，執行後歸檔可能就沒有了。hook 擋不到人在自己終端機執行的 `git clean`，在有歸檔的 clone 裡自己不要跑上面兩種會刪的形式。
 
 歸檔只存在**執行 `--correct` 的那份 clone**（它的主 worktree）。同一個 repo 在別處的 clone 沒有這份歸檔，`restore` 會回報找不到；要還原就回到原本那份 clone 執行。
 

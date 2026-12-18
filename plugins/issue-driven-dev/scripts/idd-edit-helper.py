@@ -384,6 +384,7 @@ _VALUE_FLAGS = {
     "--section": "section_flag",
     "--reason": "reason",
     "--note": "note",
+    "--note-label": "note_label",
     "--body": "body_input",
     "--body-file": "body_file",
     "--repo": "repo",
@@ -401,6 +402,7 @@ def _parse_args(argv):
         "section_flag": "",
         "reason": "",
         "note": "",
+        "note_label": None,   # None: the flag was not given; "" is a value that was given
         "body_input": "",
         "body_file": "",
         "repo": "",
@@ -523,10 +525,10 @@ def _parse_args(argv):
             "(mixing it with comment targets, or naming two issues, is not supported)."
         )
         return 2, None, None
-    if issue_targets and state["mode"] != "--correct":
+    if issue_targets and state["mode"] not in ("--correct", "--append"):
         err(
-            "Refuse: an issue:<N> (issue body) target is only accepted with --correct. "
-            "Other edit modes on the issue body are tracked in #347."
+            "Refuse: an issue:<N> (issue body) target is only accepted with --correct or --append "
+            "(#347). --replace and --prepend-note do not take an issue body."
         )
         return 2, None, None
     if state["mode"] == "--correct":
@@ -785,6 +787,35 @@ class ParserUnavailable(Exception):
     """The pinned Markdown parser is missing or a different version."""
 
 
+# HTML elements whose effect does not end with the Markdown block they are
+# written in (#409). The names are a closed list; a name that is not here is
+# not tracked, whatever it does when rendered. `details`: left open, it folds
+# everything after it, to the end of the body, into a collapsed region.
+_FOLD_TAG = "details"
+# Inline formatting elements (#441): one left open is opened again in every
+# block after it (HTML's "active formatting elements"), so `foo <s>bar` strikes
+# through every section below. Closed list, HTML's own; not extended by analogy.
+_FORMAT_TAGS = ("s", "strike", "b", "i", "u", "em", "strong", "code", "tt",
+                "small", "big", "font", "nobr", "a")
+_TRACKED_TAGS = (_FOLD_TAG,) + _FORMAT_TAGS
+# A tag of the list, opening or closing: the name ends at whitespace, `/` or
+# `>`, so <detailsx> is not <details>.
+_TRACKED_TAG_RE = re.compile(
+    r"<(/?)(%s)(?=[\s/>])[^<>]*>" % "|".join(_TRACKED_TAGS), re.IGNORECASE
+)
+_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+
+
+def _tags_in(html, first_line):
+    """(line, name, closing) for each tracked tag in one piece of HTML the
+    parser found. A tag inside an HTML comment is not a tag."""
+    html = _HTML_COMMENT_RE.sub(lambda m: "\n" * m.group(0).count("\n"), html)
+    return [
+        (first_line + html.count("\n", 0, m.start()), m.group(2).lower(), bool(m.group(1)))
+        for m in _TRACKED_TAG_RE.finditer(html)
+    ]
+
+
 class _Blocks:
     """The parser's view of a body, by line index (verify #351 rounds 2–3).
 
@@ -794,6 +825,9 @@ class _Blocks:
     - html_starts: first line of each HTML block (an IDD marker is one).
     - headings: line of each top-level heading → its level, setext included.
     - rules:    lines of top-level thematic breaks (a setext underline is not one).
+    - tags:     (line, name, closing) for each tracked HTML tag (_TRACKED_TAGS),
+                in order. Read from the parser's HTML tokens only: a tag in a
+                code span, a code block or an autolink is text (#409).
 
     Section boundaries come from here, never from `#` at the start of a line:
     the line view ended a section at a `# comment` inside a fence (round 2),
@@ -817,11 +851,30 @@ class _Blocks:
         self.headings, self.rules = {}, set()
         self.atx, self.setext = set(), set()
         self.setext_spans = {}   # first line → (text lines…, underline) as a tuple
+        self.tags = []
+        self.html_inline = False   # some inline HTML, of any name
         # Tables on, like the gh-egress scanner: without the rule a GFM table
         # followed by `---` reads as one setext heading (verify #351 round 4).
+        at = 0   # the line of the last token that carried one
         for token in MarkdownIt("commonmark").enable("table").parse("\n".join(lines)):
+            if token.map is not None:
+                at = token.map[0]
+            if token.type == "inline":
+                # An inline token without a line (a table cell, in parsers that
+                # give cells none) is still read: its tags count at the line of
+                # the token before it that had one — the row. Skipping it left
+                # the HTML of a table unchecked (review of PR #799).
+                line = at
+                for child in token.children or ():
+                    if child.type in ("softbreak", "hardbreak"):
+                        line += 1
+                    elif child.type == "html_inline":
+                        self.html_inline = True
+                        self.tags.extend(_tags_in(child.content, line))
             if token.map is None:
                 continue
+            if token.type == "html_block":
+                self.tags.extend(_tags_in(token.content, token.map[0]))
             if token.type in ("fence", "code_block", "html_block"):
                 self.opaque.update(range(*token.map))
                 if token.type == "html_block":
@@ -835,6 +888,38 @@ class _Blocks:
                     self.setext_spans[token.map[0]] = tuple(lines[token.map[0]:token.map[1]])
             elif token.type == "hr" and token.level == 0:
                 self.rules.add(token.map[0])
+
+
+def _fold_depths(blocks, count, initial=0):
+    """How many <details> elements are open at the start of each line, for
+    lines 0..count (the last entry is the end of the text). A closing tag with
+    nothing open closes nothing, as in HTML."""
+    by_line = {}
+    for line, name, closing in blocks.tags:
+        if name == _FOLD_TAG:
+            by_line.setdefault(line, []).append(closing)
+    depth, out = initial, []
+    for i in range(count + 1):
+        out.append(depth)
+        for closing in by_line.get(i, ()):
+            depth = max(0, depth - 1) if closing else depth + 1
+    return out
+
+
+def _unpaired_format_tags(blocks):
+    """Names of the inline formatting tags (_FORMAT_TAGS) that do not pair in
+    this text, sorted: more opening than closing tags, or a closing tag met
+    while none of its name is open (#441)."""
+    depth, unpaired = {}, set()
+    for _, name, closing in blocks.tags:
+        if name not in _FORMAT_TAGS:
+            continue
+        depth[name] = depth.get(name, 0) + (-1 if closing else 1)
+        if depth[name] < 0:
+            unpaired.add(name)
+            depth[name] = 0
+    unpaired.update(name for name, n in depth.items() if n)
+    return sorted(unpaired)
 
 
 def _find_heading(lines, heading_line, blocks):
@@ -1037,11 +1122,23 @@ def _audit_marker(argv):
 #   3. verbatim blocks: a maximal run of lines starting with `>` in which some
 #      line contains `Original text`; it must survive byte-identical.
 _CURRENT_STATUS = "## Current Status"
-# Closed list of three labels (spec in-place-correction): the idd-issue
-# template's `Original text`, the idd-comment decision template's `**Original**`
-# and the idd-comment reply template's `**Point i**` (a reviewer's words quoted
-# verbatim — verify #351 round 7).
-_VERBATIM_LABELS = ("Original text", "**Original**", "**Point ")
+# Closed list of seven labels (spec in-place-correction; not extended by
+# analogy). A quote is a verbatim block when one of its lines holds one of them:
+#   `Original text`  the idd-issue template
+#   `**Original`     a bold label that starts with Original: the idd-comment
+#                    decision template's `**Original**`, and `**Original
+#                    observation**`, `**Original request (…)**` and the like
+#   `**Point `       the idd-comment reply template's `**Point i**` (a reviewer's
+#                    words quoted verbatim — verify #351 round 7)
+#   `**原始`, `**原文`  bold labels such as `**原始需求（逐字）**`, `**原文（…）**`
+#   `(verbatim)`, `（逐字）`  the two parenthesised marks, as written
+# #410: with the first three alone, 187 of the 213 labelled quotations in this
+# repository's issues were protected; with the seven, 211 (the frozen corpus is
+# scripts/tests/in-place-correction/verbatim-corpus.tsv). The bare words
+# `verbatim`, `逐字`, `原文` are not labels, and neither is `**Quoted residue**`
+# (an AI quoting its own diagnosis). A label on the line before the quote does
+# not count: the label is read inside the quote only.
+_VERBATIM_LABELS = ("Original text", "**Original", "**Point ", "**原始", "**原文", "(verbatim)", "（逐字）")
 _CLARITY_PREFIX = "### Clarity Surface"
 
 
@@ -1134,12 +1231,13 @@ def _verbatim_spans(lines):
     return spans
 
 
-def _verbatim_runs(lines, opaque=frozenset(), offset=0):
+def _verbatim_runs(lines, opaque=frozenset(), offset=0, fold=()):
     """(block text, the line after it or None, hidden) for each verbatim block;
-    hidden = some line of it sits in a code or HTML block (index + offset)."""
+    hidden = some line of it sits in a code or HTML block (index + offset), or
+    starts inside an open <details> element (fold: _fold_depths, #409)."""
     return [
         ("\n".join(lines[first:end]), lines[end] if end < len(lines) else None,
-         any((k + offset) in opaque for k in range(first, end)))
+         any((k + offset) in opaque or (fold and fold[k + offset] > 0) for k in range(first, end)))
         for first, end in _verbatim_spans(lines)
     ]
 
@@ -1315,8 +1413,12 @@ def _check_correction(argv):
     else:
         start += 1  # the heading line itself is kept
 
-    old_runs = _verbatim_runs(old_lines[start:end], blocks.opaque, start)
-    new_runs = _verbatim_runs(new_lines, new_blocks.opaque)
+    # The replacement starts at the <details> depth the original has there, so
+    # a quotation the original already kept folded may stay folded (#409).
+    old_fold = _fold_depths(blocks, len(old_lines))
+    new_fold = _fold_depths(new_blocks, len(new_lines), old_fold[start])
+    old_runs = _verbatim_runs(old_lines[start:end], blocks.opaque, start, old_fold)
+    new_runs = _verbatim_runs(new_lines, new_blocks.opaque, 0, new_fold)
     if sorted(b for b, _, _ in old_runs) != sorted(b for b, _, _ in new_runs):
         # Multiset equality, not substring: appending to a quote, adding a quote
         # line, or un-quoting it all used to pass (verify #351 round 1).
@@ -1338,7 +1440,8 @@ def _check_correction(argv):
         if hidden and block not in old_hidden:
             err(
                 "Refuse: the replacement moves an Original text quotation into a code "
-                "block or an HTML comment, where it no longer shows (#351)."
+                "block, an HTML comment or a <details> element, where it no longer "
+                "shows (#351, #409)."
             )
             return 6, "protected"
     for block, follow, _ in new_runs:
@@ -1426,6 +1529,18 @@ def _compose(old_file, heading, body_file, marker):
         except ParserUnavailable as e:
             err(f"ERROR: {e}; nothing was composed")
             return EXIT_PARSER, None
+    # The replacement's own inline formatting tags pair (#441). Only the
+    # replacement is judged: what the rest of the original holds is not.
+    unpaired = _unpaired_format_tags(body_blocks)
+    if unpaired:
+        names = ", ".join(f"<{name}>" for name in unpaired)
+        err(
+            f"Refuse: the replacement does not pair its {names} tags. An inline formatting "
+            "element left open is applied to everything after it when rendered, the "
+            "sections below included. Give each opening tag its closing tag, in that "
+            "order, and try again (#441)."
+        )
+        return 6, None
     # A copy in the replacement stands in for a live marker only where it is
     # still one: outside code and the first line of its own HTML block. A copy
     # moved inside a <script> or <div> block is text there (verify #351 round 10).
@@ -1469,6 +1584,24 @@ def _compose(old_file, heading, body_file, marker):
             "Close it and try again (#351)."
         )
         return 6, None
+    # A <details> element does not change how the lines after it parse, so the
+    # check above does not see it; when rendered, one left open folds everything
+    # after it away (#409). For --section the number of open <details> elements
+    # is the same before and after at every line that follows the region and at
+    # the end of the body.
+    if heading != "-":
+        old_fold = _fold_depths(blocks, len(old_lines))
+        new_fold = _fold_depths(new_blocks, len(out))
+        after = [(end + k, tail_at + k) for k in range(len(tail))] + [(len(old_lines), len(out))]
+        if any(old_fold[o] != new_fold[n] for o, n in after):
+            err(
+                "Refuse: the replacement changes how many <details> elements are open "
+                "after the corrected section, so the text below it would be folded away "
+                "or unfolded. Give every <details> in the replacement its </details>, "
+                "keep a </details> that closed an element opened above the section, and "
+                "try again (#409)."
+            )
+            return 6, None
     raw_lines, raw = _raw_lines(old_file)
     ends_open = raw.endswith(("\n", "\r"))
     originals = {}
@@ -1606,21 +1739,29 @@ def _egress(args):
 
 
 NOTE_MAX = 200
-NOTE_LINE_PREFIX = "_更正於 "   # idd-close Step 3.6 skips this line when it reads a section
+# The label of the visible line, by --note-label (#531). A closed list of two;
+# `zh` is the default, so notes written before the flag existed stay as they
+# are. idd-close Step 3.6 skips both shapes when it reads a section.
+NOTE_LABELS = {"zh": ("_更正於 ", "："), "en": ("_Corrected ", ": ")}
+NOTE_LINE_PREFIX = NOTE_LABELS["zh"][0]
 
 
-# The line this helper writes. Only a line of exactly this shape counts as an
-# earlier visible line; prose that merely starts with the prefix is the user's text.
-NOTE_LINE_RE = re.compile(r"_更正於 \d{4}-\d{2}-\d{2}(?:：.*)?_")
+# The line this helper writes, with either label. Only a line of exactly one of
+# these shapes counts as an earlier visible line, whichever label is written
+# now; prose that merely starts with a prefix is the user's text.
+NOTE_LINE_RE = re.compile(
+    r"_更正於 \d{4}-\d{2}-\d{2}(?:：.*)?_|_Corrected \d{4}-\d{2}-\d{2}(?:: .*)?_"
+)
 CORRECT_MARKER_PREFIX = '<!-- idd:edit mode="correct"'
 IDD_MARKER_RE = re.compile(r"<!--\s*idd:(?:(?!-->).)*-->")
 
 
-def _correct_note_line(note):
+def _correct_note_line(note, label="zh"):
     """The line a reader sees: the marker is an HTML comment and an edit sends
     no notification (#424 verify round 1)."""
     day = datetime.date.today().isoformat()
-    return f"{NOTE_LINE_PREFIX}{day}：{note}_" if note else f"{NOTE_LINE_PREFIX}{day}_"
+    prefix, colon = NOTE_LABELS[label]
+    return f"{prefix}{day}{colon}{note}_" if note else f"{prefix}{day}_"
 
 
 def _correct_marker(backup_id):
@@ -2214,6 +2355,14 @@ def run_start_subcmd(argv):
     if state["note"] and state["mode"] != "--correct":
         err("ERROR: --note belongs to --correct; the other modes say why with --reason")
         return 2
+    # Whether the flag was given decides, not whether its value is empty:
+    # `--note-label=` is a value outside the list, not the default (review of PR #799).
+    if state["note_label"] is not None and state["mode"] != "--correct":
+        err("ERROR: --note-label belongs to --correct; the other modes write no visible correction line")
+        return 2
+    if state["note_label"] is not None and state["note_label"] not in NOTE_LABELS:
+        err(f"ERROR: --note-label must be zh or en (got: '{state['note_label']}'); zh is the default when the flag is not given")
+        return 2
     if state["mode"] == "--correct":
         note = state["note"]
         if len(note) > NOTE_MAX or any(ch in "<>" or unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") for ch in note):
@@ -2241,7 +2390,7 @@ def run_start_subcmd(argv):
             err("Refuse: --correct needs the corrected text; the body holds only the target heading, IDD markers "
                 "or earlier visible lines (#351, #424).")
             return 2
-        state["body_input"] = "\n".join(lines) + "\n\n" + _correct_note_line(note) + "\n"
+        state["body_input"] = "\n".join(lines) + "\n\n" + _correct_note_line(note, "zh" if state["note_label"] is None else state["note_label"]) + "\n"
     repo = state["repo"] or default_repo or ""
     if not _REPO_RE.fullmatch(repo) or ".." in repo:
         err("ERROR: no repository: pass --repo owner/repo, or --default-repo from the IDD config")
@@ -2370,8 +2519,8 @@ def prepare_subcmd(argv):
             _record(real, target, "refused", reason=result.get("REASON") or "check-failed", pick=pick)
         return rc
     kind, num = target.split(":", 1)
-    if kind != "comment":
-        err("Refuse: an issue:<N> target is only accepted with --correct")
+    if kind != "comment" and meta["mode"] != "--append":
+        err("Refuse: an issue:<N> target is only accepted with --correct or --append (#347)")
         return 2
     return _edit_prepare(real, meta, target, num, pick)
 
@@ -2389,13 +2538,19 @@ def _edit_refused(real, target, reason, pick=""):
     return 4
 
 
-def _edit_backup(num, text):
-    """A copy of the comment before the edit, kept after the run so it can be
-    put back: <temp dir>/idd-edit-backup/comment-<id>-<unix time>.md."""
+def _work_name(target):
+    """The run's folder for one target: comment-<id>, or issue-<n> (#347)."""
+    return target.replace(":", "-")
+
+
+def _edit_backup(num, text, kind="comment"):
+    """A copy of the comment or issue body before the edit, kept after the run
+    so it can be put back: <temp dir>/idd-edit-backup/comment-<id>-<unix time>.md,
+    or issue-<n>-body-<unix time>.md."""
     base = _backup_dir()
     if base is None:
         return None
-    stem = f"comment-{num}-{int(datetime.datetime.now().timestamp())}"
+    stem = f"{'comment-' + num if kind == 'comment' else 'issue-' + num + '-body'}-{int(datetime.datetime.now().timestamp())}"
     for k in range(1, 100):
         path = os.path.join(base, stem + ("" if k == 1 else f"-{k}") + ".md")
         try:
@@ -2446,7 +2601,93 @@ def _backup_ref(path):
     return os.path.join(os.path.basename(os.path.dirname(path)), os.path.basename(path))
 
 
-def _edit_compose(meta, old_text, body_path, backup, work):
+def _issue_append(old_text, block):
+    """(reason or None, new body): `block` (lines) put into an issue body right
+    above its Current Status block, or at the end when the body has none (#347).
+
+    idd-update rewrites the body from `## Current Status` (with the `---` right
+    above it) to the end, so text added below that line would be lost at the
+    next update (#345). The anchor is found the way idd-update's splice finds
+    it (scripts/lib/current_status_splice.py): the top-level ATX heading whose
+    line is `## Current Status`, read with the pinned parser. Everything that
+    was in the body stays byte for byte, above and below the new block."""
+    if "\r" in old_text.replace("\r\n", ""):
+        err("Refuse: the issue body has a carriage return that is not part of a CRLF line break, so where "
+            "Current Status begins cannot be told; nothing was changed (#347).")
+        return "protected", None
+    eol = "\r\n" if "\r\n" in old_text else "\n"
+    lines = old_text.split("\n")
+    ends_open = bool(lines) and lines[-1] == ""
+    if ends_open:
+        lines.pop()
+    plain = [l[:-1] if l.endswith("\r") else l for l in lines]
+
+    def anchors_of(rows):
+        blocks = _Blocks(rows)
+        return [i for i in sorted(blocks.atx) if blocks.headings[i] == 2 and rows[i] == _CURRENT_STATUS], blocks
+
+    for line in block:
+        if line.startswith(_CURRENT_STATUS) or line.startswith(_CLARITY_PREFIX):
+            err(f"Refuse: the text to append holds '{line}', a heading managed by "
+                f"{'idd-update' if line.startswith(_CURRENT_STATUS) else 'idd-clarify'}; nothing was changed (#347).")
+            return "protected", None
+    try:
+        anchors, blocks = anchors_of(plain)
+        added = _Blocks(block)
+    except ParserUnavailable as e:
+        err(f"ERROR: {e}; nothing was composed")
+        return "parser-unavailable", None
+    if len(anchors) > 1:
+        err("Refuse: the issue body has more than one '## Current Status' heading, so which one idd-update "
+            "owns cannot be told; nothing was changed (#347).")
+        return "protected", None
+    # HTML other than the edit markers (one-line comments, each its own block):
+    # idd-update does not rebuild a body that has HTML above Current Status,
+    # because where GitHub ends such a block cannot be told from the parse.
+    if any(i not in added.html_starts or not _is_marker(block[i]) for i in added.opaque - added.code) or added.html_inline:
+        err("Refuse: the text to append holds HTML. idd-update does not rebuild Current Status in a body that "
+            "has HTML above it, so the issue's status would stop being updated. Write the text in Markdown "
+            "and try again (#347).")
+        return "protected", None
+    if anchors:
+        m = anchors[0]
+        # the `---` idd-update writes right above the heading goes with its block
+        for rule in sorted(blocks.rules):
+            if rule < m and plain[rule].strip(" \t") == "---" and all(not plain[k].strip(" \t") for k in range(rule + 1, m)):
+                m = rule
+    else:
+        m = len(plain)
+    # No line of the body is dropped: the blank lines that stand above the
+    # Current Status block (or at the end of a body without one) stay where
+    # they are, and the section goes in after them. A blank line is added
+    # before the section only where the line above it is not blank already.
+    head, tail = lines[:m], lines[m:]
+    gap = [eol[:-1]] if head and plain[m - 1].strip(" \t") else []
+    new_lines = head + gap + [l + eol[:-1] for l in block] + ([eol[:-1]] + tail if tail else [])
+    # What was composed is read again: the block must not have changed what
+    # follows it (a fence left open would swallow Current Status), and the
+    # anchor must be the one heading it was, at the line it now stands on.
+    new_plain = [l[:-1] if l.endswith("\r") else l for l in new_lines]
+    try:
+        new_anchors, new_blocks = anchors_of(new_plain)
+    except ParserUnavailable as e:
+        err(f"ERROR: {e}; nothing was composed")
+        return "parser-unavailable", None
+    shift = len(new_lines) - len(tail) - m
+    moved = [(m + k, m + k + shift) for k in range(len(tail))]
+    marker_at = [len(head) + len(gap) + i for i, l in enumerate(block) if _is_marker(l)]
+    if (new_anchors != [a + shift for a in anchors]
+            or any((o in blocks.opaque) != (n in new_blocks.opaque) or (o in blocks.headings) != (n in new_blocks.headings)
+                   or (o in blocks.rules) != (n in new_blocks.rules) for o, n in moved)
+            or any(i in new_blocks.code or i not in new_blocks.html_starts for i in marker_at)):
+        err("Refuse: with the text appended, the lines below it would no longer read as they did (the text "
+            "leaves a code block open, or ends in a line that joins the next one); nothing was changed. "
+            "Close the block and try again (#347).")
+        return "protected", None
+    return None, "\n".join(new_lines) + ("\n" if ends_open or not tail else "")
+
+
+def _edit_compose(meta, old_text, body_path, backup, work, kind="comment"):
     """(reason or None, new body) for --append / --replace / --prepend-note —
     the text the skill's Step 4 built in bash before (#351 round 9)."""
     with open(body_path, encoding="utf-8", newline="") as fh:
@@ -2454,6 +2695,21 @@ def _edit_compose(meta, old_text, body_path, backup, work):
     mode, reason = meta["mode"], meta["reason"]
     today = datetime.date.today().isoformat()   # local date, as `date +%Y-%m-%d`
     old = old_text.rstrip("\n")                  # as $(cat file) read it
+    if kind == "issue":
+        # An issue body takes --append only, and the text goes above Current
+        # Status under a heading of its own: the heading ends a Clarity Surface
+        # block that stands right above, so the text is in no managed region.
+        rc, marker = _audit_marker(["edit", "mode=append", "target=issue-body"])
+        if rc != 0:
+            return "check-failed", None
+        block = [f"## Edit {today}", "", f"**Edit {today}**: {reason}", ""]
+        block += body_input.replace("\r\n", "\n").replace("\r", "\n").strip("\n").split("\n") + ["", marker]
+        if meta["override"] == "true":
+            rc, override = _audit_marker(["override", "mode=append", f"reason={reason}"])
+            if rc != 0:
+                return "check-failed", None
+            block += ["", override]
+        return _issue_append(old_text, block)
     if mode == "--append":
         rc, marker = _audit_marker(["edit", "mode=append"])
         text = f"{old}\n\n---\n\n**Edit {today}**: {reason}\n\n{body_input}\n\n{marker}"
@@ -2489,18 +2745,19 @@ def _edit_compose(meta, old_text, body_path, backup, work):
 
 def _edit_prepare(real, meta, target, num, pick=""):
     repo = meta["repo"]
-    rc = validate_target_subcmd([num, repo, meta["override"], meta["mode"]])
+    kind = target.split(":", 1)[0]
+    rc = validate_target_subcmd([num if kind == "comment" else f"issue:{num}", repo, meta["override"], meta["mode"]])
     if rc == 4:
         return _edit_refused(real, target, "R5", pick)
     if rc != 0:
         return _edit_refused(real, target, "author-unknown" if rc == 1 else "check-failed", pick)
-    work = os.path.join(real, f"comment-{num}")
+    work = os.path.join(real, _work_name(target))
     # the target has no record yet: a copy here is from a PICK attempt whose
     # read failed and was not recorded (round 11)
     shutil.rmtree(work, ignore_errors=True)
     os.mkdir(work, 0o700)
     old = os.path.join(work, "old.md")
-    if not _fetch_body(_endpoint("comment", num, repo), old):
+    if not _fetch_body(_endpoint(kind, num, repo), old):
         err(f"✗ cannot read {target} — nothing changed")
         return _edit_refused(real, target, "fetch-failed", pick)
     ok, mentions = _existing_mentions(old)
@@ -2508,11 +2765,11 @@ def _edit_prepare(real, meta, target, num, pick=""):
         return _edit_refused(real, target, "egress", pick)
     with open(old, encoding="utf-8", newline="") as fh:
         old_text = fh.read()
-    backup = _edit_backup(num, old_text)
+    backup = _edit_backup(num, old_text, kind)
     if backup is None:
         err(f"✗ cannot write the backup of {target} — nothing changed")
         return _edit_refused(real, target, "stage-failed", pick)
-    reason, new_text = _edit_compose(meta, old_text, os.path.join(real, "body.md"), backup, work)
+    reason, new_text = _edit_compose(meta, old_text, os.path.join(real, "body.md"), backup, work, kind)
     if reason:
         return _edit_refused(real, target, reason, pick)
     new = os.path.join(work, "new.md")
@@ -2562,7 +2819,7 @@ def apply_subcmd(argv):
     if not last or last["outcome"] != "prepared":
         err(f"ERROR: {target} has no prepared edit in this run")
         return 2
-    folder = last.get("work") or os.path.join(real, f"comment-{target.split(':', 1)[1]}")
+    folder = last.get("work") or os.path.join(real, _work_name(target))
     bodies = [os.path.join(folder, n) for n in (("preview.md", "backup.md") if last.get("work") else ("new.md", "old.md"))]
     present = [b for b in bodies if os.path.isfile(b)]   # one missing must not skip the check (round 15)
     if present and _floor(attested, *present) != attested:
@@ -2608,8 +2865,8 @@ def apply_subcmd(argv):
 
 
 def _edit_apply(real, meta, target, stage):
-    num = target.split(":", 1)[1]
-    work = os.path.join(real, f"comment-{num}")
+    kind, num = target.split(":", 1)
+    work = os.path.join(real, _work_name(target))
     with open(os.path.join(work, "state.json"), encoding="utf-8") as fh:
         st = json.load(fh)
     new = os.path.join(work, "new.md")
@@ -2619,10 +2876,10 @@ def _edit_apply(real, meta, target, stage):
     # What prepare checked, checked again right before the write, as --correct
     # does: the author gate, then the target itself — an edit made after the
     # preview would otherwise be overwritten with the old text (round 9).
-    rc = validate_target_subcmd([num, meta["repo"], meta["override"], meta["mode"]])
+    rc = validate_target_subcmd([num if kind == "comment" else f"issue:{num}", meta["repo"], meta["override"], meta["mode"]])
     if rc != 0:
         return _edit_refused(real, target, "R5" if rc == 4 else ("author-unknown" if rc == 1 else "check-failed"))
-    endpoint = _endpoint("comment", num, meta["repo"])
+    endpoint = _endpoint(kind, num, meta["repo"])
     current = os.path.join(work, "current.md")
     if not _fetch_body(endpoint, current):
         err(f"✗ cannot re-read {target} — nothing written")
@@ -2633,8 +2890,8 @@ def _edit_apply(real, meta, target, stage):
     tier = meta["scrub"]
     print(f"SCRUB={tier}")   # the tier the write goes out at
     stage["writing"] = True
-    rc = _egress(["edit-comment", num, "--repo", meta["repo"], "--body-file", new,
-                  "--scrub-attested", tier] + _mention_args(st["mentions"]))
+    args = ["--repo", meta["repo"], "--body-file", new, "--scrub-attested", tier] + _mention_args(st["mentions"])
+    rc = _egress(["edit-comment", num] + args) if kind == "comment" else _egress(["edit", num] + args)
     if rc >= 10:
         # wrapper refusal band (#227): its own bucket, warn-continue (#273).
         # The run's exit is idd-edit's own space (any refusal = 4); the band
@@ -2689,7 +2946,7 @@ def discard_subcmd(argv):
         if work:
             shutil.rmtree(work, ignore_errors=True)
     else:
-        shutil.rmtree(os.path.join(real, f"comment-{target.split(':', 1)[1]}"), ignore_errors=True)
+        shutil.rmtree(os.path.join(real, _work_name(target)), ignore_errors=True)
     _record(real, target, "declined")
     print("RESULT=declined")
     return 0

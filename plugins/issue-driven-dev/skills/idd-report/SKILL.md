@@ -138,6 +138,8 @@ gh issue list --repo $GITHUB_REPO --state all --milestone "$MILESTONE_NAME" \
 git log --all --oneline --grep="#$NUMBER" | head -5
 
 # 找對應 PR
+# #683: under a name the repository no longer has (renamed, transferred) a search answers zero results, no error
+CUR=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/repo-current.py" --repo "$GITHUB_REPO") && [ -n "$CUR" ] && GITHUB_REPO="$CUR"
 gh pr list --repo $GITHUB_REPO --state merged --search "#$NUMBER" \
 
 > ⚠ **`in:body "#N"` 不是精確比對**（#293 / #305）——它會誤中跨 repo 引用（`codex-pro#7` → `#7`）與無關的 PR。search 只能當粗篩，判定必須照 [`references/pr-issue-matching.md`](../../references/pr-issue-matching.md) 在 client 端精篩，並檢查 PR 不早於 issue。
@@ -235,6 +237,10 @@ gh pr list --repo $GITHUB_REPO --state merged --search "#$NUMBER" \
 # 搜尋 Discussions 中是否已有同主題報告
 # 搜尋字串的變數叫 $q，用 -f q= 傳。不要叫 $query：`gh api graphql` 的 GraphQL 文件
 # 本身就放在 `query` 這個欄位，再傳一次 -f query=… 會把文件蓋成搜尋字串（#360）。
+#
+# repo 的名稱寫在搜尋字串裡（repo:<名稱>）。repo 改名或轉移之後，舊名稱查不到既有的報告，會再建一則。
+# #683: under a name the repository no longer has (renamed, transferred) a search answers zero results, no error
+CUR=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/repo-current.py" --repo "$GITHUB_REPO") && [ -n "$CUR" ] && GITHUB_REPO="$CUR"
 # >>> report-search
 gh api graphql -f query='
 query($q: String!) {

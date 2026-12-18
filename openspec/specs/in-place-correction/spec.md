@@ -8,7 +8,7 @@ Defines how `/idd-edit --correct` replaces content in an issue comment or issue 
 
 ### Requirement: Protected regions SHALL NOT be corrected
 
-The helper SHALL refuse a correction with exit code 6 when any of the following holds (closed list): (1) the target section — or, for `--scope whole-comment`, the whole comment — is or contains `## Current Status` (which owns the rest of the body), a heading beginning with `### Clarity Surface` or a heading nested under it, or the replacement introduces a line beginning with either (both the original and the replacement are read line by line, fenced or not, because `idd-update` and `idd-clarify` find their heading by exact line match); (2) the verbatim blocks of the original region and of the replacement are not identical as multisets; (3) for `--scope whole-comment`, the comment's opening line — its first non-blank line that is not an IDD marker, such as `## Diagnosis` — is an ATX heading the replacement does not keep as its opening line; (4) a non-blank line follows a verbatim block in the replacement directly, joining the quotation as a lazy continuation, where the original had no such line; (5) for `--section`, the replacement contains a top-level heading of the target's level or higher, or a top-level thematic break, which would split the section; (6) the replacement places a verbatim block inside a code block or an HTML block where the original did not. A verbatim block is a maximal run of consecutive lines starting with `>` in which some line contains `Original text`, the decision-template label `**Original**`, or the reply-template label `**Point ` (closed list of three labels; the third is a reviewer's words quoted verbatim, verify #351 round 7). The refusal message SHALL name the protected region and the skill that owns it (`idd-update` for Current Status, `idd-clarify` for Clarity Surface) or state what the replacement must keep. A verbatim block of the replaced region that the replacement keeps SHALL be written with the original's bytes, its line endings included, except that one whose lines end in a lone carriage return SHALL be written with LF, so the blank line after it is not joined to it.
+The helper SHALL refuse a correction with exit code 6 when any of the following holds (closed list): (1) the target section — or, for `--scope whole-comment`, the whole comment — is or contains `## Current Status` (which owns the rest of the body), a heading beginning with `### Clarity Surface` or a heading nested under it, or the replacement introduces a line beginning with either (both the original and the replacement are read line by line, fenced or not, because `idd-update` and `idd-clarify` find their heading by exact line match); (2) the verbatim blocks of the original region and of the replacement are not identical as multisets; (3) for `--scope whole-comment`, the comment's opening line — its first non-blank line that is not an IDD marker, such as `## Diagnosis` — is an ATX heading the replacement does not keep as its opening line; (4) a non-blank line follows a verbatim block in the replacement directly, joining the quotation as a lazy continuation, where the original had no such line; (5) for `--section`, the replacement contains a top-level heading of the target's level or higher, or a top-level thematic break, which would split the section; (6) the replacement places a verbatim block inside a code block or an HTML block where the original did not. A verbatim block is a maximal run of consecutive lines starting with `>` in which some line contains one of seven labels. The list is closed and SHALL NOT be extended by analogy: (a) `Original text`; (b) `**Original`, which matches the decision-template label `**Original**` and every bold label that starts with Original, such as `**Original observation**`; (c) the reply-template label `**Point ` (a reviewer's words quoted verbatim, verify #351 round 7); (d) `**原始`; (e) `**原文`; (f) `(verbatim)`; (g) `（逐字）`. Each label is matched as text anywhere in a line of the run. A label on the line before the quote does not make the quote a verbatim block. The bare words `verbatim`, `逐字`, `原文` and `原始` are not labels, and a quotation labelled `**Quoted residue**` (an AI quoting its own analysis) is not a verbatim block. The refusal message SHALL name the protected region and the skill that owns it (`idd-update` for Current Status, `idd-clarify` for Clarity Surface) or state what the replacement must keep. A verbatim block of the replaced region that the replacement keeps SHALL be written with the original's bytes, its line endings included, except that one whose lines end in a lone carriage return SHALL be written with LF, so the blank line after it is not joined to it.
 
 #### Scenario: Correction that would swallow a section after an unclosed fence
 
@@ -54,13 +54,47 @@ The helper SHALL refuse a correction with exit code 6 when any of the following 
 - **WHEN** the original section holds an `Original text` blockquote with CRLF line endings and the replacement holds the same blockquote with LF line endings
 - **THEN** the check SHALL accept the replacement (quotations are compared with line endings normalised) and the composed body SHALL contain the blockquote with the original's CRLF bytes
 
+##### Example: verbatim labels
+
+Each row is a section whose quote has the label line shown, followed by a line of quoted words.
+
+| Label line inside the quote | Replacement keeps the quote | Replacement changes one word of it | Replacement drops it |
+| --- | --- | --- | --- |
+| `**Original text**:` | accepted | exit 6 | exit 6 |
+| `**Original**:` | accepted | exit 6 | exit 6 |
+| `**Point 1**（review）：` | accepted | exit 6 | exit 6 |
+| `**Original observation**:` | accepted | exit 6 | exit 6 |
+| `**Original request (a user, a session)**:` | accepted | exit 6 | exit 6 |
+| `**Original reviewer finding:**` | accepted | exit 6 | exit 6 |
+| `**原始需求（逐字）**：` | accepted | exit 6 | exit 6 |
+| `**原文（使用者回饋）**：` | accepted | exit 6 | exit 6 |
+| `**User clarification (verbatim)**:` | accepted | exit 6 | exit 6 |
+| `使用者的話（逐字）：` | accepted | exit 6 | exit 6 |
+| `**Quoted residue**:` | accepted | accepted | accepted |
+| `**Incident verbatim**:` | accepted | accepted | accepted |
+| `copied verbatim from the log:` | accepted | accepted | accepted |
+| `原文如下：` | accepted | accepted | accepted |
+| `**Note**:` | accepted | accepted | accepted |
+| a label `使用者原話（逐字）：` on the line before the quote, none inside | accepted | accepted | accepted |
+
+The frozen corpus `plugins/issue-driven-dev/scripts/tests/in-place-correction/verbatim-corpus.tsv` holds the shapes of the 822 blockquote runs of this repository's issues and issue comments as read on 2026-12-18. Of its 213 quotations of a person's words that carry a label inside the quote, the seven labels protect 211 (the three labels before protected 187); of its 609 other runs they protect none. The test SHALL fail when fewer than 97 of 100 such quotations are protected or when any other run is protected.
+
 
 <!-- @trace
-source: idd-edit-in-place-correction
-updated: 2026-10-20
+source: idd-410-verbatim-labels
+updated: 2026-12-18
 code:
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/README.md
+  - plugins/issue-driven-dev/skills/idd-edit/SKILL.md
+  - plugins/issue-driven-dev/references/discussions-intake.md
+  - plugins/issue-driven-dev/skills/idd-reorganize/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
+  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
+  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+  - plugins/issue-driven-dev/rules/append-vs-modify.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/in-place-correction/test.sh
+  - plugins/issue-driven-dev/scripts/tests/in-place-correction/verbatim-corpus.tsv
 -->
 
 ---
@@ -351,3 +385,107 @@ After the preview and before archiving, `correct-apply` SHALL fetch the target a
 
 - **WHEN** `idd-update` rewrites the issue body after the preview and before `correct-apply`
 - **THEN** the correction SHALL be refused as changed since preview and the body SHALL keep `idd-update`'s version
+
+---
+### Requirement: A correction SHALL NOT change what a details element folds
+
+The helper SHALL read the opening and closing tags of the HTML element `details` from the HTML tokens of the pinned Markdown parser (HTML blocks and inline HTML), and from nowhere else: a tag in a code span, a fenced or indented code block or an HTML comment is text. Inline HTML in a table cell is read like inline HTML anywhere else. An inline token to which the parser gives no line SHALL NOT be skipped: its tags count at the line of the nearest token before it that has one (the row of the cell). The same reading serves the inline formatting tags and the HTML check of `--append` on an issue body. The tag name SHALL be matched without regard to letter case and SHALL end at whitespace, `/` or `>`. The number of `details` elements open at the start of a line is the count of opening tags before that line minus the closing tags before it, where a closing tag with no element open closes nothing. Only `details` is tracked by this requirement; it SHALL NOT be extended by analogy to other elements.
+
+For `--section`, `compose-correction` SHALL refuse with exit 6 when, at any line after the replaced section or at the end of the body, the number of open `details` elements in the composed body differs from the number at the corresponding place in the original. `prepare` SHALL record that refusal as `REASON=unclosed-block`. For `--scope whole-comment` this comparison is not made, because nothing follows the replaced region.
+
+`check-correction` SHALL count a verbatim block as hidden, under item (6) of the protected-regions requirement, when one of its lines starts while a `details` element is open, and SHALL refuse with exit 6 when the replacement hides a verbatim block that the original did not hide. The replacement is read as starting with the number of open `details` elements the original has at the start of the replaced region, so a quotation the original already kept inside `details` MAY stay there. This holds for `--section` and for `--scope whole-comment`.
+
+#### Scenario: A replacement leaves details open above Current Status
+
+- **GIVEN** an issue body whose `## Expected` section is followed by `---` and `## Current Status`
+- **WHEN** the replacement for `## Expected` holds `<details><summary>more</summary>` and no `</details>`
+- **THEN** `compose-correction` exits 6, names `<details>` in its message, and nothing is previewed or written
+
+#### Scenario: A closed pair hides the quotation
+
+- **GIVEN** a `## Problem` section that holds an `Original text` quotation outside any `details` element
+- **WHEN** the replacement keeps the quotation byte for byte but puts `<details>` before it and `</details>` after it
+- **THEN** `check-correction` exits 6
+
+##### Example: <details> in a correction
+
+| Original | Replacement (`--section` unless stated) | check-correction | compose-correction |
+| --- | --- | --- | --- |
+| `## Expected`, then `---` and `## Current Status` | new text, then `<details><summary>more</summary>`, no closing tag | 0 | 6 |
+| same | new text, then a closed `<details>…</details>` pair around more new text | 0 | 0 |
+| same | `<DETAILS open>` left open | 0 | 6 |
+| same | `<details>` inside a paragraph, left open | 0 | 6 |
+| same | a `<details` tag split over two lines, left open | 0 | 6 |
+| same | `<details>a</details >` | 0 | 0 |
+| same | `<details>` only in a code span, in a fence, in an HTML comment, and `<detailsx>` | 0 | 0 |
+| `## Problem` with an `Original text` quotation | a closed pair around the unchanged quotation | 6 | not run |
+| same | an open `<details>` before the unchanged quotation | 6 | not run |
+| same | the unchanged quotation, then a closed pair around new text | 0 | 0 |
+| `## Problem` whose quotation already sits in a closed pair | the same pair and quotation, new text after | 0 | 0 |
+| `<details>` opened above `## Notes`, its `</details>` inside `## Notes` | new text without `</details>` | 0 | 6 |
+| same | new text followed by `</details>` | 0 | 0 |
+| `## Expected` is the last section of the body | `<details>` left open | 0 | 6 |
+| a whole comment (`--scope whole-comment`) | `<details>` left open | 0 | 0 |
+
+##### Example: inline HTML in a table cell
+
+| Replacement for `## Expected` (a table under a line of text) | compose-correction |
+| --- | --- |
+| a cell holds `1 <s>k` | 6 |
+| a cell holds `<details>2` | 6 |
+| cells hold `1 <s>k</s>` and `<b>2</b>` | 0 |
+
+| Parser output | `_Blocks` of `text`, a blank line, `\| a \| b \|`, `\|---\|---\|`, `\| 1 <s>k \| <details>2 \|` |
+| --- | --- |
+| the inline tokens of table cells carry no line | finds `details` and `s`, both at line 4 (counted from 0), and records that the text holds inline HTML |
+
+| Text for `issue:<N> --append` | prepare |
+| --- | --- |
+| a table with the cell `<b>40 s</b>` | `REASON=protected` |
+
+
+<!-- @trace
+source: idd-441-fix1
+updated: 2026-12-18
+code:
+  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/in-place-correction/test.sh
+  - plugins/issue-driven-dev/scripts/tests/edit-run/test.sh
+-->
+
+---
+### Requirement: A replacement SHALL pair its inline formatting tags
+
+`compose-correction` SHALL refuse with exit 6, for `--section` and for `--scope whole-comment`, a replacement in which a tag of the following closed list does not pair: `s`, `strike`, `b`, `i`, `u`, `em`, `strong`, `code`, `tt`, `small`, `big`, `font`, `nobr`, `a`. These are the fourteen names; the list SHALL NOT be extended by analogy to other elements. A name does not pair when the replacement holds more opening than closing tags of that name, or holds a closing tag at a place where no element of that name is open. Each name is counted on its own; how elements of different names nest is not checked. Only the replacement is read: an unpaired tag elsewhere in the original SHALL NOT cause a refusal. The tags SHALL be read the way the `details` tags are (the parser's HTML blocks and inline HTML, letter case ignored, the name ending at whitespace, `/` or `>`), so a tag in a code span, a code block, an HTML comment or an autolink is text and `<br>` is not `<b>`. The refusal message SHALL list the names that do not pair. `prepare` SHALL record the refusal as `REASON=unclosed-block`.
+
+#### Scenario: A strike-through left open
+
+- **GIVEN** a section followed by `## Current Status`
+- **WHEN** the replacement is `foo <s>bar`
+- **THEN** `compose-correction` exits 6, its message names `<s>`, and nothing is previewed or written
+
+##### Example: inline formatting tags in a replacement
+
+| Replacement | compose-correction |
+| --- | --- |
+| `foo <s>bar` | 6 |
+| `new <X>text` for each of the fourteen names X | 6 |
+| `new <X>text</X> more` for each of the fourteen names X | 0 |
+| `new </b>text<b> more` | 6 |
+| `new <S>text <A HREF="…">link` | 6, the message lists `<a>, <s>` |
+| `<br>`, `<span>`, `<img>`, `<abbr>`, `<summary>`, `<sub>` unclosed; `<b>` in a code span; `<i>` in a fence; `<u>` in an HTML comment; an autolink | 0 |
+| `one <b>bold`, a blank line, `still </b> two` | 0 |
+| `foo <s>bar` as a whole-comment replacement | 6 |
+| a clean replacement, while another section of the original holds an unclosed `<b>` | 0 |
+
+<!-- @trace
+source: idd-441-inline-format-tags
+updated: 2026-12-18
+code:
+  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
+  - plugins/issue-driven-dev/skills/idd-edit/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/edit-run/test.sh
+  - plugins/issue-driven-dev/scripts/tests/in-place-correction/test.sh
+-->

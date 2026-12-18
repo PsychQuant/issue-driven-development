@@ -9,6 +9,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`/idd-edit --correct --note-label en` writes the visible correction line with an English label (#531).** The
+  line under a corrected section had one fixed Chinese label, `_更正於 YYYY-MM-DD：<note>_`, also on issues written
+  in English. `--note-label` takes `zh` (the default, unchanged) or `en`, which writes
+  `_Corrected YYYY-MM-DD: <note>_`; another value, or the flag with another mode, exits 2. An empty value that
+  was given (`--note-label=`) is another value, not the default (review of PR #799). The skill passes `en`
+  when the body or comment being corrected is written in English. Both shapes are recognised wherever the line is
+  read: the helper replaces an earlier line of either label at the end of the replacement text, and `idd-close`
+  Step 3.6 skips both. Lines already written with the Chinese label stay recognised. The issue's own question (pick
+  the label from the issue's language automatically, or set it once in the IDD config) had no answer; the flag is
+  the smallest form that serves either, and a config default can be added on top of it.
+
+- **`/idd-edit issue:<N> --append` adds a section to an issue body (#347).** The issue body was a target of
+  `--correct` only, so adding a paragraph to it had no entry with a backup, a preview and a marker. `issue:<N>` now
+  takes `--append` as well (and still not `--replace` or `--prepend-note`; `#N` keeps meaning a comment). The text
+  goes right above the Current Status block, `---` included, because `idd-update` rewrites the body from that
+  heading to the end (#345); a body without `## Current Status` gets it at the end. It is a section of its own,
+  `## Edit YYYY-MM-DD`, with the reason line, the text and a marker that says `target="issue-body"`; the heading
+  ends a Clarity Surface block that stands right above, so the text is in no managed region. Everything the body
+  held stays byte for byte, blank lines included: the section goes in after the blank lines that stand above the
+  Current Status block or at the end of the body, and none of them is dropped (review of PR #799). Five cases are refused (`REASON=protected`): text that brings a `## Current Status` or
+  `### Clarity Surface` line, text with HTML (`idd-update` does not rebuild a body that has HTML above Current
+  Status), text after which the lines below would parse differently (an open code fence), a body with two
+  `## Current Status` headings, and a body with a lone carriage return. The backup is
+  `idd-edit-backup/issue-<N>-body-<unix time>.md`. The other half of the decision needed no code: answers to
+  Clarity Surface questions go through `/idd-clarify #N --status resolved=<row>,<answer>`, which already writes the
+  answer into the row.
+
 - **Spectra's npm command `spxa` counts as Spectra, and an attended run can install it (#742).** The spec preflight
   accepts `spectra` or `spxa` (the npm package `@kaochenlong/spxa`), and every bash block that calls Spectra takes
   `spxa` when `spectra` is not on PATH. When neither is there, `install-spectra` now says why it cannot be installed
@@ -50,9 +77,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - 標題含本機路徑之類的內容而被 `gh-egress.sh` 拒絕時，既有的列用 decisions 的 `retitle` 改標題。
   - 同一份報告重跑這一步不會多出列：每一筆新發現帶著它在報告裡的編號，重跑時靠它認回原本的列。對到舊留言裡開過的 issue 另外寫在一份清單。
   - 讀取、編號與算出新內容由 `scripts/followup-ledger.py` 做；IC_R011 新增稽核字串 `Already tracked: F<n> (#<issue>)` 與 `Judged not valid: F<n>`。
+- **The read guard denies a `git clean` that would delete the correction archive (#407).** The archive of
+  `/idd-edit --correct` stays where it is; it is an ignored directory, and the only local copy of the content from
+  before a correction. Checked with git 2.55 in three layouts (`.claude` partly tracked, untracked, ignored through
+  `.gitignore`): `git clean` deletes the archive when `-x` or `-X` comes with `-d` (`-fdx`, `-fdX`) or with a path
+  (`git clean -fx .`), and keeps it otherwise. From a working directory inside a repository that holds the archive,
+  the folder directly above one, or one the guard cannot list, the hook now denies a Bash, PowerShell or Monitor
+  command that holds a short flag with `x` or `X` and a git clean: a `git` program name and the word `clean`, or the
+  program name `git-clean` (with a path or `.exe`). The words are not attributed to commands, and no spelling with
+  such a flag passes, a dry run included. A bare `git clean -fx` keeps the archive in the three layouts above, but
+  when a file in the archive's own directory is tracked git enters that directory and deletes the archive without
+  `-d` and without a path (review of PR #799, measured), and the command does not show which case it is; words
+  around the command (a `cd`, `xargs`, `find -exec`, `env -S`) may also add a path. Not denied: a command without
+  such a flag (`git clean -fd`), and every `git clean` from a directory that is not near the archive. Limits of this
+  rule: (a) a `git clean` that acts on a repository the working directory is not near: from such a directory
+  `git -C <repository> clean -fdx`, `cd <repository> && git clean -fdx`, `--git-dir`, `--work-tree`, `GIT_DIR` and
+  `GIT_WORK_TREE` are not checked; (b) `git`, `clean` or a flag that is not written out — a git alias, a shell alias or function, a
+  script, a Makefile target, and limit 1 of the read guard (variables, globs, eval, …); (c) any other command that
+  deletes files (`rm -rf`, `git stash --all`, deleting the clone); (d) a person running `git clean` in their own
+  terminal, which no hook sees. The warning in `idd-edit` and in the 3.5.0 entry below said "`git clean -X` (or `-x`)
+  deletes it"; both now name the forms that delete.
 
 ### Changed
 
+- **`/idd-edit --correct` protects more of the quotations of what a person said: seven labels, not three (#410).**
+  A quote is a verbatim block, which a correction may not change or drop, when one of its lines holds a label of a
+  closed list. The list was `Original text`, `**Original**` and `**Point `; it is now `Original text`, `**Original`
+  (so `**Original observation**`, `**Original request (…)**` and the like count), `**Point `, `**原始`, `**原文`,
+  `(verbatim)` and `（逐字）`. The list stays closed: the bare words `verbatim`, `逐字`, `原文` are not labels, a label
+  on the line before the quote does not count, and an AI quoting its own analysis (`**Quoted residue**`) is not
+  protected. A frozen corpus (`scripts/tests/in-place-correction/verbatim-corpus.tsv`) keeps the label shape, not the
+  words, of the 822 blockquote runs of this repository's issues and comments: of 213 labelled quotations of a
+  person's words the seven labels protect 211 (the three protected 187), and of 609 other runs none. The Provenance
+  section `idd-issue --from-discussion` writes now puts its label inside the quote
+  (`> **原文（opening post，逐字）**：`), so the opening post is protected as well. The rule and the four skills that
+  restate the list name the same seven.
 - **Cloud sessions run `/idd-all` itself; `idd-online` is folded into it (#778).** `docs/idd-online/SKILL.md` (#752),
   the separately saved cloud version, its suite `idd-online-doc` and its capability are removed. Its rules now live in
   `/idd-all`, for cloud sessions only: the outward steps are taken without asking unless one of a closed list of seven
@@ -124,6 +183,89 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`/idd-edit --correct` refuses a replacement whose inline formatting tags do not pair (#441).** An inline
+  formatting element left open is opened again in every block after it: the maintainer measured with GitHub's
+  Markdown API that `foo <s>bar` puts the headings and lists below it inside `<s>`. `compose-correction` now exits 6
+  (prepare records `REASON=unclosed-block`) when the replacement holds more opening than closing tags of a name, or a
+  closing tag where none of that name is open. The names are a closed list of fourteen: `s`, `strike`, `b`, `i`,
+  `u`, `em`, `strong`, `code`, `tt`, `small`, `big`, `font`, `nobr`, `a`. The scan is the one #409 added (the parser's
+  HTML tokens, so `<br>` is not `<b>` and a tag in code is text); the message lists the names that do not pair. Only
+  the replacement is read, for `--section` and for `--scope whole-comment`. Inline HTML in a table cell is read
+  like any other; a cell whose parser token carries no line number is no longer skipped, and counts at the line of
+  its row (review of PR #799; with the pinned parser cells do carry one).
+
+- **`/idd-edit --correct` refuses a replacement that changes what a `<details>` element folds (#409).** A
+  `<details>` left open does not change how the lines after it parse, so the parse-based checks accepted it; rendered,
+  it folds everything below, `## Current Status` included, into a collapsed region. For `--section`,
+  `compose-correction` now compares the number of open `<details>` elements at every line after the replaced section
+  and at the end of the body, before and after, and exits 6 when they differ (prepare records
+  `REASON=unclosed-block`). `check-correction` counts an `Original text` quotation that starts inside an open
+  `<details>` as hidden, so a closed pair wrapped around an unchanged quotation is refused too; a quotation the
+  original already kept folded may stay folded. The tags are read from the parser's HTML tokens only: a tag in a
+  code span, a code block or an HTML comment is text. A whole-comment correction is not checked for an open
+  `<details>`, since nothing follows it. The issue had no separate decision; this is option (a) of its Diagnosis
+  (a local depth invariant, no call to GitHub's render API).
+
+- **`/idd-edit` has a regression test for text with backslash sequences (#330).** The two lines the issue named
+  (`echo "$VAR" > file` in `skills/idd-edit/SKILL.md`, which under zsh turned `\nu` into a line feed, `\tau` into a
+  tab, `\equiv` into ESC and dropped everything after `\cdot`) were removed with #351; the steps hand the text to
+  the Python helper as an argument or a file. `edit-run` now runs the skill's own blocks under zsh and bash with a
+  text that holds `\nu`, `\tau`, `\equiv`, `\cdot` and a doubled backslash, given once with `--body` and once with
+  `--body-file`, for `--append`, `--correct`, `--replace --section` and `--replace --scope whole-comment`, and
+  compares the bytes that reach the stored body with the input. A control row sends the same text through zsh's
+  `echo` and expects the comparison to report a difference. No production file changed.
+
+- **The `edit-run` suite passes under macOS's default temporary directory (#794).** With `TMPDIR` in
+  `/var/folders/…` the suite had 172 failing checks, and `correct-flow` (70), `correction-archive` (94) and
+  `in-place-correction` (2) failed for the same reason. The cause was the suites, not the helper: since #452 their
+  work directory sat under the caller's `TMPDIR`, while the helper they run has a `TMPDIR` of its own (under
+  `/var/tmp`, or a directory inside the sandbox). Every body file was then under `/private/var` and outside the
+  helper's temporary directory, and `--body-file` refuses such a path. The sandbox root of these four suites is
+  under `/tmp` again, as their work directory was before #452. The helper itself reads a body file placed in the
+  temporary directory of its own process, also on macOS.
+
+- **A search uses the repository's current name (#683).** After a repository is renamed or transferred, its old
+  name keeps working for `gh issue view`, `gh issue create`, `gh issue list` and `gh api repos/<old>/…`, so nothing
+  shows that the configured name is stale. A search does not follow the redirect: `gh issue list --search` and
+  `gh pr list --search` under the old name answer zero results with no error, and `gh search issues` fails. A
+  duplicate check then found nothing and a second issue was filed. The new `scripts/repo-current.py` reads the
+  current name over REST and prints the name to use: unchanged, or the new name with one `ℹ` line, or, when it cannot
+  read it, the name in hand with one `⚠` line. Every step that searches by repository name runs it first:
+  `idd-issue` multi-finding Step 2a, `idd-find`, `idd-list`, `idd-reorganize`, `idd-close` Step 1.55, `idd-report`
+  and the references `pr-flow.md`, `pr-issue-matching.md`, `discussions-intake.md` and `ic-r011-checkpoint.md`. The
+  list is in `references/config-protocol.md`, and the `repo-current-name` suite fails when a file searches without
+  being on it. The config file is not rewritten. The searches that hold the name inside their query are wired as
+  well: Step 6 of `idd-report` (is the report already a Discussion) and the Discussion reader's `search` in `idd-ask`
+  and `discussion-capture.md`. Not covered, and still affected: the pull-request search of `idd-verify`'s input
+  auto-detect, whose command names no repository, so gh takes the name from the git remote.
+- **`idd-issue` makes the baseline tag in the repository of the issue (#645).** Step 3.6 ran `git tag` and `git push`
+  in the current directory. With `--target <owner/repo>`, or a group whose primary is another repository, the tag
+  landed in the current clone under the number of an issue that clone does not have, its own issue of that number
+  later found the tag and skipped its baseline, and the repository of the issue got no tag. The new
+  `scripts/baseline-tag.py place` answers `cwd` only when the directory is a clone whose `origin` names the
+  repository of the issue; then the git path runs as before. In every other case (another repository, no clone, no
+  `origin`, another host) nothing is tagged or pushed locally and the local tags are not read:
+  `baseline-tag.py remote` creates the tag over REST on the commit the repository's default branch points to. A tag
+  that is already there is skipped. A failure is a `⚠ auto_tag baseline:` line, the run goes on, and the Step 5 report
+  says that no baseline tag was made. When the script gives no answer, no tag is made anywhere. Step 3.G now sets
+  `GITHUB_REPO` to the primary's repository, so Steps 3.5, 3.6 and 4 address the primary issue.
+- **`idd-issue` checks every label against the repository before it creates the issue (#439).** Step 3.A and both
+  creates of Step 3.G passed the issue type as `--label`. GitHub's default labels have no `feature`, `refactor`,
+  `docs` or `meeting`, and a label that does not exist makes the whole create fail, so on a default repository four of
+  the five types created nothing. The new `scripts/issue-labels.py resolve` answers which labels exist, by an exact
+  REST lookup of each name. A type maps to a closed list of names tried in order: `feature` to `feature` then
+  `enhancement`, `docs` to `docs` then `documentation`, the other three to their own name. When none exists, the
+  issue is created without a type label and stderr names the one that is missing; nobody is asked and no label is
+  created. A lookup that fails is reported as a failed lookup, not as a missing label. In group mode each repository
+  is asked on its own. `label_exists()` of Step 3.5 now calls the same script (`exists`), and the comment there that
+  called `bug/feature/refactor/docs` repository defaults is corrected. The `epic` label of `--bundle-mode` keeps its
+  own probe.
+- **`idd-issue --bundle-mode` runs under macOS's bash 3.2 with `set -u` (#785).** The handler expanded two arrays that
+  can be empty, the `epic` label arguments (the repository has no such label) and the extra flags of a child (the
+  first child, and every child of an unordered bundle), as `"${a[@]}"`. Bash before 4.4 reports that as an unbound
+  variable and stops. Both are now `${a[@]+"${a[@]}"}`. The `bundle-epic-create` suite cuts steps 1 and 2 out of the
+  skill and runs them under `set -u` with the bash on PATH, `/bin/bash` 3.2 and zsh; the CI job for bash 3.2 runs
+  that suite too.
 - **Review of PR #793 (#757, #756, #784).** Test code only. The take-over scenario of close-stage fails, instead of
   going on or hanging, when `init` does not reach its pause, when the lock is not free 300 s after `init` is let go,
   or when `init` does not end. The sleep gate loads the watcher of spawn-audit without `runpy`, which rewrote
@@ -1265,8 +1407,11 @@ the sixth, a decision that changes the diagnosis is written to both places, and 
   case. The read guard denies a recursive `chmod`/`chown` on the archive or a directory above it, and treats `-m` as a
   message only for git, gh, hg, jj and svn.
 - `validate-target --correct` ignores `--override-user-content` and answers "unknown" (exit 1) when the gh user cannot
-  be determined; a missing Markdown parser is exit 8 with its own refusal reason. The archive is an ignored file, so
-  `git clean -X` deletes it — documented, with relocation tracked in #407; the marker date's time zone is #406.
+  be determined; a missing Markdown parser is exit 8 with its own refusal reason. The archive is an ignored directory, so
+  `git clean -fdx` and `git clean -fdX` delete it, and so does `-x` or `-X` with a path (`git clean -fx .`); without
+  `-d` and without a path, `git clean -fx` and `-fX` keep it. Since #407 the read guard denies a `git clean` with `-x` or `-X`
+  when Claude runs it in a repository that holds the archive (a bare `git clean -fx` too: it deletes the archive when a file in the archive's directory is tracked); it cannot stop a person's own terminal. (This sentence said
+  "`git clean -X` deletes it" until #407 corrected it.) The marker date's time zone is #406.
 
 ### Fixed (verify round 5, before release)
 

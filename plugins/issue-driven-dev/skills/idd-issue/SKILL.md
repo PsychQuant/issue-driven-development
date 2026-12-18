@@ -115,7 +115,7 @@ TaskCreate(name="attach_images", description="上傳圖片到 attachments releas
 TaskCreate(name="create_milestone", description="來源為文件時自動建立 milestone 並指派(見 Step 4.5)")
 TaskCreate(name="clarity_surface", description="Step 4.6: delegate to /idd-clarify $NEW_ISSUE_NUMBER per IC clarity axis (skip in --multi-finding mode); failure → emit 'deferred' placeholder block + continue to Step 4.7 (per #135 v4 composable primitive design)")
 TaskCreate(name="linked_context_sister_sweep", description="Step 4.7: scan body draft + linked attachments + recent session conversation for sibling-concern markers (also / additionally / 另外 / 順便 / etc); if hits AskUserQuestion 3-option per canonical references/ic-r011-checkpoint.md; PATCH just-created issue body with `### Linked-Context Siblings Filed` audit trail (advisory, non-blocking, per IC_R011 #529)")
-TaskCreate(name="tag_baseline", description="Step 3.6 (#85): if config auto_tag.enabled (default on), tag idd-{N}-baseline at the commit the remote default branch points to (fetched; never the local HEAD, #628) (rollback anchor) + git push push_remote. Idempotent (tag exists → skip + note); graceful-skip on push failure (never abort). Skip when auto_tag.enabled=false.")
+TaskCreate(name="tag_baseline", description="Step 3.6 (#85): if config auto_tag.enabled (default on), tag idd-{N}-baseline at the commit the remote default branch points to (fetched; never the local HEAD, #628) (rollback anchor) + git push push_remote. The tag is made in the repository of the issue (#645): by git only when this directory is a clone whose origin is that repository, otherwise through the API with no local tag and no push. Idempotent (tag exists → skip + note); graceful-skip on push failure (never abort). Skip when auto_tag.enabled=false.")
 TaskCreate(name="report_and_stop", description="回報 issue number/URL(group 模式列全部 + cross-link),停下等使用者決定下一步")
 ```
 
@@ -301,6 +301,10 @@ fi
 - 一次性切換:用 `--target owner/repo` 或 `--target group:<label>`
 - 永久改:直接編輯 `.claude/issue-driven-dev.local.json`
 - 全部重來:刪掉 config,讓 skill 重新跑 Step 0.5.E fork detection
+
+#### H. 用 repo 的現行名稱搜尋（#683）
+
+repo 改名或轉移之後，舊名稱的 `gh issue view`、`gh issue create`、`gh issue list` 都照常運作，只有搜尋會安靜地回零筆。本 skill 會搜尋既有 issue 的地方是 multi-finding 的 Step 2a：那個區塊在搜尋之前先跑 `scripts/repo-current.py` 取現行名稱。它在 stderr 印出 `ℹ`（名稱已經改了）或 `⚠`（讀不到現行名稱）時，把那一行轉告使用者；config 不改寫。規則與其他 skill 的呼叫點列在 [config-protocol.md](../../references/config-protocol.md#after-resolution-the-repositorys-current-name-683)。
 
 ---
 
@@ -542,7 +546,7 @@ echo "  3) 全部存好後告訴我「ok」，skill 會接手 upload + 嵌入 is
 
 1. **Title** — 一句話描述問題
 2. **Type** — bug / feature / refactor / docs / meeting（`meeting` = 使用者驅動的審議 / 決策工作，不是 code change — 走專屬的 diagnose Strategy / plan skip-chain / decision→action closing，見 [`rules/sdd-integration.md`](../../rules/sdd-integration.md) 與 idd-diagnose Step 3.5）
-3. **Priority** — P0（立即）/ P1（本週）/ P2（排程）/ P3（有空再做）
+3. **Priority** — P0（立即）/ P1（本週）/ P2（排程）/ P3（有空再做）。Priority 不對應 label：Step 3 的 create 不帶 priority label。要帶時照 Step 3「Label 規則」，經 `--label` 交給 `issue-labels.py` 檢查
 4. **Description** — 問題描述（bug: 重現步驟 + expected + actual；feature: 需求 + 目的；meeting: 議題 + 待決策點）
 5. **Stakeholders（v2.32.0+，可選）** — 若需要在 issue body 中 tag 人，使用 `--mention <login>[,<login>...]` flag 或自然語言（"tag X"）。**任何 @xxx 必走 [`rules/tagging-collaborators.md`](../../rules/tagging-collaborators.md) 5 步協定**（gh api → fuzzy match → AskUserQuestion fallback → @login 不用 display name → post 前 verify）。違反 = 通知錯人，不可逆。派送時把 resolved logins 帶進 `gh-egress.sh --mention-attested <login1,login2>`（#117 unconditional mention net）；非 mention 的附帶 `@xxx` token 一律 backtick-escape。
    實作：resolution 完成後設 `MENTION_ATTESTED="login1,login2"`（無 mention 時留空 — 模板的 `${MENTION_ATTESTED:+...}` 條件式自動省略 flag）。
@@ -660,6 +664,28 @@ if new_match exists AND new_match != tentative_default:
 - **Group 模式**(`tentative_default` 或 user 選擇是 group,或 fork-aware 選了 Both) → 走 Step 3.G
 - **Bundle 模式**(任一 `--parent` / `--blocked-by` / `--bundle-mode` flag set,v2.52.0+) → 走 Step 3.B 在 Single repo 模式之上補強;與 Group 模式**互斥**(同時 set → refuse)
 
+#### Label 規則：建立前每個 label 都先對 repo 檢查（#439）
+
+`gh issue create --label X` 與 gh-egress 的 REST 寫入，遇到 repo 裡不存在的 label 都會拒絕整個 create，issue 不會建立。GitHub 的預設 label 有 `bug`、`enhancement`、`documentation`，沒有 `feature`、`refactor`、`docs`、`meeting`。所以 3.A 與 3.G 的每一個 create 都先跑 `scripts/issue-labels.py resolve`，只帶它印出來的 label。
+
+Type 對應的 label 名稱是封閉列舉，只有這五列，不得依性質相似類推別的名稱。每一列由左到右試，帶第一個存在的：
+
+| Type | 依序試的 label |
+|------|----------------|
+| bug | `bug` |
+| feature | `feature`、`enhancement` |
+| refactor | `refactor` |
+| docs | `docs`、`documentation` |
+| meeting | `meeting` |
+
+- 一列的名稱都不存在：這張 issue 不帶 type label，照常建立。`issue-labels.py` 在 stderr 印一行 `⚠ labels: …`，寫出少了哪個 label。不問人，也不自動建立 label。
+- 查詢失敗（網路、權限、rate limit）不算「不存在」：那個 label 不帶，stderr 那一行寫的是查詢失敗。
+- Type 以外要帶的 label（`P0`–`P3`、自訂的）加 `--label <名稱>` 交給同一個指令，存在才帶。
+- `issue-labels.py` 本身跑不起來：不帶任何 label，照常建立，stderr 印 `⚠ labels could not be checked`。
+- Step 5 的報告列出實際帶上的 label；有 label 沒帶上時，把那幾行 `⚠ labels` 的內容寫進報告。
+- group 模式的每個 repo 各查一次：primary 與每個 tracking repo 的 label 不一定相同。
+- `--bundle-mode` 的 `epic` label 用它自己的檢查（3.B），不走這裡。
+
 #### 3.A — Single repo creation
 
 兩段放在同一次 Bash 呼叫裡跑：先組 body，再建立。shell 變數不會留到下一次工具呼叫（#414）。
@@ -696,13 +722,24 @@ EOF
 # tagged `idd--baseline`. Reset first, so a number left over from an earlier step cannot survive a failure.
 # Messages go to stderr: bundle mode captures this block's stdout (CHILD_NUM=$(…), #359).
 NUMBER=""; NEW_ISSUE_NUMBER=""
+# #439: every label is checked against the repository before the create (「Label 規則」above). `resolve` prints the
+# labels that exist, one per line, and says on stderr which ones it left out; a missing label never fails the create.
+LABEL_ARGS=()
+if LABELS=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-labels.py" resolve --repo "$GITHUB_REPO" --type "$TYPE"); then :; else
+  echo "⚠ labels could not be checked (issue-labels.py exit $?) — creating the issue without labels" >&2; LABELS=""
+fi
+while IFS= read -r LABEL_LINE; do
+  [ -z "$LABEL_LINE" ] || LABEL_ARGS+=(--label "$LABEL_LINE")
+done <<LABELS_EOF
+$LABELS
+LABELS_EOF
 # `if`: under `set -e` a failing capture would end the shell before CREATE_RC is read, and the warning below is lost
 if URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create \
   --repo "$GITHUB_REPO" \
   --title "$TITLE" \
   --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"} \
   --body "$BODY" \
-  --label "$TYPE"); then CREATE_RC=0; else CREATE_RC=$?; fi
+  ${LABEL_ARGS[@]+"${LABEL_ARGS[@]}"}); then CREATE_RC=0; else CREATE_RC=$?; fi
 URL="${URL%$'\r'}"   # a CR from a CRLF-printing gh would make the number non-numeric
 # only the one line `https://github.com/<this repository>/issues/<number>` is a created issue; GitHub compares the
 # repository name without regard to case, and everything after the prefix must be the number and nothing else
@@ -747,7 +784,8 @@ printf '%s\n' "$NUMBER"   # the one line on stdout: bundle mode takes the number
 if grep -qv '^>' "$DISC_QUOTE_FILE"; then echo "✗ provenance quote has a line without the leading > — not filing" >&2; exit 1; fi
 # PROVENANCE_SOURCE_LINE = reference 格式裡以「> Source:」開頭的那一行
 BODY="$(
-  printf '## Provenance\n\n%s\n\n原文（opening post，verbatim blockquote）：\n\n' "$PROVENANCE_SOURCE_LINE"
+  # the label line is part of the quote (no blank line after it), so /idd-edit --correct protects the post (#410)
+  printf '## Provenance\n\n%s\n\n> **原文（opening post，逐字）**：\n' "$PROVENANCE_SOURCE_LINE"
   cat "$DISC_QUOTE_FILE"
   printf '\n'
   cat <<'EOF'
@@ -952,6 +990,7 @@ fi
 # `epic` 不是 repo 預設 label:先驗存在才帶(#142 Safeguard 2 的 exact-match probe。Step 3.5 的 label_exists
 # 已改成 REST 精確查詢(#411),這裡仍是舊的 --search 寫法)。不存在就不帶 label 建 epic 並明講 — `create --label <不存在>` 會整個失敗,
 # 也不 blind add(#356)。要這個 label → 走 Step 3.5 的 auto-create(Safeguard 1)後再 add。
+# 空陣列一律寫成 ${a[@]+"${a[@]}"}:macOS 內建的 bash 3.2 在 `set -u` 下把空陣列的 "${a[@]}" 當成未設定的變數(#785)。
 EPIC_LABEL_ARGS=()
 if gh label list --repo "$GITHUB_REPO" --search "epic" --json name --jq '.[].name' | grep -qx "epic"; then
   EPIC_LABEL_ARGS=(--label "epic")
@@ -961,7 +1000,7 @@ fi
 EPIC_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create --repo "$GITHUB_REPO" \
   --title "$EPIC_TITLE" \
   --body "Epic for ${#ITEMS[@]}-item bundle (${BUNDLE_MODE})\n\n## Children\n" \
-  "${EPIC_LABEL_ARGS[@]}" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"})
+  ${EPIC_LABEL_ARGS[@]+"${EPIC_LABEL_ARGS[@]}"} --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"})
 # 編號取自 create 印出的 issue URL。`… | basename` 拿不到:basename 不讀 stdin,EPIC_NUM 會是空字串,
 # 之後每個 child 的 --parent 都落空(#356)。
 EPIC_NUM=$(basename "$EPIC_URL")
@@ -982,7 +1021,7 @@ for ITEM in "${ITEMS[@]}"; do
 
   # 遞迴呼叫 idd-issue 邏輯(內部 reuse 3.A + 上面的 --parent / --blocked-by handler)
   # 每個 child 先以自己的 --blocked-by 重跑 Pre-flight 的 Gate 3(blocked-by-gate 那一段),再建 child、跑 handler
-  CHILD_NUM=$(create_child_with_parent "$ITEM" "$EPIC_NUM" "${EXTRA_FLAGS[@]}")
+  CHILD_NUM=$(create_child_with_parent "$ITEM" "$EPIC_NUM" ${EXTRA_FLAGS[@]+"${EXTRA_FLAGS[@]}"})
   PREV_CHILD="$CHILD_NUM"
 done
 ```
@@ -1024,12 +1063,26 @@ group = {
 **建立順序**:
 
 ```bash
+# #439: 每個 repo 各查一次 label(「Label 規則」)。repo_labels <repo> 把該 repo 裡存在的 label 放進 LABEL_ARGS。
+repo_labels() {
+  LABEL_ARGS=()
+  if LABELS=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-labels.py" resolve --repo "${1}" --type "$TYPE"); then :; else
+    echo "⚠ labels could not be checked for ${1} (issue-labels.py exit $?) — creating the issue without labels" >&2; LABELS=""
+  fi
+  while IFS= read -r LABEL_LINE; do
+    [ -z "$LABEL_LINE" ] || LABEL_ARGS+=(--label "$LABEL_LINE")
+  done <<LABELS_EOF
+$LABELS
+LABELS_EOF
+}
+
 # 1. 在 primary repo 建 issue,用完整 body
+repo_labels "$PRIMARY_REPO"
 PRIMARY_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create \
   --repo $PRIMARY_REPO \
   --title "$TITLE" \
   --body "$FULL_BODY" \
-  --label "$TYPE" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}); PRIMARY_RC=$?
+  ${LABEL_ARGS[@]+"${LABEL_ARGS[@]}"} --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}); PRIMARY_RC=$?
 PRIMARY_URL="${PRIMARY_URL%$'\r'}"   # a CR from a CRLF-printing gh would make the number non-numeric
 PRIMARY_NUM="${PRIMARY_URL##*/}"
 case "$PRIMARY_NUM" in ''|0*|*[!0-9]*) PRIMARY_NUM="" ;; esac
@@ -1047,7 +1100,7 @@ if [ "$PRIMARY_RC" -ne 0 ] || [ -z "$PRIMARY_NUM" ]; then
   echo "  stopping: no tracking issue is created and no cross-link comment is posted" >&2
   exit 1
 fi
-NUMBER="$PRIMARY_NUM"   # group mode 之後的步驟（Step 3.5 / 3.6 / 4）用 $NUMBER 指 primary issue
+NUMBER="$PRIMARY_NUM"; GITHUB_REPO="$PRIMARY_REPO"   # group mode 之後的步驟（Step 3.5 / 3.6 / 4）用 $NUMBER 與 $GITHUB_REPO 指 primary issue 與它的 repo（#645）
 
 # 2. 在每個 tracking repo 建追蹤 issue
 TRACKING_REFS=()
@@ -1062,11 +1115,12 @@ ${FULL_BODY}"
 > ${ONE_LINE_SUMMARY}"
   fi
 
+  repo_labels "$TRACKING_REPO"
   TRACKING_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create \
     --repo $TRACKING_REPO \
     --title "$TITLE" \
     --body "$TRACKING_BODY" \
-    --label "$TYPE" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"})
+    ${LABEL_ARGS[@]+"${LABEL_ARGS[@]}"} --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"})
   TRACKING_NUM=$(basename "$TRACKING_URL")
   TRACKING_REFS+=("${TRACKING_REPO}#${TRACKING_NUM}")
 done
@@ -1155,20 +1209,14 @@ AskUserQuestion:
 
 ```bash
 label_exists() { # ${1}=name → 0 exists · 1 missing · 2 lookup failed — exact REST lookup (#411)
-  # Not `gh label list --search`: that is a best-match search capped at 30 results (an existing label can be
-  # absent from it), it is GraphQL (blocked in cloud sessions), and `grep -qx` read the name as a pattern.
-  # GitHub matches label names ignoring case, as `gh issue edit --add-label` does.
-  # `.`/`..` as the name or as a `/`-separated part: `labels/.` resolves to the list endpoint, and a proxy that
-  # decodes %2F normalises `./bug` (and an empty part: `/bug`, `bug/`) to `bug` — all would answer "exists"
-  case "/${1}/" in *//*|*/./*|*/../*) return 1 ;; esac
-  local enc err
-  enc=$(printf '%s' "${1}" | jq -sRr @uri) || return 2
-  err=$(gh api "repos/$GITHUB_REPO/labels/$enc" --silent 2>&1) && return 0
-  case "$err" in *"HTTP 404"*) return 1 ;; esac
-  printf '⚠ label lookup for %s failed: %s\n' "${1}" "$err" >&2   # auth / rate limit / network — not "missing"
-  return 2
+  # The lookup itself is scripts/issue-labels.py (#439), the one place that asks whether a label exists:
+  # `GET repos/<repo>/labels/<name>`, not `gh label list --search` (a best-match search capped at 30 results,
+  # GraphQL, and `grep -qx` read the name as a pattern). GitHub matches label names ignoring case. A name that is
+  # `.`/`..`, or has such a part or an empty part between slashes, is never looked up: `labels/.` is the list endpoint.
+  python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-labels.py" exists --repo "$GITHUB_REPO" -- "${1}"
 }
-# 只對非 default-set label 跑（discussion / epic / custom）；bug/feature/refactor/docs 是 repo 預設，跳過。
+# 這一段給 create 之後才加的 label（discussion / custom）。Type 的 label 在 create 之前就查過了（Step 3「Label 規則」，#439）：
+# GitHub 的預設 label 只有 bug / enhancement / documentation 等九個，feature / refactor / docs / meeting 都不在裡面。
 if label_exists "$LABEL_NAME"; then
   gh issue edit "$NUMBER" --repo "$GITHUB_REPO" --add-label "$LABEL_NAME"   # verified-exist → 安全 add
 else
@@ -1215,17 +1263,26 @@ AskUserQuestion:
 
 ### Step 3.6: Baseline auto-tag（rollback anchor，v2.94.0+，#85）
 
-Issue 建立成功、拿到 Step 3.A 驗證過的 `$NUMBER` 之後，`tag_baseline` step 在當前 repo 打一個 **rollback baseline** tag，標記「issue 開案當下**遠端**預設分支所指的 commit」（#628：不是本機的 HEAD），方便日後一秒切回開工前的乾淨狀態（`git checkout idd-{N}-baseline`），不用記 commit hash。
+Issue 建立成功、拿到 Step 3.A 驗證過的 `$NUMBER` 之後，`tag_baseline` step 在 **issue 所在的 repo**（`$GITHUB_REPO`）打一個 **rollback baseline** tag，標記「issue 開案當下**遠端**預設分支所指的 commit」（#628：不是本機的 HEAD），方便日後一秒切回開工前的乾淨狀態（`git checkout idd-{N}-baseline`），不用記 commit hash。
 
 `$NUMBER` 是哪一張 issue，依 Step 3 的建立模式而定（#438）：
 
 | 模式 | `$NUMBER` |
 |------|-----------|
 | Single repo（3.A） | 剛建好的那張 issue |
-| Group（3.G） | **primary** issue —— 3.G 在 primary 建成後設 `NUMBER="$PRIMARY_NUM"`。tracking issue 只是指向 primary 的指標，不另外打 tag |
+| Group（3.G） | **primary** issue —— 3.G 在 primary 建成後設 `NUMBER="$PRIMARY_NUM"` 與 `GITHUB_REPO="$PRIMARY_REPO"`，所以 tag 打在 primary 的 repo（#645）。tracking issue 只是指向 primary 的指標，不另外打 tag |
 | Bundle（3.B） | 編號擷取的問題另由 #356 追蹤，本表不定義 |
 
 Group mode 的 primary 沒建成時 3.G 已經停下，不會走到這一步。
+
+**tag 打在哪裡（#645）** — `--target` 或 group 會讓 issue 所在的 repo 與目前所在的 clone 不是同一個。`scripts/baseline-tag.py place` 回答是哪一種。只有這兩種，不得依性質相似類推第三種：
+
+| `place` 的回答 | 條件 | 做法 |
+|------|------|------|
+| `cwd` | 目前的目錄在 git work tree 裡，而且 remote `origin` 寫的 URL 指向 `$GITHUB_REPO`（不分大小寫、有沒有 `.git` 都算） | 照下面的 git 流程：fetch、`git tag`、`git push "$PUSH_REMOTE"` |
+| `api` | 其餘全部：目錄不在 git work tree 裡、沒有 `origin` 或它沒有 URL、URL 不是 GitHub repo 的寫法、URL 指向別的 repo 或別的 host | 不在這個目錄建 tag，也不 push。`scripts/baseline-tag.py remote` 用 REST API 在 `$GITHUB_REPO` 遠端預設 branch 目前指向的 commit 上建立 tag |
+
+`api` 這一種不看目前 clone 裡有沒有同名的 tag：那是另一個 repo 的 tag。tag 已經在 `$GITHUB_REPO` 上時照樣略過（idempotent）。`place` 沒有回答（script 跑不起來）時不打 tag、印警告，不退回在目前的目錄打。
 
 **Config gate（預設 on，可 opt-out）** — 讀 walked-up config 的 `auto_tag`（schema 見 [`references/config-protocol.md`](../../references/config-protocol.md#auto_tag-field)）：
 
@@ -1244,10 +1301,22 @@ TAG="${BASELINE_FMT/\{N\}/${NUMBER:-}}"                   # idd-{N}-baseline →
 # that keeps its number in another variable) would tag `idd--baseline`, and the idempotent check below would
 # then hide every later failure as "already exists". Checked before anything is asked of GitHub.
 case "${NUMBER:-}" in ''|0*|*[!0-9]*) BASELINE_SKIP="no valid issue number ('${NUMBER:-}')" ;; *) BASELINE_SKIP="" ;; esac
-[ -n "$BASELINE_SKIP" ] || DEFAULT_BRANCH=$(gh repo view "$GITHUB_REPO" --json defaultBranchRef -q .defaultBranchRef.name)
+# #645: the tag belongs to the repository of the issue. `place` prints `cwd` only when this directory is a clone
+# whose origin is $GITHUB_REPO; `api` in every other case. No answer (the script could not run) → no tag at all.
+BASELINE_PLACE=""
+[ -n "$BASELINE_SKIP" ] || BASELINE_PLACE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/baseline-tag.py" place --repo "$GITHUB_REPO") || BASELINE_PLACE=""
+[ "$BASELINE_PLACE" != cwd ] || DEFAULT_BRANCH=$(gh repo view "$GITHUB_REPO" --json defaultBranchRef -q .defaultBranchRef.name)
 
 if [ -n "$BASELINE_SKIP" ]; then
     echo "⚠ auto_tag baseline: $BASELINE_SKIP — graceful-skip, not tagging"
+elif [ "$BASELINE_PLACE" = api ]; then
+    # Another repository than this clone's (or no clone here): no `git tag`, no `git push`, and the tags of this
+    # directory are not looked at. The script prints what it did; its failure is a warning, never an abort.
+    if python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/baseline-tag.py" remote --repo "$GITHUB_REPO" --tag "$TAG" 2>&1; then :; else
+        echo "⚠ auto_tag baseline: could not tag $TAG in $GITHUB_REPO through the API — no baseline tag (graceful-skip, continuing)"
+    fi
+elif [ "$BASELINE_PLACE" != cwd ]; then
+    echo "⚠ auto_tag baseline: could not tell whether this directory is a clone of $GITHUB_REPO — no baseline tag (graceful-skip, continuing)"
 # idempotent: a tag that already exists is skipped (re-running idd-issue never re-tags)
 elif git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
     echo "→ $TAG already exists — skip (idempotent)"
@@ -1278,7 +1347,7 @@ fi
 
 **為什麼打在遠端的 commit，不打在本機 HEAD（#628）**：`git push <remote> <tag>` 會把 tag 指向的 commit 和它所有的祖先一起上傳。本機預設分支領先遠端時（有還沒推送的 commit），把 tag 打在本機 HEAD 再推，等於開一張 issue 就把那些 commit 公開。所以先 fetch，tag 打在 `refs/remotes/<push_remote>/<default>`：推送這個 tag 不會帶上任何遠端還沒有的 commit。這也是 skill-best-practices Practice 8 把 baseline tag 列為「做完回報、不必先問」的前提。本機領先時，輸出會多一行說明 baseline 不含本機多出來的 commit；fetch 失敗（離線、remote 沒有這個分支）就不打 tag，不退回本機 HEAD。
 
-**鐵律 — graceful-skip，never abort**：tag 或 push 失敗（fork 無 push 權限、remote reject、default-branch 解析失敗等）**只 warn，絕不 abort** `idd-issue`（per IDD warn-continue pattern）。tag 是便利 checkpoint，不是 issue 建立的成敗條件。fork-aware：tag 打在當前 cwd 的 repo（Step 0.5 解析結果），push 到 `push_remote`（預設 `origin`）。intermediate step（diagnose / plan / implement）不 tag；phase-level tag 留手動。
+**鐵律 — graceful-skip，never abort**：tag 或 push 失敗（fork 無 push 權限、remote reject、default-branch 解析失敗等）**只 warn，絕不 abort** `idd-issue`（per IDD warn-continue pattern）。tag 是便利 checkpoint，不是 issue 建立的成敗條件。tag 打在 issue 所在的 repo（上表，#645）：`cwd` 那一種 push 到 `push_remote`（預設 `origin`），`api` 那一種不 push。沒有打成 baseline tag 時（輸出有 `⚠ auto_tag baseline:` 開頭的行），Step 5 的報告寫明沒有打 baseline tag 與原因。intermediate step（diagnose / plan / implement）不 tag；phase-level tag 留手動。
 
 ### Step 4: 附加所有原始素材（鐵律：預設全保留）
 
@@ -1530,8 +1599,9 @@ options:
 
 ### Step 5: 回報並停止
 
-輸出：issue number、URL、labels、type。
+輸出：issue number、URL、labels、type。labels 寫實際帶上的那幾個；create 時有 label 沒帶上（Step 3 的輸出有 `⚠ labels` 開頭的行），把原因一併寫出（#439）。
 如果有 milestone：輸出 milestone name、URL、issue count。
+baseline tag：Step 3.6 的輸出有 `⚠ auto_tag baseline:` 開頭的行時，寫明這張 issue 沒有打 baseline tag，並附上那一行的原因（#645）。
 
 **#142 Safeguard 3 — label cache-sync hint（只在 Step 3.5 真的新建 label 時，即 `FRESH_LABEL_CREATED=1`；既有 label reuse 不印）**：
 
@@ -1725,6 +1795,8 @@ These anchors do not eliminate LLM variance — they reduce it for the typical c
 NOUN_PHRASES=$(extract_keywords "$finding")  # e.g. "schultz scale 12 items environmental"
 
 # Search candidate issues
+# #683: under a name the repository no longer has (renamed, transferred) a search answers zero results, no error
+CUR=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/repo-current.py" --repo "$GITHUB_REPO") && [ -n "$CUR" ] && GITHUB_REPO="$CUR"
 gh issue list --repo "$GITHUB_REPO" --state open \
   --search "$NOUN_PHRASES" --limit 30 --json number,title,body
 ```

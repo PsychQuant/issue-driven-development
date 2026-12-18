@@ -9,6 +9,9 @@
 #   - `grep -qx "$1"` reads the name as a pattern, so `[RFC]` or `-wip` never match.
 # It also ran against `$REPO`, which Step 2.6 sets to the bare repo name.
 #
+# Since #439 the function is one line that calls scripts/issue-labels.py `exists`, the one place
+# that looks a label up; what is run here is still the function as SKILL.md has it.
+#
 # The function is RUN out of SKILL.md against a stub `gh` whose `label list`
 # returns nothing (as the search did for P0) and whose REST label endpoint knows the
 # repo's labels. A control runs the old function against the same stub and must get
@@ -51,7 +54,7 @@ STUB
 chmod +x "$TMP/bin/gh"
 export GH_LOG="$TMP/gh.log"
 probe() { # $1 function source, $2 label → stderr on stdout; returns the function's code
-  PATH="$TMP/bin:$PATH" GITHUB_REPO=o/r REPO=r bash -c "$1"$'\n''label_exists "$0"' "$2" 2>&1
+  PATH="$TMP/bin:$PATH" CLAUDE_PLUGIN_ROOT="$PLUGIN" GITHUB_REPO=o/r REPO=r bash -c "$1"$'\n''label_exists "$0"' "$2" 2>&1
 }
 
 for l in P0 "good first issue" "[RFC]" "-wip" "Bug"; do

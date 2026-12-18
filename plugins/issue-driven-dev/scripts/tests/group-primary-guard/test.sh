@@ -80,6 +80,9 @@ fi
 exit 0
 STUB
 
+# 3.G resolves each repository's labels through scripts/issue-labels.py (#439); here a stub that answers with the type
+printf '%s\n' 'import sys' 'a = sys.argv' 'print(a[a.index("--type") + 1] if "--type" in a else "")' > "$PLUGIN/scripts/issue-labels.py"
+
 run_block() { # $1 = STUB_PRIMARY mode → sets RC; writes $CALLS, $OUT, $ERR
   CALLS="$TROOT/calls-$1.log"; OUT="$TROOT/out-$1.txt"; ERR="$TROOT/err-$1.txt"
   : > "$CALLS"

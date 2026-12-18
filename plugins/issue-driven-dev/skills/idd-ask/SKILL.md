@@ -51,11 +51,13 @@ TaskCreate(name="compose_answer", description="blockquote 原問題、逐項引�
 
 ## Step 2: 搜尋、合併，再讀全文
 
-Issues 沿用 **`idd-find` 的 search backend** 契約（[Step 2](../idd-find/SKILL.md)：`gh search issues` relevance 主路徑、`gh issue list --search` fallback、`--state all` 全語料），不複製另一套 backend。`--corpus discussions` 才略過 issue 檢索。
+Issues 沿用 **`idd-find` 的 search backend** 契約（[Step 2](../idd-find/SKILL.md)：`gh search issues` relevance 主路徑、`gh issue list --search` fallback、`--state all` 全語料），不複製另一套 backend；搜尋前取 repo 現行名稱的那一行（`scripts/repo-current.py`，#683）也一併沿用。`--corpus discussions` 才略過 issue 檢索。
 
 Discussions 使用 [discussion-capture 的 Reader 與引用契約](../../references/discussion-capture.md#reader-與引用)：
 
 ```bash
+# #683: under a name the repository no longer has (renamed, transferred) a search answers zero results, no error
+CUR=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/repo-current.py" --repo "$GITHUB_REPO") && [ -n "$CUR" ] && GITHUB_REPO="$CUR"
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-discussions-read.py" search \
   --repo "$GITHUB_REPO" --query "$QUERY" --limit "$LIMIT"
 ```

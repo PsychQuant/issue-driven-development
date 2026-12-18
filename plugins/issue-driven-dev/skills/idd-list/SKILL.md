@@ -85,6 +85,9 @@ TaskCreate(name="audit_closes_marker", description="Step 4 (v2.75.2+, #151; 分�
 # So the sort must happen server-side too. `--search "sort:updated-desc"` makes
 # GitHub order before it truncates; the local sort below is then a no-op that
 # keeps the contract explicit.
+#
+# #683: under a name the repository no longer has (renamed, transferred) a search answers zero results, no error
+CUR=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/repo-current.py" --repo "$GITHUB_REPO") && [ -n "$CUR" ] && GITHUB_REPO="$CUR"
 gh issue list \
     --repo "$GITHUB_REPO" \
     --state "$STATE" \
@@ -147,7 +150,7 @@ PRS_JSON=$(gh pr list \
 1. **Probe**：`hasDiscussionsEnabled` query — `false` → 印一行 `(discussions disabled on this repo — skip)` 繼續；query 失敗（GraphQL schema 漂移 / 網路）→ 同樣降級為一行 skip note，**絕不 abort idd-list**
 2. **Fetch**：open discussions（first 50，UPDATED_AT desc；欄位：number / title / url / updatedAt / answerChosenAt / category.name / author.login）
 3. **Filter**：`category.name ∈ {"Q&A","Ideas"}` **且** `answerChosenAt == null`（已答 = 已解決，不 actionable — 留言情緒判讀明文不做）
-4. **Dedup**：對每個候選跑 `gh issue list --state all --search "<url>"` — 任何既有 issue（open 或 closed）引用該 URL → 剔除（已橋接）
+4. **Dedup**：對每個候選跑 `gh issue list --state all --search "<url>"`（`--repo` 用 Step 2 取得的現行名稱，#683）— 任何既有 issue（open 或 closed）引用該 URL → 剔除（已橋接）
 5. **Render**：issues 表格之後加 `Discussions (actionable)` 區塊，每列含 title / category / updated + suggested next `→ /idd-issue --from-discussion <url>`；footer 統計加 discussions 計數。**零 actionable → 一行 note（不沉默）**：`(discussions: 0 actionable of N open)`
 
 **鐵律（no-auto-file）**：本 step **絕不自動建 issue** — surface + 人判斷。機械式對每個「問題貌」Discussion 建案會製造開了就關的 noise（reference 檔 constraint 1 的動機案例）。

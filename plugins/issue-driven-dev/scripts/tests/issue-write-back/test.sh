@@ -200,4 +200,28 @@ _更正於 後來的討論：仍需補上 migration 測試_
 eval "$PIPE"
 assert_grep "a residue line that only starts like the visible line stays" "仍需補上 migration 測試" "$RESIDUE_CONTENT"
 
+# the English label (#531) is skipped the same way
+DIAG_BODY='### Residue
+(none)
+
+_Corrected 2026-11-03: no residue_
+<!-- idd:edit mode="correct" backup-id="comment-1-20261103T000000Z" date="2026-11-03" -->
+'
+eval "$PIPE"
+assert_eq "an English visible line and the marker are not residue" "(none)" "$RESIDUE_CONTENT"
+DIAG_BODY='### Residue
+real residue
+
+_Corrected 2026-11-03_
+'
+eval "$PIPE"
+assert_eq "real residue stays next to a dated English line" "real residue" "$RESIDUE_CONTENT"
+DIAG_BODY='### Residue
+(none)
+_Corrected later: the migration test is still missing_
+'
+eval "$PIPE"
+assert_grep "a residue line that only starts like the English line stays" "the migration test is still missing" "$RESIDUE_CONTENT"
+assert_output_grep "the rule names both labels" "_Corrected YYYY-MM-DD: <note>_" "$PLUGIN/rules/issue-write-back.md"
+
 print_summary "issue-write-back"

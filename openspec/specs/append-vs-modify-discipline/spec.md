@@ -265,7 +265,7 @@ code:
 ---
 ### Requirement: verbatim-preserve SHALL cover only original-source quotations and third-party content
 
-The `verbatim-preserve` category SHALL cover exactly two kinds of content: (1) blockquote runs that quote original source text, identified by a line within the run containing one of exactly three labels — `Original text`, `**Original**` (the decision template) or `**Point ` (the reply template's quotation of a reviewer), and (2) comments and issue bodies authored by anyone other than `OWNER`, a bot, or the authenticated `gh` user. A bot's comment is outside `verbatim-preserve`, but it is still a third party's words, so `in-place-correction` SHALL NOT rewrite it. Issue-body prose in an issue opened by the authenticated `gh` user — interpretation paragraphs, Expected, Actual, Impact, including text an IDD skill wrote there — SHALL NOT be `verbatim-preserve`; it SHALL be correctable through `in-place-correction`. For `in-place-correction` a narrower rule applies on top of (2): only content by the authenticated `gh` user is correctable, so an issue body opened by anyone else — the OWNER's included when someone else runs it — is not. Attributing a whole issue body to the person who opened it is an approximation, accepted by the user on 2026-10-17: text a maintainer or an IDD skill later wrote into someone else's issue body is not correctable in place (it is answered with `/idd-comment --type correction`), and text a collaborator wrote into the user's own issue body is.
+The `verbatim-preserve` category SHALL cover exactly two kinds of content: (1) blockquote runs that quote original source text, identified by a line within the run containing one of exactly seven labels — `Original text`, `**Original` (the decision template's `**Original**` and every bold label that starts with Original), `**Point ` (the reply template's quotation of a reviewer), `**原始`, `**原文`, `(verbatim)` or `（逐字）`; the list is closed and SHALL NOT be extended by analogy, and a label outside the run does not count — and (2) comments and issue bodies authored by anyone other than `OWNER`, a bot, or the authenticated `gh` user. A bot's comment is outside `verbatim-preserve`, but it is still a third party's words, so `in-place-correction` SHALL NOT rewrite it. Issue-body prose in an issue opened by the authenticated `gh` user — interpretation paragraphs, Expected, Actual, Impact, including text an IDD skill wrote there — SHALL NOT be `verbatim-preserve`; it SHALL be correctable through `in-place-correction`. For `in-place-correction` a narrower rule applies on top of (2): only content by the authenticated `gh` user is correctable, so an issue body opened by anyone else — the OWNER's included when someone else runs it — is not. Attributing a whole issue body to the person who opened it is an approximation, accepted by the user on 2026-10-17: text a maintainer or an IDD skill later wrote into someone else's issue body is not correctable in place (it is answered with `/idd-comment --type correction`), and text a collaborator wrote into the user's own issue body is.
 
 #### Scenario: Interpretation paragraph is correctable
 
@@ -277,12 +277,32 @@ The `verbatim-preserve` category SHALL cover exactly two kinds of content: (1) b
 - **WHEN** a replacement for `## Problem` alters the `Original text` blockquote
 - **THEN** the correction SHALL be refused as `verbatim-preserve`
 
+##### Example: the seven verbatim labels
+
+Each row is a blockquote run in a section the invoking user wrote; the correction drops the run.
+
+| A line of the run holds | The run is `verbatim-preserve` | The correction |
+| --- | --- | --- |
+| `**Original text**:` | yes | refused |
+| `**Original**:` | yes | refused |
+| `**Original observation**:` | yes | refused |
+| `**Point 1**（review）：` | yes | refused |
+| `**原始需求（逐字）**：` | yes | refused |
+| `**原文（使用者回饋）**：` | yes | refused |
+| `**User clarification (verbatim)**:` | yes | refused |
+| `使用者的話（逐字）：` | yes | refused |
+| `**Quoted residue**:` | no | accepted |
+| `copied verbatim from the log:` | no | accepted |
+| `原文如下：` | no | accepted |
+
+
 <!-- @trace
-source: idd-edit-in-place-correction
-updated: 2026-10-20
+source: idd-410-fix1
+updated: 2026-12-18
 code:
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/README.md
+  - plugins/issue-driven-dev/rules/append-vs-modify.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/in-place-correction/test.sh
 -->
 
 ---
@@ -299,3 +319,64 @@ The `in-place-correction` category SHALL cover replacing content that is wrong, 
 
 - **WHEN** a skill other than `idd-edit` replaces published comment text to fix an error without invoking `/idd-edit --correct`
 - **THEN** the action SHALL be refused at skill review time as an undeclared or misdeclared modify-action
+
+---
+### Requirement: idd-edit --append SHALL add to an issue body above Current Status
+
+`/idd-edit` SHALL accept the target `issue:<N>` (the issue body) with exactly two modes, `--correct` and `--append`; with `--replace` or `--prepend-note` `run-start` SHALL exit 2 and name the two modes. This list of two SHALL NOT be extended by analogy. A target written `#N` SHALL keep meaning a comment of issue N.
+
+For `issue:<N> --append` the helper SHALL insert the new text immediately above the Current Status block: above the top-level ATX heading whose line is `## Current Status`, and above a thematic break written `---` that stands right above that heading with only blank lines between. When the body has no such heading the text SHALL go at the end. The inserted text SHALL be a section of its own: the line `## Edit <YYYY-MM-DD>` (local date), a blank line, `**Edit <YYYY-MM-DD>**: <reason>`, a blank line, the text, a blank line, and the marker `<!-- idd:edit mode="append" target="issue-body" date="<YYYY-MM-DD>" -->`; with `--override-user-content` the override marker follows after a blank line. No line of the body SHALL be dropped: the section goes in after the blank lines that stand above the Current Status block (or at the end of a body that has none), so the new body is the old one with the section put in at one place. A blank line SHALL be added before the section only when the line above it is not blank, and one blank line SHALL follow the section when something stands below it. Every byte the body held before SHALL be kept, above and below the section, with its line endings; in a body that uses CRLF the section SHALL use CRLF.
+
+The run SHALL be the one comments get: the author gate, a backup (named `issue-<N>-body-<unix time>.md` in the backup directory), the preview and diff, the confirmation, the egress checks, the re-read before the write and the read-back after it.
+
+`prepare` SHALL refuse with `REASON=protected`, writing nothing, in these five cases and no others: (1) a line of the text begins with `## Current Status` or `### Clarity Surface`; (2) the text holds HTML, in a block or inline, other than a whole-line IDD marker — `idd-update` does not rebuild a body that has HTML above Current Status; (3) with the section inserted, a line below it would parse differently than before (code or HTML block, heading, thematic break), the Current Status heading would not be the same single heading, or a marker of the section would not be its own HTML block; (4) the body has more than one top-level `## Current Status` heading; (5) the body has a carriage return that is not part of CRLF.
+
+#### Scenario: A measurement is added to an issue that has a Clarity Surface table
+
+- **GIVEN** an issue body the user opened, whose `### Clarity Surface` table is followed by `---` and `## Current Status`
+- **WHEN** the user confirms `/idd-edit issue:<N> --append --body-file <file> --reason "add the measurement"`
+- **THEN** the body holds, in this order, the Clarity Surface table, `## Edit <date>`, the reason line, the text, the marker, `---` and `## Current Status`
+- **AND** the block idd-clarify reads ends before `## Edit <date>`
+- **AND** a later rebuild of Current Status by idd-update keeps the text
+
+##### Example: --append on an issue body
+
+| Body before | Text to append | Result |
+| --- | --- | --- |
+| Problem, Clarity Surface table, `---`, `## Current Status` | one Markdown paragraph | written above the `---`; everything else byte for byte the same |
+| the same body after one append | a second paragraph | written below the first section, above the `---` |
+| `## Problem` only, no Current Status | one paragraph | written at the end; the marker is the last line |
+| a CRLF body with `---` and `## Current Status` | one paragraph | written with CRLF; old lines keep CRLF |
+| any | a line `## Current Status` | `REASON=protected` |
+| any | a line `### Clarity Surface` | `REASON=protected` |
+| body with a Current Status block | text that leaves a code fence open | `REASON=protected` |
+| any | text with `<details>…</details>` | `REASON=protected`, the message names idd-update |
+| a body with two `## Current Status` headings | one paragraph | `REASON=protected` |
+| an issue opened by someone else, no override | one paragraph | `REASON=R5` |
+
+| Invocation | run-start |
+| --- | --- |
+| `issue:<N> --append …` | prints `TARGET=issue:<N>` |
+| `issue:<N> --replace --scope whole-comment …` | exit 2, names `--correct or --append` |
+| `issue:<N> --replace --section '## Problem' …` | exit 2 |
+| `issue:<N> --prepend-note …` | exit 2 |
+| `#N --last --append …` | the target is the last comment of issue N |
+
+##### Example: no line of the body is dropped
+
+| Body before | New body |
+| --- | --- |
+| `## Problem`, `x`, three blank lines, `---`, `## Current Status` … | begins with `## Problem`, `x`, the three blank lines, then `## Edit <date>`; ends with the old text from `---` on |
+| `## Problem`, `x`, two blank lines, no Current Status | begins with the whole old body, blank lines included, then `## Edit <date>` |
+| Problem, Clarity Surface table, one blank line, `---`, `## Current Status` | begins with the old text up to the `---`, then `## Edit <date>`; ends with the old text from `---` on |
+
+<!-- @trace
+source: idd-347-fix1
+updated: 2026-12-18
+code:
+  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/in-place-correction/test.sh
+  - plugins/issue-driven-dev/scripts/tests/edit-run/test.sh
+-->
