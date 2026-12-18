@@ -183,6 +183,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`idd-close` Step 1.55 runs: the merge-completeness check finds the merged pull request (#375).** The step's jq
+  filter had a doubled backslash before the issue number (`#\\($n)`), so jq stopped with a regex error, the lookup
+  came back empty, and the step printed "no merged PR / feature branch … direct-commit path" for an issue that had a
+  merged pull request. Since 2026-08-15 the check ran only when someone corrected the line by hand. The filter now
+  has the form `references/pr-issue-matching.md` gives, and the block reads the issue's creation time itself (it was
+  set only in a comment). The lookup has three results: found, none, and failed. When it failed (`gh` exits with an
+  error, the creation time cannot be read, or the answer is not JSON) the step prints
+  `could not look up the merged pull requests for #N … close continues` and never the "no merged PR" line. The block
+  is marked in the skill and a new suite, `close-merge-lookup`, runs it as written under bash and zsh against a
+  stand-in `gh` and a real origin and clone. What changes for a close: the check now runs on every issue with a
+  merged pull request, so its warning (commits that did not land) appears where it was silently skipped before, and
+  an orchestrated close stops on it as designed.
+
 - **`/idd-edit --correct` refuses a replacement whose inline formatting tags do not pair (#441).** An inline
   formatting element left open is opened again in every block after it: the maintainer measured with GitHub's
   Markdown API that `foo <s>bar` puts the headings and lists below it inside `<s>`. `compose-correction` now exits 6

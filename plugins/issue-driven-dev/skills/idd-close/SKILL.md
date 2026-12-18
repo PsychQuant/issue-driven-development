@@ -487,6 +487,7 @@ Step 1.5 只確認 PR **merged**——但 **merged ≠ branch 上所有 work 真
 本 gate 偵測「branch 上 content 沒進 baseline」的 commit，**warn**（不硬擋——因 squash-merge 會讓 patch-id 全變、有 false-positive）。
 
 ```bash
+# >>> merge-completeness
 WORKDIR="${CWD:-$PWD}"   # idd-close has no --cwd parser; default to process cwd (align w/ Step 6.7)
 
 # Defensive: $NUMBER must be a plain issue number before it enters gh/git.
@@ -499,26 +500,40 @@ else
   #    idd/<N>-* branch ref.
   # #683: under a name the repository no longer has (renamed, transferred) a search answers zero results, no error
   CUR=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/repo-current.py" --repo "$GITHUB_REPO") && [ -n "$CUR" ] && GITHUB_REPO="$CUR"
-  BRANCH_REF=$(gh pr list --repo "$GITHUB_REPO" --state merged \
-      --search "in:body \"#${NUMBER}\"" --json number,body,createdAt,headRefOid 2>/dev/null \
-  | jq -r --argjson n "$NUMBER" --arg t "$ISSUE_CREATED_AT" '
+  # #375: the lookup has three results, and a failed one is not "no merged PR". LOOKUP=failed when the issue's
+  # creation time or the list of merged pull requests cannot be read, or the list is not the JSON jq expects.
+  LOOKUP=ok
+  # A PR created BEFORE the issue cannot be its feature branch (#305), so the issue's creation time is needed.
+  ISSUE_CREATED_AT=$(gh issue view "$NUMBER" --repo "$GITHUB_REPO" --json createdAt --jq .createdAt 2>/dev/null) || ISSUE_CREATED_AT=""
+  [ -n "$ISSUE_CREATED_AT" ] || LOOKUP=failed
+  PRS_JSON=$(gh pr list --repo "$GITHUB_REPO" --state merged \
+      --search "in:body \"#${NUMBER}\"" --json number,body,createdAt,headRefOid 2>/dev/null) || LOOKUP=failed
+  BRANCH_REF=""
+  if [ "$LOOKUP" = ok ]; then
+    BRANCH_REF=$(printf '%s' "$PRS_JSON" | jq -r --argjson n "$NUMBER" --arg t "$ISSUE_CREATED_AT" '
       # GitHub tokenizes `#N`; the search is a COARSE FILTER only (#293/#305).
       # Decide client-side: `#N` must not be preceded by a repo-ref character
       # (excludes owner/repo#N) nor followed by a digit (excludes #12 vs #123),
       # and a PR created BEFORE the issue cannot be its feature branch.
-      map(select(((.body // "") | test("(^|[^A-Za-z0-9_/-])#\\($n)([^0-9]|$)"))
+      map(select(((.body // "") | test("(^|[^A-Za-z0-9_/-])#\($n)([^0-9]|$)"))
                  and (.createdAt >= $t)))
       | if length == 0 then ""
         elif length == 1 then .[0].headRefOid
         else (.[0].headRefOid)   # caller MUST surface that there were several
-        end')
-  # ISSUE_CREATED_AT=$(gh issue view "$NUMBER" --repo "$GITHUB_REPO" --json createdAt --jq .createdAt)
+        end' 2>/dev/null) || LOOKUP=failed
+  fi
   # 多筆命中時不得靜默取第一筆 —— 印出「有 N 筆候選」再繼續（契約見 references/pr-issue-matching.md）
+  if [ "$LOOKUP" = failed ]; then
+    # Never the "no merged PR" sentence below: this step did not see that there is none, it could not look.
+    echo "note: Step 1.55 could not look up the merged pull requests for #$NUMBER (gh or jq failed) — merge-completeness was not verified against a pull request; close continues"
+  fi
   if [ -z "$BRANCH_REF" ]; then
       BRANCH_REF=$(git -C "$WORKDIR" branch --list "idd/${NUMBER}-*" --format='%(refname:short)' | head -1)
   fi
 
-  if [ -z "$BRANCH_REF" ]; then
+  if [ -z "$BRANCH_REF" ] && [ "$LOOKUP" = failed ]; then
+    :   # said above; there is no local branch to check either
+  elif [ -z "$BRANCH_REF" ]; then
     # No merged PR + no local branch → most likely direct-commit path (no feature
     # branch ⇒ no orphan possible). Print a VISIBLE note — "skipped" must never be
     # confused with "ran clean" (#184 DA-1: the original silent skip hid the gap).
@@ -545,7 +560,10 @@ else
     esac
   fi
 fi
+# <<< merge-completeness
 ```
+
+這一段由 `scripts/tests/close-merge-lookup/test.sh` 照原文執行（bash 與 zsh）。查詢有三種結果，只有這三種：找到已合併的 PR、確實沒有（上面的「no merged PR / feature branch」那一行）、查不到（`gh` 失敗、issue 的建立時間讀不到、或回來的不是 jq 讀得懂的 JSON）。查不到時印「could not look up the merged pull requests」那一行，**不**印「no merged PR」：沒看到不等於沒有（#375）。查不到而本機有 `idd/<N>-*` branch 時仍檢查那條 branch。
 
 > **ORCHESTRATED BY /idd-all**（#392）：不問，停下、不 close，原因寫進輸出（見〈Orchestrated close〉）。
 

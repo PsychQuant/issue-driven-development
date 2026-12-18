@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+# close-merge-lookup — idd-close Step 1.55 as the skill writes it (#375).
+#
+# The step looks up the merged pull requests that mention the issue and hands
+# each head commit to check-merge-completeness.sh. From 2026-08-15 its jq filter
+# carried a doubled backslash (`#\\($n)`): jq failed, the lookup came back empty,
+# and the step printed "no merged PR / feature branch … direct-commit path" for
+# an issue that had a merged pull request. No suite ran the block.
+#
+# The skill marks the block with `# >>> merge-completeness` and
+# `# <<< merge-completeness`; this suite runs that text as written, under bash
+# and zsh (the shell of Claude Code's Bash tool), against a stand-in `gh` and a
+# real origin and clone. The test supplies only what earlier steps assign
+# (NUMBER, GITHUB_REPO, CWD, CLAUDE_PLUGIN_ROOT); everything else the block
+# assigns itself.
+set -u
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PLUGIN="$(cd "$HERE/../../.." && pwd)"
+SKILL="$PLUGIN/skills/idd-close/SKILL.md"
+. "$HERE/../../lib/assert-helpers.sh"
+. "$HERE/../../lib/git-fixture-helpers.sh"
+git_fixture_setup
+WORK=$(git_fixture_mktemp) || exit 1
+BLOCK="$WORK/block.sh"
+
+echo "close-merge-lookup: idd-close Step 1.55"
+
+assert_eq "one '# >>> merge-completeness' line in the skill" 1 "$(grep -c '^# >>> merge-completeness$' "$SKILL")"
+assert_eq "one '# <<< merge-completeness' line in the skill" 1 "$(grep -c '^# <<< merge-completeness$' "$SKILL")"
+awk '/^# <<< merge-completeness$/{f=0} f{print} /^# >>> merge-completeness$/{f=1}' "$SKILL" > "$BLOCK"
+require "the block is not empty" test -s "$BLOCK"
+refute  "the jq filter has no doubled backslash before the issue number (#375)" grep -qF '#\\($n)' "$BLOCK"
+# the block may read only what an earlier step assigns
+refute  "the block assigns ISSUE_CREATED_AT itself, not in a comment" grep -qE '^[[:space:]]*#[[:space:]]*ISSUE_CREATED_AT=' "$BLOCK"
+
+# --- a real origin and clone --------------------------------------------------
+# origin: main holds the squash of idd/353-x; idd/777-y never landed.
+O="$WORK/o/r.git"; C="$WORK/clone"
+git_fixture_init "$O" --bare -b main
+git_fixture_init "$C" -b main
+git -C "$C" remote add origin "$O"
+echo base > "$C/base.txt"; git -C "$C" add -A; git -C "$C" commit -q -m base; git -C "$C" push -q origin main
+git -C "$C" checkout -q -b idd/353-x
+echo a > "$C/a.txt"; git -C "$C" add -A; git -C "$C" commit -q -m "feat: a (#353)"
+HEAD_OK=$(git -C "$C" rev-parse HEAD)
+git -C "$C" checkout -q main
+git -C "$C" merge -q --squash idd/353-x; git -C "$C" commit -q -m "feat: a (#353) (#400)"; git -C "$C" push -q origin main
+git -C "$C" branch -q -D idd/353-x                      # the head branch is gone after the merge, as on GitHub
+git -C "$C" checkout -q -b idd/777-y HEAD~1
+echo b > "$C/b.txt"; git -C "$C" add -A; git -C "$C" commit -q -m "feat: b (#777)"
+HEAD_ORPHAN=$(git -C "$C" rev-parse HEAD)
+git -C "$C" checkout -q main; git -C "$C" branch -q -D idd/777-y
+
+# --- stand-ins ----------------------------------------------------------------
+# The plugin root the block sees: the real scripts, with check-merge-completeness.sh
+# wrapped so that the head commit it was given is on record.
+ROOT="$WORK/plugin"; mkdir -p "$ROOT/scripts"
+for f in "$PLUGIN"/scripts/*; do
+  [ "${f##*/}" = check-merge-completeness.sh ] || ln -s "$f" "$ROOT/scripts/${f##*/}"
+done
+cat > "$ROOT/scripts/check-merge-completeness.sh" <<WRAP
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "\$HELPER_LOG"
+exec bash "$PLUGIN/scripts/check-merge-completeness.sh" "\$@"
+WRAP
+
+STUB="$WORK/bin"; mkdir -p "$STUB"
+cat > "$STUB/gh" <<'GH'
+#!/usr/bin/env bash
+# The calls Step 1.55 makes. Anything else fails, as an unknown gh command does.
+printf '%s\n' "$*" >> "$GH_LOG"
+case "$1 $2" in
+  "api repos/"*)  printf '{"full_name": "o/r"}\n' ;;                    # repo-current.py
+  "issue view")   [ "${GH_ISSUE_FAIL:-0}" = 1 ] && exit 1; printf '%s\n' "$GH_ISSUE_CREATED" ;;
+  "pr list")      [ "${GH_PRS_FAIL:-0}" = 1 ] && { echo "gh: HTTP 502" >&2; exit 1; }; cat "$GH_PRS" ;;
+  "repo view")    echo main ;;
+  *) echo "unknown gh call: $*" >&2; exit 1 ;;
+esac
+GH
+chmod +x "$STUB/gh"
+
+prs() { printf '%s' "$1" > "$WORK/prs.json"; }
+# run <shell> <issue> — runs the block; out.txt / err.txt / helper.log / gh.log hold what happened
+run() {
+  local f=""; [ "$1" = zsh ] && f=-f   # zsh -f: without it zsh reads ~/.zshenv, which can put the real gh before the stub
+  : > "$WORK/gh.log"; : > "$WORK/helper.log"
+  ( cd "$C" && PATH="$STUB:$PATH" IDD_GH_BIN="$STUB/gh" GH_LOG="$WORK/gh.log" HELPER_LOG="$WORK/helper.log" \
+      GH_PRS="$WORK/prs.json" GH_ISSUE_CREATED="${ISSUE_CREATED:-2026-01-01T00:00:00Z}" \
+      GH_PRS_FAIL="${PRS_FAIL:-0}" GH_ISSUE_FAIL="${ISSUE_FAIL:-0}" \
+      NUMBER="$2" GITHUB_REPO=o/r CWD="$C" CLAUDE_PLUGIN_ROOT="$ROOT" "$1" $f "$BLOCK" ) > "$WORK/out.txt" 2> "$WORK/err.txt"
+}
+out() { cat "$WORK/out.txt"; }
+helper_calls() { grep -c . "$WORK/helper.log" 2>/dev/null || true; }
+
+# zsh is required, as in the other suites that run skill blocks (tests.yml installs it).
+SHELLS="bash zsh"
+require "zsh is installed (the block is checked under bash and zsh)" command -v zsh
+command -v zsh >/dev/null 2>&1 || SHELLS="bash"
+
+# spec-example: idd-close-merge-completeness / the three results of the lookup
+NO_PR='no merged PR / feature branch'
+for sh in $SHELLS; do
+  # (a) one merged pull request whose body has #N: the helper gets its head commit
+  prs "[{\"number\":400,\"body\":\"Refs #353\",\"createdAt\":\"2026-02-01T00:00:00Z\",\"headRefOid\":\"$HEAD_OK\"}]"
+  run "$sh" 353
+  assert_grep "$sh: one merged PR mentions #353 → the helper gets that PR's head commit" "--branch $HEAD_OK --baseline origin/main" "$(cat "$WORK/helper.log")"
+  refute_grep "$sh: ...the step does not say there is no merged PR" "$NO_PR" "$(out)"
+  refute_grep "$sh: ...and jq prints no error" "jq: error" "$(cat "$WORK/err.txt")"
+  refute_grep "$sh: ...and a branch whose content landed is not reported" "Merge-completeness:" "$(out)"
+
+  # (b) the body has only owner/repo#N, or #N0: not this issue's pull request
+  prs "[{\"number\":401,\"body\":\"see other/repo#353 and #3530\",\"createdAt\":\"2026-02-01T00:00:00Z\",\"headRefOid\":\"$HEAD_OK\"}]"
+  run "$sh" 353
+  assert_grep "$sh: only owner/repo#353 and #3530 in the body → no merged PR for #353" "$NO_PR" "$(out)"
+  assert_eq   "$sh: ...and the helper is not called" 0 "$(helper_calls)"
+
+  # a pull request created before the issue cannot be its branch (#305)
+  prs "[{\"number\":402,\"body\":\"Refs #353\",\"createdAt\":\"2025-12-01T00:00:00Z\",\"headRefOid\":\"$HEAD_OK\"}]"
+  run "$sh" 353
+  assert_grep "$sh: a PR created before the issue is not its branch" "$NO_PR" "$(out)"
+
+  # (c) no merged pull request and no local idd/N-* branch
+  prs '[]'
+  run "$sh" 353
+  assert_grep "$sh: no merged PR, no local branch → the direct-commit note" "$NO_PR" "$(out)"
+  assert_eq   "$sh: ...and the helper is not called" 0 "$(helper_calls)"
+
+  # (d) the pull request's head holds a commit that never reached main
+  prs "[{\"number\":410,\"body\":\"Refs #777\",\"createdAt\":\"2026-02-01T00:00:00Z\",\"headRefOid\":\"$HEAD_ORPHAN\"}]"
+  run "$sh" 777
+  assert_grep "$sh: a head commit that never landed → the warning" "Merge-completeness: commits on the issue branch did NOT land in origin/main" "$(out)"
+  assert_grep "$sh: ...naming the commit" "feat: b (#777)" "$(out)"
+
+  # (e) the lookup itself fails: that is not "no merged PR"
+  prs '[]'
+  PRS_FAIL=1 run "$sh" 353
+  refute_grep "$sh: gh pr list fails → the step does not say there is no merged PR" "$NO_PR" "$(out)"
+  assert_grep "$sh: ...it says the lookup failed and nothing was verified" "could not look up the merged pull requests for #353" "$(out)"
+  assert_grep "$sh: ...and that the close continues" "close continues" "$(out)"
+  prs 'not json'
+  run "$sh" 353
+  refute_grep "$sh: gh prints something that is not JSON → not 'no merged PR'" "$NO_PR" "$(out)"
+  assert_grep "$sh: ...the lookup-failed note" "could not look up the merged pull requests for #353" "$(out)"
+  prs "[{\"number\":400,\"body\":\"Refs #353\",\"createdAt\":\"2026-02-01T00:00:00Z\",\"headRefOid\":\"$HEAD_OK\"}]"
+  ISSUE_FAIL=1 run "$sh" 353
+  refute_grep "$sh: the issue's creation time cannot be read → not 'no merged PR'" "$NO_PR" "$(out)"
+  assert_grep "$sh: ...the lookup-failed note" "could not look up the merged pull requests for #353" "$(out)"
+
+  # an issue reference that is not a number never reaches gh or git
+  run "$sh" '35x'
+  assert_grep "$sh: a non-numeric issue reference → skipped with a note" "is not numeric" "$(out)"
+  assert_eq   "$sh: ...and gh is not asked" "" "$(cat "$WORK/gh.log")"
+done
+
+print_summary
