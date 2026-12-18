@@ -81,6 +81,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The close-stage suite no longer orders its `rest-*` scenarios by fixed sleeps (#757, #756 item 8).** On a busy
+  machine these scenarios failed although nothing was wrong (a different one each run): the take-over, the stop and
+  the lock that had to come "while the close stage ran" came after a fixed number of seconds, and Python can take
+  longer than that to start. They now come inside the first `gh pr checks` of `run` (the CI wait), where the stand-in
+  gh runs `on-checks.sh` and answers only when it has ended; a process that holds the lock of the rest run says when
+  it has it and holds it until the scenario lets it go; and the take-over scenario stops `init` inside its lock
+  (`close-stage/sleep-gate/sitecustomize.py` turns the pause `IDD_REST_SLEEP_LOCKED` asks for into a wait for the
+  test) instead of measuring how long the other command waited. With every start of `close-stage.py` held back by
+  5 seconds the old scenarios had 14 failing checks; the new ones pass. Test code only.
 - **Checks that passed without having looked (#784).** Test code only; no script a skill runs changed.
   - `assert-helpers.sh`: `refute_grep`, `refute_grep_re` and `refute_output_grep` passed when the search could not run:
     a here-string bash could not create gives status 1 like "no match", and grep's read error (status 2) was read the

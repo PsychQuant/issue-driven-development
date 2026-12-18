@@ -2907,59 +2907,96 @@ rest_scenario rest-no-token; rest_stage -
 stop_case "rest: without --rest-token" "no token of the rest run was given"
 rest_scenario rest-other-token; retoken "$OTHER"; rest_stage
 stop_case "rest: with the token of a start that was taken over since" "another session has taken the rest run over"
-rest_scenario rest-taken-meanwhile
-( sleep 1.5; retoken "$OTHER" ) & P=$!
-IDD_REST_SLEEP_BEFORE_RECHECK=4 rest_stage; wait "$P"
+# #757: these scenarios put two processes in order. They wait for a state one of them writes, never for a number of
+# seconds: on a busy machine Python can take longer to start than any such number, and a check then failed although
+# nothing was wrong. What has to happen "while the close stage ran" is done inside the first `gh pr checks` of run (the
+# CI wait): fake-gh.py runs <scenario>/gh/on-checks.sh there and answers only when it has ended, which is after the
+# token check that run begins with and before the recheck right before the merge, however slow the machine is.
+during_ci() { # function [argument] → that function, with RR and S, is what on-checks.sh runs inside the CI wait
+  { declare -f retoken stopit hold_lock wait_for; printf 'RR=%q\nS=%q\n%s %q\n' "$RR" "$S" "$1" "${2:-}"; } > "$S/gh/on-checks.sh"
+}
+wait_for() { # file → 0 once it exists, 1 after 300 s: a state another process writes, looked at every 0.05 s
+  local i=0
+  while [ ! -e "$1" ]; do i=$((i + 1)); [ "$i" -le 6000 ] || return 1; sleep 0.05; done
+}
+hold_lock() { # [-] → a process that holds the lock of the rest run at RR until release_lock; returns once it holds it
+  # (HOLD is its pid; with -, as on-checks.sh runs it, the process is left to itself). It writes $S/held when it has the
+  # lock and removes it when it lets go. No output: fake-gh.py waits for on-checks.sh and every process it started.
+  rm -f "$S/held" "$S/release"
+  python3 -c 'import fcntl, os, sys, time
+f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX); open(sys.argv[2], "w").close()
+end = time.time() + 300
+while not os.path.exists(sys.argv[3]) and time.time() < end:
+    time.sleep(0.05)
+os.unlink(sys.argv[2])' "$RR/.claude/.idd/state/idd-all-rest.lock" "$S/held" "$S/release" < /dev/null > /dev/null 2>&1 &
+  HOLD=$!
+  wait_for "$S/held"
+}
+release_lock() { # the process of hold_lock lets go of the lock and ends
+  : > "$S/release"; local i=0
+  while [ -e "$S/held" ]; do i=$((i + 1)); [ "$i" -le 6000 ] || break; sleep 0.05; done
+}
+rest_scenario rest-taken-meanwhile; during_ci retoken "$OTHER"; rest_stage
+assert_true "rest: taken over while the close stage waited — the take-over came during the CI wait" '[ -e "$S/gh/on-checks.sh.done" ]'
 stop_case "rest: taken over while the close stage waited" "another session has taken the rest run over"
 assert_grep "rest: taken over while the close stage waited — the reason says it was while it ran" "while the close stage ran" "$(printf '%s' "$OUT" | field reason)"
-rest_scenario rest-lock-held
-python3 -c 'import fcntl,sys,time; f=open(sys.argv[1],"a"); fcntl.flock(f, fcntl.LOCK_EX); time.sleep(6)' "$RR/.claude/.idd/state/idd-all-rest.lock" & HOLD=$!
-sleep 0.5; IDD_REST_LOCK_WAIT=1 rest_stage; wait "$HOLD"
+rest_scenario rest-lock-held; hold_lock
+IDD_REST_LOCK_WAIT=1 rest_stage; release_lock
 stop_case "rest: the lock of the rest run held longer than the wait" "the lock of the rest run is held"
 stopit() { python3 -c 'import json,sys,time; p=sys.argv[1]; s=json.load(open(p)); s["stop"]={"reason": "x", "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}; json.dump(s, open(p,"w"))' "$RR/.claude/.idd/state/idd-all-rest.json"; }
 rest_scenario rest-stopped; stopit; rest_stage
 stop_case "rest: after the session that holds the token called stop" "the rest run was stopped (rest-queue.py stop): it merges nothing more"
-rest_scenario rest-stopped-meanwhile
-( sleep 1.5; stopit ) & P=$!
-IDD_REST_SLEEP_BEFORE_RECHECK=4 rest_stage; wait "$P"
+rest_scenario rest-stopped-meanwhile; during_ci stopit; rest_stage
+assert_true "rest: stopped while the close stage waited for CI — the stop came during the CI wait" '[ -e "$S/gh/on-checks.sh.done" ]'
 stop_case "rest: stopped while the close stage waited for CI" "the rest run was stopped (rest-queue.py stop) while the close stage ran"
 assert_eq "rest: stopped while the close stage waited for CI — nothing was merged" "0" "$(calls_with 'pr merge')"
 rest_scenario rest-lock-at-recheck   # the lock is free when run starts and held from the CI wait on: only the recheck meets it
-( sleep 3; python3 -c 'import fcntl,sys,time; f=open(sys.argv[1],"a"); fcntl.flock(f, fcntl.LOCK_EX); time.sleep(7)' "$RR/.claude/.idd/state/idd-all-rest.lock" ) & HOLD=$!
-IDD_REST_SLEEP_BEFORE_RECHECK=5 IDD_REST_LOCK_WAIT=1 rest_stage; wait "$HOLD"
+during_ci hold_lock -; IDD_REST_LOCK_WAIT=1 rest_stage; release_lock
+assert_true "rest: the lock held only from the CI wait on — it was taken during the CI wait" '[ -e "$S/gh/on-checks.sh.done" ]'
 stop_case "rest: the lock held only from the CI wait on — the recheck before the merge does not get it" "so its token cannot be checked again before the merge"
 assert_eq "rest: and nothing was merged" "0" "$(calls_with 'pr merge')"
 # spec-example: idd-all-rest / the close stage writes under the lock of the run
-hold() { python3 -c 'import fcntl,sys,time; f=open(sys.argv[1],"a"); fcntl.flock(f, fcntl.LOCK_EX); time.sleep(5)' "$RR/.claude/.idd/state/idd-all-rest.lock" & HOLD=$!; sleep 0.5; }
+hold() { hold_lock; }
 # the run and the result of #7 in the directory of the scenario that runs now (C changes with each scenario)
 rec() { printf '%s' "$C/.claude/.idd/state/idd-all-run-7.json"; }
 res() { printf '%s' "$C/.claude/.idd/state/idd-all-result-7.json"; }
 init7() { python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$RR" --rest-token "$RTOKEN" > /dev/null 2> "$S/err"; }
 rest_scenario rest-lock-init; rm -f "$(rec)"; hold
-IDD_REST_LOCK_WAIT=1 init7; rc=$?; wait "$HOLD"
+IDD_REST_LOCK_WAIT=1 init7; rc=$?; release_lock
 assert_exit "rest: init while another command holds the lock: exit 4" 4 "$rc"
 assert_true "rest: and no run of #7 is there" '[ ! -e "$(rec)" ]'
 rest_scenario rest-lock-reset; printf '{"status": "earlier"}' > "$(res)"; hold
-IDD_REST_LOCK_WAIT=1 python3 "$CS" reset --cwd "$C" --issue $N --rest-token "$RTOKEN" 2> "$S/err"; rc=$?; wait "$HOLD"
+IDD_REST_LOCK_WAIT=1 python3 "$CS" reset --cwd "$C" --issue $N --rest-token "$RTOKEN" 2> "$S/err"; rc=$?; release_lock
 assert_exit "rest: reset while another command holds the lock: exit 4" 4 "$rc"
 assert_true "rest: and the run and the result of #7 are as they were" '[ -f "$(rec)" ] && [ "$(cat "$(res)")" = "{\"status\": \"earlier\"}" ]'
 rest_scenario rest-lock-run; printf '{"status": "earlier"}' > "$(res)"; hold
-IDD_REST_LOCK_WAIT=1 rest_stage; wait "$HOLD"
+IDD_REST_LOCK_WAIT=1 rest_stage; release_lock
 assert_exit "rest: run while another command holds the lock: exit 3" 3 "$RC"
 assert_eq "rest: and the result of the earlier close stage is as it was" '{"status": "earlier"}' "$(cat "$(res)")"
+# init pauses where IDD_REST_SLEEP_LOCKED puts it, holding the lock; sleep-gate/sitecustomize.py turns that pause into a
+# wait for $S/go, after writing $S/paused. The take-over then asks for the lock while init is known to hold it.
 rest_scenario rest-lock-takeover; rm -f "$(rec)"
-( IDD_REST_SLEEP_LOCKED=3 init7; echo "$?" > "$S/init.rc" ) & P=$!
-sleep 1
-python3 - "$RR/.claude/.idd/state/idd-all-rest.lock" "$S/waited" <<'TAKE_PY'
-import fcntl, sys, time
-t0 = time.time()
-f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX)   # what start --take-over does first
-open(sys.argv[2], "w").write(f"{time.time() - t0:.2f}")
+( PYTHONPATH="$HERE/sleep-gate:$PYTHONPATH" IDD_TEST_SLEEP_GATE="3:$S/paused:$S/go" IDD_REST_SLEEP_LOCKED=3 init7; echo "$?" > "$S/init.rc" ) & P=$!
+wait_for "$S/paused"
+python3 - "$RR/.claude/.idd/state/idd-all-rest.lock" "$S/waited" "$(rec)" "$S/go" <<'TAKE_PY'
+import errno, fcntl, sys
+lock, out, record, go = sys.argv[1:5]
+f = open(lock, "a")
+try:   # init is paused inside the lock: the lock must be held now
+    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    open(out, "w").write("the lock was free while init was paused inside it"); sys.exit()
+except OSError as exc:
+    if exc.errno not in (errno.EWOULDBLOCK, errno.EAGAIN):
+        raise
+open(go, "w").close()                  # init goes on …
+fcntl.flock(f, fcntl.LOCK_EX)          # … and what start --take-over does first waits for it
+import os
+open(out, "w").write("held, then got it with the run written" if os.path.exists(record) else "got it before the run was written")
 TAKE_PY
 wait "$P"
 assert_eq "rest: a take-over that starts while init holds the lock — init exits 0" "0" "$(cat "$S/init.rc")"
 assert_true "rest: and writes the run of #7" '[ -f "$(rec)" ]'
-assert_true "rest: and a command that takes the lock meanwhile (as start --take-over does first) waits until init is done" "python3 -c 'import sys; sys.exit(0 if float(open(sys.argv[1]).read()) >= 1.5 else 1)' '$S/waited'"
+assert_eq "rest: and a command that takes the lock meanwhile (as start --take-over does first) waits until init is done" "held, then got it with the run written" "$(cat "$S/waited" 2>/dev/null)"
 
 # review of fix round 12: a session that was taken over writes nothing for its issue after the run recorded it
 recorded_by_other() { python3 -c 'import hashlib,json,sys,time; p=sys.argv[1]; s=json.load(open(p)); a=s["attempts"][0]; a["outcome"]="stopped"; a["reason"]="x"; a["recorded_at"]=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()); a["left"]="left"; s["token_digest"]=hashlib.sha256(sys.argv[2].encode()).hexdigest(); json.dump(s, open(p,"w"))' "$RR/.claude/.idd/state/idd-all-rest.json" "$OTHER"; }
