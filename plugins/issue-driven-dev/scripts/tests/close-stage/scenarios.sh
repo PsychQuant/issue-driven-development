@@ -1567,7 +1567,9 @@ rm -f "$GF" "$S/steps.json"
 G=$(RECORD="$S/steps.json" gate_failing record 2>"$S/gerr"); RC=$?
 assert_eq "a recorded write: same stdout" "$G0" "$G"
 assert_eq "… the gate file holds the answer" "$G" "$(cat "$GF")"
-assert_eq "… every step names its file without a directory and is given the state directory's descriptor, the gate staying where it was started" ok "$(python3 - "$S/steps.json" "$C/.claude/.idd/state" <<'EOF'
+# The program is written to a file first (#532): bash 3.2 reads the quote in a comment of a here-document inside
+# $(...) as the start of a string, and the whole scenario did not parse.
+cat > "$S/placed.py" <<'EOF'
 import json, os, sys
 steps, state = json.load(open(sys.argv[1])), os.path.realpath(sys.argv[2])
 here = os.stat(state)
@@ -1582,7 +1584,7 @@ good = ({"open", "lstat", "replace"} <= kinds and any(s[0] == "replace" and len(
         and all(placed(s) for s in steps))
 print("ok" if good else steps)
 EOF
-)"
+assert_eq "… every step names its file without a directory and is given the state directory's descriptor, the gate staying where it was started" ok "$(python3 "$S/placed.py" "$S/steps.json" "$C/.claude/.idd/state")"
 # #623 r13: a symbolic link put at the temporary name before the move is removed, not left to block later gates
 rm -f "$GF" "$S/outside"; printf '{"outside": true}\n' > "$S/outside"
 G=$(TWIN="$S/outside" gate_failing swap-tmp-link 2>"$S/gerr"); RC=$?

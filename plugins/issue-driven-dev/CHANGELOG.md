@@ -110,6 +110,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   inside `$(...)`), `actionability-gate` stopped at a `case` in such a here-document, and `spec-wrapper-contract`
   expanded an empty array under `set -u`, which bash before 4.4 takes for an unset variable; so did the rest scenarios
   of `close-stage`, and one check of `gate-live-path` had an `{a, b}` that bash 3.2 brace-expands inside `"$(…)"`.
+  One scenario of `close-stage` did not parse: bash 3.2 read the quote in a comment of a here-document inside `$(...)`
+  as the start of a string.
   A new CI job on a macOS
   runner runs these suites with `/bin/bash` (3.2) first on PATH, so that every nested `bash` is 3.2 too, and stops
   when the `bash` there is not 3.2. Test code and CI only. The epic block of `idd-issue` (an empty array under
