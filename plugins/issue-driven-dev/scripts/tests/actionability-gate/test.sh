@@ -1304,7 +1304,8 @@ refute_grep "phase 6 (run): ... without a gh call" 'GH-CALLED' "$out"
 #    author (NONE); the trusted Diagnosis before it says bug. ──
 RAW_UNTRUSTED='[{"author_association":"OWNER","body":"## Diagnosis\n\n### Type\nbug\n"},{"author_association":"NONE","body":"## Diagnosis\n\n### Type\nmeeting\n"}]'
 RAW_TRUSTED='[{"author_association":"OWNER","body":"## Diagnosis\n\n### Type\nbug\n"},{"author_association":"MEMBER","body":"## Diagnosis\n\n### Type\nmeeting\n"}]'
-RAWC_STUB=$(cat <<'EOS'
+# read, not $(cat <<…): bash 3.2, the /bin/bash of macOS, cannot parse a `case` in a here-document inside $(...) (#785)
+IFS= read -r -d '' RAWC_STUB <<'EOS' || :
 gh() {
   case "$1" in
     api) local f=""; shift
@@ -1318,7 +1319,6 @@ gh() {
   esac
 }
 EOS
-)
 raw_env() { env RAWC="$1" N=7 GITHUB_REPO=o/r IDD_ALL_UNATTENDED= CLAUDE_PLUGIN_ROOT="$HERE/../../.." "${@:2}"; }
 out=$(raw_env "$RAW_UNTRUSTED" bash -c "$(rest_stub "$RAWC_STUB")"$'\n'"$P4_SRC" 2>&1); rc=$?
 assert_eq "author filter (run): Phase 4 ignores an outside author's meeting Diagnosis (r6 #3)" "0" "$rc"

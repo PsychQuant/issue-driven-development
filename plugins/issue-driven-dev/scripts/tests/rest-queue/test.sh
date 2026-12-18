@@ -646,7 +646,9 @@ for spec in "none|" "unsaid|diag=Simple"; do
   assert_eq "recheck (premise, ${spec%%|*}): exits 1" "1" "$(recheck_premise "${spec%%|*}" "${spec#*|}")"
   assert_grep "recheck (premise, ${spec%%|*}): its line says the Diagnosis does not say" "does not say whether the premise" "$(cat "$WORK/premise-${spec%%|*}/err")"
 done
-OUT=$(python3 - "$PLUGIN/scripts/lib" <<'PREMISE_PY'
+# The program is written to a file first, then run (#785): bash 3.2, the /bin/bash of macOS, cannot parse a
+# here-document with backquotes inside $(...).
+cat > "$WORK/premise.py" <<'PREMISE_PY'
 import sys
 sys.path.insert(0, sys.argv[1]); import intent
 D = "## Diagnosis\n\n### Type\nbug\n\n"; L = "- **Premise**: 2 — ok\n"
@@ -657,7 +659,7 @@ print(said(D + "### Premise\n" + L), said(D + "### Premise\n\n" + L), said(D + "
       said(D + "### Premise\n- **Premise**: 2 —\n"), said(D + "### Premise\n\n### Impact\n" + L), said(D + "### Premise\n" + L, "NONE"),
       said(D + "### Premise\n" + L, more=[{"assoc": "OWNER", "body": D + "### Premise\n- **Premise**: 5 — gone\n"}]), sep="|")
 PREMISE_PY
-)
+OUT=$(python3 "$WORK/premise.py" "$PLUGIN/scripts/lib")
 assert_eq "premise: read from the newest trusted Diagnosis, one section outside a fence, score and reason both there" \
   "(2, 'ok')|(2, 'ok')|None|None|None|None|None|None|None|None|None|None|None|None|None|(5, 'gone')" "$OUT"
 DIAG_SKILL="$PLUGIN/skills/idd-diagnose/SKILL.md"
@@ -2732,7 +2734,7 @@ assert_true "skill: report comes last" "[ ${L_REPORT:-0} -gt ${L_RECORD:-0} ] &&
 assert_eq "skill: no line of the skill calls settle" "0" "$(grep -c 'rest-queue.py" settle' "$SKILL")"
 # spec-example: idd-all-rest / the skill runs each issue in its directory
 RUN4=$(printf '%s\n' "$FLOW" | awk '/^4\. /{f=1} f&&/^5\. /{exit} f')
-FENCES4=$(python3 - "$SKILL" <<'FENCES_PY'
+cat > "$WORK/fences.py" <<'FENCES_PY'   # a file first: bash 3.2 cannot parse backquotes in a here-document in $(...) (#785)
 import re, sys
 text = open(sys.argv[1], encoding="utf-8").read()
 rest = text.split("\n## Rest mode", 1)[1].split("\n## ", 1)[0]
@@ -2740,7 +2742,7 @@ step = rest.split("\n4. ", 1)[1].split("\n5. ", 1)[0]
 for i, fence in enumerate(re.findall(r"^[ \t]*```bash\n(.*?)^[ \t]*```", step, flags=re.S | re.M)):
     print(f"#-- block {i} --"); print(fence, end="")
 FENCES_PY
-)
+FENCES4=$(python3 "$WORK/fences.py" "$SKILL")
 CDBLOCK=$(printf '%s\n' "$FENCES4" | awk '/^#-- block 0 --$/{f=1; next} /^#-- block /{f=0} f')
 HEREBLOCK=$(printf '%s\n' "$FENCES4" | awk '/^#-- block 1 --$/{f=1; next} /^#-- block /{f=0} f')
 assert_grep "skill: the first block of step 4 sets CWD from the output of where" 'CWD="$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" where' "$CDBLOCK"

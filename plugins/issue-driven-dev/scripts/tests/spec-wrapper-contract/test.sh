@@ -317,8 +317,9 @@ printf '#!/bin/sh\ncase "$1 $2" in\n  "list --parked") printf "{\\"parked\\": [%
 chmod +x "$W2/sbin/spectra"
 step34() { # unattended(1|-) parked-json-items → S3 printed word, S4 unparked names
   rm -f "$W2/unpark.log"; : > "$W2/unpark.log"
+  # ${ua[@]+…}: bash before 4.4 (the /bin/bash 3.2 of macOS) takes an empty "${ua[@]}" for unset under set -u (#532)
   local ua=(); [ "$1" = 1 ] && ua=(IDD_ALL_UNATTENDED=1)
-  S3=$(env -i HOME="$HOME" PATH="$W2/base:/usr/bin:/bin" "${ua[@]}" CWD="$W2/s3cwd" CLAUDE_PLUGIN_ROOT="$PLUGIN" \
+  S3=$(env -i HOME="$HOME" PATH="$W2/base:/usr/bin:/bin" ${ua[@]+"${ua[@]}"} CWD="$W2/s3cwd" CLAUDE_PLUGIN_ROOT="$PLUGIN" \
        bash --norc --noprofile -c '. "$1" 2>/dev/null' _ "$W2/step3.sh" </dev/null | sed -n 's/^→ spec wrapper: //p')
   env -i HOME="$HOME" PATH="$W2/sbin:$W2/base:/usr/bin:/bin" FAKE_PARKED="$2" UNPARK_LOG="$W2/unpark.log" \
        bash --norc --noprofile -c '. "$1" >/dev/null 2>&1' _ "$W2/step4.sh" </dev/null
