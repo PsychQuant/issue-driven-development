@@ -11,8 +11,9 @@
 #   --person-approved  the commit the person was shown and said may be published; another commit is checked and shown
 #                      again. It releases a privacy doubt, a show-first hold and the branch's withheld record; never a
 #                      credential found in the commits, and never a security hold
-#   --title-file/--body-file  the pull request text, scanned with the same privacy line; --shown names the sha256 of
-#                      the body file the person saw (a show-first hold, or a doubt in that text)
+#   --title-file/--body-file  the pull request text, scanned with the same privacy line; --shown names
+#                      idd_cloud_shown_sum of the title file and the body file the person saw (a show-first hold, or a
+#                      doubt in that text): a doubt in the title is released only when the title was shown too
 #
 # Checks, in order: the hold of the session (idd_cloud_hold_kind: security stops; show-first stops unattended, and
 # attended unless both the commit and the text were approved); origin (idd_cloud_origin_check); the default branch,
@@ -46,8 +47,8 @@ printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' || stop 64 "--sha must be a full 
 { [ -z "$TITLE_F" ] && [ -z "$BODY_F" ]; } || { [ -r "$TITLE_F" ] && [ -r "$BODY_F" ]; } || stop 64 "--title-file and --body-file go together and must be readable"
 [ "$(git -C "$CWD" rev-parse -q --verify "$SHA^{commit}" 2>/dev/null)" = "$SHA" ] || stop 2 "$SHA is not a commit in $CWD"
 OK_SHA=no; [ "$APPROVED" = "$SHA" ] && OK_SHA=yes
-sum() { python3 -I -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1"; }
-OK_TEXT=no; [ -n "$BODY_F" ] && [ -n "$SHOWN" ] && [ "$SHOWN" = "$(sum "$BODY_F")" ] && OK_TEXT=yes
+# what the person saw: the title and the body, as one digest (the algorithm gh-egress uses, idd_cloud_shown_sum)
+OK_TEXT=no; [ -n "$BODY_F" ] && [ -n "$SHOWN" ] && [ "$SHOWN" = "$(idd_cloud_shown_sum "$TITLE_F" "$BODY_F")" ] && OK_TEXT=yes
 [ -n "$BODY_F" ] || OK_TEXT=yes
 
 # 1. the hold of the session
@@ -57,7 +58,7 @@ case "$(idd_cloud_hold_kind)" in
     [ "$(idd_cloud_interaction)" = attended ] \
       || stop 3 "a show-first hold: $(idd_cloud_hold_reason). Unattended: nobody can see it first — report it under Stopped:"
     [ "$OK_SHA" = yes ] && [ "$OK_TEXT" = yes ] \
-      || stop 3 "a show-first hold: $(idd_cloud_hold_reason). Show the person the commits of $SHA and the pull request text; when they agree, run again with --person-approved $SHA and --shown <sha256 of the body file>" ;;
+      || stop 3 "a show-first hold: $(idd_cloud_hold_reason). Show the person the commits of $SHA and the pull request text; when they agree, run again with --person-approved $SHA and --shown <idd_cloud_shown_sum of the title and body files>" ;;
 esac
 # 2. a branch withheld after a security finding or an earlier doubt
 HELD="$(git -C "$CWD" config --local --get "branch.$BRANCH.iddwithheld" 2>/dev/null)"
@@ -85,12 +86,13 @@ $DOUBTS"
 fi
 # 6. the pull request text
 if [ -n "$BODY_F" ]; then
-  cat "$TITLE_F" "$BODY_F" > "${TMPDIR:-/tmp}/publish-gate.$$" 2>/dev/null || stop 2 "the pull request text cannot be read"
-  HITS="$(idd_cloud_privacy_scan "${TMPDIR:-/tmp}/publish-gate.$$")"; T_RC=$?
-  SEC="$(idd_cloud_secret_scan "${TMPDIR:-/tmp}/publish-gate.$$")"; S_RC=$?
-  rm -f "${TMPDIR:-/tmp}/publish-gate.$$"
+  PG_TEXT="$(mktemp)" || stop 2 "no temporary file for the pull request text"
+  { cat "$TITLE_F" && printf '\n' && cat "$BODY_F"; } > "$PG_TEXT" 2>/dev/null || { rm -f "$PG_TEXT"; stop 2 "the pull request text cannot be read"; }
+  HITS="$(idd_cloud_privacy_scan "$PG_TEXT")"; T_RC=$?
+  SEC="$(idd_cloud_secret_scan "$PG_TEXT")"; S_RC=$?
+  rm -f "$PG_TEXT"
   [ "$S_RC" = 0 ] || stop 3 "a credential is in the pull request text: $SEC"
-  [ "$T_RC" = 0 ] || [ "$OK_TEXT" = yes ] || stop 3 "the pull request text has a privacy doubt; show the person the whole text, and when they agree pass --shown <sha256 of the body file>:
+  [ "$T_RC" = 0 ] || [ "$OK_TEXT" = yes ] || stop 3 "the pull request text has a privacy doubt; show the person the whole text, and when they agree pass --shown <idd_cloud_shown_sum of the title and body files>:
 $HITS"
 fi
 [ "$OK_SHA" != yes ] || git -C "$CWD" config --local --unset-all "branch.$BRANCH.iddwithheld" 2>/dev/null

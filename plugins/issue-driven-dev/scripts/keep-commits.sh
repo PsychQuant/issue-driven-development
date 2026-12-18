@@ -75,7 +75,13 @@ if git -C "$CWD" config --local --get "$KEY" > /dev/null; then
 fi
 
 [ "$CHECK" != yes ] || exit 0
-[ -z "$APPROVED" ] || SECURITY=no
+# an approval names the tip the person saw; another commit is checked and shown again. It never overrides --security yes:
+# that writes the security hold below, which only the person clears (#778)
+TIP_NOW="$(git -C "$CWD" rev-parse "refs/heads/$BRANCH")"
+if [ -n "$APPROVED" ] && [ "$APPROVED" != "$TIP_NOW" ]; then
+  echo "→ the approval names $APPROVED, not the tip $TIP_NOW of $BRANCH: it does not count" >&2; APPROVED=""
+fi
+[ -z "$APPROVED" ] || [ "$SECURITY" = yes ] || SECURITY=no
 
 DIRTY=""
 [ -z "$(git -C "$CWD" status --porcelain 2>/dev/null)" ] || DIRTY=" The working tree also holds changes that are not committed: those are not kept."

@@ -84,8 +84,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   5): the hold, origin (a local path is refused), the default branch confirmed by GitHub and origin (unknown stops
   instead of pushing), every commit from the merge-base, the pull request text; it pushes the frozen commit as
   `SHA:refs/heads/B`, and only its exit 0 is a push. Phase 5 runs `pr-check` before the push in a cloud session.
-  `--person-approved` of keep-commits now names the commit the person saw (`yes` is refused); a token or key in the
-  commits is never released. The helpers count a grep failure as a doubt, read submodules from mode 160000, and accept
+  `--person-approved` of keep-commits now names the commit the person saw (`yes` and any other commit do not count,
+  and it never lifts `--security yes`); a token or key in the commits is never released. `--shown` is one digest of
+  everything sent (`idd_cloud_shown_sum`: title, body, other values, NUL-joined), shared by gh-egress and the gate. The helpers count a grep failure as a doubt, read submodules from mode 160000, and accept
   only the session's own noreply address and `noreply@github.com`. An outward action the flow does not list is asked
   (attended) or not done and reported under `Stopped:` (unattended); `Undo:` lists every outward action. Local runs:
   unchanged by this round.

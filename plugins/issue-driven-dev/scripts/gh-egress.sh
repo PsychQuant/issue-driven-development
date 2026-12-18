@@ -93,7 +93,8 @@
 #       (title or body): a home or temporary path, a credential, an email address
 #   17  cloud session (#778): the session's hold forbids this post. `security` (a security finding): nothing public, no
 #       override. `show-first` (a condition of /idd-all's show-first list): unattended refuses; attended needs
-#       `--shown <sha256 of the exact body bytes>`, which the caller passes only after the person saw that text
+#       `--shown <digest>`, idd_cloud_shown_sum (scripts/lib/cloud-session.sh) of the title, the exact body bytes and
+#       every other text value sent, in that order; the caller passes it only after the person saw all of it
 #   15  empty/near-empty body on the body channel (#275 — the signature of upstream
 #       composition failing silently; edit additionally floors at 10 stripped chars
 #       because its overwrite semantics turn an empty dispatch into data loss.
@@ -145,7 +146,9 @@ read_bodyfile() { # path → SNAP (a private copy) and FCONTENT, its text
 }
 
 ATTESTED=""
-SHOWN=""            # #778: sha256 of the body the person saw (cloud show-first hold)
+SHOWN=""            # #778: idd_cloud_shown_sum of what the person saw (cloud show-first hold)
+TITLE_TEXT=""       # #778: the title sent (gh keeps the last)
+META_PARTS=()       # #778: the other text values sent (labels, assignees, milestone), in order
 BODY_SNAP=""
 ALLOW_EMPTY_BODY=""   # #275 escape hatch: explicit intent to dispatch an empty/short body
 BODY_SOURCES=0      # --body / --body-file values seen — at most one (#416 verify round 3)
@@ -169,8 +172,9 @@ while [ $# -gt 0 ]; do
         [ "$next_is" = bodyfile ] || GH_ARGS+=("$arg")
         case "$next_is" in
           body)       SCAN_PARTS+=("$arg"); BODY_PARTS+=("$arg"); BODY_SOURCES=$((BODY_SOURCES + 1)) ;;
-          title)      SCAN_PARTS+=("$arg") ;;
-          meta)       : ;;   # repository / label / assignee / milestone value: forwarded, not prose
+          title)      SCAN_PARTS+=("$arg"); TITLE_TEXT="$arg" ;;
+          repo)       : ;;   # where it goes, not what is sent
+          meta)       META_PARTS+=("$arg") ;;   # label / assignee / milestone value: forwarded, not prose; part of --shown
           bodyfile)   read_bodyfile "$arg"; GH_ARGS+=("$SNAP")
                       SCAN_PARTS+=("$FCONTENT"); BODY_PARTS+=("$FCONTENT"); BODY_SOURCES=$((BODY_SOURCES + 1)) ;;
         esac
@@ -228,13 +232,13 @@ while [ $# -gt 0 ]; do
       # Each of these takes the next token as its value in gh and in the transport, so it does here too:
       # otherwise `--remove-label -b --body-file=x` had this parser scan one thing while the transport
       # sent another (#416 verify round 2). Metadata values are forwarded, not scanned.
-      GH_ARGS+=("$arg"); next_is="meta"; shift; continue ;;
+      GH_ARGS+=("$arg"); case "$arg" in --repo|-R) next_is="repo" ;; *) next_is="meta" ;; esac; shift; continue ;;
     -b|--body|-t|--title)
       GH_ARGS+=("$arg")
       case "$arg" in -t|--title) next_is="title" ;; *) next_is="body" ;; esac
       shift; continue ;;
     --body=*)   GH_ARGS+=("$arg"); SCAN_PARTS+=("${arg#--body=}"); BODY_PARTS+=("${arg#--body=}"); BODY_SOURCES=$((BODY_SOURCES + 1)); shift; continue ;;
-    --title=*)  GH_ARGS+=("$arg"); SCAN_PARTS+=("${arg#--title=}");  shift; continue ;;
+    --title=*)  GH_ARGS+=("$arg"); SCAN_PARTS+=("${arg#--title=}"); TITLE_TEXT="${arg#--title=}"; shift; continue ;;
     -F|--body-file)
       GH_ARGS+=("$arg"); next_is="bodyfile"; shift; continue ;;
     # Attached short forms: `-bX` is X and `-b=X` is X too (pflag strips one `=`; so does the transport).
@@ -243,7 +247,7 @@ while [ $# -gt 0 ]; do
       GH_ARGS+=("$arg"); SCAN_PARTS+=("$v"); BODY_PARTS+=("$v"); BODY_SOURCES=$((BODY_SOURCES + 1)); next_is=""; shift; continue ;;
     -t?*)
       v="${arg#-t}"; v="${v#=}"
-      GH_ARGS+=("$arg"); SCAN_PARTS+=("$v"); next_is=""; shift; continue ;;
+      GH_ARGS+=("$arg"); SCAN_PARTS+=("$v"); TITLE_TEXT="$v"; next_is=""; shift; continue ;;
     -F?*)
       f="${arg#-F}"; read_bodyfile "${f#=}"; GH_ARGS+=(--body-file "$SNAP"); SCAN_PARTS+=("$FCONTENT"); BODY_PARTS+=("$FCONTENT"); BODY_SOURCES=$((BODY_SOURCES + 1)); next_is=""; shift; continue ;;
     --body-file=*)
@@ -520,14 +524,18 @@ if idd_is_cloud_session; then
   if [ "$VERB" != check ]; then
     _CL_KIND="$(idd_cloud_hold_kind)"
     if [ "$_CL_KIND" != none ]; then
-      if [ -n "$BODY_SNAP" ]; then _CL_SUM="$(python3 -I -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$BODY_SNAP")"
-      else _CL_SUM="$(for p in "${BODY_PARTS[@]:-}"; do printf '%s' "$p"; done | python3 -I -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')"; fi
+      # everything this call sends as text: the title, the body (the exact bytes of a body file), the other values
+      printf '%s' "$TITLE_TEXT" > "$_CL_DIR/0"
+      if [ -n "$BODY_SNAP" ]; then cp -- "$BODY_SNAP" "$_CL_DIR/1"; else for p in "${BODY_PARTS[@]:-}"; do printf '%s' "$p"; done > "$_CL_DIR/1"; fi
+      _CL_FILES=("$_CL_DIR/0" "$_CL_DIR/1"); _CL_K=2
+      for p in "${META_PARTS[@]:-}"; do [ -n "$p" ] || continue; printf '%s' "$p" > "$_CL_DIR/$_CL_K"; _CL_FILES+=("$_CL_DIR/$_CL_K"); _CL_K=$((_CL_K + 1)); done
+      _CL_SUM="$(idd_cloud_shown_sum "${_CL_FILES[@]}")" || _CL_SUM=""
       if [ "$_CL_KIND" = security ] || [ "$(idd_cloud_interaction)" != attended ] || [ -z "$SHOWN" ] || [ "$SHOWN" != "$_CL_SUM" ]; then
         rm -rf "$_CL_DIR"
         echo "✗ gh-egress: REFUSED — cloud session hold '$_CL_KIND': $(idd_cloud_hold_reason) (#778)." >&2
         case "$_CL_KIND" in
           security) echo "  A security finding: nothing is posted until the person checked it and cleared the hold." >&2 ;;
-          *) echo "  Unattended: report it under Stopped:. Attended: show the person the whole text; after they agree, send it with --shown <sha256 of exactly those bytes>." >&2 ;;
+          *) echo "  Unattended: report it under Stopped:. Attended: show the person the whole text (title, body and every other value); after they agree, send it with --shown <idd_cloud_shown_sum of the title, the body and those values>." >&2 ;;
         esac
         exit 17
       fi

@@ -719,8 +719,25 @@ gate --sha "$S4" --person-approved "$S4" --push yes; assert_eq "… attended, th
 PG_ATT=; idd_cloud_hold_clear
 printf 'title\n' > "$W/pt"; printf 'see %s/someone\n' "$U" > "$W/pb"
 gate --sha "$S4" --title-file "$W/pt" --body-file "$W/pb"; assert_exit "a privacy doubt in the pull request text: refused" 3 "$RC"
-gate --sha "$S4" --title-file "$W/pt" --body-file "$W/pb" --shown "$(python3 -I -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$W/pb")"
-assert_exit "… shown to the person: allowed" 0 "$RC"
+bodysum() { python3 -I -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1"; }
+gate --sha "$S4" --title-file "$W/pt" --body-file "$W/pb" --shown "$(bodysum "$W/pb")"
+assert_exit "… --shown of the body alone does not count" 3 "$RC"
+gate --sha "$S4" --title-file "$W/pt" --body-file "$W/pb" --shown "$(idd_cloud_shown_sum "$W/pt" "$W/pb")"
+assert_exit "… shown the title and the body: allowed" 0 "$RC"
+printf 'see %s/someone\n' "$U" > "$W/pt"; printf 'clean body\n' > "$W/pb"
+gate --sha "$S4" --title-file "$W/pt" --body-file "$W/pb" --shown "$(bodysum "$W/pb")"
+assert_exit "a privacy line in the title is not released by a --shown of the body" 3 "$RC"
+gate --sha "$S4" --title-file "$W/pt" --body-file "$W/pb" --shown "$(idd_cloud_shown_sum "$W/pt" "$W/pb")"
+assert_exit "… only by one of the title and the body" 0 "$RC"
+assert_eq "the gate writes its scratch file with mktemp" 0 "$(grep -c 'publish-gate\.\$\$' "$PG")"
+# spec-example: cloud-session-runtime / a doubt in the commits withholds the push (approvals)
+new apprsec; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x (#7)"
+keep --branch idd/7-x --security yes --person-approved "$(git rev-parse HEAD)"
+assert_eq "--security yes with an approval of the tip: not pushed, the security hold written" "3 none security" "$RC $(onorigin) $(idd_cloud_hold_kind)"
+rm -f "$IDD_CLOUD_HOLD"; git config --local --unset-all branch.idd/7-x.iddwithheld
+new approther; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: w (#7)"; git commit -q --allow-empty -m "fix: x (#7)"
+keep --branch idd/7-x --security "" --person-approved "$(git rev-parse HEAD~1)"
+assert_eq "an approval of another commit does not count (the step was not told about security): not pushed" "3 none" "$RC $(onorigin)"
 # spec-example: cloud-session-runtime / a security finding holds every post of the session
 new sechold; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x (#7)"; keep --branch idd/7-x --security yes
 assert_eq "keep-commits with a security finding writes the session's security hold" security "$(idd_cloud_hold_kind)"

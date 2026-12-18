@@ -75,7 +75,7 @@ allowed-tools:
 雲端的 run 不 merge，貼出與 push 之前也沒有 close stage 替人把關，所以多下面幾條。它們原本是 `docs/idd-online/SKILL.md`（#752）的規則，#778 併進來；本機的 run 不受影響。**判定放在文字與 commit 離開這台機器的地方**，不靠模型記得：留言與 issue 正文都經 `gh-egress.sh`（sub-skill 貼的也是），commit 只經 `scripts/publish-gate.sh` 離開。
 
 - **預設不先問**：上表「做完回報」的動作（留言、`## Current Status`、dashboard、push、開 PR），在下面的清單一項都不成立時直接做。Phase 6 的 `Undo:` 列出**每一個**對外動作（直接做的與人同意後做的都列），各寫網址與怎麼復原。
-- **有一項成立時**，寫下這個 session 的 hold：`. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh" && idd_cloud_hold_set show-first "<第幾項：原因>"`。之後 `gh-egress.sh` 在雲端遇到 hold 就拒絕（exit 17）：unattended 一律拒絕，Phase 6 寫 `Stopped:`；attended 把那一則的**全文**給人看，他說好之後帶 `--shown <那個 body 檔的 sha256>` 再送，內容改了就要再給一次。push 由 publish gate 擋：attended 給人看 commit 清單、`git diff --stat` 與 PR 的標題、本文，他說好之後把那個 commit 的 id 設成 `PUBLISH_APPROVED`、PR 本文的 sha256 設成 `PR_SHOWN` 再跑 Phase 5 的區塊。Step 0.5 的 `cloud-start` 先清掉上一個 run 留下的 show-first hold，第 3 項由它自己寫；其餘各項由模型在成立的當下寫。
+- **有一項成立時**，寫下這個 session 的 hold：`. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh" && idd_cloud_hold_set show-first "<第幾項：原因>"`。之後 `gh-egress.sh` 在雲端遇到 hold 就拒絕（exit 17）：unattended 一律拒絕，Phase 6 寫 `Stopped:`；attended 把那一則的**全文**給人看，他說好之後帶 `--shown "$(idd_cloud_shown_sum <title 檔> <body 檔> [其他送出的值的檔…])"` 再送（沒有 title 時給一個空檔；title 也算在內），內容改了就要再給一次。push 由 publish gate 擋：attended 給人看 commit 清單、`git diff --stat` 與 PR 的標題、本文，他說好之後把那個 commit 的 id 設成 `PUBLISH_APPROVED`、PR 標題與本文的 `idd_cloud_shown_sum <title 檔> <body 檔>` 設成 `PR_SHOWN` 再跑 Phase 5 的區塊。Step 0.5 的 `cloud-start` 先清掉上一個 run 留下的 show-first hold，第 3 項由它自己寫；其餘各項由模型在成立的當下寫。
 - **安全漏洞**（Phase 4 的 finding，或 commit 裡的 token、私鑰）：寫 `security` hold（`keep-commits.sh --security yes` 自己會寫）。之後這個 session 什麼都不公開，Verify 報告也不貼，沒有任何旗標能放行；漏洞的內容只在對話裡告訴人。人檢查過、在對話裡明說之後才 `idd_cloud_hold_clear security`。
 
 **雲端 session 的先看清單**（這是封閉列舉，只有這七項，不得依性質相似類推第八項）：
@@ -2075,7 +2075,7 @@ EOF
     # #778: the frozen commit leaves through the publish gate, and only after pr-check said open for this exact text.
     # pr-check asks: unattended, nothing is pushed; attended, the person sees the reason, the title and the body, and only
     # after they agree is the block run again with PRC_ASK_OK=yes set before it. PUBLISH_APPROVED (a commit id) and
-    # PR_SHOWN (sha256 of the body) are set only after the person was shown exactly that commit and that text.
+    # PR_SHOWN (idd_cloud_shown_sum of the title and the body files) are set only after the person was shown exactly that commit and that text.
     if [ "$PRC_RC" -ne 0 ] && { [ "$INTERACTION" != attended ] || [ "${PRC_ASK_OK:-}" != yes ] || [ "$PRC_RC" != 3 ]; }; then
       abort "Phase 5: pr-check: $(printf '%s' "$PRC" | jq -r '.reason // empty' 2>/dev/null || true) (exit $PRC_RC) — nothing was pushed and no PR opened. Unattended: report it under Stopped:. Attended: show the person the reason, the title and the body; after they agree, run this block again with PRC_ASK_OK=yes"
     fi

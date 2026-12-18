@@ -52,6 +52,7 @@ idd_cloud_interaction() {
 #   idd_cloud_hold_kind                    print the hold of this session: none, show-first or security (a file that
 #                                          cannot be read is security)
 #   idd_cloud_hold_set KIND REASON         write the hold (security is never lowered to show-first)
+#   idd_cloud_shown_sum FILE...            the digest --shown names: sha256 of the files joined by NUL (see below)
 #   idd_cloud_hold_clear [security]        remove a show-first hold; with `security`, any hold (only when the person says so)
 #
 # The hold is one file per session: ${IDD_CLOUD_HOLD:-$HOME/.claude/.idd/cloud-hold}. gh-egress.sh and publish-gate.sh
@@ -162,6 +163,14 @@ idd_cloud_outside_authors() {
     || { echo "the authors of #$2 cannot be read"; return 2; }
   got="$(printf '%s\n' "$got" | awk 'NF && $1 != "OWNER" && $1 != "MEMBER" && $1 != "COLLABORATOR" {print $2}' | sort -u)"
   [ -z "$got" ] || { printf '%s\n' "$got"; return 1; }
+}
+
+# What a person saw, as one digest (#778): the sha256 of the given files' bytes joined by one NUL each, in the order given
+# — gh-egress: the title, the body, then each other text value it sends (labels, assignees, milestone), in argument
+# order; publish-gate: the title, then the body. A missing title is an empty file. One algorithm, used by both.
+idd_cloud_shown_sum() {
+  python3 -I -c 'import hashlib, sys
+print(hashlib.sha256(b"\0".join(open(f, "rb").read() for f in sys.argv[1:])).hexdigest())' "$@"
 }
 
 idd_cloud_hold_file() { printf '%s\n' "${IDD_CLOUD_HOLD:-${HOME:-/nonexistent}/.claude/.idd/cloud-hold}"; }

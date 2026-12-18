@@ -938,7 +938,8 @@ echo "gh-egress: cloud session (#778)"
 export IDD_CLOUD_HOLD="$WORK/cloud-hold"
 CU=/home; AT=@; TK=ghp_   # /Users is already the zero-tolerance net (exit 10); /home is only the cloud line
 cl() { calls_reset; OUT="$(CLAUDE_CODE_REMOTE=true CLAUDE_CODE_SESSION_ATTENDED="${CL_ATT:-}" bash "$SCRIPT" "$@" 2>"$WORK/err")"; RC=$?; }
-sha() { python3 -I -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1"; }
+. "$HERE/../../lib/cloud-session.sh"; : > "$WORK/notitle"
+sha() { idd_cloud_shown_sum "$WORK/notitle" "$1"; }   # a comment: no title, then the body
 ATTW=(--scrub-attested warn)
 rm -f "$IDD_CLOUD_HOLD"
 cl comment 5 --repo o/r --body "plain words only" "${ATTW[@]}"; assert_exit "cloud, no hold, a clean body: dispatched" 0 "$RC"
@@ -960,6 +961,13 @@ cl comment 5 --repo o/r --body-file "$WORK/cb" --shown "$(printf other | python3
 assert_exit "… shown another text: refused" 17 "$RC"
 cl comment 5 --repo o/r --body-file "$WORK/cb" --shown "$(sha "$WORK/cb")" "${ATTW[@]}"
 assert_exit "… shown exactly this body (with its last newline): dispatched" 0 "$RC"
+printf 'a title\n' > "$WORK/ct"; printf 'a title' > "$WORK/ct0"
+cl create --repo o/r --title "a title" --body-file "$WORK/cb" --shown "$(python3 -I -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$WORK/cb")" "${ATTW[@]}"
+assert_exit "… a post with a title, shown the body only: refused (the title is part of what is sent)" 17 "$RC"
+cl create --repo o/r --title "a title" --body-file "$WORK/cb" --shown "$(idd_cloud_shown_sum "$WORK/ct0" "$WORK/cb")" "${ATTW[@]}"
+assert_exit "… shown the title and the body: dispatched" 0 "$RC"
+cl create --repo o/r --title "a title" --body-file "$WORK/cb" --label bug --shown "$(idd_cloud_shown_sum "$WORK/ct0" "$WORK/cb")" "${ATTW[@]}"
+assert_exit "… a label that was not in what was shown: refused" 17 "$RC"
 printf 'kind=security\nreason=a secret in a commit\n' > "$IDD_CLOUD_HOLD"
 printf '## Verify: #5\n\n**FAIL** — 1 blocking\n' > "$WORK/cb"
 cl comment 5 --repo o/r --body-file "$WORK/cb" --shown "$(sha "$WORK/cb")" "${ATTW[@]}"
