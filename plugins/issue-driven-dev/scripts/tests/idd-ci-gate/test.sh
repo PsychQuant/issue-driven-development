@@ -307,6 +307,11 @@ status; [ -n "$(field COMMAND_SHA256)" ] && [ "$(stored command_sha256)" = "$(fi
 stored ended_utc | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' && ok || bad "stored end time: $(stored ended_utc)"
 [ -z "$(git -C "$R" status --porcelain)" ] && ok || bad "the stored result shows in git status"
 { [ -f "$R/.claude/.idd/state/idd-ci-gate-$SHA.json" ] && ! grep -q 'true' "$R/.claude/.idd/state/idd-ci-gate-$SHA.json"; } && ok || bad "the stored result is missing or holds the command"
+# the close stage's reader (lib/ghread.py stored_ci_pass) accepts what the real gate wrote, and asks the real status
+accepts() { python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from ghread import stored_ci_pass; print(stored_ci_pass(sys.argv[2] + "/.claude/.idd/state", sys.argv[2], sys.argv[3], int(sys.argv[4])))' "$HERE/../../lib" "$R" "$SHA" "$1" 2>&1; }
+[ "$(accepts 0)" = True ] && ok || bad "the close stage's reader does not accept the gate's own pass: $(accepts 0)"
+[ "$(accepts 4102444800)" = False ] && ok || bad "a pass from before the run began is accepted"
+cfg '{"ci":{"command":"true # changed"}}'; [ "$(accepts 0)" = False ] && ok || bad "a pass of another command is accepted"
 repo; cfg '{"ci":{"command":"false"}}'; mkdir -p "$R/.claude/.idd/state"; run; expect "stored: fail" 1 fail
 [ "$(stored result)" = fail ] && ok || bad "stored fail: result=$(stored result)"
 # a later run for the same commit replaces the earlier answer
