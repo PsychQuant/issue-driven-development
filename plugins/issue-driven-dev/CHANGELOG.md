@@ -312,6 +312,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the session account can write; unless it is `true`, Step 5b files no follow-up issue and posts no ledger for
   that issue (a ledger by that account would not be read back) and says in its output that the findings stay in
   the report, and `apply` refuses with exit 3. The other places that read `author_association` are unchanged.
+- **Files that a quoted source brings along are downloaded and kept, by `/idd-issue` and by `/idd-comment`
+  (#415).** A note about a Telegram message with a PDF said the file was "only in the Telegram group": `idd-issue`
+  Step 1 named a download tool that does not exist (`download_file`) and stated that the MCP server cannot download,
+  so the manual fallback was the only path, and `idd-comment` had no attachment step at all. The rule now lives in
+  one place, `rules/process-attachments.md`〈外部來源帶來的檔案〉: download with
+  `mcp__plugin_che-telegram-mcp_telegram-all__download_message_media` (`chat_id`, `message_id`, `output_dir`; load
+  the tool's definition first when it is deferred) into a session temporary directory, fall back to asking the user
+  only when the call failed and say why, then hand the files to `scripts/attach-upload.py`. `idd-comment` gains a
+  `retain_attachments` task and Step 2.7 for every type: on a private repository the files are uploaded and
+  linked; on a public one they are not uploaded unless the user says so, and the comment lists asset name, size and
+  SHA-256 with「公開 repo，未上傳」. `idd-issue` keeps its rule (upload wherever the user has write access); whether
+  the public-repository default also applies there is not decided. README and `docs/commands.md` name the tool.
+
 - **`/idd-issue` Step 4 no longer touches a release on a repository the user cannot write to, or when there is
   no attachment (#430).** The step ran `gh release view || gh release create` and `gh release upload` against the
   issue's repository whatever it was: with no attachment it still created an empty `attachments` release (and its

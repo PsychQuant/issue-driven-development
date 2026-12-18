@@ -305,7 +305,7 @@ IDD 遵循「**深度整合 >> hard-coded**」原則（#209/#214）：生態系�
 | Source type | MCP plugin | Why | Install |
 |-------------|------------|-----|---------|
 | `.docx` / `.doc` | `che-word-mcp` | `idd-issue` Step 1 用 `mcp__che-word-mcp__get_document_text` / `list_images` / `export_image` 讀文字 + 抽圖 | `claude plugin install che-word-mcp@<your-marketplace>` |
-| Telegram chat range | `che-telegram-mcp` (telegram-all server) | 讀 chat history (`get_chat_history`) | `claude plugin install che-telegram-mcp@<your-marketplace>` |
+| Telegram chat range | `che-telegram-mcp` (telegram-all server) | 讀 chat history (`get_chat_history`)、下載訊息帶的檔案 (`download_message_media`；`idd-issue` 與 `idd-comment` 都用) | `claude plugin install che-telegram-mcp@<your-marketplace>` |
 | Apple Mail message | `che-apple-mail-mcp` | `get_email` + `list_attachments` + `save_attachment` | `claude plugin install che-apple-mail-mcp@<your-marketplace>` |
 | Apple Notes | `che-apple-notes-mcp` | `get_note` + 抽 inline 圖 | `claude plugin install che-apple-notes-mcp@<your-marketplace>` |
 

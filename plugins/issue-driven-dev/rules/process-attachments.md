@@ -37,10 +37,38 @@ Repo 自動從 walk-up config 解析(支援 `.claude/.idd/local.json` / `.claude
 | `idd-verify` | 把 attachment 路徑塞進 reviewer agent prompt | `check` + 用 `attachments/issue-NNN/` 路徑 |
 | `idd-close` | 確認 closing comment 引用的檔案還在 disk | `verify` |
 | `idd-report` | 報告引用 attachment 用相對 path | `check` |
-| `idd-comment` / `idd-update` / `idd-edit` | 引用 attachment 時用相對 path,不主動 fetch | (不 call script) |
+| `idd-comment` | issue 上已有的 attachment:引用時用相對 path,不主動 fetch。留言引用的外部訊息帶檔案:照下方〈外部來源帶來的檔案〉保留(#415) | `attach-upload.py`(只在外部訊息帶檔案時) |
+| `idd-update` / `idd-edit` | 引用 attachment 時用相對 path,不主動 fetch | (不 call script) |
 | `idd-list` / `idd-config` | 不分析 issue 內容 | (不適用) |
 
 下游若發現 manifest 缺漏(`check` 回 exit 1) → **不 auto-fetch**,而是輸出警告引導使用者重跑 `idd-diagnose`。理由:下游補抓會 mask 上游 skill 的 bug,讓「忘了處理 attachment」這類錯誤晚被發現。
+
+## 外部來源帶來的檔案（idd-issue、idd-comment 共用）
+
+上面各節講的是 **issue 上已經有的** attachment。這一節講另一件事：skill 讀的外部來源（Telegram 訊息、信件、文件）自己帶著檔案，而這些檔案還不在 issue 上（#415）。漏掉它們，issue 讀起來完整，之後卻找不到當時討論的那份檔案。
+
+**誰要做**（封閉列舉，只有這兩個，不得依性質相似類推）：
+
+1. `idd-issue` Step 1 讀來源時。
+2. `idd-comment` 的每一個 type（`decision`、`note`、`question`、`correction`、`link`、`errata`、`reply`）：只看留言引用的外部訊息有沒有帶檔案，不看 type。
+
+**下載**：用該來源的 adapter（`idd-issue` Step 1 的 Source Type Adapter 表）。下載到 session 暫存目錄（`mktemp -d` 建的絕對路徑），不放進 repo 工作樹：這些常是第三方的原始文件。
+
+Telegram 用 `mcp__plugin_che-telegram-mcp_telegram-all__download_message_media`，一次一則訊息，三個參數都必填：`chat_id`（整數）、`message_id`（整數）、`output_dir`（暫存目錄的絕對路徑）。回傳 `message_id`、`type`、`path`、`size`；往下交的是回傳的 `path`，不是自己猜的檔名。同一個檔案已經在 `output_dir` 裡時不會重新下載。這個工具在工具清單裡只有名稱、沒有參數定義時（deferred），先用 ToolSearch 載入它的定義再呼叫；沒有載入就呼叫會失敗，那不代表工具不存在。
+
+**下載失敗才走手動**：呼叫失敗時（載入後仍沒有這個工具，或呼叫回傳錯誤，例如權限不足、檔案已過期），列出每個檔案是什麼（時間、傳送者、說明文字、推測的檔名），附上工具回傳的失敗原因，請使用者存到指定路徑後再繼續。不可以沒試過就走手動，也不可以靜默略過。
+
+**下載之後**，交給 `scripts/attach-upload.py`（每個檔一組 `--file <path> --desc <ASCII 簡短描述>`；檔名規則沿用 #286，由 script 處理）：
+
+| Skill | 呼叫方式 | 結果 |
+|-------|----------|------|
+| `idd-issue` Step 4 | 不帶 `--public-policy` | 照 Step 4 的表（有寫入權就上傳） |
+| `idd-comment` | `--public-policy skip --record-file <暫存檔>` | 私有 repo：上傳到 attachments release，stdout 的 URL 寫進留言。公開 repo（或讀不到是否公開）、或沒有寫入權：不上傳，`--record-file` 裡是一段清單（檔名、大小、SHA-256）與原因（公開 repo 時是「公開 repo，未上傳」），把那一段原樣放進留言 |
+| `idd-comment`，使用者在這次對話明說要上傳到公開 repo | `--public-policy upload` | 有寫入權就上傳 |
+
+檔案只在 session 暫存裡：私有 repo 的上傳要在同一個 session 做完。
+
+**留不下來時要說原因**：下載失敗而使用者也沒有另外存檔時，留言寫出是哪個檔案、為什麼沒有留下（工具回傳的原因）。不要只寫「檔案只在 Telegram 裡」這種看起來像刻意決定的句子。
 
 ## Storage location
 

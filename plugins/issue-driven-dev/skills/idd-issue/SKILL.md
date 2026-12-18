@@ -384,7 +384,7 @@ privacy scrubbing 是疊在上面的新語意層。
 |-------------|--------|--------|
 | `.docx` / `.doc` | `mcp__che-word-mcp__get_document_text(source_path)` | `mcp__che-word-mcp__list_images` → `mcp__che-word-mcp__export_image(image_id, output_path)` 逐張存檔 |
 | `.pdf` | `pdftotext` 或 `mcp__che-word-mcp` 開啟（若可） | `pdfimages -all input.pdf prefix` 抽全部嵌入圖 |
-| Telegram chat range | `mcp__plugin_che-telegram-mcp_telegram-all__get_chat_history(chat_id, limit)` 或 `dump_chat_to_markdown` | 列舉 chat 中所有 `[photo]` / `[document]` / `[video]` placeholder → 嘗試 MCP `download_file`（若存在）→ 否則**明列檔名 + 必要請求**讓使用者用 Telegram client 手動存檔到指定路徑後 skill 接手 upload |
+| Telegram chat range | `mcp__plugin_che-telegram-mcp_telegram-all__get_chat_history(chat_id, limit)` 或 `dump_chat_to_markdown` | 列舉 chat 中所有帶檔案的訊息 → 每則用 `mcp__plugin_che-telegram-mcp_telegram-all__download_message_media(chat_id, message_id, output_dir)` 下載 → 只有呼叫失敗才**明列檔名 + 失敗原因**請使用者用 Telegram client 手動存檔（見下方 Telegram 流程） |
 | Apple Mail / 郵件 | `mcp__plugin_che-apple-mail-mcp_mail__get_email(message_id)` | `list_attachments` → `save_attachment(filename, output_path)` |
 | Apple Notes | `mcp__plugin_che-apple-notes-mcp_notes__get_note` | 同上 export 全部 inline 圖 |
 | Pasted image (`[Image: source: ~/.claude/image-cache/...]`) | n/a — image-only | **立即** `cp` 到 `/tmp/idd-issue-attachments/issue_pending_XXXXXX.png` (via `mktemp`) 在 *讀到 annotation 的同一 tool turn* — see "Pasted-image immediate-persistence" below (v2.70.0+, #112) |
@@ -502,13 +502,14 @@ Aborting /idd-issue. Run again after installing or converting.
 當原始描述中含 `chat_id` / Telegram URL / `@username` 引用時，**強制**走以下流程，不問：
 
 1. **列出 chat 中所有有 attachment 的訊息**（`get_chat_history` 抓最近 N 條，掃 `media_type` 不為 null 的）
-2. **逐項嘗試 MCP 下載**到本機暫存（如 `/tmp/idd-issue-attachments/`）
-3. **MCP 不支援下載**（目前 `che-telegram-mcp` 是這狀況，見 `PsychQuant/che-msg#17`）→ 進 fallback：明確列出**每個檔案是什麼**（時間戳 + sender + caption + 推測檔名），請使用者用 Telegram client 各別存到指定路徑，skill 等待後接手 Step 4 上傳
+2. **每則用 `download_message_media` 下載**到 session 暫存目錄（`mktemp -d`），把回傳的 `path` 交給 Step 4。參數、deferred 工具要先載入定義、暫存位置，都照 [`rules/process-attachments.md`](../../rules/process-attachments.md)〈外部來源帶來的檔案〉
+3. **只有呼叫失敗才進 fallback**：明確列出**每個檔案是什麼**（時間戳 + sender + caption + 推測檔名）與工具回傳的失敗原因，請使用者用 Telegram client 各別存到指定路徑，skill 等待後接手 Step 4
 4. **絕對不可省略 fallback 提示**——靜默跳過 = 違反保留鐵律
 
 ```bash
-# Fallback 提示模板（Telegram MCP 無 download 支援時）
-echo "Telegram source 含 ${N} 個附件需要保留。MCP 目前不支援自動下載，請手動操作:"
+# Fallback 提示模板（download_message_media 呼叫失敗時；FAIL_REASON 是工具回傳的錯誤訊息）
+echo "Telegram source 含 ${N} 個附件，下載失敗：${FAIL_REASON}"
+echo "請手動操作:"
 echo ""
 echo "  1) 開啟 Telegram → 對話 ${chat_id}"
 echo "  2) 找到以下訊息並 Save As 到指定路徑:"
@@ -518,7 +519,7 @@ for att in "${ATTACHMENTS[@]}"; do
   echo "       → 存成 /tmp/idd-issue-attachments/${att.suggested_filename}"
 done
 echo ""
-echo "  3) 全部存好後告訴我「ok」，skill 會接手 upload + 嵌入 issue body"
+echo "  3) 全部存好後告訴我「ok」，skill 會接手 Step 4"
 ```
 
 ### Step 1.7: Seed from a Discussion（`--from-discussion`，v2.95+，#221）
@@ -1353,7 +1354,7 @@ fi
 # $SCRUB_LEVEL 是 Step 0.6 解析出來的值。變數不跨 Bash 呼叫：這裡是空的時候 script 當成 enforce（不上傳）。
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/attach-upload.py" \
   --repo "$GITHUB_REPO" --issue "$NUMBER" --scrub-level "$SCRUB_LEVEL" \
-  --release "${ATTACHMENTS_RELEASE:-attachments}" ${MENTION_ATTESTED:+--mention-attested "$MENTION_ATTESTED"} \
+  --release "${ATTACHMENTS_RELEASE:-attachments}" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"} \
   --file "/tmp/idd-issue-attachments/issue_pending_AbC123.png" --desc "snq_timeline" \
   --file "/tmp/idd-issue-attachments/proposal.pdf" --desc "snq_example_113A272"
 ```
@@ -1384,7 +1385,7 @@ exit 0 是上面三種之一；exit 1 是上傳失敗，或「未上傳」清單
 - [ ] Step 1 列出的每個附件都有一行 stdout（`uploaded` 或 `not-uploaded`），行數 = 附件總數
 - [ ] 每個 `uploaded` 的 URL 都已寫入 issue body（`![]()` 或 `[]()`）；`not-uploaded` 的由 script 寫進 body，不必再寫
 - [ ] 沒有以「使用者沒明說要附」為由跳過任何素材
-- [ ] Telegram MCP 失敗時有走 fallback 提示，不是靜默略過
+- [ ] Telegram 附件先用 `download_message_media` 下載；呼叫失敗時有走 fallback 提示（含失敗原因），不是靜默略過
 
 > **Private repo 圖片渲染**：Release asset URL 在 issue/comment 的 markdown 中可以正常渲染，前提是查看者是 repo 的 collaborator 且已登入 GitHub。不需要把 repo 改成 public。
 
