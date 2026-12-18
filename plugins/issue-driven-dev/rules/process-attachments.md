@@ -31,7 +31,7 @@ Repo 自動從 walk-up config 解析(支援 `.claude/.idd/local.json` / `.claude
 
 | Skill | Action | 用 script 哪個 command |
 |-------|--------|-----------------------|
-| `idd-issue` | 來源附帶素材 → 同時上傳 release + 下載到 attachment dir | `download`(配合既有上傳邏輯) |
+| `idd-issue` | 來源附帶素材 → 交給 `scripts/attach-upload.py`(有寫入權:上傳 release;沒有寫入權:不碰 release,在 issue body 列檔名、大小、SHA-256,#430)+ 下載到 attachment dir | `download` + `attach-upload.py` |
 | `idd-diagnose` | Step 1.5 fetch issue 全部 attachment | `download` |
 | `idd-implement` | Step 1.2 確認 manifest;偵測 diagnose 後新增 | `check` |
 | `idd-verify` | 把 attachment 路徑塞進 reviewer agent prompt | `check` + 用 `attachments/issue-NNN/` 路徑 |

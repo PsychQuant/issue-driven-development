@@ -312,6 +312,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the session account can write; unless it is `true`, Step 5b files no follow-up issue and posts no ledger for
   that issue (a ledger by that account would not be read back) and says in its output that the findings stay in
   the report, and `apply` refuses with exit 3. The other places that read `author_association` are unchanged.
+- **`/idd-issue` Step 4 no longer touches a release on a repository the user cannot write to, or when there is
+  no attachment (#430).** The step ran `gh release view || gh release create` and `gh release upload` against the
+  issue's repository whatever it was: with no attachment it still created an empty `attachments` release (and its
+  tag); on a read-only upstream it tried to create the release, failed at the upload and ended with exit 1, after
+  the issue had been created, with the attachment neither uploaded nor mentioned. The step now calls the new
+  `scripts/attach-upload.py`, which decides before it calls `gh`. No file: no call. No write access (the scrub
+  level is `enforce`, empty or unknown): no release call; the issue body gains a list of each file's asset name,
+  size and SHA-256 through `gh-egress.sh`, one stderr line says why and where the files are locally, and the step
+  exits 0 (exit 1 only when that list could not be written). Write access (`warn`, `light`): as before, with the
+  ASCII asset names and the rename on a name collision of #286, now tested. The hard rule in Step 1 and the SHALL in
+  `idd-issue-multi-finding-source` name this one exception. Not decided here, and unchanged: a repository the user
+  can write to but does not own still gets the release. `skills/idd-issue/SKILL.md` is 1.4 KB smaller.
+
 - **`process-attachments.sh` reads its target repository from the repository it runs in (#636).** Without `--repo`
   the script still read another repository's `github_repo` in four cases the earlier part of this fix left open: an
   inner clone with no IDD configuration at all, a directory whose only configuration is the legacy `.md` file, a

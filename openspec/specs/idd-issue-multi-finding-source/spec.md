@@ -387,7 +387,7 @@ code:
 
 The Step 1 source-type adapters (docx via che-word-mcp, pdf via che-pdf-mcp, Telegram, Apple Mail, Apple Notes, pasted text, markdown) SHALL all be supported as input sources for multi-finding mode. The mode SHALL apply uniformly regardless of source type.
 
-For sources containing attachments (e.g., docx with images, Telegram with photos), the existing attachment-preservation rule SHALL still apply: attachments SHALL be uploaded to the attachments release per existing idd-issue Step 4 behavior, attached to the most-relevant dispatched issue (typically the one containing the finding that references the attachment in its quote).
+For sources containing attachments (e.g., docx with images, Telegram with photos), the existing attachment-preservation rule SHALL still apply: every attachment SHALL be handed to idd-issue Step 4 for the most-relevant dispatched issue (typically the one containing the finding that references the attachment in its quote), and Step 4 SHALL upload it to the attachments release of the issue's repository. There is one exception and no other SHALL be inferred from similarity: when the user has no write access to that repository (the resolved scrub level is `enforce`, or no level reached the step), Step 4 SHALL NOT create, read or upload to a release there, SHALL list each attachment in the issue body by asset name, size and SHA-256 without a local path, and SHALL NOT end as a failure. When there is no attachment, Step 4 SHALL NOT call GitHub at all.
 
 #### Scenario: Docx source with images dispatches attachments to relevant issue
 
@@ -397,19 +397,43 @@ For sources containing attachments (e.g., docx with images, Telegram with photos
 - **AND** uploads the image to the attachments release
 - **AND** embeds the image link in the new issue body
 
+#### Scenario: The issue is on a repository the user cannot write to
+
+- **WHEN** the new issue is on a repository where the scrub level is `enforce` and the source has one image
+- **THEN** no `gh release` command names that repository
+- **AND** the issue body lists the image by asset name, size and SHA-256
+- **AND** the step exits 0 and one line on stderr says why the image was not uploaded
+
+#### Scenario: A source without attachments
+
+- **WHEN** the source has no attachment
+- **THEN** Step 4 makes no GitHub call and no `attachments` release is created
+
+##### Example: attachments by target and attachment count
+
+| scrub level handed to Step 4 | attachments | release calls on the issue's repository | issue body | exit |
+| --- | --- | --- | --- | --- |
+| `enforce` | 1 | none | gains a list with asset name, size, SHA-256 | 0 |
+| empty | 1 | none | gains the list | 0 |
+| an unknown value | 1 | none | gains the list | 0 |
+| `enforce` | 0 | none | untouched | 0 |
+| `warn` | 0 | none | untouched | 0 |
+| `warn`, release missing | 2 | create, then two uploads under ASCII names | left to the skill, which adds the links | 0 |
+| `light`, release present | 1 | one upload, no create | left to the skill | 0 |
+| `enforce`, the body edit is refused | 1 | none | not changed | 1 |
+
 
 <!-- @trace
-source: add-multi-finding-source-mode-to-idd-issue
-updated: 2026-05-10
+source: idd-430-attachments-no-write-target
+updated: 2026-12-19
 code:
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
   - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
-  - plugins/issue-driven-dev/.claude-plugin/plugin.json
-  - plugins/issue-driven-dev/references/usecase-routing.md
-  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-edit/SKILL.md
-  - README.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/attach-upload.py
+  - plugins/issue-driven-dev/rules/process-attachments.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/attachment-retention/test.sh
+  - plugins/issue-driven-dev/scripts/tests/attach-upload/test.sh
 -->
 
 ---
