@@ -199,6 +199,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Review of PR #809 (#533, #375, #494, #324, #385, #601, #549).** Seven corrections to the idd-close batch above.
+  Step 1.55 asks for the merged pull requests with a limit of 1000 (gh cuts the list at 30 before the step's own
+  filter, so thirty look-alikes in front hid the real one); a list that fills the limit without a match is reported
+  as cut, not as "no merged PR". Its baseline is the commit a successful fetch returned (`FETCH_HEAD`), not
+  `origin/<default>`; a failed fetch prints `could not fetch the default branch` and nothing is judged clean.
+  Step 1.6 checks every path an item names for added-then-deleted before the three exclusive patterns, so an item
+  that mentions tests and names a deleted file gets both warnings. `issue-labels.py type-signals` reads `## Type`
+  as a whole word (`## TypeScript compatibility` is another heading) and ends a code fence only at a run as long
+  as the one that opened it. Step 4.5 looks the declaring merged pull request up itself when nothing was handed
+  to it (`$EW_JSON` does not last into another Bash call), and writes `abandoned` only when that lookup succeeded
+  and `git log` searched a history that is not shallow; otherwise it writes nothing and says why.
+  `marketplace-members.py` treats `"plugins": null` as not judged.
+
 - **The table of `idd-close --retroactive` has a row for every step (#521).** Five steps had none (1.55, 3.5, 3.6,
   6.3, 6.8), and the sentence above the table could be read as "a step that is not listed runs as usual" or as
   "only the listed steps run". The table is now closed and says so. Step 1.55 (merge-completeness) is skipped with
