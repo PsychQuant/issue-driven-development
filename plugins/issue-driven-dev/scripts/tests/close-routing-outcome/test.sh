@@ -116,6 +116,10 @@ for sh in $SHELLS; do
   EW='{"issues":{"42":{"evidence":[{"kind":"E2","pr":5},{"kind":"E3","pr":9}]}}}' run "$sh" "" MERGED
   assert_eq   "$sh: no number from the caller, Step 1.5 found a merged PR that declares the issue → merged" merged "$(outcome)"
   assert_grep "$sh: ...and gh was asked for the state of that pull request" "pr view 9 --repo owner/repo --json state" "$(cat "$WORK/gh.log")"
+  EW='{"issues":{"42":{"evidence":[{"kind":"E3","pr":12},{"kind":"E3","pr":9}]}}}' run "$sh" "" MERGED
+  assert_grep "$sh: two merged PRs declare the issue → the one with the highest number is asked about" "pr view 12 --repo" "$(cat "$WORK/gh.log")"
+  EW='{"issues":{"42":{"evidence":[{"kind":"E3","pr":9},{"kind":"E3","pr":12}]}}}' run "$sh" "" MERGED
+  assert_grep "$sh: ...in either order" "pr view 12 --repo" "$(cat "$WORK/gh.log")"
   EW='{"issues":{"42":{"evidence":[{"kind":"E3","pr":"9; rm -rf x"}]}}}' run "$sh" "" MERGED
   refute_grep "$sh: a pull request number that is not a number is not handed to gh" "pr view" "$(cat "$WORK/gh.log")"
 

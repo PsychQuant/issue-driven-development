@@ -1151,10 +1151,10 @@ if command -v idd-route &>/dev/null; then
   #   no pull request, origin's default branch could not be read                → no outcome
   # `gh pr view --json` has no `merged` field; `state` is MERGED, OPEN or CLOSED.
   # The pull request: the caller's $PR_NUMBER, else the merged pull request that DECLARES this issue, which Step 1.5
-  # read into $EW_JSON while the issue was still open (evidence E3 of check-existing-work.sh; the newest when several).
+  # read into $EW_JSON while the issue was still open (evidence E3 of check-existing-work.sh; the highest number when several).
   if [[ -z "${PR_NUMBER:-}" ]]; then
     PR_NUMBER=$(printf '%s' "${EW_JSON:-}" | jq -r --arg n "${NUMBER:-}" \
-      '[.issues[$n].evidence[]? | select(.kind == "E3") | .pr] | last // empty' 2>/dev/null) || PR_NUMBER=""
+      '[.issues[$n].evidence[]? | select(.kind == "E3") | .pr | numbers] | max // empty' 2>/dev/null) || PR_NUMBER=""
   fi
   case "${PR_NUMBER:-}" in *[!0-9]*) PR_NUMBER="" ;; esac     # a number, or nothing
   OUTCOME=""
@@ -1213,7 +1213,7 @@ outcome 只由下表決定，封閉列舉，不得依性質相似類推（#601�
 | 沒有 | `origin` 的預設 branch 上沒有 commit 引用這張 issue | `abandoned`（沒有改動就結案，例如 wontfix） |
 | 沒有 | `origin` 的預設 branch 讀不到（沒有 `origin`、連不上、不在 git repo 裡） | 不寫，印一行原因 |
 
-「這張 issue 的 PR」是呼叫端給的 `$PR_NUMBER`；沒有給時，取 Step 1.5 的 `$EW_JSON` 裡宣告這張 issue 的已合併 PR（`check-existing-work.sh` 的證據 E3，有好幾個時取最新的）。只在說明裡提到這張 issue 的 PR 不算。引用的比對用 `references/pr-issue-matching.md` 的精篩（`#N` 前面不是 repo 引用的字元、後面不是數字），另外認 `<這張 issue 的 repo>#N` 的寫法（程式放在獨立 repo 時的寫法）。預設 branch 的名稱由 `origin` 自己回答（`scripts/origin-repo.py default-branch`，#494），讀的是 fetch 回來的那個 commit。
+「這張 issue 的 PR」是呼叫端給的 `$PR_NUMBER`；沒有給時，取 Step 1.5 的 `$EW_JSON` 裡宣告這張 issue 的已合併 PR（`check-existing-work.sh` 的證據 E3，有好幾個時取編號最大的，也就是最新的）。只在說明裡提到這張 issue 的 PR 不算。引用的比對用 `references/pr-issue-matching.md` 的精篩（`#N` 前面不是 repo 引用的字元、後面不是數字），另外認 `<這張 issue 的 repo>#N` 的寫法（程式放在獨立 repo 時的寫法）。預設 branch 的名稱由 `origin` 自己回答（`scripts/origin-repo.py default-branch`，#494），讀的是 fetch 回來的那個 commit。
 
 Append-only — original `in_review` record from `idd-verify` Step 5d stays for audit trail.
 
