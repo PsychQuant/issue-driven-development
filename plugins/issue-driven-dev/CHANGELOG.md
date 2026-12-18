@@ -178,6 +178,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   under `/tmp` again, as their work directory was before #452. The helper itself reads a body file placed in the
   temporary directory of its own process, also on macOS.
 
+- **`idd-issue` checks every label against the repository before it creates the issue (#439).** Step 3.A and both
+  creates of Step 3.G passed the issue type as `--label`. GitHub's default labels have no `feature`, `refactor`,
+  `docs` or `meeting`, and a label that does not exist makes the whole create fail, so on a default repository four of
+  the five types created nothing. The new `scripts/issue-labels.py resolve` answers which labels exist, by an exact
+  REST lookup of each name. A type maps to a closed list of names tried in order: `feature` to `feature` then
+  `enhancement`, `docs` to `docs` then `documentation`, the other three to their own name. When none exists, the
+  issue is created without a type label and stderr names the one that is missing; nobody is asked and no label is
+  created. A lookup that fails is reported as a failed lookup, not as a missing label. In group mode each repository
+  is asked on its own. `label_exists()` of Step 3.5 now calls the same script (`exists`), and the comment there that
+  called `bug/feature/refactor/docs` repository defaults is corrected. The `epic` label of `--bundle-mode` keeps its
+  own probe.
 - **`idd-issue --bundle-mode` runs under macOS's bash 3.2 with `set -u` (#785).** The handler expanded two arrays that
   can be empty, the `epic` label arguments (the repository has no such label) and the extra flags of a child (the
   first child, and every child of an unordered bundle), as `"${a[@]}"`. Bash before 4.4 reports that as an unbound

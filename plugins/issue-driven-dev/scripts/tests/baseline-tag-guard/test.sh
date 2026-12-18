@@ -96,6 +96,8 @@ case "${STUB_MODE:-ok}" in
 esac
 STUB
 chmod +x "$FR/scripts/gh-egress.sh"
+# 3.A resolves its labels through scripts/issue-labels.py (#439); here a stub that answers with the type
+printf '%s\n' 'import sys' 'a = sys.argv' 'print(a[a.index("--type") + 1] if "--type" in a else "")' > "$FR/scripts/issue-labels.py"
 run3a() { # $1 STUB_MODE → output + the numbers left behind (also on exit); returns the block's exit code
   STUB_MODE="$1" CLAUDE_PLUGIN_ROOT="$FR" GITHUB_REPO=o/r TITLE=T TYPE=bug SCRUB_LEVEL=warn NUMBER=999 NEW_ISSUE_NUMBER=999 \
     bash -c 'trap '"'"'echo "EXIT-NUMBER=[${NUMBER:-}] EXIT-NEW=[${NEW_ISSUE_NUMBER:-}]"'"'"' EXIT'$'\n'"$S3A"$'\n''echo "NUMBER=[$NUMBER] NEW=[${NEW_ISSUE_NUMBER:-}]"' 2>&1

@@ -542,7 +542,7 @@ echo "  3) 全部存好後告訴我「ok」，skill 會接手 upload + 嵌入 is
 
 1. **Title** — 一句話描述問題
 2. **Type** — bug / feature / refactor / docs / meeting（`meeting` = 使用者驅動的審議 / 決策工作，不是 code change — 走專屬的 diagnose Strategy / plan skip-chain / decision→action closing，見 [`rules/sdd-integration.md`](../../rules/sdd-integration.md) 與 idd-diagnose Step 3.5）
-3. **Priority** — P0（立即）/ P1（本週）/ P2（排程）/ P3（有空再做）
+3. **Priority** — P0（立即）/ P1（本週）/ P2（排程）/ P3（有空再做）。Priority 不對應 label：Step 3 的 create 不帶 priority label。要帶時照 Step 3「Label 規則」，經 `--label` 交給 `issue-labels.py` 檢查
 4. **Description** — 問題描述（bug: 重現步驟 + expected + actual；feature: 需求 + 目的；meeting: 議題 + 待決策點）
 5. **Stakeholders（v2.32.0+，可選）** — 若需要在 issue body 中 tag 人，使用 `--mention <login>[,<login>...]` flag 或自然語言（"tag X"）。**任何 @xxx 必走 [`rules/tagging-collaborators.md`](../../rules/tagging-collaborators.md) 5 步協定**（gh api → fuzzy match → AskUserQuestion fallback → @login 不用 display name → post 前 verify）。違反 = 通知錯人，不可逆。派送時把 resolved logins 帶進 `gh-egress.sh --mention-attested <login1,login2>`（#117 unconditional mention net）；非 mention 的附帶 `@xxx` token 一律 backtick-escape。
    實作：resolution 完成後設 `MENTION_ATTESTED="login1,login2"`（無 mention 時留空 — 模板的 `${MENTION_ATTESTED:+...}` 條件式自動省略 flag）。
@@ -660,6 +660,28 @@ if new_match exists AND new_match != tentative_default:
 - **Group 模式**(`tentative_default` 或 user 選擇是 group,或 fork-aware 選了 Both) → 走 Step 3.G
 - **Bundle 模式**(任一 `--parent` / `--blocked-by` / `--bundle-mode` flag set,v2.52.0+) → 走 Step 3.B 在 Single repo 模式之上補強;與 Group 模式**互斥**(同時 set → refuse)
 
+#### Label 規則：建立前每個 label 都先對 repo 檢查（#439）
+
+`gh issue create --label X` 與 gh-egress 的 REST 寫入，遇到 repo 裡不存在的 label 都會拒絕整個 create，issue 不會建立。GitHub 的預設 label 有 `bug`、`enhancement`、`documentation`，沒有 `feature`、`refactor`、`docs`、`meeting`。所以 3.A 與 3.G 的每一個 create 都先跑 `scripts/issue-labels.py resolve`，只帶它印出來的 label。
+
+Type 對應的 label 名稱是封閉列舉，只有這五列，不得依性質相似類推別的名稱。每一列由左到右試，帶第一個存在的：
+
+| Type | 依序試的 label |
+|------|----------------|
+| bug | `bug` |
+| feature | `feature`、`enhancement` |
+| refactor | `refactor` |
+| docs | `docs`、`documentation` |
+| meeting | `meeting` |
+
+- 一列的名稱都不存在：這張 issue 不帶 type label，照常建立。`issue-labels.py` 在 stderr 印一行 `⚠ labels: …`，寫出少了哪個 label。不問人，也不自動建立 label。
+- 查詢失敗（網路、權限、rate limit）不算「不存在」：那個 label 不帶，stderr 那一行寫的是查詢失敗。
+- Type 以外要帶的 label（`P0`–`P3`、自訂的）加 `--label <名稱>` 交給同一個指令，存在才帶。
+- `issue-labels.py` 本身跑不起來：不帶任何 label，照常建立，stderr 印 `⚠ labels could not be checked`。
+- Step 5 的報告列出實際帶上的 label；有 label 沒帶上時，把那幾行 `⚠ labels` 的內容寫進報告。
+- group 模式的每個 repo 各查一次：primary 與每個 tracking repo 的 label 不一定相同。
+- `--bundle-mode` 的 `epic` label 用它自己的檢查（3.B），不走這裡。
+
 #### 3.A — Single repo creation
 
 兩段放在同一次 Bash 呼叫裡跑：先組 body，再建立。shell 變數不會留到下一次工具呼叫（#414）。
@@ -696,13 +718,24 @@ EOF
 # tagged `idd--baseline`. Reset first, so a number left over from an earlier step cannot survive a failure.
 # Messages go to stderr: bundle mode captures this block's stdout (CHILD_NUM=$(…), #359).
 NUMBER=""; NEW_ISSUE_NUMBER=""
+# #439: every label is checked against the repository before the create (「Label 規則」above). `resolve` prints the
+# labels that exist, one per line, and says on stderr which ones it left out; a missing label never fails the create.
+LABEL_ARGS=()
+if LABELS=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-labels.py" resolve --repo "$GITHUB_REPO" --type "$TYPE"); then :; else
+  echo "⚠ labels could not be checked (issue-labels.py exit $?) — creating the issue without labels" >&2; LABELS=""
+fi
+while IFS= read -r LABEL_LINE; do
+  [ -z "$LABEL_LINE" ] || LABEL_ARGS+=(--label "$LABEL_LINE")
+done <<LABELS_EOF
+$LABELS
+LABELS_EOF
 # `if`: under `set -e` a failing capture would end the shell before CREATE_RC is read, and the warning below is lost
 if URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create \
   --repo "$GITHUB_REPO" \
   --title "$TITLE" \
   --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"} \
   --body "$BODY" \
-  --label "$TYPE"); then CREATE_RC=0; else CREATE_RC=$?; fi
+  ${LABEL_ARGS[@]+"${LABEL_ARGS[@]}"}); then CREATE_RC=0; else CREATE_RC=$?; fi
 URL="${URL%$'\r'}"   # a CR from a CRLF-printing gh would make the number non-numeric
 # only the one line `https://github.com/<this repository>/issues/<number>` is a created issue; GitHub compares the
 # repository name without regard to case, and everything after the prefix must be the number and nothing else
@@ -1026,12 +1059,26 @@ group = {
 **建立順序**:
 
 ```bash
+# #439: 每個 repo 各查一次 label(「Label 規則」)。repo_labels <repo> 把該 repo 裡存在的 label 放進 LABEL_ARGS。
+repo_labels() {
+  LABEL_ARGS=()
+  if LABELS=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-labels.py" resolve --repo "${1}" --type "$TYPE"); then :; else
+    echo "⚠ labels could not be checked for ${1} (issue-labels.py exit $?) — creating the issue without labels" >&2; LABELS=""
+  fi
+  while IFS= read -r LABEL_LINE; do
+    [ -z "$LABEL_LINE" ] || LABEL_ARGS+=(--label "$LABEL_LINE")
+  done <<LABELS_EOF
+$LABELS
+LABELS_EOF
+}
+
 # 1. 在 primary repo 建 issue,用完整 body
+repo_labels "$PRIMARY_REPO"
 PRIMARY_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create \
   --repo $PRIMARY_REPO \
   --title "$TITLE" \
   --body "$FULL_BODY" \
-  --label "$TYPE" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}); PRIMARY_RC=$?
+  ${LABEL_ARGS[@]+"${LABEL_ARGS[@]}"} --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}); PRIMARY_RC=$?
 PRIMARY_URL="${PRIMARY_URL%$'\r'}"   # a CR from a CRLF-printing gh would make the number non-numeric
 PRIMARY_NUM="${PRIMARY_URL##*/}"
 case "$PRIMARY_NUM" in ''|0*|*[!0-9]*) PRIMARY_NUM="" ;; esac
@@ -1064,11 +1111,12 @@ ${FULL_BODY}"
 > ${ONE_LINE_SUMMARY}"
   fi
 
+  repo_labels "$TRACKING_REPO"
   TRACKING_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create \
     --repo $TRACKING_REPO \
     --title "$TITLE" \
     --body "$TRACKING_BODY" \
-    --label "$TYPE" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"})
+    ${LABEL_ARGS[@]+"${LABEL_ARGS[@]}"} --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"})
   TRACKING_NUM=$(basename "$TRACKING_URL")
   TRACKING_REFS+=("${TRACKING_REPO}#${TRACKING_NUM}")
 done
@@ -1157,20 +1205,14 @@ AskUserQuestion:
 
 ```bash
 label_exists() { # ${1}=name → 0 exists · 1 missing · 2 lookup failed — exact REST lookup (#411)
-  # Not `gh label list --search`: that is a best-match search capped at 30 results (an existing label can be
-  # absent from it), it is GraphQL (blocked in cloud sessions), and `grep -qx` read the name as a pattern.
-  # GitHub matches label names ignoring case, as `gh issue edit --add-label` does.
-  # `.`/`..` as the name or as a `/`-separated part: `labels/.` resolves to the list endpoint, and a proxy that
-  # decodes %2F normalises `./bug` (and an empty part: `/bug`, `bug/`) to `bug` — all would answer "exists"
-  case "/${1}/" in *//*|*/./*|*/../*) return 1 ;; esac
-  local enc err
-  enc=$(printf '%s' "${1}" | jq -sRr @uri) || return 2
-  err=$(gh api "repos/$GITHUB_REPO/labels/$enc" --silent 2>&1) && return 0
-  case "$err" in *"HTTP 404"*) return 1 ;; esac
-  printf '⚠ label lookup for %s failed: %s\n' "${1}" "$err" >&2   # auth / rate limit / network — not "missing"
-  return 2
+  # The lookup itself is scripts/issue-labels.py (#439), the one place that asks whether a label exists:
+  # `GET repos/<repo>/labels/<name>`, not `gh label list --search` (a best-match search capped at 30 results,
+  # GraphQL, and `grep -qx` read the name as a pattern). GitHub matches label names ignoring case. A name that is
+  # `.`/`..`, or has such a part or an empty part between slashes, is never looked up: `labels/.` is the list endpoint.
+  python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-labels.py" exists --repo "$GITHUB_REPO" -- "${1}"
 }
-# 只對非 default-set label 跑（discussion / epic / custom）；bug/feature/refactor/docs 是 repo 預設，跳過。
+# 這一段給 create 之後才加的 label（discussion / custom）。Type 的 label 在 create 之前就查過了（Step 3「Label 規則」，#439）：
+# GitHub 的預設 label 只有 bug / enhancement / documentation 等九個，feature / refactor / docs / meeting 都不在裡面。
 if label_exists "$LABEL_NAME"; then
   gh issue edit "$NUMBER" --repo "$GITHUB_REPO" --add-label "$LABEL_NAME"   # verified-exist → 安全 add
 else
@@ -1532,7 +1574,7 @@ options:
 
 ### Step 5: 回報並停止
 
-輸出：issue number、URL、labels、type。
+輸出：issue number、URL、labels、type。labels 寫實際帶上的那幾個；create 時有 label 沒帶上（Step 3 的輸出有 `⚠ labels` 開頭的行），把原因一併寫出（#439）。
 如果有 milestone：輸出 milestone name、URL、issue count。
 
 **#142 Safeguard 3 — label cache-sync hint（只在 Step 3.5 真的新建 label 時，即 `FRESH_LABEL_CREATED=1`；既有 label reuse 不印）**：
