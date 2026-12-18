@@ -721,4 +721,96 @@ refute_output_grep "idd-comment no longer promises a confirmation for --correct"
 refute_output_grep "idd-edit archives at apply, not after a confirmation" "--correct\` 確認後歸檔" "$SKILLS/idd-edit/SKILL.md"
 refute_output_grep "the catalog no longer promises a confirmation" "\`--correct\` 確認後就地取代" "$SKILLS/../CLAUDE.md"
 
+# ── I. <details> (#409) ────────────────────────────────────────────────────
+# A <details> element does not change how the lines after it parse, so the
+# parse-based checks did not see it; rendered, one left open folds everything
+# after it, ## Current Status included, into a collapsed region, and a pair
+# around an Original text quotation hides the quotation.
+# spec-example: in-place-correction / <details> in a correction
+echo "I. <details> (#409)"
+cat >"$WORK/fold.md" <<'EOF'
+## Problem
+
+> **Original text**:
+> 「the quoted source」
+> — Source: a conversation
+
+Interpretation A.
+
+## Expected
+- old expectation
+
+---
+
+## Current Status
+
+**Phase**: diagnosed
+EOF
+printf 'new expected\n\n<details><summary>more</summary>\n\ninner\n' >"$WORK/r-det-open.md"
+run_helper i1 compose-correction "$WORK/fold.md" "## Expected" "$WORK/r-det-open.md" "$MARK"
+assert_exit "a replacement that leaves <details> open before ## Current Status → exit 6" 6 "$RC"
+assert_output_grep "the refusal names <details>" "<details>" "$WORK/i1.err"
+run_helper i1c check-correction "$WORK/fold.md" "## Expected" "$WORK/r-det-open.md"
+assert_exit "check-correction alone still accepts it (no quotation is involved)" 0 "$RC"
+printf 'new expected\n\n<details><summary>more</summary>\n\ninner\n\n</details>\n' >"$WORK/r-det-pair.md"
+run_helper i2 compose-correction "$WORK/fold.md" "## Expected" "$WORK/r-det-pair.md" "$MARK"
+assert_exit "a closed <details> pair around new text is accepted" 0 "$RC"
+assert_output_grep "and the pair is written" "</details>" "$WORK/i2.out"
+
+printf '<details><summary>q</summary>\n\n%s\n\n</details>\n\nInterpretation B.\n' "$QUOTE" >"$WORK/r-det-quote.md"
+run_helper i3 check-correction "$WORK/fold.md" "## Problem" "$WORK/r-det-quote.md"
+assert_exit "a closed <details> pair around the unchanged quotation → exit 6" 6 "$RC"
+assert_output_grep "the refusal says the quotation no longer shows" "<details>" "$WORK/i3.err"
+printf 'Interpretation B.\n\n<details><summary>q</summary>\n\n%s\n' "$QUOTE" >"$WORK/r-det-quote-open.md"
+run_helper i3b check-correction "$WORK/fold.md" "## Problem" "$WORK/r-det-quote-open.md"
+assert_exit "an open <details> before the unchanged quotation → exit 6" 6 "$RC"
+printf '%s\n\n<details><summary>q</summary>\n\nInterpretation B.\n\n</details>\n' "$QUOTE" >"$WORK/r-det-after.md"
+run_helper i3c check-correction "$WORK/fold.md" "## Problem" "$WORK/r-det-after.md"
+assert_exit "a closed pair after the quotation, around new text, is accepted" 0 "$RC"
+
+# the original already kept the quotation folded: keeping it so is no change
+printf '## Problem\n\n<details><summary>q</summary>\n\n%s\n\n</details>\n\nInterpretation A.\n\n## Expected\nx\n' "$QUOTE" >"$WORK/fold-orig.md"
+printf '<details><summary>q</summary>\n\n%s\n\n</details>\n\nInterpretation B.\n' "$QUOTE" >"$WORK/r-fold-keep.md"
+run_helper i4 check-correction "$WORK/fold-orig.md" "## Problem" "$WORK/r-fold-keep.md"
+assert_exit "a quotation the original kept in <details> may stay there" 0 "$RC"
+run_helper i4c compose-correction "$WORK/fold-orig.md" "## Problem" "$WORK/r-fold-keep.md" "$MARK"
+assert_exit "and it composes" 0 "$RC"
+
+# a </details> in the region closes an element opened above it
+printf '## Intro\n\n<details><summary>long</summary>\n\n## Notes\nwrong\n\n</details>\n\n## Next\nkeep\n' >"$WORK/fold-outer.md"
+printf 'right\n' >"$WORK/r-drop-close.md"
+run_helper i5 compose-correction "$WORK/fold-outer.md" "## Notes" "$WORK/r-drop-close.md" "$MARK"
+assert_exit "a replacement that drops the </details> of an element opened above the section → exit 6" 6 "$RC"
+printf 'right\n\n</details>\n' >"$WORK/r-keep-close.md"
+run_helper i5b compose-correction "$WORK/fold-outer.md" "## Notes" "$WORK/r-keep-close.md" "$MARK"
+assert_exit "one that keeps it is accepted" 0 "$RC"
+
+# forms of the tag
+printf 'new\n\n<DETAILS open>\n\ninner\n' >"$WORK/r-det-upper.md"
+run_helper i6a compose-correction "$WORK/fold.md" "## Expected" "$WORK/r-det-upper.md" "$MARK"
+assert_exit "<DETAILS open>, left open → exit 6" 6 "$RC"
+printf 'new text <details> and more\n' >"$WORK/r-det-inline.md"
+run_helper i6b compose-correction "$WORK/fold.md" "## Expected" "$WORK/r-det-inline.md" "$MARK"
+assert_exit "<details> inside a paragraph, left open → exit 6" 6 "$RC"
+printf 'new text <details\nopen> and more\n' >"$WORK/r-det-split.md"
+run_helper i6c compose-correction "$WORK/fold.md" "## Expected" "$WORK/r-det-split.md" "$MARK"
+assert_exit "a <details> tag split over two lines, left open → exit 6" 6 "$RC"
+printf 'new <details>a</details > b\n' >"$WORK/r-det-space.md"
+run_helper i6d compose-correction "$WORK/fold.md" "## Expected" "$WORK/r-det-space.md" "$MARK"
+assert_exit "</details > closes it" 0 "$RC"
+# what is not a <details> tag
+printf 'write `<details>` to fold\n\n```html\n<details>\n```\n\n<!-- <details> -->\n\n<detailsx>y</detailsx>\n' >"$WORK/r-det-text.md"
+run_helper i7 compose-correction "$WORK/fold.md" "## Expected" "$WORK/r-det-text.md" "$MARK"
+assert_exit "<details> in a code span, a fence or an HTML comment, and <detailsx>, are not tags" 0 "$RC"
+# the section is the last thing in the body: what a later skill adds below would be folded
+printf '## Problem\nx\n\n## Expected\nold\n' >"$WORK/fold-last.md"
+run_helper i8 compose-correction "$WORK/fold-last.md" "## Expected" "$WORK/r-det-open.md" "$MARK"
+assert_exit "left open in the last section of the body → exit 6" 6 "$RC"
+# a whole comment has nothing after it
+printf 'wrong\n' >"$WORK/fold-whole.md"
+run_helper i9 compose-correction "$WORK/fold-whole.md" - "$WORK/r-det-open.md" "$MARK"
+assert_exit "a whole-comment correction is not checked for this: nothing follows it" 0 "$RC"
+assert_output_grep "the rule names REASON=unclosed-block for it" "unclosed-block" "$SKILLS/idd-edit/SKILL.md"
+assert_output_grep "idd-edit's gate table names <details>" '`<details>`' "$SKILLS/idd-edit/SKILL.md"
+
 print_summary "in-place-correction"

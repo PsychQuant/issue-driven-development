@@ -829,6 +829,16 @@ h a13ad discard --run "$RUN" --target comment:280
 h a13af finish --run "$RUN"
 printf '{"viewerPermission": "ADMIN", "isPrivate": false}' >"$FAKE_GH_STORE/repo.json"
 
+echo "A14. <details> left open (#409)"
+mkrec comment-290.json kiki830621 MEMBER "$SECTION_BODY"
+printf 'right\n\n<details><summary>more</summary>\n\ninner\n' >"$WORK/det-open.md"
+start a14a comment:290 --correct --section "## Notes" --body-file "$WORK/det-open.md"
+h a14ap prepare --run "$RUN" --target comment:290
+assert_eq "a correction that leaves <details> open above the next section is refused as unclosed-block" "unclosed-block" "$(val REASON "$WORK/a14ap.out")"
+h a14af finish --run "$RUN"
+assert_exit "and the run exits 4" 4 "$RC"
+assert_eq "the comment is unchanged" "$SECTION_BODY" "$(body_of comment-290.json)"
+
 # ═══ Part B — the SKILL's own blocks, one fresh shell each ═════════════════
 # What an agent gets: Claude Code substitutes ${CLAUDE_PLUGIN_ROOT} when it
 # loads a plugin skill (only the braced form — verify #351 round 8), and the

@@ -81,6 +81,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`/idd-edit --correct` refuses a replacement that changes what a `<details>` element folds (#409).** A
+  `<details>` left open does not change how the lines after it parse, so the parse-based checks accepted it; rendered,
+  it folds everything below, `## Current Status` included, into a collapsed region. For `--section`,
+  `compose-correction` now compares the number of open `<details>` elements at every line after the replaced section
+  and at the end of the body, before and after, and exits 6 when they differ (prepare records
+  `REASON=unclosed-block`). `check-correction` counts an `Original text` quotation that starts inside an open
+  `<details>` as hidden, so a closed pair wrapped around an unchanged quotation is refused too; a quotation the
+  original already kept folded may stay folded. The tags are read from the parser's HTML tokens only: a tag in a
+  code span, a code block or an HTML comment is text. A whole-comment correction is not checked for an open
+  `<details>`, since nothing follows it. The issue had no separate decision; this is option (a) of its Diagnosis
+  (a local depth invariant, no call to GitHub's render API).
+
 - **`/idd-edit` has a regression test for text with backslash sequences (#330).** The two lines the issue named
   (`echo "$VAR" > file` in `skills/idd-edit/SKILL.md`, which under zsh turned `\nu` into a line feed, `\tau` into a
   tab, `\equiv` into ESC and dropped everything after `\cdot`) were removed with #351; the steps hand the text to

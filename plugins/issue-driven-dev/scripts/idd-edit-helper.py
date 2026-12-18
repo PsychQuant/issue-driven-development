@@ -785,6 +785,30 @@ class ParserUnavailable(Exception):
     """The pinned Markdown parser is missing or a different version."""
 
 
+# HTML elements whose effect does not end with the Markdown block they are
+# written in (#409). The names are a closed list; a name that is not here is
+# not tracked, whatever it does when rendered. `details`: left open, it folds
+# everything after it, to the end of the body, into a collapsed region.
+_FOLD_TAG = "details"
+_TRACKED_TAGS = (_FOLD_TAG,)
+# A tag of the list, opening or closing: the name ends at whitespace, `/` or
+# `>`, so <detailsx> is not <details>.
+_TRACKED_TAG_RE = re.compile(
+    r"<(/?)(%s)(?=[\s/>])[^<>]*>" % "|".join(_TRACKED_TAGS), re.IGNORECASE
+)
+_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+
+
+def _tags_in(html, first_line):
+    """(line, name, closing) for each tracked tag in one piece of HTML the
+    parser found. A tag inside an HTML comment is not a tag."""
+    html = _HTML_COMMENT_RE.sub(lambda m: "\n" * m.group(0).count("\n"), html)
+    return [
+        (first_line + html.count("\n", 0, m.start()), m.group(2).lower(), bool(m.group(1)))
+        for m in _TRACKED_TAG_RE.finditer(html)
+    ]
+
+
 class _Blocks:
     """The parser's view of a body, by line index (verify #351 rounds 2–3).
 
@@ -794,6 +818,9 @@ class _Blocks:
     - html_starts: first line of each HTML block (an IDD marker is one).
     - headings: line of each top-level heading → its level, setext included.
     - rules:    lines of top-level thematic breaks (a setext underline is not one).
+    - tags:     (line, name, closing) for each tracked HTML tag (_TRACKED_TAGS),
+                in order. Read from the parser's HTML tokens only: a tag in a
+                code span, a code block or an autolink is text (#409).
 
     Section boundaries come from here, never from `#` at the start of a line:
     the line view ended a section at a `# comment` inside a fence (round 2),
@@ -817,11 +844,21 @@ class _Blocks:
         self.headings, self.rules = {}, set()
         self.atx, self.setext = set(), set()
         self.setext_spans = {}   # first line → (text lines…, underline) as a tuple
+        self.tags = []
         # Tables on, like the gh-egress scanner: without the rule a GFM table
         # followed by `---` reads as one setext heading (verify #351 round 4).
         for token in MarkdownIt("commonmark").enable("table").parse("\n".join(lines)):
             if token.map is None:
                 continue
+            if token.type == "html_block":
+                self.tags.extend(_tags_in(token.content, token.map[0]))
+            elif token.type == "inline":
+                line = token.map[0]
+                for child in token.children or ():
+                    if child.type in ("softbreak", "hardbreak"):
+                        line += 1
+                    elif child.type == "html_inline":
+                        self.tags.extend(_tags_in(child.content, line))
             if token.type in ("fence", "code_block", "html_block"):
                 self.opaque.update(range(*token.map))
                 if token.type == "html_block":
@@ -835,6 +872,22 @@ class _Blocks:
                     self.setext_spans[token.map[0]] = tuple(lines[token.map[0]:token.map[1]])
             elif token.type == "hr" and token.level == 0:
                 self.rules.add(token.map[0])
+
+
+def _fold_depths(blocks, count, initial=0):
+    """How many <details> elements are open at the start of each line, for
+    lines 0..count (the last entry is the end of the text). A closing tag with
+    nothing open closes nothing, as in HTML."""
+    by_line = {}
+    for line, name, closing in blocks.tags:
+        if name == _FOLD_TAG:
+            by_line.setdefault(line, []).append(closing)
+    depth, out = initial, []
+    for i in range(count + 1):
+        out.append(depth)
+        for closing in by_line.get(i, ()):
+            depth = max(0, depth - 1) if closing else depth + 1
+    return out
 
 
 def _find_heading(lines, heading_line, blocks):
@@ -1134,12 +1187,13 @@ def _verbatim_spans(lines):
     return spans
 
 
-def _verbatim_runs(lines, opaque=frozenset(), offset=0):
+def _verbatim_runs(lines, opaque=frozenset(), offset=0, fold=()):
     """(block text, the line after it or None, hidden) for each verbatim block;
-    hidden = some line of it sits in a code or HTML block (index + offset)."""
+    hidden = some line of it sits in a code or HTML block (index + offset), or
+    starts inside an open <details> element (fold: _fold_depths, #409)."""
     return [
         ("\n".join(lines[first:end]), lines[end] if end < len(lines) else None,
-         any((k + offset) in opaque for k in range(first, end)))
+         any((k + offset) in opaque or (fold and fold[k + offset] > 0) for k in range(first, end)))
         for first, end in _verbatim_spans(lines)
     ]
 
@@ -1315,8 +1369,12 @@ def _check_correction(argv):
     else:
         start += 1  # the heading line itself is kept
 
-    old_runs = _verbatim_runs(old_lines[start:end], blocks.opaque, start)
-    new_runs = _verbatim_runs(new_lines, new_blocks.opaque)
+    # The replacement starts at the <details> depth the original has there, so
+    # a quotation the original already kept folded may stay folded (#409).
+    old_fold = _fold_depths(blocks, len(old_lines))
+    new_fold = _fold_depths(new_blocks, len(new_lines), old_fold[start])
+    old_runs = _verbatim_runs(old_lines[start:end], blocks.opaque, start, old_fold)
+    new_runs = _verbatim_runs(new_lines, new_blocks.opaque, 0, new_fold)
     if sorted(b for b, _, _ in old_runs) != sorted(b for b, _, _ in new_runs):
         # Multiset equality, not substring: appending to a quote, adding a quote
         # line, or un-quoting it all used to pass (verify #351 round 1).
@@ -1338,7 +1396,8 @@ def _check_correction(argv):
         if hidden and block not in old_hidden:
             err(
                 "Refuse: the replacement moves an Original text quotation into a code "
-                "block or an HTML comment, where it no longer shows (#351)."
+                "block, an HTML comment or a <details> element, where it no longer "
+                "shows (#351, #409)."
             )
             return 6, "protected"
     for block, follow, _ in new_runs:
@@ -1469,6 +1528,24 @@ def _compose(old_file, heading, body_file, marker):
             "Close it and try again (#351)."
         )
         return 6, None
+    # A <details> element does not change how the lines after it parse, so the
+    # check above does not see it; when rendered, one left open folds everything
+    # after it away (#409). For --section the number of open <details> elements
+    # is the same before and after at every line that follows the region and at
+    # the end of the body.
+    if heading != "-":
+        old_fold = _fold_depths(blocks, len(old_lines))
+        new_fold = _fold_depths(new_blocks, len(out))
+        after = [(end + k, tail_at + k) for k in range(len(tail))] + [(len(old_lines), len(out))]
+        if any(old_fold[o] != new_fold[n] for o, n in after):
+            err(
+                "Refuse: the replacement changes how many <details> elements are open "
+                "after the corrected section, so the text below it would be folded away "
+                "or unfolded. Give every <details> in the replacement its </details>, "
+                "keep a </details> that closed an element opened above the section, and "
+                "try again (#409)."
+            )
+            return 6, None
     raw_lines, raw = _raw_lines(old_file)
     ends_open = raw.endswith(("\n", "\r"))
     originals = {}
