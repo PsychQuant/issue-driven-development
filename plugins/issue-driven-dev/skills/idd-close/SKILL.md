@@ -1190,6 +1190,8 @@ if command -v idd-route &>/dev/null; then
   #   no pull request, a commit on origin's default branch names the issue      → merged (the direct-commit path)
   #   no pull request, no commit on origin's default branch names the issue     → abandoned (closed without a change)
   #   no pull request, origin's default branch could not be read                → no outcome
+  #   no pull request seen, but git log failed or the clone is shallow          → no outcome (nothing was searched whole)
+  #   no pull request seen because the lookup of merged PRs failed, no commit   → no outcome ("no PR" is not known)
   # `gh pr view --json` has no `merged` field; `state` is MERGED, OPEN or CLOSED.
   # The pull request: the caller's $PR_NUMBER, else the merged pull request that DECLARES this issue, which Step 1.5
   # read into $EW_JSON while the issue was still open (evidence E3 of check-existing-work.sh; the highest number when several).
@@ -1198,6 +1200,36 @@ if command -v idd-route &>/dev/null; then
       '[.issues[$n].evidence[]? | select(.kind == "E3") | .pr | numbers] | max // empty' 2>/dev/null) || PR_NUMBER=""
   fi
   case "${PR_NUMBER:-}" in *[!0-9]*) PR_NUMBER="" ;; esac     # a number, or nothing
+  # $EW_JSON is a shell variable of Step 1.5 and does not last into a later Bash call, and by now the issue is
+  # closed, so the helper would no longer report E3. With neither, the block looks the merged pull request up
+  # itself: the list is read up to its limit (gh cuts it before the filter), and a pull request counts when a line
+  # of its body outside a code fence begins with Refs, Closes, Fixes or Resolves and has #N with the guards of
+  # references/pr-issue-matching.md. ROUTE_PRS=failed: the list could not be read, or filled the limit without a
+  # match — then "no pull request" is not known, and abandoned is not written on it.
+  ROUTE_PRS=ok
+  case "${NUMBER:-}" in ''|*[!0-9]*) ROUTE_PRS=skip ;; esac
+  if [[ -z "$PR_NUMBER" && "$ROUTE_PRS" = ok ]]; then
+    ROUTE_LIMIT=1000
+    ROUTE_LIST=$(gh pr list --repo "$GITHUB_REPO" --state merged --limit "$ROUTE_LIMIT" \
+        --search "in:body \"#${NUMBER}\"" --json number,body 2>/dev/null) || ROUTE_PRS=failed
+    if [[ "$ROUTE_PRS" = ok ]]; then
+      ROUTE_FOUND=$(printf '%s' "$ROUTE_LIST" | jq -r --argjson n "$NUMBER" --argjson limit "$ROUTE_LIMIT" '
+        def declares:
+          reduce ((. // "") | split("\n") | .[]) as $l ({fenced: false, hit: false};
+            if ($l | test("^\\s*(```|~~~)")) then .fenced = (.fenced | not)
+            elif (.fenced | not) and ($l | test("^\\s*(refs|closes|fixes|resolves)\\b"; "i"))
+                 and ($l | test("(^|[^A-Za-z0-9_/-])#\($n)([^0-9]|$)")) then .hit = true
+            else . end) | .hit;
+        ([.[] | select(.body | declares) | .number | numbers] | max) as $pr
+        | if $pr != null then "pr \($pr)" elif length >= $limit then "cut" else "none" end' 2>/dev/null) || ROUTE_FOUND=""
+      case "$ROUTE_FOUND" in
+        "pr "*) PR_NUMBER="${ROUTE_FOUND#pr }" ;;
+        none) : ;;
+        *) ROUTE_PRS=failed ;;
+      esac
+      case "$PR_NUMBER" in *[!0-9]*) PR_NUMBER=""; ROUTE_PRS=failed ;; esac
+    fi
+  fi
   OUTCOME=""
   case "${NUMBER:-}" in
     ''|*[!0-9]*) echo "routing outcome not recorded: the issue reference '${NUMBER:-}' is not a number (non-fatal)" >&2 ;;
@@ -1223,8 +1255,16 @@ if command -v idd-route &>/dev/null; then
           # `#N` with the guards of references/pr-issue-matching.md (not owner/repo#N of another repository, not
           # #N0), or this issue's own repository written in front (the form a separate code repository uses).
           ROUTE_RE="(^|[^A-Za-z0-9_./-])(${GITHUB_REPO//./[.]})?#${NUMBER}([^0-9]|\$)"
-          if [[ -n "$(git -C "$REPO_PATH" log -1 --format=%H -E --grep="$ROUTE_RE" "$ROUTE_TIP" 2>/dev/null)" ]]; then
-            OUTCOME="merged"
+          # "git log printed no hash" is "no commit names the issue" only when the search ran and had the whole
+          # history: a failed git log, or a shallow clone (history cut below some commit), cannot say so.
+          ROUTE_HIT=$(git -C "$REPO_PATH" log -1 --format=%H -E --grep="$ROUTE_RE" "$ROUTE_TIP" 2>/dev/null); ROUTE_LOG_RC=$?
+          ROUTE_SHALLOW=$(git -C "$REPO_PATH" rev-parse --is-shallow-repository 2>/dev/null) || ROUTE_SHALLOW=""
+          if [[ "$ROUTE_LOG_RC" -eq 0 && -n "$ROUTE_HIT" ]]; then
+            OUTCOME="merged"     # a commit that is seen is evidence, whatever else could not be read
+          elif [[ "$ROUTE_LOG_RC" -ne 0 || "$ROUTE_SHALLOW" != false ]]; then
+            echo "routing outcome not recorded: #$NUMBER has no pull request and the history of the default branch could not be searched whole (git log failed, or this clone is shallow) (non-fatal)" >&2
+          elif [[ "$ROUTE_PRS" = failed ]]; then
+            echo "routing outcome not recorded: the merged pull requests of #$NUMBER could not be looked up, and no commit on the default branch names it (non-fatal)" >&2
           else
             OUTCOME="abandoned"
           fi
@@ -1253,8 +1293,10 @@ outcome 只由下表決定，封閉列舉，不得依性質相似類推（#601�
 | 沒有 | `origin` 的預設 branch 上有 commit 引用這張 issue | `merged`（直接 commit 的路徑：改動已經在預設 branch 上） |
 | 沒有 | `origin` 的預設 branch 上沒有 commit 引用這張 issue | `abandoned`（沒有改動就結案，例如 wontfix） |
 | 沒有 | `origin` 的預設 branch 讀不到（沒有 `origin`、連不上、不在 git repo 裡） | 不寫，印一行原因 |
+| 沒有 | 沒找到 commit，但 `git log` 失敗或這個 clone 是 shallow（歷史不完整） | 不寫，印一行原因：沒搜完整段歷史，不能說沒有 |
+| 查不到 | 已合併 PR 的清單讀不到（或讀滿上限而沒有符合的），預設 branch 上也沒有 commit 引用 | 不寫，印一行原因：不知道有沒有 PR，不能記成 `abandoned` |
 
-「這張 issue 的 PR」是呼叫端給的 `$PR_NUMBER`；沒有給時，取 Step 1.5 的 `$EW_JSON` 裡宣告這張 issue 的已合併 PR（`check-existing-work.sh` 的證據 E3，有好幾個時取編號最大的，也就是最新的）。只在說明裡提到這張 issue 的 PR 不算。引用的比對用 `references/pr-issue-matching.md` 的精篩（`#N` 前面不是 repo 引用的字元、後面不是數字），另外認 `<這張 issue 的 repo>#N` 的寫法（程式放在獨立 repo 時的寫法）。預設 branch 的名稱由 `origin` 自己回答（`scripts/origin-repo.py default-branch`，#494），讀的是 fetch 回來的那個 commit。
+「這張 issue 的 PR」是呼叫端給的 `$PR_NUMBER`；沒有給時，取 Step 1.5 的 `$EW_JSON` 裡的宣告 PR；兩者都沒有時（shell 變數不跨 Bash 呼叫，這一段常常是單獨執行的），區塊自己查已合併的 PR：清單讀到上限 1000 筆，內文在 code fence 之外有一行以 `Refs`／`Closes`／`Fixes`／`Resolves` 開頭、並帶精確比對的 `#N` 才算（與 `check-existing-work.sh` 的宣告規則相同）。`$EW_JSON` 那一條取的是宣告這張 issue 的已合併 PR（`check-existing-work.sh` 的證據 E3，有好幾個時取編號最大的，也就是最新的）。只在說明裡提到這張 issue 的 PR 不算。引用的比對用 `references/pr-issue-matching.md` 的精篩（`#N` 前面不是 repo 引用的字元、後面不是數字），另外認 `<這張 issue 的 repo>#N` 的寫法（程式放在獨立 repo 時的寫法）。預設 branch 的名稱由 `origin` 自己回答（`scripts/origin-repo.py default-branch`，#494），讀的是 fetch 回來的那個 commit。
 
 Append-only — original `in_review` record from `idd-verify` Step 5d stays for audit trail.
 

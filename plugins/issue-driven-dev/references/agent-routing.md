@@ -138,6 +138,8 @@ if command -v idd-route &>/dev/null; then
   #   - no PR, a commit on origin's default branch names the issue → merged (direct-commit path)
   #   - no PR, no such commit → abandoned (closed without a change, e.g. wontfix)
   #   - no PR, origin's default branch could not be read → write nothing
+  #   - no PR seen, but git log failed or the clone is shallow → write nothing
+  #   - the lookup of merged PRs failed and no commit names the issue → write nothing
   #   - issue reopened later → reverted (rare; not handled here)
   # `gh pr view --json` has no `merged` field; read `state` (MERGED / OPEN / CLOSED).
   OUTCOME=""

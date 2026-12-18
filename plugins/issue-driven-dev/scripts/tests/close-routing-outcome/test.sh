@@ -36,6 +36,16 @@ cat > "$STUB/gh" <<'GH'
 # block prints what -q selects, so an expression that does not select the one
 # field asked for fails too (review of PR #685).
 printf '%s\n' "$*" >> "$GH_LOG"
+if [ "$1 $2" = "pr list" ]; then
+  # the block's own lookup of the merged pull requests (review of PR #809): $EW_JSON of Step 1.5 does not survive
+  # into a later Bash call. As gh does: --repo is required here, and the list is cut at --limit (30 without it).
+  case " $* " in *" --repo owner/repo "*) ;; *) echo "pr list without --repo owner/repo" >&2; exit 1 ;; esac
+  case " $* " in *" --state merged "*) ;; *) echo "pr list without --state merged" >&2; exit 1 ;; esac
+  [ "${GH_LIST_FAIL:-0}" = 1 ] && { echo "gh: HTTP 502" >&2; exit 1; }
+  lim=30; prev=""; for a in "$@"; do [ "$prev" = "--limit" ] && lim="$a"; prev="$a"; done
+  printf '%s' "${GH_PR_LIST:-[]}" | jq -c --argjson n "$lim" '.[:$n]'
+  exit 0
+fi
 [ "$1 $2" = "pr view" ] || { echo "unknown gh call: $*" >&2; exit 1; }
 fields=""; expr=""; repo=""; prev=""
 for a in "$@"; do
@@ -75,6 +85,18 @@ git -C "$C" push -q origin main
 # a commit that names #45 and was never pushed
 echo local >> "$C/base.txt"; git -C "$C" commit -q -a -m "feat: local only (#45)"
 NOGIT="$WORK/not-a-repo"; mkdir -p "$NOGIT"
+# A shallow clone of origin (depth 1) after one more commit that names #46; and a git whose `log` fails.
+C3="$WORK/clone3"; git clone -q "$O" "$C3" 2>/dev/null
+echo more >> "$C3/base.txt"; git -C "$C3" commit -q -a -m "feat: six (#46)"; git -C "$C3" push -q origin main
+SHALLOW="$WORK/shallow"; git clone -q --depth 1 "file://$O" "$SHALLOW" 2>/dev/null
+REAL_GIT=$(command -v git)
+mkdir -p "$WORK/badgit"
+cat > "$WORK/badgit/git" <<BADGIT
+#!/usr/bin/env bash
+for a in "\$@"; do [ "\$a" = log ] && { echo "fatal: bad object" >&2; exit 128; }; done
+exec "$REAL_GIT" "\$@"
+BADGIT
+chmod +x "$WORK/badgit/git"
 
 # run <shell> <pr-number> <gh state> [issue] [dir] — runs the block; ROUTE_LOG holds what idd-route was given.
 # EW holds the JSON Step 1.5 left in $EW_JSON (empty: that step found nothing, or did not run).
@@ -82,6 +104,7 @@ run() {
   local f=""; [ "$1" = zsh ] && f=-f   # zsh -f: without it zsh reads ~/.zshenv, which can put the real gh before the stub
   : > "$WORK/gh.log"; : > "$WORK/route.log"
   ( cd "${5:-$C}" && PATH="$STUB:$PATH" GH_LOG="$WORK/gh.log" ROUTE_LOG="$WORK/route.log" GH_PR_STATE="$3" \
+      GH_PR_LIST="${PR_LIST:-[]}" GH_LIST_FAIL="${LIST_FAIL:-0}" \
       PR_NUMBER="$2" NUMBER="${4:-42}" GITHUB_REPO=owner/repo EW_JSON="${EW:-}" CLAUDE_PLUGIN_ROOT="$PLUGIN" \
       "$1" $f "$BLOCK" ) > "$WORK/out.txt" 2> "$WORK/err.txt"
 }
@@ -126,7 +149,7 @@ for sh in $SHELLS; do
   # No pull request at all: the direct-commit path (#601). The commits on origin's default branch decide.
   run "$sh" "" MERGED
   assert_eq   "$sh: no pull request, a commit on origin's default branch names #42 → merged" merged "$(outcome)"
-  assert_eq   "$sh: ...and gh is not asked" "" "$(cat "$WORK/gh.log")"
+  refute_grep "$sh: ...and gh is not asked about the state of any pull request" "pr view" "$(cat "$WORK/gh.log")"
   run "$sh" "" MERGED 43
   assert_eq   "$sh: ...a commit names the issue as owner/repo#43 → merged" merged "$(outcome)"
   run "$sh" "" MERGED 4
@@ -138,6 +161,35 @@ for sh in $SHELLS; do
   run "$sh" "" MERGED 42 "$NOGIT"
   assert_eq   "$sh: no pull request, origin's default branch cannot be read → no outcome is written" "" "$(cat "$WORK/route.log")"
   assert_grep "$sh: ...and one line says why" "routing outcome not recorded: #42 has no pull request and the default branch of origin could not be read" "$(cat "$WORK/err.txt")"
+  # (review of PR #809) Run on its own, the block has neither the caller's number nor Step 1.5's $EW_JSON: a shell
+  # variable does not last into the next Bash call. It looks the merged pull request up itself.
+  # spec-example: idd-close-routing-outcome / the block finds the pull request and the history itself
+  PR_LIST='[{"number":9,"body":"Fix the thing.\n\nRefs #99"},{"number":5,"body":"the rest is recorded in #99"}]' run "$sh" "" MERGED 99
+  assert_eq   "$sh: nothing handed over, a merged PR declares #99 → merged, not abandoned" merged "$(outcome)"
+  assert_grep "$sh: ...gh was asked about that pull request" "pr view 9 --repo owner/repo --json state" "$(cat "$WORK/gh.log")"
+  PR_LIST='[{"number":5,"body":"the rest is recorded in #99"},{"number":6,"body":"Refs other/repo#99"},{"number":7,"body":"Refs #990"}]' run "$sh" "" MERGED 99
+  assert_eq   "$sh: merged PRs that only mention #99, or declare another issue → not this issue's PR; no commit names it → abandoned" abandoned "$(outcome)"
+  refute_grep "$sh: ...and none of them is asked about" "pr view" "$(cat "$WORK/gh.log")"
+  PR_LIST='[{"number":8,"body":"Example:\n```\nRefs #99\n```\n"}]' run "$sh" "" MERGED 99
+  assert_eq   "$sh: a declaration inside a code fence is an example → not this issue's PR" abandoned "$(outcome)"
+  PR_LIST="$(jq -cn '[range(0;34) | {number:(100+.), body:"see #99"}] + [{number:9, body:"closes #99"}]')" run "$sh" "" MERGED 99
+  assert_grep "$sh: the declaring PR is the 35th result → still found" "pr view 9 --repo" "$(cat "$WORK/gh.log")"
+  LIST_FAIL=1 run "$sh" "" MERGED 99
+  assert_eq   "$sh: the lookup of merged PRs fails and no commit names #99 → no outcome is written (not abandoned)" "" "$(cat "$WORK/route.log")"
+  assert_grep "$sh: ...and one line says why" "routing outcome not recorded: the merged pull requests of #99 could not be looked up" "$(cat "$WORK/err.txt")"
+  LIST_FAIL=1 run "$sh" "" MERGED 42
+  assert_eq   "$sh: the lookup fails but a commit on the default branch names #42 → merged" merged "$(outcome)"
+  # A clone that does not hold the whole history cannot say that no commit names the issue.
+  run "$sh" "" MERGED 42 "$SHALLOW"
+  assert_eq   "$sh: a shallow clone, the commit that names #42 is below the cut → no outcome is written" "" "$(cat "$WORK/route.log")"
+  assert_grep "$sh: ...and one line says why" "routing outcome not recorded: #42 has no pull request and the history of the default branch could not be searched whole" "$(cat "$WORK/err.txt")"
+  run "$sh" "" MERGED 46 "$SHALLOW"
+  assert_eq   "$sh: a shallow clone whose tip commit names #46 → merged (a commit that is seen is evidence)" merged "$(outcome)"
+  # git log itself fails: printing no hash is not "no commit"
+  ( PATH="$WORK/badgit:$PATH"; export PATH; run "$sh" "" MERGED 4 )
+  assert_eq   "$sh: git log fails → no outcome is written" "" "$(cat "$WORK/route.log")"
+  assert_grep "$sh: ...and one line says why" "could not be searched whole" "$(cat "$WORK/err.txt")"
+
   run "$sh" "" MERGED 4x
   assert_eq   "$sh: an issue reference that is not a number → no outcome is written" "" "$(cat "$WORK/route.log")"
 done
