@@ -282,6 +282,23 @@ assert fences[0] == fences[-1] and all(len(f) < len(fences[0]) for f in fences[1
 assert "\x1b" not in t
 CHECK
 
+# spec-example: local-ci-gate / status answers without running anything (#588)
+status() { OUT=$(bash "$GATE" status --cwd "$R" 2>"$W/err"); RC=$?; }
+repo; cfg "$MARKCMD"; DIRS=$(ls "$TMPDIR" | grep -c idd-ci-gate); status; expect "status: a command is set" 0 configured; notrun "status"
+[ "$(field COMMAND_SHA256)" = "$(printf '%s' 'touch "$MARK"' | python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')" ] && ok || bad "status: COMMAND_SHA256=$(field COMMAND_SHA256)"
+[ -z "$(field PGID)$(field RECORD)$(field LOG)" ] && ok || bad "status printed a field of a run"
+[ "$(ls "$TMPDIR" | grep -c idd-ci-gate)" = "$DIRS" ] && ok || bad "status made a gate directory"
+if git -C "$R" worktree list | grep -q idd-ci-gate; then bad "status made a worktree"; else ok; fi
+repo; status; expect "status: nothing set" 3 not-configured
+grep -q 'set ci.command' "$W/err" && ok || bad "status: not-configured has no message"
+[ -z "$(field COMMAND_SHA256)" ] && ok || bad "status: a hash without a command"
+repo; cfg '{"ci":{"mode":"remote"}}'; status; expect "status: remote" 10 remote
+repo; cfg '{"ci":{"command":"true","timeout_seconds":"abc"}}'; status; expect "status: invalid config" 4 error
+repo; printf '' > "$R/.gitignore"; cfg "$MARKCMD"; ci cfg; status; expect "status: tracked config" 4 error
+subco; cfg '{"ci":{"command":"true"}}'; status; expect "status: submodule checkout" 0 configured
+OUT=$(bash "$GATE" status --commit "$SHA" --cwd "$R" 2>"$W/err"); RC=$?; expect "status takes no --commit" 4 error
+OUT=$(bash "$GATE" nonsense --cwd "$R" 2>"$W/err"); RC=$?; expect "unknown subcommand" 4 error
+
 # usage
 OUT=$(bash "$GATE" run 2>/dev/null); RC=$?; expect "missing --commit" 4 error
 

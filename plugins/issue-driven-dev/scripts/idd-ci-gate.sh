@@ -2,9 +2,11 @@
 # idd-ci-gate.sh — does a commit pass the CI command configured on this machine? (#465, spec local-ci-gate)
 #
 # Usage: idd-ci-gate.sh run --commit <sha> [--cwd <clone>]
+#        idd-ci-gate.sh status [--cwd <clone>]     what a run would do; runs nothing and writes nothing (#588)
 # Stdout: RESULT=<...>; when the command starts PGID=<its process group>, and when it ran RECORD=<file> and LOG=<file>
 # Exit (closed list):
 #   0 pass · 1 fail · 2 timeout · 3 not-configured · 4 error · 10 remote
+#   status: 0 configured (a run would start the command; prints COMMAND_SHA256=<hash of the command>) · 3 · 4 · 10
 #
 # The command comes ONLY from ci.command in the repository's untracked .claude/.idd/local.json, which must be yours
 # and reached through no link (a linked worktree reads the main worktree's, a submodule checkout its own); nothing in the
@@ -34,7 +36,7 @@ CONFIG_PARTS = ('.claude', '.idd', 'local.json')
 TEMPLATE_PARTS = ('.claude', '.idd', 'local.json.example')
 LEGACY_PARTS = ('.claude', 'issue-driven-dev.local.json')   # read for a hint only, never for a command to run (#635)
 LEGACY_MAX_BYTES = 1 << 20
-EXIT = {'pass': 0, 'fail': 1, 'timeout': 2, 'not-configured': 3, 'error': 4, 'remote': 10}
+EXIT = {'pass': 0, 'fail': 1, 'timeout': 2, 'not-configured': 3, 'error': 4, 'remote': 10, 'configured': 0}
 
 
 def finish(result, reason=''):
@@ -358,11 +360,12 @@ def write_record(path, result, sha, command, started, ended, code, checkout, log
 
 
 def main(argv):
-    if not argv or argv[0] != 'run':
-        finish('error', 'usage: idd-ci-gate.sh run --commit <sha> [--cwd <clone>]')
+    if not argv or argv[0] not in ('run', 'status'):
+        finish('error', 'usage: idd-ci-gate.sh run --commit <sha> [--cwd <clone>] | idd-ci-gate.sh status [--cwd <clone>]')
+    action, takes = argv[0], (('--commit', '--cwd') if argv[0] == 'run' else ('--cwd',))
     commit, cwd, rest = None, os.getcwd(), argv[1:]
     while rest:
-        if rest[0] in ('--commit', '--cwd') and len(rest) > 1:
+        if rest[0] in takes and len(rest) > 1:
             if rest[0] == '--commit':
                 commit = rest[1]
             else:
@@ -370,7 +373,7 @@ def main(argv):
             rest = rest[2:]
         else:
             finish('error', f'unknown or incomplete argument: {rest[0]}')
-    if not commit or commit.startswith('-'):
+    if action == 'run' and (not commit or commit.startswith('-')):
         finish('error', '--commit must name a commit')
     if git(cwd, 'rev-parse', '--git-dir').returncode != 0:
         finish('error', f'{cwd} is not a git repository')
@@ -395,6 +398,10 @@ def main(argv):
     if 'command' not in ci:
         finish('not-configured', not_configured(root))
     command = ci['command']
+    if action == 'status':
+        # #588: what a run would do, read by the same code a run uses, with nothing run and nothing written
+        print(f'COMMAND_SHA256={hashlib.sha256(command.encode("utf-8")).hexdigest()}')
+        finish('configured')
     with open(config, 'rb') as f:
         config_before = hashlib.sha256(f.read()).digest()
 

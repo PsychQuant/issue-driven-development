@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`/idd-all` checks the local CI gate's configuration before it implements (#588).** A run learned that no
+  `ci.command` was set only at Phase 4.5, after the implementation and the verify rounds; an unattended run then
+  stopped without a pull request, and a day later the 24-hour run state made the same commit need another verify.
+  `idd-ci-gate.sh status` now answers what a run would do without running anything (0 configured, 3
+  not-configured, 4 error, 10 remote), and `scripts/ci-preflight.sh` turns that into one routing line. Step 0.65
+  tells at once: an attended run is asked for the command, an unattended run is told that code work will stop.
+  Phase 2.9 stops code work before Phase 3 with the rows Phase 4.5 applies after verify: unattended without a
+  command, nothing is implemented and no verify round runs. Meeting issues do not pass Phase 2.9, and a cloud
+  session without a command goes on as before. The 24-hour limit is unchanged; Phase 5c now says why an unchanged
+  head still needs a new verify report.
+
 - **The CI gate prints the process group of its check, and its record says when a signal ended the check (#541).**
   Two sessions on one machine that run the same `ci.command` could not tell their checks apart: the command lines
   are the same and the gate's directory name is random. When the check starts, the gate now prints `PGID=<id>` on

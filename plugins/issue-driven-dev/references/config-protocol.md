@@ -493,6 +493,8 @@ Exit codes of `idd-ci-gate.sh run --commit <sha> [--cwd <clone>]`: `0` pass, `1`
 
 Stdout of a run: `PGID=<id>` when the command starts (the process group it runs in, also written to a `pgid` file beside the log; #541), then `RECORD=<file>` and `LOG=<file>` when it has ended, then `RESULT=<name>`. A record whose exit code is negative says which signal ended the check: another process ended it, and the commit did not fail a test.
 
+`idd-ci-gate.sh status [--cwd <clone>]` (#588) reads the configuration with the same checks and runs nothing: `0` configured (it prints `COMMAND_SHA256=<hash of the command>`), `3` not-configured, `4` error, `10` remote. `idd-all` asks it before the work, through `scripts/ci-preflight.sh`: at Step 0.65 as a notice, and at Phase 2.9 to stop code work that could not pass Phase 4.5 before anything is implemented or verified.
+
 In `local` mode a red remote check is reported and does not block merging. A release still requires green remote checks whatever the mode (`idd-close` Step 6.5), because only remote CI sees the older environments that users run.
 
 ### `spec_archive` field (#547)

@@ -165,6 +165,7 @@ rest 只走 PR path（PR、unattended）：每一張 issue 在自己的資料夾
    - Step 0.2、Step 0.3、Step 0.35 照單張流程做。`$GITHUB_REPO` 每一張沿用；Step 0.2 得出的 `$CWD` 所在 repo 的頂層存成 `REST_ROOT`（第 2 步）；它得出的 `REVIEW_YN` 只用在第 2 步的 `start`，之後每一張的值由 `next` 給（第 4 步）。
    - Step 0.5 只做解析 `(path, interaction)` 的那一段，到印出 `→ Path:` 為止。這時還沒有 issue：同一個程式區塊後面的 `mark_unattended` 與 PR mode 的 branch setup 這時都不跑。`pr_policy: ask` 在這裡只問一次，問的是要不要以 PR path 開始這次 run，不提供 direct-commit；回答不要就結束，不呼叫 `start`。
    - Step 0.6 的檢查照做。它把 path 降成 direct-commit 時不必 unwind（還沒有 branch）；降級後的 `PATH_AXIS` 照樣交給第 2 步，由 `start` 拒絕。
+   - Step 0.65 的告知照做，整個 run 只告知這一次（`--cwd` 用 Step 0.2 得出的 `$CWD`）；每一張的單張流程不再重做 Step 0.65，Phase 2.9 照常每一張各做一次。
 
    之後每一張都用這裡得到的 `PATH_AXIS=PR`、`REQUESTED_PATH=PR` 與 `INTERACTION=unattended`（Step 0.7 會用到這三個值；shell 變數遺失時照這裡重設，不重新解析）：單張流程的 Step 0.5 不再重新解析，Step 0.6 不再檢查、也不降級。每一張仍各自做 Step 0.5 的 unattended 標記、工作樹檢查與建 branch，都在它自己的資料夾裡。
 
@@ -1024,6 +1025,25 @@ fi
 
 **對比 `/idd-verify --loop` Step 0a 是 fail-fast**: `--loop` 是 user explicit feature request,silent fallback 違反 user 預期。兩條 path 對缺失的處理不同,各有理由。
 
+#### Step 0.65: CI gate configuration（#588）
+
+Phase 4.5 的本機 CI 閘門要有 `ci.command`（或 `ci.mode: remote`）才過得去。這一步在開工前先問一次，使用者一開始就知道，不必等到 implement 與 verify 都跑完。它只問設定，不執行 `ci.command`、不寫任何檔；它是告知，不在這裡停下這次 run（這時還不知道 issue 是不是 meeting，meeting 不經過閘門）。code work 的停止在 Phase 2.9。
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/ci-preflight.sh" --stage start --interaction "${INTERACTION:-}" --cwd "${CWD:-}"
+```
+
+照印出的 `→ CI gate:` 那一行做（封閉列舉，不得類推）：
+
+| 那一行 | 動作 |
+|---|---|
+| `configured`、`remote mode`、`not configured in this cloud session` | 繼續 |
+| `not configured — attended` | 現在就用 AskUserQuestion 問指令，規則與 Phase 4.5 的「3 not-configured，本機」attended 那一格相同（可列候選、不執行它們、確認後才寫入 `ci.command`）。使用者這時不設定也繼續：Phase 2.9 會再問一次 |
+| `not configured — unattended` | 不寫 config。把這件事連同閘門印在 stderr 的訊息立刻告訴使用者（這次 run 的第一則訊息）：這次 run 的 code work 會在 Phase 3 之前停下，不實作、不 verify |
+| `cannot run here` | 把閘門印在 stderr 的訊息立刻告訴使用者：attended 與 unattended 都一樣，code work 會在 Phase 3 之前停下 |
+
+區塊以 2 結束是引數遺失（`INTERACTION` 或 `CWD`）：照它印的那一行補回來再跑，不當成可以繼續。
+
 #### Step 0.7: Record the run（#392）
 
 mode 定案之後（含 Step 0.6 的 degrade），把這次 run 的旗標寫進 run-state 檔。Phase 5c 的 helper 從這裡讀 `--review`、`--in-chain`、path、interaction 與 branch，不靠 shell 變數或模型記得。rest mode（`## Rest mode`）下，`REVIEW_YN` 取 `rest-queue.py next` 印出的 `review`，`IN_CHAIN_YN` 是 `no`，path 與 interaction 是該節第 1 步的結果；rest 的 run 帶著 `--review` 而這裡給 `--review no` 時，`init` 以 64 結束、不寫 run-state；rest mode 下看整個區塊的結束碼：0 往下跑，10 到 5c.1 結案，其餘不往下跑（`## Rest mode` 第 4 步）。Phase 5c 的 `run` 也會再讀一次 rest 的 run 狀態：
@@ -1278,6 +1298,26 @@ REST=$(git -C "$CWD" status --porcelain)
 > **SDD path under (direct-commit, attended)**: 三步同樣 chain,但**完全不傳** unattended hint。`spectra-discuss` 多輪節奏、`spectra-propose` Step 10 Park/Apply 問題、`spectra-apply` Step 4 continue-confirmation 都自然 fire。這是 HITL 的核心場景。
 
 ---
+
+### Phase 2.9: CI gate configuration check（#588）
+
+只有 code work 經過這一步：Phase 2 的分派表把這一張送到 Phase 3a 或 Phase 3b 時，在進去之前先跑。`TYPE=meeting`（Phase 3m 或停在 diagnosed）不跑，meeting 不經過 CI 閘門。它重新向閘門問一次（Step 0.65 之後使用者可能已經設好），不靠先前留下的 shell 變數。
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/ci-preflight.sh" --stage implement --interaction "${INTERACTION:-}" --cwd "${CWD:-}"; echo "→ Phase 2.9: ci-preflight exited $?"
+```
+
+依結束碼（封閉列舉，不得類推）：
+
+| 結束碼 | 動作 |
+|---|---|
+| 0 | 進 Phase 3a 或 Phase 3b |
+| 3，attended | 用 AskUserQuestion 問指令，規則與 Phase 4.5 的「3 not-configured，本機」attended 那一格相同；寫入之後再跑一次這個區塊。使用者不給指令：停下，到 Phase 6 |
+| 3，unattended | 停下，不寫 config，**不實作、不 verify**，到 Phase 6：`Stopped:` 寫本機 CI 閘門沒有設定，Action items 加一行，照閘門印在 stderr 的訊息寫明怎麼設定 `ci.command` 或 `ci.mode`（訊息會指出 repo 的範本或舊位置的設定檔，有的話） |
+| 4 | attended 與 unattended 都停下，到 Phase 6，回報閘門印在 stderr 的訊息（設定有誤，或這種工作副本閘門不支援） |
+| 2 | 引數遺失：照它印的那一行補回 `INTERACTION` 或 `CWD` 再跑，不當成可以繼續 |
+
+這張表與 Phase 4.5 對同樣結束碼的處置相同，只是提前到實作之前：會在 Phase 4.5 停下的 run，在這裡就停，不花 implement 與 verify。停在這裡時 Diagnosis 已經貼出，branch 上沒有這次 run 的 commit；雲端 session 不會停在這裡（沒有指令時由遠端 CI 決定）。rest mode 下這是那一張停下，記在那一張，下一張照跑。
 
 ### Phase 3a: Simple/Plan Path — idd-implement
 
@@ -1876,7 +1916,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/keep-commits.sh" --cwd "$CWD" --issue "$N" -
 
 ### Phase 4.5: CI gate（#465）
 
-`TYPE=meeting` 跳過。其餘在 verify 之後、push 或收尾之前，對目前的 commit 跑閘門。契約見 spec `local-ci-gate` 與 [`references/config-protocol.md`](../../references/config-protocol.md) 的 `ci` 欄位。
+`TYPE=meeting` 跳過。其餘在 verify 之後、push 或收尾之前，對目前的 commit 跑閘門。設定有沒有問題在 Step 0.65 與 Phase 2.9 已經問過一次（#588）；這裡仍照結束碼處理，因為設定在那之後可能被改掉。契約見 spec `local-ci-gate` 與 [`references/config-protocol.md`](../../references/config-protocol.md) 的 `ci` 欄位。
 
 ```bash
 # 隱私等級照 rules/privacy-scrubbing.md 解析（第三方 enforce、自己的 public warn、private light）；解析不到就用最嚴的
@@ -2264,6 +2304,7 @@ esac
 > - **最後檢查到 merge 之間的幾秒**：`--match-head-commit` 只釘住 PR head。最後一次讀預設 branch 之後、GitHub 實際 squash 之前，若有別的 PR 剛好落地，squash 會落在新的 tip 上；GitHub 沒有釘住 base 的 merge 參數。
 > - **direct-commit 不等遠端 CI**：推送前跑本機 CI 閘門；`ci.mode` 是 `remote` 時沒有 PR、沒有 check 可等，推上去之後由 repo 自己的 CI 跑。
 > - **本機 CI 對同一個 commit 跑兩次**：Phase 4.5 一次（擋 push 與開 PR）、close stage 一次（擋 merge）。指令跑得久的 repo，一張 issue 會多等一次。
+> - **run-state 超過 24 小時就要重新 verify，HEAD 與 merge base 沒變也一樣（#588）**：一次 run 只因為某一道閘門停下（例如本機 CI 沒設定），隔天補好設定再跑 close stage，會被「run-state 超過 24 小時」擋下，新的 run 需要一份在它開始之後貼出的 verify 報告。這不放寬，理由有三：(1) 24 小時這條線同時是「意圖確認還算不算數」與「報告是不是這次 run 的」兩件事的界線，close stage 只認 run 開始之後貼出的報告，才分得出這一份與更早的 run 留下的那一份；(2) HEAD 與 merge base 沒變，只代表被審的 diff 沒變，這段時間 issue 上的新留言、別人的插手、預設 branch 以外的前提都可能變了，close stage 重查的是其中一部分，不是全部；(3) 放寬需要把「上一份乾淨的報告」綁到 commit 與 base 上另外存一份並驗證它沒被改過，這是新的信任來源，不是改一個數字。Step 0.65 與 Phase 2.9 讓「沒設定本機 CI」這個最常見的原因在 verify 之前就停下，所以這種情況不會再花掉 verify。
 > - **direct-commit 不讀 branch protection**：admin 權限的 token 推送時，GitHub 會讓它越過要求 PR 或 check 的規則（#464）。
 > - **verify 報告格式走樣就停**：gate 只認 `idd-verify` 樣板的寫法（恰好一行判定、Findings 表、覆蓋率行、reviewers 行）。2026-11-10 拿本 repo 80 份既有的 verify 報告（都早於這份樣板）給 gate 讀，76 份是 `unparseable`。照樣板寫的報告才會自動 merge，其他一律停在 verified 由人處理。
 > - **發佈偵測是清單（維護者接受的限制，#392 第 7 輪後）**：清單外的發佈指令（`make ship`、`rsync`、遠端 action、repo 根目錄的 script）偵測不到，merge 就會發佈。會這樣發佈的 repo 帶 `--review`，repo 層級的設定在 #460。
