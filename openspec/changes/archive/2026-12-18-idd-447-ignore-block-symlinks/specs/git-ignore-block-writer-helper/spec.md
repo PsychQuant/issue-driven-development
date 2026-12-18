@@ -47,7 +47,7 @@ Before these checks the helper SHALL unset `GIT_DIR`, `GIT_WORK_TREE` and `GIT_C
 
 ### Requirement: The ignore-block helper SHALL exit 1 when a write fails
 
-The helper's exit codes SHALL be: 0 when the block is written or already in place, 2 for a usage error or a refused target (nothing written), and 1 when a write fails after the checks pass. A write fails, under this rule, in exactly these steps, and the list SHALL NOT be extended by analogy: creating a missing `<git-dir>/info`; `touch` of the target; reading the target to look for the block (a `grep` exit code of 2); creating the temp file for a replacement; writing the temp file; moving it over the target; appending the separator line; appending the block. Each SHALL print a message naming the target. The helper SHALL also exit 0 for a successful write when run with `bash -e`, as `scripts/lib/runtime-ignore.sh` runs it.
+The helper's exit codes SHALL be: 0 when the block is written or already in place; 2 for a usage error, a refused target (nothing written), or a target that holds the block's BEGIN line without its END line (the file is left unchanged); and 1 when a write fails after the checks pass. A write fails, under this rule, in exactly these steps, and the list SHALL NOT be extended by analogy: creating a missing `<git-dir>/info`; `touch` of the target; reading the target to look for the block (a `grep` exit code of 2); creating the temp file for a replacement; writing the temp file; moving it over the target; appending the separator line; appending the block. Each SHALL print a message naming the target. The helper SHALL also exit 0 for a successful write when run with `bash -e`, as `scripts/lib/runtime-ignore.sh` runs it.
 
 #### Scenario: A failed write is not reported as success
 

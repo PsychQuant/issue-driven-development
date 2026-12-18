@@ -36,8 +36,8 @@
 # the caller are ignored, so only the target path decides.
 #
 # Exit: 0 written or no-op, 1 a write failed (the file may be left as it was or
-# with the old block removed and the new one missing), 2 usage error or target
-# refused (nothing written).
+# with the old block removed and the new one missing), 2 usage error, target
+# refused, or a BEGIN sentinel without its END in the target (nothing written).
 
 set -u
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
