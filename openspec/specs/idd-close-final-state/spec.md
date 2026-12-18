@@ -1,0 +1,88 @@
+# idd-close-final-state Specification
+
+## Purpose
+
+Defines how `idd-close` Step 1.6 treats a file that the issue's own commits added and later deleted: which files the helper `scripts/close-final-state.py` lists, which warnings Step 1.6 raises from that list, and what happens when the list cannot be determined.
+
+## Requirements
+
+### Requirement: Step 1.6 warns about a file the issue added and then deleted
+
+`scripts/close-final-state.py --grep <pattern> [--cwd <dir>]` SHALL read the commits that `git log --grep=<pattern>` selects, in one query without a pathspec and with rename detection off, and SHALL print one line for each file whose oldest change in those commits is an add and whose newest change is a delete. A line has three tab-separated fields: the abbreviated hash of the deleting commit, the path, and the path that commit renamed the file to (empty when it did not rename it). Paths SHALL be spelled as `git log --name-only` spells them in the same repository. The helper has only these outcomes:
+
+| outcome | exit status | stdout |
+| --- | --- | --- |
+| the list is complete (it may be empty) | 0 | one line per file |
+| usage error (no `--grep`, an empty value, an unknown argument) | 2 | nothing |
+| git failed, or printed a line the helper does not recognise | 3 | nothing |
+
+`idd-close` Step 1.6 SHALL run the helper with the same `--grep` expression it uses to collect the issue's commits, in a block of the skill that is executed as written, and SHALL keep the result in `ADDED_THEN_DELETED`, the paths in `ADDED_THEN_DELETED_PATHS`, the helper's exit status in `FINAL_STATE_RC`, and in `TEST_FILES_KEPT` the test files of the issue that are not in that list. Step 1.6 SHALL then apply these rules, and no other rule about a file's final state:
+
+1. Pattern 3 (a checked item names a path in backticks): when the path is in `ADDED_THEN_DELETED_PATHS`, Step 1.6 SHALL warn that the file was added by the issue and later deleted by the named commit and that the checklist may be out of date; when the third field is not empty the warning SHALL say that the file was renamed and give the new path. This check SHALL come before the pure-doc exemption. The pure-doc exemption (the path is `README.md`, or a `*.md` under `docs/`) SHALL exempt only the warning "the path is in no commit of the issue".
+2. Pattern 1 (a checked item claims test work): when the issue's commits touched at least one test file and `TEST_FILES_KEPT` is empty, Step 1.6 SHALL warn that every test file of the issue was added and then deleted by the issue.
+3. When `FINAL_STATE_RC` is not 0, Step 1.6 SHALL add one warning saying that the final state could not be determined. It SHALL NOT treat a failed query as "no file was deleted".
+
+A file that the issue's commits only deleted, a file they added again after deleting it, and a file that a commit outside the selected set deleted SHALL NOT be listed. The warning stays warn-only, with the same three choices as every Step 1.6 warning; the text of choice (c) SHALL say that an out-of-date checklist is brought up to date by posting a new `## Implementation Complete` in which the item is marked `- [-]` with the reason.
+
+#### Scenario: A file the issue added and then deleted
+
+- **GIVEN** one commit of the issue added `docs/upstream-report.md` and a later commit of the issue deleted it
+- **AND** the checklist has a checked item naming `` `docs/upstream-report.md` ``
+- **WHEN** Step 1.6 runs
+- **THEN** it warns that the file was added by the issue and later deleted by that commit, although the path is a markdown file under `docs/`
+
+#### Scenario: An item whose deliverable is a removal
+
+- **GIVEN** `scripts/legacy.sh` was added by a commit that is not of the issue, and a commit of the issue deleted it
+- **AND** the checklist has a checked item naming `` `scripts/legacy.sh` ``
+- **WHEN** Step 1.6 runs
+- **THEN** the file is not listed and the item gets no final-state warning
+
+#### Scenario: Added, deleted and added again
+
+- **GIVEN** commits of the issue added a file, deleted it and added it again
+- **WHEN** Step 1.6 runs
+- **THEN** the file is not listed
+
+#### Scenario: Renamed inside the issue
+
+- **GIVEN** one commit of the issue added `scripts/old-name.sh` and a later commit of the issue renamed it to `scripts/new-name.sh`
+- **WHEN** Step 1.6 runs
+- **THEN** `scripts/old-name.sh` is listed with the renaming commit and `scripts/new-name.sh` in the third field, and `scripts/new-name.sh` is not listed
+
+#### Scenario: The add and the delete are on a merged side branch
+
+- **GIVEN** the add and the delete of a file are commits of the issue on a side branch that was merged with a merge commit
+- **WHEN** Step 1.6 runs
+- **THEN** the file is listed
+
+#### Scenario: Squashed work
+
+- **GIVEN** the issue's work was squashed into one commit that does not contain the deleted file
+- **WHEN** Step 1.6 runs
+- **THEN** nothing is listed, and an item naming that file gets the existing warning that the path is in no commit of the issue
+
+#### Scenario: Every test file of the issue was deleted again
+
+- **GIVEN** the only test file the issue's commits touched was added and then deleted by commits of the issue
+- **AND** the checklist has a checked item that claims test work
+- **WHEN** Step 1.6 runs
+- **THEN** `TEST_FILES_KEPT` is empty and Step 1.6 warns for that item
+
+#### Scenario: The query fails
+
+- **GIVEN** the helper cannot run git, or is not found
+- **WHEN** Step 1.6 runs
+- **THEN** `FINAL_STATE_RC` is not 0, nothing is listed, and Step 1.6 adds a warning that the final state could not be determined
+
+<!-- @trace
+source: idd-324-semantic-gate-final-state
+updated: 2026-12-18
+code:
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/CLAUDE.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/close-final-state.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-semantic-final-state/test.sh
+-->

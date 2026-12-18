@@ -223,7 +223,7 @@ helper 的 `--issue N` 模式另外做了一件審計模式沒做的事：它用
 | 停點 | 預設 |
 |---|---|
 | Step 1.55 merge-completeness 回報有 commit 未落到預設 branch（rc=3） | 停下、不 close（等同 `abort + land orphans`），原因寫進輸出 |
-| Step 1.6 semantic check 有警告（打勾項目找不到對應 commit 或 artifact） | 停下、不 close（等同 `Investigate`），原因寫進輸出 |
+| Step 1.6 semantic check 有警告（打勾項目找不到對應 commit 或 artifact，或對應的 artifact 已被本 issue 刪除，#324） | 停下、不 close（等同 `Investigate`），原因寫進輸出 |
 | Step 3.5 closing summary 裡有 follow-up 關鍵字 | 照 IC_R011 預設：開 issue（等同 `file all`）；使用者設了 `AI_LOW_BAR_ISSUE_FILING=false`，或 repo 的 CLAUDE.md 有 `# Disable IC_R011` 時，改為 implicit (a) skip 並寫 audit 字面（同 unattended fall-back：要先問的人不在，就不開）。開了或略過的都列進輸出 |
 | Step 3.6 Diagnosis 的 Residue 非空 | 記為殘留、不開 issue（等同 `still residue — acknowledge as-is`），原文列進輸出 |
 | Step 6.3 doc-sync 判定某份文件過時 | 不 commit；照「過時但無法自動判定」那一列，在 closing summary 追加 `### Doc-sync 檢查` 並列進輸出 |
@@ -705,7 +705,7 @@ printf '%s\n' "$GATE" | jq -r '"→ spec archive gate: \(.status) \(.reason)"'
 
 ### Step 1.6: Semantic Checklist Gate (v2.29.0+)
 
-Step 0 的 structural gate 防 **honest forgetting**(`- [ ]` 沒打勾不能關)。Step 1.6 的 semantic gate 防 **motivated cheating**(打勾了但實際沒做)—— 對每個 `- [x]` bullet 做 keyword extraction,確認對應 artifact 真的存在或真的有 #NNN 的 commit。
+Step 0 的 structural gate 防 **honest forgetting**(`- [ ]` 沒打勾不能關)。Step 1.6 的 semantic gate 防 **motivated cheating**(打勾了但實際沒做)—— 對每個 `- [x]` bullet 做 keyword extraction,確認對應 artifact 真的存在或真的有 #NNN 的 commit。它也看最終狀態(#324):清單點名的檔案由本 issue 的 commit 新增、之後又由本 issue 的 commit 刪除時,打勾的那一項在寫下時為真、關的時候已經不是,照樣警告。
 
 > **這一層讓 IDD 從繼承 TDD 的 falsifiability 變成嚴格大於**:TDD 只能驗證「test 跑得過」(machine check); IDD Step 1.6 額外驗證「這個 issue 的 commit 真的有改 test」(audit-level machine check)。Process compliance + outcome verification 兩者兼具。
 
@@ -715,9 +715,9 @@ Step 0 的 structural gate 防 **honest forgetting**(`- [ ]` 沒打勾不能關)
 
 | # | Pattern (regex / keyword) | Semantic check | Skip 條件 |
 |---|---------------------------|----------------|----------|
-| 1 | `(?i)\b(test|tests|regression|unit test|integration test|e2e|coverage)\b` | `git log --oneline --grep="#${N}" -- "${TEST_PATHSPECS[@]}"` 必須返回 ≥1 commit(`TEST_PATHSPECS` 定義在下方實作的 `# >>> test-file-pattern` 區塊;不分大小寫,所以 Swift 的 `Tests/<Target>Tests/<Name>Tests.swift`、Java 的 `src/test/…/FooTest.java` 都算,#577) | SDD path(spectra-apply 管 tasks.md;不重檢) |
+| 1 | `(?i)\b(test|tests|regression|unit test|integration test|e2e|coverage)\b` | `git log --oneline --grep="#${N}" -- "${TEST_PATHSPECS[@]}"` 必須返回 ≥1 commit(`TEST_PATHSPECS` 定義在下方實作的 `# >>> test-file-pattern` 區塊;不分大小寫,所以 Swift 的 `Tests/<Target>Tests/<Name>Tests.swift`、Java 的 `src/test/…/FooTest.java` 都算,#577)。另外 `TEST_FILES_KEPT` 不得為空:本 issue 碰過的測試檔若全部是「本 issue 新增、之後本 issue 刪除」,等於沒有測試留下來,照樣警告(#324) | SDD path(spectra-apply 管 tasks.md;不重檢) |
 | 2 | `openspec/changes/[\w-]+/(?:proposal|design|tasks|spec)\.md` 或 backtick 包的 spec artifact path | 對應 file 存在 | — |
-| 3 | bullet 含 `` `path/like/this.ext` `` (backtick + 相對 path + 副檔名) | 該 path 出現在 `git log --oneline --grep="#${N}" --name-only` 輸出中 | 純 doc bullet (file 是 `*.md` 在 README/docs/ 下) |
+| 3 | bullet 含 `` `path/like/this.ext` `` (backtick + 相對 path + 副檔名) | 依序兩項:① 該 path 不在 `ADDED_THEN_DELETED_PATHS` 裡(本 issue 新增、之後本 issue 刪除的檔案,由下方 `# >>> added-then-deleted` 區塊算出;在裡面就警告,#324);② 該 path 出現在 `git log --oneline --grep="#${N}" --name-only` 輸出中 | 純 doc bullet (path 是 `README.md`,或是 `docs/` 之下的 `*.md`)**只免除**第 ② 項「不在 commit 裡」的警告;第 ① 項照查 |
 | _其他_ | (無命中)| skip,計入 "unchecked" 統計 | — |
 
 #### 實作
@@ -726,9 +726,12 @@ Step 0 的 structural gate 防 **honest forgetting**(`- [ ]` 沒打勾不能關)
 # 1. 從 Step 0 拿到所有 - [x] bullets(已通過 structural gate)
 CHECKED_BULLETS=$(...)  # 結構: [(source_section, bullet_text), ...]
 
-# 2. 收集 #NNN 的 commit log + changed files
+# 2. 收集 #NNN 的 commit log + changed files(N 就是前面各步驟的 $NUMBER)
+# >>> issue-commits
+N="${NUMBER:-${N:-}}"
 COMMIT_LOG=$(git log --oneline --grep="#${N}" 2>/dev/null)
 CHANGED_FILES=$(git log --name-only --grep="#${N}" --pretty=format: 2>/dev/null | sort -u | grep -v '^$')
+# <<< issue-commits
 
 if [ -z "$COMMIT_LOG" ]; then
     echo "(no commits referencing #${N} found — semantic gate skipped, fall back to structural gate only)"
@@ -742,15 +745,32 @@ TEST_PATHSPECS=(':(icase)*test*' ':(icase)**/spec/**' ':(icase)spec/**' ':(icase
 TEST_FILES_CHANGED=$(printf '%s\n' "$CHANGED_FILES" | grep -iE -- "$TEST_FILE_RE" || true)
 # <<< test-file-pattern
 
+# 2.6 最終狀態(#324):本 issue 的 commit 裡,最舊一筆是新增(A)、最新一筆是刪除(D)的檔案。
+#     下面幾行照原文執行(scripts/tests/close-semantic-final-state)。
+#     ADDED_THEN_DELETED 每行三欄,以 tab 分隔:<刪除它的 commit>、<path>、<那個 commit 把它改名成的新 path,沒有就空>。
+#     path 的寫法與 CHANGED_FILES 相同。只被刪除(不是本 issue 新增)的、刪除後又加回來的,都不在裡面。
+#     FINAL_STATE_RC 不是 0 表示沒查成(helper 或 git 失敗):那不是「沒有被刪的」,第 3 步把它記成一條警告。
+#     TEST_FILES_KEPT = TEST_FILES_CHANGED 扣掉 ADDED_THEN_DELETED_PATHS。
+# >>> added-then-deleted
+ADDED_THEN_DELETED=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-final-state.py" --grep "#${N}") && FINAL_STATE_RC=0 || FINAL_STATE_RC=$?
+ADDED_THEN_DELETED_PATHS=$(printf '%s\n' "$ADDED_THEN_DELETED" | cut -f2)
+TEST_FILES_KEPT=$(printf '%s\n' "$TEST_FILES_CHANGED" | grep -vxF -e "$ADDED_THEN_DELETED_PATHS") || [ $? -eq 1 ] || FINAL_STATE_RC=2
+# <<< added-then-deleted
+
 # 3. 逐 bullet 套 pattern
 WARNINGS=()
 UNCHECKED=0
 PASSED=0
 
+if FINAL_STATE_RC != 0:   # 2.6 沒查成:記一條警告,不當成「沒有被刪的」
+    WARNINGS.append(("(整份清單)", f"最終狀態檢查沒有查成(結束碼 {FINAL_STATE_RC}),無法確認清單點名的檔案是否已被本 issue 刪除"))
+
 for bullet in CHECKED_BULLETS:
     if matches Pattern 1 (test keyword):
         if TEST_FILES_CHANGED is empty:   # 上面 2.5 算出的清單;樣式不分大小寫
             WARNINGS.append((bullet, "claims test work but no test file changed in #${N} commits"))
+        elif TEST_FILES_KEPT is empty:    # 2.6:測試檔全部是本 issue 新增、之後本 issue 刪除(#324)
+            WARNINGS.append((bullet, f"本 issue 碰過的測試檔({TEST_FILES_CHANGED})都由本 issue 新增、之後由本 issue 刪除(各檔的 commit 見 ADDED_THEN_DELETED),清單可能已過時"))
         else:
             PASSED++
     elif matches Pattern 2 (spec artifact path):
@@ -761,7 +781,16 @@ for bullet in CHECKED_BULLETS:
             PASSED++
     elif matches Pattern 3 (backtick file path):
         path = extract from backticks
-        if path not in CHANGED_FILES:
+        # 順序固定為下面三段(#324)。第一段排在純 doc 豁免之前:豁免只免除「不在 commit 裡」那一種警告。
+        if path in ADDED_THEN_DELETED_PATHS:
+            sha, new_path = 該行的第 1、3 欄
+            if new_path is empty:
+                WARNINGS.append((bullet, f"`{path}` 由本 issue 新增、之後由 {sha} 刪除,清單可能已過時"))
+            else:   # 改名:檔案還在,只是清單寫的是舊名
+                WARNINGS.append((bullet, f"`{path}` 由本 issue 新增、之後由 {sha} 改名為 `{new_path}`,清單寫的是舊名,可能已過時"))
+        elif path not in CHANGED_FILES and is_pure_doc(path):   # path 是 README.md,或是 docs/ 之下的 *.md
+            UNCHECKED++
+        elif path not in CHANGED_FILES:
             WARNINGS.append((bullet, f"mentions `{path}` but it's not in #${N} commits"))
         else:
             PASSED++
@@ -785,7 +814,7 @@ for (bullet, reason) in WARNINGS:
 | ≥ 1 | 🟡 印出 warnings + AskUserQuestion 三選一: |
 |     | (a) **Proceed** — 接受 warning 繼續 close (e.g. test 是預先寫好的,確實沒新 commit) |
 |     | (b) **Investigate** — abort,user 自己去 verify 那些 bullet 真假 |
-|     | (c) **Edit checklist** — 改 `- [x]` 為 `- [~]` + reason,重跑 idd-close |
+|     | (c) **Edit checklist** — 改 `- [x]` 為 `- [~]` + reason,重跑 idd-close。警告是「由本 issue 新增、之後刪除(或改名)」時,清單是寫下之後才過時的:補貼一則新的 `## Implementation Complete`、把該項改成 `- [-]` 並寫原因(改名的把 path 改成新名),再重跑 idd-close。Step 0 只讀最新一則,所以要補貼新的一則,不是改舊的 |
 
 **為什麼不像 structural gate 那樣硬 refuse**:keyword extraction 有 false positive — 例如「為 X 加 regression test」的 commit 可能在更早的 PR 已合進 main、不在 #NNN 的 commit log 裡。硬 refuse 會把合理 case 卡死。Warn + AskUser 讓 user 表態,既保留可疑信號又不阻擋 legitimate close。
 
@@ -1619,7 +1648,7 @@ fi
 ## 鐵律
 
 - **沒打勾就不關。** Step 0 的 Structural Gate 是硬性 gate，不給 `--force` bypass。刻意跳過的 todo 必須明確改為 `- [~]` / `- [-]` 並附 reason——這本身就是一個 decision，值得留紀錄。
-- **打勾沒做要 warn**。Step 1.6 的 Semantic Gate(v2.29.0+)用 keyword extraction 驗證打勾的 bullet 真有對應 commit/file。Warn-only,但需 user 明確 acknowledge 才繼續。兩個 gate 一起 cover「忘記」+「假裝」兩種失敗模式。
+- **打勾沒做要 warn**。Step 1.6 的 Semantic Gate(v2.29.0+)用 keyword extraction 驗證打勾的 bullet 真有對應 commit/file,也看那個 file 有沒有在本 issue 新增之後又被本 issue 刪除(#324)。Warn-only,但需 user 明確 acknowledge 才繼續。兩個 gate 一起 cover「忘記」+「假裝」兩種失敗模式。
 - **不跳過 closing comment**。即使是小 fix 也要寫。
 - **Closing comment 要有 Root Cause**。「改了 X」不夠，要寫「因為 Y 所以改了 X」。
 - **列出所有相關 commit**。讓 issue 成為這次改動的完整入口。

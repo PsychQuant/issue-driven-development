@@ -282,6 +282,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the reason, also when a sync is offered for another reason. Still not found: a marketplace that is not in a
   directory above the repository, which is the usual place for one that lists a plugin by `github` or
   `git-subdir`; the check does not read Claude Code's list of registered marketplaces.
+
+- **`/idd-close` Step 1.6 warns when a checked item names a file the issue added and then deleted (#324).** The
+  semantic check asked whether a path was touched by a commit of the issue; an add and a delete both count as
+  touched, so an item that was true when it was written passed after a later commit of the same issue removed the
+  file. A new helper, `scripts/close-final-state.py --grep <pattern>`, lists the files whose oldest change in the
+  issue's commits is an add and whose newest is a delete, with the deleting commit and, for a rename, the new path.
+  Pattern 3 warns for a path in that list, before the pure-doc exemption (which now exempts only the "not in the
+  issue's commits" warning, and is written in the pseudo-code as well as in the table); Pattern 1 warns when every
+  test file of the issue is in the list. A file the issue only deleted, or added again after deleting it, is not
+  listed, so an item whose deliverable is a removal gets no warning. A query that fails is a warning of its own,
+  not "nothing was deleted". Choice (c) of the warning now says how to bring the checklist up to date: post a new
+  `## Implementation Complete` with the item marked `- [-]` and the reason. An orchestrated close stops on this
+  warning as on every Step 1.6 warning. Step 1.6 also assigns `N` from `$NUMBER` now; it was read without being
+  assigned.
+
 - **`/idd-edit --correct` refuses a replacement whose inline formatting tags do not pair (#441).** An inline
   formatting element left open is opened again in every block after it: the maintainer measured with GitHub's
   Markdown API that `foo <s>bar` puts the headings and lists below it inside `<s>`. `compose-correction` now exits 6
