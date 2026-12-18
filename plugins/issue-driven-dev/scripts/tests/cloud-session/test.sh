@@ -18,6 +18,8 @@ LIB="$PLUGIN/scripts/lib"; SK="$PLUGIN/skills"; ALL="$SK/idd-all/SKILL.md"; REF=
 W="$(git_fixture_mktemp)" || exit 1
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.test
 export IDD_CLAUDE_JSON=/nonexistent IDD_STOP_LOG="$W/stop.log" PYTHONDONTWRITEBYTECODE=1
+# #778: the session hold lives here, never in the real home; the fixtures' origins are local paths below $W
+export IDD_CLOUD_HOLD="$W/cloud-hold" IDD_TEST_ORIGIN_ROOT="$W"
 unset CLAUDE_CODE_REMOTE CLAUDE_CODE_SESSION_ATTENDED IDD_GH_BIN GH_TOKEN IDD_CLOSE_STAGE_TEST IDD_ALL_UNATTENDED
 mkdir -p "$W/bin"; printf '#!/usr/bin/env bash\nexec python3 "%s/fake-gh.py" "$@"\n' "$HERE" > "$W/bin/gh"; chmod +x "$W/bin/gh"
 export PATH="$W/bin:$PATH" CLOUD_GH="$W/gh"
@@ -52,6 +54,7 @@ assert_eq "sourcing the helper prints nothing" "" "$(bash -c '. "$0"' "$LIB/clou
 DIAG='## Diagnosis\n\n### Type\nbug\n\n### Complexity\n\nSimple\n'
 new() { # name → C (clone on main), O (its bare origin), a fresh GitHub state; cwd is C
   C="$W/$1/clone"; O="$W/$1/o/r.git"; mkdir -p "$W/$1/o" "$CLOUD_GH"; : > "$CLOUD_GH/calls.log"; rm -f "$CLOUD_GH/fail"
+  rm -f "$IDD_CLOUD_HOLD"   # #778: a fresh session holds nothing
   git_fixture_init "$O" --bare -b main; git_fixture_init "$C" -b main; cd "$C" || exit 1
   git remote add origin "$O"; echo base > f.txt; git add f.txt; git commit -q -m base; git push -q origin main 2>/dev/null
   printf '.claude/\n' >> .git/info/exclude; mkdir -p .claude/.idd; printf '{"ci":{"command":"true"}}\n' > .claude/.idd/local.json
@@ -431,7 +434,10 @@ keep --security yes; assert_eq "nothing new since: nothing to say no to" 0 "$RC"
 # a refusal is remembered (PR #773 review): withheld, then an early stop, then a verify
 # spec-example: cloud-session-runtime / a withheld branch stays withheld until a complete clean verify or the person clears it
 p5() { tuple PR attended idd/7-x; step 'PRC_DIR=' 'export CLAUDE_CODE_REMOTE=true'; }
-held() { new "$1"; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x (#7)"; init yes > /dev/null 2>&1; keep --branch idd/7-x --security yes; }
+held() { new "$1"; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x (#7)"; init yes > /dev/null 2>&1; keep --branch idd/7-x --security yes
+  assert_eq "… a security finding writes the session's security hold too" security "$(idd_cloud_hold_kind_now)"
+  rm -f "$IDD_CLOUD_HOLD"; }   # the person checked the finding and cleared the hold; the branch's record stays
+idd_cloud_hold_kind_now() { ( . "$LIB/cloud-session.sh"; idd_cloud_hold_kind ); }
 whole() { python3 -I - "$CLOUD_GH/state.json" <<'PY'
 import json, re, sys
 d = json.load(open(sys.argv[1]))
@@ -450,7 +456,7 @@ whole; git commit -q --allow-empty -m "fix: more (#7)"; p5; assert_eq "nor a com
 report "$(git rev-parse HEAD)" "$(git rev-parse HEAD~1)"; whole; p5; assert_eq "nor one that reviewed only the last commit" "1 none 0" "$RC $(keptrow)"
 report "$(git rev-parse HEAD)" "$(git rev-parse origin/main)"; whole; p5; assert_eq "a complete clean verify of the present commit does: pushed, one pull request" "0 kept 1" "$RC $(keptrow)"
 assert_eq "… and the record is gone" "" "$(git config --get-regexp iddwithheld)"
-held approved; keep --branch idd/7-x --security no --person-approved yes; assert_eq "the person said so: pushed" "0 kept 0" "$RC $(keptrow)"
+held approved; keep --branch idd/7-x --security no --person-approved "$(git rev-parse HEAD)"; assert_eq "the person approved this tip: pushed" "0 kept 0" "$RC $(keptrow)"
 new unjudged; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x (#7)"; keep --branch idd/7-x --security unverified --repo o/r
 assert_eq "no record and verify has not run: pushed" "0 kept 0" "$RC $(keptrow)"
 # the tracking refs can be old: only origin knows what it has
@@ -462,7 +468,8 @@ new backtwo; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x 
 git branch idd/7-y; git checkout -q idd/7-y; git commit -q --allow-empty -m y; keep --security no; assert_exit "two branches of #7 and no --branch: exit 2" 2 "$RC"
 for b in main idd/70-x idd/7-none; do keep --branch "$b" --security no; assert_exit "--branch $b: exit 2" 2 "$RC"; done
 echo dirty >> f.txt; keep --branch idd/7-y --security no; assert_exit "pushed" 0 "$RC"; assert_grep "… and uncommitted changes are named" "not committed" "$OUT"
-git commit -q -am z; git remote set-url origin "$W/nowhere/o/r.git"; keep --branch idd/7-y --security no; assert_exit "a push that fails: exit 1" 1 "$RC"; assert_grep "… with the warning" "were not pushed" "$OUT"
+git commit -q -am z; git remote set-url origin "$W/nowhere/o/r.git"; keep --branch idd/7-y --security no
+assert_exit "origin cannot be read: the gate stops, nothing is pushed (exit 3)" 3 "$RC"; assert_grep "… with the warning" "NOT pushed" "$OUT"
 OUT="$(bash "$KC" --cwd "$C" --issue 7 --security no 2>&1)"; assert_eq "outside a cloud session: nothing, silently" "0 " "$? $OUT"
 
 new lost; git checkout -q -b idd/7-x; tuple "" attended idd/7-x; step 'PRC_DIR='
@@ -542,8 +549,10 @@ assert_output_grep "… named" 'doubt: runs in CI once pushed: .github/workflows
 BASE=$(g rev-parse HEAD); GIT_AUTHOR_EMAIL="someone${AT}example.org" g commit -q --allow-empty -m other
 assert_eq "an author who is not this session's identity is a doubt" 1 "$(doubts)"
 assert_output_grep "… named" "doubt: identity of someone else: t <someone${AT}example.org>" "$W/d"
-BASE=$(g rev-parse HEAD); GIT_AUTHOR_EMAIL="1+bot${AT}users.noreply.github.com" g commit -q --allow-empty -m tool
-assert_eq "a noreply address is not" 0 "$(doubts)"
+BASE=$(g rev-parse HEAD); GIT_AUTHOR_EMAIL="1+me${AT}users.noreply.github.com" g commit -q --allow-empty -m own
+assert_eq "this session's own noreply address is not" 0 "$(doubts)"
+BASE=$(g rev-parse HEAD); GIT_AUTHOR_EMAIL="2+bot${AT}users.noreply.github.com" g commit -q --allow-empty -m tool
+assert_eq "another account's noreply address is" 1 "$(doubts)"
 BASE=$(g rev-parse HEAD); GIT_COMMITTER_EMAIL="noreply${AT}github.com" g commit -q --allow-empty -m web
 assert_eq "nor GitHub's own noreply@github.com" 0 "$(doubts)"
 for e in "noreply${AT}example.org" "x.noreply${AT}evil.example" "1+bot${AT}users.noreply.github.com.evil.example"; do
@@ -567,8 +576,9 @@ https://github.com/O/R/||ok
 git${AT}github.com:o/r.git||ok
 http://local_proxy${AT}127.0.0.1:43210/git/o/r||ok
 http://localhost/git/o/r||ok
-/srv/x/o/r.git||ok
-file:///srv/x/o/r.git||ok
+/srv/x/o/r.git||stop
+file:///srv/x/o/r.git||stop
+$W/fixture/o/r.git||ok
 https://gitlab.com/o/r||stop
 https://github.com.example/o/r||stop
 https://github.com/o/other||stop
@@ -588,11 +598,14 @@ keep --branch idd/7-x --security no; assert_eq "a privacy doubt in a commit: not
 assert_grep "… with the line of doubt" "doubt: privacy line: +$U/someone/x" "$OUT"
 keep --branch idd/7-x --security unverified; assert_eq "… and it stays withheld" "3 none 0" "$RC $(keptrow)"
 p5; assert_eq "Phase 5's push honours it" "1 none 0" "$RC $(keptrow)"
-keep --branch idd/7-x --security no --person-approved yes
-assert_eq "the person said the commits may be published: pushed" "0 kept 0" "$RC $(keptrow)"
-p5; assert_eq "… and Phase 5 then opens the pull request without asking again" "0 kept 1" "$RC $(keptrow)"
-echo "$U/other/y" >> n.txt; git commit -q -am "fix: more (#7)"; p5
-assert_eq "a later commit with a doubt is withheld again" "1 other 1" "$RC $(keptrow)"
+keep --branch idd/7-x --security no --person-approved yes; assert_exit "--person-approved must name the commit: 'yes' is not one" 3 "$RC"
+SEEN=$(git rev-parse HEAD); keep --branch idd/7-x --security no --person-approved "$SEEN"
+assert_eq "the person approved this tip: pushed" "0 kept 0" "$RC $(keptrow)"
+p5a() { tuple PR attended idd/7-x; step 'PRC_DIR=' "export CLAUDE_CODE_REMOTE=true; PUBLISH_APPROVED=$1"; }
+p5; assert_eq "Phase 5 without the approval: the gate asks again" "1 kept 0" "$RC $(keptrow)"
+p5a "$SEEN"; assert_eq "Phase 5 with the approval of this commit: pushed, one pull request" "0 kept 1" "$RC $(keptrow)"
+echo "$U/other/y" >> n.txt; git commit -q -am "fix: more (#7)"; p5a "$SEEN"
+assert_eq "a later tip is checked and shown again: not pushed" "1 other 1" "$RC $(keptrow)"
 new localcheck; git checkout -q -b idd/7-x; echo "$U/someone/x" > n.txt; git add n.txt; git commit -q -m "fix: x (#7)"
 OUT="$(bash "$KC" --cwd "$C" --issue 7 --check yes --branch idd/7-x --repo o/r 2>&1)"
 assert_eq "locally the check reads no commit, as before" "0 " "$? $OUT"
@@ -658,6 +671,79 @@ done <<'ROWS'
 執行環境自己的規則
 ROWS
 assert_eq "every row says what it holds back" 7 "$(grep -c '擋' "$W/list")"
+
+
+# ── #778 fix 1: the scans fail closed, the hold, and the one publish gate ─────────────────────────────────────────────
+echo "cloud-session: scans, the hold and the publish gate (#778 fix 1)"
+# spec-example: cloud-session-runtime / a scan that cannot run is a doubt
+printf 'plain\n' > "$W/text"
+assert_eq "a pattern grep cannot use (exit 2) is a doubt, not clean" 1 "$(_idd_cloud_grep '(' "$W/text" > /dev/null; echo $?)"
+assert_eq "the secret scan finds a token" hit "$(printf '%s\n' "${A}abcdef123456" > "$W/text"; idd_cloud_secret_scan "$W/text" > /dev/null && echo none || echo hit)"
+assert_eq "… and not an email address" none "$(printf 'a%sb.example\n' "$AT" > "$W/text"; idd_cloud_secret_scan "$W/text" > /dev/null && echo none || echo hit)"
+# spec-example: cloud-session-runtime / a submodule is read from the raw difference
+R3="$W/subm"; git_fixture_init "$R3" -b main; git -C "$R3" commit -q --allow-empty -m base; SB=$(git -C "$R3" rev-parse HEAD)
+git -C "$R3" update-index --add --cacheinfo "160000,$SB,vendor/lib"; git -C "$R3" commit -q -m "add a gitlink"
+idd_cloud_commit_doubts "$R3" "$SB" HEAD > "$W/d"; assert_eq "a gitlink (mode 160000) is a doubt" 1 $?
+assert_output_grep "… named as a submodule" "doubt: submodule" "$W/d"
+# spec-example: cloud-session-runtime / the hold of a cloud session
+rm -f "$IDD_CLOUD_HOLD"
+assert_eq "no hold file: none" none "$(idd_cloud_hold_kind)"
+idd_cloud_hold_set show-first "an outsider"; assert_eq "set show-first" show-first "$(idd_cloud_hold_kind)"
+idd_cloud_hold_set security "a finding"; idd_cloud_hold_set show-first "later"; assert_eq "security is never lowered" security "$(idd_cloud_hold_kind)"
+idd_cloud_hold_clear 2> /dev/null; assert_eq "… nor cleared without the person" security "$(idd_cloud_hold_kind)"
+idd_cloud_hold_clear security; assert_eq "… cleared when the person says so" none "$(idd_cloud_hold_kind)"
+echo nonsense > "$IDD_CLOUD_HOLD"; assert_eq "a file that cannot be read is security" security "$(idd_cloud_hold_kind)"; rm -f "$IDD_CLOUD_HOLD"
+
+# spec-example: cloud-session-runtime / what the publish gate lets out
+PG="$PLUGIN/scripts/publish-gate.sh"
+gate() { OUT="$(CLAUDE_CODE_REMOTE=true CLAUDE_CODE_SESSION_ATTENDED="${PG_ATT:-}" bash "$PG" --cwd "$C" --issue 7 --branch idd/7-x --repo o/r "$@" 2>&1)"; RC=$?; }
+onorigin() { git -C "$O" rev-parse -q --verify refs/heads/idd/7-x 2>/dev/null || echo none; }
+new pg1; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: one (#7)"; S1=$(git rev-parse HEAD); git commit -q --allow-empty -m "fix: two (#7)"
+gate --sha "$S1" --push yes; assert_eq "the frozen commit is pushed, not the branch's later tip" "0 $S1" "$RC $(onorigin)"
+OUT="$(bash "$PG" --cwd "$C" --issue 7 --branch idd/7-x --repo o/r --sha "$S1" 2>&1)"; assert_exit "outside a cloud session it refuses" 64 $?
+new pg2; git checkout -q --orphan idd/7-x; git rm -q -rf . > /dev/null; echo "${A}abcdefghijkl0123" > t.txt; git add t.txt; git commit -q -m "fix: orphan (#7)"
+gate --sha "$(git rev-parse HEAD)" --push yes; assert_eq "an orphan branch (no merge-base with the default branch) stays local" "2 none" "$RC $(onorigin)"
+tuple PR unattended idd/7-x; step 'PRC_DIR=' 'export CLAUDE_CODE_REMOTE=true'
+assert_eq "… also through Phase 5: no push, no pull request" "1 none 0" "$RC $(onorigin) $(st 'len(d["pulls"])')"
+new pg3; git checkout -q -b idd/7-x; echo "key ${A}abcdefghijkl0123" > t.txt; git add t.txt; git commit -q -m "fix: t (#7)"; S3=$(git rev-parse HEAD)
+gate --sha "$S3" --person-approved "$S3" --push yes; assert_eq "a credential in a commit is never released, approved or not" "3 none" "$RC $(onorigin)"
+assert_grep "… saying so" "never published" "$OUT"
+new pg4; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x (#7)"; S4=$(git rev-parse HEAD)
+echo repos/o/r > "$CLOUD_GH/fail"; gate --sha "$S4" --push yes; rm "$CLOUD_GH/fail"
+assert_eq "the default branch cannot be confirmed: stop, nothing guessed" "2 none" "$RC $(onorigin)"
+idd_cloud_hold_set security "a finding"; gate --sha "$S4" --person-approved "$S4" --push yes
+assert_eq "a security hold: nothing is pushed, approved or not" "3 none" "$RC $(onorigin)"; idd_cloud_hold_clear security
+idd_cloud_hold_set show-first "an outsider"; gate --sha "$S4" --push yes; assert_eq "a show-first hold, unattended: not pushed" "3 none" "$RC $(onorigin)"
+PG_ATT=1; gate --sha "$S4" --push yes; assert_eq "… attended, not approved: not pushed" "3 none" "$RC $(onorigin)"
+gate --sha "$S4" --person-approved "$S4" --push yes; assert_eq "… attended, this commit approved: pushed" "0 $S4" "$RC $(onorigin)"
+PG_ATT=; idd_cloud_hold_clear
+printf 'title\n' > "$W/pt"; printf 'see %s/someone\n' "$U" > "$W/pb"
+gate --sha "$S4" --title-file "$W/pt" --body-file "$W/pb"; assert_exit "a privacy doubt in the pull request text: refused" 3 "$RC"
+gate --sha "$S4" --title-file "$W/pt" --body-file "$W/pb" --shown "$(python3 -I -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$W/pb")"
+assert_exit "… shown to the person: allowed" 0 "$RC"
+# spec-example: cloud-session-runtime / a security finding holds every post of the session
+new sechold; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x (#7)"; keep --branch idd/7-x --security yes
+assert_eq "keep-commits with a security finding writes the session's security hold" security "$(idd_cloud_hold_kind)"
+printf '## Verify: #7\n\n**FAIL** — 1 blocking\n' > "$W/vr"
+OUT="$(CLAUDE_CODE_REMOTE=true bash "$PLUGIN/scripts/gh-egress.sh" comment 7 --repo o/r --body-file "$W/vr" --scrub-attested light 2>&1)"
+assert_eq "… and the Verify report is not posted" "17 1" "$? $(st 'len(d["comments"]["7"])')"
+idd_cloud_hold_clear security
+# spec-example: cloud-session-runtime / pr-check asks before the push
+new ask; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x (#7)"; mkdir -p .github; echo '* @someone' > .github/CODEOWNERS
+git add .github; git commit -q -m "chore: owners (#7)"; git push -q origin HEAD:main 2>/dev/null; git fetch -q origin
+tuple PR unattended idd/7-x; step 'PRC_DIR=' 'export CLAUDE_CODE_REMOTE=true'
+assert_eq "pr-check asks (CODEOWNERS), unattended: nothing pushed, no pull request" "1 none 0" "$RC $(onorigin) $(st 'len(d["pulls"])')"
+assert_grep "… saying so" "nothing was pushed and no PR opened" "$OUT"
+
+assert_output_grep "idd-verify writes the security hold before it posts a report in a cloud session" 'idd_cloud_hold_set security' "$SK/idd-verify/SKILL.md"
+assert_output_grep "idd-all: an outward action the flow does not list is asked (attended) or not done (unattended)" '這一節與上面兩張表都沒有列出的對外動作**：attended 用 AskUserQuestion 問；unattended 不做' "$ALL"
+assert_output_grep "idd-all: the Undo list names every outward action, approved ones too" '列出這次的**每一個**對外動作（沒有先問就做的，與人同意之後做的都列）' "$ALL"
+# spec-example: cloud-session-runtime / the Current Status of a cloud run is replaced only where its end is known
+SPL="$PLUGIN/scripts/lib/current_status_splice.py"
+splice() { printf '%s' "$1" | IDD_NEW_STATUS=$'---\n\n## Current Status\n\nnew\n' python3 -I -B "$SPL" > "$W/sp" 2>/dev/null; echo $?; }
+assert_eq "Current Status at the end: replaced" 0 "$(splice $'## Problem\n\nx\n\n## Current Status\n\nold\n')"
+assert_eq "a ## heading after it (someone else's text): not changed" 3 "$(splice $'## Problem\n\nx\n\n## Current Status\n\nold\n\n## Other\n\nmine\n')"
+assert_output_grep "idd-update, the path a cloud run takes, uses the splice" 'current_status_splice.py' "$SK/idd-update/SKILL.md"
 
 # ── text ────────────────────────────────────────────────────────────────────
 # spec-example: cloud-session-runtime / the skills and the reference agree

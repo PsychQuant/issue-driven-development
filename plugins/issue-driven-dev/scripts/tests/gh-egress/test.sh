@@ -932,4 +932,41 @@ odd 'exit 42' comment 5 --body hello; assert_exit "gh exits 42: exit 1, below th
 odd 'echo "gh: Not Found (HTTP 404)" >&2; echo "{\"message\":\"Not Found\"}"; exit 1' edit 5 --remove-label x
 assert_exit "removing a label when the issue itself is not there fails" 1 "$RC"
 
+# ── §cloud (#778 fix 1): in a cloud session the wrapper itself scans the exact body and reads the run's hold ──────────
+# spec-example: cloud-session-runtime / what gh-egress sends in a cloud session
+echo "gh-egress: cloud session (#778)"
+export IDD_CLOUD_HOLD="$WORK/cloud-hold"
+CU=/home; AT=@; TK=ghp_   # /Users is already the zero-tolerance net (exit 10); /home is only the cloud line
+cl() { calls_reset; OUT="$(CLAUDE_CODE_REMOTE=true CLAUDE_CODE_SESSION_ATTENDED="${CL_ATT:-}" bash "$SCRIPT" "$@" 2>"$WORK/err")"; RC=$?; }
+sha() { python3 -I -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1"; }
+ATTW=(--scrub-attested warn)
+rm -f "$IDD_CLOUD_HOLD"
+cl comment 5 --repo o/r --body "plain words only" "${ATTW[@]}"; assert_exit "cloud, no hold, a clean body: dispatched" 0 "$RC"
+cl comment 5 --repo o/r --body "token ${TK}abcdefghijkl" "${ATTW[@]}"
+assert_exit "cloud: a token in the body is refused (16)" 16 "$RC"; assert_eq "… and nothing reached GitHub" 0 "$(ncalls)"
+cl comment 5 --repo o/r --body "write to someone${AT}example.org" "${ATTW[@]}"; assert_exit "cloud: an email address is refused" 16 "$RC"
+printf 'see %s/someone/notes\n' "$CU" > "$WORK/cb"; cl comment 5 --repo o/r --body-file "$WORK/cb" "${ATTW[@]}"
+assert_exit "cloud: a home path in a body file is refused" 16 "$RC"
+cl create --repo o/r --title "a title in /tmp/x" --body "fine" "${ATTW[@]}"; assert_exit "cloud: the title is scanned too" 16 "$RC"
+cl check --body "token ${TK}abcdefghijkl" "${ATTW[@]}"; assert_exit "cloud: check reports it too" 16 "$RC"
+OUT="$(bash "$SCRIPT" comment 5 --repo o/r --body "write to someone${AT}example.org" "${ATTW[@]}" 2>/dev/null)"
+assert_exit "local: the email is not scanned by this net, as before" 0 $?
+printf 'kind=show-first\nreason=an outsider commented\n' > "$IDD_CLOUD_HOLD"
+printf 'the whole text\n' > "$WORK/cb"
+CL_ATT=; cl comment 5 --repo o/r --body-file "$WORK/cb" "${ATTW[@]}"
+assert_exit "show-first hold, unattended: refused (17)" 17 "$RC"; assert_grep "… saying why" "an outsider commented" "$(cat "$WORK/err")"
+CL_ATT=1; cl comment 5 --repo o/r --body-file "$WORK/cb" "${ATTW[@]}"; assert_exit "show-first hold, attended, not shown: refused" 17 "$RC"
+cl comment 5 --repo o/r --body-file "$WORK/cb" --shown "$(printf other | python3 -I -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')" "${ATTW[@]}"
+assert_exit "… shown another text: refused" 17 "$RC"
+cl comment 5 --repo o/r --body-file "$WORK/cb" --shown "$(sha "$WORK/cb")" "${ATTW[@]}"
+assert_exit "… shown exactly this body (with its last newline): dispatched" 0 "$RC"
+printf 'kind=security\nreason=a secret in a commit\n' > "$IDD_CLOUD_HOLD"
+printf '## Verify: #5\n\n**FAIL** — 1 blocking\n' > "$WORK/cb"
+cl comment 5 --repo o/r --body-file "$WORK/cb" --shown "$(sha "$WORK/cb")" "${ATTW[@]}"
+assert_exit "security hold: the Verify report is refused, shown or not" 17 "$RC"; assert_eq "… nothing reached GitHub" 0 "$(ncalls)"
+printf 'garbage\n' > "$IDD_CLOUD_HOLD"; CL_ATT=1; cl comment 5 --repo o/r --body "x y z words" "${ATTW[@]}"
+assert_exit "a hold file that cannot be read counts as security" 17 "$RC"
+OUT="$(bash "$SCRIPT" comment 5 --repo o/r --body "plain local words" "${ATTW[@]}" 2>/dev/null)"; assert_exit "local: the hold is not read, as before" 0 $?
+rm -f "$IDD_CLOUD_HOLD"; unset IDD_CLOUD_HOLD CL_ATT
+
 print_summary "gh-egress"

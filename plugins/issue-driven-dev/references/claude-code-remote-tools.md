@@ -101,9 +101,13 @@ changes, so one more GET; `edit` refuses a pull request. A login GitHub does not
   have it unless your setup script provides it. Spectra's npm package (`@kaochenlong/spxa`) runs on Linux and names the
   command `spxa`, which IDD calls when `spectra` is absent (#742): an attended run offers to install it once, and the
   setup script below can install it ahead (Node.js 22.14 or newer). A clone you cannot write to needs no Spectra.
-- **What it checks before it posts or pushes (#778).** The show-first list, the privacy check of every text and the
-  checks of every push (origin, the commits, no tag) are in `skills/idd-all/SKILL.md`, section 〈雲端 session：先看清單〉;
-  the mechanical parts are `scripts/lib/cloud-session.sh` and `scripts/keep-commits.sh`.
+- **What it checks before it posts or pushes (#778).** The rules are in `skills/idd-all/SKILL.md`, section
+  〈雲端 session：先看清單〉; the decisions are made where text and commits leave the container. `gh-egress.sh` scans the
+  exact text it sends (exit 16) and reads the session's hold (`$HOME/.claude/.idd/cloud-hold`, exit 17: `security`
+  posts nothing; `show-first` posts nothing unattended, and attended only with `--shown <sha256 of the body>`).
+  `scripts/publish-gate.sh` is the only way commits leave: the hold, origin (GitHub or the session's proxy, never a
+  local path), the confirmed default branch, every commit from the merge-base, the pull request text; it pushes the
+  frozen commit as `SHA:refs/heads/B`, and only its exit 0 is a push.
 
 ### What a cloud run calls on GitHub, in order
 
@@ -121,8 +125,8 @@ changes, so one more GET; `edit` refuses a pull request. A login GitHub does not
 | 3 | sub-skill; spec preflight, issue text, spec close-out | mapping above; `gh-rest.sh repo-view`, `GET issues/N`, `GET repos/R` |
 | 4 | type guard; `idd-verify`; `close-stage.py gate`, `next` | `GET issues/N/comments`; mapping above; `GET user`, `GET issues/N/comments` (whether the report is hidden is its `minimized` field); none |
 | 4.5 | repository facts; `idd-ci-gate.sh`; the record | `GET repos/R`; none; `gh-egress.sh comment` |
-| any stop before 5 pushes | `keep-commits.sh` | no GitHub call; `git ls-remote` and `git fetch` of the default branch, the commit check (#778), `git push` of the branch |
-| 5 | type guard, default branch; `git push`; `rest-review`, `gate`, `next`, `pr-check`; the pull request | `GET issues/N/comments`, `GET repos/R`; git; as in 4, `pr-check` uses git only; `GET user`, `GET pulls?head=`, `POST pulls` or `PATCH pulls/P` |
+| any stop before 5 pushes | `keep-commits.sh` → `publish-gate.sh` | `GET repos/R`, `GET user`; `git ls-remote` and `git fetch` of the default branch, `git push SHA:refs/heads/B` |
+| 5 | type guard, default branch; `rest-review`, `gate`, `next`, `pr-check`; `publish-gate.sh` (the push, #778); the pull request | `GET issues/N/comments`, `GET repos/R`; git; as in 4, `pr-check` uses git only; `GET user`, `GET pulls?head=`, `POST pulls` or `PATCH pulls/P` |
 | 5c | not entered; `run`, `confirm-close`, `delete-branch` refuse | none |
 | 6 | deferred records | `GET issues/N`, `GET issues/N/comments` |
 

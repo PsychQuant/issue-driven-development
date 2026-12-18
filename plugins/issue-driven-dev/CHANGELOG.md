@@ -76,6 +76,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   #776's sixth, blind reviewer on a second model (a change to `idd-verify`'s cloud engine), its fix-until-zero default
   (`/idd-all` has stop modes; a cloud run counts Blocking only, as with `--review`), and its rule of not replacing
   `## Current Status` when another heading follows it (`current_status_splice.py` is shared with local runs).
+  **Enforced where things leave (#778 fix 1, after the reviews of PR #792).** In a cloud session `gh-egress.sh` scans
+  the exact title and body it sends (exit 16) and reads the session's hold (`$HOME/.claude/.idd/cloud-hold`, exit 17):
+  a `security` hold (written by `keep-commits.sh --security yes` and by `idd-verify` before it posts) posts nothing,
+  the Verify report included; a `show-first` hold posts nothing unattended, and attended only with
+  `--shown <sha256 of the body>`. Commits leave only through the new `scripts/publish-gate.sh` (keep-commits and Phase
+  5): the hold, origin (a local path is refused), the default branch confirmed by GitHub and origin (unknown stops
+  instead of pushing), every commit from the merge-base, the pull request text; it pushes the frozen commit as
+  `SHA:refs/heads/B`, and only its exit 0 is a push. Phase 5 runs `pr-check` before the push in a cloud session.
+  `--person-approved` of keep-commits now names the commit the person saw (`yes` is refused); a token or key in the
+  commits is never released. The helpers count a grep failure as a doubt, read submodules from mode 160000, and accept
+  only the session's own noreply address and `noreply@github.com`. An outward action the flow does not list is asked
+  (attended) or not done and reported under `Stopped:` (unattended); `Undo:` lists every outward action. Local runs:
+  unchanged by this round.
 
 - **A cloud run of `/idd-all` keeps its commits however it ends (#416).** A new cloud container has no local CI command, so
   the CI gate answered "not configured" and an unattended run ended without a push. In a cloud session that answer now

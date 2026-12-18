@@ -23,66 +23,99 @@ idd_cloud_interaction() {
   fi
 }
 
+
 # ── what a cloud run checks before it pushes or posts (#778; the rules of the former idd-online) ──────────────────────
 #
 #   idd_cloud_privacy_scan FILE            print the lines of FILE the mechanical privacy line matches (grep -n);
-#                                          exit 0 when none, 1 when some or when FILE cannot be read
+#                                          exit 0 when none, 1 when some, or when FILE or grep cannot be read or run
+#   idd_cloud_secret_scan FILE             the same for the subset that is a credential (a token, a key, a bearer value,
+#                                          a URL with a password): a person's consent never publishes one
 #   idd_cloud_commit_doubts DIR BASE TIP   print one `doubt:` line per thing in the commits BASE..TIP that a person must
-#                                          see before a push (a privacy line in a message or an added line, a binary file,
-#                                          a submodule, a Git LFS pointer, a path below .github/ (read NUL-separated, so a
-#                                          quoted name does not slip past; a list that cannot be read is a doubt), an
-#                                          author or committer whose address is not exactly this session's identity, an
-#                                          address ending in @users.noreply.github.com or noreply@github.com), then one
-#                                          `identity:` line per author and committer; exit 0 when there is no doubt, 1
-#                                          otherwise. Every commit is read, merge commits included, not the
-#                                          final difference: what one commit adds and a later one removes is pushed too
-#   idd_cloud_origin_check DIR REPO        exit 0 when every fetch and push URL of origin goes to github.com, the git
-#                                          proxy of the session (127.0.0.1, localhost) or a local path, and its path ends
-#                                          in REPO (owner/name, `.git` and case ignored); else print the reason, exit 1.
-#                                          The URLs are never printed: they can carry a credential
+#                                          see before a push, then one `identity:` line per author and committer; exit 0
+#                                          when there is no doubt, 1 otherwise. Every commit is read against each parent
+#                                          (merge commits included), not the final difference: what one commit adds and a
+#                                          later one removes is pushed too. Doubts: a privacy line in a message or an
+#                                          added line (`doubt: secret:` when it is a credential); a binary file, a Git
+#                                          LFS pointer; a submodule (mode 160000 in the raw difference, not display text);
+#                                          a path below .github/ (NUL-separated, so a quoted name does not slip past); an
+#                                          author or committer whose address is not this session's git identity, its own
+#                                          `<id>+<login>@users.noreply.github.com`, or `noreply@github.com`; anything of
+#                                          this that cannot be read
+#   idd_cloud_origin_check DIR REPO        exit 0 when every fetch and push URL of origin, as git will use it, goes to
+#                                          github.com or the git proxy of the session (127.0.0.1, localhost) and its path
+#                                          ends in REPO (owner/name, `.git` and case ignored); else print the reason, exit
+#                                          1. A local path is refused. The URLs are never printed: they can carry a
+#                                          credential
 #   idd_cloud_outside_authors REPO N       print the logins of the issue's author and commenters whose
 #                                          author_association is not OWNER, MEMBER or COLLABORATOR; exit 0 when there are
 #                                          none, 1 when there are, 2 when they cannot be read (that counts as outside)
+#   idd_cloud_hold_kind                    print the hold of this session: none, show-first or security (a file that
+#                                          cannot be read is security)
+#   idd_cloud_hold_set KIND REASON         write the hold (security is never lowered to show-first)
+#   idd_cloud_hold_clear [security]        remove a show-first hold; with `security`, any hold (only when the person says so)
 #
-# No output of a scan does not mean that a text is clean: the sentence-by-sentence reading of the skill comes first.
+# The hold is one file per session: ${IDD_CLOUD_HOLD:-$HOME/.claude/.idd/cloud-hold}. gh-egress.sh and publish-gate.sh
+# read it. No output of a scan does not mean that a text is clean: the sentence-by-sentence reading of the skill comes first.
+#
+# TEST OVERRIDE (test-only; never set in production): IDD_TEST_ORIGIN_ROOT — a local path below it passes the origin check.
 
-# a home or temporary path, a token, a key, a bearer value, a URL with a password, an email address
-IDD_CLOUD_PRIVACY_RE='/(Users|home)/[^/<[:space:]]|/(root|mnt|private|tmp|var/folders)/|gh[opsur]_[A-Za-z0-9]|github[_]pat_|sk-[A-Za-z0-9_-]{8}|AKIA[0-9A-Z]{8}|Bearer +[A-Za-z0-9]|PRIVATE[ ]KEY|://[^/@[:space:]]+:[^/@[:space:]]+@|[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z]'
+# a home or temporary path, a credential, an email address; the credential part is IDD_CLOUD_SECRET_RE as well
+IDD_CLOUD_SECRET_RE='gh[opsur]_[A-Za-z0-9]|github[_]pat_|sk-[A-Za-z0-9_-]{8}|AKIA[0-9A-Z]{8}|Bearer +[A-Za-z0-9]|PRIVATE[ ]KEY|://[^/@[:space:]]+:[^/@[:space:]]+@'
+IDD_CLOUD_PRIVACY_RE='/(Users|home)/[^/<[:space:]]|/(root|mnt|private|tmp|var/folders)/|'"$IDD_CLOUD_SECRET_RE"'|[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z]'
 
-idd_cloud_privacy_scan() {
-  [ -r "${1:-}" ] || { printf 'cannot read %s\n' "${1:-}"; return 1; }
-  ! grep -nE "$IDD_CLOUD_PRIVACY_RE" "$1"
+_idd_cloud_grep() { # pattern file [plain] → the matching lines (with line numbers unless plain); 0 none, 1 some or grep
+                   # failed (its exit 2 is a doubt, not clean)
+  [ -r "${2:-}" ] || { printf 'cannot read %s\n' "${2:-}"; return 1; }
+  local out rc
+  if [ "${3:-}" = plain ]; then out="$(grep -E -- "$1" "$2")"; else out="$(grep -nE -- "$1" "$2")"; fi; rc=$?
+  case "$rc" in
+    0) printf '%s\n' "$out"; return 1 ;;
+    1) return 0 ;;
+    *) printf 'grep could not scan %s (exit %s)\n' "$2" "$rc"; return 1 ;;
+  esac
 }
+idd_cloud_privacy_scan() { _idd_cloud_grep "$IDD_CLOUD_PRIVACY_RE" "${1:-}"; }
+idd_cloud_secret_scan() { _idd_cloud_grep "$IDD_CLOUD_SECRET_RE" "${1:-}"; }
 
 idd_cloud_commit_doubts() {
-  local dir="$1" range="$2..$3" hits rc=0
-  local g=(git -C "$dir" -c core.quotepath=false log --no-color --no-textconv --no-ext-diff)
-  local msgs diff tmp
-  tmp="$(mktemp)" || { echo "doubt: no temporary file for the list of paths"; return 1; }
-  msgs="$("${g[@]}" --format=%B "$range" 2>/dev/null)" && diff="$("${g[@]}" -p -m --format= "$range" 2>/dev/null)" \
-    || { rm -f "$tmp"; echo "doubt: the commits $range cannot be read"; return 1; }
+  local dir="$1" range="$2..$3" rc=0 tmp hits self ids own
+  local g=(git -C "$dir" -c core.quotepath=false log --no-color --no-textconv --no-ext-diff --submodule=short --ignore-submodules=none)
+  tmp="$(mktemp -d)" || { echo "doubt: no temporary directory for the check"; return 1; }
+  if ! "${g[@]}" --format=%B "$range" > "$tmp/msgs" 2>/dev/null \
+     || ! "${g[@]}" -p -m --format= "$range" > "$tmp/diff" 2>/dev/null \
+     || ! "${g[@]}" -m --raw --no-abbrev --no-renames --format= "$range" > "$tmp/raw" 2>/dev/null \
+     || ! "${g[@]}" -m --no-renames --name-only --format= -z "$range" > "$tmp/names" 2>/dev/null; then
+    rm -rf "$tmp"; echo "doubt: the commits $range cannot be read"; return 1
+  fi
   # the messages, and the lines the range adds: a removed or unchanged line is not published by this push
-  hits="$({ printf '%s\n' "$msgs"; printf '%s\n' "$diff" | grep -E '^\+'; } | grep -E "$IDD_CLOUD_PRIVACY_RE")" \
-    && { printf '%s\n' "$hits" | sed 's/^/doubt: privacy line: /'; rc=1; }
-  hits="$(printf '%s\n' "$diff" | grep -E '^Binary files .* differ$|^\+Subproject commit |^\+version https://git-lfs\.github\.com/spec')" \
-    && { printf '%s\n' "$hits" | sed 's/^/doubt: content not shown, open it in that commit: /'; rc=1; }
-  # NUL-separated, so that git quotes no path (`".github/…"` would slip past a pattern); a list that cannot be read is a doubt
-  hits="$("${g[@]}" -m --no-renames --name-only --format= -z "$range" 2>/dev/null > "$tmp" \
-    && python3 -I -c 'import sys; names = open(sys.argv[1], "rb").read().split(b"\0")
-print("\n".join(sorted({repr(n.decode("utf-8", "backslashreplace"))[1:-1] for n in names if n == b".github" or n.startswith(b".github/")})))' "$tmp" \
+  { cat "$tmp/msgs"; grep -E '^\+' "$tmp/diff"; } > "$tmp/added"
+  if ! hits="$(_idd_cloud_grep "$IDD_CLOUD_SECRET_RE" "$tmp/added" plain)"; then
+    printf '%s\n' "$hits" | sed 's/^/doubt: secret: /'; rc=1
+  fi
+  if ! hits="$(_idd_cloud_grep "$IDD_CLOUD_PRIVACY_RE" "$tmp/added" plain)"; then
+    printf '%s\n' "$hits" | sed 's/^/doubt: privacy line: /'; rc=1
+  fi
+  if ! hits="$(_idd_cloud_grep '^Binary files .* differ$|^\+version https://git-lfs\.github\.com/spec' "$tmp/diff" plain)"; then
+    printf '%s\n' "$hits" | sed 's/^/doubt: content not shown, open it in that commit: /'; rc=1
+  fi
+  # a submodule: mode 160000 on either side of a raw line, against every parent
+  if ! hits="$(_idd_cloud_grep '^:([0-7]{6} )*160000 ' "$tmp/raw" plain)"; then
+    printf '%s\n' "$hits" | sed 's/^/doubt: submodule, its commits are not read here: /'; rc=1
+  fi
+  hits="$(python3 -I -c 'import sys; names = open(sys.argv[1], "rb").read().split(b"\0")
+print("\n".join(sorted({repr(n.decode("utf-8", "backslashreplace"))[1:-1] for n in names if n == b".github" or n.startswith(b".github/")})))' "$tmp/names" \
     || echo "(the changed paths cannot be read)")"
   [ -z "$hits" ] || { printf '%s\n' "$hits" | sed 's/^/doubt: runs in CI once pushed: /'; rc=1; }
-  # someone else: an author or committer whose address is not exactly this session's git identity, an address ending in
-  # @users.noreply.github.com, or noreply@github.com (an address that merely contains "noreply" is someone else)
-  local self ids
+  # someone else: an address that is not exactly this session's git identity, its own noreply address, or noreply@github.com
   self="$(git -C "$dir" var GIT_COMMITTER_IDENT 2>/dev/null | sed -n 's/^.*<\(.*\)>.*$/\1/p')"
-  ids="$("${g[@]}" --format='%an <%ae>%n%cn <%ce>' "$range" 2>/dev/null | sort -u)" \
-    || { echo "doubt: the authors of $range cannot be read"; rc=1; }
-  hits="$(printf '%s\n' "$ids" | awk -v self="$self" 'NF { e = $0; sub(/^.*</, "", e); sub(/>$/, "", e); l = tolower(e)
-    if (!((self != "" && e == self) || l ~ /^[^@<> ]+@users\.noreply\.github\.com$/ || l == "noreply@github.com")) print }')"
-  [ -z "$hits" ] || { printf '%s\n' "$hits" | sed 's/^/doubt: identity of someone else: /'; rc=1; }
-  [ -z "$ids" ] || printf '%s\n' "$ids" | sed 's/^/identity: /'
-  rm -f "$tmp"
+  own="$(gh api user --jq '"\(.id)+\(.login)@users.noreply.github.com"' 2>/dev/null)"
+  if ids="$("${g[@]}" --format='%an <%ae>%n%cn <%ce>' "$range" 2>/dev/null | sort -u)"; then
+    hits="$(printf '%s\n' "$ids" | awk -v self="$self" -v own="$own" 'NF { e = $0; sub(/^.*</, "", e); sub(/>$/, "", e); l = tolower(e)
+      if (!((self != "" && e == self) || (own != "" && l == tolower(own)) || l == "noreply@github.com")) print }')"
+    [ -z "$hits" ] || { printf '%s\n' "$hits" | sed 's/^/doubt: identity of someone else: /'; rc=1; }
+    [ -z "$ids" ] || printf '%s\n' "$ids" | sed 's/^/identity: /'
+  else echo "doubt: the authors of $range cannot be read"; rc=1; fi
+  rm -rf "$tmp"
   return "$rc"
 }
 
@@ -90,12 +123,15 @@ idd_cloud_origin_check() {
   local dir="$1" repo="$2" urls
   urls="$(git -C "$dir" remote get-url --all origin 2>/dev/null && git -C "$dir" remote get-url --push --all origin 2>/dev/null)" \
     || { echo "origin has no URL here"; return 1; }
-  printf '%s\n' "$urls" | python3 -I -c '
-import sys, urllib.parse
-repo = sys.argv[1].lower()
+  printf '%s\n' "$urls" | IDD_TEST_ORIGIN_ROOT="${IDD_TEST_ORIGIN_ROOT:-}" python3 -I -c '
+import os, sys, urllib.parse
+repo, root = sys.argv[1].lower(), os.environ.get("IDD_TEST_ORIGIN_ROOT", "")
 def check(url):
     if url.startswith("/") or url.startswith("file://"):
-        host, path = "", urllib.parse.urlsplit(url).path if url.startswith("file://") else url
+        path = urllib.parse.urlsplit(url).path if url.startswith("file://") else url
+        if not root or not os.path.realpath(path).startswith(os.path.realpath(root) + "/"):
+            sys.exit("an origin URL is a local path, not GitHub or the git proxy of this session")
+        host = ""
     elif "://" not in url and ":" in url.split("/")[0]:   # scp form: user@host:owner/name
         host, path = url.split(":", 1)[0].rsplit("@", 1)[-1].lower(), url.split(":", 1)[1]
         if not host:
@@ -126,4 +162,23 @@ idd_cloud_outside_authors() {
     || { echo "the authors of #$2 cannot be read"; return 2; }
   got="$(printf '%s\n' "$got" | awk 'NF && $1 != "OWNER" && $1 != "MEMBER" && $1 != "COLLABORATOR" {print $2}' | sort -u)"
   [ -z "$got" ] || { printf '%s\n' "$got"; return 1; }
+}
+
+idd_cloud_hold_file() { printf '%s\n' "${IDD_CLOUD_HOLD:-${HOME:-/nonexistent}/.claude/.idd/cloud-hold}"; }
+idd_cloud_hold_kind() {
+  local f kind; f="$(idd_cloud_hold_file)"
+  [ -e "$f" ] || { echo none; return 0; }
+  kind="$(sed -n 's/^kind=//p' "$f" 2>/dev/null | head -1)"
+  case "$kind" in show-first|security) echo "$kind" ;; *) echo security ;; esac   # unreadable or malformed: the strict one
+}
+idd_cloud_hold_reason() { sed -n 's/^reason=//p' "$(idd_cloud_hold_file)" 2>/dev/null | head -1; }
+idd_cloud_hold_set() {
+  local f; f="$(idd_cloud_hold_file)"
+  case "${1:-}" in show-first|security) ;; *) echo "hold kind must be show-first or security" >&2; return 64 ;; esac
+  [ "$1" = security ] || [ "$(idd_cloud_hold_kind)" != security ] || return 0   # never lowered
+  mkdir -p "$(dirname "$f")" && printf 'kind=%s\nreason=%s\n' "$1" "$(printf '%s' "${2:-}" | tr '\n' ' ')" > "$f"
+}
+idd_cloud_hold_clear() {
+  [ "$(idd_cloud_hold_kind)" != security ] || [ "${1:-}" = security ] || { echo "a security hold is cleared only when the person says so (idd_cloud_hold_clear security)" >&2; return 3; }
+  rm -f "$(idd_cloud_hold_file)"
 }

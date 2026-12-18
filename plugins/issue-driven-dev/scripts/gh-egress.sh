@@ -89,6 +89,11 @@
 #   14  usage error (bad/missing verb, malformed/split-token args, flag missing its value, more than
 #       one --body / --body-file outside `check`; REST transport: unsupported flag, missing title / issue, stray
 #       positional, unknown label / milestone, a list that is not CSV, no repository to be found)
+#   16  cloud session (#778): the mechanical privacy line of scripts/lib/cloud-session.sh matched the exact text sent
+#       (title or body): a home or temporary path, a credential, an email address
+#   17  cloud session (#778): the session's hold forbids this post. `security` (a security finding): nothing public, no
+#       override. `show-first` (a condition of /idd-all's show-first list): unattended refuses; attended needs
+#       `--shown <sha256 of the exact body bytes>`, which the caller passes only after the person saw that text
 #   15  empty/near-empty body on the body channel (#275 — the signature of upstream
 #       composition failing silently; edit additionally floors at 10 stripped chars
 #       because its overwrite semantics turn an empty dispatch into data loss.
@@ -136,9 +141,12 @@ read_bodyfile() { # path → SNAP (a private copy) and FCONTENT, its text
     exit 12
   fi
   FCONTENT="$(cat -- "$SNAP")" || { echo "✗ gh-egress: REFUSED — could not read --body-file '$1'." >&2; exit 12; }
+  BODY_SNAP="$SNAP"   # #778: the bytes sent, which --shown names
 }
 
 ATTESTED=""
+SHOWN=""            # #778: sha256 of the body the person saw (cloud show-first hold)
+BODY_SNAP=""
 ALLOW_EMPTY_BODY=""   # #275 escape hatch: explicit intent to dispatch an empty/short body
 BODY_SOURCES=0      # --body / --body-file values seen — at most one (#416 verify round 3)
 MENTION_ATTESTED=""   # comma-separated logins vetted via rules/tagging-collaborators.md 5-step (#117)
@@ -156,7 +164,7 @@ while [ $# -gt 0 ]; do
   # own flags still refuse as split tokens (#203 item 6) through their case arms below.
   if [ -n "$next_is" ]; then
     case "$arg" in
-      --mention-attested|--mention-attested=*|--scrub-attested|--scrub-attested=*|--allow-empty-body) : ;;
+      --mention-attested|--mention-attested=*|--scrub-attested|--scrub-attested=*|--allow-empty-body|--shown|--shown=*) : ;;
       *)
         [ "$next_is" = bodyfile ] || GH_ARGS+=("$arg")
         case "$next_is" in
@@ -198,6 +206,15 @@ while [ $# -gt 0 ]; do
           ATTESTED="$2"; shift 2; continue ;;
         *)
           ATTESTED="${arg#--scrub-attested=}"; shift; continue ;;
+      esac ;;
+    --shown|--shown=*)
+      if [ -n "$next_is" ]; then
+        echo "✗ gh-egress: malformed args — '--shown' found where a value for --body/--title/--body-file was expected." >&2
+        exit 14
+      fi
+      case "$arg" in
+        --shown) [ $# -ge 2 ] || { echo "✗ gh-egress: --shown needs a value." >&2; exit 14; }; SHOWN="$2"; shift 2; continue ;;
+        *) SHOWN="${arg#--shown=}"; shift; continue ;;
       esac ;;
     --allow-empty-body)
       # #275: same pending-value guard as the attestation flags — this flag
@@ -486,6 +503,37 @@ if [ "$ATTESTED" = "light" ] \
   echo "  Obtain the user's explicit confirmation that the quoted content may be posted, then re-dispatch" >&2
   echo "  with --scrub-attested warn (or enforce)." >&2
   exit 13
+fi
+
+# --- (c) cloud session (#778): the decisions of /idd-all's show-first list, made where the text leaves -----------------
+. "$SCRIPT_DIR/lib/cloud-session.sh" || { echo "✗ gh-egress: REFUSED — scripts/lib/cloud-session.sh is missing." >&2; exit 12; }
+if idd_is_cloud_session; then
+  _CL_DIR="$(mktemp -d)" || { echo "✗ gh-egress: REFUSED — no temporary directory for the cloud check." >&2; exit 12; }
+  for p in "${SCAN_PARTS[@]:-}"; do printf '%s\n' "$p"; done > "$_CL_DIR/text"
+  if ! _CL_HITS="$(idd_cloud_privacy_scan "$_CL_DIR/text")"; then
+    rm -rf "$_CL_DIR"
+    echo "✗ gh-egress: REFUSED — cloud session: the privacy line matched what would be sent (#778):" >&2
+    printf '%s\n' "$_CL_HITS" | sed 's/^/    /' >&2
+    echo "  Remove it, or, when it is not private, show the whole text to the person; a credential is never posted." >&2
+    exit 16
+  fi
+  if [ "$VERB" != check ]; then
+    _CL_KIND="$(idd_cloud_hold_kind)"
+    if [ "$_CL_KIND" != none ]; then
+      if [ -n "$BODY_SNAP" ]; then _CL_SUM="$(python3 -I -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$BODY_SNAP")"
+      else _CL_SUM="$(for p in "${BODY_PARTS[@]:-}"; do printf '%s' "$p"; done | python3 -I -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')"; fi
+      if [ "$_CL_KIND" = security ] || [ "$(idd_cloud_interaction)" != attended ] || [ -z "$SHOWN" ] || [ "$SHOWN" != "$_CL_SUM" ]; then
+        rm -rf "$_CL_DIR"
+        echo "✗ gh-egress: REFUSED — cloud session hold '$_CL_KIND': $(idd_cloud_hold_reason) (#778)." >&2
+        case "$_CL_KIND" in
+          security) echo "  A security finding: nothing is posted until the person checked it and cleared the hold." >&2 ;;
+          *) echo "  Unattended: report it under Stopped:. Attended: show the person the whole text; after they agree, send it with --shown <sha256 of exactly those bytes>." >&2 ;;
+        esac
+        exit 17
+      fi
+    fi
+  fi
+  rm -rf "$_CL_DIR"
 fi
 
 # A passing check certifies that these bytes passed the mechanical gate only.
