@@ -953,6 +953,7 @@ fi
 # `epic` 不是 repo 預設 label:先驗存在才帶(#142 Safeguard 2 的 exact-match probe。Step 3.5 的 label_exists
 # 已改成 REST 精確查詢(#411),這裡仍是舊的 --search 寫法)。不存在就不帶 label 建 epic 並明講 — `create --label <不存在>` 會整個失敗,
 # 也不 blind add(#356)。要這個 label → 走 Step 3.5 的 auto-create(Safeguard 1)後再 add。
+# 空陣列一律寫成 ${a[@]+"${a[@]}"}:macOS 內建的 bash 3.2 在 `set -u` 下把空陣列的 "${a[@]}" 當成未設定的變數(#785)。
 EPIC_LABEL_ARGS=()
 if gh label list --repo "$GITHUB_REPO" --search "epic" --json name --jq '.[].name' | grep -qx "epic"; then
   EPIC_LABEL_ARGS=(--label "epic")
@@ -962,7 +963,7 @@ fi
 EPIC_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create --repo "$GITHUB_REPO" \
   --title "$EPIC_TITLE" \
   --body "Epic for ${#ITEMS[@]}-item bundle (${BUNDLE_MODE})\n\n## Children\n" \
-  "${EPIC_LABEL_ARGS[@]}" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"})
+  ${EPIC_LABEL_ARGS[@]+"${EPIC_LABEL_ARGS[@]}"} --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"})
 # 編號取自 create 印出的 issue URL。`… | basename` 拿不到:basename 不讀 stdin,EPIC_NUM 會是空字串,
 # 之後每個 child 的 --parent 都落空(#356)。
 EPIC_NUM=$(basename "$EPIC_URL")
@@ -983,7 +984,7 @@ for ITEM in "${ITEMS[@]}"; do
 
   # 遞迴呼叫 idd-issue 邏輯(內部 reuse 3.A + 上面的 --parent / --blocked-by handler)
   # 每個 child 先以自己的 --blocked-by 重跑 Pre-flight 的 Gate 3(blocked-by-gate 那一段),再建 child、跑 handler
-  CHILD_NUM=$(create_child_with_parent "$ITEM" "$EPIC_NUM" "${EXTRA_FLAGS[@]}")
+  CHILD_NUM=$(create_child_with_parent "$ITEM" "$EPIC_NUM" ${EXTRA_FLAGS[@]+"${EXTRA_FLAGS[@]}"})
   PREV_CHILD="$CHILD_NUM"
 done
 ```

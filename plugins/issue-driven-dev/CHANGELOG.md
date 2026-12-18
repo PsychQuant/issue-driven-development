@@ -178,6 +178,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   under `/tmp` again, as their work directory was before #452. The helper itself reads a body file placed in the
   temporary directory of its own process, also on macOS.
 
+- **`idd-issue --bundle-mode` runs under macOS's bash 3.2 with `set -u` (#785).** The handler expanded two arrays that
+  can be empty, the `epic` label arguments (the repository has no such label) and the extra flags of a child (the
+  first child, and every child of an unordered bundle), as `"${a[@]}"`. Bash before 4.4 reports that as an unbound
+  variable and stops. Both are now `${a[@]+"${a[@]}"}`. The `bundle-epic-create` suite cuts steps 1 and 2 out of the
+  skill and runs them under `set -u` with the bash on PATH, `/bin/bash` 3.2 and zsh; the CI job for bash 3.2 runs
+  that suite too.
 - **Review of PR #793 (#757, #756, #784).** Test code only. The take-over scenario of close-stage fails, instead of
   going on or hanging, when `init` does not reach its pause, when the lock is not free 300 s after `init` is let go,
   or when `init` does not end. The sleep gate loads the watcher of spawn-audit without `runpy`, which rewrote

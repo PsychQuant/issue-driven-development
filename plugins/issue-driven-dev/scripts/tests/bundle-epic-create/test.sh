@@ -132,6 +132,59 @@ else
   echo "SKIP: zsh is not installed — the zsh scenarios did not run" >&2
 fi
 
+# --- set -u, empty arrays, and bash 3.2 (#785) --------------------------------
+# bash before 4.4 treats "${a[@]}" of an EMPTY array as an unset variable under `set -u`
+# ("EPIC_LABEL_ARGS[@]: unbound variable"). macOS ships /bin/bash 3.2. Two arrays in the handler can be empty:
+# EPIC_LABEL_ARGS (the repo has no `epic` label) and EXTRA_FLAGS (the first child, and every child when unordered).
+# Steps 1 and 2 are cut out as written and run under `set -u`; step 2's child creation is a stub that records
+# how many arguments it was given.
+awk '
+  /^# 2\. 建 N children/ { on = 1 }
+  on && /^```[[:space:]]*$/ { exit }
+  on { print }
+' "$SKILL" > "$TMP/step2.sh"
+require "step 2 of the --bundle-mode handler was found" grep -q 'create_child_with_parent' "$TMP/step2.sh"
+{
+  printf '%s\n' 'set -u'
+  printf '%s\n' 'ITEMS=(one two three); EPIC_TITLE="An epic"; SCRUB_LEVEL=public; GITHUB_REPO=o/r'
+  printf '%s\n' 'BUNDLE_MODE="$U_MODE"'
+  # runs inside $(…): the child's number is counted from the file, not from a variable
+  printf '%s\n' 'create_child_with_parent() { printf "%s\n" "$#" >> "$CHILD_ARGC"; printf "%s\n" "$((100 + $(wc -l < "$CHILD_ARGC")))"; }'
+  cat "$TMP/step1.sh" "$TMP/step2.sh"
+  printf '%s\n' 'printf "DONE EPIC_NUM=[%s] PREV=[%s]\n" "$EPIC_NUM" "$PREV_CHILD"'
+} > "$TMP/run-u.sh"
+
+run_u() { # shell labels-file-content bundle-mode
+  local sh="$1" f=""; [ "$1" = zsh ] && f=-f
+  printf '%s' "$2" > "$TMP/labels"; : > "$TMP/gh.log"; : > "$TMP/egress.args"; : > "$TMP/argc"
+  PATH="$TMP/bin:$PATH" CLAUDE_PLUGIN_ROOT="$TMP/plugin" LABELS_FILE="$TMP/labels" U_MODE="$3" CHILD_ARGC="$TMP/argc" \
+    GH_LOG="$TMP/gh.log" EGRESS_ARGS="$TMP/egress.args" CREATE_OUT="$URL" CREATE_RC=0 GH_FAIL=0 \
+    "$sh" $f "$TMP/run-u.sh" > "$TMP/out" 2> "$TMP/err"; RC=$?
+}
+set_u_scenarios() { # shell name
+  local sh="$1" name="$2"
+  run_u "$sh" $'bug\n' ordered
+  assert_eq "$name / set -u, no epic label, ordered: exit 0" "0" "$RC"
+  refute_output_grep "$name / set -u, no epic label: no unbound-variable error" "unbound variable" "$TMP/err"
+  assert_output_grep "$name / set -u, no epic label: the handler runs to its end" "DONE EPIC_NUM=[412] PREV=[103]" "$TMP/out"
+  refute "$name / set -u, no epic label: --label epic is NOT passed" label_passed
+  refute_output_grep "$name / set -u, no epic label: no empty argument in its place" "^$" "$TMP/egress.args"
+  assert_eq "$name / ordered: the first child gets 2 arguments, the others 4 (--blocked-by <previous>)" "2 4 4" "$(tr '\n' ' ' < "$TMP/argc" | sed 's/ $//')"
+  run_u "$sh" $'bug\n' unordered
+  assert_eq "$name / set -u, unordered: exit 0" "0" "$RC"
+  assert_eq "$name / unordered: every child gets 2 arguments (no empty one for the empty array)" "2 2 2" "$(tr '\n' ' ' < "$TMP/argc" | sed 's/ $//')"
+  run_u "$sh" $'epic\n' ordered
+  assert_eq "$name / set -u, epic label exists: exit 0" "0" "$RC"
+  require "$name / set -u, epic label exists: --label epic is passed" label_passed
+}
+set_u_scenarios bash "bash $(bash -c 'printf %s "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')"
+if [ -x /bin/bash ] && [ "$(/bin/bash -c 'printf %s "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')" = 3.2 ]; then
+  set_u_scenarios /bin/bash "/bin/bash 3.2"
+else
+  echo "SKIP: /bin/bash is not bash 3.2 here — the 3.2 scenarios ran only if the bash on PATH is 3.2" >&2
+fi
+if command -v zsh >/dev/null 2>&1; then set_u_scenarios zsh zsh; fi
+
 # --- what the old form did, so the suite says what it guards -----------------
 OLD=$(echo "$URL" | basename 2>/dev/null || true)
 assert_eq "'echo URL | basename' yields nothing (the #356 symptom)" "" "$OLD"
