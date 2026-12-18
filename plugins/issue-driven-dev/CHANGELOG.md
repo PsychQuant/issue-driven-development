@@ -81,13 +81,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `.gitignore`): `git clean` deletes the archive when `-x` or `-X` comes with `-d` (`-fdx`, `-fdX`) or with a path
   (`git clean -fx .`), and keeps it otherwise. From a working directory inside a repository that holds the archive,
   the folder directly above one, or one the guard cannot list, the hook now denies a Bash, PowerShell or Monitor
-  command that holds a `git` program name, the word `clean`, a short flag with `x` or `X`, and either a short flag
-  with `d` or a word after `clean` that is not an option. The words are not attributed to commands, so
-  `git clean -fx 2>&1 | tail` and `git clean -fx && git status` are denied too, and so is a dry run (`-n`). Not
-  denied: `git clean -fx` and `git clean -fX` with nothing after the flags, `git clean -fd`, and every `git clean`
-  from a directory that is not near the archive. Limits of this rule: (a) a `git clean` that acts on a repository the
-  working directory is not near — after a `cd`, or through `git -C`, `--git-dir`, `--work-tree`, `GIT_DIR`,
-  `GIT_WORK_TREE`; (b) `git`, `clean` or a flag that is not written out — a git alias, a shell alias or function, a
+  command that holds a short flag with `x` or `X` and a git clean: a `git` program name and the word `clean`, or the
+  program name `git-clean` (with a path or `.exe`). The words are not attributed to commands. One spelling passes,
+  and only this one: the whole command is `git`, `clean`, and after them only flags from `f`, `x`, `X`, `q`, `n`,
+  `--force`, `--quiet`, `--dry-run` (`git clean -fx` as its own call). Anything before or after it — a `cd`, an
+  environment variable, `sudo`, `git -C`, a pipe, a redirection, a second command, a wrapper that adds arguments such
+  as `xargs`, `find -exec` or `env -S` — is denied, because it may add the path. Also not denied: a command without
+  such a flag (`git clean -fd`), and every `git clean` from a directory that is not near the archive. Limits of this
+  rule: (a) a `git clean` that acts on a repository the working directory is not near — after a `cd` in an earlier
+  call, or with `GIT_DIR` / `GIT_WORK_TREE` already in the environment; (b) `git`, `clean` or a flag that is not written out — a git alias, a shell alias or function, a
   script, a Makefile target, and limit 1 of the read guard (variables, globs, eval, …); (c) any other command that
   deletes files (`rm -rf`, `git stash --all`, deleting the clone); (d) a person running `git clean` in their own
   terminal, which no hook sees. The warning in `idd-edit` and in the 3.5.0 entry below said "`git clean -X` (or `-x`)
@@ -1318,8 +1320,8 @@ the sixth, a decision that changes the diagnosis is written to both places, and 
 - `validate-target --correct` ignores `--override-user-content` and answers "unknown" (exit 1) when the gh user cannot
   be determined; a missing Markdown parser is exit 8 with its own refusal reason. The archive is an ignored directory, so
   `git clean -fdx` and `git clean -fdX` delete it, and so does `-x` or `-X` with a path (`git clean -fx .`); without
-  `-d` and without a path, `git clean -fx` and `-fX` keep it. Since #407 the read guard denies the deleting forms when
-  Claude runs them in a repository that holds the archive; it cannot stop a person's own terminal. (This sentence said
+  `-d` and without a path, `git clean -fx` and `-fX` keep it. Since #407 the read guard denies a `git clean` with `-x` or `-X`
+  when Claude runs it in a repository that holds the archive, except `git clean -fx` / `-fX` as the whole command; it cannot stop a person's own terminal. (This sentence said
   "`git clean -X` deletes it" until #407 corrected it.) The marker date's time zone is #406.
 
 ### Fixed (verify round 5, before release)
