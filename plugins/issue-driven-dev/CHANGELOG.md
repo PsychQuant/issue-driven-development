@@ -288,6 +288,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   time (a lock written before this change, or `ps` failing or printing nothing) the pid alone decides, as before.
   Change `idd-540-tree-lock-pid-reuse`.
 
+- **`git-ignore-block.sh` no longer writes through a symlink, writes a `.gitignore` only inside a work tree, and
+  exits 1 when a write fails (#447).** The helper appended its block through a symlinked target, so
+  `.git/info/exclude -> ../hooks/pre-commit` or a `.gitignore` linked to a hook put ignore lines into a script git
+  runs, and `info -> hooks` produced `hooks/exclude`. A `.gitignore` target was accepted in any directory, with its
+  parents created (`/.gitignore` was written at the file system root), and a failed `mkdir`, `touch` or append still
+  exited 0. The helper now refuses (exit 2, nothing written) a target that is a symlink, an existing target that is
+  not a regular file, an `info/` that is a symlink, a target that starts with `-` or ends with `/`, and a
+  `.gitignore` whose directory does not exist or is not inside a git work tree (a directory in a git dir is not);
+  it creates `info/` one level when missing and no other directory. It ignores `GIT_DIR`, `GIT_WORK_TREE` and
+  `GIT_COMMON_DIR` from the caller, which made a directory with a `HEAD` file pass as a git dir. A write that fails
+  exits 1; Stage 4.5, `runtime-ignore.sh` and the correction archive already stop on any non-zero exit. The
+  Stage 4.5 warning now says the reason is in the helper's message instead of guessing a corrupted block.
+
 - **`/idd-edit --correct` refuses a replacement whose inline formatting tags do not pair (#441).** An inline
   formatting element left open is opened again in every block after it: the maintainer measured with GitHub's
   Markdown API that `foo <s>bar` puts the headings and lists below it inside `<s>`. `compose-correction` now exits 6

@@ -244,4 +244,150 @@ NG446="$(git_fixture_mktemp "$TROOT/nongit446.XXXXXX")" || exit 1
 assert_exit "#446: outside a repository the --git-path target is empty → exit 2" 2 $?
 assert_file_absent "#446: nothing created outside a repository" "$NG446/info"
 
+# --- Test 12: no write through a symlink, .gitignore only inside a work tree,
+#     and a failed write is not reported as success (#447) -------------------
+# Every symlink points at a file under $TROOT; each refusal is checked by its
+# exit code and by the pointed-to file staying byte-for-byte the same.
+sum() { cksum < "$1"; }
+new_hook() { # repo → path of an executable pre-commit hook under it
+  printf '#!/bin/sh\nexit 0\n' > "$1/.git/hooks/pre-commit"
+  /bin/chmod 755 "$1/.git/hooks/pre-commit"
+  printf '%s' "$1/.git/hooks/pre-commit"
+}
+# (1) exclude: the target itself is a symlink to an executable hook
+RS="$(mk)" || exit 1
+HOOK="$(new_hook "$RS")"
+BEFORE="$(sum "$HOOK")"
+rm -f "$RS/.git/info/exclude"
+ln -s ../hooks/pre-commit "$RS/.git/info/exclude"
+bash "$SCRIPT" --target "$RS/.git/info/exclude" --marker m --direction exclude '.claude/*' 2>/dev/null
+assert_exit "#447: exclude target that is a symlink → exit 2" 2 $?
+assert_eq "#447: the hook behind the exclude symlink is unchanged" "$BEFORE" "$(sum "$HOOK")"
+# (2) exclude: info/ is a symlink to hooks/
+RS="$(mk)" || exit 1
+rm -rf "$RS/.git/info"
+ln -s hooks "$RS/.git/info"
+bash "$SCRIPT" --target "$RS/.git/info/exclude" --marker m --direction exclude '.claude/*' 2>/dev/null
+assert_exit "#447: <git-dir>/info that is a symlink → exit 2" 2 $?
+assert_file_absent "#447: hooks/exclude not written through the info symlink" "$RS/.git/hooks/exclude"
+# (3) .gitignore that is a symlink to an executable hook, both directions
+RS="$(mk)" || exit 1
+HOOK="$(new_hook "$RS")"
+BEFORE="$(sum "$HOOK")"
+ln -s .git/hooks/pre-commit "$RS/.gitignore"
+bash "$SCRIPT" --target "$RS/.gitignore" --marker m --direction re-include ".claude/.idd/issue-runs" 2>/dev/null
+assert_exit "#447: .gitignore symlink, re-include (Stage 4.5 call) → exit 2" 2 $?
+bash "$SCRIPT" --target "$RS/.gitignore" --marker m --direction exclude '.claude/*' 2>/dev/null
+assert_exit "#447: .gitignore symlink, exclude → exit 2" 2 $?
+assert_eq "#447: the hook behind the .gitignore symlink is unchanged" "$BEFORE" "$(sum "$HOOK")"
+# … the same call from the repo's top level with the relative target
+( cd "$RS" && bash "$SCRIPT" --target .gitignore --marker m --direction re-include ".claude/.idd/issue-runs" ) 2>/dev/null
+assert_exit "#447: relative .gitignore symlink from the top level → exit 2" 2 $?
+assert_eq "#447: the hook is still unchanged" "$BEFORE" "$(sum "$HOOK")"
+# … and under `bash -e`, the way runtime-ignore.sh runs the helper
+bash -e "$SCRIPT" --target "$RS/.gitignore" --marker m --direction exclude '.claude/*' 2>/dev/null
+assert_exit "#447: .gitignore symlink under bash -e → exit 2" 2 $?
+# … while a fresh write, a no-op re-run and a replacement all succeed under bash -e
+RE="$(mk)" || exit 1
+bash -e "$SCRIPT" --target "$RE/.git/info/exclude" --marker m --direction exclude '.old'
+assert_exit "#447: first write under bash -e → exit 0" 0 $?
+bash -e "$SCRIPT" --target "$RE/.git/info/exclude" --marker m --direction exclude '.old'
+assert_exit "#447: no-op re-run under bash -e → exit 0" 0 $?
+bash -e "$SCRIPT" --target "$RE/.git/info/exclude" --marker m --direction exclude '.new'
+assert_exit "#447: block replacement under bash -e → exit 0" 0 $?
+assert_eq "#447: one block after the replacement" 1 "$(grep -cF '# >>> m >>>' "$RE/.git/info/exclude")"
+# (4) a dangling .gitignore symlink: the file it names is not created
+RS="$(mk)" || exit 1
+ln -s .git/hooks/post-checkout "$RS/.gitignore"
+bash "$SCRIPT" --target "$RS/.gitignore" --marker m --direction exclude '.claude/*' 2>/dev/null
+assert_exit "#447: dangling .gitignore symlink → exit 2" 2 $?
+assert_file_absent "#447: the dangling symlink's target is not created" "$RS/.git/hooks/post-checkout"
+# (5) a .gitignore whose parent directory is a symlink into the git dir
+RS="$(mk)" || exit 1
+ln -s .git/hooks "$RS/hk"
+bash "$SCRIPT" --target "$RS/hk/.gitignore" --marker m --direction exclude '.claude/*' 2>/dev/null
+assert_exit "#447: .gitignore under a symlink into .git/hooks → exit 2" 2 $?
+assert_file_absent "#447: nothing written into .git/hooks" "$RS/.git/hooks/.gitignore"
+# (6) .gitignore outside every work tree, inside the git dir, or under a
+#     missing directory is refused, and no directory is created
+NG447="$(git_fixture_mktemp "$TROOT/nongit447.XXXXXX")" || exit 1
+bash "$SCRIPT" --target "$NG447/.gitignore" --marker m --direction exclude '.claude/*' 2>/dev/null
+assert_exit "#447: .gitignore outside any work tree → exit 2" 2 $?
+assert_file_absent "#447: no .gitignore created outside a work tree" "$NG447/.gitignore"
+bash "$SCRIPT" --target "$NG447/a/b/.gitignore" --marker m --direction exclude '.claude/*' 2>/dev/null
+assert_exit "#447: .gitignore under a missing directory → exit 2" 2 $?
+assert_file_absent "#447: the missing parent directories are not created" "$NG447/a"
+RS="$(mk)" || exit 1
+bash "$SCRIPT" --target "$RS/.git/.gitignore" --marker m --direction exclude '.claude/*' 2>/dev/null
+assert_exit "#447: .gitignore inside the git dir → exit 2" 2 $?
+assert_file_absent "#447: no .gitignore written in the git dir" "$RS/.git/.gitignore"
+bash "$SCRIPT" --target "$RS/sub/.gitignore" --marker m --direction exclude '.claude/*' 2>/dev/null
+assert_exit "#447: .gitignore under a missing subdirectory of a work tree → exit 2" 2 $?
+assert_file_absent "#447: the missing subdirectory is not created" "$RS/sub"
+mkdir "$RS/sub"
+bash "$SCRIPT" --target "$RS/sub/.gitignore" --marker m --direction exclude '.claude/*'
+assert_exit "#447: .gitignore in an existing subdirectory of a work tree → exit 0" 0 $?
+require "#447: nested .gitignore is effective" git -C "$RS" check-ignore -q sub/.claude/x
+# (7) GIT_DIR / GIT_COMMON_DIR / GIT_WORK_TREE in the caller's environment do
+#     not make a non-repository pass either check
+RS="$(mk)" || exit 1
+mkdir -p "$NG447/fake/info"
+printf 'ref: refs/heads/main\n' > "$NG447/fake/HEAD"
+GIT_COMMON_DIR="$RS/.git" bash "$SCRIPT" --target "$NG447/fake/info/exclude" --marker m --direction exclude '.x' 2>/dev/null
+assert_exit "#447: GIT_COMMON_DIR does not make a dir with a HEAD file a git dir → exit 2" 2 $?
+assert_file_absent "#447: no exclude written in the fake git dir" "$NG447/fake/info/exclude"
+GIT_DIR="$RS/.git" bash "$SCRIPT" --target "$NG447/.gitignore" --marker m --direction exclude '.x' 2>/dev/null
+assert_exit "#447: GIT_DIR does not put an outside directory in a work tree → exit 2" 2 $?
+GIT_DIR="$RS/.git" GIT_WORK_TREE="$NG447" bash "$SCRIPT" --target "$NG447/.gitignore" --marker m --direction exclude '.x' 2>/dev/null
+assert_exit "#447: GIT_WORK_TREE does not either → exit 2" 2 $?
+assert_file_absent "#447: no .gitignore written outside the work tree" "$NG447/.gitignore"
+# (8) target forms that are not a plain file path
+RS="$(mk)" || exit 1
+bash "$SCRIPT" --target "$RS/.gitignore/" --marker m --direction exclude '.x' 2>/dev/null
+assert_exit "#447: target with a trailing slash → exit 2" 2 $?
+assert_file_absent "#447: trailing slash — nothing created" "$RS/.gitignore"
+mkdir "$RS/-d"
+( cd "$RS" && bash "$SCRIPT" --target "-d/.gitignore" --marker m --direction exclude '.x' ) 2>/dev/null
+assert_exit "#447: target starting with '-' → exit 2" 2 $?
+assert_file_absent "#447: '-' target — nothing created" "$RS/-d/.gitignore"
+mkdir "$RS/.gitignore"
+bash "$SCRIPT" --target "$RS/.gitignore" --marker m --direction exclude '.x' 2>/dev/null
+assert_exit "#447: target that is a directory → exit 2" 2 $?
+# (9) a write that fails is reported with a non-zero exit code (1), not 0
+RS="$(mk)" || exit 1
+rm -rf "$RS/.git/info"
+printf 'not a directory\n' > "$RS/.git/info"
+bash "$SCRIPT" --target "$RS/.git/info/exclude" --marker m --direction exclude '.x' 2>/dev/null
+assert_exit "#447: <git-dir>/info cannot be created (a file is there) → exit 1" 1 $?
+assert_eq "#447: the file in its place is unchanged" "not a directory" "$(cat "$RS/.git/info")"
+RS="$(mk)" || exit 1
+rm -rf "$RS/.git/info"
+bash "$SCRIPT" --target "$RS/.git/info/exclude" --marker "$MARKER" --direction exclude ".claude/.idd/"
+assert_exit "#447: a missing <git-dir>/info is created → exit 0" 0 $?
+require "#447: the exclude written into the new info/ is effective" git -C "$RS" check-ignore -q .claude/.idd/local.json
+if [ "$(id -u)" != 0 ]; then
+  RS="$(mk)" || exit 1
+  printf '*.log\n' > "$RS/.gitignore"
+  /bin/chmod 444 "$RS/.gitignore"
+  bash "$SCRIPT" --target "$RS/.gitignore" --marker m --direction exclude '.x' 2>/dev/null
+  assert_exit "#447: append to a read-only .gitignore fails → exit 1" 1 $?
+  assert_eq "#447: the read-only .gitignore is unchanged" '*.log' "$(cat "$RS/.gitignore")"
+  mkdir "$RS/ro"
+  /bin/chmod 555 "$RS/ro"
+  bash "$SCRIPT" --target "$RS/ro/.gitignore" --marker m --direction exclude '.x' 2>/dev/null
+  assert_exit "#447: .gitignore cannot be created in a read-only directory → exit 1" 1 $?
+  /bin/chmod 755 "$RS/ro"
+  # the replace path: a stale block in a file whose directory refuses the temp file
+  RS="$(mk)" || exit 1
+  bash "$SCRIPT" --target "$RS/.git/info/exclude" --marker m --direction exclude '.old'
+  /bin/chmod 555 "$RS/.git/info"
+  bash "$SCRIPT" --target "$RS/.git/info/exclude" --marker m --direction exclude '.new' 2>/dev/null
+  RC=$?
+  /bin/chmod 755 "$RS/.git/info"
+  assert_exit "#447: replacing a block where the temp file cannot be made → exit 1" 1 "$RC"
+  assert_grep "#447: the old block is left in place" ".old" "$(cat "$RS/.git/info/exclude")"
+else
+  echo "  SKIP #447: read-only write failures — running as root"
+fi
+
 print_summary "git-ignore-block"
