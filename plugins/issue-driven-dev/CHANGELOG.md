@@ -192,7 +192,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   well: Step 6 of `idd-report` (is the report already a Discussion) and the Discussion reader's `search` in `idd-ask`
   and `discussion-capture.md`. Not covered, and still affected: the pull-request search of `idd-verify`'s input
   auto-detect, whose command names no repository, so gh takes the name from the git remote.
-- **`idd-issue` makes the baseline tag in the repository of the issue (#645).** Step 3.6 ran `git tag` and `git push`
+- **`idd-issue` makes the baseline tag in the repository of the issue (#645).** The local path is taken only when
+  the remote Step 3.6 fetches from and pushes to (`auto_tag.push_remote`, `origin` by default) names the issue's
+  repository with its URL and with every `pushurl`; comparing `origin` alone tagged another repository when the
+  push remote was a different one, or when `origin` pushed elsewhere than it fetched from (review of PR #799). Step 3.6 ran `git tag` and `git push`
   in the current directory. With `--target <owner/repo>`, or a group whose primary is another repository, the tag
   landed in the current clone under the number of an issue that clone does not have, its own issue of that number
   later found the tag and skipped its baseline, and the repository of the issue got no tag. The new

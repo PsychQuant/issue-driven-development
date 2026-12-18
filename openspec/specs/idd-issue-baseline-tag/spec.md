@@ -12,8 +12,8 @@ Step 3.6 of `idd-issue` SHALL make the baseline tag in the repository the issue 
 
 | answer | condition | what Step 3.6 does |
 | --- | --- | --- |
-| `cwd` | the current directory is inside a git work tree, and the URL written for its remote `origin` names the repository of the issue (letter case aside, with or without `.git`) | the git path, unchanged: fetch the default branch from `push_remote`, tag the fetched commit, push the tag to `push_remote` |
-| `api` | every other case: the directory is not inside a git work tree; there is no remote `origin` or it has no URL; the URL is not that of a repository on a GitHub host; the URL names another repository or another host | no tag is made in the current directory, nothing is pushed, and the tags of the current directory are not read; `scripts/baseline-tag.py remote` creates the tag through the REST API in the repository of the issue, on the commit its default branch points to |
+| `cwd` | the current directory is inside a git work tree, and every destination of the remote Step 3.6 fetches from and pushes to names the repository of the issue (letter case aside, with or without `.git`). That remote is `auto_tag.push_remote`, `origin` when it is not set; Step 3.6 passes it as `place --remote`. Its destinations are the URL written for it (`remote.<name>.url`) and every push URL written for it (`remote.<name>.pushurl`) | the git path, unchanged: fetch the default branch from `push_remote`, tag the fetched commit, push the tag to `push_remote` |
+| `api` | every other case: the directory is not inside a git work tree; there is no remote of that name, or it has no URL or more than one; a destination is not the URL of a repository on a GitHub host; a destination names another repository or another host; the remote's name is empty, begins with `-` or holds whitespace | no tag is made in the current directory, nothing is pushed, and the tags of the current directory are not read; `scripts/baseline-tag.py remote` creates the tag through the REST API in the repository of the issue, on the commit its default branch points to |
 
 When `place` gives no answer, Step 3.6 SHALL make no tag anywhere. In the `api` case a tag that already exists in the repository of the issue SHALL be left as it is and reported as a skip. A failure in the `api` case (the repository or its default branch cannot be read, the create is refused, the tag name is not one the script sends) SHALL NOT stop `idd-issue`: Step 3.6 prints a line that begins with `⚠ auto_tag baseline:` and goes on, and the Step 5 report SHALL say that no baseline tag was made, with the reason. A name read from GitHub SHALL enter a request path encoded. Tracking issues of a group get no tag.
 
@@ -88,17 +88,33 @@ When `place` gives no answer, Step 3.6 SHALL make no tag anywhere. In the `api` 
 - **WHEN** `baseline-tag.py place --repo <issue's repository>` runs in it
 - **THEN** it prints the answer of the row and exits 0
 
+##### Example: the fetch and push destinations decide
+
+A clone whose `origin` is written `https://github.com/o/r.git`; the issue's repository is `o/r`.
+
+| Remotes of the clone | `place` is asked about | answer |
+| --- | --- | --- |
+| `origin` only | nothing (`origin`) | `cwd` |
+| `origin` only | `--remote origin` | `cwd` |
+| a second remote `up` written `https://github.com/o/other.git` | `--remote up` | `api` |
+| the same | `--remote nosuch` | `api` |
+| the same | `--remote=-x` | `api` |
+| `up` written `https://github.com/o/r.git` | `--remote up` | `cwd` |
+| `origin` with `pushurl` `https://github.com/o/other.git` | nothing | `api` |
+| `origin` with `pushurl` `https://github.com/o/r.git` | nothing | `cwd` |
+| `origin` with two `pushurl` values, `o/r` and `o/mirror` | nothing | `api` |
+
+The block of Step 3.6 SHALL call `place --repo "$GITHUB_REPO" --remote "$PUSH_REMOTE"`.
+
 <!-- @trace
-source: idd-645-baseline-tag-in-issue-repo
+source: idd-645-fix2
 updated: 2026-12-18
 code:
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/references/config-protocol.md
-  - plugins/issue-driven-dev/scripts/baseline-tag.py
+  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
   - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
-  - plugins/issue-driven-dev/scripts/repo-current.py
+  - plugins/issue-driven-dev/scripts/baseline-tag.py
 tests:
-  - plugins/issue-driven-dev/scripts/tests/baseline-tag-remote-head/test.sh
-  - plugins/issue-driven-dev/scripts/tests/baseline-tag-guard/test.sh
+  - plugins/issue-driven-dev/scripts/tests/edit-run/test.sh
   - plugins/issue-driven-dev/scripts/tests/baseline-tag-target/test.sh
+  - plugins/issue-driven-dev/scripts/tests/in-place-correction/test.sh
 -->
