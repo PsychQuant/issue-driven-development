@@ -254,6 +254,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `python3`. A call whose first scan succeeds starts no extra interpreter. The tests that simulated a missing
   parser by breaking the first `python3` on `PATH` now run with no other `python3` on `PATH`; they still expect
   exit 12.
+- **Follow-up ledger: the in-scope findings of verify round 4 of PR #770 (#777).** An earlier report applied again
+  no longer puts back a title or a reason that a later round replaced through `retitle`: a row records the round
+  of its last retitle (`titled`). `read` refuses a ledger in which two rows of one round carry one key. In an
+  unmarked `### Follow-up Findings Filed` comment a line indented by four spaces or a tab is an example and its
+  `Filed:` is not imported, and a marker shown inside a fenced code block no longer makes the whole comment count
+  as a marked one. Step 5b now states two things it left open: an issue that is already a row is refused in `new`
+  except for the entry of the same round and key when the report is applied again, and a finding that matches
+  both another verified issue's `legacy` and a row without an issue of its own ledger follows `legacy` (nothing is
+  filed, the row is not filled across ledgers). Two refusal tests each broke two rules at once and now break one;
+  two rules of Step 5b and the `body: null` case got checks of their own.
+
 - **A follow-up finding is recorded in the ledger before its issue is filed (#768).** Step 5b created the issue
   first and wrote the ledger afterwards. A run interrupted between the two (the issue was created but the answer
   was lost, or the number was known but the ledger not yet posted) filed the same finding again on the rerun.

@@ -264,7 +264,7 @@ refused() { # name decisions-json
   assert_file_absent "apply · refused · $1: no output file" "$T/out.md"
 }
 refused "an identifier that is not in the ledger" '{"matched": ["F9"], "new": [], "bypass": null}'
-refused "skipped-a with an issue number" '{"matched": [], "new": [{"key": "k1", "severity": "LOW", "title": "x", "issue": 812, "outcome": "skipped-a"}], "bypass": null}'
+refused "skipped-a with an issue number" '{"matched": [], "new": [{"key": "k1", "severity": "LOW", "title": "x", "issue": 812, "outcome": "skipped-a", "reason": "seen once"}], "bypass": null}'
 refused "filed without an issue number" '{"matched": [], "new": [{"key": "k1", "severity": "LOW", "title": "x", "issue": null, "outcome": "filed"}], "bypass": null}'
 refused "an outcome outside the four" '{"matched": [], "new": [{"key": "k1", "severity": "LOW", "title": "x", "issue": 813, "outcome": "done"}], "bypass": null}'
 refused "decisions that are not JSON" '{not json'
@@ -428,7 +428,12 @@ assert_output_grep "apply · retitle: the row has the new title" '| F1 | — | c
 # spec-example: verify-followup-ledger / data that is refused instead of raised
 refused "a key that is not one of the decisions" '{"match": ["F1"], "new": [], "bypass": null}'
 refused "decisions without matched" '{"new": [], "bypass": null}'
-refused "a new finding without a severity" '{"matched": [], "new": [{"title": "x", "issue": 830, "outcome": "filed"}], "bypass": null}'
+refused "a new finding without a severity" '{"matched": [], "new": [{"key": "k1", "title": "x", "issue": 830, "outcome": "filed"}], "bypass": null}'
+# the same two entries with the one missing thing added are accepted: each of the two cases breaks one rule only (#777)
+apply "$T/one.json" 7724000001 '{"matched": [], "new": [{"key": "k1", "severity": "LOW", "title": "x", "issue": 830, "outcome": "filed"}], "bypass": null}'
+assert_exit "apply · the entry without a severity, with one: accepted" 0 "$APPLY_RC"
+apply "$T/one.json" 7724000001 '{"matched": [], "new": [{"key": "k1", "severity": "LOW", "title": "x", "issue": null, "outcome": "skipped-a", "reason": "seen once"}], "bypass": null}'
+assert_exit "apply · the skipped-a entry, without the issue number: accepted" 0 "$APPLY_RC"
 refused "skipped-a without a reason" '{"matched": [], "new": [{"key": "k1", "severity": "LOW", "title": "x", "issue": null, "outcome": "skipped-a"}], "bypass": null}'
 refused "a row both matched and refuted" '{"matched": ["F1"], "refuted": ["F1"], "new": [], "bypass": null}'
 printf '{"matched": [], "new": [{"key": "k1", "severity": "LOW", "title": "bad \\ud800 text", "issue": 831, "outcome": "filed"}], "bypass": null}' > "$T/surrogate.json"
@@ -601,6 +606,7 @@ assert_eq "read · legacy: an indented marker shown as an example does not hide 
 printf '[{"id": 1, "user": {"login": "alice"}, "author_association": "OWNER", "created_at": "2026-12-01T00:00:00Z", "body": null}]' > "$T/nullbody.json"
 NB=$(python3 "$LEDGER" read --repo "$REPO" --issue 42 --comments "$T/nullbody.json" --me alice 2>/dev/null); rc=$?
 assert_exit "read · a comment whose body is null: exit" 3 "$rc"
+assert_eq "read · a comment whose body is null: status, and legacy is null" '["error", null]' "$(printf '%s' "$NB" | jget '[d["status"], d["legacy"]]')"
 BT=$(python3 "$LEDGER" read --repo "$REPO" --issue 42 --comments "$T/badtypes.json" --me alice 2>/dev/null); rc=$?
 assert_exit "read · a comments file with the wrong types: exit" 3 "$rc"
 assert_eq "read · a comments file with the wrong types: status" '"error"' "$(printf '%s' "$BT" | jget 'd["status"]')"
@@ -700,6 +706,48 @@ mkc "$T/c15.json" 10 alice OWNER 2026-12-01T00:00:00Z "$T/m_badseen.md"
 read_case "a round whose seen names a row that is not in the ledger" "$T/c15.json" error 10 3
 
 printf '%s' "$PLAN" > "$T/plan-d.json"
+# ---------------------------------------------------------------- the leftovers of verify round 4 (#777)
+# spec-example: verify-followup-ledger / an earlier round applied again does not undo a later retitle
+apply "$T/one.json" 7724000001 '{"matched": [], "retitle": {"F1": "cache key (round 2)"}, "new": []}'
+cp "$T/out.md" "$T/rt2.md" 2>/dev/null; mkc "$T/rt2.json" 20 alice OWNER 2026-12-01T00:00:00Z "$T/rt2.md"
+apply "$T/rt2.json" 7724000002 '{"matched": [], "retitle": {"F1": "cache key (round 3)"}, "new": []}'
+cp "$T/out.md" "$T/rt3.md" 2>/dev/null; mkc "$T/rt3.json" 20 alice OWNER 2026-12-01T00:00:00Z "$T/rt3.md"
+apply "$T/rt3.json" 7724000001 '{"matched": [], "retitle": {"F1": "cache key (round 2)"}, "new": []}'
+assert_exit "apply · round 2 again after round 3 retitled the row: exit" 0 "$APPLY_RC"
+require "apply · round 2 again after round 3 retitled the row: the ledger is unchanged" cmp -s "$T/rt3.md" "$T/out.md"
+assert_output_grep "apply · round 2 again after round 3 retitled the row: the newer title stays" '| F1 | — | cache key (round 3) | #778 | R1 | R1 |  |' "$T/out.md"
+apply "$T/rt3.json" 7724000002 '{"matched": [], "retitle": {"F1": "cache key (round 3, corrected)"}, "new": []}'
+assert_output_grep "apply · the round that retitled a row may retitle it again" '| F1 | — | cache key (round 3, corrected) | #778 | R1 | R1 |  |' "$T/out.md"
+assert_eq "read · the round of the last retitle is kept in the row" '3' \
+  "$(python3 "$LEDGER" read --repo "$REPO" --issue 42 --comments "$T/rt3.json" --me alice 2>/dev/null | jget 'd["rows"][0]["titled"]')"
+# the reason of a row follows the same rule
+apply "$T/rf.json" 7724000002 '{"matched": [], "retitle": {"F1": {"reason": "reason of round 3"}}, "new": []}'
+cp "$T/out.md" "$T/rr3.md" 2>/dev/null; mkc "$T/rr3.json" 20 alice OWNER 2026-12-01T00:00:00Z "$T/rr3.md"
+apply "$T/rr3.json" 7724000001 '{"matched": [], "retitle": {"F1": {"reason": "reason of round 2"}}, "new": []}'
+require "apply · round 2 again after round 3 changed the reason: the ledger is unchanged" cmp -s "$T/rr3.md" "$T/out.md"
+
+# spec-example: verify-followup-ledger / two rows of one round with one key
+marked "$T/m_dupkey.md" '{"rounds":[{"r":1,"report":7717807400}],"rows":[{"id":"F1","issue":778,"title":"a","first":1,"last":1,"outcome":"filed","key":"5"},{"id":"F2","issue":779,"title":"b","first":1,"last":1,"outcome":"filed","key":"5"}]}'
+mkc "$T/c16.json" 10 alice OWNER 2026-12-01T00:00:00Z "$T/m_dupkey.md"
+read_case "two rows of one round with one key" "$T/c16.json" error 10 3
+marked "$T/m_samekey2.md" '{"rounds":[{"r":1,"report":7717807400},{"r":2,"report":7724000001}],"rows":[{"id":"F1","issue":778,"title":"a","first":1,"last":1,"outcome":"filed","key":"5"},{"id":"F2","issue":779,"title":"b","first":2,"last":2,"outcome":"filed","key":"5"}]}'
+mkc "$T/c17.json" 10 alice OWNER 2026-12-01T00:00:00Z "$T/m_samekey2.md"
+read_case "one key in two rounds is two findings" "$T/c17.json" found 10 0
+
+# spec-example: verify-followup-ledger / an indented example and a marker inside a code block
+printf '%s\nFiled: #778\n\n    Filed: #992\n\tFiled: #991\n\n   Filed: #779\n' "$HEAD_LINE" > "$T/legacy9.md"
+mkc "$T/legacy9.json" 5 alice OWNER 2026-11-20T00:00:00Z "$T/legacy9.md"
+assert_eq "read · legacy: a line indented by four spaces or a tab is an example, three spaces are text" '[778, 779]' \
+  "$(python3 "$LEDGER" read --repo "$REPO" --issue 42 --comments "$T/legacy9.json" --me alice 2>/dev/null | jget 'd["legacy"]')"
+printf '%s\nFiled: #778\n\nThe format of a ledger:\n```\n<!-- idd:followup-ledger v1 {} -->\n```\nFiled: #779\n' "$HEAD_LINE" > "$T/legacy10.md"
+mkc "$T/legacy10.json" 5 alice OWNER 2026-11-20T00:00:00Z "$T/legacy10.md"
+assert_eq "read · legacy: a marker shown inside a code block does not hide the comment" '[778, 779]' \
+  "$(python3 "$LEDGER" read --repo "$REPO" --issue 42 --comments "$T/legacy10.json" --me alice 2>/dev/null | jget 'd["legacy"]')"
+printf '%s\nFiled: #778\n~~~\nexample\n~~~\n<!-- idd:followup-ledger v1 {} -->\n' "$HEAD_LINE" > "$T/legacy11.md"
+mkc "$T/legacy11.json" 5 alice OWNER 2026-11-20T00:00:00Z "$T/legacy11.md"
+assert_eq "read · legacy: a marker after a code block has closed still hides the comment" '[]' \
+  "$(python3 "$LEDGER" read --repo "$REPO" --issue 42 --comments "$T/legacy11.json" --me alice 2>/dev/null | jget 'd["legacy"]')"
+
 # ---------------------------------------------------------------- pending: the issue of a row is looked up by its key
 # search FILE [NUMBER LOGIN ASSOC STATE BODY-LINE|pr]... — an answer of GET search/issues
 mksearch() {
@@ -930,6 +978,21 @@ assert_grep "Step 5b: a failed apply and a null legacy post no such comment" '`a
 assert_grep "Step 5b: it is the one case in which an issue is filed without a row" '唯一沒有先記下一列就建立 issue 的情況' "$L_BOTH"
 assert_grep "Step 5b: a failed apply before anything was filed files nothing" '這時還沒有建立任何 issue，這一張 issue 這一輪就不建立' "$L_APPLY"
 assert_grep "Step 5b: a failed apply after the issues were filed leaves their pending rows" 'pending 列已經貼在對照表上' "$L_APPLY"
+
+# spec-example: verify-followup-ledger / Step 5b names the exception and the order of two matches
+L_NEWONLY=$(printf '%s\n' "$STEP5B" | grep -F '`new` 只放對照表裡還沒有列的 finding')
+assert_grep "Step 5b: an issue that is already a row is refused in new" 'issue 號已經是某一列的會被拒絕' "$L_NEWONLY"
+assert_grep "Step 5b: except the same round and the same key, when the report is applied again" '同一輪、同一個 `key` 的那一筆除外' "$L_NEWONLY"
+L_TWOWAYS=$(printf '%s\n' "$STEP5B" | grep -F -- '- 同一筆 finding 既對到另一張被驗證 issue 的 `legacy`')
+require "Step 5b has one rule for a finding that matches another issue's legacy and a row without an issue of its own" test "$(printf '%s\n' "$L_TWOWAYS" | grep -c .)" -eq 1
+assert_grep "Step 5b: legacy wins and nothing is filed" '以 `legacy` 為準：不再開 issue' "$L_TWOWAYS"
+assert_grep "Step 5b: the number goes to the ledger whose legacy lists it" '寫進列出它的那一張的 `legacy`' "$L_TWOWAYS"
+assert_grep "Step 5b: the row of its own ledger is matched, and is not filled across ledgers" '自己那一列這一輪寫 `matched`，不用另一張的 `legacy` 補它' "$L_TWOWAYS"
+require "Step 5b: that rule is part of the matching step" test "$(pos '既對到另一張被驗證 issue 的 `legacy`')" -gt "$(pos '**3. 對應。**')" -a "$(pos '既對到另一張被驗證 issue 的 `legacy`')" -lt "$(pos '**4. 開 issue。**')"
+# two rules that had no check of their own (#777 item 8)
+assert_grep "Step 5b: the number legacy answers for a row without an issue is written to filed" '第 5 步在 `filed` 寫那個號碼' "$L_NOISSUE"
+assert_grep "Step 5b: the reason of an existing row is changed through retitle" '在 `retitle` 寫 `{"F2": {"reason": "…"}}`' "$L_NOISSUE"
+assert_grep "Step 5b: retitle takes a title, or an object with a reason" '用來改既有列沒開的原因' "$STEP5B"
 
 # spec-example: verify-followup-ledger / Step 5b records a finding before it files it
 L_FIRST=$(printf '%s\n' "$STEP5B" | grep -F '**先記再開（#768）。**')

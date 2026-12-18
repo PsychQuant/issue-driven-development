@@ -92,6 +92,7 @@ SEVERITY_RE = re.compile(r"^[A-Za-z0-9-]{1,12}\Z")     # \Z, not $: $ also match
 REASON_WIDTH = 200
 FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 HEAD_RE = re.compile(r"^ {0,3}#{1,6}(\s|$)")
+INDENTED_RE = re.compile(r"^(?: {4}|\t)")
 FILED_RE = re.compile(r"^Filed: (#[1-9][0-9]{0,11}(?:, #[1-9][0-9]{0,11})*)(?![0-9])")     # the list ends where it ends: at a space, a full stop, the line end
 PARKED_RE = re.compile(r"^Skipped: \([bc]\) .*?filed as #([1-9][0-9]{0,11})\b")
 BYPASSES = {None: None,
@@ -271,7 +272,7 @@ def decode(line):
         raise Fail("the data on the first line of the ledger is not JSON that can be read")
     if not isinstance(data, dict) or not isinstance(data.get("rounds"), list) or not isinstance(data.get("rows"), list):
         raise Fail("the data on the first line of the ledger has no rounds and rows lists")
-    rounds, rows, seen = [], [], set()
+    rounds, rows, seen, keyed = [], [], set(), set()
     for i, r in enumerate(data["rounds"], 1):
         if not isinstance(r, dict) or r.get("r") != i or not is_issue(r.get("report")) or not is_bypass(r.get("bypass")):
             raise Fail("a round of the ledger is not numbered in order, names no report, or has an unknown bypass")
@@ -302,21 +303,43 @@ def decode(line):
               # a pending row says since which round it waits, and no other row does
               and (row.get("intent") is None) == (row["outcome"] != PENDING)
               and (row.get("intent") is None
-                   or (is_issue(row["intent"]) and row["first"] <= row["intent"] <= len(rounds))))
+                   or (is_issue(row["intent"]) and row["first"] <= row["intent"] <= len(rounds)))
+              and (row.get("titled") is None or (is_issue(row.get("titled")) and row["titled"] <= len(rounds))))
         if not ok:
             raise Fail("a row of the ledger is not readable")
+        if row.get("key") is not None:
+            # A key names one finding of its report, so of its round: a second row with it is a damaged ledger,
+            # and apply could not tell which of the two a finding is (#777).
+            if (row["first"], row["key"]) in keyed:
+                raise Fail("two rows of one round of the ledger have one key")
+            keyed.add((row["first"], row["key"]))
         if row["issue"] is not None and any(r["issue"] == row["issue"] for r in rows):
             raise Fail("two rows of the ledger have one issue")
         seen.add(row["id"])
         out = {k: row[k] for k in ROW_KEYS}
         out.update(severity=row.get("severity"), reason=row.get("reason"), refuted=row.get("refuted"),
-                   key=row.get("key"), intent=row.get("intent"),
+                   key=row.get("key"), intent=row.get("intent"), titled=row.get("titled"),
                    # the round its issue was filed in; a row written before this key existed was filed when first seen
                    filed=row["filed"] if "filed" in row else (row["first"] if row["issue"] else None))
         rows.append(out)
     if any(v not in seen for r in rounds for v in r["seen"].values()):
         raise Fail("a round of the ledger names a row that is not in the ledger")
     return rounds, rows
+
+
+def outside_fences(lines):
+    """The lines that are not inside a fenced code block, the fence lines themselves left out."""
+    fence = None
+    for line in lines:
+        m = FENCE_RE.match(line)
+        if fence:
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= fence[1] and not m.group(2).strip():
+                fence = None
+            continue
+        if m:
+            fence = (m.group(1)[0], len(m.group(1)))
+            continue
+        yield line
 
 
 def legacy_numbers(comments, repo):
@@ -326,7 +349,7 @@ def legacy_numbers(comments, repo):
         if not first_line(c["body"]).startswith(LEGACY_HEAD) or not trusted(repo, c):
             continue
         lines = c["body"].lstrip("\ufeff").splitlines()
-        if any(x.startswith(MARKER) for x in lines):
+        if any(x.startswith(MARKER) for x in outside_fences(lines)):
             continue        # a line that begins with the marker: not a comment "without the marker"
         start = next(i for i, x in enumerate(lines) if x.strip())
         fence = None        # (character, length) of the open code block
@@ -342,6 +365,8 @@ def legacy_numbers(comments, repo):
                 continue
             if HEAD_RE.match(line):
                 break           # the section ends at the next heading
+            if INDENTED_RE.match(line):
+                continue        # four spaces or a tab: Markdown shows the line as code, so it is an example (#777)
             line = line.strip()
             if line.startswith("- "):
                 line = line[2:].lstrip()
@@ -430,7 +455,7 @@ def render(rounds, rows, verified):
                if not (k == "bypass" and v is None) and not (k == "seen" and not v)} for r in rounds]
     # filed is written also when it is null: a row that lacks the key is read as filed in its first round
     # The keys are written in one fixed order, whatever order a row was built in: the same rows give the same line.
-    order = ROW_KEYS + ("severity", "reason", "refuted", "key", "intent", "filed")
+    order = ROW_KEYS + ("severity", "reason", "refuted", "key", "intent", "titled", "filed")
     kept = [{k: r[k] for k in order if k in ROW_KEYS or k == "filed" or r[k] is not None} for r in rows]
     data = json.dumps({"rounds": stored, "rows": kept}, ensure_ascii=False, separators=(",", ":"))
     # These characters occur only inside JSON strings; written as escapes, no title can end the comment or be
@@ -640,7 +665,8 @@ def cmd_apply(opts):
     for n in legacy:
         title = titles.get(str(n), "").strip()
         rows.append({"id": f"F{next_id}", "issue": n, "title": title, "first": 0, "last": 0, "outcome": "imported",
-                     "severity": None, "reason": None, "refuted": None, "filed": 0, "key": None, "intent": None})
+                     "severity": None, "reason": None, "refuted": None, "filed": 0, "key": None, "intent": None,
+                     "titled": None})
         next_id += 1
     by_id = {r["id"]: r for r in rows}
     by_issue = {r["issue"]: r for r in rows if r["issue"]}
@@ -652,7 +678,11 @@ def cmd_apply(opts):
             row["refuted"] = None
 
     for rid, change in dec["retitle"].items():
-        by_id[rid].update(change)
+        row = by_id[rid]
+        # Not when a later round has retitled the row since: an earlier report applied again would put the
+        # older title, or the older reason, back (#777).
+        if number >= (row["titled"] or 0):
+            row.update(change, titled=number)
     for rid in dec["matched"]:
         seen_again(by_id[rid])
     for rid in dec["refuted"]:
@@ -719,7 +749,7 @@ def cmd_apply(opts):
         row = {"id": f"F{next_id}", "issue": item["issue"], "title": item["title"], "first": number, "last": number,
                "outcome": item["outcome"], "severity": item["severity"], "reason": item["reason"], "refuted": None,
                "filed": number if item["issue"] else None, "key": item["key"],
-               "intent": number if item["outcome"] == PENDING else None}
+               "intent": number if item["outcome"] == PENDING else None, "titled": None}
         next_id += 1
         rows.append(row)
         by_key[row["key"]] = row
