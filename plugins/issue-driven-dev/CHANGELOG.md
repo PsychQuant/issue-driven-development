@@ -81,6 +81,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The CI job that runs every suite has 40 minutes, not 30 (#529).** A run that hangs in `edit-run` is ended by the
+  aggregator at 480 s; with the slowest job at 1280 s, that left 40 s before the job's limit cancelled the job
+  without the aggregator's summary. Now about 640 s are left. The comment in `edit-run/test.sh` gives the new numbers.
 - **`spec-change` gets its own limit in `run-all-tests.sh` (#758).** On a busy Mac the full run cut it off at the
   default 180 s with every check passing (it took 231 s alone at a load of 110 to 200, and 129 s at a load near 90 on
   2026-12-18). Its `timeout` file now gives it 420 s. `rest-queue` keeps its 720 s: since #593 it takes 261 s at a

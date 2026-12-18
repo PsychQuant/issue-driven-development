@@ -12,8 +12,9 @@ on:
 jobs:
   suites:
     runs-on: ubuntu-latest
-    # 30, not 20: the rest-queue and rest-queue-sweep suites (#478) add several minutes on a runner
-    timeout-minutes: 30
+    # 30, not 20: the rest-queue and rest-queue-sweep suites (#478) add several minutes on a runner. 40, not 30: the
+    # slowest job took 1280 s, and a hung edit-run (480 s) left 40 s before the limit (#529)
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
