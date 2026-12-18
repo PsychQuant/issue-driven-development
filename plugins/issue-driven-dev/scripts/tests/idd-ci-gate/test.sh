@@ -135,7 +135,7 @@ subco; git -C "$R" worktree add -q --detach "$W/sublw$n" "$SHA"; cfg "$MARKCMD"
 OUT=$(bash "$GATE" run --commit "$SHA" --cwd "$W/sublw$n" 2>"$W/err"); RC=$?; expect "linked worktree of a submodule" 4 error; notrun "linked worktree of a submodule"
 grep -q 'use a separate clone' "$W/err" && ok || bad "linked worktree of a submodule: no advice"
 
-# spec-example: local-ci-gate / Submodules of the checked commit are initialized (#655)
+# spec-example: local-ci-gate / submodules in the checkout
 # a file:// submodule needs this; it sits in the fixture's private global config, never in the gate
 git config --global protocol.file.allow always
 lib() { # a repository to use as a submodule: $1 = name, holds <name>.txt
