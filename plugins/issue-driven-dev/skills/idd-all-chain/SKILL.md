@@ -99,6 +99,7 @@ Inherits `/idd-all` config protocol (walked-up `.claude/issue-driven-dev.local.j
 ```
 TaskCreate(name="preflight", description="Phase 0: 解析 args (≥1 root + optional --bfs/--review)、gh auth、確認每個 root issue 都 OPEN")
 TaskCreate(name="parse_review_flag", description="Phase 0: 解析 --review flag → $REVIEW_FLAG (Phase 2 chain loop 傳到 sub-/idd-all --in-chain;Phase 4 final report wording 切換 verify-gated default vs awaiting human acceptance;per #102 Foresay doctrine)")
+TaskCreate(name="privacy_scrub_gate", description="每次寫到 GitHub 之前：依 rules/privacy-scrubbing.md 解析 $SCRUB_LEVEL（third-party=enforce / own-public=warn / private=light）、對要送出的全文做語意自審，一律經 scripts/gh-egress.sh … --scrub-attested 送出")
 TaskCreate(name="check_diagnosis_readiness", description="Phase 0.4 (v2.55+ #47, helper extracted v2.57+ #51, multi-root v2.60+ #46): invoke scripts/check-diagnosis-readiness.sh <github-repo> <root1> [<root2> ...] → JSON {ready/not_ready}; not_ready=0 → silent pass; not_ready>0 → AskUserQuestion 3-option (run /idd-diagnose first / proceed anyway / cancel). Placed before cluster branch / manifest creation so cancel has zero side effect.")
 TaskCreate(name="existing_work_check", description="Phase 0.4.1 (#366): 對每個 root 呼叫 scripts/check-existing-work.sh，在建 cluster branch 與 manifest 之前;blocked 的 root attended 問、unattended 從 chain 中剔除並記入 Action items;全被剔除則 exit 0")
 TaskCreate(name="cap_exceeded_preflight", description="Phase 0.4.5 (v2.71+, #119): fail-fast refuse if N_ROOTS > CHAIN_MAX_ISSUES — cite docs/workflows.md Anti-pattern A3 (P-chain-from-root 多 root 用 batch 跑) + suggest batch /idd-diagnose path. Placed before Phase 0.5 cluster branch so refuse leaves zero side effect. CHAIN_MAX_ISSUES hoisted here (also set in Phase 1 init_queue, kept in sync).")
@@ -260,6 +261,8 @@ EOF
 )
 
 CURRENT_BODY=$(gh issue view "$ROOT_ISSUE" -R "$GITHUB_REPO" --json body -q .body)
+# 讀不到正文就不寫：只剩 audit block 的 NEW_BODY 夠長，wrapper 的空 body 防護擋不住，會把正文蓋掉（#427）。
+[ -n "$CURRENT_BODY" ] || { echo "⚠ could not read #$ROOT_ISSUE — audit not written" >&2; exit 0; }
 
 # Insert audit BEFORE first separator if one exists, else prepend with new separator.
 # Avoids `---` accumulation caught in /idd-verify #47 P3 finding 8.
@@ -282,7 +285,11 @@ else
 ${CURRENT_BODY}"
 fi
 
-gh issue edit "$ROOT_ISSUE" -R "$GITHUB_REPO" --body "$NEW_BODY"
+# （#427）經 gh-egress.sh 寫回：$SCRUB_LEVEL 依 rules/privacy-scrubbing.md 解析（third-party=enforce / own-public=warn /
+# private=light），與這一行放在同一次工具呼叫；派送前先跑 LLM 隱私自審。被拒或失敗時 chain 照常進行（使用者已選
+# proceed anyway）：這一則 audit 沒寫成，印一行，Phase 4 的報告照這一行列出。
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$ROOT_ISSUE" -R "$GITHUB_REPO" --body "$NEW_BODY" --scrub-attested "$SCRUB_LEVEL" >/dev/null \
+  || echo "⚠ #$ROOT_ISSUE: proceed-anyway audit not written (gh-egress exit $?) — list it in the Phase 4 report" >&2
 ```
 
 > **#46 multi-root extension hook** (v2.57.0+, #51 shipped): detection logic is now extracted to `plugins/issue-driven-dev/scripts/check-diagnosis-readiness.sh` with variadic positional signature `<github-repo> <issue-number> [<issue-number>...]` returning `{"ready":[N,...],"not_ready":[N,...]}` JSON. v1 single-root invocation; ready for #46 multi-root chain to call with multiple issue numbers + aggregate AskUserQuestion across roots without API change. See `references/chain-flow.md` for canonical signature.

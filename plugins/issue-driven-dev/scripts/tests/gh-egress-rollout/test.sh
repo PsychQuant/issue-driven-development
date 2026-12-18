@@ -97,4 +97,31 @@ assert_output_grep "ic-r011 §4.2: a follow-up that was not filed leaves an audi
 # The wrapper has to accept the verb the procedure now names.
 assert_output_grep "gh-egress.sh documents the create verb" "gh-egress.sh <create|" "$PLUGIN_ROOT/scripts/gh-egress.sh"
 
+# ── #427: the four writes #226 never reached ──
+# spec-example: gh-egress-call-sites / the four writes that went around the wrapper
+for sk in idd-plan idd-clarify idd-all-chain; do
+  assert_output_grep "$sk: routes egress via gh-egress.sh (#427)" "gh-egress.sh" "$SK/$sk/SKILL.md"
+  assert_output_grep "$sk: carries a scrub attestation (#427)"    "--scrub-attested" "$SK/$sk/SKILL.md"
+done
+for sk in idd-clarify idd-all-chain; do
+  assert_output_grep "$sk: cites privacy-scrubbing rule for \$SCRUB_LEVEL" "privacy-scrubbing" "$SK/$sk/SKILL.md"
+done
+for sk in idd-plan idd-clarify idd-close idd-all-chain; do
+  assert_output_grep "$sk: Step 0 has a privacy_scrub_gate task (#427)" 'TaskCreate(name="privacy_scrub_gate"' "$SK/$sk/SKILL.md"
+done
+refute_output_grep "idd-plan: raw Implementation Plan comment gone" \
+  'gh issue comment $NUMBER --repo $GITHUB_REPO --body "$IMPLEMENTATION_PLAN"' "$SK/idd-plan/SKILL.md"
+refute_output_grep "idd-clarify: raw body edit gone" \
+  'gh issue edit "$NUMBER" --repo "$GITHUB_REPO" --body "$NEW_BODY"' "$SK/idd-clarify/SKILL.md"
+refute_output_grep "idd-clarify: the write is not piped into tail (a refusal would read as success)" \
+  '--scrub-attested "$SCRUB_LEVEL" 2>&1 | tail' "$SK/idd-clarify/SKILL.md"
+refute_output_grep "idd-close: raw residue follow-up create gone" \
+  'NEW_ISSUE_URL=$(gh issue create --repo "$GITHUB_REPO"' "$SK/idd-close/SKILL.md"
+assert_output_grep "idd-close: the residue follow-up is filed via gh-egress.sh create" \
+  'NEW_ISSUE_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create --repo "$GITHUB_REPO"' "$SK/idd-close/SKILL.md"
+assert_output_grep "idd-close: a residue follow-up that was not filed is not recorded as filed" "Not filed: " "$SK/idd-close/SKILL.md"
+refute_output_grep "idd-all-chain: raw root-body edit gone" \
+  'gh issue edit "$ROOT_ISSUE" -R "$GITHUB_REPO" --body "$NEW_BODY"' "$SK/idd-all-chain/SKILL.md"
+assert_output_grep "idd-all-chain: a body that could not be read is not overwritten" 'audit not written' "$SK/idd-all-chain/SKILL.md"
+
 print_summary "gh-egress-rollout (#226)"

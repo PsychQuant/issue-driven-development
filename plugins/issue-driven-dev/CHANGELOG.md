@@ -199,6 +199,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The plan comment, the clarify write-back, the residue follow-up and the chain's audit block go through
+  `gh-egress.sh` (#427).** #226 moved six skills' writes behind the wrapper and its rollout test named those six,
+  so four raw `gh issue` writes stayed without turning any test red: `idd-plan` Step 2 (the Implementation Plan
+  comment), `idd-clarify` Step 6 (the whole issue body), `idd-close` Step 3.6 (a residue follow-up issue) and
+  `idd-all-chain` Step 0.4 (the proceed-anyway audit in the root issue body). They sent their text without the
+  attestation, the home-path net, the mention net and, for the two whole-body edits, the empty-body guard;
+  `idd-clarify` also piped the write into `tail -1`, so a failure read as success. All four now dispatch through
+  `gh-egress.sh … --scrub-attested "$SCRUB_LEVEL"`. When the wrapper refuses or gh fails: `idd-plan` stops before
+  Plan Mode; `idd-clarify` aborts with the body unchanged (its failure table says what each exit code means);
+  `idd-close` records that item as `Not filed`, not as `Filed`; `idd-all-chain` prints one line, goes on, and
+  lists the missing audit in its Phase 4 report. `idd-all-chain` no longer writes when it could not read the
+  current body. The four skills list a `privacy_scrub_gate` task in Step 0. Behaviour change: these four writes
+  can now be refused (exit 10 to 15) where they were always sent.
+
 - **`gh-egress.sh` looks for another `python3` when the first one has no Markdown parser (#580).** The mention scan
   ran with the first `python3` on `PATH`. When that one had no parser (a project's `.venv/bin` left at the front
   of `PATH`), the wrapper refused, did not say which interpreter it had used, and advised
