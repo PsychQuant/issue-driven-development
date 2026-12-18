@@ -1771,8 +1771,14 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit-comment '<COMMENT_ID>' --
 If `idd-route` is installed, record this verify outcome to the routing-stats jsonl. Powers data-driven recommendation in future `idd-diagnose` calls. **Skip silently if binary missing.**
 
 ```bash
-if command -v idd-route &>/dev/null; then
-  REPO_PATH=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+REPO_PATH=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+if ! command -v idd-route &>/dev/null; then
+  :
+elif python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" in-clone --cwd "$REPO_PATH" >/dev/null 2>&1; then
+  # #488: the clone idd-implement Step 0.4 made. The file is tracked in some repositories and the clone is
+  # discarded later, so a line written here either dirties the reviewed tree or is lost.
+  echo "routing outcome not recorded: this run is in a standalone clone (idd-clone.py, #488)"
+else
   STATS="$REPO_PATH/.claude/.idd/routing-stats.jsonl"
 
   # Detect which agent implemented this round.
@@ -1809,6 +1815,8 @@ if command -v idd-route &>/dev/null; then
     2>/dev/null || echo "idd-route record failed (non-fatal)" >&2
 fi
 ```
+
+在獨立 clone 裡（上面印了 `routing outcome not recorded: this run is in a standalone clone` 那一行）時，verify 報告也寫同一句、一行。
 
 `idd-close` will append a follow-up record finalizing outcome to `merged` or `abandoned`. Append-only; original `in_review` stays for audit.
 

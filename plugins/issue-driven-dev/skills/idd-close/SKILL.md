@@ -1179,8 +1179,12 @@ If `idd-route` is installed, append a final outcome record (corresponds to the `
 
 ```bash
 # >>> routing-outcome
-if command -v idd-route &>/dev/null; then
-  REPO_PATH=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+REPO_PATH=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+if ! command -v idd-route &>/dev/null; then
+  :
+elif python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" in-clone --cwd "$REPO_PATH" >/dev/null 2>&1; then
+  echo "routing outcome not recorded: this run is in a standalone clone (idd-clone.py, #488)" >&2
+else
   STATS="$REPO_PATH/.claude/.idd/routing-stats.jsonl"
 
   # Determine outcome (#601). Only these rows; nothing is written when a row says "no outcome":

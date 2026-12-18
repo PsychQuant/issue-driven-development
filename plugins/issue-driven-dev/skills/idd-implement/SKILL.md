@@ -173,7 +173,7 @@ esac
 
 ### Step 0.4: Tree-lock acquire / asymmetric escalation（v2.85.0+, #183）
 
-**在 Step 0.5 path resolution 之前**，先嘗試取得 shared working-tree lock。這把 line 210 的 advisory「prefer a worktree」變成 **normative 機制**：第一個 session 免費持有 main tree（direct-commit 零稅），後到的 session 偵測到 live holder 就**自己** escalate 進 worktree —— 沒有 session 需要預測未來或事後搬 tree（converged Option D，#183 discuss 2026-06-03）。
+**在 Step 0.5 path resolution 之前**，先嘗試取得 shared working-tree lock：第一個 session 免費持有 main tree（direct-commit 零稅），後到的 session 偵測到 live holder 就**自己**移進一個獨立的 clone（#488）。沒有 session 需要預測未來或事後搬 tree（converged Option D，#183 discuss 2026-06-03）。
 
 ```bash
 # Identity for the lock: a PERSISTENT process pid. $PPID = the harness shell,
@@ -187,15 +187,17 @@ bash "$TREE_LOCK" acquire --repo "$CWD" --pid "$PPID" --id "${IDD_SESSION_ID:-tr
 LOCK_RC=$?
 case "$LOCK_RC" in
   0) echo "→ tree lock acquired — solo on shared tree ($CWD), zero worktree tax" ;;
-  3) # Another LIVE session holds the tree. Self-escalate into an isolated
-     #    worktree — do NOT wait for the holder (idle != done; isolate now).
-     echo "→ tree held by a live session → escalating to an isolated worktree"
-     WT=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/idd-worktree.sh" create "$NUMBER" --repo-root "$CWD" 2>/dev/null | tail -1)
+  3) # Another LIVE session holds the tree. Self-escalate into a standalone clone
+     #    (#488; not a linked worktree: Spectra there writes into the main tree) —
+     #    do NOT wait for the holder (idle != done; isolate now). The helper's own
+     #    lines (what it made, the `ci:` line) stay visible on stderr.
+     echo "→ tree held by a live session → escalating to a standalone clone"
+     WT=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" create "$NUMBER" --repo-root "$CWD" | tail -1)
      if [ -n "$WT" ] && [ -d "$WT" ]; then
-       CWD="$WT"   # all later git -C "$CWD" plumbing now routes to the worktree
-       echo "→ working in $CWD (own worktree + branch; merge back at close)"
+       CWD="$WT"   # all later git -C "$CWD" plumbing now routes to the clone
+       echo "→ working in $CWD (a clone of its own, on origin's default branch; its commits reach the main folder through origin)"
      else
-       echo "⚠ worktree escalation failed — proceeding on shared tree (collision risk; review carefully)"
+       echo "⚠ clone escalation failed — proceeding on shared tree (collision risk; review carefully)"
      fi
      ;;
   4) # Lock infra unwritable → FAIL OPEN. The lock is a convenience; the
@@ -207,13 +209,13 @@ esac
 
 > **Asymmetric, never predictive**：first-comer 持 tree（exit 0），later-comer 偵測 live holder（exit 3）自己隔離。Lock 只回答「此 tree 還有別的 live session 嗎？」用 PID liveness 判定，**永不**問「holder 做完了嗎？」（這次 ai_martech incident 的 watcher 證明 process-quiet ≠ session-done）。Stale lock（dead holder）由 helper 在 acquire 時自動 reclaim。
 >
-> **Fail-open 紀律（exit 4 / 其他）**：lock infra 壞掉**不擋工作** —— 留在 main tree + 印 visible warning 繼續。Lock 是便利層，正確性的兜底是 #184 merge-completeness gate（escalated session branch+merge，orphan 由 #184 抓）。
+> **Fail-open 紀律（exit 4 / 其他）**：lock infra 壞掉**不擋工作** —— 留在 main tree + 印 visible warning 繼續。Lock 是便利層，正確性的兜底是 #184 merge-completeness gate。
 >
 > **Release**：lock 在 `idd-close` 釋放（見該 skill）；session 異常結束留下的 stale lock 由下一個 starter 的 acquire 自動 reclaim。
 
 完整契約見 [`references/worktree-isolation.md`](../../references/worktree-isolation.md) § Tree-lock。
 
-> **要寫規格的 issue 不能在 linked worktree 裡做（#480）**：Spectra 在 linked worktree 裡會把檔案寫進主工作樹。上面 exit 3 改用 worktree 之後，Step 0.6 的 preflight 會回 `linked-worktree` 並停下；這時等主工作樹空出來，或改在獨立 clone 裡跑。preflight 在決定要不要寫規格之前就跑，所以之後會宣告 `no behaviour change` 的 issue 在 linked worktree 裡一樣停下（#488 會改用獨立 clone）。
+> **在 clone 裡（#488）**：之後每一步都在 `$CWD` 做，Spectra 的指令先 `cd "$CWD"` 再下（它沒有目錄選項）。clone 從 origin 的預設 branch 開始，主資料夾還沒 push 的 commit 不在裡面。helper 印的 `ci:` 那一行說明本機 CI 設定有沒有帶過去。clone 的內容、`ci` 的條件與結束碼見 [`references/worktree-isolation.md`](../../references/worktree-isolation.md) § Standalone clone。
 
 ### Step 0.5: Resolve PR vs Direct-commit Path
 

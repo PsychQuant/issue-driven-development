@@ -42,6 +42,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   else (a parent directory, a subdirectory, a tracked file, behind a symbolic link) stops with exit 6. Implementation Complete carries a `**Tests**:` line and
   the verify report a `Tests:` line under Scope Check. Prose: `references/project-tests.md`; contract: capability
   `project-test-policy`. The issue's four open questions were answered with the defaults its own text gives.
+- **A second session works in a clone of its own, not in a linked worktree (#488).** When `idd-implement`
+  Step 0.4 found the tree lock held by another live session, it moved into a git linked worktree. Spectra run in a
+  linked worktree writes into the main working tree, so the spec preflight stopped there and the second session
+  could do no issue at all. Step 0.4 now calls the new `scripts/idd-clone.py create <N> --repo-root <dir>`, which
+  makes `.claude/worktrees/clone-<N>` below the main folder the way rest mode makes the directory of an issue
+  (`git clone --reference-if-able <main folder> --dissociate` of origin's URL). The clone starts from what origin
+  has: a commit that exists only in the main folder is not in it, and its own commits reach the main folder through
+  origin. The helper copies the `ci` field of the main folder's untracked `.claude/.idd/local.json` into the
+  clone when that file meets the conditions the CI gate sets for it, and prints one `ci:` line saying what it did;
+  otherwise the gate in the clone answers not-configured as before. In such a clone `idd-verify` Step 5d and
+  `idd-close` Step 4.5 do not write `routing-stats.jsonl` and print one line instead (`idd-clone.py in-clone`
+  tells them). Spectra commands are given from inside the clone. The clone is not removed at close: it may hold
+  commits that were not pushed. `idd-worktree.sh` is unchanged and stays the tool for a worktree a person opens.
 
 - **`/idd-edit --correct --note-label en` writes the visible correction line with an English label (#531).** The
   line under a corrected section had one fixed Chinese label, `_更正於 YYYY-MM-DD：<note>_`, also on issues written
