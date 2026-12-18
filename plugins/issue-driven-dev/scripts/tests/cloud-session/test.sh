@@ -61,7 +61,7 @@ json.dump({"repo": {"id": 1, "full_name": "o/r", "name": "r", "owner": {"login":
                     "private": True, "html_url": "https://github.com/o/r", "permissions": {"admin": True, "push": True, "pull": True}},
            "issues": {"7": {"number": 7, "title": "Fix the login crash!", "state": "open", "body": "## Problem\n\nIt crashes.\n",
                             "repository_url": "https://api.github.com/repos/o/r", "html_url": "https://github.com/o/r/issues/7", "labels": [{"name": "bug"}], "assignees": [],
-                            "user": {"login": "me"}, "created_at": "2026-01-01T00:00:00Z", "milestone": None}},
+                            "user": {"login": "me"}, "author_association": "OWNER", "created_at": "2026-01-01T00:00:00Z", "milestone": None}},
            "comments": {"7": [{"id": 1, "node_id": "IC_1", "html_url": "https://github.com/o/r/issues/7#issuecomment-1",
                                "user": {"login": "me", "type": "User"}, "author_association": "OWNER", "minimized": None,
                                "created_at": "2026-01-02T00:00:00Z", "updated_at": "2026-01-02T00:00:00Z",
@@ -240,6 +240,7 @@ whole_run() { # shell name
   step 'the place first (#478)'; assert_exit "Step 0.4" 0 "$RC"
   step 'PR_POLICY="absent"'; step 'Resolved-tuple notice'
   assert_grep "Step 0.5: pr_policy never, still the PR path" "→ Path: PR (attended) — cloud session" "$OUT"
+  step '>>> cloud-start'; assert_eq "Step 0.5: the checks at the start pass, silently (#778)" "0 " "$RC $OUT"
   step 'EW_JSON='; assert_eq "Step 0.5.1: the existing-work check answers" clear "$(var EW_VERDICT)"
   step 'PR-mode-only preconditions'; assert_exit "Step 0.5: the branch is made" 0 "$RC"; assert_grep "… and printed" "→ Branch: $B" "$OUT"
   assert_eq "… named from the issue title" "$B" "$(git branch --show-current)"
@@ -247,6 +248,7 @@ whole_run() { # shell name
   step 'run_init() {' 'REVIEW_YN=no'; assert_exit "Step 0.7, with the review value lost" 0 "$RC"
   assert_eq "… the run is recorded with review all the same" True "$(field review < .claude/.idd/state/idd-all-run-7.json)"
   step 'VERDICT=$(idd_actionability_verdict'; assert_grep "Phase 2: the gate reads the diagnosis, the labels and the body" "gate #7: VEXIT=0 TIER=Simple" "$OUT"
+  step '>>> cloud-premise'; assert_exit "Phase 2: a Diagnosis without a premise score goes on (#778)" 0 "$RC"
   step 'ISSUE_TITLE='; assert_exit "Step 3b.1" 0 "$RC"
   echo fix >> f.txt; git commit -q -am "fix: the login crash (#7)"; H=$(git rev-parse HEAD)
   step 'P4_TYPE=unknown'; assert_exit "Phase 4: the type guard" 0 "$RC"; refute_grep "… could read the type" "cannot re-read" "$OUT"
@@ -460,7 +462,7 @@ new backtwo; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x 
 git branch idd/7-y; git checkout -q idd/7-y; git commit -q --allow-empty -m y; keep --security no; assert_exit "two branches of #7 and no --branch: exit 2" 2 "$RC"
 for b in main idd/70-x idd/7-none; do keep --branch "$b" --security no; assert_exit "--branch $b: exit 2" 2 "$RC"; done
 echo dirty >> f.txt; keep --branch idd/7-y --security no; assert_exit "pushed" 0 "$RC"; assert_grep "… and uncommitted changes are named" "not committed" "$OUT"
-git commit -q -am z; git remote set-url origin "$W/nowhere"; keep --branch idd/7-y --security no; assert_exit "a push that fails: exit 1" 1 "$RC"; assert_grep "… with the warning" "were not pushed" "$OUT"
+git commit -q -am z; git remote set-url origin "$W/nowhere/o/r.git"; keep --branch idd/7-y --security no; assert_exit "a push that fails: exit 1" 1 "$RC"; assert_grep "… with the warning" "were not pushed" "$OUT"
 OUT="$(bash "$KC" --cwd "$C" --issue 7 --security no 2>&1)"; assert_eq "outside a cloud session: nothing, silently" "0 " "$? $OUT"
 
 new lost; git checkout -q -b idd/7-x; tuple "" attended idd/7-x; step 'PRC_DIR='
@@ -490,6 +492,162 @@ for src in "$ALL" "$PLUGIN/references/spec-wrapper.md"; do
   assert_grep "the spec preflight of ${src##*/}: install-spectra, not an unreadable permission" "→ spec preflight: install-spectra install Spectra" "$out"
 done
 assert_eq "the spec preflight was not refused" "" "$(refused)"
+
+# ── #778: what a cloud run checks before it posts or pushes (the rules of the former idd-online) ──────────────────
+echo "cloud-session: checks before a post or a push (#778)"
+. "$LIB/cloud-session.sh"
+U=/Users; HM=/home; TP=/tmp; A=ghp_; KP=sk-; AT=@   # built here, so that this file holds none of them literally
+# spec-example: cloud-session-runtime / what the mechanical privacy line prints
+says() { printf '%s\n' "$1" > "$W/text"; if idd_cloud_privacy_scan "$W/text" > /dev/null; then echo none; else echo hit; fi; }
+assert_eq "a home path" hit "$(says "see $U/someone/notes.md")"
+assert_eq "a Linux home path" hit "$(says "in $HM/someone/x")"
+assert_eq "a temporary folder" hit "$(says "log in $TP/run.log")"
+assert_eq "a GitHub token" hit "$(says "${A}abcdef123456")"
+assert_eq "an API key" hit "$(says "${KP}ant-api03-abcdef")"
+assert_eq "a bearer value" hit "$(says 'Authorization: Bearer abc123')"
+assert_eq "a URL with a password" hit "$(says "https://user:secret${AT}host.example/x")"
+assert_eq "an email address" hit "$(says "write to someone${AT}example.org")"
+assert_eq "a placeholder path" none "$(says "the path $U/<name>/ is not allowed")"
+assert_eq "a repository path and an issue" none "$(says 'scripts/verify-gate.py in PsychQuant/issue-driven-development, Refs #752')"
+assert_eq "an ordinary URL" none "$(says 'https://github.com/o/r/issues/1#issuecomment-2')"
+assert_eq "a file that cannot be read is a doubt" hit "$(idd_cloud_privacy_scan "$W/none" > /dev/null && echo none || echo hit)"
+grep -F 'IDD_CLOUD_PRIVACY_RE=' "$LIB/cloud-session.sh" > "$W/text"
+assert_eq "the helper's own text does not set it off" none "$(idd_cloud_privacy_scan "$W/text" > /dev/null && echo none || echo hit)"
+
+# spec-example: cloud-session-runtime / what the commit check reads
+R="$W/doubts"; git_fixture_init "$R" -b main; g() { git -C "$R" "$@"; }
+g commit -q --allow-empty -m base; BASE=$(g rev-parse HEAD)
+doubts() { idd_cloud_commit_doubts "$R" "$BASE" HEAD > "$W/d"; echo $?; }
+echo plain > "$R/p"; g add p; g commit -q -m "feat: plain (#7)"
+assert_eq "a plain commit: no doubt" 0 "$(doubts)"
+assert_output_grep "… the identities are listed" 'identity: t <t@example.test>' "$W/d"
+echo "see $U/someone/notes" > "$R/a"; g add a; g commit -q -m one; g rm -q a; g commit -q -m two
+assert_eq "what a later commit removed is a doubt" 1 "$(doubts)"
+assert_output_grep "… named" "doubt: privacy line: +see $U/someone/notes" "$W/d"
+BASE=$(g rev-parse HEAD)
+g checkout -q -b side; echo x > "$R/s"; g add s; g commit -q -m side; g checkout -q main
+g merge -q --no-ff --no-commit side > /dev/null 2>&1; echo "only in the merge $HM/x" > "$R/m"; g add m; g commit -q -m merge
+assert_eq "what only a merge commit adds is a doubt" 1 "$(doubts)"; assert_output_grep "… named" "+only in the merge $HM/x" "$W/d"
+BASE=$(g rev-parse HEAD); g commit -q --allow-empty -m "fix: y (#7)" -m "- notes in $HM/someone"
+assert_eq "a message line that starts with a dash is read" 1 "$(doubts)"
+BASE=$(g rev-parse HEAD); printf 'a\000b' > "$R/bin"; g add bin; g commit -q -m binary
+assert_eq "a binary file is a doubt" 1 "$(doubts)"
+assert_output_grep "… whose content is not shown" 'doubt: content not shown, open it in that commit: Binary files /dev/null and b/bin differ' "$W/d"
+BASE=$(g rev-parse HEAD); printf '*.txt diff=hide\n' > "$R/.gitattributes"; g config diff.hide.textconv 'sh -c :'
+echo "$U/hidden" > "$R/h.txt"; g add .gitattributes h.txt; g commit -q -m attrs
+assert_eq "a diff driver of the repository does not hide a line" 1 "$(doubts)"
+BASE=$(g rev-parse HEAD); mkdir -p "$R/.github/workflows"; echo 'on: push' > "$R/.github/workflows/x.yml"; g add .github; g commit -q -m ci
+assert_eq "a change below .github/ is a doubt" 1 "$(doubts)"
+assert_output_grep "… named" 'doubt: runs in CI once pushed: .github/workflows/x.yml' "$W/d"
+BASE=$(g rev-parse HEAD); GIT_AUTHOR_EMAIL="someone${AT}example.org" g commit -q --allow-empty -m other
+assert_eq "an author who is not this session's identity is a doubt" 1 "$(doubts)"
+assert_output_grep "… named" "doubt: identity of someone else: t <someone${AT}example.org>" "$W/d"
+BASE=$(g rev-parse HEAD); GIT_AUTHOR_EMAIL="1+bot${AT}users.noreply.github.com" g commit -q --allow-empty -m tool
+assert_eq "a noreply address is not" 0 "$(doubts)"
+
+# spec-example: cloud-session-runtime / where a push may go
+R2="$W/origins"; git_fixture_init "$R2" -b main
+oc() { git -C "$R2" remote remove origin 2>/dev/null; git -C "$R2" remote add origin "$1"; [ -z "$2" ] || git -C "$R2" remote set-url --push origin "$2"
+  if idd_cloud_origin_check "$R2" o/r > "$W/oc"; then echo ok; else echo stop; fi; }
+while IFS='|' read -r url push want; do
+  assert_eq "origin '$url' push '$push' → $want" "$want" "$(oc "$url" "$push")"
+done <<ROWS
+https://github.com/o/r.git||ok
+https://github.com/O/R/||ok
+git${AT}github.com:o/r.git||ok
+http://local_proxy${AT}127.0.0.1:43210/git/o/r||ok
+http://localhost/git/o/r||ok
+/srv/x/o/r.git||ok
+file:///srv/x/o/r.git||ok
+https://gitlab.com/o/r||stop
+https://github.com.example/o/r||stop
+https://github.com/o/other||stop
+https://github.com/o/r|https://elsewhere.example/o/r|stop
+https://github.com/o/r|/srv/x/o/other.git|stop
+:o/r||stop
+o/r||stop
+ROWS
+oc "https://user:secret${AT}elsewhere.example/o/r" "" > /dev/null; refute_grep "the reason never prints a credential of the URL" secret "$(cat "$W/oc")"
+git -C "$R2" config url.https://elsewhere.example/.insteadOf https://github.com/
+assert_eq "a URL that git rewrites is judged as git will use it" stop "$(oc https://github.com/o/r.git "")"
+
+# spec-example: cloud-session-runtime / a doubt in the commits withholds the push
+echo "cloud-session: the push of a cloud run (#778)"
+new doubt; git checkout -q -b idd/7-x; echo "$U/someone/x" > n.txt; git add n.txt; git commit -q -m "fix: x (#7)"
+keep --branch idd/7-x --security no; assert_eq "a privacy doubt in a commit: not pushed, exit 3" "3 none 0" "$RC $(keptrow)"
+assert_grep "… with the line of doubt" "doubt: privacy line: +$U/someone/x" "$OUT"
+keep --branch idd/7-x --security unverified; assert_eq "… and it stays withheld" "3 none 0" "$RC $(keptrow)"
+p5; assert_eq "Phase 5's push honours it" "1 none 0" "$RC $(keptrow)"
+keep --branch idd/7-x --security no --person-approved yes
+assert_eq "the person said the commits may be published: pushed" "0 kept 0" "$RC $(keptrow)"
+p5; assert_eq "… and Phase 5 then opens the pull request without asking again" "0 kept 1" "$RC $(keptrow)"
+echo "$U/other/y" >> n.txt; git commit -q -am "fix: more (#7)"; p5
+assert_eq "a later commit with a doubt is withheld again" "1 other 1" "$RC $(keptrow)"
+new localcheck; git checkout -q -b idd/7-x; echo "$U/someone/x" > n.txt; git add n.txt; git commit -q -m "fix: x (#7)"
+OUT="$(bash "$KC" --cwd "$C" --issue 7 --check yes --branch idd/7-x --repo o/r 2>&1)"
+assert_eq "locally the check reads no commit, as before" "0 " "$? $OUT"
+new elsewhere; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x (#7)"; git remote set-url origin "$W/elsewhere/x/y.git"
+keep --branch idd/7-x --security no --repo o/r; assert_eq "origin names another repository: not pushed, exit 3" 3 "$RC"; assert_grep "… saying so" "another repository" "$OUT"
+p5; assert_exit "… nor by Phase 5" 1 "$RC"
+new tags; git config push.followTags true; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x (#7)"; git tag -a -m t t1
+keep --branch idd/7-x --security no
+assert_eq "push.followTags set: the branch is pushed, the tag is not" "0 kept 0 " "$RC $(keptrow) $(git -C "$O" tag -l)"
+git commit -q --allow-empty -m "fix: y (#7)"; git tag -a -m t t2; p5
+assert_eq "… nor by Phase 5's push" "0 kept 1 " "$RC $(keptrow) $(git -C "$O" tag -l)"
+assert_eq "Phase 5 pushes the branch without tags and submodules" 1 \
+  "$(grep -cF 'git -C "$CWD" push --no-follow-tags --recurse-submodules=no -u origin "$BRANCH"' "$ALL")"
+
+# spec-example: cloud-session-runtime / what a cloud run checks at the start
+echo "cloud-session: the start of a cloud run (#778)"
+startcase() { # attended|unattended [value of CLAUDE_CODE_REMOTE] → runs the block
+  tuple PR "$1" ""; step '>>> cloud-start' "export CLAUDE_CODE_REMOTE=${2-true}"; }
+outside() { python3 -I - "$CLOUD_GH/state.json" "$1" <<'PYX'
+import json, sys
+d = json.load(open(sys.argv[1]))
+c = dict(d["comments"]["7"][0], id=9, user={"login": "a-bot", "type": "Bot"}, author_association=sys.argv[2])
+d["comments"]["7"].append(c); json.dump(d, open(sys.argv[1], "w"))
+PYX
+}
+new start1; startcase unattended; assert_exit "issue and comments by members, push access, origin on GitHub: goes on" 0 "$RC"
+outside NONE; startcase unattended; assert_exit "a comment by an outsider, unattended: stops" 1 "$RC"; assert_grep "… naming the login" "a-bot" "$OUT"
+startcase attended; assert_exit "… attended: goes on" 0 "$RC"; assert_grep "… saying that every text is shown first" "show-first" "$OUT"
+startcase unattended ""; assert_eq "… locally: nothing, as before" "0 " "$RC $OUT"
+new start2; echo repos/o/r/issues/7/comments > "$CLOUD_GH/fail"; startcase unattended; rm "$CLOUD_GH/fail"
+assert_exit "authors that cannot be read count as outside" 1 "$RC"
+new start3; python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["repo"]["permissions"]["push"]=False; json.dump(d, open(p,"w"))' "$CLOUD_GH/state.json"
+startcase attended; assert_exit "no push access: stops" 1 "$RC"; assert_grep "… saying why" "cannot push" "$OUT"
+new start4; git remote set-url --push origin "$W/elsewhere/x/y.git"; startcase attended; assert_exit "a push URL to another repository: stops" 1 "$RC"
+
+# spec-example: cloud-session-runtime / a doubtful premise stops a cloud run after the diagnosis
+echo "cloud-session: the premise (#778)"
+premise() { # score|none [interaction] [value of CLAUDE_CODE_REMOTE] → runs the block on a Diagnosis that gives that score
+  DIAG_WAS="$DIAG"; [ "$1" = none ] || DIAG="$DIAG\n### Premise\n- **Premise**: $1 — because\n"
+  new "premise$1${3-c}"; DIAG="$DIAG_WAS"; tuple PR "${2:-unattended}" idd/7-x; step '>>> cloud-premise' "export CLAUDE_CODE_REMOTE=${3-true}"; }
+premise 2; assert_exit "premise 2 of 6: goes on" 0 "$RC"
+premise 4; assert_exit "premise 4 of 6: stops at diagnosed" 1 "$RC"; assert_grep "… saying so" "stop at diagnosed" "$OUT"
+premise none; assert_exit "no premise score: goes on" 0 "$RC"; assert_grep "… saying so" "no readable premise" "$OUT"
+premise 5 unattended ""; assert_eq "… locally: nothing, as before" "0 " "$RC $OUT"
+new premisefail; echo repos/o/r/issues/7/comments > "$CLOUD_GH/fail"; tuple PR unattended idd/7-x
+step '>>> cloud-premise' 'export CLAUDE_CODE_REMOTE=true'; rm "$CLOUD_GH/fail"
+assert_exit "comments that cannot be read: stops" 1 "$RC"
+
+# spec-example: cloud-session-runtime / when the texts are shown first
+sed -n '/^\*\*雲端 session 的先看清單/,/^\*\*不在清單上/p' "$ALL" | grep -E '^[0-9]+\. ' > "$W/list"
+assert_eq "the list says it is closed at seven" 1 "$(grep -c '這是封閉列舉，只有這七項' "$ALL")"
+assert_eq "it has seven rows" 7 "$(grep -c . "$W/list")"
+n=0
+while IFS= read -r words; do
+  n=$((n + 1)); assert_eq "row $n is about: $words" "$n" "$(grep -F -- "$words" "$W/list" | head -1 | cut -d. -f1)"
+done <<'ROWS'
+使用者說過要先看
+隱私檢查有疑慮
+不是 OWNER、MEMBER、COLLABORATOR
+`no behaviour change`
+`.github/`
+`pr-check` 回 `ask`
+執行環境自己的規則
+ROWS
+assert_eq "every row says what it holds back" 7 "$(grep -c '擋' "$W/list")"
 
 # ── text ────────────────────────────────────────────────────────────────────
 # spec-example: cloud-session-runtime / the skills and the reference agree

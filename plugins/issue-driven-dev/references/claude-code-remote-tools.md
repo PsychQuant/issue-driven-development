@@ -88,8 +88,8 @@ changes, so one more GET; `edit` refuses a pull request. A login GitHub does not
 - **Without ralph-loop** a `(PR, unattended)` run removes the branch it made and stops; it does not degrade to
   direct-commit.
 - **However it ends before Phase 5**, the run keeps its commits with one step, `scripts/keep-commits.sh`: it pushes the
-  branch, without a pull request, unless a finding is a security finding: the commits may hold a secret, so a person
-  looks first. The line it prints goes into the report. A branch withheld that way is remembered in the clone and no later
+  branch, without a pull request, unless a finding is a security finding or the commit check of #778 has a doubt: the
+  commits may hold a secret, so a person looks first. The line it prints goes into the report. A branch withheld that way is remembered in the clone and no later
   push publishes it, until the person says that it may be published. A complete clean verify of the present commit clears
   it too, but a cloud verify is Claude-only and does not count as complete.
 - **Without a local CI command the remote CI decides.** A new container has no `.claude/.idd/local.json`, so
@@ -99,8 +99,11 @@ changes, so one more GET; `edit` refuses a pull request. A login GitHub does not
   preflight where `spectra` is missing, with the contract's message: after the diagnosis, before anything is
   implemented. Step 0.35 warns about it at the start. The desktop app that installs the command exists for macOS and Windows, so a Linux container does not
   have it unless your setup script provides it. Spectra's npm package (`@kaochenlong/spxa`) runs on Linux and names the
-  command `spxa`, which IDD does not call; nobody has tried it under the name `spectra` with this plugin. A clone you
-  cannot write to needs no Spectra.
+  command `spxa`, which IDD calls when `spectra` is absent (#742): an attended run offers to install it once, and the
+  setup script below can install it ahead (Node.js 22.14 or newer). A clone you cannot write to needs no Spectra.
+- **What it checks before it posts or pushes (#778).** The show-first list, the privacy check of every text and the
+  checks of every push (origin, the commits, no tag) are in `skills/idd-all/SKILL.md`, section 〈雲端 session：先看清單〉;
+  the mechanical parts are `scripts/lib/cloud-session.sh` and `scripts/keep-commits.sh`.
 
 ### What a cloud run calls on GitHub, in order
 
@@ -109,16 +112,16 @@ changes, so one more GET; `edit` refuses a pull request. A login GitHub does not
 | 0.1 | `rest-queue.py args` | no GitHub call; refuses rest mode and `--in-chain` |
 | 0.3 | `gh auth status`, then `gh api user` | REST after the first fails |
 | 0.4 | issue state; `close-stage.py place` | `GET issues/N`; none |
-| 0.5 | none: the cloud rule comes before the fork and permission probes | — |
+| 0.5 | the cloud rule comes before the fork and permission probes; then `cloud-start` (#778): push access, origin, the authors | `GET repos/R`, `git remote get-url`, `GET issues/N`, `GET issues/N/comments` |
 | 0.5.1 | `check-existing-work.sh`; `close-stage.py reset` | `gh-rest.sh pr-list`, `repo-view`, `issue-view`, `GET issues/N/events`; none |
 | 0.5 branch | default branch, issue title | `GET repos/R`, `GET issues/N` |
 | 0.6 | default branch, only when it unwinds | `GET repos/R` |
 | 0.7 | default branch; `close-stage.py init` | `GET repos/R`; none |
-| 2 | sub-skill; actionability gate | mapping above; `GET issues/N/comments`, `GET issues/N` |
+| 2 | sub-skill; actionability gate; `cloud-premise` (#778) | mapping above; `GET issues/N/comments`, `GET issues/N`; `GET issues/N/comments` |
 | 3 | sub-skill; spec preflight, issue text, spec close-out | mapping above; `gh-rest.sh repo-view`, `GET issues/N`, `GET repos/R` |
 | 4 | type guard; `idd-verify`; `close-stage.py gate`, `next` | `GET issues/N/comments`; mapping above; `GET user`, `GET issues/N/comments` (whether the report is hidden is its `minimized` field); none |
 | 4.5 | repository facts; `idd-ci-gate.sh`; the record | `GET repos/R`; none; `gh-egress.sh comment` |
-| any stop before 5 pushes | `keep-commits.sh` | no GitHub call; `git push` of the branch |
+| any stop before 5 pushes | `keep-commits.sh` | no GitHub call; `git ls-remote` and `git fetch` of the default branch, the commit check (#778), `git push` of the branch |
 | 5 | type guard, default branch; `git push`; `rest-review`, `gate`, `next`, `pr-check`; the pull request | `GET issues/N/comments`, `GET repos/R`; git; as in 4, `pr-check` uses git only; `GET user`, `GET pulls?head=`, `POST pulls` or `PATCH pulls/P` |
 | 5c | not entered; `run`, `confirm-close`, `delete-branch` refuse | none |
 | 6 | deferred records | `GET issues/N`, `GET issues/N/comments` |
@@ -172,4 +175,6 @@ python3 -m pip install markdown-it-py==4.0.0 linkify-it-py==2.0.3 uc-micro-py==2
 ```
 
 All four marketplaces are needed: `issue-driven-dev` declares superpowers, parallel-ai-agents and codex-pro as
-dependencies and does not load without them.
+dependencies and does not load without them. When the spec stage should run without anyone there to agree to the install,
+add Spectra's command too (`npm install -g @kaochenlong/spxa@latest`; installing it accepts Spectra's licence). This is
+the plugin a cloud session uses: there is no separate cloud skill to save or upload to the account.

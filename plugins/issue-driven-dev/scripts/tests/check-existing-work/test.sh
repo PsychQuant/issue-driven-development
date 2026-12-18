@@ -86,6 +86,9 @@ assert_eq "declared line → E1" "['E1']" "$(kinds "$OUT" 258)"
 assert_eq "declared foreign PR → blocked" "blocked" "$(verdict "$OUT" 258)"
 assert_eq "only mentioned → E2" "['E2']" "$(kinds "$OUT" 265)"
 assert_eq "only mentioned → not blocked (clear)" "clear" "$(verdict "$OUT" 265)"
+# spec-example: idd-pr-hitl-modes / the existing-work check prints no text of a pull request
+refute_grep "the answer quotes no word of a pull request's body (#778)" "tabs reads every tab twice" "$OUT"
+refute_grep "… not even of a declaring one" "Refs #258" "$OUT"
 
 # ── 2. fenced declaration, cross-repo form, older than the issue ────────────
 reset_fx; issue 42 OPEN $ISSUE_T; issue 7 OPEN $ISSUE_T; issue 50 OPEN $ISSUE_T

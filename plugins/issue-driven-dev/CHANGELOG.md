@@ -53,6 +53,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Cloud sessions run `/idd-all` itself; `idd-online` is folded into it (#778).** `docs/idd-online/SKILL.md` (#752),
+  the separately saved cloud version, its suite `idd-online-doc` and its capability are removed. Its rules now live in
+  `/idd-all`, for cloud sessions only: the outward steps are taken without asking unless one of a closed list of seven
+  show-first conditions holds (a person who said so, a privacy doubt, an author outside OWNER/MEMBER/COLLABORATOR, a
+  `no behaviour change` declared over a skill or script, a change below `.github/`, `pr-check` answering `ask`, the
+  environment's own rule), in which case an attended run shows the whole text first and an unattended run does not
+  take the step and reports it. Every text gets a sentence-by-sentence reading and a `grep` that needs nothing
+  installed (`idd_cloud_privacy_scan` in `scripts/lib/cloud-session.sh`). A new Step 0.5 block stops a cloud run
+  without push access, with an origin that goes elsewhere, or, unattended, with a comment by an outsider or a bot; a
+  new Phase 2 block stops it at diagnosed when the premise score is 4 or more. Follow-up issues are shown before they
+  are opened (unattended: listed, not opened), and the report lists every outward action with how to undo it. Every
+  cloud push (Phase 5, and `keep-commits.sh` after an early stop) first checks origin's URLs and reads every commit the
+  branch adds, merge commits included, for a privacy line, a binary file, a submodule, an LFS pointer, a path below
+  `.github/` and an identity that is not the session's; a doubt withholds the branch until the person approves.
+  **Note for unattended cloud runs**: an issue with a bot comment now stops at the start, and a repository whose
+  commits hold paths like the temporary folder in tests withholds the push until a person looks.
+  **Local runs**: one change, judged just as right there: Phase 5's push now passes `--no-follow-tags
+  --recurse-submodules=no`, so a clone with `push.followTags` or `push.recurseSubmodules` set pushes the branch alone.
+  Everything else is cloud-only. The cloud setup script installs the plugin from the marketplace (and, when wanted,
+  Spectra's `spxa`); the plugin "idd-online" uploaded to the account can be removed once this is released. Not moved:
+  #776's sixth, blind reviewer on a second model (a change to `idd-verify`'s cloud engine), its fix-until-zero default
+  (`/idd-all` has stop modes; a cloud run counts Blocking only, as with `--review`), and its rule of not replacing
+  `## Current Status` when another heading follows it (`current_status_splice.py` is shared with local runs).
+
 - **A cloud run of `/idd-all` keeps its commits however it ends (#416).** A new cloud container has no local CI command, so
   the CI gate answered "not configured" and an unattended run ended without a push. In a cloud session that answer now
   means that the remote CI decides. Every other end before Phase 5 goes through one step, `scripts/keep-commits.sh`,
