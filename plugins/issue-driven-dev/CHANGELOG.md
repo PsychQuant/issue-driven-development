@@ -81,6 +81,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`/idd-edit` has a regression test for text with backslash sequences (#330).** The two lines the issue named
+  (`echo "$VAR" > file` in `skills/idd-edit/SKILL.md`, which under zsh turned `\nu` into a line feed, `\tau` into a
+  tab, `\equiv` into ESC and dropped everything after `\cdot`) were removed with #351; the steps hand the text to
+  the Python helper as an argument or a file. `edit-run` now runs the skill's own blocks under zsh and bash with a
+  text that holds `\nu`, `\tau`, `\equiv`, `\cdot` and a doubled backslash, given once with `--body` and once with
+  `--body-file`, for `--append`, `--correct`, `--replace --section` and `--replace --scope whole-comment`, and
+  compares the bytes that reach the stored body with the input. A control row sends the same text through zsh's
+  `echo` and expects the comparison to report a difference. No production file changed.
+
 - **The `edit-run` suite passes under macOS's default temporary directory (#794).** With `TMPDIR` in
   `/var/folders/…` the suite had 172 failing checks. The cause was the suite, not the helper: since #452 its work
   directory sat under the caller's `TMPDIR`, while the suite runs the helper with a `TMPDIR` of its own under

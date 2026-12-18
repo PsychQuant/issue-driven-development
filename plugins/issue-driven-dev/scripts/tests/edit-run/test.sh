@@ -913,6 +913,29 @@ confirmed() {
   done
   step "$sh" "$l-f" finish "RUN=$r"
 }
+# The text of #330: LaTeX macros whose first two characters are an escape that zsh's echo reads (\n \t \e \c \b
+# \a \f \v \r), and a doubled backslash.
+LATEX='$\Sigma_\nu \equiv \tau \cdot \beta$, \alpha \forall \vee \rho \chi \\ end'
+# holds_latex <record> — "same" when the stored body holds $LATEX byte for byte and no control character but LF
+holds_latex() {
+  python3 - "$FAKE_GH_STORE/$1" "$LATEX" <<'PYL'
+import json, sys
+body = json.load(open(sys.argv[1], encoding="utf-8"))["body"].encode("utf-8")
+want = sys.argv[2].encode("utf-8")
+control = sorted({b for b in body if b < 0x20 and b != 0x0A})
+if want in body and not control:
+    print("same")
+else:
+    print("differs: text present=%s, control bytes=%s" % (want in body, control))
+PYL
+}
+# Control: the same text sent through zsh's echo is reported as different, so the rows below can fail.
+if command -v zsh >/dev/null 2>&1; then
+  mkrec comment-echoed.json kiki830621 MEMBER "$(zsh -f -c 'echo "$1"' _ "$LATEX")"
+  assert_grep "control: text that went through zsh's echo is not the input" "differs" "$(holds_latex comment-echoed.json)"
+fi
+mkrec comment-printed.json kiki830621 MEMBER "$(printf '%s' "$LATEX")"
+assert_eq "control: text that went through printf %s is the input" "same" "$(holds_latex comment-printed.json)"
 SHELLS="bash"; command -v zsh >/dev/null 2>&1 && SHELLS="zsh bash"
 [ -n "${CI:-}" ] && ! command -v zsh >/dev/null 2>&1 && fail "zsh is installed on CI" "the agent's Bash tool runs zsh"
 n=300
@@ -946,6 +969,32 @@ for SH in $SHELLS; do
   confirmed "$SH" "b$n" "comment:$a comment:$b" "comment:$a comment:$b --append --body-file '~/more.md' --reason r"
   assert_eq "$SH: a batch of two, body file as ~/… — exits 0 00 0" "0 00 0" "$START_RC $APPLY_RCS $RC"
   assert_output_grep "$SH: the batch report counts two edits" "edited: 2 / refused: 0" "$WORK/b$n-f.out"
+
+  echo "B. $SH: backslash sequences reach GitHub byte for byte (#330)"
+  # zsh's echo reads \n, \t, \e and \c in its argument: `echo "$BODY" > file` once turned \nu into a line feed
+  # and u, \tau into a tab, \equiv into ESC, and dropped everything after \cdot. The blocks hand the text to the
+  # helper as an argument or a file and never through echo; these rows fail if a step does again. The comparison
+  # is made in Python on the stored bytes, not through a shell.
+  printf '%s\n' "$LATEX" >"$WORK/latex.md"
+  for how in body file; do
+    if [ "$how" = body ]; then src="--body '$LATEX'"; else src="--body-file '$WORK/latex.md'"; fi
+    n=$((n + 1)); mkrec "comment-$n.json" kiki830621 MEMBER "first"
+    confirmed "$SH" "b$n" "comment:$n" "comment:$n --append $src --reason r"
+    assert_eq "$SH: --append, text given as $how — start, apply and finish exit 0" "0 0 0" "$START_RC $APPLY_RCS $RC"
+    assert_eq "$SH: --append, $how — the stored text is the input, byte for byte" "same" "$(holds_latex "comment-$n.json")"
+    n=$((n + 1)); mkrec "comment-$n.json" kiki830621 MEMBER "$SECTION_BODY"
+    confirmed "$SH" "b$n" "comment:$n" "comment:$n --correct --section '## Notes' $src"
+    assert_eq "$SH: --correct, text given as $how — start, apply and finish exit 0" "0 0 0" "$START_RC $APPLY_RCS $RC"
+    assert_eq "$SH: --correct, $how — the stored text is the input, byte for byte" "same" "$(holds_latex "comment-$n.json")"
+    n=$((n + 1)); mkrec "comment-$n.json" kiki830621 MEMBER "$SECTION_BODY"
+    confirmed "$SH" "b$n" "comment:$n" "comment:$n --replace --section '## Notes' $src --reason r"
+    assert_eq "$SH: --replace --section, text given as $how — exits 0 0 0" "0 0 0" "$START_RC $APPLY_RCS $RC"
+    assert_eq "$SH: --replace --section, $how — the stored text is the input, byte for byte" "same" "$(holds_latex "comment-$n.json")"
+    n=$((n + 1)); mkrec "comment-$n.json" kiki830621 MEMBER "old whole"
+    confirmed "$SH" "b$n" "comment:$n" "comment:$n --replace --scope whole-comment $src --reason r"
+    assert_eq "$SH: --replace whole, text given as $how — exits 0 0 0" "0 0 0" "$START_RC $APPLY_RCS $RC"
+    assert_eq "$SH: --replace whole, $how — the stored text is the input, byte for byte" "same" "$(holds_latex "comment-$n.json")"
+  done
 
   echo "B. $SH: declined, refused, half a batch, PICK"
   n=$((n + 1)); mkrec "comment-$n.json" kiki830621 MEMBER "$SECTION_BODY"
