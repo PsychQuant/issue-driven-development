@@ -543,6 +543,46 @@ for rc in 1 2 3 4 7; do
   stop_case "local CI gate exits $rc" "guardrail 2 (CI)"
   assert_eq "local CI gate exits $rc: the remote checks are not read" "0" "$(calls_with '"pr", "checks"')"
 done
+# spec-example: local-ci-gate / The close stage accepts the gate's stored pass for the same commit and command (#659)
+stored_ci() { # commit result command-hash [ended-utc] → the file the gate leaves beside the run state; the gate now runs the command whose hash is aaa…
+  python3 -c '
+import json, sys, time
+path, commit, result, digest, ended = sys.argv[1:6]
+ended = ended or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+json.dump({"commit": commit, "command_sha256": digest, "result": result, "started_utc": ended, "ended_utc": ended}, open(path, "w"))
+' "$C/.claude/.idd/state/idd-ci-gate-$SHA.json" "$1" "$2" "$3" "${4:-}"
+  echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa > "$S/gh/ci-gate.hash"
+}
+gate_runs() { calls_with '"ci-gate", "run"'; }
+pr_scenario ci-stored-pass; ci_gate 1; stored_ci "$SHA" pass aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; run_stage
+merged_case "a stored pass for this commit and command"
+assert_eq "stored pass: the gate is not run again" "0" "$(gate_runs)"
+assert_eq "stored pass: the gate is asked what it would run now" "1" "$(calls_with '"ci-gate", "status", "--cwd"')"
+assert_eq "stored pass: the remote checks are read once, as after a local pass" "1" "$(calls_with '"pr", "checks"')"
+pr_scenario ci-stored-other-commit; ci_gate 0; stored_ci 0000000000000000000000000000000000000000 pass aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; run_stage
+merged_case "a stored pass that names another commit"; assert_eq "another commit: the gate runs" "1" "$(gate_runs)"
+pr_scenario ci-stored-other-command; ci_gate 0; stored_ci "$SHA" pass bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb; run_stage
+merged_case "a stored pass of another command"; assert_eq "another command: the gate runs" "1" "$(gate_runs)"
+pr_scenario ci-stored-fail; ci_gate 0; stored_ci "$SHA" fail aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; run_stage
+merged_case "a stored fail, and the gate now passes"; assert_eq "stored fail: the gate runs" "1" "$(gate_runs)"
+pr_scenario ci-stored-fail-still; ci_gate 1; stored_ci "$SHA" fail aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; run_stage
+stop_case "a stored fail, and the gate fails again" "guardrail 2 (CI)"
+pr_scenario ci-stored-old; ci_gate 0; stored_ci "$SHA" pass aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 2020-01-01T00:00:00Z; run_stage
+merged_case "a stored pass from before this run began"; assert_eq "from before the run: the gate runs" "1" "$(gate_runs)"
+pr_scenario ci-stored-future; ci_gate 0; stored_ci "$SHA" pass aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 2999-01-01T00:00:00Z; run_stage
+merged_case "a stored pass dated in the future"; assert_eq "future date: the gate runs" "1" "$(gate_runs)"
+pr_scenario ci-stored-unparsable; ci_gate 0; stored_ci "$SHA" pass aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; echo '{not json' > "$C/.claude/.idd/state/idd-ci-gate-$SHA.json"; run_stage
+merged_case "a stored result that does not parse"; assert_eq "unparsable: the gate runs" "1" "$(gate_runs)"
+pr_scenario ci-stored-link; ci_gate 0; stored_ci "$SHA" pass aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; mv "$C/.claude/.idd/state/idd-ci-gate-$SHA.json" "$S/elsewhere.json"; ln -s "$S/elsewhere.json" "$C/.claude/.idd/state/idd-ci-gate-$SHA.json"; run_stage
+merged_case "a stored result behind a link"; assert_eq "link: the gate runs" "1" "$(gate_runs)"
+pr_scenario ci-stored-status-3; ci_gate 3; stored_ci "$SHA" pass aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; echo 3 > "$S/gh/ci-gate-status.rc"; run_stage
+stop_case "a stored pass, but no command is configured now" "guardrail 2 (CI)"; assert_eq "no command now: the gate runs and decides" "1" "$(gate_runs)"
+pr_scenario ci-stored-remote-now; ci_gate 10; stored_ci "$SHA" pass aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; echo 10 > "$S/gh/ci-gate-status.rc"; run_stage
+merged_case "a stored pass, but the mode is remote now"; assert_eq "remote now: the gate is run, and the remote checks decide" "1" "$(gate_runs)"
+pr_scenario ci-stored-nohash; ci_gate 0; stored_ci "$SHA" pass aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; rm "$S/gh/ci-gate.hash"; run_stage
+merged_case "status prints no hash"; assert_eq "no hash from status: the gate runs" "1" "$(gate_runs)"
+pr_scenario ci-stored-list; ci_gate 0; stored_ci "$SHA" pass aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; echo '["pass"]' > "$C/.claude/.idd/state/idd-ci-gate-$SHA.json"; run_stage
+merged_case "a stored result that is not an object"; assert_eq "not an object: the gate runs" "1" "$(gate_runs)"
 pr_scenario ci-remote-fail; ci_gate 10; echo '[{"name": "test", "bucket": "fail", "event": "pull_request"}]' > "$S/gh/checks-1.json"; run_stage
 stop_case "remote mode: a failed check" "failed: test"
 pr_scenario edited-report; python3 - "$S/gh/comments.json" <<'EOF'
@@ -625,6 +665,11 @@ assert_eq "direct: the remote has the verified commit" "$SHA" "$(git -C "$S/o/r.
 assert_eq "direct: the CI gate ran on the verified commit" "1" "$(calls_with "\"ci-gate\", \"run\", \"--commit\", \"$SHA\"")"
 direct_scenario dci-pass; echo 0 > "$S/gh/ci-gate.rc"; run_stage
 assert_eq "direct: local CI passes: pushed" "pushed" "$(printf '%s' "$OUT" | field status)"
+direct_scenario dci-stored-pass; echo 1 > "$S/gh/ci-gate.rc"; stored_ci "$SHA" pass aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; run_stage
+assert_eq "direct: a stored pass for this commit and command: pushed" "pushed" "$(printf '%s' "$OUT" | field status)"
+assert_eq "direct: stored pass: the gate is not run again" "0" "$(calls_with '"ci-gate", "run"')"
+direct_scenario dci-stored-other; echo 1 > "$S/gh/ci-gate.rc"; stored_ci "$SHA" pass bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb; run_stage
+assert_eq "direct: a stored pass of another command: the gate runs and stops the push" "stopped" "$(printf '%s' "$OUT" | field status)"
 for rc in 1 2 3 4 7; do
   direct_scenario "dci-$rc"; BASE=$(git -C "$S/o/r.git" rev-parse main); echo "$rc" > "$S/gh/ci-gate.rc"; run_stage
   assert_eq "direct: local CI gate exits $rc: stopped" "stopped" "$(printf '%s' "$OUT" | field status)"

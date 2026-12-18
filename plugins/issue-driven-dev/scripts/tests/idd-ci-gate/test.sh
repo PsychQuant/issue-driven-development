@@ -299,6 +299,28 @@ subco; cfg '{"ci":{"command":"true"}}'; status; expect "status: submodule checko
 OUT=$(bash "$GATE" status --commit "$SHA" --cwd "$R" 2>"$W/err"); RC=$?; expect "status takes no --commit" 4 error
 OUT=$(bash "$GATE" nonsense --cwd "$R" 2>"$W/err"); RC=$?; expect "unknown subcommand" 4 error
 
+# spec-example: local-ci-gate / The gate stores its result beside the run state (#659)
+stored() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2],""))' "$R/.claude/.idd/state/idd-ci-gate-$SHA.json" "$1" 2>/dev/null; }
+repo; cfg '{"ci":{"command":"true"}}'; mkdir -p "$R/.claude/.idd/state"; run; expect "stored: pass" 0 pass
+[ "$(stored result)" = pass ] && [ "$(stored commit)" = "$SHA" ] && ok || bad "stored pass: result=$(stored result) commit=$(stored commit)"
+status; [ -n "$(field COMMAND_SHA256)" ] && [ "$(stored command_sha256)" = "$(field COMMAND_SHA256)" ] && ok || bad "stored hash is not the one status prints"
+stored ended_utc | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' && ok || bad "stored end time: $(stored ended_utc)"
+[ -z "$(git -C "$R" status --porcelain)" ] && ok || bad "the stored result shows in git status"
+{ [ -f "$R/.claude/.idd/state/idd-ci-gate-$SHA.json" ] && ! grep -q 'true' "$R/.claude/.idd/state/idd-ci-gate-$SHA.json"; } && ok || bad "the stored result is missing or holds the command"
+repo; cfg '{"ci":{"command":"false"}}'; mkdir -p "$R/.claude/.idd/state"; run; expect "stored: fail" 1 fail
+[ "$(stored result)" = fail ] && ok || bad "stored fail: result=$(stored result)"
+# a later run for the same commit replaces the earlier answer
+cfg '{"ci":{"command":"true"}}'; run; expect "stored: second run" 0 pass; [ "$(stored result)" = pass ] && ok || bad "the second run did not replace the stored result"
+# no state directory: nothing is made (the directory is the close stage's; without it nobody reads a result)
+repo; cfg '{"ci":{"command":"true"}}'; run; expect "no state directory" 0 pass
+[ ! -e "$R/.claude/.idd/state" ] && ok || bad "the gate made the state directory"
+# never through a link
+repo; cfg '{"ci":{"command":"true"}}'; mkdir -p "$W/elsestate$n"; ln -s "$W/elsestate$n" "$R/.claude/.idd/state"; run; expect "linked state directory" 0 pass
+[ -z "$(ls "$W/elsestate$n")" ] && ok || bad "the gate wrote through a linked state directory"
+# a run whose verdict is withdrawn stores nothing
+repo; printf '#!/bin/sh\nprintf x >> "$1"\n' > "$W/rw$n.sh"; cfg "{\"ci\":{\"command\":\"sh $W/rw$n.sh $R/.claude/.idd/local.json\"}}"; mkdir -p "$R/.claude/.idd/state"; run; expect "config rewritten, with a state directory" 4 error
+[ ! -e "$R/.claude/.idd/state/idd-ci-gate-$SHA.json" ] && ok || bad "a withdrawn verdict was stored"
+
 # usage
 OUT=$(bash "$GATE" run 2>/dev/null); RC=$?; expect "missing --commit" 4 error
 

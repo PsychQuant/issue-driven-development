@@ -134,6 +134,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The close stage no longer reruns the local CI check that Phase 4.5 passed on the same commit (#659).**
+  `/idd-all` ran `ci.command` twice for one commit: at Phase 4.5 and again in `close-stage.py run` before the merge.
+  On a repository whose check takes 48 minutes that was 96 minutes per merge, and twice the time in which the
+  default branch could move under the run. When a run of the gate ends, the gate itself now writes the result beside
+  the run state (`.claude/.idd/state/idd-ci-gate-<sha>.json`, only when that directory exists). The close stage
+  accepts it in place of a second run only when all of these hold: the file is a regular file in its own run-state
+  directory, it names the commit about to be merged or pushed, the result is `pass`, it ended since this run began,
+  and its command hash is the one `idd-ci-gate.sh status` prints now. In every other case the gate runs as before.
+  No path is passed from the skill. `ci_guardrail` in `close-stage.py` takes one more argument (when the run began).
+
 - **`/idd-edit --correct` protects more of the quotations of what a person said: seven labels, not three (#410).**
   A quote is a verbatim block, which a correction may not change or drop, when one of its lines holds a label of a
   closed list. The list was `Original text`, `**Original**` and `**Point `; it is now `Original text`, `**Original`

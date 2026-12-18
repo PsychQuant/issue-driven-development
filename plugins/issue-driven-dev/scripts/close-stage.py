@@ -43,7 +43,8 @@ Subcommands
         (direct-commit). For an issue of a rest run the token of that run is checked when the stage starts
         and again, holding the lock of the run, right before the merge; a run that was stopped is not merged. The
         CI guardrail runs the local CI gate
-        (idd-ci-gate.sh) on the verified commit; only in remote mode (exit 10)
+        (idd-ci-gate.sh) on the verified commit, unless the gate stored a pass for that commit and
+        the command it would run now since this run began (#659); only in remote mode (exit 10)
         does it wait for the PR's remote checks. Prints one JSON line and writes it to
         C/.claude/.idd/state/idd-all-result-N.json.
         A merge this run already made is found, not made again: when the result at C was
@@ -152,7 +153,7 @@ import cloudsession  # noqa: E402  scripts/lib/cloudsession.py — is this a Cla
 import reststate  # noqa: E402  scripts/lib/reststate.py — what the state of a rest run is
 import workflows  # noqa: E402  scripts/lib/workflows.py — does a push to the default branch publish?
 from ghread import (CI_GATE_RESULTS, GH, GIT, SLEEP, TEST, Stop, comment_hidden, gh_json, git, issue_comments, issue_view, iso,  # noqa: E402
-                    local_ci, now, gh_paginated, origin_mismatch, parse_iso, run_cmd, session_login, ts, first_line)
+                    local_ci, now, gh_paginated, origin_mismatch, parse_iso, run_cmd, session_login, stored_ci_pass, ts, first_line)
 from intent import (check_intent, check_premise, check_issue_authors, check_meeting, check_others,  # noqa: E402
                     check_pr_people, issue_meta)
 from stopmode import MODES, answered_fix, decide, fix_key  # noqa: E402  scripts/lib/stopmode.py — when the fix loop stops (#595)
@@ -1578,10 +1579,14 @@ def remote_checks_once(repo, pr):
             [str(c.get("name")) for c in checks if c.get("bucket") == "pending"])
 
 
-def ci_guardrail(cwd, sha):
+def ci_guardrail(cwd, sha, since):
     """Guardrail 2: the local CI gate decides (capability local-ci-gate, #465). Returns "pass" or "remote"; anything
     else stops. The gate runs here, in the process that merges or pushes: a result handed over from an earlier
-    step could be another commit's."""
+    step could be another commit's. One earlier result is accepted in its place (#659): the pass the gate itself
+    stored beside the run state for this commit and the command it would run now, since this run began
+    (ghread.stored_ci_pass) — Phase 4.5 ran that check on this commit already."""
+    if stored_ci_pass(state_dir(cwd), cwd, sha, since):
+        return "pass"
     rc = local_ci(cwd, sha)
     if rc == 0:
         return "pass"
@@ -1777,7 +1782,7 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None):
 
     # Local CI decides; remote checks are waited for only in remote mode. With a local pass they are read once,
     # right before the merge, and reported (capability local-ci-gate: they do not block the merge decision).
-    local = ci_guardrail(cwd, sha)
+    local = ci_guardrail(cwd, sha, since)
     if local == "remote":
         ci = wait_for_checks(repo, pr["number"], expects_pr_checks(cwd, sha, default), timeout, grace)
     else:
@@ -1893,7 +1898,7 @@ def run_direct(st, cwd, repo, n, partial):
     merge_gate(st, rc, gate, head)
     # Local CI before the push. In remote mode there is no remote result for commits that were never pushed,
     # so the push proceeds and remote CI runs after it (as before #465).
-    local = ci_guardrail(cwd, head)
+    local = ci_guardrail(cwd, head, parse_iso(st["created_at"]))
     # The local CI gate can run for up to an hour: what can change meanwhile is read again before the push,
     # as the PR path does after its CI wait (verify r8 #1).
     since = parse_iso(st["created_at"])

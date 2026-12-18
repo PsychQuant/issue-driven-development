@@ -36,6 +36,7 @@ CONFIG_PARTS = ('.claude', '.idd', 'local.json')
 TEMPLATE_PARTS = ('.claude', '.idd', 'local.json.example')
 LEGACY_PARTS = ('.claude', 'issue-driven-dev.local.json')   # read for a hint only, never for a command to run (#635)
 LEGACY_MAX_BYTES = 1 << 20
+STATE_PARTS = ('.claude', '.idd', 'state')   # the close stage's run-state directory (close-stage.py state_dir)
 EXIT = {'pass': 0, 'fail': 1, 'timeout': 2, 'not-configured': 3, 'error': 4, 'remote': 10, 'configured': 0}
 
 
@@ -359,6 +360,42 @@ def write_record(path, result, sha, command, started, ended, code, checkout, log
         f.write('\n'.join(lines) + '\n')
 
 
+def store_result(cwd, sha, command, result, started_utc, ended_utc):
+    """#659: the answer for this commit and command, left where the close stage keeps the run state of this clone
+    (<work tree>/.claude/.idd/state), so that it need not run the same check on the same commit again. Written only
+    into a directory that is already there, is a real directory of this user and is reached through no link: the
+    close stage makes it and has git ignore it. No path is taken from the caller. A failure to write is not an error
+    of the gate: without the file the close stage runs the check itself."""
+    top = git(cwd, 'rev-parse', '--show-toplevel')
+    if top.returncode != 0 or not top.stdout.strip():
+        return
+    current = os.path.realpath(top.stdout.strip())
+    try:
+        for part in STATE_PARTS:
+            current = os.path.join(current, part)
+            st = os.lstat(current)
+            if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+                return
+        body = json.dumps({'commit': sha, 'command_sha256': hashlib.sha256(command.encode('utf-8')).hexdigest(),
+                           'result': result, 'started_utc': started_utc, 'ended_utc': ended_utc}) + '\n'
+        fd, tmp = tempfile.mkstemp(prefix='.idd-ci-gate-', dir=current)
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                f.write(body)
+            os.replace(tmp, os.path.join(current, f'idd-ci-gate-{sha}.json'))
+        except OSError:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+    except OSError:
+        return
+
+
+def utc():
+    return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+
+
 def main(argv):
     if not argv or argv[0] not in ('run', 'status'):
         finish('error', 'usage: idd-ci-gate.sh run --commit <sha> [--cwd <clone>] | idd-ci-gate.sh status [--cwd <clone>]')
@@ -426,8 +463,9 @@ def main(argv):
             print(f'LOG={log_path}')
             finish('error', f'the submodules of {sha[:12]} could not be initialized in the checkout ({why}); '
                             'this is the environment, not a failing commit — see the log')
-        started = now()
+        started, started_utc = now(), utc()
         code = run_command(command, checkout, log_path, timeout)
+        ended_utc = utc()
         result = 'timeout' if code is None else ('pass' if code == 0 else 'fail')
         write_record(record, result, sha, command, started, now(), code, checkout, log_path, post_tail)
         print(f'RECORD={record}\nLOG={log_path}')
@@ -443,6 +481,7 @@ def main(argv):
         changed = True
     if changed:
         finish('error', f'{config} changed during the run; check it before trusting this or later results')
+    store_result(cwd, sha, command, result, started_utc, ended_utc)
     finish(result)
 
 

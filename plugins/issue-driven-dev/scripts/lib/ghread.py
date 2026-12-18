@@ -242,6 +242,36 @@ def connection(obj, name, since, field, what):
     return nodes
 
 
+CI_STORED_SKEW = 300    # seconds a stored end time may lie ahead of this clock
+
+
+def stored_ci_pass(state_dir, cwd, sha, since):
+    """#659: whether the gate itself left a pass for this commit and for the command it would run now, since this run
+    began. The gate writes that file beside the run state when it ends (idd-ci-gate.sh store_result); no path is
+    taken from the caller. All of these must hold (a closed list), and anything unreadable or in doubt is "no", after
+    which the gate runs as before: the file is a regular file reached through no link; it names this commit; its
+    result is pass; its end time is not before `since` and not in the future; and its command hash is the one the
+    gate's `status` prints now."""
+    path = os.path.join(state_dir, f"idd-ci-gate-{sha}.json")
+    try:
+        if os.path.islink(path) or not os.path.isfile(path):
+            return False
+        with open(path, encoding="utf-8") as fh:
+            data = json.loads(fh.read(65536))
+        if not isinstance(data, dict) or data.get("commit") != sha or data.get("result") != "pass":
+            return False
+        digest = data.get("command_sha256")
+        if not isinstance(digest, str) or not re.match(r"^[0-9a-f]{64}$", digest):
+            return False
+        ended = parse_iso(data.get("ended_utc"))
+        if ended < since or ended > now() + CI_STORED_SKEW:
+            return False
+        rc, out, err = run_cmd(CI_GATE + ["status", "--cwd", cwd])
+    except (OSError, ValueError, TypeError, Stop):
+        return False
+    return rc == 0 and [l for l in out.splitlines() if l.startswith("COMMAND_SHA256=")] == [f"COMMAND_SHA256={digest}"]
+
+
 def local_ci(cwd, sha):
     """Run the local CI gate on `sha` and return its exit code (capability local-ci-gate: 0 pass, 1 fail,
     2 timeout, 3 not-configured, 4 error, 10 remote). The gate decides; nothing here reads its output as a verdict."""
