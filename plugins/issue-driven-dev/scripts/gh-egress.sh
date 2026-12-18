@@ -90,7 +90,9 @@
 #       one --body / --body-file outside `check`; REST transport: unsupported flag, missing title / issue, stray
 #       positional, unknown label / milestone, a list that is not CSV, no repository to be found)
 #   16  cloud session (#778): the mechanical privacy line of scripts/lib/cloud-session.sh matched the exact text sent
-#       (title or body): a home or temporary path, a credential, an email address
+#       (title, body and every other value): a home or temporary path, a credential, an email address. Attended, a match
+#       that is not a credential passes when --shown names the digest of exactly that text; a credential never passes,
+#       and a scan that could not run is exit 12
 #   17  cloud session (#778): the session's hold forbids this post. `security` (a security finding): nothing public, no
 #       override. `show-first` (a condition of /idd-all's show-first list): unattended refuses; attended needs
 #       `--shown <digest>`, idd_cloud_shown_sum (scripts/lib/cloud-session.sh) of the title, the exact body bytes and
@@ -513,32 +515,43 @@ fi
 . "$SCRIPT_DIR/lib/cloud-session.sh" || { echo "✗ gh-egress: REFUSED — scripts/lib/cloud-session.sh is missing." >&2; exit 12; }
 if idd_is_cloud_session; then
   _CL_DIR="$(mktemp -d)" || { echo "✗ gh-egress: REFUSED — no temporary directory for the cloud check." >&2; exit 12; }
-  for p in "${SCAN_PARTS[@]:-}"; do printf '%s\n' "$p"; done > "$_CL_DIR/text"
-  if ! _CL_HITS="$(idd_cloud_privacy_scan "$_CL_DIR/text")"; then
+  _cl_fail() { rm -rf "$_CL_DIR"; echo "✗ gh-egress: REFUSED — cloud session: $1 (#778)." >&2; exit 12; }
+  # everything this call sends as text, in one fixed order: the title, the body (the exact bytes of a body file), then
+  # every other value (labels, assignees, milestone). The scan reads all of it; --shown names its digest
+  printf '%s' "$TITLE_TEXT" > "$_CL_DIR/0" || _cl_fail "the text to check could not be written"
+  if [ -n "$BODY_SNAP" ]; then cp -- "$BODY_SNAP" "$_CL_DIR/1" || _cl_fail "the body could not be copied for the check"
+  else for p in "${BODY_PARTS[@]:-}"; do printf '%s' "$p"; done > "$_CL_DIR/1" || _cl_fail "the body could not be written for the check"; fi
+  _CL_FILES=("$_CL_DIR/0" "$_CL_DIR/1"); _CL_K=2
+  for p in "${META_PARTS[@]:-}"; do
+    [ -n "$p" ] || continue
+    printf '%s' "$p" > "$_CL_DIR/$_CL_K" || _cl_fail "a value could not be written for the check"
+    _CL_FILES+=("$_CL_DIR/$_CL_K"); _CL_K=$((_CL_K + 1))
+  done
+  { for f in "${_CL_FILES[@]}"; do cat -- "$f" && printf '\n'; done; } > "$_CL_DIR/text" || _cl_fail "the text to scan could not be assembled"
+  _CL_SUM="$(idd_cloud_shown_sum "${_CL_FILES[@]}")" && [ -n "$_CL_SUM" ] || _cl_fail "the digest of the text could not be computed"
+  _CL_SHOWN=no; [ "$(idd_cloud_interaction)" = attended ] && [ -n "$SHOWN" ] && [ "$SHOWN" = "$_CL_SUM" ] && _CL_SHOWN=yes
+  _CL_SEC="$(idd_cloud_secret_scan "$_CL_DIR/text")"; _CL_SRC=$?
+  _CL_HITS="$(idd_cloud_privacy_scan "$_CL_DIR/text")"; _CL_PRC=$?
+  # a scan that failed is no answer: refused, whatever was shown (exit 12)
+  [ "$_CL_SRC" -le 1 ] && [ "$_CL_PRC" -le 1 ] || _cl_fail "the privacy scan could not run: $_CL_SEC $_CL_HITS"
+  if [ "$_CL_SRC" = 1 ] || { [ "$_CL_PRC" = 1 ] && [ "$_CL_SHOWN" != yes ]; }; then
     rm -rf "$_CL_DIR"
     echo "✗ gh-egress: REFUSED — cloud session: the privacy line matched what would be sent (#778):" >&2
     printf '%s\n' "$_CL_HITS" | sed 's/^/    /' >&2
-    echo "  Remove it, or, when it is not private, show the whole text to the person; a credential is never posted." >&2
+    if [ "$_CL_SRC" = 1 ]; then echo "  A credential is never posted, whoever agrees." >&2
+    else echo "  Remove it. Attended, when it is not private: show the person the whole text, and after they agree send it with --shown <idd_cloud_shown_sum of the title, the body and every other value>." >&2; fi
     exit 16
   fi
   if [ "$VERB" != check ]; then
     _CL_KIND="$(idd_cloud_hold_kind)"
-    if [ "$_CL_KIND" != none ]; then
-      # everything this call sends as text: the title, the body (the exact bytes of a body file), the other values
-      printf '%s' "$TITLE_TEXT" > "$_CL_DIR/0"
-      if [ -n "$BODY_SNAP" ]; then cp -- "$BODY_SNAP" "$_CL_DIR/1"; else for p in "${BODY_PARTS[@]:-}"; do printf '%s' "$p"; done > "$_CL_DIR/1"; fi
-      _CL_FILES=("$_CL_DIR/0" "$_CL_DIR/1"); _CL_K=2
-      for p in "${META_PARTS[@]:-}"; do [ -n "$p" ] || continue; printf '%s' "$p" > "$_CL_DIR/$_CL_K"; _CL_FILES+=("$_CL_DIR/$_CL_K"); _CL_K=$((_CL_K + 1)); done
-      _CL_SUM="$(idd_cloud_shown_sum "${_CL_FILES[@]}")" || _CL_SUM=""
-      if [ "$_CL_KIND" = security ] || [ "$(idd_cloud_interaction)" != attended ] || [ -z "$SHOWN" ] || [ "$SHOWN" != "$_CL_SUM" ]; then
-        rm -rf "$_CL_DIR"
-        echo "✗ gh-egress: REFUSED — cloud session hold '$_CL_KIND': $(idd_cloud_hold_reason) (#778)." >&2
-        case "$_CL_KIND" in
-          security) echo "  A security finding: nothing is posted until the person checked it and cleared the hold." >&2 ;;
-          *) echo "  Unattended: report it under Stopped:. Attended: show the person the whole text (title, body and every other value); after they agree, send it with --shown <idd_cloud_shown_sum of the title, the body and those values>." >&2 ;;
-        esac
-        exit 17
-      fi
+    if [ "$_CL_KIND" != none ] && { [ "$_CL_KIND" = security ] || [ "$_CL_SHOWN" != yes ]; }; then
+      rm -rf "$_CL_DIR"
+      echo "✗ gh-egress: REFUSED — cloud session hold '$_CL_KIND': $(idd_cloud_hold_reason) (#778)." >&2
+      case "$_CL_KIND" in
+        security) echo "  A security finding: nothing is posted until the person checked it and cleared the hold." >&2 ;;
+        *) echo "  Unattended: report it under Stopped:. Attended: show the person the whole text (title, body and every other value); after they agree, send it with --shown <idd_cloud_shown_sum of the title, the body and those values>." >&2 ;;
+      esac
+      exit 17
     fi
   fi
   rm -rf "$_CL_DIR"

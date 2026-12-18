@@ -39,6 +39,18 @@ while [ $# -gt 0 ]; do
   shift; [ $# -eq 0 ] || shift
 done
 [ "$CHECK" = yes ] || idd_is_cloud_session || exit 0
+if idd_is_cloud_session; then
+  # #778: a security finding holds the session first, before the branch is looked at, before any approval and before the
+  # early end when nothing is ahead of origin: nothing of this session is published until the person clears it
+  if [ "$SECURITY" = yes ]; then
+    idd_cloud_hold_set security "#$N: verify reported a security vulnerability" \
+      || echo "⚠ the session's security hold could not be written: post nothing about this run"
+  fi
+  # nobody can approve anything in an unattended session (#778)
+  if [ -n "$APPROVED" ] && [ "$(idd_cloud_interaction)" != attended ]; then
+    echo "→ unattended: --person-approved does not count" >&2; APPROVED=""
+  fi
+fi
 
 settled() { # the close stage's own answer about the present tip of the branch, over everything it adds to the default branch
   local def base; [ -n "$REPO" ] && def="$(gh api "repos/$REPO" --jq .default_branch 2>/dev/null)" \
@@ -99,8 +111,6 @@ if [ "$SECURITY" != no ] && [ "$SECURITY" != unverified ]; then
     why="verify reported a security vulnerability"
     git -C "$CWD" config --local "$KEY" "$(git -C "$CWD" rev-parse "refs/heads/$BRANCH")" \
       || why="$why (and that could not be recorded in this clone: do not push the branch later either)"
-    idd_cloud_hold_set security "#$N: verify reported a security vulnerability" \
-      || why="$why (and the session's hold could not be written: post nothing about it)"
   else why="--security must be yes, no or unverified (got '$SECURITY')"; fi
   printf '⚠ NOT pushed: %s, and a push would publish the commits of %s (%s). %s: check them, and push the branch yourself before that if they may be public.%s\n' \
     "$why" "$BRANCH" "$AHEAD" "$LOST" "$DIRTY"

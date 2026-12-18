@@ -1971,7 +1971,8 @@ elif [ "$PATH_AXIS" = "PR" ]; then
     esac
     # a branch withheld after a security finding stays withheld until a clean, complete verify or the person clears it (#416)
     HELD=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/keep-commits.sh" --check yes --cwd "$CWD" --issue "$N" --branch "$BRANCH" --repo "$GITHUB_REPO" ${PUBLISH_APPROVED:+--person-approved "$PUBLISH_APPROVED"})
-    [ "$?" != 3 ] || abort "Phase 5: $HELD No PR opened."
+    HELD_RC=$?   # #778: only 0 lets the push go on; 3 (withheld) and any other code (an error of the check) stop
+    [ "$HELD_RC" = 0 ] || abort "Phase 5: $HELD (keep-commits --check exited $HELD_RC). No PR opened."
     # #778: the branch only — push.followTags or push.recurseSubmodules set in the clone do not add a tag or a submodule.
     # A cloud session pushes later, through the publish gate, after pr-check has read the final text
     idd_is_cloud_session || git -C "$CWD" push --no-follow-tags --recurse-submodules=no -u origin "$BRANCH" || abort "Phase 5: git push failed — no PR opened; the commits stay on the local branch $BRANCH"

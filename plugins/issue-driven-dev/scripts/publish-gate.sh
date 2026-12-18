@@ -7,10 +7,13 @@
 #   publish-gate.sh --cwd DIR --issue N --branch B --repo OWNER/NAME --sha SHA [--person-approved SHA]
 #                   [--title-file F --body-file F [--shown SHA256]] [--push yes]
 #
-#   --sha              the frozen commit: what is checked is what is pushed, as SHA:refs/heads/B, never the branch
+#   --sha              the frozen commit: what is checked is what is pushed, as SHA:refs/heads/B, never the branch. It
+#                      must be the branch's tip now: a branch that moved or is gone stops (exit 2)
 #   --person-approved  the commit the person was shown and said may be published; another commit is checked and shown
 #                      again. It releases a privacy doubt, a show-first hold and the branch's withheld record; never a
-#                      credential found in the commits, and never a security hold
+#                      credential found in the commits, and never a security hold. In an unattended session
+#                      --person-approved and --shown count for nothing: what needs an approval stops there. A failed
+#                      scan (`doubt: error:`) is never released. A credential also writes the session's security hold
 #   --title-file/--body-file  the pull request text, scanned with the same privacy line; --shown names
 #                      idd_cloud_shown_sum of the title file and the body file the person saw (a show-first hold, or a
 #                      doubt in that text): a doubt in the title is released only when the title was shown too
@@ -46,6 +49,13 @@ printf '%s' "$SHA" | grep -qE '^[0-9a-f]{40}$' || stop 64 "--sha must be a full 
 [ -z "$APPROVED" ] || printf '%s' "$APPROVED" | grep -qE '^[0-9a-f]{40}$' || stop 64 "--person-approved must be the full commit id the person was shown"
 { [ -z "$TITLE_F" ] && [ -z "$BODY_F" ]; } || { [ -r "$TITLE_F" ] && [ -r "$BODY_F" ]; } || stop 64 "--title-file and --body-file go together and must be readable"
 [ "$(git -C "$CWD" rev-parse -q --verify "$SHA^{commit}" 2>/dev/null)" = "$SHA" ] || stop 2 "$SHA is not a commit in $CWD"
+# the frozen commit is the branch as it is now: a branch that moved since, or is gone, stops (#778)
+TIP_B="$(git -C "$CWD" rev-parse -q --verify "refs/heads/$BRANCH" 2>/dev/null)" || stop 2 "there is no local branch $BRANCH"
+[ "$TIP_B" = "$SHA" ] || stop 2 "$BRANCH is at $TIP_B, not at the frozen commit $SHA: freeze again, verify again"
+# nobody can approve or be shown anything in an unattended session: an approval there counts for nothing (#778)
+if [ "$(idd_cloud_interaction)" != attended ] && { [ -n "$APPROVED" ] || [ -n "$SHOWN" ]; }; then
+  echo "→ unattended: --person-approved and --shown do not count" >&2; APPROVED=""; SHOWN=""
+fi
 OK_SHA=no; [ "$APPROVED" = "$SHA" ] && OK_SHA=yes
 # what the person saw: the title and the body, as one digest (the algorithm gh-egress uses, idd_cloud_shown_sum)
 OK_TEXT=no; [ -n "$BODY_F" ] && [ -n "$SHOWN" ] && [ "$SHOWN" = "$(idd_cloud_shown_sum "$TITLE_F" "$BODY_F")" ] && OK_TEXT=yes
@@ -72,9 +82,16 @@ TIP_DEF="$(git -C "$CWD" ls-remote origin "refs/heads/$DEF" 2>/dev/null | cut -f
   && [ "$(git -C "$CWD" rev-parse FETCH_HEAD 2>/dev/null)" = "$TIP_DEF" ] || stop 2 "origin's $DEF cannot be read"
 BASE="$(git -C "$CWD" merge-base "$TIP_DEF" "$SHA" 2>/dev/null)" || stop 2 "$SHA has no merge-base with origin's $DEF"
 # 5. every commit from there to SHA
-if ! DOUBTS="$(idd_cloud_commit_doubts "$CWD" "$BASE" "$SHA")"; then
+# a credential also writes the session's security hold, so that gh-egress posts nothing about it either (#778)
+secret_found() { git -C "$CWD" config --local "branch.$BRANCH.iddwithheld" "$SHA" 2>/dev/null
+  idd_cloud_hold_set security "#$N: a credential in what $BRANCH would publish" || echo "⚠ the session's security hold could not be written"; }
+DOUBTS="$(idd_cloud_commit_doubts "$CWD" "$BASE" "$SHA")"; D_RC=$?
+# the check itself failed: nothing to show a person, so no approval releases it
+[ "$D_RC" -le 1 ] || stop 2 "the commits of $BRANCH could not be checked:
+$(printf '%s\n' "$DOUBTS" | grep '^doubt: error: ')"
+if [ "$D_RC" != 0 ]; then
   if printf '%s\n' "$DOUBTS" | grep -q '^doubt: secret: '; then
-    git -C "$CWD" config --local "branch.$BRANCH.iddwithheld" "$SHA" 2>/dev/null
+    secret_found
     stop 3 "a credential is in the commits of $BRANCH: it is never published, whoever approves. Rewrite the commits, then run again.
 $(printf '%s\n' "$DOUBTS" | grep '^doubt: ')"
   fi
@@ -91,7 +108,8 @@ if [ -n "$BODY_F" ]; then
   HITS="$(idd_cloud_privacy_scan "$PG_TEXT")"; T_RC=$?
   SEC="$(idd_cloud_secret_scan "$PG_TEXT")"; S_RC=$?
   rm -f "$PG_TEXT"
-  [ "$S_RC" = 0 ] || stop 3 "a credential is in the pull request text: $SEC"
+  [ "$T_RC" -le 1 ] && [ "$S_RC" -le 1 ] || stop 2 "the pull request text could not be scanned: $HITS $SEC"
+  [ "$S_RC" = 0 ] || { secret_found; stop 3 "a credential is in the pull request text: $SEC"; }
   [ "$T_RC" = 0 ] || [ "$OK_TEXT" = yes ] || stop 3 "the pull request text has a privacy doubt; show the person the whole text, and when they agree pass --shown <idd_cloud_shown_sum of the title and body files>:
 $HITS"
 fi

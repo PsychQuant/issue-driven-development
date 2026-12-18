@@ -87,7 +87,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--person-approved` of keep-commits now names the commit the person saw (`yes` and any other commit do not count,
   and it never lifts `--security yes`); a token or key in the commits is never released. `--shown` is one digest of
   everything sent (`idd_cloud_shown_sum`: title, body, other values, NUL-joined), shared by gh-egress and the gate. The helpers count a grep failure as a doubt, read submodules from mode 160000, and accept
-  only the session's own noreply address and `noreply@github.com`. An outward action the flow does not list is asked
+  only the session's own noreply address and `noreply@github.com`. Last review round (#778 fix 2): `--security yes`
+  writes the hold before anything else; a credential the gate finds holds the session too; `--sha` must be the branch's
+  tip; labels and other values are scanned; approvals count for nothing unattended; an error of a scan is never
+  released (`doubt: error:`, gh-egress exit 12); attended, `--shown` of exactly what is sent releases a privacy line that
+  is not a credential. Phase 5 stops on any exit of `keep-commits.sh --check` but 0, locally too (it went on for codes
+  other than 3). An outward action the flow does not list is asked
   (attended) or not done and reported under `Stopped:` (unattended); `Undo:` lists every outward action. Local runs:
   unchanged by this round.
 

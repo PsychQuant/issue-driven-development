@@ -27,12 +27,14 @@ idd_cloud_interaction() {
 # ── what a cloud run checks before it pushes or posts (#778; the rules of the former idd-online) ──────────────────────
 #
 #   idd_cloud_privacy_scan FILE            print the lines of FILE the mechanical privacy line matches (grep -n);
-#                                          exit 0 when none, 1 when some, or when FILE or grep cannot be read or run
+#                                          exit 0 when none, 1 when some, 2 when FILE cannot be read or grep fails (an
+#                                          error of the scan itself: no approval releases it)
 #   idd_cloud_secret_scan FILE             the same for the subset that is a credential (a token, a key, a bearer value,
 #                                          a URL with a password): a person's consent never publishes one
 #   idd_cloud_commit_doubts DIR BASE TIP   print one `doubt:` line per thing in the commits BASE..TIP that a person must
 #                                          see before a push, then one `identity:` line per author and committer; exit 0
-#                                          when there is no doubt, 1 otherwise. Every commit is read against each parent
+#                                          when there is no doubt, 1 otherwise, 2 when the check itself failed (its lines
+#                                          are `doubt: error:`; no approval releases them). Every commit is read against each parent
 #                                          (merge commits included), not the final difference: what one commit adds and a
 #                                          later one removes is pushed too. Doubts: a privacy line in a message or an
 #                                          added line (`doubt: secret:` when it is a credential); a binary file, a Git
@@ -64,59 +66,61 @@ idd_cloud_interaction() {
 IDD_CLOUD_SECRET_RE='gh[opsur]_[A-Za-z0-9]|github[_]pat_|sk-[A-Za-z0-9_-]{8}|AKIA[0-9A-Z]{8}|Bearer +[A-Za-z0-9]|PRIVATE[ ]KEY|://[^/@[:space:]]+:[^/@[:space:]]+@'
 IDD_CLOUD_PRIVACY_RE='/(Users|home)/[^/<[:space:]]|/(root|mnt|private|tmp|var/folders)/|'"$IDD_CLOUD_SECRET_RE"'|[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z]'
 
-_idd_cloud_grep() { # pattern file [plain] → the matching lines (with line numbers unless plain); 0 none, 1 some or grep
-                   # failed (its exit 2 is a doubt, not clean)
-  [ -r "${2:-}" ] || { printf 'cannot read %s\n' "${2:-}"; return 1; }
+_idd_cloud_grep() { # pattern file [plain] → the matching lines (with line numbers unless plain); 0 none, 1 some, 2 the
+                   # scan itself failed (the file cannot be read, grep exits 2): an error no approval releases (#778)
+  [ -r "${2:-}" ] || { printf 'cannot read %s\n' "${2:-}"; return 2; }
   local out rc
   if [ "${3:-}" = plain ]; then out="$(grep -E -- "$1" "$2")"; else out="$(grep -nE -- "$1" "$2")"; fi; rc=$?
   case "$rc" in
     0) printf '%s\n' "$out"; return 1 ;;
     1) return 0 ;;
-    *) printf 'grep could not scan %s (exit %s)\n' "$2" "$rc"; return 1 ;;
+    *) printf 'grep could not scan %s (exit %s)\n' "$2" "$rc"; return 2 ;;
   esac
 }
 idd_cloud_privacy_scan() { _idd_cloud_grep "$IDD_CLOUD_PRIVACY_RE" "${1:-}"; }
 idd_cloud_secret_scan() { _idd_cloud_grep "$IDD_CLOUD_SECRET_RE" "${1:-}"; }
 
 idd_cloud_commit_doubts() {
-  local dir="$1" range="$2..$3" rc=0 tmp hits self ids own
+  # exit 0 no doubt; 1 doubts a person may see and approve; 2 the check itself failed (`doubt: error:` lines): no approval
+  # releases that (#778). Every git call is checked on its own, never through a pipe whose last command hides it.
+  local dir="$1" range="$2..$3" rc=0 err=0 tmp hits self ids own k
   local g=(git -C "$dir" -c core.quotepath=false log --no-color --no-textconv --no-ext-diff --submodule=short --ignore-submodules=none)
-  tmp="$(mktemp -d)" || { echo "doubt: no temporary directory for the check"; return 1; }
+  tmp="$(mktemp -d)" || { echo "doubt: error: no temporary directory for the check"; return 2; }
   if ! "${g[@]}" --format=%B "$range" > "$tmp/msgs" 2>/dev/null \
      || ! "${g[@]}" -p -m --format= "$range" > "$tmp/diff" 2>/dev/null \
      || ! "${g[@]}" -m --raw --no-abbrev --no-renames --format= "$range" > "$tmp/raw" 2>/dev/null \
-     || ! "${g[@]}" -m --no-renames --name-only --format= -z "$range" > "$tmp/names" 2>/dev/null; then
-    rm -rf "$tmp"; echo "doubt: the commits $range cannot be read"; return 1
+     || ! "${g[@]}" -m --no-renames --name-only --format= -z "$range" > "$tmp/names" 2>/dev/null \
+     || ! "${g[@]}" --format='%an <%ae>%n%cn <%ce>' "$range" > "$tmp/ids" 2>/dev/null; then
+    rm -rf "$tmp"; echo "doubt: error: the commits $range cannot be read"; return 2
   fi
   # the messages, and the lines the range adds: a removed or unchanged line is not published by this push
-  { cat "$tmp/msgs"; grep -E '^\+' "$tmp/diff"; } > "$tmp/added"
-  if ! hits="$(_idd_cloud_grep "$IDD_CLOUD_SECRET_RE" "$tmp/added" plain)"; then
-    printf '%s\n' "$hits" | sed 's/^/doubt: secret: /'; rc=1
+  if ! { cat "$tmp/msgs" && { grep -E '^\+' "$tmp/diff"; [ $? -le 1 ]; }; } > "$tmp/added"; then
+    rm -rf "$tmp"; echo "doubt: error: the added lines of $range cannot be collected"; return 2
   fi
-  if ! hits="$(_idd_cloud_grep "$IDD_CLOUD_PRIVACY_RE" "$tmp/added" plain)"; then
-    printf '%s\n' "$hits" | sed 's/^/doubt: privacy line: /'; rc=1
-  fi
-  if ! hits="$(_idd_cloud_grep '^Binary files .* differ$|^\+version https://git-lfs\.github\.com/spec' "$tmp/diff" plain)"; then
-    printf '%s\n' "$hits" | sed 's/^/doubt: content not shown, open it in that commit: /'; rc=1
-  fi
+  _idd_cloud_scan_as() { # label pattern file
+    hits="$(_idd_cloud_grep "$2" "$3" plain)"; k=$?
+    case "$k" in 0) ;; 1) printf '%s\n' "$hits" | sed "s/^/doubt: $1: /"; rc=1 ;; *) printf '%s\n' "$hits" | sed 's/^/doubt: error: /'; err=1 ;; esac
+  }
+  _idd_cloud_scan_as secret "$IDD_CLOUD_SECRET_RE" "$tmp/added"
+  _idd_cloud_scan_as "privacy line" "$IDD_CLOUD_PRIVACY_RE" "$tmp/added"
+  _idd_cloud_scan_as "content not shown, open it in that commit" '^Binary files .* differ$|^\+version https://git-lfs\.github\.com/spec' "$tmp/diff"
   # a submodule: mode 160000 on either side of a raw line, against every parent
-  if ! hits="$(_idd_cloud_grep '^:([0-7]{6} )*160000 ' "$tmp/raw" plain)"; then
-    printf '%s\n' "$hits" | sed 's/^/doubt: submodule, its commits are not read here: /'; rc=1
-  fi
-  hits="$(python3 -I -c 'import sys; names = open(sys.argv[1], "rb").read().split(b"\0")
-print("\n".join(sorted({repr(n.decode("utf-8", "backslashreplace"))[1:-1] for n in names if n == b".github" or n.startswith(b".github/")})))' "$tmp/names" \
-    || echo "(the changed paths cannot be read)")"
-  [ -z "$hits" ] || { printf '%s\n' "$hits" | sed 's/^/doubt: runs in CI once pushed: /'; rc=1; }
+  _idd_cloud_scan_as "submodule, its commits are not read here" '^:([0-7]{6} )*160000 ' "$tmp/raw"
+  if hits="$(python3 -I -c 'import sys; names = open(sys.argv[1], "rb").read().split(b"\0")
+print("\n".join(sorted({repr(n.decode("utf-8", "backslashreplace"))[1:-1] for n in names if n == b".github" or n.startswith(b".github/")})))' "$tmp/names")"; then
+    [ -z "$hits" ] || { printf '%s\n' "$hits" | sed 's/^/doubt: runs in CI once pushed: /'; rc=1; }
+  else echo "doubt: error: the changed paths cannot be read"; err=1; fi
   # someone else: an address that is not exactly this session's git identity, its own noreply address, or noreply@github.com
   self="$(git -C "$dir" var GIT_COMMITTER_IDENT 2>/dev/null | sed -n 's/^.*<\(.*\)>.*$/\1/p')"
   own="$(gh api user --jq '"\(.id)+\(.login)@users.noreply.github.com"' 2>/dev/null)"
-  if ids="$("${g[@]}" --format='%an <%ae>%n%cn <%ce>' "$range" 2>/dev/null | sort -u)"; then
+  if ids="$(sort -u "$tmp/ids")"; then
     hits="$(printf '%s\n' "$ids" | awk -v self="$self" -v own="$own" 'NF { e = $0; sub(/^.*</, "", e); sub(/>$/, "", e); l = tolower(e)
       if (!((self != "" && e == self) || (own != "" && l == tolower(own)) || l == "noreply@github.com")) print }')"
     [ -z "$hits" ] || { printf '%s\n' "$hits" | sed 's/^/doubt: identity of someone else: /'; rc=1; }
     [ -z "$ids" ] || printf '%s\n' "$ids" | sed 's/^/identity: /'
-  else echo "doubt: the authors of $range cannot be read"; rc=1; fi
+  else echo "doubt: error: the authors of $range cannot be read"; err=1; fi
   rm -rf "$tmp"
+  [ "$err" = 0 ] || return 2
   return "$rc"
 }
 

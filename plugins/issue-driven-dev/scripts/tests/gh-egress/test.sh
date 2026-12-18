@@ -975,6 +975,18 @@ assert_exit "security hold: the Verify report is refused, shown or not" 17 "$RC"
 printf 'garbage\n' > "$IDD_CLOUD_HOLD"; CL_ATT=1; cl comment 5 --repo o/r --body "x y z words" "${ATTW[@]}"
 assert_exit "a hold file that cannot be read counts as security" 17 "$RC"
 OUT="$(bash "$SCRIPT" comment 5 --repo o/r --body "plain local words" "${ATTW[@]}" 2>/dev/null)"; assert_exit "local: the hold is not read, as before" 0 $?
+rm -f "$IDD_CLOUD_HOLD"
+# spec-example: cloud-session-runtime / what gh-egress sends in a cloud session
+CL_ATT=1; cl create --repo o/r --title "a title" --body "fine" --label "someone${AT}example.org" "${ATTW[@]}"
+assert_exit "cloud: a label value is scanned too" 16 "$RC"
+printf 'write to someone%sexample.org\n' "$AT" > "$WORK/cb"
+CL_ATT=; cl comment 5 --repo o/r --body-file "$WORK/cb" --shown "$(sha "$WORK/cb")" "${ATTW[@]}"
+assert_exit "unattended: a privacy line is refused, --shown or not" 16 "$RC"
+CL_ATT=1; cl comment 5 --repo o/r --body-file "$WORK/cb" "${ATTW[@]}"; assert_exit "attended, not shown: refused" 16 "$RC"
+cl comment 5 --repo o/r --body-file "$WORK/cb" --shown "$(sha "$WORK/cb")" "${ATTW[@]}"
+assert_exit "attended, shown exactly this text: a privacy line that is not a credential passes" 0 "$RC"
+printf 'token %sabcdefghijkl\n' "$TK" > "$WORK/cb"; cl comment 5 --repo o/r --body-file "$WORK/cb" --shown "$(sha "$WORK/cb")" "${ATTW[@]}"
+assert_exit "attended, shown: a credential still does not pass" 16 "$RC"; assert_eq "… nothing reached GitHub" 0 "$(ncalls)"
 rm -f "$IDD_CLOUD_HOLD"; unset IDD_CLOUD_HOLD CL_ATT
 
 print_summary "gh-egress"

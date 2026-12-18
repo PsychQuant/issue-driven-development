@@ -601,7 +601,7 @@ p5; assert_eq "Phase 5's push honours it" "1 none 0" "$RC $(keptrow)"
 keep --branch idd/7-x --security no --person-approved yes; assert_exit "--person-approved must name the commit: 'yes' is not one" 3 "$RC"
 SEEN=$(git rev-parse HEAD); keep --branch idd/7-x --security no --person-approved "$SEEN"
 assert_eq "the person approved this tip: pushed" "0 kept 0" "$RC $(keptrow)"
-p5a() { tuple PR attended idd/7-x; step 'PRC_DIR=' "export CLAUDE_CODE_REMOTE=true; PUBLISH_APPROVED=$1"; }
+p5a() { tuple PR attended idd/7-x; step 'PRC_DIR=' "export CLAUDE_CODE_REMOTE=true CLAUDE_CODE_SESSION_ATTENDED=1; PUBLISH_APPROVED=$1"; }
 p5; assert_eq "Phase 5 without the approval: the gate asks again" "1 kept 0" "$RC $(keptrow)"
 p5a "$SEEN"; assert_eq "Phase 5 with the approval of this commit: pushed, one pull request" "0 kept 1" "$RC $(keptrow)"
 echo "$U/other/y" >> n.txt; git commit -q -am "fix: more (#7)"; p5a "$SEEN"
@@ -677,7 +677,9 @@ assert_eq "every row says what it holds back" 7 "$(grep -c '擋' "$W/list")"
 echo "cloud-session: scans, the hold and the publish gate (#778 fix 1)"
 # spec-example: cloud-session-runtime / a scan that cannot run is a doubt
 printf 'plain\n' > "$W/text"
-assert_eq "a pattern grep cannot use (exit 2) is a doubt, not clean" 1 "$(_idd_cloud_grep '(' "$W/text" > /dev/null; echo $?)"
+# spec-example: cloud-session-runtime / a failed scan is an error that no approval releases
+assert_eq "a pattern grep cannot use (exit 2) is an error of the scan (2), not a hit (1)" 2 "$(_idd_cloud_grep '(' "$W/text" > /dev/null; echo $?)"
+assert_eq "… and a file that cannot be read too" 2 "$(_idd_cloud_grep 'x' "$W/none" > /dev/null; echo $?)"
 assert_eq "the secret scan finds a token" hit "$(printf '%s\n' "${A}abcdef123456" > "$W/text"; idd_cloud_secret_scan "$W/text" > /dev/null && echo none || echo hit)"
 assert_eq "… and not an email address" none "$(printf 'a%sb.example\n' "$AT" > "$W/text"; idd_cloud_secret_scan "$W/text" > /dev/null && echo none || echo hit)"
 # spec-example: cloud-session-runtime / a submodule is read from the raw difference
@@ -698,8 +700,12 @@ echo nonsense > "$IDD_CLOUD_HOLD"; assert_eq "a file that cannot be read is secu
 PG="$PLUGIN/scripts/publish-gate.sh"
 gate() { OUT="$(CLAUDE_CODE_REMOTE=true CLAUDE_CODE_SESSION_ATTENDED="${PG_ATT:-}" bash "$PG" --cwd "$C" --issue 7 --branch idd/7-x --repo o/r "$@" 2>&1)"; RC=$?; }
 onorigin() { git -C "$O" rev-parse -q --verify refs/heads/idd/7-x 2>/dev/null || echo none; }
-new pg1; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: one (#7)"; S1=$(git rev-parse HEAD); git commit -q --allow-empty -m "fix: two (#7)"
-gate --sha "$S1" --push yes; assert_eq "the frozen commit is pushed, not the branch's later tip" "0 $S1" "$RC $(onorigin)"
+new pg1; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: one (#7)"; S1=$(git rev-parse HEAD)
+gate --sha "$S1" --push yes; assert_eq "the frozen commit, the branch's tip, is pushed" "0 $S1" "$RC $(onorigin)"
+# spec-example: cloud-session-runtime / the frozen commit is the branch's tip
+git commit -q --allow-empty -m "fix: two (#7)"
+gate --sha "$S1" --push yes; assert_eq "the branch moved past the frozen commit: stop, nothing new pushed" "2 $S1" "$RC $(onorigin)"
+gate --sha "$S1" --branch idd/7-none --push yes; assert_exit "… a branch that is not there: stop" 2 "$RC"
 OUT="$(bash "$PG" --cwd "$C" --issue 7 --branch idd/7-x --repo o/r --sha "$S1" 2>&1)"; assert_exit "outside a cloud session it refuses" 64 $?
 new pg2; git checkout -q --orphan idd/7-x; git rm -q -rf . > /dev/null; echo "${A}abcdefghijkl0123" > t.txt; git add t.txt; git commit -q -m "fix: orphan (#7)"
 gate --sha "$(git rev-parse HEAD)" --push yes; assert_eq "an orphan branch (no merge-base with the default branch) stays local" "2 none" "$RC $(onorigin)"
@@ -708,6 +714,14 @@ assert_eq "… also through Phase 5: no push, no pull request" "1 none 0" "$RC $
 new pg3; git checkout -q -b idd/7-x; echo "key ${A}abcdefghijkl0123" > t.txt; git add t.txt; git commit -q -m "fix: t (#7)"; S3=$(git rev-parse HEAD)
 gate --sha "$S3" --person-approved "$S3" --push yes; assert_eq "a credential in a commit is never released, approved or not" "3 none" "$RC $(onorigin)"
 assert_grep "… saying so" "never published" "$OUT"
+# spec-example: cloud-session-runtime / a credential the gate finds holds the session
+assert_eq "… and the session's security hold is written, so gh-egress posts nothing" security "$(idd_cloud_hold_kind)"
+rm -f "$IDD_CLOUD_HOLD"
+printf 'title\n' > "$W/pt"; printf 'token %sabcdefghijkl0123\n' "$A" > "$W/pb"; git config --local --unset-all branch.idd/7-x.iddwithheld
+git checkout -q main; git checkout -q -b idd/7-y; git commit -q --allow-empty -m "fix: y (#7)"; SY=$(git rev-parse HEAD)
+gate --sha "$SY" --branch idd/7-y --title-file "$W/pt" --body-file "$W/pb"
+assert_eq "a credential in the pull request text: refused, and the security hold written" "3 security" "$RC $(idd_cloud_hold_kind)"
+rm -f "$IDD_CLOUD_HOLD"
 new pg4; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x (#7)"; S4=$(git rev-parse HEAD)
 echo repos/o/r > "$CLOUD_GH/fail"; gate --sha "$S4" --push yes; rm "$CLOUD_GH/fail"
 assert_eq "the default branch cannot be confirmed: stop, nothing guessed" "2 none" "$RC $(onorigin)"
@@ -718,6 +732,10 @@ PG_ATT=1; gate --sha "$S4" --push yes; assert_eq "… attended, not approved: no
 gate --sha "$S4" --person-approved "$S4" --push yes; assert_eq "… attended, this commit approved: pushed" "0 $S4" "$RC $(onorigin)"
 PG_ATT=; idd_cloud_hold_clear
 printf 'title\n' > "$W/pt"; printf 'see %s/someone\n' "$U" > "$W/pb"
+gate --sha "$S4" --title-file "$W/pt" --body-file "$W/pb" --shown "$(idd_cloud_shown_sum "$W/pt" "$W/pb")"
+# spec-example: cloud-session-runtime / nothing is approved in an unattended session
+assert_exit "unattended: --shown does not count, the doubt in the text stops" 3 "$RC"
+PG_ATT=1
 gate --sha "$S4" --title-file "$W/pt" --body-file "$W/pb"; assert_exit "a privacy doubt in the pull request text: refused" 3 "$RC"
 bodysum() { python3 -I -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1"; }
 gate --sha "$S4" --title-file "$W/pt" --body-file "$W/pb" --shown "$(bodysum "$W/pb")"
@@ -729,7 +747,33 @@ gate --sha "$S4" --title-file "$W/pt" --body-file "$W/pb" --shown "$(bodysum "$W
 assert_exit "a privacy line in the title is not released by a --shown of the body" 3 "$RC"
 gate --sha "$S4" --title-file "$W/pt" --body-file "$W/pb" --shown "$(idd_cloud_shown_sum "$W/pt" "$W/pb")"
 assert_exit "… only by one of the title and the body" 0 "$RC"
+PG_ATT=
 assert_eq "the gate writes its scratch file with mktemp" 0 "$(grep -c 'publish-gate\.\$\$' "$PG")"
+# spec-example: cloud-session-runtime / nothing is approved in an unattended session
+new unatt; git checkout -q -b idd/7-x; echo "see $U/x" > n.txt; git add n.txt; git commit -q -m "fix: x (#7)"; SU=$(git rev-parse HEAD)
+gate --sha "$SU" --person-approved "$SU" --push yes; assert_eq "the gate, unattended, with an approval of the tip: not pushed" "3 none" "$RC $(onorigin)"
+OUT="$(CLAUDE_CODE_REMOTE=true bash "$KC" --cwd "$C" --issue 7 --branch idd/7-x --security no --person-approved "$SU" 2>/dev/null)"
+assert_eq "keep-commits, unattended, with an approval of the tip: not pushed" "3 none" "$? $(onorigin)"
+# spec-example: cloud-session-runtime / a failed scan is an error that no approval releases (gate)
+mkdir -p "$W/gitfail"; REALGIT=$(command -v git)
+mkgit() { printf '#!/bin/sh\nfor a in "$@"; do case "$a" in *"%s"*) exit 128 ;; esac; done\nexec "%s" "$@"\n' "$1" "$REALGIT" > "$W/gitfail/git"; chmod +x "$W/gitfail/git"; }
+gitfail_gate() { OUT="$(PATH="$W/gitfail:$PATH" CLAUDE_CODE_REMOTE=true CLAUDE_CODE_SESSION_ATTENDED=1 bash "$PG" --cwd "$C" --issue 7 --branch idd/7-x --repo o/r "$@" 2>&1)"; RC=$?; }
+new scanerr; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x (#7)"; SE=$(git rev-parse HEAD)
+mkgit '--raw'; gitfail_gate --sha "$SE" --person-approved "$SE" --push yes
+assert_eq "git log fails: an error, not released by an approval of this commit" "2 none" "$RC $(onorigin)"; assert_grep "… named as an error" "doubt: error:" "$OUT"
+mkgit '%an <%ae>'; gitfail_gate --sha "$SE" --push yes
+assert_eq "the authors' git log fails (it was hidden by sort before): an error, not pushed" "2 none" "$RC $(onorigin)"
+# spec-example: cloud-session-runtime / a security finding holds the session before anything else
+new secfirst; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x (#7)"; git push -q origin idd/7-x 2>/dev/null
+keep --branch idd/7-x --security yes; assert_eq "--security yes on a branch already on origin: the hold is written all the same" "0 security" "$RC $(idd_cloud_hold_kind)"
+rm -f "$IDD_CLOUD_HOLD"; keep --branch idd/7-none --security yes
+assert_eq "… and when the branch is not there" security "$(idd_cloud_hold_kind)"; rm -f "$IDD_CLOUD_HOLD"
+# spec-example: cloud-session-runtime / Phase 5 stops on any answer of the withheld check but 0
+mkdir -p "$W/kc2/scripts"; ln -s "$PLUGIN/scripts/"* "$W/kc2/scripts/"; rm "$W/kc2/scripts/keep-commits.sh"
+printf '#!/usr/bin/env bash\necho "the check could not run"; exit 2\n' > "$W/kc2/scripts/keep-commits.sh"
+new kc2; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x (#7)"
+ROOT="$W/kc2"; tuple PR attended idd/7-x; step 'PRC_DIR=' 'export CLAUDE_CODE_REMOTE=true'; unset ROOT
+assert_eq "keep-commits --check exits 2: Phase 5 stops, nothing pushed, no pull request" "1 none 0" "$RC $(onorigin) $(st 'len(d["pulls"])')"
 # spec-example: cloud-session-runtime / a doubt in the commits withholds the push (approvals)
 new apprsec; git checkout -q -b idd/7-x; git commit -q --allow-empty -m "fix: x (#7)"
 keep --branch idd/7-x --security yes --person-approved "$(git rev-parse HEAD)"
