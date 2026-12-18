@@ -2992,9 +2992,31 @@ assert_exit "rest: run while another command holds the lock: exit 3" 3 "$RC"
 assert_eq "rest: and the result of the earlier close stage is as it was" '{"status": "earlier"}' "$(cat "$(res)")"
 # init pauses where IDD_REST_SLEEP_LOCKED puts it, holding the lock; sleep-gate/sitecustomize.py turns that pause into a
 # wait for $S/go, after writing $S/paused. The take-over then asks for the lock while init is known to hold it.
+ok_seen() { # → how many OK lines of close-stage.py the watcher's log has; "unreadable" when grep says neither 0 nor 1
+  local n rc
+  if n=$(grep -c '^OK close-stage.py' "$IDD_SPAWN_AUDIT" 2> /dev/null); then rc=0; else rc=$?; fi
+  if [ "$rc" -le 1 ]; then printf '%s' "$n"; else printf 'unreadable'; fi
+}
+end_init() { # pid → INIT_RC: the exit code of init, which ends within 300 s or is stopped (TERM, then KILL, with what it
+  # started); INIT_LATE says why it was stopped. Every wait here has a limit.
+  local i=0
+  INIT_LATE=
+  while kill -0 "$1" 2> /dev/null && [ "$i" -lt 6000 ]; do i=$((i + 1)); sleep 0.05; done
+  if kill -0 "$1" 2> /dev/null; then
+    INIT_LATE="init did not end within 300 s"
+    pkill -TERM -P "$1" 2> /dev/null; kill -TERM "$1" 2> /dev/null
+    i=0; while kill -0 "$1" 2> /dev/null && [ "$i" -lt 100 ]; do i=$((i + 1)); sleep 0.05; done
+    pkill -KILL -P "$1" 2> /dev/null; kill -KILL "$1" 2> /dev/null
+  fi
+  wait "$1" 2> /dev/null; INIT_RC=$?
+}
 rest_scenario rest-lock-takeover; rm -f "$(rec)"
-OK_BEFORE=$(grep -c '^OK close-stage.py' "$IDD_SPAWN_AUDIT" 2> /dev/null || true)
-( PYTHONPATH="$HERE/sleep-gate:$PYTHONPATH" IDD_TEST_SLEEP_GATE="3:$S/paused:$S/go" IDD_REST_SLEEP_LOCKED=3 init7; echo "$?" > "$S/init.rc" ) & P=$!
+OK_BEFORE=$(ok_seen)
+# init itself is the background process (no subshell around it), so that $P is the process that holds the lock
+PYTHONPATH="$HERE/sleep-gate:$PYTHONPATH" IDD_TEST_SLEEP_GATE="3:$S/paused:$S/go" IDD_REST_SLEEP_LOCKED=3 \
+  python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x \
+  --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$RR" --rest-token "$RTOKEN" \
+  > /dev/null 2> "$S/err" & P=$!
 # Every wait below has a limit and a way to fail: a signal that never comes is a failing check, not a hung suite.
 if wait_for "$S/paused"; then
   python3 - "$RR/.claude/.idd/state/idd-all-rest.lock" "$S/waited" "$(rec)" "$S/go" <<'TAKE_PY'
@@ -3023,13 +3045,14 @@ else
   echo "init did not reach its pause inside the lock within 300 s" > "$S/waited"
 fi
 : > "$S/go"   # whatever happened above, a paused init is let go
-wait_for "$S/init.rc" || { echo "init did not end within 300 s" > "$S/init.rc"; kill "$P" 2> /dev/null; }
-wait "$P" 2> /dev/null
-assert_eq "rest: a take-over that starts while init holds the lock — init exits 0" "0" "$(cat "$S/init.rc")"
+end_init "$P"
+assert_eq "rest: a take-over that starts while init holds the lock — init ends within its limit" "" "$INIT_LATE"
+assert_eq "rest: a take-over that starts while init holds the lock — init exits 0" "0" "$INIT_RC"
 assert_true "rest: and writes the run of #7" '[ -f "$(rec)" ]'
 assert_eq "rest: and a command that takes the lock meanwhile (as start --take-over does first) waits until init is done" "held, then got it with the run written" "$(cat "$S/waited" 2>/dev/null)"
+OK_AFTER=$(ok_seen)
 assert_true "rest: the gated init was still watched (the sleep gate keeps the watcher of spawn-audit on)" \
-  '[ "$(grep -c "^OK close-stage.py" "$IDD_SPAWN_AUDIT")" -gt "${OK_BEFORE:-0}" ]'
+  '[ "$OK_BEFORE" != unreadable ] && [ "$OK_AFTER" != unreadable ] && [ "$OK_AFTER" -gt "$OK_BEFORE" ]'
 
 # review of fix round 12: a session that was taken over writes nothing for its issue after the run recorded it
 recorded_by_other() { python3 -c 'import hashlib,json,sys,time; p=sys.argv[1]; s=json.load(open(p)); a=s["attempts"][0]; a["outcome"]="stopped"; a["reason"]="x"; a["recorded_at"]=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()); a["left"]="left"; s["token_digest"]=hashlib.sha256(sys.argv[2].encode()).hexdigest(); json.dump(s, open(p,"w"))' "$RR/.claude/.idd/state/idd-all-rest.json" "$OTHER"; }
