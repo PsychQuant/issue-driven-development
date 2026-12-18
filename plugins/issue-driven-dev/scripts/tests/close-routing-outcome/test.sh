@@ -11,11 +11,12 @@
 set -u
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SKILL="$HERE/../../../skills/idd-close/SKILL.md"
+PLUGIN="$(cd "$HERE/../../.." && pwd)"
+SKILL="$PLUGIN/skills/idd-close/SKILL.md"
 . "$HERE/../../lib/assert-helpers.sh"
-
-WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+. "$HERE/../../lib/git-fixture-helpers.sh"
+git_fixture_setup
+WORK=$(git_fixture_mktemp) || exit 1
 BLOCK="$WORK/block.sh"
 
 echo "close-routing-outcome: idd-close Step 4.5"
@@ -31,14 +32,24 @@ STUB="$WORK/bin"; mkdir -p "$STUB"
 cat > "$STUB/gh" <<'GH'
 #!/usr/bin/env bash
 # gh pr view N --repo R --json FIELDS -q EXPR. The field list is the part of
-# `gh pr view --json` this block may use; anything else fails as gh does.
+# `gh pr view --json` this block may use; anything else fails as gh does. The
+# block prints what -q selects, so an expression that does not select the one
+# field asked for fails too (review of PR #685).
 printf '%s\n' "$*" >> "$GH_LOG"
-fields=""; prev=""
-for a in "$@"; do [ "$prev" = "--json" ] && fields="$a"; prev="$a"; done
+[ "$1 $2" = "pr view" ] || { echo "unknown gh call: $*" >&2; exit 1; }
+fields=""; expr=""; repo=""; prev=""
+for a in "$@"; do
+  [ "$prev" = "--json" ] && fields="$a"
+  [ "$prev" = "-q" ] && expr="$a"
+  [ "$prev" = "--repo" ] && repo="$a"
+  prev="$a"
+done
 case "$fields" in
   state|mergedAt|mergeCommit|number|url) ;;
   *) echo "Unknown JSON field: \"$fields\"" >&2; exit 1 ;;
 esac
+[ "$expr" = ".$fields" ] || { echo "the expression '$expr' does not select '$fields'" >&2; exit 1; }
+[ -n "$repo" ] || { echo "no --repo: gh would read the repository of the current directory" >&2; exit 1; }
 case "${GH_PR_STATE:-}" in
   fail) echo "gh: could not resolve to a PullRequest" >&2; exit 1 ;;
   *) printf '%s\n' "$GH_PR_STATE" ;;
@@ -50,12 +61,29 @@ printf '%s\n' "$*" >> "$ROUTE_LOG"
 ROUTE
 chmod +x "$STUB/gh" "$STUB/idd-route"
 
-# run <shell> <pr-number> <gh state> — runs the block; ROUTE_LOG holds what idd-route was given
+# A clone whose origin has, on its default branch, one commit that names #42, one that names #420 only,
+# one that names owner/repo#43 (the form a separate code repository uses) and one that names other/repo#44.
+O="$WORK/origin.git"; C="$WORK/clone"
+git_fixture_init "$O" --bare -b main
+git_fixture_init "$C" -b main
+git -C "$C" remote add origin "$O"
+echo base > "$C/base.txt"; git -C "$C" add -A; git -C "$C" commit -q -m base
+for m in "feat: one (#42)" "feat: other (#420)" "fix: three, see owner/repo#43" "fix: four, see other/repo#44"; do
+  echo "$m" >> "$C/base.txt"; git -C "$C" commit -q -a -m "$m"
+done
+git -C "$C" push -q origin main
+# a commit that names #45 and was never pushed
+echo local >> "$C/base.txt"; git -C "$C" commit -q -a -m "feat: local only (#45)"
+NOGIT="$WORK/not-a-repo"; mkdir -p "$NOGIT"
+
+# run <shell> <pr-number> <gh state> [issue] [dir] — runs the block; ROUTE_LOG holds what idd-route was given.
+# EW holds the JSON Step 1.5 left in $EW_JSON (empty: that step found nothing, or did not run).
 run() {
   local f=""; [ "$1" = zsh ] && f=-f   # zsh -f: without it zsh reads ~/.zshenv, which can put the real gh before the stub
   : > "$WORK/gh.log"; : > "$WORK/route.log"
-  ( cd "$WORK" && PATH="$STUB:$PATH" GH_LOG="$WORK/gh.log" ROUTE_LOG="$WORK/route.log" GH_PR_STATE="$3" \
-      PR_NUMBER="$2" NUMBER=42 GITHUB_REPO=owner/repo "$1" $f "$BLOCK" ) > "$WORK/out.txt" 2> "$WORK/err.txt"
+  ( cd "${5:-$C}" && PATH="$STUB:$PATH" GH_LOG="$WORK/gh.log" ROUTE_LOG="$WORK/route.log" GH_PR_STATE="$3" \
+      PR_NUMBER="$2" NUMBER="${4:-42}" GITHUB_REPO=owner/repo EW_JSON="${EW:-}" CLAUDE_PLUGIN_ROOT="$PLUGIN" \
+      "$1" $f "$BLOCK" ) > "$WORK/out.txt" 2> "$WORK/err.txt"
 }
 outcome() { sed -n 's/.*--outcome \([a-z_]*\).*/\1/p' "$WORK/route.log"; }
 
@@ -65,6 +93,7 @@ require "zsh is installed (the block is checked under bash and zsh)" command -v 
 command -v zsh >/dev/null 2>&1 || SHELLS="bash"
 
 for sh in $SHELLS; do
+  # spec-example: idd-close-routing-outcome / where the outcome comes from
   run "$sh" 7 MERGED
   assert_eq   "$sh: a merged pull request is recorded as merged" merged "$(outcome)"
   assert_grep "$sh: ...for the issue and its repository" "--issue 42 --issue-repo owner/repo" "$(cat "$WORK/route.log")"
@@ -83,9 +112,30 @@ for sh in $SHELLS; do
   run "$sh" 7 "true"
   assert_eq   "$sh: gh prints a word that is not a state → no outcome is written" "" "$(cat "$WORK/route.log")"
 
+  # No pull request number from the caller: the merged pull request that declares the issue, as Step 1.5 found it
+  EW='{"issues":{"42":{"evidence":[{"kind":"E2","pr":5},{"kind":"E3","pr":9}]}}}' run "$sh" "" MERGED
+  assert_eq   "$sh: no number from the caller, Step 1.5 found a merged PR that declares the issue → merged" merged "$(outcome)"
+  assert_grep "$sh: ...and gh was asked for the state of that pull request" "pr view 9 --repo owner/repo --json state" "$(cat "$WORK/gh.log")"
+  EW='{"issues":{"42":{"evidence":[{"kind":"E3","pr":"9; rm -rf x"}]}}}' run "$sh" "" MERGED
+  refute_grep "$sh: a pull request number that is not a number is not handed to gh" "pr view" "$(cat "$WORK/gh.log")"
+
+  # No pull request at all: the direct-commit path (#601). The commits on origin's default branch decide.
   run "$sh" "" MERGED
-  assert_eq   "$sh: no pull request → abandoned, as before" abandoned "$(outcome)"
+  assert_eq   "$sh: no pull request, a commit on origin's default branch names #42 → merged" merged "$(outcome)"
   assert_eq   "$sh: ...and gh is not asked" "" "$(cat "$WORK/gh.log")"
+  run "$sh" "" MERGED 43
+  assert_eq   "$sh: ...a commit names the issue as owner/repo#43 → merged" merged "$(outcome)"
+  run "$sh" "" MERGED 4
+  assert_eq   "$sh: no pull request, no commit names #4 (#42 and #420 do not) → abandoned" abandoned "$(outcome)"
+  run "$sh" "" MERGED 44
+  assert_eq   "$sh: ...other/repo#44 is another repository's issue → abandoned" abandoned "$(outcome)"
+  run "$sh" "" MERGED 45
+  assert_eq   "$sh: ...a commit that was never pushed is not on origin's default branch → abandoned" abandoned "$(outcome)"
+  run "$sh" "" MERGED 42 "$NOGIT"
+  assert_eq   "$sh: no pull request, origin's default branch cannot be read → no outcome is written" "" "$(cat "$WORK/route.log")"
+  assert_grep "$sh: ...and one line says why" "routing outcome not recorded: #42 has no pull request and the default branch of origin could not be read" "$(cat "$WORK/err.txt")"
+  run "$sh" "" MERGED 4x
+  assert_eq   "$sh: an issue reference that is not a number → no outcome is written" "" "$(cat "$WORK/route.log")"
 done
 
 # idd-route not installed → the step does nothing and does not fail
@@ -94,7 +144,7 @@ if PATH="/usr/bin:/bin" command -v idd-route >/dev/null 2>&1; then
 else
   : > "$WORK/gh.log"
   mkdir -p "$WORK/only-gh"; cp "$STUB/gh" "$WORK/only-gh/gh"
-  ( cd "$WORK" && PATH="$WORK/only-gh:/usr/bin:/bin" GH_LOG="$WORK/gh.log" GH_PR_STATE=MERGED PR_NUMBER=7 NUMBER=42 GITHUB_REPO=owner/repo bash "$BLOCK" ) >/dev/null 2>&1
+  ( cd "$C" && PATH="$WORK/only-gh:/usr/bin:/bin" GH_LOG="$WORK/gh.log" GH_PR_STATE=MERGED PR_NUMBER=7 NUMBER=42 GITHUB_REPO=owner/repo CLAUDE_PLUGIN_ROOT="$PLUGIN" bash "$BLOCK" ) >/dev/null 2>&1
   assert_exit "without idd-route the block exits 0" 0 $?
   assert_eq   "...and gh is not asked" "" "$(cat "$WORK/gh.log")"
 fi
@@ -102,5 +152,10 @@ fi
 # the reference that shows the same step must not show the field gh does not have
 REF="$HERE/../../../references/agent-routing.md"
 refute "references/agent-routing.md does not ask gh for a 'merged' field" grep -qE -- '--json[ =]+merged( |$)' "$REF"
+# ...and its example names the repository: without --repo gh reads the repository of the current directory (review of PR #685)
+assert_eq "references/agent-routing.md: every 'gh pr view' call of the example has --repo" 0 "$(grep -F '$(gh pr view ' "$REF" | grep -cv -- '--repo ' || true)"
+require "references/agent-routing.md has a 'gh pr view' call to check" grep -qF '$(gh pr view ' "$REF"
+# ...and it no longer starts from "abandoned", which made a close without a pull request abandoned
+refute "references/agent-routing.md does not start the outcome at abandoned" grep -qE '^  OUTCOME="abandoned"$' "$REF"
 
 print_summary

@@ -183,6 +183,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`idd-close` Step 4.5 no longer records an issue closed on the direct-commit path as `abandoned` (#601).** The
+  routing outcome was `abandoned` whenever the step had no pull request number, and no step of `idd-close` assigned
+  one, so every close that followed the skill as written took that branch (the suite passed the number in through
+  the environment). The outcome is now a closed table of six rows. With a pull request: `MERGED` → `merged`, `OPEN`
+  or `CLOSED` → `abandoned`, unreadable → nothing is written (unchanged). Without one: a commit on the default
+  branch of `origin` names the issue → `merged`; none does → `abandoned` (closed without a change); the default
+  branch cannot be read → nothing is written, with one line that says why. The pull request is the caller's number
+  or, without one, the merged pull request that declares the issue as Step 1.5's lookup reported it (evidence `E3`);
+  a pull request that only mentions the issue does not count. `references/agent-routing.md` shows the same rows and
+  its `gh pr view` now has `--repo`. The suite's stand-in `gh` refuses a `-q` expression that does not select the
+  field asked for and a call without `--repo` (both left by the review of PR #685).
+
 - **`idd-close` asks the repository it fetches for the default branch's name (#494).** Step 1.55 and Step 1.57 fetch
   the default branch from `origin` but took its name from `gh repo view` of the issue's repository. With `--repo`, a
   configuration that points elsewhere, a separate code repository or a fork, those are two repositories. A new

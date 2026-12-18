@@ -1053,21 +1053,54 @@ if command -v idd-route &>/dev/null; then
   REPO_PATH=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
   STATS="$REPO_PATH/.claude/.idd/routing-stats.jsonl"
 
-  # Determine outcome (#601):
-  #   - the PR's state is MERGED → merged
-  #   - the PR's state was read and is OPEN or CLOSED, or there is no PR → abandoned
-  #   - the PR's state could not be read → no outcome is written (unreadable is not unmerged)
+  # Determine outcome (#601). Only these rows; nothing is written when a row says "no outcome":
+  #   the issue has a pull request, its state is MERGED                         → merged
+  #   the issue has a pull request, its state was read and is OPEN or CLOSED    → abandoned
+  #   the issue has a pull request, its state could not be read                 → no outcome (unreadable is not unmerged)
+  #   no pull request, a commit on origin's default branch names the issue      → merged (the direct-commit path)
+  #   no pull request, no commit on origin's default branch names the issue     → abandoned (closed without a change)
+  #   no pull request, origin's default branch could not be read                → no outcome
   # `gh pr view --json` has no `merged` field; `state` is MERGED, OPEN or CLOSED.
-  OUTCOME="abandoned"
-  if [[ -n "${PR_NUMBER:-}" ]]; then
-    PR_STATE=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPO" --json state -q .state 2>/dev/null) || PR_STATE=""
-    case "$PR_STATE" in
-      MERGED) OUTCOME="merged" ;;
-      OPEN|CLOSED) OUTCOME="abandoned" ;;
-      *) OUTCOME=""
-         echo "routing outcome not recorded: the state of PR #$PR_NUMBER could not be read (non-fatal)" >&2 ;;
-    esac
+  # The pull request: the caller's $PR_NUMBER, else the merged pull request that DECLARES this issue, which Step 1.5
+  # read into $EW_JSON while the issue was still open (evidence E3 of check-existing-work.sh; the newest when several).
+  if [[ -z "${PR_NUMBER:-}" ]]; then
+    PR_NUMBER=$(printf '%s' "${EW_JSON:-}" | jq -r --arg n "${NUMBER:-}" \
+      '[.issues[$n].evidence[]? | select(.kind == "E3") | .pr] | last // empty' 2>/dev/null) || PR_NUMBER=""
   fi
+  case "${PR_NUMBER:-}" in *[!0-9]*) PR_NUMBER="" ;; esac     # a number, or nothing
+  OUTCOME=""
+  case "${NUMBER:-}" in
+    ''|*[!0-9]*) echo "routing outcome not recorded: the issue reference '${NUMBER:-}' is not a number (non-fatal)" >&2 ;;
+    *)
+      if [[ -n "$PR_NUMBER" ]]; then
+        PR_STATE=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPO" --json state -q .state 2>/dev/null) || PR_STATE=""
+        case "$PR_STATE" in
+          MERGED) OUTCOME="merged" ;;
+          OPEN|CLOSED) OUTCOME="abandoned" ;;
+          *) echo "routing outcome not recorded: the state of PR #$PR_NUMBER could not be read (non-fatal)" >&2 ;;
+        esac
+      else
+        # The direct-commit path has no pull request to ask. origin answers for its own default branch (#494), and
+        # the commit the fetch returned is read, not a tracking ref that may be stale.
+        ROUTE_DEFAULT=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/origin-repo.py" default-branch --cwd "$REPO_PATH" 2>/dev/null) || ROUTE_DEFAULT=""
+        ROUTE_TIP=""
+        if [[ -n "$ROUTE_DEFAULT" ]] && git -C "$REPO_PATH" fetch -q origin -- "$ROUTE_DEFAULT" 2>/dev/null; then
+          ROUTE_TIP=$(git -C "$REPO_PATH" rev-parse -q --verify 'FETCH_HEAD^{commit}' 2>/dev/null) || ROUTE_TIP=""
+        fi
+        if [[ -z "$ROUTE_TIP" ]]; then
+          echo "routing outcome not recorded: #$NUMBER has no pull request and the default branch of origin could not be read (non-fatal)" >&2
+        else
+          # `#N` with the guards of references/pr-issue-matching.md (not owner/repo#N of another repository, not
+          # #N0), or this issue's own repository written in front (the form a separate code repository uses).
+          ROUTE_RE="(^|[^A-Za-z0-9_./-])(${GITHUB_REPO//./[.]})?#${NUMBER}([^0-9]|\$)"
+          if [[ -n "$(git -C "$REPO_PATH" log -1 --format=%H -E --grep="$ROUTE_RE" "$ROUTE_TIP" 2>/dev/null)" ]]; then
+            OUTCOME="merged"
+          else
+            OUTCOME="abandoned"
+          fi
+        fi
+      fi ;;
+  esac
 
   if [[ -n "$OUTCOME" ]]; then
     idd-route update-outcome \
@@ -1080,7 +1113,18 @@ fi
 # <<< routing-outcome
 ```
 
-PR 的狀態讀不到時（`gh` 失敗、或印出的不是 `MERGED`／`OPEN`／`CLOSED`）不寫 outcome，只印一行原因：讀不到不等於沒合併（#601）。這一段由 `scripts/tests/close-routing-outcome/test.sh` 照原文執行。
+outcome 只由下表決定，封閉列舉，不得依性質相似類推（#601）。這一段由 `scripts/tests/close-routing-outcome/test.sh` 照原文執行。
+
+| 這張 issue 的 PR | 讀到的事實 | outcome |
+|---|---|---|
+| 有 | 狀態是 `MERGED` | `merged` |
+| 有 | 狀態是 `OPEN` 或 `CLOSED` | `abandoned` |
+| 有 | 狀態讀不到（`gh` 失敗、或印出的不是這三個值） | 不寫，印一行原因：讀不到不等於沒合併 |
+| 沒有 | `origin` 的預設 branch 上有 commit 引用這張 issue | `merged`（直接 commit 的路徑：改動已經在預設 branch 上） |
+| 沒有 | `origin` 的預設 branch 上沒有 commit 引用這張 issue | `abandoned`（沒有改動就結案，例如 wontfix） |
+| 沒有 | `origin` 的預設 branch 讀不到（沒有 `origin`、連不上、不在 git repo 裡） | 不寫，印一行原因 |
+
+「這張 issue 的 PR」是呼叫端給的 `$PR_NUMBER`；沒有給時，取 Step 1.5 的 `$EW_JSON` 裡宣告這張 issue 的已合併 PR（`check-existing-work.sh` 的證據 E3，有好幾個時取最新的）。只在說明裡提到這張 issue 的 PR 不算。引用的比對用 `references/pr-issue-matching.md` 的精篩（`#N` 前面不是 repo 引用的字元、後面不是數字），另外認 `<這張 issue 的 repo>#N` 的寫法（程式放在獨立 repo 時的寫法）。預設 branch 的名稱由 `origin` 自己回答（`scripts/origin-repo.py default-branch`，#494），讀的是 fetch 回來的那個 commit。
 
 Append-only — original `in_review` record from `idd-verify` Step 5d stays for audit trail.
 
