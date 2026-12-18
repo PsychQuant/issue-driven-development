@@ -813,4 +813,45 @@ assert_exit "a whole-comment correction is not checked for this: nothing follows
 assert_output_grep "the rule names REASON=unclosed-block for it" "unclosed-block" "$SKILLS/idd-edit/SKILL.md"
 assert_output_grep "idd-edit's gate table names <details>" '`<details>`' "$SKILLS/idd-edit/SKILL.md"
 
+# ── J. inline formatting tags (#441) ───────────────────────────────────────
+# An inline formatting element left open is opened again in every block after
+# it (HTML's active formatting elements): `foo <s>bar` strikes through every
+# section below. compose-correction refuses a replacement whose tags of the
+# closed list do not pair.
+# spec-example: in-place-correction / inline formatting tags in a replacement
+echo "J. inline formatting tags (#441)"
+printf 'foo <s>bar\n' >"$WORK/r-s-open.md"
+run_helper j1 compose-correction "$WORK/fold.md" "## Expected" "$WORK/r-s-open.md" "$MARK"
+assert_exit "a replacement that leaves <s> open → exit 6" 6 "$RC"
+assert_output_grep "the refusal names <s>" "<s>" "$WORK/j1.err"
+for tag in s strike b i u em strong code tt small big font nobr a; do
+  printf 'new <%s>text\n' "$tag" >"$WORK/r-fmt-open.md"
+  run_helper "j2-$tag" compose-correction "$WORK/fold.md" "## Expected" "$WORK/r-fmt-open.md" "$MARK"
+  assert_exit "<$tag> left open → exit 6" 6 "$RC"
+  printf 'new <%s>text</%s> more\n' "$tag" "$tag" >"$WORK/r-fmt-pair.md"
+  run_helper "j3-$tag" compose-correction "$WORK/fold.md" "## Expected" "$WORK/r-fmt-pair.md" "$MARK"
+  assert_exit "<$tag>…</$tag> is accepted" 0 "$RC"
+done
+printf 'new </b>text<b> more\n' >"$WORK/r-fmt-rev.md"
+run_helper j4 compose-correction "$WORK/fold.md" "## Expected" "$WORK/r-fmt-rev.md" "$MARK"
+assert_exit "a closing tag before its opening tag → exit 6" 6 "$RC"
+printf 'new <S>text <A HREF="https://example.invalid/x">link\n' >"$WORK/r-fmt-upper.md"
+run_helper j5 compose-correction "$WORK/fold.md" "## Expected" "$WORK/r-fmt-upper.md" "$MARK"
+assert_exit "upper-case tags, one with an attribute, left open → exit 6" 6 "$RC"
+assert_output_grep "the refusal lists each tag left unpaired" "<a>, <s>" "$WORK/j5.err"
+# names that only start like a listed one, and tags that are text
+printf 'line<br>two <span>x <img src="x.png"> <abbr>y <summary>z <strike>k</strike> <sub>2\n\nwrite `<b>` for bold\n\n```html\n<i>\n```\n\n<!-- <u> -->\n\n<https://example.invalid/a>\n' >"$WORK/r-fmt-other.md"
+run_helper j6 compose-correction "$WORK/fold.md" "## Expected" "$WORK/r-fmt-other.md" "$MARK"
+assert_exit "<br>, <span>, <img>, <abbr>, <summary>, <sub>, and listed tags in code, a comment or an autolink, are not counted" 0 "$RC"
+printf 'one <b>bold\n\nstill </b> two\n' >"$WORK/r-fmt-across.md"
+run_helper j7 compose-correction "$WORK/fold.md" "## Expected" "$WORK/r-fmt-across.md" "$MARK"
+assert_exit "a pair that spans two paragraphs of the replacement is accepted" 0 "$RC"
+run_helper j8 compose-correction "$WORK/fold-whole.md" - "$WORK/r-s-open.md" "$MARK"
+assert_exit "a whole-comment correction is checked too" 6 "$RC"
+# what the original holds outside the replacement is not judged
+printf '## Intro\nold <b>bold\n\n## Notes\nwrong\n\n## Next\nkeep\n' >"$WORK/fmt-orig.md"
+run_helper j9 compose-correction "$WORK/fmt-orig.md" "## Notes" "$WORK/r-fix.md" "$MARK"
+assert_exit "an unpaired tag elsewhere in the original does not refuse a clean replacement" 0 "$RC"
+assert_output_grep "idd-edit's gate table names the inline formatting tags" '`<s>`、`<strike>`、`<b>`、`<i>`、`<u>`、`<em>`、`<strong>`、`<code>`、`<tt>`、`<small>`、`<big>`、`<font>`、`<nobr>`、`<a>`' "$SKILLS/idd-edit/SKILL.md"
+
 print_summary "in-place-correction"

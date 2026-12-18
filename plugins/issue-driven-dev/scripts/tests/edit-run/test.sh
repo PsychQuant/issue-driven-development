@@ -839,6 +839,16 @@ h a14af finish --run "$RUN"
 assert_exit "and the run exits 4" 4 "$RC"
 assert_eq "the comment is unchanged" "$SECTION_BODY" "$(body_of comment-290.json)"
 
+echo "A15. an inline formatting tag left open (#441)"
+mkrec comment-291.json kiki830621 MEMBER "$SECTION_BODY"
+printf 'right <s>text\n' >"$WORK/s-open.md"
+start a15a comment:291 --correct --section "## Notes" --body-file "$WORK/s-open.md"
+h a15ap prepare --run "$RUN" --target comment:291
+assert_eq "a correction that leaves <s> open is refused as unclosed-block" "unclosed-block" "$(val REASON "$WORK/a15ap.out")"
+assert_output_grep "and prepare says which tag" "<s>" "$WORK/a15ap.err"
+h a15af finish --run "$RUN"
+assert_exit "and the run exits 4" 4 "$RC"
+
 # ═══ Part B — the SKILL's own blocks, one fresh shell each ═════════════════
 # What an agent gets: Claude Code substitutes ${CLAUDE_PLUGIN_ROOT} when it
 # loads a plugin skill (only the braced form — verify #351 round 8), and the

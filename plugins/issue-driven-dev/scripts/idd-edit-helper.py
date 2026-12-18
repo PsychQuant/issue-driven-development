@@ -790,7 +790,12 @@ class ParserUnavailable(Exception):
 # not tracked, whatever it does when rendered. `details`: left open, it folds
 # everything after it, to the end of the body, into a collapsed region.
 _FOLD_TAG = "details"
-_TRACKED_TAGS = (_FOLD_TAG,)
+# Inline formatting elements (#441): one left open is opened again in every
+# block after it (HTML's "active formatting elements"), so `foo <s>bar` strikes
+# through every section below. Closed list, HTML's own; not extended by analogy.
+_FORMAT_TAGS = ("s", "strike", "b", "i", "u", "em", "strong", "code", "tt",
+                "small", "big", "font", "nobr", "a")
+_TRACKED_TAGS = (_FOLD_TAG,) + _FORMAT_TAGS
 # A tag of the list, opening or closing: the name ends at whitespace, `/` or
 # `>`, so <detailsx> is not <details>.
 _TRACKED_TAG_RE = re.compile(
@@ -888,6 +893,22 @@ def _fold_depths(blocks, count, initial=0):
         for closing in by_line.get(i, ()):
             depth = max(0, depth - 1) if closing else depth + 1
     return out
+
+
+def _unpaired_format_tags(blocks):
+    """Names of the inline formatting tags (_FORMAT_TAGS) that do not pair in
+    this text, sorted: more opening than closing tags, or a closing tag met
+    while none of its name is open (#441)."""
+    depth, unpaired = {}, set()
+    for _, name, closing in blocks.tags:
+        if name not in _FORMAT_TAGS:
+            continue
+        depth[name] = depth.get(name, 0) + (-1 if closing else 1)
+        if depth[name] < 0:
+            unpaired.add(name)
+            depth[name] = 0
+    unpaired.update(name for name, n in depth.items() if n)
+    return sorted(unpaired)
 
 
 def _find_heading(lines, heading_line, blocks):
@@ -1485,6 +1506,18 @@ def _compose(old_file, heading, body_file, marker):
         except ParserUnavailable as e:
             err(f"ERROR: {e}; nothing was composed")
             return EXIT_PARSER, None
+    # The replacement's own inline formatting tags pair (#441). Only the
+    # replacement is judged: what the rest of the original holds is not.
+    unpaired = _unpaired_format_tags(body_blocks)
+    if unpaired:
+        names = ", ".join(f"<{name}>" for name in unpaired)
+        err(
+            f"Refuse: the replacement does not pair its {names} tags. An inline formatting "
+            "element left open is applied to everything after it when rendered, the "
+            "sections below included. Give each opening tag its closing tag, in that "
+            "order, and try again (#441)."
+        )
+        return 6, None
     # A copy in the replacement stands in for a live marker only where it is
     # still one: outside code and the first line of its own HTML block. A copy
     # moved inside a <script> or <div> block is text there (verify #351 round 10).

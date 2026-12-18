@@ -81,6 +81,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`/idd-edit --correct` refuses a replacement whose inline formatting tags do not pair (#441).** An inline
+  formatting element left open is opened again in every block after it: the maintainer measured with GitHub's
+  Markdown API that `foo <s>bar` puts the headings and lists below it inside `<s>`. `compose-correction` now exits 6
+  (prepare records `REASON=unclosed-block`) when the replacement holds more opening than closing tags of a name, or a
+  closing tag where none of that name is open. The names are a closed list of fourteen: `s`, `strike`, `b`, `i`,
+  `u`, `em`, `strong`, `code`, `tt`, `small`, `big`, `font`, `nobr`, `a`. The scan is the one #409 added (the parser's
+  HTML tokens, so `<br>` is not `<b>` and a tag in code is text); the message lists the names that do not pair. Only
+  the replacement is read, for `--section` and for `--scope whole-comment`.
+
 - **`/idd-edit --correct` refuses a replacement that changes what a `<details>` element folds (#409).** A
   `<details>` left open does not change how the lines after it parse, so the parse-based checks accepted it; rendered,
   it folds everything below, `## Current Status` included, into a collapsed region. For `--section`,
