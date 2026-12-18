@@ -80,12 +80,19 @@ Every other entry is not judged: the source types `npm`, `archive` and `command`
 
 ### Requirement: The scan prints one verdict and its candidates
 
-The command SHALL print exactly one `verdict` row, first: `member` when there is at least one candidate, `undetermined` when there is none and at least one entry was not judged, `none` otherwise. It SHALL print one `candidate` row for each member, with the plugins whose directory is an ancestor of `--cwd` first, deepest first, then in manifest order. The checks of these rows are in the Examples of the requirement above.
+The command SHALL print exactly one `verdict` row, first: `member` when there is at least one candidate, `undetermined` when there is none and at least one entry was not judged, `none` otherwise. It SHALL print one `candidate` row for each member, with the plugins whose directory is an ancestor of `--cwd` first, deepest first, then in manifest order.
 
 #### Scenario: several plugins in one repository
 
 - **WHEN** the repository lists three plugins by path and the working directory is inside the second
 - **THEN** the verdict is `member` and the second plugin is the first candidate
+
+##### Example: the verdict and the order of candidates
+
+- **GIVEN** a repository that lists `alpha`, `beta` and `beta-extra` by path, a repository with no marketplace, and one whose only marketplace entry is an `npm` source
+- **WHEN** the scan runs, for the first from inside `plugins/beta`
+- **THEN** each output has exactly one `verdict` row and it is the first row: `member`, `none`, `undetermined`
+- **AND** the candidates of the first are `beta`, `alpha`, `beta-extra`
 
 ### Requirement: The audit line says when detection did not judge
 

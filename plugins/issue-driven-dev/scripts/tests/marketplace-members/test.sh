@@ -340,6 +340,25 @@ OUT=$(scan --repo-root "$W/h3" --issue 31)
 assert_eq "untouched beside an unjudged entry: untouched" "untouched" "$(rows verdict)"
 assert_eq "untouched beside an unjudged entry: two notes" "2" "$(rows note | grep -c .)"
 
+# ── one verdict row, first, for each of the four verdicts ────────────────────
+# spec-example: distribution-detection / the verdict and the order of candidates
+verdict_first() { # → "<number of verdict rows>:<the first row>" of $OUT
+  printf '%s:%s' "$(printf '%s\n' "$OUT" | grep -c "^verdict${TAB}")" "$(printf '%s\n' "$OUT" | head -1)"
+}
+OUT=$(scan --repo-root "$W/host" --cwd "$W/host/plugins/beta")
+assert_eq "member: one verdict row, first" "1:verdict${TAB}member" "$(verdict_first)"
+assert_eq "member: the plugin that holds the working directory, then manifest order" "beta
+alpha
+beta-extra" "$(rows candidate)"
+OUT=$(scan --repo-root "$W/plain")
+assert_eq "none: one verdict row, first" "1:verdict${TAB}none" "$(verdict_first)"
+mkdir -p "$W/v-npm"; repo "$W/v-npm/tool" "https://github.com/acme/tool.git"
+manifest "$W/v-npm" '[{"name":"pkg","source":{"source":"npm","package":"@acme/pkg"}}]'
+OUT=$(scan --repo-root "$W/v-npm/tool")
+assert_eq "undetermined: one verdict row, first" "1:verdict${TAB}undetermined" "$(verdict_first)"
+OUT=$(scan --repo-root "$H" --issue 31)
+assert_eq "untouched: one verdict row, first" "1:verdict${TAB}untouched" "$(verdict_first)"
+
 # ── the Step 6.5 block of idd-close, as written ─────────────────────────────
 # spec-example: distribution-detection / the audit line of idd-close Step 6.5
 SKILL="$PLUGIN/skills/idd-close/SKILL.md"
