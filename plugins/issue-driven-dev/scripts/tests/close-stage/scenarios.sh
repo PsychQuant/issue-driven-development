@@ -581,6 +581,16 @@ pr_scenario ci-stored-remote-now; ci_gate 10; stored_ci "$SHA" pass aaaaaaaaaaaa
 merged_case "a stored pass, but the mode is remote now"; assert_eq "remote now: the gate is run, and the remote checks decide" "1" "$(gate_runs)"
 pr_scenario ci-stored-nohash; ci_gate 0; stored_ci "$SHA" pass aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; rm "$S/gh/ci-gate.hash"; run_stage
 merged_case "status prints no hash"; assert_eq "no hash from status: the gate runs" "1" "$(gate_runs)"
+pr_scenario ci-stored-unrecorded; ci_gate 0; stored_ci "$SHA" pass aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; python3 -c '
+import json, sys
+st = json.load(open(sys.argv[1])); del st["ci_results"]; json.dump(st, open(sys.argv[1], "w"))
+' "$C/.claude/.idd/state/idd-all-run-$N.json"; run_stage
+merged_case "a run state that does not record where the gate leaves its result"; assert_eq "place not recorded: the gate runs" "1" "$(gate_runs)"
+pr_scenario ci-stored-elsewhere; ci_gate 0; stored_ci "$SHA" pass aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; python3 -c '
+import json, sys
+st = json.load(open(sys.argv[1])); st["ci_results"] = "/tmp"; json.dump(st, open(sys.argv[1], "w"))
+' "$C/.claude/.idd/state/idd-all-run-$N.json"; run_stage
+merged_case "a run state that records another place"; assert_eq "another place: the gate runs" "1" "$(gate_runs)"
 pr_scenario ci-stored-list; ci_gate 0; stored_ci "$SHA" pass aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; echo '["pass"]' > "$C/.claude/.idd/state/idd-ci-gate-$SHA.json"; run_stage
 merged_case "a stored result that is not an object"; assert_eq "not an object: the gate runs" "1" "$(gate_runs)"
 pr_scenario ci-remote-fail; ci_gate 10; echo '[{"name": "test", "bucket": "fail", "event": "pull_request"}]' > "$S/gh/checks-1.json"; run_stage

@@ -744,6 +744,8 @@ def write_record(a, cwd, root):
         "verify_stop": None if a["--stop"] == "none" else a["--stop"], "rounds": [], "attempts": [], "last_gate": None,
         "merged_branch": a["--merged-branch"],   # #644: delete the run's branch after the merge, or keep it
         "created_at": iso(now()), "run_id": secrets.token_hex(8),   # #602: one identity per run, unique within a second
+        # #659: where the local CI gate leaves its result for this run to accept (ci_guardrail). Chosen here, not passed in.
+        "ci_results": os.path.dirname(spath),
     }
     os.makedirs(os.path.dirname(spath), exist_ok=True)
     try:
@@ -1579,13 +1581,19 @@ def remote_checks_once(repo, pr):
             [str(c.get("name")) for c in checks if c.get("bucket") == "pending"])
 
 
-def ci_guardrail(cwd, sha, since):
+def ci_guardrail(cwd, sha, st):
     """Guardrail 2: the local CI gate decides (capability local-ci-gate, #465). Returns "pass" or "remote"; anything
     else stops. The gate runs here, in the process that merges or pushes: a result handed over from an earlier
     step could be another commit's. One earlier result is accepted in its place (#659): the pass the gate itself
     stored beside the run state for this commit and the command it would run now, since this run began
-    (ghread.stored_ci_pass) — Phase 4.5 ran that check on this commit already."""
-    if stored_ci_pass(state_dir(cwd), cwd, sha, since):
+    (ghread.stored_ci_pass) — Phase 4.5 ran that check on this commit already. The place is the one this run's
+    state recorded at init and is this clone's state directory; a run state without it (written before #659) accepts
+    nothing."""
+    try:
+        where, since = st.get("ci_results"), parse_iso(st["created_at"])
+    except (KeyError, ValueError, TypeError):
+        where = None
+    if where and where == state_dir(cwd) and stored_ci_pass(where, cwd, sha, since):
         return "pass"
     rc = local_ci(cwd, sha)
     if rc == 0:
@@ -1782,7 +1790,7 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None):
 
     # Local CI decides; remote checks are waited for only in remote mode. With a local pass they are read once,
     # right before the merge, and reported (capability local-ci-gate: they do not block the merge decision).
-    local = ci_guardrail(cwd, sha, since)
+    local = ci_guardrail(cwd, sha, st)
     if local == "remote":
         ci = wait_for_checks(repo, pr["number"], expects_pr_checks(cwd, sha, default), timeout, grace)
     else:
@@ -1898,7 +1906,7 @@ def run_direct(st, cwd, repo, n, partial):
     merge_gate(st, rc, gate, head)
     # Local CI before the push. In remote mode there is no remote result for commits that were never pushed,
     # so the push proceeds and remote CI runs after it (as before #465).
-    local = ci_guardrail(cwd, head, parse_iso(st["created_at"]))
+    local = ci_guardrail(cwd, head, st)
     # The local CI gate can run for up to an hour: what can change meanwhile is read again before the push,
     # as the PR path does after its CI wait (verify r8 #1).
     since = parse_iso(st["created_at"])

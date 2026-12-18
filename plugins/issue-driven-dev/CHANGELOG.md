@@ -134,6 +134,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The run state records where the CI gate leaves its result (#659).** `close-stage.py init` writes the run-state
+  directory into the run state as `ci_results`, and the close stage accepts the gate's stored pass only from that
+  recorded place, which must be the run-state directory of the clone it runs in. A run state written before this
+  has no such field and accepts nothing: the gate runs as before.
+
 - **The close stage no longer reruns the local CI check that Phase 4.5 passed on the same commit (#659).**
   `/idd-all` ran `ci.command` twice for one commit: at Phase 4.5 and again in `close-stage.py run` before the merge.
   On a repository whose check takes 48 minutes that was 96 minutes per merge, and twice the time in which the

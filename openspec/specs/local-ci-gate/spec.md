@@ -537,7 +537,7 @@ tests:
 
 Before it would run the gate for the CI guardrail, the close stage (`close-stage.py run`, on the PR path and on the direct-commit path) SHALL look for the stored result of the commit it is about to merge or push in its own run-state directory, and SHALL treat it as the gate exiting 0, without running the gate, only when every one of these holds (a closed list; nothing else counts):
 
-1. the file is a regular file, not a symbolic link, in the run-state directory the close stage itself uses, under the name `idd-ci-gate-<sha>.json` — no path is given to the close stage;
+1. the file is a regular file, not a symbolic link, under the name `idd-ci-gate-<sha>.json` in the directory that this run's state recorded as `ci_results` when `close-stage.py init` wrote it, and that directory is the run-state directory of the clone the close stage runs in — no path is given to the close stage, and a run state without `ci_results` accepts nothing;
 2. its `commit` equals the sha about to be merged or pushed;
 3. its `result` is `pass`;
 4. its end time is not before this run began and not ahead of the clock;
@@ -570,19 +570,14 @@ In every other case, including a file that cannot be read or parsed and a `statu
 | pass, matching | exit 3 or 10 | runs the gate |
 | pass, matching | exit 0 without a hash | runs the gate |
 | absent | (not asked) | runs the gate |
+| pass, matching, but the run state records no `ci_results`, or another directory | (not asked) | runs the gate |
 
 <!-- @trace
-source: idd-659-close-stage-reuses-ci-pass
+source: idd-659-fix1
 updated: 2026-12-18
 code:
-  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
-  - plugins/issue-driven-dev/scripts/close-stage.py
-  - plugins/issue-driven-dev/scripts/lib/ghread.py
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/references/config-protocol.md
   - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
 tests:
-  - plugins/issue-driven-dev/scripts/tests/close-stage/fake-ci-gate.py
-  - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh
   - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
 -->
