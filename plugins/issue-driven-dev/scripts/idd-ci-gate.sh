@@ -363,8 +363,8 @@ def write_record(path, result, sha, command, started, ended, code, checkout, log
 def store_result(cwd, sha, command, result, started_utc, ended_utc):
     """#659: the answer for this commit and command, left where the close stage keeps the run state of this clone
     (<work tree>/.claude/.idd/state), so that it need not run the same check on the same commit again. Written only
-    into a directory that is already there, is a real directory of this user and is reached through no link: the
-    close stage makes it and has git ignore it. No path is taken from the caller. A failure to write is not an error
+    into a directory that is already there, is a real directory of this user and is reached through no link (the
+    close stage makes it), and only when git ignores the file. No path is taken from the caller. A failure to write is not an error
     of the gate: without the file the close stage runs the check itself."""
     top = git(cwd, 'rev-parse', '--show-toplevel')
     if top.returncode != 0 or not top.stdout.strip():
@@ -376,13 +376,18 @@ def store_result(cwd, sha, command, result, started_utc, ended_utc):
             st = os.lstat(current)
             if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
                 return
+        # Only where git ignores the file: an untracked result would show in `git status` and stop the next run at
+        # "the working tree must be clean". Nothing guarantees that a repository ignores this directory.
+        target = os.path.join(current, f'idd-ci-gate-{sha}.json')
+        if git(top.stdout.strip(), 'check-ignore', '-q', '--', target).returncode != 0:
+            return
         body = json.dumps({'commit': sha, 'command_sha256': hashlib.sha256(command.encode('utf-8')).hexdigest(),
                            'result': result, 'started_utc': started_utc, 'ended_utc': ended_utc}) + '\n'
         fd, tmp = tempfile.mkstemp(prefix='.idd-ci-gate-', dir=current)
         try:
             with os.fdopen(fd, 'w', encoding='utf-8') as f:
                 f.write(body)
-            os.replace(tmp, os.path.join(current, f'idd-ci-gate-{sha}.json'))
+            os.replace(tmp, target)
         except OSError:
             try:
                 os.unlink(tmp)

@@ -1942,7 +1942,7 @@ case "$GATE_RC" in
 esac
 ```
 
-紀錄送不出去不改變閘門結果，但要在 Phase 6 回報。Phase 5c 的 helper 在 merge 或 push 到預設 branch 之前也要過這一道（#392）：這裡擋的是 push 與開 PR，那裡擋的是 merge，而擋 merge 的判斷必須跟 merge 在同一個 process。同一個 commit 不必再跑一次檢查（#659）：閘門結束時自己把結果寫在 run-state 的資料夾（`$CWD/.claude/.idd/state/idd-ci-gate-<sha>.json`，這個資料夾在才寫），helper 在自己的 process 裡讀它，條件都成立才沿用，否則照舊對同一個 commit 再跑一次這個閘門。這個區塊不傳任何路徑給 helper，也不要自己寫或改那個檔。依結束碼（封閉列舉）：
+紀錄送不出去不改變閘門結果，但要在 Phase 6 回報。Phase 5c 的 helper 在 merge 或 push 到預設 branch 之前也要過這一道（#392）：這裡擋的是 push 與開 PR，那裡擋的是 merge，而擋 merge 的判斷必須跟 merge 在同一個 process。同一個 commit 不必再跑一次檢查（#659）：閘門結束時自己把結果寫在 run-state 的資料夾（`$CWD/.claude/.idd/state/idd-ci-gate-<sha>.json`，這個資料夾在、而且 git 會忽略那個檔才寫），helper 在自己的 process 裡讀它，條件都成立才沿用，否則照舊對同一個 commit 再跑一次這個閘門。這個區塊不傳任何路徑給 helper，也不要自己寫或改那個檔。依結束碼（封閉列舉）：
 
 | 結束碼 | 動作 |
 |---|---|
@@ -2303,7 +2303,7 @@ esac
 > - **同一個帳號**：run 自己的 comment 與人用同一個帳號打的 comment 分不出來，所以「別人插手」只看別的帳號。要叫一個進行中的 run 停下，用別的帳號留言，或在 PR 上留言（run 從不在自己的 PR 上留言）。
 > - **最後檢查到 merge 之間的幾秒**：`--match-head-commit` 只釘住 PR head。最後一次讀預設 branch 之後、GitHub 實際 squash 之前，若有別的 PR 剛好落地，squash 會落在新的 tip 上；GitHub 沒有釘住 base 的 merge 參數。
 > - **direct-commit 不等遠端 CI**：推送前跑本機 CI 閘門；`ci.mode` 是 `remote` 時沒有 PR、沒有 check 可等，推上去之後由 repo 自己的 CI 跑。
-> - **本機 CI 對同一個 commit 只跑一次（#659）**：Phase 4.5 跑一次（擋 push 與開 PR），close stage 沿用閘門替同一個 commit、同一個指令留下的 pass。沿用不了時（Phase 4.5 之後多了 commit、`ci.command` 改過、Phase 4.5 是上一次 run 跑的、run-state 的資料夾當時不在，或結果檔讀不到），close stage 照舊自己再跑一次。
+> - **本機 CI 對同一個 commit 只跑一次（#659）**：Phase 4.5 跑一次（擋 push 與開 PR），close stage 沿用閘門替同一個 commit、同一個指令留下的 pass。沿用不了時（Phase 4.5 之後多了 commit、`ci.command` 改過、Phase 4.5 是上一次 run 跑的、run-state 的資料夾當時不在或沒有被 git 忽略，或結果檔讀不到），close stage 照舊自己再跑一次。
 > - **run-state 超過 24 小時就要重新 verify，HEAD 與 merge base 沒變也一樣（#588）**：一次 run 只因為某一道閘門停下（例如本機 CI 沒設定），隔天補好設定再跑 close stage，會被「run-state 超過 24 小時」擋下，新的 run 需要一份在它開始之後貼出的 verify 報告。這不放寬，理由有三：(1) 24 小時這條線同時是「意圖確認還算不算數」與「報告是不是這次 run 的」兩件事的界線，close stage 只認 run 開始之後貼出的報告，才分得出這一份與更早的 run 留下的那一份；(2) HEAD 與 merge base 沒變，只代表被審的 diff 沒變，這段時間 issue 上的新留言、別人的插手、預設 branch 以外的前提都可能變了，close stage 重查的是其中一部分，不是全部；(3) 放寬需要把「上一份乾淨的報告」綁到 commit 與 base 上另外存一份並驗證它沒被改過，這是新的信任來源，不是改一個數字。Step 0.65 與 Phase 2.9 讓「沒設定本機 CI」這個最常見的原因在 verify 之前就停下，所以這種情況不會再花掉 verify。
 > - **direct-commit 不讀 branch protection**：admin 權限的 token 推送時，GitHub 會讓它越過要求 PR 或 check 的規則（#464）。
 > - **verify 報告格式走樣就停**：gate 只認 `idd-verify` 樣板的寫法（恰好一行判定、Findings 表、覆蓋率行、reviewers 行）。2026-11-10 拿本 repo 80 份既有的 verify 報告（都早於這份樣板）給 gate 讀，76 份是 `unparseable`。照樣板寫的報告才會自動 merge，其他一律停在 verified 由人處理。

@@ -320,6 +320,9 @@ cfg '{"ci":{"command":"true"}}'; run; expect "stored: second run" 0 pass; [ "$(s
 # no state directory: nothing is made (the directory is the close stage's; without it nobody reads a result)
 repo; cfg '{"ci":{"command":"true"}}'; run; expect "no state directory" 0 pass
 [ ! -e "$R/.claude/.idd/state" ] && ok || bad "the gate made the state directory"
+# a state directory that git does not ignore: the result would show as an untracked file and block the next run
+repo; printf '' > "$R/.gitignore"; ci noignore; cfg '{"ci":{"command":"true"}}'; printf 'local.json\n' > "$R/.claude/.idd/.gitignore"; mkdir -p "$R/.claude/.idd/state"; run; expect "state directory not ignored" 0 pass
+[ -z "$(ls "$R/.claude/.idd/state")" ] && ok || bad "the gate wrote a result into a state directory git does not ignore: $(ls "$R/.claude/.idd/state")"
 # never through a link
 repo; cfg '{"ci":{"command":"true"}}'; mkdir -p "$W/elsestate$n"; ln -s "$W/elsestate$n" "$R/.claude/.idd/state"; run; expect "linked state directory" 0 pass
 [ -z "$(ls "$W/elsestate$n")" ] && ok || bad "the gate wrote through a linked state directory"

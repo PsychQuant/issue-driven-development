@@ -150,6 +150,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The CI gate stores its result only where git ignores it (#659).** Nothing guarantees that a repository ignores
+  `.claude/.idd/state/`. In one that does not, the result file the gate leaves there would outlive the run state,
+  show as an untracked file, and stop the next PR-mode run at "the working tree must be clean". The gate now asks
+  `git check-ignore` first and writes nothing when git would not ignore the file; the close stage then runs the
+  gate itself, as before #659.
+
 - **The run state records where the CI gate leaves its result (#659).** `close-stage.py init` writes the run-state
   directory into the run state as `ci_results`, and the close stage accepts the gate's stored pass only from that
   recorded place, which must be the run-state directory of the clone it runs in. A run state written before this
