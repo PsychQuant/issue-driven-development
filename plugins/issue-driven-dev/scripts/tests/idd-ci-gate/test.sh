@@ -50,6 +50,34 @@ grep -q 'local.json.example' "$W/err" && bad "a directory was named as the templ
 # the template is never read as configuration
 repo; mkdir -p "$R/.claude/.idd"; printf '%s' "$MARKCMD" > "$R/.claude/.idd/local.json.example"; run; expect "template is not a config" 3 not-configured; notrun "template"
 
+# spec-example: local-ci-gate / The not-configured message names an old config file that holds a command (#635)
+legacy() { mkdir -p "$R/.claude"; printf '%s' "$1" > "$R/.claude/issue-driven-dev.local.json"; }
+MIGRATE="$HERE/../../migrate-idd-config.sh"
+repo; legacy '{"ci":{"command":"touch \"$MARK\" # s3cret-word"}}'; run; expect "old config only" 3 not-configured; notrun "old config only"
+grep -q '.claude/issue-driven-dev.local.json' "$W/err" && ok || bad "the message does not name the old file: $(cat "$W/err")"
+grep -q 'migrate-idd-config.sh --apply' "$W/err" && ok || bad "the message does not give the move command"
+grep -qF -- "--apply $(cd "$R" && pwd -P)" "$W/err" && ok || bad "the move command does not name this repository: $(cat "$W/err")"
+grep -q 's3cret-word' "$W/err" && bad "the message prints the old file's command" || ok
+# the printed tool moves the file, and the gate then runs the command
+bash "$MIGRATE" --apply "$R" >/dev/null 2>&1; run; expect "after the move" 0 pass; rm -f "$MARK"
+repo; legacy '{"github_repo":"o/r"}'; run; expect "old config without ci" 3 not-configured
+grep -q 'issue-driven-dev.local.json' "$W/err" && bad "an old file without ci.command was named" || ok
+repo; legacy '{"ci":{"mode":"remote"}}'; run; expect "old config with ci.mode only" 3 not-configured
+grep -q 'issue-driven-dev.local.json' "$W/err" && bad "an old file with only ci.mode was named" || ok
+repo; legacy '{not json'; run; expect "unparsable old config" 3 not-configured
+grep -q 'issue-driven-dev.local.json' "$W/err" && bad "an unparsable old file was named" || ok
+repo; legacy '{"ci":{"command":""}}'; run; expect "old config with an empty command" 3 not-configured
+grep -q 'issue-driven-dev.local.json' "$W/err" && bad "an old file with an empty command was named" || ok
+repo; mkdir -p "$R/.claude" "$W/old$n"; printf '%s' "$MARKCMD" > "$W/old$n/c.json"; ln -s "$W/old$n/c.json" "$R/.claude/issue-driven-dev.local.json"; run; expect "linked old config" 3 not-configured; notrun "linked old config"
+grep -q 'issue-driven-dev.local.json' "$W/err" && bad "a linked old file was named" || ok
+# both files: the tool leaves them alone, so the message says to copy by hand
+repo; legacy "$MARKCMD"; cfg '{"github_repo":"o/r"}'; run; expect "old config beside a new one without ci" 3 not-configured; notrun "old beside new"
+grep -q 'issue-driven-dev.local.json' "$W/err" && ok || bad "old beside new: the old file is not named"
+grep -q 'migrate-idd-config.sh' "$W/err" && bad "old beside new: the tool is offered although it would leave both files alone" || ok
+grep -q 'by hand' "$W/err" && ok || bad "old beside new: the message does not say to copy by hand"
+# a new config with its own command is not disturbed by the old one
+repo; legacy '{"ci":{"command":"false"}}'; cfg '{"ci":{"command":"true"}}'; run; expect "new config wins" 0 pass
+
 # The command comes only from untracked local configuration
 repo; run; expect "shipped script not run" 3 not-configured; notrun "scripts/ci.sh"
 repo; printf '' > "$R/.gitignore"; cfg "$MARKCMD"; ci cfg; run; expect "tracked config" 4 error; notrun "tracked config"

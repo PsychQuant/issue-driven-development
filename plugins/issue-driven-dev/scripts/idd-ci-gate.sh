@@ -16,10 +16,14 @@ set -u
 unset BASH_ENV ENV
 CLEAN_PATH=""; IFS=:; for d in $PATH; do case "$d" in /*) CLEAN_PATH="${CLEAN_PATH:+$CLEAN_PATH:}$d" ;; esac; done; unset IFS
 export PATH="$CLEAN_PATH"
+# Where this script lives, for messages that name a sibling tool; taken out of the environment again before anything runs.
+IDD_CI_GATE_SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"; export IDD_CI_GATE_SELF_DIR
 # -I: a script on stdin would otherwise import from the current directory, and a tracked json.py would run as code.
 exec python3 -I - "$@" <<'PY'
-import hashlib, json, os, re, shutil, signal, stat, subprocess, sys, tempfile, time, unicodedata
+import hashlib, json, os, re, shlex, shutil, signal, stat, subprocess, sys, tempfile, time, unicodedata
 from datetime import datetime
+
+SELF_DIR = os.environ.pop('IDD_CI_GATE_SELF_DIR', '')
 
 DEFAULT_TIMEOUT = 3600
 TAIL_LINES = 40
@@ -27,6 +31,8 @@ CONTROL = re.compile(r'\x1b\[[0-9;?]*[ -/]*[@-~]|[\x00-\x08\x0b-\x1f\x7f-\x9f]')
 GRACE_SECONDS = 5
 CONFIG_PARTS = ('.claude', '.idd', 'local.json')
 TEMPLATE_PARTS = ('.claude', '.idd', 'local.json.example')
+LEGACY_PARTS = ('.claude', 'issue-driven-dev.local.json')   # read for a hint only, never for a command to run (#635)
+LEGACY_MAX_BYTES = 1 << 20
 EXIT = {'pass': 0, 'fail': 1, 'timeout': 2, 'not-configured': 3, 'error': 4, 'remote': 10}
 
 
@@ -146,12 +152,42 @@ def plain_file(path):
         return False
 
 
+def legacy_has_command(root):
+    """Whether the old config path holds a ci.command. Any doubt is "no": a link, another kind of file, a file that
+    does not parse. The command itself is never returned."""
+    path = os.path.join(root, *LEGACY_PARTS)
+    if not plain_file(path) or os.path.islink(os.path.join(root, LEGACY_PARTS[0])):
+        return False
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd, 'rb') as f:
+            raw = f.read(LEGACY_MAX_BYTES + 1)
+        if len(raw) > LEGACY_MAX_BYTES:
+            return False
+        cfg = json.loads(raw.decode('utf-8'))
+    except (OSError, ValueError):
+        return False
+    ci = cfg.get('ci') if isinstance(cfg, dict) else None
+    command = ci.get('command') if isinstance(ci, dict) else None
+    return isinstance(command, str) and bool(command.strip())
+
+
 def not_configured(root):
     """Why the gate ran nothing, and what is at hand in this repository to set it up (a closed list of hints)."""
     said = ['set ci.command in .claude/.idd/local.json, or ci.mode to "remote" to use remote CI']
     # #570: a template is named by its fixed path only; it is never read as configuration
     if plain_file(os.path.join(root, *TEMPLATE_PARTS)):
         said.append(f'this repository has a template: copy {"/".join(TEMPLATE_PARTS)} to .claude/.idd/local.json and edit it')
+    # #635: the gate reads one path only. A command left at the old path is named, with how to move it, and not run.
+    if legacy_has_command(root):
+        old = '/'.join(LEGACY_PARTS)
+        if os.path.lexists(os.path.join(root, *CONFIG_PARTS)):
+            said.append(f'the old config file {old} holds ci.command, and this gate does not read that file; '
+                        'copy its ci object into .claude/.idd/local.json by hand')
+        else:
+            tool = os.path.join(SELF_DIR, 'migrate-idd-config.sh') if SELF_DIR else 'scripts/migrate-idd-config.sh'
+            said.append(f'the old config file {old} holds ci.command, and this gate does not read that file; '
+                        f'move it with: bash {shlex.quote(tool)} --apply {shlex.quote(root)}')
     return '; '.join(said)
 
 

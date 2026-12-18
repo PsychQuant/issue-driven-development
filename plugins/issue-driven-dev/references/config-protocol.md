@@ -485,6 +485,8 @@ Which check decides that a commit passes CI. Read only from the repository's own
 
 **Template (#570).** A repository can ship a template at the fixed path `.claude/.idd/local.json.example`. When the gate exits 3 and that path is a regular file (not a link), its message also says to copy it to `.claude/.idd/local.json`. The gate never reads the template and takes no command from it; no config field names a template.
 
+**Old config path (#635).** The gate does not read `.claude/issue-driven-dev.local.json`, although the other fields fall back to it: a command is run only from the one path that passes the checks above. When the gate exits 3 and the old file holds a `ci.command`, its message names the old file and prints how to move it (`scripts/migrate-idd-config.sh --apply <repo>`; when `.claude/.idd/local.json` already exists the tool leaves both files alone, and the message says to copy the `ci` object by hand). The old file's command is neither run nor printed.
+
 Exit codes of `idd-ci-gate.sh run --commit <sha> [--cwd <clone>]`: `0` pass, `1` fail, `2` timeout, `3` not-configured, `4` error (never counts as passing), `10` remote.
 
 In `local` mode a red remote check is reported and does not block merging. A release still requires green remote checks whatever the mode (`idd-close` Step 6.5), because only remote CI sees the older environments that users run.

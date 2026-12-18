@@ -189,6 +189,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The CI gate says so when `ci.command` sits in the old config file (#635).** `idd-ci-gate.sh` reads only
+  `.claude/.idd/local.json`. A repository whose config was still at `.claude/issue-driven-dev.local.json` got
+  `not-configured` (exit 3) with a message that only said to set `ci.command`, although the old file had one. The
+  gate still reads one path only and never runs the old file's command. Its message now names the old file and
+  prints the command that moves it, `migrate-idd-config.sh --apply <repo>`; when the new file already exists, the
+  tool would leave both alone, so the message says to copy the `ci` object by hand. The command's text is not
+  printed.
+
 - **`/idd-edit --correct` refuses a replacement whose inline formatting tags do not pair (#441).** An inline
   formatting element left open is opened again in every block after it: the maintainer measured with GitHub's
   Markdown API that `foo <s>bar` puts the headings and lists below it inside `<s>`. `compose-correction` now exits 6
