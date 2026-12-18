@@ -13,7 +13,7 @@ For `/idd-close`, `type=meeting` has one source: the `### Type` of the latest `#
 | the same, and a `meeting` label or the body `## Type` line says meeting | the generic flow, after one line that states the mismatch and that a meeting close needs a Diagnosis that records meeting; the close goes on |
 | the comments cannot be read, the issue number is not a number, or the helper is missing | the close stops with a line that begins `Close stopped: Step 0`; the type is not taken from a label or the body instead |
 
-When the labels and the body cannot be read, the close SHALL follow the Diagnosis and SHALL say that a meeting declaration was not checked. A line this read prints for a person SHALL state what is missing and SHALL NOT tell the person to run a command. The `--retroactive` path does not run this read.
+When the labels and the body cannot be read, the close SHALL follow the Diagnosis and SHALL say that a meeting declaration was not checked. A line this read prints for a person SHALL state what is missing and SHALL NOT tell the person to run a command. The `--retroactive` path runs the same read and uses it only to choose the form of the summary.
 
 #### Scenario: meeting close needs no TDD verify
 

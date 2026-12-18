@@ -203,7 +203,7 @@ gh issue view $NUMBER --repo $GITHUB_REPO --json title,body,labels,comments
 
 識別 issue type：bug / feature / refactor / docs / meeting。（`meeting` = 使用者驅動的審議 / 決策 issue —— 在 Step 3.5 routing 最優先分流走 meeting Strategy，不進 code 複雜度評估）
 
-**Type 解析順序（可機械判定；round-5 verify HIGH fix —— 支撐「type 是確定性欄位」的前提）**：`idd-issue` 建立時把 type 同時寫進 GitHub label（`--label <type>`）與 body 的 `## Type` heading。讀取優先序：(1) **GitHub label** 中的 type 值為主（`gh issue view --json labels`）——恰好一個 IDD type label 時才算；**兩個以上**（例如維護者在既有的 `bug` 上又加了 `meeting`）視同沒有 type label，走 (2)，並在 `### Root Cause / Analysis` 寫明哪幾個 label 衝突、請維護者移除其一（#383 verify r6）；(2) label 無 type 時讀 body `## Type` heading——**但本文寫的是 `meeting` 時，只有下方採信判斷印出 `BODY_MEETING_TRUSTED=yes` 才採用**；不採用時當作本文沒有 type 訊號，走 (4)，並在 Diagnosis 的 `### Root Cause / Analysis` 寫一句說明：採信判斷印的 association 是 `unknown`（查不到）時寫「本文宣告 meeting，但查不到 issue 作者的 association；重跑 `/idd-diagnose`，或由維護者加 `meeting` label」，其餘寫「本文宣告 meeting，但 issue 作者不是 repo 成員；要走 meeting，由維護者加 `meeting` label」；(3) 兩者衝突 → **label 勝**（label 是 idd-issue 的 canonical 寫入、且 filter/自動化以 label 為準）；(4) 兩者皆無 type 訊號 → 依內容推斷，**推斷永遠不得產生 `meeting`**（meeting 只來自 type label 或受信任作者的本文，避免把一般 issue 誤判成 meeting 而跳過複雜度評估）。
+**Type 解析順序（可機械判定；round-5 verify HIGH fix —— 支撐「type 是確定性欄位」的前提）**：`idd-issue` 建立時把 type 同時寫進 GitHub label（`--label <type>`）與 body 的 `## Type` heading。讀取優先序：(1) **GitHub label** 中的 type 值為主（`gh issue view --json labels`）——type label 都指向同一個 type 時才算（哪些名稱是 type label、哪些算同一個 type，見下方〈Type 訊號〉）；**兩個以上**（例如維護者在既有的 `bug` 上又加了 `meeting`）視同沒有 type label，走 (2)，並在 `### Root Cause / Analysis` 寫明哪幾個 label 衝突、請維護者移除其一（#383 verify r6）；(2) label 無 type 時讀 body `## Type` heading——**但本文寫的是 `meeting` 時，只有下方採信判斷印出 `BODY_MEETING_TRUSTED=yes` 才採用**；不採用時當作本文沒有 type 訊號，走 (4)，並在 Diagnosis 的 `### Root Cause / Analysis` 寫一句說明：採信判斷印的 association 是 `unknown`（查不到）時寫「本文宣告 meeting，但查不到 issue 作者的 association；重跑 `/idd-diagnose`，或由維護者加 `meeting` label」，其餘寫「本文宣告 meeting，但 issue 作者不是 repo 成員；要走 meeting，由維護者加 `meeting` label」；(3) 兩者衝突 → **label 勝**（label 是 idd-issue 的 canonical 寫入、且 filter/自動化以 label 為準）；(4) 兩者皆無 type 訊號 → 依內容推斷，**推斷永遠不得產生 `meeting`**（meeting 只來自 type label 或受信任作者的本文，避免把一般 issue 誤判成 meeting 而跳過複雜度評估）。
 
 **Type 訊號（#385）**：上面順序裡的 (1) 到 (3) 由下面的區塊判定，不用眼睛讀 label 與本文。區塊印一行 `#N type signals: LABEL=… LABEL_NAMES=… BODY=… DECLARES_MEETING=… RESOLVED=…`；每個欄位的值都出自封閉的集合，不含 issue 的原文。
 
@@ -235,7 +235,7 @@ IDD type label 是封閉列舉：只有下表七個名稱是 type label，不得
 | `RESOLVED=bug`、`feature`、`refactor`、`docs` 或 `meeting` | 那個值。`RESOLVED=meeting` 只會來自 `meeting` label |
 | `RESOLVED=body-meeting` | 本文宣告 meeting、沒有 type label 蓋過它：下方採信判斷印出 `BODY_MEETING_TRUSTED=yes` 才寫 `meeting`；否則依內容推斷，不得是 `meeting`，並照上面 (2) 寫說明 |
 | `RESOLVED=infer` | 沒有訊號：依內容推斷，寫 `bug`、`feature`、`refactor`、`docs` 之一，不得是 `meeting` |
-| 印出 `unavailable` 時 | 再跑一次這個區塊；仍然 `unavailable` 就停止診斷，回報讀不到這張 issue 的 label 與本文。不改用眼睛判讀，也不當成沒有訊號 |
+| 印出 `unavailable` 時 | 再跑一次這個區塊。仍然 `unavailable` 時不停止診斷：改用本 step 開頭 `gh issue view` 讀到的 labels 與本文，照上面那張表與這裡的前三列判讀（本文 meeting 仍要過採信判斷），並在 `### Root Cause / Analysis` 寫一句「type 訊號的區塊讀不到這張 issue，label 與本文是人工判讀的」 |
 
 **`### Type` 那一行的開頭只能是這五個值之一**：`bug`、`feature`、`refactor`、`docs`、`meeting`（封閉列舉）。label 名稱不是 type：label 是 `enhancement` 的 issue 寫 `feature`，label 是 `documentation` 的寫 `docs`。gate 讀這一行開頭的字（`idd_diagnosis_type`），開頭不是這五個值之一就讀成 `unknown`。
 

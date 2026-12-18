@@ -196,7 +196,9 @@ assert_output_grep "idd-diagnose: enhancement is named as the feature alias"    
 assert_output_grep "idd-diagnose: documentation is named as the docs alias"     '`documentation` → `docs`' "$DIAGNOSE"
 assert_output_grep "idd-diagnose: the aliases never yield meeting"              '別名永遠不會產生 `meeting`' "$DIAGNOSE"
 assert_output_grep "idd-diagnose: RESOLVED=body-meeting goes through the trust check" '`RESOLVED=body-meeting`' "$DIAGNOSE"
-assert_output_grep "idd-diagnose: unavailable stops the diagnosis"              '印出 `unavailable` 時' "$DIAGNOSE"
+assert_output_grep "idd-diagnose: unavailable has a row of its own"            '印出 `unavailable` 時' "$DIAGNOSE"
+assert_output_grep "idd-diagnose: …and does not stop the diagnosis (r6 #18 kept)" '仍然 `unavailable` 時不停止診斷' "$DIAGNOSE"
+assert_output_grep "idd-diagnose: one type means labels that name one type"        'type label 都指向同一個 type 時才算' "$DIAGNOSE"
 # the #383 trust block is still the first block after its own heading, untouched
 assert_grep "idd-diagnose: the body-meeting trust block is still there" 'BODY_MEETING_TRUSTED=yes' "$(block_after_in '**本文 meeting 的採信條件' "$DIAGNOSE")"
 
@@ -269,7 +271,7 @@ assert_grep_re "idd-close: the closing-summary task reads the printed type" 'nam
 assert_grep "idd-close: the summary variant reads the printed type" '`type=meeting` 指〈Step 0 之前〉印出的 `TYPE=meeting`' "$C"
 assert_grep "idd-close: the read is in the task list" 'TaskCreate(name="read_issue_type"' "$C"
 assert_grep "idd-close: an undiagnosed meeting does not take the meeting branch" '沒有受信任 Diagnosis 的 issue 不走 meeting 分支' "$C"
-assert_grep "idd-close: the retroactive path is left as it was" '`--retroactive` 不跑這一段' "$C"
+assert_grep "idd-close: the retroactive path reads the same line, for the summary form only" '`--retroactive` 也跑這個區塊，只用來選 Step 2 的 summary 格式' "$C"
 assert_output_grep "reference: idd-close reads the Diagnosis type" '`idd-close` reads it once, before its Step 0' "$REF"
 refute_output_grep "reference: the open gap is no longer recorded" "\`idd-close\`'s meeting branch is #385" "$REF"
 

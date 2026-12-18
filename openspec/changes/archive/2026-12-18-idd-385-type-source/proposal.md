@@ -12,7 +12,7 @@
 
 - `idd-close` 在 Step 0 之前讀一次 type：最新一則由 OWNER / MEMBER / COLLABORATOR 寫的 Diagnosis 的 `### Type`（`idd_diagnosis_type`），印出 `close type #N: TYPE=…`。只有 `TYPE=meeting` 走 meeting 分支。label 或本文寫 meeting 而 Diagnosis 不是（或沒有受信任的 Diagnosis）時，照 Diagnosis 走一般的 gate，印一行說明，繼續。留言抓不到時停下、不 close。
 - `scripts/issue-labels.py` 新增 `type-signals --repo R --issue N`：把既有的 type → label 表反過來讀，印出一行 label 與本文的 type 訊號與兩者決定的結果。`enhancement` 是 `feature`、`documentation` 是 `docs`，label 與本文的值都適用；表以外的值不是訊號；不會由別名得到 `meeting`。
-- `idd-diagnose` Step 1 在寫 `### Type` 之前跑這個指令，照印出的 `RESOLVED` 寫；`### Type` 的開頭只能是五個 type 之一。本文 meeting 的採信判斷（#383）不變。
+- `idd-diagnose` Step 1 在寫 `### Type` 之前跑這個指令，照印出的 `RESOLVED` 寫（讀不到時重跑一次，仍讀不到就照同一張表人工判讀，不停止診斷）；`### Type` 的開頭只能是五個 type 之一。本文 meeting 的採信判斷（#383）不變。
 - `references/actionability-gate.md` 不再把 `idd-close` 列為未涵蓋。
 - 新增 `type-source` suite。
 

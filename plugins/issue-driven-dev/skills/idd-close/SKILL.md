@@ -302,7 +302,7 @@ fi
 | `TYPE=` 其他值，並有一行 `⚠` | 一般流程，同上一列；把 `⚠` 那一行原樣告訴使用者，繼續 close，不停下。label 或本文寫 meeting 而受信任的 Diagnosis 不是 meeting（或沒有受信任的 Diagnosis）時，照 Diagnosis 走；要走 meeting close，issue 需要先有一則記 `meeting` 的 Diagnosis |
 | `Close stopped: Step 0 — …`（區塊以非 0 結束） | 停下、不 close，把那一行告訴使用者。留言抓不到時不知道 type，不退回用 label 或本文判斷（與 `idd-plan`、`idd-implement` 讀不到 Diagnosis 時相同） |
 
-`unknown` 是 Diagnosis 的 `### Type` 開頭不是五個 type 之一，`none` 是沒有受信任的 Diagnosis；兩者都不是 meeting。`--retroactive` 不跑這一段：那條路徑不跑 Step 0 的 gate，issue 也已經關閉。
+`unknown` 是 Diagnosis 的 `### Type` 開頭不是五個 type 之一，`none` 是沒有受信任的 Diagnosis；兩者都不是 meeting。`--retroactive` 也跑這個區塊，只用來選 Step 2 的 summary 格式（`TYPE=meeting` 用 meeting 變體，其他用五段式）；那條路徑照舊不跑 Step 0 的 gate，`Close stopped: Step 0` 時不貼 retroactive summary。
 
 ### Step 0: Checklist Gate Check
 
