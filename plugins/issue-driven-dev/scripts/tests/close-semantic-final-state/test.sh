@@ -285,6 +285,13 @@ assert_true "pseudo-code: the added-then-deleted check, the doc exemption and th
   '[ -n "$L_ATD" ] && [ -n "$L_DOC" ] && [ -n "$L_NOT" ]'
 assert_true "pseudo-code: added-then-deleted comes before the pure-doc exemption" '[ "${L_ATD:-0}" -lt "${L_DOC:-0}" ]'
 assert_true "pseudo-code: the exemption comes before the not-in-commits warning" '[ "${L_DOC:-0}" -lt "${L_NOT:-0}" ]'
+# review of PR #809: an item that mentions a test AND names a file the issue added and then deleted took the
+# test branch only, and the deleted file was never looked at. The named paths are checked on their own, first.
+L_EACH="$(ln 'for path in backtick_paths(bullet):')"
+L_P1="$(ln 'if matches Pattern 1 (test keyword):')"
+assert_true "pseudo-code: every path an item names is checked for added-then-deleted, whatever pattern the item matches" '[ -n "$L_EACH" ] && [ -n "$L_P1" ]'
+assert_true "pseudo-code: ...before the mutually exclusive patterns, not inside the Pattern 3 branch" '[ "${L_EACH:-9999}" -lt "${L_P1:-0}" ] && [ "${L_ATD:-0}" -lt "${L_P1:-0}" ]'
+assert_grep "the text above the table says the three patterns are exclusive but the named paths are checked for every item" '點名的路徑另外查' "$S16"
 assert_grep "pseudo-code: the existing not-in-commits warning keeps its text (g)" \
   'WARNINGS.append((bullet, f"mentions `{path}` but it'"'"'s not in #${N} commits"))' "$PSEUDO"
 assert_grep "pseudo-code: Pattern 1 warns when no test file is kept" 'elif TEST_FILES_KEPT is empty' "$PSEUDO"

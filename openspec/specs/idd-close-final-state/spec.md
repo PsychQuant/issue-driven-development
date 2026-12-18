@@ -18,7 +18,7 @@ Defines how `idd-close` Step 1.6 treats a file that the issue's own commits adde
 
 `idd-close` Step 1.6 SHALL run the helper with the same `--grep` expression it uses to collect the issue's commits, in a block of the skill that is executed as written, and SHALL keep the result in `ADDED_THEN_DELETED`, the paths in `ADDED_THEN_DELETED_PATHS`, the helper's exit status in `FINAL_STATE_RC`, and in `TEST_FILES_KEPT` the test files of the issue that are not in that list. When the issue number is empty or is not made of decimal digits only, the block SHALL NOT run the helper, SHALL leave `ADDED_THEN_DELETED` empty and SHALL set `FINAL_STATE_RC` to a value that is not 0. Step 1.6 SHALL then apply these rules, and no other rule about a file's final state:
 
-1. Pattern 3 (a checked item names a path in backticks): when the path is in `ADDED_THEN_DELETED_PATHS`, Step 1.6 SHALL warn that the file was added by the issue and later deleted by the named commit and that the checklist may be out of date; when the third field is not empty the warning SHALL say that the file was renamed and give the new path. This check SHALL come before the pure-doc exemption. The pure-doc exemption (the path is `README.md`, or a `*.md` under `docs/`) SHALL exempt only the warning "the path is in no commit of the issue".
+1. Every path a checked item names in backticks, whichever of the three patterns the item matches (an item that claims test work and also names a path is checked for both): when the path is in `ADDED_THEN_DELETED_PATHS`, Step 1.6 SHALL warn that the file was added by the issue and later deleted by the named commit and that the checklist may be out of date; when the third field is not empty the warning SHALL say that the file was renamed and give the new path. This check SHALL come before the pure-doc exemption. The pure-doc exemption (the path is `README.md`, or a `*.md` under `docs/`) SHALL exempt only the warning "the path is in no commit of the issue".
 2. Pattern 1 (a checked item claims test work): when the issue's commits touched at least one test file and `TEST_FILES_KEPT` is empty, Step 1.6 SHALL warn that every test file of the issue was added and then deleted by the issue.
 3. When `FINAL_STATE_RC` is not 0, Step 1.6 SHALL add one warning saying that the final state could not be determined. It SHALL NOT treat a failed query, or a query that was not run, as "no file was deleted".
 
@@ -139,6 +139,15 @@ A file that the issue's commits only deleted, a file they added again after dele
 <!-- @trace
 source: idd-324-fix2
 updated: 2026-12-18
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-semantic-final-state/test.sh
+-->
+
+<!-- @trace
+source: idd-324-fix3
+updated: 2026-12-19
+code:
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/close-semantic-final-state/test.sh
 -->

@@ -764,7 +764,7 @@ Step 0 的 structural gate 防 **honest forgetting**(`- [ ]` 沒打勾不能關)
 
 #### Keyword → Check 對映
 
-對 Step 0 通過的 `- [x]` bullets 逐行掃,套用以下三類 pattern。**互斥**(一個 bullet 命中第一個 pattern 就跳出)。
+對 Step 0 通過的 `- [x]` bullets 逐行掃,套用以下三類 pattern。**互斥**(一個 bullet 命中第一個 pattern 就跳出)。**點名的路徑另外查**(#324):不論命中哪一類,這一項點名的每一個 backtick path 都先查是不是「本 issue 新增、之後本 issue 刪除」(第 3 列的第 ① 項),是就警告;所以提到測試、又點名被刪檔案的項目,兩種警告都會出現。
 
 | # | Pattern (regex / keyword) | Semantic check | Skip 條件 |
 |---|---------------------------|----------------|----------|
@@ -822,6 +822,19 @@ if FINAL_STATE_RC != 0:   # 2.6 沒查成:記一條警告,不當成「沒有被�
     WARNINGS.append(("(整份清單)", f"最終狀態檢查沒有查成(結束碼 {FINAL_STATE_RC}),無法確認清單點名的檔案是否已被本 issue 刪除"))
 
 for bullet in CHECKED_BULLETS:
+    # 3a. 點名的路徑另外查(#324):不論這一項命中下面哪一個 pattern,它點名的每一個 backtick path 都先查一次。
+    #     同一項提到測試、又點名一個「新增又刪除」的檔時,只走 Pattern 1 會漏掉被刪的檔。
+    DELETED_HIT = false
+    for path in backtick_paths(bullet):
+        if path in ADDED_THEN_DELETED_PATHS:
+            DELETED_HIT = true
+            sha, new_path = 該行的第 1、3 欄
+            if new_path is empty:
+                WARNINGS.append((bullet, f"`{path}` 由本 issue 新增、之後由 {sha} 刪除,清單可能已過時"))
+            else:   # 改名:檔案還在,只是清單寫的是舊名
+                WARNINGS.append((bullet, f"`{path}` 由本 issue 新增、之後由 {sha} 改名為 `{new_path}`,清單寫的是舊名,可能已過時"))
+
+    # 3b. 互斥的三類 pattern。3a 已經警告的項目不計入 PASSED。
     if matches Pattern 1 (test keyword):
         if TEST_FILES_CHANGED is empty:   # 上面 2.5 算出的清單;樣式不分大小寫
             WARNINGS.append((bullet, "claims test work but no test file changed in #${N} commits"))
@@ -837,13 +850,9 @@ for bullet in CHECKED_BULLETS:
             PASSED++
     elif matches Pattern 3 (backtick file path):
         path = extract from backticks
-        # 順序固定為下面三段(#324)。第一段排在純 doc 豁免之前:豁免只免除「不在 commit 裡」那一種警告。
-        if path in ADDED_THEN_DELETED_PATHS:
-            sha, new_path = 該行的第 1、3 欄
-            if new_path is empty:
-                WARNINGS.append((bullet, f"`{path}` 由本 issue 新增、之後由 {sha} 刪除,清單可能已過時"))
-            else:   # 改名:檔案還在,只是清單寫的是舊名
-                WARNINGS.append((bullet, f"`{path}` 由本 issue 新增、之後由 {sha} 改名為 `{new_path}`,清單寫的是舊名,可能已過時"))
+        # 順序固定(#324):「新增又刪除」在 3a 查過,排在純 doc 豁免之前;豁免只免除「不在 commit 裡」那一種警告。
+        if DELETED_HIT:
+            pass   # 3a 已經警告
         elif path not in CHANGED_FILES and is_pure_doc(path):   # path 是 README.md,或是 docs/ 之下的 *.md
             UNCHECKED++
         elif path not in CHANGED_FILES:
