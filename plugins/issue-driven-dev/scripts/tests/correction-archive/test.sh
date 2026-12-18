@@ -645,10 +645,11 @@ clean_probe() { # <layout> <kept|deleted> <git clean arguments...>
   printf 'o/r\n' >"$dir/.claude/.idd/archive/edits/a.repo"
   [ "$layout" = ignored ] || printf '.claude/.idd/archive/\n' >>"$dir/.git/info/exclude"
   chmod 000 "$dir/.claude/.idd/archive/edits/a.md"
-  (cd "$dir" && git clean "$@") >/dev/null 2>&1
+  (cd "$dir/$CLEAN_CWD" && git clean "$@") >/dev/null 2>&1
   if [ -e "$dir/.claude/.idd/archive/edits/a.md" ]; then got=kept; else got=deleted; fi
-  assert_eq "git clean $* ($layout): archive $want" "$want" "$got"
+  assert_eq "git clean $* ($layout, from $CLEAN_CWD): archive $want" "$want" "$got"
 }
+CLEAN_CWD=.
 for LAYOUT in partly untracked ignored; do
   clean_probe "$LAYOUT" deleted -fdx
   clean_probe "$LAYOUT" deleted -fdX
@@ -666,6 +667,15 @@ for LAYOUT in partly untracked ignored; do
   clean_probe "$LAYOUT" kept    -f
   clean_probe "$LAYOUT" kept    -ndx
   clean_probe "$LAYOUT" kept    -fd -e nothing
+  # the bare form keeps the archive from any directory of the repository, the
+  # archive's own directories included; with a path it deletes from there too
+  for CLEAN_CWD in .claude .claude/.idd .claude/.idd/archive .claude/.idd/archive/edits; do
+    clean_probe "$LAYOUT" kept -fx
+    clean_probe "$LAYOUT" kept -fX
+  done
+  CLEAN_CWD=.claude/.idd
+  clean_probe "$LAYOUT" deleted -fx .
+  CLEAN_CWD=.
 done
 
 # J2. The hook. clean_case <deny|allow> <label> <cwd> <command> [tool]

@@ -91,8 +91,9 @@ refused now (round 2, coordinator decision 2026-12-18). A dry run with -d or
 a path is refused too. `git clean -fd`, and every `git clean` from a
 directory that is not near the archive, pass. Limits of this rule, the same
 list as the spec and the CHANGELOG: (a) a `git clean` that acts on a
-repository the working directory is not near — after a cd in an earlier
-call, or with GIT_DIR / GIT_WORK_TREE already in the environment; (b) `git`,
+repository the working directory is not near: from such a directory
+`git -C <repository> clean -fdx`, `cd <repository> && git clean -fdx`,
+--git-dir, --work-tree, GIT_DIR and GIT_WORK_TREE are not checked; (b) `git`,
 `clean` or a flag not written out — a git alias, a shell alias or function,
 a script, a Makefile target, and limit 1 above; (c) any other command that
 deletes files (rm -rf, git stash --all, deleting the clone); (d) a person

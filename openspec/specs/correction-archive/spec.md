@@ -237,7 +237,7 @@ code:
 ---
 ### Requirement: The read guard SHALL deny a git clean that would delete the archive
 
-The archive is an ignored directory tree and the only local copy of the content from before a correction. `git clean` deletes it in two cases, and only these two (measured with git 2.55 in three layouts: `.claude` partly tracked, wholly untracked, and ignored through `.gitignore`); the list is closed and SHALL NOT be extended by analogy: (1) `-x` or `-X` together with `-d`; (2) `-x` or `-X` together with a path argument (`git clean -fx .`), with or without `-d`. Without `-d` and without a path argument, `git clean -fx` and `git clean -fX` keep the archive, because git does not enter an untracked or ignored directory; `git clean -fd` and `git clean -f` keep it because they do not remove ignored files.
+The archive is an ignored directory tree and the only local copy of the content from before a correction. `git clean` deletes it in two cases, and only these two (measured with git 2.55 in three layouts: `.claude` partly tracked, wholly untracked, and ignored through `.gitignore`); the list is closed and SHALL NOT be extended by analogy: (1) `-x` or `-X` together with `-d`; (2) `-x` or `-X` together with a path argument (`git clean -fx .`), with or without `-d`. Without `-d` and without a path argument, `git clean -fx` and `git clean -fX` keep the archive, because git does not enter an untracked or ignored directory; `git clean -fd` and `git clean -f` keep it because they do not remove ignored files. The bare form keeps the archive from every working directory of the repository, the archive's own directories included.
 
 For Bash, PowerShell and Monitor commands, read as the words of the flat text in both readings (as defined for the read guard; when `pwsh` or `powershell` appears in a Bash command, the words of the PowerShell reading are checked as a separate list), the hook SHALL deny a command when the working directory is near the archive — inside a repository that holds the archive, the folder directly above such a repository, or a directory that cannot be listed, as defined for recursive permission changes — and one list of words holds (a) and (b), unless that list is the one spelling under (c). These conditions are a closed list and SHALL NOT be extended by analogy:
 
@@ -251,7 +251,7 @@ The hook SHALL NOT deny, under this rule — a closed list that SHALL NOT be ext
 
 The denial SHALL have its own text. It SHALL say that the command could delete the only local copy of the corrected content, that every command holding a git clean and a flag with `x` or `X` is denied near the archive, that the words are not attributed to commands, that `git clean -fx` or `git clean -fX` as the whole command keeps the archive, that `git clean -fd` goes in a separate call, that a full `git clean -fdx` is for the user to run in their own terminal, and that message text goes in a file (`-F`, `--body-file`).
 
-Limits of this rule — the complete list; the hook's docstring and the CHANGELOG repeat it: (a) a `git clean` that acts on a repository the working directory is not near — after a `cd` in an earlier call, or with `GIT_DIR` / `GIT_WORK_TREE` already in the environment; (b) `git`, `clean` or a flag that is not written out — a git alias, a shell alias or function, a script, a Makefile target, and limit (1) of the read guard (variables, globs, brace expansion, `$'…'` escapes, eval, command substitution); (c) any other command that deletes files (`rm -rf`, `git stash --all`, deleting the clone); (d) a person running `git clean` in their own terminal, which no hook sees (accepted by maintainer decision 2026-12-17).
+Limits of this rule — the complete list; the hook's docstring and the CHANGELOG repeat it: (a) a `git clean` that acts on a repository the working directory is not near: from such a directory `git -C <repository> clean -fdx`, `cd <repository> && git clean -fdx`, `--git-dir`, `--work-tree`, `GIT_DIR` and `GIT_WORK_TREE` are not checked; (b) `git`, `clean` or a flag that is not written out — a git alias, a shell alias or function, a script, a Makefile target, and limit (1) of the read guard (variables, globs, brace expansion, `$'…'` escapes, eval, command substitution); (c) any other command that deletes files (`rm -rf`, `git stash --all`, deleting the clone); (d) a person running `git clean` in their own terminal, which no hook sees (accepted by maintainer decision 2026-12-17).
 
 #### Scenario: git clean with -d and -x or -X
 
@@ -364,33 +364,40 @@ Limits of this rule — the complete list; the hook's docstring and the CHANGELO
 
 Each row holds in all three layouts: `.claude` partly tracked, wholly untracked, and ignored through `.gitignore`.
 
-| `git clean` arguments | archive entry |
-| --- | --- |
-| `-fdx` | deleted |
-| `-fdX` | deleted |
-| `-f -d -x` | deleted |
-| `-dfX` | deleted |
-| `-ffdx` | deleted |
-| `-fx .` | deleted |
-| `-fX .` | deleted |
-| `-fx .claude` | deleted |
-| `-fX -- .claude/.idd` | deleted |
-| `-fx :/` | deleted |
-| `-fx` | kept |
-| `-fX` | kept |
-| `-fd` | kept |
-| `-f` | kept |
-| `-ndx` | kept |
-| `-fd -e nothing` | kept |
+| run from | `git clean` arguments | archive entry |
+| --- | --- | --- |
+| the repository root | `-fdx` | deleted |
+| the repository root | `-fdX` | deleted |
+| the repository root | `-f -d -x` | deleted |
+| the repository root | `-dfX` | deleted |
+| the repository root | `-ffdx` | deleted |
+| the repository root | `-fx .` | deleted |
+| the repository root | `-fX .` | deleted |
+| the repository root | `-fx .claude` | deleted |
+| the repository root | `-fX -- .claude/.idd` | deleted |
+| the repository root | `-fx :/` | deleted |
+| the repository root | `-fx` | kept |
+| the repository root | `-fX` | kept |
+| the repository root | `-fd` | kept |
+| the repository root | `-f` | kept |
+| the repository root | `-ndx` | kept |
+| the repository root | `-fd -e nothing` | kept |
+| `.claude` | `-fx` | kept |
+| `.claude` | `-fX` | kept |
+| `.claude/.idd` | `-fx` | kept |
+| `.claude/.idd` | `-fX` | kept |
+| `.claude/.idd/archive` | `-fx` | kept |
+| `.claude/.idd/archive` | `-fX` | kept |
+| `.claude/.idd/archive/edits` | `-fx` | kept |
+| `.claude/.idd/archive/edits` | `-fX` | kept |
+| `.claude/.idd` | `-fx .` | deleted |
 
 <!-- @trace
-source: idd-407-fix1
+source: idd-407-fix2
 updated: 2026-12-18
 code:
-  - plugins/issue-driven-dev/skills/idd-edit/SKILL.md
   - plugins/issue-driven-dev/hooks/archive-read-guard.py
   - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/README.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/correction-archive/test.sh
 -->

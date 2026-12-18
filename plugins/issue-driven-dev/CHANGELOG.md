@@ -88,8 +88,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   environment variable, `sudo`, `git -C`, a pipe, a redirection, a second command, a wrapper that adds arguments such
   as `xargs`, `find -exec` or `env -S` — is denied, because it may add the path. Also not denied: a command without
   such a flag (`git clean -fd`), and every `git clean` from a directory that is not near the archive. Limits of this
-  rule: (a) a `git clean` that acts on a repository the working directory is not near — after a `cd` in an earlier
-  call, or with `GIT_DIR` / `GIT_WORK_TREE` already in the environment; (b) `git`, `clean` or a flag that is not written out — a git alias, a shell alias or function, a
+  rule: (a) a `git clean` that acts on a repository the working directory is not near: from such a directory
+  `git -C <repository> clean -fdx`, `cd <repository> && git clean -fdx`, `--git-dir`, `--work-tree`, `GIT_DIR` and
+  `GIT_WORK_TREE` are not checked; (b) `git`, `clean` or a flag that is not written out — a git alias, a shell alias or function, a
   script, a Makefile target, and limit 1 of the read guard (variables, globs, eval, …); (c) any other command that
   deletes files (`rm -rf`, `git stash --all`, deleting the clone); (d) a person running `git clean` in their own
   terminal, which no hook sees. The warning in `idd-edit` and in the 3.5.0 entry below said "`git clean -X` (or `-x`)
