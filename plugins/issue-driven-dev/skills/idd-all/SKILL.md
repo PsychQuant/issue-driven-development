@@ -584,14 +584,14 @@ abort() { printf 'ABORT: %s\n' "$*" >&2; exit 1; }
 
 # spectra — Phase 0 只 warn（complexity 尚未判定，SDD path 不一定觸發）；
 # 真正的判定在 spec preflight（Step 3b.0 與 wrapper 的 Step 0.6）：沒有寫入權的 clone 不需要 Spectra，照常往下
-if ! command -v spectra >/dev/null 2>&1; then
+if ! type -P spectra >/dev/null 2>&1 && ! type -P spxa >/dev/null 2>&1; then   # spxa: the npm package (#742)
   . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh"
   if ! idd_is_cloud_session; then
     echo "⚠ spectra CLI not on PATH — in a repository you can write to, any issue that writes a spec stops at the spec preflight (#480)."
-    echo "  Pre-empt: install the Spectra plugin/CLI before long unattended runs."
+    echo "  Pre-empt: install the Spectra plugin/CLI before long unattended runs (npm install -g @kaochenlong/spxa@latest). An attended run offers that install when Node.js 22.14+ and npm are present and no desktop app is installed; an unattended run never installs."
   elif [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push)" != false ]; then   # unreadable: warn too
-    echo "⚠ spectra command not found in this cloud session, and you can write to $GITHUB_REPO: this run will diagnose the issue and then stop at the spec stage, before anything is implemented (#480, #742)."
-    echo "  Spectra's desktop app has no Linux build. Run the issue from a local session that has the command, or provide it in the setup script of the environment."
+    echo "⚠ spectra command not found in this cloud session, and you can write to $GITHUB_REPO: an unattended run will diagnose the issue and then stop at the spec stage, before anything is implemented (#480, #742). An attended run offers to install Spectra's command with npm when Node.js 22.14+ and npm are present."
+    echo "  Spectra's desktop app has no Linux build. Run the issue from a local session that has the command, or install it in the setup script of the environment (npm install -g @kaochenlong/spxa@latest)."
   fi
 fi
 ```
@@ -1264,6 +1264,8 @@ idd-all 走 SDD path 時,**必須**串完三步:`spectra-discuss` → `spectra-p
 > - `INTERACTION=attended` → **完全不傳** unattended hint。`spectra-discuss` 多輪節奏、`spectra-propose` Step 10 Park/Apply 問題、`spectra-apply` Step 4 continue-confirmation 都 native fire,user 在 keyboard 自然回應
 >
 > idd-all 不修改 spectra 任何檔案 — 全程用 args 傳指示(或不傳)override sub-skill 的 attended 預設。
+>
+> PATH 上只有 `spxa`、沒有 `spectra` 時，每次呼叫 `spectra-discuss`、`spectra-propose`、`spectra-apply`、`spectra-verify` 的 args 末尾都附上 [`references/spec-wrapper.md`](../../references/spec-wrapper.md) 第 1 步給的那一行（Spectra 的 skill 內文寫的是 `spectra`，#742）。
 
 #### Step 3b.0: Spec preflight（#480）
 
@@ -1278,23 +1280,43 @@ case "$PERM" in
 esac
 [ -n "$CAN_WRITE" ] || { echo "✗ spec preflight: cannot read this account's permission on $GITHUB_REPO ('$PERM'); stopping" >&2; PF='{"status": "error", "message": "the account permission on the repository could not be read"}'; PF_RC=2; }
 [ -n "$CAN_WRITE" ] && { PF=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" preflight --cwd "$CWD" --can-write "$CAN_WRITE"); PF_RC=$?; }
-printf '%s\n' "$PF" | jq -r '"→ spec preflight: \(.status) \(.message)"'
+# #742: one line holding one JSON object with a string status, and an exit code that belongs to that status;
+# anything else stops before any routing status is printed
+PF_STATUS=""
+case "$PF" in *"
+"*) ;; *) PF_STATUS=$(printf '%s\n' "$PF" | jq -sr 'if length == 1 and (.[0] | type) == "object" and (.[0].status | type) == "string" then .[0].status else "" end' 2>/dev/null) ;; esac
+case "$PF_STATUS:$PF_RC" in
+  ready:0|third-party:0|linked-worktree:1|install-spectra:1|init-openspec:1|error:2)
+    printf '%s\n' "$PF" | jq -r '"→ spec preflight: \(.status) \(.message)"' ;;
+  *) echo "✗ spec preflight: status '${PF_STATUS:-unreadable}' and exit ${PF_RC:-none} do not go together, or the output is not one line of JSON; stopping" ;;
+esac
+if [ "$PF_STATUS:$PF_RC" = install-spectra:1 ] && [ "$(printf '%s\n' "$PF" | jq -r '.install // ""' 2>/dev/null)" = npm ]; then
+  if ! . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" 2>/dev/null || ! type is_unattended >/dev/null 2>&1; then
+    echo "✗ spectra install: cannot tell whether a person attends this run; not asking; stopping"
+  else
+    UA_MSG=$(is_unattended "$CWD" 2>&1); UA_RC=$?
+    if [ "$UA_RC" = 0 ]; then echo "→ spectra install: not in an unattended run"
+    elif [ -n "$UA_MSG" ]; then echo "✗ spectra install: the unattended marker was stale or unreadable; not asking; stopping"
+    else echo "→ spectra install: ask"; fi
+  fi
+fi
 ```
 
 | `status` | 做什麼 |
 |---|---|
 | `ready` | 往下走 Step 3b.0.5 |
 | `third-party` | 不走 Phase 3b，不建立規格目錄；改走 Phase 3 的 Simple 路徑（`idd-implement`），它會自己跑 preflight 並宣告 `**Spec**: third-party clone` |
-| `linked-worktree`、`install-spectra`、`init-openspec`、`error`、exit 64、沒有輸出、不是一行 JSON、或上面沒列的 status | 停下，`Stopped:` 寫 preflight 的 `message`（沒有就寫印出的內容） |
+| `install-spectra` 而且印了 `→ spectra install: ask`（attended） | 照契約第 1 步的安裝（「安裝 Spectra 的指令」）問一次；裝好、重跑 preflight 回 `ready` 才往下，其他結果照這張表 |
+| `linked-worktree`、其他的 `install-spectra`（含 `→ spectra install: not in an unattended run`）、`init-openspec`、`error`、exit 64、沒有輸出、不是一行 JSON、上面沒列的 status、或印了 `✗ spec preflight:`、`✗ spectra install:` | 停下，`Stopped:` 寫 preflight 的 `message`（沒有就寫印出的內容） |
 
 #### Step 3b.0.5: Spectra presence hard gate（#211/#210）
 
-preflight 回 `ready` 才會走到這裡；沒有 `spectra` 時 preflight 已經回 `install-spectra`，這一道留作第二層。
+preflight 回 `ready` 才會走到這裡；`spectra` 與 `spxa` 都沒有時 preflight 已經回 `install-spectra`，這一道留作第二層。
 
 ```bash
 # #656: the block stops by itself; it does not rely on an abort defined somewhere else
 abort() { printf 'ABORT: %s\n' "$*" >&2; exit 1; }
-command -v spectra >/dev/null 2>&1 || abort "Spectra tier routed but spectra CLI is missing.
+type -P spectra >/dev/null 2>&1 || type -P spxa >/dev/null 2>&1 || abort "Spectra tier routed but spectra CLI is missing.
    Install the Spectra plugin, then re-run /idd-all #$N — aborting BEFORE any
    spectra artifact is created (no half-baked openspec/changes/ residue)."
 ```
@@ -1422,7 +1444,7 @@ Before anything is committed, remove the author's address that Spectra wrote int
 
 #### Step 3b.4: Apply
 
-If the change is parked, unpark it first (`spectra unpark "<change-name>"`). Then run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" scrub-authors --cwd "$CWD"` before `spectra-apply`, as [`references/spec-wrapper.md`](../../references/spec-wrapper.md) step 4 does (#611). `spectra park` moves a change out of the working tree, so the run after propose may not have seen it. Anything other than `ok` stops the run.
+If the change is parked, unpark it first (`spectra unpark "<change-name>"`, or `spxa unpark` when only `spxa` is on PATH, #742). Then run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" scrub-authors --cwd "$CWD"` before `spectra-apply`, as [`references/spec-wrapper.md`](../../references/spec-wrapper.md) step 4 does (#611). `spectra park` moves a change out of the working tree, so the run after propose may not have seen it. Anything other than `ok` stops the run.
 
 ```bash
 APPLY_ARGS="<change-name from Step 3b.3>
@@ -1466,7 +1488,8 @@ authoritative source，會 fallback 去掃 diagnosis 當初寫的 pre-implementa
 ```bash
 # 路徑用「查」不用「組」——組路徑只是把佈局知識換個位置，對方改佈局會靜默失效。
 # **在 $CWD 下執行**——registry 的選擇已知與 cwd 有關，不可用繼承來的工作目錄。
-TASKS_FILE=$( cd "$CWD" && spectra instructions apply --change "$CHANGE_NAME" --json 2>/dev/null \
+SPECTRA=$(type -P spectra || type -P spxa)   # #742: the executable, as the preflight finds it (spxa: the npm package)
+TASKS_FILE=$( cd "$CWD" && "$SPECTRA" instructions apply --change "$CHANGE_NAME" --json 2>/dev/null \
   | python3 -c 'import json,sys; print(json.load(sys.stdin).get("contextFiles",{}).get("tasks",""))' 2>/dev/null )
 
 if [ -n "$TASKS_FILE" ]; then

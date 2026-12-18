@@ -471,10 +471,11 @@ assert_exit "Phase 5: the default branch cannot be read: stops" 1 "$RC"; assert_
 # spec-example: cloud-session-runtime / a cloud run without Spectra says at Step 0 where it will stop
 new early; mkdir -p "$W/early/bin"
 for t in bash env git jq python3 dirname cat; do ln -sf "$(command -v "$t")" "$W/early/bin/$t"; done; ln -sf "$W/bin/gh" "$W/early/bin/gh"
-{ echo 'GITHUB_REPO=o/r'; block 'command -v spectra' | sed '/check-plugin-presence/d; /claude-plugins-official superpowers/d'; } > "$W/early.sh"
+{ echo 'GITHUB_REPO=o/r'; block 'type -P spectra' | sed '/check-plugin-presence/d; /claude-plugins-official superpowers/d'; } > "$W/early.sh"
 early() { OUT="$(env CLAUDE_CODE_REMOTE="$1" PATH="$W/early/bin" CLAUDE_PLUGIN_ROOT="$PLUGIN" bash --norc --noprofile "$W/early.sh" 2>&1)"; RC=$?; }
 early true; assert_exit "Step 0.35, cloud, no spectra command: goes on" 0 "$RC"; assert_grep "… and says where the run will stop" "diagnose the issue and then stop at the spec stage" "$OUT"
 refute_grep "… without naming an installer Linux does not have" "brew" "$OUT"
+assert_grep "… and says an attended run can install it with npm (#742)" "An attended run offers to install Spectra's command with npm when Node.js 22.14+" "$OUT"
 early ""; assert_grep "… a local session says what it said before" "Pre-empt: install the Spectra plugin/CLI" "$OUT"; refute_grep "… and nothing about a cloud session" "cloud session" "$OUT"
 python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["repo"]["permissions"]["push"]=False; json.dump(d, open(p,"w"))' "$CLOUD_GH/state.json"
 early true; assert_eq "… a repository you cannot write to needs no Spectra: no warning" "" "$OUT"

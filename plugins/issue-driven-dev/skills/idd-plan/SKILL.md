@@ -160,13 +160,14 @@ printf 'raw<<<\n'; printf '%s\n%s\n' "${COMPLEXITY_ERR:-}" "${BLOCK_LINE:-}" | s
 ```bash
 PLAN_LOOKUP=""; EXISTING=""
 case "${NUMBER:-}" in ''|0*|*[!0-9]*) PLAN_LOOKUP="stop: NUMBER is not this issue's number in this shell (it is empty, starts with 0, or is not a decimal number); set it in the same Bash call and run this block again" ;; esac
+SPECTRA=$(type -P spectra || type -P spxa)   # #742: the executable, as the preflight finds it (spxa: the npm package)
 [ -n "$PLAN_LOOKUP" ] ||
-if A=$(spectra list --json 2>/dev/null) && B=$(spectra list --parked --json 2>/dev/null) \
+if A=$("$SPECTRA" list --json 2>/dev/null) && B=$("$SPECTRA" list --parked --json 2>/dev/null) \
    && printf '%s' "$A" | jq -e . >/dev/null 2>&1 && printf '%s' "$B" | jq -e . >/dev/null 2>&1; then
   EXISTING=$( { printf '%s' "$A" | jq -r '.changes[]?.name'; printf '%s' "$B" | jq -r '.parked[]?.name'; } | grep -E "^idd-${NUMBER}-" | head -1)
   PLAN_LOOKUP="${EXISTING:-new}"
 else
-  PLAN_LOOKUP="stop: the change list could not be read (spectra list failed or did not print JSON); fix that and run again"
+  PLAN_LOOKUP="stop: the change list could not be read ($SPECTRA list failed or did not print JSON); fix that and run again"
 fi
 printf '→ idd-plan change lookup: %s\n' "$PLAN_LOOKUP"
 ```

@@ -317,7 +317,7 @@ In a cloud session `rest-queue.py args` SHALL answer `refuse`, with the reason a
 ---
 ### Requirement: A lost answer stops a cloud run
 
-A bash block of `idd-all` SHALL stop, and not go on with a guess, when the shell state it depends on was lost or GitHub did not answer: Step 0.5 without the path, the default branch or the issue title, Step 0.6 without the mode or without the default branch it would return to, Phase 3a without the mode, Step 5.5 of `idd-implement` without an answer to whether its caller opens the pull request, and Phase 5 without the path, a branch of the issue, the default branch or the login of the session. Step 0.5 SHALL print the branch it made or took. In a cloud session Phase 5 SHALL refuse the path `direct-commit`. Names that come from the repository SHALL enter a request encoded and a `jq` program as values. In a cloud session Step 0.6 SHALL NOT degrade an unattended run without the ralph-loop plugin to direct-commit: it removes the branch it made and stops, with the install command. Where the `spectra` command is missing, the spec preflight SHALL give its usual answer, `install-spectra`, and the run stops there; in a cloud session with write access Step 0.35 SHALL say so beforehand, as a warning.
+A bash block of `idd-all` SHALL stop, and not go on with a guess, when the shell state it depends on was lost or GitHub did not answer: Step 0.5 without the path, the default branch or the issue title, Step 0.6 without the mode or without the default branch it would return to, Phase 3a without the mode, Step 5.5 of `idd-implement` without an answer to whether its caller opens the pull request, and Phase 5 without the path, a branch of the issue, the default branch or the login of the session. Step 0.5 SHALL print the branch it made or took. In a cloud session Phase 5 SHALL refuse the path `direct-commit`. Names that come from the repository SHALL enter a request encoded and a `jq` program as values. In a cloud session Step 0.6 SHALL NOT degrade an unattended run without the ralph-loop plugin to direct-commit: it removes the branch it made and stops, with the install command. Where Spectra's command (`spectra` or `spxa`) is missing, the spec preflight SHALL give its usual answer, `install-spectra`: an unattended run stops there, and an attended run may install `spxa` with npm as the spec contract states. In a cloud session with write access Step 0.35 SHALL say so beforehand, as a warning.
 
 #### Scenario: GitHub answers with an error
 
@@ -357,7 +357,7 @@ A bash block of `idd-all` SHALL stop, and not go on with a guess, when the shell
 
 - **GIVEN** a cloud session without the `spectra` command
 - **WHEN** Step 0.35 runs for a repository you can write to, and for one you cannot
-- **THEN** the first prints that the run will diagnose the issue and then stop at the spec stage, without naming an installer, and goes on; the second prints nothing
+- **THEN** the first prints that an unattended run will diagnose the issue and then stop at the spec stage and that an attended run with Node.js 22.14 or newer and npm can install the command, without naming `brew`, and goes on; the second prints nothing
 
 
 <!-- @trace

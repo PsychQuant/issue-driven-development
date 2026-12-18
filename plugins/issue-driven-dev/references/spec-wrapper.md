@@ -17,7 +17,26 @@ case "$PERM" in
 esac
 [ -n "$CAN_WRITE" ] || { echo "✗ spec preflight: cannot read this account's permission on $GITHUB_REPO ('$PERM'); stopping" >&2; PF='{"status": "error", "message": "the account permission on the repository could not be read"}'; PF_RC=2; }
 [ -n "$CAN_WRITE" ] && { PF=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" preflight --cwd "$CWD" --can-write "$CAN_WRITE"); PF_RC=$?; }
-printf '%s\n' "$PF" | jq -r '"→ spec preflight: \(.status) \(.message)"'
+# #742: one line holding one JSON object with a string status, and an exit code that belongs to that status;
+# anything else stops before any routing status is printed
+PF_STATUS=""
+case "$PF" in *"
+"*) ;; *) PF_STATUS=$(printf '%s\n' "$PF" | jq -sr 'if length == 1 and (.[0] | type) == "object" and (.[0].status | type) == "string" then .[0].status else "" end' 2>/dev/null) ;; esac
+case "$PF_STATUS:$PF_RC" in
+  ready:0|third-party:0|linked-worktree:1|install-spectra:1|init-openspec:1|error:2)
+    printf '%s\n' "$PF" | jq -r '"→ spec preflight: \(.status) \(.message)"' ;;
+  *) echo "✗ spec preflight: status '${PF_STATUS:-unreadable}' and exit ${PF_RC:-none} do not go together, or the output is not one line of JSON; stopping" ;;
+esac
+if [ "$PF_STATUS:$PF_RC" = install-spectra:1 ] && [ "$(printf '%s\n' "$PF" | jq -r '.install // ""' 2>/dev/null)" = npm ]; then
+  if ! . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" 2>/dev/null || ! type is_unattended >/dev/null 2>&1; then
+    echo "✗ spectra install: cannot tell whether a person attends this run; not asking; stopping"
+  else
+    UA_MSG=$(is_unattended "$CWD" 2>&1); UA_RC=$?
+    if [ "$UA_RC" = 0 ]; then echo "→ spectra install: not in an unattended run"
+    elif [ -n "$UA_MSG" ]; then echo "✗ spectra install: the unattended marker was stale or unreadable; not asking; stopping"
+    else echo "→ spectra install: ask"; fi
+  fi
+fi
 ```
 
 | `status` | 做什麼 |
@@ -25,11 +44,30 @@ printf '%s\n' "$PF" | jq -r '"→ spec preflight: \(.status) \(.message)"'
 | `ready` | 往下走第 2 步 |
 | `third-party` | 照沒有這份契約時的方式實作，不建立 `openspec/`；Implementation Complete 寫 `**Spec**: third-party clone` |
 | `linked-worktree` | 停下，不建立任何 artifact、不 commit。Spectra 在 linked worktree 裡會寫進主工作樹。改在主工作樹或獨立 clone 裡跑 |
-| `install-spectra` | 停下，把 `message` 原樣轉給使用者 |
+| `install-spectra` | 印了 `→ spectra install: ask` 時照下面的「安裝 Spectra 的指令」做；其他情況停下，把 `message` 原樣轉給使用者 |
 | `init-openspec` | 停下，把 `message` 原樣轉給使用者 |
-| `error`、exit 64、沒有輸出、不是一行 JSON、或上面沒列的 status | 停下，回報 |
+| `error`、exit 64、沒有輸出、不是一行 JSON、上面沒列的 status、或印了 `✗ spec preflight:`、`✗ spectra install:` | 停下，回報 |
 
 讀不到權限（`gh` 失敗、回空值或其他值）時停下，不猜：猜 `no` 會讓自己 repo 的 issue 不寫規格，猜 `yes` 會在別人的 repo 建 `openspec/`。
+
+### 安裝 Spectra 的指令（#742）
+
+Spectra 的指令是 `spectra`（桌面版）或 `spxa`（npm 套件 `@kaochenlong/spxa`）；preflight 兩個都認。`message` 寫出裝不起來的原因（桌面版已裝但指令不在 PATH、Windows、平台不支援、沒有 Node.js、Node.js 太舊、沒有 npm）；只有可以用 npm 安裝時，JSON 才帶 `"install": "npm"`，區塊才印 `→ spectra install:`。
+
+- `→ spectra install: not in an unattended run`：不裝，停下，把 `message` 轉給人（裡面有安裝指令）。
+- `→ spectra install: ask`：用 AskUserQuestion 問一次要不要用 npm 安裝 Spectra 的指令 `spxa`，說明安裝即表示接受 Spectra 的授權（`message` 裡有授權條款的網址）。不同意就停下，把 `message` 轉給人。問不到人（例如 headless 的 `claude -p`、AskUserQuestion 不能用）或人沒有回答，都當作不同意，停下。同意就用一次 Bash 呼叫（timeout 600000）跑下面這一段。指令照抄這裡，不從 preflight 的輸出取：
+
+  ```bash
+  npm install -g @kaochenlong/spxa@latest || echo "✗ spectra install: npm failed (exit $?); stopping"
+  ```
+
+  印出 `✗ spectra install:` 就停下，把那一行與 npm 最後幾行輸出轉給人（Linux 的 musl 系統沒有對應的版本，會停在這裡）。npm 成功就重跑一次本步的 preflight 區塊，照上表處理；仍是 `install-spectra` 就停下，告訴人 npm 裝好了但 `spxa` 不在 PATH 上：把 `npm prefix -g` 印出的目錄底下的 `bin` 加進 PATH 再跑。不問第二次。
+- 沒有寫入權的 clone（`third-party`）不裝任何東西。安裝不建連結、不寫狀態檔，也不跑裝好的指令。
+
+下文寫 `spectra` 的子指令（`spectra archive`、`spectra unpark` 等），PATH 上沒有 `spectra`、只有 `spxa` 時一律換成 `spxa`；bash 區塊在第一次呼叫之前用 `type -P` 選執行檔（不經 alias 或函式，與 preflight 找到的相同）。
+Spectra 的 skill（`spectra-discuss`、`spectra-propose`、`spectra-apply`、`spectra-verify`）內文寫的是 `spectra`，所以只有 `spxa` 時，呼叫它們的 args 末尾附上這一行：
+
+> Spectra's command on this machine is spxa: run every `spectra <subcommand>` in your instructions as `spxa <subcommand>`.
 
 ## 2. 決定這張 issue 留下什麼
 
@@ -50,11 +88,12 @@ change 名稱是 `idd-<N>-<slug>`（slug 取 issue 標題，小寫英數與連�
 
 ```bash
 SPEC_STEP3=""; EXISTING=""
-if A=$(spectra list --json 2>/dev/null) && B=$(spectra list --parked --json 2>/dev/null) \
+SPECTRA=$(type -P spectra || type -P spxa)   # #742: the executable, as the preflight finds it (spxa: the npm package)
+if A=$("$SPECTRA" list --json 2>/dev/null) && B=$("$SPECTRA" list --parked --json 2>/dev/null) \
    && printf '%s' "$A" | jq -e . >/dev/null 2>&1 && printf '%s' "$B" | jq -e . >/dev/null 2>&1; then
   EXISTING=$( { printf '%s' "$A" | jq -r '.changes[]?.name'; printf '%s' "$B" | jq -r '.parked[]?.name'; } | grep -E "^idd-${NUMBER}-" | head -1)
 else
-  SPEC_STEP3="stop: the change list could not be read (spectra list failed or did not print JSON); fix that and run again"
+  SPEC_STEP3="stop: the change list could not be read ($SPECTRA list failed or did not print JSON); fix that and run again"
 fi
 if [ -z "$SPEC_STEP3" ] && [ -z "$EXISTING" ]; then
   SPEC_STEP3="propose"
@@ -125,8 +164,9 @@ propose 之後、或印 `go on with` 沿用開著的 change 時，在任何 comm
 
 ```bash
 CHANGE="<change 名稱>"
-if spectra list --parked --json | jq -e --arg n "$CHANGE" 'any(.parked[]?; .name == $n)' >/dev/null; then
-  spectra unpark "$CHANGE" && echo "→ unparked $CHANGE"
+SPECTRA=$(type -P spectra || type -P spxa)   # #742: the executable, as the preflight finds it (spxa: the npm package)
+if "$SPECTRA" list --parked --json | jq -e --arg n "$CHANGE" 'any(.parked[]?; .name == $n)' >/dev/null; then
+  "$SPECTRA" unpark "$CHANGE" && echo "→ unparked $CHANGE"
 fi
 ```
 
@@ -137,7 +177,14 @@ unpark 之後、apply 之前再跑一次 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts
 ## 5. Close-out（verify 之前，順序固定）
 
 1. `Skill(skill="spectra-verify", args="<change 名稱>")`。回報 critical 就修；修不了就停下回報，不封存。
-2. `spectra archive <change 名稱> -y`。
+2. `spectra archive <change 名稱> -y`，用這一段跑（只有 `spxa` 時用 `spxa`）：
+
+   ```bash
+   CHANGE="<change 名稱>"
+   SPECTRA=$(type -P spectra || type -P spxa)   # #742: the executable, as the preflight finds it (spxa: the npm package)
+   "$SPECTRA" archive "$CHANGE" -y
+   ```
+
 3. 確認封存落在要 commit 的這個工作樹：`openspec/changes/<change 名稱>/` 不見了，`openspec/changes/archive/` 底下多了 `<日期>-<change 名稱>`。沒有就停下。確認之後跑 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" scrub-authors --cwd "$CWD"`，拿掉 `spectra archive` 寫進 `archived_by` 的 email（#611），印法與第 3 步相同；不是 `ok` 就停下，不 commit。
 4. commit：`chore: archive <change 名稱> (#N)`。
 5. 連結檢查：

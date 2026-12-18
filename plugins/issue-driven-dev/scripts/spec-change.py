@@ -37,10 +37,12 @@ file) and exits with a fixed code. A usage error prints to stderr and exits 64.
       {"status": ok|missing|error, "missing": [{capability, requirement, example, why}],
        "reason": "..."}   exit 0, 1, 2
 
-  preflight --cwd <dir> --can-write yes|no
-      May a wrapper start writing a spec change here?
+  preflight --cwd <dir> --can-write yes|no [--platform <system>-<processor>] [--appdir <dir>]
+      May a wrapper start writing a spec change here? Spectra's command is `spectra` or `spxa` (#742).
       {"status": ready|third-party|linked-worktree|install-spectra|init-openspec|error,
        "message": "..."}   exit 0 (ready, third-party), 1 (the three stops), 2 (error)
+      install-spectra also carries "install": "npm" when the npm package can be installed here, else "".
+      --platform and --appdir replace the detected platform and /Applications; for tests only.
 
   ic        --comments <file>
       Which comment is the issue's Implementation Complete? <file> holds the comments as the REST
@@ -101,9 +103,11 @@ Anything that cannot be read or decided is `error` (exit 2), never `ok` or `pass
 """
 import json
 import os
+import platform
 import re
 import stat
 import tempfile
+import shlex
 import shutil
 import subprocess
 import sys
@@ -124,9 +128,12 @@ TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
 PLAN_RE = re.compile(r"\s*## Implementation Plan(?=[ \t(\r\n]|$)")   # not "## Implementation Planning notes"
 SPEC_PLAN_RE = re.compile(r"^ {0,3}\*\*Spec plan\*\*:(.*)$")
 PROPOSED_RE = re.compile(r"^proposed \(change ([a-z0-9]+(?:-[a-z0-9]+)*)\)$")
-INSTALL_HINT = ("install Spectra with `brew install --cask spectra-app` (https://github.com/kaochenlong/spectra-app; "
-                "the npm package installs its command as `spxa`, which this wrapper does not call) and run the wrapper again; "
-                "the spec change is not optional in a repository you can write to")
+NPM_INSTALL = "npm install -g @kaochenlong/spxa@latest"   # the contract's install block runs this literally (#742)
+SPXA_LICENCE = "https://github.com/kaochenlong/spectra-app/blob/main/npm/spxa/native/LICENSE"
+NOT_OPTIONAL = "; the spec change is not optional in a repository you can write to"
+DESKTOP_HINT = ("; on macOS the desktop app is the other way: `brew install --cask spectra-app` "
+                "(https://github.com/kaochenlong/spectra-app), then link its command onto PATH")
+NODE_MIN = (22, 14)
 
 
 class Usage(Exception):
@@ -774,8 +781,74 @@ def cmd_links(argv):
 
 # ── preflight ───────────────────────────────────────────────────────────────
 
+def this_platform():
+    """<system>-<processor> of this machine, in the names of the npm package's builds."""
+    system = {"darwin": "darwin", "linux": "linux"}.get(sys.platform)
+    if system is None:
+        system = "windows" if sys.platform in ("win32", "cygwin", "msys") else sys.platform
+    machine = platform.machine().lower()
+    cpu = {"x86_64": "x64", "amd64": "x64", "arm64": "arm64", "aarch64": "arm64"}.get(machine, machine or "unknown")
+    return f"{system}-{cpu}"
+
+
+def node_version():
+    """(major, minor, patch) printed by `node --version`, None when it printed no version, or "missing"."""
+    node = shutil.which("node")
+    if node is None:
+        return "missing"
+    try:
+        p = subprocess.run([node, "--version"], capture_output=True, timeout=20)
+        out = p.stdout.decode("utf-8")
+    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):   # bytes that are not text: no usable version
+        return None
+    m = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)\s*", out)
+    return tuple(int(x) for x in m.groups()) if p.returncode == 0 and m else None
+
+
+def spectra_command(plat, appdir):
+    """The name of Spectra's command to call, or {message, install} when there is none to call (#742).
+    The causes are checked in the order of requirement "A missing Spectra command names its cause"."""
+    system, _, cpu = plat.partition("-")
+    app = os.path.join(appdir, "Spectra.app")
+    if shutil.which("spectra") is not None:
+        return "spectra"
+    if system == "darwin" and os.path.isdir(app):
+        cli = shlex.quote(os.path.join(app, "Contents", "MacOS", "spectra"))
+        return {"install": "", "message": "install Spectra's command: the desktop app is installed but `spectra` is "
+                f"not on PATH. Link its command into a directory on PATH (`ln -s {cli} <directory on PATH>/spectra`) "
+                "and run the wrapper again" + NOT_OPTIONAL}
+    if shutil.which("spxa") is not None:
+        return "spxa"
+    desktop = DESKTOP_HINT if system == "darwin" else ""
+    if system == "windows":
+        return {"install": "", "message": "install Spectra: IDD does not install it on Windows yet (#745); install "
+                f"it yourself (`{NPM_INSTALL}`) and run the wrapper again" + NOT_OPTIONAL}
+    if system not in ("darwin", "linux") or cpu not in ("x64", "arm64"):
+        return {"install": "", "message": f"install Spectra: its npm package has no build for this platform ({plat}), "
+                "so IDD cannot install it here" + NOT_OPTIONAL}
+    need = "IDD installs its command `spxa` with npm, which needs Node.js 22.14 or newer"
+    version = node_version()
+    if version == "missing":
+        return {"install": "", "message": f"install Spectra: {need}, and `node` is not on PATH. Install Node.js and "
+                "run the wrapper again" + desktop + NOT_OPTIONAL}
+    if version is None:
+        return {"install": "", "message": f"install Spectra: {need}, and `node --version` did not print a version. "
+                "Fix Node.js and run the wrapper again" + desktop + NOT_OPTIONAL}
+    if version[:2] < NODE_MIN:
+        found = ".".join(str(x) for x in version)
+        return {"install": "", "message": f"install Spectra: {need}; this Node.js is {found}. Update Node.js and run "
+                "the wrapper again" + desktop + NOT_OPTIONAL}
+    if shutil.which("npm") is None:
+        return {"install": "", "message": f"install Spectra: {need}, and `npm` is not on PATH. Install npm and run "
+                "the wrapper again" + desktop + NOT_OPTIONAL}
+    return {"install": "npm", "message": f"install Spectra: its command is not on PATH. In an attended run IDD asks "
+            f"once and then runs `{NPM_INSTALL}`; installing it accepts Spectra's licence ({SPXA_LICENCE}). An "
+            "unattended run does not install it: run that command yourself and run the wrapper again" + desktop
+            + NOT_OPTIONAL}
+
+
 def cmd_preflight(argv):
-    a = parse(argv, {"--cwd", "--can-write"}, ["--cwd", "--can-write"])
+    a = parse(argv, {"--cwd", "--can-write", "--platform", "--appdir"}, ["--cwd", "--can-write"])
     if a["--can-write"] not in ("yes", "no"):
         raise Usage("--can-write must be yes or no")
     try:
@@ -789,12 +862,13 @@ def cmd_preflight(argv):
         if os.path.realpath(gd) != os.path.realpath(cd):
             return emit({"status": "linked-worktree", "message": "this is a git linked worktree; spectra writes into "
                          "the main working tree from here. Run in the main tree or a standalone clone"}, 1)
-        if shutil.which("spectra") is None:
-            return emit({"status": "install-spectra", "message": INSTALL_HINT}, 1)
+        command = spectra_command(a.get("--platform") or this_platform(), a.get("--appdir") or "/Applications")
+        if isinstance(command, dict):
+            return emit(dict(command, status="install-spectra"), 1)
         sd = spec_dir_worktree(top)
         if not os.path.isdir(os.path.join(top, sd)):
             return emit({"status": "init-openspec", "message": f"this repository has no {sd}/ directory: "
-                         "run `spectra init` at its top level, commit it, and run the wrapper again"}, 1)
+                         f"run `{command} init` at its top level, commit it, and run the wrapper again"}, 1)
         return emit({"status": "ready", "message": ""}, 0)
     except Fail as exc:
         return emit({"status": "error", "message": str(exc)}, 2)
