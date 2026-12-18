@@ -36,6 +36,8 @@ allowed-tools:
 
 `type=meeting` 的 issue closing 語意不同 —— closing summary 用 **decision→action mapping**（每個拍板決策 → 對應 follow-up action + owner），而非 code-centric 的 Problem / Root Cause / Solution / Verification / Changes 五段式。meeting 是使用者驅動的審議、不是 code change，其品質閘是 decision→action mapping 的完整性 + 人工 review，**無 /idd-verify TDD pass**（`/idd-verify` 的 6-AI code verify 對 meeting 是 dead weight，不作為 close 前置；PR gate / merge-completeness gate 同理不適用純 deliberation 的 meeting issue）。**Meeting gate（`type=meeting` 專屬 close gate；#57，round-4 verify CRITICAL fix — 取代 round-3 的 generic-whitelist bolt-on）**：meeting 不走 Step 0 的 generic checklist gate（見 Step 0 的 meeting 分支）。meeting close 自成一個 self-contained gate：
 
+**`type=meeting` 的來源（#385）**：本檔每一處寫 `type=meeting`，指的都是同一個值：〈Step 0 之前：讀 issue type〉那個區塊印出的 `close type #N: TYPE=meeting`，也就是最新一則由 OWNER / MEMBER / COLLABORATOR 寫的 `## Diagnosis` 的 `### Type`（`idd_diagnosis_type`，與 `idd-plan`、`idd-implement`、`idd-list`、`idd-all` 讀的是同一個值）。label 與 issue 本文都不決定走哪一個分支：本文由 issue 作者隨時改寫，維護者診斷成 `bug` 之後，作者把本文改成 `## Type` / `meeting` 不會讓 close 改走 meeting 分支。沒有受信任 Diagnosis 的 issue 不走 meeting 分支，即使 label 或本文寫 meeting；meeting close 的前提是有一則記 `meeting` 的受信任 Diagnosis。
+
 - **Authoritative meeting deliverable（source resolution — 可機械判定；round-5 verify HIGH fix）**：依序解析（第一個命中者勝）——
   1. issue comments 中，**由 OWNER / MEMBER / COLLABORATOR 寫的**、**heading 以 `## Meeting Plan` 開頭**的**最新一則**（by `createdAt`；`idd-plan` Step 2 寫回；**prefix 比對**，故實際 heading `## Meeting Plan: Issue #NNN` 也命中）；
   2. 無（受信任的）Meeting Plan → 退回同樣**由 OWNER / MEMBER / COLLABORATOR 寫的**、**heading 以 `### Strategy (meeting deliberation)` 開頭**的最新一則（`idd-diagnose` 寫回）；
@@ -253,11 +255,60 @@ helper 的 `--issue N` 模式另外做了一件審計模式沒做的事：它用
 
 ## Execution
 
+### Step 0 之前：讀 issue type（#385）
+
+Step 0 與之後的步驟有兩條路：meeting 與其他。走哪一條只看一個值，每張 issue 在 Step 0 之前讀一次（cluster 逐張讀）：
+
+```bash
+# #385: the type is the `### Type` of the latest trusted Diagnosis — never a label, never the issue body.
+CT_NUM="${NUMBER#\#}"
+case "$CT_NUM" in ''|*[!0-9]*) echo "Close stopped: Step 0 — the issue number is not numeric"; exit 1 ;; esac
+. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionability.sh" || {
+  echo "Close stopped: Step 0 — missing ${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionability.sh, so the issue type cannot be read"; exit 1; }
+# Comments from OWNER / MEMBER / COLLABORATOR only, paginated. A failed fetch is not "no Diagnosis".
+CT_PAGES=$(gh api "repos/$GITHUB_REPO/issues/$CT_NUM/comments" --paginate --jq '[.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") | .body | select(split("\n") | any(startswith("## Diagnosis")))]') \
+  || { echo "Close stopped: Step 0 — the comments of #$CT_NUM could not be read, so the issue type is unknown"; exit 1; }
+CT_LATEST=$(jq -s -r 'add // [] | last // ""' <<<"$CT_PAGES") \
+  || { echo "Close stopped: Step 0 — the comment list of #$CT_NUM is not readable, so the issue type is unknown"; exit 1; }
+CLOSE_TYPE=$(idd_diagnosis_type "$CT_LATEST") \
+  || { echo "Close stopped: Step 0 — the Diagnosis type of #$CT_NUM could not be read"; exit 1; }
+if [ "$CLOSE_TYPE" = meeting ]; then
+  printf 'close type #%s: TYPE=meeting\n' "$CT_NUM"
+else
+  # What the labels and the body say is reported, and decides nothing.
+  CT_SIG=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/issue-labels.py" type-signals --repo "$GITHUB_REPO" --issue "$CT_NUM" 2>/dev/null) || CT_SIG=""
+  case " $CT_SIG " in
+    *" DECLARES_MEETING=yes "*) CT_DECL=yes ;;
+    *" DECLARES_MEETING=no "*)  CT_DECL=no ;;
+    *)                          CT_DECL=unknown ;;
+  esac
+  printf 'close type #%s: TYPE=%s DECLARES_MEETING=%s\n' "$CT_NUM" "$CLOSE_TYPE" "$CT_DECL"
+  if [ "$CT_DECL" = yes ] && [ "$CLOSE_TYPE" = none ]; then
+    printf '⚠ #%s: a label or the body says meeting, but the issue has no Diagnosis written by OWNER / MEMBER / COLLABORATOR. The meeting close gate applies only to an issue whose Diagnosis records meeting; this close uses the generic checklist gate.\n' "$CT_NUM"
+  elif [ "$CT_DECL" = yes ]; then
+    printf '⚠ #%s: a label or the body says meeting, but the latest trusted Diagnosis records %s. This close follows the Diagnosis and uses the generic checklist gate; the meeting close gate applies only after a new Diagnosis records meeting.\n' "$CT_NUM" "$CLOSE_TYPE"
+  elif [ "$CT_DECL" = unknown ]; then
+    printf '⚠ #%s: the labels and the body could not be read, so a meeting declaration was not checked. This close follows the Diagnosis.\n' "$CT_NUM"
+  fi
+fi
+```
+
+印出的 `close type #N:` 那一行就是之後各步驟用的 type。shell 變數不跨 Bash 呼叫，所以後面的步驟看這一行，不看 `$CLOSE_TYPE`，也不再從 label 或本文另外判斷。封閉列舉，只有這四種結果，不得依性質相似類推：
+
+| 印出 | 之後怎麼走 |
+|---|---|
+| `TYPE=meeting` | meeting 分支：Step 0 的 meeting-specific gate、Step 2 的 meeting 變體、〈Meeting close〉一節 |
+| `TYPE=` 其他值（`bug` / `feature` / `refactor` / `docs` / `unknown` / `none`），沒有 `⚠` 行 | 一般流程：Step 0 的 generic checklist gate 起照常 |
+| `TYPE=` 其他值，並有一行 `⚠` | 一般流程，同上一列；把 `⚠` 那一行原樣告訴使用者，繼續 close，不停下。label 或本文寫 meeting 而受信任的 Diagnosis 不是 meeting（或沒有受信任的 Diagnosis）時，照 Diagnosis 走；要走 meeting close，issue 需要先有一則記 `meeting` 的 Diagnosis |
+| `Close stopped: Step 0 — …`（區塊以非 0 結束） | 停下、不 close，把那一行告訴使用者。留言抓不到時不知道 type，不退回用 label 或本文判斷（與 `idd-plan`、`idd-implement` 讀不到 Diagnosis 時相同） |
+
+`unknown` 是 Diagnosis 的 `### Type` 開頭不是五個 type 之一，`none` 是沒有受信任的 Diagnosis；兩者都不是 meeting。`--retroactive` 不跑這一段：那條路徑不跑 Step 0 的 gate，issue 也已經關閉。
+
 ### Step 0: Checklist Gate Check
 
 在動任何 closing comment 之前先 gate — 若有未完成的 todo，**refuse close** 並列出未勾項。
 
-> **`type=meeting` → meeting-specific gate（#57；round-4 verify CRITICAL fix）**：`type=meeting` issue **不走**下面的 generic checklist gate（含 whitelist 掃描表 + `authoritative_source` resolution）。原因：`authoritative_source` 的 supersession 機制是為 **code issue** 的 `Strategy → Implementation Plan → Implementation Complete` 鏈設計，meeting deliverable（Meeting Plan / Strategy deliberation）不在其枚舉內，硬把 meeting 標題塞進 whitelist 會落到「掃得到但沒有 supersession 邏輯 → 舊 Strategy Phase C 永久 deadlock」或「authoritative_source 回 None → meeting Phase C 完全不 gate」兩個壞結果（round-3 whitelist bolt-on 的教訓）。改跑 **self-contained meeting gate**（see 下方「Meeting close」段的 gate 定義 + source resolution）：掃 authoritative meeting deliverable —— 最新一則 `## Meeting Plan` comment 的 Phase C 行動項（無則退回 diagnose `### Strategy (meeting deliberation)` 的 Phase C；**兩者皆無則擋 close，不 vacuous pass**）—— 先決定每項 disposition（`[x]`/`[~]`/`[-]`）再跑 blocking check，剩餘 bare `- [ ]` 擋 close。**以下 generic 掃描表與 authoritative_source resolution 只作用於 non-meeting（code）issue。**
+> **`type=meeting` → meeting-specific gate（#57；round-4 verify CRITICAL fix）**：`type=meeting` issue（`TYPE=meeting`，〈Step 0 之前〉印出的那一行）**不走**下面的 generic checklist gate（含 whitelist 掃描表 + `authoritative_source` resolution）。原因：`authoritative_source` 的 supersession 機制是為 **code issue** 的 `Strategy → Implementation Plan → Implementation Complete` 鏈設計，meeting deliverable（Meeting Plan / Strategy deliberation）不在其枚舉內，硬把 meeting 標題塞進 whitelist 會落到「掃得到但沒有 supersession 邏輯 → 舊 Strategy Phase C 永久 deadlock」或「authoritative_source 回 None → meeting Phase C 完全不 gate」兩個壞結果（round-3 whitelist bolt-on 的教訓）。改跑 **self-contained meeting gate**（see 下方「Meeting close」段的 gate 定義 + source resolution）：掃 authoritative meeting deliverable —— 最新一則 `## Meeting Plan` comment 的 Phase C 行動項（無則退回 diagnose `### Strategy (meeting deliberation)` 的 Phase C；**兩者皆無則擋 close，不 vacuous pass**）—— 先決定每項 disposition（`[x]`/`[~]`/`[-]`）再跑 blocking check，剩餘 bare `- [ ]` 擋 close。**以下 generic 掃描表與 authoritative_source resolution 只作用於 non-meeting（code）issue。**
 
 **掃描範圍**：
 
@@ -378,13 +429,14 @@ else:
 Gate check 通過後,用 `TaskCreate` 為 close stage 建 todo list(收到 `ORCHESTRATED BY /idd-all` 指示時照常建立,`merge_completeness_gate`、`semantic_gate_check`、`closing_followup_keyword_scan`、`residue_acknowledgement`、doc-sync、`distribution_sync_chain_detection` 的停點取〈Orchestrated close〉的預設,#392):
 
 ```
+TaskCreate(name="read_issue_type", description="Step 0 之前 (#385): 跑〈Step 0 之前：讀 issue type〉的區塊，每張 issue 一次；印出的 close type #N: TYPE=… 決定之後走 meeting 分支或一般流程（最新受信任 Diagnosis 的 ### Type；label 與本文不決定）；Close stopped 就停下、不 close")
 TaskCreate(name="check_prerequisites", description="gh issue view 確認 OPEN + git log --grep=#NNN 確認有 commit 引用")
 TaskCreate(name="check_attachments", description="確認 closing comment 即將引用的 attachment 在 .claude/.idd/attachments/issue-NNN/ 仍存在(防止使用者搬檔造成失效引用);manifest 對照 issue 當下 attachment list,新增的不重新 fetch(那是 idd-diagnose 工作)。依 rules/process-attachments.md。")
 TaskCreate(name="check_open_prs", description="Step 1.5: gh pr list 找引用 #NNN 的 open PR；若有 unmerged PR → refuse close")
 TaskCreate(name="merge_completeness_gate", description="Step 1.55 (v2.84.0+, #184): resolve issue branch via merged-PR headRefOid (SHA — survives GitHub branch-delete-on-merge) → local idd/<N>-* → VISIBLE skip note; bash ${CLAUDE_PLUGIN_ROOT}/scripts/check-merge-completeness.sh --branch <sha> --baseline origin/<default> (clean at once when the tip has the head's content; else finds the commit where the branch landed, then checks each commit's effects there in place by two-way diffs; the commits it cannot place at a landing commit are checked at the tip by line presence, #399); rc=3 orphans → AskUserQuestion 3-option (close anyway / abort+land / mis-detection), warn-only; rc=4 (could not verify — reason from the helper's stderr) / no-branch print a note (never silent). Never hard-blocks.")
 TaskCreate(name="spec_archive_gate", description="Step 1.57 (#480): 最新一則由有寫入權的帳號貼的 Implementation Complete → spec-change.py archived --ref origin/<default>（程式 repo 沒有 remote、設定 spec_archive 指到本機 branch 時改用本機 branch，#547）；pass 才往下，refuse / error 停下、不 close；沒有 Implementation Complete 的 issue 不受這一道檢查")
 TaskCreate(name="semantic_gate_check", description="Step 1.6: 對每個 - [x] bullet 做 keyword extraction → 驗證對應 artifact 真存在/有 commit。Warn-only。")
-TaskCreate(name="draft_closing_comment", description="起草 closing summary：code issue（bug/feature/refactor/docs）用 Problem / Root Cause / Solution / Verification / Changes 五段式；`type=meeting` 用 decision→action mapping（每個決策 → follow-up action + owner），不用五段式、不跑 ### Verification、不要求 /idd-verify TDD pass（見上方「Meeting close」段 + Step 2 meeting 變體）")
+TaskCreate(name="draft_closing_comment", description="起草 closing summary：code issue（bug/feature/refactor/docs）用 Problem / Root Cause / Solution / Verification / Changes 五段式；`type=meeting` 用 decision→action mapping（每個決策 → follow-up action + owner），不用五段式、不跑 ### Verification、不要求 /idd-verify TDD pass（見上方「Meeting close」段 + Step 2 meeting 變體）；type 以〈Step 0 之前〉印出的那一行為準（#385）")
 TaskCreate(name="review_with_user", description="顯示 closing comment 給使用者確認。一般 close 在使用者已明確下 /idd-close 時可省略；**--retroactive 不得省略**——那條路徑上 helper 已經交出許可權，人是唯一還在判斷的一層")
 TaskCreate(name="closing_followup_keyword_scan", description="Step 3.5: scan drafted closing summary for trigger phrases (follow-up / deferred / future / 之後 / 順便 etc); orphan mentions without #NNN cross-link → AskUserQuestion 3-option per canonical references/ic-r011-checkpoint.md; PATCH closing summary inline + add `### Closing Follow-ups Filed` audit trail (advisory, non-blocking, per IC_R011 #527)")
 TaskCreate(name="residue_acknowledgement", description="Step 3.6 (v2.66.0+, #105): read latest ## Diagnosis ### Residue section; if non-empty (not `(none)`), AskUserQuestion 3-option (still residue / file follow-up / skip); silent skip when residue is `(none)` or section missing. Audit trail PATCH to closing summary. Non-blocking, IC_R011 rollback respected. Closes the F3 write-only loop from #103.")
@@ -846,7 +898,7 @@ for (bullet, reason) in WARNINGS:
 {相關 commit 列表}
 ```
 
-> **`type=meeting` closing summary 變體（#57，round-1 verify HIGH-3/HIGH-9 fix）**：meeting issue **不用**上面的五段式，改用 **decision→action mapping**：
+> **`type=meeting` closing summary 變體（#57，round-1 verify HIGH-3/HIGH-9 fix）**（`type=meeting` 指〈Step 0 之前〉印出的 `TYPE=meeting`，#385）：meeting issue **不用**上面的五段式，改用 **decision→action mapping**：
 >
 > ```markdown
 > ## Closing Summary (meeting)
