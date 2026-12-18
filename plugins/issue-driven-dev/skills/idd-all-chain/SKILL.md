@@ -287,7 +287,7 @@ fi
 
 # （#427）經 gh-egress.sh 寫回；$SCRUB_LEVEL 依 rules/privacy-scrubbing.md 解析，與這一行同一次工具呼叫。
 # 被拒或失敗時 chain 照常進行（使用者已選 proceed anyway），印一行，Phase 4 的報告照它列出。
-bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$ROOT_ISSUE" -R "$GITHUB_REPO" --body "$NEW_BODY" --scrub-attested "$SCRUB_LEVEL" >/dev/null \
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$ROOT_ISSUE" --repo "$GITHUB_REPO" --body "$NEW_BODY" --scrub-attested "$SCRUB_LEVEL" >/dev/null \
   || echo "⚠ #$ROOT_ISSUE: proceed-anyway audit not written (gh-egress exit $?) — list it in the Phase 4 report" >&2
 ```
 
