@@ -701,4 +701,19 @@ links_status() { # body lines of requirement Alpha… — prints the status `lin
 assert_eq "links: no Example, the line with a reason" ok "$(links_status alone 'No executable check: a model carries this out.')"
 assert_eq "links: an Example and the line under it, no test" missing "$(links_status both '##### Example: alpha table' 'No executable check: a model carries this out.')"
 
+echo "spec-wrapper-contract: a Blocking fix on input-handling code carries a randomized test (#642)"
+awk '/^## 7\. /{f=1} f' "$REF" > "$W2/step7.md"
+awk '/^### Step 0\.6: /{f=1} /^### Step 1: /{f=0} f' "$IMPL" > "$W2/s06-642.md"
+assert_output_grep "step 7 has the rule" '輸入處理類' "$W2/step7.md"
+assert_output_grep "… as a closed list of four kinds, not to be extended by resemblance" '只有這四種，不得依性質相似類推' "$W2/step7.md"
+for kind in 解析器 產生器 文字轉換 序列化; do assert_output_grep "… the list names $kind" "$kind" "$W2/step7.md"; done
+assert_output_grep "… the inputs are generated at random" '隨機產生' "$W2/step7.md"
+assert_output_grep "… they go through the real entry point, not a helper" '真正的入口' "$W2/step7.md"
+assert_output_grep "… the oracle is a structural property of the output" '結構性質' "$W2/step7.md"
+assert_output_grep "… the test fails on the commit before the fix" '在修正前的 commit 上失敗' "$W2/step7.md"
+assert_output_grep "… and the round goes back to verify only after it passes" '通過之後才回 `idd-verify`' "$W2/step7.md"
+RULE_AT=$(grep -n -F '輸入處理類' "$W2/step7.md" | sed -n '1s/:.*//p'); BASE_AT=$(grep -n -F '一個在修正前的 commit 上會失敗的測試' "$W2/step7.md" | sed -n '1s/:.*//p')
+require "… it stands right after the rule that a Blocking fix needs a test that fails before the fix" test "$((${RULE_AT:-99} - ${BASE_AT:-0}))" -le 2
+assert_output_grep "idd-implement's fix paragraph points at it" '契約第 7 步的隨機測試（#642）' "$W2/s06-642.md"
+
 print_summary spec-wrapper-contract

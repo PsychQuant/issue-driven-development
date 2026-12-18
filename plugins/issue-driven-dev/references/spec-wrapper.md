@@ -247,3 +247,11 @@ fi
 宣告 `no behaviour change` 被 verify 否決（豁免不成立的 HIGH）→ 修正就是補上規格：照第 3 到 5 步建這張 issue 的第一個 change `idd-<N>-<slug>`，封存後新的 Implementation Complete 改宣告 `change <名稱>`。
 
 修正新增或修改了 requirement → 再建一個 change，名稱就是 `idd-<N>-fix<k>`（k 是 verify 的輪數，不加 slug）。propose 之前先貼一則 `## Implementation Plan (fix round <k>)`，寫 `**Spec plan**: change idd-<N>-fix<k>`，讓中途斷掉的修正輪重跑時接得上；走第 3 步的輕量形式，在下一輪 verify 之前照第 5 步封存，新的 Implementation Complete 列出這張 issue 的所有 change。requirement 與 Example 已經有、只是測試沒寫對 → 只補測試。Blocking 的修正要留下一條寫出該性質的 requirement、Example，以及一個在修正前的 commit 上會失敗的測試。
+
+**Blocking 屬於輸入處理類時，再加一個隨機測試（#642）。** 輸入處理類是封閉列舉，只有這四種，不得依性質相似類推：解析器（把文字或位元組讀成結構）、產生器（由結構產生文字或程式碼）、文字轉換（改寫、插入標記、跳脫、正規化）、序列化與反序列化。Blocking 的缺陷是「某些輸入讓輸出壞掉」，而且修正改到的程式屬於這四種之一時，修正除了上面那個測試，還要附一個三項都成立的測試：
+
+1. 輸入隨機產生，種子固定；失敗時印出種子與那一筆輸入。對一份固定底稿做窮舉不算：底稿沒有的形狀永遠測不到。
+2. 走真正的入口：使用者或呼叫端實際進入的那個函式或指令，不是內部的 helper。
+3. 判準是輸出的結構性質（能解析、成對的標記配得起來、數量相符），不是與手寫的期望值比對。
+
+這個測試要在修正前的 commit 上失敗、修正後通過；通過之後才回 `idd-verify`，新的 Implementation Complete 寫出它的位置、筆數與種子。不屬於這四種的 Blocking 不加這一條。理由：一輪 verify 約一百多萬 token，幾秒的隨機測試找得到的缺陷不該留給它；verify 照跑，檢查範圍不變。

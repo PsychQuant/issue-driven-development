@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A Blocking fix on input-handling code needs a randomized test before the next verify round (#642).** In one
+  run three verify rounds in a row failed on defects that the previous fix had put into the same text-transforming
+  functions; a reviewer found them by feeding random inputs through the real pipeline, which takes seconds, while
+  the implementer's test enumerated one fixed text that had no line of the failing shape. The contract's step 7
+  (`references/spec-wrapper.md`) now says: when the Blocking finding is that some input makes the output
+  malformed and the fix changes a parser, a generator, a text transform or a serializer (these four kinds only),
+  the fix carries a test whose inputs are generated at random from a fixed seed, go through the real entry point,
+  and are judged by a structural property of the output; it fails on the commit before the fix, and the round
+  goes back to `idd-verify` only after it passes. `idd-implement` points at the rule. Other Blocking fixes are
+  unchanged, and verify checks what it checked before.
+
 - **`/idd-edit --correct --note-label en` writes the visible correction line with an English label (#531).** The
   line under a corrected section had one fixed Chinese label, `_更正於 YYYY-MM-DD：<note>_`, also on issues written
   in English. `--note-label` takes `zh` (the default, unchanged) or `en`, which writes
