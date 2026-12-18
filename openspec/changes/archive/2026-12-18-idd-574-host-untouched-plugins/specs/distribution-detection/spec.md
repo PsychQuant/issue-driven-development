@@ -4,13 +4,16 @@
 
 `scripts/marketplace-members.py scan` SHALL accept `--issue N`, and `idd-close` Step 6.5 SHALL pass the number of the issue being closed. In a marketplace host the command SHALL narrow the candidates to the plugins whose source directory holds a file changed by the commits that cite `#N`. A changed file is inside a source directory when its path is that directory or below it; a path that only begins with the directory's name is not inside it. When those commits changed `.claude-plugin/marketplace.json` itself, every candidate SHALL be kept.
 
-Narrowing removes a sync offer without asking, so it SHALL happen only when all five of these hold. The list is closed; when any of them does not hold, the candidates SHALL be the ones the command prints without `--issue`, and a case SHALL NOT be narrowed by its likeness to one of these:
+Narrowing removes a sync offer without asking, so it SHALL happen only when all six of these hold. The list is closed; when any of them does not hold, the candidates SHALL be the ones the command prints without `--issue`, and a case SHALL NOT be narrowed by its likeness to one of these:
 
 1. `N` is a number.
 2. The `marketplace.json` that lists the candidates is the repository's own (`<root>/.claude-plugin/marketplace.json`), and every candidate is a path entry.
 3. `<root>` is the top of a git working tree.
 4. `git log --grep="#N"` runs and finds at least one commit.
 5. Those commits changed at least one file.
+6. When no candidate was touched: every entry of that `marketplace.json` is accounted for, which means that none was left not judged and every path entry is a directory in the repository.
+
+Every changed path of every commit SHALL be read: a file that a commit moved counts at its old and its new path, and a merge commit counts with what it changed against its first parent.
 
 When the conditions hold and no plugin was touched, the command SHALL print the verdict `untouched`, no `candidate` row, the `detected` row `no plugin touched (skipped)`, and a `note` row that gives the number of commits read and their short hashes. When some plugins were touched and others were not, it SHALL print the verdict `member`, the touched plugins as candidates in their usual order, and a `note` row that names them and the number of plugins listed.
 
@@ -52,7 +55,14 @@ The wrapper half of the detection is not changed: a host with a release wrapper 
 - **THEN** each time the verdict is `member` with both plugins and no note
 - **AND** a host directory that is not a git repository, a host that is a directory inside a larger working tree, a repository whose marketplace is above it, and a repository listed by a `github` entry keep their plugin when the commits citing the issue changed only other files
 - **AND** a plugin at the root of the host (`"./"`) is touched by any changed file
-- **AND** a host with one untouched plugin and one `npm` entry gets the verdict `untouched` and two `note` rows
+- **AND** a host with one untouched plugin and one `npm` entry keeps its plugin, with the one `note` row about the entry that was not judged
+- **AND** a host with one untouched plugin and a path entry that names no directory keeps its plugin, and is narrowed as usual when the plugin was touched
+
+##### Example: every changed path of every commit is read
+
+- **GIVEN** the host above, a commit citing `#208` that moved `plugins/alpha/a.md` to `docs-a.md`, and for `#529` a merge commit that brought a change of `plugins/beta/c.md` made by a commit that does not cite the issue, followed by a commit that cites it and changed only `README.md`
+- **WHEN** the scan runs with `--issue 208` and with `--issue 529`
+- **THEN** the verdict is `member` both times, with `alpha` as the only candidate for 208 and `beta` as the only candidate for 529
 
 ## MODIFIED Requirements
 
@@ -109,4 +119,5 @@ The audit SHALL NOT read `not a distribution repo` when the scan did not judge. 
 - **WHEN** it runs with the issue number 31, 42, 64 (from inside `plugins/beta`) and 97
 - **THEN** 31 gives `n/a` with `- **Detected**: no plugin touched (skipped)` and the `- **Commits read**:` bullet, and no `not a distribution repo`
 - **AND** 42 gives `plugin` with the name `alpha`, 64 gives `plugin` with the name `beta`, and 97, which no commit cites, gives `plugin` with the name `alpha`
-- **AND** a host with a wrapper in `bin/`, an untouched plugin and an `npm` entry gives `cli`, and with the prompt switched off its audit has `- **Detected**: cli`, the `- **Commits read**:` bullet and the `- **Marketplace entries not judged**:` bullet
+- **AND** a host with a wrapper in `bin/` and an untouched plugin gives `cli`, and with the prompt switched off its audit has `- **Detected**: cli` and the `- **Commits read**:` bullet
+- **AND** the same host with an `npm` entry besides gives `plugin+cli` with the plugin's name, and its audit has the `- **Marketplace entries not judged**:` bullet and no `Commits read`

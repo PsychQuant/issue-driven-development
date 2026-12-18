@@ -1279,7 +1279,7 @@ echo "→ doc-sync sweep: $(echo "$DOC_FILES" | grep -c .) file(s) enumerated"
 
 ### Step 6.5: Distribution Sync chain (v2.56.0+, #45)
 
-> **Monorepo host 消歧（v2.92+, #68）**：marketplace host（一個 repo 多個 plugin）會有多個候選。下方 detection 的 `$PLUGIN_CANDIDATES` 是全部候選，一行一個，最貼近 cwd 的在前；`$PLUGIN_NAME` 是第一個。0 個候選 → 不是 plugin 的結案；1 個 → 照常；多於 1 個 → 有人在場時用 AskUserQuestion（前三個加 Other），無人在場時取第一個並在 audit 註明。在 marketplace host 裡，候選只剩這張 issue 的 commit 碰到的 plugin（#574，條件見下方〈A marketplace host〉）。
+> **Monorepo host 消歧（v2.92+, #68）**：marketplace host（一個 repo 多個 plugin）會有多個候選。下方 detection 的 `$PLUGIN_CANDIDATES` 是全部候選，一行一個，最貼近 cwd 的在前；`$PLUGIN_NAME` 是第一個。0 個候選 → 不是 plugin 的結案；1 個 → 照常；多於 1 個 → 有人在場時用 AskUserQuestion（前三個加 Other），無人在場時取第一個並在 audit 註明。在 marketplace host 裡，候選只剩這張 issue 的 commit 碰到的 plugin（#574，六個條件見下方〈A marketplace host〉）。
 
 **Compliance**: this step implements close-tier distribution-sync checkpoint per IC_R011-style 3-option AskUserQuestion + audit trail pattern (canonical reference: [`references/ic-r011-checkpoint.md`](../../references/ic-r011-checkpoint.md)). Complements `che-claude-config/rules/common-release-flow.md` (release-tier trigger).
 
@@ -1479,15 +1479,16 @@ The scan reads only the `marketplace.json` files on the way up from the reposito
 
 A repository that holds its own `.claude-plugin/marketplace.json` and its plugins used to be `plugin` for every close, also for an issue whose commits changed only a CLI or a test baseline. The scan now narrows the candidates to the plugins whose source directory holds a file that the commits citing `#$NUMBER` changed. When they changed no plugin, the plugin half is empty: with no wrapper in `bin/` the type is `n/a`, no sync is offered, and the audit reads `no plugin touched (skipped)`. The wrapper half is unchanged, so a host with a wrapper is still `mcp` or `cli`.
 
-This turns a question into a silent skip, so it happens only on positive evidence. All five conditions hold, or nothing is narrowed and the candidates are the ones without `--issue`. The list is closed; a case that resembles one of these does not narrow:
+This turns a question into a silent skip, so it happens only on positive evidence. All six conditions hold, or nothing is narrowed and the candidates are the ones without `--issue`. The list is closed; a case that resembles one of these does not narrow:
 
 1. `$NUMBER` is a number.
 2. The `marketplace.json` that lists the candidates is the repository's own, and every candidate is a path entry. A marketplace above the repository and a `github`, `url` or `git-subdir` entry are not a host.
 3. `$REPO_ROOT` is the top of a git working tree.
 4. `git log --grep="#$NUMBER"` (the lookup of Step 1.6) runs and finds at least one commit. No commit found, or git failing, is not evidence that nothing was touched.
 5. Those commits changed at least one file.
+6. When no candidate was touched: every entry of that `marketplace.json` is accounted for. None was left not judged, and every path entry is a directory in the repository. Otherwise the commits may be about the entry that is not accounted for, and the candidates stay as they were.
 
-When the commits changed `.claude-plugin/marketplace.json` itself, every candidate is kept: the file does not say which plugin the change is about. When some plugins were touched and some were not, a `- **Plugins touched by the commits citing #N**:` bullet lists them, and the candidate rules above (one, or several) apply to that list. The lookup is by `--grep`, as in Step 1.6: a commit that only mentions the number counts, and `#31` also finds `#310`. More commits can only add touched plugins, never remove one. The one way to a wrong skip: `HEAD` does not hold the issue's own commits (a local branch that was not updated after the merge) while another commit mentions the number. The `- **Commits read**:` bullet names the commits used, so that case is visible in the audit.
+Every changed path of every commit is read: a moved file counts at its old and its new path, and a merge commit counts with what it changed against its first parent. When the commits changed `.claude-plugin/marketplace.json` itself, every candidate is kept: the file does not say which plugin the change is about. When some plugins were touched and some were not, a `- **Plugins touched by the commits citing #N**:` bullet lists them, and the candidate rules above (one, or several) apply to that list. The lookup is by `--grep`, as in Step 1.6: a commit that only mentions the number counts, and `#31` also finds `#310`. More commits can only add touched plugins, never remove one. The one way to a wrong skip: `HEAD` does not hold the issue's own commits (a local branch that was not updated after the merge) while another commit mentions the number. The `- **Commits read**:` bullet names the commits used, so that case is visible in the audit.
 
 If detection returned a real type AND env var didn't suppress → first run the remote-CI gate below, then enter the AskUserQuestion deliberation moment described below.
 

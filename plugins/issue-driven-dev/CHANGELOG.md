@@ -109,8 +109,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the audit reads `no plugin touched (skipped)` with the commits that were read. A change to
   `.claude-plugin/marketplace.json` itself keeps every plugin. The narrowing replaces a question with a silent
   skip, so it needs positive evidence: the number is a number, the marketplace is the repository's own with path
-  entries only, the root is the top of a working tree, `git log --grep="#N"` finds at least one commit, and those
-  commits changed at least one file. Otherwise the answer is the one from before (`plugin`). The wrapper half is
+  entries only, the root is the top of a working tree, `git log --grep="#N"` finds at least one commit, those
+  commits changed at least one file, and, before the plugins are narrowed to none, the marketplace has no entry
+  left unaccounted for (one that was not judged, or a path that is no directory in the repository). A moved file
+  counts at both of its paths, and a merge commit with what it changed against its first parent. Otherwise the
+  answer is the one from before (`plugin`). The wrapper half is
   unchanged. The lookup is the `--grep` of Step 1.6, without a word boundary (`#31` also finds `#310`, #348): more
   commits can only add touched plugins.
 - **`/idd-edit --correct` protects more of the quotations of what a person said: seven labels, not three (#410).**

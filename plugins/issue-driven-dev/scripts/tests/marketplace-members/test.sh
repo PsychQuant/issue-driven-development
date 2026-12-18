@@ -247,6 +247,16 @@ commit_files "$H" "docs: marketplace description (#53)" .claude-plugin/marketpla
 commit_files "$H" "feat: both plugins (#64)" plugins/alpha/a.md plugins/beta/b.md
 commit_files "$H" "docs: a file beside the plugins (#75)" plugins/alphabet/notes.md plugins/alpha.md
 git -C "$H" commit -q --allow-empty -m "chore: nothing changed (#86)"
+# a file moved out of a plugin: git names the new path only, unless renames are switched off
+git -C "$H" mv plugins/alpha/a.md docs-a.md
+git -C "$H" commit -q -m "docs: move a file out of alpha (#208)"
+# a merge that brings a change of beta made by a commit that does not cite the issue, and a second
+# commit that cites it and changed only a README
+git -C "$H" checkout -q -b side
+commit_files "$H" "wip: beta" plugins/beta/c.md
+git -C "$H" checkout -q main
+git -C "$H" merge -q --no-ff -m "Merge the beta change (#529)" side
+commit_files "$H" "docs: readme (#529)" README.md
 
 host_case() { OUT=$(scan --repo-root "$H" --cwd "$H" "$@"); RC=$?; }
 
@@ -276,6 +286,13 @@ beta${TAB}" "$(rows verdict)${TAB}$(rows candidate)${TAB}$(rows note)"
 host_case --issue 53
 assert_eq "#53 (marketplace.json only): member, every plugin, no note" "member${TAB}alpha
 beta${TAB}" "$(rows verdict)${TAB}$(rows candidate)${TAB}$(rows note)"
+
+# spec-example: distribution-detection / every changed path of every commit is read
+host_case --issue 208
+assert_eq "#208 (a file moved out of alpha): alpha is touched" "member${TAB}alpha" "$(rows verdict)${TAB}$(rows candidate)"
+host_case --issue 529
+assert_eq "#529 (a merge that changed beta, and a README commit): beta is touched" "member${TAB}beta" \
+  "$(rows verdict)${TAB}$(rows candidate)"
 
 # spec-example: distribution-detection / no positive evidence keeps the answer
 ALL="member${TAB}alpha
@@ -330,15 +347,36 @@ commit_files "$W/rootplugin" "docs: readme (#31)" README.md
 OUT=$(scan --repo-root "$W/rootplugin" --issue 31)
 assert_eq "a plugin at the root: any change touches it" "member${TAB}whole" "$(rows verdict)${TAB}$(rows candidate)"
 
-# untouched, and an entry that was not judged: both are on record
+# No plugin touched, but the host's marketplace has an entry that is not accounted for: the commits may
+# be about that one, so nothing is narrowed to none and the question stays.
 repo "$W/h3" "https://github.com/acme/h3.git"
 mkdir -p "$W/h3/plugins/alpha" "$W/h3/bin"
 manifest "$W/h3" '[{"name":"alpha","source":"./plugins/alpha"},{"name":"pkg","source":{"source":"npm","package":"@acme/pkg"}}]'
 printf '#!/bin/sh\ngh release download v1 --repo acme/h3\n' > "$W/h3/bin/h3"
 commit_files "$W/h3" "feat: the tool (#31)" src/main.swift
 OUT=$(scan --repo-root "$W/h3" --issue 31)
-assert_eq "untouched beside an unjudged entry: untouched" "untouched" "$(rows verdict)"
-assert_eq "untouched beside an unjudged entry: two notes" "2" "$(rows note | grep -c .)"
+assert_eq "no plugin touched, an entry that was not judged: the plugin stays" "member${TAB}alpha" \
+  "$(rows verdict)${TAB}$(rows candidate)"
+assert_eq "no plugin touched, an entry that was not judged: the one note is about that entry" \
+  "**Marketplace entries not judged**: pkg (source type npm names no repository to compare)" "$(rows note)"
+
+repo "$W/h5" "https://github.com/acme/h5.git"
+mkdir -p "$W/h5/plugins/alpha"
+manifest "$W/h5" '[{"name":"alpha","source":"./plugins/alpha"},{"name":"formatter","source":"formatter"}]'
+commit_files "$W/h5" "feat: the tool (#31)" plugins/formatter/skill.md
+OUT=$(scan --repo-root "$W/h5" --issue 31)
+assert_eq "no plugin touched, a path entry that names no directory here: the plugin stays" "member${TAB}alpha${TAB}" \
+  "$(rows verdict)${TAB}$(rows candidate)${TAB}$(rows note)"
+commit_files "$W/h5" "feat: alpha (#42)" plugins/alpha/skill.md
+OUT=$(scan --repo-root "$W/h5" --issue 42)
+assert_eq "the same host, a touched plugin: member as usual" "member${TAB}alpha" "$(rows verdict)${TAB}$(rows candidate)"
+
+# a host with a wrapper and nothing else unaccounted for
+repo "$W/h4" "https://github.com/acme/h4.git"
+mkdir -p "$W/h4/plugins/alpha" "$W/h4/bin"
+manifest "$W/h4" '[{"name":"alpha","source":"./plugins/alpha"}]'
+printf '#!/bin/sh\ngh release download v1 --repo acme/h4\n' > "$W/h4/bin/h4"
+commit_files "$W/h4" "feat: the tool (#31)" src/main.swift
 
 # ── one verdict row, first, for each of the four verdicts ────────────────────
 # spec-example: distribution-detection / the verdict and the order of candidates
@@ -497,13 +535,19 @@ NAME=beta" "$OUT"
   assert_eq "$sh_name: host, no commit cites #97 → plugin, as before" "TYPE=plugin
 NAME=alpha" "$OUT"
 
-  # no plugin touched, but a wrapper in bin/: the wrapper half is as before, and the audit keeps both notes
-  step65 "$shell" "$W/h3" NUMBER=31 IDD_DISTRIBUTION_SYNC_PROMPT=false
+  # no plugin touched, but a wrapper in bin/: the wrapper half is as before, and the audit keeps the note
+  step65 "$shell" "$W/h4" NUMBER=31 IDD_DISTRIBUTION_SYNC_PROMPT=false
   assert_eq "$sh_name: host with a wrapper, #31 touched no plugin → cli" "TYPE=cli
 NAME=" "$OUT"
   assert_grep "$sh_name: host with a wrapper → Detected: cli" "- **Detected**: cli" "$BODY"
   assert_grep "$sh_name: host with a wrapper → the commits read" "- **Commits read**: the 1 commit citing #31 (" "$BODY"
-  assert_grep "$sh_name: host with a wrapper → the unjudged entry" "- **Marketplace entries not judged**: pkg (" "$BODY"
+
+  # the same, with an entry that was not judged: the plugin half is not narrowed to none
+  step65 "$shell" "$W/h3" NUMBER=31 IDD_DISTRIBUTION_SYNC_PROMPT=false
+  assert_eq "$sh_name: host with a wrapper and an unjudged entry → plugin+cli" "TYPE=plugin+cli
+NAME=alpha" "$OUT"
+  assert_grep "$sh_name: host with an unjudged entry → the entry is on record" "- **Marketplace entries not judged**: pkg (" "$BODY"
+  refute_grep "$sh_name: host with an unjudged entry → no 'Commits read'" "Commits read" "$BODY"
 done
 
 # ── usage ───────────────────────────────────────────────────────────────────

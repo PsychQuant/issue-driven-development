@@ -12,6 +12,9 @@
 #             a directory inside it — plugins whose directory is an ancestor
 #             of <cwd> (default $PWD) first, deepest first, then the rest in
 #             manifest order.
+#     Not narrowed to an issue: idd-close Step 6.5 calls the script itself with
+#     --issue, and in a marketplace host gets only the plugins that issue's
+#     commits touched (#574). This entry gives every plugin of the host.
 #   resolve_plugin_name <repo_root>
 #     the first candidate only (v1 contract).
 #

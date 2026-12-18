@@ -29,15 +29,21 @@ marketplace.json that is not valid JSON or whose `plugins` is not a list.
 A marketplace host (#574). With --issue N, in a repository that holds its own marketplace.json, the candidates are
 narrowed to the plugins the issue's commits touched, and to none when they touched no plugin. This turns a sync
 offer into a silent skip, so it happens only on positive evidence. ALL of these hold, or nothing is narrowed and
-the answer is the one without --issue:
+the answer is the one without --issue (the list is closed):
     1. N is a number;
     2. the marketplace.json that lists the candidates is DIR's own (DIR/.claude-plugin/marketplace.json), and every
        candidate is a path entry;
     3. DIR is the top of a git working tree;
     4. `git log --grep="#N"` (the lookup of idd-close Step 1.6) runs and finds at least one commit;
-    5. those commits changed at least one file.
-A plugin is touched when a changed file is inside its source directory. When `.claude-plugin/marketplace.json`
-itself was changed, every candidate is kept: the file does not say which plugin the change is about.
+    5. those commits changed at least one file;
+    6. when no candidate was touched: every entry of that marketplace.json is accounted for — none was left
+       not judged, and every path entry is a directory in the repository. Otherwise the commits may be about
+       the entry that is not accounted for, and the candidates stay as they were.
+A plugin is touched when a changed file is inside its source directory. Every changed path of every commit is
+read: a moved file counts at its old and its new path (--no-renames), and a merge commit counts with what it
+changed against its first parent (--diff-merges=first-parent; a git too old for it fails, which is condition 4).
+When `.claude-plugin/marketplace.json` itself was changed, every candidate is kept: the file does not say which
+plugin the change is about.
 
 stdout — tab-separated rows, exit 0:
     verdict    member | none | undetermined | untouched     exactly one row, first
@@ -123,11 +129,12 @@ class Scan:
         self.cwd = os.path.realpath(cwd)
         self.unjudged = []      # (name, reason)
         self.market = None      # the directory of the marketplace.json that lists the candidates
+        self.unresolved = 0     # path entries of that marketplace.json that are no directory in the repository
         self._origin = False    # False: not read yet
 
     def touched(self, issue, found):
         """(commits, the candidates the commits citing #issue touched), or None when nothing is narrowed: the
-        five conditions of the docstring."""
+        six conditions of the docstring."""
         if not re.fullmatch(r"[0-9]+", issue or ""):
             return None
         if self.market != self.root or any(row[3] is None for row in found):
@@ -137,7 +144,8 @@ class Scan:
             return None
         grep = f"--grep=#{issue}"
         commits = git_lines(self.root, ["log", grep, "--format=%h"])
-        files = git_lines(self.root, ["log", grep, "--name-only", "--format=", "-z"], separator="\0")
+        files = git_lines(self.root, ["log", grep, "--name-only", "--format=", "-z", "--no-renames",
+                                      "--diff-merges=first-parent"], separator="\0")
         if not commits or not files:
             return None
         if OWN in files:
@@ -147,6 +155,8 @@ class Scan:
             inside = {os.path.relpath(row[3], self.root), row[4]}
             if "." in inside or any(name == d or name.startswith(d + "/") for name in files for d in inside):
                 kept.append(row)
+        if not kept and (self.unjudged or self.unresolved):
+            return None
         return commits, kept
 
     def origin(self):
@@ -193,6 +203,7 @@ class Scan:
             return []
         market = os.path.dirname(os.path.dirname(path))
         found = []
+        self.unresolved = 0
         for position, entry in enumerate(plugins, 1):
             if not isinstance(entry, dict):
                 self.unjudged.append((f"entry {position}", "the entry is not an object"))
@@ -205,6 +216,7 @@ class Scan:
                 directory = os.path.realpath(os.path.join(market, source))
                 written = os.path.normpath(source)
                 if not source or not os.path.isdir(directory) or not self.inside_root(directory):
+                    self.unresolved += 1
                     continue
             elif isinstance(source, dict):
                 answer = self.object_entry(source)

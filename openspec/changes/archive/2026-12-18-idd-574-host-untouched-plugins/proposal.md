@@ -7,7 +7,7 @@
 ## What Changes
 
 - `scripts/marketplace-members.py scan` 新增 `--issue N`。在 marketplace host 裡，候選只剩引用 `#N` 的 commit 碰到其 source 目錄的 plugin；一個都沒碰到時 verdict 是 `untouched`，沒有候選。
-- 這個改動把一個詢問變成安靜略過，所以只在有正面證據時才收窄。五個條件寫成封閉列舉；任一不成立（找不到引用 `#N` 的 commit、git 讀取失敗、不是 host、commit 沒有改任何檔）就維持原本的判斷。
+- 這個改動把一個詢問變成安靜略過，所以只在有正面證據時才收窄。六個條件寫成封閉列舉；任一不成立（找不到引用 `#N` 的 commit、git 讀取失敗、不是 host、commit 沒有改任何檔，或一個 plugin 都沒碰到而 `marketplace.json` 裡還有沒交代的 entry）就維持原本的判斷。commit 搬動的檔案以新舊兩個路徑計，merge commit 以它相對第一個 parent 的改動計。
 - commit 改到 `.claude-plugin/marketplace.json` 本身時，保留全部候選。
 - `idd-close` Step 6.5 把 issue 號交給這支指令；沒有碰到 plugin、`bin/` 也沒有 wrapper 時是 `n/a`，audit 寫 `no plugin touched (skipped)`，並列出讀了哪幾個 commit。wrapper 那一半不變。
 - 候選被收窄時，Step 6.5 既有的「一個／多個候選」規則套用在收窄後的清單上。
