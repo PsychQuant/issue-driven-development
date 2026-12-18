@@ -89,6 +89,14 @@
 #   14  usage error (bad/missing verb, malformed/split-token args, flag missing its value, more than
 #       one --body / --body-file outside `check`; REST transport: unsupported flag, missing title / issue, stray
 #       positional, unknown label / milestone, a list that is not CSV, no repository to be found)
+#   16  cloud session (#778): the mechanical privacy line of scripts/lib/cloud-session.sh matched the exact text sent
+#       (title, body and every other value): a home or temporary path, a credential, an email address. Attended, a match
+#       that is not a credential passes when --shown names the digest of exactly that text; a credential never passes,
+#       and a scan that could not run is exit 12
+#   17  cloud session (#778): the session's hold forbids this post. `security` (a security finding): nothing public, no
+#       override. `show-first` (a condition of /idd-all's show-first list): unattended refuses; attended needs
+#       `--shown <digest>`, idd_cloud_shown_sum (scripts/lib/cloud-session.sh) of the title, the exact body bytes and
+#       every other text value sent, in that order; the caller passes it only after the person saw all of it
 #   15  empty/near-empty body on the body channel (#275 — the signature of upstream
 #       composition failing silently; edit additionally floors at 10 stripped chars
 #       because its overwrite semantics turn an empty dispatch into data loss.
@@ -136,9 +144,14 @@ read_bodyfile() { # path → SNAP (a private copy) and FCONTENT, its text
     exit 12
   fi
   FCONTENT="$(cat -- "$SNAP")" || { echo "✗ gh-egress: REFUSED — could not read --body-file '$1'." >&2; exit 12; }
+  BODY_SNAP="$SNAP"   # #778: the bytes sent, which --shown names
 }
 
 ATTESTED=""
+SHOWN=""            # #778: idd_cloud_shown_sum of what the person saw (cloud show-first hold)
+TITLE_TEXT=""       # #778: the title sent (gh keeps the last)
+META_PARTS=()       # #778: the other text values sent (labels, assignees, milestone), in order
+BODY_SNAP=""
 ALLOW_EMPTY_BODY=""   # #275 escape hatch: explicit intent to dispatch an empty/short body
 BODY_SOURCES=0      # --body / --body-file values seen — at most one (#416 verify round 3)
 MENTION_ATTESTED=""   # comma-separated logins vetted via rules/tagging-collaborators.md 5-step (#117)
@@ -156,13 +169,14 @@ while [ $# -gt 0 ]; do
   # own flags still refuse as split tokens (#203 item 6) through their case arms below.
   if [ -n "$next_is" ]; then
     case "$arg" in
-      --mention-attested|--mention-attested=*|--scrub-attested|--scrub-attested=*|--allow-empty-body) : ;;
+      --mention-attested|--mention-attested=*|--scrub-attested|--scrub-attested=*|--allow-empty-body|--shown|--shown=*) : ;;
       *)
         [ "$next_is" = bodyfile ] || GH_ARGS+=("$arg")
         case "$next_is" in
           body)       SCAN_PARTS+=("$arg"); BODY_PARTS+=("$arg"); BODY_SOURCES=$((BODY_SOURCES + 1)) ;;
-          title)      SCAN_PARTS+=("$arg") ;;
-          meta)       : ;;   # repository / label / assignee / milestone value: forwarded, not prose
+          title)      SCAN_PARTS+=("$arg"); TITLE_TEXT="$arg" ;;
+          repo)       : ;;   # where it goes, not what is sent
+          meta)       META_PARTS+=("$arg") ;;   # label / assignee / milestone value: forwarded, not prose; part of --shown
           bodyfile)   read_bodyfile "$arg"; GH_ARGS+=("$SNAP")
                       SCAN_PARTS+=("$FCONTENT"); BODY_PARTS+=("$FCONTENT"); BODY_SOURCES=$((BODY_SOURCES + 1)) ;;
         esac
@@ -199,6 +213,15 @@ while [ $# -gt 0 ]; do
         *)
           ATTESTED="${arg#--scrub-attested=}"; shift; continue ;;
       esac ;;
+    --shown|--shown=*)
+      if [ -n "$next_is" ]; then
+        echo "✗ gh-egress: malformed args — '--shown' found where a value for --body/--title/--body-file was expected." >&2
+        exit 14
+      fi
+      case "$arg" in
+        --shown) [ $# -ge 2 ] || { echo "✗ gh-egress: --shown needs a value." >&2; exit 14; }; SHOWN="$2"; shift 2; continue ;;
+        *) SHOWN="${arg#--shown=}"; shift; continue ;;
+      esac ;;
     --allow-empty-body)
       # #275: same pending-value guard as the attestation flags — this flag
       # appearing where a body/title value is expected means split tokens.
@@ -211,13 +234,13 @@ while [ $# -gt 0 ]; do
       # Each of these takes the next token as its value in gh and in the transport, so it does here too:
       # otherwise `--remove-label -b --body-file=x` had this parser scan one thing while the transport
       # sent another (#416 verify round 2). Metadata values are forwarded, not scanned.
-      GH_ARGS+=("$arg"); next_is="meta"; shift; continue ;;
+      GH_ARGS+=("$arg"); case "$arg" in --repo|-R) next_is="repo" ;; *) next_is="meta" ;; esac; shift; continue ;;
     -b|--body|-t|--title)
       GH_ARGS+=("$arg")
       case "$arg" in -t|--title) next_is="title" ;; *) next_is="body" ;; esac
       shift; continue ;;
     --body=*)   GH_ARGS+=("$arg"); SCAN_PARTS+=("${arg#--body=}"); BODY_PARTS+=("${arg#--body=}"); BODY_SOURCES=$((BODY_SOURCES + 1)); shift; continue ;;
-    --title=*)  GH_ARGS+=("$arg"); SCAN_PARTS+=("${arg#--title=}");  shift; continue ;;
+    --title=*)  GH_ARGS+=("$arg"); SCAN_PARTS+=("${arg#--title=}"); TITLE_TEXT="${arg#--title=}"; shift; continue ;;
     -F|--body-file)
       GH_ARGS+=("$arg"); next_is="bodyfile"; shift; continue ;;
     # Attached short forms: `-bX` is X and `-b=X` is X too (pflag strips one `=`; so does the transport).
@@ -226,7 +249,7 @@ while [ $# -gt 0 ]; do
       GH_ARGS+=("$arg"); SCAN_PARTS+=("$v"); BODY_PARTS+=("$v"); BODY_SOURCES=$((BODY_SOURCES + 1)); next_is=""; shift; continue ;;
     -t?*)
       v="${arg#-t}"; v="${v#=}"
-      GH_ARGS+=("$arg"); SCAN_PARTS+=("$v"); next_is=""; shift; continue ;;
+      GH_ARGS+=("$arg"); SCAN_PARTS+=("$v"); TITLE_TEXT="$v"; next_is=""; shift; continue ;;
     -F?*)
       f="${arg#-F}"; read_bodyfile "${f#=}"; GH_ARGS+=(--body-file "$SNAP"); SCAN_PARTS+=("$FCONTENT"); BODY_PARTS+=("$FCONTENT"); BODY_SOURCES=$((BODY_SOURCES + 1)); next_is=""; shift; continue ;;
     --body-file=*)
@@ -486,6 +509,54 @@ if [ "$ATTESTED" = "light" ] \
   echo "  Obtain the user's explicit confirmation that the quoted content may be posted, then re-dispatch" >&2
   echo "  with --scrub-attested warn (or enforce)." >&2
   exit 13
+fi
+
+# --- (c) cloud session (#778): the decisions of /idd-all's show-first list, made where the text leaves -----------------
+. "$SCRIPT_DIR/lib/cloud-session.sh" || { echo "✗ gh-egress: REFUSED — scripts/lib/cloud-session.sh is missing." >&2; exit 12; }
+if idd_is_cloud_session; then
+  _CL_DIR="$(mktemp -d)" || { echo "✗ gh-egress: REFUSED — no temporary directory for the cloud check." >&2; exit 12; }
+  _cl_fail() { rm -rf "$_CL_DIR"; echo "✗ gh-egress: REFUSED — cloud session: $1 (#778)." >&2; exit 12; }
+  # the digest --shown names: everything this call sends as text, in one fixed order: the title, the body (the exact
+  # bytes of a body file), then every other value (labels, assignees, milestone)
+  printf '%s' "$TITLE_TEXT" > "$_CL_DIR/0" || _cl_fail "the text to check could not be written"
+  if [ -n "$BODY_SNAP" ]; then cp -- "$BODY_SNAP" "$_CL_DIR/1" || _cl_fail "the body could not be copied for the check"
+  else for p in "${BODY_PARTS[@]:-}"; do printf '%s' "$p"; done > "$_CL_DIR/1" || _cl_fail "the body could not be written for the check"; fi
+  _CL_FILES=("$_CL_DIR/0" "$_CL_DIR/1"); _CL_K=2
+  for p in "${META_PARTS[@]:-}"; do
+    [ -n "$p" ] || continue
+    printf '%s' "$p" > "$_CL_DIR/$_CL_K" || _cl_fail "a value could not be written for the check"
+    _CL_FILES+=("$_CL_DIR/$_CL_K"); _CL_K=$((_CL_K + 1))
+  done
+  # what is scanned: every part the nets scan (each --body, --title and body file; `check` may carry several) and every
+  # other value — not the files of the digest, which hold only the last title and the body that is sent
+  { for p in "${SCAN_PARTS[@]:-}" "${META_PARTS[@]:-}"; do printf '%s\n' "$p"; done; } > "$_CL_DIR/text" || _cl_fail "the text to scan could not be assembled"
+  _CL_SUM="$(idd_cloud_shown_sum "${_CL_FILES[@]}")" && [ -n "$_CL_SUM" ] || _cl_fail "the digest of the text could not be computed"
+  _CL_SHOWN=no; [ "$(idd_cloud_interaction)" = attended ] && [ -n "$SHOWN" ] && [ "$SHOWN" = "$_CL_SUM" ] && _CL_SHOWN=yes
+  _CL_SEC="$(idd_cloud_secret_scan "$_CL_DIR/text")"; _CL_SRC=$?
+  _CL_HITS="$(idd_cloud_privacy_scan "$_CL_DIR/text")"; _CL_PRC=$?
+  # a scan that failed is no answer: refused, whatever was shown (exit 12)
+  [ "$_CL_SRC" -le 1 ] && [ "$_CL_PRC" -le 1 ] || _cl_fail "the privacy scan could not run: $_CL_SEC $_CL_HITS"
+  if [ "$_CL_SRC" = 1 ] || { [ "$_CL_PRC" = 1 ] && [ "$_CL_SHOWN" != yes ]; }; then
+    rm -rf "$_CL_DIR"
+    echo "✗ gh-egress: REFUSED — cloud session: the privacy line matched what would be sent (#778):" >&2
+    printf '%s\n' "$_CL_HITS" | sed 's/^/    /' >&2
+    if [ "$_CL_SRC" = 1 ]; then echo "  A credential is never posted, whoever agrees." >&2
+    else echo "  Remove it. Attended, when it is not private: show the person the whole text, and after they agree send it with --shown <idd_cloud_shown_sum of the title, the body and every other value>." >&2; fi
+    exit 16
+  fi
+  if [ "$VERB" != check ]; then
+    _CL_KIND="$(idd_cloud_hold_kind)"
+    if [ "$_CL_KIND" != none ] && { [ "$_CL_KIND" = security ] || [ "$_CL_SHOWN" != yes ]; }; then
+      rm -rf "$_CL_DIR"
+      echo "✗ gh-egress: REFUSED — cloud session hold '$_CL_KIND': $(idd_cloud_hold_reason) (#778)." >&2
+      case "$_CL_KIND" in
+        security) echo "  A security finding: nothing is posted until the person checked it and cleared the hold." >&2 ;;
+        *) echo "  Unattended: report it under Stopped:. Attended: show the person the whole text (title, body and every other value); after they agree, send it with --shown <idd_cloud_shown_sum of the title, the body and those values>." >&2 ;;
+      esac
+      exit 17
+    fi
+  fi
+  rm -rf "$_CL_DIR"
 fi
 
 # A passing check certifies that these bytes passed the mechanical gate only.

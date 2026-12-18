@@ -1257,6 +1257,8 @@ If you receive a later SendMessage with the same prompt re-pasted, treat as retr
 
 > **雲端 session（#416）**：`CODEX_ENABLED=false` 時不執行本步，等待清單（`findings-presence` 迴圈）印出的 `MISSING  codex.md` 是正常的，`wait_for_codex` 直接標完成。報告的 `### Engine` 行寫 `Codex leg not run — cloud session (degraded: Claude-only)`，`R / T reviewers completed` 的 T 只算派出的 Claude reviewer，並在 `### Process Gaps` 寫一行 `- codex: Codex leg not run — cloud session (degraded: Claude-only)`（這一行讓 close stage 把報告當成降級跑的，日後在本機也不會只憑它自動 merge）。少了 Codex 本身不是 finding。
 
+> **雲端 session 的安全漏洞（#778）**：彙整之後、貼報告之前，任何一列 finding 是安全漏洞時，先跑 `. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh" && idd_cloud_hold_set security "#N: <一句不含漏洞細節的原因>"`，再交回 `/idd-all`。之後 `gh-egress.sh` 在這個 session 拒絕一切貼出（exit 17），Verify 報告也不貼；漏洞的內容只在對話裡告訴人。
+
 透過 pai 的 `codex-call`（`$PAI_CODEX_CALL`；HTTP，非 `codex exec` subprocess → 無 pipe hang）執行 review，model/effort 帶共通前置解析的 codex-pro 治理值（#264）。**注意語意差異**：`codex exec --full-auto` 是 agentic（codex 自己讀 working-tree diff）；`codex-call` 是單次 completion（非 agentic），所以 diff 必須**顯式**用 `--prompt-file` 餵進去 —— 用 Step 1 已寫好的 `"$VERIFY_DIR/diff.patch"`，review 框架放 `--instructions`：
 
 ```bash

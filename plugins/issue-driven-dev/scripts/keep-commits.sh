@@ -5,7 +5,7 @@
 # without Phase 5 calls this one step: it pushes the branch of the issue and opens no pull request. Outside a cloud
 # session it does nothing and prints nothing — the commits stay on the local branch, as before.
 #
-#   keep-commits.sh --cwd DIR --issue N --security yes|no|unverified [--branch B] [--repo R] [--person-approved yes]
+#   keep-commits.sh --cwd DIR --issue N --security yes|no|unverified [--branch B] [--repo R] [--person-approved SHA]
 #   keep-commits.sh --check yes --cwd DIR --issue N --branch B --repo R      (Phase 5, before its own push; cloud or not)
 #
 #   --security  yes when verify reported a security vulnerability among the findings to fix: a commit can carry a secret,
@@ -15,11 +15,14 @@
 #   there every push of the branch is refused, whatever its history looks like by then. Two things clear it:
 #     --repo R                 the gate answers `settled` for the present tip (close-stage.py: clean, not degraded, nothing
 #                              for a person to settle). A cloud verify is degraded, so there only the person clears it.
-#     --person-approved yes    the person said in this session that these commits may be published.
+#     --person-approved SHA    the person was shown the commits up to SHA (the tip) and said that they may be published.
 #   --check pushes nothing: exit 0 when the record allows a push, 3 when it does not.
 #   --branch    the branch of the run. Lost or empty: the branch named idd/N or idd/N-*, when there is exactly one.
+#   In a cloud session the push is made by scripts/publish-gate.sh (#778): it checks the session's hold, origin and every
+#   commit from the confirmed default branch to the tip, and pushes that tip as TIP:refs/heads/B, without tags or
+#   submodules; anything but its exit 0 is not a push. A security finding also writes the session's security hold.
 #
-# One `→` or `⚠` line on stdout, for the report. Exit:
+# One `→` or `⚠` line on stdout, for the report (and the lines of the publish gate when it said no). Exit:
 #   0  nothing to do, or pushed          1  the push failed          3  not pushed on purpose
 #   2  which branch to push could not be told (no branch, another name, more than one)
 set -u
@@ -36,6 +39,18 @@ while [ $# -gt 0 ]; do
   shift; [ $# -eq 0 ] || shift
 done
 [ "$CHECK" = yes ] || idd_is_cloud_session || exit 0
+if idd_is_cloud_session; then
+  # #778: a security finding holds the session first, before the branch is looked at, before any approval and before the
+  # early end when nothing is ahead of origin: nothing of this session is published until the person clears it
+  if [ "$SECURITY" = yes ]; then
+    idd_cloud_hold_set security "#$N: verify reported a security vulnerability" \
+      || echo "⚠ the session's security hold could not be written: post nothing about this run"
+  fi
+  # nobody can approve anything in an unattended session (#778)
+  if [ -n "$APPROVED" ] && [ "$(idd_cloud_interaction)" != attended ]; then
+    echo "→ unattended: --person-approved does not count" >&2; APPROVED=""
+  fi
+fi
 
 settled() { # the close stage's own answer about the present tip of the branch, over everything it adds to the default branch
   local def base; [ -n "$REPO" ] && def="$(gh api "repos/$REPO" --jq .default_branch 2>/dev/null)" \
@@ -61,17 +76,24 @@ git -C "$CWD" show-ref --verify --quiet "refs/heads/$BRANCH" || lost 2 "there is
 
 KEY="branch.$BRANCH.iddwithheld"
 if git -C "$CWD" config --local --get "$KEY" > /dev/null; then
-  if [ "$APPROVED" = yes ]; then why="the person approved the push"
+  if [ -n "$APPROVED" ] && [ "$APPROVED" = "$(git -C "$CWD" rev-parse "refs/heads/$BRANCH")" ]; then why="the person approved $APPROVED"
   elif [ "$SECURITY" != yes ] && settled; then why="verify of its present commit is clean"
   else
-    printf '⚠ NOT pushed: commits of %s were withheld because of a security finding. %s. A clean, complete verify of the present commit clears this, or a person who checked them says that they may be published (--person-approved yes).\n' "$BRANCH" "$LOST"
+    printf '⚠ NOT pushed: commits of %s were withheld because of a security finding or a doubt in its commits. %s. A clean, complete verify of the present commit clears this, or a person who checked them says that they may be published (--person-approved <the tip>).\n' "$BRANCH" "$LOST"
     exit 3
   fi
   git -C "$CWD" config --local --unset-all "$KEY" || lost 3 "the record $KEY could not be cleared"
   echo "→ $BRANCH is no longer withheld: $why."
 fi
+
 [ "$CHECK" != yes ] || exit 0
-[ "$APPROVED" != yes ] || SECURITY=no
+# an approval names the tip the person saw; another commit is checked and shown again. It never overrides --security yes:
+# that writes the security hold below, which only the person clears (#778)
+TIP_NOW="$(git -C "$CWD" rev-parse "refs/heads/$BRANCH")"
+if [ -n "$APPROVED" ] && [ "$APPROVED" != "$TIP_NOW" ]; then
+  echo "→ the approval names $APPROVED, not the tip $TIP_NOW of $BRANCH: it does not count" >&2; APPROVED=""
+fi
+[ -z "$APPROVED" ] || [ "$SECURITY" = yes ] || SECURITY=no
 
 DIRTY=""
 [ -z "$(git -C "$CWD" status --porcelain 2>/dev/null)" ] || DIRTY=" The working tree also holds changes that are not committed: those are not kept."
@@ -94,8 +116,12 @@ if [ "$SECURITY" != no ] && [ "$SECURITY" != unverified ]; then
     "$why" "$BRANCH" "$AHEAD" "$LOST" "$DIRTY"
   exit 3
 fi
-if git -C "$CWD" push -u origin "refs/heads/$BRANCH:refs/heads/$BRANCH" >&2; then
-  echo "→ Cloud session: pushed $BRANCH ($AHEAD commit(s)) to keep them; no pull request was opened.$DIRTY"
-else
-  lost 1 "git push of $BRANCH failed (git's reason is above)"
-fi
+# #778: the one publish gate, for the tip as it is now (TIP); only its exit 0 pushes
+GATE_REPO="${REPO:-$(git -C "$CWD" remote get-url origin 2>/dev/null | sed -E 's#/+$##; s#\.git$##; s#^.*[:/]([^/:]+/[^/:]+)$#\1#')}"
+GATE_OUT="$(bash "$HERE/publish-gate.sh" --cwd "$CWD" --issue "$N" --branch "$BRANCH" --repo "$GATE_REPO" --sha "$TIP" \
+  ${APPROVED:+--person-approved "$APPROVED"} --push yes)"; GATE_RC=$?
+case "$GATE_RC" in
+  0) echo "→ Cloud session: pushed $BRANCH ($AHEAD commit(s), at $TIP) to keep them; no pull request was opened.$DIRTY" ;;
+  1) lost 1 "git push of $BRANCH failed (git's reason is above)" ;;
+  *) printf '%s\n' "$GATE_OUT"; printf '⚠ NOT pushed: the publish gate said no (exit %s). %s.%s\n' "$GATE_RC" "$LOST" "$DIRTY"; exit 3 ;;
+esac

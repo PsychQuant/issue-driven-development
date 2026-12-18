@@ -107,7 +107,7 @@ def page(items):
 parts = path.split("/")
 now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 86400))   # after the run's start, however slow the machine
 if path == "user":
-    out({"login": "me"})
+    out({"login": "me", "id": 1})
 if parts[:3] != ["repos", "o", "r"]:
     print("gh: GitHub access to this repository is not enabled for this session. Use add_repo. (HTTP 403)", file=sys.stderr)
     sys.exit(1)
