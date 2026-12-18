@@ -23,7 +23,7 @@ bash $CLAUDE_PLUGIN_ROOT/scripts/process-attachments.sh check <NUMBER>
 bash $CLAUDE_PLUGIN_ROOT/scripts/process-attachments.sh verify <NUMBER>
 ```
 
-Repo 自動從 walk-up config 解析(支援 `.claude/.idd/local.json` / `.claude/issue-driven-dev.local.json` / `.claude/issue-driven-dev.local.md`);可用 `--repo owner/repo` 顯式 override。walk-up 停在 repo 邊界(同時有 `.git` 與 IDD 設定檔的目錄,見 `references/config-protocol.md` mechanism 4):那裡的設定沒有 `github_repo` 時不再往上讀別的 repo 的設定,改由該 repo 的 `origin` remote 推導;一路都沒有設定寫 `github_repo` 時也由 `origin` 推導(#636、#321)。`origin` 是本機路徑或讀不到時回 exit 2,要帶 `--repo`。`IDD_CALLER` 環境變數記錄到 manifest `fetched_by` 欄位。
+Repo 自動從 walk-up config 解析(支援 `.claude/.idd/local.json` / `.claude/issue-driven-dev.local.json` / `.claude/issue-driven-dev.local.md`);可用 `--repo owner/repo` 顯式 override。在 git repo 裡,walk-up 只讀這個 repo:從工作目錄的實際路徑(符號連結解開後)到 repo 的最上層,三種設定檔都算設定。repo 裡沒有設定寫 `github_repo` 時,由這個 repo 自己的 `origin` remote 推導,不讀上層別的 repo 的設定(#636、#321)。只有一個例外:repo 裡完全沒有 IDD 設定檔,而上層設定所在的 git repo 與這個 repo 的 `origin` 是同一個 repository(同一個 repo 的另一份 clone 或 linked worktree,例如 `.claude/worktrees/` 底下的)時,沿用上層設定。`origin` 要能讀成主機加恰好兩段路徑,而且主機是 gh 對不帶主機的 `OWNER/REPO` 會問的那一台(`GH_HOST`,沒設就是 `github.com`);本機路徑、路徑更多段的 URL、別的主機都不算,這時回 exit 2,要帶 `--repo`。不在任何 git repo 裡時,walk-up 照舊往上到 `$HOME` 或 `/`。`IDD_CALLER` 環境變數記錄到 manifest `fetched_by` 欄位。
 
 完整 script 內容見 [`scripts/process-attachments.sh`](../scripts/process-attachments.sh)。
 

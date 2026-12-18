@@ -312,6 +312,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the session account can write; unless it is `true`, Step 5b files no follow-up issue and posts no ledger for
   that issue (a ledger by that account would not be read back) and says in its output that the findings stay in
   the report, and `apply` refuses with exit 3. The other places that read `author_association` are unchanged.
+- **`process-attachments.sh` reads its target repository from the repository it runs in (#636).** Without `--repo`
+  the script still read another repository's `github_repo` in four cases the earlier part of this fix left open: an
+  inner clone with no IDD configuration at all, a directory whose only configuration is the legacy `.md` file, a
+  working directory reached through a symbolic link, and an `origin` whose URL was read by its last two path parts
+  whatever the host. Inside a git repository the walk now stays between the working directory (its real path) and the
+  top of that repository; when no configuration there names `github_repo`, the repository's own `origin` answers.
+  One exception keeps what clones under `.claude/worktrees/` rely on: a repository with no IDD configuration file
+  takes the configuration above it when that configuration lies in a repository whose `origin` names the same
+  repository. A configuration in a directory that is in no git repository no longer answers for a repository below
+  it. `origin` is parsed by the parser the REST helpers use: a local path, a URL with more than two path parts, and a
+  host other than the one `gh` asks (`GH_HOST`, else `github.com`) do not name the target, and the script exits 2
+  naming `--repo`. The walk-up embedded in the skills (`find_idd_config`) is not changed here.
 
 - **Review of PR #809 (#533, #375, #494, #324, #385, #601, #549).** Seven corrections to the idd-close batch above.
   Step 1.55 asks for the merged pull requests with a limit of 1000 (gh cuts the list at 30 before the step's own
