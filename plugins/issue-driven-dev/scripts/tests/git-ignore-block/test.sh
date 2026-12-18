@@ -271,6 +271,7 @@ bash "$SCRIPT" --target "$RS/.git/info/exclude" --marker m --direction exclude '
 assert_exit "#447: <git-dir>/info that is a symlink → exit 2" 2 $?
 assert_file_absent "#447: hooks/exclude not written through the info symlink" "$RS/.git/hooks/exclude"
 # (3) .gitignore that is a symlink to an executable hook, both directions
+# spec-example: git-ignore-block-writer-helper / the Stage 4.5 carve-out call on a .gitignore linked to a hook
 RS="$(mk)" || exit 1
 HOOK="$(new_hook "$RS")"
 BEFORE="$(sum "$HOOK")"
@@ -310,6 +311,7 @@ assert_exit "#447: .gitignore under a symlink into .git/hooks → exit 2" 2 $?
 assert_file_absent "#447: nothing written into .git/hooks" "$RS/.git/hooks/.gitignore"
 # (6) .gitignore outside every work tree, inside the git dir, or under a
 #     missing directory is refused, and no directory is created
+# spec-example: git-ignore-block-writer-helper / refused and accepted .gitignore targets
 NG447="$(git_fixture_mktemp "$TROOT/nongit447.XXXXXX")" || exit 1
 bash "$SCRIPT" --target "$NG447/.gitignore" --marker m --direction exclude '.claude/*' 2>/dev/null
 assert_exit "#447: .gitignore outside any work tree → exit 2" 2 $?
@@ -354,6 +356,7 @@ mkdir "$RS/.gitignore"
 bash "$SCRIPT" --target "$RS/.gitignore" --marker m --direction exclude '.x' 2>/dev/null
 assert_exit "#447: target that is a directory → exit 2" 2 $?
 # (9) a write that fails is reported with a non-zero exit code (1), not 0
+# spec-example: git-ignore-block-writer-helper / a file stands where info/ would be created
 RS="$(mk)" || exit 1
 rm -rf "$RS/.git/info"
 printf 'not a directory\n' > "$RS/.git/info"

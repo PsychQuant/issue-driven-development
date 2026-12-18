@@ -135,6 +135,7 @@ require "helper-fail: bare .claude/ NOT removed (sed skipped, not half-edited)" 
 assert_grep "helper-fail: user top line preserved" "# top" "$(cat "$G")"
 
 # --- Test 6: a .gitignore that is a symlink to a hook → helper refuses (#447) --
+# spec-example: git-ignore-block-writer-helper / the Stage 4.5 carve-out call on a .gitignore linked to a hook
 # The flow's own `touch` only updates the hook's mtime; the helper then refuses,
 # the skill falls back to skip-commit, and the hook's content is unchanged.
 R="$(mk)" || exit 1

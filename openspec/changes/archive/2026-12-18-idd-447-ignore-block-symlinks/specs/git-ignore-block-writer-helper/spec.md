@@ -54,6 +54,12 @@ The helper's exit codes SHALL be: 0 when the block is written or already in plac
 - **WHEN** `<git-dir>/info` cannot be created because a file is there, the target is a read-only `.gitignore`, the `.gitignore` cannot be created in a read-only directory, or a replacement's temp file cannot be created
 - **THEN** the helper SHALL exit 1 and SHALL leave the existing file as it was
 
+##### Example: a file stands where info/ would be created
+
+- **GIVEN** a repository whose `.git/info` was removed and replaced by a regular file holding `not a directory`
+- **WHEN** the helper runs with `--target .git/info/exclude --direction exclude .x`
+- **THEN** it exits 1, and the file at `.git/info` still holds `not a directory`
+
 #### Scenario: Success under bash -e
 
 - **WHEN** the helper runs with `bash -e` for a first write, a re-run with the same block, and a replacement of the block
