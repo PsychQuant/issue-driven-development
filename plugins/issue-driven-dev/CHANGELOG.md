@@ -232,6 +232,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`idd-plan` pre-approves the tools its steps call (#341, part of it).** Its `allowed-tools` list had Bash
+  prefixes only, although its steps call `EnterPlanMode` and `ExitPlanMode` (the reason the skill exists),
+  `AskUserQuestion`, `TaskCreate`, `TaskUpdate`, `TaskList`, `Skill` and `Read`; each was a permission prompt, or a
+  stall in an unattended run. They are in the list now. `Write` and `Edit` are not: nothing that changes a file is
+  pre-approved before the plan is approved. The rest of #341 (narrowing the Bash prefixes of the four gate
+  consumers, covering the gate block's source line, one shared list) is not in this change.
+
 - **The CI gate's verdict no longer depends on how the gate was started (#545).** A shell script without job
   control starts a background job (`gate … &`) with SIGINT and SIGQUIT ignored, and an ignored signal is inherited
   through `exec` and `setsid`. The check then ran with both ignored, and a project whose tests send themselves
