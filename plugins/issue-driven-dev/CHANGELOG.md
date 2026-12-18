@@ -260,6 +260,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `scripts/latest-diagnosis.py`. A parenthesised note after the heading (`## Diagnosis (re-run after
   clarification)`) still counts, because the close stage has a test on it; the issue asked for the bare heading
   only, and that point is left to the maintainer.
+- **`/idd-diagnose` Step 0.5 no longer reads a Clarity Surface row with an unknown Status as resolved (#322).**
+  The gate counted rows with two greps, `| surfaced |` and `| deferred |`; a Status the template does not have
+  (`open`, seen three times) matched neither, and the diagnosis started with the question unanswered. The reading
+  moved to `scripts/clarity-gate.py`: the Status column is found from the table's header, and a row whose Status
+  is not one of `surfaced`, `deferred`, `resolved`, `dismissed`, `passed` (exactly as spelled, alone or followed
+  by a space and more text), is empty, or is missing counts as unresolved; the refusal lists the five values and
+  what each such row says. A table whose header has no Status column is refused too, and a failed read of the
+  issue body stops the step and is no longer taken for a body without a block. The block still ends at the next
+  heading of level 1 to 3 (the second defect of the issue, already corrected in #343).
+
 - **`check-existing-work.sh` no longer answers `unknown` for every issue once a repository has 100 merged pull
   requests (#471).** The merged list is read newest-created first, and a pull request created before the issue is
   never reported. When the list reaches its limit and the oldest pull request read was created before the issue,

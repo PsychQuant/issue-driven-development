@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""clarity-gate.py — the reader behind `/idd-diagnose` Step 0.5 (spec idd-diagnose-clarity-gate; #135, #137, #322).
+
+    clarity-gate.py --issue N  < issue body
+
+Reads the issue body on stdin, finds every `### Clarity Surface` block and decides whether the diagnosis may start.
+
+Stdout, one line (every field is from a closed set or a count):
+    clarity #N: VERDICT=proceed|refuse BLOCK=yes|no SURFACED=a DEFERRED_LEGACY=b DEFERRED_AUTO=c UNRECOGNISED=d
+Stderr: the refusal, or the line about auto-deferred rows, or the line about a body without a block.
+Exit: 0 proceed · 1 refuse · 2 usage.
+
+What is read:
+  - Lines inside a ``` fenced block are dropped first: a block that is only shown as an example is no block (#181).
+  - A block starts at a line that begins with `### Clarity Surface` and ends before the next heading of level 1 to 3
+    (#322: `## Current Status` usually follows, and a table there is not a clarity table).
+  - A table is a run of lines that begin with `|`. Its header is a row directly followed by a separator row. The
+    Status column is the header cell that reads `Status`, the Reason column the one that reads `Reason`.
+  - In a table with a Status column every row is judged by its Status cell. The five values, a closed list, are
+    surfaced, deferred, resolved, dismissed and passed, exactly as spelled, alone or followed by a space and more
+    text (`resolved @ <time> (reason: …)`). Any other cell, an empty one and a row too short to have one are
+    UNRECOGNISED and count as unresolved: before #322 they matched neither grep and read as resolved.
+  - The first table of a block whose header has no Status column cannot be judged: each of its rows is UNRECOGNISED.
+  - A deferred row is AUTO when its reason is exactly the registered literal (rules/append-vs-modify.md, Reason
+    pattern registry), and LEGACY otherwise. The reason is the cell of the Reason column, or the cell after the
+    Status cell when the header has no Reason column.
+  - Any other row of the block (a row without a header, a later table without a Status column) counts only when one
+    of its cells is exactly `surfaced` or `deferred`, as the greps before #322 did.
+
+refuse: SURFACED + DEFERRED_LEGACY + UNRECOGNISED > 0. AUTO rows alone proceed, with a line on stderr.
+"""
+import re
+import sys
+
+VALUES = ("surfaced", "deferred", "resolved", "dismissed", "passed")
+AUTO_REASON = "unattended-auto-Step-4.6-deferred"
+HEADING = "### Clarity Surface"
+BLOCK_END = re.compile(r"^(#|##|###) ")
+FENCE = re.compile(r"^\s*```")
+SEPARATOR_CELL = re.compile(r"^:?-+:?$")
+CELL_SPLIT = re.compile(r"(?<!\\)\|")
+
+
+def usage(msg):
+    print(f"clarity-gate.py: {msg}", file=sys.stderr)
+    print("usage: clarity-gate.py --issue N  < issue body", file=sys.stderr)
+    sys.exit(2)
+
+
+def shown(text, limit=60):
+    """Text of the issue body, made safe for one line of a message."""
+    text = "".join(ch if ch.isprintable() else "?" for ch in text)
+    return text if len(text) <= limit else text[:limit] + "…"
+
+
+def cells_of(line):
+    line = line.strip()
+    if line.startswith("|"):
+        line = line[1:]
+    if line.endswith("|") and not line.endswith("\\|"):
+        line = line[:-1]
+    return [c.strip() for c in CELL_SPLIT.split(line)]
+
+
+def is_separator(line):
+    cells = cells_of(line)
+    return bool(cells) and all(SEPARATOR_CELL.match(c) for c in cells)
+
+
+def header_name(cell):
+    return cell.strip("*_` \t").lower()
+
+
+def value_of(cell):
+    """Which of the five values the Status cell holds, or None."""
+    for v in VALUES:
+        if cell == v or cell.startswith(v + " "):
+            return v
+    return None
+
+
+def blocks_of(body):
+    """The lines of every Clarity Surface block, fenced lines dropped."""
+    out, cur, fenced = [], None, False
+    for line in body.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        if FENCE.match(line):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
+        if line.startswith(HEADING):
+            cur = []
+            out.append(cur)
+            continue
+        if cur is not None and BLOCK_END.match(line):
+            cur = None
+        if cur is not None:
+            cur.append(line)
+    return out
+
+
+def tables_of(lines):
+    """Runs of consecutive lines that begin with `|`."""
+    out, cur = [], None
+    for line in lines:
+        if line.lstrip().startswith("|"):
+            if cur is None:
+                cur = []
+                out.append(cur)
+            cur.append(line)
+        else:
+            cur = None
+    return out
+
+
+def judge(body):
+    counts = {"surfaced": 0, "legacy": 0, "auto": 0, "unrecognised": 0}
+    unread = []   # (row number in its table, what the Status cell says)
+    blocks = blocks_of(body)
+    for block in blocks:
+        for t, table in enumerate(tables_of(block)):
+            header = cells_of(table[0]) if len(table) > 1 and is_separator(table[1]) else None
+            rows = table[2:] if header is not None else table
+            names = [header_name(c) for c in header] if header is not None else []
+            status = names.index("status") if "status" in names else None
+            reason = names.index("reason") if "reason" in names else None
+            for k, row in enumerate(rows, 1):
+                cells = cells_of(row)
+                if status is not None:
+                    cell = cells[status] if status < len(cells) else None
+                    value = value_of(cell) if cell is not None else None
+                    if value is None:
+                        counts["unrecognised"] += 1
+                        unread.append((k, "(no Status cell)" if cell is None else f'Status "{shown(cell)}"'))
+                    elif value == "surfaced":
+                        counts["surfaced"] += 1
+                    elif value == "deferred":
+                        r = reason if reason is not None else status + 1
+                        why = cells[r] if r < len(cells) else ""
+                        counts["auto" if why == AUTO_REASON else "legacy"] += 1
+                elif header is not None and t == 0:
+                    counts["unrecognised"] += 1
+                    unread.append((k, "(the table has no Status column)"))
+                else:   # a row without a header, or a later table without a Status column: as the greps did
+                    if "surfaced" in cells:
+                        counts["surfaced"] += 1
+                    for i, c in enumerate(cells):
+                        if c == "deferred":
+                            nxt = cells[i + 1] if i + 1 < len(cells) else ""
+                            counts["auto" if nxt == AUTO_REASON else "legacy"] += 1
+    return bool(blocks), counts, unread
+
+
+def main(argv):
+    if len(argv) != 2 or argv[0] != "--issue":
+        usage("expected exactly: --issue N")
+    if not re.fullmatch(r"[1-9][0-9]*", argv[1]):
+        usage("--issue needs a positive integer")
+    n = argv[1]
+    body = sys.stdin.buffer.read().decode("utf-8", errors="replace")
+    has_block, c, unread = judge(body)
+    unresolved = c["surfaced"] + c["legacy"] + c["unrecognised"]
+    verdict = "refuse" if unresolved else "proceed"
+    print(f"clarity #{n}: VERDICT={verdict} BLOCK={'yes' if has_block else 'no'} SURFACED={c['surfaced']} "
+          f"DEFERRED_LEGACY={c['legacy']} DEFERRED_AUTO={c['auto']} UNRECOGNISED={c['unrecognised']}")
+    err = sys.stderr
+    if unresolved:
+        print(f"✗ Step 0.5: Clarity Surface gate refuse — Issue #{n} has {unresolved} unresolved rows.\n", file=err)
+        print(f"Surfaced rows: {c['surfaced']}", file=err)
+        print(f"Deferred rows (legacy / non-registry reason): {c['legacy']} (REFUSE; need manual /idd-clarify)", file=err)
+        print(f"Deferred rows (unattended-auto, registry-cited): {c['auto']} (PROCEED-with-warn)", file=err)
+        print(f"Rows whose Status is not one of {', '.join(VALUES)}: {c['unrecognised']} (REFUSE; such a row is "
+              f"not read as resolved)", file=err)
+        for k, what in unread:
+            print(f"  row {k}: {what}", file=err)
+        print(f"\nResolve via:\n"
+              f"  - /idd-clarify #{n} --status resolved=<idx>,<reason>\n"
+              f"  - /idd-clarify #{n} --status dismissed=<idx>,<reason>\n"
+              f"  - LINE/email domain expert and update issue body manually\n\n"
+              f"Then re-run /idd-diagnose #{n}.", file=err)
+        return 1
+    if c["auto"]:
+        print(f"[Step 0.5] {c['auto']} row(s) auto-deferred under unattended mode (reason: {AUTO_REASON}) — proceeding "
+              f"with warn (per #137 / spec idd-diagnose-clarity-gate). Manual /idd-clarify follow-up surfaced in "
+              f"/idd-all Phase 6 final report Action items section.", file=err)
+    if not has_block:
+        print("[Step 0.5] no Clarity Surface block found (legacy issue — pre-v2.71.0). Proceeding to Step 1.", file=err)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
