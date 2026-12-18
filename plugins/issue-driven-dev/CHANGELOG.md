@@ -254,6 +254,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `python3`. A call whose first scan succeeds starts no extra interpreter. The tests that simulated a missing
   parser by breaking the first `python3` on `PATH` now run with no other `python3` on `PATH`; they still expect
   exit 12.
+- **The follow-up ledger checks write access itself, not the association of a comment (#771).** `followup-ledger.py`
+  took a comment's `author_association` (`OWNER`, `MEMBER`, `COLLABORATOR`) as proof that its author can write to
+  the repository. A member of an organisation is `MEMBER` also on a repository the member can only read, so a
+  marked comment by such an account became the current ledger. The association is now a first filter, and the
+  permission GitHub reports (`ghread.can_write`) decides, asked once for each author in a run and only for the
+  author of a marked comment or of an unmarked `### Follow-up Findings Filed` comment. When a permission cannot be
+  read, `read` answers `error` with `legacy` `null`, so nothing is filed for that issue in the round; it does not
+  treat the comment as absent, which would file every recorded finding again. `read` also prints `writer`, whether
+  the session account can write; unless it is `true`, Step 5b files no follow-up issue and posts no ledger for
+  that issue (a ledger by that account would not be read back) and says in its output that the findings stay in
+  the report, and `apply` refuses with exit 3. The other places that read `author_association` are unchanged.
 
 - **Review of PR #809 (#533, #375, #494, #324, #385, #601, #549).** Seven corrections to the idd-close batch above.
   Step 1.55 asks for the merged pull requests with a limit of 1000 (gh cuts the list at 30 before the step's own

@@ -1698,6 +1698,8 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/followup-ledger.py" read --repo '<owner/r
 
 它印一行 JSON：`rows` 是已經記下的發現（編號 `F<n>`、嚴重度、標題、開成哪一張 issue 或沒開的原因、第一次與最近一次出現的輪次、哪一輪被判定不成立），`legacy` 是舊留言（沒有標記）裡開過、還沒收進對照表的 issue 號碼。結束碼不是 0 時 `rows` 是空的，`legacy` 仍然列出來（見最後一段）。先讀完每一張被驗證的 issue 的對照表，才做下一步。
 
+`writer` 不是 `true` 時（這個帳號對這個 repo 沒有寫入權，或查不到），這一張 issue 不開 follow-up issue、不貼對照表：沒有寫入權的帳號貼的表，下一輪不會被承認，同一筆會再開一張（#771）。finding 留在報告裡，並在 verify 的輸出寫一行 `⚠ #<N> 的 follow-up 沒有開，留在報告裡：<帳號> 沒有寫入權（或查不到）`。
+
 **2. 決定每一筆屬於哪一張對照表。** 只有一張被驗證的 issue 時就是它。多張 issue 共用一份報告（cluster、PR mode）時：finding 在報告的哪一節 `### #N`，它就屬於那一張；不屬於任何一節的，寫進號碼最小的那一張（以整數比較，`#9` 小於 `#10`）。每一筆只寫進一張。對到的列留在它原本的對照表。 這一步在開任何 issue 之前做：一筆 finding 能不能開、開了記在哪裡，都看它屬於的那一張 issue 的 `read` 結果（見最後一段）。
 
 **3. 對應。** 先看這份報告已經套用過沒有：`read` 回的 `rounds` 裡已經有這一份報告的 `<REPORT_ID>` 時（這一步被重跑），`first` 是那一輪、`key` 相同的列就是這一筆 finding 上一次寫下的列，不必再判斷、也不再進 checkpoint，第 5 步照上一次的寫法再寫一次 `new`（`apply` 靠 `key` 認回那一列，不會多出列，也不會改掉它後來補上的 issue 或標題）。其餘的 finding 才做下面的比對。這之後是你的判斷，沒有 script 代勞。把這一輪每一筆 `Follow-up` finding 與所有對照表的列比對；`legacy` 列出的 issue 也要比（先用 `gh issue view` 讀它們的標題）：
@@ -1750,7 +1752,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit-comment '<COMMENT_ID>' --
 
 **對照表讀不到或寫不出來時。** 三種情況，發生在不同時間，做法不同，都不改變 verify 報告的判定：
 
-- **`legacy` 是 `null`**（`read` 連留言都讀不到，通常是 `gh` 失敗）：無從知道哪些已經開過。屬於這一張 issue 的 finding 這一輪不開任何 follow-up issue，也不貼留言；finding 留在報告裡。
+- **`legacy` 是 `null`**（`read` 連留言都讀不到，通常是 `gh` 失敗；或查不到某一則留言作者的寫入權）：無從知道哪些已經開過。屬於這一張 issue 的 finding 這一輪不開任何 follow-up issue，也不貼留言；finding 留在報告裡。
 - **`read` 的結束碼不是 0，`legacy` 是一份清單**（第一行的資料被改壞）：這時還沒有開任何 issue。`rows` 讀不到，`legacy` 列出不帶標記的舊留言裡開過的 issue。照第 3 步先和 `legacy` 比對，對到的不再開；其餘才當成新的，照第 4 步開 issue。這裡的「其餘」是比對完所有讀得到的對照表之後剩下的：已經對到另一張 issue 的對照表的 finding 不算。這一張 issue 不跑 `apply`。
 - **`apply` 的結束碼不是 0**（留言會超過長度上限、decisions 被拒、查不到登入的帳號）：這時第 4 步已經做完，**這一輪的 issue 已經開好，不要再開一次**，也不要回第 3 步或第 4 步。decisions 被拒就照它印的 reason 改好再跑一次；仍然不是 0 才照下面處理。
 

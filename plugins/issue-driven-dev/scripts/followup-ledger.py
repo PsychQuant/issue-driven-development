@@ -10,9 +10,12 @@ Two commands, both print one JSON line:
 
     read  --repo O/R --issue N [--comments FILE] [--me LOGIN]
         {"status": "found" | "none" | "error", "comment_id", "author", "editable",
-         "rounds", "rows", "legacy", "reason"}
+         "writer", "rounds", "rows", "legacy", "reason"}
         exit: found 0 · none 0 · error 3 (legacy is still listed: the coordinator
-        matches against it before it files anything)
+        matches against it before it files anything; it is null when the comments, or
+        the write access of an author, could not be read)
+        writer: whether the session account can write to the repository (true, false,
+        or null when that could not be read). Only true lets Step 5b file or post.
 
     apply --repo O/R --issue N --report-id ID --decisions FILE --out FILE
           [--titles FILE] [--comments FILE] [--me LOGIN]
@@ -25,13 +28,18 @@ A usage error exits 64.
 This helper computes and never writes to GitHub: idd-verify posts the file
 `apply` wrote, through gh-egress.sh (`comment` for the action create,
 `edit-comment` for the action edit). It runs gh only to read the comments of
-the issue and the login of the session, and not at all when --comments and --me
-are given.
+the issue, the login of the session, and the permission of an account (below).
 
 What makes a comment the current ledger: its first non-empty line begins with
-the marker, its author can write to the repository (OWNER, MEMBER or
-COLLABORATOR), and it is the newest such comment. Anyone can post a comment
-that carries the marker on a public repository, hence the author check. The
+the marker, its author can write to the repository, and it is the newest such
+comment. Anyone can post a comment that carries the marker on a public
+repository, hence the author check. Write access is decided in two steps (#771):
+the association of the comment (OWNER, MEMBER or COLLABORATOR) is a first filter
+that costs no call, and then the permission GitHub reports for the author
+(ghread.can_write, asked once for each login in a run). The association alone
+is not enough: a member of an organisation is MEMBER on every repository of it,
+also on one the member can only read. A permission that cannot be read is not
+"no ledger": read then answers error with legacy null, and nothing is filed. The
 newest and not the oldest, because a ledger is rewritten in place only by the
 account that posted it: /idd-all's close stage stops a run when a comment of
 another account was edited after the run began (lib/intent.py, check_others),
@@ -48,7 +56,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
-from ghread import Stop, TRUSTED, gh_paginated, session_login, ts  # noqa: E402
+from ghread import Stop, TRUSTED, can_write, gh_paginated, session_login, ts  # noqa: E402
 
 MARKER = "<!-- idd:followup-ledger v1 "
 HEADING = "### Follow-up Findings Filed"     # no version and no issue number in it (#511)
@@ -70,6 +78,7 @@ BYPASSES = {None: None,
             "unattended-skip": "Skipped (unattended mode + AI_LOW_BAR_ISSUE_FILING=false → implicit (a) skip)"}
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 NUM_RE = re.compile(r"^[1-9][0-9]*\Z")
+LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?\Z")     # what goes into a request path
 ROW_ID_RE = re.compile(r"^F([1-9][0-9]*)\Z")
 ROW_KEYS = ("id", "issue", "title", "first", "last", "outcome")
 OPTIONS = {"read": ({"--repo", "--issue", "--comments", "--me"}, ("--repo", "--issue")),
@@ -86,6 +95,26 @@ class Usage(Exception):
 
 class Fail(Exception):
     """The ledger cannot be read or written as asked: status error, exit 3."""
+
+
+class Unknown(Fail):
+    """Whether an account can write could not be read: which comments count is then not known."""
+
+
+def writes(repo, login):
+    """Whether the account can write to the repository, as GitHub reports it: True or False. Raises Unknown when
+    the answer cannot be read. One call for each login in a run (ghread keeps the answers)."""
+    if not LOGIN_RE.match(login or ""):
+        return False        # a deleted account, or text that is no login: never put into a request path
+    try:
+        return bool(can_write(repo, login))
+    except Stop:
+        raise Unknown(f"the write access of {login} could not be read, so it is not known which comments count")
+
+
+def trusted(repo, comment):
+    """Whether a comment is by an account that can write: the association first (no call), then the permission."""
+    return comment["assoc"] in TRUSTED and writes(repo, comment["login"])
 
 
 def parse(argv):
@@ -258,11 +287,11 @@ def decode(line):
     return rounds, rows
 
 
-def legacy_numbers(comments):
+def legacy_numbers(comments, repo):
     """Issue numbers that trusted comments without the marker say they filed."""
     found = set()
     for c in comments:
-        if c["assoc"] not in TRUSTED or not first_line(c["body"]).startswith(LEGACY_HEAD):
+        if not first_line(c["body"]).startswith(LEGACY_HEAD) or not trusted(repo, c):
             continue
         lines = c["body"].lstrip("\ufeff").splitlines()
         if any(x.startswith(MARKER) for x in lines):
@@ -294,13 +323,18 @@ def legacy_numbers(comments):
     return sorted(found)
 
 
-def current(comments, me):
+def marked_comments(comments, repo):
+    """The comments that are ledgers: the marker opens them and their author can write. Oldest first."""
+    return [c for c in comments if first_line(c["body"]).startswith(MARKER) and trusted(repo, c)]
+
+
+def current(comments, repo):
     """The state of the ledger: (ledger comment or None, rounds, rows, legacy numbers not yet in a row)."""
-    marked = [c for c in comments if c["assoc"] in TRUSTED and first_line(c["body"]).startswith(MARKER)]
+    marked = marked_comments(comments, repo)
     ledger = marked[-1] if marked else None
     rounds, rows = decode(first_line(ledger["body"])) if ledger else ([], [])
     issues = {r["issue"] for r in rows}
-    return ledger, rounds, rows, [n for n in legacy_numbers(comments) if n not in issues]
+    return ledger, rounds, rows, [n for n in legacy_numbers(comments, repo) if n not in issues]
 
 
 def cell(title, width=TITLE_WIDTH):
@@ -469,7 +503,13 @@ def decisions(path, rows):
 
 def cmd_read(opts):
     comments = load_comments(opts)      # unreadable: main prints legacy null, which is not "no issue was filed"
-    marked = [c for c in comments if c["assoc"] in TRUSTED and first_line(c["body"]).startswith(MARKER)]
+    repo = opts["--repo"]
+    try:
+        marked = marked_comments(comments, repo)
+    except Unknown as exc:
+        # Not "no ledger": the rows of a comment that may be the ledger are not read, and nothing may be filed.
+        return {"comment_id": None, "author": None, "editable": None, "writer": None, "status": "error",
+                "rounds": [], "rows": [], "legacy": None, "reason": str(exc)}, 3
     head = {"comment_id": marked[-1]["id"], "author": marked[-1]["login"]} if marked \
         else {"comment_id": None, "author": None}
     # The account decides one thing, whether the ledger is rewritten in place. The rows and legacy do not
@@ -479,14 +519,22 @@ def cmd_read(opts):
     except Fail as exc:
         me, note = None, f"editable is unknown: {exc}"
     head["editable"] = (marked[-1]["login"] == me if marked else False) if me is not None else None
+    # Whether this account may file follow-up issues and post the ledger at all (#771). Unknown is null, and
+    # Step 5b treats everything but true as no.
     try:
-        ledger, rounds, rows, legacy = current(comments, me)
+        head["writer"] = writes(repo, me) if me is not None else None
+    except Unknown:
+        head["writer"] = None
+    try:
+        ledger, rounds, rows, legacy = current(comments, repo)
+    except Unknown as exc:
+        return dict(head, status="error", rounds=[], rows=[], legacy=None, reason=str(exc)), 3
     except Exception as exc:
         # The rows cannot be read, the unmarked comments may be: the coordinator still matches against the
         # issues they filed, so a damaged ledger does not make every round file them again.
         reason = str(exc) if isinstance(exc, Fail) else f"the ledger could not be read ({exc.__class__.__name__})"
         try:
-            legacy = legacy_numbers(comments)
+            legacy = legacy_numbers(comments, repo)
         except Exception:
             legacy = None
         return dict(head, status="error", rounds=[], rows=[], legacy=legacy, reason=reason), 3
@@ -496,7 +544,10 @@ def cmd_read(opts):
 def cmd_apply(opts):
     comments = load_comments(opts)
     me = session(opts)      # apply needs the account: it decides between create and edit
-    ledger, rounds, rows, legacy = current(comments, me)
+    if not writes(opts["--repo"], me):
+        # A ledger by an account that cannot write is not read back by the next round (#771).
+        raise Fail(f"{me} has no write access to {opts['--repo']}: a ledger it posted would not be read back")
+    ledger, rounds, rows, legacy = current(comments, opts["--repo"])
     dec = decisions(opts["--decisions"], rows)
     bypass = dec["bypass"]
     titles = load_json(opts["--titles"], "the titles file") if "--titles" in opts else {}

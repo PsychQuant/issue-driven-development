@@ -25,6 +25,37 @@ trap 'rm -rf "$T"' EXIT
 REPO="octo/demo"
 HEAD_LINE='### Follow-up Findings Filed'
 
+# The helper asks GitHub two things besides the comments and the login, and nothing else: whether an account can
+# write to the repository (#771), and which issues carry a follow-up key (#768). Both go through this stub, named
+# by the seam of lib/ghread.py (IDD_CLOSE_STAGE_TEST=1 + IDD_GH), so no case of this suite reaches the network.
+#   repos/<o>/<r>/collaborators/<login>/permission   alice, bob, carol: write · ghost: the call fails · others: read
+#   user                                             fails (the cases pass --me)
+#   repos/<o>/<r>                                    full_name, from $STUB_FULL_NAME (the call fails when unset)
+#   search/issues?…                                  the file $STUB_SEARCH (the call fails when unset)
+# Every call is appended to $STUB_LOG.
+cat > "$T/stub-gh" <<'SH'
+#!/bin/bash
+echo "$*" >> "$STUB_LOG"
+[ "${1:-}" = api ] || exit 1
+path="${2:-}"
+case "$path" in
+  repos/*/collaborators/*/permission)
+    login="${path%/permission}"; login="${login##*/}"
+    case "$login" in
+      alice|bob|carol) echo '{"permission": "write", "role_name": "write"}' ;;
+      ghost) echo "gh: could not read" >&2; exit 1 ;;
+      *) echo '{"permission": "read", "role_name": "read"}' ;;
+    esac ;;
+  search/issues*) [ -n "${STUB_SEARCH:-}" ] && [ -f "$STUB_SEARCH" ] || exit 1; cat "$STUB_SEARCH" ;;
+  repos/*/*/*) exit 1 ;;
+  repos/*/*) [ -n "${STUB_FULL_NAME:-}" ] || exit 1; printf '{"full_name": "%s"}\n' "$STUB_FULL_NAME" ;;
+  *) exit 1 ;;
+esac
+SH
+chmod +x "$T/stub-gh"
+export IDD_CLOSE_STAGE_TEST=1 IDD_GH="$T/stub-gh" STUB_LOG="$T/gh-stub.log"
+unset STUB_SEARCH STUB_FULL_NAME
+
 # mkc OUT [ID LOGIN ASSOC CREATED BODYFILE]... — a comments file in the shape the REST API returns.
 mkc() {
   python3 - "$@" <<'PY'
@@ -94,6 +125,47 @@ read_case "the newest is damaged: error, no fallback to the older" "$T/c5.json" 
 marked "$T/m_listbypass.md" '{"rounds":[{"r":1,"report":7717807400,"bypass":[]}],"rows":['"$ROW778"']}'
 mkc "$T/c6.json" 10 alice OWNER 2026-12-01T00:00:00Z "$T/m_listbypass.md"
 read_case "a bypass that is a list" "$T/c6.json" error 10 3
+
+# spec-example: verify-followup-ledger / an association is not write access
+# reader is a member of the organisation who can only read the repository; ghost's permission cannot be looked up.
+printf '%s\nFiled: #901\n' "$HEAD_LINE" > "$T/legacy_reader.md"
+marked "$T/m_forged.md" '{"rounds":[{"r":1,"report":7717807400}],"rows":[{"id":"F1","issue":991,"title":"forged","first":1,"last":1,"outcome":"filed"}]}'
+mkc "$T/w1.json" 10 alice OWNER 2026-12-01T00:00:00Z "$T/m_valid.md" 20 reader MEMBER 2026-12-02T00:00:00Z "$T/m_forged.md" \
+  21 reader MEMBER 2026-12-03T00:00:00Z "$T/legacy_reader.md"
+read_case "a newer ledger by a member who can only read is ignored" "$T/w1.json" found 10 0
+assert_eq "read · a member who can only read: the rows are the owner's, and nothing of the member's is imported" '[[778], []]' \
+  "$(printf '%s' "$LAST_OUT" | jget '[[r["issue"] for r in d["rows"]], d["legacy"]]')"
+assert_eq "read · the session account can write: writer" 'true' "$(printf '%s' "$LAST_OUT" | jget 'd["writer"]')"
+mkc "$T/w2.json" 20 reader MEMBER 2026-12-02T00:00:00Z "$T/m_forged.md"
+read_case "the only ledger is by a member who can only read" "$T/w2.json" none null 0
+# the permission of an author cannot be looked up: which comment is the ledger is not known, so nothing may be filed
+mkc "$T/w3.json" 10 alice OWNER 2026-12-01T00:00:00Z "$T/m_valid.md" 20 ghost MEMBER 2026-12-02T00:00:00Z "$T/m_forged.md"
+read_case "the permission of a ledger's author cannot be looked up" "$T/w3.json" error null 3
+assert_eq "read · permission unknown: no rows, and legacy is null" '[[], null]' "$(printf '%s' "$LAST_OUT" | jget '[d["rows"], d["legacy"]]')"
+assert_grep "read · permission unknown: the reason names the account" 'ghost' "$(printf '%s' "$LAST_OUT" | jget 'd["reason"]')"
+mkc "$T/w4.json" 10 alice OWNER 2026-12-01T00:00:00Z "$T/m_valid.md" 20 ghost MEMBER 2026-12-02T00:00:00Z "$T/legacy_reader.md"
+read_case "the permission of an unmarked comment's author cannot be looked up" "$T/w4.json" error 10 3
+assert_eq "read · permission unknown (unmarked comment): legacy is null" 'null' "$(printf '%s' "$LAST_OUT" | jget 'd["legacy"]')"
+# one call for each author, none for an author the association already rules out, none for a comment that is no candidate
+printf 'An ordinary comment.\n' > "$T/plain.md"
+mkc "$T/w5.json" 10 alice OWNER 2026-12-01T00:00:00Z "$T/m_valid.md" 11 alice OWNER 2026-12-02T00:00:00Z "$T/legacy_reader.md" \
+  12 alice OWNER 2026-12-03T00:00:00Z "$T/m_valid.md" 13 mallory NONE 2026-12-04T00:00:00Z "$T/m_forged.md" \
+  14 carol COLLABORATOR 2026-12-05T00:00:00Z "$T/plain.md"
+: > "$STUB_LOG"
+python3 "$LEDGER" read --repo "$REPO" --issue 42 --comments "$T/w5.json" --me bob >/dev/null 2>&1
+assert_eq "read · permission: one call for each author that is a candidate, and one for the session account" \
+  'api repos/octo/demo/collaborators/alice/permission|api repos/octo/demo/collaborators/bob/permission' \
+  "$(sort "$STUB_LOG" | tr '\n' '|' | sed 's/|$//')"
+# the session account: writer is what GitHub says, null when it cannot be looked up
+assert_eq "read · the session account can only read: writer" 'false' \
+  "$(python3 "$LEDGER" read --repo "$REPO" --issue 42 --comments "$T/c3.json" --me reader 2>/dev/null | jget 'd["writer"]')"
+assert_eq "read · the permission of the session account cannot be looked up: writer" 'null' \
+  "$(python3 "$LEDGER" read --repo "$REPO" --issue 42 --comments "$T/c3.json" --me ghost 2>/dev/null | jget 'd["writer"]')"
+# a login that could not be one of GitHub's is not put into a request path, and is not trusted
+mkc "$T/w6.json" 10 '../../x' OWNER 2026-12-01T00:00:00Z "$T/m_valid.md"
+: > "$STUB_LOG"
+read_case "a login that is not a GitHub login" "$T/w6.json" none null 0
+assert_eq "read · a login that is not a GitHub login: no permission call for it" 0 "$(grep -c 'x/permission' "$STUB_LOG")"
 
 python3 "$LEDGER" read --repo "$REPO" >/dev/null 2>&1; rc=$?
 assert_exit "read · missing --issue: exit" 64 "$rc"
@@ -260,6 +332,20 @@ assert_eq "apply · action: read on the new comment returns both rows" '[["F1", 
   "$(python3 "$LEDGER" read --repo "$REPO" --issue 42 --comments "$T/moved.json" --me alice 2>/dev/null | jget '[[r["id"], r["issue"], r["title"]] for r in d["rows"]]')"
 assert_output_grep "apply · action: the new comment carries row F2" '| F2 | — | b | #779 | R1 | R1 |  |' "$T/out.md"
 
+# spec-example: verify-followup-ledger / a session account without write access
+apply_as() { # me comments report decisions-json → APPLY_OUT, APPLY_RC
+  printf '%s' "$4" > "$T/decisions.json"; rm -f "$T/out.md"
+  APPLY_OUT=$(python3 "$LEDGER" apply --repo "$REPO" --issue 42 --report-id "$3" --decisions "$T/decisions.json" \
+              --out "$T/out.md" --comments "$2" --me "$1" 2>/dev/null); APPLY_RC=$?
+}
+for who in reader ghost; do
+  apply_as "$who" "$T/one.json" 7724000001 "$NOTHING"
+  assert_exit "apply · the session account $who cannot write, or it cannot be checked: exit" 3 "$APPLY_RC"
+  assert_eq "apply · the session account $who: status" '"error"' "$(printf '%s' "$APPLY_OUT" | jget 'd["status"]')"
+  assert_grep "apply · the session account $who: the reason says write access" 'write access' "$(printf '%s' "$APPLY_OUT" | jget 'd["reason"]')"
+  assert_file_absent "apply · the session account $who: no output file" "$T/out.md"
+done
+
 # spec-example: verify-followup-ledger / a ledger past the size limit
 python3 - "$T/m_big.md" "$HEAD_LINE" <<'PY'
 import json, sys
@@ -404,7 +490,8 @@ mkc "$T/broken_legacy.json" 5 alice OWNER 2026-11-20T00:00:00Z "$T/legacy2.md" 2
 BL=$(python3 "$LEDGER" read --repo "$REPO" --issue 42 --comments "$T/broken_legacy.json" --me alice 2>/dev/null); rc=$?
 assert_exit "read · damaged ledger with unmarked comments: exit" 3 "$rc"
 assert_eq "read · damaged ledger with unmarked comments: status and legacy" '["error", [778, 779]]' "$(printf '%s' "$BL" | jget '[d["status"], d["legacy"]]')"
-# the account cannot be found (gh is not on PATH): the comments were read, so legacy is still listed
+# the account cannot be found (`gh api user` fails; the stub still answers the permission of the ledger's
+# author, #771): the comments were read, so the rows and legacy are still listed
 mkdir -p "$T/nobin"; PY3=$(command -v python3)
 NOGH=$(PATH="$T/nobin" "$PY3" "$LEDGER" read --repo "$REPO" --issue 42 --comments "$T/one.json" 2>/dev/null); rc=$?
 assert_exit "read · the account cannot be found: exit" 0 "$rc"
@@ -597,6 +684,15 @@ assert_grep "Step 5b: a bypass writes new entries only for findings without a ro
 assert_grep "Step 5b: a refused reason of a new row is corrected in that entry" '那一筆的標題或 `reason`' "$L_REFUSE"
 assert_grep "Step 5b: the fallback takes only what matching left over" '比對完所有讀得到的對照表之後剩下的' "$STEP5B"
 assert_grep "Step 0: the summary keeps the null case apart" '`legacy` 是 `null` 時不開也不貼' "$(grep -F 'TaskCreate(name="triage_followup_issues"' "$SKILL")"
+
+# spec-example: verify-followup-ledger / Step 5b stops for an account that cannot write
+L_WRITER=$(printf '%s\n' "$STEP5B" | grep -F '`writer` 不是 `true`')
+require "Step 5b has one rule for an account that cannot write" test "$(printf '%s\n' "$L_WRITER" | grep -c .)" -eq 1
+assert_grep "Step 5b: an account that cannot write files no follow-up issue and posts no ledger" '不開 follow-up issue、不貼對照表' "$L_WRITER"
+assert_grep "Step 5b: its findings stay in the report" 'finding 留在報告裡' "$L_WRITER"
+assert_grep "Step 5b: the output says so" '的 follow-up 沒有開，留在報告裡' "$L_WRITER"
+require "Step 5b: the rule on writer comes before the matching step" test "$(pos '`writer` 不是 `true`')" -gt 0 -a "$(pos '`writer` 不是 `true`')" -lt "$(pos '**3. 對應。**')"
+assert_grep "Step 5b: a permission that cannot be read is one of the causes of a null legacy" '查不到某一則留言作者的寫入權' "$(printf '%s\n' "$STEP5B" | grep -F -- '- **`legacy` 是 `null`**')"
 
 # spec-example: verify-followup-ledger / the lowest-numbered issue takes a finding that belongs to no section
 assert_grep "Step 5b: every verified issue's ledger is read before matching" '每一張被驗證的 issue 的對照表' "$STEP5B"
