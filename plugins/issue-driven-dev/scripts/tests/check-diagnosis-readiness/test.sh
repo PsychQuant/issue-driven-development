@@ -54,6 +54,17 @@ assert sorted(d["not_ready"])==[2,4,5,7,8], d
 PY
 assert_exit "8-shape 矩陣分類完全符合文件化契約（含 #65 已知 fenced 誤陽）" 0 $r
 
+# #458: the shared heading rule (scripts/lib/diagnosis.py); the author is not looked at
+printf '## Diagnosis Decisions (Step 4)\n'  > "$W/bodies/10.txt"
+printf '## Diagnosis (Step 4) Decisions\n' > "$W/bodies/11.txt"
+printf '## Diagnosis (draft\n'             > "$W/bodies/12.txt"
+printf '## Diagnosis (re-run)\r\n'         > "$W/bodies/13.txt"
+OUT=$(run 10 11 12 13)
+python3 - "$OUT" <<'PY' && r=0 || r=1
+import json,sys; d=json.loads(sys.argv[1]); assert d["not_ready"]==[10,11,12] and d["ready"]==[13], d
+PY
+assert_exit "a heading that goes on after the word or the note is not a Diagnosis (#458)" 0 $r
+
 # empty-comments issue → not_ready
 printf '' > "$W/bodies/9.txt"
 OUT=$(run 9)

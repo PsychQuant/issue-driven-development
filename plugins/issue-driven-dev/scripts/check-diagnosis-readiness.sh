@@ -13,8 +13,8 @@
 #   2 — usage error
 #
 # Detection regex (per PsychQuant/issue-driven-development#53, refined in #64/#65):
-#   the heading `## Diagnosis`, alone on its line or followed by a note in parentheses (#458: the same rule as
-#   scripts/lib/diagnosis.py, so `## Diagnosis Decisions` is not one) — line-anchored with CommonMark spec's
+#   the heading `## Diagnosis`, alone on its line or followed by a note in parentheses (#458: decided by
+#   scripts/lib/diagnosis.py is_diagnosis, so `## Diagnosis Decisions` is not one; whoever wrote the comment) — line-anchored with CommonMark spec's
 #   1-3 space leading indent tolerance for ATX headings (#64). 4+ space leading
 #   indent is a CommonMark code block (not a heading) — `[ ]{0,3}` correctly
 #   excludes that. Tab indent (U+0009) is NOT a valid ATX heading indent.
@@ -33,7 +33,13 @@
 # See: plugins/issue-driven-dev/references/chain-flow.md for chain-shell context
 
 set -u
-GH_REST="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gh-rest.sh"
+LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
+GH_REST="$LIB/gh-rest.sh"
+# How many of the comments on stdin are a Diagnosis by the shared heading rule.
+COUNT_DIAGNOSES='import json, sys
+sys.path.insert(0, sys.argv[1])
+import diagnosis
+print(sum(diagnosis.is_diagnosis(c.get("body")) for c in json.load(sys.stdin)["comments"]))'
 
 usage() {
   cat >&2 <<EOF
@@ -84,8 +90,7 @@ for n in "$@"; do
   # Read through lib/gh-rest.sh (REST, porcelain field names): the porcelain issue read is
   # GraphQL, which Claude Code cloud sessions block (#416).
   count=$(bash "$GH_REST" issue-view "$n" --repo "$GITHUB_REPO" --json comments 2>/dev/null \
-    | jq -r '[.comments[] | select(.body | test("(?m)^[ ]{0,3}## Diagnosis[ \\t]*([(（][^\\r\\n]*)?\\r?$"))] | length' \
-    2>/dev/null)
+    | python3 -I -c "$COUNT_DIAGNOSES" "$LIB" 2>/dev/null)
 
   if ! [[ "$count" =~ ^[0-9]+$ ]]; then
     echo "ERROR: gh/jq failed for issue #$n in $GITHUB_REPO (auth, network, or issue not found)" >&2

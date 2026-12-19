@@ -4,9 +4,11 @@ One definition for every reader: the actionability gate of idd-list, idd-all, id
 type reads of idd-all and idd-close (through scripts/latest-diagnosis.py), and the close stage (ghread.py).
 
 The heading. A comment is a Diagnosis when one of its lines is the heading `## Diagnosis`: up to three leading
-blanks (CommonMark), then exactly `## Diagnosis`, then nothing but blanks, or a note in parentheses
-(`## Diagnosis (re-run after clarification)`, half- or full-width). A heading that goes on with another word is
-a different heading: `## Diagnosis Decisions`, `## Diagnosis Update`, `## Diagnosis: …`, `## Diagnosis-readiness`.
+blanks (CommonMark), then exactly `## Diagnosis`, then nothing but blanks, or one note in parentheses and nothing
+but blanks (`## Diagnosis (re-run after clarification)`, half- or full-width; the note is closed, and may hold
+pairs of parentheses of its own, one level deep). A heading that goes on with another word is a different heading:
+`## Diagnosis Decisions`, `## Diagnosis Update`, `## Diagnosis: …`, `## Diagnosis-readiness`, `## Diagnosis (Step 4)
+Decisions`.
 Before #458 every reader matched the prefix, so a `## Diagnosis Decisions (Step 4 confirmation)` comment posted
 after the Diagnosis was read in its place and the gate answered complexity-missing.
 
@@ -19,7 +21,8 @@ that login. These are the only two ways; nothing else about a comment makes it t
 import re
 
 TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
-HEADING_RE = re.compile(r"(?m)^[ ]{0,3}## Diagnosis[ \t]*(?:[(（][^\r\n]*)?\r?$")
+NOTE = r"[(（](?:[^()（）\r\n]|[(（][^()（）\r\n]*[)）])*[)）]"
+HEADING_RE = re.compile(r"(?m)^[ ]{0,3}## Diagnosis[ \t]*(?:" + NOTE + r"[ \t]*)?\r?$")
 
 
 def is_diagnosis(body):

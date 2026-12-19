@@ -359,7 +359,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   latest Diagnosis carried its own prefix match (`(?m)^## Diagnosis` or `startswith("## Diagnosis")`), so a later
   comment whose heading only began with those words was read in its place: the gate answered `complexity-missing`
   and the type came back `unknown`. One rule now decides, in `scripts/lib/diagnosis.py`: a line that is
-  `## Diagnosis` (at most three leading blanks), followed by nothing but blanks or by a note in parentheses. The
+  `## Diagnosis` (at most three leading blanks), followed by nothing but blanks or by one closed note in parentheses
+  that ends the line, so `## Diagnosis (Step 4) Decisions` and `## Diagnosis (draft` are not one either. The
   gate blocks of `idd-list`, `idd-all`, `idd-implement` and `idd-plan`, the type reads of `idd-all` and
   `idd-close`, the close stage and `check-diagnosis-readiness.sh` all use it, the skills through the new
   `scripts/latest-diagnosis.py`. A parenthesised note after the heading (`## Diagnosis (re-run after

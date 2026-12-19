@@ -59,6 +59,12 @@ pick "[$(c OWNER me "$D"),$(c OWNER me '## Diagnosis (re-run after clarification
 assert_grep "a parenthesised note after the heading still counts" 'Plan' "$OUT"
 pick "[$(c OWNER me "$D"),$(c OWNER me '## Diagnosis（重跑）\n\n### Complexity\nPlan')]"
 assert_grep "…also with a full-width parenthesis" 'Plan' "$OUT"
+pick "[$(c OWNER me "$D"),$(c OWNER me '## Diagnosis (run 2 (after #7)) \n\n### Complexity\nPlan')]"
+assert_grep "…also with a pair of parentheses inside it, and blanks after it" 'Plan' "$OUT"
+for h in '## Diagnosis (draft' '## Diagnosis (Step 4) Decisions' '## Diagnosis (Step 4) Decisions (final)' '## Diagnosis（草稿' '## Diagnosis (a) (b)'; do
+  pick "[$(c OWNER me "$D"),$(c OWNER me "$h\n\nother")]"
+  refute_grep "'$h' is not a Diagnosis heading: the note is closed and ends the line" 'other' "$OUT"
+done
 pick "[$(c OWNER me 'no heading here')]"
 assert_exit "no Diagnosis: exit 0" 0 "$RC"
 assert_eq "…and nothing printed" "" "$OUT"
@@ -126,7 +132,7 @@ for f in "$SK"/*/SKILL.md; do
   refute_output_grep "$n: no private prefix match on the Diagnosis heading (regex)" '(?m)^## Diagnosis' "$f"
 done
 assert_output_grep "the reference's canonical shape calls the helper" 'scripts/latest-diagnosis.py" <<<"$PAGES"' "$PLUGIN/references/actionability-gate.md"
-assert_output_grep "ghread takes the heading rule from the shared module" 'diagnosis.HEADING_RE' "$PLUGIN/scripts/lib/ghread.py"
-refute_output_grep "check-diagnosis-readiness carries no prefix match" '## Diagnosis"))' "$PLUGIN/scripts/check-diagnosis-readiness.sh"
+assert_output_grep "check-diagnosis-readiness takes the heading rule from the shared module" 'diagnosis.is_diagnosis' "$PLUGIN/scripts/check-diagnosis-readiness.sh"
+refute_output_grep "…and carries no pattern of its own" 'test("(?m)' "$PLUGIN/scripts/check-diagnosis-readiness.sh"
 
 print_summary
