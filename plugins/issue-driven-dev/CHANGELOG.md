@@ -160,6 +160,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **BREAKING: an IDD configuration applies to its own repository only (#830).** Six copies of the walk up the
+  directories looked for `.claude/.idd/local.json`, and five took the first one they met, also that of another
+  repository around the current one: `/idd-issue` in an inner clone opened the issue in the outer repository.
+  `scripts/find-idd-config.sh` is now the one implementation; `idd-issue`, `idd-all`, `idd-clarify`, `idd-verify`,
+  `process-attachments.sh` and `check-closed-without-summary.sh` call it. A configuration in a plain directory that
+  holds several repositories no longer applies to them, and the `candidates` of a superproject apply in a submodule
+  only with `"submodules": "off"`. A repository without its own configuration uses its `origin`.
+
 - **A follow-up ledger that cannot be read: nothing is filed (#768).** When the first line of the ledger was damaged,
   `/idd-verify` Step 5b still filed every finding it could not match and posted a comment without the marker, so a
   finding that already had an issue could get a second one. It now files nothing for that issue, posts nothing, leaves

@@ -142,29 +142,13 @@ TaskCreate(name="report_and_stop", description="回報 issue number/URL(group �
 
 #### Step 0.5.B — Cascading config(walk up from cwd)
 
-從 `$PWD` 往上走找第一個 IDD config —— **新路徑 `.claude/.idd/local.json` 優先**，legacy `.claude/issue-driven-dev.local.json` 次之（對齊 config-protocol mechanism 4，#195）。Stop 在 `$HOME` 或 `/`。
+由 `scripts/find-idd-config.sh` 找（規則見 config-protocol mechanism 4，#830）：在 git repo 裡只找這個 repo 自己的設定，**新路徑 `.claude/.idd/local.json` 優先**，legacy 次之（#195）；外層別的 repo 或上層資料夾的設定不會生效。
 
 ```bash
-find_idd_config() {
-  local dir="$PWD"
-  while [ "$dir" != "/" ]; do
-    # New path wins at the same level (config-protocol mechanism 4, #195)
-    if [ -f "$dir/.claude/.idd/local.json" ]; then
-      echo "$dir/.claude/.idd/local.json"
-      return 0
-    fi
-    if [ -f "$dir/.claude/issue-driven-dev.local.json" ]; then
-      echo "$dir/.claude/issue-driven-dev.local.json"
-      return 0
-    fi
-    [ "$dir" = "$HOME" ] && break
-    dir=$(dirname "$dir")
-  done
-  return 1
-}
-
-CONFIG_PATH=$(find_idd_config)
+CONFIG_PATH=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/find-idd-config.sh" path) || CONFIG_PATH=""   # 空的：沒有設定
 ```
+
+stderr 的 `ℹ` 行照印（哪一份設定沒有採用；只有 legacy `.md` 時，target 用同一支 script 的 `repo` 取）。
 
 如果找到 config → 進 Step 0.5.C(predicate pre-resolve)。
 如果沒找到任何 config → 跳到 Step 0.5.E(fork detection)。

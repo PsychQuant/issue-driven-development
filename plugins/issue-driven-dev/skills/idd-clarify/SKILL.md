@@ -40,7 +40,7 @@ idd-diagnose (Step 0.5 PR Gate)    ← refuse 進 diagnose 直到 unresolved row
 按 [config-protocol](../../references/config-protocol.md) 解析 target repo:
 
 - `--repo owner/repo` flag → per-invocation override
-- Walk-up `.claude/issue-driven-dev.local.json`(從 cwd 往上找)
+- Walk-up `.claude/issue-driven-dev.local.json`(`scripts/find-idd-config.sh`:只找 cwd 所在 repo 自己的設定)
 - Path / git predicates 自動匹配
 
 **Group/predicate 行為**:本 skill 操作既存 issue,只用 path/git 類 predicate。Group config 會 fall through 到 primary repo。
@@ -125,29 +125,9 @@ CWD="${CWD_FLAG:-$PWD}"
 [ -d "$CWD" ] || abort "--cwd path '$CWD' does not exist"
 git -C "$CWD" rev-parse --git-dir > /dev/null 2>&1 || abort "$CWD is not a git repo"
 
-# Walk-up config
-GITHUB_REPO=""
-DIR="$CWD"
-while [ "$DIR" != "/" ]; do
-  # New path wins at the same level, legacy fallback (config-protocol mechanism 4, #195)
-  if [ -f "$DIR/.claude/.idd/local.json" ]; then
-    GITHUB_REPO=$(jq -r '.github_repo // empty' "$DIR/.claude/.idd/local.json" 2>/dev/null)
-    [ -n "$GITHUB_REPO" ] && break
-  fi
-  if [ -f "$DIR/.claude/issue-driven-dev.local.json" ]; then
-    GITHUB_REPO=$(jq -r '.github_repo // empty' "$DIR/.claude/issue-driven-dev.local.json" 2>/dev/null)
-    [ -n "$GITHUB_REPO" ] && break
-  fi
-  [ "$DIR" = "$HOME" ] && break
-  DIR=$(dirname "$DIR")
-done
-
-# Fallback: derive from origin
-if [ -z "$GITHUB_REPO" ]; then
-  GITHUB_REPO=$(git -C "$CWD" remote get-url origin 2>/dev/null \
-    | sed -E 's#(\.git)?$##; s#.*[:/]([^/]+/[^/]+)$#\1#')
-fi
-[ -z "$GITHUB_REPO" ] && abort "Could not resolve target repo. Pass --repo owner/repo or set walked-up config."
+# The configured github_repo of this repository, else its origin (config-protocol mechanisms 4 and 5, #830)
+GITHUB_REPO=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/find-idd-config.sh" repo --cwd "$CWD") \
+  || abort "Could not resolve target repo. Pass --repo owner/repo or set github_repo in this repository's IDD configuration."
 ```
 
 ### Step 3: Read issue body

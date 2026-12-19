@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# test.sh — scripts/find-idd-config.sh: which IDD configuration is in effect, and which repository it targets (#830).
+#
+# Five places walked up for the configuration with their own copy of the code (idd-issue, idd-all, idd-clarify,
+# idd-verify, config-protocol.md), and process-attachments.sh with a sixth that had been corrected (#636). The copies
+# took the first file they met, also the one of another repository around this one: the issue was opened there.
+#
+# Real git repositories under a temporary HOME; nothing reaches the network.
+# spec-example: idd-config-lookup / which configuration is in effect
+set -u
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PLUGIN="$(cd "$HERE/../../.." && pwd)"
+SCRIPT="$PLUGIN/scripts/find-idd-config.sh"
+. "$PLUGIN/scripts/lib/assert-helpers.sh"
+. "$PLUGIN/scripts/lib/git-fixture-helpers.sh"
+git_fixture_setup
+W="$(git_fixture_mktemp)" || exit 1; W="$(cd "$W" && pwd -P)"
+trap 'cd /; rm -rf "$W"; git_fixture_cleanup' EXIT
+export HOME="$W/home"; mkdir -p "$HOME"; unset GH_HOST
+
+repo() { git_fixture_init "$1"; [ -z "${2:-}" ] || git -C "$1" remote add origin "$2"; }   # dir origin
+conf() { mkdir -p "$1/.claude/.idd"; printf '%s\n' "$2" > "$1/.claude/.idd/local.json"; }   # dir json
+old()  { mkdir -p "$1/.claude"; printf '%s\n' "$2" > "$1/.claude/issue-driven-dev.local.json"; }
+md()   { mkdir -p "$1/.claude"; printf -- '---\n%s\n---\n' "$2" > "$1/.claude/issue-driven-dev.local.md"; }
+ask()  { local d="$1"; shift; OUT=$(cd "$d" && bash "$SCRIPT" "$@" 2> "$W/err"); RC=$?; }
+is()   { assert_eq "$1" "$2" "$RC|${OUT#"$W/"}"; }
+
+C=".claude/.idd/local.json"
+U="$W/outer"; repo "$U" "https://github.com/outer-owner/outer.git"; conf "$U" '{"github_repo":"outer-owner/outer","pr_policy":"always"}'
+mkdir -p "$U/docs/deep"
+ask "$U/docs/deep" path; is "a1 inside the repository: its configuration" "0|outer/$C"
+ask "$U/docs/deep" repo; is "a2 ...and its github_repo" "0|outer-owner/outer"
+ask / path --cwd "$U/docs"; is "a3 --cwd is where the walk starts" "0|outer/$C"
+
+I="$U/tools/inner"; repo "$I" "https://github.com/inner-owner/inner.git"; mkdir -p "$I/src"
+ask "$I/src" path; is "b1 another repository inside it, without a configuration: none" "1|"
+assert_output_grep "b2 ...and stderr names the one that was not used" "outer/$C" "$W/err"
+ask "$I/src" repo; is "b3 ...its own origin is the target" "0|inner-owner/inner"
+ask "$I/src" repo --configured; is "b4 ...which no configuration names" "1|"
+conf "$I" '{"ci":{"mode":"remote"}}'
+ask "$I/src" path; is "b5 a configuration without github_repo is still the one in effect" "0|outer/tools/inner/$C"
+ask "$I/src" repo; is "b6 ...and the target is the origin, not the outer repository" "0|inner-owner/inner"
+rm -rf "$I/.claude"; old "$I" '{"github_repo":"legacy-owner/legacy"}'
+ask "$I/src" path; is "b7 the legacy file is read" "0|outer/tools/inner/.claude/issue-driven-dev.local.json"
+conf "$I" '{"github_repo":"new-owner/new"}'
+ask "$I/src" path; is "b8 ...the new one wins at the same level" "0|outer/tools/inner/$C"
+rm -rf "$I/.claude"; md "$I" 'github_repo: md-owner/md'
+ask "$I/src" path; is "b9 the legacy .md is no JSON file to hand on" "1|"
+assert_output_grep "b10 ...stderr says so" "issue-driven-dev.local.md" "$W/err"
+ask "$I/src" repo; is "b11 ...its github_repo is the target" "0|md-owner/md"
+
+T="$U/.claude/worktrees/wt"; mkdir -p "$U/.claude/worktrees"; repo "$T" "git@github.com:Outer-Owner/Outer.git"
+ask "$T" path; is "c1 another clone of the same repository below it: the configuration holds" "0|outer/$C"
+ask "$T" repo; is "c2 ...and its target" "0|outer-owner/outer"
+conf "$U" '{"pr_policy":"always"}'
+ask "$T" path; is "c3 ...also when it names no github_repo" "0|outer/$C"
+ask "$T" repo; is "c4 ...then the target is the origin" "0|Outer-Owner/Outer"
+
+P="$W/ws"; mkdir -p "$P"; conf "$P" '{"github_repo":"ws-owner/ws"}'; repo "$P/proj" "https://github.com/proj-owner/proj.git"
+ask "$P/proj" path; is "d1 a plain directory above a repository: its configuration is not used" "1|"
+ask "$P/proj" repo; is "d2 ...the repository's origin is the target" "0|proj-owner/proj"
+mkdir -p "$P/notes"
+ask "$P/notes" path; is "d3 in no repository: the plain walk up" "0|ws/$C"
+ask "$P/notes" repo; is "d4 ...and its target" "0|ws-owner/ws"
+mkdir -p "$W/home/x"; ask "$W/home/x" path; is "d5 nothing up to HOME: none" "1|"
+assert_eq "d6 ...and nothing to say about it" "" "$(cat "$W/err")"
+
+# a submodule of the outer repository
+S="$W/libsrc"; repo "$S" ""; git -C "$S" -c user.email=t@example.test -c user.name=t commit -q --allow-empty -m x
+conf "$U" '{"github_repo":"outer-owner/outer"}'
+git -C "$U" -c protocol.file.allow=always submodule add -q "$S" lib >/dev/null 2>&1
+git -C "$U/lib" remote set-url origin "https://github.com/lib-owner/lib.git"
+ask "$U/lib" path; is "e1 a submodule: the configuration of the superproject is not its own" "1|"
+ask "$U/lib" repo; is "e2 ...its origin is the target" "0|lib-owner/lib"
+conf "$U" '{"github_repo":"outer-owner/outer","submodules":"off"}'
+ask "$U/lib" path; is "e3 submodules off: the configuration of the superproject" "0|outer/$C"
+ask "$U/lib" repo; is "e4 ...and its target" "0|outer-owner/outer"
+ask "$U/tools/inner" path; is "e5 ...which does not reach a clone that is no submodule" "1|"
+
+N="$W/none"; repo "$N" ""
+ask "$N" repo; is "f1 no configuration and no origin: none" "1|"
+for bad in "" "where" "path --cwd" "path --cwd $W/missing" "path extra" "path --configured"; do
+  # shellcheck disable=SC2086
+  ask "$W" $bad; is "f2 wrong call [$bad]: exit 2" "2|"
+done
+
+echo "── nobody keeps a copy of the walk ──"
+for f in skills/idd-issue/SKILL.md skills/idd-all/SKILL.md skills/idd-clarify/SKILL.md skills/idd-verify/SKILL.md references/config-protocol.md scripts/process-attachments.sh scripts/check-closed-without-summary.sh; do
+  require "g1 $f calls the script" grep -q 'find-idd-config.sh' "$PLUGIN/$f"
+done
+assert_eq "g2 no other walk up for the configuration in skills, references and scripts" "" \
+  "$(cd "$PLUGIN" && grep -rnE 'dirname "\$(dir|DIR|d)"' skills references rules | cut -d: -f1,2)"
+refute "g3 find_idd_config is gone" grep -rq 'find_idd_config' "$PLUGIN/skills" "$PLUGIN/references" "$PLUGIN/rules"
+
+# the blocks of idd-all and idd-clarify, run as written
+block() { awk -v a="$2" -v b="$3" 'index($0, a) { f = 1 } f { print } f && index($0, b) { exit }' "$1"; }
+block "$PLUGIN/skills/idd-all/SKILL.md" '# 4. CONFIG_PATH' 'CONFIG_PATH=$(' > "$W/all.sh"
+echo 'printf "%s" "$CONFIG_PATH"' >> "$W/all.sh"
+block "$PLUGIN/skills/idd-clarify/SKILL.md" 'GITHUB_REPO=$(bash' 'abort' > "$W/clar.sh"
+echo 'printf "%s" "$GITHUB_REPO"' >> "$W/clar.sh"
+runb() { OUT=$(cd / && CLAUDE_PLUGIN_ROOT="$PLUGIN" CWD="$2" bash -c 'abort() { echo "ABORT" ; exit 9; }; . "$0"' "$1" 2>/dev/null); RC=$?; }
+runb "$W/all.sh" "$U/docs"; is "h1 idd-all: the configuration of the repository" "0|outer/$C"
+rm -rf "$I/.claude"
+runb "$W/all.sh" "$I"; is "h2 idd-all: none for the repository inside it, and the block goes on" "0|"
+runb "$W/clar.sh" "$I"; is "h3 idd-clarify: the inner repository" "0|inner-owner/inner"
+runb "$W/clar.sh" "$N"; is "h4 idd-clarify: no target, it stops" "9|ABORT"
+
+print_summary "find-idd-config"

@@ -14,10 +14,9 @@
 #   process-attachments.sh check    <issue-number> [--repo owner/repo]
 #   process-attachments.sh verify   <issue-number> [--repo owner/repo]
 #
-# Target repo without --repo (references/config-protocol.md): the first
-# `github_repo` found walking up from $PWD, stopping at a repository boundary (a
-# directory with `.git` and an IDD configuration file); when none names one, the
-# `origin` remote of the repository (#636, #321).
+# Target repo without --repo (references/config-protocol.md): the answer
+# of scripts/find-idd-config.sh: the github_repo of this repository's IDD
+# configuration, else its `origin` remote (#636, #321, #830).
 #
 # Env:
 #   IDD_CALLER — name of calling skill (recorded in manifest fetched_by);
@@ -78,154 +77,11 @@ fi
 
 # --- helpers ----------------------------------------------------------------
 
-parse_md_frontmatter() {
-  # Extract github_repo from YAML frontmatter (legacy .local.md format)
-  python3 -I - "$1" <<'PY' 2>/dev/null || true
-import sys, re
-with open(sys.argv[1]) as f:
-    text = f.read()
-m = re.match(r'^---\n(.*?)\n---', text, re.DOTALL)
-if not m:
-    sys.exit(1)
-for line in m.group(1).splitlines():
-    if ':' in line:
-        key, val = line.split(':', 1)
-        if key.strip() == 'github_repo':
-            print(val.strip().strip('"').strip("'"))
-            sys.exit(0)
-sys.exit(1)
-PY
-}
-
-# The target repository when the caller passed no --repo (#636, #321), in the
-# order references/config-protocol.md gives: walk-up configuration (mechanism 4),
-# then the `origin` remote (mechanism 5).
-#
-# Inside a git repository the walk reads that repository only: from the working
-# directory (its real path, so a symbolic link does not lead the walk elsewhere)
-# up to the repository's top. The first `github_repo` on the way answers. When
-# none does, the repository's own `origin` answers — with one exception: when
-# the repository holds no IDD configuration file at all, a configuration further
-# up is used if it lies in a git repository whose `origin` names the same
-# repository (a second clone or a linked worktree under `.claude/worktrees/`,
-# which has no copy of the untracked configuration). A configuration of another
-# repository, or of a directory that is in no repository, is never read. (A
-# submodule under a superproject whose configuration says `"submodules": "off"`
-# is the documented opt-out and keeps the superproject's routing: the
-# github_repo of that configuration, else the superproject's own `origin`.)
-# Outside any git repository the walk is the plain one, up to $HOME or /.
-origin_repo() { # dir -> OWNER/REPO its origin names on the host gh asks, or nothing (the reason on stderr)
-  local url
-  url=$(git -C "$1" remote get-url origin 2>/dev/null) || return 1
-  python3 -I - "$url" "$SCRIPT_LIB" <<'PY'
-import os, sys
-sys.path.insert(0, sys.argv[2])
-import gh_rest
-got = gh_rest.parse_repo_url(sys.argv[1])   # None: a local path, a URL with more path parts
-if not got:
-    sys.exit(1)
-host, name, over_ssh = got
-if over_ssh:
-    host = gh_rest._ssh_host(host)
-want = gh_rest._host(os.environ.get("GH_HOST") or "github.com")
-if host.lower() != want.lower():
-    # host and name only: the URL of a remote can hold a credential
-    print(f"ℹ the origin remote is on {host}, not on {want} (the host gh asks): it does not name the target repo", file=sys.stderr)
-    sys.exit(1)
-print(name)
-PY
-}
-
-real_dir() { ( cd -- "$1" 2>/dev/null && pwd -P ) || printf '%s\n' "$1"; }
-
-config_repo() { # dir -> sets CFG_SEEN=1 when dir holds an IDD configuration file; prints its github_repo when one names it
-  # Path precedence: new (.idd/local.json) > legacy json > legacy md frontmatter
-  local cfg r
-  for cfg in "$1/.claude/.idd/local.json" "$1/.claude/issue-driven-dev.local.json"; do
-    if [ -f "$cfg" ]; then
-      CFG_SEEN=1
-      r=$(jq -r '.github_repo // empty' "$cfg" 2>/dev/null || true)
-      if [ -n "$r" ]; then CFG_REPO="$r"; return 0; fi
-    fi
-  done
-  if [ -f "$1/.claude/issue-driven-dev.local.md" ]; then
-    CFG_SEEN=1
-    r=$(parse_md_frontmatter "$1/.claude/issue-driven-dev.local.md")
-    if [ -n "$r" ]; then CFG_REPO="$r"; return 0; fi
-  fi
-  return 1
-}
-
-submodules_off() { # dir -> 0 when a JSON configuration of dir sets submodules to off (the first file that names the key decides)
-  local cfg v
-  for cfg in "$1/.claude/.idd/local.json" "$1/.claude/issue-driven-dev.local.json"; do
-    [ -f "$cfg" ] || continue
-    v=$(jq -r '.submodules // empty' "$cfg" 2>/dev/null || true)
-    [ -z "$v" ] || { [ "$v" = "off" ]; return; }
-  done
-  return 1
-}
-
-same_name() { [ "$(printf '%s' "$1" | tr 'A-Z' 'a-z')" = "$(printf '%s' "$2" | tr 'A-Z' 'a-z')" ]; }
-
+# The target repository when the caller passed no --repo (#636, #321, #830): scripts/find-idd-config.sh, the one
+# implementation of the configuration lookup. Its reasons go to stderr.
 resolve_repo() {
   if [ -n "$REPO" ]; then echo "$REPO"; return 0; fi
-  local here home top dir r own other sup CFG_SEEN="" CFG_REPO=""
-  here=$(pwd -P)
-  home=$(real_dir "$HOME")
-  top=$(git rev-parse --show-toplevel 2>/dev/null) && top=$(real_dir "$top") || top=""
-
-  if [ -z "$top" ]; then
-    # In no git repository: the plain walk. There is no origin to fall back on.
-    dir="$here"
-    while :; do
-      if config_repo "$dir"; then echo "$CFG_REPO"; return 0; fi
-      { [ "$dir" = "/" ] || [ "$dir" = "$home" ]; } && return 1
-      dir=$(dirname "$dir")
-    done
-  fi
-
-  # 1. This repository, from the working directory up to its top.
-  dir="$here"
-  while :; do
-    if config_repo "$dir"; then echo "$CFG_REPO"; return 0; fi
-    { [ "$dir" = "$top" ] || [ "$dir" = "/" ]; } && break
-    dir=$(dirname "$dir")
-  done
-
-  # 2. No configuration file in this repository at all: a configuration above
-  #    it counts only when it belongs to the same repository.
-  if [ -z "$CFG_SEEN" ] && [ "$top" != "/" ] && [ "$top" != "$home" ]; then
-    dir=$(dirname "$top")
-    while :; do
-      if config_repo "$dir"; then
-        own=$(origin_repo "$top" 2>/dev/null) && other=$(origin_repo "$dir" 2>/dev/null) && same_name "$own" "$other" \
-          && { echo "$CFG_REPO"; return 0; }
-      fi
-      if [ -n "$CFG_SEEN" ]; then
-        # A submodule whose superproject's configuration says `"submodules": "off"` keeps the superproject's
-        # routing (config-protocol, "Submodule routing"): its github_repo, else its origin, and never the
-        # submodule's. The default, `auto`, is the submodule's own origin.
-        sup=$(git -C "$top" rev-parse --show-superproject-working-tree 2>/dev/null || true)
-        if [ -n "$sup" ] && submodules_off "$dir" \
-           && [ "$(real_dir "$sup")" = "$(real_dir "$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null || echo /nonexistent)")" ]; then
-          r="$CFG_REPO"; own="that configuration"
-          [ -n "$r" ] || { own="the superproject's origin remote"; r=$(origin_repo "$sup") || r=""; }
-          [ -n "$r" ] || { echo "ℹ this is a submodule and the superproject's configuration sets submodules to off, but neither that configuration nor the superproject's origin remote names a repository" >&2; return 1; }
-          echo "ℹ this is a submodule and the superproject's configuration sets submodules to off: target repo taken from $own: $r" >&2
-          echo "$r"; return 0
-        fi
-        break   # nothing above the nearest configuration is read
-      fi
-      { [ "$dir" = "/" ] || [ "$dir" = "$home" ]; } && break
-      dir=$(dirname "$dir")
-    done
-  fi
-
-  # 3. The origin of this repository (mechanism 5).
-  r=$(origin_repo "$top") || return 1
-  echo "ℹ no IDD configuration of this repository names github_repo; target repo taken from the origin remote: $r" >&2
-  echo "$r"
+  bash "$SCRIPT_LIB/../find-idd-config.sh" repo
 }
 
 # The host the issue is on (#831): HOST of `--repo HOST/OWNER/REPO`, else GH_HOST, else github.com — the one gh asks.

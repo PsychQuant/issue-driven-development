@@ -83,11 +83,11 @@ If `ask_each_time` is `false` or missing, the top-level `github_repo` wins by de
 
 ### Mechanism 3.5: Submodule boundary detection (#162)
 
-When the walk-up (mechanism 4) resolves a config that lives in a **parent
-repo** while `cwd` is inside a **git submodule**, the parent's `github_repo`
-would silently target the wrong repo (the pain point that motivated #162).
-Resolution therefore consults `scripts/lib/resolve-submodule-route.sh` before
-falling back to the config's bare `github_repo`:
+While `cwd` is inside a **git submodule**, the `github_repo` of the parent's
+config would silently target the wrong repo (the pain point that motivated
+#162). `scripts/find-idd-config.sh` does not use the parent's config there
+unless it says so, and `scripts/lib/resolve-submodule-route.sh` answers the same
+question for a config already in hand:
 
 - `git rev-parse --show-superproject-working-tree` non-empty → inside a submodule
 - config key `"submodules"` (optional): `"auto"` (default) routes to the
@@ -95,9 +95,10 @@ falling back to the config's bare `github_repo`:
 - **Never silent**: whichever way it routes, a surface line is printed when a
   submodule boundary is crossed. A submodule without an `origin` remote (or a
   non-`owner/repo`-shaped URL) falls back to the parent config with a warning.
-- Explicit mechanisms still win: `--target` (1) and matching `candidates`
-  predicates (2/3) take precedence — declare a `path_contains` candidate in the
-  parent config to pin a submodule to any repo regardless of this mechanism.
+- Explicit mechanisms still win: `--target` (1), and the `candidates` of a config
+  that is in effect. Since #830 the parent's config is in effect in a submodule
+  only with `"submodules": "off"`; to pin a submodule to another repo, give the
+  submodule its own config, or set `off` and a `path_contains` candidate.
 
 **Backward-compat note**: repos that relied on "submodule cwd routes to the
 parent repo" must set `"submodules": "off"` (one line). The default flips to
@@ -105,14 +106,26 @@ the submodule because the silent-wrong-repo direction is the bug class.
 
 ### Mechanism 4: Cascading config (walk-up)
 
-The skill walks up the directory tree from `cwd` looking for the config file. **First found wins**.
+`scripts/find-idd-config.sh` looks for the configuration. It is the only implementation (#830): a skill or script calls it and does not walk up by itself.
+
+```bash
+CONFIG_PATH=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/find-idd-config.sh" path [--cwd DIR]) || CONFIG_PATH=""   # the JSON file in effect
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/find-idd-config.sh" repo [--configured] [--cwd DIR]                     # OWNER/REPO, mechanisms 4 and 5
+```
+
+**A configuration is looked for in the repository the directory is in, and nowhere else** (maintainer, 2026-12-19). From the directory up to the top of that git repository, the nearest one wins. A configuration around it — another repository's, or one in a plain directory that holds several repositories — does not apply; a repository without its own falls to mechanism 5, its `origin`. The exceptions are these two, and both need that the repository holds no IDD configuration file at all:
+
+1. the nearest configuration above lies in a git repository whose `origin` names the same repository (a second clone, or a linked worktree below `.claude/worktrees/`, which has no copy of an untracked configuration);
+2. the repository is a submodule, the configuration lies in its superproject, and it sets `"submodules": "off"` (mechanism 3.5).
+
+Outside any git repository the search goes up to `$HOME` or `/`, whichever comes first. When a configuration above was seen and not used, one `ℹ` line on stderr names it.
 
 **Path precedence(v2.35.0+,namespace 重組)**:
 
 1. **New(preferred)**: `.claude/.idd/local.json`
 2. **Legacy(backward compat)**: `.claude/issue-driven-dev.local.json`
 
-Walk-up checks both at every level — new path takes precedence at the same level. If only legacy is found, skill continues normally but **MUST** print a one-line migration hint:
+The search checks both at every level — new path takes precedence at the same level. If only legacy is found, skill continues normally but **MUST** print a one-line migration hint:
 
 ```
 ℹ Found legacy config at <path>. Consider running:
@@ -122,33 +135,9 @@ Walk-up checks both at every level — new path takes precedence at the same lev
 
 Note: this happens **before** mechanisms 2 and 3 in execution order — we need to find the config before we can read candidates / evaluate predicates. The numbering reflects logical priority, not execution order.
 
-**Stop boundaries** (whichever comes first):
-- `$HOME` directory (do not look outside the user's home)
-- The filesystem root `/`
-- A directory containing `.git/` AND **either** `.claude/.idd/local.json` **or** `.claude/issue-driven-dev.local.json` (treat as repo boundary)
+The legacy `.claude/issue-driven-dev.local.md` counts as a configuration of its repository; only its `github_repo` is read (`repo`).
 
-**Walk-up algorithm** (bash):
-
-```bash
-find_idd_config() {
-  local dir="$PWD"
-  while [ "$dir" != "/" ] && [ "$dir" != "$HOME/.." ]; do
-    # New path wins at the same directory level
-    if [ -f "$dir/.claude/.idd/local.json" ]; then
-      echo "$dir/.claude/.idd/local.json"
-      return 0
-    fi
-    if [ -f "$dir/.claude/issue-driven-dev.local.json" ]; then
-      echo "$dir/.claude/issue-driven-dev.local.json"
-      # Skill should print migration hint when this branch fires
-      return 0
-    fi
-    [ "$dir" = "$HOME" ] && break  # don't go above $HOME
-    dir=$(dirname "$dir")
-  done
-  return 1
-}
-```
+Exception: `spec_archive` is looked up by `scripts/spec-change.py` with its own walk across repositories, because its entry lies in the issue repository on purpose (see that field).
 
 **Migration command**(使用者一次搬完):
 
@@ -175,8 +164,10 @@ mkdir -p .claude/.idd
 # Running from various cwds:
 ~/Developer/big-monorepo/                       → finds ./.claude/...   → owner/monorepo
 ~/Developer/big-monorepo/packages/foo/          → finds ./.claude/...   → PsychQuant/foo
-~/Developer/big-monorepo/packages/foo/src/lib/  → walks up to packages/foo → PsychQuant/foo
-~/Developer/big-monorepo/docs/                  → walks up to monorepo  → owner/monorepo
+~/Developer/big-monorepo/packages/foo/src/lib/  → up to packages/foo   → PsychQuant/foo
+~/Developer/big-monorepo/docs/                  → up to the monorepo   → owner/monorepo
+~/Developer/big-monorepo/tools/other/           → a git repository of its own, without a configuration
+                                                   → its own origin, not owner/monorepo
 ```
 
 This is the standard monorepo tooling pattern (eslintrc, tsconfig, prettier, etc.).
@@ -313,7 +304,7 @@ Where IDD config lives and how it is ignored depends on the situation:
 |---|---|---|
 | Your own repo | `.claude/.idd/local.json`, committed or globally ignored | per team convention |
 | **third-party clone** | `.claude/.idd/local.json` (local) | **`.git/info/exclude`** ignores `.claude/.idd/` — per-clone, never committed/pushed, never touches the upstream's tracked `.gitignore` |
-| monorepo / nested | walk-up config placed above the git repo (non-git parent) | same |
+| several repositories in one directory | each repository has its own `.claude/.idd/local.json`; a configuration in the directory around them does not apply to them (#830) | same |
 
 For third-party clones the config also defaults to `"pr_policy": "never"` (no push permission → local direct-commit; see `idd-all` Phase 0.5). The ignore rule is written via the shared `scripts/git-ignore-block.sh` primitive (direction=exclude). Editing the upstream's tracked `.gitignore` is forbidden — it would stack a commit on their history (= pollution); `.git/info/exclude` lives inside `.git/` and never leaves the clone.
 
@@ -513,7 +504,7 @@ Which branch the spec checks read for a code repository that **deliberately has 
 | `ref` | Must be `local`. Any other value is an error |
 | `branch` | The local branch that plays the default branch: a branch name that `git check-ref-format --branch` accepts unchanged (not `master~1` or `master@{0}`). Required: without a remote there is no `origin/HEAD` to read, and `HEAD` is only the branch checked out now. The check reads this branch whatever `HEAD` is |
 
-Read by `scripts/spec-change.py archive-ref` (and `link-base`), which walks up from the **code repository's** main working tree to the first IDD configuration — the same walk as the other fields, new file before legacy file at each level, stopping after `$HOME` (`/` itself is not read). A file that cannot be read as a JSON object (empty, `null`, not JSON, not UTF-8), and `"spec_archive": null`, are treated as having no entry, so a repository that never set the field is not blocked by it. Every `remote` answer carries `has_remote`: when it is false the repository has no remote at all, and Step 1.57 and the link check stop without fetching, with that reason (git would otherwise read a local path named `origin` as the remote). Write the entry in the issue repository's configuration; do not add a configuration to the code repository just for this, because a file without `github_repo` there would be the first one the other skills find.
+Read by `scripts/spec-change.py archive-ref` (and `link-base`), which walks up from the **code repository's** main working tree to the first IDD configuration — its own walk, which crosses repositories unlike the one of the other fields (#830), new file before legacy file at each level, stopping after `$HOME` (`/` itself is not read). A file that cannot be read as a JSON object (empty, `null`, not JSON, not UTF-8), and `"spec_archive": null`, are treated as having no entry, so a repository that never set the field is not blocked by it. Every `remote` answer carries `has_remote`: when it is false the repository has no remote at all, and Step 1.57 and the link check stop without fetching, with that reason (git would otherwise read a local path named `origin` as the remote). Write the entry in the issue repository's configuration; do not add a configuration to the code repository just for this, because a file without `github_repo` there would be the first one the other skills find.
 
 **Accepted only while the repository has no remote at all** — no name that `git remote` lists with a `url`, a `pushurl` or a `vcs` (a remote helper) set, whatever the value (an empty or blank `url` counts), and no legacy `remotes/<name>` or `branches/<name>` file in its git directory; a `remote` section with none of them (a global `remote.origin.prune`, say) does not count. An entry for a repository that has any remote is an error, not a silent fallback to the remote: an entry written because there was no remote must not outlive that reason. Other errors: `spec_archive` is not an object, two entries name the repository's path, a key is written twice (`spec_archive` itself, a key of it that names this path, or a key of the matching entry — found while the file is parsed, so no key the file holds can imitate a duplicate), the entry is not `{"ref": "local", "branch": "<name>"}`, or the branch does not exist. A repository whose own path cannot be written as a key (it ends in a space, say) gets no entry: it never borrows the `.` entry of the configuration's own directory. Reasons name the configuration file relative to the code repository, never by an absolute path.
 
@@ -676,7 +667,7 @@ function resolve_target(invocation_args, context):
         return Single(T)  # do not touch config
 
     # 2. Walk up to find closest config
-    config = find_idd_config()
+    config = find-idd-config.sh path
     if config is null:
         return git_remote_or_prompt()
 
@@ -783,8 +774,8 @@ If the skill needs to know specific resolution behavior beyond reading `github_r
 
 | Case | Behavior |
 |------|----------|
-| Multiple `.claude/issue-driven-dev.local.json` on path | Closest to `cwd` wins (walk-up stops at first) |
-| `cwd` is outside `$HOME` (e.g. `/tmp`) | Walk up stops at `/`; if no config found, falls to mechanism 5 |
+| Multiple `.claude/issue-driven-dev.local.json` on path | Closest to `cwd` wins (the search stops at the first, and at the top of the git repository) |
+| `cwd` is in no git repository and outside `$HOME` (e.g. `/tmp`) | The search stops at `/`; if no config found, falls to mechanism 5 |
 | `candidates` exists but `ask_each_time: false` AND no `when` matches | Top-level `github_repo` is used; candidates available only via `--target <label-or-repo>` |
 | `--target` matches a candidate's label | Use that candidate's fields |
 | `--target` is `owner/repo` not in candidates | Use it directly with default `attachments_release` |

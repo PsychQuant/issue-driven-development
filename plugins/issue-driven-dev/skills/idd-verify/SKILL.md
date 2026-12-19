@@ -123,7 +123,7 @@ authoritative_source = first_exists([
 按 [config-protocol](../../references/config-protocol.md) 解析 target repo:
 
 - `--repo owner/repo` flag → per-invocation override
-- Walk-up IDD config(新路徑 `.claude/.idd/local.json` 優先,legacy 次之;從 cwd 往上找)
+- Walk-up IDD config(新路徑 `.claude/.idd/local.json` 優先,legacy 次之;`scripts/find-idd-config.sh`:只找 cwd 所在 repo 自己的設定)
 - Path / git predicates 自動匹配
 
 如完全找不到 config,詢問 `github_repo` 並建立**新路徑** `$PWD/.claude/.idd/local.json`（#195;`mkdir -p .claude/.idd` 先）。
@@ -1625,7 +1625,7 @@ Master report 貼出、且 **Aggregate PASS** 後，`tag_verified` step 在 revi
 # Only when Aggregate verdict == PASS
 [ "$AGGREGATE_VERDICT" != "PASS" ] && { echo "→ verify FAIL — no verified tag"; }   # FAIL: no snapshot tag
 # resolve the walked-up IDD config (new path first, legacy fallback — see the Configuration section)
-CONFIG_PATH=$(d="$PWD"; while [ "$d" != / ]; do for f in "$d/.claude/.idd/local.json" "$d/.claude/issue-driven-dev.local.json"; do [ -f "$f" ] && { echo "$f"; break 2; }; done; d=$(dirname "$d"); done)
+CONFIG_PATH=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/find-idd-config.sh" path) || CONFIG_PATH=""
 AUTO_TAG_ENABLED=$(jq -r '.auto_tag.enabled // true' "$CONFIG_PATH" 2>/dev/null || echo true)
 [ "$AUTO_TAG_ENABLED" = "false" ] && { echo "→ auto_tag disabled — skipping verified tag"; }   # opt-out
 

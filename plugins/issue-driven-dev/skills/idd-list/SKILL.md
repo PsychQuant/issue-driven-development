@@ -29,7 +29,7 @@ allowed-tools:
 按 [config-protocol](../../references/config-protocol.md) 解析 target repo。priority(由高到低):
 
 1. `--repo owner/repo` flag (per-invocation override)
-2. Walk-up `.claude/issue-driven-dev.local.json`(從 cwd 往上找,first-match wins)
+2. Walk-up `.claude/issue-driven-dev.local.json`(`scripts/find-idd-config.sh`:只找 cwd 所在 repo 自己的設定)
 3. Path predicates (`when.path_contains` / `path_matches` / `git_remote_matches` 等)在 candidates / groups 上自動匹配
 4. `ask_each_time: true` → AskUserQuestion menu
 5. Fallback: `gh repo view --json nameWithOwner -q .nameWithOwner` 偵測 git remote
