@@ -239,20 +239,13 @@ if [ -n "$JSON_FILE" ]; then
       || gate_out "" "" false "issue #$GATE_ISSUE is not in the payload" 2
   fi
 else
-  # Resolve repo: --repo flag → walk-up .claude/.idd config → gh default repo.
+  # Resolve repo: --repo flag → the IDD configuration of this repository (find-idd-config.sh, #830) → gh default repo.
   if [ -z "$REPO" ]; then
-    dir="$PWD"
-    while [ "$dir" != "/" ]; do
-      for cfg in "$dir/.claude/.idd/local.json" "$dir/.claude/issue-driven-dev.local.json"; do
-        if [ -f "$cfg" ]; then
-          REPO=$(jq -r '.github_repo // empty' "$cfg" 2>/dev/null)
-          [ -n "$REPO" ] && break
-        fi
-      done
-      [ -n "$REPO" ] && break
-      [ "$dir" = "$HOME" ] && break
-      dir=$(dirname "$dir")
-    done
+    REPO=$(bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/find-idd-config.sh" repo --configured); rc=$?
+    if [ "$rc" -gt 1 ]; then   # it cannot be told which repository: another one would be checked
+      [ -n "$GATE_ISSUE" ] && gate_out "" "" false "the IDD configuration cannot be read (see stderr)" 2
+      echo "✗ the IDD configuration cannot be read (see above): not checked" >&2; exit 0
+    fi
     # The global layer (#302). Nothing read it before: the walk-up only ever
     # checked `local.json` and the legacy name, so the CHANGELOG's claim that
     # the path was "already on the walk-up route, just recognise one more

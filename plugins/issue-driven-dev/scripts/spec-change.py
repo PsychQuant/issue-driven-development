@@ -1489,7 +1489,8 @@ def cmd_tasks(argv):
 
 def find_config(start):
     """(path, directory that holds its .claude/) of the first IDD configuration walking up from start, or (None, None).
-    The skills' walk-up: below / only, the new file before the legacy one at each level, stop after HOME."""
+    Not scripts/find-idd-config.sh: the entry lies in the issue repository's configuration, so this walk crosses
+    repositories on purpose (#830, config-protocol `spec_archive`). Below / only, the new file before the legacy one at each level, stop after HOME."""
     home = os.path.realpath(os.path.expanduser("~"))
     d = os.path.realpath(start)
     while d != os.path.dirname(d):          # "/" itself is not read

@@ -901,8 +901,7 @@ assert_grep "Step 5b: one issue of legacy fills one row" '只補回一列' "$L_N
 assert_grep "Step 5b: every new entry carries its key" '`key`' "$(printf '%s\n' "$STEP5B" | grep -F '`new` 的每一筆都要有')"
 assert_grep "Step 5b: a bypass writes new entries only for findings without a row" '只為對照表裡還沒有列的 finding' "$(printf '%s\n' "$STEP5B" | grep -F '整批略過時')"
 assert_grep "Step 5b: a refused reason of a new row is corrected in that entry" '那一筆的標題或 `reason`' "$L_REFUSE"
-assert_grep "Step 5b: the fallback takes only what matching left over" '比對完所有讀得到的對照表之後剩下的' "$STEP5B"
-assert_grep "Step 0: the summary keeps the null case apart" '`legacy` 是 `null` 時不開也不貼' "$(grep -F 'TaskCreate(name="triage_followup_issues"' "$SKILL")"
+assert_grep "Step 0: the summary has the failed read" 'read 結束碼不是 0 時一張都不開、也不貼' "$(grep -F 'TaskCreate(name="triage_followup_issues"' "$SKILL")"
 
 # spec-example: verify-followup-ledger / Step 5b stops for an account that cannot write
 L_WRITER=$(printf '%s\n' "$STEP5B" | grep -F '`writer` 不是 `true`')
@@ -911,7 +910,7 @@ assert_grep "Step 5b: an account that cannot write files no follow-up issue and 
 assert_grep "Step 5b: its findings stay in the report" 'finding 留在報告裡' "$L_WRITER"
 assert_grep "Step 5b: the output says so" '的 follow-up 沒有開，留在報告裡' "$L_WRITER"
 require "Step 5b: the rule on writer comes before the matching step" test "$(pos '`writer` 不是 `true`')" -gt 0 -a "$(pos '`writer` 不是 `true`')" -lt "$(pos '**3. 對應。**')"
-assert_grep "Step 5b: a permission that cannot be read is one of the causes of a null legacy" '查不到某一則留言作者的寫入權' "$(printf '%s\n' "$STEP5B" | grep -F -- '- **`legacy` 是 `null`**')"
+assert_grep "Step 5b: a permission that cannot be read is one of the causes of a null legacy" '查不到某一則留言作者的寫入權' "$(printf '%s\n' "$STEP5B" | grep -F -- '- **`read` 的結束碼不是 0**')"
 
 # spec-example: verify-followup-ledger / the lowest-numbered issue takes a finding that belongs to no section
 assert_grep "Step 5b: every verified issue's ledger is read before matching" '每一張被驗證的 issue 的對照表' "$STEP5B"
@@ -925,7 +924,6 @@ require "Step 5b: every ledger is read before matching begins" test "$P_ALL" -gt
 
 # spec-example: verify-followup-ledger / Step 5b states the fallback
 assert_grep "Step 5b: a non-zero exit falls back" '結束碼不是 0' "$STEP5B"
-assert_grep "Step 5b: the fallback comment has no marker" '不帶標記' "$STEP5B"
 assert_grep "Step 5b: a ledger gh-egress refuses" '`gh-egress.sh` 拒絕' "$STEP5B"
 assert_grep "Step 5b: the fallback is reported" '對照表沒有更新' "$STEP5B"
 L_REFUSE=$(printf '%s\n' "$STEP5B" | grep -F '**對照表貼不出去時。**')
@@ -936,9 +934,20 @@ assert_grep "Step 5b: no issue is filed again after a refusal" '不要再開一�
 assert_grep "Step 5b: a ledger that still cannot be posted before anything was filed means nothing is filed" '建立 issue 之前的那一次，這一張 issue 這一輪就不建立' "$L_REFUSE"
 assert_grep "Step 5b: a ledger that cannot be posted after the issues were filed leaves their pending rows" 'pending 列留在上一次貼出的對照表上' "$L_REFUSE"
 refute_grep_re "Step 5b: a refused ledger no longer falls back to an unmarked comment" '不帶標記' "$L_REFUSE"
-L_READ=$(printf '%s\n' "$STEP5B" | grep -F -- '- **`read` 的結束碼不是 0，`legacy` 是一份清單**')
+L_READ=$(printf '%s\n' "$STEP5B" | grep -F -- '- **`read` 的結束碼不是 0**')
+require "Step 5b has one rule for a ledger that cannot be read" test "$(printf '%s\n' "$L_READ" | grep -c .)" -eq 1
+assert_grep "Step 5b: when read fails, no follow-up issue is filed (#768)" '一張 follow-up issue 都不開' "$L_READ"
+assert_grep "Step 5b: ...whatever legacy is" '不論 `legacy` 是一份清單還是 `null`' "$L_READ"
+assert_grep "Step 5b: ...no comment is posted" '不貼留言' "$L_READ"
+assert_grep "Step 5b: ...the findings stay in the report" 'finding 留在報告裡' "$L_READ"
+assert_grep "Step 5b: ...and the run goes on" '不停下' "$L_READ"
+assert_grep "Step 5b: ...and the step is run again for the same report once the ledger is repaired" '對同一份報告重跑' "$L_READ"
+refute_grep "Step 5b: no unmarked comment is posted any more" '另貼一則以' "$STEP5B"
+refute_grep "Step 5b: no issue is filed without a row" '唯一沒有先記下一列就建立 issue 的情況' "$STEP5B"
+assert_grep "Step 5b: the filing step leaves the findings of such an issue alone" '屬於一張 `read` 結束碼不是 0 的 issue 的 finding 不開' "$STEP5B"
+assert_grep "the reference says it too" '一張 follow-up issue 都不開' "$(cat "$PLUGIN/references/followup-ledger.md")"
+assert_grep "ic-r011 4.1 no longer names an unmarked comment" '讀不到時不開 issue、不貼留言' "$(grep -F '| `/idd-verify` | `### Follow-up' "$PLUGIN/references/ic-r011-checkpoint.md")"
 L_APPLY=$(printf '%s\n' "$STEP5B" | grep -F -- '- **`apply` 的結束碼不是 0**')
-assert_grep "Step 5b: when read fails, the findings are compared with legacy first" '先和 `legacy` 比對，對到的不再開' "$L_READ"
 assert_grep "Step 5b: when read fails, apply is not run" '不跑 `apply`' "$L_READ"
 assert_grep "Step 5b: when apply fails, nothing is filed again" '不要再開一次' "$L_APPLY"
 assert_grep "Step 5b: when apply fails, the coordinator does not return to matching or filing" '也不要回第 3 步或第 4 步' "$L_APPLY"
@@ -980,18 +989,11 @@ assert_grep "Step 5b: its row becomes not-filed" '`outcome` 變成 `not-filed`' 
 assert_grep "Step 5b: a round skipped as a whole still writes each finding" '整批略過時，每一筆仍各寫一筆' "$STEP5B"
 assert_grep "Step 5b: one row without an issue goes through the checkpoint once" '同一列只進一次 checkpoint' "$L_NOISSUE"
 assert_grep "Step 0: the task list says that a matched row without an issue is filed too" '對到沒開過的列' "$(grep -F 'TaskCreate(name="triage_followup_issues"' "$SKILL")"
-L_NULL=$(printf '%s\n' "$STEP5B" | grep -F -- '- **`legacy` 是 `null`**')
-assert_grep "Step 5b: when the comments cannot be read, nothing is filed and nothing is posted" '不開任何 follow-up issue，也不貼留言' "$L_NULL"
-refute_grep_re "Step 5b: the branch of a failed read does not say that nothing is posted" '不貼留言' "$L_READ"
+L_NULL=$L_READ
+assert_grep "Step 5b: when the comments cannot be read, nothing is filed and nothing is posted" '一張 follow-up issue 都不開，也不貼留言' "$L_NULL"
 refute_grep_re "Step 5b: the branch of a failed apply does not say that nothing is posted" '不貼留言' "$L_APPLY"
 assert_grep "Step 5b: a matched row without an issue that is not filed again is written to matched, never to new" '不寫進 `new`' "$L_NOISSUE"
 assert_grep "Step 5b: a reason longer than the limit is shortened before it is written" '前 200 個字元' "$STEP5B"
-L_BOTH=$(printf '%s\n' "$STEP5B" | grep -F '另貼一則以 `### Follow-up Findings Filed` 開頭')
-require "Step 5b has one rule for the unmarked comment" test "$(printf '%s\n' "$L_BOTH" | grep -c .)" -eq 1
-assert_grep "Step 5b: the unmarked comment belongs to a failed read alone" '只有 `read` 失敗而 `legacy` 是清單的那一種' "$L_BOTH"
-assert_grep "Step 5b: that comment carries no marker" '不帶標記的留言' "$L_BOTH"
-assert_grep "Step 5b: a failed apply and a null legacy post no such comment" '`apply` 失敗與 `legacy` 是 `null` 時不貼這種留言' "$L_BOTH"
-assert_grep "Step 5b: it is the one case in which an issue is filed without a row" '唯一沒有先記下一列就建立 issue 的情況' "$L_BOTH"
 assert_grep "Step 5b: a failed apply before anything was filed files nothing" '這時還沒有建立任何 issue，這一張 issue 這一輪就不建立' "$L_APPLY"
 assert_grep "Step 5b: a failed apply after the issues were filed leaves their pending rows" 'pending 列已經貼在對照表上' "$L_APPLY"
 
@@ -1072,7 +1074,7 @@ assert_output_grep "reference: a failed first apply files nothing" '第 1 步的
 assert_output_grep "reference: only the row is held" '停下的只有那一列' "$LREF"
 assert_output_grep "reference: what was left out is named" '兩個 session 同時對同一張被驗證的 issue 跑 Step 5b 的互斥' "$LREF"
 assert_output_grep "reference: the marker the helper prints is the one the reference names" "$(python3 "$LEDGER" apply --repo "$REPO" --issue 42 --report-id 7724000001 --decisions "$T/plan-d.json" --out "$T/plan-o.md" --comments "$T/empty.json" --me alice 2>/dev/null | jget 'd["pending"][0]["marker"]' | sed 's/42-F1/<被驗證的 issue 號>-<列編號>/; s/^"//; s/"$//')" "$LREF"
-assert_grep "Step 5b: the warning line is written in all three cases" '三種情況都在 verify 的輸出寫一行' "$STEP5B"
+assert_grep "Step 5b: the warning line is written in both cases" '兩種情況都在 verify 的輸出寫一行' "$STEP5B"
 assert_grep "Step 5b: a row filed later as parked names its outcome" '"outcome": "parked-b"' "$L_NOISSUE"
 assert_grep "Step 5b: where the scratch directory comes from" 'resolve_scratch_dir' "$STEP5B"
 

@@ -33,7 +33,8 @@ When a SHALL-tier filing checkpoint site surfaces tangential discoveries, the sk
 2. Print: "Filing N candidates as P3 follow-ups (per IC_R011 default-flip, v2.72.0+):"
    - List each candidate with its proposed title + 1-line description
 3. Loop `gh-egress.sh create` per candidate (sequential, NOT batched — each issue gets its own audit line). Each title and body goes through the privacy self-review first (Section 1.2); never raw `gh issue create` (#202, #483)
-4. PATCH originating comment with audit-trail block (Section 4 format)
+4. PATCH originating comment with audit-trail block (Section 4 format). Read the comment in the same call and look
+   at the exit status: 讀不到就不寫 (a comment that could not be read is not written; rules/append-vs-modify.md §3, #833)
 ```
 
 ### 1.2 Filing command (literal `gh` invocation)
@@ -177,7 +178,7 @@ Each skill PATCHes its own primary comment to add an audit-trail section after t
 | `/idd-close` | `### Closing Follow-ups Filed` | v2.45.0 | Closing summary comment |
 | `/idd-diagnose` | `### Sister Concerns Filed (mid-diagnose)` | v2.47.0 | Diagnosis comment |
 | `/idd-issue` | `### Linked-Context Siblings Filed` | v2.48.0 | New issue body |
-| `/idd-verify` | `### Follow-up Findings Filed` | v2.72.0 | 被驗證的 issue 上帶標記的對照表留言，第二行是這個標題，每一輪整則重寫（#753）；不編輯 verify report（#392）。對照表讀不到時是不帶標記的獨立 comment |
+| `/idd-verify` | `### Follow-up Findings Filed` | v2.72.0 | 被驗證的 issue 上帶標記的對照表留言，第二行是這個標題，每一輪整則重寫（#753）；不編輯 verify report（#392）。對照表讀不到時不開 issue、不貼留言，finding 留在報告裡（#768） |
 | `/spectra-discuss` | `### Tangential Observations (post-discuss)` | v1.1.0 | Discussion artifact |
 | `/spectra-propose` | `### Tangential Observations (post-propose)` | v1.1.0 | Proposal artifact |
 

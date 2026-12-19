@@ -249,7 +249,7 @@ helper 的 `--issue N` 模式另外做了一件審計模式沒做的事：它用
 按 [config-protocol](../../references/config-protocol.md) 解析 target repo:
 
 - `--repo owner/repo` flag → per-invocation override
-- Walk-up `.claude/issue-driven-dev.local.json`(從 cwd 往上找)
+- Walk-up `.claude/issue-driven-dev.local.json`(`scripts/find-idd-config.sh`:只找 cwd 所在 repo 自己的設定)
 - Path / git predicates 自動匹配
 
 **Group/predicate 行為**:`idd-close` 操作既存 issue,只用 path/git 類 predicate。Group config 會 fall through 到 primary repo。**注意**:關 group 的 primary issue 不會自動關 tracking issues — 各自關閉,或加 `--close-tracked` 一併關閉並在 tracking issues 留 cross-link comment。
