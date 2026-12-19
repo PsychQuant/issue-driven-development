@@ -17,7 +17,7 @@ The four writes below SHALL be dispatched by `scripts/gh-egress.sh` with `--scru
 | `idd-close` Step 3.6 | a residue follow-up issue | `create` | that item is recorded as `Not filed`, never as `Filed` |
 | `idd-all-chain` Step 0.4 | the proceed-anyway audit block in the root issue body | `edit` | one warning line is printed, the chain goes on, and the Phase 4 report lists the audit that was not written |
 
-`idd-all-chain` SHALL NOT write the root issue body when it could not read the current body.
+`idd-all-chain` SHALL NOT write the root issue body when it could not read the current body; it SHALL then print the `proceed-anyway audit not written` line that Phase 4 lists, and go on. Whether the body was read is decided by the exit status of the read, not by the text: an issue with a title and an empty body was read and SHALL get the audit block. The Vagueness audit that `idd-diagnose` Step 3.4 adds to its Diagnosis comment SHALL end with the exit status of the wrapper, after its scratch file is removed.
 
 #### Scenario: The clarify write is refused
 
@@ -39,16 +39,35 @@ The four writes below SHALL be dispatched by `scripts/gh-egress.sh` with `--scru
 | `skills/idd-all-chain/SKILL.md` | `gh issue edit "$ROOT_ISSUE" -R "$GITHUB_REPO" --body "$NEW_BODY"` | `gh-egress.sh" edit …`, and `audit not written` when the body cannot be read |
 | all four | — | `TaskCreate(name="privacy_scrub_gate"` in Step 0 |
 
+##### Example: what the two audit blocks do with a failed read and a failed write
+
+| Block | Read | Wrapper | Exit | Result |
+| --- | --- | --- | --- | --- |
+| `idd-diagnose` Step 3.4 E | the comment | 0 | 0 | the comment keeps its text and gains the audit |
+| `idd-diagnose` Step 3.4 E | the comment | 10 | 10 | stderr names the status; no scratch file is left |
+| `idd-all-chain` Step 0.4 | an empty body | 0 | 0 | the body is the audit block |
+| `idd-all-chain` Step 0.4 | gh fails | not called | 0 | stderr: `proceed-anyway audit not written` |
+| `idd-all-chain` Step 0.4 | an empty body | 11 | 0 | stderr: `proceed-anyway audit not written (gh-egress exit 11)` |
+
+
 <!-- @trace
-source: idd-427-wire-remaining-egress
+source: idd-427-audit-read-and-write-status
 updated: 2026-12-19
 code:
-  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-clarify/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-plan/SKILL.md
+  - plugins/issue-driven-dev/rules/process-attachments.md
+  - plugins/issue-driven-dev/scripts/followup-ledger.py
+  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/references/followup-ledger.md
+  - plugins/issue-driven-dev/scripts/attach-upload.py
   - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/scripts/process-attachments.sh
+  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
 tests:
+  - plugins/issue-driven-dev/scripts/tests/followup-ledger/test.sh
   - plugins/issue-driven-dev/scripts/tests/gh-egress-rollout/test.sh
+  - plugins/issue-driven-dev/scripts/tests/attach-upload/test.sh
+  - plugins/issue-driven-dev/scripts/tests/process-attachments/test.sh
 -->
 
 ---

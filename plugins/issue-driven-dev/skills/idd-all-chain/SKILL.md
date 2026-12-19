@@ -260,9 +260,10 @@ AUDIT_BLOCK=$(cat <<EOF
 EOF
 )
 
-CURRENT_BODY=$(gh issue view "$ROOT_ISSUE" -R "$GITHUB_REPO" --json body -q .body)
-# 讀不到正文就不寫：只剩 audit block 的 NEW_BODY 過得了空 body 防護，會把正文蓋掉（#427）。
-[ -n "$CURRENT_BODY" ] || { echo "⚠ could not read #$ROOT_ISSUE — audit not written" >&2; exit 0; }
+# 讀不到正文就不寫：只剩 audit block 的 NEW_BODY 過得了空 body 防護，會把正文蓋掉（#427）。看 gh 的結束碼，
+# 不看正文是不是空的：只有標題的 issue 正文是空的，照寫。
+CURRENT_BODY=$(gh issue view "$ROOT_ISSUE" -R "$GITHUB_REPO" --json body -q .body) \
+  || { echo "⚠ #$ROOT_ISSUE: proceed-anyway audit not written (the body could not be read) — list it in the Phase 4 report" >&2; exit 0; }
 
 # Insert audit BEFORE first separator if one exists, else prepend with new separator.
 # Avoids `---` accumulation caught in /idd-verify #47 P3 finding 8.

@@ -174,6 +174,44 @@ assert_eq "fixture: the thirteen raw writes and no other line" \
 python3 "$SCAN" --root "$FX/nowhere" >/dev/null 2>&1; assert_eq "a root with no skills directory is a usage error (exit 2)" 2 $?
 python3 "$SCAN" --bogus >/dev/null 2>&1; assert_eq "an unknown argument is a usage error (exit 2)" 2 $?
 
+# ── #427: two blocks, run as written ──
+# spec-example: gh-egress-call-sites / what the two audit blocks do with a failed read and a failed write
+fence_after() { # file, text of a heading: the first bash block below it
+  awk -v h="$2" 'index($0, h) && !on { on = 1; next } on && /^```bash/ { f = 1; next } f && /^```/ { exit } f { print }' "$1"
+}
+RUN="$FX/run"; mkdir -p "$RUN/bin" "$RUN/plugin/scripts"
+cat > "$RUN/plugin/scripts/gh-egress.sh" <<'STUB'
+printf '%s\n' "$*" >> "$RUN/egress.log"; while [ $# -gt 0 ]; do [ "$1" = --body ] && printf '%s' "$2" > "$RUN/sent"; [ "$1" = --body-file ] && cat "$2" > "$RUN/sent"; shift; done
+exit "${EGRESS_RC:-0}"
+STUB
+printf '#!/usr/bin/env bash\n[ "${GH_RC:-0}" = 0 ] || { echo "HTTP 502 (stub)" >&2; exit 1; }\ncat "$RUN/body"\n' > "$RUN/gh.stub"
+install -m 755 "$RUN/gh.stub" "$RUN/bin/gh" || exit 1
+export RUN
+block() { # block file, then VAR=value …: run it as one Bash call
+  local b="$1"; shift; rm -f "$RUN/egress.log" "$RUN/sent"
+  env PATH="$RUN/bin:$PATH" CLAUDE_PLUGIN_ROOT="$RUN/plugin" GITHUB_REPO=o/r SCRUB_LEVEL=warn TMPDIR="$RUN" "$@" bash "$b" > "$RUN/out" 2> "$RUN/err"; BRC=$?
+}
+fence_after "$SK/idd-diagnose/SKILL.md" '#### E. Audit trail PATCH' | sed 's/^COMMENT_ID=<.*/COMMENT_ID=9/' > "$RUN/diag.sh"
+fence_after "$SK/idd-all-chain/SKILL.md" '##### proceed-anyway audit trail PATCH (bash)' > "$RUN/chain.sh"
+printf 'the diagnosis\n' > "$RUN/body"
+block "$RUN/diag.sh"
+assert_eq "idd-diagnose audit: written, exit 0" 0 "$BRC"
+assert_output_grep "idd-diagnose audit: the comment keeps its text" "the diagnosis" "$RUN/sent"
+block "$RUN/diag.sh" EGRESS_RC=10
+assert_eq "idd-diagnose audit: the wrapper's refusal is the block's exit status" 10 "$BRC"
+assert_output_grep "idd-diagnose audit: ...and stderr says so" "10" "$RUN/err"
+assert_eq "idd-diagnose audit: ...and no scratch file is left" "" "$(ls "$RUN" | grep '^idd-diagnose-patch-')"
+: > "$RUN/body"
+block "$RUN/chain.sh" ROOT_ISSUE=5
+assert_output_grep "idd-all-chain audit: an issue with a title only gets the audit block" "diagnosis bypassed" "$RUN/sent"
+block "$RUN/chain.sh" ROOT_ISSUE=5 GH_RC=1
+refute "idd-all-chain audit: a body that could not be read is not overwritten" test -e "$RUN/egress.log"
+assert_output_grep "idd-all-chain audit: ...and the line Phase 4 lists is printed" "proceed-anyway audit not written" "$RUN/err"
+assert_eq "idd-all-chain audit: ...and the chain goes on" 0 "$BRC"
+block "$RUN/chain.sh" ROOT_ISSUE=5 EGRESS_RC=11
+assert_eq "idd-all-chain audit: a refused write does not stop the chain" 0 "$BRC"
+assert_output_grep "idd-all-chain audit: ...and prints the line with the wrapper's status" "gh-egress exit 11" "$RUN/err"
+
 refute_output_grep "idd-verify: the PR-mode master comment is not piped into tail" \
   'master.md" 2>&1 | tail -1' "$SK/idd-verify/SKILL.md"
 

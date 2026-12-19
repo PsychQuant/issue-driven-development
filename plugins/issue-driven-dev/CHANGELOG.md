@@ -318,7 +318,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Plan Mode; `idd-clarify` aborts with the body unchanged (its failure table says what each exit code means);
   `idd-close` records that item as `Not filed`, not as `Filed`; `idd-all-chain` prints one line, goes on, and
   lists the missing audit in its Phase 4 report. `idd-all-chain` no longer writes when it could not read the
-  current body. The four skills list a `privacy_scrub_gate` task in Step 0. Behaviour change: these four writes
+  current body, which it tells by gh's exit status: an issue with a title and no body gets its audit. The Vagueness
+  audit of `idd-diagnose` ends with the wrapper's status instead of that of its cleanup (review of PR #829). The four skills list a `privacy_scrub_gate` task in Step 0. Behaviour change: these four writes
   can now be refused (exit 10 to 15) where they were always sent.
 
 - **`gh-egress.sh` looks for another `python3` when the first one has no Markdown parser (#580).** The mention scan
