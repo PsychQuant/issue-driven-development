@@ -1399,7 +1399,7 @@ gh api repos/$GITHUB_REPO/milestones \
   -f state="open"
 
 # 所有剛建立的 issues 都指派到此 milestone
-for n in $ALL_ISSUE_NUMBERS; do
+for n in $(printf '%s' "$ALL_ISSUE_NUMBERS"); do
   # metadata-only edit (no drafted body) — still routes through the gate for uniform egress (#202)
   bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit $n --repo $GITHUB_REPO --milestone "$MILESTONE_NAME" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}
 done

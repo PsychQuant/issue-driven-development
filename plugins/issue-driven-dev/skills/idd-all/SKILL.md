@@ -50,6 +50,7 @@ allowed-tools:
 | 動作 | 條件 | Undo |
 |---|---|---|
 | 建 issue、留言、改自己的 issue 正文、設 label、baseline tag | 內文過隱私自審；留言與正文經 `gh-egress.sh` 送出（follow-up issue 的建立程序還沒有走它，#483） | 編輯或刪除那一筆 |
+| `idd-verify` 通過後的 verified tag（sub-skill 打的，列在這裡免得要去查） | 在本 skill 下只留在本機，不推（#506） | `git tag -d idd-<N>-verified` |
 | 推這次 run 的 branch（Phase 5） | 不是預設 branch、不帶 `--force` | 刪掉遠端 branch |
 | 開這次 run 的 PR，或續跑時更新它的正文（Phase 5） | `close-stage.py pr-check` 回 `open`，標題與內文過隱私自審 | `gh pr close <N>`；正文的舊版在 GitHub 的編輯紀錄裡 |
 | squash-merge、在預設 branch 推送、`/idd-close`（Phase 5c） | `close-stage.py run` 的閘門全過 | `git revert`、`gh issue reopen` |
@@ -2060,7 +2061,7 @@ elif [ "$PATH_AXIS" = "PR" ]; then
       [ "$?" != 4 ] || { echo "Phase 5: a rest run that has not ended holds this folder, and this session has no token of it — not pushing; end this invocation (no record, no stop, no report)"; exit 4; } ;;
     esac
     # a branch withheld after a security finding stays withheld until a clean, complete verify or the person clears it (#416)
-    HELD=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/keep-commits.sh" --check yes --cwd "$CWD" --issue "$N" --branch "$BRANCH" --repo "$GITHUB_REPO" ${PUBLISH_APPROVED:+--person-approved "$PUBLISH_APPROVED"})
+    HELD=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/keep-commits.sh" --check yes --cwd "$CWD" --issue "$N" --branch "$BRANCH" --repo "$GITHUB_REPO" ${PUBLISH_APPROVED:+--person-approved} ${PUBLISH_APPROVED:+"$PUBLISH_APPROVED"})
     HELD_RC=$?   # #778: only 0 lets the push go on; 3 (withheld) and any other code (an error of the check) stop
     [ "$HELD_RC" = 0 ] || abort "Phase 5: $HELD (keep-commits --check exited $HELD_RC). No PR opened."
     # #778: the branch only — push.followTags or push.recurseSubmodules set in the clone do not add a tag or a submodule.
@@ -2174,7 +2175,7 @@ EOF
     printf '%s' "$PR_TITLE" > "$PG_DIR/title"; printf '%s' "$PR_BODY" > "$PG_DIR/body"
     PG_OUT=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/publish-gate.sh" --cwd "$CWD" --issue "$N" --branch "$BRANCH" --repo "$GITHUB_REPO" \
         --sha "$HEAD_SHA" --title-file "$PG_DIR/title" --body-file "$PG_DIR/body" \
-        ${PUBLISH_APPROVED:+--person-approved "$PUBLISH_APPROVED"} ${PR_SHOWN:+--shown "$PR_SHOWN"} --push yes); PG_RC=$?
+        ${PUBLISH_APPROVED:+--person-approved} ${PUBLISH_APPROVED:+"$PUBLISH_APPROVED"} ${PR_SHOWN:+--shown} ${PR_SHOWN:+"$PR_SHOWN"} --push yes); PG_RC=$?
     rm -rf "$PG_DIR"; printf '%s\n' "$PG_OUT"
     [ "$PG_RC" = 0 ] || abort "Phase 5: the publish gate said no (exit $PG_RC) — nothing was pushed and no PR opened; show its lines to the person (attended) or put them under Stopped: (unattended)"
     PRC_RC=0   # the person agreed to the text pr-check asked about

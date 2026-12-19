@@ -445,6 +445,7 @@ import json, re, sys
 d = json.load(open(sys.argv[1]))
 c = d["comments"]["7"][-1]   # the report with its Codex leg: no gap
 c["body_html"] = re.sub(r"<h3>Process Gaps</h3>.*", "", c["body_html"], flags=re.S).replace("Codex leg not run — cloud session (degraded: Claude-only)", "Codex")
+c["body_html"] = c["body_html"].replace("<h3>Aggregate</h3>", "<p>Round check: cross-model completed; severity 0 / 0 covered</p>\n<h3>Aggregate</h3>")   # #632, #537
 json.dump(d, open(sys.argv[1], "w"))
 PY
 }

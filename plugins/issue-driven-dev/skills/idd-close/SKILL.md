@@ -168,7 +168,7 @@ esac
 HELPER="${CLAUDE_PLUGIN_ROOT}/scripts/check-closed-without-summary.sh"
 [ -f "$HELPER" ] || { echo "✗ 找不到 gate helper：$HELPER —— 中止（找不到 gate 等於沒有 gate）" >&2; exit 1; }
 
-VERDICT=$(bash "$HELPER" --issue "$NUMBER" ${GITHUB_REPO:+--repo "$GITHUB_REPO"}); GATE_RC=$?
+VERDICT=$(bash "$HELPER" --issue "$NUMBER" ${GITHUB_REPO:+--repo} ${GITHUB_REPO:+"$GITHUB_REPO"}); GATE_RC=$?
 if [ "$GATE_RC" -ne 10 ]; then
   echo "✗ /idd-close --retroactive #$NUMBER 中止（rc=$GATE_RC）" >&2
   printf '%s\n' "$VERDICT" | jq -r '"  class=\(.class // "?")  state=\(.state // "?")  comments_complete=\(.comments_complete)\n  \(.error // "")"' >&2
@@ -1111,7 +1111,7 @@ When `RESIDUE_TRIGGER == "true"`, AskUserQuestion per IC_R011 canonical pattern.
 
 ```bash
 # Loop per-item: if residue has multiple distinct items (decided via inline AskUserQuestion for picker)
-for item in $selected_items; do
+for item in $(printf '%s' "$selected_items"); do
   # （#427）經 gh-egress.sh 建立：內文先過 rules/privacy-scrubbing.md 的自審，$SCRUB_LEVEL 與 Step 4 相同，
   # 與這一行放在同一次工具呼叫。被拒或失敗的那一項不是 Filed：audit 記 Not filed，不拿空的 issue 號往下用。
   NEW_ISSUE_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create --repo "$GITHUB_REPO" \

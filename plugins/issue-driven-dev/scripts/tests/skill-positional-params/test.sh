@@ -97,4 +97,15 @@ assert_eq "awk -F'|': \$(5) is the fifth field" " open " "$OUT"
 OUT=$(printf '%s\n' '===abc123===' | awk '{ print substr($(0), 4, length($(0))-6) }')
 assert_eq "awk: substr(\$(0), …) and length(\$(0))" "abc123" "$OUT"
 
+# `for x in $LIST` is one round in zsh, whatever LIST holds: zsh does not split a plain variable into words, and the
+# Bash tool runs the user's shell (#489). A command substitution is split by both.
+P_ROOT="$(cd "$HERE/../../.." && pwd)"
+if LOOPS=$(grep -rnE 'for [A-Za-z_]+ in \$[A-Za-z_]+[[:space:]]*(;|$)' "$P_ROOT/skills" "$P_ROOT/references" "$P_ROOT/rules" --include='*.md'); then LRC=0; else LRC=$?; fi
+assert_eq "the scan for unsplit loops ran (grep exit 1: none found)" 1 "$LRC"
+assert_eq "no skill, reference or rule loops over a plain \$variable" "" "$LOOPS"
+for sh in bash zsh; do
+  command -v "$sh" >/dev/null 2>&1 || continue
+  assert_eq "$sh: the form the skills use goes round once for each word" "<31><47>" \
+    "$("$sh" -c 'L="31 47"; for i in $(printf "%s" "$L"); do printf "<%s>" "$i"; done')"
+done
 print_summary

@@ -17,7 +17,7 @@ def split(lines):
     while i < len(lines):
         start, line = i, lines[i]
         doc = re.search(r"<<'?(\w+)'?\s*$", line)
-        if FUNC.match(line) and not line.rstrip().endswith("}"):
+        if FUNC.match(line) and not re.search(r"\}\s*(#.*)?$", line):   # a comment after `}` once put 30 lines of scenarios into every block (#632)
             while lines[i].rstrip() != "}":
                 i += 1
         elif doc:

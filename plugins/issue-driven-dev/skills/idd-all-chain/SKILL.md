@@ -552,7 +552,7 @@ while [ ${#QUEUE[@]} -gt 0 ]; do
   POST_LEN=$(jq '.spawned | length' "$MANIFEST")
   if [ $POST_LEN -gt $PRE_LEN ]; then
     NEW_SPAWN_INDICES=$(seq $PRE_LEN $((POST_LEN - 1)))
-    for idx in $NEW_SPAWN_INDICES; do
+    for idx in $(printf '%s' "$NEW_SPAWN_INDICES"); do
       SPAWN=$(jq ".spawned[$idx]" "$MANIFEST")
       SPAWN_NUM=$(echo "$SPAWN" | jq -r '.issue_number')
       SAME_FILE=$(echo "$SPAWN" | jq -r '.same_file_as_root')
