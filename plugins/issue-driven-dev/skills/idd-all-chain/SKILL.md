@@ -6,7 +6,7 @@ description: |
   Use when: root issue likely ripples (refactor with sister bugs / spec change with cross-spec impact / multi-layer feature) and you want single PR review.
   Stops at verified — never auto-close, /idd-close per issue still required.
   防止的失敗：root issue 修完就收工，過程中冒出來的 sister bug / follow-up 散成孤兒 issue，沒人記得要一起 review。
-argument-hint: "[#NNN ...] [--bfs] [--review] [--cwd /path/to/clone] e.g. '#28', '#A #B #C --bfs', '#28 --review' (--review opt-in re-opens Foresay confirmation loop at terminal report)"
+argument-hint: "[#NNN ...] [--bfs] [--review] [--accept-no-cross-model] [--cwd /path/to/clone] e.g. '#28', '#A #B #C --bfs', '#28 --review' (--review opt-in re-opens Foresay confirmation loop at terminal report)"
 allowed-tools:
   - Bash(gh:*)
   - Bash(git:*)
@@ -124,6 +124,7 @@ TaskCreate(name="report_and_stop", description="Phase 4: 印 forest tree printou
 Same as `/idd-all`,plus:
 - Required: ≥1 issue number (root) — N=1 single-root (backward compat) or N>1 multi-root forest
 - Optional: `--bfs` flag — select BFS traversal mode (default = DFS)
+- Optional: `--accept-no-cross-model`: go on without the cross-model seat when its quota is used up (#629)
 - Optional: `--cwd /path/to/clone` for cross-repo invocation
 
 ```bash
@@ -133,6 +134,7 @@ abort() { printf 'ABORT: %s\n' "$*" >&2; exit 64; }
 declare -a ROOT_ISSUES=()
 TRAVERSAL="dfs"   # default
 CWD_FLAG=""
+ACCEPT_NO_XM=""   # "" | "--accept-no-cross-model"
 REVIEW_FLAG=""    # "" | "--review" — set by --review flag (v2.65+ #102)
 # #598: a shift loop, not `for ((i=0; i<${#ARGS[@]}; i++))` — zsh arrays start at 1, so an index loop from 0
 # never reads the last argument under zsh (the shell of Claude Code's Bash tool).
@@ -150,11 +152,12 @@ while [ $# -gt 0 ]; do
       # Orchestrator-scope messaging-only effect (per #108 DA3) — does NOT make chain wait. Per MANIFESTO
       # "Human-in-the-loop: IDD 即 Foresay Confirmation Protocol" doctrine.
       REVIEW_FLAG="--review" ;;
+    --accept-no-cross-model) ACCEPT_NO_XM="--accept-no-cross-model" ;;   # #629, #633: passed on to every sub-run
     --cwd=*) CWD_FLAG="${arg#--cwd=}" ;;
     --cwd)   CWD_FLAG="${1:-}"; [ $# -gt 0 ] && shift ;;
   esac
 done
-[ ${#ROOT_ISSUES[@]} -eq 0 ] && abort "Usage: /idd-all-chain #NNN [#MMM ...] [--bfs] [--review] [--cwd /path]"
+[ ${#ROOT_ISSUES[@]} -eq 0 ] && abort "Usage: /idd-all-chain #NNN [#MMM ...] [--bfs] [--review] [--accept-no-cross-model] [--cwd /path]"
 
 # Sort roots ascending for deterministic hash + lowest-root-first slug selection
 IFS=$'\n' ROOT_ISSUES_SORTED=($(sort -n <<<"${ROOT_ISSUES[*]}"))
@@ -312,6 +315,8 @@ done
 unattended 時 `blocked` 的 root 從 `ROOT_ISSUES_SORTED` 剔除（連同它的 N_ROOTS 計數，讓 Step 0.4.5 的上限檢查用剔除後的數量），並把一行記進最終報告的 `## Action items (require human review)`；全部 root 都被剔除時 `exit 0`（一次乾淨的停止，不是錯誤）。
 
 剔除之後、建 cluster branch 之前跑一次 spec preflight（#646；每張 sub-run 不再問）：`bash "${CLAUDE_PLUGIN_ROOT}/scripts/spec-preflight-early.sh" --cwd "$CWD" --repo "$GITHUB_REPO" --interaction unattended`，每個 root 各帶一個 `--issue`。以 3 結束就停下，把它印的那一行告訴使用者，什麼都還沒有建。
+
+再照 `/idd-all` Step 0.66 探測一次跨模型那一席（#629、#633），整條 chain 只在這裡說一次。額度用完而沒帶 `--accept-no-cross-model` 時用 AskUserQuestion 問：照跑（每張都不含那一席，報告照實寫）或先不跑。chain 裡的 sub-run 是無人值守的，自己帶這個旗標，所以 verify 不會因探測停下；沒有跑那一席的 issue 照樣算 verified，cluster PR 的說明寫出是哪幾張，因為合併由人決定。萬一 sub-run 仍以 `Verify stopped:` 結束，它的 phase 不是 verified，照 Phase 2 當成那個 root 沒過，其他 root 繼續。
 
 #### Step 0.4.5: Cap-exceeded fail-fast preflight (v2.71+, #119)
 
@@ -497,7 +502,7 @@ while [ ${#QUEUE[@]} -gt 0 ]; do
   # ${REVIEW_FLAG:+ $REVIEW_FLAG} appends with a leading space ONLY when set,
   # avoiding a stray space when REVIEW_FLAG="" — otherwise args parse fragility.
   export IDD_CHAIN_CURRENT_ROOT_ID="$CURRENT_ROOT"
-  Skill(skill="issue-driven-dev:idd-all", args="#$CURRENT --in-chain --cwd $CWD${REVIEW_FLAG:+ $REVIEW_FLAG}")
+  Skill(skill="issue-driven-dev:idd-all", args="#$CURRENT --in-chain --cwd $CWD${REVIEW_FLAG:+ $REVIEW_FLAG}${ACCEPT_NO_XM:+ $ACCEPT_NO_XM}")
   unset IDD_CHAIN_CURRENT_ROOT_ID
 
   # Determine /idd-all completion state — read latest verify comment phase

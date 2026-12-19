@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`/idd-all-chain` takes `--accept-no-cross-model` and passes it on (#633).** It probes the cross-model seat once,
+  before it makes the cluster branch, and asks once for the whole chain. Change `idd-633-chain-passes-the-flag`.
 - **A used-up Codex quota is known before a verify round is spent (#629).** `verify-round.py probe` makes one short
   request first. An attended run asks; an unattended `/idd-all` says so at the start, goes on without that reviewer,
   opens the pull request and never merges by itself; `--accept-no-cross-model` answers the question in advance. When the
