@@ -450,7 +450,7 @@ tests:
 ---
 ### Requirement: A round's files live in a directory of their own until the round ends
 
-Every file of a verify round SHALL live in one directory that `scripts/verify-round.py new` makes for that round, with a name no other round has, below the user's cache directory and outside the repository under review and the system's temporary directory (which is used only when the cache cannot be written). As its last step, after the report and the follow-up ledger are posted, and also when the round fails or aborts, the skill SHALL delete the directory with `remove`, which SHALL delete only a directory `new` made. A round that was interrupted keeps its directory; `new` SHALL delete directories of rounds in which nothing changed for 14 days. When the directory is gone, the program's commands SHALL exit 4 and say that this is not the same as no findings.
+Every file of a verify round SHALL live in one directory that `scripts/verify-round.py new` makes for that round, with a name no other round has, below the user's cache directory and outside the repository under review and the system's temporary directory (which is used only when the cache cannot be written). As its last step, after the report and the follow-up ledger are posted, and also when the round fails or aborts, the skill SHALL delete the directory with `remove`, which SHALL delete only a directory `new` made. A round that was interrupted, or whose result was refused because the reviewed commit changed, keeps its directory; `new` SHALL delete directories of rounds in which nothing changed for 14 days. When the directory is gone, the program's commands SHALL exit 4 and say that this is not the same as no findings.
 
 #### Scenario: The directory is gone at aggregation
 
@@ -552,7 +552,7 @@ tests:
 ---
 ### Requirement: A submodule that is not checked out is handled, not guessed
 
-When `spec-change.py links` ends in `error` because a submodule is not checked out, `idd-verify` SHALL, for a branch whose commits are trusted, check the submodules out in the clone under review and build the spec context again. For a pull request from outside it SHALL NOT check them out on its own, because that connects to addresses the branch chooses; it SHALL write the Blocking row and name the submodule as the reason. The result is never read as `ok`.
+When `spec-change.py links` ends in `error` because a submodule is not checked out, `idd-verify` SHALL, for a branch whose commits are trusted, check out, in the clone under review, the submodules the reason names and no others, and build the spec context again. For a pull request from outside it SHALL NOT check them out on its own, because that connects to addresses the branch chooses; it SHALL write the Blocking row and name the submodule as the reason. The result is never read as `ok`.
 
 No executable check: whether a branch is trusted is the coordinator's judgement, and what it then does is prose of the skill; the `error` result itself is checked by the Examples of `spec-on-every-issue`.
 

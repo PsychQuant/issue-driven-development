@@ -113,7 +113,7 @@ def newest(path):
 
 
 def cmd_new(a):
-    if a.issue is not None and not re.fullmatch(r"[0-9]+", a.issue):
+    if a.issue and not re.fullmatch(r"[0-9]+", a.issue):
         raise Fail(64, "--issue takes a number")
     made = None
     for root in roots():

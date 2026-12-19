@@ -38,6 +38,7 @@ PY
 new_round; assert_file_absent "new: a round left 15 days ago is removed" "$A"; assert_true "… a directory without the mark is not" "[ -d '$ROOT/idd-verify-7-nomark' ]"
 B="$D"; python3 -c 'import os,sys,time; o=time.time()-15*86400; os.utime(sys.argv[1],(o,o))' "$B"   # its mark is new
 new_round; assert_true "new: a round with a file of this week is kept" "[ -d '$B' ]"
+vr new --issue ""; assert_true "a review without an issue gets one too" "[ -d '$OUT' ]"
 rm -rf "$D"; printf 'x' > "$W/r.md"
 for c in "check --report $W/r.md --repo o/r" "context --issue 7" "sources" "codex-prompt"; do
   # shellcheck disable=SC2086

@@ -540,7 +540,7 @@ tests:
 ---
 ### Requirement: Backups of an edit are kept for seven days
 
-When a run of `/idd-edit` saves a backup, it SHALL first delete the backups in the same directory whose names carry a time more than 7 days ago. It SHALL delete only regular files of this user whose name is one the helper writes (`comment-<id>-<unix time>.md` or `issue-<N>-body-<unix time>.md`, with an optional counter), and SHALL leave everything else, the correction archive included. A file it cannot delete does not stop the edit. The number of days is fixed and is not a setting.
+Every run of `/idd-edit`, whatever its mode, SHALL delete at its start the backups in its backup directory whose names carry a time more than 7 days ago. It SHALL delete only regular files of this user whose name is one the helper writes (`comment-<id>-<unix time>.md` or `issue-<N>-body-<unix time>.md`, with an optional counter), and SHALL leave everything else, the correction archive included. A file it cannot delete does not stop the edit. The number of days is fixed and is not a setting.
 
 #### Scenario: An old backup
 

@@ -2456,6 +2456,7 @@ def run_start_subcmd(argv):
     picks = list(dict.fromkeys(picks))
     _remove_stale_work_dirs()   # every mode, not only --correct, leaves runs holding old text
     scrub = _scrub_tier(repo)
+    _prune_backups()
     run = tempfile.mkdtemp(prefix=RUN_PREFIX)   # mode 0700
     with open(os.path.join(run, "body.md"), "w", encoding="utf-8", newline="") as fh:
         fh.write(state["body_input"])
@@ -2581,7 +2582,6 @@ def _edit_backup(num, text, kind="comment"):
     base = _backup_dir()
     if base is None:
         return None
-    _prune_backups(base)
     stem = f"{'comment-' + num if kind == 'comment' else 'issue-' + num + '-body'}-{int(datetime.datetime.now().timestamp())}"
     for k in range(1, 100):
         path = os.path.join(base, stem + ("" if k == 1 else f"-{k}") + ".md")
@@ -2597,17 +2597,20 @@ def _edit_backup(num, text, kind="comment"):
     return None
 
 
-def _prune_backups(base):
-    """Delete the backups older than BACKUP_DAYS, by the time in their own names. Only files with a name this helper
-    writes, owned by this user; a symbolic link is left. A file that cannot be deleted does not stop the edit."""
+def _prune_backups():
+    """Delete the backups older than BACKUP_DAYS, by the time in their own names; every run does it, whatever its mode.
+    Only files with a name this helper writes, owned by this user; a symbolic link is left. A file that cannot be
+    deleted does not stop the edit."""
     limit = datetime.datetime.now().timestamp() - BACKUP_DAYS * 86400
-    try:
-        names = os.listdir(base)
-    except OSError:
-        return
-    for name in names:
-        m = BACKUP_FILE_RE.fullmatch(name)
-        path = os.path.join(base, name)
+    found = []
+    for base in (BACKUP_DIR_NAME, f"{BACKUP_DIR_NAME}-{os.getuid()}"):
+        base = os.path.join(os.path.realpath(tempfile.gettempdir()), base)
+        try:
+            found += [] if os.path.islink(base) else [os.path.join(base, name) for name in os.listdir(base)]
+        except OSError:
+            continue
+    for path in found:
+        m = BACKUP_FILE_RE.fullmatch(os.path.basename(path))
         try:
             st = os.lstat(path)
             if m and int(m.group(1)) < limit and stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid():

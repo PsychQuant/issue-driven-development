@@ -519,7 +519,7 @@ OLD8=$(python3 -c 'import time; print(int(time.time()) - 8*86400)'); OLD6=$(pyth
 for f in "comment-9-$OLD8.md" "issue-9-body-$OLD8.md" "comment-9-$OLD8-2.md" "comment-9-$OLD6.md" "notes-$OLD8.md" "comment-9-$OLD8.txt"; do echo old > "$BK/$f"; done
 ln -s "$WORK/fix.md" "$BK/comment-10-$OLD8.md"
 mkrec comment-232.json kiki830621 MEMBER "x"
-start a8p comment:232 --append --body-file "$WORK/fix.md" --reason r
+start a8p comment:232 --append --body-file "$WORK/fix.md" --reason r   # the run's start deletes them, whatever its mode
 h a8pp prepare --run "$RUN" --target comment:232
 assert_exit "#378: the edit goes on" 0 "$RC"
 for f in "comment-9-$OLD8.md" "issue-9-body-$OLD8.md" "comment-9-$OLD8-2.md"; do assert_file_absent "#378: $f (8 days) is deleted" "$BK/$f"; done
