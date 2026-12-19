@@ -4,7 +4,8 @@
 # Usage:
 #   check-existing-work.sh [--cwd DIR] [--skip-branches] <owner/repo> <issue-number> [<issue-number>...]
 #   --skip-branches (#547): no git fetch and no remote-tracking branches in DIR (a clone without a remote, opted
-#   into its local branch); the PR lookups run as usual and a top-level "notes" list says the lookup was skipped.
+#   into its local branch; a clone without any remote is not fetched without the flag either, and says so in
+#   "notes", but its own idd/N branches are read, #552); the PR lookups run as usual and a top-level "notes" list says the lookup was skipped.
 #
 # Stdout: JSON
 #   {"repo":..., "truncated":bool, "errors":[...],
@@ -143,7 +144,13 @@ def merged_cut_covers(created):
 
 branches, default = {}, None
 notes = []
-if skip_branches:
+rm = run(["git", "-C", cwd, "remote"])
+# #552: without any remote there is nothing to fetch, and git would read a directory named `origin`. That is an answer,
+# not a failed lookup; only the clone's own idd/N branches can hold earlier work.
+no_remote = not skip_branches and rm.returncode == 0 and not rm.stdout.strip()
+if no_remote:
+    notes.append("--cwd has no remote: no git fetch, no remote-tracking branches read; its own idd/N branches were read")
+elif skip_branches:
     # #547: a clone without a remote (spec_archive.ref=local) has no remote-tracking branches to read
     notes.append("branch lookup skipped (--skip-branches): no git fetch, no remote-tracking branches read in --cwd")
 else:
@@ -173,20 +180,21 @@ if not skip_branches:
 if not skip_branches:
     rv = gh_json(GH_REST + ["repo-view", "--repo", repo, "--json", "defaultBranchRef"], "gh repo view")
     default = ((rv or {}).get("defaultBranchRef") or {}).get("name")
-    if default is None:
+    if default is None and not no_remote:
         h = run(["git", "-C", cwd, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
         if h.returncode == 0 and h.stdout.strip().startswith("origin/"):
             default = h.stdout.strip()[len("origin/"):]
         else:
             default = next((d for d in ("main", "master") if d in branches), None)
-    if default is None:
+    if default is None and not no_remote:
         errors.append("could not determine the default branch")
 
 merged_heads = {p["headRefOid"] for p in merged_prs}
 stale = {b for b, oid in branches.items() if oid in merged_heads}
 
 def unmerged(oid):   # an empty branch, or one merged by rebase or fast-forward, holds no work to continue
-    r = run(["git", "-C", cwd, "rev-list", "--count", oid, "^" + f"refs/remotes/origin/{default}"]) if default in branches else None
+    r = run(["git", "-C", cwd, "rev-list", "--count", oid, "^" + (f"refs/heads/{default}" if no_remote else f"refs/remotes/origin/{default}")]) \
+        if default in branches or no_remote and default else None
     return r is None or r.returncode != 0 or r.stdout.strip() != "0"
 
 

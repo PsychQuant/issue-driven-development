@@ -315,6 +315,17 @@ assert_grep "… notes say the branch lookup was skipped" "branch lookup skipped
 assert_eq "… the open PR is still E1" "['E1']" "$(kinds "$OUT" 61)"
 OUT=$(runin --skip-branches --cwd "$NR" test/repo 61)
 assert_eq "… the flag before --cwd works too" "['E1']" "$(kinds "$OUT" 61)"
+# spectra-scenario: idd-existing-work-lookup / a new issue in a repository without a remote / a clone without a remote
+reset_fx; issue 62 OPEN $ISSUE_T
+OUT=$(runin --cwd "$NR" test/repo 62)
+assert_eq "no remote, no flag, nothing there → clear, not unknown (#552)" "clear|[]" "$(verdict "$OUT" 62)|$(field "$OUT" "d['errors']")"
+assert_grep "… notes say why nothing was fetched" "no remote" "$(field "$OUT" "d.get('notes')")"
+( cd "$NR" && git "${GIT_ENV[@]}" checkout -q -b idd/62-x && git "${GIT_ENV[@]}" commit -q --allow-empty -m w && git "${GIT_ENV[@]}" checkout -q main )
+OUT=$(runin --cwd "$NR" test/repo 62); assert_eq "… an own branch with work of an earlier run → resume" "resume" "$(verdict "$OUT" 62)"
+( cd "$NR" && git "${GIT_ENV[@]}" merge -q idd/62-x )
+OUT=$(runin --cwd "$NR" test/repo 62); assert_eq "… and once it is merged into the local default branch → clear" "clear" "$(verdict "$OUT" 62)"
+reset_fx; issue 61 OPEN $ISSUE_T
+pr open 30 "codex/a" fff $NEWER "" $'Refs #61\n\nbody'
 touch "$FX/fail_pr_open"
 OUT=$(runin --cwd "$NR" --skip-branches test/repo 61)
 assert_grep "no remote, --skip-branches, the open PR list fails → reported" "--state open" "$(field "$OUT" "d['errors']")"

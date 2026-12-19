@@ -460,6 +460,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A repository without a remote no longer leaves an action item on every issue (#552).** The lookup for existing work ran
+  `git fetch origin` there, failed and answered `unknown`, which an unattended run reports each time. It sees that there is
+  no remote, says so, and reads the clone's own `idd/N` branches. Change `idd-552-no-remote-no-fetch`.
+
 - **`idd-implement` no longer picks the newest plan by reading the comments (#510).** Whether the tasks go into the plan comment or
   into a comment of their own depends on the heading of that plan. `spec-change.py plan` prints it (`heading`), from the comment
   it read itself, so a plan by an account without write access cannot decide it. Change `idd-510-plan-heading`.
