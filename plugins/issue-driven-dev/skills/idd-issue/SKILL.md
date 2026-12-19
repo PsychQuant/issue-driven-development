@@ -1428,6 +1428,8 @@ done
 | Telegram chat / Apple Mail / Apple Notes | auto-delegate `/idd-clarify` |
 | `--multi-finding` mode | **SKIP**(per design D3 — 每 finding sub-invocation 跑會 multiply prompt) |
 
+**multi-finding 裡還沒回答的問題怎麼記（#837）**：這個 mode 不跑 `/idd-clarify`，草擬正文時手上有使用者還沒回答的問題，就在那張 issue 的正文末段照 [`/idd-clarify` Step 5a](../idd-clarify/SKILL.md) 的格式寫 `### Clarity Surface` 區塊：表頭照抄、一列一個問句，Status 只寫 `surfaced`。`open`、`pending` 這類其他的值，`/idd-diagnose` Step 0.5 會擋下。沒有這種問題就不寫這個區塊。
+
 **Procedure**:
 
 ```bash

@@ -395,6 +395,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`idd-issue` says how to record an open question in multi-finding mode (#837).** That mode skips `/idd-clarify`,
+  and nothing said what to write instead; a table with the Status `open` was found out only when the diagnosis
+  refused it. The question goes into a `### Clarity Surface` block in the format of `/idd-clarify`, with the Status
+  `surfaced`.
 - **The carve-out branch of `idd-issue` Stage 4.5 writes through no symlink (#825).** Its own `touch` and its fixed
   scratch name `.gitignore.tmp` were outside the checks #447 added to the helper: a dangling `.gitignore` link
   could create a git hook, and a tracked `.gitignore.tmp` link could overwrite one. The branch refuses a symlinked
