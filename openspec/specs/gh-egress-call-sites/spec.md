@@ -59,7 +59,7 @@ tests:
 1. `gh issue create`
 2. `gh issue comment` and `gh pr comment`
 3. `gh issue edit` with `--body`, `-b`, `--body-file` or `-F`
-4. `gh api` on a path that holds `/issues`, with a `body=` field or `--input`
+4. `gh api` on a path that holds `/issues`, with a `body=` field or `--input`. The field counts in every form gh takes: `-f`, `-F`, `--field` or `--raw-field`, then white space or `=` (or, for the two short flags, nothing), with or without quotes
 
 What does not count is also a closed list: `gh issue edit` without a body flag, `gh issue close`, writes to a pull request itself (`gh pr create`, `gh pr edit`, `gh api …/pulls`), text outside a code block, and a comment line inside one. A write that stays raw on purpose SHALL be listed in the script's `ALLOW` table by file and exact text, with its reason; an `ALLOW` entry that matches no line SHALL be reported like a raw write. The script SHALL exit 0 when it has nothing to report, 1 when it reports something, and 2 on a usage error or a file it cannot read. The `gh-egress-rollout` suite SHALL require exit 0 for the shipped files.
 
@@ -84,6 +84,8 @@ What does not count is also a closed list: `gh issue edit` without a body flag, 
 | `gh issue edit 5 -F file.md` | yes |
 | `gh api -X PATCH "/repos/o/r/issues/comments/9" -f body="$B"` | yes |
 | `gh api repos/o/r/issues/5/comments --input payload.json` | yes |
+| `gh api -X PATCH repos/o/r/issues/comments/9 --raw-field='body=x'`, `--field=body=@f`, `"--raw-field=body=$B"`, `-fbody=x` | yes |
+| `gh api repos/o/r/issues/5 --raw-field=title=T` | no |
 | `gh issue create --title T` in a `rules/*.md` block, `gh issue comment 1 --body x` in a `~~~` block below `references/` | yes |
 | `gh issue edit 5 --repo o/r --add-label bug`, `gh issue edit 5 --milestone M --add-assignee me` | no |
 | `gh issue close 5 --reason completed` | no |
@@ -95,24 +97,24 @@ What does not count is also a closed list: `gh issue edit` without a body flag, 
 
 
 <!-- @trace
-source: idd-483-egress-callsite-scan
+source: idd-483-scan-equals-form
 updated: 2026-12-19
 code:
+  - plugins/issue-driven-dev/rules/process-attachments.md
+  - plugins/issue-driven-dev/scripts/attach-upload.py
   - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
   - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
-  - plugins/issue-driven-dev/scripts/egress-callsites.py
-  - plugins/issue-driven-dev/scripts/lib/unattended-state.sh
-  - plugins/issue-driven-dev/rules/privacy-scrubbing.md
-  - plugins/issue-driven-dev/references/external-agent-delegation.md
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/references/unattended-contract.md
   - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/egress-callsites.py
+  - plugins/issue-driven-dev/scripts/followup-ledger.py
+  - plugins/issue-driven-dev/scripts/process-attachments.sh
+  - plugins/issue-driven-dev/references/followup-ledger.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/verify-scratch-paths/test.sh
-  - plugins/issue-driven-dev/scripts/tests/unattended-state/test.sh
+  - plugins/issue-driven-dev/scripts/tests/attach-upload/test.sh
   - plugins/issue-driven-dev/scripts/tests/gh-egress-rollout/test.sh
+  - plugins/issue-driven-dev/scripts/tests/followup-ledger/test.sh
+  - plugins/issue-driven-dev/scripts/tests/process-attachments/test.sh
 -->
 
 ---

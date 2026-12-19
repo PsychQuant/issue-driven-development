@@ -149,6 +149,11 @@ B='```'
   printf 'gh issue edit 5 -F file.md\n'                                                      # 10
   printf 'gh api -X PATCH "/repos/o/r/issues/comments/9" -f body="$B"\n'                     # 11
   printf 'gh api repos/o/r/issues/5/comments --input payload.json\n'                         # 12
+  printf "gh api -X PATCH repos/o/r/issues/comments/9 --raw-field='body=x'\n"               # 13
+  printf 'gh api repos/o/r/issues/5/comments --field=body=@f\n'                             # 14
+  printf 'gh api repos/o/r/issues/5/comments "--raw-field=body=$B"\n'                       # 15
+  printf 'gh api repos/o/r/issues/5/comments -fbody=x\n'                                    # 16
+  printf 'gh api repos/o/r/issues/5 --raw-field=title=T\n'
   printf 'gh issue edit 5 --repo o/r --add-label bug\n'
   printf 'gh issue edit 5 --milestone M --add-assignee me\n'
   printf 'gh issue close 5 --reason completed\n'
@@ -163,8 +168,8 @@ printf '~~~\ngh issue comment 1 --body x\n~~~\n' > "$FX/references/sub/deep.md"
 printf '%s\ngh issue create --title T\n%s\n' "$B" "$B" > "$FX/rules/r.md"
 FOUT="$(python3 "$SCAN" --root "$FX" 2>&1)"; FRC=$?
 assert_eq "fixture: raw writes found → exit 1" 1 "$FRC"
-assert_eq "fixture: the nine raw writes and no other line" \
-  "references/sub/deep.md:2 rules/r.md:2 skills/a/SKILL.md:5 skills/a/SKILL.md:6 skills/a/SKILL.md:7 skills/a/SKILL.md:8 skills/a/SKILL.md:10 skills/a/SKILL.md:11 skills/a/SKILL.md:12" \
+assert_eq "fixture: the thirteen raw writes and no other line" \
+  "references/sub/deep.md:2 rules/r.md:2 skills/a/SKILL.md:5 skills/a/SKILL.md:6 skills/a/SKILL.md:7 skills/a/SKILL.md:8 skills/a/SKILL.md:10 skills/a/SKILL.md:11 skills/a/SKILL.md:12 skills/a/SKILL.md:13 skills/a/SKILL.md:14 skills/a/SKILL.md:15 skills/a/SKILL.md:16" \
   "$(printf '%s\n' "$FOUT" | sed -E 's/^([^:]+:[0-9]+):.*/\1/' | sort -t: -k1,1 -k2,2n | tr '\n' ' ' | sed 's/ $//')"
 python3 "$SCAN" --root "$FX/nowhere" >/dev/null 2>&1; assert_eq "a root with no skills directory is a usage error (exit 2)" 2 $?
 python3 "$SCAN" --bogus >/dev/null 2>&1; assert_eq "an unknown argument is a usage error (exit 2)" 2 $?

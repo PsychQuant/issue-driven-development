@@ -293,7 +293,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the unattended case were left. (1) New `scripts/egress-callsites.py` reads the code blocks of every skill,
   reference and rule and lists each write that carries an issue body or a comment without the wrapper:
   `gh issue create`, `gh issue comment`, `gh pr comment`, `gh issue edit` with a body flag, and `gh api` on an
-  `/issues` path with a `body=` field or `--input`. Edits without a body (labels, assignees, milestone),
+  `/issues` path with a `body=` field, in any form gh takes, or `--input`. Edits without a body (labels, assignees, milestone),
   `gh issue close` and writes to a pull request itself are not counted; a write that stays raw on purpose is
   listed in the script with its reason (one today: the disaster-recovery command of `idd-edit`). The
   `gh-egress-rollout` suite requires the scan to be clean, so a raw write added later fails the suite without a

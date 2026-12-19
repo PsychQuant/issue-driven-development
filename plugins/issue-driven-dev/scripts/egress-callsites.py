@@ -36,7 +36,9 @@ ALLOW = {
 }
 
 BODY_FLAG = re.compile(r"(?<![\w-])(--body-file|--body|-b|-F)(?=[\s=]|$)")
-API_BODY = re.compile(r"(?<![\w-])(-f|-F|--field|--raw-field)\s+['\"]?body=|(?<![\w-])--input(?=[\s=]|$)")
+# `--field body=`, `--field=body=`, `-f body=`, `-fbody=`, each with a quote before the flag or before `body`
+API_BODY = re.compile(r"(?<![\w-])(?:(?:--field|--raw-field)(?:\s+|=)|-[fF](?:\s*|=))['\"]?body="
+                      r"|(?<![\w-])--input(?=[\s=]|$)")
 RULES = (
     ("gh issue create", lambda s: re.search(r"\bgh\s+issue\s+create\b", s)),
     ("gh issue|pr comment", lambda s: re.search(r"\bgh\s+(issue|pr)\s+comment\b", s)),
