@@ -183,7 +183,7 @@ tests:
 ---
 ### Requirement: A body that could not be read is not written back
 
-A step that reads an issue body or a comment, adds a block and writes the whole text back SHALL NOT write when the read failed. The exit status of the read decides, not the text: an empty body was read and SHALL be written, and what a failed read printed SHALL NOT be taken for the body. The step SHALL print one line that says the block was not written, and the run SHALL go on. The four code blocks of the Example below SHALL behave as it says.
+A step that reads an issue body or a comment, adds a block and writes the whole text back SHALL NOT write when the read failed. The exit status of the read decides, not the text: an empty body was read and SHALL be written, and what a failed read printed SHALL NOT be taken for the body. The step SHALL print one line that says the block was not written, and the run SHALL go on. The text SHALL be read in the same call that writes it, not taken from an earlier step: what was written in between would be lost. The four code blocks of the Example below SHALL behave as it says.
 
 #### Scenario: The Diagnosis comment cannot be read back
 
@@ -198,20 +198,21 @@ A step that reads an issue body or a comment, adds a block and writes the whole 
 | `idd-diagnose` Step 3.4 E | an empty comment | 0 | the comment is the audit |
 | `idd-issue` `--parent` handler | gh fails | 1 | nothing is written; stderr names the parent |
 | `idd-issue` `--parent` handler | an empty body | 0 | the body gets the entry of the child |
-| `idd-issue` `--blocked-by` handler, Layer 2 | `ORIGINAL_BODY` is empty | 1 | nothing is written; stderr names `ORIGINAL_BODY` |
+| `idd-issue` `--blocked-by` handler, Layer 2 | gh fails | 0 | nothing is written; stderr names the child; the native dependency is still tried |
+| `idd-issue` `--blocked-by` handler, Layer 2 | the child, edited after it was created | 0 | the edit stays, the blockquote lines come before it |
 | `idd-issue` Step 4.6, after a failed `/idd-clarify` | the body | 0 | the body keeps its text and gains the placeholder |
 | `idd-issue` Step 4.6, after a failed `/idd-clarify` | gh fails | 0 | nothing is written; stderr says so, and Step 4.7 follows |
 
 <!-- @trace
-source: idd-833-read-before-write-back
+source: idd-833-blocked-by-reads-the-child
 updated: 2026-12-20
 code:
-  - plugins/issue-driven-dev/rules/append-vs-modify.md
-  - plugins/issue-driven-dev/references/ic-r011-checkpoint.md
-  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
-  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/lib/attachment_links.py
+  - plugins/issue-driven-dev/scripts/find-idd-config.sh
+  - plugins/issue-driven-dev/scripts/process-attachments.sh
   - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/gh-egress-rollout/test.sh
   - plugins/issue-driven-dev/scripts/tests/blocked-by-handler/test.sh
+  - plugins/issue-driven-dev/scripts/tests/process-attachments/test.sh
+  - plugins/issue-driven-dev/scripts/tests/find-idd-config/test.sh
 -->

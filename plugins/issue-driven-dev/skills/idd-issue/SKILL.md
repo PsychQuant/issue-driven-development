@@ -899,17 +899,19 @@ esac
 # 換行用 $'\n'：雙引號裡的 \n 在 bash 不會變成換行，寫出去的是字面上的兩個字元（#359）。
 # body 裡已經有的 `> Blocked by #M`（整行相同）不再加，重跑不會多出一行。
 # 下面的 $(… | tr ' ' '\n') 只展開 Gate 3 驗過的純數字，沒有東西可以被 glob。
-BLOCKED_BLOCKQUOTE=""
-for M in $(printf '%s' "$BLOCKED_TARGETS" | tr ' ' '\n'); do
-  if printf '%s\n' "$ORIGINAL_BODY" | grep -qxF "> Blocked by #${M}"; then continue; fi
-  BLOCKED_BLOCKQUOTE="${BLOCKED_BLOCKQUOTE}> Blocked by #${M}"$'\n'
-done
-if [[ -n "$BLOCKED_BLOCKQUOTE" ]]; then
-  # ORIGINAL_BODY 是剛建立 child 時送出的正文，跨 Bash 呼叫會遺失；空的就不寫，否則 child 只剩這幾行（#833）。
-  [[ -n "${ORIGINAL_BODY:-}" ]] || { echo "✗ ORIGINAL_BODY 是空的：沒有寫進 #${CHILD_NUM}。從建立時的正文設好再跑這一段" >&2; exit 1; }
-  NEW_CHILD_BODY="${BLOCKED_BLOCKQUOTE}"$'\n'"${ORIGINAL_BODY}"
-  # >&2：wrapper 最後 exec `gh issue edit`，會把 issue URL 印到 stdout（#359）
-  bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$CHILD_NUM" --repo "$GITHUB_REPO" --body "$NEW_CHILD_BODY" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"} >&2
+# 正文在這裡重讀，只在前面接上去：用建立當時的正文整份寫回，會蓋掉之後的編輯（#833）。讀不到就略過這一層並回報。
+if CHILD_BODY=$(gh issue view "$CHILD_NUM" --repo "$GITHUB_REPO" --json body --jq '.body'); then
+  BLOCKED_BLOCKQUOTE=""
+  for M in $(printf '%s' "$BLOCKED_TARGETS" | tr ' ' '\n'); do
+    if printf '%s\n' "$CHILD_BODY" | grep -qxF "> Blocked by #${M}"; then continue; fi
+    BLOCKED_BLOCKQUOTE="${BLOCKED_BLOCKQUOTE}> Blocked by #${M}"$'\n'
+  done
+  if [[ -n "$BLOCKED_BLOCKQUOTE" ]]; then
+    # >&2：wrapper 最後 exec `gh issue edit`，會把 issue URL 印到 stdout（#359）
+    bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$CHILD_NUM" --repo "$GITHUB_REPO" --body "${BLOCKED_BLOCKQUOTE}"$'\n'"${CHILD_BODY}" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"} >&2
+  fi
+else
+  echo "⚠ 讀不到 #${CHILD_NUM} 的正文（原因見上）：沒有寫進 Blocked by 標註，正文沒有動。在報告寫明" >&2
 fi
 
 # Layer 1:GraphQL native dependency(嘗試,失敗不 abort)

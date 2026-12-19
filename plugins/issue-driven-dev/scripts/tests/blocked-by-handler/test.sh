@@ -70,7 +70,7 @@ case "$1 $2:$json" in
   "issue view:body")
     # as gh does on an HTTP error: something on stdout, the reason on stderr, not 0
     [ -z "${STUB_BODY_FAIL:-}" ] || { echo '{"message":"Server Error"}'; echo "HTTP 502 (stub)" >&2; exit 1; }
-    printf '%s\n' "${STUB_PARENT_BODY:-}" ;;
+    if [ "$3" = 100 ]; then printf '%s\n' "${STUB_PARENT_BODY:-}"; else printf '%s\n' "${STUB_CHILD_BODY-$ORIGINAL_BODY}"; fi ;;
   "api graphql:")    echo '{"data":{"addBlockedBy":{"issue":{"number":9}}}}' ;;
 esac
 exit 0
@@ -99,6 +99,7 @@ run() {
     export PATH="$TMP/bin:$PATH" GH_LOG="$TMP/gh.log" EGRESS_DIR="$TMP/egress" CLAUDE_PLUGIN_ROOT="$TMP/plugin"
     GITHUB_REPO=owner/repo SCRUB_LEVEL=none MENTION_ATTESTED="" PARENT_NUM=100
     CHILD_NUM=9 BLOCKED_BY_LIST="" ORIGINAL_BODY="$BODY"
+    export ORIGINAL_BODY
     append_to_task_list() { printf '%s\n%s\n' "$1" "$2"; }   # the skill's own pseudo-function
     for kv in "$@"; do export "$kv"; done
     for f in $snips; do . "$f"; done
@@ -200,9 +201,15 @@ check_parent_empty_body() {   # a parent that has a title only was read: it gets
   run p4 "$1" STUB_PARENT_BODY=
   [ "$(rc p4)" = 0 ] && [ "$(edits)" = 1 ] && grep -qxF -- '- [ ] #9' "$TMP/egress/call-1/body"
 }
-check_child_body_lost() {     # ORIGINAL_BODY did not reach this call (#833): the child keeps its body
-  run lost "$1" BLOCKED_BY_LIST=50 ORIGINAL_BODY=
-  [ "$(rc lost)" = 1 ] && [ "$(edits)" = 0 ] && grep '✗' "$TMP/err.lost" | grep -q 'ORIGINAL_BODY'
+check_child_body_now() {      # somebody edited the child after it was created: the edit stays
+  run now "$1" BLOCKED_BY_LIST=50 "STUB_CHILD_BODY=$(printf '%s\n' '## Problem' 'text' 'added later')"
+  [ "$(rc now)" = 0 ] && [ "$(edits)" = 1 ] &&
+  body_is "$(printf '%s\n' '> Blocked by #50' '' '## Problem' 'text' 'added later')"
+}
+check_child_unreadable() {    # the child cannot be read: no body is written, it is said, and the next layer still runs
+  run unread "$1" BLOCKED_BY_LIST=50 STUB_BODY_FAIL=1
+  [ "$(rc unread)" = 0 ] && [ ! -s "$TMP/out.unread" ] && [ "$(edits)" = 0 ] && [ "$(gql)" = 1 ] &&
+  grep -q 'HTTP 502' "$TMP/err.unread" && grep '⚠' "$TMP/err.unread" | grep -q '#9'
 }
 
 # ── A. SKILL.md's handlers ───────────────────────────────────────────────────
@@ -246,7 +253,8 @@ require "--parent: an entry that is already there → stderr note, stdout empty"
 require "--parent: new entry carries the de-duplicated targets; stdout empty"  check_parent_entry "$NEWP"
 require "--parent: a parent that cannot be read is not written"         check_parent_unreadable "$NEWP"
 require "--parent: a parent with an empty body gets the entry"         check_parent_empty_body "$NEWP"
-require "--blocked-by: without the child's body nothing is written"    check_child_body_lost "$NEW"
+require "--blocked-by: an edit made after the creation stays"          check_child_body_now "$NEW"
+require "--blocked-by: a child that cannot be read is not written, and the run goes on" check_child_unreadable "$NEW"
 
 # ── B. Positive controls: the old handlers fail the same checks ──────────────
 echo "B. the old handlers do not pass"
@@ -292,7 +300,8 @@ refute "old: a missing child node ID still sends mutations"  check_child_lookup 
 refute "old --parent: the idempotent note is on stdout"      check_parent_idempotent "$OLDP"
 refute "old --parent: duplicated targets, URL on stdout"     check_parent_entry "$OLDP"
 refute "old --parent: a parent that cannot be read is overwritten" check_parent_unreadable "$OLDP"
-refute "old: a lost child body is overwritten"                check_child_body_lost "$OLD"
+refute "old: a later edit of the child is overwritten"        check_child_body_now "$OLD"
+refute "old: a child that cannot be read is overwritten"      check_child_unreadable "$OLD"
 refute "old --parent: a URL as the child number is not refused" check_refuses_child "$OLDP" 'https://github.com/owner/repo/issues/9'
 
 # ── C. The guard, and the reference doc ──────────────────────────────────────
