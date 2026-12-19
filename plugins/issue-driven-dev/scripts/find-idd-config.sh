@@ -130,6 +130,17 @@ real_dir() { # dir -> sets REAL to its real path
   REAL=$(cd -- "$1" 2>/dev/null && pwd -P) || stop "$1 cannot be entered"
 }
 
+ceiling() { # dir -> 0 when GIT_CEILING_DIRECTORIES names it: git looks neither in it nor above it
+  local c rest="${GIT_CEILING_DIRECTORIES:-}:"
+  while [ -n "$rest" ]; do
+    c="${rest%%:*}"; rest="${rest#*:}"
+    case "$c" in /*) ;; *) continue ;; esac
+    if [ "${c%/}" = "${1%/}" ]; then return 0; fi
+    if [ -d "$c" ]; then real_dir "$c"; if [ "$REAL" = "$1" ]; then return 0; fi; fi
+  done
+  return 1
+}
+
 repo_top() { # dir -> sets TOP to the top of the git repository dir is in, "" when it is in none
   local d
   if TOP=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null); then real_dir "$TOP"; TOP="$REAL"; return 0; fi
@@ -141,6 +152,7 @@ repo_top() { # dir -> sets TOP to the top of the git repository dir is in, "" wh
     fi
     [ "$d" != "/" ] || return 0
     up "$d"; d="$UP"
+    if ceiling "$d"; then return 0; fi      # git was told not to look there: that is no failure
   done
 }
 

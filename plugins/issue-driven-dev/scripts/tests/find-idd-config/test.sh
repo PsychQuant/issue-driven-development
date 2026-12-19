@@ -145,6 +145,8 @@ conf "$U" '{"github_repo":"outer-owner/outer","submodules":"off"}'
 # a .git that git cannot read: not "in no repository"
 G="$W/ws/broken"; mkdir -p "$G/src"; printf 'gitdir: %s\n' "$W/no-such-dir" > "$G/.git"
 stops "i11 a .git above that git cannot read" "$G/src" "$G holds a .git"
+OUT=$(cd "$G/src" && GIT_CEILING_DIRECTORIES="/nowhere:$G" bash "$SCRIPT" repo 2>/dev/null); RC=$?
+is "i12 ...unless git was told not to look there: in no repository" "0|ws-owner/ws"
 
 echo "── nobody keeps a copy of the walk ──"
 for f in skills/idd-issue/SKILL.md skills/idd-all/SKILL.md skills/idd-clarify/SKILL.md skills/idd-verify/SKILL.md references/config-protocol.md scripts/process-attachments.sh scripts/check-closed-without-summary.sh; do
