@@ -2110,6 +2110,8 @@ elif [ "$PATH_AXIS" = "PR" ]; then
   VERIFY_STATE=$(printf '%s' "$GATE_OUT" | jq -r '.status // "unparseable"')
   # A Rejected finding is a disagreement no person has settled: the close stage stops on it, so the body must not promise a merge
   [ "$VERIFY_STATE" = clean ] && [ "$(printf '%s' "$GATE_OUT" | jq -r '.rejected // 0')" != 0 ] && VERIFY_STATE="clean, with Rejected findings"
+  # … and so is anything else the gate does not call settled: a serious Follow-up, a degraded verify (#481 r7 #19)
+  [ "$VERIFY_STATE" = clean ] && [ "$RUN_REVIEW" = no ] && [ "$(printf '%s' "$GATE_OUT" | jq -r '.settled // false')" != true ] && VERIFY_STATE="clean, with something a person has to settle"
   # #595: with a stop mode, next decides whether this round merges, also when the gate is not clean
   NEXT_OUT=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" next --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --read-only yes 2>/dev/null)
   STOP_MODE_RUN=$(printf '%s' "$NEXT_OUT" | jq -r '.mode // "none"' 2>/dev/null || echo none)
@@ -2387,7 +2389,7 @@ esac
 > - **run-state 有期限，過了就要重新 verify，HEAD 與 merge base 沒變也一樣（#588、#576）**：從最後一輪 verify 算起 24 小時；沒有停止模式的 run 另外不超過建立後 7 天。期限內再跑一次 close stage 不必重新 verify，做法與理由見 [`references/close-stage-rerun.md`](../../references/close-stage-rerun.md)。
 > - **verify 報告格式走樣就停**：gate 只認 `idd-verify` 樣板的寫法（恰好一行判定、Findings 表、覆蓋率行、reviewers 行）。2026-11-10 拿本 repo 80 份既有的 verify 報告（都早於這份樣板）給 gate 讀，76 份是 `unparseable`。照樣板寫的報告才會自動 merge，其他一律停在 verified 由人處理。
 > - **發佈偵測是清單（維護者接受的限制，#392 第 7 輪後）**：清單外的發佈指令（`make ship`、`rsync`、遠端 action、repo 根目錄的 script）偵測不到，merge 就會發佈。會這樣發佈的 repo 帶 `--review`，repo 層級的設定在 #460。
-> - **workflow 以外的發佈管道不偵測**：預設 branch 由 plugin marketplace 直接服務（例如本 repo 的 `.claude-plugin/marketplace.json`）、GitHub Pages 從 branch 部署、Vercel／Netlify 的 Git 整合，merge 就是把改動交給下一個安裝或部署的人。這類 repo 要帶 `--review`，或等 #460 決定怎麼偵測。push 時跑的 workflow 呼叫的 script（不在 `.github/` 下）被這次改動改到，也不偵測。
+> - **workflow 以外的發佈管道不偵測**：預設 branch 由 plugin marketplace 直接服務（例如本 repo 的 `.claude-plugin/marketplace.json`）、GitHub Pages 從 branch 部署、Vercel／Netlify 的 Git 整合，merge 就是把改動交給下一個安裝或部署的人。這類 repo 要帶 `--review`，或等 #460 決定怎麼偵測。push 時跑的 workflow 呼叫的 script，只看 `scripts/`、`bin/`、`tools/`、`.github/` 底下的（改動前後兩份都看），放在別處的不偵測。
 > - **`/idd-all` 仍可被模型自己呼叫**：「`/idd-all #N` 本身就是確認」的前提是人下了這個指令；把 idd-all 限定為只由人呼叫的工作在 #457。模型不帶 issue 呼叫時，開始的是逐張跑每一張可以跑的 open issue 的 rest run（#478）。
 > - **attended 是依 path 推出來的**：`--no-pr`、`pr_policy: never` 的 run 標為 attended。以 `claude -p` 或排程無人值守地跑 attended 模式，就沒有人回答 Plan 核准與 sub-skill 的問題；無人值守時用 PR mode。
 > - **unattended 的 Plan tier 沒有人核准計畫**（2026-11-10 的決定接受的代價）：unattended run 遇到 Plan tier 是跳過 `/idd-plan` 直接實作的，close stage 不再因此停下，實作出來的東西只有 verify 把關。

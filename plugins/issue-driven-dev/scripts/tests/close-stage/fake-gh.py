@@ -5,6 +5,8 @@ Files read (all optional unless the call needs them):
   login                 account name for `gh api user`
   comments.json         the issue's comments as the REST API returns them
   perm                  viewerPermission of the session account
+  default-branch        the repository's default branch (default main)
+  comment-editor.json   GraphQL answer for the last editor of a comment (default: me)
   perm-<login>.json     collaborator permission of <login> (default: admin)
   authors.json          GraphQL issue state/author/editor/userContentEdits/timelineItems (default: OPEN, author me, nothing else)
   pr-people.json        GraphQL PR author/isDraft/reviewDecision/reviews/comments/edits/timeline (default: author me, none)
@@ -89,6 +91,8 @@ if argv[:2] == ["api", "graphql"]:
                    '"reviewDecision":null,"reviews":{"totalCount":0,"nodes":[]},"comments":{"totalCount":0,"nodes":[]},'
                    '"userContentEdits":{"totalCount":0,"nodes":[]},'
                    '"timelineItems":{"totalCount":1,"filteredCount":0,"nodes":[]}}}}}'))); sys.exit(0)
+    if "node(id" in q and "editor" in query:
+        print(read("comment-editor.json", '{"data":{"node":{"editor":{"login":"me"}}}}')); sys.exit(0)
     if "node(id" in q:
         print(read("minimized.json", '{"data":{"node":{"isMinimized":false}}}')); sys.exit(0)
     print(answer(read("authors.json", '{"data":{"repository":{"issue":{"state":"OPEN","author":{"login":"me"},"editor":null,'
@@ -106,7 +110,8 @@ if argv[0] == "api" and argv[1].endswith("/comments"):
     out = subprocess.run(["jq", "-c", jq], input=read("comments.json", "[]"), capture_output=True, text=True)
     sys.stdout.write(out.stdout); sys.exit(out.returncode)
 if argv[:2] == ["repo", "view"]:
-    print(json.dumps({"viewerPermission": read("perm", "ADMIN").strip()})); sys.exit(0)
+    print(json.dumps({"viewerPermission": read("perm", "ADMIN").strip(),
+                      "defaultBranchRef": {"name": read("default-branch", "main").strip()}})); sys.exit(0)
 def status(name, default):   # <name>.json, or <name>.err: what gh prints on stderr with exit 1
     err = read(name + ".err")
     if err is not None:

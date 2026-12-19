@@ -61,7 +61,7 @@ What it reads (idd-verify Step 4 / Step 5a):
   too, any case, after an emoji) is unparseable, and so is a table with a
   Severity column and no Action column.
 - the coverage line `X / Y requirements addressed`: a clean report must have
-  exactly one, with X == Y.
+  exactly one, with X == Y and Y above 0.
 - the reviewers line `X / Y reviewers completed` (r7 #14): a PASS report must
   have exactly one, with Y above 0 and X not above Y; X below Y is reported as
   `process_gaps`.
@@ -89,6 +89,7 @@ import rendered  # noqa: E402  (scripts/lib/rendered.py, shared with close-stage
 
 CLASSES = {"Blocking": "blocking", "In-scope fix": "in_scope", "Follow-up": "follow_up", "Rejected": "rejected",
            "Needs decision": "needs_decision"}
+CLASS_WORDS = {name.lower() for name in CLASSES}   # a person reads `blocking` as Blocking (#481 r7 #20)
 VERDICT_WORD_RE = re.compile(r"^[A-Z]+(?: / [A-Z]+)*$")
 COUNT_RE = re.compile(r"(\d+)\s+(blocking|in-scope fix|follow-up|rejected|needs? decision)\b", re.IGNORECASE)
 REVIEWED_RE = re.compile(r"^Reviewed\s*[:：]\s*(?:([0-9a-fA-F]+)\.\.)?([0-9a-fA-F]+)(?![0-9a-zA-Z])")
@@ -264,7 +265,7 @@ def read_tables(root):
         if CLASS_START_RE.match(lead):
             raise Unparseable(f"'{lead[:60]}' names a finding class outside a findings table")
         for text in rendered.raw_line_texts(run):
-            if "|" in text and any(cell.strip() in CLASSES for cell in text.split("|")):
+            if "|" in text and any(cell.strip().lower() in CLASS_WORDS for cell in text.split("|")):
                 raise Unparseable(f"a findings row stands outside a findings table: {text[:80]}")
     return count, values
 
@@ -364,7 +365,7 @@ def judge(html, expect_sha=None, expect_base=None):
     # Whether the coverage line and the reviewers line are complete, read for every verdict (#595): a stop mode
     # can merge a FAIL round, and that merge passes the same coverage and reviewers checks as a clean one.
     cover = [m for m in (COVERAGE_RE.match(t) for t in all_lines) if m]
-    coverage_complete = len(cover) == 1 and cover[0].group(1) == cover[0].group(2)
+    coverage_complete = len(cover) == 1 and cover[0].group(1) == cover[0].group(2) and int(cover[0].group(2)) > 0
     reviewers_complete = (len(reviewers) == 1 and int(reviewers[0].group(2)) > 0
                           and int(reviewers[0].group(1)) == int(reviewers[0].group(2)))
     extra = {"high_follow_up": high_follow_up, "process_gaps": gaps, "low_in_scope": low_in_scope,
@@ -405,6 +406,8 @@ def judge(html, expect_sha=None, expect_base=None):
         if len(cover) > 1 or cover[0].group(1) != cover[0].group(2):
             shown = ", ".join(f"{m.group(1)} / {m.group(2)}" for m in cover)
             return emit("unparseable", f"the verdict PASS contradicts the coverage line ({shown} requirements addressed)", verdict, counts, extra)
+        if int(cover[0].group(2)) == 0:   # a report that covers no requirement has no coverage to state (#481 r7 #29)
+            return emit("unparseable", "the coverage line says 0 / 0 requirements addressed: the report names no requirement", verdict, counts, extra)
         # ... and how many reviewers completed (r7 #14): the gate does not infer a full ensemble from silence.
         if not reviewers:
             return emit("unparseable", "a PASS report has no reviewers line ('X / Y reviewers completed')", verdict, counts, extra)

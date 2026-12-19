@@ -96,6 +96,12 @@ run_gate "a one-dash GFM divider" short-divider.md not_clean 1 0 1 0
 run_gate "FAIL with no Blocking and no In-scope fix row" fail-no-findings.md unparseable 2
 reason_has "FAIL without findings: reason" "contradict"
 
+# #481: what still read as clean
+run_gate "a pipe row with the class in lower case, outside a table (r7 #20)" raw-row-lowercase.md unparseable 2
+run_gate "a coverage line of 0 / 0 (r7 #29)" coverage-zero.md unparseable 2
+reason_has "0 / 0: reason" "coverage"
+run_gate "a second verdict after a line break inside emphasis (r7 #30)" br-in-emphasis.md unparseable 2
+
 # #676: a finding only a maintainer can settle
 # spec-example: idd-pr-hitl-modes / a Needs decision row in the verify gate
 run_gate "FAIL with a Needs decision row and no Blocking row" needs-decision.md not_clean 1 0 0 1

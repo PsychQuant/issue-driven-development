@@ -1910,6 +1910,9 @@ def wait_for_checks(repo, pr, expect_pr_event, timeout, grace):
         bad = [str(c.get("name")) for c in checks if c.get("bucket") in ("fail", "cancel")]
         if bad:
             raise CIStop(f"guardrail 2 (CI checks) — failed: {', '.join(bad)}", result=f"failed: {', '.join(bad)}")
+        strange = [f"{c.get('name')} ({c.get('bucket')})" for c in checks if c.get("bucket") not in ("pass", "skipping", "pending")]
+        if strange:   # a state this stage does not know is not a pass (#481 r7 #26)
+            raise CIStop(f"guardrail 2 (CI checks) — in a state the close stage does not know: {', '.join(strange)}")
         pending = [str(c.get("name")) for c in checks if c.get("bucket") == "pending"]
         pr_event = any(c.get("event") in ("pull_request", "pull_request_target") for c in checks)
         current = sorted((str(c.get("name")), str(c.get("bucket"))) for c in checks)
@@ -1973,7 +1976,10 @@ def check_merge_queue(repo, branch):
     q = "query($o:String!,$r:String!,$b:String!){repository(owner:$o,name:$r){mergeQueue(branch:$b){id}}}"
     data = gh_json(["api", "graphql", "-f", f"query={q}", "-f", f"o={owner}", "-f", f"r={name}", "-f", f"b={branch}"],
                    "whether the default branch uses a merge queue")
-    if (((data.get("data") or {}).get("repository") or {}).get("mergeQueue")):
+    known = (data.get("data") or {}).get("repository") if isinstance(data, dict) else None
+    if not isinstance(known, dict) or "mergeQueue" not in known:   # no answer is not "no queue" (#481 r7 #25)
+        raise Stop(f"could not tell whether {branch} uses a merge queue (GitHub gave no answer)")
+    if known["mergeQueue"]:
         raise Stop(f"{branch} uses a merge queue; the close stage merges only directly — merge it through the queue by hand")
 
 
@@ -1989,7 +1995,7 @@ def pr_base(cwd, repo, default, sha):
         raise Stop(f"the branch is behind {default} (new commits landed during the run) — the merged tree was never "
                    "reviewed; update the branch and verify again")
     # Both trees: a change can add publishing to a script a push workflow already runs (r6 #13).
-    published = releases_on_push(cwd, tip, default) + releases_on_push(cwd, sha, default)
+    published = list(dict.fromkeys(releases_on_push(cwd, tip, default) + releases_on_push(cwd, sha, default)))
     if published:
         raise Stop(f"a workflow publishes on push to {default} ({', '.join(published)}): merging is a release — run with --review")
     changed_ci = touches_ci(cwd, tip, sha)
@@ -2319,7 +2325,7 @@ def run_direct(st, cwd, repo, n, partial, retry=False):
     base = git(cwd, "rev-parse", f"origin/{default}")
     if git(cwd, "merge-base", base, head) != base:
         raise Stop(f"origin/{default} has commits this clone does not — not pushing (no automatic rebase)")
-    published = releases_on_push(cwd, base, default) + releases_on_push(cwd, head, default)
+    published = list(dict.fromkeys(releases_on_push(cwd, base, default) + releases_on_push(cwd, head, default)))
     if published:
         raise Stop(f"a workflow publishes on push to {default} ({', '.join(published)}): pushing is a release — run with --review")
     check_push_rules(repo, default)
@@ -2509,7 +2515,11 @@ def cmd_run(argv):
         if st.get("path") != st.get("requested_path"):
             raise Stop(f"the run was downgraded from {st.get('requested_path')} to {st.get('path')} "
                        "(ralph-loop missing) — stays at verified; a person decides where the change goes")
-        perm = gh_json(["repo", "view", repo, "--json", "viewerPermission"], "the repo permission").get("viewerPermission")
+        known = gh_json(["repo", "view", repo, "--json", "viewerPermission,defaultBranchRef"], "the repo permission")
+        perm, real = known.get("viewerPermission"), (known.get("defaultBranchRef") or {}).get("name")
+        if real != st.get("default"):   # what a push publishes and where it lands is judged by this name (#481 r7 #33)
+            raise Stop(f"the default branch of {repo} is {real or 'not readable'}, and the run recorded {st.get('default')} — "
+                       "not merging or pushing")
         if perm not in WRITE_PERMS:
             raise Stop(f"this account has {perm or 'no'} permission on {repo}; the close stage runs only where it can write")
         check_origin(cwd, repo)

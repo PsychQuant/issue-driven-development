@@ -11,8 +11,8 @@ import re
 
 import clarity
 import rendered
-from ghread import (Stop, TRUSTED, can_write, connection, entry_count, first_line, gh_json, html_root,
-                    latest_diagnosis, run_cmd, ts)
+from ghread import (Stop, TRUSTED, can_write, comment_editor, connection, entry_count, first_line, gh_json, html_root,
+                    in_window, latest_diagnosis, run_cmd, ts)
 
 SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Reason literals of the structured records an unattended run leaves when it
@@ -31,7 +31,7 @@ def issue_meta(repo, n):
     owner, name = repo.split("/", 1)
     actor = "createdAt actor{login __typename}"
     q = ("query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n)"
-         "{state author{login} editor{login} lastEditedAt userContentEdits(first:100){totalCount nodes{editedAt editor{login}}}"
+         "{state author{login} editor{login} lastEditedAt userContentEdits(first:100){totalCount nodes{editedAt editor{login __typename}}}"
          " timelineItems(last:100,itemTypes:[COMMENT_DELETED_EVENT,LABELED_EVENT,UNLABELED_EVENT,RENAMED_TITLE_EVENT,"
          "CLOSED_EVENT,REOPENED_EVENT]){totalCount filteredCount nodes{__typename"
          " ... on CommentDeletedEvent{createdAt deletedCommentAuthor{login}}"
@@ -106,10 +106,14 @@ def check_others(me, since, comments, meta):
         login = c.get("login") or "an unknown account"
         if login == me or c.get("type") == "Bot":   # bots: installed by a repo admin (also exempt in check_intent)
             continue
-        # The run itself rewrites the dashboard comment, whoever posted it (r6 #39).
-        if ts(c.get("created_at")) < since and "<!-- idd:dashboard -->" in (c.get("body") or ""):
+        posted = in_window(c.get("created_at"), since)
+        edited = c.get("updated_at") is not None and in_window(c.get("updated_at"), since)
+        # The run itself rewrites the dashboard comment, whoever posted it (r6 #39): one that opens with the marker and
+        # was edited last by this account. A teammate's own edit of it is theirs (#481 r7 #35, #40).
+        if edited and not posted and (c.get("body") or "").lstrip("\ufeff \t\r\n").startswith("<!-- idd:dashboard -->") \
+                and comment_editor(c) == me:
             continue
-        if ts(c.get("created_at")) >= since or ts(c.get("updated_at")) >= since:
+        if posted or edited:
             raise Stop(f"{login} commented on the issue (or edited a comment) after the run started — "
                        "intent the run never read; a person reviews and merges this one")
     if meta.get("state") != "OPEN":
@@ -117,11 +121,11 @@ def check_others(me, since, comments, meta):
     edits = connection(meta, "userContentEdits", since, "editedAt", "the issue's edit history")
     for e in edits:
         who = (e.get("editor") or {}).get("login")
-        if who != me and ts(e.get("editedAt")) >= since:
+        if who != me and (e.get("editor") or {}).get("__typename") != "Bot" and in_window(e.get("editedAt"), since):
             raise Stop(f"{who or 'an unknown account'} edited the issue text after the run started — "
                        "a person reviews and merges this one")
     for d in connection(meta, "timelineItems", since, "createdAt", "the issue's timeline"):
-        if ts(d.get("createdAt")) < since:
+        if not in_window(d.get("createdAt"), since):
             continue
         if d.get("__typename") == "CommentDeletedEvent":
             who = (d.get("deletedCommentAuthor") or {}).get("login")

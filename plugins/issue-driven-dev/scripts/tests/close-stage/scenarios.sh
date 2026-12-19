@@ -531,6 +531,29 @@ EOF
 pr_scenario teammate-after; others_comment teammate User 5; run_stage
 stop_case "a teammate's comment after the run started (r4 #48)" "after the run started"
 pr_scenario bot-after; others_comment ci-bot Bot 5; run_stage; merged_case "a bot's comment after the run started"
+# spec-example: idd-pr-hitl-modes / answers the close stage does not take for a yes
+pr_scenario minimized-null; echo '{"data":{"node":null}}' > "$S/gh/minimized.json"; run_stage; stop_case "GitHub answers no node for the report (r7 #25)" "could not tell whether the verify report is hidden"   # #481
+pr_scenario queue-null; echo '{"data":{"repository":null}}' > "$S/gh/mq.json"; run_stage; stop_case "GitHub answers no repository for the merge queue (r7 #25)" "merge queue"
+pr_scenario bucket-unknown; echo '[{"name": "test", "bucket": "stale", "event": "pull_request"}]' > "$S/gh/checks-1.json"; run_stage; stop_case "a check whose state is not known (r7 #26)" "test (stale)"
+pr_scenario default-other; echo trunk > "$S/gh/default-branch"; run_stage; stop_case "the run's default branch is not the repository's (r7 #33)" "the default branch of o/r is trunk"
+pr_scenario comment-notime; others_comment teammate User 5; sed -i.bak 's/"created_at": "[^"]*", "updated_at": "[^"]*", "body": "Please/"created_at": "soon", "updated_at": "soon", "body": "Please/' "$S/gh/comments.json"; run_stage
+stop_case "a comment whose time does not read counts as new (r7 #28)" "after the run started"
+dashboard() { python3 - "$S/gh/comments.json" "$1" <<'EOF'
+import json, sys
+cs = json.load(open(sys.argv[1]))
+cs.insert(1, {"id": 71, "node_id": "IC_71", "html_url": "u71", "user": {"login": "teammate", "type": "User"}, "author_association": "MEMBER",
+              "created_at": "2026-01-01T00:00:00Z", "updated_at": "2099-01-01T00:00:00Z", "body": sys.argv[2], "body_html": "<p>x</p>"})
+json.dump(cs, open(sys.argv[1], "w"))
+EOF
+}
+pr_scenario dashboard-mine; dashboard $'<!-- idd:dashboard -->\n## Status'; run_stage; merged_case "a teammate's dashboard comment this run rewrote"
+pr_scenario dashboard-theirs; dashboard $'<!-- idd:dashboard -->\n## Status'; echo '{"data":{"node":{"editor":{"login":"teammate"}}}}' > "$S/gh/comment-editor.json"; run_stage
+stop_case "a teammate edited their dashboard comment during the run (r7 #40)" "after the run started"
+pr_scenario dashboard-quoted; dashboard $'Please wait.\n<!-- idd:dashboard -->'; run_stage; stop_case "an older comment that only quotes the marker (r7 #35)" "after the run started"
+pr_scenario body-bot; echo '{"data":{"repository":{"issue":{"state":"OPEN","author":{"login":"me"},"editor":{"login":"me"},"userContentEdits":{"totalCount":1,"nodes":[{"editedAt":"2099-01-01T00:00:00Z","editor":{"login":"helper","__typename":"Bot"}}]},"timelineItems":{"totalCount":1,"filteredCount":0,"nodes":[]}}}}}' > "$S/gh/authors.json"
+run_stage; merged_case "a bot edited the issue text during the run, as the spec exempts bots (r7 #22)"
+pr_scenario release-once $'on:\n  push:\n    branches: [main]\njobs:\n  r:\n    steps:\n      - run: npm publish\n'; run_stage
+assert_eq "a publishing workflow is named once (r7 #39)" 1 "$(printf '%s' "$OUT" | field reason | grep -o 'w.yml' | wc -l | tr -d ' ')"
 pr_scenario edited-after; echo '{"data":{"repository":{"issue":{"state":"OPEN","author":{"login":"me"},"editor":{"login":"me"},"userContentEdits":{"totalCount":2,"nodes":[{"editedAt":"2099-01-01T00:00:00Z","editor":{"login":"teammate"}},{"editedAt":"2099-01-01T00:00:01Z","editor":{"login":"me"}}]},"timelineItems":{"totalCount":2,"filteredCount":0,"nodes":[]}}}}}' > "$S/gh/authors.json"
 run_stage; stop_case "the issue text edited by someone else after the run started" "edited the issue text"
 pr_scenario deleted-after; echo '{"data":{"repository":{"issue":{"state":"OPEN","author":{"login":"me"},"editor":null,"userContentEdits":{"nodes":[]},"timelineItems":{"totalCount":5,"filteredCount":1,"nodes":[{"__typename":"CommentDeletedEvent","createdAt":"2099-01-01T00:00:00Z","deletedCommentAuthor":{"login":"stranger"}}]}}}}}' > "$S/gh/authors.json"

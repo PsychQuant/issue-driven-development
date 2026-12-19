@@ -60,6 +60,8 @@ def main():
                 print("  ✗ a scenario died before its summary\n" + out[-800:])
                 continue
             passed += int(m.group(1)); failed += int(m.group(2))
+            if rc and not int(m.group(2)):   # a block that counts no failure and still ends badly did not pass (#481 r7 #38)
+                failed += 1
             if int(m.group(2)) or rc:
                 print(out)
     print(f"\n─── close-stage ({len(blocks)} scenarios, {jobs} jobs) ───\nPASS: {passed}\nFAIL: {failed}")

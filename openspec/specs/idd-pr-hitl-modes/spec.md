@@ -798,7 +798,7 @@ tests:
 ---
 ### Requirement: Verify gate parsing fails closed
 
-The verify gate SHALL read the verify master comment as GitHub renders it (the comment's `body_html`), so that every table a person sees on GitHub is a table the gate reads and nothing GitHub hides is read, and SHALL report exactly one of `clean`, `not_clean`, or `unparseable`, together with the counts of Blocking, In-scope fix, Follow-up and Rejected findings, the count of Follow-up findings of severity CRITICAL, HIGH, P0 or P1, and whether the verify ran degraded (`process_gaps`: the words `process gaps` or `cross-model pass incomplete` anywhere in the visible text, in any case, or a reviewers line that says fewer reviewers completed than were dispatched). Every line of visible text counts — in a paragraph, a list item, a heading, a summary or raw text in a details block — except code blocks. It SHALL report `unparseable` when the verdict line or the classification table cannot be found, when there is more than one verdict-like line outside table cells or the verdict line is inside a quote, list or details block (verdict-like: a line that opens with a bold upper-case word, also after an emoji or inside italics; a line that starts with PASS, PASSED, FAIL, FAILED or CONDITIONAL in upper case; a line that starts with a `Verdict:` label; a heading that holds one of those words), when a line, a heading or a bold label outside the tables starts with a class name (Blocking, In-scope fix, Follow-up, Rejected, Needs decision, plural forms and any case included, also after an emoji), when a table has a `Severity` column and no `Action` column, when a PASS report does not carry exactly one line `X / Y reviewers completed` with Y above zero and X not above Y, when a classification value is not one of Blocking, In-scope fix, Follow-up, Rejected or Needs decision, when the verdict is PASS while the table contains a Blocking finding, when the verdict is FAIL while the table has no Blocking, In-scope fix or Needs decision finding, when a cell naming one of the five classes stands in a table without an `Action` column or a line of text with pipes names one outside any table, when a table header ends in a decorated `Action`, when the verdict line does not state its blocking count, states counts that differ from the tables (findings tables inside a details block count), or omits the rejected count while the tables have a Rejected finding, when a table has an `Action` column that is not its last column, when a PASS report has no coverage line, more than one, or one that says fewer requirements were addressed than exist, and, when the commit to be merged is given, when the report does not carry exactly one top-level `**Reviewed**` line whose head is that full commit and, when a base is given, whose range starts at that base. It SHALL report `clean` only when the verdict is PASS, the tables hold no Blocking finding and every In-scope fix finding has severity LOW, INFO or P3; it SHALL report `not_clean` when the verdict is FAIL or an In-scope fix finding of any other severity remains (decision of 2026-11-10, comment 6761657951: a merge is held by Blocking findings and by In-scope fix findings above LOW, not by LOW ones). The severity of a row is the most severe severity word in its Severity cell, in the order CRITICAL, P0, HIGH, P1, MEDIUM, P2, LOW, P3, INFO; an In-scope fix or Follow-up row whose Severity cell has no such word is `unparseable`. The count of In-scope fix findings that did not hold the merge SHALL be reported as `low_in_scope`. The same verdict words and class names in the middle of a sentence are not read (a named limit: the gate reads where a line starts, not what a sentence means). A Rejected finding, a serious Follow-up finding and a degraded verify do not change the status; the close stage stops on them. `idd-all` SHALL treat `unparseable` exactly like a failed guardrail: no merge, no close, and the reason in the run report.
+The verify gate SHALL read the verify master comment as GitHub renders it (the comment's `body_html`), so that every table a person sees on GitHub is a table the gate reads and nothing GitHub hides is read, and SHALL report exactly one of `clean`, `not_clean`, or `unparseable`, together with the counts of Blocking, In-scope fix, Follow-up and Rejected findings, the count of Follow-up findings of severity CRITICAL, HIGH, P0 or P1, and whether the verify ran degraded (`process_gaps`: the words `process gaps` or `cross-model pass incomplete` anywhere in the visible text, in any case, or a reviewers line that says fewer reviewers completed than were dispatched). Every line of visible text counts — in a paragraph, a list item, a heading, a summary or raw text in a details block — except code blocks; a line break inside an inline element (emphasis, a link) ends a line as any other does. It SHALL report `unparseable` when the verdict line or the classification table cannot be found, when there is more than one verdict-like line outside table cells or the verdict line is inside a quote, list or details block (verdict-like: a line that opens with a bold upper-case word, also after an emoji or inside italics; a line that starts with PASS, PASSED, FAIL, FAILED or CONDITIONAL in upper case; a line that starts with a `Verdict:` label; a heading that holds one of those words), when a line, a heading or a bold label outside the tables starts with a class name (Blocking, In-scope fix, Follow-up, Rejected, Needs decision, plural forms and any case included, also after an emoji), when a table has a `Severity` column and no `Action` column, when a PASS report does not carry exactly one line `X / Y reviewers completed` with Y above zero and X not above Y, when a classification value is not one of Blocking, In-scope fix, Follow-up, Rejected or Needs decision, when the verdict is PASS while the table contains a Blocking finding, when the verdict is FAIL while the table has no Blocking, In-scope fix or Needs decision finding, when a cell naming one of the five classes stands in a table without an `Action` column or a line of text with pipes names one, in any case, outside any table, when a table header ends in a decorated `Action`, when the verdict line does not state its blocking count, states counts that differ from the tables (findings tables inside a details block count), or omits the rejected count while the tables have a Rejected finding, when a table has an `Action` column that is not its last column, when a PASS report has no coverage line, more than one, one that says fewer requirements were addressed than exist, or one that counts no requirement (`0 / 0`), and, when the commit to be merged is given, when the report does not carry exactly one top-level `**Reviewed**` line whose head is that full commit and, when a base is given, whose range starts at that base. It SHALL report `clean` only when the verdict is PASS, the tables hold no Blocking finding and every In-scope fix finding has severity LOW, INFO or P3; it SHALL report `not_clean` when the verdict is FAIL or an In-scope fix finding of any other severity remains (decision of 2026-11-10, comment 6761657951: a merge is held by Blocking findings and by In-scope fix findings above LOW, not by LOW ones). The severity of a row is the most severe severity word in its Severity cell, in the order CRITICAL, P0, HIGH, P1, MEDIUM, P2, LOW, P3, INFO; an In-scope fix or Follow-up row whose Severity cell has no such word is `unparseable`. The count of In-scope fix findings that did not hold the merge SHALL be reported as `low_in_scope`. The same verdict words and class names in the middle of a sentence are not read (a named limit: the gate reads where a line starts, not what a sentence means). A Rejected finding, a serious Follow-up finding and a degraded verify do not change the status; the close stage stops on them. `idd-all` SHALL treat `unparseable` exactly like a failed guardrail: no merge, no close, and the reason in the run report.
 
 #### Scenario: Classification table is missing
 
@@ -875,27 +875,28 @@ The verify gate SHALL read the verify master comment as GitHub renders it (the c
 
 
 <!-- @trace
-source: idd-676-needs-decision
+source: idd-481-no-answer-is-no-yes
 updated: 2026-12-20
 code:
+  - plugins/issue-driven-dev/scripts/lib/ghread.py
+  - plugins/issue-driven-dev/scripts/lib/rendered.py
   - plugins/issue-driven-dev/scripts/verify-gate.py
-  - plugins/issue-driven-dev/scripts/verify-round.py
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/CHANGELOG.md
   - plugins/issue-driven-dev/scripts/close-stage.py
-  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
-  - plugins/issue-driven-dev/scripts/lib/stopmode.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/lib/intent.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/needs-decision-pass.html
-  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/needs-decision-unstated.html
-  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/needs-decision-prose.md
-  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
-  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/needs-decision-pass.md
-  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/needs-decision-prose.html
+  - plugins/issue-driven-dev/scripts/tests/close-stage/fake-gh.py
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/raw-row-lowercase.md
+  - plugins/issue-driven-dev/scripts/tests/merge-and-close-contract/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-stage/run_parallel.py
   - plugins/issue-driven-dev/scripts/tests/verify-gate/test.sh
-  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/needs-decision.md
-  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/needs-decision-unstated.md
-  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/needs-decision.html
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/coverage-zero.md
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/br-in-emphasis.md
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/coverage-zero.html
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/raw-row-lowercase.html
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/br-in-emphasis.html
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
 -->
 
 ---
@@ -2327,5 +2328,56 @@ code:
   - plugins/issue-driven-dev/CHANGELOG.md
   - plugins/issue-driven-dev/scripts/close-stage.py
 tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+-->
+
+---
+### Requirement: A missing or unknown answer does not let a merge through
+
+The close stage and the verify gate SHALL NOT take an answer that is missing, or that they do not know, for one that lets a merge go on. This covers at least the cases of the table below. An event on the issue or the pull request whose time does not read SHALL count as one that happened during the run. A comment by another account that was edited during the run SHALL be taken for the run's own rewrite of the dashboard only when it opens with the dashboard marker and the session account is its last editor. The default branch the run recorded SHALL be the repository's default branch; otherwise the stage stops. A bot's edit of the issue body SHALL NOT stop the stage, like a bot's comment.
+
+#### Scenario: GitHub answers without the field that was asked for
+
+- **GIVEN** a clean report
+- **WHEN** GitHub's answer about whether the report is hidden holds no comment
+- **THEN** the close stage does not merge, and says that it could not tell
+
+##### Example: answers the close stage does not take for a yes
+
+| What it meets | Result |
+| --- | --- |
+| no comment in the answer about a hidden report | stopped |
+| no repository in the answer about a merge queue | stopped |
+| a remote check in a state other than pass, skipping, pending, fail and cancel | stopped, names the check |
+| the recorded default branch is `main`, the repository's is `trunk` | stopped |
+| a teammate's comment whose time does not read | stopped |
+| a teammate's dashboard comment, edited last by the session account | not stopped |
+| a teammate's dashboard comment, edited last by the teammate | stopped |
+| an older comment that only quotes the dashboard marker, edited during the run | stopped |
+| the issue text edited by a bot during the run | not stopped |
+| a publishing workflow in both trees | stopped, names it once |
+
+<!-- @trace
+source: idd-481-no-answer-is-no-yes
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/scripts/lib/ghread.py
+  - plugins/issue-driven-dev/scripts/lib/rendered.py
+  - plugins/issue-driven-dev/scripts/verify-gate.py
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/lib/intent.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/fake-gh.py
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/raw-row-lowercase.md
+  - plugins/issue-driven-dev/scripts/tests/merge-and-close-contract/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-stage/run_parallel.py
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/coverage-zero.md
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/br-in-emphasis.md
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/coverage-zero.html
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/raw-row-lowercase.html
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/br-in-emphasis.html
   - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
 -->

@@ -86,6 +86,13 @@ def ts(value):
         return 0
 
 
+def in_window(value, since):
+    """True when a time GitHub gave is at or after `since`, and when it does not read: an event whose time is unknown
+    counts as one of the run's time, never as an old one (#481 r7 #28)."""
+    at = ts(value)
+    return at == 0 or at >= since
+
+
 # Variables of the caller's environment that no child process of the helpers gets (#667): `git config` takes
 # GIT_CONFIG for the file it reads and writes, so with it set a write meant for one repository (`git -C <repo>
 # config …`, `git --git-dir <repo> config …`) goes to that file instead, and a read reads only that file.
@@ -196,7 +203,17 @@ def comment_hidden(comment):
     q = "query($id:ID!){node(id:$id){... on IssueComment{isMinimized}}}"
     node = (gh_json(["api", "graphql", "-f", f"query={q}", "-f", f"id={comment['node_id']}"],
                     "whether the verify report is hidden").get("data") or {}).get("node") or {}
-    return bool(node.get("isMinimized"))
+    if not isinstance(node.get("isMinimized"), bool):   # no node, or no such field: not a "no" (#481 r7 #25)
+        raise Stop("could not tell whether the verify report is hidden (GitHub gave no answer for it)")
+    return node["isMinimized"]
+
+
+def comment_editor(comment):
+    """The login of the last account that edited a comment of issue_comments, or None when nobody did or GitHub names none."""
+    q = "query($id:ID!){node(id:$id){... on IssueComment{editor{login}}}}"
+    node = (gh_json(["api", "graphql", "-f", f"query={q}", "-f", f"id={comment.get('node_id') or ''}"],
+                    "who edited a comment last").get("data") or {}).get("node") or {}
+    return (node.get("editor") or {}).get("login")
 
 
 def issue_view(repo, n):
@@ -265,7 +282,7 @@ def connection(obj, name, since, field, what):
     still after `since`, older events in the window were not read: stop rather than guess (r5 #2)."""
     conn = obj.get(name) or {}
     nodes = conn.get("nodes") or []
-    if entry_count(conn, name, what) > len(nodes) and (not nodes or min(ts(x.get(field)) for x in nodes) >= since):
+    if entry_count(conn, name, what) > len(nodes) and (not nodes or all(in_window(x.get(field), since) for x in nodes)):
         raise Stop(f"{what} has more entries than one read returns — not merging; a person reviews this one")
     return nodes
 

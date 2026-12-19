@@ -484,6 +484,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Nine places where the close stage or the verify gate took no answer, or an odd one, for a yes (#481).** A GitHub
+  answer without the field asked for, a check in an unknown state, a coverage line of 0 / 0, a findings row in lower
+  case outside a table, a verdict after a line break inside emphasis, a comment whose time does not read, a
+  teammate's edit of a dashboard comment, and a default branch that is not the repository's each stop the merge now.
+  A bot's edit of the issue text no longer stops it, as the spec says. The pull request body promises a merge only
+  for a report the close stage accepts. Change `idd-481-no-answer-is-no-yes`.
 - **Two more forms of a close keyword are found (#484).** Emphasis marks around the keyword (`**fixes** #5`) and a
   `www.github.com` address got past the scan of commits, titles and bodies. And when a run opened no pull request
   because `pr-check` asked first, the close stage now gives that reason instead of only "found 0". Change
