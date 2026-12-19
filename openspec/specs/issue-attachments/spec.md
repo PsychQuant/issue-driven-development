@@ -81,7 +81,7 @@ tests:
 ---
 ### Requirement: attach-upload.py decides before it publishes
 
-`scripts/attach-upload.py --repo R --issue N --scrub-level LEVEL [--release NAME] [--public-policy upload|skip] [--record-file PATH] [--mention-attested LOGINS] [--email-attested ADDRESSES] [--file PATH [--desc TEXT]]...` SHALL be the one place that puts the files of a source on GitHub. It SHALL have exactly these three outcomes, all with exit status 0, and no fourth SHALL be inferred:
+`scripts/attach-upload.py --repo R --issue N --scrub-level LEVEL [--release NAME] [--public-policy upload|skip] [--record-file PATH] [--mention-attested LOGINS] [--email-attested ADDRESSES] [--check] [--file PATH [--desc TEXT]]...` SHALL be the one place that puts the files of a source on GitHub. It SHALL have exactly these three outcomes, all with exit status 0, and no fourth SHALL be inferred:
 
 | outcome | when | what it does | stdout, one line a file |
 | --- | --- | --- | --- |
@@ -97,6 +97,8 @@ Files SHALL NOT be uploaded in exactly these two cases, and no third SHALL be in
 The asset name SHALL hold only ASCII letters, digits, `.`, `_` and `-`: every other byte of the description is folded to `_`, runs are collapsed, and a description that folds to nothing becomes `attachment_<index>`; an extension with no ASCII letter or digit, or none, becomes `bin`. Without `--desc` the name SHALL be `attachment_<index>` too: the file's own name SHALL NOT be published. A name that an asset of the release already has SHALL be changed by a numeric suffix and SHALL NOT be overwritten. The script SHALL NOT pass `--clobber`; when the name was taken between the reading of the list and the upload it SHALL read the list again and take another name, at most five times for one file. When the list of assets cannot be read, the script SHALL upload nothing more, print gh's reason and exit 1.
 
 The list of files that were not uploaded SHALL NOT hold a local path or the original file name. Without `--record-file` it SHALL be added to the body of issue `N` through `scripts/gh-egress.sh`, keeping the rest of the body, and a list from an earlier run SHALL be replaced, not repeated. The values of `--mention-attested` and `--email-attested` SHALL be handed to `scripts/gh-egress.sh` unchanged for that edit. With `--record-file` it SHALL be written to that file and the issue body SHALL NOT be edited. One line on stderr SHALL give the reason, followed by where each file is on the local machine.
+
+With `--check` the script SHALL write nothing, on GitHub or on disk, and SHALL print one line, `plan<TAB>WORD<TAB>REASONS`, with exit status 0. `WORD` SHALL be one of exactly these four: `nothing` (no `--file`; `gh` is not called), `upload` (the same call without `--check` would upload every file), `not-uploaded` (no write access, which nobody can allow), and `ask`. With `ask`, `REASONS` SHALL name, separated by commas, every thing a person can allow and has not allowed yet; `public-repo` is allowed with `--public-policy upload`.
 
 The script SHALL exit 1 when an upload fails or when the list cannot be written to the issue body, and SHALL exit 2, having done nothing, for a wrong call: a missing `--repo`, `--issue` or `--scrub-level`, an issue that is not a number, a repository that is not `OWNER/REPO` or `HOST/OWNER/REPO`, a `--file` that is not a file, a `--desc` without its `--file`, an unknown `--public-policy`, a release name with other characters than letters, digits, `.`, `_` and `-`.
 
@@ -115,6 +117,16 @@ The script SHALL exit 1 when an upload fails or when the list cannot be written 
 - **WHEN** the script is called with `--scrub-level warn --public-policy skip --record-file F` and the repository is public
 - **THEN** nothing is uploaded, `F` holds the list with the words `公開 repo，未上傳`, and the issue body is not edited
 
+##### Example: what --check answers
+
+| `--scrub-level` | `--public-policy` | repository answers | files | WORD | REASONS |
+| --- | --- | --- | --- | --- | --- |
+| `warn` | `skip` | (not asked) | none | `nothing` | empty |
+| `enforce` | `skip` | (not asked) | one | `not-uploaded` | `no-write-access` |
+| `warn` | `skip` | public, or the read fails | one | `ask` | `public-repo` |
+| `light` | `skip` | private | one | `upload` | empty |
+| `warn` | `upload` | (not asked) | one | `upload` | empty |
+
 ##### Example: what attach-upload.py does with the files
 
 | `--scrub-level` | `--public-policy` | repository answers | files | gh calls | stdout | exit |
@@ -130,6 +142,7 @@ The script SHALL exit 1 when an upload fails or when the list cannot be written 
 | `enforce`, the body holds an address | (not given) | (not asked) | one, with `--email-attested` naming the address | issue read, body edit | one `not-uploaded` line; without the flag: exit 1, and the message names the address | 0 |
 | `light` | `skip`, with `--record-file` | private | one | repository read, upload | one `uploaded` line | 0 |
 | `warn` | `skip`, with `--record-file` | public, or the read fails | one | repository read only | one `not-uploaded` line; the file holds the list with `公開 repo，未上傳` | 0 |
+| `warn` | `skip`, no `--record-file` | public | one | repository read, issue read, body edit; no release call | one `not-uploaded` line; the issue body gains the list with `公開 repo，未上傳` | 0 |
 | `warn` | `upload` | (not asked) | one | upload | one `uploaded` line | 0 |
 | `enforce` | `skip`, with `--record-file` | (not asked) | one | none | one `not-uploaded` line; the file holds the list with the no-write-access reason | 0 |
 | `warn`, the upload fails | (not given) | (not asked) | one | upload | empty; stderr names the asset | 1 |
@@ -138,20 +151,17 @@ The script SHALL exit 1 when an upload fails or when the list cannot be written 
 
 
 <!-- @trace
-source: idd-430-upload-never-replaces
-updated: 2026-12-19
+source: idd-415-public-repo-asks-first
+updated: 2026-12-20
 code:
-  - plugins/issue-driven-dev/references/followup-ledger.md
-  - plugins/issue-driven-dev/scripts/attach-upload.py
-  - plugins/issue-driven-dev/scripts/process-attachments.sh
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/scripts/followup-ledger.py
-  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
   - plugins/issue-driven-dev/rules/process-attachments.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - docs/commands.md
+  - plugins/issue-driven-dev/scripts/attach-upload.py
+  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/followup-ledger/test.sh
   - plugins/issue-driven-dev/scripts/tests/attach-upload/test.sh
-  - plugins/issue-driven-dev/scripts/tests/process-attachments/test.sh
+  - plugins/issue-driven-dev/scripts/tests/attachment-retention/test.sh
 -->
 
 ---
@@ -161,7 +171,9 @@ When a skill reads an external source (a Telegram message, a mail, a document) t
 
 The files SHALL be downloaded to a temporary directory of the session, not into the working tree. For Telegram the download SHALL use `mcp__plugin_che-telegram-mcp_telegram-all__download_message_media` with `chat_id`, `message_id` and `output_dir`, one message a call, and the returned `path` SHALL be what is handed on. A tool whose definition is not loaded yet SHALL be loaded before it is taken to be missing. The manual fallback (the user saves the file) SHALL be used only when the call failed, and its prompt SHALL carry the reason the tool returned. A file SHALL NOT be skipped silently.
 
-After the download the files SHALL go to `scripts/attach-upload.py`. `idd-comment` SHALL call it with `--public-policy skip --record-file <file>`: on a private repository the files are uploaded and linked in the comment; on a public repository, or one whose visibility could not be read, they are not uploaded and the comment carries the list of asset name, size and SHA-256 with the words `公開 repo，未上傳`. `idd-comment` SHALL use `--public-policy upload` only when the user said in this conversation that the files are to be uploaded to the public repository. `idd-issue` SHALL call the script without `--public-policy`.
+After the download the files SHALL go to `scripts/attach-upload.py`. `idd-comment` SHALL call it with `--public-policy skip --record-file <file>`: on a private repository the files are uploaded and linked in the comment; on a public repository, or one whose visibility could not be read, they are not uploaded and the comment carries the list of asset name, size and SHA-256 with the words `公開 repo，未上傳`. `idd-issue` SHALL call it with `--public-policy skip` and without `--record-file`: on such a repository the same list goes into the issue body. Both skills SHALL use `--public-policy upload` only when the user said in this conversation that the files are to be uploaded to the public repository.
+
+This holds on a public repository for every file, whoever made it: a file of a third party, the attachment of a mail, and a screenshot the user pasted are treated alike. `idd-issue` SHALL first make the same call with `--check` in an attended run, and when the answer is `ask` it SHALL ask the user once for the whole run, with all files, all repositories and all reasons in that one question; no answer counts as no. When the user already said it in this conversation, it SHALL NOT ask. `idd-comment` SHALL NOT ask: it reports that the files were not uploaded and that the user can have them uploaded. In an unattended run neither skill SHALL ask, upload, or stop the run for it; the report SHALL name the files that were not uploaded.
 
 When a file could not be kept, the comment or issue SHALL name the file and the reason. `idd-comment` Step 0 SHALL list this step as a task.
 
@@ -184,18 +196,22 @@ When a file could not be kept, the comment or issue SHALL name the file and the 
 | `idd-comment`, any type | public, write access | nothing | `--public-policy skip --record-file F` | the list from `F`, with `公開 repo，未上傳` |
 | `idd-comment`, any type | public, write access | upload them | `--public-policy upload` | links to the uploaded assets |
 | `idd-comment`, any type | no write access | nothing | `--public-policy skip --record-file F` | the list from `F`, with the no-write-access reason |
-| `idd-issue` | any, write access | nothing | no `--public-policy` | links to the uploaded assets |
+| `idd-issue` | private, write access | nothing | `--public-policy skip` | links to the uploaded assets |
+| `idd-issue`, attended | public, write access | nothing before; "yes" to the one question | `--check`, then `--public-policy upload` | links to the uploaded assets |
+| `idd-issue`, attended | public, write access | nothing before; "no", or no answer | `--check`, then `--public-policy skip` | the list, with `公開 repo，未上傳` |
+| `idd-issue` | public, write access | upload them | `--public-policy upload`, no question | links to the uploaded assets |
+| `idd-issue`, unattended | public, write access | nothing | `--public-policy skip`, no question | the list, with `公開 repo，未上傳` |
 
 <!-- @trace
-source: idd-415-external-source-attachments
-updated: 2026-12-19
+source: idd-415-public-repo-asks-first
+updated: 2026-12-20
 code:
-  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
-  - docs/commands.md
   - plugins/issue-driven-dev/rules/process-attachments.md
-  - plugins/issue-driven-dev/README.md
   - plugins/issue-driven-dev/CHANGELOG.md
+  - docs/commands.md
+  - plugins/issue-driven-dev/scripts/attach-upload.py
+  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
 tests:
+  - plugins/issue-driven-dev/scripts/tests/attach-upload/test.sh
   - plugins/issue-driven-dev/scripts/tests/attachment-retention/test.sh
 -->

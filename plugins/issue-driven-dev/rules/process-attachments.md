@@ -31,7 +31,7 @@ Repo 自動從 walk-up config 解析(支援 `.claude/.idd/local.json` / `.claude
 
 | Skill | Action | 用 script 哪個 command |
 |-------|--------|-----------------------|
-| `idd-issue` | 來源附帶素材 → 交給 `scripts/attach-upload.py`(有寫入權:上傳 release;沒有寫入權:不碰 release,在 issue body 列檔名、大小、SHA-256,#430)+ 下載到 attachment dir | `download` + `attach-upload.py` |
+| `idd-issue` | 來源附帶素材 → 交給 `scripts/attach-upload.py`(私有 repo:上傳 release;公開 repo:先不上傳,問一次,#415;沒有寫入權:不碰 release,#430。沒上傳的在 issue body 列檔名、大小、SHA-256)+ 下載到 attachment dir | `download` + `attach-upload.py` |
 | `idd-diagnose` | Step 1.5 fetch issue 全部 attachment | `download` |
 | `idd-implement` | Step 1.2 確認 manifest;偵測 diagnose 後新增 | `check` |
 | `idd-verify` | 把 attachment 路徑塞進 reviewer agent prompt | `check` + 用 `attachments/issue-NNN/` 路徑 |
@@ -62,9 +62,18 @@ Telegram 用 `mcp__plugin_che-telegram-mcp_telegram-all__download_message_media`
 
 | Skill | 呼叫方式 | 結果 |
 |-------|----------|------|
-| `idd-issue` Step 4 | 不帶 `--public-policy` | 照 Step 4 的表（有寫入權就上傳） |
+| `idd-issue` Step 4 | `--public-policy skip`，不帶 `--record-file` | 私有 repo：上傳到 attachments release，URL 寫進 issue body。公開 repo（或讀不到是否公開）、或沒有寫入權：不上傳，script 把同一段清單寫進 issue body |
 | `idd-comment` | `--public-policy skip --record-file <暫存檔>` | 私有 repo：上傳到 attachments release，stdout 的 URL 寫進留言。公開 repo（或讀不到是否公開）、或沒有寫入權：不上傳，`--record-file` 裡是一段清單（檔名、大小、SHA-256）與原因（公開 repo 時是「公開 repo，未上傳」），把那一段原樣放進留言 |
-| `idd-comment`，使用者在這次對話明說要上傳到公開 repo | `--public-policy upload` | 有寫入權就上傳 |
+| 兩個 skill，使用者在這次對話明說要上傳到公開 repo（先前已經說了，或是回答下一節的問題） | `--public-policy upload` | 有寫入權就上傳 |
+
+### 公開 repo：先不上傳，問一次
+
+公開上傳收不回來，所以在公開 repo 上（或讀不到是否公開時）每一個附件都先不上傳，不分來源：第三方的檔案、信件附件、使用者自己貼的截圖都照這一條（維護者 2026-12-19 的決定）。
+
+- **使用者在這次對話已經明說要上傳**：不再問，直接帶 `--public-policy upload`。只說「附上」「記下來」不算；要說的是上傳到那個公開 repo。
+- **互動時，`idd-issue`**：先把同一個呼叫加上 `--check` 跑一次（不寫任何東西）。印出 `plan<TAB>ask<TAB>…` 才問，用 AskUserQuestion 把要問的併成一題：哪幾個檔案、哪個 repo、公開之後收不回來；選項是「上傳」與「不上傳，只留清單」。一次執行只問一次：一次建立好幾張 issue 時，先對每個目標 repo 跑 `--check`，再合在一起問。答案決定旗標，接著才做那一次真正的呼叫。沒有回答當成不上傳。
+- **互動時，`idd-comment`**：不問。照上表不上傳、留清單，並在回報寫明使用者可以要求上傳。
+- **無人值守**（`scripts/lib/unattended-state.sh` 的 `is_unattended`，或 UNATTENDED MODE 指示）：不問、不上傳、不停下。清單留在 issue，報告寫明哪些檔案沒有上傳。
 
 檔案只在 session 暫存裡：私有 repo 的上傳要在同一個 session 做完。
 

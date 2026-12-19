@@ -6,7 +6,7 @@ usage:
                    [--release NAME] [--public-policy upload|skip]
                    [--record-file PATH] [--mention-attested LOGINS]
                    [--email-attested ADDRESSES]
-                   [--file PATH [--desc TEXT]]...
+                   [--check] [--file PATH [--desc TEXT]]...
 
 Each --file is one attachment; the --desc after it is the short description that goes into the asset name
 (`issue_<N>_<desc>.<ext>`, ASCII only, #286). Without --desc the name is `issue_<N>_attachment_<index>.<ext>`:
@@ -32,7 +32,16 @@ Files are not uploaded in exactly these two cases:
   2. public repository --public-policy skip was given and the repository is not known to be private (it is
                        public, or it could not be read). Read over REST (`gh-rest.sh repo-view`).
 
-Exit 0: one of the three outcomes above. Exit 1: an upload failed, or the list could not be written to the
+--check answers what the same call without it would do, writes nothing, and prints one line,
+`plan<TAB>WORD<TAB>REASONS`. WORD is one of these four and no other:
+  nothing        no --file was given; gh is not called
+  upload         every file would be uploaded
+  not-uploaded   no write access: there is nothing a person could allow
+  ask            REASONS (separated by commas) are what a person can allow; while nobody does, nothing is uploaded.
+                   public-repo   allowed with --public-policy upload
+The caller asks once about all of them and then makes one call without --check (rules/process-attachments.md).
+
+Exit 0: one of the three outcomes above, or an answer of --check. Exit 1: an upload failed, or the list could not be written to the
 issue body (then nothing says where the files went, so this is a failure). Exit 2: a wrong call; nothing was done.
 """
 import hashlib
@@ -65,6 +74,10 @@ class Usage(Exception):
 def parse(argv):
     opts, files, i = {}, [], 0
     while i < len(argv):
+        if argv[i] == "--check":
+            opts["--check"] = True
+            i += 1
+            continue
         key, eq, val = argv[i].partition("=")   # `--flag value` or `--flag=value`
         if key not in VALUE_FLAGS + ("--file", "--desc"):
             raise Usage(f"unknown argument {key!r}")
@@ -191,6 +204,15 @@ def upload(opts, files):
     return 0
 
 
+def blockers(opts):
+    """Why the files may not be uploaded, the reasons of the docstring in their order. Empty: upload."""
+    if opts["--scrub-level"] not in ("warn", "light"):
+        return ["no-write-access"]
+    if opts["--public-policy"] == "skip" and not is_private(opts["--repo"]):
+        return ["public-repo"]
+    return []
+
+
 def block(files, reason):
     rows = "\n".join(f"| `{f['name']}` | {f['size']} | `{f['sha']}` |" for f in files)
     return (f"{MARK_OPEN}\n### Attachments not uploaded（未上傳的附件）\n\n{REASONS[reason]}\n\n"
@@ -239,20 +261,23 @@ def main(argv):
         print(f"attach-upload: {exc}. Nothing was done.\n"
               "usage: attach-upload.py --repo OWNER/REPO --issue N --scrub-level LEVEL [--release NAME] "
               "[--public-policy upload|skip] [--record-file PATH] [--mention-attested LOGINS] "
-              "[--email-attested ADDRESSES] [--file PATH [--desc TEXT]]...", file=sys.stderr)
+              "[--email-attested ADDRESSES] [--check] [--file PATH [--desc TEXT]]...", file=sys.stderr)
         return 2
+    if opts.get("--check"):
+        why = blockers(opts) if files else []
+        word = ("nothing" if not files else "upload" if not why
+                else "not-uploaded" if why == ["no-write-access"] else "ask")
+        print(f"plan\t{word}\t{','.join(why)}")
+        return 0
     if not files:
         print("ℹ no attachment: nothing to upload, gh was not called", file=sys.stderr)
         return 0
     describe(files, opts["--issue"])
 
-    reason = None
-    if opts["--scrub-level"] not in ("warn", "light"):
-        reason = "no-write-access"
-    elif opts["--public-policy"] == "skip" and not is_private(opts["--repo"]):
-        reason = "public-repo"
-    if reason is None:
+    why = blockers(opts)
+    if not why:
         return upload(opts, files)
+    reason = why[0]
 
     text = block(files, reason)
     if opts.get("--record-file"):

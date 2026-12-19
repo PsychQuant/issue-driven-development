@@ -160,6 +160,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **On a public repository `/idd-issue` no longer uploads attachments before you say so (#415).** `/idd-comment`
+  already kept files of an external source off a public repository; `/idd-issue` uploaded everything it was given. Both
+  now follow one rule, for every file including your own screenshots: nothing is uploaded, and the issue lists asset
+  name, size and SHA-256 with「公開 repo，未上傳」. An attended run asks once; if you already said "upload them", it
+  uploads without asking; an unattended run neither asks nor stops. `scripts/attach-upload.py --check` answers what a
+  call would do without writing anything.
+
 - **A stored CI pass is accepted only by the run whose check produced it, and only through real directories
   (#659).** The close stage accepted any stored pass for the commit and command that ended after the run began. A
   check that an earlier run had started, still going when a new run began, would have been accepted by the new run.

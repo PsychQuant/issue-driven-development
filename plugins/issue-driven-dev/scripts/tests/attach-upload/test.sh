@@ -231,6 +231,34 @@ fresh; run --repo up/stream --issue 7 --scrub-level enforce --public-policy skip
 assert_grep "f10 no write access with a record file: the reason is the access" "no write access" "$(cat "$GH_STATE/block.md" 2>/dev/null)"
 assert_eq   "f11 ...and gh is not called at all" "" "$(cat "$GH_LOG")"
 
+echo "── (k) --check: what a call would do, with nothing written (#415) ──"
+# spec-example: issue-attachments / what --check answers
+check() { run --check "$@"; }
+wrote() { grep -cE '^release (create|upload)|PATCH|POST' "$GH_LOG" || true; }
+fresh; check --repo o/r --issue 7 --scrub-level warn --public-policy skip
+assert_eq "k1 no file" "0|plan${TAB}nothing${TAB}" "$RC|$(cat "$OUT")"
+assert_eq "k2 ...gh is not called" "" "$(cat "$GH_LOG")"
+fresh; check --repo up/stream --issue 7 --scrub-level enforce --public-policy skip --file "$SRC/shot one.png"
+assert_eq "k3 no write access: there is nothing to ask" "0|plan${TAB}not-uploaded${TAB}no-write-access" "$RC|$(cat "$OUT")"
+for priv in false fail; do
+  fresh; export GH_PRIVATE=$priv; check --repo o/r --issue 7 --scrub-level warn --public-policy skip --file "$SRC/shot one.png" --desc shot
+  assert_eq "k4 private=$priv: ask about the public repository" "0|plan${TAB}ask${TAB}public-repo" "$RC|$(cat "$OUT")"
+  assert_eq "k5 private=$priv: nothing is written" "0" "$(wrote)"
+done
+fresh; export GH_PRIVATE=true; : > "$GH_STATE/release"; check --repo o/r --issue 7 --scrub-level light --public-policy skip --file "$SRC/shot one.png"
+assert_eq "k6 private, release present: would upload" "0|plan${TAB}upload${TAB}" "$RC|$(cat "$OUT")"
+assert_eq "k7 ...and nothing is written" "0" "$(wrote)"
+fresh; export GH_PRIVATE=false; : > "$GH_STATE/release"; check --repo o/r --issue 7 --scrub-level warn --public-policy upload --file "$SRC/shot one.png"
+assert_eq "k8 the person already said upload: nothing left to ask" "0|plan${TAB}upload${TAB}" "$RC|$(cat "$OUT")"
+fresh; check --repo o/r --issue 7 --scrub-level warn --file "$SRC/missing.png"
+assert_exit "k9 a wrong call is still exit 2" 2 "$RC"
+# idd-issue on a public repository: no --record-file, so the list goes into the issue body
+fresh; export GH_PRIVATE=false; run --repo o/r --issue 7 --scrub-level warn --public-policy skip --file "$SRC/shot one.png" --desc shot
+assert_exit "k10 public, skip, no record file: exit 0" 0 "$RC"
+assert_eq   "k11 ...no release call" "0" "$(release_calls)"
+assert_grep "k12 ...the issue body gains the list with its reason" "公開 repo，未上傳" "$(patched_body)"
+assert_grep "k13 ...and keeps what it had" "second paragraph" "$(patched_body)"
+
 echo "── (g) wrong calls: exit 2 before anything is done ──"
 fresh; run --repo o/r --issue 7 --scrub-level warn --file "$SRC/missing.png"
 assert_exit "g1 a file that is not there: exit 2" 2 "$RC"
