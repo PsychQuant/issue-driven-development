@@ -13,7 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   directory, the run no longer stops to have a person run `spectra init`. `spec-change.py init` runs `spectra init
   --tools claude` and commits what it made on the branch of the issue, so it is reviewed and merged with the pull
   request. `CLAUDE.md` and `.gitignore` keep their text, `.claude/settings.json` is put back as it was, and skill
-  files that are there already are not overwritten. An owner who wants no specs sets `"spec": "none"` (#626).
+  files that are there already are not overwritten. An owner who wants no specs sets `"spec": "none"` (#626). When
+  the commit is refused, the next preflight does not read the directory as ready, and `init` makes the missing
+  commit.
 - **An owner can say once that a repository keeps no specs (#626).** The IDD configuration takes `"spec": "none"`.
   The spec preflight then answers the new status `declined` (exit 0) instead of sending every issue to set up a
   spec directory, and the issue declares `**Spec**: declined by the repository owner`, which the plan line,
@@ -419,11 +421,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Trace blocks no longer carry unrelated file names into the specs (#678).** Spectra writes the modified and
   untracked files of the working tree into the `@trace` comment of each requirement it archives; in one private
   repository that put about 75 unrelated paths, private mail among them, into the specs and on the remote.
-  `archive-settle` keeps only the files that the issue's commits changed and prints the paths it took out.
+  `archive-settle` keeps only the files that the issue's commits changed and prints the paths it took out. Only
+  commits that are not on the default branch count, so an old commit of a separate code repository with the same
+  number is not taken for this issue.
 - **A capability that loses its last requirement is removed with the archive (#664).** `spectra archive` left a
   main spec with a Purpose and nothing else, and the contract did not say what to do with it. `archive-settle`
   deletes the file, and its directory when that is empty, names it in `removed`, and the deletion goes into the
-  archive commit.
+  archive commit. When it was the only one, a `.gitkeep` keeps the directory, so that the link check passes.
 - **A rename that Spectra does not apply is reported (#617).** With the names in backticks, or `TO:` as an item of
   its own, the change validates and the archive renames nothing. `delta-check` lists such a rename with the form to
   write, and also any operation that `spectra validate` says is declared and not applied; `archive-settle` checks
@@ -433,7 +437,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Requirements into a main spec; any other `##` section of the delta, such as a fixture shared by the Examples,
   vanished without a message. `spec-change.py delta-check` names such a section while the change is still open, and
   the wrapper moves it and goes on; `spec-change.py archive-settle` compares the main specs with the delta after
-  the archive and holds the commit when something is missing.
+  the archive and holds the commit when something is missing. The comparison is of the text, so a `MODIFIED`
+  requirement that kept its old text, or a section that kept only its heading, is found as well. A capability that
+  has a main spec keeps its old Purpose, which `delta-check` says.
 - **A run with `--cwd` checks the change in its own clone (#513).** The Skill tool runs in the session's directory,
   so `spectra-verify` looked for the change there, found none, and the first step of the close-out came to nothing
   without a word. When the run works in another clone, the contract now follows the text of Spectra's skills in
@@ -443,7 +449,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   command and not the skills, and the contract named skills that could not be called. The wrapper then follows the
   same text from `spectra instructions --skill <propose|apply|verify>` (names without the prefix) and says so in
   Implementation Complete. The preflight checks that the three texts can be printed; when one cannot, it answers
-  `install-spectra` with a message that begins `update Spectra:`.
+  `install-spectra` with a message that begins `update Spectra:`. A text for `discuss` that cannot be read is no
+  stop either: the Strategy of the Diagnosis goes to propose.
 - **A repository without a spec directory no longer stops an issue that needs no spec (#544).** The spec preflight
   answered `init-openspec` before anyone asked whether the issue changes behaviour, so a manuscript repository had
   to set up Spectra to have one sentence corrected. The wrapper now asks that question first, for `init-openspec`
@@ -458,7 +465,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `spectra-scenario: <capability> / <Scenario>`, plus ` / <Example>` for an Example; `links` knew only
   `spec-example:`, so a repository that follows Spectra got a batch of untrue Blocking rows in every verify round.
   Either marker now settles an Example, and a requirement without an Example is settled by a marker for one of its
-  Scenarios. A check is reported as lacking only when neither is found.
+  Scenarios. A check is reported as lacking only when neither is found. The marker has to name the Scenario that
+  the Example stands under.
 - **`process-attachments.sh` finds images the web page wrote until 2023, and host names in any letter case (#831).**
   `https://github.com/OWNER/REPO/assets/N/ID` was read as "no attachments". `check` sorted its two lists in different
   orders, so under some locales it called a file that was just downloaded new.
