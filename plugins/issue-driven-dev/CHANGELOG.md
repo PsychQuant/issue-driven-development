@@ -309,10 +309,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so in a repository whose build needs one the first build in `.claude/worktrees/idd-<N>/` failed with "doesn't
   exist". `create` now fills every submodule that has no content, in a new worktree and in one that is already there,
   and leaves the others alone. When a submodule cannot be fetched it exits 6, prints no path, and takes back the
-  worktree and branch it made. `cleanup` follows: git refuses to remove a worktree with submodules unless forced, so
-  the helper first reads every submodule repository in the worktree's git directory, also ones the checked-out commit
-  no longer has. A commit on no remote or tag, a stash, uncommitted changes, or a check that cannot be made refuses
-  with exit 5; a clean worktree is removed as before. The CI gate's half of this came with #655.
+  worktree and branch it made. Without
+  `--force`, `cleanup` leaves a worktree that holds submodules in place, prints one line with the path and the command
+  that removes it, and exits 7: the submodules' repositories go with the worktree, and whether a commit in one exists
+  anywhere else cannot be told reliably. `idd-close` shows that line and completes as usual. Worktrees without
+  submodules are cleaned up as before. The CI gate's half of this came with #655.
 - **A scan finds every skill write that goes around `gh-egress.sh`; an unattended run does not send a post that
   needs a person (#483).** PR #694 moved the IC_R011 follow-up command behind the wrapper; the other raw writes
   and the unattended case were left. (1) New `scripts/egress-callsites.py` reads the code blocks of every skill,

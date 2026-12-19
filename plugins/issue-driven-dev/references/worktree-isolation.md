@@ -57,7 +57,7 @@ echo "$WT"   # → /abs/path/to/repo/.claude/worktrees/idd-42
 
 - 不存在 → exit 0（idempotent no-op），並在 stderr 印一行 `note: no worktree registered at … — nothing removed.`；若有名稱像這個 issue、但不是 `idd-<N>` 的 worktree（例如 harness 建的 `idd-<N>-<slug>`），一併列出，**不移除**（#323：exit 0 本身分不出「清掉了」與「沒東西可清」）。
 - 有 uncommitted changes 且未給 `--force` → **拒絕**、exit 5、worktree 保持原狀、stderr 指出哪個 worktree 是 dirty。
-- 含 submodule 的 worktree（#461）：submodule 的 repository 會跟著 worktree 一起刪掉，所以 worktree 的 git 目錄底下 `modules/` 的每一個 repository 都要讀過（含巢狀的、與目前 commit 已經沒有的）。有不在任何遠端 branch 或 tag 上的 commit（HEAD、branch、reflog 到得了的都算）、stash、未提交的改動，或其中任何一個檢查的 git 指令失敗，就拒絕、exit 5、說是哪一個。
+- worktree 裡有初始化過的 submodule、且未給 `--force`（#461）→ **留著不刪**、exit 7，stderr 一行說明路徑與清除指令。submodule 的 repository 會跟著 worktree 一起消失，裡面的 commit 是不是別處也有，無法可靠判斷，所以由人確認後加 `--force`。這不是失敗，`idd-close` 照常結案。
 - 給 `--force` → 不管有沒有 uncommitted changes 都移除。
 - **Branch 永遠保留**（關聯的 PR 可能還開著或已 merge，與 worktree 生命週期解耦）。
 
@@ -74,8 +74,9 @@ echo "$WT"   # → /abs/path/to/repo/.claude/worktrees/idd-42
 | `2` | usage error（壞 subcommand / N 非正整數或缺漏）|
 | `3` | target 不是 git repository（訊息會指名 `--repo-root`）|
 | `4` | branch-name conflict（`idd/<N>-*` 已 check out 在**另一個** worktree/path 上）|
-| `5` | refuse-dirty（cleanup 被 uncommitted changes、或 submodule 裡只存在這裡的內容擋住，或檢查的指令失敗、未給 `--force`）|
+| `5` | refuse-dirty（cleanup 被 uncommitted changes 擋住、未給 `--force`）|
 | `6` | create：submodule 初始化失敗（#461）；stdout 沒有路徑 |
+| `7` | cleanup：worktree 裡有 submodule，留著不刪（#461）；未給 `--force` |
 
 ### Env
 

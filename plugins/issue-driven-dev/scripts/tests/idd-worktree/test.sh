@@ -262,63 +262,49 @@ HEAD_SUB="$(git -C "$WT70/deps/with space" rev-parse HEAD)"
 assert_exit "a second create exits 0" 0 "$RC"
 assert_eq "and leaves an initialized submodule on the commit it is on" "$HEAD_SUB" "$(git -C "$WT70/deps/with space" rev-parse HEAD)"
 
-# spec-example: idd-worktree-isolation / what cleanup refuses without --force
-# cleanup: git itself refuses a worktree with submodules unless forced, so the helper decides what may go
-"$SCRIPT" cleanup 70 --repo-root "$RS" >/dev/null 2>&1; RC=$?
-assert_exit "cleanup refuses when the submodule is on another commit (exit 5)" 5 "$RC"
-git -C "$WT70" -c user.email=t@t.t -c user.name=t commit -qam "record the submodule commit"
-ERR="$("$SCRIPT" cleanup 70 --repo-root "$RS" 2>&1 >/dev/null)"; RC=$?
-assert_exit "cleanup refuses when a submodule commit is on no remote (exit 5)" 5 "$RC"
-assert_grep "and names the submodule" "deps/with space" "$ERR"
-assert_true "the worktree is still there" "[ -d '$WT70' ]"
-"$SCRIPT" cleanup 70 --force --repo-root "$RS" >/dev/null 2>&1; RC=$?
-assert_exit "cleanup --force removes it" 0 "$RC"
-assert_true "and it is gone" "[ ! -d '$WT70' ]"
+# spec-example: idd-worktree-isolation / what cleanup does with submodules
+# left_in_place <what> <N>: cleanup without --force leaves the worktree, says so in one line, and exits 7
+left_in_place() {
+  local err rc
+  err="$("$SCRIPT" cleanup "$2" --repo-root "$RS" 2>&1)"; rc=$?
+  assert_exit "cleanup, $1: exit 7" 7 "$rc"
+  assert_true "cleanup, $1: the worktree is still there" "[ -f '$RS/.claude/worktrees/idd-$2/seed.txt' ]"
+  assert_eq "cleanup, $1: one line" 1 "$(printf '%s\n' "$err" | wc -l | tr -d ' ')"
+  assert_grep "cleanup, $1: it names the worktree" "$RS/.claude/worktrees/idd-$2 is left in place: it holds submodules" "$err"
+  assert_grep "cleanup, $1: and the command that removes it" "cleanup $2 --force" "$err"
+}
+left_in_place "a commit made in a submodule" 70
 WT71="$("$SCRIPT" create 71 --slug s --repo-root "$RS" 2>/dev/null)"
-"$SCRIPT" cleanup 71 --repo-root "$RS" >/dev/null 2>&1; RC=$?
-assert_exit "a clean worktree with submodules is removed without --force" 0 "$RC"
-assert_true "and it is gone" "[ -n '$WT71' ] && [ ! -d '$WT71' ]"
-
-# a failing git command is not "nothing there": one shim per check, each failing only that command
-FSHIM="$(git_fixture_mktemp)" || exit 1; track "$FSHIM"
-cat > "$FSHIM/git" <<SH
-#!/bin/sh
-sub=""
-for a in "\$@"; do case "\$a" in status|rev-list|stash) sub="\$a"; break ;; esac; done
-case " \$* " in *" --git-dir="*) where=submodule ;; *) where=worktree ;; esac
-[ "\$where \$sub" = "\$FAIL_AT" ] && exit 128
-exec "$(command -v git)" "\$@"
-SH
-python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o755)' "$FSHIM/git"
+left_in_place "submodules with nothing changed" 71
+git -C "$WT71" submodule --quiet deinit -f --all >/dev/null 2>&1
+left_in_place "submodules after deinit" 71
 WT78="$("$SCRIPT" create 78 --slug s --repo-root "$RS" 2>/dev/null)"
-for at in "worktree status" "submodule rev-list" "submodule stash" "submodule status"; do
-  FAIL_AT="$at" PATH="$FSHIM:$PATH" "$SCRIPT" cleanup 78 --repo-root "$RS" >/dev/null 2>&1; RC=$?
-  assert_exit "cleanup refuses when git fails at: $at (exit 5)" 5 "$RC"
-  assert_true "and the worktree is still there ($at)" "[ -n '$WT78' ] && [ -d '$WT78' ]"
-done
-# the submodule's repository outlives a switch to a commit without the submodule
-SUBGIT="$(git -C "$WT78/deps/with space" rev-parse --absolute-git-dir)"
-git -C "$WT78/deps/with space" -c user.email=t@t.t -c user.name=t commit -q --allow-empty -m "only here"
 git -C "$WT78" rm -qrf --cached "deps/with space" .gitmodules >/dev/null 2>&1
 rm -rf "$WT78/deps" "$WT78/.gitmodules"
 git -C "$WT78" -c user.email=t@t.t -c user.name=t commit -qm "a commit without the submodule"
-assert_eq "the worktree reads as clean" "" "$(git -C "$WT78" status --porcelain)"
-assert_true "and the submodule's repository is still there" "[ -d '$SUBGIT/objects' ]"
-ERR="$("$SCRIPT" cleanup 78 --repo-root "$RS" 2>&1 >/dev/null)"; RC=$?
-assert_exit "cleanup refuses for the commit in it (exit 5)" 5 "$RC"
-assert_grep "and names the submodule" "deps/with space" "$ERR"
-assert_true "the commit is still there" "[ -d '$SUBGIT/objects' ]"
-"$SCRIPT" cleanup 78 --force --repo-root "$RS" >/dev/null 2>&1; RC=$?
-assert_exit "--force still removes it" 0 "$RC"
-# a commit made on a detached HEAD (how git checks a submodule out) and left behind by the next update
-WT79="$("$SCRIPT" create 79 --slug s --repo-root "$RS" 2>/dev/null)"
-git -C "$WT79/deps/with space/inner lib" -c user.email=t@t.t -c user.name=t commit -q --allow-empty -m "left behind"
-git -C "$WT79" submodule --quiet update --recursive >/dev/null 2>&1
-assert_eq "the worktree reads as clean (nested)" "" "$(git -C "$WT79" status --porcelain)"
-ERR="$("$SCRIPT" cleanup 79 --repo-root "$RS" 2>&1 >/dev/null)"; RC=$?
-assert_exit "cleanup refuses for a commit only the reflog of a nested submodule has" 5 "$RC"
-assert_grep "and names it" "inner lib" "$ERR"
-"$SCRIPT" cleanup 79 --force --repo-root "$RS" >/dev/null 2>&1
+left_in_place "a commit that no longer has the submodule" 78
+git -C "$RS" worktree add -q -b idd/79-old "$RS/.claude/worktrees/idd-79" main
+rmdir "$RS/.claude/worktrees/idd-79/deps/with space"; git clone -q "file://$NEST" "$RS/.claude/worktrees/idd-79/deps/with space" 2>/dev/null
+left_in_place "a submodule with its repository in its own folder" 79
+for n in 70 71 78 79; do
+  "$SCRIPT" cleanup "$n" --force --repo-root "$RS" >/dev/null 2>&1; RC=$?
+  assert_exit "cleanup --force removes idd-$n" 0 "$RC"
+  assert_true "and it is gone (idd-$n)" "[ ! -d '$RS/.claude/worktrees/idd-$n' ]"
+done
+git -C "$RS" worktree add -q -b idd/80-none "$RS/.claude/worktrees/idd-80" main
+"$SCRIPT" cleanup 80 --repo-root "$RS" >/dev/null 2>&1; RC=$?
+assert_exit "a worktree whose submodules were never initialized is removed as before" 0 "$RC"
+
+# spec-example: idd-worktree-isolation / the cleanup step of idd-close
+# idd-close Step 6.7, as written: a worktree left in place is neither a failure nor the end of the close
+WT81="$("$SCRIPT" create 81 --slug s --repo-root "$RS" 2>/dev/null)"
+awk '/^WT_HELPER=/{f=1} f&&/^```/{exit} f' "$HERE/../../../skills/idd-close/SKILL.md" > "$RS.gc.sh"
+OUT="$(CLAUDE_PLUGIN_ROOT="$HERE/../../.." NUMBER=81 CWD="$RS" bash "$RS.gc.sh" 2>&1)"; RC=$?; rm -f "$RS.gc.sh"
+assert_exit "the cleanup step of idd-close ends with 0" 0 "$RC"
+assert_grep "and shows the helper's line" "is left in place: it holds submodules" "$OUT"
+refute_grep "and does not call it a failure" "GC failed" "$OUT"
+assert_true "the worktree is there" "[ -n '$WT81' ] && [ -d '$WT81' ]"
+"$SCRIPT" cleanup 81 --force --repo-root "$RS" >/dev/null 2>&1
 
 # a worktree made without its submodules (by an earlier version) gets them on the next create
 git -C "$RS" worktree add -q -b idd/72-old "$RS/.claude/worktrees/idd-72" main
@@ -330,6 +316,17 @@ git -C "$RS/.claude/worktrees/idd-72/deps/with space" submodule deinit -q -f "in
 "$SCRIPT" create 72 --repo-root "$RS" >/dev/null 2>&1; RC=$?
 assert_exit "only the submodule inside the submodule has no content: exit 0" 0 "$RC"
 assert_true "and that one is filled in" "[ -f '$RS/.claude/worktrees/idd-72/deps/with space/inner lib/Package.txt' ]"
+
+# the submodule's folder, or the folder above it, is not there at all
+rm -rf "$RS/.claude/worktrees/idd-72/deps"
+"$SCRIPT" create 72 --repo-root "$RS" >/dev/null 2>&1; RC=$?
+assert_exit "the folders of an initialized submodule are gone: exit 0" 0 "$RC"
+assert_true "and they are back, the nested one too" "[ -f '$RS/.claude/worktrees/idd-72/deps/with space/inner lib/Package.txt' ]"
+git -C "$RS" worktree add -q -b idd/82-old "$RS/.claude/worktrees/idd-82" main
+rm -rf "$RS/.claude/worktrees/idd-82/deps"
+"$SCRIPT" create 82 --repo-root "$RS" >/dev/null 2>&1; RC=$?
+assert_exit "the folders of a submodule that was never initialized are gone: exit 0" 0 "$RC"
+assert_true "and they are there with the content" "[ -f '$RS/.claude/worktrees/idd-82/deps/with space/seed.txt' ]"
 
 # a submodule the configuration turns off is reported, not a failure
 git -C "$RS" config "submodule.deps/with space.update" none

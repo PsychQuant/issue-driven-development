@@ -12,7 +12,7 @@ The `idd-worktree.sh create <N>` helper SHALL create a git worktree at `.claude/
 
 Re-invoking `create <N>` for a worktree that already exists SHALL print the existing path and exit 0 without creating a second worktree (idempotent).
 
-When the worktree has a `.gitmodules`, the helper SHALL initialize every submodule without content, at any depth, with `git submodule update --init --recursive` and without a terminal prompt, both in a new worktree and in one that already exists; it SHALL NOT touch a submodule that has content. When that fails the helper SHALL exit 6, print nothing on stdout, and say on stderr that the submodules could not be initialized; a worktree and a branch made by that call SHALL be removed, and ones that existed before SHALL be kept. A submodule git skips because the configuration sets `update=none` is not a failure: the helper SHALL name it on stderr and exit 0. Without a `.gitmodules` the helper SHALL NOT run `git submodule`.
+When the worktree has a `.gitmodules`, the helper SHALL initialize every submodule without content, at any depth, with `git submodule update --init --recursive` and without a terminal prompt, both in a new worktree and in one that already exists; it SHALL NOT touch a submodule that has content. A submodule whose folder, or a folder above it, is missing from a worktree that already exists counts as one without content, and the folders SHALL be made again. When that fails the helper SHALL exit 6, print nothing on stdout, and say on stderr that the submodules could not be initialized; a worktree and a branch made by that call SHALL be removed, and ones that existed before SHALL be kept. A submodule git skips because the configuration sets `update=none` is not a failure: the helper SHALL name it on stderr and exit 0. Without a `.gitmodules` the helper SHALL NOT run `git submodule`.
 
 #### Scenario: Create a fresh worktree
 
@@ -55,26 +55,29 @@ When the worktree has a `.gitmodules`, the helper SHALL initialize every submodu
 | there, submodule without content | can be fetched | 0 | the path | there, with the content |
 | there, submodule without content | cannot be fetched | 6 | empty | there, unchanged |
 | there, submodule on another commit | (has content) | 0 | the path | there, the submodule on the commit it was on |
+| there, the submodule's folder missing | can be fetched | 0 | the path | there, with the content |
 | none | `update=none` | 0 | the path | there; stderr names the submodule |
 | none | no `.gitmodules` | 0 | the path | there; `git submodule` was not called |
 
 
 <!-- @trace
-source: idd-461-worktree-submodules
-updated: 2026-12-19
+source: idd-461-fix1
+updated: 2026-12-20
 code:
-  - plugins/issue-driven-dev/references/pr-flow.md
-  - plugins/issue-driven-dev/references/worktree-isolation.md
-  - plugins/issue-driven-dev/CHANGELOG.md
   - plugins/issue-driven-dev/scripts/idd-worktree.sh
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
+  - plugins/issue-driven-dev/references/worktree-isolation.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/idd-worktree/test.sh
+  - plugins/issue-driven-dev/scripts/tests/edit-run/test.sh
 -->
 
 ---
 ### Requirement: Worktree cleanup
 
-The `idd-worktree.sh cleanup <N>` helper SHALL remove the worktree at `.claude/worktrees/idd-<N>/`. When the worktree does not exist, cleanup SHALL exit 0 as a no-op (idempotent). When the worktree has uncommitted changes and `--force` is not given, cleanup SHALL refuse, exit 5, leave the worktree intact, and surface which worktree is dirty. Removing the worktree deletes the repositories of its submodules, which are below `modules/` in the worktree's own git directory, so without `--force` cleanup SHALL read every one of them, nested ones and ones the checked-out commit no longer has included, and SHALL refuse, exit 5 and name the submodule when one holds a commit that is on no remote branch and no tag (reachable from HEAD, a branch or the reflog), a stash, or uncommitted changes. A git command that fails during any of these checks, the status of the worktree itself included, SHALL likewise refuse with exit 5: its empty output is not "nothing there". Only when every check was made and found nothing SHALL the helper pass `--force` to git on its own, which git requires for a worktree that holds submodule repositories. With `--force`, cleanup SHALL remove the worktree regardless of uncommitted changes. Cleanup SHALL leave the feature branch intact (an associated PR may still be open or merged independently).
+The `idd-worktree.sh cleanup <N>` helper SHALL remove the worktree at `.claude/worktrees/idd-<N>/`. When the worktree does not exist, cleanup SHALL exit 0 as a no-op (idempotent). When the worktree has uncommitted changes and `--force` is not given, cleanup SHALL refuse, exit 5, leave the worktree intact, and surface which worktree is dirty. When the worktree holds the repository of a submodule (its git directory has a `modules/` folder, or a submodule keeps its `.git` folder in its own place) and `--force` is not given, cleanup SHALL NOT remove it and SHALL NOT pass `--force` to git on its own judgement: it SHALL leave the worktree, print one line on stderr with the worktree's path, that it holds submodules, and the command that removes it once nothing in it is to be kept, and exit 7. This is checked before uncommitted changes, and exit 7 is not a failure. With `--force`, cleanup SHALL remove the worktree regardless of uncommitted changes. Cleanup SHALL leave the feature branch intact (an associated PR may still be open or merged independently).
 
 #### Scenario: Clean worktree removed
 
@@ -94,46 +97,37 @@ The `idd-worktree.sh cleanup <N>` helper SHALL remove the worktree at `.claude/w
 - **WHEN** `idd-worktree.sh cleanup 999` runs and no `.claude/worktrees/idd-999/` exists
 - **THEN** the helper exits 0 and makes no changes
 
-#### Scenario: A submodule commit that is nowhere else
+#### Scenario: A worktree with submodules is left in place
 
-- **GIVEN** a commit was made inside a submodule of `.claude/worktrees/idd-70/` and not pushed, and the worktree itself is clean
+- **GIVEN** `.claude/worktrees/idd-70/` has an initialized submodule and no changes
 - **WHEN** `idd-worktree.sh cleanup 70` runs without `--force`
-- **THEN** the helper exits 5, names the submodule, and the worktree still exists
+- **THEN** the helper exits 7, the worktree still exists, and stderr is one line with its path and the `--force` command
 
-#### Scenario: The repository of a submodule the commit no longer has
+##### Example: what cleanup does with submodules
 
-- **GIVEN** a commit was made inside a submodule and not pushed, and the worktree then moved to a commit without that submodule
-- **WHEN** `idd-worktree.sh cleanup <N>` runs without `--force`
-- **THEN** the helper exits 5 and the commit still exists
-
-#### Scenario: A check cannot be made
-
-- **WHEN** `git status` of the worktree, or `git rev-list`, `git stash list` or `git status` of one of its submodules, exits non-zero during cleanup without `--force`
-- **THEN** the helper exits 5 and the worktree still exists
-
-##### Example: what cleanup refuses without --force
-
-| In the worktree | Exit | Worktree afterwards |
-| --------------- | ---- | ------------------- |
-| submodules, nothing that is only there | 0 | gone |
-| a submodule on another commit than the one recorded | 5 | there |
-| a submodule commit on no remote and no tag, recorded in the worktree's branch | 5 | there |
-| the same, after the worktree moved to a commit without the submodule | 5 | there |
-| a commit in a nested submodule that only its reflog has | 5 | there |
-| `git status` of the worktree fails | 5 | there |
-| `git rev-list`, `git stash list` or `git status` of a submodule fails | 5 | there |
+| In the worktree | `--force` | Exit | Worktree afterwards |
+| --------------- | --------- | ---- | ------------------- |
+| initialized submodules, nothing changed | no | 7 | there |
+| a commit made in a submodule | no | 7 | there |
+| submodules after `git submodule deinit` | no | 7 | there |
+| a commit checked out that no longer has the submodule | no | 7 | there |
+| a submodule with its `.git` folder in its own place | no | 7 | there |
+| any of these | yes | 0 | gone |
+| submodules that were never initialized | no | 0 | gone |
 
 
 <!-- @trace
-source: idd-461-worktree-submodules
-updated: 2026-12-19
+source: idd-461-fix1
+updated: 2026-12-20
 code:
-  - plugins/issue-driven-dev/references/pr-flow.md
-  - plugins/issue-driven-dev/references/worktree-isolation.md
-  - plugins/issue-driven-dev/CHANGELOG.md
   - plugins/issue-driven-dev/scripts/idd-worktree.sh
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
+  - plugins/issue-driven-dev/references/worktree-isolation.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/idd-worktree/test.sh
+  - plugins/issue-driven-dev/scripts/tests/edit-run/test.sh
 -->
 
 ---
@@ -179,7 +173,7 @@ Parallel IDD pipelines SHALL converge as N independent feature branches producin
 ---
 ### Requirement: idd-close worktree garbage collection
 
-After `idd-close` closes issue `#N`, it SHALL attempt to remove the worktree at `.claude/worktrees/idd-<N>/` by invoking `idd-worktree.sh cleanup <N>`. The garbage collection SHALL be best-effort: if the helper is absent or cleanup refuses (dirty worktree), `idd-close` SHALL surface a one-line warning and still complete the close. Worktree GC SHALL NOT block or fail the close.
+After `idd-close` closes issue `#N`, it SHALL attempt to remove the worktree at `.claude/worktrees/idd-<N>/` by invoking `idd-worktree.sh cleanup <N>`. The garbage collection SHALL be best-effort: if the helper is absent or cleanup refuses (dirty worktree), `idd-close` SHALL surface a one-line warning and still complete the close. When cleanup leaves a worktree with submodules in place (exit 7), `idd-close` SHALL keep the helper's line in its output, SHALL NOT call it a failure, and SHALL complete the close. Worktree GC SHALL NOT block or fail the close.
 
 #### Scenario: Worktree removed on close
 
@@ -193,6 +187,33 @@ After `idd-close` closes issue `#N`, it SHALL attempt to remove the worktree at 
 - **WHEN** `idd-close #167` runs
 - **THEN** the issue is closed
 - **AND** a one-line warning notes the worktree was left in place for manual cleanup
+
+#### Scenario: Worktree with submodules on close
+
+- **GIVEN** issue 81 has a worktree with initialized submodules
+- **WHEN** `idd-close #81` runs its cleanup step
+- **THEN** the step ends with exit 0, shows the helper's line, and the worktree still exists
+
+##### Example: the cleanup step of idd-close
+
+| Cleanup exits | What the step prints | Exit of the step |
+| ------------- | -------------------- | ---------------- |
+| 7 | the helper's line, and no failure | 0 |
+
+
+<!-- @trace
+source: idd-461-fix1
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/scripts/idd-worktree.sh
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
+  - plugins/issue-driven-dev/references/worktree-isolation.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-worktree/test.sh
+  - plugins/issue-driven-dev/scripts/tests/edit-run/test.sh
+-->
 
 ---
 ### Requirement: Staging isolation guarantee

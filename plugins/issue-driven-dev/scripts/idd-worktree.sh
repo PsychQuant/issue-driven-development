@@ -25,12 +25,12 @@
 #   2  usage error (bad subcommand / non-numeric or missing N)
 #   3  target is not a git repository
 #   4  branch-name conflict (idd/<N>-* already checked out on a DIFFERENT worktree)
-#   5  cleanup refused — the worktree, or a submodule in it, holds work that is
-#      nowhere else (uncommitted changes; in a submodule also commits on no
-#      remote and stashes), or a check for that failed, and --force not given
+#   5  cleanup refused — worktree has uncommitted changes and --force not given
 #   6  create: the submodules could not be initialized (#461). No path on
 #      stdout. A worktree and branch made by this call are removed again; ones
 #      that were already there are kept.
+#   7  cleanup left the worktree in place: it holds submodule repositories and
+#      --force was not given (#461). Not a failure; stderr says how to remove it.
 #
 # Env:
 #   IDD_WORKTREE_NO_GH=1   skip the gh-title slug derivation (offline / hermetic)
@@ -196,11 +196,14 @@ missing_submodules() {
 # in a worktree that is already there, somebody may be working in the others.
 # Like the CI gate's own step (#655, idd-ci-gate.sh), without a password prompt.
 init_submodules() {
-  local missing path top left
+  local missing path dir top left
   missing="$(missing_submodules "$1")" || return 1
   [ -n "$missing" ] || return 0
   while IFS= read -r path; do
-    top="$(git -C "$1/$path/.." rev-parse --show-toplevel)" || return 1
+    # the folder itself, and folders above it, may be gone from a worktree that is already there
+    dir="$(dirname "$1/$path")"
+    while [ ! -d "$dir" ]; do dir="$(dirname "$dir")"; done
+    top="$(git -C "$dir" rev-parse --show-toplevel)" || return 1
     ( cd "$top" && \
       GIT_TERMINAL_PROMPT=0 git submodule --quiet update --init --recursive -- "${path#"${top#"$1"/}"/}" ) </dev/null >&2 || return 1
   done <<EOF
@@ -212,43 +215,21 @@ EOF
   return 0
 }
 
-# Whether removing worktree $1 loses nothing of its submodules. Their repositories
-# are in the worktree's own git directory, under modules/, and go with it. All of
-# them are read, not only the submodules of the commit checked out now: after a
-# switch to a commit without the submodule its repository is still there. Prints
-# what is in the way and returns non-zero: work that is nowhere else (a commit on
-# no remote branch and no tag, reachable from HEAD, a branch or the reflog; a
-# stash; uncommitted changes), or anything that could not be read. Every git
-# command's exit status counts; empty output of a failed one is not "nothing".
-submodules_removable() {
-  local gd links link list dir repo out
-  gd="$(git -C "$1" rev-parse --absolute-git-dir)" || { printf 'the git directory of the worktree could not be read\n'; return 1; }
-  # a submodule that keeps its repository in its own folder is not below modules/
-  links="$(git -C "$1" -c core.quotePath=false ls-files -s)" || { printf 'the index of the worktree could not be read\n'; return 1; }
+# Whether worktree $1 holds the repository of a submodule: in its own git
+# directory below modules/, or in the submodule's folder (a .git folder there, as
+# old versions of git made them). Returns 0 yes, 1 no, 2 git could not tell.
+holds_submodules() {
+  local gd links link
+  gd="$(git -C "$1" rev-parse --absolute-git-dir)" || return 2
+  [ ! -d "$gd/modules" ] || return 0
+  links="$(git -C "$1" -c core.quotePath=false ls-files -s)" || return 2
   while IFS= read -r link; do
     case "$link" in 160000\ *) ;; *) continue ;; esac
-    link="${link#*$'\t'}"
-    [ ! -d "$1/$link/.git" ] || { printf '%s: its repository is in its own folder; check it by hand\n' "$link"; return 1; }
+    [ ! -d "$1/${link#*$'\t'}/.git" ] || return 0
   done <<EOF
 $links
 EOF
-  [ -d "$gd/modules" ] || return 0
-  list="$(find "$gd/modules" -type d -name objects -prune -print)" || { printf 'the submodule repositories could not be listed\n'; return 1; }
-  [ -n "$list" ] || { printf 'no repository found below %s\n' "$gd/modules"; return 1; }
-  while IFS= read -r dir; do
-    dir="${dir%/objects}"; repo="${dir#"$gd/modules/"}"
-    out="$(git --git-dir="$dir" rev-list --max-count=1 HEAD --branches --reflog --not --remotes --tags)" \
-      || { printf '%s: its commits could not be read\n' "$repo"; return 1; }
-    [ -z "$out" ] || { printf '%s: a commit that is on no remote branch and no tag\n' "$repo"; return 1; }
-    out="$(git --git-dir="$dir" stash list)" || { printf '%s: its stash could not be read\n' "$repo"; return 1; }
-    [ -z "$out" ] || { printf '%s: a stash\n' "$repo"; return 1; }
-    out="$(git --git-dir="$dir" status --porcelain --ignore-submodules=none)" \
-      || { printf '%s: its working tree could not be read\n' "$repo"; return 1; }
-    [ -z "$out" ] || { printf '%s: uncommitted changes\n' "$repo"; return 1; }
-  done <<EOF
-$list
-EOF
-  return 0
+  return 1
 }
 
 # --- subcommands --------------------------------------------------------------
@@ -369,31 +350,33 @@ cmd_cleanup() {
     return 0
   fi
 
+  # A worktree that holds submodule repositories is never removed on the helper's
+  # own judgement (#461): they go with it, git refuses without --force, and whether
+  # a commit in one of them exists anywhere else cannot be told reliably.
+  if [ -z "$FORCE" ]; then
+    local held
+    holds_submodules "$wt_dir"; held=$?
+    if [ "$held" -eq 0 ]; then
+      err "note: $wt_dir is left in place: it holds submodules, whose commits may be nowhere else. When nothing in it is to be kept, remove it with: $PROG cleanup $N --force"
+      return 7
+    elif [ "$held" -ne 1 ]; then
+      err "✗ could not read whether $wt_dir holds submodules; nothing removed."
+      return 1
+    fi
+  fi
+
   # Refuse dirty unless --force — own pre-check for a clean exit-5 (not git's
   # generic error), so callers can distinguish "blocked by uncommitted work".
-  local force_flag="" state why
-  if [ -n "$FORCE" ]; then
-    force_flag="--force"
-  else
-    if ! state="$(git -C "$wt_dir" status --porcelain --ignore-submodules=none)"; then
-      err "✗ could not read the state of $wt_dir; nothing removed."
-      err "  re-run with --force to discard it."
-      return 5
-    fi
-    if [ -n "$state" ]; then
+  if [ -z "$FORCE" ]; then
+    if [ -n "$(git -C "$wt_dir" status --porcelain 2>/dev/null)" ]; then
       err "✗ worktree has uncommitted changes: $wt_dir"
       err "  commit/stash them, or re-run with --force to discard."
       return 5
     fi
-    if ! why="$(submodules_removable "$wt_dir")"; then
-      err "✗ a submodule in $wt_dir may hold work that is nowhere else; nothing removed:"
-      err "    $why"
-      err "  push or save it, or re-run with --force to discard."
-      return 5
-    fi
-    # git refuses a worktree that holds submodule repositories unless forced; every one was read above.
-    if [ -d "$(git -C "$wt_dir" rev-parse --absolute-git-dir)/modules" ]; then force_flag="--force"; fi
   fi
+
+  local force_flag=""
+  [ -n "$FORCE" ] && force_flag="--force"
   if ! git -C "$REPO_ROOT" worktree remove $force_flag "$wt_dir" 2>/dev/null; then
     err "✗ git worktree remove failed for $wt_dir"
     return 1
