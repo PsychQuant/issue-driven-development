@@ -277,6 +277,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A finding says how its code is reached (#514).** A reviewer writes the chain of calls from the entry point, or what
+  it ran, or that it only read the code. The devil's advocate checks the premise of a finding before it confirms it, and
+  the coordinator does so before it classifies one. Change `idd-514-show-how-code-is-reached`.
 - **A check that only stops the program earlier is MEDIUM, not HIGH, when no requirement states it (#616).** Each fix
   round added such checks, and the next round held the issue for them. The fix a reviewer proposes is one requirement
   that covers them all. Every other behaviour change without a requirement stays HIGH. Change
