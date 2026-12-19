@@ -11,7 +11,9 @@
 # prefixed on the command line).
 #
 # Contract (references/unattended-contract.md is the normative doc):
-#   mark_unattended <repo_root> <by>     write the flag (idd-all Phase 0.5)
+#   mark_unattended <repo_root> <by>     write the flag (idd-all Phase 0.5). Makes git ignore the state folder first
+#                                        (lib/runtime-ignore.sh, #564). Exit 1 and one line when the flag cannot be
+#                                        written: the detectors then take the session for attended (#404)
 #   clear_unattended <repo_root>         remove it (Phase 6 + all abort paths)
 #   is_unattended <repo_root>            exit 0 iff active AND fresh (<24h)
 #                                        stale file → exit 1 + warning + auto-clear
@@ -20,15 +22,18 @@
 #                                        action and its target, never the text of the post
 #   list_not_sent <repo_root>            print those lines (`Not sent: <what> — <why>`), nothing when there are none
 #   The list lives as long as the flag: mark_unattended empties it, clear_unattended removes it.
+_IDD_UNATTENDED_LIB="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)"   # zsh: $0 is the sourced file
 STATE_REL=".claude/.idd/state/unattended.json"
 NOT_SENT_REL=".claude/.idd/state/not-sent.log"
 
 mark_unattended() { # repo_root by
   local root="$1" by="${2:-idd-all}"
-  mkdir -p "$root/.claude/.idd/state"
-  rm -f "$root/$NOT_SENT_REL"
-  printf '{"active":true,"by":"%s","started_at":"%s"}\n' \
-    "$by" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$root/$STATE_REL"
+  bash -c '. "$1/runtime-ignore.sh" && idd_ignore_state_dir "$2"' _ "$_IDD_UNATTENDED_LIB" "$root" || :
+  { mkdir -p "$root/.claude/.idd/state" && rm -f "$root/$NOT_SENT_REL" \
+    && printf '{"active":true,"by":"%s","started_at":"%s"}\n' \
+         "$by" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$root/$STATE_REL"; } 2>/dev/null && return 0
+  echo "⚠ the unattended marker could not be written ($root/$STATE_REL): a skill that reads it takes this run for attended and may ask a question" >&2
+  return 1
 }
 
 clear_unattended() { # repo_root

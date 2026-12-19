@@ -173,12 +173,13 @@ rest 只走 PR path（PR、unattended）：每一張 issue 在自己的資料夾
 
    ```bash
    REST_ROOT="$(git -C "$CWD" rev-parse --show-toplevel)" || { echo "not a git working tree: $CWD"; exit 1; }
+   bash -c '. "$1" && idd_ignore_state_dir "$2"' _ "${CLAUDE_PLUGIN_ROOT}/scripts/lib/runtime-ignore.sh" "$REST_ROOT" || :   # #564: start refuses a tree whose git shows the run state
    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" start --cwd "$REST_ROOT" --repo "$GITHUB_REPO" --path "$PATH_AXIS" --review "$REVIEW_YN"
    ```
 
    它印出這個 run 的 token（`token: ` 那一行），只印這一次：把值寫進 `rest_run` 的 task 描述（例如 `token=<值>`），之後每個指令前設 `TOKEN=<值>`。context 壓縮之後要靠 task 描述，shell 變數留不住。它把 path、`--review`、它向 GitHub 讀到的預設 branch、`$REST_ROOT` 的 `origin` URL 與 token 的 digest 存進 run 的狀態（token 本身不存）。之後每一張都從這個 URL clone：run 開始之後才改 `$REST_ROOT` 的 `origin`，不影響這個 run。
 
-   24 小時內有還沒結束的 run 時，`start` 以 4 結束、什麼都不改：那個 run 可能還有另一個 session 在跑。把它印的那一行告訴使用者，這一次的呼叫就此結束。只有使用者在這次對話裡說要接手那個 run，才用同樣的旗標加 `--take-over` 再跑一次 `start`（程式分不出另一個 session 還在不在跑，所以這不由模型自己判斷）：它接續那個 run（旗標相同），試過的 issue 不會再跑，並印出新的 token，舊的作廢，原本拿著舊 token 的 session 下一個指令就以 4 結束。接續時 `--review` 只能加上、不能拿掉（先前的 run 帶了、這次沒帶，照樣每一張停在 verified；它會印一行說明），要拿掉就讓那個 run 以報告結束。它不看 `$REST_ROOT` 的工作樹在哪個 branch、有沒有改動。git 還不會忽略 `.claude/worktrees/` 時，它把規則加進本機的 `.git/info/exclude`。以 3 結束時照下面「整個 run 停下」的第一列處理：path 不是 `PR`、`--cwd` 不是 repo 的頂層、頂層的路徑有印不出原樣的字元、git 不會忽略 `.claude/.idd/state/`（它會說明要在哪裡加那一行；由 idd-all 自己加是 #564）、執行的帳號沒有這個 repo 的寫入權、清單讀不到、環境裡設了指向 repo 位置的 git 變數或 `GIT_CONFIG`（見「這一節不做的事」）、`$REST_ROOT` 的 `origin`（fetch 或 push URL）不是 `$GITHUB_REPO`、`IDD_STOP_LOG` 指到這個工作樹裡，或它的輸出寫不出去（這時 run 的狀態照舊，先前的 token 仍然有效）。清單把本機已經有 `idd/N` branch、或先前的 run 留下資料夾的 candidate 另列一行：它們輪到時會被記為 existing work，不會跑。
+   24 小時內有還沒結束的 run 時，`start` 以 4 結束、什麼都不改：那個 run 可能還有另一個 session 在跑。把它印的那一行告訴使用者，這一次的呼叫就此結束。只有使用者在這次對話裡說要接手那個 run，才用同樣的旗標加 `--take-over` 再跑一次 `start`（程式分不出另一個 session 還在不在跑，所以這不由模型自己判斷）：它接續那個 run（旗標相同），試過的 issue 不會再跑，並印出新的 token，舊的作廢，原本拿著舊 token 的 session 下一個指令就以 4 結束。接續時 `--review` 只能加上、不能拿掉（先前的 run 帶了、這次沒帶，照樣每一張停在 verified；它會印一行說明），要拿掉就讓那個 run 以報告結束。它不看 `$REST_ROOT` 的工作樹在哪個 branch、有沒有改動。git 還不會忽略 `.claude/worktrees/` 時，它把規則加進本機的 `.git/info/exclude`。以 3 結束時照下面「整個 run 停下」的第一列處理：path 不是 `PR`、`--cwd` 不是 repo 的頂層、頂層的路徑有印不出原樣的字元、git 不會忽略 `.claude/.idd/state/`（上面那一行加不進去，例如 `info/exclude` 是 symbolic link；它會說明要在哪裡加）、執行的帳號沒有這個 repo 的寫入權、清單讀不到、環境裡設了指向 repo 位置的 git 變數或 `GIT_CONFIG`（見「這一節不做的事」）、`$REST_ROOT` 的 `origin`（fetch 或 push URL）不是 `$GITHUB_REPO`、`IDD_STOP_LOG` 指到這個工作樹裡，或它的輸出寫不出去（這時 run 的狀態照舊，先前的 token 仍然有效）。清單把本機已經有 `idd/N` branch、或先前的 run 留下資料夾的 candidate 另列一行：它們輪到時會被記為 existing work，不會跑。
 
 3. 取下一張：
 
@@ -790,6 +791,8 @@ else
 fi
 ```
 
+這個區塊印 `⚠ the unattended marker could not be written` 時（`.claude/` 唯讀，#404）照常往下走，把那一行寫進 Phase 6 的 Action items。
+
 **雲端開始時的檢查（#778）**：雲端的 run 只會以 push 結束，所以先確認推得上去、推的地方對，再看 issue 上有沒有外人的字（先看清單第 3 項）。本機什麼都不做：
 
 ```bash
@@ -1113,7 +1116,7 @@ fi
 
 `REST_ROOT_OR_NONE` 是 rest mode 的 `$REST_ROOT`（啟動 rest 的目錄），指名 issue 的 run 是 `none`；`REST_TOKEN_OR_NONE` 是 rest mode 的 `$TOKEN`，指名 issue 的 run 是 `none`。shell 變數遺失時照這兩句重設，不要猜：rest mode 的 token 遺失時 init 拒絕，這一張的 close stage 停在 verified。init 以 4 結束時，不論 rest mode 或指名 issue 的 run，這一次的呼叫就此結束（rest mode 照 `## Rest mode` 的「整個 run 停下」最後一列）：這個資料夾是一個還沒結束的 rest run 替這一張建的，而給的 token 不是那個 run 的（或沒給）。這由結束碼判斷，不看 `REST_ROOT`：shell 變數遺失時會一起遺失，而 init 在這一張的資料夾裡先查位置與 token，其他選項是什麼（包括遺失成 `none` 或空字串）都先以 4 拒絕。每個值都必填：shell 變數跨 tool call 遺失時，init 會因為空值而報 usage error（exit 64），不會悄悄記成「沒有 `--review`」。`init` 以 0、3、4 以外的碼結束、也沒有舊紀錄留著時，指名 issue 的 run 照常往下走，close stage 因為沒有 run-state 而停在 verified：上一次 run 的狀態已在 Step 0.5.1 之後清掉，`||` 之後的 reset 再清一次，不沿用上一次 run 的旗標（verify r3 #17、r5 #36）。N 本身遺失時，上面的 FATAL 先中止這一段，同樣沒有舊狀態可讀。在新的 shell 重跑這一段時，`REVIEW_YN`／`IN_CHAIN_YN`／`REQUESTED_PATH` 要從這次 `/idd-all` 的原始參數與 Phase 0.5 印出的那兩行重新得出，`STOP_MODE` 照抄 Step 0.2 印出的 `→ Stop mode:` 那一行，`MERGED_BRANCH` 照抄 `→ Merged branch:` 那一行（`delete` 或 `keep`；rest mode 也是：Step 0.2 在 `start` 之前跑一次）。rest mode 例外：`REVIEW_YN` 重新取 `rest-queue.py next` 印出的 `review`（這一張還在跑時，再呼叫一次 `next` 會印出同一張與同一個值），不回頭看原始引數；`IN_CHAIN_YN` 是 `no`，`REQUESTED_PATH` 是 `PR`。
 
-檔案在 `$CWD/.claude/.idd/state/`，與 unattended flag 同一個目錄；請確認目標 repo 的 ignore 規則涵蓋它（`scripts/git-ignore-block.sh`）。run-state 超過 24 小時就不算數；Phase 6 結束時刪掉。沒有這個檔，Phase 5c 一律不 merge、不 push。
+檔案在 `$CWD/.claude/.idd/state/`，與 unattended flag 同一個目錄；第一次寫入時自己把它加進本機的 `info/exclude`（#564），目標 repo 不必有這條規則。run-state 超過 24 小時就不算數；Phase 6 結束時刪掉。沒有這個檔，Phase 5c 一律不 merge、不 push。
 
 ---
 

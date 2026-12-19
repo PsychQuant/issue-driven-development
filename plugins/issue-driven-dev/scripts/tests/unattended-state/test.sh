@@ -55,4 +55,38 @@ clear_unattended "$N"
 assert_file_absent "clear removes the list with the flag" "$N/.claude/.idd/state/not-sent.log"
 assert_eq "… so the next list is empty" "" "$(list_not_sent "$N")"
 
+# ── #404, #564: the state of a run does not show in a repository that has no rule for it ──
+# spec-example: idd-pr-hitl-modes / the state of a run and git status
+. "$HERE/../../lib/git-fixture-helpers.sh"
+git_fixture_setup; trap 'rm -rf "$W" "$N"; git_fixture_cleanup' EXIT
+G="$(git_fixture_mktemp)" || exit 1
+tree() { # name → a repository with one commit and no ignore rule
+  git_fixture_init "$G/$1" -b main; git -C "$G/$1" config user.email d@example.test; git -C "$G/$1" config user.name D
+  echo a > "$G/$1/a"; git -C "$G/$1" add a; git -C "$G/$1" commit -qm a
+}
+for sh in bash zsh; do
+  tree "t-$sh"; mkdir "$G/t-$sh/sub"
+  "$sh" -c '. "$1"; mark_unattended "$2" idd-all; mark_unattended "$2/sub" idd-all' _ "$HERE/../../lib/unattended-state.sh" "$G/t-$sh" 2> "$G/err"
+  assert_eq "$sh: the marker is written and git status shows nothing, in a subfolder too" "yes||" \
+    "$([ -s "$G/t-$sh/sub/.claude/.idd/state/unattended.json" ] && echo yes)|$(git -C "$G/t-$sh" status --porcelain)|$(cat "$G/err")"
+  assert_file_absent "$sh: no .gitignore is made" "$G/t-$sh/.gitignore"
+done
+git -C "$G/t-bash" worktree add -q "$G/linked" -b side; mark_unattended "$G/linked" idd-all
+assert_eq "in a linked worktree too" "" "$(git -C "$G/linked" status --porcelain)"
+tree has; echo '.claude/.idd/state/' > "$G/has/.gitignore"; mkdir -p "$G/has/.git/info"; printf 'mine\n' > "$G/has/.git/info/exclude"
+mark_unattended "$G/has" idd-all
+assert_eq "a repository that ignores it already: the exclude file is as it was" mine "$(cat "$G/has/.git/info/exclude")"
+tree lock; bash -c '. "$1" && idd_ignore_runtime_paths "$2"' _ "$HERE/../../lib/runtime-ignore.sh" "$G/lock" > /dev/null; mark_unattended "$G/lock" idd-all
+for p in .claude/worktrees/x .claude/.idd/tree-lock .claude/.idd/state/x; do
+  require "the rules of the two blocks stand next to each other: $p" git -C "$G/lock" check-ignore -q "$p"
+done
+tree ro; touch "$G/ro/.claude"; mark_unattended "$G/ro" idd-all 2> "$G/err"; rc=$?
+assert_exit "a .claude that cannot be written to: mark_unattended says so with its exit code" 1 "$rc"
+assert_grep "… and one line that names the file" "could not be written ($G/ro/.claude/.idd/state/unattended.json)" "$(cat "$G/err")"
+tree init
+python3 "$HERE/../../close-stage.py" init --cwd "$G/init" --repo o/r --issue 5 --path PR --requested-path PR --interaction attended \
+  --branch idd/5-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none > "$G/out" 2>&1; rc=$?
+assert_eq "close-stage.py init: the run state is written and git status shows nothing" "0|yes|" \
+  "$rc|$([ -s "$G/init/.claude/.idd/state/idd-all-run-5.json" ] && echo yes)|$(git -C "$G/init" status --porcelain)"
+
 print_summary "unattended-state"

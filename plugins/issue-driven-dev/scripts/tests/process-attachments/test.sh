@@ -146,14 +146,20 @@ run_pa() { # cmd issue-number  (cwd must be the fixture workdir)
 
 echo "process-attachments zero-attachment contract"
 
-# ── Fixture 1 (download call site): zero-attachment download → exit 0 + empty manifest ──
+# ── Fixture 1 (download call site): zero-attachment download → exit 0, and nothing is written (#404) ──
 W="$(git_fixture_mktemp)" || exit 1; cd "$W"
 export GH_STUB_MODE=empty
 run_pa download 7 > "$W/out1.txt" 2>&1; RC=$?
 assert_exit "f1a download exit 0 on zero attachments" 0 "$RC"
-require "f1b empty manifest written"  test -s "$W/.claude/.idd/attachments/issue-7/_manifest.json"
-require "f1c manifest has files: []"  bash -c "jq -e '.files == []' '$W/.claude/.idd/attachments/issue-7/_manifest.json' >/dev/null"
+refute  "f1b no manifest and no folder is left"  test -e "$W/.claude"
+run_pa verify 7 >/dev/null 2>&1
+assert_exit "f1c verify needs no manifest then" 0 $?
 require "f1d visible output (not silent)"  grep -q 'no attachments' "$W/out1.txt"
+
+# f1e: a manifest that is there (an attachment was taken out of the issue) is brought up to date
+mkdir -p "$W/.claude/.idd/attachments/issue-7"; printf '{"issue":7,"files":[{"filename":"a.txt","url":"u"}]}\n' > "$W/.claude/.idd/attachments/issue-7/_manifest.json"
+run_pa download 7 >/dev/null 2>&1
+require "f1e an existing manifest has files: []"  bash -c "jq -e '.files == []' '$W/.claude/.idd/attachments/issue-7/_manifest.json' >/dev/null"
 
 # ── Fixture 2 (check with-manifest call site): zero-attachment check WITH manifest present → exit 0 ──
 #    (the third call site — proof that fixing download alone is not enough)

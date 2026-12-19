@@ -354,6 +354,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`/idd-all` is no longer stopped by its own marker in a repository without an ignore rule (#404, #564).** The
+  unattended marker and the run state live in `.claude/.idd/state/`; where the repository did not ignore that folder,
+  the clean-tree check of PR mode refused them as uncommitted changes and rest mode did not start. The first write
+  now adds the rule to the clone's own `info/exclude`. A marker that cannot be written (a read-only `.claude/`) is
+  reported and the run goes on. `process-attachments.sh download` writes no empty manifest for an issue without
+  attachments, so none ends up in the pull request. Change `idd-404-run-state-ignored`.
 - **A PR-mode `/idd-all` no longer switches the branch of a folder another session works in (#842).** It made and
   checked out `idd/<N>-…` before `idd-implement` asked for the tree lock. It now asks first (`scripts/claim-tree.sh`);
   when another live session holds the folder, every phase runs in the standalone clone of the issue, and neither the

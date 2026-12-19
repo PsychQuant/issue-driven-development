@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Local session state belongs in the clone's shared excludes, never .gitignore.
 # Reuse the canonical marker writer; linked worktrees share this common git dir.
-idd_ignore_runtime_paths() {
-  local repo="$1" common target scripts
+idd_exclude_lines() { # repo marker pattern…
+  local repo="$1" marker="$2" common target scripts
+  shift 2
   common="$(git -C "$repo" rev-parse --git-common-dir 2>/dev/null)" || return 1
   case "$common" in /*) ;; *) common="$repo/$common" ;; esac
   target="$common/info/exclude"
@@ -12,6 +13,20 @@ idd_ignore_runtime_paths() {
   fi
   scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" || return 1
   bash -e "$scripts/git-ignore-block.sh" --target "$target" \
-    --marker 'IDD local runtime state' --direction exclude -- \
-    '.claude/worktrees/' '.claude/.idd/tree-lock'
+    --marker "$marker" --direction exclude -- "$@"
+}
+
+idd_ignore_runtime_paths() {
+  idd_exclude_lines "$1" 'IDD local runtime state' '.claude/worktrees/' '.claude/.idd/tree-lock'
+}
+
+# The state of a run (#404, #564): .claude/.idd/state/ below <dir>, which holds the unattended marker, the run state
+# and its results. Without a rule the first of them makes the tree look changed, and /idd-all then refuses its own
+# marker. A block of its own, so that the rules above stay what their readers expect; nothing is written when git
+# ignores the folder already, or outside a git repository.
+idd_ignore_state_dir() {
+  git -C "$1" rev-parse --git-dir >/dev/null 2>&1 || return 0
+  git -C "$1" check-ignore -q -- .claude/.idd/state/probe 2>/dev/null && return 0
+  idd_exclude_lines "$1" 'IDD run state' '**/.claude/.idd/state/' >/dev/null \
+    || { echo "⚠ git does not ignore .claude/.idd/state/ in $1 and the rule could not be added; IDD's own state will show as untracked there" >&2; return 1; }
 }

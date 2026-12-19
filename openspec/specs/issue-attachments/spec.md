@@ -199,3 +199,30 @@ code:
 tests:
   - plugins/issue-driven-dev/scripts/tests/attachment-retention/test.sh
 -->
+
+---
+### Requirement: An issue without attachments leaves no manifest
+
+`process-attachments.sh download` SHALL write no file and no folder for an issue that has no attachment and no manifest, SHALL say that the issue has no attachments, and SHALL exit 0. When a manifest of the issue is there, it SHALL be brought up to date with an empty `files` list. `check` and `verify` SHALL go on exiting 0 for such an issue without a manifest.
+
+#### Scenario: no attachment
+
+- **WHEN** `idd-diagnose` runs for an issue without attachments in a clean repository
+- **THEN** `git status` shows nothing that `download` wrote
+
+<!-- @trace
+source: idd-404-run-state-ignored
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
+  - plugins/issue-driven-dev/scripts/process-attachments.sh
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/scripts/lib/unattended-state.sh
+  - plugins/issue-driven-dev/references/working-tree-writers.md
+  - plugins/issue-driven-dev/scripts/lib/runtime-ignore.sh
+  - plugins/issue-driven-dev/references/unattended-contract.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/unattended-state/test.sh
+  - plugins/issue-driven-dev/scripts/tests/process-attachments/test.sh
+-->
