@@ -64,6 +64,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 import unicodedata
 
 # ── R4/R5 helpful messages (constants, must match bash reference substrings) ──
@@ -1301,7 +1302,6 @@ def _adds_setext(old_lines, blocks, start, end, new_lines, new_blocks):
     correction of the section would be refused (verify #351 round 6)."""
     # Whole headings, text and underline, counted: a changed underline or a
     # second copy is a setext heading the correction adds (round 7).
-    from collections import Counter
     old_setext = Counter(span for i, span in blocks.setext_spans.items() if start <= i < end)
     new_setext = Counter(new_blocks.setext_spans.values())
     if any(n > old_setext[span] for span, n in new_setext.items()):
@@ -1419,18 +1419,31 @@ def _check_correction(argv):
     new_fold = _fold_depths(new_blocks, len(new_lines), old_fold[start])
     old_runs = _verbatim_runs(old_lines[start:end], blocks.opaque, start, old_fold)
     new_runs = _verbatim_runs(new_lines, new_blocks.opaque, 0, new_fold)
-    if sorted(b for b, _, _ in old_runs) != sorted(b for b, _, _ in new_runs):
-        # Multiset equality, not substring: appending to a quote, adding a quote
-        # line, or un-quoting it all used to pass (verify #351 round 1).
-        for block, _, _ in old_runs or new_runs:
-            first = block.split("\n", 1)[0]
-            err(
-                "Refuse: the replacement does not preserve an Original text quotation "
-                f"byte-for-byte (block starting '{first[:60]}'). Original-source "
-                "quotations are verbatim-preserve; keep the block and correct the "
-                "text around it (#351)."
-            )
-            return 6, "protected"
+    # Multiset equality, not substring: appending to a quote, adding a quote
+    # line, or un-quoting it all used to pass (verify #351 round 1).
+    old_count, new_count = (Counter(b for b, _, _ in runs) for runs in (old_runs, new_runs))
+    lost, added = old_count - new_count, new_count - old_count
+    for block in lost:
+        first = block.split("\n", 1)[0]
+        err(
+            "Refuse: the replacement does not preserve an Original text quotation "
+            f"byte-for-byte (block starting '{first[:60]}'). Original-source "
+            "quotations are verbatim-preserve; keep the block and correct the "
+            "text around it (#351)."
+        )
+        return 6, "protected"
+    for block in added:
+        # Every quotation of the original is there: saying one was not preserved
+        # sent the reader looking for a change nobody made (#788).
+        first = block.split("\n", 1)[0]
+        err(
+            "Refuse: the replacement adds an Original text quotation the section does "
+            f"not have (block starting '{first[:60]}'). The quotations it has are all "
+            "kept; a correction adds none. Record the new words in a decision comment "
+            "(idd-comment, --type decision --quote) and write them in the section as "
+            "ordinary text (#788)."
+        )
+        return 6, "protected"
     # A non-blank line right after the quotation joins it as a lazy
     # continuation, so the rendered quote changes while the bytes match
     # (verify #351 round 3). Allowed only where the original already had it.

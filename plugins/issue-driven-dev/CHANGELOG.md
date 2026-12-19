@@ -395,6 +395,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`/idd-edit --correct` says what is wrong when a replacement adds a quotation (#788).** A replacement that kept
+  every `Original text` quotation and added another was refused with "does not preserve an Original text
+  quotation", pointing at the new one. It is still refused; the message now says that a quotation is added, which
+  one, and that the words go into a decision comment. When a quotation is missing, the message names that one.
 - **Issue bodies with backslashes survive zsh (#802).** The `echo` of zsh reads backslash sequences in its argument:
   `\nu` becomes a line break and everything after `\cdot` is dropped. `idd-all-chain` (the proceed-anyway audit)
   and `idd-clarify --status` passed the body through it and wrote the result back. Both compose the new body with

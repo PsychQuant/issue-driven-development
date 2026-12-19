@@ -987,4 +987,24 @@ assert_output_grep "the discussion Provenance template puts its label inside the
 assert_output_grep "idd-issue writes that label line" '> **原文（opening post，逐字）**：' "$SKILLS/idd-issue/SKILL.md"
 refute_output_grep "the label is no longer written on the line before the quote" '原文（opening post，verbatim blockquote）：' "$SKILLS/idd-issue/SKILL.md"
 
+# ── L. the refusal names what happened (#788) ──────────────────────────────
+# spec-example: in-place-correction / a quotation the replacement adds
+echo "L. a quotation the replacement adds (#788)"
+NEWQ='> **Original text**（the author, today）:
+> 「a new sentence」'
+printf '%s\n\nInterpretation B.\n\n%s\n' "$QUOTE" "$NEWQ" >"$WORK/r-add.md"
+run_helper l1 check-correction "$WORK/fold.md" "## Problem" "$WORK/r-add.md"
+assert_exit "every quotation kept and one added → exit 6" 6 "$RC"
+assert_output_grep "the message says one is added" "adds an Original text quotation" "$WORK/l1.err"
+assert_output_grep "...names the added one" "（the author, today）" "$WORK/l1.err"
+assert_output_grep "...and where the words go instead" "--type decision --quote" "$WORK/l1.err"
+refute_output_grep "...and does not say a quotation was not preserved" "does not preserve" "$WORK/l1.err"
+printf '%s\n\nInterpretation B.\n' "$NEWQ" >"$WORK/r-swap.md"
+run_helper l2 check-correction "$WORK/fold.md" "## Problem" "$WORK/r-swap.md"
+assert_exit "one dropped and another added → exit 6" 6 "$RC"
+assert_output_grep "the message is about the dropped one" "does not preserve" "$WORK/l2.err"
+assert_output_grep "...and names it" "block starting '> **Original text**:'" "$WORK/l2.err"
+run_helper l3 check-correction "$WORK/fold.md" "## Expected" "$WORK/r-add.md"
+assert_output_grep "a section without a quotation: the message says one is added" "adds an Original text quotation" "$WORK/l3.err"
+
 print_summary "in-place-correction"
