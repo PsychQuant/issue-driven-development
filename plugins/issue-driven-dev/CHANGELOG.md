@@ -372,6 +372,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A rename that Spectra does not apply is reported (#617).** With the names in backticks, or `TO:` as an item of
+  its own, the change validates and the archive renames nothing. `delta-check` lists such a rename with the form to
+  write, and also any operation that `spectra validate` says is declared and not applied; `archive-settle` checks
+  that the new name is there and the old one is not. The contract now says that a `MODIFIED` entry for a renamed
+  requirement takes the old name under Spectra 3.0.0 and the new one under 3.1.0.
 - **The spec close-out notices what `spectra archive` drops (#557).** The archive writes only Purpose and
   Requirements into a main spec; any other `##` section of the delta, such as a fixture shared by the Examples,
   vanished without a message. `spec-change.py delta-check` names such a section while the change is still open, and
