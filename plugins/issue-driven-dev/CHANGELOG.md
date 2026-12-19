@@ -288,6 +288,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A comment or body that could not be read is no longer overwritten (#833).** The Vagueness audit of `idd-diagnose`
+  read the Diagnosis comment, added its block and wrote the whole text back without looking at the exit status of the
+  read: after a network error only the audit was left. The block now writes nothing, says so, and exits 1. The same
+  pattern was in three places of `idd-issue`: the `--parent` handler, the placeholder of Step 4.6 (it never read the
+  body at all), and the `--blocked-by` handler when the child's body did not reach the call. The rule is written down
+  once, in `rules/append-vs-modify.md` §3.
+
 - **A scan finds every skill write that goes around `gh-egress.sh`; an unattended run does not send a post that
   needs a person (#483).** PR #694 moved the IC_R011 follow-up command behind the wrapper; the other raw writes
   and the unattended case were left. (1) New `scripts/egress-callsites.py` reads the code blocks of every skill,

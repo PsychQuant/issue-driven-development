@@ -33,7 +33,8 @@ When a SHALL-tier filing checkpoint site surfaces tangential discoveries, the sk
 2. Print: "Filing N candidates as P3 follow-ups (per IC_R011 default-flip, v2.72.0+):"
    - List each candidate with its proposed title + 1-line description
 3. Loop `gh-egress.sh create` per candidate (sequential, NOT batched — each issue gets its own audit line). Each title and body goes through the privacy self-review first (Section 1.2); never raw `gh issue create` (#202, #483)
-4. PATCH originating comment with audit-trail block (Section 4 format)
+4. PATCH originating comment with audit-trail block (Section 4 format). Read the comment in the same call and look
+   at the exit status: 讀不到就不寫 (a comment that could not be read is not written; rules/append-vs-modify.md §3, #833)
 ```
 
 ### 1.2 Filing command (literal `gh` invocation)

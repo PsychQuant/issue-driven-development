@@ -67,7 +67,10 @@ case "$1 $2:$json" in
       empty) : ;;
       fail)  echo "GraphQL: Could not resolve to an Issue with the number of $3. (repository.issue)" >&2; exit 1 ;;
     esac ;;
-  "issue view:body") printf '%s\n' "${STUB_PARENT_BODY:-}" ;;
+  "issue view:body")
+    # as gh does on an HTTP error: something on stdout, the reason on stderr, not 0
+    [ -z "${STUB_BODY_FAIL:-}" ] || { echo '{"message":"Server Error"}'; echo "HTTP 502 (stub)" >&2; exit 1; }
+    printf '%s\n' "${STUB_PARENT_BODY:-}" ;;
   "api graphql:")    echo '{"data":{"addBlockedBy":{"issue":{"number":9}}}}' ;;
 esac
 exit 0
@@ -187,6 +190,21 @@ check_parent_entry() {        # not listed → one entry, annotated with the de-
   grep -qxF -- '- [ ] #9 (blocked by #50, #51)' "$TMP/egress/call-1/body"
 }
 
+# spec-example: gh-egress-call-sites / a body that could not be read is not written back
+check_parent_unreadable() {   # gh cannot read the parent (#833): nothing is written, gh's reason and a line say so
+  run p3 "$1" STUB_BODY_FAIL=1
+  [ "$(rc p3)" = 1 ] && [ ! -s "$TMP/out.p3" ] && [ "$(edits)" = 0 ] &&
+  grep -q 'HTTP 502' "$TMP/err.p3" && grep '✗' "$TMP/err.p3" | grep -q '#100'
+}
+check_parent_empty_body() {   # a parent that has a title only was read: it gets the entry
+  run p4 "$1" STUB_PARENT_BODY=
+  [ "$(rc p4)" = 0 ] && [ "$(edits)" = 1 ] && grep -qxF -- '- [ ] #9' "$TMP/egress/call-1/body"
+}
+check_child_body_lost() {     # ORIGINAL_BODY did not reach this call (#833): the child keeps its body
+  run lost "$1" BLOCKED_BY_LIST=50 ORIGINAL_BODY=
+  [ "$(rc lost)" = 1 ] && [ "$(edits)" = 0 ] && grep '✗' "$TMP/err.lost" | grep -q 'ORIGINAL_BODY'
+}
+
 # ── A. SKILL.md's handlers ───────────────────────────────────────────────────
 echo "A. the handlers in idd-issue/SKILL.md"
 GATE="$TMP/gate.sh"; HANDLER="$TMP/handler.sh"; PARENT="$TMP/parent.sh"
@@ -226,6 +244,9 @@ require "…and gh's own error text is shown"                              check
 require "no mutation is sent when the child's node ID cannot be read"   check_child_lookup "$NEW"
 require "--parent: an entry that is already there → stderr note, stdout empty" check_parent_idempotent "$NEWP"
 require "--parent: new entry carries the de-duplicated targets; stdout empty"  check_parent_entry "$NEWP"
+require "--parent: a parent that cannot be read is not written"         check_parent_unreadable "$NEWP"
+require "--parent: a parent with an empty body gets the entry"         check_parent_empty_body "$NEWP"
+require "--blocked-by: without the child's body nothing is written"    check_child_body_lost "$NEW"
 
 # ── B. Positive controls: the old handlers fail the same checks ──────────────
 echo "B. the old handlers do not pass"
@@ -270,6 +291,8 @@ refute "old: an empty node ID still sends a mutation"        check_target_lookup
 refute "old: a missing child node ID still sends mutations"  check_child_lookup "$OLD"
 refute "old --parent: the idempotent note is on stdout"      check_parent_idempotent "$OLDP"
 refute "old --parent: duplicated targets, URL on stdout"     check_parent_entry "$OLDP"
+refute "old --parent: a parent that cannot be read is overwritten" check_parent_unreadable "$OLDP"
+refute "old: a lost child body is overwritten"                check_child_body_lost "$OLD"
 refute "old --parent: a URL as the child number is not refused" check_refuses_child "$OLDP" 'https://github.com/owner/repo/issues/9'
 
 # ── C. The guard, and the reference doc ──────────────────────────────────────

@@ -539,7 +539,7 @@ AskUserQuestion(
 
    (repeat for each Q/A pair)
    ```
-3. 用 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit $NUMBER --repo $GITHUB_REPO --body "$NEW_BODY" --scrub-attested "$SCRUB_LEVEL"`（#226）append 到 issue body(放在 `---` separator 上,Current Status 之前)
+3. 用 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit $NUMBER --repo $GITHUB_REPO --body "$NEW_BODY" --scrub-attested "$SCRUB_LEVEL"`（#226）append 到 issue body(放在 `---` separator 上,Current Status 之前)。`$NEW_BODY` 由同一次呼叫裡剛讀到的正文組成,讀不到就不寫（[append-vs-modify §3](../../rules/append-vs-modify.md#3-audit-block-append)）
 4. **重跑 Step 3.4**(Layer V 用更新後的 body 重新評分;若仍 trigger 再問,但循環不超過 2 次)+ Step 3.5
 
 **`proceed anyway`**:
@@ -558,7 +558,9 @@ AskUserQuestion(
 
 ```bash
 COMMENT_ID=<剛 post 的 comment id>
-CURRENT_BODY=$(gh api "/repos/$GITHUB_REPO/issues/comments/$COMMENT_ID" --jq '.body')
+# 看 gh 的結束碼，不看內容：讀取失敗時 stdout 可能是錯誤的 JSON，接上 audit 寫回去就把整份 Diagnosis 蓋掉（#833）。
+CURRENT_BODY=$(gh api "/repos/$GITHUB_REPO/issues/comments/$COMMENT_ID" --jq '.body // ""') \
+  || { echo "✗ audit 沒有寫進 Diagnosis comment：讀不到原本的留言（原因見上），留言沒有動" >&2; exit 1; }
 
 # Trigger case
 if [ "$trigger" = "true" ]; then
@@ -588,6 +590,8 @@ PATCH_BODY=$(mktemp "${TMPDIR:-/tmp}/idd-diagnose-patch-XXXXXX") && printf '%s' 
 PATCH_RC=$?; rm -f "${PATCH_BODY:-}"
 [ "$PATCH_RC" -eq 0 ] || { echo "✗ audit 沒有寫進 Diagnosis comment（結束碼 ${PATCH_RC}）" >&2; exit "$PATCH_RC"; }
 ```
+
+結束碼不是 0 時 Diagnosis 沒有動：整段重跑一次；還是失敗就把那一行 `✗` 寫進回報，diagnose 照常往下（unattended 也一樣，不停下）。
 
 #### F. `idd-all` Unattended mode
 

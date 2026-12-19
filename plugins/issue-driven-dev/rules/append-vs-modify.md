@@ -67,6 +67,8 @@ The `scope` qualifier names the targeted section / field / artifact when relevan
 
 **Scope boundary**: The target section's end position (insert before next heading or EOF). Existing text immutable.
 
+**Read before write (#833)**: GitHub has no append. The whole comment or issue body is read, the block is added, and the whole text is written back. When the read fails, nothing SHALL be written: the text that comes back is empty or an error message, and writing it with the block replaces everything that was there. What decides is the exit status of the read, not the text (a body that is empty was read). Read, add and write in one Bash call: a variable from an earlier call is empty. The step then says in one line that the block was not written, and the run goes on.
+
 **Examples**:
 - IC_R011 sister sweep PATCHes `### Sister Concerns Filed` block into a Diagnosis comment
 - `/idd-diagnose` Step 3.4 Layer V Vagueness Pre-check PATCHes `### Vagueness Pre-check` block

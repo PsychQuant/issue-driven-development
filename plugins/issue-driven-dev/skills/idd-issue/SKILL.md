@@ -868,7 +868,9 @@ case "$CHILD_NUM" in
 esac
 
 # 1. 抓 parent body
-PARENT_BODY=$(gh issue view "$PARENT_NUM" --repo "$GITHUB_REPO" --json body --jq '.body')
+# 讀不到就不寫（#833）：接上一列再寫回，會把 parent 的整份正文蓋掉。看結束碼；正文是空的照寫。
+PARENT_BODY=$(gh issue view "$PARENT_NUM" --repo "$GITHUB_REPO" --json body --jq '.body') \
+  || { echo "✗ 讀不到 parent #${PARENT_NUM} 的正文（原因見上）：沒有把 #${CHILD_NUM} 加進去，parent 沒有動。#${CHILD_NUM} 已經建立，在報告寫明" >&2; exit 1; }
 
 # 2. Idempotency check:scan #N references in existing task list
 if echo "$PARENT_BODY" | grep -qE "^- \[[ x]\] #${CHILD_NUM}\b"; then
@@ -917,6 +919,8 @@ for M in $(printf '%s' "$BLOCKED_TARGETS" | tr ' ' '\n'); do
   BLOCKED_BLOCKQUOTE="${BLOCKED_BLOCKQUOTE}> Blocked by #${M}"$'\n'
 done
 if [[ -n "$BLOCKED_BLOCKQUOTE" ]]; then
+  # ORIGINAL_BODY 是剛建立 child 時送出的正文，跨 Bash 呼叫會遺失；空的就不寫，否則 child 只剩這幾行（#833）。
+  [[ -n "${ORIGINAL_BODY:-}" ]] || { echo "✗ ORIGINAL_BODY 是空的：沒有寫進 #${CHILD_NUM}。從建立時的正文設好再跑這一段" >&2; exit 1; }
   NEW_CHILD_BODY="${BLOCKED_BLOCKQUOTE}"$'\n'"${ORIGINAL_BODY}"
   # >&2：wrapper 最後 exec `gh issue edit`，會把 issue URL 印到 stdout（#359）
   bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$CHILD_NUM" --repo "$GITHUB_REPO" --body "$NEW_CHILD_BODY" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"} >&2
@@ -1454,9 +1458,13 @@ else
 |---|---|---|---|
 | (deferred) | /idd-clarify invocation failed | Run /idd-clarify #$NEW_ISSUE_NUMBER manually to populate | deferred |
 "
-    NEW_BODY="${CURRENT_BODY}${DEFERRED_BLOCK}"
-    bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit $NEW_ISSUE_NUMBER --repo $GITHUB_REPO --body "$NEW_BODY" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}
-    echo "⚠ /idd-clarify failed (exit $CLARIFY_EXIT) — appended deferred placeholder; continuing to Step 4.7" >&2
+    # 讀不到正文就不寫（#833）：只剩 placeholder 的 NEW_BODY 會把剛建立的 issue 蓋掉。
+    if CURRENT_BODY=$(gh issue view "$NEW_ISSUE_NUMBER" --repo "$GITHUB_REPO" --json body --jq '.body') \
+       && bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$NEW_ISSUE_NUMBER" --repo "$GITHUB_REPO" --body "${CURRENT_BODY}${DEFERRED_BLOCK}" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}; then
+      echo "⚠ /idd-clarify failed (exit $CLARIFY_EXIT) — appended deferred placeholder; continuing to Step 4.7" >&2
+    else
+      echo "⚠ /idd-clarify failed (exit $CLARIFY_EXIT) and the placeholder was not written: the body of #$NEW_ISSUE_NUMBER was not read or the write was refused (see above) — say so in the Step 5 report; continuing to Step 4.7" >&2
+    fi
   fi
 fi
 ```
