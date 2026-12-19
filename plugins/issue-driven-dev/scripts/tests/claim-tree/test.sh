@@ -10,7 +10,8 @@ git_fixture_setup
 OTHER=""; trap '[ -z "$OTHER" ] || kill "$OTHER" 2>/dev/null; git_fixture_cleanup' EXIT
 WORK=$(git_fixture_mktemp) || exit 1
 git config --global protocol.file.allow always
-unset CLAUDE_PID CLAUDE_CODE_SESSION_ID IDD_SESSION_ID
+unset CLAUDE_CODE_SESSION_ID IDD_SESSION_ID
+export CLAUDE_PID=$$   # the session of this test
 sleep 600 & OTHER=$!
 
 SEQ=0
@@ -39,7 +40,7 @@ claim "$M" 31;                     row "held, asked again → the same clone" 0 
 rm -f "$C/.claude/.idd/tree-lock"; hold "$C"
 claim "$M" 31;                     row "held, and another session works in the clone of the issue" 3 ""
 claim "$C" 31;                     row "the given folder is such a clone, and it is held" 3 ""
-claim "$M" "";                     row "held, no issue number yet → the folder itself" 0 "$M"
+claim "$M" "";                     row "held, no issue number yet → the folder of the other session, and an exit code of its own" 5 "$M"
 assert_grep "… with a note" "settled when the branch is made" "$ERR"
 new_main; git -C "$M" remote remove origin; hold "$M"; claim "$M" 31
 row "held, and no clone can be made" 4 ""
@@ -63,6 +64,8 @@ echo mine > "$C/mods/lib a/deep/inner/seed.txt"; claim "$M" 31
 assert_eq "a clone that is used again keeps the work in its submodules" mine "$(cat "$C/mods/lib a/deep/inner/seed.txt")"
 git -C "$C" submodule deinit -q -f "mods/lib a"; claim "$M" 31
 assert_true "… and gets a submodule that has no content" "[ -e '$C/mods/lib a/deep/inner/seed.txt' ]"
+git -C "$C/mods/lib a" submodule deinit -q -f deep/inner; claim "$M" 31
+assert_true "… a nested one too" "[ -e '$C/mods/lib a/deep/inner/seed.txt' ]"
 mv "$LIB" "$LIB.gone"; new_main
 git -C "$M" submodule add -q "$LIB.gone" mods/lib >/dev/null 2>&1; git -C "$M" commit -qm sub; git -C "$M" push -q origin main
 mv "$LIB.gone" "$LIB"; hold "$M"; claim "$M" 31
@@ -94,5 +97,27 @@ for sh in bash zsh; do
   new_main; git -C "$M" remote remove origin; hold "$M"; OUT="$(notice "$sh" PR unattended)"; rc=$?
   assert_exit "$sh: without a folder the run stops" 3 "$rc"
   assert_true "$sh: … and wrote no marker" "[ ! -e '$M/.claude/.idd/state/unattended.json' ]"
+done
+echo "claim-tree: from scratch, in the folder of another session"
+python3 - "$SK" "$WORK/setup.sh" <<'PY'
+import re, sys
+text = open(sys.argv[1], encoding='utf-8').read()
+b = re.findall(r'```bash\n(.*?)\n```', text.split('**PR mode branch setup**', 1)[1], re.S)[0]
+open(sys.argv[2], 'w').write(re.sub(r'(?m)^  N="19" .*$', '  N=31', b).split('  # PR-mode-only preconditions')[0] + 'fi\necho "CWD=$CWD"\n')
+PY
+for sh in bash zsh; do nf=(); [ "$sh" = bash ] || nf=(-f)
+  new_main; hold "$M"
+  bash -c '. "$0/scripts/lib/unattended-state.sh"; mark_unattended "$1" holder; record_not_sent "$1" "comment on #9" why' "$PLUGIN" "$M"
+  before="$(cat "$M/.claude/.idd/state/unattended.json" "$M/.claude/.idd/state/not-sent.log")"
+  kept() { cat "$M/.claude/.idd/state/unattended.json" "$M/.claude/.idd/state/not-sent.log" 2>/dev/null; }
+  for who in unattended attended; do
+    OUT="$(cd "$M" && env PATH="$WORK/bin:$PATH" GITHUB_REPO=o/r CLAUDE_PLUGIN_ROOT="$PLUGIN" CWD="$M" N= PATH_AXIS=PR INTERACTION=$who "$sh" ${nf[@]+"${nf[@]}"} "$WORK/notice.sh" 2>&1)"
+    assert_grep "$sh, $who: Step 0.5 says the folder is not settled" "→ Working in: not settled" "$OUT"
+    assert_eq "$sh, $who: … and leaves the state of the holder as it is" "$before" "$(kept)"
+    OUT="$(cd "$M" && CLAUDE_PLUGIN_ROOT="$PLUGIN" CWD="$M" GITHUB_REPO=o/r PATH_AXIS=PR INTERACTION=$who "$sh" ${nf[@]+"${nf[@]}"} "$WORK/setup.sh" 2>&1)"
+    assert_grep "$sh, $who: the branch setup moves to the clone" "CWD=$M/.claude/worktrees/clone-31" "$OUT"
+    assert_eq "$sh, $who: … and still leaves it" "$before" "$(kept)"
+  done
+  assert_true "$sh: … the clone has the marker of the unattended run" "[ -f '$M/.claude/worktrees/clone-31/.claude/.idd/state/unattended.json' ]"
 done
 print_summary "claim-tree"

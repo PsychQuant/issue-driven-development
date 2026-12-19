@@ -5,15 +5,15 @@
 #
 # Asks for the tree lock of <dir>. Free, or this session's own: <dir>. Held by another live session: the standalone
 # clone of issue N (idd-clone.py create), locked in turn, so that the branch is not switched under the other session.
-# stdout: the folder, on one line, and only on exit 0. stderr: what was decided.
+# stdout: the folder, on one line, and only on exit 0 and 5. stderr: what was decided.
 #
 # Exit (closed list):
-#   0  work in the folder on stdout. Without an issue number (from scratch: the issue is not made yet) a held lock
-#      gives <dir> too, with a note: nothing is checked out before the number is known, and the branch setup asks again.
-#      A lock that cannot be written gives <dir> with a warning, as idd-implement Step 0.4 does (fail open).
+#   0  work in the folder on stdout. A lock that cannot be written gives <dir> with a warning, as idd-implement Step 0.4 does (fail open).
 #   2  usage
 #   3  another live session works on this issue in its clone, or <dir> is such a clone and is held: two sessions on
 #      one issue
+#   5  the tree is held and the issue has no number yet (from scratch): stdout is <dir>, which belongs to the other
+#      session. Write nothing there, the unattended marker included, until the branch setup asked again
 #   4  the tree is held and the clone could not be made (the reason is above). Going on would change the branch under
 #      the other session.
 set -u
@@ -50,8 +50,8 @@ if python3 "$HERE/idd-clone.py" in-clone --cwd "$DIR" >/dev/null 2>&1; then
   exit 3
 fi
 if [ -z "$N" ]; then
-  say "$DIR is held by another live session; the issue has no number yet, so the folder is settled when the branch is made"
-  printf '%s\n' "$DIR"; exit 0
+  say "$DIR is held by another live session; the issue has no number yet, so the folder is settled when the branch is made. Until then nothing of this run is written there"
+  printf '%s\n' "$DIR"; exit 5
 fi
 CLONE="$(python3 "$HERE/idd-clone.py" create "$N" --repo-root "$DIR" | tail -1)"
 if [ -z "$CLONE" ] || [ ! -d "$CLONE" ]; then

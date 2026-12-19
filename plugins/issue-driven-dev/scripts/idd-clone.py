@@ -236,16 +236,33 @@ def init_submodules(clone, n):
     is said and the folder is not handed out. In a clone that was there before, a submodule with content is left."""
     if not os.path.lexists(os.path.join(clone, ".gitmodules")):
         return
-    rc, out, err = git(clone, "-c", "core.quotePath=false", "submodule", "status")
-    missing = [line[1:].split(" ", 1)[1] for line in out.splitlines() if line.startswith("-")] if rc == 0 else []
-    if rc == 0 and missing:
-        rc, _, err = git(clone, "-c", "core.hooksPath=/dev/null", "submodule", "--quiet", "update", "--init", "--recursive",
-                         "--", *missing, GIT_TERMINAL_PROMPT="0")
-    if rc != 0:
+    def missing():
+        rc, out, err = git(clone, "-c", "core.quotePath=false", "submodule", "status", "--recursive")
+        if rc != 0:
+            fail(rc, err)
+        return [line[1:].split(" ", 1)[1] for line in out.splitlines() if line.startswith("-")]
+
+    def fail(rc, err):
         why = no_userinfo((err.splitlines() or ["git exited " + str(rc)])[-1])
         raise Stop(3, f"the submodules of the clone for #{n} could not be checked out: {why[:300]}")
-    if missing:
-        say(f"submodules: {len(missing)} checked out in the clone")
+
+    empty = missing()
+    for path in empty:   # a nested one belongs to the repository of the submodule above it
+        full = os.path.join(os.path.realpath(clone), path)
+        above = os.path.dirname(full)
+        while not os.path.isdir(above):
+            above = os.path.dirname(above)
+        rc, top, err = git(above, "rev-parse", "--show-toplevel")
+        if rc == 0:
+            rc, _, err = git(top, "-c", "core.hooksPath=/dev/null", "submodule", "--quiet", "update", "--init", "--recursive",
+                             "--", os.path.relpath(full, top), GIT_TERMINAL_PROMPT="0")
+        if rc != 0:
+            fail(rc, err)
+    if empty:
+        say(f"submodules: {len(empty)} checked out in the clone")
+        skipped = missing()   # update=none in the configuration: git leaves them and reports success
+        if skipped:
+            say(f"⚠ git skipped submodules the configuration turns off: {', '.join(skipped)}")
 
 
 def create(n, root):
