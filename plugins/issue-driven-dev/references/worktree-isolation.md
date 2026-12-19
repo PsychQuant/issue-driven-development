@@ -42,6 +42,7 @@ plugins/issue-driven-dev/scripts/idd-worktree.sh
 
 - **Slug 來源**（高到低）：`--slug` flag → gh issue title slugified（lowercase、non-alnum runs → `-`、capped 40 chars）→ 無 title source 時 bare `idd/<N>`。
 - **Idempotent**：對已存在的 `<N>` 再跑一次 → 印既有路徑、exit 0，不會建第二個 worktree。
+- **Submodule**（#461）：worktree 裡有 `.gitmodules` 時，沒有內容的 submodule 會以 `git submodule update --init --recursive` 初始化（可能要連網；不跳密碼提示），已經有內容的不動。失敗時 exit 6、stdout 沒有路徑，這次建的 worktree 與 branch 會收回；原本就在的 worktree 與 branch 保留。設成 `update=none` 而被 git 跳過的 submodule 不算失敗，stderr 會列出來。
 - **Base branch**：預設從 `origin/HEAD` 的 target，否則本地 `main`/`master`，否則當前 HEAD。
 
 ```bash
@@ -56,6 +57,7 @@ echo "$WT"   # → /abs/path/to/repo/.claude/worktrees/idd-42
 
 - 不存在 → exit 0（idempotent no-op），並在 stderr 印一行 `note: no worktree registered at … — nothing removed.`；若有名稱像這個 issue、但不是 `idd-<N>` 的 worktree（例如 harness 建的 `idd-<N>-<slug>`），一併列出，**不移除**（#323：exit 0 本身分不出「清掉了」與「沒東西可清」）。
 - 有 uncommitted changes 且未給 `--force` → **拒絕**、exit 5、worktree 保持原狀、stderr 指出哪個 worktree 是 dirty。
+- worktree 裡有初始化過的 submodule、且未給 `--force`（#461）→ **留著不刪**、exit 7，stderr 一行說明路徑與清除指令。submodule 的 repository 會跟著 worktree 一起消失，裡面的 commit 是不是別處也有，無法可靠判斷，所以由人確認後加 `--force`。這不是失敗，`idd-close` 照常結案。
 - 給 `--force` → 不管有沒有 uncommitted changes 都移除。
 - **Branch 永遠保留**（關聯的 PR 可能還開著或已 merge，與 worktree 生命週期解耦）。
 
@@ -73,6 +75,8 @@ echo "$WT"   # → /abs/path/to/repo/.claude/worktrees/idd-42
 | `3` | target 不是 git repository（訊息會指名 `--repo-root`）|
 | `4` | branch-name conflict（`idd/<N>-*` 已 check out 在**另一個** worktree/path 上）|
 | `5` | refuse-dirty（cleanup 被 uncommitted changes 擋住、未給 `--force`）|
+| `6` | create：submodule 初始化失敗（#461）；stdout 沒有路徑 |
+| `7` | cleanup：worktree 裡有 submodule，留著不刪（#461）；未給 `--force` |
 
 ### Env
 

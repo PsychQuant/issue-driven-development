@@ -149,7 +149,7 @@ The shared working tree is single-occupant. When two `/idd` sessions run against
    ```bash
    # Canonical location (#169 — unified on the #167 managed helper; the old
    # ad-hoc `.git/idd-worktrees/` location is retired for NEW worktrees):
-   WORKTREE=$(bash "$CLAUDE_PLUGIN_ROOT/scripts/idd-worktree.sh" create "$N" --repo-root "$CWD" | tail -1)
+   WORKTREE=$(bash "$CLAUDE_PLUGIN_ROOT/scripts/idd-worktree.sh" create "$N" --repo-root "$CWD") || exit 1   # e.g. 6: the submodules could not be initialized; the message is on stderr
    # → .claude/worktrees/idd-<N>/ (gitignored, issue-keyed, idd-close auto-GC)
    CWD="$WORKTREE"   # all subsequent git/gh ops reuse the existing `git -C "$CWD"` plumbing
    # ... cleanup is managed: idd-close Step 6.7 auto-GC, or

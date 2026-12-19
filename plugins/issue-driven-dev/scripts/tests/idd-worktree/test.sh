@@ -235,6 +235,139 @@ assert_true "create through linked worktree keeps tracked files clean" "git -C '
 assert_true "local config exception survives" "! git -C '$RA' check-ignore -q .claude/.idd/local.json"
 
 # ------------------------------------------------------------------------------
+echo "== submodules (#461) =="
+# spec-example: idd-worktree-isolation / submodules at create
+# The submodule remotes are local directories; git refuses file URLs for submodules unless the caller allows them,
+# so the permission is in this fixture's own global config. The helper does not set it.
+git config --global protocol.file.allow always
+LIB="$(new_repo)" || exit 1; track "$LIB"
+echo inner > "$LIB/Package.txt"; git -C "$LIB" add Package.txt && git -C "$LIB" commit -qm lib || exit 1
+NEST="$(new_repo)" || exit 1; track "$NEST"
+git -C "$NEST" submodule add -q "file://$LIB" "inner lib" >/dev/null 2>&1 && git -C "$NEST" commit -qm nest || exit 1
+RS="$(new_repo)" || exit 1; track "$RS"
+git -C "$RS" submodule add -q "file://$NEST" "deps/with space" >/dev/null 2>&1 && git -C "$RS" commit -qm sub || exit 1
+
+OUT="$("$SCRIPT" create 70 --slug s --repo-root "$RS" 2>/dev/null)"; RC=$?
+WT70="$RS/.claude/worktrees/idd-70"
+assert_exit "create in a repo with a submodule exits 0" 0 "$RC"
+assert_eq "stdout is still the path and nothing else" "$WT70" "$OUT"
+assert_true "the submodule has its content" "[ -f '$WT70/deps/with space/seed.txt' ]"
+assert_true "and so does the submodule inside it" "[ -f '$WT70/deps/with space/inner lib/Package.txt' ]"
+assert_eq "the new worktree is clean" "" "$(git -C "$WT70" status --porcelain)"
+
+# a second create does not move a submodule somebody works in
+git -C "$WT70/deps/with space" -c user.email=t@t.t -c user.name=t commit -q --allow-empty -m "work in the submodule"
+HEAD_SUB="$(git -C "$WT70/deps/with space" rev-parse HEAD)"
+"$SCRIPT" create 70 --slug s --repo-root "$RS" >/dev/null 2>&1; RC=$?
+assert_exit "a second create exits 0" 0 "$RC"
+assert_eq "and leaves an initialized submodule on the commit it is on" "$HEAD_SUB" "$(git -C "$WT70/deps/with space" rev-parse HEAD)"
+
+# spec-example: idd-worktree-isolation / what cleanup does with submodules
+# left_in_place <what> <N>: cleanup without --force leaves the worktree, says so in one line, and exits 7
+left_in_place() {
+  local err rc
+  err="$("$SCRIPT" cleanup "$2" --repo-root "$RS" 2>&1)"; rc=$?
+  assert_exit "cleanup, $1: exit 7" 7 "$rc"
+  assert_true "cleanup, $1: the worktree is still there" "[ -f '$RS/.claude/worktrees/idd-$2/seed.txt' ]"
+  assert_eq "cleanup, $1: one line" 1 "$(printf '%s\n' "$err" | wc -l | tr -d ' ')"
+  assert_grep "cleanup, $1: it names the worktree" "$RS/.claude/worktrees/idd-$2 is left in place: it holds submodules" "$err"
+  assert_grep "cleanup, $1: and the command that removes it" "cleanup $2 --force" "$err"
+}
+left_in_place "a commit made in a submodule" 70
+WT71="$("$SCRIPT" create 71 --slug s --repo-root "$RS" 2>/dev/null)"
+left_in_place "submodules with nothing changed" 71
+git -C "$WT71" submodule --quiet deinit -f --all >/dev/null 2>&1
+left_in_place "submodules after deinit" 71
+WT78="$("$SCRIPT" create 78 --slug s --repo-root "$RS" 2>/dev/null)"
+git -C "$WT78" rm -qrf --cached "deps/with space" .gitmodules >/dev/null 2>&1
+rm -rf "$WT78/deps" "$WT78/.gitmodules"
+git -C "$WT78" -c user.email=t@t.t -c user.name=t commit -qm "a commit without the submodule"
+left_in_place "a commit that no longer has the submodule" 78
+git -C "$RS" worktree add -q -b idd/79-old "$RS/.claude/worktrees/idd-79" main
+rmdir "$RS/.claude/worktrees/idd-79/deps/with space"; git clone -q "file://$NEST" "$RS/.claude/worktrees/idd-79/deps/with space" 2>/dev/null
+left_in_place "a submodule with its repository in its own folder" 79
+for n in 70 71 78 79; do
+  "$SCRIPT" cleanup "$n" --force --repo-root "$RS" >/dev/null 2>&1; RC=$?
+  assert_exit "cleanup --force removes idd-$n" 0 "$RC"
+  assert_true "and it is gone (idd-$n)" "[ ! -d '$RS/.claude/worktrees/idd-$n' ]"
+done
+git -C "$RS" worktree add -q -b idd/80-none "$RS/.claude/worktrees/idd-80" main
+"$SCRIPT" cleanup 80 --repo-root "$RS" >/dev/null 2>&1; RC=$?
+assert_exit "a worktree whose submodules were never initialized is removed as before" 0 "$RC"
+
+# spec-example: idd-worktree-isolation / the cleanup step of idd-close
+# idd-close Step 6.7, as written: a worktree left in place is neither a failure nor the end of the close
+WT81="$("$SCRIPT" create 81 --slug s --repo-root "$RS" 2>/dev/null)"
+awk '/^WT_HELPER=/{f=1} f&&/^```/{exit} f' "$HERE/../../../skills/idd-close/SKILL.md" > "$RS.gc.sh"
+OUT="$(CLAUDE_PLUGIN_ROOT="$HERE/../../.." NUMBER=81 CWD="$RS" bash "$RS.gc.sh" 2>&1)"; RC=$?; rm -f "$RS.gc.sh"
+assert_exit "the cleanup step of idd-close ends with 0" 0 "$RC"
+assert_grep "and shows the helper's line" "is left in place: it holds submodules" "$OUT"
+refute_grep "and does not call it a failure" "GC failed" "$OUT"
+assert_true "the worktree is there" "[ -n '$WT81' ] && [ -d '$WT81' ]"
+"$SCRIPT" cleanup 81 --force --repo-root "$RS" >/dev/null 2>&1
+
+# a worktree made without its submodules (by an earlier version) gets them on the next create
+git -C "$RS" worktree add -q -b idd/72-old "$RS/.claude/worktrees/idd-72" main
+"$SCRIPT" create 72 --repo-root "$RS" >/dev/null 2>&1; RC=$?
+assert_exit "create on an existing worktree without submodule content exits 0" 0 "$RC"
+assert_true "and fills it in" "[ -f '$RS/.claude/worktrees/idd-72/deps/with space/seed.txt' ]"
+
+git -C "$RS/.claude/worktrees/idd-72/deps/with space" submodule deinit -q -f "inner lib" || exit 1
+"$SCRIPT" create 72 --repo-root "$RS" >/dev/null 2>&1; RC=$?
+assert_exit "only the submodule inside the submodule has no content: exit 0" 0 "$RC"
+assert_true "and that one is filled in" "[ -f '$RS/.claude/worktrees/idd-72/deps/with space/inner lib/Package.txt' ]"
+
+# the submodule's folder, or the folder above it, is not there at all
+rm -rf "$RS/.claude/worktrees/idd-72/deps"
+"$SCRIPT" create 72 --repo-root "$RS" >/dev/null 2>&1; RC=$?
+assert_exit "the folders of an initialized submodule are gone: exit 0" 0 "$RC"
+assert_true "and they are back, the nested one too" "[ -f '$RS/.claude/worktrees/idd-72/deps/with space/inner lib/Package.txt' ]"
+git -C "$RS" worktree add -q -b idd/82-old "$RS/.claude/worktrees/idd-82" main
+rm -rf "$RS/.claude/worktrees/idd-82/deps"
+"$SCRIPT" create 82 --repo-root "$RS" >/dev/null 2>&1; RC=$?
+assert_exit "the folders of a submodule that was never initialized are gone: exit 0" 0 "$RC"
+assert_true "and they are there with the content" "[ -f '$RS/.claude/worktrees/idd-82/deps/with space/seed.txt' ]"
+
+# a submodule the configuration turns off is reported, not a failure
+git -C "$RS" config "submodule.deps/with space.update" none
+ERR="$("$SCRIPT" create 73 --slug s --repo-root "$RS" 2>&1 >/dev/null)"; RC=$?
+assert_exit "a submodule set to update=none does not fail create" 0 "$RC"
+assert_grep "and stderr says which one has no content" "deps/with space" "$ERR"
+git -C "$RS" config --unset "submodule.deps/with space.update"
+
+# a submodule that cannot be fetched
+RF="$(new_repo)" || exit 1; track "$RF"
+GONE="$(new_repo)" || exit 1; track "$GONE"
+git -C "$RF" submodule add -q "file://$GONE" deps/gone >/dev/null 2>&1 && git -C "$RF" commit -qm sub || exit 1
+rm -rf "$RF/.git/modules" "$GONE"
+OUT="$("$SCRIPT" create 74 --slug s --repo-root "$RF" 2>"$RF.err")"; RC=$?
+ERR="$(cat "$RF.err")"; rm -f "$RF.err"
+assert_exit "a submodule that cannot be fetched: exit 6" 6 "$RC"
+assert_eq "no path on stdout, so no caller takes it as a worktree" "" "$OUT"
+assert_grep "the message says what failed" "submodules could not be initialized" "$ERR"
+assert_true "the worktree made by this call is gone" "[ ! -e '$RF/.claude/worktrees/idd-74' ]"
+assert_eq "and git has no record of it" "0" "$(git -C "$RF" worktree list | grep -c idd-74)"
+assert_true "the branch made by this call is gone too" "! git -C '$RF' show-ref --verify --quiet refs/heads/idd/74-s"
+git -C "$RF" branch idd/75-s main
+"$SCRIPT" create 75 --slug s --repo-root "$RF" >/dev/null 2>&1; RC=$?
+assert_exit "the same failure on a branch that was already there: exit 6" 6 "$RC"
+assert_true "that branch is kept" "git -C '$RF' show-ref --verify --quiet refs/heads/idd/75-s"
+git -C "$RF" worktree add -q -b idd/76-s "$RF/.claude/worktrees/idd-76" main
+OUT="$("$SCRIPT" create 76 --repo-root "$RF" 2>/dev/null)"; RC=$?
+assert_exit "the same failure in a worktree that was already there: exit 6" 6 "$RC"
+assert_eq "no path on stdout" "" "$OUT"
+assert_true "that worktree is kept" "[ -f '$RF/.claude/worktrees/idd-76/seed.txt' ]"
+
+# no .gitmodules: git submodule is not called
+R0="$(new_repo)" || exit 1; track "$R0"
+SHIM="$(git_fixture_mktemp)" || exit 1; track "$SHIM"
+printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = submodule ] && echo called >> "%s/log"; done\nexec "%s" "$@"\n' "$SHIM" "$(command -v git)" > "$SHIM/git"
+python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o755)' "$SHIM/git"
+PATH="$SHIM:$PATH" "$SCRIPT" create 77 --slug s --repo-root "$R0" >/dev/null 2>&1; RC=$?
+assert_exit "a repo without .gitmodules: exit 0" 0 "$RC"
+assert_true "and git submodule was not called" "[ ! -e '$SHIM/log' ]"
+
+# ------------------------------------------------------------------------------
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then
