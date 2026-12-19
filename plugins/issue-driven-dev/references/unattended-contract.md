@@ -31,3 +31,25 @@ clear_unattended "$CWD"             # cleanup
 ## Cross-plugin 對接（plugin-tools #60 detector）
 
 plugin-tools 的 `plugin-update` Phase 0.5 讀 **env var**——idd-all 呼叫它時以 `IDD_ALL_UNATTENDED=1 <cmd>` 前綴滿足（本契約第 2 訊號）。plugin-tools 側文件 cross-reference 的更新屬 psychquant-claude-plugins repo（#123 Residue）。
+
+## Not sent（#483）
+
+無人值守的 run 遇到要先問人才能送出的貼文時，那一則不送出，run 照常往下走，最後的報告列一行。「要先問人」是封閉列舉，只有這兩種，不得依性質相似類推：
+
+| # | 情況 | 依據 |
+|---|------|------|
+| 1 | `enforce` 等級的隱私自審找到要遮蔽的內容 | `rules/privacy-scrubbing.md`〈ENFORCE = block-with-diff〉：使用者確認之前不送出 |
+| 2 | reply 的內容來自使用者貼上的外部文字（`points-from=user-pasted`） | 同檔〈Reply layer-3 payload tier floor〉：要使用者明確同意 |
+
+做法：
+
+- 不送出。不把等級報成已審來通過 `--scrub-attested`，不改報較低的等級，不改走 raw `gh`。
+- 記一行：`. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && record_not_sent "$CWD" "<動作與對象，例如 comment on #12>" "<上表的哪一種>"`。這一行不放貼文的內容。
+- 繼續下一步。後面的步驟若要用到這一則（例如它的網址），照那個步驟自己的失敗處理走。
+- `idd-all`（Phase 6）與 `idd-all-chain`（Phase 4）在清理之前印出 `list_not_sent "$CWD"` 的每一行。這份清單與 unattended 旗標同生命週期：`mark_unattended` 清空，`clear_unattended` 刪除。
+
+不在本節範圍：
+
+- `gh-egress.sh` 的其他拒絕（結束碼 10 到 15）是內容或引數要修，照各 skill 原本的處理。
+- 雲端 session 的結束碼 16、17 照 `idd-all`〈雲端〉的 show-first 清單處理（#778），本節不改。
+- attended 的 run 照原本的規則問人。

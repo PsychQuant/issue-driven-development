@@ -18,7 +18,7 @@ A step that searches issues, pull requests or Discussions of a repository by its
 
 The command SHALL NOT be silent when it could not read the name. A usage error (no name, an empty or malformed one) is exit status 2 with nothing on stdout. A caller SHALL keep the name it has when the command prints nothing. The line on stderr SHALL be passed on to the person. The config file SHALL NOT be rewritten with the new name.
 
-The steps that search are a closed list, kept in `references/config-protocol.md`; a new search by repository name SHALL be added to that list and wired in the same change: `idd-issue` multi-finding Step 2a, `idd-find` Step 2 (which `idd-ask` uses), `idd-list` Step 2 and Step 2.7, `idd-reorganize` Step 2, `idd-close` Step 1.55, `idd-report` (the pull-request search, and Step 6, which looks for a Discussion that already holds the report), `idd-ask` Step 2 (the Discussion reader's `search`), and the references `pr-flow.md`, `pr-issue-matching.md`, `discussions-intake.md`, `ic-r011-checkpoint.md` and `discussion-capture.md`. The pull-request search of `idd-verify`'s input auto-detect names no repository in its command, so there is no name to replace: it is not wired, it can still answer zero results after a transfer, and `references/config-protocol.md` SHALL say so as open work, not as an exemption.
+The steps that search are a closed list, kept in `references/config-protocol.md`; a new search by repository name SHALL be added to that list and wired in the same change: `idd-issue` multi-finding Step 2a, `idd-find` Step 2 (which `idd-ask` uses), `idd-list` Step 2 and Step 2.7, `idd-reorganize` Step 2, `idd-close` Step 1.55, `idd-report` (the pull-request search, and Step 6, which looks for a Discussion that already holds the report), `idd-ask` Step 2 (the Discussion reader's `search`), `idd-verify` Step 5b (`scripts/followup-ledger.py pending`, which does not search when the name cannot be read and answers `unknown`), and the references `pr-flow.md`, `pr-issue-matching.md`, `discussions-intake.md`, `ic-r011-checkpoint.md` and `discussion-capture.md`. The pull-request search of `idd-verify`'s input auto-detect names no repository in its command, so there is no name to replace: it is not wired, it can still answer zero results after a transfer, and `references/config-protocol.md` SHALL say so as open work, not as an exemption.
 
 #### Scenario: a duplicate check after the repository was transferred
 
@@ -70,14 +70,13 @@ The steps that search are a closed list, kept in `references/config-protocol.md`
 - **THEN** the line that runs `repo-current.py` stands before the search, in the same block, and outside the marked snippet that holds only the `gh api graphql` call
 
 <!-- @trace
-source: idd-683-fix1
-updated: 2026-12-18
+source: idd-768-current-name-list
+updated: 2026-12-19
 code:
-  - plugins/issue-driven-dev/references/discussion-capture.md
-  - plugins/issue-driven-dev/skills/idd-ask/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-report/SKILL.md
-  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/followup-ledger.py
   - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/repo-current-name/test.sh
+  - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
 -->

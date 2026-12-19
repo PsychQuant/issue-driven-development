@@ -81,6 +81,7 @@ TaskCreate(name="validate_type_requirements", description="依 type 檢查必填
 TaskCreate(name="route_errata", description="（errata 專屬）validate-target --correct 解析 target comment 作者：你自己 → 委派 /idd-edit --correct（更正內容取自 --correction-file）、不 post；其他作者（含 OWNER 與 bot）→ 只 post errata comment（Template: errata）")
 TaskCreate(name="errata_pointer", description="（errata 專屬）就地更正被拒或寫入失敗（idd-edit exit 4）、改貼 errata 之後：提議 /idd-edit --prepend-note 指向 errata（走 idd-edit 的預覽與確認）；其他作者的 comment 不加")
 TaskCreate(name="resolve_mentions", description="Step 1.5: 若有 --mention 或 body 含 @xxx，強制走 rules/tagging-collaborators.md 協定（gh api 取 collaborators → fuzzy match → AskUserQuestion fallback → 用 @login 不用 display name）")
+TaskCreate(name="retain_attachments", description="Step 2.7（#415）：引用的外部訊息帶檔案時下載並交給 scripts/attach-upload.py；沒帶檔案直接標 completed")
 TaskCreate(name="resolve_points_source", description="（reply 專屬，排在 build_comment_body 之前 — 順序是契約）--points-from 三層鏈解析：comment URL / `issue-body` → issue body Original text blockquote → fallback 要求使用者貼原文；verbatim，禁止 paraphrase（Reply drafting pipeline R1）")
 TaskCreate(name="verify_before_claim", description="（reply 專屬，排在 build_comment_body 之前）每點宣稱已解決前 per-point 驗證證據：git log --grep 只是入口，找到的 commit / PR 須實際含處理『該點』的改動；無對應改動寫 open / pending（R2）")
 TaskCreate(name="build_comment_body", description="按 type 對應 template 組 markdown（emoji header + blockquote + body + metadata marker），插入已驗證的 @login mentions。**reply 時本步即 pipeline R3（referent 錨定）**，consume 前兩步 resolve_points_source + verify_before_claim 的產物，故排在其後")
@@ -236,6 +237,18 @@ gh api repos/$OWNER/$REPO/collaborators --paginate --jq '[.[] | {login, name}]' 
 ```
 
 **禁止**：從訓練記憶、聊天歷史、git log 推測 @handle。API 失敗 = 取消 tagging（post comment 但不含 mention，並告訴使用者）。
+
+### Step 2.7: Retain attachments（#415）
+
+引用的外部訊息帶檔案時才做，不看 type。照 [`rules/process-attachments.md`](../../rules/process-attachments.md)〈外部來源帶來的檔案〉下載到 session 暫存，再呼叫：
+
+```bash
+RECORD_FILE=$(mktemp)   # $SCRUB_LEVEL 照 Step 4 解出；空的當成沒有寫入權
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/attach-upload.py" --repo "$GITHUB_REPO" --issue "$NUMBER" --scrub-level "$SCRUB_LEVEL" \
+  --public-policy skip --record-file "$RECORD_FILE" --file "<下載回來的 path>" --desc "<ASCII 描述>"
+```
+
+`uploaded` 行的 URL 寫進留言；`$RECORD_FILE` 有內容（未上傳）就原樣放進留言。
 
 ### Step 3: Build comment body
 
@@ -749,6 +762,7 @@ HTML comment 在 GitHub 不渲染，但可 parse：
 - **原文必 blockquote**：`decision` type 的 `--quote` 必用 `>` 包住
 - **Timestamp 必加**：所有 types 的 metadata marker 含 date
 - **errata 依作者分流**：你自己（目前登入的 gh 使用者）的 comment 委派 `/idd-edit --correct` 就地更正、不另貼；其他人（含 OWNER 與 bot）的只貼 errata、不改原文。就地更正沒成功而改貼 errata 時，才提議在你自己的原 comment 頂端加指標
+- **外部來源帶來的檔案要保留**（#415，Step 2.7）：留不下來時寫出檔案與原因，不只寫「只在 X 裡」。
 - **不走 phase detection**：idd-comment 是 ad-hoc，不觸發 phase 推斷（那是 idd-update 的事）
 - **Comment body 要自我解釋**：三個月後回來看，光看 comment 就知道 context。這是「第一段 prose」的動機。
 - **任何 @xxx 必走 collaborator API**（v2.32.0+）：禁止從訓練記憶 / 聊天歷史 / git log 推測 handle。違反 = 通知錯人，不可逆。詳見 [`rules/tagging-collaborators.md`](../../rules/tagging-collaborators.md)。

@@ -111,7 +111,7 @@ TaskCreate(name="create_issue", description="Step 3: gh issue create — Single 
 TaskCreate(name="resolve_parent_link", description="Step 3.B: 若 --parent <N> set,驗證 #N 在 target repo + idempotent PATCH parent body task list(見 references/bundle-flags.md § Edit Algorithm)")
 TaskCreate(name="apply_blocked_by", description="Step 3.B: 若 --blocked-by <M>[,...] set,三層 fallback chain — body blockquote(unconditional)+ GraphQL addBlockedBy(嘗試,錯誤原樣印出)+ parent annotation(若 --parent co-used)")
 TaskCreate(name="orchestrate_bundle_mode", description="Step 3.B: 若 --bundle-mode <ordered|unordered> set,建 epic + N children + 自動套用 --parent + (ordered 時)Blocked-by 鏈;與 group 模式互斥")
-TaskCreate(name="attach_images", description="上傳圖片到 attachments release 並編輯 issue body 嵌入(若有)")
+TaskCreate(name="attach_images", description="Step 4: 有附件才跑 scripts/attach-upload.py — 有寫入權就上傳到 attachments release 並把連結寫進 issue body；沒有寫入權不碰 release，由 script 把未上傳清單寫進 body。沒有附件就直接標 completed")
 TaskCreate(name="create_milestone", description="來源為文件時自動建立 milestone 並指派(見 Step 4.5)")
 TaskCreate(name="clarity_surface", description="Step 4.6: delegate to /idd-clarify $NEW_ISSUE_NUMBER per IC clarity axis (skip in --multi-finding mode); failure → emit 'deferred' placeholder block + continue to Step 4.7 (per #135 v4 composable primitive design)")
 TaskCreate(name="linked_context_sister_sweep", description="Step 4.7: scan body draft + linked attachments + recent session conversation for sibling-concern markers (also / additionally / 另外 / 順便 / etc); if hits AskUserQuestion 3-option per canonical references/ic-r011-checkpoint.md; PATCH just-created issue body with `### Linked-Context Siblings Filed` audit trail (advisory, non-blocking, per IC_R011 #529)")
@@ -370,19 +370,21 @@ privacy scrubbing 是疊在上面的新語意層。
 >
 > 來源中**所有可擷取的素材都要保留**並上傳到 attachments release。**不問使用者，預設全保留**，除非擷取技術上失敗（MCP tool 不存在、檔案損毀、權限不足）才回退到「請使用者明確存到 path X」的 fallback。
 >
+> 不上傳的情況只有一種，不得依性質相似類推：對 target repo 沒有寫入權（`$SCRUB_LEVEL` 是 `enforce`，或沒有傳值）。這時 Step 4 不在那個 repo 建立或上傳 release，改在 issue body 列出每個檔案的名稱、大小與 SHA-256（#430）。素材仍然要全部擷取、全部列出，不能因此少列。
+>
 > 理由：issue 是審計軌跡。三個月後回來看 issue 應該能還原當時所有 context — 文字、圖、附件、原始連結都在。「先問使用者要不要附」會把保留責任推給人，AI 偷懶第一個跳過的就是這步。歷史上 SNQ issue（kiki830621/collaboration_gukai#5）的 PDF + 兩張時程圖就是因為這個 gap 被漏掉，後來才補。
 
 #### Source Type Adapter
 
 <!-- KEEP IN SYNC: plugins/issue-driven-dev/README.md#optional-per-source-type — 加新 source type 必須同步更新 README matrix -->
 
-依來源類型挑對應的讀取 + 抽附件 tool；**Step 4 上傳時不分類型，一視同仁全部 push 到 release**。
+依來源類型挑對應的讀取 + 抽附件 tool；**Step 4 不分類型，全部交給 `scripts/attach-upload.py`**（有寫入權就全部上傳到 release）。
 
 | Source type | 讀文字 | 抽附件 |
 |-------------|--------|--------|
 | `.docx` / `.doc` | `mcp__che-word-mcp__get_document_text(source_path)` | `mcp__che-word-mcp__list_images` → `mcp__che-word-mcp__export_image(image_id, output_path)` 逐張存檔 |
 | `.pdf` | `pdftotext` 或 `mcp__che-word-mcp` 開啟（若可） | `pdfimages -all input.pdf prefix` 抽全部嵌入圖 |
-| Telegram chat range | `mcp__plugin_che-telegram-mcp_telegram-all__get_chat_history(chat_id, limit)` 或 `dump_chat_to_markdown` | 列舉 chat 中所有 `[photo]` / `[document]` / `[video]` placeholder → 嘗試 MCP `download_file`（若存在）→ 否則**明列檔名 + 必要請求**讓使用者用 Telegram client 手動存檔到指定路徑後 skill 接手 upload |
+| Telegram chat range | `mcp__plugin_che-telegram-mcp_telegram-all__get_chat_history(chat_id, limit)` 或 `dump_chat_to_markdown` | 列舉 chat 中所有帶檔案的訊息 → 每則用 `mcp__plugin_che-telegram-mcp_telegram-all__download_message_media(chat_id, message_id, output_dir)` 下載 → 只有呼叫失敗才**明列檔名 + 失敗原因**請使用者用 Telegram client 手動存檔（見下方 Telegram 流程） |
 | Apple Mail / 郵件 | `mcp__plugin_che-apple-mail-mcp_mail__get_email(message_id)` | `list_attachments` → `save_attachment(filename, output_path)` |
 | Apple Notes | `mcp__plugin_che-apple-notes-mcp_notes__get_note` | 同上 export 全部 inline 圖 |
 | Pasted image (`[Image: source: ~/.claude/image-cache/...]`) | n/a — image-only | **立即** `cp` 到 `/tmp/idd-issue-attachments/issue_pending_XXXXXX.png` (via `mktemp`) 在 *讀到 annotation 的同一 tool turn* — see "Pasted-image immediate-persistence" below (v2.70.0+, #112) |
@@ -403,7 +405,7 @@ privacy scrubbing 是疊在上面的新語意層。
 mkdir -p /tmp/idd-issue-attachments
 
 # Track staged paths for Step 4 upload. MUST be declared as array (not string) so
-# Step 4's ATTACHMENT_PATHS+=("${PASTED_IMAGES_STAGED[@]}") concatenation works.
+# Step 4 passes each staged path to scripts/attach-upload.py as a --file.
 declare -a PASTED_IMAGES_STAGED=()
 
 for src_path in "${PASTED_IMAGE_PATHS[@]}"; do
@@ -435,18 +437,9 @@ for src_path in "${PASTED_IMAGE_PATHS[@]}"; do
 done
 ```
 
-**Step 4 hand-off contract**: Step 4's attachment-upload loop MUST concatenate `PASTED_IMAGES_STAGED[@]` into its `ATTACHMENT_PATHS[@]` upload list. Explicit example:
+**Step 4 hand-off contract**: Step 4 MUST pass every path in `PASTED_IMAGES_STAGED[@]` to `scripts/attach-upload.py` as its own `--file`, next to the attachment paths gathered from the other adapters (docx `export_image`, `pdfimages`, …). Shell arrays do not last into another Bash call, so Step 4 writes the paths out in its command.
 
-```bash
-# In Step 4, after gathering other attachment paths (from docx export_image / pdfimages / etc):
-ATTACHMENT_PATHS+=("${PASTED_IMAGES_STAGED[@]}")
-
-# Then iterate ATTACHMENT_PATHS for gh release upload.
-```
-
-This makes the hand-off explicit — staged paths from Step 1's pasted-image handler flow through to Step 4 without a separate enumeration step.
-
-**Step 4 reference contract**: when uploading attachments, iterate `PASTED_IMAGES_STAGED[@]` (NOT the original `[Image: source:...]` paths). The annotation in the prompt is only the *initial pointer*; the staged copy is the durable artifact.
+**Step 4 reference contract**: the `--file` paths are the staged ones in `PASTED_IMAGES_STAGED[@]` (NOT the original `[Image: source:...]` paths). The annotation in the prompt is only the *initial pointer*; the staged copy is the durable artifact.
 
 **Why `/tmp` not in-repo `.claude/.idd/issue-pending/`**: anonymous + system-cleanup-friendly + doesn't pollute version control. The in-repo alternative was considered but rejected per `feedback_lead_minimal` — system housekeeping handles cleanup without policy surface.
 
@@ -509,13 +502,14 @@ Aborting /idd-issue. Run again after installing or converting.
 當原始描述中含 `chat_id` / Telegram URL / `@username` 引用時，**強制**走以下流程，不問：
 
 1. **列出 chat 中所有有 attachment 的訊息**（`get_chat_history` 抓最近 N 條，掃 `media_type` 不為 null 的）
-2. **逐項嘗試 MCP 下載**到本機暫存（如 `/tmp/idd-issue-attachments/`）
-3. **MCP 不支援下載**（目前 `che-telegram-mcp` 是這狀況，見 `PsychQuant/che-msg#17`）→ 進 fallback：明確列出**每個檔案是什麼**（時間戳 + sender + caption + 推測檔名），請使用者用 Telegram client 各別存到指定路徑，skill 等待後接手 Step 4 上傳
+2. **每則用 `download_message_media` 下載**到 session 暫存目錄（`mktemp -d`），把回傳的 `path` 交給 Step 4。參數、deferred 工具要先載入定義、暫存位置，都照 [`rules/process-attachments.md`](../../rules/process-attachments.md)〈外部來源帶來的檔案〉
+3. **只有呼叫失敗才進 fallback**：明確列出**每個檔案是什麼**（時間戳 + sender + caption + 推測檔名）與工具回傳的失敗原因，請使用者用 Telegram client 各別存到指定路徑，skill 等待後接手 Step 4
 4. **絕對不可省略 fallback 提示**——靜默跳過 = 違反保留鐵律
 
 ```bash
-# Fallback 提示模板（Telegram MCP 無 download 支援時）
-echo "Telegram source 含 ${N} 個附件需要保留。MCP 目前不支援自動下載，請手動操作:"
+# Fallback 提示模板（download_message_media 呼叫失敗時；FAIL_REASON 是工具回傳的錯誤訊息）
+echo "Telegram source 含 ${N} 個附件，下載失敗：${FAIL_REASON}"
+echo "請手動操作:"
 echo ""
 echo "  1) 開啟 Telegram → 對話 ${chat_id}"
 echo "  2) 找到以下訊息並 Save As 到指定路徑:"
@@ -525,7 +519,7 @@ for att in "${ATTACHMENTS[@]}"; do
   echo "       → 存成 /tmp/idd-issue-attachments/${att.suggested_filename}"
 done
 echo ""
-echo "  3) 全部存好後告訴我「ok」，skill 會接手 upload + 嵌入 issue body"
+echo "  3) 全部存好後告訴我「ok」，skill 會接手 Step 4"
 ```
 
 ### Step 1.7: Seed from a Discussion（`--from-discussion`，v2.95+，#221）
@@ -1351,83 +1345,35 @@ fi
 
 ### Step 4: 附加所有原始素材（鐵律：預設全保留）
 
-> 引用 Step 1 的「資料保留鐵律」：來源中**任何附件都要全部上傳**，不論張數、不論格式。
+> 引用 Step 1 的「資料保留鐵律」：來源中**任何附件都要全部交給這一步**，不論張數、不論格式。
 > 詢問「要不要附」屬於違規。例外只在 Step 1 fallback 已經說明擷取技術失敗時才成立。
 
+**沒有附件就跳過這一步**（不呼叫 script，也不建立 release）。有附件時，每個附件一組 `--file <路徑> --desc <簡短描述>`，一次呼叫：
+
 ```bash
-# 確保 attachments release 存在
-gh release view $ATTACHMENTS_RELEASE --repo $GITHUB_REPO 2>/dev/null || \
-  gh release create $ATTACHMENTS_RELEASE --repo $GITHUB_REPO \
-    --title "Attachments" --notes "Issue attachments and figures"
-
-idx=1
-# 對 Step 1 蒐集到的每個附件依序上傳（命名規則：issue_${NUMBER}_${DESC}.${ext}）
-#
-# DESC 必須是 ASCII（#286）。GitHub 會 sanitize release asset 檔名，**非 ASCII 字元
-# 直接被剝除**。實測上傳 `issue_10_tpa2026_年會議程.pdf` 與
-# `issue_10_nstc_心理學門成果發表會議程.pdf`，讀回來是 `issue_10_tpa2026_.pdf` 與
-# `issue_10_nstc_.pdf` —— 中文整段消失。那次沒出事只因為兩者的 ASCII 前綴剛好不同。
-#
-# 對中文語境的使用者，DESC 寫成純中文是很自然的，而那會讓兩個不同附件 sanitize 成
-# 同一個名字；再配上 `--clobber`，**第二個會靜默覆蓋第一個**，issue body 兩條連結
-# 指向同一份檔案，而且沒有任何錯誤訊息。
-for f in "${ATTACHMENT_PATHS[@]}"; do
-  ext="${f##*.}"
-  # `ext` reaches the asset name too, so it gets the same ASCII fold.
-  ext=$(printf '%s' "$ext" | LC_ALL=C tr -c 'A-Za-z0-9' '_' | cut -c1-10)
-  [ -z "$ext" ] && ext="bin"
-  desc=$(make_desc "$f")        # 簡短描述 e.g. "snq_timeline"
-  # ASCII-fold：非 [A-Za-z0-9._-] 一律轉底線，再摺疊連續底線
-  desc=$(printf '%s' "$desc" | LC_ALL=C tr -c 'A-Za-z0-9._-' '_' | sed 's/__*/_/g; s/^_//; s/_$//')
-  # 全部被摺掉（DESC 原本純非 ASCII）→ 退回可辨識的序號，絕不產生會相撞的空名字
-  [ -z "$desc" ] && desc="attachment_$(printf '%03d' "$idx")"
-  upload_name="issue_${NUMBER}_${desc}.${ext}"
-
-  # --clobber 只有在「確定要覆蓋自己剛上傳的同一份」時才安全。先檢查同名 asset 是否
-  # 已存在且不是本輪產生的 —— 存在就換名，不靜默蓋掉別人的附件。
-  if gh release view "$ATTACHMENTS_RELEASE" --repo "$GITHUB_REPO" \
-       --json assets --jq '.assets[].name' 2>/dev/null | grep -qxF "$upload_name"; then
-    upload_name="issue_${NUMBER}_${desc}_$(printf '%03d' "$idx").${ext}"
-    echo "note: asset name collision — uploading as $upload_name instead" >&2
-  fi
-
-  # `gh release upload FILE#TEXT` sets a DISPLAY LABEL, not the asset name —
-  # the asset always takes the basename of the file on disk. (Verified:
-  # `gh release upload --help` — "To define a display label for an asset, append
-  # text starting with `#` after the file name".) An earlier version of this
-  # block computed `upload_name` and then never used it at all, so the naming
-  # convention documented below was NEVER applied; a later one passed it after a
-  # `#` and was equally inert.
-  #
-  # The only way to control the asset name is to upload a file whose BASENAME is
-  # the name you want. Stage a copy under the target name, upload that, remove it.
-  staging=$(mktemp -d)
-  cp "$f" "$staging/$upload_name"
-  if ! gh release upload "$ATTACHMENTS_RELEASE" "$staging/$upload_name" \
-         --repo "$GITHUB_REPO" --clobber; then
-    # --clobber is correct HERE: the collision check above already refused to
-    # overwrite a pre-existing foreign asset, so anything left to clobber is our
-    # own re-upload of the same attachment. Without it a legitimate re-run fails.
-    echo "✗ upload failed: $upload_name" >&2
-    rm -rf "$staging"
-    exit 1
-  fi
-  rm -rf "$staging"
-  idx=$((idx + 1))
-done
-
-# 圖片 URL 格式（private 和 public repo 都適用）
-# https://github.com/$GITHUB_REPO/releases/download/$ATTACHMENTS_RELEASE/issue_${NUMBER}_${DESC}.${ext}
-
-# 編輯 issue body 加入所有附件的 markdown link / 圖片嵌入
-# - .png/.jpg/.gif → ![desc](url)  讓 issue 直接渲染
-# - .pdf/.docx/其他 → [desc](url)  讓使用者點下載
-bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit $NUMBER --repo $GITHUB_REPO --body "..." --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}
+# $SCRUB_LEVEL 是 Step 0.6 解析出來的值。變數不跨 Bash 呼叫：這裡是空的時候 script 當成 enforce（不上傳）。
+# $EMAIL_ATTESTED 是使用者確認過可以貼出的 email 地址（建 issue 時帶過 --email-attested 的那一份），沒有就不帶。
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/attach-upload.py" \
+  --repo "$GITHUB_REPO" --issue "$NUMBER" --scrub-level "$SCRUB_LEVEL" \
+  --release "${ATTACHMENTS_RELEASE:-attachments}" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"} \
+  ${EMAIL_ATTESTED:+--email-attested="$EMAIL_ATTESTED"} \
+  --file "/tmp/idd-issue-attachments/issue_pending_AbC123.png" --desc "snq_timeline" \
+  --file "/tmp/idd-issue-attachments/proposal.pdf" --desc "snq_example_113A272"
 ```
+
+`scripts/attach-upload.py` 的結果只有下面三種（封閉列舉，檔頭有完整說明）：
+
+| 情況 | script 做的事 | stdout（一個檔一行） | 你接著做 |
+|---|---|---|---|
+| 沒有 `--file` | 不呼叫 gh | （無） | 無 |
+| `--scrub-level` 是 `warn` 或 `light`（有寫入權） | release 不存在就建立；每個檔以 ASCII 檔名上傳，撞名就換名、不覆蓋（#286） | `uploaded<TAB>檔名<TAB>URL` | 用 `gh-egress.sh edit` 把每個 URL 寫進 issue body：圖片（`.png`/`.jpg`/`.gif`）寫 `![desc](url)`，其他寫 `[desc](url)` |
+| 其他值（`enforce`、空的、不認得的；沒有寫入權） | 不呼叫任何 `gh release`；經 `gh-egress.sh` 在 issue body 加一段「未上傳」清單（檔名、大小、SHA-256，不含本機路徑）；stderr 一行說明原因與檔案在本機的位置 | `not-uploaded<TAB>檔名<TAB>bytes<TAB>SHA-256` | Step 5 的報告寫明哪些附件沒有上傳、原因，以及 stderr 列的本機位置 |
+
+exit 0 是上面三種之一；exit 1 是上傳失敗，或「未上傳」清單寫不進 issue body（這時 issue 上沒有任何附件的紀錄，照實回報）；exit 2 是呼叫方式錯了，什麼都沒做。
 
 #### 命名規則
 
-`issue_${NUMBER}_${DESC}.${EXT}` — `DESC` 用 snake_case 簡短描述附件內容。範例：
+`issue_${NUMBER}_${DESC}.${EXT}` — `DESC`（`--desc`）用 snake_case 簡短描述附件內容，**只用 ASCII**：GitHub 會把 asset 檔名裡的非 ASCII 字元剝掉，script 先把它們摺成底線，整段被摺光就改用序號（#286）。範例：
 
 - `issue_5_snq_timeline.png` — SNQ 申請時程圖
 - `issue_5_snq_criteria.png` — SNQ 評分標準
@@ -1438,10 +1384,10 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit $NUMBER --repo $GITHUB_RE
 
 跑完 Step 4 後**必須**確認以下都成立，否則回頭補：
 
-- [ ] Step 1 列出的每個附件都已 upload（用 `gh release view $ATTACHMENTS_RELEASE` 確認 asset 數 = 附件總數）
-- [ ] 每個 asset URL 都已寫入 issue body（`![]()` 或 `[]()`）
+- [ ] Step 1 列出的每個附件都有一行 stdout（`uploaded` 或 `not-uploaded`），行數 = 附件總數
+- [ ] 每個 `uploaded` 的 URL 都已寫入 issue body（`![]()` 或 `[]()`）；`not-uploaded` 的由 script 寫進 body，不必再寫
 - [ ] 沒有以「使用者沒明說要附」為由跳過任何素材
-- [ ] Telegram MCP 失敗時有走 fallback 提示，不是靜默略過
+- [ ] Telegram 附件先用 `download_message_media` 下載；呼叫失敗時有走 fallback 提示（含失敗原因），不是靜默略過
 
 > **Private repo 圖片渲染**：Release asset URL 在 issue/comment 的 markdown 中可以正常渲染，前提是查看者是 repo 的 collaborator 且已登入 GitHub。不需要把 repo 改成 public。
 
@@ -1683,7 +1629,7 @@ idd-issue --bundle-mode unordered "首頁優化:換 hero 圖; footer 對齊; 加
 
 ```bash
 # 1. 建 epic + 編 task list 引用既存 issues
-gh issue create --title "[Epic] 會員系統" --body "## Children
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create --repo "$GITHUB_REPO" --scrub-attested "$SCRUB_LEVEL" --title "[Epic] 會員系統" --body "## Children
 - [ ] #101 (建 schema)
 - [ ] #102 (加 API)
 - [ ] #103 (加 UI)"
@@ -2404,7 +2350,7 @@ type Action = {
   {"finding_id": 3, "finding_quote": "刪 H4-H6 cue hypotheses", "action": "edit", "issue_number": 14, "duration_ms": 1100, "merged_from": [4]},
   {"finding_id": 4, "finding_quote": "drop cue branch", "action": "merged-into", "merged_into": 3},
   {"finding_id": 5, "action": "skip", "reason": "user-decision"},
-  {"finding_id": 6, "finding_quote": "問卷 §5b Schultz 加 12 題", "action": "create", "error": "GraphQL: rate limit", "retry_hint": "rerun gh issue create with same title manually"}
+  {"finding_id": 6, "finding_quote": "問卷 §5b Schultz 加 12 題", "action": "create", "error": "GraphQL: rate limit", "retry_hint": "rerun gh-egress.sh create with same title manually"}
 ], "started_at": "2026-05-10T17:00:00", "completed_at": "2026-05-10T17:03:42", "succeeded": 4, "failed": 1, "skipped": 1}
 ```
 

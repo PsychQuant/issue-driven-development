@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`gh-egress.sh` checks titles and bodies for email addresses and `Message-ID:` headers (#355).** The mechanical
+  net caught a home path, `~/.claude.json` content and unconfirmed mentions; an email address or a Message-ID went
+  out on the self-review alone. In a local session the wrapper now looks for both in every title and body: at
+  `enforce` (a repository the user cannot write to) a finding refuses the call (exit 10) and is named; at `warn`
+  and `light` the text is sent and one warning names it. Not counted, a closed list: `…@users.noreply.github.com`,
+  `noreply@github.com`, the reserved documentation domains (`example.com`, `.test`, …) and `git@host:` when its path
+  follows the colon at once (an scp-style remote). New flag `--email-attested <a,b>` names what a person confirmed may be posted; the wrapper
+  consumes it. A cloud session keeps its own privacy line (exit 16, `--shown`) and this check does not run there.
+  UUIDs and names are not detected. The issue left the design open (refuse or warn, allow-list or not); what
+  shipped is the reading both of its candidates share, and the maintainer can still change it.
 - **`/idd-all` checks the local CI gate's configuration before it implements (#588).** A run learned that no
   `ci.command` was set only at Phase 4.5, after the implementation and the verify rounds; an unattended run then
   stopped without a pull request, and a day later the 24-hour run state made the same commit need another verify.
@@ -300,6 +310,153 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the helper first reads every submodule repository in the worktree's git directory, also ones the checked-out commit
   no longer has. A commit on no remote or tag, a stash, uncommitted changes, or a check that cannot be made refuses
   with exit 5; a clean worktree is removed as before. The CI gate's half of this came with #655.
+- **A scan finds every skill write that goes around `gh-egress.sh`; an unattended run does not send a post that
+  needs a person (#483).** PR #694 moved the IC_R011 follow-up command behind the wrapper; the other raw writes
+  and the unattended case were left. (1) New `scripts/egress-callsites.py` reads the code blocks of every skill,
+  reference and rule and lists each write that carries an issue body or a comment without the wrapper:
+  `gh issue create`, `gh issue comment`, `gh pr comment`, `gh issue edit` with a body flag, and `gh api` on an
+  `/issues` path with a `body=` field, in any form gh takes, or `--input`. Edits without a body (labels, assignees, milestone),
+  `gh issue close` and writes to a pull request itself are not counted; a write that stays raw on purpose is
+  listed in the script with its reason (one today: the disaster-recovery command of `idd-edit`). The
+  `gh-egress-rollout` suite requires the scan to be clean, so a raw write added later fails the suite without a
+  new line in the test. What the scan found beyond #427 now goes through the wrapper: the PR-mode master comment
+  of `idd-verify` (it was also piped into `tail -1`), the master and pointer comments of
+  `references/external-agent-delegation.md`, the audit block `idd-close` appends to its closing comment, the
+  Vagueness audit `idd-diagnose` appends to its Diagnosis comment, and the manual retrofit example of
+  `idd-issue`. (2) Unattended, a post that needs a person first is not sent: the run records one line and goes
+  on, and `idd-all` (Phase 6) and `idd-all-chain` (Phase 4) print the lines before they clean up. The cases are a
+  closed list of two (an `enforce`-level review that found text to redact; a reply made of text the user pasted),
+  written in `references/unattended-contract.md` § Not sent with the helper calls (`record_not_sent`,
+  `list_not_sent` in `scripts/lib/unattended-state.sh`). Cloud-session exits 16 and 17 keep the rules of #778.
+
+- **The plan comment, the clarify write-back, the residue follow-up and the chain's audit block go through
+  `gh-egress.sh` (#427).** #226 moved six skills' writes behind the wrapper and its rollout test named those six,
+  so four raw `gh issue` writes stayed without turning any test red: `idd-plan` Step 2 (the Implementation Plan
+  comment), `idd-clarify` Step 6 (the whole issue body), `idd-close` Step 3.6 (a residue follow-up issue) and
+  `idd-all-chain` Step 0.4 (the proceed-anyway audit in the root issue body). They sent their text without the
+  attestation, the home-path net, the mention net and, for the two whole-body edits, the empty-body guard;
+  `idd-clarify` also piped the write into `tail -1`, so a failure read as success. All four now dispatch through
+  `gh-egress.sh … --scrub-attested "$SCRUB_LEVEL"`. When the wrapper refuses or gh fails: `idd-plan` stops before
+  Plan Mode; `idd-clarify` aborts with the body unchanged (its failure table says what each exit code means);
+  `idd-close` records that item as `Not filed`, not as `Filed`; `idd-all-chain` prints one line, goes on, and
+  lists the missing audit in its Phase 4 report. `idd-all-chain` no longer writes when it could not read the
+  current body, which it tells by gh's exit status: an issue with a title and no body gets its audit. The Vagueness
+  audit of `idd-diagnose` ends with the wrapper's status instead of that of its cleanup (review of PR #829). The four skills list a `privacy_scrub_gate` task in Step 0. Behaviour change: these four writes
+  can now be refused (exit 10 to 15) where they were always sent.
+
+- **`gh-egress.sh` looks for another `python3` when the first one has no Markdown parser (#580).** The mention scan
+  ran with the first `python3` on `PATH`. When that one had no parser (a project's `.venv/bin` left at the front
+  of `PATH`), the wrapper refused, did not say which interpreter it had used, and advised
+  `python3 -m pip install`, which installs into that same wrong interpreter. Now a failed scan asks that
+  interpreter whether it loads the pinned parser (`lib/mention_scan_text.py --probe`); when it does not, the
+  `python3` of each later absolute `PATH` entry is asked in order and the first that loads the parser scans the
+  body. An interpreter that loads the parser and whose scan fails is not replaced. When none loads it the refusal
+  (exit 12) lists every interpreter tried with what it said, and the install line no longer names the bare
+  `python3`. A call whose first scan succeeds starts no extra interpreter. The tests that simulated a missing
+  parser by breaking the first `python3` on `PATH` now run with no other `python3` on `PATH`; they still expect
+  exit 12.
+- **`idd-verify` Step 5b names which comment identifies a round (#767).** In PR mode and for a cluster of issues
+  Step 4 posts one master report and several pointer comments, and each of them has an address that ends in
+  `#issuecomment-<id>`. Step 5b said only that the report id comes from the address Step 4 printed. It now says
+  that the id is the master's, the same for the ledger of every verified issue of the round, and never a
+  pointer's: a rerun that took another comment's id would be counted as a second round. The rule that an issue
+  with a ledger, or with old comments to import, is rewritten in a round without a follow-up finding got the text
+  check it lacked. The other two points of the issue (two examples whose tests used other input, a stale comment
+  beside the external-writes collector) were already in line in the merged version of #753.
+
+- **A follow-up title that holds `<!--` no longer hides the rest of the ledger table (#766).** `followup-ledger.py`
+  wrote a `<` of a title or a reason into the table as it was. On GitHub a `<!--` in a cell opens an HTML comment,
+  so the rows after it and the audit lines were not shown; a reader of the page took those rows for absent. In
+  the table and in the audit lines a `<` is now written as the full-width `＜`, the way an `@` already was written
+  as `＠`. It is a character and not `&lt;`, which GitHub shows as written inside a code span. The data on the
+  first line is unchanged, and `read` returns the title as it was given.
+
+- **Follow-up ledger: the in-scope findings of verify round 4 of PR #770 (#777).** An earlier report applied again
+  no longer puts back a title or a reason that a later round replaced through `retitle`: a row records the round
+  of its last retitle (`titled`). A key of a report that was matched to a row cannot come back in `new` of the same
+  report as a second row (review of PR #829). `read` refuses a ledger in which two rows of one round carry one key. In an
+  unmarked `### Follow-up Findings Filed` comment a line indented by four spaces or a tab is an example and its
+  `Filed:` is not imported, and a marker shown inside a fenced code block no longer makes the whole comment count
+  as a marked one. Step 5b now states two things it left open: an issue that is already a row is refused in `new`
+  except for the entry of the same round and key when the report is applied again, and a finding that matches
+  both another verified issue's `legacy` and a row without an issue of its own ledger follows `legacy` (nothing is
+  filed, the row is not filled across ledgers). Two refusal tests each broke two rules at once and now break one;
+  two rules of Step 5b and the `body: null` case got checks of their own.
+
+- **A follow-up finding is recorded in the ledger before its issue is filed (#768).** Step 5b created the issue
+  first and wrote the ledger afterwards. A run interrupted between the two (the issue was created but the answer
+  was lost, or the number was known but the ledger not yet posted) filed the same finding again on the rerun.
+  The order is now: `apply` writes a row with the outcome `pending`, the ledger is posted, the issue is created
+  with the row's key on the last line of its body (`<!-- idd:followup-key v1 <N>-F<n> -->`, printed by `apply`
+  as `pending[].marker`), and a second `apply` gives the row its number. No issue is created when the ledger was
+  not posted. A row left pending is looked up by `followup-ledger.py pending`, which searches the repository under
+  its current name, closed issues included, and checks every hit against the body it returned (the search matches
+  words, not the line; pull requests, the verified issue itself and issues by accounts without write access do not
+  count). Only `one` fills the row. `none`, `many` and `unknown` create nothing and leave the row for a person to
+  check: a search that found nothing cannot be told from a write whose result is not known, so it is never read
+  as "not filed yet". New decisions keys: `pending` (an existing row without an issue that is about to be filed),
+  `not_filed` (the command failed before a request was sent, or a person confirmed that nothing was filed) and
+  `keys` (which row each finding of the report matched, stored as `seen` of the round, so that a report applied
+  again from the start finds the same rows after a title changed). A failed `apply` or a refused ledger no longer
+  falls back to an unmarked comment: before the issues exist nothing is created, after they exist their pending
+  rows are already posted. The unmarked comment remains for the one case in which the ledger cannot be read at
+  all. Rules: `references/followup-ledger.md`. Not done: keeping two sessions apart that run Step 5b for one
+  issue at the same time, and measuring how long GitHub's search takes to show a new issue.
+
+- **The follow-up ledger checks write access itself, not the association of a comment (#771).** `followup-ledger.py`
+  took a comment's `author_association` (`OWNER`, `MEMBER`, `COLLABORATOR`) as proof that its author can write to
+  the repository. A member of an organisation is `MEMBER` also on a repository the member can only read, so a
+  marked comment by such an account became the current ledger. The association is now a first filter, and the
+  permission GitHub reports (`ghread.can_write`) decides, asked once for each author in a run and only for the
+  author of a marked comment or of an unmarked `### Follow-up Findings Filed` comment. When a permission cannot be
+  read, `read` answers `error` with `legacy` `null`, so nothing is filed for that issue in the round; it does not
+  treat the comment as absent, which would file every recorded finding again. `read` also prints `writer`, whether
+  the session account can write; unless it is `true`, Step 5b files no follow-up issue and posts no ledger for
+  that issue (a ledger by that account would not be read back) and says in its output that the findings stay in
+  the report, and `apply` refuses with exit 3. The other places that read `author_association` are unchanged.
+- **Files that a quoted source brings along are downloaded and kept, by `/idd-issue` and by `/idd-comment`
+  (#415).** A note about a Telegram message with a PDF said the file was "only in the Telegram group": `idd-issue`
+  Step 1 named a download tool that does not exist (`download_file`) and stated that the MCP server cannot download,
+  so the manual fallback was the only path, and `idd-comment` had no attachment step at all. The rule now lives in
+  one place, `rules/process-attachments.md`〈外部來源帶來的檔案〉: download with
+  `mcp__plugin_che-telegram-mcp_telegram-all__download_message_media` (`chat_id`, `message_id`, `output_dir`; load
+  the tool's definition first when it is deferred) into a session temporary directory, fall back to asking the user
+  only when the call failed and say why, then hand the files to `scripts/attach-upload.py`. `idd-comment` gains a
+  `retain_attachments` task and Step 2.7 for every type: on a private repository the files are uploaded and
+  linked; on a public one they are not uploaded unless the user says so, and the comment lists asset name, size and
+  SHA-256 with「公開 repo，未上傳」. `idd-issue` keeps its rule (upload wherever the user has write access); whether
+  the public-repository default also applies there is not decided. README and `docs/commands.md` name the tool.
+
+- **`/idd-issue` Step 4 no longer touches a release on a repository the user cannot write to, or when there is
+  no attachment (#430).** The step ran `gh release view || gh release create` and `gh release upload` against the
+  issue's repository whatever it was: with no attachment it still created an empty `attachments` release (and its
+  tag); on a read-only upstream it tried to create the release, failed at the upload and ended with exit 1, after
+  the issue had been created, with the attachment neither uploaded nor mentioned. The step now calls the new
+  `scripts/attach-upload.py`, which decides before it calls `gh`. No file: no call. No write access (the scrub
+  level is `enforce`, empty or unknown): no release call; the issue body gains a list of each file's asset name,
+  size and SHA-256 through `gh-egress.sh`, one stderr line says why and where the files are locally, and the step
+  exits 0 (exit 1 only when that list could not be written). Write access (`warn`, `light`): as before, with the
+  ASCII asset names and the rename on a name collision of #286, now tested; the files already there are
+  listed first, a list that cannot be read stops the step (exit 1), and nothing is uploaded with `--clobber`. A file
+  without `--desc` is named `attachment_<index>`, not after the file on disk, and `--email-attested` hands a confirmed
+  address on to `gh-egress.sh` (review of PR #829). The hard rule in Step 1 and the SHALL in
+  `idd-issue-multi-finding-source` name this one exception. Not decided here, and unchanged: a repository the user
+  can write to but does not own still gets the release. `skills/idd-issue/SKILL.md` is 1.4 KB smaller.
+
+- **`process-attachments.sh` reads its target repository from the repository it runs in (#636).** Without `--repo`
+  the script still read another repository's `github_repo` in four cases the earlier part of this fix left open: an
+  inner clone with no IDD configuration at all, a directory whose only configuration is the legacy `.md` file, a
+  working directory reached through a symbolic link, and an `origin` whose URL was read by its last two path parts
+  whatever the host. Inside a git repository the walk now stays between the working directory (its real path) and the
+  top of that repository; when no configuration there names `github_repo`, the repository's own `origin` answers.
+  One exception keeps what clones under `.claude/worktrees/` rely on: a repository with no IDD configuration file
+  takes the configuration above it when that configuration lies in a repository whose `origin` names the same
+  repository; a submodule whose superproject's configuration says `"submodules": "off"` keeps the superproject's
+  routing, as before, also when that configuration names no `github_repo` (the superproject's own `origin` answers
+  then; review of PR #829). A configuration in a directory that is in no git repository no longer answers for a
+  repository below it. `origin` is parsed by the parser the REST helpers use: a local path, a URL with more than two path parts, and a
+  host other than the one `gh` asks (`GH_HOST`, else `github.com`) do not name the target, and the script exits 2
+  naming `--repo`. The walk-up embedded in the skills (`find_idd_config`) is not changed here.
 
 - **A CI gate whose stdout is gone no longer leaves its check running (#541).** The gate printed `PGID=` right after
   it started the check and before the block that stops the check's process group. When the reader of the gate's

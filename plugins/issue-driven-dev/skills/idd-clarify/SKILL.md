@@ -72,7 +72,8 @@ TaskCreate(name="resolve_target", description="Step 2: target repo 解析(per co
 TaskCreate(name="read_issue_body", description="Step 3: gh issue view #N 讀 body")
 TaskCreate(name="dispatch_by_mode", description="Step 4: 依 args 走 scan mode(無 --status)或 update mode(有 --status)")
 TaskCreate(name="scan_or_update", description="Step 5: scan mode → 三類 detect + compose;update mode → grep row + patch status")
-TaskCreate(name="patch_body", description="Step 6: gh issue edit #N --body 寫回 annotated body")
+TaskCreate(name="privacy_scrub_gate", description="每次寫到 GitHub 之前：依 rules/privacy-scrubbing.md 解析 $SCRUB_LEVEL、對全文做語意自審，一律經 gh-egress.sh --scrub-attested 送出")
+TaskCreate(name="patch_body", description="Step 6: 經 gh-egress.sh edit 寫回 annotated body；被拒就停，正文不變")
 TaskCreate(name="report_and_stop", description="Step 7: echo summary(N rows surfaced 或 row X marked Y)")
 ```
 
@@ -349,10 +350,13 @@ fi
 # (Implementation detail: use awk row indexing not blind sed substitution to avoid mismatching identical content)
 ```
 
-### Step 6: PATCH body via gh issue edit
+### Step 6: PATCH body via gh-egress.sh edit
 
 ```bash
-gh issue edit "$NUMBER" --repo "$GITHUB_REPO" --body "$NEW_BODY" 2>&1 | tail -1
+# （#427）經 gh-egress.sh 寫回；$SCRUB_LEVEL 依 rules/privacy-scrubbing.md 解析，與這一行同一次工具呼叫。
+# 後面不接管線：管線的結束碼是最後一個指令的，wrapper 的拒絕會被當成成功。
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$NUMBER" --repo "$GITHUB_REPO" --body "$NEW_BODY" --scrub-attested "$SCRUB_LEVEL" \
+  || abort "gh-egress.sh edit 結束碼 $?：正文沒有變更（見 Failure modes）"
 ```
 
 ### Step 7: Report and stop
@@ -390,9 +394,9 @@ Next:
 | Empty `--status` reason | warning but proceed(reason 是 SHOULD,不是 SHALL)|
 | `--status` row index out-of-range | abort with valid indices listed |
 | `--status` action invalid | abort with `resolved|dismissed` 二選一錯誤 |
-| `gh issue edit` fails | abort,body 未變更,user 重跑 |
+| `gh-egress.sh edit` 結束碼不是 0 | abort，正文未變更。10：整份正文（含別人寫的部分）有家目錄的絕對路徑；11：有未確認的 `@login`；13：`$SCRUB_LEVEL` 沒有解析；15：`$NEW_BODY` 是空的（跨工具呼叫遺失）；低於 10：gh 自己失敗。修掉原因後重跑 |
 | Already-resolved row + same action | idempotent — overwrite reason / no-op,exit 0 |
-| Race condition(body 改變)| acceptable — last-write-wins per gh issue edit semantics |
+| Race condition(body 改變)| acceptable — last-write-wins（edit 是整份覆寫）|
 
 ## Behavior contracts
 

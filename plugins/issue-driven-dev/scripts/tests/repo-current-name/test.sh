@@ -159,7 +159,8 @@ references/pr-issue-matching.md
 references/discussions-intake.md
 references/ic-r011-checkpoint.md
 references/discussion-capture.md
-references/config-protocol.md"
+references/config-protocol.md
+scripts/followup-ledger.py"
 # not wired, each with its reason — a file is added here only with one
 NOT_WIRED="skills/idd-verify/SKILL.md
 references/usecase-routing.md
