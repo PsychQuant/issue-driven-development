@@ -157,6 +157,8 @@ stop_case() { # name expected-reason-substring
   assert_eq "$1: no merge call" "0" "$(merged_calls)"
 }
 
+merged_status() { assert_eq "$1: merged" "merged" "$(printf '%s' "$OUT" | field status)"; }
+
 echo "close-stage: PR mode"
 pr_scenario happy; run_stage
 assert_eq "clean run: merged" "merged" "$(printf '%s' "$OUT" | field status)"
@@ -177,6 +179,17 @@ assert_eq "the report is read again after the CI wait" "yes" "$([ "$(after_check
 assert_eq "the default branch is fetched again after the CI wait" "1" "$(after_checks 'mergeQueue')"
 assert_eq "the PR's reviews and comments are read after the CI wait" "1" "$(after_checks 'pullRequest(number')"
 
+# spec-example: idd-pr-hitl-modes / the caller's git location variables
+other_repo() { git_fixture_init "$S/other" -b main; git -C "$S/other" commit -q --allow-empty -m other; OTHER=$(git -C "$S/other" rev-parse HEAD); }   # #675
+pr_scenario git-location; other_repo
+export GIT_DIR="$S/other/.git" GIT_WORK_TREE="$S/other" GIT_COMMON_DIR="$S/other/.git" GIT_INDEX_FILE="$S/other/.git/index" GIT_OBJECT_DIRECTORY="$S/other/.git/objects"
+OUT=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" >/dev/null 2>&1
+  IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" run --cwd "$C" --repo $REPO --issue $N --ci-timeout 0.5 --ci-grace 0 2>"$S/err")
+DB=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" delete-branch --cwd "$C" --repo $REPO --issue $N 2>>"$S/err")
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
+merged_status "GIT_DIR and the like of another repository (#675): the stage works on --cwd"
+assert_eq "GIT_DIR of another repository: delete-branch deletes the branch of --cwd" "deleted" "$(printf '%s' "$DB" | field local)"
+assert_eq "GIT_DIR of another repository: that repository is as it was" "$OTHER main" "$(git -C "$S/other" rev-parse HEAD) $(git -C "$S/other" branch --show-current)"
 pr_scenario review; init_state PR PR yes no; run_stage; stop_case "--review" "--review"
 pr_scenario chain; init_state PR PR no yes; run_stage; stop_case "--in-chain" "--in-chain"
 pr_scenario degraded; init_state direct-commit PR; run_stage; stop_case "a run downgraded from PR mode" "downgraded"
@@ -185,7 +198,7 @@ pr_scenario stale; python3 - "$C/.claude/.idd/state/idd-all-run-7.json" <<'EOF'
 import json, sys
 p = sys.argv[1]; d = json.load(open(p)); d["created_at"] = "2020-01-01T00:00:00Z"; json.dump(d, open(p, "w"))
 EOF
-run_stage; stop_case "a run state from an earlier run" "24 hours"
+run_stage; stop_case "a run state from an earlier run" "older than 7 days"
 pr_scenario stale-result; echo '{"status":"merged","pr":9,"merge_sha":"bbbb"}' > "$C/.claude/.idd/state/idd-all-result-7.json"
 init_state PR PR yes no; run_stage
 assert_eq "an earlier result file is not reused" "stopped" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"])' "$C/.claude/.idd/state/idd-all-result-7.json")"
@@ -196,6 +209,31 @@ pr_scenario teammate-fail; verify_comment teammate "$SHA" "$(base_of "$SHA")" "*
 stop_case "a newer FAIL by a teammate with write access" "teammate commented"
 pr_scenario pointer; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE" "" "## Verify (via PR #9)"; run_stage
 stop_case "the newest verify comment is a PR-mode pointer (r4 #22)" "not a '## Verify: #7' report"
+# #790: an HTML comment in front of the heading is not the first line a person sees.
+reword_report() { python3 - "$S/gh/comments.json" "$1" "${2:-last}" <<'EOF'
+import json, sys
+path, how, which = sys.argv[1:4]
+cs = json.load(open(path)); c = cs[-1]
+first, rest = c["body"].split("\n", 1)
+c["body"] = {"marker": "<!-- idd:comment type=verify -->\n" + first + "\n" + rest,
+             "two": "<!-- a -->\n\n<!-- b -->\n" + first + "\n" + rest,
+             "preamble": "Round 2 of verify.\n\n" + first + "\n" + rest,
+             "emoji": first.replace("## Verify", "## 🔍 Verify") + "\n" + rest,
+             "fenced": "The template:\n\n```\n" + first + "\n```\n"}[how]
+json.dump(cs, open(path, "w"))
+EOF
+}
+# spec-example: idd-pr-hitl-modes / which comment is the verify report by its opening lines
+pr_scenario report-marker; reword_report marker; run_stage; merged_status "a report that opens with the idd:comment marker (#790)"
+pr_scenario report-two-markers; reword_report two; run_stage; merged_status "a report that opens with two HTML comments (#790)"
+pr_scenario report-preamble; reword_report preamble; run_stage; stop_case "a report with text before its heading (#790)" "does not open with '## Verify: #7'"
+pr_scenario report-newer-preamble; verify_comment me "$SHA" "$(base_of "$SHA")" "**FAIL** — 1 blocking" "Blocking:x"; reword_report preamble; run_stage
+stop_case "a newer FAIL with text before its heading is not skipped (#481 r7 27)" "does not open with '## Verify: #7'"
+pr_scenario report-newer-marker; verify_comment me "$SHA" "$(base_of "$SHA")" "**FAIL** — 1 blocking" "Blocking:x"; reword_report marker; run_stage
+stop_case "a newer FAIL behind a marker is the one judged (#481 r7 31)" "the verdict is FAIL"
+pr_scenario report-newer-emoji; verify_comment me "$SHA" "$(base_of "$SHA")" "**FAIL** — 1 blocking" "Blocking:x"; reword_report emoji; run_stage
+stop_case "a newer FAIL with an emoji in its heading is not skipped" "not a '## Verify: #7' report"
+pr_scenario report-fenced; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; reword_report fenced; run_stage; merged_status "a later comment that shows the heading in a code fence (#790)"
 pr_scenario rejected; rm "$S/gh/comments.json"
 verify_comment me "$SHA" "$(base_of "$SHA")" "**PASS** — 0 blocking, 0 in-scope fix, 0 follow-up, 1 rejected" "Rejected:claims X"; run_stage
 stop_case "a report with a Rejected finding (r4 #7)" "Rejected"
@@ -251,7 +289,8 @@ pr_scenario queue; echo '{"data":{"repository":{"mergeQueue":{"id":"MQ"}}}}' > "
 stop_case "a merge queue on the default branch" "merge queue"
 pr_scenario closing; echo '[{"url": "https://example.test/issues/7"}]' > "$S/gh/refs.json"; run_stage
 stop_case "the PR body would close the issue" "guardrail 3"
-for body in "after merge run /idd-close #7" "fixes o/r#5" "Resolves: https://github.com/o/r/issues/5"; do
+# spec-example: idd-pr-hitl-modes / forms of a close keyword
+for body in "after merge run /idd-close #7" "fixes o/r#5" "Resolves: https://github.com/o/r/issues/5" "**fixes** #5" "__Closes__: #5" "fixes https://www.github.com/o/r/issues/5" "*resolved* **#5**"; do
   pr_scenario "trap-$RANDOM"; echo "$RANDOM" >> "$C/f.txt"; git -C "$C" commit -q -am "x (#7)" -m "$body"; SHA=$(git -C "$C" rev-parse HEAD)
   pr_fixture "$SHA"; rm "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; run_stage
   stop_case "commit body: $body" "guardrail 3"
@@ -264,6 +303,31 @@ new_scenario late-init; git -C "$C" checkout -q -b idd/7-x; work_commit "feat: t
 pr_fixture "$SHA"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; sleep 6; init_state PR; run_stage
 assert_eq "a run that starts 6 s after the fixture wrote its report: merged" "merged" "$(printf '%s' "$OUT" | field status)"
 assert_eq "a run that starts 6 s after the fixture wrote its report: one merge call" "1" "$(merged_calls)"
+# spec-example: idd-pr-hitl-modes / commits that do not name the issue
+other_work() { ( cd "$S" && rm -rf up && git clone -q o/r.git up && cd up && echo "$RANDOM" > "$1" && git add "$1" && git commit -q -m "$2" && git push -q origin main ); }   # file subject — a commit on the remote's main
+commit_file() { echo "$RANDOM" > "$C/$1"; git -C "$C" add "$1"; git -C "$C" commit -q -m "$2"; }   # file subject
+judged() { SHA=$(git -C "$C" rev-parse HEAD); pr_fixture "$SHA"; rm -f "$S/gh/comments.json"; git -C "$C" fetch -q origin; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; run_stage; }
+pr_scenario foreign-default-merge; other_work g.txt "other (#8)"; git -C "$C" fetch -q origin; git -C "$C" merge -q --no-edit origin/main; judged   # #589
+merged_status "the only commit without the issue merges the default branch"
+assert_grep "the result names the commit that was not counted" "$(git -C "$C" rev-parse --short=7 HEAD)" "$(printf '%s' "$OUT" | field commits_on_default)"
+pr_scenario foreign-conflict-merge; ( cd "$S" && git clone -q o/r.git up && cd up && echo theirs > f.txt && git commit -q -am "other (#8)" && git push -q origin main ); git -C "$C" fetch -q origin; git -C "$C" merge -q --no-edit origin/main >/dev/null 2>&1; echo both > "$C/f.txt"; git -C "$C" commit -q -am "Merge remote-tracking branch 'origin/main'"; judged
+merged_status "a merge of the default branch that settled a conflict (its result is in the reviewed diff)"
+pr_scenario foreign-stacked; commit_file a1.txt "feat: A1 part one (#5)"; commit_file a1b.txt "feat: A1 part two (#5)"
+( cd "$S" && git clone -q o/r.git up && cp "$C/a1.txt" "$C/a1b.txt" up/ && cd up && git add . && git commit -q -m "feat: A1 (#5) (#50)" && git push -q origin main ); git -C "$C" fetch -q origin; git -C "$C" merge -q -m "merge main (#7)" origin/main; judged
+merged_status "another issue's commits that were squash-merged already (stacked work)"
+pr_scenario foreign-real; commit_file g.txt "stray work (#8)"; judged
+stop_case "a commit of another issue whose file would land" "do not reference #7"
+pr_scenario foreign-real-and-merge; commit_file g.txt "stray work (#8)"; STRAY=$(git -C "$C" rev-parse --short=7 HEAD); other_work h.txt "other (#9)"; git -C "$C" fetch -q origin; git -C "$C" merge -q --no-edit origin/main; judged
+stop_case "a stray commit beside a merge of the default branch: the stop names the stray one only" "commit(s) $STRAY on the branch"
+assert_grep "… and says which commits it did not count" "already on main" "$(printf '%s' "$OUT" | field reason)"
+pr_scenario foreign-same-file; echo stray >> "$C/f.txt"; git -C "$C" commit -q -am "stray edit (#8)"; judged
+stop_case "a stray commit in a file this issue changes too" "do not reference #7"
+pr_scenario foreign-branch-merge; git -C "$C" checkout -q -b side main; commit_file s.txt "side (#8)"; git -C "$C" checkout -q idd/7-x; git -C "$C" merge -q --no-edit side; judged
+stop_case "a merge of a branch that is not on the default branch" "do not reference #7"
+pr_scenario foreign-submodule; git -C "$C" update-index --add --cacheinfo "160000,$SHA,vendor"; git -C "$C" commit -q -m "bump vendor (#8)"; git -C "$C" config diff.ignoreSubmodules all; mkdir -p "$C/vendor"; judged
+stop_case "a stray commit that moves a submodule, with diff.ignoreSubmodules set" "do not reference #7"
+pr_scenario foreign-trap; other_work g.txt "other (#8)"; git -C "$C" fetch -q origin; git -C "$C" merge -q -m "Merge main, fixes #8" origin/main; judged
+stop_case "a merge of the default branch with a close keyword" "guardrail 3"
 pr_scenario mergefail; echo 1 > "$S/gh/merge.rc"; echo '{"state": "OPEN", "mergeCommit": null}' > "$S/gh/after-merge-1.json"; run_stage
 assert_eq "gh pr merge fails: stopped" "stopped" "$(printf '%s' "$OUT" | field status)"
 assert_grep "gh pr merge fails: reason" "reads OPEN" "$(printf '%s' "$OUT" | field reason)"
@@ -308,6 +372,13 @@ import json, sys
 p = json.load(open(sys.argv[1])); p.append(dict(p[0], number=10)); json.dump(p, open(sys.argv[1], "w"))
 EOF
 run_stage; stop_case "two open PRs from the branch" "exactly one open PR"
+# spec-example: idd-pr-hitl-modes / no pull request, and why
+pr_scenario nopr; echo '[]' > "$S/gh/prs.json"; run_stage; stop_case "no pull request" "found 0"
+ask_pr() { printf 'feat: thing (#7)' > "$S/title"; printf '%s' "$1" > "$S/body"; python3 "$CS" pr-check --cwd "$C" --issue $N --default main --title-file "$S/title" --body-file "$S/body" > /dev/null; RC=$?; }
+pr_scenario nopr-asked; echo '[]' > "$S/gh/prs.json"; ask_pr 'thanks @someone'; assert_exit "pr-check asks" 3 "$RC"; run_stage   # #484
+stop_case "no pull request, because pr-check asked first" "pr-check asked first: the title or the body mentions an account"
+pr_scenario nopr-asked-then-open; echo '[]' > "$S/gh/prs.json"; ask_pr 'thanks @someone'; ask_pr 'Refs #7'; assert_exit "pr-check opens" 0 "$RC"; run_stage
+assert_eq "a later pr-check that said open takes the reason away" "expected exactly one open PR from idd/7-x (this repo) into main, found 0" "$(printf '%s' "$OUT" | field reason)"
 pr_scenario forkpr; python3 - "$S/gh/prs.json" <<'EOF'
 import json, sys
 p = json.load(open(sys.argv[1])); p[0]["isCrossRepository"] = True; json.dump(p, open(sys.argv[1], "w"))
@@ -357,6 +428,7 @@ stop_case "an unattended re-diagnosis does not clear an earlier record (r5 #18)"
 pr_scenario choice; diag_fixture diag-choice; run_stage; stop_case "a choice-first default taken unattended (r4 #20)" "unattended-auto-Step-4-choice-default"
 pr_scenario choice-own-comment; add_comment me comment-choice -1800; run_stage
 stop_case "a choice default record posted as its own comment (r5 #7)" "unattended-auto-Step-4-choice-default"
+# spec-example: idd-pr-hitl-modes / the count in the result
 # Decision of 2026-11-10 (#392 comment 6761657951): Proposed Corrections nobody answered do not stop the merge; the result
 # counts the comments that list them (spec Example "the count in the result").
 corr() { assert_eq "$1: proposed_corrections" "$2" "$(printf '%s' "$OUT" | field proposed_corrections)"; }
@@ -400,6 +472,7 @@ cs = json.load(open(sys.argv[1])); cs[0]["body"] = cs[0]["body"].replace("### Co
 json.dump(cs, open(sys.argv[1], "w"))
 EOF
 }
+# spec-example: idd-pr-hitl-modes / result by tier and interaction
 # Decision of 2026-11-10 (#392 comment 6761899504): the tier does not decide the merge (spec Example "result by tier and
 # interaction"). An unreadable tier still stops.
 pr_scenario named-premise-6; set_premise "- **Premise**: 6 — gone"; run_stage
@@ -419,8 +492,28 @@ pr_scenario clarity; clarity_fixture clarity-surfaced; run_stage; stop_case "an 
 pr_scenario clarity-resolved; clarity_fixture clarity-resolved; run_stage; merged_case "a resolved Clarity row that keeps its Reason (r4 #18)"
 pr_scenario clarity-deferred-other; clarity_fixture clarity-deferred-other; run_stage
 stop_case "a deferred Clarity row with another reason (r4 #27)" "open question"
+# spec-example: idd-pr-hitl-modes / status values under the Clarity Surface heading
+clarity_row() { python3 - "$S/gh" "$1" "$2" "${3:-Status}" <<'EOF'
+import html, sys
+d, heading, cell, head = sys.argv[1:5]
+open(d + "/issue-body", "w").write(f"{heading}\n\n| Type | Question for you | {head} |\n|---|---|---|\n| ambiguity | y? | {cell} |\n")
+n = len(heading) - len(heading.lstrip("#"))
+open(d + "/issue-body.html", "w").write(f"<h{n}>{html.escape(heading.lstrip('# '))}</h{n}>\n<table><thead><tr><th>Type</th><th>Question for you</th><th>{head}</th></tr></thead>"
+    f"<tbody><tr><td>ambiguity</td><td>y?</td><td>{html.escape(cell)}</td></tr></tbody></table>\n")
+EOF
+}
+for cell in open "" "todo: ask" "Resolved" "resolvedish"; do   # #835
+  pr_scenario "clarity-status-$RANDOM"; clarity_row "### Clarity Surface" "$cell"; run_stage
+  stop_case "Clarity Surface, Status '$cell'" "open question"
+done
+for cell in resolved dismissed passed "resolved @ 2026-12-01 (reason: x)"; do
+  pr_scenario "clarity-status-$RANDOM"; clarity_row "### Clarity Surface" "$cell"; run_stage; merged_case "Clarity Surface, Status '$cell'"
+done
+pr_scenario clarity-nostatus; clarity_row "### Clarity Surface" "done" "Answer"; run_stage; stop_case "a Clarity Surface table without a Status column" "open question"
+pr_scenario clarity-progress; clarity_row "## Current Status" "in progress"; run_stage; merged_case "a progress table under another heading is not a clarity table"
 pr_scenario clarity-second; clarity_fixture clarity-second; run_stage; stop_case "an open row in the second Clarity block (r4 #30)" "open question"
 pr_scenario clarity-fenced; clarity_fixture clarity-fenced; run_stage; merged_case "a Clarity example inside a code fence"
+# spec-example: idd-pr-hitl-modes / where the row stands and what its status says
 # r7 #2: the row is read wherever GitHub shows it; the heading above it does not matter.
 pr_scenario clarity-details; clarity_fixture clarity-details; run_stage; stop_case "an open row inside a details block" "open question"
 pr_scenario clarity-h4; clarity_fixture clarity-h4; run_stage; stop_case "an open row under a level-4 heading" "open question"
@@ -443,6 +536,29 @@ EOF
 pr_scenario teammate-after; others_comment teammate User 5; run_stage
 stop_case "a teammate's comment after the run started (r4 #48)" "after the run started"
 pr_scenario bot-after; others_comment ci-bot Bot 5; run_stage; merged_case "a bot's comment after the run started"
+# spec-example: idd-pr-hitl-modes / answers the close stage does not take for a yes
+pr_scenario minimized-null; echo '{"data":{"node":null}}' > "$S/gh/minimized.json"; run_stage; stop_case "GitHub answers no node for the report (r7 #25)" "could not tell whether the verify report is hidden"   # #481
+pr_scenario queue-null; echo '{"data":{"repository":null}}' > "$S/gh/mq.json"; run_stage; stop_case "GitHub answers no repository for the merge queue (r7 #25)" "merge queue"
+pr_scenario bucket-unknown; echo '[{"name": "test", "bucket": "stale", "event": "pull_request"}]' > "$S/gh/checks-1.json"; run_stage; stop_case "a check whose state is not known (r7 #26)" "test (stale)"
+pr_scenario default-other; echo trunk > "$S/gh/default-branch"; run_stage; stop_case "the run's default branch is not the repository's (r7 #33)" "the default branch of o/r is trunk"
+pr_scenario comment-notime; others_comment teammate User 5; sed -i.bak 's/"created_at": "[^"]*", "updated_at": "[^"]*", "body": "Please/"created_at": "soon", "updated_at": "soon", "body": "Please/' "$S/gh/comments.json"; run_stage
+stop_case "a comment whose time does not read counts as new (r7 #28)" "after the run started"
+dashboard() { python3 - "$S/gh/comments.json" "$1" <<'EOF'
+import json, sys
+cs = json.load(open(sys.argv[1]))
+cs.insert(1, {"id": 71, "node_id": "IC_71", "html_url": "u71", "user": {"login": "teammate", "type": "User"}, "author_association": "MEMBER",
+              "created_at": "2026-01-01T00:00:00Z", "updated_at": "2099-01-01T00:00:00Z", "body": sys.argv[2], "body_html": "<p>x</p>"})
+json.dump(cs, open(sys.argv[1], "w"))
+EOF
+}
+pr_scenario dashboard-mine; dashboard $'<!-- idd:dashboard -->\n## Status'; run_stage; merged_case "a teammate's dashboard comment this run rewrote"
+pr_scenario dashboard-theirs; dashboard $'<!-- idd:dashboard -->\n## Status'; echo '{"data":{"node":{"editor":{"login":"teammate"}}}}' > "$S/gh/comment-editor.json"; run_stage
+stop_case "a teammate edited their dashboard comment during the run (r7 #40)" "after the run started"
+pr_scenario dashboard-quoted; dashboard $'Please wait.\n<!-- idd:dashboard -->'; run_stage; stop_case "an older comment that only quotes the marker (r7 #35)" "after the run started"
+pr_scenario body-bot; echo '{"data":{"repository":{"issue":{"state":"OPEN","author":{"login":"me"},"editor":{"login":"me"},"userContentEdits":{"totalCount":1,"nodes":[{"editedAt":"2099-01-01T00:00:00Z","editor":{"login":"helper","__typename":"Bot"}}]},"timelineItems":{"totalCount":1,"filteredCount":0,"nodes":[]}}}}}' > "$S/gh/authors.json"
+run_stage; merged_case "a bot edited the issue text during the run, as the spec exempts bots (r7 #22)"
+pr_scenario release-once $'on:\n  push:\n    branches: [main]\njobs:\n  r:\n    steps:\n      - run: npm publish\n'; run_stage
+assert_eq "a publishing workflow is named once (r7 #39)" 1 "$(printf '%s' "$OUT" | field reason | grep -o 'w.yml' | wc -l | tr -d ' ')"
 pr_scenario edited-after; echo '{"data":{"repository":{"issue":{"state":"OPEN","author":{"login":"me"},"editor":{"login":"me"},"userContentEdits":{"totalCount":2,"nodes":[{"editedAt":"2099-01-01T00:00:00Z","editor":{"login":"teammate"}},{"editedAt":"2099-01-01T00:00:01Z","editor":{"login":"me"}}]},"timelineItems":{"totalCount":2,"filteredCount":0,"nodes":[]}}}}}' > "$S/gh/authors.json"
 run_stage; stop_case "the issue text edited by someone else after the run started" "edited the issue text"
 pr_scenario deleted-after; echo '{"data":{"repository":{"issue":{"state":"OPEN","author":{"login":"me"},"editor":null,"userContentEdits":{"nodes":[]},"timelineItems":{"totalCount":5,"filteredCount":1,"nodes":[{"__typename":"CommentDeletedEvent","createdAt":"2099-01-01T00:00:00Z","deletedCommentAuthor":{"login":"stranger"}}]}}}}}' > "$S/gh/authors.json"
@@ -522,6 +638,7 @@ pr_scenario issue-timeline-nocount; issue_meta_json '{"timelineItems":{"totalCou
 stop_case "an issue timeline answer without filteredCount" "filteredCount"
 pr_scenario issue-many-old; issue_meta_json '{"timelineItems":{"totalCount":154,"filteredCount":150,"nodes":[{"__typename":"LabeledEvent","createdAt":"2020-01-01T00:00:00Z","actor":{"login":"teammate","__typename":"User"}}]}}'; run_stage
 merged_case "more matching issue events than read, the oldest one read from before the run began"
+# spec-example: idd-pr-hitl-modes / gate exit code, remote checks and the result
 # The CI guardrail follows the local CI gate (spec Example "gate exit code, remote checks and the result").
 ci_gate() { echo "$1" > "$S/gh/ci-gate.rc"; }
 pr_scenario ci-local-pass; ci_gate 0; run_stage; merged_case "local CI passes, remote checks passed"
@@ -545,6 +662,65 @@ for rc in 1 2 3 4 7; do
   assert_eq "local CI gate exits $rc: the remote checks are not read" "0" "$(calls_with '"pr", "checks"')"
 done
 # spec-example: local-ci-gate / stored result and what the close stage does
+# spec-example: idd-pr-hitl-modes / running the close stage again on the same commit
+state_val() { python3 -c 'import json,sys; st=json.load(open(sys.argv[1])); print(eval(sys.argv[2]))' "$C/.claude/.idd/state/idd-all-run-7.json" "$1"; }
+retry_stage() { OUT=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" run --cwd "$C" --repo $REPO --issue $N --ci-timeout 0.5 --ci-grace 0 "$@" 2>"$S/err"); RC=$?; }   # #517
+keep_reset() { python3 "$CS" reset --cwd "$C" --issue $N "$@" 2>"$S/err"; RC=$?; }
+kept_files() { ( cd "$C/.claude/.idd/state" 2>/dev/null && ls idd-all-run-7.json idd-all-result-7.json 2>/dev/null | tr '\n' ' ' ); }
+pr_scenario ci-retry; ci_gate 1; run_stage; stop_case "ci-retry: the local CI gate fails" "ended with fail"
+assert_eq "ci-retry: the result says a person asks for another try" person "$(printf '%s' "$OUT" | field rerun)"
+assert_eq "ci-retry: the failure is in the run state" "['fail']" "$(state_val '[c["result"] for c in st["ci_failures"]]')"
+keep_reset --keep-stopped yes; assert_eq "ci-retry: Phase 6 keeps the run and its result" "idd-all-result-7.json idd-all-run-7.json " "$(kept_files)"
+ci_gate 0; retry_stage; stop_case "ci-retry: run again without --retry" "a person asks for it"
+assert_eq "ci-retry: without --retry the gate does not run again" 1 "$(gate_runs)"
+retry_stage --retry yes; assert_eq "ci-retry: run again when a person asks: merged" merged "$(printf '%s' "$OUT" | field status)"
+assert_eq "ci-retry: the result says which attempt it was" 2 "$(printf '%s' "$OUT" | field ci_attempt)"
+assert_grep "ci-retry: and lists the earlier result on this commit" "'result': 'fail'" "$(printf '%s' "$OUT" | field ci_earlier_failures)"
+assert_eq "ci-retry: the verify report was not asked for again" 1 "$(rounds_len)"
+keep_reset --keep-stopped yes; assert_eq "ci-retry: after the merge Phase 6 removes both" "" "$(kept_files)"
+pr_scenario ci-retry-newcommit; ci_gate 1; run_stage; work_commit "fix: again (#7)"; pr_fixture "$SHA"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; ci_gate 0; run_stage
+assert_eq "a failure on an earlier commit does not hold the next one" merged "$(printf '%s' "$OUT" | field status)"
+pr_scenario ci-retry-remote; echo '[{"name": "test", "bucket": "fail", "event": "pull_request"}]' > "$S/gh/checks-1.json"; run_stage
+assert_eq "a failed remote check: another try needs a person" person "$(printf '%s' "$OUT" | field rerun)"
+pr_scenario ci-pending-again; echo '[{"name": "Analyze (swift)", "bucket": "pending", "event": "pull_request"}]' > "$S/gh/checks-1.json"; echo 8 > "$S/gh/checks.rc"; run_stage
+stop_case "remote checks still pending" "pending: Analyze (swift)"
+assert_eq "still pending: the result names the check (#811)" "['Analyze (swift)']" "$(printf '%s' "$OUT" | field remote_ci_pending)"
+assert_eq "still pending: the stage can run again without a person's word" anytime "$(printf '%s' "$OUT" | field rerun)"
+echo 0 > "$S/gh/checks.rc"; echo '[{"name": "Analyze (swift)", "bucket": "pass", "event": "pull_request"}]' > "$S/gh/checks-1.json"; rm -f "$S/gh/checks.count"; retry_stage
+assert_eq "the checks ended: run again, merged without a new verify round (#811)" merged "$(printf '%s' "$OUT" | field status)"
+pr_scenario ci-retry-pending; ci_gate 1; run_stage; ci_gate 10; echo '[{"name": "slow", "bucket": "pending", "event": "pull_request"}]' > "$S/gh/checks-1.json"; echo 8 > "$S/gh/checks.rc"; retry_stage --retry yes
+assert_eq "an approved retry that ends in a wait: can run again" anytime "$(printf '%s' "$OUT" | field rerun)"
+echo 0 > "$S/gh/checks.rc"; echo '[{"name": "slow", "bucket": "pass", "event": "pull_request"}]' > "$S/gh/checks-1.json"; rm -f "$S/gh/checks.count"; retry_stage
+assert_eq "… and it does: the person's word still holds for that attempt" merged "$(printf '%s' "$OUT" | field status)"
+pr_scenario ci-retry-used; ci_gate 1; run_stage; retry_stage --retry yes; retry_stage; stop_case "a retry that failed uses the word up" "a person asks for it"
+fail_meanwhile() { printf 'python3 - "%s" <<"X"\nimport json, sys\np = sys.argv[1]; st = json.load(open(p)); st["ci_failures"] = [{"sha": "%s", "result": "fail", "at": "2026-12-20T00:00:00Z"}]\njson.dump(st, open(p, "w"))\nX\n' "$C/.claude/.idd/state/idd-all-run-7.json" "$SHA" > "$S/gh/on-checks.sh"; }
+pr_scenario ci-failed-meanwhile; fail_meanwhile; run_stage; stop_case "a failure of this commit recorded while CI ran" "recorded while the close stage ran"
+pr_scenario close-stage-twice; printf 'IDD_GH="%s" FAKE_GH_DIR="%s" python3 "%s" run --cwd "%s" --repo %s --issue %s --ci-timeout 0.5 --ci-grace 0 > "%s/second"; echo $? > "%s/second.rc"\n' "$FAKE" "$S/gh" "$CS" "$C" "$REPO" "$N" "$S" "$S" > "$S/gh/on-checks.sh"; run_stage
+merged_status "the first of two close stages"; assert_eq "two close stages at once: one merge call" 1 "$(merged_calls)"
+assert_eq "the second one stops" "3 stopped" "$(cat "$S/second.rc") $(field status < "$S/second")"
+assert_grep "… because the first is running" "another close stage of this issue is running" "$(field reason < "$S/second")"
+pr_scenario ci-unset-again; ci_gate 3; run_stage; assert_eq "the gate has no command: run again once it is set" anytime "$(printf '%s' "$OUT" | field rerun)"
+for how in "review|PR PR yes no" "chain|PR PR no yes"; do
+  pr_scenario "keep-stopped-${how%%|*}"; init_state $(printf '%s' "${how#*|}"); run_stage; keep_reset --keep-stopped yes
+  assert_eq "a ${how%%|*} run: Phase 6 keeps nothing, it never merges" "" "$(kept_files)"
+done
+pr_scenario keep-stopped-nomerge; keep_reset --keep-stopped yes; assert_eq "a run that never reached the close stage: its record is kept" "idd-all-run-7.json " "$(kept_files)"
+keep_reset; assert_eq "reset without the flag removes it" "" "$(kept_files)"
+pr_scenario keep-stopped-bad; keep_reset --keep-stopped no; assert_exit "--keep-stopped takes yes only" 64 "$RC"
+retry_stage --retry no; assert_exit "--retry takes yes only" 64 "$RC"
+# spec-example: idd-pr-hitl-modes / how long the close stage waits for remote checks
+wait_asked() { python3 - "$CS" "$C" "$@" <<'PY'
+import importlib.util, sys
+sys.argv[0] = "x"
+spec = importlib.util.spec_from_file_location("cs", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+print(m.remote_wait(sys.argv[2], float(sys.argv[3]) if len(sys.argv) > 3 else None))
+PY
+}
+new_scenario ci-wait; mkdir -p "$C/.claude/.idd"; unset IDD_CI_GATE; export IDD_CLOSE_STAGE_TEST=1
+wait_cfg() { printf '%s\n' "$1" > "$C/.claude/.idd/local.json"; }
+wait_cfg '{"ci":{"mode":"remote"}}'; assert_eq "no ci.remote_wait_seconds: one hour" 3600.0 "$(wait_asked)"
+wait_cfg '{"ci":{"mode":"remote","remote_wait_seconds":5400}}'; assert_eq "ci.remote_wait_seconds 5400" 5400.0 "$(wait_asked)"
+assert_eq "--ci-timeout wins over the configuration" 420.0 "$(wait_asked 420)"
 stored_ci() { # commit result command-hash [ended-utc] [run id | this | none] → the file the gate leaves beside the run state; the gate now runs the command whose hash is aaa…
   python3 -c '
 import json, os, sys, time
@@ -681,6 +857,73 @@ pr_scenario crash; OUT=$(IDD_GH=/nonexistent/gh FAKE_GH_DIR="$S/gh" python3 "$CS
 assert_eq "gh missing: stopped, not a traceback" "stopped" "$(printf '%s' "$OUT" | field status)"
 assert_exit "gh missing: exit" 3 "$RC"
 
+# spec-example: idd-pr-hitl-modes / merging a round by the maintainer's decision
+accept_case() { # name severity "verdict" "rows" [stop mode] → a judged round that is not clean, with a Decision after it; REP is the report's id (#641)
+  pr_scenario "$1"; rm "$S/gh/comments.json"; SEV="$2" verify_comment me "$SHA" "$(base_of "$SHA")" "$3" "$4"; init_state PR PR no no unattended "${5:-none}"
+  REP=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[-1]["id"])' "$S/gh/comments.json"); gate_run; next_run; approve "$REP" "$SHA"
+}
+approve() { # report commit [quote] [extra html] — a Decision comment after the report; with a report it carries the Merge decision line
+  python3 - "$S/gh/comments.json" "$1" "$2" "${3-合併這一份}" "${4:-}" <<'EOF'
+import html, json, sys, time
+p, rep, sha, quote, extra = sys.argv[1:6]
+cs = json.load(open(p)); t = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 90000))
+line = f"**Merge decision**: merge verify report `{rep}` of commit `{sha}`" if rep else ""
+shown = f"<p><strong>Merge decision</strong>: merge verify report <code>{rep}</code> of commit <code>{sha}</code></p>" if rep else ""
+cs.append({"id": 900 + len(cs), "node_id": "IC_d", "html_url": "https://example.test/d", "user": {"login": "me", "type": "User"},
+           "author_association": "OWNER", "created_at": t, "updated_at": t,
+           "body": f"## 🎯 Decision\n\n> **Original** (2026-12-20)：\n> 「{quote}」\n\n### 決定\nmerge it\n\n{line}\n\n{extra}\n",
+           "body_html": f"<h2>🎯 Decision</h2>\n<blockquote>\n<p><strong>Original</strong> (2026-12-20)：<br>\n「{html.escape(quote)}」</p>\n</blockquote>\n<h3>決定</h3>\n<p>merge it</p>\n{shown}\n{extra}"})
+json.dump(cs, open(p, "w"))
+EOF
+}
+redo() { python3 -c 'import json,sys; p=sys.argv[1]; c=json.load(open(p)); json.dump(c[:-1], open(p,"w"))' "$S/gh/comments.json"; approve "$@"; }   # another Decision in its place
+in_ci() { printf 'python3 - "%s" <<"X"\nimport json, sys\np = sys.argv[1]; cs = json.load(open(p)); %s\njson.dump(cs, open(p, "w"))\nX\n' "$S/gh/comments.json" "$1" > "$S/gh/on-checks.sh"; }   # python on the comments, while the CI wait goes on
+accept_run() { retry_stage --accept-report "${1:-$REP}" --max-severity "${2:-MEDIUM}"; }
+F1="**FAIL** — 1 blocking"
+accept_case accept-medium MEDIUM "$F1" "Blocking:error path"; retry_stage; stop_case "without the flag the round is not merged" "next gave a fix answer"
+accept_run; merged_status "a round with one MEDIUM finding, by decision"
+assert_eq "the result names the report, the limit and what was set aside" "$REP MEDIUM 2" "$(printf '%s' "$OUT" | python3 -c 'import json,sys; d=json.load(sys.stdin)["merged_by_decision"]; print(d["report"], d["max_severity"], len(d["set_aside"]))')"
+assert_output_grep "the squash message says it was a decision" "by the maintainer's decision" "$S/gh/calls.log"
+assert_output_grep "… and which rules were set aside" "the fix answer" "$S/gh/calls.log"
+accept_case accept-stopmode MEDIUM "$F1" "Blocking:error path" exhaustive-blocking; accept_run; merged_status "with a stop mode that answered fix, by decision"
+accept_case accept-high HIGH "$F1" "Blocking:data loss"; accept_run; stop_case "a HIGH finding is above the limit" "above MEDIUM"
+accept_case accept-low-limit MEDIUM "$F1" "Blocking:error path"; accept_run "$REP" LOW; stop_case "a MEDIUM finding is above LOW" "above LOW"
+accept_case accept-other MEDIUM "$F1" "Blocking:error path"; accept_run 999; stop_case "a report that is not on the issue" "is not on the issue"
+accept_case accept-older MEDIUM "$F1" "Blocking:error path"; SEV=MEDIUM verify_comment me "$SHA" "$(base_of "$SHA")" "$F1" "Blocking:another"; gate_run; accept_run; stop_case "a report that is not the newest" "is not the newest verify report"
+accept_case accept-rejected MEDIUM "**FAIL** — 1 blocking, 1 rejected" "Blocking:a;Rejected:b"; accept_run; stop_case "a Rejected finding is not set aside" "Rejected"
+COVER="1 / 2" accept_case accept-coverage MEDIUM "$F1" "Blocking:error path"; accept_run; merged_status "an incomplete coverage line, by decision"
+accept_case accept-ci MEDIUM "$F1" "Blocking:error path"; ci_gate 1; accept_run; stop_case "CI is not set aside" "guardrail 2"
+accept_case accept-nodecision MEDIUM "$F1" "Blocking:error path"; python3 -c 'import json,sys; p=sys.argv[1]; c=json.load(open(p)); json.dump(c[:-1], open(p,"w"))' "$S/gh/comments.json"; accept_run
+stop_case "no Decision after the report" "no Decision comment"
+# spec-example: idd-pr-hitl-modes / which Decision comment approves the merge
+accept_case accept-unrelated MEDIUM "$F1" "Blocking:error path"; redo "" ""; accept_run; stop_case "a Decision about something else is no approval" "0 'Merge decision' lines"
+accept_case accept-other-report MEDIUM "$F1" "Blocking:error path"; redo 999 "$SHA"; accept_run; stop_case "an approval of another report" "names report 999"
+accept_case accept-other-commit MEDIUM "$F1" "Blocking:error path"; redo "$REP" "$(git -C "$C" rev-parse main)"; accept_run; stop_case "an approval of another commit" "names commit"
+accept_case accept-short-commit MEDIUM "$F1" "Blocking:error path"; redo "$REP" "$(git -C "$C" rev-parse --short=12 HEAD)"; accept_run; stop_case "an approval with a short commit" "does not read"
+accept_case accept-by-url MEDIUM "$F1" "Blocking:error path"; redo "https://example.test/c$REP" "$SHA"; accept_run; merged_status "an approval that names the report by its address"
+accept_case accept-noquote MEDIUM "$F1" "Blocking:error path"; redo "$REP" "$SHA" ""; accept_run; stop_case "an approval that quotes nobody" "quotes no words"
+accept_case accept-two-lines MEDIUM "$F1" "Blocking:error path"; redo "$REP" "$SHA" "yes" "<p><strong>Merge decision</strong>: do not merge</p>"; accept_run; stop_case "two Merge decision lines" "2 'Merge decision' lines"
+accept_case accept-later-decision MEDIUM "$F1" "Blocking:error path"; approve "" ""; accept_run; stop_case "a later Decision takes the approval's place" "0 'Merge decision' lines"
+accept_case accept-edited MEDIUM "$F1" "Blocking:error path"; python3 -c 'import json,sys; p=sys.argv[1]; c=json.load(open(p)); c[-1]["updated_at"]="2099-01-01T00:00:00Z"; json.dump(c, open(p,"w"))' "$S/gh/comments.json"; accept_run; stop_case "an approval that was edited" "was edited"
+accept_case accept-gone MEDIUM "$F1" "Blocking:error path"; in_ci 'cs.pop()'; accept_run; stop_case "the approval is deleted during the CI wait" "no Decision comment"
+accept_case accept-changed MEDIUM "$F1" "Blocking:error path"; in_ci 'cs[-1].update(updated_at="2099-01-01T00:00:00Z")'; accept_run; stop_case "the approval is edited during the CI wait" "was edited"
+accept_case accept-withdrawn MEDIUM "$F1" "Blocking:error path"; in_ci 'cs.append(dict(cs[-1], id=990, body_html=cs[-1]["body_html"].replace("<strong>Merge decision</strong>", "x")))'; accept_run; stop_case "a later Decision withdraws it during the CI wait" "0 'Merge decision' lines"
+accept_case accept-line MEDIUM "$F1" "Blocking:error path"
+LINE=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" approval-line --repo $REPO --issue $N --report "$REP" 2>/dev/null); assert_exit "approval-line: exit" 0 $?
+assert_eq "approval-line prints the line for the report and the commit it reviewed" "**Merge decision**: merge verify report \`$REP\` of commit \`$SHA\`" "$LINE"
+IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" approval-line --repo $REPO --issue $N --report 1 > /dev/null 2>&1; assert_exit "approval-line: a comment that is no verify report" 3 $?
+accept_case accept-unattended MEDIUM "$F1" "Blocking:error path"; bash -c '. "$1/../../lib/unattended-state.sh"; mark_unattended "$2" test' _ "$HERE" "$C"; accept_run
+stop_case "an unattended run cannot use it" "unattended"
+accept_case accept-reviewers MEDIUM "$F1" "Blocking:error path"; edit_last_but_one() { python3 - "$S/gh/comments.json" "$1" "$2" <<'PY'
+import json, sys
+p, old, new = sys.argv[1:4]; cs = json.load(open(p))
+for k in ("body", "body_html"): cs[-2][k] = cs[-2][k].replace(old, new)
+json.dump(cs, open(p, "w"))
+PY
+}
+edit_last_but_one "6 / 6 reviewers" "5 / 6 reviewers"; accept_run; stop_case "a degraded verify is not set aside" "degraded"
+pr_scenario accept-usage; accept_run 5 HIGH; assert_exit "HIGH is not a limit that can be given" 64 "$RC"; retry_stage --accept-report 5; assert_exit "--accept-report needs --max-severity" 64 "$RC"
+
 echo "close-stage: direct-commit mode"
 direct_scenario() { new_scenario "$1"; work_commit "fix: thing (#7)"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; init_state direct-commit; }
 direct_scenario dhappy; run_stage
@@ -703,6 +946,26 @@ done
 direct_scenario dbranch; git -C "$C" checkout -q -b wip/foo; run_stage
 assert_eq "direct: not on the default branch: stopped" "stopped" "$(printf '%s' "$OUT" | field status)"
 assert_grep "direct: not on the default branch: reason" "wip/foo" "$(printf '%s' "$OUT" | field reason)"
+# spec-example: idd-pr-hitl-modes / a direct push and the rules of the default branch
+no_push() { assert_eq "$1: nothing was pushed" "$BASE_MAIN" "$(git -C "$S/o/r.git" rev-parse main)"; }
+rules_case() { # name file content expected-reason ('' = pushed) [protected] — one direct-commit run under that rule (#464)
+  direct_scenario "$1"; BASE_MAIN=$(git -C "$S/o/r.git" rev-parse main); printf '%s' "$3" > "$S/gh/$2"; echo "${5:-false}" > "$S/gh/protected"; run_stage
+  if [ -n "$4" ]; then stop_case "$1" "$4"; no_push "$1"; else assert_eq "$1: pushed" pushed "$(printf '%s' "$OUT" | field status)"; fi
+}
+direct_scenario rules-none; run_stage; assert_eq "no rule on the default branch: pushed" pushed "$(printf '%s' "$OUT" | field status)"
+assert_eq "the rules of the branch are read, and again right before the push" 2 "$(calls_with 'rules/branches/main')"
+for row in 'rules-pr|rules.json|[{"type":"pull_request"}]|pull_request' 'rules-checks|rules.json|[{"type":"deletion"},{"type":"required_status_checks"}]|required_status_checks' \
+  'rules-unknown|rules.json|[{"type":"something_new"}]|something_new' 'rules-harmless|rules.json|[{"type":"deletion"},{"type":"non_fast_forward"}]|' 'rules-notalist|rules.json|{}|could not read' \
+  'rules-unreadable|rules.err|gh: Server Error (HTTP 502)|could not read' 'rules-free-plan|rules.err|gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)|' \
+  'classic-pr|protection.json|{"required_pull_request_reviews":{"x":1},"enforce_admins":{"enabled":false}}|required_pull_request_reviews|true' \
+  'classic-checks|protection.json|{"required_status_checks":{"contexts":["ci"]}}|required_status_checks|true' \
+  'classic-open|protection.json|{"enforce_admins":{"enabled":true},"allow_force_pushes":{"enabled":false},"required_signatures":{"enabled":false}}||true' \
+  'classic-unreadable|protection.err|gh: Not Found (HTTP 404)|could not read|true' 'classic-none|rules.json|[]||true'; do
+  IFS='|' read -r a b c d e <<< "$row"; rules_case "$a" "$b" "$c" "$d" "$e"
+done
+direct_scenario rules-page-2; BASE_MAIN=$(git -C "$S/o/r.git" rev-parse main); echo '[{"type":"pull_request"}]' > "$S/gh/rules-2.json"; run_stage; stop_case "a rule on the second page" "pull_request"; no_push "a rule on the second page"
+direct_scenario rules-page-2-err; BASE_MAIN=$(git -C "$S/o/r.git" rev-parse main); echo 'gh: Server Error (HTTP 502)' > "$S/gh/rules-2.err"; run_stage; stop_case "the second page cannot be read" "could not read"; no_push "the second page cannot be read"
+direct_scenario rules-late; BASE_MAIN=$(git -C "$S/o/r.git" rev-parse main); echo '[{"type":"pull_request"}]' > "$S/gh/rules-from-2.json"; run_stage; stop_case "a rule added while the checks ran" "pull_request"; no_push "a rule added while the checks ran"
 direct_scenario dforeign; BASE=$(git -C "$S/o/r.git" rev-parse main); work_commit "unrelated work"
 rm "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; run_stage
 assert_grep "direct: a commit that is not this issue's: reason" "not this run's" "$(printf '%s' "$OUT" | field reason)"
@@ -1203,7 +1466,40 @@ assert_eq "an unparseable latest gate does not merge" False "$(nx merge)"
 write_rounds early unattended yes "0,3,0"; next_run
 assert_eq "--review counts Blocking only: nothing to fix → stop" stop "$(nx decision)"
 assert_eq "--review never merges" False "$(nx merge)"
-rm -f "$C/.claude/.idd/state/idd-all-run-7.json"; next_run
+# spec-example: idd-pr-hitl-modes / next for a run that never merges, without a stop mode
+write_rounds none unattended yes "0,17,6"; next_run   # #654
+assert_eq "--review, no stop mode, round 1 with 0 Blocking: stop" stop "$(nx decision)"
+assert_eq "--review, no stop mode, 0 Blocking: no merge" False "$(nx merge)"
+assert_grep "--review, no stop mode, 0 Blocking: the reason says what such a run fixes" "fixes Blocking findings only" "$(nx reason)"
+assert_eq "--review, no stop mode: to_fix counts Blocking only" 0 "$(round_to_fix)"
+assert_eq "--review, no stop mode, 0 Blocking: no fix answer is recorded" "None" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("fix_answers"))' "$C/.claude/.idd/state/idd-all-run-7.json")"
+write_rounds none unattended yes "2,3,0"; next_run
+assert_eq "--review, no stop mode, round 1 with 2 Blocking: fix" fix "$(nx decision)"
+assert_eq "--review, no stop mode, 2 Blocking and 3 in scope: to_fix is 2" 2 "$(round_to_fix)"
+write_rounds none unattended yes "0,0,0" unparseable; next_run
+assert_eq "--review, no stop mode, an unparseable round 1: rounds are left" fix "$(nx decision)"
+# spec-example: idd-pr-hitl-modes / next when a finding needs a decision
+need_decision() { python3 - "$C/.claude/.idd/state/idd-all-run-7.json" "${1:-both}" <<'PY'
+import json, sys
+p = sys.argv[1]; st = json.load(open(p)); rows = [{"row": "3", "finding": "widens the Decision"}]
+if sys.argv[2] in ("both", "round"): st["rounds"][-1].update(needs_decision=1, needs_decision_rows=rows)
+if sys.argv[2] in ("both", "last"): st["last_gate"].update(needs_decision=1, needs_decision_rows=rows)
+json.dump(st, open(p, "w"))
+PY
+}
+for mode in none early exhaustive-blocking exhaustive-all; do   # #676
+  new_scenario "needs-decision-$mode"; write_rounds $mode unattended no "2,3,0"; need_decision; next_run
+  assert_eq "$mode, round 1 with a Needs decision row: stop" stop "$(nx decision)"
+  assert_eq "$mode, a Needs decision row: no merge" False "$(nx merge)"
+  assert_grep "$mode, a Needs decision row: the reason names it" "row 3 (widens the Decision)" "$(nx reason)"
+  assert_eq "$mode, a Needs decision row: decided" True "$(nx decided)"
+done
+new_scenario needs-decision-reread; write_rounds none unattended no "2,3,0"; need_decision last; next_run
+assert_eq "a Needs decision row found on a later read of the same report: stop" stop "$(nx decision)"
+pr_scenario needs-decision-run; rm "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "**FAIL** — 0 blocking, 0 in-scope fix, 1 needs decision" "Needs decision:how wide"; init_state PR PR no no unattended early
+gate_run; next_run; assert_grep "the gate records the row for next" "row 1 (how wide)" "$(nx reason)"; run_stage
+stop_case "a report with a Needs decision row" "maintainer's decision"
+new_scenario next-none; next_run
 assert_exit "next without a run state cannot decide" 3 "$RC"
 assert_eq "next without a run state answers stop" stop "$(nx decision)"
 assert_eq "next without a run state does not merge" False "$(nx merge)"
@@ -2008,8 +2304,19 @@ pr_scenario stop-ttl-mode; init_state PR PR no no unattended exhaustive-all; gat
 assert_eq "exhaustive-all, created 30 h ago, last round 2 h ago: merged" merged "$(printf '%s' "$OUT" | field status)"
 pr_scenario stop-ttl-old; init_state PR PR no no unattended exhaustive-all; gate_run; age_state 30 26; run_stage
 stop_case "exhaustive-all, last round 26 h ago" "older than 24 hours"
+# spec-example: idd-pr-hitl-modes / the age of a run
 pr_scenario stop-ttl-nomode; gate_run; age_state 30 2; run_stage
-stop_case "no stop mode, created 30 h ago" "older than 24 hours"
+assert_eq "no stop mode, created 30 h ago, last round 2 h ago: merged (#576)" merged "$(printf '%s' "$OUT" | field status)"
+pr_scenario stop-ttl-nomode-old; gate_run; age_state 30 26; NO_PREGATE=1 run_stage
+stop_case "no stop mode, last round 26 h ago" "older than 24 hours"
+pr_scenario stop-ttl-nomode-week; gate_run; age_state 170 2; NO_PREGATE=1 run_stage
+stop_case "no stop mode, created more than 7 days ago, last round 2 h ago" "older than 7 days"
+old_in_ci() { printf 'python3 - "%s" <<"X"\nimport json, sys, time\np = sys.argv[1]; st = json.load(open(p))\nst["rounds"][-1]["at"] = time.strftime("%%Y-%%m-%%dT%%H:%%M:%%SZ", time.gmtime(time.time() - 25 * 3600))\njson.dump(st, open(p, "w"))\nX\n' "$C/.claude/.idd/state/idd-all-run-7.json" > "$S/gh/$1"; }
+pr_scenario ttl-in-ci; gate_run; old_in_ci on-checks.sh; NO_PREGATE=1 run_stage; stop_case "the 24 hours end during the CI wait" "older than 24 hours"
+direct_scenario ttl-in-ci-direct; BASE_MAIN=$(git -C "$S/o/r.git" rev-parse main); ci_gate 0; gate_run; old_in_ci on-ci-gate.sh; NO_PREGATE=1 run_stage
+stop_case "the 24 hours end while local CI runs, direct path" "older than 24 hours"; no_push "the 24 hours end while local CI runs"
+pr_scenario stop-ttl-nomode-norounds; age_state 30 0; NO_PREGATE=1 run_stage
+stop_case "no stop mode, created 30 h ago, no round recorded" "older than 24 hours"
 
 # spec (Unattended fix loop … two-round limit): a third round is caught by the close stage
 pr_scenario stop-third-round; gate_run
@@ -2060,6 +2367,51 @@ PY
 assert_grep "gate: a run replaced with the same created_at but another run_id is refused" "refused 0" "$RR"
 pr_scenario stop-runid
 assert_grep "init: the run state carries a run_id" '"run_id": "' "$(cat "$C/.claude/.idd/state/idd-all-run-7.json")"
+# spec-example: idd-pr-hitl-modes / a round that names its run
+pr_scenario run-id; RID=$(state_val 'st["run_id"]'); OTHER=0123456789abcdef   # #618
+assert_grep "init prints the run_id" "run_id: " "$(python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --merged-branch keep --rest-root none --rest-token none | tail -1)"
+RID=$(state_val 'st["run_id"]')   # … and the value it printed is accepted below
+id_gate() { G=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "$(base_of "$SHA")" --run-id "$1" --write-answer yes 2>/dev/null); RC=$?; }
+id_next() { NX=$(python3 "$CS" next --cwd "$C" --repo $REPO --issue $N --run-id "$1" 2>/dev/null); RC=$?; }
+echo '{"theirs":1}' > "$C/.claude/.idd/state/idd-all-gate-7.json"
+id_gate $OTHER; assert_exit "gate for another run: unparseable" 2 "$RC"
+assert_eq "gate for another run: replaced" True "$(printf '%s' "$G" | field replaced)"
+assert_eq "gate for another run: no round is recorded in the record on disk" 0 "$(rounds_len)"
+assert_eq "gate for another run: the answer file of the run on disk is left alone" '{"theirs":1}' "$(cat "$C/.claude/.idd/state/idd-all-gate-7.json")"
+id_gate "$RID"; assert_eq "gate for the run on disk: judged" clean "$(printf '%s' "$G" | field status)"
+assert_eq "gate for the run on disk: recorded" 1 "$(rounds_len)"
+id_next $OTHER; assert_eq "next for another run: stop" stop "$(nx decision)"; assert_eq "next for another run: replaced" True "$(nx replaced)"
+assert_eq "next for another run: undecided" False "$(nx decided)"
+id_next "$RID"; assert_eq "next for the run on disk: merge" True "$(nx merge)"
+raced() { # gate|next → what it answers when another /idd-all replaces the record right after the first look at it
+  python3 - "$CS" "$C" "$REPO" "$N" "$SHA" "$RID" "$1" "$FAKE" "$S/gh" <<'PY'
+import contextlib, importlib.util, io, json, os, sys
+cs, cwd, repo, n, sha, rid, what, gh, d = sys.argv[1:]
+os.environ.update(IDD_GH=gh, FAKE_GH_DIR=d); sys.argv = ["x"]
+spec = importlib.util.spec_from_file_location("cs", cs); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+seen, look, read = [], m.run_identity, m.read_state
+def swap():
+    if not seen:
+        seen.append(1); p = m.state_path(cwd, n); st = json.load(open(p)); st["run_id"] = "f" * 16; json.dump(st, open(p, "w"))
+def looked(*a):
+    got = look(*a); swap(); return got
+def reading(*a):   # next: what its read returns is already the other run's
+    swap(); return read(*a)
+m.run_identity = looked
+if what == "next":
+    m.read_state = reading
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    (m.cmd_gate if what == "gate" else m.cmd_next)(["--cwd", cwd, "--repo", repo, "--issue", n, "--run-id", rid] + (["--sha", sha] if what == "gate" else []))
+a = json.loads(out.getvalue()); print(a.get("replaced"), a.get("merge"))
+PY
+}
+RS="$C/.claude/.idd/state/idd-all-run-7.json"; cp "$RS" "$S/kept.json"
+assert_eq "next: the record is replaced between two looks: replaced, no merge" "True False" "$(raced next)"; cp "$S/kept.json" "$RS"
+assert_eq "gate: the record is replaced after the look at its run: replaced" "True None" "$(raced gate)"; cp "$S/kept.json" "$RS"
+id_next nonsense; assert_exit "a run id that is not one" 64 "$RC"
+rm "$C/.claude/.idd/state/idd-all-run-7.json"; id_gate "$RID"; assert_eq "gate for a run whose record is gone: replaced" True "$(printf '%s' "$G" | field replaced)"
+id_next "$RID"; assert_eq "next for a run whose record is gone: replaced" True "$(nx replaced)"
 # #602 1: the run-state lock is exclusive, and record_round takes it
 pr_scenario stop-gate-lock
 LK=$(python3 - "$CS" "$C" "$REPO" "$N" "$SHA" <<'PY'
@@ -2379,7 +2731,7 @@ assert_eq "delete-branch: both at the head: default_updated" "true" "$(bc defaul
 assert_eq "delete-branch: both at the head: now_on" "main" "$(bc now_on)"
 assert_eq "delete-branch: both at the head: branch, commit and PR are recorded" "idd/7-x $HEAD_SHA 9" "$(bc branch) $(bc sha) $(bc pr)"
 assert_eq "delete-branch: both at the head: the branch's config section is gone" "" "$(git -C "$C" config --get-regexp '^branch\.idd/7-x\.' 2>/dev/null)"
-refute_grep "delete-branch: both at the head: no force or lease option reached git" "--force" "$(cat "$S/git.log")"
+assert_eq "delete-branch: both at the head: the one force option is the lease on the verified commit (#650)" "--force-with-lease=refs/heads/idd/7-x:$HEAD_SHA" "$(grep -oE -- '--force[^ ]*' "$S/git.log" | sort -u)"
 assert_eq "delete-branch: both at the head: no reason for a deleted branch" "<missing> <missing>" "$(bc remote_reason) $(bc local_reason)"
 assert_eq "delete-branch: both at the head: the result record carries the run's run_id" "$(field run_id < "$C/.claude/.idd/state/idd-all-run-$N.json")" "$(field run_id < "$RESULT")"
 
@@ -2648,6 +3000,43 @@ db_expect "delete-branch: the name becomes a symbolic ref after the checks" dele
 assert_eq "delete-branch: the name becomes a symbolic ref after the checks: keep still exists at the head" "$HEAD_SHA" "$(local_tip keep)"
 assert_eq "delete-branch: the name becomes a symbolic ref after the checks: the name is gone" none "$(local_tip idd/7-x)"
 
+# spec-example: idd-pr-hitl-modes / delete-branch when something else is going on
+merged_run db-lease   # #650: a commit pushed after the tip was read and before the deletion
+printf 'git clone -q "%s/o/r.git" "%s/late" 2>/dev/null && git -C "%s/late" checkout -q idd/7-x && git -C "%s/late" commit -q --allow-empty -m late && git -C "%s/late" push -q origin idd/7-x 2>/dev/null\n' "$S" "$S" "$S" "$S" "$S" > "$S/before-push.sh"
+delete_branch; db_expect "a push between the last look and the deletion (#650)" kept deleted main
+assert_eq "… the late commit is still on the remote" "late" "$(git -C "$S/o/r.git" log -1 --format=%s idd/7-x)"
+assert_grep "… the deletion named the commit it may delete" "--force-with-lease=refs/heads/idd/7-x:$HEAD_SHA" "$(cat "$S/git.log")"
+merged_run db-no-force; delete_branch; assert_eq "no plain --force is ever given to git" 0 "$(grep -cE -- '--force( |$)' "$S/git.log")"
+on_delete() { # text — a workflow file on the remote's main (#651)
+  git clone -q "$S/o/r.git" "$S/wf" 2>/dev/null; mkdir -p "$S/wf/.github/workflows"; printf '%s\n' "$1" > "$S/wf/.github/workflows/w.yml"
+  git -C "$S/wf" add .github; git -C "$S/wf" commit -q -m wf; git -C "$S/wf" push -q origin main 2>/dev/null
+}
+merged_run db-on-delete; on_delete $'on:\n  delete:\njobs: {}'; delete_branch; db_expect "a workflow that runs on delete (#651)" kept deleted main
+assert_grep "… the reason names it" ".github/workflows/w.yml runs when a branch is deleted" "$(bc remote_reason)"
+merged_run db-on-delete-list; on_delete 'on: [push, delete]'; delete_branch; db_expect "a list of events with delete" kept deleted main
+merged_run db-on-unreadable; on_delete 'on: {delete: {}}'; delete_branch; db_expect "a workflow whose events cannot be read" kept deleted main
+assert_grep "… the reason says so" "cannot be read" "$(bc remote_reason)"
+merged_run db-on-push; on_delete 'on: push'; delete_branch; db_expect "a workflow that does not run on delete" deleted deleted main
+# #652: another worktree stopped in the middle of a rebase of the run's branch shows a detached HEAD
+merged_run db-rebase; git -C "$C" checkout -q main; echo other > "$C/f.txt"; git -C "$C" commit -q -am "local (#7)"; git -C "$C" worktree add -q "$S/wt" idd/7-x 2>/dev/null
+git -C "$S/wt" rebase main >/dev/null 2>&1; assert_eq "setup: the worktree is in the middle of a rebase, on no branch" "" "$(git -C "$S/wt" branch --show-current)"
+delete_branch; db_expect "another worktree is rebasing the branch (#652)" deleted kept
+assert_grep "… the reason says so" "being rebased" "$(bc local_reason)"
+merged_run db-rebase-closed; git -C "$C" checkout -q main; git -C "$C" worktree add -q --detach "$S/wt" 2>/dev/null; ln -s rebase-merge "$(git -C "$S/wt" rev-parse --absolute-git-dir)/rebase-merge"
+delete_branch; db_expect "a rebase folder that cannot be looked into: kept (#652)" deleted kept
+merged_run db-revparse; printf '#!/bin/sh\ncase " $* " in *" for-each-ref "*|*" rev-parse -q --verify refs/heads/idd/7-x"*) exit 128 ;; esac\nexec git "$@"\n' > "$S/broken.src"; install -m 755 "$S/broken.src" "$S/broken"
+DB=$(IDD_GIT="$S/broken" IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" delete-branch --cwd "$C" --repo $REPO --issue $N 2>/dev/null); DB_RC=$?
+db_expect "git cannot read the local branch: kept, not absent (#652)" deleted kept
+assert_grep "… the reason says so" "could not read the local branch" "$(bc local_reason)"
+merged_run db-config-left; printf '#!/bin/sh\ncase " $* " in *" --remove-section "*) echo "could not lock config file" >&2; exit 255 ;; esac\nexec git "$@"\n' > "$S/broken.src"; install -m 755 "$S/broken.src" "$S/broken"
+git -C "$C" config branch.idd/7-x.remote origin
+DB=$(IDD_GIT="$S/broken" IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" delete-branch --cwd "$C" --repo $REPO --issue $N 2>/dev/null); DB_RC=$?
+db_expect "the branch's config section stays (#652)" deleted deleted main
+assert_grep "… and the record says so" "could not lock config file" "$(bc config_section)"
+merged_run db-config-clean; delete_branch; assert_eq "a config section that went: no word about it" "<missing>" "$(bc config_section)"
+merged_run db-refspec; land_squash; git -C "$C" config remote.origin.fetch "+refs/heads/idd/*:refs/remotes/origin/idd/*"; delete_branch
+db_expect "the refspec leaves the default branch out (#652)" deleted deleted main
+assert_eq "… the default branch holds the squash all the same" "$(git -C "$S/o/r.git" rev-parse main) true" "$(git -C "$C" rev-parse main) $(bc default_updated)"
 # spec-example: idd-pr-hitl-modes / delete-branch with nothing to act on
 for row in deep no-result stopped pushed no-state no-field odd-field default-branch odd-name odd-default lock-default lock-branch other-issue direct-path no-pr no-sha no-run-id other-run-id keep; do
   WANT=skipped; WANT_RC=3

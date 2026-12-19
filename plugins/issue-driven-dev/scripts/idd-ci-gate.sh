@@ -7,6 +7,7 @@
 # Exit (closed list):
 #   0 pass · 1 fail · 2 timeout · 3 not-configured · 4 error · 10 remote
 #   status: 0 configured (a run would start the command; prints COMMAND_SHA256=<hash of the command>) · 3 · 4 · 10
+#   (10 prints REMOTE_WAIT_SECONDS=<ci.remote_wait_seconds>: how long the close stage waits for remote checks, #811)
 #
 # The command comes ONLY from ci.command in the repository's untracked .claude/.idd/local.json, which must be yours
 # and reached through no link (a linked worktree reads the main worktree's, a submodule checkout its own); nothing in the
@@ -29,6 +30,7 @@ from datetime import datetime
 SELF_DIR = os.environ.pop('IDD_CI_GATE_SELF_DIR', '')
 
 DEFAULT_TIMEOUT = 3600
+DEFAULT_REMOTE_WAIT, MAX_REMOTE_WAIT = 3600, 86400   # ci.remote_wait_seconds (#811), read by the close stage through status
 TAIL_LINES = 40
 CONTROL = re.compile(r'\x1b\[[0-9;?]*[ -/]*[@-~]|[\x00-\x08\x0b-\x1f\x7f-\x9f]')
 GRACE_SECONDS = 5
@@ -484,7 +486,12 @@ def main(argv):
         finish('error', f'ci.post_output_tail must be true or false, got {post_tail!r}')
     if 'command' in ci and (not isinstance(ci['command'], str) or not ci['command'].strip()):
         finish('error', 'ci.command must be a non-empty string')
+    remote_wait = ci.get('remote_wait_seconds', DEFAULT_REMOTE_WAIT)
+    if isinstance(remote_wait, bool) or not isinstance(remote_wait, int) or not 0 < remote_wait <= MAX_REMOTE_WAIT:
+        finish('error', f'ci.remote_wait_seconds must be a whole number from 1 to {MAX_REMOTE_WAIT}, got {remote_wait!r}')
     if mode == 'remote':
+        if action == 'status':
+            print(f'REMOTE_WAIT_SECONDS={remote_wait}')
         finish('remote')
     if 'command' not in ci:
         finish('not-configured', not_configured(root))
