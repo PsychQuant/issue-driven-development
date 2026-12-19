@@ -394,7 +394,7 @@ mkdir -p /tmp/idd-issue-attachments
 # Step 4 passes each staged path to scripts/attach-upload.py as a --file.
 declare -a PASTED_IMAGES_STAGED=()
 
-for src_path in "${PASTED_IMAGE_PATHS[@]}"; do
+for src_path in ${PASTED_IMAGE_PATHS[@]+"${PASTED_IMAGE_PATHS[@]}"}; do
   if [ ! -f "$src_path" ]; then
     # Cache already evicted before Step 1 ran (rare — happens in compaction-resumed sessions
     # where the new agent loop runs under a fresh session id, original cache dir is gone).
@@ -500,7 +500,7 @@ echo ""
 echo "  1) 開啟 Telegram → 對話 ${chat_id}"
 echo "  2) 找到以下訊息並 Save As 到指定路徑:"
 echo ""
-for att in "${ATTACHMENTS[@]}"; do
+for att in ${ATTACHMENTS[@]+"${ATTACHMENTS[@]}"}; do
   echo "     [${att.timestamp}] ${att.sender}: ${att.caption_preview}"
   echo "       → 存成 /tmp/idd-issue-attachments/${att.suggested_filename}"
 done
@@ -1000,7 +1000,7 @@ esac
 
 # 2. 建 N children,逐個 auto-apply --parent <epic> + (ordered 時)--blocked-by <prev>
 PREV_CHILD=""
-for ITEM in "${ITEMS[@]}"; do
+for ITEM in ${ITEMS[@]+"${ITEMS[@]}"}; do
   # ordered 模式:除第一個外,加 --blocked-by <prev>
   EXTRA_FLAGS=()
   if [[ "$BUNDLE_MODE" == "ordered" && -n "$PREV_CHILD" ]]; then
@@ -1092,7 +1092,7 @@ NUMBER="$PRIMARY_NUM"; GITHUB_REPO="$PRIMARY_REPO"   # group mode 之後的步�
 
 # 2. 在每個 tracking repo 建追蹤 issue
 TRACKING_REFS=()
-for TRACKING_REPO in "${TRACKING_REPOS[@]}"; do
+for TRACKING_REPO in ${TRACKING_REPOS[@]+"${TRACKING_REPOS[@]}"}; do
   if [ "$TRACKING_BODY_MODE" = "full" ]; then
     TRACKING_BODY="> Tracking primary: ${PRIMARY_REPO}#${PRIMARY_NUM}
 
@@ -1116,7 +1116,7 @@ done
 # 3. 在 primary issue 留 comment,列出所有 tracking refs
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $PRIMARY_NUM --repo $PRIMARY_REPO --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"} --body "$(cat <<EOF
 Tracked in:
-$(for ref in "${TRACKING_REFS[@]}"; do echo "- $ref"; done)
+$(for ref in ${TRACKING_REFS[@]+"${TRACKING_REFS[@]}"}; do echo "- $ref"; done)
 EOF
 )"
 ```

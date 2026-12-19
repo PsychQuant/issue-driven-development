@@ -190,6 +190,47 @@ else
 fi
 if command -v zsh >/dev/null 2>&1; then set_u_scenarios zsh zsh; fi
 
+# --- the other blocks of the skill with an array (#807) ------------------------
+# The same form everywhere: the block of each array is cut out as written and run under `set -u`, empty and, where the
+# block is not a template, with two values that hold spaces.
+refute "no array is expanded bare in idd-issue (#807)" grep -nE '(^|[^+])"\$\{[A-Za-z_]+\[@\]\}"' <(grep -v '^[[:space:]]*#' "$SKILL")
+cut_block() { # pattern -> the fenced block that has a line matching it
+  awk -v p="$1" '/^[[:space:]]*```bash/ { f = 1; buf = ""; hit = 0; next }
+    f && /^[[:space:]]*```/ { if (hit) { printf "%s", buf; exit } f = 0 }
+    f { if (index($0, p)) hit = 1; buf = buf $0 "\n" }' "$SKILL"
+}
+cut_block 'in ${PASTED_IMAGE_PATHS[@]' > "$TMP/pasted.sh"
+cut_block 'in ${ATTACHMENTS[@]' > "$TMP/attach.sh"
+cut_block 'in ${TRACKING_REPOS[@]' | awk '/^# 2\. /{on=1} on' > "$TMP/group.sh"
+for b in pasted attach group; do require "the $b block was found" test -s "$TMP/$b.sh"; done
+printf x > "$TMP/one a.png"; printf y > "$TMP/two b.png"
+run_arr() { # shell block prelude -> RC, $TMP/out, $TMP/err
+  local sh="$1" f=""; [ "$1" = zsh ] && f=-f
+  { echo 'set -u'; printf '%s\n' "$3"; cat "$TMP/$2.sh"; echo 'echo "END ${PASTED_IMAGES_STAGED[*]-}"'; } > "$TMP/arr.sh"
+  : > "$TMP/egress.args"
+  PATH="$TMP/bin:$PATH" CLAUDE_PLUGIN_ROOT="$TMP/plugin" EGRESS_ARGS="$TMP/egress.args" CREATE_OUT="$URL" \
+    IDD_T="$TMP" "$sh" $f "$TMP/arr.sh" > "$TMP/out" 2> "$TMP/err"; RC=$?
+}
+GROUP='TRACKING_BODY_MODE=minimal PRIMARY_REPO=o/p PRIMARY_NUM=9 ONE_LINE_SUMMARY=s TITLE="a title" SCRUB_LEVEL=warn; LABEL_ARGS=(); repo_labels() { :; }'
+array_scenarios() { # shell name
+  local sh="$1" name="$2"
+  run_arr "$sh" pasted 'PASTED_IMAGE_PATHS=()'
+  assert_eq "$name / set -u, no pasted image: the staging loop ends" "0|END " "$RC|$(tail -n 1 "$TMP/out")"
+  run_arr "$sh" pasted 'PASTED_IMAGE_PATHS=("$IDD_T/one a.png" "$IDD_T/two b.png")'
+  assert_eq "$name / two paths with a space: two are staged" 2 "$(grep -c '^→ Staged ' "$TMP/out")"
+  sed -n 's/^END //p' "$TMP/out" | tr ' ' '\n' | while read -r f; do case "$f" in /tmp/idd-issue-attachments/issue_pending_*) rm -f "$f" ;; esac; done
+  run_arr "$sh" attach 'ATTACHMENTS=(); N=0; FAIL_REASON=r; chat_id=c'
+  assert_eq "$name / set -u, no attachment: the fallback text is printed to its end" "0|END " "$RC|$(tail -n 1 "$TMP/out")"
+  run_arr "$sh" group "$GROUP; TRACKING_REPOS=()"
+  assert_eq "$name / set -u, no tracking repository: the block ends" "0|END " "$RC|$(tail -n 1 "$TMP/out")"
+  refute_output_grep "$name / ...without an unbound variable" "unbound variable" "$TMP/err"
+  run_arr "$sh" group "$GROUP; TRACKING_REPOS=(o/a o/b)"
+  assert_eq "$name / two tracking repositories: both are in the comment" "- o/a#412,- o/b#412" "$(grep '^- ' "$TMP/egress.args" | paste -s -d, -)"
+}
+array_scenarios bash "bash $(bash -c 'printf %s "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')"
+[ ! -x /bin/bash ] || array_scenarios /bin/bash /bin/bash
+if command -v zsh >/dev/null 2>&1; then array_scenarios zsh zsh; fi
+
 # --- what the old form did, so the suite says what it guards -----------------
 OLD=$(echo "$URL" | basename 2>/dev/null || true)
 assert_eq "'echo URL | basename' yields nothing (the #356 symptom)" "" "$OLD"

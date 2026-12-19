@@ -395,6 +395,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The remaining array loops of `idd-issue` run under bash 3.2 with `set -u` when the array is empty (#807).**
+  Pasted images, Telegram attachments, tracking repositories and their cross-links used `"${a[@]}"`, which the
+  bash of macOS takes for an unset variable when the array is empty. They use `${a[@]+"${a[@]}"}` like the epic
+  block (#785), and the suite that CI runs with bash 3.2 runs each of them empty and with values.
 - **Two steps of `idd-issue` no longer need GraphQL (#806).** `--bundle-mode` looks the `epic` label up with
   `issue-labels.py exists`, and the baseline tag of Step 3.6 reads the default branch with `gh api`. Both used
   porcelain that a cloud session refuses, and `gh label list --search` could miss a label that exists. A label
