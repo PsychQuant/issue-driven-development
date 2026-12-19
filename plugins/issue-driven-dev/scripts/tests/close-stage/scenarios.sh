@@ -179,6 +179,17 @@ assert_eq "the report is read again after the CI wait" "yes" "$([ "$(after_check
 assert_eq "the default branch is fetched again after the CI wait" "1" "$(after_checks 'mergeQueue')"
 assert_eq "the PR's reviews and comments are read after the CI wait" "1" "$(after_checks 'pullRequest(number')"
 
+# spec-example: idd-pr-hitl-modes / the caller's git location variables
+other_repo() { git_fixture_init "$S/other" -b main; git -C "$S/other" commit -q --allow-empty -m other; OTHER=$(git -C "$S/other" rev-parse HEAD); }   # #675
+pr_scenario git-location; other_repo
+export GIT_DIR="$S/other/.git" GIT_WORK_TREE="$S/other" GIT_COMMON_DIR="$S/other/.git" GIT_INDEX_FILE="$S/other/.git/index" GIT_OBJECT_DIRECTORY="$S/other/.git/objects"
+OUT=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" >/dev/null 2>&1
+  IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" run --cwd "$C" --repo $REPO --issue $N --ci-timeout 0.5 --ci-grace 0 2>"$S/err")
+DB=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" delete-branch --cwd "$C" --repo $REPO --issue $N 2>>"$S/err")
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
+merged_status "GIT_DIR and the like of another repository (#675): the stage works on --cwd"
+assert_eq "GIT_DIR of another repository: delete-branch deletes the branch of --cwd" "deleted" "$(printf '%s' "$DB" | field local)"
+assert_eq "GIT_DIR of another repository: that repository is as it was" "$OTHER main" "$(git -C "$S/other" rev-parse HEAD) $(git -C "$S/other" branch --show-current)"
 pr_scenario review; init_state PR PR yes no; run_stage; stop_case "--review" "--review"
 pr_scenario chain; init_state PR PR no yes; run_stage; stop_case "--in-chain" "--in-chain"
 pr_scenario degraded; init_state direct-commit PR; run_stage; stop_case "a run downgraded from PR mode" "downgraded"

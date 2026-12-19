@@ -91,6 +91,12 @@ def ts(value):
 # config …`, `git --git-dir <repo> config …`) goes to that file instead, and a read reads only that file.
 CHILD_ENV_DROPPED = ("GIT_CONFIG",)
 
+# Variables that make git use another repository than the directory it is given (#675). run_cmd gives them to no child
+# process: `git -C <clone> …` would otherwise read and write the repository GIT_DIR names. They are not in
+# CHILD_ENV_DROPPED, because rest-queue.py sets GIT_DIR itself for one of its calls.
+GIT_PLACE_VARS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+                  "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX")
+
 
 def child_env(base=None):
     """The environment for a process the helpers start: `base` (the process's own environment when None) without
@@ -106,7 +112,8 @@ def run_cmd(cmd, cwd=None, stdin=None):
         raise Stop(f"gh {' '.join(cmd[1:3])}: {cloudsession.GRAPHQL}")
     try:
         proc = subprocess.run(cmd, cwd=cwd, stdin=stdin, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", env=child_env())
+                              errors="replace",
+                              env={k: v for k, v in child_env().items() if k not in GIT_PLACE_VARS})
     except OSError as exc:
         raise Stop(f"could not run {cmd[0]}: {exc.strerror or exc}")
     return proc.returncode, proc.stdout, proc.stderr

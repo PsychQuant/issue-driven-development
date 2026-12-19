@@ -460,6 +460,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The close stage works on the clone it is given, whatever `GIT_DIR` says (#675).** A shell that had `GIT_DIR` or
+  another git location variable set (a git hook, a command started by git) made the named `/idd-all #N` check, switch
+  and delete branches in the repository those variables name. No process the close stage starts gets them any more.
+  Change `idd-675-git-location`.
 - **A verify report that opens with an HTML comment is found (#790).** The close stage looked for `## Verify: #N` on
   the first line of the raw comment, so a report that begins with the usual `<!-- idd:comment … -->` marker was "no
   verify report", and that reading still used up one of the two rounds of an unattended run. It also skipped such a
