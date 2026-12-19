@@ -724,7 +724,17 @@ Diagnosis 完成 + Step 3.4 Vagueness Pre-check 結束後（`type=meeting` 已�
 - **Diagnosis-specific heuristic** (in addition to canonical §2 trigger categories): scan the just-posted Diagnosis content for sister-pattern markers — 「也有」 / 「same pattern」 / 「related」 / 「另外」 / 「sister」 / 「likewise affects」 — referencing files / functions / scenarios beyond the current issue scope. Also surface "this won't solve X" disclaimers in Strategy section + adjacent code quality issues (TODOs / FIXMEs / drift) encountered during root-cause analysis.
 - **Source footer literal** (per canonical §7.2): `**Source**: surfaced during /idd-diagnose #N sister concern surfacing (Step 3.6)`
 - **Issue title suffix**: `(sister concern from #$NNN)` — distinguishes diagnose-surfaced from other sites' suffixes (e.g. plan: "mid-plan tangential", verify: "follow-up finding")
-- **Chain manifest write** (per [`references/spawn-manifest.md`](../../references/spawn-manifest.md), v2.55+ #44 / v2.60+ #46 schema v2): when filing a candidate, classify `spawn_kind` (`sister-concern` for same-root-cause-different-file vs `upstream-tracking` for cross-cutting), pass `same_file` / `same_skill` flags, and call `manifest-append.sh` with `ROOT_ID_FOR_MANIFEST="${IDD_CHAIN_CURRENT_ROOT_ID:-${NNN:-}}"` (silent skip when chain context inactive — additive behavior, baseline unchanged).
+- **Chain manifest write** (per [`references/spawn-manifest.md`](../../references/spawn-manifest.md), v2.55+ #44 / v2.60+ #46 schema v2): when filing a candidate, classify `spawn_kind` (`sister-concern` for same-root-cause-different-file vs `upstream-tracking` for cross-cutting), then run this block with the kind you chose (no manifest is exit 0: nothing happens outside a chain; any other exit prints one line and the step goes on, #812):
+
+  ```bash
+  ROOT_ID_FOR_MANIFEST="${IDD_CHAIN_CURRENT_ROOT_ID:-${NNN:-}}"
+  if [ -n "$ROOT_ID_FOR_MANIFEST" ]; then
+    bash "${CLAUDE_PLUGIN_ROOT}/scripts/manifest-append.sh" \
+      "$REPO_ROOT" "$NEW_ISSUE" "idd-diagnose" "Step 3.6 sister concerns" \
+      "sister-concern" "$item_same_file" "$item_same_skill" "$item_title" "$ROOT_ID_FOR_MANIFEST" \
+      || echo "⚠ spawn manifest: #$NEW_ISSUE was not recorded (manifest-append.sh exit $?, its message is above)" >&2
+  fi
+  ```
 
 **Audit trail target**: `### Sister Concerns Filed (mid-diagnose)` section (since v2.47.0; the heading itself carries no version or issue number, canonical §4.1) appended to the Diagnosis comment (Step 3 已 post) via `gh api PATCH /repos/$GITHUB_REPO/issues/comments/$COMMENT_ID`. Audit line formats per canonical §4.2. **`(category: audit-block-append, scope: "### Sister Concerns Filed")` per [`rules/append-vs-modify.md`](../../rules/append-vs-modify.md)** — adds new audit block to named section without modifying existing Diagnosis prose.
 

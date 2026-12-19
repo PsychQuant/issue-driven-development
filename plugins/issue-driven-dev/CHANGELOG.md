@@ -395,6 +395,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A failed write to the chain's spawn manifest is shown (#812).** `idd-implement` Step 5.7 ended the call of
+  `manifest-append.sh` with `2>/dev/null || true`; no manifest is already exit 0, so the suffix could only hide a
+  real failure. It now prints one line with the exit code and goes on. `idd-diagnose` and `idd-plan` described the
+  call in prose; they hold it as a block, and the suite checks that no call hides an exit code.
 - **The remaining array loops of `idd-issue` run under bash 3.2 with `set -u` when the array is empty (#807).**
   Pasted images, Telegram attachments, tracking repositories and their cross-links used `"${a[@]}"`, which the
   bash of macOS takes for an unset variable when the array is empty. They use `${a[@]+"${a[@]}"}` like the epic

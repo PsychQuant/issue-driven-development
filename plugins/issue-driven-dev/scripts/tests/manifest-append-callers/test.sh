@@ -59,10 +59,39 @@ for path in sorted(glob.glob(os.path.join(plugin, "skills", "*", "SKILL.md"))):
         by, kind = (args + ["", "", "", "", ""])[2], (args + ["", "", "", "", ""])[4]
         ok = by == skill and by in bys and kind in kinds
         print("%s %s spawned-by=%s spawn-kind=%s" % ("OK" if ok else "BAD", skill, by, kind))
+        # the whole command: its continued lines joined (#812)
+        j = i
+        while lines[j].rstrip().endswith("\\") and j + 1 < len(lines):
+            j += 1
+        whole = " ".join(lines[i:j + 1])
+        if re.search(r"2>\s*/dev/null|\|\|\s*(true|:)(\s|$)|&>\s*/dev/null|2>&1", whole):
+            print("HIDES %s: %s" % (skill, whole))
+        elif "exit $?" not in whole:
+            print("SILENT %s: %s" % (skill, whole))
 PY
 assert_grep "the script's lists were read" "ENUM by=idd-implement,idd-verify,idd-plan,idd-diagnose kinds=sister-bug,follow-up-finding,tangential,sister-concern,upstream-tracking" "$(cat "$WORK/calls.txt")"
 require "at least one skill has a literal call to check" grep -q '^OK ' "$WORK/calls.txt"
+for sk in idd-implement idd-plan idd-diagnose; do assert_grep "$sk has a literal call the suite can read (#812)" "OK $sk " "$(cat "$WORK/calls.txt")"; done
+refute_grep "no literal call hides stderr or the exit code (#812)" "HIDES " "$(cat "$WORK/calls.txt")"
+refute_grep "every literal call prints the exit code of a failure (#812)" "SILENT " "$(cat "$WORK/calls.txt")"
 refute_grep "no literal call passes a value outside the script's lists, or another skill's name" "BAD " "$(cat "$WORK/calls.txt")"
+
+# The blocks as written (#812): a failure prints one line and the step goes on; no manifest prints nothing.
+# spec-example: idd-spawn-manifest / a failed append is reported
+for sk in idd-implement idd-plan idd-diagnose; do
+  awk '/^ *```bash/ { f = 1; buf = ""; next } f && /^ *```/ { if (index(buf, "manifest-append.sh")) { printf "%s", buf; exit } f = 0 } f { buf = buf $0 "\n" }' \
+    "$PLUGIN/skills/$sk/SKILL.md" > "$WORK/$sk.sh"
+  call() { # same-file value -> RC, err.txt
+    REPO_ROOT="$WORK/repo" NEW_ISSUE=7 NNN=1 item_same_file="$1" item_same_skill=true item_title="a title" CLAUDE_PLUGIN_ROOT="$PLUGIN" \
+      bash -c '. "$0"; echo after' "$WORK/$sk.sh" > "$WORK/out.txt" 2> "$WORK/err.txt"; RC=$?
+  }
+  call true
+  assert_eq "$sk: no manifest: nothing printed, the step goes on" "0|after|" "$RC|$(cat "$WORK/out.txt")|$(cat "$WORK/err.txt")"
+  call maybe
+  assert_eq "$sk: a value the script refuses: the step goes on" "0|after" "$RC|$(cat "$WORK/out.txt")"
+  assert_grep "$sk: ...the script's message is shown" "same-file must be 'true' or 'false'" "$(cat "$WORK/err.txt")"
+  assert_grep "$sk: ...with one line that has the exit code" "#7 was not recorded (manifest-append.sh exit 2" "$(cat "$WORK/err.txt")"
+done
 
 echo "manifest-append-callers: the reference says the same"
 REF="$PLUGIN/references/spawn-manifest.md"
