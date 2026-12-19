@@ -39,6 +39,12 @@ assert_eq "uncommitted changes: skipped, and they are as they were" "0|skipped|$
 new; lands z; echo note > "$R/untracked"; up; assert_eq "an untracked file is no reason to skip" "0|merged" "$RC|$(word)"
 new; lands conf; echo conf >> "$R/.git/info/exclude"; echo MINE > "$R/conf"; up
 assert_eq "a file git ignores is in the way: skipped, the file is as it was" "0|skipped|$TIP|MINE" "$RC|$(word)|$(head_of)|$(cat "$R/conf")"
+new; lands_in() { local d="$W/other$SEQ"; git clone -q "$O" "$d"; git -C "$d" config user.email o@example.test; git -C "$d" config user.name O
+  mkdir -p "$d/conf"; echo theirs > "$d/conf/y"; git -C "$d" add conf; git -C "$d" commit -qm other; git -C "$d" push -q origin main; }
+lands_in; echo conf >> "$R/.git/info/exclude"; echo MINE > "$R/conf"; up
+assert_eq "an ignored file stands where the default branch has a folder: skipped, the file is as it was" "0|skipped|$TIP|MINE" "$RC|$(word)|$(head_of)|$(cat "$R/conf" 2>&1)"
+new; lands z; git -C "$R" config remote.origin.fetch '+refs/heads/release:refs/remotes/origin/release'; git -C "$R" update-ref refs/remotes/origin/main "$(git -C "$R" rev-parse main)"; up
+assert_eq "a refspec that leaves the default branch out: what was fetched is merged, not the old remote-tracking branch" "0|merged|theirs" "$RC|$(word)|$(cat "$R/z" 2>&1)"
 new; lands z; git -C "$R" remote set-url origin "$W/none"; up; assert_eq "origin does not answer: skipped" "0|skipped|$TIP" "$RC|$(word)|$(head_of)"
 new; git -C "$R" checkout -q main; up; assert_eq "not on a branch of the issue: skipped" "0|skipped" "$RC|$(word)"
 bash "$PLUGIN/scripts/catch-up.sh" --cwd "$R" --issue x --default main > /dev/null 2>&1; assert_exit "usage" 2 $?

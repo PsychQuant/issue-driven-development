@@ -37,16 +37,25 @@ BRANCH=$(g branch --show-current)
 case "$BRANCH" in "idd/$N"|"idd/$N-"*) ;; *) say "skipped — on '$BRANCH', not a branch of #$N" ;; esac
 [ -z "$(g status --porcelain --untracked-files=no)" ] || say "skipped — tracked files have uncommitted changes"
 g fetch -q origin "$DEFAULT" || say "skipped — origin/$DEFAULT could not be fetched"
+NEW=$(g rev-parse --verify --quiet 'FETCH_HEAD^{commit}') || say "skipped — the commit of origin/$DEFAULT could not be read"
 BASE="origin/$DEFAULT"; BEFORE=$(g rev-parse HEAD)
-g merge-base --is-ancestor "$BASE" HEAD && say "current — $BRANCH holds all of $BASE"
+# $NEW, not the remote-tracking branch: a clone whose refspec leaves the branch out keeps an old one after the fetch
+g merge-base --is-ancestor "$NEW" HEAD && say "current — $BRANCH holds all of $BASE"
 # --no-overwrite-ignore is honored by a fast-forward only: a true merge writes over a file git ignores. Look first.
 WAY=""
 while IFS= read -r -d '' f; do
-  { [ -e "$CWD_ARG/$f" ] || [ -L "$CWD_ARG/$f" ]; } && WAY="$WAY$f "
-done < <(g diff --name-only --no-renames --diff-filter=A -z HEAD "$BASE")
+  { [ -e "$CWD_ARG/$f" ] || [ -L "$CWD_ARG/$f" ]; } && { WAY="$WAY$f "; continue; }
+  # a file that is not tracked where the new path needs a folder: the merge would delete it
+  p="$f"
+  while case "$p" in */*) true ;; *) false ;; esac; do
+    p="${p%/*}"
+    { [ -L "$CWD_ARG/$p" ] || { [ -e "$CWD_ARG/$p" ] && [ ! -d "$CWD_ARG/$p" ]; }; } || continue
+    [ -n "$(g --literal-pathspecs ls-files -- "$p")" ] || WAY="$WAY$p "
+  done
+done < <(g diff --name-only --no-renames --diff-filter=A -z HEAD "$NEW")
 [ -z "$WAY" ] || say "skipped — $BASE tracks files that are here and not tracked: ${WAY}— move them away; put this line in the report"
-COUNT=$(g rev-list --count "HEAD..$BASE")
-if g merge -q --no-edit --no-overwrite-ignore -m "chore: merge $BASE before verify (#$N)" "$BASE" >&2; then
+COUNT=$(g rev-list --count "HEAD..$NEW")
+if g merge -q --no-edit --no-overwrite-ignore -m "chore: merge $BASE before verify (#$N)" "$NEW" >&2; then
   say "merged — $COUNT commit(s) of $BASE are in $BRANCH now ($BEFORE → $(g rev-parse HEAD))"
 fi
 FILES=$(g diff --name-only --diff-filter=U | tr '\n' ' ')
