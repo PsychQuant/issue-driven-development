@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A verify report is checked before it is posted (#643, #489).** A posted report cannot be edited, and a vertical bar
+  in a Findings cell, a code span included, shifts the columns on GitHub, so `/idd-all` could not read the report.
+  `scripts/verify-round.py check` now refuses a report with a wrong number of cells in a row, an Action outside the
+  four, or an annotated Severity, then has GitHub render it and reads the result with `verify-gate.py`, the program
+  that reads it after posting. `idd-verify` posts only after it passes.
+
 - **`idd-implement` proposes corrections when the implementation shows the Diagnosis was wrong (#379).** #351 gave
   `idd-verify`, `idd-diagnose` and `idd-reorganize` a step that proposes `/idd-edit --correct` for a published
   statement that turned out wrong. Implementing is when a wrong root cause is most often found, and

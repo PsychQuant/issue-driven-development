@@ -8,7 +8,9 @@ and prints one JSON line:
      "verdict": "PASS" | "FAIL" | null,
      "blocking": int | null, "in_scope": int | null, "follow_up": int | null,
      "rejected": int | null, "low_in_scope": int | null, "high_in_scope": int | null,
-     "high_follow_up": int | null, "process_gaps": bool | null, "reason": str}
+     "high_follow_up": int | null, "process_gaps": bool | null,
+     "cross_model": "completed" | "not completed" | "not run" | null,
+     "severity_checked": bool | null, "reason": str}
 
 Exit codes: clean 0 · not_clean 1 · unparseable 2 (also when the file cannot be
 read) · usage error 64.
@@ -65,6 +67,12 @@ What it reads (idd-verify Step 4 / Step 5a):
   serious finding filed as out of scope), and `process_gaps`: the words
   `process gaps` or `cross-model pass incomplete` anywhere in the visible text,
   in any case, or a reviewers line with X below Y (a degraded verify).
+- the line verify-round.py writes before the report is posted (#632, #537):
+  `Round check: cross-model <state>; severity <N / N covered | not checked>`.
+  `cross_model` is its state, and any state but `completed` is a degraded
+  verify (`process_gaps`). `severity_checked` is true only for `N / N covered`.
+  Both are null when there is not exactly one such line that reads; the status
+  does not change, close-stage.py does not merge on it.
 """
 
 import json
@@ -82,6 +90,8 @@ COUNT_RE = re.compile(r"(\d+)\s+(blocking|in-scope fix|follow-up|rejected)\b", r
 REVIEWED_RE = re.compile(r"^Reviewed\s*[:：]\s*(?:([0-9a-fA-F]+)\.\.)?([0-9a-fA-F]+)(?![0-9a-zA-Z])")
 COVERAGE_RE = re.compile(r"^(\d+)\s*/\s*(\d+)\s+requirements?\s+addressed", re.IGNORECASE)
 REVIEWERS_RE = re.compile(r"^(\d+)\s*/\s*(\d+)\s+reviewers?\s+completed\b", re.IGNORECASE)
+ROUND_RE = re.compile(r"^Round check: cross-model (completed|not completed|not run)(?: \([^()]*\))?; "
+                      r"severity (?:(\d+) / (\d+) covered|not checked(?: \(.*\))?)$")
 # A second verdict a person reads (r7 #3). Upper case only: "Pass rate" or "fails when" in a sentence is prose.
 VERDICT_START_RE = re.compile(r"^(?:PASS(?:ED)?|FAIL(?:ED)?|CONDITIONAL)\b")
 VERDICT_LABEL_RE = re.compile(r"^(?:verdict|判定|結論)\s*[:：]", re.IGNORECASE)
@@ -108,6 +118,8 @@ def emit(status, reason, verdict=None, counts=None, extra=None):
         "high_in_scope": (extra or {}).get("high_in_scope"),
         "high_follow_up": (extra or {}).get("high_follow_up"),
         "process_gaps": (extra or {}).get("process_gaps"),
+        "cross_model": (extra or {}).get("cross_model"),
+        "severity_checked": (extra or {}).get("severity_checked"),
         "coverage_complete": (extra or {}).get("coverage_complete"),
         "reviewers_complete": (extra or {}).get("reviewers_complete"),
         "reason": reason,
@@ -322,6 +334,14 @@ def judge(html, expect_sha=None, expect_base=None):
     reviewers = [m for m in (REVIEWERS_RE.match(t) for t in all_lines) if m]
     if any(int(m.group(1)) < int(m.group(2)) for m in reviewers):
         gaps = True
+    # The line a program wrote, not the coordinator's wording, says whether the cross-model seat reviewed (#632) and
+    # whether the table keeps the severities the reviewers gave (#537).
+    round_lines = [t for t in all_lines if t.startswith("Round check:")]
+    said = ROUND_RE.match(round_lines[0]) if len(round_lines) == 1 else None
+    cross_model = said.group(1) if said else None
+    severity_checked = (said.group(2) is not None and said.group(2) == said.group(3)) if said else None
+    if cross_model is not None and cross_model != "completed":
+        gaps = True
     # Whether the coverage line and the reviewers line are complete, read for every verdict (#595): a stop mode
     # can merge a FAIL round, and that merge passes the same coverage and reviewers checks as a clean one.
     cover = [m for m in (COVERAGE_RE.match(t) for t in all_lines) if m]
@@ -329,7 +349,7 @@ def judge(html, expect_sha=None, expect_base=None):
     reviewers_complete = (len(reviewers) == 1 and int(reviewers[0].group(2)) > 0
                           and int(reviewers[0].group(1)) == int(reviewers[0].group(2)))
     extra = {"high_follow_up": high_follow_up, "process_gaps": gaps, "low_in_scope": low_in_scope,
-             "high_in_scope": high_in_scope,
+             "high_in_scope": high_in_scope, "cross_model": cross_model, "severity_checked": severity_checked,
              "coverage_complete": coverage_complete, "reviewers_complete": reviewers_complete}
 
     pairs = [(k.lower(), int(v)) for v, k in COUNT_RE.findall(verdict_text)]

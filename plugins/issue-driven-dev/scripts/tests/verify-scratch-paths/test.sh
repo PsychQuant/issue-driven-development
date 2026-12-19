@@ -142,8 +142,9 @@ require "positive control: a fixed path beside a sanctioned mktemp call is still
 # written — a run directory created after the first write is not a run
 # directory, it is a rename.
 VERIFY_MD=$(cat "$PLUGIN/skills/idd-verify/SKILL.md")
-assert_grep "idd-verify resolves a per-run scratch dir with mktemp -d" \
-  'VERIFY_DIR=$(mktemp -d' "$VERIFY_MD"
+# #743: `verify-round.py new` makes it (mkdtemp, outside the system's temp directory; suite verify-round runs it).
+assert_grep "idd-verify resolves a per-run scratch dir with verify-round.py new" \
+  'VERIFY_DIR=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" new' "$VERIFY_MD"
 assert_grep "...as a Step 0 task, before any spawn or write" \
   'TaskCreate(name="resolve_scratch_dir"' "$VERIFY_MD"
 assert_grep "reviewer OUTPUT instructions use it" \

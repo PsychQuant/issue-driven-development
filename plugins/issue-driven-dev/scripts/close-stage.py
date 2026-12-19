@@ -1218,6 +1218,14 @@ def settled_stop(gate):
     if gate["process_gaps"]:
         raise Stop("guardrail 1 (verify gate) — the verify ran degraded (a reviewer or the cross-model pass is missing); "
                    "a person reviews this one")
+    # #632, #537: written by verify-round.py check, not by the coordinator. A report without it, or one whose
+    # severities were not compared, is not read as complete.
+    if gate.get("cross_model") != "completed":
+        raise Stop("guardrail 1 (verify gate) — the report has no readable 'Round check:' line (verify-round.py check "
+                   "writes it before the report is posted), so nothing says the cross-model pass completed")
+    if gate.get("severity_checked") is not True:
+        raise Stop("guardrail 1 (verify gate) — the report's severities were not compared with what the reviewers "
+                   "returned; a person compares them")
 
 
 def settled(gate):
