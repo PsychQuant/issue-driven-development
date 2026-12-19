@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **From the second verify round on, the reviewers know what earlier rounds settled (#596).** `verify-round.py history`
+  builds the list from the verify reports, fix plans and Decision comments on GitHub. A claimed fix is something to
+  check; what the coordinator rejected, and serious findings filed for later, stay open. Change `idd-596-settled-facts`.
 - **`/idd-all` brings the branch up to the default branch before each verify round (#619).** When another pull
   request landed during the run, the close stage stopped after verify because the branch was behind, and a whole
   round ran again on the same change. `scripts/catch-up.sh` merges the default branch first (no rebase, no force
