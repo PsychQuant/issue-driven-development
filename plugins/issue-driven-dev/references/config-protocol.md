@@ -563,7 +563,7 @@ An OPTIONAL object that turns on **selective git-tag automation** at two high-va
 |-------|---------|---------|
 | `enabled` | `true` | Master switch. **Default-ON**: with no config, `idd-issue` / `idd-verify` create + push these tags automatically. Set `enabled: false` to opt out completely. |
 | `baseline_format` | `idd-{N}-baseline` | Tag placed by `idd-issue` at issue-open time on the commit the default branch points to **on `push_remote`** (fetched first; never the local HEAD, so pushing the tag uploads no unpushed commit — #628). The rollback anchor. `{N}` = issue number. |
-| `verified_format` | `idd-{N}-verified` | Tag placed by `idd-verify` on the Aggregate-PASS snapshot (PR head in PR mode, current HEAD in local mode). |
+| `verified_format` | `idd-{N}-verified` | Tag placed by `idd-verify` on the Aggregate-PASS snapshot (PR head in PR mode, current HEAD in local mode). In a run led by `/idd-all` it stays local and is not pushed (#506). |
 | `push_remote` | `origin` | Remote the tags are pushed to. |
 
 **Where the baseline tag is made (#645).** `idd-issue` makes it in the repository of the issue. When the current directory is a clone whose `origin` names that repository, it is made with git and pushed to `push_remote`, as above. In every other case (`--target` names another repository, the directory is not a clone, there is no `origin`) nothing is tagged or pushed in the current directory: the tag is created through the API in the repository of the issue, on the commit its default branch points to, and `push_remote` is not used. A failure there is a warning, and the report of `idd-issue` says that no baseline tag was made.

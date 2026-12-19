@@ -114,7 +114,7 @@ TaskCreate(name="report_result", description="輸出 Discussion URL 與 issue �
 
 ```bash
 # 方式 A: 指定 issues
-for n in $ISSUE_NUMBERS; do
+for n in $(printf '%s' "$ISSUE_NUMBERS"); do
   gh issue view $n --repo $GITHUB_REPO \
     --json number,title,state,body,labels,comments,closedAt,createdAt
 done

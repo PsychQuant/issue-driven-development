@@ -108,4 +108,15 @@ for sh in bash zsh; do
   assert_eq "$sh: the form the skills use gives two words, and none when the variable is empty" "<--f><a b><end>" \
     "$("$sh" -c 'X="a b"; Y=""; printf "<%s>" ${X:+--f} ${X:+"$X"} ${Y:+--g} ${Y:+"$Y"} end')"
 done
+# `for x in $LIST` is one round in zsh, whatever LIST holds: zsh does not split a plain variable into words, and the
+# Bash tool runs the user's shell (#489). A command substitution is split by both.
+P_ROOT="$(cd "$HERE/../../.." && pwd)"
+if LOOPS=$(grep -rnE 'for [A-Za-z_]+ in \$[A-Za-z_]+[[:space:]]*(;|$)' "$P_ROOT/skills" "$P_ROOT/references" "$P_ROOT/rules" --include='*.md'); then LRC=0; else LRC=$?; fi
+assert_eq "the scan for unsplit loops ran (grep exit 1: none found)" 1 "$LRC"
+assert_eq "no skill, reference or rule loops over a plain \$variable" "" "$LOOPS"
+for sh in bash zsh; do
+  command -v "$sh" >/dev/null 2>&1 || continue
+  assert_eq "$sh: the form the skills use goes round once for each word" "<31><47>" \
+    "$("$sh" -c 'L="31 47"; for i in $(printf "%s" "$L"); do printf "<%s>" "$i"; done')"
+done
 print_summary

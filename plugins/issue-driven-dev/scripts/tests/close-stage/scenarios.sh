@@ -73,8 +73,9 @@ import os
 sev = os.environ.get("SEV", "LOW")                      # #595: findings above LOW
 cover = os.environ.get("COVER", "1 / 1")
 revs = os.environ.get("REVIEWERS", "6 / 6")             # empty: no reviewers line at all
-rev_md = f"{revs} reviewers completed\n\n" if revs else ""
-rev_html = f"<p>{revs} reviewers completed</p>\n" if revs else ""
+rnd = os.environ.get("ROUND_CHECK", "Round check: cross-model completed; severity 0 / 0 covered")   # #632, #537; empty: no such line
+rev_md = (f"{revs} reviewers completed\n\n" if revs else "") + (f"{rnd}\n\n" if rnd else "")
+rev_html = (f"<p>{revs} reviewers completed</p>\n" if revs else "") + (f"<p>{rnd}</p>\n" if rnd else "")
 md_rows = "".join(f"| {i} | {sev} | {f} | codex | {c} |\n" for i, (c, f) in enumerate(pairs, 1))
 body = (f"{heading}\n\n{rev_md}### Aggregate\n{verdict}\n\n**Reviewed**: `{reviewed}`\n\n### 要求覆蓋率\n{cover} requirements addressed\n\n"
         "### Findings（合併後）\n| # | Severity | Finding | Source | Action |\n|---|---|---|---|---|\n" + md_rows)
@@ -639,6 +640,12 @@ stop_case "a HIGH finding filed as Follow-up (r6 #1)" "serious finding"
 pr_scenario gaps; serious_report "$PASS_LINE" "" gaps; run_stage; stop_case "a Process Gaps section (r6 #1)" "degraded"
 pr_scenario nocodex; serious_report "**PASS** — 0 blocking, 0 in-scope fix, 1 follow-up" "Follow-up:x" codex; run_stage
 stop_case "a missing cross-model pass (r6 #8)" "degraded"
+# spec-example: idd-pr-hitl-modes / what the close stage does with the Round check line
+round_report() { rm -f "$S/gh/comments.json"; ROUND_CHECK="$1" verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; run_stage; }
+pr_scenario round-covered; round_report "Round check: cross-model completed; severity 1 / 1 covered"; merged_case "the cross-model seat completed and the severities were compared"
+pr_scenario round-failed; round_report "Round check: cross-model not completed (exit 1); severity 1 / 1 covered"; stop_case "6 / 6 reviewers, and the cross-model call failed" "degraded"
+pr_scenario round-severity; round_report "Round check: cross-model completed; severity not checked (no FINDING line from codex)"; stop_case "the severities were not compared" "were not compared"
+pr_scenario round-none; round_report ""; stop_case "no Round check line" "no readable 'Round check:' line"
 pr_scenario on-merge $'on:\n  pull_request:\n    types: [closed]\njobs:\n  r:\n    steps:\n      - run: npm publish\n'; run_stage
 stop_case "a release on PR close (r6 #6)" "publishes on push"
 pr_scenario nested $'on: push\njobs:\n  r:\n    steps:\n      - uses: ./.github/actions/up\n'; mkdir -p "$C/.github/actions/up" "$C/scripts"

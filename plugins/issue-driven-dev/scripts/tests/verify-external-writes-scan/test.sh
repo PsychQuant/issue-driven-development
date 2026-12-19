@@ -187,7 +187,7 @@ assert_grep "a failed or empty pass keeps the list it was given" \
   '&& [ -n "$EW_CROSSED" ]; then' "$MD"
 require "...and it runs after the per-issue loop and before the UNKNOWN footnote" bash -c '
   f="$0"
-  l=$(grep -n "for I in \$REFD_ISSUES; do" "$f" | head -1 | cut -d: -f1)
+  l=$(grep -nE "^ *for I in .*REFD_ISSUES.*; do" "$f" | head -1 | cut -d: -f1)
   c=$(grep -n "EW_CROSSLIST_BEGIN" "$f" | head -1 | cut -d: -f1)
   n=$(grep -n "if \[ \"\$EW_OK\" = 0 \]; then" "$f" | head -1 | cut -d: -f1)
   [ -n "$l" ] && [ -n "$c" ] && [ -n "$n" ] && [ "$l" -lt "$c" ] && [ "$c" -lt "$n" ]' "$SKILL"

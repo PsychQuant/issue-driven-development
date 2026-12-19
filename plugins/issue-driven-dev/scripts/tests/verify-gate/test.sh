@@ -240,4 +240,29 @@ assert_exit "the markdown input flag is gone: exit" 64 "$rc"
 python3 "$GATE" --bogus x >/dev/null 2>&1; rc=$?
 assert_exit "unknown flag: exit" 64 "$rc"
 
+# #632, #537: the line verify-round.py writes before the report is posted. It does not change the status; a cross-model
+# seat that did not complete is a degraded verify, also when nothing else in the report says so.
+# spec-example: idd-pr-hitl-modes / what the gate reads from the Round check line
+round() { # name line(s, `|` between two) cross_model severity_checked process_gaps
+  python3 - "$FX/clean-empty.html" "$2" > "$TMP_HTML" <<'PY'
+import sys
+html = open(sys.argv[1], encoding="utf-8").read()
+at = "6 / 6 reviewers completed</p>"
+assert at in html
+print(html.replace(at, "5 / 5 reviewers completed</p>" + "".join(f"\n<p>{l}</p>" for l in sys.argv[2].split("|") if l)))
+PY
+  LAST_OUT=$(python3 "$GATE" --html-file "$TMP_HTML" 2>/dev/null)
+  assert_eq "$1" "clean $3 $4 $5" "$(for f in status cross_model severity_checked process_gaps; do printf '%s' "$LAST_OUT" | json_field $f; done | tr '\n' ' ' | sed 's/ $//')"
+}
+TMP_HTML=$(mktemp "${TMPDIR:-/tmp}/verify-gate-XXXXXX"); trap 'rm -f "$TMP_HTML"' EXIT
+C="Round check: cross-model"
+round "completed and covered" "$C completed; severity 3 / 3 covered" completed True False
+round "a run without the cross-model seat, 5 / 5 and no other sign" "$C not run (declined by the user); severity 0 / 0 covered" "not run" True True
+round "the call failed and the report says 5 / 5" "$C not completed (exit 1); severity 2 / 2 covered" "not completed" True True
+round "severities not compared" "$C completed; severity not checked (no FINDING line from codex)" completed False False
+round "2 of 3 covered" "$C completed; severity 2 / 3 covered" completed False False
+round "no line" "" null null False
+round "two lines" "$C completed; severity 0 / 0 covered|$C completed; severity 0 / 0 covered" null null False
+round "a line in other words" "$C ok; severity fine" null null False
+
 print_summary
