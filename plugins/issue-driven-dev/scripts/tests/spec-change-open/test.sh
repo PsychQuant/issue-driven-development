@@ -151,4 +151,4 @@ assert_output_grep "the contract's step 3 goes through open-change" 'spec-change
 assert_output_grep "idd-all says what it does when /idd-plan is aborted or step 3 stops (item 5)" '只有這兩種，不得依性質相似類推' "$ALL_SK"
 assert_output_grep "…naming the stop line of step 3" '→ spec step 3: stop:' "$ALL_SK"
 
-print_summary
+print_summary "spec-change-open"

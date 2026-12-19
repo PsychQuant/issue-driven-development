@@ -164,7 +164,7 @@ assert_exit "a relative origin: exit 0" 0 "$RC"
 run create 5 --repo-root "$M"
 assert_exit "a relative origin: the second call reuses the clone" 0 "$RC"
 assert_grep "…and says so" "reusing" "$ERR"
-git init -q --bare "$WORK/other$SEQ.git"; git -C "$M" remote set-url origin "../other$SEQ.git"
+git_fixture_init "$WORK/other$SEQ.git" --bare -b main; git -C "$M" remote set-url origin "../other$SEQ.git"
 run create 5 --repo-root "$M"
 assert_exit "a relative origin that names another repository: exit 4" 4 "$RC"
 
@@ -320,6 +320,13 @@ assert_eq "…its run moves" "moved" "$(jf run_state)"
 started PR idd/31-a no; git -C "$D" checkout -q -b idd/31-b; mkdir -p "$D/.claude/.idd/state"
 printf '{"status":"merge-unconfirmed","merge_attempted":true}' > "$D/.claude/.idd/state/idd-all-result-31.json"; hand "$M" 31 "$D"
 unchanged "a clone that holds a merge not settled"
+started PR idd/31-a no; git -C "$D" checkout -q -b idd/31-b
+python3 - "$M/.claude/.idd/state/idd-all-run-31.json" "$M" <<'PYR'
+import json, sys
+rec = json.load(open(sys.argv[1])); rec["rest_root"] = sys.argv[2]; json.dump(rec, open(sys.argv[1], "w"))
+PYR
+hand "$M" 31 "$D"; unchanged "an issue of a rest run"
+assert_grep "…the reason says so" "rest run" "$ERR"
 started PR idd/31-a no; OWN="$M"; DC="$D"; new_main; run create 31 --repo-root "$M"; OTHER="$M/.claude/worktrees/clone-31"
 M="$OWN"; D="$OTHER"; hand "$M" 31 "$OTHER"; unchanged "a clone of another main folder"
 D="$DC"; hand "$M" 31 "$WORK"; unchanged "a directory that is no such clone"
