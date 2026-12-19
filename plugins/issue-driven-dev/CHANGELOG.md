@@ -302,6 +302,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Attachments on another GitHub host (#831).** With `GH_HOST` set to another host, `attach-upload.py` uploaded the
+  file there and printed a link to github.com, and `process-attachments.sh` read links on github.com only and called an
+  issue with a link on the other host "no attachments". The printed link now names the host the file is on, and the
+  reading side takes links on github.com and on the host of the issue (`--repo HOST/OWNER/REPO`, else `GH_HOST`),
+  each fetched with the token of its own host. A link that looks like an attachment and cannot be fetched is named on
+  stderr. Not tried on a real GitHub Enterprise server.
+
 - **A comment or body that could not be read is no longer overwritten (#833).** The Vagueness audit of `idd-diagnose`
   read the Diagnosis comment, added its block and wrote the whole text back without looking at the exit status of the
   read: after a network error only the audit was left. The block now writes nothing, says so, and exits 1. The same

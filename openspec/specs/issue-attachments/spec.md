@@ -97,13 +97,15 @@ Files SHALL NOT be uploaded in exactly these three cases, looked at in this orde
 
 In the first two cases the script SHALL make no release call at all; in the third it SHALL only look whether the release is there.
 
+The URL the script prints for an uploaded file SHALL name the host the file is on: the host of `--repo HOST/OWNER/REPO`, else the value of `GH_HOST`, else `github.com`, in lower case.
+
 The asset name SHALL hold only ASCII letters, digits, `.`, `_` and `-`: every other byte of the description is folded to `_`, runs are collapsed, and a description that folds to nothing becomes `attachment_<index>`; an extension with no ASCII letter or digit, or none, becomes `bin`. Without `--desc` the name SHALL be `attachment_<index>` too: the file's own name SHALL NOT be published. A name that an asset of the release already has SHALL be changed by a numeric suffix and SHALL NOT be overwritten. The script SHALL NOT pass `--clobber`; when the name was taken between the reading of the list and the upload it SHALL read the list again and take another name, at most five times for one file. When the list of assets cannot be read, the script SHALL upload nothing more, print gh's reason and exit 1.
 
 The list of files that were not uploaded SHALL NOT hold a local path or the original file name. Without `--record-file` it SHALL be added to the body of issue `N` through `scripts/gh-egress.sh`, keeping the rest of the body, and a list from an earlier run SHALL be replaced, not repeated. The values of `--mention-attested` and `--email-attested` SHALL be handed to `scripts/gh-egress.sh` unchanged for that edit. With `--record-file` it SHALL be written to that file and the issue body SHALL NOT be edited. One line on stderr SHALL give the reason, followed by where each file is on the local machine.
 
 With `--check` the script SHALL write nothing, on GitHub or on disk, and SHALL print one line, `plan<TAB>WORD<TAB>REASONS`, with exit status 0. `WORD` SHALL be one of exactly these four: `nothing` (no `--file`; `gh` is not called), `upload` (the same call without `--check` would upload every file), `not-uploaded` (no write access, which nobody can allow), and `ask`. With `ask`, `REASONS` SHALL name, separated by commas, every thing a person can allow and has not allowed yet; `public-repo` is allowed with `--public-policy upload`, and `new-release` with `--create-release yes`.
 
-The script SHALL exit 1 when an upload fails or when the list cannot be written to the issue body, and SHALL exit 2, having done nothing, for a wrong call: a missing `--repo`, `--issue` or `--scrub-level`, an issue that is not a number, a repository that is not `OWNER/REPO` or `HOST/OWNER/REPO`, a `--file` that is not a file, a `--desc` without its `--file`, an unknown `--public-policy` or `--create-release`, a release name with other characters than letters, digits, `.`, `_` and `-`.
+The script SHALL exit 1 when an upload fails or when the list cannot be written to the issue body, and SHALL exit 2, having done nothing, for a wrong call: a missing `--repo`, `--issue` or `--scrub-level`, an issue that is not a number, a repository that is not `OWNER/REPO` or `HOST/OWNER/REPO`, a `GH_HOST` that is not a host name while `--repo` names no host, a `--file` that is not a file, a `--desc` without its `--file`, an unknown `--public-policy` or `--create-release`, a release name with other characters than letters, digits, `.`, `_` and `-`.
 
 #### Scenario: no write access
 
@@ -155,23 +157,25 @@ The script SHALL exit 1 when an upload fails or when the list cannot be written 
 | the same, with `--create-release yes` | (not given) | (not asked) | one | release view, create, upload | one `uploaded` line | 0 |
 | `warn`, release present, `OWNER` is not the login | (not given) | (not asked) | one | release view, upload | one `uploaded` line | 0 |
 | `warn`, release missing, `OWNER` is the login in other letter case | (not given) | (not asked) | one | release view, login, create, upload | one `uploaded` line | 0 |
+| `warn`, release present, `GH_HOST=gh.corp.test`, `--repo o/r` | (not given) | (not asked) | one | release view, upload | `uploaded`, with a URL on `https://gh.corp.test/o/r/` | 0 |
+| `warn`, release present, `GH_HOST=gh.corp.test`, `--repo other.test/o/r` | (not given) | (not asked) | one | release view, upload | `uploaded`, with a URL on `https://other.test/o/r/` | 0 |
+| `warn`, `GH_HOST` is `bad host` | (not given) | (not asked) | one | none | empty | 2 |
 | `warn`, the upload fails | (not given) | (not asked) | one | upload | empty; stderr names the asset | 1 |
 | `enforce`, the body edit is refused | (not given) | (not asked) | one | issue read, refused edit | empty | 1 |
 | (missing) | (not given) | (not asked) | one | none | empty | 2 |
 
 
 <!-- @trace
-source: idd-430-no-release-on-others-repos
+source: idd-831-attachment-host
 updated: 2026-12-20
 code:
-  - plugins/issue-driven-dev/rules/process-attachments.md
-  - plugins/issue-driven-dev/scripts/attach-upload.py
-  - docs/commands.md
   - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
+  - plugins/issue-driven-dev/scripts/process-attachments.sh
+  - plugins/issue-driven-dev/scripts/attach-upload.py
+  - plugins/issue-driven-dev/rules/process-attachments.md
 tests:
+  - plugins/issue-driven-dev/scripts/tests/process-attachments/test.sh
   - plugins/issue-driven-dev/scripts/tests/attach-upload/test.sh
-  - plugins/issue-driven-dev/scripts/tests/attachment-retention/test.sh
 -->
 
 ---
@@ -228,4 +232,48 @@ code:
 tests:
   - plugins/issue-driven-dev/scripts/tests/attach-upload/test.sh
   - plugins/issue-driven-dev/scripts/tests/attachment-retention/test.sh
+-->
+
+---
+### Requirement: Attachment links are read on the host the issue is on
+
+`scripts/process-attachments.sh` SHALL read attachment links on `github.com` and on the host of the issue, and on no other: the host of `--repo HOST/OWNER/REPO`, else the value of `GH_HOST`, else `github.com`. The host SHALL NOT be taken from the text of the issue. On both hosts the same three forms count: `/user-attachments/files|assets/…`, `/OWNER/REPO/files/N/…` and `/OWNER/REPO/releases/download/TAG/FILE`; `user-images.githubusercontent.com` counts as before. A value that is not a host name SHALL end the script with exit status 2 before anything is read.
+
+A release asset SHALL be looked up and fetched through the API of the host its URL names. A request SHALL carry the token `gh` holds for the host of that request and no other token; when `gh` holds none, it SHALL carry none.
+
+A link that looks like an attachment and is not fetched SHALL NOT be reported as "no attachments". These are exactly two kinds and no third SHALL be inferred from similarity: a `/releases/download/` link on any other host; and, on a host of the issue that is not `github.com`, the links `/storage/user/N/files/…` and `/OWNER/REPO/assets/N/…`. `download` and `check` SHALL name each one on stderr, together with the hosts that are read, and SHALL keep the exit status they have without it.
+
+#### Scenario: the issue is on another host
+
+- **WHEN** `GH_HOST` is `ghe.corp.test` and the issue links an asset of `https://ghe.corp.test/o/r/releases/download/attachments/`
+- **THEN** `download` fetches it from the API of that host with the token of that host, and the manifest lists it
+
+#### Scenario: the host was not named
+
+- **WHEN** `GH_HOST` is not set, `--repo` is `o/r`, and the issue links a release asset on `ghe.corp.test`
+- **THEN** `download` exits 0, does not say that the issue has no attachments, and names the link and `GH_HOST` on stderr
+
+##### Example: attachment links by host
+
+| host of the issue | link in the issue | what happens | token sent |
+| --- | --- | --- | --- |
+| `ghe.corp.test`, from `GH_HOST` in either letter case or from `--repo` | `https://ghe.corp.test/o/r/releases/download/attachments/shot.png` | fetched from `https://ghe.corp.test/api/v3/…/releases/assets/701` | of `ghe.corp.test` |
+| `ghe.corp.test` | `https://ghe.corp.test/user-attachments/files/4/n.pdf` | fetched | of `ghe.corp.test` |
+| `ghe.corp.test` | `https://github.com/user-attachments/files/9/notes.pdf` | fetched | of `github.com`, or none when `gh` holds none |
+| `github.com` | `https://ghe.corp.test/o/r/releases/download/attachments/shot.png` | named on stderr, not fetched; `download` and `check` exit 0 | none |
+| `ghe.corp.test` | `https://ghe-corp.test/x/y/releases/download/t/z.png` | named on stderr, not fetched | none |
+| `ghe.corp.test` | `https://ghe.corp.test/storage/user/7/files/ab-cd`, `https://ghe.corp.test/o/r/assets/7/ab-cd` | named on stderr, not fetched | none |
+| `bad host\|x` | any | exit 2, no manifest | none |
+
+<!-- @trace
+source: idd-831-attachment-host
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/process-attachments.sh
+  - plugins/issue-driven-dev/scripts/attach-upload.py
+  - plugins/issue-driven-dev/rules/process-attachments.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/process-attachments/test.sh
+  - plugins/issue-driven-dev/scripts/tests/attach-upload/test.sh
 -->

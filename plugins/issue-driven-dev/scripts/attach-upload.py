@@ -20,6 +20,7 @@ The script decides before it calls gh. Only these three outcomes, no fourth is i
   uploaded        every file is uploaded to the release NAME (default `attachments`) of the repository; the
                   release is created when it is missing (but see 3. below). A name that an asset already has is changed, never
                   overwritten; when the assets cannot be listed, nothing more is uploaded (exit 1). stdout, one line a file:  uploaded<TAB>asset name<TAB>URL
+                  The URL names the host gh uploaded to: HOST of --repo, else GH_HOST, else github.com (#831).
   not uploaded    nothing is created or uploaded. The files are listed (asset name, bytes, SHA-256; never a local
                   path, never the original file name) in the issue body through gh-egress.sh, or, with
                   --record-file, written to that file for the caller to put into its own comment.
@@ -59,6 +60,9 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, os.path.join(HERE, "lib"))
+import gh_rest  # noqa: E402
+
 MARK_OPEN = "<!-- idd:attachments-not-uploaded -->"
 MARK_CLOSE = "<!-- /idd:attachments-not-uploaded -->"
 REASONS = {   # closed: the three cases of the docstring
@@ -76,6 +80,11 @@ UPLOAD_TRIES = 5   # turns for one file when its name is taken between the list 
 
 class Usage(Exception):
     pass
+
+
+def host_of(repo):
+    """The host gh asks for this repository."""
+    return gh_rest._host(repo.split("/")[0] if repo.count("/") == 2 else os.environ.get("GH_HOST") or "github.com")
 
 
 def parse(argv):
@@ -112,6 +121,8 @@ def parse(argv):
         raise Usage("--repo is OWNER/REPO or HOST/OWNER/REPO")
     if not re.fullmatch(r"[1-9][0-9]*", opts["--issue"]):
         raise Usage("--issue is a number")
+    if not gh_rest._HOST.fullmatch(host_of(opts["--repo"])):
+        raise Usage("GH_HOST is not a host name")
     opts.setdefault("--release", "attachments")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", opts["--release"]):
         raise Usage("--release is a tag name of letters, digits, '.', '_' and '-'")
@@ -221,8 +232,8 @@ def upload(opts, files):
             sys.stderr.write(up.stderr.decode("utf-8", "replace"))
             print(f"✗ upload failed: {name}", file=sys.stderr)
             return 1
-        base = repo if repo.count("/") == 2 else f"github.com/{repo}"
-        print(f"uploaded\t{name}\thttps://{base}/releases/download/{rel}/{name}")
+        path = "/".join(repo.split("/")[-2:])
+        print(f"uploaded\t{name}\thttps://{host_of(repo)}/{path}/releases/download/{rel}/{name}")
     return 0
 
 

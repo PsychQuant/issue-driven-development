@@ -228,7 +228,54 @@ resolve_repo() {
   echo "$r"
 }
 
-detect_urls() {
+# The host the issue is on (#831): HOST of `--repo HOST/OWNER/REPO`, else GH_HOST, else github.com — the one gh asks.
+issue_host() {
+  python3 -I - "$REPO" "$SCRIPT_LIB" <<'PY'
+import os, sys
+sys.path.insert(0, sys.argv[2])
+import gh_rest
+spec = sys.argv[1]
+host = gh_rest._host(spec.split("/")[0] if spec.count("/") == 2 else os.environ.get("GH_HOST") or "github.com")
+if not gh_rest._HOST.fullmatch(host):
+    sys.exit("✗ GH_HOST (or the host of --repo) is not a host name. Nothing was read.")
+print(host)
+PY
+}
+
+# token_of HOST -> the token gh holds for that host and for no other; nothing when it holds none. A request
+# to one host never carries the token of another.
+token_of() { gh auth token --hostname "$1" 2>/dev/null || true; }
+
+# fetch TARGET URL TOKEN [curl arguments...]
+fetch() {
+  local target="$1" url="$2" token="$3"; shift 3
+  if [ -n "$token" ]; then set -- -H "Authorization: token $token" ${@+"$@"}; fi
+  curl -sLf ${@+"$@"} -o "$target" "$url"
+}
+
+# say_unread LINES: links that look like attachments and are not fetched here. Never reported as "no attachments".
+say_unread() {
+  [ -n "$1" ] || return 0
+  echo "⚠ Issue #$NUMBER links files that this script does not fetch. Open them by hand:" >&2
+  printf '%s\n' "$1" | sed 's/^/   /' >&2
+  echo "   It reads github.com and the host of the issue ($ISSUE_HOST: --repo HOST/OWNER/REPO, else GH_HOST)." >&2
+}
+
+# no_attachments TEXT: the line for "none", or what is true when there are links that were not read.
+no_attachments() {
+  if [ -n "$UNREAD" ]; then echo "ℹ Issue #$NUMBER: no attachment that can be fetched here; the links that were not read are listed on stderr."
+  else echo "ℹ Issue #$NUMBER has no attachments$1"; fi
+}
+
+# read_urls: sets URLS (to fetch) and UNREAD (links that look like attachments and cannot be fetched here).
+read_urls() {
+  local all; all=$(detect_urls) || return 2
+  URLS=$(printf '%s\n' "$all" | sed -n 's/^get //p')
+  UNREAD=$(printf '%s\n' "$all" | sed -n 's/^unread //p')
+  say_unread "$UNREAD"
+}
+
+detect_urls() { # one line a link: `get URL`, or `unread URL` (#831)
   # Patterns: github.com/user-attachments/{files,assets}/, github.com/{owner}/{repo}/files/N/,
   # (private-)user-images.githubusercontent.com/, and RELEASE ASSETS (#284):
   # github.com/{owner}/{repo}/releases/download/{tag}/{file}
@@ -278,10 +325,22 @@ detect_urls() {
   # because `.` is legal mid-URL and every one of these ends in a file
   # extension. Exactly one character, so `…/c.pdf..` would still keep a dot —
   # accepted: the wrong direction here is a loud 404, not a silent wrong file.
-  printf '%s\n' "$content" \
-    | grep -oE "https://(github\.com/(user-attachments/(files|assets)/$u+|[^/]+/[^/]+/files/[0-9]+/$u+|[^/]+/[^/]+/releases/download/[^/)<>\"'[:space:]]+/$u+)|(private-)?user-images\.githubusercontent\.com/$u+)" \
+  # The host of the issue counts like github.com (#831). It comes from --repo or GH_HOST, never from the issue text.
+  local h='github\.com'
+  [ "$ISSUE_HOST" = github.com ] || h="(github\\.com|$(printf '%s' "$ISSUE_HOST" | sed 's/[.]/\\./g'))"
+  { printf '%s\n' "$content" \
+    | grep -oE "https://($h/(user-attachments/(files|assets)/$u+|[^/]+/[^/]+/files/[0-9]+/$u+|[^/]+/[^/]+/releases/download/[^/)<>\"'[:space:]]+/$u+)|(private-)?user-images\.githubusercontent\.com/$u+)" \
     | sed 's/[.,;:!?]$//' \
-    | sort -u || true
+    | sed 's/^/get /' | sort -u; } || true
+  # What looks like an attachment and is not fetched, a closed list: a release asset on another host, and, on an
+  # issue host that is not github.com, the two older forms of an uploaded file, which need a browser session.
+  { printf '%s\n' "$content" \
+    | grep -oE "https://[A-Za-z0-9.:-]+/([^/)<>\"'[:space:]]+/[^/)<>\"'[:space:]]+/(releases/download/[^/)<>\"'[:space:]]+|assets/[0-9]+)|storage/user/[0-9]+/files)/$u+" \
+    | sed 's/[.,;:!?]$//' | sort -u \
+    | awk -F/ -v host="$ISSUE_HOST" '{
+        on = tolower($3); read_here = (on == host || on == "github.com")
+        if (index($0, "/releases/download/")) { if (!read_here) print "unread " $0 }
+        else if (on == host && host != "github.com") print "unread " $0 }'; } || true
 }
 
 assert_manifest_valid() {
@@ -386,7 +445,8 @@ sys.stdout.write(name)
 }
 
 # release_asset_api_url URL NAME → the REST address of the release asset that a
-# `github.com/{owner}/{repo}/releases/download/{tag}/{file}` URL names.
+# `github.com/{owner}/{repo}/releases/download/{tag}/{file}` URL names, or that
+# of the issue's host (#831).
 # Prints nothing and returns 1 when URL is not that shape or the asset cannot be
 # found; the caller then fetches URL itself, as before.
 #
@@ -400,9 +460,14 @@ sys.stdout.write(name)
 # in the issue body, and it sidesteps GitHub renaming an uploaded file — and on
 # its name only when no URL matches. More than one match is treated as none.
 release_asset_api_url() {
-  local url="$1" name="${2:-}" path owner repo s3 s4 tag file extra json id
-  path=${url#https://github.com/}
-  [ "$path" != "$url" ] || return 1
+  local url="$1" name="${2:-}" host base path owner repo s3 s4 tag file extra json id
+  host=${url#https://}; host=${host%%/*}
+  case "$host" in
+    github.com)     base="https://api.github.com" ;;
+    "$ISSUE_HOST")  case "$host" in *.ghe.com) base="https://api.$host" ;; *) base="https://$host/api/v3" ;; esac ;;
+    *) return 1 ;;
+  esac
+  path=${url#https://"$host"/}
   path=${path%%[?#]*}
   IFS=/ read -r owner repo s3 s4 tag file extra <<< "$path"
   [ "$s3" = releases ] && [ "$s4" = download ] || return 1
@@ -411,7 +476,7 @@ release_asset_api_url() {
   case "$owner" in .|..|'') return 1 ;; esac
   case "$repo"  in .|..|'') return 1 ;; esac
   case "$tag"   in .|..|*[[:space:]]*) return 1 ;; esac
-  json=$(gh api "repos/$owner/$repo/releases/tags/$tag" 2>/dev/null) || return 1
+  json=$(gh api "repos/$owner/$repo/releases/tags/$tag" --hostname "$host" 2>/dev/null) || return 1
   id=$(printf '%s' "$json" | jq -r --arg u "$url" --arg n "$name" '
         (.assets // []) as $a
         | [ $a[] | select(.browser_download_url == $u) ] as $byurl
@@ -420,7 +485,7 @@ release_asset_api_url() {
            else [] end)
         | if length == 1 then .[0].id else empty end' 2>/dev/null) || return 1
   case "$id" in ''|*[!0-9]*) return 1 ;; esac
-  printf 'https://api.github.com/repos/%s/%s/releases/assets/%s\n' "$owner" "$repo" "$id"
+  printf '%s/repos/%s/%s/releases/assets/%s\n' "$base" "$owner" "$repo" "$id"
 }
 
 file_size() {
@@ -435,6 +500,9 @@ if ! REPO=$(resolve_repo); then
   exit 2
 fi
 
+ISSUE_HOST=$(issue_host) || exit 2
+UNREAD=""
+
 ATTACH_DIR=".claude/.idd/attachments/issue-${NUMBER}"
 MANIFEST="$ATTACH_DIR/_manifest.json"
 
@@ -444,7 +512,7 @@ case "$CMD" in
 
   download)
     mkdir -p "$ATTACH_DIR"
-    URLS=$(detect_urls)
+    read_urls
 
     TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
     BY="${IDD_CALLER:-idd-skill}"
@@ -452,11 +520,13 @@ case "$CMD" in
     if [ -z "$URLS" ]; then
       jq -n --argjson n "$NUMBER" --arg ts "$TS" --arg by "$BY" \
         '{issue: $n, fetched_at: $ts, fetched_by: $by, files: []}' > "$MANIFEST"
-      echo "ℹ Issue #$NUMBER has no attachments. (empty manifest written)"
+      no_attachments ". (empty manifest written)"
       exit 0
     fi
 
-    TOKEN=$(gh auth token)
+    GH_COM_TOKEN=$(token_of github.com)
+    ISSUE_TOKEN=$GH_COM_TOKEN
+    [ "$ISSUE_HOST" = github.com ] || ISSUE_TOKEN=$(token_of "$ISSUE_HOST")
     FILES_JSON="[]"
 
     while IFS= read -r url; do
@@ -512,13 +582,13 @@ case "$CMD" in
       # cannot be looked up or that fetch fails, the URL itself is tried, so a
       # public repo this token cannot query through the API still downloads.
       fetched=0
+      case "$url" in https://"$ISSUE_HOST"/*) TOKEN=$ISSUE_TOKEN ;; *) TOKEN=$GH_COM_TOKEN ;; esac
       if api_url=$(release_asset_api_url "$url" "$asset_name"); then
-        if curl -sLf -H "Authorization: token $TOKEN" -H "Accept: application/octet-stream" \
-                -o "$target" "$api_url"; then
+        if fetch "$target" "$api_url" "$TOKEN" -H "Accept: application/octet-stream"; then
           fetched=1
         fi
       fi
-      if [ "$fetched" = 0 ] && curl -sLf -H "Authorization: token $TOKEN" -o "$target" "$url"; then
+      if [ "$fetched" = 0 ] && fetch "$target" "$url" "$TOKEN"; then
         fetched=1
       fi
 
@@ -555,18 +625,18 @@ case "$CMD" in
 
   check)
     if [ ! -f "$MANIFEST" ]; then
-      URLS=$(detect_urls)
+      read_urls
       if [ -n "$URLS" ]; then
         echo "⚠ Issue #$NUMBER has attachments but manifest missing: $MANIFEST" >&2
         echo "   Run: bash \$CLAUDE_PLUGIN_ROOT/scripts/process-attachments.sh download $NUMBER" >&2
         exit 1
       fi
-      echo "ℹ Issue #$NUMBER has no attachments (no manifest needed)."
+      no_attachments " (no manifest needed)."
       exit 0
     fi
 
     assert_manifest_valid "$MANIFEST"   # #189 — corrupt manifest must loud-fail, not false "up-to-date"
-    CURRENT=$(detect_urls)
+    read_urls; CURRENT=$URLS
     KNOWN=$(jq -r '.files[].url' "$MANIFEST" 2>/dev/null | sort -u || true)
     NEW=$(comm -23 <(echo "$CURRENT") <(echo "$KNOWN") | grep -v '^$' || true)
 

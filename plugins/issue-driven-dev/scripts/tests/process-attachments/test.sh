@@ -62,6 +62,11 @@ porcelain() {
       # is reserved inside issue-N/, an upper-case and a percent-encoded
       # manifest name, and one ordinary attachment AFTER them.
       reserved) printf '{"body":"a https://github.com/o/r/releases/download/v1/.gitignore b https://github.com/o/r/releases/download/v1/notes.txt?/.gitignore c https://github.com/user-attachments/files/123/notes.txt?x=/%%2Egitignore d https://github.com/o/r/releases/download/v1/.gitattributes e https://github.com/user-attachments/files/5/%%5Fmanifest.json f https://github.com/user-attachments/files/6/_MANIFEST.json g https://github.com/user-attachments/files/7/safe.pdf","comments":[]}\n' ;;
+      # (#831) the issue is on another host: its release, its user-attachments, a github.com link beside them
+      ghe)      printf '{"body":"a https://ghe.corp.test/o/r/releases/download/attachments/shot.png b https://ghe.corp.test/user-attachments/files/4/n.pdf c https://github.com/user-attachments/files/9/notes.pdf","comments":[]}\n' ;;
+      # ...a host that nobody named, and a dot that is any character in a pattern
+      elsewhere) printf '{"body":"a https://ghe.corp.test/o/r/releases/download/attachments/shot.png b https://ghe-corp.test/x/y/releases/download/t/z.png","comments":[]}\n' ;;
+      storage)  printf '{"body":"a https://ghe.corp.test/storage/user/7/files/ab-cd b https://ghe.corp.test/o/r/assets/7/ab-cd","comments":[]}\n' ;;
       fail)     echo "gh: network error (stub)" >&2; exit 1 ;;
     esac
 }
@@ -74,7 +79,10 @@ case "${1:-} ${2:-}" in
     printf '%s' "$json" | jq '{body}'; exit 0 ;;
 esac
 case "${1:-}" in
-  auth)   echo "stub-token" ;;
+  auth)   case " $* " in
+            *" --hostname ghe.corp.test "*) echo "ghe-token" ;;
+            *) [ -z "${GH_NO_GITHUB:-}" ] || { echo "no oauth token found for github.com" >&2; exit 1; }; echo "stub-token" ;;
+          esac ;;
   api)    # gh api repos/{owner}/{repo}/releases/tags/{tag}   (#382)
     [ -n "${GH_API_LOG:-}" ] && printf '%s\n' "$2" >> "$GH_API_LOG"
     case "${GH_API_MODE:-unhandled}:$2" in
@@ -89,6 +97,9 @@ case "${1:-}" in
       # a value in the id field that is not an asset id must never reach the URL
       badid:repos/stub/priv/releases/tags/attachments)
         printf '%s\n' '{"assets":[{"id":"501/../../x","name":"shot.png","browser_download_url":"https://github.com/stub/priv/releases/download/attachments/shot.png"}]}' ;;
+      ghe:repos/o/r/releases/tags/attachments)
+        case " $* " in *" --hostname ghe.corp.test "*) ;; *) exit 1 ;; esac
+        printf '%s\n' '{"assets":[{"id":701,"name":"shot.png","browser_download_url":"https://ghe.corp.test/o/r/releases/download/attachments/shot.png"}]}' ;;
       *) echo "gh: Not Found (HTTP 404) (stub)" >&2; exit 1 ;;
     esac ;;
   *)      echo "gh-stub: unhandled: $*" >&2; exit 1 ;;
@@ -109,11 +120,12 @@ cat > "$STUB/curl" <<'CURLSTUB'
 # the manifest kept "two rows with different sha256", and an implementation that
 # downloaded the FIRST attachment twice would have passed unnoticed. A stub that
 # makes all inputs identical cannot test a defect about telling them apart.
-out=""; url=""; STUB_ACCEPT=no; STUB_AUTH=no
+out=""; url=""; STUB_ACCEPT=no; STUB_AUTH=no; STUB_TOK=none
 while [ $# -gt 0 ]; do
   case "$1" in
     -o) out="${2:-}"; shift ;;
-    -H) case "${2:-}" in
+    -H) case "${2:-}" in "Authorization: token "*) STUB_TOK="${2#Authorization: token }" ;; esac
+        case "${2:-}" in
           "Accept: application/octet-stream") STUB_ACCEPT=yes ;;
           "Authorization: token stub-token")  STUB_AUTH=yes ;;
         esac; shift ;;
@@ -126,6 +138,7 @@ done
 # and the token were sent. The loop above has consumed "$@", so the stub reads
 # what it saved before parsing.
 [ -n "${CURL_LOG:-}" ] && printf '%s accept=%s auth=%s\n' "$url" "$STUB_ACCEPT" "$STUB_AUTH" >> "$CURL_LOG"
+[ -n "${CURL_TOK_LOG:-}" ] && printf '%s %s\n' "$url" "$STUB_TOK" >> "$CURL_TOK_LOG"
 case "${CURL_STUB_MODE:-success}:$url" in
   all_fail:*|mixed:*/files/2/*) exit 22 ;;
   # a PRIVATE repo: the browser download URL is 404 with or without a token;
@@ -898,6 +911,58 @@ new_repo "$W/outer/tools/inner" "https://github.com/inner-owner/inner.git"
 assert_eq   "f31 --cwd into the inner clone reads the inner repository" "inner-owner/inner " "$(asked "$GH_STUB_LOG")"
 cd /; rm -rf "$W"
 unset GH_STUB_LOG
+
+# ── Fixture 33 (#831): attachments on the host the issue is on ──
+# spec-example: issue-attachments / attachment links by host
+run33() { # gh-issue-mode gh-api-mode repo [env...] -> $W/out $W/err RC; tokens in $W/tok
+  W="$(git_fixture_mktemp)" || exit 1; cd "$W" || exit 1; local m="$1" a="$2" r="$3"; shift 3
+  env -u GH_HOST GH_STUB_MODE="$m" GH_API_MODE="$a" CURL_TOK_LOG="$W/tok" ${@+"$@"} \
+    bash "$SCRIPT" download 33 --repo "$r" > "$W/out" 2> "$W/err"; RC=$?
+  M33="$W/.claude/.idd/attachments/issue-33/_manifest.json"
+}
+files33() { jq -r '[.files[].filename] | sort | join(" ")' "$M33" 2>/dev/null; }
+for how in "o/r GH_HOST=ghe.corp.test" "o/r GH_HOST=GHE.corp.test" "ghe.corp.test/o/r"; do
+  # shellcheck disable=SC2086
+  run33 ghe ghe $how
+  assert_exit "f33a [$how] exit 0" 0 "$RC"
+  assert_eq   "f33b [$how] the three attachments are found" "n.pdf notes.pdf shot.png" "$(files33)"
+  assert_eq   "f33c [$how] the release asset comes from that host's API, and each host gets its own token" \
+    "https://ghe.corp.test/api/v3/repos/o/r/releases/assets/701 ghe-token
+https://ghe.corp.test/user-attachments/files/4/n.pdf ghe-token
+https://github.com/user-attachments/files/9/notes.pdf stub-token" "$(sort "$W/tok")"
+  cd /; rm -rf "$W"
+done
+run33 ghe ghe o/r GH_HOST=ghe.corp.test GH_NO_GITHUB=1
+assert_exit "f33d not logged in to github.com: still exit 0" 0 "$RC"
+assert_output_grep "f33e ...and github.com is sent no token of the other host" "https://github.com/user-attachments/files/9/notes.pdf none" "$W/tok"
+cd /; rm -rf "$W"
+# nobody named the host: said, not "no attachments"
+run33 elsewhere none o/r
+assert_exit "f33f links on hosts that are not asked: exit 0" 0 "$RC"
+assert_eq   "f33g ...nothing is fetched" "|" "$(files33)|$(cat "$W/tok" 2>/dev/null)"
+refute_output_grep "f33h ...and it does not say that there are no attachments" "has no attachments" "$W/out"
+assert_output_grep "f33i ...it names the link" "https://ghe.corp.test/o/r/releases/download/attachments/shot.png" "$W/err"
+assert_output_grep "f33j ...and what to set" "GH_HOST" "$W/err"
+( cd "$W" && env -u GH_HOST GH_STUB_MODE=elsewhere bash "$SCRIPT" check 33 --repo o/r > "$W/out2" 2> "$W/err2" ); RC=$?
+assert_exit "f33k check: exit 0" 0 "$RC"
+assert_output_grep "f33l ...and names the link too" "https://ghe.corp.test/o/r/" "$W/err2"
+rm -rf "$W/.claude"
+( cd "$W" && env -u GH_HOST GH_STUB_MODE=elsewhere bash "$SCRIPT" check 33 --repo o/r > "$W/out2" 2> "$W/err2" ); RC=$?
+refute_output_grep "f33m check without a manifest does not say that there are none" "has no attachments" "$W/out2"
+cd /; rm -rf "$W"
+run33 elsewhere ghe o/r GH_HOST=ghe.corp.test
+assert_eq   "f33n the dot of the host is a dot: ghe-corp.test is another host" "shot.png" "$(files33)"
+assert_output_grep "f33o ...whose link is named" "https://ghe-corp.test/x/y/" "$W/err"
+cd /; rm -rf "$W"
+run33 storage ghe o/r GH_HOST=ghe.corp.test
+refute_output_grep "f33p links of that host that this script cannot fetch: not called absent" "has no attachments" "$W/out"
+assert_output_grep "f33q ...named" "https://ghe.corp.test/storage/user/7/files/ab-cd" "$W/err"
+assert_output_grep "f33r ...both forms" "https://ghe.corp.test/o/r/assets/7/ab-cd" "$W/err"
+cd /; rm -rf "$W"
+run33 ghe ghe o/r "GH_HOST=bad host|x"
+assert_exit "f33s a GH_HOST that is no host name: exit 2" 2 "$RC"
+refute      "f33t ...and no manifest" test -e "$M33"
+cd /; rm -rf "$W"
 
 rm -rf "$STUB"
 print_summary "process-attachments"

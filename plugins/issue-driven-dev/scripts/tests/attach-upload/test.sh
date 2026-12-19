@@ -72,6 +72,7 @@ echo "stub gh: unexpected call: $*" >&2; exit 97
 GHSTUB
 install -m 755 "$ROOT/gh.stub" "$ROOT/path/gh" || exit 1
 export PATH="$ROOT/path:$PATH"
+unset GH_HOST
 
 N=0
 fresh() { # a new state directory and log
@@ -288,6 +289,20 @@ fresh; run --repo o/r --issue 7 --scrub-level warn --create-release maybe --file
 assert_exit "m14 an unknown --create-release: exit 2" 2 "$RC"
 fresh; export GH_LOGIN=someone-else; run --repo gh.corp.test/o/r --issue 7 --scrub-level warn --file "$SRC/shot one.png"
 assert_grep "m15 the account is the one of the repository's host" "api user --jq .login --hostname gh.corp.test" "$(cat "$GH_LOG")"
+
+echo "── (n) the links name the host the files are on (#831) ──"
+url_of() { cut -f3 "$OUT"; }
+for h in gh.corp.test GH.corp.test; do
+  fresh; : > "$GH_STATE/release"; GH_HOST=$h run --repo o/r --issue 7 --scrub-level warn --file "$SRC/shot one.png" --desc shot
+  assert_eq "n1 GH_HOST=$h" "https://gh.corp.test/o/r/releases/download/attachments/issue_7_shot.png" "$(url_of)"
+done
+fresh; : > "$GH_STATE/release"; GH_HOST=gh.corp.test run --repo other.test/o/r --issue 7 --scrub-level warn --file "$SRC/shot one.png" --desc shot
+assert_eq "n2 a host in --repo wins" "https://other.test/o/r/releases/download/attachments/issue_7_shot.png" "$(url_of)"
+fresh; : > "$GH_STATE/release"; GH_HOST= run --repo o/r --issue 7 --scrub-level warn --file "$SRC/shot one.png" --desc shot
+assert_eq "n3 an empty GH_HOST is none" "https://github.com/o/r/releases/download/attachments/issue_7_shot.png" "$(url_of)"
+fresh; GH_HOST="bad host" run --repo o/r --issue 7 --scrub-level warn --file "$SRC/shot one.png" --desc shot
+assert_exit "n4 a GH_HOST that is no host name: exit 2" 2 "$RC"
+assert_eq   "n5 ...gh is not called" "" "$(cat "$GH_LOG")"
 
 echo "── (g) wrong calls: exit 2 before anything is done ──"
 fresh; run --repo o/r --issue 7 --scrub-level warn --file "$SRC/missing.png"
