@@ -293,6 +293,22 @@ assert_grep "idd-all Step 3b.0.5 accepts spxa" 'type -P spxa' "$S305"
 for f in "$REF" "$ALL" "$IMPL" "$PLAN"; do
   refute_grep "$(basename "$f" .md) in $(basename "$(dirname "$f")"): no block picks Spectra with command -v (fix1)" 'command -v spectra' "$(cat "$f")"
 done
+# The lookup answers in zsh as well: zsh's `type` has no -P, and the Bash tool runs the user's shell.
+for f in "$REF" "$ALL" "$IMPL" "$PLAN"; do
+  assert_eq "$(basename "$f" .md) in $(basename "$(dirname "$f")"): every block leaves type -P to bash" "" \
+    "$(awk '/^ *```bash$/{b=1; next} /^ *```$/{b=0} b' "$f" | sed "s/bash -c '[^']*'//g; s/#.*//" | { grep 'type -P' || [ $? = 1 ]; })"
+done
+cat "$REF" "$ALL" "$PLAN" | { grep -oE "SPECTRA=[$][(].*type -P spxa'?[)]" || [ $? = 1 ]; } | sort -u > "$W/lookups"
+assert_eq "the skills and the contract hold one form of the lookup" 1 "$(wc -l < "$W/lookups" | tr -d ' ')"
+{ echo 'spectra() { :; }'; cat "$W/lookups"; echo 'printf %s "$SPECTRA"'; } > "$W/look.sh"
+for sh in bash zsh; do
+  P=$(command -v "$sh") || continue
+  if [ "$sh" = zsh ]; then NORC=-f; else NORC=--norc; fi
+  for only in spectra spxa; do
+    assert_eq "$sh, only $only on PATH, a function named spectra defined: the executable is found" "$W/$only/$only" \
+      "$(env -i HOME="$W" PATH="$W/$only:$W/sys" "$P" "$NORC" "$W/look.sh" 2>&1)"
+  done
+done
 assert_grep "the contract says once that prose spectra means spxa when only spxa is installed" "只有 \`spxa\`" "$REF_TXT"
 
 # spec-example: spec-on-every-issue / the Spectra skills are told to use spxa

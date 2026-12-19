@@ -295,6 +295,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The blocks that look for Spectra's command work when the shell is zsh (#742).** They called `type -P`, an option
+  zsh does not have, so `spectra` read as not installed and `/idd-all` stopped before the Spectra route. bash now
+  runs the lookup.
 - **`/idd-edit --prepend-note` no longer hides an IDD comment from the checks that read its first line (#365).** The
   note went above everything, so a prepend-noted Implementation Complete, plan, verify report, ledger, closing summary
   or Decision was not found by the script that looks for it; for an Implementation Complete that meant the archive
