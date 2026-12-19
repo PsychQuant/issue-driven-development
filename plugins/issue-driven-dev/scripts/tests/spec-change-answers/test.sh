@@ -113,4 +113,19 @@ sd() { # value want — archived on a repository whose .spectra.yaml holds it
 sd '"docs/specs"' pass; sd "'docs/specs'" pass; sd '"docs/specs"   # a comment' pass; sd '"docs/specs" ' pass
 sd '" docs/specs "' error; sd '"docs/sp\"ecs"' error; sd "'docs/sp''ecs'" error; sd '"docs/specs" junk' error; sd '"docs/specs"#x' error
 
+echo "spec-change-answers: work that starts in the root commit (#563)"
+# spec-example: spec-on-every-issue / a base that covers the whole history
+for fmt in sha1 sha256; do
+  R=$(git_fixture_mktemp) || exit 1
+  git_fixture_init "$R" -b main --object-format=$fmt 2>/dev/null || { echo "  - SKIP git makes no $fmt repository here"; continue; }
+  mkdir -p "$R/.claude/.idd"; echo '{"spec_archive": {".": {"ref": "local", "branch": "main"}}}' > "$R/.claude/.idd/local.json"
+  spec openspec "$A1"; commit "start (o/issues#7, #7)"
+  run python3 "$SC" link-base --cwd "$R" --issue 7; assert_eq "$fmt: link-base gives a base" "ok|first-commit|0" "$(f .status)|$(f .from)|$RC"
+  B="$(f .base)"; assert_eq "$fmt: … the empty tree" "tree|0" "$(git -C "$R" cat-file -t "$B")|$(git -C "$R" ls-tree "$B" | wc -l | tr -d ' ')"
+  links; assert_eq "$fmt: the specs of the root commit are checked" "missing|one" "$(f .status)|$(f '.missing[0].example')"
+  marker '# spec-example: cap / one'; commit "test (#7)"; links; assert_eq "$fmt: … and pass with a marked test" ok "$(f .status)"
+done
+repo; spec openspec "$A1"; commit; run python3 "$SC" links --cwd "$R" --base "$(git -C "$R" rev-parse 'HEAD^{tree}')"
+assert_eq "any other tree is no base" "error|2" "$(f .status)|$RC"
+
 print_summary "spec-change-answers"

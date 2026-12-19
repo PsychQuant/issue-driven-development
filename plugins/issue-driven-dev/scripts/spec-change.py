@@ -136,10 +136,11 @@ file) and exits with a fixed code. A usage error prints to stderr and exits 64.
       Where does the link check start in local mode? The baseline tag (auto_tag.baseline_format, default
       idd-<N>-baseline) when it is an ancestor of HEAD other than HEAD itself, else the parent of the oldest
       commit of HEAD's history naming the issue: #<N> (pr-issue-matching.md guards) or the configuration's
-      github_repo as <owner>/<repo>#<N> (letter case ignored); neither, or a root commit → error. git log is read
+      github_repo as <owner>/<repo>#<N> (letter case ignored); for a root commit, git's empty tree, which `links`
+      takes as --base (#563); neither → error. git log is read
       in UTF-8 with signatures off, and every id must be hexadecimal. The configuration is resolved as archive-ref
       does first: remote (with has_remote) and error never read --issue.
-      {"status": remote|ok|error, "base": "<commit>", "from": baseline-tag|first-commit, "reason": "..."}
+      {"status": remote|ok|error, "base": "<commit or empty tree>", "from": baseline-tag|first-commit, "reason": "..."}
       exit 0 (remote, ok), 2 (error)
 
   scrub-authors --cwd <dir>                                                     (#611)
@@ -335,6 +336,16 @@ def resolve(cwd, rev):
     if p.returncode != 0:
         raise Fail(f"revision {rev!r} does not exist")
     return p.stdout.decode("utf-8").strip()
+
+
+def empty_tree(top):
+    """The id of git's empty tree in this repository (it depends on the object format). Git knows it without storing it."""
+    return git_text(top, "hash-object", "-t", "tree", os.devnull).strip()
+
+
+def resolve_base(top, rev):
+    """A commit, or the empty tree: the base of work that starts in the root commit (#563)."""
+    return rev if rev == empty_tree(top) else resolve(top, rev)
 
 
 # ── declared ────────────────────────────────────────────────────────────────
@@ -856,7 +867,7 @@ def cmd_links(argv):
     try:
         form = declared_of(read_comment(a["--file"]))[0] if "--file" in a else ""
         top = repo_top(a.get("--cwd", "."))
-        base = resolve(top, a["--base"])
+        base = resolve_base(top, a["--base"])
         head = resolve(top, a.get("--head", "HEAD"))
         sd, sd_base = spec_dir_at(top, head), spec_dir_at(top, base)
         try:
@@ -1887,9 +1898,8 @@ def cmd_link_base(argv):
                 raise Fail(f"git log printed a line that is not commit ids: {head[:60]!r}")
             if not names.search(body):
                 continue
-            if len(ids) < 2:
-                raise Fail(f"the oldest commit naming #{n} ({ids[0][:12]}) is the root commit; pass the base by hand")
-            return emit({"status": "ok", "base": ids[1], "from": "first-commit"}, 0)
+            # The root commit has no parent: the empty tree is the base that leaves its own files in the range (#563).
+            return emit({"status": "ok", "base": ids[1] if len(ids) > 1 else empty_tree(top), "from": "first-commit"}, 0)
         raise Fail(f"no tag {tag} on the history of HEAD and no commit there names #{n}; pass the base by hand")
     except Fail as exc:
         return emit({"status": "error", "reason": str(exc)}, 2)
