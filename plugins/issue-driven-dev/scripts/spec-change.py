@@ -16,6 +16,9 @@ file) and exits with a fixed code. A usage error prints to stderr and exits 64.
 
   links     --base <rev> [--head <rev>] [--cwd <dir>]
       Does every requirement added or changed in base..head carry an executable check?
+      A test is tied to an Example by `spec-example: <capability> / <Example>` or by Spectra's own
+      `spectra-scenario: <capability> / <Scenario> / <Example>`; a requirement without an Example also by
+      `spectra-scenario: <capability> / <Scenario>` for one of its Scenarios (#754).
       Tracked files of submodules count, read at the commit the head revision records.
       Searching submodules requires git 2.45 or later.
       A submodule can be searched only when checked out (its directory holds its own .git
@@ -140,9 +143,10 @@ SPEC_LINE_RE = re.compile(r"^ {0,3}\*\*Spec\*\*:(.*)$")
 ARCHIVE_DIR_RE = r"^\d{4}-\d{2}-\d{2}-%s$"
 REQ_RE = re.compile(r"^ {0,3}### Requirement:\s*(.*?)\s*$")
 EXAMPLE_RE = re.compile(r"^##### Example:(.*)$")
+SCENARIO_RE = re.compile(r"^#### Scenario:(.*)$")
 NO_CHECK_RE = re.compile(r"^\s*No executable check:(.*)$")
 REQ_LIKE_RE = re.compile(r"^ {0,3}###\s*Requirement\b")   # a heading meant as a requirement
-MARKER_REST_RE = re.compile(r"\s*(?:-->|\*/)?\s*")          # what may follow an Example title on its line
+MARKER_REST = r"\s*(?:-->|\*/)?\s*"                        # what may follow an Example title on its line
 IC_RE = re.compile(r"\s*(?:<!-- idd:comment type=implementation-complete -->|## Implementation Complete)")
 FENCE_OPEN_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")   # any indentation: a fence inside a list item is a fence
 LINE_SPLIT_RE = re.compile(r"\r\n|\r|\n")   # CommonMark line endings only (str.splitlines also breaks at U+2028 and others)
@@ -488,6 +492,23 @@ def examples(lines):
     return [m.group(1).strip() for m in (EXAMPLE_RE.match(l) for l in lines) if m]
 
 
+def scenarios(lines):
+    """Scenario titles among lines outside code fences, without the empty ones."""
+    return [t for t in (m.group(1).strip() for m in (SCENARIO_RE.match(l) for l in lines) if m) if t]
+
+
+def example_markers(cap, title):
+    """The two markers that tie a test to an Example, as (text, regex for the rest of its line): IDD's own, and
+    Spectra's `spectra-scenario: <capability> / <Scenario> / <Example>`, whose last part is the title (#754)."""
+    return [(f"spec-example: {cap} / {title}", re.compile(MARKER_REST)),
+            (f"spectra-scenario: {cap} / ", re.compile(r".*\S / " + re.escape(title) + MARKER_REST))]
+
+
+def scenario_markers(cap, titles):
+    """Spectra's marker for a Scenario, for a requirement that has no Example (#754)."""
+    return [(f"spectra-scenario: {cap} / {title}", re.compile(MARKER_REST)) for title in titles]
+
+
 def submodule_git(cwd, *args, stdin=None):
     """Read a checkout without inheriting another repository or fetching missing objects."""
     env = dict(os.environ, GIT_LITERAL_PATHSPECS="1", GIT_NO_LAZY_FETCH="1")
@@ -631,9 +652,9 @@ def same_directory(one, other):
         return False
 
 
-def marker_files(top, head, needle, sd, cache):
-    """Tracked files at head, outside the spec directory and not .md, with a line on which needle is followed
-    only by whitespace or a comment closer; also return submodules that could not be searched."""
+def marker_files(top, head, markers, sd, cache):
+    """Tracked files at head, outside the spec directory and not .md, with a line that holds one of markers (a list
+    of (text, regex)) and matches its regex after the text; also return submodules that could not be searched."""
     unavailable, visited = [], set()
     pending = [(top, head, "", None)]
     while pending:
@@ -691,7 +712,8 @@ def marker_files(top, head, needle, sd, cache):
         # that is not checked out without saying so, and die on a recorded commit it cannot read.
         # -I: a binary file is reported as one line without a NUL ("Binary file … matches"), which never counted
         # as a marker; leaving those lines out makes the output nothing but `<file>\0<line>\n` records.
-        args = ("grep", "--no-recurse-submodules", "-I", "-z", "-F", "-e", needle, rev, "--", ".")
+        args = ("grep", "--no-recurse-submodules", "-I", "-z", "-F",
+                *(part for text, _ in markers for part in ("-e", text)), rev, "--", ".")
         p = submodule_git(directory, *args) if link is not None else git(directory, *args, check=False)
         if link is None and p.returncode not in (0, 1):   # the main repository: as before this branch
             raise Fail("git grep failed: " + p.stderr.decode("utf-8", "replace").strip()[:200])
@@ -703,8 +725,7 @@ def marker_files(top, head, needle, sd, cache):
             path = prefix + (where[len(rev) + 1:] if where.startswith(rev + ":") else where)
             if path.startswith(sd + "/") or path.lower().endswith(".md"):
                 continue
-            rests = content.split(needle)[1:]
-            if any(MARKER_REST_RE.fullmatch(rest) for rest in rests):
+            if any(rest_re.fullmatch(rest) for text, rest_re in markers for rest in content.split(text)[1:]):
                 return [path], unavailable
         unreadable = link is not None and (cached["lacks_objects"] or search_died)
         if unreadable:
@@ -739,6 +760,24 @@ def marker_files(top, head, needle, sd, cache):
     return [], unavailable
 
 
+def has_marker(top, head, markers, sd, cache, what):
+    """Does a file that counts carry one of the markers? Fail when none does and a submodule could not be searched."""
+    files, unavailable = marker_files(top, head, markers, sd, cache)
+    if files:
+        return True
+    if unavailable:
+        reasons = []
+        for path, reason in sorted(unavailable)[:5]:
+            path = path.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+            if len(path) > 200:
+                path = path[:200] + "..."
+            reasons.append(f"submodule {path}: {reason}")
+        if len(unavailable) > 5:
+            reasons.append(f"and {len(unavailable) - 5} more")
+        raise Fail(f"cannot decide whether {what} has a marker: " + "; ".join(reasons))
+    return False
+
+
 def cmd_links(argv):
     a = parse(argv, {"--base", "--head", "--cwd"}, ["--base"])
     try:
@@ -766,9 +805,15 @@ def cmd_links(argv):
                 exs = examples(plain)
                 if not exs:
                     reasons = [m.group(1).strip() for m in (NO_CHECK_RE.match(l) for l in plain) if m]
-                    if not any(reasons):
-                        missing.append({"capability": cap, "requirement": name, "example": "",
-                                        "why": "no Example and no `No executable check:` line with a reason"})
+                    if any(reasons):
+                        continue
+                    titles_here = scenarios(plain)
+                    if titles_here and has_marker(top, head, scenario_markers(cap, titles_here), sd, cache,
+                                                  f"the requirement '{cap} / {name}'"):
+                        continue
+                    missing.append({"capability": cap, "requirement": name, "example": "",
+                                    "why": "no Example, no `No executable check:` line with a reason, and no test "
+                                           "marked `spectra-scenario:` for one of its Scenarios"})
                     continue
                 for title in exs:
                     if not title:
@@ -777,20 +822,7 @@ def cmd_links(argv):
                     elif titles.count(title) > 1:
                         missing.append({"capability": cap, "requirement": name, "example": title,
                                         "why": "the Example title is used more than once in this capability"})
-                    else:
-                        files, unavailable = marker_files(top, head, f"spec-example: {cap} / {title}", sd, cache)
-                        if files:
-                            continue
-                        if unavailable:
-                            reasons = []
-                            for path, reason in sorted(unavailable)[:5]:
-                                path = path.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
-                                if len(path) > 200:
-                                    path = path[:200] + "..."
-                                reasons.append(f"submodule {path}: {reason}")
-                            if len(unavailable) > 5:
-                                reasons.append(f"and {len(unavailable) - 5} more")
-                            raise Fail(f"cannot decide whether the Example '{cap} / {title}' has a marker: " + "; ".join(reasons))
+                    elif not has_marker(top, head, example_markers(cap, title), sd, cache, f"the Example '{cap} / {title}'"):
                         missing.append({"capability": cap, "requirement": name, "example": title,
                                         "why": f"no tracked file outside {sd}/ (and not .md) carries its marker"})
         if missing:

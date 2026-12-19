@@ -361,6 +361,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`spec-change.py links` accepts Spectra's own test markers (#754).** Spectra's `spectra-apply` asks for
+  `spectra-scenario: <capability> / <Scenario>`, plus ` / <Example>` for an Example; `links` knew only
+  `spec-example:`, so a repository that follows Spectra got a batch of untrue Blocking rows in every verify round.
+  Either marker now settles an Example, and a requirement without an Example is settled by a marker for one of its
+  Scenarios. A check is reported as lacking only when neither is found.
 - **The blocks that look for Spectra's command work when the shell is zsh (#742).** They called `type -P`, an option
   zsh does not have, so `spectra` read as not installed and `/idd-all` stopped before the Spectra route. bash now
   runs the lookup.

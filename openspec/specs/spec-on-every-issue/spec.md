@@ -246,7 +246,7 @@ After apply and before `idd-verify`, the wrapper (for the Spectra tier, `idd-all
 ---
 ### Requirement: Added and modified requirements carry an executable check
 
-`scripts/spec-change.py links --base <rev>` SHALL compare the files under `openspec/specs/` at `<rev>` and at `--head` (default `HEAD`). For every requirement that is new or whose text differs between the two, it SHALL require one of two things: at least one `##### Example:` under the requirement, where each such Example has a title that is unique within its capability and a tracked file at the head revision, outside `openspec/` and not ending in `.md`, that contains the marker `spec-example: <capability> / <Example title>` (a tracked file of a submodule counts, as the paragraph "Submodules" below describes); or a line under the requirement that starts with `No executable check:` followed by a reason. A requirement that does not differ SHALL NOT be checked. A marker counts only when nothing but whitespace, or the comment closer `-->` or `*/`, follows the Example title on its line. Lines inside a code fence are not read as `##### Example:` or `No executable check:` lines; a fence opened by three or more backticks or tildes, at any indentation (as inside a list item), closes only on a line of the same character, at least as long, with nothing but whitespace after it; lines end only at `\n`, `\r\n` or `\r`. A requirement heading indented by up to three spaces SHALL be read as a requirement, as Spectra reads it. Paths SHALL be read as git stores them, never in git's quoted form, so a capability whose directory name is not ASCII is checked like any other. Two requirements with the same name in one capability SHALL make the command print `error`. So SHALL a code fence at the head revision that never closes, since the requirements after it would go unchecked. Outside code fences, a heading that starts with `### Requirement` but does not have the form `### Requirement: <name>` with a non-empty name SHALL make the command print `error`, and so SHALL a head revision at which the spec directory's `specs/` holds no tracked file, and a path under the spec directory's `specs/` that is not valid UTF-8 (the reason says so and carries no text of an exception). Such a path elsewhere under the spec directory does not change the answer. The command SHALL print one JSON line with `status` (`ok`, `missing` or `error`) and a list naming each requirement or Example that lacks its check, and SHALL exit 0, 1 or 2 in that order. `--base` is required: the caller names the range, so that a run on the default branch is checked against the commit it started from. The marker ties an Example to a test by name only; whether the test exercises what the Example states is judged by the reviewers of `idd-verify`.
+`scripts/spec-change.py links --base <rev>` SHALL compare the files under `openspec/specs/` at `<rev>` and at `--head` (default `HEAD`). For every requirement that is new or whose text differs between the two, it SHALL require one of two things: at least one `##### Example:` under the requirement, where each such Example has a title that is unique within its capability and a tracked file at the head revision, outside `openspec/` and not ending in `.md`, that contains the marker `spec-example: <capability> / <Example title>` (a tracked file of a submodule counts, as the paragraph "Submodules" below describes), or one of the markers of requirement "The link check reads Spectra's own test markers"; or a line under the requirement that starts with `No executable check:` followed by a reason. A requirement that does not differ SHALL NOT be checked. A marker counts only when nothing but whitespace, or the comment closer `-->` or `*/`, follows the Example title on its line. Lines inside a code fence are not read as `##### Example:` or `No executable check:` lines; a fence opened by three or more backticks or tildes, at any indentation (as inside a list item), closes only on a line of the same character, at least as long, with nothing but whitespace after it; lines end only at `\n`, `\r\n` or `\r`. A requirement heading indented by up to three spaces SHALL be read as a requirement, as Spectra reads it. Paths SHALL be read as git stores them, never in git's quoted form, so a capability whose directory name is not ASCII is checked like any other. Two requirements with the same name in one capability SHALL make the command print `error`. So SHALL a code fence at the head revision that never closes, since the requirements after it would go unchecked. Outside code fences, a heading that starts with `### Requirement` but does not have the form `### Requirement: <name>` with a non-empty name SHALL make the command print `error`, and so SHALL a head revision at which the spec directory's `specs/` holds no tracked file, and a path under the spec directory's `specs/` that is not valid UTF-8 (the reason says so and carries no text of an exception). Such a path elsewhere under the spec directory does not change the answer. The command SHALL print one JSON line with `status` (`ok`, `missing` or `error`) and a list naming each requirement or Example that lacks its check, and SHALL exit 0, 1 or 2 in that order. `--base` is required: the caller names the range, so that a run on the default branch is checked against the commit it started from. The marker ties an Example to a test by name only; whether the test exercises what the Example states is judged by the reviewers of `idd-verify`.
 
 Submodules. The tracked files at the head revision include the tracked files of every submodule of the repository at the commit that the head revision records for it, and in the same way the files of a submodule of a submodule. The command SHALL read that recorded commit, not the commit the submodule's working tree is on. It SHALL find the submodules itself, from the entries of the head revision's tree that record a commit; it SHALL NOT rely on git's own recursion into submodules, which passes over a submodule that is not checked out without saying so; the answer SHALL be the same whether or not the git configuration turns that recursion on (`submodule.recurse`). A file of a submodule is named by the submodule's path followed by the file's path, and the two exclusions (under the spec directory, ending in `.md`) apply to that name. A submodule whose own path is under the spec directory SHALL NOT be searched and SHALL NOT count as one that could not be searched: none of its files could count. Nor SHALL a submodule be searched, or count as one that could not be searched, when its directory, after symbolic links are resolved, is the spec directory of the main repository or lies under it, whatever its path is named: a symbolic link, or another spelling of the name on a volume that does not distinguish letter case, can lead into the spec directory from a path that is not under it by name. This is decided after conditions 1 and 2 of the paragraph "Which submodules can be searched" below, and in the way of condition 2: the spec directory is one of the directories passed before the top directory is met, and directories are compared, not names. A spec directory that cannot be examined has nothing under it.
 
@@ -367,6 +367,16 @@ What is reported. When the marker is not found and every submodule was searched,
 | only in a repository placed inside the git directory of the main repository, reached through a symbolic link in the working tree that is part of a recorded submodule path; the link's target names the top directory in another letter case, on a volume that does not distinguish letter case | that one | `error`, naming the path as one that leaves the repository; git is not run in that directory |
 | only in a tracked file of a submodule whose recorded path names the spec directory in another letter case, so that its directory lies under `openspec/`, on a volume that does not distinguish letter case | one, checked out | `missing`; git is not run in that directory |
 | only in a tracked file of a submodule that is checked out under `openspec/` and reached through a symbolic link in the working tree that is part of its recorded path | that one | `missing`; git is not run in that directory |
+
+
+<!-- @trace
+source: idd-754-links-spectra-scenario
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/scripts/spec-change.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/spec-stage/test.sh
+-->
 
 ---
 ### Requirement: A fix after a verify round goes through the same wrapper
@@ -962,4 +972,44 @@ code:
   - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/spec-wrapper-contract/test.sh
+-->
+
+---
+### Requirement: The link check reads Spectra's own test markers
+
+`spec-change.py links` SHALL accept the marker that Spectra's own `spectra-apply` asks for, next to `spec-example: <capability> / <Example title>`, and SHALL report a check as lacking only when neither is found:
+
+- For an Example, `spectra-scenario: <capability> / <Scenario title> / <Example title>`. The last part is compared with the Example title; the middle part is not compared, because an Example title is unique in its capability.
+- For a requirement with no Example and no `No executable check:` line with a reason, `spectra-scenario: <capability> / <Scenario title>` for at least one of the requirement's own `#### Scenario:` headings outside code fences. A requirement with an Example SHALL NOT be settled by a marker that names a Scenario only.
+
+What may follow the last part on its line, which files count, and how submodules are searched are the same for both markers. When no marker is found and a submodule could not be searched, the answer is `error`, for a requirement without an Example as for an Example.
+
+#### Scenario: a repository that marks its tests the way Spectra asks
+
+- **WHEN** every added Example has a test marked `spectra-scenario: <capability> / <Scenario> / <Example>` and none is marked `spec-example:`
+- **THEN** `links` prints `ok`
+
+##### Example: markers in Spectra's own form
+
+| added requirement | marker in a test file | `status` |
+| --- | --- | --- |
+| Example `one` under Scenario `first` | `spectra-scenario: cap / first / one` | `ok` |
+| the same | `spec-example: cap / one` | `ok` |
+| the same | `spectra-scenario: cap / first` | `missing` |
+| the same | `spectra-scenario: cap / first / one more` | `missing` |
+| the same | `spectra-scenario: other / first / one` | `missing` |
+| the same | `spectra-scenario: cap / first / one` followed by a comment closer | `ok` |
+| no Example, Scenarios `first` and `second` | `spectra-scenario: cap / second` | `ok` |
+| the same | none | `missing` |
+| the same | `spectra-scenario: cap / first thing` | `missing` |
+| no Example and no Scenario | `spectra-scenario: cap / first` | `missing` |
+| Examples `one` and `two` | one in each form | `ok` |
+
+<!-- @trace
+source: idd-754-links-spectra-scenario
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/scripts/spec-change.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/spec-stage/test.sh
 -->
