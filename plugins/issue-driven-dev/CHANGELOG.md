@@ -460,6 +460,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The link check reports a test whose Example is gone (#760).** When the reviewed range takes an Example out of a spec and a
+  test still carries its marker, `links` lists it under `missing`, with the file. Before, a delta that lost an Example by
+  mistake passed everything. Change `idd-760-lost-examples`.
+
 - **Work that starts in the first commit of a repository can be checked (#563).** For a repository in local mode (`spec_archive`)
   `link-base` answered `error` when the oldest commit naming the issue was the root commit. It gives git's empty tree now, and
   `links --base` takes it, so the specs of the root commit are checked too. Change `idd-563-root-commit-base`.

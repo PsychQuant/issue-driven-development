@@ -128,4 +128,22 @@ done
 repo; spec openspec "$A1"; commit; run python3 "$SC" links --cwd "$R" --base "$(git -C "$R" rev-parse 'HEAD^{tree}')"
 assert_eq "any other tree is no base" "error|2" "$(f .status)|$RC"
 
+echo "spec-change-answers: a marker whose Example is gone (#760)"
+# spec-example: spec-on-every-issue / markers whose Example the range removed
+gone() { # label, spec at the base, marker line, spec at the head, want
+  repo; spec openspec "$2"; marker "$3"; commit; B=$(git -C "$R" rev-parse HEAD)
+  spec openspec "$4"; commit; links; assert_eq "$1 → $5" "$5" "$(f .status)"
+}
+A2="$A1"'\n##### Example: two\n\ntext\n'
+gone "an Example was lost, its test is still there" "$A2" '# spec-example: cap / one\n# spec-example: cap / two' "$A1" missing
+assert_eq "… names the Example and the requirement it stood under" "two|Alpha|1" "$(f '.missing[0].example')|$(f '.missing[0].requirement')|$RC"
+assert_grep "… and the file" "tests/t.sh" "$(f '.missing[0].why')"
+gone "the same, marked in Spectra's form" "$A2" '# spec-example: cap / one\n# spectra-scenario: cap / first / two' "$A1" missing
+gone "the test went with the Example" "$A2" '# spec-example: cap / one' "$A1" ok
+gone "a longer title is another Example" "$A2" '# spec-example: cap / one\n# spec-example: cap / two more' "$A1" ok
+gone "the Example moved to another requirement" "$A2" '# spec-example: cap / one\n# spec-example: cap / two' "$A1"'\n### Requirement: Beta\n\nIt SHALL.\n\n##### Example: two\n\ntext\n' ok
+gone "the whole requirement was removed, its test not" "$A1"'\n### Requirement: Beta\n\nIt SHALL.\n\n##### Example: two\n\ntext\n' '# spec-example: cap / one\n# spec-example: cap / two' "$A1" missing
+repo; spec openspec "$A2"; marker '# spec-example: cap / one'; mkdir -p "$R/openspec/changes/x"; echo 'spec-example: cap / two' > "$R/openspec/changes/x/tasks.txt"; commit; B=$(git -C "$R" rev-parse HEAD); spec openspec "$A1"; commit
+links; assert_eq "the marker is only quoted below the spec directory → ok" ok "$(f .status)"
+
 print_summary "spec-change-answers"

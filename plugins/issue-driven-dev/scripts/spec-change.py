@@ -19,6 +19,8 @@ file) and exits with a fixed code. A usage error prints to stderr and exits 64.
       A test is tied to an Example by `spec-example: <capability> / <Example>` or by Spectra's own
       `spectra-scenario: <capability> / <Scenario> / <Example>`; a requirement without an Example also by
       `spectra-scenario: <capability> / <Scenario>` for one of its Scenarios (#754).
+      An Example that is in a capability's spec at --base and not at --head, while a file that counts still
+      carries its marker, is listed too (#760).
       --file <comment>: the issue's Implementation Complete. When it declares no change (no behaviour change,
       third-party clone, declined, or a comment from before the rule) and neither revision holds a spec, there is
       nothing to link: ok, with the form as the reason (#660). Otherwise a head without any spec is an error.
@@ -920,6 +922,17 @@ def cmd_links(argv):
                     elif not has_marker(top, head, example_markers(cap, under[title], title), sd, cache, f"the Example '{cap} / {title}'"):
                         missing.append({"capability": cap, "requirement": name, "example": title,
                                         "why": f"no tracked file outside {sd}/ (and not .md) carries its marker"})
+            # #760: an Example that the range took out of the capability while a test still carries its marker: a delta cut
+            # short loses one that way, and everything else stays green.
+            for name, (_, plain) in old.items():
+                under = scenario_of_examples(plain)
+                for title in examples(plain):
+                    if title and title not in titles:
+                        left, _ = marker_files(top, head, example_markers(cap, under[title], title), sd, cache)
+                        if left:
+                            missing.append({"capability": cap, "requirement": name, "example": title,
+                                            "why": f"the Example is no longer in the spec, but {left[0]} still carries its "
+                                                   "marker: put the Example back, or take the test or its marker away"})
         if missing:
             return emit({"status": "missing", "missing": missing, "reason": f"{len(missing)} item(s) without a check"}, 1)
         return emit({"status": "ok", "missing": [], "reason": ""}, 0)
