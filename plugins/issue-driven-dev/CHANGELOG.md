@@ -395,6 +395,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`/idd-edit --body-file` reads a file in your own macOS temporary directory whatever `TMPDIR` is (#801).** The
+  path check refused `/var/folders/…/T` when the helper ran with `TMPDIR` set elsewhere, for example outside a
+  sandbox the file was written in. Other paths under `/var` and `/etc` are refused as before, and the message now
+  names the directories that are accepted.
 - **Three cases the checks of `/idd-edit --correct` missed (#800).** Turning a `<details open>` whose closing tag
   stands below the section into `<details>` (or back) is refused: the text below would start collapsed. Tags are
   read with their quoted attribute values, so `<details title="a < b">` is one tag and the `<s>` in

@@ -1045,4 +1045,28 @@ assert_exit "the folded one stays folded, the other stays visible → accepted" 
 run_helper m-two2 check-correction "$WORK/m-two.md" "## A" "$WORK/m-two-both.md"
 assert_exit "both folded → exit 6" 6 "$RC"
 
+# ── N. the body file and TMPDIR (#801) ─────────────────────────────────────
+# spec-example: in-place-correction / where a body file may be
+echo "N. the body file and TMPDIR (#801)"
+OWN_TMP="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)" || OWN_TMP=""
+read_body() { run_helper n1 parse-args comment:1 --correct --scope whole-comment --body-file "$1" --reason r; }
+if [ -n "$OWN_TMP" ] && [ -d "$OWN_TMP" ]; then
+  OWN_FILE="$(mktemp "${OWN_TMP%/}/idd-edit-own-XXXXXX")" || exit 1; printf 'x\n' >"$OWN_FILE"
+  TMPDIR=/tmp read_body "$OWN_FILE"
+  assert_exit "a body file in the user's temporary directory is read while TMPDIR is elsewhere" 0 "$RC"
+  rm -f "$OWN_FILE"
+  OTHER="$(dirname "${OWN_TMP%/}")/C/idd-no-such-file"
+  TMPDIR=/tmp read_body "$OTHER"
+  assert_exit "a path beside it, under the same /var/folders, is refused" 5 "$RC"
+  assert_output_grep "...as a system path" "refuses sensitive system path" "$WORK/n1.err"
+  assert_output_grep "...and the message names the directory to use" "$(cd "$OWN_TMP" && pwd -P)" "$WORK/n1.err"
+else
+  echo "SKIP: this system gives the account no temporary directory of its own" >&2
+fi
+TMPDIR=/tmp read_body /etc/hosts
+assert_exit "/etc is refused" 5 "$RC"
+TMPDIR=/tmp read_body /var/log/idd-no-such-file
+assert_exit "another path under /var is refused" 5 "$RC"
+assert_output_grep "...and the message says a temporary directory is accepted" "your own temporary directory is accepted" "$WORK/n1.err"
+
 print_summary "in-place-correction"

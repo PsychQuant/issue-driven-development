@@ -267,6 +267,20 @@ def _gh_config_dirs():
     return [form(d) for d in dirs if d for form in (os.path.abspath, os.path.realpath)]
 
 
+def _user_tmp_roots():
+    """The user's own temporary directories: the one of this process (TMPDIR),
+    and on macOS the one the system gives the account (/var/folders/<..>/T),
+    whatever TMPDIR is. A caller in another environment, outside a sandbox for
+    one, writes its body file in the second (#801)."""
+    roots = [tempfile.gettempdir()]
+    if sys.platform == "darwin":
+        try:
+            roots.append(os.confstr(65537) or "")   # _CS_DARWIN_USER_TEMP_DIR, which Python does not name
+        except (OSError, ValueError):
+            pass
+    return [os.path.realpath(r) for r in roots if r]
+
+
 def validate_body_file_path(raw_path):
     """Refuse sensitive system/credential paths for --body-file.
 
@@ -296,17 +310,15 @@ def validate_body_file_path(raw_path):
     # idd-edit working copy unreadable to `archive` on macOS (verify #351
     # round 4). Only a directory strictly below it counts, and only when the
     # temp root is not itself one of the refused roots.
-    tmp_root = os.path.realpath(tempfile.gettempdir())
-    in_user_tmp = (
-        tmp_root not in ("/",) + _REFUSED_SYSTEM_PREFIXES
-        and canonical != tmp_root
-        and _path_is_under(canonical, tmp_root)
-    )
+    tmp_roots = [r for r in _user_tmp_roots() if r not in ("/",) + _REFUSED_SYSTEM_PREFIXES]
+    in_user_tmp = any(canonical != r and _path_is_under(canonical, r) for r in tmp_roots)
 
     # Refuse sensitive absolute system paths (component-aware prefix match).
     for prefix in () if in_user_tmp else _REFUSED_SYSTEM_PREFIXES:
         if _under_folded(canonical, prefix):
             err(f"ERROR: --body-file refuses sensitive system path: {raw_path}")
+            if tmp_roots:
+                err("       A file in your own temporary directory is accepted: " + ", ".join(dict.fromkeys(tmp_roots)))
             err(
                 "       Use IDD_EDIT_HELPER_ALLOW_UNSAFE_BODY_FILE=1 to "
                 "override (audit your reason)."
