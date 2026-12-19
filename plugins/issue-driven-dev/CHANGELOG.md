@@ -395,6 +395,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Issue bodies with backslashes survive zsh (#802).** The `echo` of zsh reads backslash sequences in its argument:
+  `\nu` becomes a line break and everything after `\cdot` is dropped. `idd-all-chain` (the proceed-anyway audit)
+  and `idd-clarify --status` passed the body through it and wrote the result back. Both compose the new body with
+  the new `scripts/issue-body.py`, which changes one place and keeps every other byte. `idd-clarify` also no
+  longer mixes gh's stderr into the body it read. Every other `echo "$VAR" |` in the skills, references and rules
+  is now `printf`, and a suite keeps it so.
 - **`idd-update` no longer deletes an audit block that stands below `## Current Status` (#791).** `/idd-clarify`
   and `idd-issue` Step 4.7 append their block to the end of the body. On an issue that already had a Current
   Status the block stood below it, and the next update cut it away with the old status: the `### Clarity Surface`

@@ -1350,7 +1350,7 @@ Skill(skill="issue-driven-dev:idd-update", args="#NNN")
 ```bash
 # tracked-only（避開 build 產物）；case-insensitive；含 localized 變體
 DOC_FILES=$(git -C "$CWD" ls-files | grep -iE '(^|/)(readme[^/]*\.(md|markdown)|claude\.md)$')
-echo "→ doc-sync sweep: $(echo "$DOC_FILES" | grep -c .) file(s) enumerated"
+echo "→ doc-sync sweep: $(printf '%s\n' "$DOC_FILES" | grep -c .) file(s) enumerated"
 ```
 
 #### 6.3.2 Per-file staleness 語意判定（AI）

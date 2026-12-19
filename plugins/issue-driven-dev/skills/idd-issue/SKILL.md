@@ -204,9 +204,9 @@ ORIGIN=$(git remote get-url origin 2>/dev/null | sed -E 's#(\.git)?$##; s#.*[:/]
 #    viewerPermission 折進這支 gh repo view → 省掉獨立的 push-permission probe(#192)。
 #    isPrivate 同樣折進同一支 → 供 privacy-scrubbing gate 分級 (#202,零額外 round-trip)。
 REPO_JSON=$(gh repo view "$ORIGIN" --json isFork,parent,viewerPermission,isPrivate 2>/dev/null)
-IS_FORK=$(echo "$REPO_JSON" | jq -r '.isFork')
-UPSTREAM=$(echo "$REPO_JSON" | jq -r '.parent.nameWithOwner // empty')
-IS_PRIVATE=$(echo "$REPO_JSON" | jq -r '.isPrivate // false')   # privacy-scrubbing gate 分級用 (#202)
+IS_FORK=$(printf '%s\n' "$REPO_JSON" | jq -r '.isFork')
+UPSTREAM=$(printf '%s\n' "$REPO_JSON" | jq -r '.parent.nameWithOwner // empty')
+IS_PRIVATE=$(printf '%s\n' "$REPO_JSON" | jq -r '.isPrivate // false')   # privacy-scrubbing gate 分級用 (#202)
 
 # 3. third-party clone 偵測(hybrid,#192)。owner-mismatch 當 cheap pre-filter;
 #    不符才看權限。viewerPermission ∈ {WRITE,MAINTAIN,ADMIN} = 你能寫 → 視同自己的。
@@ -214,7 +214,7 @@ ORIGIN_OWNER="${ORIGIN%%/*}"
 SELF_LOGIN=$(gh api user --jq .login 2>/dev/null)
 IS_THIRD_PARTY=false
 if [ -n "$SELF_LOGIN" ] && [ "$ORIGIN_OWNER" != "$SELF_LOGIN" ]; then
-  VPERM=$(echo "$REPO_JSON" | jq -r '.viewerPermission // empty')
+  VPERM=$(printf '%s\n' "$REPO_JSON" | jq -r '.viewerPermission // empty')
   case "$VPERM" in
     WRITE|MAINTAIN|ADMIN) IS_THIRD_PARTY=false ;;   # org / collaborator 可寫 → 視同自己的
     READ|TRIAGE)          IS_THIRD_PARTY=true  ;;   # 明確唯讀 → third-party
@@ -310,8 +310,8 @@ round-trip）:
 if [ -z "${SCRUB_LEVEL:-}" ]; then
   GATE_REPO="$GITHUB_REPO"                 # Step 0.5 / 2.5 已解析的 target
   RJ=$(gh repo view "$GATE_REPO" --json viewerPermission,isPrivate 2>/dev/null)
-  VP=$(echo "$RJ" | jq -r '.viewerPermission // empty')
-  PRIV=$(echo "$RJ" | jq -r '.isPrivate // false')
+  VP=$(printf '%s\n' "$RJ" | jq -r '.viewerPermission // empty')
+  PRIV=$(printf '%s\n' "$RJ" | jq -r '.isPrivate // false')
   case "$VP" in
     WRITE|MAINTAIN|ADMIN)
       [ "$PRIV" = "true" ] && SCRUB_LEVEL="light" || SCRUB_LEVEL="warn" ;;
@@ -543,7 +543,7 @@ echo "  3) 全部存好後告訴我「ok」，skill 會接手 Step 4"
 ```bash
 sanitize_title() {
   local raw="${1}"
-  echo "$raw" \
+  printf '%s\n' "$raw" \
     | tr -cd '[:print:]\t ' \
     | tr -s '\t ' ' ' \
     | sed -E 's/^ +//; s/ +$//' \
@@ -561,8 +561,8 @@ TITLE=$(sanitize_title "$RAW_TITLE")
 若 Step 2 蒐集到的 description 含 `@xxx` token，或使用者下了 `--mention` flag：
 
 ```bash
-OWNER=$(echo "$GITHUB_REPO" | cut -d/ -f1)
-REPO=$(echo "$GITHUB_REPO" | cut -d/ -f2)
+OWNER=$(printf '%s\n' "$GITHUB_REPO" | cut -d/ -f1)
+REPO=$(printf '%s\n' "$GITHUB_REPO" | cut -d/ -f2)
 # Same scratch dir as rules/tagging-collaborators.md — this file is a gate
 # decision input, so it follows the protocol's own path convention rather than
 # keeping a divergent copy.
@@ -859,7 +859,7 @@ PARENT_BODY=$(gh issue view "$PARENT_NUM" --repo "$GITHUB_REPO" --json body --jq
   || { echo "✗ 讀不到 parent #${PARENT_NUM} 的正文（原因見上）：沒有把 #${CHILD_NUM} 加進去，parent 沒有動。#${CHILD_NUM} 已經建立，在報告寫明" >&2; exit 1; }
 
 # 2. Idempotency check:scan #N references in existing task list
-if echo "$PARENT_BODY" | grep -qE "^- \[[ x]\] #${CHILD_NUM}\b"; then
+if printf '%s\n' "$PARENT_BODY" | grep -qE "^- \[[ x]\] #${CHILD_NUM}\b"; then
   echo "→ #${CHILD_NUM} already in parent #${PARENT_NUM} task list, skip (idempotent)" >&2
 else
   # 3. 找第一個連續 task list 段落,append `- [ ] #child`(若 --blocked-by 同時 used,加註解)

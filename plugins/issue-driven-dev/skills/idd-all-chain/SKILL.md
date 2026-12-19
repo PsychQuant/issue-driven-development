@@ -212,8 +212,8 @@ READINESS_JSON=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/check-diagnosis-readiness.s
                   "$GITHUB_REPO" "${ROOT_ISSUES_SORTED[@]}")
 
 # Parse: count not_ready entries (aggregated across all roots).
-NOT_READY_COUNT=$(echo "$READINESS_JSON" | jq -r '.not_ready | length')
-NOT_READY_LIST=$(echo "$READINESS_JSON" | jq -r '.not_ready | map(tostring) | join(", #")')
+NOT_READY_COUNT=$(printf '%s\n' "$READINESS_JSON" | jq -r '.not_ready | length')
+NOT_READY_LIST=$(printf '%s\n' "$READINESS_JSON" | jq -r '.not_ready | map(tostring) | join(", #")')
 
 # Defensive: jq failure → abort (helper script already failed-fast via exit 1 to stderr,
 # but if jq parse here also fails the abort still fires).
@@ -265,26 +265,10 @@ EOF
 CURRENT_BODY=$(gh issue view "$ROOT_ISSUE" -R "$GITHUB_REPO" --json body -q .body) \
   || { echo "⚠ #$ROOT_ISSUE: proceed-anyway audit not written (the body could not be read) — list it in the Phase 4 report" >&2; exit 0; }
 
-# Insert audit BEFORE first separator if one exists, else prepend with new separator.
-# Avoids `---` accumulation caught in /idd-verify #47 P3 finding 8.
-# Use line-split shell pipeline (not `awk -v` with multi-line value, which
-# fails on macOS awk per /idd-verify re-verify finding).
-SEP_LINE=$(echo "$CURRENT_BODY" | head -50 | grep -n '^---$' | head -1 | cut -d: -f1)
-if [ -n "$SEP_LINE" ]; then
-  # Body already has a separator within first 50 lines — insert audit before it
-  BEFORE=$(echo "$CURRENT_BODY" | sed -n "1,$((SEP_LINE - 1))p")
-  AFTER=$(echo "$CURRENT_BODY" | sed -n "${SEP_LINE},\$p")
-  NEW_BODY="${BEFORE}${AUDIT_BLOCK}
-
-${AFTER}"
-else
-  # No separator — prepend audit + new separator
-  NEW_BODY="${AUDIT_BLOCK}
-
----
-
-${CURRENT_BODY}"
-fi
+# The audit goes above the first `---` of the first 50 lines, else on top with a `---` of its own. The helper keeps every
+# other byte; the pieces used to pass through `echo`, and zsh's echo reads `\nu` and `\cdot` in them (#802).
+NEW_BODY=$(printf '%s' "$CURRENT_BODY" | IDD_BLOCK="$AUDIT_BLOCK" python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-body.py" insert-audit) \
+  || { echo "⚠ #$ROOT_ISSUE: proceed-anyway audit not written (the new body could not be composed) — list it in the Phase 4 report" >&2; exit 0; }
 
 # （#427）經 gh-egress.sh 寫回；$SCRUB_LEVEL 依 rules/privacy-scrubbing.md 解析，與這一行同一次工具呼叫。
 # 被拒或失敗時 chain 照常進行（使用者已選 proceed anyway），印一行，Phase 4 的報告照它列出。
@@ -358,7 +342,7 @@ CURRENT=$(git -C "$CWD" branch --show-current)
 # Build cluster branch name — dispatch on N
 TITLE=$(gh issue view "$LOWEST_ROOT" -R "$GITHUB_REPO" --json title -q .title)
 # The second sed runs after the cut, which can land on a separator (#388).
-SLUG=$(echo "$TITLE" | tr '[:upper:]' '[:lower:]' \
+SLUG=$(printf '%s\n' "$TITLE" | tr '[:upper:]' '[:lower:]' \
     | sed -E 's/[^a-z0-9]/-/g; s/-+/-/g; s/^-//; s/-$//' \
     | cut -c1-40 \
     | sed -E 's/-+$//')
@@ -538,10 +522,10 @@ while [ ${#QUEUE[@]} -gt 0 ]; do
     NEW_SPAWN_INDICES=$(seq $PRE_LEN $((POST_LEN - 1)))
     for idx in $NEW_SPAWN_INDICES; do
       SPAWN=$(jq ".spawned[$idx]" "$MANIFEST")
-      SPAWN_NUM=$(echo "$SPAWN" | jq -r '.issue_number')
-      SAME_FILE=$(echo "$SPAWN" | jq -r '.same_file_as_root')
-      SAME_SKILL=$(echo "$SPAWN" | jq -r '.same_skill_as_root')
-      KIND=$(echo "$SPAWN" | jq -r '.spawn_kind')
+      SPAWN_NUM=$(printf '%s\n' "$SPAWN" | jq -r '.issue_number')
+      SAME_FILE=$(printf '%s\n' "$SPAWN" | jq -r '.same_file_as_root')
+      SAME_SKILL=$(printf '%s\n' "$SPAWN" | jq -r '.same_skill_as_root')
+      KIND=$(printf '%s\n' "$SPAWN" | jq -r '.spawn_kind')
       CURRENT_DEPTH="${DEPTH_MAP[$CURRENT]}"
       NEXT_DEPTH=$((CURRENT_DEPTH + 1))
 

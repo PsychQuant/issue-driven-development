@@ -133,8 +133,8 @@ GITHUB_REPO=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/find-idd-config.sh" repo --cwd
 ### Step 3: Read issue body
 
 ```bash
-BODY=$(gh issue view "$NUMBER" --repo "$GITHUB_REPO" --json body --jq '.body' 2>&1)
-[ $? -ne 0 ] && abort "Cannot read issue #$NUMBER from $GITHUB_REPO: $BODY"
+BODY=$(gh issue view "$NUMBER" --repo "$GITHUB_REPO" --json body --jq '.body') \
+  || abort "Cannot read issue #$NUMBER from $GITHUB_REPO (gh's message is above)"   # stderr 不混進正文：Step 6 會把它寫回
 ```
 
 ### Step 4: Dispatch by mode
@@ -280,57 +280,16 @@ case "$STATUS_ACTION" in
   *) abort "Invalid status action: $STATUS_ACTION (must be resolved or dismissed)" ;;
 esac
 
-# Grep `### Clarity Surface` block in body
-if ! echo "$BODY" | grep -q "^### Clarity Surface"; then
-  abort "Issue #$NUMBER has no Clarity Surface block. Run /idd-clarify #$NUMBER first to populate."
-fi
-
-# Find row N (1-indexed within block)
-# Extract block content, locate row N data line (skip header + separator)
-# NOTE (v2.74.1+, #137 verify R1 fix): naive `awk '/^### Clarity Surface/,/^### /'`
-# collapses on line 1 because start regex matches end regex (both `^### `),
-# losing all rows. Use flag-based pattern + drop GNU-only `head -n -1`.
-# The block ends at the next heading of level 1–3, not only at the next `### `
-# (#322 defect 2): `## Current Status` follows the block in most bodies, and
-# stopping only on `### ` read on through it until some later `### `.
-BLOCK=$(echo "$BODY" | awk '/^### Clarity Surface/{flag=1; print; next} flag && /^(#|##|###) /{flag=0} flag')
-# Row N is the Nth data row of the table BY POSITION — the Nth `|` line after the
-# `|---|` separator (#343). It used to be the Nth row whose Type cell began with
-# one of `terminology|ambiguity|missing-context|(none)`. The Type cell is written
-# by a model from a template with nothing normalizing it, so `**Terminology —
-# …**` or a type outside the enum made every row "out of range" and left the
-# user no way to resolve it through this skill.
-ROW_LINES=$(echo "$BLOCK" | awk -v idx="$STATUS_ROW_IDX" '
-  !sep && /^\|[ :|-]+$/ { sep = 1; next }      # the |---|---| line: data rows start after it
-  sep && /^\|/ { if (++n == idx) { print; exit } next }
-  sep { exit }                                  # first non-table line: the table is over
-')
-
-[ -z "$ROW_LINES" ] && abort "Row index $STATUS_ROW_IDX out of range. Valid indices: 1..N (run /idd-clarify #$NUMBER without --status to see current rows)"
-
-# Check transition: if current status is dismissed and new is resolved, preserve history
-CURRENT_STATUS=$(echo "$ROW_LINES" | awk -F'|' '{print $(5)}' | sed 's/^ *//; s/ *$//')
-TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-
-if [[ "$CURRENT_STATUS" =~ ^dismissed && "$STATUS_ACTION" = "resolved" ]]; then
-  # Preserve dismissal timestamp
-  OLD_TS=$(echo "$CURRENT_STATUS" | grep -oE '@ [0-9TZ:-]+' | head -1)
-  NEW_STATUS="resolved (was: dismissed $OLD_TS; reason: $STATUS_REASON)"
-elif [[ "$CURRENT_STATUS" =~ ^resolved && "$STATUS_ACTION" = "dismissed" ]]; then
-  # Reverse transition (rare) — also preserve
-  OLD_TS=$(echo "$CURRENT_STATUS" | grep -oE '@ [0-9TZ:-]+' | head -1)
-  NEW_STATUS="dismissed (was: resolved $OLD_TS; reason: $STATUS_REASON)"
-else
-  # Plain transition from surfaced
-  NEW_STATUS="$STATUS_ACTION @ $TIMESTAMP"
-  [ -n "$STATUS_REASON" ] && NEW_STATUS="$STATUS_ACTION @ $TIMESTAMP (reason: $STATUS_REASON)"
-fi
-
-# Build sed replacement for that specific row in body
-# (Implementation detail: use awk row indexing not blind sed substitution to avoid mismatching identical content)
+# 找列、換 Status 那一格、組出整份新正文都在 helper（#343、#322、#802）：其他位元組不動，不經過 echo。
+# stderr 印 `status: <新的值>`（Step 7 用）；找不到區塊結束碼 3，列號不存在結束碼 4 並列出合法的列號。
+NEW_BODY=$(printf '%s' "$BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-body.py" clarity-status \
+    --row "$STATUS_ROW_IDX" --action "$STATUS_ACTION" --reason="$STATUS_REASON") \
+  || abort "Clarity Surface row $STATUS_ROW_IDX of #$NUMBER was not updated (the reason is above); the body is unchanged"
 ```
 
 ### Step 6: PATCH body via gh-egress.sh edit
+
+`$NEW_BODY` 不跨 Bash 呼叫，所以 Step 3 的讀取、組 `$NEW_BODY` 與下面的寫回放在同一次呼叫。update mode 由 Step 5b 組好；scan mode 用 `NEW_BODY="$BODY"$'\n\n'"$CLARITY_BLOCK"`（`$CLARITY_BLOCK` 是 Step 5a 的區塊，以單引號 heredoc 設定）。正文不經過 `echo`：zsh 的 `echo` 會解讀反斜線（#802）。
 
 ```bash
 # （#427）經 gh-egress.sh 寫回；$SCRUB_LEVEL 依 rules/privacy-scrubbing.md 解析，與這一行同一次工具呼叫。

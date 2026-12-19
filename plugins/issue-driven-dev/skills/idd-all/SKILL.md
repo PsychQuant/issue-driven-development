@@ -852,7 +852,7 @@ if [ "$PATH_AXIS" = "PR" ]; then
   # The second sed runs AFTER the cut: a cut that lands on a separator leaves a
   # new trailing `-` (#388 — `idd/383-bug-type-meeting-issue-idd-all-idd-plan-`).
   # Same order as `slugify` in scripts/idd-worktree.sh.
-  SLUG=$(echo "$TITLE" | tr '[:upper:]' '[:lower:]' \
+  SLUG=$(printf '%s\n' "$TITLE" | tr '[:upper:]' '[:lower:]' \
       | sed -E 's/[^a-z0-9]/-/g; s/-+/-/g; s/^-//; s/-$//' \
       | cut -c1-40 \
       | sed -E 's/-+$//')
@@ -2466,7 +2466,7 @@ for sub_n in "${ROOT_N:-${N:-}}" "${SPAWNED_ISSUES[@]:-}"; do
   SUB_BODY=$(gh api "repos/$GITHUB_REPO/issues/$sub_n" --jq '.body // ""' 2>/dev/null) || SUB_BODY=""
   # NOTE (v2.74.1+, #137 verify R1 fix): naive `awk '/^### Clarity Surface/,/^### /'`
   # range collapses on line 1 (start regex matches end regex); use flag pattern.
-  AUTO_DEFERRED_COUNT=$(echo "$SUB_BODY" \
+  AUTO_DEFERRED_COUNT=$(printf '%s\n' "$SUB_BODY" \
     | awk '/^### Clarity Surface/{flag=1; print; next} flag && /^### /{flag=0} flag' \
     | grep -cE '\| deferred \| unattended-auto-Step-4\.6-deferred \|')
   if [ "$AUTO_DEFERRED_COUNT" -gt 0 ]; then
@@ -2474,13 +2474,13 @@ for sub_n in "${ROOT_N:-${N:-}}" "${SPAWNED_ISSUES[@]:-}"; do
   fi
   # #120 (v2.97.0+): Layer V deferred records live in Diagnosis COMMENTS (not body); $sub_n was digit-checked at the top of the loop
   SUB_COMMENTS=$(gh api "repos/$GITHUB_REPO/issues/$sub_n/comments" --paginate --jq '[.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") | .body]' 2>/dev/null | jq -s 'add // []' | jq -r 'join("\n---\n")')   # 分頁 + 只信任 repo 成員（外人留一則含 marker 的 comment 就能灌大計數）
-  LAYERV_DEFERRED_COUNT=$(echo "$SUB_COMMENTS" \
+  LAYERV_DEFERRED_COUNT=$(printf '%s\n' "$SUB_COMMENTS" \
     | grep -cE 'unattended-auto-Step-3\.4-layerV-deferred')
   if [ "$LAYERV_DEFERRED_COUNT" -gt 0 ]; then
     ACTION_ITEMS+=$'\n'"- #${sub_n}: ${LAYERV_DEFERRED_COUNT} Layer V deferred record(s) — vagueness trigger auto-proceeded under unattended mode; catch up via /idd-clarify #${sub_n}（或確認 proceed 正確後 dismiss）"
   fi
   # #392: choice-first defaults an unattended diagnose took for a decision a stakeholder should pick
-  CHOICE_DEFAULT_COUNT=$(echo "$SUB_COMMENTS" | grep -cE '^[[:space:]]*- \*\*Reason\*\*: unattended-auto-Step-4-choice-default[[:space:]]*$')
+  CHOICE_DEFAULT_COUNT=$(printf '%s\n' "$SUB_COMMENTS" | grep -cE '^[[:space:]]*- \*\*Reason\*\*: unattended-auto-Step-4-choice-default[[:space:]]*$')
   if [ "$CHOICE_DEFAULT_COUNT" -gt 0 ]; then
     ACTION_ITEMS+=$'\n'"- #${sub_n}: ${CHOICE_DEFAULT_COUNT} choice default(s) taken under unattended mode — pick the option yourself (see the Choice Default Record); once you have, tell Claude, who records it as a Decision comment, and the close stage no longer stops on it"
   fi
