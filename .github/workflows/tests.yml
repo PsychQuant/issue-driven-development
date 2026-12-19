@@ -9,6 +9,10 @@ on:
   push:
     branches: [main]
   pull_request:
+# A new commit of a pull request replaces the run of the older one; runs on main are never cancelled.
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 jobs:
   suites:
     runs-on: ubuntu-latest

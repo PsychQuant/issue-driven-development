@@ -365,7 +365,7 @@ git -C "$WORK/sp/nl" add -A; git -C "$WORK/sp/nl" commit -q -m "open c1"
 OUT=$(python3 "$SC" archived --file "$WORK/sp/ic.md" --cwd "$NL" --ref HEAD 2>/dev/null)
 assert_eq "archived on a top level ending in a newline, with a sibling without it → reads itself (pass)" pass "$(printf '%s' "$OUT" | field status)"
 # preflight, too (round 4 pre-check): 'pf ' has openspec/, its sibling 'pf' does not; a stub spectra on PATH
-mkdir -p "$WORK/stubsp"; printf '#!/bin/sh\nexit 0\n' > "$WORK/stubsp/spectra"; python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o755)' "$WORK/stubsp/spectra"
+mkdir -p "$WORK/stubsp"; printf '#!/bin/sh\necho text\n' > "$WORK/stubsp/spectra"; python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o755)' "$WORK/stubsp/spectra"
 git_fixture_init "$WORK/sp/pf " -b main; git -C "$WORK/sp/pf " commit -q --allow-empty -m base; mkdir -p "$WORK/sp/pf /openspec/specs"
 git_fixture_init "$WORK/sp/pf" -b main; git -C "$WORK/sp/pf" commit -q --allow-empty -m base
 OUT=$(PATH="$WORK/stubsp:$PATH" python3 "$SC" preflight --cwd "$WORK/sp/pf " --can-write yes 2>/dev/null)

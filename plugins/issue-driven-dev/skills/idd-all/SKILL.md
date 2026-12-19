@@ -1416,7 +1416,7 @@ idd-all 走 SDD path 時,**必須**串完三步:`spectra-discuss` → `spectra-p
 >
 > idd-all 不修改 spectra 任何檔案 — 全程用 args 傳指示(或不傳)override sub-skill 的 attended 預設。
 >
-> PATH 上只有 `spxa`、沒有 `spectra` 時，每次呼叫 `spectra-discuss`、`spectra-propose`、`spectra-apply`、`spectra-verify` 的 args 末尾都附上 [`references/spec-wrapper.md`](../../references/spec-wrapper.md) 第 1 步給的那一行（Spectra 的 skill 內文寫的是 `spectra`，#742）。
+> PATH 上只有 `spxa`、沒有 `spectra` 時，每次呼叫 `spectra-discuss`、`spectra-propose`、`spectra-apply`、`spectra-verify` 的 args 末尾都附上 [`references/spec-wrapper.md`](../../references/spec-wrapper.md) 第 1 步給的那一行（Spectra 的 skill 內文寫的是 `spectra`，#742）。session 沒有那個 skill、或這次 run 帶 `--cwd` 時，照契約第 1 步的「呼叫 Spectra 的 skill」做，不停下（#613、#513）。
 
 #### Step 3b.0: Spec preflight（#480）
 
@@ -1437,7 +1437,7 @@ PF_STATUS=""
 case "$PF" in *"
 "*) ;; *) PF_STATUS=$(printf '%s\n' "$PF" | jq -sr 'if length == 1 and (.[0] | type) == "object" and (.[0].status | type) == "string" then .[0].status else "" end' 2>/dev/null) ;; esac
 case "$PF_STATUS:$PF_RC" in
-  ready:0|third-party:0|linked-worktree:1|install-spectra:1|init-openspec:1|error:2)
+  ready:0|third-party:0|declined:0|linked-worktree:1|install-spectra:1|init-openspec:1|error:2)
     printf '%s\n' "$PF" | jq -r '"→ spec preflight: \(.status) \(.message)"' ;;
   *) echo "✗ spec preflight: status '${PF_STATUS:-unreadable}' and exit ${PF_RC:-none} do not go together, or the output is not one line of JSON; stopping" ;;
 esac
@@ -1456,9 +1456,10 @@ fi
 | `status` | 做什麼 |
 |---|---|
 | `ready` | 往下走 Step 3b.0.5 |
-| `third-party` | 不走 Phase 3b，不建立規格目錄；改走 Phase 3 的 Simple 路徑（`idd-implement`），它會自己跑 preflight 並宣告 `**Spec**: third-party clone` |
+| `third-party`、`declined` | 不走 Phase 3b，不建立規格目錄；改走 Phase 3 的 Simple 路徑（`idd-implement`），它會自己跑 preflight 並宣告 `**Spec**: third-party clone` 或 `**Spec**: declined by the repository owner` |
 | `install-spectra` 而且印了 `→ spectra install: ask`（attended） | 照契約第 1 步的安裝（「安裝 Spectra 的指令」）問一次；裝好、重跑 preflight 回 `ready` 才往下，其他結果照這張表 |
-| `linked-worktree`、其他的 `install-spectra`（含 `→ spectra install: not in an unattended run`）、`init-openspec`、`error`、exit 64、沒有輸出、不是一行 JSON、上面沒列的 status、或印了 `✗ spec preflight:`、`✗ spectra install:` | 停下，`Stopped:` 寫 preflight 的 `message`（沒有就寫印出的內容） |
+| `init-openspec` | 這個 tier 一定寫規格：照契約第 1 步的「建立規格目錄」由本 run 建好、重跑 preflight 回 `ready` 就往下，不停下（#503）；建不起來才停下 |
+| `linked-worktree`、其他的 `install-spectra`（含 `→ spectra install: not in an unattended run`）、`error`、exit 64、沒有輸出、不是一行 JSON、上面沒列的 status、或印了 `✗ spec preflight:`、`✗ spectra install:` | 停下，`Stopped:` 寫 preflight 的 `message`（沒有就寫印出的內容） |
 
 #### Step 3b.0.5: Spectra presence hard gate（#211/#210）
 
@@ -1487,6 +1488,8 @@ DIAGNOSIS="${LATEST_DIAGNOSIS:-}"
 ```
 
 #### Step 3b.2: Discuss
+
+session 沒有 `spectra-discuss`、`instructions --skill discuss` 又印不出內文時，略過 discuss：拿 Diagnosis 的 Strategy 當 Step 3b.3 的結論，不停下（#648）。
 
 Build args conditionally — **inline comment cross-references "Attended interaction permits sub-skill questions" requirement**(Task 4.4):
 
@@ -1567,7 +1570,9 @@ PROPOSE_ARGS="$PROPOSE_ARGS
 Renames (#617): to rename a requirement, write under '## RENAMED Requirements' an item '- FROM: ### Requirement: <old name>'
 and on the next line, indented by two spaces, 'TO: ### Requirement: <new name>'. Neither name is wrapped in backticks:
 with backticks the change validates, and the archive renames nothing without an error. When the same delta also
-modifies that requirement, '## MODIFIED Requirements' uses the old name."
+modifies that requirement, '## MODIFIED Requirements' uses the old name under Spectra 3.0.0 and the new name under 3.1.0.
+Shared text (#557): the archive keeps '## Purpose' and '## Requirements' only, and the old Purpose of a capability that
+exists. Put what the Examples share under '## Purpose' as a '###' section for a new capability, under the requirement otherwise."
 
 # Conditional: unattended only — see spec idd-pr-hitl-modes,
 # requirement "Attended interaction permits sub-skill questions".
@@ -1595,7 +1600,7 @@ Before anything is committed, remove the author's address that Spectra wrote int
 
 #### Step 3b.4: Apply
 
-If the change is parked, unpark it first (`spectra unpark "<change-name>"`, or `spxa unpark` when only `spxa` is on PATH, #742). Then run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" scrub-authors --cwd "$CWD"` before `spectra-apply`, as [`references/spec-wrapper.md`](../../references/spec-wrapper.md) step 4 does (#611). `spectra park` moves a change out of the working tree, so the run after propose may not have seen it. Anything other than `ok` stops the run.
+If the change is parked, unpark it first (`spectra unpark "<change-name>"`, or `spxa unpark` when only `spxa` is on PATH, #742). Then run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" scrub-authors --cwd "$CWD"` before `spectra-apply`, and `delta-check`, as [`references/spec-wrapper.md`](../../references/spec-wrapper.md) step 4 does (#611, #557). `spectra park` moves a change out of the working tree, so the run after propose may not have seen it. Anything other than `ok` stops the run.
 
 ```bash
 APPLY_ARGS="<change-name from Step 3b.3>
@@ -1676,7 +1681,7 @@ fi
 
 #### Step 3b.6: Spec close-out 與 Implementation Complete（#480）
 
-`spectra-apply` 做完之後、Phase 4 之前，照 [`references/spec-wrapper.md`](../../references/spec-wrapper.md) 第 5 步做 Spec close-out，順序固定：`spectra-verify` → `spectra archive <change> -y` → 確認封存落在 `$CWD` → `spec-change.py" scrub-authors`（#611）→ commit `chore: archive <change> (#N)` → `spec-change.py" links --base <這條 branch 與剛 fetch 的預設 branch（FETCH_HEAD）的 merge-base>`（契約第 5 步那段；程式 repo 沒有 remote、用 `spec_archive` 指到本機 branch 時，起點改由 `spec-change.py link-base` 給，#547） → `spec-change.py" archived --ref HEAD`。任何一步沒過：unattended 停下回報（`Stopped:`），attended 告訴使用者哪一步、等他決定。
+`spectra-apply` 做完之後、Phase 4 之前，照 [`references/spec-wrapper.md`](../../references/spec-wrapper.md) 第 5 步做 Spec close-out，順序固定：`spectra-verify` → `spectra archive <change> -y` → 確認封存落在 `$CWD` → `spec-change.py" archive-settle`（#557）→ `spec-change.py" scrub-authors`（#611）→ commit `chore: archive <change> (#N)` → `spec-change.py" links --base <這條 branch 與剛 fetch 的預設 branch（FETCH_HEAD）的 merge-base>`（契約第 5 步那段；程式 repo 沒有 remote、用 `spec_archive` 指到本機 branch 時，起點改由 `spec-change.py link-base` 給，#547） → `spec-change.py" archived --ref HEAD`。任何一步沒過：unattended 停下回報（`Stopped:`），attended 告訴使用者哪一步、等他決定。
 
 通過之後貼 Implementation Complete（經 `gh-egress.sh`），讓 `idd-verify` 與 `idd-close` 讀得到這張 issue 的宣告：
 

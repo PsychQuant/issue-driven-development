@@ -782,7 +782,7 @@ printf '%s\n' "$GATE" | jq -r '"→ spec archive gate: \(.status) \(.reason)"'
 
 | 結果 | 行為 |
 |---|---|
-| `pass`（含 `no behaviour change`、`third-party clone`、舊制留言） | 往下 |
+| `pass`（含 `no behaviour change`、`third-party clone`、`declined by the repository owner`、舊制留言） | 往下 |
 | `refuse` | 停下、不 close：列出還沒封存的 change，或 `**Spec**:` 行的問題。常見原因是 PR 還沒合併，或封存 commit 不在合併的範圍裡 |
 | `error` | 停下、不 close：留言、預設 branch 或設定讀不到，照原因處理後重跑。程式 repo 沒有任何 remote 而 `archive-ref` 回 `remote`（`has_remote` 為 false）時不 fetch，原因寫「this repository has no remote」：要嘛在 `spec_archive` 加這個 repo 的條目，要嘛加 remote。`archive-ref:` 開頭的原因說的是 `spec-change.py archive-ref` 為什麼這樣回答：設定的問題（例如設了本機模式的 repo 有 remote、branch 不存在、同一個路徑有兩個條目）就改設定或移除那一條；程式 repo 讀不到（不是 git repo）就在正確的目錄重跑 |
 | 沒有輸出、不是 JSON、或上面沒列的 status | 停下、不 close，回報印出的內容 |
