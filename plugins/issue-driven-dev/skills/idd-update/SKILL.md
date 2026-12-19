@@ -179,10 +179,11 @@ authoritative_source = first_exists([
    - 移除的需求
    - 調整的做法
 
-3. **Blocking**：當前的阻塞項
-   - verify 未通過的 findings
+3. **Blocking**：下一步動不了的原因，而且在程式之外。只有這兩種（封閉列舉，不得類推）：
    - 等待使用者確認的問題
-   - 依賴其他 issue
+   - 依賴其他 issue、上游的修正或外部條件
+
+   verify 沒通過的 findings **不寫在這裡**，寫進 `### Open verify findings`：actionability gate 把 `### Blocking` 當成外部阻擋，寫進來的話要修它們的下一輪 `/idd-implement` 會被擋下（#445）。close 之前才需要的條件（例如要在實機上看一次）也寫在那裡，句尾註明「close 之前」。只有報告 Action 是 `Needs decision` 的列兩邊都寫：它等使用者決定。
 
 4. **Related Commits**：引用此 issue 的 commits
 
@@ -209,6 +210,9 @@ git log --oneline --grep="#$NUMBER" | head -10
 
 ### Blocking
 - {blocker 1, or "(none)"}
+
+{### Open verify findings —— **僅在**最新一輪 verify 沒通過時出現，一列一項（報告的列號、嚴重度、一句話，附報告連結）；
+ phase 離開 needs-fix 就整節拿掉。見 Step 3 第 3 點。}
 
 {### Tasks —— **僅在**給了 --tasks-file 或 body 已有此小節時出現；否則整節省略。
  見下方「### Tasks 小節」。**不得**照本模板無條件輸出——那會製造一個假的

@@ -485,6 +485,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A failed verify no longer blocks its own fix round (#445).** `idd-update` wrote the findings into `### Blocking`,
+  which the actionability gate reads as an outside blocker. They go into `### Open verify findings`. Change
+  `idd-445-findings-are-no-blocker`.
 - **A stopped run removes only its own record (#634).** `close-stage.py reset --run-id` leaves the run state of another
   `/idd-all` on the same issue alone. Change `idd-634-reset-own-record`.
 - **The review rules reach the reviewers in their prompt, not inside the data (#798).** They followed the fenced spec

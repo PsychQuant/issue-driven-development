@@ -1437,4 +1437,23 @@ assert_output_grep "idd-diagnose: the ### Type line never starts with a rejected
 assert_output_grep "idd-diagnose: two or more IDD type labels count as none (r6 #21)" '**兩個以上**（例如維護者在既有的 `bug` 上又加了 `meeting`）視同沒有 type label' "$ID_"
 assert_output_grep "idd-diagnose: a failed lookup gets its own sentence (r6 #4)" '本文宣告 meeting，但查不到 issue 作者的 association' "$ID_"
 
+# ── #445: a verify round that failed does not hold the next fix round ────────
+# spec-example: actionability-gate / what idd-update writes after a verify that failed
+UPDATE="$HERE/../../../skills/idd-update/SKILL.md"
+BODY_445='## Current Status
+
+**Phase**: needs-fix
+
+### Blocking
+- (none)
+
+### Open verify findings
+- row 1, HIGH: breaks on a space'
+assert_eq "#445: the findings in a section of their own are no blocker" "" "$(idd_blocking_section "$BODY_445")"
+assert_eq "#445: … and a real one beside them is" "- waits for #12" "$(idd_blocking_section "$(printf '%s' "$BODY_445" | sed 's/^- (none)$/- waits for #12/')")"
+S445="$(sed -n '/^3\. \*\*Blocking\*\*/,/^4\. /p' "$UPDATE")"
+assert_grep "#445: idd-update sends the findings to that section" "### Open verify findings" "$S445"
+assert_grep "#445: … and not to Blocking" "**不寫在這裡**" "$S445"
+refute_grep "#445: the old instruction is gone" "   - verify 未通過的 findings" "$S445"
+
 print_summary "actionability-gate"
