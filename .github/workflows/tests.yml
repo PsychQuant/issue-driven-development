@@ -56,7 +56,7 @@ jobs:
           bash --version | head -1
           bash -c '[ "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}" = 3.2 ]' || { echo "the bash on PATH is not 3.2"; exit 1; }
           rc=0
-          for s in actionability-gate spec-wrapper-contract gate-live-path close-stage rest-queue bundle-epic-create; do
+          for s in actionability-gate spec-wrapper-contract gate-live-path close-stage rest-queue bundle-epic-create reply-calibrate-header; do
             echo "::group::$s"
             bash "plugins/issue-driven-dev/scripts/tests/$s/test.sh" || { echo "::error::$s failed under bash 3.2"; rc=1; }
             echo "::endgroup::"

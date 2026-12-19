@@ -52,11 +52,15 @@ run_from() {
   ( cd "$dir" && PATH="$W/bin:$PATH" IDD_CALLER=idd-diagnose bash "$HELPER" "$@" ) > "$W/out" 2>&1; RC=$?
 }
 ATT=".claude/.idd/attachments/issue-7"
+# An issue without attachments gets no manifest of its own (#404); one that is there is brought up to date, and that
+# shows where the helper writes.
+old_manifest() { mkdir -p "$1/$ATT"; printf '{"issue":7,"files":[{"filename":"a","url":"u"}]}\n' > "$1/$ATT/_manifest.json"; }
+files_in() { jq -c .files "$1/$ATT/_manifest.json" 2>/dev/null; }
 
 # ── download: asks the target's repo, writes in the target ───────────────────
-run_from "$W/session" download 7 --cwd "$W/target"
+old_manifest "$W/target"; run_from "$W/session" download 7 --cwd "$W/target"
 assert_eq "download --cwd: exit 0" 0 "$RC"
-assert_file_exists "download --cwd: manifest written in the target clone" "$W/target/$ATT/_manifest.json"
+assert_eq "download --cwd: the manifest of the target clone is written" "[]" "$(files_in "$W/target")"
 assert_file_absent "download --cwd: nothing written in the session directory" "$W/session/.claude/.idd/attachments"
 assert_output_grep "download --cwd: the issue is asked of the target's repo" 'api repos/octo/target/issues/7' "$GH_LOG"
 refute_output_grep "download --cwd: the session's repo is never asked" 'wrong/repo' "$GH_LOG"
@@ -66,8 +70,8 @@ assert_eq "download --cwd: gh runs in the target clone" "$W/target" "$(cut -f1 "
 run_from "$W/session" download 7 --cwd "$W/target" --repo octo/explicit
 assert_output_grep "download --cwd --repo: the explicit repo is asked" 'api repos/octo/explicit/issues/7' "$GH_LOG"
 refute_output_grep "download --cwd --repo: not the configured one"     'octo/target'          "$GH_LOG"
-run_from "$W/session" download 7 --repo octo/explicit --cwd "$W/target"
-assert_file_exists "flag order does not matter" "$W/target/$ATT/_manifest.json"
+old_manifest "$W/target"; run_from "$W/session" download 7 --repo octo/explicit --cwd "$W/target"
+assert_eq "flag order does not matter" "[]" "$(files_in "$W/target")"
 assert_file_absent "flag order: still nothing in the session directory" "$W/session/.claude/.idd/attachments"
 
 # what the fix removes: the same call without --cwd works on the session's repo

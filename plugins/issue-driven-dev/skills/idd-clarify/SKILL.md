@@ -83,6 +83,8 @@ TaskCreate(name="report_and_stop", description="Step 7: echo summary(N rows surf
 
 ```bash
 # >>> arg-parse
+# #656, #437: the block stops by itself; it does not rely on an abort defined somewhere else
+abort() { printf 'ABORT: %s\n' "$*" >&2; exit 64; }
 NUMBER=""           # 必要,gh issue number
 STATUS_ACTION=""    # "" | "resolved" | "dismissed"
 STATUS_ROW_IDX=""
@@ -121,6 +123,8 @@ done
 Per [config-protocol](../../references/config-protocol.md):
 
 ```bash
+# #656, #437: the block stops by itself; it does not rely on an abort defined somewhere else
+abort() { printf 'ABORT: %s\n' "$*" >&2; exit 1; }
 CWD="${CWD_FLAG:-$PWD}"
 [ -d "$CWD" ] || abort "--cwd path '$CWD' does not exist"
 git -C "$CWD" rev-parse --git-dir > /dev/null 2>&1 || abort "$CWD is not a git repo"
@@ -133,6 +137,8 @@ GITHUB_REPO=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/find-idd-config.sh" repo --cwd
 ### Step 3: Read issue body
 
 ```bash
+# #656, #437: the block stops by itself; it does not rely on an abort defined somewhere else
+abort() { printf 'ABORT: %s\n' "$*" >&2; exit 1; }
 BODY=$(gh issue view "$NUMBER" --repo "$GITHUB_REPO" --json body --jq '.body' 2>&1)
 [ $? -ne 0 ] && abort "Cannot read issue #$NUMBER from $GITHUB_REPO: $BODY"
 ```
@@ -179,6 +185,8 @@ fi
 **Library load**:每次 invocation **fresh read**,no cache(per spec `openspec/specs/idd-clarify/spec.md` scenario):
 
 ```bash
+# #656, #437: the block stops by itself; it does not rely on an abort defined somewhere else
+abort() { printf 'ABORT: %s\n' "$*" >&2; exit 1; }
 LIBRARY_FILE="${CLAUDE_PLUGIN_ROOT}/references/terminology-canonical.md"
 [ -f "$LIBRARY_FILE" ] || abort "Terminology library missing: $LIBRARY_FILE"
 LIBRARY_CONTENT=$(cat "$LIBRARY_FILE")
@@ -271,6 +279,8 @@ Attended-mode schema unchanged (4-column, no Reason). `/idd-diagnose` Step 0.5 g
 ### Step 5b: Update mode — row status mutation
 
 ```bash
+# #656, #437: the block stops by itself; it does not rely on an abort defined somewhere else
+abort() { printf 'ABORT: %s\n' "$*" >&2; exit 1; }
 # Validate row index
 [[ ! "$STATUS_ROW_IDX" =~ ^[0-9]+$ ]] && abort "Invalid row index: $STATUS_ROW_IDX"
 
@@ -333,6 +343,8 @@ fi
 ### Step 6: PATCH body via gh-egress.sh edit
 
 ```bash
+# #656, #437: the block stops by itself; it does not rely on an abort defined somewhere else
+abort() { printf 'ABORT: %s\n' "$*" >&2; exit 1; }
 # （#427）經 gh-egress.sh 寫回；$SCRUB_LEVEL 依 rules/privacy-scrubbing.md 解析，與這一行同一次工具呼叫。
 # 後面不接管線：管線的結束碼是最後一個指令的，wrapper 的拒絕會被當成成功。
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$NUMBER" --repo "$GITHUB_REPO" --body "$NEW_BODY" --scrub-attested "$SCRUB_LEVEL" \

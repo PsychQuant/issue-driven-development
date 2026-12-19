@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`/idd-all` brings the branch up to the default branch before each verify round (#619).** When another pull
+  request landed during the run, the close stage stopped after verify because the branch was behind, and a whole
+  round ran again on the same change. `scripts/catch-up.sh` merges the default branch first (no rebase, no force
+  push), the CI gate runs on the result, and the round reviews the tree that will be merged. A conflict is taken
+  back and reported, and the run goes on. Change `idd-619-catch-up`.
 - **IDD makes the spec directory itself (#503).** When an issue needs a spec and the repository has no spec
   directory, the run no longer stops to have a person run `spectra init`. `spec-change.py init` runs `spectra init
   --tools claude` and commits what it made on the branch of the issue, so it is reviewed and merged with the pull
@@ -455,6 +460,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A meeting in `/idd-all-chain` is no longer a verify FAIL (#384).** A meeting stops at `diagnosed` on purpose; the
+  chain read that as a failure and dropped every issue queued under the same root. `scripts/run-route.sh` says what
+  a run did, from its commits first and the trusted Diagnosis second; a meeting is listed with its next step, the
+  rest of its root goes on, the cluster pull request does not name it, and a chain without a commit opens no pull
+  request. The Action items of `/idd-all` use the same answer, so code whose Diagnosis later says meeting is not
+  reported as a meeting that stopped. The chain's maps now read back under zsh what they wrote. Change
+  `idd-384-meeting-in-a-chain`.
+- **Changing the branch no longer writes over files git ignores (#587).** git takes an ignored file as expendable: a
+  checkout or a fast-forward that brings the same path replaces it without a word. Every `git checkout` and
+  `git merge` the skills run or tell a person to run now carries `--no-overwrite-ignore` and stops with the names of
+  the files; `git pull` and `gh pr checkout`, which cannot, are gone from the flows (`idd-verify --pr` fetches the
+  head and checks it out detached). When `/idd-all` degrades to direct-commit and cannot return to the default
+  branch it stops, where it used to commit on the branch it had made. `checkout-keeps-ignored` checks every command.
+  Change `idd-587-ignored-files`.
+- **`/idd-all` goes on when the name of its branch is taken (#391).** Where `idd/<N>-<slug>` existed and there was
+  nothing to continue, the branch setup held only a comment that told the agent to ask, and an unattended run has
+  nobody to answer. `scripts/take-branch.sh` now decides: an empty branch is used again from the newest default
+  branch, one with unmerged commits is gone on with, and the leftover of a merged pull request is left alone and
+  `-2` is made. It stops only where commits or a file could be lost. Change `idd-391-name-taken`.
+- **`/idd-all` learns in Phase 0 that its spec preflight would stop it (#646, #501).** The answer came from
+  `idd-implement`, after the Diagnosis was posted and a branch made. `scripts/spec-preflight-early.sh` asks the same
+  preflight once the path is known and before anything is made; it stops only on an answer that is certain to stop
+  code work later, and lets a meeting go on. A batch and `/idd-all-chain` ask once; rest mode asks for each issue. `idd-ci-gate.sh` now
+  says how to repair a `local.json` that git tracks, and in which order, so that the command is not lost. Change
+  `idd-646-spec-preflight-early`.
+- **`/idd-all` is no longer stopped by its own marker in a repository without an ignore rule (#404, #564).** The
+  unattended marker and the run state live in `.claude/.idd/state/`; where the repository did not ignore that folder,
+  the clean-tree check of PR mode refused them as uncommitted changes and rest mode did not start. The first write
+  now adds the rule to the clone's own `info/exclude`. A marker that cannot be written (a read-only `.claude/`) is
+  reported and the run goes on. `process-attachments.sh download` writes no empty manifest for an issue without
+  attachments, so none ends up in the pull request. Change `idd-404-run-state-ignored`.
+- **A PR-mode `/idd-all` no longer switches the branch of a folder another session works in (#842).** It made and
+  checked out `idd/<N>-…` before `idd-implement` asked for the tree lock. It now asks first (`scripts/claim-tree.sh`);
+  when another live session holds the folder, every phase runs in the standalone clone of the issue, and neither the
+  branch nor the unattended marker of the shared folder is touched. The run prints `→ Working in:`. It stops, before
+  anything is written, only when another session already works on the same issue or no clone can be made. That clone
+  and the directories of rest mode now hold their submodules, so a repository that needs one builds there; a
+  submodule that cannot be fetched is reported and no folder is handed out. A folder an earlier run of the same
+  issue left on its `idd/<N>-…` branch no longer stops the next run. Changes `idd-842-folder-before-branch`,
+  `idd-842-branch-of-the-issue`, `idd-842-standing-requirements`.
+- **A session is no longer told that its own tree lock is held by another one (#680).** The lock was named after
+  `$PPID`, which is Claude Code when a block runs directly in the Bash tool and the wrapping shell when the same
+  block runs through `bash <<EOF` or from a script file; the second call then moved the session into a clone of its
+  own. `idd-tree-lock.sh` has a `--session-of <pid>` form, used by `idd-implement` and `idd-close`, that names the
+  session by `CLAUDE_CODE_SESSION_ID` and the process by `CLAUDE_PID` when Claude Code sets them. Change
+  `idd-680-session-identity`.
+- **The stops of `/idd-clarify` and of `idd-issue`'s plugin check stop (#437).** Six blocks of `idd-clarify`, the
+  block of `idd-issue` that checks the plugin of a `.docx`, Telegram, Mail or Notes source, and the block of
+  `references/cross-repo-cwd.md` called a function nobody defined: the shell printed "command not found" and went
+  on, with an empty issue number or without the plugin. Each block now defines it, as `idd-all`'s have since #656.
+  `skill-abort-defined` reads every skill and every reference. The block of `idd-comment` that prints
+  `→ calibrate header` is valid in bash 3.2, and CI runs its suite there. Change `idd-437-abort-defined`.
 - **Optional flags reach the scripts as two words in zsh as well (#503).** `${X:+--flag "$X"}` is one word there, so the
   push gate of `/idd-all`, the label filter of `/idd-list` and a check of `/idd-close` got a flag they do not know.
 

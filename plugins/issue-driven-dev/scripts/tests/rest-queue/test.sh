@@ -905,6 +905,27 @@ assert_grep "unfinished directory (another clone without the mark): and its reas
 python3 "$HERE/treecheck.py" whole "$D" > "$S/other-after.txt"
 require "unfinished directory (another clone without the mark): that clone is as it was" cmp -s "$S/other-before.txt" "$S/other-after.txt"
 
+# ── block: the-submodules-of-a-directory ──
+# spec-example: idd-all-rest / the directory of an issue holds its submodules
+new submodules 5 9
+git_fixture_init "$S/sub.git" --bare -b main; git_fixture_init "$S/subw" -b main; printf 's\n' > "$S/subw/s.txt"
+git -C "$S/subw" add s.txt; git -C "$S/subw" commit -q -m s; git -C "$S/subw" push -q "$S/sub.git" main
+git clone -q "$T.origin.git" "$S/other" 2> /dev/null
+git -C "$S/other" -c protocol.file.allow=always submodule add -q "$S/sub.git" lib/sub > /dev/null 2>&1
+git -C "$S/other" commit -q -m "a submodule"; git -C "$S/other" push -q origin main 2> /dev/null
+git config --file "$S/allow" protocol.file.allow always
+run start --path PR --review no > /dev/null 2>&1
+mv "$S/sub.git" "$S/sub.gone"
+GIT_CONFIG_GLOBAL="$S/allow" run next > "$S/out" 2> "$S/err"; rc=$?
+assert_eq "a submodule that cannot be fetched: next exits 3 and hands out nothing" "3|" "$rc|$(cat "$S/out")"
+assert_output_grep "a submodule that cannot be fetched: its reason says so" "could not check out the submodules in the directory of #5" "$S/err"
+assert_true "a submodule that cannot be fetched: nothing is at the place of the directory" '[ ! -e "$(dir_of 5)" ]'
+mv "$S/sub.gone" "$S/sub.git"
+GIT_CONFIG_GLOBAL="$S/allow" run next > "$S/out" 2> "$S/err"; rc=$?
+assert_eq "a repository with a submodule: next hands out #5" "0|5" "$rc|$(jget next < "$S/out")"
+assert_eq "a repository with a submodule: the directory holds its content, and is clean" "s|" \
+  "$(cat "$(dir_of 5)/lib/sub/s.txt" 2> /dev/null)|$(git -C "$(dir_of 5)" status --porcelain)"
+
 # ── block: a-place-taken-during-the-clone (serial) ──
 # next waits 4 s before its clone, and the test must put a folder at the place within them
 # spec-example: idd-all-rest / a clone that fails touches only its temporary folder

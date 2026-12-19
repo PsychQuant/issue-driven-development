@@ -26,6 +26,8 @@ is_unattended "$CWD" && echo un     # detector（exit 0 = unattended）
 clear_unattended "$CWD"             # cleanup
 ```
 
+`mark_unattended` 寫入之前先讓 git 忽略 `.claude/.idd/state/`（本機的 `info/exclude`，#564），所以目標 repo 不必自己有這條規則。`.claude/` 寫不進去時（例如 Bash 沙箱），標記寫在這個工作樹自己的 git 目錄（`<git dir>/idd-unattended.json`），`is_unattended` 與 `clear_unattended` 都認得它（#404）。兩個地方都寫不進去才回 1 並印一行：run 照常往下走，那一行寫進最後的 Action items。
+
 測試：`scripts/tests/unattended-state/test.sh`（9 斷言：mark/clear/env-compat/stale-TTL/corrupt）。
 
 ## Cross-plugin 對接（plugin-tools #60 detector）

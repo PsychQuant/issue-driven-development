@@ -104,7 +104,7 @@ tests:
 
 In the clone the helper SHALL set `user.name` and `user.email` to the main folder's values when it has them, SHALL add `.claude/.idd/state/`, `.claude/worktrees/`, `.claude/.idd/tree-lock*` and `.claude/.idd/local.json` to the clone's own exclude file, and SHALL write a mark in the clone's git directory that holds the issue number and the main folder. It SHALL make sure the main folder ignores `.claude/worktrees/` through the shared exclude writer, never through a tracked `.gitignore`.
 
-A second call for the same issue SHALL reuse the directory when it carries the mark of that issue and its origin is the main folder's origin, and SHALL change nothing in it other than adding the configuration below when the clone has none. A local path in the main folder's `origin` SHALL be read from the top of the main folder, as git reads it, and compared as the folder it names: a relative path and the absolute path git writes into the clone are the same origin.
+A second call for the same issue SHALL reuse the directory when it carries the mark of that issue and its origin is the main folder's origin, and SHALL change nothing in it other than checking out a submodule that has no content (requirement "The standalone clone holds its submodules") and adding the configuration below when the clone has none. A local path in the main folder's `origin` SHALL be read from the top of the main folder, as git reads it, and compared as the folder it names: a relative path and the absolute path git writes into the clone are the same origin.
 
 No message SHALL show the user name or the password that an origin URL holds, in the helper's own text or in what it passes on from git.
 
@@ -117,7 +117,7 @@ The helper SHALL copy the `ci` field of the main folder's `.claude/.idd/local.js
 
 The copy SHALL be written so that the gate accepts it: not writable by group or others, in folders that are not writable by group or others, and ignored by git in the clone. The helper SHALL print one line on stderr that begins `ci:` and says which case applied: `ci: copied`, `ci: none` (no file, or a file without a `ci` field), `ci: not copied` with the reason, or `ci: kept` (a reused clone that already has the file).
 
-Exit codes (closed list): `0` done; `2` usage (an issue number that is not a positive integer without a leading zero, a missing option, an unknown subcommand); `3` git could not do it (`<dir>` is not in a working tree, no `origin`, the clone failed); `4` the place is taken by something the helper did not make for this issue and origin, or `.claude` or `.claude/worktrees` is a symbolic link. On `3` and `4` nothing is left at the place that was not there before, and stdout is empty.
+Exit codes (closed list): `0` done; `2` usage (an issue number that is not a positive integer without a leading zero, a missing option, an unknown subcommand); `3` git could not do it (`<dir>` is not in a working tree, no `origin`, the clone or its submodules failed); `4` the place is taken by something the helper did not make for this issue and origin, or `.claude` or `.claude/worktrees` is a symbolic link. On `3` and `4` nothing is left at the place that was not there before, and stdout is empty.
 
 `scripts/idd-clone.py in-clone --cwd <dir>` SHALL exit `0` and print the main folder when the git directory of the repository that holds `<dir>` carries the mark, and SHALL exit `1` in every other case, including a directory outside any repository.
 
@@ -166,17 +166,20 @@ Exit codes (closed list): `0` done; `2` usage (an issue number that is not a pos
 
 
 <!-- @trace
-source: idd-488-fix1
-updated: 2026-12-19
+source: idd-842-standing-requirements
+updated: 2026-12-20
 code:
-  - plugins/issue-driven-dev/scripts/idd-clone.py
+  - plugins/issue-driven-dev/scripts/lib/unattended-state.sh
+  - plugins/issue-driven-dev/scripts/catch-up.sh
+  - plugins/issue-driven-dev/references/unattended-contract.md
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
   - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
-  - plugins/issue-driven-dev/scripts/close-stage.py
-  - plugins/issue-driven-dev/references/worktree-isolation.md
-  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/references/working-tree-writers.md
+  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/idd-clone/test.sh
+  - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
+  - plugins/issue-driven-dev/scripts/tests/claim-tree/test.sh
+  - plugins/issue-driven-dev/scripts/tests/unattended-state/test.sh
 -->
 
 ---
@@ -242,7 +245,7 @@ A session attempting to acquire a lock that is already present SHALL decide whet
 
 An unknown start time SHALL NOT count as a different one. A stale lock SHALL be reclaimed atomically and acquisition SHALL succeed; a live holder SHALL make acquisition report held-by-live-other. `reclaim-stale` SHALL follow the same table. A heartbeat-TTL check MAY serve only as a backup when the PID cannot be verified; a lock SHALL NOT be reclaimed merely because the holder appears idle.
 
-The recorded PID SHALL be a **persistent process that represents the holder's live session** (the harness shell, `$PPID`) — NOT the ephemeral pid of the short-lived lock helper subprocess (`$$`), which dies the instant `acquire` returns and would make every subsequent acquire reclaim the lock unconditionally (defeating isolation entirely). Acceptance fixtures SHALL exercise alive/dead holders using a **separate process whose lifetime the test controls**, not the always-alive test-runner pid, so the fixtures fail if the recorded pid is the ephemeral helper pid.
+The recorded PID SHALL be a **persistent process that represents the holder's live session** (the harness shell, `$PPID`; with `--session-of`, as the requirement "A session recognizes its own lock whatever shell asks" states) — NOT the ephemeral pid of the short-lived lock helper subprocess (`$$`), which dies the instant `acquire` returns and would make every subsequent acquire reclaim the lock unconditionally (defeating isolation entirely). Acceptance fixtures SHALL exercise alive/dead holders using a **separate process whose lifetime the test controls**, not the always-alive test-runner pid, so the fixtures fail if the recorded pid is the ephemeral helper pid.
 
 #### Scenario: dead holder's lock is reclaimed
 
@@ -278,14 +281,20 @@ The recorded PID SHALL be a **persistent process that represents the holder's li
 
 
 <!-- @trace
-source: idd-540-tree-lock-pid-reuse
-updated: 2026-12-18
+source: idd-842-standing-requirements
+updated: 2026-12-20
 code:
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/scripts/idd-tree-lock.sh
-  - plugins/issue-driven-dev/references/worktree-isolation.md
+  - plugins/issue-driven-dev/scripts/lib/unattended-state.sh
+  - plugins/issue-driven-dev/scripts/catch-up.sh
+  - plugins/issue-driven-dev/references/unattended-contract.md
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/references/working-tree-writers.md
+  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/idd-tree-lock/test.sh
+  - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
+  - plugins/issue-driven-dev/scripts/tests/claim-tree/test.sh
+  - plugins/issue-driven-dev/scripts/tests/unattended-state/test.sh
 -->
 
 ---
@@ -307,8 +316,34 @@ tests:
 
 - **WHEN** `release` runs
 - **THEN** stderr reports released, already free, or held by a different session
-- **AND** a different holder's lock is preserved, with guidance to reuse the acquire `--id` (`--pid` is not an identity selector)
+- **AND** a different holder's lock is preserved, with guidance to reuse the acquire `--id` (`--pid` is not an identity selector; what `--session-of` takes for the caller's own lock is in the requirement "A session recognizes its own lock whatever shell asks")
 - **AND** a failed removal returns exit 4 with a diagnostic rather than success
+
+##### Example: what release reports
+
+| the lock | `release --id A` | stderr | afterwards |
+| --- | --- | --- | --- |
+| held by `A` | exit 0 | `released` | gone |
+| held by `A`, asked with `--id B` | exit 0 | `held by A, not B` | there |
+| absent | exit 0 | `already free` | absent |
+| held by `A`, and it cannot be removed | exit 4 | `could not release` | there |
+
+<!-- @trace
+source: idd-842-standing-requirements
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/scripts/lib/unattended-state.sh
+  - plugins/issue-driven-dev/scripts/catch-up.sh
+  - plugins/issue-driven-dev/references/unattended-contract.md
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/references/working-tree-writers.md
+  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
+  - plugins/issue-driven-dev/scripts/tests/claim-tree/test.sh
+  - plugins/issue-driven-dev/scripts/tests/unattended-state/test.sh
+-->
 
 ---
 ### Requirement: The phases after idd-implement run where it worked
@@ -358,4 +393,123 @@ code:
   - plugins/issue-driven-dev/CHANGELOG.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/idd-clone/test.sh
+-->
+
+---
+### Requirement: A session recognizes its own lock whatever shell asks
+
+`idd-implement` and `idd-close` SHALL name themselves to the lock helper with `--session-of "$PPID"`. The helper SHALL take the id from the first of these that is usable (closed list): `IDD_SESSION_ID`; `session-` followed by `CLAUDE_CODE_SESSION_ID`; `tree-` followed by the pid. It SHALL take the pid from `CLAUDE_PID` when that names a live process, and otherwise from the option's value when `ps` names that process `claude`, `node` or `bun`. Any other process may be a shell that ends with the command: the lock then SHALL record no pid, and its age decides whether it is stale, as for any lock whose pid cannot be verified. A caller with no such pid, no `IDD_SESSION_ID` and no `CLAUDE_CODE_SESSION_ID` SHALL take no lock: `acquire` returns 3 when a live session holds it and 4 otherwise, so that the caller is never stopped by its own earlier call.
+
+With `--session-of`, a lock SHALL belong to the caller when its holder is the caller's id. When `IDD_SESSION_ID` is not set it SHALL also belong to the caller when it records the caller's pid and the caller's start time; a start time that is missing or cannot be read SHALL NOT count as equal. `acquire` SHALL return 0 for a lock that belongs to the caller, and `release` SHALL remove it. `--id` and `--pid` without `--session-of` SHALL behave as before.
+
+#### Scenario: the second call of a session runs in a shell of its own
+
+- **WHEN** a session that holds the lock runs the same `acquire` again from a script, where `$PPID` is another process
+- **THEN** it returns 0 and the session stays on the shared tree
+
+##### Example: who a lock belongs to
+
+| the lock was written by | the caller | `acquire` returns |
+| --- | --- | --- |
+| process A, session s1 | process A, session s1, from another shell | 0 |
+| process A, session s1 | process B, session s2 | 3 |
+| process A, session s1 | process A, session s9 | 0 |
+| process A as `tree-<A>` | process A, session s1 | 0 |
+| process A, id `A` | process A with `IDD_SESSION_ID=B` | 3 |
+| process A, without a start time | process A, session s1 | 3 |
+| session s1 from a wrapper shell, no live `CLAUDE_PID` (no pid recorded) | process B, session s2 | 3 |
+| the same | session s1 again | 0 |
+| nobody | a caller that cannot be named | 4, and no lock is written |
+| process B, session s2 | a caller that cannot be named | 3 |
+
+<!-- @trace
+source: idd-680-session-identity
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/references/cross-repo-cwd.md
+  - .github/workflows/tests.yml
+  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
+  - plugins/issue-driven-dev/references/worktree-isolation.md
+  - plugins/issue-driven-dev/scripts/idd-tree-lock.sh
+  - plugins/issue-driven-dev/skills/idd-clarify/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-tree-lock/test.sh
+  - plugins/issue-driven-dev/scripts/tests/skill-arg-parsing/test.sh
+  - plugins/issue-driven-dev/scripts/tests/skill-abort-defined/test.sh
+-->
+
+---
+### Requirement: A pull-request run settles its folder before it makes a branch
+
+In PR mode `idd-all` SHALL ask for the tree lock through `scripts/claim-tree.sh` before it writes the unattended marker, resets or records a run state, or makes or checks out a branch, and SHALL use the folder the helper prints for every later step. It SHALL print that folder on a line that begins `→ Working in:`. A `--in-chain` run, a direct-commit run and the issues of a rest run SHALL NOT ask. A run from scratch SHALL ask again in the branch setup, when the issue has its number; until that answer it SHALL neither write nor clear the unattended marker, nor anything else, in a folder another session holds; the marker of an unattended run is then written in the folder the second answer names, and the state of the other session stays as it is.
+
+When another live session holds the lock, the helper SHALL make the standalone clone of the issue with `idd-clone.py create` and take the lock of that clone. It SHALL exit with one of these codes (closed list): `0` with the folder on stdout; `2` usage; `3` another live session works on the issue in its clone, or the given folder is such a clone and is held; `4` the lock is held and the clone could not be made; `5` the lock is held and the issue has no number yet, with the held folder on stdout. On `3` and `4` stdout SHALL be empty and `idd-all` SHALL stop before it writes anything. A lock that cannot be written SHALL NOT stop the run.
+
+#### Scenario: another session holds the tree
+
+- **WHEN** `/idd-all #31` starts in PR mode while another live session holds the tree lock
+- **THEN** every phase runs in `.claude/worktrees/clone-31`, and the branch of the shared folder does not change
+- **AND** no unattended marker is written in the shared folder
+
+##### Example: the folder of a pull-request run
+
+| tree lock of the folder | issue | the clone of the issue | exit | folder |
+| --- | --- | --- | --- | --- |
+| free | 31 | absent | 0 | the folder itself |
+| held by this session | 31 | absent | 0 | the folder itself |
+| held by another live session | 31 | absent | 0 | the new clone |
+| held by another live session | 31 | there, free | 0 | that clone |
+| held by another live session | 31 | there, held by another live session | 3 | none |
+| held, and the folder is a clone of this kind | 31 | not asked | 3 | none |
+| held by another live session | no number yet | not asked | 5 | the folder itself, nothing written there |
+| held by another live session, no origin | 31 | cannot be made | 4 | none |
+| cannot be written | 31 | not asked | 0 | the folder itself |
+
+
+<!-- @trace
+source: idd-842-folder-before-branch
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/rest-queue.py
+  - plugins/issue-driven-dev/scripts/claim-tree.sh
+  - plugins/issue-driven-dev/scripts/idd-clone.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/claim-tree/test.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
+-->
+
+---
+### Requirement: The standalone clone holds its submodules
+
+`idd-clone.py create` SHALL check out the submodules of the clone that have no content, at any depth, without a password prompt and without running a hook, before it prints the folder. It SHALL leave a submodule of a reused clone that has content as it is. When git cannot do it, the helper SHALL exit `3` with git's reason and print no folder; a clone that this call made SHALL be removed.
+
+#### Scenario: a repository with a submodule
+
+- **WHEN** `idd-clone.py create 31` runs for a repository whose default branch has a submodule that holds a submodule
+- **THEN** both have their content in the clone
+
+##### Example: the submodules of the clone
+
+| submodule | exit | in the clone |
+| --- | --- | --- |
+| can be fetched, and holds another one | 0 | both have their content |
+| the clone is used again, with a changed file in the submodule | 0 | the change is there |
+| the clone is used again, and the submodule, or one nested in it, has no content | 0 | it has its content |
+| cannot be fetched | 3 | no clone is left |
+
+<!-- @trace
+source: idd-842-folder-before-branch
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/rest-queue.py
+  - plugins/issue-driven-dev/scripts/claim-tree.sh
+  - plugins/issue-driven-dev/scripts/idd-clone.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/claim-tree/test.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
 -->

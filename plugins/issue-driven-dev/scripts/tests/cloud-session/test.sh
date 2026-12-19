@@ -57,6 +57,7 @@ new() { # name → C (clone on main), O (its bare origin), a fresh GitHub state;
   rm -f "$IDD_CLOUD_HOLD"   # #778: a fresh session holds nothing
   git_fixture_init "$O" --bare -b main; git_fixture_init "$C" -b main; cd "$C" || exit 1
   git remote add origin "$O"; echo base > f.txt; git add f.txt; git commit -q -m base; git push -q origin main 2>/dev/null
+  mkdir openspec   # a repository that writes specs: the spec preflight of Step 0.5 (#646) goes on
   printf '.claude/\n' >> .git/info/exclude; mkdir -p .claude/.idd; printf '{"ci":{"command":"true"}}\n' > .claude/.idd/local.json
   python3 -I - "$CLOUD_GH/state.json" "$(printf '%b' "$DIAG")" <<'PY'
 import json, sys
@@ -229,7 +230,8 @@ step() { # needle [leading code] → runs the block as the Bash tool does, each 
   local b; b="$(block "$1")"; [ -n "$b" ] || { fail "idd-all has a bash block with: $1" "not found in SKILL.md"; OUT=""; RC=99; return; }
   { [ ! -f "$W/vars" ] || cat "$W/vars"; printf '%s\n' "${2:-}"; printf '%s\n' "$b" | sed 's/^  N="19" .*$/  N=7/; s/^Skill(skill=.*/echo "CALLED ${IMPL_ARGS:-}"/'
     printf ': > "%s"\nfor v in %s; do eval "x=\\${$v-}"; printf "%%s=%%q\\n" "$v" "$x" >> "%s"; done\n' "$W/vars" "$VARS" "$W/vars"; } > "$W/block.sh"
-  OUT="$(cd "$C" && CLAUDE_PLUGIN_ROOT="${ROOT:-$PLUGIN}" N=7 COMMIT_COUNT=1 $SH "$W/block.sh" 2>&1)"; RC=$?; }
+  [ -e "$W/spectra-bin/spectra" ] || { mkdir -p "$W/spectra-bin"; printf '#!/bin/sh\necho ok\n' > "$W/spectra-bin/spectra"; python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o755)' "$W/spectra-bin/spectra"; }   # … and Spectra is installed
+  OUT="$(cd "$C" && PATH="$W/spectra-bin:$PATH" CLAUDE_PLUGIN_ROOT="${ROOT:-$PLUGIN}" N=7 COMMIT_COUNT=1 $SH "$W/block.sh" 2>&1)"; RC=$?; }
 var() { sed -n "s/^$1=//p" "$W/vars"; }
 
 # spec-example: cloud-session-runtime / a cloud run ends with an open pull request at verified
@@ -241,7 +243,7 @@ whole_run() { # shell name
   assert_grep "Step 0.2 says that the run never merges or closes" "it never merges or closes here" "$OUT"; assert_eq "… review is on" yes "$(var REVIEW_YN)"
   step '必須 gh auth'; assert_exit "Step 0.3: gh auth status fails, gh api user answers" 0 "$RC"
   step 'the place first (#478)'; assert_exit "Step 0.4" 0 "$RC"
-  step 'PR_POLICY="absent"'; step 'Resolved-tuple notice'
+  step 'PR_POLICY="absent"'; step 'Resolved-tuple notice'; NOTICE="$OUT"; step 'the folder is settled'; OUT="$NOTICE"
   assert_grep "Step 0.5: pr_policy never, still the PR path" "→ Path: PR (attended) — cloud session" "$OUT"
   step '>>> cloud-start'; assert_eq "Step 0.5: the checks at the start pass, silently (#778)" "0 " "$RC $OUT"
   step 'EW_JSON='; assert_eq "Step 0.5.1: the existing-work check answers" clear "$(var EW_VERDICT)"
@@ -483,7 +485,7 @@ new early; mkdir -p "$W/early/bin"
 for t in bash env git jq python3 dirname cat; do ln -sf "$(command -v "$t")" "$W/early/bin/$t"; done; ln -sf "$W/bin/gh" "$W/early/bin/gh"
 { echo 'GITHUB_REPO=o/r'; block 'type -P spectra' | sed '/check-plugin-presence/d; /claude-plugins-official superpowers/d'; } > "$W/early.sh"
 early() { OUT="$(env CLAUDE_CODE_REMOTE="$1" PATH="$W/early/bin" CLAUDE_PLUGIN_ROOT="$PLUGIN" bash --norc --noprofile "$W/early.sh" 2>&1)"; RC=$?; }
-early true; assert_exit "Step 0.35, cloud, no spectra command: goes on" 0 "$RC"; assert_grep "… and says where the run will stop" "diagnose the issue and then stop at the spec stage" "$OUT"
+early true; assert_exit "Step 0.35, cloud, no spectra command: goes on" 0 "$RC"; assert_grep "… and says where the run will stop" "an unattended run stops at the spec preflight of Step 0.5, before anything is made" "$OUT"
 refute_grep "… without naming an installer Linux does not have" "brew" "$OUT"
 assert_grep "… and says an attended run can install it with npm (#742)" "An attended run offers to install Spectra's command with npm when Node.js 22.14+" "$OUT"
 early ""; assert_grep "… a local session says what it said before" "Pre-empt: install the Spectra plugin/CLI" "$OUT"; refute_grep "… and nothing about a cloud session" "cloud session" "$OUT"

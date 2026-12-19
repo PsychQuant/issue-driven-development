@@ -121,7 +121,7 @@ idd-all 不取代 atomic skills,而是包它們。每個 phase 仍透過 `Skill(
 1. 對每個 `#N` 讀最新 Diagnosis 的 `### Conflict Class`（emit 契約見 `idd-diagnose`）。缺 / 無法 parse → 預設 `D_diagnose_first` 並 **surface**（印出來），不靜默、不預設成 parallel class。
 2. 按 conflict-class discipline 排序處理順序：`E_verified_close`（cheap verify+close）與 `D_diagnose_first`（先 read-only diagnose、再 re-bucket）優先；`B_resource_serialize` / `C_shared_module_coord` 觸碰**同一具名資源**者相鄰序列化、不交錯；`A_parallel_safe` 之間順序不拘。同檔的 issue 視為一組（不拆開）。
 3. 逐一（sequential）跑 `/idd-all #N`。`A_parallel_safe` issue **可選**用 `scripts/idd-worktree.sh create <N>` 隔離工作樹，讓你**事後**能把這些 branch 手動並行推進；serialize-class 不隔離也安全（反正 sequential）。#480 起，spec preflight 在 linked worktree 裡對每一張 issue 都停下（Spectra 在那裡會寫進主工作樹），所以不要用這個選項；要隔離就改用 `python3 scripts/idd-clone.py create <N> --repo-root <dir>` 建的獨立 clone（#488）。
-4. 每張的終點與單張相同（#392）：verify 乾淨就 merge 並 close；停在 guardrail 的留在 verified；meeting 停在 diagnosed 或 planning。**PR mode** 的每一張結束後（不論有沒有 merge），先 `git -C "$CWD" checkout -q <default> && git -C "$CWD" pull --ff-only -q` 回到並更新預設 branch，再開始下一張，任一步失敗就停止整批並回報是哪一張、哪一步。**direct-commit** 的 batch 不切換 branch：每一張都留在使用者開始時的 branch（Phase 0.5 的契約）。
+4. 每張的終點與單張相同（#392）：verify 乾淨就 merge 並 close；停在 guardrail 的留在 verified；meeting 停在 diagnosed 或 planning。**PR mode** 的每一張結束後（不論有沒有 merge），先 `git -C "$CWD" checkout -q --no-overwrite-ignore <default> && git -C "$CWD" fetch -q origin <default> && git -C "$CWD" merge -q --ff-only --no-overwrite-ignore origin/<default>` 回到並更新預設 branch（不用 `git pull`：它不收這個旗標，會蓋掉 git 忽略的檔，#587），再開始下一張，任一步失敗就停止整批並回報是哪一張、哪一步。這一張在自己的 clone 裡跑時（`→ Working in:` 不是使用者開始時的目錄，#842）不做這兩個動作；每一張都從使用者開始時的目錄開始。**direct-commit** 的 batch 不切換 branch：每一張都留在使用者開始時的 branch（Phase 0.5 的契約）。
 
 不想自己列號碼時用下一節的 rest mode：它同樣依序跑，由程式挑選與排序。
 
@@ -164,7 +164,7 @@ rest 只走 PR path（PR、unattended）：每一張 issue 在自己的資料夾
 1. 前置檢查與 path 的解析。這一步在 `start` 之前，整個 run 只做一次：
 
    - Step 0.2、Step 0.3、Step 0.35 照單張流程做。`$GITHUB_REPO` 每一張沿用；Step 0.2 得出的 `$CWD` 所在 repo 的頂層存成 `REST_ROOT`（第 2 步）；它得出的 `REVIEW_YN` 只用在第 2 步的 `start`，之後每一張的值由 `next` 給（第 4 步）。
-   - Step 0.5 只做解析 `(path, interaction)` 的那一段，到印出 `→ Path:` 為止。這時還沒有 issue：同一個程式區塊後面的 `mark_unattended` 與 PR mode 的 branch setup 這時都不跑。`pr_policy: ask` 在這裡只問一次，問的是要不要以 PR path 開始這次 run，不提供 direct-commit；回答不要就結束，不呼叫 `start`。
+   - Step 0.5 只做解析 `(path, interaction)` 的那一段，到印出 `→ Path:` 與 spec preflight 為止。跑之前先設 `REST_MODE=yes`：spec preflight 這時只印一行，不會停，因為隊列裡可能有不需要規格的 issue。交出一張之後，在它的 Step 0.5 寫標記之前以 `--issue N`（不帶 `--queue`）再跑一次 `spec-preflight-early.sh`：以 3 結束是這一張停下，記在那一張。這時還沒有 issue：同一個程式區塊後面的 `mark_unattended` 與 PR mode 的 branch setup 這時都不跑。`pr_policy: ask` 在這裡只問一次，問的是要不要以 PR path 開始這次 run，不提供 direct-commit；回答不要就結束，不呼叫 `start`。
    - Step 0.6 的檢查照做。它把 path 降成 direct-commit 時不必 unwind（還沒有 branch）；降級後的 `PATH_AXIS` 照樣交給第 2 步，由 `start` 拒絕。
    - Step 0.65 的告知照做，整個 run 只告知這一次（`--cwd` 用 Step 0.2 得出的 `$CWD`）；每一張的單張流程不再重做 Step 0.65，Phase 2.9 照常每一張各做一次。
 
@@ -174,12 +174,13 @@ rest 只走 PR path（PR、unattended）：每一張 issue 在自己的資料夾
 
    ```bash
    REST_ROOT="$(git -C "$CWD" rev-parse --show-toplevel)" || { echo "not a git working tree: $CWD"; exit 1; }
+   bash "${CLAUDE_PLUGIN_ROOT}/scripts/lib/runtime-ignore.sh" state "$REST_ROOT" || :   # #564: start refuses a tree whose git shows the run state
    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" start --cwd "$REST_ROOT" --repo "$GITHUB_REPO" --path "$PATH_AXIS" --review "$REVIEW_YN"
    ```
 
    它印出這個 run 的 token（`token: ` 那一行），只印這一次：把值寫進 `rest_run` 的 task 描述（例如 `token=<值>`），之後每個指令前設 `TOKEN=<值>`。context 壓縮之後要靠 task 描述，shell 變數留不住。它把 path、`--review`、它向 GitHub 讀到的預設 branch、`$REST_ROOT` 的 `origin` URL 與 token 的 digest 存進 run 的狀態（token 本身不存）。之後每一張都從這個 URL clone：run 開始之後才改 `$REST_ROOT` 的 `origin`，不影響這個 run。
 
-   24 小時內有還沒結束的 run 時，`start` 以 4 結束、什麼都不改：那個 run 可能還有另一個 session 在跑。把它印的那一行告訴使用者，這一次的呼叫就此結束。只有使用者在這次對話裡說要接手那個 run，才用同樣的旗標加 `--take-over` 再跑一次 `start`（程式分不出另一個 session 還在不在跑，所以這不由模型自己判斷）：它接續那個 run（旗標相同），試過的 issue 不會再跑，並印出新的 token，舊的作廢，原本拿著舊 token 的 session 下一個指令就以 4 結束。接續時 `--review` 只能加上、不能拿掉（先前的 run 帶了、這次沒帶，照樣每一張停在 verified；它會印一行說明），要拿掉就讓那個 run 以報告結束。它不看 `$REST_ROOT` 的工作樹在哪個 branch、有沒有改動。git 還不會忽略 `.claude/worktrees/` 時，它把規則加進本機的 `.git/info/exclude`。以 3 結束時照下面「整個 run 停下」的第一列處理：path 不是 `PR`、`--cwd` 不是 repo 的頂層、頂層的路徑有印不出原樣的字元、git 不會忽略 `.claude/.idd/state/`（它會說明要在哪裡加那一行；由 idd-all 自己加是 #564）、執行的帳號沒有這個 repo 的寫入權、清單讀不到、環境裡設了指向 repo 位置的 git 變數或 `GIT_CONFIG`（見「這一節不做的事」）、`$REST_ROOT` 的 `origin`（fetch 或 push URL）不是 `$GITHUB_REPO`、`IDD_STOP_LOG` 指到這個工作樹裡，或它的輸出寫不出去（這時 run 的狀態照舊，先前的 token 仍然有效）。清單把本機已經有 `idd/N` branch、或先前的 run 留下資料夾的 candidate 另列一行：它們輪到時會被記為 existing work，不會跑。
+   24 小時內有還沒結束的 run 時，`start` 以 4 結束、什麼都不改：那個 run 可能還有另一個 session 在跑。把它印的那一行告訴使用者，這一次的呼叫就此結束。只有使用者在這次對話裡說要接手那個 run，才用同樣的旗標加 `--take-over` 再跑一次 `start`（程式分不出另一個 session 還在不在跑，所以這不由模型自己判斷）：它接續那個 run（旗標相同），試過的 issue 不會再跑，並印出新的 token，舊的作廢，原本拿著舊 token 的 session 下一個指令就以 4 結束。接續時 `--review` 只能加上、不能拿掉（先前的 run 帶了、這次沒帶，照樣每一張停在 verified；它會印一行說明），要拿掉就讓那個 run 以報告結束。它不看 `$REST_ROOT` 的工作樹在哪個 branch、有沒有改動。git 還不會忽略 `.claude/worktrees/` 時，它把規則加進本機的 `.git/info/exclude`。以 3 結束時照下面「整個 run 停下」的第一列處理：path 不是 `PR`、`--cwd` 不是 repo 的頂層、頂層的路徑有印不出原樣的字元、git 不會忽略 `.claude/.idd/state/`（上面那一行加不進去，例如 `info/exclude` 是 symbolic link；它會說明要在哪裡加）、執行的帳號沒有這個 repo 的寫入權、清單讀不到、環境裡設了指向 repo 位置的 git 變數或 `GIT_CONFIG`（見「這一節不做的事」）、`$REST_ROOT` 的 `origin`（fetch 或 push URL）不是 `$GITHUB_REPO`、`IDD_STOP_LOG` 指到這個工作樹裡，或它的輸出寫不出去（這時 run 的狀態照舊，先前的 token 仍然有效）。清單把本機已經有 `idd/N` branch、或先前的 run 留下資料夾的 candidate 另列一行：它們輪到時會被記為 existing work，不會跑。
 
 3. 取下一張：
 
@@ -321,7 +322,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" report --cwd "$REST_ROOT" 
 - 兩個 session 不要跑同一個 rest run：`start`、`next`、`record`、`stop` 與 `report` 會鎖住 run 的狀態，第二個最多等 30 秒，等不到就以 4 結束。一個 run 由拿到它的 token 的那個 session 跑；`start --take-over` 換發 token 時，原本的 session 下一個指令以 4 結束，close stage 也不會替它 merge（開始時與 merge 之前各查一次），那個 session 的這一次呼叫就此結束。兩次檢查之間（例如一個 phase 裡），被接手的 session 還可能在資料夾裡多做幾步；close stage 在本機的每一次寫入都拿著鎖、先查 token。merge 由第一個拿到 merged 答案的 session 結案：之後拿著別的 token 呼叫 close stage 的 session 會拿到 `closes` 為 false；原本的 session 沒有結案就停了時，接手的 session 以 `close-stage.py settle-merge` 把結案權轉過來（見 5c.1，#668）。close stage 的每一個寫入者，與 `here`、`where`，都用同一個判斷決定這個資料夾是不是 run 交出的那一個、能不能寫（clone 的記號、位置、run、token、綁定、issue）。程式分不出「同一個 session 壓縮後忘了 token」與「另一個 session」，所以 token 要寫進 task 描述。
 - 連同 `.git` 一起複製出來的資料夾（例如 `cp -R`）有同樣的記號，但不是 run 記下的那個資料夾：close stage 不在裡面寫入，`here` 也拒絕；搬走的 clone 一樣。
 - 不在 `$REST_ROOT` 的 repo fetch：既有工作的查詢在狀態資料夾裡它自己的 repo（`rest-check.git`）讀 `origin` 的 branch，`$REST_ROOT` 的 ref、tag 與 `FETCH_HEAD` 都不動，不論那裡的 fetch 設定是什麼。`rest-check.git` 留在狀態資料夾裡，下一次 run 接著用。
-- 不刪資料夾，也不把留下的資料夾接著做完：之後的 rest 看到某一張的資料夾還在就跳過它。清掉已經 merge 的資料夾的指令是另一件事（follow-up）。要接著做，進那個資料夾，在裡面指名那一張（`/idd-all #N`）；單張流程對已存在 branch 的提問是 #566。
+- 不刪資料夾，也不把留下的資料夾接著做完：之後的 rest 看到某一張的資料夾還在就跳過它。清掉已經 merge 的資料夾的指令是另一件事（follow-up）。要接著做，進那個資料夾，在裡面指名那一張（`/idd-all #N`）；單張流程對已存在的 branch 不提問（#391）。
 - bot 的留言不讓一張 issue 變成 `outsider`（與 close stage 相同）。把外部輸入轉貼成留言的 app，它帶進來的文字會被 diagnose 讀到。
 - 執行的帳號要有這個 repo 的寫入權：沒有的話 GitHub 不回答誰有寫入權，`start` 以 3 結束。
 - `close-stage.py` 在 `run` 開始時讀一次 rest 的 `--review`；之後（例如等 CI 的時候）另一個 session 才替這個 run 加上的 `--review`，這一張看不到（token 在 merge 之前會再查一次）。
@@ -604,7 +605,7 @@ if ! bash -c 'type -P spectra || type -P spxa' >/dev/null 2>&1; then   # spxa: t
     echo "⚠ spectra CLI not on PATH — in a repository you can write to, any issue that writes a spec stops at the spec preflight (#480)."
     echo "  Pre-empt: install the Spectra plugin/CLI before long unattended runs (npm install -g @kaochenlong/spxa@latest). An attended run offers that install when Node.js 22.14+ and npm are present and no desktop app is installed; an unattended run never installs."
   elif [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push)" != false ]; then   # unreadable: warn too
-    echo "⚠ spectra command not found in this cloud session, and you can write to $GITHUB_REPO: an unattended run will diagnose the issue and then stop at the spec stage, before anything is implemented (#480, #742). An attended run offers to install Spectra's command with npm when Node.js 22.14+ and npm are present."
+    echo "⚠ spectra command not found in this cloud session, and you can write to $GITHUB_REPO: an unattended run stops at the spec preflight of Step 0.5, before anything is made (#480, #742, #646). An attended run offers to install Spectra's command with npm when Node.js 22.14+ and npm are present."
     echo "  Spectra's desktop app has no Linux build. Run the issue from a local session that has the command, or install it in the setup script of the environment (npm install -g @kaochenlong/spxa@latest)."
   fi
 fi
@@ -756,6 +757,31 @@ echo "→ Path: ${PATH_AXIS} (${INTERACTION}) — ${REASON}"
 REQUESTED_PATH="$PATH_AXIS"   # #392: Step 0.6 may downgrade PATH_AXIS; Step 0.7 records both
 echo "→ requested path: $REQUESTED_PATH"
 
+# #646, #501: what would stop idd-implement at its spec preflight stops here, before anything is made. Rest mode and a
+# batch ask once (give a batch every issue number); an --in-chain run was asked for by the chain.
+if [ -z "${IN_CHAIN:-}" ]; then
+  ISSUE_ARG=(); [ -z "${N:-}" ] || ISSUE_ARG=(--issue "$N")
+  [ -z "${REST_MODE:-}" ] || ISSUE_ARG=(--queue yes)   # rest mode, before start: a line only; every issue is asked on its own
+  bash "${CLAUDE_PLUGIN_ROOT}/scripts/spec-preflight-early.sh" --cwd "$CWD" --repo "$GITHUB_REPO" --interaction "$INTERACTION" \
+    ${ISSUE_ARG[@]+"${ISSUE_ARG[@]}"} || { rc=$?; echo "Stopped: Step 0.5: the spec preflight line above says why (exit $rc)"; exit "$rc"; }
+fi
+```
+
+rest mode 的第 1 步到這裡為止；下面這一段在啟動它的工作樹裡不跑：
+
+```bash
+# #842: the folder is settled before anything of this run is written or checked out. When another live session holds
+# the tree, the whole run works in a clone of its own (scripts/claim-tree.sh). A stop here leaves nothing to clean up.
+if [ "$PATH_AXIS" = PR ] && [ -z "${IN_CHAIN:-}" ] && [ -z "${REST_ROOT:-}" ]; then
+  CLAIMED=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/claim-tree.sh" --cwd "$CWD" --issue "${N:-}" --session-of "$PPID"); rc=$?
+  case "$rc" in
+    0) CWD="$CLAIMED" ;;
+    5) echo "→ Working in: not settled — $CWD belongs to another live session; no marker is written or cleared there, and the branch setup asks again"; exit 0 ;;
+    *) echo "Stopped: Step 0.5: there is no folder for this run to work in (reason above): nothing was made"; exit 3 ;;
+  esac
+fi
+echo "→ Working in: $CWD"   # every later step takes CWD from this line when the shell lost it
+
 # Unattended signal (#123 — normative contract: references/unattended-contract.md)
 # State file 是 harness 內唯一跨 tool-call 可靠訊號（env var 不跨 fresh shell、
 # TTY 恆非互動 #222）。attended 分支的 clear 是防呆：清掉 crashed prior run 的殘留。
@@ -766,6 +792,12 @@ else
   clear_unattended "$CWD"
 fi
 ```
+
+spec preflight 以 3 結束（條件見 script 的開頭）：unattended 以 `Stopped:` 寫出它印的那一行；attended 用 AskUserQuestion 問要不要現在照它說的做，做好再跑一次這個區塊。以 2 結束是引數遺失，補回來再跑。多張 issue 的批次只在第一張之前跑一次，把每一張都用 `--issue` 帶上；停下就是整批停下。
+
+這個區塊印 `→ Working in: not settled` 時（從零開始的 run，資料夾是別的 session 的，#842）：在建 branch 的區塊印出新的 `→ Working in:` 之前停下的話，不在那個資料夾跑 `clear_unattended` 或 `reset`；unattended 時 Phase 1 呼叫 `idd-issue` 的 args 末尾加一行 `UNATTENDED MODE — called by /idd-all orchestrator. Suppress AskUserQuestion.`。
+
+這個區塊印 `⚠ the unattended marker could not be written` 時（`.claude/` 唯讀，#404）照常往下走，把那一行寫進 Phase 6 的 Action items。
 
 **雲端開始時的檢查（#778）**：雲端的 run 只會以 push 結束，所以先確認推得上去、推的地方對，再看 issue 上有沒有外人的字（先看清單第 3 項）。本機什麼都不做：
 
@@ -829,8 +861,21 @@ abort() { printf 'ABORT: %s\n' "$*" >&2; exit 1; }
 # PATH_AXIS is shell state: lost, this block would make no branch and say nothing, and the commits would land on the default branch
 case "${PATH_AXIS:-}" in PR|direct-commit) ;; *) abort "PATH_AXIS is '${PATH_AXIS:-}' — take it from the line '→ Path:' of Step 0.5 and run this block again" ;; esac
 if [ "$PATH_AXIS" = "PR" ]; then
+  N="19"  # 從 args 或 idd-issue 結果取得
+  # from scratch the issue has its number only now: ask for the folder again (#842; the answer is the same otherwise)
+  if [ -z "${IN_CHAIN:-}" ] && [ -z "${REST_ROOT:-}" ]; then
+    CLAIMED=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/claim-tree.sh" --cwd "$CWD" --issue "${N:-}" --session-of "$PPID") \
+      || abort "there is no folder for this run to work in (reason above)."
+    if [ "$CLAIMED" != "$CWD" ]; then
+      # the first folder is another session's: its marker and its not-sent list stay as they are
+      . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh"
+      case "${INTERACTION:-}" in unattended) mark_unattended "$CLAIMED" "idd-all" ;; attended) ;; *) abort "INTERACTION is empty — take it from the line '→ Path:' of Step 0.5 and run this block again" ;; esac
+      CWD="$CLAIMED"; echo "→ Working in: $CWD"
+    fi
+  fi
   # PR-mode-only preconditions
-  if [ -n "$(git -C "$CWD" status --porcelain)" ]; then
+  # IDD's own state does not count: a .gitignore of the repository can show it whatever info/exclude says (#404)
+  if [ -n "$(git -C "$CWD" status --porcelain --untracked-files=all -- ':(top)' ':(top,exclude,glob)**/.claude/.idd/state/**')" ]; then
     echo "Uncommitted changes detected in $CWD. PR mode needs a clean working tree."
     git -C "$CWD" status --short
     abort "Run 'git -C $CWD stash' or commit first, then run the same /idd-all command again, with the flags you used."
@@ -841,13 +886,16 @@ if [ "$PATH_AXIS" = "PR" ]; then
   # its exit code decides and never its output: that text would become the branch name.
   DEFAULT=$(gh api "repos/$GITHUB_REPO" --jq .default_branch) && [ -n "$DEFAULT" ] \
     || abort "Could not read the default branch of $GITHUB_REPO (gh's reason is above)."
+  case "$CURRENT" in "idd/$N"|"idd/$N-"*)   # an earlier run of this issue stopped here: its branch keeps its commits (#842)
+    git -C "$CWD" checkout -q --no-overwrite-ignore "$DEFAULT" || abort "Could not leave $CURRENT for $DEFAULT (git's reason is above)."
+    CURRENT="$DEFAULT" ;;
+  esac
   if [ "$CURRENT" != "$DEFAULT" ]; then
     abort "$CWD is currently on '$CURRENT'. PR mode must start from '$DEFAULT'.
-   Run: git -C $CWD checkout $DEFAULT"
+   Run: git -C $CWD checkout --no-overwrite-ignore $DEFAULT"
   fi
 
   # Build feature branch name
-  N="19"  # 從 args 或 idd-issue 結果取得
   TITLE=$(gh api "repos/$GITHUB_REPO/issues/$N" --jq .title) || abort "Could not read the title of #$N (gh's reason is above)."
   # SLUG sanitization — POSIX-portable; avoids BSD/GNU sed `\|` divergence (#6 fix)
   # The second sed runs AFTER the cut: a cut that lands on a separator leaves a
@@ -861,28 +909,21 @@ if [ "$PATH_AXIS" = "PR" ]; then
   # #366: resume — 證據裡自家的 idd/N-* branch 取代新 branch 名
   [ -n "${RESUME_BRANCH:-}" ] && BRANCH="$RESUME_BRANCH"
 
-  # #3 fix: branch-already-exists is now a real AskUserQuestion handoff,
-  # not a no-op `:` followed by guaranteed-fail `git checkout -b`.
   if git -C "$CWD" show-ref --verify --quiet "refs/heads/$BRANCH" && [ -n "${RESUME_BRANCH:-}" ]; then
     # the branch of a run that stopped here: go on with it, and take in what origin has on top of it
     git -C "$CWD" checkout --no-overwrite-ignore "$BRANCH" || abort "Could not check out the local branch $BRANCH (git's reason is above)."
     if git -C "$CWD" show-ref --verify --quiet "refs/remotes/origin/$BRANCH"; then
-      git -C "$CWD" merge-base --is-ancestor "origin/$BRANCH" HEAD || git -C "$CWD" merge --ff-only "origin/$BRANCH" \
+      git -C "$CWD" merge-base --is-ancestor "origin/$BRANCH" HEAD || git -C "$CWD" merge --ff-only --no-overwrite-ignore "origin/$BRANCH" \
         || abort "$BRANCH here and on origin have different commits. Bring them together by hand, then run the same /idd-all command again, with the flags you used."
     fi
-  elif git -C "$CWD" show-ref --verify --quiet "refs/heads/$BRANCH"; then
-    # The agent invokes AskUserQuestion (Claude tool — see Phase 0.5 ask-policy
-    # prose for the same pattern). Three options:
-    #   (a) Checkout existing — continue work on the prior branch
-    #   (b) Use suffix — try BRANCH-2, BRANCH-3, ... until unused
-    #   (c) Abort — let user clean up manually
-    # Per (a): git checkout "$BRANCH"
-    # Per (b): NEXT=$(suffix_for "$BRANCH"); BRANCH="$NEXT"; git checkout -b "$BRANCH"
-    # Per (c): abort "Branch $BRANCH already exists. Run: git -C $CWD branch -D $BRANCH or pick a different issue."
-    :  # bash flow exits the if; agent assigns BRANCH per user's choice and falls through
   elif [ -n "${RESUME_BRANCH:-}" ]; then
     # --no-overwrite-ignore: a plain checkout writes over a file git ignores here when the branch tracks it (#478)
     git -C "$CWD" checkout --no-overwrite-ignore -b "$BRANCH" "origin/$BRANCH" || abort "Could not check out $BRANCH from origin (git's reason is above). When git names files that would be overwritten, they are files git ignores in this working tree and that branch tracks: move them away, then run the same /idd-all command again, with the flags you used."   # #366: resume 該 remote branch
+  elif git -C "$CWD" show-ref --verify --quiet "refs/heads/$BRANCH" || git -C "$CWD" show-ref --verify --quiet "refs/remotes/origin/$BRANCH"; then
+    # #391: the name is taken and the existing-work check had nothing to continue. Nobody is asked: an empty branch is
+    # used again, one with commits is gone on with, a merged leftover gets a new name (scripts/take-branch.sh).
+    BRANCH=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/take-branch.sh" --cwd "$CWD" --repo "$GITHUB_REPO" --branch "$BRANCH" --default "$DEFAULT" | tail -1)
+    [ -n "$BRANCH" ] || abort "No branch to work on (the reason is above). Nothing was lost; repair it, then run the same /idd-all command again, with the flags you used."
   else
     # #392 verify r5 #21, #23: branch from the remote default branch as it is now, not from the local
     # one. A local default that missed a merge makes the close stage stop as "behind" only after
@@ -983,8 +1024,10 @@ if [ "$PATH_AXIS" = "PR" ] && [ "$INTERACTION" = "unattended" ]; then
       DEFAULT=$(gh api "repos/$GITHUB_REPO" --jq .default_branch) && [ -n "$DEFAULT" ] \
         || { echo "ABORT: could not read the default branch of $GITHUB_REPO — still on $BRANCH, which has no commits yet; check out the default branch and delete it, then run the same /idd-all command again" >&2; exit 1; }
       echo "→ Unwinding Phase 0.5 PR-mode branch setup before degrade:"
-      echo "    git checkout $DEFAULT"
-      git -C "$CWD" checkout "$DEFAULT" 2>&1 | tail -1
+      echo "    git checkout --no-overwrite-ignore $DEFAULT"
+      # checked (#587): a checkout that failed left the run on $BRANCH, and the degrade then committed there
+      git -C "$CWD" checkout -q --no-overwrite-ignore "$DEFAULT" \
+        || { echo "ABORT: could not return to $DEFAULT, still on $BRANCH, which has no commits yet (git's reason is above). When git names files, git ignores them here and $DEFAULT tracks them: move them away, then run the same /idd-all command again" >&2; exit 1; }
       echo "    git branch -d $BRANCH (no commits yet — safe delete)"
       git -C "$CWD" branch -d "$BRANCH" 2>&1 | tail -1
     fi
@@ -1008,7 +1051,7 @@ fi
 
 > **Native alternative driver — `/goal`（v2.1.139+，#138）**：上面的 verify-fix loop driver 角色也可由 Claude Code 內建的 [`/goal`](https://code.claude.com/docs/en/goal.md) 擔任 —— 設一個 completion condition，它每 turn 後自動檢查、未達成就再跑下一 turn 直到滿足，是 native（無需第三方 plugin）。**本 gate 目前偵測的是 `ralph-loop` plugin**；若使用者偏好 native，可在 idd-all 之外手動以 `/goal` 驅動同一 verify-fix 迴圈。把本 gate 改為原生支援 `/goal`（少一個外部依賴）是更大的設計題，列為 #138 residue 不在此處理。
 
-**為什麼必須 unwind branch (F2 fix)**: Phase 0.5 PR mode setup 已 `git checkout -b idd/<N>-<slug>` 建好 feature branch。若 Phase 0.6 直接翻 `PATH_AXIS=direct-commit` 而不 unwind,degrade 後 commits 落在這個 dangling branch — user 預期落在自己 branch (e.g. main),結果靜默偏離。必須先 `git checkout $DEFAULT` + `git branch -d $BRANCH` 清掉,才能 flip mode。**Edge case**: 若 Phase 0.6 在 mid-implement 才偵測到 (例如 ralph-loop 中途被卸載) — 此時 feature branch 已有 commits,`git branch -d` 會 refuse,改要 user 手動處理 + abort。但本 skill 設計 Phase 0.6 在 Phase 1 (idd-issue) 之前跑,unwind 必為 safe-delete 場景。
+**為什麼必須 unwind branch (F2 fix)**: Phase 0.5 PR mode setup 已 `git checkout -b idd/<N>-<slug>` 建好 feature branch。若 Phase 0.6 直接翻 `PATH_AXIS=direct-commit` 而不 unwind,degrade 後 commits 落在這個 dangling branch — user 預期落在自己 branch (e.g. main),結果靜默偏離。必須先 `git checkout --no-overwrite-ignore $DEFAULT` + `git branch -d $BRANCH` 清掉,才能 flip mode。**Edge case**: 若 Phase 0.6 在 mid-implement 才偵測到 (例如 ralph-loop 中途被卸載) — 此時 feature branch 已有 commits,`git branch -d` 會 refuse,改要 user 手動處理 + abort。但本 skill 設計 Phase 0.6 在 Phase 1 (idd-issue) 之前跑,unwind 必為 safe-delete 場景。
 
 **對比 `/idd-verify --loop` Step 0a 是 fail-fast**: `--loop` 是 user explicit feature request,silent fallback 違反 user 預期。兩條 path 對缺失的處理不同,各有理由。
 
@@ -1081,7 +1124,7 @@ fi
 
 `REST_ROOT_OR_NONE` 是 rest mode 的 `$REST_ROOT`（啟動 rest 的目錄），指名 issue 的 run 是 `none`；`REST_TOKEN_OR_NONE` 是 rest mode 的 `$TOKEN`，指名 issue 的 run 是 `none`。shell 變數遺失時照這兩句重設，不要猜：rest mode 的 token 遺失時 init 拒絕，這一張的 close stage 停在 verified。init 以 4 結束時，不論 rest mode 或指名 issue 的 run，這一次的呼叫就此結束（rest mode 照 `## Rest mode` 的「整個 run 停下」最後一列）：這個資料夾是一個還沒結束的 rest run 替這一張建的，而給的 token 不是那個 run 的（或沒給）。這由結束碼判斷，不看 `REST_ROOT`：shell 變數遺失時會一起遺失，而 init 在這一張的資料夾裡先查位置與 token，其他選項是什麼（包括遺失成 `none` 或空字串）都先以 4 拒絕。每個值都必填：shell 變數跨 tool call 遺失時，init 會因為空值而報 usage error（exit 64），不會悄悄記成「沒有 `--review`」。`init` 以 0、3、4 以外的碼結束、也沒有舊紀錄留著時，指名 issue 的 run 照常往下走，close stage 因為沒有 run-state 而停在 verified：上一次 run 的狀態已在 Step 0.5.1 之後清掉，`||` 之後的 reset 再清一次，不沿用上一次 run 的旗標（verify r3 #17、r5 #36）。N 本身遺失時，上面的 FATAL 先中止這一段，同樣沒有舊狀態可讀。在新的 shell 重跑這一段時，`REVIEW_YN`／`IN_CHAIN_YN`／`REQUESTED_PATH` 要從這次 `/idd-all` 的原始參數與 Phase 0.5 印出的那兩行重新得出，`STOP_MODE` 照抄 Step 0.2 印出的 `→ Stop mode:` 那一行，`MERGED_BRANCH` 照抄 `→ Merged branch:` 那一行（`delete` 或 `keep`；rest mode 也是：Step 0.2 在 `start` 之前跑一次）。rest mode 例外：`REVIEW_YN` 重新取 `rest-queue.py next` 印出的 `review`（這一張還在跑時，再呼叫一次 `next` 會印出同一張與同一個值），不回頭看原始引數；`IN_CHAIN_YN` 是 `no`，`REQUESTED_PATH` 是 `PR`。
 
-檔案在 `$CWD/.claude/.idd/state/`，與 unattended flag 同一個目錄；請確認目標 repo 的 ignore 規則涵蓋它（`scripts/git-ignore-block.sh`）。run-state 超過 24 小時就不算數；Phase 6 結束時刪掉。沒有這個檔，Phase 5c 一律不 merge、不 push。
+檔案在 `$CWD/.claude/.idd/state/`，與 unattended flag 同一個目錄；第一次寫入時自己把它加進本機的 `info/exclude`（#564），目標 repo 不必有這條規則。run-state 超過 24 小時就不算數；Phase 6 結束時刪掉。沒有這個檔，Phase 5c 一律不 merge、不 push。
 
 ---
 
@@ -1244,7 +1287,7 @@ AHEAD=$(git -C "$CWD" rev-list --count "$DEFAULT..$CUR") || { echo "FATAL: meeti
 # a cloud session keeps the manifest commit by pushing the branch; locally this prints and does nothing (#416)
 [ "$AHEAD" = 0 ] || bash "${CLAUDE_PLUGIN_ROOT}/scripts/keep-commits.sh" --cwd "$CWD" --issue "$N" --branch "$CUR" --security unverified --repo "$GITHUB_REPO"
 UPSTREAM=$(git -C "$CWD" rev-parse --abbrev-ref --symbolic-full-name "$CUR@{upstream}" 2>/dev/null || true)
-git -C "$CWD" checkout -q "$DEFAULT" || { echo "FATAL: meeting unwind: checkout $DEFAULT failed — still on $CUR" >&2; exit 1; }
+git -C "$CWD" checkout -q --no-overwrite-ignore "$DEFAULT" || { echo "FATAL: meeting unwind: checkout $DEFAULT failed — still on $CUR (git's reason is above; files it names are files git ignores here and $DEFAULT tracks: move them away)" >&2; exit 1; }
 if [ "$AHEAD" = 0 ] && [ -z "$UPSTREAM" ]; then
   # 沒有 commit、沒有 upstream 才刪;-d 只在這個前提下是 safe delete(r2 #13/#19)
   if git -C "$CWD" branch -q -d "$CUR"; then echo "→ type=meeting: removed the empty Phase 0.5 branch $CUR (now on $DEFAULT)"
@@ -1252,7 +1295,7 @@ if [ "$AHEAD" = 0 ] && [ -z "$UPSTREAM" ]; then
 else
   # 說實際的狀態，不預設（r4 #17）：有 upstream 就不說「not pushed」，只有本次 commit 了 manifest 才提它
   if [ -n "$UPSTREAM" ]; then STATE="tracks $UPSTREAM"; else STATE="not pushed"; fi
-  echo "→ type=meeting: back on $DEFAULT; kept $CUR ($AHEAD commit(s) not on $DEFAULT${COMMITTED:+, including the attachment manifest written by diagnose}) — $STATE. To use the manifest in a later /idd-plan or /idd-close, check that branch out; push it with a later PR, or delete it with git branch -D $CUR if it is not needed. A later PR-mode /idd-all #$N stops at Phase 0.5 until this branch is dealt with (r4 #25)"
+  echo "→ type=meeting: back on $DEFAULT; kept $CUR ($AHEAD commit(s) not on $DEFAULT${COMMITTED:+, including the attachment manifest written by diagnose}) — $STATE. To use the manifest in a later /idd-plan or /idd-close, check that branch out; push it with a later PR, or delete it with git branch -D $CUR if it is not needed. A later PR-mode /idd-all #$N goes on with this branch (#391)"
 fi
 REST=$(git -C "$CWD" status --porcelain)
 [ -z "$REST" ] || printf '⚠ working tree not clean after the meeting unwind — the next PR-mode run will stop at Phase 0.5:\n%s\n' "$REST"
@@ -1682,6 +1725,15 @@ if [ "$P4_TYPE" = meeting ]; then
   exit 1
 fi
 ```
+
+**每一輪 verify 之前先跟上預設 branch（#619）**，只在 PR path（`--in-chain` 與 direct-commit 不跑）。這一輪審的就是之後會合併的樹，close stage 不必因為 branch 落後而停下、再多驗一輪：
+
+```bash
+DEFAULT_BRANCH=$(gh api "repos/$GITHUB_REPO" --jq .default_branch) && [ -n "$DEFAULT_BRANCH" ] \
+  && bash "${CLAUDE_PLUGIN_ROOT}/scripts/catch-up.sh" --cwd "$CWD" --issue "$N" --default "$DEFAULT_BRANCH"; echo "→ catch-up exited $?"
+```
+
+`merged`：先對新的 HEAD 跑一次 CI 閘門（`bash "${CLAUDE_PLUGIN_ROOT}/scripts/idd-ci-gate.sh" run --commit <HEAD> --cwd "$CWD"`），沒過（結束碼 1）就先修再 verify，其他結束碼照常往下，由 Phase 4.5 處理。`current`、`skipped`：照常 verify。`conflict`：照常 verify、開 PR，那一行寫進報告（close stage 不會合併落後的 branch）。以 4 結束才停下：合併做到一半、收不回來。其他結束碼照常 verify。
 
 Args 構造同樣依 `INTERACTION` 軸條件化(Task 4.3, Requirement: "Attended interaction permits sub-skill questions"):
 
@@ -2346,7 +2398,7 @@ Phase 2 走 meeting 列的 run 不印 Run report 樣板——那些樣板宣稱�
         unattended → see Action items (an attended /idd-plan, or /idd-close)
 ```
 
-報告由模型照實填寫(Plan 填 `/idd-plan` 貼出的 Meeting Plan comment URL,unattended 時用預設文字)。之後照常附上「Phase 6 Action items surface」那一節的 Action items。**順序:先跑 Action items 區塊,再清理**——INTERACTION 遺失時,那個區塊要靠 unattended state file 回推,清掉之後就讀不到(r6 #8、#11)。meeting report 印出後同樣 `clear_unattended "$CWD"`(#123)——跳過 Run report 樣板不代表跳過這個清理(verify r2 #9)。rest mode 不在這裡清：這一張的標記由 `## Rest mode` 第 5 步的 `reset --finish yes` 清掉，meeting 也一樣，不另外 `clear_unattended`。
+報告由模型照實填寫(Plan 填 `/idd-plan` 貼出的 Meeting Plan comment URL,unattended 時用預設文字)。之後照常附上「Phase 6 Action items surface」那一節的 Action items。**順序:先跑 Action items 區塊,再清理**——INTERACTION 遺失時,那個區塊要靠 unattended state file 回推,清掉之後就讀不到(r6 #8、#11)。meeting report 印出後同樣 `clear_unattended "$CWD"`(#123)，PR path 再跑 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/idd-tree-lock.sh" release --repo "$CWD" --session-of "$PPID"`(meeting 不經過 `idd-close`，#842)——跳過 Run report 樣板不代表跳過這個清理(verify r2 #9)。rest mode 不在這裡清：這一張的標記由 `## Rest mode` 第 5 步的 `reset --finish yes` 清掉，meeting 也一樣，不另外 `clear_unattended`。
 
 #### 遠端 CI 紅燈（#465）
 
@@ -2377,7 +2429,7 @@ Done:
   remote CI: ${failed check names} failed while local CI passed                            (only when remote_ci_failed is not empty; "not readable" → say the remote checks could not be read; list remote_ci_pending as still running)
 Undo:
   gh issue reopen ${N}
-  git -C ${CWD} checkout ${DEFAULT} && git -C ${CWD} pull --ff-only
+  git -C ${CWD} checkout --no-overwrite-ignore ${DEFAULT} && git -C ${CWD} fetch origin && git -C ${CWD} merge --ff-only --no-overwrite-ignore origin/${DEFAULT}
   git -C ${CWD} revert ${MERGE_SHA}                     (direct-commit: git -C ${CWD} revert --no-edit ${PUSH_FROM}..${PUSH_TO})
   then push the revert, or open a PR with it — pushing is your call
   ${each command of branch_cleanup.restore, run as git -C ${CWD} …}        (only when a branch was deleted: the local one comes back from refs/pull/${PR}/head, the remote one from the commit the record holds)
@@ -2403,7 +2455,7 @@ Undo:                                                   (only when something was
 
 結果檔的 status 是 `stopped`、而 `merge_attempted` 或 `push_attempted` 的值是 `true` 時，merge 或 push 可能已經發生（例如 merge 成功但讀不到確認，或 helper 在呼叫之後被中斷）：照 reason 回報，並列出 `Undo:`。值是 `"refused"` 時，GitHub 拒絕了 merge 或 push、什麼都沒落地，不列 `Undo:`（verify r4 #23）。
 
-這行 `Next:` 是 Phase 6 要人接手的地方；merge 與 close 都完成、又不是 Spectra tier 時沒有 `Next:`。PR 已經合併而 `/idd-close` 停下、5c.4 又刪了本機的 branch 時，`Next:` 照 `branch_cleanup` 的 `now_on` 與 `default_updated` 寫：clone 在預設 branch 上而 `default_updated` 是 `true` 時，寫明 clone 已經在預設 branch，之後的 `/idd-close #N` 讀到的是那裡的 squash commit；不是這樣時（快轉沒成功、clone 不在任何 branch 上，或在別的 branch 上），先給 `git -C ${CWD} checkout ${DEFAULT} && git -C ${CWD} pull --ff-only origin ${DEFAULT}`，再給 `/idd-close #N`；本機的預設 branch 與 `origin` 分岔時這一步會失敗，`Next:` 寫明那些是這次 run 以外的本機 commit，要先由人處理。兩種情況都寫明這次 run 的 commit 在 PR 的 head（`git log <verified sha>`）。
+這行 `Next:` 是 Phase 6 要人接手的地方；merge 與 close 都完成、又不是 Spectra tier 時沒有 `Next:`。PR 已經合併而 `/idd-close` 停下、5c.4 又刪了本機的 branch 時，`Next:` 照 `branch_cleanup` 的 `now_on` 與 `default_updated` 寫：clone 在預設 branch 上而 `default_updated` 是 `true` 時，寫明 clone 已經在預設 branch，之後的 `/idd-close #N` 讀到的是那裡的 squash commit；不是這樣時（快轉沒成功、clone 不在任何 branch 上，或在別的 branch 上），先給 `git -C ${CWD} checkout --no-overwrite-ignore ${DEFAULT} && git -C ${CWD} fetch origin && git -C ${CWD} merge --ff-only --no-overwrite-ignore origin/${DEFAULT}`，再給 `/idd-close #N`；本機的預設 branch 與 `origin` 分岔時這一步會失敗，`Next:` 寫明那些是這次 run 以外的本機 commit，要先由人處理。兩種情況都寫明這次 run 的 commit 在 PR 的 head（`git log <verified sha>`）。
 
 **清理**：回報印出後用 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" reset --cwd "$CWD" --issue "$N"`（rest mode 另帶 `--rest-token "$TOKEN"`）刪掉 `$CWD/.claude/.idd/state/idd-all-run-$N.json` 與 `idd-all-result-$N.json`，再刪 Phase 4 gate 區塊寫的 `idd-all-gate-$N.json`（#603），下一次 run 不會讀到這次的值。rest mode 不在這裡 reset：改在下面 Cleanup 那一步，用一個指令 `reset --cwd "$CWD" --issue "$N" --rest-token "$TOKEN" --finish yes` 刪掉這三個檔並清掉 unattended 標記（它拿著 run 的鎖、先查 token）。以 4 結束時，這一張已經是另一個 session 的：什麼都不刪，這一次的呼叫就此結束。
 
@@ -2520,6 +2572,9 @@ elif [ -n "${GITHUB_REPO:-}" ] && . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionabi
   if [ "$(idd_diagnosis_type "$MT_LATEST")" = meeting ]; then
     if printf '%s\n' "${EXISTING_WORK_ITEMS:-}" | grep -qE "^- #${RN}: (existing PR #[0-9]+ declares it — not started|already merged in PR #[0-9]+)"; then
       :   # Step 0.5.1 stopped it before diagnose; its own line above says why
+    elif [ "$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/run-route.sh" --cwd "${CWD:-}" --repo "$GITHUB_REPO" --issue "$RN")" = code ]; then
+      # #384: the item goes by the route the run took, not by the type the Diagnosis has now
+      ACTION_ITEMS+=$'\n'"- #${RN}: this run implemented it as code work, and its latest trusted Diagnosis now records meeting — re-run /idd-diagnose #${RN}, then decide"
     elif [ "$MODE" != unattended ]; then
       ACTION_ITEMS+=$'\n'"- #${RN}: type=meeting, but the interaction mode of this run was lost (shell state) — if it was unattended, it stopped at diagnosed; check it by hand"
     else
@@ -2569,10 +2624,10 @@ fi
 | `--cwd` 給的目錄沒 origin remote | Phase 0.2 abort,顯示 cd path 與 git config 修法 |
 | 沒給 --cwd 且 session cwd 不是 git repo | Phase 0.3 abort,訊息含「pass --cwd /path」alternative |
 | Working tree dirty (PR mode only) | Phase 0.5 abort,顯示 `git -C $CWD status`(direct-commit mode 改 passive warning,不 abort) |
-| Not on default branch (PR mode only) | Phase 0.5 abort,提示 `git -C $CWD checkout $DEFAULT`(direct-commit mode 留 user 當前 branch) |
+| Not on default branch (PR mode only) | Phase 0.5 abort,提示 `git -C $CWD checkout --no-overwrite-ignore $DEFAULT`(direct-commit mode 留 user 當前 branch) |
 | gh auth 沒設定 | Phase 0.3 abort,提示 gh auth login |
 | Issue #N 不存在 / CLOSED | Phase 0 abort |
-| Branch 已存在 | Phase 0 AskUserQuestion(checkout / -2 suffix / abort) |
+| Branch 已存在 | 不問：沒有自己的 commit 就沿用並移到 `origin/<default>`，有沒合併的 commit 就接著做，是已合併 PR 留下的就另開 `-2`（`scripts/take-branch.sh`，#391）。本機與 origin 各有對方沒有的 commit 才 abort |
 | Diagnosis 缺 `### Complexity` 區段(helper cexit=4) | Phase 2 abort,提示手動跑 idd-diagnose。**非 meeting;meeting 只在完全沒有受信任的 Diagnosis 時才 abort**——有 Diagnosis 的 meeting 走分派表的 meeting 列(#383 verify r2) |
 | Phase 4 type guard:issue 號不是數字、helper 缺失,或最新受信任 Diagnosis 記 meeting(Phase 2 之後 type 被改了)| Phase 4 abort,**不 verify、不 push**(雲端 session 照 Phase 4〈雲端保留 commit〉push branch);本次做過的 commits 原地保留,訊息提醒查 git log,沒有 commit 時去跑 meeting unwind;照下方 abort 職責 `clear_unattended`(#383 verify r5 #11、#12)。**`GITHUB_REPO` 遺失、comment fetch 或 jq 失敗不 abort**:讀不到 type 時照 Phase 2 選的 code 路線進 verify,只印警告(r6 #2、#14)|
 | Phase 5 type guard 失敗(PR 路徑):issue 號不是數字、helper 缺失、`GITHUB_REPO` 遺失、comment fetch 失敗、comment 清單無法用 jq 讀取,或最新受信任 Diagnosis 記 meeting | Phase 5 abort,**不 push、不開 PR**(雲端 session 照 Phase 4〈雲端保留 commit〉push branch、不開 PR);branch 與 commits 保留,照下方 abort 職責 `clear_unattended`。direct-commit / `--in-chain` 不跑這個 guard(#383 verify r2、r5) |
@@ -2639,7 +2694,7 @@ Done:
   branch idd/42-bug-login-button-stops-after-3-faile: remote deleted; local deleted; the clone is on main
 Undo:
   gh issue reopen 42
-  git -C ~/src/repo checkout main && git -C ~/src/repo pull --ff-only
+  git -C ~/src/repo checkout --no-overwrite-ignore main && git -C ~/src/repo fetch origin && git -C ~/src/repo merge --ff-only --no-overwrite-ignore origin/main
   git -C ~/src/repo revert 3f2c1ab
   then push the revert, or open a PR with it — pushing is your call
   git -C ~/src/repo fetch origin refs/pull/87/head:refs/heads/idd/42-bug-login-button-stops-after-3-faile
@@ -2701,7 +2756,7 @@ Done:
   verify: pai-ensemble 2.18.0 — 4 IDD lenses + DA + Codex, model: opus; degraded: none
 Undo:
   gh issue reopen 42
-  git -C ~/src/repo checkout main && git -C ~/src/repo pull --ff-only
+  git -C ~/src/repo checkout --no-overwrite-ignore main && git -C ~/src/repo fetch origin && git -C ~/src/repo merge --ff-only --no-overwrite-ignore origin/main
   git -C ~/src/repo revert --no-edit 9a1b2c3..4d5e6f7
   then push the revert, or open a PR with it — pushing is your call
 ```
@@ -2724,7 +2779,7 @@ Phase 0.5 印 `→ Path: PR (unattended) — pr_policy absent (v2.40.0 default)`
   To restore (PR, unattended): claude plugin install ralph-loop@claude-plugins-official
 
 → Unwinding Phase 0.5 PR-mode branch setup before degrade:
-    git checkout main
+    git checkout --no-overwrite-ignore main
     Switched to branch 'main'
     git branch -d idd/42-bug-foo (no commits yet — safe delete)
     Deleted branch idd/42-bug-foo (was 0e9bb99).

@@ -341,19 +341,25 @@ MANIFEST="$ATTACH_DIR/_manifest.json"
 case "$CMD" in
 
   download)
-    mkdir -p "$ATTACH_DIR"
     read_urls
 
     TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
     BY="${IDD_CALLER:-idd-skill}"
 
     if [ -z "$URLS" ]; then
+      # #404: no manifest for an issue without attachments. `check` and `verify` need none then, and an empty one
+      # ended up in the pull request of every repository. One that is there is brought up to date.
+      if [ ! -e "$MANIFEST" ]; then
+        no_attachments ". (no manifest needed)"
+        exit 0
+      fi
       jq -n --argjson n "$NUMBER" --arg ts "$TS" --arg by "$BY" \
         '{issue: $n, fetched_at: $ts, fetched_by: $by, files: []}' > "$MANIFEST"
       no_attachments ". (empty manifest written)"
       exit 0
     fi
 
+    mkdir -p "$ATTACH_DIR"
     GH_COM_TOKEN=$(token_of github.com)
     ISSUE_TOKEN=$GH_COM_TOKEN
     [ "$ISSUE_HOST" = github.com ] || ISSUE_TOKEN=$(token_of "$ISSUE_HOST")

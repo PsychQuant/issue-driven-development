@@ -139,3 +139,44 @@ Update mode SHALL modify only the status enum field of the named row. The skill 
 | `#8 --status dismissed=3` | `STATUS_ACTION=dismissed`, `STATUS_ROW_IDX=3`, `STATUS_REASON=` (empty) |
 | `#8 --cwd /tmp/x` | `NUMBER=8`, `CWD_FLAG=/tmp/x` |
 | `#8 --cwd '#scratch'` | `NUMBER=8`, `CWD_FLAG=#scratch` (the value is taken, not read as an issue number) |
+
+---
+### Requirement: A block of the skill that stops, stops by itself
+
+Every bash block of `/idd-clarify` that calls `abort` SHALL define it above the first call, print the message on stderr, and exit non-zero: 64 in the argument block, 1 in the others. No line after the call SHALL run.
+
+#### Scenario: no issue number
+
+- **WHEN** `/idd-clarify` is called without an issue number, or with `#12abc`
+- **THEN** the argument block exits 64 and no later line of it runs
+
+#### Scenario: a row that is not a number
+
+- **WHEN** update mode is called with a row that is not a number
+- **THEN** the block exits non-zero before a new status is computed
+
+##### Example: the argument block stops by itself
+
+| arguments | exit | later lines run |
+| --- | --- | --- |
+| none | 64 | no |
+| `#12abc` | 64 | no |
+
+<!-- @trace
+source: idd-437-abort-defined
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/scripts/idd-tree-lock.sh
+  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
+  - .github/workflows/tests.yml
+  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
+  - plugins/issue-driven-dev/references/worktree-isolation.md
+  - plugins/issue-driven-dev/references/cross-repo-cwd.md
+  - plugins/issue-driven-dev/skills/idd-clarify/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/skill-arg-parsing/test.sh
+  - plugins/issue-driven-dev/scripts/tests/skill-abort-defined/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-tree-lock/test.sh
+-->
