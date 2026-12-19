@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A verify report cannot lower a reviewer's severity (#537).** The report is written by the orchestrator that wrote the
+  code, and a MEDIUM recorded as LOW used to read clean. The check compares each finding of MEDIUM or above that a
+  reviewer returned with the row it was merged into. A report whose severities were not compared is not merged
+  automatically.
+
 - **A verify report is checked before it is posted (#643, #489).** A posted report cannot be edited, and a vertical bar
   in a Findings cell, a code span included, shifts the columns on GitHub, so `/idd-all` could not read the report.
   `scripts/verify-round.py check` now refuses a report with a wrong number of cells in a row, an Action outside the
