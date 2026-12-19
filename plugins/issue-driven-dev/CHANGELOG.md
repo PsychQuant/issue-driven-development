@@ -395,6 +395,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`idd-update` no longer deletes an audit block that stands below `## Current Status` (#791).** `/idd-clarify`
+  and `idd-issue` Step 4.7 append their block to the end of the body. On an issue that already had a Current
+  Status the block stood below it, and the next update cut it away with the old status: the `### Clarity Surface`
+  table was gone and the gate of `idd-diagnose` let an unanswered question through. The splice now moves such a
+  block, its text unchanged, to above the new status. The list is closed: `### Clarity Surface`,
+  `### Linked-Context Siblings`, `### Chain pre-flight`.
 - **`process-attachments.sh` finds images the web page wrote until 2023, and host names in any letter case (#831).**
   `https://github.com/OWNER/REPO/assets/N/ID` was read as "no attachments". `check` sorted its two lists in different
   orders, so under some locales it called a file that was just downloaded new.
