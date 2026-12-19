@@ -169,7 +169,7 @@ Implementation Plan 留言（Plan tier 由 `idd-plan` 貼，Simple 由 `idd-impl
 - 每一條新增或改到的 requirement 二選一。寫得出檢查的：至少一個 `##### Example:`，標題在該 capability 裡唯一，每個 Example 都有一個帶標記的測試。整條都寫不出檢查的：**不寫** `##### Example:`，在 requirement 底下寫一行 `No executable check:` 加理由。
 - 兩者不能併用來省掉測試：第 5 步的 `links` 只在 requirement 底下**沒有任何** `##### Example:` 時才讀 `No executable check:` 那一行；只要有 Example，每個 Example 都要找得到標記，那一行不算數，檢查回 `missing`。第 4 步的 `delta-check` 會先列出寫在 Example 底下的那一行與重複的 Example 標題（#657）；留到封存之後才改，要另開一輪 `idd-<N>-fix<k>`。
 - 所有 Example 共用的定義（例如 fixture）新的 capability 放在 `## Purpose` 底下的 `###` 子段落；主規格已經有這個 capability 時寫進用到它的 requirement，因為封存保留原本的 Purpose，不採用 delta 的。`spectra archive` 只留 Purpose 與 Requirements，delta 裡其他的 `##` 段落會消失，沒有任何訊息（#557）。
-- tasks 裡每個 Example 對應一個測試 task，測試檔要帶標記 `spec-example: <capability> / <Example title>`。
+- tasks 裡每個 Example 對應一個測試 task，測試檔要帶標記 `spectra-scenario: <capability> / <Scenario 標題> / <Example title>`（Scenario 是 Example 所在的那一個）：第 5 步的連結檢查與 `spectra coverage` 都讀它（#795）。只寫 `spec-example: <capability> / <Example title>` 的舊測試在連結檢查照樣算數、不必改，但 `spectra coverage` 讀不到；`spectra-verify` 對這種測試回報沒有覆蓋時，以連結檢查為準。
 - 要替 requirement 改名時，照 Spectra 3.0.0 會套用的寫法（#617）：delta 的 `## RENAMED Requirements` 底下，名稱**不包反引號**，`TO:` 縮排兩格、接在 `FROM:` 那一項底下：
 
   ```markdown

@@ -716,4 +716,20 @@ RULE_AT=$(grep -n -F '輸入處理類' "$W2/step7.md" | sed -n '1s/:.*//p'); BAS
 require "… it stands right after the rule that a Blocking fix needs a test that fails before the fix" test "$((${RULE_AT:-99} - ${BASE_AT:-0}))" -le 2
 assert_output_grep "idd-implement's fix paragraph points at it" '契約第 7 步的隨機測試（#642）' "$W2/s06-642.md"
 
+echo "spec-wrapper-contract: the marker that both link checks read (#795)"
+# spectra-scenario: spec-on-every-issue / a project whose tests follow the contract / where the contract names the marker of a new test
+S3M="$(sed -n '/^## 3\. /,/^## 4\. /p' "$REF")"
+assert_grep "contract step 3 asks for Spectra's own marker" 'spectra-scenario: <capability> / <Scenario 標題> / <Example title>' "$S3M"
+assert_grep "… and says that the old form still counts" 'spec-example: <capability> / <Example title>' "$S3M"
+assert_grep "idd-all's propose args ask for it" 'spectra-scenario: <capability> / <Scenario title> / <Example title>' "$(sed -n '/^#### Step 3b.3: /,/^#### Step 3b.4: /p' "$ALL")"
+assert_grep "idd-implement names it where the tests are written" 'spectra-scenario: <capability> / <Scenario 標題> / <Example title>' "$(grep -F '然後照契約第 4 步：change 被 park 時' "$IMPL")"
+
+echo "spec-wrapper-contract: work that can only be done after the merge (#665)"
+# spectra-scenario: spec-on-every-issue / a plan with steps after the merge / where work after the merge is written
+assert_grep "contract step 3: not a task of the change" '合併之後才做得到的工作不寫進 `tasks.md`' "$S3M"
+S6M="$(sed -n '/^## 6\. /,/^## 7\. /p' "$REF")"
+assert_grep "contract step 6 gives it a section of its own" '`### After the merge`' "$S6M"
+assert_grep "… without checkboxes, which /idd-close would hold" '不帶 checkbox' "$S6M"
+assert_grep "idd-plan's template lists those steps apart" '### After the merge' "$(sed -n '/^## Implementation Plan (Plan tier)/,/^```$/p' "$PLUGIN/skills/idd-plan/SKILL.md")"
+
 print_summary spec-wrapper-contract

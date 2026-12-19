@@ -1564,7 +1564,8 @@ Example gets a test. A requirement that no test can check has no '##### Example:
 'No executable check: <reason>' under the requirement instead. The link check reads that line only when the
 requirement has no Example: under a requirement that has an Example it does not stand in for a test.
 tasks.md has one test task per Example, and the test file carries the marker
-'spec-example: <capability> / <Example title>'."
+'spectra-scenario: <capability> / <Scenario title> / <Example title>', which \`spectra coverage\` reads too
+('spec-example: <capability> / <Example title>' counts for the link check only)."
 
 # Renaming a requirement (#617): the form Spectra 3.0.0 applies, as references/spec-wrapper.md step 3 gives it.
 PROPOSE_ARGS="$PROPOSE_ARGS

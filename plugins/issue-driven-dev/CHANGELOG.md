@@ -460,6 +460,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`spectra coverage` sees the tests of an IDD change (#795).** The contract asked for a marker that only IDD's link check reads, so
+  Spectra's verify reported no coverage in every repository that follows it. New tests carry
+  `spectra-scenario: <capability> / <Scenario> / <Example>`, which both read; tests marked `spec-example:` need no change.
+  Change `idd-795-one-marker-for-both`.
+
 - **The spec preflight takes no command from the repository (#748).** With an empty or relative entry in PATH (a trailing colon,
   `.`), the block ran a `python3`, `jq` or `gh` that lay in the repository. It uses only the absolute entries now, also in
   `idd-all`'s copy and in the early preflight. Change `idd-748-absolute-path-entries`.
