@@ -34,7 +34,7 @@ ask / path --cwd "$U/docs"; is "a3 --cwd is where the walk starts" "0|outer/$C"
 
 I="$U/tools/inner"; repo "$I" "https://github.com/inner-owner/inner.git"; mkdir -p "$I/src"
 ask "$I/src" path; is "b1 another repository inside it, without a configuration: none" "1|"
-assert_output_grep "b2 ...and stderr names the one that was not used" "outer/$C" "$W/err"
+assert_output_grep "b2 ...and stderr names the one that was not used" "the IDD configuration in $U is not this repository" "$W/err"
 ask "$I/src" repo; is "b3 ...its own origin is the target" "0|inner-owner/inner"
 ask "$I/src" repo --configured; is "b4 ...which no configuration names" "1|"
 conf "$I" '{"ci":{"mode":"remote"}}'
@@ -84,6 +84,39 @@ for bad in "" "where" "path --cwd" "path --cwd $W/missing" "path extra" "path --
   ask "$W" $bad; is "f2 wrong call [$bad]: exit 2" "2|"
 done
 
+echo "── it cannot be told: exit 3, with the file or the reason (the caller stops) ──"
+# spec-example: idd-config-lookup / when the lookup stops
+stops() { # name dir needle-in-stderr
+  local w
+  for w in path repo "repo --configured"; do
+    # shellcheck disable=SC2086
+    ask "$2" $w; is "$1 [$w]: exit 3, no answer" "3|"
+    assert_output_grep "$1 [$w]: ...stderr names it" "$3" "$W/err"
+  done
+}
+B="$W/bad"; repo "$B" "https://github.com/bad-owner/bad.git"; mkdir -p "$B/src"; conf "$B" '{"github_repo":"top-owner/top"}'
+for text in '{not json' '[1]' 'null' '"x"' ''; do
+  conf "$B/src" "$text"; stops "i1 [$text] as the nearest configuration" "$B/src" "$B/src/$C"
+done
+rm -rf "$B/src/.claude"; old "$B" '{oops'; ask "$B" path; is "i2 a file that is not looked at does not matter" "0|bad/$C"
+rm -f "$B/$C"; stops "i3 the legacy file" "$B" "issue-driven-dev.local.json"
+rm -rf "$B/.claude"; mkdir -p "$B/.claude/.idd/local.json"; stops "i4 a directory of that name" "$B" "$B/$C"
+rm -rf "$B/.claude"; mkdir -p "$B/.claude/.idd"; ln -s "$W/gone" "$B/$C"; stops "i5 a link that leads nowhere" "$B" "$B/$C"
+rm -rf "$B/.claude"; conf "$B" '{"github_repo":"top-owner/top"}'
+mkdir -p "$W/nojq"; for x in bash git python3 dirname basename head sed tr cat env uname; do p=$(command -v "$x") && ln -sf "$p" "$W/nojq/$x"; done
+OUT=$(cd "$B" && PATH="$W/nojq" "$BASH" "$SCRIPT" repo 2> "$W/err"); RC=$?
+is "i6 without jq: exit 3" "3|"; assert_output_grep "i7 ...stderr says so" "jq" "$W/err"
+# the configuration of the superproject, and one that concerns nobody here
+conf "$U" '{broken'
+stops "i8 submodule: the superproject's configuration decides and cannot be read" "$U/lib" "outer/$C"
+stops "i9 another clone of the same repository" "$T" "outer/$C"
+rm -rf "$I/.claude"
+ask "$I" repo; is "i10 another repository inside it is not concerned" "0|inner-owner/inner"
+conf "$U" '{"github_repo":"outer-owner/outer","submodules":"off"}'
+# a .git that git cannot read: not "in no repository"
+G="$W/ws/broken"; mkdir -p "$G/src"; printf 'gitdir: %s\n' "$W/no-such-dir" > "$G/.git"
+stops "i11 a .git above that git cannot read" "$G/src" "$G holds a .git"
+
 echo "── nobody keeps a copy of the walk ──"
 for f in skills/idd-issue/SKILL.md skills/idd-all/SKILL.md skills/idd-clarify/SKILL.md skills/idd-verify/SKILL.md references/config-protocol.md scripts/process-attachments.sh scripts/check-closed-without-summary.sh; do
   require "g1 $f calls the script" grep -q 'find-idd-config.sh' "$PLUGIN/$f"
@@ -94,7 +127,7 @@ refute "g3 find_idd_config is gone" grep -rq 'find_idd_config' "$PLUGIN/skills" 
 
 # the blocks of idd-all and idd-clarify, run as written
 block() { awk -v a="$2" -v b="$3" 'index($0, a) { f = 1 } f { print } f && index($0, b) { exit }' "$1"; }
-block "$PLUGIN/skills/idd-all/SKILL.md" '# 4. CONFIG_PATH' 'CONFIG_PATH=$(' > "$W/all.sh"
+block "$PLUGIN/skills/idd-all/SKILL.md" '# 4. CONFIG_PATH' 'esac' > "$W/all.sh"
 echo 'printf "%s" "$CONFIG_PATH"' >> "$W/all.sh"
 block "$PLUGIN/skills/idd-clarify/SKILL.md" 'GITHUB_REPO=$(bash' 'abort' > "$W/clar.sh"
 echo 'printf "%s" "$GITHUB_REPO"' >> "$W/clar.sh"
@@ -102,6 +135,20 @@ runb() { OUT=$(cd / && CLAUDE_PLUGIN_ROOT="$PLUGIN" CWD="$2" bash -c 'abort() { 
 runb "$W/all.sh" "$U/docs"; is "h1 idd-all: the configuration of the repository" "0|outer/$C"
 rm -rf "$I/.claude"
 runb "$W/all.sh" "$I"; is "h2 idd-all: none for the repository inside it, and the block goes on" "0|"
+conf "$I" '{broken'
+runb "$W/all.sh" "$I"; is "h5 idd-all: a configuration it cannot read stops it" "9|ABORT"
+runb "$W/clar.sh" "$I"; is "h6 idd-clarify: the same" "9|ABORT"
+rm -rf "$I/.claude"
+awk '/^CONFIG_PATH=\$\(bash/ { f = 1 } f && /^```/ { exit } f' "$PLUGIN/skills/idd-issue/SKILL.md" > "$W/issue.sh"; echo 'printf "go %s" "$CONFIG_PATH"' >> "$W/issue.sh"
+awk '/^CONFIG_PATH=\$\(bash/ { f = 1 } f && /^AUTO_TAG/ { exit } f' "$PLUGIN/skills/idd-verify/SKILL.md" > "$W/verify.sh"; echo 'printf "go %s" "$CONFIG_PATH"' >> "$W/verify.sh"
+runp() { OUT=$(cd "$2" && CLAUDE_PLUGIN_ROOT="$PLUGIN" bash "$1" 2>/dev/null); RC=$?; }
+for s in issue verify; do
+  runp "$W/$s.sh" "$I"; is "h7 idd-$s: no configuration, it goes on" "0|go "
+  conf "$I" '{broken'; runp "$W/$s.sh" "$I"; refute_grep "h8 idd-$s: one that cannot be read, it does not go on" "go" "$OUT"; rm -rf "$I/.claude"
+done
+OUT=$(cd "$B" && printf '{broken' > "$B/$C" && bash "$PLUGIN/scripts/check-closed-without-summary.sh" 2>&1); RC=$?
+assert_grep "h9 check-closed-without-summary: it stops and names the file" "$C" "$OUT"
+assert_grep "h10 ...and says that it did not check" "not checked" "$OUT"
 runb "$W/clar.sh" "$I"; is "h3 idd-clarify: the inner repository" "0|inner-owner/inner"
 runb "$W/clar.sh" "$N"; is "h4 idd-clarify: no target, it stops" "9|ABORT"
 

@@ -22,11 +22,34 @@
 #     says so on stderr.
 #   - Outside any git repository: up to $HOME or /, whichever comes first.
 #
-# Exit 0: the answer is on stdout. 1: there is none. 2: a wrong call. The URL of a remote is never printed.
+# Exit 0: the answer is on stdout. 1: there is none. 2: a wrong call. 3: it cannot be told, and the caller stops: a
+# guess would post to the wrong repository. That is exactly: there is a `.git` above DIR and git cannot read the
+# repository; a configuration file that would be in effect cannot be read or is no JSON object; jq is missing. The URL of a remote is never printed.
 set -uo pipefail
 
 SCRIPT_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
 usage() { echo "usage: find-idd-config.sh path [--cwd DIR] | repo [--configured] [--cwd DIR]${1:+ ($1)}" >&2; exit 2; }
+
+stop() { echo "✗ find-idd-config: $1. Nothing was decided." >&2; exit 3; }
+
+# present FILE -> 0 when a configuration file has that name; stops when it is there and cannot be read
+present() {
+  [ -e "$1" ] || [ -L "$1" ] || return 1
+  [ -f "$1" ] && [ -r "$1" ] || stop "$1 is there and cannot be read"
+}
+# field FILE KEY -> sets FIELD to the text of the key ("" when it is absent); stops when the file is no JSON object
+field() {
+  command -v jq >/dev/null 2>&1 || stop "jq is needed to read $1 and was not found"
+  FIELD=$(jq -er --arg k "$2" 'if type == "object" then (.[$k] // "" | tostring) else error("not an object") end' "$1" 2>/dev/null) \
+    || stop "$1 is not a JSON object"
+}
+holds_one() { # dir -> 0 when a configuration file of any of the three names is there
+  local n
+  for n in .idd/local.json issue-driven-dev.local.json issue-driven-dev.local.md; do
+    if [ -e "$1/.claude/$n" ] || [ -L "$1/.claude/$n" ]; then return 0; fi
+  done
+  return 1
+}
 
 WHAT="${1:-}"; [ $# -eq 0 ] || shift
 CONFIGURED=""
@@ -83,30 +106,31 @@ PY
 
 real_dir() { ( cd -- "$1" 2>/dev/null && pwd -P ) || printf '%s\n' "$1"; }
 
-config_repo() { # dir -> sets CFG_SEEN=1 when dir holds an IDD configuration file; prints its github_repo when one names it
+config_repo() { # dir -> sets CFG_SEEN=1 when dir holds an IDD configuration file; sets CFG_REPO when one names it
   # Path precedence: new (.idd/local.json) > legacy json > legacy md frontmatter
-  local cfg r
+  local cfg
   for cfg in "$1/.claude/.idd/local.json" "$1/.claude/issue-driven-dev.local.json"; do
-    if [ -f "$cfg" ]; then
+    if present "$cfg"; then
       CFG_SEEN=1
-      r=$(jq -r '.github_repo // empty' "$cfg" 2>/dev/null || true)
-      if [ -n "$r" ]; then CFG_REPO="$r"; return 0; fi
+      field "$cfg" github_repo
+      if [ -n "$FIELD" ]; then CFG_REPO="$FIELD"; return 0; fi
     fi
   done
-  if [ -f "$1/.claude/issue-driven-dev.local.md" ]; then
+  cfg="$1/.claude/issue-driven-dev.local.md"
+  if present "$cfg"; then
     CFG_SEEN=1
-    r=$(parse_md_frontmatter "$1/.claude/issue-driven-dev.local.md")
-    if [ -n "$r" ]; then CFG_REPO="$r"; return 0; fi
+    CFG_REPO=$(parse_md_frontmatter "$cfg")
+    [ -z "$CFG_REPO" ] || return 0
   fi
   return 1
 }
 
 submodules_off() { # dir -> 0 when a JSON configuration of dir sets submodules to off (the first file that names the key decides)
-  local cfg v
+  local cfg
   for cfg in "$1/.claude/.idd/local.json" "$1/.claude/issue-driven-dev.local.json"; do
-    [ -f "$cfg" ] || continue
-    v=$(jq -r '.submodules // empty' "$cfg" 2>/dev/null || true)
-    [ -z "$v" ] || { [ "$v" = "off" ]; return; }
+    present "$cfg" || continue
+    field "$cfg" submodules
+    [ -z "$FIELD" ] || { [ "$FIELD" = "off" ]; return; }
   done
   return 1
 }
@@ -117,9 +141,9 @@ try() { # dir -> 0 when this directory answers the question (CFG_REPO, or CFG_PA
   if [ "$WHAT" = repo ]; then config_repo "$1"; return; fi
   local cfg
   for cfg in "$1/.claude/.idd/local.json" "$1/.claude/issue-driven-dev.local.json"; do
-    if [ -f "$cfg" ]; then CFG_SEEN=1; CFG_PATH="$cfg"; return 0; fi
+    if present "$cfg"; then field "$cfg" github_repo; CFG_SEEN=1; CFG_PATH="$cfg"; return 0; fi
   done
-  if [ -f "$1/.claude/issue-driven-dev.local.md" ]; then
+  if present "$1/.claude/issue-driven-dev.local.md"; then
     CFG_SEEN=1
     echo "ℹ $1/.claude/issue-driven-dev.local.md is the legacy form: only its github_repo is read (find-idd-config.sh repo)" >&2
   fi
@@ -131,10 +155,22 @@ same_repository() { # dir dir: both origins name one repository
   a=$(origin_repo "$1" 2>/dev/null) && b=$(origin_repo "$2" 2>/dev/null) && same_name "$a" "$b"
 }
 
-CFG_SEEN=""; CFG_REPO=""; CFG_PATH=""
+CFG_SEEN=""; CFG_REPO=""; CFG_PATH=""; FIELD=""
 here=$(pwd -P)
 home=$(real_dir "$HOME")
-top=$(git rev-parse --show-toplevel 2>/dev/null) && top=$(real_dir "$top") || top=""
+if top=$(git rev-parse --show-toplevel 2>/dev/null); then
+  top=$(real_dir "$top")
+else
+  # git says no. That is "in no repository" only when there is no .git above; otherwise the boundary is unknown.
+  top=""; dir="$here"
+  while :; do
+    if [ -e "$dir/.git" ] || [ -L "$dir/.git" ]; then
+      stop "$dir holds a .git and git cannot read the repository: $(git rev-parse --show-toplevel 2>&1 | head -1)"
+    fi
+    [ "$dir" != "/" ] || break
+    dir=$(dirname "$dir")
+  done
+fi
 
 if [ -z "$top" ]; then
   # In no git repository: the plain walk. There is no origin to fall back on.
@@ -158,11 +194,14 @@ done
 if [ -z "$CFG_SEEN" ] && [ "$top" != "/" ] && [ "$top" != "$home" ]; then
   dir=$(dirname "$top")
   while :; do
-    if try "$dir" && same_repository "$top" "$dir"; then answer; fi
-    if [ -n "$CFG_SEEN" ]; then
+    if holds_one "$dir"; then   # the nearest one: read only when it concerns this repository, and nothing above it
+      if same_repository "$top" "$dir"; then
+        if try "$dir"; then answer; fi
+      fi
       sup=$(git -C "$top" rev-parse --show-superproject-working-tree 2>/dev/null || true)
-      if [ -n "$sup" ] && submodules_off "$dir" \
-         && [ "$(real_dir "$sup")" = "$(real_dir "$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null || echo /nonexistent)")" ]; then
+      if [ -n "$sup" ] && [ "$(real_dir "$sup")" = "$(real_dir "$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null || echo /nonexistent)")" ] \
+         && submodules_off "$dir"; then
+        try "$dir" || true
         if [ "$WHAT" = path ]; then
           echo "ℹ this is a submodule and the superproject's configuration sets submodules to off: $CFG_PATH is used" >&2
           answer
@@ -173,8 +212,8 @@ if [ -z "$CFG_SEEN" ] && [ "$top" != "/" ] && [ "$top" != "$home" ]; then
         echo "ℹ this is a submodule and the superproject's configuration sets submodules to off: target repo taken from $own: $CFG_REPO" >&2
         answer
       fi
-      [ "$WHAT" != path ] || [ -z "$CFG_PATH" ] || echo "ℹ the configuration $CFG_PATH is not this repository's and is not used" >&2
-      break   # nothing above the nearest configuration is read
+      [ "$WHAT" != path ] || echo "ℹ the IDD configuration in $dir is not this repository's and is not used" >&2
+      break
     fi
     { [ "$dir" = "/" ] || [ "$dir" = "$home" ]; } && break
     dir=$(dirname "$dir")

@@ -145,7 +145,9 @@ TaskCreate(name="report_and_stop", description="回報 issue number/URL(group �
 由 `scripts/find-idd-config.sh` 找（規則見 config-protocol mechanism 4，#830）：在 git repo 裡只找這個 repo 自己的設定，**新路徑 `.claude/.idd/local.json` 優先**，legacy 次之（#195）；外層別的 repo 或上層資料夾的設定不會生效。
 
 ```bash
-CONFIG_PATH=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/find-idd-config.sh" path) || CONFIG_PATH=""   # 空的：沒有設定
+CONFIG_PATH=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/find-idd-config.sh" path)
+case $? in 0|1) ;;   # 1：沒有設定，CONFIG_PATH 是空的
+  *) echo "✗ 讀不出 IDD 設定（原因見上）：不建立 issue，否則可能開到錯的 repo" >&2; exit 1 ;; esac
 ```
 
 stderr 的 `ℹ` 行照印（哪一份設定沒有採用；只有 legacy `.md` 時，target 用同一支 script 的 `repo` 取）。

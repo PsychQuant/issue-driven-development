@@ -1625,7 +1625,8 @@ Master report 貼出、且 **Aggregate PASS** 後，`tag_verified` step 在 revi
 # Only when Aggregate verdict == PASS
 [ "$AGGREGATE_VERDICT" != "PASS" ] && { echo "→ verify FAIL — no verified tag"; }   # FAIL: no snapshot tag
 # resolve the walked-up IDD config (new path first, legacy fallback — see the Configuration section)
-CONFIG_PATH=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/find-idd-config.sh" path) || CONFIG_PATH=""
+CONFIG_PATH=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/find-idd-config.sh" path)
+case $? in 0|1) ;; *) echo "⚠ the IDD configuration cannot be read (see above): no verified tag" >&2; exit 0 ;; esac
 AUTO_TAG_ENABLED=$(jq -r '.auto_tag.enabled // true' "$CONFIG_PATH" 2>/dev/null || echo true)
 [ "$AUTO_TAG_ENABLED" = "false" ] && { echo "→ auto_tag disabled — skipping verified tag"; }   # opt-out
 

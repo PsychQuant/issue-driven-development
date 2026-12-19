@@ -493,7 +493,9 @@ if [[ ! "$GITHUB_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
 fi
 
 # 4. CONFIG_PATH: the IDD configuration of the repository of $CWD, never of another one around it (config-protocol mechanism 4, #830)
-CONFIG_PATH=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/find-idd-config.sh" path --cwd "$CWD") || CONFIG_PATH=""  # empty: no configuration
+CONFIG_PATH=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/find-idd-config.sh" path --cwd "$CWD")
+case $? in 0|1) ;;   # 1: no configuration, CONFIG_PATH is empty
+  *) abort "The IDD configuration cannot be read (the reason is above): repair that file first; the run would use the wrong settings" ;; esac
 
 # 5. Stop mode (#595): --stop wins; else verify_stop.mode of the config. A config value outside the three is
 #    no stop mode — the stricter behaviour (fewer automatic merges), so a typo never loosens anything.
