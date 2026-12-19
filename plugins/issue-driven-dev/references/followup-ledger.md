@@ -65,4 +65,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/followup-ledger.py" pending --repo '<owne
 ## 沒有做的
 
 - 兩個 session 同時對同一張被驗證的 issue 跑 Step 5b 的互斥（維護者 2026-12-17：很少見，加鎖的成本不值得）。
-- `read` 失敗而 `legacy` 是清單時（對照表的第一行被改壞），Step 5b 仍然建立 issue 並貼不帶標記的留言。那時沒有對照表可以先記，是唯一沒有先記下一列就建立 issue 的情況。
+
+## 對照表讀不出來時
+
+`read` 的結束碼不是 0 時，一張 follow-up issue 都不開，也不貼留言；finding 留在 verify 報告裡，等對照表修好再對同一份報告重跑 Step 5b（維護者 2026-12-19 的決定）。重複開的 issue 要人去清，而發現還在報告裡，不會遺失。所以沒有「先建立 issue、沒有先記下一列」的情況。以前的 verify 貼過的不帶標記的留言仍然認得：裡面的 issue 列在 `legacy`，對照表讀得到時照樣比對、收進表裡。
