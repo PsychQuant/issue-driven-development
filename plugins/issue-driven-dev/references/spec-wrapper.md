@@ -237,12 +237,12 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" delta-check --cwd "$CWD" 
    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" archive-settle --cwd "$CWD" --change "$CHANGE" --issue "${NUMBER:-${N:-}}"
    ```
 
-   - `ok`：主規格有 change 說的每一個段落、新增、修改、改名與移除，連內文也一致。它順手做了兩件事，印在 `removed` 與 `untraced`：這個 change 移除了某個 capability 的最後一條 requirement 時，刪掉那份只剩 Purpose 的主規格（#664）；追溯區塊（`<!-- @trace … -->`）的 `code:`、`tests:` 只留這張 issue 的 commit 改過的檔案（Spectra 會把工作區裡不相干、沒追蹤的檔名也寫進去，#678）。兩者都跟封存放進同一個 commit。
+   - `ok`：主規格有 change 說的每一個段落、新增、修改、改名與移除，連內文也一致。它順手做了兩件事，印在 `removed` 與 `untraced`：這個 change 移除了某個 capability 的最後一條 requirement 時，刪掉那份只剩 Purpose 的主規格（#664）；追溯區塊（`<!-- @trace … -->`）的 `code:`、`tests:` 只留這張 issue 的 commit 改過的檔案（Spectra 會把工作區裡不相干、沒追蹤的檔名也寫進去，#678）。兩者都跟封存放進同一個 commit。`spectra archive` 從 `.gitignore` 拿掉自己那一行、或拿掉主規格檔尾的換行時，它也放回去（`.gitignore` 印在 `restored`，#789）。
    - `mismatch`：封存漏掉了 `mismatch` 列的東西。不 commit，停下，把那幾行轉給人；工作樹裡的封存與主規格保持原樣。
    - `error`、結束碼 64 或沒有輸出：停下回報，不 commit。
 
    確認之後跑 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" scrub-authors --cwd "$CWD"`，拿掉 `spectra archive` 寫進 `archived_by` 的 email（#611），印法與第 3 步相同；不是 `ok` 就停下，不 commit。
-4. commit：`chore: archive <change 名稱> (#N)`。
+4. commit：`chore: archive <change 名稱> (#N)`，只放 `archive-settle` 印的 `commit` 那幾個路徑：對每一個跑 `git -C "$CWD" add -A -- <路徑>`，再 `git -C "$CWD" commit -m … -- <同樣那幾個路徑>`，不用 `git add -A`。`outside` 有東西時印出來：那是工作樹裡別的改動，或封存動到的其他檔，不放進這個 commit，也不還原；不停下。
 5. 連結檢查：
 
 ```bash

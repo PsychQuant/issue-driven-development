@@ -362,6 +362,30 @@ old7 "" "work (o/issues#7)"; cfg '{"github_repo": "o/issues"}'; settle; assert_e
 arch "## ADDED Requirements\n\n$REQ_B" "$P0$REQ_A" "$P0$REQ_A\n$REQ_B"; tr_ mail/private.md | sed 's/idd-7-x/idd-6-y/' >> "$R/openspec/specs/cap/spec.md"; BEFORE="$(cat "$R/openspec/specs/cap/spec.md")"; settle
 assert_eq "the block of another change is left alone" "$BEFORE" "$(cat "$R/openspec/specs/cap/spec.md")"
 
+echo "spec-stage: what the archive changes outside the change (#789)"
+# spec-example: spec-on-every-issue / what archive-settle does with files outside the change
+DLT="## ADDED Requirements\n\n$REQ_B"; AFTER="$P0$REQ_A\n$REQ_B"
+ign() { # .gitignore at HEAD, .gitignore after the archive
+  arch "$DLT" "$P0$REQ_A" "$AFTER"; printf '%b' "$1" > "$R/.gitignore"; git -C "$R" add .gitignore; git -C "$R" commit -qm ig; printf '%b' "$2" > "$R/.gitignore"; settle
+}
+V='openspec/.vector-search.db*'
+ign "a\n$V\nb\n" 'a\nb\n'; assert_eq "Spectra took its line out of .gitignore: put back and named" "ok|.gitignore||" "$(f .status)|$(f '.restored | join(",")')|$(f '.outside | join(",")')|$(git -C "$R" status --porcelain -- .gitignore)"
+ign "a\n$V" 'a'; assert_eq "… also without a newline at the end" ".gitignore|" "$(f '.restored | join(",")')|$(git -C "$R" status --porcelain -- .gitignore)"
+ign "a\n$V\nb\n" 'a\n'; assert_eq "another line is gone too: left alone and named" "|.gitignore" "$(f '.restored | join(",")')|$(f '.outside | join(",")')"
+ign "a\n" 'a\nmine\n'; assert_eq "a change of one's own: left alone and named" "|.gitignore" "$(f '.restored | join(",")')|$(f '.outside | join(",")')"
+arch "$DLT" "$P0$REQ_A" "${AFTER%'\n'}"; settle; assert_eq "the main spec lost the newline at its end: put back" "0a" "$(tail -c 1 "$R/openspec/specs/cap/spec.md" | od -An -tx1 | tr -d ' ')"
+arch "$DLT" "${P0}${REQ_A%'\n'}" "${AFTER%'\n'}"; settle; assert_eq "it had none at HEAD: left as it is" "2e" "$(tail -c 1 "$R/openspec/specs/cap/spec.md" | od -An -tx1 | tr -d ' ')"
+arch "$DLT" "$P0$REQ_A" "$AFTER"; mkdir -p "$R/openspec/changes/idd-8-other" "$R/openspec/specs/else" "$R/mail"
+echo x > "$R/openspec/changes/idd-8-other/proposal.md"; echo x > "$R/openspec/specs/else/spec.md"; echo x > "$R/mail/m.md"; echo more >> "$R/a.py"; settle
+assert_eq "other work in the tree is named" "a.py,mail/m.md,openspec/changes/idd-8-other/proposal.md,openspec/specs/else/spec.md" "$(f '.outside | join(",")')"
+assert_eq "… and what belongs to the archive is listed for the commit" "openspec/changes/archive/2026-01-02-idd-7-x,openspec/specs/cap" "$(f '.commit | join(",")')"
+f '.commit[]' | while IFS= read -r p; do git -C "$R" add -A -- "$p"; done; git -C "$R" commit -qm archive
+assert_eq "… a commit of those paths leaves the other work out" "a.py mail/m.md openspec/changes/idd-8-other/proposal.md openspec/specs/else/spec.md" "$(git -C "$R" status --porcelain -uall | cut -c4- | sort | paste -s -d ' ' -)"
+arch "## REMOVED Requirements\n\n$REQ_A" "$P0$REQ_A" "$P0"; mkdir -p "$R/openspec/changes/idd-7-x"; echo p > "$R/openspec/changes/idd-7-x/proposal.md"; git -C "$R" add openspec/changes/idd-7-x; git -C "$R" commit -qm open; rm -r "$R/openspec/changes/idd-7-x"; settle
+assert_eq "the tracked files of the open change, a removed spec and the .gitkeep belong to the archive" "openspec/changes/archive/2026-01-02-idd-7-x,openspec/changes/idd-7-x,openspec/specs/.gitkeep,openspec/specs/cap" "$(f '.commit | join(",")')"
+assert_eq "… and nothing is outside" "" "$(f '.outside | join(",")')"
+assert_grep "the contract commits only those paths" '`commit`' "$S5C"; assert_grep "… and says what outside means" '`outside`' "$S5C"
+
 echo "spec-stage: the contract's Implementation Complete carries the checklist (#551)"
 # spec-example: spec-on-every-issue / the format in the contract's step 6
 S6C="$(section "$REF" '## 6\. ' '## 7\. ')"

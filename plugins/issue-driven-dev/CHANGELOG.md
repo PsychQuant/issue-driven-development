@@ -460,6 +460,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The archive commit holds only the archive (#789).** `spectra archive` takes its own line out of `.gitignore` and the newline
+  off the end of a main spec, and those changes went into the commit unseen. `archive-settle` puts both back, lists the paths
+  that belong to the archive (`commit`) and every other change in the tree (`outside`); the contract commits the first and
+  prints the second. Change `idd-789-archive-commit`.
+
 - **An Example written the wrong way is found before the archive (#657).** `delta-check` now lists a `No executable check:`
   line under an Example and an Example title used twice. The link check refused both, but only after the archive, and the
   correction cost a whole `idd-<N>-fix<k>` change. Change `idd-657-examples-checked-early`.

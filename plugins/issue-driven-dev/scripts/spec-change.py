@@ -120,7 +120,10 @@ file) and exits with a fixed code. A usage error prints to stderr and exits 64.
       (with its directory when that is empty; a `.gitkeep` keeps an empty specs/), and the trace blocks of this
       change keep only files changed by the commits that name the issue and are not on the remote's default
       branch (tracked files when no commit names it; the issue's own files when none of the listed ones is left).
-      {"status": ok, "removed": [...], "untraced": [...]}   exit 0
+      `.gitignore` is put back when the only change since HEAD is that Spectra took its own line out of it, and so is
+      the newline at the end of a main spec (#789). `commit` lists the paths that belong to this archive, for `git add`;
+      `outside` every other path git reports: work of somebody else, or something else the archive touched.
+      {"status": ok, "removed": [...], "untraced": [...], "restored": [...], "commit": [...], "outside": [...]}   exit 0
       {"status": mismatch, "mismatch": ["..."]}   exit 1
       {"status": error, "reason": "..."}   exit 2
 
@@ -1551,6 +1554,32 @@ def retrace(text, name, mine, tracked, sd):
     return TRACE_RE.sub(one, text), dropped
 
 
+VECTOR_LINE_RE = re.compile(rb"\.vector-search\.db\*?\s*$")
+
+
+def put_back_ignore_lines(top):
+    """Spectra's archive takes its own `<dir>/.vector-search.db*` line out of .gitignore (#789). Put the file back when that
+    is all that changed since HEAD; anything else in it is somebody's work."""
+    path = os.path.join(top, ".gitignore")
+    at_head, now = git(top, "show", "HEAD:.gitignore", check=False), bytes_of(path)
+    if at_head.returncode != 0 or now is None or os.path.islink(path) or now == at_head.stdout:
+        return []
+    kept = [x for x in at_head.stdout.split(b"\n") if not VECTOR_LINE_RE.search(x)]
+    if b"\n".join(kept).rstrip(b"\n") != now.rstrip(b"\n"):
+        return []
+    with open(path, "wb") as fh:
+        fh.write(at_head.stdout)
+    return [".gitignore"]
+
+
+def archive_paths(top, sd, name, hit, caps):
+    """(paths of this archive that git reports, as the pathspecs to commit; every other path git reports)."""
+    dirty = dirty_paths(top)
+    own = [f"{sd}/changes/{name}", f"{sd}/changes/archive/{hit}", f"{sd}/specs/.gitkeep"] + [f"{sd}/specs/{c}" for c in caps]
+    inside = {p: [x for x in dirty if x == p or x.startswith(p + "/")] for p in own}
+    return sorted(p for p, xs in inside.items() if xs), sorted(dirty - {x for xs in inside.values() for x in xs})
+
+
 def cmd_archive_settle(argv):
     a = parse(argv, {"--cwd", "--change", "--issue"}, ["--cwd", "--change", "--issue"])
     name = a["--change"]
@@ -1565,21 +1594,22 @@ def cmd_archive_settle(argv):
         hits = [d for d in (os.listdir(archive) if os.path.isdir(archive) else []) if re.match(ARCHIVE_DIR_RE % re.escape(name), d)]
         if len(hits) != 1 or os.path.lexists(os.path.join(top, sd, "changes", name)):
             raise Fail(f"{name} is not archived in this working tree ({len(hits)} archive directories)")
-        mismatch, mains = [], []
+        mismatch, mains, caps = [], [], []
         for cap, _, delta in deltas_in(os.path.join(archive, hits[0])):
             rel = f"{sd}/specs/{cap}/spec.md"
+            caps.append(cap)
             raw = bytes_of(os.path.join(top, rel))
             main = None if raw is None else raw.decode("utf-8")
             at_head = git(top, "show", f"HEAD:{rel}", check=False)
             mismatch += spec_mismatches(cap, delta, main, at_head.stdout.decode("utf-8", "replace") if at_head.returncode == 0 else "")
             if main is not None:
-                mains.append((rel, main, delta))
+                mains.append((rel, main, delta, at_head.returncode == 0 and at_head.stdout.endswith(b"\n")))
         if mismatch:
             return emit({"status": "mismatch", "mismatch": mismatch}, 1)
         mine = issue_files(top, a["--issue"])
         tracked = {os.fsdecode(x) for x in git(top, "ls-files", "-z").stdout.split(b"\0") if x}
         removed, untraced = [], set()
-        for rel, main, delta in mains:
+        for rel, main, delta, ended in mains:
             full = os.path.join(top, rel)
             if delta.names["REMOVED"] and not requirements(main):
                 os.unlink(full)
@@ -1592,11 +1622,16 @@ def cmd_archive_settle(argv):
                         pass
                 continue
             text, dropped = retrace(main, name, mine, tracked, sd)
-            if dropped:
+            if ended and not text.endswith("\n"):   # Spectra drops the newline at the end of a file that had one (#789)
+                text += "\n"
+            if text != main:
                 with open(full, "wb") as fh:
                     fh.write(text.encode("utf-8"))
                 untraced |= dropped
-        return emit({"status": "ok", "removed": removed, "untraced": sorted(untraced)}, 0)
+        restored = put_back_ignore_lines(top)
+        paths, outside = archive_paths(top, sd, name, hits[0], caps)
+        return emit({"status": "ok", "removed": removed, "untraced": sorted(untraced), "restored": restored,
+                     "commit": paths, "outside": outside}, 0)
     except (Fail, OSError, UnicodeDecodeError) as exc:
         return emit({"status": "error", "reason": str(exc)}, 2)
 
