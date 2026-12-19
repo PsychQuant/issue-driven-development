@@ -120,7 +120,7 @@ idd-all 不取代 atomic skills,而是包它們。每個 phase 仍透過 `Skill(
 1. 對每個 `#N` 讀最新 Diagnosis 的 `### Conflict Class`（emit 契約見 `idd-diagnose`）。缺 / 無法 parse → 預設 `D_diagnose_first` 並 **surface**（印出來），不靜默、不預設成 parallel class。
 2. 按 conflict-class discipline 排序處理順序：`E_verified_close`（cheap verify+close）與 `D_diagnose_first`（先 read-only diagnose、再 re-bucket）優先；`B_resource_serialize` / `C_shared_module_coord` 觸碰**同一具名資源**者相鄰序列化、不交錯；`A_parallel_safe` 之間順序不拘。同檔的 issue 視為一組（不拆開）。
 3. 逐一（sequential）跑 `/idd-all #N`。`A_parallel_safe` issue **可選**用 `scripts/idd-worktree.sh create <N>` 隔離工作樹，讓你**事後**能把這些 branch 手動並行推進；serialize-class 不隔離也安全（反正 sequential）。#480 起，spec preflight 在 linked worktree 裡對每一張 issue 都停下（Spectra 在那裡會寫進主工作樹），所以不要用這個選項；要隔離就改用 `python3 scripts/idd-clone.py create <N> --repo-root <dir>` 建的獨立 clone（#488）。
-4. 每張的終點與單張相同（#392）：verify 乾淨就 merge 並 close；停在 guardrail 的留在 verified；meeting 停在 diagnosed 或 planning。**PR mode** 的每一張結束後（不論有沒有 merge），先 `git -C "$CWD" checkout -q <default> && git -C "$CWD" pull --ff-only -q` 回到並更新預設 branch，再開始下一張，任一步失敗就停止整批並回報是哪一張、哪一步。**direct-commit** 的 batch 不切換 branch：每一張都留在使用者開始時的 branch（Phase 0.5 的契約）。
+4. 每張的終點與單張相同（#392）：verify 乾淨就 merge 並 close；停在 guardrail 的留在 verified；meeting 停在 diagnosed 或 planning。**PR mode** 的每一張結束後（不論有沒有 merge），先 `git -C "$CWD" checkout -q <default> && git -C "$CWD" pull --ff-only -q` 回到並更新預設 branch，再開始下一張，任一步失敗就停止整批並回報是哪一張、哪一步。這一張在自己的 clone 裡跑時（`→ Working in:` 不是使用者開始時的目錄，#842）不做這兩個動作；每一張都從使用者開始時的目錄開始。**direct-commit** 的 batch 不切換 branch：每一張都留在使用者開始時的 branch（Phase 0.5 的契約）。
 
 不想自己列號碼時用下一節的 rest mode：它同樣依序跑，由程式挑選與排序。
 
@@ -770,6 +770,15 @@ echo "→ Path: ${PATH_AXIS} (${INTERACTION}) — ${REASON}"
 REQUESTED_PATH="$PATH_AXIS"   # #392: Step 0.6 may downgrade PATH_AXIS; Step 0.7 records both
 echo "→ requested path: $REQUESTED_PATH"
 
+# #842: the folder is settled before anything of this run is written or checked out. When another live session holds
+# the tree, the whole run works in a clone of its own (scripts/claim-tree.sh). A stop here leaves nothing to clean up.
+if [ "$PATH_AXIS" = PR ] && [ -z "${IN_CHAIN:-}" ] && [ -z "${REST_ROOT:-}" ]; then
+  CLAIMED=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/claim-tree.sh" --cwd "$CWD" --issue "${N:-}" --session-of "$PPID") \
+    || { echo "Stopped: Step 0.5: there is no folder for this run to work in (reason above): nothing was made"; exit 3; }
+  CWD="$CLAIMED"
+fi
+echo "→ Working in: $CWD"   # every later step takes CWD from this line when the shell lost it
+
 # Unattended signal (#123 — normative contract: references/unattended-contract.md)
 # State file 是 harness 內唯一跨 tool-call 可靠訊號（env var 不跨 fresh shell、
 # TTY 恆非互動 #222）。attended 分支的 clear 是防呆：清掉 crashed prior run 的殘留。
@@ -843,6 +852,16 @@ abort() { printf 'ABORT: %s\n' "$*" >&2; exit 1; }
 # PATH_AXIS is shell state: lost, this block would make no branch and say nothing, and the commits would land on the default branch
 case "${PATH_AXIS:-}" in PR|direct-commit) ;; *) abort "PATH_AXIS is '${PATH_AXIS:-}' — take it from the line '→ Path:' of Step 0.5 and run this block again" ;; esac
 if [ "$PATH_AXIS" = "PR" ]; then
+  N="19"  # 從 args 或 idd-issue 結果取得
+  # from scratch the issue has its number only now: ask for the folder again (#842; the answer is the same otherwise)
+  if [ -z "${IN_CHAIN:-}" ] && [ -z "${REST_ROOT:-}" ]; then
+    CLAIMED=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/claim-tree.sh" --cwd "$CWD" --issue "${N:-}" --session-of "$PPID") \
+      || abort "there is no folder for this run to work in (reason above)."
+    if [ "$CLAIMED" != "$CWD" ]; then
+      . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh"; [ ! -f "$CWD/$STATE_REL" ] || mark_unattended "$CLAIMED" "idd-all"
+      clear_unattended "$CWD"; CWD="$CLAIMED"; echo "→ Working in: $CWD"
+    fi
+  fi
   # PR-mode-only preconditions
   if [ -n "$(git -C "$CWD" status --porcelain)" ]; then
     echo "Uncommitted changes detected in $CWD. PR mode needs a clean working tree."
@@ -861,7 +880,6 @@ if [ "$PATH_AXIS" = "PR" ]; then
   fi
 
   # Build feature branch name
-  N="19"  # 從 args 或 idd-issue 結果取得
   TITLE=$(gh api "repos/$GITHUB_REPO/issues/$N" --jq .title) || abort "Could not read the title of #$N (gh's reason is above)."
   # SLUG sanitization — POSIX-portable; avoids BSD/GNU sed `\|` divergence (#6 fix)
   # The second sed runs AFTER the cut: a cut that lands on a separator leaves a
@@ -2355,7 +2373,7 @@ Phase 2 走 meeting 列的 run 不印 Run report 樣板——那些樣板宣稱�
         unattended → see Action items (an attended /idd-plan, or /idd-close)
 ```
 
-報告由模型照實填寫(Plan 填 `/idd-plan` 貼出的 Meeting Plan comment URL,unattended 時用預設文字)。之後照常附上「Phase 6 Action items surface」那一節的 Action items。**順序:先跑 Action items 區塊,再清理**——INTERACTION 遺失時,那個區塊要靠 unattended state file 回推,清掉之後就讀不到(r6 #8、#11)。meeting report 印出後同樣 `clear_unattended "$CWD"`(#123)——跳過 Run report 樣板不代表跳過這個清理(verify r2 #9)。rest mode 不在這裡清：這一張的標記由 `## Rest mode` 第 5 步的 `reset --finish yes` 清掉，meeting 也一樣，不另外 `clear_unattended`。
+報告由模型照實填寫(Plan 填 `/idd-plan` 貼出的 Meeting Plan comment URL,unattended 時用預設文字)。之後照常附上「Phase 6 Action items surface」那一節的 Action items。**順序:先跑 Action items 區塊,再清理**——INTERACTION 遺失時,那個區塊要靠 unattended state file 回推,清掉之後就讀不到(r6 #8、#11)。meeting report 印出後同樣 `clear_unattended "$CWD"`(#123)，PR path 再跑 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/idd-tree-lock.sh" release --repo "$CWD" --session-of "$PPID"`(meeting 不經過 `idd-close`，#842)——跳過 Run report 樣板不代表跳過這個清理(verify r2 #9)。rest mode 不在這裡清：這一張的標記由 `## Rest mode` 第 5 步的 `reset --finish yes` 清掉，meeting 也一樣，不另外 `clear_unattended`。
 
 #### 遠端 CI 紅燈（#465）
 

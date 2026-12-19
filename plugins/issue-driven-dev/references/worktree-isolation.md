@@ -154,6 +154,8 @@ Case A 落地時會用的 harness primitive：**`Agent(isolation:"worktree")`** 
 | **exit 3**（另一 live session 持鎖） | **自己** escalate：`python3 scripts/idd-clone.py create <N> --repo-root <dir>`，在獨立的 clone（`.claude/worktrees/clone-<N>/`）裡工作，見下方 § Standalone clone（#488）。helper 失敗時印它的原因與一行警告，留在 shared tree |
 | **exit 4 / 其他**（lock infra 壞） | **fail-open**：留在 main tree + visible warning，**永不**擋工作 |
 
+**PR mode 的 `/idd-all` 在建 branch 之前就要鎖（#842）**：`idd-implement` 才要的話，別的 session 的資料夾已經被換了 branch。Step 0.5 呼叫 `scripts/claim-tree.sh`，別的 session 持有鎖時整個 run 從第一步起就在這張 issue 的 clone 裡，`idd-implement` Step 0.4 隨後拿到的是 clone 的鎖。結束碼見該 script 的開頭。
+
 **Lock 契約**（`scripts/idd-tree-lock.sh`）：
 
 - Lock = 檔案 `.claude/.idd/tree-lock`（`set -C` atomic），記錄 holder / pid / heartbeat / epoch / pid_start（pid 的啟動時間，#540）；透過 common Git directory 的 `info/exclude` 排除，不改 tracked `.gitignore`。
@@ -184,6 +186,7 @@ clone 的位置與內容：
 - 它在 origin 的預設 branch 上，內容是 origin 現在有的。主資料夾還沒 push 的 commit 不在裡面；clone 裡的 commit 也只會經由 origin（push、PR）回到主資料夾。
 - `user.name`、`user.email` 沿用主資料夾的值。clone 自己的 exclude 檔加上 `.claude/.idd/state/`、`.claude/worktrees/`、`.claude/.idd/tree-lock*`、`.claude/.idd/local.json`。
 - git 目錄裡有一個 mark（`idd-clone-mark`），記 issue 號與主資料夾；`in-clone` 讀的就是它。
+- submodule（含巢狀的）在交出資料夾之前取出來，不提示密碼；取不出來就以 3 結束、不留 clone（#842）。
 - 同一張 issue 再呼叫一次會沿用同一個資料夾，裡面的東西不動。
 
 **Spectra 的指令一律先 `cd "$CWD"` 再下。** Spectra CLI 沒有目錄選項，讀寫的是 shell 所在的 repo；`spec-change.py` 的子指令吃 `--cwd`，Spectra 不吃。在 clone 以外的目錄下 `spectra new change`、`spectra list`、`spectra archive`，狀態會寫進另一個 repo。

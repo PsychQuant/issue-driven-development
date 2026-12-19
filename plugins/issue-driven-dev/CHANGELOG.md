@@ -354,6 +354,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A PR-mode `/idd-all` no longer switches the branch of a folder another session works in (#842).** It made and
+  checked out `idd/<N>-…` before `idd-implement` asked for the tree lock. It now asks first (`scripts/claim-tree.sh`);
+  when another live session holds the folder, every phase runs in the standalone clone of the issue, and neither the
+  branch nor the unattended marker of the shared folder is touched. The run prints `→ Working in:`. It stops, before
+  anything is written, only when another session already works on the same issue or no clone can be made. That clone
+  and the directories of rest mode now hold their submodules, so a repository that needs one builds there; a
+  submodule that cannot be fetched is reported and no folder is handed out. Change `idd-842-folder-before-branch`.
 - **A session is no longer told that its own tree lock is held by another one (#680).** The lock was named after
   `$PPID`, which is Claude Code when a block runs directly in the Bash tool and the wrapping shell when the same
   block runs through `bash <<EOF` or from a script file; the second call then moved the session into a clone of its
