@@ -372,6 +372,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Trace blocks no longer carry unrelated file names into the specs (#678).** Spectra writes the modified and
+  untracked files of the working tree into the `@trace` comment of each requirement it archives; in one private
+  repository that put about 75 unrelated paths, private mail among them, into the specs and on the remote.
+  `archive-settle` keeps only the files that the issue's commits changed and prints the paths it took out.
 - **A capability that loses its last requirement is removed with the archive (#664).** `spectra archive` left a
   main spec with a Purpose and nothing else, and the contract did not say what to do with it. `archive-settle`
   deletes the file, and its directory when that is empty, names it in `removed`, and the deletion goes into the
