@@ -1858,8 +1858,8 @@ def ci_step(cwd, n, st, sha, retry, partial, check):
         partial["rerun"] = "person" if exc.result else "anytime"
         if exc.pending:
             partial["remote_ci_pending"] = exc.pending
-        if exc.result:
-            with state_lock(cwd, n):
+        if exc.result and st.get("rest_root") in (None, "none"):   # an issue of a rest run is not run again here, and
+            with state_lock(cwd, n):                               # its run state is written under the lock of that run only
                 cur = the_record(cwd, int(n))
                 if cur and cur.get("run_id") == st.get("run_id"):
                     write_state(cwd, n, dict(cur, ci_failures=list(cur.get("ci_failures") or [])
