@@ -1264,9 +1264,11 @@ assert_output_grep "idd-all: the abort table lists the Phase 5 type-guard FATALs
 # body phase is diagnosed, and a non-meeting unattended run must print nothing.
 P6_SRC=$(ia_block_after '#### Phase 6 Action items surface')
 assert_true "idd-all: the Phase 6 Action-items block is extractable" "[ -n \"\$P6_SRC\" ]"
+# in variables, not written inside "$(…)": bash 3.2 misreads a quoted case there (#532)
+p6_stub='gh() { [ "$P6M" = fail ] && return 1; case "$1" in issue) [ -z "$3" ] && return 1; printf "%b\n" "$P6B" ;; api) case "$2" in *"/issues//"*) return 1 ;; esac; case "$*" in *"| .body]"*) echo "[\"## Diagnosis\\n\\n### Type\\n$P6D\\n\"]" ;; *) echo "[{\"author_association\":\"OWNER\",\"body\":\"## Diagnosis\\n\\n### Type\\n$P6D\\n\"}]" ;; esac ;; esac; }; git() { return 0; }'
 p6_run() {   # $1 = Diagnosis type, $2 = issue body (\n escapes), $3 = gh mode, $4 = EXISTING_WORK_ITEMS, $5 = INTERACTION, $6 = N, $7 = CWD
   ( N="${6-7}" INTERACTION="${5-unattended}" IDD_ALL_UNATTENDED= GITHUB_REPO=o/r CWD="${7-/nonexistent}" CLAUDE_PLUGIN_ROOT="$HERE/../../.." P6D="$1" P6B="$2" P6M="${3:-ok}" EXISTING_WORK_ITEMS="${4:-}" \
-      bash -c "$(rest_stub 'gh() { [ "$P6M" = fail ] && return 1; case "$1" in issue) [ -z "$3" ] && return 1; printf "%b\n" "$P6B" ;; api) case "$2" in *"/issues//"*) return 1 ;; esac; case "$*" in *"| .body]"*) echo "[\"## Diagnosis\\n\\n### Type\\n$P6D\\n\"]" ;; *) echo "[{\"author_association\":\"OWNER\",\"body\":\"## Diagnosis\\n\\n### Type\\n$P6D\\n\"}]" ;; esac ;; esac; }; git() { return 0; }')"$'\n'"$P6_SRC" 2>&1 )
+      bash -c "$(rest_stub "$p6_stub")"$'\n'"$P6_SRC" 2>&1 )
 }
 out=$(p6_run bug '## Problem\n\n---\n\n## Current Status\n\n**Phase**: diagnosed\n')
 assert_eq "phase 6 (run): a non-meeting unattended run prints no Action items (r3 #4)" "" "$out"
@@ -1294,8 +1296,9 @@ assert_grep "phase 6 (run): an unattended run that lost N says so" 'issue number
 # r5 #13: attended runs make no lookup; non-meeting runs never fetch the body
 out=$(p6_run meeting '' fail '' attended)
 assert_eq "phase 6 (run): an attended run makes no type lookup (r5 #13)" "" "$out"
+p6_nobody_stub='gh() { case "$1" in issue) echo BODY-FETCHED >&2 ;; api) case "$*" in *"| .body]"*) echo "[\"## Diagnosis\\n\\n### Type\\nbug\\n\"]" ;; *) echo "[{\"author_association\":\"OWNER\",\"body\":\"## Diagnosis\\n\\n### Type\\nbug\\n\"}]" ;; esac ;; esac; }; git() { return 0; }'
 out=$( N=7 INTERACTION=unattended IDD_ALL_UNATTENDED= GITHUB_REPO=o/r CWD=/nonexistent CLAUDE_PLUGIN_ROOT="$HERE/../../.." \
-  bash -c "$(rest_stub 'gh() { case "$1" in issue) echo BODY-FETCHED >&2 ;; api) case "$*" in *"| .body]"*) echo "[\"## Diagnosis\\n\\n### Type\\nbug\\n\"]" ;; *) echo "[{\"author_association\":\"OWNER\",\"body\":\"## Diagnosis\\n\\n### Type\\nbug\\n\"}]" ;; esac ;; esac; }; git() { return 0; }')"$'\n'"$P6_SRC" 2>&1 )
+  bash -c "$(rest_stub "$p6_nobody_stub")"$'\n'"$P6_SRC" 2>&1 )
 assert_eq "phase 6 (run): a non-meeting unattended run does not fetch the issue body (r5 #13)" "" "$out"
 # INTERACTION lost but the unattended state file is still there → treated as unattended
 P6S=$(git_fixture_mktemp) || exit 1
