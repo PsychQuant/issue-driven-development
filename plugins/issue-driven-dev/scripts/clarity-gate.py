@@ -11,16 +11,20 @@ Stderr: the refusal, or the line about auto-deferred rows, or the line about a b
 Exit: 0 proceed · 1 refuse · 2 usage.
 
 What is read:
-  - Lines inside a ``` fenced block are dropped first: a block that is only shown as an example is no block (#181).
+  - Lines inside a fenced code block are dropped first: a block that is only shown as an example is no block (#181).
+    A fence is read as CommonMark has it: at most three leading blanks, then three or more backticks (with no further
+    backtick on the line) or tildes; it is closed by a line that holds only the same character, at least as many of
+    them. A fence still open at the end of the body that holds a `### Clarity Surface` heading, or rows of a block
+    that was open, counts as one UNRECOGNISED row: whether those rows are an example is not known.
   - A block starts at a line that begins with `### Clarity Surface` and ends before the next heading of level 1 to 3
     (#322: `## Current Status` usually follows, and a table there is not a clarity table).
-  - A table is a run of lines that begin with `|`. Its header is a row directly followed by a separator row. The
-    Status column is the header cell that reads `Status`, the Reason column the one that reads `Reason`.
+  - A table is a run of lines that hold a `|` (a leading one is optional in Markdown). Its header is the row directly
+    above the first separator row of the run; what is above the header is not part of the table. The Status column is the header cell that reads `Status`, the Reason column the one that reads `Reason`.
   - In a table with a Status column every row is judged by its Status cell. The five values, a closed list, are
     surfaced, deferred, resolved, dismissed and passed, exactly as spelled, alone or followed by a space and more
     text (`resolved @ <time> (reason: …)`). Any other cell, an empty one and a row too short to have one are
     UNRECOGNISED and count as unresolved: before #322 they matched neither grep and read as resolved.
-  - The first table of a block whose header has no Status column cannot be judged: each of its rows is UNRECOGNISED.
+  - The first table with a header, when that header has no Status column, cannot be judged: each of its rows is UNRECOGNISED.
   - A deferred row is AUTO when its reason is exactly the registered literal (rules/append-vs-modify.md, Reason
     pattern registry), and LEGACY otherwise. The reason is the cell of the Reason column, or the cell after the
     Status cell when the header has no Reason column.
@@ -36,7 +40,7 @@ VALUES = ("surfaced", "deferred", "resolved", "dismissed", "passed")
 AUTO_REASON = "unattended-auto-Step-4.6-deferred"
 HEADING = "### Clarity Surface"
 BLOCK_END = re.compile(r"^(#|##|###) ")
-FENCE = re.compile(r"^\s*```")
+FENCE = re.compile(r"^ {0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)$")
 SEPARATOR_CELL = re.compile(r"^:?-+:?$")
 CELL_SPLIT = re.compile(r"(?<!\\)\|")
 
@@ -80,13 +84,20 @@ def value_of(cell):
 
 
 def blocks_of(body):
-    """The lines of every Clarity Surface block, fenced lines dropped."""
-    out, cur, fenced = [], None, False
-    for line in body.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
-        if FENCE.match(line):
-            fenced = not fenced
+    """(the lines of every Clarity Surface block, fenced lines dropped; the line number of a fence that is never
+    closed and holds a Clarity Surface heading or rows of an open block, or None)."""
+    out, cur = [], None
+    fence, opened, hides = "", 0, False   # the marker of the open fence, its line, whether it holds something to judge
+    for k, line in enumerate(body.replace("\r\n", "\n").replace("\r", "\n").split("\n"), 1):
+        mark = FENCE.match(line)
+        if fence:
+            if mark and mark.group(1)[0] == fence[0] and len(mark.group(1)) >= len(fence) and not mark.group(2).strip():
+                fence = ""
+            elif line.startswith(HEADING) or (cur is not None and CELL_SPLIT.search(line)):
+                hides = True
             continue
-        if fenced:
+        if mark:
+            fence, opened, hides = mark.group(1), k, False
             continue
         if line.startswith(HEADING):
             cur = []
@@ -96,59 +107,75 @@ def blocks_of(body):
             cur = None
         if cur is not None:
             cur.append(line)
-    return out
+    return out, (opened if fence and hides else None)
 
 
 def tables_of(lines):
-    """Runs of consecutive lines that begin with `|`."""
-    out, cur = [], None
+    """Runs of consecutive lines that hold a `|`, each as (rows above the header, header cells or None, rows)."""
+    runs, cur = [], None
     for line in lines:
-        if line.lstrip().startswith("|"):
+        if CELL_SPLIT.search(line):
             if cur is None:
                 cur = []
-                out.append(cur)
+                runs.append(cur)
             cur.append(line)
         else:
             cur = None
+    out = []
+    for run in runs:
+        sep = next((i for i in range(1, len(run)) if is_separator(run[i])), None)
+        out.append(([], None, run) if sep is None else (run[:sep - 1], cells_of(run[sep - 1]), run[sep + 1:]))
     return out
+
+
+def count_loose(row, counts):
+    """A row without a header, or of a later table without a Status column: counted as the greps before #322 did."""
+    cells = cells_of(row)
+    if "surfaced" in cells:
+        counts["surfaced"] += 1
+    for i, c in enumerate(cells):
+        if c == "deferred":
+            nxt = cells[i + 1] if i + 1 < len(cells) else ""
+            counts["auto" if nxt == AUTO_REASON else "legacy"] += 1
 
 
 def judge(body):
     counts = {"surfaced": 0, "legacy": 0, "auto": 0, "unrecognised": 0}
-    unread = []   # (row number in its table, what the Status cell says)
-    blocks = blocks_of(body)
+    unread = []   # one line of the message for each row that could not be judged
+    blocks, open_fence = blocks_of(body)
     for block in blocks:
-        for t, table in enumerate(tables_of(block)):
-            header = cells_of(table[0]) if len(table) > 1 and is_separator(table[1]) else None
-            rows = table[2:] if header is not None else table
+        headed = 0   # tables of this block that have a header
+        for above, header, rows in tables_of(block):
+            for row in above:
+                count_loose(row, counts)
             names = [header_name(c) for c in header] if header is not None else []
+            headed += header is not None
             status = names.index("status") if "status" in names else None
             reason = names.index("reason") if "reason" in names else None
             for k, row in enumerate(rows, 1):
-                cells = cells_of(row)
                 if status is not None:
+                    cells = cells_of(row)
                     cell = cells[status] if status < len(cells) else None
                     value = value_of(cell) if cell is not None else None
                     if value is None:
                         counts["unrecognised"] += 1
-                        unread.append((k, "(no Status cell)" if cell is None else f'Status "{shown(cell)}"'))
+                        unread.append(f"row {k}: " + ("(no Status cell)" if cell is None else f'Status "{shown(cell)}"'))
                     elif value == "surfaced":
                         counts["surfaced"] += 1
                     elif value == "deferred":
                         r = reason if reason is not None else status + 1
                         why = cells[r] if r < len(cells) else ""
                         counts["auto" if why == AUTO_REASON else "legacy"] += 1
-                elif header is not None and t == 0:
+                elif header is not None and headed == 1:
                     counts["unrecognised"] += 1
-                    unread.append((k, "(the table has no Status column)"))
-                else:   # a row without a header, or a later table without a Status column: as the greps did
-                    if "surfaced" in cells:
-                        counts["surfaced"] += 1
-                    for i, c in enumerate(cells):
-                        if c == "deferred":
-                            nxt = cells[i + 1] if i + 1 < len(cells) else ""
-                            counts["auto" if nxt == AUTO_REASON else "legacy"] += 1
-    return bool(blocks), counts, unread
+                    unread.append(f"row {k}: (the table has no Status column)")
+                else:
+                    count_loose(row, counts)
+    if open_fence is not None:
+        counts["unrecognised"] += 1
+        unread.append(f"the code fence opened on line {open_fence} is never closed, and a Clarity Surface block or its "
+                      "rows are inside it; close the fence in the issue body")
+    return bool(blocks) or open_fence is not None, counts, unread
 
 
 def main(argv):
@@ -171,8 +198,8 @@ def main(argv):
         print(f"Deferred rows (unattended-auto, registry-cited): {c['auto']} (PROCEED-with-warn)", file=err)
         print(f"Rows whose Status is not one of {', '.join(VALUES)}: {c['unrecognised']} (REFUSE; such a row is "
               f"not read as resolved)", file=err)
-        for k, what in unread:
-            print(f"  row {k}: {what}", file=err)
+        for what in unread:
+            print(f"  {what}", file=err)
         print(f"\nResolve via:\n"
               f"  - /idd-clarify #{n} --status resolved=<idx>,<reason>\n"
               f"  - /idd-clarify #{n} --status dismissed=<idx>,<reason>\n"

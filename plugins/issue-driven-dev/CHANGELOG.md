@@ -373,7 +373,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   by a space and more text), is empty, or is missing counts as unresolved; the refusal lists the five values and
   what each such row says. A table whose header has no Status column is refused too, and a failed read of the
   issue body stops the step and is no longer taken for a body without a block. The block still ends at the next
-  heading of level 1 to 3 (the second defect of the issue, already corrected in #343).
+  heading of level 1 to 3 (the second defect of the issue, already corrected in #343). A table whose rows have no
+  leading `|` is read as well, code fences are read as CommonMark defines them (`~~~` too), and a fence that is
+  never closed and holds the block makes the gate refuse instead of reporting a body without a block.
 
 - **`check-existing-work.sh` no longer answers `unknown` for every issue once a repository has 100 merged pull
   requests (#471).** The merged list is read newest-created first, and a pull request created before the issue is

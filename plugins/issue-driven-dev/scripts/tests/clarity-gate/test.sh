@@ -219,6 +219,83 @@ BODY_CRLF=$(printf '### Clarity Surface\r\n\r\n| Type | Source | Question for yo
 gate "$BODY_CRLF"
 assert_eq "D13 CRLF line endings" "$(line refuse yes 0 0 0 1)" "$OUT"
 
+# spec-example: idd-diagnose-clarity-gate / a table without leading pipes, and code fences
+gate "### Clarity Surface
+
+Type | Source | Question for you | Status
+--- | --- | --- | ---
+a | x | ? | surfaced
+b | x | ? | open
+c | x | ? | resolved"
+assert_eq "D14 a table whose rows have no leading pipe is read" "$(line refuse yes 1 0 0 1)" "$OUT"
+gate "### Clarity Surface
+
+a | x | ? | surfaced |"
+assert_eq "D15 … a row without a header too, as the grep before #322 did" "$(line refuse yes 1 0 0 0)" "$OUT"
+gate "### Clarity Surface
+
+One of a | b applies:
+| Type | Source | Question for you | Status |
+|---|---|---|---|
+| a | x | ? | open |"
+assert_eq "D16 a line with a pipe directly above the table does not hide its header" "$(line refuse yes 0 0 0 1)" "$OUT"
+gate "### Clarity Surface
+
+Either a | b.
+
+| Type | Source | Question for you | State |
+|---|---|---|---|
+| a | x | ? | open |"
+assert_eq "D17 … and a line with a pipe is not the first table" "$(line refuse yes 0 0 0 1)" "$OUT"
+BLOCK="$H4
+| a | x | ? | surfaced |"
+fenced() { gate "$1
+$BLOCK
+$2"; }
+fenced '~~~' '~~~'
+assert_eq "D18 a ~~~ fence is a fence" "$(line proceed no 0 0 0 0)" "$OUT"
+fenced '````' '````'
+assert_eq "D19 a fence of four backticks" "$(line proceed no 0 0 0 0)" "$OUT"
+gate "~~~
+$FENCE
+~~~
+$BLOCK"
+assert_eq "D20 a fence is closed only by its own character: backticks inside ~~~ open nothing" "$(line refuse yes 1 0 0 0)" "$OUT"
+gate "$FENCE$FENCE
+$FENCE
+$FENCE$FENCE
+$BLOCK"
+assert_eq "D21 a shorter run does not close it, and opens nothing" "$(line refuse yes 1 0 0 0)" "$OUT"
+gate "    $FENCE
+$BLOCK"
+assert_eq "D22 four leading blanks are not a fence" "$(line refuse yes 1 0 0 0)" "$OUT"
+gate "$FENCE
+$FENCE text
+$FENCE
+$BLOCK"
+assert_eq "D23 a closing fence has nothing after it" "$(line refuse yes 1 0 0 0)" "$OUT"
+gate "${FENCE}not a fence${FENCE}
+$BLOCK"
+assert_eq "D24 backticks with a backtick in the rest of the line are inline code, not a fence" "$(line refuse yes 1 0 0 0)" "$OUT"
+for f in "$FENCE" '~~~'; do
+  fenced "$f" ""
+  assert_eq "D25 a fence ($f) that is never closed and holds the heading → refuse" "$(line refuse yes 0 0 0 1)" "$OUT"
+  assert_grep "D26 … and the message names the fence" "code fence opened on line 1 is never closed" "$ERR"
+done
+gate "### Clarity Surface
+
+$FENCE
+| a | x | ? | surfaced |"
+assert_eq "D27 … one that is never closed and holds rows of the block → refuse" "$(line refuse yes 0 0 0 1)" "$OUT"
+gate "$H4
+| a | x | ? | resolved |
+
+## Notes
+
+$FENCE
+a | b"
+assert_eq "D28 … one after the block that holds neither → proceed" "$(line proceed yes 0 0 0 0)" "$OUT"
+
 echo "E. usage"
 printf 'x\n' | python3 -I "$GATE" >/dev/null 2>&1; assert_exit "E1 no --issue → 2" 2 $?
 printf 'x\n' | python3 -I "$GATE" --issue abc >/dev/null 2>&1; assert_exit "E2 a non-numeric issue → 2" 2 $?

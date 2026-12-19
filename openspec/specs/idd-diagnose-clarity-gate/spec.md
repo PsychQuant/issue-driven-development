@@ -116,7 +116,11 @@ The Step 0.5 gate SHALL find the Status column of a `### Clarity Surface` table 
 
 The reading SHALL be done by `scripts/clarity-gate.py`; the skill SHALL NOT count rows with a pattern of its own. The helper SHALL print one line, `clarity #N: VERDICT=proceed|refuse BLOCK=yes|no SURFACED=a DEFERRED_LEGACY=b DEFERRED_AUTO=c UNRECOGNISED=d`, and SHALL exit 0 on proceed and 1 on refuse.
 
-The following SHALL stay as they were: a block that appears only inside a fenced code block is not a block; the block ends before the next heading of level 1, 2 or 3; a row that has no header above it, or that sits in a later table without a Status column, counts only when one of its cells is exactly `surfaced` or `deferred`.
+A table SHALL be read whether or not its rows begin with `|`, which Markdown does not require: a run of consecutive lines that each hold a `|`, whose header is the line directly above the first separator line of the run.
+
+A fenced code block SHALL be read as CommonMark defines it: opened by at most three leading blanks and at least three backticks (with no further backtick on the line) or at least three tildes, and closed only by a line that holds nothing but the same character, at least as many of them. When a fence is still open at the end of the body and holds a `### Clarity Surface` heading, or rows of a block that began before it, the gate SHALL refuse, counting one unrecognised row, and SHALL name the line the fence was opened on; it SHALL NOT report that the body has no block.
+
+The following SHALL stay as they were: a block that appears only inside a closed fenced code block is not a block; the block ends before the next heading of level 1, 2 or 3; a row that has no header above it, or that sits in a later table without a Status column, counts only when one of its cells is exactly `surfaced` or `deferred`.
 
 #### Scenario: A row with Status open
 
@@ -150,16 +154,42 @@ The table has the header `Type | Source | Question for you | Status` unless the 
 | `surfaced` | refuse | 1 surfaced |
 | header `Type \| Source \| Question for you \| State`, two rows | refuse | 2 unrecognised |
 
+##### Example: a table without leading pipes, and code fences
+
+| the issue body | verdict | counted as |
+| --- | --- | --- |
+| a block whose table has no leading pipes, with rows `surfaced`, `open` and `resolved` | refuse | 1 surfaced, 1 unrecognised |
+| a line `One of a \| b applies:` directly above a table with a row `open` | refuse | 1 unrecognised |
+| a block with a surfaced row between two `~~~` lines, or between two lines of four backticks | proceed | no block |
+| `~~~`, three backticks, `~~~`, then a block with a surfaced row | refuse | 1 surfaced |
+| four blanks and three backticks, then a block with a surfaced row | refuse | 1 surfaced |
+| a fence that is never closed, then a block with a surfaced row | refuse | 1 unrecognised |
+| a block heading, then a fence that is never closed, then a surfaced row | refuse | 1 unrecognised |
+
 
 <!-- @trace
-source: idd-322-clarity-gate-status-values
+source: idd-322-fix1
 updated: 2026-12-19
 code:
+  - plugins/issue-driven-dev/scripts/project-test.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
   - plugins/issue-driven-dev/scripts/clarity-gate.py
-  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/diagnosis.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/scripts/idd-clone.py
+  - plugins/issue-driven-dev/references/project-tests.md
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/references/worktree-isolation.md
+  - plugins/issue-driven-dev/scripts/check-diagnosis-readiness.sh
+  - plugins/issue-driven-dev/scripts/lib/ghread.py
 tests:
+  - plugins/issue-driven-dev/scripts/tests/project-test/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-clone/test.sh
+  - plugins/issue-driven-dev/scripts/tests/check-diagnosis-readiness/test.sh
+  - plugins/issue-driven-dev/scripts/tests/latest-diagnosis/test.sh
   - plugins/issue-driven-dev/scripts/tests/clarity-gate/test.sh
-  - plugins/issue-driven-dev/scripts/tests/clarity-block-and-row/test.sh
 -->
 
 ---
