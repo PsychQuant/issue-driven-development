@@ -554,7 +554,7 @@ tests:
 
 A repository has a remote when `git remote` lists a name for which a `url`, a `pushurl` or a `vcs` (a remote helper) is set in the git configuration it reads, whatever its value (an empty or blank `url` counts), or a legacy `remotes/<name>` or `branches/<name>` file in its git directory; a `remote` section without either (for example a global `remote.origin.prune`) does not count. The repository having a remote turns an entry into an error, not a silent `remote`, so that an entry written for a repository without a remote cannot outlive the reason it was written for.
 
-`spec-change.py link-base --cwd <dir> --issue <N>` SHALL give the base of the link check (`spec-change.py links --base`) in local mode. It SHALL resolve the configuration as `archive-ref` does first, and print `remote` (exit 0) or the same `error` (exit 2) when `archive-ref` would, without reading `<N>`. In local mode it SHALL print `ok` (exit 0) with `base` and `from`: the commit of the baseline tag when that tag exists and is an ancestor of `HEAD` other than `HEAD` itself (`from: baseline-tag`); otherwise the parent of the oldest commit in the history of `HEAD` whose message names issue `<N>`: `#<N>` with no letter, digit, `_`, `/` or `-` right before the `#`, the rule of `references/pr-issue-matching.md`, or `<owner>/<repo>#<N>` where `<owner>/<repo>` is the configuration's `github_repo` (letter case ignored), the form a commit in a separate code repository uses for the issue repository's issues; in both forms no digit follows the number (`from: first-commit`). `<owner>/<repo>#<N>` for any other repository does not count. The baseline tag is the configuration's `auto_tag.baseline_format` with `{N}` replaced by `<N>`, or `idd-<N>-baseline` when that field is absent, not a string containing `{N}`, or does not give a valid tag name. Commit messages SHALL be read so that no byte a message can hold hides a commit, with signature display turned off, the output encoding fixed to UTF-8 whatever `i18n.logOutputEncoding` says, and `HEAD` separated from paths, and every commit and parent read SHALL be a hexadecimal object id. It SHALL print `error` (exit 2) when neither base exists, when that oldest commit has no parent, or when `<N>` is not a positive integer written in digits; an empty `<N>` is a usage error (exit 64), like any empty argument of `spec-change.py`. It SHALL NOT fall back to `merge-base` with the branch: on a direct-commit run that is `HEAD` itself, and the range would be empty.
+`spec-change.py link-base --cwd <dir> --issue <N>` SHALL give the base of the link check (`spec-change.py links --base`) in local mode. It SHALL resolve the configuration as `archive-ref` does first, and print `remote` (exit 0) or the same `error` (exit 2) when `archive-ref` would, without reading `<N>`. In local mode it SHALL print `ok` (exit 0) with `base` and `from`: the commit of the baseline tag when that tag exists and is an ancestor of `HEAD` other than `HEAD` itself (`from: baseline-tag`); otherwise the parent of the oldest commit in the history of `HEAD` whose message names issue `<N>`: `#<N>` with no letter, digit, `_`, `/` or `-` right before the `#`, the rule of `references/pr-issue-matching.md`, or `<owner>/<repo>#<N>` where `<owner>/<repo>` is the configuration's `github_repo` (letter case ignored), the form a commit in a separate code repository uses for the issue repository's issues; in both forms no digit follows the number (`from: first-commit`). When that oldest commit has no parent, `base` SHALL be git's empty tree for the object format of the repository, which `links` SHALL accept as `--base` so that the files of the root commit are in the range; `links` accepts no other tree. `<owner>/<repo>#<N>` for any other repository does not count. The baseline tag is the configuration's `auto_tag.baseline_format` with `{N}` replaced by `<N>`, or `idd-<N>-baseline` when that field is absent, not a string containing `{N}`, or does not give a valid tag name. Commit messages SHALL be read so that no byte a message can hold hides a commit, with signature display turned off, the output encoding fixed to UTF-8 whatever `i18n.logOutputEncoding` says, and `HEAD` separated from paths, and every commit and parent read SHALL be a hexadecimal object id. It SHALL print `error` (exit 2) when neither base exists, or when `<N>` is not a positive integer written in digits; an empty `<N>` is a usage error (exit 64), like any empty argument of `spec-change.py`. It SHALL NOT fall back to `merge-base` with the branch: on a direct-commit run that is `HEAD` itself, and the range would be empty.
 
 `references/spec-wrapper.md` step 5 SHALL ask `link-base` first, with the issue number taken from `NUMBER`, or from `N` when `NUMBER` is empty, and SHALL use its `base` when it prints `ok`, SHALL keep the fetch of the default branch when it prints `remote` with `has_remote` true, SHALL stop without fetching when it prints `remote` with `has_remote` not exactly true, saying the repository has no remote, and SHALL stop with the reason when it prints `error` or nothing a JSON reader can take, without also printing the message about a failed fetch. When the fetch of the default branch fails it SHALL stop with the message about a failed fetch and add `link-base`'s reason when there is one. `references/config-protocol.md` SHALL document the `spec_archive` field, the key, and why an entry is accepted only for a repository without a remote.
 
@@ -613,7 +613,7 @@ A repository has a remote when `git remote` lists a name for which a `url`, a `p
 | tag `idd-14-baseline` on an ancestor of `HEAD` | `ok`, the tag's commit, `from: baseline-tag` |
 | no tag; commits `base`, `a (#14)`, `b (Refs #14)` | `ok`, the commit `base`, `from: first-commit` |
 | no tag; the only commit naming a 14 says `#142` | `error` |
-| no tag; the first commit with `#14` is the root commit | `error` |
+| no tag; the first commit with `#14` is the root commit | `ok`, the empty tree, `first-commit` |
 | the repository is not opted in | `remote` |
 | the repository is not opted in, `--issue abc` | `remote` |
 | no tag; commits `base`, `see o/r#14`, `x#14`, `fix (#14)` | `ok`, the parent of `fix (#14)` |
@@ -1549,3 +1549,23 @@ A `spec_dir` value in quotes SHALL be an `error` in every subcommand when it hol
 | `"docs/sp\"ecs"` | `error` |
 | `'docs/sp''ecs'` | `error` |
 | `"docs/specs" junk`, `"docs/specs"#x` | `error` |
+
+---
+### Requirement: The link check covers work that starts in the root commit
+
+With git's empty tree as `--base`, `spec-change.py links` SHALL check every requirement at the head as a new one.
+
+#### Scenario: the first issue of a repository is its creation
+
+- **GIVEN** a repository in local mode whose only commit names the issue and adds a spec with an Example
+- **WHEN** the close-out runs `link-base` and then `links`
+- **THEN** the Example is checked, without a base given by hand
+
+##### Example: a base that covers the whole history
+
+| repository (SHA-1 and SHA-256) | answer |
+| --- | --- |
+| one commit that names the issue | `link-base`: `ok`, the empty tree, `first-commit` |
+| `links` from that base, no test | `missing`, the Example of the root commit |
+| `links` from that base, a marked test | `ok` |
+| `links --base` with any other tree | `error`, exit 2 |
