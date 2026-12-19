@@ -160,6 +160,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A follow-up ledger that cannot be read: nothing is filed (#768).** When the first line of the ledger was damaged,
+  `/idd-verify` Step 5b still filed every finding it could not match and posted a comment without the marker, so a
+  finding that already had an issue could get a second one. It now files nothing for that issue, posts nothing, leaves
+  the findings in the report, says that the ledger has to be repaired, and goes on. Run the step again for the same
+  report after the repair.
+
 - **No `attachments` release is created on a repository that is not under your account, unless you agree (#430).** With
   write access to somebody else's (or an organization's) repository, the first attachment created a public release
   there, which notifies its watchers. `scripts/attach-upload.py` now compares the owner with the account that runs it:

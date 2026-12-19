@@ -764,7 +764,7 @@ TaskCreate(name="post_master_and_pointers", description="PR mode: master 貼到 
 TaskCreate(name="tag_verified", description="Step 4.5 (#85): if config auto_tag.enabled (default on) AND Aggregate PASS, tag idd-{N}-verified at the PR head (PR mode) / current HEAD (local mode) + git push. Idempotent + graceful-skip. Cluster: tag each ref'd #N. Skip on FAIL or auto_tag.enabled=false.")
 TaskCreate(name="restore_working_tree", description="PR mode 結束後 git checkout 回原 branch（Step 0.5 記住的）")
 TaskCreate(name="decide_next_action", description="根據 findings: 通過→idd-close / 有 findings→修正 / scope creep→新 issue")
-TaskCreate(name="triage_followup_issues", description="Step 5b (#753): 對每一張被驗證的 issue 跑 followup-ledger.py 的 read → 先決定每一筆屬於哪一張 issue 的對照表 → 把 Follow-up findings 與對照表的列比對（拿不準就當成新的）→ 新的、以及對到沒開過的列的 finding 照 IC_R011 決定要不要開（同一列只進一次）→ 要開的先記成 pending 列：followup-ledger.py 的 apply 算出新內容，依 action 用 gh-egress.sh comment 或 edit-comment 整則重寫對照表 → 才建立 issue（正文帶鍵）→ 再 apply 補上號碼、重貼；read 回的 `legacy` 是 `null` 時不開也不貼、只在輸出說明，read 結束碼不是 0 而 `legacy` 是清單時退回不帶標記的留言，apply 失敗時照 Step 5b 最後一段")
+TaskCreate(name="triage_followup_issues", description="Step 5b (#753): 對每一張被驗證的 issue 跑 followup-ledger.py 的 read → 先決定每一筆屬於哪一張 issue 的對照表 → 把 Follow-up findings 與對照表的列比對（拿不準就當成新的）→ 新的、以及對到沒開過的列的 finding 照 IC_R011 決定要不要開（同一列只進一次）→ 要開的先記成 pending 列：followup-ledger.py 的 apply 算出新內容，依 action 用 gh-egress.sh comment 或 edit-comment 整則重寫對照表 → 才建立 issue（正文帶鍵）→ 再 apply 補上號碼、重貼；read 結束碼不是 0 時一張都不開、也不貼，finding 留在報告、在輸出說明，apply 失敗時照 Step 5b 最後一段")
 ```
 
 完成每一步立即 `TaskUpdate → completed`。**靜默完成 = 違規**。
@@ -1713,7 +1713,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/followup-ledger.py" read --repo '<owner/r
 - 一筆 finding 一張 issue，不把這一輪的幾筆 finding 合成一筆（維護者 2026-12-15 的決定，#753）。兩筆是不是同一個缺陷，只在和既有的列比對時判斷。
 - 這一輪的報告把對照表裡某一列判定為不成立（例如報告的 `Rejected` 指的就是那一列，或這一輪查證後確認它不是缺陷）→ 第 5 步寫進 `refuted`。那一列留著，備註欄寫哪一輪判定的；之後又出現就照常寫進 `matched`，備註會拿掉。同一輪裡同一列既被一筆 `Follow-up` 對到、又被判定不成立時，以又出現為準：不寫 `refuted`，其餘照對到一列的規則做（那一列有 issue 就寫 `matched`；沒有 issue 就照上面那一條，開成了寫 `filed`）。`apply` 不接受同一列同時在 `refuted` 與 `matched` 或 `filed`。這一輪只是沒再提到的列，兩邊都不寫。
 
-**4. 開 issue。** 只有新的 finding（以及對到一列還沒有 issue 的）進 checkpoint；屬於一張 `read` 回 `legacy` 是 `null` 的 issue 的 finding 不開（見最後一段）。其餘照舊 per IC_R011 follow-up filing checkpoint（見 [`references/ic-r011-checkpoint.md`](../../references/ic-r011-checkpoint.md)）：file by default（Section 1.1），略過要走三類分類（Section 1.4）。本 step 的差異：只收 `Follow-up` 分類（不含 `Blocking`、`In-scope fix`、`Rejected`）；issue 內文引用這一輪 verify 報告的留言網址。這一步只做決定：要建立 issue 的（`filed`、`parked-b`、`parked-c`）先在第 5 步記成 pending 列，對照表貼出之後才建立。
+**4. 開 issue。** 只有新的 finding（以及對到一列還沒有 issue 的）進 checkpoint；屬於一張 `read` 結束碼不是 0 的 issue 的 finding 不開（見最後一段）。其餘照舊 per IC_R011 follow-up filing checkpoint（見 [`references/ic-r011-checkpoint.md`](../../references/ic-r011-checkpoint.md)）：file by default（Section 1.1），略過要走三類分類（Section 1.4）。本 step 的差異：只收 `Follow-up` 分類（不含 `Blocking`、`In-scope fix`、`Rejected`）；issue 內文引用這一輪 verify 報告的留言網址。這一步只做決定：要建立 issue 的（`filed`、`parked-b`、`parked-c`）先在第 5 步記成 pending 列，對照表貼出之後才建立。
 
 **5. 重寫對照表。** 對每一張符合下列任一項的被驗證 issue 各做一次：這一輪有新的列要寫進它、有對到它的列或它的 `legacy`、它已經有對照表、或它的 `legacy` 不是空的。都不符合的 issue 不貼任何留言：第一次 verify 沒有任何 `Follow-up` finding、也沒有舊留言可匯入時，不建一張空的對照表。這是「每一張 issue 的 verify 都套用」唯一的例外（維護者 2026-12-16，#753）。
 
@@ -1760,15 +1760,14 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/followup-ledger.py" pending --repo '<owne
 
 **對照表貼不出去時。** `gh-egress.sh` 拒絕這份內容，通常是某個標題的問題（例如含本機的絕對路徑）。被拒的是這一輪新加的列，就改 `<VERIFY_DIR>/ledger-<N>.json` 裡那一筆的標題或 `reason`（匯入的列改 titles 檔）；被拒的是對照表裡原本就有的列，在 `retitle` 寫 `{"F1": "<改過的標題>"}`，被拒的是它沒開的原因就寫 `{"F1": {"reason": "<改過的原因>"}}`（改 `new` 或 titles 檔動不到既有的列）。然後重跑 `apply` 再貼。改過仍然貼不出去時看是哪一次：建立 issue 之前的那一次，這一張 issue 這一輪就不建立；建立之後的那一次，issue 已經開好了，不要再開一次，它們的 pending 列留在上一次貼出的對照表上。兩種都在輸出寫同一行 `⚠`，reason 寫 `gh-egress.sh` 印的原因。
 
-**對照表讀不到或寫不出來時。** 三種情況，發生在不同時間，做法不同，都不改變 verify 報告的判定：
+**對照表讀不到或寫不出來時。** 兩種情況，發生在不同時間，都不改變 verify 報告的判定，也都不停下：
 
-- **`legacy` 是 `null`**（`read` 連留言都讀不到，通常是 `gh` 失敗；或查不到某一則留言作者的寫入權）：無從知道哪些已經開過。屬於這一張 issue 的 finding 這一輪不開任何 follow-up issue，也不貼留言；finding 留在報告裡。
-- **`read` 的結束碼不是 0，`legacy` 是一份清單**（第一行的資料被改壞）：這時還沒有開任何 issue。`rows` 讀不到，`legacy` 列出不帶標記的舊留言裡開過的 issue。照第 3 步先和 `legacy` 比對，對到的不再開；其餘才當成新的，照第 4 步開 issue。這裡的「其餘」是比對完所有讀得到的對照表之後剩下的：已經對到另一張 issue 的對照表的 finding 不算。這一張 issue 不跑 `apply`。
+- **`read` 的結束碼不是 0**（對照表第一行的資料被改壞；連留言都讀不到，通常是 `gh` 失敗；或查不到某一則留言作者的寫入權）：分不清哪些已經開過，所以屬於這一張 issue 的 finding 這一輪一張 follow-up issue 都不開，也不貼留言、不跑 `apply`，不論 `legacy` 是一份清單還是 `null`（維護者 2026-12-19，#768）。finding 留在報告裡，verify 照常往下、不停下。對照表修好（第一行壞掉的，要由有寫入權的人修好第一行或刪掉那一則）之後，對同一份報告重跑 Step 5b 就會開。
 - **`apply` 的結束碼不是 0**（留言會超過長度上限、decisions 被拒、查不到登入的帳號或它沒有寫入權）：decisions 被拒就照它印的 reason 改好再跑一次。仍然不是 0 時看是哪一次：建立 issue 之前的那一次，這時還沒有建立任何 issue，這一張 issue 這一輪就不建立；建立之後的那一次，**這一輪的 issue 已經開好，不要再開一次**，也不要回第 3 步或第 4 步，它們的 pending 列已經貼在對照表上，下一輪靠鍵補回號碼。
 
-只有 `read` 失敗而 `legacy` 是清單的那一種，另貼一則以 `### Follow-up Findings Filed` 開頭、不帶標記的留言：內容是 Section 4.2 的稽核行，`Filed:` 那一行開頭只列這一輪開的 issue 號。對照表讀不到就無處先記，這是唯一沒有先記下一列就建立 issue 的情況。`apply` 失敗與 `legacy` 是 `null` 時不貼這種留言。三種情況都在 verify 的輸出寫一行 `⚠ #<N> 的對照表沒有更新：<script 印出的 reason>`。不帶標記的留言之後每一輪都會出現在 `read` 的 `legacy` 裡，所以裡面的 issue 不會被重複開。它們要等對照表修好才會成為表裡的列：第一行壞掉的留言只要還是最新一則帶標記的留言，`read` 每一輪都會失敗，要由有寫入權的人修好第一行或刪掉那一則；超過長度上限則要由維護者決定怎麼處理那張對照表。把這件事寫在 `⚠` 那一行，讓人知道要處理。
+兩種情況都在 verify 的輸出寫一行 `⚠ #<N> 的對照表沒有更新：<script 印出的 reason>`；`read` 失敗時那一行另外寫有幾筆 finding 沒有開、留在哪一份報告，以及要有人修好對照表。超過長度上限要由維護者決定怎麼處理那張對照表。
 
-`read` 查不到登入的帳號時結束碼仍是 0：`rows` 與 `legacy` 照常印出，`editable` 是 `null`，照常比對與開 issue；到 `apply` 才會因為查不到帳號而失敗，那時照上面第三種情況處理。
+`read` 查不到登入的帳號時結束碼仍是 0：`rows` 與 `legacy` 照常印出，`editable` 是 `null`，照常比對與開 issue；到 `apply` 才會因為查不到帳號而失敗，那時照上面第二種情況處理。
 
 #### Step 5c: Routing
 
