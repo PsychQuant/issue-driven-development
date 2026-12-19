@@ -49,6 +49,17 @@ def as_file(*bodies):
     return path
 
 
+# The follow-up ledger asks GitHub whether a comment's author can write (#771); this stand-in says that `me` can,
+# and refuses every other call.
+GH_BIN = os.path.join(WORK, "gh-bin")
+os.makedirs(GH_BIN, exist_ok=True)
+with os.fdopen(os.open(os.path.join(GH_BIN, "gh"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o755), "w") as _gh:
+    _gh.write("""#!/bin/sh
+case "$*" in *repos/o/r/collaborators/me/permission*) echo '{"permission": "admin", "role_name": "admin"}' ;; *) exit 1 ;; esac
+""")
+os.environ["PATH"] = GH_BIN + os.pathsep + os.environ["PATH"]
+
+
 def run(*argv, stdin=None):
     r = subprocess.run(list(argv), capture_output=True, text=True, input=stdin)
     return r.returncode, r.stdout
