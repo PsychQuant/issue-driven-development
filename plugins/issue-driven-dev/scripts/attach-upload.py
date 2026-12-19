@@ -182,6 +182,10 @@ def owned(repo):
     return p.returncode == 0 and p.stdout.decode("utf-8", "replace").strip().lower() == parts[-2].lower()
 
 
+def may_create(opts):
+    return opts["--create-release"] == "yes" or owned(opts["--repo"])
+
+
 def has_release(repo, rel):
     return run(["gh", "release", "view", rel, "--repo", repo]).returncode == 0
 
@@ -196,8 +200,12 @@ def asset_names(repo, rel):
 
 
 def upload(opts, files):
+    """0 or 1 as the exit status, or the reason of REASONS when the release went away since blockers() looked and may
+    not be created: the permission is asked where the release is created, not only before."""
     repo, rel, number = opts["--repo"], opts["--release"], opts["--issue"]
     if not has_release(repo, rel):
+        if not may_create(opts):
+            return "new-release"
         made = run(["gh", "release", "create", rel, "--repo", repo, "--title", "Attachments",
                     "--notes", "Issue attachments and figures"])
         if made.returncode != 0:
@@ -245,8 +253,7 @@ def blockers(opts):
         return ["no-write-access"]
     if opts["--public-policy"] == "skip" and not is_private(repo):
         why.append("public-repo")
-    if ((not why or opts.get("--check")) and opts["--create-release"] == "own"
-            and not has_release(repo, opts["--release"]) and not owned(repo)):
+    if (not why or opts.get("--check")) and not has_release(repo, opts["--release"]) and not may_create(opts):
         why.append("new-release")
     return why
 
@@ -313,9 +320,9 @@ def main(argv):
     describe(files, opts["--issue"])
 
     why = blockers(opts)
-    if not why:
-        return upload(opts, files)
-    reason = why[0]
+    reason = why[0] if why else upload(opts, files)
+    if reason not in REASONS:
+        return reason
 
     text = block(files, reason)
     if opts.get("--record-file"):

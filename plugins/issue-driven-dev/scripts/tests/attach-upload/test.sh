@@ -31,7 +31,9 @@ case "${1:-} ${2:-}" in
   "release view")
     case " $* " in
       *" --json "*) [ "${GH_LIST_RC:-0}" = 0 ] || { echo "HTTP 502 (stub)" >&2; exit 1; }; [ -f "$GH_STATE/release" ] || exit 1; cat "$GH_STATE/assets" 2>/dev/null; exit 0 ;;
-      *) [ -f "$GH_STATE/release" ] && exit 0; exit 1 ;;
+      *) # GH_GONE: there at the first look, gone at the second
+         if [ -n "${GH_GONE:-}" ] && [ ! -f "$GH_STATE/looked" ]; then : > "$GH_STATE/looked"; exit 0; fi
+         [ -f "$GH_STATE/release" ] && exit 0; exit 1 ;;
     esac ;;
   "release create") [ "${GH_CREATE_RC:-0}" = 0 ] || { echo "HTTP 403 (stub)" >&2; exit 1; }; : > "$GH_STATE/release"; exit 0 ;;
   "release upload")
@@ -78,7 +80,7 @@ N=0
 fresh() { # a new state directory and log
   N=$((N + 1)); export GH_STATE="$ROOT/state-$N" GH_LOG="$ROOT/state-$N/gh.log"
   mkdir -p "$GH_STATE"; : > "$GH_LOG"; printf 'original body\n\nsecond paragraph\n' > "$GH_STATE/body"
-  unset GH_CREATE_RC GH_UPLOAD_RC GH_PATCH_RC GH_PRIVATE GH_LIST_RC GH_RACE GH_LOGIN
+  unset GH_CREATE_RC GH_UPLOAD_RC GH_PATCH_RC GH_PRIVATE GH_LIST_RC GH_RACE GH_LOGIN GH_GONE
   OUT="$GH_STATE/out"; ERR="$GH_STATE/err"
 }
 run() { python3 -I "$SCRIPT" "$@" > "$OUT" 2> "$ERR"; RC=$?; }
@@ -289,6 +291,15 @@ fresh; run --repo o/r --issue 7 --scrub-level warn --create-release maybe --file
 assert_exit "m14 an unknown --create-release: exit 2" 2 "$RC"
 fresh; export GH_LOGIN=someone-else; run --repo gh.corp.test/o/r --issue 7 --scrub-level warn --file "$SRC/shot one.png"
 assert_grep "m15 the account is the one of the repository's host" "api user --jq .login --hostname gh.corp.test" "$(cat "$GH_LOG")"
+
+# the release was there when the script decided and is gone when it uploads: the permission counts at the creation
+fresh; export GH_LOGIN=someone-else GH_GONE=1; run --repo o/r --issue 7 --scrub-level warn --file "$SRC/shot one.png" --desc shot
+assert_exit "m16 the release went away meanwhile: exit 0" 0 "$RC"
+assert_eq   "m17 ...none is created and nothing is uploaded" "0" "$(grep -cE '^release (create|upload)' "$GH_LOG" || true)"
+assert_eq   "m18 ...the file is said not to be uploaded" "not-uploaded${TAB}issue_7_shot.png" "$(cut -f1,2 "$OUT")"
+assert_grep "m19 ...and is listed" "none was created" "$(patched_body)"
+fresh; export GH_GONE=1; run --repo o/r --issue 7 --scrub-level warn --file "$SRC/shot one.png" --desc shot
+assert_grep "m20 the same on one's own repository: created" "release create attachments" "$(cat "$GH_LOG")"
 
 echo "── (n) the links name the host the files are on (#831) ──"
 url_of() { cut -f3 "$OUT"; }

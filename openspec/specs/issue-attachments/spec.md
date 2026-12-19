@@ -93,7 +93,7 @@ Files SHALL NOT be uploaded in exactly these three cases, looked at in this orde
 
 1. **No write access**: `LEVEL` is anything other than `warn` or `light`. `enforce`, an empty value and a value that is not known all count. The repository is not asked.
 2. **Public repository under `--public-policy skip`**: the repository did not answer that it is private (it is public, or it could not be read). The answer SHALL be read over REST. Without `--public-policy`, or with `upload`, visibility SHALL NOT be looked at.
-3. **No release on a repository of another account**: the release is not there (it could not be read), `--create-release` is `own` or not given, and the `OWNER` part of the repository is not the login of the account that runs the script, letter case aside, or that login could not be read. With `--create-release yes` the release SHALL be created. A release that is there SHALL be used, whoever owns the repository.
+3. **No release on a repository of another account**: the release is not there (it could not be read), `--create-release` is `own` or not given, and the `OWNER` part of the repository is not the login of the account that runs the script, letter case aside, or that login could not be read. With `--create-release yes` the release SHALL be created. The permission SHALL be decided again at the moment of the creation: a release that was there at the first look and is gone by then SHALL NOT be created without it, and the files are not uploaded for this reason. A release that is there SHALL be used, whoever owns the repository.
 
 In the first two cases the script SHALL make no release call at all; in the third it SHALL only look whether the release is there.
 
@@ -153,6 +153,7 @@ The script SHALL exit 1 when an upload fails or when the list cannot be written 
 | `warn` | `upload` | (not asked) | one | upload | one `uploaded` line | 0 |
 | `enforce` | `skip`, with `--record-file` | (not asked) | one | none | one `not-uploaded` line; the file holds the list with the no-write-access reason | 0 |
 | `warn`, release missing, `OWNER` is not the login, or the login cannot be read | (not given) | (not asked) | one | release view, login, issue read, body edit; no create, no upload | one `not-uploaded` line; the list says that no release was created | 0 |
+| the same, and the release was there at the first look only | (not given) | (not asked) | one | two release views, login, issue read, body edit; no create | one `not-uploaded` line | 0 |
 | the same, with `--record-file` | (not given) | (not asked) | one | release view, login | one `not-uploaded` line; the file holds the list | 0 |
 | the same, with `--create-release yes` | (not given) | (not asked) | one | release view, create, upload | one `uploaded` line | 0 |
 | `warn`, release present, `OWNER` is not the login | (not given) | (not asked) | one | release view, upload | one `uploaded` line | 0 |
@@ -166,16 +167,19 @@ The script SHALL exit 1 when an upload fails or when the list cannot be written 
 
 
 <!-- @trace
-source: idd-831-attachment-host
+source: idd-430-permission-at-creation
 updated: 2026-12-20
 code:
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/scripts/process-attachments.sh
   - plugins/issue-driven-dev/scripts/attach-upload.py
-  - plugins/issue-driven-dev/rules/process-attachments.md
+  - plugins/issue-driven-dev/scripts/find-idd-config.sh
+  - plugins/issue-driven-dev/scripts/process-attachments.sh
+  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/attachment_links.py
 tests:
-  - plugins/issue-driven-dev/scripts/tests/process-attachments/test.sh
   - plugins/issue-driven-dev/scripts/tests/attach-upload/test.sh
+  - plugins/issue-driven-dev/scripts/tests/find-idd-config/test.sh
+  - plugins/issue-driven-dev/scripts/tests/process-attachments/test.sh
+  - plugins/issue-driven-dev/scripts/tests/blocked-by-handler/test.sh
 -->
 
 ---
