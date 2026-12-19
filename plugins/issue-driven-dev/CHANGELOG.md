@@ -460,6 +460,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`idd-implement` no longer picks the newest plan by reading the comments (#510).** Whether the tasks go into the plan comment or
+  into a comment of their own depends on the heading of that plan. `spec-change.py plan` prints it (`heading`), from the comment
+  it read itself, so a plan by an account without write access cannot decide it. Change `idd-510-plan-heading`.
+
 - **Work that can only be done after the merge has a place (#665).** The change is archived before the pull request is opened, so
   such a step could not be ticked as a task, and deleting the task counted as unfinished work. It is not written as a task now:
   the plan and the Implementation Complete list it under `### After the merge`, without checkboxes. Change

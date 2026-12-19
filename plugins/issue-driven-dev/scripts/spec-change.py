@@ -78,7 +78,8 @@ file) and exits with a fixed code. A usage error prints to stderr and exits 64.
   plan      --comments <file> [--spec-change <name>]
       What does the newest Implementation Plan by a writer say on its **Spec plan**: line?
       {"form": proposed|change|no-behaviour-change|third-party-clone|declined|none|invalid|mismatch, "change": "...",
-       "approved_plan": true|false, "reason": "..."}   exit 0, 1 (invalid, mismatch), 2 (unreadable; no JSON)
+       "approved_plan": true|false, "heading": "...", "reason": "..."}   exit 0, 1 (invalid, mismatch), 2 (unreadable; no JSON)
+      heading (#510): the first line of the comment that was read, "" when there is none.
       approved_plan (#500): that plan is the one idd-plan posted and the maintainer approved: its heading
       line is exactly `## Implementation Plan (Plan tier)` and its form is change, no-behaviour-change,
       third-party-clone or declined. idd-implement posts no plan of its own then.
@@ -1293,14 +1294,15 @@ def cmd_plan(argv):
         if c.get("author_association") in TRUSTED and PLAN_RE.match(body):
             chosen = body
     if chosen is None:
-        form, change, reason, approved = "none", "", "no Implementation Plan comment by a writer", False
+        form, change, reason, approved, heading = "none", "", "no Implementation Plan comment by a writer", False, ""
     else:
         form, change, reason = plan_of(chosen)
         approved = bool(APPROVED_HEADING_RE.match(chosen)) and form in APPROVED_FORMS
+        heading = lines_of(chosen.lstrip())[0].strip()
     if want is not None and form != "invalid" and not (form == "change" and change == want):
         said = f"change {change}" if form == "change" else form
         form, reason = "mismatch", f"the caller handed over the change {want}, but the newest plan says {said}"
-    return emit({"form": form, "change": change, "approved_plan": approved, "reason": reason},
+    return emit({"form": form, "change": change, "approved_plan": approved, "heading": heading, "reason": reason},
                 1 if form in ("invalid", "mismatch") else 0)
 
 

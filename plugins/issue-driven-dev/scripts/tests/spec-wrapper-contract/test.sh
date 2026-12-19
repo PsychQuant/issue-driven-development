@@ -467,8 +467,10 @@ plook() { # issue-number [VAR=value …] → what the block prints after the pre
   local n="$1"; shift; : > "$W2/plook.log"
   env -i HOME="$HOME" PATH="$W2/lbin:$W2/base:/usr/bin:/bin" CALL_LOG="$W2/plook.log" CLAUDE_PLUGIN_ROOT="$PLUGIN" NUMBER="$n" "$@" \
     bash --norc --noprofile -c '. "$1" 2>/dev/null' _ "$W2/plookup.sh" </dev/null > "$W2/plook.out"
+  wc -l < "$W2/plook.out" | tr -d ' ' >> "$W2/plook.lines"; cat "$W2/plook.log" >> "$W2/plook.calls"
   sed -n 's/^→ idd-plan change lookup: //p' "$W2/plook.out"
 }
+: > "$W2/plook.lines"; : > "$W2/plook.calls"
 assert_eq "lookup: issue 7, idd-7-x active → its name" "idd-7-x" "$(plook 7 FAKE_ACTIVE='{"name": "idd-7-x"}')"
 assert_eq "lookup: issue 7, idd-7-x parked → its name" "idd-7-x" "$(plook 7 FAKE_PARKED='{"name": "idd-7-x"}')"
 assert_eq "lookup: issue 7, nothing open → new" "new" "$(plook 7)"
@@ -480,6 +482,8 @@ v=$(plook 7 FAKE_FAIL=list); assert_eq "lookup: the list command fails → a sto
 v=$(plook 7 FAKE_FAIL=parked); assert_eq "lookup: the parked list command fails → a stop" "stop:" "${v%% *}"
 v=$(plook 7 FAKE_RAW='not json'); assert_eq "lookup: the list is text that is not JSON → a stop" "stop:" "${v%% *}"
 v=$(plook 7 FAKE_RAW_PARKED='not json'); assert_eq "lookup: the parked list is text that is not JSON → a stop" "stop:" "${v%% *}"
+assert_eq "lookup: each of these ten rows prints exactly one line (#510)" "10 1" "$(sort "$W2/plook.lines" | uniq -c | tr -s ' ' | sed 's/^ //')"
+assert_eq "… and none runs anything but the two list commands" "spectra list --json|spectra list --parked --json" "$(sort -u "$W2/plook.calls" | paste -s -d '|' -)"
 # a boundary the table does not list: an open change must not be named when the other list cannot be read
 v=$(plook 7 FAKE_FAIL=parked FAKE_ACTIVE='{"name": "idd-7-x"}'); assert_eq "lookup: idd-7-x active but the parked list fails → a stop, not the name" "stop:" "${v%% *}"
 plook 7 FAKE_ACTIVE='{"name": "idd-7-x"}' >/dev/null
@@ -493,10 +497,10 @@ plook_env() { # [VAR=value …] → like plook, but NUMBER is only what the call
   : > "$W2/plook.log"
   env -i HOME="$HOME" PATH="$W2/lbin:$W2/base:/usr/bin:/bin" CALL_LOG="$W2/plook.log" CLAUDE_PLUGIN_ROOT="$PLUGIN" "$@" \
     bash --norc --noprofile -c '. "$1" 2>/dev/null' _ "$W2/plookup.sh" </dev/null > "$W2/plook.out"
-  cat "$W2/plook.log" >> "$W2/plook.all"
+  cat "$W2/plook.log" >> "$W2/plook.all"; wc -l < "$W2/plook.out" | tr -d ' ' >> "$W2/plook.lines6"
   sed -n 's/^→ idd-plan change lookup: //p' "$W2/plook.out"
 }
-: > "$W2/plook.all"
+: > "$W2/plook.all"; : > "$W2/plook.lines6"
 v=$(plook_env FAKE_ACTIVE='{"name": "idd-7-x"}'); assert_eq "lookup: NUMBER not set, idd-7-x open → a stop, not new" "stop:" "${v%% *}"
 assert_eq "… on exactly one line" 1 "$(wc -l < "$W2/plook.out" | tr -d ' ')"
 v=$(plook_env NUMBER= FAKE_ACTIVE='{"name": "idd-7-x"}'); assert_eq "lookup: NUMBER empty, idd-7-x open → a stop" "stop:" "${v%% *}"
@@ -505,6 +509,7 @@ v=$(plook_env 'NUMBER=#7' FAKE_ACTIVE='{"name": "idd-7-x"}'); assert_eq "lookup:
 v=$(plook_env 'NUMBER=.*' FAKE_ACTIVE='{"name": "idd-7-x"}'); assert_eq "lookup: NUMBER is .* → a stop, not another issue's change" "stop:" "${v%% *}"
 v=$(plook_env NUMBER=07 FAKE_ACTIVE='{"name": "idd-7-x"}'); assert_eq "lookup: NUMBER is 07 → a stop, not new (idd-07- matches nothing)" "stop:" "${v%% *}"
 assert_eq "lookup: in those six cases no list command runs" "" "$(cat "$W2/plook.all")"
+assert_eq "… and each prints exactly one line (#510)" "6 1" "$(sort "$W2/plook.lines6" | uniq -c | tr -s ' ' | sed 's/^ //')"
 # The same lookup is run by the contract's step 3 (idd-implement). Since #500 both call one implementation,
 # `spec-change.py open-change`; the two call lines are compared, so neither block grows a lookup of its own.
 lookup_lines() { # file → the line that calls the lookup, and the line that reads its status
