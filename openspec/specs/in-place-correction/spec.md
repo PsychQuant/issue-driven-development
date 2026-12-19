@@ -676,3 +676,44 @@ tests:
   - plugins/issue-driven-dev/scripts/tests/edit-run/test.sh
   - plugins/issue-driven-dev/scripts/tests/auto-tag/test.sh
 -->
+
+---
+### Requirement: A comment mark inside a quoted value opens no comment
+
+When the correction checks read HTML tags, they SHALL read comments and tags in one pass from left to right. A `<!--` inside a quoted attribute value belongs to the tag, and a tag inside a comment is none.
+
+#### Scenario: The title of a details element holds a comment mark
+
+- **WHEN** a replacement leaves `<details title="a <!-- b" open>` open and has a comment later in the same HTML block
+- **THEN** `compose-correction` exits 6
+
+##### Example: comments and quoted values
+
+| HTML block of the replacement | Exit |
+| --- | --- |
+| `<details title="a <!-- b" open>`, left open, no later comment in the block | 6 |
+| the same with `<!-- c -->` below it | 6 |
+| `<details>` and `<s>` inside a comment over two lines | 0 |
+
+<!-- @trace
+source: idd-802-fix1
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/scripts/lib/diagnosis.py
+  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/scripts/issue-body.py
+  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
+  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/in-place-correction/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-semantic-final-state/test.sh
+  - plugins/issue-driven-dev/scripts/tests/prepend-note-placement/check.py
+  - plugins/issue-driven-dev/scripts/tests/manifest-append-callers/test.sh
+  - plugins/issue-driven-dev/scripts/tests/issue-body/test.sh
+  - plugins/issue-driven-dev/scripts/tests/residue-prepend-note/test.sh
+  - plugins/issue-driven-dev/scripts/tests/stage45-carveout-migration/test.sh
+  - plugins/issue-driven-dev/scripts/tests/prepend-note-placement/test.sh
+  - plugins/issue-driven-dev/scripts/tests/latest-diagnosis/test.sh
+-->

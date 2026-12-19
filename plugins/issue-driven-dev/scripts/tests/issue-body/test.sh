@@ -127,6 +127,23 @@ assert_grep "a row without a Status cell" "row 2 has no Status cell" "$(row "$T"
 printf x | python3 -I "$HELPER" clarity-status --row 1 --action resolved 2>/dev/null; assert_exit "no block → 3" 3 $?
 assert_grep "a block inside a closed fence is an example" "has no" "$(row $'```\n'"$T"$'\n```' 1 resolved)"
 
+# spec-example: gh-egress-call-sites / a table shown as an example
+EX='### Clarity Surface
+
+```
+| Type | Source | Question for you | Status |
+|---|---|---|---|
+| ambiguity | "example" | ? | surfaced |
+### not a heading
+```
+
+| Type | Source | Question for you | Status |
+|---|---|---|---|
+| ambiguity | "real" | ? | surfaced |'
+OUT=$(printf '%s' "$EX" | python3 -I "$HELPER" clarity-status --row 1 --action resolved 2>/dev/null)
+assert_grep "a table inside a code block of the block is an example: row 1 is the real table's" '| ambiguity | "real" | ? | resolved @ ' "$OUT"
+assert_grep "...and the example is unchanged" '| ambiguity | "example" | ? | surfaced |' "$OUT"
+
 echo "no value goes into a pipe through echo"
 # `echo "$VAR" |`, `<(echo "$VAR")`: whatever the value is today, in zsh the reader gets another text than the variable
 # holds. Closed over the skills, references and rules; a line that only prints a message is not a pipe.

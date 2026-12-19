@@ -1035,6 +1035,10 @@ compose_m '<a title="x > y">, left open' 6 "$BODY_M" '## A' 'new <a title="x > y
 compose_m 'an HTML block: the same two rules' 6 "$BODY_M" '## A' "$(printf '<div title="</s>">\n<s>x\n</div>')"
 compose_m 'an apostrophe in the text of an HTML block opens no value' 0 "$BODY_M" '## A' "$(printf "<div>\nit's <s>x</s> = 'y\n</div>")"
 compose_m 'a tag of the list whose quotes do not pair still counts' 6 "$BODY_M" '## A' "$(printf '<div>\n<details title="a>\nx\n</div>')"
+# spec-example: in-place-correction / comments and quoted values
+compose_m 'a "<!--" in a quoted value opens no comment: <details …> is found, left open' 6 "$BODY_M" '## A' "$(printf '<div>\n<details title="a <!-- b" open>\nx\n</div>\n\n<!-- c -->')"
+compose_m '... in one block with a later comment' 6 "$BODY_M" '## A' "$(printf '<div>\n<details title="a <!-- b" open>\n<!-- c -->\n</div>')"
+compose_m 'a tag inside a comment over two lines is still none' 0 "$BODY_M" '## A' "$(printf '<div>\n<!-- <details>\n<s> -->\n</div>')"
 # two quotations with the same text, one of them folded
 TWO="$(printf '## A\n\n<details>\n\n%s\n\n</details>\n\nwrong\n\n%s\n\n## B\nx' "$QUOTE" "$QUOTE")"
 printf '%s\n' "$TWO" >"$WORK/m-two.md"

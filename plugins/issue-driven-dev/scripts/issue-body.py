@@ -63,6 +63,10 @@ def clarity_rows(plain):
     rows, sep, column = [], None, 3
     for k in range(start + 1, len(plain)):
         line = plain[k]
+        if k in hidden:   # a table or a heading shown as an example
+            if sep is None:
+                continue
+            break
         if BLOCK_END.match(line):
             break
         if sep is None:

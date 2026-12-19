@@ -817,21 +817,23 @@ _TRACKED_TAGS = (_FOLD_TAG,) + _FORMAT_TAGS
 # attribute value may hold `<` and `>` (#800): `<details title="a < b">` is one
 # tag, and the `<s>` in `<span title="<s>">` is none. The second form is a tag
 # of the list whose quotes do not pair; it counts as a tag, as it always did.
+# A comment is the first form: scanned in the same pass, so a `<!--` inside a
+# quoted value opens none.
 _TAG_RE = re.compile(
-    r"""<(?P<close>/?)(?P<name>[a-z][^\s/>]*)(?P<attrs>(?:=\s*"[^"]*"|=\s*'[^']*'|=(?!\s*["'])|[^=>])*)>"""
+    r"""<!--[\s\S]*?-->|<(?P<close>/?)(?P<name>[a-z][^\s/>]*)(?P<attrs>(?:=\s*"[^"]*"|=\s*'[^']*'|=(?!\s*["'])|[^=>])*)>"""
     r"|<(?P<close2>/?)(?P<name2>%s)(?=[\s/>])(?P<attrs2>[^<>]*)>" % "|".join(_TRACKED_TAGS), re.IGNORECASE
 )
 _ATTR_VALUE_RE = re.compile(r"""=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+)""")
-_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 
 
 def _tags_in(html, first_line):
     """(line, name, closing, expanded) for each tracked tag in one piece of HTML
     the parser found; expanded = a <details> with the `open` attribute. A tag
     inside an HTML comment is not a tag."""
-    html = _HTML_COMMENT_RE.sub(lambda m: "\n" * m.group(0).count("\n"), html)
     found = []
     for m in _TAG_RE.finditer(html):
+        if m.group(0).startswith("<!--"):
+            continue
         second = m.group("name") is None
         name = m.group("name2" if second else "name").lower()
         if name not in _TRACKED_TAGS:

@@ -426,3 +426,44 @@ tests:
   - plugins/issue-driven-dev/scripts/tests/check-diagnosis-readiness/test.sh
   - plugins/issue-driven-dev/scripts/tests/latest-diagnosis/test.sh
 -->
+
+---
+### Requirement: A fence that opens on a list marker belongs to the list item
+
+A code fence that opens on the line of a list marker (`-`, `*`, `+`, a number with `.` or `)`, also nested) SHALL hide a Diagnosis heading inside it, as any other fence does. It SHALL end at its closing line or at the first line that is not blank and is not indented to the text of the item.
+
+#### Scenario: An example in a list
+
+- **WHEN** the owner posts a list item that opens a fence and holds the line `## Diagnosis`, indented to the item
+- **THEN** the comment is not a Diagnosis
+
+##### Example: a fence in a list item
+
+| Comment | Diagnosis |
+| --- | --- |
+| a fence on the line of `-`, `*`, `1.` or `- -`, with the heading inside | no |
+| such a fence, closed, then the heading at the start of a line | yes |
+| such a fence, not closed, then the heading at the start of a line | yes |
+
+<!-- @trace
+source: idd-802-fix1
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/scripts/lib/diagnosis.py
+  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/scripts/issue-body.py
+  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
+  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/in-place-correction/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-semantic-final-state/test.sh
+  - plugins/issue-driven-dev/scripts/tests/prepend-note-placement/check.py
+  - plugins/issue-driven-dev/scripts/tests/manifest-append-callers/test.sh
+  - plugins/issue-driven-dev/scripts/tests/issue-body/test.sh
+  - plugins/issue-driven-dev/scripts/tests/residue-prepend-note/test.sh
+  - plugins/issue-driven-dev/scripts/tests/stage45-carveout-migration/test.sh
+  - plugins/issue-driven-dev/scripts/tests/prepend-note-placement/test.sh
+  - plugins/issue-driven-dev/scripts/tests/latest-diagnosis/test.sh
+-->

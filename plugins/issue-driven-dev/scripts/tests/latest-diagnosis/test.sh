@@ -75,6 +75,16 @@ for f in '```' '~~~' '````' '   ```md'; do
 done
 pick "[$(c OWNER me "$D"),$(c OWNER me '````\n```\n## Diagnosis\nexample\n````')]"
 refute_grep "a shorter fence inside does not end the block" 'example' "$OUT"
+# spec-example: actionability-gate / a fence in a list item
+for item in '- ' '* ' '1. ' '- - '; do
+  pad="$(printf '%*s' "${#item}" '')"
+  pick "[$(c OWNER me "$D"),$(c OWNER me "Like this:\n\n$item\`\`\`markdown\n$pad## Diagnosis\n\n$pad### Type\n${pad}example\n$pad\`\`\`")]"
+  refute_grep "a fence opened on the line of a list marker ('$item') hides the heading" 'example' "$OUT"
+done
+pick "[$(c OWNER me "$D"),$(c OWNER me '- ```\n  code\n  ```\n\n## Diagnosis\n\n### Complexity\nPlan')]"
+assert_grep "a heading after such a block is the Diagnosis" 'Plan' "$OUT"
+pick "[$(c OWNER me "$D"),$(c OWNER me '- ```\n  never closed\n\n## Diagnosis\n\n### Complexity\nPlan')]"
+assert_grep "…also when the fence was not closed: it ends with the list item" 'Plan' "$OUT"
 pick "[$(c OWNER me "$D"),$(c OWNER me '```\ncode\n```\n\n## Diagnosis\n\n### Complexity\nPlan')]"
 assert_grep "a heading after a closed block is the Diagnosis" 'Plan' "$OUT"
 pick "[$(c OWNER me "$D"),$(c OWNER me '```x``` is inline\n\n## Diagnosis\n\n### Complexity\nPlan')]"
