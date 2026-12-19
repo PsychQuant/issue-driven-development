@@ -210,6 +210,13 @@ tests:
 - **WHEN** `idd-diagnose` runs for an issue without attachments in a clean repository
 - **THEN** `git status` shows nothing that `download` wrote
 
+##### Example: download for an issue without attachments
+
+| manifest of the issue | exit | afterwards |
+| --- | --- | --- |
+| none | 0 | no file and no folder |
+| lists one file | 0 | its `files` list is empty |
+
 <!-- @trace
 source: idd-404-run-state-ignored
 updated: 2026-12-20

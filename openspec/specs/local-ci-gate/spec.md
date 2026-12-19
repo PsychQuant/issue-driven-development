@@ -622,6 +622,12 @@ When `.claude/.idd/local.json` is tracked by git, the gate SHALL exit 4 as befor
 - **WHEN** `idd-ci-gate.sh status` runs in a repository that tracks `.claude/.idd/local.json`
 - **THEN** it exits 4 and the message names `git rm --cached .claude/.idd/local.json` and says that `ci.command` is set after the commit is on the default branch
 
+##### Example: the message for a tracked configuration
+
+- **GIVEN** a repository that tracks `.claude/.idd/local.json`, which sets `ci.command`
+- **WHEN** `idd-ci-gate.sh status` runs
+- **THEN** it exits 4, and stderr holds `git rm --cached .claude/.idd/local.json` and `Set ci.command only after that`
+
 <!-- @trace
 source: idd-646-spec-preflight-early
 updated: 2026-12-20

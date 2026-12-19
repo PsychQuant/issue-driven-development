@@ -204,6 +204,7 @@ fi
 
 echo "── idd-clarify Step 1"
 if extract idd-clarify; then
+  # spec-example: idd-clarify / the argument block stops by itself
   # #437: the block stops by itself, with no abort defined before it
   for sh in bash zsh; do
     for bad_args in '' '#12abc'; do

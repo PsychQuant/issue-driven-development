@@ -76,6 +76,7 @@ b = next(x for x in re.findall(r'```bash\n(.*?)\n```', text.split('**PR mode bra
 open(sys.argv[2], 'w').write(re.sub(r'(?m)^  N="19" .*$', '  N=19', b) + '\nprintf "BRANCH=%s\\n" "$BRANCH"\n')
 PY
 setup() { OUT=$(env CLAUDE_PLUGIN_ROOT="$PLUGIN" CWD="$R" GITHUB_REPO=o/r N=19 PATH_AXIS=PR INTERACTION="$2" RESUME_BRANCH="${3:-}" "$1" ${4:+"$4"} "$W/setup.sh" 2>&1); RC=$?; }
+# spec-example: idd-pr-hitl-modes / the folder is on a branch already
 for sh in bash zsh; do f=""; [ "$sh" = bash ] || f=-f
   for who in unattended attended; do
     new; git -C "$R" branch "$B"; ahead; setup "$sh" "$who" "" $f

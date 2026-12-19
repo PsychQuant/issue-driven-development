@@ -1635,6 +1635,15 @@ Every `git checkout` that changes the branch, and every `git merge`, that a skil
 - **WHEN** Step 0.6 degrades the run and the checkout of the default branch fails
 - **THEN** the run stops on the branch it made, which has no commits, and commits nothing
 
+##### Example: a file git ignores is in the way
+
+| step | `conf` is ignored here and tracked there | result | `conf` |
+| --- | --- | --- | --- |
+| Step 0.6 degrades and returns to the default branch | yes | stops on `idd/5-x` | as it was |
+| Step 0.6 degrades and returns to the default branch | no | goes on from the default branch; the empty branch is deleted | absent |
+| `idd-verify` checks out the head of a pull request | yes | stops on the branch it was on | as it was |
+| `idd-verify` checks out the head of a pull request | no | the head is checked out, detached | absent |
+
 <!-- @trace
 source: idd-587-ignored-files
 updated: 2026-12-20
@@ -1685,6 +1694,13 @@ When the folder of a PR-path run is clean and on `idd/<N>` or `idd/<N>-…` of t
 
 - **WHEN** an earlier run of #19 stopped and left the folder on `idd/19-weekly-sync` with a commit, and `/idd-all #19` runs there again
 - **THEN** the run goes on with that branch and its commit, and does not stop
+
+##### Example: the folder is on a branch already
+
+| the folder is on | after the branch setup |
+| --- | --- |
+| `idd/19-weekly-sync`, with a commit, for `/idd-all #19` | on `idd/19-weekly-sync`, with the commit |
+| `idd/190-other`, for `/idd-all #19` | stopped, on `idd/190-other` |
 
 <!-- @trace
 source: idd-842-branch-of-the-issue

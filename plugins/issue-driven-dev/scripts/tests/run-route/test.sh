@@ -62,6 +62,7 @@ for sh in bash zsh; do
   assert_eq "$sh: verified" "processed=verified queue=6 12 chained=6 meetings= went-on=1" "$(dispatch "$sh" 6 verified)"
 done
 
+# spec-example: meeting-issue-type / the Action item after a change of type
 echo "run-route: the Action items of /idd-all go by the route"
 python3 - "$PLUGIN/skills/idd-all/SKILL.md" > "$W/items.sh" <<'PY'
 import re, sys

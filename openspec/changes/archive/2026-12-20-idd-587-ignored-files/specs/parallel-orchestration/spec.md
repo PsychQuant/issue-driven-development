@@ -23,3 +23,5 @@
 
 - **WHEN** a direct-commit batch starts on `wip/foo` and its first issue stops at verified because the fix is not on the default branch
 - **THEN** the second issue is also committed on `wip/foo`, and `idd-all` does not check out the default branch between the two
+
+No executable check: the batch loop is prose the model follows; the commands it names are read by the `checkout-keeps-ignored` suite, which runs no batch.

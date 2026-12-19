@@ -146,6 +146,7 @@ run_pa() { # cmd issue-number  (cwd must be the fixture workdir)
 
 echo "process-attachments zero-attachment contract"
 
+# spec-example: issue-attachments / download for an issue without attachments
 # ── Fixture 1 (download call site): zero-attachment download → exit 0, and nothing is written (#404) ──
 W="$(git_fixture_mktemp)" || exit 1; cd "$W"
 export GH_STUB_MODE=empty

@@ -13,3 +13,12 @@ Every `git checkout` that changes the branch, and every `git merge`, that a skil
 
 - **WHEN** Step 0.6 degrades the run and the checkout of the default branch fails
 - **THEN** the run stops on the branch it made, which has no commits, and commits nothing
+
+##### Example: a file git ignores is in the way
+
+| step | `conf` is ignored here and tracked there | result | `conf` |
+| --- | --- | --- | --- |
+| Step 0.6 degrades and returns to the default branch | yes | stops on `idd/5-x` | as it was |
+| Step 0.6 degrades and returns to the default branch | no | goes on from the default branch; the empty branch is deleted | absent |
+| `idd-verify` checks out the head of a pull request | yes | stops on the branch it was on | as it was |
+| `idd-verify` checks out the head of a pull request | no | the head is checked out, detached | absent |

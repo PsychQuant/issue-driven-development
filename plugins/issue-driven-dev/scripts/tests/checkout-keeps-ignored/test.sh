@@ -71,6 +71,7 @@ printf 'run_cmd([GIT, "-C", cwd, "checkout", "-q", default])\n' > "$W/p/scripts/
 assert_eq "the scan tells a command without the flag from one with it" "4 read: 5" \
   "$(scan "$W/p" | grep -vc '^read: ') $(scan "$W/p" | tail -1)"
 
+# spec-example: idd-pr-hitl-modes / a file git ignores is in the way
 echo "checkout-keeps-ignored: the blocks, with an ignored file in the way"
 ALL="$PLUGIN/skills/idd-all/SKILL.md"
 block() { python3 - "$ALL" "$1" <<'PY'

@@ -13,3 +13,10 @@ Every bash block of `/idd-clarify` that calls `abort` SHALL define it above the 
 
 - **WHEN** update mode is called with a row that is not a number
 - **THEN** the block exits non-zero before a new status is computed
+
+##### Example: the argument block stops by itself
+
+| arguments | exit | later lines run |
+| --- | --- | --- |
+| none | 64 | no |
+| `#12abc` | 64 | no |
