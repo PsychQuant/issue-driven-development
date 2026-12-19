@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The cross-model seat gets the issue's text (#349).** On the manual fan-out it was told to go through each requirement
+  and got only the title. It now gets one self-contained prompt: requirements, writes outside the diff, spec context
+  and diff, each inside markers made for the run. No text of an issue is in the command any more.
+
 - **A program records whether the cross-model seat completed (#632).** `codex-call` now runs through a wrapper that
   records how the call ended, on both backends, and the report carries one line written by a program, `Round check:`.
   `/idd-all` merges only when that line says the seat completed and the severities were compared; a report without the
