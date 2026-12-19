@@ -1739,11 +1739,10 @@ def _egress(args):
 
 
 NOTE_MAX = 200
-# The label of the visible line, by --note-label (#531). A closed list of two;
-# `zh` is the default, so notes written before the flag existed stay as they
-# are. idd-close Step 3.6 skips both shapes when it reads a section.
+# The label of the visible line (#531). A closed list of two; --note-label names
+# one, and without it _label_for chooses. idd-close Step 3.6 skips both shapes
+# when it reads a section.
 NOTE_LABELS = {"zh": ("_更正於 ", "："), "en": ("_Corrected ", ": ")}
-NOTE_LINE_PREFIX = NOTE_LABELS["zh"][0]
 
 
 # The line this helper writes, with either label. Only a line of exactly one of
@@ -1756,7 +1755,33 @@ CORRECT_MARKER_PREFIX = '<!-- idd:edit mode="correct"'
 IDD_MARKER_RE = re.compile(r"<!--\s*idd:(?:(?!-->).)*-->")
 
 
-def _correct_note_line(note, label="zh"):
+# A Han character: the CJK unified and compatibility ideographs, and the signs 々 and 〇.
+HAN_RE = re.compile("[\u3005\u3007\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U000323af]")
+
+
+def _label_for(lines, note):
+    """The label when --note-label is not given (#531, #804): zh when the
+    corrected text or the --note, which stands on the same line as the label,
+    holds a Han character; en otherwise. Fenced blocks and inline code do not
+    count: an English text that quotes a Chinese string is still English.
+    Chinese punctuation, bopomofo and kana are not Han characters. Kanji are the
+    same code points, so Japanese with kanji gets zh and Japanese in kana only
+    gets en; neither label is Japanese, and the flag overrides both."""
+    prose, fence = [], ""
+    for line in lines:
+        m = re.match(r" {0,3}(`{3,}|~{3,})(.*)$", line)
+        if fence:
+            if m and m.group(1).startswith(fence) and not m.group(2).strip():
+                fence = ""
+        elif m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
+            fence = m.group(1)
+        else:
+            prose.append(line)
+    text = re.sub(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)", " ", "\n".join(prose), flags=re.S)
+    return "zh" if HAN_RE.search(text) or HAN_RE.search(note) else "en"
+
+
+def _correct_note_line(note, label):
     """The line a reader sees: the marker is an HTML comment and an edit sends
     no notification (#424 verify round 1)."""
     day = datetime.date.today().isoformat()
@@ -2361,7 +2386,7 @@ def run_start_subcmd(argv):
         err("ERROR: --note-label belongs to --correct; the other modes write no visible correction line")
         return 2
     if state["note_label"] is not None and state["note_label"] not in NOTE_LABELS:
-        err(f"ERROR: --note-label must be zh or en (got: '{state['note_label']}'); zh is the default when the flag is not given")
+        err(f"ERROR: --note-label must be zh or en (got: '{state['note_label']}'); without the flag the label follows the corrected text")
         return 2
     if state["mode"] == "--correct":
         note = state["note"]
@@ -2390,7 +2415,7 @@ def run_start_subcmd(argv):
             err("Refuse: --correct needs the corrected text; the body holds only the target heading, IDD markers "
                 "or earlier visible lines (#351, #424).")
             return 2
-        state["body_input"] = "\n".join(lines) + "\n\n" + _correct_note_line(note, "zh" if state["note_label"] is None else state["note_label"]) + "\n"
+        state["body_input"] = "\n".join(lines) + "\n\n" + _correct_note_line(note, state["note_label"] or _label_for(text, note)) + "\n"
     repo = state["repo"] or default_repo or ""
     if not _REPO_RE.fullmatch(repo) or ".." in repo:
         err("ERROR: no repository: pass --repo owner/repo, or --default-repo from the IDD config")

@@ -150,6 +150,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`/idd-edit --correct` chooses the label of its visible line from the text (#531, #804).** Without `--note-label`
+  the line always began with the Chinese label, and none of the skills that propose corrections (`idd-verify`,
+  `idd-diagnose`, `idd-reorganize`, the errata path of `idd-comment`) passed the flag, so their corrections on
+  English issues still got it. The helper now writes `_更正於 …_` when the replacement text or the `--note` holds a Han
+  character and `_Corrected …_` otherwise; fenced blocks and inline code do not count. Japanese with kanji reads as
+  Chinese. The flag still decides when it is given.
+
 - **A stored CI pass is accepted only by the run whose check produced it, and only through real directories
   (#659).** The close stage accepted any stored pass for the commit and command that ended after the run began. A
   check that an earlier run had started, still going when a new run began, would have been accepted by the new run.
