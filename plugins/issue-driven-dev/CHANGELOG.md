@@ -278,6 +278,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`idd-worktree.sh create` initializes submodules (#461).** `git worktree add` leaves submodule directories empty,
+  so in a repository whose build needs one the first build in `.claude/worktrees/idd-<N>/` failed with "doesn't
+  exist". `create` now fills every submodule that has no content, in a new worktree and in one that is already there,
+  and leaves the others alone. When a submodule cannot be fetched it exits 6, prints no path, and takes back the
+  worktree and branch it made. `cleanup` follows: git refuses to remove a worktree with submodules unless forced, so
+  the helper first reads every submodule repository in the worktree's git directory, also ones the checked-out commit
+  no longer has. A commit on no remote or tag, a stash, uncommitted changes, or a check that cannot be made refuses
+  with exit 5; a clean worktree is removed as before. The CI gate's half of this came with #655.
+
 - **A CI gate whose stdout is gone no longer leaves its check running (#541).** The gate printed `PGID=` right after
   it started the check and before the block that stops the check's process group. When the reader of the gate's
   stdout had already gone, the print failed and the check stayed behind with nothing to stop it. The announcement
