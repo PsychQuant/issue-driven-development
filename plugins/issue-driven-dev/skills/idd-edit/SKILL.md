@@ -58,7 +58,7 @@ idd-issue source.docx       # auto-trigger when source contains ≥2 findings
 |------|------|--------|------|-----------|
 | `--append` | 在末尾加 `---\n**Edit YYYY-MM-DD**: {reason}\n\n{body}`；目標是 `issue:<N>` 時改插在 `## Current Status` 區塊之前（見下方〈`--append` 到 issue 正文〉） | 保留 | 補充說明、不改原意（內容有錯改用 `--correct`，#351） | `--reason` |
 | `--replace` | 完全替換 body 或指定 section | 寫入 backup 檔 | 大幅改寫（如補圖說明） | `--reason` + **`--scope whole-comment` OR `--section <heading>`**（R4 enforced）|
-| `--prepend-note` | 在最上方加 `> ⚠️ {reason}\n\n---\n\n` | 保留 | 標示「此 comment 已過時」 | `--reason` |
+| `--prepend-note` | 在最上方加 `> ⚠️ {reason}\n\n---\n\n`；comment 以 IDD 的標題或標記開頭時，改加在那幾行底下、不帶 `---`，第一行不變，看第一行認 comment 的檢查照樣認得（#365；哪些算，見 helper 的 `IDD_OPENING_HEADING_RE` 與 `IDD_OPENING_MARKER_RE`，封閉列舉） | 保留 | 標示「此 comment 已過時」 | `--reason` |
 | `--correct` | 就地取代確定錯誤的整則 comment 或指定 section，區段末尾加一行可見文字（`--note`）與帶 `backup-id` 的標記 | 歸檔到 correction archive（不進 git、權限 0000、hook 擋 AI 讀取） | 內容確定是錯的：使用者指出或在討論中定案，或在偵測 skill 提議時選了執行（#351、#424） | `--scope whole-comment` OR `--section <heading>`；選用 `--note`（一行、200 字內）與 `--note-label zh|en`（可見文字的標籤；不帶就由 helper 依替換文字選，#531、#804）；`issue:<N>` 只接受 `--section`；不接受 `--override-user-content` |
 
 ### `--append` 到 issue 正文（#347）
@@ -78,7 +78,7 @@ idd-issue source.docx       # auto-trigger when source contains ≥2 findings
 | `--append` | `audit-block-append` | trailing block,inherently bounded — no `--scope` needed |
 | `--replace --scope whole-comment` | `bounded-section-replace` | scope = whole comment(explicit acknowledgment of full overwrite）|
 | `--replace --section <heading>` | `bounded-section-replace` | scope = named markdown subsection only |
-| `--prepend-note` | `audit-block-append` | leading errata marker,inherently bounded — no `--scope` needed |
+| `--prepend-note` | `audit-block-append` | errata marker at the top（IDD comment 在開頭的標題或標記底下，#365）,inherently bounded — no `--scope` needed |
 | `--correct` | `in-place-correction` | 一個 bounded region（整則 comment 或一個 section）；歸檔後才寫入 — `(category: in-place-correction)` |
 
 ## Runtime gates (#154, v2.81.0+)
@@ -316,7 +316,6 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-edit-helper.py" finish --run '<RUN>'
 /idd-comment #NNN --type=errata --target-comment=XXX ...
   ├─ XXX 是你本人寫的        → /idd-edit comment:XXX --correct ...（不另貼 comment）
   │                              └─ 更正被拒或寫入失敗（exit 4）→ 改貼 errata，再提議 --prepend-note 指向它
-  │                                 （原 comment 的第一個非空行是 ATX 標題或 IDD 標記時不加）
   └─ 其他作者（含 OWNER、bot）→ 只貼 errata comment，不呼叫 idd-edit
 ```
 

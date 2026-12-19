@@ -285,6 +285,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`/idd-edit --prepend-note` no longer hides an IDD comment from the checks that read its first line (#365).** The
+  note went above everything, so a prepend-noted Implementation Complete, plan, verify report, ledger, closing summary
+  or Decision was not found by the script that looks for it; for an Implementation Complete that meant the archive
+  check of `idd-close` did not run. The note now goes below the heading or marker such a comment opens with (a closed
+  list), without the `---`; other comments get it on top as before. `idd-comment` proposes its errata pointer for
+  comments that open with a heading too. Notes already written are still handled only by `idd-close` Step 3.6.
+
 - **`idd-worktree.sh create` initializes submodules (#461).** `git worktree add` leaves submodule directories empty,
   so in a repository whose build needs one the first build in `.claude/worktrees/idd-<N>/` failed with "doesn't
   exist". `create` now fills every submodule that has no content, in a new worktree and in one that is already there,
