@@ -586,7 +586,7 @@ NEW_BODY="${CURRENT_BODY}${AUDIT_BLOCK}"
 PATCH_BODY=$(mktemp "${TMPDIR:-/tmp}/idd-diagnose-patch-XXXXXX") && printf '%s' "$NEW_BODY" > "$PATCH_BODY" \
   && bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit-comment "$COMMENT_ID" --repo "$GITHUB_REPO" --body-file "$PATCH_BODY" --scrub-attested "$SCRUB_LEVEL" >/dev/null
 PATCH_RC=$?; rm -f "${PATCH_BODY:-}"
-[ "$PATCH_RC" -eq 0 ] || { echo "✗ audit 沒有寫進 Diagnosis comment（結束碼 $PATCH_RC）" >&2; exit "$PATCH_RC"; }
+[ "$PATCH_RC" -eq 0 ] || { echo "✗ audit 沒有寫進 Diagnosis comment（結束碼 ${PATCH_RC}）" >&2; exit "$PATCH_RC"; }
 ```
 
 #### F. `idd-all` Unattended mode
