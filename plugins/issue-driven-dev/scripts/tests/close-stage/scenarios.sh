@@ -2228,6 +2228,25 @@ PY
 assert_grep "gate: a run replaced with the same created_at but another run_id is refused" "refused 0" "$RR"
 pr_scenario stop-runid
 assert_grep "init: the run state carries a run_id" '"run_id": "' "$(cat "$C/.claude/.idd/state/idd-all-run-7.json")"
+# spec-example: idd-pr-hitl-modes / a round that names its run
+pr_scenario run-id; RID=$(state_val 'st["run_id"]'); OTHER=0123456789abcdef   # #618
+assert_grep "init prints the run_id" "run_id: " "$(python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x --default main --review no --in-chain no --stop none --merged-branch keep --rest-root none --rest-token none | tail -1)"
+RID=$(state_val 'st["run_id"]')   # … and the value it printed is accepted below
+id_gate() { G=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "$(base_of "$SHA")" --run-id "$1" --write-answer yes 2>/dev/null); RC=$?; }
+id_next() { NX=$(python3 "$CS" next --cwd "$C" --repo $REPO --issue $N --run-id "$1" 2>/dev/null); RC=$?; }
+echo '{"theirs":1}' > "$C/.claude/.idd/state/idd-all-gate-7.json"
+id_gate $OTHER; assert_exit "gate for another run: unparseable" 2 "$RC"
+assert_eq "gate for another run: replaced" True "$(printf '%s' "$G" | field replaced)"
+assert_eq "gate for another run: no round is recorded in the record on disk" 0 "$(rounds_len)"
+assert_eq "gate for another run: the answer file of the run on disk is left alone" '{"theirs":1}' "$(cat "$C/.claude/.idd/state/idd-all-gate-7.json")"
+id_gate "$RID"; assert_eq "gate for the run on disk: judged" clean "$(printf '%s' "$G" | field status)"
+assert_eq "gate for the run on disk: recorded" 1 "$(rounds_len)"
+id_next $OTHER; assert_eq "next for another run: stop" stop "$(nx decision)"; assert_eq "next for another run: replaced" True "$(nx replaced)"
+assert_eq "next for another run: undecided" False "$(nx decided)"
+id_next "$RID"; assert_eq "next for the run on disk: merge" True "$(nx merge)"
+id_next nonsense; assert_exit "a run id that is not one" 64 "$RC"
+rm "$C/.claude/.idd/state/idd-all-run-7.json"; id_gate "$RID"; assert_eq "gate for a run whose record is gone: replaced" True "$(printf '%s' "$G" | field replaced)"
+id_next "$RID"; assert_eq "next for a run whose record is gone: replaced" True "$(nx replaced)"
 # #602 1: the run-state lock is exclusive, and record_round takes it
 pr_scenario stop-gate-lock
 LK=$(python3 - "$CS" "$C" "$REPO" "$N" "$SHA" <<'PY'

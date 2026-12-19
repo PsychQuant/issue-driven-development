@@ -1101,7 +1101,7 @@ if [ "$rc" = 3 ]; then
   SETTLED=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" settle-merge --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --merged-branch "$MERGED_BRANCH" ${REST_TOKEN_ARG[@]+"${REST_TOKEN_ARG[@]}"}); src=$?
   echo "Step 0.7 settle-merge (exit $src): $SETTLED"
   case "$src:$(printf '%s' "$SETTLED" | jq -r '.status // ""' 2>/dev/null)" in
-    0:none|0:not-merged) INIT_ERR=$(run_init 2>&1 >/dev/null); rc=$?; [ -z "$INIT_ERR" ] || printf '%s\n' "$INIT_ERR" >&2
+    0:none|0:not-merged) { INIT_ERR=$(run_init 2>&1 >&3); rc=$?; } 3>&1; [ -z "$INIT_ERR" ] || printf '%s\n' "$INIT_ERR" >&2
        case "$rc" in 0|4) ;; *) echo "Stopped: Step 0.7: what an earlier run of #$N left here is settled, but this run could not be recorded (init exited $rc: $(printf '%s' "$INIT_ERR" | tail -1)): nothing is run"; exit 3 ;; esac ;;
     0:merged) echo "Step 0.7: the pull request of an earlier run of #$N is merged: no phase of this run goes on — go to 5c.1 with the line above"; exit 10 ;;
     4:*) rc=4 ;;
@@ -1117,6 +1117,8 @@ fi
        python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" reset --cwd "$CWD" --issue "$N" ${REST_TOKEN_ARG[@]+"${REST_TOKEN_ARG[@]}"}; [ $? != 4 ] || { echo "Step 0.7: reset exited 4 — this directory belongs to a rest run that has not ended: end this invocation (no record, no stop, no report)"; exit 4; }   # a failed init leaves no run state
        [ ! -e "$CWD/.claude/.idd/state/idd-all-run-$N.json" ] || { echo "Stopped: Step 0.7: the record of an earlier run of #$N is still at $CWD and could not be removed: this run does not go on with its flags"; exit 3; }; }
 ```
+
+`init` 印出的 `run_id:` 那一行記下來：Phase 4 的每一次 gate 與 `next` 都要帶它（#618），另一個 `/idd-all` 中途換掉這張 issue 的紀錄時才認得出來。
 
 區塊以 10 結束：先前一次 run 的 PR 已經合併，這次呼叫不跑 Phase 1 到 Phase 5，拿印出的 settle-merge JSON 照 5c.1 處理（`closes` 是 `true` 就做 5c.2 到 5c.4，再到 Phase 6）；rest mode 也一樣，這是接手的 session 替停掉的 session 結案的路，之後照常做第 5 步。以 3 結束：什麼都不跑；指名 issue 的 run 以印出的 `Stopped:` 那一行回報，不做 abort 的清理，rest mode 直接做第 5 步，原因寫那一行（#668）。
 
@@ -1777,7 +1779,8 @@ GATE_BASE=(--base "$BASE_SHA")
 # refused, not followed; after a failed write the gate tries to remove or empty the old answer and warns, saying so
 # when the old answer may still be there)
 REST_TOKEN_ARG=(); [ -z "${REST_ROOT:-}" ] || REST_TOKEN_ARG=(--rest-token "${TOKEN:-lost}")   # rest mode: the token of the run (#478)
-GATE_JSON=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" gate --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --sha "$HEAD_SHA" "${GATE_BASE[@]}" --write-answer yes "${REST_TOKEN_ARG[@]}")
+RUN_ID=""   # the value of the `run_id:` line Step 0.7 printed, copied here; never read from the run state (#618)
+GATE_JSON=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" gate --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --sha "$HEAD_SHA" "${GATE_BASE[@]}" ${RUN_ID:+--run-id} ${RUN_ID:+"$RUN_ID"} --write-answer yes "${REST_TOKEN_ARG[@]}")
 echo "→ verify gate (head $HEAD_SHA${GATE_BASE:+, range from $BASE_SHA}): $GATE_JSON"
 ```
 
@@ -1786,7 +1789,8 @@ gate 讀到這次 run 還沒讀過的報告時，會把這一輪的計數記進 
 ```bash
 case "$N" in ''|*[!0-9]*) echo "FATAL: Phase 4: issue number is not numeric: $N" >&2; exit 1 ;; esac
 REST_TOKEN_ARG=(); [ -z "${REST_ROOT:-}" ] || REST_TOKEN_ARG=(--rest-token "${TOKEN:-lost}")   # rest mode: the token of the run (#478)
-NEXT_JSON=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" next --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" "${REST_TOKEN_ARG[@]}"); NEXT_RC=$?
+RUN_ID=""   # as in the block above
+NEXT_JSON=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" next --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" ${RUN_ID:+--run-id} ${RUN_ID:+"$RUN_ID"} "${REST_TOKEN_ARG[@]}"); NEXT_RC=$?
 echo "→ next (round $(printf '%s' "$NEXT_JSON" | jq -r '.round // "?"')): $NEXT_JSON"
 [ "$NEXT_RC" -eq 0 ] || echo "⚠ next could not decide (exit $NEXT_RC) — the answer is stop without a merge"
 # #603: a run with a stop mode records how its loop ended (writes only for an answer other than fix). The record is

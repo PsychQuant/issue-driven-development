@@ -23,7 +23,7 @@ Subcommands
         run, with R none as well, and exits 4 before any usage error.
         Every value is required: a value lost between tool calls is a usage
         error (64), never a silent "no" (#392 verify r2 #3).
-  gate  --cwd C --repo O/R --issue N --sha SHA [--base SHA]
+  gate  --cwd C --repo O/R --issue N --sha SHA [--base SHA] [--run-id ID]
         Read the newest verify report this account posted on the issue since
         the run began, as GitHub renders it (body_html), and judge it with
         verify-gate.py --expect-sha [--expect-base]. The newest one must be a
@@ -33,7 +33,9 @@ Subcommands
         run state (#595); reading the same report again adds nothing.
         Exit 0 clean, 1 not clean, 2 unparseable (including: no such report,
         any error), 64 usage.
-  next  --cwd C --repo O/R --issue N
+        gate and next take the run_id that init printed (--run-id, #618): when the record on disk is another run's,
+        or gone, they answer `replaced` and read and write nothing.
+  next  --cwd C --repo O/R --issue N [--run-id ID]
         After each verify round (#595): fix and verify again, or stop, and whether
         the stop merges — from the run state's stop mode and round record only
         (scripts/lib/stopmode.py). Prints one JSON line. Exit 0 decided, 3 could
@@ -789,6 +791,7 @@ def write_record(a, cwd, root):
         print("close-stage: cloud session — the run is recorded as with --review: it stops at verified and never merges or "
               "closes", file=sys.stderr)
     print(spath)
+    print(f"run_id: {state['run_id']}")   # Phase 4 gives it to every gate and next call (#618)
     return 0
 
 
@@ -1327,12 +1330,27 @@ def run_identity(cwd, n):
         return {"created_at": None, "run_id": None}
 
 
+RUN_ID_RE = re.compile(r"^[0-9a-f]{16}$")
+
+
+def other_run(a):
+    """Why the record on disk is not the run the call names with --run-id, or "" (no --run-id: not asked). Another
+    /idd-all that started between two rounds wrote a record of its own, and this run's rounds do not go into it (#618)."""
+    if "--run-id" not in a:
+        return ""
+    found = run_identity(a["--cwd"], a["--issue"])["run_id"]
+    if found == a["--run-id"]:
+        return ""
+    return ("another /idd-all replaced the run state of this run" if found else "the run state of this run is gone") \
+        + f" (run {a['--run-id']}); nothing is read or recorded for it"
+
+
 def cmd_gate(argv):
     a = parse(argv, {"--cwd": "value", "--repo": "value", "--issue": "value", "--sha": "value", "--base": "value",
-                     "--read-only": "value", "--write-answer": "value", "--rest-token": "value"})
+                     "--run-id": "value", "--read-only": "value", "--write-answer": "value", "--rest-token": "value"})
     if a is None or not common_ok(a) or not SHA_RE.match(a.get("--sha", "")) \
             or ("--base" in a and not SHA_RE.match(a["--base"])) or a.get("--read-only", "yes") != "yes" \
-            or a.get("--write-answer", "yes") != "yes":
+            or a.get("--write-answer", "yes") != "yes" or not RUN_ID_RE.match(a.get("--run-id", "0" * 16)):
         # #623 r4: refused arguments write no answer, but the previous round's must not be read as this one's. An
         # empty value makes parse() refuse the whole line, so the three flags this needs are read on their own.
         # r5: in flag/value pairs, as parse() reads them, so a value is never taken for a flag; a flag given twice
@@ -1350,7 +1368,11 @@ def cmd_gate(argv):
             except Stop as exc:
                 print(f"close-stage: the previous gate answer is left as it is: {exc}", file=sys.stderr)
         return usage("gate needs --cwd --repo --issue and --sha (40 lowercase hex digits), optionally --base, "
-                     "--read-only yes and --write-answer yes")
+                     "--run-id <16 hex digits>, --read-only yes and --write-answer yes")
+    why = other_run(a)
+    if why:   # before the answer file is touched: it belongs to the other run by now
+        print(json.dumps({"status": "unparseable", "reason": why, "replaced": True, "settled": False}, ensure_ascii=False))
+        return 2
     if "--write-answer" in a:     # #623 r19: the previous answer goes before the report is read, so a gate that ends
         try:                      # before its write (interrupted, killed) leaves none
             with rest_write(os.path.realpath(a["--cwd"]), a["--issue"], a.get("--rest-token")):   # an issue of a rest run (#478)
@@ -1513,10 +1535,15 @@ def _record_round_locked(cwd, repo, n, result, sha, since, run_id):
 # ── next ───────────────────────────────────────────────────────────────────
 
 def cmd_next(argv):
-    a = parse(argv, {"--cwd": "value", "--repo": "value", "--issue": "value", "--read-only": "value", "--rest-token": "value"})
-    if a is None or not common_ok(a) or a.get("--read-only", "yes") != "yes":
-        return usage("next needs --cwd <dir> --repo owner/repo --issue <digits>, optionally --read-only yes")
+    a = parse(argv, {"--cwd": "value", "--repo": "value", "--issue": "value", "--read-only": "value", "--rest-token": "value",
+                     "--run-id": "value"})
+    if a is None or not common_ok(a) or a.get("--read-only", "yes") != "yes" or not RUN_ID_RE.match(a.get("--run-id", "0" * 16)):
+        return usage("next needs --cwd <dir> --repo owner/repo --issue <digits>, optionally --run-id <16 hex digits> and --read-only yes")
     unknown = {"decision": "stop", "merge": False, "mode": None, "rounds": [], "decided": False}
+    why = other_run(a)
+    if why:
+        print(json.dumps(dict(unknown, reason=why, replaced=True), ensure_ascii=False))
+        return 3
     try:
         st = read_state(a["--cwd"], a["--repo"], a["--issue"])
         answer = decide(st)

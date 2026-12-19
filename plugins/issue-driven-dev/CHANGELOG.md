@@ -473,6 +473,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A verify round is recorded only in the run it belongs to (#618).** When another `/idd-all` started on the same
+  issue between two rounds, the first run's next gate took the new run's record for its own and wrote its round there.
+  `init` now prints the run's id, and `gate` and `next` take `--run-id` and answer `replaced` when the record on disk
+  is another run's. Change `idd-618-run-id`.
 - **The close stage reads the Clarity Surface table as the diagnosis gate does (#835).** A row whose Status is none
   of the five values (`open`, an empty cell) stopped a diagnosis but not a merge. Under a Clarity Surface heading such
   a row is now an open question for the close stage and for rest mode too. A Status column of another table keeps the
