@@ -1346,7 +1346,7 @@ fi
 3. **去重**：相同檔案 + 相似描述 → 合併，標註來源 `[agents:logic+codex]`
 4. **severity 以最高為準**：如果 logic 說 P2 但 codex 說 P1 → P1；不得低於任何一個 reviewer 給的（Step 4 的 `check` 逐項核對，#537）
 5. Devil's Advocate 的反駁如果成立 → 升級 severity
-6. **規格對照（#480，code profile）**：讀 `$VERIFY_DIR/spec-block.md`。下列每一種各寫成 Findings 表的一列，Severity `HIGH`、Source `spec-change.py`、Action `Blocking`：links 不是 `ok`（每一項缺漏一列；`error` 或沒有印出 JSON 也算）、archived 不是 `pass`（`refuse`、`error`、沒有執行或沒有印出 JSON 都算）、宣告的形式是 `unreadable` 或 `invalid`。宣告是 `legacy` 或 `third-party-clone` 時不加這些列。
+6. **規格對照（#480，code profile）**：讀 `$VERIFY_DIR/spec-block.md`。下列每一種各寫成 Findings 表的一列，Severity `HIGH`、Source `spec-change.py`、Action `Blocking`：links 不是 `ok`（每一項缺漏一列；`error` 或沒有印出 JSON 也算）、archived 不是 `pass`（`refuse`、`error`、沒有執行或沒有印出 JSON 都算）、宣告的形式是 `unreadable` 或 `invalid`。宣告是 `legacy` 或 `third-party-clone` 時不加這些列。links 因為 submodule 沒有取出而回 `error` 時（在另外的 clone 或 worktree 跑時常見；reason 會點名 submodule，#554）：信任這條 branch 與它記錄的 commit，就跑 `git -C "${CWD:-$PWD}" submodule update --init --recursive` 再重做規格對照；外部的 PR 不自動取出（會連到它的 `.gitmodules` 指定的位址），照樣寫 Blocking 列並寫明原因。條件見 [`references/spec-wrapper.md`](../../references/spec-wrapper.md)「標記也可以在 submodule」那一段。
 7. **專案測試的跑法（#467）**：coordinator 或 reviewer 這一輪跑了專案測試時，指令照 [`references/project-tests.md`](../../references/project-tests.md)（`scripts/project-test.py plan`；pytest 與 `swift test` 預設平行），並在 `### Scope Check` 加一行 `Tests: <plan 的 report>`。只在平行下失敗、序列重跑通過的測試（`classify` exit 2）不算通過：把它的 `report` 原樣寫在同一行，交給人看。
 
 ### Step 3.5: Proposed Corrections（#351）

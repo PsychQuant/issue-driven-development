@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`idd-verify` says what to do when a submodule is not checked out (#554).** The spec link check ends in `error` then. For a
+  trusted branch the submodule is checked out and the check repeated; for an outside pull request the Blocking row stays
+  and names the reason.
+
 - **A run of `/idd-all` no longer pushes the verified tag (#506).** The push sent the branch's commits to the remote before the
   CI gate. In such a run the tag stays local; `/idd-verify` run by a person pushes it as before.
 
