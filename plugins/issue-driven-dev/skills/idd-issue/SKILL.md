@@ -973,13 +973,15 @@ if [[ ${#ITEMS[@]} -lt 2 ]]; then
 fi
 
 # 1. 建 epic parent(用 bundle-level title;若 input 沒 epic title 則 AskUserQuestion 索取)
-# `epic` 不是 repo 預設 label:先驗存在才帶(#142 Safeguard 2 的 exact-match probe。Step 3.5 的 label_exists
-# 已改成 REST 精確查詢(#411),這裡仍是舊的 --search 寫法)。不存在就不帶 label 建 epic 並明講 — `create --label <不存在>` 會整個失敗,
-# 也不 blind add(#356)。要這個 label → 走 Step 3.5 的 auto-create(Safeguard 1)後再 add。
+# `epic` 不是 repo 預設 label:先驗存在才帶,與 Step 3.5 的 label_exists 同一個 REST 精確查詢(#411、#806)。
+# 結束碼 1 是不存在,其他非 0 是沒查成;兩者都不帶 label 建 epic 並明講 — `create --label <不存在>` 會整個失敗,也不 blind add(#356)。要這個 label → 走 Step 3.5 的 auto-create(Safeguard 1)後再 add。
 # 空陣列一律寫成 ${a[@]+"${a[@]}"}:macOS 內建的 bash 3.2 在 `set -u` 下把空陣列的 "${a[@]}" 當成未設定的變數(#785)。
 EPIC_LABEL_ARGS=()
-if gh label list --repo "$GITHUB_REPO" --search "epic" --json name --jq '.[].name' | grep -qx "epic"; then
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-labels.py" exists --repo "$GITHUB_REPO" -- epic && EPIC_RC=0 || EPIC_RC=$?
+if [ "$EPIC_RC" = 0 ]; then
   EPIC_LABEL_ARGS=(--label "epic")
+elif [ "$EPIC_RC" != 1 ]; then
+  echo "⚠ Label 'epic' 沒有查成(issue-labels.py 結束碼 $EPIC_RC,原因見上)— epic issue 不帶 label 建立" >&2
 else
   echo "⚠ Label 'epic' 不存在於 $GITHUB_REPO — epic issue 不帶 label 建立(不 blind add;要 label 走 Step 3.5 auto-create)" >&2
 fi
@@ -1291,7 +1293,7 @@ case "${NUMBER:-}" in ''|0*|*[!0-9]*) BASELINE_SKIP="no valid issue number ('${N
 # whose origin is $GITHUB_REPO; `api` in every other case. No answer (the script could not run) → no tag at all.
 BASELINE_PLACE=""
 [ -n "$BASELINE_SKIP" ] || BASELINE_PLACE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/baseline-tag.py" place --repo "$GITHUB_REPO") || BASELINE_PLACE=""
-[ "$BASELINE_PLACE" != cwd ] || DEFAULT_BRANCH=$(gh repo view "$GITHUB_REPO" --json defaultBranchRef -q .defaultBranchRef.name)
+[ "$BASELINE_PLACE" != cwd ] || DEFAULT_BRANCH=$(gh api "repos/$GITHUB_REPO" --jq .default_branch)   # REST: a cloud session has no GraphQL (#806)
 
 if [ -n "$BASELINE_SKIP" ]; then
     echo "⚠ auto_tag baseline: $BASELINE_SKIP — graceful-skip, not tagging"

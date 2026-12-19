@@ -395,6 +395,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Two steps of `idd-issue` no longer need GraphQL (#806).** `--bundle-mode` looks the `epic` label up with
+  `issue-labels.py exists`, and the baseline tag of Step 3.6 reads the default branch with `gh api`. Both used
+  porcelain that a cloud session refuses, and `gh label list --search` could miss a label that exists. A label
+  lookup that fails is now reported as that, not as a missing label.
 - **`/idd-edit --body-file` reads a file in your own macOS temporary directory whatever `TMPDIR` is (#801).** The
   path check refused `/var/folders/…/T` when the helper ran with `TMPDIR` set elsewhere, for example outside a
   sandbox the file was written in. Other paths under `/var` and `/etc` are refused as before, and the message now

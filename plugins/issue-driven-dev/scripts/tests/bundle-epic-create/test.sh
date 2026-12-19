@@ -33,31 +33,31 @@ awk '
 require "step 1 of the --bundle-mode handler was found" test -s "$TMP/step1.sh"
 grep -v '^[[:space:]]*#' "$TMP/step1.sh" > "$TMP/step1.code"   # the comment explains the old form; only code counts
 refute_output_grep "the number is not taken with '| basename' (basename ignores stdin)" "| basename" "$TMP/step1.code"
-assert_output_grep "the epic label is probed with an exact match first" "grep -qx" "$TMP/step1.sh"
+# spec-example: idd-issue-labels / the epic label of a bundle
+assert_output_grep "the epic label is looked up by issue-labels.py (#806)" 'scripts/issue-labels.py" exists --repo "$GITHUB_REPO" -- epic' "$TMP/step1.code"
+refute_output_grep "the GraphQL label search is gone (#806)" "gh label list" "$TMP/step1.code"
 refute_output_grep "the label is not passed unconditionally on the create line" '--label "epic" --scrub-attested' "$TMP/step1.sh"
 
-# This probe was the shape of Step 3.5's label_exists (#142 Safeguard 2). label_exists became an exact REST
-# lookup (#411); this probe was not changed with it, and the skill's comment says so.
+# The same exact REST lookup as Step 3.5's label_exists (#411).
 assert_grep "Step 3.5's label_exists is the REST lookup (#411), through issue-labels.py (#439)" \
   'scripts/issue-labels.py" exists --repo "$GITHUB_REPO"' "$(awk '/^label_exists\(\) \{/{f=1} f{print} f&&/^\}/{exit}' "$SKILL")"
 assert_output_grep "issue-labels.py looks the label up over REST" 'repos/{repo}/labels/' "$PLUGIN/scripts/issue-labels.py"
-assert_output_grep "the epic probe's comment says it still differs from label_exists" '這裡仍是舊的 --search 寫法' "$SKILL"
 
 # --- stubs -------------------------------------------------------------------
 mkdir -p "$TMP/bin" "$TMP/plugin/scripts"
-# gh: `gh label list … --search X …` prints the names in $LABELS_FILE that
-# contain X (GitHub's search is fuzzy, which is why the skill needs grep -qx).
+# gh: the one REST lookup of issue-labels.py; any other call, GraphQL ones included, fails as it does in a cloud
+# session (#806).
 cat > "$TMP/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$GH_LOG"
-if [ "${1:-}" = label ] && [ "${2:-}" = list ]; then
-  q=""; prev=""
-  for a in "$@"; do [ "$prev" = "--search" ] && q="$a"; prev="$a"; done
-  [ "${GH_FAIL:-0}" = 1 ] && exit 1
-  grep -F -- "$q" "$LABELS_FILE" || true
-  exit 0
-fi
-exit 0
+for a in "$@"; do
+  case "$a" in repos/o/r/labels/*)
+    [ "${GH_FAIL:-0}" = 1 ] && { echo "gh: HTTP 502" >&2; exit 1; }
+    if grep -qxF -- "${a##*/}" "$LABELS_FILE"; then printf '{"name":"%s"}\n' "${a##*/}"; exit 0; fi
+    echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+  esac
+done
+echo "gh: GraphQL is not available in this session (HTTP 403)" >&2; exit 1
 EOF
 # gh-egress.sh create: records its arguments one per line and prints $CREATE_OUT.
 cat > "$TMP/plugin/scripts/gh-egress.sh" <<'EOF'
@@ -67,6 +67,8 @@ printf '%s\n' "$@" > "$EGRESS_ARGS"
 exit "${CREATE_RC:-0}"
 EOF
 chmod +x "$TMP/bin/gh" "$TMP/plugin/scripts/gh-egress.sh"
+mkdir -p "$TMP/plugin/scripts/lib"
+cp "$PLUGIN/scripts/issue-labels.py" "$TMP/plugin/scripts/"; cp "$PLUGIN/scripts/lib/"*.py "$TMP/plugin/scripts/lib/"
 
 { # the harness around the cut-out step
   printf '%s\n' 'ITEMS=(one two three); BUNDLE_MODE=ordered; EPIC_TITLE="An epic"; SCRUB_LEVEL=public'
@@ -113,6 +115,8 @@ scenarios() { # shell
   # 4. The label lookup itself fails: treated as "not there", never a blind add.
   run_step "$sh" $'epic\n' "$URL" 0 1
   refute "$sh / label lookup fails: --label epic is NOT passed" label_passed
+  assert_output_grep "$sh / label lookup fails: says the lookup failed" "沒有查成" "$TMP/err"
+  refute_output_grep "$sh / label lookup fails: ...and not that the label is missing" "不存在於" "$TMP/err"
 
   # 5. create prints nothing (refused / failed): stop before any child is created.
   run_step "$sh" $'epic\n' "" 12
