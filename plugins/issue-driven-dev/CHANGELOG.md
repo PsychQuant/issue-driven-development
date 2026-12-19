@@ -372,6 +372,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The contract's Implementation Complete has a checklist (#551).** The format in step 6 of
+  `references/spec-wrapper.md` had only the marker and the `**Spec**:` line, so `/idd-close` Step 0 fell back to
+  the unticked boxes of the Diagnosis's Strategy and stopped. The format now includes `### Checklist`, copied from
+  the archived `tasks.md`, with a line for each Strategy item that no task covers. It is posted before verify, so
+  an item that was not done shows there.
 - **Trace blocks no longer carry unrelated file names into the specs (#678).** Spectra writes the modified and
   untracked files of the working tree into the `@trace` comment of each requirement it archives; in one private
   repository that put about 75 unrelated paths, private mail among them, into the specs and on the remote.
