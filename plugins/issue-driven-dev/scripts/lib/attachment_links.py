@@ -3,7 +3,8 @@
 
 usage: attachment_links.py ISSUE_HOST < text
 
-Prints one line a link, sorted, each once. Only these three words, no fourth is inferred:
+Prints one line a link, sorted, each once. A host name has no letter case: URL is printed with its host in lower
+case, so the caller picks the token by the same name that was judged here. Only these three words, no fourth is inferred:
   get URL      an attachment: it may be requested, with the token of its host
   unsafe URL   it begins like an attachment, but its path leads elsewhere: never requested
   unread URL   it looks like an attachment and is not fetched here
@@ -14,6 +15,7 @@ is requested is a closed list of shapes with their exact number of segments (a q
                               /user-attachments/assets/ID, or with a NAME after it
                               /OWNER/REPO/files/N/NAME
                               /OWNER/REPO/releases/download/TAG/NAME
+  github.com only             /OWNER/REPO/assets/N/ID   (what the web page wrote until 2023)
   (private-)user-images.githubusercontent.com   /USER/NAME
 
 unsafe is a link with one of those beginnings in whose path a segment, percent-decoded, is `.` or `..`, or holds `/`
@@ -28,15 +30,15 @@ from urllib.parse import unquote
 
 IMAGE_HOSTS = ("user-images.githubusercontent.com", "private-user-images.githubusercontent.com")
 # `<`, `>`, quotes and `)` end a link: an autolink, an HTML attribute and a markdown link each leave one behind it.
-LINK = re.compile(r"""https://([A-Za-z0-9.:-]+)/([^)<>"'\s]+)""")
+LINK = re.compile(r"""(?i:https)://([A-Za-z0-9.:-]+)/([^)<>"'\s]+)""")
 NUMBER = re.compile(r"[0-9]+")
 
 
-def begins_like_one(segs):
+def begins_like_one(host, segs):
     """The shape this path begins with, as its exact segment counts, or None."""
     if segs[0] == "user-attachments" and len(segs) > 2:
         return {"files": (4,), "assets": (3, 4)}.get(segs[1])
-    if len(segs) > 4 and segs[2] == "files" and NUMBER.fullmatch(segs[3]):
+    if len(segs) > 4 and (segs[2] == "files" or (segs[2] == "assets" and host == "github.com")) and NUMBER.fullmatch(segs[3]):
         return (5,)
     if len(segs) > 5 and segs[2:4] == ["releases", "download"]:
         return (6,)
@@ -54,7 +56,7 @@ def judge(host, path, issue_host):
     if host in IMAGE_HOSTS:
         counts = (2,)
     elif host in ("github.com", issue_host):
-        counts = begins_like_one(segs)
+        counts = begins_like_one(host, segs)
     else:
         counts = None
     if counts:
@@ -77,12 +79,13 @@ def main(argv):
         print("usage: attachment_links.py ISSUE_HOST < text", file=sys.stderr)
         return 2
     text = sys.stdin.buffer.read().decode("utf-8", "surrogateescape")
-    found = set()
+    found, issue_host = set(), argv[0].lower()
     for m in LINK.finditer(text):
         path = re.sub(r"[.,;:!?]\Z", "", m[2])   # one mark of the sentence; a wrong cut is a loud 404
-        word = judge(m[1], path, argv[0]) if path else None
+        host = m[1].lower()
+        word = judge(host, path, issue_host) if path else None
         if word:
-            found.add((f"https://{m[1]}/{path}", word))
+            found.add((f"https://{host}/{path}", word))
     out = "".join(f"{word} {url}\n" for url, word in sorted(found))
     sys.stdout.buffer.write(out.encode("utf-8", "surrogateescape"))
     return 0

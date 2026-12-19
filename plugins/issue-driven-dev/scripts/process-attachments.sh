@@ -474,8 +474,9 @@ case "$CMD" in
 
     assert_manifest_valid "$MANIFEST"   # #189 — corrupt manifest must loud-fail, not false "up-to-date"
     read_urls; CURRENT=$URLS
-    KNOWN=$(jq -r '.files[].url' "$MANIFEST" 2>/dev/null | sort -u || true)
-    NEW=$(comm -23 <(echo "$CURRENT") <(echo "$KNOWN") | grep -v '^$' || true)
+    KNOWN=$(jq -r '.files[].url' "$MANIFEST" 2>/dev/null | LC_ALL=C sort -u || true)
+    # comm needs one order on both sides, whatever the locale (attachment_links.py sorts by code point)
+    NEW=$(LC_ALL=C comm -23 <(printf '%s\n' "$CURRENT" | LC_ALL=C sort -u) <(echo "$KNOWN") | grep -v '^$' || true)
 
     if [ -n "$NEW" ]; then
       echo "⚠ Issue #$NUMBER has new attachments since manifest:" >&2

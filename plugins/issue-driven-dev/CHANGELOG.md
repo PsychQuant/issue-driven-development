@@ -388,6 +388,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`process-attachments.sh` finds images the web page wrote until 2023, and host names in any letter case (#831).**
+  `https://github.com/OWNER/REPO/assets/N/ID` was read as "no attachments". `check` sorted its two lists in different
+  orders, so under some locales it called a file that was just downloaded new.
+
 - **An attachment URL is checked before it is requested with a token (#831).** `process-attachments.sh` takes links
   from the text of an issue, which anyone can write, and fetches them with a token. A path with `.` or `..` in it, also
   percent-encoded, matched the pattern and then led curl to another path of the host. `scripts/lib/attachment_links.py`

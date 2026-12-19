@@ -995,6 +995,7 @@ $GHC/../r/releases/download/v1/a.zip
 $GHC/o/r/releases/download/../a.zip
 $GHC/o/r/releases/download/%2e%2e/%2e%2e/settings
 $GHC/o/r/files/1/..?x
+$GHC/o/r/assets/1/%2e%2e
 https://user-images.githubusercontent.com/../a.png
 BAD
 run34 "$(cat "$STUB/bad.txt") $GHC/user-attachments/files/2/safe.pdf"
@@ -1019,6 +1020,7 @@ $GHC/user-attachments/files/a.pdf
 $GHC/user-attachments/files/x/a.pdf
 $GHC/user-attachments/assets/1/a/b.png
 $GHC/o/r/files/1/a/b.pdf
+$GHC/o/r/assets/1/a/b
 $GHC/o/r/releases/download/v1/a/b.zip
 https://user-images.githubusercontent.com/1/2/a.png
 ODD
@@ -1030,6 +1032,7 @@ cd /; rm -rf "$W"
 cat > "$STUB/good.txt" <<GOOD
 $GHC/o/r/files/12/a%20b.pdf
 $GHC/o/r/releases/download/v1.0/a.zip
+$GHC/o/r/assets/1502855/04f7ee72-eb58
 $GHC/user-attachments/assets/0b1c-22
 $GHC/user-attachments/files/1/..a.pdf
 https://private-user-images.githubusercontent.com/1/c.png?jwt=x.y
@@ -1038,7 +1041,7 @@ GOOD
 run34 "$(cat "$STUB/good.txt")"
 assert_eq "f34g each real form is fetched as before" "$(sed 's/$/ stub-token/' "$STUB/good.txt" | LC_ALL=C sort)" "$(LC_ALL=C sort "$W/tok")"
 assert_exit "f34h ...exit 0" 0 "$RC"
-assert_eq "f34i every request keeps the path as it is and reads no glob in it" 6 "$(grep -- '--path-as-is' "$W/args" | grep -c -- '--globoff')"
+assert_eq "f34i every request keeps the path as it is and reads no glob in it" 7 "$(grep -- '--path-as-is' "$W/args" | grep -c -- '--globoff')"
 cd /; rm -rf "$W"
 # only refused links: check without a manifest still asks for the download that records them
 W="$(git_fixture_mktemp)" || exit 1; printf 'x %s/user-attachments/files/../a.pdf\n' "$GHC" > "$W/body.txt"
@@ -1056,6 +1059,29 @@ for say in 'import sys; print("get https://github.com/user-attachments/files/1/a
   assert_true "f34m [${say%%(*}] exit not 0, nothing requested" '[ "$RC" -ne 0 ] && [ ! -s "$W/tok" ]'
   cd /; rm -rf "$W"
 done
+
+# check compares two sorted lists: one order for both. The `sort` here orders as a locale does (letter case aside)
+# unless it is told LC_ALL=C, so the result does not depend on the locales of the machine.
+W="$(git_fixture_mktemp)" || exit 1; cd "$W" || exit 1; mkdir bin
+{ printf '#!/usr/bin/env bash\nREAL=%q\n' "$(command -v sort)"; cat <<'SHIM'
+[ "${LC_ALL:-}" = C ] && exec "$REAL" "$@"
+LC_ALL=C exec "$REAL" -f "$@"
+SHIM
+} > sort.shim; install -m 755 sort.shim bin/sort
+printf 'x %s/user-attachments/files/1/Zeta.pdf %s/user-attachments/files/1/alpha.pdf %s/user-attachments/files/1/Beta.pdf\n' "$GHC" "$GHC" "$GHC" > body.txt
+pa36() { env -u GH_HOST -u LC_ALL PATH="$W/bin:$PATH" GH_STUB_MODE=text GH_STUB_BODY="$W/body.txt" bash "$SCRIPT" "$1" 36 --repo o/r > out 2> err; RC=$?; }
+pa36 download; assert_exit "f36a download" 0 "$RC"
+pa36 check;    assert_exit "f36b what was just downloaded is not new" 0 "$RC"
+refute_output_grep "f36c ...nothing is listed as new" "new attachments" err
+cd /; rm -rf "$W"
+
+# a host name has no letter case: found on both hosts, and each gets its own token
+W="$(git_fixture_mktemp)" || exit 1; cd "$W" || exit 1; : > tok
+printf 'x https://GitHub.com/user-attachments/files/1/a.pdf https://GHE.Corp.test/user-attachments/files/2/b.pdf\n' > body.txt
+env GH_HOST=ghe.corp.test GH_STUB_MODE=text GH_STUB_BODY="$W/body.txt" CURL_TOK_LOG="$W/tok" bash "$SCRIPT" download 37 --repo o/r > out 2> err; RC=$?
+assert_eq "f37 host names in other letter case" "0|https://ghe.corp.test/user-attachments/files/2/b.pdf ghe-token
+https://github.com/user-attachments/files/1/a.pdf stub-token" "$RC|$(LC_ALL=C sort tok)"
+cd /; rm -rf "$W"
 
 # ── Fixture 35: a redirect to another host is followed without the token (the real curl, the script's own arguments) ──
 REAL_CURL="$(PATH="${PATH#"$STUB":}" command -v curl)"

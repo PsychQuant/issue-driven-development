@@ -241,11 +241,11 @@ tests:
 ---
 ### Requirement: Attachment links are read on the host the issue is on
 
-`scripts/process-attachments.sh` SHALL read attachment links on `github.com` and on the host of the issue, and on no other: the host of `--repo HOST/OWNER/REPO`, else the value of `GH_HOST`, else `github.com`. The host SHALL NOT be taken from the text of the issue. What counts as an attachment on these hosts, and which of those links are refused, is the requirement "An attachment URL is judged before a token is sent". A value that is not a host name SHALL end the script with exit status 2 before anything is read.
+`scripts/process-attachments.sh` SHALL read attachment links on `github.com` and on the host of the issue, and on no other: the host of `--repo HOST/OWNER/REPO`, else the value of `GH_HOST`, else `github.com`. The host SHALL NOT be taken from the text of the issue. What counts as an attachment on these hosts, and which of those links are refused, is the requirement "An attachment URL is judged before a token is sent". A host name SHALL be compared, and the token chosen, without regard to letter case; the URL is requested and recorded with its host in lower case. A value that is not a host name SHALL end the script with exit status 2 before anything is read.
 
 A release asset SHALL be looked up and fetched through the API of the host its URL names. A request SHALL carry the token `gh` holds for the host of that request and no other token; when `gh` holds none, it SHALL carry none.
 
-A link that looks like an attachment and is not fetched SHALL NOT be reported as "no attachments". These are exactly three kinds and no fourth SHALL be inferred from similarity: a link that begins like one of the attachment forms and has another number of path segments; a `/releases/download/` link on any other host; and, on a host of the issue that is not `github.com`, the links `/storage/user/N/files/…` and `/OWNER/REPO/assets/N/…`. `download` and `check` SHALL name each one on stderr, together with the hosts that are read, and SHALL keep the exit status they have without it.
+A link that looks like an attachment and is not fetched SHALL NOT be reported as "no attachments". These are exactly three kinds and no fourth SHALL be inferred from similarity: a link that begins like one of the attachment forms and has another number of path segments; a `/releases/download/` link on any other host; and, on a host of the issue that is not `github.com`, the links `/storage/user/N/files/…` and `/OWNER/REPO/assets/N/…`. `download` and `check` SHALL name each one on stderr, together with the hosts that are read, and SHALL keep the exit status they have without it. `check` SHALL compare the links with the manifest in one order, whatever the locale is: what was just downloaded is not new.
 
 #### Scenario: the issue is on another host
 
@@ -271,13 +271,12 @@ A link that looks like an attachment and is not fetched SHALL NOT be reported as
 
 
 <!-- @trace
-source: idd-831-attachment-url-paths
+source: idd-831-host-case-and-old-images
 updated: 2026-12-20
 code:
   - plugins/issue-driven-dev/scripts/lib/attachment_links.py
-  - plugins/issue-driven-dev/rules/process-attachments.md
-  - plugins/issue-driven-dev/scripts/process-attachments.sh
   - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/process-attachments.sh
 tests:
   - plugins/issue-driven-dev/scripts/tests/process-attachments/test.sh
 -->
@@ -291,7 +290,8 @@ The text of an issue is written by anyone, and a request for an attachment carri
 2. there: `/user-attachments/assets/ID`, or the same with one `NAME` after it
 3. there: `/OWNER/REPO/files/N/NAME`
 4. there: `/OWNER/REPO/releases/download/TAG/NAME`
-5. on `user-images.githubusercontent.com` and `private-user-images.githubusercontent.com`: `/USER/NAME`
+5. on `github.com` only: `/OWNER/REPO/assets/N/ID`, which its web page wrote until 2023
+6. on `user-images.githubusercontent.com` and `private-user-images.githubusercontent.com`: `/USER/NAME`
 
 A link with one of these beginnings in whose path a segment, percent-decoded, is `.` or `..`, or holds `/` or a backslash, SHALL NOT be requested in any way. `download` SHALL record it in the manifest with `filename` `null` and `error` `unsafe_filename`, without `reason`, SHALL fetch the other attachments, and SHALL exit 1 as for any refused name.
 
@@ -316,17 +316,20 @@ A link with one of these beginnings in whose path a segment, percent-decoded, is
 | `/user-attachments/files/1%2f..%2fb/a.pdf`, `…/1/a%2Fb.pdf`, `…/1/a%5cb.pdf`, `…/1\2/a.pdf` | refused |
 | `/../r/releases/download/v1/a.zip`, `/o/r/releases/download/../a.zip`, `/o/r/releases/download/%2e%2e/%2e%2e/settings` | refused |
 | `/user-attachments/files/1/a/b.pdf`, `/user-attachments/files/a.pdf`, `/user-attachments/files/x/a.pdf`, `/user-attachments/assets/1/a/b.png` | not requested, named on stderr, exit 0 |
+| `/o/r/assets/1/%2e%2e` | refused |
+| `/o/r/assets/1502855/04f7ee72-eb58` | fetched |
+| `/o/r/assets/1/a/b` | not requested, named on stderr, exit 0 |
 | `/o/r/files/1/a/b.pdf`, `/o/r/releases/download/v1/a/b.zip` | not requested, named on stderr, exit 0 |
 | `/user-attachments/files/1/..a.pdf`, `/o/r/files/12/a%20b.pdf`, `/o/r/releases/download/v1.0/a.zip` | fetched |
 
+
 <!-- @trace
-source: idd-831-attachment-url-paths
+source: idd-831-host-case-and-old-images
 updated: 2026-12-20
 code:
   - plugins/issue-driven-dev/scripts/lib/attachment_links.py
-  - plugins/issue-driven-dev/rules/process-attachments.md
-  - plugins/issue-driven-dev/scripts/process-attachments.sh
   - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/process-attachments.sh
 tests:
   - plugins/issue-driven-dev/scripts/tests/process-attachments/test.sh
 -->
