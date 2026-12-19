@@ -746,6 +746,8 @@ def cmd_apply(opts):
                 raise Fail(f"{row['id']} is refuted and also found again through new; it is one or the other")
             seen_again(row)
             continue
+        if item["key"] in seen_rows:
+            raise Fail(f"the finding {item['key']!r} of this report was matched to {seen_rows[item['key']]} before; it cannot also be new")
         if item["issue"] in by_issue:
             raise Fail(f"#{item['issue']} is already the issue of {by_issue[item['issue']]['id']}; "
                        "a finding that matches a row goes into matched, and one that matches legacy into legacy")

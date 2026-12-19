@@ -714,6 +714,9 @@ refused_on "$T/sev.json" 7724000001 "keys is not an object" '{"matched": [], "ke
 refused_on "$T/sev.json" 7724000001 "a key of keys that is not a key" '{"matched": [], "keys": {"a b": "F1"}, "new": []}'
 refused_on "$T/sev.json" 7724000001 "one key in keys and in new" '{"matched": [], "keys": {"5": "F1"}, "new": [{"key": "5", "severity": "LOW", "title": "x", "issue": null, "outcome": "pending"}]}'
 refused_on "$T/keys.json" 7724000001 "a key that an earlier run of the report gave to another row" '{"matched": ["F1"], "keys": {"3": "F2"}, "new": []}'
+refused_on "$T/keys.json" 7724000001 "a key of new that an earlier run of the report matched to a row" '{"matched": [], "new": [{"key": "3", "severity": "LOW", "title": "x", "issue": null, "outcome": "pending"}]}'
+apply "$T/keys.json" 7724000002 '{"matched": [], "new": [{"key": "3", "severity": "LOW", "title": "x", "issue": null, "outcome": "pending"}], "bypass": null}'
+assert_exit "apply · keys: the same key in another report is another finding" 0 "$APPLY_RC"
 marked "$T/m_badseen.md" '{"rounds":[{"r":1,"report":7717807400,"seen":{"3":"F9"}}],"rows":['"$ROW778"']}'
 mkc "$T/c15.json" 10 alice OWNER 2026-12-01T00:00:00Z "$T/m_badseen.md"
 read_case "a round whose seen names a row that is not in the ledger" "$T/c15.json" error 10 3

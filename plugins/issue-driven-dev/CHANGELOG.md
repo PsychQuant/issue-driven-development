@@ -351,7 +351,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Follow-up ledger: the in-scope findings of verify round 4 of PR #770 (#777).** An earlier report applied again
   no longer puts back a title or a reason that a later round replaced through `retitle`: a row records the round
-  of its last retitle (`titled`). `read` refuses a ledger in which two rows of one round carry one key. In an
+  of its last retitle (`titled`). A key of a report that was matched to a row cannot come back in `new` of the same
+  report as a second row (review of PR #829). `read` refuses a ledger in which two rows of one round carry one key. In an
   unmarked `### Follow-up Findings Filed` comment a line indented by four spaces or a tab is an example and its
   `Filed:` is not imported, and a marker shown inside a fenced code block no longer makes the whole comment count
   as a marked one. Step 5b now states two things it left open: an issue that is already a row is refused in `new`

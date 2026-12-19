@@ -60,7 +60,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/followup-ledger.py" pending --repo '<owne
 {"keys": {"3": "F1", "6": 778}}
 ```
 
-鍵是 finding 在報告 Findings 表裡的編號，值是它對到的列編號，或它對到的 `legacy` issue 號。`apply` 把它記在那一輪的 `seen` 裡。同一份報告從頭重跑時（`read` 回的 `rounds` 裡已經有這個 `<REPORT_ID>`），那一輪 `seen` 裡有這個 `key` 的 finding 就是上一次對到的那一列，不必再判斷：列的標題後來改過也一樣。同一個 `key` 不能改對到別的列，也不能同時是 `new` 的 `key`，`apply` 會拒絕。
+鍵是 finding 在報告 Findings 表裡的編號，值是它對到的列編號，或它對到的 `legacy` issue 號。`apply` 把它記在那一輪的 `seen` 裡。同一份報告從頭重跑時（`read` 回的 `rounds` 裡已經有這個 `<REPORT_ID>`），那一輪 `seen` 裡有這個 `key` 的 finding 就是上一次對到的那一列，不必再判斷：列的標題後來改過也一樣。同一個 `key` 不能改對到別的列，也不能同時、或在同一份報告重跑時改成 `new` 的 `key`，`apply` 會拒絕。
 
 ## 沒有做的
 
