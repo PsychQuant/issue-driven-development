@@ -299,6 +299,9 @@ for cp in "" 999999; do rm -f "$L"; in_session "$cp" s1 "" acquire
   in_session "$CLB" s2 "" acquire; assert_exit "f23p … and the lock outlives that shell" 3 $?
   in_session "$cp" s1 "" acquire; assert_exit "f23q … its own session renews it" 0 $?
 done
+rm -f "$L"; in_session "" "" "" acquire; assert_exit "f23r a session that cannot be named takes no lock, and goes on" 4 $?
+refute "f23s … so its next call is not stopped by its own" test -e "$L"
+in_session "$CLB" s2 "" acquire; in_session "" "" "" acquire; assert_exit "f23t … another session's lock still holds" 3 $?
 kill "$CLA" "$CLB" 2>/dev/null; wait "$CLA" "$CLB" 2>/dev/null; rm -rf "$R"
 
 print_summary "idd-tree-lock"

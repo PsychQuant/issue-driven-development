@@ -36,6 +36,8 @@
 #   pid  $CLAUDE_PID when it is a live process / <pid> when ps names it claude, node or bun / none
 # A pid that may be a short-lived shell is not recorded: its death would free the lock of a session that lives on. A
 # lock without a pid is judged by its age (IDD_TREE_LOCK_TTL), and every acquire of its session renews it.
+# A caller with neither an id of its own nor such a pid cannot be told from another session at its next call, so it
+# takes no lock: acquire exits 3 when another session holds it, and 4 (go on without it) otherwise.
 # With --session-of a lock is also mine when it records my pid with the same
 # start time, unless IDD_SESSION_ID names the sessions: one process keeps its
 # lock over a change of session id (/clear) and over an update from `tree-<pid>`.
@@ -76,6 +78,8 @@ if [ -n "$SESSION_OF" ]; then
   PID=""
   case "$(LC_ALL=C ps -o comm= -p "$SESSION_OF" 2>/dev/null | sed 's|.*/||; s| .*||')" in claude|node|bun) PID="$SESSION_OF" ;; esac
   case "${CLAUDE_PID:-}" in ''|*[!0-9]*) ;; *) [ "$CLAUDE_PID" -gt 0 ] && kill -0 "$CLAUDE_PID" 2>/dev/null && PID="$CLAUDE_PID" ;; esac
+  UNNAMED=""
+  [ -n "$PID" ] || [ -n "${IDD_SESSION_ID:-}" ] || case "${CLAUDE_CODE_SESSION_ID:-}" in ''|*[!A-Za-z0-9._-]*) UNNAMED=yes ;; esac
   ID="${IDD_SESSION_ID:-}"
   [ -n "$ID" ] || case "${CLAUDE_CODE_SESSION_ID:-}" in ''|*[!A-Za-z0-9._-]*) ID="tree-${PID:-$SESSION_OF}" ;; *) ID="session-$CLAUDE_CODE_SESSION_ID" ;; esac
 fi
@@ -187,6 +191,11 @@ case "$SUB" in
   acquire)
     ensure_parent || { echo "lock dir unwritable: $LOCK_PARENT" >&2; exit 4; }
     ensure_ignored
+    if [ -n "${UNNAMED:-}" ]; then
+      [ -f "$LOCK" ] && holder_is_live && exit 3
+      echo "this session cannot be named (no IDD_SESSION_ID, CLAUDE_CODE_SESSION_ID or Claude process): no tree lock is taken" >&2
+      exit 4
+    fi
     try_create && exit 0                       # first-come: acquired atomically
     # Re-entrant: the lock is already MINE (same id) — e.g. this instance reusing
     # the tree after an aborted issue that never released. Re-own + refresh; do NOT
