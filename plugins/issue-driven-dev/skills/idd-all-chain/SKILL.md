@@ -311,6 +311,8 @@ done
 
 unattended 時 `blocked` 的 root 從 `ROOT_ISSUES_SORTED` 剔除（連同它的 N_ROOTS 計數，讓 Step 0.4.5 的上限檢查用剔除後的數量），並把一行記進最終報告的 `## Action items (require human review)`；全部 root 都被剔除時 `exit 0`（一次乾淨的停止，不是錯誤）。
 
+剔除之後、建 cluster branch 之前跑一次 spec preflight（#646；每張 sub-run 不再問）：`bash "${CLAUDE_PLUGIN_ROOT}/scripts/spec-preflight-early.sh" --cwd "$CWD" --repo "$GITHUB_REPO" --interaction unattended`，每個 root 各帶一個 `--issue`。以 3 結束就停下，把它印的那一行告訴使用者，什麼都還沒有建。
+
 #### Step 0.4.5: Cap-exceeded fail-fast preflight (v2.71+, #119)
 
 當 user 傳入的 root 數量 > `CHAIN_MAX_ISSUES`(hard cap=10,per Configuration 段)時,**fail-fast refuse** 並 cite `docs/workflows.md` Anti-pattern A3(P-chain-from-root 多 root 用 batch 跑)。Placed before Phase 0.5 cluster branch / manifest creation,refuse 留零 side effect。

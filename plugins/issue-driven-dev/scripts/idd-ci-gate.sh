@@ -157,7 +157,11 @@ def check_config(root):
             continue
         meta, _, name = entry.partition('\t')
         if norm(name) == target:
-            finish('error', f'{current} is tracked by git; a command in a tracked file is not accepted')
+            rel = '/'.join(CONFIG_PARTS)
+            finish('error', f'{current} is tracked by git; a command in a tracked file is not accepted. '
+                            f'To repair it: `git rm --cached {rel}`, add {rel} to .gitignore, commit, and bring that commit '
+                            'to the default branch. Set ci.command only after that, and keep a copy of it: a checkout that '
+                            'crosses that commit writes the tracked version over the file, or removes it')
         if meta.startswith('160000') and norm(name) in gitlinks:
             finish('error', f'{name} is a submodule; a command from a nested repository is not accepted')
     # Filter names come from the repository's .gitattributes, so they cannot be switched off by name: a filter

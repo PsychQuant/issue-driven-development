@@ -337,26 +337,23 @@ A bash block of `idd-all` SHALL stop, and not go on with a guess, when the shell
 
 - **GIVEN** a cloud session without the `spectra` command
 - **WHEN** Step 0.35 runs for a repository you can write to, and for one you cannot
-- **THEN** the first prints that an unattended run will diagnose the issue and then stop at the spec stage and that an attended run with Node.js 22.14 or newer and npm can install the command, without naming `brew`, and goes on; the second prints nothing
+- **THEN** the first prints that an unattended run stops at the spec preflight of Step 0.5, before anything is made, and that an attended run with Node.js 22.14 or newer and npm can install the command, without naming `brew`, and goes on; the second prints nothing
 
 
 <!-- @trace
-source: idd-416-fix3
-updated: 2026-12-17
+source: idd-646-spec-preflight-early
+updated: 2026-12-20
 code:
-  - plugins/issue-driven-dev/references/claude-code-remote-tools.md
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/scripts/lib/gh_egress_rest.py
+  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
+  - plugins/issue-driven-dev/scripts/spec-preflight-early.sh
   - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/scripts/lib/gh-rest.sh
-  - plugins/issue-driven-dev/scripts/lib/gh_rest.py
-  - plugins/issue-driven-dev/scripts/keep-commits.sh
+  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/references/config-protocol.md
 tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh
   - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
-  - plugins/issue-driven-dev/scripts/tests/followup-ledger/test.sh
-  - plugins/issue-driven-dev/scripts/tests/gh-egress/test.sh
-  - plugins/issue-driven-dev/scripts/tests/gh-rest/test.sh
-  - plugins/issue-driven-dev/scripts/tests/cloud-session/fake-gh.py
+  - plugins/issue-driven-dev/scripts/tests/spec-preflight-early/test.sh
+  - plugins/issue-driven-dev/scripts/tests/claim-tree/test.sh
 -->
 
 ---

@@ -78,8 +78,10 @@ text = open(sys.argv[1], encoding='utf-8').read()
 blocks = re.findall(r'```bash\n(.*?)\n```', text, re.S)
 open(sys.argv[2] + '/notice.sh', 'w').write(next(b for b in blocks if b.startswith('# Resolved-tuple notice')) + '\n')
 PY
+mkdir "$WORK/bin"; ln -s "$(type -P false)" "$WORK/bin/gh"   # GitHub answers nothing: the spec preflight of the block goes on
 notice() { # shell, path, interaction — the block as written; prints its output
-  ( cd "$M" && env CLAUDE_PLUGIN_ROOT="$PLUGIN" CWD="$M" N=31 PATH_AXIS="$2" INTERACTION="$3" REASON=r "$1" "$WORK/notice.sh" 2>&1 )
+  local nf=(); [ "$1" = bash ] || nf=(-f)   # no startup file of the machine
+  ( cd "$M" && env PATH="$WORK/bin:$PATH" GITHUB_REPO=o/r CLAUDE_PLUGIN_ROOT="$PLUGIN" CWD="$M" N=31 PATH_AXIS="$2" INTERACTION="$3" REASON=r "$1" ${nf[@]+"${nf[@]}"} "$WORK/notice.sh" 2>&1 )
 }
 for sh in bash zsh; do
   new_main; hold "$M"; OUT="$(notice "$sh" PR unattended)"

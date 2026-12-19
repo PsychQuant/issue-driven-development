@@ -354,6 +354,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`/idd-all` learns in Phase 0 that a repository has no spec directory (#646, #501).** The answer came from
+  `idd-implement`, after the Diagnosis was posted and a branch made. `scripts/spec-preflight-early.sh` asks the same
+  preflight once the path is known and before anything is made; it stops only on an answer that is certain to stop
+  code work later, and lets a meeting go on. Rest mode, a batch and `/idd-all-chain` ask once. `idd-ci-gate.sh` now
+  says how to repair a `local.json` that git tracks, and in which order, so that the command is not lost. Change
+  `idd-646-spec-preflight-early`.
 - **`/idd-all` is no longer stopped by its own marker in a repository without an ignore rule (#404, #564).** The
   unattended marker and the run state live in `.claude/.idd/state/`; where the repository did not ignore that folder,
   the clean-tree check of PR mode refused them as uncommitted changes and rest mode did not start. The first write

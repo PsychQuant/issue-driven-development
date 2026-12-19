@@ -163,7 +163,7 @@ rest 只走 PR path（PR、unattended）：每一張 issue 在自己的資料夾
 1. 前置檢查與 path 的解析。這一步在 `start` 之前，整個 run 只做一次：
 
    - Step 0.2、Step 0.3、Step 0.35 照單張流程做。`$GITHUB_REPO` 每一張沿用；Step 0.2 得出的 `$CWD` 所在 repo 的頂層存成 `REST_ROOT`（第 2 步）；它得出的 `REVIEW_YN` 只用在第 2 步的 `start`，之後每一張的值由 `next` 給（第 4 步）。
-   - Step 0.5 只做解析 `(path, interaction)` 的那一段，到印出 `→ Path:` 為止。這時還沒有 issue：同一個程式區塊後面的 `mark_unattended` 與 PR mode 的 branch setup 這時都不跑。`pr_policy: ask` 在這裡只問一次，問的是要不要以 PR path 開始這次 run，不提供 direct-commit；回答不要就結束，不呼叫 `start`。
+   - Step 0.5 只做解析 `(path, interaction)` 的那一段，到印出 `→ Path:` 與 spec preflight（不帶 `--issue`）為止；它以 3 結束時照它印的那一行告訴使用者就結束，不呼叫 `start`。這時還沒有 issue：同一個程式區塊後面的 `mark_unattended` 與 PR mode 的 branch setup 這時都不跑。`pr_policy: ask` 在這裡只問一次，問的是要不要以 PR path 開始這次 run，不提供 direct-commit；回答不要就結束，不呼叫 `start`。
    - Step 0.6 的檢查照做。它把 path 降成 direct-commit 時不必 unwind（還沒有 branch）；降級後的 `PATH_AXIS` 照樣交給第 2 步，由 `start` 拒絕。
    - Step 0.65 的告知照做，整個 run 只告知這一次（`--cwd` 用 Step 0.2 得出的 `$CWD`）；每一張的單張流程不再重做 Step 0.65，Phase 2.9 照常每一張各做一次。
 
@@ -619,7 +619,7 @@ if ! type -P spectra >/dev/null 2>&1 && ! type -P spxa >/dev/null 2>&1; then   #
     echo "⚠ spectra CLI not on PATH — in a repository you can write to, any issue that writes a spec stops at the spec preflight (#480)."
     echo "  Pre-empt: install the Spectra plugin/CLI before long unattended runs (npm install -g @kaochenlong/spxa@latest). An attended run offers that install when Node.js 22.14+ and npm are present and no desktop app is installed; an unattended run never installs."
   elif [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push)" != false ]; then   # unreadable: warn too
-    echo "⚠ spectra command not found in this cloud session, and you can write to $GITHUB_REPO: an unattended run will diagnose the issue and then stop at the spec stage, before anything is implemented (#480, #742). An attended run offers to install Spectra's command with npm when Node.js 22.14+ and npm are present."
+    echo "⚠ spectra command not found in this cloud session, and you can write to $GITHUB_REPO: an unattended run stops at the spec preflight of Step 0.5, before anything is made (#480, #742, #646). An attended run offers to install Spectra's command with npm when Node.js 22.14+ and npm are present."
     echo "  Spectra's desktop app has no Linux build. Run the issue from a local session that has the command, or install it in the setup script of the environment (npm install -g @kaochenlong/spxa@latest)."
   fi
 fi
@@ -771,6 +771,14 @@ echo "→ Path: ${PATH_AXIS} (${INTERACTION}) — ${REASON}"
 REQUESTED_PATH="$PATH_AXIS"   # #392: Step 0.6 may downgrade PATH_AXIS; Step 0.7 records both
 echo "→ requested path: $REQUESTED_PATH"
 
+# #646, #501: what would stop idd-implement at its spec preflight stops here, before anything is made. Rest mode and a
+# batch ask once (give a batch every issue number); an --in-chain run was asked for by the chain.
+if [ -z "${IN_CHAIN:-}" ]; then
+  ISSUE_ARG=(); [ -z "${N:-}" ] || ISSUE_ARG=(--issue "$N")
+  bash "${CLAUDE_PLUGIN_ROOT}/scripts/spec-preflight-early.sh" --cwd "$CWD" --repo "$GITHUB_REPO" --interaction "$INTERACTION" \
+    ${ISSUE_ARG[@]+"${ISSUE_ARG[@]}"} || { rc=$?; echo "Stopped: Step 0.5: the spec preflight line above says why (exit $rc)"; exit "$rc"; }
+fi
+
 # #842: the folder is settled before anything of this run is written or checked out. When another live session holds
 # the tree, the whole run works in a clone of its own (scripts/claim-tree.sh). A stop here leaves nothing to clean up.
 if [ "$PATH_AXIS" = PR ] && [ -z "${IN_CHAIN:-}" ] && [ -z "${REST_ROOT:-}" ]; then
@@ -790,6 +798,8 @@ else
   clear_unattended "$CWD"
 fi
 ```
+
+spec preflight 以 3 結束（repo 沒有規格目錄、這裡是 linked worktree，或 unattended 而沒有 Spectra）：unattended 以 `Stopped:` 寫出它印的那一行；attended 用 AskUserQuestion 問要不要現在照它說的做，做好再跑一次這個區塊。以 2 結束是引數遺失，補回來再跑。多張 issue 的批次只在第一張之前跑一次，把每一張都用 `--issue` 帶上；停下就是整批停下。
 
 這個區塊印 `⚠ the unattended marker could not be written` 時（`.claude/` 唯讀，#404）照常往下走，把那一行寫進 Phase 6 的 Action items。
 
