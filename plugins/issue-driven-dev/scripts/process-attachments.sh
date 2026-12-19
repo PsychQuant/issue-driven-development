@@ -111,7 +111,8 @@ PY
 # which has no copy of the untracked configuration). A configuration of another
 # repository, or of a directory that is in no repository, is never read. (A
 # submodule under a superproject whose configuration says `"submodules": "off"`
-# is the documented opt-out and keeps the superproject's github_repo.)
+# is the documented opt-out and keeps the superproject's routing: the
+# github_repo of that configuration, else the superproject's own `origin`.)
 # Outside any git repository the walk is the plain one, up to $HOME or /.
 origin_repo() { # dir -> OWNER/REPO its origin names on the host gh asks, or nothing (the reason on stderr)
   local url
@@ -144,14 +145,24 @@ config_repo() { # dir -> sets CFG_SEEN=1 when dir holds an IDD configuration fil
     if [ -f "$cfg" ]; then
       CFG_SEEN=1
       r=$(jq -r '.github_repo // empty' "$cfg" 2>/dev/null || true)
-      if [ -n "$r" ]; then CFG_REPO="$r"; CFG_FILE="$cfg"; return 0; fi
+      if [ -n "$r" ]; then CFG_REPO="$r"; return 0; fi
     fi
   done
   if [ -f "$1/.claude/issue-driven-dev.local.md" ]; then
     CFG_SEEN=1
     r=$(parse_md_frontmatter "$1/.claude/issue-driven-dev.local.md")
-    if [ -n "$r" ]; then CFG_REPO="$r"; CFG_FILE=""; return 0; fi
+    if [ -n "$r" ]; then CFG_REPO="$r"; return 0; fi
   fi
+  return 1
+}
+
+submodules_off() { # dir -> 0 when a JSON configuration of dir sets submodules to off (the first file that names the key decides)
+  local cfg v
+  for cfg in "$1/.claude/.idd/local.json" "$1/.claude/issue-driven-dev.local.json"; do
+    [ -f "$cfg" ] || continue
+    v=$(jq -r '.submodules // empty' "$cfg" 2>/dev/null || true)
+    [ -z "$v" ] || { [ "$v" = "off" ]; return; }
+  done
   return 1
 }
 
@@ -159,7 +170,7 @@ same_name() { [ "$(printf '%s' "$1" | tr 'A-Z' 'a-z')" = "$(printf '%s' "$2" | t
 
 resolve_repo() {
   if [ -n "$REPO" ]; then echo "$REPO"; return 0; fi
-  local here home top dir r own other sup CFG_SEEN="" CFG_REPO="" CFG_FILE=""
+  local here home top dir r own other sup CFG_SEEN="" CFG_REPO=""
   here=$(pwd -P)
   home=$(real_dir "$HOME")
   top=$(git rev-parse --show-toplevel 2>/dev/null) && top=$(real_dir "$top") || top=""
@@ -190,18 +201,22 @@ resolve_repo() {
       if config_repo "$dir"; then
         own=$(origin_repo "$top" 2>/dev/null) && other=$(origin_repo "$dir" 2>/dev/null) && same_name "$own" "$other" \
           && { echo "$CFG_REPO"; return 0; }
-        # A submodule whose superproject's configuration says `"submodules": "off"` keeps the superproject's
-        # routing (config-protocol, "Submodule routing"). The default, `auto`, is the submodule's own origin.
-        sup=$(git -C "$top" rev-parse --show-superproject-working-tree 2>/dev/null || true)
-        if [ -n "$sup" ] && [ -n "$CFG_FILE" ] \
-           && [ "$(jq -r '.submodules // empty' "$CFG_FILE" 2>/dev/null || true)" = "off" ] \
-           && [ "$(real_dir "$sup")" = "$(real_dir "$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null || echo /nonexistent)")" ]; then
-          echo "ℹ this is a submodule and the superproject's configuration sets submodules to off: target repo taken from that configuration: $CFG_REPO" >&2
-          echo "$CFG_REPO"; return 0
-        fi
-        break
       fi
-      [ -n "$CFG_SEEN" ] && break   # a configuration without github_repo: nothing above it is read
+      if [ -n "$CFG_SEEN" ]; then
+        # A submodule whose superproject's configuration says `"submodules": "off"` keeps the superproject's
+        # routing (config-protocol, "Submodule routing"): its github_repo, else its origin, and never the
+        # submodule's. The default, `auto`, is the submodule's own origin.
+        sup=$(git -C "$top" rev-parse --show-superproject-working-tree 2>/dev/null || true)
+        if [ -n "$sup" ] && submodules_off "$dir" \
+           && [ "$(real_dir "$sup")" = "$(real_dir "$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null || echo /nonexistent)")" ]; then
+          r="$CFG_REPO"; own="that configuration"
+          [ -n "$r" ] || { own="the superproject's origin remote"; r=$(origin_repo "$sup") || r=""; }
+          [ -n "$r" ] || { echo "ℹ this is a submodule and the superproject's configuration sets submodules to off, but neither that configuration nor the superproject's origin remote names a repository" >&2; return 1; }
+          echo "ℹ this is a submodule and the superproject's configuration sets submodules to off: target repo taken from $own: $r" >&2
+          echo "$r"; return 0
+        fi
+        break   # nothing above the nearest configuration is read
+      fi
       { [ "$dir" = "/" ] || [ "$dir" = "$home" ]; } && break
       dir=$(dirname "$dir")
     done

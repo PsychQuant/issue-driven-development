@@ -429,7 +429,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   One exception keeps what clones under `.claude/worktrees/` rely on: a repository with no IDD configuration file
   takes the configuration above it when that configuration lies in a repository whose `origin` names the same
   repository; a submodule whose superproject's configuration says `"submodules": "off"` keeps the superproject's
-  routing, as before. A configuration in a directory that is in no git repository no longer answers for a
+  routing, as before, also when that configuration names no `github_repo` (the superproject's own `origin` answers
+  then; review of PR #829). A configuration in a directory that is in no git repository no longer answers for a
   repository below it. `origin` is parsed by the parser the REST helpers use: a local path, a URL with more than two path parts, and a
   host other than the one `gh` asks (`GH_HOST`, else `github.com`) do not name the target, and the script exits 2
   naming `--repo`. The walk-up embedded in the skills (`find_idd_config`) is not changed here.

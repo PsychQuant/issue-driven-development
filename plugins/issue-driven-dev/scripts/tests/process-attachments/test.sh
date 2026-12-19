@@ -868,6 +868,21 @@ printf '{"github_repo":"outer-owner/outer","submodules":"off"}\n' > "$W/outer/.c
 run_in "$W/outer/vendor/lib" 32
 assert_eq   "f32b ...and the superproject's repository when its configuration says submodules off" "outer-owner/outer " "$(asked "$GH_STUB_LOG")"
 require     "f32c ...which stderr says" grep -q 'submodules' "$W/err.txt"
+# the superproject's configuration says off and names no github_repo: the superproject's routing is its own origin
+printf '{"submodules":"off"}\n' > "$W/outer/.claude/.idd/local.json"
+git -C "$W/outer" remote set-url origin "https://github.com/super-owner/super.git" 2>/dev/null || git -C "$W/outer" remote add origin "https://github.com/super-owner/super.git"
+run_in "$W/outer/vendor/lib" 32
+assert_eq   "f32e off without github_repo: the origin of the superproject" "super-owner/super " "$(asked "$GH_STUB_LOG")"
+require     "f32f ...which stderr says" grep -q 'submodules' "$W/err.txt"
+git -C "$W/outer" remote remove origin
+run_in "$W/outer/vendor/lib" 32
+assert_exit "f32g off, and the superproject names no repository: exit 2" 2 "$RC"
+assert_eq   "f32h ...the submodule's origin is not asked instead" "" "$(asked "$GH_STUB_LOG")"
+git -C "$W/outer" remote add origin "https://github.com/outer-owner/outer.git"
+printf '{"pr_policy":"pr"}\n' > "$W/outer/.claude/.idd/local.json"
+run_in "$W/outer/vendor/lib" 32
+assert_eq   "f32i a configuration that says nothing about submodules: the submodule's own origin" "lib-owner/lib " "$(asked "$GH_STUB_LOG")"
+printf '{"github_repo":"outer-owner/outer","submodules":"off"}\n' > "$W/outer/.claude/.idd/local.json"
 # off is about submodules only: an unrelated inner clone is not routed by it
 new_repo "$W/outer/tools/inner" "https://github.com/inner-owner/inner.git"
 run_in "$W/outer/tools/inner" 32

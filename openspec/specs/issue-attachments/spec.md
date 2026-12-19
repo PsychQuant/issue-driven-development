@@ -12,7 +12,7 @@ When `scripts/process-attachments.sh` is called without `--repo`, it SHALL decid
 
 Inside a git repository the script SHALL read IDD configuration files only between the working directory and the top of that repository, nearest first. The configuration files are these three and no other: `.claude/.idd/local.json`, `.claude/issue-driven-dev.local.json`, and the front matter of `.claude/issue-driven-dev.local.md`, in that order within one directory. The first `github_repo` found SHALL be the target.
 
-When no configuration file of the repository names `github_repo`, the target SHALL be the repository its `origin` remote names. There are two exceptions and no other SHALL be inferred from similarity. Both apply only when the repository holds no IDD configuration file at all; the script then looks further up for the first `github_repo` and SHALL use it only in one of these two cases: (1) the directory holding that configuration is inside a git repository whose `origin` names the same repository as this one's `origin` (letter case aside); (2) this repository is a git submodule, the configuration lies in its superproject, and that configuration sets `"submodules": "off"`, in which case one line on stderr SHALL say so. In every other case (another repository, a directory in no repository, an `origin` that cannot be read on either side, a configuration file above that names no `github_repo`) the configuration above SHALL NOT be used.
+When no configuration file of the repository names `github_repo`, the target SHALL be the repository its `origin` remote names. There are two exceptions and no other SHALL be inferred from similarity. Both apply only when the repository holds no IDD configuration file at all; the script then looks further up for the first `github_repo` and SHALL use it only in one of these two cases: (1) the directory holding that configuration is inside a git repository whose `origin` names the same repository as this one's `origin` (letter case aside); (2) this repository is a git submodule, the configuration lies in its superproject, and that configuration sets `"submodules": "off"`, in which case one line on stderr SHALL say so. When such a configuration of the superproject sets `"submodules": "off"` and names no `github_repo`, the target SHALL be the repository the superproject's `origin` names, and when that names none the script SHALL exit 2; the submodule's own `origin` SHALL NOT be used. In every other case (another repository, a directory in no repository, an `origin` that cannot be read on either side, a configuration file above that names no `github_repo`) the configuration above SHALL NOT be used.
 
 An `origin` names a repository only when its URL reads as a host and exactly two path parts, and the host is the one `gh` asks for a bare `OWNER/REPO`: the value of `GH_HOST`, else `github.com`; the alias of an ssh URL is resolved to its HostName first. A local path, a URL with more path parts and a URL on another host SHALL NOT name the target. The script SHALL NOT print the URL of a remote; for another host it SHALL print the host.
 
@@ -53,6 +53,9 @@ Outside any git repository the walk SHALL go from the working directory up to `$
 | inner clone | none | none | names `outer-owner/outer` | none: exit 2 |
 | submodule of the outer repository | none | `lib-owner/lib` | the superproject's, names `outer-owner/outer` | `lib-owner/lib` |
 | submodule of the outer repository | none | `lib-owner/lib` | the superproject's, names `outer-owner/outer` and sets `"submodules": "off"` | `outer-owner/outer` |
+| submodule of a superproject with origin `super-owner/super` | none | `lib-owner/lib` | the superproject's, sets `"submodules": "off"`, no `github_repo` | `super-owner/super` |
+| submodule of a superproject without an origin | none | `lib-owner/lib` | the superproject's, sets `"submodules": "off"`, no `github_repo` | none: exit 2 |
+| submodule of the outer repository | none | `lib-owner/lib` | the superproject's, names neither `github_repo` nor `submodules` | `lib-owner/lib` |
 | inner clone that is no submodule | none | `inner-owner/inner` | names `outer-owner/outer` and sets `"submodules": "off"` | `inner-owner/inner` |
 | repository under a plain directory | none | `proj-owner/proj` | in no repository, names `ws-owner/ws` | `proj-owner/proj` |
 | plain directory, in no repository | (not applicable) | (not applicable) | names `ws-owner/ws` | `ws-owner/ws` |
@@ -60,14 +63,18 @@ Outside any git repository the walk SHALL go from the working directory up to `$
 | repository | none | `https://gitlab.com/o/r.git` | none | none: exit 2, the message names `gitlab.com` |
 | repository, `GH_HOST=ghe.example.test` | none | `https://ghe.example.test/o/r.git` | none | `o/r` |
 
+
 <!-- @trace
-source: idd-636-attachments-repo-toplevel
+source: idd-636-submodule-off-without-repo
 updated: 2026-12-19
 code:
   - plugins/issue-driven-dev/CHANGELOG.md
   - plugins/issue-driven-dev/scripts/process-attachments.sh
+  - plugins/issue-driven-dev/references/followup-ledger.md
+  - plugins/issue-driven-dev/scripts/followup-ledger.py
   - plugins/issue-driven-dev/rules/process-attachments.md
 tests:
+  - plugins/issue-driven-dev/scripts/tests/followup-ledger/test.sh
   - plugins/issue-driven-dev/scripts/tests/process-attachments/test.sh
 -->
 
