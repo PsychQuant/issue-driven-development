@@ -88,6 +88,17 @@ assert_eq "… and git status shows nothing of it" "?? .claude" "$(git -C "$G/ro
 git -C "$G/ro" worktree add -q "$G/ro-linked" -b other; ( unset IDD_ALL_UNATTENDED; is_unattended "$G/ro-linked" )
 assert_exit "… another working tree of the repository is not marked by it" 1 $?
 clear_unattended "$G/ro"; ( unset IDD_ALL_UNATTENDED; is_unattended "$G/ro" ); assert_exit "… and it is cleared" 1 $?
+( unset IDD_ALL_UNATTENDED
+  tree old; mark_unattended "$G/old" idd-all; OLDF="$G/old/.claude/.idd/state/unattended.json"
+  printf '{"active":true,"by":"idd-all","started_at":"2020-01-01T00:00:00Z"}\n' > "$OLDF"
+  printf '{"active":true,"by":"idd-all","started_at":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$G/old/.git/idd-unattended.json"
+  is_unattended "$G/old" 2>/dev/null; assert_exit "an old flag in .claude/ does not hide the fresh one in the git directory" 0 $?
+  assert_true "… only the old one is removed" "[ ! -e '$OLDF' ] && [ -e '$G/old/.git/idd-unattended.json' ]"
+  tree neg; printf '!.claude/\n!.claude/.idd/\n!.claude/.idd/state/\n!.claude/.idd/state/**\n' > "$G/neg/.gitignore"; git -C "$G/neg" add .gitignore; git -C "$G/neg" commit -qm i
+  mark_unattended "$G/neg" idd-all 2>/dev/null
+  is_unattended "$G/neg"; assert_exit "a .gitignore that shows the state folder: the run is marked" 0 $?
+  assert_eq "… and git status shows nothing" "" "$(git -C "$G/neg" status --porcelain)"
+  exit "$FAIL" ) || fail "the two places of the flag" "see above"
 NOGIT="$(git_fixture_mktemp)" || exit 1; touch "$NOGIT/.claude"; mark_unattended "$NOGIT" idd-all 2> "$G/err"; rc=$?
 assert_exit "neither can be written: mark_unattended says so with its exit code" 1 "$rc"
 assert_grep "… and one line that names the file" "could not be written ($NOGIT/.claude/.idd/state/unattended.json)" "$(cat "$G/err")"

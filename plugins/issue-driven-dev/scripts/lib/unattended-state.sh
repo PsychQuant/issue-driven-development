@@ -13,6 +13,7 @@
 # Contract (references/unattended-contract.md is the normative doc):
 #   mark_unattended <repo_root> <by>     write the flag (idd-all Phase 0.5). Makes git ignore the state folder first
 #                                        (lib/runtime-ignore.sh, #564). Where .claude/ cannot be written (a sandbox),
+#                                        or git shows the state folder whatever info/exclude says,
 #                                        the flag goes to <git dir>/idd-unattended.json, and is_unattended reads it
 #                                        there (#404). Exit 1 and one line when neither can be written: the detectors
 #                                        then take the session for attended
@@ -36,13 +37,14 @@ _idd_unattended_fallback() { # repo_root
 
 mark_unattended() { # repo_root by
   local root="$1" by="${2:-idd-all}" flag other
-  bash "$_IDD_UNATTENDED_LIB/runtime-ignore.sh" state "$root" || :
-  flag="$(printf '{"active":true,"by":"%s","started_at":"%s"}' "$by" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")"
-  { mkdir -p "$root/.claude/.idd/state" && rm -f "$root/$NOT_SENT_REL" \
-    && printf '%s\n' "$flag" > "$root/$STATE_REL"; } 2>/dev/null && return 0
   other="$(_idd_unattended_fallback "$root")"
+  flag="$(printf '{"active":true,"by":"%s","started_at":"%s"}' "$by" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")"
+  { bash "$_IDD_UNATTENDED_LIB/runtime-ignore.sh" state "$root" || [ -z "$other" ]; } \
+    && { mkdir -p "$root/.claude/.idd/state" && rm -f "$root/$NOT_SENT_REL" \
+    && printf '%s\n' "$flag" > "$root/$STATE_REL"; } 2>/dev/null && { rm -f ${other:+"$other"}; return 0; }
   if [ -n "$other" ] && { printf '%s\n' "$flag" > "$other"; } 2>/dev/null; then
-    echo "→ .claude/ cannot be written here; the unattended marker is in the git directory ($other)" >&2
+    rm -f "$root/$STATE_REL" "$root/$NOT_SENT_REL" 2>/dev/null   # of an earlier run, where it can be removed
+    echo "→ .claude/.idd/state/ cannot be used here; the unattended marker is in the git directory ($other)" >&2
     return 0
   fi
   echo "⚠ the unattended marker could not be written ($root/$STATE_REL): a skill that reads it takes this run for attended and may ask a question" >&2
@@ -67,11 +69,18 @@ list_not_sent() { # repo_root
 }
 
 is_unattended() { # repo_root
-  local root="$1" f="$1/$STATE_REL"
+  local root="$1" f
   # env var wins immediately (compat layer — real subprocess hand-off)
   [ "${IDD_ALL_UNATTENDED:-}" = "1" ] && return 0
-  [ -f "$f" ] || f="$(_idd_unattended_fallback "$root")"
-  [ -n "$f" ] && [ -f "$f" ] || return 1
+  # Each place is judged by itself: a fresh flag in one is not hidden, or removed, by an old one in the other.
+  for f in "$root/$STATE_REL" "$(_idd_unattended_fallback "$root")"; do
+    [ -n "$f" ] && [ -f "$f" ] && _idd_flag_is_fresh "$f" && return 0
+  done
+  return 1
+}
+
+_idd_flag_is_fresh() { # file → exit 0 when fresh; a stale or corrupt one is removed, alone
+  local f="$1"
   # TTL guard: a crashed orchestrator must not leave attended sessions
   # permanently mis-detected. started_at older than 24h = stale → warn + clear.
   local started now age

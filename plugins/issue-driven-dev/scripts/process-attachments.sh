@@ -350,7 +350,7 @@ case "$CMD" in
       # #404: no manifest for an issue without attachments. `check` and `verify` need none then, and an empty one
       # ended up in the pull request of every repository. One that is there is brought up to date.
       if [ ! -e "$MANIFEST" ]; then
-        echo "ℹ Issue #$NUMBER has no attachments. (no manifest needed)"
+        no_attachments ". (no manifest needed)"
         exit 0
       fi
       jq -n --argjson n "$NUMBER" --arg ts "$TS" --arg by "$BY" \
