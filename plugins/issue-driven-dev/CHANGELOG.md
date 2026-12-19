@@ -56,7 +56,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   otherwise the gate in the clone answers not-configured as before. In such a clone `idd-verify` Step 5d and
   `idd-close` Step 4.5 do not write `routing-stats.jsonl` and print one line instead (`idd-clone.py in-clone`
   tells them). `idd-implement` ends with a line `→ worked in: <directory> (branch <name>)`; `/idd-all` gives it to the
-  new `close-stage.py handover`, which moves the record of the run into the clone, and runs verify, CI, push, merge
+  new `close-stage.py handover`, which moves the record of the run into the clone (and refuses when the first
+  directory has commits the clone lacks), and runs verify, CI, push, merge
   and close there instead of in the directory the run began in. An `origin` that is a relative path is recognised
   when the clone is reused, and no message shows the user name or password of an origin URL. Spectra commands are given from inside the clone. The clone is not removed at close: it may hold
   commits that were not pushed. `idd-worktree.sh` is unchanged and stays the tool for a worktree a person opens.

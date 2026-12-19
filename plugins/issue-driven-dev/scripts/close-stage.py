@@ -1047,6 +1047,15 @@ def made_clone_of(cwd, to, n):
         or (os.path.basename(common) == ".git" and same_dir(os.path.dirname(common), root))
 
 
+def left_behind(cwd, to, default):
+    """True when the branch `cwd` is on has commits that origin's default branch does not have and the branch of `to`
+    does not hold either: the phases after this would verify and push without them."""
+    head = git(cwd, "rev-parse", "HEAD")
+    if git(cwd, "rev-list", "--count", head, f"^refs/remotes/origin/{default}") == "0":
+        return False
+    return run_cmd([GIT, "-C", to, "merge-base", "--is-ancestor", head, "HEAD"])[0] != 0
+
+
 def handover_refused(cwd, to, n, rec, branch):
     """Why the run of issue n at `cwd` cannot go on in its clone `to`, which is on `branch`, or "" (a closed list)."""
     if rest_root_of(cwd, n):
@@ -1058,6 +1067,9 @@ def handover_refused(cwd, to, n, rec, branch):
             return f"the run commits directly to {rec.get('branch')}, and the clone is on {branch or 'no branch'}"
     elif not re.match(rf"^idd/{n}(?:-|$)", branch):   # Phase 5 pushes this branch: never the default branch
         return f"the clone is on {branch or 'no branch'}, not on a branch of #{n} (idd/{n}-…)"
+    default = (rec or {}).get("default") or git(to, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").split("/", 1)[-1]
+    if left_behind(cwd, to, default):
+        return f"{cwd} has commits that are neither on origin's default branch nor in the clone, and verify would not see them"
     if not removable(to, n):
         return (f"an earlier run of #{n} left a result in {to} that may record a merge; "
                 f"close-stage.py settle-merge --cwd {to} settles it")

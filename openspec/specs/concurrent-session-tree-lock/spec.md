@@ -323,7 +323,8 @@ The helper SHALL refuse with exit `4`, print nothing on stdout, and change nothi
 2. The issue belongs to a rest run.
 3. The run is part of a chain.
 4. The run commits directly and `D` is on another branch than the run recorded, or it is any other run and `D` is not on `idd/<N>` or `idd/<N>-…`.
-5. `D` holds a result of an earlier run that may record a merge.
+5. The branch `C` is on has commits that are neither on origin's default branch nor in the branch of `D`: verify would not see them.
+6. `D` holds a result of an earlier run that may record a merge.
 
 `idd-all` SHALL then stop before verify, push nothing, and report the directory that holds the commits and the reason. Other exits: `0` done, `3` a file could not be written, `64` usage. `left_on` in the printed line names the branch the main folder is on; `idd-all` SHALL report it and SHALL NOT change that working tree, which another session holds.
 
@@ -344,18 +345,16 @@ The helper SHALL refuse with exit `4`, print nothing on stdout, and change nothi
 | PR, part of a chain | its clone, on `idd/31-b` | exit 4 |
 | direct-commit on `main` | its clone, on `main` | exit 0, `moved` |
 | direct-commit on `topic` | its clone, on `main` | exit 4 |
+| PR, on `idd/31-a` with a commit that is not on origin | its clone, which does not hold that commit | exit 4 |
 | PR | its clone, which holds a result with `merge_attempted` true and no merge confirmed | exit 4 |
 | PR | the clone made for #31 from another main folder, or a directory that is no such clone | exit 4 |
 
 <!-- @trace
-source: idd-488-fix1
+source: idd-488-fix2
 updated: 2026-12-19
 code:
-  - plugins/issue-driven-dev/scripts/idd-clone.py
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
-  - plugins/issue-driven-dev/scripts/close-stage.py
   - plugins/issue-driven-dev/references/worktree-isolation.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
   - plugins/issue-driven-dev/CHANGELOG.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/idd-clone/test.sh
