@@ -27,7 +27,7 @@ The marketplace half has one implementation, `scripts/marketplace-members.py`; `
 
 ### `marketplace-members.py scan --repo-root DIR [--cwd DIR] [--issue N]` (#549, #574)
 
-Is this repository a plugin of some marketplace, and under which name. It walks from `DIR` up to `$HOME` (inclusive; `/` is the bound when `DIR` is not below `$HOME`, the same convention as `find_idd_config` in `references/config-protocol.md`) and reads each `.claude-plugin/marketplace.json` on the way. It stops at the first one that lists this repository; one that does not list it does not end the walk. Paths are compared after resolving links.
+Is this repository a plugin of some marketplace, and under which name. It walks from `DIR` up to `$HOME` (inclusive; `/` is the bound when `DIR` is not below `$HOME`, a walk of its own: it looks for marketplaces, not for the IDD configuration) and reads each `.claude-plugin/marketplace.json` on the way. It stops at the first one that lists this repository; one that does not list it does not end the walk. Paths are compared after resolving links.
 
 **The source forms that are judged.** Only these four, and no other form is judged by its likeness to one of them:
 
@@ -237,7 +237,6 @@ The marketplace half is extended in `scripts/marketplace-members.py` alone (a ne
 - `idd-close/SKILL.md` Step 6.5 — primary consumer of this contract
 - `che-claude-config/rules/common-release-flow.md` — complementary release-tier trigger (post-release marketplace sync)
 - `references/ic-r011-checkpoint.md` — canonical 3-option AskUserQuestion pattern that Step 6.5 conforms to
-- `references/config-protocol.md` `find_idd_config` — same walk-up convention used by `marketplace-members.py`
 - `scripts/marketplace-members.py` — the marketplace half (#549)
 - PsychQuant/issue-driven-development#66 — audit of `common-plugins.md` plugin-update Phase 1.5 cascade claim that D3 superset rule depends on
 - PsychQuant/issue-driven-development#62 — test infra follow-up (will eventually validate the smoke matrix above)

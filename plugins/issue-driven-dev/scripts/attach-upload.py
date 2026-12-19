@@ -3,10 +3,10 @@
 
 usage:
   attach-upload.py --repo OWNER/REPO --issue N --scrub-level LEVEL
-                   [--release NAME] [--public-policy upload|skip]
+                   [--release NAME] [--public-policy upload|skip] [--create-release own|yes]
                    [--record-file PATH] [--mention-attested LOGINS]
                    [--email-attested ADDRESSES]
-                   [--file PATH [--desc TEXT]]...
+                   [--check] [--file PATH [--desc TEXT]]...
 
 Each --file is one attachment; the --desc after it is the short description that goes into the asset name
 (`issue_<N>_<desc>.<ext>`, ASCII only, #286). Without --desc the name is `issue_<N>_attachment_<index>.<ext>`:
@@ -18,21 +18,36 @@ The script decides before it calls gh. Only these three outcomes, no fourth is i
 
   nothing to do   no --file was given. gh is not called. Exit 0.
   uploaded        every file is uploaded to the release NAME (default `attachments`) of the repository; the
-                  release is created when it is missing. A name that an asset already has is changed, never
+                  release is created when it is missing (but see 3. below). A name that an asset already has is changed, never
                   overwritten; when the assets cannot be listed, nothing more is uploaded (exit 1). stdout, one line a file:  uploaded<TAB>asset name<TAB>URL
-  not uploaded    no release call is made. The files are listed (asset name, bytes, SHA-256; never a local
+                  The URL names the host gh uploaded to: HOST of --repo, else GH_HOST, else github.com (#831).
+  not uploaded    nothing is created or uploaded. The files are listed (asset name, bytes, SHA-256; never a local
                   path, never the original file name) in the issue body through gh-egress.sh, or, with
                   --record-file, written to that file for the caller to put into its own comment.
                   stdout, one line a file:  not-uploaded<TAB>asset name<TAB>bytes<TAB>SHA-256
                   stderr: one line with the reason, then where each file is on this machine.
 
-Files are not uploaded in exactly these two cases:
+Files are not uploaded in exactly these three cases, looked at in this order:
   1. no write access   LEVEL is anything but `warn` or `light` (so `enforce`, an empty value and an unknown
                        value all count). Checked first; the repository is not asked.
   2. public repository --public-policy skip was given and the repository is not known to be private (it is
                        public, or it could not be read). Read over REST (`gh-rest.sh repo-view`).
+  3. no release        the release is not there, and the repository does not belong to the account that runs this
+                       (the OWNER part is not the login of `gh api user`, letter case aside, or the login could not
+                       be read). Creating a release notifies the watchers of somebody's repository. Allowed with
+                       --create-release yes. A release that is there is used, whoever owns the repository.
 
-Exit 0: one of the three outcomes above. Exit 1: an upload failed, or the list could not be written to the
+--check answers what the same call without it would do, writes nothing, and prints one line,
+`plan<TAB>WORD<TAB>REASONS`. WORD is one of these four and no other:
+  nothing        no --file was given; gh is not called
+  upload         every file would be uploaded
+  not-uploaded   no write access: there is nothing a person could allow
+  ask            REASONS (separated by commas) are what a person can allow; while nobody does, nothing is uploaded.
+                   public-repo   allowed with --public-policy upload
+                   new-release   allowed with --create-release yes
+The caller asks once about all of them and then makes one call without --check (rules/process-attachments.md).
+
+Exit 0: one of the three outcomes above, or an answer of --check. Exit 1: an upload failed, or the list could not be written to the
 issue body (then nothing says where the files went, so this is a failure). Exit 2: a wrong call; nothing was done.
 """
 import hashlib
@@ -45,13 +60,18 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, os.path.join(HERE, "lib"))
+import gh_rest  # noqa: E402
+
 MARK_OPEN = "<!-- idd:attachments-not-uploaded -->"
 MARK_CLOSE = "<!-- /idd:attachments-not-uploaded -->"
-REASONS = {   # closed: the two cases of the docstring
+REASONS = {   # closed: the three cases of the docstring
     "no-write-access": "沒有這個 repo 的寫入權，未上傳（no write access to this repository: the files were not uploaded）。",
     "public-repo": "公開 repo，未上傳（public repository: the files were not uploaded）。",
+    "new-release": "這個 repo 沒有放附件的 release，而且不在執行者的帳號底下，沒有自動建立，檔案未上傳"
+                   "（no release for attachments here, and the repository belongs to another account: none was created）。",
 }
-VALUE_FLAGS = ("--repo", "--issue", "--scrub-level", "--release", "--public-policy", "--record-file",
+VALUE_FLAGS = ("--repo", "--issue", "--scrub-level", "--release", "--public-policy", "--create-release", "--record-file",
                "--mention-attested", "--email-attested")
 
 
@@ -62,9 +82,18 @@ class Usage(Exception):
     pass
 
 
+def host_of(repo):
+    """The host gh asks for this repository."""
+    return gh_rest._host(repo.split("/")[0] if repo.count("/") == 2 else os.environ.get("GH_HOST") or "github.com")
+
+
 def parse(argv):
     opts, files, i = {}, [], 0
     while i < len(argv):
+        if argv[i] == "--check":
+            opts["--check"] = True
+            i += 1
+            continue
         key, eq, val = argv[i].partition("=")   # `--flag value` or `--flag=value`
         if key not in VALUE_FLAGS + ("--file", "--desc"):
             raise Usage(f"unknown argument {key!r}")
@@ -92,12 +121,17 @@ def parse(argv):
         raise Usage("--repo is OWNER/REPO or HOST/OWNER/REPO")
     if not re.fullmatch(r"[1-9][0-9]*", opts["--issue"]):
         raise Usage("--issue is a number")
+    if not gh_rest._HOST.fullmatch(host_of(opts["--repo"])):
+        raise Usage("GH_HOST is not a host name")
     opts.setdefault("--release", "attachments")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", opts["--release"]):
         raise Usage("--release is a tag name of letters, digits, '.', '_' and '-'")
     opts.setdefault("--public-policy", "upload")
     if opts["--public-policy"] not in ("upload", "skip"):
         raise Usage("--public-policy is upload or skip")
+    opts.setdefault("--create-release", "own")
+    if opts["--create-release"] not in ("own", "yes"):
+        raise Usage("--create-release is own or yes")
     for f in files:
         if not os.path.isfile(f["path"]):
             raise Usage(f"not a file: {f['path']}")
@@ -140,6 +174,22 @@ def is_private(repo):
     return re.search(rb'"isPrivate"\s*:\s*true\b', p.stdout) is not None
 
 
+def owned(repo):
+    """True only when the account of this gh session is the OWNER of the repository."""
+    parts = repo.split("/")
+    cmd = ["gh", "api", "user", "--jq", ".login"] + (["--hostname", parts[0]] if len(parts) == 3 else [])
+    p = run(cmd)
+    return p.returncode == 0 and p.stdout.decode("utf-8", "replace").strip().lower() == parts[-2].lower()
+
+
+def may_create(opts):
+    return opts["--create-release"] == "yes" or owned(opts["--repo"])
+
+
+def has_release(repo, rel):
+    return run(["gh", "release", "view", rel, "--repo", repo]).returncode == 0
+
+
 def asset_names(repo, rel):
     """The names of the assets the release has. None, with gh's reason on stderr, when they could not be read."""
     p = run(["gh", "release", "view", rel, "--repo", repo, "--json", "assets", "--jq", ".assets[].name"])
@@ -150,8 +200,12 @@ def asset_names(repo, rel):
 
 
 def upload(opts, files):
+    """0 or 1 as the exit status, or the reason of REASONS when the release went away since blockers() looked and may
+    not be created: the permission is asked where the release is created, not only before."""
     repo, rel, number = opts["--repo"], opts["--release"], opts["--issue"]
-    if run(["gh", "release", "view", rel, "--repo", repo]).returncode != 0:
+    if not has_release(repo, rel):
+        if not may_create(opts):
+            return "new-release"
         made = run(["gh", "release", "create", rel, "--repo", repo, "--title", "Attachments",
                     "--notes", "Issue attachments and figures"])
         if made.returncode != 0:
@@ -186,9 +240,22 @@ def upload(opts, files):
             sys.stderr.write(up.stderr.decode("utf-8", "replace"))
             print(f"✗ upload failed: {name}", file=sys.stderr)
             return 1
-        base = repo if repo.count("/") == 2 else f"github.com/{repo}"
-        print(f"uploaded\t{name}\thttps://{base}/releases/download/{rel}/{name}")
+        path = "/".join(repo.split("/")[-2:])
+        print(f"uploaded\t{name}\thttps://{host_of(repo)}/{path}/releases/download/{rel}/{name}")
     return 0
+
+
+def blockers(opts):
+    """Why the files may not be uploaded, the reasons of the docstring in their order. Empty: upload.
+    Without --check the first one is enough, and a public repository is not asked about its releases."""
+    repo, why = opts["--repo"], []
+    if opts["--scrub-level"] not in ("warn", "light"):
+        return ["no-write-access"]
+    if opts["--public-policy"] == "skip" and not is_private(repo):
+        why.append("public-repo")
+    if (not why or opts.get("--check")) and not has_release(repo, opts["--release"]) and not may_create(opts):
+        why.append("new-release")
+    return why
 
 
 def block(files, reason):
@@ -238,21 +305,24 @@ def main(argv):
     except Usage as exc:
         print(f"attach-upload: {exc}. Nothing was done.\n"
               "usage: attach-upload.py --repo OWNER/REPO --issue N --scrub-level LEVEL [--release NAME] "
-              "[--public-policy upload|skip] [--record-file PATH] [--mention-attested LOGINS] "
-              "[--email-attested ADDRESSES] [--file PATH [--desc TEXT]]...", file=sys.stderr)
+              "[--public-policy upload|skip] [--create-release own|yes] [--record-file PATH] [--mention-attested LOGINS] "
+              "[--email-attested ADDRESSES] [--check] [--file PATH [--desc TEXT]]...", file=sys.stderr)
         return 2
+    if opts.get("--check"):
+        why = blockers(opts) if files else []
+        word = ("nothing" if not files else "upload" if not why
+                else "not-uploaded" if why == ["no-write-access"] else "ask")
+        print(f"plan\t{word}\t{','.join(why)}")
+        return 0
     if not files:
         print("ℹ no attachment: nothing to upload, gh was not called", file=sys.stderr)
         return 0
     describe(files, opts["--issue"])
 
-    reason = None
-    if opts["--scrub-level"] not in ("warn", "light"):
-        reason = "no-write-access"
-    elif opts["--public-policy"] == "skip" and not is_private(opts["--repo"]):
-        reason = "public-repo"
-    if reason is None:
-        return upload(opts, files)
+    why = blockers(opts)
+    reason = why[0] if why else upload(opts, files)
+    if reason not in REASONS:
+        return reason
 
     text = block(files, reason)
     if opts.get("--record-file"):
@@ -268,7 +338,9 @@ def main(argv):
             print(f"   {f['name']}  ←  {f['path']}", file=sys.stderr)
         return 1
     why = {"no-write-access": "no write access to the repository (scrub level is not warn or light)",
-           "public-repo": "the repository is public or could not be read, and --public-policy is skip"}[reason]
+           "public-repo": "the repository is public or could not be read, and --public-policy is skip",
+           "new-release": f"it has no release {opts['--release']!r} and does not belong to this account, and "
+                          "--create-release is own"}[reason]
     print(f"ℹ {len(files)} attachment(s) not uploaded to {opts['--repo']}: {why}; {where}. No release was touched.",
           file=sys.stderr)
     for f in files:

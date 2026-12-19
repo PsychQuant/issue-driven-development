@@ -492,25 +492,10 @@ if [[ ! "$GITHUB_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
    Check 'git -C $CWD remote get-url origin', or pass --cwd <path to a clone whose origin is the GitHub repository>."
 fi
 
-# 4. Walked-up CONFIG_PATH discovery(從 $CWD 往上找 IDD config;新路徑優先,#195)
-find_idd_config() {
-  local dir="${1}"
-  while [ "$dir" != "/" ]; do
-    # New path wins at the same level (config-protocol mechanism 4, #195)
-    if [ -f "$dir/.claude/.idd/local.json" ]; then
-      echo "$dir/.claude/.idd/local.json"
-      return 0
-    fi
-    if [ -f "$dir/.claude/issue-driven-dev.local.json" ]; then
-      echo "$dir/.claude/issue-driven-dev.local.json"
-      return 0
-    fi
-    [ "$dir" = "$HOME" ] && break
-    dir=$(dirname "$dir")
-  done
-  return 1
-}
-CONFIG_PATH=$(find_idd_config "$CWD")  # may be empty if no config found
+# 4. CONFIG_PATH: the IDD configuration of the repository of $CWD, never of another one around it (config-protocol mechanism 4, #830)
+CONFIG_PATH=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/find-idd-config.sh" path --cwd "$CWD")
+case $? in 0|1) ;;   # 1: no configuration, CONFIG_PATH is empty
+  *) abort "The IDD configuration cannot be read (the reason is above): repair that file first; the run would use the wrong settings" ;; esac
 
 # 5. Stop mode (#595): --stop wins; else verify_stop.mode of the config. A config value outside the three is
 #    no stop mode — the stricter behaviour (fewer automatic merges), so a typo never loosens anything.
