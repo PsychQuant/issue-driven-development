@@ -55,6 +55,13 @@ assert_eq "… and the leftover keeps its commit" "$WORKED" "$(git -C "$R" rev-p
 git -C "$R" checkout -q main; take;              row "… and the next number when that is taken too" 0 "$B-3" "$B-3:$MAIN"
 new; work; ahead; git -C "$R" push -q origin "$B"; git -C "$R" branch -q -D "$B"; echo "$WORKED" > "$GHD/merged"; take
 row "a merged leftover that is only on origin: a new branch (a push to that name would be refused)" 0 "$B-2" "$B-2:$MAIN"
+new; work; ahead; git -C "$R" push -q origin "$B"; git -C "$R" branch -q -D "$B"; take
+row "only on origin, with a commit of the issue that never landed: the run goes on with it" 0 "$B" "$B:$WORKED"
+new; work; ahead; git -C "$R" push -q origin "$B"; git -C "$R" branch -q -D "$B"; touch "$GHD/down"; take
+row "only on origin, and GitHub does not answer: a new branch" 0 "$B-2" "$B-2:$MAIN"
+assert_grep "… and one line says so" "it cannot be told that it holds unmerged work" "$ERR"
+new; git -C "$R" checkout -q -b "$B" "$OLD"; git -C "$R" commit -q --allow-empty -m "other work (#190)"; git -C "$R" push -q origin "$B"; git -C "$R" checkout -q main; git -C "$R" branch -q -D "$B"; ahead; take
+row "only on origin, with commits of another issue: a new branch" 0 "$B-2" "$B-2:$MAIN"
 new; work; ahead; git -C "$R" push -q origin "$B"; git -C "$R" branch -q -f "$B" "$OLD"; take
 row "origin only added to it: brought up to origin's" 0 "$B" "$B:$WORKED"
 new; work; ahead; git -C "$R" push -q origin "$B"; git -C "$R" branch -q -D "$B"; OLDW=$WORKED
@@ -90,6 +97,11 @@ for sh in bash zsh; do f=""; [ "$sh" = bash ] || f=-f
   assert_eq "$sh: on another branch the run stops, as before" "1|idd/190-other" "$RC|$(git -C "$R" branch --show-current)"
   new; work; ahead; echo "$WORKED" > "$GHD/merged"; setup "$sh" unattended "" $f
   assert_grep "$sh: the branch that was taken is the one later phases read" "→ Branch: $B-2 (checked out: $B-2)" "$OUT"
+  # #404: the repository's own .gitignore shows IDD's state; only other files make the tree unclean
+  new; ahead; mkdir -p "$R/.claude/.idd/state"; echo '{}' > "$R/.claude/.idd/state/idd-all-run-19.json"; setup "$sh" unattended "" $f
+  assert_eq "$sh: the run's own state does not stop the branch setup" "0|$B" "$RC|$(git -C "$R" branch --show-current)"
+  new; ahead; echo x > "$R/mine"; setup "$sh" unattended "" $f
+  assert_eq "$sh: a file of the user does, as before" "1|main" "$RC|$(git -C "$R" branch --show-current)"
   new; git -C "$R" branch "$B"; ahead; git -C "$R" remote set-url origin "$W/none"; setup "$sh" unattended "" $f
   assert_exit "$sh: no answer from origin stops the block" 1 "$RC"
 done

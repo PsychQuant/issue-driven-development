@@ -12,7 +12,10 @@
 #       → it is left as it is; a new branch <name>-2, -3, …
 #   the branch is here with other commits
 #       → it is used, as a resumed run uses it, and brought up to origin's when origin only added to it
-#   the branch is only on origin (commits that are on the default branch, or a list of pull requests that cannot be read)
+#   the branch is only on origin, the list of merged pull requests was read whole, and a commit of it that is not on the
+#   default branch names the issue ((#N) at the end of its subject, or a line `Refs #N`)
+#       → it is checked out and used: work of this issue that never landed
+#   the branch is only on origin otherwise (nothing unmerged, or it cannot be told)
 #       → it is left as it is; a new branch <name>-2, -3, …
 #
 # Exit: 0 done · 2 usage · 1 stop, nothing lost: git or GitHub did not answer; the branch here and on origin have
@@ -59,11 +62,30 @@ if [ -n "$LOCAL" ] && [ -z "$REMOTE" ] && g merge-base --is-ancestor "$LOCAL" "$
   printf '%s\n' "$BRANCH"; exit 0
 fi
 
-HEADS=$(bash "$HERE/lib/gh-rest.sh" pr-list --repo "$REPO" --state merged --limit 100 --json headRefOid 2>/dev/null | jq -r '.[].headRefOid' 2>/dev/null) || HEADS=""
+HEADS="" READ_WHOLE=""
+if PRS=$(bash "$HERE/lib/gh-rest.sh" pr-list --repo "$REPO" --state merged --limit 100 --json headRefOid 2>/dev/null) \
+   && COUNT=$(printf '%s' "$PRS" | jq -er 'length' 2>/dev/null) && HEADS=$(printf '%s' "$PRS" | jq -r '.[].headRefOid' 2>/dev/null); then
+  [ "$COUNT" -ge 100 ] || READ_WHOLE=yes
+fi
 for t in "$LOCAL" "$REMOTE"; do
   [ -n "$t" ] && printf '%s\n' "$HEADS" | grep -qxF "$t" && new_branch "is the head of a merged pull request"
 done
-[ -n "$LOCAL" ] || new_branch "is on origin"
+if [ -z "$LOCAL" ]; then
+  N="${BRANCH#idd/}"; N="${N%%-*}"
+  if [ -n "$READ_WHOLE" ] && g log --format='%x1e%s%n%b' "$BASE..$REMOTE" | python3 -c '
+import re, sys
+n = sys.argv[1]
+for c in sys.stdin.read().split("\x1e"):
+    subject, _, body = c.lstrip("\n").partition("\n")
+    if n.isdigit() and (re.search(r"\(#%s\)\s*$" % n, subject) or re.search(r"(?mi)^refs\b.*#%s(?!\d)" % n, body)):
+        sys.exit(0)
+sys.exit(1)' "$N"; then
+    g checkout -q --no-overwrite-ignore -b "$BRANCH" "origin/$BRANCH" >&2 || stop "could not check out $BRANCH from origin ($MOVE)"
+    say "$BRANCH is on origin with commits of #$N that never landed → the run goes on with it"
+    printf '%s\n' "$BRANCH"; exit 0
+  fi
+  new_branch "is on origin, and it cannot be told that it holds unmerged work of this issue"
+fi
 
 g checkout -q --no-overwrite-ignore "$BRANCH" >&2 || stop "could not check out $BRANCH ($MOVE)"
 if [ -n "$REMOTE" ] && ! g merge-base --is-ancestor "$REMOTE" HEAD; then
