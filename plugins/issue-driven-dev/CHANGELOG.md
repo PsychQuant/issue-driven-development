@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A verify report shows whether the rounds go round in circles, and the next fix then writes the spec first (#782).**
+  It lists what held each round, where, and whether the last fix brought it (read from git). When two rounds in a row
+  were held by the fix before them, or three by one kind of defect in one file, `next` asks for a requirement with a
+  check before the code; if that does not end it, the run stops. A run that reaches its round limit with Blocking
+  findings now opens the pull request and lists them instead of ending without one; only a security vulnerability still
+  does. Change `idd-782-rounds-that-go-round`.
 - **Every verify report states how large the change has become, next to the round before (#647).** Rules for fix rounds
   are in `references/fix-rounds.md`: stop with a message instead of adding a mechanism, promise no more than the program
   does, leave alone what the change did not bring. Change `idd-647-size-of-the-change`.
