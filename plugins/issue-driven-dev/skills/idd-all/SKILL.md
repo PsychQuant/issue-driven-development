@@ -1408,7 +1408,7 @@ PF_STATUS=""
 case "$PF" in *"
 "*) ;; *) PF_STATUS=$(printf '%s\n' "$PF" | jq -sr 'if length == 1 and (.[0] | type) == "object" and (.[0].status | type) == "string" then .[0].status else "" end' 2>/dev/null) ;; esac
 case "$PF_STATUS:$PF_RC" in
-  ready:0|third-party:0|linked-worktree:1|install-spectra:1|init-openspec:1|error:2)
+  ready:0|third-party:0|declined:0|linked-worktree:1|install-spectra:1|init-openspec:1|error:2)
     printf '%s\n' "$PF" | jq -r '"→ spec preflight: \(.status) \(.message)"' ;;
   *) echo "✗ spec preflight: status '${PF_STATUS:-unreadable}' and exit ${PF_RC:-none} do not go together, or the output is not one line of JSON; stopping" ;;
 esac
@@ -1427,7 +1427,7 @@ fi
 | `status` | 做什麼 |
 |---|---|
 | `ready` | 往下走 Step 3b.0.5 |
-| `third-party` | 不走 Phase 3b，不建立規格目錄；改走 Phase 3 的 Simple 路徑（`idd-implement`），它會自己跑 preflight 並宣告 `**Spec**: third-party clone` |
+| `third-party`、`declined` | 不走 Phase 3b，不建立規格目錄；改走 Phase 3 的 Simple 路徑（`idd-implement`），它會自己跑 preflight 並宣告 `**Spec**: third-party clone` 或 `**Spec**: declined by the repository owner` |
 | `install-spectra` 而且印了 `→ spectra install: ask`（attended） | 照契約第 1 步的安裝（「安裝 Spectra 的指令」）問一次；裝好、重跑 preflight 回 `ready` 才往下，其他結果照這張表 |
 | `linked-worktree`、其他的 `install-spectra`（含 `→ spectra install: not in an unattended run`）、`init-openspec`、`error`、exit 64、沒有輸出、不是一行 JSON、上面沒列的 status、或印了 `✗ spec preflight:`、`✗ spectra install:` | 停下，`Stopped:` 寫 preflight 的 `message`（沒有就寫印出的內容） |
 

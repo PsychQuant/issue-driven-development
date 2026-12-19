@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **An owner can say once that a repository keeps no specs (#626).** The IDD configuration takes `"spec": "none"`.
+  The spec preflight then answers the new status `declined` (exit 0) instead of sending every issue to set up a
+  spec directory, and the issue declares `**Spec**: declined by the repository owner`, which the plan line,
+  `declared`, `archived`, `links`, `idd-verify` and `idd-close` all accept. Before, an issue that changed behaviour
+  in such a repository had no true line to write, and verify and close held it. Any other value of the field is an
+  error; without the field nothing changes.
 - **`idd-implement` proposes corrections when the implementation shows the Diagnosis was wrong (#379).** #351 gave
   `idd-verify`, `idd-diagnose` and `idd-reorganize` a step that proposes `/idd-edit --correct` for a published
   statement that turned out wrong. Implementing is when a wrong root cause is most often found, and

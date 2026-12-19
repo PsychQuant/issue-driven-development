@@ -499,6 +499,18 @@ Stdout of a run: `PGID=<id>` when the command starts (the process group it runs 
 
 In `local` mode a red remote check is reported and does not block merging. A release still requires green remote checks whatever the mode (`idd-close` Step 6.5), because only remote CI sees the older environments that users run.
 
+### `spec` field (#626)
+
+The owner of a repository who has decided not to keep specs says so once, here. Without the field, an issue that changes behaviour leaves a spec, and a repository without a spec directory gets one.
+
+```json
+{ "spec": "none" }
+```
+
+`"none"` is the only value; absent and `null` mean that specs are kept. Any other value, or the field written twice, stops the spec preflight. Read by `scripts/spec-change.py preflight` from the first IDD configuration walking up from the repository's main working tree (the walk of `spec_archive` below), so a file above several repositories speaks for all of them. A file that cannot be read as a JSON object says nothing.
+
+With it set, the preflight answers `declined`. The wrappers then go on as for a third-party clone: no spec directory, no Spectra change, and the line `**Spec**: declined by the repository owner` on Implementation Complete. `idd-verify` does not check the four exemption cases for it (nothing claims that behaviour is unchanged), and `idd-close` has no archive to look for. Only a person sets this field; a run never writes it.
+
 ### `spec_archive` field (#547)
 
 Which branch the spec checks read for a code repository that **deliberately has no remote** — typically a local-only sub-project inside the issue repository's working directory, holding data that must not go to GitHub. Without an entry, `idd-close` Step 1.57 fetches the default branch from the remote, and a repository without a remote can never pass it.
