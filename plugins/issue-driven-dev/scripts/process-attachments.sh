@@ -270,13 +270,13 @@ no_attachments() {
   else echo "ℹ Issue #$NUMBER has no attachments$1"; fi
 }
 
-# read_urls: sets URLS (the attachments, with those of them that are refused), UNSAFE (the refused ones: a path with
-# `.`, `..` or an encoded separator in it, never requested) and UNREAD (look like attachments, not fetched here).
+# read_urls: sets LINKS (one line each, `get URL` or `unsafe URL`: the verdict stays on the line of its URL), URLS (the
+# URLs of LINKS) and UNREAD (look like attachments, not fetched here).
 read_urls() {
   local all; all=$(detect_urls) || return 2
-  URLS=$(printf '%s\n' "$all" | sed -n -e 's/^get //p' -e 's/^unsafe //p')
-  UNSAFE=$(printf '%s\n' "$all" | sed -n 's/^unsafe //p')
   UNREAD=$(printf '%s\n' "$all" | sed -n 's/^unread //p')
+  LINKS=$(printf '%s\n' "$all" | sed '/^unread /d')
+  URLS=$(printf '%s\n' "$LINKS" | sed 's/^[a-z]* //')
   say_unread "$UNREAD"
 }
 
@@ -475,7 +475,7 @@ if ! REPO=$(resolve_repo); then
 fi
 
 ISSUE_HOST=$(issue_host) || exit 2
-UNREAD=""; UNSAFE=""
+UNREAD=""; LINKS=""
 
 ATTACH_DIR=".claude/.idd/attachments/issue-${NUMBER}"
 MANIFEST="$ATTACH_DIR/_manifest.json"
@@ -503,9 +503,10 @@ case "$CMD" in
     [ "$ISSUE_HOST" = github.com ] || ISSUE_TOKEN=$(token_of "$ISSUE_HOST")
     FILES_JSON="[]"
 
-    while IFS= read -r url; do
-      [ -z "$url" ] && continue
-      if printf '%s\n' "$UNSAFE" | grep -qxF -- "$url"; then
+    while IFS=' ' read -r verdict url; do
+      [ -n "$verdict$url" ] || continue
+      # Only the word `get` leads to a request. Any other word, and a line without one, is refused and recorded.
+      if [ "$verdict" != get ] || [ -z "$url" ]; then
         echo "⚠ refusing an unsafe attachment URL (its path holds '.', '..' or an encoded separator), not requested: $url" >&2
         FILES_JSON=$(printf '%s' "$FILES_JSON" | jq \
           --arg url "$url" '. += [{filename: null, url: $url, error: "unsafe_filename"}]')
@@ -585,7 +586,7 @@ case "$CMD" in
           --arg fn "$filename" --arg url "$url" \
           '. += [{filename: $fn, url: $url, error: "download_failed"}]')
       fi
-    done <<< "$URLS"
+    done <<< "$LINKS"
 
     jq -n \
       --argjson n "$NUMBER" \

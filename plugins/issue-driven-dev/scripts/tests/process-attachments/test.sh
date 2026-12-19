@@ -1005,6 +1005,13 @@ while IFS= read -r bad; do
 done < "$STUB/bad.txt"
 assert_eq "f34c no refused link is requested; the attachment beside them is" "$GHC/user-attachments/files/2/safe.pdf stub-token" "$(cat "$W/tok")"
 cd /; rm -rf "$W"
+# a list longer than a pipe holds (64 KiB): a verdict looked up with `printf LIST | grep -q` under pipefail was lost
+# when grep stopped at an early match and printf died of SIGPIPE, and the refused link was requested
+PAD="$(printf '%4000s' '' | tr ' ' a)"
+run34 "$(for i in $(seq 1 24); do printf '%s/user-attachments/files/%s/../%s.pdf ' "$GHC" "$i" "$PAD"; done) $GHC/user-attachments/files/2/safe.pdf"
+assert_eq "f34k more than 64 KiB of refused links: none is requested" "1|$GHC/user-attachments/files/2/safe.pdf stub-token" "$RC|$(cut -c1-200 "$W/tok")"
+assert_eq "f34l ...and each is recorded" 24 "$(jq '[.files[] | select(.error == "unsafe_filename")] | length' "$M34")"
+cd /; rm -rf "$W"
 # the exact number of segments of each form: anything else is not requested, and is said
 cat > "$STUB/odd.txt" <<ODD
 $GHC/user-attachments/files/1/a/b.pdf
@@ -1038,6 +1045,17 @@ W="$(git_fixture_mktemp)" || exit 1; printf 'x %s/user-attachments/files/../a.pd
 ( cd "$W" && env -u GH_HOST GH_STUB_MODE=text GH_STUB_BODY="$W/body.txt" bash "$SCRIPT" check 34 --repo o/r > "$W/out" 2>&1 ); RC=$?
 assert_exit "f34j check, a refused link and no manifest: exit 1" 1 "$RC"
 rm -rf "$W"
+
+# the judge fails, or says a word that is not known: nothing is requested
+for say in 'import sys; print("get https://github.com/user-attachments/files/1/a.pdf"); sys.exit(1)' \
+           'print("maybe https://github.com/user-attachments/files/1/a.pdf")' \
+           'print("https://github.com/user-attachments/files/1/a.pdf")'; do
+  W="$(git_fixture_mktemp)" || exit 1; cd "$W" || exit 1; mkdir plug; cp -R "$HERE/../../lib" plug/lib; cp "$SCRIPT" plug/
+  printf '%s\n' "$say" > plug/lib/attachment_links.py; printf 'x\n' > body.txt; : > tok
+  env -u GH_HOST GH_STUB_MODE=text GH_STUB_BODY="$W/body.txt" CURL_TOK_LOG="$W/tok" bash plug/process-attachments.sh download 34 --repo o/r > out 2> err; RC=$?
+  assert_true "f34m [${say%%(*}] exit not 0, nothing requested" '[ "$RC" -ne 0 ] && [ ! -s "$W/tok" ]'
+  cd /; rm -rf "$W"
+done
 
 # ── Fixture 35: a redirect to another host is followed without the token (the real curl, the script's own arguments) ──
 REAL_CURL="$(PATH="${PATH#"$STUB":}" command -v curl)"
