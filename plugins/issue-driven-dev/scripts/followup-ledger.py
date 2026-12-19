@@ -781,7 +781,7 @@ def cmd_apply(opts):
 
 
 def current_name(repo):
-    """The name the repository has on GitHub now, or (None, why). A search under a name it no longer has answers
+    """The name the repository has on GitHub now (scripts/repo-current.py), or (None, why). A search under a name it no longer has answers
     with nothing and no error (#683), which would read as "no issue carries the key"."""
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "repo-current.py")
     try:
