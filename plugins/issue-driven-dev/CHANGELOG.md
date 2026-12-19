@@ -367,6 +367,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A repository without a spec directory no longer stops an issue that needs no spec (#544).** The spec preflight
+  answered `init-openspec` before anyone asked whether the issue changes behaviour, so a manuscript repository had
+  to set up Spectra to have one sentence corrected. The wrapper now asks that question first, for `init-openspec`
+  and for `install-spectra`: an issue in one of the four closed cases declares `**Spec**: no behaviour change` and
+  goes on, and nothing is made or installed. A linked worktree still stops.
 - **The link check no longer blocks an exempt issue in a repository without specs (#660).** `spec-change.py links`
   answered `error` whenever the spec directory held no file, so an issue that declares `**Spec**: no behaviour
   change` there got a Blocking row in every verify round that no change to the work could clear. `links` takes the
