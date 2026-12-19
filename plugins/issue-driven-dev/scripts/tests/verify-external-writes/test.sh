@@ -50,7 +50,7 @@ assert_grep "the fetch uses paginated REST, like the gate does" \
 assert_grep "a failed fetch is distinguishable from an empty one" 'EW_OK=0' "$MD"
 refute_grep "no undefined \$N in the collector" 'gh issue view "$N"' "$MD"
 assert_grep "cluster: every ref'd issue is collected, not just one" \
-  'for I in $REFD_ISSUES' "$MD"
+  'for I in $(printf '"'"'%s'"'"' "$REFD_ISSUES")' "$MD"
 # The loop is worthless if the variable is never set. It was read in three
 # places in this skill and ASSIGNED IN NONE, so every one of them iterated an
 # empty list and the cluster case degraded to a single issue — while this very
