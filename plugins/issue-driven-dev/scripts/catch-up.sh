@@ -50,7 +50,7 @@ if g merge -q --no-edit --no-overwrite-ignore -m "chore: merge $BASE before veri
   say "merged — $COUNT commit(s) of $BASE are in $BRANCH now ($BEFORE → $(g rev-parse HEAD))"
 fi
 FILES=$(g diff --name-only --diff-filter=U | tr '\n' ' ')
-if [ -e "$(g rev-parse --path-format=absolute --git-path MERGE_HEAD 2>/dev/null)" ]; then g merge --abort >&2; fi
+g merge --abort 2>/dev/null   # without a merge to take back it does nothing; the next lines check the result
 [ "$(g rev-parse HEAD)" = "$BEFORE" ] && [ -z "$(g status --porcelain --untracked-files=no)" ] \
   || { echo "catch-up: the failed merge could not be taken back in $CWD_ARG; stop and look at git status there" >&2; exit 4; }
 [ -n "$FILES" ] && say "conflict — $BASE and $BRANCH both changed: ${FILES}— the branch is as it was; put this line in the report"

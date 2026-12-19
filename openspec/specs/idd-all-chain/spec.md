@@ -13,7 +13,7 @@ The `idd-all-chain` skill SHALL accept one or more root issue arguments (`/idd-a
 1. Creates a single cluster branch from the default branch. When N=1 the branch is named `idd/chain-<N>-<slug>` (backward compatible). When N>1 the branch is named `idd/chain-multi-<hash8>-<root1-slug>`, where `hash8` is the first 8 hex characters of `sha256` over the sorted-ascending root numbers joined by `-`, and `root1-slug` is the slug of the lowest root issue's title. On branch-name collision the chain shell SHALL retry with `hash16` (first 16 hex characters); on double collision the shell SHALL abort with a manual cleanup hint.
 2. Recursively invokes `/idd-all #M --in-chain` for each root issue and each chain-eligible spawned issue, using either DFS or BFS traversal as specified below.
 3. Stops processing the chain queue when the queue is empty, the per-root depth limit (`chain_max_depth=3`) is reached for the current subtree, or the total issues cap (`chain_max_issues=10`) is reached for the whole chain.
-4. Opens exactly one pull request after the chain completes, covering all chained issues across all root subtrees.
+4. Opens exactly one pull request after the chain completes, covering all chained issues across all root subtrees; none when the cluster branch has no commit. A meeting is not one of those issues (requirement "A meeting in a chain is an outcome of its own").
 5. Stops at verified state and SHALL NOT auto-close any issue (user retains close authority per IDD discipline).
 
 The skill MUST NOT alter the existing `/idd-all` skill's single-issue lifecycle behavior. `/idd-all` invocations that name an issue and carry no `--in-chain` flag MUST behave identically to v2.46.0+ baseline. An invocation without an issue is rest mode, which capability `idd-all-rest` defines.
@@ -74,22 +74,20 @@ Each root issue SHALL have its own independent depth counter starting at zero. S
 
 
 <!-- @trace
-source: multi-root-traversal-idd-all-chain
-updated: 2026-05-18
+source: idd-842-standing-requirements
+updated: 2026-12-20
 code:
-  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
-  - plugins/issue-driven-dev/README.md
-  - plugins/issue-driven-dev/references/chain-flow.md
-  - plugins/issue-driven-dev/.claude-plugin/plugin.json
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/CLAUDE.md
-  - plugins/issue-driven-dev/references/spawn-manifest.md
-  - plugins/issue-driven-dev/skills/idd-plan/SKILL.md
-  - plugins/issue-driven-dev/references/usecase-routing.md
+  - plugins/issue-driven-dev/scripts/lib/unattended-state.sh
+  - plugins/issue-driven-dev/scripts/catch-up.sh
+  - plugins/issue-driven-dev/references/unattended-contract.md
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/references/working-tree-writers.md
   - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
-  - plugins/issue-driven-dev/scripts/manifest-append.sh
-  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
+  - plugins/issue-driven-dev/scripts/tests/claim-tree/test.sh
+  - plugins/issue-driven-dev/scripts/tests/unattended-state/test.sh
 -->
 
 ---
@@ -150,12 +148,12 @@ code:
 ---
 ### Requirement: idd-all-chain SHALL produce a cluster PR with collapsed per-issue sections
 
-After the chain queue is processed (full success, per-root partial failure, or any combination), `idd-all-chain` Phase 3 SHALL open exactly one pull request whose body contains:
+After the chain queue is processed (full success, per-root partial failure, or any combination), `idd-all-chain` Phase 3 SHALL open exactly one pull request, unless the cluster branch has no commit, whose body contains:
 
 1. PR title:
    - When N=1: `chain: <root title>` (backward compatible)
    - When N>1: `chain (multi-root): N issues — <root#1 title>` where `<root#1 title>` is the title of the lowest-numbered root issue
-2. `Refs #<root_1> #<root_2> ... #<chained_1> #<chained_2> ...` listing all chained issue numbers (all roots first, then their spawns)
+2. `Refs #<root_1> #<root_2> ... #<chained_1> #<chained_2> ...` listing all chained issue numbers (all roots first, then their spawns), without the meetings
 3. A `## Cluster overview` section with a table summarizing each issue (issue number, `root_id` it belongs to, spawn source, phase, head commit)
 4. A `## Per-issue details` section using collapsed `<details>` HTML elements per issue
 5. A `## Review status` checklist where the final box reads `- [x] **Verify-gated**: per-issue verify PASS — cluster ready to merge → /idd-close #<root> #<chained_1> ... per issue after merge` (default), or with `--review` opt-in `awaiting human acceptance (re-opened confirmation loop per --review)` (per #108 Foresay doctrine; section heading swapped from `## Pending review` in v2.66.0)
@@ -179,22 +177,20 @@ The PR body SHALL NOT contain `Closes #N` / `Fixes #N` / `Resolves #N` trailers 
 
 
 <!-- @trace
-source: multi-root-traversal-idd-all-chain
-updated: 2026-05-18
+source: idd-842-standing-requirements
+updated: 2026-12-20
 code:
-  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
-  - plugins/issue-driven-dev/README.md
-  - plugins/issue-driven-dev/references/chain-flow.md
-  - plugins/issue-driven-dev/.claude-plugin/plugin.json
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/CLAUDE.md
-  - plugins/issue-driven-dev/references/spawn-manifest.md
-  - plugins/issue-driven-dev/skills/idd-plan/SKILL.md
-  - plugins/issue-driven-dev/references/usecase-routing.md
+  - plugins/issue-driven-dev/scripts/lib/unattended-state.sh
+  - plugins/issue-driven-dev/scripts/catch-up.sh
+  - plugins/issue-driven-dev/references/unattended-contract.md
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/references/working-tree-writers.md
   - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
-  - plugins/issue-driven-dev/scripts/manifest-append.sh
-  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
+  - plugins/issue-driven-dev/scripts/tests/claim-tree/test.sh
+  - plugins/issue-driven-dev/scripts/tests/unattended-state/test.sh
 -->
 
 ---

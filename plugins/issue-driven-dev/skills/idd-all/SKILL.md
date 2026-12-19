@@ -778,7 +778,11 @@ if [ -z "${IN_CHAIN:-}" ]; then
   bash "${CLAUDE_PLUGIN_ROOT}/scripts/spec-preflight-early.sh" --cwd "$CWD" --repo "$GITHUB_REPO" --interaction "$INTERACTION" \
     ${ISSUE_ARG[@]+"${ISSUE_ARG[@]}"} || { rc=$?; echo "Stopped: Step 0.5: the spec preflight line above says why (exit $rc)"; exit "$rc"; }
 fi
+```
 
+rest mode 的第 1 步到這裡為止；下面這一段在啟動它的工作樹裡不跑：
+
+```bash
 # #842: the folder is settled before anything of this run is written or checked out. When another live session holds
 # the tree, the whole run works in a clone of its own (scripts/claim-tree.sh). A stop here leaves nothing to clean up.
 if [ "$PATH_AXIS" = PR ] && [ -z "${IN_CHAIN:-}" ] && [ -z "${REST_ROOT:-}" ]; then

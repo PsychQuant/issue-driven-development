@@ -243,7 +243,7 @@ whole_run() { # shell name
   assert_grep "Step 0.2 says that the run never merges or closes" "it never merges or closes here" "$OUT"; assert_eq "… review is on" yes "$(var REVIEW_YN)"
   step '必須 gh auth'; assert_exit "Step 0.3: gh auth status fails, gh api user answers" 0 "$RC"
   step 'the place first (#478)'; assert_exit "Step 0.4" 0 "$RC"
-  step 'PR_POLICY="absent"'; step 'Resolved-tuple notice'
+  step 'PR_POLICY="absent"'; step 'Resolved-tuple notice'; NOTICE="$OUT"; step 'the folder is settled'; OUT="$NOTICE"
   assert_grep "Step 0.5: pr_policy never, still the PR path" "→ Path: PR (attended) — cloud session" "$OUT"
   step '>>> cloud-start'; assert_eq "Step 0.5: the checks at the start pass, silently (#778)" "0 " "$RC $OUT"
   step 'EW_JSON='; assert_eq "Step 0.5.1: the existing-work check answers" clear "$(var EW_VERDICT)"

@@ -605,7 +605,7 @@ echo "════════════════════════�
 ```bash
 # #384: a chain of meetings only made no commit: there is nothing to push, and no pull request to open
 if [ "$(git -C "$CWD" rev-list --count "$DEFAULT..$CLUSTER_BRANCH")" = 0 ]; then
-  echo "→ No cluster PR: $CLUSTER_BRANCH has no commit. PR_URL is none; go on to Phase 4"; exit 0
+  echo "→ No cluster PR: $CLUSTER_BRANCH has no commit. Set PR_URL=none and go on to Phase 4"; exit 0
 fi
 # Push cluster branch
 git -C "$CWD" push -u origin "$CLUSTER_BRANCH"
@@ -845,7 +845,10 @@ fi
 # Verify-gated terminal disposition (v2.65.0+ #102) — dispatch on $REVIEW_FLAG
 # Build "Next" steps before the heredoc to avoid the ${VAR:-word} mutex pitfall
 # that PR #109 verify (F1) caught and that #108 doctrine now governs.
-if [ -n "$REVIEW_FLAG" ]; then
+if [ "${PR_URL:-none}" = none ]; then   # #384: no commit, so Phase 3 opened none
+  VERIFY_LINE="Verify:         nothing was verified — the cluster branch has no commit"
+  NEXT_STEPS="Next: nothing to merge; see the meetings and the failed roots above. The empty branch can go: git -C $CWD branch -D $CLUSTER_BRANCH"
+elif [ -n "$REVIEW_FLAG" ]; then
   VERIFY_LINE="Verify:         verify-gated PASS across cluster — awaiting human acceptance (re-opened confirmation loop per --review)"
   NEXT_STEPS=$(cat <<NEXT
 Next:

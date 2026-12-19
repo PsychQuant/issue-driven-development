@@ -76,7 +76,7 @@ python3 - "$SK" "$WORK" <<'PY'
 import re, sys
 text = open(sys.argv[1], encoding='utf-8').read()
 blocks = re.findall(r'```bash\n(.*?)\n```', text, re.S)
-open(sys.argv[2] + '/notice.sh', 'w').write(next(b for b in blocks if b.startswith('# Resolved-tuple notice')) + '\n')
+open(sys.argv[2] + '/notice.sh', 'w').write(next(b for b in blocks if b.startswith('# #842: the folder is settled')) + '\n')
 PY
 mkdir "$WORK/bin"; ln -s "$(type -P false)" "$WORK/bin/gh"   # GitHub answers nothing: the spec preflight of the block goes on
 notice() { # shell, path, interaction — the block as written; prints its output

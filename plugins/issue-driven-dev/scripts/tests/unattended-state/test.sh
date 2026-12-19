@@ -81,8 +81,16 @@ for p in .claude/worktrees/x .claude/.idd/tree-lock .claude/.idd/state/x; do
   require "the rules of the two blocks stand next to each other: $p" git -C "$G/lock" check-ignore -q "$p"
 done
 tree ro; touch "$G/ro/.claude"; mark_unattended "$G/ro" idd-all 2> "$G/err"; rc=$?
-assert_exit "a .claude that cannot be written to: mark_unattended says so with its exit code" 1 "$rc"
-assert_grep "… and one line that names the file" "could not be written ($G/ro/.claude/.idd/state/unattended.json)" "$(cat "$G/err")"
+assert_exit "a .claude that cannot be written to: the marker goes to the git directory" 0 "$rc"
+assert_grep "… and one line says so" ".claude/ cannot be written here" "$(cat "$G/err")"
+( unset IDD_ALL_UNATTENDED; is_unattended "$G/ro" ); assert_exit "… where the detectors find it" 0 $?
+assert_eq "… and git status shows nothing of it" "?? .claude" "$(git -C "$G/ro" status --porcelain)"
+git -C "$G/ro" worktree add -q "$G/ro-linked" -b other; ( unset IDD_ALL_UNATTENDED; is_unattended "$G/ro-linked" )
+assert_exit "… another working tree of the repository is not marked by it" 1 $?
+clear_unattended "$G/ro"; ( unset IDD_ALL_UNATTENDED; is_unattended "$G/ro" ); assert_exit "… and it is cleared" 1 $?
+NOGIT="$(git_fixture_mktemp)" || exit 1; touch "$NOGIT/.claude"; mark_unattended "$NOGIT" idd-all 2> "$G/err"; rc=$?
+assert_exit "neither can be written: mark_unattended says so with its exit code" 1 "$rc"
+assert_grep "… and one line that names the file" "could not be written ($NOGIT/.claude/.idd/state/unattended.json)" "$(cat "$G/err")"
 tree init
 python3 "$HERE/../../close-stage.py" init --cwd "$G/init" --repo o/r --issue 5 --path PR --requested-path PR --interaction attended \
   --branch idd/5-x --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none > "$G/out" 2>&1; rc=$?
