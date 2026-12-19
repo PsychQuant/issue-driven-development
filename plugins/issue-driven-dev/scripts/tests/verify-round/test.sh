@@ -12,6 +12,7 @@ VR="$PLUGIN/scripts/verify-round.py"
 W="$(git_fixture_mktemp)" || exit 1
 export HOME="$W/home" XDG_CACHE_HOME=""; mkdir -p "$HOME" "$W/bin"
 ROOT="$HOME/.cache/idd/verify"
+cd "$W" || exit 1   # no checkout here: `new` without --cwd refuses places inside the repository it is called from
 
 vr() { OUT=$(python3 "$VR" "$@" 2> "$W/err"); RC=$?; ERR=$(cat "$W/err"); }
 new_round() { vr new --issue 7; D="$OUT"; }
@@ -53,6 +54,8 @@ for c in "$X/cache" "$W/wt/cache"; do
   assert_eq "a cache inside a working tree of the repository is not used: the one in the home folder is" "$ROOT" "$(dirname "$OUT")"
   assert_file_absent "… and nothing is made there" "$c"
 done
+GIT_DIR="$W/none" GIT_WORK_TREE="$W" XDG_CACHE_HOME="$X/cache" vr new --issue 7 --cwd "$X"
+assert_eq "a GIT_DIR of the caller does not change the answer" "$ROOT" "$(dirname "$OUT")"
 assert_eq "git sees nothing new" "" "$(git -C "$X" status --porcelain)"
 export XDG_CACHE_HOME="$W/outside"; vr new --issue 7 --cwd "$X"; assert_eq "a cache outside it is used" "$W/outside/idd/verify" "$(dirname "$OUT")"
 export XDG_CACHE_HOME=""

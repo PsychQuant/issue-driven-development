@@ -641,11 +641,11 @@ pr_scenario gaps; serious_report "$PASS_LINE" "" gaps; run_stage; stop_case "a P
 pr_scenario nocodex; serious_report "**PASS** — 0 blocking, 0 in-scope fix, 1 follow-up" "Follow-up:x" codex; run_stage
 stop_case "a missing cross-model pass (r6 #8)" "degraded"
 # spec-example: idd-pr-hitl-modes / what the close stage does with the Round check line
-round_case() { pr_scenario "$1"; rm -f "$S/gh/comments.json"; ROUND_CHECK="$2" verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; run_stage; }   # #632, #537
-round_case round-covered "Round check: cross-model completed; severity 1 / 1 covered"; merged_case "the cross-model seat completed and the severities were compared"
-round_case round-failed "Round check: cross-model not completed (exit 1); severity 1 / 1 covered"; stop_case "6 / 6 reviewers, and the cross-model call failed" "degraded"
-round_case round-severity "Round check: cross-model completed; severity not checked (no FINDING line from codex)"; stop_case "the severities were not compared" "were not compared"
-round_case round-none ""; stop_case "no Round check line" "no readable 'Round check:' line"
+round_report() { rm -f "$S/gh/comments.json"; ROUND_CHECK="$1" verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; run_stage; }
+pr_scenario round-covered; round_report "Round check: cross-model completed; severity 1 / 1 covered"; merged_case "the cross-model seat completed and the severities were compared"
+pr_scenario round-failed; round_report "Round check: cross-model not completed (exit 1); severity 1 / 1 covered"; stop_case "6 / 6 reviewers, and the cross-model call failed" "degraded"
+pr_scenario round-severity; round_report "Round check: cross-model completed; severity not checked (no FINDING line from codex)"; stop_case "the severities were not compared" "were not compared"
+pr_scenario round-none; round_report ""; stop_case "no Round check line" "no readable 'Round check:' line"
 pr_scenario on-merge $'on:\n  pull_request:\n    types: [closed]\njobs:\n  r:\n    steps:\n      - run: npm publish\n'; run_stage
 stop_case "a release on PR close (r6 #6)" "publishes on push"
 pr_scenario nested $'on: push\njobs:\n  r:\n    steps:\n      - uses: ./.github/actions/up\n'; mkdir -p "$C/.github/actions/up" "$C/scripts"

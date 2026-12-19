@@ -180,7 +180,9 @@ def round_dir(path):
 # ── the engine ─────────────────────────────────────────────────────────────
 
 def git(cwd, *args):
-    return subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    # a GIT_DIR or GIT_WORK_TREE of the caller would answer for another repository than the one named here
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")}
+    return subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, stdin=subprocess.DEVNULL, env=env)
 
 
 def cmd_engine_copy(a):
