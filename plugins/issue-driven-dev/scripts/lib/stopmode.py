@@ -14,7 +14,8 @@ loop stops and whether the run merges"):
                        than the round before in each of the last two rounds (no merge)
   exhaustive-all       stop when Blocking and In-scope fix (LOW included) are 0; merge
   no mode              2 rounds unattended, 1 attended (a round is a verify attempt, one per HEAD
-                       the gate judged); merge only a clean round within the limit
+                       the gate judged); merge only a clean round within the limit; a run with --review
+                       or --in-chain also stops at a round with 0 Blocking (#654)
 
 The to-fix count is what the loop fixes: Blocking plus the In-scope fix findings above
 LOW. A run with --review or --in-chain fixes Blocking only and never merges, so its
@@ -110,17 +111,22 @@ def _no_mode(st):
     never_merges = bool(st.get("review") or st.get("in_chain"))
     extra = {"round": k, "limit": limit}
     if k == 0:   # no gate result recorded yet (verify r3 #3): nothing to decide on
-        return _answer("stop", False, "no verify round is recorded in the run state yet", None, rounds,
+        return _answer("stop", False, "no verify round is recorded in the run state yet", None, rounds, never_merges,
                        decided=False, **extra)
     if status == "clean":
         if k > limit:
             return _answer("stop", False, f"round {k} is clean, but a run without a stop mode allows {limit} "
-                           "verify round(s)", None, rounds, **extra)
-        return _answer("stop", not never_merges, f"round {k} is clean", None, rounds, **extra)
+                           "verify round(s)", None, rounds, never_merges, **extra)
+        return _answer("stop", not never_merges, f"round {k} is clean", None, rounds, never_merges, **extra)
+    cur = rounds[-1] if rounds else {}
+    if (never_merges and status == "not_clean" and _counted(cur) and cur["blocking"] == 0
+            and cur.get("report_id") == (st.get("last_gate") or {}).get("report_id")):   # #654
+        return _answer("stop", False, f"round {k} has no Blocking finding, and a run with --review or --in-chain fixes "
+                       "Blocking findings only", None, rounds, never_merges, **extra)
     if k >= limit:
         return _answer("stop", False, f"no stop mode: {limit} verify round(s) for an {interaction} run, and round {k} "
-                       f"is {status or 'not judged'}", None, rounds, **extra)
-    return _answer("fix", False, f"no stop mode: round {k} of {limit} is {status or 'not judged'}", None, rounds, **extra)
+                       f"is {status or 'not judged'}", None, rounds, never_merges, **extra)
+    return _answer("fix", False, f"no stop mode: round {k} of {limit} is {status or 'not judged'}", None, rounds, never_merges, **extra)
 
 
 def fix_key(st):

@@ -1203,6 +1203,18 @@ assert_eq "an unparseable latest gate does not merge" False "$(nx merge)"
 write_rounds early unattended yes "0,3,0"; next_run
 assert_eq "--review counts Blocking only: nothing to fix → stop" stop "$(nx decision)"
 assert_eq "--review never merges" False "$(nx merge)"
+# spec-example: idd-pr-hitl-modes / next for a run that never merges, without a stop mode
+write_rounds none unattended yes "0,17,6"; next_run   # #654
+assert_eq "--review, no stop mode, round 1 with 0 Blocking: stop" stop "$(nx decision)"
+assert_eq "--review, no stop mode, 0 Blocking: no merge" False "$(nx merge)"
+assert_grep "--review, no stop mode, 0 Blocking: the reason says what such a run fixes" "fixes Blocking findings only" "$(nx reason)"
+assert_eq "--review, no stop mode: to_fix counts Blocking only" 0 "$(round_to_fix)"
+assert_eq "--review, no stop mode, 0 Blocking: no fix answer is recorded" "None" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("fix_answers"))' "$C/.claude/.idd/state/idd-all-run-7.json")"
+write_rounds none unattended yes "2,3,0"; next_run
+assert_eq "--review, no stop mode, round 1 with 2 Blocking: fix" fix "$(nx decision)"
+assert_eq "--review, no stop mode, 2 Blocking and 3 in scope: to_fix is 2" 2 "$(round_to_fix)"
+write_rounds none unattended yes "0,0,0" unparseable; next_run
+assert_eq "--review, no stop mode, an unparseable round 1: rounds are left" fix "$(nx decision)"
 rm -f "$C/.claude/.idd/state/idd-all-run-7.json"; next_run
 assert_exit "next without a run state cannot decide" 3 "$RC"
 assert_eq "next without a run state answers stop" stop "$(nx decision)"

@@ -460,6 +460,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`close-stage.py next` no longer answers fix when a `--review` or `--in-chain` run has nothing to fix (#654).**
+  Such a run fixes Blocking findings only, but without a stop mode `next` looked at the round count alone and said
+  fix for a round with 0 Blocking. It now answers stop without a merge, and its `to_fix` counts Blocking only, as
+  the Phase 4 loop does. Change `idd-654-next-review-run`.
 - **A meeting in `/idd-all-chain` is no longer a verify FAIL (#384).** A meeting stops at `diagnosed` on purpose; the
   chain read that as a failure and dropped every issue queued under the same root. `scripts/run-route.sh` says what
   a run did, from its commits first and the trusted Diagnosis second; a meeting is listed with its next step, the

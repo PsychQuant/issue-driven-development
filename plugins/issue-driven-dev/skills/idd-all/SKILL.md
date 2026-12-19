@@ -1875,6 +1875,7 @@ while True:
         ROUND = nxt["round"]                 # keep the count, in case the run state is lost in a later round
     # <<< phase4-count
 
+    # (a --review / --in-chain run with 0 Blocking: next answers stop too, #654; the test also holds when next has no record)
     if gate.status == "clean" or (gate.status == "not_clean" and gate.blocking == 0 and not FIX_IN_SCOPE):
         if gate.status == "clean" and gate.low_in_scope > 0:
             # LOW / INFO / P3 In-scope fix rows do not hold the merge (decision of 2026-11-10). Do NOT change the
