@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A used-up Codex quota is known before a verify round is spent (#629).** `verify-round.py probe` makes one short
+  request first. An attended run asks; an unattended `/idd-all` says so at the start, goes on without that reviewer,
+  opens the pull request and never merges by itself; `--accept-no-cross-model` answers the question in advance. When the
+  probe cannot tell, the seat is dispatched as usual. Change `idd-629-probe-the-cross-model-seat`.
 - **A verify report shows whether the rounds go round in circles, and the next fix then writes the spec first (#782).**
   It lists what held each round, where, and whether the last fix brought it (read from git). When two rounds in a row
   were held by the fix before them, or three by one kind of defect in one file, `next` asks for a requirement with a
