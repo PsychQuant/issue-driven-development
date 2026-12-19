@@ -135,4 +135,32 @@ assert_output_grep "the reference's canonical shape calls the helper" 'scripts/l
 assert_output_grep "check-diagnosis-readiness takes the heading rule from the shared module" 'diagnosis.is_diagnosis' "$PLUGIN/scripts/check-diagnosis-readiness.sh"
 refute_output_grep "…and carries no pattern of its own" 'test("(?m)' "$PLUGIN/scripts/check-diagnosis-readiness.sh"
 
+# spec-example: actionability-gate / the close stage picks the comment the route picked
+echo "latest-diagnosis: the close stage picks the comment the route picked (#458, #444)"
+# The comments in the shape ghread.issue_comments gives (`assoc`), read by ghread.latest_diagnosis.
+stage() { local json="$1"; shift
+  OUT=$(printf '%s' "$json" | env PATH="$STUB:$PATH" "$@" python3 -c 'import json, sys
+sys.path.insert(0, sys.argv[1])
+import ghread
+cs = json.load(sys.stdin)
+for c in cs:
+    c["assoc"] = c.pop("author_association")
+print(ghread.latest_diagnosis(cs)); ghread.latest_diagnosis(cs)' "$PLUGIN/scripts/lib" 2>"$WORK/err"); RC=$?; }
+OLD='## Diagnosis\n\n### Complexity\nPlan'
+both() {   # what, comments JSON, text of the Diagnosis that both must print (empty: none), env…
+  local what="$1" json="$2" want="$3" a; shift 3
+  pick "$json" "$@"; a="$OUT"; stage "$json" "$@"
+  assert_exit "$what: the close stage reads it" 0 "$RC"
+  assert_eq "$what: route and close stage agree" "$a" "$OUT"
+  if [ -n "$want" ]; then assert_grep "$what: the expected one" "$want" "$OUT"; else assert_eq "$what: none" "" "$OUT"; fi
+}
+both "the operator's own Diagnosis on a repository they cannot write to" "[$(c OWNER boss "$OLD"),$(c NONE me "$D")]" Simple ME_LOGIN=me
+both "another account's Diagnosis" "[$(c OWNER boss "$OLD"),$(c NONE stranger "$D")]" Plan ME_LOGIN=me
+both "the login lookup fails" "[$(c NONE me "$D")]" "" ME_FAIL=1
+both "a later '## Diagnosis (Step 4) Decisions'" "[$(c OWNER me "$D"),$(c OWNER me '## Diagnosis (Step 4) Decisions\n\nx')]" Simple
+: > "$GH_LOG"; stage "[$(c NONE me "$D")]" ME_LOGIN=me
+assert_eq "the close stage asks for the login once per process" 1 "$(grep -c . "$GH_LOG")"
+: > "$GH_LOG"; stage "[$(c OWNER me "$D")]" ME_LOGIN=me
+assert_eq "…and not at all when every Diagnosis author can write" "" "$(cat "$GH_LOG")"
+
 print_summary

@@ -305,6 +305,8 @@ The latest Diagnosis SHALL be chosen among the Diagnosis comments whose author i
 
 `scripts/latest-diagnosis.py` SHALL take that login from `--operator`, else from `gh api user`. It SHALL ask `gh` at most once per run, and only when some Diagnosis comment is by an author of another association. When the lookup fails or returns nothing, such comments SHALL stay untrusted and the read SHALL still exit 0. An empty login SHALL match no comment.
 
+The close stage and rest mode SHALL choose the latest Diagnosis with the same rule (`scripts/lib/ghread.py` `latest_diagnosis`), so that the comment the route was taken on is the comment the close stage reads. They SHALL ask for the login at most once per process when it can be read, under the same condition, and a lookup that fails SHALL leave such comments untrusted.
+
 #### Scenario: the operator has no write access to the repository
 
 - **WHEN** the only Diagnosis comment has `author_association` `NONE` and its author's login is the login `gh api user` returns
@@ -327,24 +329,34 @@ The latest Diagnosis SHALL be chosen among the Diagnosis comments whose author i
 | `NONE` | `me` | empty | no |
 | `NONE` | missing | empty | no |
 
+##### Example: the close stage picks the comment the route picked
+
+| comments, oldest first | login of the account running | both read |
+| --- | --- | --- |
+| a Diagnosis (`Plan`) by an `OWNER`, then one (`Simple`) by `me` with association `NONE` | `me` | `Simple` |
+| the same, the second by `stranger` | `me` | `Plan` |
+| one Diagnosis by `me` with association `NONE` | the lookup fails | none |
+| a Diagnosis (`Simple`), then a comment headed `## Diagnosis (Step 4) Decisions` | not asked | `Simple` |
+
+
 <!-- @trace
-source: idd-444-operator-diagnosis
+source: idd-444-fix1
 updated: 2026-12-19
 code:
-  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
-  - plugins/issue-driven-dev/scripts/lib/ghread.py
-  - plugins/issue-driven-dev/scripts/latest-diagnosis.py
-  - plugins/issue-driven-dev/scripts/check-diagnosis-readiness.sh
-  - plugins/issue-driven-dev/skills/idd-list/SKILL.md
-  - plugins/issue-driven-dev/references/actionability-gate.md
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/references/project-tests.md
+  - plugins/issue-driven-dev/scripts/project-test.py
   - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-plan/SKILL.md
-  - plugins/issue-driven-dev/scripts/lib/diagnosis.py
-  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/ghread.py
+  - plugins/issue-driven-dev/references/worktree-isolation.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/scripts/idd-clone.py
 tests:
   - plugins/issue-driven-dev/scripts/tests/latest-diagnosis/test.sh
-  - plugins/issue-driven-dev/scripts/tests/actionability-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/project-test/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-clone/test.sh
 -->
 
 ---

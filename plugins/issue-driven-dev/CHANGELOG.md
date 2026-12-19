@@ -352,7 +352,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the gate answered `complexity-missing`. A Diagnosis now also counts when its author's login is the login of the
   account running the pipeline (`gh api user`, asked once and only when a Diagnosis comment is by an author who
   cannot write; `scripts/latest-diagnosis.py --operator` names it without the lookup). A lookup that fails leaves
-  such comments untrusted. Other accounts' comments are treated as before. The readers of the Implementation Plan
+  such comments untrusted. The close stage and rest mode choose by the same rule (`scripts/lib/ghread.py`), so they
+  read the comment the route was taken on. Other accounts' comments are treated as before. The readers of the Implementation Plan
   and of Implementation Complete keep their own author filter.
 
 - **A comment headed `## Diagnosis Decisions` is no longer read as the Diagnosis (#458).** Every reader of the
