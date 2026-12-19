@@ -30,13 +30,21 @@ printf '%s\n' "$*" >> "$GH_LOG"
 case "${1:-} ${2:-}" in
   "release view")
     case " $* " in
-      *" --json "*) [ -f "$GH_STATE/release" ] || exit 1; cat "$GH_STATE/assets" 2>/dev/null; exit 0 ;;
+      *" --json "*) [ "${GH_LIST_RC:-0}" = 0 ] || { echo "HTTP 502 (stub)" >&2; exit 1; }; [ -f "$GH_STATE/release" ] || exit 1; cat "$GH_STATE/assets" 2>/dev/null; exit 0 ;;
       *) [ -f "$GH_STATE/release" ] && exit 0; exit 1 ;;
     esac ;;
   "release create") [ "${GH_CREATE_RC:-0}" = 0 ] || { echo "HTTP 403 (stub)" >&2; exit 1; }; : > "$GH_STATE/release"; exit 0 ;;
   "release upload")
     [ "${GH_UPLOAD_RC:-0}" = 0 ] || { echo "HTTP 404 (stub)" >&2; exit 1; }
-    for a in "$@"; do case "$a" in /*) basename "$a" >> "$GH_STATE/assets" ;; esac; done; exit 0 ;;
+    for a in "$@"; do case "$a" in /*)
+      name=$(basename "$a")
+      # another run takes the name between the list and the upload, once
+      if [ -n "${GH_RACE:-}" ] && [ ! -f "$GH_STATE/raced" ]; then : > "$GH_STATE/raced"; printf '%s\n' "$name" >> "$GH_STATE/assets"; fi
+      if grep -qxF -- "$name" "$GH_STATE/assets" 2>/dev/null; then   # as gh: refused, unless --clobber replaces it
+        case " $* " in *" --clobber "*) printf '%s\n' "$name" >> "$GH_STATE/clobbered" ;;
+          *) echo "asset under the same name already exists: [$name]" >&2; exit 1 ;; esac
+      else printf '%s\n' "$name" >> "$GH_STATE/assets"; fi ;;
+    esac; done; exit 0 ;;
 esac
 case "${1:-}" in
   api)
@@ -68,7 +76,7 @@ N=0
 fresh() { # a new state directory and log
   N=$((N + 1)); export GH_STATE="$ROOT/state-$N" GH_LOG="$ROOT/state-$N/gh.log"
   mkdir -p "$GH_STATE"; : > "$GH_LOG"; printf 'original body\n\nsecond paragraph\n' > "$GH_STATE/body"
-  unset GH_CREATE_RC GH_UPLOAD_RC GH_PATCH_RC GH_PRIVATE
+  unset GH_CREATE_RC GH_UPLOAD_RC GH_PATCH_RC GH_PRIVATE GH_LIST_RC GH_RACE
   OUT="$GH_STATE/out"; ERR="$GH_STATE/err"
 }
 run() { python3 -I "$SCRIPT" "$@" > "$OUT" 2> "$ERR"; RC=$?; }
@@ -116,7 +124,8 @@ for lvl in "" bogus ENFORCE; do
   fresh; run --repo up/stream --issue 7 --scrub-level "$lvl" --file "$SRC/shot one.png"
   assert_exit "c: level [${lvl:-empty}]: exit 0" 0 "$RC"
   assert_eq   "c: level [${lvl:-empty}]: no release call" "0" "$(release_calls)"
-  assert_grep "c: level [${lvl:-empty}]: the file is listed in the body" "issue_7_shot_one.png" "$(patched_body)"
+  assert_grep "c: level [${lvl:-empty}]: the file is listed in the body" "issue_7_attachment_001.png" "$(patched_body)"
+  refute_grep "c: level [${lvl:-empty}]: ...without --desc its own name is not published" "shot_one" "$(patched_body)"
 done
 fresh; run --repo up/stream --issue 7 --file "$SRC/shot one.png"
 assert_exit "c: no --scrub-level at all: usage error" 2 "$RC"
@@ -133,6 +142,20 @@ done
 fresh; printf 'thanks @someone\n' > "$GH_STATE/body"
 run --repo up/stream --issue 7 --scrub-level enforce --file "$SRC/shot one.png"
 assert_exit "c: without the attestation gh-egress refuses the edit, and the step fails" 1 "$RC"
+
+# an address in the body that the person confirmed: passed on to gh-egress.sh, in either flag form
+A=@
+for form in "--email-attested=security${A}corp-mail.io" "--email-attested security${A}corp-mail.io"; do
+  fresh; printf 'report to security%scorp-mail.io\n' "$A" > "$GH_STATE/body"
+  # shellcheck disable=SC2086
+  run --repo up/stream --issue 7 --scrub-level enforce $form --file "$SRC/shot one.png"
+  assert_exit "c: [${form%%[= ]*}] a body with a confirmed address is edited: exit 0" 0 "$RC"
+  assert_grep "c: [${form%%[= ]*}] ...and gains the list" "issue_7_attachment_001.png" "$(patched_body)"
+done
+fresh; printf 'report to security%scorp-mail.io\n' "$A" > "$GH_STATE/body"
+run --repo up/stream --issue 7 --scrub-level enforce --file "$SRC/shot one.png"
+assert_exit "c: an address nobody confirmed: gh-egress refuses the edit, and the step fails" 1 "$RC"
+assert_grep "c: ...and its message names the address" "security${A}corp-mail.io" "$(cat "$ERR")"
 
 echo "── (h) the list could not be written: the step fails, loudly ──"
 fresh; export GH_PATCH_RC=1; run --repo up/stream --issue 7 --scrub-level enforce --file "$SRC/shot one.png"
@@ -161,6 +184,24 @@ run --repo o/r --issue 10 --scrub-level warn --file "$SRC/年會議程.pdf" --de
 assert_exit "e10 colliding names: exit 0" 0 "$RC"
 assert_eq   "e11 an existing asset is not overwritten, and the two uploads differ" "issue_10_report.pdf issue_10_report_001.pdf issue_10_report_002.pdf " "$(tr '\n' ' ' < "$GH_STATE/assets")"
 assert_grep "e12 stderr notes the changed name" "issue_10_report_001.pdf" "$(cat "$ERR")"
+
+# the list of assets cannot be read: not the same as "no asset". Nothing is uploaded.
+fresh; : > "$GH_STATE/release"; printf 'issue_10_report.pdf\n' > "$GH_STATE/assets"; export GH_LIST_RC=1
+run --repo o/r --issue 10 --scrub-level warn --file "$SRC/年會議程.pdf" --desc report
+assert_exit "e16 the assets could not be listed: exit 1" 1 "$RC"
+refute_grep "e17 ...nothing is uploaded" "release upload" "$(cat "$GH_LOG")"
+assert_grep "e18 ...stderr gives the reason gh gave" "HTTP 502" "$(cat "$ERR")"
+# the name is taken after the list was read: another name, and the other run's asset stays
+fresh; : > "$GH_STATE/release"; export GH_RACE=1
+run --repo o/r --issue 10 --scrub-level warn --file "$SRC/年會議程.pdf" --desc report
+assert_exit "e19 a name taken meanwhile: exit 0" 0 "$RC"
+assert_eq   "e20 ...uploaded under another name" "uploaded${TAB}issue_10_report_001.pdf" "$(cut -f1,2 "$OUT")"
+refute      "e21 ...and no asset is replaced" test -e "$GH_STATE/clobbered"
+refute_grep "e22 no upload asks gh to replace an asset" "--clobber" "$(cat "$GH_LOG")"
+
+# without --desc the name of the file on disk is not published, uploaded or not
+fresh; run --repo o/r --issue 10 --scrub-level warn --file "$SRC/shot one.png" --file "$SRC/年會議程.pdf"
+assert_eq   "e23 no --desc: a number instead of the file's own name" "issue_10_attachment_001.png issue_10_attachment_002.pdf " "$(tr '\n' ' ' < "$GH_STATE/assets")"
 
 # a file without an extension, and an extension that is not ASCII
 printf 'x\n' > "$SRC/noext"; printf 'x\n' > "$SRC/a.檔"

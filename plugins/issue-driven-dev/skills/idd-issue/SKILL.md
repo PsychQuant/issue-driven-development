@@ -1352,9 +1352,11 @@ fi
 
 ```bash
 # $SCRUB_LEVEL 是 Step 0.6 解析出來的值。變數不跨 Bash 呼叫：這裡是空的時候 script 當成 enforce（不上傳）。
+# $EMAIL_ATTESTED 是使用者確認過可以貼出的 email 地址（建 issue 時帶過 --email-attested 的那一份），沒有就不帶。
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/attach-upload.py" \
   --repo "$GITHUB_REPO" --issue "$NUMBER" --scrub-level "$SCRUB_LEVEL" \
   --release "${ATTACHMENTS_RELEASE:-attachments}" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"} \
+  ${EMAIL_ATTESTED:+--email-attested="$EMAIL_ATTESTED"} \
   --file "/tmp/idd-issue-attachments/issue_pending_AbC123.png" --desc "snq_timeline" \
   --file "/tmp/idd-issue-attachments/proposal.pdf" --desc "snq_example_113A272"
 ```

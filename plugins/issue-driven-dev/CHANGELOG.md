@@ -413,7 +413,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   level is `enforce`, empty or unknown): no release call; the issue body gains a list of each file's asset name,
   size and SHA-256 through `gh-egress.sh`, one stderr line says why and where the files are locally, and the step
   exits 0 (exit 1 only when that list could not be written). Write access (`warn`, `light`): as before, with the
-  ASCII asset names and the rename on a name collision of #286, now tested. The hard rule in Step 1 and the SHALL in
+  ASCII asset names and the rename on a name collision of #286, now tested; the files already there are
+  listed first, a list that cannot be read stops the step (exit 1), and nothing is uploaded with `--clobber`. A file
+  without `--desc` is named `attachment_<index>`, not after the file on disk, and `--email-attested` hands a confirmed
+  address on to `gh-egress.sh` (review of PR #829). The hard rule in Step 1 and the SHALL in
   `idd-issue-multi-finding-source` name this one exception. Not decided here, and unchanged: a repository the user
   can write to but does not own still gets the release. `skills/idd-issue/SKILL.md` is 1.4 KB smaller.
 
