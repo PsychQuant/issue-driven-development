@@ -319,6 +319,14 @@ tests:
 - **AND** a different holder's lock is preserved, with guidance to reuse the acquire `--id` (`--pid` is not an identity selector; what `--session-of` takes for the caller's own lock is in the requirement "A session recognizes its own lock whatever shell asks")
 - **AND** a failed removal returns exit 4 with a diagnostic rather than success
 
+##### Example: what release reports
+
+| the lock | `release --id A` | stderr | afterwards |
+| --- | --- | --- | --- |
+| held by `A` | exit 0 | `released` | gone |
+| held by `A`, asked with `--id B` | exit 0 | `held by A, not B` | there |
+| absent | exit 0 | `already free` | absent |
+| held by `A`, and it cannot be removed | exit 4 | `could not release` | there |
 
 <!-- @trace
 source: idd-842-standing-requirements

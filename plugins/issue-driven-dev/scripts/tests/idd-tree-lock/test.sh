@@ -145,6 +145,7 @@ refute "f12c local config exception survives" git -C "$R" check-ignore -q .claud
 require "f12d existing local excludes survive" git -C "$R" check-ignore -q example.local-only
 acq "$R" A "$$" >/dev/null 2>&1
 assert_eq "f12e shared exclude block is idempotent" 1 "$(grep -cxF '.claude/.idd/tree-lock' "$R/.git/info/exclude")"
+# spec-example: concurrent-session-tree-lock / what release reports
 # --pid does not select a release identity. The explicit acquire id must match.
 bash "$HELPER" release --repo "$R" --pid "$$" --id B > "$R/out" 2> "$R/err"
 require "f12f mismatched release reports preserved owner" grep -q 'held by A, not B' "$R/err"

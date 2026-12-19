@@ -175,6 +175,7 @@ The PR body SHALL NOT contain `Closes #N` / `Fixes #N` / `Resolves #N` trailers 
 - **AND** the body contains `Refs #44 #45 #50 #X`
 - **AND** the cluster overview table includes a `root_id` column showing #X belongs to root_id=44
 
+No executable check: Phase 3 and Phase 4 are blocks the model runs with state it carries between calls; the `run-route` suite runs the dispatch that fills that state, and no suite opens a cluster pull request.
 
 <!-- @trace
 source: idd-842-standing-requirements
