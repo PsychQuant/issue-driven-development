@@ -68,6 +68,8 @@ MATCHED=$(printf '%s' "$MATCHED" | jq --arg t "$ISSUE_CREATED" 'map(select(.crea
 - **為什麼沒有「其他前綴的 branch」**：多個 issue 的 branch 名（`codex/119-124-…`）只會被認出第一個號碼，範圍與成對也無法由名稱分辨；沒開 PR 的 branch 由 E6 兜底。
 - **已 merge 的殘留 branch** 用 `headRefOid` 判定（branch tip 等於某個 merged PR 的 head commit），不用 branch 名。squash merge 的 repo 裡，已結案 issue 的 branch 仍在，tip 也不是預設 branch 的祖先。
 - **verdict**：`blocked`（有非自家的 E1，或未被 reopen 免除的 E3）、`resume`、`unknown`（查詢失敗或列表達上限，**不是** `clear`）、`clear`。
+- **列表達上限的例外只有一個，不得類推到 open 的清單或其他查詢（#471）**：已合併的清單讀滿 100 筆時，逐張 issue 看讀到的最舊一筆 PR 的**建立時間**。它早於 issue 的建立時間，這次截斷就不影響那張 issue：verdict 照證據判定，`notes` 加一行說明，`truncated` 仍是 `true`。理由：清單依建立時間由新到舊排，沒讀到的 PR 都建立得更早；而在 issue 之前建立的 PR 本來就不回報（上面的時序檢查）。界線是建立時間，不是合併時間：建得早、issue 之後才合併的 PR 會排在清單後段，用合併時間當界線會漏看它。其他情況（最舊一筆與 issue 同時或更晚建立、清單不是由新到舊排、PR 沒有建立時間）照舊是 `unknown`。
+- 已知的邊界：「已 merge 的殘留 branch」只認得讀到的 100 筆 PR 的 head commit。更早建立的 PR 留下的 branch 若帶 `Refs #N` 的 commit，會以 E6 顯示（只顯示，不影響 verdict）。
 
 ## 為什麼不用 GraphQL 的 `CrossReferencedEvent`
 

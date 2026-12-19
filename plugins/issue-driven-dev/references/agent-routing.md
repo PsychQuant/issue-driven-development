@@ -85,6 +85,8 @@ User can accept or ignore. The routing recommendation is informational, not bind
 
 Runs after Step 5c (Routing decision based on findings) and before Auto-Update.
 
+In a clone made by `scripts/idd-clone.py` (#488, [`worktree-isolation.md`](worktree-isolation.md) § Standalone clone) neither this step nor the close step calls `idd-route`: each prints one line that begins `routing outcome not recorded: this run is in a standalone clone`. The blocks in the two skills are the ones to copy.
+
 ```bash
 if command -v idd-route &>/dev/null; then
   STATS="$REPO_PATH/.claude/.idd/routing-stats.jsonl"

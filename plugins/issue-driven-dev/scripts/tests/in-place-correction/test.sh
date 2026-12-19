@@ -231,6 +231,25 @@ for s in idd-verify idd-diagnose idd-reorganize; do
   assert_output_grep "$s writes the replacement to a fresh directory" ".cache/idd/writeback/XXXXXX" "$SKILLS/$s/SKILL.md"
 done
 
+# #379: idd-implement proposes corrections too (a root cause that turns out different from the Diagnosis), in its
+# Implementation Complete comment. It carries no fourth copy of the rules: it points at idd-verify Step 3.5.
+# spec-example: in-place-correction / which skills propose corrections and where the rules are
+IMPL_SK="$SKILLS/idd-implement/SKILL.md"
+awk '/^### Step 5\.2: Proposed Corrections/{f=1; print; next} f && /^### Step /{exit} f' "$IMPL_SK" > "$WORK/impl-pc.md"
+require "idd-implement has a Proposed Corrections step (#379)" test -s "$WORK/impl-pc.md"
+assert_output_grep "… the block goes into the Implementation Complete comment" "Implementation Complete" "$WORK/impl-pc.md"
+assert_output_grep "… it names the block's heading" "### Proposed Corrections" "$WORK/impl-pc.md"
+assert_output_grep "… it proposes /idd-edit --correct" "--correct" "$WORK/impl-pc.md"
+assert_output_grep "… it lists only, under unattended (只列不做)" "只列不做" "$WORK/impl-pc.md"
+assert_output_grep "… the rules are those of idd-verify Step 3.5, by reference" "../idd-verify/SKILL.md" "$WORK/impl-pc.md"
+assert_output_grep "… and it says so: no second copy" "不另寫一份" "$WORK/impl-pc.md"
+refute_output_grep "… so the copied rule text is not in idd-implement (the writeback directory)" ".cache/idd/writeback/XXXXXX" "$IMPL_SK"
+refute_output_grep "… nor the seven quote labels" "(verbatim)" "$IMPL_SK"
+refute_output_grep "idd-implement never calls the archive subcommand" "idd-edit-helper.py\" archive" "$IMPL_SK"
+assert_output_grep "idd-implement tracks the step" 'TaskCreate(name="propose_corrections"' "$IMPL_SK"
+assert_output_grep "the rules it points at exist under that heading in idd-verify" "### Step 3.5: Proposed Corrections" "$SKILLS/idd-verify/SKILL.md"
+refute_output_grep "idd-close has no Proposed Corrections step (decision on #379)" "### Proposed Corrections" "$SKILLS/idd-close/SKILL.md"
+
 # ── E. round 2 (verify #351 round 1) ──────────────────────────────────────
 echo "E. round 2"
 

@@ -119,7 +119,7 @@ idd-all 不取代 atomic skills,而是包它們。每個 phase 仍透過 `Skill(
 
 1. 對每個 `#N` 讀最新 Diagnosis 的 `### Conflict Class`（emit 契約見 `idd-diagnose`）。缺 / 無法 parse → 預設 `D_diagnose_first` 並 **surface**（印出來），不靜默、不預設成 parallel class。
 2. 按 conflict-class discipline 排序處理順序：`E_verified_close`（cheap verify+close）與 `D_diagnose_first`（先 read-only diagnose、再 re-bucket）優先；`B_resource_serialize` / `C_shared_module_coord` 觸碰**同一具名資源**者相鄰序列化、不交錯；`A_parallel_safe` 之間順序不拘。同檔的 issue 視為一組（不拆開）。
-3. 逐一（sequential）跑 `/idd-all #N`。`A_parallel_safe` issue **可選**用 `scripts/idd-worktree.sh create <N>` 隔離工作樹，讓你**事後**能把這些 branch 手動並行推進；serialize-class 不隔離也安全（反正 sequential）。#480 起，spec preflight 在 linked worktree 裡對每一張 issue 都停下（Spectra 在那裡會寫進主工作樹），所以在 #488（改用獨立 clone 隔離）之前不要用這個選項。
+3. 逐一（sequential）跑 `/idd-all #N`。`A_parallel_safe` issue **可選**用 `scripts/idd-worktree.sh create <N>` 隔離工作樹，讓你**事後**能把這些 branch 手動並行推進；serialize-class 不隔離也安全（反正 sequential）。#480 起，spec preflight 在 linked worktree 裡對每一張 issue 都停下（Spectra 在那裡會寫進主工作樹），所以不要用這個選項；要隔離就改用 `python3 scripts/idd-clone.py create <N> --repo-root <dir>` 建的獨立 clone（#488）。
 4. 每張的終點與單張相同（#392）：verify 乾淨就 merge 並 close；停在 guardrail 的留在 verified；meeting 停在 diagnosed 或 planning。**PR mode** 的每一張結束後（不論有沒有 merge），先 `git -C "$CWD" checkout -q <default> && git -C "$CWD" pull --ff-only -q` 回到並更新預設 branch，再開始下一張，任一步失敗就停止整批並回報是哪一張、哪一步。**direct-commit** 的 batch 不切換 branch：每一張都留在使用者開始時的 branch（Phase 0.5 的契約）。
 
 不想自己列號碼時用下一節的 rest mode：它同樣依序跑，由程式挑選與排序。
@@ -1121,16 +1121,12 @@ Skill(skill="issue-driven-dev:idd-diagnose", args="#$N --cwd $CWD")
 # 0. issue 號進 REST path 前先驗型
 case "$N" in ''|*[!0-9]*) echo "FATAL: non-numeric issue number: $N" >&2; exit 1 ;; esac
 
-# 1. 最新 Diagnosis comment —— 只信任 OWNER / MEMBER / COLLABORATOR 寫的（public repo 任何帳號都能留言）；必須分頁。`gh issue view --json comments` 只回最舊的 100 則，
-#    issue 一長，最新的 diagnosis 正好是被丟掉的那一則（#295 同族；`--paginate --jq` 每頁一個 array，`jq -s add` 收攏）。
-#    抓取與折疊分開捕捉（折疊 `jq -s | python3` 仍是同一條管線）：管線裡 `gh` 失敗時 `jq -s` 收到空輸入照樣回 `[]`，失敗的抓取會被讀成「沒有 diagnosis」；第 2 頁以後才失敗則會拿不完整的 comment 判定。
-PAGES=$(gh api "repos/$GITHUB_REPO/issues/$N/comments" --paginate --jq '[.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") | {body}]') \
+# 1. 最新 Diagnosis comment —— 哪一則算、誰寫的才算，由 scripts/latest-diagnosis.py 判定（標題恰為 `## Diagnosis`；作者有寫入權，或就是執行這次流程的帳號；#458、#444）。
+#    必須分頁：`gh issue view --json comments` 只回最舊的 100 則，issue 一長，最新的 diagnosis 正好是被丟掉的那一則（#295 同族）。
+#    抓取與判定分開捕捉：接成一條管線時 `gh` 失敗會被讀成「沒有 diagnosis」；第 2 頁以後才失敗則會拿不完整的 comment 判定。
+PAGES=$(gh api "repos/$GITHUB_REPO/issues/$N/comments" --paginate --jq '[.[] | {body, author_association, login: .user.login}]') \
     || { echo "FATAL: gate #$N: comment fetch failed — gate not evaluated" >&2; exit 1; }
-LATEST_DIAGNOSIS=$(jq -s 'add // []' <<<"$PAGES" | python3 -c '
-import json, sys, re
-cs = json.load(sys.stdin)
-ds = [c for c in cs if re.search(r"(?m)^## Diagnosis", c["body"])]   # line-anchored，引述/inline 不算（v2.68.0+ #59）
-print(ds[-1]["body"] if ds else "")') \
+LATEST_DIAGNOSIS=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" <<<"$PAGES") \
     || { echo "FATAL: gate #$N: comment fold failed — gate not evaluated" >&2; exit 1; }
 
 # 2. 另外兩個訊號：labels，與 body 的 ### Blocking（經 helper 讀；idd-update 的 `- (none)` placeholder 算空）
@@ -1219,10 +1215,10 @@ fi
 # 非 meeting 的 run 不因 shell 狀態遺失而中止（r4 #3／#8）。訊息分開寫，看得出是遺失而不是暫時性失敗（r6 #14、PR #398 review）
 [ -n "${GITHUB_REPO:-}" ] || { echo "⚠ meeting unwind: GITHUB_REPO is empty (shell state lost) — cannot read the Diagnosis type of #$N; branch left as is. If #$N is a meeting issue, re-run the repo resolution and then the unwind, or commit .claude/.idd/attachments/issue-$N on the idd/$N-* branch and return to the default branch by hand"; exit 0; }
 # 查詢失敗時不知道 type：branch 原樣保留本來就是非 meeting run 該有的結果，所以只警告、不中止（r5 #14）
-UW_PAGES=$(gh api "repos/$GITHUB_REPO/issues/$N/comments" --paginate --jq '[.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") | .body | select(split("\n") | any(startswith("## Diagnosis")))]') \
+UW_PAGES=$(gh api "repos/$GITHUB_REPO/issues/$N/comments" --paginate --jq '[.[] | {body, author_association, login: .user.login}]') \
   || { echo "⚠ meeting unwind: could not read the Diagnosis type of #$N (comment fetch failed) — branch left as is; if #$N is a meeting issue, commit .claude/.idd/attachments/issue-$N on the idd/$N-* branch and return to the default branch by hand"; exit 0; }
 # jq 讀不了 comment 清單時與 fetch 失敗同樣處理；helper 拿到一個參數恆 exit 0（r6 #12）
-UW_LATEST=$(jq -s -r 'add // [] | last // ""' <<<"$UW_PAGES") \
+UW_LATEST=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" <<<"$UW_PAGES") \
   || { echo "⚠ meeting unwind: the comment list of #$N is not readable — branch left as is; if #$N is a meeting issue, commit .claude/.idd/attachments/issue-$N on the idd/$N-* branch and return to the default branch by hand"; exit 0; }
 UW_TYPE=$(idd_diagnosis_type "$UW_LATEST")
 [ "$UW_TYPE" = meeting ] || { echo "→ #$N: the trusted Diagnosis says '$UW_TYPE', not meeting — no unwind"; exit 0; }
@@ -1275,6 +1271,8 @@ REST=$(git -C "$CWD" status --porcelain)
 >
 > PR path（只有雲端的 `(PR, attended)` 會走到，#416）時 args 再加 `--pr --pr-by-caller`，`/idd-plan` Step 6 原樣轉給 idd-implement：PR 只由 Phase 5 開。
 
+> **`/idd-plan` 或 `idd-implement` 沒做完就回來（#500）**：以下是封閉列舉，只有這兩種，不得依性質相似類推。(1) `/idd-plan` 回報 Aborted（人在 plan mode 拒絕）：這次 run 到此為止，不進 idd-implement、Phase 4、Phase 5；報告寫 plan 被中止，並附 `/idd-plan` 貼的說明留言。(2) `idd-implement` 印 `→ spec step 3: stop:`（開著的 change 沒有核准過的 plan 點名它，或清單讀不到）：run 停下，不 apply、不進 Phase 4。unattended 時那一行要的 `/idd-plan` 沒有人在場能核准，所以報告把這一張列為「需要人」並照抄那一行；rest mode 記在那一張，接著做下一張。
+>
 > **Plan tier under (direct-commit, attended)**: 路由到 **`/idd-plan`**,由它 `EnterPlanMode` 呈現 plan 給 user,user `ExitPlanMode` approve 後由 `/idd-plan` 自己 chain 到 `/idd-implement`。這是 attended mode 的設計目的之一。
 >
 > **修正紀錄（#292）**：本表過去把 Plan tier 直送 `idd-implement`,並宣稱該 skill 的 `EnterPlanMode` 閘門會「自然 fire」。**那個閘門不在 `idd-implement` 裡** —— 它住在 `/idd-plan`（見該 skill Step 4 `enter_plan_mode_for_approval`）。`idd-implement` 收到 Plan tier 時做的是**印一句警告**並用 AskUserQuestion 問要不要繼續（見其 SKILL.md 的 Complexity 表）。而 `grep "idd-plan" idd-all/SKILL.md` 在修正前**沒有任何命中** —— `/idd-plan` 從 `/idd-all` 根本到不了。結果是 Plan tier 的 approval checkpoint 在 orchestrated 路徑上整個消失,而三處文件都宣稱它在。
@@ -1348,6 +1346,20 @@ Skill(skill="issue-driven-dev:idd-implement", args="$IMPL_ARGS")
 - direct-commit mode → idd-implement 看到 `--no-pr` flag → 不再開 branch,直接在當前 branch commit
 
 **PR creation timing**: PR mode 下帶 `--pr-by-caller`(#416),idd-implement 跳過 Step 5.5(不 push、不開 PR),PR 只由 Phase 5 在 verify 與 `pr-check` 之後開。以前的說法是「Step 5.5 先查有沒有 open PR,有就 skip,所以自然相容」,但那時 idd-all 還沒開 PR,Step 5.5 會在 verify 與 `pr-check` 之前就 push 並開出一個。direct-commit mode 下 idd-implement 收到 `--no-pr` 不會嘗試開 PR,Phase 5 也直接 skip。
+
+#### 接回實際工作的目錄與 branch（#488）
+
+`idd-implement` 的最後一行（經 `/idd-plan` 也一樣）是 `→ worked in: <目錄> (branch <名稱>)`。另一個 session 持有 tree lock 時，那是獨立的 clone，不是傳進去的 `$CWD`。Phase 4 之前跑這一段；**之後每一步**（verify、CI、push、PR、merge、close、清理）的 `$CWD` 與 `$BRANCH` 用它印的 `cwd` 與 `branch`：
+
+```bash
+WORKED_IN=""   # the directory of the line "→ worked in:"; left empty, the block stops
+[ -d "$WORKED_IN" ] || { echo "STOP: set WORKED_IN to the directory of the line '→ worked in:' that idd-implement printed, and run this again — verify not started" >&2; exit 1; }
+HANDED=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" handover --cwd "$CWD" --issue "$N" --to "$WORKED_IN") || { echo "Stopped: the commits of #$N are in $WORKED_IN and this run cannot go on there (reason above) — no verify, no push, no merge" >&2; exit 1; }
+CWD=$(jq -r .cwd <<<"$HANDED"); BRANCH=$(jq -r .branch <<<"$HANDED")
+echo "→ from here on: $HANDED"
+```
+
+非 0：停在這裡，Phase 6 報告寫明 commit 在哪個目錄與印出的原因。`left_on` 不是 null 時，報告寫主資料夾還停在那個 branch，不去動它（別的 session 正在用）。
 
 ### Phase 3b: SDD Path — discuss → propose → apply (mode-aware chain)
 
@@ -1426,8 +1438,8 @@ ISSUE_BODY=$(jq -r '.body // ""' <<<"$ISSUE_JSON" | head -50)
 # （不得改用 `--json comments` —— 那只回最舊 100 則）。
 DIAGNOSIS="${LATEST_DIAGNOSIS:-}"
 [ -n "$DIAGNOSIS" ] || DIAGNOSIS=$(gh api "repos/$GITHUB_REPO/issues/$N/comments" --paginate \
-    --jq '[.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") | {body}]' \
-    | jq -s 'add // []' | python3 -c 'import json,sys,re; cs=json.load(sys.stdin); ds=[c for c in cs if re.search(r"(?m)^## Diagnosis", c["body"])]; print(ds[-1]["body"] if ds else "")')
+    --jq '[.[] | {body, author_association, login: .user.login}]' \
+    | python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py")
 ```
 
 #### Step 3b.2: Discuss
@@ -1651,9 +1663,9 @@ case "$N" in ''|*[!0-9]*) echo "FATAL: Phase 4: issue number is not numeric: $N 
 P4_TYPE=unknown
 if [ -z "${GITHUB_REPO:-}" ]; then
   echo "⚠ Phase 4: GITHUB_REPO is empty (shell state lost) — cannot re-read the Diagnosis type of #$N; continuing into verify on the route Phase 2 chose"
-elif ! P4_PAGES=$(gh api "repos/$GITHUB_REPO/issues/$N/comments" --paginate --jq '[.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") | .body | select(split("\n") | any(startswith("## Diagnosis")))]'); then
+elif ! P4_PAGES=$(gh api "repos/$GITHUB_REPO/issues/$N/comments" --paginate --jq '[.[] | {body, author_association, login: .user.login}]'); then
   echo "⚠ Phase 4: comment fetch failed — cannot re-read the Diagnosis type of #$N; continuing into verify on the route Phase 2 chose"
-elif ! P4_LATEST=$(jq -s -r 'add // [] | last // ""' <<<"$P4_PAGES"); then
+elif ! P4_LATEST=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" <<<"$P4_PAGES"); then
   echo "⚠ Phase 4: the comment list of #$N is not readable — cannot re-read the Diagnosis type; continuing into verify on the route Phase 2 chose"
 else
   P4_TYPE=$(idd_diagnosis_type "$P4_LATEST")
@@ -1972,10 +1984,10 @@ elif [ "$PATH_AXIS" = "PR" ]; then
   . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionability.sh" || { echo "FATAL: Phase 5: actionability helper missing — not pushing" >&2; keep; exit 1; }
   # 遺失的 shell 狀態不是暫時性的 fetch 失敗，分開講（r6 #14）；push 之前讀不到 type 一律 fail-closed（r2）
   [ -n "${GITHUB_REPO:-}" ] || { echo "FATAL: Phase 5: GITHUB_REPO is empty (shell state lost) — not pushing" >&2; keep; exit 1; }
-  P5_PAGES=$(gh api "repos/$GITHUB_REPO/issues/$N/comments" --paginate --jq '[.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") | .body | select(split("\n") | any(startswith("## Diagnosis")))]') \
+  P5_PAGES=$(gh api "repos/$GITHUB_REPO/issues/$N/comments" --paginate --jq '[.[] | {body, author_association, login: .user.login}]') \
     || { echo "FATAL: Phase 5: comment fetch failed — not pushing" >&2; keep; exit 1; }
   # 錯誤處理掛在會失敗的 jq 那一步；helper 拿到一個參數恆 exit 0（r6 #12）
-  P5_LATEST=$(jq -s -r 'add // [] | last // ""' <<<"$P5_PAGES") || { echo "FATAL: Phase 5: the comment list is not readable — not pushing" >&2; keep; exit 1; }
+  P5_LATEST=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" <<<"$P5_PAGES") || { echo "FATAL: Phase 5: the comment list is not readable — not pushing" >&2; keep; exit 1; }
   P5_TYPE=$(idd_diagnosis_type "$P5_LATEST")
   # meeting run 不會到這裡（Phase 2 → Phase 6）；到這裡才讀到 meeting = Phase 2 之後 type 被改了：fail-closed（r5 #11）
   if [ "$P5_TYPE" = meeting ]; then echo "FATAL: Phase 5: the latest trusted Diagnosis of #$N now records meeting, but Phase 2 routed this run as code work — not pushing, no PR; any commits this run made stay on $BRANCH (check git log). Re-run /idd-diagnose #$N, then decide by hand (r5 #11)" >&2; keep; exit 1; fi
@@ -2497,8 +2509,8 @@ elif [ -z "$RN" ]; then
     ACTION_ITEMS+=$'\n'"- the issue number of this run was lost (shell state) — if it was a meeting issue, it stopped at diagnosed; check it by hand"
   fi
 elif [ -n "${GITHUB_REPO:-}" ] && . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionability.sh" \
-     && MT_PAGES=$(gh api "repos/$GITHUB_REPO/issues/$RN/comments" --paginate --jq '[.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") | .body | select(split("\n") | any(startswith("## Diagnosis")))]') \
-     && MT_LATEST=$(jq -s -r 'add // [] | last // ""' <<<"$MT_PAGES"); then
+     && MT_PAGES=$(gh api "repos/$GITHUB_REPO/issues/$RN/comments" --paginate --jq '[.[] | {body, author_association, login: .user.login}]') \
+     && MT_LATEST=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" <<<"$MT_PAGES"); then
   if [ "$(idd_diagnosis_type "$MT_LATEST")" = meeting ]; then
     if printf '%s\n' "${EXISTING_WORK_ITEMS:-}" | grep -qE "^- #${RN}: (existing PR #[0-9]+ declares it — not started|already merged in PR #[0-9]+)"; then
       :   # Step 0.5.1 stopped it before diagnose; its own line above says why

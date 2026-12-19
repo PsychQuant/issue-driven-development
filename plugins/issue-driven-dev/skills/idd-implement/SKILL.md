@@ -6,7 +6,7 @@ description: |
   支援 cluster-PR mode（v2.34.0+）：多個 #N 共用 1 feature branch + 1 PR（如 `#34 #36 #38 --pr`），每個 commit 用 `Refs #N` 紀律標示。
   Use when: diagnosis 確認後、開始寫 code 時。
   防止的失敗：scope creep — 改 #42 順手重構了三個不相關的檔案。
-argument-hint: "#issue [#issue ...] [--pr | --no-pr] [--existing-work-checked] [--pr-by-caller] [--cwd /path/to/clone] [--with-skill <skill>] [--extra '<requirement>'] e.g. '#42 --with-skill perspective-writer --extra ''要 500–800 字''' or '#34 #36 #38 --pr' (cluster-PR mode) or '#43 --pr --cwd /path/to/other/repo' (cross-repo)"
+argument-hint: "#issue [#issue ...] [--pr | --no-pr] [--existing-work-checked] [--pr-by-caller] [--cwd /path/to/clone] [--spec-change <name>] [--with-skill <skill>] [--extra '<requirement>'] e.g. '#42 --with-skill perspective-writer --extra ''要 500–800 字''' or '#34 #36 #38 --pr' (cluster-PR mode) or '#43 --pr --cwd /path/to/other/repo' (cross-repo)"
 allowed-tools:
   - Bash(gh:*)
   - Bash(git:*)
@@ -83,6 +83,7 @@ TaskCreate(name="draft_implementation_plan", description="依 Strategy 起草 Im
 TaskCreate(name="bootstrap_strategy_tasklist", description="Step 2.5: Simple complexity → 為每個 - [ ] bullet 建 TaskCreate; SDD → 跳過(spectra-apply 管)")
 TaskCreate(name="execute_tdd_loop", description="Step 3: pre-flight superpowers（check-plugin-presence.sh 三參數，缺席 fail-fast）→ 對每個 strategy item invoke superpowers:test-driven-development 完成 TDD 執行 → commit (#NNN) → TaskUpdate completed（#209 delegation）")
 TaskCreate(name="scope_guard", description="實作中發現不相關問題 → 開新 issue,不混入本 #NNN")
+TaskCreate(name="propose_corrections", description="Step 5.2 (#379): 實作證明 Diagnosis 的根因或已發表的敘述有錯 → Implementation Complete 加 ### Proposed Corrections（規則照 idd-verify Step 3.5；unattended 只列不做）；沒有就標 completed")
 TaskCreate(name="spec_closeout", description="Step 4.5 (#480): 有 change 時照 references/spec-wrapper.md 第 5 步收尾：spectra-verify → spectra archive → 確認落在工作樹 → spec-change.py scrub-authors → commit → spec-change.py links / archived")
 TaskCreate(name="sync_checklist_and_summary", description="Step 5: 把最終 checklist 狀態寫回 Implementation Complete comment")
 TaskCreate(name="open_pr_if_pr_path", description="Phase 5.5: PR path 才執行 — git push + gh pr create with Refs #NNN body")
@@ -114,16 +115,12 @@ TaskCreate(name="sister_bug_sweep", description="Step 5.7: review session log + 
 # 0. issue 號進 REST path 前先驗型
 case "$NUMBER" in ''|*[!0-9]*) echo "FATAL: non-numeric issue number: $NUMBER" >&2; exit 1 ;; esac
 
-# 1. 最新 Diagnosis comment —— 只信任 OWNER / MEMBER / COLLABORATOR 寫的（public repo 任何帳號都能留言）；必須分頁。`gh issue view --json comments` 只回最舊的 100 則，
-#    issue 一長，最新的 diagnosis 正好是被丟掉的那一則（#295 同族；`--paginate --jq` 每頁一個 array，`jq -s add` 收攏）。
-#    抓取與折疊分開捕捉（折疊 `jq -s | python3` 仍是同一條管線）：管線裡 `gh` 失敗時 `jq -s` 收到空輸入照樣回 `[]`，失敗的抓取會被讀成「沒有 diagnosis」；第 2 頁以後才失敗則會拿不完整的 comment 判定。
-PAGES=$(gh api "repos/$GITHUB_REPO/issues/$NUMBER/comments" --paginate --jq '[.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") | {body}]') \
+# 1. 最新 Diagnosis comment —— 哪一則算、誰寫的才算，由 scripts/latest-diagnosis.py 判定（標題恰為 `## Diagnosis`；作者有寫入權，或就是執行這次流程的帳號；#458、#444）。
+#    必須分頁：`gh issue view --json comments` 只回最舊的 100 則，issue 一長，最新的 diagnosis 正好是被丟掉的那一則（#295 同族）。
+#    抓取與判定分開捕捉：接成一條管線時 `gh` 失敗會被讀成「沒有 diagnosis」；第 2 頁以後才失敗則會拿不完整的 comment 判定。
+PAGES=$(gh api "repos/$GITHUB_REPO/issues/$NUMBER/comments" --paginate --jq '[.[] | {body, author_association, login: .user.login}]') \
     || { echo "FATAL: gate #$NUMBER: comment fetch failed — gate not evaluated" >&2; exit 1; }
-LATEST_DIAGNOSIS=$(jq -s 'add // []' <<<"$PAGES" | python3 -c '
-import json, sys, re
-cs = json.load(sys.stdin)
-ds = [c for c in cs if re.search(r"(?m)^## Diagnosis", c["body"])]   # line-anchored，引述/inline 不算（v2.68.0+ #59）
-print(ds[-1]["body"] if ds else "")') \
+LATEST_DIAGNOSIS=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" <<<"$PAGES") \
     || { echo "FATAL: gate #$NUMBER: comment fold failed — gate not evaluated" >&2; exit 1; }
 
 # 2. 另外兩個訊號：labels，與 body 的 ### Blocking（經 helper 讀；idd-update 的 `- (none)` placeholder 算空）
@@ -176,7 +173,7 @@ esac
 
 ### Step 0.4: Tree-lock acquire / asymmetric escalation（v2.85.0+, #183）
 
-**在 Step 0.5 path resolution 之前**，先嘗試取得 shared working-tree lock。這把 line 210 的 advisory「prefer a worktree」變成 **normative 機制**：第一個 session 免費持有 main tree（direct-commit 零稅），後到的 session 偵測到 live holder 就**自己** escalate 進 worktree —— 沒有 session 需要預測未來或事後搬 tree（converged Option D，#183 discuss 2026-06-03）。
+**在 Step 0.5 path resolution 之前**，先嘗試取得 shared working-tree lock：第一個 session 免費持有 main tree（direct-commit 零稅），後到的 session 偵測到 live holder 就**自己**移進一個獨立的 clone（#488）。沒有 session 需要預測未來或事後搬 tree（converged Option D，#183 discuss 2026-06-03）。
 
 ```bash
 # Identity for the lock: a PERSISTENT process pid. $PPID = the harness shell,
@@ -190,15 +187,17 @@ bash "$TREE_LOCK" acquire --repo "$CWD" --pid "$PPID" --id "${IDD_SESSION_ID:-tr
 LOCK_RC=$?
 case "$LOCK_RC" in
   0) echo "→ tree lock acquired — solo on shared tree ($CWD), zero worktree tax" ;;
-  3) # Another LIVE session holds the tree. Self-escalate into an isolated
-     #    worktree — do NOT wait for the holder (idle != done; isolate now).
-     echo "→ tree held by a live session → escalating to an isolated worktree"
-     WT=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/idd-worktree.sh" create "$NUMBER" --repo-root "$CWD" 2>/dev/null | tail -1)
+  3) # Another LIVE session holds the tree. Self-escalate into a standalone clone
+     #    (#488; not a linked worktree: Spectra there writes into the main tree) —
+     #    do NOT wait for the holder (idle != done; isolate now). The helper's own
+     #    lines (what it made, the `ci:` line) stay visible on stderr.
+     echo "→ tree held by a live session → escalating to a standalone clone"
+     WT=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" create "$NUMBER" --repo-root "$CWD" | tail -1)
      if [ -n "$WT" ] && [ -d "$WT" ]; then
-       CWD="$WT"   # all later git -C "$CWD" plumbing now routes to the worktree
-       echo "→ working in $CWD (own worktree + branch; merge back at close)"
+       CWD="$WT"   # all later git -C "$CWD" plumbing now routes to the clone
+       echo "→ working in $CWD (a clone of its own, on origin's default branch; its commits reach the main folder through origin)"
      else
-       echo "⚠ worktree escalation failed — proceeding on shared tree (collision risk; review carefully)"
+       echo "⚠ clone escalation failed — proceeding on shared tree (collision risk; review carefully)"
      fi
      ;;
   4) # Lock infra unwritable → FAIL OPEN. The lock is a convenience; the
@@ -210,13 +209,13 @@ esac
 
 > **Asymmetric, never predictive**：first-comer 持 tree（exit 0），later-comer 偵測 live holder（exit 3）自己隔離。Lock 只回答「此 tree 還有別的 live session 嗎？」用 PID liveness 判定，**永不**問「holder 做完了嗎？」（這次 ai_martech incident 的 watcher 證明 process-quiet ≠ session-done）。Stale lock（dead holder）由 helper 在 acquire 時自動 reclaim。
 >
-> **Fail-open 紀律（exit 4 / 其他）**：lock infra 壞掉**不擋工作** —— 留在 main tree + 印 visible warning 繼續。Lock 是便利層，正確性的兜底是 #184 merge-completeness gate（escalated session branch+merge，orphan 由 #184 抓）。
+> **Fail-open 紀律（exit 4 / 其他）**：lock infra 壞掉**不擋工作** —— 留在 main tree + 印 visible warning 繼續。Lock 是便利層，正確性的兜底是 #184 merge-completeness gate。
 >
 > **Release**：lock 在 `idd-close` 釋放（見該 skill）；session 異常結束留下的 stale lock 由下一個 starter 的 acquire 自動 reclaim。
 
 完整契約見 [`references/worktree-isolation.md`](../../references/worktree-isolation.md) § Tree-lock。
 
-> **要寫規格的 issue 不能在 linked worktree 裡做（#480）**：Spectra 在 linked worktree 裡會把檔案寫進主工作樹。上面 exit 3 改用 worktree 之後，Step 0.6 的 preflight 會回 `linked-worktree` 並停下；這時等主工作樹空出來，或改在獨立 clone 裡跑。preflight 在決定要不要寫規格之前就跑，所以之後會宣告 `no behaviour change` 的 issue 在 linked worktree 裡一樣停下（#488 會改用獨立 clone）。
+> **在 clone 裡（#488）**：之後每一步都在 `$CWD` 做，Spectra 的指令先 `cd "$CWD"` 再下（它沒有目錄選項）。clone 從 origin 的預設 branch 開始，主資料夾還沒 push 的 commit 不在裡面。helper 印的 `ci:` 那一行說明本機 CI 設定有沒有帶過去。clone 的內容、`ci` 的條件與結束碼見 [`references/worktree-isolation.md`](../../references/worktree-isolation.md) § Standalone clone。
 
 ### Step 0.5: Resolve PR vs Direct-commit Path
 
@@ -359,11 +358,11 @@ No branch operations. Whatever branch the user is on, commits land there.
 2. `ready` → 決定這張 issue 留下什麼（契約第 2 步）：會改變行為就寫規格（change 名稱 `idd-<N>-<slug>`）；不會，而且屬於契約列的四種之一，就宣告 `**Spec**: no behaviour change`。
 3. 把決定寫進 Step 2 的 Implementation Plan 留言（一行 `**Spec plan**: change <名稱>`、`**Spec plan**: no behaviour change (<a|b|c|d>)` 或 `**Spec plan**: third-party clone`），之後的步驟從那一行讀，不靠 shell 變數。
 
-**在 Step 2 貼任何留言或 propose 之前**，跑契約第 3 步開頭那段（`spec-change.py" plan`）：這張 issue 有開著的 `idd-<N>-` change 時，只有最新的 Implementation Plan 寫著 `**Spec plan**: change <同名>` 才沿用它（不再 propose）；`proposed`、沒有 plan 點名它、或最新的 plan 點名別的 change → 停下，告訴人要繼續就重跑 `/idd-plan`（它把 Implementation Plan 再呈現給人核准，核准後 plan 行寫上這個 change）；清單讀不到 → 停下，先修好再跑。順序不能反過來：Step 2 自己貼的 plan 會成為「最新的 plan」，蓋掉還沒核准的那一則。
+**在 Step 2 貼任何留言或 propose 之前**，跑契約第 3 步開頭那段（`spec-change.py" plan`）：這張 issue 有開著的 `idd-<N>-` change 時，只有最新的 Implementation Plan 寫著 `**Spec plan**: change <同名>` 才沿用它（不再 propose）；`proposed`、沒有 plan 點名它、或最新的 plan 點名別的 change → 停下，告訴人要繼續就重跑 `/idd-plan`（它把 Implementation Plan 再呈現給人核准，核准後 plan 行寫上這個 change）；清單讀不到 → 停下，先修好再跑。在這裡停下時（#500）：Step 0.5 剛建、還沒有 commit 的 branch，切回原 branch 後 `git -C "$CWD" branch -d` 刪掉（有 commit 就留著、回報名稱）；Step 0.4 的 lock 用 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/idd-tree-lock.sh" release --repo "$CWD" --id <acquire 時的 id>` 釋放。順序不能反過來：Step 2 自己貼的 plan 會成為「最新的 plan」，蓋掉還沒核准的那一則。
 
 Diagnosis 的 Complexity 是 Plan、這張 issue 沒有開著的 change、而且是有人直接呼叫 `/idd-implement`（不是從 `idd-plan` 或 `idd-all` 來）：attended 先用 AskUserQuestion 問要不要改走 `/idd-plan`，選 abort 就停，不 propose；unattended 照契約的輕量形式往下。這個問題要在 propose 之前問（verify 第 4 輪：放在 Step 2.5 時，propose 已經做完了）。
 
-verify 之後回來做修正時（這張 issue 已經有封存了的 change），修正若新增或修改 requirement，照契約第 7 步另建 `idd-<N>-fix<k>`；只是補測試時不建 change。宣告 `no behaviour change` 被 verify 否決時，照契約第 7 步建這張 issue 的第一個 change。
+verify 之後回來做修正時（這張 issue 已經有封存了的 change），修正若新增或修改 requirement，照契約第 7 步另建 `idd-<N>-fix<k>`；只是補測試時不建 change。宣告 `no behaviour change` 被 verify 否決時，照契約第 7 步建這張 issue 的第一個 change。Blocking 屬於輸入處理類（解析器、產生器、文字轉換、序列化）時，回 verify 之前還要通過契約第 7 步的隨機測試（#642）。
 
 ### Step 1: 讀取 Issue + Diagnosis
 
@@ -433,10 +432,17 @@ idd-implement 是 **orchestration**（issue tracking、plan、checklist、body s
 > **要寫規格時（Step 0.6 決定 `change`，#480）**：plan 行要在 propose 之前就在 issue 上，中途斷掉的 run 重跑時，契約第 3 步才找得到點名這個 change 的 plan。誰貼 plan、要不要 propose，只有下面三種：
 >
 > - 本 skill 自己貼 plan、change 不存在 → 先貼下面的 Implementation Plan（含剛好一行 `**Spec plan**: change <名稱>`），再 `Skill(skill="spectra-propose", args="<change 名稱>：<需求>。輕量形式：不做 discuss、不寫 design。…")`，args 的寫法照契約第 3 步（寫得出檢查的 requirement 有 Example、測試帶標記；寫不出的不寫 Example，只寫一行 `No executable check:` 加理由；無人值守時附上那一段 UNATTENDED MODE）。
-> - 從 `idd-plan` 來（args 帶 `--spec-change <名稱>`，核准過的 plan 已寫著 `**Spec plan**: change <名稱>`）→ 不另貼 plan，用這個名稱以輕量形式 propose（args 同上一項）。
+> - issue 上已有核准過的 plan（從 `idd-plan` 來或之後直接呼叫；下面那段印 `"approved_plan": true`，#500）→ 不另貼 plan，照它的 plan 行做：`change <名稱>` 就用這個名稱以輕量形式 propose（args 同上一項），`no-behaviour-change`、`third-party-clone` 不 propose。args 的 `--spec-change <名稱>` 設成 `SPEC_CHANGE`；那段的結束碼不是 0（含不同名的 `mismatch`）就停下，不貼、不 propose。
 > - change 已經開著（上次 propose 之後中斷，且最新的 plan 寫著同名的 `change`）→ 不再 propose，直接用它。
 >
+> ```bash
+> C_JSON=$(mktemp); gh api "repos/$GITHUB_REPO/issues/$NUMBER/comments" --paginate > "$C_JSON" \
+>   && python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" plan --comments "$C_JSON" ${SPEC_CHANGE:+--spec-change "$SPEC_CHANGE"}; echo "→ plan lookup: exit $?"; rm -f "$C_JSON"
+> ```
+>
 > 三種都一樣：在任何 commit 之前，照契約第 3 步跑 `spec-change.py scrub-authors --cwd "$CWD"`，拿掉 Spectra 寫進 change metadata 的作者 email（#611）。
+>
+> 讀 tasks 之前先跑 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" tasks --cwd "$CWD" --change <名稱>`（#658）：`spectra-propose` 結束時會 park 這個 change，`tasks.md` 不在工作樹，這個指令先 unpark 再讀。印 `"status": "ok"` 才用它的 `tasks` 改寫清單或貼 Spec tasks；其他結果就停下回報，不改也不貼留言。`unparked` 是 `true` 時再跑一次 `scrub-authors`。
 >
 > propose 之後（或沿用開著的 change 時），change 的 tasks 寫到哪裡，看最新那則 plan 的標題，只有下面兩種；最新那則 plan 就是 `spec-change.py plan` 讀的那一則，也就是有寫入權的帳號（`OWNER`、`MEMBER`、`COLLABORATOR`）貼的、以 `## Implementation Plan` 開頭的留言裡最新的一則，其他帳號貼的不算。`idd-plan` 與本 skill 用同一個帳號貼留言，分不出哪一則是本 skill 自己貼的，所以看標題（#499）：
 >
@@ -494,16 +500,12 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $NUMBER --repo $GITHUB
 # 0. issue 號進 REST path 前先驗型
 case "$NUMBER" in ''|*[!0-9]*) echo "FATAL: non-numeric issue number: $NUMBER" >&2; exit 1 ;; esac
 
-# 1. 最新 Diagnosis comment —— 只信任 OWNER / MEMBER / COLLABORATOR 寫的（public repo 任何帳號都能留言）；必須分頁。`gh issue view --json comments` 只回最舊的 100 則，
-#    issue 一長，最新的 diagnosis 正好是被丟掉的那一則（#295 同族；`--paginate --jq` 每頁一個 array，`jq -s add` 收攏）。
-#    抓取與折疊分開捕捉（折疊 `jq -s | python3` 仍是同一條管線）：管線裡 `gh` 失敗時 `jq -s` 收到空輸入照樣回 `[]`，失敗的抓取會被讀成「沒有 diagnosis」；第 2 頁以後才失敗則會拿不完整的 comment 判定。
-PAGES=$(gh api "repos/$GITHUB_REPO/issues/$NUMBER/comments" --paginate --jq '[.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") | {body}]') \
+# 1. 最新 Diagnosis comment —— 哪一則算、誰寫的才算，由 scripts/latest-diagnosis.py 判定（標題恰為 `## Diagnosis`；作者有寫入權，或就是執行這次流程的帳號；#458、#444）。
+#    必須分頁：`gh issue view --json comments` 只回最舊的 100 則，issue 一長，最新的 diagnosis 正好是被丟掉的那一則（#295 同族）。
+#    抓取與判定分開捕捉：接成一條管線時 `gh` 失敗會被讀成「沒有 diagnosis」；第 2 頁以後才失敗則會拿不完整的 comment 判定。
+PAGES=$(gh api "repos/$GITHUB_REPO/issues/$NUMBER/comments" --paginate --jq '[.[] | {body, author_association, login: .user.login}]') \
     || { echo "FATAL: gate #$NUMBER: comment fetch failed — gate not evaluated" >&2; exit 1; }
-LATEST_DIAGNOSIS=$(jq -s 'add // []' <<<"$PAGES" | python3 -c '
-import json, sys, re
-cs = json.load(sys.stdin)
-ds = [c for c in cs if re.search(r"(?m)^## Diagnosis", c["body"])]   # line-anchored，引述/inline 不算（v2.68.0+ #59）
-print(ds[-1]["body"] if ds else "")') \
+LATEST_DIAGNOSIS=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" <<<"$PAGES") \
     || { echo "FATAL: gate #$NUMBER: comment fold failed — gate not evaluated" >&2; exit 1; }
 
 # 2. 另外兩個訊號：labels，與 body 的 ### Blocking（經 helper 讀；idd-update 的 `- (none)` placeholder 算空）
@@ -543,7 +545,7 @@ Routing **先看 `$VEXIT`**（gate 判定），`0` 才依 `$TIER` 決定行為�
 |-----------|------|
 | `TYPE=meeting` · `VEXIT=0` | 🛑 **停止實作（meeting）** — 印出「#N 是 type=meeting：meeting 不走 implement（meeting-issue-type 規格）。下一步：`/idd-plan #N` 寫 Meeting Plan（選填），或 `/idd-close #N`（沒有 plan 時 close gate 退回 Diagnosis 的 Phase C）」。這**不是**資料錯誤，Diagnosis 不必修；不建 branch、不 commit。機器行印 `TYPE=meeting` 但 `VEXIT=1`（被擱置或被擋）時照下面對應的列停止，並加一行「meeting 不走 implement」——那些列本來就不給 lifecycle 命令（#383 verify r1）。沒有受信任 Diagnosis 的 issue 印的是 `TYPE=none`，認不出是不是 meeting，照 `complexity-missing` 那列處理；不要另外從 label 或本文判斷 type（#383 verify r5） |
 | `0` · `0` · `Simple` | ✅ 本 step 啟動 TaskList 追蹤每個 checklist item |
-| `0` · `0` · `Plan`（原值可能是 `Plan via Layer V`）| ✅ 同 Simple — TaskList 啟動。**注意**：使用者通常透過 `/idd-plan #NNN` 呼叫進來，approval gate 已在 idd-plan 處理完，本 skill 直接走 TDD loop。若使用者直接呼叫 `/idd-implement` 而 Complexity=Plan，「要不要改走 `/idd-plan #NNN`」已在 Step 0.6、propose 之前問過（#480；選 continue 才會走到這裡），這裡不再問。`Plan via Layer V` 同樣行為(routing 一致),只是 verdict 標記提示這是 Layer V 觸發 |
+| `0` · `0` · `Plan`（原值可能是 `Plan via Layer V`）| ✅ 同 Simple — TaskList 啟動。**注意**：使用者通常透過 `/idd-plan #NNN` 呼叫進來，approval gate 已在 idd-plan 處理完，本 skill 直接走 TDD loop。若使用者直接呼叫 `/idd-implement` 而 Complexity=Plan，「要不要改走 `/idd-plan #NNN`」在 attended、直接呼叫、沒有開著的 change 時已在 Step 0.6、propose 之前問過；unattended 或由 `idd-all` 呼叫時不問（#480；選 continue 才會走到這裡），這裡不再問。`Plan via Layer V` 同樣行為(routing 一致),只是 verdict 標記提示這是 Layer V 觸發 |
 | `0` · `0` · `Spectra` | ⏭ 跳過本 step（由 `spectra-apply` 管 `openspec/changes/<name>/tasks.md`）；`idd-all` Step 3b.0 把 third-party clone 轉來時沒有 apply，照 Simple 建 TaskList |
 | `0` · `0` · `SDD-warranted` (legacy alias) | ⏭ 跳過本 step — 視同 `Spectra` 處理（v2.36.0+ backward compat）|
 | `VEXIT=1` · `$REASONS` 含 `complexity-deferral-marker`（如 `Simple when triggered`）或 `parking-lot-label` | 🛑 **停止實作（parked）** — 印出 `$REASONS` 與原文（`$COMPLEXITY_ERR` 的 `deferral-marker: <原值>`，或 label 名）。這是**合法的延期狀態，不是資料錯誤**；要動它，先由人移除 label 或重新 diagnose。**禁止**截斷成 tier 前綴、**禁止**降級成 `Simple` / `Plan` 或任何其他 tier、**禁止**沿用舊的「不確定就當 Simple」預設 |
@@ -606,6 +608,8 @@ Routing **先看 `$VEXIT`**（gate 判定），`0` 才依 `$TIER` 決定行為�
    ```
 
 3. **TaskUpdate → `completed`**（確認該項真的做完了才打勾）
+
+**跑專案測試的指令（#467）**：專案沒有自己的測試指令時，全套件用 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/project-test.py" plan --cwd "$CWD" --interaction <attended|unattended>` 印的 `shell`（pytest 與 `swift test` 預設平行）。exit 5 問使用者一次、exit 3 用專案自己的指令、exit 4 停下；平行下有失敗先照 [`references/project-tests.md`](../../references/project-tests.md) 序列重跑再判定。`report` 那一行寫進 Step 5 的 `**Tests**`。
 
 **鐵律**：
 
@@ -696,6 +700,8 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $NUMBER --repo $GITHUB
 
 **Spec**: {change <名稱>[, <名稱>…] | no behaviour change | third-party clone}
 
+**Tests**: {`project-test.py plan` 的 `report`：parallel（幾個 worker）或 serial（原因）；平行下失敗、序列通過的測試照 `classify` 的 `report` 列出 | 專案自己的指令 | 沒有跑測試（原因）}
+
 ### Checklist (synced from {TaskList | tasks.md})
 - [x] {plan item 1} → commit {hash}
 - [x] {plan item 2} → commit {hash}
@@ -745,6 +751,12 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $NUMBER --repo $GITHUB
 EOF
 )"
 ```
+
+### Step 5.2: Proposed Corrections（#379）
+
+**觸發**：實作時發現的根因與 Diagnosis 不符，或 issue 正文、某則 comment **已發表**的敘述被實作證明是錯的。沒有這類項目就不加。
+
+在 Implementation Complete 留言末尾加 `### Proposed Corrections` 表，一項一列。表的欄位、每一格怎麼寫、目標不是你自己寫的內容時改提什麼、attended 逐項詢問後才以 `/idd-edit … --correct` 執行、**unattended 只列不做**、本 skill 永不自己 PATCH 目標：全部照 [`idd-verify` Step 3.5](../idd-verify/SKILL.md) 的規則，這裡不另寫一份。
 
 ### Step 5.5: Open PR (PR path only, idempotent)
 
@@ -884,7 +896,13 @@ Implementation comment 完成後，自動執行 `idd-update` 更新 issue body �
 
 ## Next Step
 
-實作完成後，進入 `verify`：
+輸出的最後一行寫明實際工作的目錄與 branch（#488）：Step 0.4 可能已經把工作換到獨立的 clone，呼叫這個 skill 的流程要靠這一行知道。做完或中途停下都印：
+
+```bash
+echo "→ worked in: $CWD (branch $(git -C "$CWD" branch --show-current))"
+```
+
+實作完成後，進入 `verify`（在 clone 裡做的，帶 `--cwd <上面那個目錄>`）：
 
 ```
 /issue-driven-dev:idd-verify #NNN

@@ -177,6 +177,58 @@ OUT=$(run 9)
 assert_eq "open list at its limit → truncated" "True" "$(field "$OUT" "d['truncated']")"
 assert_eq "…and an issue without evidence is unknown, not clear" "unknown" "$(verdict "$OUT" 9)"
 
+# ── 7b. the merged list at its limit, with the issue's creation time as the lower bound (#471) ─────────────────
+# spec-example: idd-existing-work-lookup / the merged list at its limit is bounded by the issue's creation time
+# The merged list is read newest-created first. E3 never reports a PR created before the issue, so when the
+# oldest PR read was created before the issue, no unread merged PR could have been reported for it.
+merged_page() { # newest-created first: <count of PRs created after the issue> then PRs created before it, 100 in all
+  local after="$1" i
+  for i in $(seq 1 100); do
+    if [ "$i" -le "$after" ]; then pr merged "$((3000 - i))" "m/$i" "mo$i" "2026-10-05T10:00:$(printf '%02d' $((59 - i % 60)))Z" $NEWER "nothing here"
+    else pr merged "$((3000 - i))" "m/$i" "mo$i" $OLDER $NEWER "nothing here"; fi
+  done; }
+reset_fx; issue 9 OPEN $ISSUE_T; merged_page 0
+OUT=$(run 9)
+assert_eq "#471: merged list at its limit, oldest PR read created before the issue → clear" "clear" "$(verdict "$OUT" 9)"
+assert_eq "#471: … the result still says the list was cut" "True" "$(field "$OUT" "d['truncated']")"
+assert_eq "#471: … and carries no limit error" "[]" "$(field "$OUT" "[e for e in d['errors'] if 'limit' in e]")"
+assert_grep "#471: … a note says why the cut does not matter for this issue" "created before #9" "$(field "$OUT" "d.get('notes')")"
+# the PRs were created before the issue and merged after it: the bound is the creation time, not the merge time
+reset_fx; issue 9 OPEN $ISSUE_T; merged_page 3
+pr_line=$(jq -c --arg b "Refs #9" 'select(.number == 2999) | .body = $b' "$FX/pr_merged.jsonl")
+{ printf '%s\n' "$pr_line"; jq -c 'select(.number != 2999)' "$FX/pr_merged.jsonl"; } > "$FX/pr_merged.new" && mv "$FX/pr_merged.new" "$FX/pr_merged.jsonl"
+OUT=$(run 9)
+assert_eq "#471: covered issue with a declaring merged PR is judged on the evidence → blocked" "blocked" "$(verdict "$OUT" 9)"
+assert_eq "#471: … E3" "['E3']" "$(kinds "$OUT" 9)"
+reset_fx; issue 9 OPEN $ISSUE_T
+for i in $(seq 1 100); do pr merged "$((3000 - i))" "m/$i" "mo$i" $NEWER $NEWER "nothing here"; done
+OUT=$(run 9)
+assert_eq "#471: every PR read was created after the issue → unknown, as before" "unknown" "$(verdict "$OUT" 9)"
+assert_grep "#471: … with the same reason" "merged PR list reached its limit (100); older merged PRs were not checked" "$(field "$OUT" "d['issues']['9']['reason']")"
+assert_grep "#471: … and the same error" "merged PR list reached its limit (100)" "$(field "$OUT" "d['errors']")"
+# one PR created exactly when the issue was: it could be reported, so an unread one of the same second could too
+reset_fx; issue 9 OPEN $ISSUE_T
+for i in $(seq 1 99); do pr merged "$((3000 - i))" "m/$i" "mo$i" $NEWER $NEWER "nothing here"; done
+pr merged 2000 "m/100" "mo100" $ISSUE_T $NEWER "nothing here"
+assert_eq "#471: oldest PR read created at the issue's own second → unknown" "unknown" "$(verdict "$(run 9)" 9)"
+# the order is not the one the bound needs (an older-created PR before a newer one): no exemption
+reset_fx; issue 9 OPEN $ISSUE_T
+pr merged 2999 "m/0" "mo0" $OLDER $NEWER "nothing here"
+for i in $(seq 1 99); do pr merged "$((2999 - i))" "m/$i" "mo$i" $NEWER $NEWER "nothing here"; done
+OUT=$(run 9)
+assert_eq "#471: a list that is not newest-created first → unknown" "unknown" "$(verdict "$OUT" 9)"
+assert_grep "#471: … and says the order was not the expected one" "not ordered newest-created first" "$(field "$OUT" "d['errors']")"
+# two issues in one call: the older one is not covered, the newer one is
+reset_fx; issue 8 OPEN 2026-08-01T00:00:00Z; issue 9 OPEN $ISSUE_T; merged_page 0
+OUT=$(run 8 9)
+assert_eq "#471: in one call, the issue older than every PR read → unknown" "unknown" "$(verdict "$OUT" 8)"
+assert_eq "#471: … and the issue newer than the oldest PR read → clear" "clear" "$(verdict "$OUT" 9)"
+assert_grep "#471: … the top-level errors name the cut, for the issue it matters to" "merged PR list reached its limit (100)" "$(field "$OUT" "d['errors']")"
+# the open list keeps its limit as it was
+reset_fx; issue 9 OPEN $ISSUE_T
+for i in $(seq 1 100); do pr open "$((1000 + i))" "x/$i" "o$i" $OLDER "" "nothing here"; done
+assert_eq "#471: the open list at its limit is still unknown, whatever the creation times" "unknown" "$(verdict "$(run 9)" 9)"
+
 # ── 8. one fetch for the whole call ─────────────────────────────────────────
 reset_fx; issue 1 OPEN $ISSUE_T; issue 2 OPEN $ISSUE_T; issue 3 OPEN $ISSUE_T
 run 1 2 3 >/dev/null

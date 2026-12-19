@@ -146,12 +146,12 @@ Case A 落地時會用的 harness primitive：**`Agent(isolation:"worktree")`** 
 
 ## Tree-lock: asymmetric escalation（v2.85.0+, #183）
 
-上面的 worktree primitive 在 v1 是 **advisory**——「prefer a worktree」靠人記得手動跑 helper。**Tree-lock 把它變成 normative 機制**：`idd-implement` Step 0.4 在 path resolution 之前先跑 `scripts/idd-tree-lock.sh acquire`，由 lock 狀態**自動**決定要不要 escalate 進 worktree。這是 #183 discuss（2026-06-03）收斂的 **Option D — lock-based asymmetric escalation**。
+上面的 worktree primitive 在 v1 是 **advisory**——「prefer a worktree」靠人記得手動跑 helper。**Tree-lock 把它變成 normative 機制**：`idd-implement` Step 0.4 在 path resolution 之前先跑 `scripts/idd-tree-lock.sh acquire`，由 lock 狀態**自動**決定要不要 escalate 進獨立的 clone（#488 之前是 linked worktree）。這是 #183 discuss（2026-06-03）收斂的 **Option D — lock-based asymmetric escalation**。
 
 | acquire 結果 | 行為 |
 |--------------|------|
 | **exit 0**（first-come / solo） | 留在 shared main tree、direct-commit、**零 worktree 稅**、慣例不變 |
-| **exit 3**（另一 live session 持鎖） | **自己** escalate：`idd-worktree.sh create <N>`，在自己的 worktree+branch 工作，close 時 merge 回去（solo fast-forward 看起來像 direct-commit；真分歧 → real merge） |
+| **exit 3**（另一 live session 持鎖） | **自己** escalate：`python3 scripts/idd-clone.py create <N> --repo-root <dir>`，在獨立的 clone（`.claude/worktrees/clone-<N>/`）裡工作，見下方 § Standalone clone（#488）。helper 失敗時印它的原因與一行警告，留在 shared tree |
 | **exit 4 / 其他**（lock infra 壞） | **fail-open**：留在 main tree + visible warning，**永不**擋工作 |
 
 **Lock 契約**（`scripts/idd-tree-lock.sh`）：
@@ -164,9 +164,49 @@ Case A 落地時會用的 harness primitive：**`Agent(isolation:"worktree")`** 
 - **idle ≠ done 被繞過**：later session **不等** holder 結束——它立刻隔離。Lock 只回答「此 tree 還有別的 live session 嗎」，由 liveness 回收，從不由「做完了嗎」回收（這次 ai_martech incident 的 watcher 證明 process-quiet ≠ session-done）。
 - **Release**：`idd-close` Step 6.8 釋放（holder-scoped + idempotent）；必須沿用 acquire 的 `--id`，`--pid` 不會選擇 holder。stderr 回報已釋放、原本就空或不同 holder 而保留；刪除失敗回 exit 4。session 異常結束留下的 stale lock 由下一個 `acquire` 自動 reclaim。
 
-**與 #184 的關係**：escalated session 會 branch+merge，放大了 orphan-commit 風險（branch 沒完整 merge 回 main）。所以 tree-lock 與 **#184 merge-completeness gate** 是配套——lock 防 FM-1（並行碰撞），#184 gate 防 FM-2（orphan）。fail-open 之所以安全，正因 #184 是正確性兜底。
+**與 #184 的關係**：escalated session 在自己的 clone 裡 commit，放大了 orphan-commit 風險（commit 沒有經由 origin 完整回到 main）。所以 tree-lock 與 **#184 merge-completeness gate** 是配套——lock 防 FM-1（並行碰撞），#184 gate 防 FM-2（orphan）。fail-open 之所以安全，正因 #184 是正確性兜底。
 
 **fixtures**：`scripts/tests/idd-tree-lock/test.sh`（acquire-race-one-winner / dead-PID-reclaim / live-PID-held / fail-open / holder-scoped-release）。
+
+### Standalone clone（#488）
+
+後到的 session 不用 linked worktree：Spectra 在 linked worktree 裡會把檔案寫進主工作樹，spec preflight 在那裡一律回 `linked-worktree` 並停下，要寫規格的 issue 就做不了。`idd-implement` Step 0.4 改呼叫 `scripts/idd-clone.py`，建法與 rest mode 替每張 issue 建資料夾的方式相同（`git clone --reference-if-able <主資料夾> --dissociate` origin 的 URL）。上面 v1 的 `idd-worktree.sh` 仍是人手動開 worktree 的工具，Step 0.4 不再呼叫它。
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" create <N> --repo-root <dir>   # stdout 最後一行是 clone 的路徑
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" in-clone --cwd <dir>           # 0：在這種 clone 裡（印主資料夾）；1：不是
+```
+
+clone 的位置與內容：
+
+- 位置是主資料夾的 `.claude/worktrees/clone-<N>/`（`<dir>` 是 linked worktree 時，取它的主工作樹）。它有自己的 `.git` 目錄，`git worktree list` 不會列出它。
+- 它在 origin 的預設 branch 上，內容是 origin 現在有的。主資料夾還沒 push 的 commit 不在裡面；clone 裡的 commit 也只會經由 origin（push、PR）回到主資料夾。
+- `user.name`、`user.email` 沿用主資料夾的值。clone 自己的 exclude 檔加上 `.claude/.idd/state/`、`.claude/worktrees/`、`.claude/.idd/tree-lock*`、`.claude/.idd/local.json`。
+- git 目錄裡有一個 mark（`idd-clone-mark`），記 issue 號與主資料夾；`in-clone` 讀的就是它。
+- 同一張 issue 再呼叫一次會沿用同一個資料夾，裡面的東西不動。
+
+**Spectra 的指令一律先 `cd "$CWD"` 再下。** Spectra CLI 沒有目錄選項，讀寫的是 shell 所在的 repo；`spec-change.py` 的子指令吃 `--cwd`，Spectra 不吃。在 clone 以外的目錄下 `spectra new change`、`spectra list`、`spectra archive`，狀態會寫進另一個 repo。
+
+**本機 CI 設定**。CI 閘門只讀 repo 自己未追蹤的 `.claude/.idd/local.json`，新的 clone 沒有這個檔。`create` 把主資料夾那一份的 `ci` 欄位複製過去（只有 `ci`，其他欄位不帶），條件是下面四項都成立。這是封閉列舉，不得依性質相似類推；任何一項不成立就不複製，閘門在 clone 裡照舊回 not-configured。
+
+1. 主資料夾的 `.claude`、`.claude/.idd`、`.claude/.idd/local.json` 都不是 symlink、屬於執行的使用者、group 與 others 不可寫。
+2. `local.json` 是一般檔案而且 git 沒有追蹤它；兩個資料夾裡沒有 `.git`，也不是 submodule。
+3. 檔案讀得成 JSON 物件，`ci` 是物件。
+4. clone 裡的 `.claude`、`.claude/.idd` 是一般資料夾或不存在，`local.json` 沒有被追蹤、也還不存在。
+
+helper 在 stderr 印一行說明結果，開頭只有四種：`ci: copied`、`ci: none`（主資料夾沒有這個檔，或檔裡沒有 `ci`）、`ci: not copied`（附原因）、`ci: kept`（沿用的 clone 已經有檔）。
+
+**`routing-stats.jsonl` 在這種 clone 裡不寫。** `idd-verify` Step 5d 與 `idd-close` Step 4.5 先問 `in-clone`；是的話不呼叫 `idd-route`，印一行 `routing outcome not recorded: this run is in a standalone clone`，verify 報告也寫這一句。這個檔在有些 repo 是被追蹤的，寫進 clone 會弄髒受審的工作樹，不 commit 又會跟著 clone 消失。rest mode 的資料夾沒有這個 mark，照舊（#584）。
+
+**呼叫 `idd-implement` 的流程怎麼跟過去。** `idd-implement` 的最後一行印 `→ worked in: <目錄> (branch <名稱>)`。`/idd-all` 在 Phase 4 之前把那個目錄交給 `close-stage.py handover --cwd <原目錄> --issue <N> --to <目錄>`，之後每一步都在印出的 `cwd` 與 `branch` 上做。目錄沒變就什麼都不動；是這張 issue 的 clone，就把 run-state（時間、旗標、`run_id` 不變，`branch` 改成 clone 所在的 branch）與 unattended 標記搬過去。下列情況以 4 結束、什麼都不動（封閉列舉，不得依性質相似類推）：目錄不是從這個主資料夾替這張 issue 建的 clone；rest run 的 issue；chain 裡的 run；direct-commit 的 run 而 clone 不在原本那個 branch 上，或 PR 的 run 而 clone 不在 `idd/<N>-…` 上；原目錄的 branch 有 commit 既不在 origin 的預設 branch 上、clone 裡也沒有；clone 裡有更早一次 run 留下、可能記著 merge 的結果。
+
+訊息裡的 origin URL 不含帳號與密碼（`ghread.py` 的 `no_userinfo`）。
+
+**結束碼**（封閉列舉）：`0` 完成；`2` 用法錯誤；`3` git 做不到（不在工作樹裡、沒有 origin、clone 失敗）；`4` 那個位置已經有不是這支 helper 替這張 issue 建的東西，或 `.claude`、`.claude/worktrees` 是 symlink。`3` 與 `4` 不會在那個位置留下新東西。
+
+**clone 不會自動刪除。** `idd-close` 的 worktree GC 只處理 `idd-<N>/`。clone 裡可能有還沒 push 的 commit，確認都推上去之後再手動刪掉資料夾。
+
+**fixtures**：`scripts/tests/idd-clone/test.sh`。
 
 ## See Also
 
@@ -177,4 +217,4 @@ Case A 落地時會用的 harness primitive：**`Agent(isolation:"worktree")`** 
 
 ## PR-path branch acquisition（#169 統一註記）
 
-`references/pr-flow.md` 的 concurrent-session isolation snippet 與 `idd-implement` Step 0.4 tree-lock escalation **都**以本檔的 `idd-worktree.sh` 為唯一 worktree 入口（`.claude/worktrees/idd-<N>/`）。舊 ad-hoc location（`.git/idd-worktrees/`）對既存 worktree 繼續有效（git 獨立追蹤、`git worktree list` 可枚舉），新建一律走 helper — 不再有第二套公約。
+`references/pr-flow.md` 的 concurrent-session isolation snippet 以本檔的 `idd-worktree.sh` 為唯一 worktree 入口（`idd-implement` Step 0.4 的 tree-lock escalation 自 #488 起改建獨立 clone，見 § Standalone clone）（`.claude/worktrees/idd-<N>/`）。舊 ad-hoc location（`.git/idd-worktrees/`）對既存 worktree 繼續有效（git 獨立追蹤、`git worktree list` 可枚舉），新建一律走 helper — 不再有第二套公約。

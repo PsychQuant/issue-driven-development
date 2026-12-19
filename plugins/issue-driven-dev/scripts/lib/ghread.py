@@ -17,6 +17,7 @@ import subprocess
 import time
 
 import cloudsession
+import diagnosis
 import rendered
 
 TEST = os.environ.get("IDD_CLOSE_STAGE_TEST") == "1"
@@ -29,7 +30,6 @@ CI_GATE = [os.environ["IDD_CI_GATE"]] if (TEST and os.environ.get("IDD_CI_GATE")
 CI_GATE_RESULTS = {0: "pass", 1: "fail", 2: "timeout", 3: "not-configured", 4: "error", 10: "remote"}
 WRITE_ROLES = {"admin", "maintain", "write"}
 TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
-DIAGNOSIS_RE = re.compile(r"(?m)^[ ]{0,3}## Diagnosis")   # the selector idd-all Phase 2 routes on (r5 #11)
 FULL_JSON = "application/vnd.github.full+json"
 
 
@@ -201,10 +201,24 @@ def first_line(body):
     return (body or "").lstrip("\ufeff \t\r\n").split("\n", 1)[0]
 
 
+_OPERATOR = []
+
+
+def operator_login():
+    """The account running this session, for the trust rule of a Diagnosis: asked once when it can be read; "" when it
+    cannot, which leaves the comment untrusted (the rule of scripts/latest-diagnosis.py)."""
+    if not _OPERATOR:
+        try:
+            _OPERATOR.append(session_login())
+        except Stop:
+            return ""
+    return _OPERATOR[0]
+
+
 def latest_diagnosis(comments):
-    """The comment idd-all Phase 2 routed on: the newest trusted comment with a `## Diagnosis` line."""
-    diag = [c.get("body") or "" for c in comments if c.get("assoc") in TRUSTED and DIAGNOSIS_RE.search(c.get("body") or "")]
-    return diag[-1] if diag else ""
+    """The comment idd-all Phase 2 routed on (r5 #11). Which comment is a Diagnosis and whose counts is decided by
+    lib/diagnosis.py, the one rule of every reader (#458, #444)."""
+    return diagnosis.latest(comments, operator_login)[0]
 
 
 def html_root(html, raw=""):

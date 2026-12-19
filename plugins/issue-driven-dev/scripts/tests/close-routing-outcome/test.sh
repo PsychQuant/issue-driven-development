@@ -122,6 +122,17 @@ for sh in $SHELLS; do
   assert_grep "$sh: ...for the issue and its repository" "--issue 42 --issue-repo owner/repo" "$(cat "$WORK/route.log")"
   assert_grep "$sh: ...and gh was asked for the state of that pull request" "pr view 7 --repo owner/repo --json state" "$(cat "$WORK/gh.log")"
 
+  # spec-example: concurrent-session-tree-lock / whether the close step records
+  # In the standalone clone idd-implement Step 0.4 made (#488) nothing is recorded: the mark is what tells it.
+  printf '{"issue": 42, "root": "/somewhere/main"}' > "$C/.git/idd-clone-mark"
+  run "$sh" 7 MERGED
+  assert_eq   "$sh: in a standalone clone idd-route is not called" "" "$(cat "$WORK/route.log")"
+  assert_grep "$sh: ...and one line says so" "routing outcome not recorded: this run is in a standalone clone" "$(cat "$WORK/err.txt")"
+  assert_eq   "$sh: ...and gh is not asked anything" "" "$(cat "$WORK/gh.log")"
+  rm -f "$C/.git/idd-clone-mark"
+  run "$sh" 7 MERGED
+  assert_eq   "$sh: without the mark the same clone records merged again" merged "$(outcome)"
+
   run "$sh" 7 CLOSED
   assert_eq   "$sh: a pull request closed without a merge is recorded as abandoned" abandoned "$(outcome)"
   run "$sh" 7 OPEN

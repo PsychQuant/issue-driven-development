@@ -279,21 +279,17 @@ ISSUE_JSON=$(jq -c --argjson n "$n" '.[] | select(.number == $n)' <<<"$ISSUES_JS
 [ -n "$ISSUE_JSON" ] || { echo "⚠ #$n: not present in \$ISSUES_JSON — gate not evaluated" >&2; GROUP=error; continue; }   # jq 對不存在的號碼輸出空、exit 0：那是 error，不是 skipped
 [ "$(jq -r '.state // ""' <<<"$ISSUE_JSON")" = "OPEN" ] || { GROUP=skipped; continue; }
 
-# 1. 最新 Diagnosis comment —— 只信任 OWNER / MEMBER / COLLABORATOR 寫的（public repo 任何帳號都能留言，
-#    否則一則外人貼的 `## Diagnosis` 就能改寫訊號 1）。Step 2 的 comments 陣列只含最舊的 100 則，
+# 1. 最新 Diagnosis comment —— 哪一則算、誰寫的才算，由 scripts/latest-diagnosis.py 判定（標題恰為 `## Diagnosis`；作者有寫入權，
+#    或就是執行這次流程的帳號；public repo 任何帳號都能留言，否則一則外人貼的 `## Diagnosis` 就能改寫訊號 1；#458、#444）。Step 2 的 comments 陣列只含最舊的 100 則，
 #    長度 ≥ 100 才逐一分頁補抓（`--paginate --jq` 每頁一個 array，`jq -s add` 收攏）；抓取失敗 → 該列標 error，listing 繼續。
 if [ "$(jq '.comments | length' <<<"$ISSUE_JSON" 2>/dev/null || echo 0)" -ge 100 ]; then
   # 失敗點與守衛對齊：先抓、再摺——`gh api … | jq -s` 沒有 pipefail 時 jq 會吐 `[]` 並 exit 0，守衛不會觸發
-  PAGES=$(gh api "repos/$GITHUB_REPO/issues/$n/comments" --paginate --jq '[.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") | {body}]') || { echo "⚠ #$n: comment fetch failed — gate not evaluated" >&2; GROUP=error; continue; }
+  PAGES=$(gh api "repos/$GITHUB_REPO/issues/$n/comments" --paginate --jq '[.[] | {body, author_association, login: .user.login}]') || { echo "⚠ #$n: comment fetch failed — gate not evaluated" >&2; GROUP=error; continue; }
   COMMENTS_JSON=$(jq -s 'add // []' <<<"$PAGES") || { echo "⚠ #$n: comment pages fold failed — gate not evaluated" >&2; GROUP=error; continue; }
 else
-  COMMENTS_JSON=$(jq -c '[.comments[]? | select(.authorAssociation == "OWNER" or .authorAssociation == "MEMBER" or .authorAssociation == "COLLABORATOR") | {body}]' <<<"$ISSUE_JSON") || { echo "⚠ #$n: comment filter failed — gate not evaluated" >&2; GROUP=error; continue; }
+  COMMENTS_JSON=$(jq -c '[.comments[]? | {body, author_association: .authorAssociation, login: .author.login}]' <<<"$ISSUE_JSON") || { echo "⚠ #$n: comment filter failed — gate not evaluated" >&2; GROUP=error; continue; }
 fi
-LATEST_DIAGNOSIS=$(python3 -c '
-import json, sys, re
-cs = json.load(sys.stdin)
-ds = [c for c in cs if re.search(r"(?m)^## Diagnosis", c["body"])]   # line-anchored，引述/inline 不算（v2.68.0+ #59）
-print(ds[-1]["body"] if ds else "")' <<<"$COMMENTS_JSON") || { echo "⚠ #$n: diagnosis parse failed" >&2; GROUP=error; continue; }
+LATEST_DIAGNOSIS=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" <<<"$COMMENTS_JSON") || { echo "⚠ #$n: diagnosis parse failed" >&2; GROUP=error; continue; }
 
 # 2. 另外兩個訊號：labels，與 body 的 ### Blocking（經 helper 逐 bullet 讀；`- (none — …)` 這類 placeholder 算空）
 HAS_PARKING=$(jq -r 'if any(.labels[]?; .name == "parking-lot") then "yes" else "no" end' <<<"$ISSUE_JSON") || { echo "⚠ #$n: label read failed — gate not evaluated" >&2; GROUP=error; continue; }

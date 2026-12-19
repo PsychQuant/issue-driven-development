@@ -43,7 +43,7 @@ fi
 |---|---|
 | `ready` | 往下走第 2 步 |
 | `third-party` | 照沒有這份契約時的方式實作，不建立 `openspec/`；Implementation Complete 寫 `**Spec**: third-party clone` |
-| `linked-worktree` | 停下，不建立任何 artifact、不 commit。Spectra 在 linked worktree 裡會寫進主工作樹。改在主工作樹或獨立 clone 裡跑 |
+| `linked-worktree` | 停下，不建立任何 artifact、不 commit。Spectra 在 linked worktree 裡會寫進主工作樹。改在主工作樹或獨立 clone 裡跑（主工作樹被別的 session 佔用時，`idd-implement` Step 0.4 會用 `scripts/idd-clone.py` 建一個，#488）。在 clone 裡，Spectra 的指令先 `cd` 到 clone 再下 |
 | `install-spectra` | 印了 `→ spectra install: ask` 時照下面的「安裝 Spectra 的指令」做；其他情況停下，把 `message` 原樣轉給使用者 |
 | `init-openspec` | 停下，把 `message` 原樣轉給使用者 |
 | `error`、exit 64、沒有輸出、不是一行 JSON、上面沒列的 status、或印了 `✗ spec preflight:`、`✗ spectra install:` | 停下，回報 |
@@ -84,20 +84,17 @@ Spectra 的 skill（`spectra-discuss`、`spectra-propose`、`spectra-apply`、`s
 
 ## 3. Propose
 
-change 名稱是 `idd-<N>-<slug>`（slug 取 issue 標題，小寫英數與連字號）。在 propose 或貼任何留言之前，先看這張 issue 有沒有開著的 change（上一次 propose 之後中斷時會有），有的話讀最新的 Implementation Plan 怎麼說：
+change 名稱是 `idd-<N>-<slug>`（slug 取 issue 標題，小寫英數與連字號）。在 propose 或貼任何留言之前，先看這張 issue 有沒有開著的 change（上一次 propose 之後中斷時會有），有的話讀最新的 Implementation Plan 怎麼說。「有沒有開著的 change」只有一個實作，`spec-change.py open-change`（#500）：它在 `--cwd` 裡呼叫 Spectra（Spectra 沒有目錄選項，在別的目錄呼叫會讀到別的 repo 的 change），issue 號不是十進位數字、清單讀不到、不是 JSON 或形狀不對時回 `error`，不讀成沒有 change。`idd-plan` Step 2 用同一個指令。
 
 ```bash
 SPEC_STEP3=""; EXISTING=""
-SPECTRA=$(type -P spectra || type -P spxa)   # #742: the executable, as the preflight finds it (spxa: the npm package)
-if A=$("$SPECTRA" list --json 2>/dev/null) && B=$("$SPECTRA" list --parked --json 2>/dev/null) \
-   && printf '%s' "$A" | jq -e . >/dev/null 2>&1 && printf '%s' "$B" | jq -e . >/dev/null 2>&1; then
-  EXISTING=$( { printf '%s' "$A" | jq -r '.changes[]?.name'; printf '%s' "$B" | jq -r '.parked[]?.name'; } | grep -E "^idd-${NUMBER}-" | head -1)
-else
-  SPEC_STEP3="stop: the change list could not be read ($SPECTRA list failed or did not print JSON); fix that and run again"
-fi
-if [ -z "$SPEC_STEP3" ] && [ -z "$EXISTING" ]; then
-  SPEC_STEP3="propose"
-elif [ -z "$SPEC_STEP3" ]; then
+OPEN=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" open-change --cwd "${CWD:-.}" --issue "${NUMBER:-0}")
+case "$(printf '%s' "$OPEN" | jq -r '.status // "error"' 2>/dev/null)" in
+  open) EXISTING=$(printf '%s' "$OPEN" | jq -r '.change') ;;
+  none) SPEC_STEP3="propose" ;;
+  *) SPEC_STEP3="stop: the change list could not be read ($(printf '%s' "$OPEN" | jq -r '.reason // "no answer"' 2>/dev/null)); fix that and run again" ;;
+esac
+if [ -z "$SPEC_STEP3" ]; then
   C_JSON=$(mktemp)
   if gh api "repos/$GITHUB_REPO/issues/$NUMBER/comments" --paginate > "$C_JSON" 2>/dev/null; then
     PLAN=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" plan --comments "$C_JSON")
@@ -156,7 +153,7 @@ is_unattended "$CWD" && echo "→ spec wrapper: unattended" || echo "→ spec wr
 > - Do not ask whether to park or apply. Do not ask whether to continue a parked change.
 > - Every commit references the issue as `(#<N>)` at the end of the subject.
 
-`spectra-propose` 結束時可能會 park 這個 change；第 4 步由 wrapper 自己 unpark，不交給 `spectra-apply` 去問。
+`spectra-propose` 結束時會 park 這個 change：parked 的 change 不在工作樹，`tasks.md` 要 unpark 之後才讀得到（#658）。propose 之後要讀 tasks 的 wrapper（`idd-implement` Step 2 改寫 plan 清單或貼 `## Spec tasks`）用 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" tasks --cwd "$CWD" --change <名稱>`：它先 unpark 再讀，印 `"status": "ok"` 與 `tasks`；印 `"status": "stop"`（清單讀不到、unpark 失敗、沒有 `tasks.md`、或一個 task 都沒有）時 wrapper 停下回報，不改也不貼留言。它 unpark 過（`"unparked": true`）就再跑一次下面的 `scrub-authors`。第 4 步的 unpark 照舊，已經 unpark 的不會再做一次，也不交給 `spectra-apply` 去問。
 
 propose 之後、或印 `go on with` 沿用開著的 change 時，在任何 commit 之前拿掉 Spectra 寫進 change metadata 的作者 email（#611）：跑 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" scrub-authors --cwd "$CWD"`。它只改規格目錄 `changes/` 底下未追蹤或與 HEAD 不同的 `.openspec.yaml`，把 `created_by`、`archived_by` 行尾 `<…@…>` 的部分拿掉、名字留著，其他位元組不動；已經 stage 的檔改完會再 stage 一次，暫存區不留舊的地址；先讀完、檢查完所有檔才寫，讀檔或檢查時出錯就一個檔都不改，寫檔或重新 stage 時出錯則在訊息裡列出已經改過的檔。印 `ok` 時，`cleaned` 有檔案就印 `→ spec metadata: removed the author's address from <檔案>`，沒有就印 `→ spec metadata: no address found`；印其他結果就停下回報，不 commit。每個 repo 都跑，不看它公開或私有。
 
@@ -250,3 +247,11 @@ fi
 宣告 `no behaviour change` 被 verify 否決（豁免不成立的 HIGH）→ 修正就是補上規格：照第 3 到 5 步建這張 issue 的第一個 change `idd-<N>-<slug>`，封存後新的 Implementation Complete 改宣告 `change <名稱>`。
 
 修正新增或修改了 requirement → 再建一個 change，名稱就是 `idd-<N>-fix<k>`（k 是 verify 的輪數，不加 slug）。propose 之前先貼一則 `## Implementation Plan (fix round <k>)`，寫 `**Spec plan**: change idd-<N>-fix<k>`，讓中途斷掉的修正輪重跑時接得上；走第 3 步的輕量形式，在下一輪 verify 之前照第 5 步封存，新的 Implementation Complete 列出這張 issue 的所有 change。requirement 與 Example 已經有、只是測試沒寫對 → 只補測試。Blocking 的修正要留下一條寫出該性質的 requirement、Example，以及一個在修正前的 commit 上會失敗的測試。
+
+**Blocking 屬於輸入處理類時，再加一個隨機測試（#642）。** 輸入處理類是封閉列舉，只有這四種，不得依性質相似類推：解析器（把文字或位元組讀成結構）、產生器（由結構產生文字或程式碼）、文字轉換（改寫、插入標記、跳脫、正規化）、序列化與反序列化。Blocking 的缺陷是「某些輸入讓輸出壞掉」，而且修正改到的程式屬於這四種之一時，修正除了上面那個測試，還要附一個三項都成立的測試：
+
+1. 輸入隨機產生，種子固定；失敗時印出種子與那一筆輸入。對一份固定底稿做窮舉不算：底稿沒有的形狀永遠測不到。
+2. 走真正的入口：使用者或呼叫端實際進入的那個函式或指令，不是內部的 helper。
+3. 判準是輸出的結構性質（能解析、成對的標記配得起來、數量相符），不是與手寫的期望值比對。
+
+這個測試要在修正前的 commit 上失敗、修正後通過；通過之後才回 `idd-verify`，新的 Implementation Complete 寫出它的位置、筆數與種子。不屬於這四種的 Blocking 不加這一條。理由：一輪 verify 約一百多萬 token，幾秒的隨機測試找得到的缺陷不該留給它；verify 照跑，檢查範圍不變。

@@ -240,6 +240,126 @@ The `### Blocking` section SHALL be read as a list: the section is non-empty whe
 - **THEN** `### Complexity` and `### Blocking` are judged exactly as their LF equivalents
 
 ---
+### Requirement: One rule decides which comment is the Diagnosis
+
+A comment SHALL count as a Diagnosis only when one of its lines is the heading `## Diagnosis`: at most three leading blanks, then exactly `## Diagnosis`, then nothing but blanks, or one note in parentheses (half-width or full-width) followed by nothing but blanks. The note SHALL be closed; it may hold pairs of parentheses of its own, one level deep. A heading that continues with another word, before or after the note, a colon or a hyphen is a different heading and SHALL NOT make the comment a Diagnosis.
+
+The rule SHALL have one definition, `scripts/lib/diagnosis.py`. Every reader of the latest Diagnosis SHALL use it: the gate blocks of `idd-list`, `idd-all`, `idd-implement` and `idd-plan`, the type reads of `idd-all` and `idd-close` (through `scripts/latest-diagnosis.py`), the close stage and rest mode (`scripts/lib/ghread.py`, through `diagnosis.latest`), and `scripts/check-diagnosis-readiness.sh`, which takes only the heading rule from it and does not look at the author. No skill SHALL carry its own prefix match on the heading.
+
+`scripts/latest-diagnosis.py` SHALL read the comment pages from stdin, print the body of the newest trusted Diagnosis or nothing, and exit 0 in both cases. It SHALL exit 3 when stdin is not a sequence of arrays of comment objects, and a caller SHALL treat a non-zero exit as a Diagnosis that could not be read, never as an issue without a Diagnosis.
+
+#### Scenario: a later comment headed Diagnosis Decisions
+
+- **WHEN** an issue has a Diagnosis with `### Complexity` `Simple`, followed by a comment by the same author headed `## Diagnosis Decisions (Step 4 confirmation)`
+- **THEN** the gate reads the first comment and parses `Simple`
+- **AND** the verdict is not `complexity-missing`
+
+##### Example: which headings make a comment a Diagnosis
+
+| heading line | Diagnosis |
+| --- | --- |
+| `## Diagnosis` | yes |
+| `## Diagnosis` followed by blanks, or by a carriage return | yes |
+| three blanks, then `## Diagnosis` | yes |
+| `## Diagnosis (re-run after clarification)` | yes |
+| `## Diagnosis（重跑）` | yes |
+| `## Diagnosis (run 2 (after #7))` | yes |
+| `## Diagnosis (draft` | no |
+| `## Diagnosis (Step 4) Decisions` | no |
+| `## Diagnosis (a) (b)` | no |
+| `## Diagnosis Decisions (Step 4 confirmation)` | no |
+| `## Diagnosis Update` | no |
+| `## Diagnosis: Issue 7` | no |
+| `## Diagnosis-readiness gate` | no |
+| four blanks, then `## Diagnosis` | no |
+| `> ## Diagnosis` | no |
+
+
+<!-- @trace
+source: idd-458-fix1
+updated: 2026-12-19
+code:
+  - plugins/issue-driven-dev/scripts/check-diagnosis-readiness.sh
+  - plugins/issue-driven-dev/scripts/lib/diagnosis.py
+  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
+  - plugins/issue-driven-dev/scripts/project-test.py
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/lib/ghread.py
+  - plugins/issue-driven-dev/references/worktree-isolation.md
+  - plugins/issue-driven-dev/references/project-tests.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/idd-clone.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/latest-diagnosis/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-clone/test.sh
+  - plugins/issue-driven-dev/scripts/tests/project-test/test.sh
+  - plugins/issue-driven-dev/scripts/tests/check-diagnosis-readiness/test.sh
+-->
+
+---
+### Requirement: A Diagnosis counts when its author can write or is the account running the pipeline
+
+The latest Diagnosis SHALL be chosen among the Diagnosis comments whose author is trusted. An author is trusted in exactly two cases, and no other property of a comment SHALL make it trusted: (1) the comment's `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR`; (2) the author's login equals, letter case aside, the login of the account running the pipeline.
+
+`scripts/latest-diagnosis.py` SHALL take that login from `--operator`, else from `gh api user`. It SHALL ask `gh` at most once per run, and only when some Diagnosis comment is by an author of another association. When the lookup fails or returns nothing, such comments SHALL stay untrusted and the read SHALL still exit 0. An empty login SHALL match no comment.
+
+The close stage and rest mode SHALL choose the latest Diagnosis with the same rule (`scripts/lib/ghread.py` `latest_diagnosis`), so that the comment the route was taken on is the comment the close stage reads. They SHALL ask for the login at most once per process when it can be read, under the same condition, and a lookup that fails SHALL leave such comments untrusted.
+
+#### Scenario: the operator has no write access to the repository
+
+- **WHEN** the only Diagnosis comment has `author_association` `NONE` and its author's login is the login `gh api user` returns
+- **THEN** that comment is the latest Diagnosis and the gate parses its Complexity
+
+#### Scenario: an outside account posts a Diagnosis after the trusted one
+
+- **WHEN** a Diagnosis by an `OWNER` is followed by a Diagnosis by another account with `author_association` `NONE`
+- **THEN** the latest Diagnosis is the `OWNER`'s
+
+##### Example: whose Diagnosis counts
+
+| association | author's login | login of the account running | counts |
+| --- | --- | --- | --- |
+| `OWNER`, `MEMBER` or `COLLABORATOR` | anyone | not asked | yes |
+| `NONE` | `me` | `me` | yes |
+| `CONTRIBUTOR` | `Me` | `me` | yes |
+| `NONE` | `stranger` | `me` | no |
+| `NONE` | `me` | the lookup fails | no |
+| `NONE` | `me` | empty | no |
+| `NONE` | missing | empty | no |
+
+##### Example: the close stage picks the comment the route picked
+
+| comments, oldest first | login of the account running | both read |
+| --- | --- | --- |
+| a Diagnosis (`Plan`) by an `OWNER`, then one (`Simple`) by `me` with association `NONE` | `me` | `Simple` |
+| the same, the second by `stranger` | `me` | `Plan` |
+| one Diagnosis by `me` with association `NONE` | the lookup fails | none |
+| a Diagnosis (`Simple`), then a comment headed `## Diagnosis (Step 4) Decisions` | not asked | `Simple` |
+
+
+<!-- @trace
+source: idd-444-fix1
+updated: 2026-12-19
+code:
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/references/project-tests.md
+  - plugins/issue-driven-dev/scripts/project-test.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/ghread.py
+  - plugins/issue-driven-dev/references/worktree-isolation.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/scripts/idd-clone.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/latest-diagnosis/test.sh
+  - plugins/issue-driven-dev/scripts/tests/project-test/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-clone/test.sh
+-->
+
+---
 ### Requirement: idd-plan pre-approves the tools its steps call
 
 The `allowed-tools` list of `idd-plan` SHALL name every non-Bash tool its steps call: `Read`, `EnterPlanMode`, `ExitPlanMode`, `AskUserQuestion`, `TaskCreate`, `TaskUpdate`, `TaskList` and `Skill`. It SHALL NOT name `Write` or `Edit`: nothing that changes a file is pre-approved before the plan is approved. `allowed-tools` is pre-approval and restricts nothing, so a tool missing from the list is a permission prompt, or a stall in an unattended run.
