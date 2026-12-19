@@ -75,6 +75,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" init --cwd "$CWD" --issue
 
 它在最上層跑 `spectra init --tools claude`，把產生的檔案放進一個獨立的 commit，跟著這張 issue 的 PR 一起審、一起合併，不另外推預設 branch。`CLAUDE.md` 與 `.gitignore` 的既有內容保留，Spectra 只加自己的段落；`.claude/settings.json` 還原成原樣（Spectra 會改 `includeGitInstructions`，規格用不到）；已經有 `.claude/skills/spectra-*` 時不帶 `--tools`，免得蓋掉。
 
+- 上一次建好檔案、commit 卻失敗（例如 hook 拒絕）時，preflight 會再回 `init-openspec`；重跑同一個指令只補那個 commit，不重跑 Spectra。
 - 印 `ok`：告訴使用者這個 repo 現在有規格目錄、`committed` 列了哪些檔案；`left` 有檔案時，說明那些檔案原本就有沒 commit 的修改，所以沒放進 commit。然後重跑一次本步的 preflight 區塊，回 `ready` 才往下。
 - 印 `error`、結束碼 64 或沒有輸出：停下，把 `reason` 轉給人。
 - 擁有者不要規格目錄時，在 IDD 設定寫 `"spec": "none"`（#626），之後不會再建。
@@ -98,6 +99,8 @@ else echo "→ spectra skills: instructions"; fi
   ```
 
   照做時每一個 `spectra` 指令都先 `cd "$CWD" &&` 再下，讀寫的檔案也都在 `$CWD` 底下：Spectra 沒有目錄選項，而 Skill 工具在 session 的目錄執行（`spectra-verify` 還會分出去跑），看不到另一個 clone 裡的 change。
+
+`spectra-discuss`（只有 `idd-all` Phase 3b 用）例外：session 沒有它、`instructions --skill discuss` 又印不出內文時，略過 discuss，不停下：拿 Diagnosis 的 Strategy 當結論直接 propose，並在 Implementation Complete 寫明。preflight 只確認 `propose`、`apply`、`verify`，少了這三個才寫不成規格。
 
 走過 `instructions` 的話，在 Implementation Complete 寫一行是哪幾個（例如「propose、apply、verify 照 `spectra instructions --skill` 的內文做，因為 run 在另一個 clone」）。
 
@@ -163,7 +166,7 @@ Implementation Plan 留言（Plan tier 由 `idd-plan` 貼，Simple 由 `idd-impl
 - 輕量形式（Simple 與 Plan tier 都用；經 `idd-plan` 的 run 在核准之後才 propose）：不做 discuss、不寫 design，只寫短的 proposal、spec delta 與 tasks。
 - 每一條新增或改到的 requirement 二選一。寫得出檢查的：至少一個 `##### Example:`，標題在該 capability 裡唯一，每個 Example 都有一個帶標記的測試。整條都寫不出檢查的：**不寫** `##### Example:`，在 requirement 底下寫一行 `No executable check:` 加理由。
 - 兩者不能併用來省掉測試：第 5 步的 `links` 只在 requirement 底下**沒有任何** `##### Example:` 時才讀 `No executable check:` 那一行；只要有 Example，每個 Example 都要找得到標記，那一行不算數，檢查回 `missing`。這要到封存之後才會被擋下，修正得另開一輪 `idd-<N>-fix<k>`（#657）。
-- 所有 Example 共用的定義（例如 fixture）放在 `## Purpose` 底下的 `###` 子段落，或寫進用到它的 requirement。`spectra archive` 只留 Purpose 與 Requirements，delta 裡其他的 `##` 段落會消失，沒有任何訊息（#557）。
+- 所有 Example 共用的定義（例如 fixture）新的 capability 放在 `## Purpose` 底下的 `###` 子段落；主規格已經有這個 capability 時寫進用到它的 requirement，因為封存保留原本的 Purpose，不採用 delta 的。`spectra archive` 只留 Purpose 與 Requirements，delta 裡其他的 `##` 段落會消失，沒有任何訊息（#557）。
 - tasks 裡每個 Example 對應一個測試 task，測試檔要帶標記 `spec-example: <capability> / <Example title>`。
 - 要替 requirement 改名時，照 Spectra 3.0.0 會套用的寫法（#617）：delta 的 `## RENAMED Requirements` 底下，名稱**不包反引號**，`TO:` 縮排兩格、接在 `FROM:` 那一項底下：
 
@@ -213,7 +216,7 @@ unpark 之後、apply 之前再跑一次 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" delta-check --cwd "$CWD" --change "$CHANGE"
 ```
 
-印 `ok` 就往下。印 `fix` 時照每一項的 `what` 改那個 `file`（例如 Purpose 與 Requirements 以外的 `##` 段落搬到 `## Purpose` 底下寫成 `###`，改名改成會套用的寫法），再跑一次；這是自己寫的 delta，直接改，不停下問人。最多改兩次，還不是 `ok` 就停下回報。印 `error` 或沒有輸出就停下回報。
+印 `ok` 就往下。印 `fix` 時照每一項的 `what` 改那個 `file`（例如把會被丟掉的 `##` 段落搬到它說的地方，改名改成會套用的寫法），再跑一次；這是自己寫的 delta，直接改，不停下問人。最多改兩次，還不是 `ok` 就停下回報。印 `error` 或沒有輸出就停下回報。
 
 然後 `Skill(skill="spectra-apply", args="<change 名稱>")`（無人值守時附上第 3 步那一段）。每個 Example 的測試先寫、先看到它失敗，再寫程式。進度記在 change 的 `tasks.md`，不另外建 TaskList。
 
@@ -234,7 +237,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" delta-check --cwd "$CWD" 
    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" archive-settle --cwd "$CWD" --change "$CHANGE" --issue "${NUMBER:-${N:-}}"
    ```
 
-   - `ok`：主規格有 change 說的每一個段落、新增、修改、改名與移除。它順手做了兩件事，印在 `removed` 與 `untraced`：這個 change 移除了某個 capability 的最後一條 requirement 時，刪掉那份只剩 Purpose 的主規格（#664）；追溯區塊（`<!-- @trace … -->`）的 `code:`、`tests:` 只留這張 issue 的 commit 改過的檔案（Spectra 會把工作區裡不相干、沒追蹤的檔名也寫進去，#678）。兩者都跟封存放進同一個 commit。
+   - `ok`：主規格有 change 說的每一個段落、新增、修改、改名與移除，連內文也一致。它順手做了兩件事，印在 `removed` 與 `untraced`：這個 change 移除了某個 capability 的最後一條 requirement 時，刪掉那份只剩 Purpose 的主規格（#664）；追溯區塊（`<!-- @trace … -->`）的 `code:`、`tests:` 只留這張 issue 的 commit 改過的檔案（Spectra 會把工作區裡不相干、沒追蹤的檔名也寫進去，#678）。兩者都跟封存放進同一個 commit。
    - `mismatch`：封存漏掉了 `mismatch` 列的東西。不 commit，停下，把那幾行轉給人；工作樹裡的封存與主規格保持原樣。
    - `error`、結束碼 64 或沒有輸出：停下回報，不 commit。
 

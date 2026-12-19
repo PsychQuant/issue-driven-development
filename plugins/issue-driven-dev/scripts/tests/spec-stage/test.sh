@@ -51,6 +51,8 @@ lk "an Example, three parts" "$EX" '# spectra-scenario: cap / first / one' ok
 lk "an Example, IDD's marker" "$EX" '# spec-example: cap / one' ok
 lk "an Example, only its Scenario is marked" "$EX" '# spectra-scenario: cap / first' missing
 lk "an Example, the last part is a longer title" "$EX" '# spectra-scenario: cap / first / one more' missing
+lk "an Example, marked under a Scenario it no longer stands under" "$EX"'\n#### Scenario: second\n\n- **WHEN** y\n' '# spectra-scenario: cap / second / one' missing
+lk "an Example under the second Scenario" '#### Scenario: first\n\n- **WHEN** x\n\n#### Scenario: second\n\n- **WHEN** y\n\n##### Example: one\n\ntext\n' '# spectra-scenario: cap / second / one' ok
 lk "an Example, another capability" "$EX" '# spectra-scenario: other / first / one' missing
 lk "an Example, a comment closer after the title" "$EX" '<!-- spectra-scenario: cap / first / one -->' ok
 lk "no Example, one of two Scenarios is marked" "$SCN" '// spectra-scenario: cap / second' ok
@@ -159,6 +161,8 @@ assert_grep "the text is read in \$CWD" 'cd "$CWD" && "$SPECTRA" instructions --
 assert_grep "… without the prefix" "不帶 \`spectra-\`" "$SK"
 assert_grep "Implementation Complete says which way was taken" "Implementation Complete" "$SK"
 assert_grep "the close-out's verify goes the same way" "呼叫 Spectra 的 skill" "$(section "$REF" '## 5\. ' '## 6\. ')"
+assert_grep "a discuss that cannot be read does not stop the run: propose takes the Strategy" "略過 discuss" "$SK"
+assert_grep "… idd-all says so where it calls discuss" "略過 discuss" "$(section "$ALL" '#### Step 3b.2: ' '#### Step 3b.3: ')"
 assert_grep "idd-all's Spectra tier follows it" "呼叫 Spectra 的 skill" "$(section "$ALL" '### Phase 3b: ' '#### Step 3b.0: ')"
 
 echo "spec-stage: the run makes the spec directory itself (#503)"
@@ -174,7 +178,7 @@ printf 'spec_dir: docs/spectra\n' > .spectra.yaml; printf '\n.spectra/\n' >> .gi
 case "$*" in *"--tools claude"*)
   mkdir -p .claude/skills/spectra-propose; echo generated > .claude/skills/spectra-propose/SKILL.md
   printf '{"includeGitInstructions": false}' > .claude/settings.json
-  { echo '<!-- SPECTRA -->'; cat CLAUDE.md 2>/dev/null; } > c.tmp; mv c.tmp CLAUDE.md ;;
+  { echo '<!-- SPECTRA:START v1 -->'; echo '<!-- SPECTRA:END -->'; echo; cat CLAUDE.md 2>/dev/null; } > c.tmp; mv c.tmp CLAUDE.md ;;
 esac
 SP
 python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o755)' "$W/in/spectra"
@@ -199,7 +203,18 @@ refute_grep "… the commit has neither it nor the file that was staged" "CLAUDE
 assert_eq "… which is still staged" "A  other.txt" "$(git -C "$R" status --porcelain -- other.txt)"
 assert_grep "… and the change of its own is still there" "not committed" "$(cat "$R/CLAUDE.md")"
 repo; H=$(git -C "$R" rev-parse HEAD); init IN_FAIL=1; assert_eq "Spectra fails: error, no commit" "error|2|$H" "$(f .status)|$RC|$(git -C "$R" rev-parse HEAD)"
+pin() { run env PATH="$W/in:$PATH" IN_LOG="$W/in.log" python3 "$SC" preflight --cwd "$R" --can-write yes; }
 repo; echo docs/ > "$R/.gitignore"; commit; init; assert_eq "git ignores the directory: error" "error|2" "$(f .status)|$RC"
+pin; assert_eq "… and the preflight does not call it ready afterwards" error "$(f .status)"
+repo; echo '# mine' > "$R/CLAUDE.md"; commit; mkdir -p "$W/hooks"; printf '#!/bin/sh\nexit 1\n' > "$W/hooks/pre-commit"; python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o755)' "$W/hooks/pre-commit"
+git -C "$R" config core.hooksPath "$W/hooks"; init; assert_eq "a hook refuses the commit: error" "error|2" "$(f .status)|$RC"
+pin; assert_eq "… the preflight sees that no commit holds the directory" "init-openspec|1" "$(f .status)|$RC"
+git -C "$R" config --unset core.hooksPath; mkdir -p "$R/docs/spectra/changes/idd-7-x"; echo p > "$R/docs/spectra/changes/idd-7-x/proposal.md"; init
+assert_eq "… init then commits what was made, without running Spectra again" "ok|" "$(f .status)|$(grep '|init' "$W/in.log")"
+assert_eq "… CLAUDE.md with Spectra's section included, an open change not" ".claude/skills/spectra-propose/SKILL.md .gitignore .spectra.yaml CLAUDE.md docs/spectra/changes/archive/.gitkeep docs/spectra/specs/.gitkeep" "$(files)"
+pin; assert_eq "… and the preflight answers ready" ready "$(f .status)"
+repo; echo '# mine' > "$R/CLAUDE.md"; commit; git -C "$R" config core.hooksPath "$W/hooks"; init; git -C "$R" config --unset core.hooksPath; echo 'my own line' >> "$R/CLAUDE.md"; init
+assert_eq "… a CLAUDE.md with more than Spectra's section stays out and is named" "ok|CLAUDE.md" "$(f .status)|$(f '.left | join(",")')"
 repo; git -C "$R" worktree add -q "$W/lw" -b lw; R="$W/lw"; init; assert_eq "a linked worktree: error, Spectra is not run" "error|" "$(f .status)|$(cat "$W/in.log")"
 run env PATH="$W/in:$PATH" python3 "$SC" init --cwd "$R" --issue x; assert_exit "a bad issue number is a usage error" 64 "$RC"
 assert_grep "the contract runs it" 'spec-change.py" init --cwd "$CWD" --issue' "$(section "$REF" '### 建立規格目錄' '### 呼叫 Spectra 的 skill')"
@@ -280,6 +295,16 @@ arch "$REN" "$P0$REQ_A" "$P0"'### Requirement: Omega\n\nIt SHALL.\n'; settle; as
 arch "## MODIFIED Requirements\n\n$REQ_B" "$P0$REQ_A" "$P0$REQ_A"; settle; assert_eq "modified, not there: mismatch" mismatch "$(f .status)"
 arch "## REMOVED Requirements\n\n$REQ_A" "$P0$REQ_A\n$REQ_B" "$P0$REQ_A\n$REQ_B"; settle; assert_eq "removed, still there: mismatch" mismatch "$(f .status)"
 repo; settle; assert_eq "the change is not in the archive: error" "error|2" "$(f .status)|$RC"
+arch "## MODIFIED Requirements\n\n### Requirement: Alpha\n\nIt SHALL do more.\n" "$P0$REQ_A" "$P0$REQ_A"; settle
+assert_eq "modified, still with the old text: mismatch" mismatch "$(f .status)"; assert_grep "… it names the requirement" "Alpha" "$(f '.mismatch | join(" ")')"
+arch "## MODIFIED Requirements\n\n### Requirement: Alpha\n\nIt SHALL do more.\n" "$P0$REQ_A" "$P0"'### Requirement: Alpha\n\nIt SHALL do more.\n\n\n<!-- @trace\nsource: idd-7-x\nupdated: x\ncode:\n  - a.py\n-->\n\n---\n'"$REQ_B"; settle
+assert_eq "modified, with the new text and a trace block: ok" ok "$(f .status)"
+arch "## Purpose\n\nWhy.\n\n### Shared\n\nfixture\n\n## ADDED Requirements\n\n$REQ_A" "" "$P0$REQ_A"; settle
+assert_eq "the heading is there and its text is not: mismatch" mismatch "$(f .status)"
+arch "## ADDED Requirements\n\n$REQ_B" "## Purpose\n\nx\n\n## Notes\n\ny\n\n## Requirements\n\n$REQ_A" "## Purpose\n\nx\n\n## Notes\n\n## Requirements\n\n$REQ_A\n$REQ_B"; settle
+assert_grep "a section the main spec had lost its text: mismatch" "Notes" "$(f '.mismatch | join(" ")')"
+repo; mkdir -p "$R/openspec/specs/cap"; printf '%b' "$P0$REQ_A" > "$R/openspec/specs/cap/spec.md"; change "## Purpose\n\nAnother.\n\n## ADDED Requirements\n\n$REQ_B"; dc
+assert_eq "delta-check: a new Purpose for a capability that has one" fix "$(f .status)"; assert_grep "… it says the archive keeps the old one" "keeps the Purpose" "$(f '.fix[0].what')"
 assert_grep "the contract runs it after the archive" 'spec-change.py" archive-settle' "$S5C"
 for x in "$IMPL" "$ALL"; do assert_grep "$(basename "$(dirname "$x")") restates it in the order" "archive-settle" "$(grep -F 'scrub-authors' "$x")"; done
 
@@ -287,6 +312,8 @@ echo "spec-stage: a capability that lost its last requirement (#664)"
 # spec-example: spec-on-every-issue / a capability without a requirement after the archive
 arch "## REMOVED Requirements\n\n$REQ_A" "$P0$REQ_A" "$P0"; settle
 assert_eq "the file is removed and named" "ok|openspec/specs/cap/spec.md" "$(f .status)|$(f '.removed | join(",")')"; assert_file_absent "… with its directory" "$R/openspec/specs/cap"
+B=$(git -C "$R" rev-parse HEAD); commit "archive (#7)"; links
+assert_eq "it was the only capability: the link check of the commit passes" "ok|0" "$(f .status)|$RC"
 arch "## REMOVED Requirements\n\n$REQ_A" "$P0$REQ_A" "$P0"; echo n > "$R/openspec/specs/cap/notes.txt"; settle
 assert_file_absent "another file in the directory: the spec is removed" "$R/openspec/specs/cap/spec.md"; assert_file_exists "… and the other file stays" "$R/openspec/specs/cap/notes.txt"
 arch "## REMOVED Requirements\n\n$REQ_A" "$P0$REQ_A\n$REQ_B" "$P0$REQ_B"; settle
@@ -305,6 +332,15 @@ arch "## ADDED Requirements\n\n$REQ_B" "$P0$REQ_A" "$P0$REQ_A\n$REQ_B"; tr_ mail
 assert_eq "nothing would be left: the issue's own files are listed" "a.py" "$(listed)"
 arch "## ADDED Requirements\n\n$REQ_B" "$P0$REQ_A" "$P0$REQ_A\n$REQ_B"; tr_ mail/private.md base.txt >> "$R/openspec/specs/cap/spec.md"; git -C "$R" commit -q --amend -m "work without a number"; settle
 assert_eq "no commit names the issue: tracked files stay" "base.txt" "$(listed)"
+old7() { # a repository whose origin/main has an old commit of its own that names #7, for another issue
+  repo; mkdir -p "$R/openspec/specs/cap"; printf '%b' "$P0$REQ_A" > "$R/openspec/specs/cap/spec.md"; echo o > "$R/old.txt"; commit "old work (#7)"
+  [ -z "$1" ] || git -C "$R" update-ref "$1" HEAD
+  echo code > "$R/a.py"; commit "$2"; mkdir -p "$R/openspec/changes/archive/2026-01-02-idd-7-x/specs/cap"
+  printf '%b' "## ADDED Requirements\n\n$REQ_B" > "$R/openspec/changes/archive/2026-01-02-idd-7-x/specs/cap/spec.md"
+  { printf '%b' "$P0$REQ_A\n$REQ_B"; tr_ a.py old.txt; } > "$R/openspec/specs/cap/spec.md"
+}
+old7 refs/remotes/origin/main "work (#7)"; settle; assert_eq "an old commit on the default branch names the same number: not this work" "a.py" "$(listed)"
+old7 "" "work (o/issues#7)"; cfg '{"github_repo": "o/issues"}'; settle; assert_eq "no remote, the issue named with its repository: a bare number does not count" "a.py" "$(listed)"
 arch "## ADDED Requirements\n\n$REQ_B" "$P0$REQ_A" "$P0$REQ_A\n$REQ_B"; tr_ mail/private.md | sed 's/idd-7-x/idd-6-y/' >> "$R/openspec/specs/cap/spec.md"; BEFORE="$(cat "$R/openspec/specs/cap/spec.md")"; settle
 assert_eq "the block of another change is left alone" "$BEFORE" "$(cat "$R/openspec/specs/cap/spec.md")"
 

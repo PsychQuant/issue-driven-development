@@ -62,7 +62,8 @@ file) and exits with a fixed code. A usage error prints to stderr and exits 64.
       Spectra would overwrite). .claude/settings.json is put back as it was, or removed when there was none. One
       commit holds the files made, and nothing else that was staged; a file that had uncommitted changes before
       and that Spectra also changed (CLAUDE.md, .gitignore) stays out of it and is named in `left`. With a spec
-      directory present nothing is run.
+      directory present Spectra is not run: nothing happens when HEAD holds it, and when no commit does (an earlier
+      init whose commit failed) the files Spectra made are committed now; the preflight answers init-openspec then.
       {"status": ok, "committed": [...], "left": [...]} or {"status": "error", "reason": "..."}
       exit 0 (ok), 2 (error: no command, a linked worktree, Spectra failed, git ignores the directory)
 
@@ -102,18 +103,20 @@ file) and exits with a fixed code. A usage error prints to stderr and exits 64.
   delta-check --cwd <dir> --change <name>                                       (#557, #617)
       What would `spectra archive` drop from this open change, or not apply, without an error? Reads the deltas in
       <spec dir>/changes/<name>/specs/ and runs `spectra validate <name>`. Reported: a `##` section other than
-      Purpose, Requirements and the four operations (the archive drops its text); a rename that is not written
+      Purpose, Requirements and the four operations (the archive drops its text); a Purpose other than the one the
+      main spec already has (the archive keeps the old one); a rename that is not written
       `- FROM: ### Requirement: <old>` with an indented `TO: ### Requirement: <new>` on the next line, without
       backticks; what validate says is not applied; a failed validate. It changes nothing.
       {"status": ok|fix|error, "fix": [{"file": "...", "what": "..."}], "reason": "..."}   exit 0, 1, 2
 
   archive-settle --cwd <dir> --change <name> --issue <N>                        (#557, #617, #664, #678)
       After `spectra archive <name>`, before its commit: do the main specs hold what the change said? mismatch,
-      with nothing written, when a `##` section of a delta, or of the main spec at HEAD, is not in the main spec,
-      or a requirement that was added, modified, renamed or removed is not there (or still there). Otherwise:
-      a main spec that this change left without any requirement is removed (with its directory when that is
-      empty), and the trace blocks of this change keep only files changed by the commits that name the issue
-      (tracked files when no commit names it; the issue's own files when none of the listed ones is left).
+      with nothing written, when the text of a `##` section of a delta, or of the main spec at HEAD, is not in the
+      main spec, when an added or modified requirement is not there with the text of the delta, or a rename or a
+      removal did not happen. Otherwise: a main spec that this change left without any requirement is removed
+      (with its directory when that is empty; a `.gitkeep` keeps an empty specs/), and the trace blocks of this
+      change keep only files changed by the commits that name the issue and are not on the remote's default
+      branch (tracked files when no commit names it; the issue's own files when none of the listed ones is left).
       {"status": ok, "removed": [...], "untraced": [...]}   exit 0
       {"status": mismatch, "mismatch": ["..."]}   exit 1
       {"status": error, "reason": "..."}   exit 2
@@ -539,11 +542,26 @@ def scenarios(lines):
     return [t for t in (m.group(1).strip() for m in (SCENARIO_RE.match(l) for l in lines) if m) if t]
 
 
-def example_markers(cap, title):
+def scenario_of_examples(lines):
+    """{Example title: title of the Scenario it stands under} among lines outside code fences ("" for none)."""
+    out, scenario = {}, ""
+    for line in lines:
+        m = SCENARIO_RE.match(line)
+        if m:
+            scenario = m.group(1).strip()
+        m = EXAMPLE_RE.match(line)
+        if m:
+            out[m.group(1).strip()] = scenario
+    return out
+
+
+def example_markers(cap, scenario, title):
     """The two markers that tie a test to an Example, as (text, regex for the rest of its line): IDD's own, and
-    Spectra's `spectra-scenario: <capability> / <Scenario> / <Example>`, whose last part is the title (#754)."""
-    return [(f"spec-example: {cap} / {title}", re.compile(MARKER_REST)),
-            (f"spectra-scenario: {cap} / ", re.compile(r".*\S / " + re.escape(title) + MARKER_REST))]
+    Spectra's `spectra-scenario: <capability> / <Scenario> / <Example>`, with the Scenario it stands under (#754)."""
+    out = [(f"spec-example: {cap} / {title}", re.compile(MARKER_REST))]
+    if scenario:
+        out.append((f"spectra-scenario: {cap} / {scenario} / {title}", re.compile(MARKER_REST)))
+    return out
 
 
 def scenario_markers(cap, titles):
@@ -862,6 +880,7 @@ def cmd_links(argv):
                                     "why": "no Example, no `No executable check:` line with a reason, and no test "
                                            "marked `spectra-scenario:` for one of its Scenarios"})
                     continue
+                under = scenario_of_examples(plain)
                 for title in exs:
                     if not title:
                         missing.append({"capability": cap, "requirement": name, "example": "",
@@ -869,7 +888,7 @@ def cmd_links(argv):
                     elif titles.count(title) > 1:
                         missing.append({"capability": cap, "requirement": name, "example": title,
                                         "why": "the Example title is used more than once in this capability"})
-                    elif not has_marker(top, head, example_markers(cap, title), sd, cache, f"the Example '{cap} / {title}'"):
+                    elif not has_marker(top, head, example_markers(cap, under[title], title), sd, cache, f"the Example '{cap} / {title}'"):
                         missing.append({"capability": cap, "requirement": name, "example": title,
                                         "why": f"no tracked file outside {sd}/ (and not .md) carries its marker"})
         if missing:
@@ -985,6 +1004,45 @@ def bytes_of(path):
         return None
 
 
+def uncommitted_bootstrap(top, sd):
+    """Is the spec directory there without HEAD holding any of it: files git reports, not committed? (#503)
+    Fail when git ignores it. A repository without a commit, or an empty directory, is not judged."""
+    if git(top, "rev-parse", "--verify", "-q", "HEAD^{commit}", check=False).returncode != 0:
+        return False
+    if git(top, "ls-tree", "HEAD", "--", sd).stdout.strip():
+        return False
+    # check-ignore refuses the literal pathspecs that git() sets; its argument is a path, not a pattern.
+    env = {k: v for k, v in os.environ.items() if k != "GIT_LITERAL_PATHSPECS"}
+    ignored = subprocess.run(["git", "-C", top, "check-ignore", "-q", "--no-index", "--", f"{sd}/specs/x/spec.md"],
+                             capture_output=True, env=env).returncode
+    if ignored == 0:
+        raise Fail(f"git ignores {sd}/, so no spec can be committed: take the rule out of the ignore file")
+    return any(x.startswith(sd + "/") for x in dirty_paths(top))
+
+
+def only_spectra_added(top, path):
+    """Does the working copy of CLAUDE.md or .gitignore differ from HEAD only by the part Spectra writes?"""
+    old = git(top, "show", f"HEAD:{path}", check=False).stdout.decode("utf-8", "replace").strip()
+    now = (bytes_of(os.path.join(top, path)) or b"").decode("utf-8", "replace")
+    if old not in now:
+        return False
+    rest = now.replace(old, "", 1).strip() if old else now.strip()
+    if path == "CLAUDE.md":
+        return rest.startswith("<!-- SPECTRA:START") and rest.endswith("<!-- SPECTRA:END -->") and rest.count("<!-- SPECTRA:") == 2
+    return bool(rest) and set(x.strip() for x in rest.splitlines()) <= {"", "# Spectra app data", ".spectra/"}
+
+
+def commit_bootstrap(top, paths, n):
+    git(top, "add", "--", *paths)
+    git(top, "commit", "-q", "-m", f"chore: initialise Spectra, for the spec of this issue (#{n})", "--", *paths)
+
+
+def bootstrap_file(x, sd):
+    """Is the path one that `spectra init` makes? A change under <spec dir>/changes/ is not."""
+    return (x == ".spectra.yaml" or x.startswith((".claude/skills/spectra-", ".claude/commands/spectra"))
+            or x.startswith(sd + "/") and (not x.startswith(sd + "/changes/") or x == sd + "/changes/archive/.gitkeep"))
+
+
 def cmd_init(argv):
     a = parse(argv, {"--cwd", "--issue"}, ["--cwd", "--issue"])
     if not ISSUE_RE.match(a["--issue"]):
@@ -993,8 +1051,18 @@ def cmd_init(argv):
         top = repo_top(a["--cwd"])
         if git_dirs_differ(top):
             raise Fail("this is a git linked worktree; spectra writes into the main working tree from here")
-        if os.path.isdir(os.path.join(top, spec_dir_worktree(top))):
-            return emit({"status": "ok", "committed": [], "left": []}, 0)
+        sd = spec_dir_worktree(top)
+        if os.path.isdir(os.path.join(top, sd)):
+            if not uncommitted_bootstrap(top, sd):
+                return emit({"status": "ok", "committed": [], "left": []}, 0)
+            # An earlier init made the files and its commit failed: commit them now. Spectra is not run again.
+            dirty = dirty_paths(top)
+            both = [x for x in ("CLAUDE.md", ".gitignore") if x in dirty]
+            made = sorted([x for x in dirty if bootstrap_file(x, sd)] + [x for x in both if only_spectra_added(top, x)])
+            if not any(x.startswith(sd + "/") for x in made):
+                raise Fail(f"{sd}/ holds only changes that are not committed, and no file of an initialised spec directory")
+            commit_bootstrap(top, made, a["--issue"])
+            return emit({"status": "ok", "committed": made, "left": sorted(x for x in both if x not in made)}, 0)
         command = spectra_command(this_platform(), "/Applications")
         if isinstance(command, dict):
             raise Fail(command["message"])
@@ -1019,12 +1087,10 @@ def cmd_init(argv):
             raise Fail(f"`{command} init` failed (exit {p.returncode}): {p.stderr.decode('utf-8', 'replace').strip()[:200]}")
         sd = spec_dir_worktree(top)
         made = sorted(x for x in dirty_paths(top) - dirty
-                      if x in ("CLAUDE.md", ".gitignore", ".spectra.yaml") or x.startswith((sd + "/", ".claude/skills/spectra-",
-                                                                                            ".claude/commands/spectra")))
+                      if x in ("CLAUDE.md", ".gitignore") or bootstrap_file(x, sd))
         if not os.path.isdir(os.path.join(top, sd)) or not any(x.startswith(sd + "/") for x in made):
             raise Fail(f"`{command} init` ran, but git sees no new file under {sd}/ (is it ignored?); nothing was committed")
-        git(top, "add", "--", *made)
-        git(top, "commit", "-q", "-m", f"chore: initialise Spectra, for the spec of this issue (#{a['--issue']})", "--", *made)
+        commit_bootstrap(top, made, a["--issue"])
         left = sorted(x for x, old in own.items() if bytes_of(os.path.join(top, x)) != old)
         return emit({"status": "ok", "committed": made, "left": left}, 0)
     except (Fail, OSError) as exc:
@@ -1077,6 +1143,9 @@ def cmd_preflight(argv):
             return emit({"status": "init-openspec", "message": f"this repository has no {sd}/ directory. "
                          "An issue that changes behaviour needs one: the wrapper makes it and commits it with "
                          f"`spec-change.py init` (`{command} init` at its top level)"}, 1)
+        if uncommitted_bootstrap(top, sd):
+            return emit({"status": "init-openspec", "message": f"{sd}/ is there, but no commit holds it: the wrapper "
+                         "commits it with `spec-change.py init`"}, 1)
         return emit({"status": "ready", "message": ""}, 0)
     except Fail as exc:
         return emit({"status": "error", "message": str(exc)}, 2)
@@ -1218,18 +1287,24 @@ class Delta:
 
     def __init__(self, text):
         self.names = {"ADDED": [], "MODIFIED": [], "REMOVED": []}
-        self.renames, self.bad_renames, self.other = [], [], []
+        self.blocks = {}   # requirement name → its lines below the heading, for ADDED and MODIFIED
+        self.renames, self.bad_renames, self.other, self.text = [], [], [], {}
         for title, lines in sections(text):
             m = DELTA_OP_RE.match(title)
             if not m:
                 if title not in ("Purpose", "Requirements"):
                     self.other.append(title)
+                if title != "Requirements":
+                    self.text[title] = lines
                 continue
             op = m.group(1).upper()
             if op == "RENAMED":
                 self.read_renames(lines)
             else:
-                self.names[op] += list(requirements("\n".join(lines)))
+                found = requirements("\n".join(lines))
+                self.names[op] += list(found)
+                if op != "REMOVED":
+                    self.blocks.update({name: lines_of(block)[1:] for name, (block, _) in found.items()})
 
     def read_renames(self, lines):
         waiting = None   # (line, value) of a FROM that has no TO yet
@@ -1251,6 +1326,18 @@ class Delta:
             waiting = None
         if waiting:
             self.bad_renames.append((rename_name(waiting[1]), "<new name>"))
+
+
+def plain_text(lines):
+    """Lines as compared between a delta and a main spec: without trace comments, separators and blank lines."""
+    text = re.sub(r"<!-- @trace\n.*?-->", "", "\n".join(lines), flags=re.DOTALL)
+    return [x.rstrip() for x in lines_of(text) if x.strip() and not THEMATIC_RE.match(x)]
+
+
+def holds(main, lines):
+    """Are lines, compared as plain_text, one run of consecutive lines of main?"""
+    main, want = plain_text(main), plain_text(lines)
+    return any(main[i:i + len(want)] == want for i in range(len(main) - len(want) + 1))
 
 
 def deltas_in(directory):
@@ -1275,12 +1362,19 @@ def cmd_delta_check(argv):
         if not os.path.isdir(where):
             raise Fail(f"the change {name} is not in the working tree (unpark it first)")
         fix, hint = [], ""
-        for _, path, delta in deltas_in(where):
+        for cap, path, delta in deltas_in(where):
+            main = bytes_of(os.path.join(top, spec_dir_worktree(top), "specs", cap, "spec.md"))
+            now = None if main is None else dict(sections(main.decode("utf-8")))
             if delta.renames:
                 hint = " (a requirement that the same delta renames: Spectra 3.0.0 wants its old name under MODIFIED, 3.1.0 the new one)"
             shown = os.path.relpath(path, top)
-            fix += [{"file": shown, "what": f"the archive drops the section `## {t}` without saying so: put its text under "
-                     f"`## Purpose` as `### {t}`, or under the requirement it belongs to"} for t in delta.other]
+            put = "put its text under the requirement it belongs to"
+            fix += [{"file": shown, "what": f"the archive drops the section `## {t}` without saying so: "
+                     + (f"put its text under `## Purpose` as `### {t}`, or under the requirement it belongs to"
+                        if now is None else put)} for t in delta.other]
+            if now is not None and "Purpose" in delta.text and not holds(now.get("Purpose", []), delta.text["Purpose"]):
+                fix.append({"file": shown, "what": "the archive keeps the Purpose that the main spec has and drops this "
+                            f"one without saying so: {put}, and leave `## Purpose` out of the delta"})
             fix += [{"file": shown, "what": "the archive does not apply this rename: write it as two lines, without "
                      f"backticks: `- FROM: ### Requirement: {old}` and below it, indented by two spaces, "
                      f"`TO: ### Requirement: {new}`"} for old, new in delta.bad_renames]
@@ -1301,31 +1395,57 @@ def cmd_delta_check(argv):
 
 
 def spec_mismatches(cap, delta, main, head):
-    """Where the main spec of a capability (None: no file) differs from what the delta said. head: its text at HEAD."""
-    titles = {t for t, _ in sections(main or "")}
+    """Where the main spec of a capability (None: no file) differs from what the delta said. head: its text at HEAD.
+    Text is compared, not only titles."""
+    now, before = dict(sections(main or "")), dict(sections(head or ""))
     have = requirements(main or "")
-    out = [f"{cap}: the section `## {t}` of the change is not in the main spec" for t in delta.other if t not in titles]
-    out += [f"{cap}: the section `## {t}` was in the main spec and is gone"
-            for t, _ in sections(head or "") if t not in titles and t not in delta.other]
+    out = [f"{cap}: the text of the section `## {t}` of the change is not in the main spec"
+           for t, lines in delta.text.items() if t not in now or not holds(now[t], lines)]
+    out += [f"{cap}: the section `## {t}` was in the main spec and is gone or has lost text" for t, lines in before.items()
+            if t != "Requirements" and t not in delta.text and (t not in now or not holds(now[t], lines))]
     new_of = dict(delta.renames)
     for old, new in delta.renames:
         if new not in have or (old in have and old not in delta.names["ADDED"]):
             out.append(f"{cap}: the requirement `{old}` was not renamed to `{new}`")
     for op in ("ADDED", "MODIFIED"):
-        out += [f"{cap}: the requirement `{n}` ({op}) is not in the main spec"
-                for n in delta.names[op] if n not in have and new_of.get(n) not in have]
+        for n in delta.names[op]:
+            name = n if n in have else new_of.get(n)
+            if name not in have:
+                out.append(f"{cap}: the requirement `{n}` ({op}) is not in the main spec")
+            elif plain_text(lines_of(have[name][0])[1:]) != plain_text(delta.blocks[n]):
+                out.append(f"{cap}: the requirement `{name}` ({op}) does not have the text of the change")
     out += [f"{cap}: the requirement `{n}` (REMOVED) is still in the main spec"
             for n in delta.names["REMOVED"] if n in have and n not in delta.names["ADDED"]]
     return out
 
 
+def default_ref(top):
+    """The remote's default branch as this clone last saw it, or "" (no remote, or none of the three names)."""
+    for ref in ("refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/remotes/origin/master"):
+        if git(top, "rev-parse", "--verify", "--quiet", ref + "^{commit}", check=False).returncode == 0:
+            return ref
+    return ""
+
+
 def issue_files(top, n):
-    """The files changed by the commits of HEAD's history that name issue n, or None when no commit names it."""
+    """The files changed by the commits of this work that name issue n, or None when no commit names it.
+
+    Only commits that are not on the remote's default branch are read: where issues and code live in two
+    repositories, an old commit of the code repository can name its own issue n. When some commit names the issue
+    with its repository (`<owner>/<repo>#<n>`), a bare `#<n>` does not count."""
     path, _ = find_config(main_tree(top) or top)
-    names = names_issue(config_of(path) if path else {}, n)
-    log = git(top, "log", "--no-show-signature", "--encoding=UTF-8", "-z", "--format=%H%n%B", "HEAD", "--")
-    ids = [rec.partition("\n")[0] for rec in log.stdout.decode("utf-8", "replace").split("\x00")
-           if names.search(rec.partition("\n")[2])]
+    data = config_of(path) if path else {}
+    ref = default_ref(top)
+    log = git(top, "log", "--no-show-signature", "--encoding=UTF-8", "-z", "--format=%H%n%B", "HEAD",
+              *(["^" + ref] if ref else []), "--")
+    records = [rec.partition("\n")[::2] for rec in log.stdout.decode("utf-8", "replace").split("\x00") if rec]
+    ids = []
+    gh = data.get("github_repo")
+    if isinstance(gh, str) and gh:
+        full = re.compile(r"(?<![A-Za-z0-9_./-])%s#%s(?![0-9])" % (re.escape(gh), n), re.IGNORECASE)
+        ids = [i for i, body in records if full.search(body)]
+    names = names_issue(data, n)
+    ids = ids or [i for i, body in records if names.search(body)]
     if not all(HEX_ID_RE.match(i) for i in ids):
         raise Fail("git log printed a line that is not a commit id")
     files = set()
@@ -1392,6 +1512,10 @@ def cmd_archive_settle(argv):
                 if not os.listdir(os.path.dirname(full)):
                     os.rmdir(os.path.dirname(full))
                 removed.append(rel)
+                specs = os.path.join(top, sd, "specs")
+                if not os.listdir(specs):   # git keeps no empty directory, and `links` reads a missing one as an error
+                    with open(os.path.join(specs, ".gitkeep"), "wb"):
+                        pass
                 continue
             text, dropped = retrace(main, name, mine, tracked, sd)
             if dropped:

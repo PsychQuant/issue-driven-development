@@ -1445,6 +1445,8 @@ DIAGNOSIS="${LATEST_DIAGNOSIS:-}"
 
 #### Step 3b.2: Discuss
 
+session 沒有 `spectra-discuss`、`instructions --skill discuss` 又印不出內文時，略過 discuss：拿 Diagnosis 的 Strategy 當 Step 3b.3 的結論，不停下（#648）。
+
 Build args conditionally — **inline comment cross-references "Attended interaction permits sub-skill questions" requirement**(Task 4.4):
 
 ```bash
@@ -1525,8 +1527,8 @@ Renames (#617): to rename a requirement, write under '## RENAMED Requirements' a
 and on the next line, indented by two spaces, 'TO: ### Requirement: <new name>'. Neither name is wrapped in backticks:
 with backticks the change validates, and the archive renames nothing without an error. When the same delta also
 modifies that requirement, '## MODIFIED Requirements' uses the old name under Spectra 3.0.0 and the new name under 3.1.0.
-Shared text (#557): the archive keeps '## Purpose' and '## Requirements' only. Put what the Examples share under
-'## Purpose' as a '###' section, never in a '##' section of its own."
+Shared text (#557): the archive keeps '## Purpose' and '## Requirements' only, and the old Purpose of a capability that
+exists. Put what the Examples share under '## Purpose' as a '###' section for a new capability, under the requirement otherwise."
 
 # Conditional: unattended only — see spec idd-pr-hitl-modes,
 # requirement "Attended interaction permits sub-skill questions".
