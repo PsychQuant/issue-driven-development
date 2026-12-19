@@ -460,6 +460,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The spec preflight takes no command from the repository (#748).** With an empty or relative entry in PATH (a trailing colon,
+  `.`), the block ran a `python3`, `jq` or `gh` that lay in the repository. It uses only the absolute entries now, also in
+  `idd-all`'s copy and in the early preflight. Change `idd-748-absolute-path-entries`.
+
 - **The archive commit holds only the archive (#789).** `spectra archive` takes its own line out of `.gitignore` and the newline
   off the end of a main spec, and those changes went into the commit unseen. `archive-settle` puts both back, lists the paths
   that belong to the archive (`commit`) and every other change in the tree (`outside`); the contract commits the first and

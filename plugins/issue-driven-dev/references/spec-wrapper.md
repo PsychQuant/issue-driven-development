@@ -9,6 +9,8 @@
 ## 1. Preflight（建立任何東西之前）
 
 ```bash
+# #748: only the absolute entries of PATH: an empty or relative one is the repository, and a file in it would run
+P_LEFT="$PATH:"; P_ABS=""; while [ -n "$P_LEFT" ]; do case "$P_LEFT" in /*) P_ABS="${P_ABS:+$P_ABS:}${P_LEFT%%:*}" ;; esac; P_LEFT="${P_LEFT#*:}"; done; export PATH="$P_ABS"
 PERM=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/lib/gh-rest.sh" repo-view --repo "$GITHUB_REPO" --json viewerPermission 2>/dev/null | jq -r '.viewerPermission // ""' 2>/dev/null)
 case "$PERM" in
   WRITE|MAINTAIN|ADMIN) CAN_WRITE=yes ;;
