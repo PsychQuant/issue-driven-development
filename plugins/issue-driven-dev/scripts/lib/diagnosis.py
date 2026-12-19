@@ -12,6 +12,11 @@ Decisions`.
 Before #458 every reader matched the prefix, so a `## Diagnosis Decisions (Step 4 confirmation)` comment posted
 after the Diagnosis was read in its place and the gate answered complexity-missing.
 
+A heading inside a fenced code block is text (#819): a comment that shows how a Diagnosis is written is not one. A
+fence is read as CommonMark has it: at most three leading blanks, then three or more backticks (with no further
+backtick on the line) or tildes; a line that holds only the same character, at least as many of them, closes it, and
+one that is never closed runs to the end.
+
 The author. A Diagnosis counts when its author can write to the repository (author_association OWNER, MEMBER or
 COLLABORATOR: on a public repository anyone can comment), or is the account running the pipeline (#444): on a
 repository that account cannot write to, its own Diagnosis has the association NONE. Nobody else can post under
@@ -24,9 +29,21 @@ TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
 NOTE = r"[(（](?:[^()（）\r\n]|[(（][^()（）\r\n]*[)）])*[)）]"
 HEADING_RE = re.compile(r"(?m)^[ ]{0,3}## Diagnosis[ \t]*(?:" + NOTE + r"[ \t]*)?\r?$")
 
+FENCE_RE = re.compile(r"^ {0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)$")
+
 
 def is_diagnosis(body):
-    return bool(HEADING_RE.search(body or ""))
+    fence = ""
+    for line in (body or "").split("\n"):
+        mark = FENCE_RE.match(line)
+        if fence:
+            if mark and mark.group(1)[0] == fence[0] and len(mark.group(1)) >= len(fence) and not mark.group(2).strip():
+                fence = ""
+        elif mark:
+            fence = mark.group(1)
+        elif HEADING_RE.match(line):
+            return True
+    return False
 
 
 def association(comment):

@@ -65,6 +65,22 @@ for h in '## Diagnosis (draft' '## Diagnosis (Step 4) Decisions' '## Diagnosis (
   pick "[$(c OWNER me "$D"),$(c OWNER me "$h\n\nother")]"
   refute_grep "'$h' is not a Diagnosis heading: the note is closed and ends the line" 'other' "$OUT"
 done
+# spec-example: actionability-gate / a Diagnosis heading in a code block
+echo "latest-diagnosis: a heading in a code block (#819)"
+for f in '```' '~~~' '````' '   ```md'; do
+  e="${f##* }"; e="${e%md}"
+  pick "[$(c OWNER me "$D"),$(c OWNER me "Write it like this:\n\n$f\n## Diagnosis\n\n### Type\nexample\n$e\n\nthanks")]"
+  assert_grep "an example inside '$f' does not replace the Diagnosis" '### Complexity' "$OUT"
+  refute_grep "…and is not read" 'example' "$OUT"
+done
+pick "[$(c OWNER me "$D"),$(c OWNER me '````\n```\n## Diagnosis\nexample\n````')]"
+refute_grep "a shorter fence inside does not end the block" 'example' "$OUT"
+pick "[$(c OWNER me "$D"),$(c OWNER me '```\ncode\n```\n\n## Diagnosis\n\n### Complexity\nPlan')]"
+assert_grep "a heading after a closed block is the Diagnosis" 'Plan' "$OUT"
+pick "[$(c OWNER me "$D"),$(c OWNER me '```x``` is inline\n\n## Diagnosis\n\n### Complexity\nPlan')]"
+assert_grep "a line that starts with inline backticks opens no block" 'Plan' "$OUT"
+pick "[$(c OWNER me "$D"),$(c OWNER me '> **Edit 2026-12-01**: r\n\n---\n\n## Diagnosis\n\n### Complexity\nPlan\n\n```\ncode\n```')]"
+assert_grep "a Diagnosis under a prepended note is read as before" 'Plan' "$OUT"
 pick "[$(c OWNER me 'no heading here')]"
 assert_exit "no Diagnosis: exit 0" 0 "$RC"
 assert_eq "…and nothing printed" "" "$OUT"

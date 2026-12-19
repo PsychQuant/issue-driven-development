@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # test.sh — fixture suite for check-diagnosis-readiness.sh detection logic
 # (#61 — verify follow-up from #53; regex contract refined in #64/#65).
-# Locks the DOCUMENTED behavior verbatim, including the acknowledged fenced-
-# quote false-positive (#65 known limitation — changing it must flip a test
-# deliberately, not silently).
+# Locks the DOCUMENTED behavior verbatim. A heading quoted in a fenced code block
+# used to count (#65, an acknowledged limitation); #819 changed the shared rule,
+# and shape 6 was flipped with it.
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/../../check-diagnosis-readiness.sh"
@@ -40,7 +40,7 @@ printf 'He said "## Diagnosis is required" somewhere.\n'     > "$W/bodies/2.txt"
 printf '   ## Diagnosis\nindent-3 heading\n'                 > "$W/bodies/3.txt"   # 3-space (CommonMark heading) → ready
 printf '    ## Diagnosis\nindent-4 = code block\n'           > "$W/bodies/4.txt"   # 4-space → NOT
 printf '> ## Diagnosis\nblockquoted\n'                       > "$W/bodies/5.txt"   # blockquote prefix → NOT
-printf '```\n## Diagnosis\n```\nexample only\n'              > "$W/bodies/6.txt"   # fenced quote → documented FALSE-POSITIVE (ready)
+printf '```\n## Diagnosis\n```\nexample only\n'              > "$W/bodies/6.txt"   # fenced quote → NOT (#819)
 printf '\t## Diagnosis\ntab indent\n'                        > "$W/bodies/7.txt"   # tab → NOT
 printf 'no diagnosis at all\n'                               > "$W/bodies/8.txt"   # none → NOT
 
@@ -49,10 +49,10 @@ assert_grep  "canonical(1) → ready"                    '"ready":[' "$OUT"
 python3 - "$OUT" <<'PY' && r=0 || r=1
 import json,sys
 d=json.loads(sys.argv[1])
-assert sorted(d["ready"])==[1,3,6], d
-assert sorted(d["not_ready"])==[2,4,5,7,8], d
+assert sorted(d["ready"])==[1,3], d
+assert sorted(d["not_ready"])==[2,4,5,6,7,8], d
 PY
-assert_exit "8-shape 矩陣分類完全符合文件化契約（含 #65 已知 fenced 誤陽）" 0 $r
+assert_exit "8-shape 矩陣分類完全符合文件化契約（code fence 裡的標題不算，#819）" 0 $r
 
 # #458: the shared heading rule (scripts/lib/diagnosis.py); the author is not looked at
 printf '## Diagnosis Decisions (Step 4)\n'  > "$W/bodies/10.txt"

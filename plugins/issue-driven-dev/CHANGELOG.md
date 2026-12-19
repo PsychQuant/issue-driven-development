@@ -395,6 +395,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A `## Diagnosis` heading inside a code block no longer counts as a Diagnosis (#819).** A comment that showed how
+  a Diagnosis is written replaced the real one for every reader: the gate, the type reads of `idd-all` and
+  `idd-close`, and `check-diagnosis-readiness.sh`, where it was a documented limitation (#65).
 - **`idd-close` Step 1.6 matches file names that are not ASCII, and sees what a merge commit deletes (#818, #819).**
   git prints such a name escaped by default, so a checked item that named `docs/測.md` was reported as "not in the
   issue's commits", and a test file in a top-level `tests/` was not recognized. Names are now read unescaped; a
