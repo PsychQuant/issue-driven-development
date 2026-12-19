@@ -354,6 +354,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Changing the branch no longer writes over files git ignores (#587).** git takes an ignored file as expendable: a
+  checkout or a fast-forward that brings the same path replaces it without a word. Every `git checkout` and
+  `git merge` the skills run or tell a person to run now carries `--no-overwrite-ignore` and stops with the names of
+  the files; `git pull` and `gh pr checkout`, which cannot, are gone from the flows (`idd-verify --pr` fetches the
+  head and checks it out detached). When `/idd-all` degrades to direct-commit and cannot return to the default
+  branch it stops, where it used to commit on the branch it had made. `checkout-keeps-ignored` checks every command.
+  Change `idd-587-ignored-files`.
 - **`/idd-all` goes on when the name of its branch is taken (#391).** Where `idd/<N>-<slug>` existed and there was
   nothing to continue, the branch setup held only a comment that told the agent to ask, and an unattended run has
   nobody to answer. `scripts/take-branch.sh` now decides: an empty branch is used again from the newest default

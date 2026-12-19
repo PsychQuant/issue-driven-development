@@ -248,7 +248,9 @@ When `--pr <N>` is set, reviewer agents need actual file access for `Read` and `
 ORIGINAL_BRANCH=$(git branch --show-current); [ -n "$ORIGINAL_BRANCH" ] || ORIGINAL_BRANCH=$(git rev-parse HEAD)
 
 # Checkout PR head
-git fetch -q origin "pull/$PR/head" && git checkout -q --no-overwrite-ignore --detach FETCH_HEAD
+PR_REMOTE="https://github.com/$GITHUB_REPO"   # in a clone of a fork, origin does not have the pull request
+while IFS= read -r r; do case "$(git remote get-url "$r" 2>/dev/null)" in *[:/]"$GITHUB_REPO"|*[:/]"$GITHUB_REPO".git) PR_REMOTE="$r"; break ;; esac; done <<< "$(git remote)"
+git fetch -q "$PR_REMOTE" "pull/$PR/head" && git checkout -q --no-overwrite-ignore --detach FETCH_HEAD
 
 # Run 6-AI verify (reviewers see PR's tree state)
 # ... existing verify execution ...

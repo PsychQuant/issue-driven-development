@@ -847,7 +847,9 @@ ORIGINAL_BRANCH=$(git branch --show-current); [ -n "$ORIGINAL_BRANCH" ] || ORIGI
 
 # checkout PR head, detached: no local branch is made or moved. Not `gh pr checkout`, whose checkout writes over a file
 # git ignores here when the PR tracks it; this one stops and names the file (#587)
-git fetch -q origin "pull/$PR/head" && git checkout -q --no-overwrite-ignore --detach FETCH_HEAD || { echo "The head of PR #$PR was not checked out (git's reason is above) — abort"; exit 1; }
+PR_REMOTE="https://github.com/$GITHUB_REPO"   # in a clone of a fork, origin does not have the pull request
+while IFS= read -r r; do case "$(git remote get-url "$r" 2>/dev/null)" in *[:/]"$GITHUB_REPO"|*[:/]"$GITHUB_REPO".git) PR_REMOTE="$r"; break ;; esac; done <<< "$(git remote)"
+git fetch -q "$PR_REMOTE" "pull/$PR/head" && git checkout -q --no-overwrite-ignore --detach FETCH_HEAD || { echo "The head of PR #$PR was not checked out (git's reason is above) — abort"; exit 1; }
 ```
 
 ### Step 0.7: PR ↔ issue 對應強制（PR mode only，v2.37.0+）
