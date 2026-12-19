@@ -278,10 +278,24 @@ chooses() { # label block-text
   assert_grep "$1: falls back to spxa" "spxa" "$2"
   assert_true "$1: before its first call" "[ -n '$choose' ] && [ -n '$first_call' ] && [ '$choose' -le '$first_call' ]"
 }
-chooses "contract step 3" "$(cat "$W/step3.sh")"
+# #500: the lookup of contract step 3 and of idd-plan Step 2 is one command, which chooses spectra or spxa itself
+assert_grep "contract step 3: looks the change up with open-change" 'spec-change.py" open-change' "$(cat "$W/step3.sh")"
+assert_grep "idd-plan lookup: looks the change up with open-change" 'spec-change.py" open-change' "$(cat "$PLAN")"
+mkdir -p "$W/only-spxa" "$W/both-names"
+python3 - "$W/only-spxa/spxa" "$W/both-names/spxa" "$W/both-names/spectra" <<'PYX'
+import os, sys
+for p in sys.argv[1:]:
+    name = "idd-5-from-" + os.path.basename(p)
+    with open(p, "w") as fh:
+        fh.write('#!/bin/sh\ncase "$*" in *--parked*) echo \'{"parked":[]}\' ;; *) echo \'{"changes":[{"name":"%s"}]}\' ;; esac\n' % name)
+    os.chmod(p, 0o755)
+PYX
+PY3="$(command -v python3)"
+found() { PATH="$1:/usr/bin:/bin" "$PY3" "$PLUGIN/scripts/spec-change.py" open-change --cwd "$W" --issue 5 2>&1; }
+assert_grep "open-change: falls back to spxa when spectra is not on PATH" '"change": "idd-5-from-spxa"' "$(found "$W/only-spxa")"
+assert_grep "open-change: prefers spectra when both are" '"change": "idd-5-from-spectra"' "$(found "$W/both-names")"
 chooses "contract step 4" "$(cat "$W/step4.sh")"
 chooses "contract step 5" "$(cat "$W/step5.sh")"
-chooses "idd-plan lookup" "$(awk '/^PLAN_LOOKUP=""; EXISTING=""/{b=1} b {print} b && /^printf .→ idd-plan change lookup/{exit}' "$PLAN")"
 chooses "idd-all tasks lookup" "$(awk '/^```bash$/{b=1; buf=""; next} b && /^```$/{b=0; if (buf ~ /instructions apply --change/) {printf "%s", buf; exit} next} b {buf = buf $0 "\n"}' "$ALL")"
 S035=$(block_of "$ALL" '^#### Step 0.35: ')
 assert_grep "idd-all Step 0.35 warns only when neither spectra nor spxa is on PATH" 'type -P spxa' "$S035"

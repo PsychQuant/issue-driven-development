@@ -76,6 +76,13 @@ Subcommands
         no longer be found is refused too (exit 4 otherwise: nothing is removed). run likewise writes nothing for such an issue without that token. Every write for an issue of a
         rest run (init's record, run's removal and its result, reset's removals) is made holding the lock of that run,
         after the token was checked under it; only the result of a merge is written whatever the token is by then.
+  handover --cwd C --issue N --to D
+        After idd-implement (#488): the phases that follow run in D, the directory it says it worked in. D is C: nothing
+        is changed. D is the standalone clone idd-clone.py made for N from the main folder that holds C: the run state
+        moves there with its times, flags and run_id, its branch becomes the branch D is on, and the unattended marker
+        moves too. Any other D, and the cases of handover_refused, exit 4 and change nothing. Prints one JSON line:
+        cwd, branch, run_state (kept, moved, none) and left_on (the branch C is on, when D is not C). Exit 0, 3 a file
+        could not be written, 4 refused, 64 usage.
   settle-merge --cwd C --repo O/R --issue N [--rest-token K] [--merged-branch delete|keep]
         What an earlier close stage left at C (#668): settle whether its merge happened, and merge nothing.
         init exits 3 while a result there may record a merge, or records one another session closes; settle-merge is
@@ -1018,6 +1025,97 @@ def cmd_reset(argv):
     except (Stop, OSError) as exc:
         print(f"close-stage: reset failed: {exc}", file=sys.stderr)
         return 3
+    return 0
+
+
+# ── handover ───────────────────────────────────────────────────────────────
+
+IDD_CLONE = os.path.join(HERE, "idd-clone.py")
+MARKER = "unattended.json"   # the name lib/unattended-state.sh uses
+
+
+def made_clone_of(cwd, to, n):
+    """True when `to` is the top of the clone idd-clone.py made for issue n, and its main folder is the one that holds
+    `cwd` (the main working tree itself, or a linked worktree of it)."""
+    rc, root, _ = run_cmd([sys.executable, IDD_CLONE, "in-clone", "--cwd", to])
+    root = root.strip("\n")
+    if rc != 0 or not root or not same_dir(to, os.path.join(root, ".claude", "worktrees", f"clone-{n}")):
+        return False
+    common = git(cwd, "rev-parse", "--git-common-dir")
+    common = os.path.realpath(common if os.path.isabs(common) else os.path.join(cwd, common))
+    return same_dir(git(cwd, "rev-parse", "--show-toplevel"), root) \
+        or (os.path.basename(common) == ".git" and same_dir(os.path.dirname(common), root))
+
+
+def left_behind(cwd, to, default):
+    """True when the branch `cwd` is on has commits that origin's default branch does not have and the branch of `to`
+    does not hold either: the phases after this would verify and push without them."""
+    head = git(cwd, "rev-parse", "HEAD")
+    if git(cwd, "rev-list", "--count", head, f"^refs/remotes/origin/{default}") == "0":
+        return False
+    return run_cmd([GIT, "-C", to, "merge-base", "--is-ancestor", head, "HEAD"])[0] != 0
+
+
+def handover_refused(cwd, to, n, rec, branch):
+    """Why the run of issue n at `cwd` cannot go on in its clone `to`, which is on `branch`, or "" (a closed list)."""
+    if rest_root_of(cwd, n):
+        return "an issue of a rest run stays in the directory rest-queue.py next gave"
+    if rec and rec.get("in_chain"):
+        return f"the run is part of a chain, whose commits belong on the chain's branch in {cwd}"
+    if rec and rec.get("path") == "direct-commit":
+        if rec.get("branch") != branch:   # a commit meant for one branch must not be pushed as another
+            return f"the run commits directly to {rec.get('branch')}, and the clone is on {branch or 'no branch'}"
+    elif not re.match(rf"^idd/{n}(?:-|$)", branch):   # Phase 5 pushes this branch: never the default branch
+        return f"the clone is on {branch or 'no branch'}, not on a branch of #{n} (idd/{n}-…)"
+    default = (rec or {}).get("default") or git(to, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").split("/", 1)[-1]
+    if left_behind(cwd, to, default):
+        return f"{cwd} has commits that are neither on origin's default branch nor in the clone, and verify would not see them"
+    if not removable(to, n):
+        return (f"an earlier run of #{n} left a result in {to} that may record a merge; "
+                f"close-stage.py settle-merge --cwd {to} settles it")
+    return ""
+
+
+def cmd_handover(argv):
+    a = parse(argv, {"--cwd": "value", "--issue": "value", "--to": "value"})
+    if a is None or len(a) != 3 or not os.path.isdir(a["--cwd"]) or not os.path.isdir(a["--to"]) \
+            or not re.match(r"^[1-9][0-9]*$", a["--issue"]):
+        return usage("handover needs --cwd <dir> --issue <digits> --to <dir>")
+    cwd, to, n = os.path.realpath(a["--cwd"]), os.path.realpath(a["--to"]), int(a["--issue"])
+    try:
+        if same_dir(cwd, to):
+            print(json.dumps({"cwd": a["--cwd"], "branch": git(to, "branch", "--show-current"), "run_state": "kept",
+                              "left_on": None}, ensure_ascii=False))
+            return 0
+        why = "" if made_clone_of(cwd, to, n) else f"{to} is neither {cwd} nor the standalone clone made for #{n} from it"
+        branch = "" if why else git(to, "branch", "--show-current")
+        rec = the_record(cwd, n)
+        why = why or handover_refused(cwd, to, n, rec, branch)
+        if why:
+            print(f"close-stage: handover refused: {why} — nothing is changed", file=sys.stderr)
+            return 4
+        left_on = git(cwd, "branch", "--show-current")
+        with state_lock(to, n):
+            for path in (state_path(to, n), result_path(to, n)):   # of an earlier run in this clone
+                if os.path.lexists(path):
+                    os.unlink(path)
+            if rec:
+                write_state(to, n, dict(rec, branch=branch, ci_results=state_dir(to)))
+        marker = safe_path(os.path.join(state_dir(cwd), MARKER))
+        if os.path.isfile(marker):
+            with open(marker, encoding="utf-8") as src, \
+                    open(safe_path(os.path.join(state_dir(to), MARKER)), "w", encoding="utf-8") as dst:
+                dst.write(src.read())
+        # only now is anything taken away at the old place: a failure above leaves the run there whole
+        if rec:
+            with state_lock(cwd, n):
+                os.unlink(state_path(cwd, n))
+        clear_marker(cwd)
+    except (Stop, OSError) as exc:
+        print(f"close-stage: handover failed: {exc}", file=sys.stderr)
+        return 3
+    print(json.dumps({"cwd": to, "branch": branch, "run_state": "moved" if rec else "none", "left_on": left_on or None},
+                     ensure_ascii=False))
     return 0
 
 
@@ -2655,7 +2753,7 @@ def cmd_pr_check(argv):
 
 
 HANDLERS = {"rest-review": cmd_rest_review, "init": cmd_init, "reset": cmd_reset, "gate": cmd_gate, "next": cmd_next,
-            "place": cmd_place, "push": cmd_push,
+            "place": cmd_place, "push": cmd_push, "handover": cmd_handover,
             "pr-check": cmd_pr_check, "delete-branch": cmd_delete_branch,
             "run": cmd_run, "settle-merge": cmd_settle, "confirm-close": cmd_confirm}
 # The commands that take the token of a rest run (closed list): init with a rest root; run for an issue whose record
@@ -2670,7 +2768,7 @@ REST_TOKEN = ("init", "run", "reset", "gate", "next", "settle-merge")
 
 def main(argv):
     if not argv:
-        return usage("subcommand required: init | reset | gate | next | pr-check | run | settle-merge | confirm-close | delete-branch")
+        return usage("subcommand required: init | reset | handover | gate | next | pr-check | run | settle-merge | confirm-close | delete-branch")
     sub, rest = argv[0], argv[1:]
     if sub not in HANDLERS:
         return usage(f"unknown subcommand '{sub}'")

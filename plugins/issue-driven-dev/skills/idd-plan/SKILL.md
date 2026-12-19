@@ -100,16 +100,12 @@ gh issue view $NUMBER --repo $GITHUB_REPO --json title,body,labels   # comments 
 # 0. issue 號進 REST path 前先驗型
 case "$NUMBER" in ''|*[!0-9]*) echo "FATAL: non-numeric issue number: $NUMBER" >&2; exit 1 ;; esac
 
-# 1. 最新 Diagnosis comment —— 只信任 OWNER / MEMBER / COLLABORATOR 寫的（public repo 任何帳號都能留言）；必須分頁。`gh issue view --json comments` 只回最舊的 100 則，
-#    issue 一長，最新的 diagnosis 正好是被丟掉的那一則（#295 同族；`--paginate --jq` 每頁一個 array，`jq -s add` 收攏）。
-#    抓取與折疊分開捕捉（折疊 `jq -s | python3` 仍是同一條管線）：管線裡 `gh` 失敗時 `jq -s` 收到空輸入照樣回 `[]`，失敗的抓取會被讀成「沒有 diagnosis」；第 2 頁以後才失敗則會拿不完整的 comment 判定。
-PAGES=$(gh api "repos/$GITHUB_REPO/issues/$NUMBER/comments" --paginate --jq '[.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") | {body}]') \
+# 1. 最新 Diagnosis comment —— 哪一則算、誰寫的才算，由 scripts/latest-diagnosis.py 判定（標題恰為 `## Diagnosis`；作者有寫入權，或就是執行這次流程的帳號；#458、#444）。
+#    必須分頁：`gh issue view --json comments` 只回最舊的 100 則，issue 一長，最新的 diagnosis 正好是被丟掉的那一則（#295 同族）。
+#    抓取與判定分開捕捉：接成一條管線時 `gh` 失敗會被讀成「沒有 diagnosis」；第 2 頁以後才失敗則會拿不完整的 comment 判定。
+PAGES=$(gh api "repos/$GITHUB_REPO/issues/$NUMBER/comments" --paginate --jq '[.[] | {body, author_association, login: .user.login}]') \
     || { echo "FATAL: gate #$NUMBER: comment fetch failed — gate not evaluated" >&2; exit 1; }
-LATEST_DIAGNOSIS=$(jq -s 'add // []' <<<"$PAGES" | python3 -c '
-import json, sys, re
-cs = json.load(sys.stdin)
-ds = [c for c in cs if re.search(r"(?m)^## Diagnosis", c["body"])]   # line-anchored，引述/inline 不算（v2.68.0+ #59）
-print(ds[-1]["body"] if ds else "")') \
+LATEST_DIAGNOSIS=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" <<<"$PAGES") \
     || { echo "FATAL: gate #$NUMBER: comment fold failed — gate not evaluated" >&2; exit 1; }
 
 # 2. 另外兩個訊號：labels，與 body 的 ### Blocking（經 helper 讀；idd-update 的 `- (none)` placeholder 算空）
@@ -167,21 +163,17 @@ printf 'raw<<<\n'; printf '%s\n%s\n' "${COMPLEXITY_ERR:-}" "${BLOCK_LINE:-}" | s
 要寫規格時先跑這一段（宣告豁免時不跑）。`NUMBER` 要在同一次 Bash 呼叫裡設成這張 issue 的號碼，每次呼叫都是新的 shell：
 
 ```bash
-PLAN_LOOKUP=""; EXISTING=""
-case "${NUMBER:-}" in ''|0*|*[!0-9]*) PLAN_LOOKUP="stop: NUMBER is not this issue's number in this shell (it is empty, starts with 0, or is not a decimal number); set it in the same Bash call and run this block again" ;; esac
-SPECTRA=$(type -P spectra || type -P spxa)   # #742: the executable, as the preflight finds it (spxa: the npm package)
-[ -n "$PLAN_LOOKUP" ] ||
-if A=$("$SPECTRA" list --json 2>/dev/null) && B=$("$SPECTRA" list --parked --json 2>/dev/null) \
-   && printf '%s' "$A" | jq -e . >/dev/null 2>&1 && printf '%s' "$B" | jq -e . >/dev/null 2>&1; then
-  EXISTING=$( { printf '%s' "$A" | jq -r '.changes[]?.name'; printf '%s' "$B" | jq -r '.parked[]?.name'; } | grep -E "^idd-${NUMBER}-" | head -1)
-  PLAN_LOOKUP="${EXISTING:-new}"
-else
-  PLAN_LOOKUP="stop: the change list could not be read ($SPECTRA list failed or did not print JSON); fix that and run again"
-fi
+PLAN_LOOKUP=""
+OPEN=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" open-change --cwd "${CWD:-.}" --issue "${NUMBER:-0}")
+case "$(printf '%s' "$OPEN" | jq -r '.status // "error"' 2>/dev/null)" in
+  open) PLAN_LOOKUP=$(printf '%s' "$OPEN" | jq -r '.change') ;;
+  none) PLAN_LOOKUP="new" ;;
+  *) PLAN_LOOKUP="stop: the change list could not be read ($(printf '%s' "$OPEN" | jq -r '.reason // "no answer"' 2>/dev/null)); fix that and run again" ;;
+esac
 printf '→ idd-plan change lookup: %s\n' "$PLAN_LOOKUP"
 ```
 
-查詢的三行與契約第 3 步的相同（`spec-wrapper-contract` 逐行比對兩處），本 skill 不跑契約在那之後的 plan 檢查。`NUMBER` 沒設、是空字串、以 0 開頭或不是十進位數字時，區塊不查清單，直接印 `stop:`：少了這個檢查，名稱過濾比對不到任何東西，開著的 change 會被讀成沒有（#499）。契約第 3 步的查詢還沒有這個檢查（#496）。兩個限制與契約相同（#496）：同時有兩個以上 `idd-<N>-` change 時取第一個（active 先於 parked）；清單是 JSON 但形狀不對時讀成沒有 change。
+查詢與契約第 3 步用同一個指令（`spec-change.py open-change`，#500），本 skill 不跑契約在那之後的 plan 檢查。issue 號（`NUMBER`）沒設、是空字串、以 0 開頭或不是十進位數字，清單讀不到、不是 JSON 或形狀不對時，指令回 `error`、不查清單，區塊印 `stop:`，不把開著的 change 讀成沒有（#499）。同時有兩個以上 `idd-<N>-` change 時取第一個（active 先於 parked，#496）。
 
 格式：
 
@@ -370,7 +362,7 @@ idd-plan #NNN
               └─ Step 5.5: PR (if PR path) / Step 6: idd-update phase=implemented
 ```
 
-idd-implement 偵測「已有 `## Implementation Plan` comment 在 issue 上」就不另貼 plan，避免 plan duplication；要寫規格時的 propose 仍在它的 Step 2 做。
+idd-implement 偵測到 issue 上最新的 plan 是本 skill 貼、人核准過的那一則（`spec-change.py plan` 印 `"approved_plan": true`，#500）就不另貼 plan，避免 plan duplication；要寫規格時的 propose 仍在它的 Step 2 做。
 
 ## 與 idd-all 的整合
 

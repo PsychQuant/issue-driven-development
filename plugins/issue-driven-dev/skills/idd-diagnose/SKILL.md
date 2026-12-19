@@ -12,6 +12,7 @@ allowed-tools:
   - Bash(git:*)
   - Bash(grep:*)
   - Bash(find:*)
+  - Bash(python3:*)
   - Read
   - Glob
   - Grep
@@ -94,75 +95,18 @@ TaskCreate(name="auto_update_body", description="Step 5: 跑 /idd-update #NNN �
 `(category: state-field-update, scope: gate condition relaxation per #150 Path C pattern + #137 reason-pattern accept)` per [`rules/append-vs-modify.md`](../../rules/append-vs-modify.md)。 Reason literal cited from [Reason pattern registry](../../rules/append-vs-modify.md#reason-pattern-registry) — strict literal `unattended-auto-Step-4.6-deferred`(dot-escaped regex `^unattended-auto-Step-4\.6-deferred$`,case-sensitive)。
 
 ```bash
-# Read issue body
-BODY=$(gh issue view $NUMBER --repo $GITHUB_REPO --json body --jq '.body')
-
-# Strip ``` fenced code blocks BEFORE scanning (#181). A `### Clarity Surface` that only
-# appears INSIDE a code fence — an issue that documents / illustrates the annotation format
-# (like #181 itself, or #178) — is NOT a real annotation block and must not trip the gate.
-# Mirrors idd-list Step 3.5 strip_fenced_code() (#14): the awk toggles `infence` on any line
-# whose first non-space chars are ``` and prints only out-of-fence lines; inline `code` is
-# left alone (rarer false positive). NOTE the ``` in the awk regex stays MID-line on purpose
-# (the line starts with BODY_SCAN=) so it does not close THIS markdown ```bash fence.
-BODY_SCAN=$(printf '%s\n' "$BODY" | awk '/^[[:space:]]*```/{infence=!infence; next} !infence{print}')
-
-# Look for ### Clarity Surface block (scan the fence-stripped body)
-if echo "$BODY_SCAN" | grep -q '^### Clarity Surface'; then
-  # Extract block + count surfaced rows
-  # NOTE (v2.74.1+, #137 verify R1 fix): naive `awk '/^### Clarity Surface/,/^### /'`
-  # collapses on line 1 because start regex matches end regex (both `^### `),
-  # losing all rows. Use flag-based pattern instead — also removes GNU-only
-  # `head -n -1` dependency (errors on BSD/macOS).
-  # The block ends at the next heading of level 1–3 (#322 defect 2). Stopping
-  # only on `### ` read on through `## Current Status` until some later `### `,
-  # so a `| surfaced |` cell in an unrelated table there counted as an
-  # unresolved clarity row and refused a clean diagnose.
-  BLOCK=$(echo "$BODY_SCAN" | awk '/^### Clarity Surface/{flag=1; print; next} flag && /^(#|##|###) /{flag=0} flag')
-  SURFACED_COUNT=$(echo "$BLOCK" | grep -cE '\| surfaced \|')
-
-  # v2.74.0+ #137 — per-row reason-pattern scan for deferred rows:
-  # Reason literal cite registered in rules/append-vs-modify.md § Reason pattern registry
-  # Strict regex (dot-escaped) — `unattended-auto-Step-4.6-deferred` is the registered literal
-  DEFERRED_TOTAL=$(echo "$BLOCK" | grep -cE '\| deferred \|')
-  DEFERRED_AUTO=$(echo "$BLOCK" | grep -cE '\| deferred \| unattended-auto-Step-4\.6-deferred \|')
-  DEFERRED_LEGACY=$((DEFERRED_TOTAL - DEFERRED_AUTO))
-
-  # Legacy deferred (no reason match, or non-registry-cited reason) → block as before
-  TOTAL_UNRESOLVED=$((SURFACED_COUNT + DEFERRED_LEGACY))
-
-  if [ "$TOTAL_UNRESOLVED" -gt 0 ]; then
-    cat <<EOF >&2
-✗ Step 0.5: Clarity Surface gate refuse — Issue #$NUMBER has $TOTAL_UNRESOLVED unresolved rows.
-
-Surfaced rows: $SURFACED_COUNT
-Deferred rows (legacy / non-registry reason): $DEFERRED_LEGACY (REFUSE; need manual /idd-clarify)
-Deferred rows (unattended-auto, registry-cited): $DEFERRED_AUTO (PROCEED-with-warn)
-
-Resolve via:
-  - /idd-clarify #$NUMBER --status resolved=<idx>,<reason>
-  - /idd-clarify #$NUMBER --status dismissed=<idx>,<reason>
-  - LINE/email domain expert and update issue body manually
-
-Then re-run /idd-diagnose #$NUMBER.
-EOF
-    exit 1
-  fi
-
-  # Auto-deferred rows: PROCEED with warn audit (per #137)
-  if [ "$DEFERRED_AUTO" -gt 0 ]; then
-    echo "[Step 0.5] $DEFERRED_AUTO row(s) auto-deferred under unattended mode (reason: unattended-auto-Step-4.6-deferred) — proceeding with warn (per #137 / spec idd-diagnose-clarity-gate). Manual /idd-clarify follow-up surfaced in /idd-all Phase 6 final report Action items section." >&2
-  fi
-fi
-
-# Backward compat: legacy issues with no ### Clarity Surface block
-# (filed before v2.71.0 plugin version — silently proceed). Uses BODY_SCAN so a body whose
-# only `### Clarity Surface` is inside a code fence is correctly treated as "no block" (#181).
-if ! echo "$BODY_SCAN" | grep -q '^### Clarity Surface'; then
-  echo "[Step 0.5] no Clarity Surface block found (legacy issue — pre-v2.71.0). Proceeding to Step 1."
-fi
-
-# Passed marker rows (no surfaced/deferred) → proceed normally
+# Read the issue body. A read that fails is not "no block": the step stops (#322).
+BODY=$(gh issue view "$NUMBER" --repo "$GITHUB_REPO" --json body --jq '.body') \
+  || { echo "✗ Step 0.5: could not read issue #$NUMBER — the Clarity Surface gate was not evaluated" >&2; exit 1; }
+# The reader prints one `clarity #N: VERDICT=…` line and exits 1 on refuse, with the reason on stderr.
+printf '%s\n' "$BODY" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-gate.py" --issue "$NUMBER" || exit 1
 ```
+
+讀取規則都在 `scripts/clarity-gate.py`（檔頭有完整說明），這裡只列會影響判定的幾條：
+
+- code fence 裡的內容先去掉（#181）；block 從 `### Clarity Surface` 開頭的那一行起，到下一個一到三級標題為止（#322）。
+- Status 欄由表頭找，逐列讀那一格。合法值是封閉列舉，只有這五個，不得依拼法相近類推：`surfaced`、`deferred`、`resolved`、`dismissed`、`passed`（照原樣拼寫，後面可以接空白與說明，例如 `resolved @ <時間> (reason: …)`）。
+- 不在這五個之內的值（例如 `open`）、空的 Status 格、表頭沒有 Status 欄的表，都算未解決，訊息會列出那一列寫了什麼（#322）。
 
 **Behavior scenarios**(per spec `idd-diagnose-clarity-gate`):
 
@@ -171,6 +115,7 @@ fi
 | Has block with ≥1 `surfaced` row | REFUSE + actionable message |
 | Has block with ≥1 `deferred` row (no reason / legacy reason / non-registry-cited reason) | REFUSE + retry hint message (clarify-failed / manual defer cases) |
 | Has block with ≥1 `deferred` row reason = `unattended-auto-Step-4.6-deferred` (v2.74.0+, #137) | PROCEED-with-warn (emit audit line to stderr; `/idd-all` Phase 6 Action items section surfaces for human review) |
+| Has block with ≥1 row whose Status is none of the five values (#322) | REFUSE + the five values and what the row says |
 | Has block, all rows `resolved` / `dismissed` / `passed` | PROCEED to Step 1 |
 | No `### Clarity Surface` block(legacy pre-v2.71.0) | PROCEED with log line |
 

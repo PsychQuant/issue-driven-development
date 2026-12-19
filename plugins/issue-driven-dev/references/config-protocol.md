@@ -640,6 +640,26 @@ An OPTIONAL string choosing **what a `/idd-all` run does with its branch once th
 
 **Trade-off note.** A value the run cannot read keeps the branch, so a typo costs a leftover branch and never a deletion. The other direction is not symmetric: when the rules of the person running `/idd-all` do not allow deleting branches, they have to say so with `--keep-branch` or this field, because the deletion is done by the helper and not by the model.
 
+### `project_tests` field
+
+An OPTIONAL object choosing **how IDD runs the tests of the project it works on, when IDD composes the command itself** (#467; the command comes from `scripts/project-test.py`, the contract is `openspec/specs/project-test-policy`, the prose is [`project-tests.md`](project-tests.md)):
+
+```json
+{
+  "project_tests": { "parallel": false, "test_command": "make test" }
+}
+```
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `parallel` | `true` | `false` makes IDD compose serial commands (`python3 -m pytest -n 0`, without `-n 0` when `pytest-xdist` is not there; `swift test`) |
+| `workers` | (the runner decides) | A positive integer: pytest `-n N`, swift `--num-workers N` |
+| `test_command` | (none) | The project's own test command. IDD runs it as written and adds no parallel flag; `parallel` and `workers` do not apply to it. Accepted from one file only (below) |
+
+The keys are a closed list. Another key, a value of the wrong type, or a config file that is not a regular file or not one JSON object makes `project-test.py` exit 4 and compose nothing: a mistyped switch stops the run and is not read as the default. `parallel` and `workers` are read from the first IDD config file found walking up from the working directory. The field does not change `ci.command`, which is always the project's own.
+
+**`test_command` is read like `ci.command`.** It is text a shell runs, so it is accepted only from `.claude/.idd/local.json` at the top of the repository's work tree; parent directories and subdirectories are not searched for it, and the legacy file name does not count. The file must be untracked, owned by you, not writable by group or others, and reached through no symbolic link (the same for `.claude` and `.claude/.idd`, which also must hold no `.git` entry and be no submodule). A `test_command` anywhere else, or one that fails a condition, makes `project-test.py` exit 6 with one sentence on stderr; nothing is run and no other command is composed in its place.
+
 ### `verify_profiles` field
 
 An OPTIONAL object registering **repo-local custom verification profiles** for `idd-verify --profile` (#258; profile semantics + built-in profiles in [`verify-profiles.md`](verify-profiles.md)):

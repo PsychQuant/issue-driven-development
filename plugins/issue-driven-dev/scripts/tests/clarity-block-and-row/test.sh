@@ -18,8 +18,10 @@
 #   section, where a table cell reading `surfaced` counts as an unresolved
 #   clarity row and refuses a clean diagnose (#322 defect 2).
 #
-# This suite cuts those statements out of the two skills as written and runs
-# them on fixture bodies.
+# This suite cuts the idd-clarify statements out of the skill as written and runs
+# them on fixture bodies. `/idd-diagnose` Step 0.5 reads the block through
+# scripts/clarity-gate.py since #322; its cases here call that reader (the
+# reader's own cases are in scripts/tests/clarity-gate).
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN="$(cd "$HERE/../../.." && pwd)"
@@ -37,21 +39,20 @@ awk '
   /^ROW_LINES=\$\(echo "\$BLOCK"/ { on = 1 }
   on { print; if ($0 ~ /^\047\)[[:space:]]*$/) exit }
 ' "$CLARIFY" > "$TMP/clarify-row.sh"
-grep -m1 '^  BLOCK=\$(echo "\$BODY_SCAN"' "$DIAGNOSE" > "$TMP/diagnose-block.sh"
 require "idd-clarify: the BLOCK statement was found" test -s "$TMP/clarify-block.sh"
 require "idd-clarify: the ROW_LINES statement was found" test -s "$TMP/clarify-row.sh"
-require "idd-diagnose: the BLOCK statement was found" test -s "$TMP/diagnose-block.sh"
+require "idd-diagnose: Step 0.5 calls the reader" grep -q 'scripts/clarity-gate.py" --issue "$NUMBER"' "$DIAGNOSE"
 
 # What was cut out is RUN below. If the skill's wording changes so that the cut
 # no longer ends where the statement does, it would run on into the rest of the
 # skill file — prose and other commands. Refuse to execute anything unless each
 # piece is exactly the statement it is meant to be.
 SAFE=1
-[ "$(wc -l < "$TMP/clarify-block.sh")" -eq 1 ] && [ "$(wc -l < "$TMP/diagnose-block.sh")" -eq 1 ] || SAFE=0
+[ "$(wc -l < "$TMP/clarify-block.sh")" -eq 1 ] || SAFE=0
 [ "$(wc -l < "$TMP/clarify-row.sh")" -le 12 ] && [ "$(tail -n 1 "$TMP/clarify-row.sh")" = "')" ] || SAFE=0
 grep -q "| awk " "$TMP/clarify-row.sh" || SAFE=0
-if grep -qE '(^|[^[:alnum:]_])(gh|git|rm|curl|eval)([^[:alnum:]_]|$)' "$TMP"/clarify-block.sh "$TMP"/clarify-row.sh "$TMP"/diagnose-block.sh; then SAFE=0; fi
-assert_eq "the cut-out statements are exactly the three statements (safe to run)" "1" "$SAFE"
+if grep -qE '(^|[^[:alnum:]_])(gh|git|rm|curl|eval)([^[:alnum:]_]|$)' "$TMP"/clarify-block.sh "$TMP"/clarify-row.sh; then SAFE=0; fi
+assert_eq "the cut-out statements are exactly the two statements (safe to run)" "1" "$SAFE"
 if [ "$SAFE" != 1 ]; then
   echo "  not running the statements: the cut does not match the expected shape" >&2
   print_summary
@@ -59,16 +60,14 @@ if [ "$SAFE" != 1 ]; then
 fi
 refute_output_grep "idd-clarify: the row lookup does not match on Type literals" "terminology|ambiguity" "$TMP/clarify-row.sh"
 
-SURFACED_STMT=$(grep -m1 '^  SURFACED_COUNT=' "$DIAGNOSE")
-require "idd-diagnose: the SURFACED_COUNT statement was found" test -n "$SURFACED_STMT"
 
 row_of() { # body idx -> the row line
   BODY="$1" STATUS_ROW_IDX="$2" bash -c "$(cat "$TMP/clarify-block.sh" "$TMP/clarify-row.sh")"'
 printf "%s" "$ROW_LINES"'
 }
 clarify_block() { BODY="$1" bash -c "$(cat "$TMP/clarify-block.sh")"'; printf "%s" "$BLOCK"'; }
-diagnose_surfaced() { # body -> SURFACED_COUNT
-  BODY_SCAN="$1" bash -c "$(cat "$TMP/diagnose-block.sh"; printf '%s\n' "$SURFACED_STMT")"'; printf "%s" "$SURFACED_COUNT"'
+diagnose_surfaced() { # body -> the SURFACED count of the Step 0.5 reader
+  printf '%s\n' "$1" | python3 -I "$PLUGIN/scripts/clarity-gate.py" --issue 1 2>/dev/null | sed -n 's/.* SURFACED=\([0-9]*\) .*/\1/p'
 }
 
 HEAD='## Problem

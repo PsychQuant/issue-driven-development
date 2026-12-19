@@ -422,7 +422,7 @@ refute_grep "the README no longer says idd-plan presents the proposal" "the Spec
 P139="$(grep -F '先寫規格（#480' "$PLAN")"
 # Since #499 the lookup is a bash block of Step 2; the note above it only names the line the block prints.
 awk '/^### Step 2: /{f=1} /^### Step 2\.5: /{f=0} f && /^```bash$/{b=1; buf=""; next} b && /^```$/{b=0; if (buf ~ /idd-plan change lookup/) {printf "%s", buf; exit} next} b {buf = buf $0 "\n"}' "$PLAN" > "$W2/plookup.sh"
-assert_grep "idd-plan looks up the issue's open change in the change list" "list --parked --json" "$(cat "$W2/plookup.sh")"
+assert_grep "idd-plan looks up the issue's open change through the one implementation (#500)" 'spec-change.py" open-change' "$(cat "$W2/plookup.sh")"
 assert_grep "… and its Step 2 note names the line the block prints" "→ idd-plan change lookup:" "$P139"
 assert_grep "… and may run spectra" "Bash(spectra:*)" "$(sed -n '1,20p' "$PLAN")"
 refute_grep "the Aborted row no longer claims there is no change yet" "這時還沒有 change" "$(grep -F '| Aborted |' "$PLAN")"
@@ -465,7 +465,7 @@ printf '#!/bin/sh\necho "gh $*" >> "$CALL_LOG"\nexit 1\n' > "$W2/lbin/gh"
 chmod +x "$W2/lbin/spectra" "$W2/lbin/gh"
 plook() { # issue-number [VAR=value …] → what the block prints after the prefix; its output is left in plook.out, its calls in plook.log
   local n="$1"; shift; : > "$W2/plook.log"
-  env -i HOME="$HOME" PATH="$W2/lbin:$W2/base:/usr/bin:/bin" CALL_LOG="$W2/plook.log" NUMBER="$n" "$@" \
+  env -i HOME="$HOME" PATH="$W2/lbin:$W2/base:/usr/bin:/bin" CALL_LOG="$W2/plook.log" CLAUDE_PLUGIN_ROOT="$PLUGIN" NUMBER="$n" "$@" \
     bash --norc --noprofile -c '. "$1" 2>/dev/null' _ "$W2/plookup.sh" </dev/null > "$W2/plook.out"
   sed -n 's/^→ idd-plan change lookup: //p' "$W2/plook.out"
 }
@@ -491,7 +491,7 @@ refute_grep "idd-plan's block does not run the plan check" 'spec-change.py" plan
 # would name another issue's change. The block has to stop, and to look nothing up.
 plook_env() { # [VAR=value …] → like plook, but NUMBER is only what the caller passes; calls are appended to plook.all
   : > "$W2/plook.log"
-  env -i HOME="$HOME" PATH="$W2/lbin:$W2/base:/usr/bin:/bin" CALL_LOG="$W2/plook.log" "$@" \
+  env -i HOME="$HOME" PATH="$W2/lbin:$W2/base:/usr/bin:/bin" CALL_LOG="$W2/plook.log" CLAUDE_PLUGIN_ROOT="$PLUGIN" "$@" \
     bash --norc --noprofile -c '. "$1" 2>/dev/null' _ "$W2/plookup.sh" </dev/null > "$W2/plook.out"
   cat "$W2/plook.log" >> "$W2/plook.all"
   sed -n 's/^→ idd-plan change lookup: //p' "$W2/plook.out"
@@ -505,14 +505,16 @@ v=$(plook_env 'NUMBER=#7' FAKE_ACTIVE='{"name": "idd-7-x"}'); assert_eq "lookup:
 v=$(plook_env 'NUMBER=.*' FAKE_ACTIVE='{"name": "idd-7-x"}'); assert_eq "lookup: NUMBER is .* → a stop, not another issue's change" "stop:" "${v%% *}"
 v=$(plook_env NUMBER=07 FAKE_ACTIVE='{"name": "idd-7-x"}'); assert_eq "lookup: NUMBER is 07 → a stop, not new (idd-07- matches nothing)" "stop:" "${v%% *}"
 assert_eq "lookup: in those six cases no list command runs" "" "$(cat "$W2/plook.all")"
-# The same lookup lives in the contract's step 3 (run by idd-implement). The two copies are compared line for line,
-# so a change to one that is not made to the other fails here (one implementation for both is a follow-up of #499).
-lookup_lines() { # file → from the line that lists the changes to the line that sets EXISTING
-  awk '/^if A=\$\("\$SPECTRA" list --json/{f=1} f {print} f && /^  EXISTING=\$\(/{exit}' "$1"
+# The same lookup is run by the contract's step 3 (idd-implement). Since #500 both call one implementation,
+# `spec-change.py open-change`; the two call lines are compared, so neither block grows a lookup of its own.
+lookup_lines() { # file → the line that calls the lookup, and the line that reads its status
+  awk '/^OPEN=\$\(python3 .*open-change /{f=1} f {print} f && /^case /{exit}' "$1"
 }
 awk '/^## 3\. /{f=1} /^## 4\. /{f=0} f' "$REF" > "$W2/step3.md"
-assert_eq "the contract's step 3 lookup is three lines" 3 "$(lookup_lines "$W2/step3.md" | wc -l | tr -d ' ')"
+assert_eq "the contract's step 3 lookup is the call and the read of its status" 2 "$(lookup_lines "$W2/step3.md" | wc -l | tr -d ' ')"
 assert_eq "idd-plan's lookup lines are those of the contract's step 3" "$(lookup_lines "$W2/step3.md")" "$(lookup_lines "$W2/plookup.sh")"
+refute_grep "the contract's step 3 calls Spectra's list no longer itself" '"$SPECTRA" list' "$(awk '/^```bash$/{b=1; next} /^```$/{b=0} b' "$W2/step3.md" | sed -n '/^SPEC_STEP3=""/,/^printf/p')"
+refute_grep "idd-plan's block calls Spectra's list no longer itself" 'list --json' "$(cat "$W2/plookup.sh")"
 STOP_REF="$(grep -o 'stop: the change list could not be read[^"]*' "$W2/step3.md" | sed -n '1p')"
 assert_true "the contract's step 3 has the stop reason" "[ -n '$STOP_REF' ]"
 assert_eq "… and idd-plan's block gives the same reason" "$STOP_REF" "$(grep -o 'stop: the change list could not be read[^"]*' "$W2/plookup.sh" | sed -n '1p')"
@@ -698,5 +700,20 @@ links_status() { # body lines of requirement Alpha… — prints the status `lin
 }
 assert_eq "links: no Example, the line with a reason" ok "$(links_status alone 'No executable check: a model carries this out.')"
 assert_eq "links: an Example and the line under it, no test" missing "$(links_status both '##### Example: alpha table' 'No executable check: a model carries this out.')"
+
+echo "spec-wrapper-contract: a Blocking fix on input-handling code carries a randomized test (#642)"
+awk '/^## 7\. /{f=1} f' "$REF" > "$W2/step7.md"
+awk '/^### Step 0\.6: /{f=1} /^### Step 1: /{f=0} f' "$IMPL" > "$W2/s06-642.md"
+assert_output_grep "step 7 has the rule" '輸入處理類' "$W2/step7.md"
+assert_output_grep "… as a closed list of four kinds, not to be extended by resemblance" '只有這四種，不得依性質相似類推' "$W2/step7.md"
+for kind in 解析器 產生器 文字轉換 序列化; do assert_output_grep "… the list names $kind" "$kind" "$W2/step7.md"; done
+assert_output_grep "… the inputs are generated at random" '隨機產生' "$W2/step7.md"
+assert_output_grep "… they go through the real entry point, not a helper" '真正的入口' "$W2/step7.md"
+assert_output_grep "… the oracle is a structural property of the output" '結構性質' "$W2/step7.md"
+assert_output_grep "… the test fails on the commit before the fix" '在修正前的 commit 上失敗' "$W2/step7.md"
+assert_output_grep "… and the round goes back to verify only after it passes" '通過之後才回 `idd-verify`' "$W2/step7.md"
+RULE_AT=$(grep -n -F '輸入處理類' "$W2/step7.md" | sed -n '1s/:.*//p'); BASE_AT=$(grep -n -F '一個在修正前的 commit 上會失敗的測試' "$W2/step7.md" | sed -n '1s/:.*//p')
+require "… it stands right after the rule that a Blocking fix needs a test that fails before the fix" test "$((${RULE_AT:-99} - ${BASE_AT:-0}))" -le 2
+assert_output_grep "idd-implement's fix paragraph points at it" '契約第 7 步的隨機測試（#642）' "$W2/s06-642.md"
 
 print_summary spec-wrapper-contract

@@ -50,10 +50,32 @@ file) and exits with a fixed code. A usage error prints to stderr and exits 64.
       body of the newest one by an OWNER, MEMBER or COLLABORATOR, or nothing; not JSON.
       exit 0 (printed or nothing), 2 (unreadable, empty, or not such JSON; prints nothing)
 
-  plan      --comments <file>
+  plan      --comments <file> [--spec-change <name>]
       What does the newest Implementation Plan by a writer say on its **Spec plan**: line?
-      {"form": proposed|change|no-behaviour-change|third-party-clone|none|invalid, "change": "...",
-       "reason": "..."}   exit 0, 1 (invalid), 2 (unreadable; no JSON)
+      {"form": proposed|change|no-behaviour-change|third-party-clone|none|invalid|mismatch, "change": "...",
+       "approved_plan": true|false, "reason": "..."}   exit 0, 1 (invalid, mismatch), 2 (unreadable; no JSON)
+      approved_plan (#500): that plan is the one idd-plan posted and the maintainer approved: its heading
+      line is exactly `## Implementation Plan (Plan tier)` and its form is change, no-behaviour-change or
+      third-party-clone. idd-implement posts no plan of its own then.
+      --spec-change <name>: the change name a caller handed over. When the plan line does not say
+      `change <name>`, the form is `mismatch` (exit 1) and `change` is what the plan line names.
+
+  open-change --cwd <dir> --issue <N>                                           (#500)
+      Does issue N have an open change? Runs Spectra's `list --json` and `list --parked --json` in <dir> and
+      names the first change called idd-<N>-…, the active list before the parked one. N is a decimal number
+      without a leading zero. A list that cannot be read, is not JSON, or is not an object whose `changes`
+      (`parked`) is an array of objects with a string `name` is an error: never "no change".
+      {"status": none|open|error, "change": "...", "parked": true|false, "reason": "..."}
+      exit 0 (none, open), 2 (error; no list command runs for a bad N)
+
+  tasks     --cwd <dir> --change <name>                                         (#658)
+      The tasks of a change, for the plan comment. spectra-propose ends by parking the change, and a parked
+      change is not in the working tree: when the parked list names it, `spectra unpark <name>` runs first, at
+      the top of the repository. Then <spec dir>/changes/<name>/tasks.md is read: every `- [ ]`, `- [x]` or
+      `- [~]` item, in file order, without its checkbox.
+      {"status": ok, "unparked": true|false, "tasks": ["1.1 …", …]}   exit 0
+      {"status": stop, "reason": "..."}   exit 1: the parked list or the file could not be read, the unpark
+      failed, or the file holds no task. A caller does not rewrite or post a task list then.
 
   archive-ref --cwd <dir>                                                       (#547)
       Which branch do the spec checks read for this repository? The first IDD configuration walking up
@@ -943,8 +965,15 @@ def plan_of(body):
     return "invalid", "", f"unknown form {value[:60]!r}"
 
 
+APPROVED_HEADING_RE = re.compile(r"\s*## Implementation Plan \(Plan tier\)[ \t]*\r?(?:\n|$)")
+APPROVED_FORMS = ("change", "no-behaviour-change", "third-party-clone")
+
+
 def cmd_plan(argv):
-    a = parse(argv, {"--comments"}, ["--comments"])
+    a = parse(argv, {"--comments", "--spec-change"}, ["--comments"])
+    want = a.get("--spec-change")
+    if want is not None and not NAME_RE.match(want):
+        raise Usage("--spec-change is not a change name")
     try:
         with open(a["--comments"], encoding="utf-8") as fh:
             comments = comments_of(fh.read())
@@ -958,9 +987,15 @@ def cmd_plan(argv):
         if c.get("author_association") in TRUSTED and PLAN_RE.match(body):
             chosen = body
     if chosen is None:
-        return emit({"form": "none", "change": "", "reason": "no Implementation Plan comment by a writer"}, 0)
-    form, change, reason = plan_of(chosen)
-    return emit({"form": form, "change": change, "reason": reason}, 1 if form == "invalid" else 0)
+        form, change, reason, approved = "none", "", "no Implementation Plan comment by a writer", False
+    else:
+        form, change, reason = plan_of(chosen)
+        approved = bool(APPROVED_HEADING_RE.match(chosen)) and form in APPROVED_FORMS
+    if want is not None and form != "invalid" and not (form == "change" and change == want):
+        said = f"change {change}" if form == "change" else form
+        form, reason = "mismatch", f"the caller handed over the change {want}, but the newest plan says {said}"
+    return emit({"form": form, "change": change, "approved_plan": approved, "reason": reason},
+                1 if form in ("invalid", "mismatch") else 0)
 
 
 # ── archive-ref / link-base (#547) ──────────────────────────────────────────
@@ -968,6 +1003,83 @@ def cmd_plan(argv):
 CONFIG_NAMES = (os.path.join(".claude", ".idd", "local.json"), os.path.join(".claude", "issue-driven-dev.local.json"))
 ISSUE_REF_RE = r"(?<![A-Za-z0-9_/-])#%s(?![0-9])"   # references/pr-issue-matching.md: same guards on both sides
 HEX_ID_RE = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
+
+
+ISSUE_RE = re.compile(r"^[1-9][0-9]*$")
+TASK_RE = re.compile(r"^\s*[-*] \[[ xX~]\]\s+(\S.*?)\s*$")
+
+
+def spectra_list(cwd, parked):
+    """The names in Spectra's active or parked change list, as run in `cwd`; Fail on anything else."""
+    exe = shutil.which("spectra") or shutil.which("spxa")
+    if exe is None:
+        raise Fail("Spectra's command (spectra or spxa) is not on PATH")
+    args, key = (["list", "--parked", "--json"], "parked") if parked else (["list", "--json"], "changes")
+    try:
+        got = subprocess.run([exe, *args], cwd=cwd, capture_output=True, timeout=120)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise Fail(f"`spectra {' '.join(args)}` could not be run: {exc}")
+    if got.returncode != 0:
+        raise Fail(f"`spectra {' '.join(args)}` failed (exit {got.returncode})")
+    try:
+        data = json.loads(got.stdout.decode("utf-8"))
+    except ValueError:
+        raise Fail(f"`spectra {' '.join(args)}` did not print JSON")
+    items = data.get(key) if isinstance(data, dict) else None
+    if not isinstance(items, list) or not all(isinstance(i, dict) and isinstance(i.get("name"), str) for i in items):
+        raise Fail(f"`spectra {' '.join(args)}` printed JSON without a `{key}` array of named changes")
+    return [i["name"] for i in items]
+
+
+def cmd_open_change(argv):
+    a = parse(argv, {"--cwd", "--issue"}, ["--cwd", "--issue"])
+    try:
+        if not ISSUE_RE.match(a["--issue"]):
+            raise Fail("--issue is not an issue number (a decimal number without a leading zero)")
+        if not os.path.isdir(a["--cwd"]):
+            raise Fail(f"{a['--cwd']} is not a directory")
+        prefix = f"idd-{a['--issue']}-"
+        active, parked = spectra_list(a["--cwd"], False), spectra_list(a["--cwd"], True)
+    except Fail as exc:
+        return emit({"status": "error", "change": "", "reason": str(exc)}, 2)
+    for names, is_parked in ((active, False), (parked, True)):
+        for name in names:
+            if name.startswith(prefix):
+                return emit({"status": "open", "change": name, "parked": is_parked}, 0)
+    return emit({"status": "none", "change": ""}, 0)
+
+
+def cmd_tasks(argv):
+    a = parse(argv, {"--cwd", "--change"}, ["--cwd", "--change"])
+    name = a["--change"]
+    if not NAME_RE.match(name):
+        raise Usage("--change is not a change name")
+    try:
+        top = repo_top(a["--cwd"])
+        unparked = False
+        if name in spectra_list(top, True):
+            exe = shutil.which("spectra") or shutil.which("spxa")
+            try:
+                got = subprocess.run([exe, "unpark", name], cwd=top, capture_output=True, timeout=120)
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise Fail(f"`spectra unpark {name}` could not be run: {exc}")
+            if got.returncode != 0:
+                raise Fail(f"`spectra unpark {name}` failed (exit {got.returncode}); the change is still parked")
+            unparked = True
+        path = os.path.join(top, spec_dir_worktree(top), "changes", name, "tasks.md")
+        if os.path.islink(path) or not os.path.isfile(path):
+            raise Fail(f"the change {name} has no tasks.md in the working tree (it is neither there nor parked)")
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                lines = fh.read().splitlines()
+        except OSError as exc:
+            raise Fail(f"cannot read tasks.md of {name}: {exc.strerror or exc}")
+        tasks = [m.group(1) for m in map(TASK_RE.match, lines) if m]
+        if not tasks:
+            raise Fail(f"tasks.md of {name} holds no task (no `- [ ]` item)")
+    except Fail as exc:
+        return emit({"status": "stop", "reason": str(exc)}, 1)
+    return emit({"status": "ok", "unparked": unparked, "tasks": tasks}, 0)
 
 
 def find_config(start):
@@ -1389,10 +1501,10 @@ def cmd_scrub_authors(argv):
 def main(argv):
     handlers = {"declared": cmd_declared, "archived": cmd_archived, "links": cmd_links, "preflight": cmd_preflight,
                 "ic": cmd_ic, "plan": cmd_plan, "archive-ref": cmd_archive_ref, "link-base": cmd_link_base,
-                "scrub-authors": cmd_scrub_authors}
+                "scrub-authors": cmd_scrub_authors, "open-change": cmd_open_change, "tasks": cmd_tasks}
     if not argv or argv[0] not in handlers:
         print("spec-change: subcommand required: declared | archived | links | preflight | ic | plan | archive-ref | "
-              "link-base | scrub-authors", file=sys.stderr)
+              "link-base | scrub-authors | open-change | tasks", file=sys.stderr)
         return 64
     try:
         return handlers[argv[0]](argv[1:])

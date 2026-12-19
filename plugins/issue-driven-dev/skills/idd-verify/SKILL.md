@@ -1434,6 +1434,7 @@ fi
 4. **severity 以最高為準**：如果 logic 說 P2 但 codex 說 P1 → P1
 5. Devil's Advocate 的反駁如果成立 → 升級 severity
 6. **規格對照（#480，code profile）**：讀 `$VERIFY_DIR/spec-block.md`。下列每一種各寫成 Findings 表的一列，Severity `HIGH`、Source `spec-change.py`、Action `Blocking`：links 不是 `ok`（每一項缺漏一列；`error` 或沒有印出 JSON 也算）、archived 不是 `pass`（`refuse`、`error`、沒有執行或沒有印出 JSON 都算）、宣告的形式是 `unreadable` 或 `invalid`。宣告是 `legacy` 或 `third-party-clone` 時不加這些列。
+7. **專案測試的跑法（#467）**：coordinator 或 reviewer 這一輪跑了專案測試時，指令照 [`references/project-tests.md`](../../references/project-tests.md)（`scripts/project-test.py plan`；pytest 與 `swift test` 預設平行），並在 `### Scope Check` 加一行 `Tests: <plan 的 report>`。只在平行下失敗、序列重跑通過的測試（`classify` exit 2）不算通過：把它的 `report` 原樣寫在同一行，交給人看。
 
 ### Step 3.5: Proposed Corrections（#351）
 
@@ -1783,8 +1784,14 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/followup-ledger.py" pending --repo '<owne
 If `idd-route` is installed, record this verify outcome to the routing-stats jsonl. Powers data-driven recommendation in future `idd-diagnose` calls. **Skip silently if binary missing.**
 
 ```bash
-if command -v idd-route &>/dev/null; then
-  REPO_PATH=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+REPO_PATH=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+if ! command -v idd-route &>/dev/null; then
+  :
+elif python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" in-clone --cwd "$REPO_PATH" >/dev/null 2>&1; then
+  # #488: the clone idd-implement Step 0.4 made. The file is tracked in some repositories and the clone is
+  # discarded later, so a line written here either dirties the reviewed tree or is lost.
+  echo "routing outcome not recorded: this run is in a standalone clone (idd-clone.py, #488)"
+else
   STATS="$REPO_PATH/.claude/.idd/routing-stats.jsonl"
 
   # Detect which agent implemented this round.
@@ -1821,6 +1828,8 @@ if command -v idd-route &>/dev/null; then
     2>/dev/null || echo "idd-route record failed (non-fatal)" >&2
 fi
 ```
+
+在獨立 clone 裡（上面印了 `routing outcome not recorded: this run is in a standalone clone` 那一行）時，verify 報告也寫同一句、一行。
 
 `idd-close` will append a follow-up record finalizing outcome to `merged` or `abandoned`. Append-only; original `in_review` stays for audit.
 
