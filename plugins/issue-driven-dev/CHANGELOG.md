@@ -460,6 +460,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Work that can only be done after the merge has a place (#665).** The change is archived before the pull request is opened, so
+  such a step could not be ticked as a task, and deleting the task counted as unfinished work. It is not written as a task now:
+  the plan and the Implementation Complete list it under `### After the merge`, without checkboxes. Change
+  `idd-665-after-the-merge`.
+
 - **`spectra coverage` sees the tests of an IDD change (#795).** The contract asked for a marker that only IDD's link check reads, so
   Spectra's verify reported no coverage in every repository that follows it. New tests carry
   `spectra-scenario: <capability> / <Scenario> / <Example>`, which both read; tests marked `spec-example:` need no change.

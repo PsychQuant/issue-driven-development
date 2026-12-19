@@ -170,6 +170,7 @@ Implementation Plan 留言（Plan tier 由 `idd-plan` 貼，Simple 由 `idd-impl
 - 兩者不能併用來省掉測試：第 5 步的 `links` 只在 requirement 底下**沒有任何** `##### Example:` 時才讀 `No executable check:` 那一行；只要有 Example，每個 Example 都要找得到標記，那一行不算數，檢查回 `missing`。第 4 步的 `delta-check` 會先列出寫在 Example 底下的那一行與重複的 Example 標題（#657）；留到封存之後才改，要另開一輪 `idd-<N>-fix<k>`。
 - 所有 Example 共用的定義（例如 fixture）新的 capability 放在 `## Purpose` 底下的 `###` 子段落；主規格已經有這個 capability 時寫進用到它的 requirement，因為封存保留原本的 Purpose，不採用 delta 的。`spectra archive` 只留 Purpose 與 Requirements，delta 裡其他的 `##` 段落會消失，沒有任何訊息（#557）。
 - tasks 裡每個 Example 對應一個測試 task，測試檔要帶標記 `spectra-scenario: <capability> / <Scenario 標題> / <Example title>`（Scenario 是 Example 所在的那一個）：第 5 步的連結檢查與 `spectra coverage` 都讀它（#795）。只寫 `spec-example: <capability> / <Example title>` 的舊測試在連結檢查照樣算數、不必改，但 `spectra coverage` 讀不到；`spectra-verify` 對這種測試回報沒有覆蓋時，以連結檢查為準。
+- 合併之後才做得到的工作不寫進 `tasks.md`（#665）：封存在開 PR 之前，這種 task 勾不完，刪掉又會被 `spectra-verify` 判成沒做。包括合併本身、合併後的安裝或部署、要等別人確認才能做的關閉。proposal 也不承諾它們；寫在 Implementation Complete 的 `### After the merge`（第 6 步）。
 - 要替 requirement 改名時，照 Spectra 3.0.0 會套用的寫法（#617）：delta 的 `## RENAMED Requirements` 底下，名稱**不包反引號**，`TO:` 縮排兩格、接在 `FROM:` 那一項底下：
 
   ```markdown
@@ -310,7 +311,9 @@ fi
 1. 每個 change 封存後的 `tasks.md` 的 checkbox 行，照原樣抄；沒有 change 的 issue 改抄 Implementation Plan 的項目與最終狀態。
 2. 〈Strategy〉裡沒有任何 task 對應的項目，各寫一行：做了寫 `- [x]`；沒做寫 `- [~]`（這次跳過）或 `- [-]`（決定不做），後面附原因。
 
-只有 `idd-all` Phase 3b（Spectra tier）不寫這一節：它的清單在 issue 正文的 `## Current Status` > `### Tasks`。
+合併之後才做得到的工作（第 3 步）列在 `### Checklist` 之後的 `### After the merge`，每項一行、不帶 checkbox，寫明誰做（#665）：`/idd-close` 的 checklist gate 只看 checkbox，不會被它擋下，結案摘要再逐項寫做了沒有。〈Strategy〉裡屬於這種的項目，Checklist 寫 `- [~] … — after the merge`。沒有這種工作就不寫這一節。
+
+只有 `idd-all` Phase 3b（Spectra tier）不寫 Checklist：它的清單在 issue 正文的 `## Current Status` > `### Tasks`。
 
 四種寫法，不得自創第五種：`**Spec**: change <名稱>[, <名稱>…]`（這張 issue 所有封存了的 change，依時間順序）、`**Spec**: no behaviour change`、`**Spec**: third-party clone`、`**Spec**: declined by the repository owner`。這一行只寫宣告本身：屬於第 2 步 (a)–(d) 的哪一種、為什麼，寫在別行。這一行不放在 code block 裡。
 

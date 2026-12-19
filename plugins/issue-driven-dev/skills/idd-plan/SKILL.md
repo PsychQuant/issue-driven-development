@@ -200,6 +200,9 @@ printf '→ idd-plan change lookup: %s\n' "$PLAN_LOOKUP"
 ### Test Plan
 {每個 test 對應哪個 file 改動的哪個 invariant。RED test 預期失敗訊息、GREEN 預期通過行為}
 
+### After the merge
+{合併之後才做得到的步驟（合併後的安裝或部署、要等別人確認的關閉），每項一行 `- …`，不帶 checkbox，不會變成 change 的 task（#665）；沒有就省略這一節}
+
 ### Out-of-scope (will NOT be touched)
 {明確列出 diagnosis 提過但本 PR 不做的，避免 scope creep}
 
