@@ -681,15 +681,17 @@ Pre-flight（同 Step 3 的 dual pre-flight 契約，缺席 fail-fast）：
 - 沒有超出 scope 的改動？
 - TaskList 最終狀態與 `## Implementation Complete` comment 的 checkbox 一致？
 
-**如果有產出圖表**，上傳到 attachments release：
+**如果有產出圖表**，交給 `scripts/attach-upload.py`，規則與附件相同：[`rules/process-attachments.md`](../../rules/process-attachments.md)〈公開 repo：先不上傳，問一次〉與下一節。互動時先加 `--check` 跑一次，印出 `ask` 才問；無人值守時不問、不上傳、不停下：
 
 ```bash
-# 讀取 .claude/issue-driven-dev.local.json 的 attachments_release 設定
-gh release upload $ATTACHMENTS_RELEASE {figure_files}.png \
-  --repo $GITHUB_REPO --clobber
+FIG_LIST=$(mktemp)   # $SCRUB_LEVEL 照 rules/privacy-scrubbing.md 解析；PUBLIC_POLICY=upload、CREATE_RELEASE=yes 只在使用者同意時設
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/attach-upload.py" --repo "$GITHUB_REPO" --issue "$NUMBER" --scrub-level "$SCRUB_LEVEL" \
+  --public-policy "${PUBLIC_POLICY:-skip}" --create-release "${CREATE_RELEASE:-own}" --release "${ATTACHMENTS_RELEASE:-attachments}" \
+  --record-file "$FIG_LIST" --file "<圖檔路徑>" --desc "<ASCII 描述>"
+FIG_RC=$?; cat "$FIG_LIST"; [ "$FIG_RC" -eq 0 ] || echo "✗ 圖表沒有上傳（exit $FIG_RC）" >&2
 ```
 
-圖片 URL 格式：`https://github.com/$GITHUB_REPO/releases/download/$ATTACHMENTS_RELEASE/{filename}.png`
+`uploaded` 行的 URL 是圖片連結；印出清單（沒有上傳）時，把它原樣放進下面 comment 的 `### Figures`，圖的說明照寫。上傳失敗（exit 1）就在同一處寫明，實作照常往下。
 
 **Comment 實作摘要到 issue**（含圖片）：
 
@@ -729,7 +731,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $NUMBER --repo $GITHUB
 格式：
 
 ```markdown
-![{description}](https://github.com/$GITHUB_REPO/releases/download/$ATTACHMENTS_RELEASE/{filename}.png)
+![{description}]({attach-upload.py 印出的 URL})
 
 **圖 X. {Figure title}** — {資料描述}。{統計結果}。{結論一句話}。
 ```

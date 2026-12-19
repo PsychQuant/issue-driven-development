@@ -212,6 +212,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The figures of `/idd-implement` follow the attachment rules too (#415).** Step 5b uploaded them with
+  `gh release upload --clobber`: without a question on a public repository, over an asset of the same name, and with a
+  link fixed to github.com. They now go through `scripts/attach-upload.py`; when they are not uploaded the
+  Implementation Complete comment lists them, and an unattended run goes on.
+
 - **BREAKING: an IDD configuration applies to its own repository only (#830).** Six copies of the walk up the
   directories looked for `.claude/.idd/local.json`, and five took the first one they met, also that of another
   repository around the current one: `/idd-issue` in an inner clone opened the issue in the outer repository.

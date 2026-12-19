@@ -97,6 +97,20 @@ assert_grep "q4 ...and it is one question with the one above" "同一題" "$OWN"
 assert_grep "q5 idd-issue Step 4 hands the answer on" '--create-release "${CREATE_RELEASE:-own}"' "$STEP4"
 assert_grep "q6 the hard rule names the case" "#430" "$HARD"
 
+echo "── idd-implement: the figures go the same way ──"
+IMPL="$PLUGIN/skills/idd-implement/SKILL.md"
+# spec-example: issue-attachments / figures of an implementation
+FIG="$(awk '/^\*\*如果有產出圖表\*\*/ { f = 1 } /^\*\*Comment 實作摘要到 issue/ { f = 0 } f' "$IMPL")"
+require "v1 no upload around the script, nothing is clobbered" lacks "$IMPL" 'gh release upload'
+require "v2 no link with a fixed host" lacks "$IMPL" 'https://github.com/$GITHUB_REPO/releases/download'
+assert_grep "v3 the figures go to the script" 'scripts/attach-upload.py' "$FIG"
+assert_grep "v4 ...with the policy for a public repository" '--public-policy "${PUBLIC_POLICY:-skip}"' "$FIG"
+assert_grep "v5 ...and for the release" '--create-release "${CREATE_RELEASE:-own}"' "$FIG"
+assert_grep "v6 ...and a list for the comment when they are not uploaded" '--record-file' "$FIG"
+assert_grep "v7 ...by the shared rule" '公開 repo：先不上傳，問一次' "$FIG"
+assert_grep "v8 an unattended run does not stop" '不停下' "$FIG"
+assert_grep "v9 the shared rule names the skill" '`idd-implement`' "$(grep -F -- '--record-file' "$RULE")"
+
 echo "── idd-comment ──"
 STEP0="$(section "$COMMENT" '### Step 0: Bootstrap Stage Task List（強制)')"
 assert_grep "c1 Step 0 has a task for the attachments" 'TaskCreate(name="retain_attachments"' "$STEP0"
