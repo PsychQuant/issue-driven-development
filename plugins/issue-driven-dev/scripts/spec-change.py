@@ -190,7 +190,7 @@ SCENARIO_RE = re.compile(r"^#### Scenario:(.*)$")
 NO_CHECK_RE = re.compile(r"^\s*No executable check:(.*)$")
 REQ_LIKE_RE = re.compile(r"^ {0,3}###\s*Requirement\b")   # a heading meant as a requirement
 MARKER_REST = r"\s*(?:-->|\*/)?\s*"                        # what may follow an Example title on its line
-IC_RE = re.compile(r"\s*(?:<!-- idd:comment type=implementation-complete -->|## Implementation Complete)")
+IC_RE = re.compile(r"\s*(?:<!-- idd:comment type=implementation-complete -->|## Implementation Complete(?![A-Za-z0-9_-]))")   # not "## Implementation Completeness review" (#496)
 FENCE_OPEN_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")   # any indentation: a fence inside a list item is a fence
 LINE_SPLIT_RE = re.compile(r"\r\n|\r|\n")   # CommonMark line endings only (str.splitlines also breaks at U+2028 and others)
 TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")

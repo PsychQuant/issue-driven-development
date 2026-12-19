@@ -357,7 +357,7 @@ No branch operations. Whatever branch the user is on, commits land there.
 
 **在 Step 2 貼任何留言或 propose 之前**，跑契約第 3 步開頭那段（`spec-change.py" plan`）：這張 issue 有開著的 `idd-<N>-` change 時，只有最新的 Implementation Plan 寫著 `**Spec plan**: change <同名>` 才沿用它（不再 propose）；`proposed`、沒有 plan 點名它、或最新的 plan 點名別的 change → 停下，告訴人要繼續就重跑 `/idd-plan`（它把 Implementation Plan 再呈現給人核准，核准後 plan 行寫上這個 change）；清單讀不到 → 停下，先修好再跑。在這裡停下時（#500）：Step 0.5 剛建、還沒有 commit 的 branch，切回原 branch 後 `git -C "$CWD" branch -d` 刪掉（有 commit 就留著、回報名稱）；Step 0.4 的 lock 用 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/idd-tree-lock.sh" release --repo "$CWD" --id <acquire 時的 id>` 釋放。順序不能反過來：Step 2 自己貼的 plan 會成為「最新的 plan」，蓋掉還沒核准的那一則。
 
-Diagnosis 的 Complexity 是 Plan、這張 issue 沒有開著的 change、而且是有人直接呼叫 `/idd-implement`（不是從 `idd-plan` 或 `idd-all` 來）：attended 先用 AskUserQuestion 問要不要改走 `/idd-plan`，選 abort 就停，不 propose；unattended 照契約的輕量形式往下。這個問題要在 propose 之前問（verify 第 4 輪：放在 Step 2.5 時，propose 已經做完了）。
+Diagnosis 的 Complexity 是 Plan、這張 issue 沒有開著的 change、而且是有人直接呼叫 `/idd-implement`（不是從 `idd-plan` 或 `idd-all` 來；preflight 回 `third-party`、`declined` 時也一樣）：attended 先用 AskUserQuestion 問要不要改走 `/idd-plan`，選 abort 就停，不 propose；unattended 照契約的輕量形式往下。這個問題要在 propose 之前問（verify 第 4 輪：放在 Step 2.5 時，propose 已經做完了）。
 
 verify 之後回來做修正時（這張 issue 已經有封存了的 change），修正若新增或修改 requirement，照契約第 7 步另建 `idd-<N>-fix<k>`；只是補測試時不建 change。宣告 `no behaviour change` 被 verify 否決時，照契約第 7 步建這張 issue 的第一個 change。Blocking 屬於輸入處理類（解析器、產生器、文字轉換、序列化）時，回 verify 之前還要通過契約第 7 步的隨機測試（#642）。
 

@@ -60,4 +60,20 @@ PY
 assert_grep "the main repository: a failure that says so" "did not end within" "$OUT"
 assert_grep "a submodule: one that could not be searched" "submodule: 128" "$OUT"
 
+echo "spec-change-answers: which comment is the Implementation Complete (#496)"
+# spec-example: spec-on-every-issue / choosing the Implementation Complete comment
+ic() { # heading of a second, newer comment by the owner → the first line that `ic` prints
+  jq -n --arg h "$1" '[{author_association: "OWNER", body: "## Implementation Complete\n\nthe first"}, {author_association: "OWNER", body: ($h + "\n\nthe second")}]' > "$W/c.json"
+  run python3 "$SC" ic --comments "$W/c.json"; printf '%s\n' "$OUT" | tail -1
+}
+assert_eq "a heading that only begins like it is not chosen" "the first" "$(ic '## Implementation Completeness review')"
+assert_eq "… nor with a hyphen" "the first" "$(ic '## Implementation Complete-ish')"
+for h in '## Implementation Complete' '## Implementation Complete (auto-posted by spectra-archive for x)' '## Implementation Complete: round 2' '## Implementation Complete（第 2 輪）'; do
+  assert_eq "'$h' is" "the second" "$(ic "$h")"
+done
+S7="$(sed -n '/^## 7\. /,$p' "$PLUGIN/references/spec-wrapper.md")"
+FIRST="$(printf '%s\n' "$S7" | grep -F '被 verify 否決')"
+assert_grep "a declaration that did not hold: the plan line comes before the propose" '**Spec plan**: change idd-<N>-<slug>' "$FIRST"
+assert_grep "… and idd-all's fix round says the same" '**Spec plan**: change idd-<N>-<slug>' "$(grep -F '**修正也留下規格（#480）**' "$PLUGIN/skills/idd-all/SKILL.md")"
+
 print_summary "spec-change-answers"

@@ -460,6 +460,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A comment headed "Implementation Completeness review" is no longer read as the Implementation Complete (#496).** It was chosen
+  when it was the newest, read as a comment from before the spec rule, and passed the archive gate. Also, when verify rejects a
+  `no behaviour change` declaration, the fix posts its plan line before the propose, so an interrupted unattended run can
+  go on. Change `idd-496-heading-and-first-change`.
+
 - **A spec check no longer ends without an answer (#558).** `spec-change.py archived` printed a traceback and exited 1,
   which reads as `refuse`, when a directory name below `changes/` was not valid UTF-8; it answers `error` now. One git command
   has ten minutes: a tree with millions of paths could hold an unattended run without a word. Change `idd-558-checks-answer`.
