@@ -63,10 +63,21 @@ row "a header inside a longer line is not read" 'note <!-- pw:calibrate v1 statu
 assert_eq "PW_HEADER not set at all" "→ calibrate header: status=unread disclosures=none" "$(env -u PW_HEADER bash "$W/block.sh" 2>&1)"
 
 echo "reply-calibrate-header: the version that is compared with the floor"
-PICK=$(grep '^PW_VER=' "$SKILL")
-for v in 4.9.0 4.13.1 4.2.0; do mkdir -p "$W/home/.claude/plugins/cache/perspective-writer/perspective-writer/$v"; done
-assert_eq "an old version left in the cache is not taken for the newest" "4.13.1" "$(HOME="$W/home" bash -c "$PICK"'; printf %s "$PW_VER"')"
-assert_eq "no cache: no version" "" "$(HOME="$W/none" bash -c "$PICK"'; printf %s "$PW_VER"')"
+awk '/^MIN_PW_CONTRACT=/{f=1} f&&/^else$/{print "fi"; exit} f' "$SKILL" > "$W/pick.sh"
+PW=perspective-writer; CACHE=".claude/plugins/cache/$PW/$PW"
+pick() { # home [IDD_PLUGIN_DIRS] → the reason, or ok
+  HOME="$1" IDD_PLUGIN_DIRS="${2:-}" CLAUDE_PLUGIN_ROOT="$HERE/../../.." CALIBRATED=yes PW_REASON=ok bash -c '. "$1"; printf "%s %s" "$CALIBRATED" "$PW_REASON"' _ "$W/pick.sh" 2>/dev/null; }
+plugin_at() { mkdir -p "$1/.claude-plugin"; printf '{"name":"%s"%s}' "$PW" "${2:+,\"version\":\"$2\"}" > "$1/.claude-plugin/plugin.json"; }
+# spec-example: superpowers-integration / where a plugin's files and version are read
+for v in 4.9.0 4.13.1 4.2.0; do plugin_at "$W/home/$CACHE/$v"; done
+plugin_at "$W/old/$CACHE/4.9.0"; plugin_at "$W/decl/new" 4.13.0; plugin_at "$W/decl/old" 4.12.9; plugin_at "$W/decl/bare"; mkdir -p "$W/none"
+assert_eq "the newest version in the cache counts, not the last one by name" "yes ok" "$(pick "$W/home")"
+assert_eq "only an old version in the cache" "no too-old" "$(pick "$W/old")"
+assert_eq "not installed" "no absent" "$(pick "$W/none")"
+assert_eq "declared, new enough, and not in the cache" "yes ok" "$(pick "$W/none" "$W/decl/new")"
+assert_eq "declared and old: the cache is not asked" "no too-old" "$(pick "$W/home" "$W/decl/old")"
+assert_eq "declared without a version: said as it is, not as too old" "no version-unknown" "$(pick "$W/none" "$W/decl/bare")"
+assert_eq "declared directories without this plugin: the cache" "yes ok" "$(pick "$W/home" "$W/none")"
 
 echo "reply-calibrate-header: the same under zsh"
 if command -v zsh >/dev/null 2>&1; then

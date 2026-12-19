@@ -144,7 +144,7 @@ code:
 ---
 ### Requirement: Codex channel is fully dependency-resolved
 
-`idd-verify`'s codex channel SHALL contain no vendored executable and no model pin: the `codex-call` executable SHALL resolve from the installed `parallel-ai-agents` plugin cache (semver `sort -V`, gated `MIN_PAI` ≥ 2.19.0 — the `codexModel`/`codexEffort` contract floor), and model / effort / max-time governance SHALL resolve per `codex-pro`'s profile contract (gated `MIN_CODEX_PRO` ≥ 0.7.0): `references/defaults.json` as the base layer overlaid by the global then project `profile.yaml`. Resolved values SHALL be passed explicitly — as `codexModel` / `codexEffort` Workflow args on the canonical tier and as explicit `--model` / `--effort` flags on manual-fan-out invocations. A missing or too-old `codex-pro` installation, or an unreadable `defaults.json`, SHALL fail fast with a one-step install instruction and SHALL NOT silently fall back to any hardcoded model.
+`idd-verify`'s codex channel SHALL contain no vendored executable and no model pin: the `codex-call` executable SHALL resolve from the `parallel-ai-agents` plugin that `plugin-dirs.py locate` finds (a declared directory first, then the plugin cache; gated `MIN_PAI` ≥ 2.19.0 — the `codexModel`/`codexEffort` contract floor), and model / effort / max-time governance SHALL resolve per `codex-pro`'s profile contract (gated `MIN_CODEX_PRO` ≥ 0.7.0): `references/defaults.json` as the base layer overlaid by the global then project `profile.yaml`. Resolved values SHALL be passed explicitly — as `codexModel` / `codexEffort` Workflow args on the canonical tier and as explicit `--model` / `--effort` flags on manual-fan-out invocations. A `codex-pro` that is missing, too old or of unknown version, or an unreadable `defaults.json`, SHALL fail fast with a one-step install instruction and SHALL NOT silently fall back to any hardcoded model.
 
 #### Scenario: no vendored executable in the tree
 
@@ -168,12 +168,23 @@ code:
 - **WHEN** codex-pro is not installed (or < 0.7.0)
 - **THEN** idd-verify aborts before dispatch with the instruction `claude plugin install codex-pro@codex-pro`, and no ensemble runs on a guessed model
 
+##### Example: where the plugins of the codex channel are looked up
+
+| Plugin | Asked of | Lists the plugin cache itself |
+| --- | --- | --- |
+| `parallel-ai-agents` (the `codex-call` executable) | `plugin-dirs.py locate`, floor 2.19.0 | no |
+| `codex-pro` (model, effort, time limit) | `plugin-dirs.py locate`, floor 0.7.0 | no |
+
 <!-- @trace
-source: codex-channel-dependency
-updated: 2026-07-18
+source: idd-824-locate-a-plugin
+updated: 2026-12-20
 code:
-  - .wiki-last-sync
-  - plugins/issue-driven-dev/scripts/.impeccable/hook.cache.json
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/plugin-dirs.py
+  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/reply-calibrate-header/test.sh
+  - plugins/issue-driven-dev/scripts/tests/check-plugin-presence/test.sh
 -->
 
 ---

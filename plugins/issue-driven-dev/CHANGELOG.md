@@ -485,6 +485,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`idd-verify` and `idd-comment` find plugins that were loaded from a path (#824).** `plugin-dirs.py locate` looks at
+  `IDD_PLUGIN_DIRS` first, then at the plugin cache, and answers with the version floor in mind. A declared plugin
+  without a version is reported as that, not as too old. Change `idd-824-locate-a-plugin`.
 - **`idd-verify` finds the open pull request of an issue after the repository was renamed or transferred (#803).** Its
   input detection now searches under the current name. Change `idd-803-input-detection-current-name`.
 - **A failed verify no longer blocks its own fix round (#445).** `idd-update` wrote the findings into `### Blocking`,
