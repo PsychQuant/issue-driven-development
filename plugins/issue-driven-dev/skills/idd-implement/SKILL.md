@@ -896,7 +896,13 @@ Implementation comment 完成後，自動執行 `idd-update` 更新 issue body �
 
 ## Next Step
 
-實作完成後，進入 `verify`：
+輸出的最後一行寫明實際工作的目錄與 branch（#488）：Step 0.4 可能已經把工作換到獨立的 clone，呼叫這個 skill 的流程要靠這一行知道。做完或中途停下都印：
+
+```bash
+echo "→ worked in: $CWD (branch $(git -C "$CWD" branch --show-current))"
+```
+
+實作完成後，進入 `verify`（在 clone 裡做的，帶 `--cwd <上面那個目錄>`）：
 
 ```
 /issue-driven-dev:idd-verify #NNN

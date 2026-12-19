@@ -104,7 +104,9 @@ tests:
 
 In the clone the helper SHALL set `user.name` and `user.email` to the main folder's values when it has them, SHALL add `.claude/.idd/state/`, `.claude/worktrees/`, `.claude/.idd/tree-lock*` and `.claude/.idd/local.json` to the clone's own exclude file, and SHALL write a mark in the clone's git directory that holds the issue number and the main folder. It SHALL make sure the main folder ignores `.claude/worktrees/` through the shared exclude writer, never through a tracked `.gitignore`.
 
-A second call for the same issue SHALL reuse the directory when it carries the mark of that issue and its origin is the main folder's origin, and SHALL change nothing in it other than adding the configuration below when the clone has none.
+A second call for the same issue SHALL reuse the directory when it carries the mark of that issue and its origin is the main folder's origin, and SHALL change nothing in it other than adding the configuration below when the clone has none. A local path in the main folder's `origin` SHALL be read from the top of the main folder, as git reads it, and compared as the folder it names: a relative path and the absolute path git writes into the clone are the same origin.
+
+No message SHALL show the user name or the password that an origin URL holds, in the helper's own text or in what it passes on from git.
 
 The helper SHALL copy the `ci` field of the main folder's `.claude/.idd/local.json` into `.claude/.idd/local.json` of the clone, as a file that holds that field and nothing else, only when every one of these holds. The list is closed; in every other case nothing is written and the CI gate in the clone answers as it does in any fresh clone.
 
@@ -148,6 +150,7 @@ Exit codes (closed list): `0` done; `2` usage (an issue number that is not a pos
 | `.claude/worktrees/clone-5` exists and holds an unrelated file | 4 | the file, unchanged |
 | `.claude/worktrees/clone-5` is a clone of another origin, or has no mark | 4 | unchanged |
 | `.claude/worktrees` is a symbolic link | 4 | nothing is written through the link |
+| `origin` is `../origin.git`, and the clone of an earlier call is there | 0 | the same clone, reused |
 | issue given as `0`, `-1`, `1x`, `01` or empty | 2 | nothing |
 
 #### Scenario: the same call again reuses the directory
@@ -163,21 +166,16 @@ Exit codes (closed list): `0` done; `2` usage (an issue number that is not a pos
 
 
 <!-- @trace
-source: idd-488-standalone-clone-isolation
+source: idd-488-fix1
 updated: 2026-12-19
 code:
-  - plugins/issue-driven-dev/references/working-tree-writers.md
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/references/worktree-isolation.md
-  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
-  - plugins/issue-driven-dev/references/spec-wrapper.md
   - plugins/issue-driven-dev/scripts/idd-clone.py
-  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
-  - plugins/issue-driven-dev/references/agent-routing.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/references/worktree-isolation.md
+  - plugins/issue-driven-dev/CHANGELOG.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/close-routing-outcome/test.sh
   - plugins/issue-driven-dev/scripts/tests/idd-clone/test.sh
 -->
 
@@ -311,3 +309,54 @@ tests:
 - **THEN** stderr reports released, already free, or held by a different session
 - **AND** a different holder's lock is preserved, with guidance to reuse the acquire `--id` (`--pid` is not an identity selector)
 - **AND** a failed removal returns exit 4 with a diagnostic rather than success
+
+---
+### Requirement: The phases after idd-implement run where it worked
+
+`idd-implement` SHALL print, as the last line of its output, whether it finished or stopped, `→ worked in: <directory> (branch <name>)` with the directory and the branch it worked in. Before Phase 4, `idd-all` SHALL give that directory to `close-stage.py handover --cwd <C> --issue <N> --to <D>`, and every later step (verify, CI, push, pull request, merge, close and the clean-up) SHALL use the `cwd` and `branch` it prints.
+
+When `D` is `C`, the helper SHALL change nothing. When `D` is the standalone clone `idd-clone.py` made for issue `N` from the main folder that holds `C`, the helper SHALL move the run state and the unattended marker from `C` to `D`. The moved run state SHALL keep its creation time, its `run_id` and its flags; only its branch becomes the branch `D` is on, and the place of the CI results becomes the state folder of `D`.
+
+The helper SHALL refuse with exit `4`, print nothing on stdout, and change nothing in exactly these cases, and no other case is inferred by similarity:
+
+1. `D` is neither `C` nor the standalone clone made for `N` from that main folder.
+2. The issue belongs to a rest run.
+3. The run is part of a chain.
+4. The run commits directly and `D` is on another branch than the run recorded, or it is any other run and `D` is not on `idd/<N>` or `idd/<N>-…`.
+5. `D` holds a result of an earlier run that may record a merge.
+
+`idd-all` SHALL then stop before verify, push nothing, and report the directory that holds the commits and the reason. Other exits: `0` done, `3` a file could not be written, `64` usage. `left_on` in the printed line names the branch the main folder is on; `idd-all` SHALL report it and SHALL NOT change that working tree, which another session holds.
+
+#### Scenario: the run goes on in the clone
+
+- **GIVEN** a run of #31 recorded in the main folder on `idd/31-a`, and `idd-implement` worked in `.claude/worktrees/clone-31` on `idd/31-b`
+- **WHEN** `close-stage.py handover --cwd <main folder> --issue 31 --to <the clone>` runs
+- **THEN** it exits `0` and prints the clone as `cwd` and `idd/31-b` as `branch`
+- **AND** the run state is in the clone with the same `run_id` and creation time, and neither the run state nor the unattended marker is in the main folder
+
+##### Example: where the phases after idd-implement run
+
+| the run in the main folder | the directory given | result |
+| --- | --- | --- |
+| PR, on `idd/31-a` | the main folder | exit 0, `kept`, branch `idd/31-a` |
+| PR, on `idd/31-a` | its clone, on `idd/31-b` | exit 0, `moved`, branch `idd/31-b` |
+| PR | its clone, on `main` | exit 4 |
+| PR, part of a chain | its clone, on `idd/31-b` | exit 4 |
+| direct-commit on `main` | its clone, on `main` | exit 0, `moved` |
+| direct-commit on `topic` | its clone, on `main` | exit 4 |
+| PR | its clone, which holds a result with `merge_attempted` true and no merge confirmed | exit 4 |
+| PR | the clone made for #31 from another main folder, or a directory that is no such clone | exit 4 |
+
+<!-- @trace
+source: idd-488-fix1
+updated: 2026-12-19
+code:
+  - plugins/issue-driven-dev/scripts/idd-clone.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/references/worktree-isolation.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-clone/test.sh
+-->

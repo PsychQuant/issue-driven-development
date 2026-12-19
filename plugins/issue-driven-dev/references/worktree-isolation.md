@@ -198,6 +198,10 @@ helper 在 stderr 印一行說明結果，開頭只有四種：`ci: copied`、`c
 
 **`routing-stats.jsonl` 在這種 clone 裡不寫。** `idd-verify` Step 5d 與 `idd-close` Step 4.5 先問 `in-clone`；是的話不呼叫 `idd-route`，印一行 `routing outcome not recorded: this run is in a standalone clone`，verify 報告也寫這一句。這個檔在有些 repo 是被追蹤的，寫進 clone 會弄髒受審的工作樹，不 commit 又會跟著 clone 消失。rest mode 的資料夾沒有這個 mark，照舊（#584）。
 
+**呼叫 `idd-implement` 的流程怎麼跟過去。** `idd-implement` 的最後一行印 `→ worked in: <目錄> (branch <名稱>)`。`/idd-all` 在 Phase 4 之前把那個目錄交給 `close-stage.py handover --cwd <原目錄> --issue <N> --to <目錄>`，之後每一步都在印出的 `cwd` 與 `branch` 上做。目錄沒變就什麼都不動；是這張 issue 的 clone，就把 run-state（時間、旗標、`run_id` 不變，`branch` 改成 clone 所在的 branch）與 unattended 標記搬過去。下列情況以 4 結束、什麼都不動（封閉列舉，不得依性質相似類推）：目錄不是從這個主資料夾替這張 issue 建的 clone；rest run 的 issue；chain 裡的 run；direct-commit 的 run 而 clone 不在原本那個 branch 上，或 PR 的 run 而 clone 不在 `idd/<N>-…` 上；clone 裡有更早一次 run 留下、可能記著 merge 的結果。
+
+訊息裡的 origin URL 不含帳號與密碼（`ghread.py` 的 `no_userinfo`）。
+
 **結束碼**（封閉列舉）：`0` 完成；`2` 用法錯誤；`3` git 做不到（不在工作樹裡、沒有 origin、clone 失敗）；`4` 那個位置已經有不是這支 helper 替這張 issue 建的東西，或 `.claude`、`.claude/worktrees` 是 symlink。`3` 與 `4` 不會在那個位置留下新東西。
 
 **clone 不會自動刪除。** `idd-close` 的 worktree GC 只處理 `idd-<N>/`。clone 裡可能有還沒 push 的 commit，確認都推上去之後再手動刪掉資料夾。

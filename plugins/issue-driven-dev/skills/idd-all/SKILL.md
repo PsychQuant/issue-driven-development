@@ -1362,6 +1362,20 @@ Skill(skill="issue-driven-dev:idd-implement", args="$IMPL_ARGS")
 
 **PR creation timing**: PR mode 下帶 `--pr-by-caller`(#416),idd-implement 跳過 Step 5.5(不 push、不開 PR),PR 只由 Phase 5 在 verify 與 `pr-check` 之後開。以前的說法是「Step 5.5 先查有沒有 open PR,有就 skip,所以自然相容」,但那時 idd-all 還沒開 PR,Step 5.5 會在 verify 與 `pr-check` 之前就 push 並開出一個。direct-commit mode 下 idd-implement 收到 `--no-pr` 不會嘗試開 PR,Phase 5 也直接 skip。
 
+#### 接回實際工作的目錄與 branch（#488）
+
+`idd-implement` 的最後一行（經 `/idd-plan` 也一樣）是 `→ worked in: <目錄> (branch <名稱>)`。另一個 session 持有 tree lock 時，那是獨立的 clone，不是傳進去的 `$CWD`。Phase 4 之前跑這一段；**之後每一步**（verify、CI、push、PR、merge、close、清理）的 `$CWD` 與 `$BRANCH` 用它印的 `cwd` 與 `branch`：
+
+```bash
+WORKED_IN=""   # the directory of the line "→ worked in:"; left empty, the block stops
+[ -d "$WORKED_IN" ] || { echo "STOP: set WORKED_IN to the directory of the line '→ worked in:' that idd-implement printed, and run this again — verify not started" >&2; exit 1; }
+HANDED=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" handover --cwd "$CWD" --issue "$N" --to "$WORKED_IN") || { echo "Stopped: the commits of #$N are in $WORKED_IN and this run cannot go on there (reason above) — no verify, no push, no merge" >&2; exit 1; }
+CWD=$(jq -r .cwd <<<"$HANDED"); BRANCH=$(jq -r .branch <<<"$HANDED")
+echo "→ from here on: $HANDED"
+```
+
+非 0：停在這裡，Phase 6 報告寫明 commit 在哪個目錄與印出的原因。`left_on` 不是 null 時，報告寫主資料夾還停在那個 branch，不去動它（別的 session 正在用）。
+
 ### Phase 3b: SDD Path — discuss → propose → apply (mode-aware chain)
 
 idd-all 走 SDD path 時,**必須**串完三步:`spectra-discuss` → `spectra-propose` → `spectra-apply`(無論 mode — `spectra-propose` 本身有禁令 `NEVER invoke /spectra-apply`,所以 chain 由 idd-all 主導)。

@@ -44,6 +44,9 @@ import sys
 import unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(HERE, "lib"))
+from ghread import no_userinfo  # noqa: E402
 WORKTREES = (".claude", "worktrees")
 MARK_NAME = "idd-clone-mark"   # in the git directory of the clone: the issue and the main folder it was made for
 CARRIED = ("user.name", "user.email")
@@ -192,6 +195,17 @@ def copy_ci(top, clone):
         say(f"ci: not copied — {why}" if why else "ci: copied — the ci field of the main folder's .claude/.idd/local.json")
 
 
+def same_origin(top, url, got):
+    """True when `got`, the origin of the clone, is the origin `url` of the main folder `top`. git takes a local path
+    in a remote from the top of its repository and writes the absolute path into a clone, so the two are compared as
+    the folders they name. An address with a scheme, or host:path, is compared as it is written."""
+    def real(base, address):
+        if "://" in address or (":" in address.split("/", 1)[0] and not os.path.exists(os.path.join(base, address))):
+            return address
+        return os.path.realpath(os.path.join(base, address))
+    return bool(got) and real(top, url) == real("/", got)
+
+
 def read_mark(gitdir):
     try:
         fd = os.open(os.path.join(gitdir, MARK_NAME), os.O_RDONLY | NOFOLLOW)
@@ -219,6 +233,7 @@ def create(n, root):
     rc, url, _ = git(top, "remote", "get-url", "origin")
     if rc != 0 or not url:
         raise Stop(3, f"{top} has no origin to clone from")
+    shown = no_userinfo(url)   # the messages below are printed, and the URL can hold a user name and a password
     parent = top
     for part in WORKTREES:
         parent = os.path.join(parent, part)
@@ -236,8 +251,8 @@ def create(n, root):
         gitdir = os.path.join(dest, ".git")
         mark = read_mark(gitdir) if os.path.isdir(gitdir) and not os.path.islink(gitdir) and not os.path.islink(dest) else None
         rc, got, _ = git(dest, "remote", "get-url", "origin") if mark else (1, "", "")
-        if not mark or mark["issue"] != n or rc != 0 or got != url:
-            raise Stop(4, f"{dest} exists and is not the clone this helper made for #{n} from {url}; "
+        if not mark or mark["issue"] != n or rc != 0 or not same_origin(top, url, got):
+            raise Stop(4, f"{dest} exists and is not the clone this helper made for #{n} from {shown}; "
                           "move it away or remove it, then run this again")
         say(f"reusing the clone of #{n}: {dest}")
         ignore_in_main(top)
@@ -254,12 +269,13 @@ def create(n, root):
         # clone does not depend on it. No --branch: the clone is on the branch origin's HEAD names, its default branch.
         rc, _, err = git(top, "clone", "--quiet", "--reference-if-able", top, "--dissociate", "--", url, tmp)
         if rc != 0:
-            raise Stop(3, f"git clone of {url} failed: {(err.splitlines() or ['git exited ' + str(rc)])[-1][:200]}")
+            why = no_userinfo((err.replace(url, shown).splitlines() or ["git exited " + str(rc)])[-1])
+            raise Stop(3, f"git clone of {shown} failed: {why[:200]}")
         gitdir = os.path.join(tmp, ".git")
         if not os.path.isdir(gitdir) or os.path.islink(gitdir) \
                 or git(tmp, "symbolic-ref", "--quiet", "--short", "HEAD")[0] != 0 \
                 or git(tmp, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")[0] != 0:
-            raise Stop(3, f"the clone of {url} is not a repository of its own on a branch with a commit")
+            raise Stop(3, f"the clone of {shown} is not a repository of its own on a branch with a commit")
         for key in CARRIED:
             rc, value, _ = git(top, "config", "--get", key)
             if rc == 0 and value and git(tmp, "config", key, value.splitlines()[0])[0] != 0:
@@ -285,7 +301,7 @@ def create(n, root):
     finally:
         if os.path.lexists(tmp):
             shutil.rmtree(tmp, ignore_errors=True)
-    say(f"made a clone of its own for #{n}: {dest} (origin {url}); it starts from what origin has, and its commits "
+    say(f"made a clone of its own for #{n}: {dest} (origin {shown}); it starts from what origin has, and its commits "
         "reach the main folder only through origin")
     print(dest)
     return 0

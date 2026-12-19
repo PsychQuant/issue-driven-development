@@ -156,6 +156,52 @@ mkdir -p "$M1/.claude/worktrees"; git clone -q "$O" "$M1/.claude/worktrees/clone
 run create 5 --repo-root "$M1"
 assert_exit "a clone of another origin at the place: exit 4" 4 "$RC"
 
+# an origin given as a path relative to the main folder: git writes the absolute path into the clone, and the second
+# call still knows its own clone
+new_main; git -C "$M" remote set-url origin "../origin$SEQ.git"
+run create 5 --repo-root "$M"
+assert_exit "a relative origin: exit 0" 0 "$RC"
+run create 5 --repo-root "$M"
+assert_exit "a relative origin: the second call reuses the clone" 0 "$RC"
+assert_grep "…and says so" "reusing" "$ERR"
+git init -q --bare "$WORK/other$SEQ.git"; git -C "$M" remote set-url origin "../other$SEQ.git"
+run create 5 --repo-root "$M"
+assert_exit "a relative origin that names another repository: exit 4" 4 "$RC"
+
+# the messages never show the user name or the password an origin URL holds
+new_main; REAL="$O"
+git -C "$M" remote set-url origin "https://someone:S3CRET@127.0.0.1:1/o/r.git"
+run create 5 --repo-root "$M"
+assert_exit "a URL with a password whose clone fails: exit 3" 3 "$RC"
+refute_grep "…the password is not shown" "S3CRET" "$ERR$OUT"
+refute_grep "…nor the user name" "someone" "$ERR$OUT"
+assert_grep "…the address is" "127.0.0.1:1/o/r.git" "$ERR"
+mkdir -p "$M/.claude/worktrees/clone-5"
+run create 5 --repo-root "$M"
+assert_exit "…something else at the place: exit 4" 4 "$RC"
+refute_grep "…the password is not shown there either" "S3CRET" "$ERR$OUT"
+rmdir "$M/.claude/worktrees/clone-5"
+# a clone that works: a file URL with a user part, which git ignores
+git -C "$M" remote set-url origin "file://someone:S3CRET@localhost$REAL"
+run create 5 --repo-root "$M"
+assert_exit "a clone made from such a URL: exit 0" 0 "$RC"
+assert_grep "…the address is shown" "(origin file://localhost" "$ERR"
+refute_grep "…the password is not" "S3CRET" "$ERR$OUT"
+# what git itself prints can hold the URL too: a stand-in git whose clone fails with it
+mkdir -p "$WORK/gitbin"; GIT_REAL="$(command -v git)"
+python3 - "$WORK/gitbin/git" "$GIT_REAL" <<'PYG'
+import os, sys
+with open(sys.argv[1], "w") as fh:
+    fh.write('#!/bin/sh\nif [ "$3" = clone ]; then echo "fatal: cannot read $9 (https://other:HIDDEN@example.test/x)" >&2; exit 128; fi\nexec "%s" "$@"\n' % sys.argv[2])
+os.chmod(sys.argv[1], 0o755)
+PYG
+new_main; git -C "$M" remote set-url origin "https://someone:S3CRET@example.test/o/r.git"
+PATH="$WORK/gitbin:$PATH" run create 5 --repo-root "$M"
+assert_exit "git's own message with the URL: exit 3" 3 "$RC"
+assert_grep "…is passed on" "fatal: cannot read" "$ERR"
+refute_grep "…without the password of origin" "S3CRET" "$ERR$OUT"
+refute_grep "…or of any other URL in it" "HIDDEN" "$ERR$OUT"
+
 new_main
 for bad in 0 -1 1x "" 01; do
   run create "$bad" --repo-root "$M"; assert_exit "issue '$bad' is refused: exit 2" 2 "$RC"
@@ -211,6 +257,86 @@ for sh in $SHELLS; do
   assert_eq "$sh: lock unreadable → the session stays in the main folder" "$M" "$S04"
   assert_grep "$sh: ...after a warning" "fail-open" "$S04_OUT"
 done
+
+# --- handing the run over to the clone --------------------------------------------
+# spec-example: concurrent-session-tree-lock / where the phases after idd-implement run
+CS="$PLUGIN/scripts/close-stage.py"
+ALL="$PLUGIN/skills/idd-all/SKILL.md"
+init_run() {   # dir, issue, path, branch, in-chain
+  CLAUDE_CODE_REMOTE= python3 "$CS" init --cwd "$1" --repo owner/repo --issue "$2" --path "$3" --requested-path "$3" --interaction unattended \
+    --branch "$4" --default main --review no --in-chain "$5" --stop none --merged-branch delete --rest-root none --rest-token none >/dev/null; }
+rec() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2]))' "$1/.claude/.idd/state/idd-all-run-$2.json" "$3"; }
+hand() { OUT="$(python3 "$CS" handover --cwd "$1" --issue "$2" --to "$3" 2>"$WORK/err")"; RC=$?; ERR="$(cat "$WORK/err")"; }
+jf() { printf '%s' "$OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
+started() {   # path, branch of the run, in-chain: a main folder whose run of #31 has started, and its clone D
+  new_main; [ "$2" = main ] || git -C "$M" checkout -q -b "$2"
+  init_run "$M" 31 "$1" "$2" "$3"
+  bash -c '. "$1" && mark_unattended "$2" idd-all' _ "$PLUGIN/scripts/lib/unattended-state.sh" "$M"
+  run create 31 --repo-root "$M"; D="$M/.claude/worktrees/clone-31"
+}
+unchanged() {   # name: the run is still whole in the main folder and nothing reached the clone
+  assert_exit "$1: exit 4" 4 "$RC"; assert_eq "$1: nothing printed" "" "$OUT"
+  assert_true "$1: the run and the marker stay" "[ -f '$M/.claude/.idd/state/idd-all-run-31.json' ] && [ -f '$M/.claude/.idd/state/unattended.json' ]"
+  assert_true "$1: the clone got none" "[ ! -e '$D/.claude/.idd/state/idd-all-run-31.json' ] && [ ! -e '$D/.claude/.idd/state/unattended.json' ]"
+}
+
+started PR idd/31-a no; RUN_ID="$(rec "$M" 31 run_id)"; SINCE="$(rec "$M" 31 created_at)"
+hand "$M" 31 "$M"
+assert_exit "handover to the same directory: exit 0" 0 "$RC"
+assert_eq "…the run stays" "kept" "$(jf run_state)"
+assert_eq "…and the branch is the one it is on" "idd/31-a" "$(jf branch)"
+git -C "$D" checkout -q -b idd/31-b; echo work > "$D/work.txt"; git -C "$D" add work.txt; git -C "$D" commit -qm work
+hand "$M" 31 "$D"
+assert_exit "handover to the clone: exit 0" 0 "$RC"
+assert_eq "…prints the clone" "$D" "$(jf cwd)"
+assert_eq "…and its branch" "idd/31-b" "$(jf branch)"
+assert_eq "…and the branch the main folder is left on" "idd/31-a" "$(jf left_on)"
+assert_eq "…the run keeps its id" "$RUN_ID" "$(rec "$D" 31 run_id)"
+assert_eq "…and its start, so what happened since still counts" "$SINCE" "$(rec "$D" 31 created_at)"
+assert_eq "…it names the branch of the clone" "idd/31-b" "$(rec "$D" 31 branch)"
+assert_eq "…and the state folder of the clone for CI results" "$(cd "$D/.claude/.idd/state" && pwd -P)" "$(rec "$D" 31 ci_results)"
+assert_true "…the main folder holds neither the run nor the marker" "[ ! -e '$M/.claude/.idd/state/idd-all-run-31.json' ] && [ ! -e '$M/.claude/.idd/state/unattended.json' ]"
+bash -c '. "$1" && is_unattended "$2"' _ "$PLUGIN/scripts/lib/unattended-state.sh" "$D"
+assert_exit "…the clone is marked unattended" 0 $?
+assert_eq "…and the clone's status is clean" "" "$(git -C "$D" status --porcelain)"
+python3 "$CS" reset --cwd "$D" --issue 31
+assert_true "reset in the clone removes the run (Phase 6)" "[ ! -e '$D/.claude/.idd/state/idd-all-run-31.json' ]"
+
+started PR idd/31-a no; hand "$M" 31 "$D"
+unchanged "a PR run whose clone is on the default branch"
+assert_grep "…the reason names the branch" "the clone is on main" "$ERR"
+started PR idd/cluster-x yes; git -C "$D" checkout -q -b idd/31-b; hand "$M" 31 "$D"
+unchanged "a run of a chain"
+started direct-commit topic no; hand "$M" 31 "$D"
+unchanged "a direct-commit run on another branch than the clone"
+started direct-commit main no; hand "$M" 31 "$D"
+assert_exit "a direct-commit run on the default branch: exit 0" 0 "$RC"
+assert_eq "…its run moves" "moved" "$(jf run_state)"
+started PR idd/31-a no; git -C "$D" checkout -q -b idd/31-b; mkdir -p "$D/.claude/.idd/state"
+printf '{"status":"merge-unconfirmed","merge_attempted":true}' > "$D/.claude/.idd/state/idd-all-result-31.json"; hand "$M" 31 "$D"
+unchanged "a clone that holds a merge not settled"
+started PR idd/31-a no; OWN="$M"; DC="$D"; new_main; run create 31 --repo-root "$M"; OTHER="$M/.claude/worktrees/clone-31"
+M="$OWN"; D="$OTHER"; hand "$M" 31 "$OTHER"; unchanged "a clone of another main folder"
+D="$DC"; hand "$M" 31 "$WORK"; unchanged "a directory that is no such clone"
+python3 "$CS" handover --cwd "$M" --issue 31 >/dev/null 2>&1; assert_exit "handover without --to: usage" 64 $?
+
+# The block of idd-all that takes the run over, as written, under bash and zsh
+TAKE="$WORK/take.sh"
+awk '/^#### 接回實際工作的目錄與 branch/{s=1} s && /^```bash$/{f=1; next} f && /^```$/{exit} f' "$ALL" > "$TAKE"
+require "the handover block of idd-all was found" grep -q 'close-stage.py" handover' "$TAKE"
+for sh in $SHELLS; do
+  started PR idd/31-a no; git -C "$D" checkout -q -b idd/31-b
+  f=""; [ "$sh" = zsh ] && f=-f
+  { sed "s|^WORKED_IN=\"\".*|WORKED_IN='$D'|" "$TAKE"; echo 'printf "AFTER %s %s\n" "$CWD" "$BRANCH"'; } > "$WORK/take-run.sh"
+  T_OUT="$(CLAUDE_PLUGIN_ROOT="$PLUGIN" CWD="$M" N=31 BRANCH=idd/31-a "$sh" $f "$WORK/take-run.sh" 2>&1)"
+  assert_grep "$sh: CWD and BRANCH are those of the clone afterwards" "AFTER $D idd/31-b" "$T_OUT"
+  T_OUT="$(CLAUDE_PLUGIN_ROOT="$PLUGIN" CWD="$M" N=31 "$sh" $f "$TAKE" 2>&1)"
+  assert_exit "$sh: the block stops while WORKED_IN is not filled in" 1 $?
+  assert_grep "$sh: …and says so" "verify not started" "$T_OUT"
+done
+assert_true "idd-all takes the run over before Phase 4" \
+  "[ \$(grep -n 'close-stage.py\" handover' '$ALL' | head -1 | cut -d: -f1) -lt \$(grep -n '^### Phase 4: ' '$ALL' | cut -d: -f1) ]"
+assert_output_grep "idd-implement ends with the directory and the branch it worked in" '→ worked in: $CWD (branch $(git -C "$CWD" branch --show-current))' "$IMPL"
 
 VERIFY="$PLUGIN/skills/idd-verify/SKILL.md"
 STEP5D="$(awk '/^#### Step 5d:/{f=1; next} f && /^#{2,4} /{f=0} f' "$VERIFY")"
