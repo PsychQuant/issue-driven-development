@@ -120,7 +120,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/find-idd-config.sh" repo [--configured] [--c
 
 Outside any git repository the search goes up to `$HOME` or `/`, whichever comes first. When a configuration above was seen and not used, one `ℹ` line on stderr names it.
 
-Exit status: 0 the answer, 1 there is none (go on without a configuration), 2 a wrong call, 3 it cannot be told. **On 2 and 3 the caller stops and passes the reason on**, also in an unattended run: going on would post to the wrong repository. 3 is exactly: git cannot read the repository whose `.git` is there; a configuration file in effect cannot be read or is no JSON object; `jq` is missing.
+Exit status: 0 the answer, 1 there is none (go on without a configuration), 2 a wrong call, 3 it cannot be told. **On 2 and 3 the caller stops and passes the reason on**, also in an unattended run: going on would post to the wrong repository. 3 is exactly: git cannot read the repository whose `.git` is there, or its remotes; a configuration file in effect cannot be read, is no JSON object, or is an `.md` whose front matter does not end; `jq` or `python3` is missing or fails.
 
 **Path precedence(v2.35.0+,namespace 重組)**:
 

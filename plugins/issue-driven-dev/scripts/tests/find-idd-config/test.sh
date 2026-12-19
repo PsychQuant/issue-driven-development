@@ -106,6 +106,35 @@ rm -rf "$B/.claude"; conf "$B" '{"github_repo":"top-owner/top"}'
 mkdir -p "$W/nojq"; for x in bash git python3 dirname basename head sed tr cat env uname; do p=$(command -v "$x") && ln -sf "$p" "$W/nojq/$x"; done
 OUT=$(cd "$B" && PATH="$W/nojq" "$BASH" "$SCRIPT" repo 2> "$W/err"); RC=$?
 is "i6 without jq: exit 3" "3|"; assert_output_grep "i7 ...stderr says so" "jq" "$W/err"
+# the legacy .md: what cannot be read is not "no github_repo"
+M="$W/mdrepo"; repo "$M" "https://github.com/m-owner/m.git"; mkdir -p "$M/.claude"; F="$M/.claude/issue-driven-dev.local.md"
+printf -- '---\ngithub_repo: md-owner/md\n' > "$F"
+ask "$M" repo; is "j1 a front matter that does not end" "3|"; assert_output_grep "j2 ...the file is named" "$F" "$W/err"
+printf -- '---\ngithub_repo: \377\376\n---\n' > "$F"; ask "$M" repo; is "j3 not UTF-8" "3|"
+printf 'notes only\n' > "$F"; ask "$M" repo; is "j4 no front matter: it names nothing" "0|m-owner/m"
+printf -- '---\nother: x\n---\ngithub_repo: body/text\n' > "$F"; ask "$M" repo; is "j5 a front matter without the key" "0|m-owner/m"
+printf -- '---\ngithub_repo: md-owner/md\n---\n' > "$F"; ask "$M" repo; is "j6 the key" "0|md-owner/md"
+mkdir -p "$W/nopy"; for x in bash git jq dirname basename head sed tr cat env uname awk; do p=$(command -v "$x") && ln -sf "$p" "$W/nopy/$x"; done
+OUT=$(cd "$M" && PATH="$W/nopy" "$BASH" "$SCRIPT" repo 2> "$W/err"); RC=$?
+is "j7 without python3 the .md is not read: exit 3" "3|"; assert_output_grep "j8 ...the file is named" "$F" "$W/err"
+rm -f "$F"; OUT=$(cd "$M" && PATH="$W/nopy" "$BASH" "$SCRIPT" repo 2> "$W/err"); RC=$?
+is "j9 ...nor the origin: exit 3, not \"none\"" "3|"; refute_output_grep "j10 ...without printing the URL" "m-owner" "$W/err"
+# git that fails after it found the repository
+mkdir -p "$W/badgit"; { printf '#!/usr/bin/env bash\nREAL=%q\n' "$(command -v git)"; cat <<'SHIM'
+case " $* " in *" $GIT_BREAK "*) echo "fatal: stub" >&2; exit 128 ;; esac
+exec "$REAL" "$@"
+SHIM
+} > "$W/git.shim"; install -m 755 "$W/git.shim" "$W/badgit/git"
+for what in "remote" "get-url" "--show-superproject-working-tree"; do
+  OUT=$(cd "$U/lib" && GIT_BREAK="$what" PATH="$W/badgit:$PATH" bash "$SCRIPT" repo 2> "$W/err"); RC=$?
+  is "j11 git fails at [$what]: exit 3" "3|"
+done
+OUT=$(cd "$N" && bash "$SCRIPT" repo 2>/dev/null); RC=$?; is "j12 a repository that has no origin is none, not a failure" "1|"
+OUT=$(cd "$M" && env -u HOME bash "$SCRIPT" repo 2>/dev/null); RC=$?; is "j13 without HOME" "0|m-owner/m"
+if [ "$(id -u)" != 0 ]; then
+  rm -rf "$M/.claude"; install -d -m 000 "$M/.claude"; stops "j14 a .claude that cannot be searched" "$M" "$M/.claude"
+fi
+
 # the configuration of the superproject, and one that concerns nobody here
 conf "$U" '{broken'
 stops "i8 submodule: the superproject's configuration decides and cannot be read" "$U/lib" "outer/$C"

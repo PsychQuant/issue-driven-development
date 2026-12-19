@@ -220,7 +220,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   holds several repositories no longer applies to them, and the `candidates` of a superproject apply in a submodule
   only with `"submodules": "off"`. A repository without its own configuration uses its `origin`.
   When it cannot be told which configuration applies (git cannot read the repository, the file is damaged or
-  unreadable, `jq` is missing) the script exits 3 and the caller stops with the reason, also in an unattended run.
+  unreadable, `jq` or `python3` is missing) the script exits 3 and the caller stops with the reason, also in an unattended run.
 
 - **A follow-up ledger that cannot be read: nothing is filed (#768).** When the first line of the ledger was damaged,
   `/idd-verify` Step 5b still filed every finding it could not match and posted a comment without the marker, so a
