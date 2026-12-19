@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines the **shared-working-tree lock + asymmetric escalation** (`scripts/idd-tree-lock.sh`) that prevents FM-1 — concurrent IDD sessions in **separate terminals / `claude` instances** trampling one shared working tree (branch parking, same-file WIP mixing, `git status` races; ai_martech 2026-06-03 incident). The first session holds the tree for free (direct-commit, zero worktree tax); a later session that finds the lock held by a **live** holder self-escalates into an isolated worktree via `idd-worktree.sh`. Liveness is judged by the holder's persistent session PID (`$PPID`, `kill -0`) — never by "is the holder done" (idle ≠ done). Governs: the atomic lock-file contract, the `idd-implement` Step 0.4 acquire-or-escalate decision, `idd-close` Step 6.8 release, stale-lock reclaim, and fail-open on lock-infra failure (the #184 merge-completeness gate is the correctness backstop). Same-instance sub-agent concurrency is the deferred Case A in `idd-worktree-isolation`.
+Defines the **shared-working-tree lock + asymmetric escalation** (`scripts/idd-tree-lock.sh`) that prevents FM-1 — concurrent IDD sessions in **separate terminals / `claude` instances** trampling one shared working tree (branch parking, same-file WIP mixing, `git status` races; ai_martech 2026-06-03 incident). The first session holds the tree for free (direct-commit, zero worktree tax); a later session that finds the lock held by a **live** holder self-escalates into a standalone clone made by `scripts/idd-clone.py` (#488; not a linked worktree, where Spectra writes into the main working tree). Liveness is judged by the holder's persistent session PID (`$PPID`, `kill -0`) — never by "is the holder done" (idle ≠ done). Governs: the atomic lock-file contract, the `idd-implement` Step 0.4 acquire-or-escalate decision, `idd-close` Step 6.8 release, stale-lock reclaim, and fail-open on lock-infra failure (the #184 merge-completeness gate is the correctness backstop). Same-instance sub-agent concurrency is the deferred Case A in `idd-worktree-isolation`.
 
 ## Requirements
 
@@ -48,17 +48,184 @@ tests:
 ---
 ### Requirement: Asymmetric escalation at idd-implement Step 0.5
 
-`idd-implement` Step 0.5 SHALL try to acquire the tree lock before resolving the working tree. If the lock is acquired (first-come or solo), the session SHALL stay on the main working tree and direct-commit as today, with no worktree created (zero tax, convention preserved). If the lock is held by another live session, the session SHALL self-escalate by invoking `scripts/idd-worktree.sh create <N>` and run the issue in that isolated worktree and branch, merging back at close. The escalating session SHALL NOT wait for the lock holder to finish; it isolates immediately.
+`idd-implement` Step 0.4 SHALL try to acquire the tree lock before resolving the working tree. If the lock is acquired (first-come or solo), the session SHALL stay on the main working tree and direct-commit as today, with no other directory created (zero tax, convention preserved). If the lock is held by another live session, the session SHALL self-escalate by invoking `scripts/idd-clone.py create <N> --repo-root <dir>` and run the issue in the standalone clone that helper prints. It SHALL NOT run the issue in a git linked worktree: Spectra run in a linked worktree writes into the main working tree, and the spec preflight stops there. The escalating session SHALL NOT wait for the lock holder to finish; it isolates immediately. When the helper exits non-zero or prints no directory, the session SHALL say so in one line and continue on the shared tree, as for a lock that could not be read (fail-open).
+
+Every Spectra command of a run in the clone SHALL be given from inside the clone (`cd` to it first): the Spectra CLI has no directory option and reads and writes the repository of the current directory.
 
 #### Scenario: solo session stays on main
 
 - **WHEN** `idd-implement #N` starts and no live session holds the tree lock
-- **THEN** the session acquires the lock and works on the main tree (direct-commit), creating no worktree
+- **THEN** the session acquires the lock and works on the main tree (direct-commit), creating no worktree and no clone
 
 #### Scenario: concurrent session escalates itself
 
 - **WHEN** `idd-implement #N` starts while another live session holds the tree lock
-- **THEN** the session invokes `idd-worktree.sh create <N>` and runs in `.claude/worktrees/idd-<N>/` on its own branch, without waiting for the holder
+- **THEN** the session invokes `idd-clone.py create <N>` and runs in `.claude/worktrees/clone-<N>/`, a repository of its own, without waiting for the holder
+- **AND** `spec-change.py preflight` in that directory does not answer `linked-worktree`
+
+#### Scenario: the clone cannot be made
+
+- **WHEN** `idd-clone.py create <N>` exits non-zero (the main folder has no origin, or something else is at the place)
+- **THEN** the session prints the helper's reason and one warning line, and continues on the shared tree
+
+##### Example: where Step 0.4 leaves the session
+
+| `idd-tree-lock.sh acquire` exits | `idd-clone.py create` | The session works in |
+| --- | --- | --- |
+| 0 | not called | the main working tree |
+| 3 | exits 0 and prints a directory | that directory, `.claude/worktrees/clone-<N>` |
+| 3 | exits 3 (the main folder has no origin) | the main working tree, after a warning line |
+| 4 | not called | the main working tree, after a warning line |
+
+
+<!-- @trace
+source: idd-488-standalone-clone-isolation
+updated: 2026-12-19
+code:
+  - plugins/issue-driven-dev/references/working-tree-writers.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/references/worktree-isolation.md
+  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+  - plugins/issue-driven-dev/references/spec-wrapper.md
+  - plugins/issue-driven-dev/scripts/idd-clone.py
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/references/agent-routing.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-routing-outcome/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-clone/test.sh
+-->
+
+---
+### Requirement: The standalone clone of an escalating session
+
+`scripts/idd-clone.py create <N> --repo-root <dir>` SHALL make the directory `.claude/worktrees/clone-<N>` below the main working tree of the repository that holds `<dir>` (for a linked worktree, its main working tree), as a clone with a git directory of its own, made the way rest mode makes the directory of an issue: `git clone --reference-if-able <main folder> --dissociate` of the URL of the main folder's `origin`. The clone SHALL be on origin's default branch at the commit origin has; a commit that exists only in the main folder is not in it. The helper SHALL print the directory as the last line of stdout and everything else on stderr.
+
+In the clone the helper SHALL set `user.name` and `user.email` to the main folder's values when it has them, SHALL add `.claude/.idd/state/`, `.claude/worktrees/`, `.claude/.idd/tree-lock*` and `.claude/.idd/local.json` to the clone's own exclude file, and SHALL write a mark in the clone's git directory that holds the issue number and the main folder. It SHALL make sure the main folder ignores `.claude/worktrees/` through the shared exclude writer, never through a tracked `.gitignore`.
+
+A second call for the same issue SHALL reuse the directory when it carries the mark of that issue and its origin is the main folder's origin, and SHALL change nothing in it other than adding the configuration below when the clone has none. A local path in the main folder's `origin` SHALL be read from the top of the main folder, as git reads it, and compared as the folder it names: a relative path and the absolute path git writes into the clone are the same origin.
+
+No message SHALL show the user name or the password that an origin URL holds, in the helper's own text or in what it passes on from git.
+
+The helper SHALL copy the `ci` field of the main folder's `.claude/.idd/local.json` into `.claude/.idd/local.json` of the clone, as a file that holds that field and nothing else, only when every one of these holds. The list is closed; in every other case nothing is written and the CI gate in the clone answers as it does in any fresh clone.
+
+1. `.claude`, `.claude/.idd` and `.claude/.idd/local.json` of the main folder are not symbolic links, belong to the user who runs the helper, and are not writable by group or others.
+2. `local.json` is a regular file that git does not track, and neither folder holds a `.git` entry or is a submodule.
+3. The file reads as a JSON object whose `ci` is an object.
+4. In the clone, `.claude` and `.claude/.idd` are plain folders or absent, and `local.json` is neither tracked nor already there.
+
+The copy SHALL be written so that the gate accepts it: not writable by group or others, in folders that are not writable by group or others, and ignored by git in the clone. The helper SHALL print one line on stderr that begins `ci:` and says which case applied: `ci: copied`, `ci: none` (no file, or a file without a `ci` field), `ci: not copied` with the reason, or `ci: kept` (a reused clone that already has the file).
+
+Exit codes (closed list): `0` done; `2` usage (an issue number that is not a positive integer without a leading zero, a missing option, an unknown subcommand); `3` git could not do it (`<dir>` is not in a working tree, no `origin`, the clone failed); `4` the place is taken by something the helper did not make for this issue and origin, or `.claude` or `.claude/worktrees` is a symbolic link. On `3` and `4` nothing is left at the place that was not there before, and stdout is empty.
+
+`scripts/idd-clone.py in-clone --cwd <dir>` SHALL exit `0` and print the main folder when the git directory of the repository that holds `<dir>` carries the mark, and SHALL exit `1` in every other case, including a directory outside any repository.
+
+#### Scenario: a clone is made for the second session
+
+- **GIVEN** a main folder whose `origin` has one commit on `main`, and one more commit that exists only in the main folder
+- **WHEN** `idd-clone.py create 488 --repo-root <main folder>` runs
+- **THEN** it exits `0` and the last line of stdout is `<main folder>/.claude/worktrees/clone-488`
+- **AND** that directory has a `.git` directory of its own, is on `main` at origin's commit, and `git worktree list` in the main folder shows one entry
+- **AND** `git status` in the main folder shows nothing new
+
+##### Example: what happens to the ci field
+
+| `.claude/.idd/local.json` of the main folder | stderr line | `local.json` in the clone |
+| --- | --- | --- |
+| untracked, mode 600, `{"ci":{"mode":"local","command":"make test"},"pr_policy":"always"}` | `ci: copied …` | `{"ci":{"command":"make test","mode":"local"}}` |
+| absent | `ci: none …` | absent |
+| untracked, `{"github_repo":"owner/repo"}` | `ci: none …` | absent |
+| tracked by git | `ci: not copied … it is tracked by git` | only the tracked file of the clone itself |
+| mode 664 | `ci: not copied … writable by group or others` | absent |
+| a symbolic link, or `.claude/.idd` is one | `ci: not copied … is a symbolic link` | absent |
+| not JSON | `ci: not copied … cannot be read as a JSON object` | absent |
+| `{"ci":"make test"}` | `ci: not copied … ci is not an object` | absent |
+
+##### Example: what stops create
+
+| Situation | Exit | At the place afterwards |
+| --- | --- | --- |
+| the main folder has no `origin` | 3 | nothing |
+| `.claude/worktrees/clone-5` exists and holds an unrelated file | 4 | the file, unchanged |
+| `.claude/worktrees/clone-5` is a clone of another origin, or has no mark | 4 | unchanged |
+| `.claude/worktrees` is a symbolic link | 4 | nothing is written through the link |
+| `origin` is `../origin.git`, and the clone of an earlier call is there | 0 | the same clone, reused |
+| issue given as `0`, `-1`, `1x`, `01` or empty | 2 | nothing |
+
+#### Scenario: the same call again reuses the directory
+
+- **GIVEN** `idd-clone.py create 488` made `.claude/worktrees/clone-488`, and a file was added there since
+- **WHEN** the same command runs again
+- **THEN** it exits `0`, prints the same directory, and the added file is still there
+
+#### Scenario: in-clone tells the clone from the main folder
+
+- **WHEN** `idd-clone.py in-clone --cwd <dir>` runs in the clone, in a folder below it, in the main folder, and outside any repository
+- **THEN** it exits `0` and prints the main folder for the first two, and exits `1` for the last two
+
+
+<!-- @trace
+source: idd-488-fix1
+updated: 2026-12-19
+code:
+  - plugins/issue-driven-dev/scripts/idd-clone.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/references/worktree-isolation.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-clone/test.sh
+-->
+
+---
+### Requirement: Routing outcomes are not recorded in a standalone clone
+
+`idd-verify` Step 5d and `idd-close` Step 4.5 SHALL NOT call `idd-route` when `idd-clone.py in-clone` exits `0` for the working tree the step would write `routing-stats.jsonl` in. Each SHALL then print one line that begins `routing outcome not recorded: this run is in a standalone clone`, and the verify report SHALL carry the same statement as one line. In every other directory, the directory of an issue in rest mode included, both steps SHALL behave as before.
+
+#### Scenario: verify in the clone records nothing
+
+- **GIVEN** `idd-route` is installed and the run is in `.claude/worktrees/clone-488`
+- **WHEN** `idd-verify` reaches Step 5d
+- **THEN** `idd-route` is not called, `.claude/.idd/routing-stats.jsonl` in the clone is unchanged, and one line says the outcome was not recorded
+
+#### Scenario: close in the clone records nothing
+
+- **GIVEN** `idd-route` is installed, the pull request of the issue is merged, and the run is in a clone that carries the mark
+- **WHEN** the block of `idd-close` Step 4.5 runs
+- **THEN** `idd-route` is not called and one line says the outcome was not recorded
+
+#### Scenario: outside such a clone nothing changes
+
+- **WHEN** the block of `idd-close` Step 4.5 runs in a clone without the mark, for an issue whose pull request is merged
+- **THEN** `idd-route update-outcome` is called with `--outcome merged`, as before
+
+##### Example: whether the close step records
+
+| The block of Step 4.5 runs in | Pull request | `idd-route` |
+| --- | --- | --- |
+| a clone whose git directory carries the mark | merged | not called; stderr has the `routing outcome not recorded: this run is in a standalone clone` line |
+| the same clone after the mark is removed | merged | `update-outcome --outcome merged` |
+
+<!-- @trace
+source: idd-488-standalone-clone-isolation
+updated: 2026-12-19
+code:
+  - plugins/issue-driven-dev/references/working-tree-writers.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/references/worktree-isolation.md
+  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+  - plugins/issue-driven-dev/references/spec-wrapper.md
+  - plugins/issue-driven-dev/scripts/idd-clone.py
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/references/agent-routing.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-routing-outcome/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-clone/test.sh
+-->
 
 ---
 ### Requirement: Stale-lock reclaim by holder liveness
@@ -142,3 +309,53 @@ tests:
 - **THEN** stderr reports released, already free, or held by a different session
 - **AND** a different holder's lock is preserved, with guidance to reuse the acquire `--id` (`--pid` is not an identity selector)
 - **AND** a failed removal returns exit 4 with a diagnostic rather than success
+
+---
+### Requirement: The phases after idd-implement run where it worked
+
+`idd-implement` SHALL print, as the last line of its output, whether it finished or stopped, `→ worked in: <directory> (branch <name>)` with the directory and the branch it worked in. Before Phase 4, `idd-all` SHALL give that directory to `close-stage.py handover --cwd <C> --issue <N> --to <D>`, and every later step (verify, CI, push, pull request, merge, close and the clean-up) SHALL use the `cwd` and `branch` it prints.
+
+When `D` is `C`, the helper SHALL change nothing. When `D` is the standalone clone `idd-clone.py` made for issue `N` from the main folder that holds `C`, the helper SHALL move the run state and the unattended marker from `C` to `D`. The moved run state SHALL keep its creation time, its `run_id` and its flags; only its branch becomes the branch `D` is on, and the place of the CI results becomes the state folder of `D`.
+
+The helper SHALL refuse with exit `4`, print nothing on stdout, and change nothing in exactly these cases, and no other case is inferred by similarity:
+
+1. `D` is neither `C` nor the standalone clone made for `N` from that main folder.
+2. The issue belongs to a rest run.
+3. The run is part of a chain.
+4. The run commits directly and `D` is on another branch than the run recorded, or it is any other run and `D` is not on `idd/<N>` or `idd/<N>-…`.
+5. The branch `C` is on has commits that are neither on origin's default branch nor in the branch of `D`: verify would not see them.
+6. `D` holds a result of an earlier run that may record a merge.
+
+`idd-all` SHALL then stop before verify, push nothing, and report the directory that holds the commits and the reason. Other exits: `0` done, `3` a file could not be written, `64` usage. `left_on` in the printed line names the branch the main folder is on; `idd-all` SHALL report it and SHALL NOT change that working tree, which another session holds.
+
+#### Scenario: the run goes on in the clone
+
+- **GIVEN** a run of #31 recorded in the main folder on `idd/31-a`, and `idd-implement` worked in `.claude/worktrees/clone-31` on `idd/31-b`
+- **WHEN** `close-stage.py handover --cwd <main folder> --issue 31 --to <the clone>` runs
+- **THEN** it exits `0` and prints the clone as `cwd` and `idd/31-b` as `branch`
+- **AND** the run state is in the clone with the same `run_id` and creation time, and neither the run state nor the unattended marker is in the main folder
+
+##### Example: where the phases after idd-implement run
+
+| the run in the main folder | the directory given | result |
+| --- | --- | --- |
+| PR, on `idd/31-a` | the main folder | exit 0, `kept`, branch `idd/31-a` |
+| PR, on `idd/31-a` | its clone, on `idd/31-b` | exit 0, `moved`, branch `idd/31-b` |
+| PR | its clone, on `main` | exit 4 |
+| PR, part of a chain | its clone, on `idd/31-b` | exit 4 |
+| direct-commit on `main` | its clone, on `main` | exit 0, `moved` |
+| direct-commit on `topic` | its clone, on `main` | exit 4 |
+| PR, on `idd/31-a` with a commit that is not on origin | its clone, which does not hold that commit | exit 4 |
+| PR | its clone, which holds a result with `merge_attempted` true and no merge confirmed | exit 4 |
+| PR | the clone made for #31 from another main folder, or a directory that is no such clone | exit 4 |
+
+<!-- @trace
+source: idd-488-fix2
+updated: 2026-12-19
+code:
+  - plugins/issue-driven-dev/references/worktree-isolation.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-clone/test.sh
+-->

@@ -149,7 +149,7 @@ The three complexity reasons are kept distinct **because the human response diff
 
 A `meeting` issue is a deliberation record, not a code task. Its spec ([`openspec/specs/meeting-issue-type/spec.md`](../../../openspec/specs/meeting-issue-type/spec.md)) forbids a `Simple` / `Plan` / `Spectra` verdict, so a meeting Diagnosis legitimately has a `### Complexity` line that is a sentence (exit 3) or no section at all (exit 4). Before #383 the gate had no way to know that: every meeting issue came back `complexity-unparseable` or `complexity-missing`, and `idd-all` / `idd-plan` told the operator to "fix the Diagnosis" that was correct.
 
-The type is therefore a gate input, and it comes from **the latest trusted Diagnosis** — the same author-filtered comment (OWNER / MEMBER / COLLABORATOR) the Complexity signal is read from. `idd_diagnosis_type "$LATEST_DIAGNOSIS"` (contract 4 in `scripts/lib/actionability.sh`) reads the first line of its `### Type` section with the same section reader and takes the type word by the five steps of the spec: `meeting（…）` and `**meeting**` are meeting, `bug` / `feature` / `refactor` / `docs` return themselves, anything else is `unknown`, and an empty input — no trusted Diagnosis — is `none`. `/idd-diagnose` writes `### Type` by template, so every existing meeting Diagnosis already carries it.
+The type is therefore a gate input, and it comes from **the latest trusted Diagnosis** — the same author-filtered comment the Complexity signal is read from (its author can write — OWNER / MEMBER / COLLABORATOR — or is the account running the pipeline, #444; `scripts/lib/diagnosis.py` holds the rule). `idd_diagnosis_type "$LATEST_DIAGNOSIS"` (contract 4 in `scripts/lib/actionability.sh`) reads the first line of its `### Type` section with the same section reader and takes the type word by the five steps of the spec: `meeting（…）` and `**meeting**` are meeting, `bug` / `feature` / `refactor` / `docs` return themselves, anything else is `unknown`, and an empty input — no trusted Diagnosis — is `none`. `/idd-diagnose` writes `### Type` by template, so every existing meeting Diagnosis already carries it.
 
 **Not the issue label, not the issue body.** Verify rounds 1–4 resolved the type from a type label or, without one, the issue body's `## Type`. The body is editable by the issue author at any time, and on a public repository that is anyone. An author could switch off the Complexity signal after a maintainer's diagnosis (r4 #19), or flip the type after implement so that `idd-all` skipped verify and the push (r4 #35); and each round found another way to hide a `## Type` from a markdown reader. Reading the type from the trusted Diagnosis closes both, together with one rule on the producer side (r5): the author filter only says who posted the Diagnosis, not where its `### Type` came from, and `/idd-all` runs `/idd-diagnose` on every run. So `/idd-diagnose` Step 1 is instructed to write `meeting` only when `meeting` is the issue's only IDD type label, or for a body `## Type: meeting` whose issue author is OWNER / MEMBER / COLLABORATOR — the same set the Diagnosis filter trusts — and never to infer meeting from content. Setting a label by hand needs triage or higher; a label that an issue form, template or workflow applies automatically was configured by a maintainer, so it carries the maintainer's intent. Under that rule an issue author outside the set cannot make an issue a meeting by editing it; a maintainer adds the label instead. Two limits: the rule is an instruction the model follows, not a code check; and it governs Diagnoses written by 3.4.0 or later (an earlier `/idd-diagnose` copied any author's body `## Type`). The same value serves a fifth reader besides the four routing consumers: `idd-close` reads it once, before its Step 0, to choose between its meeting close gate and the generic checklist gate (#385). That is a type-only read — `idd_diagnosis_type` on the latest trusted Diagnosis, no verdict, because closing is not routing — and a label or body that says meeting while the Diagnosis does not is reported in one line and changes nothing; a failed comment fetch stops the close. A code backstop and the older Diagnoses are tracked in #397. A maintainer who relabels an issue re-diagnoses it — the Diagnosis is the record the gate judges, for type as for Complexity.
 
@@ -206,24 +206,21 @@ The four routing consumers SHALL invoke the shared implementation at `scripts/li
 #    smuggled in would silently truncate the fetch.)
 case "$N" in ''|*[!0-9]*) echo "FATAL: non-numeric issue number: $N" >&2; exit 1 ;; esac
 
-# 1. Latest Diagnosis comment — PAGINATE, and TRUST ONLY repo-affiliated authors.
+# 1. Latest Diagnosis comment — PAGINATE; scripts/latest-diagnosis.py decides
+#    which comment is the Diagnosis and whose counts (#458, #444).
 #    `gh issue view --json comments` returns only the OLDEST 100 comments, so on
-#    a long issue the latest diagnosis is exactly the one that gets dropped
-#    (`--paginate --jq` emits one array per page; `jq -s add` folds them). On a
-#    public repo any account can append a `## Diagnosis`; without the author
-#    filter that comment would become signal 1. The fetch and the fold are
-#    captured separately (the fold, `jq -s | python3`, is still one pipeline):
-#    in a `gh … | jq -s` pipe a failed fetch hands jq empty input, jq still
-#    prints `[]`, and the failure reads as "no diagnosis" — the wrong reason;
-#    a failure on page 2 or later routed on an incomplete comment set.
+#    a long issue the latest diagnosis is exactly the one that gets dropped.
+#    The heading is `## Diagnosis`, alone on its line or followed by a note in
+#    parentheses: `## Diagnosis Decisions` is another heading. On a public repo
+#    any account can append a `## Diagnosis`; one counts only when its author
+#    can write (OWNER / MEMBER / COLLABORATOR) or is the account running this.
+#    The fetch and the selection are captured separately: in one pipe a failed
+#    fetch reads as "no diagnosis" — the wrong reason; a failure on page 2 or
+#    later routed on an incomplete comment set.
 PAGES=$(gh api "repos/$GITHUB_REPO/issues/$N/comments" --paginate \
-    --jq '[.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") | {body}]') \
+    --jq '[.[] | {body, author_association, login: .user.login}]') \
     || { echo "FATAL: gate #$N: comment fetch failed — gate not evaluated" >&2; exit 1; }
-LATEST_DIAGNOSIS=$(jq -s 'add // []' <<<"$PAGES" | python3 -c '
-import json, sys, re
-cs = json.load(sys.stdin)
-ds = [c for c in cs if re.search(r"(?m)^## Diagnosis", c["body"])]   # line-anchored: quoted/inline mentions do not count
-print(ds[-1]["body"] if ds else "")') \
+LATEST_DIAGNOSIS=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" <<<"$PAGES") \
     || { echo "FATAL: gate #$N: comment fold failed — gate not evaluated" >&2; exit 1; }
 
 # 2. The other two signals — labels, and the body's ### Blocking section (via the helper).

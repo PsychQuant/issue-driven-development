@@ -266,10 +266,10 @@ CT_NUM="${NUMBER#\#}"
 case "$CT_NUM" in ''|*[!0-9]*) echo "Close stopped: Step 0 — the issue number is not numeric"; exit 1 ;; esac
 . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionability.sh" || {
   echo "Close stopped: Step 0 — missing ${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionability.sh, so the issue type cannot be read"; exit 1; }
-# Comments from OWNER / MEMBER / COLLABORATOR only, paginated. A failed fetch is not "no Diagnosis".
-CT_PAGES=$(gh api "repos/$GITHUB_REPO/issues/$CT_NUM/comments" --paginate --jq '[.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") | .body | select(split("\n") | any(startswith("## Diagnosis")))]') \
+# Paginated; latest-diagnosis.py keeps the Diagnosis of an author who can write, or of the account running this (#458, #444). A failed fetch is not "no Diagnosis".
+CT_PAGES=$(gh api "repos/$GITHUB_REPO/issues/$CT_NUM/comments" --paginate --jq '[.[] | {body, author_association, login: .user.login}]') \
   || { echo "Close stopped: Step 0 — the comments of #$CT_NUM could not be read, so the issue type is unknown"; exit 1; }
-CT_LATEST=$(jq -s -r 'add // [] | last // ""' <<<"$CT_PAGES") \
+CT_LATEST=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/latest-diagnosis.py" <<<"$CT_PAGES") \
   || { echo "Close stopped: Step 0 — the comment list of #$CT_NUM is not readable, so the issue type is unknown"; exit 1; }
 CLOSE_TYPE=$(idd_diagnosis_type "$CT_LATEST") \
   || { echo "Close stopped: Step 0 — the Diagnosis type of #$CT_NUM could not be read"; exit 1; }
@@ -1184,8 +1184,12 @@ If `idd-route` is installed, append a final outcome record (corresponds to the `
 
 ```bash
 # >>> routing-outcome
-if command -v idd-route &>/dev/null; then
-  REPO_PATH=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+REPO_PATH=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+if ! command -v idd-route &>/dev/null; then
+  :
+elif python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" in-clone --cwd "$REPO_PATH" >/dev/null 2>&1; then
+  echo "routing outcome not recorded: this run is in a standalone clone (idd-clone.py, #488)" >&2
+else
   STATS="$REPO_PATH/.claude/.idd/routing-stats.jsonl"
 
   # Determine outcome (#601). Only these rows; nothing is written when a row says "no outcome":

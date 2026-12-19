@@ -9,6 +9,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`idd-implement` proposes corrections when the implementation shows the Diagnosis was wrong (#379).** #351 gave
+  `idd-verify`, `idd-diagnose` and `idd-reorganize` a step that proposes `/idd-edit --correct` for a published
+  statement that turned out wrong. Implementing is when a wrong root cause is most often found, and
+  `idd-implement` had no such step. Its new Step 5.2 adds a `### Proposed Corrections` table to the Implementation
+  Complete comment: asked entry by entry when a person is present, listed only when unattended. The rules are those
+  of `idd-verify` Step 3.5, by reference; there is no fourth copy. `idd-close` gets no such step: it runs right
+  after verify, which has one.
+
+- **A Blocking fix on input-handling code needs a randomized test before the next verify round (#642).** In one
+  run three verify rounds in a row failed on defects that the previous fix had put into the same text-transforming
+  functions; a reviewer found them by feeding random inputs through the real pipeline, which takes seconds, while
+  the implementer's test enumerated one fixed text that had no line of the failing shape. The contract's step 7
+  (`references/spec-wrapper.md`) now says: when the Blocking finding is that some input makes the output
+  malformed and the fix changes a parser, a generator, a text transform or a serializer (these four kinds only),
+  the fix carries a test whose inputs are generated at random from a fixed seed, go through the real entry point,
+  and are judged by a structural property of the output; it fails on the commit before the fix, and the round
+  goes back to `idd-verify` only after it passes. `idd-implement` points at the rule. Other Blocking fixes are
+  unchanged, and verify checks what it checked before.
+- **IDD composes a parallel command for a project's pytest and `swift test` runs (#467).** No skill said how the
+  tests of the project being worked on are run, so each session chose, usually serially. The new helper
+  `scripts/project-test.py plan` prints the command: `python3 -m pytest -n auto` (with `--dist loadfile` when the
+  project has a module-scoped fixture) and `swift test --parallel`; these two runners only. It prints and never
+  runs, and never installs anything: without `pytest-xdist` an attended run is asked once and an unattended run
+  gets the serial command with the reason. `rerun` prints the serial command for the tests that failed in
+  parallel, and `classify` separates the ones that fail serially too (exit 1) from the ones that fail only in
+  parallel (exit 2: a warning for a person, not a pass). The config field `project_tests` turns parallel runs off
+  (`parallel`; pytest then gets `-n 0` when `pytest-xdist` is there, so that an `-n auto` in the project's own pytest
+  options does not run in parallel what the report calls serial), fixes the worker count (`workers`) and names the project's own command (`test_command`, run as
+  written); a value outside the table, or a config that is
+  not a regular file, stops with exit 4. `test_command` is accepted under the conditions
+  `idd-ci-gate.sh` sets for `ci.command`: only from `.claude/.idd/local.json` at the top of the work tree, a real
+  file of the current user that git does not track and that group and others cannot write; one found anywhere
+  else (a parent directory, a subdirectory, a tracked file, behind a symbolic link) stops with exit 6. Implementation Complete carries a `**Tests**:` line and
+  the verify report a `Tests:` line under Scope Check. Prose: `references/project-tests.md`; contract: capability
+  `project-test-policy`. The issue's four open questions were answered with the defaults its own text gives.
+- **A second session works in a clone of its own, not in a linked worktree (#488).** When `idd-implement`
+  Step 0.4 found the tree lock held by another live session, it moved into a git linked worktree. Spectra run in a
+  linked worktree writes into the main working tree, so the spec preflight stopped there and the second session
+  could do no issue at all. Step 0.4 now calls the new `scripts/idd-clone.py create <N> --repo-root <dir>`, which
+  makes `.claude/worktrees/clone-<N>` below the main folder the way rest mode makes the directory of an issue
+  (`git clone --reference-if-able <main folder> --dissociate` of origin's URL). The clone starts from what origin
+  has: a commit that exists only in the main folder is not in it, and its own commits reach the main folder through
+  origin. The helper copies the `ci` field of the main folder's untracked `.claude/.idd/local.json` into the
+  clone when that file meets the conditions the CI gate sets for it, and prints one `ci:` line saying what it did;
+  otherwise the gate in the clone answers not-configured as before. In such a clone `idd-verify` Step 5d and
+  `idd-close` Step 4.5 do not write `routing-stats.jsonl` and print one line instead (`idd-clone.py in-clone`
+  tells them). `idd-implement` ends with a line `→ worked in: <directory> (branch <name>)`; `/idd-all` gives it to the
+  new `close-stage.py handover`, which moves the record of the run into the clone (and refuses when the first
+  directory has commits the clone lacks), and runs verify, CI, push, merge
+  and close there instead of in the directory the run began in. An `origin` that is a relative path is recognised
+  when the clone is reused, and no message shows the user name or password of an origin URL. Spectra commands are given from inside the clone. The clone is not removed at close: it may hold
+  commits that were not pushed. `idd-worktree.sh` is unchanged and stays the tool for a worktree a person opens.
 - **`gh-egress.sh` checks titles and bodies for email addresses and `Message-ID:` headers (#355).** The mechanical
   net caught a home path, `~/.claude.json` content and unconfirmed mentions; an email address or a Message-ID went
   out on the self-review alone. In a local session the wrapper now looks for both in every title and body: at
@@ -167,6 +219,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   character and `_Corrected …_` otherwise; fenced blocks and inline code do not count. Japanese with kanji reads as
   Chinese. The flag still decides when it is given.
 
+- **Plan-tier hand-over from `idd-plan` to `idd-implement`: the approved plan is detected, and the lookup of an
+  open change has one implementation (#500).** `idd-plan` said that `idd-implement` detects the plan already on
+  the issue; `idd-implement` had no such step, so a chain that writes no spec (no `--spec-change` in the args)
+  posted a second plan. `spec-change.py plan` now answers `approved_plan` (the newest plan by a writer is headed
+  exactly `## Implementation Plan (Plan tier)` and is past `proposed`), and Step 2 posts no plan of its own when it
+  is true. `--spec-change <name>` is in the argument-hint and is checked: `plan --spec-change <name>` answers
+  `mismatch` (exit 1) when the plan line names something else, and the run stops. "Does this issue have an open
+  change" was two copies of the same lines, in the contract's step 3 and in `idd-plan` Step 2; both now call
+  `spec-change.py open-change`, which runs Spectra in `--cwd` and answers `error` for a list of the wrong shape
+  where the copies read "no change". A stop at the contract's step 3 deletes the branch Step 0.5 made when it has
+  no commit and releases the tree lock. `idd-all` says what it does with the two unfinished hand-overs (an aborted
+  `/idd-plan`; `→ spec step 3: stop:`). Three sentences of the spec that were wider than the skills are narrowed.
+  Not changed: an aborted `idd-plan` still sets the phase `needs-fix`, which `idd-update` and `idd-list` read as a
+  failed verify; which phase it should be is not decided.
 - **A stored CI pass is accepted only by the run whose check produced it, and only through real directories
   (#659).** The close stage accepted any stored pass for the commit and command that ended after the run began. A
   check that an earlier run had started, still going when a new run began, would have been accepted by the new run.
@@ -314,6 +380,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that removes it, and exits 7: the submodules' repositories go with the worktree, and whether a commit in one exists
   anywhere else cannot be told reliably. `idd-close` shows that line and completes as usual. Worktrees without
   submodules are cleaned up as before. The CI gate's half of this came with #655.
+- **`idd-implement` Step 2 reads a change's tasks after unparking it, and never posts an empty list (#658).**
+  `spectra-propose` ends by parking the change, and a parked change is not in the working tree: Step 2 could not
+  read `tasks.md` and rewrote the Implementation Plan comment without its list, until the unpark of Step 3 put it
+  back. Step 2 now reads the tasks with the new `spec-change.py tasks --cwd <dir> --change <name>`, which unparks
+  the change first when the parked list names it. When the list or the file cannot be read, the unpark fails, or
+  the file holds no task, it prints `"status": "stop"` (exit 1) and Step 2 stops without rewriting the plan or
+  posting `## Spec tasks`. `references/spec-wrapper.md` step 3 says that a proposed change is parked.
+
+- **Your own Diagnosis counts on a repository you cannot write to (#444).** The latest Diagnosis was chosen among
+  comments whose `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR`. With `github_repo` pointing at an
+  upstream the operator can only read, the operator's own Diagnosis has the association `NONE`, was dropped, and
+  the gate answered `complexity-missing`. A Diagnosis now also counts when its author's login is the login of the
+  account running the pipeline (`gh api user`, asked once and only when a Diagnosis comment is by an author who
+  cannot write; `scripts/latest-diagnosis.py --operator` names it without the lookup). A lookup that fails leaves
+  such comments untrusted. The close stage and rest mode choose by the same rule (`scripts/lib/ghread.py`), so they
+  read the comment the route was taken on. Other accounts' comments are treated as before. The readers of the Implementation Plan
+  and of Implementation Complete keep their own author filter.
+
+- **A comment headed `## Diagnosis Decisions` is no longer read as the Diagnosis (#458).** Every reader of the
+  latest Diagnosis carried its own prefix match (`(?m)^## Diagnosis` or `startswith("## Diagnosis")`), so a later
+  comment whose heading only began with those words was read in its place: the gate answered `complexity-missing`
+  and the type came back `unknown`. One rule now decides, in `scripts/lib/diagnosis.py`: a line that is
+  `## Diagnosis` (at most three leading blanks), followed by nothing but blanks or by one closed note in parentheses
+  that ends the line, so `## Diagnosis (Step 4) Decisions` and `## Diagnosis (draft` are not one either. The
+  gate blocks of `idd-list`, `idd-all`, `idd-implement` and `idd-plan`, the type reads of `idd-all` and
+  `idd-close`, the close stage and `check-diagnosis-readiness.sh` all use it, the skills through the new
+  `scripts/latest-diagnosis.py`. A parenthesised note after the heading (`## Diagnosis (re-run after
+  clarification)`) still counts, because the close stage has a test on it; the issue asked for the bare heading
+  only, and that point is left to the maintainer.
+- **`/idd-diagnose` Step 0.5 no longer reads a Clarity Surface row with an unknown Status as resolved (#322).**
+  The gate counted rows with two greps, `| surfaced |` and `| deferred |`; a Status the template does not have
+  (`open`, seen three times) matched neither, and the diagnosis started with the question unanswered. The reading
+  moved to `scripts/clarity-gate.py`: the Status column is found from the table's header, and a row whose Status
+  is not one of `surfaced`, `deferred`, `resolved`, `dismissed`, `passed` (exactly as spelled, alone or followed
+  by a space and more text), is empty, or is missing counts as unresolved; the refusal lists the five values and
+  what each such row says. A table whose header has no Status column is refused too, and a failed read of the
+  issue body stops the step and is no longer taken for a body without a block. The block still ends at the next
+  heading of level 1 to 3 (the second defect of the issue, already corrected in #343). A table whose rows have no
+  leading `|` is read as well, code fences are read as CommonMark defines them (`~~~` too), and a fence that is
+  never closed and holds the block makes the gate refuse instead of reporting a body without a block.
+
+- **`check-existing-work.sh` no longer answers `unknown` for every issue once a repository has 100 merged pull
+  requests (#471).** The merged list is read newest-created first, and a pull request created before the issue is
+  never reported. When the list reaches its limit and the oldest pull request read was created before the issue,
+  the cut cannot hide anything for that issue: its verdict is decided on the evidence and `notes` says why. The
+  bound is the creation time, not the merge time the issue proposed: a pull request created early and merged late
+  sits far down the list. Every other case stays `unknown` with the same reason; the open list keeps its limit.
 - **A scan finds every skill write that goes around `gh-egress.sh`; an unattended run does not send a post that
   needs a person (#483).** PR #694 moved the IC_R011 follow-up command behind the wrapper; the other raw writes
   and the unattended case were left. (1) New `scripts/egress-callsites.py` reads the code blocks of every skill,
