@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`/idd-all` brings the branch up to the default branch before each verify round (#619).** When another pull
+  request landed during the run, the close stage stopped after verify because the branch was behind, and a whole
+  round ran again on the same change. `scripts/catch-up.sh` merges the default branch first (no rebase, no force
+  push), the CI gate runs on the result, and the round reviews the tree that will be merged. A conflict is taken
+  back and reported, and the run goes on. Change `idd-619-catch-up`.
 - **`idd-implement` proposes corrections when the implementation shows the Diagnosis was wrong (#379).** #351 gave
   `idd-verify`, `idd-diagnose` and `idd-reorganize` a step that proposes `/idd-edit --correct` for a published
   statement that turned out wrong. Implementing is when a wrong root cause is most often found, and

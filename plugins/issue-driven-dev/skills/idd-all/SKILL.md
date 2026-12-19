@@ -1718,6 +1718,15 @@ if [ "$P4_TYPE" = meeting ]; then
 fi
 ```
 
+**每一輪 verify 之前先跟上預設 branch（#619）**，只在 PR path（`--in-chain` 與 direct-commit 不跑）。這一輪審的就是之後會合併的樹，close stage 不必因為 branch 落後而停下、再多驗一輪：
+
+```bash
+DEFAULT_BRANCH=$(gh api "repos/$GITHUB_REPO" --jq .default_branch) && [ -n "$DEFAULT_BRANCH" ] \
+  && bash "${CLAUDE_PLUGIN_ROOT}/scripts/catch-up.sh" --cwd "$CWD" --issue "$N" --default "$DEFAULT_BRANCH"; echo "→ catch-up exited $?"
+```
+
+`merged`：先對新的 HEAD 跑一次 CI 閘門（`bash "${CLAUDE_PLUGIN_ROOT}/scripts/idd-ci-gate.sh" run --commit <HEAD> --cwd "$CWD"`），沒過（結束碼 1）就先修再 verify，其他結束碼照常往下，由 Phase 4.5 處理。`current`、`skipped`：照常 verify。`conflict`：照常 verify、開 PR，那一行寫進報告（close stage 不會合併落後的 branch）。以 4 結束才停下：合併做到一半、收不回來。其他結束碼照常 verify。
+
 Args 構造同樣依 `INTERACTION` 軸條件化(Task 4.3, Requirement: "Attended interaction permits sub-skill questions"):
 
 ```bash
