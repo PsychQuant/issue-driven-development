@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A maintainer can merge a verify round that did not pass, by a decision that is on record (#641).** It was done by
+  patching the helper at run time. `close-stage.py run --accept-report <comment id> --max-severity LOW|MEDIUM` sets
+  aside three rules (the loop's answer for the round, the fix answer, the coverage line) and keeps every other one. It
+  needs a Decision comment after the report and refuses while an unattended run is going on; the result and the squash
+  message say what was set aside. Change `idd-641-accept-report`.
 - **A finding that only a maintainer can settle stops the run at once (#676).** The Findings table takes a fifth
   Action, `Needs decision`, for a finding whose fix would change what a Decision lists or accepts. `/idd-all` then
   stops without another fix and verify round, opens the pull request, does not merge, and lists the rows as action

@@ -11,7 +11,7 @@ and prints one JSON line:
      "needs_decision_rows": [{"row": str, "finding": str}] | null, "low_in_scope": int | null, "high_in_scope": int | null,
      "high_follow_up": int | null, "process_gaps": bool | null,
      "cross_model": "completed" | "not completed" | "not run" | null,
-     "severity_checked": bool | null, "reason": str}
+     "severity_checked": bool | null, "max_severity": str | null, "reason": str}
 
 Exit codes: clean 0 · not_clean 1 · unparseable 2 (also when the file cannot be
 read) · usage error 64.
@@ -109,6 +109,17 @@ SHA_ARG_RE = re.compile(r"^[0-9a-f]{40}$")
 HIGH_SEVERITIES = {"CRITICAL", "HIGH", "P0", "P1"}
 
 
+SEVERITY_RANK = ["CRITICAL", "P0", "HIGH", "P1", "MEDIUM", "P2", "LOW", "P3", "INFO"]   # most severe first
+
+
+def max_severity(found):
+    """The most severe level of all rows of the findings tables, whatever their Action: `NONE` without a row, `UNKNOWN`
+    when a row gives none that reads. close-stage.py run --accept-report compares it with its limit (#641)."""
+    if not found:
+        return "NONE"
+    return "UNKNOWN" if "" in found else min(found, key=SEVERITY_RANK.index)
+
+
 def emit(status, reason, verdict=None, counts=None, extra=None):
     counts = counts or {}
     out = {
@@ -128,6 +139,7 @@ def emit(status, reason, verdict=None, counts=None, extra=None):
         "severity_checked": (extra or {}).get("severity_checked"),
         "coverage_complete": (extra or {}).get("coverage_complete"),
         "reviewers_complete": (extra or {}).get("reviewers_complete"),
+        "max_severity": (extra or {}).get("max_severity"),
         "reason": reason,
     }
     print(json.dumps(out, ensure_ascii=False))
@@ -231,8 +243,7 @@ def read_tables(root):
                 words = re.findall(r"\b(CRITICAL|HIGH|MEDIUM|LOW|INFO|P[0-3])\b", cells[sev].upper())
                 if not words and cells[-1] in ("Follow-up", "In-scope fix", "Needs decision"):
                     raise Unparseable(f"a {cells[-1]} row has Severity '{cells[sev]}', which is not readable")
-                rank = ["CRITICAL", "P0", "HIGH", "P1", "MEDIUM", "P2", "LOW", "P3", "INFO"]
-                values.append((cells[-1], min(words, key=rank.index) if words else "", cells[0].strip("# "),
+                values.append((cells[-1], min(words, key=SEVERITY_RANK.index) if words else "", cells[0].strip("# "),
                                cells[what] if what is not None else ""))
             continue
         for _, cells in rows:
@@ -359,6 +370,7 @@ def judge(html, expect_sha=None, expect_base=None):
     extra = {"high_follow_up": high_follow_up, "process_gaps": gaps, "low_in_scope": low_in_scope,
              "high_in_scope": high_in_scope, "cross_model": cross_model, "severity_checked": severity_checked,
              "coverage_complete": coverage_complete, "reviewers_complete": reviewers_complete,
+             "max_severity": max_severity([sev for _, sev, _, _ in values]),
              "needs_decision_rows": [{"row": row, "finding": text[:200]} for value, _, row, text in values if value == "Needs decision"]}
 
     pairs = [("needs decision" if k.lower().startswith("need") else k.lower(), int(v)) for v, k in COUNT_RE.findall(verdict_text)]

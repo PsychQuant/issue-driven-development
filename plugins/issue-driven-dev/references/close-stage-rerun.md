@@ -31,3 +31,23 @@
 ## 等遠端 check 的時間
 
 `ci.mode` 是 `remote` 時，等 `ci.remote_wait_seconds` 秒（[`config-protocol.md`](config-protocol.md) 的 `ci` 欄位），沒設是一小時；指令帶 `--ci-timeout` 時以它為準。
+
+## 維護者決定合併一輪沒過的 verify（#641）
+
+close stage 不合併的一輪，維護者可以決定照樣合併。只在他這次對話裡說要合併這一份報告時做，順序是：
+
+1. 用 `/idd-comment #N --type decision` 的寫法把他的話記成 Decision comment（引用原話）。`run` 會查報告之後有沒有這樣一則。
+2. 報告裡還留著的 finding 合成一張 follow-up issue。
+3. 跑 5c.1 的指令，加上 `--accept-report <報告的 comment id> --max-severity MEDIUM`（或 `LOW`）。之後照 5c.2 到 5c.4 與 Phase 6 走完。
+
+擱置的規則只有這三條（封閉列舉，不得依性質相似類推）：
+
+| 規則 | 說明 |
+|---|---|
+| 這一輪在迴圈裡的答案 | 有停止模式時是判定表的答案；沒有時是「判定要乾淨」與兩輪的上限 |
+| fix 的答案 | `next` 對這份報告回過 fix |
+| 覆蓋率行 | `X / Y requirements addressed` 不完整 |
+
+其餘照舊擋下：報告不是最新的、不是審這個 commit 的、讀不出來；有 finding 的嚴重度高於給的上限（HIGH 以上不能給）；有 `Rejected`、`Needs decision` 或嚴重的 Follow-up；reviewer 沒到齊或 verify 降級；CI；close 關鍵字；別人插手。無人值守的標記還在時一律拒絕，所以 run 不能自己用它。只用在 PR path 上指名 issue 的 run。
+
+結果的 `merged_by_decision` 與 squash 訊息寫明這是決定、依據哪一則 Decision、擱置了哪幾條。

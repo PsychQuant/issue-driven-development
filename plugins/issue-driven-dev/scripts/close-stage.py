@@ -49,7 +49,9 @@ Subcommands
         the command it would run now since this run began (#659); only in remote mode (exit 10)
         does it wait for the PR's remote checks: --ci-timeout, else ci.remote_wait_seconds as the gate reads it, else
         an hour (#811). A commit that failed the CI guardrail is checked again only with --retry yes, which a person
-        asks for (#517); the result says in `rerun` whether the stage can run again by itself (anytime: the checks had
+        asks for (#517). --accept-report ID --max-severity LOW|MEDIUM merges the round of that report because a person
+        decided to (#641, accepted_gate): a Decision comment stands after it, no unattended run is going on, and only the
+        rules listed there are set aside; the result (merged_by_decision) and the squash message say which; the result says in `rerun` whether the stage can run again by itself (anytime: the checks had
         not ended, or the gate could not run) or only when a person asks (person). Prints one JSON line and writes it to
         C/.claude/.idd/state/idd-all-result-N.json.
         A merge this run already made is found, not made again: when the result at C was
@@ -170,7 +172,7 @@ import workflows  # noqa: E402  scripts/lib/workflows.py — does a push to the 
 from ghread import (CI_GATE, CI_GATE_RESULTS, GH, GIT, SLEEP, TEST, Stop, comment_hidden, gh_json, git, issue_comments, issue_view, iso,  # noqa: E402
                     local_ci, now, gh_paginated, origin_mismatch, parse_iso, run_cmd, session_login, stored_ci_pass, ts, first_line)
 from intent import (check_intent, check_premise, check_issue_authors, check_meeting, check_others,  # noqa: E402
-                    check_pr_people, issue_meta)
+                    check_pr_people, is_decision, issue_meta)
 from stopmode import MODES, answered_fix, decide, fix_key, waiting_rows  # noqa: E402  scripts/lib/stopmode.py — when the fix loop stops (#595)
 
 WRITE_PERMS = {"WRITE", "MAINTAIN", "ADMIN"}
@@ -1592,10 +1594,75 @@ def ledger_check(gate, rounds):
                    "record: a round was not recorded, so the rounds cannot be counted — not merging")
 
 
-def merge_gate(st, rc, gate, sha):
-    """Guardrail 1 for every merge and push. Without a stop mode: a clean round, and no more than 2 recorded
+# Severities a person can name as the limit of --accept-report (a closed list), each with what it lets through.
+ACCEPT_LIMITS = {"LOW": {"NONE", "INFO", "P3", "LOW"}, "MEDIUM": {"NONE", "INFO", "P3", "LOW", "P2", "MEDIUM"}}
+
+
+def accept_request(cwd, n, st, a, comments):
+    """What --accept-report asks for, once a person's decision stands behind it (#641); Stop otherwise. A run that nobody
+    attends cannot use it: its marker is there. The decision is on the issue: a Decision comment, which quotes what the
+    person said, posted after the report."""
+    rid, limit = int(a["--accept-report"]), a["--max-severity"]
+    rc, _, _ = run_cmd(["bash", "-c", '. "$1" && is_unattended "$2"', "close-stage", UNATTENDED_SH, cwd])
+    if rc != 1:   # 0: unattended; anything else: it could not be told
+        raise Stop("--accept-report: an unattended run is going on here (its marker is set, or cannot be read) — only a person "
+                   "who is there can merge a round by their decision")
+    if st.get("path") != "PR" or st.get("rest_root") not in (None, "none"):
+        raise Stop("--accept-report merges the pull request of a run that names its issue; this run has none")
+    report = next((c for c in comments if c.get("id") == rid), None)
+    if report is None:
+        raise Stop(f"--accept-report: comment {rid} is not on the issue")
+    said = [c for c in comments if is_decision(c) and ts(c.get("created_at")) > ts(report.get("created_at"))]
+    if not said:
+        raise Stop(f"--accept-report: no Decision comment was posted after report {rid}, so nothing says that a person decided to "
+                   "merge it")
+    return {"report": rid, "max_severity": limit, "decision": said[-1].get("html_url")}
+
+
+def accepted_gate(st, rc, gate, sha, accept):
+    """Guardrail 1 for a round a person decided to merge (#641). Set aside are only these rules (a closed list), and the
+    ones that would have stopped this merge are returned in words: the answer of the loop for the round (the stop mode's
+    answer, or the clean verdict and the two-round limit), the fix answer `next` gave for it, and the coverage line. Every
+    other rule of merge_gate and settled_stop stands."""
+    if rc == 2:
+        raise Stop(f"guardrail 1 (verify gate) — unparseable: {gate.get('reason')}")
+    if gate.get("comment_id") != accept["report"]:
+        raise Stop(f"guardrail 1 (verify gate) — report {accept['report']} is not the newest verify report of this run "
+                   f"({gate.get('comment_id')} is)")
+    if gate.get("max_severity") not in ACCEPT_LIMITS[accept["max_severity"]]:
+        raise Stop(f"guardrail 1 (verify gate) — the report has a finding of severity {gate.get('max_severity')}, above "
+                   f"{accept['max_severity']}, the limit of the decision")
+    rounds = st.get("rounds") or []
+    if not rounds or rounds[-1].get("report_id") != gate.get("comment_id") or rounds[-1].get("sha") != sha:
+        raise Stop("guardrail 1 (verify rounds) — the newest verify report is not the last round of the record; run "
+                   "close-stage.py gate again")
+    ledger_check(gate, rounds)
+    settled_stop(gate)
+    if gate.get("reviewers_complete") is not True:
+        raise Stop("guardrail 1 (verify gate) — the report lacks a complete reviewers line (X / X reviewers completed)")
+    aside = []
+    if answered_fix(st, {"sha": sha, "report_id": gate.get("comment_id")}):
+        aside.append("the fix answer next gave for this report")
+    answer = _loop_answer(st)
+    if not answer["merge"]:
+        aside.append(f"the answer of the verify loop ({answer['reason']})")
+    if gate.get("coverage_complete") is not True:
+        aside.append("the coverage line")
+    return aside
+
+
+def _loop_answer(st):
+    """What `next` would say of the newest round if it had not been asked yet."""
+    return decide(dict(st, fix_answers=[]))
+
+
+def merge_gate(st, rc, gate, sha, accept=None):
+    """Guardrail 1 for every merge and push. `accept`: a person decided to merge this round (accepted_gate). Without a stop mode: a clean round, and no more than 2 recorded
     rounds when unattended (#591). With one (#595): the newest report is the round `next` judged, and its
     answer is stop with a merge."""
+    if accept:
+        accept["set_aside"] = accepted_gate(st, rc, gate, sha, accept)
+        return
     mode = st.get("verify_stop")
     rounds = st.get("rounds") or []
     # A result `next` answered with fix is never merged as it stands (verify r2 #3), with or without a stop mode.
@@ -2065,7 +2132,7 @@ def rest_recheck(cwd, n, root, token):
     return fd
 
 
-def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False):
+def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, accept=None):
     default = st["default"]
     prs = gh_json(["pr", "list", "--repo", repo, "--head", st["branch"], "--state", "open",
                    "--json", "number,headRefName,baseRefName,headRefOid,title,url,isCrossRepository"], "the open PRs")
@@ -2084,7 +2151,7 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False):
     since = parse_iso(st["created_at"])
 
     rc, gate = judge_report(repo, n, sha, base, since)
-    merge_gate(st, rc, gate, sha)
+    merge_gate(st, rc, gate, sha, accept)
 
     # Local CI decides; remote checks are waited for only in remote mode. With a local pass they are read once,
     # right before the merge, and reported (capability local-ci-gate: they do not block the merge decision).
@@ -2118,13 +2185,17 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False):
     subject = f"{pr.get('title') or ''} (#{pr['number']})"
     how = f"stop mode {st['verify_stop']}" if st.get("verify_stop") else "a clean verify"
     body = f"Refs #{n}\n\nMerged by /idd-all after {how}: {gate.get('verify_url')}\n"
+    if accept:   # the message says so for good: a person decided, and what was set aside for it (#641)
+        partial["merged_by_decision"] = dict(accept)
+        body = (f"Refs #{n}\n\nMerged by the maintainer's decision ({accept['decision']}) after the verify report "
+                f"{gate.get('verify_url')}. Rules set aside: {'; '.join(accept['set_aside']) or 'none'}.\n")
     if trap_hits(subject + "\n" + body):
         raise Stop(f"guardrail 4 (squash message) — close keyword next to an issue reference: {subject[:120]}")
 
     # The CI wait can take minutes: everything that can change meanwhile is read again right before the merge.
     base = pr_base(cwd, repo, default, sha)
     rc, gate = judge_report(repo, n, sha, base, since)
-    merge_gate(st, rc, gate, sha)
+    merge_gate(st, rc, gate, sha, accept)
     me = session_login()
     comments = issue_comments(repo, n)
     check_others(me, since, comments, issue_meta(repo, n))
@@ -2187,6 +2258,7 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False):
             "merged_at": view.get("mergedAt"),
             "verified_sha": sha, "reviewed_base": base, "verify_url": gate.get("verify_url"), "ci": ci,
             "local_ci": local, "low_in_scope": gate.get("low_in_scope") or 0, "default": default, **remote, **ci_tries(partial),
+            **({"merged_by_decision": partial["merged_by_decision"]} if accept else {}),
             **({"commits_on_default": partial["commits_on_default"]} if "commits_on_default" in partial else {})}
 
 
@@ -2329,9 +2401,12 @@ def write_final(cwd, n, result, lock_root, token):
 
 def cmd_run(argv):
     a = parse(argv, {"--cwd": "value", "--repo": "value", "--issue": "value",
-                     "--ci-timeout": "value", "--ci-grace": "value", "--rest-token": "value", "--retry": "value"})
-    if a is None or not common_ok(a) or a.get("--retry", "yes") != "yes":
-        return usage("run needs --cwd <dir> --repo owner/repo --issue <digits>, optionally --retry yes")
+                     "--ci-timeout": "value", "--ci-grace": "value", "--rest-token": "value", "--retry": "value",
+                     "--accept-report": "value", "--max-severity": "value"})
+    if a is None or not common_ok(a) or a.get("--retry", "yes") != "yes" or ("--accept-report" in a) != ("--max-severity" in a) \
+            or not re.match(r"^[0-9]+$", a.get("--accept-report", "0")) or a.get("--max-severity", "LOW") not in ACCEPT_LIMITS:
+        return usage("run needs --cwd <dir> --repo owner/repo --issue <digits>, optionally --retry yes, and "
+                     f"--accept-report <comment id> with --max-severity {'|'.join(ACCEPT_LIMITS)}")
     try:
         timeout = float(a["--ci-timeout"]) if "--ci-timeout" in a else None   # None: ci.remote_wait_seconds (remote_wait)
         grace = float(a.get("--ci-grace", 90))
@@ -2450,8 +2525,9 @@ def cmd_run(argv):
         if st.get("rest_root") not in (None, "none"):   # no person named the issue (#673)
             check_premise(comments)
         partial["proposed_corrections"] = corrections   # in the result written before the merge call too
+        accept = accept_request(cwd, n, st, a, comments) if "--accept-report" in a else None
         if st.get("path") == "PR":
-            result = run_pr(st, cwd, repo, n, timeout, grace, partial, guard, retry="--retry" in a)
+            result = run_pr(st, cwd, repo, n, timeout, grace, partial, guard, retry="--retry" in a, accept=accept)
         elif st.get("path") == "direct-commit":
             result = run_direct(st, cwd, repo, n, partial, retry="--retry" in a)
         else:

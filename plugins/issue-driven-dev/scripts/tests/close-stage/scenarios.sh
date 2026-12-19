@@ -817,6 +817,40 @@ pr_scenario crash; OUT=$(IDD_GH=/nonexistent/gh FAKE_GH_DIR="$S/gh" python3 "$CS
 assert_eq "gh missing: stopped, not a traceback" "stopped" "$(printf '%s' "$OUT" | field status)"
 assert_exit "gh missing: exit" 3 "$RC"
 
+# spec-example: idd-pr-hitl-modes / merging a round by the maintainer's decision
+accept_case() { # name severity "verdict" "rows" [stop mode] → a judged round that is not clean, with a Decision after it; REP is the report's id (#641)
+  pr_scenario "$1"; rm "$S/gh/comments.json"; SEV="$2" verify_comment me "$SHA" "$(base_of "$SHA")" "$3" "$4"; init_state PR PR no no unattended "${5:-none}"
+  REP=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[-1]["id"])' "$S/gh/comments.json"); gate_run; next_run; add_comment me decision 90000
+}
+accept_run() { retry_stage --accept-report "${1:-$REP}" --max-severity "${2:-MEDIUM}"; }
+F1="**FAIL** — 1 blocking"
+accept_case accept-medium MEDIUM "$F1" "Blocking:error path"; retry_stage; stop_case "without the flag the round is not merged" "next gave a fix answer"
+accept_run; merged_status "a round with one MEDIUM finding, by decision"
+assert_eq "the result names the report, the limit and what was set aside" "$REP MEDIUM 2" "$(printf '%s' "$OUT" | python3 -c 'import json,sys; d=json.load(sys.stdin)["merged_by_decision"]; print(d["report"], d["max_severity"], len(d["set_aside"]))')"
+assert_output_grep "the squash message says it was a decision" "by the maintainer's decision" "$S/gh/calls.log"
+assert_output_grep "… and which rules were set aside" "the fix answer" "$S/gh/calls.log"
+accept_case accept-stopmode MEDIUM "$F1" "Blocking:error path" exhaustive-blocking; accept_run; merged_status "with a stop mode that answered fix, by decision"
+accept_case accept-high HIGH "$F1" "Blocking:data loss"; accept_run; stop_case "a HIGH finding is above the limit" "above MEDIUM"
+accept_case accept-low-limit MEDIUM "$F1" "Blocking:error path"; accept_run "$REP" LOW; stop_case "a MEDIUM finding is above LOW" "above LOW"
+accept_case accept-other MEDIUM "$F1" "Blocking:error path"; accept_run 999; stop_case "a report that is not on the issue" "is not on the issue"
+accept_case accept-older MEDIUM "$F1" "Blocking:error path"; SEV=MEDIUM verify_comment me "$SHA" "$(base_of "$SHA")" "$F1" "Blocking:another"; gate_run; accept_run; stop_case "a report that is not the newest" "is not the newest verify report"
+accept_case accept-rejected MEDIUM "**FAIL** — 1 blocking, 1 rejected" "Blocking:a;Rejected:b"; accept_run; stop_case "a Rejected finding is not set aside" "Rejected"
+COVER="1 / 2" accept_case accept-coverage MEDIUM "$F1" "Blocking:error path"; accept_run; merged_status "an incomplete coverage line, by decision"
+accept_case accept-ci MEDIUM "$F1" "Blocking:error path"; ci_gate 1; accept_run; stop_case "CI is not set aside" "guardrail 2"
+accept_case accept-nodecision MEDIUM "$F1" "Blocking:error path"; python3 -c 'import json,sys; p=sys.argv[1]; c=json.load(open(p)); json.dump(c[:-1], open(p,"w"))' "$S/gh/comments.json"; accept_run
+stop_case "no Decision after the report" "no Decision comment"
+accept_case accept-unattended MEDIUM "$F1" "Blocking:error path"; bash -c '. "$1/../../lib/unattended-state.sh"; mark_unattended "$2" test' _ "$HERE" "$C"; accept_run
+stop_case "an unattended run cannot use it" "unattended"
+accept_case accept-reviewers MEDIUM "$F1" "Blocking:error path"; edit_last_but_one() { python3 - "$S/gh/comments.json" "$1" "$2" <<'PY'
+import json, sys
+p, old, new = sys.argv[1:4]; cs = json.load(open(p))
+for k in ("body", "body_html"): cs[-2][k] = cs[-2][k].replace(old, new)
+json.dump(cs, open(p, "w"))
+PY
+}
+edit_last_but_one "6 / 6 reviewers" "5 / 6 reviewers"; accept_run; stop_case "a degraded verify is not set aside" "degraded"
+pr_scenario accept-usage; accept_run 5 HIGH; assert_exit "HIGH is not a limit that can be given" 64 "$RC"; retry_stage --accept-report 5; assert_exit "--accept-report needs --max-severity" 64 "$RC"
+
 echo "close-stage: direct-commit mode"
 direct_scenario() { new_scenario "$1"; work_commit "fix: thing (#7)"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; init_state direct-commit; }
 direct_scenario dhappy; run_stage
