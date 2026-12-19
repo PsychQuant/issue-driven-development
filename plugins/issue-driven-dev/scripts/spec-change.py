@@ -285,7 +285,11 @@ def spec_dir_of(text):
         end = raw.find(raw[0], 1)
         if end == -1:
             raise Fail(f".spectra.yaml spec_dir {raw[:60]!r} has an unclosed quote")
-        value = raw[1:end].strip()
+        value, rest = raw[1:end], raw[end + 1:]
+        # An escape, a doubled quote, a space at an end or text after the quote: not guessed at (#493). Each of them was
+        # read as another path, so the checks looked in a directory that Spectra does not use.
+        if raw[0] == '"' and "\\" in value or value != value.strip() or not re.fullmatch(r"\s*|\s+#.*", rest):
+            raise Fail(f".spectra.yaml spec_dir {raw[:60]!r} cannot be read: write a plain relative path")
     elif raw.startswith("#"):   # "spec_dir: # a comment" names nothing
         value = ""
     else:
@@ -864,6 +868,11 @@ def cmd_links(argv):
                                  "spec, so there is nothing to link"}, 0)
                 raise Fail(f"{sd}/specs/ holds no tracked file at {head[:12]}: check `spec_dir` in .spectra.yaml")
             head_files = spec_files(top, head, sd)
+            # #493: a range that points spec_dir elsewhere and leaves the specs where they were would have its changes to
+            # them unread. A real move leaves none behind; a first spec directory had none before.
+            if sd != sd_base and base_files and git_text(top, "ls-tree", "-r", "-z", "--name-only", head, "--", f"{sd_base}/specs/").strip("\0"):
+                raise Fail(f"spec_dir in .spectra.yaml changes in this range from {sd_base} to {sd}, and {sd_base}/specs/ "
+                           "still holds specs at the head: move them all or leave spec_dir as it was")
         except UnicodeDecodeError:
             raise Fail("a path under the spec directory is not valid UTF-8")
         missing, cache = [], {}

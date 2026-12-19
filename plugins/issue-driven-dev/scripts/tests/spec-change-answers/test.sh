@@ -94,4 +94,23 @@ links; if [ "$(f .status)" = ok ]; then
   git -C "$R/sub" config color.ui always; links; assert_eq "color.ui=always in the submodule that holds the test → ok" ok "$(f .status)"
 else echo "  - SKIP submodules cannot be searched here ($(f .reason))"; fi
 
+echo "spec-change-answers: spec_dir changes inside the range (#493)"
+# spec-example: spec-on-every-issue / the link check when spec_dir changes in the range
+repo; spec openspec "$A0"; marker '# spectra-scenario: cap / first'; commit; B=$(git -C "$R" rev-parse HEAD)
+spec openspec "$A0"'\nMore.\n\n##### Example: one\n\ntext\n'; spec decoy "$A0"; echo 'spec_dir: decoy' > "$R/.spectra.yaml"; commit
+links; assert_eq "the old directory still holds specs: error" "error|2" "$(f .status)|$RC"; assert_grep "… names both directories" "from openspec to decoy" "$(f .reason)"
+repo; spec openspec "$A0"; commit; B=$(git -C "$R" rev-parse HEAD); mkdir -p "$R/docs"; git -C "$R" mv openspec docs/spectra; echo 'spec_dir: docs/spectra' > "$R/.spectra.yaml"; commit
+links; assert_eq "the directory was moved: nothing changed" ok "$(f .status)"
+repo; echo 'spec_dir: docs/spectra' > "$R/.spectra.yaml"; spec docs/spectra "$A1"; marker '# spec-example: cap / one'; commit
+links; assert_eq "the first specs of a repository, with their own spec_dir" ok "$(f .status)"
+
+echo "spec-change-answers: spec_dir in quotes (#493)"
+# spec-example: spec-on-every-issue / spec_dir values in quotes that are not read
+sd() { # value want — archived on a repository whose .spectra.yaml holds it
+  repo; printf 'spec_dir: %s\n' "$1" > "$R/.spectra.yaml"; mkdir -p "$R/docs/specs/changes/archive/2026-01-02-idd-7-x"; echo x > "$R/docs/specs/changes/archive/2026-01-02-idd-7-x/p.md"; commit
+  run python3 "$SC" archived --file "$W/ic.md" --cwd "$R" --ref HEAD; assert_eq "$1 → $2" "$2" "$(f .status)"
+}
+sd '"docs/specs"' pass; sd "'docs/specs'" pass; sd '"docs/specs"   # a comment' pass; sd '"docs/specs" ' pass
+sd '" docs/specs "' error; sd '"docs/sp\"ecs"' error; sd "'docs/sp''ecs'" error; sd '"docs/specs" junk' error; sd '"docs/specs"#x' error
+
 print_summary "spec-change-answers"

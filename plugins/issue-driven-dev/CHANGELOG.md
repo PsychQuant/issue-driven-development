@@ -460,6 +460,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A range cannot point the link check at another directory (#493).** When `.spectra.yaml` changes `spec_dir` while the
+  old directory still holds specs, `links` answers `error` with both names; before, it read the new directory and answered `ok`
+  for changes in the old one. A `spec_dir` in quotes with an escape, a doubled quote, spaces at an end or text after the quote
+  is an error too; each was read as another path. Change `idd-493-spec-dir-in-the-range`.
+
 - **The link check reads the same under any colour setting of git (#556).** With `color.ui` or `color.grep` set to `always`
   every marker was reported missing, and with `color.grep.match=normal` a marker in a `.md` file or below the spec directory
   counted as a test. Change `idd-556-links-without-colour`.
