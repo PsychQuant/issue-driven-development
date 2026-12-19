@@ -269,6 +269,24 @@ refute_grep "… and no word about renames: this delta has none" "3.1.0" "$(f '.
 change "## RENAMED Requirements\n\n- FROM: ### Requirement: Old\n  TO: ### Requirement: Alpha\n\n## MODIFIED Requirements\n\n$REQ_A"; dc VAL_OUT="$W1"
 assert_grep "the same line about a delta with a rename: the two names are explained" "3.1.0" "$(f '.fix[0].what')"
 dc VAL_OUT="  error: bad delta" VAL_RC=1; assert_eq "validate fails: fix" fix "$(f .status)"; assert_grep "… with its output" "bad delta" "$(f '.fix[0].what')"
+echo "spec-stage: Examples the link check would refuse after the archive (#657)"
+# spec-example: spec-on-every-issue / Examples that fail the link check after the archive
+X1='\n#### Scenario: s\n\n- **WHEN** x\n\n##### Example: one\n\ntext\n'
+sx() { # label delta want [needle]
+  change "$2"; dc; assert_eq "$1 → $3" "$3" "$(f .status)"; [ -z "${4:-}" ] || assert_grep "… it says why" "$4" "$(f '.fix[0].what')"
+}
+repo; sx "one Example" "## ADDED Requirements\n\n$REQ_A$X1" ok
+sx "no Example and the line" "## ADDED Requirements\n\n$REQ_A\nNo executable check: prose\n" ok
+sx "an Example, and the line under the requirement itself" "## ADDED Requirements\n\n$REQ_A\nNo executable check: prose\n$X1" ok
+sx "the line below the Example" "## ADDED Requirements\n\n$REQ_A$X1\nNo executable check: prose\n" fix "No executable check"
+sx "the line only inside a code fence" "## ADDED Requirements\n\n$REQ_A$X1\n\`\`\`\nNo executable check: prose\n\`\`\`\n" ok
+sx "two Examples with one title" "## ADDED Requirements\n\n$REQ_A$X1$X1" fix "more than once"
+sx "one title in two requirements" "## ADDED Requirements\n\n$REQ_A$X1\n### Requirement: Beta\n\nIt SHALL.\n$X1" fix "more than once"
+sx "an Example without a title" "## ADDED Requirements\n\n$REQ_A\n##### Example:\n\ntext\n" fix "no title"
+mkdir -p "$R/openspec/specs/cap"; printf '%b' "## Purpose\n\nx\n\n## Requirements\n\n### Requirement: Old\n\nIt SHALL.\n$X1" > "$R/openspec/specs/cap/spec.md"
+sx "a title that another requirement of the main spec has" "## ADDED Requirements\n\n$REQ_A$X1" fix "more than once"
+sx "the requirement that has it is modified" "## MODIFIED Requirements\n\n### Requirement: Old\n\nIt SHALL do more.\n$X1" ok
+sx "… or removed" "## REMOVED Requirements\n\n### Requirement: Old\n\n## ADDED Requirements\n\n$REQ_A$X1" ok
 S4C="$(section "$REF" '## 4\. ' '## 5\. ')"; S5C="$(section "$REF" '## 5\. ' '## 6\. ')"
 assert_grep "the contract bounds the corrections" "最多改兩次" "$S4C"
 assert_grep "the contract checks the delta before apply" 'spec-change.py" delta-check' "$S4C"

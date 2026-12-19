@@ -108,7 +108,8 @@ file) and exits with a fixed code. A usage error prints to stderr and exits 64.
       Purpose, Requirements and the four operations (the archive drops its text); a Purpose other than the one the
       main spec already has (the archive keeps the old one); a rename that is not written
       `- FROM: ### Requirement: <old>` with an indented `TO: ### Requirement: <new>` on the next line, without
-      backticks; what validate says is not applied; a failed validate. It changes nothing.
+      backticks; what validate says is not applied; a failed validate; and what `links` refuses whatever tests there
+      are: a `No executable check:` line under an Example, an Example title used twice or empty (#657). It changes nothing.
       {"status": ok|fix|error, "fix": [{"file": "...", "what": "..."}], "reason": "..."}   exit 0, 1, 2
 
   archive-settle --cwd <dir> --change <name> --issue <N>                        (#557, #617, #664, #678)
@@ -1333,6 +1334,7 @@ class Delta:
     def __init__(self, text):
         self.names = {"ADDED": [], "MODIFIED": [], "REMOVED": []}
         self.blocks = {}   # requirement name → its lines below the heading, for ADDED and MODIFIED
+        self.plain = {}    # the same names → those lines without code fences
         self.renames, self.bad_renames, self.other, self.text = [], [], [], {}
         for title, lines in sections(text):
             m = DELTA_OP_RE.match(title)
@@ -1350,6 +1352,7 @@ class Delta:
                 self.names[op] += list(found)
                 if op != "REMOVED":
                     self.blocks.update({name: lines_of(block)[1:] for name, (block, _) in found.items()})
+                    self.plain.update({name: plain for name, (_, plain) in found.items()})
 
     def read_renames(self, lines):
         waiting = None   # (line, value) of a FROM that has no TO yet
@@ -1396,6 +1399,31 @@ def deltas_in(directory):
     return out
 
 
+def example_faults(delta, main):
+    """What the link check would report about the Examples of a delta whatever tests there are (#657). It runs after the
+    archive, when a correction costs a change of its own."""
+    out, gone = [], set(delta.plain) | set(delta.names["REMOVED"]) | {x for pair in delta.renames for x in pair}
+    titles = [t for name, (_, plain) in requirements(main or "").items() if name not in gone for t in examples(plain)]
+    titles += [t for plain in delta.plain.values() for t in examples(plain)]
+    for name, plain in delta.plain.items():
+        exs = examples(plain)
+        under = ""
+        for x in plain:   # the line under the requirement itself may say what part no test covers; that is no fault
+            if re.match(r"^#{1,6} ", x):
+                m = EXAMPLE_RE.match(x)
+                under = m.group(1).strip() if m else ""
+            elif under and NO_CHECK_RE.match(x):
+                out.append(f"the Example `{under}` of the requirement `{name}` has a `No executable check:` line, which does "
+                           "not exempt an Example: give it a marked test, or write the requirement without any "
+                           "`##### Example:` and with the line. A line about a part that no test covers goes above the "
+                           "first `#### Scenario:`")
+        if "" in exs:
+            out.append(f"an Example of the requirement `{name}` has no title")
+        out += [f"the Example title `{t}` of the requirement `{name}` is used more than once in this capability: give each "
+                "its own" for t in dict.fromkeys(exs) if t and titles.count(t) > 1]
+    return out
+
+
 def cmd_delta_check(argv):
     a = parse(argv, {"--cwd", "--change"}, ["--cwd", "--change"])
     name = a["--change"]
@@ -1413,6 +1441,7 @@ def cmd_delta_check(argv):
             if delta.renames:
                 hint = " (a requirement that the same delta renames: Spectra 3.0.0 wants its old name under MODIFIED, 3.1.0 the new one)"
             shown = os.path.relpath(path, top)
+            fix += [{"file": shown, "what": x} for x in example_faults(delta, None if main is None else main.decode("utf-8"))]
             put = "put its text under the requirement it belongs to"
             fix += [{"file": shown, "what": f"the archive drops the section `## {t}` without saying so: "
                      + (f"put its text under `## Purpose` as `### {t}`, or under the requirement it belongs to"

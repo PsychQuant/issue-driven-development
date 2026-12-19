@@ -460,6 +460,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An Example written the wrong way is found before the archive (#657).** `delta-check` now lists a `No executable check:`
+  line under an Example and an Example title used twice. The link check refused both, but only after the archive, and the
+  correction cost a whole `idd-<N>-fix<k>` change. Change `idd-657-examples-checked-early`.
+
 - **The link check reports a test whose Example is gone (#760).** When the reviewed range takes an Example out of a spec and a
   test still carries its marker, `links` lists it under `missing`, with the file. Before, a delta that lost an Example by
   mistake passed everything. Change `idd-760-lost-examples`.
