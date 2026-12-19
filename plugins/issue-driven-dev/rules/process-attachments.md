@@ -31,7 +31,7 @@ Repo 自動從 walk-up config 解析(支援 `.claude/.idd/local.json` / `.claude
 
 | Skill | Action | 用 script 哪個 command |
 |-------|--------|-----------------------|
-| `idd-issue` | 來源附帶素材 → 交給 `scripts/attach-upload.py`(私有 repo:上傳 release;公開 repo:先不上傳,問一次,#415;沒有寫入權:不碰 release,#430。沒上傳的在 issue body 列檔名、大小、SHA-256)+ 下載到 attachment dir | `download` + `attach-upload.py` |
+| `idd-issue` | 來源附帶素材 → 交給 `scripts/attach-upload.py`(私有 repo:上傳 release;公開 repo:先不上傳,問一次,#415;別人帳號底下而且沒有 release 的 repo:不自動建立,#430;沒有寫入權:不碰 release,#430。沒上傳的在 issue body 列檔名、大小、SHA-256)+ 下載到 attachment dir | `download` + `attach-upload.py` |
 | `idd-diagnose` | Step 1.5 fetch issue 全部 attachment | `download` |
 | `idd-implement` | Step 1.2 確認 manifest;偵測 diagnose 後新增 | `check` |
 | `idd-verify` | 把 attachment 路徑塞進 reviewer agent prompt | `check` + 用 `attachments/issue-NNN/` 路徑 |
@@ -74,6 +74,14 @@ Telegram 用 `mcp__plugin_che-telegram-mcp_telegram-all__download_message_media`
 - **互動時，`idd-issue`**：先把同一個呼叫加上 `--check` 跑一次（不寫任何東西）。印出 `plan<TAB>ask<TAB>…` 才問，用 AskUserQuestion 把要問的併成一題：哪幾個檔案、哪個 repo、公開之後收不回來；選項是「上傳」與「不上傳，只留清單」。一次執行只問一次：一次建立好幾張 issue 時，先對每個目標 repo 跑 `--check`，再合在一起問。答案決定旗標，接著才做那一次真正的呼叫。沒有回答當成不上傳。
 - **互動時，`idd-comment`**：不問。照上表不上傳、留清單，並在回報寫明使用者可以要求上傳。
 - **無人值守**（`scripts/lib/unattended-state.sh` 的 `is_unattended`，或 UNATTENDED MODE 指示）：不問、不上傳、不停下。清單留在 issue，報告寫明哪些檔案沒有上傳。
+
+### 別人帳號底下的 repo：不自動建立 release
+
+repo 的 owner 不是執行者的帳號時（組織的 repo 也算），`attachments` release 還不存在就不自動建立：建立 release 會通知那個 repo 的關注者，也收不回來（#430，維護者 2026-12-19 的決定）。由 `scripts/attach-upload.py` 判斷；已經有那個 release 就照常上傳（公開 repo 仍先照上一節）。
+
+- **互動時，`idd-issue`**：`--check` 的 REASONS 有 `new-release` 就在上一節的同一題裡一起問，寫明會在哪個 repo 建立公開可見的 release。使用者同意才帶 `--create-release yes`。只同意上傳、沒同意建立時不帶。
+- **互動時，`idd-comment`**：不問，照上一節留清單並在回報說明。
+- **無人值守**：不問、不建立、不停下，留清單。
 
 檔案只在 session 暫存裡：私有 repo 的上傳要在同一個 session 做完。
 

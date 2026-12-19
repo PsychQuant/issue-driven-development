@@ -89,6 +89,14 @@ assert_grep "p11 the hard rule names the public repository" "公開 repo" "$HARD
 refute_grep "p12 ...and no longer says there is one case only" "不上傳的情況只有一種" "$HARD"
 assert_grep "p13 docs/commands.md says it for /idd-issue" "公開 repo，未上傳" "$(section "$DOCS" '### `/idd-issue`')"
 
+OWN="$(section "$RULE" '### 別人帳號底下的 repo：不自動建立 release')"
+assert_grep "q1 the rule on a repository of another owner names the flag of the person's yes" "--create-release yes" "$OWN"
+assert_grep "q2 ...a release that is already there is used" "已經有" "$OWN"
+assert_grep "q3 ...an unattended run does not ask and does not stop" "不問、不建立、不停下" "$OWN"
+assert_grep "q4 ...and it is one question with the one above" "同一題" "$OWN"
+assert_grep "q5 idd-issue Step 4 hands the answer on" '--create-release "${CREATE_RELEASE:-own}"' "$STEP4"
+assert_grep "q6 the hard rule names the case" "#430" "$HARD"
+
 echo "── idd-comment ──"
 STEP0="$(section "$COMMENT" '### Step 0: Bootstrap Stage Task List（強制)')"
 assert_grep "c1 Step 0 has a task for the attachments" 'TaskCreate(name="retain_attachments"' "$STEP0"

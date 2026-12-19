@@ -160,6 +160,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **No `attachments` release is created on a repository that is not under your account, unless you agree (#430).** With
+  write access to somebody else's (or an organization's) repository, the first attachment created a public release
+  there, which notifies its watchers. `scripts/attach-upload.py` now compares the owner with the account that runs it:
+  when they differ and the release is not there, nothing is created and the files are listed instead. A release that is
+  already there is used as before. `/idd-issue` asks about it in the same single question as the public repository
+  (`--create-release yes`); an unattended run and `/idd-comment` do not ask and go on.
+
 - **On a public repository `/idd-issue` no longer uploads attachments before you say so (#415).** `/idd-comment`
   already kept files of an external source off a public repository; `/idd-issue` uploaded everything it was given. Both
   now follow one rule, for every file including your own screenshots: nothing is uploaded, and the issue lists asset

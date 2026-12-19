@@ -54,6 +54,7 @@ case "${1:-}" in
         cat > "$GH_STATE/patch.json"; r="${2#repos/}"; printf 'https://github.com/%s/issues/%s\n' "${r%%/issues/*}" "${r##*/}"; exit 0 ;;
     esac
     case "$2" in
+      user) [ "${GH_LOGIN:-o}" != fail ] || { echo "HTTP 401 (stub)" >&2; exit 1; }; printf '%s\n' "${GH_LOGIN:-o}"; exit 0 ;;
       repos/*/issues/*)
         # gh-egress.sh asks where the issue is before it writes (`--jq .html_url + …`); gh-rest.sh reads the object
         case " $* " in
@@ -76,7 +77,7 @@ N=0
 fresh() { # a new state directory and log
   N=$((N + 1)); export GH_STATE="$ROOT/state-$N" GH_LOG="$ROOT/state-$N/gh.log"
   mkdir -p "$GH_STATE"; : > "$GH_LOG"; printf 'original body\n\nsecond paragraph\n' > "$GH_STATE/body"
-  unset GH_CREATE_RC GH_UPLOAD_RC GH_PATCH_RC GH_PRIVATE GH_LIST_RC GH_RACE
+  unset GH_CREATE_RC GH_UPLOAD_RC GH_PATCH_RC GH_PRIVATE GH_LIST_RC GH_RACE GH_LOGIN
   OUT="$GH_STATE/out"; ERR="$GH_STATE/err"
 }
 run() { python3 -I "$SCRIPT" "$@" > "$OUT" 2> "$ERR"; RC=$?; }
@@ -258,6 +259,35 @@ assert_exit "k10 public, skip, no record file: exit 0" 0 "$RC"
 assert_eq   "k11 ...no release call" "0" "$(release_calls)"
 assert_grep "k12 ...the issue body gains the list with its reason" "公開 repo，未上傳" "$(patched_body)"
 assert_grep "k13 ...and keeps what it had" "second paragraph" "$(patched_body)"
+
+echo "── (m) a repository of another owner: no release is created there unasked (#430) ──"
+for who in someone-else fail; do
+  fresh; export GH_LOGIN=$who; run --repo o/r --issue 7 --scrub-level warn --file "$SRC/shot one.png" --desc shot
+  assert_exit "m1 login=$who, no release there: exit 0" 0 "$RC"
+  assert_eq   "m2 login=$who: no release is created and nothing is uploaded" "0" "$(grep -cE '^release (create|upload)' "$GH_LOG" || true)"
+  assert_eq   "m3 login=$who: stdout says not uploaded" "not-uploaded${TAB}issue_7_shot.png" "$(cut -f1,2 "$OUT")"
+  assert_grep "m4 login=$who: the issue body lists the file with the reason" "none was created" "$(patched_body)"
+  fresh; export GH_LOGIN=$who; check --repo o/r --issue 7 --scrub-level warn --file "$SRC/shot one.png"
+  assert_eq   "m5 login=$who: --check asks about the release" "0|plan${TAB}ask${TAB}new-release" "$RC|$(cat "$OUT")"
+  assert_eq   "m6 login=$who: ...and writes nothing" "0" "$(wrote)"
+done
+fresh; export GH_LOGIN=someone-else; : > "$GH_STATE/release"; run --repo o/r --issue 7 --scrub-level warn --file "$SRC/shot one.png" --desc shot
+assert_grep "m7 the release is already there: uploaded as before" "uploaded${TAB}issue_7_shot.png" "$(cat "$OUT")"
+fresh; export GH_LOGIN=O; run --repo o/r --issue 7 --scrub-level warn --file "$SRC/shot one.png" --desc shot
+assert_grep "m8 one's own repository, letter case aside: the release is created" "release create attachments" "$(cat "$GH_LOG")"
+fresh; export GH_LOGIN=someone-else; run --repo o/r --issue 7 --scrub-level warn --create-release yes --file "$SRC/shot one.png" --desc shot
+assert_grep "m9 the person said yes: the release is created" "release create attachments" "$(cat "$GH_LOG")"
+assert_grep "m10 ...and the file uploaded" "uploaded${TAB}issue_7_shot.png" "$(cat "$OUT")"
+fresh; export GH_LOGIN=someone-else GH_PRIVATE=false; check --repo o/r --issue 7 --scrub-level warn --public-policy skip --file "$SRC/shot one.png"
+assert_eq   "m11 public and of another owner: both are asked in one answer" "0|plan${TAB}ask${TAB}public-repo,new-release" "$RC|$(cat "$OUT")"
+run --repo o/r --issue 7 --scrub-level warn --public-policy skip --file "$SRC/shot one.png"
+assert_grep "m12 ...nobody said yes: the public repository is the reason given" "公開 repo，未上傳" "$(patched_body)"
+fresh; export GH_LOGIN=someone-else; run --repo o/r --issue 7 --scrub-level warn --record-file "$GH_STATE/block.md" --file "$SRC/shot one.png"
+assert_grep "m13 with a record file the reason is in that file" "none was created" "$(cat "$GH_STATE/block.md" 2>/dev/null)"
+fresh; run --repo o/r --issue 7 --scrub-level warn --create-release maybe --file "$SRC/shot one.png"
+assert_exit "m14 an unknown --create-release: exit 2" 2 "$RC"
+fresh; export GH_LOGIN=someone-else; run --repo gh.corp.test/o/r --issue 7 --scrub-level warn --file "$SRC/shot one.png"
+assert_grep "m15 the account is the one of the repository's host" "api user --jq .login --hostname gh.corp.test" "$(cat "$GH_LOG")"
 
 echo "── (g) wrong calls: exit 2 before anything is done ──"
 fresh; run --repo o/r --issue 7 --scrub-level warn --file "$SRC/missing.png"

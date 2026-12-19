@@ -370,7 +370,7 @@ privacy scrubbing 是疊在上面的新語意層。
 >
 > 來源中**所有可擷取的素材都要保留**：擷取下來，交給 Step 4 上傳到 attachments release，或列成清單。**不問要不要保留，預設全保留**，除非擷取技術上失敗（MCP tool 不存在、檔案損毀、權限不足）才回退到「請使用者明確存到 path X」的 fallback。
 >
-> 不上傳的情況是封閉列舉，不得依性質相似類推：(1) 對 target repo 沒有寫入權（`$SCRUB_LEVEL` 是 `enforce`，或沒有傳值，#430）；(2) target 是公開 repo（或讀不到是否公開），而使用者沒有明說要上傳（#415）。這時 Step 4 不碰那個 repo 的 release，改在 issue body 列出每個檔案的名稱、大小與 SHA-256。素材仍然要全部擷取、全部列出，不能因此少列。
+> 不上傳的情況是封閉列舉，不得依性質相似類推：(1) 對 target repo 沒有寫入權（`$SCRUB_LEVEL` 是 `enforce`，或沒有傳值，#430）；(2) target 是公開 repo（或讀不到是否公開），而使用者沒有明說要上傳（#415）；(3) repo 的 owner 不是執行者的帳號、上面又沒有 attachments release，而使用者沒有同意建立（#430）。這時 Step 4 不碰那個 repo 的 release，改在 issue body 列出每個檔案的名稱、大小與 SHA-256。素材仍然要全部擷取、全部列出，不能因此少列。
 >
 > 理由：issue 是審計軌跡。三個月後回來看 issue 應該能還原當時所有 context — 文字、圖、附件、原始連結都在。「先問使用者要不要附」會把保留責任推給人，AI 偷懶第一個跳過的就是這步。歷史上 SNQ issue（kiki830621/collaboration_gukai#5）的 PDF + 兩張時程圖就是因為這個 gap 被漏掉，後來才補。
 
@@ -1350,17 +1350,17 @@ fi
 ### Step 4: 附加所有原始素材（鐵律：預設全保留）
 
 > 引用 Step 1 的「資料保留鐵律」：來源中**任何附件都要全部交給這一步**，不論張數、不論格式。
-> 不問「要不要附」。只問一件事：公開 repo 上要不要上傳（公開後收不回來），照 [`rules/process-attachments.md`](../../rules/process-attachments.md)〈公開 repo：先不上傳，問一次〉。
+> 不問「要不要附」。只有兩件事要問，合成一題：公開 repo 上要不要上傳、別人帳號底下的 repo 上要不要建立 release。照 [`rules/process-attachments.md`](../../rules/process-attachments.md)〈公開 repo：先不上傳，問一次〉與下一節。
 
 **沒有附件就跳過這一步**（不呼叫 script，也不建立 release）。有附件時，每個附件一組 `--file <路徑> --desc <簡短描述>`。互動時先把下面這一行加上 `--check` 跑一次，印出 `plan<TAB>ask<TAB>…` 就照上面那一節問一次；無人值守時不問，直接跑：
 
 ```bash
 # $SCRUB_LEVEL 是 Step 0.6 解析出來的值。變數不跨 Bash 呼叫：這裡是空的時候 script 當成 enforce（不上傳）。
 # $EMAIL_ATTESTED 是使用者確認過可以貼出的 email 地址（建 issue 時帶過 --email-attested 的那一份），沒有就不帶。
-# PUBLIC_POLICY=upload 只在使用者明說要上傳到這個公開 repo 時設；沒設就是 skip。
+# PUBLIC_POLICY=upload 只在使用者明說要上傳到這個公開 repo 時設，CREATE_RELEASE=yes 只在使用者同意建立 release 時設。
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/attach-upload.py" \
   --repo "$GITHUB_REPO" --issue "$NUMBER" --scrub-level "$SCRUB_LEVEL" --public-policy "${PUBLIC_POLICY:-skip}" \
-  --release "${ATTACHMENTS_RELEASE:-attachments}" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"} \
+  --create-release "${CREATE_RELEASE:-own}" --release "${ATTACHMENTS_RELEASE:-attachments}" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"} \
   ${EMAIL_ATTESTED:+--email-attested="$EMAIL_ATTESTED"} \
   --file "/tmp/idd-issue-attachments/issue_pending_AbC123.png" --desc "snq_timeline" \
   --file "/tmp/idd-issue-attachments/proposal.pdf" --desc "snq_example_113A272"
@@ -1371,8 +1371,8 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/attach-upload.py" \
 | 情況 | script 做的事 | stdout（一個檔一行） | 你接著做 |
 |---|---|---|---|
 | 沒有 `--file` | 不呼叫 gh | （無） | 無 |
-| 有寫入權（`--scrub-level` 是 `warn` 或 `light`），而且 repo 是私有的、或使用者說了要上傳 | release 不存在就建立；每個檔以 ASCII 檔名上傳，撞名就換名、不覆蓋（#286） | `uploaded<TAB>檔名<TAB>URL` | 用 `gh-egress.sh edit` 把每個 URL 寫進 issue body：圖片（`.png`/`.jpg`/`.gif`）寫 `![desc](url)`，其他寫 `[desc](url)`。正文有先前留下的「未上傳」清單時，同一次刪掉那兩個 `idd:attachments-not-uploaded` 標記與中間那一段 |
-| 沒有寫入權（`enforce`、空的、不認得的值），或公開 repo 而使用者沒有說要上傳 | 不呼叫任何 `gh release`；經 `gh-egress.sh` 在 issue body 加一段「未上傳」清單（檔名、大小、SHA-256，不含本機路徑）；stderr 一行說明原因與檔案在本機的位置 | `not-uploaded<TAB>檔名<TAB>bytes<TAB>SHA-256` | Step 5 的報告寫明哪些附件沒有上傳、原因，以及 stderr 列的本機位置 |
+| 下一列的三種都不成立 | release 不存在就建立；每個檔以 ASCII 檔名上傳，撞名就換名、不覆蓋（#286） | `uploaded<TAB>檔名<TAB>URL` | 用 `gh-egress.sh edit` 把每個 URL 寫進 issue body：圖片（`.png`/`.jpg`/`.gif`）寫 `![desc](url)`，其他寫 `[desc](url)`。正文有先前留下的「未上傳」清單時，同一次刪掉那兩個 `idd:attachments-not-uploaded` 標記與中間那一段 |
+| 沒有寫入權（`enforce`、空的、不認得的值）；公開 repo 而使用者沒有說要上傳；或 owner 不是執行者的帳號、沒有 release 而使用者沒有同意建立 | 不建立 release、不上傳；經 `gh-egress.sh` 在 issue body 加一段「未上傳」清單（檔名、大小、SHA-256，不含本機路徑）；stderr 一行說明原因與檔案在本機的位置 | `not-uploaded<TAB>檔名<TAB>bytes<TAB>SHA-256` | Step 5 的報告寫明哪些附件沒有上傳、原因，以及 stderr 列的本機位置 |
 
 exit 0 是上面三種之一；exit 1 是上傳失敗，或「未上傳」清單寫不進 issue body（這時 issue 上沒有任何附件的紀錄，照實回報）；exit 2 是呼叫方式錯了，什麼都沒做。
 

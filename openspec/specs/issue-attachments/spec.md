@@ -81,26 +81,29 @@ tests:
 ---
 ### Requirement: attach-upload.py decides before it publishes
 
-`scripts/attach-upload.py --repo R --issue N --scrub-level LEVEL [--release NAME] [--public-policy upload|skip] [--record-file PATH] [--mention-attested LOGINS] [--email-attested ADDRESSES] [--check] [--file PATH [--desc TEXT]]...` SHALL be the one place that puts the files of a source on GitHub. It SHALL have exactly these three outcomes, all with exit status 0, and no fourth SHALL be inferred:
+`scripts/attach-upload.py --repo R --issue N --scrub-level LEVEL [--release NAME] [--public-policy upload|skip] [--create-release own|yes] [--record-file PATH] [--mention-attested LOGINS] [--email-attested ADDRESSES] [--check] [--file PATH [--desc TEXT]]...` SHALL be the one place that puts the files of a source on GitHub. It SHALL have exactly these three outcomes, all with exit status 0, and no fourth SHALL be inferred:
 
 | outcome | when | what it does | stdout, one line a file |
 | --- | --- | --- | --- |
 | nothing to do | no `--file` | calls `gh` not at all | (none) |
-| uploaded | none of the two cases below holds | ensures the release (default name `attachments`), uploads each file under `issue_<N>_<desc>.<ext>` | `uploaded`, asset name, URL, separated by tabs |
-| not uploaded | one of the two cases below holds | makes no release call; records a list of asset name, size and SHA-256 | `not-uploaded`, asset name, bytes, SHA-256, separated by tabs |
+| uploaded | none of the three cases below holds | ensures the release (default name `attachments`), uploads each file under `issue_<N>_<desc>.<ext>` | `uploaded`, asset name, URL, separated by tabs |
+| not uploaded | one of the three cases below holds | creates no release and uploads nothing; records a list of asset name, size and SHA-256 | `not-uploaded`, asset name, bytes, SHA-256, separated by tabs |
 
-Files SHALL NOT be uploaded in exactly these two cases, and no third SHALL be inferred from similarity:
+Files SHALL NOT be uploaded in exactly these three cases, looked at in this order, and no fourth SHALL be inferred from similarity:
 
 1. **No write access**: `LEVEL` is anything other than `warn` or `light`. `enforce`, an empty value and a value that is not known all count. The repository is not asked.
 2. **Public repository under `--public-policy skip`**: the repository did not answer that it is private (it is public, or it could not be read). The answer SHALL be read over REST. Without `--public-policy`, or with `upload`, visibility SHALL NOT be looked at.
+3. **No release on a repository of another account**: the release is not there (it could not be read), `--create-release` is `own` or not given, and the `OWNER` part of the repository is not the login of the account that runs the script, letter case aside, or that login could not be read. With `--create-release yes` the release SHALL be created. A release that is there SHALL be used, whoever owns the repository.
+
+In the first two cases the script SHALL make no release call at all; in the third it SHALL only look whether the release is there.
 
 The asset name SHALL hold only ASCII letters, digits, `.`, `_` and `-`: every other byte of the description is folded to `_`, runs are collapsed, and a description that folds to nothing becomes `attachment_<index>`; an extension with no ASCII letter or digit, or none, becomes `bin`. Without `--desc` the name SHALL be `attachment_<index>` too: the file's own name SHALL NOT be published. A name that an asset of the release already has SHALL be changed by a numeric suffix and SHALL NOT be overwritten. The script SHALL NOT pass `--clobber`; when the name was taken between the reading of the list and the upload it SHALL read the list again and take another name, at most five times for one file. When the list of assets cannot be read, the script SHALL upload nothing more, print gh's reason and exit 1.
 
 The list of files that were not uploaded SHALL NOT hold a local path or the original file name. Without `--record-file` it SHALL be added to the body of issue `N` through `scripts/gh-egress.sh`, keeping the rest of the body, and a list from an earlier run SHALL be replaced, not repeated. The values of `--mention-attested` and `--email-attested` SHALL be handed to `scripts/gh-egress.sh` unchanged for that edit. With `--record-file` it SHALL be written to that file and the issue body SHALL NOT be edited. One line on stderr SHALL give the reason, followed by where each file is on the local machine.
 
-With `--check` the script SHALL write nothing, on GitHub or on disk, and SHALL print one line, `plan<TAB>WORD<TAB>REASONS`, with exit status 0. `WORD` SHALL be one of exactly these four: `nothing` (no `--file`; `gh` is not called), `upload` (the same call without `--check` would upload every file), `not-uploaded` (no write access, which nobody can allow), and `ask`. With `ask`, `REASONS` SHALL name, separated by commas, every thing a person can allow and has not allowed yet; `public-repo` is allowed with `--public-policy upload`.
+With `--check` the script SHALL write nothing, on GitHub or on disk, and SHALL print one line, `plan<TAB>WORD<TAB>REASONS`, with exit status 0. `WORD` SHALL be one of exactly these four: `nothing` (no `--file`; `gh` is not called), `upload` (the same call without `--check` would upload every file), `not-uploaded` (no write access, which nobody can allow), and `ask`. With `ask`, `REASONS` SHALL name, separated by commas, every thing a person can allow and has not allowed yet; `public-repo` is allowed with `--public-policy upload`, and `new-release` with `--create-release yes`.
 
-The script SHALL exit 1 when an upload fails or when the list cannot be written to the issue body, and SHALL exit 2, having done nothing, for a wrong call: a missing `--repo`, `--issue` or `--scrub-level`, an issue that is not a number, a repository that is not `OWNER/REPO` or `HOST/OWNER/REPO`, a `--file` that is not a file, a `--desc` without its `--file`, an unknown `--public-policy`, a release name with other characters than letters, digits, `.`, `_` and `-`.
+The script SHALL exit 1 when an upload fails or when the list cannot be written to the issue body, and SHALL exit 2, having done nothing, for a wrong call: a missing `--repo`, `--issue` or `--scrub-level`, an issue that is not a number, a repository that is not `OWNER/REPO` or `HOST/OWNER/REPO`, a `--file` that is not a file, a `--desc` without its `--file`, an unknown `--public-policy` or `--create-release`, a release name with other characters than letters, digits, `.`, `_` and `-`.
 
 #### Scenario: no write access
 
@@ -126,6 +129,8 @@ The script SHALL exit 1 when an upload fails or when the list cannot be written 
 | `warn` | `skip` | public, or the read fails | one | `ask` | `public-repo` |
 | `light` | `skip` | private | one | `upload` | empty |
 | `warn` | `upload` | (not asked) | one | `upload` | empty |
+| `warn`, the release is missing, another account's repository | (not given) | (not asked) | one | `ask` | `new-release` |
+| `warn`, the release is missing, another account's repository | `skip` | public | one | `ask` | `public-repo,new-release` |
 
 ##### Example: what attach-upload.py does with the files
 
@@ -145,19 +150,24 @@ The script SHALL exit 1 when an upload fails or when the list cannot be written 
 | `warn` | `skip`, no `--record-file` | public | one | repository read, issue read, body edit; no release call | one `not-uploaded` line; the issue body gains the list with `公開 repo，未上傳` | 0 |
 | `warn` | `upload` | (not asked) | one | upload | one `uploaded` line | 0 |
 | `enforce` | `skip`, with `--record-file` | (not asked) | one | none | one `not-uploaded` line; the file holds the list with the no-write-access reason | 0 |
+| `warn`, release missing, `OWNER` is not the login, or the login cannot be read | (not given) | (not asked) | one | release view, login, issue read, body edit; no create, no upload | one `not-uploaded` line; the list says that no release was created | 0 |
+| the same, with `--record-file` | (not given) | (not asked) | one | release view, login | one `not-uploaded` line; the file holds the list | 0 |
+| the same, with `--create-release yes` | (not given) | (not asked) | one | release view, create, upload | one `uploaded` line | 0 |
+| `warn`, release present, `OWNER` is not the login | (not given) | (not asked) | one | release view, upload | one `uploaded` line | 0 |
+| `warn`, release missing, `OWNER` is the login in other letter case | (not given) | (not asked) | one | release view, login, create, upload | one `uploaded` line | 0 |
 | `warn`, the upload fails | (not given) | (not asked) | one | upload | empty; stderr names the asset | 1 |
 | `enforce`, the body edit is refused | (not given) | (not asked) | one | issue read, refused edit | empty | 1 |
 | (missing) | (not given) | (not asked) | one | none | empty | 2 |
 
 
 <!-- @trace
-source: idd-415-public-repo-asks-first
+source: idd-430-no-release-on-others-repos
 updated: 2026-12-20
 code:
   - plugins/issue-driven-dev/rules/process-attachments.md
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - docs/commands.md
   - plugins/issue-driven-dev/scripts/attach-upload.py
+  - docs/commands.md
+  - plugins/issue-driven-dev/CHANGELOG.md
   - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/attach-upload/test.sh
@@ -173,7 +183,9 @@ The files SHALL be downloaded to a temporary directory of the session, not into 
 
 After the download the files SHALL go to `scripts/attach-upload.py`. `idd-comment` SHALL call it with `--public-policy skip --record-file <file>`: on a private repository the files are uploaded and linked in the comment; on a public repository, or one whose visibility could not be read, they are not uploaded and the comment carries the list of asset name, size and SHA-256 with the words `公開 repo，未上傳`. `idd-issue` SHALL call it with `--public-policy skip` and without `--record-file`: on such a repository the same list goes into the issue body. Both skills SHALL use `--public-policy upload` only when the user said in this conversation that the files are to be uploaded to the public repository.
 
-This holds on a public repository for every file, whoever made it: a file of a third party, the attachment of a mail, and a screenshot the user pasted are treated alike. `idd-issue` SHALL first make the same call with `--check` in an attended run, and when the answer is `ask` it SHALL ask the user once for the whole run, with all files, all repositories and all reasons in that one question; no answer counts as no. When the user already said it in this conversation, it SHALL NOT ask. `idd-comment` SHALL NOT ask: it reports that the files were not uploaded and that the user can have them uploaded. In an unattended run neither skill SHALL ask, upload, or stop the run for it; the report SHALL name the files that were not uploaded.
+This holds on a public repository for every file, whoever made it: a file of a third party, the attachment of a mail, and a screenshot the user pasted are treated alike. `idd-issue` SHALL first make the same call with `--check` in an attended run, and when the answer is `ask` it SHALL ask the user once for the whole run, with all files, all repositories and all reasons in that one question; no answer counts as no. When the user already said it in this conversation, it SHALL NOT ask. `idd-comment` SHALL NOT ask: it reports that the files were not uploaded and that the user can have them uploaded. `--create-release yes` SHALL be used only when the user agreed, in that same question or before, to a release being created on that repository; agreeing to the upload alone is not that.
+
+In an unattended run neither skill SHALL ask, create a release on another account's repository, upload to a public one, or stop the run for it; the report SHALL name the files that were not uploaded.
 
 When a file could not be kept, the comment or issue SHALL name the file and the reason. `idd-comment` Step 0 SHALL list this step as a task.
 
@@ -201,15 +213,17 @@ When a file could not be kept, the comment or issue SHALL name the file and the 
 | `idd-issue`, attended | public, write access | nothing before; "no", or no answer | `--check`, then `--public-policy skip` | the list, with `公開 repo，未上傳` |
 | `idd-issue` | public, write access | upload them | `--public-policy upload`, no question | links to the uploaded assets |
 | `idd-issue`, unattended | public, write access | nothing | `--public-policy skip`, no question | the list, with `公開 repo，未上傳` |
+| `idd-issue`, attended | private, another account's, no release | "yes" to creating the release | `--check`, then `--public-policy skip --create-release yes` | links to the uploaded assets |
+| `idd-issue`, unattended, or `idd-comment` | private, another account's, no release | nothing | `--public-policy skip`, no question | the list, which says that no release was created |
 
 <!-- @trace
-source: idd-415-public-repo-asks-first
+source: idd-430-no-release-on-others-repos
 updated: 2026-12-20
 code:
   - plugins/issue-driven-dev/rules/process-attachments.md
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - docs/commands.md
   - plugins/issue-driven-dev/scripts/attach-upload.py
+  - docs/commands.md
+  - plugins/issue-driven-dev/CHANGELOG.md
   - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/attach-upload/test.sh
