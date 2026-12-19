@@ -1034,7 +1034,12 @@ options:
 # is one to six `#` not followed by a digit or a seventh `#`: an unquoted
 # continuation line of the note that begins with an issue reference (`#365 …`)
 # is prose, and used to end the search before the separator (review of PR #708).
-DIAG_BODY=$(gh issue view "$NUMBER" --repo "$GITHUB_REPO" --json comments \
+#
+# Whose Diagnosis (#814): anyone can comment on a public repository, so only a
+# comment by OWNER, MEMBER or COLLABORATOR, or by the account running this,
+# counts, as for every other reader of a Diagnosis (scripts/lib/diagnosis.py).
+# `passed` = how many others, newer than the one picked, were passed over.
+DIAG_PICK=$(gh issue view "$NUMBER" --repo "$GITHUB_REPO" --json comments \
   --jq 'def blank: test("^[ \t\r]*$");
         def quote: test("^ {0,3}>");
         def lead_line:
@@ -1051,8 +1056,14 @@ DIAG_BODY=$(gh issue view "$NUMBER" --repo "$GITHUB_REPO" --json comments \
             end;
         [.comments[]
          | select(.body | lead_line
-                  | test("^ {0,3}#{1,6}[^\\p{L}\\p{N}]*diagnosis"; "i"))]
-        | sort_by(.createdAt) | reverse | .[0].body // ""')
+                  | test("^ {0,3}#{1,6}[^\\p{L}\\p{N}]*diagnosis"; "i"))
+         | . + {trusted: ((.authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR")) or .viewerDidAuthor == true)}]
+        | sort_by(.createdAt) | reverse
+        | (map(.trusted) | index(true)) as $at
+        | {body: (if $at == null then "" else .[$at].body end), passed: ($at // length)}')
+DIAG_BODY=$(printf '%s\n' "$DIAG_PICK" | jq -r '.body // ""')
+DIAG_PASSED=$(printf '%s\n' "$DIAG_PICK" | jq -r '.passed // 0')
+[ "${DIAG_PASSED:-0}" = 0 ] || echo "⚠ Step 3.6: passed over $DIAG_PASSED newer comment(s) with a Diagnosis heading: the author is not OWNER, MEMBER or COLLABORATOR" >&2
 
 # Extract the ### Residue section content — between the heading and either the next ###/## or EOF
 RESIDUE_CONTENT=$(printf '%s\n' "$DIAG_BODY" \
@@ -1071,7 +1082,7 @@ if [ -z "$DIAG_BODY" ]; then
   # Say what was actually established, not a guess about why. The old wording
   # asserted "legacy issue or pre-v2.64.0", which was false whenever the real
   # cause was heading drift (#296).
-  AUDIT_REASON="no comment leads with a Diagnosis heading — nothing to read a Residue section from"
+  AUDIT_REASON="no comment by OWNER, MEMBER or COLLABORATOR leads with a Diagnosis heading — nothing to read a Residue section from"
 elif ! printf '%s' "$DIAG_BODY" | grep -q '^### Residue'; then
   AUDIT_REASON="Diagnosis has no \`### Residue\` section (pre-v2.64.0 format)"
 elif [ "$RESIDUE_CONTENT" = "(none)" ] || [ -z "$RESIDUE_CONTENT" ]; then

@@ -395,6 +395,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`idd-close` Step 3.6 reads the Residue of a Diagnosis by someone who can write (#814).** It picked the newest
+  comment with a Diagnosis heading whoever wrote it, so on a public repository anyone could hide the residue the
+  maintainer declared behind a `(none)`. Newer comments that are passed over for their author are counted in one
+  line.
 - **A failed write to the chain's spawn manifest is shown (#812).** `idd-implement` Step 5.7 ended the call of
   `manifest-append.sh` with `2>/dev/null || true`; no manifest is already exit 0, so the suffix could only hide a
   real failure. It now prints one line with the exit code and goes on. `idd-diagnose` and `idd-plan` described the

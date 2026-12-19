@@ -31,11 +31,11 @@ trap 'rm -rf "$TMP"' EXIT
 
 command -v jq >/dev/null 2>&1 || { echo "FATAL: jq is required" >&2; exit 1; }
 
-# --- the --jq program of the DIAG_BODY statement, as written -----------------
-# From the line after `DIAG_BODY=$(gh issue view` (which opens `--jq '`) to the
+# --- the --jq program of the DIAG_PICK statement, as written -----------------
+# From the line after `DIAG_PICK=$(gh issue view` (which opens `--jq '`) to the
 # line that closes it with `')`.
 awk '
-  /^DIAG_BODY=\$\(gh issue view/ { on = 1; next }
+  /^DIAG_PICK=\$\(gh issue view/ { on = 1; next }
   on {
     line = $0
     if (!started) { sub(/^[[:space:]]*--jq \047/, "", line); started = 1 }
@@ -43,7 +43,7 @@ awk '
     print line
   }
 ' "$SKILL" > "$TMP/prog.jq"
-require "the DIAG_BODY --jq program was found in Step 3.6" test -s "$TMP/prog.jq"
+require "the DIAG_PICK --jq program was found in Step 3.6" test -s "$TMP/prog.jq"
 assert_output_grep "it is the Diagnosis selector" 'diagnosis"; "i"' "$TMP/prog.jq"
 refute_output_grep "it no longer reads only line 1 of the comment" 'split("\n")[0]' "$TMP/prog.jq"
 
@@ -54,12 +54,13 @@ awk '
 ' "$SKILL" > "$TMP/residue.sh"
 require "the RESIDUE_CONTENT statement was found" test -s "$TMP/residue.sh"
 
-comment() { # createdAt body  -> one JSON object
-  jq -n --arg at "$1" --arg body "$2" '{createdAt: $at, body: $body}'
+comment() { # createdAt body [association] [viewerDidAuthor] -> one JSON object
+  jq -n --arg at "$1" --arg body "$2" --arg a "${3:-OWNER}" --argjson v "${4:-false}" '{createdAt: $at, body: $body, authorAssociation: $a, viewerDidAuthor: $v}'
 }
-select_diag() { # comment-json... -> the selected body on stdout
-  printf '%s\n' "$@" | jq -s '{comments: .}' | jq -r -f "$TMP/prog.jq"
+pick_diag() { # comment-json... -> {body, passed}
+  printf '%s\n' "$@" | jq -s '{comments: .}' | jq -f "$TMP/prog.jq"
 }
+select_diag() { pick_diag "$@" | jq -r .body; } # comment-json... -> the selected body on stdout
 residue_of() { # body -> RESIDUE_CONTENT
   DIAG_BODY="$1" bash -c "$(cat "$TMP/residue.sh")"'; printf "%s" "$RESIDUE_CONTENT"'
 }
@@ -180,7 +181,7 @@ OUT=$(select_diag "$(comment 2026-10-01T00:00:00Z "$NOT4")")
 assert_eq "D4 a --- below another heading is not taken for the note's separator" "" "$OUT"
 OUT=$(select_diag "$(comment 2026-10-01T00:00:00Z "> only a quote")" "$(comment 2026-10-02T00:00:00Z "")" "$(comment 2026-10-03T00:00:00Z $'\n\n')")
 assert_eq "D5 quote-only, empty and blank comments select nothing and do not error" "" "$OUT"
-OUT=$(printf '%s\n' '{"createdAt":"2026-10-01T00:00:00Z","body":null}' | jq -s '{comments: .}' | jq -r -f "$TMP/prog.jq" 2>&1)
+OUT=$(printf '%s\n' '{"createdAt":"2026-10-01T00:00:00Z","body":null}' | jq -s '{comments: .}' | jq -r -f "$TMP/prog.jq" 2>&1 | jq -r .body)
 assert_eq "D6 a null body selects nothing and does not error" "" "$OUT"
 
 NOT7='> see the earlier comment
@@ -211,5 +212,44 @@ text
 - one thing left'
 OUT=$(select_diag "$(comment 2026-10-01T00:00:00Z "$SEP_LATER")")
 assert_eq "E2 …and a --- further down its body does not hide the heading" "$SEP_LATER" "$OUT"
+
+echo "F. whose Diagnosis (#814)"
+# spec-example: idd-close-residue-acknowledgement / whose Diagnosis Step 3.6 reads
+FOREIGN='## Diagnosis
+
+### Residue
+(none)'
+for a in NONE CONTRIBUTOR FIRST_TIME_CONTRIBUTOR ''; do
+  OUT=$(pick_diag "$(comment 2026-10-01T00:00:00Z "$PLAIN")" "$(comment 2026-10-05T00:00:00Z "$FOREIGN" "${a:-null}")")
+  assert_eq "F1 a newer Diagnosis by '${a:-an unknown association}' is passed over" "$PLAIN|1" "$(printf '%s' "$OUT" | jq -r '.body + "|" + (.passed | tostring)')"
+done
+for a in OWNER MEMBER COLLABORATOR; do
+  OUT=$(pick_diag "$(comment 2026-10-01T00:00:00Z "$PLAIN")" "$(comment 2026-10-05T00:00:00Z "$FOREIGN" "$a")")
+  assert_eq "F2 a newer one by $a is read" "$FOREIGN|0" "$(printf '%s' "$OUT" | jq -r '.body + "|" + (.passed | tostring)')"
+done
+assert_eq "F3 the account running this reads its own" "$FOREIGN" "$(select_diag "$(comment 2026-10-05T00:00:00Z "$FOREIGN" NONE true)")"
+assert_eq "F4 an older untrusted one is not worth a line" 0 "$(pick_diag "$(comment 2026-10-01T00:00:00Z "$FOREIGN" NONE)" "$(comment 2026-10-05T00:00:00Z "$PLAIN")" | jq .passed)"
+assert_eq "F5 only an untrusted one: no Diagnosis, and it is counted" "|1" "$(pick_diag "$(comment 2026-10-01T00:00:00Z "$FOREIGN" NONE)" | jq -r '.body + "|" + (.passed | tostring)')"
+assert_eq "F6 a later comment by an outsider that is no Diagnosis is not counted" 0 "$(pick_diag "$(comment 2026-10-01T00:00:00Z "$PLAIN")" "$(comment 2026-10-05T00:00:00Z "thanks" NONE)" | jq .passed)"
+# the whole statement as written, with a stub gh
+awk '/^DIAG_PICK=/ { on = 1 } on { print } /^\[ "\$\{DIAG_PASSED/ { exit }' "$SKILL" > "$TMP/pick.sh"
+run_pick() { # shell comment-json... -> BODY on stdout, stderr in $TMP/err
+  local sh="$1"; shift; printf '%s\n' "$@" | jq -s '{comments: .}' > "$TMP/comments.json"
+  { echo 'gh() { while [ $# -gt 0 ]; do [ "$1" = --jq ] && { jq -c "$2" "$COMMENTS"; return; }; shift; done; }'; cat "$TMP/pick.sh"; echo 'printf "%s" "$DIAG_BODY"'; } > "$TMP/run.sh"
+  [ "$sh" = zsh ] && set -- -f || set --
+  COMMENTS="$TMP/comments.json" NUMBER=1 GITHUB_REPO=o/r "$sh" "$@" "$TMP/run.sh" 2> "$TMP/err"
+}
+TEX='## Diagnosis
+
+### Residue
+- $\nu$ and $a \cdot b$'
+for sh in bash zsh; do
+  command -v "$sh" >/dev/null 2>&1 || { echo "SKIP: $sh is not installed" >&2; continue; }
+  OUT=$(run_pick "$sh" "$(comment 2026-10-01T00:00:00Z "$TEX")" "$(comment 2026-10-05T00:00:00Z "$FOREIGN" NONE)")
+  assert_eq "F7 $sh: the block picks the maintainer's comment, backslashes kept" "$TEX" "$OUT"
+  assert_output_grep "F7 $sh: ...and says one was passed over" "passed over 1 newer comment(s)" "$TMP/err"
+  OUT=$(run_pick "$sh" "$(comment 2026-10-01T00:00:00Z "$TEX")")
+  assert_eq "F8 $sh: nothing passed over, nothing printed" "" "$(cat "$TMP/err")"
+done
 
 print_summary
