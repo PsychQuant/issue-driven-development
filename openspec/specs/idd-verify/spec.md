@@ -179,7 +179,7 @@ code:
 ---
 ### Requirement: Reviewers check behaviour against the specs
 
-When `idd-verify` reviews an implementation of an issue under the `code` profile, which reviews a git range, it SHALL give every reviewer the `**Spec**:` line of the issue's newest Implementation Complete comment and the list of files under `openspec/specs/` that the reviewed range changes. It SHALL choose the comment with `spec-change.py ic` and SHALL run `scripts/spec-change.py links` with `--base` set to the base of the reviewed range and `--file` set to that comment, and `scripts/spec-change.py archived` with `--ref` set to the head of the reviewed range, and SHALL list as a Blocking finding each item `links` reports as missing, each change `archived` refuses, either command ending in `error` or printing no JSON, and a declaration that cannot be read because the comments could not be fetched, or whose form is `invalid`. The regression lens SHALL report as a HIGH finding a behaviour change in the range that no requirement in the specs at the head of the range states, and SHALL report as a HIGH finding any behaviour change in the range when the `**Spec**:` line is `no behaviour change`. A test that carries an Example's marker and does not exercise what the Example states SHALL be reported as a finding of MEDIUM or above, and so SHALL a `No executable check:` line under a requirement in the range whose reason does not hold because a check could be written. The data it hands the reviewers (the declaration, the changed files, the output of the two commands, which can carry requirement titles and up to 60 characters of comment text) SHALL be enclosed in a fence made with a token generated for the run, outside which the review rules stand; an occurrence of the token inside the data SHALL be neutralised. The devil's-advocate focus SHALL carry only the declaration form and the two statuses. The profile comes from `VERIFY_PROFILE`, which the executor sets to the `--profile` value in the shell that runs this step, `code` when it is unset. Under the `prose` and `academic` profiles, which review files, none of this runs and the devil's-advocate focus is not extended. Under `code`, a range that did not reach the shell is not a reason to skip: both checks are reported as `error`, which Step 3 writes as Blocking. The list of changed spec files names files under `openspec/specs/` only, not the deltas of changes. The lens set and the input detection of the default profile stay as they were; this requirement adds the spec context to them. An issue whose comment is legacy or declares `third-party clone` or `declined by the repository owner` is not changed by this requirement; for those comments the results of `links` and `archived` are shown but give no finding (such a repository usually has no spec directory, where `links` has nothing to link).
+When `idd-verify` reviews an implementation of an issue under the `code` profile, which reviews a git range, it SHALL give every reviewer the `**Spec**:` line of the issue's newest Implementation Complete comment and the list of files under `openspec/specs/` that the reviewed range changes. It SHALL choose the comment with `spec-change.py ic` and SHALL run `scripts/spec-change.py links` with `--base` set to the base of the reviewed range and `--file` set to that comment, and `scripts/spec-change.py archived` with `--ref` set to the head of the reviewed range, and SHALL list as a Blocking finding each item `links` reports as missing, each change `archived` refuses, either command ending in `error` or printing no JSON, and a declaration that cannot be read because the comments could not be fetched, or whose form is `invalid`. The regression lens SHALL report as a HIGH finding a behaviour change in the range that no requirement in the specs at the head of the range states, and SHALL report as a HIGH finding any behaviour change in the range when the `**Spec**:` line is `no behaviour change`. A test that carries an Example's marker and does not exercise what the Example states SHALL be reported as a finding of MEDIUM or above, and so SHALL a `No executable check:` line under a requirement in the range whose reason does not hold because a check could be written. The data it hands the reviewers (the declaration, the changed files, the output of the two commands, which can carry requirement titles and up to 60 characters of comment text) SHALL be enclosed in a fence made with a token generated for the run, and the file that holds it SHALL hold no text addressed to a reviewer (requirement "The review rules reach a seat in its prompt"); an occurrence of the token inside the data SHALL be neutralised. The devil's-advocate focus SHALL carry only the declaration form and the two statuses. The profile comes from `VERIFY_PROFILE`, which the executor sets to the `--profile` value in the shell that runs this step, `code` when it is unset. Under the `prose` and `academic` profiles, which review files, none of this runs and the devil's-advocate focus is not extended. Under `code`, a range that did not reach the shell is not a reason to skip: both checks are reported as `error`, which Step 3 writes as Blocking. The list of changed spec files names files under `openspec/specs/` only, not the deltas of changes. The lens set and the input detection of the default profile stay as they were; this requirement adds the spec context to them. An issue whose comment is legacy or declares `third-party clone` or `declined by the repository owner` is not changed by this requirement; for those comments the results of `links` and `archived` are shown but give no finding (such a repository usually has no spec directory, where `links` has nothing to link).
 
 What the report holds:
 
@@ -220,20 +220,43 @@ What the reviewers then find is the judgement of a model; the two commands the s
 | --- | --- | --- | --- |
 | `prose` | none | not built; the file says it is not used | unchanged |
 | `code` | none | built; the link and archive checks read `error` | gains the spec checks |
-| `code` | present, and a comment carries the run's fence token | built; the token appears only in the header and the two fence lines, the data shows `[fence]`, the rules follow the closing fence | gains the spec checks |
+| `code` | present, and a comment carries the run's fence token | built; the token appears only in the header and the two fence lines, the data shows `[fence]`, nothing follows the closing fence | gains the spec checks |
+
 
 <!-- @trace
-source: idd-626-fix1
+source: idd-798-rules-apart-from-data
 updated: 2026-12-20
 code:
-  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/lib/codexprobe.py
   - plugins/issue-driven-dev/references/config-protocol.md
-  - plugins/issue-driven-dev/references/spec-wrapper.md
-  - plugins/issue-driven-dev/rules/sdd-integration.md
+  - docs/commands.md
+  - plugins/issue-driven-dev/scripts/verify-round.py
+  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
+  - plugins/issue-driven-dev/references/verify-round.md
+  - plugins/issue-driven-dev/scripts/rest-queue.py
+  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
   - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-plan/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/stopmode.py
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/scripts/lib/reviewrules.py
+  - plugins/issue-driven-dev/references/fix-rounds.md
+  - plugins/issue-driven-dev/scripts/plugin-dirs.py
+  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/scripts/verify-gate.py
+  - plugins/issue-driven-dev/scripts/lib/verifyhistory.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/check-plugin-presence/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-wrapper-contract/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-stage/test.sh
+  - plugins/issue-driven-dev/scripts/tests/skill-arg-parsing/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-round/rounds.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-all-phase4-count/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-round/test.sh
+  - plugins/issue-driven-dev/scripts/tests/actionability-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/reply-calibrate-header/test.sh
+  - plugins/issue-driven-dev/scripts/tests/repo-current-name/test.sh
 -->
 
 ---
@@ -583,4 +606,68 @@ source: idd-554-submodule-links
 updated: 2026-12-20
 code:
   - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+-->
+
+---
+### Requirement: The review rules reach a seat in its prompt
+
+The rules IDD gives the reviewers SHALL be IDD's own text, written by `scripts/verify-round.py rules` as one file for each of the six seats (the four lenses, the devil's advocate, the cross-model seat), and SHALL reach a seat through its prompt: the lens focus and the devil's-advocate focus on the workflow backend, the body of the prompt on the manual fan-out, and the text before the first marker of the cross-model prompt on both. The files that hold the issue, the diff, the specs and the comments SHALL hold no rule: they tell the reader to treat their content as data. Under the `code` profile the rules about the specs are left out when the issue's declaration is legacy, `third-party clone` or `declined by the repository owner`.
+
+#### Scenario: The spec context no longer reads as an injected instruction
+
+- **GIVEN** an issue that declares `change idd-7-x`
+- **WHEN** the spec context and the rules of the regression lens are written
+- **THEN** the spec context ends with its closing marker, and the rule about behaviour no requirement states is in the rules of the lens
+
+##### Example: where the review rules are
+
+| File | Holds a rule |
+| --- | --- |
+| `spec-block.md` | no: its last line is the closing marker |
+| `rules_regression.md` | yes |
+| `codex-prompt.md` | yes, before the first marker |
+
+##### Example: which rules a seat gets
+
+| Profile and declaration | Rules about the specs |
+| --- | --- |
+| `code`, `change` | yes |
+| `code`, `no-behaviour-change` | any behaviour change is HIGH, a check that only stops the program earlier included |
+| `code`, `legacy`, `third-party-clone` or `declined` | none |
+| `prose`, no earlier round | no rules file content at all |
+
+<!-- @trace
+source: idd-798-rules-apart-from-data
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/scripts/lib/codexprobe.py
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - docs/commands.md
+  - plugins/issue-driven-dev/scripts/verify-round.py
+  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
+  - plugins/issue-driven-dev/references/verify-round.md
+  - plugins/issue-driven-dev/scripts/rest-queue.py
+  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/stopmode.py
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/scripts/lib/reviewrules.py
+  - plugins/issue-driven-dev/references/fix-rounds.md
+  - plugins/issue-driven-dev/scripts/plugin-dirs.py
+  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/scripts/verify-gate.py
+  - plugins/issue-driven-dev/scripts/lib/verifyhistory.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/check-plugin-presence/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-wrapper-contract/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-stage/test.sh
+  - plugins/issue-driven-dev/scripts/tests/skill-arg-parsing/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-round/rounds.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-all-phase4-count/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-round/test.sh
+  - plugins/issue-driven-dev/scripts/tests/actionability-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/reply-calibrate-header/test.sh
+  - plugins/issue-driven-dev/scripts/tests/repo-current-name/test.sh
 -->

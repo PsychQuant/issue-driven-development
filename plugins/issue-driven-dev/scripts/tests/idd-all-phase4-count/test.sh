@@ -82,4 +82,77 @@ assert_eq "gate replaced → stop_replaced" "ABORT" "$(run replaced-gate)"
 assert_eq "next replaced → stop_replaced" "ABORT" "$(run replaced-next)"
 refute_grep "a replaced run does not go through abort_with_message (its cleanup is the other run's)" "abort_with_message" "$(sed -n '/# >>> phase4-replaced/,/# <<< phase4-replaced/p' "$SKILL")"
 
+echo "── rounds that go round in circles: one fix that writes the spec first, then a stop (#782)"
+. "$PLUGIN/scripts/lib/git-fixture-helpers.sh"
+git_fixture_setup
+CS="$PLUGIN/scripts/close-stage.py"; C="$(git_fixture_mktemp)" || exit 1; git_fixture_init "$C"; git -C "$C" commit -q --allow-empty -m x
+mkdir -p "$C/.claude/.idd/state"; ST="$C/.claude/.idd/state/idd-all-run-7.json"
+state() { # stop mode, interaction, earlier fix answers (JSON), then one `blocking loop` per round
+  python3 - "$ST" "$@" <<'PY'
+import json, sys
+path, mode, inter, fixes, *rounds = sys.argv[1:]
+rs = []
+for k, r in enumerate(rounds, 1):
+    n, _, loop = r.partition(" ")
+    rs.append({"round": k, "sha": f"{k:040x}", "report_id": k, "status": "not_clean", "blocking": int(n), "in_scope": 0, "low_in_scope": 0,
+               "high_in_scope": 0, "rejected": 0, "coverage_complete": True, "reviewers_complete": True, "loop": loop})
+last = rs[-1]
+json.dump({"repo": "o/r", "issue": 7, "verify_stop": None if mode == "none" else mode, "interaction": inter, "review": False, "in_chain": False,
+           "created_at": "2026-01-01T00:00:00Z", "run_id": "0123456789abcdef", "rounds": rs, "fix_answers": json.loads(fixes),
+           "attempts": [{"sha": r["sha"], "report_id": r["report_id"]} for r in rs],
+           "last_gate": {k: last[k] for k in ("sha", "report_id", "status", "coverage_complete", "reviewers_complete", "rejected")}}, open(path, "w"))
+PY
+}
+next() { python3 "$CS" next --cwd "$C" --repo o/r --issue 7 | jq -r '"\(.decision) merge=\(.merge) spec_first=\(.spec_first // false)"'; }
+DONE='[{"sha":"x","report_id":1,"spec_first":true}]'
+# spec-example: idd-pr-hitl-modes / next when the rounds go round in circles
+state exhaustive-all unattended '[]' "2 " "2 " "2 quoting in ./a.sh"; assert_eq "a loop: the next fix writes the spec first" "fix merge=false spec_first=true" "$(next)"
+assert_eq "… which is recorded with the answer" "true" "$(jq -r '.fix_answers[-1].spec_first' "$ST")"
+state exhaustive-all unattended "$DONE" "2 " "2 " "2 " "2 quoting in ./a.sh"; assert_eq "still a loop after such a fix: stop" "stop merge=false spec_first=false" "$(next)"
+state exhaustive-all unattended "$DONE" "2 " "2 " "2 " "2 "; assert_eq "no loop after such a fix: an ordinary fix" "fix merge=false spec_first=false" "$(next)"
+state exhaustive-all unattended '[]' "2 " "2 " "2 "; assert_eq "no loop: an ordinary fix" "fix merge=false spec_first=false" "$(next)"
+state none unattended '[]' "1 quoting in ./a.sh"; assert_eq "no stop mode, round 1 of a new run on an issue that goes round" "fix merge=false spec_first=true" "$(next)"
+state none unattended '[]' "1 " "1 quoting in ./a.sh"; assert_eq "no stop mode at its limit: the limit stops it" "stop merge=false spec_first=false" "$(next)"
+state exhaustive-blocking unattended '[]' "1 " "0 quoting in ./a.sh"; assert_eq "a stop that merges stays one: the line decides no merge" "stop merge=true spec_first=false" "$(next)"
+
+echo "── the clean-up after a stop removes this run's record only (#634)"
+# spec-example: idd-pr-hitl-modes / who may remove the run state
+state none attended '[]' "1 "
+python3 "$CS" reset --cwd "$C" --issue 7 --run-id fedcba9876543210 2>/dev/null; assert_exit "the record of another run: exit 4" 4 $?
+assert_true "… and it stays" "[ -f '$ST' ]"
+python3 "$CS" reset --cwd "$C" --issue 7 --run-id 0123456789abcdef; assert_exit "the record of this run" 0 $?
+assert_true "… is gone" "[ ! -e '$ST' ]"
+python3 "$CS" reset --cwd "$C" --issue 7 --run-id 0123456789abcdef; assert_exit "nothing to remove: exit 0" 0 $?
+
+echo "── the cross-model seat (#629): who passes the flag, and what a stopped verify does"
+awk '/# >>> verify-accept/{f=1;next} /# <<< verify-accept/{f=0} f' "$SKILL" > "$C/accept.sh"
+accept() { INTERACTION="$1" ACCEPT_NO_XM="$2" VERIFY_ARGS="#7 --cwd /x" "${@:3}" -c '. "$1"; printf "%s" "$VERIFY_ARGS"' _ "$C/accept.sh"; }
+for sh in "bash" "zsh -f"; do
+  command -v ${sh% *} > /dev/null || continue
+  # spec-example: idd-pr-hitl-modes / a run whose Codex quota is used up
+  # shellcheck disable=SC2086
+  assert_eq "$sh: an unattended run goes on without the seat" "--accept-no-cross-model #7 --cwd /x" "$(accept unattended "" $sh)"
+  # shellcheck disable=SC2086
+  assert_eq "$sh: an attended run is asked" "#7 --cwd /x" "$(accept attended "" $sh)"
+  # shellcheck disable=SC2086
+  assert_eq "$sh: … unless the person gave the flag" "--accept-no-cross-model #7 --cwd /x" "$(accept attended 1 $sh)"
+done
+stopped() { python3 - "$SKILL" "$1" <<'PY'
+import re, sys, textwrap
+m = re.search(r"^[ \t]*# >>> phase4-probe-stop\n(.*?)^[ \t]*# <<< phase4-probe-stop\n", open(sys.argv[1], encoding="utf-8").read(), re.S | re.M)
+class Stopped(Exception): pass
+def stop_unverified(line): raise Stopped(line)
+try:
+    exec(textwrap.dedent(m.group(1)), {"verify_last_line": lambda: sys.argv[2], "stop_unverified": stop_unverified}); print("goes on")
+except Stopped as exc:
+    print("stopped")
+PY
+}
+assert_eq "verify ended at the probe: no gate, no fix" "stopped" "$(stopped "Verify stopped: cross-model probe — the quota is used up")"
+assert_eq "verify posted its report: the loop goes on" "goes on" "$(stopped "→ idd-update #7")"
+LOOP="$(sed -n '/^### Phase 4: Verify Loop/,/^\*\*輪數由/p' "$SKILL")"
+# spec-example: idd-pr-hitl-modes / what becomes of a run at its limit
+refute_grep "Blocking findings at the limit no longer end the run without a pull request" 'abort_with_message(f"verify still has' "$LOOP"
+assert_grep "… a security vulnerability still does" "a Blocking finding is a security vulnerability" "$LOOP"
+
 print_summary

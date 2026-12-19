@@ -66,7 +66,7 @@ Subcommands
         it writes the unattended marker of a run.
   gate and next take --rest-token K as well: for an issue of a rest run they write the round record and the
         fix answer only with the token of that run (without it gate is unparseable and next answers stop).
-  reset --cwd C --issue N [--rest-token K] [--finish yes]
+  reset --cwd C --issue N [--rest-token K] [--finish yes]   (--run-id R: only the record of that run, else exit 4)
         Abort duty: remove this issue's run-state and result files. (init does the
         same for the run it records.) With --finish yes it also removes the gate's answer
         file (#603, through invalidate_gate_answer) and clears the unattended marker
@@ -989,7 +989,7 @@ def cmd_place(argv):
 
 
 def cmd_reset(argv):
-    a = parse(argv, {"--cwd": "value", "--issue": "value", "--rest-token": "value", "--finish": "value"})
+    a = parse(argv, {"--run-id": "value", "--cwd": "value", "--issue": "value", "--rest-token": "value", "--finish": "value"})
     if a is None or not a.get("--cwd") or not os.path.isdir(a["--cwd"]) or not re.match(r"^[0-9]+$", a.get("--issue", "")) \
             or a.get("--finish", "yes") != "yes":
         return usage("reset needs --cwd <dir> --issue <digits> [--rest-token K] [--finish yes]")
@@ -1001,6 +1001,11 @@ def cmd_reset(argv):
             why = displaced_in(cwd, n, a.get("--rest-token"))
             if why:   # the run of the issue belongs to the session that holds the rest run: nothing is removed
                 print(f"close-stage: {why} — nothing is removed; end this invocation: no record, no stop, no report", file=sys.stderr)
+                return 4
+            mine = a.get("--run-id")   # #634: a run that stops removes its own record only
+            if mine and os.path.lexists(state_path(a["--cwd"], a["--issue"])) and run_identity(cwd, n)["run_id"] != mine:
+                print(f"close-stage: the run state of #{n} is of another /idd-all (this run was {mine}) — nothing is removed",
+                      file=sys.stderr)
                 return 4
             paths = [p for p in (state_path(a["--cwd"], a["--issue"]), result_path(a["--cwd"], a["--issue"]))
                      if os.path.lexists(p)]
@@ -1425,6 +1430,7 @@ def _record_round_locked(cwd, repo, n, result, sha, since, run_id):
                        "blocking": result.get("blocking") if judged else None,
                        "in_scope": result.get("in_scope") if judged else None,
                        "low_in_scope": result.get("low_in_scope") if judged else None,
+                       "loop": result.get("loop") if judged else None,   # #782: what next reads to ask for the spec first
                        "high_in_scope": result.get("high_in_scope") if judged else None,
                        "rejected": result.get("rejected") if judged else None,
                        # #607: next counts an incomplete coverage line and a degraded verify as merge_gate does
@@ -1468,7 +1474,8 @@ def cmd_next(argv):
                         now_st = read_state(a["--cwd"], a["--repo"], a["--issue"])
                         if (now_st.get("run_id"), now_st.get("created_at")) != (st.get("run_id"), st.get("created_at")):
                             raise Replaced("the run state was replaced while next was deciding")
-                        now_st["fix_answers"] = list(now_st.get("fix_answers") or []) + [fix_key(st)]
+                        now_st["fix_answers"] = list(now_st.get("fix_answers") or []) + [
+                            dict(fix_key(st), **({"spec_first": True} if answer.get("spec_first") else {}))]   # #782
                         write_state(a["--cwd"], a["--issue"], now_st)
             except Exception as exc:
                 answer = dict(answer, decision="stop", merge=False, decided=False,

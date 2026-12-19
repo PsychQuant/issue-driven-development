@@ -155,7 +155,7 @@ UNATTENDED_REL = ".claude/.idd/state/unattended.json"   # lib/unattended-state.s
 HELPER_PREFIX = "rest-queue: "   # what main() puts before a reason line
 PAGE = 50
 REASON_MAX = 300
-FLAGS = ("--pr", "--no-pr", "--review", "--in-chain", "--keep-branch")   # the flags without a value
+FLAGS = ("--pr", "--no-pr", "--review", "--in-chain", "--keep-branch", "--accept-no-cross-model")   # the flags without a value
 VALUED = ("--cwd", "--stop")   # the flags with a value: `--flag value` or `--flag=value`; the value is never a positional argument
 TRACKER_LABELS = {"north-star", "epic"}
 PARKING_LABEL = "parking-lot"

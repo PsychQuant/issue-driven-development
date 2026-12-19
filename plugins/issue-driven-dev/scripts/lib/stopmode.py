@@ -32,11 +32,15 @@ line counts as complete only when the round and that latest read both say so (`l
 carries the two values; one written before this change does not, and then the line counts
 as incomplete). A run without a stop mode keeps its counts: the gap is added only in the table.
 
-Two rules hold in every run (verify round 1 of #595):
+Three rules hold in every run (verify round 1 of #595):
 - a gate result that `next` already answered with fix (same commit, same report or no
   report) is answered stop without a merge: a new round brings a new commit or a new
   report, so the loop always ends, and a round whose result was not recorded never
   reuses the previous answer;
+- a round whose report says the rounds go round in circles (`loop`, the `Convergence:` line of the report, #782) is
+  fixed once more and in another way: the fix answer carries `spec_first`, the defect class is written as a requirement
+  with a check before the code is changed. When the run had such a pass and a later round still says so, the answer is
+  stop without a merge. It changes nothing about a stop, and never turns one into a fix;
 - a stop-mode stop does not merge while the round leaves an In-scope fix finding of
   severity CRITICAL, HIGH, P0 or P1 (`high_in_scope`; the close stage checks it too).
 """
@@ -136,9 +140,22 @@ def answered_fix(st, key=None):
                for f in st.get("fix_answers") or [])
 
 
+def spec_first(st, ans):
+    """A fix answer for a round whose report says the rounds go round in circles (#782)."""
+    rounds, key = st.get("rounds") or [], fix_key(st)
+    loop = rounds[-1].get("loop") if rounds else None
+    if ans["decision"] != "fix" or not loop or rounds[-1].get("report_id") != key["report_id"]:
+        return ans
+    if any(isinstance(f, dict) and f.get("spec_first") and f.get("report_id") != key["report_id"] for f in st.get("fix_answers") or []):
+        return dict(ans, decision="stop", merge=False, reason=f"the rounds still go round in circles ({loop}) after the fix "
+                    "that wrote the defect class as a requirement; a person decides how to go on")
+    return dict(ans, spec_first=True, reason=f"{ans['reason']}; the rounds go round in circles ({loop}): write the defect "
+                "class as a requirement with a check first")
+
+
 def decide(st):
-    """The answer for the newest recorded round, after the two rules that hold in every run (module docstring)."""
-    ans = _decide(st)
+    """The answer for the newest recorded round, after the rules that hold in every run (module docstring)."""
+    ans = spec_first(st, _decide(st))
     # Whatever this result reads as now (verify r2 #3: an unreadable report that later reads clean), a result that
     # was answered fix is not answered again: stop, no merge.
     if answered_fix(st) and (ans["decision"] == "fix" or ans["merge"]):

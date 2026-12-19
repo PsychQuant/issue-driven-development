@@ -460,6 +460,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The review rules reach the reviewers in their prompt, not inside the data (#798).** They followed the fenced spec
+  data in `spec-block.md`, so every seat reported them as instructions hidden in the evidence. `verify-round.py rules`
+  now writes one rules file for each seat, and the data files hold data only. Change `idd-798-rules-apart-from-data`.
 - **A meeting in `/idd-all-chain` is no longer a verify FAIL (#384).** A meeting stops at `diagnosed` on purpose; the
   chain read that as a failure and dropped every issue queued under the same root. `scripts/run-route.sh` says what
   a run did, from its commits first and the trusted Diagnosis second; a meeting is listed with its next step, the

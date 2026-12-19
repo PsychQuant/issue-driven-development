@@ -117,7 +117,7 @@ for x in "$REF" "$ALL"; do
   assert_grep "… and the table says what to do" '`declined`' "$(cat "$x")"
 done
 assert_grep "idd-verify knows the form" "legacy|declined|invalid" "$(cat "$VERIFY")"
-assert_grep "… skips the review rules for it" "third-party-clone or declined" "$(cat "$VERIFY")"
+assert_grep "… skips the review rules for it" 'NO_SPEC_RULES = ("third-party-clone", "legacy", "declined")' "$(cat "$PLUGIN/scripts/lib/reviewrules.py")"
 assert_grep "… and adds no Blocking row for it" '`declined`' "$(grep -F '**規格對照（#480，code profile）**' "$VERIFY")"
 assert_grep "the configuration reference describes the field" '### `spec` field (#626)' "$(cat "$PLUGIN/references/config-protocol.md")"
 
