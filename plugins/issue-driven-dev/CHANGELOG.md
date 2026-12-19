@@ -14,8 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   out on the self-review alone. In a local session the wrapper now looks for both in every title and body: at
   `enforce` (a repository the user cannot write to) a finding refuses the call (exit 10) and is named; at `warn`
   and `light` the text is sent and one warning names it. Not counted, a closed list: `…@users.noreply.github.com`,
-  `noreply@github.com`, the reserved documentation domains (`example.com`, `.test`, …) and the `git@host:` of an
-  scp-style remote. New flag `--email-attested <a,b>` names what a person confirmed may be posted; the wrapper
+  `noreply@github.com`, the reserved documentation domains (`example.com`, `.test`, …) and `git@host:` when its path
+  follows the colon at once (an scp-style remote). New flag `--email-attested <a,b>` names what a person confirmed may be posted; the wrapper
   consumes it. A cloud session keeps its own privacy line (exit 16, `--shown`) and this check does not run there.
   UUIDs and names are not detected. The issue left the design open (refuse or warn, allow-list or not); what
   shipped is the reading both of its candidates share, and the maintainer can still change it.

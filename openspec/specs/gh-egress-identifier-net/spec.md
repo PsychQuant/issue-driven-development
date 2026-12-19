@@ -14,7 +14,7 @@ An email address is a local part, an at sign and a host whose last label is two 
 
 1. an address at `users.noreply.github.com`, and `noreply@github.com`
 2. an address at `example.com`, `example.org`, `example.net` or one of their subdomains, or at a host whose top-level name is `example`, `test`, `invalid` or `localhost`
-3. `git@<host>` directly followed by a colon (an scp-style remote)
+3. `git@<host>` directly followed by a colon and, with nothing between, the first character of a path: an ASCII letter or digit, `_`, `~`, `/`, `.`, or the `$`, `<` or `{` that starts a placeholder (an scp-style remote). A colon before white space, at the end of the text, or before any other character does not make a remote
 
 `--email-attested <a,b>` SHALL name findings a person confirmed may be posted; they are compared without regard to letter case and are not findings. The flag SHALL be consumed by the wrapper and SHALL NOT reach gh; the flag where a body, title or body-file value is expected, and the flag without a value, SHALL exit 14. When the check itself cannot run the wrapper SHALL refuse with exit 12. In a cloud session this check SHALL NOT run: the cloud privacy line of capability `cloud-session-runtime` decides there.
 
@@ -42,6 +42,8 @@ An email address is a local part, an at sign and a host whose last label is two 
 | local | enforce | a `users.noreply.github.com` address; `noreply@github.com`; `git@github.com:o/r.git`; `git@` another host followed by a colon; addresses at `example.com`, a subdomain of `example.org`, `.test`, `.invalid` | — | sent |
 | local | enforce | `react@18.2.0`, `actions/checkout@v4.1.0`, `user@host` | — | sent |
 | local | enforce | `git@` a host with no colon after it | — | exit 10 |
+| local | enforce | `git@` a host, then `: escalation`, a colon at the end of a line or of the text, `:)`, or a full-width comma after the colon | — | exit 10 |
+| local | enforce | `git@` a host, then `:/srv/repo.git`, `:~team/repo.git` or `:<owner>/<repo>.git` | — | sent |
 | local | enforce | one address | that address | sent; the flag does not reach gh |
 | local | enforce | two addresses | one of them, in another letter case | exit 10; only the other one is named |
 | local | enforce | the flag where the body value is expected; the flag without a value | — | exit 14 |
@@ -49,12 +51,25 @@ An email address is a local part, an at sign and a host whose last label is two 
 | cloud, attended | enforce | the same, with `--shown` of exactly that text | — | sent, as before |
 
 <!-- @trace
-source: idd-355-identifier-net
+source: idd-355-scp-remote-needs-path
 updated: 2026-12-19
 code:
+  - plugins/issue-driven-dev/scripts/egress-callsites.py
+  - plugins/issue-driven-dev/references/followup-ledger.md
   - plugins/issue-driven-dev/rules/privacy-scrubbing.md
+  - plugins/issue-driven-dev/rules/process-attachments.md
+  - plugins/issue-driven-dev/scripts/followup-ledger.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
+  - plugins/issue-driven-dev/scripts/process-attachments.sh
+  - plugins/issue-driven-dev/scripts/attach-upload.py
   - plugins/issue-driven-dev/scripts/lib/egress_body.py
-  - plugins/issue-driven-dev/scripts/gh-egress.sh
+  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
 tests:
+  - plugins/issue-driven-dev/scripts/tests/followup-ledger/test.sh
+  - plugins/issue-driven-dev/scripts/tests/gh-egress-rollout/test.sh
+  - plugins/issue-driven-dev/scripts/tests/process-attachments/test.sh
+  - plugins/issue-driven-dev/scripts/tests/attach-upload/test.sh
   - plugins/issue-driven-dev/scripts/tests/gh-egress/test.sh
 -->

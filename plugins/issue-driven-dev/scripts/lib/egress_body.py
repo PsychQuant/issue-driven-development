@@ -10,7 +10,8 @@
                      argument names (comma-separated, case ignored). Exit 0 when there are none, 1 when there are.
                      Not counted, a closed list: `…@users.noreply.github.com` and `noreply@github.com`; the reserved
                      documentation names (example.com, example.org, example.net and their subdomains; the top-level
-                     names example, test, invalid, localhost); `git@host:` at the start of an scp-style remote
+                     names example, test, invalid, localhost); `git@host:` with a path right after the colon
+                     (an scp-style remote; `git@host: text` is an address)
 """
 import os
 import re
@@ -52,6 +53,7 @@ def visible(text):
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 MESSAGE_ID = re.compile(r"(?im)^[ \t>]*message-id[ \t]*:[ \t]*<?([^>\s]+)>?")
 RESERVED_HOSTS = ("example.com", "example.org", "example.net")
+SCP_PATH = re.compile(r":[A-Za-z0-9_~/.$<{]")   # `<`, `$`, `{`: a placeholder for the owner
 RESERVED_TLDS = ("example", "test", "invalid", "localhost")
 
 
@@ -64,7 +66,7 @@ def names_nobody(address, after):
         return True
     if host.rsplit(".", 1)[-1] in RESERVED_TLDS:
         return True
-    return local == "git" and after == ":"   # git@host:owner/repo.git
+    return local == "git" and SCP_PATH.match(after) is not None   # git@host:owner/repo.git
 
 
 def identifiers(text, attested):
@@ -81,7 +83,7 @@ def identifiers(text, attested):
         add("Message-ID", m.group(1))
     for m in EMAIL.finditer(text):
         address = m.group(0)
-        if address.lower() in in_header or names_nobody(address, text[m.end():m.end() + 1]):
+        if address.lower() in in_header or names_nobody(address, text[m.end():m.end() + 2]):
             continue
         add("email address", address)
     return found

@@ -126,7 +126,7 @@ things and **only** these:
 3. **An email address or a `Message-ID:` header (#355), in a local session.**
    Shape matching, with a closed list of addresses that name nobody
    (`…@users.noreply.github.com`, `noreply@github.com`, the reserved
-   documentation domains, the `git@host:` of an scp-style remote). This item
+   documentation domains, `git@host:` with the path right after the colon, an scp-style remote). This item
    is **level-dependent**: at ENFORCE it refuses (exit 10); at WARN and LIGHT
    the text is sent and the wrapper prints one warning. After the user confirmed
    at ENFORCE that an address may be posted (block-with-diff above), pass it

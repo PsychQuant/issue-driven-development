@@ -1026,6 +1026,15 @@ user${A}host
 ROWS
 idn comment 5 --repo o/r --body "git${A}corp-mail.io is a mailbox, not a remote" "${ATTE[@]}"
 assert_exit "enforce: 'git' at a host with no colon after it is an address" 10 "$RC"
+# a colon that ends a word is not a remote: the scp form has its path right after the colon
+for rest in ": escalation" ":" $':\nnext line' $':\tx' ":)" ":，請聯絡"; do
+  idn comment 5 --repo o/r --body "Contact git${A}corp-mail.io${rest}" "${ATTE[@]}"
+  assert_exit "enforce: 'git' at a host, then $(printf '%q' "$rest"): refused" 10 "$RC"
+done
+for rest in ":/srv/repo.git" ":~team/repo.git" ":<owner>/<repo>.git"; do
+  idn comment 5 --repo o/r --body "clone git${A}corp-mail.io${rest}" "${ATTE[@]}"
+  assert_exit "enforce: 'git' at a host, then $rest: a remote, sent" 0 "$RC"
+done
 # a confirmed address
 idn comment 5 --repo o/r --body "report to security${A}corp-mail.io" --email-attested "security${A}corp-mail.io" "${ATTE[@]}"
 assert_exit "enforce: an address named by --email-attested is sent" 0 "$RC"
