@@ -2591,7 +2591,7 @@ assert_eq "delete-branch: both at the head: default_updated" "true" "$(bc defaul
 assert_eq "delete-branch: both at the head: now_on" "main" "$(bc now_on)"
 assert_eq "delete-branch: both at the head: branch, commit and PR are recorded" "idd/7-x $HEAD_SHA 9" "$(bc branch) $(bc sha) $(bc pr)"
 assert_eq "delete-branch: both at the head: the branch's config section is gone" "" "$(git -C "$C" config --get-regexp '^branch\.idd/7-x\.' 2>/dev/null)"
-refute_grep "delete-branch: both at the head: no force or lease option reached git" "--force" "$(cat "$S/git.log")"
+assert_eq "delete-branch: both at the head: the one force option is the lease on the verified commit (#650)" "--force-with-lease=refs/heads/idd/7-x:$HEAD_SHA" "$(grep -oE -- '--force[^ ]*' "$S/git.log" | sort -u)"
 assert_eq "delete-branch: both at the head: no reason for a deleted branch" "<missing> <missing>" "$(bc remote_reason) $(bc local_reason)"
 assert_eq "delete-branch: both at the head: the result record carries the run's run_id" "$(field run_id < "$C/.claude/.idd/state/idd-all-run-$N.json")" "$(field run_id < "$RESULT")"
 
@@ -2860,6 +2860,41 @@ db_expect "delete-branch: the name becomes a symbolic ref after the checks" dele
 assert_eq "delete-branch: the name becomes a symbolic ref after the checks: keep still exists at the head" "$HEAD_SHA" "$(local_tip keep)"
 assert_eq "delete-branch: the name becomes a symbolic ref after the checks: the name is gone" none "$(local_tip idd/7-x)"
 
+# spec-example: idd-pr-hitl-modes / delete-branch when something else is going on
+merged_run db-lease   # #650: a commit pushed after the tip was read and before the deletion
+printf 'git clone -q "%s/o/r.git" "%s/late" 2>/dev/null && git -C "%s/late" checkout -q idd/7-x && git -C "%s/late" commit -q --allow-empty -m late && git -C "%s/late" push -q origin idd/7-x 2>/dev/null\n' "$S" "$S" "$S" "$S" "$S" > "$S/before-push.sh"
+delete_branch; db_expect "a push between the last look and the deletion (#650)" kept deleted main
+assert_eq "… the late commit is still on the remote" "late" "$(git -C "$S/o/r.git" log -1 --format=%s idd/7-x)"
+assert_grep "… the deletion named the commit it may delete" "--force-with-lease=refs/heads/idd/7-x:$HEAD_SHA" "$(cat "$S/git.log")"
+merged_run db-no-force; delete_branch; assert_eq "no plain --force is ever given to git" 0 "$(grep -cE -- '--force( |$)' "$S/git.log")"
+on_delete() { # text — a workflow file on the remote's main (#651)
+  git clone -q "$S/o/r.git" "$S/wf" 2>/dev/null; mkdir -p "$S/wf/.github/workflows"; printf '%s\n' "$1" > "$S/wf/.github/workflows/w.yml"
+  git -C "$S/wf" add .github; git -C "$S/wf" commit -q -m wf; git -C "$S/wf" push -q origin main 2>/dev/null
+}
+merged_run db-on-delete; on_delete $'on:\n  delete:\njobs: {}'; delete_branch; db_expect "a workflow that runs on delete (#651)" kept deleted main
+assert_grep "… the reason names it" ".github/workflows/w.yml runs when a branch is deleted" "$(bc remote_reason)"
+merged_run db-on-delete-list; on_delete 'on: [push, delete]'; delete_branch; db_expect "a list of events with delete" kept deleted main
+merged_run db-on-unreadable; on_delete 'on: {delete: {}}'; delete_branch; db_expect "a workflow whose events cannot be read" kept deleted main
+assert_grep "… the reason says so" "cannot be read" "$(bc remote_reason)"
+merged_run db-on-push; on_delete 'on: push'; delete_branch; db_expect "a workflow that does not run on delete" deleted deleted main
+# #652: another worktree stopped in the middle of a rebase of the run's branch shows a detached HEAD
+merged_run db-rebase; git -C "$C" checkout -q main; echo other > "$C/f.txt"; git -C "$C" commit -q -am "local (#7)"; git -C "$C" worktree add -q "$S/wt" idd/7-x 2>/dev/null
+git -C "$S/wt" rebase main >/dev/null 2>&1; assert_eq "setup: the worktree is in the middle of a rebase, on no branch" "" "$(git -C "$S/wt" branch --show-current)"
+delete_branch; db_expect "another worktree is rebasing the branch (#652)" deleted kept
+assert_grep "… the reason says so" "being rebased" "$(bc local_reason)"
+merged_run db-revparse; printf '#!/bin/sh\ncase " $* " in *" for-each-ref "*|*" rev-parse -q --verify refs/heads/idd/7-x"*) exit 128 ;; esac\nexec git "$@"\n' > "$S/broken.src"; install -m 755 "$S/broken.src" "$S/broken"
+DB=$(IDD_GIT="$S/broken" IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" delete-branch --cwd "$C" --repo $REPO --issue $N 2>/dev/null); DB_RC=$?
+db_expect "git cannot read the local branch: kept, not absent (#652)" deleted kept
+assert_grep "… the reason says so" "could not read the local branch" "$(bc local_reason)"
+merged_run db-config-left; printf '#!/bin/sh\ncase " $* " in *" --remove-section "*) echo "could not lock config file" >&2; exit 255 ;; esac\nexec git "$@"\n' > "$S/broken.src"; install -m 755 "$S/broken.src" "$S/broken"
+git -C "$C" config branch.idd/7-x.remote origin
+DB=$(IDD_GIT="$S/broken" IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" delete-branch --cwd "$C" --repo $REPO --issue $N 2>/dev/null); DB_RC=$?
+db_expect "the branch's config section stays (#652)" deleted deleted main
+assert_grep "… and the record says so" "could not lock config file" "$(bc config_section)"
+merged_run db-config-clean; delete_branch; assert_eq "a config section that went: no word about it" "<missing>" "$(bc config_section)"
+merged_run db-refspec; land_squash; git -C "$C" config remote.origin.fetch "+refs/heads/idd/*:refs/remotes/origin/idd/*"; delete_branch
+db_expect "the refspec leaves the default branch out (#652)" deleted deleted main
+assert_eq "… the default branch holds the squash all the same" "$(git -C "$S/o/r.git" rev-parse main) true" "$(git -C "$C" rev-parse main) $(bc default_updated)"
 # spec-example: idd-pr-hitl-modes / delete-branch with nothing to act on
 for row in deep no-result stopped pushed no-state no-field odd-field default-branch odd-name odd-default lock-default lock-branch other-issue direct-path no-pr no-sha no-run-id other-run-id keep; do
   WANT=skipped; WANT_RC=3

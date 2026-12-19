@@ -1006,9 +1006,21 @@ When `idd-all` merges, pushes, or closes, its Phase 6 report SHALL start with `D
 | open or change a pull request for which `pr-check` prints `ask` | asks first | a notification cannot be recalled |
 | open a pull request in a repository other than the one `origin` names | asks first; `idd-all` has no step that does it | the other party has already seen it |
 | any egress whose text did not pass the privacy self-review | asks first | published text cannot be recalled |
-| delete any other branch (its pull request is open or was closed without a merge, its tip is not the pull request's head commit, another open pull request uses it, or it is not the run's branch), or push with `--force` | asks first | the commits on it can be nowhere else, and a pull request that GitHub closed or moved to another base stays that way |
+| delete any other branch (its pull request is open or was closed without a merge, its tip is not the pull request's head commit, another open pull request uses it, or it is not the run's branch), or push with `--force` (one use of `--force-with-lease` is not on this row: its value is the verified head commit and the action is the deletion of the run's merged branch, which the lease makes stricter) | asks first | the commits on it can be nowhere else, and a pull request that GitHub closed or moved to another base stays that way |
 | publish: `gh release`, a marketplace sync, a tag other than the baseline tag | asks first | it has reached users |
 | merge and close in a run that carries `--review` | a person does it | the flag means a person looks first |
+
+
+<!-- @trace
+source: idd-650-delete-with-lease
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+-->
 
 ---
 ### Requirement: A configured stop mode decides when the fix loop stops and whether the run merges
@@ -1366,9 +1378,9 @@ A run deletes its merged branch unless it was told to keep it. `idd-all` SHALL t
 
 Otherwise it SHALL read again the pull request the result record names, and SHALL keep both branches, giving the reason, unless the pull request is `MERGED`, is not from a fork, its head branch is the branch of the run-state record, and its head commit is the verified commit of the result record. A pull request that cannot be read counts as not passing. It SHALL keep both branches as well, and fetch nothing, when a fetch URL or a push URL of the clone's `origin` is not `github.com/<repo>`; the reason it gives SHALL NOT carry the user and password part of a URL, nor the user part of an SCP-like address (`user@host:path`). The same holds for the reason `close-stage.py run` gives when it stops on `origin`. Every check that guards a deletion SHALL run in the same process as that deletion.
 
-The remote branch: when the remote cannot be read, the branch is kept (a branch an earlier call recorded as `deleting` or `unknown` is recorded as `unknown`, see below); when `origin` has no branch of that name, it is recorded as `absent`, and no pull request is listed. Otherwise `delete-branch` SHALL first list the open pull requests of the repository that use the branch as their head branch, and then those that use it as their base branch (a pull request from a fork whose head branch has the same name is not one of the first kind; one from a fork based on the branch is one of the second), and SHALL keep the branch, naming the pull request, when there is one, when a list cannot be read, or when a list holds as many entries as were asked for before pull requests from forks are left out (the reason says that the list stopped at that number): GitHub closes an open pull request whose head branch is deleted and changes the base of a pull request that was based on it, and restoring the branch undoes neither. When the first list names a pull request, the second is not needed. After the lists it SHALL read the remote branch again: with a tip other than the pull request's head commit it is kept, naming the two commits. Otherwise it SHALL run `git push origin --delete` for the branch and record `deleted`. When the push exits non-zero, it SHALL read the remote again and record `kept` with git's message when the branch is still there, `deleted` when it is gone, and `unknown` with git's message when the remote cannot be read. `delete-branch` SHALL NOT pass `--force` or a lease option to git. Named limit: there is no lock between reading the tip and the deletion, so a commit pushed to the merged branch in that interval is deleted with the branch. Named limit: there is no lock between listing the open pull requests and the deletion either, so a pull request opened in that interval with the branch as its head branch or its base branch is closed or moved to another base. Named limit: a workflow of the repository that runs when a branch is deleted runs, as it does when a person deletes the branch.
+The remote branch: when the remote cannot be read, the branch is kept (a branch an earlier call recorded as `deleting` or `unknown` is recorded as `unknown`, see below); when `origin` has no branch of that name, it is recorded as `absent`, and no pull request is listed. Otherwise `delete-branch` SHALL first list the open pull requests of the repository that use the branch as their head branch, and then those that use it as their base branch (a pull request from a fork whose head branch has the same name is not one of the first kind; one from a fork based on the branch is one of the second), and SHALL keep the branch, naming the pull request, when there is one, when a list cannot be read, or when a list holds as many entries as were asked for before pull requests from forks are left out (the reason says that the list stopped at that number): GitHub closes an open pull request whose head branch is deleted and changes the base of a pull request that was based on it, and restoring the branch undoes neither. When the first list names a pull request, the second is not needed. After the lists it SHALL fetch the default branch and read the workflows on it (GitHub starts a workflow for the `delete` event only from a file on the default branch), and SHALL keep the remote branch, with the reason, when one of them is declared for `delete`, when the events of one cannot be read, or when the workflows cannot be read; which of them publish is not judged. Then it SHALL read the remote branch again: with a tip other than the pull request's head commit it is kept, naming the two commits. Otherwise it SHALL run `git push --force-with-lease=refs/heads/<branch>:<head commit> origin --delete refs/heads/<branch>`, which deletes only while the tip is still that commit, and record `deleted`. When the push exits non-zero, it SHALL read the remote again and record `kept` when the branch is still there (with git's message, or with the commit the tip moved to), `deleted` when it is gone, and `unknown` with git's message when the remote cannot be read. `delete-branch` SHALL pass no other `--force` option to git. Named limit: there is no lock between listing the open pull requests and the deletion either, so a pull request opened in that interval with the branch as its head branch or its base branch is closed or moved to another base.
 
-The local branch: when the clone has no branch of that name, it is recorded as `absent`; it is kept when the name is a symbolic ref (deleting through it would delete the branch it points to), when its tip is not the pull request's head commit, and when a worktree other than the one `--cwd` names has it checked out. When the clone is on that branch, `delete-branch` SHALL first check out the default branch, and SHALL keep the branch when the checkout exits non-zero; `now_on` then records where the clone is (a checkout that exits non-zero after it switched, as when a `post-checkout` hook fails, leaves the clone on the default branch). After the checkout it SHALL fast-forward the default branch to `origin/<default>` and record in `default_updated` whether the default branch afterwards holds `origin/<default>` as just fetched: `true` when it was fast-forwarded or already held it (a local default branch ahead of `origin` holds it), `false` when the fetch or the fast-forward failed or `delete-branch` did not check out the default branch. A fast-forward that fails does not keep the branch. The checkout and the fast-forward SHALL NOT overwrite a file of the working tree that git does not track, ignored files included: git is run with `--no-overwrite-ignore`, so a checkout or a fast-forward that would overwrite such a file fails instead. It SHALL delete the branch with `git update-ref --no-deref -d refs/heads/<branch> <head commit>`, which deletes only while the tip is still that commit (and, when the name has become a symbolic ref after the checks, deletes that ref and not the branch it points to), and SHALL remove the branch's section from the clone's git config.
+The local branch: when the clone has no branch of that name, it is recorded as `absent`; it is kept when the name is a symbolic ref (deleting through it would delete the branch it points to), when its tip is not the pull request's head commit, when a worktree other than the one `--cwd` names has it checked out, when a worktree of the repository is in the middle of a rebase of it (such a worktree is on no branch; git keeps the name in `rebase-merge/head-name` or `rebase-apply/head-name`), and when git cannot say whether the branch exists or what its tip is: that is not `absent`. When the clone is on that branch, `delete-branch` SHALL first check out the default branch, and SHALL keep the branch when the checkout exits non-zero; `now_on` then records where the clone is (a checkout that exits non-zero after it switched, as when a `post-checkout` hook fails, leaves the clone on the default branch). After the checkout it SHALL fetch the default branch with a refspec that names it, so that `origin/<default>` moves whatever the clone's own refspec says, SHALL fast-forward the default branch to `origin/<default>` and record in `default_updated` whether the default branch afterwards holds `origin/<default>` as just fetched: `true` when it was fast-forwarded or already held it (a local default branch ahead of `origin` holds it), `false` when the fetch or the fast-forward failed or `delete-branch` did not check out the default branch. A fast-forward that fails does not keep the branch. The checkout and the fast-forward SHALL NOT overwrite a file of the working tree that git does not track, ignored files included: git is run with `--no-overwrite-ignore`, so a checkout or a fast-forward that would overwrite such a file fails instead. It SHALL delete the branch with `git update-ref --no-deref -d refs/heads/<branch> <head commit>`, which deletes only while the tip is still that commit (and, when the name has become a symbolic ref after the checks, deletes that ref and not the branch it points to), and SHALL remove the branch's section from the clone's git config; a section that is still there afterwards is reported in `branch_cleanup` as `config_section`, with git's message. Named limit: a commit that only the reflog of the local branch holds goes with the branch. Named limit, for the merge as well as for the deletion: the check of `origin` compares the text of its URLs, so an SSH configuration that sends `github.com` to another host is not seen.
 
 Before it deletes either branch, `delete-branch` SHALL write to the result record that it is about to delete that branch: `branch_cleanup` with that branch recorded as `deleting` and with its command in `restore`. The write passes the same checks as the final one (the record still has status `merged`, the same pull request, verified commit and `run_id`). When it cannot be written, that branch SHALL be kept with the reason.
 
@@ -1389,11 +1401,23 @@ When `delete-branch` ran, the Phase 6 report SHALL state under `Done:` what happ
 - **WHEN** `close-stage.py delete-branch` runs
 - **THEN** the remote branch is kept with a reason that names the two commits, the local branch is deleted, and the exit code is 0
 
+#### Scenario: A commit pushed right before the deletion
+
+- **GIVEN** a merged run whose remote branch receives a commit after `delete-branch` read its tip
+- **WHEN** the deletion is sent
+- **THEN** GitHub refuses it, the remote branch is kept with the late commit, and the reason names the commit the tip moved to
+
 #### Scenario: A deletion that fails leaves the merge result as it was
 
 - **GIVEN** a merged run on a remote that refuses to delete branches
 - **WHEN** `close-stage.py delete-branch` runs
 - **THEN** `branch_cleanup.remote` is `kept` with git's message, the result record still has status `merged` with its merge commit, and the exit code is 0
+
+#### Scenario: A repository with a workflow for deleted branches
+
+- **GIVEN** a merged run in a repository whose default branch has a workflow with `on: delete`
+- **WHEN** `close-stage.py delete-branch` runs
+- **THEN** the remote branch is kept with a reason that names the workflow, and the local branch is deleted
 
 #### Scenario: A run that keeps its branch
 
@@ -1443,6 +1467,22 @@ The run's branch is `idd/7-x`, its pull request is 9, and the result record has 
 | `MERGED`, head commit another commit | at the head commit | at the head commit | `kept` | `kept` |
 | `MERGED`, from a fork | at the head commit | at the head commit | `kept` | `kept` |
 | cannot be read | at the head commit | at the head commit | `kept` | `kept` |
+
+##### Example: delete-branch when something else is going on
+
+Every row is a merged run that keeps nothing by configuration; the two columns are what `branch_cleanup` records.
+
+| What is going on | `remote` | `local` |
+| --- | --- | --- |
+| a commit is pushed between the last look and the deletion | `kept` | `deleted` |
+| the default branch has a workflow with `delete:` below `on:` | `kept` | `deleted` |
+| … with `on: [push, delete]` | `kept` | `deleted` |
+| … whose events cannot be read (`on: {delete: {}}`) | `kept` | `deleted` |
+| … with `on: push` | `deleted` | `deleted` |
+| another worktree is in the middle of a rebase of the branch | `deleted` | `kept` |
+| git cannot read the local branch | `deleted` | `kept` |
+| the branch's section of the git config cannot be removed | `deleted` | `deleted`, with `config_section` |
+| the clone's refspec leaves the default branch out | `deleted` | `deleted`, `default_updated` is true |
 
 ##### Example: delete-branch with nothing to act on
 
@@ -1554,6 +1594,18 @@ The block of Phase 5c.4 in `skills/idd-all/SKILL.md` (between the lines `# >>> d
 - **GIVEN** `skills/idd-all/SKILL.md`
 - **WHEN** its Phase 5c and Phase 6 are read
 - **THEN** the block that runs `close-stage.py" delete-branch` comes after the block that runs `close-stage.py" confirm-close`; the text states that it runs when the result status is `merged`, whether or not the close finished; Step 0.7 passes `--merged-branch` to `init`; and the Phase 6 report template has a `Done:` line and an `Undo:` line for the branch
+
+
+<!-- @trace
+source: idd-652-unsure-keeps-the-branch
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+-->
 
 ---
 ### Requirement: The close stage gives no process GIT_CONFIG

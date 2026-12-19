@@ -105,8 +105,10 @@ Subcommands
         read the pull request again and delete the run's branch on origin and in
         the clone, each only when its tip is the pull request's head commit.
         Both are kept when origin is not the repository; the remote one is kept
-        when another open pull request uses it as its head or base; the local
-        one is kept when it is a symbolic ref, another worktree has it, or
+        when another open pull request uses it as its head or base, or a workflow
+        of the default branch runs (or may run) when a branch is deleted; the local
+        one is kept when git cannot read it, it is a symbolic ref, another worktree
+        has it or a rebase of it is under way, or
         leaving it would overwrite a file git does not track.
         Prints one JSON line and adds it to the result file as `branch_cleanup`;
         the result's status is never changed. Exit 0 when the two branches were
@@ -2672,14 +2674,42 @@ def remote_tips(cwd, ref):
     return [parts[0] for parts in (line.split() for line in out.splitlines()) if parts[1:] == [ref]], None
 
 
-def delete_remote_branch(cwd, repo, branch, sha, mark, pending=False):
+def fetch_default(cwd, default):
+    """Bring refs/remotes/origin/<default> up to the remote's commit, whatever refspec the clone has (#652): with one that
+    leaves the default branch out, a plain `git fetch origin <default>` succeeds and moves nothing. (ok, git's message)."""
+    rc, out, err = run_cmd([GIT, "-C", cwd, "fetch", "-q", "origin", f"+refs/heads/{default}:refs/remotes/origin/{default}"])
+    return rc == 0, short_err(err) or f"exit {rc}"
+
+
+def runs_on_delete(cwd, default):
+    """Why deleting a branch on the remote can start a workflow, or "" (#651). GitHub starts an `on: delete` workflow only
+    from a file on the default branch (its documentation of the `delete` event), so that is the one tree read. Which of
+    them publish is not judged: any workflow for the event, and any whose events cannot be read, counts."""
+    ok, err = fetch_default(cwd, default)
+    if not ok:
+        return f"could not fetch {default} to see whether a workflow runs when a branch is deleted ({err})"
+    try:
+        files = workflow_files(cwd, f"refs/remotes/origin/{default}")
+    except Stop as exc:
+        return f"could not tell whether a workflow runs when a branch is deleted ({exc})"
+    for path, text in files:
+        events = workflows.on_events(text)
+        if events is None:
+            return f"the events of {path} cannot be read, so it may run when a branch is deleted"
+        if "delete" in events:
+            return f"{path} runs when a branch is deleted"
+    return ""
+
+
+def delete_remote_branch(cwd, repo, branch, sha, default, mark, pending=False):
     """(outcome, reason): deleted, absent, unknown, or kept with why. The caller has checked that origin is the
     repository. The open pull requests are listed before the tip is read, so the tip compared is the one read last
     before the deletion. `mark` records the coming deletion in the result record and raises when it cannot.
     When the push exits non-zero the remote is read again: the outcome is what the remote has, not the exit code.
     `pending`: an earlier call recorded this branch as deleting or unknown, so a remote that cannot be read now is
-    unknown, not kept (the branch may be gone, and restore keeps the push). No lock spans the reads and the deletion
-    (named limit)."""
+    unknown, not kept (the branch may be gone, and restore keeps the push). The push deletes the branch only while its
+    tip is still the verified commit (a lease on that one value, #650): it is the one use of a --force… option here, and
+    it makes the deletion stricter. No lock spans the list of pull requests and the deletion (named limit)."""
     ref = f"refs/heads/{branch}"
     tips, err = remote_tips(cwd, ref)
     if tips is None:
@@ -2694,6 +2724,9 @@ def delete_remote_branch(cwd, repo, branch, sha, mark, pending=False):
         number, role = others[0]
         effect = "deleting the branch would close it" if role == "head" else "deleting the branch would change its base"
         return "kept", f"pull request #{number} is open with this branch as its {role} branch: {effect}"
+    starts = runs_on_delete(cwd, default)
+    if starts:
+        return "kept", starts
     tips, err = remote_tips(cwd, ref)
     if tips is None:
         return ("unknown" if pending else "kept"), f"could not read the remote branch: {err}"
@@ -2705,7 +2738,7 @@ def delete_remote_branch(cwd, repo, branch, sha, mark, pending=False):
         mark("remote")
     except Exception as exc:
         return "kept", f"could not record the deletion before making it: {exc}"
-    rc, out, err = run_cmd([GIT, "-C", cwd, "push", "origin", "--delete", ref])
+    rc, out, err = run_cmd([GIT, "-C", cwd, "push", f"--force-with-lease={ref}:{sha}", "origin", "--delete", ref])
     if rc == 0:
         return "deleted", None
     failed = f"git push origin --delete failed: {short_err(err) or 'exit ' + str(rc)}"
@@ -2714,20 +2747,57 @@ def delete_remote_branch(cwd, repo, branch, sha, mark, pending=False):
         return "unknown", f"{failed}; the remote could not be read afterwards ({err})"
     if not tips:
         return "deleted", None
+    if tips != [sha]:
+        return "kept", f"its tip moved to {tips[0][:7]} before the deletion (the pull request's head is {sha[:7]})"
     return "kept", failed
 
 
-def delete_local_branch(cwd, branch, sha, default, mark):
-    """(outcome, reason, default_updated). The clone leaves the branch first; the ref is deleted only while its tip is `sha`.
+def rebasing(cwd, ref):
+    """True when a working tree of this repository is in the middle of a rebase of `ref` (#652). `git worktree list` shows
+    it on no branch then; the rebase keeps the branch's name in its folder in the git directory of that tree. Stop when
+    one of these files is there and cannot be read."""
+    common = git(cwd, "rev-parse", "--git-common-dir")
+    common = os.path.realpath(common if os.path.isabs(common) else os.path.join(cwd, common))
+    trees = os.path.join(common, "worktrees")
+    try:
+        dirs = [common] + [os.path.join(trees, d) for d in (os.listdir(trees) if os.path.isdir(trees) else [])]
+        for d in dirs:
+            for kind in ("rebase-merge", "rebase-apply"):
+                name = os.path.join(d, kind, "head-name")
+                if os.path.lexists(name):
+                    with open(name, encoding="utf-8", errors="replace") as fh:
+                        if fh.read().strip() == ref:
+                            return True
+    except OSError as exc:
+        raise Stop(f"could not tell whether a worktree is rebasing the branch ({exc.strerror or exc})")
+    return False
+
+
+def local_tip_of(cwd, ref):
+    """(the commit of `ref` or "", None), or (None, why) when git cannot say. A name git does not resolve is absent only
+    when git also lists no such ref and reports no trouble (#652)."""
+    rc, out, err = run_cmd([GIT, "-C", cwd, "rev-parse", "-q", "--verify", ref + "^{commit}"])
+    if rc == 0 and out.strip():
+        return out.strip(), None
+    rc, out, err = run_cmd([GIT, "-C", cwd, "for-each-ref", "--format=%(refname)", ref])
+    if rc == 0 and not out.strip() and not err.strip():
+        return "", None
+    return None, short_err(err) or f"git for-each-ref exited {rc}"
+
+
+def delete_local_branch(cwd, branch, sha, default, mark, notes):
+    """(outcome, reason, default_updated). `notes` gets `config_section` when the branch's section of the clone's git
+    config could not be removed. The clone leaves the branch first; the ref is deleted only while its tip is `sha`.
     default_updated: the default branch holds origin/<default> as just fetched (a fast-forward-only merge succeeds
     exactly then, also when it moves nothing). `mark` records the coming deletion and raises when it cannot."""
     ref = f"refs/heads/{branch}"
     rc, out, err = run_cmd([GIT, "-C", cwd, "symbolic-ref", "-q", ref])
     if rc == 0:   # rev-parse and update-ref would both follow it to another branch
         return "kept", "it is a symbolic ref (deleting through it would delete the branch it points to)", False
-    rc, out, err = run_cmd([GIT, "-C", cwd, "rev-parse", "-q", "--verify", ref + "^{commit}"])
-    tip = out.strip()
-    if rc != 0 or not tip:
+    tip, why = local_tip_of(cwd, ref)
+    if tip is None:
+        return "kept", f"could not read the local branch: {why}", False
+    if not tip:
         return "absent", None, False
     if tip != sha:
         return "kept", f"its tip is {tip[:7]}, not the pull request's head {sha[:7]}", False
@@ -2738,6 +2808,8 @@ def delete_local_branch(cwd, branch, sha, default, mark):
             where = os.path.realpath(line[len("worktree "):])
         elif line == f"branch {ref}" and where != top:
             return "kept", "it is checked out in another worktree", False
+    if rebasing(cwd, ref):
+        return "kept", "it is being rebased in a worktree of this repository", False
     updated = False
     if git(cwd, "branch", "--show-current") == branch:
         # "--": a branch, never a path of that name. --no-overwrite-ignore: an ignored file of the working tree at a
@@ -2745,11 +2817,10 @@ def delete_local_branch(cwd, branch, sha, default, mark):
         rc, out, err = run_cmd([GIT, "-C", cwd, "checkout", "-q", "--no-overwrite-ignore", default, "--"])
         if rc != 0:
             return "kept", f"could not check out {default}: {short_err(err) or 'exit ' + str(rc)}", False
-        rc, out, err = run_cmd([GIT, "-C", cwd, "fetch", "-q", "origin", default])
-        if rc == 0:
+        if fetch_default(cwd, default)[0]:
             rc, out, err = run_cmd([GIT, "-C", cwd, "merge", "-q", "--ff-only", "--no-overwrite-ignore",
                                     f"refs/remotes/origin/{default}"])
-        updated = rc == 0
+            updated = rc == 0
     try:
         mark("local")
     except Exception as exc:
@@ -2757,7 +2828,11 @@ def delete_local_branch(cwd, branch, sha, default, mark):
     rc, out, err = run_cmd([GIT, "-C", cwd, "update-ref", "--no-deref", "-d", ref, sha])   # deletes only while the tip is still sha
     if rc != 0:
         return "kept", f"git update-ref -d failed: {short_err(err) or 'exit ' + str(rc)}", updated
-    run_cmd([GIT, "-C", cwd, "config", "--remove-section", f"branch.{branch}"])   # no section: nothing to remove
+    rc, out, err = run_cmd([GIT, "-C", cwd, "config", "--remove-section", f"branch.{branch}"])
+    if rc != 0:   # also when there is no section: only one that is still there is worth a word (#652)
+        left, names, _ = run_cmd([GIT, "-C", cwd, "config", "--local", "--name-only", "-z", "--list"])
+        if left != 0 or any(name.startswith(f"branch.{branch}.") for name in names.split("\0")):
+            notes["config_section"] = f"not removed: {short_err(err) or 'exit ' + str(rc)}"
     return "deleted", None, updated
 
 
@@ -2903,20 +2978,20 @@ def cmd_delete_branch(argv):
     if why and "remote" in deleting:   # it may be gone, and nothing here may be asked of origin
         remote, remote_why = "unknown", f"{why}; an earlier call recorded the branch as being deleted"
     if why and "local" in deleting:
-        rc, _, _ = run_cmd([GIT, "-C", cwd, "rev-parse", "-q", "--verify", f"refs/heads/{branch}^{{commit}}"])
-        if rc != 0:
+        if local_tip_of(cwd, f"refs/heads/{branch}")[0] == "":
             local, local_why = "deleted", None
     if not why and "remote" not in done:
         try:
-            remote, remote_why = delete_remote_branch(cwd, repo, branch, sha, mark, pending="remote" in deleting)
+            remote, remote_why = delete_remote_branch(cwd, repo, branch, sha, default, mark, pending="remote" in deleting)
         except Exception as exc:
             remote, remote_why = "kept", f"{exc.__class__.__name__}: {exc}" if not isinstance(exc, Stop) else str(exc)
         if remote == "absent" and "remote" in deleting:
             remote = "deleted"
     known["remote"] = remote
+    notes = {}
     if not why and "local" not in done:
         try:
-            local, local_why, updated = delete_local_branch(cwd, branch, sha, default, mark)
+            local, local_why, updated = delete_local_branch(cwd, branch, sha, default, mark, notes)
         except Exception as exc:
             local, local_why = "kept", f"{exc.__class__.__name__}: {exc}" if not isinstance(exc, Stop) else str(exc)
         if local == "absent" and "local" in deleting:
@@ -2927,6 +3002,7 @@ def cmd_delete_branch(argv):
     out["local"] = local
     if local == "kept":
         out["local_reason"] = local_why
+    out.update(notes)
     try:
         out["now_on"] = git(cwd, "branch", "--show-current") or "HEAD"   # HEAD: detached
     except Stop:
