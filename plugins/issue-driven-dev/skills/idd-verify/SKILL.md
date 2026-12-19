@@ -601,7 +601,7 @@ if [ "${VERIFY_PROFILE:-code}" = code ]; then
     SPEC_ARCH=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" archived --file "$SPEC_IC" --cwd "${CWD:-$PWD}" --ref "$FROZEN_SHA" 2>&1)
   fi
   if [ -n "${BASE_SHA:-}" ] && [ -n "${FROZEN_SHA:-}" ]; then
-    SPEC_LINKS=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" links --base "$BASE_SHA" --head "$FROZEN_SHA" --cwd "${CWD:-$PWD}" 2>&1)
+    SPEC_LINKS=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" links --base "$BASE_SHA" --head "$FROZEN_SHA" --file "$SPEC_IC" --cwd "${CWD:-$PWD}" 2>&1)
     SPEC_FILES=$(git -c core.quotePath=false -C "${CWD:-$PWD}" diff -z --name-only "$BASE_SHA" "$FROZEN_SHA" 2>/dev/null | tr '\0' '\n' | grep -E '/specs/[^/]+/spec\.md$' | grep -v '/changes/' || echo '(none)')
   else
     SPEC_LINKS='{"status": "error", "missing": [], "reason": "BASE_SHA or FROZEN_SHA is empty in this shell: set them as Step 1 records them and run this block again"}'
@@ -613,7 +613,7 @@ if [ "${VERIFY_PROFILE:-code}" = code ]; then
   SPEC_FORM=$(printf '%s' "$SPEC_DECL" | jq -r '.form // "unreadable"' 2>/dev/null)
   SPEC_L=$(printf '%s' "$SPEC_LINKS" | jq -r '.status // "error"' 2>/dev/null)
   SPEC_A=$(printf '%s' "$SPEC_ARCH" | jq -r '.status // "error"' 2>/dev/null)
-  case "$SPEC_FORM" in change|no-behaviour-change|third-party-clone|legacy|invalid|unreadable) ;; *) SPEC_FORM=unreadable ;; esac
+  case "$SPEC_FORM" in change|no-behaviour-change|third-party-clone|legacy|declined|invalid|unreadable) ;; *) SPEC_FORM=unreadable ;; esac
   case "$SPEC_L" in ok|missing|error) ;; *) SPEC_L=error ;; esac
   case "$SPEC_A" in pass|refuse|error) ;; *) SPEC_A=error ;; esac
   SPEC_DA="declaration ${SPEC_FORM}, links ${SPEC_L}, archived ${SPEC_A}"
@@ -631,7 +631,7 @@ Archive check at the reviewed head (spec-change.py archived): ${SPEC_ARCH}"
 <<<${SPEC_FENCE}
 ${SPEC_DATA}
 ${SPEC_FENCE}>>>
-Review rules (skip them when the form is legacy or third-party-clone):
+Review rules (skip them when the form is legacy, third-party-clone or declined):
 - Regression reviewer: a behaviour change in the diff that no requirement in the specs at the reviewed head states is a HIGH finding (no requirement states it). When the form is no-behaviour-change, any behaviour change in the diff is a HIGH finding (the declared exemption does not hold).
 - Every reviewer: a test that carries a spec-example marker but does not exercise what its Example states is a finding of MEDIUM or above.
 - Every reviewer: a \"No executable check:\" line under a requirement in the range whose reason does not hold, because a check could be written, is a finding of MEDIUM or above.
@@ -1433,7 +1433,7 @@ fi
 3. **去重**：相同檔案 + 相似描述 → 合併，標註來源 `[agents:logic+codex]`
 4. **severity 以最高為準**：如果 logic 說 P2 但 codex 說 P1 → P1
 5. Devil's Advocate 的反駁如果成立 → 升級 severity
-6. **規格對照（#480，code profile）**：讀 `$VERIFY_DIR/spec-block.md`。下列每一種各寫成 Findings 表的一列，Severity `HIGH`、Source `spec-change.py`、Action `Blocking`：links 不是 `ok`（每一項缺漏一列；`error` 或沒有印出 JSON 也算）、archived 不是 `pass`（`refuse`、`error`、沒有執行或沒有印出 JSON 都算）、宣告的形式是 `unreadable` 或 `invalid`。宣告是 `legacy` 或 `third-party-clone` 時不加這些列。
+6. **規格對照（#480，code profile）**：讀 `$VERIFY_DIR/spec-block.md`。下列每一種各寫成 Findings 表的一列，Severity `HIGH`、Source `spec-change.py`、Action `Blocking`：links 不是 `ok`（每一項缺漏一列；`error` 或沒有印出 JSON 也算）、archived 不是 `pass`（`refuse`、`error`、沒有執行或沒有印出 JSON 都算）、宣告的形式是 `unreadable` 或 `invalid`。宣告是 `legacy`、`third-party-clone` 或 `declined` 時不加這些列。
 7. **專案測試的跑法（#467）**：coordinator 或 reviewer 這一輪跑了專案測試時，指令照 [`references/project-tests.md`](../../references/project-tests.md)（`scripts/project-test.py plan`；pytest 與 `swift test` 預設平行），並在 `### Scope Check` 加一行 `Tests: <plan 的 report>`。只在平行下失敗、序列重跑通過的測試（`classify` exit 2）不算通過：把它的 `report` 原樣寫在同一行，交給人看。
 
 ### Step 3.5: Proposed Corrections（#351）

@@ -361,6 +361,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The link check no longer blocks an exempt issue in a repository without specs (#660).** `spec-change.py links`
+  answered `error` whenever the spec directory held no file, so an issue that declares `**Spec**: no behaviour
+  change` there got a Blocking row in every verify round that no change to the work could clear. `links` takes the
+  Implementation Complete comment with `--file`; when it declares no change and neither end of the range holds a
+  spec, the answer is `ok`. A declared change without specs, and specs that were removed in the range, still block.
 - **`spec-change.py links` accepts Spectra's own test markers (#754).** Spectra's `spectra-apply` asks for
   `spectra-scenario: <capability> / <Scenario>`, plus ` / <Example>` for an Example; `links` knew only
   `spec-example:`, so a repository that follows Spectra got a batch of untrue Blocking rows in every verify round.

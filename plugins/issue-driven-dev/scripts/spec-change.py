@@ -7,18 +7,21 @@ file) and exits with a fixed code. A usage error prints to stderr and exits 64.
 
   declared  --file <comment>
       Read the `**Spec**:` line of an Implementation Complete comment.
-      {"form": change|no-behaviour-change|third-party-clone|legacy|invalid,
+      {"form": change|no-behaviour-change|third-party-clone|declined|legacy|invalid,
        "changes": [...], "reason": "..."}   exit 0, 1 (invalid), 2 (file unreadable, no JSON)
 
   archived  --file <comment> --cwd <dir> --ref <rev>
       Is every declared change archived at <rev>?
       {"status": pass|refuse|error, "not_archived": [...], "reason": "..."}   exit 0, 1, 2
 
-  links     --base <rev> [--head <rev>] [--cwd <dir>]
+  links     --base <rev> [--head <rev>] [--cwd <dir>] [--file <comment>]
       Does every requirement added or changed in base..head carry an executable check?
       A test is tied to an Example by `spec-example: <capability> / <Example>` or by Spectra's own
       `spectra-scenario: <capability> / <Scenario> / <Example>`; a requirement without an Example also by
       `spectra-scenario: <capability> / <Scenario>` for one of its Scenarios (#754).
+      --file <comment>: the issue's Implementation Complete. When it declares no change (no behaviour change,
+      third-party clone, declined, or a comment from before the rule) and neither revision holds a spec, there is
+      nothing to link: ok, with the form as the reason (#660). Otherwise a head without any spec is an error.
       Tracked files of submodules count, read at the commit the head revision records.
       Searching submodules requires git 2.45 or later.
       A submodule can be searched only when checked out (its directory holds its own .git
@@ -42,8 +45,11 @@ file) and exits with a fixed code. A usage error prints to stderr and exits 64.
 
   preflight --cwd <dir> --can-write yes|no [--platform <system>-<processor>] [--appdir <dir>]
       May a wrapper start writing a spec change here? Spectra's command is `spectra` or `spxa` (#742).
-      {"status": ready|third-party|linked-worktree|install-spectra|init-openspec|error,
-       "message": "..."}   exit 0 (ready, third-party), 1 (the three stops), 2 (error)
+      {"status": ready|third-party|declined|linked-worktree|install-spectra|init-openspec|error,
+       "message": "..."}   exit 0 (ready, third-party, declined), 1 (no spec can be written here yet), 2 (error)
+      declined (#626): the IDD configuration above the repository says `"spec": "none"`, its owner's decision to
+      keep no specs. null counts as absent; any other value, or the field written twice, is an error. A file that
+      cannot be read as a JSON object says nothing, so specs are kept.
       install-spectra also carries "install": "npm" when the npm package can be installed here, else "".
       --platform and --appdir replace the detected platform and /Applications; for tests only.
 
@@ -55,11 +61,11 @@ file) and exits with a fixed code. A usage error prints to stderr and exits 64.
 
   plan      --comments <file> [--spec-change <name>]
       What does the newest Implementation Plan by a writer say on its **Spec plan**: line?
-      {"form": proposed|change|no-behaviour-change|third-party-clone|none|invalid|mismatch, "change": "...",
+      {"form": proposed|change|no-behaviour-change|third-party-clone|declined|none|invalid|mismatch, "change": "...",
        "approved_plan": true|false, "reason": "..."}   exit 0, 1 (invalid, mismatch), 2 (unreadable; no JSON)
       approved_plan (#500): that plan is the one idd-plan posted and the maintainer approved: its heading
-      line is exactly `## Implementation Plan (Plan tier)` and its form is change, no-behaviour-change or
-      third-party-clone. idd-implement posts no plan of its own then.
+      line is exactly `## Implementation Plan (Plan tier)` and its form is change, no-behaviour-change,
+      third-party-clone or declined. idd-implement posts no plan of its own then.
       --spec-change <name>: the change name a caller handed over. When the plan line does not say
       `change <name>`, the form is `mismatch` (exit 1) and `change` is what the plan line names.
 
@@ -139,6 +145,8 @@ import sys
 
 MARKER = "<!-- idd:comment type=implementation-complete -->"
 NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+DECLINED = "declined by the repository owner"   # #626: what the two declaration lines say
+NO_CHANGE_FORMS = ("no-behaviour-change", "third-party-clone", "declined", "legacy")   # nothing to link or archive
 SPEC_LINE_RE = re.compile(r"^ {0,3}\*\*Spec\*\*:(.*)$")
 ARCHIVE_DIR_RE = r"^\d{4}-\d{2}-\d{2}-%s$"
 REQ_RE = re.compile(r"^ {0,3}### Requirement:\s*(.*?)\s*$")
@@ -312,6 +320,8 @@ def declared_of(text):
         return "no-behaviour-change", [], ""
     if value == "third-party clone":
         return "third-party-clone", [], ""
+    if value == DECLINED:
+        return "declined", [], ""
     if value == "change" or value.startswith("change "):
         names = [n.strip() for n in value[len("change"):].split(",")]
         if not names or any(not n for n in names):
@@ -322,7 +332,7 @@ def declared_of(text):
         if len(set(names)) != len(names):
             return "invalid", [], "a change name is listed twice"
         return "change", names, ""
-    return "invalid", [], f"unknown form {value[:60]!r}; expected `change <name>`, `no behaviour change` or `third-party clone`"
+    return "invalid", [], f"unknown form {value[:60]!r}; expected `change <name>`, `no behaviour change`, `third-party clone` or `{DECLINED}`"
 
 
 def read_comment(path):
@@ -779,8 +789,9 @@ def has_marker(top, head, markers, sd, cache, what):
 
 
 def cmd_links(argv):
-    a = parse(argv, {"--base", "--head", "--cwd"}, ["--base"])
+    a = parse(argv, {"--base", "--head", "--cwd", "--file"}, ["--base"])
     try:
+        form = declared_of(read_comment(a["--file"]))[0] if "--file" in a else ""
         top = repo_top(a.get("--cwd", "."))
         base = resolve(top, a["--base"])
         head = resolve(top, a.get("--head", "HEAD"))
@@ -788,6 +799,10 @@ def cmd_links(argv):
         try:
             base_files = {p[len(sd_base):]: p for p in spec_files(top, base, sd_base)}
             if not git_text(top, "ls-tree", "-r", "-z", "--name-only", head, "--", f"{sd}/specs/").strip("\0"):
+                if form in NO_CHANGE_FORMS and not git_text(top, "ls-tree", "-r", "-z", "--name-only", base, "--",
+                                                            f"{sd_base}/specs/").strip("\0"):
+                    return emit({"status": "ok", "missing": [], "reason": f"form {form}: the repository holds no "
+                                 "spec, so there is nothing to link"}, 0)
                 raise Fail(f"{sd}/specs/ holds no tracked file at {head[:12]}: check `spec_dir` in .spectra.yaml")
             head_files = spec_files(top, head, sd)
         except UnicodeDecodeError:
@@ -901,6 +916,23 @@ def spectra_command(plat, appdir):
             + NOT_OPTIONAL}
 
 
+def specs_declined(top):
+    """Does the IDD configuration above the repository say that its owner keeps no specs (`"spec": "none"`, #626)?"""
+    tree = main_tree(top) or top
+    path, _ = find_config(tree)
+    data = read_config(path, "")[0] if path else None
+    if data is None:
+        return False
+    shown = rel_to(path, tree)
+    if "spec" in data.dups:
+        raise Fail(f"{shown} has more than one entry for spec (the field is written twice)")
+    value = data.get("spec")
+    if value not in (None, "none"):
+        raise Fail(f'spec in {shown} is {json.dumps(value)[:60]}; the only value is "none" (the owner of this '
+                   "repository keeps no specs). Remove the field to keep specs")
+    return value == "none"
+
+
 def cmd_preflight(argv):
     a = parse(argv, {"--cwd", "--can-write", "--platform", "--appdir"}, ["--cwd", "--can-write"])
     if a["--can-write"] not in ("yes", "no"):
@@ -910,6 +942,9 @@ def cmd_preflight(argv):
         if a["--can-write"] == "no":
             return emit({"status": "third-party", "message": "the account cannot write to this repository: "
                          "implement without a spec change and declare `**Spec**: third-party clone`"}, 0)
+        if specs_declined(top):
+            return emit({"status": "declined", "message": "the owner of this repository keeps no specs (`spec` in the "
+                         f"IDD configuration): implement without a spec change and declare `**Spec**: {DECLINED}`"}, 0)
         # Plain --git-dir / --git-common-dir (relative to top when not absolute): --path-format needs git 2.31.
         gd = os.path.join(top, one_line(git_text(top, "rev-parse", "--git-dir")))
         cd = os.path.join(top, one_line(git_text(top, "rev-parse", "--git-common-dir")))
@@ -991,6 +1026,8 @@ def plan_of(body):
         return "no-behaviour-change", "", ""
     if value == "third-party clone":
         return "third-party-clone", "", ""
+    if value == DECLINED:
+        return "declined", "", ""
     p = PROPOSED_RE.match(value)
     if p:
         return "proposed", p.group(1), ""
@@ -998,7 +1035,7 @@ def plan_of(body):
 
 
 APPROVED_HEADING_RE = re.compile(r"\s*## Implementation Plan \(Plan tier\)[ \t]*\r?(?:\n|$)")
-APPROVED_FORMS = ("change", "no-behaviour-change", "third-party-clone")
+APPROVED_FORMS = ("change", "no-behaviour-change", "third-party-clone", "declined")
 
 
 def cmd_plan(argv):
