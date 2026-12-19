@@ -35,6 +35,49 @@ repo; cfg '{"ci":{"mode":"remote","command":"touch \"$MARK\""}}'; run; expect "r
 repo; cfg '{"ci":{"mode":"cloud"}}'; run; expect "bad mode" 4 error
 repo; cfg '{"ci":{"command":"true"}}'; run; expect "mode absent is local" 0 pass
 
+# spec-example: local-ci-gate / what the message says
+repo; mkdir -p "$R/.claude/.idd"; printf '{"ci":{"command":"true"}}' > "$R/.claude/.idd/local.json.example"; run; expect "template, no config" 3 not-configured
+grep -q 'copy .claude/.idd/local.json.example to .claude/.idd/local.json' "$W/err" && ok || bad "the message does not name the template: $(cat "$W/err")"
+repo; cfg '{"github_repo":"o/r"}'; printf '{}' > "$R/.claude/.idd/local.json.example"; run; expect "template, config without ci" 3 not-configured
+grep -q 'local.json.example' "$W/err" && ok || bad "config without ci: the message does not name the template"
+repo; run; expect "no template" 3 not-configured
+grep -q 'local.json.example' "$W/err" && bad "the message names a template that is not there" || ok
+grep -q 'set ci.command in .claude/.idd/local.json' "$W/err" && ok || bad "the message lost its first sentence"
+repo; mkdir -p "$R/.claude/.idd" "$W/tpl$n"; printf '{}' > "$W/tpl$n/x"; ln -s "$W/tpl$n/x" "$R/.claude/.idd/local.json.example"; run; expect "linked template" 3 not-configured
+grep -q 'local.json.example' "$W/err" && bad "a linked template was named" || ok
+repo; mkdir -p "$R/.claude/.idd/local.json.example"; run; expect "template is a directory" 3 not-configured
+grep -q 'local.json.example' "$W/err" && bad "a directory was named as the template" || ok
+# the template is never read as configuration
+repo; mkdir -p "$R/.claude/.idd"; printf '%s' "$MARKCMD" > "$R/.claude/.idd/local.json.example"; run; expect "template is not a config" 3 not-configured; notrun "template"
+
+# spec-example: local-ci-gate / old config path
+legacy() { mkdir -p "$R/.claude"; printf '%s' "$1" > "$R/.claude/issue-driven-dev.local.json"; }
+MIGRATE="$HERE/../../migrate-idd-config.sh"
+repo; legacy '{"ci":{"command":"touch \"$MARK\" # s3cret-word"}}'; run; expect "old config only" 3 not-configured; notrun "old config only"
+grep -q '.claude/issue-driven-dev.local.json' "$W/err" && ok || bad "the message does not name the old file: $(cat "$W/err")"
+grep -q 'migrate-idd-config.sh --apply' "$W/err" && ok || bad "the message does not give the move command"
+grep -qF -- "--apply $(cd "$R" && pwd -P)" "$W/err" && ok || bad "the move command does not name this repository: $(cat "$W/err")"
+grep -q 's3cret-word' "$W/err" && bad "the message prints the old file's command" || ok
+# the printed tool moves the file, and the gate then runs the command
+bash "$MIGRATE" --apply "$R" >/dev/null 2>&1; run; expect "after the move" 0 pass; rm -f "$MARK"
+repo; legacy '{"github_repo":"o/r"}'; run; expect "old config without ci" 3 not-configured
+grep -q 'issue-driven-dev.local.json' "$W/err" && bad "an old file without ci.command was named" || ok
+repo; legacy '{"ci":{"mode":"remote"}}'; run; expect "old config with ci.mode only" 3 not-configured
+grep -q 'issue-driven-dev.local.json' "$W/err" && bad "an old file with only ci.mode was named" || ok
+repo; legacy '{not json'; run; expect "unparsable old config" 3 not-configured
+grep -q 'issue-driven-dev.local.json' "$W/err" && bad "an unparsable old file was named" || ok
+repo; legacy '{"ci":{"command":""}}'; run; expect "old config with an empty command" 3 not-configured
+grep -q 'issue-driven-dev.local.json' "$W/err" && bad "an old file with an empty command was named" || ok
+repo; mkdir -p "$R/.claude" "$W/old$n"; printf '%s' "$MARKCMD" > "$W/old$n/c.json"; ln -s "$W/old$n/c.json" "$R/.claude/issue-driven-dev.local.json"; run; expect "linked old config" 3 not-configured; notrun "linked old config"
+grep -q 'issue-driven-dev.local.json' "$W/err" && bad "a linked old file was named" || ok
+# both files: the tool leaves them alone, so the message says to copy by hand
+repo; legacy "$MARKCMD"; cfg '{"github_repo":"o/r"}'; run; expect "old config beside a new one without ci" 3 not-configured; notrun "old beside new"
+grep -q 'issue-driven-dev.local.json' "$W/err" && ok || bad "old beside new: the old file is not named"
+grep -q 'migrate-idd-config.sh' "$W/err" && bad "old beside new: the tool is offered although it would leave both files alone" || ok
+grep -q 'by hand' "$W/err" && ok || bad "old beside new: the message does not say to copy by hand"
+# a new config with its own command is not disturbed by the old one
+repo; legacy '{"ci":{"command":"false"}}'; cfg '{"ci":{"command":"true"}}'; run; expect "new config wins" 0 pass
+
 # The command comes only from untracked local configuration
 repo; run; expect "shipped script not run" 3 not-configured; notrun "scripts/ci.sh"
 repo; printf '' > "$R/.gitignore"; cfg "$MARKCMD"; ci cfg; run; expect "tracked config" 4 error; notrun "tracked config"
@@ -64,6 +107,63 @@ run; expect "config above the repository" 3 not-configured; notrun "config above
 # A linked worktree uses the main worktree's config
 repo; cfg '{"ci":{"command":"true"}}'; git -C "$R" worktree add -q --detach "$W/lw$n" "$SHA"
 OUT=$(bash "$GATE" run --commit "$SHA" --cwd "$W/lw$n" 2>"$W/err"); RC=$?; expect "linked worktree" 0 pass
+
+# spec-example: local-ci-gate / which root the config is read from
+subco() { # a superproject at $SUPER with a submodule checked out at $R (its .git is a file)
+  n=$((n+1)); SRC="$W/src$n"; mkdir -p "$SRC"; git_fixture_init "$SRC" -b main
+  printf '.claude/.idd/\n' > "$SRC/.gitignore"; echo sub > "$SRC/in-sub.txt"
+  git -C "$SRC" add -A; git -C "$SRC" -c user.name=t -c user.email=t@t commit -qm s
+  SUPER="$W/super$n"; mkdir -p "$SUPER"; git_fixture_init "$SUPER" -b main; echo top > "$SUPER/in-super.txt"
+  git -C "$SUPER" -c protocol.file.allow=always submodule add -q "$SRC" mods/sub
+  git -C "$SUPER" add -A; git -C "$SUPER" -c user.name=t -c user.email=t@t commit -qm super
+  R="$SUPER/mods/sub"; SHA=$(git -C "$R" rev-parse HEAD)
+}
+subco; [ -f "$R/.git" ] && ok || bad "fixture: the submodule's .git is not a file"
+cfg '{"ci":{"command":"test -e in-sub.txt && test ! -e in-super.txt && test ! -e mods"}}'; run; expect "submodule checkout" 0 pass
+if git -C "$R" worktree list | grep -q idd-ci-gate; then bad "submodule checkout: worktree left behind"; else ok; fi
+subco; run; expect "submodule checkout without config" 3 not-configured
+# the superproject's config is not the submodule's
+subco; mkdir -p "$SUPER/.claude/.idd"; printf '%s' "$MARKCMD" > "$SUPER/.claude/.idd/local.json"; run; expect "superproject config is not read" 3 not-configured; notrun "superproject config"
+# the submodule's own config passes the same checks
+subco; printf '' > "$R/.gitignore"; cfg "$MARKCMD"; ci cfg; run; expect "submodule checkout, tracked config" 4 error; notrun "submodule tracked config"
+subco; cfg "$MARKCMD"; chmod g+w "$R/.claude/.idd/local.json"; run; expect "submodule checkout, group-writable config" 4 error; notrun "submodule group-writable config"
+# the other shapes are still refused, and the message says what to do
+n=$((n+1)); R="$W/sep$n"; git_fixture_init "$R" -b main "--separate-git-dir=$W/sepgit$n"; echo x > "$R/f"; ci sep; cfg "$MARKCMD"
+run; expect "--separate-git-dir" 4 error; notrun "--separate-git-dir"
+grep -q 'use a separate clone' "$W/err" && ok || bad "the refusal does not say to use a separate clone: $(cat "$W/err")"
+subco; git -C "$R" worktree add -q --detach "$W/sublw$n" "$SHA"; cfg "$MARKCMD"
+OUT=$(bash "$GATE" run --commit "$SHA" --cwd "$W/sublw$n" 2>"$W/err"); RC=$?; expect "linked worktree of a submodule" 4 error; notrun "linked worktree of a submodule"
+grep -q 'use a separate clone' "$W/err" && ok || bad "linked worktree of a submodule: no advice"
+
+# spec-example: local-ci-gate / submodules in the checkout
+# a file:// submodule needs this; it sits in the fixture's private global config, never in the gate
+git config --global protocol.file.allow always
+lib() { # a repository to use as a submodule: $1 = name, holds <name>.txt
+  mkdir -p "$W/lib-$1$n"; git_fixture_init "$W/lib-$1$n" -b main; echo "$1" > "$W/lib-$1$n/$1.txt"
+  git -C "$W/lib-$1$n" add -A; git -C "$W/lib-$1$n" -c user.name=t -c user.email=t@t commit -qm "$1"
+}
+repo; lib dep; git -C "$R" submodule add -q "$W/lib-dep$n" deps/lib; ci withsub
+cfg '{"ci":{"command":"test -e deps/lib/dep.txt"}}'; run; expect "submodule of the checked commit" 0 pass
+if git -C "$R" worktree list | grep -q idd-ci-gate; then bad "with a submodule: worktree left behind"; else ok; fi
+[ -z "$(ls "$R/.git/worktrees" 2>/dev/null)" ] && ok || bad "with a submodule: the worktree's record is left in .git/worktrees"
+# recursive: a submodule of the submodule
+repo; lib inner; lib outer; git -C "$W/lib-outer$n" submodule add -q "$W/lib-inner$n" in; git -C "$W/lib-outer$n" -c user.name=t -c user.email=t@t commit -qm nest
+git -C "$R" submodule add -q "$W/lib-outer$n" deps/outer; ci nested
+cfg '{"ci":{"command":"test -e deps/outer/outer.txt && test -e deps/outer/in/inner.txt"}}'; run; expect "nested submodule" 0 pass
+# the main clone's submodule may be uninitialized or dirty: the checkout gets the commit's own
+repo; lib dep; git -C "$R" submodule add -q "$W/lib-dep$n" deps/lib; ci withsub; echo dirty > "$R/deps/lib/dep.txt"
+cfg '{"ci":{"command":"test \"$(cat deps/lib/dep.txt)\" = dep"}}'; run; expect "submodule content is the commit's" 0 pass
+# a submodule that cannot be fetched is an error of the environment, not a failing commit
+repo; lib dep; git -C "$R" submodule add -q "$W/lib-dep$n" deps/lib; ci withsub
+mv "$W/lib-dep$n" "$W/lib-gone$n"   # the URL no longer answers
+cfg "$MARKCMD"; run; expect "submodule cannot be initialized" 4 error; notrun "submodule cannot be initialized"
+grep -q 'submodule' "$W/err" && ok || bad "the error does not say submodules: $(cat "$W/err")"
+[ -n "$(field LOG)" ] && grep -q . "$(field LOG)" && ok || bad "no log of the failed initialization"
+if git -C "$R" worktree list | grep -q idd-ci-gate; then bad "failed initialization: worktree left behind"; else ok; fi
+# no .gitmodules: git submodule is not run at all
+repo; cfg '{"ci":{"command":"true"}}'; mkdir -p "$W/nosub$n"
+printf '#!/bin/sh\nfor a; do [ "$a" = submodule ] && touch "%s"; done\nexec %s "$@"\n' "$MARK" "$(command -v git)" > "$W/nosub$n/git"; python3 -c 'import os,sys; os.chmod(sys.argv[1],0o755)' "$W/nosub$n/git"
+OUT=$(PATH="$W/nosub$n:$PATH" bash "$GATE" run --commit "$SHA" --cwd "$R" 2>"$W/err"); RC=$?; expect "no .gitmodules" 0 pass; notrun "git submodule without .gitmodules"
 
 # .claude as a submodule shows only as a gitlink
 n=$((n+1)); SUB="$W/sub$n"; mkdir -p "$SUB/.idd"; git_fixture_init "$SUB" -b main; printf '%s' "$MARKCMD" > "$SUB/.idd/local.json"
@@ -127,6 +227,47 @@ repo; cfg '{"ci":{"command":"true","timeout_seconds":true}}'; run; expect "bool 
 repo; rm -f "$W/child"; cfg "{\"ci\":{\"command\":\"(sleep 3; touch $W/child) & sleep 30\",\"timeout_seconds\":1}}"; run; expect "timeout with child" 2 timeout
 /bin/sleep 3; [ -e "$W/child" ] && bad "background child survived" || ok
 
+# spec-example: local-ci-gate / disposition at the gate's start
+# A shell without job control starts a background job with SIGINT and SIGQUIT ignored, and an ignored signal is
+# inherited: a check that tests its own Ctrl-C handling then fails whatever the commit holds.
+TRAPS='{"ci":{"command":"bash -c \"trap \\\"exit 0\\\" INT; kill -INT \\$\\$; exit 1\" && bash -c \"trap \\\"exit 0\\\" QUIT; kill -QUIT \\$\\$; exit 1\""}}'
+# The suite itself may have been started with these signals ignored (run-all-tests.sh starts each suite with `&`), and
+# bash cannot set an ignored signal back. So each case sets both dispositions itself, in Python, and then execs the gate.
+sigrun() { # <dfl|ign for SIGINT> <dfl|ign for SIGQUIT> command…
+  python3 -c 'import os, signal, sys
+for name, how in (("SIGINT", sys.argv[1]), ("SIGQUIT", sys.argv[2])):
+    signal.signal(getattr(signal, name), signal.SIG_IGN if how == "ign" else signal.SIG_DFL)
+os.execvp(sys.argv[3], sys.argv[3:])' "$@"
+}
+repo; cfg "$TRAPS"; OUT=$(sigrun dfl dfl bash "$GATE" run --commit "$SHA" --cwd "$R" 2>"$W/err"); RC=$?; expect "signals, gate started with the default dispositions" 0 pass
+{ [ -f "$(field RECORD)" ] && ! grep -qi 'ignored' "$(field RECORD)"; } && ok || bad "a record of a gate started with the default dispositions speaks of ignored signals"
+repo; cfg "$TRAPS"; OUT=$(sigrun ign ign bash "$GATE" run --commit "$SHA" --cwd "$R" 2>"$W/err"); RC=$?; expect "signals, gate started with SIGINT and SIGQUIT ignored" 0 pass
+grep -q 'SIGINT, SIGQUIT' "$(field RECORD)" && grep -qi 'ignored' "$(field RECORD)" && ok || bad "the record does not say which signals were ignored at start: $(cat "$(field RECORD)")"
+repo; cfg "$TRAPS"; bash "$GATE" run --commit "$SHA" --cwd "$R" >"$W/bg.out" 2>"$W/err" & wait $!; RC=$?; OUT=$(cat "$W/bg.out"); expect "signals, gate as a background job" 0 pass
+repo; cfg '{"ci":{"command":"false"}}'; OUT=$(sigrun ign dfl bash "$GATE" run --commit "$SHA" --cwd "$R" 2>"$W/err"); RC=$?; expect "a failing check with SIGINT ignored" 1 fail
+grep -q 'SIGINT' "$(field RECORD)" && ok || bad "fail record lacks the note on SIGINT"
+grep -q 'SIGQUIT' "$(field RECORD)" && bad "fail record names SIGQUIT, which was not ignored" || ok
+
+# spec-example: local-ci-gate / where the process group id is printed
+# spec-example: local-ci-gate / the exit-code line
+repo; cfg '{"ci":{"command":"ps -o pgid= -p $$ | tr -d \" \" > \"$MARK\"; false"}}'; run; expect "pgid" 1 fail
+[ -n "$(field PGID)" ] && [ "$(field PGID)" = "$(cat "$MARK")" ] && ok || bad "PGID=$(field PGID) is not the check's group $(cat "$MARK" 2>/dev/null)"
+[ -n "$(field LOG)" ] && [ "$(cat "$(dirname "$(field LOG)")/pgid")" = "$(field PGID)" ] && ok || bad "no pgid file beside the log"
+grep -q 'signal' "$(field RECORD)" && bad "a check that ended by itself is recorded as ended by a signal" || ok
+rm -f "$MARK"
+# the reader of stdout is gone when the gate announces the group: the check must not be left running (review of PR #810)
+repo; rm -f "$W/orphan$n.pid"; cfg "{\"ci\":{\"command\":\"echo \$\$ > $W/orphan$n.pid; sleep 300\"}}"
+python3 -c 'import os, subprocess, sys
+r, w = os.pipe(); os.close(r)
+sys.exit(subprocess.call(sys.argv[1:], stdout=w, stderr=subprocess.DEVNULL))' bash "$GATE" run --commit "$SHA" --cwd "$R"; RC=$?
+[ "$RC" != 0 ] && ok || bad "closed stdout: the gate reported success"
+t=0; while [ ! -s "$W/orphan$n.pid" ] && [ "$t" -lt 30 ]; do /bin/sleep 0.1; t=$((t+1)); done   # absent: the check was stopped before it wrote
+if [ -s "$W/orphan$n.pid" ] && kill -0 "$(cat "$W/orphan$n.pid")" 2>/dev/null; then bad "closed stdout: the check is left running"; kill -9 "$(cat "$W/orphan$n.pid")" 2>/dev/null; else ok; fi
+if git -C "$R" worktree list | grep -q idd-ci-gate; then bad "closed stdout: worktree left behind"; else ok; fi
+repo; run; expect "pgid, nothing ran" 3 not-configured; [ -z "$(field PGID)" ] && ok || bad "PGID printed although no check ran"
+repo; cfg '{"ci":{"command":"kill -KILL $$"}}'; run; expect "check killed itself" 1 fail
+grep -q 'ended by signal SIGKILL' "$(field RECORD)" && ok || bad "record lacks the signal sentence: $(cat "$(field RECORD)")"
+
 # Records hold no output and no command by default
 repo; cfg '{"ci":{"command":"printf secret-; printf output"}}'; run; expect "pass record" 0 pass
 REC=$(field RECORD); grep -q "$SHA" "$REC" && ok || bad "record lacks commit"
@@ -158,6 +299,76 @@ fences = re.findall(r"^(`{3,})$", t, re.M)
 assert fences[0] == fences[-1] and all(len(f) < len(fences[0]) for f in fences[1:-1]), fences
 assert "\x1b" not in t
 CHECK
+
+# spec-example: local-ci-gate / results of status
+status() { OUT=$(bash "$GATE" status --cwd "$R" 2>"$W/err"); RC=$?; }
+repo; cfg "$MARKCMD"; DIRS=$(ls "$TMPDIR" | grep -c idd-ci-gate); status; expect "status: a command is set" 0 configured; notrun "status"
+[ "$(field COMMAND_SHA256)" = "$(printf '%s' 'touch "$MARK"' | python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')" ] && ok || bad "status: COMMAND_SHA256=$(field COMMAND_SHA256)"
+[ -z "$(field PGID)$(field RECORD)$(field LOG)" ] && ok || bad "status printed a field of a run"
+[ "$(ls "$TMPDIR" | grep -c idd-ci-gate)" = "$DIRS" ] && ok || bad "status made a gate directory"
+if git -C "$R" worktree list | grep -q idd-ci-gate; then bad "status made a worktree"; else ok; fi
+repo; status; expect "status: nothing set" 3 not-configured
+grep -q 'set ci.command' "$W/err" && ok || bad "status: not-configured has no message"
+[ -z "$(field COMMAND_SHA256)" ] && ok || bad "status: a hash without a command"
+repo; cfg '{"ci":{"mode":"remote"}}'; status; expect "status: remote" 10 remote
+repo; cfg '{"ci":{"command":"true","timeout_seconds":"abc"}}'; status; expect "status: invalid config" 4 error
+repo; printf '' > "$R/.gitignore"; cfg "$MARKCMD"; ci cfg; status; expect "status: tracked config" 4 error
+subco; cfg '{"ci":{"command":"true"}}'; status; expect "status: submodule checkout" 0 configured
+OUT=$(bash "$GATE" status --commit "$SHA" --cwd "$R" 2>"$W/err"); RC=$?; expect "status takes no --commit" 4 error
+OUT=$(bash "$GATE" nonsense --cwd "$R" 2>"$W/err"); RC=$?; expect "unknown subcommand" 4 error
+
+# spec-example: local-ci-gate / what is stored
+stored() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2],""))' "$R/.claude/.idd/state/idd-ci-gate-$SHA.json" "$1" 2>/dev/null; }
+runstate() { printf '{"run_id":"%s"}' "$1" > "$R/.claude/.idd/state/idd-all-run-7.json"; }   # what close-stage.py init leaves, as far as the gate reads it
+repo; cfg '{"ci":{"command":"true"}}'; mkdir -p "$R/.claude/.idd/state"; runstate run-aaaa; run; expect "stored: pass" 0 pass
+[ "$(stored result)" = pass ] && [ "$(stored commit)" = "$SHA" ] && ok || bad "stored pass: result=$(stored result) commit=$(stored commit)"
+status; [ -n "$(field COMMAND_SHA256)" ] && [ "$(stored command_sha256)" = "$(field COMMAND_SHA256)" ] && ok || bad "stored hash is not the one status prints"
+stored ended_utc | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' && ok || bad "stored end time: $(stored ended_utc)"
+[ -z "$(git -C "$R" status --porcelain)" ] && ok || bad "the stored result shows in git status"
+{ [ -f "$R/.claude/.idd/state/idd-ci-gate-$SHA.json" ] && ! grep -q 'true' "$R/.claude/.idd/state/idd-ci-gate-$SHA.json"; } && ok || bad "the stored result is missing or holds the command"
+# the close stage's reader (lib/ghread.py stored_ci_pass) accepts what the real gate wrote, and asks the real status
+accepts() { # since [run id] — the reader is given this run's id, as the close stage gives it
+  python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from ghread import stored_ci_pass; print(stored_ci_pass(sys.argv[2] + "/.claude/.idd/state", sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5]))' "$HERE/../../lib" "$R" "$SHA" "$1" "${2-run-aaaa}" 2>&1; }
+[ "$(accepts 0)" = True ] && ok || bad "the close stage's reader does not accept the gate's own pass: $(accepts 0)"
+[ "$(accepts 4102444800)" = False ] && ok || bad "a pass from before the run began is accepted"
+# the result belongs to the runs whose state was there when the check STARTED (review of PR #810): a check that an
+# earlier run started and that ends after a new run began is not the new run's
+[ "$(stored run_ids)" = "['run-aaaa']" ] && ok || bad "the stored result does not name the run it was started under: $(stored run_ids)"
+[ "$(accepts 0 run-bbbb)" = False ] && ok || bad "a pass that another run's check produced is accepted"
+[ "$(accepts 0 '')" = False ] && ok || bad "a pass is accepted for a run without an id"
+# the reader goes through no link on the way to the file, as the writer does (review of PR #810)
+mv "$R/.claude/.idd/state" "$W/state-moved$n"; ln -s "$W/state-moved$n" "$R/.claude/.idd/state"
+[ "$(accepts 0)" = False ] && ok || bad "a pass behind a linked state directory is accepted"
+rm "$R/.claude/.idd/state"; mv "$W/state-moved$n" "$R/.claude/.idd/state"; [ "$(accepts 0)" = True ] && ok || bad "fixture: the pass is not accepted after the directory is put back"
+mv "$R/.claude/.idd" "$W/idd-moved$n"; ln -s "$W/idd-moved$n" "$R/.claude/.idd"
+[ "$(accepts 0)" = False ] && ok || bad "a pass behind a linked .claude/.idd is accepted"
+rm "$R/.claude/.idd"; mv "$W/idd-moved$n" "$R/.claude/.idd"
+cfg '{"ci":{"command":"true # changed"}}'; [ "$(accepts 0)" = False ] && ok || bad "a pass of another command is accepted"
+# a check that was running when a new run replaced the run state stores the id it started under, not the new one
+repo; mkdir -p "$R/.claude/.idd/state"; runstate run-old
+printf '{"run_id":"run-new"}' > "$W/newstate$n"; cfg "{\"ci\":{\"command\":\"cp $W/newstate$n $R/.claude/.idd/state/idd-all-run-7.json\"}}"; run; expect "stored: the run state is replaced while the check runs" 0 pass
+[ "$(stored run_ids)" = "['run-old']" ] && ok || bad "the result names a run that began after its check started: $(stored run_ids)"
+[ "$(accepts 0 run-new)" = False ] && ok || bad "the new run accepts the pass of the earlier run's check"
+# no run state: nothing names a run, and no run accepts the result
+repo; cfg '{"ci":{"command":"true"}}'; mkdir -p "$R/.claude/.idd/state"; run; expect "stored: no run state" 0 pass
+[ "$(stored run_ids)" = "[]" ] && ok || bad "a result without a run state names runs: $(stored run_ids)"
+[ "$(accepts 0)" = False ] && ok || bad "a pass that names no run is accepted"
+repo; cfg '{"ci":{"command":"false"}}'; mkdir -p "$R/.claude/.idd/state"; run; expect "stored: fail" 1 fail
+[ "$(stored result)" = fail ] && ok || bad "stored fail: result=$(stored result)"
+# a later run for the same commit replaces the earlier answer
+cfg '{"ci":{"command":"true"}}'; run; expect "stored: second run" 0 pass; [ "$(stored result)" = pass ] && ok || bad "the second run did not replace the stored result"
+# no state directory: nothing is made (the directory is the close stage's; without it nobody reads a result)
+repo; cfg '{"ci":{"command":"true"}}'; run; expect "no state directory" 0 pass
+[ ! -e "$R/.claude/.idd/state" ] && ok || bad "the gate made the state directory"
+# a state directory that git does not ignore: the result would show as an untracked file and block the next run
+repo; printf '' > "$R/.gitignore"; ci noignore; cfg '{"ci":{"command":"true"}}'; printf 'local.json\n' > "$R/.claude/.idd/.gitignore"; mkdir -p "$R/.claude/.idd/state"; run; expect "state directory not ignored" 0 pass
+[ -z "$(ls "$R/.claude/.idd/state")" ] && ok || bad "the gate wrote a result into a state directory git does not ignore: $(ls "$R/.claude/.idd/state")"
+# never through a link
+repo; cfg '{"ci":{"command":"true"}}'; mkdir -p "$W/elsestate$n"; ln -s "$W/elsestate$n" "$R/.claude/.idd/state"; run; expect "linked state directory" 0 pass
+[ -z "$(ls "$W/elsestate$n")" ] && ok || bad "the gate wrote through a linked state directory"
+# a run whose verdict is withdrawn stores nothing
+repo; printf '#!/bin/sh\nprintf x >> "$1"\n' > "$W/rw$n.sh"; cfg "{\"ci\":{\"command\":\"sh $W/rw$n.sh $R/.claude/.idd/local.json\"}}"; mkdir -p "$R/.claude/.idd/state"; run; expect "config rewritten, with a state directory" 4 error
+[ ! -e "$R/.claude/.idd/state/idd-ci-gate-$SHA.json" ] && ok || bad "a withdrawn verdict was stored"
 
 # usage
 OUT=$(bash "$GATE" run 2>/dev/null); RC=$?; expect "missing --commit" 4 error

@@ -2,31 +2,42 @@
 # idd-ci-gate.sh — does a commit pass the CI command configured on this machine? (#465, spec local-ci-gate)
 #
 # Usage: idd-ci-gate.sh run --commit <sha> [--cwd <clone>]
-# Stdout: RESULT=<...>, and when the command ran RECORD=<file> and LOG=<file>
+#        idd-ci-gate.sh status [--cwd <clone>]     what a run would do; runs nothing and writes nothing (#588)
+# Stdout: RESULT=<...>; when the command starts PGID=<its process group>, and when it ran RECORD=<file> and LOG=<file>
 # Exit (closed list):
 #   0 pass · 1 fail · 2 timeout · 3 not-configured · 4 error · 10 remote
+#   status: 0 configured (a run would start the command; prints COMMAND_SHA256=<hash of the command>) · 3 · 4 · 10
 #
 # The command comes ONLY from ci.command in the repository's untracked .claude/.idd/local.json, which must be yours
-# and reached through no link (a linked worktree reads the main worktree's); nothing in the
+# and reached through no link (a linked worktree reads the main worktree's, a submodule checkout its own); nothing in the
 # repository is executed or inferred, so running this in someone else's clone runs only what you configured.
-# It runs in a detached worktree of the commit, removed on every exit path. Anything the gate cannot decide is
+# It runs in a detached worktree of the commit, removed on every exit path. When the commit has a .gitmodules its
+# submodules are initialized there first (git submodule update --init --recursive, which may use the network). Anything the gate cannot decide is
 # error (4), which never counts as passing.
 set -u
 # A relative PATH entry or BASH_ENV would resolve inside the clone, and a tracked bash could report a pass.
 unset BASH_ENV ENV
 CLEAN_PATH=""; IFS=:; for d in $PATH; do case "$d" in /*) CLEAN_PATH="${CLEAN_PATH:+$CLEAN_PATH:}$d" ;; esac; done; unset IFS
 export PATH="$CLEAN_PATH"
+# Where this script lives, for messages that name a sibling tool; taken out of the environment again before anything runs.
+IDD_CI_GATE_SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"; export IDD_CI_GATE_SELF_DIR
 # -I: a script on stdin would otherwise import from the current directory, and a tracked json.py would run as code.
 exec python3 -I - "$@" <<'PY'
-import hashlib, json, os, re, shutil, signal, stat, subprocess, sys, tempfile, time, unicodedata
+import hashlib, json, os, re, shlex, shutil, signal, stat, subprocess, sys, tempfile, time, unicodedata
 from datetime import datetime
+
+SELF_DIR = os.environ.pop('IDD_CI_GATE_SELF_DIR', '')
 
 DEFAULT_TIMEOUT = 3600
 TAIL_LINES = 40
 CONTROL = re.compile(r'\x1b\[[0-9;?]*[ -/]*[@-~]|[\x00-\x08\x0b-\x1f\x7f-\x9f]')
 GRACE_SECONDS = 5
 CONFIG_PARTS = ('.claude', '.idd', 'local.json')
-EXIT = {'pass': 0, 'fail': 1, 'timeout': 2, 'not-configured': 3, 'error': 4, 'remote': 10}
+TEMPLATE_PARTS = ('.claude', '.idd', 'local.json.example')
+LEGACY_PARTS = ('.claude', 'issue-driven-dev.local.json')   # read for a hint only, never for a command to run (#635)
+LEGACY_MAX_BYTES = 1 << 20
+STATE_PARTS = ('.claude', '.idd', 'state')   # the close stage's run-state directory (close-stage.py state_dir)
+EXIT = {'pass': 0, 'fail': 1, 'timeout': 2, 'not-configured': 3, 'error': 4, 'remote': 10, 'configured': 0}
 
 
 def finish(result, reason=''):
@@ -55,9 +66,24 @@ def git(cwd, *args):
     return subprocess.run(['git', '-C', cwd, *GIT_GUARD, *args], capture_output=True, text=True, errors='surrogateescape', env=ENV)
 
 
+def pointed_at(dotgit):
+    """The directory a .git file names (its one "gitdir: <path>" line), resolved; None when it is anything else."""
+    try:
+        fd = os.open(dotgit, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd, encoding='utf-8', errors='surrogateescape') as f:
+            text = f.read(8192)
+    except OSError:
+        return None
+    lines = text.splitlines()
+    if len(lines) != 1 or not lines[0].startswith('gitdir: '):
+        return None
+    return os.path.realpath(os.path.join(os.path.dirname(dotgit), lines[0][len('gitdir: '):]))
+
+
 def repo_roots(cwd):
-    """The repository's own root, then the main worktree's (a linked worktree has no untracked config of its own).
-    Nothing above them is searched: a config in a parent directory is not this repository's."""
+    """The root the config is read from: the repository's own, the main worktree's for a linked worktree (which has
+    no untracked config of its own), or a submodule checkout's own. Nothing above it is searched: a config in a
+    parent directory, or in a superproject, is not this repository's."""
     top = git(cwd, 'rev-parse', '--show-toplevel')
     if top.returncode != 0 or not top.stdout.strip():
         finish('error', f'{cwd} has no work tree')
@@ -77,9 +103,22 @@ def repo_roots(cwd):
         if os.path.realpath(dotgit) != os.path.realpath(gitdir.stdout.strip()):
             finish('error', f'{dotgit} is not the git directory git reports')
         return root
-    if os.path.isfile(dotgit) and not os.path.islink(dotgit) and os.path.basename(common_dir) == '.git':
-        return os.path.dirname(common_dir)      # linked worktree: the main worktree's config, and only that
-    finish('error', f'{root} is not an ordinary work tree: a symlinked .git, a submodule checkout, --separate-git-dir and worktrees of a bare repository are not supported')
+    if os.path.isfile(dotgit) and not os.path.islink(dotgit):
+        git_dir = os.path.realpath(gitdir.stdout.strip())
+        if git_dir != common_dir:
+            if os.path.basename(common_dir) == '.git':
+                return os.path.dirname(common_dir)      # linked worktree: the main worktree's config, and only that
+        elif pointed_at(dotgit) == git_dir:
+            # #535: a submodule checkout is its own repository. Its config is the untracked file in its own work tree,
+            # which passes the same checks as any other; nothing of the superproject is read. All three must hold:
+            # .git is a plain file, the git directory is the common one (not a linked worktree), and git names a
+            # superproject.
+            sup = git(cwd, 'rev-parse', '--show-superproject-working-tree')
+            if sup.returncode == 0 and sup.stdout.strip():
+                return root
+    finish('error', f'{root} is a kind of working copy this gate does not support (a symlinked .git, --separate-git-dir, '
+                    'a linked worktree of a submodule, or a worktree of a bare repository); use a separate clone of the '
+                    'repository (git clone), set ci.command there, and run the gate in it')
 
 
 def norm(path):
@@ -131,11 +170,57 @@ def check_config(root):
     return current
 
 
-def find_config(cwd):
-    root = repo_roots(cwd)
+def find_config(root):
     if os.path.lexists(os.path.join(root, *CONFIG_PARTS)) or os.path.islink(os.path.join(root, '.claude')):
         return check_config(root)
     return None
+
+
+def plain_file(path):
+    """A regular file that is not a link. Nothing is read from it."""
+    try:
+        return stat.S_ISREG(os.lstat(path).st_mode)
+    except OSError:
+        return False
+
+
+def legacy_has_command(root):
+    """Whether the old config path holds a ci.command. Any doubt is "no": a link, another kind of file, a file that
+    does not parse. The command itself is never returned."""
+    path = os.path.join(root, *LEGACY_PARTS)
+    if not plain_file(path) or os.path.islink(os.path.join(root, LEGACY_PARTS[0])):
+        return False
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd, 'rb') as f:
+            raw = f.read(LEGACY_MAX_BYTES + 1)
+        if len(raw) > LEGACY_MAX_BYTES:
+            return False
+        cfg = json.loads(raw.decode('utf-8'))
+    except (OSError, ValueError):
+        return False
+    ci = cfg.get('ci') if isinstance(cfg, dict) else None
+    command = ci.get('command') if isinstance(ci, dict) else None
+    return isinstance(command, str) and bool(command.strip())
+
+
+def not_configured(root):
+    """Why the gate ran nothing, and what is at hand in this repository to set it up (a closed list of hints)."""
+    said = ['set ci.command in .claude/.idd/local.json, or ci.mode to "remote" to use remote CI']
+    # #570: a template is named by its fixed path only; it is never read as configuration
+    if plain_file(os.path.join(root, *TEMPLATE_PARTS)):
+        said.append(f'this repository has a template: copy {"/".join(TEMPLATE_PARTS)} to .claude/.idd/local.json and edit it')
+    # #635: the gate reads one path only. A command left at the old path is named, with how to move it, and not run.
+    if legacy_has_command(root):
+        old = '/'.join(LEGACY_PARTS)
+        if os.path.lexists(os.path.join(root, *CONFIG_PARTS)):
+            said.append(f'the old config file {old} holds ci.command, and this gate does not read that file; '
+                        'copy its ci object into .claude/.idd/local.json by hand')
+        else:
+            tool = os.path.join(SELF_DIR, 'migrate-idd-config.sh') if SELF_DIR else 'scripts/migrate-idd-config.sh'
+            said.append(f'the old config file {old} holds ci.command, and this gate does not read that file; '
+                        f'move it with: bash {shlex.quote(tool)} --apply {shlex.quote(root)}')
+    return '; '.join(said)
 
 
 def load_ci(path):
@@ -174,14 +259,31 @@ def kill_group(pgid, sig):
         return False
 
 
-def run_command(command, checkout, log_path, timeout):
-    """Returns the command's exit code, or None on timeout. No process of its process group outlives this call;
+# #545: SIGINT and SIGQUIT are ignored in a background job of a shell without job control, and under a parent that
+# ignores them. An ignored signal stays ignored across exec and setsid, and bash cannot trap one that was ignored
+# when it started, so a check that sends itself Ctrl-C would fail whatever the commit holds.
+RESTORED = (signal.SIGINT, signal.SIGQUIT)
+IGNORED_AT_START = [s.name for s in RESTORED if signal.getsignal(s) == signal.SIG_IGN]
+
+
+def default_signals():
+    """Runs in the child, before exec: the check starts with the default action for these signals."""
+    for s in RESTORED:
+        signal.signal(s, signal.SIG_DFL)
+
+
+def run_group(argv, checkout, log_path, timeout, env, started=None):
+    """Returns the program's exit code, or None on timeout. No process of its process group outlives this call;
     a daemon that starts its own session (setsid) does."""
     with open(log_path, 'wb') as log:
-        proc = subprocess.Popen(['bash', '-c', command], cwd=checkout, stdin=subprocess.DEVNULL,
-                                stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env=ENV)
+        proc = subprocess.Popen(argv, cwd=checkout, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                start_new_session=True, env=env, preexec_fn=default_signals)
     code = None
     try:
+        # Inside the block that stops the group: announcing can fail (the reader of stdout is gone), and the check
+        # must not be left running because of it.
+        if started:
+            started(proc.pid)   # start_new_session: the child leads its own process group, so its pid is the group's id
         code = proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
         pass
@@ -196,13 +298,55 @@ def run_command(command, checkout, log_path, timeout):
     return code
 
 
+def run_command(command, checkout, log_path, timeout):
+    def announce(pgid):
+        """#541: which processes are this gate's. Two sessions that run the same command cannot tell their checks
+        apart by command line, and the directory name is random. Printed when the check starts, not at the end."""
+        try:
+            with open(os.path.join(os.path.dirname(log_path), 'pgid'), 'w') as f:
+                f.write(f'{pgid}\n')
+        except OSError:
+            pass
+        print(f'PGID={pgid}', flush=True)
+    return run_group(['bash', '-c', command], checkout, log_path, timeout, ENV, announce)
+
+
+def exit_text(code):
+    if code is None:
+        return '(timed out)'
+    if code >= 0:
+        return str(code)
+    try:
+        name = signal.Signals(-code).name
+    except ValueError:
+        name = f'number {-code}'
+    # #541: another process ended the check (another session, the system). That is not the commit failing a test.
+    return f'{code} — the check was ended by signal {name}; it did not end by itself, so this is not the commit failing a test'
+
+
+def init_submodules(checkout, log_path, timeout):
+    """#655: a detached worktree holds no submodule content, and a commit that needs its submodules cannot build
+    without it. Only when the commit has a .gitmodules. Returns None when done, else why it could not be done: that
+    is the environment's failure (network, an unreachable URL), never the commit's."""
+    if not os.path.lexists(os.path.join(checkout, '.gitmodules')):
+        return None
+    env = dict(ENV, GIT_TERMINAL_PROMPT='0')    # a URL that asks for a password fails instead of waiting
+    code = run_group(['git', *GIT_GUARD, 'submodule', 'update', '--init', '--recursive'], checkout, log_path, timeout, env)
+    if code == 0:
+        return None
+    return 'timed out' if code is None else f'git submodule update exited {code}'
+
+
 def write_record(path, result, sha, command, started, ended, code, checkout, log_path, post_tail):
     """What may reach an issue or PR. The command appears only as a hash, and output only on request (ci.post_output_tail),
     because both can hold secrets and this file is meant to be posted."""
     digest = hashlib.sha256(command.encode('utf-8')).hexdigest()[:12]
     lines = [f'## Local CI: {result}', '', f'- **Commit**: `{sha}`',
              f'- **Command**: sha256 `{digest}` (from local config)', f'- **Started**: {started}', f'- **Ended**: {ended}',
-             f'- **Exit code**: {"(timed out)" if code is None else code}']
+             f'- **Exit code**: {exit_text(code)}']
+    if IGNORED_AT_START:
+        lines.append(f'- **Signals**: {", ".join(IGNORED_AT_START)} ignored when the gate started; '
+                     'the check ran with the default action for them')
     if result == 'pass':
         pass
     elif post_tail:
@@ -218,12 +362,97 @@ def write_record(path, result, sha, command, started, ended, code, checkout, log
         f.write('\n'.join(lines) + '\n')
 
 
+RUN_STATE = re.compile(r'^idd-all-run-[0-9]+\.json$')
+
+
+def state_directory(cwd):
+    """The close stage's run-state directory of this work tree, or None unless .claude, .claude/.idd and
+    .claude/.idd/state are real directories of this user (no link on the way). Nothing is created."""
+    top = git(cwd, 'rev-parse', '--show-toplevel')
+    if top.returncode != 0 or not top.stdout.strip():
+        return None, None
+    current = os.path.realpath(top.stdout.strip())
+    try:
+        for part in STATE_PARTS:
+            current = os.path.join(current, part)
+            st = os.lstat(current)
+            if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+                return None, None
+    except OSError:
+        return None, None
+    return top.stdout.strip(), current
+
+
+def runs_now(cwd):
+    """The run ids of the run states that are in the state directory now. Read when the check starts: the result
+    belongs to the runs that were there then, so a check that an earlier run started is not accepted by a run that
+    began while it was still going. Anything unreadable is left out; an empty list is accepted by no run."""
+    _, where = state_directory(cwd)
+    ids = []
+    if not where:
+        return ids
+    try:
+        names = sorted(n for n in os.listdir(where) if RUN_STATE.match(n))
+    except OSError:
+        return ids
+    for name in names:
+        try:
+            fd = os.open(os.path.join(where, name), os.O_RDONLY | os.O_NOFOLLOW | getattr(os, 'O_NONBLOCK', 0))
+            with os.fdopen(fd, 'rb') as f:
+                if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                    continue
+                data = json.loads(f.read(LEGACY_MAX_BYTES).decode('utf-8'))
+        except (OSError, ValueError):
+            continue
+        run_id = data.get('run_id') if isinstance(data, dict) else None
+        if isinstance(run_id, str) and run_id and run_id not in ids:
+            ids.append(run_id)
+    return ids
+
+
+def store_result(cwd, sha, command, result, started_utc, ended_utc, run_ids):
+    """#659: the answer for this commit and command, left where the close stage keeps the run state of this clone
+    (<work tree>/.claude/.idd/state), so that it need not run the same check on the same commit again. Written only
+    into a directory that is already there, is a real directory of this user and is reached through no link (the
+    close stage makes it), and only when git ignores the file. No path is taken from the caller. A failure to write is not an error
+    of the gate: without the file the close stage runs the check itself."""
+    top, current = state_directory(cwd)
+    if not current:
+        return
+    try:
+        # Only where git ignores the file: an untracked result would show in `git status` and stop the next run at
+        # "the working tree must be clean". Nothing guarantees that a repository ignores this directory.
+        target = os.path.join(current, f'idd-ci-gate-{sha}.json')
+        if git(top, 'check-ignore', '-q', '--', target).returncode != 0:
+            return
+        body = json.dumps({'commit': sha, 'command_sha256': hashlib.sha256(command.encode('utf-8')).hexdigest(),
+                           'result': result, 'started_utc': started_utc, 'ended_utc': ended_utc,
+                           'run_ids': run_ids}) + '\n'
+        fd, tmp = tempfile.mkstemp(prefix='.idd-ci-gate-', dir=current)
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                f.write(body)
+            os.replace(tmp, target)
+        except OSError:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+    except OSError:
+        return
+
+
+def utc():
+    return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+
+
 def main(argv):
-    if not argv or argv[0] != 'run':
-        finish('error', 'usage: idd-ci-gate.sh run --commit <sha> [--cwd <clone>]')
+    if not argv or argv[0] not in ('run', 'status'):
+        finish('error', 'usage: idd-ci-gate.sh run --commit <sha> [--cwd <clone>] | idd-ci-gate.sh status [--cwd <clone>]')
+    action, takes = argv[0], (('--commit', '--cwd') if argv[0] == 'run' else ('--cwd',))
     commit, cwd, rest = None, os.getcwd(), argv[1:]
     while rest:
-        if rest[0] in ('--commit', '--cwd') and len(rest) > 1:
+        if rest[0] in takes and len(rest) > 1:
             if rest[0] == '--commit':
                 commit = rest[1]
             else:
@@ -231,12 +460,13 @@ def main(argv):
             rest = rest[2:]
         else:
             finish('error', f'unknown or incomplete argument: {rest[0]}')
-    if not commit or commit.startswith('-'):
+    if action == 'run' and (not commit or commit.startswith('-')):
         finish('error', '--commit must name a commit')
     if git(cwd, 'rev-parse', '--git-dir').returncode != 0:
         finish('error', f'{cwd} is not a git repository')
 
-    config = find_config(cwd)
+    root = repo_roots(cwd)
+    config = find_config(root)
     ci = load_ci(config) if config else {}
 
     mode = ci.get('mode', 'local')
@@ -253,8 +483,12 @@ def main(argv):
     if mode == 'remote':
         finish('remote')
     if 'command' not in ci:
-        finish('not-configured', 'set ci.command in .claude/.idd/local.json, or ci.mode to "remote" to use remote CI')
+        finish('not-configured', not_configured(root))
     command = ci['command']
+    if action == 'status':
+        # #588: what a run would do, read by the same code a run uses, with nothing run and nothing written
+        print(f'COMMAND_SHA256={hashlib.sha256(command.encode("utf-8")).hexdigest()}')
+        finish('configured')
     with open(config, 'rb') as f:
         config_before = hashlib.sha256(f.read()).digest()
 
@@ -274,8 +508,14 @@ def main(argv):
         if add.returncode != 0:
             finish('error', f'checkout failed: {add.stderr.strip()}')
         added = True
-        started = now()
+        why = init_submodules(checkout, log_path, timeout)
+        if why:
+            print(f'LOG={log_path}')
+            finish('error', f'the submodules of {sha[:12]} could not be initialized in the checkout ({why}); '
+                            'this is the environment, not a failing commit — see the log')
+        started, started_utc, run_ids = now(), utc(), runs_now(cwd)
         code = run_command(command, checkout, log_path, timeout)
+        ended_utc = utc()
         result = 'timeout' if code is None else ('pass' if code == 0 else 'fail')
         write_record(record, result, sha, command, started, now(), code, checkout, log_path, post_tail)
         print(f'RECORD={record}\nLOG={log_path}')
@@ -291,6 +531,7 @@ def main(argv):
         changed = True
     if changed:
         finish('error', f'{config} changed during the run; check it before trusting this or later results')
+    store_result(cwd, sha, command, result, started_utc, ended_utc, run_ids)
     finish(result)
 
 

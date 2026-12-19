@@ -134,4 +134,16 @@ assert_exit "helper-fail: apply returns non-zero (skill → skip-commit)" 1 "$RC
 require "helper-fail: bare .claude/ NOT removed (sed skipped, not half-edited)" grep -qxF ".claude/" "$G"
 assert_grep "helper-fail: user top line preserved" "# top" "$(cat "$G")"
 
+# --- Test 6: a .gitignore that is a symlink to a hook → helper refuses (#447) --
+# spec-example: git-ignore-block-writer-helper / the Stage 4.5 carve-out call on a .gitignore linked to a hook
+# The flow's own `touch` only updates the hook's mtime; the helper then refuses,
+# the skill falls back to skip-commit, and the hook's content is unchanged.
+R="$(mk)" || exit 1
+printf '#!/bin/sh\nexit 0\n' > "$R/.git/hooks/pre-commit"
+HOOK_BEFORE="$(cksum < "$R/.git/hooks/pre-commit")"
+ln -s .git/hooks/pre-commit "$R/.gitignore"
+apply_stage45_carveout "$R/.gitignore" 2>/dev/null; RC=$?
+assert_exit "symlink: apply returns non-zero (skill → skip-commit)" 1 "$RC"
+assert_eq "symlink: the hook behind .gitignore is unchanged" "$HOOK_BEFORE" "$(cksum < "$R/.git/hooks/pre-commit")"
+
 print_summary "stage45-carveout-migration"

@@ -625,6 +625,18 @@ for c in idd-list idd-all idd-implement idd-plan; do
   assert_output_grep "$c: allowed-tools pre-approves jq"      'Bash(jq:*)' "$f"
   assert_output_grep "$c: allowed-tools pre-approves python3" 'Bash(python3:*)' "$f"
 done
+# spec-example: actionability-gate / tools in idd-plan's frontmatter
+# idd-plan's steps call these tools (Step 4 is EnterPlanMode / ExitPlanMode, the reason the skill exists), and its
+# list had Bash prefixes only. allowed-tools is pre-approval, so a missing entry is a permission prompt, or a stall
+# in an unattended run. Read from the frontmatter only: the body mentions every one of these names.
+PLAN_FM="$(awk '/^---$/{c++; next} c==1' "$SKILLS/idd-plan/SKILL.md")"
+PLAN_TOOLS="$(printf '%s\n' "$PLAN_FM" | sed -n '/^allowed-tools:/,/^[a-z-]*:/p' | sed -n 's/^  - //p')"
+for t in Read EnterPlanMode ExitPlanMode AskUserQuestion TaskCreate TaskUpdate TaskList Skill; do
+  assert_eq "idd-plan: allowed-tools lists $t" "$t" "$(printf '%s\n' "$PLAN_TOOLS" | grep -x -- "$t")"
+done
+for t in Write Edit; do   # nothing stateful is pre-approved before the plan is approved
+  assert_eq "idd-plan: allowed-tools does not pre-approve $t" "" "$(printf '%s\n' "$PLAN_TOOLS" | grep -x -- "$t")"
+done
 # No consumer may fetch comments through `gh issue view --json …comments` — that connection returns only
 # the OLDEST 100 comments, so on a long issue the latest Diagnosis is the one dropped. Command lines only
 # (not `#` notes, not `>` prose), comments in ANY --json field position. Round 4's guard
