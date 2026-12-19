@@ -473,6 +473,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The close stage reads the Clarity Surface table as the diagnosis gate does (#835).** A row whose Status is none
+  of the five values (`open`, an empty cell) stopped a diagnosis but not a merge. Under a Clarity Surface heading such
+  a row is now an open question for the close stage and for rest mode too. A Status column of another table keeps the
+  old reading, so a progress table does not hold a merge. Change `idd-835-clarity-status-values`.
 - **Updating the branch from the default branch no longer stops the merge (#589).** The close stage refused any
   commit that did not name the issue, so merging `main` into the branch, or building on another issue's branch that
   was squash-merged first, always ended in a merge by hand. A merge commit of the default branch, and a commit none

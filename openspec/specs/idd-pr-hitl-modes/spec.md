@@ -413,7 +413,7 @@ tests:
 ---
 ### Requirement: The close stage merges only runs whose intent was confirmed
 
-The close stage SHALL merge, push or close only when the run's intent was confirmed. It SHALL read the issue and its comments as GitHub renders them (`body_html`), and SHALL stop at verified, with the PR left open, when any of these holds (a closed list): a comment on the issue was posted by an account without write access to the repository, bots excepted; the issue body shows an open clarity question, read wherever GitHub shows it and whatever heading stands above it (in a table with a `Status` header, a row whose Status cell starts with `surfaced` or `deferred`; in a table without one, a row with a cell that is exactly `surfaced` or `deferred`; outside any table, a line with pipes whose cell starts with one of the two words); the Diagnosis that idd-all Phase 2 routes on (the newest trusted comment with a `## Diagnosis` line) has no readable Complexity tier; or any comment shows a record line `- **Reason**: <literal>` whose literal is `unattended-auto-Step-3.4-layerV-deferred` or `unattended-auto-Step-4-choice-default` and no Decision comment was posted after it. A Decision comment records what a person decided; it answers every record posted before it. The tier of the Diagnosis SHALL NOT stop the close stage: an unattended run that implemented a Plan, Spectra or SDD-warranted issue merges and closes like any other when every check passes (decision of 2026-11-10, comment 6761899504, which replaces that item of decision 6566557673). Proposed Corrections that an unattended run listed and nobody answered SHALL NOT stop the close stage either; the close stage SHALL count the comments that show a Proposed Corrections section with content after the latest Decision comment, put that count in its result as `proposed_corrections`, and the run report SHALL say how many there are and that they were not applied (decision of 2026-11-10, comment 6761657951). Foresay's traceable branch requires the intent to be clear and the action reversible; unattended runs skip intent confirmations on purpose and record that they did, and comments and attachments steer diagnose and implement. The Stage 1 strategy confirmation an unattended diagnose performs itself is attention, not a skipped confirmation, and is not on the list (decision of 2026-11-02, comment 6568180861). The threat model is an orchestrator that can be wrong, not one that deceives: these checks stop honest mistakes, and they cannot stop an orchestrator that deliberately mislabels a finding, omits a record or posts a Decision on its own.
+The close stage SHALL merge, push or close only when the run's intent was confirmed. It SHALL read the issue and its comments as GitHub renders them (`body_html`), and SHALL stop at verified, with the PR left open, when any of these holds (a closed list): a comment on the issue was posted by an account without write access to the repository, bots excepted; the issue body shows an open clarity question, read wherever GitHub shows it and whatever heading stands above it (in a table with a `Status` header, a row whose Status cell starts with `surfaced` or `deferred`; in a table without one, a row with a cell that is exactly `surfaced` or `deferred`; outside any table, a line with pipes whose cell starts with one of the two words; and under a Clarity Surface heading, as the diagnosis gate reads it, a row whose Status is none of `surfaced`, `deferred`, `resolved`, `dismissed` and `passed`, an empty cell included, and every row of the first table there when it has no `Status` column); the Diagnosis that idd-all Phase 2 routes on (the newest trusted comment with a `## Diagnosis` line) has no readable Complexity tier; or any comment shows a record line `- **Reason**: <literal>` whose literal is `unattended-auto-Step-3.4-layerV-deferred` or `unattended-auto-Step-4-choice-default` and no Decision comment was posted after it. A Decision comment records what a person decided; it answers every record posted before it. The tier of the Diagnosis SHALL NOT stop the close stage: an unattended run that implemented a Plan, Spectra or SDD-warranted issue merges and closes like any other when every check passes (decision of 2026-11-10, comment 6761899504, which replaces that item of decision 6566557673). Proposed Corrections that an unattended run listed and nobody answered SHALL NOT stop the close stage either; the close stage SHALL count the comments that show a Proposed Corrections section with content after the latest Decision comment, put that count in its result as `proposed_corrections`, and the run report SHALL say how many there are and that they were not applied (decision of 2026-11-10, comment 6761657951). Foresay's traceable branch requires the intent to be clear and the action reversible; unattended runs skip intent confirmations on purpose and record that they did, and comments and attachments steer diagnose and implement. The Stage 1 strategy confirmation an unattended diagnose performs itself is attention, not a skipped confirmation, and is not on the list (decision of 2026-11-02, comment 6568180861). The threat model is an orchestrator that can be wrong, not one that deceives: these checks stop honest mistakes, and they cannot stop an orchestrator that deliberately mislabels a finding, omits a record or posts a Decision on its own.
 
 #### Scenario: A comment by someone without write access
 
@@ -472,6 +472,24 @@ The close stage SHALL merge, push or close only when the run's intent was confir
 - **WHEN** the close stage runs
 - **THEN** the row does not stop the run, because its status is no longer `deferred`
 
+#### Scenario: A status outside the list
+
+- **GIVEN** a row under `### Clarity Surface` whose Status is `open`
+- **WHEN** the close stage runs
+- **THEN** it stops, as the diagnosis gate does for the same row
+
+##### Example: status values under the Clarity Surface heading
+
+| Heading | Status cell | Result |
+| --- | --- | --- |
+| `### Clarity Surface` | `open` | stopped |
+| `### Clarity Surface` | empty | stopped |
+| `### Clarity Surface` | `Resolved` | stopped |
+| `### Clarity Surface` | `resolved @ 2026-12-01 (reason: x)` | not stopped |
+| `### Clarity Surface` | `dismissed`, `passed` | not stopped |
+| `### Clarity Surface`, no Status column | — | stopped |
+| `## Current Status` | `in progress` | not stopped |
+
 #### Scenario: An open clarity question wherever GitHub shows it
 
 - **GIVEN** the issue body holds a clarity row
@@ -492,6 +510,20 @@ The close stage SHALL merge, push or close only when the run's intent was confir
 | under `### Clarity Surface` | `resolved @ … (reason: deferred to the next issue)` | not stopped |
 | under `### Clarity Surface`, another cell quotes the word deferred | `resolved` | not stopped |
 | inside a code fence | `surfaced` | not stopped |
+
+
+<!-- @trace
+source: idd-835-clarity-status-values
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/scripts/clarity-gate.py
+  - plugins/issue-driven-dev/scripts/lib/intent.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/lib/clarity.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+-->
 
 ---
 ### Requirement: The close stage stops when someone else became involved

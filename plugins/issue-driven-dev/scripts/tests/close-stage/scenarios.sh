@@ -480,6 +480,25 @@ pr_scenario clarity; clarity_fixture clarity-surfaced; run_stage; stop_case "an 
 pr_scenario clarity-resolved; clarity_fixture clarity-resolved; run_stage; merged_case "a resolved Clarity row that keeps its Reason (r4 #18)"
 pr_scenario clarity-deferred-other; clarity_fixture clarity-deferred-other; run_stage
 stop_case "a deferred Clarity row with another reason (r4 #27)" "open question"
+# spec-example: idd-pr-hitl-modes / status values under the Clarity Surface heading
+clarity_row() { python3 - "$S/gh" "$1" "$2" "${3:-Status}" <<'EOF'
+import html, sys
+d, heading, cell, head = sys.argv[1:5]
+open(d + "/issue-body", "w").write(f"{heading}\n\n| Type | Question for you | {head} |\n|---|---|---|\n| ambiguity | y? | {cell} |\n")
+n = len(heading) - len(heading.lstrip("#"))
+open(d + "/issue-body.html", "w").write(f"<h{n}>{html.escape(heading.lstrip('# '))}</h{n}>\n<table><thead><tr><th>Type</th><th>Question for you</th><th>{head}</th></tr></thead>"
+    f"<tbody><tr><td>ambiguity</td><td>y?</td><td>{html.escape(cell)}</td></tr></tbody></table>\n")
+EOF
+}
+for cell in open "" "todo: ask" "Resolved" "resolvedish"; do   # #835
+  pr_scenario "clarity-status-$RANDOM"; clarity_row "### Clarity Surface" "$cell"; run_stage
+  stop_case "Clarity Surface, Status '$cell'" "open question"
+done
+for cell in resolved dismissed passed "resolved @ 2026-12-01 (reason: x)"; do
+  pr_scenario "clarity-status-$RANDOM"; clarity_row "### Clarity Surface" "$cell"; run_stage; merged_case "Clarity Surface, Status '$cell'"
+done
+pr_scenario clarity-nostatus; clarity_row "### Clarity Surface" "done" "Answer"; run_stage; stop_case "a Clarity Surface table without a Status column" "open question"
+pr_scenario clarity-progress; clarity_row "## Current Status" "in progress"; run_stage; merged_case "a progress table under another heading is not a clarity table"
 pr_scenario clarity-second; clarity_fixture clarity-second; run_stage; stop_case "an open row in the second Clarity block (r4 #30)" "open question"
 pr_scenario clarity-fenced; clarity_fixture clarity-fenced; run_stage; merged_case "a Clarity example inside a code fence"
 # r7 #2: the row is read wherever GitHub shows it; the heading above it does not matter.

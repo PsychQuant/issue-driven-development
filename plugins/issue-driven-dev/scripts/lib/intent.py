@@ -9,6 +9,7 @@ be wrong, not deceptive.
 import os
 import re
 
+import clarity
 import rendered
 from ghread import (Stop, TRUSTED, can_write, connection, entry_count, first_line, gh_json, html_root,
                     latest_diagnosis, run_cmd, ts)
@@ -18,7 +19,7 @@ SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # takes a decision a person would otherwise confirm (rules/append-vs-modify.md
 # § Reason pattern registry). Matched only as a record's `- **Reason**:` line in
 # the latest Diagnosis, outside code fences, so prose that names them does not count.
-OPEN_STATUSES = ("surfaced", "deferred")
+OPEN_STATUSES = clarity.OPEN
 INTENT_SKIP_REASONS = ("unattended-auto-Step-3.4-layerV-deferred", "unattended-auto-Step-4-choice-default")
 REASON_LINE_RE = re.compile(r"^Reason\s*[:：]")
 DECISION_HEAD_RE = re.compile(r"^#{1,6}[ \t]*(?:\U0001F3AF[ \t]*)?Decision\b")
@@ -193,9 +194,18 @@ def open_clarity_rows(issue):
     - in a table without one: a row with a cell that is exactly `surfaced` or `deferred`;
     - outside any table: a line with pipes GitHub did not draw as a table whose cell starts with one of them.
     A resolved row keeps its Reason and may quote the words in other cells, so only the status decides.
+    Under a Clarity Surface heading the rule is the one of the diagnosis gate (scripts/clarity-gate.py, #835): a row
+    whose Status is not one of the five values is open as well, and so is every row of the block's first table when it
+    has no Status column. Elsewhere it is not: a table of progress has a Status column too.
     """
     root = html_root(issue.get("body_html"), issue.get("body"))
     found = []
+    strict, unjudged = set(), set()
+    for section in rendered.sections(root, "clarity surface", max_level=6, ignore_case=True, deep=True):
+        headed = [t for t in rendered.tables(section) if (rendered.table_rows(t) or [(False, [])])[0][0]]
+        strict.update(id(t) for t in headed)
+        if headed and "status" not in [c.strip().lower() for c in rendered.table_rows(headed[0])[0][1]]:
+            unjudged.add(id(headed[0]))
     for table in rendered.tables([root]):
         rows = rendered.table_rows(table)
         header = [c.strip().lower() for c in rows[0][1]] if rows and rows[0][0] else []
@@ -204,8 +214,11 @@ def open_clarity_rows(issue):
             if head:
                 continue
             if status is not None:
-                if status < len(cells) and cells[status].strip().lower().startswith(OPEN_STATUSES):
+                cell = cells[status].strip() if status < len(cells) else ""
+                if cell.lower().startswith(OPEN_STATUSES) or (id(table) in strict and clarity.value_of(cell) is None):
                     found.append(" | ".join(cells))
+            elif id(table) in unjudged:
+                found.append(" | ".join(cells))
             elif any(cell.strip().lower() in OPEN_STATUSES for cell in cells):
                 found.append(" | ".join(cells))
     for el, run, _ in rendered.lines(root):
