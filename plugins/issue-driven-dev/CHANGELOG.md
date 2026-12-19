@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Every verify report states how large the change has become, next to the round before (#647).** Rules for fix rounds
+  are in `references/fix-rounds.md`: stop with a message instead of adding a mechanism, promise no more than the program
+  does, leave alone what the change did not bring. Change `idd-647-size-of-the-change`.
 - **From the second verify round on, the reviewers know what earlier rounds settled (#596).** `verify-round.py history`
   builds the list from the verify reports, fix plans and Decision comments on GitHub. A claimed fix is something to
   check; what the coordinator rejected, and serious findings filed for later, stay open. Change `idd-596-settled-facts`.
