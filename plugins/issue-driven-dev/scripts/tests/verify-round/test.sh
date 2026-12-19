@@ -9,7 +9,7 @@ PLUGIN="$(cd "$HERE/../../.." && pwd)"
 . "$PLUGIN/scripts/lib/git-fixture-helpers.sh"
 git_fixture_setup
 VR="$PLUGIN/scripts/verify-round.py"
-W="$(git_fixture_mktemp)"
+W="$(git_fixture_mktemp)" || exit 1
 export HOME="$W/home" XDG_CACHE_HOME=""; mkdir -p "$HOME" "$W/bin"
 ROOT="$HOME/.cache/idd/verify"
 
@@ -221,7 +221,7 @@ assert_exit "all 9 × 9 pairs of severities" 0 $?
 echo "verify-round: the engine copy"
 # spec-example: idd-verify / where the engine copy goes
 E="$W/engine.js"; echo "return 1" > "$E"
-R="$(git_fixture_mktemp)"; git_fixture_init "$R"; mkdir "$R/inner"
+R="$(git_fixture_mktemp)" || exit 1; git_fixture_init "$R"; mkdir "$R/inner"
 vr engine-copy --from "$E" --session "$R"; assert_exit "in the session's working directory" 0 "$RC"; F="$OUT"
 assert_true "the copy is the engine, byte for byte" "cmp -s '$E' '$F'"; assert_eq "git does not show it" "" "$(git -C "$R" status --porcelain)"
 vr engine-copy --from "$E" --session "$R" --cwd "$W"; assert_grep "a clone outside the session: still the session's directory" "$R/.claude/.idd/verify-engine/" "$OUT"

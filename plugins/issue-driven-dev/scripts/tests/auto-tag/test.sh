@@ -29,6 +29,8 @@ README="$PLUGIN_ROOT/README.md"
 HELPERS="$HERE/../../lib/assert-helpers.sh"
 [ -f "$HELPERS" ] || { echo "✗ missing $HELPERS — cannot run suite" >&2; exit 1; }
 . "$HELPERS"
+. "$PLUGIN_ROOT/scripts/lib/git-fixture-helpers.sh"
+git_fixture_setup
 
 assert_file_exists "config-protocol.md exists" "$PROTOCOL"
 assert_file_exists "idd-issue SKILL.md exists" "$ISSUE"
@@ -71,13 +73,11 @@ assert_output_grep "README: baseline/verified naming shown"        "idd-{N}-base
 
 # ── #506: who pushes the verified tag. The block of Step 4.5 is run as the skill writes it. ──
 # spec-example: idd-verify / where the verified tag goes
-. "$PLUGIN_ROOT/scripts/lib/git-fixture-helpers.sh"
-git_fixture_setup
-ROOT_ABS="$(cd "$PLUGIN_ROOT" && pwd)"; W="$(git_fixture_mktemp)"
+ROOT_ABS="$(cd "$PLUGIN_ROOT" && pwd)"; W="$(git_fixture_mktemp)" || exit 1
 awk '/^### Step 4\.5/{s=1} s&&/^```bash/{f=1;next} f&&/^```/{exit} f' "$VERIFY" > "$W/tag.sh"
 require "Step 4.5's block was found" grep -q 'git tag "$TAG"' "$W/tag.sh"
 tagged() { # name state-file marker → "<local> <remote>"
-  local c r; r="$(git_fixture_mktemp)"; c="$(git_fixture_mktemp)"
+  local c r; r="$(git_fixture_mktemp)" || exit 1; c="$(git_fixture_mktemp)" || exit 1
   git_fixture_init "$r" --bare; git_fixture_init "$c"
   git -C "$c" commit -q --allow-empty -m x; git -C "$c" remote add origin "$r"; mkdir -p "$c/.claude/.idd/state"
   [ "$2" = no ] || echo '{}' > "$c/.claude/.idd/state/$2"
