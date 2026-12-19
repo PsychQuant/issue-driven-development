@@ -460,6 +460,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A spec check no longer ends without an answer (#558).** `spec-change.py archived` printed a traceback and exited 1,
+  which reads as `refuse`, when a directory name below `changes/` was not valid UTF-8; it answers `error` now. One git command
+  has ten minutes: a tree with millions of paths could hold an unattended run without a word. Change `idd-558-checks-answer`.
+
 - **A meeting in `/idd-all-chain` is no longer a verify FAIL (#384).** A meeting stops at `diagnosed` on purpose; the
   chain read that as a failure and dropped every issue queued under the same root. `scripts/run-route.sh` says what
   a run did, from its commits first and the trusted Diagnosis second; a meeting is listed with its next step, the

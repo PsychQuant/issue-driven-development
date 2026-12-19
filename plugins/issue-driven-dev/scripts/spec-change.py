@@ -203,6 +203,7 @@ NOT_OPTIONAL = "; the spec change is not optional in a repository you can write 
 DESKTOP_HINT = ("; on macOS the desktop app is the other way: `brew install --cask spectra-app` "
                 "(https://github.com/kaochenlong/spectra-app), then link its command onto PATH")
 NODE_MIN = (22, 14)
+GIT_TIMEOUT = 600   # seconds for one git command (#558): a tree with millions of paths must not hold an unattended run
 
 
 class Usage(Exception):
@@ -239,9 +240,12 @@ def git(cwd, *args, check=True):
     env = dict(os.environ, GIT_LITERAL_PATHSPECS="1")   # a spec_dir is a path, never pathspec magic
     try:
         # core.quotePath=false: paths come back as stored, not quoted (a capability named 中文能力 was skipped)
-        p = subprocess.run(["git", "-c", "core.quotePath=false", "-C", cwd, *args], capture_output=True, env=env)
+        p = subprocess.run(["git", "-c", "core.quotePath=false", "-C", cwd, *args], capture_output=True, env=env,
+                           timeout=GIT_TIMEOUT)
     except FileNotFoundError:
         raise Fail("git is not on PATH")
+    except subprocess.TimeoutExpired:
+        raise Fail(f"git {' '.join(args[:2])} did not end within {GIT_TIMEOUT} seconds")
     if check and p.returncode != 0:
         raise Fail(f"git {' '.join(args[:2])} failed: {p.stderr.decode('utf-8', 'replace').strip()[:200]}")
     return p
@@ -402,7 +406,10 @@ def cmd_archived(argv):
         top = repo_top(a["--cwd"])
         rev = resolve(top, a["--ref"])
         sd = spec_dir_at(top, rev)
-        listing = git_text(top, "ls-tree", "-d", "-z", "--name-only", rev, "--", f"{sd}/changes/", f"{sd}/changes/archive/")
+        try:
+            listing = git_text(top, "ls-tree", "-d", "-z", "--name-only", rev, "--", f"{sd}/changes/", f"{sd}/changes/archive/")
+        except UnicodeDecodeError:   # exit 1 would read as refuse (#558)
+            raise Fail(f"a path under {sd}/changes/ is not valid UTF-8")
         dirs = set(p for p in listing.split("\0") if p)
         archived = [d.rsplit("/", 1)[1] for d in dirs if d.startswith(f"{sd}/changes/archive/")]
         not_archived, why = [], []
@@ -577,9 +584,9 @@ def submodule_git(cwd, *args, stdin=None):
         env.pop(name, None)
     command = ["git", "-c", "core.quotePath=false", "-c", "safe.bareRepository=explicit", "-C", cwd, *args]
     try:
-        return subprocess.run(command, capture_output=True, env=env, input=stdin)
-    except OSError:
-        # A checkout that disappears or becomes unreadable is also unavailable.
+        return subprocess.run(command, capture_output=True, env=env, input=stdin, timeout=GIT_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired):
+        # A checkout that disappears, becomes unreadable or keeps git busy past the limit is also unavailable.
         return subprocess.CompletedProcess(command, 128, b"", b"")
 
 
