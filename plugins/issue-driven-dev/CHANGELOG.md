@@ -367,6 +367,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The spec wrapper says what to do when the session has no `spectra-*` skill (#648, #613).** Those skills are
+  files that `spectra init --tools claude` writes into a project; a fresh clone that does not track them has the
+  command and not the skills, and the contract named skills that could not be called. The wrapper then follows the
+  same text from `spectra instructions --skill <propose|apply|verify>` (names without the prefix) and says so in
+  Implementation Complete. The preflight checks that the three texts can be printed; when one cannot, it answers
+  `install-spectra` with a message that begins `update Spectra:`.
 - **A repository without a spec directory no longer stops an issue that needs no spec (#544).** The spec preflight
   answered `init-openspec` before anyone asked whether the issue changes behaviour, so a manuscript repository had
   to set up Spectra to have one sentence corrected. The wrapper now asks that question first, for `init-openspec`
