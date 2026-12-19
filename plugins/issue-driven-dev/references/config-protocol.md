@@ -778,9 +778,10 @@ The steps that search, and take the current name first. This list is closed — 
 | [`pr-flow.md`](pr-flow.md) "Interaction with `idd-close`" | open pull requests of the issue |
 | [`pr-issue-matching.md`](pr-issue-matching.md) | the coarse filter of the matching contract |
 | [`ic-r011-checkpoint.md`](ic-r011-checkpoint.md) "Existing issue already covers" | a duplicate of a candidate issue |
+| `idd-verify` Step 0.5, input auto-detect | an open pull request of the issue |
 | `idd-verify` Step 5b, `scripts/followup-ledger.py pending` | the follow-up issue that carries the key of a recorded row (the name is inside the query, `repo:<name>`). A name that cannot be read is not searched: the answer is `unknown` |
 
-**Not wired, and still affected.** The pull-request search of `idd-verify`'s input auto-detect, and the two documents that repeat it (`usecase-routing.md`, `external-agent-delegation.md`), run `gh pr list --search` without `--repo`. gh then takes the name from the git remote of the current directory, and a remote URL usually still holds the old name after a transfer, so that search can answer zero results too. There is no name in the command to replace; it is open work, not an exemption.
+**Not wired, and still affected.** Two documents that show the pull-request search of `idd-verify`'s input auto-detect (`usecase-routing.md`, `external-agent-delegation.md`) write `gh pr list --search` without `--repo`. gh then takes the name from the git remote of the current directory, and a remote URL usually still holds the old name after a transfer, so a search typed from them can answer zero results too. The step itself is wired (#803).
 
 ## When skills should write back to config
 

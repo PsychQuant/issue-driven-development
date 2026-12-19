@@ -485,6 +485,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`idd-verify` finds the open pull request of an issue after the repository was renamed or transferred (#803).** Its
+  input detection now searches under the current name. Change `idd-803-input-detection-current-name`.
 - **A failed verify no longer blocks its own fix round (#445).** `idd-update` wrote the findings into `### Blocking`,
   which the actionability gate reads as an outside blocker. They go into `### Open verify findings`. Change
   `idd-445-findings-are-no-blocker`.
