@@ -61,6 +61,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -2207,6 +2208,8 @@ def _correct_write(work, state, endpoint, backup, body, backup_id):
 # --correct). The run's exit code comes from `finish`.
 RUN_PREFIX = "idd-run-"
 BACKUP_DIR_NAME = "idd-edit-backup"
+BACKUP_DAYS = 7   # a backup is for putting an edit back; an older one only keeps replaced text readable (#378)
+BACKUP_FILE_RE = re.compile(r"(?:comment-[0-9]+|issue-[0-9]+-body)-([0-9]{9,12})(?:-[0-9]+)?\.md")
 _OUTCOMES = ("prepared", "edited", "refused", "declined", "write-failed", "unverified", "egress-refused")
 
 
@@ -2578,6 +2581,7 @@ def _edit_backup(num, text, kind="comment"):
     base = _backup_dir()
     if base is None:
         return None
+    _prune_backups(base)
     stem = f"{'comment-' + num if kind == 'comment' else 'issue-' + num + '-body'}-{int(datetime.datetime.now().timestamp())}"
     for k in range(1, 100):
         path = os.path.join(base, stem + ("" if k == 1 else f"-{k}") + ".md")
@@ -2591,6 +2595,25 @@ def _edit_backup(num, text, kind="comment"):
             fh.write(text)
         return path
     return None
+
+
+def _prune_backups(base):
+    """Delete the backups older than BACKUP_DAYS, by the time in their own names. Only files with a name this helper
+    writes, owned by this user; a symbolic link is left. A file that cannot be deleted does not stop the edit."""
+    limit = datetime.datetime.now().timestamp() - BACKUP_DAYS * 86400
+    try:
+        names = os.listdir(base)
+    except OSError:
+        return
+    for name in names:
+        m = BACKUP_FILE_RE.fullmatch(name)
+        path = os.path.join(base, name)
+        try:
+            st = os.lstat(path)
+            if m and int(m.group(1)) < limit and stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid():
+                os.unlink(path)
+        except OSError:
+            continue
 
 
 def _backup_dir():

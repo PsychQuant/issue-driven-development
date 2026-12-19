@@ -298,7 +298,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-edit-helper.py" finish --run '<RUN>'
 
 ## 鐵律
 
-- **原 body 必 backup**：`--append`/`--replace`/`--prepend-note` 由 prepare 存到使用者暫存目錄下的 `idd-edit-backup/comment-<id>-<unix time>.md`（`issue:<N> --append` 是 `issue-<N>-body-<unix time>.md`）（Step 2 印出 `BACKUP=`，run 結束後仍保留）；`--correct` 在 apply 時歸檔到 correction archive（永久、不進 git、AI 讀不到）；它的工作副本在使用者暫存目錄的 `idd-correct-*`，由 apply／discard／finish 刪除，未完成的一天後由下一次 prepare 清掉
+- **原 body 必 backup**：`--append`/`--replace`/`--prepend-note` 由 prepare 存到使用者暫存目錄下的 `idd-edit-backup/comment-<id>-<unix time>.md`（`issue:<N> --append` 是 `issue-<N>-body-<unix time>.md`）（Step 2 印出 `BACKUP=`，run 結束後保留 7 天，之後的 run 順手刪掉更舊的，#378）；`--correct` 在 apply 時歸檔到 correction archive（永久、不進 git、AI 讀不到）；它的工作副本在使用者暫存目錄的 `idd-correct-*`，由 apply／discard／finish 刪除，未完成的一天後由下一次 prepare 清掉
 - **Preview 必 show**：即使是 `--append` 也要 show 最終 body；`--correct` show 完直接寫入並回報（#424），其他 mode 讓使用者確認
 - **`-F body=@file` 不是 `-f body=""`**：避免 backtick escape（`gh api` 會把 heredoc 裡的 backtick escape 成 `\`）
 - **Metadata marker 不覆蓋**：每次 edit 加新 marker，保留 history

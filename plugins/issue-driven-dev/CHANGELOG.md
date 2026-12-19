@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`/idd-edit` deletes its backups after 7 days (#378).** They hold text that was replaced and were never removed. The next
+  edit deletes the older ones. The correction archive is not touched.
+
 - **The verify engine loads again (#472).** The Workflow tool refuses a script in the plugin cache, so the canonical backend
   failed every time. The engine is copied to an ignored folder in the session's working directory, loaded from there
   and deleted afterwards. When that is not possible the round says so and uses the manual fan-out.
