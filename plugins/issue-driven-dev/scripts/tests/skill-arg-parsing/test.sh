@@ -204,6 +204,17 @@ fi
 
 echo "── idd-clarify Step 1"
 if extract idd-clarify; then
+  # #437: the block stops by itself, with no abort defined before it
+  for sh in bash zsh; do
+    for bad_args in '' '#12abc'; do
+      OUT=$(shrun "$sh" '__F=$1; shift; . "$__F"; echo "reached number=$NUMBER"' _ "$WORK/idd-clarify.sh" ${bad_args:+"$bad_args"} 2>&1); RC=$?
+      case "$RC:$OUT" in
+        64:*reached*) bad "idd-clarify under $sh: '$bad_args' stops with 64" "$OUT" ;;
+        64:ABORT:*) ok "idd-clarify under $sh, no abort defined before the block: '$bad_args' stops with 64" ;;
+        *) bad "idd-clarify under $sh, no abort defined before the block: '$bad_args' stops with 64" "exit $RC: $OUT" ;;
+      esac
+    done
+  done
   SHOW='echo "n=$NUMBER action=$STATUS_ACTION row=$STATUS_ROW_IDX reason=$STATUS_REASON cwd=$CWD_FLAG"'
   check idd-clarify "$SHOW" "n=8 action=resolved row=2 reason=checked cwd=" '#8' --status resolved=2,checked
   check idd-clarify "$SHOW" "n=8 action= row= reason= cwd=/tmp/x" --cwd=/tmp/x '#8'

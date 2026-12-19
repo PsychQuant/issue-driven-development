@@ -485,11 +485,12 @@ PW_ATTRS=$(printf '%s\n' "${PW_HEADER:-}" | sed -n 's/^<!-- pw:calibrate v1 \(.*
 PW_STATUS=$(printf '%s\n' "$PW_ATTRS" | sed -n 's/^status=//p' | head -1)
 # disclosures= 的值是逗號分隔、不含空白的種類，封閉集合四個；沒有揭露時屬性不存在。
 # 集合以外的值不照印（header 是模型寫的文字），記成 other。
+# The case labels carry their opening parenthesis: without it bash 3.2 ends the $(…) at the first label.
 PW_DISCLOSURES=$(printf '%s\n' "$PW_ATTRS" | sed -n 's/^disclosures=//p' | head -1 | tr ',' '\n' | while IFS= read -r k; do
   case "$k" in
-    include-unresolved|include-nested|import-stale|redirect-unresolved) printf '%s\n' "$k" ;;
-    '') ;;
-    *) printf 'other\n' ;;
+    (include-unresolved|include-nested|import-stale|redirect-unresolved) printf '%s\n' "$k" ;;
+    ('') ;;
+    (*) printf 'other\n' ;;
   esac
 done | sort -u | paste -sd, -)
 echo "→ calibrate header: status=${PW_STATUS:-unread} disclosures=${PW_DISCLOSURES:-none}"   # 一定要印：模型只看得到 Bash 輸出

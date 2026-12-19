@@ -354,6 +354,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The stops of `/idd-clarify` and of `idd-issue`'s plugin check stop (#437).** Six blocks of `idd-clarify`, the
+  block of `idd-issue` that checks the plugin of a `.docx`, Telegram, Mail or Notes source, and the block of
+  `references/cross-repo-cwd.md` called a function nobody defined: the shell printed "command not found" and went
+  on, with an empty issue number or without the plugin. Each block now defines it, as `idd-all`'s have since #656.
+  `skill-abort-defined` reads every skill and every reference. The block of `idd-comment` that prints
+  `→ calibrate header` is valid in bash 3.2, and CI runs its suite there. Change `idd-437-abort-defined`.
 - **`idd-implement` Step 2 reads a change's tasks after unparking it, and never posts an empty list (#658).**
   `spectra-propose` ends by parking the change, and a parked change is not in the working tree: Step 2 could not
   read `tasks.md` and rewrote the Implementation Plan comment without its list, until the unpark of Step 3 put it
