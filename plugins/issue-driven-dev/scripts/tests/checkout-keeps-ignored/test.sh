@@ -105,6 +105,9 @@ done
 echo "checkout-keeps-ignored: idd-verify checks out the head of a pull request"
 ALL="$PLUGIN/skills/idd-verify/SKILL.md"; block '# checkout PR head' > "$W/pr.sh"; printf 'echo "ORIGINAL=$ORIGINAL_BRANCH"\n' >> "$W/pr.sh"
 block '# Step 0.5 記住的' > "$W/back.sh"
+ALL="$PLUGIN/references/external-agent-delegation.md"; block '# Checkout PR head' > "$W/ext.sh"; echo 'echo REVIEWED' >> "$W/ext.sh"
+new; OUT=$(cd "$R" && PR=9 GITHUB_REPO=o/r GIT_ALLOW_PROTOCOL=file bash "$W/ext.sh" 2>&1); rc=$?
+assert_eq "external-agent-delegation.md: a head that cannot be fetched stops the review" "1|0" "$rc|$(printf '%s\n' "$OUT" | grep -c REVIEWED)"
 
 for sh in bash zsh; do f=(); [ "$sh" = bash ] || f=(-f)
   U="$W/up-$sh/o/r.git"; git_fixture_init "$U" --bare -b main
