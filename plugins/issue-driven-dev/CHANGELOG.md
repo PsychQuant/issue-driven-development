@@ -372,6 +372,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The spec close-out notices what `spectra archive` drops (#557).** The archive writes only Purpose and
+  Requirements into a main spec; any other `##` section of the delta, such as a fixture shared by the Examples,
+  vanished without a message. `spec-change.py delta-check` names such a section while the change is still open, and
+  the wrapper moves it and goes on; `spec-change.py archive-settle` compares the main specs with the delta after
+  the archive and holds the commit when something is missing.
 - **A run with `--cwd` checks the change in its own clone (#513).** The Skill tool runs in the session's directory,
   so `spectra-verify` looked for the change there, found none, and the first step of the close-out came to nothing
   without a word. When the run works in another clone, the contract now follows the text of Spectra's skills in
