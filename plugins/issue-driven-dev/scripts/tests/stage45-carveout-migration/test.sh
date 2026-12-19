@@ -157,4 +157,30 @@ for RUN_SHELL in $SHELLS; do
   done
 done
 
+# --- Test 8: a rewrite that fails leaves the whole old file, and the branch falls back (#825) ---
+# spec-example: git-ignore-block-writer-helper / a rewrite of .gitignore that fails
+# The stubs print half an answer and fail, as a full disk would. git-ignore-block.sh uses awk and sed too, so they
+# fail only for the two commands of the branch.
+mkdir -p "$W45/bin"
+for tool in awk sed; do
+  real="$(command -v "$tool")"
+  case "$tool" in awk) own='marker=# IDD multi' ;; sed) own='claude' ;; esac
+  printf '%s\n' '#!/usr/bin/env bash' "case \"\$FAIL_TOOL|\$*\" in \"$tool|\"*\"$own\"*) echo half; exit 1 ;; esac" "exec $real \"\$@\"" > "$W45/bin/$tool"
+done
+chmod +x "$W45/bin/awk" "$W45/bin/sed"
+for RUN_SHELL in $SHELLS; do
+  for tool in awk sed; do
+    R="$(mk)" || exit 1
+    printf '# top\n.claude/\n%s\n# why\n!.claude\n.claude/*\n!.claude/.idd\n.claude/.idd/*\n!.claude/.idd/issue-runs\n# tail\n' "$OLD_MARKER" > "$R/.gitignore"
+    cp "$R/.gitignore" "$W45/before"
+    ( export FAIL_TOOL="$tool" PATH="$W45/bin:$PATH"; apply_stage45_carveout "$R/.gitignore" 2>"$W45/err" ); RC=$?
+    assert_exit "$RUN_SHELL: the $tool rewrite fails → skip-commit" 1 "$RC"
+    refute "$RUN_SHELL, $tool: ...no half-written text" grep -qx half "$R/.gitignore"
+    assert_grep "$RUN_SHELL, $tool: ...the last line of the file is still there" "# tail" "$(cat "$R/.gitignore")"
+    [ "$tool" = sed ] || assert_eq "$RUN_SHELL, $tool: ...nothing was written" "" "$(diff "$W45/before" "$R/.gitignore")"
+    assert_eq "$RUN_SHELL, $tool: ...no scratch file is left" ".gitignore" "$(ls -A "$R" | grep gitignore)"
+    assert_output_grep "$RUN_SHELL, $tool: ...and it says so" "skip-commit" "$W45/err"
+  done
+done
+
 print_summary "stage45-carveout-migration"

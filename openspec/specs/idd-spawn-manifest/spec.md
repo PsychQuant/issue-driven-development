@@ -317,3 +317,44 @@ code:
 tests:
   - plugins/issue-driven-dev/scripts/tests/manifest-append-callers/test.sh
 -->
+
+---
+### Requirement: idd-diagnose records the kind that was chosen
+
+The block of `idd-diagnose` SHALL pass the kind the step chose, `sister-concern` or `upstream-tracking`, in `SPAWN_KIND`, and SHALL NOT fall back to one of them: when none was set the script refuses the value and the failure is printed.
+
+#### Scenario: A concern that cuts across
+
+- **WHEN** the step files an issue as `upstream-tracking`
+- **THEN** the manifest entry has that kind, so the chain does not take the issue up
+
+##### Example: the kind idd-diagnose records
+
+| `SPAWN_KIND` | Fifth argument of the script |
+| --- | --- |
+| `sister-concern` | `sister-concern` |
+| `upstream-tracking` | `upstream-tracking` |
+| not set | empty, which the script refuses |
+
+<!-- @trace
+source: idd-814-fix1
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/scripts/issue-body.py
+  - plugins/issue-driven-dev/scripts/lib/diagnosis.py
+  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
+  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/issue-body/test.sh
+  - plugins/issue-driven-dev/scripts/tests/stage45-carveout-migration/test.sh
+  - plugins/issue-driven-dev/scripts/tests/manifest-append-callers/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-semantic-final-state/test.sh
+  - plugins/issue-driven-dev/scripts/tests/prepend-note-placement/test.sh
+  - plugins/issue-driven-dev/scripts/tests/in-place-correction/test.sh
+  - plugins/issue-driven-dev/scripts/tests/latest-diagnosis/test.sh
+  - plugins/issue-driven-dev/scripts/tests/residue-prepend-note/test.sh
+  - plugins/issue-driven-dev/scripts/tests/prepend-note-placement/check.py
+-->

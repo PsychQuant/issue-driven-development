@@ -163,3 +163,42 @@ code:
 tests:
   - plugins/issue-driven-dev/scripts/tests/close-semantic-final-state/test.sh
 -->
+
+---
+### Requirement: Step 1.6 counts what a merge commit of the issue changed
+
+`CHANGED_FILES` of `idd-close` Step 1.6 SHALL hold the files a merge commit of the issue changed against its first parent, and both names of a renamed file, as `close-final-state.py` reads them.
+
+#### Scenario: A file only the merge changed
+
+- **WHEN** a checked item names a file that only a merge commit of the issue changed
+- **THEN** Step 1.6 does not warn that the file is in no commit of the issue
+
+##### Example: files only a merge commit changed
+
+| File | Result |
+| --- | --- |
+| `tests/evil.sh`, added in the merge commit of 52 itself | in `CHANGED_FILES`, and a test file of the issue |
+
+<!-- @trace
+source: idd-814-fix1
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/scripts/issue-body.py
+  - plugins/issue-driven-dev/scripts/lib/diagnosis.py
+  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
+  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/issue-body/test.sh
+  - plugins/issue-driven-dev/scripts/tests/stage45-carveout-migration/test.sh
+  - plugins/issue-driven-dev/scripts/tests/manifest-append-callers/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-semantic-final-state/test.sh
+  - plugins/issue-driven-dev/scripts/tests/prepend-note-placement/test.sh
+  - plugins/issue-driven-dev/scripts/tests/in-place-correction/test.sh
+  - plugins/issue-driven-dev/scripts/tests/latest-diagnosis/test.sh
+  - plugins/issue-driven-dev/scripts/tests/residue-prepend-note/test.sh
+  - plugins/issue-driven-dev/scripts/tests/prepend-note-placement/check.py
+-->

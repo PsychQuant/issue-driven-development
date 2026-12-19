@@ -44,7 +44,7 @@ awk '
   }
 ' "$SKILL" > "$TMP/prog.jq"
 require "the DIAG_PICK --jq program was found in Step 3.6" test -s "$TMP/prog.jq"
-assert_output_grep "it is the Diagnosis selector" 'diagnosis"; "i"' "$TMP/prog.jq"
+assert_output_grep "it is the Diagnosis selector" 'p{N}]*diagnosis[' "$TMP/prog.jq"
 refute_output_grep "it no longer reads only line 1 of the comment" 'split("\n")[0]' "$TMP/prog.jq"
 
 # --- the Residue extraction that consumes DIAG_BODY, as written --------------
@@ -231,6 +231,15 @@ assert_eq "F3 the account running this reads its own" "$FOREIGN" "$(select_diag 
 assert_eq "F4 an older untrusted one is not worth a line" 0 "$(pick_diag "$(comment 2026-10-01T00:00:00Z "$FOREIGN" NONE)" "$(comment 2026-10-05T00:00:00Z "$PLAIN")" | jq .passed)"
 assert_eq "F5 only an untrusted one: no Diagnosis, and it is counted" "|1" "$(pick_diag "$(comment 2026-10-01T00:00:00Z "$FOREIGN" NONE)" | jq -r '.body + "|" + (.passed | tostring)')"
 assert_eq "F6 a later comment by an outsider that is no Diagnosis is not counted" 0 "$(pick_diag "$(comment 2026-10-01T00:00:00Z "$PLAIN")" "$(comment 2026-10-05T00:00:00Z "thanks" NONE)" | jq .passed)"
+# spec-example: idd-close-residue-acknowledgement / which headings Step 3.6 takes for a Diagnosis
+# What may follow the word is the rule of scripts/lib/diagnosis.py (#458): both are asked about the same tails.
+for tail in '' '  ' ' (re-run)' '（重跑）' ' (run 2 (after #7)) ' ' Decisions' ' Decisions (Step 4)' ' (Step 4) Decisions' ' (draft' ': Issue 7' '-readiness gate' ' Update' 'x' ' (a) (b)'; do
+  SHARED=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import diagnosis; print(diagnosis.is_diagnosis("## Diagnosis" + sys.argv[2]))' "$PLUGIN/scripts/lib" "$tail")
+  OUT=$(select_diag "$(comment 2026-10-05T00:00:00Z "## Diagnosis$tail"$'\n\nnewer')")
+  assert_eq "F9 '## Diagnosis$tail': Step 3.6 and the shared rule agree" "$SHARED" "$([ -n "$OUT" ] && echo True || echo False)"
+done
+OUT=$(select_diag "$(comment 2026-10-01T00:00:00Z "$PLAIN")" "$(comment 2026-10-05T00:00:00Z $'## Diagnosis Decisions (Step 4 confirmation)\n\ndecided')")
+assert_eq "F10 a later Diagnosis Decisions comment by the owner does not replace the Diagnosis" "$PLAIN" "$OUT"
 # the whole statement as written, with a stub gh
 awk '/^DIAG_PICK=/ { on = 1 } on { print } /^\[ "\$\{DIAG_PASSED/ { exit }' "$SKILL" > "$TMP/pick.sh"
 run_pick() { # shell comment-json... -> BODY on stdout, stderr in $TMP/err

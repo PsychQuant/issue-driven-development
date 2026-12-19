@@ -818,7 +818,8 @@ N="${NUMBER:-${N:-}}"
 COMMIT_LOG=$(git log --oneline --grep="#${N}" 2>/dev/null)
 # quotepath 關掉，非 ASCII 的檔名才是原文、對得上清單裡的 path(#818)。檔名含 tab、換行、引號或反斜線時 git 仍會加引號,
 # 那種檔名對不上任何 path:列在 QUOTED_NAMES,第 3 步記成一條警告。
-CHANGED_FILES=$(git -c core.quotepath=off log --name-only --grep="#${N}" --pretty=format: 2>/dev/null | sort -u | grep -v '^$')
+# merge commit 照相對第一個 parent 的 diff 算,與 close-final-state.py 相同(#819):只在 merge 裡改到的檔也是本 issue 碰過的。
+CHANGED_FILES=$(git -c core.quotepath=off log --diff-merges=first-parent --no-renames --name-only --grep="#${N}" --pretty=format: 2>/dev/null | sort -u | grep -v '^$')
 QUOTED_NAMES=$(printf '%s\n' "$CHANGED_FILES" | grep '^"' || true)
 # <<< issue-commits
 
@@ -1045,6 +1046,8 @@ options:
 # comment by OWNER, MEMBER or COLLABORATOR, or by the account running this,
 # counts, as for every other reader of a Diagnosis (scripts/lib/diagnosis.py).
 # `passed` = how many others, newer than the one picked, were passed over.
+# After the word the heading ends, or has one closed note in parentheses: the
+# rule of that file (#458), so `## Diagnosis Decisions` is another heading.
 DIAG_PICK=$(gh issue view "$NUMBER" --repo "$GITHUB_REPO" --json comments \
   --jq 'def blank: test("^[ \t\r]*$");
         def quote: test("^ {0,3}>");
@@ -1062,7 +1065,7 @@ DIAG_PICK=$(gh issue view "$NUMBER" --repo "$GITHUB_REPO" --json comments \
             end;
         [.comments[]
          | select(.body | lead_line
-                  | test("^ {0,3}#{1,6}[^\\p{L}\\p{N}]*diagnosis"; "i"))
+                  | test("^ {0,3}#{1,6}[^\\p{L}\\p{N}]*diagnosis[ \\t]*([(（]([^()（）\\r\\n]|[(（][^()（）\\r\\n]*[)）])*[)）][ \\t]*)?\\r?$"; "i"))
          | . + {trusted: ((.authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR")) or .viewerDidAuthor == true)}]
         | sort_by(.createdAt) | reverse
         | (map(.trusted) | index(true)) as $at

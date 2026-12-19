@@ -57,7 +57,8 @@ for path in sorted(glob.glob(os.path.join(plugin, "skills", "*", "SKILL.md"))):
             continue
         args = re.findall(r'"([^"]*)"', " ".join(lines[i:i + 3]))[1:]      # after the script's own path
         by, kind = (args + ["", "", "", "", ""])[2], (args + ["", "", "", "", ""])[4]
-        ok = by == skill and by in bys and kind in kinds
+        # idd-diagnose files two kinds, so the kind is the one the caller sets; unset it is refused by the script
+        ok = by == skill and by in bys and (kind in kinds or (skill == "idd-diagnose" and kind == "${SPAWN_KIND:-}"))
         print("%s %s spawned-by=%s spawn-kind=%s" % ("OK" if ok else "BAD", skill, by, kind))
         # the whole command: its continued lines joined (#812)
         j = i
@@ -82,7 +83,7 @@ for sk in idd-implement idd-plan idd-diagnose; do
   awk '/^ *```bash/ { f = 1; buf = ""; next } f && /^ *```/ { if (index(buf, "manifest-append.sh")) { printf "%s", buf; exit } f = 0 } f { buf = buf $0 "\n" }' \
     "$PLUGIN/skills/$sk/SKILL.md" > "$WORK/$sk.sh"
   call() { # same-file value -> RC, err.txt
-    REPO_ROOT="$WORK/repo" NEW_ISSUE=7 NNN=1 item_same_file="$1" item_same_skill=true item_title="a title" CLAUDE_PLUGIN_ROOT="$PLUGIN" \
+    SPAWN_KIND=upstream-tracking REPO_ROOT="$WORK/repo" NEW_ISSUE=7 NNN=1 item_same_file="$1" item_same_skill=true item_title="a title" CLAUDE_PLUGIN_ROOT="$PLUGIN" \
       bash -c '. "$0"; echo after' "$WORK/$sk.sh" > "$WORK/out.txt" 2> "$WORK/err.txt"; RC=$?
   }
   call true
@@ -92,6 +93,15 @@ for sk in idd-implement idd-plan idd-diagnose; do
   assert_grep "$sk: ...the script's message is shown" "same-file must be 'true' or 'false'" "$(cat "$WORK/err.txt")"
   assert_grep "$sk: ...with one line that has the exit code" "#7 was not recorded (manifest-append.sh exit 2" "$(cat "$WORK/err.txt")"
 done
+
+# idd-diagnose records the kind that was chosen, and none when none was
+mkdir -p "$WORK/fake/scripts"; printf 'printf "%%s\\n" "$@" > "$GOT"\n' > "$WORK/fake/scripts/manifest-append.sh"
+kind_sent() { # SPAWN_KIND value -> the fifth argument the script was given
+  SPAWN_KIND="$1" GOT="$WORK/got" REPO_ROOT=r NEW_ISSUE=7 NNN=1 item_same_file=true item_same_skill=true item_title="a title" CLAUDE_PLUGIN_ROOT="$WORK/fake" bash "$WORK/idd-diagnose.sh"
+  sed -n 5p "$WORK/got"
+}
+# spec-example: idd-spawn-manifest / the kind idd-diagnose records
+for k in sister-concern upstream-tracking ''; do assert_eq "idd-diagnose passes the kind that was chosen ('$k')" "$k" "$(kind_sent "$k")"; done
 
 echo "manifest-append-callers: the reference says the same"
 REF="$PLUGIN/references/spawn-manifest.md"

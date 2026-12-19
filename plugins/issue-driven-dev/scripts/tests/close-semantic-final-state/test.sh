@@ -137,6 +137,7 @@ git -C "$G" checkout -q main
 del "$G" scripts/restored.sh; ci "$G" "drop restored (#52)"
 git -C "$G" merge -q --no-ff --no-commit side
 del "$G" scripts/merged-away.sh; put "$G" scripts/restored.sh
+put "$G" tests/evil.sh "only in the merge"
 git -C "$G" commit -q -m "Merge side and tidy up (#52)"
 del "$G" scripts/foreign.sh; ci "$G" "drop foreign (#52)"
 
@@ -235,6 +236,9 @@ tests/b/test.sh" "$(cat "$W/out/tests")"
   assert_eq "$sh: added by the issue, deleted by its merge commit → listed" "$(sha_of "$G" "Merge side")${TAB}scripts/merged-away.sh" "$(row scripts/merged-away.sh | cut -f1,2)"
   assert_eq "$sh: deleted by the issue, back through its merge commit → not listed" "0" "$(listed scripts/restored.sh)"
   assert_eq "$sh: added by another issue, seen as an add in the merge, deleted by the issue → not listed" "0" "$(listed scripts/foreign.sh)"
+# spec-example: idd-close-final-state / files only a merge commit changed
+  assert_eq "$sh: a file only the merge commit changed is a file of the issue" "1" "$(changed tests/evil.sh)"
+  assert_eq "$sh: ...and a test file of the issue" "tests/evil.sh" "$(cat "$W/out/tests")"
   assert_eq "$sh: added on the side branch and kept → not listed" "0" "$(listed scripts/side2.sh)"
   assert_eq "$sh: ...rc 0" "0" "$(cat "$W/out/rc")"
 
