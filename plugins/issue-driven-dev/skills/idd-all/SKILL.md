@@ -799,7 +799,7 @@ else
 fi
 ```
 
-spec preflight 以 3 結束（repo 沒有規格目錄、這裡是 linked worktree，或 unattended 而沒有 Spectra）：unattended 以 `Stopped:` 寫出它印的那一行；attended 用 AskUserQuestion 問要不要現在照它說的做，做好再跑一次這個區塊。以 2 結束是引數遺失，補回來再跑。多張 issue 的批次只在第一張之前跑一次，把每一張都用 `--issue` 帶上；停下就是整批停下。
+spec preflight 以 3 結束（條件見 script 的開頭）：unattended 以 `Stopped:` 寫出它印的那一行；attended 用 AskUserQuestion 問要不要現在照它說的做，做好再跑一次這個區塊。以 2 結束是引數遺失，補回來再跑。多張 issue 的批次只在第一張之前跑一次，把每一張都用 `--issue` 帶上；停下就是整批停下。
 
 這個區塊印 `⚠ the unattended marker could not be written` 時（`.claude/` 唯讀，#404）照常往下走，把那一行寫進 Phase 6 的 Action items。
 

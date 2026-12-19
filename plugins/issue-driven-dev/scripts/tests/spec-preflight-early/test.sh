@@ -34,12 +34,27 @@ if jq:
     text = subprocess.run(["jq", "-r", "-c", jq], input=text, capture_output=True, text=True).stdout
 sys.stdout.write(text)
 GH
-printf '#!/bin/sh\nexit 0\n' > "$W/sp/spectra"
+printf '#!/bin/sh\necho ok\n' > "$W/sp/spectra"
 python3 -c 'import os,sys; [os.chmod(p, 0o755) for p in sys.argv[1:]]' "$W/bin/gh" "$W/sp/spectra"
 # a PATH without the machine's own spectra or spxa
 CLEAN=""; IFS=:; for d in $PATH; do [ -e "$d/spectra" ] || [ -e "$d/spxa" ] || CLEAN="$CLEAN:$d"; done; unset IFS
 mkdir -p "$W/tools"; for t in bash python3 jq git node npm; do p=$(type -P "$t") && ln -s "$p" "$W/tools/$t"; done
 PATH_NO="$W/bin:$W/tools$CLEAN"; PATH_SP="$W/sp:$PATH_NO"
+
+# The answers that depend on what spec-change.py can do come from a stand-in of it, in a copy of the plugin's scripts:
+# it prints $PF and exits $PF_RC. INIT=1 gives it an init subcommand.
+P="$W/plugin"; mkdir -p "$P/scripts"; cp -R "$PLUGIN/scripts/lib" "$P/scripts/lib"
+for f in spec-preflight-early.sh latest-diagnosis.py claim-tree.sh idd-tree-lock.sh idd-clone.py git-ignore-block.sh; do cp "$PLUGIN/scripts/$f" "$P/scripts/"; done
+says() { # status exit install [init]
+  python3 - "$P/scripts/spec-change.py" "$@" <<'PY'
+import json, sys
+path, status, rc, install = sys.argv[1:5]
+handlers = 'handlers = {"preflight": cmd_preflight, "init": cmd_init}' if len(sys.argv) > 5 else 'handlers = {"preflight": cmd_preflight}'
+row = json.dumps({"status": status, "message": "run `spectra init` at its top level", **({"install": install} if install != "-" else {})})
+open(path, "w").write(f"import sys\n# {handlers}\nprint({row!r})\nsys.exit({rc})\n")
+PY
+  S="$P/scripts/spec-preflight-early.sh"; }
+real() { S="$PLUGIN/scripts/spec-preflight-early.sh"; }
 
 new() { # write-access [openspec] → R, GHD
   R="$(git_fixture_mktemp)"; git_fixture_init "$R" -b main; git -C "$R" config user.email d@example.test; git -C "$R" config user.name D
@@ -69,7 +84,7 @@ bug
 new true yes; ask "$PATH_SP" unattended;         row "a spec directory" 0 "ready — go on"
 new false;    ask "$PATH_SP" unattended;         row "no write access" 0 "third-party"
 new unread;   ask "$PATH_SP" unattended;         row "the permission cannot be read" 0 "not known yet"
-new true; issue 5 "a bug"
+new true; issue 5 "a bug"; says init-openspec 1 -
 ask "$PATH_SP" unattended 5;                     row "no spec directory, unattended" 3 "init-openspec — stop"
 assert_grep "… names the command" 'init` at its top level' "$OUT"
 assert_eq "… and nothing was written" "" "$(git -C "$R" status --porcelain)"
@@ -79,9 +94,18 @@ issue 6 "x" "$DIAG_M"; ask "$PATH_SP" unattended 6; row "… its Diagnosis says 
 issue 7 $'## Type\n\nmeeting\n'; ask "$PATH_SP" unattended 7; row "… not diagnosed, its text says meeting" 0 "init-openspec — go on, #7 is a meeting"
 issue 8 $'## Type: meeting\n' "$DIAG_B"; ask "$PATH_SP" unattended 8; row "… its text says meeting and its Diagnosis says bug" 3 "init-openspec — stop"
 ask "$PATH_SP" unattended 5 6;                   row "a batch with a meeting" 0 "init-openspec — go on, #6"
-new true yes; issue 5 "a bug"
-ask "$PATH_NO" unattended 5;                     row "no Spectra, unattended" 3 "install-spectra — stop"
-ask "$PATH_NO" attended 5;                       row "no Spectra, attended" 0 "install-spectra — go on"
+says init-openspec 1 - init
+for who in unattended attended; do ask "$PATH_SP" "$who" 5; row "no spec directory, and spec-change.py can make it, $who" 0 "init-openspec — go on"; done
+says declined 0 -
+for who in unattended attended; do ask "$PATH_SP" "$who" 5; row "the configuration says no spec, $who" 0 "declined"; done
+says install-spectra 1 npm
+ask "$PATH_SP" unattended 5;                     row "no Spectra, unattended" 3 "install-spectra — stop"
+ask "$PATH_SP" attended 5;                       row "no Spectra, npm can install it, attended" 0 "install-spectra — go on"
+says install-spectra 1 ""
+ask "$PATH_SP" attended 5;                       row "Spectra does not work and npm is no remedy, attended" 3 "install-spectra — stop here"
+says later 0 -; ask "$PATH_SP" unattended 5;     row "a status this script does not know" 0 "not known yet"
+real; new true yes; issue 5 "a bug"
+ask "$PATH_NO" unattended 5;                     row "the real preflight, no Spectra, unattended" 3 "install-spectra — stop"
 git -C "$R" worktree add -q "$R.linked" -b side; R="$R.linked"
 ask "$PATH_SP" unattended 5;                     row "a linked worktree" 3 "linked-worktree — stop"
 ask "$PATH_SP" "" 5; assert_exit "a lost interaction is exit 2, not go on" 2 "$RC"
@@ -94,13 +118,14 @@ import re, sys
 text = open(sys.argv[1], encoding='utf-8').read()
 open(sys.argv[2], 'w').write(next(b for b in re.findall(r'```bash\n(.*?)\n```', text, re.S) if b.startswith('# Resolved-tuple notice')) + '\n')
 PY
+says init-openspec 1 -
 for sh in bash zsh; do
   new true; issue 5 "a bug"; shp=$(type -P "$sh"); nf=(); [ "$sh" = bash ] || nf=(-f)   # -f: no startup file puts the machine's own tools back on PATH
-  OUT=$(PATH="$PATH_SP" CLAUDE_PLUGIN_ROOT="$PLUGIN" CWD="$R" GITHUB_REPO=o/r N=5 PATH_AXIS=PR INTERACTION=unattended REASON=r "$shp" ${nf[@]+"${nf[@]}"} "$W/notice.sh" 2>&1); rc=$?
+  OUT=$(PATH="$PATH_SP" CLAUDE_PLUGIN_ROOT="$P" CWD="$R" GITHUB_REPO=o/r N=5 PATH_AXIS=PR INTERACTION=unattended REASON=r "$shp" ${nf[@]+"${nf[@]}"} "$W/notice.sh" 2>&1); rc=$?
   assert_exit "$sh: the block stops" 3 "$rc"
   assert_grep "$sh: … with the reason" "→ Spec preflight: init-openspec — stop" "$OUT"
   assert_true "$sh: … and made no marker, no lock and no branch" "[ ! -e '$R/.claude' ] && [ \"\$(git -C '$R' branch | wc -l | tr -d ' ')\" = 1 ]"
-  OUT=$(PATH="$PATH_SP" CLAUDE_PLUGIN_ROOT="$PLUGIN" CWD="$R" GITHUB_REPO=o/r N=5 IN_CHAIN=1 PATH_AXIS=direct-commit INTERACTION=unattended REASON=r "$shp" ${nf[@]+"${nf[@]}"} "$W/notice.sh" 2>&1); rc=$?
+  OUT=$(PATH="$PATH_SP" CLAUDE_PLUGIN_ROOT="$P" CWD="$R" GITHUB_REPO=o/r N=5 IN_CHAIN=1 PATH_AXIS=direct-commit INTERACTION=unattended REASON=r "$shp" ${nf[@]+"${nf[@]}"} "$W/notice.sh" 2>&1); rc=$?
   assert_exit "$sh: a run of a chain does not ask again" 0 "$rc"
 done
 CH="$(cat "$PLUGIN/skills/idd-all-chain/SKILL.md")"

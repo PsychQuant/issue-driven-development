@@ -12,7 +12,7 @@
 
 ## Non-Goals
 
-- 不自動跑 `spectra init`：要不要在一個 repo 開始用規格目錄由人決定。
+- 這張不自動建規格目錄；`spec-change.py` 有 `init` 子指令時（#503）就不再為它停下。
 - CI 閘門對被追蹤的設定檔仍以 4 結束。
 
 ## Capabilities

@@ -9,12 +9,14 @@
 # begins `→ Spec preflight:`.
 #
 # Exit (closed list; only an answer that is certain to stop code work later stops here):
-#   0  go on: ready; third-party (no write access, no spec is written); the answer or the write access could not be
-#      read (idd-implement asks again); Spectra is not installed and a person attends (the install is offered there);
-#      or a status below, while one of the issues may be a meeting, which needs no spec
+#   0  go on: ready; third-party (no write access, no spec is written); declined (the IDD configuration says the
+#      repository writes none, #626); no spec directory, when spec-change.py has an `init` subcommand and the run makes
+#      the directory on the branch of the issue (#503); the answer or the write access could not be read
+#      (idd-implement asks again); Spectra is missing, npm can install it and a person attends (the install is offered
+#      there); or a status below, while one of the issues may be a meeting, which needs no spec
 #   2  a wrong or missing argument: nothing was asked
-#   3  stop: the repository has no spec directory, the folder is a linked worktree, or Spectra is not installed and
-#      nobody attends
+#   3  stop: the repository has no spec directory and spec-change.py cannot make it, the folder is a linked worktree,
+#      or Spectra is missing or does not work and nobody can be offered its install
 #
 # An issue counts as a meeting by the type of its latest trusted Diagnosis. Without one, its own text decides ("## Type"
 # meeting): the text can only let the run go on, and idd-diagnose then decides the type.
@@ -50,8 +52,12 @@ MESSAGE=$(printf '%s\n' "$PF" | jq -r '.message // ""' 2>/dev/null | tr '\n' ' '
 case "$STATUS:$PF_RC:$INTERACTION" in
   ready:0:*) line "ready — go on"; exit 0 ;;
   third-party:0:*) line "third-party — no write access, no spec is written; go on"; exit 0 ;;
-  install-spectra:1:attended) line "install-spectra — go on; the install is offered before the implementation. $MESSAGE"; exit 0 ;;
-  install-spectra:1:unattended|init-openspec:1:*|linked-worktree:1:*) ;;
+  declined:0:*) line "declined — this repository writes no spec; go on"; exit 0 ;;
+  install-spectra:1:attended) [ "$(printf '%s\n' "$PF" | jq -r '.install // ""' 2>/dev/null)" != npm ] || { line "install-spectra — go on; the install is offered before the implementation. $MESSAGE"; exit 0; } ;;
+  init-openspec:1:*)   # #503: with an init subcommand this is work the run does itself, not a stop
+    ! grep -qE '"init"[[:space:]]*:[[:space:]]*cmd_' "$HERE/spec-change.py" \
+      || { line "init-openspec — go on; the run makes the spec directory on the branch of the issue"; exit 0; } ;;
+  install-spectra:1:unattended|linked-worktree:1:*) ;;
   *) line "not known yet — the preflight gave no usable answer (exit $PF_RC); go on, idd-implement asks again"; exit 0 ;;
 esac
 
