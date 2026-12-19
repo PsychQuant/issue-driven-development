@@ -1274,8 +1274,10 @@ def cmd_delta_check(argv):
         where = os.path.join(top, spec_dir_worktree(top), "changes", name)
         if not os.path.isdir(where):
             raise Fail(f"the change {name} is not in the working tree (unpark it first)")
-        fix = []
+        fix, hint = [], ""
         for _, path, delta in deltas_in(where):
+            if delta.renames:
+                hint = " (a requirement that the same delta renames: Spectra 3.0.0 wants its old name under MODIFIED, 3.1.0 the new one)"
             shown = os.path.relpath(path, top)
             fix += [{"file": shown, "what": f"the archive drops the section `## {t}` without saying so: put its text under "
                      f"`## Purpose` as `### {t}`, or under the requirement it belongs to"} for t in delta.other]
@@ -1290,8 +1292,7 @@ def cmd_delta_check(argv):
         except subprocess.SubprocessError as exc:
             raise Fail(f"`spectra validate {name}` could not be run: {exc}")
         said = [x.strip().replace(top + os.sep, "") for x in (p.stdout + p.stderr).decode("utf-8", "replace").splitlines() if x.strip()]
-        fix += [{"file": "", "what": x + " (a requirement that the same delta renames: Spectra 3.0.0 wants its old name "
-                 "under MODIFIED, 3.1.0 the new one)"} for x in said if NOT_APPLIED_RE.search(x)]
+        fix += [{"file": "", "what": x + hint} for x in said if NOT_APPLIED_RE.search(x)]
         if p.returncode != 0:
             fix.append({"file": "", "what": "`spectra validate` fails: " + " ".join(said)[:400]})
         return emit({"status": "fix" if fix else "ok", "fix": fix}, 1 if fix else 0)

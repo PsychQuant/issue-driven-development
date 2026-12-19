@@ -67,7 +67,7 @@ Spectra 的指令是 `spectra`（桌面版）或 `spxa`（npm 套件 `@kaochenlo
 
 ### 建立規格目錄（#503）
 
-要寫規格、而 preflight 回 `init-openspec` 時，在這張 issue 的 branch 上跑（direct-commit 就在目前的 branch）：
+要寫規格、而 preflight 回 `init-openspec` 時，在這張 issue 的 branch 上跑（direct-commit 就在目前的 branch；`idd-plan` 這時還沒有 branch，不跑，留給 `idd-implement`）：
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" init --cwd "$CWD" --issue "${NUMBER:-${N:-}}"
@@ -213,14 +213,14 @@ unpark 之後、apply 之前再跑一次 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" delta-check --cwd "$CWD" --change "$CHANGE"
 ```
 
-印 `ok` 就往下。印 `fix` 時照每一項的 `what` 改那個 `file`（例如 Purpose 與 Requirements 以外的 `##` 段落搬到 `## Purpose` 底下寫成 `###`，改名改成會套用的寫法），再跑一次，直到 `ok`；這是自己寫的 delta，直接改，不停下問人。印 `error` 或沒有輸出就停下回報。
+印 `ok` 就往下。印 `fix` 時照每一項的 `what` 改那個 `file`（例如 Purpose 與 Requirements 以外的 `##` 段落搬到 `## Purpose` 底下寫成 `###`，改名改成會套用的寫法），再跑一次；這是自己寫的 delta，直接改，不停下問人。最多改兩次，還不是 `ok` 就停下回報。印 `error` 或沒有輸出就停下回報。
 
 然後 `Skill(skill="spectra-apply", args="<change 名稱>")`（無人值守時附上第 3 步那一段）。每個 Example 的測試先寫、先看到它失敗，再寫程式。進度記在 change 的 `tasks.md`，不另外建 TaskList。
 
 ## 5. Close-out（verify 之前，順序固定）
 
 1. `Skill(skill="spectra-verify", args="<change 名稱>")`，跑法照第 1 步的「呼叫 Spectra 的 skill」。回報找不到這個 change 不算跑過：改用 `instructions` 再做一次（#513）。回報 critical 就修；修不了就停下回報，不封存。
-2. 先再跑一次第 4 步的 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" delta-check`（apply 期間 delta 可能改過），`ok` 才封存。然後 `spectra archive <change 名稱> -y`，用這一段跑（只有 `spxa` 時用 `spxa`）：
+2. `spectra archive <change 名稱> -y`。先再跑一次第 4 步的 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" delta-check`（apply 期間 delta 可能改過），`ok` 才封存，用這一段跑（只有 `spxa` 時用 `spxa`）：
 
    ```bash
    CHANGE="<change 名稱>"

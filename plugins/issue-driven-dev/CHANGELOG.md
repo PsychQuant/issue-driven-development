@@ -372,6 +372,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`idd-plan` goes on in a repository without a spec directory, and hands its change name over under zsh (#503).**
+  `idd-plan` runs before the issue has a branch, so it does not make the directory and does not ask Spectra for the
+  open changes, which Spectra cannot list there; it names a new change and `idd-implement` makes the directory on
+  the issue's branch. `idd-implement` also passed `--spec-change <name>` as a single word under zsh, so a run that
+  came from `idd-plan` ended in a usage error.
 - **The contract's Implementation Complete has a checklist (#551).** The format in step 6 of
   `references/spec-wrapper.md` had only the marker and the `**Spec**:` line, so `/idd-close` Step 0 fell back to
   the unticked boxes of the Diagnosis's Strategy and stopped. The format now includes `### Checklist`, copied from

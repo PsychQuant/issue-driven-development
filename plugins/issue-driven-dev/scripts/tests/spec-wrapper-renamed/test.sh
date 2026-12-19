@@ -6,7 +6,7 @@
 # validates the change and its archive then reports `renamed: 0`: the heading in
 # the main spec stays, and nothing says so. The form that is applied has no
 # backticks and puts TO, indented, under the FROM item. A MODIFIED entry for
-# the same requirement in the same delta uses the old name.
+# the same requirement in the same delta uses the old name under Spectra 3.0.0 and the new one under 3.1.0.
 #
 # This suite checks the text of the contract and of idd-all's own propose
 # arguments. It does not run Spectra.
@@ -32,6 +32,7 @@ assert_eq "… and TO on the next line, indented under it" "    TO: ### Requirem
   "$(printf '%s\n' "$ITEM" | grep -A1 '^  - FROM: ### Requirement: ' | sed -n '2p')"
 assert_grep "… it says what the backtick form does" 'renamed: 0' "$ITEM"
 assert_grep "… and that MODIFIED uses the old name" 'MODIFIED 底下寫**舊名**' "$ITEM"
+assert_grep "… or the new one, by version" '3.1.0 反過來，要寫**新名**' "$ITEM"
 assert_grep "… with the Spectra version the behaviour was seen on" 'Spectra 3.0.0' "$ITEM"
 assert_eq "the item sits in the list of what the propose args state" 1 \
   "$(awk '/並在 args 寫明：$/{f=1; next} f && /^- 要替 requirement 改名時/{n++} f && /^[^- ]/{f=0} END{print n+0}' "$W/step3.md")"
@@ -46,7 +47,7 @@ for mode in attended unattended; do
   assert_grep "$mode: the args give the FROM item" "'- FROM: ### Requirement: <old name>'" "$OUT"
   assert_grep "$mode: … and the TO line" "'TO: ### Requirement: <new name>'" "$OUT"
   assert_grep "$mode: … say neither is wrapped in backticks" 'Neither name is wrapped in backticks' "$OUT"
-  assert_grep "$mode: … and that MODIFIED uses the old name" "'## MODIFIED" "$OUT"
+  assert_grep "$mode: … and which name MODIFIED uses" "uses the old name under Spectra 3.0.0 and the new name under 3.1.0" "$OUT"
   assert_grep "$mode: the Example rule is still there" 'Spec rules (#480' "$OUT"
 done
 assert_grep "unattended: the unattended directive still follows" 'UNATTENDED MODE' "$OUT"

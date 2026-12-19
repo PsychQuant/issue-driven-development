@@ -44,6 +44,8 @@ Paths are relative to the directory the skill runs in (`--cwd`, which in rest mo
 | --- | --- | --- | --- |
 | Uncommitted edits of tracked files, new files of the implementation | `idd-implement`, the spec steps | in the directory | An issue that reached its pull request has committed and pushed them |
 | `openspec/changes/<change>/` (the folder name comes from the repository's Spectra configuration) | The Spectra CLI, driven by `references/spec-wrapper.md` | in the directory | No step commits a proposal by name; the archive commit carries what is left |
+| The repository's first spec directory, with `.spectra.yaml`, `CLAUDE.md`, `.gitignore` and `.claude/skills/spectra-*` | `scripts/spec-change.py init`, when an issue needs a spec and the repository has no spec directory (#503) | in the directory | Committed at once, on the branch of the issue |
+| Main specs under the spec directory's `specs/` | `spectra archive`, then `scripts/spec-change.py archive-settle`, which rewrites trace blocks and deletes a spec left without a requirement | in the directory | Part of the archive commit |
 | `.spectra/` | The Spectra CLI | in the directory | When the repository does not ignore it |
 | `<git dir>/spectra-app/changes/` (parked changes) | The Spectra CLI | in the directory | Not in the working tree, and never pushed |
 | `<git dir>/info/exclude` | `scripts/lib/runtime-ignore.sh`, `scripts/idd-edit-helper.py`, `scripts/git-ignore-block.sh`; `scripts/rest-queue.py` (`next`, in each directory it makes; `start`, the rule for `.claude/worktrees/` at the top of the working tree the run was started in) | not in the working tree | |

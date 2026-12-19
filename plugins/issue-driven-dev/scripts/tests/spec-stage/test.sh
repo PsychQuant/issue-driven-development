@@ -24,10 +24,11 @@ REF="$PLUGIN/references/spec-wrapper.md"
 IMPL="$PLUGIN/skills/idd-implement/SKILL.md"
 ALL="$PLUGIN/skills/idd-all/SKILL.md"
 VERIFY="$PLUGIN/skills/idd-verify/SKILL.md"
+REF_TXT="$(cat "$REF")"
 MARK='<!-- idd:comment type=implementation-complete -->'
 
 repo() { # → R, a new repository with one commit
-  R=$(git_fixture_mktemp); git_fixture_init "$R" -b main
+  R=$(git_fixture_mktemp) || exit 1; git_fixture_init "$R" -b main
   echo base > "$R/base.txt"; git -C "$R" add -A; git -C "$R" commit -qm base; B=$(git -C "$R" rev-parse HEAD)
 }
 commit() { git -C "$R" add -A; git -C "$R" commit -qm "${1:-change}"; }
@@ -203,6 +204,21 @@ repo; git -C "$R" worktree add -q "$W/lw" -b lw; R="$W/lw"; init; assert_eq "a l
 run env PATH="$W/in:$PATH" python3 "$SC" init --cwd "$R" --issue x; assert_exit "a bad issue number is a usage error" 64 "$RC"
 assert_grep "the contract runs it" 'spec-change.py" init --cwd "$CWD" --issue' "$(section "$REF" '### 建立規格目錄' '### 呼叫 Spectra 的 skill')"
 
+echo "spec-stage: idd-plan in a repository without a spec directory (#503)"
+# spec-example: spec-on-every-issue / who makes the spec directory
+PNOTE="$(grep -F '先寫規格（#480' "$PLUGIN/skills/idd-plan/SKILL.md")"
+assert_grep "idd-plan leaves the spec directory to idd-implement" "\`init-openspec\` 時本 skill 不建" "$PNOTE"
+assert_grep "… and does not look for an open change, which Spectra cannot list there" "也不跑下面的查詢" "$PNOTE"
+assert_grep "the contract says the same" "\`idd-plan\` 這時還沒有 branch，不跑" "$REF_TXT"
+# zsh passes an unquoted ${X:+--flag "$X"} as one word, which spec-change.py refuses: a run from idd-plan stopped here
+LOOK="$(grep -F 'spec-change.py" plan --comments "$C_JSON"' "$IMPL" | sed 's/^> *&& //; s/; echo .*//')"
+printf '[]' > "$W/none.json"
+for sh in bash zsh; do
+  shp="$(command -v "$sh")" || continue; nf=(); [ "$sh" = bash ] || nf=(-f)
+  OUT=$(CLAUDE_PLUGIN_ROOT="$PLUGIN" C_JSON="$W/none.json" SPEC_CHANGE=idd-7-x "$shp" ${nf[@]+"${nf[@]}"} -c "$LOOK" 2>&1); assert_eq "$sh: idd-implement hands the change name over" mismatch "$(f .form)"
+  OUT=$(CLAUDE_PLUGIN_ROOT="$PLUGIN" C_JSON="$W/none.json" SPEC_CHANGE= "$shp" ${nf[@]+"${nf[@]}"} -c "$LOOK" 2>&1); assert_eq "$sh: … and none when there is none" none "$(f .form)"
+done
+
 echo "spec-stage: what the archive would lose, before it runs (#557, #617)"
 # A stand-in spectra whose `validate` prints $VAL_OUT and exits $VAL_RC. The main specs an archive leaves are
 # written by hand, as Spectra 3.1.0 left them in a trial run.
@@ -234,8 +250,12 @@ rn "two renames, one in backticks" '- FROM: ### Requirement: Old\n  TO: ### Requ
 W1='  warn: specs/cap/spec.md: Archive would refuse the delta for x: Delta for cap declares 1 MODIFIED operation(s) but 0 applied; the main spec does not hold'
 change "## MODIFIED Requirements\n\n$REQ_A"; dc VAL_OUT="$W1"
 assert_eq "validate warns that an operation is not applied: fix" fix "$(f .status)"; assert_grep "… with Spectra's line" "declares 1 MODIFIED operation(s) but 0 applied" "$(f '.fix[0].what')"
+refute_grep "… and no word about renames: this delta has none" "3.1.0" "$(f '.fix[0].what')"
+change "## RENAMED Requirements\n\n- FROM: ### Requirement: Old\n  TO: ### Requirement: Alpha\n\n## MODIFIED Requirements\n\n$REQ_A"; dc VAL_OUT="$W1"
+assert_grep "the same line about a delta with a rename: the two names are explained" "3.1.0" "$(f '.fix[0].what')"
 dc VAL_OUT="  error: bad delta" VAL_RC=1; assert_eq "validate fails: fix" fix "$(f .status)"; assert_grep "… with its output" "bad delta" "$(f '.fix[0].what')"
 S4C="$(section "$REF" '## 4\. ' '## 5\. ')"; S5C="$(section "$REF" '## 5\. ' '## 6\. ')"
+assert_grep "the contract bounds the corrections" "最多改兩次" "$S4C"
 assert_grep "the contract checks the delta before apply" 'spec-change.py" delta-check' "$S4C"
 assert_grep "… and before the archive" 'spec-change.py" delta-check' "$S5C"
 

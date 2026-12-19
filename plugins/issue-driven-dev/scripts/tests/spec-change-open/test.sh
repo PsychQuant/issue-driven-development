@@ -139,7 +139,7 @@ pc '## Implementation Plan (Plan tier)' 'change idd-7-x' OWNER --spec-change 'No
 echo "spec-change: the wrappers after #500"
 PLAN_SK="$PLUGIN/skills/idd-plan/SKILL.md"; ALL_SK="$PLUGIN/skills/idd-all/SKILL.md"
 assert_output_grep "idd-implement Step 2 detects the approved plan with the helper" '"approved_plan": true' "$WORK/s2.md"
-assert_output_grep "…and hands --spec-change to it" 'plan --comments "$C_JSON" ${SPEC_CHANGE:+--spec-change "$SPEC_CHANGE"}' "$WORK/s2.md"
+assert_output_grep "…and hands --spec-change to it" 'plan --comments "$C_JSON" ${SPEC_CHANGE:+--spec-change} ${SPEC_CHANGE:+"$SPEC_CHANGE"}' "$WORK/s2.md"
 assert_grep "idd-implement's argument-hint lists --spec-change" '[--spec-change <name>]' "$(sed -n '/^argument-hint:/p' "$IMPL")"
 awk '/^### Step 0\.6: /{f=1} /^### Step 1: /{f=0} f' "$IMPL" > "$WORK/s06.md"
 assert_output_grep "a stop at contract step 3 gives back the branch and the lock (item 6)" '還沒有 commit 的 branch' "$WORK/s06.md"

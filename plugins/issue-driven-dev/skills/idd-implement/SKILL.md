@@ -437,7 +437,7 @@ idd-implement 是 **orchestration**（issue tracking、plan、checklist、body s
 >
 > ```bash
 > C_JSON=$(mktemp); gh api "repos/$GITHUB_REPO/issues/$NUMBER/comments" --paginate > "$C_JSON" \
->   && python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" plan --comments "$C_JSON" ${SPEC_CHANGE:+--spec-change "$SPEC_CHANGE"}; echo "→ plan lookup: exit $?"; rm -f "$C_JSON"
+>   && python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" plan --comments "$C_JSON" ${SPEC_CHANGE:+--spec-change} ${SPEC_CHANGE:+"$SPEC_CHANGE"}; echo "→ plan lookup: exit $?"; rm -f "$C_JSON"
 > ```
 >
 > 三種都一樣：在任何 commit 之前，照契約第 3 步跑 `spec-change.py scrub-authors --cwd "$CWD"`，拿掉 Spectra 寫進 change metadata 的作者 email（#611）。
