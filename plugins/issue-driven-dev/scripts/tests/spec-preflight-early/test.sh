@@ -57,7 +57,7 @@ PY
 real() { S="$PLUGIN/scripts/spec-preflight-early.sh"; }
 
 new() { # write-access [openspec] → R, GHD
-  R="$(git_fixture_mktemp)"; git_fixture_init "$R" -b main; git -C "$R" config user.email d@example.test; git -C "$R" config user.name D
+  R="$(git_fixture_mktemp)" || exit 1; git_fixture_init "$R" -b main; git -C "$R" config user.email d@example.test; git -C "$R" config user.name D
   [ -z "${2:-}" ] || { mkdir -p "$R/openspec/specs"; echo x > "$R/openspec/specs/x"; }
   echo a > "$R/a"; git -C "$R" add -A; git -C "$R" commit -qm a
   export GHD="$R.gh"; mkdir -p "$GHD"

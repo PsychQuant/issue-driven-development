@@ -4,7 +4,7 @@ set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/../../lib/assert-helpers.sh"
 . "$HERE/../../lib/unattended-state.sh"
-W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
+W="$(mktemp -d)" || exit 1; trap 'rm -rf "$W"' EXIT
 
 # default: attended
 ( unset IDD_ALL_UNATTENDED; is_unattended "$W" ); refute "clean root → attended" test $? -eq 0
@@ -35,7 +35,7 @@ mkdir -p "$W/.claude/.idd/state"; printf 'not-json' > "$W/.claude/.idd/state/una
 
 # ── #483: the posts an unattended run did not send ──
 # spec-example: gh-egress-call-sites / what an unattended run does with a post that needs a person
-N="$(mktemp -d)"; trap 'rm -rf "$W" "$N"' EXIT
+N="$(mktemp -d)" || exit 1; trap 'rm -rf "$W" "$N"' EXIT
 assert_eq "nothing recorded → list prints nothing" "" "$(list_not_sent "$N")"
 mark_unattended "$N" "idd-all"
 record_not_sent "$N" "comment on #12" "enforce: the review found text to redact"

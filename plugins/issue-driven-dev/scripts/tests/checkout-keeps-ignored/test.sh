@@ -82,7 +82,7 @@ PY
 mkdir "$W/bin"; printf '#!/bin/sh\necho main\n' > "$W/bin/gh"
 python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o755)' "$W/bin/gh"
 new() { # → R on idd/5-x; main tracks conf, which is an ignored file here
-  R="$(git_fixture_mktemp)"; git_fixture_init "$R" -b main; git -C "$R" config user.email d@example.test; git -C "$R" config user.name D
+  R="$(git_fixture_mktemp)" || exit 1; git_fixture_init "$R" -b main; git -C "$R" config user.email d@example.test; git -C "$R" config user.name D
   echo a > "$R/a"; git -C "$R" add a; git -C "$R" commit -qm a; git -C "$R" branch idd/5-x
   echo TEAM > "$R/conf"; git -C "$R" add conf; git -C "$R" commit -qm conf; git -C "$R" checkout -q idd/5-x
   echo conf >> "$R/.git/info/exclude"; echo MINE > "$R/conf"
