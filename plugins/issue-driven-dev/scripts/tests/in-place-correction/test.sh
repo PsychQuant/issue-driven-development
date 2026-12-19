@@ -1007,4 +1007,42 @@ assert_output_grep "...and names it" "block starting '> **Original text**:'" "$W
 run_helper l3 check-correction "$WORK/fold.md" "## Expected" "$WORK/r-add.md"
 assert_output_grep "a section without a quotation: the message says one is added" "adds an Original text quotation" "$WORK/l3.err"
 
+# ── M. <details> and quoted attributes (#800) ──────────────────────────────
+# spec-example: in-place-correction / what stays folded and what is a tag
+echo "M. <details> and quoted attributes (#800)"
+m=0
+compose_m() { # label, exit code, original, heading, replacement
+  m=$((m + 1)); printf '%s\n' "$3" >"$WORK/m-o.md"; printf '%s\n' "$5" >"$WORK/m-r.md"
+  run_helper "m$m" compose-correction "$WORK/m-o.md" "$4" "$WORK/m-r.md" "$MARK"
+  assert_exit "$1 → exit $2" "$2" "$RC"
+}
+# the element opened in the section is closed below it
+spread() { printf '## A\n\n%s\n\nwrong\n\n## B\nkeep\n\n</details>\n\n## C\nx' "$1"; }
+repl() { printf '%s\n\nright' "$1"; }
+compose_m "<details open> closed below the section, kept" 0 "$(spread '<details open>')" '## A' "$(repl '<details open>')"
+compose_m "<details open> turned into <details>" 6 "$(spread '<details open>')" '## A' "$(repl '<details>')"
+assert_output_grep "the refusal says why" "start expanded" "$WORK/m$m.err"
+compose_m "<details> turned into <details open>" 6 "$(spread '<details>')" '## A' "$(repl '<details open>')"
+compose_m 'open="" and OPEN are the same attribute' 0 "$(spread '<details open="">')" '## A' "$(repl '<details class="x" OPEN>')"
+compose_m 'the word open in a value is not the attribute' 6 "$(spread '<details open>')" '## A' "$(repl '<details title="open">')"
+compose_m "a pair inside the section may change" 0 "$(printf '## A\n\n<details open>\n\nwrong\n\n</details>\n\n## B\nx')" '## A' "$(printf '<details>\n\nright\n\n</details>')"
+BODY_M="$(printf '## A\nwrong\n\n## B\nx')"
+compose_m '<details title="a < b">, left open' 6 "$BODY_M" '## A' 'new <details title="a < b"> text'
+compose_m '... with its closing tag' 0 "$BODY_M" '## A' 'new <details title="a < b"> text</details>'
+compose_m '<span title="<s>"> holds no <s>' 0 "$BODY_M" '## A' 'new <span title="<s>">x</span>'
+compose_m "a single-quoted value" 0 "$BODY_M" '## A' "new <span title='</b> > <i>'>x</span>"
+compose_m '<a title="x > y">, left open' 6 "$BODY_M" '## A' 'new <a title="x > y">link'
+compose_m 'an HTML block: the same two rules' 6 "$BODY_M" '## A' "$(printf '<div title="</s>">\n<s>x\n</div>')"
+compose_m 'an apostrophe in the text of an HTML block opens no value' 0 "$BODY_M" '## A' "$(printf "<div>\nit's <s>x</s> = 'y\n</div>")"
+compose_m 'a tag of the list whose quotes do not pair still counts' 6 "$BODY_M" '## A' "$(printf '<div>\n<details title="a>\nx\n</div>')"
+# two quotations with the same text, one of them folded
+TWO="$(printf '## A\n\n<details>\n\n%s\n\n</details>\n\nwrong\n\n%s\n\n## B\nx' "$QUOTE" "$QUOTE")"
+printf '%s\n' "$TWO" >"$WORK/m-two.md"
+printf '<details>\n\n%s\n\n</details>\n\nright\n\n%s\n' "$QUOTE" "$QUOTE" >"$WORK/m-two-ok.md"
+printf '<details>\n\n%s\n\nright\n\n%s\n\n</details>\n' "$QUOTE" "$QUOTE" >"$WORK/m-two-both.md"
+run_helper m-two1 check-correction "$WORK/m-two.md" "## A" "$WORK/m-two-ok.md"
+assert_exit "the folded one stays folded, the other stays visible → accepted" 0 "$RC"
+run_helper m-two2 check-correction "$WORK/m-two.md" "## A" "$WORK/m-two-both.md"
+assert_exit "both folded → exit 6" 6 "$RC"
+
 print_summary "in-place-correction"

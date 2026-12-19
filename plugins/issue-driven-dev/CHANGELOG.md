@@ -395,6 +395,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Three cases the checks of `/idd-edit --correct` missed (#800).** Turning a `<details open>` whose closing tag
+  stands below the section into `<details>` (or back) is refused: the text below would start collapsed. Tags are
+  read with their quoted attribute values, so `<details title="a < b">` is one tag and the `<s>` in
+  `<span title="<s>">` is none. Of two quotations with the same text, one that was already folded no longer lets
+  the other be folded.
 - **`/idd-edit --correct` says what is wrong when a replacement adds a quotation (#788).** A replacement that kept
   every `Original text` quotation and added another was refused with "does not preserve an Original text
   quotation", pointing at the new one. It is still refused; the message now says that a quotation is added, which
