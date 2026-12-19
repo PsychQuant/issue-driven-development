@@ -2564,6 +2564,9 @@ elif [ -n "${GITHUB_REPO:-}" ] && . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionabi
   if [ "$(idd_diagnosis_type "$MT_LATEST")" = meeting ]; then
     if printf '%s\n' "${EXISTING_WORK_ITEMS:-}" | grep -qE "^- #${RN}: (existing PR #[0-9]+ declares it — not started|already merged in PR #[0-9]+)"; then
       :   # Step 0.5.1 stopped it before diagnose; its own line above says why
+    elif [ "$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/run-route.sh" --cwd "${CWD:-}" --repo "$GITHUB_REPO" --issue "$RN")" = code ]; then
+      # #384: the item goes by the route the run took, not by the type the Diagnosis has now
+      ACTION_ITEMS+=$'\n'"- #${RN}: this run implemented it as code work, and its latest trusted Diagnosis now records meeting — re-run /idd-diagnose #${RN}, then decide"
     elif [ "$MODE" != unattended ]; then
       ACTION_ITEMS+=$'\n'"- #${RN}: type=meeting, but the interaction mode of this run was lost (shell state) — if it was unattended, it stopped at diagnosed; check it by hand"
     else

@@ -359,6 +359,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A meeting in `/idd-all-chain` is no longer a verify FAIL (#384).** A meeting stops at `diagnosed` on purpose; the
+  chain read that as a failure and dropped every issue queued under the same root. `scripts/run-route.sh` says what
+  a run did, from its commits first and the trusted Diagnosis second; a meeting is listed with its next step, the
+  rest of its root goes on, the cluster pull request does not name it, and a chain without a commit opens no pull
+  request. The Action items of `/idd-all` use the same answer, so code whose Diagnosis later says meeting is not
+  reported as a meeting that stopped. The chain's maps now read back under zsh what they wrote. Change
+  `idd-384-meeting-in-a-chain`.
 - **Changing the branch no longer writes over files git ignores (#587).** git takes an ignored file as expendable: a
   checkout or a fast-forward that brings the same path replaces it without a word. Every `git checkout` and
   `git merge` the skills run or tell a person to run now carries `--no-overwrite-ignore` and stops with the names of

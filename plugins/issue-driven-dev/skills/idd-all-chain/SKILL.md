@@ -434,15 +434,18 @@ echo "→ Spawn manifest initialized: $MANIFEST (session=$SESSION_ID, roots=${RO
 declare -a QUEUE=("${ROOT_ISSUES_SORTED[@]}")     # seed with all roots in sorted order
 declare -A DEPTH_MAP=()                            # issue_num → depth within its root's subtree
 declare -A ROOT_ID_MAP=()                          # issue_num → owning root_id (which subtree)
-declare -A PROCESSED=()                            # issue → "verified" | "failed"
+# Keys are written without quotes: zsh keeps the quotes as part of the key, and a later ${MAP[$n]} then finds nothing.
+declare -A PROCESSED=()                            # issue → "verified" | "failed" | "meeting"
 declare -a CHAINED_ORDER=()                        # ordered list for cluster PR body
 declare -A FAIL_ROOTS=()                           # root_id → 1 when that root's subtree failed
+FAILED_ROOTS=""                                    # the same roots as words, for messages (zsh has no ${!MAP[*]})
 declare -a FAILED_AT=()                            # ordered list of failing issues (for Phase 4 report)
+declare -a MEETINGS=()                             # issues of type meeting: no code, no verify; they wait for a person (#384)
 
 # Each root starts at depth 0 in its own subtree
 for r in "${ROOT_ISSUES_SORTED[@]}"; do
-  DEPTH_MAP["$r"]=0
-  ROOT_ID_MAP["$r"]="$r"
+  DEPTH_MAP[$r]=0
+  ROOT_ID_MAP[$r]="$r"
 done
 
 # Cap values (v2.60+, #46 D3: max-depth=3 primary + max-issues=10 safety net, independent apply)
@@ -501,15 +504,25 @@ while [ ${#QUEUE[@]} -gt 0 ]; do
   PHASE=$(gh issue view "$CURRENT" -R "$GITHUB_REPO" --json body -q .body \
       | grep -oE 'Phase\*\*: [a-z-]+' | head -1 | awk '{print $NF}')
 
-  case "$PHASE" in
-    verified)
-      PROCESSED["$CURRENT"]="verified"
+  # >>> phase-dispatch
+  # #384: a meeting ends at diagnosed on purpose: it did not fail, and nothing else of its root is dropped for it
+  ROUTE=code
+  [ "$PHASE" = verified ] || ROUTE=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/run-route.sh" --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$CURRENT" --base "$DEFAULT")
+  case "$ROUTE:$PHASE" in
+    meeting:*)
+      PROCESSED[$CURRENT]="meeting"
+      MEETINGS+=("$CURRENT")
+      echo "◆ #$CURRENT is a meeting (phase=${PHASE:-not synced}): nothing was implemented or verified; it waits for a person, and the rest of root #$CURRENT_ROOT goes on"
+      ;;
+    *:verified)
+      PROCESSED[$CURRENT]="verified"
       CHAINED_ORDER+=("$CURRENT")
       echo "✓ #$CURRENT verified (root_id=$CURRENT_ROOT)"
       ;;
-    needs-fix|*)
-      PROCESSED["$CURRENT"]="failed"
-      FAIL_ROOTS["$CURRENT_ROOT"]=1
+    *)
+      PROCESSED[$CURRENT]="failed"
+      FAIL_ROOTS[$CURRENT_ROOT]=1
+      FAILED_ROOTS="$FAILED_ROOTS #$CURRENT_ROOT"
       FAILED_AT+=("$CURRENT")
       echo "✗ #$CURRENT verify FAIL (phase=$PHASE) — halting root #$CURRENT_ROOT subtree"
 
@@ -529,10 +542,11 @@ while [ ${#QUEUE[@]} -gt 0 ]; do
       if [ ${#PURGED[@]} -gt 0 ]; then
         echo "  → purged from queue (same root_id=$CURRENT_ROOT): ${PURGED[*]}"
       fi
-      echo "  → other root subtrees continue (FAIL_ROOTS=${!FAIL_ROOTS[*]})"
+      echo "  → other root subtrees continue (failed roots:$FAILED_ROOTS)"
       continue
       ;;
   esac
+  # <<< phase-dispatch
 
   # Read newly added manifest entries (PRE_LEN .. now)
   POST_LEN=$(jq '.spawned | length' "$MANIFEST")
@@ -559,8 +573,8 @@ while [ ${#QUEUE[@]} -gt 0 ]; do
             else
               QUEUE+=("$SPAWN_NUM")                 # push to back
             fi
-            DEPTH_MAP["$SPAWN_NUM"]=$NEXT_DEPTH
-            ROOT_ID_MAP["$SPAWN_NUM"]="$CURRENT_ROOT"   # inherit owning root
+            DEPTH_MAP[$SPAWN_NUM]=$NEXT_DEPTH
+            ROOT_ID_MAP[$SPAWN_NUM]="$CURRENT_ROOT"   # inherit owning root
             echo "  → enqueued #$SPAWN_NUM (kind=$KIND, depth=$NEXT_DEPTH, root_id=$CURRENT_ROOT, push=${TRAVERSAL})"
           else
             echo "  ⊘ #$SPAWN_NUM eligible but max-issues cap reached — filed only, not chained (per docs/workflows.md anti-pattern A3)"
@@ -579,7 +593,8 @@ echo ""
 echo "════════════════════════════════════════"
 echo "Chain complete: ${#PROCESSED[@]} issues processed (${#FAIL_ROOTS[@]} root subtree(s) FAILed)"
 echo "  Verified: ${CHAINED_ORDER[*]}"
-[ ${#FAIL_ROOTS[@]} -gt 0 ] && echo "  Failed roots: ${!FAIL_ROOTS[*]}"
+[ ${#MEETINGS[@]} -eq 0 ] || echo "  Meetings, waiting for a person: ${MEETINGS[*]}"
+[ ${#FAIL_ROOTS[@]} -gt 0 ] && echo "  Failed roots:$FAILED_ROOTS"
 echo "════════════════════════════════════════"
 ```
 
@@ -588,13 +603,21 @@ echo "════════════════════════�
 ### Phase 3: Open cluster PR
 
 ```bash
+# #384: a chain of meetings only made no commit: there is nothing to push, and no pull request to open
+if [ "$(git -C "$CWD" rev-list --count "$DEFAULT..$CLUSTER_BRANCH")" = 0 ]; then
+  echo "→ No cluster PR: $CLUSTER_BRANCH has no commit. PR_URL is none; go on to Phase 4"; exit 0
+fi
 # Push cluster branch
 git -C "$CWD" push -u origin "$CLUSTER_BRANCH"
 
 # Build refs list — roots first (in sorted order), then chained spawns in CHAINED_ORDER order
 # Note: CHAINED_ORDER already contains every processed issue including roots, but we surface
 # roots-first for the Refs line per the spec contract.
-declare -a REFS_PARTS=("${ROOT_ISSUES_SORTED[@]}")
+# A meeting is left out: a merged PR that names it would read as "already merged" the next time (#384).
+declare -a REFS_PARTS=()
+for r in "${ROOT_ISSUES_SORTED[@]}"; do
+  case " ${MEETINGS[*]:-} " in *" $r "*) ;; *) REFS_PARTS+=("$r") ;; esac
+done
 for issue in "${CHAINED_ORDER[@]}"; do
   # Skip if already a root (would be duplicate)
   is_root=0
@@ -717,6 +740,9 @@ for r in "${ROOT_ISSUES_SORTED[@]}"; do
   elif [ "${PROCESSED[$r]:-}" = "verified" ]; then
     R_ICON="✓"
     R_LABEL="root #$r (depth 0)"
+  elif [ "${PROCESSED[$r]:-}" = "meeting" ]; then
+    R_ICON="◆"
+    R_LABEL="root #$r (depth 0) — meeting, waits for a person"
   else
     R_ICON="⊘"
     R_LABEL="root #$r (depth 0) — filed but unprocessed"
@@ -731,6 +757,11 @@ for r in "${ROOT_ISSUES_SORTED[@]}"; do
     PAD=$(printf '%*s' $((D * 2)) '')
     SPAWN_INFO=$(jq -r ".spawned[] | select(.issue_number == $issue) | \"\(.spawned_by) \(.spawn_step) (\(.spawn_kind))\"" "$MANIFEST")
     FOREST_OUTPUT+="  ${PAD}  ✓ #$issue (depth $D, $SPAWN_INFO)"$'\n'
+  done
+
+  for m in "${MEETINGS[@]:-}"; do   # meetings below this root; the root itself is labeled above
+    [ -n "$m" ] && [ "$m" != "$r" ] && [ "${ROOT_ID_MAP[$m]}" = "$r" ] || continue
+    FOREST_OUTPUT+="    ◆ #$m (depth ${DEPTH_MAP[$m]}) — meeting, waits for a person"$'\n'
   done
 
   # Show failed subtree members under their root
@@ -764,6 +795,8 @@ for r in "${ROOT_ISSUES_SORTED[@]}"; do
       [ "${ROOT_ID_MAP[$issue]}" = "$r" ] && SPAWN_COUNT=$((SPAWN_COUNT + 1))
     done
     SUMMARY_BLOCK+="  #$r: PASS ($SPAWN_COUNT spawn processed)"$'\n'
+  elif [ "${PROCESSED[$r]:-}" = "meeting" ]; then
+    SUMMARY_BLOCK+="  #$r: MEETING (stopped at diagnosed, not a failure)"$'\n'
   else
     # Root not processed at all — likely skipped due to max-issues cap or not-OPEN
     SUMMARY_BLOCK+="  #$r: SKIPPED (max-issues cap or root not OPEN)"$'\n'
@@ -776,7 +809,7 @@ TOTAL_SPAWNS=$(jq '.spawned | length' "$MANIFEST")
 for i in $(seq 0 $((TOTAL_SPAWNS - 1))); do
   S_NUM=$(jq -r ".spawned[$i].issue_number" "$MANIFEST")
   in_chained=0
-  for c in "${CHAINED_ORDER[@]}"; do
+  for c in "${CHAINED_ORDER[@]}" "${MEETINGS[@]:-}"; do
     [ "$c" = "$S_NUM" ] && { in_chained=1; break; }
   done
   [ $in_chained -eq 1 ] && continue
@@ -802,6 +835,11 @@ Filed but not chained:
 
 $FILED_ONLY
 EOF
+fi
+
+if [ ${#MEETINGS[@]} -gt 0 ]; then   # the same next step /idd-all gives for a meeting (#384)
+  echo "Meetings, waiting for a person (not part of the PR):"
+  for m in "${MEETINGS[@]}"; do echo "  ◆ #$m — an attended /idd-plan #$m for a Meeting Plan, or /idd-close #$m"; done
 fi
 
 # Verify-gated terminal disposition (v2.65.0+ #102) — dispatch on $REVIEW_FLAG

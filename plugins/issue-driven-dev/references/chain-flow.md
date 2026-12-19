@@ -69,6 +69,7 @@ ROOT_ID_MAP    : issue → owning root id (which subtree it belongs to)
 PROCESSED      : issue → "verified" | "failed"
 CHAINED_ORDER  : ordered list of verified issues (used to build PR body)
 FAIL_ROOTS     : set of root ids whose subtree FAILed (verify FAIL)
+MEETINGS       : issues of type meeting; they stop at diagnosed, fail nothing, and are not in the PR (#384)
 FAILED_AT      : ordered list of failing issues (used in Phase 4 forest report)
 TRAVERSAL      : "dfs" (default) | "bfs" (when --bfs flag present)
 ```
