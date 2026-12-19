@@ -446,3 +446,39 @@ tests:
   - plugins/issue-driven-dev/scripts/tests/edit-run/test.sh
   - plugins/issue-driven-dev/scripts/tests/auto-tag/test.sh
 -->
+
+---
+### Requirement: A round's files live in a directory of their own until the round ends
+
+Every file of a verify round SHALL live in one directory that `scripts/verify-round.py new` makes for that round, with a name no other round has, below the user's cache directory and outside the repository under review and the system's temporary directory (which is used only when the cache cannot be written). As its last step, after the report and the follow-up ledger are posted, and also when the round fails or aborts, the skill SHALL delete the directory with `remove`, which SHALL delete only a directory `new` made. A round that was interrupted keeps its directory; `new` SHALL delete directories of rounds in which nothing changed for 14 days. When the directory is gone, the program's commands SHALL exit 4 and say that this is not the same as no findings.
+
+#### Scenario: The directory is gone at aggregation
+
+- **GIVEN** a round whose directory was deleted while it waited
+- **WHEN** the coordinator checks the report
+- **THEN** the command exits 4 and says the reviewers' reports are gone, and no report is posted from it
+
+##### Example: what becomes of a round's directory
+
+| Directory | Command | Result |
+| --- | --- | --- |
+| two rounds of one issue | `new` twice | two directories |
+| made by `new` | `remove` | deleted |
+| already gone | `remove` | exit 0 |
+| another directory in the same place, one elsewhere with a fitting name, a symbolic link, one without the mark, the cache directory, the home directory | `remove` | exit 1, kept |
+| nothing in it changed for 15 days | a later `new` | deleted |
+| one file of this week | a later `new` | kept |
+| gone | `check`, `context`, `sources`, `codex-prompt` | exit 4 |
+
+<!-- @trace
+source: idd-743-round-directory
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
+  - plugins/issue-driven-dev/skills/idd-edit/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/edit-run/test.sh
+  - plugins/issue-driven-dev/scripts/tests/auto-tag/test.sh
+-->

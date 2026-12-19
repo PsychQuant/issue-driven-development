@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A verify round's files are no longer in the system's temporary folder (#743, #378).** macOS cleans that folder after a few
+  days, and a round that waits for a usage limit lost its reviewers' reports. The directory is now below
+  `~/.cache/idd/verify/`, is deleted as the last step of the round, and a missing one is reported as missing, not as
+  no findings. An interrupted round is cleaned up after 14 days.
+
 - **Reviewers return their report as text (#504).** Claude Code refuses a report file written by a subagent, so every verify
   round departed from the skill. The coordinator now saves the returned text, a reviewer counts as missing when it
   returned no report, and the recovery step no longer polls for files.
