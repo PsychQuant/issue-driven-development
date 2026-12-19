@@ -354,6 +354,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`/idd-all` goes on when the name of its branch is taken (#391).** Where `idd/<N>-<slug>` existed and there was
+  nothing to continue, the branch setup held only a comment that told the agent to ask, and an unattended run has
+  nobody to answer. `scripts/take-branch.sh` now decides: an empty branch is used again from the newest default
+  branch, one with unmerged commits is gone on with, and the leftover of a merged pull request is left alone and
+  `-2` is made. It stops only where commits or a file could be lost. Change `idd-391-name-taken`.
 - **`/idd-all` learns in Phase 0 that a repository has no spec directory (#646, #501).** The answer came from
   `idd-implement`, after the Diagnosis was posted and a branch made. `scripts/spec-preflight-early.sh` asks the same
   preflight once the path is known and before anything is made; it stops only on an answer that is certain to stop

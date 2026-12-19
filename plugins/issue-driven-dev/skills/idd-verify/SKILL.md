@@ -44,7 +44,7 @@ allowed-tools:
 - `git X`(包含 `git diff`、`git show`、`git log`、PR mode 的 `git checkout`) → `git -C "$CWD" X`
 - `gh issue/pr/repo X` → `gh ... X -R "$GITHUB_REPO"`
 
-**特別重要**:PR mode 的 auto-restore branch 邏輯(verify 完跳回原始 branch)也必須用 `git -C "$CWD" checkout -`,否則會把錯的 repo 切回去。完整 algorithm + 失敗模式見 reference 文件。
+**特別重要**:PR mode 的 auto-restore branch 邏輯(verify 完跳回原始 branch)也必須用 `git -C "$CWD" checkout --no-overwrite-ignore "$ORIGINAL_BRANCH"`,否則會把錯的 repo 切回去。完整 algorithm + 失敗模式見 reference 文件。
 
 **本 skill 內所有 bash 範例為 cwd-only 寫法以保持可讀性,執行時請套用 substitution rule。**
 
@@ -840,13 +840,14 @@ PR mode 額外做：
 
 ```bash
 # 記住原 branch 供 restore
-ORIGINAL_BRANCH=$(git rev-parse --abbrev-ref HEAD)
+ORIGINAL_BRANCH=$(git branch --show-current); [ -n "$ORIGINAL_BRANCH" ] || ORIGINAL_BRANCH=$(git rev-parse HEAD)
 
 # pre-condition: working tree clean
 [ -z "$(git status --porcelain)" ] || { echo "Working tree not clean — abort"; exit 1; }
 
-# checkout PR head
-gh pr checkout $PR --repo $GITHUB_REPO
+# checkout PR head, detached: no local branch is made or moved. Not `gh pr checkout`, whose checkout writes over a file
+# git ignores here when the PR tracks it; this one stops and names the file (#587)
+git fetch -q origin "pull/$PR/head" && git checkout -q --no-overwrite-ignore --detach FETCH_HEAD || { echo "The head of PR #$PR was not checked out (git's reason is above) — abort"; exit 1; }
 ```
 
 ### Step 0.7: PR ↔ issue 對應強制（PR mode only，v2.37.0+）
@@ -1533,7 +1534,7 @@ wait
 Step 4 完成後 restore：
 
 ```bash
-git checkout $ORIGINAL_BRANCH   # Step 0.5 記住的
+git checkout -q --no-overwrite-ignore "$ORIGINAL_BRANCH"   # Step 0.5 記住的
 ```
 
 格式（本地 / branch mode）：
@@ -1633,7 +1634,7 @@ AUTO_TAG_ENABLED=$(jq -r '.auto_tag.enabled // true' "$CONFIG_PATH" 2>/dev/null 
 VERIFIED_FMT=$(jq -r '.auto_tag.verified_format // "idd-{N}-verified"' "$CONFIG_PATH" 2>/dev/null || echo "idd-{N}-verified")
 PUSH_REMOTE=$(jq -r '.auto_tag.push_remote // "origin"' "$CONFIG_PATH" 2>/dev/null || echo origin)
 # snapshot = HEAD. tag_verified runs BEFORE restore_working_tree, so in PR mode
-# HEAD is still the PR head (Step 0.5 already ran `gh pr checkout`); in local
+# HEAD is still the PR head (Step 0.5 already checked it out); in local
 # mode (--commits / --since) HEAD is the tree just verified. Either way = HEAD.
 SNAPSHOT=HEAD
 

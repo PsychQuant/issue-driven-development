@@ -321,7 +321,7 @@ elif [[ "$CURRENT" =~ ^idd/${NUMBER}(-|$) ]]; then
     # path above, bypassing the default-branch precondition.
     echo "→ On worktree feature branch $CURRENT (idd-worktree.sh), continuing."
 elif [ "$CURRENT" = "$DEFAULT_BRANCH" ]; then
-    git checkout -b "$EXPECTED"
+    git checkout --no-overwrite-ignore -b "$EXPECTED" || abort "Could not make $EXPECTED (git's reason is above)."
 else
     abort "PR path requires starting from $DEFAULT_BRANCH (currently on $CURRENT)."
 fi

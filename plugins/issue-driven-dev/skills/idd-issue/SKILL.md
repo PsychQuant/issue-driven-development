@@ -473,7 +473,7 @@ Options:
      paste relevant text into prompt directly
 
 Aborting /idd-issue. Run again after installing or converting.
-' "$2" "$1" "$3" "$1" "$3" >&2
+' "${2}" "${1}" "${3}" "${1}" "${3}" >&2
   exit 1
 }
 # Source-type → required plugin mapping

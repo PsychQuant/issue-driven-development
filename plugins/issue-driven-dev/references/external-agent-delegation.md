@@ -245,16 +245,16 @@ When `--pr <N>` is set, reviewer agents need actual file access for `Read` and `
 
 ```bash
 # Save current branch for restore
-ORIGINAL_BRANCH=$(git rev-parse --abbrev-ref HEAD)
+ORIGINAL_BRANCH=$(git branch --show-current); [ -n "$ORIGINAL_BRANCH" ] || ORIGINAL_BRANCH=$(git rev-parse HEAD)
 
 # Checkout PR head
-gh pr checkout "$PR" --repo "$GITHUB_REPO"
+git fetch -q origin "pull/$PR/head" && git checkout -q --no-overwrite-ignore --detach FETCH_HEAD
 
 # Run 6-AI verify (reviewers see PR's tree state)
 # ... existing verify execution ...
 
 # Restore original branch
-git checkout "$ORIGINAL_BRANCH"
+git checkout -q --no-overwrite-ignore "$ORIGINAL_BRANCH"
 ```
 
 Pre-conditions before checkout:

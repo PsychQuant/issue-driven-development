@@ -30,3 +30,9 @@ idd_ignore_state_dir() {
   idd_exclude_lines "$1" 'IDD run state' '**/.claude/.idd/state/' >/dev/null \
     || { echo "⚠ git does not ignore .claude/.idd/state/ in $1 and the rule could not be added; IDD's own state will show as untracked there" >&2; return 1; }
 }
+
+# Run as a command (a SKILL.md block cannot use positional parameters): runtime-ignore.sh state <dir>
+if [ "${BASH_SOURCE[0]:-}" = "$0" ]; then
+  [ "$#" = 2 ] && [ "$1" = state ] && [ -d "$2" ] || { echo "usage: runtime-ignore.sh state <dir>" >&2; exit 2; }
+  idd_ignore_state_dir "$2"
+fi

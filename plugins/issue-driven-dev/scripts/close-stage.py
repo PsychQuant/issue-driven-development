@@ -201,8 +201,7 @@ def make_state_dir(cwd):
     for once per folder and process; when it cannot be added the helper says so and the state is written all the same."""
     d = state_dir(cwd)
     if d not in STATE_DIRS_MADE:
-        _, _, err = run_cmd(["bash", "-c", '. "$1/runtime-ignore.sh" && idd_ignore_state_dir "$2"', "_",
-                             os.path.join(HERE, "lib"), os.path.realpath(cwd)])
+        _, _, err = run_cmd(["bash", os.path.join(HERE, "lib", "runtime-ignore.sh"), "state", os.path.realpath(cwd)])
         if err.strip():
             print(err.strip(), file=sys.stderr)
         STATE_DIRS_MADE.add(d)

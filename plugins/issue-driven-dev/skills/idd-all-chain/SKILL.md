@@ -393,7 +393,7 @@ if [ $N_ROOTS -eq 1 ] && git -C "$CWD" show-ref --verify --quiet "refs/heads/$CL
   abort "Cluster branch '$CLUSTER_BRANCH' already exists. Run: git -C $CWD branch -D $CLUSTER_BRANCH or pick a different root issue."
 fi
 
-git -C "$CWD" checkout -b "$CLUSTER_BRANCH"
+git -C "$CWD" checkout --no-overwrite-ignore -b "$CLUSTER_BRANCH" || abort "Could not make $CLUSTER_BRANCH (git's reason is above)."
 echo "→ Cluster branch created: $CLUSTER_BRANCH (N=$N_ROOTS roots: ${ROOT_ISSUES_SORTED[*]}, traversal=$TRAVERSAL)"
 ```
 
@@ -867,7 +867,7 @@ To recover:
   2. Fix the failing issue manually OR
   3. /idd-implement #$CURRENT --branch-override $CLUSTER_BRANCH to retry on cluster branch
   4. Re-run /idd-all-chain $CURRENT (creates new branch, leaves this one for cleanup) OR
-  5. Discard cluster: gh pr close + git checkout main + git branch -D $CLUSTER_BRANCH
+  5. Discard cluster: gh pr close + git checkout --no-overwrite-ignore main + git branch -D $CLUSTER_BRANCH
 
 Cluster branch is NOT auto-deleted. Investigate before discarding.
 EOF

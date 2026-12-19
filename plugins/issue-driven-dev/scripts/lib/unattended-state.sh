@@ -28,7 +28,7 @@ NOT_SENT_REL=".claude/.idd/state/not-sent.log"
 
 mark_unattended() { # repo_root by
   local root="$1" by="${2:-idd-all}"
-  bash -c '. "$1/runtime-ignore.sh" && idd_ignore_state_dir "$2"' _ "$_IDD_UNATTENDED_LIB" "$root" || :
+  bash "$_IDD_UNATTENDED_LIB/runtime-ignore.sh" state "$root" || :
   { mkdir -p "$root/.claude/.idd/state" && rm -f "$root/$NOT_SENT_REL" \
     && printf '{"active":true,"by":"%s","started_at":"%s"}\n' \
          "$by" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$root/$STATE_REL"; } 2>/dev/null && return 0
