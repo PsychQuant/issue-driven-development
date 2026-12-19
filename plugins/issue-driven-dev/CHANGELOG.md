@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **IDD makes the spec directory itself (#503).** When an issue needs a spec and the repository has no spec
+  directory, the run no longer stops to have a person run `spectra init`. `spec-change.py init` runs `spectra init
+  --tools claude` and commits what it made on the branch of the issue, so it is reviewed and merged with the pull
+  request. `CLAUDE.md` and `.gitignore` keep their text, `.claude/settings.json` is put back as it was, and skill
+  files that are there already are not overwritten. An owner who wants no specs sets `"spec": "none"` (#626). When
+  the commit is refused, the next preflight does not read the directory as ready, and `init` makes the missing
+  commit.
+- **An owner can say once that a repository keeps no specs (#626).** The IDD configuration takes `"spec": "none"`.
+  The spec preflight then answers the new status `declined` (exit 0) instead of sending every issue to set up a
+  spec directory, and the issue declares `**Spec**: declined by the repository owner`, which the plan line,
+  `declared`, `archived`, `links`, `idd-verify` and `idd-close` all accept. Before, an issue that changed behaviour
+  in such a repository had no true line to write, and verify and close held it. Any other value of the field is an
+  error; without the field nothing changes.
 - **`idd-verify` says what to do when a submodule is not checked out (#554).** The spec link check ends in `error` then. For a
   trusted branch the submodule is checked out and the check repeated; for an outside pull request the Blocking row stays
   and names the reason.
@@ -442,6 +455,68 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Optional flags reach the scripts as two words in zsh as well (#503).** `${X:+--flag "$X"}` is one word there, so the
+  push gate of `/idd-all`, the label filter of `/idd-list` and a check of `/idd-close` got a flag they do not know.
+
+- **`idd-plan` goes on in a repository without a spec directory, and hands its change name over under zsh (#503).**
+  `idd-plan` runs before the issue has a branch, so it does not make the directory and does not ask Spectra for the
+  open changes, which Spectra cannot list there; it names a new change and `idd-implement` makes the directory on
+  the issue's branch. `idd-implement` also passed `--spec-change <name>` as a single word under zsh, so a run that
+  came from `idd-plan` ended in a usage error.
+- **The contract's Implementation Complete has a checklist (#551).** The format in step 6 of
+  `references/spec-wrapper.md` had only the marker and the `**Spec**:` line, so `/idd-close` Step 0 fell back to
+  the unticked boxes of the Diagnosis's Strategy and stopped. The format now includes `### Checklist`, copied from
+  the archived `tasks.md`, with a line for each Strategy item that no task covers. It is posted before verify, so
+  an item that was not done shows there.
+- **Trace blocks no longer carry unrelated file names into the specs (#678).** Spectra writes the modified and
+  untracked files of the working tree into the `@trace` comment of each requirement it archives; in one private
+  repository that put about 75 unrelated paths, private mail among them, into the specs and on the remote.
+  `archive-settle` keeps only the files that the issue's commits changed and prints the paths it took out. Only
+  commits that are not on the default branch count, so an old commit of a separate code repository with the same
+  number is not taken for this issue.
+- **A capability that loses its last requirement is removed with the archive (#664).** `spectra archive` left a
+  main spec with a Purpose and nothing else, and the contract did not say what to do with it. `archive-settle`
+  deletes the file, and its directory when that is empty, names it in `removed`, and the deletion goes into the
+  archive commit. When it was the only one, a `.gitkeep` keeps the directory, so that the link check passes.
+- **A rename that Spectra does not apply is reported (#617).** With the names in backticks, or `TO:` as an item of
+  its own, the change validates and the archive renames nothing. `delta-check` lists such a rename with the form to
+  write, and also any operation that `spectra validate` says is declared and not applied; `archive-settle` checks
+  that the new name is there and the old one is not. The contract now says that a `MODIFIED` entry for a renamed
+  requirement takes the old name under Spectra 3.0.0 and the new one under 3.1.0.
+- **The spec close-out notices what `spectra archive` drops (#557).** The archive writes only Purpose and
+  Requirements into a main spec; any other `##` section of the delta, such as a fixture shared by the Examples,
+  vanished without a message. `spec-change.py delta-check` names such a section while the change is still open, and
+  the wrapper moves it and goes on; `spec-change.py archive-settle` compares the main specs with the delta after
+  the archive and holds the commit when something is missing. The comparison is of the text, so a `MODIFIED`
+  requirement that kept its old text, or a section that kept only its heading, is found as well. A capability that
+  has a main spec keeps its old Purpose, which `delta-check` says.
+- **A run with `--cwd` checks the change in its own clone (#513).** The Skill tool runs in the session's directory,
+  so `spectra-verify` looked for the change there, found none, and the first step of the close-out came to nothing
+  without a word. When the run works in another clone, the contract now follows the text of Spectra's skills in
+  `$CWD`; a bash block decides which way to go, and a verify that cannot find the change does not count as run.
+- **The spec wrapper says what to do when the session has no `spectra-*` skill (#648, #613).** Those skills are
+  files that `spectra init --tools claude` writes into a project; a fresh clone that does not track them has the
+  command and not the skills, and the contract named skills that could not be called. The wrapper then follows the
+  same text from `spectra instructions --skill <propose|apply|verify>` (names without the prefix) and says so in
+  Implementation Complete. The preflight checks that the three texts can be printed; when one cannot, it answers
+  `install-spectra` with a message that begins `update Spectra:`. A text for `discuss` that cannot be read is no
+  stop either: the Strategy of the Diagnosis goes to propose.
+- **A repository without a spec directory no longer stops an issue that needs no spec (#544).** The spec preflight
+  answered `init-openspec` before anyone asked whether the issue changes behaviour, so a manuscript repository had
+  to set up Spectra to have one sentence corrected. The wrapper now asks that question first, for `init-openspec`
+  and for `install-spectra`: an issue in one of the four closed cases declares `**Spec**: no behaviour change` and
+  goes on, and nothing is made or installed. A linked worktree still stops.
+- **The link check no longer blocks an exempt issue in a repository without specs (#660).** `spec-change.py links`
+  answered `error` whenever the spec directory held no file, so an issue that declares `**Spec**: no behaviour
+  change` there got a Blocking row in every verify round that no change to the work could clear. `links` takes the
+  Implementation Complete comment with `--file`; when it declares no change and neither end of the range holds a
+  spec, the answer is `ok`. A declared change without specs, and specs that were removed in the range, still block.
+- **`spec-change.py links` accepts Spectra's own test markers (#754).** Spectra's `spectra-apply` asks for
+  `spectra-scenario: <capability> / <Scenario>`, plus ` / <Example>` for an Example; `links` knew only
+  `spec-example:`, so a repository that follows Spectra got a batch of untrue Blocking rows in every verify round.
+  Either marker now settles an Example, and a requirement without an Example is settled by a marker for one of its
+  Scenarios. A check is reported as lacking only when neither is found. The marker has to name the Scenario that
+  the Example stands under.
 - **Loops over several issues go round once for each issue in zsh as well (#489).** zsh does not split a plain
   `$variable`, so twelve loops in skills and references ran once with the whole list. A scan now keeps that form out.
 

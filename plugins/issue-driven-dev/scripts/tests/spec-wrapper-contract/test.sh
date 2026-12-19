@@ -205,7 +205,7 @@ case "$FAKE_PERM" in
 esac
 printf '{"full_name":"o/r","permissions":{%s}}\n' "$p"
 GH
-printf '#!/bin/sh\nexit 0\n' > "$W2/withspectra/spectra"
+printf '#!/bin/sh\necho text\n' > "$W2/withspectra/spectra"   # prints the text of a skill, as the preflight asks (#648)
 chmod +x "$W2/base/gh" "$W2/withspectra/spectra"
 git_fixture_init "$W2/present"; mkdir -p "$W2/present/openspec/specs"
 git_fixture_init "$W2/absent"

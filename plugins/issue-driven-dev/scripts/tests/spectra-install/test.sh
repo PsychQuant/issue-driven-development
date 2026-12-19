@@ -39,7 +39,7 @@ print(v if isinstance(v, str) else json.dumps(v))' "$1"
 mkdir -p "$W/sys" "$W/node" "$W/npm" "$W/spxa" "$W/spectra" "$W/apps-with/Spectra.app" "$W/apps-without"
 for t in git jq python3 bash env cat dirname mkdir date rm basename grep head mktemp tr wc sed cut; do ln -s "$(command -v "$t")" "$W/sys/$t"; done
 printf '#!/bin/sh\nprintf "%%s\\n" "$FAKE_NODE_OUT"\n' > "$W/node/node"
-printf '#!/bin/sh\n[ -n "${NPM_LOG:-}" ] && echo "npm $*" >> "$NPM_LOG"\n[ -n "${NPM_PUT:-}" ] && { printf "#!/bin/sh\\nexit 0\\n" > "$NPM_PUT/spxa"; /bin/chmod +x "$NPM_PUT/spxa"; }\nexit "${NPM_RC:-0}"\n' > "$W/npm/npm"
+printf '#!/bin/sh\n[ -n "${NPM_LOG:-}" ] && echo "npm $*" >> "$NPM_LOG"\n[ -n "${NPM_PUT:-}" ] && { printf "#!/bin/sh\\necho text\\n" > "$NPM_PUT/spxa"; /bin/chmod +x "$NPM_PUT/spxa"; }\nexit "${NPM_RC:-0}"\n' > "$W/npm/npm"
 # spxa/spectra: `list --json`, `list --parked --json` and `unpark` as Spectra answers them; each call is logged.
 for name in spxa spectra; do
   cat > "$W/$name/$name" <<'SH'
@@ -51,6 +51,7 @@ case "$1 $2" in
   "unpark "*) echo "$2" >> "$UNPARK_LOG" ;;
   "init "*|"init") exit 0 ;;
   "archive "*) exit 0 ;;
+  "instructions --skill") echo text ;;   # the preflight asks for the text of three skills (#648)
   *) exit 1 ;;
 esac
 SH
