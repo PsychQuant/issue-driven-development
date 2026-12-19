@@ -168,7 +168,7 @@ esac
 HELPER="${CLAUDE_PLUGIN_ROOT}/scripts/check-closed-without-summary.sh"
 [ -f "$HELPER" ] || { echo "✗ 找不到 gate helper：$HELPER —— 中止（找不到 gate 等於沒有 gate）" >&2; exit 1; }
 
-VERDICT=$(bash "$HELPER" --issue "$NUMBER" ${GITHUB_REPO:+--repo "$GITHUB_REPO"}); GATE_RC=$?
+VERDICT=$(bash "$HELPER" --issue "$NUMBER" ${GITHUB_REPO:+--repo} ${GITHUB_REPO:+"$GITHUB_REPO"}); GATE_RC=$?
 if [ "$GATE_RC" -ne 10 ]; then
   echo "✗ /idd-close --retroactive #$NUMBER 中止（rc=$GATE_RC）" >&2
   printf '%s\n' "$VERDICT" | jq -r '"  class=\(.class // "?")  state=\(.state // "?")  comments_complete=\(.comments_complete)\n  \(.error // "")"' >&2

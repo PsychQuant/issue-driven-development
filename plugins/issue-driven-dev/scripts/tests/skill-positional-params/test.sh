@@ -97,4 +97,15 @@ assert_eq "awk -F'|': \$(5) is the fifth field" " open " "$OUT"
 OUT=$(printf '%s\n' '===abc123===' | awk '{ print substr($(0), 4, length($(0))-6) }')
 assert_eq "awk: substr(\$(0), …) and length(\$(0))" "abc123" "$OUT"
 
+# `${X:+--flag "$X"}` is ONE word in zsh, "--flag value": zsh does not split an expansion, and the Bash tool runs the
+# user's shell (#503). The skills write `${X:+--flag} ${X:+"$X"}`, which both shells read as two words or none.
+F_ROOT="$(cd "$HERE/../../.." && pwd)"
+if GLUED=$(grep -rnE '\$\{[A-Za-z_]+:?\+-{1,2}[A-Za-z-]+ [^}]*\}' "$F_ROOT/skills" "$F_ROOT/references" "$F_ROOT/rules" --include='*.md'); then GRC=0; else GRC=$?; fi
+assert_eq "the scan for a flag glued to its value ran (grep exit 1: none found)" 1 "$GRC"
+assert_eq "no skill, reference or rule glues an optional flag to its value" "" "$GLUED"
+for sh in bash zsh; do
+  command -v "$sh" >/dev/null 2>&1 || continue
+  assert_eq "$sh: the form the skills use gives two words, and none when the variable is empty" "<--f><a b><end>" \
+    "$("$sh" -c 'X="a b"; Y=""; printf "<%s>" ${X:+--f} ${X:+"$X"} ${Y:+--g} ${Y:+"$Y"} end')"
+done
 print_summary

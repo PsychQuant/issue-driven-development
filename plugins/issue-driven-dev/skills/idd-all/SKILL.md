@@ -2013,7 +2013,7 @@ elif [ "$PATH_AXIS" = "PR" ]; then
       [ "$?" != 4 ] || { echo "Phase 5: a rest run that has not ended holds this folder, and this session has no token of it — not pushing; end this invocation (no record, no stop, no report)"; exit 4; } ;;
     esac
     # a branch withheld after a security finding stays withheld until a clean, complete verify or the person clears it (#416)
-    HELD=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/keep-commits.sh" --check yes --cwd "$CWD" --issue "$N" --branch "$BRANCH" --repo "$GITHUB_REPO" ${PUBLISH_APPROVED:+--person-approved "$PUBLISH_APPROVED"})
+    HELD=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/keep-commits.sh" --check yes --cwd "$CWD" --issue "$N" --branch "$BRANCH" --repo "$GITHUB_REPO" ${PUBLISH_APPROVED:+--person-approved} ${PUBLISH_APPROVED:+"$PUBLISH_APPROVED"})
     HELD_RC=$?   # #778: only 0 lets the push go on; 3 (withheld) and any other code (an error of the check) stop
     [ "$HELD_RC" = 0 ] || abort "Phase 5: $HELD (keep-commits --check exited $HELD_RC). No PR opened."
     # #778: the branch only — push.followTags or push.recurseSubmodules set in the clone do not add a tag or a submodule.
@@ -2127,7 +2127,7 @@ EOF
     printf '%s' "$PR_TITLE" > "$PG_DIR/title"; printf '%s' "$PR_BODY" > "$PG_DIR/body"
     PG_OUT=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/publish-gate.sh" --cwd "$CWD" --issue "$N" --branch "$BRANCH" --repo "$GITHUB_REPO" \
         --sha "$HEAD_SHA" --title-file "$PG_DIR/title" --body-file "$PG_DIR/body" \
-        ${PUBLISH_APPROVED:+--person-approved "$PUBLISH_APPROVED"} ${PR_SHOWN:+--shown "$PR_SHOWN"} --push yes); PG_RC=$?
+        ${PUBLISH_APPROVED:+--person-approved} ${PUBLISH_APPROVED:+"$PUBLISH_APPROVED"} ${PR_SHOWN:+--shown} ${PR_SHOWN:+"$PR_SHOWN"} --push yes); PG_RC=$?
     rm -rf "$PG_DIR"; printf '%s\n' "$PG_OUT"
     [ "$PG_RC" = 0 ] || abort "Phase 5: the publish gate said no (exit $PG_RC) — nothing was pushed and no PR opened; show its lines to the person (attended) or put them under Stopped: (unattended)"
     PRC_RC=0   # the person agreed to the text pr-check asked about

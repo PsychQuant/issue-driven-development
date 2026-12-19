@@ -93,7 +93,7 @@ gh issue list \
     --state "$STATE" \
     --limit "$LIMIT" \
     --search "sort:updated-desc" \
-    ${LABEL:+--label "$LABEL"} \
+    ${LABEL:+--label} ${LABEL:+"$LABEL"} \
     --json number,title,state,labels,updatedAt,body,comments
 ```
 

@@ -408,6 +408,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Optional flags reach the scripts as two words in zsh as well (#503).** `${X:+--flag "$X"}` is one word there, so the
+  push gate of `/idd-all`, the label filter of `/idd-list` and a check of `/idd-close` got a flag they do not know.
+
 - **`idd-plan` goes on in a repository without a spec directory, and hands its change name over under zsh (#503).**
   `idd-plan` runs before the issue has a branch, so it does not make the directory and does not ask Spectra for the
   open changes, which Spectra cannot list there; it names a new change and `idd-implement` makes the directory on
