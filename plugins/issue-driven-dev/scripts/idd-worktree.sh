@@ -26,6 +26,11 @@
 #   3  target is not a git repository
 #   4  branch-name conflict (idd/<N>-* already checked out on a DIFFERENT worktree)
 #   5  cleanup refused — worktree has uncommitted changes and --force not given
+#   6  create: the submodules could not be initialized (#461). No path on
+#      stdout. A worktree and branch made by this call are removed again; ones
+#      that were already there are kept.
+#   7  cleanup left the worktree in place: it holds submodule repositories and
+#      --force was not given (#461). Not a failure; stderr says how to remove it.
 #
 # Env:
 #   IDD_WORKTREE_NO_GH=1   skip the gh-title slug derivation (offline / hermetic)
@@ -176,6 +181,57 @@ ensure_gitignore() {
     err "⚠ could not install local runtime excludes for $REPO_ROOT; check untracked state before staging"
 }
 
+# One path per line, relative to $1: the submodules of worktree $1, at any depth,
+# that have no content. Nothing when there is no .gitmodules; git submodule is
+# not called then. Returns non-zero when git cannot list them.
+missing_submodules() {
+  [ -e "$1/.gitmodules" ] || return 0
+  local out
+  out="$(git -C "$1" submodule status --recursive)" || return 1
+  printf '%s\n' "$out" | sed -n 's/^-[0-9a-f]* //p'
+}
+
+# #461: `git worktree add` leaves submodule directories empty, so a build that
+# needs one fails on its first run. Only submodules without content are touched:
+# in a worktree that is already there, somebody may be working in the others.
+# Like the CI gate's own step (#655, idd-ci-gate.sh), without a password prompt.
+init_submodules() {
+  local missing path dir top left
+  missing="$(missing_submodules "$1")" || return 1
+  [ -n "$missing" ] || return 0
+  while IFS= read -r path; do
+    # the folder itself, and folders above it, may be gone from a worktree that is already there
+    dir="$(dirname "$1/$path")"
+    while [ ! -d "$dir" ]; do dir="$(dirname "$dir")"; done
+    top="$(git -C "$dir" rev-parse --show-toplevel)" || return 1
+    ( cd "$top" && \
+      GIT_TERMINAL_PROMPT=0 git submodule --quiet update --init --recursive -- "${path#"${top#"$1"/}"/}" ) </dev/null >&2 || return 1
+  done <<EOF
+$missing
+EOF
+  left="$(missing_submodules "$1")" || return 1
+  # git skips a submodule the configuration turns off (update=none) and reports success
+  [ -z "$left" ] || err "⚠ submodule(s) git skipped, without content in the worktree: $(printf '%s' "$left" | tr '\n' ',')"
+  return 0
+}
+
+# Whether worktree $1 holds the repository of a submodule: in its own git
+# directory below modules/, or in the submodule's folder (a .git folder there, as
+# old versions of git made them). Returns 0 yes, 1 no, 2 git could not tell.
+holds_submodules() {
+  local gd links link
+  gd="$(git -C "$1" rev-parse --absolute-git-dir)" || return 2
+  [ ! -d "$gd/modules" ] || return 0
+  links="$(git -C "$1" -c core.quotePath=false ls-files -s)" || return 2
+  while IFS= read -r link; do
+    case "$link" in 160000\ *) ;; *) continue ;; esac
+    [ ! -d "$1/${link#*$'\t'}/.git" ] || return 0
+  done <<EOF
+$links
+EOF
+  return 1
+}
+
 # --- subcommands --------------------------------------------------------------
 
 cmd_create() {
@@ -192,6 +248,11 @@ cmd_create() {
     cur_branch="$(git -C "$wt_dir" branch --show-current 2>/dev/null)"
     case "$cur_branch" in
       "idd/$N" | "idd/$N-"*)
+        if ! init_submodules "$wt_dir"; then
+          err "✗ the submodules could not be initialized in $wt_dir (git's message is above)."
+          err "  The worktree was already there and is kept."
+          return 6
+        fi
         printf '%s\n' "$wt_dir"
         return 0
         ;;
@@ -215,7 +276,7 @@ cmd_create() {
   ensure_gitignore
   mkdir -p "$WT_BASE"
 
-  local slug branch
+  local slug branch made=""
   slug="$(resolve_slug)"
   branch="idd/$N${slug:+-$slug}"
 
@@ -232,6 +293,16 @@ cmd_create() {
       err "✗ failed to create worktree $wt_dir on new branch $branch (base $base)"
       return 1
     fi
+    made="$(git -C "$wt_dir" rev-parse HEAD 2>/dev/null)"
+  fi
+
+  if ! init_submodules "$wt_dir"; then
+    # Taken back, so that nothing that cannot build is left looking ready, and the next create starts anew.
+    git -C "$REPO_ROOT" worktree remove --force "$wt_dir" >/dev/null 2>&1 \
+      || err "⚠ could not remove $wt_dir; remove it by hand: git worktree remove --force $wt_dir"
+    [ -z "$made" ] || git -C "$REPO_ROOT" update-ref -d "refs/heads/$branch" "$made" 2>/dev/null
+    err "✗ the submodules could not be initialized (git's message is above); no worktree was made for issue #$N."
+    return 6
   fi
 
   printf '%s\n' "$wt_dir"
@@ -277,6 +348,21 @@ cmd_cleanup() {
       err "  remove one by hand with: git worktree remove <path>"
     fi
     return 0
+  fi
+
+  # A worktree that holds submodule repositories is never removed on the helper's
+  # own judgement (#461): they go with it, git refuses without --force, and whether
+  # a commit in one of them exists anywhere else cannot be told reliably.
+  if [ -z "$FORCE" ]; then
+    local held
+    holds_submodules "$wt_dir"; held=$?
+    if [ "$held" -eq 0 ]; then
+      err "note: $wt_dir is left in place: it holds submodules, whose commits may be nowhere else. When nothing in it is to be kept, remove it with: $PROG cleanup $N --force"
+      return 7
+    elif [ "$held" -ne 1 ]; then
+      err "✗ could not read whether $wt_dir holds submodules; nothing removed."
+      return 1
+    fi
   fi
 
   # Refuse dirty unless --force — own pre-check for a clean exit-5 (not git's

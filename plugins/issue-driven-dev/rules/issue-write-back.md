@@ -40,7 +40,7 @@ Issue 正文說「現在的問題是什麼」，Diagnosis comment 說「現在�
 - **這份規則裡的每一個指令都帶 `--repo <owner/repo>`**，值是這張 issue 所在的 repo：拿掉確認之後，指錯 repo 就沒有最後一道檢查。討論的是別的 repo 的 issue 時先問。
 - 替換文字用 Write 工具寫進這次專用的新目錄（`mkdir -p "$HOME/.cache/idd/writeback" && mktemp -d "$HOME/.cache/idd/writeback/XXXXXX"`），以 `--body-file` 傳入，**不把文字貼進指令**；`finish` 後刪掉。不用 `$TMPDIR`：sandbox 內外的呼叫看到的暫存目錄不同，`--body-file` 的路徑閘會把另一邊的暫存目錄當成系統路徑拒絕。
 - 目標只能是 `comment:<全數字>` 或 `issue:<全數字>`，`--section` 是一行 ATX 標題，每個值用單引號包住（含單引號時寫成 `'\''`）。
-- 一律帶 `--note`，一句話寫**現在正確的內容**，不重述錯的值。helper 會在段落尾留一行 `_更正於 YYYY-MM-DD：<note>_`（目標是用英文寫的就另帶 `--note-label en`，那一行是 `_Corrected YYYY-MM-DD: <note>_`；只有這兩種標籤，#531），讀者才知道這裡被改過；替換文字結尾那一組舊的可見文字會被換掉；那一組之前的文字 helper 不動，也不要為此自己刪掉（整則更正時，其他段落的更正紀錄要留著）。同一段再次更正時，舊的更正標記由 helper 留著，第一次的 backup id 才找得到。
+- 一律帶 `--note`，一句話寫**現在正確的內容**，不重述錯的值。helper 會在段落尾留一行 `_更正於 YYYY-MM-DD：<note>_`（替換文字與 `--note` 都不含漢字時是 `_Corrected YYYY-MM-DD: <note>_`；只有這兩種標籤，由 helper 選，不必帶 `--note-label`，#531、#804），讀者才知道這裡被改過；替換文字結尾那一組舊的可見文字會被換掉；那一組之前的文字 helper 不動，也不要為此自己刪掉（整則更正時，其他段落的更正紀錄要留著）。同一段再次更正時，舊的更正標記由 helper 留著，第一次的 backup id 才找得到。
 - 不設 `IDD_EDIT_HELPER_ALLOW_UNSAFE_BODY_FILE`：那是給人親手處理特殊路徑的逃生口。
 
 例子（spec `issue-write-back` 的 Example）：

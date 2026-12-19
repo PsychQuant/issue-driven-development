@@ -1739,11 +1739,10 @@ def _egress(args):
 
 
 NOTE_MAX = 200
-# The label of the visible line, by --note-label (#531). A closed list of two;
-# `zh` is the default, so notes written before the flag existed stay as they
-# are. idd-close Step 3.6 skips both shapes when it reads a section.
+# The label of the visible line (#531). A closed list of two; --note-label names
+# one, and without it _label_for chooses. idd-close Step 3.6 skips both shapes
+# when it reads a section.
 NOTE_LABELS = {"zh": ("_更正於 ", "："), "en": ("_Corrected ", ": ")}
-NOTE_LINE_PREFIX = NOTE_LABELS["zh"][0]
 
 
 # The line this helper writes, with either label. Only a line of exactly one of
@@ -1756,7 +1755,36 @@ CORRECT_MARKER_PREFIX = '<!-- idd:edit mode="correct"'
 IDD_MARKER_RE = re.compile(r"<!--\s*idd:(?:(?!-->).)*-->")
 
 
-def _correct_note_line(note, label="zh"):
+# A Han character: the CJK unified and compatibility ideographs, and the signs 々 and 〇.
+HAN_RE = re.compile("[\u3005\u3007\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U000323af]")
+
+
+def _label_for(lines, note):
+    """The label when --note-label is not given (#531, #804): zh when the
+    corrected text or the --note, which stands on the same line as the label,
+    holds a Han character; en otherwise. Fenced blocks and inline code do not
+    count: an English text that quotes a Chinese string is still English.
+    Chinese punctuation, bopomofo and kana are not Han characters. Kanji are the
+    same code points, so Japanese with kanji gets zh and Japanese in kana only
+    gets en; neither label is Japanese, and the flag overrides both."""
+    prose, fence = [], ""
+    for line in lines:
+        m = re.match(r" {0,3}(`{3,}|~{3,})(.*)$", line)
+        if fence:
+            if m and m.group(1).startswith(fence) and not m.group(2).strip():
+                fence = ""
+        elif m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
+            fence = m.group(1)
+        else:
+            prose.append(line)
+    # left to right: an escaped character, a code span, or a run of backticks nothing closes. An escaped backtick
+    # does not open a span; inside one a backslash is an ordinary character.
+    text = re.sub(r"\\.|(`+)(?!`).+?(?<!`)\1(?!`)|`+", lambda m: " " if m.group(1) else m.group(0),
+                  "\n".join(prose), flags=re.S)
+    return "zh" if HAN_RE.search(text) or HAN_RE.search(note) else "en"
+
+
+def _correct_note_line(note, label):
     """The line a reader sees: the marker is an HTML comment and an edit sends
     no notification (#424 verify round 1)."""
     day = datetime.date.today().isoformat()
@@ -2361,7 +2389,7 @@ def run_start_subcmd(argv):
         err("ERROR: --note-label belongs to --correct; the other modes write no visible correction line")
         return 2
     if state["note_label"] is not None and state["note_label"] not in NOTE_LABELS:
-        err(f"ERROR: --note-label must be zh or en (got: '{state['note_label']}'); zh is the default when the flag is not given")
+        err(f"ERROR: --note-label must be zh or en (got: '{state['note_label']}'); without the flag the label follows the corrected text")
         return 2
     if state["mode"] == "--correct":
         note = state["note"]
@@ -2390,7 +2418,7 @@ def run_start_subcmd(argv):
             err("Refuse: --correct needs the corrected text; the body holds only the target heading, IDD markers "
                 "or earlier visible lines (#351, #424).")
             return 2
-        state["body_input"] = "\n".join(lines) + "\n\n" + _correct_note_line(note, "zh" if state["note_label"] is None else state["note_label"]) + "\n"
+        state["body_input"] = "\n".join(lines) + "\n\n" + _correct_note_line(note, state["note_label"] or _label_for(text, note)) + "\n"
     repo = state["repo"] or default_repo or ""
     if not _REPO_RE.fullmatch(repo) or ".." in repo:
         err("ERROR: no repository: pass --repo owner/repo, or --default-repo from the IDD config")
@@ -2687,6 +2715,61 @@ def _issue_append(old_text, block):
     return None, "\n".join(new_lines) + ("\n" if ends_open or not tail else "")
 
 
+# What an IDD comment opens with (#365). Both lists are closed: they name what the readers that look at the first
+# line look for, and are extended only together with such a reader, not by analogy. Each entry is at least as wide
+# as the widest reader of it (case, number of #, what stands between # and the word): a comment a reader would
+# recognise and this does not would get its note on top, and be lost to that reader.
+#   Diagnosis                       idd-close Step 3.6; lib/ghread.py and the actionability gate read any line
+#   Implementation Complete         spec-change.py ic (idd-close Step 1.57, idd-verify)
+#   Implementation Plan             spec-change.py plan
+#   Meeting Plan, Strategy (meeting deliberation)   idd-close, meeting close
+#   Verify                          close-stage.py (the report of a round)
+#   Closing Summary                 check-closed-without-summary.sh, close-stage.py confirm-close
+#   Decision                        lib/intent.py
+#   Spec tasks (change              idd-implement Step 2
+#   Follow-up Findings Filed        followup-ledger.py, comments from before its marker
+IDD_OPENING_HEADING_RE = re.compile(
+    r"\s*#{1,6}[\W_]*(?:diagnosis|implementation complete|implementation plan|meeting plan"
+    r"|strategy\s*\(meeting deliberation\)|verify\b|closing[\s\u200b]+summary|decision\b|spec tasks \(change"
+    r"|follow-up findings filed)", re.IGNORECASE)
+#   idd:comment                     spec-change.py ic (type=implementation-complete), idd-comment's types
+#   idd:dashboard                   references/dashboard-comment.md
+#   idd:followup-ledger             followup-ledger.py
+IDD_OPENING_MARKER_RE = re.compile(r"\s*<!-- idd:(?:comment|dashboard|followup-ledger)\b.*-->")
+
+
+def _opening_end(lines):
+    """How many lines at the top of a comment a prepended note must stay below; 0 when it does not open as an IDD
+    comment. Counted are the markers and, after them, one heading: one of the list, or any heading below an IDD
+    marker. Blank lines and lines that begin with another HTML comment are stepped over, as the readers do."""
+    end = 0
+    for i, line in enumerate(lines):
+        text = line.lstrip("\ufeff") if i == 0 else line
+        if IDD_OPENING_MARKER_RE.match(text):
+            end = i + 1
+        elif text.strip() and not re.match(r"\s*<!--.*-->", text):
+            return i + 1 if IDD_OPENING_HEADING_RE.match(text) or (end and re.match(r" {0,3}#{1,6}(?:\s|$)", text)) else end
+    return end
+
+
+def _prepend_note(old, today, reason):
+    """The comment `old` with the note of --prepend-note: below the heading or marker an IDD comment opens with, so
+    that the first line stays what it was for everything that recognises the comment by it (#365); on top otherwise.
+    Below a heading there is no `---`: it would end the section of that heading for --correct --section."""
+    note = f"> ⚠️ **Edit {today}**: {reason}"
+    lines = old.split("\n")
+    end = _opening_end(lines)
+    if not end:
+        return f"{note}\n\n---\n\n{old}"
+    eol = "\r\n" if lines[0].endswith("\r") else "\n"
+    # every line quoted: an unquoted `**Spec**: …` of the reason would read as a line of the comment
+    note = eol.join(f"> {l}".rstrip() if i else l for i, l in enumerate(note.replace("\r\n", "\n").split("\n")))
+    rest = lines[end:]
+    while rest and not rest[0].strip():
+        rest.pop(0)
+    return "\n".join(lines[:end]).rstrip("\r") + eol + eol + note + (eol + eol + "\n".join(rest) if rest else "")
+
+
 def _edit_compose(meta, old_text, body_path, backup, work, kind="comment"):
     """(reason or None, new body) for --append / --replace / --prepend-note —
     the text the skill's Step 4 built in bash before (#351 round 9)."""
@@ -2715,7 +2798,7 @@ def _edit_compose(meta, old_text, body_path, backup, work, kind="comment"):
         text = f"{old}\n\n---\n\n**Edit {today}**: {reason}\n\n{body_input}\n\n{marker}"
     elif mode == "--prepend-note":
         rc, marker = _audit_marker(["edit", "mode=prepend-note"])
-        text = f"> ⚠️ **Edit {today}**: {reason}\n\n---\n\n{old}\n\n{marker}"
+        text = f"{_prepend_note(old, today, reason)}\n\n{marker}"
     elif meta["scope"] == "whole-comment":
         rc, marker = _audit_marker(["edit", "mode=replace", "scope=whole-comment", f"backup={_backup_ref(backup)}"])
         text = f"{body_input}\n\n{marker}"

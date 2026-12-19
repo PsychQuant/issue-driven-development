@@ -244,7 +244,7 @@ start a5n2 comment:291 --correct --section "## Notes" --body-file "$WORK/fix-n.m
 h a5n2p prepare --run "$RUN" --target comment:291
 h a5n2a apply --run "$RUN" --target comment:291 --scrub-attested warn --state "$(val STATE "$WORK/a5n2p.out")"
 h a5n2f finish --run "$RUN"
-assert_grep "without --note the line still marks the date" "_更正於 ${TODAY}_" "$(body_of comment-291.json)"
+assert_grep "without --note the line still marks the date" "_Corrected ${TODAY}_" "$(body_of comment-291.json)"
 mkrec comment-292.json kiki830621 MEMBER "a"
 h a5n3 run-start --default-repo o/r -- comment:292 --append --body-file "$WORK/fix-n.md" --reason r --note x
 assert_exit "--note on another mode exits 2" 2 "$RC"
@@ -269,7 +269,7 @@ h a5oa apply --run "$RUN" --target comment:295 --scrub-attested warn --state "$(
 h a5of finish --run "$RUN"
 N295="$(body_of comment-295.json)"
 refute_grep "an earlier visible line in the replacement is dropped" "old claim" "$N295"
-assert_eq "one visible line remains" "1" "$(printf '%s\n' "$N295" | grep -c '^_更正於 ')"
+assert_eq "one visible line remains" "1" "$(printf '%s\n' "$N295" | grep -cE '^_(更正於|Corrected) ')"
 for bad in 'a <b>' 'a > b' "$(printf 'a\033b')" "$(printf 'a\342\200\250b')" "$(printf 'a\342\200\256b')"; do
   h a5c run-start --default-repo o/r -- comment:292 --correct --scope whole-comment --body-file "$WORK/fix-n.md" --note "$bad"
   assert_exit "--note refuses a character it should not carry" 2 "$RC"
@@ -291,7 +291,7 @@ h a5va apply --run "$RUN" --target comment:297 --scrub-attested warn --state "$(
 h a5vf finish --run "$RUN"
 N297="$(body_of comment-297.json)"
 refute_grep "an earlier line before a marker is dropped" "old claim" "$N297"
-assert_eq "one visible line remains" "1" "$(printf '%s\n' "$N297" | grep -c '^_更正於 ')"
+assert_eq "one visible line remains" "1" "$(printf '%s\n' "$N297" | grep -cE '^_(更正於|Corrected) ')"
 printf '<!-- idd:edit mode="append" date="2026-01-01" -->\n' >"$WORK/append-marker.md"
 h a5w run-start --default-repo o/r -- comment:297 --correct --section "## Notes" --body-file "$WORK/append-marker.md"
 assert_exit "a replacement of another mode's marker only is refused" 2 "$RC"
@@ -336,8 +336,8 @@ h a5up prepare --run "$RUN" --target comment:288
 h a5ua apply --run "$RUN" --target comment:288 --scrub-attested warn --state "$(val STATE "$WORK/a5up.out")"
 h a5uf finish --run "$RUN"
 N288="$(body_of comment-288.json)"
-assert_eq "one visible line after two corrections" "1" "$(printf '%s\n' "$N288" | grep -c '^_更正於 ')"
-assert_grep "the new visible line is the one kept" "_更正於 ${TODAY}：two_" "$N288"
+assert_eq "one visible line after two corrections" "1" "$(printf '%s\n' "$N288" | grep -cE '^_(更正於|Corrected) ')"
+assert_grep "the new visible line is the one kept" "_Corrected ${TODAY}: two_" "$N288"
 # count_backup_id <body> <id> → the number of lines whose backup-id is exactly <id>. The closing quote is part of
 # the match: a second correction of the same target in the same second gets "<id>-2", which contains <id>, and
 # counting lines that merely contain <id> then gave 2 (#534; it failed in CI whenever both landed in one second).
@@ -1087,7 +1087,7 @@ start a17c comment:522 --correct --section "## Notes" --body-file "$WORK/fix-n.m
 h a17cp prepare --run "$RUN" --target comment:522
 h a17ca apply --run "$RUN" --target comment:522 --scrub-attested warn --state "$(val STATE "$WORK/a17cp.out")"
 h a17cf finish --run "$RUN"
-assert_grep "--note-label zh writes the label that is the default" "_更正於 ${TODAY}：改用方案 B_" "$(body_of comment-522.json)"
+assert_grep "--note-label zh writes the Chinese label" "_更正於 ${TODAY}：改用方案 B_" "$(body_of comment-522.json)"
 # an earlier line of either label at the end of the replacement is replaced, whatever label is written now
 k=522
 for pair in "en|_更正於 2026-01-01：old claim_" "zh|_Corrected 2026-01-01: old claim_" "en|_Corrected 2026-01-01_"; do
@@ -1128,6 +1128,46 @@ h a17j run-start --default-repo o/r -- comment:520 --append --body-file "$WORK/f
 assert_exit "--note-label= on another mode exits 2" 2 "$RC"
 assert_output_grep "and the message says the flag belongs to --correct" "belongs to --correct" "$WORK/a17j.err"
 assert_output_grep "the SKILL documents --note-label" "--note-label" "$SKILL"
+
+echo "A18. without --note-label the helper chooses the label from the text (#531, #804)"
+# spec-example: issue-write-back / the label without the flag
+# label_of <name> <body text> [run-start arguments…] → the visible line the run would write
+label_of() {
+  local name="$1" text="$2"; shift 2
+  printf '%s' "$text" >"$WORK/$name.md"
+  h "$name" run-start --default-repo o/r -- comment:520 --correct --section "## Notes" --body-file "$WORK/$name.md" "$@"
+  [ "$RC" = 0 ] || { printf 'exit %s\n' "$RC"; return; }
+  tail -1 "$(val RUN "$WORK/$name.out")/body.md"
+  h "$name-f" finish --run "$(val RUN "$WORK/$name.out")"
+}
+ZH="_更正於 ${TODAY}"; EN="_Corrected ${TODAY}"
+assert_eq "English text: the English label"                        "${EN}: b.py is right_" "$(label_of a18a 'The root cause is in b.py.' --note 'b.py is right')"
+assert_eq "Chinese text: the Chinese label"                        "${ZH}：在 b.py_"        "$(label_of a18b '根因在 b.py。' --note '在 b.py')"
+assert_eq "one Chinese character in an English sentence is enough" "${ZH}_"                "$(label_of a18c 'The label is 更 here.')"
+assert_eq "text without any letters: the English label"            "${EN}_"                "$(label_of a18d '42')"
+assert_eq "a Chinese --note counts, as it stands on the same line"  "${ZH}：改成 42_"       "$(label_of a18e '42' --note '改成 42')"
+assert_eq "Chinese inside a fenced block does not count"           "${EN}_"                "$(label_of a18f $'The output is:\n\n~~~text\n找不到檔案\n~~~')"
+assert_eq "Chinese inside inline code does not count"              "${EN}_"                "$(label_of a18g 'The prefix is `_更正於 ` in both.')"
+assert_eq "escaped backticks open no code"                         "${ZH}_"                "$(label_of a18p 'Type \`更正\` here.')"
+assert_eq "a backslash before the closing backtick does not keep code open" "${EN}_"       "$(label_of a18q 'The path `更\` and then `正` end.')"
+assert_eq "code after an escaped backtick is still code"           "${EN}_"                "$(label_of a18r 'A \`` 更正 ` is code.')"
+assert_eq "a backtick nothing closes is text"                      "${ZH}_"                "$(label_of a18s 'A ` and 更正.')"
+assert_eq "Chinese after a closed fenced block counts"             "${ZH}_"                "$(label_of a18h $'```\nx\n```\n說明')"
+assert_eq "an earlier Chinese line at the end does not count"      "${EN}: new_"           "$(label_of a18i $'right text\n\n_更正於 2026-01-01：舊的_' --note new)"
+assert_eq "the target heading does not count"                      "${EN}_"                "$(label_of a18j $'## Notes\nright text')"
+assert_eq "Chinese punctuation alone does not count"               "${EN}_"                "$(label_of a18k 'right text：42，43。')"
+assert_eq "Japanese with kanji reads as Chinese"                   "${ZH}_"                "$(label_of a18l '原因は b.py です。')"
+assert_eq "Japanese in kana only does not"                         "${EN}_"                "$(label_of a18m 'これは b.py です。')"
+assert_eq "the flag wins over Chinese text"                        "${EN}: in b.py_"       "$(label_of a18n '根因在 b.py。' --note 'in b.py' --note-label en)"
+assert_eq "and over English text"                                  "${ZH}：b.py_"          "$(label_of a18o 'The root cause is in b.py.' --note 'b.py' --note-label zh)"
+# #804: the skills that compose --correct commands need not name the label
+for s in idd-verify idd-diagnose idd-reorganize idd-comment; do
+  refute_output_grep "$s composes no --note-label; the helper chooses" "--note-label" "$PLUGIN/skills/$s/SKILL.md"
+done
+for f in "$SKILL" "$PLUGIN/rules/issue-write-back.md"; do
+  refute_output_grep "$(basename "$(dirname "$f")")/$(basename "$f") no longer tells the caller to pass en itself" '就帶 `--note-label en`' "$f"
+  refute_output_grep "$(basename "$(dirname "$f")")/$(basename "$f") no longer tells the caller to add en itself" '就另帶 `--note-label en`' "$f"
+done
 
 # ═══ Part B — the SKILL's own blocks, one fresh shell each ═════════════════
 # What an agent gets: Claude Code substitutes ${CLAUDE_PLUGIN_ROOT} when it

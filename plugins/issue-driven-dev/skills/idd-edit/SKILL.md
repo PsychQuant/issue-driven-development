@@ -58,8 +58,8 @@ idd-issue source.docx       # auto-trigger when source contains ≥2 findings
 |------|------|--------|------|-----------|
 | `--append` | 在末尾加 `---\n**Edit YYYY-MM-DD**: {reason}\n\n{body}`；目標是 `issue:<N>` 時改插在 `## Current Status` 區塊之前（見下方〈`--append` 到 issue 正文〉） | 保留 | 補充說明、不改原意（內容有錯改用 `--correct`，#351） | `--reason` |
 | `--replace` | 完全替換 body 或指定 section | 寫入 backup 檔 | 大幅改寫（如補圖說明） | `--reason` + **`--scope whole-comment` OR `--section <heading>`**（R4 enforced）|
-| `--prepend-note` | 在最上方加 `> ⚠️ {reason}\n\n---\n\n` | 保留 | 標示「此 comment 已過時」 | `--reason` |
-| `--correct` | 就地取代確定錯誤的整則 comment 或指定 section，區段末尾加一行可見文字（`--note`）與帶 `backup-id` 的標記 | 歸檔到 correction archive（不進 git、權限 0000、hook 擋 AI 讀取） | 內容確定是錯的：使用者指出或在討論中定案，或在偵測 skill 提議時選了執行（#351、#424） | `--scope whole-comment` OR `--section <heading>`；選用 `--note`（一行、200 字內）與 `--note-label zh|en`（可見文字的標籤，預設 `zh`，#531）；`issue:<N>` 只接受 `--section`；不接受 `--override-user-content` |
+| `--prepend-note` | 在最上方加 `> ⚠️ {reason}\n\n---\n\n`；comment 以 IDD 的標題或標記開頭時，改加在那幾行底下、不帶 `---`，第一行不變，看第一行認 comment 的檢查照樣認得（#365；哪些算，見 helper 的 `IDD_OPENING_HEADING_RE` 與 `IDD_OPENING_MARKER_RE`，封閉列舉） | 保留 | 標示「此 comment 已過時」 | `--reason` |
+| `--correct` | 就地取代確定錯誤的整則 comment 或指定 section，區段末尾加一行可見文字（`--note`）與帶 `backup-id` 的標記 | 歸檔到 correction archive（不進 git、權限 0000、hook 擋 AI 讀取） | 內容確定是錯的：使用者指出或在討論中定案，或在偵測 skill 提議時選了執行（#351、#424） | `--scope whole-comment` OR `--section <heading>`；選用 `--note`（一行、200 字內）與 `--note-label zh|en`（可見文字的標籤；不帶就由 helper 依替換文字選，#531、#804）；`issue:<N>` 只接受 `--section`；不接受 `--override-user-content` |
 
 ### `--append` 到 issue 正文（#347）
 
@@ -78,7 +78,7 @@ idd-issue source.docx       # auto-trigger when source contains ≥2 findings
 | `--append` | `audit-block-append` | trailing block,inherently bounded — no `--scope` needed |
 | `--replace --scope whole-comment` | `bounded-section-replace` | scope = whole comment(explicit acknowledgment of full overwrite）|
 | `--replace --section <heading>` | `bounded-section-replace` | scope = named markdown subsection only |
-| `--prepend-note` | `audit-block-append` | leading errata marker,inherently bounded — no `--scope` needed |
+| `--prepend-note` | `audit-block-append` | errata marker at the top（IDD comment 在開頭的標題或標記底下，#365）,inherently bounded — no `--scope` needed |
 | `--correct` | `in-place-correction` | 一個 bounded region（整則 comment 或一個 section）；歸檔後才寫入 — `(category: in-place-correction)` |
 
 ## Runtime gates (#154, v2.81.0+)
@@ -290,7 +290,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-edit-helper.py" finish --run '<RUN>'
   --body-file=~/notes/fixed-expected.md
 ```
 
-`--correct` 不發布 `--reason`：標記只帶 backup id 與日期（理由可能重述錯的內容）。段落尾的可見文字 `_更正於 YYYY-MM-DD：<note>_` 由 helper 加上；用 `--note` 帶一句話，寫現在正確的內容，不重述錯的值（#424）。這一行的標籤由 `--note-label` 決定（#531；封閉列舉，只有兩個值，不得類推第三種語言）：`zh`（預設）寫 `_更正於 YYYY-MM-DD：<note>_`，`en` 寫 `_Corrected YYYY-MM-DD: <note>_`。目標那則 issue 正文或 comment 是用英文寫的，就帶 `--note-label en`，`--note` 也用英文寫；其他情況不帶。兩種標籤的舊行 helper 都認得：替換文字結尾留著的舊行會被換掉，`idd-close` Step 3.6 讀段落時兩種都略過。
+`--correct` 不發布 `--reason`：標記只帶 backup id 與日期（理由可能重述錯的內容）。段落尾的可見文字 `_更正於 YYYY-MM-DD：<note>_` 由 helper 加上；用 `--note` 帶一句話，寫現在正確的內容，不重述錯的值（#424）。這一行的標籤只有兩種（封閉列舉，不得類推第三種語言）：`zh` 寫 `_更正於 YYYY-MM-DD：<note>_`，`en` 寫 `_Corrected YYYY-MM-DD: <note>_`。不帶 `--note-label` 時由 helper 選（#531、#804）：替換文字或 `--note` 含漢字就寫 `zh`，否則 `en`；替換文字裡的 code fence 與行內 code 不算。日文漢字與中文同碼，有漢字的日文會選 `zh`，只有假名的選 `en`。要別的結果才帶 `--note-label zh|en`，帶了就照它。`--note` 用替換文字的語言寫。兩種標籤的舊行 helper 都認得：替換文字結尾留著的舊行會被換掉，`idd-close` Step 3.6 讀段落時兩種都略過。
 
 別人發的 comment（含 OWNER 由你以外的人執行時、bot）不用 `--correct`：改用 `/idd-comment --type errata` 另貼更正（`--correct` 沒有 override）；是你用另一個 GitHub 帳號寫的，就 `gh auth switch` 切過去再跑。issue 正文以開 issue 的人為作者，別人開的 issue 正文裡的錯誤改用 `/idd-comment --type correction`。
 
@@ -316,7 +316,6 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-edit-helper.py" finish --run '<RUN>'
 /idd-comment #NNN --type=errata --target-comment=XXX ...
   ├─ XXX 是你本人寫的        → /idd-edit comment:XXX --correct ...（不另貼 comment）
   │                              └─ 更正被拒或寫入失敗（exit 4）→ 改貼 errata，再提議 --prepend-note 指向它
-  │                                 （原 comment 的第一個非空行是 ATX 標題或 IDD 標記時不加）
   └─ 其他作者（含 OWNER、bot）→ 只貼 errata comment，不呼叫 idd-edit
 ```
 

@@ -597,7 +597,7 @@ abort() { printf 'ABORT: %s\n' "$*" >&2; exit 1; }
 
 # spectra — Phase 0 只 warn（complexity 尚未判定，SDD path 不一定觸發）；
 # 真正的判定在 spec preflight（Step 3b.0 與 wrapper 的 Step 0.6）：沒有寫入權的 clone 不需要 Spectra，照常往下
-if ! type -P spectra >/dev/null 2>&1 && ! type -P spxa >/dev/null 2>&1; then   # spxa: the npm package (#742)
+if ! bash -c 'type -P spectra || type -P spxa' >/dev/null 2>&1; then   # spxa: the npm package (#742)
   . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh"
   if ! idd_is_cloud_session; then
     echo "⚠ spectra CLI not on PATH — in a repository you can write to, any issue that writes a spec stops at the spec preflight (#480)."
@@ -1423,7 +1423,7 @@ preflight 回 `ready` 才會走到這裡；`spectra` 與 `spxa` 都沒有時 pre
 ```bash
 # #656: the block stops by itself; it does not rely on an abort defined somewhere else
 abort() { printf 'ABORT: %s\n' "$*" >&2; exit 1; }
-type -P spectra >/dev/null 2>&1 || type -P spxa >/dev/null 2>&1 || abort "Spectra tier routed but spectra CLI is missing.
+bash -c 'type -P spectra || type -P spxa' >/dev/null 2>&1 || abort "Spectra tier routed but spectra CLI is missing.
    Install the Spectra plugin, then re-run /idd-all #$N — aborting BEFORE any
    spectra artifact is created (no half-baked openspec/changes/ residue)."
 ```
@@ -1595,7 +1595,7 @@ authoritative source，會 fallback 去掃 diagnosis 當初寫的 pre-implementa
 ```bash
 # 路徑用「查」不用「組」——組路徑只是把佈局知識換個位置，對方改佈局會靜默失效。
 # **在 $CWD 下執行**——registry 的選擇已知與 cwd 有關，不可用繼承來的工作目錄。
-SPECTRA=$(type -P spectra || type -P spxa)   # #742: the executable, as the preflight finds it (spxa: the npm package)
+SPECTRA=$(bash -c 'type -P spectra || type -P spxa')   # #742: the executable, as the preflight finds it (spxa: the npm package)
 TASKS_FILE=$( cd "$CWD" && "$SPECTRA" instructions apply --change "$CHANGE_NAME" --json 2>/dev/null \
   | python3 -c 'import json,sys; print(json.load(sys.stdin).get("contextFiles",{}).get("tasks",""))' 2>/dev/null )
 
