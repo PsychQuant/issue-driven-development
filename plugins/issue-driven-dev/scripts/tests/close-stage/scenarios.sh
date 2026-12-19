@@ -324,6 +324,8 @@ pr_scenario foreign-same-file; echo stray >> "$C/f.txt"; git -C "$C" commit -q -
 stop_case "a stray commit in a file this issue changes too" "do not reference #7"
 pr_scenario foreign-branch-merge; git -C "$C" checkout -q -b side main; commit_file s.txt "side (#8)"; git -C "$C" checkout -q idd/7-x; git -C "$C" merge -q --no-edit side; judged
 stop_case "a merge of a branch that is not on the default branch" "do not reference #7"
+pr_scenario foreign-submodule; git -C "$C" update-index --add --cacheinfo "160000,$SHA,vendor"; git -C "$C" commit -q -m "bump vendor (#8)"; git -C "$C" config diff.ignoreSubmodules all; mkdir -p "$C/vendor"; judged
+stop_case "a stray commit that moves a submodule, with diff.ignoreSubmodules set" "do not reference #7"
 pr_scenario foreign-trap; other_work g.txt "other (#8)"; git -C "$C" fetch -q origin; git -C "$C" merge -q -m "Merge main, fixes #8" origin/main; judged
 stop_case "a merge of the default branch with a close keyword" "guardrail 3"
 pr_scenario mergefail; echo 1 > "$S/gh/merge.rc"; echo '{"state": "OPEN", "mergeCommit": null}' > "$S/gh/after-merge-1.json"; run_stage
@@ -686,6 +688,17 @@ assert_eq "still pending: the result names the check (#811)" "['Analyze (swift)'
 assert_eq "still pending: the stage can run again without a person's word" anytime "$(printf '%s' "$OUT" | field rerun)"
 echo 0 > "$S/gh/checks.rc"; echo '[{"name": "Analyze (swift)", "bucket": "pass", "event": "pull_request"}]' > "$S/gh/checks-1.json"; rm -f "$S/gh/checks.count"; retry_stage
 assert_eq "the checks ended: run again, merged without a new verify round (#811)" merged "$(printf '%s' "$OUT" | field status)"
+pr_scenario ci-retry-pending; ci_gate 1; run_stage; ci_gate 10; echo '[{"name": "slow", "bucket": "pending", "event": "pull_request"}]' > "$S/gh/checks-1.json"; echo 8 > "$S/gh/checks.rc"; retry_stage --retry yes
+assert_eq "an approved retry that ends in a wait: can run again" anytime "$(printf '%s' "$OUT" | field rerun)"
+echo 0 > "$S/gh/checks.rc"; echo '[{"name": "slow", "bucket": "pass", "event": "pull_request"}]' > "$S/gh/checks-1.json"; rm -f "$S/gh/checks.count"; retry_stage
+assert_eq "… and it does: the person's word still holds for that attempt" merged "$(printf '%s' "$OUT" | field status)"
+pr_scenario ci-retry-used; ci_gate 1; run_stage; retry_stage --retry yes; retry_stage; stop_case "a retry that failed uses the word up" "a person asks for it"
+fail_meanwhile() { printf 'python3 - "%s" <<"X"\nimport json, sys\np = sys.argv[1]; st = json.load(open(p)); st["ci_failures"] = [{"sha": "%s", "result": "fail", "at": "2026-12-20T00:00:00Z"}]\njson.dump(st, open(p, "w"))\nX\n' "$C/.claude/.idd/state/idd-all-run-7.json" "$SHA" > "$S/gh/on-checks.sh"; }
+pr_scenario ci-failed-meanwhile; fail_meanwhile; run_stage; stop_case "a failure of this commit recorded while CI ran" "recorded while the close stage ran"
+pr_scenario close-stage-twice; printf 'IDD_GH="%s" FAKE_GH_DIR="%s" python3 "%s" run --cwd "%s" --repo %s --issue %s --ci-timeout 0.5 --ci-grace 0 > "%s/second"; echo $? > "%s/second.rc"\n' "$FAKE" "$S/gh" "$CS" "$C" "$REPO" "$N" "$S" "$S" > "$S/gh/on-checks.sh"; run_stage
+merged_status "the first of two close stages"; assert_eq "two close stages at once: one merge call" 1 "$(merged_calls)"
+assert_eq "the second one stops" "3 stopped" "$(cat "$S/second.rc") $(field status < "$S/second")"
+assert_grep "… because the first is running" "another close stage of this issue is running" "$(field reason < "$S/second")"
 pr_scenario ci-unset-again; ci_gate 3; run_stage; assert_eq "the gate has no command: run again once it is set" anytime "$(printf '%s' "$OUT" | field rerun)"
 for how in "review|PR PR yes no" "chain|PR PR no yes"; do
   pr_scenario "keep-stopped-${how%%|*}"; init_state $(printf '%s' "${how#*|}"); run_stage; keep_reset --keep-stopped yes
@@ -847,8 +860,24 @@ assert_exit "gh missing: exit" 3 "$RC"
 # spec-example: idd-pr-hitl-modes / merging a round by the maintainer's decision
 accept_case() { # name severity "verdict" "rows" [stop mode] → a judged round that is not clean, with a Decision after it; REP is the report's id (#641)
   pr_scenario "$1"; rm "$S/gh/comments.json"; SEV="$2" verify_comment me "$SHA" "$(base_of "$SHA")" "$3" "$4"; init_state PR PR no no unattended "${5:-none}"
-  REP=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[-1]["id"])' "$S/gh/comments.json"); gate_run; next_run; add_comment me decision 90000
+  REP=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[-1]["id"])' "$S/gh/comments.json"); gate_run; next_run; approve "$REP" "$SHA"
 }
+approve() { # report commit [quote] [extra html] — a Decision comment after the report; with a report it carries the Merge decision line
+  python3 - "$S/gh/comments.json" "$1" "$2" "${3-合併這一份}" "${4:-}" <<'EOF'
+import html, json, sys, time
+p, rep, sha, quote, extra = sys.argv[1:6]
+cs = json.load(open(p)); t = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 90000))
+line = f"**Merge decision**: merge verify report `{rep}` of commit `{sha}`" if rep else ""
+shown = f"<p><strong>Merge decision</strong>: merge verify report <code>{rep}</code> of commit <code>{sha}</code></p>" if rep else ""
+cs.append({"id": 900 + len(cs), "node_id": "IC_d", "html_url": "https://example.test/d", "user": {"login": "me", "type": "User"},
+           "author_association": "OWNER", "created_at": t, "updated_at": t,
+           "body": f"## 🎯 Decision\n\n> **Original** (2026-12-20)：\n> 「{quote}」\n\n### 決定\nmerge it\n\n{line}\n\n{extra}\n",
+           "body_html": f"<h2>🎯 Decision</h2>\n<blockquote>\n<p><strong>Original</strong> (2026-12-20)：<br>\n「{html.escape(quote)}」</p>\n</blockquote>\n<h3>決定</h3>\n<p>merge it</p>\n{shown}\n{extra}"})
+json.dump(cs, open(p, "w"))
+EOF
+}
+redo() { python3 -c 'import json,sys; p=sys.argv[1]; c=json.load(open(p)); json.dump(c[:-1], open(p,"w"))' "$S/gh/comments.json"; approve "$@"; }   # another Decision in its place
+in_ci() { printf 'python3 - "%s" <<"X"\nimport json, sys\np = sys.argv[1]; cs = json.load(open(p)); %s\njson.dump(cs, open(p, "w"))\nX\n' "$S/gh/comments.json" "$1" > "$S/gh/on-checks.sh"; }   # python on the comments, while the CI wait goes on
 accept_run() { retry_stage --accept-report "${1:-$REP}" --max-severity "${2:-MEDIUM}"; }
 F1="**FAIL** — 1 blocking"
 accept_case accept-medium MEDIUM "$F1" "Blocking:error path"; retry_stage; stop_case "without the flag the round is not merged" "next gave a fix answer"
@@ -866,6 +895,23 @@ COVER="1 / 2" accept_case accept-coverage MEDIUM "$F1" "Blocking:error path"; ac
 accept_case accept-ci MEDIUM "$F1" "Blocking:error path"; ci_gate 1; accept_run; stop_case "CI is not set aside" "guardrail 2"
 accept_case accept-nodecision MEDIUM "$F1" "Blocking:error path"; python3 -c 'import json,sys; p=sys.argv[1]; c=json.load(open(p)); json.dump(c[:-1], open(p,"w"))' "$S/gh/comments.json"; accept_run
 stop_case "no Decision after the report" "no Decision comment"
+# spec-example: idd-pr-hitl-modes / which Decision comment approves the merge
+accept_case accept-unrelated MEDIUM "$F1" "Blocking:error path"; redo "" ""; accept_run; stop_case "a Decision about something else is no approval" "0 'Merge decision' lines"
+accept_case accept-other-report MEDIUM "$F1" "Blocking:error path"; redo 999 "$SHA"; accept_run; stop_case "an approval of another report" "names report 999"
+accept_case accept-other-commit MEDIUM "$F1" "Blocking:error path"; redo "$REP" "$(git -C "$C" rev-parse main)"; accept_run; stop_case "an approval of another commit" "names commit"
+accept_case accept-short-commit MEDIUM "$F1" "Blocking:error path"; redo "$REP" "$(git -C "$C" rev-parse --short=12 HEAD)"; accept_run; stop_case "an approval with a short commit" "does not read"
+accept_case accept-by-url MEDIUM "$F1" "Blocking:error path"; redo "https://example.test/c$REP" "$SHA"; accept_run; merged_status "an approval that names the report by its address"
+accept_case accept-noquote MEDIUM "$F1" "Blocking:error path"; redo "$REP" "$SHA" ""; accept_run; stop_case "an approval that quotes nobody" "quotes no words"
+accept_case accept-two-lines MEDIUM "$F1" "Blocking:error path"; redo "$REP" "$SHA" "yes" "<p><strong>Merge decision</strong>: do not merge</p>"; accept_run; stop_case "two Merge decision lines" "2 'Merge decision' lines"
+accept_case accept-later-decision MEDIUM "$F1" "Blocking:error path"; approve "" ""; accept_run; stop_case "a later Decision takes the approval's place" "0 'Merge decision' lines"
+accept_case accept-edited MEDIUM "$F1" "Blocking:error path"; python3 -c 'import json,sys; p=sys.argv[1]; c=json.load(open(p)); c[-1]["updated_at"]="2099-01-01T00:00:00Z"; json.dump(c, open(p,"w"))' "$S/gh/comments.json"; accept_run; stop_case "an approval that was edited" "was edited"
+accept_case accept-gone MEDIUM "$F1" "Blocking:error path"; in_ci 'cs.pop()'; accept_run; stop_case "the approval is deleted during the CI wait" "no Decision comment"
+accept_case accept-changed MEDIUM "$F1" "Blocking:error path"; in_ci 'cs[-1].update(updated_at="2099-01-01T00:00:00Z")'; accept_run; stop_case "the approval is edited during the CI wait" "was edited"
+accept_case accept-withdrawn MEDIUM "$F1" "Blocking:error path"; in_ci 'cs.append(dict(cs[-1], id=990, body_html=cs[-1]["body_html"].replace("<strong>Merge decision</strong>", "x")))'; accept_run; stop_case "a later Decision withdraws it during the CI wait" "0 'Merge decision' lines"
+accept_case accept-line MEDIUM "$F1" "Blocking:error path"
+LINE=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" approval-line --repo $REPO --issue $N --report "$REP" 2>/dev/null); assert_exit "approval-line: exit" 0 $?
+assert_eq "approval-line prints the line for the report and the commit it reviewed" "**Merge decision**: merge verify report \`$REP\` of commit \`$SHA\`" "$LINE"
+IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" approval-line --repo $REPO --issue $N --report 1 > /dev/null 2>&1; assert_exit "approval-line: a comment that is no verify report" 3 $?
 accept_case accept-unattended MEDIUM "$F1" "Blocking:error path"; bash -c '. "$1/../../lib/unattended-state.sh"; mark_unattended "$2" test' _ "$HERE" "$C"; accept_run
 stop_case "an unattended run cannot use it" "unattended"
 accept_case accept-reviewers MEDIUM "$F1" "Blocking:error path"; edit_last_but_one() { python3 - "$S/gh/comments.json" "$1" "$2" <<'PY'
@@ -907,7 +953,7 @@ rules_case() { # name file content expected-reason ('' = pushed) [protected] —
   if [ -n "$4" ]; then stop_case "$1" "$4"; no_push "$1"; else assert_eq "$1: pushed" pushed "$(printf '%s' "$OUT" | field status)"; fi
 }
 direct_scenario rules-none; run_stage; assert_eq "no rule on the default branch: pushed" pushed "$(printf '%s' "$OUT" | field status)"
-assert_eq "the rules of the branch are read" 1 "$(calls_with 'rules/branches/main')"
+assert_eq "the rules of the branch are read, and again right before the push" 2 "$(calls_with 'rules/branches/main')"
 for row in 'rules-pr|rules.json|[{"type":"pull_request"}]|pull_request' 'rules-checks|rules.json|[{"type":"deletion"},{"type":"required_status_checks"}]|required_status_checks' \
   'rules-unknown|rules.json|[{"type":"something_new"}]|something_new' 'rules-harmless|rules.json|[{"type":"deletion"},{"type":"non_fast_forward"}]|' 'rules-notalist|rules.json|{}|could not read' \
   'rules-unreadable|rules.err|gh: Server Error (HTTP 502)|could not read' 'rules-free-plan|rules.err|gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)|' \
@@ -917,6 +963,9 @@ for row in 'rules-pr|rules.json|[{"type":"pull_request"}]|pull_request' 'rules-c
   'classic-unreadable|protection.err|gh: Not Found (HTTP 404)|could not read|true' 'classic-none|rules.json|[]||true'; do
   IFS='|' read -r a b c d e <<< "$row"; rules_case "$a" "$b" "$c" "$d" "$e"
 done
+direct_scenario rules-page-2; BASE_MAIN=$(git -C "$S/o/r.git" rev-parse main); echo '[{"type":"pull_request"}]' > "$S/gh/rules-2.json"; run_stage; stop_case "a rule on the second page" "pull_request"; no_push "a rule on the second page"
+direct_scenario rules-page-2-err; BASE_MAIN=$(git -C "$S/o/r.git" rev-parse main); echo 'gh: Server Error (HTTP 502)' > "$S/gh/rules-2.err"; run_stage; stop_case "the second page cannot be read" "could not read"; no_push "the second page cannot be read"
+direct_scenario rules-late; BASE_MAIN=$(git -C "$S/o/r.git" rev-parse main); echo '[{"type":"pull_request"}]' > "$S/gh/rules-from-2.json"; run_stage; stop_case "a rule added while the checks ran" "pull_request"; no_push "a rule added while the checks ran"
 direct_scenario dforeign; BASE=$(git -C "$S/o/r.git" rev-parse main); work_commit "unrelated work"
 rm "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; run_stage
 assert_grep "direct: a commit that is not this issue's: reason" "not this run's" "$(printf '%s' "$OUT" | field reason)"
@@ -2262,6 +2311,10 @@ pr_scenario stop-ttl-nomode-old; gate_run; age_state 30 26; NO_PREGATE=1 run_sta
 stop_case "no stop mode, last round 26 h ago" "older than 24 hours"
 pr_scenario stop-ttl-nomode-week; gate_run; age_state 170 2; NO_PREGATE=1 run_stage
 stop_case "no stop mode, created more than 7 days ago, last round 2 h ago" "older than 7 days"
+old_in_ci() { printf 'python3 - "%s" <<"X"\nimport json, sys, time\np = sys.argv[1]; st = json.load(open(p))\nst["rounds"][-1]["at"] = time.strftime("%%Y-%%m-%%dT%%H:%%M:%%SZ", time.gmtime(time.time() - 25 * 3600))\njson.dump(st, open(p, "w"))\nX\n' "$C/.claude/.idd/state/idd-all-run-7.json" > "$S/gh/$1"; }
+pr_scenario ttl-in-ci; gate_run; old_in_ci on-checks.sh; NO_PREGATE=1 run_stage; stop_case "the 24 hours end during the CI wait" "older than 24 hours"
+direct_scenario ttl-in-ci-direct; BASE_MAIN=$(git -C "$S/o/r.git" rev-parse main); ci_gate 0; gate_run; old_in_ci on-ci-gate.sh; NO_PREGATE=1 run_stage
+stop_case "the 24 hours end while local CI runs, direct path" "older than 24 hours"; no_push "the 24 hours end while local CI runs"
 pr_scenario stop-ttl-nomode-norounds; age_state 30 0; NO_PREGATE=1 run_stage
 stop_case "no stop mode, created 30 h ago, no round recorded" "older than 24 hours"
 
@@ -2330,6 +2383,32 @@ assert_eq "gate for the run on disk: recorded" 1 "$(rounds_len)"
 id_next $OTHER; assert_eq "next for another run: stop" stop "$(nx decision)"; assert_eq "next for another run: replaced" True "$(nx replaced)"
 assert_eq "next for another run: undecided" False "$(nx decided)"
 id_next "$RID"; assert_eq "next for the run on disk: merge" True "$(nx merge)"
+raced() { # gate|next → what it answers when another /idd-all replaces the record right after the first look at it
+  python3 - "$CS" "$C" "$REPO" "$N" "$SHA" "$RID" "$1" "$FAKE" "$S/gh" <<'PY'
+import contextlib, importlib.util, io, json, os, sys
+cs, cwd, repo, n, sha, rid, what, gh, d = sys.argv[1:]
+os.environ.update(IDD_GH=gh, FAKE_GH_DIR=d); sys.argv = ["x"]
+spec = importlib.util.spec_from_file_location("cs", cs); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+seen, look, read = [], m.run_identity, m.read_state
+def swap():
+    if not seen:
+        seen.append(1); p = m.state_path(cwd, n); st = json.load(open(p)); st["run_id"] = "f" * 16; json.dump(st, open(p, "w"))
+def looked(*a):
+    got = look(*a); swap(); return got
+def reading(*a):   # next: what its read returns is already the other run's
+    swap(); return read(*a)
+m.run_identity = looked
+if what == "next":
+    m.read_state = reading
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    (m.cmd_gate if what == "gate" else m.cmd_next)(["--cwd", cwd, "--repo", repo, "--issue", n, "--run-id", rid] + (["--sha", sha] if what == "gate" else []))
+a = json.loads(out.getvalue()); print(a.get("replaced"), a.get("merge"))
+PY
+}
+RS="$C/.claude/.idd/state/idd-all-run-7.json"; cp "$RS" "$S/kept.json"
+assert_eq "next: the record is replaced between two looks: replaced, no merge" "True False" "$(raced next)"; cp "$S/kept.json" "$RS"
+assert_eq "gate: the record is replaced after the look at its run: replaced" "True None" "$(raced gate)"; cp "$S/kept.json" "$RS"
 id_next nonsense; assert_exit "a run id that is not one" 64 "$RC"
 rm "$C/.claude/.idd/state/idd-all-run-7.json"; id_gate "$RID"; assert_eq "gate for a run whose record is gone: replaced" True "$(printf '%s' "$G" | field replaced)"
 id_next "$RID"; assert_eq "next for a run whose record is gone: replaced" True "$(nx replaced)"
@@ -2943,6 +3022,8 @@ merged_run db-rebase; git -C "$C" checkout -q main; echo other > "$C/f.txt"; git
 git -C "$S/wt" rebase main >/dev/null 2>&1; assert_eq "setup: the worktree is in the middle of a rebase, on no branch" "" "$(git -C "$S/wt" branch --show-current)"
 delete_branch; db_expect "another worktree is rebasing the branch (#652)" deleted kept
 assert_grep "… the reason says so" "being rebased" "$(bc local_reason)"
+merged_run db-rebase-closed; git -C "$C" checkout -q main; git -C "$C" worktree add -q --detach "$S/wt" 2>/dev/null; ln -s rebase-merge "$(git -C "$S/wt" rev-parse --absolute-git-dir)/rebase-merge"
+delete_branch; db_expect "a rebase folder that cannot be looked into: kept (#652)" deleted kept
 merged_run db-revparse; printf '#!/bin/sh\ncase " $* " in *" for-each-ref "*|*" rev-parse -q --verify refs/heads/idd/7-x"*) exit 128 ;; esac\nexec git "$@"\n' > "$S/broken.src"; install -m 755 "$S/broken.src" "$S/broken"
 DB=$(IDD_GIT="$S/broken" IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" delete-branch --cwd "$C" --repo $REPO --issue $N 2>/dev/null); DB_RC=$?
 db_expect "git cannot read the local branch: kept, not absent (#652)" deleted kept

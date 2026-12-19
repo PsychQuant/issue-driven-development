@@ -117,8 +117,25 @@ def status(name, default):   # <name>.json, or <name>.err: what gh prints on std
     if err is not None:
         sys.stderr.write(err); sys.exit(1)
     print(read(name + ".json", default)); sys.exit(0)
-if argv[0] == "api" and "/rules/branches/" in argv[1]:
-    status("rules", "[]")
+if argv[0] == "api" and "/rules/branches/" in argv[1]:   # like gh: the first page, and the next one (rules-2.json) with --paginate
+    k = int(read("rules.count", "0")) + 1
+    open(os.path.join(d, "rules.count"), "w").write(str(k))
+    if read("rules.err") is not None:
+        sys.stderr.write(read("rules.err")); sys.exit(1)
+    late = read(f"rules-from-{k}.json")   # the answer of the k-th read alone
+    pages = [late if late is not None else read("rules.json", "[]")]
+    if "--paginate" in argv:
+        if read("rules-2.err") is not None:
+            sys.stderr.write(read("rules-2.err")); sys.exit(1)
+        pages += [read("rules-2.json")] if read("rules-2.json") is not None else []
+    if "--jq" not in argv:
+        print(pages[0]); sys.exit(0)
+    for page in pages:
+        out = subprocess.run(["jq", "-c", argv[argv.index("--jq") + 1]], input=page, capture_output=True, text=True)
+        sys.stdout.write(out.stdout)
+        if out.returncode:
+            sys.stderr.write(out.stderr); sys.exit(1)
+    sys.exit(0)
 if argv[0] == "api" and argv[1].endswith("/protection"):
     if read("protection.json") is None and read("protection.err") is None:
         sys.stderr.write("gh: Branch not protected (HTTP 404)\n"); sys.exit(1)

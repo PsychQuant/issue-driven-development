@@ -484,6 +484,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **What the review of this batch found in the close stage (#641, #517, #589, #576, #464, #652, #618).** A merge by
+  decision needs a Decision comment that names the verify report, its full commit and the merge in one fixed line
+  (`close-stage.py approval-line` prints it, `idd-comment --approve-merge` adds it) and quotes the person; it is read
+  again right before the merge. One close stage runs at a time for an issue. The age of the run, its CI failures and
+  the rules of the default branch are read again before the merge or the push, the rules on every page. A moved
+  submodule counts as a change whatever `diff.ignoreSubmodules` says, a rebase that cannot be looked into keeps the
+  branch, and a round is judged on the one read of its record.
 - **Nine places where the close stage or the verify gate took no answer, or an odd one, for a yes (#481).** A GitHub
   answer without the field asked for, a check in an unknown state, a coverage line of 0 / 0, a findings row in lower
   case outside a table, a verdict after a line break inside emphasis, a comment whose time does not read, a
