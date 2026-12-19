@@ -37,7 +37,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/project-test.py" plan --cwd "$CWD" --inte
 |------|------|--------|
 | 0 | 有指令 | 跑 `shell` |
 | 3 | 認不出 runner，或兩種都有 | 用專案自己的指令，或帶 `--runner` |
-| 4 | 設定檔讀不出來，或 `project_tests` 的值不在表內 | 停下，回報 stderr 那一行；不猜指令 |
+| 4 | 設定檔不是一般檔案或讀不出來，或 `project_tests` 的值不在表內 | 停下，回報 stderr 那一行；不猜指令 |
 | 6 | 找到一個 `test_command`，但它的來源不被接受（見〈`test_command` 只從一個地方讀〉） | 停下，回報 stderr 那一行；不跑那個指令，也不改用 IDD 組的指令 |
 | 5 | attended，而且沒裝 `pytest-xdist` | 問使用者一次（見下） |
 
@@ -84,7 +84,7 @@ IDD **不自動安裝** `pytest-xdist`：安裝會改使用者的 Python 環境�
 
 ## 設定
 
-`.claude/.idd/local.json` 的 `project_tests`，欄位見 [`config-protocol.md`](config-protocol.md) 的 `project_tests` 一節：`parallel`（關掉平行）、`workers`（固定 worker 數）、`test_command`（專案自己的指令，IDD 照原樣跑、不加旗標）。
+`.claude/.idd/local.json` 的 `project_tests`，欄位見 [`config-protocol.md`](config-protocol.md) 的 `project_tests` 一節：`parallel`（關掉平行；有 `pytest-xdist` 時 pytest 帶 `-n 0`，專案自己的 pytest 設定寫了 `-n auto` 也照序列跑）、`workers`（固定 worker 數）、`test_command`（專案自己的指令，IDD 照原樣跑、不加旗標）。
 
 ### `test_command` 只從一個地方讀
 

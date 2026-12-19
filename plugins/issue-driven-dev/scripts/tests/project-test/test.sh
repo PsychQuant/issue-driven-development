@@ -90,6 +90,14 @@ assert_eq "workers: reported" 4 "$(field workers)"
 proj py2; : > "$P/pytest.ini"; cfg '{"project_tests":{"workers":3}}'
 run plan --cwd "$P" --interaction unattended --python "$T/py-xdist"
 assert_eq "workers: pytest -n 3" "[\"$T/py-xdist\", \"-m\", \"pytest\", \"-n\", \"3\"]" "$(field command)"
+cfg '{"project_tests":{"parallel":false}}'
+run plan --cwd "$P" --interaction unattended --python "$T/py-xdist"
+assert_eq "parallel off, pytest with xdist: -n 0, so that the project's own '-n auto' does not run it in parallel" \
+  "[\"$T/py-xdist\", \"-m\", \"pytest\", \"-n\", \"0\"]" "$(field command)"
+assert_eq "parallel off, pytest with xdist: serial" serial "$(field mode)"
+assert_eq "parallel off, pytest with xdist: no worker count" null "$(field workers)"
+run plan --cwd "$P" --interaction attended --python "$T/py-plain"
+assert_eq "parallel off, pytest without xdist: no -n, and nothing is asked" "[\"$T/py-plain\", \"-m\", \"pytest\"]" "$(field command)"
 
 # ── test_command: text a shell will run, so one source only ──
 TC='{"project_tests":{"test_command":"make test ARGS=\"-k fast\""}}'
@@ -165,7 +173,23 @@ for bad in '{"project_tests":{"parallel":"no"}}' '{"project_tests":{"workers":0}
   assert_exit "bad config stops ($bad)" 4 "$RC"
   assert_eq "bad config prints no plan ($bad)" "" "$OUT"
 done
-cfg '{"github_repo":"o/r"}'
+# a config that is not a regular file is refused without being read: opening a FIFO would wait for a writer for ever
+bounded() {   # the same as run, ended after 20 s: "still running" is exit 124
+  OUT="$(python3 -c 'import subprocess, sys
+try:
+    sys.exit(subprocess.run([sys.executable] + sys.argv[1:], timeout=20).returncode)
+except subprocess.TimeoutExpired:
+    sys.exit(124)' "$PT" "$@" 2>"$T/err")"; RC=$?; ERR="$(cat "$T/err")"; }
+repo fifo; mkdir -p "$P/.claude/.idd"; mkfifo "$P/.claude/.idd/local.json"
+bounded plan --cwd "$P" --interaction unattended --runner swift
+assert_exit "a config that is a FIFO: exit 4, not a wait" 4 "$RC"
+assert_grep "a config that is a FIFO: the reason" "not a regular file" "$ERR"
+assert_eq "a config that is a FIFO: nothing printed" "" "$OUT"
+repo fifolink; mkdir -p "$P/.claude/.idd"; mkfifo "$T/away.fifo"; ln -s "$T/away.fifo" "$P/.claude/.idd/local.json"
+bounded plan --cwd "$P" --interaction unattended --runner swift
+assert_exit "a link to a FIFO: the same" 4 "$RC"
+
+proj py2; : > "$P/pytest.ini"; cfg '{"github_repo":"o/r"}'
 run plan --cwd "$P" --interaction unattended --python "$T/py-xdist"
 assert_eq "a config without the field: the default" parallel "$(field mode)"
 

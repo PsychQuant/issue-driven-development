@@ -45,8 +45,8 @@ Three commands, each prints one JSON line on stdout:
         exit: pass 0 · fail 1 (a test fails serially too) · warning 2 (every
         failure passed serially: a person has to look; it is not a pass).
 
-Other exits: 4 the config cannot be used (not one JSON object, or a
-`project_tests` value outside the table below); 6 a `test_command` was found
+Other exits: 4 the config cannot be used (not a regular file, not one JSON
+object, or a `project_tests` value outside the table below); 6 a `test_command` was found
 that is not accepted (see below). Both print nothing on stdout and one sentence
 on stderr. 64 usage.
 
@@ -54,7 +54,7 @@ Config: `project_tests` in the first `.claude/.idd/local.json` (else
 `.claude/issue-driven-dev.local.json`) found walking up from DIR, not above the
 home directory. Keys, a closed list:
 
-    parallel       true (default) | false     false: serial commands
+    parallel       true (default) | false     false: serial commands (pytest `-n 0` when xdist is there)
     workers        a positive integer         pytest `-n N`, swift `--num-workers N`
     test_command   a non-empty string         the project's own command; IDD
                                               runs it as written and adds no flag
@@ -243,7 +243,11 @@ def own_test_command(cwd, found_path, found, uid):
 def parse_config(path):
     where = os.path.join(*path.split(os.sep)[-3:])
     try:
-        with open(path, encoding="utf-8") as fh:
+        # O_NONBLOCK: opening a FIFO to read would otherwise wait for a writer. What was opened is checked before it is read.
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+        with os.fdopen(fd, encoding="utf-8") as fh:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise BadConfig(f"{where} is not a regular file")
             data = json.load(fh)
     except (OSError, ValueError) as exc:
         raise BadConfig(f"{where} cannot be read as JSON ({type(exc).__name__})")
@@ -365,6 +369,8 @@ def plan(argv):
             if module_fixture(cwd):
                 command += ["--dist", "loadfile"]
                 reason = "parallel is the default; a module-scoped fixture keeps each file on one worker (--dist loadfile)"
+        elif parallel is False and has_xdist(python):
+            command += ["-n", "0"]   # the project's own pytest options may hold -n (addopts); the last -n is the one used
     if parallel is False:
         reason = "project_tests.parallel is false"
     mode = "parallel" if parallel else "serial"

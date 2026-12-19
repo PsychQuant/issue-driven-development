@@ -35,8 +35,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gets the serial command with the reason. `rerun` prints the serial command for the tests that failed in
   parallel, and `classify` separates the ones that fail serially too (exit 1) from the ones that fail only in
   parallel (exit 2: a warning for a person, not a pass). The config field `project_tests` turns parallel runs off
-  (`parallel`), fixes the worker count (`workers`) and names the project's own command (`test_command`, run as
-  written); a value outside the table stops with exit 4. `test_command` is accepted under the conditions
+  (`parallel`; pytest then gets `-n 0` when `pytest-xdist` is there, so that an `-n auto` in the project's own pytest
+  options does not run in parallel what the report calls serial), fixes the worker count (`workers`) and names the project's own command (`test_command`, run as
+  written); a value outside the table, or a config that is
+  not a regular file, stops with exit 4. `test_command` is accepted under the conditions
   `idd-ci-gate.sh` sets for `ci.command`: only from `.claude/.idd/local.json` at the top of the work tree, a real
   file of the current user that git does not track and that group and others cannot write; one found anywhere
   else (a parent directory, a subdirectory, a tracked file, behind a symbolic link) stops with exit 6. Implementation Complete carries a `**Tests**:` line and
