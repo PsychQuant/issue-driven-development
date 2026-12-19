@@ -66,11 +66,11 @@ Subcommands
         it writes the unattended marker of a run.
   gate and next take --rest-token K as well: for an issue of a rest run they write the round record and the
         fix answer only with the token of that run (without it gate is unparseable and next answers stop).
-  reset --cwd C --issue N [--rest-token K] [--finish yes]   (--run-id R: only the record of that run, else exit 4)
+  reset --cwd C --issue N [--rest-token K] [--finish yes]
         Abort duty: remove this issue's run-state and result files. (init does the
         same for the run it records.) With --finish yes it also removes the gate's answer
         file (#603, through invalidate_gate_answer) and clears the unattended marker
-        (lib/unattended-state.sh), under the same locks: the whole clean-up of an issue
+        (lib/unattended-state.sh; --run-id R: only the record of that run, else exit 4), under the same locks: the whole clean-up of an issue
         in one command, which rest mode uses. In the directory of an issue that a rest
         run made, K must be the token of that run, and a token given where that run can
         no longer be found is refused too (exit 4 otherwise: nothing is removed). run likewise writes nothing for such an issue without that token. Every write for an issue of a
