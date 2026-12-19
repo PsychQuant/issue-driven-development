@@ -460,6 +460,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A verify report that opens with an HTML comment is found (#790).** The close stage looked for `## Verify: #N` on
+  the first line of the raw comment, so a report that begins with the usual `<!-- idd:comment … -->` marker was "no
+  verify report", and that reading still used up one of the two rounds of an unattended run. It also skipped such a
+  report when an older one passed, and judged the older one. Lines that hold only an HTML comment are now skipped. A
+  newer report with other text in front of its heading, or an emoji in it, is never read past: the gate says what is
+  wrong with it. Change `idd-790-report-opening-line`.
 - **`close-stage.py next` no longer answers fix when a `--review` or `--in-chain` run has nothing to fix (#654).**
   Such a run fixes Blocking findings only, but without a stop mode `next` looked at the round count alone and said
   fix for a round with 0 Blocking. It now answers stop without a merge, and its `to_fix` counts Blocking only, as

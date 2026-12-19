@@ -1505,6 +1505,7 @@ X / Y requirements addressed
 - 判定與分類只出現在判定行與 Findings 表。**其他行、標題、粗體標籤都不要以這些字開頭**：`PASS`、`FAIL`、`PASSED`、`FAILED`、`CONDITIONAL`、`Verdict:`（或「判定：」「結論：」）、`Blocking`、`In-scope fix`、`Follow-up`、`Rejected`（複數、前面加 emoji、包在斜體裡都一樣）；報告的標題（`## Verify: #N`）裡也不要寫 PASS 或 FAIL。gate 會把這種行讀成第二個判定或表格外的 finding，整份報告讀不出來（#392 verify r7）。句子中間提到這些字沒有關係，例如「第 1 輪的 2 項 Blocking 都已修」。
 - 有 `Severity` 欄的表一定要有 `Action` 欄（而且是最後一欄）；其他用途的表不要用 `Severity` 當欄名。
 - 判定 PASS 而 In-scope fix 只剩 LOW、INFO 或 P3 時，`/idd-all` 照樣 merge，並把那些列合成一張 follow-up issue（#392，2026-11-10 的決定）；Severity 欄寫了兩個嚴重度時，以較嚴重的那個為準。
+- 報告的第一行是 `## Verify: #N`；它前面只能有整行的 HTML 註解（例如 `<!-- idd:comment type=verify -->`），不能有別的文字（#790）。
 - 報告貼出後不要編輯。結論變了就再跑一輪 verify、貼新的報告：`/idd-all` 不讀貼出後被改過的報告（r5 #14）。
 - 恰好一行 ``**Reviewed**: `<BASE_SHA>..<FROZEN_SHA>` ``，兩個都寫完整的 40 字元 commit：`FROZEN_SHA` 是 `get_diff_and_issue` 凍結的 head，`BASE_SHA` 是這份 diff 的起點（見 Step 1）。`/idd-all` 只在這段範圍正好是要 merge 或 push 的範圍時才放行；只寫一個 commit 會被當成讀不出來。
 - Findings 表的最後一欄是 `Action`，每一列只填 `Blocking`、`In-scope fix`、`Follow-up`、`Rejected` 四者之一（規則見 Step 5a）。Severity 欄只寫一個等級，註解寫在 Finding 欄。

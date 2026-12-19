@@ -157,6 +157,8 @@ stop_case() { # name expected-reason-substring
   assert_eq "$1: no merge call" "0" "$(merged_calls)"
 }
 
+merged_status() { assert_eq "$1: merged" "merged" "$(printf '%s' "$OUT" | field status)"; }
+
 echo "close-stage: PR mode"
 pr_scenario happy; run_stage
 assert_eq "clean run: merged" "merged" "$(printf '%s' "$OUT" | field status)"
@@ -196,6 +198,31 @@ pr_scenario teammate-fail; verify_comment teammate "$SHA" "$(base_of "$SHA")" "*
 stop_case "a newer FAIL by a teammate with write access" "teammate commented"
 pr_scenario pointer; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE" "" "## Verify (via PR #9)"; run_stage
 stop_case "the newest verify comment is a PR-mode pointer (r4 #22)" "not a '## Verify: #7' report"
+# #790: an HTML comment in front of the heading is not the first line a person sees.
+reword_report() { python3 - "$S/gh/comments.json" "$1" "${2:-last}" <<'EOF'
+import json, sys
+path, how, which = sys.argv[1:4]
+cs = json.load(open(path)); c = cs[-1]
+first, rest = c["body"].split("\n", 1)
+c["body"] = {"marker": "<!-- idd:comment type=verify -->\n" + first + "\n" + rest,
+             "two": "<!-- a -->\n\n<!-- b -->\n" + first + "\n" + rest,
+             "preamble": "Round 2 of verify.\n\n" + first + "\n" + rest,
+             "emoji": first.replace("## Verify", "## 🔍 Verify") + "\n" + rest,
+             "fenced": "The template:\n\n```\n" + first + "\n```\n"}[how]
+json.dump(cs, open(path, "w"))
+EOF
+}
+# spec-example: idd-pr-hitl-modes / which comment is the verify report by its opening lines
+pr_scenario report-marker; reword_report marker; run_stage; merged_status "a report that opens with the idd:comment marker (#790)"
+pr_scenario report-two-markers; reword_report two; run_stage; merged_status "a report that opens with two HTML comments (#790)"
+pr_scenario report-preamble; reword_report preamble; run_stage; stop_case "a report with text before its heading (#790)" "does not open with '## Verify: #7'"
+pr_scenario report-newer-preamble; verify_comment me "$SHA" "$(base_of "$SHA")" "**FAIL** — 1 blocking" "Blocking:x"; reword_report preamble; run_stage
+stop_case "a newer FAIL with text before its heading is not skipped (#481 r7 27)" "does not open with '## Verify: #7'"
+pr_scenario report-newer-marker; verify_comment me "$SHA" "$(base_of "$SHA")" "**FAIL** — 1 blocking" "Blocking:x"; reword_report marker; run_stage
+stop_case "a newer FAIL behind a marker is the one judged (#481 r7 31)" "the verdict is FAIL"
+pr_scenario report-newer-emoji; verify_comment me "$SHA" "$(base_of "$SHA")" "**FAIL** — 1 blocking" "Blocking:x"; reword_report emoji; run_stage
+stop_case "a newer FAIL with an emoji in its heading is not skipped" "not a '## Verify: #7' report"
+pr_scenario report-fenced; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; reword_report fenced; run_stage; merged_status "a later comment that shows the heading in a code fence (#790)"
 pr_scenario rejected; rm "$S/gh/comments.json"
 verify_comment me "$SHA" "$(base_of "$SHA")" "**PASS** — 0 blocking, 0 in-scope fix, 0 follow-up, 1 rejected" "Rejected:claims X"; run_stage
 stop_case "a report with a Rejected finding (r4 #7)" "Rejected"

@@ -1139,26 +1139,64 @@ def cmd_handover(argv):
 # ── gate ───────────────────────────────────────────────────────────────────
 
 
+HTML_COMMENT_LINE_RE = re.compile(r"^\s*<!--(?:(?!-->).)*-->\s*$")
+VERIFY_HEADING_RE = re.compile(r"^#{1,6}[ \t]*(?:[^\w\s#]+[ \t]*)?Verify\b")   # an emoji in front of the word still counts
+
+
+def opening_line(body):
+    """The first line of a comment a person sees: blank lines and lines that hold one whole HTML comment (the
+    `<!-- idd:comment … -->` marker) are skipped, as intent.is_decision skips them (#790)."""
+    for line in (body or "").lstrip("\ufeff").splitlines():
+        if line.strip() and not HTML_COMMENT_LINE_RE.match(line):
+            return line.lstrip()
+    return ""
+
+
+def buried_report(body, n):
+    """True when a line of the comment, outside a code fence and not its opening line, is a `## Verify: #N` heading:
+    a report posted with text in front of it (#790)."""
+    own = re.compile(rf"^ {{0,3}}#{{1,6}}[ \t]*(?:[^\w\s#]+[ \t]*)?Verify: #{n}(?![0-9])")
+    if VERIFY_HEADING_RE.match(opening_line(body)):
+        return False
+    fence = ""
+    for line in (body or "").splitlines():
+        mark = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
+        if fence:
+            if mark and mark.group(1)[0] == fence[0] and len(mark.group(1)) >= len(fence) and not mark.group(2).strip():
+                fence = ""
+        elif mark and not (mark.group(1)[0] == "`" and "`" in mark.group(2)):
+            fence = mark.group(1)
+        elif own.match(line):
+            return True
+    return False
+
+
 def latest_report(n, me, since, comments):
-    """The newest verify comment THIS account posted since the run began.
+    """(the newest verify comment THIS account posted since the run began, why there is none).
 
     Only this account: anyone else's comment after the run began stops the
     close stage on its own (check_others), so a teammate's report is never
     weighed here. Every verify heading counts when picking the newest, and the
     newest must be the branch-mode `## Verify: #N` report: a PR-mode report or
     its `## Verify (via PR #P)` pointer, posted later by someone running
-    /idd-verify --pr with this account, is not read past (r4 #22). Reports older
-    than the run's state are an earlier run's (r3 #6; no slack, r4 #8).
+    /idd-verify --pr with this account, is not read past (r4 #22), nor is a
+    comment that holds the heading further down (#790: an older report would be
+    judged in its place). Reports older than the run's state are an earlier
+    run's (r3 #6; no slack, r4 #8).
     """
-    any_verify = re.compile(r"^#{1,6}[ \t]*Verify\b")
-    found = [c for c in comments if c.get("login") == me and any_verify.match(first_line(c.get("body")))
-             and (since is None or ts(c.get("created_at")) >= since)]
+    found = [c for c in comments if c.get("login") == me and (since is None or ts(c.get("created_at")) >= since)
+             and (VERIFY_HEADING_RE.match(opening_line(c.get("body"))) or buried_report(c.get("body"), n))]
+    when = f" since {iso(since)}" if since is not None else ""
     if not found:
-        return None, "none"
+        return None, f"no verify report by this account{when}"
     newest = found[-1]
-    if not re.match(rf"^## Verify: #{n}(?![0-9])", first_line(newest.get("body"))):
-        return None, first_line(newest.get("body"))[:60]
-    return newest, ""
+    opening = opening_line(newest.get("body"))
+    if re.match(rf"^## Verify: #{n}(?![0-9])", opening):
+        return newest, ""
+    if VERIFY_HEADING_RE.match(opening):
+        return None, f"the newest verify comment by this account{when} is '{opening[:60]}', not a '## Verify: #{n}' report"
+    return None, (f"the newest verify report by this account{when} (comment {newest.get('id')}) does not open with "
+                  f"'## Verify: #{n}': text stands in front of that heading (only HTML comments may) — post it again without it")
 
 
 def run_report_ids(n, me, since, comments):
@@ -1166,20 +1204,16 @@ def run_report_ids(n, me, since, comments):
     report: one that is not in the round record is a round that was not recorded, and the record then undercounts
     the rounds, whatever Phase 4 remembers."""
     own = re.compile(rf"^## Verify: #{n}(?![0-9])")
-    return [c.get("id") for c in comments if c.get("login") == me and own.match(first_line(c.get("body")))
+    return [c.get("id") for c in comments if c.get("login") == me and own.match(opening_line(c.get("body")))
             and (since is None or ts(c.get("created_at")) >= since)]
 
 
 def judge_report(repo, n, sha, base, since):
     me = session_login()
     comments = issue_comments(repo, n)
-    report, other = latest_report(n, me, since, comments)
+    report, why = latest_report(n, me, since, comments)
     if report is None:
-        when = f" since {iso(since)}" if since is not None else ""
-        if other == "none":
-            return 2, {"status": "unparseable", "reason": f"no verify report by this account{when}"}
-        return 2, {"status": "unparseable",
-                   "reason": f"the newest verify comment by this account{when} is '{other}', not a '## Verify: #{n}' report"}
+        return 2, {"status": "unparseable", "reason": why}
     # A verdict changes only with a new verify round: a report edited after it was posted is not read (r5 #14),
     # nor one a maintainer hid as outdated or off-topic.
     named = {"comment_id": report.get("id"), "verify_url": report.get("html_url")}
