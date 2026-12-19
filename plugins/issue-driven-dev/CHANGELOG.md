@@ -277,6 +277,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A check that only stops the program earlier is MEDIUM, not HIGH, when no requirement states it (#616).** Each fix
+  round added such checks, and the next round held the issue for them. The fix a reviewer proposes is one requirement
+  that covers them all. Every other behaviour change without a requirement stays HIGH. Change
+  `idd-616-stops-earlier-is-medium`.
 - **The figures of `/idd-implement` follow the attachment rules too (#415).** Step 5b uploaded them with
   `gh release upload --clobber`: without a question on a public repository, over an asset of the same name, and with a
   link fixed to github.com. They now go through `scripts/attach-upload.py`; when they are not uploaded the
