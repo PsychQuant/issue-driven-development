@@ -133,6 +133,8 @@ repo 的 owner 不是執行者的帳號時（組織的 repo 也算），`attachm
 
 `reason: "reserved_name"` 表示 URL 解出來的檔名是 `.gitignore`、`.gitattributes` 或 `_manifest.json`(不分大小寫)。這三個名字在 `issue-N/` 裡有特殊意義 —— 前兩個 git 會讀、第三個是 manifest 自己的路徑 —— 所以一律不寫入(#449)。
 
+沒有 `reason` 的 `unsafe_filename` 另有一種來源:網址的路徑含 `.`、`..` 或編碼過的斜線(issue 內文是別人能寫的,而下載帶著 token):這種網址完全不請求(#831)。判斷在 `scripts/lib/attachment_links.py`。
+
 `fetched_by` 來自 `IDD_CALLER` 環境變數,skill 應設這個變數作為 audit 標記:
 
 ```bash

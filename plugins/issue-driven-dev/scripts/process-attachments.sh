@@ -247,10 +247,13 @@ PY
 token_of() { gh auth token --hostname "$1" 2>/dev/null || true; }
 
 # fetch TARGET URL TOKEN [curl arguments...]
+# --path-as-is: curl would otherwise remove `.` and `..` and ask for another path than the one that was checked.
+# --globoff: `[` and `{` in a URL are characters, not a list of requests. On a redirect to another host curl drops
+# the Authorization header (since 7.58; fixture 35 checks the curl that runs).
 fetch() {
   local target="$1" url="$2" token="$3"; shift 3
   if [ -n "$token" ]; then set -- -H "Authorization: token $token" ${@+"$@"}; fi
-  curl -sLf ${@+"$@"} -o "$target" "$url"
+  curl -sLf --path-as-is --globoff ${@+"$@"} -o "$target" "$url"
 }
 
 # say_unread LINES: links that look like attachments and are not fetched here. Never reported as "no attachments".
@@ -258,7 +261,7 @@ say_unread() {
   [ -n "$1" ] || return 0
   echo "⚠ Issue #$NUMBER links files that this script does not fetch. Open them by hand:" >&2
   printf '%s\n' "$1" | sed 's/^/   /' >&2
-  echo "   It reads github.com and the host of the issue ($ISSUE_HOST: --repo HOST/OWNER/REPO, else GH_HOST)." >&2
+  echo "   It reads the attachment URLs of github.com and the host of the issue ($ISSUE_HOST: --repo HOST/OWNER/REPO, else GH_HOST)." >&2
 }
 
 # no_attachments TEXT: the line for "none", or what is true when there are links that were not read.
@@ -267,15 +270,17 @@ no_attachments() {
   else echo "ℹ Issue #$NUMBER has no attachments$1"; fi
 }
 
-# read_urls: sets URLS (to fetch) and UNREAD (links that look like attachments and cannot be fetched here).
+# read_urls: sets URLS (the attachments, with those of them that are refused), UNSAFE (the refused ones: a path with
+# `.`, `..` or an encoded separator in it, never requested) and UNREAD (look like attachments, not fetched here).
 read_urls() {
   local all; all=$(detect_urls) || return 2
-  URLS=$(printf '%s\n' "$all" | sed -n 's/^get //p')
+  URLS=$(printf '%s\n' "$all" | sed -n -e 's/^get //p' -e 's/^unsafe //p')
+  UNSAFE=$(printf '%s\n' "$all" | sed -n 's/^unsafe //p')
   UNREAD=$(printf '%s\n' "$all" | sed -n 's/^unread //p')
   say_unread "$UNREAD"
 }
 
-detect_urls() { # one line a link: `get URL`, or `unread URL` (#831)
+detect_urls() { # one line a link: `get URL`, `unsafe URL` or `unread URL` (lib/attachment_links.py)
   # Patterns: github.com/user-attachments/{files,assets}/, github.com/{owner}/{repo}/files/N/,
   # (private-)user-images.githubusercontent.com/, and RELEASE ASSETS (#284):
   # github.com/{owner}/{repo}/releases/download/{tag}/{file}
@@ -308,39 +313,8 @@ detect_urls() { # one line a link: `get URL`, or `unread URL` (#831)
   # GraphQL, which Claude Code cloud sessions block (#416).
   raw=$(bash "$GH_REST" issue-view "$NUMBER" --repo "$REPO" --json body,comments) || return 2
   content=$(printf '%s\n' "$raw" | jq -r '.body, .comments[].body') || return 2
-  # The character class excluded `)` and whitespace only, which covers a
-  # markdown link and nothing else. Real issue bodies wrap URLs three more ways,
-  # and each one used to come back with the wrapper glued on:
-  #
-  #   <https://…/a.pdf>          autolink        -> trailing `>`
-  #   <img src="https://…/b.png"> HTML attribute -> trailing `">`
-  #   see https://…/c.pdf.       end of sentence -> trailing `.`
-  #
-  # All three download as 404, and an attachment that cannot be downloaded is a
-  # source that gets ignored — which this plugin treats as a rule violation, not
-  # a nuisance. `<`, `>`, `"` and `'` can never appear unencoded in a URL, so
-  # excluding them is free.
-  local u='[^)<>"'"'"'[:space:]]'
-  # Trailing sentence punctuation is stripped afterwards rather than excluded,
-  # because `.` is legal mid-URL and every one of these ends in a file
-  # extension. Exactly one character, so `…/c.pdf..` would still keep a dot —
-  # accepted: the wrong direction here is a loud 404, not a silent wrong file.
-  # The host of the issue counts like github.com (#831). It comes from --repo or GH_HOST, never from the issue text.
-  local h='github\.com'
-  [ "$ISSUE_HOST" = github.com ] || h="(github\\.com|$(printf '%s' "$ISSUE_HOST" | sed 's/[.]/\\./g'))"
-  { printf '%s\n' "$content" \
-    | grep -oE "https://($h/(user-attachments/(files|assets)/$u+|[^/]+/[^/]+/files/[0-9]+/$u+|[^/]+/[^/]+/releases/download/[^/)<>\"'[:space:]]+/$u+)|(private-)?user-images\.githubusercontent\.com/$u+)" \
-    | sed 's/[.,;:!?]$//' \
-    | sed 's/^/get /' | sort -u; } || true
-  # What looks like an attachment and is not fetched, a closed list: a release asset on another host, and, on an
-  # issue host that is not github.com, the two older forms of an uploaded file, which need a browser session.
-  { printf '%s\n' "$content" \
-    | grep -oE "https://[A-Za-z0-9.:-]+/([^/)<>\"'[:space:]]+/[^/)<>\"'[:space:]]+/(releases/download/[^/)<>\"'[:space:]]+|assets/[0-9]+)|storage/user/[0-9]+/files)/$u+" \
-    | sed 's/[.,;:!?]$//' | sort -u \
-    | awk -F/ -v host="$ISSUE_HOST" '{
-        on = tolower($3); read_here = (on == host || on == "github.com")
-        if (index($0, "/releases/download/")) { if (!read_here) print "unread " $0 }
-        else if (on == host && host != "github.com") print "unread " $0 }'; } || true
+  # Which links count, and which are never requested: scripts/lib/attachment_links.py. The text is written by anyone.
+  printf '%s\n' "$content" | python3 -I "$SCRIPT_LIB/attachment_links.py" "$ISSUE_HOST" || return 2
 }
 
 assert_manifest_valid() {
@@ -501,7 +475,7 @@ if ! REPO=$(resolve_repo); then
 fi
 
 ISSUE_HOST=$(issue_host) || exit 2
-UNREAD=""
+UNREAD=""; UNSAFE=""
 
 ATTACH_DIR=".claude/.idd/attachments/issue-${NUMBER}"
 MANIFEST="$ATTACH_DIR/_manifest.json"
@@ -531,6 +505,12 @@ case "$CMD" in
 
     while IFS= read -r url; do
       [ -z "$url" ] && continue
+      if printf '%s\n' "$UNSAFE" | grep -qxF -- "$url"; then
+        echo "⚠ refusing an unsafe attachment URL (its path holds '.', '..' or an encoded separator), not requested: $url" >&2
+        FILES_JSON=$(printf '%s' "$FILES_JSON" | jq \
+          --arg url "$url" '. += [{filename: null, url: $url, error: "unsafe_filename"}]')
+        continue
+      fi
       # An explicit refusal must be recorded and skipped, not left to errexit.
       # `filename=$(decode_filename ...)` propagates the non-zero status, and
       # under `set -e` that aborted the WHOLE download — every attachment after

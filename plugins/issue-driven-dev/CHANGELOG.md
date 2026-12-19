@@ -308,6 +308,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An attachment URL is checked before it is requested with a token (#831).** `process-attachments.sh` takes links
+  from the text of an issue, which anyone can write, and fetches them with a token. A path with `.` or `..` in it, also
+  percent-encoded, matched the pattern and then led curl to another path of the host. `scripts/lib/attachment_links.py`
+  now judges each link by the exact number of path segments of its form; a path with a dot segment or an encoded
+  separator is never requested and is recorded in the manifest as `unsafe_filename`. curl is called with `--path-as-is`
+  and `--globoff`, and a test with the real curl checks that a redirect to another host does not carry the token.
+
 - **Attachments on another GitHub host (#831).** With `GH_HOST` set to another host, `attach-upload.py` uploaded the
   file there and printed a link to github.com, and `process-attachments.sh` read links on github.com only and called an
   issue with a link on the other host "no attachments". The printed link now names the host the file is on, and the

@@ -66,6 +66,8 @@ porcelain() {
       ghe)      printf '{"body":"a https://ghe.corp.test/o/r/releases/download/attachments/shot.png b https://ghe.corp.test/user-attachments/files/4/n.pdf c https://github.com/user-attachments/files/9/notes.pdf","comments":[]}\n' ;;
       # ...a host that nobody named, and a dot that is any character in a pattern
       elsewhere) printf '{"body":"a https://ghe.corp.test/o/r/releases/download/attachments/shot.png b https://ghe-corp.test/x/y/releases/download/t/z.png","comments":[]}\n' ;;
+      # (#831, review) whatever $GH_STUB_BODY holds: an issue body is written by anyone
+      text)     jq -n --rawfile b "$GH_STUB_BODY" '{body:$b, comments:[]}' ;;
       storage)  printf '{"body":"a https://ghe.corp.test/storage/user/7/files/ab-cd b https://ghe.corp.test/o/r/assets/7/ab-cd","comments":[]}\n' ;;
       fail)     echo "gh: network error (stub)" >&2; exit 1 ;;
     esac
@@ -120,7 +122,7 @@ cat > "$STUB/curl" <<'CURLSTUB'
 # the manifest kept "two rows with different sha256", and an implementation that
 # downloaded the FIRST attachment twice would have passed unnoticed. A stub that
 # makes all inputs identical cannot test a defect about telling them apart.
-out=""; url=""; STUB_ACCEPT=no; STUB_AUTH=no; STUB_TOK=none
+STUB_ARGS="$*"; out=""; url=""; STUB_ACCEPT=no; STUB_AUTH=no; STUB_TOK=none
 while [ $# -gt 0 ]; do
   case "$1" in
     -o) out="${2:-}"; shift ;;
@@ -138,6 +140,7 @@ done
 # and the token were sent. The loop above has consumed "$@", so the stub reads
 # what it saved before parsing.
 [ -n "${CURL_LOG:-}" ] && printf '%s accept=%s auth=%s\n' "$url" "$STUB_ACCEPT" "$STUB_AUTH" >> "$CURL_LOG"
+[ -n "${CURL_ARGS_LOG:-}" ] && printf '%s\n' "$STUB_ARGS" >> "$CURL_ARGS_LOG"
 [ -n "${CURL_TOK_LOG:-}" ] && printf '%s %s\n' "$url" "$STUB_TOK" >> "$CURL_TOK_LOG"
 case "${CURL_STUB_MODE:-success}:$url" in
   all_fail:*|mixed:*/files/2/*) exit 22 ;;
@@ -962,6 +965,127 @@ cd /; rm -rf "$W"
 run33 ghe ghe o/r "GH_HOST=bad host|x"
 assert_exit "f33s a GH_HOST that is no host name: exit 2" 2 "$RC"
 refute      "f33t ...and no manifest" test -e "$M33"
+cd /; rm -rf "$W"
+
+# ── Fixture 34 (review): a URL whose path leads elsewhere is never requested ──
+# An issue body is written by anyone, and the request carries the token. curl removes `.` and `..` from a path, also
+# in their encoded forms, so such a URL asked for another path of the host than the one the pattern had matched.
+# spec-example: issue-attachments / links that are refused or not fetched
+run34() { # body text -> RC, $W/out, $W/err, $W/tok (one line a request), $W/args
+  W="$(git_fixture_mktemp)" || exit 1; cd "$W" || exit 1; printf '%s\n' "$1" > "$W/body.txt"; : > "$W/tok"; : > "$W/args"
+  env -u GH_HOST GH_STUB_MODE=text GH_STUB_BODY="$W/body.txt" GH_API_MODE=none CURL_TOK_LOG="$W/tok" CURL_ARGS_LOG="$W/args" \
+    bash "$SCRIPT" download 34 --repo o/r > "$W/out" 2> "$W/err"; RC=$?
+  M34="$W/.claude/.idd/attachments/issue-34/_manifest.json"
+}
+GHC="https://github.com"
+# all in one issue: each is refused and recorded, none is requested, and the attachment beside them is fetched
+cat > "$STUB/bad.txt" <<BAD
+$GHC/user-attachments/files/../../settings/tokens
+$GHC/user-attachments/files/1/./a.pdf
+$GHC/user-attachments/files/%2e%2e/a.pdf
+$GHC/user-attachments/files/%2E%2e/a.pdf
+$GHC/user-attachments/files/.%2e/a.pdf
+$GHC/user-attachments/files/%2E/a.pdf
+$GHC/user-attachments/files/1%2f..%2fb/a.pdf
+$GHC/user-attachments/files/1/a%2Fb.pdf
+$GHC/user-attachments/files/1/a%5cb.pdf
+$GHC/user-attachments/files/1\\2/a.pdf
+$GHC/user-attachments/assets/..?x
+$GHC/../r/releases/download/v1/a.zip
+$GHC/o/r/releases/download/../a.zip
+$GHC/o/r/releases/download/%2e%2e/%2e%2e/settings
+$GHC/o/r/files/1/..?x
+https://user-images.githubusercontent.com/../a.png
+BAD
+run34 "$(cat "$STUB/bad.txt") $GHC/user-attachments/files/2/safe.pdf"
+assert_exit "f34a refused links: exit 1 (incomplete)" 1 "$RC"
+while IFS= read -r bad; do
+  assert_eq "f34b recorded as unsafe: ${bad#https://}" "null unsafe_filename" \
+    "$(jq -r --arg u "$bad" '.files[] | select(.url == $u) | "\(.filename) \(.error)"' "$M34")"
+done < "$STUB/bad.txt"
+assert_eq "f34c no refused link is requested; the attachment beside them is" "$GHC/user-attachments/files/2/safe.pdf stub-token" "$(cat "$W/tok")"
+cd /; rm -rf "$W"
+# the exact number of segments of each form: anything else is not requested, and is said
+cat > "$STUB/odd.txt" <<ODD
+$GHC/user-attachments/files/1/a/b.pdf
+$GHC/user-attachments/files/a.pdf
+$GHC/user-attachments/files/x/a.pdf
+$GHC/user-attachments/assets/1/a/b.png
+$GHC/o/r/files/1/a/b.pdf
+$GHC/o/r/releases/download/v1/a/b.zip
+https://user-images.githubusercontent.com/1/2/a.png
+ODD
+run34 "$(cat "$STUB/odd.txt")"
+assert_eq "f34d not the shape of an attachment: exit 0, nothing requested" "0|" "$RC|$(cat "$W/tok")"
+while IFS= read -r odd; do assert_output_grep "f34e ...named on stderr: ${odd#https://}" "$odd" "$W/err"; done < "$STUB/odd.txt"
+refute_output_grep "f34f ...not called absent" "has no attachments" "$W/out"
+cd /; rm -rf "$W"
+cat > "$STUB/good.txt" <<GOOD
+$GHC/o/r/files/12/a%20b.pdf
+$GHC/o/r/releases/download/v1.0/a.zip
+$GHC/user-attachments/assets/0b1c-22
+$GHC/user-attachments/files/1/..a.pdf
+https://private-user-images.githubusercontent.com/1/c.png?jwt=x.y
+https://user-images.githubusercontent.com/1/d.png
+GOOD
+run34 "$(cat "$STUB/good.txt")"
+assert_eq "f34g each real form is fetched as before" "$(sed 's/$/ stub-token/' "$STUB/good.txt" | LC_ALL=C sort)" "$(LC_ALL=C sort "$W/tok")"
+assert_exit "f34h ...exit 0" 0 "$RC"
+assert_eq "f34i every request keeps the path as it is and reads no glob in it" 6 "$(grep -- '--path-as-is' "$W/args" | grep -c -- '--globoff')"
+cd /; rm -rf "$W"
+# only refused links: check without a manifest still asks for the download that records them
+W="$(git_fixture_mktemp)" || exit 1; printf 'x %s/user-attachments/files/../a.pdf\n' "$GHC" > "$W/body.txt"
+( cd "$W" && env -u GH_HOST GH_STUB_MODE=text GH_STUB_BODY="$W/body.txt" bash "$SCRIPT" check 34 --repo o/r > "$W/out" 2>&1 ); RC=$?
+assert_exit "f34j check, a refused link and no manifest: exit 1" 1 "$RC"
+rm -rf "$W"
+
+# ── Fixture 35: a redirect to another host is followed without the token (the real curl, the script's own arguments) ──
+REAL_CURL="$(PATH="${PATH#"$STUB":}" command -v curl)"
+W="$(git_fixture_mktemp)" || exit 1; cd "$W" || exit 1; mkdir "$W/bin"
+cat > "$W/server.py" <<'SERVER'
+import http.server, os, sys, threading
+d = sys.argv[1]
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        with open(os.path.join(d, "req.log"), "a") as f:
+            f.write(f"{self.server.name_} {self.path} {self.headers.get('Authorization') or 'none'}\n")
+        if self.server.name_ == "first":
+            self.send_response(302)
+            self.send_header("Location", f"http://localhost:{second.server_port}/elsewhere")
+            self.end_headers()
+        else:
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"bytes")
+    def log_message(self, *a):
+        pass
+first = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+first.name_ = "first"
+second = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+second.name_ = "second"
+threading.Thread(target=second.serve_forever, daemon=True).start()
+with open(os.path.join(d, "port.tmp"), "w") as f:
+    f.write(str(first.server_port))
+os.rename(os.path.join(d, "port.tmp"), os.path.join(d, "port"))
+first.serve_forever()
+SERVER
+python3 -I "$W/server.py" "$W" & SRV=$!
+n=0; while [ ! -f "$W/port" ] && kill -0 "$SRV" 2>/dev/null && [ "$n" -lt 1200 ]; do sleep 0.1; n=$((n + 1)); done
+{ printf '#!/usr/bin/env bash\nBASE=%q REAL=%q\n' "http://127.0.0.1:$(cat "$W/port" 2>/dev/null)" "$REAL_CURL"; cat <<'SHIM'
+# https://github.com becomes the local server; every other argument is the script's
+a=(); for x in "$@"; do
+  case "$x" in https://github.com/*) x="$BASE/${x#https://github.com/}" ;; esac; a+=("$x"); done
+exec "$REAL" --noproxy '*' "${a[@]}"
+SHIM
+} > "$W/curl.shim"
+install -m 755 "$W/curl.shim" "$W/bin/curl"
+printf 'x %s/user-attachments/files/1/a.pdf\n' "$GHC" > "$W/body.txt"
+env -u GH_HOST PATH="$W/bin:$PATH" GH_STUB_MODE=text GH_STUB_BODY="$W/body.txt" bash "$SCRIPT" download 35 --repo o/r > "$W/out" 2> "$W/err"; RC=$?
+kill "$SRV" 2>/dev/null; wait "$SRV" 2>/dev/null
+assert_eq "f35a the file arrives over the redirect" "0|bytes" "$RC|$(cat "$W/.claude/.idd/attachments/issue-35/a.pdf" 2>/dev/null)"
+assert_eq "f35b the first host gets the token, the host of the redirect does not" \
+  "first /user-attachments/files/1/a.pdf token stub-token
+second /elsewhere none" "$(cat "$W/req.log" 2>/dev/null)"
 cd /; rm -rf "$W"
 
 rm -rf "$STUB"
