@@ -212,6 +212,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`/idd-edit --correct` chooses the label of its visible line from the text (#531, #804).** Without `--note-label`
+  the line always began with the Chinese label, and none of the skills that propose corrections (`idd-verify`,
+  `idd-diagnose`, `idd-reorganize`, the errata path of `idd-comment`) passed the flag, so their corrections on
+  English issues still got it. The helper now writes `_更正於 …_` when the replacement text or the `--note` holds a Han
+  character and `_Corrected …_` otherwise; fenced blocks and inline code do not count. Japanese with kanji reads as
+  Chinese. The flag still decides when it is given.
+
 - **Plan-tier hand-over from `idd-plan` to `idd-implement`: the approved plan is detected, and the lookup of an
   open change has one implementation (#500).** `idd-plan` said that `idd-implement` detects the plan already on
   the issue; `idd-implement` had no such step, so a chain that writes no spec (no `--spec-change` in the args)
@@ -354,6 +361,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The blocks that look for Spectra's command work when the shell is zsh (#742).** They called `type -P`, an option
+  zsh does not have, so `spectra` read as not installed and `/idd-all` stopped before the Spectra route. bash now
+  runs the lookup.
+- **`/idd-edit --prepend-note` no longer hides an IDD comment from the checks that read its first line (#365).** The
+  note went above everything, so a prepend-noted Implementation Complete, plan, verify report, ledger, closing summary
+  or Decision was not found by the script that looks for it; for an Implementation Complete that meant the archive
+  check of `idd-close` did not run. The note now goes below the heading or marker such a comment opens with (a closed
+  list), without the `---`; other comments get it on top as before. `idd-comment` proposes its errata pointer for
+  comments that open with a heading too. Notes already written are still handled only by `idd-close` Step 3.6.
+
+- **`idd-worktree.sh create` initializes submodules (#461).** `git worktree add` leaves submodule directories empty,
+  so in a repository whose build needs one the first build in `.claude/worktrees/idd-<N>/` failed with "doesn't
+  exist". `create` now fills every submodule that has no content, in a new worktree and in one that is already there,
+  and leaves the others alone. When a submodule cannot be fetched it exits 6, prints no path, and takes back the
+  worktree and branch it made. Without
+  `--force`, `cleanup` leaves a worktree that holds submodules in place, prints one line with the path and the command
+  that removes it, and exits 7: the submodules' repositories go with the worktree, and whether a commit in one exists
+  anywhere else cannot be told reliably. `idd-close` shows that line and completes as usual. Worktrees without
+  submodules are cleaned up as before. The CI gate's half of this came with #655.
 - **`idd-implement` Step 2 reads a change's tasks after unparking it, and never posts an empty list (#658).**
   `spectra-propose` ends by parking the change, and a parked change is not in the working tree: Step 2 could not
   read `tasks.md` and rewrote the Implementation Plan comment without its list, until the unpark of Step 3 put it

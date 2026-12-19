@@ -64,7 +64,7 @@ Spectra 的指令是 `spectra`（桌面版）或 `spxa`（npm 套件 `@kaochenlo
   印出 `✗ spectra install:` 就停下，把那一行與 npm 最後幾行輸出轉給人（Linux 的 musl 系統沒有對應的版本，會停在這裡）。npm 成功就重跑一次本步的 preflight 區塊，照上表處理；仍是 `install-spectra` 就停下，告訴人 npm 裝好了但 `spxa` 不在 PATH 上：把 `npm prefix -g` 印出的目錄底下的 `bin` 加進 PATH 再跑。不問第二次。
 - 沒有寫入權的 clone（`third-party`）不裝任何東西。安裝不建連結、不寫狀態檔，也不跑裝好的指令。
 
-下文寫 `spectra` 的子指令（`spectra archive`、`spectra unpark` 等），PATH 上沒有 `spectra`、只有 `spxa` 時一律換成 `spxa`；bash 區塊在第一次呼叫之前用 `type -P` 選執行檔（不經 alias 或函式，與 preflight 找到的相同）。
+下文寫 `spectra` 的子指令（`spectra archive`、`spectra unpark` 等），PATH 上沒有 `spectra`、只有 `spxa` 時一律換成 `spxa`；bash 區塊在第一次呼叫之前用 `bash -c 'type -P …'` 選執行檔（zsh 的 `type` 沒有 `-P`）（不經 alias 或函式，與 preflight 找到的相同）。
 Spectra 的 skill（`spectra-discuss`、`spectra-propose`、`spectra-apply`、`spectra-verify`）內文寫的是 `spectra`，所以只有 `spxa` 時，呼叫它們的 args 末尾附上這一行：
 
 > Spectra's command on this machine is spxa: run every `spectra <subcommand>` in your instructions as `spxa <subcommand>`.
@@ -161,7 +161,7 @@ propose 之後、或印 `go on with` 沿用開著的 change 時，在任何 comm
 
 ```bash
 CHANGE="<change 名稱>"
-SPECTRA=$(type -P spectra || type -P spxa)   # #742: the executable, as the preflight finds it (spxa: the npm package)
+SPECTRA=$(bash -c 'type -P spectra || type -P spxa')   # #742: the executable, as the preflight finds it (spxa: the npm package)
 if "$SPECTRA" list --parked --json | jq -e --arg n "$CHANGE" 'any(.parked[]?; .name == $n)' >/dev/null; then
   "$SPECTRA" unpark "$CHANGE" && echo "→ unparked $CHANGE"
 fi
@@ -178,7 +178,7 @@ unpark 之後、apply 之前再跑一次 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts
 
    ```bash
    CHANGE="<change 名稱>"
-   SPECTRA=$(type -P spectra || type -P spxa)   # #742: the executable, as the preflight finds it (spxa: the npm package)
+   SPECTRA=$(bash -c 'type -P spectra || type -P spxa')   # #742: the executable, as the preflight finds it (spxa: the npm package)
    "$SPECTRA" archive "$CHANGE" -y
    ```
 
