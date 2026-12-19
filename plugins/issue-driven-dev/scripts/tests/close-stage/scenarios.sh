@@ -302,6 +302,29 @@ new_scenario late-init; git -C "$C" checkout -q -b idd/7-x; work_commit "feat: t
 pr_fixture "$SHA"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; sleep 6; init_state PR; run_stage
 assert_eq "a run that starts 6 s after the fixture wrote its report: merged" "merged" "$(printf '%s' "$OUT" | field status)"
 assert_eq "a run that starts 6 s after the fixture wrote its report: one merge call" "1" "$(merged_calls)"
+# spec-example: idd-pr-hitl-modes / commits that do not name the issue
+other_work() { ( cd "$S" && rm -rf up && git clone -q o/r.git up && cd up && echo "$RANDOM" > "$1" && git add "$1" && git commit -q -m "$2" && git push -q origin main ); }   # file subject — a commit on the remote's main
+commit_file() { echo "$RANDOM" > "$C/$1"; git -C "$C" add "$1"; git -C "$C" commit -q -m "$2"; }   # file subject
+judged() { SHA=$(git -C "$C" rev-parse HEAD); pr_fixture "$SHA"; rm -f "$S/gh/comments.json"; git -C "$C" fetch -q origin; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; run_stage; }
+pr_scenario foreign-default-merge; other_work g.txt "other (#8)"; git -C "$C" fetch -q origin; git -C "$C" merge -q --no-edit origin/main; judged   # #589
+merged_status "the only commit without the issue merges the default branch"
+assert_grep "the result names the commit that was not counted" "$(git -C "$C" rev-parse --short=7 HEAD)" "$(printf '%s' "$OUT" | field commits_on_default)"
+pr_scenario foreign-conflict-merge; ( cd "$S" && git clone -q o/r.git up && cd up && echo theirs > f.txt && git commit -q -am "other (#8)" && git push -q origin main ); git -C "$C" fetch -q origin; git -C "$C" merge -q --no-edit origin/main >/dev/null 2>&1; echo both > "$C/f.txt"; git -C "$C" commit -q -am "Merge remote-tracking branch 'origin/main'"; judged
+merged_status "a merge of the default branch that settled a conflict (its result is in the reviewed diff)"
+pr_scenario foreign-stacked; commit_file a1.txt "feat: A1 part one (#5)"; commit_file a1b.txt "feat: A1 part two (#5)"
+( cd "$S" && git clone -q o/r.git up && cp "$C/a1.txt" "$C/a1b.txt" up/ && cd up && git add . && git commit -q -m "feat: A1 (#5) (#50)" && git push -q origin main ); git -C "$C" fetch -q origin; git -C "$C" merge -q -m "merge main (#7)" origin/main; judged
+merged_status "another issue's commits that were squash-merged already (stacked work)"
+pr_scenario foreign-real; commit_file g.txt "stray work (#8)"; judged
+stop_case "a commit of another issue whose file would land" "do not reference #7"
+pr_scenario foreign-real-and-merge; commit_file g.txt "stray work (#8)"; STRAY=$(git -C "$C" rev-parse --short=7 HEAD); other_work h.txt "other (#9)"; git -C "$C" fetch -q origin; git -C "$C" merge -q --no-edit origin/main; judged
+stop_case "a stray commit beside a merge of the default branch: the stop names the stray one only" "commit(s) $STRAY on the branch"
+assert_grep "… and says which commits it did not count" "already on main" "$(printf '%s' "$OUT" | field reason)"
+pr_scenario foreign-same-file; echo stray >> "$C/f.txt"; git -C "$C" commit -q -am "stray edit (#8)"; judged
+stop_case "a stray commit in a file this issue changes too" "do not reference #7"
+pr_scenario foreign-branch-merge; git -C "$C" checkout -q -b side main; commit_file s.txt "side (#8)"; git -C "$C" checkout -q idd/7-x; git -C "$C" merge -q --no-edit side; judged
+stop_case "a merge of a branch that is not on the default branch" "do not reference #7"
+pr_scenario foreign-trap; other_work g.txt "other (#8)"; git -C "$C" fetch -q origin; git -C "$C" merge -q -m "Merge main, fixes #8" origin/main; judged
+stop_case "a merge of the default branch with a close keyword" "guardrail 3"
 pr_scenario mergefail; echo 1 > "$S/gh/merge.rc"; echo '{"state": "OPEN", "mergeCommit": null}' > "$S/gh/after-merge-1.json"; run_stage
 assert_eq "gh pr merge fails: stopped" "stopped" "$(printf '%s' "$OUT" | field status)"
 assert_grep "gh pr merge fails: reason" "reads OPEN" "$(printf '%s' "$OUT" | field reason)"

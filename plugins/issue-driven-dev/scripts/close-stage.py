@@ -1691,8 +1691,27 @@ def touches_ci(cwd, base, head):
     return [p for p in out.splitlines() if p]
 
 
+def changed_paths(cwd, old, new):
+    """The paths that differ between two commits; a renamed file counts under both names."""
+    return {p for p in git(cwd, "diff", "--name-only", "--no-renames", "-z", old, new).split("\0") if p}
+
+
+def adds_nothing(cwd, oid, base, landed):
+    """True when a commit of the branch brings nothing of its own into the squash of base..head, so that it need not
+    name the issue (#589; a closed list): it is a merge commit and every parent after the first is already in `base`,
+    the default branch (the branch was updated from it; what the merge settled is in the diff the report reviewed); or
+    none of the paths it changed, against its first parent, differs between base and head (`landed`): the work of
+    another issue that reached the default branch by its own pull request."""
+    parents = git(cwd, "rev-list", "--parents", "-n", "1", oid).split()[1:]
+    if not parents:
+        return False
+    if len(parents) > 1 and all(run_cmd([GIT, "-C", cwd, "merge-base", "--is-ancestor", p, base])[0] == 0 for p in parents[1:]):
+        return True
+    return not changed_paths(cwd, parents[0], oid) & landed
+
+
 def scan_commits(cwd, base, head, n=None):
-    """(foreign, trapped) short SHAs for base..head, from local git (no list cap)."""
+    """(commits, foreign, trapped), the last two as short SHAs, for base..head, from local git (no list cap)."""
     log = git(cwd, "log", "--format=%H%x00%s%x00%b%x1e", f"{base}..{head}")
     commits = [c.strip("\n") for c in log.split("\x1e") if c.strip()]
     ref = re.compile(rf"#{n}(?![0-9])") if n is not None else None
@@ -2051,8 +2070,15 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False):
     # above): `gh pr view --json commits` is capped and would leave later commits unscanned (r3 #2).
     _, foreign, hits = scan_commits(cwd, base, sha, n)
     if foreign:
-        # Only this run's commits go into the squash, as on the direct-commit path (r5 #23)
-        raise Stop(f"commit(s) {', '.join(foreign)} on the branch do not reference #{n} — they are not this run's; not merging")
+        # Only this run's changes go into the squash, as on the direct-commit path (r5 #23)
+        landed = changed_paths(cwd, base, sha)
+        known = [c for c in foreign if adds_nothing(cwd, c, base, landed)]
+        foreign = [c for c in foreign if c not in known]
+        if known:
+            partial["commits_on_default"] = known
+        if foreign:
+            raise Stop(f"commit(s) {', '.join(foreign)} on the branch do not reference #{n} — they are not this run's; not merging"
+                       + (f" (not counted: {', '.join(known)}, whose changes are already on {default})" if known else ""))
     if hits:
         raise Stop("guardrail 3 (auto-close trap) — close keyword next to an issue reference in commit(s): " + ", ".join(hits))
 
@@ -2127,7 +2153,8 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False):
     return {"status": "merged", "pr": pr["number"], "pr_url": pr.get("url"), "merge_sha": merge_sha,
             "merged_at": view.get("mergedAt"),
             "verified_sha": sha, "reviewed_base": base, "verify_url": gate.get("verify_url"), "ci": ci,
-            "local_ci": local, "low_in_scope": gate.get("low_in_scope") or 0, "default": default, **remote, **ci_tries(partial)}
+            "local_ci": local, "low_in_scope": gate.get("low_in_scope") or 0, "default": default, **remote, **ci_tries(partial),
+            **({"commits_on_default": partial["commits_on_default"]} if "commits_on_default" in partial else {})}
 
 
 # ── run: direct-commit ─────────────────────────────────────────────────────

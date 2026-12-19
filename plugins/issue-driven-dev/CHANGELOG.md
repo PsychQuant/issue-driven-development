@@ -473,6 +473,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Updating the branch from the default branch no longer stops the merge (#589).** The close stage refused any
+  commit that did not name the issue, so merging `main` into the branch, or building on another issue's branch that
+  was squash-merged first, always ended in a merge by hand. A merge commit of the default branch, and a commit none
+  of whose files is in the diff that would land, are no longer counted. A stray commit whose change would land still
+  stops, and the reason says which commits were not counted. Change `idd-589-commits-on-default`.
 - **A long `/idd-all` run is no longer stopped by its own length (#576).** The 24 hours now count from the last verify
   round of the run, as they already did with a stop mode, not from its start. A run without a stop mode is refused
   after 7 days. Change `idd-576-run-age`.
