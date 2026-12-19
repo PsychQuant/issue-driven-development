@@ -744,11 +744,11 @@ def marker_files(top, head, markers, sd, cache):
                     if "git_supported" not in cache:
                         # Older git ignores GIT_NO_LAZY_FETCH, so do not open a submodule with it.
                         try:
-                            p = subprocess.run(["git", "version"], capture_output=True)
+                            p = subprocess.run(["git", "version"], capture_output=True, timeout=GIT_TIMEOUT)
                             version = re.match(rb"git version (\d+)\.(\d+)", p.stdout)
                             cache["git_supported"] = (p.returncode == 0 and version is not None
                                                       and tuple(map(int, version.groups())) >= (2, 45))
-                        except (OSError, ValueError):
+                        except (OSError, ValueError, subprocess.SubprocessError):
                             cache["git_supported"] = False
                     if not cache["git_supported"]:
                         reason = "git is older than 2.45"
@@ -1020,8 +1020,11 @@ def uncommitted_bootstrap(top, sd):
         return False
     # check-ignore refuses the literal pathspecs that git() sets; its argument is a path, not a pattern.
     env = {k: v for k, v in os.environ.items() if k != "GIT_LITERAL_PATHSPECS"}
-    ignored = subprocess.run(["git", "-C", top, "check-ignore", "-q", "--no-index", "--", f"{sd}/specs/x/spec.md"],
-                             capture_output=True, env=env).returncode
+    try:
+        ignored = subprocess.run(["git", "-C", top, "check-ignore", "-q", "--no-index", "--", f"{sd}/specs/x/spec.md"],
+                                 capture_output=True, env=env, timeout=GIT_TIMEOUT).returncode
+    except subprocess.TimeoutExpired:
+        raise Fail(f"git check-ignore did not end within {GIT_TIMEOUT} seconds")
     if ignored == 0:
         raise Fail(f"git ignores {sd}/, so no spec can be committed: take the rule out of the ignore file")
     return any(x.startswith(sd + "/") for x in dirty_paths(top))
