@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A program records whether the cross-model seat completed (#632).** `codex-call` now runs through a wrapper that
+  records how the call ended, on both backends, and the report carries one line written by a program, `Round check:`.
+  `/idd-all` merges only when that line says the seat completed and the severities were compared; a report without the
+  line is not merged. Before, a failed call counted as completed unless the report kept a fixed string.
+
 - **A verify report cannot lower a reviewer's severity (#537).** The report is written by the orchestrator that wrote the
   code, and a MEDIUM recorded as LOW used to read clean. The check compares each finding of MEDIUM or above that a
   reviewer returned with the row it was merged into. A report whose severities were not compared is not merged
