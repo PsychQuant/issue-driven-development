@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The verify engine loads again (#472).** The Workflow tool refuses a script in the plugin cache, so the canonical backend
+  failed every time. The engine is copied to an ignored folder in the session's working directory, loaded from there
+  and deleted afterwards. When that is not possible the round says so and uses the manual fan-out.
+
 - **A verify round's files are no longer in the system's temporary folder (#743, #378).** macOS cleans that folder after a few
   days, and a round that waits for a usage limit lost its reviewers' reports. The directory is now below
   `~/.cache/idd/verify/`, is deleted as the last step of the round, and a missing one is reported as missing, not as
