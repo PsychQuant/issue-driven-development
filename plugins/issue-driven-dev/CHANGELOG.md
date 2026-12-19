@@ -372,6 +372,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A capability that loses its last requirement is removed with the archive (#664).** `spectra archive` left a
+  main spec with a Purpose and nothing else, and the contract did not say what to do with it. `archive-settle`
+  deletes the file, and its directory when that is empty, names it in `removed`, and the deletion goes into the
+  archive commit.
 - **A rename that Spectra does not apply is reported (#617).** With the names in backticks, or `TO:` as an item of
   its own, the change validates and the archive renames nothing. `delta-check` lists such a rename with the form to
   write, and also any operation that `spectra validate` says is declared and not applied; `archive-settle` checks
