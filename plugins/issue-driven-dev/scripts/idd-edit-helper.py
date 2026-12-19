@@ -1777,7 +1777,10 @@ def _label_for(lines, note):
             fence = m.group(1)
         else:
             prose.append(line)
-    text = re.sub(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)", " ", "\n".join(prose), flags=re.S)
+    # left to right: an escaped character, a code span, or a run of backticks nothing closes. An escaped backtick
+    # does not open a span; inside one a backslash is an ordinary character.
+    text = re.sub(r"\\.|(`+)(?!`).+?(?<!`)\1(?!`)|`+", lambda m: " " if m.group(1) else m.group(0),
+                  "\n".join(prose), flags=re.S)
     return "zh" if HAN_RE.search(text) or HAN_RE.search(note) else "en"
 
 
