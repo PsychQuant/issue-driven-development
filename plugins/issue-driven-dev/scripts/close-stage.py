@@ -166,7 +166,7 @@ from ghread import (CI_GATE, CI_GATE_RESULTS, GH, GIT, SLEEP, TEST, Stop, commen
                     local_ci, now, gh_paginated, origin_mismatch, parse_iso, run_cmd, session_login, stored_ci_pass, ts, first_line)
 from intent import (check_intent, check_premise, check_issue_authors, check_meeting, check_others,  # noqa: E402
                     check_pr_people, issue_meta)
-from stopmode import MODES, answered_fix, decide, fix_key  # noqa: E402  scripts/lib/stopmode.py — when the fix loop stops (#595)
+from stopmode import MODES, answered_fix, decide, fix_key, waiting_rows  # noqa: E402  scripts/lib/stopmode.py — when the fix loop stops (#595)
 
 WRITE_PERMS = {"WRITE", "MAINTAIN", "ADMIN"}
 STATE_TTL = 24 * 3600
@@ -1280,9 +1280,11 @@ def gate_stop(rc, gate):
 
 def settled_stop(gate):
     """Nothing in the report that a person has to settle (shared by the clean merge and the stop-mode merge)."""
-    for field in ("rejected", "high_follow_up", "process_gaps"):
+    for field in ("rejected", "high_follow_up", "process_gaps", "needs_decision"):
         if field not in gate or gate[field] is None:
             raise Stop(f"guardrail 1 (verify gate) — the gate did not report {field}")
+    if gate["needs_decision"]:   # #676
+        raise Stop(f"guardrail 1 (verify gate) — {waiting_rows(gate)} of the report waits for a maintainer's decision")
     if gate["rejected"]:
         raise Stop(f"guardrail 1 (verify gate) — the report marks {gate['rejected']} finding(s) Rejected: the run judged "
                    "a reviewer wrong about its own code; a person decides whether they stand")
@@ -1469,7 +1471,9 @@ def _record_round_locked(cwd, repo, n, result, sha, since, run_id):
                        "coverage_complete": result.get("coverage_complete") if judged else None,
                        "reviewers_complete": result.get("reviewers_complete") if judged else None,
                        # #607 r8: and its Rejected count, which a read of the same report again can add
-                       "rejected": result.get("rejected") if judged else None, "at": at}
+                       "rejected": result.get("rejected") if judged else None,
+                       "needs_decision": result.get("needs_decision") if judged else None,   # #676
+                       "needs_decision_rows": result.get("needs_decision_rows") if judged else None, "at": at}
     seen = [r.get("report_id") for r in rounds]
     # An attempt is a verify round: a new commit, or on the same commit a report id (or no report id: the round's
     # report is missing or could not be fetched, verify r2 #2) not read on it before. A fix pass that made no
@@ -1484,6 +1488,8 @@ def _record_round_locked(cwd, repo, n, result, sha, since, run_id):
                        "low_in_scope": result.get("low_in_scope") if judged else None,
                        "high_in_scope": result.get("high_in_scope") if judged else None,
                        "rejected": result.get("rejected") if judged else None,
+                       "needs_decision": result.get("needs_decision") if judged else None,
+                       "needs_decision_rows": result.get("needs_decision_rows") if judged else None,
                        # #607: next counts an incomplete coverage line and a degraded verify as merge_gate does
                        "coverage_complete": result.get("coverage_complete") if judged else None,
                        "reviewers_complete": result.get("reviewers_complete") if judged else None,

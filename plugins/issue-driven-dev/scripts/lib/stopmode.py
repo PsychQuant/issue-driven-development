@@ -33,6 +33,9 @@ line counts as complete only when the round and that latest read both say so (`l
 carries the two values; one written before this change does not, and then the line counts
 as incomplete). A run without a stop mode keeps its counts: the gap is added only in the table.
 
+A round with a `Needs decision` finding stops every run without a merge, with or without a stop mode (#676): a fix
+pass cannot settle it, so the next round would only find it again. The reason names the rows.
+
 Two rules hold in every run (verify round 1 of #595):
 - a gate result that `next` already answered with fix (same commit, same report or no
   report) is answered stop without a merge: a new round brings a new commit or a new
@@ -98,6 +101,21 @@ def _counted(r):
     return all(isinstance(r.get(k), int) for k in ("blocking", "in_scope"))
 
 
+def waiting_rows(r):
+    """`row 3 (what it says), row 7 (…)`: the Needs decision rows a gate result or a round names (#676)."""
+    rows = r.get("needs_decision_rows") or []
+    named = [f"row {x.get('row') or '?'} ({str(x.get('finding') or '')[:80]})" for x in rows if isinstance(x, dict)]
+    return ", ".join(named) or f"{r.get('needs_decision')} finding(s)"
+
+
+def needs_decision(st, rounds):
+    """The newest round, or the latest read of its report, when either holds a Needs decision finding; else None."""
+    cur, last = (rounds[-1] if rounds else {}), st.get("last_gate") or {}
+    if last.get("status") == "unparseable" or not cur or last.get("report_id") != cur.get("report_id"):
+        return None
+    return next((r for r in (last, cur) if r.get("needs_decision")), None)
+
+
 def _no_mode(st):
     """Without a stop mode: the rules from before #595, with the round count read from the record (#591).
     A round is a verify attempt — a new commit, or a new report on the same commit — so a round whose report was
@@ -113,6 +131,10 @@ def _no_mode(st):
     if k == 0:   # no gate result recorded yet (verify r3 #3): nothing to decide on
         return _answer("stop", False, "no verify round is recorded in the run state yet", None, rounds, never_merges,
                        decided=False, **extra)
+    waiting = needs_decision(st, rounds)
+    if waiting:
+        return _answer("stop", False, f"round {k}: {waiting_rows(waiting)} waits for a maintainer's decision; a fix pass "
+                       "cannot settle it", None, rounds, never_merges, needs_decision=waiting.get("needs_decision_rows") or [], **extra)
     if status == "clean":
         if k > limit:
             return _answer("stop", False, f"round {k} is clean, but a run without a stop mode allows {limit} "
@@ -183,6 +205,10 @@ def _decide(st):
     if rejected:
         return _answer("stop", False, f"round {k} marks {rejected} finding(s) Rejected; a person decides",
                        mode, rounds, never_merges, round=k)
+    waiting = needs_decision(st, rounds)
+    if waiting:
+        return _answer("stop", False, f"round {k}: {waiting_rows(waiting)} waits for a maintainer's decision; a fix pass "
+                       "cannot settle it", mode, rounds, never_merges, round=k, needs_decision=waiting.get("needs_decision_rows") or [])
     if mode not in MODES:
         return _answer("stop", False, f"the run state names an unknown stop mode '{mode}'", mode, rounds, never_merges, round=k)
     tf = to_fix(cur, never_merges)

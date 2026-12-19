@@ -1301,7 +1301,28 @@ assert_eq "--review, no stop mode, round 1 with 2 Blocking: fix" fix "$(nx decis
 assert_eq "--review, no stop mode, 2 Blocking and 3 in scope: to_fix is 2" 2 "$(round_to_fix)"
 write_rounds none unattended yes "0,0,0" unparseable; next_run
 assert_eq "--review, no stop mode, an unparseable round 1: rounds are left" fix "$(nx decision)"
-rm -f "$C/.claude/.idd/state/idd-all-run-7.json"; next_run
+# spec-example: idd-pr-hitl-modes / next when a finding needs a decision
+need_decision() { python3 - "$C/.claude/.idd/state/idd-all-run-7.json" "${1:-both}" <<'PY'
+import json, sys
+p = sys.argv[1]; st = json.load(open(p)); rows = [{"row": "3", "finding": "widens the Decision"}]
+if sys.argv[2] in ("both", "round"): st["rounds"][-1].update(needs_decision=1, needs_decision_rows=rows)
+if sys.argv[2] in ("both", "last"): st["last_gate"].update(needs_decision=1, needs_decision_rows=rows)
+json.dump(st, open(p, "w"))
+PY
+}
+for mode in none early exhaustive-blocking exhaustive-all; do   # #676
+  new_scenario "needs-decision-$mode"; write_rounds $mode unattended no "2,3,0"; need_decision; next_run
+  assert_eq "$mode, round 1 with a Needs decision row: stop" stop "$(nx decision)"
+  assert_eq "$mode, a Needs decision row: no merge" False "$(nx merge)"
+  assert_grep "$mode, a Needs decision row: the reason names it" "row 3 (widens the Decision)" "$(nx reason)"
+  assert_eq "$mode, a Needs decision row: decided" True "$(nx decided)"
+done
+new_scenario needs-decision-reread; write_rounds none unattended no "2,3,0"; need_decision last; next_run
+assert_eq "a Needs decision row found on a later read of the same report: stop" stop "$(nx decision)"
+pr_scenario needs-decision-run; rm "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "**FAIL** — 0 blocking, 0 in-scope fix, 1 needs decision" "Needs decision:how wide"; init_state PR PR no no unattended early
+gate_run; next_run; assert_grep "the gate records the row for next" "row 1 (how wide)" "$(nx reason)"; run_stage
+stop_case "a report with a Needs decision row" "maintainer's decision"
+new_scenario next-none; next_run
 assert_exit "next without a run state cannot decide" 3 "$RC"
 assert_eq "next without a run state answers stop" stop "$(nx decision)"
 assert_eq "next without a run state does not merge" False "$(nx merge)"

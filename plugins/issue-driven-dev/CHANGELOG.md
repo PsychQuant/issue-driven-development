@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A finding that only a maintainer can settle stops the run at once (#676).** The Findings table takes a fifth
+  Action, `Needs decision`, for a finding whose fix would change what a Decision lists or accepts. `/idd-all` then
+  stops without another fix and verify round, opens the pull request, does not merge, and lists the rows as action
+  items; after the maintainer's Decision comment, `/idd-all #N` goes on. Change `idd-676-needs-decision`.
 - **The close stage can run again on the same commit, without another verify round (#517).** A run that stopped at
   the CI guardrail lost its record at the end of the run, so one flaky test cost a whole new round. The record is now
   kept when nothing was merged. A commit that failed CI is checked again only when a person asks (`run --retry

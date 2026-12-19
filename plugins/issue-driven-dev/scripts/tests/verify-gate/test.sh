@@ -96,6 +96,16 @@ run_gate "a one-dash GFM divider" short-divider.md not_clean 1 0 1 0
 run_gate "FAIL with no Blocking and no In-scope fix row" fail-no-findings.md unparseable 2
 reason_has "FAIL without findings: reason" "contradict"
 
+# #676: a finding only a maintainer can settle
+# spec-example: idd-pr-hitl-modes / a Needs decision row in the verify gate
+run_gate "FAIL with a Needs decision row and no Blocking row" needs-decision.md not_clean 1 0 0 1
+assert_eq "Needs decision: counted" 1 "$(printf '%s' "$LAST_OUT" | json_field needs_decision)"
+assert_eq "Needs decision: the row is named" "[{'row': '2', 'finding': 'the fix widens what the Decision accepts'}]" "$(printf '%s' "$LAST_OUT" | json_field needs_decision_rows)"
+run_gate "PASS with a Needs decision row" needs-decision-pass.md unparseable 2
+reason_has "PASS with Needs decision: reason" "Needs decision"
+run_gate "a Needs decision row the verdict line does not state" needs-decision-unstated.md unparseable 2
+run_gate "Needs decision outside a findings table" needs-decision-prose.md unparseable 2
+
 # --expect-sha: the report must name the commit it reviewed
 SHA=78e32898e75243a3b6895568adff8b1ae7949824
 run_gate_x() { # name fixture status exit args...
