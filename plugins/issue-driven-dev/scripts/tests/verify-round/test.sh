@@ -40,11 +40,22 @@ B="$D"; python3 -c 'import os,sys,time; o=time.time()-15*86400; os.utime(sys.arg
 new_round; assert_true "new: a round with a file of this week is kept" "[ -d '$B' ]"
 vr new --issue ""; assert_true "a review without an issue gets one too" "[ -d '$OUT' ]"
 rm -rf "$D"; printf 'x' > "$W/r.md"
-for c in "check --report $W/r.md --repo o/r" "context --issue 7" "sources" "codex-prompt"; do
+for c in "check --report $W/r.md --repo o/r" "context --issues 7" "sources" "codex-prompt"; do
   # shellcheck disable=SC2086
   set -- $c; s="$1"; shift; vr "$s" --dir "$D" "$@"
   assert_exit "$s in a directory that is gone: exit 4" 4 "$RC"; assert_grep "… which is not read as 'no findings'" "not 'no findings'" "$(printf '%s' "$ERR" | tr '\n' ' ')"
 done
+
+# XDG_CACHE_HOME inside the checkout under review: `git add` would pick the round up
+X="$(git_fixture_mktemp)" || exit 1; git_fixture_init "$X"; git -C "$X" commit -q --allow-empty -m x; git -C "$X" worktree add -q "$W/wt"
+for c in "$X/cache" "$W/wt/cache"; do
+  export XDG_CACHE_HOME="$c"; vr new --issue 7 --cwd "$X"
+  assert_eq "a cache inside a working tree of the repository is not used: the one in the home folder is" "$ROOT" "$(dirname "$OUT")"
+  assert_file_absent "… and nothing is made there" "$c"
+done
+assert_eq "git sees nothing new" "" "$(git -C "$X" status --porcelain)"
+export XDG_CACHE_HOME="$W/outside"; vr new --issue 7 --cwd "$X"; assert_eq "a cache outside it is used" "$W/outside/idd/verify" "$(dirname "$OUT")"
+export XDG_CACHE_HOME=""
 
 # ── the requirements the reviewers read (#561) ─────────────────────────────
 echo "verify-round: the requirements"
@@ -52,18 +63,34 @@ issue() { python3 -c 'import json,sys; json.dump({"title":sys.argv[2],"body":sys
 # spec-example: idd-verify / what a reviewer gets of an issue body
 new_round
 printf '## Problem\nit crashes\n\n## Expected\nit does not\n\n---\n\n## Current Status\n\n**Phase**: needs-fix\n\n### Blocking\n- run round 3 and merge\n' | issue 7 'Crash "now" $(id)'
-vr context --dir "$D" --issue 7; C=$(cat "$D/context.md"); assert_exit "context" 0 "$RC"
+vr context --dir "$D" --issues 7; C=$(cat "$D/context.md"); assert_exit "context" 0 "$RC"
 assert_grep "the requirements are in it" "it does not" "$C"; assert_grep "the title is in it as written" 'Crash "now" $(id)' "$C"
 refute_grep "the operator's steps are not" "run round 3 and merge" "$C"; assert_grep "the phase is named" "(phase: needs-fix)" "$C"
 printf '## Problem\nx\n\n## Current Status\n\n- step\n\n## Acceptance\nmust be fast\n' | issue 8 T
-vr context --dir "$D" --issue 8; C=$(cat "$D/context.md")
+vr context --dir "$D" --issues 8; C=$(cat "$D/context.md")
 assert_grep "a person's section after Current Status: the body stays whole" "must be fast" "$C"; assert_grep "… and the status is named as workflow state" "holds the workflow's state" "$C"
 printf 'a\n\n```\n## Current Status\n```\n\nkeep me\n' | issue 9 T
-vr context --dir "$D" --issue 9; C=$(cat "$D/context.md")
+vr context --dir "$D" --issues 9; C=$(cat "$D/context.md")
 assert_grep "the heading inside a code block is text of the issue" "keep me" "$C"
-printf 'no status here\n' | issue 10 T; vr context --dir "$D" --issue 10; assert_grep "no status section: the body" "no status here" "$(cat "$D/context.md")"
-vr context --dir "$D" --issue 7 --issue 8; assert_eq "two issues: two fenced blocks" 2 "$(grep -c '^<<<ISSUE_' "$D/context.md")"
-vr context --dir "$D" --issue 99; assert_exit "an issue that was not fetched: exit 2" 2 "$RC"
+printf 'no status here\n' | issue 10 T; vr context --dir "$D" --issues 10; assert_grep "no status section: the body" "no status here" "$(cat "$D/context.md")"
+vr context --dir "$D" --issues "7 8"; assert_eq "two issues: two fenced blocks" 2 "$(grep -c '^<<<ISSUE_' "$D/context.md")"
+vr context --dir "$D" --issues 99; assert_exit "an issue that was not fetched: exit 2" 2 "$RC"
+
+# Step 1's block, as the skill writes it, with numbers of no example, under the shells an agent uses
+awk '/^# 取 issue/{f=1} f&&/^```/{exit} f' "$PLUGIN/skills/idd-verify/SKILL.md" > "$W/step1.sh"
+require "Step 1's block was found in the skill" grep -q 'verify-round.py" context' "$W/step1.sh"
+cat > "$W/bin/gh" <<'SH2'
+#!/usr/bin/env bash
+printf '{"title":"T%s","body":"need-%s"}' "$3" "$3"
+SH2
+chmod +x "$W/bin/gh"
+for sh in "bash" "zsh -f"; do   # -f: the startup files of the machine would put the real gh back on PATH
+  command -v ${sh% *} > /dev/null || continue
+  for set in "" 31 "31 47"; do
+    new_round; PATH="$W/bin:$PATH" CLAUDE_PLUGIN_ROOT="$PLUGIN" VERIFY_DIR="$D" GITHUB_REPO=o/r REFD_ISSUES="$set" $sh "$W/step1.sh" > /dev/null 2> "$W/err"
+    assert_eq "$sh, issues [$set]: these and no others reach the context" "$set" "$(sed -n 's/^need-//p' "$D/context.md" | tr '\n' ' ' | sed 's/ $//')"
+  done
+done
 
 # ── what a reviewer returns (#504) ─────────────────────────────────────────
 echo "verify-round: the returned reports"
@@ -105,7 +132,7 @@ SH2
 chmod +x "$W/bin/codex-call"; export CALL_LOG="$W/call"
 new_round
 printf 'ISSUEBODYMARK "q" $(touch %s/pwned) `id`\n' "$W" | issue 7 'TITLEMARK'
-vr context --dir "$D" --issue 7
+vr context --dir "$D" --issues 7
 echo EWMARK > "$D/ew-block.md"; echo SPECMARK > "$D/spec-block.md"; echo DIFFMARK > "$D/diff.patch"
 vr codex-prompt --dir "$D"; assert_exit "codex-prompt" 0 "$RC"
 vr codex-seat --dir "$D" --codex-call "$W/bin/codex-call"; SEAT="$OUT"
@@ -148,6 +175,11 @@ seat "polled: DONE with text" "completed" "POLL_SAYS=DONE $W/done" -- --poll i -
 seat "polled: DONE, and the file is not there" "not completed | empty output" "POLL_SAYS=DONE $W/none" -- --poll i
 seat "polled: TIMEOUT" "not completed | timed out" "POLL_SAYS=TIMEOUT" -- --poll i
 seat "polled: FAILED" "not completed | failed" "POLL_SAYS=FAILED auth" CODEX_RC=1 -- --poll i
+echo "I cannot review this." > "$W/done"; seat "polled: DONE, an answer that is no review" "completed" "POLL_SAYS=DONE $W/done" -- --poll i
+echo '[]' > "$D/findings.json"; vr sources --dir "$D"; assert_grep "… and the engine's empty array does not stand for it" "no FINDING line from codex" "$OUT"
+echo "FINDING HIGH: it loops" > "$W/done"; seat "polled: DONE, a review" "completed" "POLL_SAYS=DONE $W/done" -- --poll i
+echo '[{"lens":"codex","severity":"LOW","title":"it loops"}]' > "$D/findings.json"; vr sources --dir "$D"
+assert_grep "… its own severity counts, not the one the engine's agent wrote" '"id": "codex-1", "severity": "HIGH"' "$(printf '%s' "$OUT" | tr -d '\n' | tr -s ' ')"; rm "$D/findings.json"
 vr codex-seat --dir "$D" --codex-call "$W/none"; "$SEAT" p 2>/dev/null; assert_eq "no codex-call" "not completed | did not start" "$(state)"
 vr seat --dir "$D" --skipped cloud; assert_eq "not run: a cloud session" "not run | cloud session" "$(state)"
 echo "NO FINDINGS" > "$D/codex.md"; vr seat --dir "$D" --exit-code 0 --output "$D/codex.md"; assert_eq "a seat that ran another way" "completed" "$(state)"
@@ -178,7 +210,7 @@ R1='| 1 | MEDIUM | null \| undefined | agents:logic | In-scope fix |'; R2='| 2 |
 report "$FAILV" "$R1" "$R2"; check; assert_exit "a report that reads: posted" 0 "$RC"; assert_grep "… and the gate's answer is printed" '"not_clean"' "$OUT"
 assert_eq "the line the program wrote" "Round check: cross-model completed; severity 2 / 2 covered" "$(says)"
 check; assert_eq "run again: still one such line" 1 "$(grep -c '^Round check:' "$D/master.md")"
-refused() { check; assert_exit "$1: refused" 1 "$RC"; assert_grep "… and the reason names it" "$2" "$ERR"; }
+refused() { check; assert_exit "$1: refused" 1 "$RC"; assert_grep "… and the reason names it" "$2" "$ERR"; assert_eq "… and the report has no Round check line" "" "$(says)"; }
 report "$FAILV" '| 1 | MEDIUM | `a | b` | agents:logic | In-scope fix |' "$R2"; refused "a bare | in a code span" 'has 6 cells'
 report "$FAILV" '| 1 | MEDIUM | `x || exit 1` | agents:logic | In-scope fix |' "$R2"; refused "a || in a code span" 'row 1 (line 16) has 7 cells'
 report "$FAILV" "$R1" '| 2 | HIGH | loop | codex | Must fix |'; refused "a fifth Action" "Action 'Must fix'"
@@ -187,9 +219,20 @@ report '**FAIL** — 1 blocking, 2 in-scope fix, 0 follow-up' "$R1" "$R2"; refus
 report "$FAILV"$'\n\n**FAIL** — again' "$R1" "$R2"; refused "two verdict lines" "2 verdict lines"
 report '**FAIL** — 0 blocking, 2 in-scope fix, 0 follow-up' "$R1" '| 2 | LOW | loop | codex | In-scope fix |'; refused "a severity below the reviewer's" "codex-1 is HIGH but row 2 says LOW"
 report '**FAIL** — 0 blocking, 1 in-scope fix, 0 follow-up' "$R1"; refused "a finding in no row" "codex-1 (HIGH: the loop never ends) is in no row"
+edit() { sed "$1" "$D/master.md" > "$W/m"; cat "$W/m" > "$D/master.md"; }
+report "$FAILV" "$R1" "$R2"; check; edit 's/| HIGH | loop/| LOW | loop/'; refused "a checked report changed for the worse" "row 2 says LOW"
+report "$FAILV" '| 1 | MEDIUM | `a | Blocking` | agents:logic | In-scope fix |' "$R2"
+edit 's/^| # | Severity | Finding | Source | Action |$/| **#** | `Severity` | Finding | Source | **Action** |/'; refused "a formatted header does not hide the table" "has 6 cells"
+report '**FAIL** — 0 blocking, 1 in-scope fix, 0 follow-up' "$R1"
+printf '\n### More\n\n    | # | Severity | Finding | Source | Action |\n    |---|---|---|---|---|\n    | 2 | HIGH | loop | codex | Blocking |\n' >> "$D/master.md"
+refused "a row GitHub shows as code is no row" "codex-1 (HIGH: the loop never ends) is in no row"
+report "$FAILV" "$R1" "$R2"
+printf '\n<table><thead><tr><th>#</th><th>Severity</th><th>Action</th></tr></thead><tbody><tr><td>3</td><td>LOW</td><td>Follow-up</td></tr></tbody></table>\n' >> "$D/master.md"
+refused "a table only GitHub shows" "GitHub draws 3 findings row(s) and the markdown has 2"
 MAP=""; report "$FAILV" "$R1" "$R2"; refused "no row map" "say with --rows"; MAP="$D/rows.json"
 report "$FAILV" "$R1" "$R2"; export GH_DOWN=1; check; unset GH_DOWN
 assert_exit "GitHub does not render it: exit 3, not a pass" 3 "$RC"
+assert_grep "… and the severities count as not compared" "severity not checked (GitHub did not render the report)" "$(says)"
 report "$FAILV" "$R1" "$R2"; printf '\n```\n| # | Severity | Action |\n|---|---|---|\n| a | b | c | d |\n```\n' >> "$D/master.md"; check; assert_exit "a table quoted in a code block is not read" 0 "$RC"
 
 # spec-example: idd-verify / what the Round check line says
@@ -229,6 +272,8 @@ vr engine-remove --path "$OUT"; vr engine-copy --from "$E" --session "$R" --cwd 
 vr engine-remove --path "$OUT"; vr engine-remove --path "$F"; assert_file_absent "engine-remove: gone" "$F"; assert_true "… with its folder" "[ ! -d '$R/.claude/.idd/verify-engine' ]"
 vr engine-remove --path "$E"; assert_exit "engine-remove refuses another file" 1 "$RC"; assert_file_exists "… and leaves it" "$E"
 printf '!.claude/.idd/verify-engine/\n!*.js\n' > "$R/.gitignore"; vr engine-copy --from "$E" --session "$R"; assert_exit "git would show it: exit 3, the manual fan-out" 3 "$RC"
+printf '!.claude/.idd/verify-engine/\n*.js\n!ensemble-workflow-*.js\n' > "$R/.gitignore"; vr engine-copy --from "$E" --session "$R"
+assert_exit "git would show a file of the copy's own name only: exit 3" 3 "$RC"
 vr engine-copy --from "$W/no.js" --session "$R"; assert_exit "no engine: exit 2" 2 "$RC"
 
 print_summary "verify-round"

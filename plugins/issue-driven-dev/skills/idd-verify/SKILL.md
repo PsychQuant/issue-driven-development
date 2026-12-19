@@ -756,7 +756,7 @@ PAI_ENGINE="${PAI_DIR}workflows/ensemble-workflow.js"
 TaskCreate(name="resolve_input_source", description="Step 0.5: 解析 --pr / --commits / --branch / --since flag；都沒帶就跑 auto-detect（count Refs #N commits since origin/<default>，再 gh pr list 找 open PR），有歧義時 AskUserQuestion 確認")
 TaskCreate(name="gate_pr_correspondence", description="Step 0.7: PR mode 下強制檢查 issue↔PR 對應 — gh pr view --json body 抓 Refs #N，跟 user 指定的 issue 比對；PR 沒任何 Refs 或 user issue 不在 set 內 → abort 並告訴使用者怎麼修")
 TaskCreate(name="scan_pr_body_and_commits_trailers", description="Step 0.8: PR mode 下兩 source 偵測 auto-close trap — (1) gh pr view --json closingIssuesReferences 查 PR body 是否 linked-to-auto-close（GitHub 權威解析、所有 trailer 形式），(2) gh pr view --json commits 對每個 commit messageBody 跑 trap regex（補上 GitHub 不預計算的 commit-body channel — squash 後字串 land 在 main 觸發 auto-close）。任一非空則 warn — bypass /idd-close gate。Warn-only，不 abort")
-TaskCreate(name="resolve_scratch_dir", description="Step 0.4 (#288, #743): VERIFY_DIR=$(python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py\" new --issue \"$NUMBER\") — 一次解析、之後所有 diff / prompt / findings / codex 檔全部掛在它底下。**必須在任何寫檔或 spawn 之前**；沒有 issue 時不帶 --issue。放在使用者的 cache 目錄而不是系統暫存目錄：一輪可能跨好幾天，暫存目錄會被系統清掉。固定名稱不可用：同一個 issue 號在不同 repo 的兩個 session 會共用檔名，前一輪的殘檔會被當成這一輪的 findings 讀進來")
+TaskCreate(name="resolve_scratch_dir", description="Step 0.4 (#288, #743): VERIFY_DIR=$(python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py\" new --issue \"$NUMBER\" --cwd \"${CWD:-$PWD}\") — 一次解析、之後所有 diff / prompt / findings / codex 檔全部掛在它底下。**必須在任何寫檔或 spawn 之前**；沒有 issue 時不帶 --issue。放在使用者的 cache 目錄而不是系統暫存目錄：一輪可能跨好幾天，暫存目錄會被系統清掉。固定名稱不可用：同一個 issue 號在不同 repo 的兩個 session 會共用檔名，前一輪的殘檔會被當成這一輪的 findings 讀進來")
 TaskCreate(name="get_diff_and_issue", description="依 input source 取 diff（gh pr diff / git diff HEAD~N / git diff origin/<default>...<branch>） + gh issue view,存 diff 到 $VERIFY_DIR/diff.patch 供 agents 讀取,並記 FROZEN_SHA=$(git rev-parse HEAD)（PR mode 記 PR head oid — #228 freshness 錨點）；PR mode 額外做 gh pr checkout 並記住原 branch")
 TaskCreate(name="check_attachments", description="確認 .claude/.idd/attachments/issue-NNN/ 存在,把 attachment 路徑塞進 reviewer agent prompt 作為 source-of-truth context。manifest 缺漏 → 警告繼續(reviewer 仍跑,但 verification 完整度受限)。依 rules/process-attachments.md。")
 TaskCreate(name="collect_external_writes", description="#315: 用 REST --paginate 抓每個 refd issue 的**全部** comment **以及 issue body**(`Linked-Context Siblings Filed` 是 PATCH 進 body 的,只掃 comment 會讓那一類永遠回報 UNKNOWN),掃 $EW_SECTIONS 列出的 audit-trail heading(它們散在不同 comment 裡),組成 $EW_BLOCK。**不要**用 gh issue view --json comments —— 那是只回最舊 100 則的 connection,而要找的紀錄通常較新。$EW_BLOCK 兩個 backend 共用(Tier 1 併進 CONTEXT_BLOCK、manual fan-out 進每個 prompt + codex-prompt.md)。**沒有紀錄時報 UNKNOWN,不報「沒有外部寫入」** —— 漏跑的 sweep 與跑了沒找到的 sweep 痕跡一樣")
@@ -1031,13 +1031,13 @@ git diff --stat $SINCE_REF                              # explicit --since
 # branch mode
 git diff --stat origin/$DEFAULT_BRANCH...$BRANCH
 
-# 取 issue（每個 ref'd issue 都要抓）
-for I in $REFD_ISSUES; do
+# 取 issue（每個 ref'd issue 都要抓；$(…) 是為了 zsh：它不切開沒加引號的變數）
+for I in $(printf '%s' "$REFD_ISSUES"); do
   gh issue view $I --repo $GITHUB_REPO --json title,body > "$VERIFY_DIR/issue_$I.json"
 done
 
-# reviewer 讀的需求（#561、#349）：每個 ref'd issue 一個 --issue；`## Current Status` 那一段留在外面
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" context --dir "$VERIFY_DIR" --issue 98 --issue 105
+# reviewer 讀的需求（#561、#349）：`## Current Status` 那一段留在外面；沒有 issue 的審查傳空字串
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" context --dir "$VERIFY_DIR" --issues "$REFD_ISSUES"
 ```
 
 ### Step 1.5: 檢查 Attachment(下游,給 reviewer agents 用)
@@ -1082,7 +1082,7 @@ Exit code:
 > `$VERIFY_DIR` is resolved ONCE in Step 0 (`resolve_scratch_dir`) and every path in this skill hangs off it:
 >
 > ```bash
-> VERIFY_DIR=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" new --issue "$NUMBER")
+> VERIFY_DIR=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" new --issue "$NUMBER" --cwd "${CWD:-$PWD}")
 > ```
 >
 > Each call makes a new directory (`mkdtemp`) below `~/.cache/idd/verify/`, which the system does not clean: a round
@@ -1108,10 +1108,10 @@ Exit code:
 **收報告（coordinator）**：reviewer 的完成通知到了就存檔，內容原樣，不摘要、不重打。把回傳的文字用 Write 存進 `$VERIFY_DIR/returned.txt` 再 `--file`；有那個 agent 的輸出檔時用 `--transcript <輸出檔>` 直接取最後一則文字（印錯誤就改用前一種）：
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" save --dir "$VERIFY_DIR" --role requirements --file "$VERIFY_DIR/returned.txt"
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" save --dir "$VERIFY_DIR" --role '<role>' --file "$VERIFY_DIR/returned.txt"
 ```
 
-`--role` 是 `requirements`、`logic`、`security`、`regression`、`devils-advocate` 之一。同一個 reviewer 之後又送來更正時，再跑一次並加 `--append`：兩則都留著，同標題的 finding 以後到的為準。
+`<role>` 換成這份報告的作者：`requirements`、`logic`、`security`、`regression`、`devils-advocate` 之一。同一個 reviewer 之後又送來更正時，再跑一次並加 `--append`：兩則都留著，同標題的 finding 以後到的為準。
 
 ```
 Agent({
@@ -1392,7 +1392,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" sources --dir "$VERIFY_D
 #### PR mode（v2.37.0+）
 
 ```bash
-# 沒過就不貼（#489、#643）：印出的每一條改好 master.md 再跑；結束碼 3 是 GitHub 沒有渲染，其他檢查都過了，可以貼
+# 沒過就不貼（#489、#643）：印出的每一條改好 master.md 再跑；結束碼 3 是 GitHub 沒有渲染：可以貼，但嚴重度沒核對，不會自動合併
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" check --dir "$VERIFY_DIR" --report "$VERIFY_DIR/master.md" --repo "$GITHUB_REPO" --rows "$VERIFY_DIR/rows.json" --expect-sha "$FROZEN_SHA" --expect-base "$BASE_SHA" || [ $? -eq 3 ] || exit 1
 # 1. Post master to PR, capture URL（#483：PR 的留言也經 gh-egress.sh，PR 號當 issue 號；後面不接管線，失敗就停）
 MASTER_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $PR --repo $GITHUB_REPO --body-file "$VERIFY_DIR/master.md" --scrub-attested "$SCRUB_LEVEL") \
@@ -1426,7 +1426,7 @@ This issue's findings: see "#__ISSUE__" section in the linked report.
 # （#226）egress 經 gh-egress.sh 派送：$SCRUB_LEVEL 依 rules/privacy-scrubbing.md 解析
 # （third-party=enforce / own-public=warn / private=light），派送前先跑 LLM 隱私自審；
 # 有 @mention 時另帶 --mention-attested（rules/tagging-collaborators.md 5-step 後）。
-# 沒過就不貼（#489、#643）：印出的每一條改好 master.md 再跑；結束碼 3 是 GitHub 沒有渲染，其他檢查都過了，可以貼
+# 沒過就不貼（#489、#643）：印出的每一條改好 master.md 再跑；結束碼 3 是 GitHub 沒有渲染：可以貼，但嚴重度沒核對，不會自動合併
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" check --dir "$VERIFY_DIR" --report "$VERIFY_DIR/master.md" --repo "$GITHUB_REPO" --rows "$VERIFY_DIR/rows.json" --expect-sha "$FROZEN_SHA" --expect-base "$BASE_SHA" || [ $? -eq 3 ] || exit 1
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $NUMBER --repo $GITHUB_REPO --body-file "$VERIFY_DIR/master.md" --scrub-attested "$SCRUB_LEVEL"
 ```
@@ -1442,7 +1442,7 @@ Cluster（≥2 issue 共用一份 verify report）：
 # All three files live in $VERIFY_DIR (Step 0). These are EGRESS bodies — the
 # text that gets posted to someone's issue — so a stale or half-written file at
 # a shared fixed path does not fail loudly, it publishes the wrong comment.
-# 沒過就不貼（#489、#643）：印出的每一條改好 master.md 再跑；結束碼 3 是 GitHub 沒有渲染，其他檢查都過了，可以貼
+# 沒過就不貼（#489、#643）：印出的每一條改好 master.md 再跑；結束碼 3 是 GitHub 沒有渲染：可以貼，但嚴重度沒核對，不會自動合併
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" check --dir "$VERIFY_DIR" --report "$VERIFY_DIR/master.md" --repo "$GITHUB_REPO" --rows "$VERIFY_DIR/rows.json" --expect-sha "$FROZEN_SHA" --expect-base "$BASE_SHA" || [ $? -eq 3 ] || exit 1
 # 1. Post master, capture URL
 MASTER_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $HUB_ISSUE --repo $REPO --body-file "$VERIFY_DIR/master.md" --scrub-attested "$SCRUB_LEVEL" 2>&1 | tail -1)

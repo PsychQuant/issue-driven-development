@@ -3,12 +3,12 @@
 
 The round's files live in one directory. Every value arrives as an argument: a Bash call of the agent is a fresh shell.
 
-  new [--issue N]                    make the round's directory, print its path (#743)
+  new [--issue N] [--cwd C]          make the round's directory, outside the checkout C, print its path (#743)
   remove --dir D                     delete it, after the report and the ledger are posted (#378)
   engine-copy --from F --session S [--cwd C]
                                      a copy of the workflow engine that the Workflow tool accepts (#472); exit 3: none
   engine-remove --path P             delete that copy
-  context --dir D [--issue N]...     context.md: the requirements of each issue, without its workflow status (#561)
+  context --dir D [--issues "N M"]   context.md: the requirements of each issue, without its workflow status (#561)
   save --dir D --role R (--file F | --transcript F) [--append]
                                      a reviewer's returned text as findings_<R>.md (#504)
   codex-prompt --dir D               codex-prompt.md: everything the cross-model seat needs, in one file (#349)
@@ -22,7 +22,7 @@ The round's files live in one directory. Every value arrives as an argument: a B
 
 Exit codes: 0 done (check: the report can be posted) · 1 refused (check: do not post; the reasons are printed) ·
 2 an input is missing or unreadable · 3 not available (engine-copy: use the manual fan-out; check: GitHub did not
-render the report, everything else passed) · 4 the round's directory is gone · 64 usage.
+render the report, so its severities were not compared) · 4 the round's directory is gone · 64 usage.
 
 The formats and the rules are in references/verify-round.md.
 """
@@ -91,8 +91,28 @@ def write(path, text):
 def roots():
     """Where `new` makes a round: the user's cache, which the system does not clean, or the temporary folder when the
     cache cannot be written."""
-    cache = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
-    return [os.path.join(cache, "idd", "verify"), tempfile.gettempdir()]
+    caches = [c for c in (os.environ.get("XDG_CACHE_HOME"), os.path.join(os.path.expanduser("~"), ".cache")) if c]
+    return [os.path.join(c, "idd", "verify") for c in caches] + [tempfile.gettempdir()]
+
+
+def common_dir(cwd):
+    found = git(cwd, "rev-parse", "--git-common-dir").stdout.strip()
+    return os.path.realpath(os.path.join(cwd, found))
+
+
+def in_checkout(path, cwd):
+    """Whether `path` (which may not exist yet) is in the repository under review: below its top level, or in another
+    working tree of it. `git add` would pick the round's files up there."""
+    real = os.path.realpath(path)
+    top = git(cwd, "rev-parse", "--show-toplevel")
+    if top.returncode != 0:
+        return False
+    top = os.path.realpath(top.stdout.strip())
+    if real == top or real.startswith(top.rstrip(os.sep) + os.sep):
+        return True
+    while not os.path.isdir(real):
+        real = os.path.dirname(real)
+    return git(real, "rev-parse", "--is-inside-work-tree").stdout.strip() == "true" and common_dir(real) == common_dir(cwd)
 
 
 def own_round(path):
@@ -117,6 +137,9 @@ def cmd_new(a):
         raise Fail(64, "--issue takes a number")
     made = None
     for root in roots():
+        if in_checkout(root, a.cwd or os.getcwd()):
+            print("verify-round: a place for this round is inside the checkout under review; not used", file=sys.stderr)
+            continue
         try:
             os.makedirs(root, mode=0o700, exist_ok=True)
             made = tempfile.mkdtemp(prefix=f"idd-verify-{a.issue or 'none'}-", dir=root)
@@ -124,7 +147,7 @@ def cmd_new(a):
         except OSError:
             continue
     if made is None:
-        raise Fail(2, "no directory could be made for this round")
+        raise Fail(2, "no directory could be made for this round outside the checkout under review")
     write(os.path.join(made, MARK), "made by verify-round.py new\n")
     for name in os.listdir(root):
         old = os.path.join(root, name)
@@ -167,6 +190,7 @@ def cmd_engine_copy(a):
     if home != session and not home.startswith(session + os.sep):
         home = session   # the Workflow tool loads only from the session's working directory
     folder = os.path.join(home, ENGINE_DIR)
+    path = os.path.join(folder, f"ensemble-workflow-{secrets.token_hex(6)}.js")
     try:
         os.makedirs(folder, exist_ok=True)
         if os.path.realpath(folder) != folder:
@@ -174,17 +198,14 @@ def cmd_engine_copy(a):
         inside = git(home, "rev-parse", "--show-toplevel")
         if inside.returncode == 0:
             top = os.path.realpath(inside.stdout.strip())
-            common = git(home, "rev-parse", "--git-common-dir").stdout.strip()
-            common = common if os.path.isabs(common) else os.path.join(home, common)
-            probe = os.path.relpath(os.path.join(folder, "probe.js"), top)
+            probe = os.path.relpath(path, top)   # the name that will be written: a rule can un-ignore it alone
             if git(top, "check-ignore", "-q", "--", probe).returncode != 0:
                 subprocess.run(["bash", os.path.join(HERE, "git-ignore-block.sh"), "--target",
-                                os.path.join(os.path.realpath(common), "info", "exclude"), "--marker",
+                                os.path.join(common_dir(home), "info", "exclude"), "--marker",
                                 "IDD verify engine copy", "--direction", "exclude", "--", "**/" + ENGINE_DIR + "/"],
                                stdout=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
             if git(top, "check-ignore", "-q", "--", probe).returncode != 0:
                 raise Fail(3, "git does not ignore the engine copy's folder; use the manual fan-out")
-        path = os.path.join(folder, f"ensemble-workflow-{secrets.token_hex(6)}.js")
         write(path, source)
     except OSError as exc:
         raise Fail(3, f"the engine could not be copied ({exc.__class__.__name__}); use the manual fan-out")
@@ -240,9 +261,9 @@ def requirements_part(body):
 def cmd_context(a):
     d = round_dir(a.dir)
     parts = []
-    for n in a.issue or []:
+    for n in a.issues.split():   # one argument: zsh does not split an unquoted variable
         if not re.fullmatch(r"[0-9]+", n):
-            raise Fail(64, "--issue takes a number")
+            raise Fail(64, "--issues takes numbers")
         try:
             got = json.loads(read(os.path.join(d, f"issue_{n}.json"), f"issue #{n}"))
             title, body = got["title"], got.get("body") or ""
@@ -287,7 +308,9 @@ def cmd_save(a):
 def cmd_codex_prompt(a):
     d = round_dir(a.dir)
     diff = read(os.path.join(d, "diff.patch"), "the diff")
-    out = ["Everything you need is in this message. You have no file or command tool: do not answer that a file must be read."]
+    out = ["Everything you need is in this message. You have no file or command tool: do not answer that a file must be read.\n"
+           "End your answer with one line per finding, exactly `FINDING <CRITICAL|HIGH|MEDIUM|LOW|INFO>: <one-line title>`, or "
+           "with the single line `NO FINDINGS` when you reviewed the diff and found none."]
     for label, name, title, missing in (
             ("ISSUE", "context.md", "THE REQUIREMENTS", "the requirements"),
             ("EXTERNAL", "ew-block.md", "WRITES OUTSIDE THE DIFF", "the external-writes record"),
@@ -356,8 +379,7 @@ def seat_run(d, program, args):
         record(d, "not completed", f"exit {ran.returncode}" if ran.returncode else "still running")
     elif "--poll" in args:
         if said.startswith("DONE "):
-            ok = has_text(said[5:])
-            record(d, "completed" if ok else "not completed", "" if ok else "empty output")
+            finish(d, 0, said[5:])
         elif said == "TIMEOUT":
             record(d, "not completed", "timed out")
         elif ran.returncode or not said.startswith("RUNNING"):
@@ -377,6 +399,9 @@ def finish(d, code, out):
     elif not has_text(out):
         record(d, "not completed", "empty output")
     else:
+        own = os.path.join(d, "codex.md")   # the answer itself, whatever the agent that drives codex-call makes of it
+        if os.path.realpath(out) != os.path.realpath(own):
+            write(own, read(out, "the answer"))
         record(d, "completed", "")
 
 
@@ -408,27 +433,25 @@ def report_findings(text):
 
 
 def sources(d):
-    """([{id, severity, title}], reason the findings cannot be compared or "")."""
+    """([{id, severity, title}], reason the findings cannot be compared or ""). The engine's array, or every reviewer's
+    report; and, when the cross-model seat completed, its own answer, on both backends: an answer without a FINDING or
+    NO FINDINGS line is no review, whatever the array says about it."""
+    rows, bad, answered = [], [], seat_state(d)[0] == "completed"
     path = os.path.join(d, "findings.json")
-    if os.path.exists(path):   # the workflow engine's array
+    names = [] if os.path.exists(path) else [(r, f"findings_{r}.md") for r in ROLES]
+    if not names:
         try:
-            got = json.loads(read(path, "findings.json"))
-            got = got["findings"] if isinstance(got, dict) else got
-            rows, seen = [], {}
-            for f in got:
+            got, seen = json.loads(read(path, "findings.json")), {}
+            for f in got["findings"] if isinstance(got, dict) else got:
                 lens, sev = str(f["lens"]), str(f["severity"]).upper()
                 if sev not in RANK:
                     return [], "findings.json has an unknown severity"
                 seen[lens] = seen.get(lens, 0) + 1
-                rows.append({"id": f"{lens}-{seen[lens]}", "severity": sev, "title": str(f.get("title", ""))})
-            return rows, ""
+                if lens != "codex" or not answered:   # its own answer is read below
+                    rows.append({"id": f"{lens}-{seen[lens]}", "severity": sev, "title": str(f.get("title", ""))})
         except (Fail, ValueError, KeyError, TypeError):
             return [], "findings.json is not the engine's array"
-    rows, bad = [], []
-    names = [(r, f"findings_{r}.md") for r in ROLES]
-    if seat_state(d)[0] == "completed":
-        names.append(("codex", "codex.md"))
-    for role, name in names:
+    for role, name in names + ([("codex", "codex.md")] if answered else []):
         try:
             got = report_findings(read(os.path.join(d, name), name))
         except Fail:
@@ -458,9 +481,15 @@ def cells(line):
     return [p.strip() for p in parts]
 
 
+def plain(cell):
+    """A cell without its inline formatting, as a reader sees a one-word cell."""
+    return re.sub(r"<[^>]*>|[*_`~\\]", "", cell).strip()
+
+
 def finding_rows(text):
-    """([(row number, severity, action)], problems) of every findings table. This only refuses: what it does not
-    recognise as a table is left to GitHub's rendering, which verify-gate.py reads."""
+    """([row number], problems) of every findings table in the markdown. It looks for what the rendering hides (cells
+    GitHub drops) and only refuses; which rows there are is read from the rendering (rendered_rows), and a table seen on
+    one side only refuses the report."""
     rows, problems, lines, i, fence = [], [], text.splitlines(), 0, None
     while i < len(lines):
         mark = re.match(r"^ {0,3}(`{3,}|~{3,})", lines[i])
@@ -472,7 +501,8 @@ def finding_rows(text):
                 fence = None
             i += 1
             continue
-        head = cells(lines[i]) if fence is None and "|" in lines[i] else []
+        code = re.match(r"^(?: {4}| {0,3}\t)", lines[i])   # four columns in: GitHub shows code, not a table
+        head = [plain(c) for c in cells(lines[i])] if fence is None and not code and "|" in lines[i] else []
         if not (head and head[-1] == "Action" and i + 1 < len(lines) and re.fullmatch(r"[ |:-]*-[ |:-]*", lines[i + 1])):
             i += 1
             continue
@@ -485,15 +515,29 @@ def finding_rows(text):
                 problems.append(f"{name} has {len(got)} cells and the header has {len(head)}: write a vertical bar inside a "
                                 "cell as \\|, also in a code span")
             else:
-                if got[-1].strip("*` ") not in CLASSES:
+                if plain(got[-1]) not in CLASSES:
                     problems.append(f"{name} has Action '{got[-1]}': write exactly one of {', '.join(CLASSES)}")
-                level = got[sev].strip("*` ").upper() if sev is not None else ""
-                if level not in RANK:
+                if sev is None or plain(got[sev]).upper() not in RANK:
                     problems.append(f"{name} has Severity '{got[sev] if sev is not None else ''}': write one level and "
                                     "nothing else; a remark goes into the Finding cell")
-                rows.append((got[0].strip("*` #"), level, got[-1]))
+            rows.append(plain(got[0]).strip("# ") if got else "")
             i += 1
     return rows, problems
+
+
+def rendered_rows(html):
+    """[(row number, severity, action)] of the findings tables GitHub drew, read as verify-gate.py reads them."""
+    sys.path.insert(0, os.path.join(HERE, "lib"))
+    import rendered
+    rows = []
+    for table in rendered.tables([rendered.parse(html)]):
+        got = rendered.table_rows(table)
+        head = got[0][1] if got and got[0][0] else []
+        if not head or head[-1] != "Action":
+            continue
+        sev = head.index("Severity") if "Severity" in head else None
+        rows += [(c[0].strip("# "), c[sev].upper() if sev is not None else "", c[-1]) for _, c in got[1:] if len(c) == len(head)]
+    return rows
 
 
 def severity_check(d, rows, rows_file):
@@ -527,9 +571,13 @@ def severity_check(d, rows, rows_file):
     return f"severity {len(need)} / {len(need)} covered", problems
 
 
+def without_round_check(text):
+    return "\n".join(l for l in text.split("\n") if not l.startswith("Round check:"))
+
+
 def with_round_check(text, line):
     """The report with exactly one `Round check:` line, right after the reviewers line."""
-    kept = [l for l in text.split("\n") if not l.startswith("Round check:")]
+    kept = without_round_check(text).split("\n")
     at = [k for k, l in enumerate(kept) if re.match(r"^\d+\s*/\s*\d+\s+reviewers?\s+completed\b", l)]
     if len(at) != 1:
         return None
@@ -548,22 +596,42 @@ def render(report, repo):
 
 def cmd_check(a):
     d = round_dir(a.dir)
-    text = read(a.report, "the report")
-    rows, problems = finding_rows(text)
-    severity, more = severity_check(d, rows, a.rows)
-    problems += more
-    if severity:
-        state, detail = seat_state(d)
-        stamped = with_round_check(text, f"Round check: cross-model {state}{f' ({detail})' if detail else ''}; {severity}")
-        if stamped is None:
-            problems.append("the report needs exactly one line 'X / Y reviewers completed'")
-        else:
-            write(a.report, stamped)
+    text = without_round_check(read(a.report, "the report"))
+    write(a.report, text)   # an earlier line spoke of an earlier text; a report that fails here has none
+    try:
+        check_report(a, d, text)
+    except Fail as exc:
+        if exc.code != 3:
+            write(a.report, text)
+        raise
+
+
+def refuse(problems):
     if problems:
         raise Fail(1, "the report is not ready to post:\n" + "\n".join(f"- {p}" for p in problems))
+
+
+def check_report(a, d, text):
+    numbers, problems = finding_rows(text)
+    refuse(problems)
     html = render(a.report, a.repo)
     if html is None:
-        raise Fail(3, "GitHub did not render the report, so verify-gate.py has not read it; the other checks passed")
+        severity = "severity not checked (GitHub did not render the report)"
+    else:
+        rows = rendered_rows(html)
+        if [r[0] for r in rows] != numbers:
+            refuse([f"GitHub draws {len(rows)} findings row(s) and the markdown has {len(numbers)}: write every findings "
+                    "table as a plain markdown table, not indented, not in HTML or a quote"])
+        severity, problems = severity_check(d, rows, a.rows)
+        refuse(problems)
+    state, detail = seat_state(d)
+    stamped = with_round_check(text, f"Round check: cross-model {state}{f' ({detail})' if detail else ''}; {severity}")
+    if stamped is None:
+        refuse(["the report needs exactly one line 'X / Y reviewers completed'"])
+    write(a.report, stamped)
+    html = html and render(a.report, a.repo)   # with the line in it: this is what is posted
+    if html is None:
+        raise Fail(3, "GitHub did not render the report, so verify-gate.py has not read it")
     with tempfile.NamedTemporaryFile("w", suffix=".html", encoding="utf-8") as fh:
         fh.write(html)
         fh.flush()
@@ -577,7 +645,7 @@ def cmd_check(a):
             reason = json.loads(ran.stdout)["reason"]
         except (ValueError, KeyError, TypeError):
             reason = f"verify-gate.py ended with {ran.returncode}: {ran.stderr.strip()[:200]}"
-        raise Fail(1, f"the report is not ready to post:\n- verify-gate.py cannot read it: {reason}")
+        refuse([f"verify-gate.py cannot read it: {reason}"])
 
 
 def main(argv):
@@ -594,11 +662,11 @@ def main(argv):
         for flag, kw in flags.items():
             s.add_argument("--" + flag.replace("_", "-"), **kw)
     req = {"required": True}
-    add("new", issue={})
+    add("new", issue={}, cwd={})
     add("remove", dir=req)
     add("engine-copy", **{"from": req, "session": req, "cwd": {}})
     add("engine-remove", path=req)
-    add("context", dir=req, issue={"action": "append"})
+    add("context", dir=req, issues={"default": ""})
     add("save", dir=req, role={"required": True, "choices": ROLES}, file={}, transcript={}, append={"action": "store_true"})
     add("codex-prompt", dir=req)
     add("codex-seat", dir=req, codex_call=req)

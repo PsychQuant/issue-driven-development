@@ -2,9 +2,9 @@
 
 ### Requirement: A report does not lower a reviewer's severity
 
-`scripts/verify-round.py check` SHALL compare the report with what the reviewers returned: the engine's findings array in `findings.json` when the round has one, otherwise the `FINDING <SEVERITY>: <title>` lines of every reviewer's saved report and of a completed cross-model answer. Each finding of MEDIUM or above (CRITICAL, P0, HIGH, P1, MEDIUM, P2) SHALL be assigned by the coordinator's row map to a row of the report, and the check SHALL refuse the report when a finding has no row or its row has a lower severity. A finding judged not to stand keeps its severity and gets the Action `Rejected`. When the findings of any source cannot be read, the check SHALL NOT refuse the report for that: it SHALL write `severity not checked` and the source into the line below.
+`scripts/verify-round.py check` SHALL compare the report with what the reviewers returned: the engine's findings array in `findings.json` when the round has one, otherwise the `FINDING <SEVERITY>: <title>` lines of every reviewer's saved report. On both backends a completed cross-model seat is read from its own answer, in place of what the engine reports for it: an answer with neither a `FINDING` nor a `NO FINDINGS` line counts as findings that cannot be read. Each finding of MEDIUM or above (CRITICAL, P0, HIGH, P1, MEDIUM, P2) SHALL be assigned by the coordinator's row map to a row of the report, and the check SHALL refuse the report when a finding has no row or its row has a lower severity. A finding judged not to stand keeps its severity and gets the Action `Rejected`. When the findings of any source cannot be read, the check SHALL NOT refuse the report for that: it SHALL write `severity not checked` and the source into the line below.
 
-The check SHALL write exactly one line `Round check: cross-model <state>; severity <N / N covered, or not checked with the reason>` right after the reviewers line, replacing an earlier one.
+The check SHALL write exactly one line `Round check: cross-model <state>; severity <N / N covered, or not checked with the reason>` right after the reviewers line. It SHALL remove an earlier such line before it checks anything, and a report it refuses SHALL have none.
 
 #### Scenario: A finding recorded one level lower
 
