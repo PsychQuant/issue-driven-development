@@ -21,7 +21,7 @@
 #       guarantees the step EXISTS; it does not pretend to guarantee the
 #       judgment was correct (that is the LLM's + the ENFORCE block-with-diff's
 #       job — see rules/privacy-scrubbing.md).
-#   (b) A tiny mechanical LAST-RESORT net catching ONLY 4 MECHANICAL items, as
+#   (b) A tiny mechanical LAST-RESORT net catching ONLY 5 MECHANICAL items, as
 #       belt-and-suspenders for an LLM miss:
 #         1. an absolute macOS home path `/Users/<name>`
 #         2. verbatim `~/.claude.json` content (a project-path string copied out
@@ -31,10 +31,13 @@
 #         3. an unattested raw @login mention token (#117)
 #         4. reply layer-3 tier floor (#272): `type=reply` + `points-from=user-pasted`
 #            token substrings at attested `light`
+#         5. an email address or a Message-ID header (#355), local sessions: refused at
+#            `enforce`, sent with a warning at `warn` and `light`; `--email-attested`
+#            names what the person confirmed
 #       Items 1-3 are LEVEL-INDEPENDENT zero-tolerance nets (fire even at LIGHT:
 #       absolute leaks / irreversible notifications). Item 4 is LEVEL-DEPENDENT
 #       (fires only at `light`) — a tier-floor attestation check, not a content
-#       leak: the same body dispatches at warn/enforce.
+#       leak: the same body dispatches at warn/enforce. Item 5 is LEVEL-DEPENDENT too.
 #
 # WHAT IT MUST NOT DO
 #   No semantic pattern matching. No maintained denylist. No name detection. The
@@ -81,10 +84,12 @@
 #   from "gh failure -> fix auth/network" on $? alone).
 #   0   dispatched (the failing gh call's own exit code flows through, all <10; 1 when gh was killed, or answered
 #       without a URL)
-#   10  privacy net hit (absolute /Users/<name> path / verbatim ~/.claude.json content)
+#   10  privacy net hit (absolute /Users/<name> path / verbatim ~/.claude.json content; at `enforce`, an email
+#       address or a Message-ID header that --email-attested does not name, #355)
 #   11  mention net hit (unattested @login token / entity-encoded @ form)
 #   12  unscannable body (unreadable file or unavailable/failed Markdown parser; body file that is a device, a
-#       FIFO or a directory, holds NUL bytes, or is not UTF-8)
+#       FIFO or a directory, holds NUL bytes, or is not UTF-8). The parser is unavailable only when no python3 of an
+#       absolute PATH entry loads it (#580): the message lists each interpreter tried and what it said
 #   13  attestation missing/invalid (--scrub-attested absent or bad level)
 #   14  usage error (bad/missing verb, malformed/split-token args, flag missing its value, more than
 #       one --body / --body-file outside `check`; REST transport: unsupported flag, missing title / issue, stray
@@ -155,6 +160,7 @@ BODY_SNAP=""
 ALLOW_EMPTY_BODY=""   # #275 escape hatch: explicit intent to dispatch an empty/short body
 BODY_SOURCES=0      # --body / --body-file values seen — at most one (#416 verify round 3)
 MENTION_ATTESTED=""   # comma-separated logins vetted via rules/tagging-collaborators.md 5-step (#117)
+EMAIL_ATTESTED=""     # comma-separated addresses or Message-IDs the person confirmed may be posted (#355)
 GH_ARGS=()          # forwarded to gh, byte-identical minus the attestation flag
 SCAN_PARTS=()       # all drafted prose (--body / --title / --body-file) — privacy nets
 BODY_PARTS=()       # body-channel prose only — mention net (GitHub never notifies on
@@ -169,7 +175,7 @@ while [ $# -gt 0 ]; do
   # own flags still refuse as split tokens (#203 item 6) through their case arms below.
   if [ -n "$next_is" ]; then
     case "$arg" in
-      --mention-attested|--mention-attested=*|--scrub-attested|--scrub-attested=*|--allow-empty-body|--shown|--shown=*) : ;;
+      --mention-attested|--mention-attested=*|--scrub-attested|--scrub-attested=*|--allow-empty-body|--shown|--shown=*|--email-attested|--email-attested=*) : ;;
       *)
         [ "$next_is" = bodyfile ] || GH_ARGS+=("$arg")
         case "$next_is" in
@@ -212,6 +218,15 @@ while [ $# -gt 0 ]; do
           ATTESTED="$2"; shift 2; continue ;;
         *)
           ATTESTED="${arg#--scrub-attested=}"; shift; continue ;;
+      esac ;;
+    --email-attested|--email-attested=*)   # #355: addresses the person confirmed may be posted; consumed here
+      if [ -n "$next_is" ]; then
+        echo "✗ gh-egress: malformed args — '--email-attested' found where a value for --body/--title/--body-file was expected." >&2
+        exit 14
+      fi
+      case "$arg" in
+        --email-attested) [ $# -ge 2 ] || { echo "✗ gh-egress: --email-attested needs a value." >&2; exit 14; }; EMAIL_ATTESTED="$2"; shift 2; continue ;;
+        *) EMAIL_ATTESTED="${arg#--email-attested=}"; shift; continue ;;
       esac ;;
     --shown|--shown=*)
       if [ -n "$next_is" ]; then
@@ -427,12 +442,55 @@ fi
 # belongs to a maintained parser. Never treat uncertain syntax as inert code.
 # Each body input is its own Markdown document: an opening fence or backtick
 # in one argument must not exempt a mention in a later body argument/file.
+# Which python3 scans (#580). The scan starts with the `python3` the shell finds, like every other step of this script.
+# Only when that scan fails AND that interpreter cannot load the pinned parser (`--probe`, asked with the same -I) does
+# the wrapper look further: the `python3` of each later absolute PATH entry, in PATH order, the first that loads the
+# parser. A project's .venv/bin left at the front of PATH is the usual reason for the first one to lack it. An
+# interpreter that loads the parser and whose scan fails is never replaced: that failure is the answer. When none loads
+# it the refusal lists every interpreter tried and what it said, and names no `python3` to install into: the bare
+# command would install into the first one on PATH. PATH entries that are not absolute are not searched.
+MPY="python3"; MPY_SEARCHED=0
+mention_scan() { printf '%s' "$1" | "$MPY" -I "$SCRIPT_DIR/lib/mention_scan_text.py"; }
+mention_scan_refused() { echo "✗ gh-egress: REFUSED — body could not be scanned for Markdown mentions." >&2; }
+find_parser_python() { # body → after its failed scan: 0 = $MPY is now another interpreter that loads the parser; else it refused
+  local IFS=: d c why first tried="" seen=":"
+  MPY_SEARCHED=1
+  first="$(command -v python3 2>/dev/null)"
+  for d in $PATH; do
+    case "$d" in /*) ;; *) continue ;; esac
+    c="$d/python3"
+    [ -f "$c" ] && [ -x "$c" ] || continue
+    case "$seen" in *":$c:"*) continue ;; esac
+    seen="$seen$c:"
+    if why="$("$c" -I "$SCRIPT_DIR/lib/mention_scan_text.py" --probe </dev/null 2>&1)"; then
+      [ "$c" != "$first" ] || break   # the one that just failed loads the parser: the scan itself failed
+      MPY="$c"; return 0
+    fi
+    why="$(printf '%s' "$why" | tail -n 1 | cut -c1-200)"
+    tried="$tried    $c — ${why:-it did not run}"$'\n'
+  done
+  if [ -z "$tried" ]; then
+    mention_scan "$1" >/dev/null   # again, for what it says: the first attempt ran silent
+    mention_scan_refused
+    echo "  The scan ran with ${first:-python3}, which loads the pinned parser: the failure is in the scan itself (above)." >&2
+  else
+    mention_scan_refused
+    echo "  No python3 on PATH loads the pinned Markdown parser. Tried, in PATH order:" >&2
+    printf '%s' "$tried" >&2
+    echo "  Install the parser into the interpreter the wrapper should use, then retry:" >&2
+    echo "    <one of the interpreters above> -m pip install -r \"$SCRIPT_DIR/requirements-egress.txt\"" >&2
+    echo "  An interpreter of a project's virtual environment is rarely the right one: the install changes that project." >&2
+  fi
+  return 1
+}
 MSCAN=""
 for p in "${BODY_PARTS[@]:-}"; do
-  if ! PART_SCAN="$(printf '%s' "$p" | python3 -I "$SCRIPT_DIR/lib/mention_scan_text.py")"; then
-    echo "✗ gh-egress: REFUSED — body could not be scanned for Markdown mentions." >&2
-    echo "  Install the supported parser, then retry: python3 -m pip install -r \"$SCRIPT_DIR/requirements-egress.txt\"" >&2
-    exit 12
+  # the first attempt is silent: when another interpreter then scans the body, there was nothing to report
+  if ! PART_SCAN="$(mention_scan "$p" 2>/dev/null)"; then
+    # one search per call; a scan that fails with the interpreter the search chose is refused as it is
+    if [ "$MPY_SEARCHED" = 1 ]; then mention_scan "$p" >/dev/null; mention_scan_refused; echo "  The scan ran with $MPY." >&2; exit 12; fi
+    find_parser_python "$p" || exit 12
+    if ! PART_SCAN="$(mention_scan "$p")"; then mention_scan_refused; echo "  The scan ran with $MPY." >&2; exit 12; fi
   fi
   MSCAN+="$PART_SCAN"$'\n'
 done
@@ -442,7 +500,7 @@ done
 # Charrefs anywhere in a decoded mention (not just the @) require outright
 # refusal. This mode consumes already-filtered MSCAN; it does not parse Markdown
 # or join fragments again. Normalize failures to the wrapper's refusal band.
-if printf '%s' "$MSCAN" | python3 -I "$SCRIPT_DIR/lib/mention_scan_text.py" --check-entity-mentions; then
+if printf '%s' "$MSCAN" | "$MPY" -I "$SCRIPT_DIR/lib/mention_scan_text.py" --check-entity-mentions; then
   :
 else
   case "$?" in
@@ -557,6 +615,28 @@ if idd_is_cloud_session; then
     fi
   fi
   rm -rf "$_CL_DIR"
+fi
+
+# 5. email addresses and Message-ID headers (#355), local sessions only. A cloud session already scans addresses with
+#    its own line above (exit 16, released by --shown): this net does not run there, so that path is unchanged.
+#    Shape matching in lib/egress_body.py (`identifiers`), with a closed list of addresses that name nobody. LEVEL-
+#    DEPENDENT: at `enforce` (a repository the user cannot write to) a finding refuses with exit 10; at `warn` and
+#    `light` the text is sent and one warning names the findings. --email-attested <a,b> names what the person
+#    confirmed. Not a detector of every identifier: the self-review still comes first.
+if ! idd_is_cloud_session && [ -n "$SCAN" ]; then
+  _ID_HITS="$(printf '%s' "$SCAN" | python3 -I "$SCRIPT_DIR/lib/egress_body.py" identifiers "$EMAIL_ATTESTED")"; _ID_RC=$?
+  case "$_ID_RC" in
+    0) : ;;
+    1) _ID_LIST="$(printf '%s' "$_ID_HITS" | tr '\n' ';' | sed 's/;$//; s/;/; /g')"
+       if [ "$ATTESTED" = enforce ]; then
+         echo "✗ gh-egress: REFUSED — the text holds an email address or a Message-ID header: $_ID_LIST" >&2
+         echo "  This repository is not yours to write to (level enforce), and what is posted there cannot be taken back." >&2
+         echo "  Remove it. When the person confirmed that it may be posted, re-dispatch with --email-attested <value1,value2>." >&2
+         exit 10
+       fi
+       echo "⚠ gh-egress: the text holds an email address or a Message-ID header ($_ID_LIST); sent at level $ATTESTED. Check that it is meant to be there." >&2 ;;
+    *) echo "✗ gh-egress: REFUSED — the text could not be checked for email addresses (python3 is needed)." >&2; exit 12 ;;
+  esac
 fi
 
 # A passing check certifies that these bytes passed the mechanical gate only.

@@ -15,17 +15,36 @@
 #   clear_unattended <repo_root>         remove it (Phase 6 + all abort paths)
 #   is_unattended <repo_root>            exit 0 iff active AND fresh (<24h)
 #                                        stale file → exit 1 + warning + auto-clear
+#   record_not_sent <repo_root> <what> <why>   one line for a post an unattended run did not send because it needs a
+#                                        person (#483; references/unattended-contract.md § Not sent). <what> names the
+#                                        action and its target, never the text of the post
+#   list_not_sent <repo_root>            print those lines (`Not sent: <what> — <why>`), nothing when there are none
+#   The list lives as long as the flag: mark_unattended empties it, clear_unattended removes it.
 STATE_REL=".claude/.idd/state/unattended.json"
+NOT_SENT_REL=".claude/.idd/state/not-sent.log"
 
 mark_unattended() { # repo_root by
   local root="$1" by="${2:-idd-all}"
   mkdir -p "$root/.claude/.idd/state"
+  rm -f "$root/$NOT_SENT_REL"
   printf '{"active":true,"by":"%s","started_at":"%s"}\n' \
     "$by" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$root/$STATE_REL"
 }
 
 clear_unattended() { # repo_root
-  rm -f "$1/$STATE_REL"
+  rm -f "$1/$STATE_REL" "$1/$NOT_SENT_REL"
+}
+
+record_not_sent() { # repo_root what why
+  local root="$1" what why
+  what="$(printf '%s' "${2:-}" | tr '\n\r' '  ')"; why="$(printf '%s' "${3:-}" | tr '\n\r' '  ')"
+  [ -n "$what" ] || { echo "record_not_sent: say which post (action and target)" >&2; return 2; }
+  mkdir -p "$root/.claude/.idd/state" || return 1
+  printf 'Not sent: %s — %s\n' "$what" "${why:-no reason given}" >> "$root/$NOT_SENT_REL"
+}
+
+list_not_sent() { # repo_root
+  [ ! -f "$1/$NOT_SENT_REL" ] || cat "$1/$NOT_SENT_REL"
 }
 
 is_unattended() { # repo_root

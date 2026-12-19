@@ -23,7 +23,7 @@ bash $CLAUDE_PLUGIN_ROOT/scripts/process-attachments.sh check <NUMBER>
 bash $CLAUDE_PLUGIN_ROOT/scripts/process-attachments.sh verify <NUMBER>
 ```
 
-Repo 自動從 walk-up config 解析(支援 `.claude/.idd/local.json` / `.claude/issue-driven-dev.local.json` / `.claude/issue-driven-dev.local.md`);可用 `--repo owner/repo` 顯式 override。walk-up 停在 repo 邊界(同時有 `.git` 與 IDD 設定檔的目錄,見 `references/config-protocol.md` mechanism 4):那裡的設定沒有 `github_repo` 時不再往上讀別的 repo 的設定,改由該 repo 的 `origin` remote 推導;一路都沒有設定寫 `github_repo` 時也由 `origin` 推導(#636、#321)。`origin` 是本機路徑或讀不到時回 exit 2,要帶 `--repo`。`IDD_CALLER` 環境變數記錄到 manifest `fetched_by` 欄位。
+Repo 自動從 walk-up config 解析(支援 `.claude/.idd/local.json` / `.claude/issue-driven-dev.local.json` / `.claude/issue-driven-dev.local.md`);可用 `--repo owner/repo` 顯式 override。在 git repo 裡,walk-up 只讀這個 repo:從工作目錄的實際路徑(符號連結解開後)到 repo 的最上層,三種設定檔都算設定。repo 裡沒有設定寫 `github_repo` 時,由這個 repo 自己的 `origin` remote 推導,不讀上層別的 repo 的設定(#636、#321)。例外只有兩個,都以「repo 裡完全沒有 IDD 設定檔」為前提:(1)上層設定所在的 git repo 與這個 repo 的 `origin` 是同一個 repository(同一個 repo 的另一份 clone 或 linked worktree,例如 `.claude/worktrees/` 底下的);(2)這個 repo 是 git submodule,上層設定在它的 superproject 裡而且寫了 `"submodules": "off"`。這兩種情況沿用上層設定;(2)的設定沒有寫 `github_repo` 時用 superproject 的 `origin`,不用 submodule 自己的。`origin` 要能讀成主機加恰好兩段路徑,而且主機是 gh 對不帶主機的 `OWNER/REPO` 會問的那一台(`GH_HOST`,沒設就是 `github.com`);本機路徑、路徑更多段的 URL、別的主機都不算,這時回 exit 2,要帶 `--repo`。不在任何 git repo 裡時,walk-up 照舊往上到 `$HOME` 或 `/`。`IDD_CALLER` 環境變數記錄到 manifest `fetched_by` 欄位。
 
 完整 script 內容見 [`scripts/process-attachments.sh`](../scripts/process-attachments.sh)。
 
@@ -31,16 +31,44 @@ Repo 自動從 walk-up config 解析(支援 `.claude/.idd/local.json` / `.claude
 
 | Skill | Action | 用 script 哪個 command |
 |-------|--------|-----------------------|
-| `idd-issue` | 來源附帶素材 → 同時上傳 release + 下載到 attachment dir | `download`(配合既有上傳邏輯) |
+| `idd-issue` | 來源附帶素材 → 交給 `scripts/attach-upload.py`(有寫入權:上傳 release;沒有寫入權:不碰 release,在 issue body 列檔名、大小、SHA-256,#430)+ 下載到 attachment dir | `download` + `attach-upload.py` |
 | `idd-diagnose` | Step 1.5 fetch issue 全部 attachment | `download` |
 | `idd-implement` | Step 1.2 確認 manifest;偵測 diagnose 後新增 | `check` |
 | `idd-verify` | 把 attachment 路徑塞進 reviewer agent prompt | `check` + 用 `attachments/issue-NNN/` 路徑 |
 | `idd-close` | 確認 closing comment 引用的檔案還在 disk | `verify` |
 | `idd-report` | 報告引用 attachment 用相對 path | `check` |
-| `idd-comment` / `idd-update` / `idd-edit` | 引用 attachment 時用相對 path,不主動 fetch | (不 call script) |
+| `idd-comment` | issue 上已有的 attachment:引用時用相對 path,不主動 fetch。留言引用的外部訊息帶檔案:照下方〈外部來源帶來的檔案〉保留(#415) | `attach-upload.py`(只在外部訊息帶檔案時) |
+| `idd-update` / `idd-edit` | 引用 attachment 時用相對 path,不主動 fetch | (不 call script) |
 | `idd-list` / `idd-config` | 不分析 issue 內容 | (不適用) |
 
 下游若發現 manifest 缺漏(`check` 回 exit 1) → **不 auto-fetch**,而是輸出警告引導使用者重跑 `idd-diagnose`。理由:下游補抓會 mask 上游 skill 的 bug,讓「忘了處理 attachment」這類錯誤晚被發現。
+
+## 外部來源帶來的檔案（idd-issue、idd-comment 共用）
+
+上面各節講的是 **issue 上已經有的** attachment。這一節講另一件事：skill 讀的外部來源（Telegram 訊息、信件、文件）自己帶著檔案，而這些檔案還不在 issue 上（#415）。漏掉它們，issue 讀起來完整，之後卻找不到當時討論的那份檔案。
+
+**誰要做**（封閉列舉，只有這兩個，不得依性質相似類推）：
+
+1. `idd-issue` Step 1 讀來源時。
+2. `idd-comment` 的每一個 type（`decision`、`note`、`question`、`correction`、`link`、`errata`、`reply`）：只看留言引用的外部訊息有沒有帶檔案，不看 type。
+
+**下載**：用該來源的 adapter（`idd-issue` Step 1 的 Source Type Adapter 表）。下載到 session 暫存目錄（`mktemp -d` 建的絕對路徑），不放進 repo 工作樹：這些常是第三方的原始文件。
+
+Telegram 用 `mcp__plugin_che-telegram-mcp_telegram-all__download_message_media`，一次一則訊息，三個參數都必填：`chat_id`（整數）、`message_id`（整數）、`output_dir`（暫存目錄的絕對路徑）。回傳 `message_id`、`type`、`path`、`size`；往下交的是回傳的 `path`，不是自己猜的檔名。同一個檔案已經在 `output_dir` 裡時不會重新下載。這個工具在工具清單裡只有名稱、沒有參數定義時（deferred），先用 ToolSearch 載入它的定義再呼叫；沒有載入就呼叫會失敗，那不代表工具不存在。
+
+**下載失敗才走手動**：呼叫失敗時（載入後仍沒有這個工具，或呼叫回傳錯誤，例如權限不足、檔案已過期），列出每個檔案是什麼（時間、傳送者、說明文字、推測的檔名），附上工具回傳的失敗原因，請使用者存到指定路徑後再繼續。不可以沒試過就走手動，也不可以靜默略過。
+
+**下載之後**，交給 `scripts/attach-upload.py`（每個檔一組 `--file <path> --desc <ASCII 簡短描述>`；檔名規則沿用 #286，由 script 處理）：
+
+| Skill | 呼叫方式 | 結果 |
+|-------|----------|------|
+| `idd-issue` Step 4 | 不帶 `--public-policy` | 照 Step 4 的表（有寫入權就上傳） |
+| `idd-comment` | `--public-policy skip --record-file <暫存檔>` | 私有 repo：上傳到 attachments release，stdout 的 URL 寫進留言。公開 repo（或讀不到是否公開）、或沒有寫入權：不上傳，`--record-file` 裡是一段清單（檔名、大小、SHA-256）與原因（公開 repo 時是「公開 repo，未上傳」），把那一段原樣放進留言 |
+| `idd-comment`，使用者在這次對話明說要上傳到公開 repo | `--public-policy upload` | 有寫入權就上傳 |
+
+檔案只在 session 暫存裡：私有 repo 的上傳要在同一個 session 做完。
+
+**留不下來時要說原因**：下載失敗而使用者也沒有另外存檔時，留言寫出是哪個檔案、為什麼沒有留下（工具回傳的原因）。不要只寫「檔案只在 Telegram 裡」這種看起來像刻意決定的句子。
 
 ## Storage location
 

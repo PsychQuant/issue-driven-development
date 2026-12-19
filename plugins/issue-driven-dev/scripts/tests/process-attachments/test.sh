@@ -754,6 +754,149 @@ new_repo "$W/r" "https://github.com/code-owner/code.git"; cd "$W/r"
 HOME="$W/home" bash "$SCRIPT" download 10 --repo flag-owner/flag >/dev/null 2>&1
 assert_eq   "f23 --repo wins over the origin remote" "flag-owner/flag " "$(asked "$GH_STUB_LOG")"
 cd /; rm -rf "$W"
+# ── Fixtures 24-32 (#636, second part): the walk ends at the top of the git repository ──
+# spec-example: issue-attachments / where the target comes from
+# run_in <dir> <issue> [env assignments...] -> RC; stdout/stderr in $W/out.txt, $W/err.txt
+run_in() {
+  local d="$1" n="$2"; shift 2
+  : > "$GH_STUB_LOG"
+  ( cd "$d" && env -u GH_HOST HOME="$W/home" ${@+"$@"} bash "$SCRIPT" download "$n" > "$W/out.txt" 2> "$W/err.txt" ); RC=$?
+}
+outer_with_config() { # the repository above, whose configuration names a repository
+  new_repo "$W/outer" "https://github.com/outer-owner/outer.git"
+  mkdir -p "$W/outer/.claude/.idd"; printf '{"github_repo":"%s"}\n' "${1:-outer-owner/outer}" > "$W/outer/.claude/.idd/local.json"
+}
+
+# f24: the inner clone has no IDD configuration at all and is another repository.
+W="$(git_fixture_mktemp)" || exit 1; export GH_STUB_LOG="$W/gh.log"
+outer_with_config
+new_repo "$W/outer/tools/inner" "git@github.com:inner-owner/inner.git"; mkdir -p "$W/outer/tools/inner/src"
+run_in "$W/outer/tools/inner/src" 24
+assert_exit "f24a inner clone without any configuration: download exits 0" 0 "$RC"
+assert_eq   "f24b ...and the issue is read from the inner origin, not the outer github_repo" "inner-owner/inner " "$(asked "$GH_STUB_LOG")"
+require     "f24c ...stderr says the repo came from the origin remote" grep -q 'origin remote: inner-owner/inner' "$W/err.txt"
+cd /; rm -rf "$W"
+
+# f25: a legacy .md configuration that names no github_repo is a configuration too: the walk ends there.
+W="$(git_fixture_mktemp)" || exit 1; export GH_STUB_LOG="$W/gh.log"
+outer_with_config
+new_repo "$W/outer/tools/inner" "https://github.com/inner-owner/inner.git"
+mkdir -p "$W/outer/tools/inner/.claude"; printf -- '---\nattachments_release: files\n---\nnotes\n' > "$W/outer/tools/inner/.claude/issue-driven-dev.local.md"
+run_in "$W/outer/tools/inner" 25
+assert_eq   "f25a a legacy .md configuration without github_repo ends the walk" "inner-owner/inner " "$(asked "$GH_STUB_LOG")"
+printf -- '---\ngithub_repo: md-owner/md\n---\n' > "$W/outer/tools/inner/.claude/issue-driven-dev.local.md"
+run_in "$W/outer/tools/inner" 25
+assert_eq   "f25b a legacy .md configuration that names github_repo still answers" "md-owner/md " "$(asked "$GH_STUB_LOG")"
+cd /; rm -rf "$W"
+
+# f26: entered through a symbolic link that lives under another configured directory.
+W="$(git_fixture_mktemp)" || exit 1; export GH_STUB_LOG="$W/gh.log"
+new_repo "$W/inner" "https://github.com/inner-owner/inner.git"; mkdir -p "$W/inner/src"
+mkdir -p "$W/other/.claude/.idd"; printf '{"github_repo":"other-owner/other"}\n' > "$W/other/.claude/.idd/local.json"
+ln -s "$W/inner/src" "$W/other/link"
+run_in "$W/other/link" 26
+assert_exit "f26a entered through a symbolic link: download exits 0" 0 "$RC"
+assert_eq   "f26b ...the walk follows the real path, not the configuration next to the link" "inner-owner/inner " "$(asked "$GH_STUB_LOG")"
+cd /; rm -rf "$W"
+
+# f27: an origin that does not name a repository on the host gh asks is not used.
+for origin in "https://gitlab.com/group/sub/repo.git" "https://dev.azure.com/org/proj/_git/repo" "https://gitlab.com/inner-owner/inner.git" "git@bitbucket.org:inner-owner/inner.git"; do
+  W="$(git_fixture_mktemp)" || exit 1; export GH_STUB_LOG="$W/gh.log"
+  new_repo "$W/solo" "$origin"
+  run_in "$W/solo" 27
+  assert_exit "f27a origin $origin: exit 2" 2 "$RC"
+  assert_eq   "f27b ...no repository is asked" "" "$(asked "$GH_STUB_LOG")"
+  require     "f27c ...the message names --repo" grep -q -- '--repo owner/repo' "$W/err.txt"
+  refute      "f27d ...and no manifest is written" test -e "$W/solo/.claude/.idd/attachments/issue-27/_manifest.json"
+  cd /; rm -rf "$W"
+done
+W="$(git_fixture_mktemp)" || exit 1; export GH_STUB_LOG="$W/gh.log"
+new_repo "$W/solo" "https://gitlab.com/inner-owner/inner.git"
+run_in "$W/solo" 27
+require     "f27e the message names the host of the origin, without its URL" grep -q 'gitlab.com' "$W/err.txt"
+refute      "f27f ...the URL itself is not printed" grep -q 'https://' "$W/err.txt"
+git -C "$W/solo" remote set-url origin "https://ghe.example.test/inner-owner/inner.git"
+run_in "$W/solo" 27 GH_HOST=ghe.example.test
+assert_exit "f27g with GH_HOST naming the host of the origin: exit 0" 0 "$RC"
+assert_eq   "f27h ...and that repository is asked" "inner-owner/inner " "$(asked "$GH_STUB_LOG")"
+cd /; rm -rf "$W"
+
+# f28: inner clone without a configuration and without an origin: the outer github_repo is not a fallback.
+W="$(git_fixture_mktemp)" || exit 1; export GH_STUB_LOG="$W/gh.log"
+outer_with_config
+new_repo "$W/outer/tools/inner"
+run_in "$W/outer/tools/inner" 28
+assert_exit "f28a inner clone, no configuration, no origin: exit 2" 2 "$RC"
+assert_eq   "f28b ...no repository is asked" "" "$(asked "$GH_STUB_LOG")"
+cd /; rm -rf "$W"
+
+# f29: a configuration in a directory above that is not a git repository does not answer for a repository below it.
+W="$(git_fixture_mktemp)" || exit 1; export GH_STUB_LOG="$W/gh.log"
+mkdir -p "$W/ws/.claude/.idd"; printf '{"github_repo":"ws-owner/ws"}\n' > "$W/ws/.claude/.idd/local.json"
+new_repo "$W/ws/proj" "https://github.com/proj-owner/proj.git"
+run_in "$W/ws/proj" 29
+assert_eq   "f29a a repository under a configured non-git directory uses its own origin" "proj-owner/proj " "$(asked "$GH_STUB_LOG")"
+# ...while a directory that is in no git repository still takes the configuration above it
+mkdir -p "$W/ws/plain/deep"
+run_in "$W/ws/plain/deep" 29
+assert_eq   "f29b outside any git repository the configuration above still answers" "ws-owner/ws " "$(asked "$GH_STUB_LOG")"
+cd /; rm -rf "$W"
+
+# f30: another clone of the same repository (other URL form, other letter case) takes the configuration above.
+W="$(git_fixture_mktemp)" || exit 1; export GH_STUB_LOG="$W/gh.log"
+outer_with_config tracker-owner/tracker
+new_repo "$W/outer/.claude/worktrees/rest-8" "git@github.com:Outer-Owner/Outer.git"
+run_in "$W/outer/.claude/worktrees/rest-8" 30
+assert_eq   "f30a a second clone of the same repository takes github_repo from the configuration above" "tracker-owner/tracker " "$(asked "$GH_STUB_LOG")"
+# a linked worktree of the outer repository, likewise
+git -C "$W/outer" commit -q --allow-empty -m init
+git -C "$W/outer" worktree add -q "$W/outer/.claude/worktrees/wt" -b wt >/dev/null 2>&1
+run_in "$W/outer/.claude/worktrees/wt" 30
+assert_eq   "f30b a linked worktree of the same repository takes it too" "tracker-owner/tracker " "$(asked "$GH_STUB_LOG")"
+cd /; rm -rf "$W"
+
+# f32: a git submodule. Its own origin answers (config-protocol: `submodules` defaults to `auto`), unless the
+# configuration of the superproject says `"submodules": "off"`, which keeps the superproject's routing.
+W="$(git_fixture_mktemp)" || exit 1; export GH_STUB_LOG="$W/gh.log"
+new_repo "$W/lib"; git -C "$W/lib" commit -q --allow-empty -m init
+outer_with_config
+git -C "$W/outer" -c protocol.file.allow=always submodule add -q "$W/lib" vendor/lib >/dev/null 2>&1
+git -C "$W/outer/vendor/lib" remote set-url origin "https://github.com/lib-owner/lib.git"
+run_in "$W/outer/vendor/lib" 32
+assert_eq   "f32a a submodule reads its own repository" "lib-owner/lib " "$(asked "$GH_STUB_LOG")"
+printf '{"github_repo":"outer-owner/outer","submodules":"off"}\n' > "$W/outer/.claude/.idd/local.json"
+run_in "$W/outer/vendor/lib" 32
+assert_eq   "f32b ...and the superproject's repository when its configuration says submodules off" "outer-owner/outer " "$(asked "$GH_STUB_LOG")"
+require     "f32c ...which stderr says" grep -q 'submodules' "$W/err.txt"
+# the superproject's configuration says off and names no github_repo: the superproject's routing is its own origin
+printf '{"submodules":"off"}\n' > "$W/outer/.claude/.idd/local.json"
+git -C "$W/outer" remote set-url origin "https://github.com/super-owner/super.git" 2>/dev/null || git -C "$W/outer" remote add origin "https://github.com/super-owner/super.git"
+run_in "$W/outer/vendor/lib" 32
+assert_eq   "f32e off without github_repo: the origin of the superproject" "super-owner/super " "$(asked "$GH_STUB_LOG")"
+require     "f32f ...which stderr says" grep -q 'submodules' "$W/err.txt"
+git -C "$W/outer" remote remove origin
+run_in "$W/outer/vendor/lib" 32
+assert_exit "f32g off, and the superproject names no repository: exit 2" 2 "$RC"
+assert_eq   "f32h ...the submodule's origin is not asked instead" "" "$(asked "$GH_STUB_LOG")"
+git -C "$W/outer" remote add origin "https://github.com/outer-owner/outer.git"
+printf '{"pr_policy":"pr"}\n' > "$W/outer/.claude/.idd/local.json"
+run_in "$W/outer/vendor/lib" 32
+assert_eq   "f32i a configuration that says nothing about submodules: the submodule's own origin" "lib-owner/lib " "$(asked "$GH_STUB_LOG")"
+printf '{"github_repo":"outer-owner/outer","submodules":"off"}\n' > "$W/outer/.claude/.idd/local.json"
+# off is about submodules only: an unrelated inner clone is not routed by it
+new_repo "$W/outer/tools/inner" "https://github.com/inner-owner/inner.git"
+run_in "$W/outer/tools/inner" 32
+assert_eq   "f32d submodules off does not route an inner clone that is no submodule" "inner-owner/inner " "$(asked "$GH_STUB_LOG")"
+cd /; rm -rf "$W"
+
+# f31: --cwd is where the walk starts.
+W="$(git_fixture_mktemp)" || exit 1; export GH_STUB_LOG="$W/gh.log"
+outer_with_config
+new_repo "$W/outer/tools/inner" "https://github.com/inner-owner/inner.git"
+: > "$GH_STUB_LOG"
+( cd "$W/outer" && env -u GH_HOST HOME="$W/home" bash "$SCRIPT" download 31 --cwd "$W/outer/tools/inner" >/dev/null 2>&1 )
+assert_eq   "f31 --cwd into the inner clone reads the inner repository" "inner-owner/inner " "$(asked "$GH_STUB_LOG")"
+cd /; rm -rf "$W"
 unset GH_STUB_LOG
 
 rm -rf "$STUB"

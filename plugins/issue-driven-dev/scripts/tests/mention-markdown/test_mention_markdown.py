@@ -1,6 +1,7 @@
 """Exercise the shared gate locally: no real GitHub dispatches or credentials."""
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,14 +17,28 @@ class MentionMarkdownTests(unittest.TestCase):
         self.work = Path(self.temp.name)
         self.env = dict(os.environ, IDD_CLAUDE_JSON=str(self.work / 'absent.json'))
 
-    def injected(self):
+    def injected(self, others=False):
         """The environment in which the gate's python loads the modules of self.work. The gate runs python3 -I, which
         ignores PYTHONPATH; a python3 first on PATH that drops the flag lets a fixture break the parser all the same."""
         shim = self.work / 'bin' / 'python3'
         shim.parent.mkdir()
         shim.write_text('#!/bin/sh\n[ "$1" = -I ] && shift\nexec "' + sys.executable + '" "$@"\n')
         shim.chmod(0o755)
-        return dict(self.env, PYTHONPATH=str(self.work), PATH=str(shim.parent) + os.pathsep + self.env['PATH'])
+        # #580: when the first python3 cannot load the parser the gate looks for another one on PATH. These fixtures
+        # break the parser of the only python3 there is, unless the test asks for the rest of PATH (others=True).
+        rest = self.env['PATH'] if others else self.tools()
+        return dict(self.env, PYTHONPATH=str(self.work), PATH=str(shim.parent) + os.pathsep + rest)
+
+    def tools(self):
+        """A PATH entry with the tools the gate calls and no python3."""
+        tools = self.work / 'tools'
+        tools.mkdir()
+        for name in ('bash', 'sh', 'cat', 'grep', 'sed', 'sort', 'mktemp', 'rm', 'dirname', 'cp', 'tr', 'wc', 'head',
+                     'tail', 'awk', 'cut', 'env'):
+            found = shutil.which(name)
+            if found:
+                (tools / name).symlink_to(found)
+        return str(tools)
 
     def check(self, body, expected, attested=None, env=None, verb='check'):
         bodyfile = self.work / 'body.md'
@@ -317,6 +332,30 @@ class MentionMarkdownTests(unittest.TestCase):
     def test_parser_import_failure_refuses_even_clean_body(self):
         (self.work / 'markdown_it.py').write_text('raise ImportError("fixture unavailable")\n')
         env = self.injected()
+        self.check('ordinary prose', 12, env=env)
+
+    def test_another_python3_on_path_scans_when_the_first_cannot_load_the_parser(self):
+        # spec-example: mention-markdown-safety / which python3 runs the scan
+        (self.work / 'markdown_it.py').write_text('raise ImportError("fixture unavailable")\n')
+        env = self.injected(others=True)
+        self.check('ordinary prose', 0, env=env)
+        self.check('@octocat', 11, env=env)   # the scan of the second interpreter is the real one
+        self.check('`@octocat`', 0, env=env)
+
+    def test_an_unsupported_version_is_passed_over_like_a_missing_parser(self):
+        (self.work / 'sitecustomize.py').write_text(
+            'import markdown_it\n'
+            'markdown_it.__version__ = "999.0.0"\n')
+        env = self.injected(others=True)
+        self.check('ordinary prose', 0, env=env)
+        self.check('@octocat', 11, env=env)
+
+    def test_a_scan_that_fails_with_a_loaded_parser_is_not_retried_elsewhere(self):
+        (self.work / 'sitecustomize.py').write_text(
+            'from markdown_it import MarkdownIt\n'
+            'def fail(*a, **kw): raise RuntimeError("fixture parse failure")\n'
+            'MarkdownIt.parse = fail\n')
+        env = self.injected(others=True)
         self.check('ordinary prose', 12, env=env)
 
     def test_parser_runtime_failure_refuses_even_clean_body(self):

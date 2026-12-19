@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""attach-upload.py — what happens to the files a source brings along (#430, #415).
+
+usage:
+  attach-upload.py --repo OWNER/REPO --issue N --scrub-level LEVEL
+                   [--release NAME] [--public-policy upload|skip]
+                   [--record-file PATH] [--mention-attested LOGINS]
+                   [--email-attested ADDRESSES]
+                   [--file PATH [--desc TEXT]]...
+
+Each --file is one attachment; the --desc after it is the short description that goes into the asset name
+(`issue_<N>_<desc>.<ext>`, ASCII only, #286). Without --desc the name is `issue_<N>_attachment_<index>.<ext>`:
+the file's own name can say what nobody meant to publish, so it is never used.
+
+--mention-attested and --email-attested are handed to gh-egress.sh as they are, for the edit of the issue body.
+
+The script decides before it calls gh. Only these three outcomes, no fourth is inferred:
+
+  nothing to do   no --file was given. gh is not called. Exit 0.
+  uploaded        every file is uploaded to the release NAME (default `attachments`) of the repository; the
+                  release is created when it is missing. A name that an asset already has is changed, never
+                  overwritten; when the assets cannot be listed, nothing more is uploaded (exit 1). stdout, one line a file:  uploaded<TAB>asset name<TAB>URL
+  not uploaded    no release call is made. The files are listed (asset name, bytes, SHA-256; never a local
+                  path, never the original file name) in the issue body through gh-egress.sh, or, with
+                  --record-file, written to that file for the caller to put into its own comment.
+                  stdout, one line a file:  not-uploaded<TAB>asset name<TAB>bytes<TAB>SHA-256
+                  stderr: one line with the reason, then where each file is on this machine.
+
+Files are not uploaded in exactly these two cases:
+  1. no write access   LEVEL is anything but `warn` or `light` (so `enforce`, an empty value and an unknown
+                       value all count). Checked first; the repository is not asked.
+  2. public repository --public-policy skip was given and the repository is not known to be private (it is
+                       public, or it could not be read). Read over REST (`gh-rest.sh repo-view`).
+
+Exit 0: one of the three outcomes above. Exit 1: an upload failed, or the list could not be written to the
+issue body (then nothing says where the files went, so this is a failure). Exit 2: a wrong call; nothing was done.
+"""
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+MARK_OPEN = "<!-- idd:attachments-not-uploaded -->"
+MARK_CLOSE = "<!-- /idd:attachments-not-uploaded -->"
+REASONS = {   # closed: the two cases of the docstring
+    "no-write-access": "沒有這個 repo 的寫入權，未上傳（no write access to this repository: the files were not uploaded）。",
+    "public-repo": "公開 repo，未上傳（public repository: the files were not uploaded）。",
+}
+VALUE_FLAGS = ("--repo", "--issue", "--scrub-level", "--release", "--public-policy", "--record-file",
+               "--mention-attested", "--email-attested")
+
+
+UPLOAD_TRIES = 5   # turns for one file when its name is taken between the list and the upload
+
+
+class Usage(Exception):
+    pass
+
+
+def parse(argv):
+    opts, files, i = {}, [], 0
+    while i < len(argv):
+        key, eq, val = argv[i].partition("=")   # `--flag value` or `--flag=value`
+        if key not in VALUE_FLAGS + ("--file", "--desc"):
+            raise Usage(f"unknown argument {key!r}")
+        if eq:
+            i += 1
+        elif i + 1 >= len(argv):
+            raise Usage(f"{key} needs a value")
+        else:
+            val = argv[i + 1]
+            i += 2
+        if key == "--file":
+            files.append({"path": val, "desc": None})
+        elif key == "--desc":
+            if not files or files[-1]["desc"] is not None:
+                raise Usage("--desc belongs after the --file it describes, once")
+            files[-1]["desc"] = val
+        elif key in opts:
+            raise Usage(f"{key} given twice")
+        else:
+            opts[key] = val
+    for need in ("--repo", "--issue", "--scrub-level"):
+        if need not in opts:
+            raise Usage(f"missing {need}")
+    if not re.fullmatch(r"(?:[A-Za-z0-9.-]+/)?[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", opts["--repo"]):
+        raise Usage("--repo is OWNER/REPO or HOST/OWNER/REPO")
+    if not re.fullmatch(r"[1-9][0-9]*", opts["--issue"]):
+        raise Usage("--issue is a number")
+    opts.setdefault("--release", "attachments")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", opts["--release"]):
+        raise Usage("--release is a tag name of letters, digits, '.', '_' and '-'")
+    opts.setdefault("--public-policy", "upload")
+    if opts["--public-policy"] not in ("upload", "skip"):
+        raise Usage("--public-policy is upload or skip")
+    for f in files:
+        if not os.path.isfile(f["path"]):
+            raise Usage(f"not a file: {f['path']}")
+    return opts, files
+
+
+def fold(text, keep):
+    """ASCII fold as Step 4 did it (#286): every byte outside `keep` becomes `_`, runs collapse, ends are cut."""
+    out = "".join(chr(b) if chr(b) in keep else "_" for b in text.encode("utf-8"))
+    return re.sub(r"_+", "_", out).strip("_")
+
+
+ALNUM = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
+
+def describe(files, number):
+    """Asset name, size and SHA-256 of each file. GitHub strips non-ASCII characters from an asset name, so two
+    descriptions in Chinese would end up as one name; a description that folds to nothing gets its number."""
+    for idx, f in enumerate(files, 1):
+        ext = os.path.splitext(os.path.basename(f["path"]))[1]
+        ext = fold(ext.lstrip("."), ALNUM)[:10] or "bin"
+        desc = fold(f["desc"] or "", ALNUM + "._-") or f"attachment_{idx:03d}"
+        f.update(idx=idx, ext=ext, stem=desc, name=f"issue_{number}_{desc}.{ext}")
+        h = hashlib.sha256()
+        with open(f["path"], "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                h.update(chunk)
+        f.update(sha=h.hexdigest(), size=os.path.getsize(f["path"]))
+
+
+def run(cmd, **kw):
+    return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kw)
+
+
+def is_private(repo):
+    """True only when the repository answered that it is private. Not read, or anything else: False."""
+    p = run(["bash", os.path.join(HERE, "lib", "gh-rest.sh"), "repo-view", "--repo", repo, "--json", "isPrivate"])
+    if p.returncode != 0:
+        return False
+    return re.search(rb'"isPrivate"\s*:\s*true\b', p.stdout) is not None
+
+
+def asset_names(repo, rel):
+    """The names of the assets the release has. None, with gh's reason on stderr, when they could not be read."""
+    p = run(["gh", "release", "view", rel, "--repo", repo, "--json", "assets", "--jq", ".assets[].name"])
+    if p.returncode != 0:
+        sys.stderr.write(p.stderr.decode("utf-8", "replace"))
+        return None
+    return set(p.stdout.decode("utf-8", "replace").split())
+
+
+def upload(opts, files):
+    repo, rel, number = opts["--repo"], opts["--release"], opts["--issue"]
+    if run(["gh", "release", "view", rel, "--repo", repo]).returncode != 0:
+        made = run(["gh", "release", "create", rel, "--repo", repo, "--title", "Attachments",
+                    "--notes", "Issue attachments and figures"])
+        if made.returncode != 0:
+            sys.stderr.write(made.stderr.decode("utf-8", "replace"))
+            print(f"✗ could not create the release {rel} on {repo}", file=sys.stderr)
+            return 1
+    for f in files:
+        name, n = f["name"], f["idx"]
+        for _ in range(UPLOAD_TRIES):
+            taken = asset_names(repo, rel)
+            if taken is None:   # not "no asset": the name could be one that is there
+                print(f"✗ the assets of the release {rel} on {repo} could not be listed: {name} and the files after "
+                      "it were not uploaded", file=sys.stderr)
+                return 1
+            while name in taken:   # never overwrite an asset that is already there
+                name = f"issue_{number}_{f['stem']}_{n:03d}.{f['ext']}"
+                n += 1
+            if name != f["name"]:
+                print(f"note: asset name collision — uploading as {name} instead", file=sys.stderr)
+            # `gh release upload FILE#TEXT` sets a display label, not the asset name: the asset takes the basename
+            # of the file on disk. So a copy under the wanted name is what gets uploaded. No --clobber: gh refuses
+            # a name that was taken since the list was read, and the next turn of this loop takes another one.
+            staging = tempfile.mkdtemp(prefix="idd-attach-")
+            try:
+                shutil.copyfile(f["path"], os.path.join(staging, name))
+                up = run(["gh", "release", "upload", rel, os.path.join(staging, name), "--repo", repo])
+            finally:
+                shutil.rmtree(staging, ignore_errors=True)
+            if up.returncode == 0 or b"already exists" not in up.stderr:
+                break
+        if up.returncode != 0:
+            sys.stderr.write(up.stderr.decode("utf-8", "replace"))
+            print(f"✗ upload failed: {name}", file=sys.stderr)
+            return 1
+        base = repo if repo.count("/") == 2 else f"github.com/{repo}"
+        print(f"uploaded\t{name}\thttps://{base}/releases/download/{rel}/{name}")
+    return 0
+
+
+def block(files, reason):
+    rows = "\n".join(f"| `{f['name']}` | {f['size']} | `{f['sha']}` |" for f in files)
+    return (f"{MARK_OPEN}\n### Attachments not uploaded（未上傳的附件）\n\n{REASONS[reason]}\n\n"
+            f"| File | Bytes | SHA-256 |\n|---|---|---|\n{rows}\n{MARK_CLOSE}")
+
+
+def record_in_body(opts, text):
+    repo, number = opts["--repo"], opts["--issue"]
+    got = run(["bash", os.path.join(HERE, "lib", "gh-rest.sh"), "issue-view", number, "--repo", repo, "--json", "body"])
+    if got.returncode != 0:
+        sys.stderr.write(got.stderr.decode("utf-8", "replace"))
+        return False
+    try:
+        body = json.loads(got.stdout.decode("utf-8")).get("body") or ""
+    except (ValueError, AttributeError):
+        return False
+    a, b = body.find(MARK_OPEN), body.find(MARK_CLOSE)
+    if 0 <= a < b:   # a list from an earlier run of this step: replaced, not repeated
+        new = body[:a] + text + body[b + len(MARK_CLOSE):]
+    else:
+        new = body.rstrip("\n") + "\n\n" + text + "\n"
+    level = opts["--scrub-level"] if opts["--scrub-level"] in ("warn", "light") else "enforce"
+    fd, path = tempfile.mkstemp(prefix="idd-attach-body-", suffix=".md")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(new)
+        cmd = ["bash", os.path.join(HERE, "gh-egress.sh"), "edit", number, "--repo", repo, "--body-file", path,
+               "--scrub-attested", level]
+        if opts.get("--mention-attested"):
+            cmd.append(f"--mention-attested={opts['--mention-attested']}")
+        if opts.get("--email-attested"):
+            cmd.append(f"--email-attested={opts['--email-attested']}")
+        sent = run(cmd)
+    finally:
+        os.unlink(path)
+    if sent.returncode != 0:
+        sys.stderr.write(sent.stderr.decode("utf-8", "replace"))
+        return False
+    return True
+
+
+def main(argv):
+    try:
+        opts, files = parse(argv)
+    except Usage as exc:
+        print(f"attach-upload: {exc}. Nothing was done.\n"
+              "usage: attach-upload.py --repo OWNER/REPO --issue N --scrub-level LEVEL [--release NAME] "
+              "[--public-policy upload|skip] [--record-file PATH] [--mention-attested LOGINS] "
+              "[--email-attested ADDRESSES] [--file PATH [--desc TEXT]]...", file=sys.stderr)
+        return 2
+    if not files:
+        print("ℹ no attachment: nothing to upload, gh was not called", file=sys.stderr)
+        return 0
+    describe(files, opts["--issue"])
+
+    reason = None
+    if opts["--scrub-level"] not in ("warn", "light"):
+        reason = "no-write-access"
+    elif opts["--public-policy"] == "skip" and not is_private(opts["--repo"]):
+        reason = "public-repo"
+    if reason is None:
+        return upload(opts, files)
+
+    text = block(files, reason)
+    if opts.get("--record-file"):
+        with open(opts["--record-file"], "w", encoding="utf-8") as fh:
+            fh.write(text + "\n")
+        where = f"the list is in {opts['--record-file']}"
+    elif record_in_body(opts, text):
+        where = f"the list was added to the body of #{opts['--issue']}"
+    else:
+        print(f"✗ the files were not uploaded, and the list could not be written to the body of "
+              f"#{opts['--issue']} on {opts['--repo']}. Nothing on the issue says the files exist.", file=sys.stderr)
+        for f in files:
+            print(f"   {f['name']}  ←  {f['path']}", file=sys.stderr)
+        return 1
+    why = {"no-write-access": "no write access to the repository (scrub level is not warn or light)",
+           "public-repo": "the repository is public or could not be read, and --public-policy is skip"}[reason]
+    print(f"ℹ {len(files)} attachment(s) not uploaded to {opts['--repo']}: {why}; {where}. No release was touched.",
+          file=sys.stderr)
+    for f in files:
+        print(f"   {f['name']}  ←  {f['path']}", file=sys.stderr)
+        print(f"not-uploaded\t{f['name']}\t{f['size']}\t{f['sha']}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

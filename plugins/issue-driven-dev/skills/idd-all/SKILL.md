@@ -2453,6 +2453,8 @@ direct-commit mode：
 Next: review last ${COMMIT_COUNT} commits (git log -${COMMIT_COUNT}), then run /idd-close #${N}
 ```
 
+**Not sent（#483）**：清理之前印出 `. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && list_not_sent "$CWD"` 的每一行（無人值守時因為要先問人而沒送出的貼文，`references/unattended-contract.md`〈Not sent〉）；沒有就不印。
+
 **Cleanup（#123）**：terminal report 與下一節的 Action items 都印出後才 `clear_unattended "$CWD"`（rest mode 改跑上面的 `reset --finish yes`，不另外 `clear_unattended`）— unattended flag 的生命週期 = 本次 orchestration。Action items 區塊在 INTERACTION 遺失時要靠這個 state file 回推，所以不能先清（#383 verify r6 #8、#11）。
 
 **STOP**。Phase 6 之後 idd-all 不再做任何事：merge 與 close 已在 Phase 5c 做完或停下並寫明原因。`--review` 是 **orchestrator-scope** opt-in：它讓 run 停在 verified，不做 merge 與 close，Phase 6 改用「awaiting human acceptance」措辭（per #108 DA3: orchestrator-scope qualifier matters — humans/CI downstream may react to the changed text differently）。

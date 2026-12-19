@@ -70,6 +70,7 @@ Step 6 chain 到 `/idd-implement` 時,收到的 `--cwd` 原樣帶下去(見該�
 
 ```
 TaskCreate(name="resolve_pr_path", description="Phase 0.5: --pr/--no-pr flag → fork detection → pr_policy config → ask. 若 PR path: 建 feature branch")
+TaskCreate(name="privacy_scrub_gate", description="每次寫到 GitHub 之前：依 rules/privacy-scrubbing.md 解析 $SCRUB_LEVEL、對全文做語意自審，一律經 gh-egress.sh --scrub-attested 送出")
 TaskCreate(name="read_issue_and_diagnosis", description="gh issue view + 讀最新 diagnosis comment 的 Strategy;Complexity 值域判定一律走 scripts/lib/actionability.sh 的 idd_parse_complexity,不自行比對字串")
 TaskCreate(name="draft_implementation_plan", description="依 Strategy 起草 Implementation Plan（5 段：files + reasoning + tests + risks + sequence）並 comment 到 issue")
 TaskCreate(name="tangential_sweep", description="Step 2.5: review session log from Step 1 to here, identify mid-plan tangential discoveries (sister bugs / unrelated quality issues / user-mentioned sub-concerns); AskUserQuestion to file as follow-up issues; append filed list to plan body before ExitPlanMode (per IC_R011 #524)")
@@ -209,7 +210,10 @@ printf '→ idd-plan change lookup: %s\n' "$PLAN_LOOKUP"
 post 到 issue：
 
 ```bash
-gh issue comment $NUMBER --repo $GITHUB_REPO --body "$IMPLEMENTATION_PLAN"
+# （#427）egress 經 gh-egress.sh 派送：$SCRUB_LEVEL 依 rules/privacy-scrubbing.md 解析
+# （third-party=enforce / own-public=warn / private=light），與這一行放在同一次工具呼叫；派送前先跑 LLM 隱私自審。
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment "$NUMBER" --repo "$GITHUB_REPO" --body "$IMPLEMENTATION_PLAN" --scrub-attested "$SCRUB_LEVEL" \
+  || { echo "✗ Implementation Plan 沒有貼出（gh-egress 結束碼 $?）：停在這裡，不進 Plan Mode" >&2; exit 1; }
 ```
 
 > **為什麼比 idd-implement 的 plan 詳盡？** Plan tier 的 user 審查是事前 deliberation 的 core moment — plan 越具體，user 越容易抓出 missing case / wrong assumption / better alternative。idd-implement 的 plan 是「執行清單」，本 plan 是「decision artifact」。
@@ -236,7 +240,7 @@ gh issue comment $NUMBER --repo $GITHUB_REPO --body "$IMPLEMENTATION_PLAN"
 
 **Per-step deviation**:
 
-- **`$SCRUB_LEVEL`**（#483）：本 skill 前面沒有解析過它。照 canonical §1.2 建 issue 之前，先依 [`rules/privacy-scrubbing.md`](../../rules/privacy-scrubbing.md) 解析（`enforce` / `warn` / `light`），與建立指令放在同一次工具呼叫裡；留空時 `gh-egress.sh` 會拒絕，follow-up 就沒有建立。
+- **`$SCRUB_LEVEL`**（#483）：Step 2 貼 plan 時解析過，但變數不會留到下一次工具呼叫。照 canonical §1.2 建 issue 之前，再依 [`rules/privacy-scrubbing.md`](../../rules/privacy-scrubbing.md) 解析（`enforce` / `warn` / `light`），與建立指令放在同一次工具呼叫裡；留空時 `gh-egress.sh` 會拒絕，follow-up 就沒有建立。
 - **Mid-plan deliberation window**：本 step 的 surface 來源是 Plan-tier deliberation 三個 phase（Phase 1 Explore agents return summary 提到 unrelated file/function quality issue / Phase 2 Design 起草時 grep / file read 撞到 sister bug / drift / misleading TODO / Phase 3 Review 期間 user inline-mention 的 sub-concern beyond plan focus）。
 - **Out-of-scope 區塊互補**：surface 對象特別包括 Plan 結尾 Out-of-scope 區塊**沒**列出但 user 後續 close 時可能忘的「曾提到但無 categorization」項目。
 - **Plan body PATCH**：當 default file path 完成或 skip 結果出爐後，必須 PATCH Step 2 已 post 的 Implementation Plan comment 的 `### Tangential Observations` section（不是新 comment），保持 plan artifact single source of truth。

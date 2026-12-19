@@ -12,9 +12,11 @@
 # Whitelist (deliberately NOT wired / not egress):
 #   - `gh issue close`            — not a content egress verb (wrapper scope is
 #                                   create|comment|edit per #202 D2)
-#   - audit-block PATCH surgery (non-idd-edit sites) — tracked separately;
-#     idd-edit's Step-6 comment PATCH was RETIRED from this whitelist by #273:
-#     it now routes through the wrapper's edit-comment verb (asserted below)
+#   - writes that carry no body (labels, assignees, milestone) and writes to pull
+#     requests themselves (gh pr create / gh pr edit / gh api …/pulls): the
+#     wrapper has no verb for them. The closed list is in scripts/egress-callsites.py
+#   - audit-block PATCH surgery is NO LONGER excused (#483): comment PATCHes route
+#     through the wrapper's edit-comment verb, like idd-edit's since #273
 #   - prose/table MENTIONS of `gh issue comment` (rules text, rationale) — only
 #     executable call lines were wired
 #
@@ -96,5 +98,129 @@ assert_output_grep "ic-r011 §1.1: the procedure loops gh-egress.sh create" 'Loo
 assert_output_grep "ic-r011 §4.2: a follow-up that was not filed leaves an audit line" "Not filed: {title}" "$IC"
 # The wrapper has to accept the verb the procedure now names.
 assert_output_grep "gh-egress.sh documents the create verb" "gh-egress.sh <create|" "$PLUGIN_ROOT/scripts/gh-egress.sh"
+
+# ── #427: the four writes #226 never reached ──
+# spec-example: gh-egress-call-sites / the four writes that went around the wrapper
+for sk in idd-plan idd-clarify idd-all-chain; do
+  assert_output_grep "$sk: routes egress via gh-egress.sh (#427)" "gh-egress.sh" "$SK/$sk/SKILL.md"
+  assert_output_grep "$sk: carries a scrub attestation (#427)"    "--scrub-attested" "$SK/$sk/SKILL.md"
+done
+for sk in idd-clarify idd-all-chain; do
+  assert_output_grep "$sk: cites privacy-scrubbing rule for \$SCRUB_LEVEL" "privacy-scrubbing" "$SK/$sk/SKILL.md"
+done
+for sk in idd-plan idd-clarify idd-close idd-all-chain; do
+  assert_output_grep "$sk: Step 0 has a privacy_scrub_gate task (#427)" 'TaskCreate(name="privacy_scrub_gate"' "$SK/$sk/SKILL.md"
+done
+refute_output_grep "idd-plan: raw Implementation Plan comment gone" \
+  'gh issue comment $NUMBER --repo $GITHUB_REPO --body "$IMPLEMENTATION_PLAN"' "$SK/idd-plan/SKILL.md"
+refute_output_grep "idd-clarify: raw body edit gone" \
+  'gh issue edit "$NUMBER" --repo "$GITHUB_REPO" --body "$NEW_BODY"' "$SK/idd-clarify/SKILL.md"
+refute_output_grep "idd-clarify: the write is not piped into tail (a refusal would read as success)" \
+  '--scrub-attested "$SCRUB_LEVEL" 2>&1 | tail' "$SK/idd-clarify/SKILL.md"
+refute_output_grep "idd-close: raw residue follow-up create gone" \
+  'NEW_ISSUE_URL=$(gh issue create --repo "$GITHUB_REPO"' "$SK/idd-close/SKILL.md"
+assert_output_grep "idd-close: the residue follow-up is filed via gh-egress.sh create" \
+  'NEW_ISSUE_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create --repo "$GITHUB_REPO"' "$SK/idd-close/SKILL.md"
+assert_output_grep "idd-close: a residue follow-up that was not filed is not recorded as filed" "Not filed: " "$SK/idd-close/SKILL.md"
+refute_output_grep "idd-all-chain: raw root-body edit gone" \
+  'gh issue edit "$ROOT_ISSUE" -R "$GITHUB_REPO" --body "$NEW_BODY"' "$SK/idd-all-chain/SKILL.md"
+assert_output_grep "idd-all-chain: a body that could not be read is not overwritten" 'audit not written' "$SK/idd-all-chain/SKILL.md"
+
+# ── #483 / #427: no body-carrying write in any skill's code block goes around the wrapper ──
+# spec-example: gh-egress-call-sites / which writes the call-site scan reports
+# The list above names skills one by one; the writes it never named (idd-plan, idd-clarify, idd-close's residue
+# follow-up, idd-all-chain, the PR-mode master comment) stayed raw and no test turned red. The scan reads every
+# skill, reference and rule, so a write added later is caught without a new line here.
+SCAN="$PLUGIN_ROOT/scripts/egress-callsites.py"
+SCAN_OUT="$(python3 "$SCAN" 2>&1)"; SCAN_RC=$?
+assert_eq "no raw body-carrying write in the shipped skills, references and rules" "0:" "$SCAN_RC:$SCAN_OUT"
+
+FX="$(mktemp -d "${TMPDIR:-/tmp}/idd-egress-scan-XXXXXX")" || exit 1
+trap 'rm -f "$IC_CMD"; rm -rf "$FX"' EXIT
+mkdir -p "$FX/skills/a" "$FX/references/sub" "$FX/rules"
+B='```'
+{
+  printf 'Prose that names gh issue comment 5 --body x is not a command.\n\n%sbash\n' "$B"
+  printf '# a comment line: gh issue create --title T\n'
+  printf 'gh issue create --repo o/r --title T --body B\n'                                   # 5
+  printf 'URL=$(gh issue comment 5 --repo o/r --body-file f)\n'                              # 6
+  printf 'gh pr comment 7 --repo o/r --body B\n'                                             # 7
+  printf 'gh issue edit 5 --repo o/r \\\n  --body "$NEW"\n'                                  # 8 (two lines)
+  printf 'gh issue edit 5 -F file.md\n'                                                      # 10
+  printf 'gh api -X PATCH "/repos/o/r/issues/comments/9" -f body="$B"\n'                     # 11
+  printf 'gh api repos/o/r/issues/5/comments --input payload.json\n'                         # 12
+  printf "gh api -X PATCH repos/o/r/issues/comments/9 --raw-field='body=x'\n"               # 13
+  printf 'gh api repos/o/r/issues/5/comments --field=body=@f\n'                             # 14
+  printf 'gh api repos/o/r/issues/5/comments "--raw-field=body=$B"\n'                       # 15
+  printf 'gh api repos/o/r/issues/5/comments -fbody=x\n'                                    # 16
+  printf 'gh api repos/o/r/issues/5 --raw-field=title=T\n'
+  printf 'gh issue edit 5 --repo o/r --add-label bug\n'
+  printf 'gh issue edit 5 --milestone M --add-assignee me\n'
+  printf 'gh issue close 5 --reason completed\n'
+  printf 'gh pr create --title T --body B\n'
+  printf 'gh api repos/o/r/pulls -X POST -f title=T -F body=@f\n'
+  printf 'gh api repos/o/r/issues/5/labels -X POST -f "labels[]=bug"\n'
+  printf 'gh api "repos/o/r/issues/5" --jq .body\n'
+  printf 'bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment 5 --repo o/r --body B --scrub-attested warn\n'
+  printf '%s\n' "$B"
+} > "$FX/skills/a/SKILL.md"
+printf '~~~\ngh issue comment 1 --body x\n~~~\n' > "$FX/references/sub/deep.md"
+printf '%s\ngh issue create --title T\n%s\n' "$B" "$B" > "$FX/rules/r.md"
+FOUT="$(python3 "$SCAN" --root "$FX" 2>&1)"; FRC=$?
+assert_eq "fixture: raw writes found → exit 1" 1 "$FRC"
+assert_eq "fixture: the thirteen raw writes and no other line" \
+  "references/sub/deep.md:2 rules/r.md:2 skills/a/SKILL.md:5 skills/a/SKILL.md:6 skills/a/SKILL.md:7 skills/a/SKILL.md:8 skills/a/SKILL.md:10 skills/a/SKILL.md:11 skills/a/SKILL.md:12 skills/a/SKILL.md:13 skills/a/SKILL.md:14 skills/a/SKILL.md:15 skills/a/SKILL.md:16" \
+  "$(printf '%s\n' "$FOUT" | sed -E 's/^([^:]+:[0-9]+):.*/\1/' | sort -t: -k1,1 -k2,2n | tr '\n' ' ' | sed 's/ $//')"
+python3 "$SCAN" --root "$FX/nowhere" >/dev/null 2>&1; assert_eq "a root with no skills directory is a usage error (exit 2)" 2 $?
+python3 "$SCAN" --bogus >/dev/null 2>&1; assert_eq "an unknown argument is a usage error (exit 2)" 2 $?
+
+# ── #427: two blocks, run as written ──
+# spec-example: gh-egress-call-sites / what the two audit blocks do with a failed read and a failed write
+fence_after() { # file, text of a heading: the first bash block below it
+  awk -v h="$2" 'index($0, h) && !on { on = 1; next } on && /^```bash/ { f = 1; next } f && /^```/ { exit } f { print }' "$1"
+}
+RUN="$FX/run"; mkdir -p "$RUN/bin" "$RUN/plugin/scripts"
+cat > "$RUN/plugin/scripts/gh-egress.sh" <<'STUB'
+printf '%s\n' "$*" >> "$RUN/egress.log"; while [ $# -gt 0 ]; do [ "$1" = --body ] && printf '%s' "$2" > "$RUN/sent"; [ "$1" = --body-file ] && cat "$2" > "$RUN/sent"; shift; done
+exit "${EGRESS_RC:-0}"
+STUB
+printf '#!/usr/bin/env bash\n[ "${GH_RC:-0}" = 0 ] || { echo "HTTP 502 (stub)" >&2; exit 1; }\ncat "$RUN/body"\n' > "$RUN/gh.stub"
+install -m 755 "$RUN/gh.stub" "$RUN/bin/gh" || exit 1
+export RUN
+block() { # block file, then VAR=value …: run it as one Bash call
+  local b="$1"; shift; rm -f "$RUN/egress.log" "$RUN/sent"
+  env PATH="$RUN/bin:$PATH" CLAUDE_PLUGIN_ROOT="$RUN/plugin" GITHUB_REPO=o/r SCRUB_LEVEL=warn TMPDIR="$RUN" "$@" bash "$b" > "$RUN/out" 2> "$RUN/err"; BRC=$?
+}
+fence_after "$SK/idd-diagnose/SKILL.md" '#### E. Audit trail PATCH' | sed 's/^COMMENT_ID=<.*/COMMENT_ID=9/' > "$RUN/diag.sh"
+fence_after "$SK/idd-all-chain/SKILL.md" '##### proceed-anyway audit trail PATCH (bash)' > "$RUN/chain.sh"
+printf 'the diagnosis\n' > "$RUN/body"
+block "$RUN/diag.sh"
+assert_eq "idd-diagnose audit: written, exit 0" 0 "$BRC"
+assert_output_grep "idd-diagnose audit: the comment keeps its text" "the diagnosis" "$RUN/sent"
+block "$RUN/diag.sh" EGRESS_RC=10
+assert_eq "idd-diagnose audit: the wrapper's refusal is the block's exit status" 10 "$BRC"
+assert_output_grep "idd-diagnose audit: ...and stderr says so" "10" "$RUN/err"
+assert_eq "idd-diagnose audit: ...and no scratch file is left" "" "$(ls "$RUN" | grep '^idd-diagnose-patch-')"
+: > "$RUN/body"
+block "$RUN/chain.sh" ROOT_ISSUE=5
+assert_output_grep "idd-all-chain audit: an issue with a title only gets the audit block" "diagnosis bypassed" "$RUN/sent"
+block "$RUN/chain.sh" ROOT_ISSUE=5 GH_RC=1
+refute "idd-all-chain audit: a body that could not be read is not overwritten" test -e "$RUN/egress.log"
+assert_output_grep "idd-all-chain audit: ...and the line Phase 4 lists is printed" "proceed-anyway audit not written" "$RUN/err"
+assert_eq "idd-all-chain audit: ...and the chain goes on" 0 "$BRC"
+block "$RUN/chain.sh" ROOT_ISSUE=5 EGRESS_RC=11
+assert_eq "idd-all-chain audit: a refused write does not stop the chain" 0 "$BRC"
+assert_output_grep "idd-all-chain audit: ...and prints the line with the wrapper's status" "gh-egress exit 11" "$RUN/err"
+
+refute_output_grep "idd-verify: the PR-mode master comment is not piped into tail" \
+  'master.md" 2>&1 | tail -1' "$SK/idd-verify/SKILL.md"
+
+# #483 (2): unattended, a post that needs a person is not sent, and the run says so at the end
+PS="$PLUGIN_ROOT/rules/privacy-scrubbing.md"; UC="$PLUGIN_ROOT/references/unattended-contract.md"
+assert_output_grep "privacy-scrubbing: unattended, a post that needs a person is not sent" "references/unattended-contract.md" "$PS"
+assert_output_grep "unattended-contract: the section exists" "## Not sent" "$UC"
+assert_output_grep "unattended-contract: the cases are a closed list" "只有這兩種，不得依性質相似類推" "$UC"
+assert_output_grep "unattended-contract: names the helper that records the line" "record_not_sent" "$UC"
+assert_output_grep "idd-all: the final report lists what was not sent" 'list_not_sent "$CWD"' "$SK/idd-all/SKILL.md"
 
 print_summary "gh-egress-rollout (#226)"

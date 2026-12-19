@@ -431,6 +431,7 @@ Gate check 通過後,用 `TaskCreate` 為 close stage 建 todo list(收到 `ORCH
 
 ```
 TaskCreate(name="read_issue_type", description="Step 0 之前 (#385): 跑〈Step 0 之前：讀 issue type〉的區塊，每張 issue 一次；印出的 close type #N: TYPE=… 決定之後走 meeting 分支或一般流程（最新受信任 Diagnosis 的 ### Type；label 與本文不決定）；Close stopped 就停下、不 close")
+TaskCreate(name="privacy_scrub_gate", description="每次寫到 GitHub 之前：依 rules/privacy-scrubbing.md 解析 $SCRUB_LEVEL、對全文做語意自審，一律經 gh-egress.sh --scrub-attested 送出")
 TaskCreate(name="check_prerequisites", description="gh issue view 確認 OPEN + git log --grep=#NNN 確認有 commit 引用")
 TaskCreate(name="check_attachments", description="確認 closing comment 即將引用的 attachment 在 .claude/.idd/attachments/issue-NNN/ 仍存在(防止使用者搬檔造成失效引用);manifest 對照 issue 當下 attachment list,新增的不重新 fetch(那是 idd-diagnose 工作)。依 rules/process-attachments.md。")
 TaskCreate(name="check_open_prs", description="Step 1.5: gh pr list 找引用 #NNN 的 open PR；若有 unmerged PR → refuse close")
@@ -1111,10 +1112,13 @@ When `RESIDUE_TRIGGER == "true"`, AskUserQuestion per IC_R011 canonical pattern.
 ```bash
 # Loop per-item: if residue has multiple distinct items (decided via inline AskUserQuestion for picker)
 for item in $selected_items; do
-  NEW_ISSUE_URL=$(gh issue create --repo "$GITHUB_REPO" \
+  # （#427）經 gh-egress.sh 建立：內文先過 rules/privacy-scrubbing.md 的自審，$SCRUB_LEVEL 與 Step 4 相同，
+  # 與這一行放在同一次工具呼叫。被拒或失敗的那一項不是 Filed：audit 記 Not filed，不拿空的 issue 號往下用。
+  NEW_ISSUE_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create --repo "$GITHUB_REPO" \
     --title "[<type>] <description> (residue from #${NUMBER})" \
     --body "$BODY_WITH_RESIDUE_QUOTE_AND_SOURCE_LINK" \
-    --label "<type>,confidence:confirmed,priority:P3")
+    --label "<type>,confidence:confirmed,priority:P3" \
+    --scrub-attested "$SCRUB_LEVEL") || echo "Not filed: <description> — gh-egress exit $?" >&2
 done
 ```
 
@@ -1130,6 +1134,7 @@ The closing summary (Step 2 已 drafted but not yet posted, same pattern as Step
 |---|---|
 | `still residue — acknowledge as-is` | `**Acknowledged as still residue**: <RESIDUE_CONTENT quoted>` |
 | `file as follow-up issue(s)` (1+ filed) | `**Filed**: #X, #Y, #Z` |
+| a follow-up whose creation was refused or failed (#427) | `**Not filed**: <title> — <the line the command printed>` |
 | `skip — record in audit trail only` | `**Skipped per user choice** (residue text quoted for posterity): <RESIDUE_CONTENT quoted>` |
 | silent skip (triggered=false) | `**$AUDIT_REASON**` (one line, no separate block) |
 | `AI_LOW_BAR_ISSUE_FILING=false` env var | `**Skipped** (AI_LOW_BAR_ISSUE_FILING=false, per IC_R011 rollback)` |
@@ -1154,7 +1159,7 @@ The closing summary (Step 2 已 drafted but not yet posted, same pattern as Step
 # （third-party=enforce / own-public=warn / private=light），派送前先跑 LLM 隱私自審；
 # 有 @mention 時另帶 --mention-attested（rules/tagging-collaborators.md 5-step 後）。
 CLOSING_COMMENT_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $NUMBER --repo $GITHUB_REPO --body "$CLOSING_COMMENT" --scrub-attested "$SCRUB_LEVEL") || {
-  echo "ERROR: gh issue comment failed for #$NUMBER" >&2
+  echo "ERROR: the closing comment was not posted to #$NUMBER" >&2
   exit 1
 }
 
@@ -1420,13 +1425,15 @@ patch_closing_comment_append() {
   # is silent in the worst direction: the PATCH succeeds, with the other run's
   # text. Exactly the criterion #288 wrote down, in a file that scan never
   # reached.
-  PATCH_JSON=$(mktemp "${TMPDIR:-/tmp}/idd-close-patch-XXXXXX") || {
+  PATCH_BODY=$(mktemp "${TMPDIR:-/tmp}/idd-close-patch-XXXXXX") || {
     echo "WARN: cannot create a scratch file — audit trail PATCH skipped" >&2; return 0; }
-  jq -n --arg b "${existing}${append_block}" '{body: $b}' > "$PATCH_JSON"
-  gh api -X PATCH "/repos/${GITHUB_REPO}/issues/comments/${CLOSING_COMMENT_ID}" \
-    --input "$PATCH_JSON" -q '.html_url' >/dev/null || \
-    echo "WARN: gh api PATCH failed — audit trail incomplete" >&2
-  rm -f "$PATCH_JSON"
+  printf '%s%s' "${existing}" "${append_block}" > "$PATCH_BODY"
+  # （#483）comment 的改寫也經 gh-egress.sh（edit-comment 只收 --body-file）。整則重送、整則重掃：Step 4 帶過
+  # --mention-attested <名單> 的話，這一行補上同一個旗標與名單，否則原本確認過的 @login 會被拒（結束碼 11）。
+  bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit-comment "$CLOSING_COMMENT_ID" --repo "$GITHUB_REPO" \
+    --body-file "$PATCH_BODY" --scrub-attested "$SCRUB_LEVEL" >/dev/null || \
+    echo "WARN: the closing comment was not updated (gh-egress exit $?) — audit trail incomplete" >&2
+  rm -f "$PATCH_BODY"
 }
 
 # ── Marketplace half: one scan, by the one implementation (#549) ──
