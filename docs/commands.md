@@ -211,6 +211,8 @@ What a person does about each group: remove the `parking-lot` label (or apply it
 | `--points-from=<comment-url\|issue-body>` | reply type 必填，逐點來源（human-facing 逐點回覆：verbatim blockquote 對方原文 → 各點怎麼改 + SHA 錨定） |
 | `#N #N #N` (batch mode, v2.34.0+) | Same comment goes to each issue (3 `gh issue comment` calls, one master report) |
 
+**Attachments of the quoted source** (#415): when the external message a comment quotes (Telegram, mail) carries files, every type downloads them to a session temporary directory and hands them to `scripts/attach-upload.py`. On a private repository they are uploaded to the attachments release and linked; on a public repository they are not uploaded unless you say so, and the comment lists file name, size and SHA-256 with the words「公開 repo，未上傳」.
+
 **Workflow position**: Side-quest, any phase. Use when a real-time decision / context fact deserves the audit trail but doesn't merit a new issue.
 
 **Spec**: [`skills/idd-comment/SKILL.md`](../plugins/issue-driven-dev/skills/idd-comment/SKILL.md)

@@ -207,7 +207,8 @@ The order matters because the pointer must contain the master URL. This pattern 
 #    that failed on permissions or rate limit left the audit trail incomplete and
 #    the run called it done.
 set -o pipefail
-if ! MASTER_URL=$(gh pr comment "$PR" --repo "$REPO" --body-file "$VERIFY_DIR/master.md"); then
+# (#483) both posts go through gh-egress.sh: a PR comment is an issue comment, the PR number is the issue number
+if ! MASTER_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment "$PR" --repo "$REPO" --body-file "$VERIFY_DIR/master.md" --scrub-attested "$SCRUB_LEVEL"); then
   echo "✗ could not post the master comment — refusing to publish pointers to a URL that does not exist" >&2
   exit 1
 fi
@@ -222,7 +223,7 @@ for I in $REFD_ISSUES; do
   # level down.
   sed "s|__MASTER_URL__|$MASTER_URL|g" "$VERIFY_DIR/pointer_template.md" \
     > "$VERIFY_DIR/pointer-$I.md"
-  gh issue comment "$I" --repo "$REPO" --body-file "$VERIFY_DIR/pointer-$I.md" &
+  bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment "$I" --repo "$REPO" --body-file "$VERIFY_DIR/pointer-$I.md" --scrub-attested "$SCRUB_LEVEL" >/dev/null &
   PTR_PIDS="$PTR_PIDS $!"
 done
 PTR_FAILED=0

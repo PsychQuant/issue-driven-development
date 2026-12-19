@@ -932,6 +932,132 @@ odd 'exit 42' comment 5 --body hello; assert_exit "gh exits 42: exit 1, below th
 odd 'echo "gh: Not Found (HTTP 404)" >&2; echo "{\"message\":\"Not Found\"}"; exit 1' edit 5 --remove-label x
 assert_exit "removing a label when the issue itself is not there fails" 1 "$RC"
 
+# ── #580: which python3 runs the scans ───────────────────────────────────────────────────────────────────────────────
+# spec-example: mention-markdown-safety / which python3 runs the scan
+# The wrapper took the first python3 on PATH. When that one had no parser (a project's leftover .venv/bin at the front of
+# PATH) it refused, did not say which interpreter it had used, and advised a pip install that went into that interpreter.
+echo "gh-egress: the interpreter of the scans (#580)"
+PYREAL="$(command -v python3)"
+mkpy() { # dir kind → a python3 in dir: noparser (cannot load the parser), badscan (loads it, the scan fails), dead
+  mkdir -p "$1"
+  case "$2" in
+    noparser) printf '#!/bin/sh\ncase " $* " in *mention_scan_text.py*) echo "ModuleNotFoundError: No module named markdown_it" >&2; exit 1 ;; esac\nexec "%s" "$@"\n' "$PYREAL" ;;
+    badscan)  printf '#!/bin/sh\ncase " $* " in *" --probe "*) exec "%s" "$@" ;; *mention_scan_text.py*) echo "gh-egress: Markdown mention scan unavailable (RuntimeError)." >&2; exit 12 ;; esac\nexec "%s" "$@"\n' "$PYREAL" "$PYREAL" ;;
+    dead)     printf '#!/bin/sh\nexit 127\n' ;;
+  esac > "$1/python3"
+  /bin/chmod +x "$1/python3"
+}
+# a PATH with the tools the wrapper calls and no python3 but the ones a test puts in front
+TOOLS="$WORK/tools"; mkdir -p "$TOOLS"
+for t in bash sh cat grep sed sort mktemp rm dirname cp tr wc head tail awk cut env; do
+  tp="$(command -v "$t")" && ln -s "$tp" "$TOOLS/$t"
+done
+mkpy "$WORK/py-a" noparser; mkpy "$WORK/py-b" noparser; mkpy "$WORK/py-c" badscan; mkpy "$WORK/py-d" dead
+pyrun() { calls_reset; OUT="$(PATH="$1" bash "$SCRIPT" comment 5 --repo o/r --body "plain words here" "${ATT[@]}" 2>"$WORK/err")"; RC=$?; }
+pyrun "$WORK/py-a:$PATH"
+assert_exit "the first python3 has no parser, a later one has: dispatched" 0 "$RC"; assert_eq "… once" 1 "$(ncalls)"
+pyrun "$WORK/py-a:$WORK/py-b:$PATH"
+assert_exit "two without the parser, then a good one: dispatched" 0 "$RC"; assert_eq "… and nothing is said about the search" "" "$(cat "$WORK/err")"
+pyrun "$WORK/py-a:$WORK/py-b:$TOOLS"
+assert_exit "no python3 on PATH loads the parser: refused (exit 12)" 12 "$RC"; assert_eq "… nothing was sent" 0 "$(ncalls)"
+assert_grep "… the message names the first interpreter it tried" "$WORK/py-a/python3" "$(cat "$WORK/err")"
+assert_grep "… and the second" "$WORK/py-b/python3" "$(cat "$WORK/err")"
+assert_grep "… with what each one said" "No module named markdown_it" "$(cat "$WORK/err")"
+assert_eq "… it does not advise a bare 'python3 -m pip install'" 0 "$(grep -c " python3 -m pip install" "$WORK/err")"
+assert_grep "… it says the interpreter of the install is the person's choice" "<one of the interpreters above> -m pip install -r" "$(cat "$WORK/err")"
+pyrun "$WORK/py-a:$WORK/py-a:$WORK/py-b:$TOOLS"
+assert_eq "an interpreter that is on PATH twice is tried and listed once" 1 "$(grep -c "py-a/python3" "$WORK/err")"
+pyrun "$WORK/py-d:$TOOLS"
+assert_exit "the only python3 cannot run: refused (exit 12), as before" 12 "$RC"
+pyrun "$TOOLS"
+assert_exit "no python3 on PATH at all: refused (exit 12), as before" 12 "$RC"
+pyrun "$WORK/py-c:$PATH"
+assert_exit "the parser loads and the scan itself fails: refused (exit 12), no other interpreter is tried" 12 "$RC"
+assert_grep "… the message names the interpreter that ran the scan" "$WORK/py-c/python3" "$(cat "$WORK/err")"
+assert_eq "… nothing was sent" 0 "$(ncalls)"
+# the gates before the scan still answer first when no interpreter loads the parser
+PATH="$WORK/py-a:$TOOLS" bash "$SCRIPT" comment 5 --repo o/r --body "plain words here" >/dev/null 2>&1
+assert_exit "no parser anywhere, no attestation: the attestation refusal comes first (exit 13)" 13 $?
+PATH="$WORK/py-a:$TOOLS" bash "$SCRIPT" comment 5 --repo o/r --body "see /Users/alice/x" "${ATT[@]}" >/dev/null 2>&1
+assert_exit "no parser anywhere, a home path: the privacy net still answers (exit 10)" 10 $?
+
+# ── #355: email addresses and Message-ID headers ─────────────────────────────────────────────────────────────────────
+# spec-example: gh-egress-identifier-net / what the identifier net does with an address
+# Email-shaped strings and Message-ID headers were left to the self-review alone. Local sessions: at `enforce` (a
+# repository the user cannot write to) they are refused; at `warn` and `light` they are sent with one warning line.
+echo "gh-egress: email addresses and Message-ID headers (#355)"
+ATTE=(--scrub-attested enforce); ATTL=(--scrub-attested light); A=@
+idn() { calls_reset; OUT="$(bash "$SCRIPT" "$@" 2>"$WORK/err")"; RC=$?; }
+idn comment 5 --repo o/r --body "write to someone${A}corp-mail.io about it" "${ATTE[@]}"
+assert_exit "enforce: an email address is refused (exit 10)" 10 "$RC"; assert_eq "… nothing was sent" 0 "$(ncalls)"
+assert_grep "… the message names it" "someone${A}corp-mail.io" "$(cat "$WORK/err")"
+assert_grep "… and says how a confirmed address is sent" "--email-attested" "$(cat "$WORK/err")"
+for lv in warn light; do
+  idn comment 5 --repo o/r --body "write to someone${A}corp-mail.io about it" --scrub-attested "$lv"
+  assert_exit "$lv: the same body is sent" 0 "$RC"; assert_eq "… once" 1 "$(ncalls)"
+  assert_grep "… with one warning that names the address" "someone${A}corp-mail.io" "$(cat "$WORK/err")"
+done
+idn comment 5 --repo o/r --body "plain words, nothing to see" "${ATT[@]}"
+assert_eq "warn, no address: no warning" "" "$(cat "$WORK/err")"
+idn create --repo o/r --title "mail from boss${A}corp-mail.io bounced" --body "plain body text" "${ATTE[@]}"
+assert_exit "enforce: an address in the title is refused" 10 "$RC"
+printf 'From the log:\nMessage-ID: <CAF8xyz123%smail.corp-mail.io>\n' "$A" > "$WORK/mid.md"
+idn comment 5 --repo o/r --body-file "$WORK/mid.md" "${ATTE[@]}"
+assert_exit "enforce: a Message-ID header in a body file is refused" 10 "$RC"; assert_grep "… named as a Message-ID" "Message-ID" "$(cat "$WORK/err")"
+idn comment 5 --repo o/r --body $'> message-id:   <20261201.abc123.local-part>\nrest' "${ATTE[@]}"
+assert_exit "enforce: a quoted, lower-case Message-ID without an at sign is refused" 10 "$RC"
+idn check --body "write to someone${A}corp-mail.io" "${ATTE[@]}"
+assert_exit "enforce: check reports it too" 10 "$RC"
+# addresses that identify nobody: GitHub's own, the reserved documentation domains, an scp-style remote
+while IFS= read -r text; do
+  idn comment 5 --repo o/r --body "see $text here" "${ATTE[@]}"
+  assert_exit "enforce: '$text' is not an address of a person: sent" 0 "$RC"
+done <<ROWS
+12345+octo${A}users.noreply.github.com
+noreply${A}github.com
+git${A}github.com:o/r.git
+git${A}ghe.corp-mail.io:team/repo.git
+a.person${A}example.com
+b${A}mail.example.org
+c${A}host.test
+d${A}x.invalid
+react${A}18.2.0 and actions/checkout${A}v4.1.0
+user${A}host
+ROWS
+idn comment 5 --repo o/r --body "git${A}corp-mail.io is a mailbox, not a remote" "${ATTE[@]}"
+assert_exit "enforce: 'git' at a host with no colon after it is an address" 10 "$RC"
+# a colon that ends a word is not a remote: the scp form has its path right after the colon
+for rest in ": escalation" ":" $':\nnext line' $':\tx' ":)" ":，請聯絡"; do
+  idn comment 5 --repo o/r --body "Contact git${A}corp-mail.io${rest}" "${ATTE[@]}"
+  assert_exit "enforce: 'git' at a host, then $(printf '%q' "$rest"): refused" 10 "$RC"
+done
+for rest in ":/srv/repo.git" ":~team/repo.git" ":<owner>/<repo>.git"; do
+  idn comment 5 --repo o/r --body "clone git${A}corp-mail.io${rest}" "${ATTE[@]}"
+  assert_exit "enforce: 'git' at a host, then $rest: a remote, sent" 0 "$RC"
+done
+# a confirmed address
+idn comment 5 --repo o/r --body "report to security${A}corp-mail.io" --email-attested "security${A}corp-mail.io" "${ATTE[@]}"
+assert_exit "enforce: an address named by --email-attested is sent" 0 "$RC"
+assert_eq "… and the flag does not reach gh" 0 "$(grep -c -- 'email-attested' "$FAKE_GH_CALLS")"
+idn comment 5 --repo o/r --body "report to security${A}corp-mail.io and other${A}corp-mail.io" --email-attested="Security${A}Corp-Mail.io" "${ATTE[@]}"
+assert_exit "enforce: an address the flag does not name is still refused" 10 "$RC"
+assert_grep "… and only that one is named" "other${A}corp-mail.io" "$(cat "$WORK/err")"
+assert_eq "… the confirmed one is not" 0 "$(grep -c "security${A}corp-mail.io" "$WORK/err")"
+idn comment 5 --repo o/r --body --email-attested "x${A}corp-mail.io" "${ATTE[@]}"
+assert_exit "--email-attested where a body is expected is a usage error (exit 14)" 14 "$RC"
+idn comment 5 --repo o/r --body "plain words" --email-attested
+assert_exit "--email-attested without a value is a usage error (exit 14)" 14 "$RC"
+# a cloud session keeps its own line (#778): the same text is exit 16 there, and what the person saw passes
+export IDD_CLOUD_HOLD="$WORK/cloud-hold-355"; rm -f "$IDD_CLOUD_HOLD"
+printf 'write to someone%scorp-mail.io\n' "$A" > "$WORK/cb355"; : > "$WORK/notitle355"
+. "$HERE/../../lib/cloud-session.sh"
+OUT="$(CLAUDE_CODE_REMOTE=true bash "$SCRIPT" comment 5 --repo o/r --body-file "$WORK/cb355" "${ATTE[@]}" 2>/dev/null)"
+assert_exit "cloud, enforce: the cloud line answers (16), not this net (10)" 16 $?
+OUT="$(CLAUDE_CODE_REMOTE=true CLAUDE_CODE_SESSION_ATTENDED=1 bash "$SCRIPT" comment 5 --repo o/r --body-file "$WORK/cb355" \
+  --shown "$(idd_cloud_shown_sum "$WORK/notitle355" "$WORK/cb355")" "${ATTE[@]}" 2>/dev/null)"
+assert_exit "cloud, attended, shown: sent as before, this net does not refuse it" 0 $?
+unset IDD_CLOUD_HOLD
+
 # ── §cloud (#778 fix 1): in a cloud session the wrapper itself scans the exact body and reads the run's hold ──────────
 # spec-example: cloud-session-runtime / what gh-egress sends in a cloud session
 echo "gh-egress: cloud session (#778)"
