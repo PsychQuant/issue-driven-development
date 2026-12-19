@@ -32,6 +32,8 @@ Paths are relative to the directory the skill runs in (`--cwd`, which in rest mo
 | `.claude/local` | — | read only | Named only in a comment of `scripts/migrate-idd-config.sh` about a path it must not follow |
 | `.claude/state` | — | read only | `.claude/state/idd-bridge.json`, the legacy place of the bridge bookmark; `idd-comment` reads it as a fallback |
 | `.claude/rules` | — | read only | Rules of the target repository, read by `idd-diagnose` and `idd-issue` |
+| `.claude/commands` | `spectra init`, run by `scripts/spec-change.py init` (#503): the `spectra*` files in it | in the directory | Committed at once with the spec directory, on the branch of the issue |
+| `.claude/settings.json` | `spectra init`, run by `scripts/spec-change.py init` (#503) | in the directory | The script puts it back as it was, or removes it when there was none |
 | `.claude/.idd/issue-pending` | — | not in the working tree | Named in `idd-issue` as a place that was considered and rejected; pasted images go to the system's temporary folder |
 | `.claude/.idd/global.json` | `scripts/idd-repo-map.sh` | not in the working tree | In the user's home folder (`~/.claude/.idd/global.json`) |
 | `.claude/issue-driven-dev.global.json` | — | not in the working tree | In the user's home folder; named in `idd-config` as a configuration that is not used |
