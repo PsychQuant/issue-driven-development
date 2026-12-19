@@ -25,6 +25,18 @@
 #
 # Flags: --repo <root> (default git toplevel) --id <session>
 #        (default $IDD_SESSION_ID or tree-$PPID) --pid <pid> (default $PPID).
+#        --session-of <pid>  the skills' form of acquire and release (#680); <pid>
+#        is the caller's $PPID. It replaces --id and --pid.
+#
+# --session-of (#680): a block run through a shell of its own (`bash <<EOF`, a
+# script file) sees that shell as $PPID, so `tree-$PPID` named the same session
+# differently from one call to the next, and the session was told its own lock is
+# held by another one. Closed list, first match wins:
+#   id   IDD_SESSION_ID / session-$CLAUDE_CODE_SESSION_ID / tree-<pid>
+#   pid  $CLAUDE_PID when it is a live process / <pid>
+# With --session-of a lock is also mine when it records my pid with the same
+# start time, unless IDD_SESSION_ID names the sessions: one process keeps its
+# lock over a change of session id (/clear) and over an update from `tree-<pid>`.
 #
 # Lock = a FILE (.claude/.idd/tree-lock) created with `set -C` (noclobber) so
 # create-with-content is ATOMIC — no two-step mkdir/write window (verify B2).
@@ -44,17 +56,25 @@ set -u
 SUB="${1:-}"; shift 2>/dev/null || true
 REPO="" ; ID="${IDD_SESSION_ID:-tree-$PPID}" ; PID="$PPID"
 TTL="${IDD_TREE_LOCK_TTL:-1800}"   # staleness window (s) when the pid is unverifiable
-usage() { echo "usage: idd-tree-lock.sh <acquire|release|holder|reclaim-stale> [--repo <root>] [--id <id>] [--pid <pid>]" >&2; exit 2; }
+SESSION_OF=""
+usage() { echo "usage: idd-tree-lock.sh <acquire|release|holder|reclaim-stale> [--repo <root>] [--id <id>] [--pid <pid>] | --session-of <pid>" >&2; exit 2; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo) REPO="${2:-}"; shift 2 || usage ;;
     --id)   ID="${2:-}";   shift 2 || usage ;;
     --pid)  PID="${2:-}";  shift 2 || usage ;;
+    --session-of) SESSION_OF="${2:-}"; [ -n "$SESSION_OF" ] || usage; shift 2 || usage ;;
     *) usage ;;
   esac
 done
 [ -n "$SUB" ] || usage
+if [ -n "$SESSION_OF" ]; then
+  PID="$SESSION_OF"
+  case "${CLAUDE_PID:-}" in ''|*[!0-9]*) ;; *) [ "$CLAUDE_PID" -gt 0 ] && kill -0 "$CLAUDE_PID" 2>/dev/null && PID="$CLAUDE_PID" ;; esac
+  ID="${IDD_SESSION_ID:-}"
+  [ -n "$ID" ] || case "${CLAUDE_CODE_SESSION_ID:-}" in ''|*[!A-Za-z0-9._-]*) ID="tree-$PID" ;; *) ID="session-$CLAUDE_CODE_SESSION_ID" ;; esac
+fi
 
 # Sanitize identity inputs. id is written into the lock file; pid is fed to
 # `kill -0`. pid MUST be a positive integer — `kill -0 0` probes the caller's own
@@ -118,6 +138,16 @@ holder_is_live() {
   return 1
 }
 
+# Is the lock mine? Same id; or, with --session-of and no IDD_SESSION_ID, the same process: the recorded pid is
+# mine and both start times are known and equal (an unknown one never counts as equal).
+lock_is_mine() {
+  local hstart
+  [ "$(field holder)" = "$ID" ] && return 0
+  [ -n "$SESSION_OF" ] && [ -z "${IDD_SESSION_ID:-}" ] && [ "$(field pid)" = "$PID" ] || return 1
+  hstart="$(norm_ws "$(field pid_start)")"
+  [ -n "$hstart" ] && [ "$hstart" = "$(pid_start "$PID")" ]
+}
+
 ensure_parent() { mkdir -p "$LOCK_PARENT" 2>/dev/null; }
 
 # Keep per-machine PID/heartbeat state out of Git without changing host policy.
@@ -156,7 +186,7 @@ case "$SUB" in
     # Re-entrant: the lock is already MINE (same id) — e.g. this instance reusing
     # the tree after an aborted issue that never released. Re-own + refresh; do NOT
     # treat my own live $PPID as a "live other" and spuriously self-escalate (#183 R2 F1).
-    [ "$(field holder)" = "$ID" ] && { write_info; exit 0; }
+    lock_is_mine && { write_info; exit 0; }
     holder_is_live && exit 3                    # held by a LIVE other session
     # Stale → reclaim inside an atomic `mkdir` mutex so concurrent reclaimers
     # SERIALIZE. A bare mv-aside has a lap window — a late reclaimer's mv can move
@@ -181,7 +211,7 @@ case "$SUB" in
   release)
     [ -f "$LOCK" ] || { echo "tree lock already free: $LOCK" >&2; exit 0; }
     OWNER="$(field holder)"
-    if [ "$OWNER" != "$ID" ]; then
+    if ! lock_is_mine; then
       echo "tree lock unchanged: held by $OWNER, not $ID; release with the same --id used for acquire (--pid does not select the holder)" >&2
       exit 0
     fi

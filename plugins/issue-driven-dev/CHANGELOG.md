@@ -354,6 +354,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A session is no longer told that its own tree lock is held by another one (#680).** The lock was named after
+  `$PPID`, which is Claude Code when a block runs directly in the Bash tool and the wrapping shell when the same
+  block runs through `bash <<EOF` or from a script file; the second call then moved the session into a clone of its
+  own. `idd-tree-lock.sh` has a `--session-of <pid>` form, used by `idd-implement` and `idd-close`, that names the
+  session by `CLAUDE_CODE_SESSION_ID` and the process by `CLAUDE_PID` when Claude Code sets them. Change
+  `idd-680-session-identity`.
 - **The stops of `/idd-clarify` and of `idd-issue`'s plugin check stop (#437).** Six blocks of `idd-clarify`, the
   block of `idd-issue` that checks the plugin of a `.docx`, Telegram, Mail or Notes source, and the block of
   `references/cross-repo-cwd.md` called a function nobody defined: the shell printed "command not found" and went

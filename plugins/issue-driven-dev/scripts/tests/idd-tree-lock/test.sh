@@ -263,4 +263,35 @@ mv "$R/lock.new" "$R/.claude/.idd/tree-lock"
 acq "$R" B "$$" >/dev/null 2>&1; assert_exit "f22c real ps: start time differs -> reclaimed" 0 $?
 kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null; rm -rf "$R"
 
+# ── Fixture 23 (#680): --session-of names a session the same way whatever shell the block runs in. ──
+# spec-example: concurrent-session-tree-lock / who a lock belongs to
+R="$(mk_repo)" || exit 1; sleep 120 & CLA=$!; sleep 120 & CLB=$!
+L="$R/.claude/.idd/tree-lock"
+# in <claude pid> <session id> <idd session id> <command> — the block as a skill hands it to a shell of its own
+in_session() {
+  local cp="$1" sid="$2" idd="$3"; shift 3
+  env -u CLAUDE_PID -u CLAUDE_CODE_SESSION_ID -u IDD_SESSION_ID ${cp:+"CLAUDE_PID=$cp"} ${sid:+"CLAUDE_CODE_SESSION_ID=$sid"} \
+    ${idd:+"IDD_SESSION_ID=$idd"} bash -c 'bash "$0" "$1" --repo "$2" --session-of "$PPID"; exit $?' "$HELPER" "$1" "$R" >/dev/null 2>&1
+}
+in_session "$CLA" s1 "" acquire; assert_exit "f23a the first acquire" 0 $?
+assert_eq "f23b the holder is the session" "session-s1" "$(lockpid_holder "$R")"
+assert_eq "f23c the pid is the one Claude Code names" "$CLA" "$(lockpid "$R")"
+in_session "$CLA" s1 "" acquire; assert_exit "f23d the same session from another shell -> its own lock" 0 $?
+in_session "$CLB" s2 "" acquire; assert_exit "f23e another live session -> held" 3 $?
+in_session "$CLA" s9 "" acquire; assert_exit "f23f the same process after a change of session id -> its own lock" 0 $?
+in_session "$CLB" s2 "" release; require "f23g another session does not release it" test -e "$L"
+in_session "$CLA" s1 "" release; refute "f23h the same process releases it" test -e "$L"
+bash "$HELPER" acquire --repo "$R" --id "tree-$CLA" --pid "$CLA" >/dev/null 2>&1
+in_session "$CLA" s1 "" acquire; assert_exit "f23i a lock an earlier version wrote as tree-<pid> -> its own lock" 0 $?
+rm -f "$L"; bash "$HELPER" acquire --repo "$R" --id A --pid "$CLA" >/dev/null 2>&1
+in_session "$CLA" s1 B acquire; assert_exit "f23j IDD_SESSION_ID set: the id alone decides" 3 $?
+rm -f "$L"; printf 'holder=x\npid=%s\npid_start=\n' "$CLA" > "$L"
+in_session "$CLA" s1 "" acquire; assert_exit "f23k an unknown start time is not an equal one" 3 $?
+rm -f "$L"; in_session 999999 s1 "" acquire
+refute "f23l a CLAUDE_PID that is no live process is not recorded" test "$(lockpid "$R")" = 999999
+assert_eq "f23m without a session id the process names the holder" "tree-$CLB" \
+  "$(rm -f "$L"; in_session "$CLB" "" "" acquire; lockpid_holder "$R")"
+bash "$HELPER" acquire --repo "$R" --session-of >/dev/null 2>&1; assert_exit "f23n --session-of without a value is usage" 2 $?
+kill "$CLA" "$CLB" 2>/dev/null; wait "$CLA" "$CLB" 2>/dev/null; rm -rf "$R"
+
 print_summary "idd-tree-lock"

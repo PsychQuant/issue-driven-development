@@ -176,14 +176,11 @@ esac
 **在 Step 0.5 path resolution 之前**，先嘗試取得 shared working-tree lock：第一個 session 免費持有 main tree（direct-commit 零稅），後到的 session 偵測到 live holder 就**自己**移進一個獨立的 clone（#488）。沒有 session 需要預測未來或事後搬 tree（converged Option D，#183 discuss 2026-06-03）。
 
 ```bash
-# Identity for the lock: a PERSISTENT process pid. $PPID = the harness shell,
-# stable across this claude instance's Bash calls and dead once the instance
-# exits — the correct cross-terminal liveness anchor. Do NOT use $$ (this bash's
-# own pid, dead the instant the command returns → the lock would never hold,
-# #183 verify B1). Same-instance sub-agent concurrency (shared $PPID) is the
-# already-deferred Case A (worktree-isolation.md), out of scope here.
+# The lock names this session and its process (#183, #680): --session-of takes both from what Claude Code sets and
+# falls back to $PPID, the harness shell. Never $$, this shell's own pid: it is dead when the command returns, and
+# the lock would hold nothing. Sub-agents of one session share the lock (Case A, worktree-isolation.md).
 TREE_LOCK="${CLAUDE_PLUGIN_ROOT}/scripts/idd-tree-lock.sh"
-bash "$TREE_LOCK" acquire --repo "$CWD" --pid "$PPID" --id "${IDD_SESSION_ID:-tree-$PPID}"
+bash "$TREE_LOCK" acquire --repo "$CWD" --session-of "$PPID"
 LOCK_RC=$?
 case "$LOCK_RC" in
   0) echo "→ tree lock acquired — solo on shared tree ($CWD), zero worktree tax" ;;

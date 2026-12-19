@@ -1,0 +1,23 @@
+## ADDED Requirements
+
+### Requirement: A session recognizes its own lock whatever shell asks
+
+`idd-implement` and `idd-close` SHALL name themselves to the lock helper with `--session-of "$PPID"`. The helper SHALL take the id from the first of these that is usable (closed list): `IDD_SESSION_ID`; `session-` followed by `CLAUDE_CODE_SESSION_ID`; `tree-` followed by the pid. It SHALL take the pid from `CLAUDE_PID` when that names a live process, and otherwise from the option's value.
+
+With `--session-of`, a lock SHALL belong to the caller when its holder is the caller's id. When `IDD_SESSION_ID` is not set it SHALL also belong to the caller when it records the caller's pid and the caller's start time; a start time that is missing or cannot be read SHALL NOT count as equal. `acquire` SHALL return 0 for a lock that belongs to the caller, and `release` SHALL remove it. `--id` and `--pid` without `--session-of` SHALL behave as before.
+
+#### Scenario: the second call of a session runs in a shell of its own
+
+- **WHEN** a session that holds the lock runs the same `acquire` again from a script, where `$PPID` is another process
+- **THEN** it returns 0 and the session stays on the shared tree
+
+##### Example: who a lock belongs to
+
+| the lock was written by | the caller | `acquire` returns |
+| --- | --- | --- |
+| process A, session s1 | process A, session s1, from another shell | 0 |
+| process A, session s1 | process B, session s2 | 3 |
+| process A, session s1 | process A, session s9 | 0 |
+| process A as `tree-<A>` | process A, session s1 | 0 |
+| process A, id `A` | process A with `IDD_SESSION_ID=B` | 3 |
+| process A, without a start time | process A, session s1 | 3 |
