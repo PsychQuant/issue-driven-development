@@ -313,6 +313,9 @@ grep -q 'set ci.command' "$W/err" && ok || bad "status: not-configured has no me
 repo; cfg '{"ci":{"mode":"remote"}}'; status; expect "status: remote" 10 remote
 repo; cfg '{"ci":{"command":"true","timeout_seconds":"abc"}}'; status; expect "status: invalid config" 4 error
 repo; printf '' > "$R/.gitignore"; cfg "$MARKCMD"; ci cfg; status; expect "status: tracked config" 4 error
+# spec-example: local-ci-gate / the message for a tracked configuration
+# #501: … and says how to repair it, in the order that keeps the command
+if grep -qF 'git rm --cached .claude/.idd/local.json' "$W/err" && grep -qF 'Set ci.command only after that' "$W/err"; then ok; else bad "status: tracked config: no repair in: $(cat "$W/err")"; fi
 subco; cfg '{"ci":{"command":"true"}}'; status; expect "status: submodule checkout" 0 configured
 OUT=$(bash "$GATE" status --commit "$SHA" --cwd "$R" 2>"$W/err"); RC=$?; expect "status takes no --commit" 4 error
 OUT=$(bash "$GATE" nonsense --cwd "$R" 2>"$W/err"); RC=$?; expect "unknown subcommand" 4 error

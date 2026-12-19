@@ -50,7 +50,7 @@ assert_grep "the fetch uses paginated REST, like the gate does" \
 assert_grep "a failed fetch is distinguishable from an empty one" 'EW_OK=0' "$MD"
 refute_grep "no undefined \$N in the collector" 'gh issue view "$N"' "$MD"
 assert_grep "cluster: every ref'd issue is collected, not just one" \
-  'for I in $REFD_ISSUES' "$MD"
+  'for I in $(printf '"'"'%s'"'"' "$REFD_ISSUES")' "$MD"
 # The loop is worthless if the variable is never set. It was read in three
 # places in this skill and ASSIGNED IN NONE, so every one of them iterated an
 # empty list and the cluster case degraded to a single issue — while this very
@@ -237,16 +237,13 @@ echo "── who actually receives it ──"
 # reach it through the documented contract.
 assert_grep "Tier 1 receives it through CONTEXT_BLOCK" 'CONTEXT_BLOCK="${CONTEXT_BLOCK}' "$MD"
 assert_grep "the manual codex leg receives it too" '--instructions "You are verifying' "$MD"
-# The codex leg reads the block from a FILE, never from an interpolated value.
-# Two failures were mutually exclusive so one always held: a fresh shell per Bash
-# call left `$EW_BLOCK` empty (the #315 context silently missed the codex leg
-# entirely), or the model substituted the VALUE — verbatim third-party prose —
-# inside a double-quoted `--instructions "..."`. One `"` ends the argument; a
-# `$(...)` is command substitution in a call allowed to run `gh` and `rm`.
-# And the benign path already carried a `"`: the placeholder was written with
-# backslash-escaped quotes, which bash resolves to a literal `"` in the value.
-require "the manual codex --instructions carries the block, read from a file" \
-  bash -c 'grep -A3 -- "--instructions \"You are verifying" "$0" | grep -q "cat \"\$VERIFY_DIR/ew-block.md\""' "$MD_FILE"
+# The codex leg gets the block inside codex-prompt.md, which verify-round.py builds from the staged file (#349):
+# never as a value in the command text (one `"` in a comment would end the argument, a `$(...)` would run), and
+# never as a path, because codex-call has no file tool. Suite verify-round runs the skill's command and reads what
+# arrives.
+require "the manual codex command sends the assembled prompt file" \
+  bash -c 'grep -B2 -- "--instructions \"You are verifying" "$0" | grep -q -- "--prompt-file \"\$VERIFY_DIR/codex-prompt.md\""' "$MD_FILE"
+assert_output_grep "...which is assembled from the staged block" '"ew-block.md"' "$PLUGIN/scripts/verify-round.py"
 assert_grep "...and the block is staged to that file where it is built" \
   'printf '"'"'%s'"'"' "$EW_BLOCK" > "$VERIFY_DIR/ew-block.md"' "$MD"
 refute_grep "the untrusted body is never interpolated into the codex command" \
@@ -454,11 +451,9 @@ UNKNOWN_MISSING=$(printf '%s\n' "$MD" | awk '
   armed && /OUTPUT \(mandatory\)/ { armed = 0 }
   END { for (i = 1; i <= n; i++) if (!found[i]) miss++; print (miss ? miss : 0) }')
 assert_eq "...and each prompt says a missing file means UNKNOWN, not none" "0" "$UNKNOWN_MISSING"
-# The codex leg is the one that substitutes CONTENT rather than a path, so it
-# needs the same fail-closed behaviour in shell: `cat` of a missing file must
-# not leave the instructions silently short.
-assert_grep "the codex leg substitutes a loud placeholder when the file is unreadable" \
-  'EXTERNAL-WRITES CONTEXT UNAVAILABLE' "$MD"
+# The codex prompt holds CONTENT rather than a path, so a file that cannot be read must be said to be missing.
+assert_output_grep "the codex prompt says so when the block is unreadable" \
+  'UNAVAILABLE: {missing} could not be read' "$PLUGIN/scripts/verify-round.py"
 
 echo "── the absent case, and untrusted content ──"
 assert_grep "an empty record is reported as UNKNOWN, not 'nothing happened'" \

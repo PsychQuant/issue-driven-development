@@ -12,9 +12,11 @@ Usage:
       Makes <main folder>/.claude/worktrees/clone-<N>, or reuses the one an earlier call made for the same issue and
       origin. <main folder> is the main working tree of the repository that holds <dir>. The clone is on origin's
       default branch at what origin has: a commit that exists only in the main folder is not in it.
-      In the clone: user.name and user.email of the main folder; an exclude file for what the plugin keeps out of
-      git; a mark in its git directory; and `.claude/.idd/local.json` holding only the `ci` field of the main
-      folder's own, when that file meets the conditions the CI gate sets for it (below).
+      In the clone: its submodules, checked out at any depth (without a password prompt; git skips one whose update is
+      none), and when one cannot be, no clone is handed out (#842); user.name and user.email of the main folder; an
+      exclude file for what the plugin keeps out of git; a mark in its git directory; and `.claude/.idd/local.json`
+      holding only the `ci` field of the main folder's own, when that file meets the conditions the CI gate sets for it
+      (below).
       stdout: the directory, on the last line. stderr: what was done, with one line that begins `ci:`.
   idd-clone.py in-clone --cwd <dir>
       Exit 0 and print the main folder when <dir> is inside a clone that `create` made; exit 1 otherwise.
@@ -31,7 +33,8 @@ the clone answers not-configured as it does in any fresh clone):
 A file without a `ci` field, or no file, is `ci: none`.
 
 Exit: 0 done · 1 in-clone: not in such a clone · 2 usage · 3 git could not do it (no repository, no origin, the
-clone failed) · 4 the place is taken by something this helper did not make, or is reached through a link.
+clone or its submodules failed) · 4 the place is taken by something this helper did not make, or is reached through a
+link.
 """
 import json
 import os
@@ -67,8 +70,8 @@ def say(text):
     print(text, file=sys.stderr)
 
 
-def git(cwd, *args):
-    env = {k: v for k, v in os.environ.items() if k not in GIT_ENV_DROPPED}
+def git(cwd, *args, **extra_env):
+    env = dict({k: v for k, v in os.environ.items() if k not in GIT_ENV_DROPPED}, **extra_env)
     try:
         p = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, errors="surrogateescape", env=env)
     except OSError as exc:
@@ -228,6 +231,40 @@ def ignore_in_main(top):
         say(f"⚠ could not add .claude/worktrees/ to the main folder's exclude file; it may show as untracked there")
 
 
+def init_submodules(clone, n):
+    """Check out the submodules of the clone that have no content. A clone without them does not build, so a failure
+    is said and the folder is not handed out. In a clone that was there before, a submodule with content is left."""
+    if not os.path.lexists(os.path.join(clone, ".gitmodules")):
+        return
+    def missing():
+        rc, out, err = git(clone, "-c", "core.quotePath=false", "submodule", "status", "--recursive")
+        if rc != 0:
+            fail(rc, err)
+        return [line[1:].split(" ", 1)[1] for line in out.splitlines() if line.startswith("-")]
+
+    def fail(rc, err):
+        why = no_userinfo((err.splitlines() or ["git exited " + str(rc)])[-1])
+        raise Stop(3, f"the submodules of the clone for #{n} could not be checked out: {why[:300]}")
+
+    empty = missing()
+    for path in empty:   # a nested one belongs to the repository of the submodule above it
+        full = os.path.join(os.path.realpath(clone), path)
+        above = os.path.dirname(full)
+        while not os.path.isdir(above):
+            above = os.path.dirname(above)
+        rc, top, err = git(above, "rev-parse", "--show-toplevel")
+        if rc == 0:
+            rc, _, err = git(top, "-c", "core.hooksPath=/dev/null", "submodule", "--quiet", "update", "--init", "--recursive",
+                             "--", os.path.relpath(full, top), GIT_TERMINAL_PROMPT="0")
+        if rc != 0:
+            fail(rc, err)
+    if empty:
+        say(f"submodules: {len(empty)} checked out in the clone")
+        skipped = missing()   # update=none in the configuration: git leaves them and reports success
+        if skipped:
+            say(f"⚠ git skipped submodules the configuration turns off: {', '.join(skipped)}")
+
+
 def create(n, root):
     top = main_folder(root)
     rc, url, _ = git(top, "remote", "get-url", "origin")
@@ -254,6 +291,7 @@ def create(n, root):
         if not mark or mark["issue"] != n or rc != 0 or not same_origin(top, url, got):
             raise Stop(4, f"{dest} exists and is not the clone this helper made for #{n} from {shown}; "
                           "move it away or remove it, then run this again")
+        init_submodules(dest, n)
         say(f"reusing the clone of #{n}: {dest}")
         ignore_in_main(top)
         if not os.path.lexists(os.path.join(dest, *CONFIG_PARTS)):
@@ -276,6 +314,7 @@ def create(n, root):
                 or git(tmp, "symbolic-ref", "--quiet", "--short", "HEAD")[0] != 0 \
                 or git(tmp, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")[0] != 0:
             raise Stop(3, f"the clone of {shown} is not a repository of its own on a branch with a commit")
+        init_submodules(tmp, n)
         for key in CARRIED:
             rc, value, _ = git(top, "config", "--get", key)
             if rc == 0 and value and git(tmp, "config", key, value.splitlines()[0])[0] != 0:

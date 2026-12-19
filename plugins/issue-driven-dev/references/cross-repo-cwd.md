@@ -24,6 +24,8 @@ All cwd-aware IDD skills accept `--cwd /path/to/local/clone`:
 ## Resolution Algorithm (apply at Step 0 of every cwd-aware skill)
 
 ```bash
+# #656, #437: the block stops by itself; it does not rely on an abort defined somewhere else
+abort() { printf 'ABORT: %s\n' "$*" >&2; exit 1; }
 # 1. Parse --cwd flag (per-invocation override; takes precedence over everything)
 CWD_FLAG=""
 for arg in "$@"; do

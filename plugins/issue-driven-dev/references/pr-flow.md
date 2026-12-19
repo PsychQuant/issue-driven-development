@@ -130,10 +130,11 @@ Pre-conditions:
 - On default branch (`gh repo view --json defaultBranchRef -q .defaultBranchRef.name`)
 
 If branch already exists:
-- AskUserQuestion: checkout existing / create `${BRANCH}-2` suffix / abort
+- `idd-all` asks nobody (#391): `scripts/take-branch.sh` uses an empty one again, goes on with one that has unmerged commits, and makes `${BRANCH}-2` next to the leftover of a merged pull request; its header lists the rows
+- `idd-implement` run directly: AskUserQuestion: checkout existing / create `${BRANCH}-2` suffix / abort
 
 ```bash
-git checkout -b "$BRANCH"
+git checkout --no-overwrite-ignore -b "$BRANCH"
 ```
 
 ### Concurrent-session isolation (worktree) — #947

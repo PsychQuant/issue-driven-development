@@ -168,7 +168,7 @@ esac
 HELPER="${CLAUDE_PLUGIN_ROOT}/scripts/check-closed-without-summary.sh"
 [ -f "$HELPER" ] || { echo "✗ 找不到 gate helper：$HELPER —— 中止（找不到 gate 等於沒有 gate）" >&2; exit 1; }
 
-VERDICT=$(bash "$HELPER" --issue "$NUMBER" ${GITHUB_REPO:+--repo "$GITHUB_REPO"}); GATE_RC=$?
+VERDICT=$(bash "$HELPER" --issue "$NUMBER" ${GITHUB_REPO:+--repo} ${GITHUB_REPO:+"$GITHUB_REPO"}); GATE_RC=$?
 if [ "$GATE_RC" -ne 10 ]; then
   echo "✗ /idd-close --retroactive #$NUMBER 中止（rc=$GATE_RC）" >&2
   printf '%s\n' "$VERDICT" | jq -r '"  class=\(.class // "?")  state=\(.state // "?")  comments_complete=\(.comments_complete)\n  \(.error // "")"' >&2
@@ -447,7 +447,7 @@ TaskCreate(name="auto_update_body", description="跑 /idd-update #NNN 把 issue 
 TaskCreate(name="doc_sync_sweep", description="Step 6.3 (v2.92+, #220): git ls-files case-insensitive 枚舉 README*/CLAUDE.md（含 localized 變體）→ per-file staleness 語意判定（以本 issue diff+summary 為據）→ 更新 commit 或 surface 到 closing summary「### Doc-sync 檢查」段；結果必留痕（N files checked 一行）")
 TaskCreate(name="distribution_sync_chain_detection", description="Step 6.5 (v2.56.0+, #45): infer_distribution_type detection per references/distribution-detection.md; if hit → AskUserQuestion 3-option (chain to plugin-update/mcp-deploy/cli-deploy / skip — manual later / not applicable); patch closing comment with ### Distribution Sync section. Silent skip for non-distribution repos. IDD_DISTRIBUTION_SYNC_PROMPT=false env var bypasses prompt entirely (still 1-line audit).")
 TaskCreate(name="worktree_gc", description="Step 6.7 (v2.75.0+, #167): best-effort worktree GC — bash ${CLAUDE_PLUGIN_ROOT}/scripts/idd-worktree.sh cleanup <N>; absent helper or dirty-refuse (exit 5) → one-line warning; worktree with submodules (exit 7) is left in place, the helper says so + close still completes; never blocks close")
-TaskCreate(name="release_tree_lock", description="Step 6.8 (v2.85.0+, #183): best-effort release of the shared working-tree lock from idd-implement Step 0.4 — bash ${CLAUDE_PLUGIN_ROOT}/scripts/idd-tree-lock.sh release --repo <cwd> --id <session>; holder-scoped + idempotent; show released / already-free / different-holder outcomes and warn on absent helper or removal failure; stale lock otherwise auto-reclaimed by next acquire via PID liveness. Never blocks close")
+TaskCreate(name="release_tree_lock", description="Step 6.8 (v2.85.0+, #183): best-effort release of the shared working-tree lock from idd-implement Step 0.4 — bash ${CLAUDE_PLUGIN_ROOT}/scripts/idd-tree-lock.sh release --repo <cwd> --session-of <PPID>; holder-scoped + idempotent; show released / already-free / different-holder outcomes and warn on absent helper or removal failure; stale lock otherwise auto-reclaimed by next acquire via PID liveness. Never blocks close")
 TaskCreate(name="report_result", description="輸出關閉後的 issue URL 與 commits chain")
 ```
 
@@ -782,7 +782,7 @@ printf '%s\n' "$GATE" | jq -r '"→ spec archive gate: \(.status) \(.reason)"'
 
 | 結果 | 行為 |
 |---|---|
-| `pass`（含 `no behaviour change`、`third-party clone`、舊制留言） | 往下 |
+| `pass`（含 `no behaviour change`、`third-party clone`、`declined by the repository owner`、舊制留言） | 往下 |
 | `refuse` | 停下、不 close：列出還沒封存的 change，或 `**Spec**:` 行的問題。常見原因是 PR 還沒合併，或封存 commit 不在合併的範圍裡 |
 | `error` | 停下、不 close：留言、預設 branch 或設定讀不到，照原因處理後重跑。程式 repo 沒有任何 remote 而 `archive-ref` 回 `remote`（`has_remote` 為 false）時不 fetch，原因寫「this repository has no remote」：要嘛在 `spec_archive` 加這個 repo 的條目，要嘛加 remote。`archive-ref:` 開頭的原因說的是 `spec-change.py archive-ref` 為什麼這樣回答：設定的問題（例如設了本機模式的 repo 有 remote、branch 不存在、同一個路徑有兩個條目）就改設定或移除那一條；程式 repo 讀不到（不是 git repo）就在正確的目錄重跑 |
 | 沒有輸出、不是 JSON、或上面沒列的 status | 停下、不 close，回報印出的內容 |
@@ -1128,7 +1128,7 @@ When `RESIDUE_TRIGGER == "true"`, AskUserQuestion per IC_R011 canonical pattern.
 
 ```bash
 # Loop per-item: if residue has multiple distinct items (decided via inline AskUserQuestion for picker)
-for item in $selected_items; do
+for item in $(printf '%s' "$selected_items"); do
   # （#427）經 gh-egress.sh 建立：內文先過 rules/privacy-scrubbing.md 的自審，$SCRUB_LEVEL 與 Step 4 相同，
   # 與這一行放在同一次工具呼叫。被拒或失敗的那一項不是 Filed：audit 記 Not filed，不拿空的 issue 號往下用。
   NEW_ISSUE_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create --repo "$GITHUB_REPO" \
@@ -1787,11 +1787,9 @@ fi
 ```bash
 TREE_LOCK="${CLAUDE_PLUGIN_ROOT}/scripts/idd-tree-lock.sh"
 if [ -f "$TREE_LOCK" ]; then
-  # Same id derivation as idd-implement Step 0.4 (tree-$PPID, the persistent
-  # harness shell) so release matches within the same claude instance. A
-  # different instance / mismatched id → holder-scoped no-op (lock left for the
-  # holder's own close or for liveness reclaim — never steals another's lock).
-  if bash "$TREE_LOCK" release --repo "${CWD:-$PWD}" --id "${IDD_SESSION_ID:-tree-$PPID}"; then
+  # The same identity as acquire in idd-implement Step 0.4 (#680). A lock of another session is left for its
+  # holder's own close or for liveness reclaim.
+  if bash "$TREE_LOCK" release --repo "${CWD:-$PWD}" --session-of "$PPID"; then
     : # helper reports the actual outcome on stderr, including a different holder
   else
     TREE_LOCK_RC=$?

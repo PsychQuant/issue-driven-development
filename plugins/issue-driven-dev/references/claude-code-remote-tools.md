@@ -49,7 +49,7 @@ its exit code, never by its output.
 | `gh pr list --repo R --state S --head B --limit K --json F` | `gh-rest.sh pr-list --repo R --state S --head B --limit K --json F` — fields `number,title,body,state,url,createdAt,updatedAt,closedAt,mergedAt,headRefName,headRefOid,baseRefName,isDraft,author,mergeable,isCrossRepository`; `mergeable` costs one call per pull request; `--search` is unsupported |
 | `gh pr view P --repo R --json F` | `gh-rest.sh pr-view P --repo R --json F` — the fields of `pr-list`. `commits`: `gh api "repos/R/pulls/P/commits?per_page=100" --paginate`. `closingIssuesReferences` is GraphQL only: unsupported, the step that reads it prints its own "skipped" note |
 | `gh pr diff P --repo R` | `gh api repos/R/pulls/P -H "Accept: application/vnd.github.diff"` |
-| `gh pr checkout P --repo R` | `git fetch origin pull/P/head:pr-P && git checkout pr-P` |
+| `gh pr checkout P --repo R` | `git fetch origin pull/P/head:pr-P && git checkout --no-overwrite-ignore pr-P` |
 | `gh pr comment P …` | `gh-egress.sh comment P …` (a pull request takes issue comments by its number) |
 | `gh pr create --title T --body-file B --base D --head H` | `gh api repos/R/pulls -X POST -f title=T -f head=H -f base=D -F body=@B --jq .html_url` |
 | `gh pr edit P --body-file B` | `gh api repos/R/pulls/P -X PATCH -F body=@B` |

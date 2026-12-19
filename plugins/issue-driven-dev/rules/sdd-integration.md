@@ -204,7 +204,7 @@ Spectra:   diagnose → spec preflight → spectra-discuss → spectra-propose(#
 
 `Spectra (opt-out)`: `diagnose → spec preflight → spectra-propose(#NNN) → spectra-apply → archive → verify → close` (skip discuss only when ALL Step 4 opt-out conditions hold; see idd-diagnose).
 
-Every tier leaves a spec change, or declares `no behaviour change` (four closed cases) or `third-party clone`, on the `**Spec**:` line of the Implementation Complete comment (#480, contract: [`references/spec-wrapper.md`](../references/spec-wrapper.md)). The tier decides only what comes before the implementation: discuss, design, and approval.
+Every tier leaves a spec change, or declares `no behaviour change` (four closed cases), `third-party clone` or `declined by the repository owner`, on the `**Spec**:` line of the Implementation Complete comment (#480, contract: [`references/spec-wrapper.md`](../references/spec-wrapper.md)). The tier decides only what comes before the implementation: discuss, design, and approval.
 
 ## Why Plan exists (mid-tier between Simple and Spectra)
 
@@ -242,7 +242,7 @@ New diagnosis comments (v2.36.0+) MUST emit `Spectra` — `SDD-warranted` is rea
 ## Rules
 
 1. **Issue is always the entry and exit** — Simple, Plan, and Spectra all start from and close with an issue
-2. **One source of progress** — an issue with a Spectra change tracks it in the change's tasks.md (every tier, #480); Simple/Plan issues that declare `no behaviour change` or `third-party clone` use the IDD checklist + TaskList
+2. **One source of progress** — an issue with a Spectra change tracks it in the change's tasks.md (every tier, #480); Simple/Plan issues that declare `no behaviour change`, `third-party clone` or `declined by the repository owner` use the IDD checklist + TaskList
 3. **Verify through IDD** — `idd-verify #NNN` regardless of which path was taken
 4. **Archive on the branch before verify (every tier, #480)** — the wrapper archives the change and commits it before `idd-verify`, so the reviewed commit carries the applied spec; `idd-close` Step 1.57 refuses to close while the declared change is not archived on the default branch
 5. **Discuss-first for Spectra** — `idd-diagnose` must route Spectra issues to `spectra-discuss` by default; only bypass when the user explicitly opts out during the Step 4 routing prompt

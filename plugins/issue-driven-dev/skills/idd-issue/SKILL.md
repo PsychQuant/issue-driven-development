@@ -438,6 +438,30 @@ done
 當 source 是 `.docx` / Telegram / Apple Mail / Apple Notes(任一需要 MCP plugin 的類型),Step 1 一開始就 invoke `check-plugin-presence.sh` detect — 缺失則 **fail-fast abort** with structured error message (per #32 absorbed acceptance criteria)。
 
 ```bash
+# #437: defined here, so a missing plugin stops this block with the message itself
+abort_source_unsupported() {   # plugin, source, marketplace (format from #32)
+  printf '✗ Source detected as %s but `%s` MCP plugin is not installed.
+
+該 source type 需要對應 MCP plugin 才能讀取文字 + 抽圖。
+
+Options:
+  1) Install plugin (recommended):
+     claude plugin marketplace add PsychQuant/%s
+     claude plugin install %s@%s
+     # 不知道 marketplace? 跑: claude plugin marketplace list
+     # 詳見: plugins/issue-driven-dev/README.md#optional-per-source-type
+
+  2) Convert to another supported format:
+     - Save as `.md` or `.txt` then paste content directly
+     - Or screenshot then attach as image (如果 主要內容是 figures)
+
+  3) Manual fallback (not recommended for archives):
+     paste relevant text into prompt directly
+
+Aborting /idd-issue. Run again after installing or converting.
+' "${2}" "${1}" "${3}" "${1}" "${3}" >&2
+  exit 1
+}
 # Source-type → required plugin mapping
 case "$SOURCE_TYPE" in
   docx|doc)
@@ -451,30 +475,6 @@ case "$SOURCE_TYPE" in
   text|md|mixed)
     : ;; # no plugin needed for raw text / markdown / pasted text+paths
 esac
-```
-
-`abort_source_unsupported` 印出 structured error message(format spec from #32 absorbed acceptance criteria):
-
-```
-✗ Source detected as <SOURCE_DESC> but `<PLUGIN>` MCP plugin is not installed.
-
-該 source type 需要對應 MCP plugin 才能讀取文字 + 抽圖。
-
-Options:
-  1) Install plugin (recommended):
-     claude plugin marketplace add PsychQuant/<MARKETPLACE>
-     claude plugin install <PLUGIN>@<MARKETPLACE>
-     # 不知道 marketplace? 跑: claude plugin marketplace list
-     # 詳見: plugins/issue-driven-dev/README.md#optional-per-source-type
-
-  2) Convert to another supported format:
-     - Save as `.md` or `.txt` then paste content directly
-     - Or screenshot then attach as image (如果 主要內容是 figures)
-
-  3) Manual fallback (not recommended for archives):
-     paste relevant text into prompt directly
-
-Aborting /idd-issue. Run again after installing or converting.
 ```
 
 **Why fail-fast not silent fallback** (per #27 + #32 absorbed):
@@ -1401,7 +1401,7 @@ gh api repos/$GITHUB_REPO/milestones \
   -f state="open"
 
 # 所有剛建立的 issues 都指派到此 milestone
-for n in $ALL_ISSUE_NUMBERS; do
+for n in $(printf '%s' "$ALL_ISSUE_NUMBERS"); do
   # metadata-only edit (no drafted body) — still routes through the gate for uniform egress (#202)
   bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit $n --repo $GITHUB_REPO --milestone "$MILESTONE_NAME" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}
 done
@@ -2519,7 +2519,7 @@ Step 3 — routing intent (if picked existing #N):
 
 ### Mutual exclusion (vs `--bundle-mode`)
 
-```bash
+```text
 if BUNDLE_MODE_FLAG_SET AND multi_finding_triggered:
   abort with: "✗ refuse: --bundle-mode 和 multi-finding mode 互斥
     bundle 是 explicit ordered/unordered 多 issue creation;

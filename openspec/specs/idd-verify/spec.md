@@ -179,7 +179,7 @@ code:
 ---
 ### Requirement: Reviewers check behaviour against the specs
 
-When `idd-verify` reviews an implementation of an issue under the `code` profile, which reviews a git range, it SHALL give every reviewer the `**Spec**:` line of the issue's newest Implementation Complete comment and the list of files under `openspec/specs/` that the reviewed range changes. It SHALL choose the comment with `spec-change.py ic` and SHALL run `scripts/spec-change.py links` with `--base` set to the base of the reviewed range, and `scripts/spec-change.py archived` with `--ref` set to the head of the reviewed range, and SHALL list as a Blocking finding each item `links` reports as missing, each change `archived` refuses, either command ending in `error` or printing no JSON, and a declaration that cannot be read because the comments could not be fetched, or whose form is `invalid`. The regression lens SHALL report as a HIGH finding a behaviour change in the range that no requirement in the specs at the head of the range states, and SHALL report as a HIGH finding any behaviour change in the range when the `**Spec**:` line is `no behaviour change`. A test that carries an Example's marker and does not exercise what the Example states SHALL be reported as a finding of MEDIUM or above, and so SHALL a `No executable check:` line under a requirement in the range whose reason does not hold because a check could be written. The data it hands the reviewers (the declaration, the changed files, the output of the two commands, which can carry requirement titles and up to 60 characters of comment text) SHALL be enclosed in a fence made with a token generated for the run, outside which the review rules stand; an occurrence of the token inside the data SHALL be neutralised. The devil's-advocate focus SHALL carry only the declaration form and the two statuses. The profile comes from `VERIFY_PROFILE`, which the executor sets to the `--profile` value in the shell that runs this step, `code` when it is unset. Under the `prose` and `academic` profiles, which review files, none of this runs and the devil's-advocate focus is not extended. Under `code`, a range that did not reach the shell is not a reason to skip: both checks are reported as `error`, which Step 3 writes as Blocking. The list of changed spec files names files under `openspec/specs/` only, not the deltas of changes. The lens set and the input detection of the default profile stay as they were; this requirement adds the spec context to them. An issue whose comment is legacy or declares `third-party clone` is not changed by this requirement; for those comments the results of `links` and `archived` are shown but give no finding (a third-party clone usually has no spec directory, where `links` prints `error`).
+When `idd-verify` reviews an implementation of an issue under the `code` profile, which reviews a git range, it SHALL give every reviewer the `**Spec**:` line of the issue's newest Implementation Complete comment and the list of files under `openspec/specs/` that the reviewed range changes. It SHALL choose the comment with `spec-change.py ic` and SHALL run `scripts/spec-change.py links` with `--base` set to the base of the reviewed range and `--file` set to that comment, and `scripts/spec-change.py archived` with `--ref` set to the head of the reviewed range, and SHALL list as a Blocking finding each item `links` reports as missing, each change `archived` refuses, either command ending in `error` or printing no JSON, and a declaration that cannot be read because the comments could not be fetched, or whose form is `invalid`. The regression lens SHALL report as a HIGH finding a behaviour change in the range that no requirement in the specs at the head of the range states, and SHALL report as a HIGH finding any behaviour change in the range when the `**Spec**:` line is `no behaviour change`. A test that carries an Example's marker and does not exercise what the Example states SHALL be reported as a finding of MEDIUM or above, and so SHALL a `No executable check:` line under a requirement in the range whose reason does not hold because a check could be written. The data it hands the reviewers (the declaration, the changed files, the output of the two commands, which can carry requirement titles and up to 60 characters of comment text) SHALL be enclosed in a fence made with a token generated for the run, outside which the review rules stand; an occurrence of the token inside the data SHALL be neutralised. The devil's-advocate focus SHALL carry only the declaration form and the two statuses. The profile comes from `VERIFY_PROFILE`, which the executor sets to the `--profile` value in the shell that runs this step, `code` when it is unset. Under the `prose` and `academic` profiles, which review files, none of this runs and the devil's-advocate focus is not extended. Under `code`, a range that did not reach the shell is not a reason to skip: both checks are reported as `error`, which Step 3 writes as Blocking. The list of changed spec files names files under `openspec/specs/` only, not the deltas of changes. The lens set and the input detection of the default profile stay as they were; this requirement adds the spec context to them. An issue whose comment is legacy or declares `third-party clone` or `declined by the repository owner` is not changed by this requirement; for those comments the results of `links` and `archived` are shown but give no finding (such a repository usually has no spec directory, where `links` has nothing to link).
 
 What the report holds:
 
@@ -192,7 +192,9 @@ What the report holds:
 | `change idd-7-x` | yes | yes | `error` | `pass` | Blocking: the link check did not run |
 | `no behaviour change` | no | not applicable | `ok` | `pass` | none |
 | `no behaviour change` | yes | not applicable | `ok` | `pass` | HIGH: the exemption does not hold |
-| `third-party clone` | yes | not applicable | `ok`, or `error` with no spec directory | `pass` | none |
+| `third-party clone` | yes | not applicable | `ok`, also with no spec directory | `pass` | none |
+| `declined by the repository owner` | yes | not applicable | `ok`, also with no spec directory | `pass` | none |
+| `no behaviour change`, in a repository without specs | no | not applicable | `ok` | `pass` | none |
 | the comments could not be fetched | yes | not read | `ok` | not run | Blocking: the declaration could not be read |
 | `change idd-7-x` | yes | yes, with `No executable check:` although a test could check it | `ok` | `pass` | MEDIUM: the reason does not hold |
 | a reviewed range of the last three commits on the default branch | yes | yes | run with `--base HEAD~3` | `pass` | none |
@@ -219,3 +221,366 @@ What the reviewers then find is the judgement of a model; the two commands the s
 | `prose` | none | not built; the file says it is not used | unchanged |
 | `code` | none | built; the link and archive checks read `error` | gains the spec checks |
 | `code` | present, and a comment carries the run's fence token | built; the token appears only in the header and the two fence lines, the data shows `[fence]`, the rules follow the closing fence | gains the spec checks |
+
+<!-- @trace
+source: idd-626-fix1
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/references/spec-wrapper.md
+  - plugins/issue-driven-dev/rules/sdd-integration.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-plan/SKILL.md
+-->
+
+---
+### Requirement: A report is checked before it is posted
+
+Before `idd-verify` posts a master report it SHALL run `scripts/verify-round.py check` on the file it is about to post, and SHALL NOT post a report the check refuses (exit 1); the check SHALL name each row or line to correct. The check SHALL refuse a report when, in a table whose header ends in `Action`, a row split at every vertical bar without a backslash (in a code span too) does not have as many cells as the header, an Action cell is not one of `Blocking`, `In-scope fix`, `Follow-up` and `Rejected`, or a Severity cell holds anything other than one severity. It SHALL then have GitHub render the report and SHALL refuse it when `scripts/verify-gate.py`, the program that reads the report after it is posted, reports `unparseable`. The header is compared without its inline formatting. A table inside a fenced code block, or indented by four columns, is not read. Which rows the report has is read from the rendering: a report whose rendered findings rows are not those of its markdown tables SHALL be refused. When GitHub does not render the report, the check SHALL exit 3 and say that the gate has not read it; such a report may be posted, and its `Round check:` line says that the severities were not checked.
+
+#### Scenario: A vertical bar in a code span
+
+- **GIVEN** a findings row whose Finding cell suggests a shell command with `||` in a code span, without backslashes
+- **WHEN** the check runs
+- **THEN** it exits 1 and names the row and its number of cells, and the report is not posted
+
+##### Example: which reports may be posted
+
+| The report | Exit |
+| --- | --- |
+| every row and line reads, verdict FAIL | 0 |
+| a bare vertical bar, or two, in a code span of a cell | 1 |
+| an Action other than the four | 1 |
+| a Severity cell `HIGH（codex）` | 1 |
+| a verdict line whose count differs from the table | 1 |
+| two verdict lines | 1 |
+| a row whose severity is below what a reviewer gave, or a reviewer finding of MEDIUM or above in no row | 1 |
+| GitHub does not render it, the rest passes | 3 |
+| a malformed table quoted in a code block | 0 |
+
+<!-- @trace
+source: idd-643-report-preflight
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/references/working-tree-writers.md
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/verify-gate.py
+  - plugins/issue-driven-dev/references/verify-round.md
+  - plugins/issue-driven-dev/skills/idd-edit/SKILL.md
+  - plugins/issue-driven-dev/scripts/verify-round.py
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/edit-run/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-round/test.sh
+  - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-external-writes/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/auto-tag/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-scratch-paths/test.sh
+-->
+
+---
+### Requirement: A report does not lower a reviewer's severity
+
+`scripts/verify-round.py check` SHALL compare the report with what the reviewers returned: the engine's findings array in `findings.json` when the round has one, otherwise the `FINDING <SEVERITY>: <title>` lines of every reviewer's saved report. On both backends a completed cross-model seat is read from its own answer, in place of what the engine reports for it: an answer with neither a `FINDING` nor a `NO FINDINGS` line counts as findings that cannot be read. Each finding of MEDIUM or above (CRITICAL, P0, HIGH, P1, MEDIUM, P2) SHALL be assigned by the coordinator's row map to a row of the report, and the check SHALL refuse the report when a finding has no row or its row has a lower severity. A finding judged not to stand keeps its severity and gets the Action `Rejected`. When the findings of any source cannot be read, the check SHALL NOT refuse the report for that: it SHALL write `severity not checked` and the source into the line below.
+
+The check SHALL write exactly one line `Round check: cross-model <state>; severity <N / N covered, or not checked with the reason>` right after the reviewers line. It SHALL remove an earlier such line before it checks anything, and a report it refuses SHALL have none.
+
+#### Scenario: A finding recorded one level lower
+
+- **GIVEN** the logic reviewer returned `FINDING MEDIUM: null is not handled`
+- **WHEN** the report's row for it says LOW
+- **THEN** the check exits 1 and names the finding, its severity and the row
+
+##### Example: what the Round check line says
+
+| The round | The line |
+| --- | --- |
+| the cross-model answer has no `FINDING` line | `Round check: cross-model completed; severity not checked (no FINDING line from codex)` |
+| `codex-call` ended with 1, one MEDIUM finding in its row | `Round check: cross-model not completed (exit 1); severity 1 / 1 covered` |
+| the security reviewer returned nothing | `Round check: cross-model not completed (exit 1); severity not checked (no FINDING line from security)` |
+| the engine's array with one MEDIUM and one INFO finding | `Round check: cross-model not completed (exit 1); severity 1 / 1 covered` |
+| a `findings.json` that does not parse | `Round check: cross-model not completed (exit 1); severity not checked (findings.json is not the engine's array)` |
+
+<!-- @trace
+source: idd-537-severity-check
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/skills/idd-edit/SKILL.md
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/auto-tag/test.sh
+  - plugins/issue-driven-dev/scripts/tests/edit-run/test.sh
+-->
+
+---
+### Requirement: A program records whether the cross-model seat completed
+
+Whether the cross-model seat completed SHALL be recorded by the program that runs `codex-call`, on both backends, and not inferred from the wording of the report: the engine and the manual fan-out run the program `scripts/verify-round.py codex-seat` makes, which passes the arguments, the output and the exit code of `codex-call` through. The seat is `completed` only when the call exited 0 and its answer has text; `not run` only when the coordinator recorded that it was skipped, with one of the reasons `cloud`, `team` and `declined`; and `not completed` in every other case, no record included. A seat that ran another way is recorded with `seat --exit-code --output` under the same rule.
+
+#### Scenario: The wrapper agent returns although the call failed
+
+- **GIVEN** `codex-call` ends with TIMEOUT and the engine counts the seat as completed
+- **WHEN** the report is checked
+- **THEN** its `Round check:` line says `cross-model not completed (timed out)`
+
+##### Example: how the seat's end is recorded
+
+| What happened | State |
+| --- | --- |
+| the seat never ran | not completed |
+| exit 0, the answer has text | completed |
+| exit 0, no text | not completed |
+| exit 1 | not completed |
+| detached and never polled | not completed |
+| polled: `DONE`, the file has text | completed |
+| polled: `DONE`, the file is not there | not completed |
+| polled: `TIMEOUT` or `FAILED` | not completed |
+| `codex-call` could not be started | not completed |
+| skipped in a cloud session | not run |
+
+<!-- @trace
+source: idd-632-cross-model-record
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/skills/idd-edit/SKILL.md
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/edit-run/test.sh
+  - plugins/issue-driven-dev/scripts/tests/auto-tag/test.sh
+-->
+
+---
+### Requirement: The cross-model seat gets everything in one message
+
+`codex-call` has no file tool, so everything the cross-model seat needs SHALL be in the one prompt file `scripts/verify-round.py codex-prompt` assembles: the requirements of the issues, the record of writes outside the diff, the spec context and the diff, each between two markers with a token generated for this run, an occurrence of the token inside the text neutralised. The prompt SHALL NOT ask for a file to be read. A part that cannot be read SHALL be named as unavailable and unknown. The instructions given on the command line SHALL be fixed text: no title, body or other text of an issue is in the command. Both backends send this file. A prompt too large to send is not split or summarised: the call fails and the seat is `not completed`.
+
+#### Scenario: Shell syntax in an issue body
+
+- **GIVEN** an issue body with a double quote, a command substitution and backticks
+- **WHEN** the command of Step 2b runs
+- **THEN** the body reaches the prompt unchanged and nothing in it is executed
+
+##### Example: what reaches the cross-model seat
+
+| Input | In the prompt | In the arguments |
+| --- | --- | --- |
+| issue title | yes | no |
+| issue body | yes | no |
+| external-writes record | yes | no |
+| spec context | yes | no |
+| diff | yes | no |
+| a path of the round, or a request to read a file | no | — |
+
+<!-- @trace
+source: idd-349-codex-prompt
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-edit/SKILL.md
+  - plugins/issue-driven-dev/references/config-protocol.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/auto-tag/test.sh
+  - plugins/issue-driven-dev/scripts/tests/edit-run/test.sh
+-->
+
+---
+### Requirement: Reviewers read the requirements apart from the workflow status
+
+The text of an issue that reviewers read SHALL be its title and its body without the `## Current Status` block that `idd-update` maintains, between two markers with a token generated for this run, and one sentence outside the markers that says the block was left out and names its phase when it has one. The block is found by the rule `idd-update` uses to replace it. When its end cannot be told (more than one such heading, a level-1 or level-2 heading after it, or no parser; these three cases only), the body SHALL stay whole with one sentence that the block holds the workflow's state: a reviewer never gets less than the requirements. Both backends read this text.
+
+#### Scenario: Steps for the operator
+
+- **GIVEN** a body whose `## Current Status` says to run round 3 and merge
+- **WHEN** the reviewers' context is built
+- **THEN** the step is not in it, and the requirements above the block are
+
+##### Example: what a reviewer gets of an issue body
+
+| The body | In the context |
+| --- | --- |
+| requirements, then `## Current Status` with a phase and steps | the requirements and the phase, not the steps |
+| requirements, `## Current Status`, then a person's `## Acceptance` | the whole body, and the sentence that names the block |
+| `## Current Status` inside a code block | the whole body |
+| no such heading | the whole body |
+
+<!-- @trace
+source: idd-561-issue-context
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-edit/SKILL.md
+  - plugins/issue-driven-dev/references/config-protocol.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/auto-tag/test.sh
+  - plugins/issue-driven-dev/scripts/tests/edit-run/test.sh
+-->
+
+---
+### Requirement: Reviewers return their report as text
+
+On the manual fan-out every reviewer SHALL return its complete report as the text of its final message and SHALL NOT be told to write a file; the report ends with one line `FINDING <SEVERITY>: <title>` per finding, or `NO FINDINGS`. The coordinator SHALL save the returned text unchanged with `scripts/verify-round.py save`, and SHALL start the devil's advocate after the four lens reports are saved. A later message of the same reviewer is appended, the earlier one is kept, and for two `FINDING` lines with the same title the later severity counts. A reviewer is missing when it returned no report: it is dispatched once more with its full prompt, and after that the coordinator reviews in its place and the report says so under its process gaps. The skill SHALL NOT suggest another way to write a file whose write was refused.
+
+#### Scenario: A correction after the report
+
+- **GIVEN** a reviewer returned `FINDING MEDIUM: null is not handled` and later sends `FINDING HIGH: null is not handled`
+- **WHEN** the coordinator saves both
+- **THEN** both messages are in the file and the finding counts as HIGH
+
+##### Example: a returned report becomes a file
+
+| What is saved | Result |
+| --- | --- |
+| a report with text | the file holds the text |
+| a later message with `--append` | both texts, the later severity for the same title |
+| only white space | refused, no file |
+| an agent's output file whose last assistant message has text | that text, quotes included, and no earlier message |
+| an output file that does not read that way | refused |
+
+<!-- @trace
+source: idd-504-returned-reports
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-edit/SKILL.md
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/edit-run/test.sh
+  - plugins/issue-driven-dev/scripts/tests/auto-tag/test.sh
+-->
+
+---
+### Requirement: A round's files live in a directory of their own until the round ends
+
+Every file of a verify round SHALL live in one directory that `scripts/verify-round.py new` makes for that round, with a name no other round has, below the user's cache directory and outside the repository under review and the system's temporary directory (which is used only when no cache directory can be used). A cache directory inside the checkout under review, or inside another working tree of the same repository, SHALL NOT be used. As its last step, after the report and the follow-up ledger are posted, and also when the round fails or aborts, the skill SHALL delete the directory with `remove`, which SHALL delete only a directory `new` made. A round that was interrupted, or whose result was refused because the reviewed commit changed, keeps its directory; `new` SHALL delete directories of rounds in which nothing changed for 14 days. When the directory is gone, the program's commands SHALL exit 4 and say that this is not the same as no findings.
+
+#### Scenario: The directory is gone at aggregation
+
+- **GIVEN** a round whose directory was deleted while it waited
+- **WHEN** the coordinator checks the report
+- **THEN** the command exits 4 and says the reviewers' reports are gone, and no report is posted from it
+
+##### Example: what becomes of a round's directory
+
+| Directory | Command | Result |
+| --- | --- | --- |
+| two rounds of one issue | `new` twice | two directories |
+| made by `new` | `remove` | deleted |
+| already gone | `remove` | exit 0 |
+| another directory in the same place, one elsewhere with a fitting name, a symbolic link, one without the mark, the cache directory, the home directory | `remove` | exit 1, kept |
+| nothing in it changed for 15 days | a later `new` | deleted |
+| one file of this week | a later `new` | kept |
+| gone | `check`, `context`, `sources`, `codex-prompt` | exit 4 |
+
+<!-- @trace
+source: idd-743-round-directory
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
+  - plugins/issue-driven-dev/skills/idd-edit/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/edit-run/test.sh
+  - plugins/issue-driven-dev/scripts/tests/auto-tag/test.sh
+-->
+
+---
+### Requirement: The workflow engine is loaded from a copy the Workflow tool accepts
+
+The Workflow tool loads a script only from the session's working directory. Before the canonical backend is called, the skill SHALL copy the engine, byte for byte, to a new file below `.claude/.idd/verify-engine/` in the session's working directory, or in the target clone when that is inside it, and SHALL pass the copy's path. The helper SHALL make sure git ignores the copy through the clone's `info/exclude` and SHALL make no copy that git would show, asked with the name the copy will have. After the engine ran, or failed, the copy SHALL be deleted. When no copy can be made, or the Workflow tool refuses the path, the backend is unavailable: the skill SHALL say so and use the manual fan-out.
+
+#### Scenario: The folder cannot be ignored
+
+- **GIVEN** a repository whose `.gitignore` re-includes the folder
+- **WHEN** the helper is asked for a copy
+- **THEN** it exits 3, makes no copy, and the manual fan-out runs
+
+##### Example: where the engine copy goes
+
+| Session directory and clone | Result |
+| --- | --- |
+| no `--cwd` | a copy in the session's directory, not shown by `git status` |
+| a clone outside the session directory | a copy in the session's directory |
+| a directory inside the session directory | a copy in that directory |
+| a repository that re-includes the folder | exit 3, no copy |
+| the engine file is not there | exit 2 |
+
+<!-- @trace
+source: idd-472-engine-copy
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-edit/SKILL.md
+  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/edit-run/test.sh
+  - plugins/issue-driven-dev/scripts/tests/auto-tag/test.sh
+-->
+
+---
+### Requirement: The verified tag of a run led by idd-all stays local
+
+When the aggregate verdict is PASS and auto-tagging is on, `idd-verify` SHALL tag the verified commit `idd-<N>-verified`. In a run led by `/idd-all` it SHALL NOT push the tag, whatever the interaction mode: pushing it would send the branch's commits before the local CI gate. A run is led by `/idd-all` when the run state of that issue (`.claude/.idd/state/idd-all-run-<N>.json`) is there or the session is marked unattended; a mark left by an earlier run only means that the tag is not pushed. In every other run the tag is pushed as before. `idd-all` SHALL list the tag in its table of actions, as local.
+
+#### Scenario: The CI gate fails after a clean verify
+
+- **GIVEN** a `/idd-all` run whose verify passed
+- **WHEN** the local CI gate then fails and the branch is not pushed
+- **THEN** no tag of the run is on the remote either
+
+##### Example: where the verified tag goes
+
+| Run | Local tag | Remote tag |
+| --- | --- | --- |
+| a person ran `/idd-verify` | yes | yes |
+| led by `/idd-all`, attended | yes | no |
+| led by `/idd-all`, unattended | yes | no |
+| marked unattended, no run state | yes | no |
+| the run state of another issue | yes | yes |
+
+<!-- @trace
+source: idd-506-local-verified-tag
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/auto-tag/test.sh
+-->
+
+---
+### Requirement: A submodule that is not checked out is handled, not guessed
+
+When `spec-change.py links` ends in `error` because a submodule is not checked out, `idd-verify` SHALL, for a branch whose commits are trusted, check out, in the clone under review, the submodules the reason names and no others, and build the spec context again. For a pull request from outside it SHALL NOT check them out on its own, because that connects to addresses the branch chooses; it SHALL write the Blocking row and name the submodule as the reason. The result is never read as `ok`.
+
+No executable check: whether a branch is trusted is the coordinator's judgement, and what it then does is prose of the skill; the `error` result itself is checked by the Examples of `spec-on-every-issue`.
+
+#### Scenario: A fresh clone without the submodule
+
+- **GIVEN** a trusted branch whose marker is in a submodule, reviewed in a clone where the submodule was not checked out
+- **WHEN** `links` ends in `error` and names the submodule
+- **THEN** the coordinator checks it out, builds the spec context again, and the result of that second check goes into the report
+
+<!-- @trace
+source: idd-554-submodule-links
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+-->

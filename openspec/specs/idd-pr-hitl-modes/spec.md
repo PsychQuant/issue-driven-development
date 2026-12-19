@@ -1488,3 +1488,280 @@ No process that `close-stage.py` starts SHALL get `GIT_CONFIG` from the environm
 | --- | --- |
 | `Refs #258` and more text | `PR #10`, kind `E1`; not the text |
 | a sentence that mentions #265 | `PR #11`, kind `E2`; not the sentence |
+
+---
+### Requirement: The state of a run does not show in git status
+
+Before `mark_unattended` or `close-stage.py` first writes in `.claude/.idd/state/`, it SHALL ask git whether it ignores that folder and, when git does not, SHALL add the rule to the `info/exclude` of the repository's common git directory through the shared exclude writer, in a block of its own. No tracked file and no `.gitignore` SHALL be changed. A rule that cannot be added SHALL be reported in one line and SHALL NOT stop the run.
+
+Where `.claude/` cannot be written, or git still shows the folder after the rule was added (a `.gitignore` that takes it back in), `mark_unattended` SHALL write the marker to `idd-unattended.json` in the git directory of that working tree, and `is_unattended` and `clear_unattended` SHALL find it there. Each of the two places SHALL be judged by its own age: a fresh marker in one SHALL count whatever the other holds, and only a stale one SHALL be removed. The clean-tree check of the branch setup SHALL NOT count files below `.claude/.idd/state/`. When neither can be written, `mark_unattended` SHALL return 1 and print one line that names the file; `idd-all` SHALL go on and put that line in the Action items.
+
+#### Scenario: a repository without an ignore rule
+
+- **WHEN** an unattended `/idd-all` starts in PR mode in a repository that has no rule for `.claude/.idd/`
+- **THEN** the marker is written, `git status` shows nothing, and the branch setup goes on
+
+##### Example: the state of a run and git status
+
+| repository | written | `git status --porcelain` | `info/exclude` |
+| --- | --- | --- | --- |
+| no rule, the marker at its top or in a subfolder | the marker | empty | gains the rule |
+| no rule, a linked worktree | the marker | empty | the common one gains the rule |
+| ignores the folder already | the marker | empty | as it was |
+| no rule, `close-stage.py init` | the run state | empty | gains the rule |
+| `.claude` cannot be written | the marker, in the git directory | as it was | as git allows |
+| its `.gitignore` takes the folder back in | the marker, in the git directory | empty | gains the rule |
+| `.claude` cannot be written, and there is no git directory | nothing; exit 1 and one line | no repository | none |
+
+<!-- @trace
+source: idd-404-run-state-ignored
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
+  - plugins/issue-driven-dev/scripts/process-attachments.sh
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/scripts/lib/unattended-state.sh
+  - plugins/issue-driven-dev/references/working-tree-writers.md
+  - plugins/issue-driven-dev/scripts/lib/runtime-ignore.sh
+  - plugins/issue-driven-dev/references/unattended-contract.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/unattended-state/test.sh
+  - plugins/issue-driven-dev/scripts/tests/process-attachments/test.sh
+-->
+
+---
+### Requirement: The spec preflight is asked before anything is made
+
+`idd-all` SHALL run `scripts/spec-preflight-early.sh` after it printed the path and before it writes the unattended marker, takes the tree lock, or makes a branch. The helper SHALL ask `spec-change.py preflight`, the one `idd-implement` asks, and write nothing. Rest mode SHALL ask before the run starts, where every answer is one line and none stops the run, because the queue can hold issues that need no spec, and again for each issue it hands out, where a stop is the stop of that issue; a batch of named issues SHALL ask once, with every issue; `idd-all-chain` SHALL ask once, before its cluster branch, and its sub-runs SHALL NOT ask.
+
+The helper SHALL stop (exit 3) only on an answer that is certain to stop code work later: `init-openspec` while `spec-change.py` has no `init` subcommand, `linked-worktree`, or `install-spectra` in an unattended run or when npm cannot install it. `init-openspec` with such a subcommand SHALL go on (the run makes the directory on the branch of the issue), and so SHALL `declined` (the configuration says the repository writes no spec). It SHALL go on (exit 0, with one line) in every other case, among them an answer or a permission that could not be read, and SHALL go on when one of the issues is a meeting, which writes no spec. An issue is a meeting when its latest trusted Diagnosis says so or, when it has none, when its own text gives the type meeting. A missing argument is exit 2 and SHALL NOT read as go on.
+
+#### Scenario: a repository without a spec directory
+
+- **WHEN** an unattended `/idd-all #5` starts in a repository you can write to that has no spec directory, with a `spec-change.py` that cannot make one
+- **THEN** the run stops in Phase 0 with the message of the preflight
+- **AND** no Diagnosis was posted, and no branch, marker or lock was made
+
+##### Example: what the spec preflight of Phase 0 does
+
+| repository | issue | interaction | exit |
+| --- | --- | --- | --- |
+| has a spec directory | any | any | 0 |
+| no write access | any | any | 0 |
+| the permission cannot be read | any | any | 0 |
+| no spec directory, and `spec-change.py` cannot make it | code work, or none given | any | 3 |
+| no spec directory, and `spec-change.py` has `init` | any | any | 0 |
+| the configuration says no spec | any | any | 0 |
+| no spec directory | its Diagnosis says meeting | any | 0 |
+| no spec directory | no Diagnosis, its text says meeting | any | 0 |
+| no spec directory | its text says meeting, its Diagnosis says bug | any | 3 |
+| no Spectra | code work | unattended | 3 |
+| no Spectra, npm can install it | code work | attended | 0 |
+| Spectra missing or not working, npm is no remedy | code work | attended | 3 |
+| a linked worktree | code work | any | 3 |
+| no spec directory | rest mode, before it knows its issues | unattended | 0 |
+
+<!-- @trace
+source: idd-646-spec-preflight-early
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
+  - plugins/issue-driven-dev/scripts/spec-preflight-early.sh
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/references/config-protocol.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-preflight-early/test.sh
+  - plugins/issue-driven-dev/scripts/tests/claim-tree/test.sh
+-->
+
+---
+### Requirement: A taken branch name does not stop the run
+
+When the name `idd-all` derived for the branch of an issue is already a branch of the clone or of origin, and the existing-work check did not name that branch as work to continue, the branch setup SHALL let `scripts/take-branch.sh` choose and check out the branch, in attended and unattended runs alike, and SHALL NOT ask. It SHALL print the branch it took on the `→ Branch:` line.
+
+The helper SHALL apply the first of these rows that fits (closed list):
+
+1. The branch is in the clone, all its commits are on origin's default branch, and origin has no branch of that name: it is moved to origin's default branch and used. When another working tree has it checked out, row 2's new branch is made instead.
+2. Its tip, in the clone or on origin, is the head commit of a merged pull request: it is left as it is, and a new branch with the first free suffix `-2`, `-3`, … is made from origin's default branch.
+3. It is in the clone with other commits: it is used, and brought up to origin's when origin only added to it.
+4. It is only on origin: when the list of merged pull requests was read whole (fewer than 100) and a commit that is not on the default branch names the issue, with `(#N)` at the end of its subject or a line `Refs #N`, it is checked out and used. Otherwise as row 2, with one line that says it could not be told.
+
+It SHALL stop, and change no branch, when the clone and origin have different commits on it, when origin does not answer, or when a checkout would write over a file git ignores. A list of pull requests that cannot be read SHALL NOT lead to a commit being dropped.
+
+#### Scenario: a second run on the same issue
+
+- **WHEN** an unattended PR-mode `/idd-all #19` finds a local `idd/19-weekly-sync` without commits of its own
+- **THEN** the run works on that branch, from origin's default branch as it is now, and asks nothing
+
+##### Example: the branch name of an issue is taken
+
+| the branch | pull requests | the run works on |
+| --- | --- | --- |
+| here, no commit of its own, behind | none | the same branch, at origin's default branch |
+| here, one commit | none | the same branch, with the commit |
+| here, one commit | merged with that head | `-2`, from origin's default branch |
+| the same, and `-2` is taken | merged with that head | `-3` |
+| only on origin, one commit | merged with that head | `-2` |
+| only on origin, one commit `(#19)` | none | the same branch, with the commit |
+| only on origin, one commit | cannot be read | `-2` |
+| only on origin, one commit `(#190)` | none | `-2` |
+| here, behind origin's | none | the same branch, at origin's commit |
+| here and on origin with different commits | none | stop; both are as they were |
+| here, one commit | cannot be read | the same branch, with the commit |
+| here, no commit of its own, checked out in another working tree | none | `-2` |
+| here, no commit of its own; the default branch tracks a file git ignores here | none | stop; the file is as it was |
+
+<!-- @trace
+source: idd-391-name-taken
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/references/pr-flow.md
+  - plugins/issue-driven-dev/scripts/take-branch.sh
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/scripts/lib/runtime-ignore.sh
+  - plugins/issue-driven-dev/scripts/lib/unattended-state.sh
+tests:
+  - plugins/issue-driven-dev/scripts/tests/take-branch/test.sh
+-->
+
+---
+### Requirement: Changing the branch keeps the files git ignores
+
+Every `git checkout` that changes the branch, and every `git merge`, that a skill or a script of the plugin runs or tells a person to run SHALL carry `--no-overwrite-ignore`. `git pull` and `git switch` SHALL NOT be used for it: a fetch and such a merge take the place of the first. When git refuses, the step SHALL stop with git's reason, which names the files, and SHALL NOT go on as if the branch had changed.
+
+#### Scenario: a file git ignores stands where the other branch tracks one
+
+- **WHEN** a step returns to the default branch, which tracks `conf`, while `conf` is an ignored file of the working tree
+- **THEN** the step stops, names `conf`, and `conf` has the content it had
+
+#### Scenario: the degrade to direct-commit cannot return to the default branch
+
+- **WHEN** Step 0.6 degrades the run and the checkout of the default branch fails
+- **THEN** the run stops on the branch it made, which has no commits, and commits nothing
+
+##### Example: a file git ignores is in the way
+
+| step | `conf` is ignored here and tracked there | result | `conf` |
+| --- | --- | --- | --- |
+| Step 0.6 degrades and returns to the default branch | yes | stops on `idd/5-x` | as it was |
+| Step 0.6 degrades and returns to the default branch | no | goes on from the default branch; the empty branch is deleted | absent |
+| `idd-verify` checks out the head of a pull request | yes | stops on the branch it was on | as it was |
+| `idd-verify` checks out the head of a pull request | no | the head is checked out, detached | absent |
+
+<!-- @trace
+source: idd-587-ignored-files
+updated: 2026-12-20
+tests:
+  - plugins/issue-driven-dev/scripts/tests/checkout-keeps-ignored/test.sh
+-->
+
+---
+### Requirement: The branch holds the default branch before a verify round
+
+Before each verify round of a PR-path run, `idd-all` SHALL run `scripts/catch-up.sh`. When the branch of the issue is behind origin's default branch, the helper SHALL merge the commit it just fetched for that branch (not the remote-tracking branch, which a narrower refspec leaves old) with a merge commit whose subject ends with `(#N)`; it SHALL NOT rewrite a commit. After a merge `idd-all` SHALL run the CI gate on the new head before the round, and SHALL repair a failure first. A `--in-chain` run and a direct-commit run SHALL NOT do this.
+
+The helper SHALL leave the branch as it was, say why in one line, and exit 0 when the merge conflicts, when tracked files have uncommitted changes, when a file that is not tracked stands where the default branch tracks one or needs a folder for one, when the branch is not one of the issue, or when git could not fetch or merge. The round SHALL go on then. Only a failed merge that could not be taken back SHALL stop the run (exit 4).
+
+#### Scenario: another pull request landed during the run
+
+- **WHEN** a pull request is merged on GitHub between the implementation of #7 and its verify round
+- **THEN** the round reviews a tree that holds both, and the close stage does not stop because the branch is behind
+
+##### Example: the branch before a verify round
+
+| origin's default branch | the working tree | word | the branch |
+| --- | --- | --- | --- |
+| nothing new | clean | `current` | as it was |
+| a new file | clean | `merged` | holds both |
+| a new file | an untracked file elsewhere | `merged` | holds both |
+| changes the file the issue changed | clean | `conflict` | as it was |
+| a new file | a tracked file is changed | `skipped` | as it was |
+| a new file | an ignored file at that path | `skipped` | as it was, and so is the file |
+| a new file `conf/y` | an ignored file `conf` | `skipped` | as it was, and so is the file |
+| a new file, and the refspec of the clone leaves the branch out | clean | `merged` | holds both |
+| cannot be fetched | clean | `skipped` | as it was |
+
+<!-- @trace
+source: idd-619-catch-up
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/scripts/catch-up.sh
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/catch-up/test.sh
+-->
+
+---
+### Requirement: The branch setup starts over from the branch of the same issue
+
+When the folder of a PR-path run is clean and on `idd/<N>` or `idd/<N>-…` of the issue the run is for, the branch setup SHALL return to the default branch by itself, without writing over a file git ignores, and go on; the branch SHALL keep its commits. On any other branch than the default one it SHALL stop, as before.
+
+#### Scenario: the same issue is run again in its clone
+
+- **WHEN** an earlier run of #19 stopped and left the folder on `idd/19-weekly-sync` with a commit, and `/idd-all #19` runs there again
+- **THEN** the run goes on with that branch and its commit, and does not stop
+
+##### Example: the folder is on a branch already
+
+| the folder is on | after the branch setup |
+| --- | --- |
+| `idd/19-weekly-sync`, with a commit, for `/idd-all #19` | on `idd/19-weekly-sync`, with the commit |
+| `idd/190-other`, for `/idd-all #19` | stopped, on `idd/190-other` |
+
+<!-- @trace
+source: idd-842-branch-of-the-issue
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/take-branch/test.sh
+-->
+
+---
+### Requirement: An automatic merge needs the Round check line
+
+The verify gate SHALL report what the report's `Round check:` line says: `cross_model` (`completed`, `not completed` or `not run`) and `severity_checked` (true only for `N / N covered` with equal numbers). Both SHALL be null when the report has no such line, more than one, or one that does not read; the status does not change. A `cross_model` other than `completed` SHALL set `process_gaps`. Every merge and push of the close stage, with a stop mode or without, SHALL stop at verified unless `cross_model` is `completed` and `severity_checked` is true, and SHALL say which is missing.
+
+#### Scenario: A complete-looking round without the cross-model seat
+
+- **GIVEN** a clean report that says `5 / 5 reviewers completed`, has no process-gap section, and whose `Round check:` line says `cross-model not run (declined by the user)`
+- **WHEN** the close stage reads it
+- **THEN** the run stops at verified
+
+##### Example: what the gate reads from the Round check line
+
+| The line | status | `cross_model` | `severity_checked` | `process_gaps` |
+| --- | --- | --- | --- | --- |
+| `cross-model completed; severity 3 / 3 covered` | clean | completed | true | false |
+| `cross-model not run (declined by the user); severity 0 / 0 covered` | clean | not run | true | true |
+| `cross-model not completed (exit 1); severity 2 / 2 covered` | clean | not completed | true | true |
+| `cross-model completed; severity not checked (…)` | clean | completed | false | false |
+| `cross-model completed; severity 2 / 3 covered` | clean | completed | false | false |
+| none, or two, or one in other words | clean | null | null | false |
+
+##### Example: what the close stage does with the Round check line
+
+| The line | Merge |
+| --- | --- |
+| `cross-model completed; severity 1 / 1 covered` | yes |
+| `cross-model not completed (exit 1); severity 1 / 1 covered` | no |
+| `cross-model completed; severity not checked (…)` | no |
+| none | no |
+
+<!-- @trace
+source: idd-632-cross-model-record
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/skills/idd-edit/SKILL.md
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/edit-run/test.sh
+  - plugins/issue-driven-dev/scripts/tests/auto-tag/test.sh
+-->

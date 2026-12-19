@@ -9,6 +9,71 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`/idd-all` brings the branch up to the default branch before each verify round (#619).** When another pull
+  request landed during the run, the close stage stopped after verify because the branch was behind, and a whole
+  round ran again on the same change. `scripts/catch-up.sh` merges the default branch first (no rebase, no force
+  push), the CI gate runs on the result, and the round reviews the tree that will be merged. A conflict is taken
+  back and reported, and the run goes on. Change `idd-619-catch-up`.
+- **IDD makes the spec directory itself (#503).** When an issue needs a spec and the repository has no spec
+  directory, the run no longer stops to have a person run `spectra init`. `spec-change.py init` runs `spectra init
+  --tools claude` and commits what it made on the branch of the issue, so it is reviewed and merged with the pull
+  request. `CLAUDE.md` and `.gitignore` keep their text, `.claude/settings.json` is put back as it was, and skill
+  files that are there already are not overwritten. An owner who wants no specs sets `"spec": "none"` (#626). When
+  the commit is refused, the next preflight does not read the directory as ready, and `init` makes the missing
+  commit.
+- **An owner can say once that a repository keeps no specs (#626).** The IDD configuration takes `"spec": "none"`.
+  The spec preflight then answers the new status `declined` (exit 0) instead of sending every issue to set up a
+  spec directory, and the issue declares `**Spec**: declined by the repository owner`, which the plan line,
+  `declared`, `archived`, `links`, `idd-verify` and `idd-close` all accept. Before, an issue that changed behaviour
+  in such a repository had no true line to write, and verify and close held it. Any other value of the field is an
+  error; without the field nothing changes.
+- **`idd-verify` says what to do when a submodule is not checked out (#554).** The spec link check ends in `error` then. For a
+  trusted branch the submodule is checked out and the check repeated; for an outside pull request the Blocking row stays
+  and names the reason.
+
+- **A run of `/idd-all` no longer pushes the verified tag (#506).** The push sent the branch's commits to the remote before the
+  CI gate. In such a run the tag stays local; `/idd-verify` run by a person pushes it as before.
+
+- **`/idd-edit` deletes its backups after 7 days (#378).** They hold text that was replaced and were never removed. The next
+  edit deletes the older ones. The correction archive is not touched.
+
+- **The verify engine loads again (#472).** The Workflow tool refuses a script in the plugin cache, so the canonical backend
+  failed every time. The engine is copied to an ignored folder in the session's working directory, loaded from there
+  and deleted afterwards. When that is not possible the round says so and uses the manual fan-out.
+
+- **A verify round's files are no longer in the system's temporary folder (#743, #378).** macOS cleans that folder after a few
+  days, and a round that waits for a usage limit lost its reviewers' reports. The directory is now below
+  `~/.cache/idd/verify/`, is deleted as the last step of the round, and a missing one is reported as missing, not as
+  no findings. An interrupted round is cleaned up after 14 days.
+
+- **Reviewers return their report as text (#504).** Claude Code refuses a report file written by a subagent, so every verify
+  round departed from the skill. The coordinator now saves the returned text, a reviewer counts as missing when it
+  returned no report, and the recovery step no longer polls for files.
+
+- **Reviewers read the requirements without the workflow status (#561).** The `## Current Status` block, with its steps for
+  the operator, is left out of what reviewers get, so they no longer report it as a suspected instruction every round.
+  When its end cannot be told, the body stays whole.
+
+- **The cross-model seat gets the issue's text (#349).** On the manual fan-out it was told to go through each requirement
+  and got only the title. It now gets one self-contained prompt: requirements, writes outside the diff, spec context
+  and diff, each inside markers made for the run. No text of an issue is in the command any more.
+
+- **A program records whether the cross-model seat completed (#632).** `codex-call` now runs through a wrapper that
+  records how the call ended, on both backends, and the report carries one line written by a program, `Round check:`.
+  `/idd-all` merges only when that line says the seat completed and the severities were compared; a report without the
+  line is not merged. Before, a failed call counted as completed unless the report kept a fixed string.
+
+- **A verify report cannot lower a reviewer's severity (#537).** The report is written by the orchestrator that wrote the
+  code, and a MEDIUM recorded as LOW used to read clean. The check compares each finding of MEDIUM or above that a
+  reviewer returned with the row it was merged into. A report whose severities were not compared is not merged
+  automatically.
+
+- **A verify report is checked before it is posted (#643, #489).** A posted report cannot be edited, and a vertical bar
+  in a Findings cell, a code span included, shifts the columns on GitHub, so `/idd-all` could not read the report.
+  `scripts/verify-round.py check` now refuses a report with a wrong number of cells in a row, an Action outside the
+  four, or an annotated Severity, then has GitHub render it and reads the result with `verify-gate.py`, the program
+  that reads it after posting. `idd-verify` posts only after it passes.
+
 - **`idd-implement` proposes corrections when the implementation shows the Diagnosis was wrong (#379).** #351 gave
   `idd-verify`, `idd-diagnose` and `idd-reorganize` a step that proposes `/idd-edit --correct` for a published
   statement that turned out wrong. Implementing is when a wrong root cause is most often found, and
@@ -452,6 +517,123 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   table was gone and the gate of `idd-diagnose` let an unanswered question through. The splice now moves such a
   block, its text unchanged, to above the new status. The list is closed: `### Clarity Surface`,
   `### Linked-Context Siblings`, `### Chain pre-flight`.
+- **A meeting in `/idd-all-chain` is no longer a verify FAIL (#384).** A meeting stops at `diagnosed` on purpose; the
+  chain read that as a failure and dropped every issue queued under the same root. `scripts/run-route.sh` says what
+  a run did, from its commits first and the trusted Diagnosis second; a meeting is listed with its next step, the
+  rest of its root goes on, the cluster pull request does not name it, and a chain without a commit opens no pull
+  request. The Action items of `/idd-all` use the same answer, so code whose Diagnosis later says meeting is not
+  reported as a meeting that stopped. The chain's maps now read back under zsh what they wrote. Change
+  `idd-384-meeting-in-a-chain`.
+- **Changing the branch no longer writes over files git ignores (#587).** git takes an ignored file as expendable: a
+  checkout or a fast-forward that brings the same path replaces it without a word. Every `git checkout` and
+  `git merge` the skills run or tell a person to run now carries `--no-overwrite-ignore` and stops with the names of
+  the files; `git pull` and `gh pr checkout`, which cannot, are gone from the flows (`idd-verify --pr` fetches the
+  head and checks it out detached). When `/idd-all` degrades to direct-commit and cannot return to the default
+  branch it stops, where it used to commit on the branch it had made. `checkout-keeps-ignored` checks every command.
+  Change `idd-587-ignored-files`.
+- **`/idd-all` goes on when the name of its branch is taken (#391).** Where `idd/<N>-<slug>` existed and there was
+  nothing to continue, the branch setup held only a comment that told the agent to ask, and an unattended run has
+  nobody to answer. `scripts/take-branch.sh` now decides: an empty branch is used again from the newest default
+  branch, one with unmerged commits is gone on with, and the leftover of a merged pull request is left alone and
+  `-2` is made. It stops only where commits or a file could be lost. Change `idd-391-name-taken`.
+- **`/idd-all` learns in Phase 0 that its spec preflight would stop it (#646, #501).** The answer came from
+  `idd-implement`, after the Diagnosis was posted and a branch made. `scripts/spec-preflight-early.sh` asks the same
+  preflight once the path is known and before anything is made; it stops only on an answer that is certain to stop
+  code work later, and lets a meeting go on. A batch and `/idd-all-chain` ask once; rest mode asks for each issue. `idd-ci-gate.sh` now
+  says how to repair a `local.json` that git tracks, and in which order, so that the command is not lost. Change
+  `idd-646-spec-preflight-early`.
+- **`/idd-all` is no longer stopped by its own marker in a repository without an ignore rule (#404, #564).** The
+  unattended marker and the run state live in `.claude/.idd/state/`; where the repository did not ignore that folder,
+  the clean-tree check of PR mode refused them as uncommitted changes and rest mode did not start. The first write
+  now adds the rule to the clone's own `info/exclude`. A marker that cannot be written (a read-only `.claude/`) is
+  reported and the run goes on. `process-attachments.sh download` writes no empty manifest for an issue without
+  attachments, so none ends up in the pull request. Change `idd-404-run-state-ignored`.
+- **A PR-mode `/idd-all` no longer switches the branch of a folder another session works in (#842).** It made and
+  checked out `idd/<N>-…` before `idd-implement` asked for the tree lock. It now asks first (`scripts/claim-tree.sh`);
+  when another live session holds the folder, every phase runs in the standalone clone of the issue, and neither the
+  branch nor the unattended marker of the shared folder is touched. The run prints `→ Working in:`. It stops, before
+  anything is written, only when another session already works on the same issue or no clone can be made. That clone
+  and the directories of rest mode now hold their submodules, so a repository that needs one builds there; a
+  submodule that cannot be fetched is reported and no folder is handed out. A folder an earlier run of the same
+  issue left on its `idd/<N>-…` branch no longer stops the next run. Changes `idd-842-folder-before-branch`,
+  `idd-842-branch-of-the-issue`, `idd-842-standing-requirements`.
+- **A session is no longer told that its own tree lock is held by another one (#680).** The lock was named after
+  `$PPID`, which is Claude Code when a block runs directly in the Bash tool and the wrapping shell when the same
+  block runs through `bash <<EOF` or from a script file; the second call then moved the session into a clone of its
+  own. `idd-tree-lock.sh` has a `--session-of <pid>` form, used by `idd-implement` and `idd-close`, that names the
+  session by `CLAUDE_CODE_SESSION_ID` and the process by `CLAUDE_PID` when Claude Code sets them. Change
+  `idd-680-session-identity`.
+- **The stops of `/idd-clarify` and of `idd-issue`'s plugin check stop (#437).** Six blocks of `idd-clarify`, the
+  block of `idd-issue` that checks the plugin of a `.docx`, Telegram, Mail or Notes source, and the block of
+  `references/cross-repo-cwd.md` called a function nobody defined: the shell printed "command not found" and went
+  on, with an empty issue number or without the plugin. Each block now defines it, as `idd-all`'s have since #656.
+  `skill-abort-defined` reads every skill and every reference. The block of `idd-comment` that prints
+  `→ calibrate header` is valid in bash 3.2, and CI runs its suite there. Change `idd-437-abort-defined`.
+- **Optional flags reach the scripts as two words in zsh as well (#503).** `${X:+--flag "$X"}` is one word there, so the
+  push gate of `/idd-all`, the label filter of `/idd-list` and a check of `/idd-close` got a flag they do not know.
+
+- **`idd-plan` goes on in a repository without a spec directory, and hands its change name over under zsh (#503).**
+  `idd-plan` runs before the issue has a branch, so it does not make the directory and does not ask Spectra for the
+  open changes, which Spectra cannot list there; it names a new change and `idd-implement` makes the directory on
+  the issue's branch. `idd-implement` also passed `--spec-change <name>` as a single word under zsh, so a run that
+  came from `idd-plan` ended in a usage error.
+- **The contract's Implementation Complete has a checklist (#551).** The format in step 6 of
+  `references/spec-wrapper.md` had only the marker and the `**Spec**:` line, so `/idd-close` Step 0 fell back to
+  the unticked boxes of the Diagnosis's Strategy and stopped. The format now includes `### Checklist`, copied from
+  the archived `tasks.md`, with a line for each Strategy item that no task covers. It is posted before verify, so
+  an item that was not done shows there.
+- **Trace blocks no longer carry unrelated file names into the specs (#678).** Spectra writes the modified and
+  untracked files of the working tree into the `@trace` comment of each requirement it archives; in one private
+  repository that put about 75 unrelated paths, private mail among them, into the specs and on the remote.
+  `archive-settle` keeps only the files that the issue's commits changed and prints the paths it took out. Only
+  commits that are not on the default branch count, so an old commit of a separate code repository with the same
+  number is not taken for this issue.
+- **A capability that loses its last requirement is removed with the archive (#664).** `spectra archive` left a
+  main spec with a Purpose and nothing else, and the contract did not say what to do with it. `archive-settle`
+  deletes the file, and its directory when that is empty, names it in `removed`, and the deletion goes into the
+  archive commit. When it was the only one, a `.gitkeep` keeps the directory, so that the link check passes.
+- **A rename that Spectra does not apply is reported (#617).** With the names in backticks, or `TO:` as an item of
+  its own, the change validates and the archive renames nothing. `delta-check` lists such a rename with the form to
+  write, and also any operation that `spectra validate` says is declared and not applied; `archive-settle` checks
+  that the new name is there and the old one is not. The contract now says that a `MODIFIED` entry for a renamed
+  requirement takes the old name under Spectra 3.0.0 and the new one under 3.1.0.
+- **The spec close-out notices what `spectra archive` drops (#557).** The archive writes only Purpose and
+  Requirements into a main spec; any other `##` section of the delta, such as a fixture shared by the Examples,
+  vanished without a message. `spec-change.py delta-check` names such a section while the change is still open, and
+  the wrapper moves it and goes on; `spec-change.py archive-settle` compares the main specs with the delta after
+  the archive and holds the commit when something is missing. The comparison is of the text, so a `MODIFIED`
+  requirement that kept its old text, or a section that kept only its heading, is found as well. A capability that
+  has a main spec keeps its old Purpose, which `delta-check` says.
+- **A run with `--cwd` checks the change in its own clone (#513).** The Skill tool runs in the session's directory,
+  so `spectra-verify` looked for the change there, found none, and the first step of the close-out came to nothing
+  without a word. When the run works in another clone, the contract now follows the text of Spectra's skills in
+  `$CWD`; a bash block decides which way to go, and a verify that cannot find the change does not count as run.
+- **The spec wrapper says what to do when the session has no `spectra-*` skill (#648, #613).** Those skills are
+  files that `spectra init --tools claude` writes into a project; a fresh clone that does not track them has the
+  command and not the skills, and the contract named skills that could not be called. The wrapper then follows the
+  same text from `spectra instructions --skill <propose|apply|verify>` (names without the prefix) and says so in
+  Implementation Complete. The preflight checks that the three texts can be printed; when one cannot, it answers
+  `install-spectra` with a message that begins `update Spectra:`. A text for `discuss` that cannot be read is no
+  stop either: the Strategy of the Diagnosis goes to propose.
+- **A repository without a spec directory no longer stops an issue that needs no spec (#544).** The spec preflight
+  answered `init-openspec` before anyone asked whether the issue changes behaviour, so a manuscript repository had
+  to set up Spectra to have one sentence corrected. The wrapper now asks that question first, for `init-openspec`
+  and for `install-spectra`: an issue in one of the four closed cases declares `**Spec**: no behaviour change` and
+  goes on, and nothing is made or installed. A linked worktree still stops.
+- **The link check no longer blocks an exempt issue in a repository without specs (#660).** `spec-change.py links`
+  answered `error` whenever the spec directory held no file, so an issue that declares `**Spec**: no behaviour
+  change` there got a Blocking row in every verify round that no change to the work could clear. `links` takes the
+  Implementation Complete comment with `--file`; when it declares no change and neither end of the range holds a
+  spec, the answer is `ok`. A declared change without specs, and specs that were removed in the range, still block.
+- **`spec-change.py links` accepts Spectra's own test markers (#754).** Spectra's `spectra-apply` asks for
+  `spectra-scenario: <capability> / <Scenario>`, plus ` / <Example>` for an Example; `links` knew only
+  `spec-example:`, so a repository that follows Spectra got a batch of untrue Blocking rows in every verify round.
+  Either marker now settles an Example, and a requirement without an Example is settled by a marker for one of its
+  Scenarios. A check is reported as lacking only when neither is found. The marker has to name the Scenario that
+  the Example stands under.
+- **Loops over several issues go round once for each issue in zsh as well (#489).** zsh does not split a plain
+  `$variable`, so twelve loops in skills and references ran once with the whole list. A scan now keeps that form out.
+
 - **`process-attachments.sh` finds images the web page wrote until 2023, and host names in any letter case (#831).**
   `https://github.com/OWNER/REPO/assets/N/ID` was read as "no attachments". `check` sorted its two lists in different
   orders, so under some locales it called a file that was just downloaded new.

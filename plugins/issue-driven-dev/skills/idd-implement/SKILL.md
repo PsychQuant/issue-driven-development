@@ -76,7 +76,7 @@ allowed-tools:
 
 ```
 TaskCreate(name="resolve_pr_path", description="Phase 0.5: --pr/--no-pr flag → fork detection → pr_policy config → ask. 若 PR path: 建 feature branch")
-TaskCreate(name="spec_preflight", description="Step 0.6 (#480): scripts/spec-change.py preflight，決定這張 issue 寫規格、宣告 no behaviour change、或是 third-party clone；linked worktree / 沒有 Spectra 時停下（references/spec-wrapper.md 第 1、2 步）")
+TaskCreate(name="spec_preflight", description="Step 0.6 (#480): scripts/spec-change.py preflight，決定這張 issue 寫規格、宣告 no behaviour change、或是 third-party clone／擁有者不留規格；沒有規格目錄就建，linked worktree、要寫規格卻沒有 Spectra 時停下（references/spec-wrapper.md 第 1、2 步）")
 TaskCreate(name="read_issue_and_diagnosis", description="gh issue view + 確認最新 diagnosis comment 的 Strategy")
 TaskCreate(name="check_attachments", description="確認 .claude/.idd/attachments/issue-NNN/ 存在且 _manifest.json 涵蓋當下 issue attachment list;偵測新增 attachment 補 fetch。manifest 缺漏 → 警告並引導使用者重跑 idd-diagnose,不 auto-repair。依 rules/process-attachments.md。")
 TaskCreate(name="draft_implementation_plan", description="依 Strategy 起草 Implementation Plan 並 comment 到 issue")
@@ -84,7 +84,7 @@ TaskCreate(name="bootstrap_strategy_tasklist", description="Step 2.5: Simple com
 TaskCreate(name="execute_tdd_loop", description="Step 3: pre-flight superpowers（check-plugin-presence.sh 三參數，缺席 fail-fast）→ 對每個 strategy item invoke superpowers:test-driven-development 完成 TDD 執行 → commit (#NNN) → TaskUpdate completed（#209 delegation）")
 TaskCreate(name="scope_guard", description="實作中發現不相關問題 → 開新 issue,不混入本 #NNN")
 TaskCreate(name="propose_corrections", description="Step 5.2 (#379): 實作證明 Diagnosis 的根因或已發表的敘述有錯 → Implementation Complete 加 ### Proposed Corrections（規則照 idd-verify Step 3.5；unattended 只列不做）；沒有就標 completed")
-TaskCreate(name="spec_closeout", description="Step 4.5 (#480): 有 change 時照 references/spec-wrapper.md 第 5 步收尾：spectra-verify → spectra archive → 確認落在工作樹 → spec-change.py scrub-authors → commit → spec-change.py links / archived")
+TaskCreate(name="spec_closeout", description="Step 4.5 (#480): 有 change 時照 references/spec-wrapper.md 第 5 步收尾：spectra-verify → spectra archive → 確認落在工作樹 → spec-change.py archive-settle → scrub-authors → commit → spec-change.py links / archived")
 TaskCreate(name="sync_checklist_and_summary", description="Step 5: 把最終 checklist 狀態寫回 Implementation Complete comment")
 TaskCreate(name="open_pr_if_pr_path", description="Phase 5.5: PR path 才執行 — git push + gh pr create with Refs #NNN body")
 TaskCreate(name="sister_bug_sweep", description="Step 5.7: review session log + reproduction trace, identify sister bugs / refactor opportunities / TODOs encountered; AskUserQuestion 3-option per canonical references/ic-r011-checkpoint.md; PATCH Implementation Complete comment with `### Sister Bugs Filed` audit trail (per IC_R011 #526)")
@@ -176,14 +176,11 @@ esac
 **在 Step 0.5 path resolution 之前**，先嘗試取得 shared working-tree lock：第一個 session 免費持有 main tree（direct-commit 零稅），後到的 session 偵測到 live holder 就**自己**移進一個獨立的 clone（#488）。沒有 session 需要預測未來或事後搬 tree（converged Option D，#183 discuss 2026-06-03）。
 
 ```bash
-# Identity for the lock: a PERSISTENT process pid. $PPID = the harness shell,
-# stable across this claude instance's Bash calls and dead once the instance
-# exits — the correct cross-terminal liveness anchor. Do NOT use $$ (this bash's
-# own pid, dead the instant the command returns → the lock would never hold,
-# #183 verify B1). Same-instance sub-agent concurrency (shared $PPID) is the
-# already-deferred Case A (worktree-isolation.md), out of scope here.
+# The lock names this session and its process (#183, #680): --session-of takes both from what Claude Code sets and
+# falls back to $PPID, the harness shell. Never $$, this shell's own pid: it is dead when the command returns, and
+# the lock would hold nothing. Sub-agents of one session share the lock (Case A, worktree-isolation.md).
 TREE_LOCK="${CLAUDE_PLUGIN_ROOT}/scripts/idd-tree-lock.sh"
-bash "$TREE_LOCK" acquire --repo "$CWD" --pid "$PPID" --id "${IDD_SESSION_ID:-tree-$PPID}"
+bash "$TREE_LOCK" acquire --repo "$CWD" --session-of "$PPID"
 LOCK_RC=$?
 case "$LOCK_RC" in
   0) echo "→ tree lock acquired — solo on shared tree ($CWD), zero worktree tax" ;;
@@ -324,7 +321,7 @@ elif [[ "$CURRENT" =~ ^idd/${NUMBER}(-|$) ]]; then
     # path above, bypassing the default-branch precondition.
     echo "→ On worktree feature branch $CURRENT (idd-worktree.sh), continuing."
 elif [ "$CURRENT" = "$DEFAULT_BRANCH" ]; then
-    git checkout -b "$EXPECTED"
+    git checkout --no-overwrite-ignore -b "$EXPECTED" || abort "Could not make $EXPECTED (git's reason is above)."
 else
     abort "PR path requires starting from $DEFAULT_BRANCH (currently on $CURRENT)."
 fi
@@ -354,9 +351,9 @@ No branch operations. Whatever branch the user is on, commits land there.
 
 每一張實作的 issue 都要留下規格改動，或一個宣告過的豁免。照 [`references/spec-wrapper.md`](../../references/spec-wrapper.md) 第 1、2 步做，**在建立任何 artifact 或 commit 之前**：
 
-1. 跑 `spec-change.py" preflight`（指令在契約第 1 步）。`install-spectra` 而且印了 `→ spectra install: ask` → 照契約第 1 步的安裝問一次，裝好、重跑 preflight 回 `ready` 才往下。`linked-worktree`、其他的 `install-spectra`、`init-openspec`、`error`、印了 `✗ spec preflight:` 或 `✗ spectra install:` → 停下，把 `message` 轉給使用者，不往下走。`third-party` → 照本 skill 原本的流程做，Implementation Complete 寫 `**Spec**: third-party clone`。
-2. `ready` → 決定這張 issue 留下什麼（契約第 2 步）：會改變行為就寫規格（change 名稱 `idd-<N>-<slug>`）；不會，而且屬於契約列的四種之一，就宣告 `**Spec**: no behaviour change`。
-3. 把決定寫進 Step 2 的 Implementation Plan 留言（一行 `**Spec plan**: change <名稱>`、`**Spec plan**: no behaviour change (<a|b|c|d>)` 或 `**Spec plan**: third-party clone`），之後的步驟從那一行讀，不靠 shell 變數。
+1. 跑 `spec-change.py" preflight`（指令在契約第 1 步）。`init-openspec`、`install-spectra` → 先決定這張 issue 留下什麼（下一項，#544）：不必寫規格就宣告豁免、往下走；要寫規格時，`init-openspec` 照契約第 1 步的「建立規格目錄」由本 skill 建好（#503），`install-spectra` 而且印了 `→ spectra install: ask` 照契約第 1 步的安裝問一次，之後重跑 preflight 回 `ready` 才往下，其他的 `install-spectra` 停下。`linked-worktree`、`error`、印了 `✗ spec preflight:` 或 `✗ spectra install:` → 停下，把 `message` 轉給使用者，不往下走。`third-party`、`declined` → 照本 skill 原本的流程做，Implementation Complete 寫 `**Spec**: third-party clone` 或 `**Spec**: declined by the repository owner`。
+2. 決定這張 issue 留下什麼（契約第 2 步）：會改變行為就寫規格（change 名稱 `idd-<N>-<slug>`）；不會，而且屬於契約列的四種之一，就宣告 `**Spec**: no behaviour change`。
+3. 把決定寫進 Step 2 的 Implementation Plan 留言（一行 `**Spec plan**: change <名稱>`、`**Spec plan**: no behaviour change (<a|b|c|d>)`、`**Spec plan**: third-party clone` 或 `**Spec plan**: declined by the repository owner`），之後的步驟從那一行讀，不靠 shell 變數。
 
 **在 Step 2 貼任何留言或 propose 之前**，跑契約第 3 步開頭那段（`spec-change.py" plan`）：這張 issue 有開著的 `idd-<N>-` change 時，只有最新的 Implementation Plan 寫著 `**Spec plan**: change <同名>` 才沿用它（不再 propose）；`proposed`、沒有 plan 點名它、或最新的 plan 點名別的 change → 停下，告訴人要繼續就重跑 `/idd-plan`（它把 Implementation Plan 再呈現給人核准，核准後 plan 行寫上這個 change）；清單讀不到 → 停下，先修好再跑。在這裡停下時（#500）：Step 0.5 剛建、還沒有 commit 的 branch，切回原 branch 後 `git -C "$CWD" branch -d` 刪掉（有 commit 就留著、回報名稱）；Step 0.4 的 lock 用 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/idd-tree-lock.sh" release --repo "$CWD" --id <acquire 時的 id>` 釋放。順序不能反過來：Step 2 自己貼的 plan 會成為「最新的 plan」，蓋掉還沒核准的那一則。
 
@@ -432,12 +429,12 @@ idd-implement 是 **orchestration**（issue tracking、plan、checklist、body s
 > **要寫規格時（Step 0.6 決定 `change`，#480）**：plan 行要在 propose 之前就在 issue 上，中途斷掉的 run 重跑時，契約第 3 步才找得到點名這個 change 的 plan。誰貼 plan、要不要 propose，只有下面三種：
 >
 > - 本 skill 自己貼 plan、change 不存在 → 先貼下面的 Implementation Plan（含剛好一行 `**Spec plan**: change <名稱>`），再 `Skill(skill="spectra-propose", args="<change 名稱>：<需求>。輕量形式：不做 discuss、不寫 design。…")`，args 的寫法照契約第 3 步（寫得出檢查的 requirement 有 Example、測試帶標記；寫不出的不寫 Example，只寫一行 `No executable check:` 加理由；無人值守時附上那一段 UNATTENDED MODE）。
-> - issue 上已有核准過的 plan（從 `idd-plan` 來或之後直接呼叫；下面那段印 `"approved_plan": true`，#500）→ 不另貼 plan，照它的 plan 行做：`change <名稱>` 就用這個名稱以輕量形式 propose（args 同上一項），`no-behaviour-change`、`third-party-clone` 不 propose。args 的 `--spec-change <名稱>` 設成 `SPEC_CHANGE`；那段的結束碼不是 0（含不同名的 `mismatch`）就停下，不貼、不 propose。
+> - issue 上已有核准過的 plan（從 `idd-plan` 來或之後直接呼叫；下面那段印 `"approved_plan": true`，#500）→ 不另貼 plan，照它的 plan 行做：`change <名稱>` 就用這個名稱以輕量形式 propose（args 同上一項），`no-behaviour-change`、`third-party-clone`、`declined` 不 propose。args 的 `--spec-change <名稱>` 設成 `SPEC_CHANGE`；那段的結束碼不是 0（含不同名的 `mismatch`）就停下，不貼、不 propose。
 > - change 已經開著（上次 propose 之後中斷，且最新的 plan 寫著同名的 `change`）→ 不再 propose，直接用它。
 >
 > ```bash
 > C_JSON=$(mktemp); gh api "repos/$GITHUB_REPO/issues/$NUMBER/comments" --paginate > "$C_JSON" \
->   && python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" plan --comments "$C_JSON" ${SPEC_CHANGE:+--spec-change "$SPEC_CHANGE"}; echo "→ plan lookup: exit $?"; rm -f "$C_JSON"
+>   && python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" plan --comments "$C_JSON" ${SPEC_CHANGE:+--spec-change} ${SPEC_CHANGE:+"$SPEC_CHANGE"}; echo "→ plan lookup: exit $?"; rm -f "$C_JSON"
 > ```
 >
 > 三種都一樣：在任何 commit 之前，照契約第 3 步跑 `spec-change.py scrub-authors --cwd "$CWD"`，拿掉 Spectra 寫進 change metadata 的作者 email（#611）。
@@ -632,9 +629,9 @@ Routing **先看 `$VEXIT`**（gate 判定），`0` 才依 `$TIER` 決定行為�
 
 ### Step 4.5: Spec close-out（#480）
 
-有 change 時，在貼 Implementation Complete 之前照 [`references/spec-wrapper.md`](../../references/spec-wrapper.md) 第 5 步收尾，順序固定：`spectra-verify` → `spectra archive <名稱> -y` → 確認封存落在這個工作樹 → `spec-change.py scrub-authors`（#611）→ commit `chore: archive <名稱> (#N)` → `spec-change.py" links` → `spec-change.py" archived --ref HEAD`。任何一步沒過就停下修，不貼 Implementation Complete，不開 PR。
+有 change 時，在貼 Implementation Complete 之前照 [`references/spec-wrapper.md`](../../references/spec-wrapper.md) 第 5 步收尾，順序固定：`spectra-verify` → `spectra archive <名稱> -y` → 確認封存落在這個工作樹 → `spec-change.py archive-settle`（#557）→ `spec-change.py scrub-authors`（#611）→ commit `chore: archive <名稱> (#N)` → `spec-change.py" links` → `spec-change.py" archived --ref HEAD`。任何一步沒過就停下修，不貼 Implementation Complete，不開 PR。
 
-沒有 change（`no behaviour change`、`third-party clone`）→ 跳過這一步。
+沒有 change（其他三種宣告）→ 跳過這一步。
 
 ### Step 5: Checklist Sync + 完成確認
 
@@ -700,7 +697,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $NUMBER --repo $GITHUB
 <!-- idd:comment type=implementation-complete -->
 ## Implementation Complete
 
-**Spec**: {change <名稱>[, <名稱>…] | no behaviour change | third-party clone}
+**Spec**: {change <名稱>[, <名稱>…] | no behaviour change | third-party clone | declined by the repository owner}
 
 **Tests**: {`project-test.py plan` 的 `report`：parallel（幾個 worker）或 serial（原因）；平行下失敗、序列通過的測試照 `classify` 的 `report` 列出 | 專案自己的指令 | 沒有跑測試（原因）}
 

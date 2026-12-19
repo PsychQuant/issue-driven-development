@@ -513,6 +513,20 @@ assert_exit "a wrong STATE is a usage error" 2 "$RC"
 h a8ba apply --run "$RUN" --target comment:231 --scrub-attested "$SCRUB" --state "$(val STATE "$WORK/a8bp.out")"
 assert_eq "and the right one still applies" "edited" "$(val RESULT "$WORK/a8ba.out")"
 h a8bf finish --run "$RUN"
+# #378: a later edit deletes backups older than 7 days, and nothing else in the directory
+# spec-example: in-place-correction / which backups the next edit deletes
+OLD8=$(python3 -c 'import time; print(int(time.time()) - 8*86400)'); OLD6=$(python3 -c 'import time; print(int(time.time()) - 6*86400)')
+for f in "comment-9-$OLD8.md" "issue-9-body-$OLD8.md" "comment-9-$OLD8-2.md" "comment-9-$OLD6.md" "notes-$OLD8.md" "comment-9-$OLD8.txt"; do echo old > "$BK/$f"; done
+ln -s "$WORK/fix.md" "$BK/comment-10-$OLD8.md"
+mkrec comment-232.json kiki830621 MEMBER "x"
+start a8p comment:232 --append --body-file "$WORK/fix.md" --reason r   # the run's start deletes them, whatever its mode
+h a8pp prepare --run "$RUN" --target comment:232
+assert_exit "#378: the edit goes on" 0 "$RC"
+for f in "comment-9-$OLD8.md" "issue-9-body-$OLD8.md" "comment-9-$OLD8-2.md"; do assert_file_absent "#378: $f (8 days) is deleted" "$BK/$f"; done
+for f in "comment-9-$OLD6.md" "notes-$OLD8.md" "comment-9-$OLD8.txt" "comment-10-$OLD8.md"; do assert_file_exists "#378: $f is kept" "$BK/$f"; done
+require "#378: this edit's own backup is there" test -s "$(val BACKUP "$WORK/a8pp.out")"
+h a8pd discard --run "$RUN" --target comment:232
+h a8pf finish --run "$RUN"
 # a mode is required; a target named twice is edited once; --last on no comments
 h a8c run-start --default-repo o/r -- comment:230 --scope whole-comment --body-file "$WORK/fix.md"
 assert_exit "no mode is a usage error, not a silent --replace" 2 "$RC"

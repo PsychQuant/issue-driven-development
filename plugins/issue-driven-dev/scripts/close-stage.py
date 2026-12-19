@@ -192,6 +192,23 @@ def state_dir(cwd):
     return d
 
 
+STATE_DIRS_MADE = set()
+
+
+def make_state_dir(cwd):
+    """The state folder below `cwd`, made when it is not there. git ignores it first (lib/runtime-ignore.sh, #404, #564):
+    a run state that shows as untracked stops the next pull-request run at its clean-tree check. The rule is asked
+    for once per folder and process; when it cannot be added the helper says so and the state is written all the same."""
+    d = state_dir(cwd)
+    if d not in STATE_DIRS_MADE:
+        _, _, err = run_cmd(["bash", os.path.join(HERE, "lib", "runtime-ignore.sh"), "state", os.path.realpath(cwd)])
+        if err.strip():
+            print(err.strip(), file=sys.stderr)
+        STATE_DIRS_MADE.add(d)
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
 def safe_path(path):
     if os.path.islink(path):
         raise Stop(f"{path} is a symlink — refusing to use it")
@@ -414,7 +431,7 @@ def state_lock(cwd, n):
     next's fix answer. A lock held on an open file is released when the process ends, even on a crash; the file's
     existence is never the lock. O_NOFOLLOW: a planted symlink is not followed."""
     path = lock_path(cwd, n)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    make_state_dir(cwd)
     fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
@@ -754,7 +771,7 @@ def write_record(a, cwd, root):
         # #659: where the local CI gate leaves its result for this run to accept (ci_guardrail). Chosen here, not passed in.
         "ci_results": os.path.dirname(spath),
     }
-    os.makedirs(os.path.dirname(spath), exist_ok=True)
+    make_state_dir(cwd)
     try:
         with state_lock(cwd, a["--issue"]):
             write_state(cwd, a["--issue"], state)
@@ -1218,6 +1235,14 @@ def settled_stop(gate):
     if gate["process_gaps"]:
         raise Stop("guardrail 1 (verify gate) — the verify ran degraded (a reviewer or the cross-model pass is missing); "
                    "a person reviews this one")
+    # #632, #537: written by verify-round.py check, not by the coordinator. A report without it, or one whose
+    # severities were not compared, is not read as complete.
+    if gate.get("cross_model") != "completed":
+        raise Stop("guardrail 1 (verify gate) — the report has no readable 'Round check:' line (verify-round.py check "
+                   "writes it before the report is posted), so nothing says the cross-model pass completed")
+    if gate.get("severity_checked") is not True:
+        raise Stop("guardrail 1 (verify gate) — the report's severities were not compared with what the reviewers "
+                   "returned; a person compares them")
 
 
 def settled(gate):
@@ -1736,7 +1761,6 @@ def pr_base(cwd, repo, default, sha):
 def write_result(cwd, n, result):
     """Write the result in one step (write_result_atomic): a process that dies halfway leaves no result half written. Under
     the lock of the issue, so that settle-merge removes no result that was written after it looked (#668)."""
-    os.makedirs(state_dir(cwd), exist_ok=True)
     with state_lock(cwd, n):
         write_result_atomic(cwd, n, result)
 

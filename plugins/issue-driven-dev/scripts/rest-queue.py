@@ -825,11 +825,11 @@ def below(path, top):
     return False
 
 
-def pinned_run(fd, cmd):
+def pinned_run(fd, cmd, **extra_env):
     """(exit code, stdout, stderr) of a command run in the folder that `fd` holds open: what it writes by its own
     directory lands in that folder, whatever is at the folder's path by then."""
     try:
-        proc = subprocess.run(cmd, capture_output=True, env=child_env(),   # no GIT_CONFIG (#667)
+        proc = subprocess.run(cmd, capture_output=True, env=dict(child_env(), **extra_env),   # no GIT_CONFIG (#667)
                               preexec_fn=lambda: os.fchdir(fd))   # fd is closed in the child after it
     except OSError as exc:
         raise Stop(f"could not run {cmd[0]}: {exc.strerror or exc}")
@@ -872,6 +872,16 @@ def clone_into(cwd, top, st, flight, tfd, todo):
         if in_pinned(tfd, ["rev-parse", "--git-dir"])[0] != 0 \
                 or line_of(in_pinned(tfd, ["symbolic-ref", "--quiet", "--short", "HEAD"])[1]) != st["default"]:
             raise Stop(f"the clone of #{n} was made but is not a repository of its own on {one_line(st['default'], 60)} — {todo}")
+        try:
+            os.stat(".gitmodules", dir_fd=tfd, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:   # #842: without its submodules the directory does not build; no password prompt, no hook
+            rc, _, err = pinned_run(tfd, [*GIT, "-c", "core.hooksPath=/dev/null", "submodule", "--quiet", "update", "--init",
+                                          "--recursive"], GIT_TERMINAL_PROMPT="0")
+            if rc != 0:
+                raise GitFailed(f"could not check out the submodules in the directory of #{n}",
+                                one_line(err, 300) or "git exited " + str(rc), todo)
         for key in CARRIED:
             rc, value, _ = run_cmd([*GIT, "-C", cwd, "config", "--get", key])
             if rc == 0 and line_of(value):

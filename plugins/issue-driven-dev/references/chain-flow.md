@@ -69,6 +69,7 @@ ROOT_ID_MAP    : issue → owning root id (which subtree it belongs to)
 PROCESSED      : issue → "verified" | "failed"
 CHAINED_ORDER  : ordered list of verified issues (used to build PR body)
 FAIL_ROOTS     : set of root ids whose subtree FAILed (verify FAIL)
+MEETINGS       : issues of type meeting; they stop at diagnosed, fail nothing, and are not in the PR (#384)
 FAILED_AT      : ordered list of failing issues (used in Phase 4 forest report)
 TRAVERSAL      : "dfs" (default) | "bfs" (when --bfs flag present)
 ```
@@ -208,7 +209,7 @@ WHILE queue is non-empty:
 1. `/idd-verify --pr <future-PR>` to inspect FAIL details (the cluster PR opens at Phase 3 regardless)
 2. `/idd-implement #failing --branch-override <cluster-branch>` to retry the failing issue on cluster branch
 3. `/idd-all-chain #failing` from clean main (creates new branch, leaves this cluster for cleanup)
-4. Discard cluster: `gh pr close` + `git checkout <default>` + `git branch -D <cluster-branch>`
+4. Discard cluster: `gh pr close` + `git checkout --no-overwrite-ignore <default>` + `git branch -D <cluster-branch>`
 
 ## PR title schema (Phase 3)
 

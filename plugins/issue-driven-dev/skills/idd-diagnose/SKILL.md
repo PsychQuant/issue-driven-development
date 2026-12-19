@@ -211,7 +211,7 @@ IDD_CALLER=idd-diagnose bash "${CLAUDE_PLUGIN_ROOT}/scripts/process-attachments.
 ```
 
 Exit code:
-- `0` — 下載完成(或 issue 無 attachment,empty manifest 已寫)
+- `0` — 下載完成(或 issue 無 attachment:不寫 manifest,#404)
 - `1` — 部分檔案下載失敗(error 條目已寫進 manifest,警告 surface 給使用者)
 - `2` — usage / repo resolution 失敗
 
@@ -225,7 +225,7 @@ Exit code:
 
 把 attachment 摘要納入 diagnosis 的 source-of-truth,在 Diagnosis Report 引用時用相對 path:`.claude/.idd/attachments/issue-NNN/檔名`。
 
-**沒有 attachment** → script 寫空 manifest 後 exit 0,Diagnosis Report 標明「issue 無 attachment」。
+**沒有 attachment** → script 印 `has no attachments` 後 exit 0,不留 manifest,Diagnosis Report 標明「issue 無 attachment」。
 
 **有 attachment 但 fetch 失敗** → script 把 error 條目寫進 manifest,Report 標明「attachment X 未能讀取,後續分析可能不完整」(禁止靜默)。
 

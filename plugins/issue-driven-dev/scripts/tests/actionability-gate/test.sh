@@ -680,7 +680,7 @@ refute_output_grep "reference: no single-line print with the raws glued on"  'RE
 # gate SHALL precede any egress or branch creation (verify #318 round-2 HIGH: idd-implement)
 IMPL="$SKILLS/idd-implement/SKILL.md"
 gate_ln=$(grep -n 'if VERDICT=$(idd_actionability_verdict' "$IMPL" | head -1 | cut -d: -f1)
-branch_ln=$(grep -nE '^[[:space:]]*git checkout -b' "$IMPL" | head -1 | cut -d: -f1)   # the command line, not a prose mention
+branch_ln=$(grep -nE '^[[:space:]]*git checkout (--no-overwrite-ignore )?-b' "$IMPL" | head -1 | cut -d: -f1)   # the command line, not a prose mention
 egress_ln=$(grep -n 'gh-egress.sh" comment' "$IMPL" | head -1 | cut -d: -f1)
 assert_true "idd-implement: gate precedes branch creation (gate@${gate_ln:-?} < branch@${branch_ln:-?})" "[ -n '$gate_ln' ] && [ -n '$branch_ln' ] && [ '$gate_ln' -lt '$branch_ln' ]"
 assert_true "idd-implement: gate precedes first egress (gate@${gate_ln:-?} < egress@${egress_ln:-?})"  "[ -n '$gate_ln' ] && [ -n '$egress_ln' ] && [ '$gate_ln' -lt '$egress_ln' ]"

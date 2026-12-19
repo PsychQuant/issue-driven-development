@@ -476,6 +476,8 @@ Which check decides that a commit passes CI. Read only from the repository's own
 
 **The command comes only from this file. The file must be untracked (compared casefolded, because a case-insensitive filesystem serves `LOCAL.JSON` as `local.json`), owned by you, not writable by group or others, and reached through no symbolic link. Otherwise → exit 4.** Nothing in the repository is executed or inferred, so a clone of someone else's repo does not choose the command. **What you configure can still run repository code:** `bash scripts/ci.sh` runs whatever that file holds in each commit, with your environment, including any tokens in it. Do this only for repositories you trust. Candidates may be suggested to you, but are written only after you confirm. A submodule at `.claude` or `.claude/.idd`, and a repository that is neither the ordinary `<root>/.git` shape nor a submodule checkout (see above), are refused. A config that changes during the run makes the result exit 4. **Two limits:** these checks protect a real clone, not a directory or tarball someone gives you, which can carry a planted config that looks like yours; and the command inherits your environment, so anything it runs can read your tokens. Needs git 2.31 or newer. A symlinked `.git`, `--separate-git-dir`, a linked worktree of a submodule and worktrees of a bare repository are not supported (exit 4), and LFS objects are not downloaded: a command that needs them fetches them itself.
 
+**A tracked configuration (#501).** Earlier versions of `idd-issue` left `.claude/.idd/local.json` tracked, and the gate then exits 4. Repair it in this order: `git rm --cached .claude/.idd/local.json`, add the path to `.gitignore`, commit, bring that commit to the default branch, and only then set `ci.command`. A checkout that crosses that commit writes the tracked version over the file, or removes it, so a command set earlier is lost: keep a copy of the file.
+
 **Template (#570).** A repository can ship a template at the fixed path `.claude/.idd/local.json.example`. When the gate exits 3 and that path is a regular file (not a link), its message also says to copy it to `.claude/.idd/local.json`. The gate never reads the template and takes no command from it; no config field names a template.
 
 **Old config path (#635).** The gate does not read `.claude/issue-driven-dev.local.json`, although the other fields fall back to it: a command is run only from the one path that passes the checks above. When the gate exits 3 and the old file holds a `ci.command`, its message names the old file and prints how to move it (`scripts/migrate-idd-config.sh --apply <repo>`; when `.claude/.idd/local.json` already exists the tool leaves both files alone, and the message says to copy the `ci` object by hand). The old file's command is neither run nor printed.
@@ -491,6 +493,18 @@ Stdout of a run: `PGID=<id>` when the command starts (the process group it runs 
 **One check per commit (#659).** When a run ends with pass, fail or timeout, the gate writes the result to `<work tree>/.claude/.idd/state/idd-ci-gate-<sha>.json` (commit, hash of the command, result, times, and the ids of the runs whose state was in that directory when the check started), if that directory already exists and git ignores the file; it never creates the directory. The close stage of `idd-all` accepts a stored `pass` in place of running the gate again only when the file is a regular file in its own run-state directory, is reached through no link at any level, names the commit about to be merged or pushed, carries this run's id (a check that an earlier run started is not accepted by a later run), ended since the run began, and carries the command hash that `status` prints now. Otherwise it runs the gate.
 
 In `local` mode a red remote check is reported and does not block merging. A release still requires green remote checks whatever the mode (`idd-close` Step 6.5), because only remote CI sees the older environments that users run.
+
+### `spec` field (#626)
+
+The owner of a repository who has decided not to keep specs says so once, here. Without the field, an issue that changes behaviour leaves a spec, and a repository without a spec directory gets one.
+
+```json
+{ "spec": "none" }
+```
+
+`"none"` is the only value; absent and `null` mean that specs are kept. Any other value, or the field written twice, stops the spec preflight. Read by `scripts/spec-change.py preflight` from the first IDD configuration walking up from the repository's main working tree (the walk of `spec_archive` below), so a file above several repositories speaks for all of them. A file that cannot be read as a JSON object says nothing.
+
+With it set, the preflight answers `declined`. The wrappers then go on as for a third-party clone: no spec directory, no Spectra change, and the line `**Spec**: declined by the repository owner` on Implementation Complete. `idd-verify` does not check the four exemption cases for it (nothing claims that behaviour is unchanged), and `idd-close` has no archive to look for. Only a person sets this field; a run never writes it.
 
 ### `spec_archive` field (#547)
 
@@ -551,7 +565,7 @@ An OPTIONAL object that turns on **selective git-tag automation** at two high-va
 |-------|---------|---------|
 | `enabled` | `true` | Master switch. **Default-ON**: with no config, `idd-issue` / `idd-verify` create + push these tags automatically. Set `enabled: false` to opt out completely. |
 | `baseline_format` | `idd-{N}-baseline` | Tag placed by `idd-issue` at issue-open time on the commit the default branch points to **on `push_remote`** (fetched first; never the local HEAD, so pushing the tag uploads no unpushed commit — #628). The rollback anchor. `{N}` = issue number. |
-| `verified_format` | `idd-{N}-verified` | Tag placed by `idd-verify` on the Aggregate-PASS snapshot (PR head in PR mode, current HEAD in local mode). |
+| `verified_format` | `idd-{N}-verified` | Tag placed by `idd-verify` on the Aggregate-PASS snapshot (PR head in PR mode, current HEAD in local mode). In a run led by `/idd-all` it stays local and is not pushed (#506). |
 | `push_remote` | `origin` | Remote the tags are pushed to. |
 
 **Where the baseline tag is made (#645).** `idd-issue` makes it in the repository of the issue. When the current directory is a clone whose `origin` names that repository, it is made with git and pushed to `push_remote`, as above. In every other case (`--target` names another repository, the directory is not a clone, there is no `origin`) nothing is tagged or pushed in the current directory: the tag is created through the API in the repository of the issue, on the commit its default branch points to, and `push_remote` is not used. A failure there is a warning, and the report of `idd-issue` says that no baseline tag was made.
