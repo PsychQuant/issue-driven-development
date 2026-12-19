@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Reviewers return their report as text (#504).** Claude Code refuses a report file written by a subagent, so every verify
+  round departed from the skill. The coordinator now saves the returned text, a reviewer counts as missing when it
+  returned no report, and the recovery step no longer polls for files.
+
 - **Reviewers read the requirements without the workflow status (#561).** The `## Current Status` block, with its steps for
   the operator, is left out of what reviewers get, so they no longer report it as a suspected instruction every round.
   When its end cannot be told, the body stays whole.
