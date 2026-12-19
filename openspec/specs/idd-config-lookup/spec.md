@@ -12,7 +12,7 @@ Which IDD configuration file applies to a directory, and which repository it tar
 
 `find-idd-config.sh path [--cwd DIR]` SHALL print the path of the JSON configuration file in effect, and `find-idd-config.sh repo [--configured] [--cwd DIR]` the target repository as `OWNER/REPO`. Exit status 0 means that the answer is on stdout, 1 that there is none, 2 a wrong call, 3 that it cannot be told.
 
-Exit status 3 SHALL be given, with the file or git's reason on stderr and nothing on stdout, in exactly these three cases, and no fourth SHALL be inferred: (1) a `.git` is found in `DIR` or above it and git cannot read the repository, its remotes or its superproject, which SHALL NOT be taken for "in no git repository" (a directory that `GIT_CEILING_DIRECTORIES` excludes is not looked at); (2) a configuration file that the search reads is there and cannot be read, or is a JSON file that is no JSON object, or is the `.md` and is not UTF-8 or has a front matter that does not end, which SHALL NOT be taken for a file without the key, so that neither a later file nor the `origin` answers instead; (3) `jq` or `python3` is missing or fails where its answer is needed. An `.md` without a front matter, or with a front matter that has no `github_repo`, names nothing and is no failure; neither is a repository without an `origin`. A configuration above the repository SHALL be read only when it concerns this repository (the two exceptions below), so a damaged one of another repository does not matter. `DIR` defaults to the working directory and its real path SHALL be used.
+Exit status 3 SHALL be given, with the file or git's reason on stderr and nothing on stdout, in exactly these three cases, and no fourth SHALL be inferred: (1) a `.git` is found in `DIR` or above it and git cannot read the repository, its remotes or its superproject, or passes over that `.git` and names a repository around it, which SHALL NOT be taken for "in no git repository" (a directory that `GIT_CEILING_DIRECTORIES` excludes is not looked at); (2) a configuration file that the search reads is there and cannot be read, or is a JSON file that does not hold exactly one JSON value, an object, or is the `.md` and is not UTF-8 or has a front matter that does not end, which SHALL NOT be taken for a file without the key, so that neither a later file nor the `origin` answers instead; (3) `jq` or `python3` is missing or fails where its answer is needed. An `.md` without a front matter, or with a front matter that has no `github_repo`, names nothing and is no failure; neither is a repository without an `origin`. A configuration above the repository SHALL be read only when it concerns this repository (the two exceptions below), so a damaged one of another repository does not matter. `DIR` defaults to the working directory and its real path SHALL be used.
 
 A configuration file is one of these three and no other: `.claude/.idd/local.json`, `.claude/issue-driven-dev.local.json`, and `.claude/issue-driven-dev.local.md`, in that order within one directory. `path` SHALL never print the third, and SHALL say on stderr when it is the one that was found; `repo` SHALL read its `github_repo`.
 
@@ -46,6 +46,8 @@ When the nearest configuration above is not in effect, `path` SHALL name it on s
 | --- | --- |
 | the nearest JSON configuration holds `{not json`, `[1]`, `null`, `"x"` or nothing | exit 3, the file is named |
 | the same for the legacy JSON file, when there is no `local.json` beside it | exit 3 |
+| the nearest JSON configuration holds two objects, or an object and another value | exit 3 |
+| an empty `.git` directory between `DIR` and the repository git names | exit 3, the place of the `.git` is named |
 | `local.json` is a directory, or a link that leads nowhere | exit 3 |
 | no `jq`, and a JSON configuration | exit 3, `jq` is named |
 | `.claude` is a directory that cannot be searched | exit 3 |
@@ -76,12 +78,13 @@ When the nearest configuration above is not in effect, `path` SHALL name it on s
 | a repository without an origin | none | exit 1 | exit 1 |
 
 <!-- @trace
-source: idd-830-no-failure-read-as-empty
+source: idd-830-one-object-one-boundary
 updated: 2026-12-20
 code:
+  - plugins/issue-driven-dev/scripts/process-attachments.sh
+  - plugins/issue-driven-dev/scripts/lib/attachment_links.py
   - plugins/issue-driven-dev/scripts/find-idd-config.sh
-  - plugins/issue-driven-dev/references/config-protocol.md
-  - plugins/issue-driven-dev/CHANGELOG.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/find-idd-config/test.sh
+  - plugins/issue-driven-dev/scripts/tests/process-attachments/test.sh
 -->

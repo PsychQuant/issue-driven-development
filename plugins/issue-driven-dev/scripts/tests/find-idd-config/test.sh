@@ -148,6 +148,15 @@ stops "i11 a .git above that git cannot read" "$G/src" "$G holds a .git"
 OUT=$(cd "$G/src" && GIT_CEILING_DIRECTORIES="/nowhere:$G" bash "$SCRIPT" repo 2>/dev/null); RC=$?
 is "i12 ...unless git was told not to look there: in no repository" "0|ws-owner/ws"
 
+# git passes over a .git directory that is no repository and answers with the one around it
+mkdir -p "$U/half/.git" "$U/half/src"
+assert_eq "k1 (git itself answers with the outer repository)" "$U" "$(git -C "$U/half/src" rev-parse --show-toplevel)"
+stops "k2 an incomplete .git between the directory and the repository git names" "$U/half/src" "$U/half holds a .git"
+rm -rf "$U/half"
+rm -rf "$M/.claude"; for text in '{"github_repo":"a-owner/a"}{"github_repo":"b-owner/b"}' '{"github_repo":"a-owner/a"} 1'; do
+  conf "$M" "$text"; stops "k3 more than one value in the file [$text]" "$M" "$M/$C"
+done
+
 echo "── nobody keeps a copy of the walk ──"
 for f in skills/idd-issue/SKILL.md skills/idd-all/SKILL.md skills/idd-clarify/SKILL.md skills/idd-verify/SKILL.md references/config-protocol.md scripts/process-attachments.sh scripts/check-closed-without-summary.sh; do
   require "g1 $f calls the script" grep -q 'find-idd-config.sh' "$PLUGIN/$f"

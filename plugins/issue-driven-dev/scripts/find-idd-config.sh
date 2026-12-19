@@ -23,8 +23,8 @@
 #   - Outside any git repository: up to $HOME or /, whichever comes first.
 #
 # Exit 0: the answer is on stdout. 1: there is none. 2: a wrong call. 3: it cannot be told, and the caller stops: a
-# guess would post to the wrong repository. That is exactly: git cannot read a repository whose `.git` is there, or its
-# remotes; a configuration file that would be in effect cannot be read, is no JSON object, or (the .md) is no UTF-8 or
+# guess would post to the wrong repository. That is exactly: git cannot read a repository whose `.git` is there (or passes over it), or its
+# remotes; a configuration file that would be in effect cannot be read, is not exactly one JSON object, or (the .md) is no UTF-8 or
 # has a front matter that does not end; jq or python3 is missing or fails where it is needed. In this script a command
 # that fails is never an empty answer: each call tells "there is none" from "it failed". The URL of a remote is never printed.
 set -uo pipefail
@@ -46,8 +46,8 @@ present() {
 # field FILE KEY -> sets FIELD to the text of the key ("" when it is absent); stops when the file is no JSON object
 field() {
   command -v jq >/dev/null 2>&1 || stop "jq is needed to read $1 and was not found"
-  FIELD=$(jq -er --arg k "$2" 'if type == "object" then (.[$k] // "" | tostring) else error("not an object") end' "$1" 2>/dev/null) \
-    || stop "$1 is not a JSON object"
+  FIELD=$(jq -ers --arg k "$2" 'if length == 1 and (.[0] | type) == "object" then (.[0][$k] // "" | tostring) else error("not one object") end' "$1" 2>/dev/null) \
+    || stop "$1 is not exactly one JSON object"
 }
 holds_one() { # dir -> 0 when a configuration file of any of the three names is there
   local n
@@ -143,7 +143,16 @@ ceiling() { # dir -> 0 when GIT_CEILING_DIRECTORIES names it: git looks neither 
 
 repo_top() { # dir -> sets TOP to the top of the git repository dir is in, "" when it is in none
   local d
-  if TOP=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null); then real_dir "$TOP"; TOP="$REAL"; return 0; fi
+  if TOP=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null); then
+    real_dir "$TOP"; TOP="$REAL"
+    # git passes over a .git that is no repository (an interrupted clone) and names the repository around it.
+    d="$1"
+    while [ "$d" != "$TOP" ] && [ "$d" != "/" ]; do
+      if [ -e "$d/.git" ] || [ -L "$d/.git" ]; then stop "$d holds a .git that git does not read; it names $TOP, the repository around it"; fi
+      up "$d"; d="$UP"
+    done
+    return 0
+  fi
   # git says no. That is "in no repository" only when there is no .git above; otherwise the boundary is unknown.
   TOP=""; d="$1"
   while :; do
