@@ -54,7 +54,7 @@ allowed-tools:
 | 推這次 run 的 branch（Phase 5） | 不是預設 branch、不帶 `--force` | 刪掉遠端 branch |
 | 開這次 run 的 PR，或續跑時更新它的正文（Phase 5） | `close-stage.py pr-check` 回 `open`，標題與內文過隱私自審 | `gh pr close <N>`；正文的舊版在 GitHub 的編輯紀錄裡 |
 | squash-merge、在預設 branch 推送、`/idd-close`（Phase 5c） | `close-stage.py run` 的閘門全過 | `git revert`、`gh issue reopen` |
-| 刪除這次 run 已合併的 branch，遠端與本機（Phase 5c.4，#644） | `close-stage.py delete-branch` 重新確認 PR 是 `MERGED`、不是 fork 的 PR、head branch 是這次 run 的 branch，而且要刪的那一條 tip 等於 PR 的 head；遠端那一條另外要沒有別的 open PR 用到它（當 head 或當 base）；run 沒有帶 `--keep-branch`，config 也沒有設 `merged_branch: keep` | `git fetch origin refs/pull/<P>/head:refs/heads/<branch>`，再 `git push origin <head commit>:refs/heads/<branch>` |
+| 刪除這次 run 已合併的 branch，遠端與本機（Phase 5c.4，#644） | `close-stage.py delete-branch` 重新確認 PR 是 `MERGED`、不是 fork 的 PR、head branch 是這次 run 的 branch，而且要刪的那一條 tip 等於 PR 的 head；遠端那一條另外要沒有別的 open PR 用到它（當 head 或當 base），預設 branch 上也沒有 `on: delete` 的 workflow（#651）；run 沒有帶 `--keep-branch`，config 也沒有設 `merged_branch: keep` | `git fetch origin refs/pull/<P>/head:refs/heads/<branch>`，再 `git push origin <head commit>:refs/heads/<branch>` |
 
 **先問人**
 
@@ -63,7 +63,7 @@ allowed-tools:
 | `pr-check` 回 `ask` 的 PR（開新的或改正文都算）：標題是空的、標題或內文 `@` 到帳號、預設 branch 有 `CODEOWNERS`（開 PR 會自動請人 review）、close 關鍵字緊鄰 issue 號、預設 branch 抓不到 | 通知送出去就收不回；合併時會繞過 `/idd-close` 關掉 issue |
 | 開到別人的 repo 的 PR | 對方已經看到。這個 skill 不會做這件事：PR 一律開在 `origin` 指向的 repo，推不上去就不會有 PR |
 | 內文沒過隱私自審的任何對外動作 | 公開出去的內容收不回 |
-| 刪除其他的 branch（PR 還開著或沒合併就關掉、tip 不等於 PR 的 head、還有別的 open PR 用到它、不是這次 run 的 branch），或任何 `--force` | 上面的 commit 可能別處都沒有；被 GitHub 關掉或改了 base 的 PR，把 branch 還原也復原不了 |
+| 刪除其他的 branch（PR 還開著或沒合併就關掉、tip 不等於 PR 的 head、還有別的 open PR 用到它、不是這次 run 的 branch），或任何 `--force`。唯一的例外是上表刪除已合併 branch 時的 `--force-with-lease=<branch>:<驗證過的 PR head>`：它只在 tip 還是那個 commit 時才刪，比不帶更保守（#650） | 上面的 commit 可能別處都沒有；被 GitHub 關掉或改了 base 的 PR，把 branch 還原也復原不了 |
 | 發布：`gh release`、marketplace 同步、baseline 以外的 tag | 已經到使用者手上 |
 | 帶 `--review` 的 run 的合併與結案 | 由人做：這個旗標的意思就是人要先看 |
 
@@ -2354,11 +2354,11 @@ esac
 
 - PR 不是 `MERGED`、是 fork 的 PR、head branch 不是 run-state 記錄的 branch、head commit 不是驗證過的 commit，或讀不到 → 兩條都保留。
 - clone 的 `origin` 有任何一個 fetch 或 push URL 不是 `github.com/<repo>` → 兩條都保留，也不從那個 remote fetch；原因裡不帶 URL 的帳密。
-- 遠端：`origin` 上已經沒有那條 branch 就記為 `absent`，不查 PR。有的話先列出這個 repo 裡以這條 branch 為 head 的 open PR，再列以它為 base 的（fork 來的同名 head 不算；fork 開的、以它為 base 的算）：有別的 open PR 用到它、清單列不出來、或清單在排除 fork 之前就到了查詢的筆數上限，就保留並寫出原因；head 那份找到 PR 就不再查 base。GitHub 會關掉以它為 head 的 PR、把以它為 base 的 PR 改指到別的 base，把 branch 還原也復原不了。查完 PR 才讀 tip：tip 不等於 PR 的 head 就保留。都過了才 `git push origin --delete`，不帶 `--force`，也不帶 lease。push 以非零結束時再讀一次遠端：還在記 `kept`，已經不在記 `deleted`，讀不到記 `unknown`（刪了沒有無法確認，還原指令照樣列推回那一句）。
-- 本機：名稱是 symbolic ref 就保留（順著它刪，刪到的是它指向的那條 branch）；tip 等於 PR 的 head、而且沒有別的 worktree 佔用才刪。clone 正在那條 branch 上時，先切到預設 branch 並快轉到 `origin/<default>`，兩步都帶 `--no-overwrite-ignore`：會覆寫 git 沒有追蹤的檔（被忽略的也算）時就停下，不覆寫。checkout 以非零結束就保留 branch；clone 在哪裡看 `now_on`（例如 `post-checkout` hook 失敗時，checkout 回非零但其實已經切過去）。`default_updated` 記的是預設 branch 有沒有含進剛 fetch 的 `origin/<default>`：快轉成功、或本來就含有（本機的預設 branch 領先）是 `true`；fetch 或快轉失敗、或沒有切到預設 branch 是 `false`。快轉失敗不保留 branch。刪除用 `git update-ref --no-deref -d` 帶舊值，tip 變了就不刪；名稱在檢查之後才變成 symbolic ref 時，刪掉的是那個 ref 本身，不是它指向的 branch。刪除之後 clone 在哪裡、預設 branch 有沒有更新，照 `now_on` 與 `default_updated`，不要假設。
+- 遠端：`origin` 上已經沒有那條 branch 就記為 `absent`，不查 PR。有的話先列出這個 repo 裡以這條 branch 為 head 的 open PR，再列以它為 base 的（fork 來的同名 head 不算；fork 開的、以它為 base 的算）：有別的 open PR 用到它、清單列不出來、或清單在排除 fork 之前就到了查詢的筆數上限，就保留並寫出原因；head 那份找到 PR 就不再查 base。GitHub 會關掉以它為 head 的 PR、把以它為 base 的 PR 改指到別的 base，把 branch 還原也復原不了。查完 PR 再看剛 fetch 的預設 branch 上的 workflow：有任何一個宣告 `on: delete`、或它的事件讀不出來，就保留（刪 branch 會啟動它，#651）。最後才讀 tip：tip 不等於 PR 的 head 就保留。都過了才 `git push --force-with-lease=refs/heads/<branch>:<PR head> origin --delete`：讀過 tip 之後又有人推上去時，GitHub 拒絕刪除（#650）。push 以非零結束時再讀一次遠端：還在記 `kept`，已經不在記 `deleted`，讀不到記 `unknown`（刪了沒有無法確認，還原指令照樣列推回那一句）。
+- 本機：名稱是 symbolic ref 就保留（順著它刪，刪到的是它指向的那條 branch）；git 讀不出這條 branch 時保留，不當成不存在；tip 等於 PR 的 head、沒有別的 worktree 佔用、也沒有 worktree 正在 rebase 它，才刪（#652）。clone 正在那條 branch 上時，先切到預設 branch 並快轉到 `origin/<default>`，兩步都帶 `--no-overwrite-ignore`：會覆寫 git 沒有追蹤的檔（被忽略的也算）時就停下，不覆寫。checkout 以非零結束就保留 branch；clone 在哪裡看 `now_on`（例如 `post-checkout` hook 失敗時，checkout 回非零但其實已經切過去）。`default_updated` 記的是預設 branch 有沒有含進剛 fetch 的 `origin/<default>`：快轉成功、或本來就含有（本機的預設 branch 領先）是 `true`；fetch 或快轉失敗、或沒有切到預設 branch 是 `false`。快轉失敗不保留 branch。刪除用 `git update-ref --no-deref -d` 帶舊值，tip 變了就不刪；名稱在檢查之後才變成 symbolic ref 時，刪掉的是那個 ref 本身，不是它指向的 branch。刪除之後 clone 在哪裡、預設 branch 有沒有更新，照 `now_on` 與 `default_updated`，不要假設。
 - 刪除每一邊之前，先在結果檔的 `branch_cleanup` 把那一邊記成 `deleting`，連同它的還原指令；這次寫入跟最後一次一樣要確認紀錄還是這次 run 的 `merged`，寫不進去就保留那一邊。
 
-結果寫進結果檔的 `branch_cleanup`（`remote` 是 `deleted`、`absent`、`kept` 或 `unknown`，`local` 是 `deleted`、`absent` 或 `kept`，`kept` 與 `unknown` 附原因，另有 `now_on`、`default_updated` 與還原指令 `restore`），Phase 6 從那裡讀。還原指令要在這次 run 的 clone 裡執行：推回遠端那一句推的是 commit，這個 clone 有它。**它的結束碼不改變這次 run 的結果**：結果檔的 `status` 仍是 `merged`，merge 與結案照 5c.1 到 5c.3 的結果回報；branch 沒刪成只是 `Done:` 裡的一行。以 3 結束（沒有可處理的對象）時，Phase 6 寫 branch 沒有刪與 JSON 裡的 `reason`。兩條 branch 處理完、結果卻寫不回結果檔時（紀錄在這段時間被換掉、讀不回來，或檔案寫不進去），印出的那一行多一個 `result_file`，結束碼仍是 0：Phase 6 改用印出的那一行。
+結果寫進結果檔的 `branch_cleanup`（`remote` 是 `deleted`、`absent`、`kept` 或 `unknown`，`local` 是 `deleted`、`absent` 或 `kept`，`kept` 與 `unknown` 附原因，另有 `now_on`、`default_updated`、還原指令 `restore`，以及 git 設定裡那條 branch 的段落沒刪成時的 `config_section`），Phase 6 從那裡讀。還原指令要在這次 run 的 clone 裡執行：推回遠端那一句推的是 commit，這個 clone 有它。**它的結束碼不改變這次 run 的結果**：結果檔的 `status` 仍是 `merged`，merge 與結案照 5c.1 到 5c.3 的結果回報；branch 沒刪成只是 `Done:` 裡的一行。以 3 結束（沒有可處理的對象）時，Phase 6 寫 branch 沒有刪與 JSON 裡的 `reason`。兩條 branch 處理完、結果卻寫不回結果檔時（紀錄在這段時間被換掉、讀不回來，或檔案寫不進去），印出的那一行多一個 `result_file`，結束碼仍是 0：Phase 6 改用印出的那一行。
 
 帶 `--keep-branch`、或 config 設 `merged_branch: keep` 的 run，`delete-branch` 印 `"status": "kept"`，什麼都不刪。
 
@@ -2366,10 +2366,10 @@ esac
 
 已知限制：
 
-- 讀遠端的 tip 到刪除之間沒有鎖：這段時間推到那條已合併 branch 的 commit 會跟著被刪。
+- `origin` 的檢查比的是 URL 的文字：本機的 SSH 設定把 `github.com` 指到別台主機時看不出來。刪除與 merge 前的檢查都是這樣（#652）。
+- 只留在本機 branch 的 reflog 裡的 commit，會隨 branch 一起失去，從 PR 的 head 還原不了（#652）。
 - 查 open PR 到刪除之間也沒有鎖：這段時間以這條 branch 開的 PR（當 head 或當 base）會被關掉或改指。
 - 還原靠 GitHub 為已合併的 PR 保留的 `refs/pull/<P>/head`；這是觀察到的行為，不是這個 skill 能保證的。
-- repo 裡在 branch 被刪掉時會跑的 workflow（`on: delete`）照樣會跑，與人手動刪 branch 時一樣。
 - 記下 `deleting` 之後、寫進結果之前被中斷（例如工具逾時）時，紀錄停在 `deleting`，直到再呼叫一次：那一邊刪了沒有要看實際狀態，`restore` 裡有它的指令。
 
 > **威脅模型（#392 決定，comment 6568180861）**：close stage 防的是 orchestrator **出錯**，不是 orchestrator **刻意欺騙**。寫程式碼的 orchestrator 同時寫 verify 報告的分類、略過確認的紀錄與 Decision comment；它若刻意把 Blocking 寫成別的、不寫紀錄，或自己貼 Decision，本機檢查擋不住。上面的檢查讓誠實的錯誤（漏讀、誤判、格式走樣）停下，讀不準的一律停。

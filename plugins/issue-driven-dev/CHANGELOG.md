@@ -290,6 +290,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`delete-branch` is stricter about the branch it deletes (#650, #651, #652).** The remote branch is deleted with a
+  lease on the verified commit, so a commit pushed at the last moment is no longer lost; it is kept when the default
+  branch has an `on: delete` workflow, or one whose events cannot be read. The local branch is kept when git cannot
+  read it and when a worktree is in the middle of a rebase of it. The default branch is brought up to date whatever
+  the clone's refspec says. Changes `idd-650-delete-with-lease`, `idd-651-on-delete-workflow`,
+  `idd-652-unsure-keeps-the-branch`.
 - **The figures of `/idd-implement` follow the attachment rules too (#415).** Step 5b uploaded them with
   `gh release upload --clobber`: without a question on a public repository, over an asset of the same name, and with a
   link fixed to github.com. They now go through `scripts/attach-upload.py`; when they are not uploaded the
