@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The close stage can run again on the same commit, without another verify round (#517).** A run that stopped at
+  the CI guardrail lost its record at the end of the run, so one flaky test cost a whole new round. The record is now
+  kept when nothing was merged. A commit that failed CI is checked again only when a person asks (`run --retry
+  yes`); the result and the closing summary list every attempt. See `references/close-stage-rerun.md`. Change
+  `idd-517-close-stage-again`.
+- **`ci.remote_wait_seconds` sets how long the close stage waits for remote checks (#811).** The wait was 15 minutes,
+  shorter than a CodeQL analysis of Swift, so such a repository never merged by itself. The default is now one hour.
+  When checks are still running at the end, the result names them, and the stage can run again later. Change
+  `idd-811-remote-wait`.
 - **`/idd-all` brings the branch up to the default branch before each verify round (#619).** When another pull
   request landed during the run, the close stage stopped after verify because the branch was behind, and a whole
   round ran again on the same change. `scripts/catch-up.sh` merges the default branch first (no rebase, no force
@@ -460,6 +469,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A long `/idd-all` run is no longer stopped by its own length (#576).** The 24 hours now count from the last verify
+  round of the run, as they already did with a stop mode, not from its start. A run without a stop mode is refused
+  after 7 days. Change `idd-576-run-age`.
 - **The close stage works on the clone it is given, whatever `GIT_DIR` says (#675).** A shell that had `GIT_DIR` or
   another git location variable set (a git hook, a command started by git) made the named `/idd-all #N` check, switch
   and delete branches in the repository those variables name. No process the close stage starts gets them any more.
