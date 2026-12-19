@@ -33,6 +33,7 @@ while IFS=$'\t' read -r verdict what detail; do
 done < "$WORK/out"
 
 # spec-example: append-vs-modify-discipline / where a prepended note goes
+# spec-example: in-place-correction / the errata pointer on the user's own comment
 # The errata pointer of idd-comment goes through this mode; it was not proposed for a comment that opens with a
 # heading, because the note would have hidden that heading.
 refute_output_grep "idd-comment proposes the pointer for a comment that opens with a heading too" "IDD 標記時" "$PLUGIN/skills/idd-comment/SKILL.md"

@@ -90,3 +90,15 @@ The `idd-worktree.sh cleanup <N>` helper SHALL remove the worktree at `.claude/w
 
 - **WHEN** `git status` of the worktree, or `git rev-list`, `git stash list` or `git status` of one of its submodules, exits non-zero during cleanup without `--force`
 - **THEN** the helper exits 5 and the worktree still exists
+
+##### Example: what cleanup refuses without --force
+
+| In the worktree | Exit | Worktree afterwards |
+| --------------- | ---- | ------------------- |
+| submodules, nothing that is only there | 0 | gone |
+| a submodule on another commit than the one recorded | 5 | there |
+| a submodule commit on no remote and no tag, recorded in the worktree's branch | 5 | there |
+| the same, after the worktree moved to a commit without the submodule | 5 | there |
+| a commit in a nested submodule that only its reflog has | 5 | there |
+| `git status` of the worktree fails | 5 | there |
+| `git rev-list`, `git stash list` or `git status` of a submodule fails | 5 | there |

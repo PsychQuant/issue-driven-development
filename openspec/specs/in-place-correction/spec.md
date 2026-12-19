@@ -161,6 +161,13 @@ code:
 - **WHEN** the errata target is the user's own plain comment and `/idd-edit --correct` exits 4 with a reason other than `egress`
 - **THEN** the skill SHALL post an errata comment summarising the correction and stating that the in-place correction did not succeed, then propose `/idd-edit --prepend-note` pointing to it
 
+##### Example: the errata pointer on the user's own comment
+
+| The comment begins with | Pointer proposed | Where the note goes |
+| ----------------------- | ---------------- | ------------------- |
+| `stale analysis` | yes | on top |
+| `## Diagnosis` | yes | below the heading |
+
 #### Scenario: Own comment, correction declined or unverified
 
 - **WHEN** `/idd-edit --correct` exits 9 (declined) or 7 (written but not confirmed)

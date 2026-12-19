@@ -262,6 +262,7 @@ HEAD_SUB="$(git -C "$WT70/deps/with space" rev-parse HEAD)"
 assert_exit "a second create exits 0" 0 "$RC"
 assert_eq "and leaves an initialized submodule on the commit it is on" "$HEAD_SUB" "$(git -C "$WT70/deps/with space" rev-parse HEAD)"
 
+# spec-example: idd-worktree-isolation / what cleanup refuses without --force
 # cleanup: git itself refuses a worktree with submodules unless forced, so the helper decides what may go
 "$SCRIPT" cleanup 70 --repo-root "$RS" >/dev/null 2>&1; RC=$?
 assert_exit "cleanup refuses when the submodule is on another commit (exit 5)" 5 "$RC"
