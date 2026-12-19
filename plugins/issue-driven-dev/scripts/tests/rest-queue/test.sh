@@ -1820,8 +1820,8 @@ assert_eq "token table: the commands of close-stage.py that take the token of a 
 python3 "$CS" settle-merge --cwd "$D" --repo "$REPO" --issue 5 --rest-token "$NO_TOKEN_YET" > /dev/null 2>&1; assert_exit "token table: close-stage.py settle-merge in the directory of #5 with a token that is not the run's exits 4" 4 "$?"
 python3 "$CS" reset --cwd "$D" --issue 5 --rest-token "$NO_TOKEN_YET" > /dev/null 2>&1; assert_exit "token table: close-stage.py reset in the directory of #5 with a token that is not the run's exits 4" 4 "$?"
 python3 "$CS" reset --cwd "$D" --issue 5 > /dev/null 2>&1; assert_exit "token table: and without one" 4 "$?"
-for sub in ${CSCMDS%%|*}; do   # every other one is known not to read a rest run's state as its own (rest-review reads it and takes no token; handover refuses an issue of a rest run, idd-clone suite)
-  case "$sub" in init|run|rest-review|reset|gate|next|settle-merge|push|pr-check|place|confirm-close|delete-branch|handover) ;; *) assert_true "token table: close-stage.py $sub is in neither list" false ;; esac
+for sub in ${CSCMDS%%|*}; do   # every other one is known not to read a rest run's state as its own (rest-review reads it and takes no token; handover refuses an issue of a rest run, idd-clone suite; approval-line reads a report on GitHub and prints one line)
+  case "$sub" in init|run|rest-review|reset|gate|next|settle-merge|push|pr-check|place|confirm-close|delete-branch|handover|approval-line) ;; *) assert_true "token table: close-stage.py $sub is in neither list" false ;; esac
 done
 # spec-example: idd-all-rest / a session that was taken over writes nothing for its issue
 new displaced-writes 5 9
