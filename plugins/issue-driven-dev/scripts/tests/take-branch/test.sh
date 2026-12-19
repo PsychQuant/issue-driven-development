@@ -83,6 +83,10 @@ for sh in bash zsh; do f=""; [ "$sh" = bash ] || f=-f
   done
   new; work; ahead; setup "$sh" unattended "" $f
   assert_eq "$sh: a lost RESUME_BRANCH does not start the work over" "0|$B:$WORKED" "$RC|$(git -C "$R" branch --show-current):$(git -C "$R" rev-parse HEAD)"
+  new; work; ahead; git -C "$R" checkout -q "$B"; setup "$sh" unattended "$B" $f
+  assert_eq "$sh: the folder is still on the branch of this issue from an earlier run → the run goes on there" "0|$B:$WORKED" "$RC|$(git -C "$R" branch --show-current):$(git -C "$R" rev-parse HEAD)"
+  new; ahead; git -C "$R" checkout -q -b idd/190-other; setup "$sh" unattended "" $f
+  assert_eq "$sh: on another branch the run stops, as before" "1|idd/190-other" "$RC|$(git -C "$R" branch --show-current)"
   new; work; ahead; echo "$WORKED" > "$GHD/merged"; setup "$sh" unattended "" $f
   assert_grep "$sh: the branch that was taken is the one later phases read" "→ Branch: $B-2 (checked out: $B-2)" "$OUT"
   new; git -C "$R" branch "$B"; ahead; git -C "$R" remote set-url origin "$W/none"; setup "$sh" unattended "" $f

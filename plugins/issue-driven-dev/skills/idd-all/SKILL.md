@@ -887,6 +887,10 @@ if [ "$PATH_AXIS" = "PR" ]; then
   # its exit code decides and never its output: that text would become the branch name.
   DEFAULT=$(gh api "repos/$GITHUB_REPO" --jq .default_branch) && [ -n "$DEFAULT" ] \
     || abort "Could not read the default branch of $GITHUB_REPO (gh's reason is above)."
+  case "$CURRENT" in "idd/$N"|"idd/$N-"*)   # an earlier run of this issue stopped here: its branch keeps its commits (#842)
+    git -C "$CWD" checkout -q --no-overwrite-ignore "$DEFAULT" || abort "Could not leave $CURRENT for $DEFAULT (git's reason is above)."
+    CURRENT="$DEFAULT" ;;
+  esac
   if [ "$CURRENT" != "$DEFAULT" ]; then
     abort "$CWD is currently on '$CURRENT'. PR mode must start from '$DEFAULT'.
    Run: git -C $CWD checkout --no-overwrite-ignore $DEFAULT"
