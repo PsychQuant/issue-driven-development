@@ -14,10 +14,9 @@
 #   process-attachments.sh check    <issue-number> [--repo owner/repo]
 #   process-attachments.sh verify   <issue-number> [--repo owner/repo]
 #
-# Target repo without --repo (references/config-protocol.md): the first
-# `github_repo` found walking up from $PWD, stopping at a repository boundary (a
-# directory with `.git` and an IDD configuration file); when none names one, the
-# `origin` remote of the repository (#636, #321).
+# Target repo without --repo (references/config-protocol.md): the answer
+# of scripts/find-idd-config.sh: the github_repo of this repository's IDD
+# configuration, else its `origin` remote (#636, #321, #830).
 #
 # Env:
 #   IDD_CALLER — name of calling skill (recorded in manifest fetched_by);
@@ -78,157 +77,66 @@ fi
 
 # --- helpers ----------------------------------------------------------------
 
-parse_md_frontmatter() {
-  # Extract github_repo from YAML frontmatter (legacy .local.md format)
-  python3 -I - "$1" <<'PY' 2>/dev/null || true
-import sys, re
-with open(sys.argv[1]) as f:
-    text = f.read()
-m = re.match(r'^---\n(.*?)\n---', text, re.DOTALL)
-if not m:
-    sys.exit(1)
-for line in m.group(1).splitlines():
-    if ':' in line:
-        key, val = line.split(':', 1)
-        if key.strip() == 'github_repo':
-            print(val.strip().strip('"').strip("'"))
-            sys.exit(0)
-sys.exit(1)
-PY
+# The target repository when the caller passed no --repo (#636, #321, #830): scripts/find-idd-config.sh, the one
+# implementation of the configuration lookup. Its reasons go to stderr.
+resolve_repo() {
+  if [ -n "$REPO" ]; then echo "$REPO"; return 0; fi
+  bash "$SCRIPT_LIB/../find-idd-config.sh" repo
 }
 
-# The target repository when the caller passed no --repo (#636, #321), in the
-# order references/config-protocol.md gives: walk-up configuration (mechanism 4),
-# then the `origin` remote (mechanism 5).
-#
-# Inside a git repository the walk reads that repository only: from the working
-# directory (its real path, so a symbolic link does not lead the walk elsewhere)
-# up to the repository's top. The first `github_repo` on the way answers. When
-# none does, the repository's own `origin` answers — with one exception: when
-# the repository holds no IDD configuration file at all, a configuration further
-# up is used if it lies in a git repository whose `origin` names the same
-# repository (a second clone or a linked worktree under `.claude/worktrees/`,
-# which has no copy of the untracked configuration). A configuration of another
-# repository, or of a directory that is in no repository, is never read. (A
-# submodule under a superproject whose configuration says `"submodules": "off"`
-# is the documented opt-out and keeps the superproject's routing: the
-# github_repo of that configuration, else the superproject's own `origin`.)
-# Outside any git repository the walk is the plain one, up to $HOME or /.
-origin_repo() { # dir -> OWNER/REPO its origin names on the host gh asks, or nothing (the reason on stderr)
-  local url
-  url=$(git -C "$1" remote get-url origin 2>/dev/null) || return 1
-  python3 -I - "$url" "$SCRIPT_LIB" <<'PY'
+# The host the issue is on (#831): HOST of `--repo HOST/OWNER/REPO`, else GH_HOST, else github.com — the one gh asks.
+issue_host() {
+  python3 -I - "$REPO" "$SCRIPT_LIB" <<'PY'
 import os, sys
 sys.path.insert(0, sys.argv[2])
 import gh_rest
-got = gh_rest.parse_repo_url(sys.argv[1])   # None: a local path, a URL with more path parts
-if not got:
-    sys.exit(1)
-host, name, over_ssh = got
-if over_ssh:
-    host = gh_rest._ssh_host(host)
-want = gh_rest._host(os.environ.get("GH_HOST") or "github.com")
-if host.lower() != want.lower():
-    # host and name only: the URL of a remote can hold a credential
-    print(f"ℹ the origin remote is on {host}, not on {want} (the host gh asks): it does not name the target repo", file=sys.stderr)
-    sys.exit(1)
-print(name)
+spec = sys.argv[1]
+host = gh_rest._host(spec.split("/")[0] if spec.count("/") == 2 else os.environ.get("GH_HOST") or "github.com")
+if not gh_rest._HOST.fullmatch(host):
+    sys.exit("✗ GH_HOST (or the host of --repo) is not a host name. Nothing was read.")
+print(host)
 PY
 }
 
-real_dir() { ( cd -- "$1" 2>/dev/null && pwd -P ) || printf '%s\n' "$1"; }
+# token_of HOST -> the token gh holds for that host and for no other; nothing when it holds none. A request
+# to one host never carries the token of another.
+token_of() { gh auth token --hostname "$1" 2>/dev/null || true; }
 
-config_repo() { # dir -> sets CFG_SEEN=1 when dir holds an IDD configuration file; prints its github_repo when one names it
-  # Path precedence: new (.idd/local.json) > legacy json > legacy md frontmatter
-  local cfg r
-  for cfg in "$1/.claude/.idd/local.json" "$1/.claude/issue-driven-dev.local.json"; do
-    if [ -f "$cfg" ]; then
-      CFG_SEEN=1
-      r=$(jq -r '.github_repo // empty' "$cfg" 2>/dev/null || true)
-      if [ -n "$r" ]; then CFG_REPO="$r"; return 0; fi
-    fi
-  done
-  if [ -f "$1/.claude/issue-driven-dev.local.md" ]; then
-    CFG_SEEN=1
-    r=$(parse_md_frontmatter "$1/.claude/issue-driven-dev.local.md")
-    if [ -n "$r" ]; then CFG_REPO="$r"; return 0; fi
-  fi
-  return 1
+# fetch TARGET URL TOKEN [curl arguments...]
+# --path-as-is: curl would otherwise remove `.` and `..` and ask for another path than the one that was checked.
+# --globoff: `[` and `{` in a URL are characters, not a list of requests. On a redirect to another host curl drops
+# the Authorization header (since 7.58; fixture 35 checks the curl that runs).
+fetch() {
+  local target="$1" url="$2" token="$3"; shift 3
+  if [ -n "$token" ]; then set -- -H "Authorization: token $token" ${@+"$@"}; fi
+  curl -sLf --path-as-is --globoff ${@+"$@"} -o "$target" "$url"
 }
 
-submodules_off() { # dir -> 0 when a JSON configuration of dir sets submodules to off (the first file that names the key decides)
-  local cfg v
-  for cfg in "$1/.claude/.idd/local.json" "$1/.claude/issue-driven-dev.local.json"; do
-    [ -f "$cfg" ] || continue
-    v=$(jq -r '.submodules // empty' "$cfg" 2>/dev/null || true)
-    [ -z "$v" ] || { [ "$v" = "off" ]; return; }
-  done
-  return 1
+# say_unread LINES: links that look like attachments and are not fetched here. Never reported as "no attachments".
+say_unread() {
+  [ -n "$1" ] || return 0
+  echo "⚠ Issue #$NUMBER links files that this script does not fetch. Open them by hand:" >&2
+  printf '%s\n' "$1" | sed 's/^/   /' >&2
+  echo "   It reads the attachment URLs of github.com and the host of the issue ($ISSUE_HOST: --repo HOST/OWNER/REPO, else GH_HOST)." >&2
 }
 
-same_name() { [ "$(printf '%s' "$1" | tr 'A-Z' 'a-z')" = "$(printf '%s' "$2" | tr 'A-Z' 'a-z')" ]; }
-
-resolve_repo() {
-  if [ -n "$REPO" ]; then echo "$REPO"; return 0; fi
-  local here home top dir r own other sup CFG_SEEN="" CFG_REPO=""
-  here=$(pwd -P)
-  home=$(real_dir "$HOME")
-  top=$(git rev-parse --show-toplevel 2>/dev/null) && top=$(real_dir "$top") || top=""
-
-  if [ -z "$top" ]; then
-    # In no git repository: the plain walk. There is no origin to fall back on.
-    dir="$here"
-    while :; do
-      if config_repo "$dir"; then echo "$CFG_REPO"; return 0; fi
-      { [ "$dir" = "/" ] || [ "$dir" = "$home" ]; } && return 1
-      dir=$(dirname "$dir")
-    done
-  fi
-
-  # 1. This repository, from the working directory up to its top.
-  dir="$here"
-  while :; do
-    if config_repo "$dir"; then echo "$CFG_REPO"; return 0; fi
-    { [ "$dir" = "$top" ] || [ "$dir" = "/" ]; } && break
-    dir=$(dirname "$dir")
-  done
-
-  # 2. No configuration file in this repository at all: a configuration above
-  #    it counts only when it belongs to the same repository.
-  if [ -z "$CFG_SEEN" ] && [ "$top" != "/" ] && [ "$top" != "$home" ]; then
-    dir=$(dirname "$top")
-    while :; do
-      if config_repo "$dir"; then
-        own=$(origin_repo "$top" 2>/dev/null) && other=$(origin_repo "$dir" 2>/dev/null) && same_name "$own" "$other" \
-          && { echo "$CFG_REPO"; return 0; }
-      fi
-      if [ -n "$CFG_SEEN" ]; then
-        # A submodule whose superproject's configuration says `"submodules": "off"` keeps the superproject's
-        # routing (config-protocol, "Submodule routing"): its github_repo, else its origin, and never the
-        # submodule's. The default, `auto`, is the submodule's own origin.
-        sup=$(git -C "$top" rev-parse --show-superproject-working-tree 2>/dev/null || true)
-        if [ -n "$sup" ] && submodules_off "$dir" \
-           && [ "$(real_dir "$sup")" = "$(real_dir "$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null || echo /nonexistent)")" ]; then
-          r="$CFG_REPO"; own="that configuration"
-          [ -n "$r" ] || { own="the superproject's origin remote"; r=$(origin_repo "$sup") || r=""; }
-          [ -n "$r" ] || { echo "ℹ this is a submodule and the superproject's configuration sets submodules to off, but neither that configuration nor the superproject's origin remote names a repository" >&2; return 1; }
-          echo "ℹ this is a submodule and the superproject's configuration sets submodules to off: target repo taken from $own: $r" >&2
-          echo "$r"; return 0
-        fi
-        break   # nothing above the nearest configuration is read
-      fi
-      { [ "$dir" = "/" ] || [ "$dir" = "$home" ]; } && break
-      dir=$(dirname "$dir")
-    done
-  fi
-
-  # 3. The origin of this repository (mechanism 5).
-  r=$(origin_repo "$top") || return 1
-  echo "ℹ no IDD configuration of this repository names github_repo; target repo taken from the origin remote: $r" >&2
-  echo "$r"
+# no_attachments TEXT: the line for "none", or what is true when there are links that were not read.
+no_attachments() {
+  if [ -n "$UNREAD" ]; then echo "ℹ Issue #$NUMBER: no attachment that can be fetched here; the links that were not read are listed on stderr."
+  else echo "ℹ Issue #$NUMBER has no attachments$1"; fi
 }
 
-detect_urls() {
+# read_urls: sets LINKS (one line each, `get URL` or `unsafe URL`: the verdict stays on the line of its URL), URLS (the
+# URLs of LINKS) and UNREAD (look like attachments, not fetched here).
+read_urls() {
+  local all; all=$(detect_urls) || return 2
+  UNREAD=$(printf '%s\n' "$all" | sed -n 's/^unread //p')
+  LINKS=$(printf '%s\n' "$all" | sed '/^unread /d')
+  URLS=$(printf '%s\n' "$LINKS" | sed 's/^[a-z]* //')
+  say_unread "$UNREAD"
+}
+
+detect_urls() { # one line a link: `get URL`, `unsafe URL` or `unread URL` (lib/attachment_links.py)
   # Patterns: github.com/user-attachments/{files,assets}/, github.com/{owner}/{repo}/files/N/,
   # (private-)user-images.githubusercontent.com/, and RELEASE ASSETS (#284):
   # github.com/{owner}/{repo}/releases/download/{tag}/{file}
@@ -261,27 +169,8 @@ detect_urls() {
   # GraphQL, which Claude Code cloud sessions block (#416).
   raw=$(bash "$GH_REST" issue-view "$NUMBER" --repo "$REPO" --json body,comments) || return 2
   content=$(printf '%s\n' "$raw" | jq -r '.body, .comments[].body') || return 2
-  # The character class excluded `)` and whitespace only, which covers a
-  # markdown link and nothing else. Real issue bodies wrap URLs three more ways,
-  # and each one used to come back with the wrapper glued on:
-  #
-  #   <https://…/a.pdf>          autolink        -> trailing `>`
-  #   <img src="https://…/b.png"> HTML attribute -> trailing `">`
-  #   see https://…/c.pdf.       end of sentence -> trailing `.`
-  #
-  # All three download as 404, and an attachment that cannot be downloaded is a
-  # source that gets ignored — which this plugin treats as a rule violation, not
-  # a nuisance. `<`, `>`, `"` and `'` can never appear unencoded in a URL, so
-  # excluding them is free.
-  local u='[^)<>"'"'"'[:space:]]'
-  # Trailing sentence punctuation is stripped afterwards rather than excluded,
-  # because `.` is legal mid-URL and every one of these ends in a file
-  # extension. Exactly one character, so `…/c.pdf..` would still keep a dot —
-  # accepted: the wrong direction here is a loud 404, not a silent wrong file.
-  printf '%s\n' "$content" \
-    | grep -oE "https://(github\.com/(user-attachments/(files|assets)/$u+|[^/]+/[^/]+/files/[0-9]+/$u+|[^/]+/[^/]+/releases/download/[^/)<>\"'[:space:]]+/$u+)|(private-)?user-images\.githubusercontent\.com/$u+)" \
-    | sed 's/[.,;:!?]$//' \
-    | sort -u || true
+  # Which links count, and which are never requested: scripts/lib/attachment_links.py. The text is written by anyone.
+  printf '%s\n' "$content" | python3 -I "$SCRIPT_LIB/attachment_links.py" "$ISSUE_HOST" || return 2
 }
 
 assert_manifest_valid() {
@@ -386,7 +275,8 @@ sys.stdout.write(name)
 }
 
 # release_asset_api_url URL NAME → the REST address of the release asset that a
-# `github.com/{owner}/{repo}/releases/download/{tag}/{file}` URL names.
+# `github.com/{owner}/{repo}/releases/download/{tag}/{file}` URL names, or that
+# of the issue's host (#831).
 # Prints nothing and returns 1 when URL is not that shape or the asset cannot be
 # found; the caller then fetches URL itself, as before.
 #
@@ -400,9 +290,14 @@ sys.stdout.write(name)
 # in the issue body, and it sidesteps GitHub renaming an uploaded file — and on
 # its name only when no URL matches. More than one match is treated as none.
 release_asset_api_url() {
-  local url="$1" name="${2:-}" path owner repo s3 s4 tag file extra json id
-  path=${url#https://github.com/}
-  [ "$path" != "$url" ] || return 1
+  local url="$1" name="${2:-}" host base path owner repo s3 s4 tag file extra json id
+  host=${url#https://}; host=${host%%/*}
+  case "$host" in
+    github.com)     base="https://api.github.com" ;;
+    "$ISSUE_HOST")  case "$host" in *.ghe.com) base="https://api.$host" ;; *) base="https://$host/api/v3" ;; esac ;;
+    *) return 1 ;;
+  esac
+  path=${url#https://"$host"/}
   path=${path%%[?#]*}
   IFS=/ read -r owner repo s3 s4 tag file extra <<< "$path"
   [ "$s3" = releases ] && [ "$s4" = download ] || return 1
@@ -411,7 +306,7 @@ release_asset_api_url() {
   case "$owner" in .|..|'') return 1 ;; esac
   case "$repo"  in .|..|'') return 1 ;; esac
   case "$tag"   in .|..|*[[:space:]]*) return 1 ;; esac
-  json=$(gh api "repos/$owner/$repo/releases/tags/$tag" 2>/dev/null) || return 1
+  json=$(gh api "repos/$owner/$repo/releases/tags/$tag" --hostname "$host" 2>/dev/null) || return 1
   id=$(printf '%s' "$json" | jq -r --arg u "$url" --arg n "$name" '
         (.assets // []) as $a
         | [ $a[] | select(.browser_download_url == $u) ] as $byurl
@@ -420,7 +315,7 @@ release_asset_api_url() {
            else [] end)
         | if length == 1 then .[0].id else empty end' 2>/dev/null) || return 1
   case "$id" in ''|*[!0-9]*) return 1 ;; esac
-  printf 'https://api.github.com/repos/%s/%s/releases/assets/%s\n' "$owner" "$repo" "$id"
+  printf '%s/repos/%s/%s/releases/assets/%s\n' "$base" "$owner" "$repo" "$id"
 }
 
 file_size() {
@@ -435,6 +330,9 @@ if ! REPO=$(resolve_repo); then
   exit 2
 fi
 
+ISSUE_HOST=$(issue_host) || exit 2
+UNREAD=""; LINKS=""
+
 ATTACH_DIR=".claude/.idd/attachments/issue-${NUMBER}"
 MANIFEST="$ATTACH_DIR/_manifest.json"
 
@@ -444,7 +342,7 @@ case "$CMD" in
 
   download)
     mkdir -p "$ATTACH_DIR"
-    URLS=$(detect_urls)
+    read_urls
 
     TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
     BY="${IDD_CALLER:-idd-skill}"
@@ -452,15 +350,24 @@ case "$CMD" in
     if [ -z "$URLS" ]; then
       jq -n --argjson n "$NUMBER" --arg ts "$TS" --arg by "$BY" \
         '{issue: $n, fetched_at: $ts, fetched_by: $by, files: []}' > "$MANIFEST"
-      echo "ℹ Issue #$NUMBER has no attachments. (empty manifest written)"
+      no_attachments ". (empty manifest written)"
       exit 0
     fi
 
-    TOKEN=$(gh auth token)
+    GH_COM_TOKEN=$(token_of github.com)
+    ISSUE_TOKEN=$GH_COM_TOKEN
+    [ "$ISSUE_HOST" = github.com ] || ISSUE_TOKEN=$(token_of "$ISSUE_HOST")
     FILES_JSON="[]"
 
-    while IFS= read -r url; do
-      [ -z "$url" ] && continue
+    while IFS=' ' read -r verdict url; do
+      [ -n "$verdict$url" ] || continue
+      # Only the word `get` leads to a request. Any other word, and a line without one, is refused and recorded.
+      if [ "$verdict" != get ] || [ -z "$url" ]; then
+        echo "⚠ refusing an unsafe attachment URL (its path holds '.', '..' or an encoded separator), not requested: $url" >&2
+        FILES_JSON=$(printf '%s' "$FILES_JSON" | jq \
+          --arg url "$url" '. += [{filename: null, url: $url, error: "unsafe_filename"}]')
+        continue
+      fi
       # An explicit refusal must be recorded and skipped, not left to errexit.
       # `filename=$(decode_filename ...)` propagates the non-zero status, and
       # under `set -e` that aborted the WHOLE download — every attachment after
@@ -512,13 +419,13 @@ case "$CMD" in
       # cannot be looked up or that fetch fails, the URL itself is tried, so a
       # public repo this token cannot query through the API still downloads.
       fetched=0
+      case "$url" in https://"$ISSUE_HOST"/*) TOKEN=$ISSUE_TOKEN ;; *) TOKEN=$GH_COM_TOKEN ;; esac
       if api_url=$(release_asset_api_url "$url" "$asset_name"); then
-        if curl -sLf -H "Authorization: token $TOKEN" -H "Accept: application/octet-stream" \
-                -o "$target" "$api_url"; then
+        if fetch "$target" "$api_url" "$TOKEN" -H "Accept: application/octet-stream"; then
           fetched=1
         fi
       fi
-      if [ "$fetched" = 0 ] && curl -sLf -H "Authorization: token $TOKEN" -o "$target" "$url"; then
+      if [ "$fetched" = 0 ] && fetch "$target" "$url" "$TOKEN"; then
         fetched=1
       fi
 
@@ -535,7 +442,7 @@ case "$CMD" in
           --arg fn "$filename" --arg url "$url" \
           '. += [{filename: $fn, url: $url, error: "download_failed"}]')
       fi
-    done <<< "$URLS"
+    done <<< "$LINKS"
 
     jq -n \
       --argjson n "$NUMBER" \
@@ -555,20 +462,21 @@ case "$CMD" in
 
   check)
     if [ ! -f "$MANIFEST" ]; then
-      URLS=$(detect_urls)
+      read_urls
       if [ -n "$URLS" ]; then
         echo "⚠ Issue #$NUMBER has attachments but manifest missing: $MANIFEST" >&2
         echo "   Run: bash \$CLAUDE_PLUGIN_ROOT/scripts/process-attachments.sh download $NUMBER" >&2
         exit 1
       fi
-      echo "ℹ Issue #$NUMBER has no attachments (no manifest needed)."
+      no_attachments " (no manifest needed)."
       exit 0
     fi
 
     assert_manifest_valid "$MANIFEST"   # #189 — corrupt manifest must loud-fail, not false "up-to-date"
-    CURRENT=$(detect_urls)
-    KNOWN=$(jq -r '.files[].url' "$MANIFEST" 2>/dev/null | sort -u || true)
-    NEW=$(comm -23 <(echo "$CURRENT") <(echo "$KNOWN") | grep -v '^$' || true)
+    read_urls; CURRENT=$URLS
+    KNOWN=$(jq -r '.files[].url' "$MANIFEST" 2>/dev/null | LC_ALL=C sort -u || true)
+    # comm needs one order on both sides, whatever the locale (attachment_links.py sorts by code point)
+    NEW=$(LC_ALL=C comm -23 <(printf '%s\n' "$CURRENT" | LC_ALL=C sort -u) <(echo "$KNOWN") | grep -v '^$' || true)
 
     if [ -n "$NEW" ]; then
       echo "⚠ Issue #$NUMBER has new attachments since manifest:" >&2

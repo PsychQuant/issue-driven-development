@@ -184,7 +184,7 @@ cat > "$RUN/plugin/scripts/gh-egress.sh" <<'STUB'
 printf '%s\n' "$*" >> "$RUN/egress.log"; while [ $# -gt 0 ]; do [ "$1" = --body ] && printf '%s' "$2" > "$RUN/sent"; [ "$1" = --body-file ] && cat "$2" > "$RUN/sent"; shift; done
 exit "${EGRESS_RC:-0}"
 STUB
-printf '#!/usr/bin/env bash\n[ "${GH_RC:-0}" = 0 ] || { echo "HTTP 502 (stub)" >&2; exit 1; }\ncat "$RUN/body"\n' > "$RUN/gh.stub"
+printf '#!/usr/bin/env bash\n[ "${GH_RC:-0}" = 0 ] || { echo "{\"message\":\"Server Error\"}"; echo "HTTP 502 (stub)" >&2; exit 1; }\ncat "$RUN/body"\n' > "$RUN/gh.stub"
 install -m 755 "$RUN/gh.stub" "$RUN/bin/gh" || exit 1
 export RUN
 block() { # block file, then VAR=value …: run it as one Bash call
@@ -201,6 +201,27 @@ block "$RUN/diag.sh" EGRESS_RC=10
 assert_eq "idd-diagnose audit: the wrapper's refusal is the block's exit status" 10 "$BRC"
 assert_output_grep "idd-diagnose audit: ...and stderr says so" "10" "$RUN/err"
 assert_eq "idd-diagnose audit: ...and no scratch file is left" "" "$(ls "$RUN" | grep '^idd-diagnose-patch-')"
+# spec-example: gh-egress-call-sites / a body that could not be read is not written back
+block "$RUN/diag.sh" GH_RC=1
+assert_eq "idd-diagnose audit: a comment that could not be read, exit 1 (#833)" 1 "$BRC"
+refute "idd-diagnose audit: ...the Diagnosis is not overwritten" test -e "$RUN/egress.log"
+assert_output_grep "idd-diagnose audit: ...and one line says so" "讀不到原本的留言" "$RUN/err"
+assert_eq "idd-diagnose audit: ...and no scratch file is left" "" "$(ls "$RUN" | grep '^idd-diagnose-patch-')"
+: > "$RUN/body"
+block "$RUN/diag.sh"
+assert_eq "idd-diagnose audit: an empty comment was read, exit 0" 0 "$BRC"
+assert_output_grep "idd-diagnose audit: ...and gets the audit" "Vagueness Pre-check" "$RUN/sent"
+# idd-issue Step 4.6: the placeholder of a failed clarify. Skill(...) is not shell: the stub line stands for its exit status.
+fence_after "$SK/idd-issue/SKILL.md" '### Step 4.6: Clarity Surface' | sed 's/^  Skill(.*/  false/' > "$RUN/clar.sh"
+printf 'the issue\n' > "$RUN/body"
+block "$RUN/clar.sh" NEW_ISSUE_NUMBER=5
+assert_output_grep "idd-issue Step 4.6: the body keeps its text" "the issue" "$RUN/sent"
+assert_output_grep "idd-issue Step 4.6: ...and gains the placeholder" "Clarity Surface (deferred" "$RUN/sent"
+block "$RUN/clar.sh" NEW_ISSUE_NUMBER=5 GH_RC=1
+refute "idd-issue Step 4.6: a body that could not be read is not overwritten" test -e "$RUN/egress.log"
+assert_output_grep "idd-issue Step 4.6: ...and one line says so" "the placeholder was not written: the body of #5" "$RUN/err"
+assert_eq "idd-issue Step 4.6: ...and the skill goes on" 0 "$BRC"
+assert_output_grep "ic-r011: the audit PATCH reads first and stops when it cannot" "讀不到就不寫" "$IC"
 : > "$RUN/body"
 block "$RUN/chain.sh" ROOT_ISSUE=5
 assert_output_grep "idd-all-chain audit: an issue with a title only gets the audit block" "diagnosis bypassed" "$RUN/sent"

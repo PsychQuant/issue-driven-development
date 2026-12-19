@@ -259,6 +259,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The figures of `/idd-implement` follow the attachment rules too (#415).** Step 5b uploaded them with
+  `gh release upload --clobber`: without a question on a public repository, over an asset of the same name, and with a
+  link fixed to github.com. They now go through `scripts/attach-upload.py`; when they are not uploaded the
+  Implementation Complete comment lists them, and an unattended run goes on.
+
+- **BREAKING: an IDD configuration applies to its own repository only (#830).** Six copies of the walk up the
+  directories looked for `.claude/.idd/local.json`, and five took the first one they met, also that of another
+  repository around the current one: `/idd-issue` in an inner clone opened the issue in the outer repository.
+  `scripts/find-idd-config.sh` is now the one implementation; `idd-issue`, `idd-all`, `idd-clarify`, `idd-verify`,
+  `process-attachments.sh` and `check-closed-without-summary.sh` call it. A configuration in a plain directory that
+  holds several repositories no longer applies to them, and the `candidates` of a superproject apply in a submodule
+  only with `"submodules": "off"`. A repository without its own configuration uses its `origin`.
+  When it cannot be told which configuration applies (git cannot read the repository, the file is damaged or
+  unreadable, `jq` or `python3` is missing) the script exits 3 and the caller stops with the reason, also in an unattended run.
+
+- **A follow-up ledger that cannot be read: nothing is filed (#768).** When the first line of the ledger was damaged,
+  `/idd-verify` Step 5b still filed every finding it could not match and posted a comment without the marker, so a
+  finding that already had an issue could get a second one. It now files nothing for that issue, posts nothing, leaves
+  the findings in the report, says that the ledger has to be repaired, and goes on. Run the step again for the same
+  report after the repair.
+
+- **No `attachments` release is created on a repository that is not under your account, unless you agree (#430).** With
+  write access to somebody else's (or an organization's) repository, the first attachment created a public release
+  there, which notifies its watchers. `scripts/attach-upload.py` now compares the owner with the account that runs it:
+  when they differ and the release is not there, nothing is created and the files are listed instead. A release that is
+  already there is used as before. `/idd-issue` asks about it in the same single question as the public repository
+  (`--create-release yes`); an unattended run and `/idd-comment` do not ask and go on.
+
+- **On a public repository `/idd-issue` no longer uploads attachments before you say so (#415).** `/idd-comment`
+  already kept files of an external source off a public repository; `/idd-issue` uploaded everything it was given. Both
+  now follow one rule, for every file including your own screenshots: nothing is uploaded, and the issue lists asset
+  name, size and SHA-256 with「公開 repo，未上傳」. An attended run asks once; if you already said "upload them", it
+  uploads without asking; an unattended run neither asks nor stops. `scripts/attach-upload.py --check` answers what a
+  call would do without writing anything.
 - **`/idd-edit --correct` chooses the label of its visible line from the text (#531, #804).** Without `--note-label`
   the line always began with the Chinese label, and none of the skills that propose corrections (`idd-verify`,
   `idd-diagnose`, `idd-reorganize`, the errata path of `idd-comment`) passed the flag, so their corrections on
@@ -408,6 +442,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`process-attachments.sh` finds images the web page wrote until 2023, and host names in any letter case (#831).**
+  `https://github.com/OWNER/REPO/assets/N/ID` was read as "no attachments". `check` sorted its two lists in different
+  orders, so under some locales it called a file that was just downloaded new.
+
+- **An attachment URL is checked before it is requested with a token (#831).** `process-attachments.sh` takes links
+  from the text of an issue, which anyone can write, and fetches them with a token. A path with `.` or `..` in it, also
+  percent-encoded, matched the pattern and then led curl to another path of the host. `scripts/lib/attachment_links.py`
+  now judges each link by the exact number of path segments of its form; a path with a dot segment or an encoded
+  separator is never requested and is recorded in the manifest as `unsafe_filename`. curl is called with `--path-as-is`
+  and `--globoff`, and a test with the real curl checks that a redirect to another host does not carry the token.
+
+- **Attachments on another GitHub host (#831).** With `GH_HOST` set to another host, `attach-upload.py` uploaded the
+  file there and printed a link to github.com, and `process-attachments.sh` read links on github.com only and called an
+  issue with a link on the other host "no attachments". The printed link now names the host the file is on, and the
+  reading side takes links on github.com and on the host of the issue (`--repo HOST/OWNER/REPO`, else `GH_HOST`),
+  each fetched with the token of its own host. A link that looks like an attachment and cannot be fetched is named on
+  stderr. Not tried on a real GitHub Enterprise server.
+
+- **A comment or body that could not be read is no longer overwritten (#833).** The Vagueness audit of `idd-diagnose`
+  read the Diagnosis comment, added its block and wrote the whole text back without looking at the exit status of the
+  read: after a network error only the audit was left. The block now writes nothing, says so, and exits 1. The same
+  pattern was in three places of `idd-issue`: the `--parent` handler, the placeholder of Step 4.6 (it never read the
+  body at all), and the `--blocked-by` handler when the child's body did not reach the call. The rule is written down
+  once, in `rules/append-vs-modify.md` §3.
 - **The blocks that look for Spectra's command work when the shell is zsh (#742).** They called `type -P`, an option
   zsh does not have, so `spectra` read as not installed and `/idd-all` stopped before the Spectra route. bash now
   runs the lookup.

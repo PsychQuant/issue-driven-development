@@ -23,7 +23,9 @@ bash $CLAUDE_PLUGIN_ROOT/scripts/process-attachments.sh check <NUMBER>
 bash $CLAUDE_PLUGIN_ROOT/scripts/process-attachments.sh verify <NUMBER>
 ```
 
-Repo 自動從 walk-up config 解析(支援 `.claude/.idd/local.json` / `.claude/issue-driven-dev.local.json` / `.claude/issue-driven-dev.local.md`);可用 `--repo owner/repo` 顯式 override。在 git repo 裡,walk-up 只讀這個 repo:從工作目錄的實際路徑(符號連結解開後)到 repo 的最上層,三種設定檔都算設定。repo 裡沒有設定寫 `github_repo` 時,由這個 repo 自己的 `origin` remote 推導,不讀上層別的 repo 的設定(#636、#321)。例外只有兩個,都以「repo 裡完全沒有 IDD 設定檔」為前提:(1)上層設定所在的 git repo 與這個 repo 的 `origin` 是同一個 repository(同一個 repo 的另一份 clone 或 linked worktree,例如 `.claude/worktrees/` 底下的);(2)這個 repo 是 git submodule,上層設定在它的 superproject 裡而且寫了 `"submodules": "off"`。這兩種情況沿用上層設定;(2)的設定沒有寫 `github_repo` 時用 superproject 的 `origin`,不用 submodule 自己的。`origin` 要能讀成主機加恰好兩段路徑,而且主機是 gh 對不帶主機的 `OWNER/REPO` 會問的那一台(`GH_HOST`,沒設就是 `github.com`);本機路徑、路徑更多段的 URL、別的主機都不算,這時回 exit 2,要帶 `--repo`。不在任何 git repo 裡時,walk-up 照舊往上到 `$HOME` 或 `/`。`IDD_CALLER` 環境變數記錄到 manifest `fetched_by` 欄位。
+Repo 由 `scripts/find-idd-config.sh repo` 決定(規則見 [config-protocol](../references/config-protocol.md) mechanism 4、5):這個 repo 自己的設定寫的 `github_repo`,沒有就是它的 `origin`;不讀上層別的 repo 或資料夾的設定(#636、#321、#830)。`origin` 要能讀成主機加恰好兩段路徑,而且主機是 gh 對不帶主機的 `OWNER/REPO` 會問的那一台(`GH_HOST`,沒設就是 `github.com`),否則回 exit 2。可用 `--repo owner/repo` 顯式 override。`IDD_CALLER` 環境變數記錄到 manifest `fetched_by` 欄位。
+
+附件網址認兩台主機:`github.com` 與 issue 所在的主機(`--repo HOST/OWNER/REPO` 的主機,沒有就是 `GH_HOST`);每個請求只帶那一台主機的 token。別的主機上看起來是附件的連結不會抓,逐一印在 stderr(`⚠ … links files that this script does not fetch`):那不是「沒有附件」,要告訴使用者,或用對的 `GH_HOST` 重跑(#831)。
 
 完整 script 內容見 [`scripts/process-attachments.sh`](../scripts/process-attachments.sh)。
 
@@ -31,7 +33,7 @@ Repo 自動從 walk-up config 解析(支援 `.claude/.idd/local.json` / `.claude
 
 | Skill | Action | 用 script 哪個 command |
 |-------|--------|-----------------------|
-| `idd-issue` | 來源附帶素材 → 交給 `scripts/attach-upload.py`(有寫入權:上傳 release;沒有寫入權:不碰 release,在 issue body 列檔名、大小、SHA-256,#430)+ 下載到 attachment dir | `download` + `attach-upload.py` |
+| `idd-issue` | 來源附帶素材 → 交給 `scripts/attach-upload.py`(私有 repo:上傳 release;公開 repo:先不上傳,問一次,#415;別人帳號底下而且沒有 release 的 repo:不自動建立,#430;沒有寫入權:不碰 release,#430。沒上傳的在 issue body 列檔名、大小、SHA-256)+ 下載到 attachment dir | `download` + `attach-upload.py` |
 | `idd-diagnose` | Step 1.5 fetch issue 全部 attachment | `download` |
 | `idd-implement` | Step 1.2 確認 manifest;偵測 diagnose 後新增 | `check` |
 | `idd-verify` | 把 attachment 路徑塞進 reviewer agent prompt | `check` + 用 `attachments/issue-NNN/` 路徑 |
@@ -62,9 +64,27 @@ Telegram 用 `mcp__plugin_che-telegram-mcp_telegram-all__download_message_media`
 
 | Skill | 呼叫方式 | 結果 |
 |-------|----------|------|
-| `idd-issue` Step 4 | 不帶 `--public-policy` | 照 Step 4 的表（有寫入權就上傳） |
+| `idd-issue` Step 4 | `--public-policy skip`，不帶 `--record-file` | 私有 repo：上傳到 attachments release，URL 寫進 issue body。公開 repo（或讀不到是否公開）、或沒有寫入權：不上傳，script 把同一段清單寫進 issue body |
 | `idd-comment` | `--public-policy skip --record-file <暫存檔>` | 私有 repo：上傳到 attachments release，stdout 的 URL 寫進留言。公開 repo（或讀不到是否公開）、或沒有寫入權：不上傳，`--record-file` 裡是一段清單（檔名、大小、SHA-256）與原因（公開 repo 時是「公開 repo，未上傳」），把那一段原樣放進留言 |
-| `idd-comment`，使用者在這次對話明說要上傳到公開 repo | `--public-policy upload` | 有寫入權就上傳 |
+| `idd-implement` Step 5b（實作產出的圖表，不是外部來源，上傳規則相同） | `--public-policy skip --record-file <暫存檔>` | 同 `idd-comment`，寫進 Implementation Complete 的 `### Figures`；互動時照下一節問一次 |
+| 每一個 skill，使用者在這次對話明說要上傳到公開 repo（先前已經說了，或是回答下一節的問題） | `--public-policy upload` | 有寫入權就上傳 |
+
+### 公開 repo：先不上傳，問一次
+
+公開上傳收不回來，所以在公開 repo 上（或讀不到是否公開時）每一個附件都先不上傳，不分來源：第三方的檔案、信件附件、使用者自己貼的截圖都照這一條（維護者 2026-12-19 的決定）。
+
+- **使用者在這次對話已經明說要上傳**：不再問，直接帶 `--public-policy upload`。只說「附上」「記下來」不算；要說的是上傳到那個公開 repo。
+- **互動時，`idd-issue` 與 `idd-implement`**：先把同一個呼叫加上 `--check` 跑一次（不寫任何東西）。印出 `plan<TAB>ask<TAB>…` 才問，用 AskUserQuestion 把要問的併成一題：哪幾個檔案、哪個 repo、公開之後收不回來；選項是「上傳」與「不上傳，只留清單」。一次執行只問一次：一次建立好幾張 issue 時，先對每個目標 repo 跑 `--check`，再合在一起問。答案決定旗標，接著才做那一次真正的呼叫。沒有回答當成不上傳。
+- **互動時，`idd-comment`**：不問。照上表不上傳、留清單，並在回報寫明使用者可以要求上傳。
+- **無人值守**（`scripts/lib/unattended-state.sh` 的 `is_unattended`，或 UNATTENDED MODE 指示）：不問、不上傳、不停下。清單留在 issue，報告寫明哪些檔案沒有上傳。
+
+### 別人帳號底下的 repo：不自動建立 release
+
+repo 的 owner 不是執行者的帳號時（組織的 repo 也算），`attachments` release 還不存在就不自動建立：建立 release 會通知那個 repo 的關注者，也收不回來（#430，維護者 2026-12-19 的決定）。由 `scripts/attach-upload.py` 判斷；已經有那個 release 就照常上傳（公開 repo 仍先照上一節）。
+
+- **互動時，`idd-issue` 與 `idd-implement`**：`--check` 的 REASONS 有 `new-release` 就在上一節的同一題裡一起問，寫明會在哪個 repo 建立公開可見的 release。使用者同意才帶 `--create-release yes`。只同意上傳、沒同意建立時不帶。
+- **互動時，`idd-comment`**：不問，照上一節留清單並在回報說明。
+- **無人值守**：不問、不建立、不停下，留清單。
 
 檔案只在 session 暫存裡：私有 repo 的上傳要在同一個 session 做完。
 
@@ -113,6 +133,8 @@ Telegram 用 `mcp__plugin_che-telegram-mcp_telegram-all__download_message_media`
 ```
 
 `reason: "reserved_name"` 表示 URL 解出來的檔名是 `.gitignore`、`.gitattributes` 或 `_manifest.json`(不分大小寫)。這三個名字在 `issue-N/` 裡有特殊意義 —— 前兩個 git 會讀、第三個是 manifest 自己的路徑 —— 所以一律不寫入(#449)。
+
+沒有 `reason` 的 `unsafe_filename` 另有一種來源:網址的路徑含 `.`、`..` 或編碼過的斜線(issue 內文是別人能寫的,而下載帶著 token):這種網址完全不請求(#831)。判斷在 `scripts/lib/attachment_links.py`。
 
 `fetched_by` 來自 `IDD_CALLER` 環境變數,skill 應設這個變數作為 audit 標記:
 
@@ -181,6 +203,6 @@ Script 只下載 + 寫 manifest,**parse 不是 script 的工作**。Skill 在 do
 
 ## Related rules
 
-- `references/config-protocol.md` — config walk-up search(`.claude/.idd/local.json` 是新主路徑)
+- `references/config-protocol.md` — config 的查找規則(`.claude/.idd/local.json` 是新主路徑)
 - `rules/spectra-bridge.md` — bridge bookmark 在 `.claude/.idd/state/bridge.json`
 - `rules/tagging-collaborators.md` — @mention 驗證(與 attachment processing 並行)

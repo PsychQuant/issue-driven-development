@@ -387,14 +387,14 @@ code:
 
 The Step 1 source-type adapters (docx via che-word-mcp, pdf via che-pdf-mcp, Telegram, Apple Mail, Apple Notes, pasted text, markdown) SHALL all be supported as input sources for multi-finding mode. The mode SHALL apply uniformly regardless of source type.
 
-For sources containing attachments (e.g., docx with images, Telegram with photos), the existing attachment-preservation rule SHALL still apply: every attachment SHALL be handed to idd-issue Step 4 for the most-relevant dispatched issue (typically the one containing the finding that references the attachment in its quote), and Step 4 SHALL upload it to the attachments release of the issue's repository. There is one exception and no other SHALL be inferred from similarity: when the user has no write access to that repository (the resolved scrub level is `enforce`, or no level reached the step), Step 4 SHALL NOT create, read or upload to a release there, SHALL list each attachment in the issue body by asset name, size and SHA-256 without a local path, and SHALL NOT end as a failure. When there is no attachment, Step 4 SHALL NOT call GitHub at all.
+For sources containing attachments (e.g., docx with images, Telegram with photos), the existing attachment-preservation rule SHALL still apply: every attachment SHALL be handed to idd-issue Step 4 for the most-relevant dispatched issue (typically the one containing the finding that references the attachment in its quote), and Step 4 SHALL upload it to the attachments release of the issue's repository. There are three exceptions and no other SHALL be inferred from similarity: (1) the user has no write access to that repository (the resolved scrub level is `enforce`, or no level reached the step); (2) the repository is public, or could not be read, and the user did not say that the files are to be uploaded there; (3) the repository is not under the account that runs the skill, holds no such release, and the user did not agree to one being created (capability `issue-attachments` for all three). In all three Step 4 SHALL NOT create or upload to a release there, SHALL list each attachment in the issue body by asset name, size and SHA-256 without a local path, and SHALL NOT end as a failure. When there is no attachment, Step 4 SHALL NOT call GitHub at all.
 
 #### Scenario: Docx source with images dispatches attachments to relevant issue
 
 - **WHEN** Stage 1 extracts 3 findings from a docx, one of which references an embedded image
 - **AND** Stage 2 routes that finding to a NEW issue
 - **THEN** Stage 4 creates the new issue
-- **AND** uploads the image to the attachments release
+- **AND** uploads the image to the attachments release when the repository is private, or the user said so for a public one
 - **AND** embeds the image link in the new issue body
 
 #### Scenario: The issue is on a repository the user cannot write to
@@ -420,20 +420,23 @@ For sources containing attachments (e.g., docx with images, Telegram with photos
 | `warn` | 0 | none | untouched | 0 |
 | `warn`, release missing | 2 | create, then two uploads under ASCII names | left to the skill, which adds the links | 0 |
 | `light`, release present | 1 | one upload, no create | left to the skill | 0 |
+| `warn` with `--public-policy skip`, public repository | 1 | none | gains the list | 0 |
+| `warn`, release missing, repository of another account | 1 | only a look whether the release is there | gains the list | 0 |
 | `enforce`, the body edit is refused | 1 | none | not changed | 1 |
 
 
 <!-- @trace
-source: idd-430-attachments-no-write-target
-updated: 2026-12-19
+source: idd-430-no-release-on-others-repos
+updated: 2026-12-20
 code:
-  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/scripts/attach-upload.py
   - plugins/issue-driven-dev/rules/process-attachments.md
+  - plugins/issue-driven-dev/scripts/attach-upload.py
+  - docs/commands.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/attachment-retention/test.sh
   - plugins/issue-driven-dev/scripts/tests/attach-upload/test.sh
+  - plugins/issue-driven-dev/scripts/tests/attachment-retention/test.sh
 -->
 
 ---
