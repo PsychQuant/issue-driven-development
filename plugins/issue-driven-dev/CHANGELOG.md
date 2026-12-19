@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **IDD makes the spec directory itself (#503).** When an issue needs a spec and the repository has no spec
+  directory, the run no longer stops to have a person run `spectra init`. `spec-change.py init` runs `spectra init
+  --tools claude` and commits what it made on the branch of the issue, so it is reviewed and merged with the pull
+  request. `CLAUDE.md` and `.gitignore` keep their text, `.claude/settings.json` is put back as it was, and skill
+  files that are there already are not overwritten. An owner who wants no specs sets `"spec": "none"` (#626).
 - **An owner can say once that a repository keeps no specs (#626).** The IDD configuration takes `"spec": "none"`.
   The spec preflight then answers the new status `declined` (exit 0) instead of sending every issue to set up a
   spec directory, and the issue declares `**Spec**: declined by the repository owner`, which the plan line,
