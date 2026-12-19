@@ -192,6 +192,7 @@ run_gate "a findings table without Severity (r6 #11)" no-severity.md unparseable
 # 2026-11-10 (decisions on #392, comment 6761657951): the merge threshold. A PASS report with no Blocking row is clean
 # when every In-scope fix row is LOW, INFO or P3; the rows that did not hold the merge are counted in low_in_scope.
 # Table: spec idd-pr-hitl-modes, Example "status by the In-scope fix rows".
+# spec-example: idd-pr-hitl-modes / status by the In-scope fix rows
 low() { assert_eq "$1: low_in_scope" "$2" "$(printf '%s' "$LAST_OUT" | json_field low_in_scope)"; }
 run_gate "no In-scope fix row" clean-empty.md clean 0 0 0 0; low "no In-scope fix row" 0
 run_gate "one LOW In-scope fix row" inscope-low.md clean 0 0 1 0; low "one LOW row" 1
@@ -206,6 +207,7 @@ run_gate "MEDIUM and LOW In-scope fix rows (the earlier fixture)" inscope.md not
 run_gate "Follow-up rows whose Severity cell names HIGH second (r7 #9)" followup-mixed-high.md clean 0 0 0 2
 assert_eq "mixed Follow-up severities: both count as serious" "2" "$(printf '%s' "$LAST_OUT" | json_field high_follow_up)"
 
+# spec-example: idd-pr-hitl-modes / the added block and the status
 # r7 #3, #12: a second verdict, or a finding class, that a person reads outside the verdict line and the findings table.
 # Start-anchored: the words in the middle of a sentence are not read (named limit).
 run_gate "a second verdict after an emoji" second-verdict-emoji.md unparseable 2
@@ -224,6 +226,7 @@ run_gate "a table with a Severity column and no Action column" severity-table-no
 reason_has "severity table: reason" "Severity column"
 run_gate "the same words in the middle of a sentence" prose-mentions.md clean 0 0 0 0
 
+# spec-example: idd-pr-hitl-modes / reviewers line, markers and the result
 # r7 #11, #14: a degraded verify. The marker is read in any case anywhere in the visible text, and a PASS report
 # must state how many reviewers completed.
 gaps() { assert_eq "$1: process_gaps" "$2" "$(printf '%s' "$LAST_OUT" | json_field process_gaps)"; }

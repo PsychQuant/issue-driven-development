@@ -1833,8 +1833,7 @@ while True:
     # <<< phase4-replaced
 
     # >>> phase4-needs-decision
-    # #676: a finding only a maintainer can settle. No fix pass, whatever else the round holds: Phase 5 still opens the
-    # PR (its body says not clean), Phase 5c does not merge, and Phase 6 lists the rows as action items.
+    # #676: a finding only a maintainer can settle: no fix pass, Phase 5 opens the PR, Phase 5c does not merge
     if nxt.get("needs_decision"):
         if any(is_security_vulnerability(r) for r in report_rows(action="Blocking") + report_rows(action="Needs decision")):
             abort_with_message("a finding is a security vulnerability; manual intervention needed")
@@ -1940,7 +1939,7 @@ while True:
 | `exhaustive-blocking` | Blocking 是 0；或最近兩輪 Blocking 都沒有比前一輪少 | Blocking 是 0 才合併 |
 | `exhaustive-all` | Blocking 與 In-scope fix（含 LOW）都是 0；沒有輪數上限 | 合併 |
 
-每種模式在 gate 讀不出報告、或報告有 Rejected finding 時都停、不合併。報告有 `Needs decision` 的列時（#676），不論有沒有停止模式都停、不再修一輪：PR 照開，Phase 6 把那幾列列進待辦；維護者以 Decision comment 回答之後，重跑 `/idd-all #N` 接著做（新的 run 從第 1 輪數起）。停下時合併的是最後一輪審過的 commit，剩下的 In-scope fix 合成一張 follow-up issue，不再為它們改 branch；剩下的列裡有安全漏洞就 abort。這種合併跟乾淨的合併過同樣的 guardrail：覆蓋率行完整、reviewers 行完整、沒有降級、沒有嚴重的 Follow-up。`--review`、`--in-chain` 與 meeting 一樣從不合併。`STOP_REASON` 不跨 Bash 呼叫存活：Phase 5 與 Phase 6 需要它時，用 `close-stage.py gate … --read-only yes` 與 `close-stage.py next … --read-only yes` 讀回 Phase 4 的結果（reason 取自 `next` 的回答），不重跑上面那兩個會寫紀錄的區塊：重跑會把 Phase 4 之後才出現的報告記成最後一輪（verify r4 #2）。
+每種模式在 gate 讀不出報告、或報告有 Rejected finding 時都停、不合併。報告有 `Needs decision` 的列時，沒有停止模式也一樣停（#676）：PR 照開，Phase 6 列進待辦，維護者回答之後重跑 `/idd-all #N`。停下時合併的是最後一輪審過的 commit，剩下的 In-scope fix 合成一張 follow-up issue，不再為它們改 branch；剩下的列裡有安全漏洞就 abort。這種合併跟乾淨的合併過同樣的 guardrail：覆蓋率行完整、reviewers 行完整、沒有降級、沒有嚴重的 Follow-up。`--review`、`--in-chain` 與 meeting 一樣從不合併。`STOP_REASON` 不跨 Bash 呼叫存活：Phase 5 與 Phase 6 需要它時，用 `close-stage.py gate … --read-only yes` 與 `close-stage.py next … --read-only yes` 讀回 Phase 4 的結果（reason 取自 `next` 的回答），不重跑上面那兩個會寫紀錄的區塊：重跑會把 Phase 4 之後才出現的報告記成最後一輪（verify r4 #2）。
 
 **雲端保留 commit（#416）**：沒 push 的 commit 會隨 container 消失。雲端的 run 不論以哪種方式在 Phase 5 的 push 之前結束（Phase 2 或 Phase 3 的 abort、Phase 4 停下、Phase 4.5 沒過、meeting unwind、Phase 5 在 push 之前停下），都先跑這同一步，再做 abort 的清理。它 push 這張 issue 的 branch、不開 PR；在本機它什麼都不做、也不印。meeting unwind、Phase 4 的 type guard、Phase 4.5 與 Phase 5 的區塊自己呼叫它，其餘的停止由這一段呼叫：
 
@@ -2568,8 +2567,8 @@ for sub_n in "${ROOT_N:-${N:-}}" "${SPAWNED_ISSUES[@]:-}"; do
     ACTION_ITEMS+=$'\n'"- #${sub_n}: ${CHOICE_DEFAULT_COUNT} choice default(s) taken under unattended mode — pick the option yourself (see the Choice Default Record); once you have, tell Claude, who records it as a Decision comment, and the close stage no longer stops on it"
   fi
 done
-# #676: the rows of the last verify report that only a maintainer can settle (the gate's answer file, before the cleanup)
-WAITING=$(jq -r --arg n "${N:-}" '.needs_decision_rows // [] | .[] | "- #\($n): row \(.row) of the verify report waits for your decision: \(.finding) — decide, tell Claude (who records it as a Decision comment), then run /idd-all #\($n) again"' \
+# #676: rows only a maintainer can settle, from the gate's answer file
+WAITING=$(jq -r --arg n "${N:-}" '.needs_decision_rows // [] | .[] | "- #\($n): row \(.row) of the verify report waits for your decision: \(.finding) — tell Claude what you decide, then run /idd-all #\($n) again"' \
   "${CWD:-.}/.claude/.idd/state/idd-all-gate-${N:-0}.json" 2>/dev/null) || WAITING=""
 [ -z "$WAITING" ] || ACTION_ITEMS+=$'\n'"$WAITING"
 

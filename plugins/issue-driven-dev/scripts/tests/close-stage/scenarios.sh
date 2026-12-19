@@ -426,6 +426,7 @@ stop_case "an unattended re-diagnosis does not clear an earlier record (r5 #18)"
 pr_scenario choice; diag_fixture diag-choice; run_stage; stop_case "a choice-first default taken unattended (r4 #20)" "unattended-auto-Step-4-choice-default"
 pr_scenario choice-own-comment; add_comment me comment-choice -1800; run_stage
 stop_case "a choice default record posted as its own comment (r5 #7)" "unattended-auto-Step-4-choice-default"
+# spec-example: idd-pr-hitl-modes / the count in the result
 # Decision of 2026-11-10 (#392 comment 6761657951): Proposed Corrections nobody answered do not stop the merge; the result
 # counts the comments that list them (spec Example "the count in the result").
 corr() { assert_eq "$1: proposed_corrections" "$2" "$(printf '%s' "$OUT" | field proposed_corrections)"; }
@@ -469,6 +470,7 @@ cs = json.load(open(sys.argv[1])); cs[0]["body"] = cs[0]["body"].replace("### Co
 json.dump(cs, open(sys.argv[1], "w"))
 EOF
 }
+# spec-example: idd-pr-hitl-modes / result by tier and interaction
 # Decision of 2026-11-10 (#392 comment 6761899504): the tier does not decide the merge (spec Example "result by tier and
 # interaction"). An unreadable tier still stops.
 pr_scenario named-premise-6; set_premise "- **Premise**: 6 — gone"; run_stage
@@ -509,6 +511,7 @@ pr_scenario clarity-nostatus; clarity_row "### Clarity Surface" "done" "Answer";
 pr_scenario clarity-progress; clarity_row "## Current Status" "in progress"; run_stage; merged_case "a progress table under another heading is not a clarity table"
 pr_scenario clarity-second; clarity_fixture clarity-second; run_stage; stop_case "an open row in the second Clarity block (r4 #30)" "open question"
 pr_scenario clarity-fenced; clarity_fixture clarity-fenced; run_stage; merged_case "a Clarity example inside a code fence"
+# spec-example: idd-pr-hitl-modes / where the row stands and what its status says
 # r7 #2: the row is read wherever GitHub shows it; the heading above it does not matter.
 pr_scenario clarity-details; clarity_fixture clarity-details; run_stage; stop_case "an open row inside a details block" "open question"
 pr_scenario clarity-h4; clarity_fixture clarity-h4; run_stage; stop_case "an open row under a level-4 heading" "open question"
@@ -633,6 +636,7 @@ pr_scenario issue-timeline-nocount; issue_meta_json '{"timelineItems":{"totalCou
 stop_case "an issue timeline answer without filteredCount" "filteredCount"
 pr_scenario issue-many-old; issue_meta_json '{"timelineItems":{"totalCount":154,"filteredCount":150,"nodes":[{"__typename":"LabeledEvent","createdAt":"2020-01-01T00:00:00Z","actor":{"login":"teammate","__typename":"User"}}]}}'; run_stage
 merged_case "more matching issue events than read, the oldest one read from before the run began"
+# spec-example: idd-pr-hitl-modes / gate exit code, remote checks and the result
 # The CI guardrail follows the local CI gate (spec Example "gate exit code, remote checks and the result").
 ci_gate() { echo "$1" > "$S/gh/ci-gate.rc"; }
 pr_scenario ci-local-pass; ci_gate 0; run_stage; merged_case "local CI passes, remote checks passed"
