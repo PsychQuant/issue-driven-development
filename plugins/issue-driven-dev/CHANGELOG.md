@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Reviewers read the requirements without the workflow status (#561).** The `## Current Status` block, with its steps for
+  the operator, is left out of what reviewers get, so they no longer report it as a suspected instruction every round.
+  When its end cannot be told, the body stays whole.
+
 - **The cross-model seat gets the issue's text (#349).** On the manual fan-out it was told to go through each requirement
   and got only the title. It now gets one self-contained prompt: requirements, writes outside the diff, spec context
   and diff, each inside markers made for the run. No text of an issue is in the command any more.
