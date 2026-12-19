@@ -9,6 +9,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`idd-verify` says what to do when a submodule is not checked out (#554).** The spec link check ends in `error` then. For a
+  trusted branch the submodule is checked out and the check repeated; for an outside pull request the Blocking row stays
+  and names the reason.
+
+- **A run of `/idd-all` no longer pushes the verified tag (#506).** The push sent the branch's commits to the remote before the
+  CI gate. In such a run the tag stays local; `/idd-verify` run by a person pushes it as before.
+
+- **`/idd-edit` deletes its backups after 7 days (#378).** They hold text that was replaced and were never removed. The next
+  edit deletes the older ones. The correction archive is not touched.
+
+- **The verify engine loads again (#472).** The Workflow tool refuses a script in the plugin cache, so the canonical backend
+  failed every time. The engine is copied to an ignored folder in the session's working directory, loaded from there
+  and deleted afterwards. When that is not possible the round says so and uses the manual fan-out.
+
+- **A verify round's files are no longer in the system's temporary folder (#743, #378).** macOS cleans that folder after a few
+  days, and a round that waits for a usage limit lost its reviewers' reports. The directory is now below
+  `~/.cache/idd/verify/`, is deleted as the last step of the round, and a missing one is reported as missing, not as
+  no findings. An interrupted round is cleaned up after 14 days.
+
+- **Reviewers return their report as text (#504).** Claude Code refuses a report file written by a subagent, so every verify
+  round departed from the skill. The coordinator now saves the returned text, a reviewer counts as missing when it
+  returned no report, and the recovery step no longer polls for files.
+
+- **Reviewers read the requirements without the workflow status (#561).** The `## Current Status` block, with its steps for
+  the operator, is left out of what reviewers get, so they no longer report it as a suspected instruction every round.
+  When its end cannot be told, the body stays whole.
+
+- **The cross-model seat gets the issue's text (#349).** On the manual fan-out it was told to go through each requirement
+  and got only the title. It now gets one self-contained prompt: requirements, writes outside the diff, spec context
+  and diff, each inside markers made for the run. No text of an issue is in the command any more.
+
+- **A program records whether the cross-model seat completed (#632).** `codex-call` now runs through a wrapper that
+  records how the call ended, on both backends, and the report carries one line written by a program, `Round check:`.
+  `/idd-all` merges only when that line says the seat completed and the severities were compared; a report without the
+  line is not merged. Before, a failed call counted as completed unless the report kept a fixed string.
+
+- **A verify report cannot lower a reviewer's severity (#537).** The report is written by the orchestrator that wrote the
+  code, and a MEDIUM recorded as LOW used to read clean. The check compares each finding of MEDIUM or above that a
+  reviewer returned with the row it was merged into. A report whose severities were not compared is not merged
+  automatically.
+
+- **A verify report is checked before it is posted (#643, #489).** A posted report cannot be edited, and a vertical bar
+  in a Findings cell, a code span included, shifts the columns on GitHub, so `/idd-all` could not read the report.
+  `scripts/verify-round.py check` now refuses a report with a wrong number of cells in a row, an Action outside the
+  four, or an annotated Severity, then has GitHub render it and reads the result with `verify-gate.py`, the program
+  that reads it after posting. `idd-verify` posts only after it passes.
+
 - **`idd-implement` proposes corrections when the implementation shows the Diagnosis was wrong (#379).** #351 gave
   `idd-verify`, `idd-diagnose` and `idd-reorganize` a step that proposes `/idd-edit --correct` for a published
   statement that turned out wrong. Implementing is when a wrong root cause is most often found, and
@@ -394,6 +441,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `gh auth status` fails (#416).
 
 ### Fixed
+
+- **Loops over several issues go round once for each issue in zsh as well (#489).** zsh does not split a plain
+  `$variable`, so twelve loops in skills and references ran once with the whole list. A scan now keeps that form out.
 
 - **`process-attachments.sh` finds images the web page wrote until 2023, and host names in any letter case (#831).**
   `https://github.com/OWNER/REPO/assets/N/ID` was read as "no attachments". `check` sorted its two lists in different

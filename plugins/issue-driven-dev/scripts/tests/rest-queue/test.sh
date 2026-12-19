@@ -133,10 +133,10 @@ import json, sys, time
 path, sha = sys.argv[1:3]
 base = "b" * 40
 t = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 5))
-body = ("## Verify: #5\n\n6 / 6 reviewers completed\n\n### Aggregate\n**PASS** — 0 blocking, 0 in-scope fix, 0 follow-up\n\n"
+body = ("## Verify: #5\n\n6 / 6 reviewers completed\nRound check: cross-model completed; severity 0 / 0 covered\n\n### Aggregate\n**PASS** — 0 blocking, 0 in-scope fix, 0 follow-up\n\n"
         f"**Reviewed**: `{base}..{sha}`\n\n### 要求覆蓋率\n1 / 1 requirements addressed\n\n### Findings（合併後）\n"
         "| # | Severity | Finding | Source | Action |\n|---|---|---|---|---|\n")
-html = ("<h2>Verify: #5</h2>\n<p>6 / 6 reviewers completed</p>\n<h3>Aggregate</h3>\n"
+html = ("<h2>Verify: #5</h2>\n<p>6 / 6 reviewers completed</p>\n<p>Round check: cross-model completed; severity 0 / 0 covered</p>\n<h3>Aggregate</h3>\n"
         "<p><strong>PASS</strong> — 0 blocking, 0 in-scope fix, 0 follow-up</p>\n"
         f"<p><strong>Reviewed</strong>: <code>{base}..{sha}</code></p>\n<h3>要求覆蓋率</h3>\n<p>1 / 1 requirements addressed</p>\n"
         "<h3>Findings（合併後）</h3>\n<markdown-accessiblity-table><table><thead><tr><th>#</th><th>Severity</th><th>Finding</th>"

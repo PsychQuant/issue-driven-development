@@ -1,0 +1,62 @@
+# `scripts/verify-round.py`：一輪 verify 的機械部分
+
+`idd-verify` 的步驟叫這支程式做有固定答案的事；判斷（哪兩筆 finding 是同一件、Action 填哪一類）仍由 coordinator 做。指令列表與結束碼寫在程式開頭。這裡寫規則與理由。
+
+## 這一輪的目錄（#288、#743、#378）
+
+- `new` 在 `~/.cache/idd/verify/`（有設 `XDG_CACHE_HOME` 時是它底下的 `idd/verify/`）建一個新的目錄。不放系統暫存目錄：macOS 會清掉那裡幾天沒用到的檔案，而一輪 verify 可能因為用量上限停好幾天。`XDG_CACHE_HOME` 指到受審的 checkout（或它的另一個 worktree）裡時不用它，改用 `~/.cache`；cache 目錄都不能用時才退回暫存目錄。也不放在受審的 repo 裡：裡面有 issue 正文與 diff，不能有機會被 commit。
+- `remove` 在最後一步刪掉它，PASS、FAIL、abort 都刪。它只刪 `new` 建的目錄：名稱、位置、擁有者、目錄裡的標記檔都要符合，其餘拒絕（exit 1）。
+- 沒有走到最後一步的一輪（session 中斷）留著，接得回去。`new` 順手刪掉裡面所有檔案都超過 14 天沒動過的目錄。
+- 目錄不見時，每個指令 exit 4，說明這不是「沒有 finding」。coordinator 手上還有 reviewer 的文字時，開新的一輪、把文字存進去接著做；沒有就重派，並在輸出寫明哪些檔案不見了。
+
+## reviewer 的報告（#504）
+
+Claude Code 拒絕 subagent 寫報告檔，所以 reviewer 用最後一則訊息的文字回傳，coordinator 用 `save` 存成 `findings_<role>.md`。
+
+- 存的是原文。`--transcript` 讀 agent 的輸出檔（一行一個 JSON），取最後一則有文字的 assistant 訊息；這個檔的格式沒有文件保證，讀不出來就 exit 2，改用 Write 存文字再 `--file`。
+- 同一個 reviewer 之後送來的更正用 `--append`：先到的留著，後到的接在後面。同標題的 `FINDING` 行以後到的為準，其他行都算。
+- coordinator 自己也是 subagent、Write 也被拒時，不要找別的方法寫同一個檔：把文字直接放進 Devil's Advocate 的 prompt，報告照常寫，`Round check:` 會寫 `severity not checked`，由人看。
+
+`FINDING` 行：`FINDING <CRITICAL|HIGH|MEDIUM|LOW|INFO|P0|P1|P2|P3>: <一行標題>`，自成一行；沒有 finding 寫 `NO FINDINGS`。
+
+## reviewer 讀的需求（#561）
+
+`context` 把每張 issue 的標題與正文寫進 `context.md`，`## Current Status` 那一段留在外面，只留一句說明與 phase。那一段是 `idd-update` 維護的流程狀態，常有寫給操作者的步驟；放進不可信區塊，每一輪都會被當成疑似指令回報。
+
+界線用 `idd-update` 自己的規則找（`scripts/lib/current_status_splice.py`）。下面三種情況分不出界線，正文整份保留並加一句說明（封閉列舉，不得類推）：正文有不只一個 `## Current Status`；它後面還有 `#` 或 `##` 標題；剖析器沒有安裝。reviewer 拿到的絕不少於需求。
+
+## 跨模型那一席（#349、#632）
+
+- `codex-call` 那一端沒有檔案工具。`codex-prompt` 把需求、diff 外的寫入、規格對照、diff 組成一份檔案，每一部分各用一個隨機產生的標記包住，內文出現的標記會被換掉；讀不到的部分寫 `UNAVAILABLE`。提示太大時不切分、不摘要，`codex-call` 失敗就記為沒有完成。
+- `codex-seat` 產生一支程式，代替 `codex-call` 執行，原樣轉交引數、輸出與結束碼，並記下呼叫怎麼結束。引擎只給 diff 的路徑，這支程式換成完整的那一份，兩個 backend 的輸入相同。
+- 狀態只有三種：`completed`（結束碼 0 而且有文字）、`not completed`（其他所有結果，包括沒有紀錄）、`not run`（`seat --skipped`）。它說的是呼叫有沒有完成，不是審得好不好；兩個 backend 都把 codex 的原文留在 `codex.md`，提示檔要求它以 `FINDING` 行或 `NO FINDINGS` 結尾；回「無法審查」而沒有這種行時，`severity not checked` 會擋下自動合併，不論引擎的陣列怎麼說。
+
+## 貼出前的檢查（#489、#537、#643）
+
+`check` 依序做：
+
+1. **表格**：表頭最後一欄是 `Action` 的每個表，每一列以沒有跳脫的直線符號切開後，格數等於表頭；Action 是四個值之一；Severity 只有一個等級。GitHub 會丟掉多出來的格，渲染之後看不出來，所以這一項讀 markdown；標題先去掉粗體這類格式，縮排四格的是程式碼、不算。有哪些列以渲染的結果為準，兩邊的列對不上就不貼。
+2. **嚴重度**：reviewer 給 MEDIUM 以上的每一項，`rows.json` 都要指到報告的一列，那一列的等級不低於它。來源是 `findings.json`（引擎回傳的陣列）；沒有這個檔時是各 role 的 `FINDING` 行。跨模型那一席完成時一律另讀 `codex.md`，取代引擎陣列裡 codex 的項目。有任何一份讀不出 finding，就不核對，並在 `Round check:` 行寫明。
+3. **寫入 `Round check:` 行**，放在 `R / T reviewers completed` 的下一行，取代舊的。`check` 一開始就拿掉舊的那一行，檢查通過才寫新的。
+4. **渲染後讀一次**：`gh api markdown` 的 HTML 交給 `verify-gate.py`，也就是 `/idd-all` 之後讀報告的同一支程式。它讀不出來就不貼。GitHub 沒有回應時 exit 3：表格檢查過了，報告可以貼，但嚴重度沒有核對（寫成 `severity not checked`），也沒有確認過 gate 讀得懂。
+
+`Round check:` 行的格式：
+
+```
+Round check: cross-model <completed | not completed (原因) | not run (原因)>; severity <N / N covered | not checked (原因)>
+```
+
+`close-stage.py` 只在它寫 `completed` 與 `N / N covered` 時合併。沒有這一行、有兩行、或讀不出來，也不合併：報告能貼、PR 能開，合併由人決定。
+
+| reviewer 給的 | 報告寫的 | 結果 |
+|---|---|---|
+| HIGH | HIGH，Blocking | 過 |
+| MEDIUM | HIGH，In-scope fix | 過 |
+| MEDIUM | MEDIUM，Rejected | 過（gate 看到 Rejected 另外停下） |
+| MEDIUM | LOW，In-scope fix | 不貼 |
+| MEDIUM | 沒有對到任何一列 | 不貼 |
+| LOW | 沒有對到任何一列 | 過 |
+
+## 引擎的複本（#472）
+
+Workflow 工具只載入它自己回過的路徑，或 session 工作目錄裡的檔案，plugin cache 與系統暫存目錄都被拒絕。`engine-copy` 把引擎複製到工作目錄的 `.claude/.idd/verify-engine/`（`--cwd` 的 clone 在工作目錄裡時放在 clone 裡），確認 git 忽略它才印出路徑；確認不了就 exit 3，改走 manual fan-out。引擎結束後用 `engine-remove` 刪掉。不要 commit 這個檔。
