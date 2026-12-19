@@ -40,6 +40,9 @@ Files read (all optional unless the call needs them):
                         earlier-pr-<k>.json answers that read in order, the last repeating
   issue-state           `gh issue view --json state` (default CLOSED)
   issue-body            `gh issue view --json body` (default empty)
+  protected             `protected` of the default branch (default false); rules.json, protection.json: the rules and
+                        the classic protection of that branch (defaults: none); rules.err, protection.err: what gh says
+                        when it cannot read them (exit 1)
   $FAKE_REMOTE          bare repository whose `main` answers `gh api repos/o/r/branches/main`
 Every call is appended to calls.log as one JSON array.
 """
@@ -104,9 +107,20 @@ if argv[0] == "api" and argv[1].endswith("/comments"):
     sys.stdout.write(out.stdout); sys.exit(out.returncode)
 if argv[:2] == ["repo", "view"]:
     print(json.dumps({"viewerPermission": read("perm", "ADMIN").strip()})); sys.exit(0)
+def status(name, default):   # <name>.json, or <name>.err: what gh prints on stderr with exit 1
+    err = read(name + ".err")
+    if err is not None:
+        sys.stderr.write(err); sys.exit(1)
+    print(read(name + ".json", default)); sys.exit(0)
+if argv[0] == "api" and "/rules/branches/" in argv[1]:
+    status("rules", "[]")
+if argv[0] == "api" and argv[1].endswith("/protection"):
+    if read("protection.json") is None and read("protection.err") is None:
+        sys.stderr.write("gh: Branch not protected (HTTP 404)\n"); sys.exit(1)
+    status("protection", "")
 if argv[0] == "api" and "/branches/" in argv[1]:
     sha = subprocess.run(["git", "-C", os.environ["FAKE_REMOTE"], "rev-parse", "main"], capture_output=True, text=True).stdout.strip()
-    print(json.dumps({"commit": {"sha": sha}})); sys.exit(0)
+    print(json.dumps({"commit": {"sha": sha}, "protected": json.loads(read("protected", "false"))})); sys.exit(0)
 if argv[:2] == ["issue", "view"]:
     field = argv[argv.index("--json") + 1]
     if field == "body":

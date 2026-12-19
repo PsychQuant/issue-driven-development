@@ -831,6 +831,23 @@ done
 direct_scenario dbranch; git -C "$C" checkout -q -b wip/foo; run_stage
 assert_eq "direct: not on the default branch: stopped" "stopped" "$(printf '%s' "$OUT" | field status)"
 assert_grep "direct: not on the default branch: reason" "wip/foo" "$(printf '%s' "$OUT" | field reason)"
+# spec-example: idd-pr-hitl-modes / a direct push and the rules of the default branch
+no_push() { assert_eq "$1: nothing was pushed" "$BASE_MAIN" "$(git -C "$S/o/r.git" rev-parse main)"; }
+rules_case() { # name file content expected-reason ('' = pushed) [protected] — one direct-commit run under that rule (#464)
+  direct_scenario "$1"; BASE_MAIN=$(git -C "$S/o/r.git" rev-parse main); printf '%s' "$3" > "$S/gh/$2"; echo "${5:-false}" > "$S/gh/protected"; run_stage
+  if [ -n "$4" ]; then stop_case "$1" "$4"; no_push "$1"; else assert_eq "$1: pushed" pushed "$(printf '%s' "$OUT" | field status)"; fi
+}
+direct_scenario rules-none; run_stage; assert_eq "no rule on the default branch: pushed" pushed "$(printf '%s' "$OUT" | field status)"
+assert_eq "the rules of the branch are read" 1 "$(calls_with 'rules/branches/main')"
+for row in 'rules-pr|rules.json|[{"type":"pull_request"}]|pull_request' 'rules-checks|rules.json|[{"type":"deletion"},{"type":"required_status_checks"}]|required_status_checks' \
+  'rules-unknown|rules.json|[{"type":"something_new"}]|something_new' 'rules-harmless|rules.json|[{"type":"deletion"},{"type":"non_fast_forward"}]|' 'rules-notalist|rules.json|{}|could not read' \
+  'rules-unreadable|rules.err|gh: Server Error (HTTP 502)|could not read' 'rules-free-plan|rules.err|gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)|' \
+  'classic-pr|protection.json|{"required_pull_request_reviews":{"x":1},"enforce_admins":{"enabled":false}}|required_pull_request_reviews|true' \
+  'classic-checks|protection.json|{"required_status_checks":{"contexts":["ci"]}}|required_status_checks|true' \
+  'classic-open|protection.json|{"enforce_admins":{"enabled":true},"allow_force_pushes":{"enabled":false},"required_signatures":{"enabled":false}}||true' \
+  'classic-unreadable|protection.err|gh: Not Found (HTTP 404)|could not read|true' 'classic-none|rules.json|[]||true'; do
+  IFS='|' read -r a b c d e <<< "$row"; rules_case "$a" "$b" "$c" "$d" "$e"
+done
 direct_scenario dforeign; BASE=$(git -C "$S/o/r.git" rev-parse main); work_commit "unrelated work"
 rm "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; run_stage
 assert_grep "direct: a commit that is not this issue's: reason" "not this run's" "$(printf '%s' "$OUT" | field reason)"

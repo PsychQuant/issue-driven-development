@@ -473,6 +473,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A direct-commit run no longer pushes past the rules of the default branch (#464).** GitHub lets an admin's push
+  through a ruleset or a branch protection that asks for a pull request or passing checks, and tells nobody. The
+  close stage reads both before the push and stops at verified when a direct push would go past one, or when they
+  cannot be read. Change `idd-464-push-rules`.
 - **A verify round is recorded only in the run it belongs to (#618).** When another `/idd-all` started on the same
   issue between two rounds, the first run's next gate took the new run's record for its own and wrote its round there.
   `init` now prints the run's id, and `gate` and `next` take `--run-id` and answer `replaced` when the record on disk

@@ -126,7 +126,8 @@ the gh and git executables; IDD_CI_GATE names the local CI gate; IDD_SLEEP=0
 makes the wait loops not sleep; IDD_REST_LOCK_WAIT sets the wait for the lock of a
 rest run, IDD_REST_SLEEP_BEFORE_RECHECK=s pauses before the check of its token
 that comes right before the merge, and IDD_REST_SLEEP_LOCKED=s pauses init after it
-checked the token under the lock and before it writes.
+checked the token under the lock and before it writes. These seams stay in the code that merges (#464, accepted): who
+can set the environment of the session can run any command in it already, so they give nobody anything new.
 
 Result fields a merge or push can carry besides the commit: `low_in_scope` (LOW
 In-scope fix findings the merge did not wait for), `proposed_corrections`
@@ -2186,6 +2187,51 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False):
 
 # ── run: direct-commit ─────────────────────────────────────────────────────
 
+# Rules a fast-forward push of reviewed commits cannot go past; any other rule of the branch stops the push (#464).
+RULES_A_PUSH_KEEPS = {"creation", "deletion", "non_fast_forward"}
+# What a classic branch protection can ask for that a direct push by an admin goes past; the second group says so in `enabled`.
+PROTECTION_ASKS = ("required_status_checks", "required_pull_request_reviews", "restrictions")
+PROTECTION_SWITCHES = ("required_signatures", "required_linear_history", "lock_branch")
+NO_RULES_ON_PLAN = "Upgrade to GitHub"   # GitHub's 403 for a private repository whose plan has no rules at all
+
+
+def check_push_rules(repo, default):
+    """Stop when the default branch has a rule that a direct push goes past. GitHub lets an admin's push through a rule
+    that asks for a pull request or for passing checks, and says nothing to anybody (#464). Rulesets and the classic
+    protection are read both; what cannot be read stops, except where the plan of the repository has no rules."""
+    branch = gh_json(["api", f"repos/{repo}/branches/{default}"], f"whether {default} is protected")
+    if not isinstance(branch, dict) or not isinstance(branch.get("protected"), bool):
+        raise Stop(f"could not read whether {default} is protected — not pushing")
+    rc, out, err = run_cmd([GH, "api", f"repos/{repo}/rules/branches/{default}?per_page=100"])
+    if rc == 0:
+        try:
+            rules = json.loads(out)
+            kinds = {r["type"] for r in rules} if isinstance(rules, list) else None
+        except (ValueError, TypeError, KeyError):
+            kinds = None
+        if kinds is None:
+            raise Stop(f"could not read the rules of {default} — not pushing")
+    elif NO_RULES_ON_PLAN in out + err:
+        kinds = set()
+    else:
+        raise Stop(f"could not read the rules of {default}: {short_err(err) or 'gh exited ' + str(rc)} — not pushing")
+    asks = sorted(kinds - RULES_A_PUSH_KEEPS)
+    if branch["protected"]:
+        rc, out, err = run_cmd([GH, "api", f"repos/{repo}/branches/{default}/protection"])
+        if rc == 0:
+            try:
+                held = json.loads(out)
+                asks += [k for k in PROTECTION_ASKS if held.get(k)]
+                asks += [k for k in PROTECTION_SWITCHES if (held.get(k) or {}).get("enabled") is not False and k in held]
+            except (ValueError, AttributeError):
+                raise Stop(f"could not read the protection of {default} — not pushing")
+        elif "Branch not protected" not in out + err:   # that answer: the branch is protected by rulesets alone, read above
+            raise Stop(f"could not read the protection of {default}: {short_err(err) or 'gh exited ' + str(rc)} — not pushing")
+    if asks:
+        raise Stop(f"the rules of {default} ask for more than a direct push gives ({', '.join(asks)}), and a push by an admin "
+                   "would go past them — not pushing; open a pull request instead (--pr)")
+
+
 def run_direct(st, cwd, repo, n, partial, retry=False):
     default = st["default"]
     cur = git(cwd, "branch", "--show-current")
@@ -2199,6 +2245,7 @@ def run_direct(st, cwd, repo, n, partial, retry=False):
     published = releases_on_push(cwd, base, default) + releases_on_push(cwd, head, default)
     if published:
         raise Stop(f"a workflow publishes on push to {default} ({', '.join(published)}): pushing is a release — run with --review")
+    check_push_rules(repo, default)
     changed_ci = touches_ci(cwd, base, head)
     if changed_ci:
         raise Stop(f"the change edits CI ({', '.join(changed_ci[:3])}) — workflow changes are pushed by a person")
