@@ -460,6 +460,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The link check reads the same under any colour setting of git (#556).** With `color.ui` or `color.grep` set to `always`
+  every marker was reported missing, and with `color.grep.match=normal` a marker in a `.md` file or below the spec directory
+  counted as a test. Change `idd-556-links-without-colour`.
+
 - **A comment headed "Implementation Completeness review" is no longer read as the Implementation Complete (#496).** It was chosen
   when it was the newest, read as a comment from before the spec rule, and passed the archive gate. Also, when verify rejects a
   `no behaviour change` declaration, the fix posts its plan line before the propose, so an interrupted unattended run can

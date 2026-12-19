@@ -779,7 +779,9 @@ def marker_files(top, head, markers, sd, cache):
         # that is not checked out without saying so, and die on a recorded commit it cannot read.
         # -I: a binary file is reported as one line without a NUL ("Binary file … matches"), which never counted
         # as a marker; leaving those lines out makes the output nothing but `<file>\0<line>\n` records.
-        args = ("grep", "--no-recurse-submodules", "-I", "-z", "-F",
+        # --no-color: with color.ui or color.grep on, the colour codes are part of the output and hide a marker or the
+        # path that leaves a file out (#556).
+        args = ("grep", "--no-recurse-submodules", "--no-color", "-I", "-z", "-F",
                 *(part for text, _ in markers for part in ("-e", text)), rev, "--", ".")
         p = submodule_git(directory, *args) if link is not None else git(directory, *args, check=False)
         if link is None and p.returncode not in (0, 1):   # the main repository: as before this branch

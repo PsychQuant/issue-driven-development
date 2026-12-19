@@ -76,4 +76,22 @@ FIRST="$(printf '%s\n' "$S7" | grep -F '被 verify 否決')"
 assert_grep "a declaration that did not hold: the plan line comes before the propose" '**Spec plan**: change idd-<N>-<slug>' "$FIRST"
 assert_grep "… and idd-all's fix round says the same" '**Spec plan**: change idd-<N>-<slug>' "$(grep -F '**修正也留下規格（#480）**' "$PLUGIN/skills/idd-all/SKILL.md")"
 
+echo "spec-change-answers: git's colour settings (#556)"
+# spec-example: spec-on-every-issue / the link check under git's colour settings
+cl() { # label, file that holds the only marker, want, config pairs — with the Example "one" added in the range
+  local label="$1" file="$2" want="$3" c; shift 3
+  repo; spec openspec "$A1"; mkdir -p "$(dirname "$R/$file")"; echo '# spec-example: cap / one' > "$R/$file"; commit
+  for c in "$@"; do git -C "$R" config "${c%%=*}" "${c#*=}"; done
+  links; assert_eq "$label → $want" "$want" "$(f .status)"
+}
+cl "color.ui=always, a marked test" tests/t.sh ok color.ui=always
+cl "color.grep=always, a marked test" tests/t.sh ok color.grep=always
+cl "colour on and color.grep.match=normal, the marker only in a .md file" notes.md missing color.ui=always color.grep.match=normal
+cl "… and only below the spec directory" openspec/changes/x/t.sh missing color.ui=always color.grep.match=normal
+M="$(git_fixture_mktemp)"; git_fixture_init "$M" -b main; mkdir "$M/t"; echo '# spec-example: cap / one' > "$M/t/t.sh"; git -C "$M" add -A; git -C "$M" commit -qm m
+repo; git -C "$R" -c protocol.file.allow=always submodule --quiet add "$M" sub >/dev/null 2>&1; spec openspec "$A1"; commit
+links; if [ "$(f .status)" = ok ]; then
+  git -C "$R/sub" config color.ui always; links; assert_eq "color.ui=always in the submodule that holds the test → ok" ok "$(f .status)"
+else echo "  - SKIP submodules cannot be searched here ($(f .reason))"; fi
+
 print_summary "spec-change-answers"
