@@ -399,7 +399,7 @@ if [ -z "${REFD_ISSUES// /}" ]; then
   echo "✗ EW_LIST_EMPTY: the resolved issue list is empty — refusing to report an empty blast radius for a set that was never established" >&2
   exit 1
 fi
-for I in $REFD_ISSUES; do
+for I in $(printf '%s' "$REFD_ISSUES"); do
   if ! ew=$(collect_external_writes "$I"); then
     EW_OK=0
     EXTERNAL_WRITES="${EXTERNAL_WRITES}
@@ -883,7 +883,7 @@ if [ -z "$DISCOVERED" ]; then
 fi
 
 # user 給的 issue 必須在 discovered set 裡
-for ISSUE in $USER_ISSUES; do
+for ISSUE in $(printf '%s' "$USER_ISSUES"); do
   echo "$DISCOVERED" | grep -q "#$ISSUE" || {
     echo "ABORT: PR #$PR does not ref #$ISSUE — correspondence broken."
     exit 1
@@ -1402,7 +1402,7 @@ MASTER_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $PR --rep
 sed "s|__MASTER_URL__|$MASTER_URL|g" "$VERIFY_DIR/pointer_template.md" > "$VERIFY_DIR/pointer.md"
 
 # 3. Post pointer to each ref'd issue in parallel
-for I in $REFD_ISSUES; do
+for I in $(printf '%s' "$REFD_ISSUES"); do
   bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $I --repo $GITHUB_REPO --body-file "$VERIFY_DIR/pointer.md" --scrub-attested "$SCRUB_LEVEL" &
 done
 wait
@@ -1451,7 +1451,7 @@ MASTER_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $HUB_ISSU
 sed "s|__MASTER_URL__|$MASTER_URL|g" "$VERIFY_DIR/pointer_template.md" > "$VERIFY_DIR/pointer.md"
 
 # 3. Post pointers in parallel
-for I in $POINTER_ISSUES; do
+for I in $(printf '%s' "$POINTER_ISSUES"); do
   bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $I --repo $REPO --body-file "$VERIFY_DIR/pointer.md" --scrub-attested "$SCRUB_LEVEL" &
 done
 wait
@@ -1570,7 +1570,7 @@ PUSH_REMOTE=$(jq -r '.auto_tag.push_remote // "origin"' "$CONFIG_PATH" 2>/dev/nu
 SNAPSHOT=HEAD
 . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh"
 
-for N in $ISSUE_NUMBERS; do                                # cluster: tag each ref'd issue (#N set from Step 0.5)
+for N in $(printf '%s' "$ISSUE_NUMBERS"); do                                # cluster: tag each ref'd issue (#N set from Step 0.5)
     TAG="${VERIFIED_FMT/\{N\}/$N}"                          # idd-{N}-verified → idd-42-verified
     if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
         echo "→ $TAG already exists — skip (idempotent)"    # re-verify never re-tags

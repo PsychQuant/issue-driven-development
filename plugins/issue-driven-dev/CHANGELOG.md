@@ -442,6 +442,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Loops over several issues go round once for each issue in zsh as well (#489).** zsh does not split a plain
+  `$variable`, so twelve loops in skills and references ran once with the whole list. A scan now keeps that form out.
+
 - **`process-attachments.sh` finds images the web page wrote until 2023, and host names in any letter case (#831).**
   `https://github.com/OWNER/REPO/assets/N/ID` was read as "no attachments". `check` sorted its two lists in different
   orders, so under some locales it called a file that was just downloaded new.

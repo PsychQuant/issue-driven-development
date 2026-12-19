@@ -218,7 +218,7 @@ case "$MASTER_URL" in
 esac
 
 PTR_PIDS=""
-for I in $REFD_ISSUES; do
+for I in $(printf '%s' "$REFD_ISSUES"); do
   # One body file PER ISSUE. Same reason the run gets its own directory, one
   # level down.
   sed "s|__MASTER_URL__|$MASTER_URL|g" "$VERIFY_DIR/pointer_template.md" \
@@ -227,7 +227,7 @@ for I in $REFD_ISSUES; do
   PTR_PIDS="$PTR_PIDS $!"
 done
 PTR_FAILED=0
-for pid in $PTR_PIDS; do
+for pid in $(printf '%s' "$PTR_PIDS"); do
   wait "$pid" || PTR_FAILED=$((PTR_FAILED + 1))
 done
 if [ "$PTR_FAILED" -gt 0 ]; then

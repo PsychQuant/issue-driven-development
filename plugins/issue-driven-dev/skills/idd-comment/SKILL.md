@@ -548,7 +548,7 @@ printf '%s' "$COMMENT_BODY" > "$TAG_DIR/comment-body.md"
 # 抓 body 中所有 @xxx token
 MENTIONS=$(grep -oE '@[A-Za-z0-9-]+' "$TAG_DIR/comment-body.md" | sort -u)
 
-for handle in $MENTIONS; do
+for handle in $(printf '%s' "$MENTIONS"); do
   login=${handle#@}
   if ! jq -e ".[] | select(.login == \"$login\")" "$TAG_DIR/collaborators.json" > /dev/null 2>&1; then
     echo "ERROR: $handle not in collaborator list. Aborting post."
