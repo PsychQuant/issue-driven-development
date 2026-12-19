@@ -372,6 +372,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A run with `--cwd` checks the change in its own clone (#513).** The Skill tool runs in the session's directory,
+  so `spectra-verify` looked for the change there, found none, and the first step of the close-out came to nothing
+  without a word. When the run works in another clone, the contract now follows the text of Spectra's skills in
+  `$CWD`; a bash block decides which way to go, and a verify that cannot find the change does not count as run.
 - **The spec wrapper says what to do when the session has no `spectra-*` skill (#648, #613).** Those skills are
   files that `spectra init --tools claude` writes into a project; a fresh clone that does not track them has the
   command and not the skills, and the contract named skills that could not be called. The wrapper then follows the
