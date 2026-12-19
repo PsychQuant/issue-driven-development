@@ -4,7 +4,9 @@ set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/../../lib/assert-helpers.sh"
 . "$HERE/../../lib/unattended-state.sh"
-W="$(mktemp -d)" || exit 1; trap 'rm -rf "$W"' EXIT
+. "$HERE/../../lib/git-fixture-helpers.sh"   # mark_unattended asks git, so every check runs in the sandbox
+git_fixture_setup; trap 'git_fixture_cleanup' EXIT
+W="$(git_fixture_mktemp)" || exit 1
 
 # default: attended
 ( unset IDD_ALL_UNATTENDED; is_unattended "$W" ); refute "clean root → attended" test $? -eq 0
@@ -35,7 +37,7 @@ mkdir -p "$W/.claude/.idd/state"; printf 'not-json' > "$W/.claude/.idd/state/una
 
 # ── #483: the posts an unattended run did not send ──
 # spec-example: gh-egress-call-sites / what an unattended run does with a post that needs a person
-N="$(mktemp -d)" || exit 1; trap 'rm -rf "$W" "$N"' EXIT
+N="$(git_fixture_mktemp)" || exit 1
 assert_eq "nothing recorded → list prints nothing" "" "$(list_not_sent "$N")"
 mark_unattended "$N" "idd-all"
 record_not_sent "$N" "comment on #12" "enforce: the review found text to redact"
@@ -57,8 +59,6 @@ assert_eq "… so the next list is empty" "" "$(list_not_sent "$N")"
 
 # ── #404, #564: the state of a run does not show in a repository that has no rule for it ──
 # spec-example: idd-pr-hitl-modes / the state of a run and git status
-. "$HERE/../../lib/git-fixture-helpers.sh"
-git_fixture_setup; trap 'rm -rf "$W" "$N"; git_fixture_cleanup' EXIT
 G="$(git_fixture_mktemp)" || exit 1
 tree() { # name → a repository with one commit and no ignore rule
   git_fixture_init "$G/$1" -b main; git -C "$G/$1" config user.email d@example.test; git -C "$G/$1" config user.name D
@@ -66,7 +66,8 @@ tree() { # name → a repository with one commit and no ignore rule
 }
 for sh in bash zsh; do
   tree "t-$sh"; mkdir "$G/t-$sh/sub"
-  "$sh" -c '. "$1"; mark_unattended "$2" idd-all; mark_unattended "$2/sub" idd-all' _ "$HERE/../../lib/unattended-state.sh" "$G/t-$sh" 2> "$G/err"
+  nf=(); [ "$sh" = bash ] || nf=(-f)   # no startup file of the machine
+  "$sh" ${nf[@]+"${nf[@]}"} -c '. "$1"; mark_unattended "$2" idd-all; mark_unattended "$2/sub" idd-all' _ "$HERE/../../lib/unattended-state.sh" "$G/t-$sh" 2> "$G/err"
   assert_eq "$sh: the marker is written and git status shows nothing, in a subfolder too" "yes||" \
     "$([ -s "$G/t-$sh/sub/.claude/.idd/state/unattended.json" ] && echo yes)|$(git -C "$G/t-$sh" status --porcelain)|$(cat "$G/err")"
   assert_file_absent "$sh: no .gitignore is made" "$G/t-$sh/.gitignore"
@@ -82,13 +83,13 @@ for p in .claude/worktrees/x .claude/.idd/tree-lock .claude/.idd/state/x; do
 done
 tree ro; touch "$G/ro/.claude"; mark_unattended "$G/ro" idd-all 2> "$G/err"; rc=$?
 assert_exit "a .claude that cannot be written to: the marker goes to the git directory" 0 "$rc"
-assert_grep "… and one line says so" ".claude/ cannot be written here" "$(cat "$G/err")"
+assert_grep "… and one line says so" ".claude/.idd/state/ cannot be used here" "$(cat "$G/err")"
 ( unset IDD_ALL_UNATTENDED; is_unattended "$G/ro" ); assert_exit "… where the detectors find it" 0 $?
 assert_eq "… and git status shows nothing of it" "?? .claude" "$(git -C "$G/ro" status --porcelain)"
 git -C "$G/ro" worktree add -q "$G/ro-linked" -b other; ( unset IDD_ALL_UNATTENDED; is_unattended "$G/ro-linked" )
 assert_exit "… another working tree of the repository is not marked by it" 1 $?
 clear_unattended "$G/ro"; ( unset IDD_ALL_UNATTENDED; is_unattended "$G/ro" ); assert_exit "… and it is cleared" 1 $?
-( unset IDD_ALL_UNATTENDED
+( unset IDD_ALL_UNATTENDED; FAIL=0
   tree old; mark_unattended "$G/old" idd-all; OLDF="$G/old/.claude/.idd/state/unattended.json"
   printf '{"active":true,"by":"idd-all","started_at":"2020-01-01T00:00:00Z"}\n' > "$OLDF"
   printf '{"active":true,"by":"idd-all","started_at":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$G/old/.git/idd-unattended.json"
