@@ -8,7 +8,7 @@ Defines how `idd-close` Step 1.6 treats a file that the issue's own commits adde
 
 ### Requirement: Step 1.6 warns about a file the issue added and then deleted
 
-`scripts/close-final-state.py --grep <pattern> [--cwd <dir>]` SHALL read the commits that `git log --grep=<pattern>` selects, in one query without a pathspec, with rename detection off and with signature output off, and SHALL print one line for each file whose oldest change in those commits is an add and whose newest change is a delete. A line has three tab-separated fields: the abbreviated hash of the deleting commit, the path, and the path that commit renamed the file to (empty when it did not rename it). Paths SHALL be spelled as `git log --name-only` spells them in the same repository. The helper has only these outcomes:
+`scripts/close-final-state.py --grep <pattern> [--cwd <dir>]` SHALL read the commits that `git log --grep=<pattern>` selects, in one query without a pathspec, with rename detection off and with signature output off, and SHALL print one line for each file whose oldest change in those commits, merge commits left aside, is an add and whose newest change is a delete. A merge commit that the pattern selects SHALL be read by its diff against its first parent; an add in it SHALL NOT make a file one the issue added, because such a merge also brings in the files of other issues. A line has three tab-separated fields: the abbreviated hash of the deleting commit, the path, and the path that commit renamed the file to (empty when it did not rename it). Paths SHALL be spelled as `git -c core.quotepath=off log --name-only` spells them in the same repository, the way Step 1.6 collects `CHANGED_FILES`: a non-ASCII name is the text a person writes. The names git still quotes there (a tab, a line break, a quotation mark or a backslash in the name) SHALL be kept in `QUOTED_NAMES`, and when there is one Step 1.6 SHALL add one warning that names them and says they were not checked; it SHALL NOT read them as files nobody touched. The helper has only these outcomes:
 
 | outcome | exit status | stdout |
 | --- | --- | --- |
@@ -136,18 +136,30 @@ A file that the issue's commits only deleted, a file they added again after dele
 - **THEN** the pseudo-code checks `ADDED_THEN_DELETED_PATHS` before the pure-doc exemption and the exemption before the "not in the issue's commits" warning, whose text is unchanged
 - **AND** Pattern 1 warns when `TEST_FILES_KEPT` is empty, a `FINAL_STATE_RC` that is not 0 is a warning, and choice (c) says to post a new `## Implementation Complete` with the item marked `- [-]`
 
-<!-- @trace
-source: idd-324-fix2
-updated: 2026-12-18
-tests:
-  - plugins/issue-driven-dev/scripts/tests/close-semantic-final-state/test.sh
--->
+##### Example: a merge commit of the issue
+
+| What the commits did to the file | Listed |
+| --- | --- |
+| 52 added it on the main line, the merge commit of 52 deleted it | yes, with the merge commit |
+| 52 added it, 52 deleted it, the merge commit of 52 brought it back | no |
+| 91 added it on the side branch, the merge commit of 52 brought it in, 52 deleted it | no |
+| 52 added it on the side branch and it is still there | no |
+
+##### Example: names git quotes
+
+| File of issue 52 | Result |
+| --- | --- |
+| `docs/測 試.md`, added and then deleted | listed as `docs/測 試.md` |
+| `tests/測.sh` | a test file of the issue |
+| a name with a tab | in `QUOTED_NAMES` as git writes it, quoted |
 
 <!-- @trace
-source: idd-324-fix3
-updated: 2026-12-19
+source: idd-818-names-and-merges
+updated: 2026-12-20
 code:
+  - plugins/issue-driven-dev/scripts/close-final-state.py
   - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/close-semantic-final-state/test.sh
 -->

@@ -395,6 +395,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`idd-close` Step 1.6 matches file names that are not ASCII, and sees what a merge commit deletes (#818, #819).**
+  git prints such a name escaped by default, so a checked item that named `docs/測.md` was reported as "not in the
+  issue's commits", and a test file in a top-level `tests/` was not recognized. Names are now read unescaped; a
+  name git still quotes (a tab or a quotation mark in it) becomes a warning. `close-final-state.py` reads a merge
+  commit of the issue by its diff against the first parent, so a file it deletes is listed.
 - **`idd-close` Step 3.6 reads the Residue of a Diagnosis by someone who can write (#814).** It picked the newest
   comment with a Diagnosis heading whoever wrote it, so on a public repository anyone could hide the residue the
   maintainer declared behind a `(none)`. Newer comments that are passed over for their author are counted in one

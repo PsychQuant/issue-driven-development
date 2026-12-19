@@ -816,7 +816,10 @@ CHECKED_BULLETS=$(...)  # 結構: [(source_section, bullet_text), ...]
 # >>> issue-commits
 N="${NUMBER:-${N:-}}"
 COMMIT_LOG=$(git log --oneline --grep="#${N}" 2>/dev/null)
-CHANGED_FILES=$(git log --name-only --grep="#${N}" --pretty=format: 2>/dev/null | sort -u | grep -v '^$')
+# quotepath 關掉，非 ASCII 的檔名才是原文、對得上清單裡的 path(#818)。檔名含 tab、換行、引號或反斜線時 git 仍會加引號,
+# 那種檔名對不上任何 path:列在 QUOTED_NAMES,第 3 步記成一條警告。
+CHANGED_FILES=$(git -c core.quotepath=off log --name-only --grep="#${N}" --pretty=format: 2>/dev/null | sort -u | grep -v '^$')
+QUOTED_NAMES=$(printf '%s\n' "$CHANGED_FILES" | grep '^"' || true)
 # <<< issue-commits
 
 if [ -z "$COMMIT_LOG" ]; then
@@ -853,6 +856,9 @@ PASSED=0
 
 if FINAL_STATE_RC != 0:   # 2.6 沒查成:記一條警告,不當成「沒有被刪的」
     WARNINGS.append(("(整份清單)", f"最終狀態檢查沒有查成(結束碼 {FINAL_STATE_RC}),無法確認清單點名的檔案是否已被本 issue 刪除"))
+
+if QUOTED_NAMES is not empty:   # #818
+    WARNINGS.append(("(整份清單)", f"這些檔名含 tab、換行、引號或反斜線,對不上清單裡的 path,沒有檢查:{QUOTED_NAMES}"))
 
 for bullet in CHECKED_BULLETS:
     # 3a. 點名的路徑另外查(#324):不論這一項命中下面哪一個 pattern,它點名的每一個 backtick path 都先查一次。
