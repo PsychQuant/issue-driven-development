@@ -246,6 +246,12 @@ def entry_count(conn, name, what):
     filter are counted by `filteredCount`. Comparing `totalCount` with the nodes read stopped every PR that had a
     commit (found by the end-to-end run of 2026-11-02; sandbox PR: totalCount 1, filteredCount 0, no nodes).
     An answer without the count stops: the read cannot tell whether it saw everything.
+
+    What this rests on (#484): GitHub's schema says of `filteredCount` only "the count of items after applying `before`
+    and `after` filters" (read by introspection, 2026-12-20); that it also leaves out the types not in `itemTypes` is
+    seen in the two recorded answers the suite replays (tests/close-stage/fixtures/real-*.json), not documented. A
+    recording cannot show that GitHub changed. Should the field come to count every entry, it is larger than the
+    nodes read and the stage stops, as it did for `totalCount`: the failure is on the safe side.
     """
     key = "filteredCount" if name == "timelineItems" else "totalCount"
     count = conn.get(key)

@@ -181,10 +181,11 @@ MERGED_BRANCH = ("delete", "keep")   # #644: what the run does with its branch o
 # A close keyword next to an issue reference in any form GitHub acts on:
 # `#N`, `owner/repo#N`, or an issue/PR URL. Unlike idd-verify Step 0.8's
 # warn-only Source 2, a hyphen or slash before the keyword does NOT exempt it:
-# GitHub splits `idd-close #N` and closes the issue (#173).
+# GitHub splits `idd-close #N` and closes the issue (#173). Emphasis marks around
+# the keyword or the reference, and a www. address, are read too (#484).
 TRAP_RE = re.compile(
-    r"(?<![A-Za-z0-9])(close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s*"
-    r"(#\d+|[\w.-]+/[\w.-]+#\d+|https?://github\.com/[\w.-]+/[\w.-]+/(?:issues|pull)/\d+)",
+    r"(?<![A-Za-z0-9])(close[sd]?|fix(?:e[sd])?|resolve[sd]?)[\s*_]*:?[\s*_]*"
+    r"(#\d+|[\w.-]+/[\w.-]+#\d+|https?://(?:www\.)?github\.com/[\w.-]+/[\w.-]+/(?:issues|pull)/\d+)",
     re.IGNORECASE,
 )
 
@@ -2069,7 +2070,9 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False):
     prs = [p for p in prs if p.get("headRefName") == st["branch"] and p.get("baseRefName") == default
            and p.get("isCrossRepository") is False]
     if len(prs) != 1:
-        raise Stop(f"expected exactly one open PR from {st['branch']} (this repo) into {default}, found {len(prs)}")
+        asked = st.get("pr_check") if isinstance(st.get("pr_check"), dict) else {}   # #484: why the run opened none
+        why = f" — the run did not open it: pr-check asked first: {asked.get('reason')}" if not prs and asked.get("status") == "ask" else ""
+        raise Stop(f"expected exactly one open PR from {st['branch']} (this repo) into {default}, found {len(prs)}{why}")
     pr = prs[0]
     sha = pr.get("headRefOid") or ""
     local = git(cwd, "rev-parse", "HEAD")
@@ -2981,11 +2984,27 @@ def pr_check(cwd, default, title, body):
     return None
 
 
+def note_pr_check(a, answer):
+    """Leave pr-check's answer in the run state of the issue (--issue), for the reason `run` gives when it finds no pull
+    request (#484). The check itself does not depend on it: a record that cannot be written is only said."""
+    if "--issue" not in a:
+        return
+    cwd, n = os.path.realpath(a["--cwd"]), a["--issue"]
+    try:
+        with rest_write(cwd, n, a.get("--rest-token")), state_lock(cwd, n):
+            st = the_record(cwd, int(n))
+            if st:
+                write_state(cwd, n, dict(st, pr_check=answer))
+    except (Stop, OSError) as exc:
+        print(f"close-stage: pr-check: its answer is not in the run state ({exc})", file=sys.stderr)
+
+
 def cmd_pr_check(argv):
-    a = parse(argv, {"--cwd": "value", "--default": "value", "--title-file": "value", "--body-file": "value"})
-    if a is None or not (a.get("--cwd") and os.path.isdir(a["--cwd"])) or not BRANCH_RE.match(a.get("--default", "")) \
+    a = parse(argv, {"--cwd": "value", "--default": "value", "--title-file": "value", "--body-file": "value",
+                     "--issue": "value", "--rest-token": "value"})
+    if a is None or not re.match(r"^[0-9]+$", a.get("--issue", "0")) or not (a.get("--cwd") and os.path.isdir(a["--cwd"])) or not BRANCH_RE.match(a.get("--default", "")) \
             or not all(a.get(k) and os.path.isfile(a[k]) for k in ("--title-file", "--body-file")):
-        return usage("pr-check needs --cwd --default (a branch name) --title-file --body-file (existing files)")
+        return usage("pr-check needs --cwd --default (a branch name) --title-file --body-file (existing files), optionally --issue <digits>")
     try:
         with open(a["--title-file"], encoding="utf-8") as fh:
             title = fh.read()
@@ -2994,6 +3013,7 @@ def cmd_pr_check(argv):
         reason = pr_check(a["--cwd"], a["--default"], title, body)
     except Exception as exc:  # fail closed: a surprise means ask, never open
         reason = f"internal error: {exc.__class__.__name__}: {exc}"
+    note_pr_check(a, {"status": "ask", "reason": reason} if reason else {"status": "open"})
     if reason:
         print(json.dumps({"status": "ask", "reason": reason}, ensure_ascii=False))
         return 3

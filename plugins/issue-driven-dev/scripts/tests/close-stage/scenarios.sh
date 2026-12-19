@@ -289,7 +289,8 @@ pr_scenario queue; echo '{"data":{"repository":{"mergeQueue":{"id":"MQ"}}}}' > "
 stop_case "a merge queue on the default branch" "merge queue"
 pr_scenario closing; echo '[{"url": "https://example.test/issues/7"}]' > "$S/gh/refs.json"; run_stage
 stop_case "the PR body would close the issue" "guardrail 3"
-for body in "after merge run /idd-close #7" "fixes o/r#5" "Resolves: https://github.com/o/r/issues/5"; do
+# spec-example: idd-pr-hitl-modes / forms of a close keyword
+for body in "after merge run /idd-close #7" "fixes o/r#5" "Resolves: https://github.com/o/r/issues/5" "**fixes** #5" "__Closes__: #5" "fixes https://www.github.com/o/r/issues/5" "*resolved* **#5**"; do
   pr_scenario "trap-$RANDOM"; echo "$RANDOM" >> "$C/f.txt"; git -C "$C" commit -q -am "x (#7)" -m "$body"; SHA=$(git -C "$C" rev-parse HEAD)
   pr_fixture "$SHA"; rm "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; run_stage
   stop_case "commit body: $body" "guardrail 3"
@@ -369,6 +370,13 @@ import json, sys
 p = json.load(open(sys.argv[1])); p.append(dict(p[0], number=10)); json.dump(p, open(sys.argv[1], "w"))
 EOF
 run_stage; stop_case "two open PRs from the branch" "exactly one open PR"
+# spec-example: idd-pr-hitl-modes / no pull request, and why
+pr_scenario nopr; echo '[]' > "$S/gh/prs.json"; run_stage; stop_case "no pull request" "found 0"
+ask_pr() { printf 'feat: thing (#7)' > "$S/title"; printf '%s' "$1" > "$S/body"; python3 "$CS" pr-check --cwd "$C" --issue $N --default main --title-file "$S/title" --body-file "$S/body" > /dev/null; RC=$?; }
+pr_scenario nopr-asked; echo '[]' > "$S/gh/prs.json"; ask_pr 'thanks @someone'; assert_exit "pr-check asks" 3 "$RC"; run_stage   # #484
+stop_case "no pull request, because pr-check asked first" "pr-check asked first: the title or the body mentions an account"
+pr_scenario nopr-asked-then-open; echo '[]' > "$S/gh/prs.json"; ask_pr 'thanks @someone'; ask_pr 'Refs #7'; assert_exit "pr-check opens" 0 "$RC"; run_stage
+assert_eq "a later pr-check that said open takes the reason away" "expected exactly one open PR from idd/7-x (this repo) into main, found 0" "$(printf '%s' "$OUT" | field reason)"
 pr_scenario forkpr; python3 - "$S/gh/prs.json" <<'EOF'
 import json, sys
 p = json.load(open(sys.argv[1])); p[0]["isCrossRepository"] = True; json.dump(p, open(sys.argv[1], "w"))

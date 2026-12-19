@@ -2168,7 +2168,8 @@ EOF
   # （會不會通知到人、會不會在合併時關掉 issue）。隱私自審是模型的事，在這之前做完。
   PRC_DIR=$(mktemp -d) || abort "mktemp failed — not opening the PR"
   printf '%s' "$PR_TITLE" > "$PRC_DIR/title"; printf '%s' "$PR_BODY" > "$PRC_DIR/body"
-  PRC=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" pr-check --cwd "$CWD" --default "$DEFAULT_BRANCH" \
+  PRC=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" pr-check --cwd "$CWD" --issue "$N" --default "$DEFAULT_BRANCH" \
+      ${REST_ROOT:+--rest-token} ${REST_ROOT:+"${TOKEN:-lost}"} \
       --title-file "$PRC_DIR/title" --body-file "$PRC_DIR/body"); PRC_RC=$?
   rm -f "$PRC_DIR/title" "$PRC_DIR/body"; rmdir "$PRC_DIR"
   # A resumed run (Step 0.5.1 → resume) already has this branch's PR open: reuse it and refresh

@@ -473,6 +473,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Two more forms of a close keyword are found (#484).** Emphasis marks around the keyword (`**fixes** #5`) and a
+  `www.github.com` address got past the scan of commits, titles and bodies. And when a run opened no pull request
+  because `pr-check` asked first, the close stage now gives that reason instead of only "found 0". Change
+  `idd-484-trap-forms`.
 - **A direct-commit run no longer pushes past the rules of the default branch (#464).** GitHub lets an admin's push
   through a ruleset or a branch protection that asks for a pull request or passing checks, and tells nobody. The
   close stage reads both before the push and stops at verified when a direct push would go past one, or when they
