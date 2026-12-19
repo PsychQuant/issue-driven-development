@@ -424,13 +424,17 @@ printf '%s\n' 'printf "TYPE=%s\nNAME=%s\n" "$DISTRIBUTION_TYPE" "$PLUGIN_NAME"' 
 mkdir -p "$W/stub"
 cat > "$W/stub/gh" <<'STUB'
 #!/bin/sh
-# the closing comment: read → "BODY"; PATCH → the JSON payload is kept
+# the closing comment: read → "BODY"; PATCH (sent by gh-egress.sh, the payload on stdin) → the JSON payload is kept
 case " $* " in
   *" PATCH "*)
     while [ "$#" -gt 0 ]; do
-      if [ "$1" = --input ]; then cp "$2" "$GH_PATCHED"; fi
+      if [ "$1" = --input ]; then
+        if [ "$2" = - ]; then cat > "$GH_PATCHED"; else cp "$2" "$GH_PATCHED"; fi
+      fi
       shift
-    done ;;
+    done
+    printf 'https://github.com/acme/tool/issues/42#issuecomment-77\n' ;;
+  *" --jq "*) printf 'https://github.com/acme/tool/issues/42#issuecomment-77\n' ;;   # the wrapper asks where the comment is
   *) printf 'BODY' ;;
 esac
 STUB
@@ -439,12 +443,17 @@ STUB
 SHELLS=("$BASH")
 if command -v zsh >/dev/null 2>&1; then SHELLS+=("$(command -v zsh)"); fi
 
+# HOME is the fixture, so that the walk for a marketplace stops there; the Markdown parser of gh-egress.sh may be
+# installed in the user's own site directory, which python finds through HOME: those directories are linked into it
+for d in Library/Python .local; do
+  if [ -d "$HOME/$d" ]; then mkdir -p "$W/$(dirname "$d")" && ln -s "$HOME/$d" "$W/$d"; fi
+done
 step65() { # shell, repository directory, [VAR=value …] → OUT (TYPE=/NAME= lines), BODY (the patched comment, or empty)
   local shell="$1" dir="$2" norc=""; shift 2
   # zsh -f: the user's startup files are not read (one of them can put the real gh in front of the stand-in)
   case "$shell" in */zsh) norc=-f ;; esac
   rm -f "$W/patched.json"
-  OUT=$(cd "$dir" && env HOME="$W" PATH="$W/stub:$PATH" CLAUDE_PLUGIN_ROOT="$PLUGIN" GITHUB_REPO=acme/tool \
+  OUT=$(cd "$dir" && env HOME="$W" PATH="$W/stub:$PATH" CLAUDE_PLUGIN_ROOT="$PLUGIN" GITHUB_REPO=acme/tool SCRUB_LEVEL=warn \
         CLOSING_COMMENT_ID=77 NUMBER=42 GH_PATCHED="$W/patched.json" "$@" "$shell" $norc "$W/block.sh" 2>"$W/block.err")
   BODY=""
   if [ -f "$W/patched.json" ]; then
@@ -464,7 +473,9 @@ mkdir -p "$W/e2e-mcp"; repo "$W/e2e-mcp/tool" "https://github.com/acme/tool.git"
 manifest "$W/e2e-mcp" '[{"name":"tool","source":{"source":"github","repo":"acme/tool"}}]'
 mkdir -p "$W/e2e-mcp/tool/bin"
 printf '#!/bin/sh\ngh release download v1 --repo acme/tool\n' > "$W/e2e-mcp/tool/bin/tool-mcp-wrapper.sh"
-mkdir -p "$W/empty-plugin-root"
+# a plugin root without the scan; the audit still goes out through the wrapper (#483)
+mkdir -p "$W/empty-plugin-root/scripts"
+printf 'exec bash %q "$@"\n' "$PLUGIN/scripts/gh-egress.sh" > "$W/empty-plugin-root/scripts/gh-egress.sh"
 NOTE_NPM='- **Marketplace entries not judged**: pkg (source type npm names no repository to compare)'
 
 for shell in "${SHELLS[@]}"; do
