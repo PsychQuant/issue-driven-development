@@ -45,8 +45,8 @@ fi
 | `third-party` | 照沒有這份契約時的方式實作，不建立 `openspec/`；Implementation Complete 寫 `**Spec**: third-party clone` |
 | `declined` | 這個 repo 的擁有者在 IDD 設定寫了 `"spec": "none"`（#626，見 [`config-protocol.md`](config-protocol.md)）：與 `third-party` 相同，不建立規格目錄；Implementation Complete 寫 `**Spec**: declined by the repository owner`。只有 preflight 回這個 status 時才能這樣宣告 |
 | `linked-worktree` | 停下，不建立任何 artifact、不 commit。Spectra 在 linked worktree 裡會寫進主工作樹。改在主工作樹或獨立 clone 裡跑（主工作樹被別的 session 佔用時，`idd-implement` Step 0.4 會用 `scripts/idd-clone.py` 建一個，#488）。在 clone 裡，Spectra 的指令先 `cd` 到 clone 再下 |
-| `install-spectra` | 印了 `→ spectra install: ask` 時照下面的「安裝 Spectra 的指令」做；其他情況停下，把 `message` 原樣轉給使用者 |
-| `init-openspec` | 停下，把 `message` 原樣轉給使用者 |
+| `install-spectra` | 先做第 2 步的判斷（#544）：不必寫規格就宣告 `no behaviour change` 往下，不裝任何東西。要寫規格才處理：印了 `→ spectra install: ask` 時照下面的「安裝 Spectra 的指令」做；其他情況停下，把 `message` 原樣轉給使用者（`update Spectra:` 開頭的，是找到的指令印不出它的 skill 內文，要更新，#648） |
+| `init-openspec` | 先做第 2 步的判斷（#544）：不必寫規格就宣告 `no behaviour change` 往下，不建規格目錄。要寫規格就由這次 run 自己建，照下面的「建立規格目錄」，不停下來請人做（#503） |
 | `error`、exit 64、沒有輸出、不是一行 JSON、上面沒列的 status、或印了 `✗ spec preflight:`、`✗ spectra install:` | 停下，回報 |
 
 讀不到權限（`gh` 失敗、回空值或其他值）時停下，不猜：猜 `no` 會讓自己 repo 的 issue 不寫規格，猜 `yes` 會在別人的 repo 建 `openspec/`。
@@ -65,6 +65,42 @@ Spectra 的指令是 `spectra`（桌面版）或 `spxa`（npm 套件 `@kaochenlo
   印出 `✗ spectra install:` 就停下，把那一行與 npm 最後幾行輸出轉給人（Linux 的 musl 系統沒有對應的版本，會停在這裡）。npm 成功就重跑一次本步的 preflight 區塊，照上表處理；仍是 `install-spectra` 就停下，告訴人 npm 裝好了但 `spxa` 不在 PATH 上：把 `npm prefix -g` 印出的目錄底下的 `bin` 加進 PATH 再跑。不問第二次。
 - 沒有寫入權的 clone（`third-party`）不裝任何東西。安裝不建連結、不寫狀態檔，也不跑裝好的指令。
 
+### 建立規格目錄（#503）
+
+要寫規格、而 preflight 回 `init-openspec` 時，在這張 issue 的 branch 上跑（direct-commit 就在目前的 branch）：
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" init --cwd "$CWD" --issue "${NUMBER:-${N:-}}"
+```
+
+它在最上層跑 `spectra init --tools claude`，把產生的檔案放進一個獨立的 commit，跟著這張 issue 的 PR 一起審、一起合併，不另外推預設 branch。`CLAUDE.md` 與 `.gitignore` 的既有內容保留，Spectra 只加自己的段落；`.claude/settings.json` 還原成原樣（Spectra 會改 `includeGitInstructions`，規格用不到）；已經有 `.claude/skills/spectra-*` 時不帶 `--tools`，免得蓋掉。
+
+- 印 `ok`：告訴使用者這個 repo 現在有規格目錄、`committed` 列了哪些檔案；`left` 有檔案時，說明那些檔案原本就有沒 commit 的修改，所以沒放進 commit。然後重跑一次本步的 preflight 區塊，回 `ready` 才往下。
+- 印 `error`、結束碼 64 或沒有輸出：停下，把 `reason` 轉給人。
+- 擁有者不要規格目錄時，在 IDD 設定寫 `"spec": "none"`（#626），之後不會再建。
+
+### 呼叫 Spectra 的 skill（#613、#648、#513）
+
+第 3 到 5 步與 `idd-all` Phase 3b 寫的 `Skill(skill="spectra-<名稱>", …)` 有兩種跑法，呼叫之前在一次沒有先 `cd` 的 Bash 呼叫裡跑這一段決定：
+
+```bash
+HERE_TOP=$(git rev-parse --show-toplevel 2>/dev/null); RUN_TOP=$([ -n "${CWD:-}" ] && git -C "$CWD" rev-parse --show-toplevel 2>/dev/null)
+if [ -n "$RUN_TOP" ] && [ "$HERE_TOP" = "$RUN_TOP" ]; then echo "→ spectra skills: Skill tool, when the session lists them"
+else echo "→ spectra skills: instructions"; fi
+```
+
+- 印 `Skill tool`，而且 session 的 skill 清單裡有那個 skill → 用 Skill 工具呼叫。
+- 其他情況（印 `instructions`；清單裡沒有，例如 repo 只跑過 `spectra init`，或 skill 檔是這次 run 才建的）→ 讀 Spectra 指令自己印的同一份內文，當成那個 skill 照做，引數照寫的用。不停下，也不改用別的做法。名稱不帶 `spectra-` 前綴（帶了會回 `Unknown skill`）：
+
+  ```bash
+  SPECTRA=$(bash -c 'type -P spectra || type -P spxa')   # #742: the executable, as the preflight finds it (spxa: the npm package)
+  cd "$CWD" && "$SPECTRA" instructions --skill propose   # propose | apply | verify | discuss
+  ```
+
+  照做時每一個 `spectra` 指令都先 `cd "$CWD" &&` 再下，讀寫的檔案也都在 `$CWD` 底下：Spectra 沒有目錄選項，而 Skill 工具在 session 的目錄執行（`spectra-verify` 還會分出去跑），看不到另一個 clone 裡的 change。
+
+走過 `instructions` 的話，在 Implementation Complete 寫一行是哪幾個（例如「propose、apply、verify 照 `spectra instructions --skill` 的內文做，因為 run 在另一個 clone」）。
+
 下文寫 `spectra` 的子指令（`spectra archive`、`spectra unpark` 等），PATH 上沒有 `spectra`、只有 `spxa` 時一律換成 `spxa`；bash 區塊在第一次呼叫之前用 `bash -c 'type -P …'` 選執行檔（zsh 的 `type` 沒有 `-P`）（不經 alias 或函式，與 preflight 找到的相同）。
 Spectra 的 skill（`spectra-discuss`、`spectra-propose`、`spectra-apply`、`spectra-verify`）內文寫的是 `spectra`，所以只有 `spxa` 時，呼叫它們的 args 末尾附上這一行：
 
@@ -72,7 +108,7 @@ Spectra 的 skill（`spectra-discuss`、`spectra-propose`、`spectra-apply`、`s
 
 ## 2. 決定這張 issue 留下什麼
 
-先問一句：這張 issue 的改動，會不會讓 repo 裡任何 skill、script、hook、rule 的行為不同（印出或貼出的文字、結束碼、寫入或刪除的檔案、對外的呼叫、問的問題、跑的步驟）？
+Preflight 回 `init-openspec` 或 `install-spectra` 時也先做這一步（#544）。先問一句：這張 issue 的改動，會不會讓 repo 裡任何 skill、script、hook、rule 的行為不同（印出或貼出的文字、結束碼、寫入或刪除的檔案、對外的呼叫、問的問題、跑的步驟）？
 
 - 會 → 寫規格（第 3 步起）。
 - 不會 → 宣告 `**Spec**: no behaviour change`，跳到第 6 步。只有這四種，不得依性質相似類推第五種：
@@ -174,7 +210,7 @@ unpark 之後、apply 之前再跑一次 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts
 
 ## 5. Close-out（verify 之前，順序固定）
 
-1. `Skill(skill="spectra-verify", args="<change 名稱>")`。回報 critical 就修；修不了就停下回報，不封存。
+1. `Skill(skill="spectra-verify", args="<change 名稱>")`，跑法照第 1 步的「呼叫 Spectra 的 skill」。回報找不到這個 change 不算跑過：改用 `instructions` 再做一次（#513）。回報 critical 就修；修不了就停下回報，不封存。
 2. `spectra archive <change 名稱> -y`，用這一段跑（只有 `spxa` 時用 `spxa`）：
 
    ```bash

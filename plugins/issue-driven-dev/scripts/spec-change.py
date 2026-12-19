@@ -53,6 +53,19 @@ file) and exits with a fixed code. A usage error prints to stderr and exits 64.
       install-spectra also carries "install": "npm" when the npm package can be installed here, else "".
       --platform and --appdir replace the detected platform and /Applications; for tests only.
 
+      install-spectra with "install": "" is also the answer when the command found cannot print the text of the
+      skills the wrapper calls (`instructions --skill propose`, `apply`, `verify`): Spectra has to be updated (#648).
+
+  init      --cwd <dir> --issue <N>                                             (#503)
+      Make the spec directory of a repository that has none, and commit it on the current branch: `spectra init
+      --tools claude` at the top level (without --tools when .claude/skills/spectra-* are there already, which
+      Spectra would overwrite). .claude/settings.json is put back as it was, or removed when there was none. One
+      commit holds the files made, and nothing else that was staged; a file that had uncommitted changes before
+      and that Spectra also changed (CLAUDE.md, .gitignore) stays out of it and is named in `left`. With a spec
+      directory present nothing is run.
+      {"status": ok, "committed": [...], "left": [...]} or {"status": "error", "reason": "..."}
+      exit 0 (ok), 2 (error: no command, a linked worktree, Spectra failed, git ignores the directory)
+
   ic        --comments <file>
       Which comment is the issue's Implementation Complete? <file> holds the comments as the REST
       API returns them (`gh api --paginate` may print several arrays one after another). Prints the
@@ -916,6 +929,89 @@ def spectra_command(plat, appdir):
             + NOT_OPTIONAL}
 
 
+SPECTRA_SKILLS = ("propose", "apply", "verify")   # Spectra's own names, without the prefix `spectra-`
+
+
+def skills_unprintable(command):
+    """The first skill whose text `<command> instructions --skill <name>` does not print, or "" (#648)."""
+    for name in SPECTRA_SKILLS:
+        try:
+            p = subprocess.run([shutil.which(command), "instructions", "--skill", name], capture_output=True, timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            return name
+        if p.returncode != 0 or not p.stdout.strip():
+            return name
+    return ""
+
+
+def git_dirs_differ(top):
+    """Is this a git linked worktree? Spectra writes into the main working tree from one."""
+    # Plain --git-dir / --git-common-dir (relative to top when not absolute): --path-format needs git 2.31.
+    gd = os.path.join(top, one_line(git_text(top, "rev-parse", "--git-dir")))
+    cd = os.path.join(top, one_line(git_text(top, "rev-parse", "--git-common-dir")))
+    return os.path.realpath(gd) != os.path.realpath(cd)
+
+
+def dirty_paths(top):
+    """The paths git status reports (untracked files one by one; ignored files are not reported)."""
+    fields = git(top, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all").stdout.split(b"\0")
+    return {os.fsdecode(x[3:]) for x in fields if len(x) > 3}
+
+
+def bytes_of(path):
+    try:
+        with open(path, "rb") as fh:
+            return fh.read()
+    except FileNotFoundError:
+        return None
+
+
+def cmd_init(argv):
+    a = parse(argv, {"--cwd", "--issue"}, ["--cwd", "--issue"])
+    if not ISSUE_RE.match(a["--issue"]):
+        raise Usage("--issue is not an issue number (a decimal number without a leading zero)")
+    try:
+        top = repo_top(a["--cwd"])
+        if git_dirs_differ(top):
+            raise Fail("this is a git linked worktree; spectra writes into the main working tree from here")
+        if os.path.isdir(os.path.join(top, spec_dir_worktree(top))):
+            return emit({"status": "ok", "committed": [], "left": []}, 0)
+        command = spectra_command(this_platform(), "/Applications")
+        if isinstance(command, dict):
+            raise Fail(command["message"])
+        skills = os.path.join(top, ".claude", "skills")
+        have_skills = os.path.isdir(skills) and any(n.startswith("spectra-") for n in os.listdir(skills))
+        settings = os.path.join(top, ".claude", "settings.json")
+        before, dirty = bytes_of(settings), dirty_paths(top)
+        own = {p: bytes_of(os.path.join(top, p)) for p in ("CLAUDE.md", ".gitignore") if p in dirty}
+        try:
+            p = subprocess.run([shutil.which(command), "init"] + ([] if have_skills else ["--tools", "claude"]),
+                               cwd=top, capture_output=True, timeout=300)
+        except subprocess.SubprocessError as exc:
+            raise Fail(f"`{command} init` could not be run: {exc}")
+        finally:   # the settings of Claude Code are not Spectra's to change: a spec directory does not need them
+            if bytes_of(settings) != before:
+                if before is None:
+                    os.unlink(settings)
+                else:
+                    with open(settings, "wb") as fh:
+                        fh.write(before)
+        if p.returncode != 0:
+            raise Fail(f"`{command} init` failed (exit {p.returncode}): {p.stderr.decode('utf-8', 'replace').strip()[:200]}")
+        sd = spec_dir_worktree(top)
+        made = sorted(x for x in dirty_paths(top) - dirty
+                      if x in ("CLAUDE.md", ".gitignore", ".spectra.yaml") or x.startswith((sd + "/", ".claude/skills/spectra-",
+                                                                                            ".claude/commands/spectra")))
+        if not os.path.isdir(os.path.join(top, sd)) or not any(x.startswith(sd + "/") for x in made):
+            raise Fail(f"`{command} init` ran, but git sees no new file under {sd}/ (is it ignored?); nothing was committed")
+        git(top, "add", "--", *made)
+        git(top, "commit", "-q", "-m", f"chore: initialise Spectra, for the spec of this issue (#{a['--issue']})", "--", *made)
+        left = sorted(x for x, old in own.items() if bytes_of(os.path.join(top, x)) != old)
+        return emit({"status": "ok", "committed": made, "left": left}, 0)
+    except (Fail, OSError) as exc:
+        return emit({"status": "error", "reason": str(exc)}, 2)
+
+
 def specs_declined(top):
     """Does the IDD configuration above the repository say that its owner keeps no specs (`"spec": "none"`, #626)?"""
     tree = main_tree(top) or top
@@ -945,19 +1041,23 @@ def cmd_preflight(argv):
         if specs_declined(top):
             return emit({"status": "declined", "message": "the owner of this repository keeps no specs (`spec` in the "
                          f"IDD configuration): implement without a spec change and declare `**Spec**: {DECLINED}`"}, 0)
-        # Plain --git-dir / --git-common-dir (relative to top when not absolute): --path-format needs git 2.31.
-        gd = os.path.join(top, one_line(git_text(top, "rev-parse", "--git-dir")))
-        cd = os.path.join(top, one_line(git_text(top, "rev-parse", "--git-common-dir")))
-        if os.path.realpath(gd) != os.path.realpath(cd):
+        if git_dirs_differ(top):
             return emit({"status": "linked-worktree", "message": "this is a git linked worktree; spectra writes into "
                          "the main working tree from here. Run in the main tree or a standalone clone"}, 1)
         command = spectra_command(a.get("--platform") or this_platform(), a.get("--appdir") or "/Applications")
         if isinstance(command, dict):
             return emit(dict(command, status="install-spectra"), 1)
+        skill = skills_unprintable(command)
+        if skill:
+            return emit({"status": "install-spectra", "install": "", "message": f"update Spectra: `{command} instructions "
+                         f"--skill {skill}` prints no text, and the wrapper follows that text when the session does not "
+                         f"list Spectra's skills. Update it (the desktop app, or `{NPM_INSTALL}`) and run the wrapper "
+                         "again" + NOT_OPTIONAL}, 1)
         sd = spec_dir_worktree(top)
         if not os.path.isdir(os.path.join(top, sd)):
-            return emit({"status": "init-openspec", "message": f"this repository has no {sd}/ directory: "
-                         f"run `{command} init` at its top level, commit it, and run the wrapper again"}, 1)
+            return emit({"status": "init-openspec", "message": f"this repository has no {sd}/ directory. "
+                         "An issue that changes behaviour needs one: the wrapper makes it and commits it with "
+                         f"`spec-change.py init` (`{command} init` at its top level)"}, 1)
         return emit({"status": "ready", "message": ""}, 0)
     except Fail as exc:
         return emit({"status": "error", "message": str(exc)}, 2)
@@ -1570,10 +1670,11 @@ def cmd_scrub_authors(argv):
 def main(argv):
     handlers = {"declared": cmd_declared, "archived": cmd_archived, "links": cmd_links, "preflight": cmd_preflight,
                 "ic": cmd_ic, "plan": cmd_plan, "archive-ref": cmd_archive_ref, "link-base": cmd_link_base,
-                "scrub-authors": cmd_scrub_authors, "open-change": cmd_open_change, "tasks": cmd_tasks}
+                "scrub-authors": cmd_scrub_authors, "open-change": cmd_open_change, "tasks": cmd_tasks,
+                "init": cmd_init}
     if not argv or argv[0] not in handlers:
         print("spec-change: subcommand required: declared | archived | links | preflight | ic | plan | archive-ref | "
-              "link-base | scrub-authors | open-change | tasks", file=sys.stderr)
+              "link-base | scrub-authors | open-change | tasks | init", file=sys.stderr)
         return 64
     try:
         return handlers[argv[0]](argv[1:])

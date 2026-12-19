@@ -76,7 +76,7 @@ allowed-tools:
 
 ```
 TaskCreate(name="resolve_pr_path", description="Phase 0.5: --pr/--no-pr flag → fork detection → pr_policy config → ask. 若 PR path: 建 feature branch")
-TaskCreate(name="spec_preflight", description="Step 0.6 (#480): scripts/spec-change.py preflight，決定這張 issue 寫規格、宣告 no behaviour change、或是 third-party clone；linked worktree / 沒有 Spectra 時停下（references/spec-wrapper.md 第 1、2 步）")
+TaskCreate(name="spec_preflight", description="Step 0.6 (#480): scripts/spec-change.py preflight，決定這張 issue 寫規格、宣告 no behaviour change、或是 third-party clone／擁有者不留規格；沒有規格目錄就建，linked worktree、要寫規格卻沒有 Spectra 時停下（references/spec-wrapper.md 第 1、2 步）")
 TaskCreate(name="read_issue_and_diagnosis", description="gh issue view + 確認最新 diagnosis comment 的 Strategy")
 TaskCreate(name="check_attachments", description="確認 .claude/.idd/attachments/issue-NNN/ 存在且 _manifest.json 涵蓋當下 issue attachment list;偵測新增 attachment 補 fetch。manifest 缺漏 → 警告並引導使用者重跑 idd-diagnose,不 auto-repair。依 rules/process-attachments.md。")
 TaskCreate(name="draft_implementation_plan", description="依 Strategy 起草 Implementation Plan 並 comment 到 issue")
@@ -354,8 +354,8 @@ No branch operations. Whatever branch the user is on, commits land there.
 
 每一張實作的 issue 都要留下規格改動，或一個宣告過的豁免。照 [`references/spec-wrapper.md`](../../references/spec-wrapper.md) 第 1、2 步做，**在建立任何 artifact 或 commit 之前**：
 
-1. 跑 `spec-change.py" preflight`（指令在契約第 1 步）。`install-spectra` 而且印了 `→ spectra install: ask` → 照契約第 1 步的安裝問一次，裝好、重跑 preflight 回 `ready` 才往下。`linked-worktree`、其他的 `install-spectra`、`init-openspec`、`error`、印了 `✗ spec preflight:` 或 `✗ spectra install:` → 停下，把 `message` 轉給使用者，不往下走。`third-party`、`declined` → 照本 skill 原本的流程做，Implementation Complete 寫 `**Spec**: third-party clone` 或 `**Spec**: declined by the repository owner`。
-2. `ready` → 決定這張 issue 留下什麼（契約第 2 步）：會改變行為就寫規格（change 名稱 `idd-<N>-<slug>`）；不會，而且屬於契約列的四種之一，就宣告 `**Spec**: no behaviour change`。
+1. 跑 `spec-change.py" preflight`（指令在契約第 1 步）。`init-openspec`、`install-spectra` → 先決定這張 issue 留下什麼（下一項，#544）：不必寫規格就宣告豁免、往下走；要寫規格時，`init-openspec` 照契約第 1 步的「建立規格目錄」由本 skill 建好（#503），`install-spectra` 而且印了 `→ spectra install: ask` 照契約第 1 步的安裝問一次，之後重跑 preflight 回 `ready` 才往下，其他的 `install-spectra` 停下。`linked-worktree`、`error`、印了 `✗ spec preflight:` 或 `✗ spectra install:` → 停下，把 `message` 轉給使用者，不往下走。`third-party`、`declined` → 照本 skill 原本的流程做，Implementation Complete 寫 `**Spec**: third-party clone` 或 `**Spec**: declined by the repository owner`。
+2. 決定這張 issue 留下什麼（契約第 2 步）：會改變行為就寫規格（change 名稱 `idd-<N>-<slug>`）；不會，而且屬於契約列的四種之一，就宣告 `**Spec**: no behaviour change`。
 3. 把決定寫進 Step 2 的 Implementation Plan 留言（一行 `**Spec plan**: change <名稱>`、`**Spec plan**: no behaviour change (<a|b|c|d>)`、`**Spec plan**: third-party clone` 或 `**Spec plan**: declined by the repository owner`），之後的步驟從那一行讀，不靠 shell 變數。
 
 **在 Step 2 貼任何留言或 propose 之前**，跑契約第 3 步開頭那段（`spec-change.py" plan`）：這張 issue 有開著的 `idd-<N>-` change 時，只有最新的 Implementation Plan 寫著 `**Spec plan**: change <同名>` 才沿用它（不再 propose）；`proposed`、沒有 plan 點名它、或最新的 plan 點名別的 change → 停下，告訴人要繼續就重跑 `/idd-plan`（它把 Implementation Plan 再呈現給人核准，核准後 plan 行寫上這個 change）；清單讀不到 → 停下，先修好再跑。在這裡停下時（#500）：Step 0.5 剛建、還沒有 commit 的 branch，切回原 branch 後 `git -C "$CWD" branch -d` 刪掉（有 commit 就留著、回報名稱）；Step 0.4 的 lock 用 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/idd-tree-lock.sh" release --repo "$CWD" --id <acquire 時的 id>` 釋放。順序不能反過來：Step 2 自己貼的 plan 會成為「最新的 plan」，蓋掉還沒核准的那一則。

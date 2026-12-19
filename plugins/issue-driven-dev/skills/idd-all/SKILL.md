@@ -1387,7 +1387,7 @@ idd-all 走 SDD path 時,**必須**串完三步:`spectra-discuss` → `spectra-p
 >
 > idd-all 不修改 spectra 任何檔案 — 全程用 args 傳指示(或不傳)override sub-skill 的 attended 預設。
 >
-> PATH 上只有 `spxa`、沒有 `spectra` 時，每次呼叫 `spectra-discuss`、`spectra-propose`、`spectra-apply`、`spectra-verify` 的 args 末尾都附上 [`references/spec-wrapper.md`](../../references/spec-wrapper.md) 第 1 步給的那一行（Spectra 的 skill 內文寫的是 `spectra`，#742）。
+> PATH 上只有 `spxa`、沒有 `spectra` 時，每次呼叫 `spectra-discuss`、`spectra-propose`、`spectra-apply`、`spectra-verify` 的 args 末尾都附上 [`references/spec-wrapper.md`](../../references/spec-wrapper.md) 第 1 步給的那一行（Spectra 的 skill 內文寫的是 `spectra`，#742）。session 沒有那個 skill、或這次 run 帶 `--cwd` 時，照契約第 1 步的「呼叫 Spectra 的 skill」做，不停下（#613、#513）。
 
 #### Step 3b.0: Spec preflight（#480）
 
@@ -1429,7 +1429,8 @@ fi
 | `ready` | 往下走 Step 3b.0.5 |
 | `third-party`、`declined` | 不走 Phase 3b，不建立規格目錄；改走 Phase 3 的 Simple 路徑（`idd-implement`），它會自己跑 preflight 並宣告 `**Spec**: third-party clone` 或 `**Spec**: declined by the repository owner` |
 | `install-spectra` 而且印了 `→ spectra install: ask`（attended） | 照契約第 1 步的安裝（「安裝 Spectra 的指令」）問一次；裝好、重跑 preflight 回 `ready` 才往下，其他結果照這張表 |
-| `linked-worktree`、其他的 `install-spectra`（含 `→ spectra install: not in an unattended run`）、`init-openspec`、`error`、exit 64、沒有輸出、不是一行 JSON、上面沒列的 status、或印了 `✗ spec preflight:`、`✗ spectra install:` | 停下，`Stopped:` 寫 preflight 的 `message`（沒有就寫印出的內容） |
+| `init-openspec` | 這個 tier 一定寫規格：照契約第 1 步的「建立規格目錄」由本 run 建好、重跑 preflight 回 `ready` 就往下，不停下（#503）；建不起來才停下 |
+| `linked-worktree`、其他的 `install-spectra`（含 `→ spectra install: not in an unattended run`）、`error`、exit 64、沒有輸出、不是一行 JSON、上面沒列的 status、或印了 `✗ spec preflight:`、`✗ spectra install:` | 停下，`Stopped:` 寫 preflight 的 `message`（沒有就寫印出的內容） |
 
 #### Step 3b.0.5: Spectra presence hard gate（#211/#210）
 
