@@ -395,6 +395,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The carve-out branch of `idd-issue` Stage 4.5 writes through no symlink (#825).** Its own `touch` and its fixed
+  scratch name `.gitignore.tmp` were outside the checks #447 added to the helper: a dangling `.gitignore` link
+  could create a git hook, and a tracked `.gitignore.tmp` link could overwrite one. The branch refuses a symlinked
+  `.gitignore` first and uses `mktemp`; its suite now runs the branch as written in the skill.
 - **A `## Diagnosis` heading inside a code block no longer counts as a Diagnosis (#819).** A comment that showed how
   a Diagnosis is written replaced the real one for every reader: the gate, the type reads of `idd-all` and
   `idd-close`, and `check-diagnosis-readiness.sh`, where it was a documented limitation (#65).

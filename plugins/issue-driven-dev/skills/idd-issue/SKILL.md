@@ -2144,6 +2144,20 @@ case "$JSONL_GITIGNORE_DECISION" in
     # we'll never reach here with a nested source.
     GITIGNORE_FILE=".gitignore"
 
+    # A symlinked .gitignore is refused before anything of this branch writes (#825): `touch` would create what a
+    # dangling link names, `.git/hooks/<name>` for one. The helper refuses it too (#447), but runs later.
+    if [ -L "$GITIGNORE_FILE" ]; then
+      echo "⚠ .gitignore is a symlink, so the carve-out is not written. Falling back to skip-commit: run log written locally but NOT committed." >&2
+      JSONL_GITIGNORE_DECISION="skip-commit"
+    else
+    # rewrite_gitignore <command…>: .gitignore becomes the command's output. The scratch file is outside the work tree:
+    # a fixed `.gitignore.tmp` could be a tracked symlink, and `>` would write through it (#825).
+    rewrite_gitignore() {
+      local tmp; tmp=$(mktemp "${TMPDIR:-/tmp}/idd-gitignore-XXXXXX") || return 1
+      "$@" "$GITIGNORE_FILE" > "$tmp" && cat "$tmp" > "$GITIGNORE_FILE" || { rm -f "$tmp"; return 1; }
+      rm -f "$tmp"
+    }
+
     # Refactored onto the shared git-ignore-block.sh helper (#192 task 2).
     # Behavior-equivalent to the prior inline implementation: the helper's
     # re-include direction expands `.claude/.idd/issue-runs` into the SAME 5-line
@@ -2161,7 +2175,7 @@ case "$JSONL_GITIGNORE_DECISION" in
     #     unrelated comments (round-6 P1.1 user-content-preservation preserved).
     OLD_MARKER="# IDD multi-finding run log carve-out (idd-issue Stage 4.5, #55)"
     if grep -qxF "$OLD_MARKER" "$GITIGNORE_FILE" 2>/dev/null; then
-      awk -v marker="$OLD_MARKER" '
+      rewrite_gitignore awk -v marker="$OLD_MARKER" '
         function is_block_pattern(line) {
           return (line == "!.claude" \
                || line == ".claude/*" \
@@ -2181,8 +2195,7 @@ case "$JSONL_GITIGNORE_DECISION" in
           skip = 0
         }
         { print }
-      ' "$GITIGNORE_FILE" > "$GITIGNORE_FILE.tmp"
-      mv "$GITIGNORE_FILE.tmp" "$GITIGNORE_FILE"
+      '
     fi
 
     # (2) Write the carve-out via the shared helper (idempotent BEGIN/END-sentinel
@@ -2203,14 +2216,14 @@ case "$JSONL_GITIGNORE_DECISION" in
       # (3) Helper succeeded → remove any bare `.claude/` / `.claude` line
       #     (redundant with the `!.claude` re-include). Only after success, so a
       #     helper abort never leaves `.gitignore` half-edited.
-      sed -E '/^\.claude\/?$/d' "$GITIGNORE_FILE" > "$GITIGNORE_FILE.tmp"
-      mv "$GITIGNORE_FILE.tmp" "$GITIGNORE_FILE"
+      rewrite_gitignore sed -E '/^\.claude\/?$/d'
       # .gitignore change is committed together with the jsonl materialization below
     else
       echo "⚠ git-ignore-block helper could not write the carve-out (its message above says why: a corrupted block, a symlinked .gitignore, or a failed write)." >&2
       echo "  Falling back to skip-commit: run log written locally but NOT committed." >&2
       echo "  .gitignore left untouched by step 3; inspect it, then re-run to retry." >&2
       JSONL_GITIGNORE_DECISION="skip-commit"   # downstream materialize honors this → no git add
+    fi
     fi
     ;;
   "skip-commit")

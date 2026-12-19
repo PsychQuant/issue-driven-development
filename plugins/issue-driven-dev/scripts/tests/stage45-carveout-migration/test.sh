@@ -2,7 +2,7 @@
 # test.sh — Stage 4.5 #55 carve-out refactor onto git-ignore-block.sh (#192 task 2).
 #
 # #55's add-exception case was refactored to call the shared helper. This test
-# mirrors the refactored flow (migration awk + bare-.claude sed + helper call)
+# runs that branch of the skill (migration awk + bare-.claude sed + helper call)
 # against throwaway repos and asserts:
 #   - behavior-equivalence: issue-runs becomes trackable, sibling .claude/ stays ignored
 #   - one-time migration: a pre-#192 OLD-format #55 block is stripped (no duplicate)
@@ -14,7 +14,6 @@
 set -u
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-HELPER="$HERE/../../git-ignore-block.sh"
 . "$HERE/../../lib/assert-helpers.sh"
 . "$HERE/../../lib/git-fixture-helpers.sh"
 git_fixture_setup
@@ -34,35 +33,19 @@ trap 'cleanup; git_fixture_cleanup' EXIT
 NEW_SENTINEL="# >>> IDD jsonl run-log carve-out (#55) >>>"
 OLD_MARKER="# IDD multi-finding run log carve-out (idd-issue Stage 4.5, #55)"
 
-# Mirror the refactored Stage 4.5 add-exception flow (idd-issue SKILL.md).
-apply_stage45_carveout() {
-  local GITIGNORE_FILE="$1"
-  # (1) migration: strip any OLD single-marker #55 block
-  if grep -qxF "$OLD_MARKER" "$GITIGNORE_FILE" 2>/dev/null; then
-    awk -v marker="$OLD_MARKER" '
-      function is_block_pattern(line) {
-        return (line == "!.claude" || line == ".claude/*" \
-             || line == "!.claude/.idd" || line == ".claude/.idd/*" \
-             || line == "!.claude/.idd/issue-runs")
-      }
-      $0 == marker { skip = 1; state = 1; next }
-      skip && state == 1 { if ($0 ~ /^#/) next; if (is_block_pattern($0)) { state = 2; next } skip = 0 }
-      skip && state == 2 { if ($0 == "!.claude/.idd/issue-runs") { skip = 0; next } if (is_block_pattern($0)) next; skip = 0 }
-      { print }
-    ' "$GITIGNORE_FILE" > "$GITIGNORE_FILE.tmp"
-    mv "$GITIGNORE_FILE.tmp" "$GITIGNORE_FILE"
-  fi
-  # (2) helper writes the carve-out — BEFORE the destructive sed (mirrors skill).
-  #     Returns the helper's exit code so callers can assert the failure path.
-  touch "$GITIGNORE_FILE"
-  if bash "$HELPER" --target "$GITIGNORE_FILE" \
-       --marker "IDD jsonl run-log carve-out (#55)" --direction re-include ".claude/.idd/issue-runs"; then
-    # (3) on success, remove bare .claude/
-    sed -E '/^\.claude\/?$/d' "$GITIGNORE_FILE" > "$GITIGNORE_FILE.tmp"
-    mv "$GITIGNORE_FILE.tmp" "$GITIGNORE_FILE"
-    return 0
-  fi
-  return 1   # helper failed → skill falls back to skip-commit, sed skipped
+# The add-exception branch, cut out of the skill and run as written (#825; it used to be a copy of it).
+SKILL="$HERE/../../../skills/idd-issue/SKILL.md"
+W45="$(git_fixture_mktemp)" || exit 1; TMPDIRS+=("$W45")
+awk '/^    GITIGNORE_FILE="\.gitignore"$/ { on = 1 } on && /^    ;;$/ { exit } on { print }' "$SKILL" > "$W45/branch.sh"
+require "the add-exception branch was found" grep -q 'git-ignore-block.sh' "$W45/branch.sh"
+printf '%s\n' 'JSONL_GITIGNORE_DECISION=add-exception' > "$W45/run.sh"
+cat "$W45/branch.sh" >> "$W45/run.sh"
+printf '%s\n' '[ "$JSONL_GITIGNORE_DECISION" = add-exception ]' >> "$W45/run.sh"
+PLUGIN_ROOT_45="$(cd "$HERE/../../.." && pwd)"
+RUN_SHELL=bash
+apply_stage45_carveout() { # path of the .gitignore → 0, or 1 when the branch fell back to skip-commit
+  local f=""; [ "$RUN_SHELL" = zsh ] && f=-f
+  ( cd "$(dirname "$1")" && CLAUDE_PLUGIN_ROOT="$PLUGIN_ROOT_45" "$RUN_SHELL" $f "$W45/run.sh" )
 }
 
 # --- Test 1: fresh .gitignore with .claude/ → carve-out makes run-log trackable
@@ -136,8 +119,8 @@ assert_grep "helper-fail: user top line preserved" "# top" "$(cat "$G")"
 
 # --- Test 6: a .gitignore that is a symlink to a hook → helper refuses (#447) --
 # spec-example: git-ignore-block-writer-helper / the Stage 4.5 carve-out call on a .gitignore linked to a hook
-# The flow's own `touch` only updates the hook's mtime; the helper then refuses,
-# the skill falls back to skip-commit, and the hook's content is unchanged.
+# The branch refuses the link before it writes anything (#825) and falls back to
+# skip-commit; the hook's content is unchanged.
 R="$(mk)" || exit 1
 printf '#!/bin/sh\nexit 0\n' > "$R/.git/hooks/pre-commit"
 HOOK_BEFORE="$(cksum < "$R/.git/hooks/pre-commit")"
@@ -145,5 +128,33 @@ ln -s .git/hooks/pre-commit "$R/.gitignore"
 apply_stage45_carveout "$R/.gitignore" 2>/dev/null; RC=$?
 assert_exit "symlink: apply returns non-zero (skill → skip-commit)" 1 "$RC"
 assert_eq "symlink: the hook behind .gitignore is unchanged" "$HOOK_BEFORE" "$(cksum < "$R/.git/hooks/pre-commit")"
+
+# --- Test 7: what the branch itself writes does not follow a symlink (#825) ----
+# spec-example: git-ignore-block-writer-helper / the writes of the Stage 4.5 branch itself
+SHELLS="bash"; command -v zsh >/dev/null 2>&1 && SHELLS="bash zsh"
+mode_of() { ls -l "$1" | cut -c1-10; }
+for RUN_SHELL in $SHELLS; do
+  R="$(mk)" || exit 1
+  ln -s .git/hooks/post-checkout "$R/.gitignore"
+  apply_stage45_carveout "$R/.gitignore" 2>"$W45/err"; RC=$?
+  assert_exit "$RUN_SHELL: a dangling .gitignore symlink → skip-commit" 1 "$RC"
+  refute "$RUN_SHELL: ...and what it names is not created" test -e "$R/.git/hooks/post-checkout"
+  require "$RUN_SHELL: ...and the link is still there" test -L "$R/.gitignore"
+  assert_output_grep "$RUN_SHELL: ...and the message says why" ".gitignore is a symlink" "$W45/err"
+
+  for shape in bare old; do   # the sed after the helper, and the migration before it
+    R="$(mk)" || exit 1
+    printf '#!/bin/sh\nexit 0\n' > "$R/.git/hooks/pre-commit"; HOOK_BEFORE="$(cksum < "$R/.git/hooks/pre-commit")"
+    ln -s .git/hooks/pre-commit "$R/.gitignore.tmp"
+    { printf '# top\n.claude/\n'; [ "$shape" = bare ] || printf '%s\n# why\n!.claude\n.claude/*\n!.claude/.idd\n.claude/.idd/*\n!.claude/.idd/issue-runs\n' "$OLD_MARKER"; } > "$R/.gitignore"
+    MODE_BEFORE="$(mode_of "$R/.gitignore")"
+    apply_stage45_carveout "$R/.gitignore"; RC=$?
+    assert_exit "$RUN_SHELL, $shape: a .gitignore.tmp linked to a hook does not stop the carve-out" 0 "$RC"
+    assert_eq "$RUN_SHELL, $shape: ...the hook is unchanged" "$HOOK_BEFORE" "$(cksum < "$R/.git/hooks/pre-commit")"
+    refute "$RUN_SHELL, $shape: ...the .gitignore is a regular file" test -L "$R/.gitignore"
+    assert_eq "$RUN_SHELL, $shape: ...with the mode it had" "$MODE_BEFORE" "$(mode_of "$R/.gitignore")"
+    refute "$RUN_SHELL, $shape: ...and the run log is trackable" git -C "$R" check-ignore -q .claude/.idd/issue-runs/x.jsonl
+  done
+done
 
 print_summary "stage45-carveout-migration"
