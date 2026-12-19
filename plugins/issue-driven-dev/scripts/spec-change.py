@@ -99,6 +99,25 @@ file) and exits with a fixed code. A usage error prints to stderr and exits 64.
       {"status": stop, "reason": "..."}   exit 1: the parked list or the file could not be read, the unpark
       failed, or the file holds no task. A caller does not rewrite or post a task list then.
 
+  delta-check --cwd <dir> --change <name>                                       (#557, #617)
+      What would `spectra archive` drop from this open change, or not apply, without an error? Reads the deltas in
+      <spec dir>/changes/<name>/specs/ and runs `spectra validate <name>`. Reported: a `##` section other than
+      Purpose, Requirements and the four operations (the archive drops its text); a rename that is not written
+      `- FROM: ### Requirement: <old>` with an indented `TO: ### Requirement: <new>` on the next line, without
+      backticks; what validate says is not applied; a failed validate. It changes nothing.
+      {"status": ok|fix|error, "fix": [{"file": "...", "what": "..."}], "reason": "..."}   exit 0, 1, 2
+
+  archive-settle --cwd <dir> --change <name> --issue <N>                        (#557, #617, #664, #678)
+      After `spectra archive <name>`, before its commit: do the main specs hold what the change said? mismatch,
+      with nothing written, when a `##` section of a delta, or of the main spec at HEAD, is not in the main spec,
+      or a requirement that was added, modified, renamed or removed is not there (or still there). Otherwise:
+      a main spec that this change left without any requirement is removed (with its directory when that is
+      empty), and the trace blocks of this change keep only files changed by the commits that name the issue
+      (tracked files when no commit names it; the issue's own files when none of the listed ones is left).
+      {"status": ok, "removed": [...], "untraced": [...]}   exit 0
+      {"status": mismatch, "mismatch": ["..."]}   exit 1
+      {"status": error, "reason": "..."}   exit 2
+
   archive-ref --cwd <dir>                                                       (#547)
       Which branch do the spec checks read for this repository? The first IDD configuration walking up
       from the repository's main working tree may map its path (relative to the directory holding .claude/)
@@ -1167,6 +1186,222 @@ def cmd_plan(argv):
                 1 if form in ("invalid", "mismatch") else 0)
 
 
+# ── delta-check / archive-settle (#557, #617, #664, #678) ───────────────────
+
+H2_RE = re.compile(r"^ {0,3}##[ \t]+(.*?)[ \t]*$")
+DELTA_OP_RE = re.compile(r"^(ADDED|MODIFIED|REMOVED|RENAMED) Requirements$", re.IGNORECASE)
+RENAME_LINE_RE = re.compile(r"^\s*(?:[-*]\s+)?(FROM|TO):\s*(.*?)\s*$")
+NOT_APPLIED_RE = re.compile(r"declares \d+ \w+ operation\(s\) but \d+ applied")
+TRACE_RE = re.compile(r"<!-- @trace\n(.*?)\n-->", re.DOTALL)
+
+
+def sections(text):
+    """[(title, [lines])] for the `##` headings outside code fences, in file order."""
+    out, fence = [], None
+    for line in lines_of(text):
+        inside_before = fence is not None
+        fence, delimiter = fence_step(line, fence)
+        m = None if inside_before or delimiter else H2_RE.match(line)
+        if m:
+            out.append((m.group(1), []))
+        elif out:
+            out[-1][1].append(line)
+    return out
+
+
+def rename_name(value):
+    return re.sub(r"^###\s*Requirement:\s*", "", value.strip("` ")).strip()
+
+
+class Delta:
+    """What one delta spec says: the names under each operation, the renames, and its other `##` sections."""
+
+    def __init__(self, text):
+        self.names = {"ADDED": [], "MODIFIED": [], "REMOVED": []}
+        self.renames, self.bad_renames, self.other = [], [], []
+        for title, lines in sections(text):
+            m = DELTA_OP_RE.match(title)
+            if not m:
+                if title not in ("Purpose", "Requirements"):
+                    self.other.append(title)
+                continue
+            op = m.group(1).upper()
+            if op == "RENAMED":
+                self.read_renames(lines)
+            else:
+                self.names[op] += list(requirements("\n".join(lines)))
+
+    def read_renames(self, lines):
+        waiting = None   # (line, value) of a FROM that has no TO yet
+        for line in lines:
+            m = RENAME_LINE_RE.match(line)
+            if not m:
+                continue
+            if m.group(1) == "FROM":
+                if waiting:
+                    self.bad_renames.append((rename_name(waiting[1]), "<new name>"))
+                waiting = (line, m.group(2))
+                continue
+            old = waiting or ("", "")
+            pair = (rename_name(old[1]), rename_name(m.group(2)))
+            self.renames.append(pair)
+            if not (re.match(r"^[-*] FROM: ### Requirement: [^`]+$", old[0].rstrip())
+                    and re.match(r"^\s+TO: ### Requirement: [^`]+$", line.rstrip())):
+                self.bad_renames.append(pair)
+            waiting = None
+        if waiting:
+            self.bad_renames.append((rename_name(waiting[1]), "<new name>"))
+
+
+def deltas_in(directory):
+    """[(capability, path, Delta)] of the delta specs below a change's specs/ directory."""
+    out, specs = [], os.path.join(directory, "specs")
+    for cap in sorted(os.listdir(specs)) if os.path.isdir(specs) else []:
+        path = os.path.join(specs, cap, "spec.md")
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8") as fh:
+                out.append((cap, path, Delta(fh.read())))
+    return out
+
+
+def cmd_delta_check(argv):
+    a = parse(argv, {"--cwd", "--change"}, ["--cwd", "--change"])
+    name = a["--change"]
+    if not NAME_RE.match(name):
+        raise Usage("--change is not a change name")
+    try:
+        top = repo_top(a["--cwd"])
+        where = os.path.join(top, spec_dir_worktree(top), "changes", name)
+        if not os.path.isdir(where):
+            raise Fail(f"the change {name} is not in the working tree (unpark it first)")
+        fix = []
+        for _, path, delta in deltas_in(where):
+            shown = os.path.relpath(path, top)
+            fix += [{"file": shown, "what": f"the archive drops the section `## {t}` without saying so: put its text under "
+                     f"`## Purpose` as `### {t}`, or under the requirement it belongs to"} for t in delta.other]
+            fix += [{"file": shown, "what": "the archive does not apply this rename: write it as two lines, without "
+                     f"backticks: `- FROM: ### Requirement: {old}` and below it, indented by two spaces, "
+                     f"`TO: ### Requirement: {new}`"} for old, new in delta.bad_renames]
+        exe = shutil.which("spectra") or shutil.which("spxa")
+        if exe is None:
+            raise Fail("Spectra's command (spectra or spxa) is not on PATH")
+        try:
+            p = subprocess.run([exe, "validate", name], cwd=top, capture_output=True, timeout=120)
+        except subprocess.SubprocessError as exc:
+            raise Fail(f"`spectra validate {name}` could not be run: {exc}")
+        said = [x.strip().replace(top + os.sep, "") for x in (p.stdout + p.stderr).decode("utf-8", "replace").splitlines() if x.strip()]
+        fix += [{"file": "", "what": x + " (a requirement that the same delta renames: Spectra 3.0.0 wants its old name "
+                 "under MODIFIED, 3.1.0 the new one)"} for x in said if NOT_APPLIED_RE.search(x)]
+        if p.returncode != 0:
+            fix.append({"file": "", "what": "`spectra validate` fails: " + " ".join(said)[:400]})
+        return emit({"status": "fix" if fix else "ok", "fix": fix}, 1 if fix else 0)
+    except (Fail, OSError, UnicodeDecodeError) as exc:
+        return emit({"status": "error", "fix": [], "reason": str(exc)}, 2)
+
+
+def spec_mismatches(cap, delta, main, head):
+    """Where the main spec of a capability (None: no file) differs from what the delta said. head: its text at HEAD."""
+    titles = {t for t, _ in sections(main or "")}
+    have = requirements(main or "")
+    out = [f"{cap}: the section `## {t}` of the change is not in the main spec" for t in delta.other if t not in titles]
+    out += [f"{cap}: the section `## {t}` was in the main spec and is gone"
+            for t, _ in sections(head or "") if t not in titles and t not in delta.other]
+    new_of = dict(delta.renames)
+    for old, new in delta.renames:
+        if new not in have or (old in have and old not in delta.names["ADDED"]):
+            out.append(f"{cap}: the requirement `{old}` was not renamed to `{new}`")
+    for op in ("ADDED", "MODIFIED"):
+        out += [f"{cap}: the requirement `{n}` ({op}) is not in the main spec"
+                for n in delta.names[op] if n not in have and new_of.get(n) not in have]
+    out += [f"{cap}: the requirement `{n}` (REMOVED) is still in the main spec"
+            for n in delta.names["REMOVED"] if n in have and n not in delta.names["ADDED"]]
+    return out
+
+
+def issue_files(top, n):
+    """The files changed by the commits of HEAD's history that name issue n, or None when no commit names it."""
+    path, _ = find_config(main_tree(top) or top)
+    names = names_issue(config_of(path) if path else {}, n)
+    log = git(top, "log", "--no-show-signature", "--encoding=UTF-8", "-z", "--format=%H%n%B", "HEAD", "--")
+    ids = [rec.partition("\n")[0] for rec in log.stdout.decode("utf-8", "replace").split("\x00")
+           if names.search(rec.partition("\n")[2])]
+    if not all(HEX_ID_RE.match(i) for i in ids):
+        raise Fail("git log printed a line that is not a commit id")
+    files = set()
+    for i in ids:
+        out = git(top, "diff-tree", "--root", "--no-commit-id", "--no-renames", "--name-only", "-r", "-z", i).stdout
+        files.update(os.fsdecode(x) for x in out.split(b"\0") if x)
+    return files if ids else None
+
+
+def retrace(text, name, mine, tracked, sd):
+    """The text with this change's trace blocks naming only files of the issue, and the paths taken out."""
+    dropped = set()
+
+    def one(m):
+        lines = m.group(1).split("\n")
+        if f"source: {name}" not in lines:
+            return m.group(0)
+        paths = [l[4:] for l in lines if l.startswith("  - ")]
+        out = [p for p in paths if p not in (tracked if mine is None else mine)]
+        if not out:
+            return m.group(0)
+        dropped.update(out)
+        kept = [l for l in lines if not (l.startswith("  - ") and l[4:] in out)]
+        if len(out) == len(paths):   # nothing is left: name the files the issue did change
+            kept = [l for l in kept if l not in ("code:", "tests:")] + ["code:"] + [
+                f"  - {p}" for p in sorted(mine or ()) if not p.startswith(sd + "/")]
+        kept = [l for i, l in enumerate(kept) if l not in ("code:", "tests:") or kept[i + 1:i + 2] and kept[i + 1].startswith("  - ")]
+        return "<!-- @trace\n" + "\n".join(kept) + "\n-->"
+    return TRACE_RE.sub(one, text), dropped
+
+
+def cmd_archive_settle(argv):
+    a = parse(argv, {"--cwd", "--change", "--issue"}, ["--cwd", "--change", "--issue"])
+    name = a["--change"]
+    if not NAME_RE.match(name):
+        raise Usage("--change is not a change name")
+    if not ISSUE_RE.match(a["--issue"]):
+        raise Usage("--issue is not an issue number (a decimal number without a leading zero)")
+    try:
+        top = repo_top(a["--cwd"])
+        sd = spec_dir_worktree(top)
+        archive = os.path.join(top, sd, "changes", "archive")
+        hits = [d for d in (os.listdir(archive) if os.path.isdir(archive) else []) if re.match(ARCHIVE_DIR_RE % re.escape(name), d)]
+        if len(hits) != 1 or os.path.lexists(os.path.join(top, sd, "changes", name)):
+            raise Fail(f"{name} is not archived in this working tree ({len(hits)} archive directories)")
+        mismatch, mains = [], []
+        for cap, _, delta in deltas_in(os.path.join(archive, hits[0])):
+            rel = f"{sd}/specs/{cap}/spec.md"
+            raw = bytes_of(os.path.join(top, rel))
+            main = None if raw is None else raw.decode("utf-8")
+            at_head = git(top, "show", f"HEAD:{rel}", check=False)
+            mismatch += spec_mismatches(cap, delta, main, at_head.stdout.decode("utf-8", "replace") if at_head.returncode == 0 else "")
+            if main is not None:
+                mains.append((rel, main, delta))
+        if mismatch:
+            return emit({"status": "mismatch", "mismatch": mismatch}, 1)
+        mine = issue_files(top, a["--issue"])
+        tracked = {os.fsdecode(x) for x in git(top, "ls-files", "-z").stdout.split(b"\0") if x}
+        removed, untraced = [], set()
+        for rel, main, delta in mains:
+            full = os.path.join(top, rel)
+            if delta.names["REMOVED"] and not requirements(main):
+                os.unlink(full)
+                if not os.listdir(os.path.dirname(full)):
+                    os.rmdir(os.path.dirname(full))
+                removed.append(rel)
+                continue
+            text, dropped = retrace(main, name, mine, tracked, sd)
+            if dropped:
+                with open(full, "wb") as fh:
+                    fh.write(text.encode("utf-8"))
+                untraced |= dropped
+        return emit({"status": "ok", "removed": removed, "untraced": sorted(untraced)}, 0)
+    except (Fail, OSError, UnicodeDecodeError) as exc:
+        return emit({"status": "error", "reason": str(exc)}, 2)
+
+
 # ── archive-ref / link-base (#547) ──────────────────────────────────────────
 
 CONFIG_NAMES = (os.path.join(".claude", ".idd", "local.json"), os.path.join(".claude", "issue-driven-dev.local.json"))
@@ -1671,10 +1906,11 @@ def main(argv):
     handlers = {"declared": cmd_declared, "archived": cmd_archived, "links": cmd_links, "preflight": cmd_preflight,
                 "ic": cmd_ic, "plan": cmd_plan, "archive-ref": cmd_archive_ref, "link-base": cmd_link_base,
                 "scrub-authors": cmd_scrub_authors, "open-change": cmd_open_change, "tasks": cmd_tasks,
-                "init": cmd_init}
+                "init": cmd_init, "delta-check": cmd_delta_check, "archive-settle": cmd_archive_settle}
     if not argv or argv[0] not in handlers:
         print("spec-change: subcommand required: declared | archived | links | preflight | ic | plan | archive-ref | "
-              "link-base | scrub-authors | open-change | tasks | init", file=sys.stderr)
+              "link-base | scrub-authors | open-change | tasks | init | "
+              "delta-check | archive-settle", file=sys.stderr)
         return 64
     try:
         return handlers[argv[0]](argv[1:])

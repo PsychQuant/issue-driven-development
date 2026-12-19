@@ -163,6 +163,7 @@ Implementation Plan 留言（Plan tier 由 `idd-plan` 貼，Simple 由 `idd-impl
 - 輕量形式（Simple 與 Plan tier 都用；經 `idd-plan` 的 run 在核准之後才 propose）：不做 discuss、不寫 design，只寫短的 proposal、spec delta 與 tasks。
 - 每一條新增或改到的 requirement 二選一。寫得出檢查的：至少一個 `##### Example:`，標題在該 capability 裡唯一，每個 Example 都有一個帶標記的測試。整條都寫不出檢查的：**不寫** `##### Example:`，在 requirement 底下寫一行 `No executable check:` 加理由。
 - 兩者不能併用來省掉測試：第 5 步的 `links` 只在 requirement 底下**沒有任何** `##### Example:` 時才讀 `No executable check:` 那一行；只要有 Example，每個 Example 都要找得到標記，那一行不算數，檢查回 `missing`。這要到封存之後才會被擋下，修正得另開一輪 `idd-<N>-fix<k>`（#657）。
+- 所有 Example 共用的定義（例如 fixture）放在 `## Purpose` 底下的 `###` 子段落，或寫進用到它的 requirement。`spectra archive` 只留 Purpose 與 Requirements，delta 裡其他的 `##` 段落會消失，沒有任何訊息（#557）。
 - tasks 裡每個 Example 對應一個測試 task，測試檔要帶標記 `spec-example: <capability> / <Example title>`。
 - 要替 requirement 改名時，照 Spectra 3.0.0 會套用的寫法（#617）：delta 的 `## RENAMED Requirements` 底下，名稱**不包反引號**，`TO:` 縮排兩格、接在 `FROM:` 那一項底下：
 
@@ -171,7 +172,7 @@ Implementation Plan 留言（Plan tier 由 `idd-plan` 貼，Simple 由 `idd-impl
     TO: ### Requirement: 新名
   ```
 
-  名稱包了反引號時 `spectra validate` 照樣通過、沒有警告，`spectra archive` 卻回報 `renamed: 0`：主規格的標題沒變，也沒有錯誤訊息。同一個 delta 又用 `## MODIFIED Requirements` 改這一條時，MODIFIED 底下寫**舊名**；寫新名的話 validate 會警告宣告的 MODIFIED 比套用的多。
+  名稱包了反引號時 `spectra validate` 照樣通過、沒有警告，`spectra archive` 卻回報 `renamed: 0`：主規格的標題沒變，也沒有錯誤訊息。同一個 delta 又用 `## MODIFIED Requirements` 改這一條時，MODIFIED 底下寫**舊名**（Spectra 3.0.0）；3.1.0 反過來，要寫**新名**，寫舊名時封存會拒絕。兩版都會在 `spectra validate` 印出宣告的操作比套用的多，第 4 步的 `delta-check` 會把它列出來，照它改成另一個名稱。
 
 標記也可以在 submodule 的已追蹤檔案裡，讀的是主 repo 記錄的 commit；搜尋 submodule 需要 git 2.45 或更新版本。檢查時 submodule 要已經取出，否則找不到標記的 Example 會讓檢查回 `error`。
 標記在 submodule 時，檢查前先跑 `git submodule update --init --recursive`；這會連到該分支的 `.gitmodules`、以及它為各 submodule 記錄的 commit 裡的 `.gitmodules` 所指定的位址，並把抓到的內容取出到工作樹；只在信任該分支與它記錄的 commit 時執行。部分 clone 的 submodule 必須先備齊記錄的 commit 所需的物件，因為檢查不會抓取物件。樹裡記成 submodule、`.gitmodules` 卻沒有對應項目的路徑無法取出，必須補上對應項目，或從樹裡移除該路徑。
@@ -206,12 +207,20 @@ fi
 
 unpark 之後、apply 之前再跑一次 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" scrub-authors --cwd "$CWD"`，印法與第 3 步相同，不是 `ok` 就停下（#611）。`spectra park` 會把 change 移出工作樹，第 3 步那一次看不到它；unpark 把它連同作者 email 一起移回 `changes/`。
 
+接著檢查 delta 裡有沒有封存時會安靜消失或不套用的東西（#557、#617），這時改最便宜：
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" delta-check --cwd "$CWD" --change "$CHANGE"
+```
+
+印 `ok` 就往下。印 `fix` 時照每一項的 `what` 改那個 `file`（例如 Purpose 與 Requirements 以外的 `##` 段落搬到 `## Purpose` 底下寫成 `###`，改名改成會套用的寫法），再跑一次，直到 `ok`；這是自己寫的 delta，直接改，不停下問人。印 `error` 或沒有輸出就停下回報。
+
 然後 `Skill(skill="spectra-apply", args="<change 名稱>")`（無人值守時附上第 3 步那一段）。每個 Example 的測試先寫、先看到它失敗，再寫程式。進度記在 change 的 `tasks.md`，不另外建 TaskList。
 
 ## 5. Close-out（verify 之前，順序固定）
 
 1. `Skill(skill="spectra-verify", args="<change 名稱>")`，跑法照第 1 步的「呼叫 Spectra 的 skill」。回報找不到這個 change 不算跑過：改用 `instructions` 再做一次（#513）。回報 critical 就修；修不了就停下回報，不封存。
-2. `spectra archive <change 名稱> -y`，用這一段跑（只有 `spxa` 時用 `spxa`）：
+2. 先再跑一次第 4 步的 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" delta-check`（apply 期間 delta 可能改過），`ok` 才封存。然後 `spectra archive <change 名稱> -y`，用這一段跑（只有 `spxa` 時用 `spxa`）：
 
    ```bash
    CHANGE="<change 名稱>"
@@ -219,7 +228,17 @@ unpark 之後、apply 之前再跑一次 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts
    "$SPECTRA" archive "$CHANGE" -y
    ```
 
-3. 確認封存落在要 commit 的這個工作樹：`openspec/changes/<change 名稱>/` 不見了，`openspec/changes/archive/` 底下多了 `<日期>-<change 名稱>`。沒有就停下。確認之後跑 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" scrub-authors --cwd "$CWD"`，拿掉 `spectra archive` 寫進 `archived_by` 的 email（#611），印法與第 3 步相同；不是 `ok` 就停下，不 commit。
+3. 確認封存落在要 commit 的這個工作樹：`openspec/changes/<change 名稱>/` 不見了，`openspec/changes/archive/` 底下多了 `<日期>-<change 名稱>`。沒有就停下。然後核對主規格、收拾封存留下的東西：
+
+   ```bash
+   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" archive-settle --cwd "$CWD" --change "$CHANGE" --issue "${NUMBER:-${N:-}}"
+   ```
+
+   - `ok`：主規格有 change 說的每一個段落、新增、修改、改名與移除。它順手做了兩件事，印在 `removed` 與 `untraced`：這個 change 移除了某個 capability 的最後一條 requirement 時，刪掉那份只剩 Purpose 的主規格（#664）；追溯區塊（`<!-- @trace … -->`）的 `code:`、`tests:` 只留這張 issue 的 commit 改過的檔案（Spectra 會把工作區裡不相干、沒追蹤的檔名也寫進去，#678）。兩者都跟封存放進同一個 commit。
+   - `mismatch`：封存漏掉了 `mismatch` 列的東西。不 commit，停下，把那幾行轉給人；工作樹裡的封存與主規格保持原樣。
+   - `error`、結束碼 64 或沒有輸出：停下回報，不 commit。
+
+   確認之後跑 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" scrub-authors --cwd "$CWD"`，拿掉 `spectra archive` 寫進 `archived_by` 的 email（#611），印法與第 3 步相同；不是 `ok` 就停下，不 commit。
 4. commit：`chore: archive <change 名稱> (#N)`。
 5. 連結檢查：
 
@@ -275,7 +294,18 @@ fi
 ## Implementation Complete
 
 **Spec**: change idd-42-fix-timeout
+
+### Checklist (synced from tasks.md)
+- [x] 1.1 the test of the Example
+- [~] Strategy 的第 3 項 — skipped: 原因
 ```
+
+`### Checklist` 一定要有，而且在 `idd-verify` 之前就要貼出（#551）：`/idd-close` Step 0 靠它判斷 Diagnosis〈Strategy〉與 Implementation Plan 的 checkbox 已經被取代，沒有它就會逐項擋下結案。內容依序是：
+
+1. 每個 change 封存後的 `tasks.md` 的 checkbox 行，照原樣抄；沒有 change 的 issue 改抄 Implementation Plan 的項目與最終狀態。
+2. 〈Strategy〉裡沒有任何 task 對應的項目，各寫一行：做了寫 `- [x]`；沒做寫 `- [~]`（這次跳過）或 `- [-]`（決定不做），後面附原因。
+
+只有 `idd-all` Phase 3b（Spectra tier）不寫這一節：它的清單在 issue 正文的 `## Current Status` > `### Tasks`。
 
 四種寫法，不得自創第五種：`**Spec**: change <名稱>[, <名稱>…]`（這張 issue 所有封存了的 change，依時間順序）、`**Spec**: no behaviour change`、`**Spec**: third-party clone`、`**Spec**: declined by the repository owner`。這一行只寫宣告本身：屬於第 2 步 (a)–(d) 的哪一種、為什麼，寫在別行。這一行不放在 code block 裡。
 

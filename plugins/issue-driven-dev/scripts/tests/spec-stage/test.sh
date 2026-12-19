@@ -5,6 +5,10 @@
 #   the contract an issue that needs no spec goes on without Spectra (#544); Spectra's skills in another
 #                directory or without the skill files (#513, #613)
 #   init         the spec directory is made and committed by the run (#503)
+#   delta-check  what an archive would drop or not apply, found while the change is still open (#557, #617)
+#   archive-settle  the main specs hold what the change said (#557, #617); a capability left without a
+#                requirement is removed (#664); the trace blocks name only files of the issue (#678)
+#   the contract's Implementation Complete carries the checklist (#551)
 #
 # Fixture specs use the made-up capability `cap`, so the markers inside them never name a real Example.
 set -u
@@ -198,5 +202,99 @@ repo; echo docs/ > "$R/.gitignore"; commit; init; assert_eq "git ignores the dir
 repo; git -C "$R" worktree add -q "$W/lw" -b lw; R="$W/lw"; init; assert_eq "a linked worktree: error, Spectra is not run" "error|" "$(f .status)|$(cat "$W/in.log")"
 run env PATH="$W/in:$PATH" python3 "$SC" init --cwd "$R" --issue x; assert_exit "a bad issue number is a usage error" 64 "$RC"
 assert_grep "the contract runs it" 'spec-change.py" init --cwd "$CWD" --issue' "$(section "$REF" '### 建立規格目錄' '### 呼叫 Spectra 的 skill')"
+
+echo "spec-stage: what the archive would lose, before it runs (#557, #617)"
+# A stand-in spectra whose `validate` prints $VAL_OUT and exits $VAL_RC. The main specs an archive leaves are
+# written by hand, as Spectra 3.1.0 left them in a trial run.
+mkdir -p "$W/val"; printf '#!/bin/sh\nprintf "%%s\\n" "${VAL_OUT:-}"\nexit "${VAL_RC:-0}"\n' > "$W/val/spectra"; python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o755)' "$W/val/spectra"
+change() { # delta text → an open change idd-7-x with one capability
+  mkdir -p "$R/openspec/changes/idd-7-x/specs/cap"; printf '%b' "$1" > "$R/openspec/changes/idd-7-x/specs/cap/spec.md"
+}
+dc() { run env PATH="$W/val:$PATH" "$@" python3 "$SC" delta-check --cwd "$R" --change idd-7-x; }
+REQ_A='### Requirement: Alpha\n\nIt SHALL.\n'
+# spec-example: spec-on-every-issue / sections of a delta that an archive drops
+repo; change "## Purpose\n\nWhy.\n\n### Shared\n\nfixture\n\n## ADDED Requirements\n\n$REQ_A"; dc
+assert_eq "Purpose with a subsection, ADDED: ok" "ok|0" "$(f .status)|$RC"
+change "## Purpose\n\nWhy.\n\n## Fixture\n\ntext\n\n## ADDED Requirements\n\n$REQ_A"; dc
+assert_eq "a third section: fix" "fix|1" "$(f .status)|$RC"
+assert_grep "… it names the section" "Fixture" "$(f '.fix[0].what')"; assert_grep "… and where to put it" "### Fixture" "$(f '.fix[0].what')"
+assert_eq "… and the file" "openspec/changes/idd-7-x/specs/cap/spec.md" "$(f '.fix[0].file')"
+change "## ADDED Requirements\n\n$REQ_A\n\`\`\`\n## Not a heading\n\`\`\`\n"; dc; assert_eq "a heading inside a code fence: ok" ok "$(f .status)"
+mkdir -p "$R/openspec/specs/cap"; printf '## Purpose\n\nx\n\n## Fixture\n\nold\n\n## Requirements\n' > "$R/openspec/specs/cap/spec.md"
+change "## Fixture\n\ntext\n\n## ADDED Requirements\n\n$REQ_A"; dc; assert_eq "the main spec has a section of that name: still fix, the text of the delta is dropped" fix "$(f .status)"
+run env PATH="$W/val:$PATH" python3 "$SC" delta-check --cwd "$R" --change idd-9-none; assert_eq "no such open change: error" "error|2" "$(f .status)|$RC"
+# spec-example: spec-on-every-issue / renames that an archive does not apply
+rn() { change "## RENAMED Requirements\n\n$2"; dc; assert_eq "$1 → $3" "$3" "$(f .status)"; }
+repo; rn "no backticks, TO indented under FROM" '- FROM: ### Requirement: Old\n  TO: ### Requirement: New\n' ok
+rn "both in backticks" '- FROM: `### Requirement: Old`\n- TO: `### Requirement: New`\n' fix
+assert_grep "… it shows the form that is applied" "- FROM: ### Requirement: Old" "$(f '.fix[0].what')"
+rn "TO as an item of its own" '- FROM: ### Requirement: Old\n- TO: ### Requirement: New\n' fix
+rn "FROM without TO" '- FROM: ### Requirement: Old\n' fix
+rn "two renames, one in backticks" '- FROM: ### Requirement: Old\n  TO: ### Requirement: New\n- FROM: `### Requirement: A`\n  TO: `### Requirement: B`\n' fix
+W1='  warn: specs/cap/spec.md: Archive would refuse the delta for x: Delta for cap declares 1 MODIFIED operation(s) but 0 applied; the main spec does not hold'
+change "## MODIFIED Requirements\n\n$REQ_A"; dc VAL_OUT="$W1"
+assert_eq "validate warns that an operation is not applied: fix" fix "$(f .status)"; assert_grep "… with Spectra's line" "declares 1 MODIFIED operation(s) but 0 applied" "$(f '.fix[0].what')"
+dc VAL_OUT="  error: bad delta" VAL_RC=1; assert_eq "validate fails: fix" fix "$(f .status)"; assert_grep "… with its output" "bad delta" "$(f '.fix[0].what')"
+S4C="$(section "$REF" '## 4\. ' '## 5\. ')"; S5C="$(section "$REF" '## 5\. ' '## 6\. ')"
+assert_grep "the contract checks the delta before apply" 'spec-change.py" delta-check' "$S4C"
+assert_grep "… and before the archive" 'spec-change.py" delta-check' "$S5C"
+
+echo "spec-stage: the main specs after the archive (#557, #617)"
+# spec-example: spec-on-every-issue / what the main specs hold after the archive
+arch() { # delta main-spec-before main-spec-after ('' = the file is absent)
+  repo; mkdir -p "$R/openspec/specs/cap" "$R/openspec/changes/archive/2026-01-02-idd-7-x/specs/cap"
+  [ -z "$2" ] || printf '%b' "$2" > "$R/openspec/specs/cap/spec.md"; echo code > "$R/a.py"; commit "work (#7)"
+  printf '%b' "$1" > "$R/openspec/changes/archive/2026-01-02-idd-7-x/specs/cap/spec.md"
+  if [ -n "$3" ]; then mkdir -p "$R/openspec/specs/cap"; printf '%b' "$3" > "$R/openspec/specs/cap/spec.md"; fi
+}
+settle() { run python3 "$SC" archive-settle --cwd "$R" --change idd-7-x --issue 7; }
+P0='## Purpose\n\nWhy.\n\n## Requirements\n\n'; REQ_B='### Requirement: Beta\n\nIt SHALL.\n'
+arch "## ADDED Requirements\n\n$REQ_B" "$P0$REQ_A" "$P0$REQ_A\n$REQ_B"; settle; assert_eq "added and there: ok" "ok|0" "$(f .status)|$RC"
+arch "## Purpose\n\nWhy.\n\n## Fixture\n\nx\n\n## ADDED Requirements\n\n$REQ_A" "" "$P0$REQ_A"; settle
+assert_eq "a section of the delta is gone: mismatch" "mismatch|1" "$(f .status)|$RC"; assert_grep "… it names the section" "Fixture" "$(f '.mismatch | join(" ")')"
+arch "## ADDED Requirements\n\n$REQ_B" "## Purpose\n\nx\n\n## Notes\n\ny\n\n## Requirements\n\n$REQ_A" "$P0$REQ_A\n$REQ_B"; settle
+assert_grep "a section the main spec had is gone: mismatch" "Notes" "$(f '.mismatch | join(" ")')"
+REN='## RENAMED Requirements\n\n- FROM: `### Requirement: Alpha`\n- TO: `### Requirement: Omega`\n'
+arch "$REN" "$P0$REQ_A" "$P0$REQ_A"; settle; assert_eq "the rename was not applied: mismatch" mismatch "$(f .status)"; assert_grep "… it names the requirement" "Omega" "$(f '.mismatch | join(" ")')"
+arch "$REN" "$P0$REQ_A" "$P0"'### Requirement: Omega\n\nIt SHALL.\n'; settle; assert_eq "the rename was applied: ok" ok "$(f .status)"
+arch "## MODIFIED Requirements\n\n$REQ_B" "$P0$REQ_A" "$P0$REQ_A"; settle; assert_eq "modified, not there: mismatch" mismatch "$(f .status)"
+arch "## REMOVED Requirements\n\n$REQ_A" "$P0$REQ_A\n$REQ_B" "$P0$REQ_A\n$REQ_B"; settle; assert_eq "removed, still there: mismatch" mismatch "$(f .status)"
+repo; settle; assert_eq "the change is not in the archive: error" "error|2" "$(f .status)|$RC"
+assert_grep "the contract runs it after the archive" 'spec-change.py" archive-settle' "$S5C"
+for x in "$IMPL" "$ALL"; do assert_grep "$(basename "$(dirname "$x")") restates it in the order" "archive-settle" "$(grep -F 'scrub-authors' "$x")"; done
+
+echo "spec-stage: a capability that lost its last requirement (#664)"
+# spec-example: spec-on-every-issue / a capability without a requirement after the archive
+arch "## REMOVED Requirements\n\n$REQ_A" "$P0$REQ_A" "$P0"; settle
+assert_eq "the file is removed and named" "ok|openspec/specs/cap/spec.md" "$(f .status)|$(f '.removed | join(",")')"; assert_file_absent "… with its directory" "$R/openspec/specs/cap"
+arch "## REMOVED Requirements\n\n$REQ_A" "$P0$REQ_A" "$P0"; echo n > "$R/openspec/specs/cap/notes.txt"; settle
+assert_file_absent "another file in the directory: the spec is removed" "$R/openspec/specs/cap/spec.md"; assert_file_exists "… and the other file stays" "$R/openspec/specs/cap/notes.txt"
+arch "## REMOVED Requirements\n\n$REQ_A" "$P0$REQ_A\n$REQ_B" "$P0$REQ_B"; settle
+assert_eq "a requirement is left: nothing is removed" "ok|" "$(f .status)|$(f '.removed | join(",")')"; assert_file_exists "… the file stays" "$R/openspec/specs/cap/spec.md"
+
+echo "spec-stage: the trace blocks name files of the issue (#678)"
+# spec-example: spec-on-every-issue / the files a trace block keeps
+tr_() { # files under code:, one per argument → the block Spectra writes
+  local x; printf '\n<!-- @trace\nsource: idd-7-x\nupdated: 2026-01-02\ncode:\n'; for x in "$@"; do printf '  - %s\n' "$x"; done; printf -- '-->\n'
+}
+listed() { sed -n 's/^  - //p' "$R/openspec/specs/cap/spec.md" | paste -s -d ' ' -; }
+arch "## ADDED Requirements\n\n$REQ_B" "$P0$REQ_A" "$P0$REQ_A\n$REQ_B"; { tr_ a.py mail/private.md base.txt; } >> "$R/openspec/specs/cap/spec.md"; mkdir "$R/mail"; echo x > "$R/mail/private.md"; settle
+assert_eq "an untracked file and one of another commit go, the issue's file stays" "a.py" "$(listed)"
+assert_eq "… and are named" "base.txt,mail/private.md" "$(f '.untraced | join(",")')"
+arch "## ADDED Requirements\n\n$REQ_B" "$P0$REQ_A" "$P0$REQ_A\n$REQ_B"; tr_ mail/private.md >> "$R/openspec/specs/cap/spec.md"; settle
+assert_eq "nothing would be left: the issue's own files are listed" "a.py" "$(listed)"
+arch "## ADDED Requirements\n\n$REQ_B" "$P0$REQ_A" "$P0$REQ_A\n$REQ_B"; tr_ mail/private.md base.txt >> "$R/openspec/specs/cap/spec.md"; git -C "$R" commit -q --amend -m "work without a number"; settle
+assert_eq "no commit names the issue: tracked files stay" "base.txt" "$(listed)"
+arch "## ADDED Requirements\n\n$REQ_B" "$P0$REQ_A" "$P0$REQ_A\n$REQ_B"; tr_ mail/private.md | sed 's/idd-7-x/idd-6-y/' >> "$R/openspec/specs/cap/spec.md"; BEFORE="$(cat "$R/openspec/specs/cap/spec.md")"; settle
+assert_eq "the block of another change is left alone" "$BEFORE" "$(cat "$R/openspec/specs/cap/spec.md")"
+
+echo "spec-stage: the contract's Implementation Complete carries the checklist (#551)"
+# spec-example: spec-on-every-issue / the format in the contract's step 6
+S6C="$(section "$REF" '## 6\. ' '## 7\. ')"
+SAMPLE="$(printf '%s\n' "$S6C" | awk '/^```markdown$/{b=1; next} /^```$/{b=0} b')"
+assert_grep "the sample has the checklist" "### Checklist (synced from tasks.md)" "$SAMPLE"
+assert_true "… after the Spec line" "[ \"\$(printf '%s\n' \"\$SAMPLE\" | grep -n 'Spec' | head -1 | cut -d: -f1)\" -lt \"\$(printf '%s\n' \"\$SAMPLE\" | grep -n '### Checklist' | cut -d: -f1)\" ]"
+printf '%s\n' "$SAMPLE" > "$W/ic.md"; run python3 "$SC" declared --file "$W/ic.md"; assert_eq "… and the sample is a valid declaration" "change|0" "$(f .form)|$RC"
+for n in '`tasks.md`' 'Strategy' '- [~]' '- [-]' 'Phase 3b'; do assert_grep "the text names $n" "$n" "$S6C"; done
 
 print_summary "spec-stage"

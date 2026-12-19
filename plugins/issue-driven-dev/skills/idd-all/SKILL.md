@@ -1539,7 +1539,9 @@ PROPOSE_ARGS="$PROPOSE_ARGS
 Renames (#617): to rename a requirement, write under '## RENAMED Requirements' an item '- FROM: ### Requirement: <old name>'
 and on the next line, indented by two spaces, 'TO: ### Requirement: <new name>'. Neither name is wrapped in backticks:
 with backticks the change validates, and the archive renames nothing without an error. When the same delta also
-modifies that requirement, '## MODIFIED Requirements' uses the old name."
+modifies that requirement, '## MODIFIED Requirements' uses the old name under Spectra 3.0.0 and the new name under 3.1.0.
+Shared text (#557): the archive keeps '## Purpose' and '## Requirements' only. Put what the Examples share under
+'## Purpose' as a '###' section, never in a '##' section of its own."
 
 # Conditional: unattended only — see spec idd-pr-hitl-modes,
 # requirement "Attended interaction permits sub-skill questions".
@@ -1567,7 +1569,7 @@ Before anything is committed, remove the author's address that Spectra wrote int
 
 #### Step 3b.4: Apply
 
-If the change is parked, unpark it first (`spectra unpark "<change-name>"`, or `spxa unpark` when only `spxa` is on PATH, #742). Then run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" scrub-authors --cwd "$CWD"` before `spectra-apply`, as [`references/spec-wrapper.md`](../../references/spec-wrapper.md) step 4 does (#611). `spectra park` moves a change out of the working tree, so the run after propose may not have seen it. Anything other than `ok` stops the run.
+If the change is parked, unpark it first (`spectra unpark "<change-name>"`, or `spxa unpark` when only `spxa` is on PATH, #742). Then run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" scrub-authors --cwd "$CWD"` before `spectra-apply`, and `delta-check`, as [`references/spec-wrapper.md`](../../references/spec-wrapper.md) step 4 does (#611, #557). `spectra park` moves a change out of the working tree, so the run after propose may not have seen it. Anything other than `ok` stops the run.
 
 ```bash
 APPLY_ARGS="<change-name from Step 3b.3>
@@ -1648,7 +1650,7 @@ fi
 
 #### Step 3b.6: Spec close-out 與 Implementation Complete（#480）
 
-`spectra-apply` 做完之後、Phase 4 之前，照 [`references/spec-wrapper.md`](../../references/spec-wrapper.md) 第 5 步做 Spec close-out，順序固定：`spectra-verify` → `spectra archive <change> -y` → 確認封存落在 `$CWD` → `spec-change.py" scrub-authors`（#611）→ commit `chore: archive <change> (#N)` → `spec-change.py" links --base <這條 branch 與剛 fetch 的預設 branch（FETCH_HEAD）的 merge-base>`（契約第 5 步那段；程式 repo 沒有 remote、用 `spec_archive` 指到本機 branch 時，起點改由 `spec-change.py link-base` 給，#547） → `spec-change.py" archived --ref HEAD`。任何一步沒過：unattended 停下回報（`Stopped:`），attended 告訴使用者哪一步、等他決定。
+`spectra-apply` 做完之後、Phase 4 之前，照 [`references/spec-wrapper.md`](../../references/spec-wrapper.md) 第 5 步做 Spec close-out，順序固定：`spectra-verify` → `spectra archive <change> -y` → 確認封存落在 `$CWD` → `spec-change.py" archive-settle`（#557）→ `spec-change.py" scrub-authors`（#611）→ commit `chore: archive <change> (#N)` → `spec-change.py" links --base <這條 branch 與剛 fetch 的預設 branch（FETCH_HEAD）的 merge-base>`（契約第 5 步那段；程式 repo 沒有 remote、用 `spec_archive` 指到本機 branch 時，起點改由 `spec-change.py link-base` 給，#547） → `spec-change.py" archived --ref HEAD`。任何一步沒過：unattended 停下回報（`Stopped:`），attended 告訴使用者哪一步、等他決定。
 
 通過之後貼 Implementation Complete（經 `gh-egress.sh`），讓 `idd-verify` 與 `idd-close` 讀得到這張 issue 的宣告：
 
