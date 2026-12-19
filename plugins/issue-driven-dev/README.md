@@ -378,6 +378,20 @@ IDD pipeline stage 對照 superpowers counterpart。**pre-implementation staging
 2. 設 `IDD_SKIP_PLUGIN_CHECK=1` env var 跳過 detect,接受 bypass cost (`--loop` 跑了但無真實 driver = silent fail)
 3. 部署時 lock `~/.claude/plugins/cache/` permissions (chmod 700) 防 hostile write
 
+**以路徑載入的 plugin（`IDD_PLUGIN_DIRS`，#403）**：以 `claude --plugin-dir <path>` 或 Agent SDK 的 `plugins=[{"type": "local", "path": ...}]` 載入的 plugin 不在快取裡，skill 的 bash 子行程也讀不到 session 的已載入清單。載入它們的呼叫端用同一份清單設定環境變數：
+
+```bash
+export IDD_PLUGIN_DIRS="/abs/path/superpowers:/abs/path/plugins"
+```
+
+- `:` 分隔、只收絕對路徑。每一項是 plugin 根目錄（自己有 `.claude-plugin/plugin.json`），或「每個子目錄一個 plugin」的資料夾。
+- 只比對 `plugin.json` 的 `name`，不比 marketplace。依宣告順序，第一個有這個 plugin 的項目定案：三參數時 skill 只看那個目錄，不看快取、不跑 enabled 檢查，stderr 印一行是哪個路徑滿足的。
+- 都不命中時照舊查快取；仍找不到時，not-found 訊息逐項列出查過的位置與原因。
+- 解析放在 `scripts/plugin-dirs.py`；沒有 `python3` 時宣告不算數，照舊查快取。
+- 未設或空字串時，輸出與結束碼和沒有這個變數之前逐 byte 相同。
+
+信任模型與快取相同：宣告的目錄只要有名稱相符的 `plugin.json` 就算數，不驗證 session 是否真的載入了它。宣告錯時 pre-flight 會放行，要到 `Skill()` 才失敗。它給的權限不超過 `IDD_SKIP_PLUGIN_CHECK=1`（能設其中一個的人就能設另一個），而且每次命中都在 stderr 留下路徑。宣告與實際載入一致，要由呼叫端用同一份清單同時產生兩者來保證。
+
 **Future hardening** (#41 reopen criteria): 若 multi-user / CI deployment 真實成本上升,evaluate hash verification step against marketplace-published plugin manifest。
 
 ## Discussion knowledge capture (3.1.0)

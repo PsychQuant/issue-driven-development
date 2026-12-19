@@ -12,6 +12,10 @@ set -u
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/../../check-plugin-presence.sh"
+RALPH="$HERE/../../check-ralph-loop.sh"
+# The script runs under the bash that runs this suite, so a /bin/bash 3.2 run
+# of the suite checks the script under 3.2 as well (#403).
+RUNBASH="${BASH:-bash}"
 
 . "$HERE/../../lib/assert-helpers.sh"
 
@@ -47,13 +51,13 @@ SHIM
 run() { # home [args...] — fake HOME + hermetic claude shim (default: empty list)
   local home="$1"; shift
   [ -x "$home/bin/claude" ] || mk_claude_shim "$home" "[]"
-  ERR=$(HOME="$home" PATH="$home/bin:$PATH" IDD_SKIP_PLUGIN_CHECK= bash "$SCRIPT" "$@" 2>&1 >/dev/null)
+  ERR=$(HOME="$home" PATH="$home/bin:$PATH" IDD_SKIP_PLUGIN_CHECK= IDD_PLUGIN_DIRS= "$RUNBASH" "$SCRIPT" "$@" 2>&1 >/dev/null)
   return $?
 }
 
 run_noclaude() { # home [args...] — PATH without any claude CLI
   local home="$1"; shift
-  ERR=$(HOME="$home" PATH="/usr/bin:/bin" IDD_SKIP_PLUGIN_CHECK= bash "$SCRIPT" "$@" 2>&1 >/dev/null)
+  ERR=$(HOME="$home" PATH="/usr/bin:/bin" IDD_SKIP_PLUGIN_CHECK= IDD_PLUGIN_DIRS= "$RUNBASH" "$SCRIPT" "$@" 2>&1 >/dev/null)
   return $?
 }
 
@@ -109,7 +113,7 @@ assert_exit "usage: 4 args → 2" 2 $?
 
 # --- escape hatch consistency --------------------------------------------------
 H="$(mk_home)"
-ERR=$(HOME="$H" IDD_SKIP_PLUGIN_CHECK=1 bash "$SCRIPT" claude-plugins-official superpowers test-driven-development 2>&1 >/dev/null)
+ERR=$(HOME="$H" IDD_SKIP_PLUGIN_CHECK=1 IDD_PLUGIN_DIRS= "$RUNBASH" "$SCRIPT" claude-plugins-official superpowers test-driven-development 2>&1 >/dev/null)
 assert_exit "bypass: IDD_SKIP_PLUGIN_CHECK=1 covers 3-arg → 0" 0 $?
 
 
@@ -191,6 +195,188 @@ H="$(mk_home)"; mk_plugin "$H" claude-plugins-official superpowers 4.1.0
 mk_claude_shim "$H" '[{"id":"superpowers@claude-plugins-official","enabled":false}]'
 run "$H" claude-plugins-official superpowers no-such-skill
 assert_exit "#212: missing skill (1) precedes disabled (3)" 1 $?
+
+# --- #403: plugins loaded from a path (IDD_PLUGIN_DIRS) -----------------------
+# A plugin loaded with `claude --plugin-dir <path>` or the Agent SDK's
+# plugins=[{"type":"local","path":...}] is not in the plugin cache. The caller
+# declares the loaded directories in IDD_PLUGIN_DIRS (`:`-separated absolute
+# paths; each entry is a plugin root, or a folder whose subdirectories are
+# plugins); only `.claude-plugin/plugin.json`'s `name` is compared.
+
+mk_dplugin() { # dir name [skill...] — a plugin root at dir (not in any cache)
+  local dir="$1" name="$2"; shift 2
+  mkdir -p "$dir/.claude-plugin"
+  printf '{"name":"%s","version":"0.0.1"}\n' "$name" > "$dir/.claude-plugin/plugin.json"
+  local s
+  for s in "$@"; do
+    mkdir -p "$dir/skills/$s"
+    printf -- '---\ndescription: t\n---\nbody\n' > "$dir/skills/$s/SKILL.md"
+  done
+}
+
+run_decl() { # home dirs [args...] — like run, with IDD_PLUGIN_DIRS=dirs
+  local home="$1" dirs="$2"; shift 2
+  [ -x "$home/bin/claude" ] || mk_claude_shim "$home" "[]"
+  ERR=$(HOME="$home" PATH="$home/bin:$PATH" IDD_SKIP_PLUGIN_CHECK= IDD_PLUGIN_DIRS="$dirs" "$RUNBASH" "$SCRIPT" "$@" 2>&1 >/dev/null)
+  return $?
+}
+
+# spec-example: superpowers-integration / a plugin loaded from a declared directory
+# (a) empty cache, a declared plugin root whose name matches → 0, and stderr says which path
+H="$(mk_home)"; D="$(mk_home)"; mk_dplugin "$D/sp" superpowers systematic-debugging
+run_decl "$H" "$D/sp" claude-plugins-official superpowers
+assert_exit "#403 (a): declared plugin root, empty cache → 0" 0 $?
+assert_grep "#403 (a): stderr names the declaring variable" "IDD_PLUGIN_DIRS" "$ERR"
+assert_grep "#403 (a): stderr names the path that satisfied the check" "$D/sp" "$ERR"
+
+# (a) a folder whose subdirectories are plugins, like --plugin-dir accepts
+H="$(mk_home)"; D="$(mk_home)"
+mk_dplugin "$D/plugins/aaa" other-plugin
+mk_dplugin "$D/plugins/superpowers" superpowers systematic-debugging
+run_decl "$H" "$D/plugins" claude-plugins-official superpowers
+assert_exit "#403 (a): declared folder of plugins → 0" 0 $?
+assert_grep "#403 (a): folder form names the plugin's own directory" "$D/plugins/superpowers" "$ERR"
+
+# (a) several entries: the first does not match, the second does
+H="$(mk_home)"; D="$(mk_home)"; mk_dplugin "$D/one" other-plugin; mk_dplugin "$D/two" superpowers
+run_decl "$H" "$D/one:$D/two" claude-plugins-official superpowers
+assert_exit "#403 (a): match in the second of two entries → 0" 0 $?
+
+# (a) the marketplace argument is not compared
+H="$(mk_home)"; D="$(mk_home)"; mk_dplugin "$D/sp" superpowers
+run_decl "$H" "$D/sp" some-other-marketplace superpowers
+assert_exit "#403 (a): marketplace is not compared for a declared plugin → 0" 0 $?
+
+# spec-example: superpowers-integration / the declared copy decides the skill check
+# (b) three arguments: the skill is looked up in the declared directory
+H="$(mk_home)"; D="$(mk_home)"; mk_dplugin "$D/sp" superpowers systematic-debugging
+run_decl "$H" "$D/sp" claude-plugins-official superpowers systematic-debugging
+assert_exit "#403 (b): skill present in the declared directory → 0" 0 $?
+
+H="$(mk_home)"; D="$(mk_home)"; mk_dplugin "$D/sp" superpowers
+mk_plugin "$H" claude-plugins-official superpowers 4.1.0 systematic-debugging
+run_decl "$H" "$D/sp" claude-plugins-official superpowers systematic-debugging
+assert_exit "#403 (b): skill missing from the declared copy (cache has it) → 1" 1 $?
+assert_grep "#403 (b): stderr names the declared path searched" "$D/sp/skills/systematic-debugging/SKILL.md" "$ERR"
+assert_grep "#403 (b): stderr keeps the install command" "claude plugin install superpowers@claude-plugins-official" "$ERR"
+
+# (e) the declared copy has the skill, the cache copy does not → the declared copy wins
+H="$(mk_home)"; D="$(mk_home)"; mk_dplugin "$D/sp" superpowers systematic-debugging
+mk_plugin "$H" claude-plugins-official superpowers 4.1.0
+run_decl "$H" "$D/sp" claude-plugins-official superpowers systematic-debugging
+assert_exit "#403 (e): skill only in the declared copy → 0" 0 $?
+
+# (d) a declared hit is not stopped by a DISABLED cache copy (no enabled check)
+H="$(mk_home)"; D="$(mk_home)"; mk_dplugin "$D/sp" superpowers
+mk_plugin "$H" claude-plugins-official superpowers 4.1.0
+mk_claude_shim "$H" '[{"id":"superpowers@claude-plugins-official","enabled":false}]'
+run_decl "$H" "$D/sp" claude-plugins-official superpowers
+assert_exit "#403 (d): declared hit + disabled cache copy → 0, not 3" 0 $?
+refute_grep "#403 (d): no DISABLED message" "DISABLED" "$ERR"
+
+# (f) a path with spaces
+H="$(mk_home)"; D="$(mk_home)"; mk_dplugin "$D/with space/sp" superpowers systematic-debugging
+run_decl "$H" "$D/with space/sp" claude-plugins-official superpowers systematic-debugging
+assert_exit "#403 (f): declared path with spaces → 0" 0 $?
+
+# spec-example: superpowers-integration / a declared entry that does not count
+# (c) relative path, missing directory, name mismatch, no plugin.json, broken JSON:
+#     none counts → 1, and the message lists every declared location checked
+H="$(mk_home)"; D="$(mk_home)"
+mk_dplugin "$D/wrong" not-superpowers
+mkdir -p "$D/empty"
+mkdir -p "$D/broken/.claude-plugin"; printf '{"name": ' > "$D/broken/.claude-plugin/plugin.json"
+mkdir -p "$D/noname/.claude-plugin"; printf '{"name": 7}\n' > "$D/noname/.claude-plugin/plugin.json"
+run_decl "$H" "rel/sp:$D/missing:$D/wrong:$D/empty:$D/broken:$D/noname" claude-plugins-official superpowers
+assert_exit "#403 (c): no declared entry counts → 1" 1 $?
+assert_grep "#403 (c): install command still printed" "claude plugin install superpowers@claude-plugins-official" "$ERR"
+assert_grep "#403 (c): lists the relative entry" "rel/sp: not an absolute path" "$ERR"
+assert_grep "#403 (c): lists the missing entry" "$D/missing: does not exist" "$ERR"
+assert_grep "#403 (c): lists the name mismatch" "$D/wrong: plugin.json names 'not-superpowers'" "$ERR"
+assert_grep "#403 (c): lists the folder without a matching plugin" "$D/empty: no plugin.json here or in its subdirectories" "$ERR"
+assert_grep "#403 (c): lists the broken plugin.json" "$D/broken: plugin.json is not valid JSON" "$ERR"
+assert_grep "#403 (c): lists the plugin.json without a string name" "$D/noname: plugin.json has no string \"name\"" "$ERR"
+assert_grep "#403 (c): still names the plugin cache that was searched" "~/.claude/plugins/cache/claude-plugins-official/superpowers/" "$ERR"
+
+# (c) a value of separators only is a declaration with no usable entry
+H="$(mk_home)"
+run_decl "$H" ":" claude-plugins-official superpowers
+assert_exit "#403 (c): IDD_PLUGIN_DIRS=':' → 1" 1 $?
+assert_grep "#403 (c): separators only is reported" "no entry" "$ERR"
+
+# a declared entry that does not match does not hide the plugin cache
+H="$(mk_home)"; D="$(mk_home)"; mk_dplugin "$D/wrong" not-superpowers
+mk_plugin "$H" claude-plugins-official superpowers 4.1.0
+run_decl "$H" "$D/wrong" claude-plugins-official superpowers
+assert_exit "#403: declared miss falls through to the plugin cache → 0" 0 $?
+assert_grep "#403: the fall-through is reported" "using the plugin cache" "$ERR"
+
+# (g) check-ralph-loop.sh with a declared ralph-loop directory
+H="$(mk_home)"; D="$(mk_home)"; mk_dplugin "$D/ralph-loop" ralph-loop; mk_claude_shim "$H" "[]"
+ERR=$(HOME="$H" PATH="$H/bin:$PATH" IDD_SKIP_PLUGIN_CHECK= IDD_SKIP_RALPH_CHECK= IDD_PLUGIN_DIRS="$D" "$RUNBASH" "$RALPH" 2>&1 >/dev/null)
+assert_exit "#403 (g): check-ralph-loop.sh with ralph-loop declared → 0" 0 $?
+ERR=$(HOME="$H" PATH="$H/bin:$PATH" IDD_SKIP_PLUGIN_CHECK= IDD_SKIP_RALPH_CHECK= IDD_PLUGIN_DIRS= "$RUNBASH" "$RALPH" 2>&1 >/dev/null)
+assert_exit "#403 (g): check-ralph-loop.sh without the declaration → 1" 1 $?
+
+# spec-example: superpowers-integration / no declaration leaves the check unchanged
+# (h) no declaration: the not-found message is exactly the one before #403, and
+#     an unset variable and an empty one give the same bytes
+H="$(mk_home)"
+EXPECTED_NOT_FOUND="$(cat <<'MSG'
+✗ superpowers plugin not found.
+  Searched: ~/.claude/plugins/cache/claude-plugins-official/superpowers/*/.claude-plugin/plugin.json
+
+  Install (one step):
+    claude plugin install superpowers@claude-plugins-official
+
+  Only if the marketplace itself is not registered yet (NOT needed for
+  claude-plugins-official — Claude Code auto-registers it on first launch):
+    claude plugin marketplace add <owner-or-org>/claude-plugins-official
+
+  Or bypass this check (advanced): export IDD_SKIP_PLUGIN_CHECK=1
+MSG
+)"
+run "$H" claude-plugins-official superpowers
+assert_exit "#403 (h): no declaration, plugin missing → 1" 1 $?
+assert_eq "#403 (h): not-found message unchanged byte for byte" "$EXPECTED_NOT_FOUND" "$ERR"
+ERR_UNSET=$(env -u IDD_PLUGIN_DIRS HOME="$H" PATH="$H/bin:$PATH" IDD_SKIP_PLUGIN_CHECK= "$RUNBASH" "$SCRIPT" claude-plugins-official superpowers 2>&1 >/dev/null)
+assert_exit "#403 (h): unset variable, plugin missing → 1" 1 $?
+assert_eq "#403 (h): unset and empty give the same stderr" "$ERR" "$ERR_UNSET"
+
+H="$(mk_home)"; mk_plugin "$H" claude-plugins-official superpowers 4.1.0
+mk_claude_shim "$H" '[{"id":"superpowers@claude-plugins-official","enabled":true}]'
+run "$H" claude-plugins-official superpowers
+assert_exit "#403 (h): no declaration, enabled cache copy → 0" 0 $?
+assert_eq "#403 (h): no declaration, success prints nothing" "" "$ERR"
+
+# spec-example: superpowers-integration / python3 is missing
+# without python3 the declaration is not read: a declared entry does not count
+NB="$(mk_home)"
+for t in cat basename dirname sed sort tail; do ln -s "$(command -v "$t")" "$NB/$t"; done
+H="$(mk_home)"; D="$(mk_home)"; mk_dplugin "$D/sp" superpowers
+ERR=$(HOME="$H" PATH="$NB" IDD_SKIP_PLUGIN_CHECK= IDD_PLUGIN_DIRS="$D/sp" "$RUNBASH" "$SCRIPT" claude-plugins-official superpowers 2>&1 >/dev/null)
+assert_exit "#403: no python3, declared plugin only → 1 (fail closed)" 1 $?
+assert_grep "#403: no python3 is reported" "python3 is not on PATH" "$ERR"
+mk_plugin "$H" claude-plugins-official superpowers 4.1.0
+ERR=$(HOME="$H" PATH="$NB" IDD_SKIP_PLUGIN_CHECK= IDD_PLUGIN_DIRS="$D/sp" "$RUNBASH" "$SCRIPT" claude-plugins-official superpowers 2>&1 >/dev/null)
+assert_exit "#403: no python3, cache copy present → 0 through the cache" 0 $?
+refute_grep "#403: no python3 is not reported as a declared miss" "no declared entry holds" "$ERR"
+
+# the helper failing (here: missing beside the script) is the same as python3 missing
+LONE="$(mk_home)"; cp "$SCRIPT" "$LONE/check-plugin-presence.sh"
+H="$(mk_home)"; D="$(mk_home)"; mk_dplugin "$D/sp" superpowers; mk_claude_shim "$H" "[]"
+ERR=$(HOME="$H" PATH="$H/bin:$PATH" IDD_SKIP_PLUGIN_CHECK= IDD_PLUGIN_DIRS="$D/sp" "$RUNBASH" "$LONE/check-plugin-presence.sh" claude-plugins-official superpowers 2>&1 >/dev/null)
+assert_exit "#403: helper fails, declared plugin only → 1 (fail closed)" 1 $?
+assert_grep "#403: helper failure is reported" "IDD_PLUGIN_DIRS could not be read" "$ERR"
+mk_plugin "$H" claude-plugins-official superpowers 4.1.0
+ERR=$(HOME="$H" PATH="$H/bin:$PATH" IDD_SKIP_PLUGIN_CHECK= IDD_PLUGIN_DIRS="$D/sp" "$RUNBASH" "$LONE/check-plugin-presence.sh" claude-plugins-official superpowers 2>&1 >/dev/null)
+assert_exit "#403: helper fails, cache copy present → 0 through the cache" 0 $?
+refute_grep "#403: a helper failure is not reported as a declared miss" "no declared entry holds" "$ERR"
+
+# IDD_SKIP_PLUGIN_CHECK=1 still comes first
+H="$(mk_home)"
+ERR=$(HOME="$H" IDD_SKIP_PLUGIN_CHECK=1 IDD_PLUGIN_DIRS="rel" "$RUNBASH" "$SCRIPT" claude-plugins-official superpowers 2>&1 >/dev/null)
+assert_exit "#403: IDD_SKIP_PLUGIN_CHECK=1 still precedes the declaration → 0" 0 $?
 
 # --- #436: the README says what the source-type pre-flight does -------------
 # idd-issue Step 1 aborts when a source type's MCP plugin is missing (#27).

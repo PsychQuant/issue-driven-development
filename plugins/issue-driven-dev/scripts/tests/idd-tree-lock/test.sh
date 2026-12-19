@@ -30,6 +30,7 @@ lockpid_holder() { sed -n 's/^holder=//p' "$1/.claude/.idd/tree-lock" | head -1;
 echo "idd-tree-lock (cross-terminal, $PPID-keyed)"
 
 # ── Fixture 1 (Example): acquire / held / release / re-acquire over a LIVE holder ──
+# spec-example: concurrent-session-tree-lock / acquire / held / release lifecycle
 R="$(mk_repo)" || exit 1; sleep 60 & HOLD=$!     # a real, controllable "session" process
 acq "$R" A "$HOLD" >/dev/null 2>&1; assert_exit "f1a A acquires (live holder pid)"     0 $?
 acq "$R" B "$HOLD" >/dev/null 2>&1; assert_exit "f1b B sees live holder -> held"        3 $?
@@ -184,5 +185,82 @@ PATH="$SHIMDIR:$PATH" CLAUDE_PLUGIN_ROOT="$HERE/../../.." CWD="$R" IDD_SESSION_I
 assert_exit "f14d failed release does not abort an already completed close" 0 $?
 require "f14e close displays removal failure" grep -q 'release failed (exit 4)' "$R/err"
 rm -rf "$R" "$SHIMDIR"
+
+# ── Fixtures 15-21 (#540): a live pid alone does not prove the holder is alive —
+#    the OS may have given the dead holder's pid to an unrelated process. The lock
+#    also records the holder's start time (`pid_start=`, from `ps -o lstart=`), and
+#    acquire compares it. The decision table (closed list, 5 rows):
+#      pid dead                                     -> stale
+#      pid alive, lock has no or empty pid_start    -> live (old format)
+#      pid alive, ps fails or prints nothing now    -> live (fail closed)
+#      pid alive, same start time                   -> live
+#      pid alive, different start time              -> stale (pid reused)
+#    A `ps` shim on PATH drives each row; the holder pid is a real sleep process. ──
+lockstart() { sed -n 's/^pid_start=//p' "$1/.claude/.idd/tree-lock" | head -1; }
+mk_ps_shim() {   # dir output|FAIL — a ps that prints a fixed start time, or fails
+  if [ "$2" = FAIL ]; then printf '#!/bin/sh\nexit 1\n' > "$1/ps"
+  else printf '#!/bin/sh\nprintf "%%s\\n" "%s"\n' "$2" > "$1/ps"; fi
+  chmod +x "$1/ps"
+}
+plant() {   # repo pid start-line — an existing lock held by "ghost"
+  mkdir -p "$1/.claude/.idd"
+  printf 'holder=ghost\npid=%s\nheartbeat=z\nepoch=%s\n%s' "$2" "$(date +%s)" "$3" > "$1/.claude/.idd/tree-lock"
+}
+shim_run() { ( PATH="$1:$PATH"; export PATH; shift; bash "$HELPER" "$@" ) >/dev/null 2>&1; }
+shim_acq() { shim_run "$1" acquire --repo "$2" --id "$3" --pid "$4"; }
+NL='
+'
+
+# spec-example: concurrent-session-tree-lock / acquire against a running recorded PID
+R="$(mk_repo)" || exit 1; SHIMDIR="$(git_fixture_mktemp)" || exit 1; sleep 60 & HOLD=$!
+mk_ps_shim "$SHIMDIR" 'Mon Jan  5 09:00:00 2026'
+plant "$R" "$HOLD" "pid_start=Sun Jan 4 08:00:00 2026$NL"
+shim_acq "$SHIMDIR" "$R" new "$$"; assert_exit "f15a live pid, different start time -> reclaimed" 0 $?
+assert_eq "f15b the reclaiming session now holds the lock" "new" "$(lockpid_holder "$R")"
+plant "$R" "$HOLD" "pid_start=Mon Jan 5 09:00:00 2026$NL"
+shim_acq "$SHIMDIR" "$R" new "$$"; assert_exit "f16 live pid, same start time -> held" 3 $?
+plant "$R" "$HOLD" "pid_start=  Mon  Jan 5   09:00:00 2026 $NL"
+shim_acq "$SHIMDIR" "$R" new "$$"; assert_exit "f17 same start time, different spacing -> held" 3 $?
+plant "$R" "$HOLD" ""
+shim_acq "$SHIMDIR" "$R" new "$$"; assert_exit "f18a old-format lock (no pid_start), live pid -> held" 3 $?
+plant "$R" "$HOLD" "pid_start=$NL"
+shim_acq "$SHIMDIR" "$R" new "$$"; assert_exit "f18b empty pid_start, live pid -> held" 3 $?
+mk_ps_shim "$SHIMDIR" FAIL
+plant "$R" "$HOLD" "pid_start=Sun Jan 4 08:00:00 2026$NL"
+shim_acq "$SHIMDIR" "$R" new "$$"; assert_exit "f19a ps fails -> held (fail closed)" 3 $?
+mk_ps_shim "$SHIMDIR" ''
+shim_acq "$SHIMDIR" "$R" new "$$"; assert_exit "f19b ps prints nothing -> held (fail closed)" 3 $?
+# reclaim-stale follows the same table.
+mk_ps_shim "$SHIMDIR" 'Mon Jan  5 09:00:00 2026'
+shim_run "$SHIMDIR" reclaim-stale --repo "$R"
+refute "f20a reclaim-stale drops a lock whose pid was reused" test -e "$R/.claude/.idd/tree-lock"
+plant "$R" "$HOLD" "pid_start=Mon Jan 5 09:00:00 2026$NL"
+shim_run "$SHIMDIR" reclaim-stale --repo "$R"
+require "f20b reclaim-stale keeps a lock whose start time matches" test -e "$R/.claude/.idd/tree-lock"
+rm -f "$R/.claude/.idd/tree-lock"
+# acquire records the normalized start time of the recorded pid; ps failing -> empty field.
+# spec-example: concurrent-session-tree-lock / what pid_start holds
+mk_ps_shim "$SHIMDIR" '  Mon Jan  5 09:00:00 2026  '
+shim_acq "$SHIMDIR" "$R" A "$HOLD"
+assert_eq "f21a acquire records the normalized start time" "Mon Jan 5 09:00:00 2026" "$(lockstart "$R")"
+shim_acq "$SHIMDIR" "$R" A "$HOLD"
+assert_eq "f21b re-entrant refresh keeps the pid_start field" "Mon Jan 5 09:00:00 2026" "$(lockstart "$R")"
+rm -f "$R/.claude/.idd/tree-lock"
+mk_ps_shim "$SHIMDIR" FAIL
+shim_acq "$SHIMDIR" "$R" A "$HOLD"; assert_exit "f21c acquire still succeeds when ps fails" 0 $?
+require "f21d ps failing still writes a pid_start line" grep -q '^pid_start=' "$R/.claude/.idd/tree-lock"
+assert_eq "f21e ps failing records an empty pid_start" "" "$(lockstart "$R")"
+kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null; rm -rf "$R" "$SHIMDIR"
+
+# ── Fixture 22 (#540): round trip with the real ps — the recorded start time
+#    matches on re-read (held), and a rewritten one is treated as a reused pid. ──
+R="$(mk_repo)" || exit 1; sleep 60 & HOLD=$!
+acq "$R" A "$HOLD" >/dev/null 2>&1
+require "f22a real ps: acquire recorded a start time" test -n "$(lockstart "$R")"
+acq "$R" B "$$" >/dev/null 2>&1; assert_exit "f22b real ps: same live holder -> held" 3 $?
+sed 's/^pid_start=.*/pid_start=Thu Jan 1 00:00:00 1970/' "$R/.claude/.idd/tree-lock" > "$R/lock.new"
+mv "$R/lock.new" "$R/.claude/.idd/tree-lock"
+acq "$R" B "$$" >/dev/null 2>&1; assert_exit "f22c real ps: start time differs -> reclaimed" 0 $?
+kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null; rm -rf "$R"
 
 print_summary "idd-tree-lock"

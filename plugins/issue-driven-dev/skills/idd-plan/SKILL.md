@@ -12,6 +12,14 @@ allowed-tools:
   - Bash(git:*)
   - Bash(jq:*)
   - Bash(python3:*)
+  - Read
+  - EnterPlanMode
+  - ExitPlanMode
+  - AskUserQuestion
+  - TaskCreate
+  - TaskUpdate
+  - TaskList
+  - Skill
 ---
 
 # /idd-plan — Plan-mode 實作

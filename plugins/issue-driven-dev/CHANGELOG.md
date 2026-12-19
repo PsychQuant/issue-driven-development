@@ -19,6 +19,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   consumes it. A cloud session keeps its own privacy line (exit 16, `--shown`) and this check does not run there.
   UUIDs and names are not detected. The issue left the design open (refuse or warn, allow-list or not); what
   shipped is the reading both of its candidates share, and the maintainer can still change it.
+- **`/idd-all` checks the local CI gate's configuration before it implements (#588).** A run learned that no
+  `ci.command` was set only at Phase 4.5, after the implementation and the verify rounds; an unattended run then
+  stopped without a pull request, and a day later the 24-hour run state made the same commit need another verify.
+  `idd-ci-gate.sh status` now answers what a run would do without running anything (0 configured, 3
+  not-configured, 4 error, 10 remote), and `scripts/ci-preflight.sh` turns that into one routing line. Step 0.65
+  tells at once: an attended run is asked for the command, an unattended run is told that code work will stop.
+  Phase 2.9 stops code work before Phase 3 with the rows Phase 4.5 applies after verify: unattended without a
+  command, nothing is implemented and no verify round runs. Meeting issues do not pass Phase 2.9, and a cloud
+  session without a command goes on as before. The 24-hour limit is unchanged; Phase 5c now says why an unchanged
+  head still needs a new verify report.
+
+- **The CI gate prints the process group of its check, and its record says when a signal ended the check (#541).**
+  Two sessions on one machine that run the same `ci.command` could not tell their checks apart: the command lines
+  are the same and the gate's directory name is random. When the check starts, the gate now prints `PGID=<id>` on
+  stdout and writes the id to a `pgid` file beside the log. A check that was ended by a signal was recorded like a
+  failing test, apart from the negative exit code; the exit-code line now says which signal ended it and that the
+  check did not end by itself. The result is still `fail`. Phase 4.5 of `idd-all` says what `PGID=` is for. This
+  completes the issue; the rule against killing a process by its command line came with PR #731.
+
+- **The CI gate runs in a repository checked out as a git submodule (#535).** `idd-ci-gate.sh` answered `error`
+  (exit 4) for every submodule checkout, so `/idd-all` on a repository kept under an umbrella repository always
+  stopped at Phase 4.5 and could never merge. A submodule checkout is now its own repository for the gate: the
+  command comes from the untracked `.claude/.idd/local.json` in the submodule's own work tree, which passes the same
+  owner, link and untracked checks; the superproject's config is never read. It is recognised only when `.git` is a
+  plain file, the git directory is also the common directory, and git reports a superproject. The kinds of working
+  copy that stay unsupported (a symlinked `.git`, `--separate-git-dir`, a linked worktree of a submodule, a worktree
+  of a bare repository) still exit 4, and the message now says to use a separate clone.
+
+- **The CI gate's not-configured message names the repository's template (#570).** `idd-ci-gate.sh` exits 3 when
+  no `ci.command` is set, and its message said only to set one. A repository can now ship a template at the fixed
+  path `.claude/.idd/local.json.example`: when that file is there (a regular file, not a link), the message also
+  says to copy it to `.claude/.idd/local.json` and edit it. The gate does not read the template and takes no command
+  from it. No config field was added.
+
+- **`check-plugin-presence.sh` recognises plugins loaded from a path, declared in `IDD_PLUGIN_DIRS` (#403).** A
+  plugin loaded with `claude --plugin-dir` or the Agent SDK's `plugins=[{"type": "local", "path": ...}]` is not in
+  the plugin cache, so the check reported it missing: delegation sites that need superpowers aborted, and
+  `idd-all` Step 0.6 treated ralph-loop as absent. A skill's Bash subprocess cannot read the session's list of
+  loaded plugins, so the caller that loaded them now declares the same directories: `:`-separated absolute paths,
+  each a plugin root or a folder whose subdirectories are plugins. Only `plugin.json`'s `name` is compared. The
+  first declared entry that holds the plugin decides: the skill check looks in that directory, the plugin cache and
+  its enabled state are not consulted (a disabled or older cache copy no longer blocks the copy being developed),
+  and stderr names the path. When no entry matches, the cache is checked as before, and a not-found message lists
+  every declared location with its reason. The new `scripts/plugin-dirs.py` does the parsing; without `python3`
+  the declaration does not count. Unset or empty, every output and exit status is byte-identical to before
+  (checked against the previous script in eighteen cases). Spec `superpowers-integration` "Dual pre-flight at
+  delegation sites" now covers the declared directories; the README's Security model gives the trust model.
+  `idd-verify` and `idd-comment` still read three plugin directories straight from the cache; that is a separate
+  issue.
 
 - **`/idd-edit --correct --note-label en` writes the visible correction line with an English label (#531).** The
   line under a corrected section had one fixed Chinese label, `_更正於 YYYY-MM-DD：<note>_`, also on issues written
@@ -110,6 +159,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   deletes it"; both now name the forms that delete.
 
 ### Changed
+
+- **A stored CI pass is accepted only by the run whose check produced it, and only through real directories
+  (#659).** The close stage accepted any stored pass for the commit and command that ended after the run began. A
+  check that an earlier run had started, still going when a new run began, would have been accepted by the new run.
+  The gate now reads the run ids of the run states in the state directory when the check starts and stores them
+  with the result; the close stage accepts a result only when it carries its own run's id. The reader also checks
+  `.claude`, `.claude/.idd` and `.claude/.idd/state` the way the writer does (a real directory of the user, not a
+  link), where it only refused a result file that was itself a link (review of PR #810).
+
+- **The CI gate stores its result only where git ignores it (#659).** Nothing guarantees that a repository ignores
+  `.claude/.idd/state/`. In one that does not, the result file the gate leaves there would outlive the run state,
+  show as an untracked file, and stop the next PR-mode run at "the working tree must be clean". The gate now asks
+  `git check-ignore` first and writes nothing when git would not ignore the file; the close stage then runs the
+  gate itself, as before #659.
+
+- **The run state records where the CI gate leaves its result (#659).** `close-stage.py init` writes the run-state
+  directory into the run state as `ci_results`, and the close stage accepts the gate's stored pass only from that
+  recorded place, which must be the run-state directory of the clone it runs in. A run state written before this
+  has no such field and accepts nothing: the gate runs as before.
+
+- **The close stage no longer reruns the local CI check that Phase 4.5 passed on the same commit (#659).**
+  `/idd-all` ran `ci.command` twice for one commit: at Phase 4.5 and again in `close-stage.py run` before the merge.
+  On a repository whose check takes 48 minutes that was 96 minutes per merge, and twice the time in which the
+  default branch could move under the run. When a run of the gate ends, the gate itself now writes the result beside
+  the run state (`.claude/.idd/state/idd-ci-gate-<sha>.json`, only when that directory exists). The close stage
+  accepts it in place of a second run only when all of these hold: the file is a regular file in its own run-state
+  directory, it names the commit about to be merged or pushed, the result is `pass`, it ended since this run began,
+  and its command hash is the one `idd-ci-gate.sh status` prints now. In every other case the gate runs as before.
+  No path is passed from the skill. `ci_guardrail` in `close-stage.py` takes one more argument (when the run began).
 
 - **In a marketplace host, `idd-close` Step 6.5 offers a sync only for the plugins the issue's commits touched
   (#574).** A repository that holds its own `.claude-plugin/marketplace.json` and its plugins was `plugin` for
@@ -352,6 +430,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   host other than the one `gh` asks (`GH_HOST`, else `github.com`) do not name the target, and the script exits 2
   naming `--repo`. The walk-up embedded in the skills (`find_idd_config`) is not changed here.
 
+- **A CI gate whose stdout is gone no longer leaves its check running (#541).** The gate printed `PGID=` right after
+  it started the check and before the block that stops the check's process group. When the reader of the gate's
+  stdout had already gone, the print failed and the check stayed behind with nothing to stop it. The announcement
+  is now inside that block: the gate ends with an error and the check's process group is stopped (review of
+  PR #810).
+
+- **`idd-plan` pre-approves the tools its steps call (#341, part of it).** Its `allowed-tools` list had Bash
+  prefixes only, although its steps call `EnterPlanMode` and `ExitPlanMode` (the reason the skill exists),
+  `AskUserQuestion`, `TaskCreate`, `TaskUpdate`, `TaskList`, `Skill` and `Read`; each was a permission prompt, or a
+  stall in an unattended run. They are in the list now. `Write` and `Edit` are not: nothing that changes a file is
+  pre-approved before the plan is approved. The rest of #341 (narrowing the Bash prefixes of the four gate
+  consumers, covering the gate block's source line, one shared list) is not in this change.
+
+- **The CI gate's verdict no longer depends on how the gate was started (#545).** A shell script without job
+  control starts a background job (`gate … &`) with SIGINT and SIGQUIT ignored, and an ignored signal is inherited
+  through `exec` and `setsid`. The check then ran with both ignored, and a project whose tests send themselves
+  Ctrl-C failed whatever the commit held, with nothing in the record to say why. The gate now starts the check (and
+  the submodule step) with the default action for SIGINT and SIGQUIT. When either was ignored at the gate's start,
+  the record has one line that names them.
+
+- **The CI gate initializes the submodules of the commit it checks (#655).** The gate runs `ci.command` in a new
+  detached worktree, which held no submodule content, so a repository whose build needs a submodule got `fail`
+  (exit 1) before anything was built, and `/idd-all` opened no pull request for a commit that was fine. When the
+  checkout has a `.gitmodules`, the gate now runs `git submodule update --init --recursive` there first (in its own
+  process group, without a password prompt, within `ci.timeout_seconds`). When that step fails the gate answers
+  `error` (exit 4) and prints the step's `LOG=`: the environment failed, not the commit. A commit without
+  `.gitmodules` is checked exactly as before. `idd-worktree.sh create` has the same gap (#461) and is not changed
+  here.
+
+- **The CI gate says so when `ci.command` sits in the old config file (#635).** `idd-ci-gate.sh` reads only
+  `.claude/.idd/local.json`. A repository whose config was still at `.claude/issue-driven-dev.local.json` got
+  `not-configured` (exit 3) with a message that only said to set `ci.command`, although the old file had one. The
+  gate still reads one path only and never runs the old file's command. Its message now names the old file and
+  prints the command that moves it, `migrate-idd-config.sh --apply <repo>`; when the new file already exists, the
+  tool would leave both alone, so the message says to copy the `ci` object by hand. The command's text is not
+  printed.
+
+- **The tree lock no longer treats a reused pid as a live holder (#540).** `idd-tree-lock.sh` judged the holder
+  alive with `kill -0` alone; once the holder's session had ended and the system gave its pid to an unrelated
+  process, `acquire` returned 3 for a lock nobody held, and `idd-implement` escalated into a linked worktree where
+  a spec change cannot be written. The lock now also records `pid_start=`, the start time of the recorded pid
+  (`ps -o lstart=` with `LC_ALL=C` and `TZ=UTC0`, whitespace collapsed). A live pid whose start time differs from
+  the recorded one is stale and is reclaimed, by `acquire` and by `reclaim-stale`. When either side has no start
+  time (a lock written before this change, or `ps` failing or printing nothing) the pid alone decides, as before.
+  Change `idd-540-tree-lock-pid-reuse`.
+
+- **`git-ignore-block.sh` no longer writes through a symlink, writes a `.gitignore` only inside a work tree, and
+  exits 1 when a write fails (#447).** The helper appended its block through a symlinked target, so
+  `.git/info/exclude -> ../hooks/pre-commit` or a `.gitignore` linked to a hook put ignore lines into a script git
+  runs, and `info -> hooks` produced `hooks/exclude`. A `.gitignore` target was accepted in any directory, with its
+  parents created (`/.gitignore` was written at the file system root), and a failed `mkdir`, `touch` or append still
+  exited 0. The helper now refuses (exit 2, nothing written) a target that is a symlink, an existing target that is
+  not a regular file, an `info/` that is a symlink, a target that starts with `-` or ends with `/`, and a
+  `.gitignore` whose directory does not exist or is not inside a git work tree (a directory in a git dir is not);
+  it creates `info/` one level when missing and no other directory. It ignores `GIT_DIR`, `GIT_WORK_TREE` and
+  `GIT_COMMON_DIR` from the caller, which made a directory with a `HEAD` file pass as a git dir. A write that fails
+  exits 1; Stage 4.5, `runtime-ignore.sh` and the correction archive already stop on any non-zero exit. The
+  Stage 4.5 warning now says the reason is in the helper's message instead of guessing a corrupted block.
 - **Review of PR #809 (#533, #375, #494, #324, #385, #601, #549).** Seven corrections to the idd-close batch above.
   Step 1.55 asks for the merged pull requests with a limit of 1000 (gh cuts the list at 30 before the step's own
   filter, so thirty look-alikes in front hid the real one); a list that fills the limit without a match is reported

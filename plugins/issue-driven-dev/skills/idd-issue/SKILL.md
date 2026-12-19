@@ -2187,7 +2187,9 @@ case "$JSONL_GITIGNORE_DECISION" in
     # (2) Write the carve-out via the shared helper (idempotent BEGIN/END-sentinel
     #     block; re-include direction generates the parent-dir carve-out chain).
     #     Runs BEFORE the destructive bare-`.claude/` sed (#192 DA MEDIUM): the
-    #     helper aborts (exit 2) on a corrupted block (BEGIN without END); on abort
+    #     helper aborts (exit 2) on a corrupted block (BEGIN without END) or a
+    #     refused target such as a symlinked .gitignore, and exits 1 when a write
+    #     fails (#447); on abort
     #     `.gitignore` must NOT already be half-edited. CHECK the exit code —
     #     without it the branch falls through to "materialize + git add + commit",
     #     silently reports success, and leaves the run log uncommitted.
@@ -2204,7 +2206,7 @@ case "$JSONL_GITIGNORE_DECISION" in
       mv "$GITIGNORE_FILE.tmp" "$GITIGNORE_FILE"
       # .gitignore change is committed together with the jsonl materialization below
     else
-      echo "⚠ git-ignore-block helper could not write the carve-out (corrupted block?)." >&2
+      echo "⚠ git-ignore-block helper could not write the carve-out (its message above says why: a corrupted block, a symlinked .gitignore, or a failed write)." >&2
       echo "  Falling back to skip-commit: run log written locally but NOT committed." >&2
       echo "  .gitignore left untouched by step 3; inspect it, then re-run to retry." >&2
       JSONL_GITIGNORE_DECISION="skip-commit"   # downstream materialize honors this → no git add
