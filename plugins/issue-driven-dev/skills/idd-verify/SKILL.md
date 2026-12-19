@@ -771,7 +771,7 @@ TaskCreate(name="merge_findings", description="合併 6 個來源 findings 去�
 TaskCreate(name="propose_corrections", description="Step 3.5 (#351): findings 證明 issue body / 既有 comment 已發表的敘述有錯 → master report 加 ### Proposed Corrections（目標、段落、錯在哪、/idd-edit ... --correct 指令）；attended 報告貼出後逐項 AskUserQuestion，unattended 只列不做；絕不自己 PATCH 目標或寫歸檔")
 TaskCreate(name="check_report", description="Step 4 (#489, #537, #632, #643): verify-round.py sources → 寫 rows.json → verify-round.py check；結束碼 0（或 3）才貼")
 TaskCreate(name="post_master_and_pointers", description="PR mode: master 貼到 PR + capture URL → 為每個 ref'd issue 貼 pointer comment；本地 mode: 貼到 issue（單 issue 直接貼／多 issue 用 SOP master+pointer）")
-TaskCreate(name="tag_verified", description="Step 4.5 (#85): if config auto_tag.enabled (default on) AND Aggregate PASS, tag idd-{N}-verified at the PR head (PR mode) / current HEAD (local mode) + git push. Idempotent + graceful-skip. Cluster: tag each ref'd #N. Skip on FAIL or auto_tag.enabled=false.")
+TaskCreate(name="tag_verified", description="Step 4.5 (#85): if config auto_tag.enabled (default on) AND Aggregate PASS, tag idd-{N}-verified at the PR head (PR mode) / current HEAD (local mode) + git push（由 /idd-all 帶起的 run 只打本機 tag、不 push，#506）. Idempotent + graceful-skip. Cluster: tag each ref'd #N. Skip on FAIL or auto_tag.enabled=false.")
 TaskCreate(name="restore_working_tree", description="PR mode 結束後 git checkout 回原 branch（Step 0.5 記住的）")
 TaskCreate(name="decide_next_action", description="根據 findings: 通過→idd-close / 有 findings→修正 / scope creep→新 issue")
 TaskCreate(name="remove_round_dir", description="Step 5e (#378): 最後一步（triage_followup_issues 之後）verify-round.py remove --dir $VERIFY_DIR；PASS、FAIL、abort 都做")
@@ -1567,18 +1567,28 @@ PUSH_REMOTE=$(jq -r '.auto_tag.push_remote // "origin"' "$CONFIG_PATH" 2>/dev/nu
 # HEAD is still the PR head (Step 0.5 already ran `gh pr checkout`); in local
 # mode (--commits / --since) HEAD is the tree just verified. Either way = HEAD.
 SNAPSHOT=HEAD
+. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh"
 
 for N in $ISSUE_NUMBERS; do                                # cluster: tag each ref'd issue (#N set from Step 0.5)
     TAG="${VERIFIED_FMT/\{N\}/$N}"                          # idd-{N}-verified → idd-42-verified
     if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
         echo "→ $TAG already exists — skip (idempotent)"    # re-verify never re-tags
     else
+        # #506: a run led by /idd-all keeps the tag local. Its branch is pushed later, after the CI gate, and pushing a
+        # tag would send the branch's commits first. Either mark of such a run is enough; a leftover one only means no push.
+        if [ -e "${CWD:-$PWD}/.claude/.idd/state/idd-all-run-$N.json" ] || is_unattended "${CWD:-$PWD}"; then
+            git tag "$TAG" "$SNAPSHOT" && echo "→ tagged $TAG at verified snapshot, local only (/idd-all run)" \
+                || echo "⚠ auto_tag verified: git tag failed — graceful-skip, continuing"
+            continue
+        fi
         git tag "$TAG" "$SNAPSHOT" && git push "$PUSH_REMOTE" "$TAG" \
             && echo "→ tagged $TAG at verified snapshot + pushed" \
             || echo "⚠ auto_tag verified: git tag/push failed — graceful-skip, continuing"
     fi
 done
 ```
+
+**由 `/idd-all` 帶起的 run 只打本機 tag（#506）**：沒有任何步驟讀遠端的 verified tag，而推它會讓 commit 早於 CI gate 上遠端。
 
 **雲端 session（#416）**：proxy 不接受推 tag，也不接受 `POST repos/…/git/refs`，所以這裡一定走 graceful-skip，tag 只留在 container 裡。要 verified tag 就在本機補打，不要找別的 API 繞過。
 

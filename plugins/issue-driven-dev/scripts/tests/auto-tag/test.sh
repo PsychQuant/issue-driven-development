@@ -69,4 +69,25 @@ assert_output_grep "idd-verify: fires on Aggregate PASS"           "Aggregate PA
 assert_output_grep "README: auto-tag convention documented"        "auto_tag"               "$README"
 assert_output_grep "README: baseline/verified naming shown"        "idd-{N}-baseline"       "$README"
 
+# ── #506: who pushes the verified tag. The block of Step 4.5 is run as the skill writes it. ──
+# spec-example: idd-verify / where the verified tag goes
+. "$PLUGIN_ROOT/scripts/lib/git-fixture-helpers.sh"
+git_fixture_setup
+ROOT_ABS="$(cd "$PLUGIN_ROOT" && pwd)"; W="$(git_fixture_mktemp)"
+awk '/^### Step 4\.5/{s=1} s&&/^```bash/{f=1;next} f&&/^```/{exit} f' "$VERIFY" > "$W/tag.sh"
+require "Step 4.5's block was found" grep -q 'git tag "$TAG"' "$W/tag.sh"
+tagged() { # name state-file marker → "<local> <remote>"
+  local c r; r="$(git_fixture_mktemp)"; c="$(git_fixture_mktemp)"
+  git_fixture_init "$r" --bare; git_fixture_init "$c"
+  git -C "$c" commit -q --allow-empty -m x; git -C "$c" remote add origin "$r"; mkdir -p "$c/.claude/.idd/state"
+  [ "$2" = no ] || echo '{}' > "$c/.claude/.idd/state/$2"
+  [ "$3" = no ] || printf '{"active":true,"by":"idd-all","started_at":"%s"}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$c/.claude/.idd/state/unattended.json"
+  (cd "$c" && AGGREGATE_VERDICT=PASS ISSUE_NUMBERS=42 CLAUDE_PLUGIN_ROOT="$ROOT_ABS" bash "$W/tag.sh" > "$W/out" 2>&1)
+  assert_eq "$1" "$4" "$(git -C "$c" tag | tr -d '\n') $(git -C "$r" tag | tr -d '\n')"; }
+tagged "a person ran idd-verify: tagged and pushed" no no "idd-42-verified idd-42-verified"
+tagged "led by /idd-all, attended: local only" idd-all-run-42.json no "idd-42-verified "
+tagged "led by /idd-all, unattended: local only" idd-all-run-42.json yes "idd-42-verified "
+tagged "unattended without a run state: local only" no yes "idd-42-verified "
+tagged "a run of another issue: pushed" idd-all-run-41.json no "idd-42-verified idd-42-verified"
+
 print_summary "auto-tag (#85)"

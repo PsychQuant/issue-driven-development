@@ -50,6 +50,7 @@ allowed-tools:
 | 動作 | 條件 | Undo |
 |---|---|---|
 | 建 issue、留言、改自己的 issue 正文、設 label、baseline tag | 內文過隱私自審；留言與正文經 `gh-egress.sh` 送出（follow-up issue 的建立程序還沒有走它，#483） | 編輯或刪除那一筆 |
+| `idd-verify` 通過後的 verified tag（sub-skill 打的，列在這裡免得要去查） | 在本 skill 下只留在本機，不推（#506） | `git tag -d idd-<N>-verified` |
 | 推這次 run 的 branch（Phase 5） | 不是預設 branch、不帶 `--force` | 刪掉遠端 branch |
 | 開這次 run 的 PR，或續跑時更新它的正文（Phase 5） | `close-stage.py pr-check` 回 `open`，標題與內文過隱私自審 | `gh pr close <N>`；正文的舊版在 GitHub 的編輯紀錄裡 |
 | squash-merge、在預設 branch 推送、`/idd-close`（Phase 5c） | `close-stage.py run` 的閘門全過 | `git revert`、`gh issue reopen` |

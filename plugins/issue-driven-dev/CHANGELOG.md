@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A run of `/idd-all` no longer pushes the verified tag (#506).** The push sent the branch's commits to the remote before the
+  CI gate. In such a run the tag stays local; `/idd-verify` run by a person pushes it as before.
+
 - **`/idd-edit` deletes its backups after 7 days (#378).** They hold text that was replaced and were never removed. The next
   edit deletes the older ones. The correction archive is not touched.
 
