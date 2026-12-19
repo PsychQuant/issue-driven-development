@@ -230,7 +230,8 @@ pre = "GATE_JSON=$("
 # r17: the quotes are kept (posix=False), so "$CWD" is told from $CWD and from a literal $CWD in single quotes
 words = shlex.split(cmd[len(pre):-1], posix=False) if cmd.startswith(pre) and cmd.endswith(")") else []
 want = ["python3", "\"${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py\"", "gate", "--cwd", "\"$CWD\"", "--repo",
-        "\"$GITHUB_REPO\"", "--issue", "\"$N\"", "--sha", "\"$HEAD_SHA\"", "\"${GATE_BASE[@]}\"", "--write-answer",
+        "\"$GITHUB_REPO\"", "--issue", "\"$N\"", "--sha", "\"$HEAD_SHA\"", "\"${GATE_BASE[@]}\"",
+        "${RUN_ID:+--run-id}", "${RUN_ID:+\"$RUN_ID\"}", "--write-answer",   # #618: the run_id init printed
         "yes", "\"${REST_TOKEN_ARG[@]}\""]   # #478: the token of a rest run, an empty array otherwise
 print("ok" if words == want else words or cmd)')"
 assert_eq "… and does not redirect into the gate file" 0 "$(printf '%s' "$GBLOCK" | grep -c '> *"$CWD/.claude/.idd/state/idd-all-gate')"
