@@ -2,7 +2,7 @@
 
 ### Requirement: The spec preflight is asked before anything is made
 
-`idd-all` SHALL run `scripts/spec-preflight-early.sh` after it printed the path and before it writes the unattended marker, takes the tree lock, or makes a branch. The helper SHALL ask `spec-change.py preflight`, the one `idd-implement` asks, and write nothing. Rest mode SHALL ask once, before the run starts; a batch of named issues SHALL ask once, with every issue; `idd-all-chain` SHALL ask once, before its cluster branch, and its sub-runs SHALL NOT ask.
+`idd-all` SHALL run `scripts/spec-preflight-early.sh` after it printed the path and before it writes the unattended marker, takes the tree lock, or makes a branch. The helper SHALL ask `spec-change.py preflight`, the one `idd-implement` asks, and write nothing. Rest mode SHALL ask before the run starts, where every answer is one line and none stops the run, because the queue can hold issues that need no spec, and again for each issue it hands out, where a stop is the stop of that issue; a batch of named issues SHALL ask once, with every issue; `idd-all-chain` SHALL ask once, before its cluster branch, and its sub-runs SHALL NOT ask.
 
 The helper SHALL stop (exit 3) only on an answer that is certain to stop code work later: `init-openspec` while `spec-change.py` has no `init` subcommand, `linked-worktree`, or `install-spectra` in an unattended run or when npm cannot install it. `init-openspec` with such a subcommand SHALL go on (the run makes the directory on the branch of the issue), and so SHALL `declined` (the configuration says the repository writes no spec). It SHALL go on (exit 0, with one line) in every other case, among them an answer or a permission that could not be read, and SHALL go on when one of the issues is a meeting, which writes no spec. An issue is a meeting when its latest trusted Diagnosis says so or, when it has none, when its own text gives the type meeting. A missing argument is exit 2 and SHALL NOT read as go on.
 
@@ -29,3 +29,4 @@ The helper SHALL stop (exit 3) only on an answer that is certain to stop code wo
 | no Spectra, npm can install it | code work | attended | 0 |
 | Spectra missing or not working, npm is no remedy | code work | attended | 3 |
 | a linked worktree | code work | any | 3 |
+| no spec directory | rest mode, before it knows its issues | unattended | 0 |

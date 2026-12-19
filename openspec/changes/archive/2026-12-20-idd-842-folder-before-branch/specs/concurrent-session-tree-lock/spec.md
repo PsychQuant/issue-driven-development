@@ -2,9 +2,9 @@
 
 ### Requirement: A pull-request run settles its folder before it makes a branch
 
-In PR mode `idd-all` SHALL ask for the tree lock through `scripts/claim-tree.sh` before it writes the unattended marker, resets or records a run state, or makes or checks out a branch, and SHALL use the folder the helper prints for every later step. It SHALL print that folder on a line that begins `→ Working in:`. A `--in-chain` run, a direct-commit run and the issues of a rest run SHALL NOT ask. A run from scratch SHALL ask again in the branch setup, when the issue has its number; when the answer is another folder then, the unattended marker SHALL move there.
+In PR mode `idd-all` SHALL ask for the tree lock through `scripts/claim-tree.sh` before it writes the unattended marker, resets or records a run state, or makes or checks out a branch, and SHALL use the folder the helper prints for every later step. It SHALL print that folder on a line that begins `→ Working in:`. A `--in-chain` run, a direct-commit run and the issues of a rest run SHALL NOT ask. A run from scratch SHALL ask again in the branch setup, when the issue has its number; until that answer it SHALL neither write nor clear the unattended marker, nor anything else, in a folder another session holds; the marker of an unattended run is then written in the folder the second answer names, and the state of the other session stays as it is.
 
-When another live session holds the lock, the helper SHALL make the standalone clone of the issue with `idd-clone.py create` and take the lock of that clone. It SHALL exit with one of these codes (closed list): `0` with the folder on stdout; `2` usage; `3` another live session works on the issue in its clone, or the given folder is such a clone and is held; `4` the lock is held and the clone could not be made. On `3` and `4` stdout SHALL be empty and `idd-all` SHALL stop before it writes anything. A lock that cannot be written SHALL NOT stop the run.
+When another live session holds the lock, the helper SHALL make the standalone clone of the issue with `idd-clone.py create` and take the lock of that clone. It SHALL exit with one of these codes (closed list): `0` with the folder on stdout; `2` usage; `3` another live session works on the issue in its clone, or the given folder is such a clone and is held; `4` the lock is held and the clone could not be made; `5` the lock is held and the issue has no number yet, with the held folder on stdout. On `3` and `4` stdout SHALL be empty and `idd-all` SHALL stop before it writes anything. A lock that cannot be written SHALL NOT stop the run.
 
 #### Scenario: another session holds the tree
 
@@ -22,7 +22,7 @@ When another live session holds the lock, the helper SHALL make the standalone c
 | held by another live session | 31 | there, free | 0 | that clone |
 | held by another live session | 31 | there, held by another live session | 3 | none |
 | held, and the folder is a clone of this kind | 31 | not asked | 3 | none |
-| held by another live session | no number yet | not asked | 0 | the folder itself |
+| held by another live session | no number yet | not asked | 5 | the folder itself, nothing written there |
 | held by another live session, no origin | 31 | cannot be made | 4 | none |
 | cannot be written | 31 | not asked | 0 | the folder itself |
 
@@ -41,5 +41,5 @@ When another live session holds the lock, the helper SHALL make the standalone c
 | --- | --- | --- |
 | can be fetched, and holds another one | 0 | both have their content |
 | the clone is used again, with a changed file in the submodule | 0 | the change is there |
-| the clone is used again, and the submodule has no content | 0 | it has its content |
+| the clone is used again, and the submodule, or one nested in it, has no content | 0 | it has its content |
 | cannot be fetched | 3 | no clone is left |

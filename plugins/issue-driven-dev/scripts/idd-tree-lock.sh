@@ -33,7 +33,9 @@
 # differently from one call to the next, and the session was told its own lock is
 # held by another one. Closed list, first match wins:
 #   id   IDD_SESSION_ID / session-$CLAUDE_CODE_SESSION_ID / tree-<pid>
-#   pid  $CLAUDE_PID when it is a live process / <pid>
+#   pid  $CLAUDE_PID when it is a live process / <pid> when ps names it claude, node or bun / none
+# A pid that may be a short-lived shell is not recorded: its death would free the lock of a session that lives on. A
+# lock without a pid is judged by its age (IDD_TREE_LOCK_TTL), and every acquire of its session renews it.
 # With --session-of a lock is also mine when it records my pid with the same
 # start time, unless IDD_SESSION_ID names the sessions: one process keeps its
 # lock over a change of session id (/clear) and over an update from `tree-<pid>`.
@@ -70,10 +72,12 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$SUB" ] || usage
 if [ -n "$SESSION_OF" ]; then
-  PID="$SESSION_OF"
+  case "$SESSION_OF" in *[!0-9]*) echo "bad --session-of (must be a process id)" >&2; exit 2 ;; esac
+  PID=""
+  case "$(LC_ALL=C ps -o comm= -p "$SESSION_OF" 2>/dev/null | sed 's|.*/||; s| .*||')" in claude|node|bun) PID="$SESSION_OF" ;; esac
   case "${CLAUDE_PID:-}" in ''|*[!0-9]*) ;; *) [ "$CLAUDE_PID" -gt 0 ] && kill -0 "$CLAUDE_PID" 2>/dev/null && PID="$CLAUDE_PID" ;; esac
   ID="${IDD_SESSION_ID:-}"
-  [ -n "$ID" ] || case "${CLAUDE_CODE_SESSION_ID:-}" in ''|*[!A-Za-z0-9._-]*) ID="tree-$PID" ;; *) ID="session-$CLAUDE_CODE_SESSION_ID" ;; esac
+  [ -n "$ID" ] || case "${CLAUDE_CODE_SESSION_ID:-}" in ''|*[!A-Za-z0-9._-]*) ID="tree-${PID:-$SESSION_OF}" ;; *) ID="session-$CLAUDE_CODE_SESSION_ID" ;; esac
 fi
 
 # Sanitize identity inputs. id is written into the lock file; pid is fed to
@@ -81,8 +85,8 @@ fi
 # process group (always alive → un-reclaimable wedge, verify S-1), and negatives
 # signal a whole group.
 case "$ID" in ''|*[!A-Za-z0-9._-]*) echo "bad --id (allowed: A-Za-z0-9._-)" >&2; exit 2 ;; esac
-case "$PID" in ''|*[!0-9]*) echo "bad --pid (must be a positive integer)" >&2; exit 2 ;; esac
-[ "$PID" -gt 0 ] 2>/dev/null || { echo "bad --pid (must be > 0)" >&2; exit 2; }
+[ -n "$SESSION_OF" ] && [ -z "$PID" ] || case "$PID" in ''|*[!0-9]*) echo "bad --pid (must be a positive integer)" >&2; exit 2 ;; esac
+[ -n "$SESSION_OF" ] && [ -z "$PID" ] || [ "$PID" -gt 0 ] 2>/dev/null || { echo "bad --pid (must be > 0)" >&2; exit 2; }
 
 if [ -z "$REPO" ]; then
   REPO="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "not a git repo; pass --repo" >&2; exit 2; }
@@ -144,6 +148,7 @@ lock_is_mine() {
   local hstart
   [ "$(field holder)" = "$ID" ] && return 0
   [ -n "$SESSION_OF" ] && [ -z "${IDD_SESSION_ID:-}" ] && [ "$(field pid)" = "$PID" ] || return 1
+  [ -n "$PID" ] || return 1
   hstart="$(norm_ws "$(field pid_start)")"
   [ -n "$hstart" ] && [ "$hstart" = "$(pid_start "$PID")" ]
 }

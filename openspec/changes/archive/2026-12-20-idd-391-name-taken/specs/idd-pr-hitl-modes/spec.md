@@ -9,7 +9,7 @@ The helper SHALL apply the first of these rows that fits (closed list):
 1. The branch is in the clone, all its commits are on origin's default branch, and origin has no branch of that name: it is moved to origin's default branch and used. When another working tree has it checked out, row 2's new branch is made instead.
 2. Its tip, in the clone or on origin, is the head commit of a merged pull request: it is left as it is, and a new branch with the first free suffix `-2`, `-3`, … is made from origin's default branch.
 3. It is in the clone with other commits: it is used, and brought up to origin's when origin only added to it.
-4. It is only on origin: as row 2.
+4. It is only on origin: when the list of merged pull requests was read whole (fewer than 100) and a commit that is not on the default branch names the issue, with `(#N)` at the end of its subject or a line `Refs #N`, it is checked out and used. Otherwise as row 2, with one line that says it could not be told.
 
 It SHALL stop, and change no branch, when the clone and origin have different commits on it, when origin does not answer, or when a checkout would write over a file git ignores. A list of pull requests that cannot be read SHALL NOT lead to a commit being dropped.
 
@@ -27,6 +27,9 @@ It SHALL stop, and change no branch, when the clone and origin have different co
 | here, one commit | merged with that head | `-2`, from origin's default branch |
 | the same, and `-2` is taken | merged with that head | `-3` |
 | only on origin, one commit | merged with that head | `-2` |
+| only on origin, one commit `(#19)` | none | the same branch, with the commit |
+| only on origin, one commit | cannot be read | `-2` |
+| only on origin, one commit `(#190)` | none | `-2` |
 | here, behind origin's | none | the same branch, at origin's commit |
 | here and on origin with different commits | none | stop; both are as they were |
 | here, one commit | cannot be read | the same branch, with the commit |

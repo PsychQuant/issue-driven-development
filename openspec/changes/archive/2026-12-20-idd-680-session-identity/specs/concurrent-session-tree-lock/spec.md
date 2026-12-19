@@ -2,7 +2,7 @@
 
 ### Requirement: A session recognizes its own lock whatever shell asks
 
-`idd-implement` and `idd-close` SHALL name themselves to the lock helper with `--session-of "$PPID"`. The helper SHALL take the id from the first of these that is usable (closed list): `IDD_SESSION_ID`; `session-` followed by `CLAUDE_CODE_SESSION_ID`; `tree-` followed by the pid. It SHALL take the pid from `CLAUDE_PID` when that names a live process, and otherwise from the option's value.
+`idd-implement` and `idd-close` SHALL name themselves to the lock helper with `--session-of "$PPID"`. The helper SHALL take the id from the first of these that is usable (closed list): `IDD_SESSION_ID`; `session-` followed by `CLAUDE_CODE_SESSION_ID`; `tree-` followed by the pid. It SHALL take the pid from `CLAUDE_PID` when that names a live process, and otherwise from the option's value when `ps` names that process `claude`, `node` or `bun`. Any other process may be a shell that ends with the command: the lock then SHALL record no pid, and its age decides whether it is stale, as for any lock whose pid cannot be verified.
 
 With `--session-of`, a lock SHALL belong to the caller when its holder is the caller's id. When `IDD_SESSION_ID` is not set it SHALL also belong to the caller when it records the caller's pid and the caller's start time; a start time that is missing or cannot be read SHALL NOT count as equal. `acquire` SHALL return 0 for a lock that belongs to the caller, and `release` SHALL remove it. `--id` and `--pid` without `--session-of` SHALL behave as before.
 
@@ -21,3 +21,5 @@ With `--session-of`, a lock SHALL belong to the caller when its holder is the ca
 | process A as `tree-<A>` | process A, session s1 | 0 |
 | process A, id `A` | process A with `IDD_SESSION_ID=B` | 3 |
 | process A, without a start time | process A, session s1 | 3 |
+| session s1 from a wrapper shell, no live `CLAUDE_PID` (no pid recorded) | process B, session s2 | 3 |
+| the same | session s1 again | 0 |

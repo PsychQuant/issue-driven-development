@@ -293,6 +293,12 @@ refute "f23l a CLAUDE_PID that is no live process is not recorded" test "$(lockp
 assert_eq "f23m without a session id the process names the holder" "tree-$CLB" \
   "$(rm -f "$L"; in_session "$CLB" "" "" acquire; lockpid_holder "$R")"
 bash "$HELPER" acquire --repo "$R" --session-of >/dev/null 2>&1; assert_exit "f23n --session-of without a value is usage" 2 $?
+# without a live CLAUDE_PID the pid handed in may be a wrapper shell that ends with the command
+for cp in "" 999999; do rm -f "$L"; in_session "$cp" s1 "" acquire
+  assert_eq "f23o CLAUDE_PID='$cp': no short-lived pid is recorded" "" "$(lockpid "$R")"
+  in_session "$CLB" s2 "" acquire; assert_exit "f23p … and the lock outlives that shell" 3 $?
+  in_session "$cp" s1 "" acquire; assert_exit "f23q … its own session renews it" 0 $?
+done
 kill "$CLA" "$CLB" 2>/dev/null; wait "$CLA" "$CLB" 2>/dev/null; rm -rf "$R"
 
 print_summary "idd-tree-lock"

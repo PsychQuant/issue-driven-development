@@ -1494,7 +1494,7 @@ No process that `close-stage.py` starts SHALL get `GIT_CONFIG` from the environm
 
 Before `mark_unattended` or `close-stage.py` first writes in `.claude/.idd/state/`, it SHALL ask git whether it ignores that folder and, when git does not, SHALL add the rule to the `info/exclude` of the repository's common git directory through the shared exclude writer, in a block of its own. No tracked file and no `.gitignore` SHALL be changed. A rule that cannot be added SHALL be reported in one line and SHALL NOT stop the run.
 
-Where `.claude/` cannot be written, `mark_unattended` SHALL write the marker to `idd-unattended.json` in the git directory of that working tree, and `is_unattended` and `clear_unattended` SHALL find it there. When neither can be written, `mark_unattended` SHALL return 1 and print one line that names the file; `idd-all` SHALL go on and put that line in the Action items.
+Where `.claude/` cannot be written, or git still shows the folder after the rule was added (a `.gitignore` that takes it back in), `mark_unattended` SHALL write the marker to `idd-unattended.json` in the git directory of that working tree, and `is_unattended` and `clear_unattended` SHALL find it there. Each of the two places SHALL be judged by its own age: a fresh marker in one SHALL count whatever the other holds, and only a stale one SHALL be removed. The clean-tree check of the branch setup SHALL NOT count files below `.claude/.idd/state/`. When neither can be written, `mark_unattended` SHALL return 1 and print one line that names the file; `idd-all` SHALL go on and put that line in the Action items.
 
 #### Scenario: a repository without an ignore rule
 
@@ -1510,6 +1510,7 @@ Where `.claude/` cannot be written, `mark_unattended` SHALL write the marker to 
 | ignores the folder already | the marker | empty | as it was |
 | no rule, `close-stage.py init` | the run state | empty | gains the rule |
 | `.claude` cannot be written | the marker, in the git directory | as it was | as git allows |
+| its `.gitignore` takes the folder back in | the marker, in the git directory | empty | gains the rule |
 | `.claude` cannot be written, and there is no git directory | nothing; exit 1 and one line | no repository | none |
 
 <!-- @trace
@@ -1532,7 +1533,7 @@ tests:
 ---
 ### Requirement: The spec preflight is asked before anything is made
 
-`idd-all` SHALL run `scripts/spec-preflight-early.sh` after it printed the path and before it writes the unattended marker, takes the tree lock, or makes a branch. The helper SHALL ask `spec-change.py preflight`, the one `idd-implement` asks, and write nothing. Rest mode SHALL ask once, before the run starts; a batch of named issues SHALL ask once, with every issue; `idd-all-chain` SHALL ask once, before its cluster branch, and its sub-runs SHALL NOT ask.
+`idd-all` SHALL run `scripts/spec-preflight-early.sh` after it printed the path and before it writes the unattended marker, takes the tree lock, or makes a branch. The helper SHALL ask `spec-change.py preflight`, the one `idd-implement` asks, and write nothing. Rest mode SHALL ask before the run starts, where every answer is one line and none stops the run, because the queue can hold issues that need no spec, and again for each issue it hands out, where a stop is the stop of that issue; a batch of named issues SHALL ask once, with every issue; `idd-all-chain` SHALL ask once, before its cluster branch, and its sub-runs SHALL NOT ask.
 
 The helper SHALL stop (exit 3) only on an answer that is certain to stop code work later: `init-openspec` while `spec-change.py` has no `init` subcommand, `linked-worktree`, or `install-spectra` in an unattended run or when npm cannot install it. `init-openspec` with such a subcommand SHALL go on (the run makes the directory on the branch of the issue), and so SHALL `declined` (the configuration says the repository writes no spec). It SHALL go on (exit 0, with one line) in every other case, among them an answer or a permission that could not be read, and SHALL go on when one of the issues is a meeting, which writes no spec. An issue is a meeting when its latest trusted Diagnosis says so or, when it has none, when its own text gives the type meeting. A missing argument is exit 2 and SHALL NOT read as go on.
 
@@ -1559,6 +1560,7 @@ The helper SHALL stop (exit 3) only on an answer that is certain to stop code wo
 | no Spectra, npm can install it | code work | attended | 0 |
 | Spectra missing or not working, npm is no remedy | code work | attended | 3 |
 | a linked worktree | code work | any | 3 |
+| no spec directory | rest mode, before it knows its issues | unattended | 0 |
 
 <!-- @trace
 source: idd-646-spec-preflight-early
@@ -1586,7 +1588,7 @@ The helper SHALL apply the first of these rows that fits (closed list):
 1. The branch is in the clone, all its commits are on origin's default branch, and origin has no branch of that name: it is moved to origin's default branch and used. When another working tree has it checked out, row 2's new branch is made instead.
 2. Its tip, in the clone or on origin, is the head commit of a merged pull request: it is left as it is, and a new branch with the first free suffix `-2`, `-3`, … is made from origin's default branch.
 3. It is in the clone with other commits: it is used, and brought up to origin's when origin only added to it.
-4. It is only on origin: as row 2.
+4. It is only on origin: when the list of merged pull requests was read whole (fewer than 100) and a commit that is not on the default branch names the issue, with `(#N)` at the end of its subject or a line `Refs #N`, it is checked out and used. Otherwise as row 2, with one line that says it could not be told.
 
 It SHALL stop, and change no branch, when the clone and origin have different commits on it, when origin does not answer, or when a checkout would write over a file git ignores. A list of pull requests that cannot be read SHALL NOT lead to a commit being dropped.
 
@@ -1604,6 +1606,9 @@ It SHALL stop, and change no branch, when the clone and origin have different co
 | here, one commit | merged with that head | `-2`, from origin's default branch |
 | the same, and `-2` is taken | merged with that head | `-3` |
 | only on origin, one commit | merged with that head | `-2` |
+| only on origin, one commit `(#19)` | none | the same branch, with the commit |
+| only on origin, one commit | cannot be read | `-2` |
+| only on origin, one commit `(#190)` | none | `-2` |
 | here, behind origin's | none | the same branch, at origin's commit |
 | here and on origin with different commits | none | stop; both are as they were |
 | here, one commit | cannot be read | the same branch, with the commit |
@@ -1658,9 +1663,9 @@ tests:
 ---
 ### Requirement: The branch holds the default branch before a verify round
 
-Before each verify round of a PR-path run, `idd-all` SHALL run `scripts/catch-up.sh`. When the branch of the issue is behind origin's default branch, the helper SHALL merge that branch in with a merge commit whose subject ends with `(#N)`; it SHALL NOT rewrite a commit. After a merge `idd-all` SHALL run the CI gate on the new head before the round, and SHALL repair a failure first. A `--in-chain` run and a direct-commit run SHALL NOT do this.
+Before each verify round of a PR-path run, `idd-all` SHALL run `scripts/catch-up.sh`. When the branch of the issue is behind origin's default branch, the helper SHALL merge the commit it just fetched for that branch (not the remote-tracking branch, which a narrower refspec leaves old) with a merge commit whose subject ends with `(#N)`; it SHALL NOT rewrite a commit. After a merge `idd-all` SHALL run the CI gate on the new head before the round, and SHALL repair a failure first. A `--in-chain` run and a direct-commit run SHALL NOT do this.
 
-The helper SHALL leave the branch as it was, say why in one line, and exit 0 when the merge conflicts, when tracked files have uncommitted changes, when a file that is not tracked stands where the default branch tracks one, when the branch is not one of the issue, or when git could not fetch or merge. The round SHALL go on then. Only a failed merge that could not be taken back SHALL stop the run (exit 4).
+The helper SHALL leave the branch as it was, say why in one line, and exit 0 when the merge conflicts, when tracked files have uncommitted changes, when a file that is not tracked stands where the default branch tracks one or needs a folder for one, when the branch is not one of the issue, or when git could not fetch or merge. The round SHALL go on then. Only a failed merge that could not be taken back SHALL stop the run (exit 4).
 
 #### Scenario: another pull request landed during the run
 
@@ -1677,6 +1682,8 @@ The helper SHALL leave the branch as it was, say why in one line, and exit 0 whe
 | changes the file the issue changed | clean | `conflict` | as it was |
 | a new file | a tracked file is changed | `skipped` | as it was |
 | a new file | an ignored file at that path | `skipped` | as it was, and so is the file |
+| a new file `conf/y` | an ignored file `conf` | `skipped` | as it was, and so is the file |
+| a new file, and the refspec of the clone leaves the branch out | clean | `merged` | holds both |
 | cannot be fetched | clean | `skipped` | as it was |
 
 <!-- @trace

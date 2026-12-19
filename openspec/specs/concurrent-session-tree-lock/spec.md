@@ -245,7 +245,7 @@ A session attempting to acquire a lock that is already present SHALL decide whet
 
 An unknown start time SHALL NOT count as a different one. A stale lock SHALL be reclaimed atomically and acquisition SHALL succeed; a live holder SHALL make acquisition report held-by-live-other. `reclaim-stale` SHALL follow the same table. A heartbeat-TTL check MAY serve only as a backup when the PID cannot be verified; a lock SHALL NOT be reclaimed merely because the holder appears idle.
 
-The recorded PID SHALL be a **persistent process that represents the holder's live session** (the harness shell, `$PPID`; with `--session-of`, the process `CLAUDE_PID` names when it is alive) — NOT the ephemeral pid of the short-lived lock helper subprocess (`$$`), which dies the instant `acquire` returns and would make every subsequent acquire reclaim the lock unconditionally (defeating isolation entirely). Acceptance fixtures SHALL exercise alive/dead holders using a **separate process whose lifetime the test controls**, not the always-alive test-runner pid, so the fixtures fail if the recorded pid is the ephemeral helper pid.
+The recorded PID SHALL be a **persistent process that represents the holder's live session** (the harness shell, `$PPID`; with `--session-of`, as the requirement "A session recognizes its own lock whatever shell asks" states) — NOT the ephemeral pid of the short-lived lock helper subprocess (`$$`), which dies the instant `acquire` returns and would make every subsequent acquire reclaim the lock unconditionally (defeating isolation entirely). Acceptance fixtures SHALL exercise alive/dead holders using a **separate process whose lifetime the test controls**, not the always-alive test-runner pid, so the fixtures fail if the recorded pid is the ephemeral helper pid.
 
 #### Scenario: dead holder's lock is reclaimed
 
@@ -398,7 +398,7 @@ tests:
 ---
 ### Requirement: A session recognizes its own lock whatever shell asks
 
-`idd-implement` and `idd-close` SHALL name themselves to the lock helper with `--session-of "$PPID"`. The helper SHALL take the id from the first of these that is usable (closed list): `IDD_SESSION_ID`; `session-` followed by `CLAUDE_CODE_SESSION_ID`; `tree-` followed by the pid. It SHALL take the pid from `CLAUDE_PID` when that names a live process, and otherwise from the option's value.
+`idd-implement` and `idd-close` SHALL name themselves to the lock helper with `--session-of "$PPID"`. The helper SHALL take the id from the first of these that is usable (closed list): `IDD_SESSION_ID`; `session-` followed by `CLAUDE_CODE_SESSION_ID`; `tree-` followed by the pid. It SHALL take the pid from `CLAUDE_PID` when that names a live process, and otherwise from the option's value when `ps` names that process `claude`, `node` or `bun`. Any other process may be a shell that ends with the command: the lock then SHALL record no pid, and its age decides whether it is stale, as for any lock whose pid cannot be verified.
 
 With `--session-of`, a lock SHALL belong to the caller when its holder is the caller's id. When `IDD_SESSION_ID` is not set it SHALL also belong to the caller when it records the caller's pid and the caller's start time; a start time that is missing or cannot be read SHALL NOT count as equal. `acquire` SHALL return 0 for a lock that belongs to the caller, and `release` SHALL remove it. `--id` and `--pid` without `--session-of` SHALL behave as before.
 
@@ -417,6 +417,8 @@ With `--session-of`, a lock SHALL belong to the caller when its holder is the ca
 | process A as `tree-<A>` | process A, session s1 | 0 |
 | process A, id `A` | process A with `IDD_SESSION_ID=B` | 3 |
 | process A, without a start time | process A, session s1 | 3 |
+| session s1 from a wrapper shell, no live `CLAUDE_PID` (no pid recorded) | process B, session s2 | 3 |
+| the same | session s1 again | 0 |
 
 <!-- @trace
 source: idd-680-session-identity
@@ -440,9 +442,9 @@ tests:
 ---
 ### Requirement: A pull-request run settles its folder before it makes a branch
 
-In PR mode `idd-all` SHALL ask for the tree lock through `scripts/claim-tree.sh` before it writes the unattended marker, resets or records a run state, or makes or checks out a branch, and SHALL use the folder the helper prints for every later step. It SHALL print that folder on a line that begins `→ Working in:`. A `--in-chain` run, a direct-commit run and the issues of a rest run SHALL NOT ask. A run from scratch SHALL ask again in the branch setup, when the issue has its number; when the answer is another folder then, the unattended marker SHALL move there.
+In PR mode `idd-all` SHALL ask for the tree lock through `scripts/claim-tree.sh` before it writes the unattended marker, resets or records a run state, or makes or checks out a branch, and SHALL use the folder the helper prints for every later step. It SHALL print that folder on a line that begins `→ Working in:`. A `--in-chain` run, a direct-commit run and the issues of a rest run SHALL NOT ask. A run from scratch SHALL ask again in the branch setup, when the issue has its number; until that answer it SHALL neither write nor clear the unattended marker, nor anything else, in a folder another session holds; the marker of an unattended run is then written in the folder the second answer names, and the state of the other session stays as it is.
 
-When another live session holds the lock, the helper SHALL make the standalone clone of the issue with `idd-clone.py create` and take the lock of that clone. It SHALL exit with one of these codes (closed list): `0` with the folder on stdout; `2` usage; `3` another live session works on the issue in its clone, or the given folder is such a clone and is held; `4` the lock is held and the clone could not be made. On `3` and `4` stdout SHALL be empty and `idd-all` SHALL stop before it writes anything. A lock that cannot be written SHALL NOT stop the run.
+When another live session holds the lock, the helper SHALL make the standalone clone of the issue with `idd-clone.py create` and take the lock of that clone. It SHALL exit with one of these codes (closed list): `0` with the folder on stdout; `2` usage; `3` another live session works on the issue in its clone, or the given folder is such a clone and is held; `4` the lock is held and the clone could not be made; `5` the lock is held and the issue has no number yet, with the held folder on stdout. On `3` and `4` stdout SHALL be empty and `idd-all` SHALL stop before it writes anything. A lock that cannot be written SHALL NOT stop the run.
 
 #### Scenario: another session holds the tree
 
@@ -460,7 +462,7 @@ When another live session holds the lock, the helper SHALL make the standalone c
 | held by another live session | 31 | there, free | 0 | that clone |
 | held by another live session | 31 | there, held by another live session | 3 | none |
 | held, and the folder is a clone of this kind | 31 | not asked | 3 | none |
-| held by another live session | no number yet | not asked | 0 | the folder itself |
+| held by another live session | no number yet | not asked | 5 | the folder itself, nothing written there |
 | held by another live session, no origin | 31 | cannot be made | 4 | none |
 | cannot be written | 31 | not asked | 0 | the folder itself |
 
@@ -494,7 +496,7 @@ tests:
 | --- | --- | --- |
 | can be fetched, and holds another one | 0 | both have their content |
 | the clone is used again, with a changed file in the submodule | 0 | the change is there |
-| the clone is used again, and the submodule has no content | 0 | it has its content |
+| the clone is used again, and the submodule, or one nested in it, has no content | 0 | it has its content |
 | cannot be fetched | 3 | no clone is left |
 
 <!-- @trace
