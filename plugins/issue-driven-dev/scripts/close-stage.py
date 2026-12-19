@@ -38,14 +38,17 @@ Subcommands
         the stop merges — from the run state's stop mode and round record only
         (scripts/lib/stopmode.py). Prints one JSON line. Exit 0 decided, 3 could
         not decide (no run state, no round): the answer is then stop, no merge.
-  run   --cwd C --repo O/R --issue N [--ci-timeout S] [--ci-grace S] [--rest-token K]
+  run   --cwd C --repo O/R --issue N [--ci-timeout S] [--ci-grace S] [--retry yes] [--rest-token K]
         Phase 5c: every guardrail, then the squash merge (PR) or the push
         (direct-commit). For an issue of a rest run the token of that run is checked when the stage starts
         and again, holding the lock of the run, right before the merge; a run that was stopped is not merged. The
         CI guardrail runs the local CI gate
         (idd-ci-gate.sh) on the verified commit, unless the gate stored a pass for that commit and
         the command it would run now since this run began (#659); only in remote mode (exit 10)
-        does it wait for the PR's remote checks. Prints one JSON line and writes it to
+        does it wait for the PR's remote checks: --ci-timeout, else ci.remote_wait_seconds as the gate reads it, else
+        an hour (#811). A commit that failed the CI guardrail is checked again only with --retry yes, which a person
+        asks for (#517); the result says in `rerun` whether the stage can run again by itself (anytime: the checks had
+        not ended, or the gate could not run) or only when a person asks (person). Prints one JSON line and writes it to
         C/.claude/.idd/state/idd-all-result-N.json.
         A merge this run already made is found, not made again: when the result at C was
         written by the same run (its run_id) and says merged, or says a merge was started
@@ -66,7 +69,7 @@ Subcommands
         it writes the unattended marker of a run.
   gate and next take --rest-token K as well: for an issue of a rest run they write the round record and the
         fix answer only with the token of that run (without it gate is unparseable and next answers stop).
-  reset --cwd C --issue N [--rest-token K] [--finish yes]
+  reset --cwd C --issue N [--rest-token K] [--finish yes | --keep-stopped yes]
         Abort duty: remove this issue's run-state and result files. (init does the
         same for the run it records.) With --finish yes it also removes the gate's answer
         file (#603, through invalidate_gate_answer) and clears the unattended marker
@@ -159,7 +162,7 @@ sys.path.insert(0, os.path.join(HERE, "lib"))
 import cloudsession  # noqa: E402  scripts/lib/cloudsession.py — is this a Claude Code cloud session? (#416)
 import reststate  # noqa: E402  scripts/lib/reststate.py — what the state of a rest run is
 import workflows  # noqa: E402  scripts/lib/workflows.py — does a push to the default branch publish?
-from ghread import (CI_GATE_RESULTS, GH, GIT, SLEEP, TEST, Stop, comment_hidden, gh_json, git, issue_comments, issue_view, iso,  # noqa: E402
+from ghread import (CI_GATE, CI_GATE_RESULTS, GH, GIT, SLEEP, TEST, Stop, comment_hidden, gh_json, git, issue_comments, issue_view, iso,  # noqa: E402
                     local_ci, now, gh_paginated, origin_mismatch, parse_iso, run_cmd, session_login, stored_ci_pass, ts, first_line)
 from intent import (check_intent, check_premise, check_issue_authors, check_meeting, check_others,  # noqa: E402
                     check_pr_people, issue_meta)
@@ -167,6 +170,8 @@ from stopmode import MODES, answered_fix, decide, fix_key  # noqa: E402  scripts
 
 WRITE_PERMS = {"WRITE", "MAINTAIN", "ADMIN"}
 STATE_TTL = 24 * 3600
+RUN_MAX = 7 * 24 * 3600   # #576: how long a run without a stop mode can go on, however lately it was verified
+REMOTE_WAIT = 3600        # #811: the wait for remote checks when the CI gate names none (its own default)
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 MERGED_BRANCH = ("delete", "keep")   # #644: what the run does with its branch once its pull request is merged
@@ -988,11 +993,24 @@ def cmd_place(argv):
     return 0
 
 
+def stopped_to_resume(cwd, n):
+    """True for a run whose record Phase 6 leaves in place (#517): a run that names its issue, can reach the close stage
+    (no --review, no --in-chain, not an issue of a rest run), and merged or pushed nothing. The next /idd-all of the issue
+    removes it (reset without --keep-stopped, and init)."""
+    st = the_record(cwd, n)
+    if not st or st.get("review") or st.get("in_chain") or st.get("rest_root") not in (None, "none"):
+        return False
+    kind, r = result_kind(cwd, n)
+    return kind == "none" or (kind == "other" and r.get("status") == "stopped" and r.get("push_attempted") is not True)
+
+
 def cmd_reset(argv):
-    a = parse(argv, {"--cwd": "value", "--issue": "value", "--rest-token": "value", "--finish": "value"})
+    a = parse(argv, {"--cwd": "value", "--issue": "value", "--rest-token": "value", "--finish": "value",
+                     "--keep-stopped": "value"})
     if a is None or not a.get("--cwd") or not os.path.isdir(a["--cwd"]) or not re.match(r"^[0-9]+$", a.get("--issue", "")) \
-            or a.get("--finish", "yes") != "yes":
-        return usage("reset needs --cwd <dir> --issue <digits> [--rest-token K] [--finish yes]")
+            or a.get("--finish", "yes") != "yes" or a.get("--keep-stopped", "yes") != "yes" \
+            or ("--finish" in a and "--keep-stopped" in a):
+        return usage("reset needs --cwd <dir> --issue <digits> [--rest-token K] [--finish yes | --keep-stopped yes]")
     finish = "--finish" in a   # also the gate's answer and the unattended marker: the whole clean-up of the issue, in one command
     cwd, n = os.path.realpath(a["--cwd"]), int(a["--issue"])
     root = rest_root_of(cwd, n)
@@ -1010,6 +1028,11 @@ def cmd_reset(argv):
                 paths = [p for p in paths if p not in (result_path(a["--cwd"], a["--issue"]), state_path(a["--cwd"], a["--issue"]))]
                 print("close-stage: reset kept the result and the run of the issue: the result may record a merge "
                       "(merge-unconfirmed), or another session closes the merge it records", file=sys.stderr)
+            if "--keep-stopped" in a and stopped_to_resume(cwd, n):
+                paths = []
+                print(f"close-stage: reset kept the run of #{n} and its result: nothing was merged, and the close stage can run "
+                      "again for the same commit while the run is not older than 24 hours (counted from its last verify round)",
+                      file=sys.stderr)
             if finish and os.path.isdir(state_dir(a["--cwd"])):
                 paths.append(None)   # the gate's answer and the marker are removed below, under the same locks
             if not paths:
@@ -1596,17 +1619,24 @@ def load_state(cwd, repo, n):
     except Stop as exc:
         raise Stop(f"{exc} (Step 0.7 records the run's flags) — not merging")
     try:
-        age = now() - parse_iso(st["created_at"])
+        created = last = parse_iso(st["created_at"])
     except (KeyError, ValueError, TypeError):
         raise Stop("the run state has no readable creation time — not merging")
-    # A run with a stop mode can run for long (#595): its age counts from the last verify round it recorded.
-    if st.get("verify_stop") and st.get("rounds"):
+    # A run can be long (several verify rounds, a wait for a person), so its age counts from the last verify round it
+    # recorded (#595 for stop modes, #576 for every run). What came after the run began is still read from its start.
+    if st.get("rounds"):
         try:
-            age = now() - parse_iso(st["rounds"][-1]["at"])
+            last = parse_iso(st["rounds"][-1]["at"])
         except (KeyError, ValueError, TypeError):
             raise Stop("the run state has no readable time for its last verify round — not merging")
+    again = f"run the same /idd-all command for #{n} again, with the flags you used"
+    # A run without a stop mode has two rounds at most: one created this long ago is an earlier run's record that a
+    # gate call touched.
+    if not st.get("verify_stop") and now() - created > RUN_MAX:
+        raise Stop(f"the run state is older than 7 days (an earlier run's) — not merging; {again}")
+    age = now() - last
     if age > STATE_TTL or age < -300:
-        raise Stop(f"the run state is older than 24 hours (an earlier run's) — not merging; run the same /idd-all command for #{n} again, with the flags you used")
+        raise Stop(f"the run state is older than 24 hours (an earlier run's) — not merging; {again}")
     return st
 
 
@@ -1677,6 +1707,58 @@ def trap_hits(text):
 
 # ── run: PR ────────────────────────────────────────────────────────────────
 
+class CIStop(Stop):
+    """Guardrail 2 did not pass. `result` is its word when the commit failed a check (recorded, and only a person asks for
+    another try, #517), None when the checks gave no answer yet or could not run (the stage can run again by itself,
+    #811); `pending` names the checks that were still running."""
+
+    def __init__(self, reason, result=None, pending=()):
+        super().__init__(reason)
+        self.result, self.pending = result, list(pending)
+
+
+def ci_step(cwd, n, st, sha, retry, partial, check):
+    """Run guardrail 2 (`check`) for this commit with its record in the run state (#517). A commit that failed it before is
+    not checked again until a person asks (`retry`): the run never repeats a failed check until it passes. The result
+    names the attempt and the earlier failures on the same commit."""
+    failed = [f for f in st.get("ci_failures") or [] if isinstance(f, dict) and f.get("sha") == sha]
+    partial["ci_attempt"] = len(failed) + 1
+    if failed:
+        partial["ci_earlier_failures"] = failed
+    if failed and not retry:
+        partial.update(ci_attempt=len(failed), rerun="person")
+        raise Stop(f"guardrail 2 (CI) — this commit failed it already ({failed[-1].get('result')}, {failed[-1].get('at')}); "
+                   "it is run again only when a person asks for it (close-stage.py run --retry yes)")
+    try:
+        return check()
+    except CIStop as exc:
+        partial["rerun"] = "person" if exc.result else "anytime"
+        if exc.pending:
+            partial["remote_ci_pending"] = exc.pending
+        if exc.result:
+            with state_lock(cwd, n):
+                cur = the_record(cwd, int(n))
+                if cur and cur.get("run_id") == st.get("run_id"):
+                    write_state(cwd, n, dict(cur, ci_failures=list(cur.get("ci_failures") or [])
+                                             + [{"sha": sha, "result": exc.result, "at": iso(now())}]))
+        raise
+
+
+def ci_tries(partial):
+    """What a merge or push reports about guardrail 2: which attempt on this commit passed, and the earlier failures."""
+    return {k: partial[k] for k in ("ci_attempt", "ci_earlier_failures") if k in partial}
+
+
+def remote_wait(cwd, asked):
+    """Seconds to wait for remote checks: what the call asked (--ci-timeout), else ci.remote_wait_seconds as the CI gate
+    reads it (`status`, the one reader of the ci field, #811), else an hour."""
+    if asked is not None:
+        return asked
+    rc, out, err = run_cmd(CI_GATE + ["status", "--cwd", cwd])
+    found = re.findall(r"(?m)^REMOTE_WAIT_SECONDS=([0-9]+)$", out)
+    return float(found[0]) if rc == 10 and len(found) == 1 else float(REMOTE_WAIT)
+
+
 def wait_for_checks(repo, pr, expect_pr_event, timeout, grace):
     """Accept only a check set that is all passed AND has not changed for `grace` seconds.
 
@@ -1704,7 +1786,7 @@ def wait_for_checks(repo, pr, expect_pr_event, timeout, grace):
                 raise Stop(f"guardrail 2 (CI checks) — gh pr checks exited {rc}: {err.strip()[:200]}")
         bad = [str(c.get("name")) for c in checks if c.get("bucket") in ("fail", "cancel")]
         if bad:
-            raise Stop(f"guardrail 2 (CI checks) — failed: {', '.join(bad)}")
+            raise CIStop(f"guardrail 2 (CI checks) — failed: {', '.join(bad)}", result=f"failed: {', '.join(bad)}")
         pending = [str(c.get("name")) for c in checks if c.get("bucket") == "pending"]
         pr_event = any(c.get("event") in ("pull_request", "pull_request_target") for c in checks)
         current = sorted((str(c.get("name")), str(c.get("bucket"))) for c in checks)
@@ -1720,7 +1802,7 @@ def wait_for_checks(repo, pr, expect_pr_event, timeout, grace):
                 what = "no pull_request check has appeared although a workflow runs on every pull_request"
             else:
                 what = "the check set was still changing"
-            raise Stop(f"guardrail 2 (CI checks) — still waiting after {int(timeout // 60)} minute(s): {what}")
+            raise CIStop(f"guardrail 2 (CI checks) — still waiting after {int(timeout // 60)} minute(s): {what}", pending=pending)
         time.sleep(20 * SLEEP)
 
 
@@ -1757,8 +1839,10 @@ def ci_guardrail(cwd, sha, st):
         return "pass"
     if rc == 10:
         return "remote"
-    raise Stop(f"guardrail 2 (CI) — the local CI gate ended with {CI_GATE_RESULTS.get(rc, 'an unknown code')} (exit {rc}) "
-               f"for {sha[:7]}; run scripts/idd-ci-gate.sh run --commit {sha[:7]} to see it")
+    word = CI_GATE_RESULTS.get(rc, "an unknown code")
+    raise CIStop(f"guardrail 2 (CI) — the local CI gate ended with {word} (exit {rc}) "
+                 f"for {sha[:7]}; run scripts/idd-ci-gate.sh run --commit {sha[:7]} to see it",
+                 result=word if rc in (1, 2) else None)   # not-configured and error say nothing about the commit
 
 
 def check_merge_queue(repo, branch):
@@ -1925,7 +2009,7 @@ def rest_recheck(cwd, n, root, token):
     return fd
 
 
-def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None):
+def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False):
     default = st["default"]
     prs = gh_json(["pr", "list", "--repo", repo, "--head", st["branch"], "--state", "open",
                    "--json", "number,headRefName,baseRefName,headRefOid,title,url,isCrossRepository"], "the open PRs")
@@ -1946,11 +2030,11 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None):
 
     # Local CI decides; remote checks are waited for only in remote mode. With a local pass they are read once,
     # right before the merge, and reported (capability local-ci-gate: they do not block the merge decision).
-    local = ci_guardrail(cwd, sha, st)
-    if local == "remote":
-        ci = wait_for_checks(repo, pr["number"], expects_pr_checks(cwd, sha, default), timeout, grace)
-    else:
-        ci = "local CI passed"
+    def ci_check():
+        if ci_guardrail(cwd, sha, st) == "pass":
+            return "pass", "local CI passed"
+        return "remote", wait_for_checks(repo, pr["number"], expects_pr_checks(cwd, sha, default), remote_wait(cwd, timeout), grace)
+    local, ci = ci_step(cwd, n, st, sha, retry, partial, ci_check)
 
     refs = gh_json(["pr", "view", str(pr["number"]), "--repo", repo, "--json", "closingIssuesReferences"],
                    "the PR's closing references").get("closingIssuesReferences") or []
@@ -2037,12 +2121,12 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None):
     return {"status": "merged", "pr": pr["number"], "pr_url": pr.get("url"), "merge_sha": merge_sha,
             "merged_at": view.get("mergedAt"),
             "verified_sha": sha, "reviewed_base": base, "verify_url": gate.get("verify_url"), "ci": ci,
-            "local_ci": local, "low_in_scope": gate.get("low_in_scope") or 0, "default": default, **remote}
+            "local_ci": local, "low_in_scope": gate.get("low_in_scope") or 0, "default": default, **remote, **ci_tries(partial)}
 
 
 # ── run: direct-commit ─────────────────────────────────────────────────────
 
-def run_direct(st, cwd, repo, n, partial):
+def run_direct(st, cwd, repo, n, partial, retry=False):
     default = st["default"]
     cur = git(cwd, "branch", "--show-current")
     if cur != default:
@@ -2062,7 +2146,7 @@ def run_direct(st, cwd, repo, n, partial):
     merge_gate(st, rc, gate, head)
     # Local CI before the push. In remote mode there is no remote result for commits that were never pushed,
     # so the push proceeds and remote CI runs after it (as before #465).
-    local = ci_guardrail(cwd, head, st)
+    local = ci_step(cwd, n, st, head, retry, partial, lambda: ci_guardrail(cwd, head, st))
     # The local CI gate can run for up to an hour: what can change meanwhile is read again before the push,
     # as the PR path does after its CI wait (verify r8 #1).
     since = parse_iso(st["created_at"])
@@ -2095,7 +2179,7 @@ def run_direct(st, cwd, repo, n, partial):
         raise Stop(f"pushed, but GitHub's {default} is at {str(landed)[:7]}, not {head[:7]} — check the remote before closing")
     return {"status": "pushed", "push_from": base, "push_to": head, "count": len(commits),
             "verified_sha": head, "reviewed_base": base, "verify_url": gate.get("verify_url"), "default": default,
-            "local_ci": local, "low_in_scope": gate.get("low_in_scope") or 0}
+            "local_ci": local, "low_in_scope": gate.get("low_in_scope") or 0, **ci_tries(partial)}
 
 
 def write_final(cwd, n, result, lock_root, token):
@@ -2133,13 +2217,13 @@ def write_final(cwd, n, result, lock_root, token):
 
 def cmd_run(argv):
     a = parse(argv, {"--cwd": "value", "--repo": "value", "--issue": "value",
-                     "--ci-timeout": "value", "--ci-grace": "value", "--rest-token": "value"})
-    if a is None or not common_ok(a):
-        return usage("run needs --cwd <dir> --repo owner/repo --issue <digits>")
+                     "--ci-timeout": "value", "--ci-grace": "value", "--rest-token": "value", "--retry": "value"})
+    if a is None or not common_ok(a) or a.get("--retry", "yes") != "yes":
+        return usage("run needs --cwd <dir> --repo owner/repo --issue <digits>, optionally --retry yes")
     try:
-        timeout = float(a.get("--ci-timeout", 900))
+        timeout = float(a["--ci-timeout"]) if "--ci-timeout" in a else None   # None: ci.remote_wait_seconds (remote_wait)
         grace = float(a.get("--ci-grace", 90))
-        assert math.isfinite(timeout) and math.isfinite(grace) and timeout >= 0 and grace >= 0
+        assert (timeout is None or (math.isfinite(timeout) and timeout >= 0)) and math.isfinite(grace) and grace >= 0
     except (ValueError, AssertionError):
         return usage("--ci-timeout and --ci-grace are non-negative seconds")
     if cloudsession.is_cloud():   # #416: before anything is read or written, whatever the run state says
@@ -2255,9 +2339,9 @@ def cmd_run(argv):
             check_premise(comments)
         partial["proposed_corrections"] = corrections   # in the result written before the merge call too
         if st.get("path") == "PR":
-            result = run_pr(st, cwd, repo, n, timeout, grace, partial, guard)
+            result = run_pr(st, cwd, repo, n, timeout, grace, partial, guard, retry="--retry" in a)
         elif st.get("path") == "direct-commit":
-            result = run_direct(st, cwd, repo, n, partial)
+            result = run_direct(st, cwd, repo, n, partial, retry="--retry" in a)
         else:
             raise Stop("the run state has no path")
         result["done_at"] = iso(now())

@@ -198,7 +198,7 @@ pr_scenario stale; python3 - "$C/.claude/.idd/state/idd-all-run-7.json" <<'EOF'
 import json, sys
 p = sys.argv[1]; d = json.load(open(p)); d["created_at"] = "2020-01-01T00:00:00Z"; json.dump(d, open(p, "w"))
 EOF
-run_stage; stop_case "a run state from an earlier run" "24 hours"
+run_stage; stop_case "a run state from an earlier run" "older than 7 days"
 pr_scenario stale-result; echo '{"status":"merged","pr":9,"merge_sha":"bbbb"}' > "$C/.claude/.idd/state/idd-all-result-7.json"
 init_state PR PR yes no; run_stage
 assert_eq "an earlier result file is not reused" "stopped" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"])' "$C/.claude/.idd/state/idd-all-result-7.json")"
@@ -583,6 +583,54 @@ for rc in 1 2 3 4 7; do
   assert_eq "local CI gate exits $rc: the remote checks are not read" "0" "$(calls_with '"pr", "checks"')"
 done
 # spec-example: local-ci-gate / stored result and what the close stage does
+# spec-example: idd-pr-hitl-modes / running the close stage again on the same commit
+state_val() { python3 -c 'import json,sys; st=json.load(open(sys.argv[1])); print(eval(sys.argv[2]))' "$C/.claude/.idd/state/idd-all-run-7.json" "$1"; }
+retry_stage() { OUT=$(IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" run --cwd "$C" --repo $REPO --issue $N --ci-timeout 0.5 --ci-grace 0 "$@" 2>"$S/err"); RC=$?; }   # #517
+keep_reset() { python3 "$CS" reset --cwd "$C" --issue $N "$@" 2>"$S/err"; RC=$?; }
+kept_files() { ( cd "$C/.claude/.idd/state" 2>/dev/null && ls idd-all-run-7.json idd-all-result-7.json 2>/dev/null | tr '\n' ' ' ); }
+pr_scenario ci-retry; ci_gate 1; run_stage; stop_case "ci-retry: the local CI gate fails" "ended with fail"
+assert_eq "ci-retry: the result says a person asks for another try" person "$(printf '%s' "$OUT" | field rerun)"
+assert_eq "ci-retry: the failure is in the run state" "['fail']" "$(state_val '[c["result"] for c in st["ci_failures"]]')"
+keep_reset --keep-stopped yes; assert_eq "ci-retry: Phase 6 keeps the run and its result" "idd-all-result-7.json idd-all-run-7.json " "$(kept_files)"
+ci_gate 0; retry_stage; stop_case "ci-retry: run again without --retry" "a person asks for it"
+assert_eq "ci-retry: without --retry the gate does not run again" 1 "$(gate_runs)"
+retry_stage --retry yes; assert_eq "ci-retry: run again when a person asks: merged" merged "$(printf '%s' "$OUT" | field status)"
+assert_eq "ci-retry: the result says which attempt it was" 2 "$(printf '%s' "$OUT" | field ci_attempt)"
+assert_grep "ci-retry: and lists the earlier result on this commit" "'result': 'fail'" "$(printf '%s' "$OUT" | field ci_earlier_failures)"
+assert_eq "ci-retry: the verify report was not asked for again" 1 "$(rounds_len)"
+keep_reset --keep-stopped yes; assert_eq "ci-retry: after the merge Phase 6 removes both" "" "$(kept_files)"
+pr_scenario ci-retry-newcommit; ci_gate 1; run_stage; work_commit "fix: again (#7)"; pr_fixture "$SHA"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; ci_gate 0; run_stage
+assert_eq "a failure on an earlier commit does not hold the next one" merged "$(printf '%s' "$OUT" | field status)"
+pr_scenario ci-retry-remote; echo '[{"name": "test", "bucket": "fail", "event": "pull_request"}]' > "$S/gh/checks-1.json"; run_stage
+assert_eq "a failed remote check: another try needs a person" person "$(printf '%s' "$OUT" | field rerun)"
+pr_scenario ci-pending-again; echo '[{"name": "Analyze (swift)", "bucket": "pending", "event": "pull_request"}]' > "$S/gh/checks-1.json"; echo 8 > "$S/gh/checks.rc"; run_stage
+stop_case "remote checks still pending" "pending: Analyze (swift)"
+assert_eq "still pending: the result names the check (#811)" "['Analyze (swift)']" "$(printf '%s' "$OUT" | field remote_ci_pending)"
+assert_eq "still pending: the stage can run again without a person's word" anytime "$(printf '%s' "$OUT" | field rerun)"
+echo 0 > "$S/gh/checks.rc"; echo '[{"name": "Analyze (swift)", "bucket": "pass", "event": "pull_request"}]' > "$S/gh/checks-1.json"; rm -f "$S/gh/checks.count"; retry_stage
+assert_eq "the checks ended: run again, merged without a new verify round (#811)" merged "$(printf '%s' "$OUT" | field status)"
+pr_scenario ci-unset-again; ci_gate 3; run_stage; assert_eq "the gate has no command: run again once it is set" anytime "$(printf '%s' "$OUT" | field rerun)"
+for how in "review|PR PR yes no" "chain|PR PR no yes"; do
+  pr_scenario "keep-stopped-${how%%|*}"; init_state $(printf '%s' "${how#*|}"); run_stage; keep_reset --keep-stopped yes
+  assert_eq "a ${how%%|*} run: Phase 6 keeps nothing, it never merges" "" "$(kept_files)"
+done
+pr_scenario keep-stopped-nomerge; keep_reset --keep-stopped yes; assert_eq "a run that never reached the close stage: its record is kept" "idd-all-run-7.json " "$(kept_files)"
+keep_reset; assert_eq "reset without the flag removes it" "" "$(kept_files)"
+pr_scenario keep-stopped-bad; keep_reset --keep-stopped no; assert_exit "--keep-stopped takes yes only" 64 "$RC"
+retry_stage --retry no; assert_exit "--retry takes yes only" 64 "$RC"
+# spec-example: idd-pr-hitl-modes / how long the close stage waits for remote checks
+wait_asked() { python3 - "$CS" "$C" "$@" <<'PY'
+import importlib.util, sys
+sys.argv[0] = "x"
+spec = importlib.util.spec_from_file_location("cs", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+print(m.remote_wait(sys.argv[2], float(sys.argv[3]) if len(sys.argv) > 3 else None))
+PY
+}
+new_scenario ci-wait; mkdir -p "$C/.claude/.idd"; unset IDD_CI_GATE; export IDD_CLOSE_STAGE_TEST=1
+wait_cfg() { printf '%s\n' "$1" > "$C/.claude/.idd/local.json"; }
+wait_cfg '{"ci":{"mode":"remote"}}'; assert_eq "no ci.remote_wait_seconds: one hour" 3600.0 "$(wait_asked)"
+wait_cfg '{"ci":{"mode":"remote","remote_wait_seconds":5400}}'; assert_eq "ci.remote_wait_seconds 5400" 5400.0 "$(wait_asked)"
+assert_eq "--ci-timeout wins over the configuration" 420.0 "$(wait_asked 420)"
 stored_ci() { # commit result command-hash [ended-utc] [run id | this | none] → the file the gate leaves beside the run state; the gate now runs the command whose hash is aaa…
   python3 -c '
 import json, os, sys, time
@@ -2058,8 +2106,15 @@ pr_scenario stop-ttl-mode; init_state PR PR no no unattended exhaustive-all; gat
 assert_eq "exhaustive-all, created 30 h ago, last round 2 h ago: merged" merged "$(printf '%s' "$OUT" | field status)"
 pr_scenario stop-ttl-old; init_state PR PR no no unattended exhaustive-all; gate_run; age_state 30 26; run_stage
 stop_case "exhaustive-all, last round 26 h ago" "older than 24 hours"
+# spec-example: idd-pr-hitl-modes / the age of a run
 pr_scenario stop-ttl-nomode; gate_run; age_state 30 2; run_stage
-stop_case "no stop mode, created 30 h ago" "older than 24 hours"
+assert_eq "no stop mode, created 30 h ago, last round 2 h ago: merged (#576)" merged "$(printf '%s' "$OUT" | field status)"
+pr_scenario stop-ttl-nomode-old; gate_run; age_state 30 26; NO_PREGATE=1 run_stage
+stop_case "no stop mode, last round 26 h ago" "older than 24 hours"
+pr_scenario stop-ttl-nomode-week; gate_run; age_state 170 2; NO_PREGATE=1 run_stage
+stop_case "no stop mode, created more than 7 days ago, last round 2 h ago" "older than 7 days"
+pr_scenario stop-ttl-nomode-norounds; age_state 30 0; NO_PREGATE=1 run_stage
+stop_case "no stop mode, created 30 h ago, no round recorded" "older than 24 hours"
 
 # spec (Unattended fix loop … two-round limit): a third round is caught by the close stage
 pr_scenario stop-third-round; gate_run

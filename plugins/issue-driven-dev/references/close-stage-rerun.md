@@ -1,0 +1,33 @@
+# 對同一個 commit 再跑一次 close stage（#517、#576、#811）
+
+`/idd-all` 停在 close stage 時，verify 報告、PR 與 commit 都還在。只要 commit 沒變，可以只再跑 Phase 5c，不必再花一輪 verify。`close-stage.py run` 每一次都把每一道檢查重新跑過（從 GitHub 與 git 讀），沒有任何一道因為上次過了就略過。
+
+## 什麼時候可以
+
+全部成立（封閉列舉，不得依性質相似類推）：
+
+1. 這次 run 指名 issue（不是 rest run 的一張），不帶 `--review`、`--in-chain`，也沒有 merge 或 push 過。Phase 6 的 `reset --keep-stopped yes` 只替這種 run 留下 run-state 與結果檔。下一次 `/idd-all #N` 開始時會刪掉它們。
+2. run 沒有過期：從最後一輪 verify 算起不超過 24 小時；沒有停止模式的 run 另外不超過建立後 7 天（最多兩輪 verify，更久的是先前某次 run 留下的紀錄）。
+3. branch 的 HEAD 就是 verify 審過的 commit。有新的 commit 就要再一輪 verify。
+
+期限不再放寬：run 開始之後別人在 issue 或 PR 上做的事，close stage 照樣從 run 開始的時間讀起，會停；但它讀的不是全部的前提，隔得越久，「報告還對」就越不可靠。
+
+## 怎麼跑
+
+結果 JSON 的 `rerun` 決定要不要先有人說：
+
+| `rerun` | 停下的原因 | 怎麼再跑 |
+|---|---|---|
+| `anytime` | 等到時限 check 還沒跑完（`remote_ci_pending` 列出是哪幾個）、本機閘門沒設定指令或自己出錯 | check 跑完、設定補好之後，再跑 5c.1 的區塊 |
+| `person` | 這個 commit 沒過檢查（本機 `fail`、`timeout`，或遠端 check 失敗） | 只在人明說要再跑一次時，5c.1 的指令加 `--retry yes` |
+| 沒有這一欄 | 停在別的一道 | 原因處理好之後再跑 5c.1 的區塊 |
+
+人只要說「#N 的 close stage 再跑一次」。run 自己不重跑失敗的檢查：偶發失敗的測試重跑幾次總會過，那樣通過的不是證據。沒有次數上限，每一次都要人說。`Next:` 寫成問題，例如「本機 CI 在這個 commit 上失敗了 1 次，要再跑一次嗎？」。
+
+結果帶 `ci_attempt`（這是同一個 commit 的第幾次）與 `ci_earlier_failures`（先前每一次的結果與時間）。Phase 6 的回報寫出第幾次；`ci_earlier_failures` 不是空的時，呼叫 `/idd-close` 的指示多一句，請它在 `### Verification` 列出每一次的結果。
+
+之後照 5c.2 到 5c.4 與 Phase 6 走完。
+
+## 等遠端 check 的時間
+
+`ci.mode` 是 `remote` 時，等 `ci.remote_wait_seconds` 秒（[`config-protocol.md`](config-protocol.md) 的 `ci` 欄位），沒設是一小時；指令帶 `--ci-timeout` 時以它為準。
