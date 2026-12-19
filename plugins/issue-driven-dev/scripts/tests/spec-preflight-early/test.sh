@@ -89,7 +89,9 @@ ask "$PATH_SP" unattended 5;                     row "no spec directory, unatten
 assert_grep "… names the command" 'init` at its top level' "$OUT"
 assert_eq "… and nothing was written" "" "$(git -C "$R" status --porcelain)"
 ask "$PATH_SP" attended 5;                       row "no spec directory, attended" 3 "init-openspec — stop here, or ask"
-ask "$PATH_SP" unattended;                       row "no spec directory, no issue (rest mode)" 3 "init-openspec — stop"
+ask "$PATH_SP" unattended;                       row "no spec directory, no issue yet (from scratch)" 3 "init-openspec — stop"
+OUT=$(PATH="$PATH_SP" bash "$S" --cwd "$R" --repo o/r --interaction unattended --queue yes 2>/dev/null); RC=$?
+row "rest mode, before it knows its issues: a line, never a stop" 0 "init-openspec — go on; every issue is asked on its own"
 issue 6 "x" "$DIAG_M"; ask "$PATH_SP" unattended 6; row "… its Diagnosis says meeting" 0 "init-openspec — go on, #6 is a meeting"
 issue 7 $'## Type\n\nmeeting\n'; ask "$PATH_SP" unattended 7; row "… not diagnosed, its text says meeting" 0 "init-openspec — go on, #7 is a meeting"
 issue 8 $'## Type: meeting\n' "$DIAG_B"; ask "$PATH_SP" unattended 8; row "… its text says meeting and its Diagnosis says bug" 3 "init-openspec — stop"
@@ -127,6 +129,11 @@ for sh in bash zsh; do
   assert_true "$sh: … and made no marker, no lock and no branch" "[ ! -e '$R/.claude' ] && [ \"\$(git -C '$R' branch | wc -l | tr -d ' ')\" = 1 ]"
   OUT=$(PATH="$PATH_SP" CLAUDE_PLUGIN_ROOT="$P" CWD="$R" GITHUB_REPO=o/r N=5 IN_CHAIN=1 PATH_AXIS=direct-commit INTERACTION=unattended REASON=r "$shp" ${nf[@]+"${nf[@]}"} "$W/notice.sh" 2>&1); rc=$?
   assert_exit "$sh: a run of a chain does not ask again" 0 "$rc"
+done
+for sh in bash zsh; do nf=(); [ "$sh" = bash ] || nf=(-f)
+  new true
+  OUT=$(PATH="$PATH_SP" CLAUDE_PLUGIN_ROOT="$P" CWD="$R" GITHUB_REPO=o/r REST_MODE=yes N= PATH_AXIS=PR INTERACTION=unattended REASON=r "$(type -P "$sh")" ${nf[@]+"${nf[@]}"} "$W/notice.sh" 2>&1); rc=$?
+  assert_exit "$sh: rest mode is not stopped before its start" 0 "$rc"
 done
 CH="$(cat "$PLUGIN/skills/idd-all-chain/SKILL.md")"
 assert_grep "the chain asks once, before its branch" 'scripts/spec-preflight-early.sh' "$CH"

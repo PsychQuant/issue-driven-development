@@ -3,7 +3,9 @@
 # a marker, a branch or a Diagnosis is made (#646, #501). Without it the answer came from idd-implement, after the
 # diagnosis.
 #
-# Usage: spec-preflight-early.sh --cwd <clone> --repo <owner/repo> --interaction <attended|unattended> [--issue <N>]...
+# Usage: spec-preflight-early.sh --cwd <clone> --repo <owner/repo> --interaction <attended|unattended> [--issue <N>]... [--queue yes]
+#
+# --queue yes: rest mode, before it knows its issues. Some may need no spec, so the answer is a line and never a stop.
 #
 # It asks the same `spec-change.py preflight` as idd-implement Step 0.6 and writes nothing. One line on stdout that
 # begins `→ Spec preflight:`.
@@ -22,13 +24,14 @@
 # meeting): the text can only let the run go on, and idd-diagnose then decides the type.
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-CWD_ARG="" REPO="" INTERACTION="" ISSUES=""
+CWD_ARG="" REPO="" INTERACTION="" ISSUES="" QUEUE=""
 while [ "$#" -gt 0 ]; do
   [ "$#" -ge 2 ] || { echo "spec-preflight-early: $1 needs a value" >&2; exit 2; }
   case "$1" in
     --cwd) CWD_ARG="$2" ;;
     --repo) REPO="$2" ;;
     --interaction) INTERACTION="$2" ;;
+    --queue) [ "$2" = yes ] || { echo "spec-preflight-early: --queue is '$2' — it is yes" >&2; exit 2; }; QUEUE=yes ;;
     --issue) case "$2" in ''|*[!0-9]*) echo "spec-preflight-early: --issue '$2' is not a number" >&2; exit 2 ;; esac; ISSUES="$ISSUES $2" ;;
     *) echo "spec-preflight-early: unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -61,6 +64,9 @@ case "$STATUS:$PF_RC:$INTERACTION" in
   *) line "not known yet — the preflight gave no usable answer (exit $PF_RC); go on, idd-implement asks again"; exit 0 ;;
 esac
 
+if [ -n "$QUEUE" ]; then
+  line "$STATUS — go on; every issue is asked on its own, and one that writes a spec will stop. $MESSAGE"; exit 0
+fi
 # Code work will stop on this. A meeting writes no spec, so look at what the issues are before stopping.
 . "$HERE/lib/actionability.sh" 2>/dev/null
 for n in $ISSUES; do
