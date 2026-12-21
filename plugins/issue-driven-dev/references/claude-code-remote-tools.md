@@ -67,7 +67,7 @@ dispatch is REST everywhere. Never write an issue or a comment with a raw `gh ap
 
 - `create`: `--repo --title --body --body-file --label --assignee --milestone`
 - `comment`: the issue (number or URL), `--repo --body --body-file`
-- `edit`: the issue, `--repo --title --body --body-file --add-label --remove-label --add-assignee --remove-assignee --milestone --remove-milestone`
+- `edit`: the issue, `--repo --title --body --body-file --add-label --remove-label --add-assignee --remove-assignee --milestone --remove-milestone --allow-heading-loss` (the last one is the transport's own: it skips the #345 read of the body the edit replaces, and never reaches gh)
 - `edit-comment`: the comment number, `--repo --body-file`
 
 `--repo` takes `OWNER/REPO`, `HOST/OWNER/REPO` or a repository URL. Without it both helpers take `GH_REPO`, then the git

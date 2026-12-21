@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Test: idd-update reads an issue without an echo-to-jq step, and the body it writes back starts with the body it read (#345).
+#
+# The incident: a session fetched body and comments as one JSON value, kept it in a variable and piped it to jq with
+# `echo`. An echo that reads backslashes (zsh's builtin; bash with xpg_echo) turned the escaped `\n` of valid JSON into
+# real newlines, jq refused the text, BODY was empty, and "" + Current Status replaced the whole issue.
+#
+# Step 1's read-issue block and Step 5's splice block are RUN out of SKILL.md, under bash with xpg_echo and under zsh
+# when it is installed, against a stub gh that answers with valid JSON as gh does: a multi-line body and a comment that
+# holds a control character (U+0001, escaped in the JSON). The stub applies the block's own --jq expression with jq.
+#
+# Usage: bash test.sh   (exit 0 = pass, 1 = fail)
+
+set -u
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PLUGIN="$(cd "$HERE/../../.." && pwd)"
+SKILL="$PLUGIN/skills/idd-update/SKILL.md"
+. "$PLUGIN/scripts/lib/assert-helpers.sh"
+
+command -v jq >/dev/null 2>&1 || { echo "✗ jq is needed to stand in for gh's --jq" >&2; exit 1; }
+python3 -c 'import markdown_it' 2>/dev/null || { echo "✗ markdown-it-py missing (scripts/requirements-egress.txt)" >&2; exit 1; }
+
+READ="$(awk '/# >>> read-issue/{f=1; next} /# <<< read-issue/{f=0} f' "$SKILL")"
+assert_true "Step 1 has a read-issue block" '[ -n "$READ" ]'
+SPLICE="$(awk '/^```bash/{buf=""; f=1; next} f&&/^```/{if (index(buf, "current_status_splice.py")) {printf "%s", buf; exit} f=0; next} f{buf=buf $0 "\n"}' "$SKILL")"
+assert_true "Step 5 has its splice block" '[ -n "$SPLICE" ]'
+
+# ── drift lock: nothing in the skill pipes a variable to jq through echo ──────────────────────────────────────────
+HITS="$(grep -nE 'echo[[:space:]]+(-[a-zA-Z]+[[:space:]]+)?"?\$[{A-Za-z_][^|]*\|[[:space:]]*jq' "$SKILL" || true)"
+assert_eq "no echo-to-jq pipe in idd-update (zsh's echo turns escaped JSON newlines into real ones)" "" "$HITS"
+refute_grep "Step 1 does not read body and comments as one JSON value" "gh issue view" "$(printf '%s\n' "$READ" | grep -v '^[[:space:]]*#')"
+
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/idd-update-read-XXXXXX") || exit 1
+trap 'rm -rf "$TMP"' EXIT
+mkdir -p "$TMP/bin" "$TMP/root/scripts/lib"
+cp "$PLUGIN/scripts/lib/current_status_splice.py" "$TMP/root/scripts/lib/"
+# The issue as GitHub's REST API returns it: a body of several lines, then two comments, one with a U+0001 in it.
+python3 - "$TMP" <<'PY'
+import json, sys
+d = sys.argv[1]
+body = "## Problem\n\nIt breaks.\n\n## Expected\n\nIt works.\n\n---\n\n### Clarity Surface\n\n| a | b |\n|---|---|\n| 1 | 2 |"
+json.dump({"title": "t", "state": "open", "labels": [{"name": "bug"}], "body": body}, open(d + "/issue.json", "w"))
+json.dump([{"author_association": "MEMBER", "body": "## Diagnosis\n\nline one\nline two \u0001 tail"},
+           {"author_association": "NONE", "body": "## Meeting Plan\n\nfrom outside"}], open(d + "/comments.json", "w"))
+open(d + "/body.txt", "w").write(body)
+PY
+cat > "$TMP/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+# gh api <path> [--paginate] --jq <expr>: the expression is applied to the fixture with jq, as gh applies it
+path="$2"; expr=""; shift 2
+while [ $# -gt 0 ]; do case "$1" in --jq) expr="$2"; shift 2 ;; *) shift ;; esac; done
+case "$path" in
+  repos/o/r/issues/7)          src="$FIX/issue.json" ;;
+  repos/o/r/issues/7/comments) src="$FIX/comments.json" ;;
+  *) echo "unexpected gh api $path" >&2; exit 1 ;;
+esac
+jq -cr "$expr" "$src"
+STUB
+chmod +x "$TMP/bin/gh"
+cat > "$TMP/root/scripts/gh-egress.sh" <<'STUB'
+#!/usr/bin/env bash
+while [ $# -gt 0 ]; do case "$1" in --body) printf '%s' "$2" > "$SENT"; shift 2 ;; *) shift ;; esac; done
+STUB
+NEW_STATUS=$'---\n\n## Current Status\n\n**Phase**: diagnosed\n\n### Blocking\n- (none)'
+
+run_in() { # $1 = the shell and its options, $2 = label
+  local sh="$1" label="$2" out rc
+  # shellcheck disable=SC2086  # $sh is a command and its options
+  out="$(cd "$TMP" && env PATH="$TMP/bin:$PATH" FIX="$TMP" NUMBER=7 GITHUB_REPO=o/r $sh -c "$READ" 2>"$TMP/err")"; rc=$?
+  assert_exit "$label: the read-issue block succeeds" 0 "$rc"
+  assert_grep "$label: … the issue line (state as Step 2 compares it)" '"state":"OPEN"' "$(printf '%s\n' "$out" | sed -n 1p)"
+  assert_eq "$label: … one line per comment, after the issue line" 3 "$(printf '%s\n' "$out" | grep -c .)"
+  assert_eq "$label: … every comment line is valid JSON (the U+0001 stays escaped)" 2 \
+    "$(printf '%s\n' "$out" | sed -n '2,$p' | python3 -c 'import json,sys; print(sum(1 for l in sys.stdin if json.loads(l).get("author_association")))')"
+  rm -f "$TMP/sent"
+  # shellcheck disable=SC2086
+  ( cd "$TMP" && env PATH="$TMP/bin:$PATH" FIX="$TMP" NUMBER=7 GITHUB_REPO=o/r NEW_STATUS="$NEW_STATUS" SCRUB_LEVEL=warn \
+      CLAUDE_PLUGIN_ROOT="$TMP/root" SENT="$TMP/sent" $sh -c "$SPLICE" ) >/dev/null 2>"$TMP/err5"; rc=$?
+  assert_exit "$label: the Step 5 block sends" 0 "$rc"
+  assert_true "$label: … the body sent starts with the body that was read, every line of it" \
+    'python3 -c "import sys; s=open(sys.argv[1]).read(); b=open(sys.argv[2]).read(); sys.exit(0 if s.startswith(b) else 1)" "$TMP/sent" "$TMP/body.txt"'
+}
+# spectra-scenario: gh-egress-call-sites / An echo that reads backslashes
+run_in "bash -O xpg_echo" "bash with xpg_echo"
+# zsh -f: no ~/.zshenv, which may put the real gh ahead of the stub on PATH
+if command -v zsh >/dev/null 2>&1; then run_in "zsh -f" "zsh"; else echo "  (zsh not installed: the zsh run is skipped)"; fi
+
+print_summary "idd-update-read"

@@ -87,7 +87,7 @@ Issue body 分為兩個區域：
 **在動任何事之前**先用 `TaskCreate` 為這個 stage 建 todo list,確保每個 sub-step 都被追蹤:
 
 ```
-TaskCreate(name="read_issue", description="gh issue view #NNN 取 title/body/labels/state/comments")
+TaskCreate(name="read_issue", description="Step 1 的 read-issue 區塊：取 title/state/labels 與分頁的 comments（正文由 Step 5 自己讀，#345）")
 TaskCreate(name="determine_phase", description="掃 comments 標題（Diagnosis / Implementation Plan / Meeting Plan / Implementation Complete / Verify / Closing Summary）推斷 phase")
 TaskCreate(name="extract_key_info", description="從 comments 提取 Key Decisions / Scope Changes / Blocking / Related Commits 四類")
 TaskCreate(name="assemble_current_status", description="組 ## Current Status 區塊 markdown（Phase / Last updated / 四類分節）")
@@ -103,11 +103,22 @@ TaskCreate(name="report_update", description="輸出 ✓ Issue #NNN status updat
 
 ### Step 1: 讀取 Issue 完整資訊
 
+只讀判斷 phase 要用的：title、state、labels 與全部 comments。正文由 Step 5 在寫入的同一個呼叫裡讀（#345）。
+
 ```bash
-gh issue view $NUMBER --repo $GITHUB_REPO --json title,body,labels,state,comments
+# >>> read-issue
+# JSON 只交給 gh 的 --jq：zsh 的 echo 把跳脫的 \n 變成換行，echo 管線送給 jq 會失敗、變數變空（#345）
+case "${NUMBER:-}" in ''|0*|*[!0-9]*) echo "✗ Step 1: NUMBER '${NUMBER:-}' is not an issue number" >&2; exit 1 ;; esac
+[ -n "${GITHUB_REPO:-}" ] || { echo "✗ Step 1: GITHUB_REPO is empty" >&2; exit 1; }
+gh api "repos/$GITHUB_REPO/issues/$NUMBER" --jq '{title, state: (.state | ascii_upcase), labels: [.labels[].name]}' \
+  || { echo "✗ Step 1: could not read #$NUMBER" >&2; exit 1; }
+# 分頁：`--json comments` 只回最舊的 100 則
+gh api "repos/$GITHUB_REPO/issues/$NUMBER/comments" --paginate --jq '.[] | {author_association, body}' \
+  || { echo "✗ Step 1: could not read the comments of #$NUMBER" >&2; exit 1; }
+# <<< read-issue
 ```
 
-`comments` 的每一則都帶 `authorAssociation`（`OWNER` / `MEMBER` / `COLLABORATOR` / `CONTRIBUTOR` / `NONE` …）。Step 2 的 Meeting Plan 那一列要用它（#386）。
+第一行是 issue，之後一行一則 comment。`comments` 的每一則都帶 `authorAssociation`（REST 叫 `author_association`）。Step 2 的 Meeting Plan 那一列要用它（#386）。
 
 ### Step 2: 判斷當前 Phase
 

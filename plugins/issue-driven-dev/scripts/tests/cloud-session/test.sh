@@ -124,7 +124,10 @@ out="$(cloud bash "$PLUGIN/scripts/check-closed-without-summary.sh" --issue 7 --
 url="$(cloud bash "$PLUGIN/scripts/gh-egress.sh" comment 7 --repo o/r --body "a comment" --scrub-attested light)"
 assert_grep "gh-egress.sh comment: one URL" "https://github.com/o/r/issues/7#issuecomment-" "$url"
 assert_eq "gh-egress.sh create: the issue URL" "https://github.com/o/r/issues/8" "$(cloud bash "$PLUGIN/scripts/gh-egress.sh" create --repo o/r --title T --body "a body" --label bug --scrub-attested light)"
-assert_eq "gh-egress.sh edit: the issue URL" "https://github.com/o/r/issues/7" "$(cloud bash "$PLUGIN/scripts/gh-egress.sh" edit 7 --repo o/r --body "a body that is long enough" --scrub-attested light)"
+# the body keeps the heading the issue has: an edit that drops one is refused (#345, exit 18)
+assert_eq "gh-egress.sh edit: the issue URL" "https://github.com/o/r/issues/7" "$(cloud bash "$PLUGIN/scripts/gh-egress.sh" edit 7 --repo o/r --body $'## Problem\n\nIt crashes, and a body that is long enough.' --scrub-attested light)"
+cloud bash "$PLUGIN/scripts/gh-egress.sh" edit 7 --repo o/r --body "a body that is long enough" --scrub-attested light > /dev/null 2>&1
+assert_exit "gh-egress.sh edit: a body that drops the heading of the issue is refused over the cloud REST path too (#345)" 18 $?
 init yes > /dev/null 2>&1; assert_exit "close-stage.py init" 0 $?
 cloud python3 "$CS" place --cwd "$C" --issue 7; assert_exit "close-stage.py place" 0 $?
 report "$HEAD" "$BASE"

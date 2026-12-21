@@ -40,6 +40,12 @@ for a in "$@"; do printf '%s\0' "$a" >> "$FAKE_GH_ARGV"; done
 here="https://github.com/$(printf '%s' "${2#repos/}" | cut -d/ -f1,2)/issues/123"
 # the read before the first write has a log of its own, so the calls below are numbered from the first lookup or write
 case " $* " in *"(if .pull_request "*) echo "$*" >> "$FAKE_GH_CALLS.read"; echo "${FAKE_GH_WHERE-$here}"; exit "${FAKE_GH_WHERE_RC:-0}" ;; esac
+# #345: the read of the body an edit would replace — logged with the reads; serves FAKE_GH_OLD_BODY (a file), else nothing
+case " $* " in *" --jq .body "*)
+  echo "$*" >> "$FAKE_GH_CALLS.read"
+  [ "${FAKE_GH_BODY_RC:-0}" = 0 ] || { echo "gh: Server Error (HTTP 502)" >&2; exit "$FAKE_GH_BODY_RC"; }
+  [ -z "${FAKE_GH_OLD_BODY:-}" ] || cat "$FAKE_GH_OLD_BODY"; echo; exit 0 ;;
+esac
 printf '%s\n' "$*" >> "$FAKE_GH_CALLS"
 n="$(wc -l < "$FAKE_GH_CALLS" | tr -d ' ')"
 for a in "$@"; do [ "$a" = "--input" ] && { cat > "$FAKE_GH_STDIN.$n"; break; }; done
@@ -1118,5 +1124,77 @@ assert_exit "attended, shown exactly this text: a privacy line that is not a cre
 printf 'token %sabcdefghijkl\n' "$TK" > "$WORK/cb"; cl comment 5 --repo o/r --body-file "$WORK/cb" --shown "$(sha "$WORK/cb")" "${ATTW[@]}"
 assert_exit "attended, shown: a credential still does not pass" 16 "$RC"; assert_eq "… nothing reached GitHub" 0 "$(ncalls)"
 rm -f "$IDD_CLOUD_HOLD"; unset IDD_CLOUD_HOLD CL_ATT
+
+# spec-example: gh-egress-call-sites / which edits are sent
+# ── #345: an edit that would drop a heading of the body is refused (exit 18) ─────────────────────────────────────
+# A body read that failed became an empty variable, and "" + the Current Status block passed the #275 floor and
+# overwrote the whole issue. The transport now reads the body it replaces: every heading above the first
+# `## Current Status` line must still be in the new body; a body it cannot read is not replaced.
+unset FAKE_GH_WHERE FAKE_GH_WHERE_RC
+OLD="$WORK/old-345.md"; export FAKE_GH_OLD_BODY="$OLD"
+printf '%s\n' '## Problem' '' 'It breaks.' '' '## Expected' '' 'It works.' '' '---' '' '### Clarity Surface' '' \
+  '| Type | Source | Question | Status |' '|---|---|---|---|' '| a | b | c | surfaced |' '' '---' '' '## Current Status' '' \
+  '**Phase**: diagnosed' '' '### Key Decisions' '- old decision' > "$OLD"
+STATUS_ONLY=$'---\n\n## Current Status\n\n**Phase**: implemented\n\n### Key Decisions\n- (none)'
+e345() { calls_reset; bash "$SCRIPT" edit 7 --repo o/r "$@" "${ATT[@]}" >/dev/null 2>"$WORK/err345"; RC=$?; }
+e345 --body "$STATUS_ONLY"
+assert_exit "#345: a body that keeps only the Current Status block is refused (exit 18)" 18 "$RC"
+assert_eq "#345: … nothing was written" 0 "$(ncalls)"
+assert_grep "#345: … the lost headings are named" "## Problem" "$(cat "$WORK/err345")"
+assert_grep "#345: … and the escape flag" "--allow-heading-loss" "$(cat "$WORK/err345")"
+assert_grep "#345: the body was read before the write" "api repos/o/r/issues/7 --jq .body" "$(cat "$FAKE_GH_CALLS.read")"
+ABOVE="$(sed -n '1,/^## Current Status$/p' "$OLD" | sed '$d')"
+e345 --body "$ABOVE"$'\n\n'"$STATUS_ONLY"
+assert_exit "#345: idd-update Branch A (everything above Current Status kept) is sent" 0 "$RC"
+assert_eq "#345: … one write, the PATCH" 1 "$(ncalls)"
+printf '%s\n' '## Problem' '' 'It breaks.' '' '## Expected' '' 'It works.' > "$OLD"
+e345 --body "$(cat "$OLD")"$'\n\n'"$STATUS_ONLY"
+assert_exit "#345: idd-update Branch B (no Current Status yet, block appended) is sent" 0 "$RC"
+e345 --body $'> Blocked by #5\n\n'"$(cat "$OLD")"
+assert_exit "#345: a blockquote put in front (--blocked-by) is sent" 0 "$RC"
+e345 --body $'## Problem\n\nIt breaks only on Tuesdays.\n\n## Expected\n\nIt works.'
+assert_exit "#345: a section corrected in place, its heading kept (/idd-edit --correct --section) is sent" 0 "$RC"
+e345 --body $'## Problem\n\nIt breaks.\n\n### Clarity Surface\n\n| a |\n|---|\n| b |'
+assert_exit "#345: one heading dropped (## Expected) is refused" 18 "$RC"
+assert_grep "#345: … that heading is named" "## Expected" "$(cat "$WORK/err345")"
+e345 --body $'## Problem\n\n## Problem\n\nIt breaks.\n\n## Expected\n\nIt works.'
+assert_exit "#345: a heading written twice in the new body is fine" 0 "$RC"
+printf '%s\n' '## Notes' '' 'a' '' '## Notes' '' 'b' > "$OLD"
+e345 --body $'## Notes\n\na and b'
+assert_exit "#345: a heading the old body has twice, kept once, is refused (counted, not only seen)" 18 "$RC"
+printf '%s\n' 'Some text' '---' '' '## Current Status' '' '**Phase**: created' > "$OLD"
+e345 --body $'Some text\n---\n\n'"$STATUS_ONLY"
+assert_exit "#345: a setext heading an older idd-update left, kept, is sent" 0 "$RC"
+e345 --body "$STATUS_ONLY"
+assert_exit "#345: … the same setext heading dropped is refused" 18 "$RC"
+printf '%s\n' '## Problem' '' '```' '## not a heading in Markdown, counted anyway' '```' > "$OLD"
+e345 --body $'## Problem\n\nrewritten without the block'
+assert_exit "#345: a heading-shaped line in a code block counts too (no parser exemption)" 18 "$RC"
+printf '%s\n' '> ## Quoted heading' '' 'text' > "$OLD"
+e345 --body $'text only, long enough'
+assert_exit "#345: a heading inside a blockquote counts too" 18 "$RC"
+: > "$OLD"
+e345 --body "$STATUS_ONLY"
+assert_exit "#345: an empty body has no heading to lose: sent" 0 "$RC"
+printf '%s\n' '## Problem' '' 'It breaks.' > "$OLD"
+e345 --body "$STATUS_ONLY" --allow-heading-loss
+assert_exit "#345: --allow-heading-loss sends a whole rewrite" 0 "$RC"
+assert_eq "#345: … without reading the body" "" "$(cat "$FAKE_GH_CALLS.read" | grep -F -- '--jq .body' || true)"
+refute_grep "#345: … and the flag reaches no gh call" "allow-heading-loss" "$(cat "$FAKE_GH_CALLS" "$FAKE_GH_CALLS.read")"
+FAKE_GH_BODY_RC=1 e345 --body "$STATUS_ONLY"
+assert_true "#345: a body that cannot be read is not replaced (non-zero)" '[ "$RC" -ne 0 ]'
+assert_eq "#345: … nothing was written" 0 "$(ncalls)"
+assert_grep "#345: … and it says so" "nothing was written" "$(cat "$WORK/err345")"
+e345 --add-label triage
+assert_exit "#345: a label-only edit is sent" 0 "$RC"
+refute_grep "#345: … without reading the body" "--jq .body" "$(cat "$FAKE_GH_CALLS.read")"
+e345 --title "a new title"
+refute_grep "#345: a title-only edit does not read the body" "--jq .body" "$(cat "$FAKE_GH_CALLS.read")"
+calls_reset; bash "$SCRIPT" comment 7 --repo o/r --body "a comment" --allow-heading-loss "${ATT[@]}" >/dev/null 2>&1
+assert_exit "#345: --allow-heading-loss is for edit only (comment refuses it, exit 14)" 14 $?
+calls_reset; bash "$SCRIPT" edit 7 --repo o/r --body --allow-heading-loss "${ATT[@]}" >/dev/null 2>&1
+assert_exit "#345: --allow-heading-loss where the body value is expected is a split token (exit 14)" 14 $?
+assert_true "#345: exit 18 is in the wrapper's table of exit codes" 'grep -qE "^#   18  " "$SCRIPT"'
+unset FAKE_GH_OLD_BODY
 
 print_summary "gh-egress"

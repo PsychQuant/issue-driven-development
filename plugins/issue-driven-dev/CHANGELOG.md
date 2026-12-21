@@ -484,6 +484,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An issue-body edit that would drop a heading is not sent (#345).** `gh-egress.sh edit` overwrites the whole body,
+  and its only guard against a lost body was the near-empty floor: an empty variable plus the Current Status block passed
+  it and replaced a whole issue. The REST transport now reads the body it replaces before any write; every heading above
+  its first `## Current Status` line (`scripts/lib/heading_keep.py`) must still be in the new body, otherwise nothing is
+  written and the exit is 18 (16 and 17 were taken). A body that cannot be read is not replaced. `--allow-heading-loss`
+  (edit only) skips the check for a rewrite on purpose. idd-update Step 1 is now a code block that reads comments page by
+  page and parses JSON with gh's `--jq`, never through `echo`; the body is read only by Step 5. Change
+  `idd-345-keep-headings-on-edit`.
 - **What the review of this batch found in the close stage (#641, #517, #589, #576, #464, #652, #618).** A merge by
   decision needs a Decision comment that names the verify report, its full commit and the merge in one fixed line
   (`close-stage.py approval-line` prints it, `idd-comment --approve-merge` adds it) and quotes the person; it is read
