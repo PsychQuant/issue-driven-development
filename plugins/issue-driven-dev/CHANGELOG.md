@@ -575,7 +575,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `scripts/lib/issuerefs.py` — and stops when the issue number is not one (an empty pattern matches every commit):
   `idd-update`, `idd-close` (and `scripts/close-final-state.py`, now `-E`), `idd-issue` Step 4.8, `idd-verify`,
   `idd-all-chain`, `idd-report`, `idd-reorganize`, and the release narrowing of `scripts/marketplace-members.py`.
-  `idd-verify` compares a PR's refs with whole lines. Changes `idd-348-bounded-commit-lookup`, `idd-348-fix1`.
+  `idd-verify` compares a PR's refs with whole lines, and with no input it reviews `HEAD~K..HEAD` only when those K
+  commits are exactly the issue's (`issue-ref.py --range`); otherwise it asks for the input instead of counting.
+  Changes `idd-348-bounded-commit-lookup`, `idd-348-fix1`, `idd-348-fix2`.
 - **A multi-finding run log that quotes a third party is not committed (#421).** The run log keeps every finding's
   quote verbatim and was committed by default, so a chat or a transcript put other people's words on the remote. The
   Stage 3 preview now marks each row whose quote is not the user's own with `[third party]` (the model judges, the

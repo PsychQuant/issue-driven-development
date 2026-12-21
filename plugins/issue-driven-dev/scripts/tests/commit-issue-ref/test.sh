@@ -93,6 +93,28 @@ for f in skills/idd-update/SKILL.md skills/idd-close/SKILL.md skills/idd-issue/S
   assert_grep "$f takes its pattern from issue-ref.py" "scripts/issue-ref.py" "$(cat "$PLUGIN/$f")"
 done
 
+# spectra-scenario: idd-existing-work-lookup / Another issue's commit came last
+# ── (g) the range idd-verify reviews when no input is given: the issue's commits, or nothing ─────────────────────
+# A count of matches turned into HEAD~N..HEAD reviewed other commits when the issue's commits were not the last ones.
+newrepo() { local d; d="$(git_fixture_mktemp)" || return 1; git_fixture_init "$d" -b main; git -C "$d" config user.email t@t.t
+  git -C "$d" config user.name t; git -C "$d" commit -q --allow-empty -m "base"; git -C "$d" branch -q base; printf '%s' "$d"; }
+rng() { ( cd "$1" && python3 -I "$REF" --range --base base "$2" ) 2>"$WD/rng.err"; }
+G1="$(newrepo)" || exit 1
+git -C "$G1" commit -q --allow-empty -m "other work (#7)"; git -C "$G1" commit -q --allow-empty -m "fix: one (#10)"
+git -C "$G1" commit -q --allow-empty -m $'more\n\nRefs #10'
+assert_eq "the issue's commits are the last two: HEAD~2..HEAD" "HEAD~2..HEAD" "$(rng "$G1" 10)"
+G2="$(newrepo)" || exit 1
+git -C "$G2" commit -q --allow-empty -m "fix: the one for issue ten (#10)"; git -C "$G2" commit -q --allow-empty -m "later work (#107)"
+OUT="$(rng "$G2" 10)"; RC=$?
+assert_eq "the commit of #10 is not the last one: exit 3" 3 "$RC"
+assert_eq "… and no range is printed (HEAD~1..HEAD would review the #107 commit)" "" "$OUT"
+assert_grep "… and it says to name the input" "--commits" "$(cat "$WD/rng.err")"
+assert_eq "no commit of the issue: nothing printed, exit 0" "0|" "$(rng "$G1" 55; printf '%s|' "$?")$(rng "$G1" 55)"
+( cd "$G1" && python3 -I "$REF" --range --base base 0 ) >/dev/null 2>&1; assert_eq "--range with a number that is not one: exit 2" 2 $?
+( cd "$G1" && python3 -I "$REF" --range --base no-such-ref 10 ) >/dev/null 2>&1; assert_eq "--range with a base git cannot read: exit 1" 1 $?
+assert_grep "idd-verify Step 0.5 takes its range from issue-ref.py --range" "issue-ref.py\" --range" "$(cat "$PLUGIN/skills/idd-verify/SKILL.md")"
+refute_grep "idd-verify Step 0.5 no longer turns a count into HEAD~N" 'N>0  → 本地 mode HEAD~N..HEAD' "$(cat "$PLUGIN/skills/idd-verify/SKILL.md")"
+
 # ── (f) idd-verify's PR↔issue check compares whole lines ─────────────────────
 V="$(cat "$PLUGIN/skills/idd-verify/SKILL.md")"
 refute_grep "idd-verify: no substring check of #ISSUE against the PR's refs" 'grep -q "#$ISSUE"' "$V"

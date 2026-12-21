@@ -828,9 +828,11 @@ TaskCreate(name="triage_followup_issues", description="Step 5b (#753): 對每一
 4. --since <ref>     → 本地 mode（<ref>..HEAD）
 5. 都沒帶            → profile 輸入源預設是 file（prose / academic / 自訂 input:"file"）
                        → abort 要求 --file / --dir（不 fallback git）；否則 auto-detect:
-   a. REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" "$NUMBER") || 停下（不是 issue 號）; N=$(git log -E --grep="$REF_RE" origin/$DEFAULT_BRANCH..HEAD --oneline | wc -l)   # 有邊界的比對（#348）
-      N>0  → 本地 mode HEAD~N..HEAD
-      N=0  → b
+   a. RANGE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" --range --base "origin/$DEFAULT_BRANCH" "$NUMBER"); RC=$?   # 有邊界的比對（#348）
+      RC=0、RANGE 有值 → 本地 mode $RANGE（恰好是引用 #N 的那幾個 commit）
+      RC=0、RANGE 空   → b
+      RC=3            → 引用 #N 的 commit 不是最後連續的那幾個：停下，請使用者用 --commits／--since／--branch 指定（用筆數會審到別的 commit）
+      其他            → 停下（不是 issue 號，或 git 讀不到）
    b. CUR=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/repo-current.py" --repo "$GITHUB_REPO") && [ -n "$CUR" ] && GITHUB_REPO="$CUR"   # 改名後用舊名稱搜尋會安靜地回零筆（#803）
       PRS=$(gh pr list --repo "$GITHUB_REPO" --search "#$NUMBER in:body" --state open --json number,body,createdAt,headRefName,author)
 

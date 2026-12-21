@@ -375,7 +375,7 @@ tests:
 ---
 ### Requirement: idd-list SHALL show an open issue that a merged PR already declares
 
-`idd-list` SHALL ask the helper, in one call for the whole listing with `--skip-branches` and `--issues-file`, about the open issues it lists, and SHALL NOT match merged PRs with a pattern of its own. `scripts/pr-ref-index.py` SHALL copy the answer into its output: `merged` names, for each open issue, the merged PRs that are E3 evidence not excused by a later reopen, and `merged_lookup` carries a status and the issues the helper could not answer for. The status SHALL be one of `ok`, `not-run` (no answer was handed over), `unreadable` (the answer is missing, empty or not the helper's JSON) and `not-applicable` (a listing of closed issues); an open issue the answer leaves out SHALL count as unknown, never as clear. A listing of closed issues SHALL NOT call the helper.
+`idd-list` SHALL ask the helper, in one call for the whole listing with `--skip-branches` and `--issues-file`, about the open issues it lists, and SHALL NOT match merged PRs with a pattern of its own. `scripts/pr-ref-index.py` SHALL copy the answer into its output: `merged` names, for each open issue, the merged PRs that are E3 evidence not excused by a later reopen, and `merged_lookup` carries a status and the issues the helper could not answer for. The status SHALL be one of `ok`, `not-run` (no answer was handed over), `unreadable` (the answer is missing, empty or not the helper's JSON) and `not-applicable` (a listing of closed issues); an open issue the answer leaves out SHALL count as unknown, never as clear. Whether the merged PRs were read is its own question: when the helper's errors name the merged PR list (it failed, or reached its limit where that matters), every open issue without a merged declaring PR SHALL count as unknown, also one whose verdict an open PR settled at `blocked`. A listing of closed issues SHALL NOT call the helper.
 
 What the listing shows is a closed list of three rows:
 
@@ -389,6 +389,12 @@ What the listing shows is a closed list of three rows:
 - **WHEN** `/idd-list` lists issue 12
 - **THEN** its next step SHALL be `/idd-close #12` with the note `already merged in PR #30`
 - **AND** it SHALL NOT be `/idd-diagnose #12`
+
+#### Scenario: The merged PR list failed and an open PR declares the issue
+
+- **GIVEN** an open PR declares issue 15, so the helper answers `blocked` for it, and the merged PR list failed
+- **WHEN** `/idd-list` lists issue 15
+- **THEN** the footer SHALL name issue 15 among the issues whose merged-PR lookup is incomplete
 
 #### Scenario: The merged PR list could not be read
 
@@ -412,24 +418,49 @@ Issues 12 to 15 are OPEN. Merged PRs: 30 `Closes #12`; 31 `Refs #13`, and #13 wa
 - **WHEN** the Step 3.5 block of the skill runs, and the helper is called with the four numbers as arguments
 - **THEN** for every issue the PRs in `merged` equal the helper's E3 evidence that is not excused
 
+
 <!-- @trace
-source: idd-581-list-sees-merged-work
+source: idd-581-fix1
 updated: 2026-12-21
 code:
-  - plugins/issue-driven-dev/references/pr-issue-matching.md
+  - plugins/issue-driven-dev/scripts/target-place.py
+  - plugins/issue-driven-dev/references/north-star-tracker.md
+  - plugins/issue-driven-dev/scripts/lib/issuerefs.py
+  - plugins/issue-driven-dev/scripts/issue-last.py
+  - plugins/issue-driven-dev/scripts/lib/heading_keep.py
+  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/references/issue-last.md
+  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
+  - plugins/issue-driven-dev/references/milestone-first-tracking.md
+  - plugins/issue-driven-dev/scripts/routing-record.py
+  - plugins/issue-driven-dev/scripts/run-log-local.sh
   - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/references/usecase-routing.md
+  - plugins/issue-driven-dev/scripts/issue-ref.py
   - plugins/issue-driven-dev/scripts/pr-ref-index.py
-  - plugins/issue-driven-dev/skills/idd-list/SKILL.md
-  - plugins/issue-driven-dev/scripts/check-existing-work.sh
+  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/check-existing-work/test.sh
+  - plugins/issue-driven-dev/scripts/tests/issue-last/test.sh
+  - plugins/issue-driven-dev/scripts/tests/multi-finding-third-party/test.sh
+  - plugins/issue-driven-dev/scripts/tests/tracker-check/test.sh
+  - plugins/issue-driven-dev/scripts/tests/commit-issue-ref/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-routing-record/test.sh
+  - plugins/issue-driven-dev/scripts/tests/target-place/test.sh
+  - plugins/issue-driven-dev/scripts/tests/issue-refs/test.sh
+  - plugins/issue-driven-dev/scripts/tests/gh-egress/test.sh
   - plugins/issue-driven-dev/scripts/tests/idd-list-merged-work/test.sh
 -->
 
 ---
 ### Requirement: A commit lookup for an issue SHALL use the bounded pattern
 
-A step that looks for the commits that reference issue N SHALL run `git log -E --grep` with the pattern that `scripts/issue-ref.py N` prints, which is `scripts/lib/issuerefs.py`'s rule for `#N` as a POSIX extended expression: nothing of A-Z, a-z, 0-9, `_`, `/` or `-` right before `#`, and no digit right after N, on any line of the message. `scripts/issue-ref.py` SHALL refuse anything that is not an issue number (1 to 9 digits, no leading zero) with exit 2 and nothing on stdout, and a step SHALL NOT run the lookup when the pattern could not be built, since an empty `--grep` matches every commit. The steps are this closed list: `idd-update` Step 3, `idd-close` Step 1 and Step 1.6 (with `scripts/close-final-state.py`, which reads its pattern as an extended expression), `idd-issue` Step 4.8, `idd-verify` Step 0.5, the report of `idd-all-chain`, `idd-report`, `idd-reorganize`, and `scripts/marketplace-members.py`, which takes the same pattern from the module. No lookup is exempt. The check of `idd-verify` that a PR refs the issue SHALL compare whole lines of the PR's `#N` list.
+A step that looks for the commits that reference issue N SHALL run `git log -E --grep` with the pattern that `scripts/issue-ref.py N` prints, which is `scripts/lib/issuerefs.py`'s rule for `#N` as a POSIX extended expression: nothing of A-Z, a-z, 0-9, `_`, `/` or `-` right before `#`, and no digit right after N, on any line of the message. `scripts/issue-ref.py` SHALL refuse anything that is not an issue number (1 to 9 digits, no leading zero) with exit 2 and nothing on stdout, and a step SHALL NOT run the lookup when the pattern could not be built, since an empty `--grep` matches every commit. The steps are this closed list: `idd-update` Step 3, `idd-close` Step 1 and Step 1.6 (with `scripts/close-final-state.py`, which reads its pattern as an extended expression), `idd-issue` Step 4.8, `idd-verify` Step 0.5, the report of `idd-all-chain`, `idd-report`, `idd-reorganize`, and `scripts/marketplace-members.py`, which takes the same pattern from the module. No lookup is exempt. The check of `idd-verify` that a PR refs the issue SHALL compare whole lines of the PR's `#N` list. When `idd-verify` is given no input it SHALL NOT turn a count of matches into a range: `scripts/issue-ref.py --range --base <default branch> N` SHALL print `HEAD~K..HEAD` only when the commits of that range are exactly the K commits that reference `#N`, SHALL print nothing (exit 0) when no commit references it, and SHALL exit 3 with nothing on stdout when they are not the last commits of HEAD; `idd-verify` SHALL then stop and ask for `--commits`, `--since` or `--branch`.
+
+#### Scenario: Another issue's commit came last
+
+- **WHEN** a branch has a commit that references `#10` and, after it, one that references only `#107`, and `idd-verify #10` runs without an input
+- **THEN** `issue-ref.py --range` exits 3, no range is reviewed, and the user is asked to name the input
 
 #### Scenario: A smaller issue number
 
@@ -451,25 +482,38 @@ A step that looks for the commits that reference issue N SHALL run `git log -E -
 | `another repo#10 mention` | no |
 | `a different issue #1000` | no |
 
+
 <!-- @trace
-source: idd-348-fix1
+source: idd-348-fix2
 updated: 2026-12-21
 code:
-  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/references/distribution-detection.md
-  - plugins/issue-driven-dev/scripts/marketplace-members.py
+  - plugins/issue-driven-dev/scripts/pr-ref-index.py
+  - plugins/issue-driven-dev/scripts/routing-record.py
   - plugins/issue-driven-dev/scripts/run-log-local.sh
-  - plugins/issue-driven-dev/references/pr-issue-matching.md
   - plugins/issue-driven-dev/scripts/lib/heading_keep.py
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/lib/issuerefs.py
+  - plugins/issue-driven-dev/scripts/target-place.py
+  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/references/milestone-first-tracking.md
+  - plugins/issue-driven-dev/references/issue-last.md
+  - plugins/issue-driven-dev/references/north-star-tracker.md
+  - plugins/issue-driven-dev/scripts/issue-ref.py
+  - plugins/issue-driven-dev/scripts/issue-last.py
+  - plugins/issue-driven-dev/references/usecase-routing.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/gh-egress/test.sh
-  - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
-  - plugins/issue-driven-dev/scripts/tests/idd-update-read/test.sh
-  - plugins/issue-driven-dev/scripts/tests/commit-issue-ref/test.sh
+  - plugins/issue-driven-dev/scripts/tests/issue-last/test.sh
+  - plugins/issue-driven-dev/scripts/tests/tracker-check/test.sh
   - plugins/issue-driven-dev/scripts/tests/multi-finding-third-party/test.sh
+  - plugins/issue-driven-dev/scripts/tests/target-place/test.sh
+  - plugins/issue-driven-dev/scripts/tests/issue-refs/test.sh
+  - plugins/issue-driven-dev/scripts/tests/commit-issue-ref/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-list-merged-work/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-routing-record/test.sh
+  - plugins/issue-driven-dev/scripts/tests/gh-egress/test.sh
 -->
 
 ---

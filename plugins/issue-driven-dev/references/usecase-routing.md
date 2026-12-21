@@ -101,11 +101,11 @@
 `idd-verify #98`（什麼 input flag 都沒帶）跑這個流程找 diff 來源：
 
 ```
-1. 數本地 unpushed commits ref'ing #98:
-   N=$(git log -E --grep="$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" 98)" origin/<default>..HEAD --oneline | wc -l)
-   N>0 → 用 HEAD~N..HEAD（fall through，下一步不跑）
+1. 本地 unpushed commits ref'ing #98 的範圍:
+   RANGE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" --range --base origin/<default> 98)
+   有值 → 用 $RANGE（fall through，下一步不跑）；exit 3（#98 的 commit 不是最後連續的那幾個）→ 停下，請使用者指定輸入
 
-2. N=0 → 查 open PRs ref'ing #98:
+2. 沒有 commit → 查 open PRs ref'ing #98:
    gh pr list --search "#98 in:body" --state open --json number,body,createdAt \
      | jq 'map(select((.body//"") | test("(^|[^A-Za-z0-9_/-])#98([^0-9]|$)")))'   # 精篩，見 references/pr-issue-matching.md
 
