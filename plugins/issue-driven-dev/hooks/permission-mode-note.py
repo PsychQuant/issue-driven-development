@@ -12,7 +12,8 @@ another skill invoked it). It prints one line of context and nothing else. It ne
 any input it cannot read, an unknown event, or a missing mode is silence and exit 0.
 
 Modes that need no line, a closed list: `auto` (a classifier judges what no rule covers) and
-`bypassPermissions` (nothing is asked). Every other value, a new one included, gets the line.
+`bypassPermissions` (nothing is asked). Every other value that reads as a mode name (a letter, then letters,
+digits, `_` or `-`, 40 characters at most), a new one included, gets the line; anything else is silence.
 """
 import json
 import re
@@ -41,7 +42,7 @@ def note(mode):
         f"（PR path、rest、/loop），skill 裡多行的 Bash 區塊在 `auto` 以外的模式{what}，run 到不了開 PR。"
         "要無人值守：用 `claude --permission-mode auto` 啟動，或在 settings 設 "
         '`permissions.defaultMode` 為 `"auto"`。有人在場回答權限詢問時照常跑。'
-        "這次 run 是 unattended 時，把這一行原樣告訴使用者，並寫進 Phase 6 報告。"
+        "在第一個工具呼叫之前把這一行原樣告訴使用者；run 是 unattended 時也寫進 Phase 6 報告。"
     )
 
 
@@ -55,7 +56,7 @@ def main():
     mode = d.get("permission_mode")
     if not isinstance(mode, str) or not mode or mode in QUIET:
         return
-    if not re.fullmatch(r"[A-Za-z]{1,40}", mode):  # the value is echoed into context: a mode name only
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,39}", mode):  # the value is echoed into context: a mode name only
         return
     json.dump({"hookSpecificOutput": {"hookEventName": d["hook_event_name"], "additionalContext": note(mode)}},
               sys.stdout, ensure_ascii=False)

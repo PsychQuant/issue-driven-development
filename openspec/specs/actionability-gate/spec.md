@@ -397,7 +397,7 @@ tests:
 ---
 ### Requirement: idd-all says so when the session is not in auto permission mode
 
-An unattended `/idd-all` run SHALL be run with the session in `auto` permission mode. The plugin SHALL read the mode in a hook, because a skill cannot read it. When `/idd-all` starts, typed by the user or invoked through the Skill tool, and the session's mode is neither `auto` nor `bypassPermissions`, the hook SHALL add one line of context that names the mode and says how to start a session in `auto` mode. In every other case it SHALL print nothing. The hook SHALL NOT deny or block a prompt or a tool call, and SHALL exit 0 on any input, including input it cannot read. `idd-all` SHALL pass that line on to the user, and into its run report, when the run is unattended.
+An unattended `/idd-all` run SHALL be run with the session in `auto` permission mode. The plugin SHALL read the mode in a hook, because a skill cannot read it. When `/idd-all` starts, typed by the user or invoked through the Skill tool, and the session's mode is neither `auto` nor `bypassPermissions`, the hook SHALL add one line of context that names the mode and says how to start a session in `auto` mode. In every other case it SHALL print nothing. The hook SHALL NOT deny or block a prompt or a tool call, and SHALL exit 0 on any input, including input it cannot read. `idd-all` SHALL print that line to the user before its first tool call, and SHALL put it in the run report of an unattended run. It SHALL use only the line that came with this invocation: a line left in the context by an earlier turn does not count, because the mode may have changed since.
 
 #### Scenario: An unattended run starts in the default mode
 
@@ -448,7 +448,7 @@ tests:
 ---
 ### Requirement: A rejected plan leaves the issue at diagnosed
 
-When the user rejects or aborts the plan that `idd-plan` presents, the phase of the issue SHALL stay `diagnosed`. `idd-plan` SHALL NOT set it to `needs-fix`: that phase SHALL mean that a verify did not pass, and nothing else. The comment that records the abort SHALL have the heading `## Plan Aborted`, and `idd-update` and `idd-list` SHALL read a `## Plan Aborted` comment by an account that can write as the phase `diagnosed`, whatever plan comment precedes it.
+When the user rejects or aborts the plan that `idd-plan` presents, the phase of the issue SHALL stay `diagnosed`. `idd-plan` SHALL NOT set it to `needs-fix`: that phase SHALL mean that a verify did not pass, and nothing else. The comment that records the abort SHALL have the heading `## Plan Aborted`, and `idd-plan` SHALL post it before it synchronises the status of the issue, so that the synchronisation sees it; `idd-update` and `idd-list` SHALL read a `## Plan Aborted` comment by an account that can write as the phase `diagnosed`, whatever plan comment precedes it.
 
 #### Scenario: The plan is rejected
 

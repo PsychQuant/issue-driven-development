@@ -68,6 +68,8 @@ run '{"hook_event_name":"UserPromptSubmit","prompt":"/idd-all #5"}'
 assert_eq "no permission_mode: silent" "0|" "$RC|$(cat "$W/out")"
 run '{"hook_event_name":"UserPromptSubmit","prompt":"/idd-all #5","permission_mode":7}'
 assert_eq "a mode that is not text: silent" "0|" "$RC|$(cat "$W/out")"
+run "$(typed '/idd-all #5' 'new-mode_2')"
+assert_grep "a mode this version does not know gets the line" "`new-mode_2`" "$(context)"
 run "$(typed '/idd-all #5' 'x`; rm -rf ~ #')"
 assert_eq "a mode that is not a name is not echoed" "0|" "$RC|$(cat "$W/out")"
 for bad in '' 'not json' '[]' '{"hook_event_name":"UserPromptSubmit","prompt":["/idd-all"],"permission_mode":"default"}' \
@@ -90,7 +92,14 @@ print("yes" if has(h.get("UserPromptSubmit", []), None) and has(h.get("PreToolUs
 PY
 )
 assert_eq "hooks.json runs it on a typed prompt and on the Skill tool" "yes" "$WIRED"
-assert_grep "idd-all passes the line on when the run is unattended" "IDD permission-mode note (#341)" "$(cat "$PLUGIN/skills/idd-all/SKILL.md")"
+ALL="$PLUGIN/skills/idd-all/SKILL.md"
+# The line is printed before any tool call: the paragraph that says so stands before Step 0 of the execution.
+NOTE_AT=$(grep -n -F 'IDD permission-mode note (#341)' "$ALL" | head -1 | cut -d: -f1)
+STEP0_AT=$(grep -n -F '### Step 0: Bootstrap' "$ALL" | head -1 | cut -d: -f1)
+assert_true "idd-all prints the line before its first step" '[ -n "$NOTE_AT" ] && [ -n "$STEP0_AT" ] && [ "$NOTE_AT" -lt "$STEP0_AT" ]'
+PARA=$(sed -n "${NOTE_AT:-1}p" "$ALL")
+assert_grep "...before the first tool call" "第一個工具呼叫之前" "$PARA"
+assert_grep "...and only the line of this invocation, not one left by an earlier turn" "之前的輪次" "$PARA"
 assert_grep "the reference records the decision" "an unattended run is run in \`auto\` mode" "$(cat "$PLUGIN/references/actionability-gate.md")"
 
 print_summary "permission-mode-note (#341)"

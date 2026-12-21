@@ -13,8 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   answer a permission prompt, and `allowed-tools` cannot approve the multi-line Bash blocks of the skills, so outside
   `auto` mode the run stopped before its pull request. The decision is that an unattended run is run in `auto` mode;
   the lists are neither narrowed nor widened. A skill cannot read the mode, so a hook does:
-  `hooks/permission-mode-note.py` adds one line when `/idd-all` starts in another mode, and `/idd-all` passes it on
-  when the run is unattended. The hook never blocks. The README says how to start a session in `auto` mode.
+  `hooks/permission-mode-note.py` adds one line when `/idd-all` starts in another mode, and `/idd-all` prints it
+  before its first tool call. The hook never blocks. The README says how to start a session in `auto` mode.
 - **A maintainer can merge a verify round that did not pass, by a decision that is on record (#641).** It was done by
   patching the helper at run time. `close-stage.py run --accept-report <comment id> --max-severity LOW|MEDIUM` sets
   aside three rules (the loop's answer for the round, the fix answer, the coverage line) and keeps every other one. It
@@ -492,7 +492,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A rejected plan leaves the issue at `diagnosed` (#500).** `idd-plan` set the phase to `needs-fix`, which `idd-list`
   and `idd-update` read as a failed verify, so the list sent the user to diagnose a verify failure that never happened.
-  The abort comment now has the heading `## Plan Aborted`, and the two readers take it as `diagnosed`: the plan before
+  The abort comment now has the heading `## Plan Aborted`, it is posted before the status is synchronised, and the
+  two readers take it as `diagnosed`: the plan before
   it no longer counts as `planning`.
 - **What the review of this batch found in the close stage (#641, #517, #589, #576, #464, #652, #618).** A merge by
   decision needs a Decision comment that names the verify report, its full commit and the merge in one fixed line

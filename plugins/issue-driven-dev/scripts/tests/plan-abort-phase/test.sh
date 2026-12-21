@@ -24,6 +24,12 @@ ABORT=$(lines_with "$PLAN" '| Aborted |')
 assert_eq "the Aborted row is there, once" 1 "$(printf '%s\n' "$ABORT" | grep -c . )"
 assert_grep "the Aborted row keeps the phase at diagnosed" '留在 `diagnosed`' "$ABORT"
 assert_grep "the Aborted row gives the abort comment its heading" '## Plan Aborted' "$ABORT"
+# The comment is posted first: a synchronisation that runs before it sees the plan and writes `planning`.
+ORDER=$(printf '%s' "$ABORT" | python3 -I -c 'import sys
+s = sys.stdin.read(); a, b = s.find("## Plan Aborted"), s.find("/idd-update #NNN")
+print("comment-first" if 0 <= a < b else "wrong")')
+assert_eq "the Aborted row posts the comment before it runs idd-update" "comment-first" "$ORDER"
+assert_grep "...and says what to do while plan mode still refuses writes" 'plan mode' "$ABORT"
 assert_grep "the task line of Step 5 says the same" 'Aborted → phase 留在 diagnosed' "$(cat "$PLAN")"
 
 echo "the two readers"
