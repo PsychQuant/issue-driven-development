@@ -322,6 +322,8 @@ Step 5 的區塊從 `NEW_STATUS` 讀這裡組好的區塊：在同一次 Bash �
 
 Managed zone 錨在 **`## Current Status` heading**，**不是**第一個 `---`。依 body 現狀走兩分支：
 
+**沒有寫入權（#364）**：區塊問 `target-place.py access`；不是 `write` 就寫本機紀錄、正文不改，Step 6 照樣回報。
+
 **Branch A — body 已有 `## Current Status`**：從該 heading 起（含其上**緊鄰**的 `---`，若有）到 body 結尾，整段替換為新的 Current Status 區塊。`## Current Status` 以上的所有內容（原始記錄 + 任何 audit blocks）**逐字保留**，只有一個例外：接合處一律是一個空行（見下方接合規則）。
 
 **Branch B — body 無 `## Current Status`**：把新區塊接在 body 結尾，**保留所有既有內容**，不論 body 有幾個 `---`、`---` 下是什麼。
@@ -337,6 +339,14 @@ case "${NUMBER:-}" in ''|0*|*[!0-9]*) echo "✗ idd-update Step 5: NUMBER '${NUM
 [ -n "${NEW_STATUS:-}" ] || { echo "✗ idd-update Step 5: NEW_STATUS is empty (shell state lost?) — set it from Step 4 and re-run; body not changed" >&2; exit 1; }
 BODY=$(gh api "repos/$GITHUB_REPO/issues/$NUMBER" --jq '.body // ""') \
   || { echo "✗ idd-update Step 5: could not read the body of #$NUMBER (gh's message above) — body not changed" >&2; exit 1; }
+# #364: no write access → the block goes to the local record (references/third-party-target.md), not into the issue.
+UPDATE_ACCESS=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" access --repo "$GITHUB_REPO") || UPDATE_ACCESS=third-party
+if [ "$UPDATE_ACCESS" != write ]; then
+  RECORD=$(printf '%s\n' "$NEW_STATUS" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" record --repo "$GITHUB_REPO" --number "$NUMBER" --name current-status.md) \
+    || { echo "✗ idd-update Step 5: 對 $GITHUB_REPO 沒有寫入權，本機紀錄也沒有寫成（原因見上）— 正文沒有改" >&2; exit 1; }
+  echo "→ #$NUMBER 的 Current Status 寫在本機：${RECORD}（對 $GITHUB_REPO 沒有寫入權，正文沒有改）"
+  exit 0
+fi
 # The body is read as CommonMark by scripts/lib/current_status_splice.py (the parser the plugin pins): the anchor is the first
 # level-2 heading `Current Status`; what is above it is kept verbatim, joined with one blank line (#413). When the joined
 # block would not be such a heading of its own, or the kept part has HTML or a lone CR (where GitHub ends an HTML block

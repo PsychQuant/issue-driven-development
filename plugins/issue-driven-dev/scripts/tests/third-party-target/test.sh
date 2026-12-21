@@ -210,15 +210,49 @@ for sh in $(printf '%s' "$SHELLS"); do L="${sh#"$TMP"/sh/}"
   assert_grep "[$L] multi-finding mode still skips the step" "Step 4.6 skipped" "$OUT"
 done
 
+echo "── idd-update Step 5: Current Status goes to the local record ──"
+UP="$SK/idd-update/SKILL.md"
+block "$UP" 'current_status_splice.py' "$TMP/u5.sh"
+assert_exit "the Step 5 block is found" 0 "$?"
+NEW_STATUS=$'---\n\n## Current Status\n\n**Phase**: diagnosed\n\n### Blocking\n- (none)'
+u5() { (cd "$PLAIN" && NUMBER=7 GITHUB_REPO="$2" NEW_STATUS="$NEW_STATUS" SCRUB_LEVEL=warn STUB_BODY=$'## Problem\n\ntext' "$1" "$TMP/u5.sh" 2>&1); }
+# spec-example: third-party-target / Current Status of an issue the user cannot write to
+for sh in $(printf '%s' "$SHELLS"); do L="${sh#"$TMP"/sh/}"
+  rm -rf "$HOME/.claude"; reset; OUT=$(u5 "$sh" them/up); RC=$?
+  assert_exit "[$L] third-party: the block ends with 0" 0 "$RC"
+  assert_eq "[$L] third-party: the body is not edited" "" "$(cat "$EGRESS_LOG")"
+  assert_eq "[$L] third-party: the block is in the local record" "$NEW_STATUS" "$(cat "$HOME/.claude/.idd/them/up/7/current-status.md" 2> /dev/null)"
+  assert_grep "[$L] third-party: the output names the file" ".claude/.idd/them/up/7/current-status.md" "$OUT"
+  assert_true "[$L] third-party: nothing is written in the current directory" '[ -z "$(ls -A "$PLAIN")" ]'
+  rm -rf "$HOME/.claude"; reset; u5 "$sh" mine/own > /dev/null
+  assert_grep "[$L] write access: the body is edited as before" "edit 7 --repo mine/own --body" "$(cat "$EGRESS_LOG")"
+  assert_true "[$L] write access: no local record" none_written
+  rm -rf "$HOME/.claude"; reset; u5 "$sh" gone/away > /dev/null
+  assert_eq "[$L] permissions unreadable: the body is not edited" "" "$(cat "$EGRESS_LOG")"
+  assert_true "[$L] permissions unreadable: the block is in the local record" '[ -f "$HOME/.claude/.idd/gone/away/7/current-status.md" ]'
+done
+rm -rf "$HOME/.claude"
+
+echo "── the dashboard comment ──"
+DASH="$PLUGIN/references/dashboard-comment.md"
+# spec-example: third-party-target / no dashboard comment on an issue the user cannot write to
+assert_output_grep "the contract asks the helper before a dashboard comment" 'target-place.py" access' "$DASH"
+assert_output_grep "and says a third-party issue gets none" "third-party" "$DASH"
+for skill in idd-diagnose idd-implement idd-verify idd-close; do
+  LINE=$(grep 'Dashboard update（#133）' "$SK/$skill/SKILL.md")
+  assert_grep "$skill: the dashboard step says a third-party issue gets no comment" "沒有寫入權" "$LINE"
+done
+
 echo "── the documents ──"
 REF="$PLUGIN/references/third-party-target.md"
 assert_file_exists "references/third-party-target.md is there" "$REF"
-for skill in idd-issue idd-clarify; do
+for skill in idd-issue idd-clarify idd-update; do
   assert_output_grep "$skill points to the reference" "references/third-party-target.md" "$SK/$skill/SKILL.md"
 done
 assert_output_grep "the reference states the closed list is not extended by likeness" "不得依性質相似類推" "$REF"
 assert_output_grep "the reference names the local record" '.claude/.idd/<owner>/<repo>/<N>' "$REF"
 assert_output_grep "config-protocol: write-back asks the helper" "target-place.py" "$PLUGIN/references/config-protocol.md"
+assert_output_grep "the inventory of writers names the local record" '.claude/.idd/<owner>/<repo>/<N>' "$PLUGIN/references/working-tree-writers.md"
 assert_true "idd-issue: a target named in words counts as --target" 'grep -q "文字點名" "$IS"'
 
 assert_true "the real home folder was not used" '[ "$(cd "$HOME" && pwd -P)" = "$(cd "$TMP/home" && pwd -P)" ]'

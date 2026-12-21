@@ -42,6 +42,12 @@ _last-updated by <skill> at <phase transition>, <YYYY-MM-DD>_
 
 ## 更新機制
 
+0. **先問有沒有寫入權（#364）**：首發與更新之前，在同一個 Bash 區塊裡跑下面這一行。印的不是 `write`（`third-party`，或 script 跑不起來）就不貼、不更新、也不另存，並在該 skill 的輸出寫一行「對 `$GITHUB_REPO` 沒有寫入權，沒有貼 dashboard」。dashboard 是 IDD 的內部狀態，不寫進使用者不擁有的 repo（[`third-party-target.md`](third-party-target.md) 第 6 項）。
+
+   ```bash
+   DASH_ACCESS=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" access --repo "$GITHUB_REPO") || DASH_ACCESS=third-party
+   ```
+
 1. **首發**（issue 尚無 marker comment）：經 `gh-egress.sh comment` 發（走 mention / privacy net）
 2. **更新**：以 marker 定位既有 comment → `gh api PATCH /repos/:repo/issues/comments/:id` 整則替換（bounded-section-replace 語意 — dashboard 是快照不是 append log，舊快照不保留；歷史由 phase comments 本身承載）
 3. 找不到 marker comment 且 phase ≥ diagnosed → 視為首發補建（self-healing）

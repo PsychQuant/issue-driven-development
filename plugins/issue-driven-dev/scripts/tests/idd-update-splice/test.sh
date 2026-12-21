@@ -34,12 +34,17 @@ mkdir -p "$TMP/bin"
 cat > "$TMP/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 [ -n "${STUB_FAIL:-}" ] && { echo "gh: HTTP 502" >&2; exit 1; }
+# #364: the block asks whether the user may write to the repository; here they may
+[ "$1 $2" = "api repos/o/r" ] && { echo '{"full_name":"o/r","permissions":{"push":true,"pull":true}}'; exit 0; }
 [ "$1 $2" = "api repos/o/r/issues/7" ] || { echo "unexpected gh $*" >&2; exit 1; }
 printf '%s\n' "$STUB_BODY"
 STUB
 chmod +x "$TMP/bin/gh"
 # the block also sends the result (gh-egress edit) in the same call; the stub records what would be sent
-mkdir -p "$TMP/root/scripts/lib"; cp "$PLUGIN/scripts/lib/current_status_splice.py" "$TMP/root/scripts/lib/"
+mkdir -p "$TMP/root/scripts/lib"; cp "$PLUGIN/scripts/lib/"*.py "$TMP/root/scripts/lib/"
+cp "$PLUGIN/scripts/target-place.py" "$TMP/root/scripts/"
+# the local record of a third-party issue is below the home folder (#364): never the real one
+export HOME="$TMP/home" IDD_GH_BIN="$TMP/bin/gh"; mkdir -p "$HOME"
 cat > "$TMP/root/scripts/gh-egress.sh" <<'STUB'
 #!/usr/bin/env bash
 while [ $# -gt 0 ]; do case "$1" in --body) printf '%s' "$2" > "$SENT"; shift 2 ;; *) shift ;; esac; done
