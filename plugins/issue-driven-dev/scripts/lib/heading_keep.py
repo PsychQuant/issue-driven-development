@@ -27,7 +27,7 @@ without its end line leaves the rest of the old part in.
 import re
 from collections import Counter
 
-QUOTE = re.compile(r"^[ \t]*(?:>[ \t]?)*")
+QUOTE = re.compile(r"^[ \t]*(?:>[ \t]*)*")   # every leading space, tab and quote marker, however many
 ATX = re.compile(r"^(#{1,6})(?:[ \t]+(.*?))?[ \t]*$")
 CLOSING = re.compile(r"(?:^|[ \t]+)#+[ \t]*$")
 UNDERLINE = re.compile(r"^[ \t]*(=+|-+)[ \t]*$")

@@ -1190,6 +1190,10 @@ assert_exit "#345: a list without its closing marker is not left out" 18 "$RC"
 printf '%s\n' '> ## Quoted heading' '' 'text' > "$OLD"
 e345 --body $'text only, long enough'
 assert_exit "#345: a heading inside a blockquote counts too" 18 "$RC"
+printf '%s\n' '>   ## Problem' '' '> >  ### Nested' '' 'text' > "$OLD"
+e345 --body $'text only, long enough'
+assert_exit "#345: several spaces after the quote marker, or nested markers, still count" 18 "$RC"
+assert_eq "#345: … nothing was written" 0 "$(ncalls)"
 : > "$OLD"
 e345 --body "$STATUS_ONLY"
 assert_exit "#345: an empty body has no heading to lose: sent" 0 "$RC"
