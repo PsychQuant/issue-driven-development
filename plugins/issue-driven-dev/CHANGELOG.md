@@ -484,6 +484,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The README says that the scripts run with the bash 3.2 macOS ships, and which three forms 3.2 cannot run
+  (#532).** It names the CI job `bash32` and what it covers (the suites that broke under 3.2 once, not all of them).
 - **Three comments of `spec-change.py` say what git does (#559).** `rev-list --objects` prints a file name only up to
   its first line feed, not as it is; an object file that cannot be opened is skipped by the search only up to git 2.55
   (2.56 ends it with 128); and the exit code of the search catches an object that cannot be read to its end only when
