@@ -77,7 +77,7 @@ idd-issue → idd-diagnose → idd-implement → idd-verify → idd-close
 
 | Skill | Purpose |
 |-------|---------|
-| `idd-issue` | Create well-documented GitHub Issue with original quotes and images |
+| `idd-issue` | Create well-documented GitHub Issue with original quotes and images. `/idd-issue last` (or `last #N #M …`) gathers the topic just discussed into one `meeting` issue |
 | `idd-diagnose` | Find root cause (bug) or analyze requirements (feature/refactor) |
 | `idd-plan` | Approval gate before TDD — presents the Implementation Plan via `EnterPlanMode` and waits for your OK; for a code issue that changes behaviour, `idd-implement` then proposes the light spec change (#480; approving the proposal itself in plan mode is #497). **Runs after `idd-diagnose`, never instead of it**: you reach it when the diagnosis routes the issue to Plan tier (the middle ground between `Simple` direct-implement and the full `Spectra` spec path). Invoking it on an undiagnosed issue aborts — run `/idd-diagnose #N` first (v2.36.0+) |
 | `idd-implement` | Scope-disciplined implementation with TDD; leaves a spec change for every issue that changes behaviour (light Spectra propose → apply → archive on the branch), or declares `no behaviour change` (#480). It cannot write a spec change from a git linked worktree, where Spectra writes into the main tree: it stops there; use the main tree or a standalone clone |

@@ -95,6 +95,16 @@ Fork 有兩種相反的使用情境：
 
 ## Execution
 
+### `last`：把剛才談的同一個主題整理成一張討論 issue（#775）
+
+引數裡有單獨的 `last` 這個字時，先讓 script 讀引數（`<ARGS>` 是收到的引數，一個引數一個字）：
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/issue-last.py" args -- <ARGS>
+```
+
+`mode` 是 `other`：照下面的一般流程，行為不變。`refuse`：把 `reason` 告訴使用者，停下。`last`：改照 [`references/issue-last.md`](../../references/issue-last.md)（取材、段落、查重、檢查都在那裡與 `scripts/issue-last.py`）；它沿用 Step 0.5、0.6、2.6 與 3.A，不進 multi-finding、Step 3.B、4.5、4.7。
+
 ### Step 0: Bootstrap Stage Task List（強制)
 
 **在動任何事之前**先用 `TaskCreate` 為這個 stage 建 todo list,確保每個 sub-step 都被追蹤:
