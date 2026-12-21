@@ -355,6 +355,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   kinds of work a linked worktree is still for (a repository the account cannot write to, one whose owner keeps no
   specs, work that runs no `idd-implement`, `idd-plan`, `idd-all` or `idd-all-chain`). `idd-worktree.sh` is unchanged.
   Changes `idd-839-linked-worktree-guidance`, `idd-839-fix1`.
+- **`idd-close` Step 6.5 reads the issue's merged pull request before the local history (#816).** In a marketplace
+  host the plugins an issue touched came from `git log --grep="#N"` in the local tree. After a squash merge on GitHub
+  with a local default branch that was not updated, that found nothing (an unnecessary sync question) or an older
+  commit that only mentions the number (a sync skipped on the wrong evidence). `marketplace-members.py scan` takes
+  `--github-repo`: it looks up the merged pull requests that declare the issue (`scripts/lib/issueprs.py`), reads their
+  files from GitHub, and adds the files of the local commits. A declaring pull request whose files were not read whole
+  narrows nothing. The local commits are matched with a word boundary (`#31` no longer finds `#310`), and the
+  `Commits read` bullet says which source was read. Change `idd-816-merged-pr-files-first`.
 - **`delete-branch` is stricter about the branch it deletes (#650, #651, #652).** The remote branch is deleted with a
   lease on the verified commit, so a commit pushed at the last moment is no longer lost; it is kept when the default
   branch has an `on: delete` workflow, or one whose events cannot be read. The local branch is kept when git cannot

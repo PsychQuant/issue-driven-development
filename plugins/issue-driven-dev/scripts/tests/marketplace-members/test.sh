@@ -322,8 +322,7 @@ assert_eq "a name with a control character: not a candidate, listed by position"
 # ── a marketplace host: only the plugins the issue's commits touched (#574) ──
 # A repository that holds its own marketplace.json and its plugins was `plugin`
 # for every close, also for an issue whose commits changed no plugin at all.
-# Issue numbers below are not prefixes of one another: `git log --grep="#31"`
-# also finds `#310`.
+# The number is matched with a word boundary (#816): `#3` does not find `#31`.
 commit_files() { # repository, message, file…
   local r="$1" m="$2" f; shift 2
   for f in "$@"; do
@@ -481,6 +480,110 @@ manifest "$W/h4" '[{"name":"alpha","source":"./plugins/alpha"}]'
 printf '#!/bin/sh\ngh release download v1 --repo acme/h4\n' > "$W/h4/bin/h4"
 commit_files "$W/h4" "feat: the tool (#31)" src/main.swift
 
+# ── the issue's merged pull request is read first (#816) ─────────────────────
+# spec-example: distribution-detection / the merged pull request is read before the local history
+# The local history may lack the issue's commits (a squash merge on GitHub, a default branch not updated), and an
+# older commit that only mentions the number then stood for the issue. With --github-repo the files of the merged
+# pull requests that declare the issue are read from GitHub; the local commits are added to them.
+GHFIX="$W/ghfix"; mkdir -p "$GHFIX"
+cat > "$W/gh-rest-stub" <<'STUB'
+#!/bin/sh
+# gh api <path> [--hostname H] → the file named after the path, or a failure
+[ "$1" = api ] || { echo "unexpected gh call" >&2; exit 1; }
+f="$GHFIX/$(printf '%s' "$2" | tr -c 'A-Za-z0-9' '_')"
+printf '%s\n' "$2" >> "$GHFIX/calls.log"
+[ -f "$f" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+cat "$f"
+STUB
+/bin/chmod u+x "$W/gh-rest-stub"
+gh_put() { # path, JSON
+  printf '%s\n' "$2" > "$GHFIX/$(printf '%s' "$1" | tr -c 'A-Za-z0-9' '_')"
+}
+gh_reset() { rm -rf "$GHFIX"; mkdir -p "$GHFIX"; }
+MERGED='pulls?state=closed&sort=created&direction=desc&per_page=100&page=1'
+pr_json() { # number, created, body, [merged_at]
+  printf '{"number":%s,"created_at":"%s","merged_at":%s,"body":"%s","html_url":"https://github.com/acme/h2/pull/%s","merge_commit_sha":"%040d","head":{"ref":"idd/x","sha":"%040d"}}' \
+    "$1" "$2" "${4:-\"2026-02-02T00:00:00Z\"}" "$3" "$1" "$1" "$1"
+}
+scan_gh() { HOME="$W" GHFIX="$GHFIX" IDD_GH_BIN="$W/gh-rest-stub" python3 -I "$SCRIPT" scan "$@"; }
+LOCAL31='**Commits read**: the 2 commits citing #31 ('
+
+# the local commits of #31 touched no plugin; the merged pull request that declares it touched beta
+gh_reset
+gh_put "repos/acme/h2/issues/31" '{"created_at":"2026-01-01T00:00:00Z"}'
+gh_put "repos/acme/h2/$MERGED" "[$(pr_json 12 2026-01-02T00:00:00Z 'Refs #31')]"
+gh_put "repos/acme/h2/pulls/12" '{"changed_files":2}'
+gh_put "repos/acme/h2/pulls/12/files?per_page=100&page=1" '[{"filename":"cli/main.swift"},{"filename":"plugins/beta/skill.md"}]'
+OUT=$(scan_gh --repo-root "$H" --issue 31 --github-repo acme/h2)
+assert_eq "the pull request touched beta, the local commits none: beta is the candidate" "member${TAB}beta" "$(rows verdict)${TAB}$(rows candidate)"
+assert_eq "...and the note names both sources" \
+  "**Plugins touched by merged PR #12 of acme/h2 (2 files) and the 2 commits citing #31 in the local history**: beta (of 2 in this marketplace)" "$(rows note)"
+
+# no local commit cites the issue (the branch was squash-merged on GitHub): the pull request alone is the evidence
+gh_put "repos/acme/h2/issues/97" '{"created_at":"2026-01-01T00:00:00Z"}'
+gh_put "repos/acme/h2/$MERGED" "[$(pr_json 13 2026-01-03T00:00:00Z 'text\nCloses #97')]"
+gh_put "repos/acme/h2/pulls/13" '{"changed_files":1}'
+gh_put "repos/acme/h2/pulls/13/files?per_page=100&page=1" '[{"filename":"cli/main.swift"}]'
+OUT=$(scan_gh --repo-root "$H" --issue 97 --github-repo acme/h2)
+assert_eq "no local commit, the pull request touched no plugin: untouched" "untouched" "$(rows verdict)"
+assert_eq "...the note says the pull request was read and the local history has no commit" \
+  "**Commits read**: merged PR #13 of acme/h2 (1 file; no commit citing #97 in the local history) changed no plugin source directory and not .claude-plugin/marketplace.json" "$(rows note)"
+
+# a file moved out of a plugin counts at its old path
+gh_put "repos/acme/h2/pulls/13/files?per_page=100&page=1" '[{"filename":"cli/skill.md","previous_filename":"plugins/alpha/skill.md"}]'
+OUT=$(scan_gh --repo-root "$H" --issue 97 --github-repo acme/h2)
+assert_eq "a file moved out of alpha: alpha was touched" "member${TAB}alpha" "$(rows verdict)${TAB}$(rows candidate)"
+# the marketplace.json itself: every candidate is kept
+gh_put "repos/acme/h2/pulls/13/files?per_page=100&page=1" '[{"filename":".claude-plugin/marketplace.json"}]'
+OUT=$(scan_gh --repo-root "$H" --issue 97 --github-repo acme/h2)
+assert_eq "the pull request changed marketplace.json: every plugin" "member${TAB}alpha
+beta" "$(rows verdict)${TAB}$(rows candidate)"
+
+# the file list was not read whole: nothing is narrowed, and the audit says why
+gh_put "repos/acme/h2/pulls/13" '{"changed_files":5}'
+gh_put "repos/acme/h2/pulls/13/files?per_page=100&page=1" '[{"filename":"cli/main.swift"}]'
+OUT=$(scan_gh --repo-root "$H" --issue 97 --github-repo acme/h2)
+assert_eq "the pull request lists 5 files and 1 was read: every plugin" "member${TAB}alpha
+beta" "$(rows verdict)${TAB}$(rows candidate)"
+assert_eq "...and the note says the candidates were not narrowed" \
+  "**Commits read**: the files of merged PR #13 of acme/h2 could not be read whole; the candidates were not narrowed" "$(rows note)"
+
+# a pull request that only mentions the issue, and one created before it, are not the issue's: the local history is read
+gh_put "repos/acme/h2/$MERGED" "[$(pr_json 14 2026-01-03T00:00:00Z 'the rest is recorded in #31'),$(pr_json 9 2025-12-01T00:00:00Z 'Refs #31')]"
+OUT=$(scan_gh --repo-root "$H" --issue 31 --github-repo acme/h2)
+assert_eq "only a mention: the local commits decide, untouched" "untouched" "$(rows verdict)"
+assert_grep "...the note keeps its text and says why the local history was read" \
+  "${LOCAL31}" "$(rows note)"
+assert_grep "...the reason" "; read from the local history (no merged pull request declares #31)" "$(rows note)"
+assert_eq "...the files of a pull request that only mentions the issue are not asked for" "0" "$(grep -c 'pulls/14' "$GHFIX/calls.log")"
+
+# GitHub does not answer: the local history, and the note says so
+gh_reset
+OUT=$(scan_gh --repo-root "$H" --issue 31 --github-repo acme/h2)
+assert_eq "GitHub does not answer: the local commits decide" "untouched" "$(rows verdict)"
+assert_grep "...and the note says the pull requests could not be read" \
+  "; read from the local history (the merged pull requests could not be read)" "$(rows note)"
+
+# origin is another repository than the issue's: its pull requests count only with the full form of the reference
+gh_put "repos/x/issues/issues/31" '{"created_at":"2026-01-01T00:00:00Z"}'
+gh_put "repos/acme/h2/$MERGED" "[$(pr_json 15 2026-01-03T00:00:00Z 'Refs #31'),$(pr_json 16 2026-01-04T00:00:00Z 'Refs x/issues#31')]"
+gh_put "repos/acme/h2/pulls/16" '{"changed_files":1}'
+gh_put "repos/acme/h2/pulls/16/files?per_page=100&page=1" '[{"filename":"plugins/alpha/skill.md"}]'
+OUT=$(scan_gh --repo-root "$H" --issue 31 --github-repo x/issues)
+assert_eq "a separate code repository: the pull request that cites x/issues#31 is read" "member${TAB}alpha" "$(rows verdict)${TAB}$(rows candidate)"
+assert_eq "...the bare #31 of that repository is its own number: PR #15 is not read" "0" "$(grep -c 'pulls/15' "$GHFIX/calls.log")"
+
+# without --github-repo nothing is asked of GitHub and the notes are the ones before #816
+gh_reset
+OUT=$(scan_gh --repo-root "$H" --issue 31)
+assert_eq "no --github-repo: no call to GitHub" "no" "$([ -e "$GHFIX/calls.log" ] && echo yes || echo no)"
+refute_grep "no --github-repo: the note has no source clause" "read from" "$(rows note)"
+
+# the number is matched with a word boundary (the guards of references/pr-issue-matching.md)
+OUT=$(scan --repo-root "$H" --issue 3)
+assert_eq "#3 is not cited by a commit that cites #31: every plugin, as without evidence" "member${TAB}alpha
+beta${TAB}" "$(rows verdict)${TAB}$(rows candidate)${TAB}$(rows note)"
+
 # ── one verdict row, first, for each of the four verdicts ────────────────────
 # spec-example: distribution-detection / the verdict and the order of candidates
 verdict_first() { # → "<number of verdict rows>:<the first row>" of $OUT
@@ -513,6 +616,7 @@ require "the block calls the one implementation" grep -qF 'scripts/marketplace-m
 refute_output_grep "the block has no string-only filter left" 'select(type == "string")' "$W/block.sh"
 refute_output_grep "the block has no jq read of marketplace.json left" '.plugins[]' "$W/block.sh"
 require "the block gives the scan the issue number" grep -qF -- '--issue "$NUMBER"' "$W/block.sh"
+require "the block gives the scan the repository the issue lives in (#816)" grep -qF -- '--github-repo "${GITHUB_REPO:-}"' "$W/block.sh"
 printf '%s\n' 'printf "TYPE=%s\nNAME=%s\n" "$DISTRIBUTION_TYPE" "$PLUGIN_NAME"' >> "$W/block.sh"
 
 # A stand-in for gh, first on PATH.
@@ -635,6 +739,9 @@ NAME=" "$OUT"
   assert_grep "$sh_name: host, #31 → the commits it read are on record" \
     "- **Commits read**: the 2 commits citing #31 (" "$BODY"
   refute_grep "$sh_name: host, #31 → not 'not a distribution repo'" "not a distribution repo" "$BODY"
+  # the stand-in gh answers no pull request list: the audit says that only the local history was read (#816)
+  assert_grep "$sh_name: host, #31 → the audit says which source was read" \
+    "; read from the local history (the merged pull requests could not be read)" "$BODY"
 
   # the issue's commits touched one plugin of two: that one
   step65 "$shell" "$H" NUMBER=42

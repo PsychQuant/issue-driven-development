@@ -7,7 +7,7 @@ before it was looked at, and the closing comment then said `not a distribution r
 had not judged. This is the one implementation; the skill, the reference and scripts/lib call it.
 
 Usage:
-    marketplace-members.py scan --repo-root DIR [--cwd DIR] [--issue N]
+    marketplace-members.py scan --repo-root DIR [--cwd DIR] [--issue N [--github-repo R]]
 
 Walks from DIR up to HOME (or `/`) and reads each `.claude-plugin/marketplace.json` on the way. It stops at the
 first one that lists this repository; one that does not list it does not end the walk.
@@ -32,31 +32,47 @@ string that names no existing directory by either rule (or is empty), a bare nam
 but is not a relative path inside the marketplace (or `metadata` is not an object), and a marketplace.json that is
 not valid JSON or whose `plugins` is not a list.
 
-A marketplace host (#574). With --issue N, in a repository that holds its own marketplace.json, the candidates are
-narrowed to the plugins the issue's commits touched, and to none when they touched no plugin. This turns a sync
+A marketplace host (#574, #816). With --issue N, in a repository that holds its own marketplace.json, the candidates
+are narrowed to the plugins the issue's change touched, and to none when it touched no plugin. This turns a sync
 offer into a silent skip, so it happens only on positive evidence. ALL of these hold, or nothing is narrowed and
 the answer is the one without --issue (the list is closed):
     1. N is a number;
     2. the marketplace.json that lists the candidates is DIR's own (DIR/.claude-plugin/marketplace.json), and every
        candidate is a path entry;
     3. DIR is the top of a git working tree;
-    4. `git log --grep="#N"` (the lookup of idd-close Step 1.6) runs and finds at least one commit;
-    5. those commits changed at least one file;
+    4. the issue's change was found: a merged pull request that declares the issue and whose file list was read
+       whole (only with --github-repo R, below), or `git log` in DIR finds at least one commit that cites the number;
+    5. what was found changed at least one file;
     6. when no candidate was touched: every entry of that marketplace.json is accounted for — none was left
-       not judged, and every path entry is a directory in the repository. Otherwise the commits may be about
+       not judged, and every path entry is a directory in the repository. Otherwise the change may be about
        the entry that is not accounted for, and the candidates stay as they were.
-A plugin is touched when a changed file is inside its source directory. Every changed path of every commit is
-read: a moved file counts at its old and its new path (--no-renames), and a merge commit counts with what it
-changed against its first parent (--diff-merges=first-parent; a git too old for it fails, which is condition 4).
-When `.claude-plugin/marketplace.json` itself was changed, every candidate is kept: the file does not say which
-plugin the change is about.
+The files read are those of the pull requests and of the local commits together: more files can only add a touched
+plugin. A plugin is touched when a changed file is inside its source directory. Every changed path is read: a moved
+file counts at its old and its new path (--no-renames; `previous_filename` of a pull request), and a merge commit
+counts with what it changed against its first parent (--diff-merges=first-parent; a git too old for it fails, which
+is "no commit found"). When `.claude-plugin/marketplace.json` itself was changed, every candidate is kept: the file
+does not say which plugin the change is about.
+
+The merged pull request (#816). The local history can lack the issue's commits (a squash merge on GitHub, a default
+branch that was not updated), and an older commit that only mentions the number then stood for the issue. With
+--github-repo R (the repository the issue lives in) the merged pull requests that DECLARE the issue are looked up
+first (lib/issueprs.py: in R when origin of DIR is R, in origin's repository by the full form R#N when origin is
+another repository on github.com), and the files of each are read from GitHub. Only these outcomes, no other:
+    a declaring pull request, files read whole     its files count, with the local commits' files
+    a declaring pull request, files or list cut    nothing is narrowed; a `Commits read` note says so
+    the lookup ran whole and found none            the local history alone (the direct-commit path); the note says so
+    the lookup failed, or origin is no github.com  the local history alone, as before #816; the note says so
+    repository
+A local commit cites the number when its message holds `#N` not after a repository-reference character and not
+before a digit, or R's own `R#N` (the guards of references/pr-issue-matching.md; `#31` does not find `#310`).
+Without --github-repo nothing is asked of GitHub.
 
 stdout — tab-separated rows, exit 0:
     verdict    member | none | undetermined | untouched     exactly one row, first
                  member        at least one candidate
                  none          no marketplace.json on the way up, or every entry was judged and none is this one
                  undetermined  no candidate, and at least one entry was not judged
-                 untouched     a host whose commits citing #N touched no plugin (no candidate)
+                 untouched     a host where the change of issue N touched no plugin (no candidate)
     candidate  NAME                                  the plugin names, most specific to --cwd first, then in
                                                      manifest order
     unjudged   NAME  REASON                          one row for each entry that was not judged
@@ -78,6 +94,7 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "lib"))
 import gh_rest  # noqa: E402
+import issueprs  # noqa: E402
 
 OWN = ".claude-plugin/marketplace.json"   # the host's own manifest, as git names it
 
@@ -137,10 +154,12 @@ class Scan:
         self.market = None      # the directory of the marketplace.json that lists the candidates
         self.unresolved = 0     # path entries of that marketplace.json that are no directory in the repository
         self._origin = False    # False: not read yet
+        self.refused = None     # why the candidates were not narrowed although the issue has a merged pull request
 
-    def touched(self, issue, found):
-        """(commits, the candidates the commits citing #issue touched), or None when nothing is narrowed: the
-        six conditions of the docstring."""
+    def touched(self, issue, found, github_repo=None):
+        """What the issue's change touched, or None when nothing is narrowed (the six conditions of the docstring):
+        {"kept": the candidates it touched, "subject": what was read, "read": the same with the commit ids,
+        "tail": why only the local history was read, or ""}."""
         if not re.fullmatch(r"[0-9]+", issue or ""):
             return None
         if self.market != self.root or any(row[3] is None for row in found):
@@ -148,14 +167,59 @@ class Scan:
         top = git_lines(self.root, ["rev-parse", "--show-toplevel"])
         if not top or os.path.realpath(top[0]) != self.root:
             return None
-        grep = f"--grep=#{issue}"
-        commits = git_lines(self.root, ["log", grep, "--format=%h"])
-        files = git_lines(self.root, ["log", grep, "--name-only", "--format=", "-z", "--no-renames",
-                                      "--diff-merges=first-parent"], separator="\0")
-        if not commits or not files:
+        # the merged pull requests that declare the issue, read from GitHub (#816)
+        pulls, pull_files, why, home = "", set(), "", None
+        if github_repo:
+            why = "the merged pull requests could not be read"
+            try:
+                home = gh_rest.split_repo(github_repo)[1]
+                got = issueprs.lookup(self.root, github_repo, issue, "merged")
+                declared = sorted((p for p in got["prs"] or [] if p["declared"]), key=lambda p: p["number"])
+                where = issueprs.name_of(got["repo"]) if got["repo"] else ""
+                if declared and not got["complete"]:
+                    self.refused = (f"the list of merged pull requests of {where} was not read whole; "
+                                    "the candidates were not narrowed")
+                    return None
+                for p in declared:
+                    try:
+                        pull_files.update(issueprs.files(got["repo"], p["number"]))
+                    except issueprs.Unread:
+                        self.refused = (f"the files of merged PR #{p['number']} of {where} could not be read whole; "
+                                        "the candidates were not narrowed")
+                        return None
+                if declared:
+                    pulls = f"merged PR {', '.join('#%d' % p['number'] for p in declared)} of {where}"
+                    why = ""
+                elif got["prs"] is None:
+                    why = "origin is not a repository on github.com, its pull requests were not read"
+                elif got["complete"]:
+                    why = f"no merged pull request declares #{issue}"
+            except (issueprs.Unread, gh_rest.UsageError, gh_rest.GhError, OSError):
+                pass
+        # the local history: the commits that cite the number, with the guards of references/pr-issue-matching.md
+        grep = ["-E", "--grep=" + issueprs.grep_pattern(issue, home)]
+        commits = git_lines(self.root, ["log"] + grep + ["--format=%h"])
+        files = git_lines(self.root, ["log"] + grep + ["--name-only", "--format=", "-z", "--no-renames",
+                                                       "--diff-merges=first-parent"], separator="\0")
+        if not pulls and (not commits or not files):
             return None
+        commits, files = commits or [], set(files or []) | pull_files
+        if not files:
+            return None
+        count = f"the {len(commits)} commit{'' if len(commits) == 1 else 's'} citing #{issue}"
+        ids = ", ".join(commits[:5]) + (f" and {len(commits) - 5} more" if len(commits) > 5 else "")
+        if pulls:
+            size = f"{len(pull_files)} file{'' if len(pull_files) == 1 else 's'}"
+            if commits:
+                subject = f"{pulls} ({size}) and {count} in the local history"
+                read = f"{subject} ({ids})"
+            else:
+                subject = read = f"{pulls} ({size}; no commit citing #{issue} in the local history)"
+        else:
+            subject, read = f"the commits citing #{issue}", f"{count} ({ids})"
+        tail = f"; read from the local history ({why})" if why else ""
         if OWN in files:
-            return commits, found
+            return {"kept": found, "subject": subject, "read": read, "tail": tail}
         kept = []
         for row in found:
             inside = {os.path.relpath(row[3], self.root), row[4]}
@@ -163,7 +227,7 @@ class Scan:
                 kept.append(row)
         if not kept and (self.unjudged or self.unresolved):
             return None
-        return commits, kept
+        return {"kept": kept, "subject": subject, "read": read, "tail": tail}
 
     def origin(self):
         if self._origin is False:
@@ -308,20 +372,21 @@ def scan(args):
     state = Scan(args.repo_root, args.cwd or os.getcwd())
     found = state.walk()
     rows, notes, detected = [], [], None
-    narrowed = state.touched(args.issue, found) if found else None
-    if narrowed and not narrowed[1]:
-        commits = narrowed[0]
-        shown = ", ".join(commits[:5]) + (f" and {len(commits) - 5} more" if len(commits) > 5 else "")
+    narrowed = state.touched(args.issue, found, args.github_repo) if found else None
+    if state.refused:
+        notes.append(f"**Commits read**: {state.refused}")
+    if narrowed and not narrowed["kept"]:
         verdict, found = "untouched", []
         detected = "no plugin touched (skipped)"
-        notes.append(f"**Commits read**: the {len(commits)} commit{'' if len(commits) == 1 else 's'} citing "
-                     f"#{args.issue} ({shown}) changed no plugin source directory and not {OWN}")
+        notes.append(f"**Commits read**: {narrowed['read']} changed no plugin source directory and not {OWN}"
+                     + narrowed["tail"])
     elif found:
         verdict = "member"
-        if narrowed and len(narrowed[1]) < len(found):
-            notes.append(f"**Plugins touched by the commits citing #{args.issue}**: "
-                         + ", ".join(row[2] for row in narrowed[1]) + f" (of {len(found)} in this marketplace)")
-            found = narrowed[1]
+        if narrowed and len(narrowed["kept"]) < len(found):
+            notes.append(f"**Plugins touched by {narrowed['subject']}**: "
+                         + ", ".join(row[2] for row in narrowed["kept"]) + f" (of {len(found)} in this marketplace)"
+                         + narrowed["tail"])
+            found = narrowed["kept"]
     elif state.unjudged:
         verdict = "undetermined"
         count = len(state.unjudged)
@@ -360,9 +425,10 @@ def main(argv):
     one.add_argument("--repo-root", required=True)
     one.add_argument("--cwd")
     one.add_argument("--issue")
+    one.add_argument("--github-repo")
     args = parser.parse_args(argv)
     if args.command != "scan":
-        raise SystemExit(usage("expected: scan --repo-root DIR [--cwd DIR] [--issue N]"))
+        raise SystemExit(usage("expected: scan --repo-root DIR [--cwd DIR] [--issue N [--github-repo R]]"))
     return scan(args)
 
 

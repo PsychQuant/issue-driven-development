@@ -214,20 +214,31 @@ tests:
 ---
 ### Requirement: In a marketplace host only the plugins the issue touched are candidates
 
-`scripts/marketplace-members.py scan` SHALL accept `--issue N`, and `idd-close` Step 6.5 SHALL pass the number of the issue being closed. In a marketplace host the command SHALL narrow the candidates to the plugins whose source directory holds a file changed by the commits that cite `#N`. A changed file is inside a source directory when its path is that directory or below it; a path that only begins with the directory's name is not inside it. When those commits changed `.claude-plugin/marketplace.json` itself, every candidate SHALL be kept.
+`scripts/marketplace-members.py scan` SHALL accept `--issue N` and, with it, `--github-repo R`; `idd-close` Step 6.5 SHALL pass the number of the issue being closed and the repository the issue lives in. In a marketplace host the command SHALL narrow the candidates to the plugins whose source directory holds a file that the issue's change touched. A changed file is inside a source directory when its path is that directory or below it; a path that only begins with the directory's name is not inside it. When the change touched `.claude-plugin/marketplace.json` itself, every candidate SHALL be kept.
 
 Narrowing removes a sync offer without asking, so it SHALL happen only when all six of these hold. The list is closed; when any of them does not hold, the candidates SHALL be the ones the command prints without `--issue`, and a case SHALL NOT be narrowed by its likeness to one of these:
 
 1. `N` is a number.
 2. The `marketplace.json` that lists the candidates is the repository's own (`<root>/.claude-plugin/marketplace.json`), and every candidate is a path entry.
 3. `<root>` is the top of a git working tree.
-4. `git log --grep="#N"` runs and finds at least one commit.
-5. Those commits changed at least one file.
+4. The issue's change was found: a merged pull request that declares the issue and whose file list was read whole (only with `--github-repo`), or `git log` finds at least one commit that cites the number.
+5. What was found changed at least one file.
 6. When no candidate was touched: every entry of that `marketplace.json` is accounted for, which means that none was left not judged and every path entry is a directory in the repository.
 
-Every changed path of every commit SHALL be read: a file that a commit moved counts at its old and its new path, and a merge commit counts with what it changed against its first parent.
+With `--github-repo R` the command SHALL look up the merged pull requests that declare the issue before it reads the local history: in `R` by the reference `#N` when `origin` of the repository is `R`, and in the repository of `origin` by the full form `R#N` only when `origin` is another repository on github.com. A pull request declares the issue when a line of its body outside a code fence begins with `Refs`, `Closes`, `Fixes` or `Resolves` and holds the reference, and it was created at or after the issue; a pull request that only mentions the issue SHALL NOT be read. The outcomes are these four, and a case SHALL NOT be given one of them by its likeness to another:
 
-When the conditions hold and no plugin was touched, the command SHALL print the verdict `untouched`, no `candidate` row, the `detected` row `no plugin touched (skipped)`, and a `note` row that gives the number of commits read and their short hashes. When some plugins were touched and others were not, it SHALL print the verdict `member`, the touched plugins as candidates in their usual order, and a `note` row that names them and the number of plugins listed.
+| the lookup gave | read |
+| --- | --- |
+| at least one declaring pull request, and for each the number of files read equals its `changed_files` | the files of those pull requests together with the files of the local commits that cite the number |
+| a declaring pull request whose file list was not read whole, or a list of pull requests that was cut and holds a declaring one | nothing is narrowed, and a `note` row says which was not read whole |
+| the list was read whole and no pull request declares the issue | the local commits alone |
+| the lookup failed, the list was cut with no declaring pull request in it, or `origin` is not a repository on github.com | the local commits alone |
+
+A local commit cites the number when its message holds `#N` not preceded by one of `[A-Za-z0-9_./-]` and not followed by a digit, or `R#N`. Without `--github-repo` the command SHALL NOT ask GitHub for anything.
+
+Every changed path SHALL be read: a file that a commit or a pull request moved counts at its old and its new path, and a merge commit counts with what it changed against its first parent.
+
+When the conditions hold and no plugin was touched, the command SHALL print the verdict `untouched`, no `candidate` row, the `detected` row `no plugin touched (skipped)`, and a `note` row that names what was read: the pull requests with the number of their files, and the number of local commits with their short hashes. When some plugins were touched and others were not, it SHALL print the verdict `member`, the touched plugins as candidates in their usual order, and a `note` row that names them, the number of plugins listed and what was read. With `--github-repo`, a `note` row about the local commits alone SHALL end with the reason only the local history was read.
 
 The wrapper half of the detection is not changed: a host with a release wrapper in `bin/` is `mcp` or `cli` when no plugin was touched.
 
@@ -238,8 +249,13 @@ The wrapper half of the detection is not changed: a host with a release wrapper 
 
 #### Scenario: no commit cites the issue
 
-- **WHEN** `git log --grep` finds no commit for the issue
+- **WHEN** no merged pull request declares the issue and `git log` finds no commit that cites it
 - **THEN** the distribution type is `plugin` and the sync is offered, as without `--issue`
+
+#### Scenario: the local default branch was not updated after a squash merge
+
+- **WHEN** the issue's pull request was squash-merged on GitHub, the local history holds no commit of the issue, and an older local commit mentions the number
+- **THEN** the files of the merged pull request decide which plugins were touched, and the audit names the pull request
 
 ##### Example: a host whose issue touched no plugin
 
@@ -263,7 +279,7 @@ The wrapper half of the detection is not changed: a host with a release wrapper 
 ##### Example: no positive evidence keeps the answer
 
 - **GIVEN** the host above
-- **WHEN** the scan runs without `--issue`, with an issue no commit cites, with an issue whose only commit changed no file, with an empty number, and with `31 --all` as the number
+- **WHEN** the scan runs without `--issue`, with an issue no commit cites, with an issue whose only commit changed no file, with an empty number, with `31 --all` as the number, and with `--issue 3` (a number that the commits citing `#31` do not cite)
 - **THEN** each time the verdict is `member` with both plugins and no note
 - **AND** a host directory that is not a git repository, a host that is a directory inside a larger working tree, a repository whose marketplace is above it, and a repository listed by a `github` entry keep their plugin when the commits citing the issue changed only other files
 - **AND** a plugin at the root of the host (`"./"`) is touched by any changed file
@@ -276,14 +292,33 @@ The wrapper half of the detection is not changed: a host with a release wrapper 
 - **WHEN** the scan runs with `--issue 208` and with `--issue 529`
 - **THEN** the verdict is `member` both times, with `alpha` as the only candidate for 208 and `beta` as the only candidate for 529
 
+##### Example: the merged pull request is read before the local history
+
+| GitHub answers for the issue | local commits citing it | result |
+| --- | --- | --- |
+| merged PR #12 declares `#31`; its 2 files are `cli/main.swift` and `plugins/beta/skill.md` | two, outside both plugins | `member`, candidate `beta`; note `**Plugins touched by merged PR #12 of acme/h2 (2 files) and the 2 commits citing #31 in the local history**: beta (of 2 in this marketplace)` |
+| merged PR #13 declares `#97`; its 1 file is `cli/main.swift` | none | `untouched`; note `**Commits read**: merged PR #13 of acme/h2 (1 file; no commit citing #97 in the local history) changed no plugin source directory and not .claude-plugin/marketplace.json` |
+| the same, the file was moved out of `plugins/alpha/` | none | `member`, candidate `alpha` |
+| the same, the file is `.claude-plugin/marketplace.json` | none | `member`, both plugins |
+| merged PR #13 says `changed_files` 5 and lists 1 file | none | `member`, both plugins; note `**Commits read**: the files of merged PR #13 of acme/h2 could not be read whole; the candidates were not narrowed` |
+| a merged pull request that only mentions `#31`, and one that declares it but was created before the issue | two, outside both plugins | `untouched`; the note ends with `; read from the local history (no merged pull request declares #31)`, and the files of neither pull request are asked for |
+| no answer | two, outside both plugins | `untouched`; the note ends with `; read from the local history (the merged pull requests could not be read)` |
+| the issue lives in `x/issues`; in `acme/h2`, PR #15 says `Refs #31` and PR #16 says `Refs x/issues#31` and changed `plugins/alpha/skill.md` | two, outside both plugins | `member`, candidate `alpha`; the files of PR #15 are not asked for |
+
+- **GIVEN** the host of the Examples above, whose `origin` is `acme/h2`, and a stand-in for `gh` that answers as in the row
+- **WHEN** the scan runs with that issue's number and `--github-repo acme/h2` (`x/issues` in the last row)
+- **THEN** the result is the one of the row
+- **AND** without `--github-repo` the stand-in is not called and the note has no `read from` clause
+
 <!-- @trace
-source: idd-574-host-untouched-plugins
-updated: 2026-12-18
+source: idd-816-merged-pr-files-first
+updated: 2026-12-21
 code:
   - plugins/issue-driven-dev/CHANGELOG.md
   - plugins/issue-driven-dev/references/distribution-detection.md
-  - plugins/issue-driven-dev/scripts/marketplace-members.py
   - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/issueprs.py
+  - plugins/issue-driven-dev/scripts/marketplace-members.py
 tests:
   - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
 -->
