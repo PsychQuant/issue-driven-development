@@ -15,7 +15,9 @@ W=$(mktemp -d) || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
 trap 'rm -rf "$W"' EXIT
 
 mkdir -p "$W/bin" "$W/root/scripts"
+mkdir -p "$W/root/scripts/lib"
 cp "$HELPER" "$PLUGIN/scripts/clarity-gate.py" "$W/root/scripts/"
+cp "$PLUGIN/scripts/lib/clarity.py" "$W/root/scripts/lib/"   # the gate imports it (#835)
 cat > "$W/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 [ -z "${GH_RC:-}" ] || { echo "gh: HTTP 502" >&2; exit "$GH_RC"; }
