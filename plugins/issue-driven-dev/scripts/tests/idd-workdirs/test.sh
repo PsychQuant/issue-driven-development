@@ -162,11 +162,13 @@ assert_grep "idd-all-chain Step 0.5 makes the clone with idd-clone.py" 'scripts/
 assert_grep "…says the chain is started again in it" "--cwd <the folder it prints>" "$STEP05"
 assert_grep "…names the place" ".claude/worktrees/clone-<lowest root>/" "$STEP05"
 assert_grep "…and who removes it" '`idd-close` of' "$STEP05"
+assert_grep "…from where" 'run from the main folder' "$STEP05"
 assert_grep "…and still refuses to clear a shared tree" "NEVER manually" "$STEP05"
 refute_grep "idd-all-chain no longer prefers a git worktree add without a place" 'Prefer an isolated `git worktree add`' "$(cat "$CHAIN")"
 SEC="$(awk '/^## Cluster branch/{f=1; next} f && /^## /{f=0} f' "$REF")"
 assert_grep "the reference says where the clone of a chain is" 'clone-<最小的 root 號>/' "$SEC"
 assert_grep "…that idd-close of that root removes it" 'idd-clone.py cleanup' "$SEC"
+assert_grep "…when it runs from the main folder" '從主資料夾執行' "$SEC"
 assert_grep "…and that a hand-made worktree is only listed" 'git worktree add' "$SEC"
 
 print_summary "idd-workdirs"
