@@ -23,10 +23,18 @@ assert_grep "the engine gets the same model" 'agentModel: $AGENT_MODEL' "$(cat "
 echo "dispatch-model: the backend of idd-verify"
 MIN="$(sed -n 's/^MIN_PAI="\([^"]*\)".*/\1/p' "$VERIFY" | head -1)"
 assert_eq "the lowest engine version is the one the spec names" "2.19.0" "$MIN"
-# PR #853 review: the version test of the chain itself is run, not only its constant read
-CMP="$(grep -o '\[ "$(printf .*sort -V | head -1)" = "$MIN_PAI" \]' "$VERIFY" | head -1)"
-assert_true "the chain compares the versions with sort -V" "[ -n \"\$CMP\" ]"
-takes() { MIN_PAI="$MIN" PAI_VER="$1" bash -c "$CMP" && echo canonical || echo manual; }
+# PR #853 review: the version test of the chain itself is run, not only its constant read. The skill asks
+# `plugin-dirs.py locate --min "$MIN_PAI"` (#824), so that is what runs here, on a directory declared for it.
+assert_grep "the chain asks plugin-dirs.py for the engine, with the lowest version" 'locate --plugin parallel-ai-agents --marketplace parallel-ai-agents --min "$MIN_PAI"' "$(cat "$VERIFY")"
+VW=$(mktemp -d) || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
+trap 'rm -rf "$VW"' EXIT
+takes() { # version → canonical when the engine of that version is taken, else manual
+  mkdir -p "$VW/$1/.claude-plugin"
+  printf '{"name":"parallel-ai-agents","version":"%s"}' "$1" > "$VW/$1/.claude-plugin/plugin.json"
+  local st; st=$(IDD_PLUGIN_DIRS="$VW/$1" python3 -I "$PLUGIN/scripts/plugin-dirs.py" locate --plugin parallel-ai-agents \
+    --marketplace parallel-ai-agents --min "$MIN" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["status"])')
+  if [ "$st" = ok ]; then echo canonical; else echo manual; fi
+}
 assert_eq "2.18.9 → manual fan-out" manual "$(takes 2.18.9)"
 assert_eq "2.19.0 → the engine" canonical "$(takes 2.19.0)"
 assert_eq "2.20.1 → the engine" canonical "$(takes 2.20.1)"
