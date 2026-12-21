@@ -187,7 +187,7 @@ slowgit() { # $1 = directory for the wrapper, $2 = file it writes when the real 
   python3 -c 'import os,sys; os.chmod(sys.argv[1],0o755)' "$1/git"
 }
 uninit; BEFORE="$(subcfg)"; slowgit "$W/slow$n" "$W/slow$n/updated"
-cfg '{"ci":{"command":"touch \"$MARK\"","timeout_seconds":3}}'
+cfg '{"ci":{"command":"touch \"$MARK\"","timeout_seconds":12}}'
 OUT=$(PATH="$W/slow$n:$PATH" bash "$GATE" run --commit "$SHA" --cwd "$R" 2>"$W/err"); RC=$?; expect "the submodule step times out" 4 error; notrun "the submodule step times out"
 [ -e "$W/slow$n/updated" ] && ok || bad "fixture: the slow git did not finish the update before the time was up"
 samecfg "the step times out"
@@ -232,6 +232,39 @@ for v in '"deps/none"' '[""]' '[1]' '{}' 'true'; do
   OUT=$(bash "$GATE" status --cwd "$R" 2>"$W/err"); RC=$?; expect "status: optional_submodules $v" 4 error
 done
 repo; cfg '{"ci":{"command":"true","optional_submodules":[]}}'; run; expect "an empty list" 0 pass
+
+# spec-example: local-ci-gate / where the objects of a submodule come from
+# the clone already holds the submodule's objects under .git/modules: the checkout borrows them (#820)
+BORROWS='test -e deps/lib/dep.txt && test -s "$(git -C deps/lib rev-parse --git-dir)/objects/info/alternates"'
+OWN='test -e deps/lib/dep.txt && test ! -s "$(git -C deps/lib rev-parse --git-dir)/objects/info/alternates"'
+jcmd() { python3 -c 'import json,sys; print(json.dumps({"ci":{"command":sys.argv[1]}}))' "$1"; }
+repo; lib dep; git -C "$R" submodule add -q "$W/lib-dep$n" deps/lib; ci withsub
+cfg "$(jcmd "$BORROWS")"; run; expect "the clone has the submodule: its objects are borrowed" 0 pass
+[ -d "$R/.git/modules/deps/lib/objects" ] && git -C "$R/deps/lib" fsck --connectivity-only >/dev/null 2>&1 && ok || bad "the clone's own submodule repository was damaged by the run"
+uninit; cfg "$(jcmd "$OWN")"; run; expect "the clone never initialized it: cloned as before" 0 pass
+# a reference that cannot be used: the clone's copy has lost its objects. The checkout clones from the URL instead.
+repo; lib dep; git -C "$R" submodule add -q "$W/lib-dep$n" deps/lib; ci withsub
+rm -rf "$R/.git/modules/deps/lib/objects"; mkdir -p "$R/.git/modules/deps/lib/objects"
+cfg '{"ci":{"command":"test -e deps/lib/dep.txt && git -C deps/lib cat-file -e HEAD^{tree}"}}'; run; expect "the clone's copy has no objects: fetched from the URL" 0 pass
+# … or one file of them: git cannot check the submodule out from the reference, and the checkout clones it as before
+repo; lib dep; git -C "$R" submodule add -q "$W/lib-dep$n" deps/lib; ci withsub
+BLOB=$(git -C "$R/deps/lib" rev-parse HEAD:dep.txt); BLOBFILE="$R/.git/modules/deps/lib/objects/$(printf '%s' "$BLOB" | cut -c1-2)/$(printf '%s' "$BLOB" | cut -c3-)"
+[ -f "$BLOBFILE" ] && rm -f "$BLOBFILE" && ok || bad "fixture: the blob of dep.txt is not a loose object in the clone's copy"
+cfg '{"ci":{"command":"test \"$(cat deps/lib/dep.txt)\" = dep"}}'; run; expect "the clone's copy lacks a file: the content is the commit's" 0 pass
+# the recorded commit is on no branch or tag of the URL, which hands it out when asked for by id: git fetches it so
+# without a reference. The borrowed checkout is given up (the commit is not in what the URL offered) and made again.
+repo; lib dep; git -C "$R" submodule add -q "$W/lib-dep$n" deps/lib; ci withsub
+echo kept > "$R/deps/lib/dep.txt"; git -C "$R/deps/lib" -c user.name=t -c user.email=t@t commit -qam "on a ref of its own"
+git -C "$R/deps/lib" push -q origin HEAD:refs/keep/one; ci "records a commit outside the branches"
+cfg "$(jcmd 'test "$(cat deps/lib/dep.txt)" = kept && test ! -s "$(git -C deps/lib rev-parse --git-dir)/objects/info/alternates"')"; run; expect "a commit on no branch of the URL: cloned as before" 0 pass
+# the clone holds a submodule commit that its URL does not offer (never pushed): as without a reference, the step fails
+repo; lib dep; git -C "$R" submodule add -q "$W/lib-dep$n" deps/lib; ci withsub
+echo local > "$R/deps/lib/dep.txt"; git -C "$R/deps/lib" -c user.name=t -c user.email=t@t commit -qam "never pushed"; ci "records a commit the URL does not have"
+cfg "$MARKCMD"; run; expect "a submodule commit only the clone has" 4 error; notrun "a submodule commit only the clone has"
+# two submodules, one the clone has and one it has not
+repo; lib dep; lib two; git -C "$R" submodule add -q "$W/lib-dep$n" deps/lib; git -C "$R" submodule add -q "$W/lib-two$n" deps/two; ci two
+git -C "$R" submodule deinit -q -f deps/two; rm -rf "$R/.git/modules/deps/two"
+cfg "$(jcmd "$BORROWS"' && test -e deps/two/two.txt && test ! -s "$(git -C deps/two rev-parse --git-dir)/objects/info/alternates"')"; run; expect "one borrowed, one cloned" 0 pass
 
 # no .gitmodules: git submodule is not run at all
 repo; cfg '{"ci":{"command":"true"}}'; mkdir -p "$W/nosub$n"

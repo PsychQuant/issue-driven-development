@@ -378,6 +378,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   files from GitHub, and adds the files of the local commits. A declaring pull request whose files were not read whole
   narrows nothing. The local commits are matched with a word boundary (`#31` no longer finds `#310`), and the
   `Commits read` bullet says which source was read. Change `idd-816-merged-pr-files-first`.
+- **The CI gate no longer fetches a submodule's objects again when the clone already has them (#820).** The gate
+  initializes submodules in a temporary linked worktree, which keeps its submodule repositories apart from the clone's,
+  so every run cloned every submodule from its URL. A top-level submodule whose repository the clone holds under its
+  git directory is now cloned with that repository as a reference. The URL is still asked, and the recorded commit
+  must be among what the URL offers: otherwise the borrowed checkout is given up and the submodule is cloned as
+  before, as it is when the reference cannot be used. The result of the check is the same either way. Change
+  `idd-820-gate-borrows-submodule-objects`.
 - **`delete-branch` is stricter about the branch it deletes (#650, #651, #652).** The remote branch is deleted with a
   lease on the verified commit, so a commit pushed at the last moment is no longer lost; it is kept when the default
   branch has an `on: delete` workflow, or one whose events cannot be read. The local branch is kept when git cannot

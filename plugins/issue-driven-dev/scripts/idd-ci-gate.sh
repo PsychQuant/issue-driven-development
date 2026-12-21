@@ -280,10 +280,10 @@ def default_signals():
         signal.signal(s, signal.SIG_DFL)
 
 
-def run_group(argv, checkout, log_path, timeout, env, started=None):
+def run_group(argv, checkout, log_path, timeout, env, started=None, mode='wb'):
     """Returns the program's exit code, or None on timeout. No process of its process group outlives this call;
     a daemon that starts its own session (setsid) does."""
-    with open(log_path, 'wb') as log:
+    with open(log_path, mode) as log:
         proc = subprocess.Popen(argv, cwd=checkout, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                                 start_new_session=True, env=env, preexec_fn=default_signals)
     code = None
@@ -332,14 +332,82 @@ def exit_text(code):
     return f'{code} — the check was ended by signal {name}; it did not end by itself, so this is not the commit failing a test'
 
 
-def init_submodules(checkout, log_path, timeout):
+def gitlinks(top):
+    """{path: commit} for every gitlink the HEAD of the repository at `top` records; None when git cannot say."""
+    got = git(top, 'ls-tree', '-r', '-z', 'HEAD')
+    if got.returncode != 0:
+        return None
+    links = {}
+    for entry in got.stdout.split('\0'):
+        meta, tab, path = entry.partition('\t')
+        if tab and meta.startswith('160000 '):
+            links[path] = meta.split()[2]
+    return links
+
+
+def module_paths(top):
+    """[(name, path)] of the submodules that .gitmodules of the work tree at `top` names; [] when it cannot be read."""
+    listed = git(top, 'config', '-f', '.gitmodules', '-z', '--get-regexp', r'^submodule\..*\.path$')
+    found = []
+    for entry in listed.stdout.split('\0') if listed.returncode == 0 else []:
+        key, newline, value = entry.partition('\n')
+        if newline:
+            found.append((key[len('submodule.'):-len('.path')], value))
+    return found
+
+
+def borrow_submodules(cwd, checkout, log_path, deadline, env):
+    """#820: a linked worktree keeps its submodule repositories apart from the clone's, so the step would fetch every
+    submodule again on each run. A submodule of the checkout's top level whose repository the clone already holds
+    (<git directory>/modules/<name>) is cloned with that repository as a reference: objects on disk are not fetched.
+    The URL is still asked. Anything that goes wrong here is put back to "not tried", and the plain step that
+    follows clones it as before; the result of the check never depends on this function."""
+    common = git(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+    own = git(checkout, 'rev-parse', '--absolute-git-dir')
+    links = gitlinks(checkout)
+    if common.returncode != 0 or own.returncode != 0 or not links:
+        return
+    held = os.path.realpath(os.path.join(common.stdout.strip(), 'modules'))
+    wanted = [(name, path, os.path.realpath(os.path.join(held, name))) for name, path in module_paths(checkout)
+              # The name comes from the commit: it must stay below the two modules directories.
+              if path in links and not any(part in ('', '.', '..') for part in name.split('/'))]
+    wanted = [(name, path, reference) for name, path, reference in wanted
+              if reference.startswith(held + os.sep) and os.path.isdir(os.path.join(reference, 'objects'))]
+    # `git submodule init` without a path registers what `update --init` would: the update below, without --init,
+    # then leaves out the submodules git would leave out (not active, update=none), as the plain step does.
+    if not wanted or run_group(['git', *GIT_GUARD, 'submodule', 'init'], checkout, log_path,
+                               max(deadline - time.monotonic(), 1), env, mode='ab') != 0:
+        return
+    for name, path, reference in wanted:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return
+        sub = os.path.join(checkout, path)
+        code = run_group(['git', *GIT_GUARD, 'submodule', 'update', '--reference', reference, '--', path],
+                         checkout, log_path, left, env, mode='ab')
+        # With the clone's objects at hand git checks out a commit the URL never offered. Without them the step
+        # fails on such a commit, so the commit must be reachable from what this clone got from the URL.
+        offered = git(sub, 'rev-list', '--count', links[path], '--not', '--remotes', '--tags') \
+            if code == 0 and os.path.lexists(os.path.join(sub, '.git')) else None
+        if offered is None or offered.returncode != 0 or offered.stdout.strip() != '0':
+            shutil.rmtree(os.path.join(own.stdout.strip(), 'modules', name), ignore_errors=True)
+            shutil.rmtree(sub, ignore_errors=True)
+            os.makedirs(sub, exist_ok=True)
+
+
+def init_submodules(cwd, checkout, log_path, timeout):
     """#655: a detached worktree holds no submodule content, and a commit that needs its submodules cannot build
     without it. Only when the commit has a .gitmodules. Returns None when done, else why it could not be done: that
     is the environment's failure (network, an unreachable URL), never the commit's."""
     if not os.path.lexists(os.path.join(checkout, '.gitmodules')):
         return None
     env = dict(ENV, GIT_TERMINAL_PROMPT='0')    # a URL that asks for a password fails instead of waiting
-    code = run_group(['git', *GIT_GUARD, 'submodule', 'update', '--init', '--recursive'], checkout, log_path, timeout, env)
+    deadline = time.monotonic() + timeout       # one time limit for the whole step
+    borrow_submodules(cwd, checkout, log_path, deadline, env)
+    left = deadline - time.monotonic()
+    if left <= 0:
+        return 'timed out'
+    code = run_group(['git', *GIT_GUARD, 'submodule', 'update', '--init', '--recursive'], checkout, log_path, left, env, mode='ab')
     if code == 0:
         return None
     return 'timed out' if code is None else f'git submodule update exited {code}'
@@ -380,19 +448,6 @@ def restore_submodule_config(cwd, before):
     return left
 
 
-def gitlinks(top):
-    """{path: commit} for every gitlink the HEAD of the repository at `top` records; None when git cannot say."""
-    got = git(top, 'ls-tree', '-r', '-z', 'HEAD')
-    if got.returncode != 0:
-        return None
-    links = {}
-    for entry in got.stdout.split('\0'):
-        meta, tab, path = entry.partition('\t')
-        if tab and meta.startswith('160000 '):
-            links[path] = meta.split()[2]
-    return links
-
-
 def why_left_out(top, path, head, sha):
     """Why the submodule at `path` of the repository at `top` is not checked out at `sha`, as far as it can be read."""
     if head is not None and head.returncode == 0:
@@ -401,13 +456,8 @@ def why_left_out(top, path, head, sha):
     def conf(*args):
         got = git(top, 'config', *args)
         return got.stdout.strip() if got.returncode == 0 else None
-    name = None
-    if os.path.lexists(os.path.join(top, '.gitmodules')):
-        listed = git(top, 'config', '-f', '.gitmodules', '-z', '--get-regexp', r'^submodule\..*\.path$')
-        for entry in listed.stdout.split('\0') if listed.returncode == 0 else []:
-            key, _, value = entry.partition('\n')
-            if value == path:
-                name = key[len('submodule.'):-len('.path')]
+    names = [n for n, p in module_paths(top) if p == path] if os.path.lexists(os.path.join(top, '.gitmodules')) else []
+    name = names[-1] if names else None
     if name is None:
         return 'it has no entry in .gitmodules'
     update = conf('--get', f'submodule.{name}.update')
@@ -626,7 +676,7 @@ def main(argv):
             submodules_before = submodule_config(cwd)
             if submodules_before is None:
                 finish('error', 'cannot read the submodule entries of the clone\'s git config; the submodule step was not started')
-        why = init_submodules(checkout, log_path, timeout)
+        why = init_submodules(cwd, checkout, log_path, timeout)
         if why:
             print(f'LOG={log_path}')
             finish('error', f'the submodules of {sha[:12]} could not be initialized in the checkout ({why}); '
