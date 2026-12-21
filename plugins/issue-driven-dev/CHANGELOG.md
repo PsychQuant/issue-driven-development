@@ -484,6 +484,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A verify reviewer's probes go to the system's temporary folder, and the round deletes them (#590).** Time Machine
+  failed on paths a round left below `~/.cache`: a tree hundreds of folders deep and a file name too long to back up.
+  `verify-round.py new` now adds a link `probe` in the round's directory to a folder of that round in the system's
+  temporary folder, which Time Machine does not back up; every lens prompt and the engine's context name
+  `$VERIFY_DIR/probe` as the only place for test data and probes. `remove` deletes that folder before the round (only a
+  folder `new` made for the round; a link to any other folder is named, kept, and `remove` exits 2), and `new` deletes
+  it with a round left for 14 days. Change `idd-590-probe-folder`.
 - **What the review of this batch found in the close stage (#641, #517, #589, #576, #464, #652, #618).** A merge by
   decision needs a Decision comment that names the verify report, its full commit and the merge in one fixed line
   (`close-stage.py approval-line` prints it, `idd-comment --approve-merge` adds it) and quotes the person; it is read

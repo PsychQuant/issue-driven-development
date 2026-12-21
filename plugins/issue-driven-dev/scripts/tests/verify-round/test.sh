@@ -33,7 +33,7 @@ done
 python3 - "$A" <<'PY'
 import os, sys, time
 d, old = sys.argv[1], time.time() - 15 * 86400
-for n in os.listdir(d): os.utime(os.path.join(d, n), (old, old))
+for n in os.listdir(d): os.utime(os.path.join(d, n), (old, old), follow_symlinks=False)   # the probe link itself (#590)
 os.utime(d, (old, old))
 PY
 new_round; assert_file_absent "new: a round left 15 days ago is removed" "$A"; assert_true "… a directory without the mark is not" "[ -d '$ROOT/idd-verify-7-nomark' ]"
@@ -46,6 +46,45 @@ for c in "check --report $W/r.md --repo o/r" "context --issues 7" "sources" "cod
   set -- $c; s="$1"; shift; vr "$s" --dir "$D" "$@"
   assert_exit "$s in a directory that is gone: exit 4" 4 "$RC"; assert_grep "… which is not read as 'no findings'" "not 'no findings'" "$(printf '%s' "$ERR" | tr '\n' ' ')"
 done
+
+# ── the probe directory (#590) ──────────────────────────────────────────────
+echo "verify-round: the probe directory"
+# spec-example: idd-verify / what becomes of a round's probe directory
+TMP_REAL=$(cd "$TMPDIR" && pwd -P)
+new_round; P="$D/probe"
+assert_true "new: the round has a probe link" "[ -L '$P' ]"
+T=$(readlink "$P")
+assert_eq "… to a folder in the system's temporary folder, not the cache" "$TMP_REAL" "$(cd "$(dirname "$T")" && pwd -P)"
+assert_true "… which is there" "[ -d '$T' ] && [ ! -L '$T' ]"
+mkdir -p "$P/a" && echo x > "$P/a/f"
+assert_true "a reviewer's probe through the link lands in the temporary folder" "[ -f '$T/a/f' ]"
+python3 - "$T" <<'PY2'
+import os, sys
+fd = os.open(sys.argv[1], os.O_RDONLY)
+for _ in range(150):   # deeper than PATH_MAX allows to name in one path, as the probes of #590 were
+    os.mkdir("d", dir_fd=fd); nfd = os.open("d", os.O_RDONLY, dir_fd=fd); os.close(fd); fd = nfd
+os.close(os.open("a" * 255, os.O_WRONLY | os.O_CREAT, dir_fd=fd))
+os.close(fd)
+PY2
+vr remove --dir "$D"; assert_exit "remove: the round and its probes" 0 "$RC"
+assert_file_absent "… the round is gone" "$D"; assert_file_absent "… and so is the probe folder, deep paths and long names included" "$T"
+new_round; T=$(readlink "$D/probe"); rm -rf "$T"
+vr remove --dir "$D"; assert_exit "a probe folder that is already gone: remove still succeeds" 0 "$RC"; assert_file_absent "… and the round is gone" "$D"
+new_round; mkdir -p "$W/foreign"; echo keep > "$W/foreign/f"; rm "$D/probe"; ln -s "$W/foreign" "$D/probe"
+vr remove --dir "$D"; assert_exit "a link to a folder new did not make: exit 2" 2 "$RC"; assert_true "… the folder is kept" "[ -f '$W/foreign/f' ]"
+assert_grep "… and named" "$W/foreign" "$ERR"; assert_file_absent "… the round itself is removed" "$D"
+new_round; T=$(readlink "$D/probe"); A="$D"; new_round; T2=$(readlink "$D/probe")
+assert_true "two rounds: two probe folders" "[ '$T' != '$T2' ]"
+printf 'other-round\n' > "$T2/.idd-verify-probe"
+vr remove --dir "$D"; assert_exit "a probe folder whose mark names another round: exit 2" 2 "$RC"; assert_true "… it is kept" "[ -d '$T2' ]"
+python3 - "$A" <<'PY2'
+import os, sys, time
+d, old = sys.argv[1], time.time() - 15 * 86400
+for n in os.listdir(d): os.utime(os.path.join(d, n), (old, old), follow_symlinks=False)
+os.utime(d, (old, old))
+PY2
+new_round; assert_file_absent "new: a round left 15 days ago goes" "$A"; assert_file_absent "… with its probe folder" "$T"
+vr remove --dir "$D"
 
 # XDG_CACHE_HOME inside the checkout under review: `git add` would pick the round up
 X="$(git_fixture_mktemp)" || exit 1; git_fixture_init "$X"; git -C "$X" commit -q --allow-empty -m x; git -C "$X" worktree add -q "$W/wt"

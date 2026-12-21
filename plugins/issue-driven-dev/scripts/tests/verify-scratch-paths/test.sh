@@ -448,5 +448,26 @@ require "the pointer posts are waited on INDIVIDUALLY, not with a bare wait" \
 assert_grep "...and a failed pointer makes the run refuse, not report done" \
   'the external audit trail is INCOMPLETE' "$EAD"
 
+# ── the reviewers' probes (#590) ─────────────────────────────────────────────
+# A reviewer that tests a claim about deep paths or long names makes them somewhere. Left below ~/.cache, they broke a
+# Time Machine backup (#590). Every reviewer is told where they go: $VERIFY_DIR/probe, a link verify-round.py new
+# points into the system's temporary folder and remove deletes. Counted per prompt, as the external-writes block is.
+VMD=$(cat "$PLUGIN/skills/idd-verify/SKILL.md")
+NO_PROBE=$(printf '%s\n' "$VMD" | awk '
+  /Diff path: \$VERIFY_DIR\/diff\.patch/ { n++; armed = 1; found[n] = 0; next }
+  armed && /\$VERIFY_DIR\/probe/ { found[n] = 1; armed = 0 }
+  armed && /OUTPUT \(mandatory\)/ { armed = 0 }
+  END { for (i = 1; i <= n; i++) if (!found[i]) miss++; print (miss ? miss : 0) }')
+LENSES=$(printf '%s\n' "$VMD" | grep -c 'Diff path: \$VERIFY_DIR/diff\.patch')
+require "there are at least five manual lens prompts (guards a vacuous zero)" bash -c '[ "$0" -ge 5 ]' "$LENSES"
+assert_eq "every manual lens prompt names the probe folder, counted per prompt" "0" "$NO_PROBE"
+ENGINE_PROBE=$(printf '%s\n' "$VMD" | awk '
+  /^CONTEXT_BLOCK="\$\{CONTEXT_BLOCK\}$/ { armed = 2; next }
+  armed == 2 && /^$/ { armed = 1; next }
+  armed == 1 && /^Probe dir: \$VERIFY_DIR\/probe/ { hit++ }
+  { armed = 0 }
+  END { print hit + 0 }')
+assert_eq "the engine's context names it too, in a part of CONTEXT_BLOCK of its own" "1" "$ENGINE_PROBE"
+
 print_summary "verify-scratch-paths"
 exit $?

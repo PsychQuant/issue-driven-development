@@ -7,6 +7,7 @@
 - `new` 在 `~/.cache/idd/verify/`（有設 `XDG_CACHE_HOME` 時是它底下的 `idd/verify/`）建一個新的目錄。不放系統暫存目錄：macOS 會清掉那裡幾天沒用到的檔案，而一輪 verify 可能因為用量上限停好幾天。`XDG_CACHE_HOME` 指到受審的 checkout（或它的另一個 worktree）裡時不用它，改用 `~/.cache`；cache 目錄都不能用時才退回暫存目錄。也不放在受審的 repo 裡：裡面有 issue 正文與 diff，不能有機會被 commit。
 - `remove` 在最後一步刪掉它，PASS、FAIL、abort 都刪。它只刪 `new` 建的目錄：名稱、位置、擁有者、目錄裡的標記檔都要符合，其餘拒絕（exit 1）。
 - 沒有走到最後一步的一輪（session 中斷）留著，接得回去。`new` 順手刪掉裡面所有檔案都超過 14 天沒動過的目錄。
+- **探針資料夾（#590）**：`new` 在一輪的目錄裡建 `probe`，一個指到系統暫存目錄裡新資料夾的 link（資料夾裡的 `.idd-verify-probe` 寫著這一輪的名稱）。reviewer 為了驗證說法而造的測試資料與探針（上百層的巢狀目錄、超長的檔名）只能放在 `$VERIFY_DIR/probe` 底下：五個 lens 的 prompt 與引擎的 context 都有 `Probe dir:` 那一行。一輪的目錄在 `~/.cache`，時光機會掃；系統暫存目錄時光機預設不備份，中斷而沒刪掉的探針也不會讓備份失敗。codex 那一席沒有檔案與命令工具，不需要這一行。`remove` 先刪 link 指到的資料夾（只刪 `new` 為這一輪建的；已經不在算成功），再刪一輪的目錄；link 指到別的資料夾時不刪它、印出路徑、以 2 結束。暫存目錄建不了資料夾時，`probe` 是一輪目錄裡的資料夾，隨一輪刪掉。
 - 目錄不見時，每個指令 exit 4，說明這不是「沒有 finding」。coordinator 手上還有 reviewer 的文字時，開新的一輪、把文字存進去接著做；沒有就重派，並在輸出寫明哪些檔案不見了。
 
 ## reviewer 的報告（#504）

@@ -3,8 +3,9 @@
 
 The round's files live in one directory. Every value arrives as an argument: a Bash call of the agent is a fresh shell.
 
-  new [--issue N] [--cwd C]          make the round's directory, outside the checkout C, print its path (#743)
-  remove --dir D                     delete it, after the report and the ledger are posted (#378)
+  new [--issue N] [--cwd C]          make the round's directory, outside the checkout C, print its path (#743); its
+                                     link `probe` leads to a folder of its own in the system's temporary folder (#590)
+  remove --dir D                     delete it and its probe folder, after the report and the ledger are posted (#378)
   engine-copy --from F --session S [--cwd C]
                                      a copy of the workflow engine that the Workflow tool accepts (#472); exit 3: none
   engine-remove --path P             delete that copy
@@ -44,6 +45,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROLES = ("requirements", "logic", "security", "regression", "devils-advocate")
 MARK = ".idd-verify-round"
 NAME_RE = re.compile(r"^idd-verify-(?:[0-9]+|none)-[A-Za-z0-9_]{6,}$")
+# The reviewers' probes and test data go below $VERIFY_DIR/probe, a link to a folder in the system's temporary folder,
+# which Time Machine does not back up (#590): a probe of deep paths or long names left in the cache broke a backup.
+PROBE = "probe"
+PROBE_MARK = ".idd-verify-probe"   # in the probe folder: the name of the round it belongs to
+PROBE_RE = re.compile(r"^idd-verify-probe-[A-Za-z0-9_]{6,}$")
 SWEEP_DAYS = 14   # a round can wait out a weekly usage limit (#743); older directories belong to no running round
 RANK = {"CRITICAL": 0, "P0": 0, "HIGH": 1, "P1": 1, "MEDIUM": 2, "P2": 2, "LOW": 3, "P3": 3, "INFO": 4}
 CLASSES = ("Blocking", "In-scope fix", "Follow-up", "Rejected", "Needs decision")
@@ -149,15 +155,68 @@ def cmd_new(a):
     if made is None:
         raise Fail(2, "no directory could be made for this round outside the checkout under review")
     write(os.path.join(made, MARK), "made by verify-round.py new\n")
+    make_probe(made)
     for name in os.listdir(root):
         old = os.path.join(root, name)
         try:
             if old != made and own_round(old) and newest(old) < time.time() - SWEEP_DAYS * 86400:
+                remove_probe(old)
                 shutil.rmtree(old)
                 print(f"verify-round: removed a round left {SWEEP_DAYS} days ago or longer: {name}", file=sys.stderr)
         except OSError:
             continue   # another session may be removing it
     print(made)
+
+
+def make_probe(made):
+    """The round's link `probe` to a new folder in the system's temporary folder, marked with the round's name. When no
+    folder can be made there, `probe` is a folder of the round itself: the reviewers' prompts name the path either way,
+    and `remove` deletes it with the round."""
+    try:
+        target = tempfile.mkdtemp(prefix="idd-verify-probe-", dir=tempfile.gettempdir())
+        write(os.path.join(target, PROBE_MARK), os.path.basename(made) + "\n")
+        os.symlink(target, os.path.join(made, PROBE))
+    except OSError as exc:
+        print(f"verify-round: no probe folder in the temporary folder ({exc.__class__.__name__}); the probes of this round "
+              "stay in its directory until remove", file=sys.stderr)
+        os.makedirs(os.path.join(made, PROBE), exist_ok=True)
+
+
+def own_probe(target, round_name):
+    """A folder make_probe made for this round: its name, its owner and its mark all say so."""
+    if not os.path.isabs(target) or os.path.islink(target) or not os.path.isdir(target):
+        return False
+    if not PROBE_RE.match(os.path.basename(target)) or os.lstat(target).st_uid != os.getuid():
+        return False
+    mark = os.path.join(target, PROBE_MARK)
+    if os.path.islink(mark) or not os.path.isfile(mark):
+        return False
+    try:
+        with open(mark, encoding="utf-8") as fh:
+            return fh.read().strip() == round_name
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def remove_probe(d):
+    """Delete the probe folder of the round at `d`: True when it is gone or there was none; False, with the path printed,
+    when the link leads elsewhere or the folder could not be deleted."""
+    link = os.path.join(d, PROBE)
+    if not os.path.islink(link):
+        return True   # none, or a folder of the round itself, which goes with the round
+    target = os.readlink(link)
+    if not os.path.lexists(target):
+        return True
+    if not own_probe(target, os.path.basename(os.path.normpath(d))):
+        print(f"verify-round: the probe link leads to a folder new did not make for this round; it is kept: {target}",
+              file=sys.stderr)
+        return False
+    try:
+        shutil.rmtree(target)
+    except OSError as exc:
+        print(f"verify-round: the probe folder could not be deleted ({exc.__class__.__name__}): {target}", file=sys.stderr)
+        return False
+    return True
 
 
 def cmd_remove(a):
@@ -166,8 +225,11 @@ def cmd_remove(a):
         return
     if not own_round(a.dir):
         raise Fail(1, "not a directory that `new` made; nothing was removed")
+    probe_gone = remove_probe(a.dir)
     shutil.rmtree(a.dir)
-    print("verify-round: removed the round's directory")
+    if not probe_gone:   # the round is gone; the folder its link led to is named above
+        raise Fail(2, "removed the round's directory; its probe folder is left (named above)")
+    print("verify-round: removed the round's directory and its probe folder")
 
 
 def round_dir(path):
