@@ -699,7 +699,7 @@ PR_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" pr-create --repo "$GI
     --title "$PR_TITLE" \
     --body "$PR_BODY" \
     --base "$DEFAULT" --head "$CLUSTER_BRANCH" --scrub-attested "$SCRUB_LEVEL") \
-  || { echo "✗ Phase 3: the cluster PR was not opened (gh-egress exit $?: 10 or more = it refused the title or the body, below 10 = gh failed) — branch $CLUSTER_BRANCH is pushed" >&2; exit 1; }
+  || { echo "✗ Phase 3: the cluster PR was not opened (gh-egress exit $?) — branch $CLUSTER_BRANCH is pushed. 10 or more: it refused the title or the body; correct what its lines name and run this block again. Below 10: gh failed; open the PR by hand" >&2; exit 1; }
 
 echo "→ Cluster PR opened: $PR_URL"
 ```
@@ -929,7 +929,7 @@ EOF
 | Chain total roots > 10 at Phase 0 (v2.71+, #119) | Phase 0.4.5 fail-fast refuse with anti-pattern A3 cite (no cluster branch / no manifest created) |
 | Manifest helper invoked with 8 args under v2 helper | Helper exits 2 (usage error); sub-skill should pass 9th `root_id` arg |
 | Manifest helper detects v1 schema on disk | Helper exits 1 (schema mismatch); migration hint printed |
-| 開 cluster PR 失敗（`gh-egress.sh pr-create`：wrapper 拒絕或 gh 失敗） | Phase 3 abort, branch 已 push, 提示手動開 PR |
+| 開 cluster PR 失敗（`gh-egress.sh pr-create`：wrapper 拒絕或 gh 失敗） | Phase 3 abort, branch 已 push。wrapper 拒絕：改掉它指出的文字再跑；gh 失敗：手動開 PR |
 
 ---
 

@@ -2290,7 +2290,7 @@ EOF
   else
     PR_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" pr-create --repo "$GITHUB_REPO" --title "$PR_TITLE" --head "$BRANCH" \
         --base="$DEFAULT_BRANCH" --body "$PR_BODY" ${PR_SHOWN:+--shown} ${PR_SHOWN:+"$PR_SHOWN"} --scrub-attested "$SCRUB_LEVEL"); PRW_RC=$?
-    [ "$PRW_RC" = 0 ] || abort "opening the pull request failed (gh-egress exit $PRW_RC: 10 or more = it refused the title or the body, below 10 = gh failed) — branch $BRANCH is pushed; open the PR by hand"
+    [ "$PRW_RC" = 0 ] || abort "opening the pull request failed (gh-egress exit $PRW_RC) — branch $BRANCH is pushed. 10 or more: the wrapper refused the title or the body; correct what its lines above name and run this block again. Below 10: gh failed; open the PR by hand"
     echo "→ opened $PR_URL"
     echo "Undo: gh pr close ${PR_URL##*/} -R $GITHUB_REPO"
   fi   # Phase 5c finds the PR itself (close-stage.py run), it does not take this URL
@@ -2736,7 +2736,7 @@ fi
 | `--in-chain` 或 rest mode 用在 Claude Code 雲端 session（#416） | Step 0.1 拒絕，照 `reason` 告訴使用者改怎麼跑 |
 | 雲端 session 沒裝 ralph-loop 而 interaction 是 unattended（#416） | Step 0.6 收掉剛建的 branch 後 abort，不降級；印出要加進 setup script 的那一行 |
 | 建 branch 的區塊、Phase 3a 或 Phase 5 的 `PATH_AXIS`（Phase 3a 另有 `INTERACTION`，Phase 5 另有 `BRANCH`）遺失或不合理（#416） | 停下，不 push；從 Step 0.5 印出的 `→ Path:` 與 `→ Branch:` 補回變數後重跑同一段。這是重試，不做 abort 的清理 |
-| 開 PR 失敗（`gh-egress.sh pr-create`：wrapper 拒絕標題或正文，或 gh 失敗） | Phase 5 abort,branch 已 push,訊息寫明是哪一種 |
+| 開 PR 失敗（`gh-egress.sh pr-create`：wrapper 拒絕標題或正文，或 gh 失敗） | Phase 5 abort,branch 已 push。wrapper 拒絕:改掉它指出的文字再跑這個 block;gh 失敗:手動開 PR |
 | verify gate `unparseable`(報告讀不出來、沒有新報告、判定與表格矛盾) | 不修、不 merge、不 close;停在 verified,Phase 6 `Stopped:` 寫出 gate 的 reason(#392) |
 | Phase 5c 任一道 guardrail 沒過(CI 失敗或等到時限仍 pending、auto-close trap、squash message) | 不 merge;PR 保留,Phase 6 `Stopped:` 寫出是哪一道與原因(#392) |
 | direct-commit 不在預設 branch、要推的 commit 有不是這張 issue 的、push 前掃到 close 關鍵字、或 push 被拒 | 不 push(或 push 失敗)、不 close、不自動 rebase;Phase 6 `Stopped:`(#392) |
