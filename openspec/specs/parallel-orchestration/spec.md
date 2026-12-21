@@ -25,7 +25,7 @@ The taxonomy SHALL be recorded in a single reference document (`plugins/issue-dr
 - **WHEN** two issues in a backlog both modify the same source file
 - **THEN** they are treated as one serialized group, not as independent `A_parallel_safe` issues
 
-##### Example: classifying a mixed backlog
+#### Scenario: classifying a mixed backlog
 
 - **GIVEN** issue X edits `parser.rs`, issue Y edits `formatter.rs`, issue Z edits `parser.rs`, issue W runs a database migration, and issue V has unclear scope
 - **WHEN** each issue is classified
@@ -33,14 +33,8 @@ The taxonomy SHALL be recorded in a single reference document (`plugins/issue-dr
 
 
 <!-- @trace
-source: idd-839-linked-worktree-guidance
+source: idd-839-fix1
 updated: 2026-12-21
-code:
-  - plugins/issue-driven-dev/references/worktree-isolation.md
-  - plugins/issue-driven-dev/references/cross-repo-cwd.md
-  - plugins/issue-driven-dev/references/parallel-orchestration.md
-  - plugins/issue-driven-dev/references/pr-flow.md
-  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/linked-worktree-guidance/test.sh
 -->

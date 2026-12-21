@@ -83,6 +83,18 @@ assert_grep "idd-implement Step 0.5: the acceptance note says where such a workt
 assert_grep "…and that the spec preflight stops elsewhere" 'linked-worktree' "$ACC"
 assert_grep "the acceptance clause itself is still there (a branch idd/<N>-… is taken up)" '^idd/${NUMBER}(-|$)' "$S05"
 
+# spectra-scenario: parallel-orchestration / same-file issues are not parallel-safe
+# The classification itself is made by the model from this reference; what a program can check is that the
+# reference holds the taxonomy the requirement names, and that both of its readers cite it.
+TAX="$(section "$PAR" '## Conflict-class taxonomy')"
+for class in A_parallel_safe B_resource_serialize C_shared_module_coord D_diagnose_first E_verified_close; do
+  assert_eq "the reference's taxonomy table has one row for $class" 1 "$(printf '%s\n' "$TAX" | grep -c "^| \`$class\` |")"
+done
+assert_grep "the reference says two issues on one file are one serialized group" 'treat them as one serialized group' "$TAX"
+for sk in idd-diagnose idd-all; do
+  assert_output_grep "$sk cites the reference" 'parallel-orchestration.md' "$PLUGIN/skills/$sk/SKILL.md"
+done
+
 # every text that still shows `idd-worktree.sh create` says, in the same file, when it applies
 for f in "$REF" "$PRFLOW" "$PAR" "$XCWD" "$IMPL" "$PLUGIN/skills/idd-all/SKILL.md"; do
   if grep -qF 'idd-worktree.sh' "$f" && grep -qE 'idd-worktree\.sh"? create' "$f"; then
