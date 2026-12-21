@@ -539,7 +539,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `routing-stats.jsonl`. The step is now one call of the new `scripts/routing-record.py`. The session gives two values,
   the agent that implemented the change and the signals; the helper reads the Complexity of the latest trusted
   Diagnosis, the files and changed lines of the round's diff, the round trips (the verify reports and pointers on the
-  issue), the finding counts from the report's findings tables as GitHub renders them, and the plugin's version. The
+  issue, by authors who can write or by the running account), the finding counts from the report's findings tables as GitHub renders them, and the plugin's version. The
   agent is put in lower case with its version dotted (`claude-opus-5.5`). When a value cannot be read no record is
   written and one line beginning `routing outcome not recorded:` gives the reason; `idd-route`'s own messages are
   shown. Counts no longer come from lines that hold the word Blocking, MEDIUM or LOW. Records written before this

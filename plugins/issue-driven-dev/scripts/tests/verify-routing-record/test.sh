@@ -127,6 +127,8 @@ comments() { # <file> <jq array of extra comment objects>
      {body: "<!-- idd:comment type=verify -->\n## Verify: #42\n\nround one", author_association: "OWNER", login: "maintainer"},
      {body: "## Verify (via PR #50)\n**Result**: FAIL", author_association: "OWNER", login: "maintainer"},
      {body: "## Verify plan\n\nnot a report", author_association: "OWNER", login: "maintainer"},
+     {body: "## Verify: #42\n\nposted by a visitor", author_association: "NONE", login: "visitor"},
+     {body: "## Verify (via PR #51)\nposted by a visitor", author_association: "CONTRIBUTOR", login: "someone"},
      {body: "We should verify this.\n\n## Verify: #42 is how a report starts", author_association: "OWNER", login: "maintainer"},
      {body: "## Verify: #420\n\nanother issue", author_association: "OWNER", login: "maintainer"}] + $more' > "$1"
 }
@@ -254,6 +256,17 @@ jq -cn --arg d "$(printf "$DIAG")" '[{body: $d, author_association: "NONE", logi
 COMMENTS="$WORK/cx.json" run_block bash; none "a Diagnosis by someone who cannot write" "no trusted Diagnosis"
 jq -cn --arg d "$(printf "$DIAG")" '[{body: $d, author_association: "OWNER", login: "maintainer"}]' > "$WORK/cx.json"
 COMMENTS="$WORK/cx.json" run_block bash; none "no verify report on the issue" "no verify report"
+jq -cn --arg d "$(printf "$DIAG")" '[{body: $d, author_association: "OWNER", login: "maintainer"},
+  {body: "## Verify: #42", author_association: "NONE", login: "visitor"}]' > "$WORK/cx.json"
+COMMENTS="$WORK/cx.json" run_block bash; none "the only verify report is by someone who cannot write" "no verify report"
+assert_eq "...and the login of the running account was looked up once" 1 "$(grep -c '^api user ' "$WORK/gh.log")"
+# The account running the pipeline counts whatever its association (the stand-in gh says it is `runner`).
+jq -cn --arg d "$(printf "$DIAG")" '[{body: $d, author_association: "NONE", login: "Runner"},
+  {body: "## Verify: #42", author_association: "NONE", login: "runner"},
+  {body: "## Verify: #42", author_association: "NONE", login: "visitor"}]' > "$WORK/cx.json"
+COMMENTS="$WORK/cx.json" run_block bash
+assert_eq "a report by the account running the pipeline is counted, a visitor's is not" 1 "$(value --round-trips)"
+assert_eq "...and the login was looked up once for the Diagnosis and the reports together" 1 "$(grep -c '^api user ' "$WORK/gh.log")"
 
 # Findings: a table the helper cannot count is not counted as zero.
 tbl() { write_html "$WORK/t.html" "$1"; HTML="$WORK/t.html" run_block bash; }

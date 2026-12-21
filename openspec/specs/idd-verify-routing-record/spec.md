@@ -22,7 +22,7 @@ When `idd-route` is installed and the run is not in a standalone clone, `idd-ver
 
 The agent SHALL be put in lower case, and a version written as two single digits joined by a hyphen SHALL be written with a dot (`claude-opus-5-5` becomes `claude-opus-5.5`); no other change is made to it. An agent that is empty, or that holds a character other than a letter, a digit, `.` or `-`, or that does not start with a letter or a digit, is not a name. Each signal SHALL be lower-case letters, digits and `_`, starting with a letter; with no signals the `--signals` flag is left out.
 
-The complexity recorded SHALL be `Simple`, `Plan` or `Spectra`. Round trips are counted on the issue in every mode: a PR-mode or cluster round leaves a pointer on the issue, and the report of the current round is posted before this step.
+The complexity recorded SHALL be `Simple`, `Plan` or `Spectra`. A comment is counted only when its author can write to the repository (association `OWNER`, `MEMBER` or `COLLABORATOR`) or is the account running the pipeline, the rule that decides which Diagnosis is trusted; that account's login SHALL be looked up at most once. Round trips are counted on the issue in every mode: a PR-mode or cluster round leaves a pointer on the issue, and the report of the current round is posted before this step.
 
 A findings table is a table whose last header cell is `Action`. The counts SHALL be:
 
@@ -51,7 +51,7 @@ The bash block of the step SHALL be marked in the skill and executed as written 
 | signals `single_handler,multi_file` | `single_handler,multi_file` |
 | no signals | the record is written without `--signals` |
 | a Diagnosis by the owner with Complexity `Plan — two files and a decision` | complexity `Plan` |
-| on the issue: a report `## Verify: #42`, a pointer `## Verify (via PR #50)`, a third report; also a report for `#420` and a comment that only quotes the heading | round trips 3 |
+| on the issue: a report `## Verify: #42`, a pointer `## Verify (via PR #50)`, a third report; also a report for `#420`, a comment that only quotes the heading, and a `## Verify: #42` comment by an author who cannot write | round trips 3 |
 | a diff of two files with six changed lines, one of them a removed line that reads `-- old` | 2 files, 6 lines |
 | rows: `P1` Blocking; `P2` Follow-up; `LOW (one reviewer says MEDIUM)` In-scope fix; `HIGH` Follow-up; `HIGH` Rejected; `INFO` Needs decision | 1 blocking, 3 medium, 1 low, 2 followups |
 | plugin version `X.Y.Z` | recorded-by `idd-verify-X.Y.Z` |
@@ -91,7 +91,7 @@ This holds for every value; the Example below lists the cases the suite checks.
 | the round has no `diff.patch`, or it names no file; the round has no report | no record; one line |
 | the comments of the issue cannot be read | no record; one line |
 | no trusted Diagnosis; no `### Complexity`; a value that is not a tier, is parked, or is a tier other than the three | no record; one line |
-| no verify report or pointer on the issue | no record; one line |
+| no verify report or pointer on the issue, or only ones by authors who cannot write | no record; one line |
 | GitHub does not render the report | no record; one line |
 | a findings row with an Action outside the five, with a Severity that does not read (other than on a Blocking or Rejected row), or with missing cells; a findings table without a Severity column | no record; one line |
 | `idd-route record` exits 1 | its message is shown; one line says the record was not written |

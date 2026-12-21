@@ -16,8 +16,9 @@ Every value of the record has one source. The two the program cannot know arrive
   scope         <dir>/diff.patch, the diff the reviewers read: its `diff --git` lines, and the added and removed
                 lines inside its hunks.
   round trips   the comments on the issue that open with `## Verify: … #N` (a report) or `## Verify (…`
-                (the pointer a PR-mode or cluster round leaves on the issue, `## Verify (via PR #50)`). The report of this round is posted
-                before this step, so it is one of them.
+                (the pointer a PR-mode or cluster round leaves on the issue, `## Verify (via PR #50)`), written
+                by an author who can write to the repository or by the account running the pipeline (the rule
+                of the Diagnosis). The report of this round is posted before this step, so it is one of them.
   findings      the tables of the report (<dir>/master.md) whose last header cell is `Action`, as GitHub renders
                 them (`gh api markdown`, read with scripts/lib/rendered.py, the reader verify-gate.py uses):
                   blocking   rows whose Action is `Blocking`, whatever their Severity
@@ -134,8 +135,29 @@ def comments_of(repo, issue):
         raise NotRecorded(f"the comments of #{issue} could not be read")
 
 
-def complexity(comments):
-    body, _ = diagnosis.latest(comments, operator=lambda: (gh("api", "user", "--jq", ".login") or "").strip())
+class Operator:
+    """The login of the account running the pipeline, asked once and only when a comment by an author who cannot
+    write has to be judged. A lookup that fails leaves such comments untrusted."""
+
+    def __init__(self):
+        self.login = None
+
+    def __call__(self):
+        if self.login is None:
+            self.login = (gh("api", "user", "--jq", ".login") or "").strip()
+        return self.login
+
+
+def trusted(comment, operator):
+    """The author can write to the repository, or is the account running the pipeline (the rule of the Diagnosis)."""
+    if diagnosis.association(comment) in diagnosis.TRUSTED:
+        return True
+    who, me = diagnosis.login(comment), operator()
+    return bool(who and me and who.lower() == me.lower())
+
+
+def complexity(comments, operator):
+    body, _ = diagnosis.latest(comments, operator=operator)
     if not body:
         raise NotRecorded("the issue has no trusted Diagnosis comment to read the Complexity from")
     with tempfile.NamedTemporaryFile("w", suffix=".md", encoding="utf-8") as fh:
@@ -161,11 +183,12 @@ def opening_line(body):
     return ""
 
 
-def round_trips(comments, issue):
+def round_trips(comments, issue, operator):
     own = re.compile(rf"^## Verify(?:: .*#{issue}(?![0-9])| \()")
-    n = sum(1 for c in comments if own.match(opening_line(c.get("body"))))
+    n = sum(1 for c in comments if own.match(opening_line(c.get("body"))) and trusted(c, operator))
     if not n:
-        raise NotRecorded(f"no verify report or pointer is on #{issue}, so the round trips cannot be counted")
+        raise NotRecorded(f"no verify report or pointer by an author who can write is on #{issue}, so the round trips "
+                          "cannot be counted")
     return n
 
 
@@ -236,8 +259,9 @@ def record(a):
     if not os.path.isfile(report):
         raise NotRecorded(f"the report {os.path.basename(report)} of the round could not be read")
     comments = comments_of(a.repo, a.issue)
-    tier = complexity(comments)
-    trips = round_trips(comments, a.issue)
+    operator = Operator()
+    tier = complexity(comments, operator)
+    trips = round_trips(comments, a.issue, operator)
     n = findings(report, a.repo)
     cmd = ["idd-route", "record", "--stats-file", a.stats_file, "--issue", a.issue, "--issue-repo", a.repo,
            "--agent", agent, "--complexity", tier, "--scope-files", str(files), "--scope-loc", str(loc)]
