@@ -509,6 +509,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **What the review of the verify convergence batch found (#629, #633, #634, #596, #782, #824, #514, #445).** A run that
+  started with the Codex quota used up no longer merges after a later round had the seat again: `init --codex-call`
+  writes the answer into the run state, and the close stage and `next` read it. A sub-run of a chain does not probe again.
+  The clean-up after a stopped verify looks at the run id again under the lock and removes the marker in the same
+  command. Earlier rounds keep the order of their commits and include reports on a pull request the issue points to. A
+  report GitHub did not render still needs its places, and a place in a deleted file is refused. A declared plugin
+  version must be exactly x.y.z. The cross-model seat is asked for the chain of calls it can see. `### Open verify
+  findings` stays until a later round passes. Changes `idd-629-fix1`, `idd-633-fix1`, `idd-634-fix1`, `idd-596-fix1`,
+  `idd-782-fix1`, `idd-824-fix1`, `idd-514-fix1`, `idd-445-fix1`.
 - **`idd-verify` and `idd-comment` find plugins that were loaded from a path (#824).** `plugin-dirs.py locate` looks at
   `IDD_PLUGIN_DIRS` first, then at the plugin cache, and answers with the version floor in mind. A declared plugin
   without a version is reported as that, not as too old. Change `idd-824-locate-a-plugin`.

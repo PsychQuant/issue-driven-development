@@ -17,6 +17,7 @@
 
 `history` 讀這張 issue（與 PR）上由有寫入權的帳號貼的 verify 報告、`## Implementation Plan (fix round k)`、decision 留言，寫成 `settled.md`（給 reviewer 的資料）與 `history.json`（給 `check`）。第一輪沒有之前的報告，就沒有 `settled.md`。
 
+- issue 上的指標（`## Verify (via PR #P)`）指到的 PR，它的留言也一起讀。各輪依審過的 commit 先後排列，不依留言時間。
 - 只算審過的 head 是目前 head 的祖先、而且還沒有在 base 裡的報告。審別的做法、或審的 commit 已經不存在的報告，在這裡不算已定。同一個 head 有兩份時用後面那一份；審的就是目前 head 的不算之前的輪。
 - 每一列標三種之一：`fix claimed`（Blocking 或 In-scope fix，而且那一輪之後有 commit：是待核對的主張，沒修好要再報）、`left out of this issue`（LOW 或 MEDIUM 的 Follow-up）、`open`（其餘全部，包括 `Rejected`、嚴重的 Follow-up、沒有後續 commit 的）。`Rejected` 是寫程式的同一個 coordinator 判的，不能當成已定。
 - 讀不到時以 3 結束：這一輪照跑，reviewer 沒有清單，報告寫 `Convergence: not checked`。
@@ -39,7 +40,7 @@
 | attended，沒帶 | AskUserQuestion 三選一：等到重置再跑、這一輪不含跨模型（同上一列）、取消。`codex` 引擎只有 Codex，沒有第二個選項 |
 | unattended，沒帶 | 停在這裡：不派任何 reviewer、不貼報告，跑 `remove`，最後一行印 `Verify stopped: cross-model probe — <探測那一行>` |
 
-選了等待或取消時也以那一行 `Verify stopped:` 結束。`/idd-all` 與 `/idd-all-chain` 在無人值守時自己帶這個旗標：run 走到開 PR、絕不自動合併、回報寫明那一席沒跑。探測與派出之間額度可能改變，所以那一席有沒有完成仍以 `Round check:` 為準。
+選了等待或取消時也以那一行 `Verify stopped:` 結束。`/idd-all` 與 `/idd-all-chain` 在無人值守時自己帶這個旗標：run 走到開 PR、絕不自動合併、回報寫明那一席沒跑。`/idd-all` 開始時的那一次探測由 `close-stage.py init --codex-call` 做，結果寫進 run-state：說額度用完時，之後的輪次那一席恢復了也不自動合併（只有 `--accept-report` 記下的決定能合併）；chain 的 sub-run 不做這一次。探測與派出之間額度可能改變，所以那一席有沒有完成仍以 `Round check:` 為準。
 
 ## reviewer 的報告（#504）
 
@@ -74,7 +75,8 @@ Claude Code 拒絕 subagent 寫報告檔，所以 reviewer 用最後一則訊息
 
 5. **`### Rounds so far` 一節**（#647、#782；有 `history.json` 而且審的是 git 範圍時），放在報告最後，重跑時換掉舊的：
    - `Size of the change:` 是 `git diff --numstat <base> <head>` 的合計，不含 `openspec/changes`（封存的 change 只會變多），並與上一輪比。
-   - 表格列出每一輪擋住的項目在哪裡、是哪一類、從哪裡來。擋住的項目是 Blocking 的列；沒有 Blocking 時是嚴重度高於 LOW 的 In-scope fix。位置與類別由 coordinator 寫在 `places.json`，少一列就不貼；「從哪裡來」由 `git blame` 決定：`the last fix`、`an earlier part of this change`、`before this change`、`no line given`。
+   - GitHub 沒有渲染報告時也照做，擋住的列從報告原文讀。
+   - 表格列出每一輪擋住的項目在哪裡、是哪一類、從哪裡來。擋住的項目是 Blocking 的列；沒有 Blocking 時是嚴重度高於 LOW 的 In-scope fix。位置與類別由 coordinator 寫在 `places.json`，少一列就不貼；「從哪裡來」檔案必須在受審的 commit 上（被這次改動刪掉的不算，缺了檔案寫 `none`）；由 `git blame` 決定：`the last fix`、`an earlier part of this change`、`before this change`、`no line given`。
    - `Convergence:` 是 `first round`、`no loop seen`、`going round (原因)`、`not checked (原因)` 之一。怎麼判、之後怎麼修：[`fix-rounds.md`](fix-rounds.md)。
 
 `Round check:` 行的格式：
