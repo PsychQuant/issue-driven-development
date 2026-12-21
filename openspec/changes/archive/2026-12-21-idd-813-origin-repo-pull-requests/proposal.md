@@ -13,7 +13,7 @@
 - Step 1.5：那個 repo 的 open PR 併進原本的清單，gate 照舊。
 - Step 1.55：那個 repo 的已合併 PR 併進候選，逐一檢查，警告帶上 repo 名稱。
 - Step 4.5：issue 的 repo 沒有 PR 時，那個 repo 裡宣告這張 issue 的已合併 PR 讓 outcome 是 `merged`。
-- 查不了時（`origin` 不在 github.com、`gh` 失敗、清單沒讀完、helper 沒跑）三個步驟都印出「the pull requests of origin … were not looked at」，不默默通過；Step 1.55 不印「no merged PR」，Step 4.5 不寫 `abandoned`。結案不因此被拒絕。
+- 查不了時（`origin` 不在 github.com、`gh` 失敗、清單沒讀完、helper 沒跑）三個步驟都印出「the pull requests of origin … were not looked at」，不默默通過；Step 1.55 不印「no merged PR」，Step 4.5 在預設 branch 上也沒有 commit 引用這張 issue 時不寫 `abandoned`。結案不因此被拒絕。
 
 ## Non-Goals
 

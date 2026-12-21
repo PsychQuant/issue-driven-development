@@ -58,8 +58,8 @@ Each step SHALL print the `say` row under its own name, and:
 - **GIVEN** the lines of Step 1.5 between `# >>> origin-open-prs` and `# <<< origin-open-prs` as written, run under bash and zsh, with `OPEN_PRS` holding one pull request of the issue's repository
 - **WHEN** `origin` is `code/r` and PR #31 there says `Refs x/issues#7`
 - **THEN** the block prints `Step 1.5: origin of this clone is code/r, not x/issues — 1 open pull request there cites x/issues#7: code/r#31`, and `OPEN_PRS` holds both pull requests, each with its URL and `mergeable`
-- **AND** when the issue cannot be read for that lookup it prints `Step 1.5: the pull requests of origin (code/r) were not looked at: …` and leaves `OPEN_PRS` as it was
-- **AND** when the helper does not run it prints `Step 1.5: the pull requests of origin were not looked at (the helper did not run)`
+- **AND** when the issue cannot be read for that lookup it prints `Step 1.5: the pull requests of origin (code/r) were not looked at: …` and `OPEN_PRS` still holds the pull request it held
+- **AND** when the helper does not run it prints `Step 1.5: the pull requests of origin were not looked at (the helper did not run)`, and `OPEN_PRS` still holds the pull request it held
 - **AND** when `origin` is the issue's repository it prints no `Step 1.5:` line
 
 ##### Example: the merged pull requests of origin's repository are candidates

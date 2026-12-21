@@ -542,8 +542,7 @@ OPEN_PRS=$(printf '%s' "$OPEN_PRS" | jq -c '.[]' | while read -r pr; do
   printf '%s' "$pr" | jq -c --arg m "${m:-UNKNOWN}" '. + {mergeable: $m}'
 done | jq -s '.')
 # >>> origin-open-prs
-# #813: origin of this clone is another repository on github.com (a separate code repository) → its open pull
-# requests that cite $GITHUB_REPO#N count too. What was not looked at is said, never passed over.
+# #813: origin is another repository on github.com → its open pull requests that cite $GITHUB_REPO#N count too
 ORIGIN_ROWS=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-prs.py" --cwd "${WORKDIR:-$PWD}" --repo "$GITHUB_REPO" --issue "$NUMBER" --state open 2>/dev/null) \
   || ORIGIN_ROWS=$(printf 'say\tthe pull requests of origin were not looked at (the helper did not run)')
 printf '%s\n' "$ORIGIN_ROWS" | awk -F'\t' '$(1) == "say" { print "Step 1.5: " $(2) }'
@@ -636,8 +635,7 @@ else
     # Never the "no merged PR" sentence below: this step did not see that there is none, it could not look.
     echo "note: Step 1.55 could not look up the merged pull requests for #$NUMBER (gh or jq failed) — merge-completeness was not verified against a pull request; close continues"
   fi
-  # #813: origin is another repository on github.com → its merged pull requests that cite $GITHUB_REPO#N are
-  # candidates too. Not looked at (another host, gh failed, list cut) is said, and is not "no merged PR".
+  # #813: the merged pull requests of origin's repository that cite $GITHUB_REPO#N are candidates too; "not looked at" is not "no merged PR"
   ORIGIN_ROWS=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-prs.py" --cwd "$WORKDIR" --repo "$GITHUB_REPO" --issue "$NUMBER" --state merged 2>/dev/null) \
     || ORIGIN_ROWS=$(printf 'status\tunread\nsay\tthe pull requests of origin were not looked at (the helper did not run)')
   printf '%s\n' "$ORIGIN_ROWS" | awk -F'\t' '$(1) == "say" { print "Step 1.55: " $(2) }'
@@ -1300,7 +1298,7 @@ else
       || ORIGIN_ROWS=$(printf 'status\tunread\nsay\tthe pull requests of origin were not looked at (the helper did not run)')
     printf '%s\n' "$ORIGIN_ROWS" | awk -F'\t' '$(1) == "say" { print "routing outcome: " $(2) }' >&2
     ROUTE_ORIGIN_PR=$(printf '%s\n' "$ORIGIN_ROWS" | awk -F'\t' '$(1) == "pr" && $(6) == "declared" { print $(2); exit }')
-    case "$(printf '%s\n' "$ORIGIN_ROWS" | head -1)" in *unread|*cut) ROUTE_PRS=failed ;; esac
+    case "$(printf '%s\n' "$ORIGIN_ROWS" | head -1)" in *unread|*cut|*not-github) ROUTE_PRS=failed ;; esac
   fi
   OUTCOME=""
   case "${NUMBER:-}" in
@@ -1369,7 +1367,7 @@ outcome 只由下表決定，封閉列舉，不得依性質相似類推（#601�
 | 沒有 | `origin` 的預設 branch 上沒有 commit 引用這張 issue | `abandoned`（沒有改動就結案，例如 wontfix） |
 | 沒有 | `origin` 的預設 branch 讀不到（沒有 `origin`、連不上、不在 git repo 裡） | 不寫，印一行原因 |
 | 沒有 | 沒找到 commit，但 `git log` 失敗或這個 clone 是 shallow（歷史不完整） | 不寫，印一行原因：沒搜完整段歷史，不能說沒有 |
-| 查不到 | 已合併 PR 的清單讀不到（或讀滿上限而沒有符合的；`origin` 那個 repo 的清單讀不到或沒讀完也算，#813），預設 branch 上也沒有 commit 引用 | 不寫，印一行原因：不知道有沒有 PR，不能記成 `abandoned` |
+| 查不到 | 已合併 PR 的清單讀不到（或讀滿上限而沒有符合的；`origin` 是另一個 repo 而它的清單讀不到、沒讀完或不在 github.com 也算，#813），預設 branch 上也沒有 commit 引用 | 不寫，印一行原因：不知道有沒有 PR，不能記成 `abandoned` |
 
 「這張 issue 的 PR」是呼叫端給的 `$PR_NUMBER`；沒有給時，取 Step 1.5 的 `$EW_JSON` 裡的宣告 PR；兩者都沒有時（shell 變數不跨 Bash 呼叫，這一段常常是單獨執行的），區塊自己查已合併的 PR：清單讀到上限 1000 筆，內文在 code fence 之外有一行以 `Refs`／`Closes`／`Fixes`／`Resolves` 開頭、並帶精確比對的 `#N` 才算（與 `check-existing-work.sh` 的宣告規則相同）。`$EW_JSON` 那一條取的是宣告這張 issue 的已合併 PR（`check-existing-work.sh` 的證據 E3，有好幾個時取編號最大的，也就是最新的）。只在說明裡提到這張 issue 的 PR 不算。引用的比對用 `references/pr-issue-matching.md` 的精篩（`#N` 前面不是 repo 引用的字元、後面不是數字），另外認 `<這張 issue 的 repo>#N` 的寫法（程式放在獨立 repo 時的寫法）。預設 branch 的名稱由 `origin` 自己回答（`scripts/origin-repo.py default-branch`，#494），讀的是 fetch 回來的那個 commit。
 

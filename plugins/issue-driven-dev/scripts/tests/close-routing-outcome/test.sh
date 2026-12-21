@@ -106,6 +106,15 @@ exec "$REAL_GIT" "\$@"
 BADGIT
 chmod +x "$WORK/badgit/git"
 
+# A git that names another host when asked for origin's URL, and is the real git for everything else (#813).
+mkdir -p "$WORK/otherhost"
+cat > "$WORK/otherhost/git" <<OTHERHOST
+#!/usr/bin/env bash
+for a in "\$@"; do [ "\$a" = get-url ] && { echo "https://gitlab.example.test/code/r.git"; exit 0; }; done
+exec "$REAL_GIT" "\$@"
+OTHERHOST
+chmod +x "$WORK/otherhost/git"
+
 # run <shell> <pr-number> <gh state> [issue] [dir] — runs the block; ROUTE_LOG holds what idd-route was given.
 # EW holds the JSON Step 1.5 left in $EW_JSON (empty: that step found nothing, or did not run).
 run() {
@@ -236,6 +245,12 @@ for sh in $SHELLS; do
   assert_eq   "$sh: origin's pull requests cannot be read, a commit names the issue → merged, as a commit that is seen always is" merged "$(outcome)"
   run "$sh" "" MERGED 99
   assert_eq   "$sh: origin does not read as a repository → as before: abandoned" abandoned "$(outcome)"
+  # origin on another host: its pull requests are not looked at, so "no pull request" is not known
+  ( PATH="$WORK/otherhost:$PATH"; export PATH; run "$sh" "" MERGED 99 )
+  assert_eq   "$sh: origin is on another host, no commit names the issue → no outcome is written" "" "$(cat "$WORK/route.log")"
+  assert_grep "$sh: ...one line says its pull requests were not looked at" "routing outcome: the pull requests of origin (gitlab.example.test/code/r) were not looked at: it is not a repository on github.com" "$(cat "$WORK/err.txt")"
+  ( PATH="$WORK/otherhost:$PATH"; export PATH; run "$sh" "" MERGED 42 )
+  assert_eq   "$sh: origin is on another host, a commit names the issue → merged" merged "$(outcome)"
 done
 
 # idd-route not installed → the step does nothing and does not fail

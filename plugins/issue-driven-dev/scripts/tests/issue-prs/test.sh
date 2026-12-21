@@ -190,11 +190,13 @@ for shell in "${SHELLS[@]}"; do
   assert_eq "$s: the pull request of origin's repository joins the ones of the issue's repository" \
     '3 MERGEABLE https://github.com/x/issues/pull/3|code/r#31 CONFLICTING https://github.com/code/r/pull/31' \
     "$(printf '%s\n' "$OUT" | sed -n 's/^OPEN_PRS=//p' | jq -r '[.[] | "\(.number) \(.mergeable) \(.url)"] | join("|")')"
-  block "$shell" "$CODE" '[]' NUMBER=8
+  HAVE='[{"number":3,"url":"https://github.com/x/issues/pull/3","headRefName":"a","mergeable":"MERGEABLE"}]'
+  block "$shell" "$CODE" "$HAVE" NUMBER=8
   assert_grep "$s: the issue cannot be read for origin's lookup → said, not passed over" "Step 1.5: the pull requests of origin (code/r) were not looked at: " "$OUT"
-  assert_eq "$s: ...and the list is left as it was" "0" "$(printf '%s\n' "$OUT" | sed -n 's/^OPEN_PRS=//p' | jq 'length')"
-  block "$shell" "$CODE" '[]' CLAUDE_PLUGIN_ROOT="$W/no-plugin"
+  assert_eq "$s: ...and the open pull request already found still holds the gate" "3" "$(printf '%s\n' "$OUT" | sed -n 's/^OPEN_PRS=//p' | jq -r '[.[].number] | join(",")')"
+  block "$shell" "$CODE" "$HAVE" CLAUDE_PLUGIN_ROOT="$W/no-plugin"
   assert_grep "$s: the helper does not run → said" "Step 1.5: the pull requests of origin were not looked at (the helper did not run)" "$OUT"
+  assert_eq "$s: ...and the open pull request already found still holds the gate" "3" "$(printf '%s\n' "$OUT" | sed -n 's/^OPEN_PRS=//p' | jq -r '[.[].number] | join(",")')"
   clone https://github.com/x/issues.git
   block "$shell" "$DIR" '[]'
   refute_grep "$s: origin is the issue's repository → nothing is said" "Step 1.5:" "$OUT"
