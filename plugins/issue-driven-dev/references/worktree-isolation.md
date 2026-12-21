@@ -232,13 +232,14 @@ helper 在 stderr 印一行說明結果，開頭只有四種：`config: copied`�
 
 #### 清掉 clone（#836）
 
-`idd-close` Step 6.7 在 `idd-worktree.sh cleanup` 之後呼叫 `idd-clone.py cleanup <N>`，best-effort，不擋 close。clone 有自己的 git 目錄，刪掉就拿不回來，所以只有下面五項**全部**成立才刪。這是封閉列舉，不得依性質相似類推；任何一項不成立、或讀不出來，就留著，並在 stderr 逐條印出原因。沒有 `--force`。
+`idd-close` Step 6.7 在 `idd-worktree.sh cleanup` 之後呼叫 `idd-clone.py cleanup <N>`，best-effort，不擋 close。clone 有自己的 git 目錄，刪掉就拿不回來，所以只有下面六項**全部**成立才刪。這是封閉列舉，不得依性質相似類推；任何一項不成立、或讀不出來，就留著，並在 stderr 逐條印出原因。沒有 `--force`。
 
 1. 位置是主資料夾的 `.claude/worktrees/clone-<N>`，路上沒有 symlink；它是有自己 git 目錄的資料夾，git 目錄裡的 mark 寫的是這張 issue 與這個主資料夾，origin 與主資料夾相同。不符合時以 `4` 結束：不是這支 helper 建的東西它不判斷、不刪。
-2. `--repo-root` 與下指令時所在的目錄都不在這個 clone 裡，而且沒有還活著的 session 持有它的 tree lock（持有者已經不在的鎖會先收掉）。整條 run 都跑在 clone 裡的 close 因此不會刪自己站著的資料夾：Step 6.8 與之後的回報還要用它，要之後從主資料夾再下一次 `cleanup`。
+2. `--repo-root` 與下指令時所在的目錄都不在這個 clone 裡，而且 cleanup 自己拿到它的 tree lock（`idd-tree-lock.sh acquire`，持有者是 cleanup 這個行程；持有者已經不在的鎖會被收掉），一直拿到刪掉或決定留著為止：這段時間裡要在 clone 裡開始工作的 session 拿不到鎖。還活著的 session 持有、或鎖拿不到，就留著。整條 run 都跑在 clone 裡的 close 因此不會刪自己站著的資料夾：Step 6.8 與之後的回報還要用它，要之後從主資料夾再下一次 `cleanup`。
 3. HEAD 在一個 branch 上（不是 detached）；沒有進行到一半的 merge、rebase、cherry-pick、revert、bisect；沒有 stash；clone 沒有自己的 linked worktree，也沒有取出過的 submodule（submodule 裡的 commit 別處有沒有，不判斷，與 `idd-worktree.sh` 的 exit 7 相同）。
-4. `git status` 沒有改動、沒有未追蹤的檔案。被 git 忽略的檔案不算（`create` 複製進去的 `.claude/.idd/local.json`、建置產物），它們跟著資料夾一起消失。
-5. `git fetch --prune origin` 與 `git ls-remote origin` 都成功，而且之後 clone 裡 origin 的 remote-tracking ref 以外的每一個 ref（branch、tag、其他）都在 origin 上：origin 的某個 remote-tracking branch 走得到它，或 origin 有一個 ref 正指著同一個 commit。後者涵蓋 squash merge 之後遠端 branch 已刪的情形：GitHub 留著 `refs/pull/<n>/head`。只看本機上次 fetch 的結果不算數；origin 連不上就留著。
+4. `git status` 沒有改動、沒有未追蹤的檔案。被 git 忽略的檔案不算（建置產物），它們跟著資料夾一起消失；`.claude/` 底下例外：`.claude/worktrees` 要是空的，`.claude/.idd` 只能有下面這幾樣（封閉列舉，不得類推），因為 IDD 放在那裡的其他東西（`/idd-edit --correct` 的更正歸檔、附件、run state、紀錄）只存在這個資料夾：與主資料夾那一份逐位元組相同的 `local.json`、`tree-lock*`、`verify-engine/`（`verify-round.py engine-copy` 會再做一份）、`state/` 底下檔名是 `idd-ci-gate-<完整 commit id>.json` 的 CI 閘門結果。
+5. 把 origin 的 branch 與 tag fetch 進這次執行自己的 namespace（`refs/idd-clone-cleanup/<run>/`，不 prune、不跟 tag、不用 remote-tracking 的 refspec：clone 原有的 ref 一個都不刪、不移、不覆寫，不管 `fetch.prune`、`fetch.pruneTags` 怎麼設），`git ls-remote origin` 也成功，而且 clone 裡 origin 的 remote-tracking ref 以外的每一個 ref（branch、tag、其他）都在 origin 上：origin 在本機上有的某個 ref 走得到它，或 origin 有一個 ref 正指著同一個 commit。後者涵蓋 squash merge 之後遠端 branch 已刪的情形：GitHub 留著 `refs/pull/<n>/head`。只看本機上次 fetch 的結果不算數；origin 連不上就留著。namespace 之後刪掉。
+6. 第 5 項之後再讀一次 HEAD、所有 ref 與 stash、index、`git status`、`.claude/.idd` 與 `.claude/worktrees` 底下的東西，要與第 3 項之前讀到的相同；有任何不同就留著，原因寫「changed while it was checked」。查 origin 要花時間，這段時間裡有人在 clone 裡寫了東西，就不刪。
 
 不檢查的：只有 reflog 走得到的 commit（reset 或 amend 之前的）。
 

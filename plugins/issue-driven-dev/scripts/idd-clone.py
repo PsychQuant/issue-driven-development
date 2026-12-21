@@ -45,16 +45,25 @@ read, keeps it):
   1. the place is `<main folder>/.claude/worktrees/clone-<N>`, reached through no symbolic link, a folder with a
      git directory of its own that holds the mark of `create` for #N and this main folder, with the same origin
      (otherwise exit 4: the helper does not judge a folder it did not make);
-  2. neither <dir> nor the directory the command runs in is inside it, and no live session holds its tree lock
-     (a lock whose holder is gone is dropped first);
+  2. neither <dir> nor the directory the command runs in is inside it, and cleanup takes its tree lock for itself
+     (idd-tree-lock.sh acquire, this process as the holder; a lock whose holder is gone is reclaimed) and holds it
+     until the folder is gone or kept: a session that starts in the clone meanwhile is refused;
   3. HEAD is on a branch; no merge, rebase, cherry-pick, revert or bisect is under way; there is no stash; it has
      no linked worktree of its own and no submodule that was ever checked out;
-  4. `git status` shows no change and no untracked file. A file git ignores does not count (the copied
-     `.claude/.idd/local.json`, build output): it goes with the folder;
-  5. `git fetch --prune origin` and `git ls-remote origin` both work, and after them every ref of the clone other
-     than origin's remote-tracking refs (branches, tags, anything else) is on origin: a remote-tracking branch of
-     origin reaches it, or origin has a ref that names exactly that commit (GitHub keeps `refs/pull/<n>/head` after
-     a squash merge deletes the branch).
+  4. `git status` shows no change and no untracked file. A file git ignores does not count (build output), except
+     under .claude/: .claude/worktrees is empty, and .claude/.idd holds nothing but this closed list, because
+     everything else IDD keeps there (the correction archive of /idd-edit --correct, attachments, run state, logs)
+     exists only in that folder: local.json with the same bytes as the main folder's own, tree-lock*,
+     verify-engine/ (made again by verify-round.py engine-copy), and state/idd-ci-gate-<full commit id>.json;
+  5. a fetch of origin's branches and tags into refs/idd-clone-cleanup/<run>/ only (no prune, no tags, no
+     remote-tracking refspec: no ref the clone had is pruned, moved or overwritten, whatever fetch.prune and
+     fetch.pruneTags say) and `git ls-remote origin` both work, and every ref of the clone other than origin's
+     remote-tracking refs is on origin: a ref of origin that is on this machine reaches it, or origin has a ref that
+     names exactly that commit (GitHub keeps `refs/pull/<n>/head` after a squash merge deletes the branch). The
+     namespace is removed again;
+  6. read again after 5, HEAD, the refs and the stash, the index, git status and what is under .claude/.idd and
+     .claude/worktrees are what they were before 3: anything else keeps the folder ("it changed while it was
+     checked").
 Not looked at: commits that only the reflog reaches (after a reset or an amend).
 
 Exit: 0 done (cleanup: removed, or nothing was there) · 1 in-clone: not in such a clone · 2 usage · 3 git could not
@@ -416,7 +425,7 @@ def inside(path, folder):
 IN_PROGRESS = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-merge", "rebase-apply")
 
 
-def local_reasons(dest, root):
+def local_reasons(dest, root, top):
     """Why the clone at `dest` stays, from what is on this machine (lines 2 to 4 of the list in the module text)."""
     why, gitdir = [], os.path.join(dest, ".git")
     try:
@@ -425,12 +434,6 @@ def local_reasons(dest, root):
         here = dest
     if inside(here, dest) or inside(root, dest):
         why.append("this run works in it (the command was started from inside the clone); run cleanup from the main folder")
-    lock = os.path.join(dest, ".claude", ".idd", "tree-lock")
-    if os.path.lexists(lock):
-        subprocess.run(["bash", os.path.join(HERE, "idd-tree-lock.sh"), "reclaim-stale", "--repo", dest],
-                       capture_output=True, text=True)
-        if os.path.lexists(lock):
-            why.append("a session that is still alive holds its tree lock (.claude/.idd/tree-lock)")
     rc, _, _ = git(dest, "symbolic-ref", "--quiet", "HEAD")
     if rc != 0:
         why.append("HEAD is detached: its commits may have no branch")
@@ -455,14 +458,103 @@ def local_reasons(dest, root):
         why.append("git status could not be read" + (f" ({row['error']})" if row["error"] else ""))
     elif row["tracked"] or row["untracked"]:
         why.append(f"{row['tracked']} uncommitted change(s) and {row['untracked']} untracked file(s)")
+    return why + idd_reasons(dest, top)
+
+
+# What a clone may hold under .claude/ that git ignores and that goes with the folder (review of PR #860). Closed list;
+# anything else there exists only in the clone (the correction archive of /idd-edit --correct, attachments, run state,
+# logs) and keeps it:
+#   .claude/.idd/local.json             the same bytes as the main folder's own (the copy create made)
+#   .claude/.idd/tree-lock*             the lock, which cleanup itself holds while it checks
+#   .claude/.idd/verify-engine/         the copy of the workflow engine; verify-round.py engine-copy makes it again
+#   .claude/.idd/state/idd-ci-gate-<full commit id>.json   a CI gate result; the gate runs again
+GATE_RESULT = re.compile(r"idd-ci-gate-(?:[0-9a-f]{40}|[0-9a-f]{64})\.json")
+
+
+def idd_reasons(dest, top):
+    why = []
+    claude = os.path.join(dest, ".claude")
+    idd, trees = os.path.join(claude, ".idd"), os.path.join(claude, *WORKTREES[1:])
+    for path in (claude, idd, trees):
+        if os.path.islink(path):
+            return [f"{os.path.relpath(path, dest)} is a symbolic link; what it leads to is not judged"]
+    try:
+        if os.path.isdir(trees) and os.listdir(trees):
+            why.append(".claude/worktrees holds folders of its own")
+        names = sorted(os.listdir(idd)) if os.path.isdir(idd) else []
+    except OSError as exc:
+        return [f".claude/.idd could not be read ({exc.strerror})"]
+    for name in names:
+        path, shown = os.path.join(idd, name), f".claude/.idd/{name}"
+        if name == "local.json":
+            if not same_bytes(path, os.path.join(top, *CONFIG_PARTS)):
+                why.append(f"{shown} is not the same as the main folder's: it may hold settings that exist only here")
+        elif name == "tree-lock" or name.startswith("tree-lock."):
+            continue
+        elif name == "verify-engine" and os.path.isdir(path) and not os.path.islink(path):
+            continue
+        elif name == "state" and os.path.isdir(path) and not os.path.islink(path):
+            try:
+                inner = sorted(os.listdir(path))
+            except OSError as exc:
+                why.append(f"{shown} could not be read ({exc.strerror})")
+                continue
+            for entry in inner:
+                full = os.path.join(path, entry)
+                if not (GATE_RESULT.fullmatch(entry) and os.path.isfile(full) and not os.path.islink(full)):
+                    why.append(f"{shown}/{entry} exists only in the clone (git ignores it)")
+        else:
+            why.append(f"{shown} exists only in the clone (git ignores it)")
     return why
 
 
-def remote_reasons(dest):
-    """Why the clone stays, from what origin has now (line 5)."""
+def same_bytes(a, b):
+    try:
+        if os.path.islink(a) or os.path.islink(b):
+            return False
+        with open(a, "rb") as fa, open(b, "rb") as fb:
+            return fa.read(CONFIG_MAX_BYTES + 1) == fb.read(CONFIG_MAX_BYTES + 1)
+    except OSError:
+        return False
+
+
+def fingerprint(dest, skip_prefix):
+    """What cleanup checked, read again before the delete: HEAD, every ref and the stash, the index, the work tree as
+    git status shows it, and the names, sizes and times of what is under .claude/.idd and .claude/worktrees. The lock
+    files and the refs of this run's own fetch are left out."""
+    parts = []
+    for args in (("symbolic-ref", "--quiet", "HEAD"), ("rev-parse", "--quiet", "--verify", "HEAD"),
+                 ("for-each-ref", "--format=%(objectname) %(refname)"), ("stash", "list"), ("ls-files", "--stage", "-z"),
+                 ("status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none")):
+        rc, out, _ = git(dest, *args)
+        if args[0] == "for-each-ref":
+            out = "\n".join(l for l in out.splitlines() if not l.split(" ", 1)[-1].startswith(skip_prefix))
+        parts.append((args[0], rc, out))
+    for sub in ((".claude", ".idd"), WORKTREES):
+        base = os.path.join(dest, *sub)
+        for here, dirs, files in os.walk(base):
+            dirs.sort()
+            for name in sorted(dirs + files):
+                if name.startswith("tree-lock"):
+                    continue
+                try:
+                    st = os.lstat(os.path.join(here, name))
+                    parts.append((os.path.relpath(os.path.join(here, name), dest), st.st_mode, st.st_size, st.st_mtime_ns))
+                except OSError:
+                    parts.append((os.path.relpath(os.path.join(here, name), dest), None))
+            dirs[:] = [d for d in dirs if not d.startswith("tree-lock")]
+    return parts
+
+
+def remote_reasons(dest, ns):
+    """Why the clone stays, from what origin has now (line 5). The fetch writes only refs under `ns`, a namespace of
+    this run, and prunes, moves or overwrites no ref the clone had (review of PR #860: `--prune` dropped origin's
+    remote-tracking refs, and with fetch.pruneTags it can drop a tag that names the only copy of a commit)."""
     quiet = {"GIT_TERMINAL_PROMPT": "0"}
-    rc, _, err = git(dest, "-c", "core.hooksPath=/dev/null", "fetch", "--quiet", "--prune", "origin",
-                     "+refs/heads/*:refs/remotes/origin/*", **quiet)
+    rc, _, err = git(dest, "-c", "core.hooksPath=/dev/null", "-c", "fetch.prune=false", "-c", "remote.origin.prune=false",
+                     "-c", "fetch.pruneTags=false", "-c", "remote.origin.pruneTags=false",
+                     "fetch", "--quiet", "--no-tags", "--no-prune", "--no-recurse-submodules", "--refmap=", "origin",
+                     f"+refs/heads/*:{ns}heads/*", f"+refs/tags/*:{ns}tags/*", **quiet)
     if rc != 0:
         return ["origin could not be fetched, so what it has is not known: "
                 + no_userinfo((err.splitlines() or [f"git exited {rc}"])[-1])[:200]]
@@ -470,6 +562,13 @@ def remote_reasons(dest):
     if rc != 0:
         return ["the refs of origin could not be read: " + no_userinfo((err.splitlines() or [f"git exited {rc}"])[-1])[:200]]
     there = {l.split()[0] for l in out.splitlines() if l.split()}
+    # what origin has that is on this machine: the fetched refs, and any other ref of origin whose object is here
+    known = sorted(there)
+    p = subprocess.run(["git", "-C", dest, "cat-file", "--batch-check=%(objectname) %(objecttype)"],
+                       input="\n".join(known) + "\n", capture_output=True, text=True)
+    if p.returncode != 0:
+        return ["the objects of origin's refs could not be looked up"]
+    present = [l.split()[0] for l in p.stdout.splitlines() if l.split()[1:2] and l.split()[1] in ("commit", "tag")]
     rc, out, _ = git(dest, "for-each-ref", "--format=%(objectname) %(*objectname) %(refname)")
     if rc != 0:
         return ["the refs of the clone could not be read"]
@@ -479,16 +578,41 @@ def remote_reasons(dest):
         if len(parts) != 3:
             return ["a ref of the clone cannot be read"]
         obj, peeled, ref = parts
-        if ref.startswith("refs/remotes/origin/") or ref == "refs/stash":
+        if ref.startswith("refs/remotes/origin/") or ref == "refs/stash" or ref.startswith(ns):
             continue
         if obj in there or (peeled and peeled in there):
             continue
-        rc2, n, _ = git(dest, "rev-list", "--count", peeled or obj, "--not", "--remotes=origin")
-        if rc2 != 0 or not n.isdigit():
+        p = subprocess.run(["git", "-C", dest, "rev-list", "--count", peeled or obj, "--stdin"],
+                           input="".join(f"^{sha}\n" for sha in present), capture_output=True, text=True)
+        n = p.stdout.strip()
+        if p.returncode != 0 or not n.isdigit():
             why.append(f"{ref} names something that cannot be compared with origin")
         elif n != "0":
             why.append(f"{ref} has {n} commit(s) that origin does not have")
     return why
+
+
+def drop_namespace(dest, ns):
+    rc, out, _ = git(dest, "for-each-ref", "--format=delete %(refname)", ns)
+    if rc == 0 and out:
+        subprocess.run(["git", "-C", dest, "update-ref", "--stdin"], input=out + "\n", capture_output=True, text=True)
+
+
+def take_lock(dest, lock_id):
+    """The clone's tree lock, held by this process while it checks and removes: a session that starts in the clone
+    meanwhile is refused. → None when taken, or why the clone stays."""
+    p = subprocess.run(["bash", os.path.join(HERE, "idd-tree-lock.sh"), "acquire", "--repo", dest, "--id", lock_id,
+                        "--pid", str(os.getpid())], capture_output=True, text=True)
+    if p.returncode == 0:
+        return None
+    if p.returncode == 3:
+        return "a session that is still alive holds its tree lock (.claude/.idd/tree-lock)"
+    return "its tree lock could not be taken (.claude/.idd/tree-lock), so a session could start in it while it was checked"
+
+
+def drop_lock(dest, lock_id):
+    subprocess.run(["bash", os.path.join(HERE, "idd-tree-lock.sh"), "release", "--repo", dest, "--id", lock_id],
+                   capture_output=True, text=True)
 
 
 def cleanup(n, root):
@@ -503,16 +627,40 @@ def cleanup(n, root):
     rc2, got, _ = git(dest, "remote", "get-url", "origin") if mark else (1, "", "")
     if not mark or rc != 0 or rc2 != 0 or not same_origin(top, url, got):
         raise Stop(4, f"{dest} is not the clone this helper made for #{n} from this folder's origin; nothing was removed")
-    why = local_reasons(dest, root)
-    if not why:
-        why = remote_reasons(dest)
-    if why:
-        say(f"the clone of #{n} is kept: {dest}")
-        for reason in why:
-            say(f"  kept because: {reason}")
-        say(f"  when that is settled: python3 {os.path.join(HERE, 'idd-clone.py')} cleanup {n} --repo-root <the main folder>")
-        print(f"kept {dest}")
-        return 5
+    lock_id = f"idd-clone-cleanup-{secrets.token_hex(4)}"
+    ns = f"refs/idd-clone-cleanup/{lock_id}/"   # the refs of this run's own fetch; removed before the second look
+    refused = take_lock(dest, lock_id)
+    if refused:
+        return keep(n, dest, [refused])
+    try:
+        before = fingerprint(dest, ns)
+        why = local_reasons(dest, root, top)
+        if not why:
+            why = remote_reasons(dest, ns)
+        drop_namespace(dest, ns)
+        # the remote queries take time: what was checked is read again, and any difference keeps the clone
+        if not why and fingerprint(dest, ns) != before:
+            why = ["it changed while it was checked (HEAD, a ref, the stash, the index, the work tree or what is "
+                   "under .claude/.idd): a session may be working in it"]
+        if why:
+            return keep(n, dest, why)
+        return remove(n, top, parent, dest)   # the lock goes with the folder
+    finally:
+        if os.path.lexists(dest):
+            drop_namespace(dest, ns)
+            drop_lock(dest, lock_id)
+
+
+def keep(n, dest, why):
+    say(f"the clone of #{n} is kept: {dest}")
+    for reason in why:
+        say(f"  kept because: {reason}")
+    say(f"  when that is settled: python3 {os.path.join(HERE, 'idd-clone.py')} cleanup {n} --repo-root <the main folder>")
+    print(f"kept {dest}")
+    return 5
+
+
+def remove(n, top, parent, dest):
     gone = os.path.join(parent, f".clone-{n}.gone-{secrets.token_hex(4)}")
     if os.path.islink(dest) or not made_here(top, n, dest):
         raise Stop(4, f"{dest} changed while it was checked; nothing was removed")

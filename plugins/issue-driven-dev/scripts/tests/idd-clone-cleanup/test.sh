@@ -179,6 +179,56 @@ assert_exit "list with no clone: exit 0" 0 "$RC"
 assert_eq "list with no clone prints nothing" "" "$OUT"
 run list; assert_exit "list without --repo-root: exit 2" 2 "$RC"
 
+# --- nothing that exists only in the clone goes with it (review of PR #860) -------------------
+# The check changes no ref of the clone: the fetch before it pruned origin's remote-tracking refs and could prune tags
+# (fetch.pruneTags; git 2.55 does not apply it to the explicit refspec the helper passed, other versions may).
+new_main; git -C "$D" checkout -q -b idd/7-x; commit_in "$D" one; git -C "$D" push -q origin idd/7-x
+git -C "$D" push -q origin idd/7-x:extra; git -C "$D" fetch -q origin; git -C "$O" update-ref -d refs/heads/extra
+commit_in "$D" only-here; git -C "$D" tag keep-me; git -C "$D" reset -q --hard HEAD~1
+git -C "$D" config fetch.prune true; git -C "$D" config fetch.pruneTags true
+REFS_BEFORE="$(git -C "$D" for-each-ref --format='%(objectname) %(refname)')"
+clean; kept "a tag of an unpushed commit, with fetch.prune and fetch.pruneTags set" "refs/tags/keep-me"
+assert_eq "…and the check changed no ref of the clone" "$REFS_BEFORE" "$(git -C "$D" for-each-ref --format='%(objectname) %(refname)')"
+
+# Work that appears while origin is asked: the local check came first and was not made again before the delete.
+# origin's upload-pack is a wrapper that writes into the clone, then does its job; fetch and ls-remote both run it.
+up_wrapper() { # file, shell line run first
+  printf '#!/bin/sh\n%s\nexec git-upload-pack "$@"\n' "$2" > "$1"; python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o755)' "$1"; }
+new_main; up_wrapper "$WORK/up-late.sh" "echo late > '$D/late.txt'"
+git -C "$D" config remote.origin.uploadpack "$WORK/up-late.sh"
+clean; kept "an untracked file written while origin was asked" "changed while"
+assert_true "…the file is still there" "[ -f '$D/late.txt' ]"
+new_main; up_wrapper "$WORK/up-ref.sh" "git -C '$D' branch -f late HEAD"
+git -C "$D" config remote.origin.uploadpack "$WORK/up-ref.sh"
+clean; kept "a branch made while origin was asked (its commit is on origin: only the second look sees it)" "changed while"
+# A session that asks for the clone's tree lock while cleanup runs is refused: cleanup holds it until the end.
+new_main; up_wrapper "$WORK/up-lock.sh" "bash '$PLUGIN/scripts/idd-tree-lock.sh' acquire --repo '$D' --id other-session --pid $$ >/dev/null 2>&1; echo \$? >> '$WORK/lock-rc'"
+git -C "$D" config remote.origin.uploadpack "$WORK/up-lock.sh"; rm -f "$WORK/lock-rc"
+clean; removed "a clone another session asked to lock while it was checked"
+assert_eq "…that session was refused the lock (3: held by a live session)" "3" "$(sort -u "$WORK/lock-rc" 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
+
+# What IDD keeps under .claude/.idd of the clone and git ignores: the correction archive of /idd-edit --correct above
+# all. Only what the closed list of the helper names as made again on demand goes with the folder.
+IDDA=".claude/.idd/arch""ive"
+new_main; mkdir -p "$D/$IDDA/edits"; echo before > "$D/$IDDA/edits/c1.md"
+echo "$IDDA/" >> "$D/.git/info/exclude"
+assert_eq "fixture: the correction archive is ignored" "" "$(git -C "$D" status --porcelain)"
+clean; kept "a correction archive only the clone holds" "$IDDA"
+new_main; mkdir -p "$D/.claude/.idd/state"; echo '{}' > "$D/.claude/.idd/state/run-7.json"
+clean; kept "a run state only the clone holds" ".claude/.idd/state/run-7.json"
+new_main; mkdir -p "$D/.claude/.idd/attachments/7"; echo png > "$D/.claude/.idd/attachments/7/a.png"
+echo '.claude/.idd/attachments/' >> "$D/.git/info/exclude"
+clean; kept "attachments only the clone holds" ".claude/.idd/attachments"
+new_main; mkdir -p "$D/.claude/.idd/state" "$D/.claude/.idd/verify-engine"
+echo '{}' > "$D/.claude/.idd/state/idd-ci-gate-$(printf '%040d' 7).json"; echo x > "$D/.claude/.idd/verify-engine/engine.js"
+echo '.claude/.idd/verify-engine/' >> "$D/.git/info/exclude"
+clean; removed "a clone that holds only a CI gate result and the copy of the verify engine (both made again on demand)"
+new_main; mkdir -p "$M/.claude/.idd"; printf '{"ci":{"command":"true"}}' > "$M/.claude/.idd/local.json"
+python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o600)' "$M/.claude/.idd/local.json"
+rm -rf "$D"; D="$(python3 "$SCRIPT" create 7 --repo-root "$M" 2>/dev/null | tail -1)"
+printf '{"ci":{"command":"make test"}}' > "$D/.claude/.idd/local.json"
+clean; kept "a config the clone changed" ".claude/.idd/local.json"
+
 # --- idd-close Step 6.7, as written ------------------------------------------------
 # spec-example: concurrent-session-tree-lock / the clone at the close
 CLOSE="$PLUGIN/skills/idd-close/SKILL.md"
