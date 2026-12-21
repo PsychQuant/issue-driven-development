@@ -622,6 +622,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   empty), and a bare name under a `pluginRoot` that cannot be used, are listed as not judged; before, they read as "not
   a member". A directory that exists outside the repository is still judged and not a member. Change
   `idd-815-bare-name-under-plugin-root`.
+- **The CI gate confirms that every submodule of the checked commit is checked out before it runs the command
+  (#826).** `git submodule update` exits 0 and leaves out a submodule whose update mode is `none` or that is not
+  active, so the command ran without that content: a build that needed it was recorded as `fail`, and a check that did
+  not need it passed on less than the commit's content. The gate now looks at every gitlink, at any depth; one that is
+  not at the recorded commit is exit 4 with a message that names the path and the reason (`update=none`, `not active`,
+  no entry in `.gitmodules`). A commit with a gitlink and no `.gitmodules` is exit 4 as well. A submodule that is left
+  out on purpose is listed in the new `ci.optional_submodules`. Change `idd-826-gate-confirms-submodules`.
 - **A run of the CI gate leaves the clone's `submodule.*` git config as it found it (#827).** The gate initializes the
   submodules of the checked commit in a temporary linked worktree, which shares the clone's git config, so
   `git submodule update --init` registered every submodule the clone had not initialized (URL from the commit's

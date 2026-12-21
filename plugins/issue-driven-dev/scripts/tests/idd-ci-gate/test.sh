@@ -191,6 +191,48 @@ cfg '{"ci":{"command":"touch \"$MARK\"","timeout_seconds":3}}'
 OUT=$(PATH="$W/slow$n:$PATH" bash "$GATE" run --commit "$SHA" --cwd "$R" 2>"$W/err"); RC=$?; expect "the submodule step times out" 4 error; notrun "the submodule step times out"
 [ -e "$W/slow$n/updated" ] && ok || bad "fixture: the slow git did not finish the update before the time was up"
 samecfg "the step times out"
+# spec-example: local-ci-gate / submodules that are not checked out
+# `git submodule update` exits 0 and leaves out a submodule whose update is none, and one that is not active (#826)
+named() { grep -Fq "$2" "$W/err" && ok || bad "$1: the message does not hold [$2]: $(cat "$W/err")"; }
+twosubs() { # deps/lib, and deps/none which .gitmodules turns off
+  repo; lib dep; lib off; git -C "$R" submodule add -q "$W/lib-dep$n" deps/lib; git -C "$R" submodule add -q "$W/lib-off$n" deps/none
+  git -C "$R" config -f .gitmodules submodule.deps/none.update none; ci twosubs
+}
+NEEDS='"command":"test -e deps/none/off.txt && touch \"$MARK\""'
+twosubs; cfg "{\"ci\":{$NEEDS}}"; run; expect "update=none in .gitmodules" 4 error; notrun "update=none in .gitmodules"
+named "update=none in .gitmodules" 'deps/none'; named "update=none in .gitmodules" 'update=none'; named "update=none in .gitmodules" 'optional_submodules'
+if grep -Fq 'deps/lib' "$W/err"; then bad "update=none: the message names a submodule that is checked out: $(cat "$W/err")"; else ok; fi
+if git -C "$R" worktree list | grep -q idd-ci-gate; then bad "update=none: worktree left behind"; else ok; fi
+# said to be left out on purpose: not counted, and the command runs without it
+twosubs; cfg '{"ci":{"command":"test -e deps/lib/dep.txt && test ! -e deps/none/off.txt","optional_submodules":["deps/none"]}}'; run; expect "update=none, listed as optional" 0 pass
+# … another path in the list does not cover it
+twosubs; cfg "{\"ci\":{$NEEDS,\"optional_submodules\":[\"deps\",\"deps/non\",\"deps/none/\"]}}"; run; expect "the list names other paths" 4 error; notrun "the list names other paths"
+# the entries the step wrote for a submodule it then left out are gone as well (#827)
+twosubs; git -C "$R" submodule deinit -q -f --all; rm -rf "$R/.git/modules"; BEFORE="$(subcfg)"
+cfg '{"ci":{"command":"true","optional_submodules":["deps/none"]}}'; run; expect "update=none, never initialized" 0 pass; samecfg "update=none, never initialized"
+# the clone's own config turns it off
+repo; lib dep; git -C "$R" submodule add -q "$W/lib-dep$n" deps/lib; ci withsub; git -C "$R" config submodule.deps/lib.update none
+cfg "$MARKCMD"; run; expect "update=none in the clone's config" 4 error; notrun "update=none in the clone's config"; named "update=none in the clone's config" 'update=none'
+# not active
+repo; lib dep; git -C "$R" submodule add -q "$W/lib-dep$n" deps/lib; ci withsub; git -C "$R" submodule deinit -q -f --all; git -C "$R" config submodule.active 'other/*'
+cfg "$MARKCMD"; run; expect "a submodule that is not active" 4 error; notrun "a submodule that is not active"; named "not active" 'deps/lib'; named "not active" 'not active'
+# one level down
+repo; lib inner; lib outer; git -C "$W/lib-outer$n" submodule add -q "$W/lib-inner$n" in; git -C "$W/lib-outer$n" config -f .gitmodules submodule.in.update none
+git -C "$W/lib-outer$n" add -A; git -C "$W/lib-outer$n" -c user.name=t -c user.email=t@t commit -qm nest
+git -C "$R" submodule add -q "$W/lib-outer$n" deps/outer; ci nested
+cfg "$MARKCMD"; run; expect "a nested submodule that is left out" 4 error; notrun "a nested submodule that is left out"; named "nested" 'deps/outer/in'; named "nested" 'update=none'
+cfg '{"ci":{"command":"test -e deps/outer/outer.txt && test ! -e deps/outer/in/inner.txt","optional_submodules":["deps/outer/in"]}}'; run; expect "nested, listed as optional" 0 pass
+# a gitlink without a .gitmodules: git submodule is not run, and the content is not there
+repo; lib dep; git -C "$R" update-index --add --cacheinfo "160000,$(git -C "$W/lib-dep$n" rev-parse HEAD),vendor/x"; git -C "$R" -c user.name=t -c user.email=t@t commit -qm gitlink; SHA=$(git -C "$R" rev-parse HEAD)
+cfg "$MARKCMD"; run; expect "a gitlink without .gitmodules" 4 error; notrun "a gitlink without .gitmodules"; named "gitlink without .gitmodules" 'vendor/x'; named "gitlink without .gitmodules" '.gitmodules'
+cfg '{"ci":{"command":"true","optional_submodules":["vendor/x"]}}'; run; expect "a gitlink without .gitmodules, listed as optional" 0 pass
+# the list is validated like every other field, by status too
+for v in '"deps/none"' '[""]' '[1]' '{}' 'true'; do
+  repo; cfg "{\"ci\":{\"command\":\"true\",\"optional_submodules\":$v}}"; run; expect "optional_submodules $v" 4 error
+  OUT=$(bash "$GATE" status --cwd "$R" 2>"$W/err"); RC=$?; expect "status: optional_submodules $v" 4 error
+done
+repo; cfg '{"ci":{"command":"true","optional_submodules":[]}}'; run; expect "an empty list" 0 pass
+
 # no .gitmodules: git submodule is not run at all
 repo; cfg '{"ci":{"command":"true"}}'; mkdir -p "$W/nosub$n"
 printf '#!/bin/sh\nfor a; do [ "$a" = submodule ] && touch "%s"; done\nexec %s "$@"\n' "$MARK" "$(command -v git)" > "$W/nosub$n/git"; python3 -c 'import os,sys; os.chmod(sys.argv[1],0o755)' "$W/nosub$n/git"

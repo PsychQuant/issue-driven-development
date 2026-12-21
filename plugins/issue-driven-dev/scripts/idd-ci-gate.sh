@@ -14,8 +14,9 @@
 # repository is executed or inferred, so running this in someone else's clone runs only what you configured.
 # It runs in a detached worktree of the commit, removed on every exit path. When the commit has a .gitmodules its
 # submodules are initialized there first (git submodule update --init --recursive, which may use the network); the
-# submodule.* entries that step writes into the clone's git config are put back when the run ends (#827). Anything the
-# gate cannot decide is error (4), which never counts as passing.
+# submodule.* entries that step writes into the clone's git config are put back when the run ends (#827). A submodule of
+# the commit that is then not checked out, and is not in ci.optional_submodules, is error (#826). Anything the gate
+# cannot decide is error (4), which never counts as passing.
 set -u
 # A relative PATH entry or BASH_ENV would resolve inside the clone, and a tracked bash could report a pass.
 unset BASH_ENV ENV
@@ -379,6 +380,69 @@ def restore_submodule_config(cwd, before):
     return left
 
 
+def gitlinks(top):
+    """{path: commit} for every gitlink the HEAD of the repository at `top` records; None when git cannot say."""
+    got = git(top, 'ls-tree', '-r', '-z', 'HEAD')
+    if got.returncode != 0:
+        return None
+    links = {}
+    for entry in got.stdout.split('\0'):
+        meta, tab, path = entry.partition('\t')
+        if tab and meta.startswith('160000 '):
+            links[path] = meta.split()[2]
+    return links
+
+
+def why_left_out(top, path, head, sha):
+    """Why the submodule at `path` of the repository at `top` is not checked out at `sha`, as far as it can be read."""
+    if head is not None and head.returncode == 0:
+        return f'it is at {head.stdout.strip()[:12]}, and the commit records {sha[:12]}'
+
+    def conf(*args):
+        got = git(top, 'config', *args)
+        return got.stdout.strip() if got.returncode == 0 else None
+    name = None
+    if os.path.lexists(os.path.join(top, '.gitmodules')):
+        listed = git(top, 'config', '-f', '.gitmodules', '-z', '--get-regexp', r'^submodule\..*\.path$')
+        for entry in listed.stdout.split('\0') if listed.returncode == 0 else []:
+            key, _, value = entry.partition('\n')
+            if value == path:
+                name = key[len('submodule.'):-len('.path')]
+    if name is None:
+        return 'it has no entry in .gitmodules'
+    update = conf('--get', f'submodule.{name}.update')
+    if update is None:
+        update = conf('-f', '.gitmodules', '--get', f'submodule.{name}.update')
+    if update == 'none':
+        return 'update=none'
+    active = conf('--type=bool', '--get', f'submodule.{name}.active')
+    if active == 'false' or (active is None and (conf('--get-all', 'submodule.active') is not None
+                                                 or conf('--get', f'submodule.{name}.url') is None)):
+        return 'not active'
+    return 'git submodule update left it out'
+
+
+def left_out(top, prefix, optional, found):
+    """#826: `git submodule update` exits 0 and leaves out a submodule whose update is none or that is not active.
+    Appends (path from the checkout's root, reason) for every gitlink below `top`, at any depth, that is not
+    checked out at the commit its repository records. A path in `optional` is not looked at, nor anything below it."""
+    links = gitlinks(top)
+    if links is None:
+        found.append((prefix.rstrip('/') or '.', 'git could not list what the commit records'))
+        return
+    for path in sorted(links):
+        shown = prefix + path
+        if shown in optional:
+            continue
+        sub = os.path.join(top, path)
+        # Without a .git entry of its own, git would answer for the repository above.
+        head = git(sub, 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}') if os.path.lexists(os.path.join(sub, '.git')) else None
+        if head is not None and head.returncode == 0 and head.stdout.strip() == links[path]:
+            left_out(sub, shown + '/', optional, found)
+        else:
+            found.append((shown, why_left_out(top, path, head, links[path])))
+
+
 def write_record(path, result, sha, command, started, ended, code, checkout, log_path, post_tail):
     """What may reach an issue or PR. The command appears only as a hash, and output only on request (ci.post_output_tail),
     because both can hold secrets and this file is meant to be posted."""
@@ -525,6 +589,9 @@ def main(argv):
     remote_wait = ci.get('remote_wait_seconds', DEFAULT_REMOTE_WAIT)
     if isinstance(remote_wait, bool) or not isinstance(remote_wait, int) or not 0 < remote_wait <= MAX_REMOTE_WAIT:
         finish('error', f'ci.remote_wait_seconds must be a whole number from 1 to {MAX_REMOTE_WAIT}, got {remote_wait!r}')
+    optional = ci.get('optional_submodules', [])
+    if not isinstance(optional, list) or not all(isinstance(p, str) and p for p in optional):
+        finish('error', 'ci.optional_submodules must be a list of submodule paths (non-empty strings)')
     if mode == 'remote':
         if action == 'status':
             print(f'REMOTE_WAIT_SECONDS={remote_wait}')
@@ -564,6 +631,13 @@ def main(argv):
             print(f'LOG={log_path}')
             finish('error', f'the submodules of {sha[:12]} could not be initialized in the checkout ({why}); '
                             'this is the environment, not a failing commit — see the log')
+        missing = []
+        left_out(checkout, '', optional, missing)
+        if missing:
+            finish('error', f'the checkout of {sha[:12]} does not hold these submodules at the commit it records: '
+                            + '; '.join(f'{path} ({why})' for path, why in missing)
+                            + '. This is the configuration or the environment, not a failing commit. A submodule that is '
+                              'left out on purpose is named in ci.optional_submodules of .claude/.idd/local.json')
         started, started_utc, run_ids = now(), utc(), runs_now(cwd)
         code = run_command(command, checkout, log_path, timeout)
         ended_utc = utc()
