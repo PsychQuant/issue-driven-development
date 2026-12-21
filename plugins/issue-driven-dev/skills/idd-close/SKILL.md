@@ -238,7 +238,7 @@ helper 的 `--issue N` 模式另外做了一件審計模式沒做的事：它用
 - **Residue 記為殘留**：這是 #392 Clarity Surface 第 4 列的決定（2026-10-14），與手動流程的預設（#304：開 follow-up issue）不同。residue 原文會出現在 idd-all 的回報裡，人看得到；要開 issue 就照回報手動開。
 - **6.3 不 commit**：merge 之後才加的 commit 沒有經過 verify，自動 merge 路徑不讓未經 verify 的改動進預設 branch。
 
-其餘步驟照常執行：〈Step 0 之前〉讀不到 issue type（#385）、Step 0 checklist gate、Step 1.5 PR gate 與 Step 1.57 spec archive gate 擋下時就是停下、不 close；Step 1.55 查不到已合併的 PR 或讀不到預設 branch（#375、#494）只印一行說明、照常往下；Step 3 的確認照「明確呼叫時可省略」處理（idd-all 不會帶 `--retroactive`）。
+其餘步驟照常執行：〈Step 0 之前〉讀不到 issue type（#385）、Step 0 checklist gate、Step 1.5 PR gate 與 Step 1.57 spec archive gate 擋下時就是停下、不 close；Step 1.55 查不到已合併的 PR 或讀不到預設 branch（#375、#494）只印一行說明、照常往下；Step 3 的確認照「明確呼叫時可省略」處理（idd-all 不會帶 `--retroactive`）；Step 0 之後的清單過時提示（#817）不是停點，印出的行列進輸出、照常往下。
 
 停下而沒有 close 時，輸出的最後一行是 `Close stopped: <step> — <reason>`，idd-all 照抄進它的 `Stopped:`。
 
@@ -425,12 +425,28 @@ else:
 
 顯示 warning `(no checklist detected — legacy issue pattern)`，**不阻擋**（向後相容），但建議使用者考慮先跑 `idd-update` 補 Current Status。
 
+#### 清單寫下之後的修正輪（#817，只提示）
+
+Step 0 通過後跑這一段（meeting 與 `--retroactive` 不跑），印出的行原樣呈現：
+
+```bash
+# >>> checklist-staleness
+NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'; WORKDIR='<CWD>'   # this close's values (#414)
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" dir="$WORKDIR" || exit 1
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/ic-stale.py" --repo "$GITHUB_REPO" --issue "$NUMBER" --cwd "$WORKDIR" \
+  || echo "note: checklist staleness of #$NUMBER could not be checked (the helper did not run)"
+# <<< checklist-staleness
+```
+
+`note: the checklist of #N may be out of date` 表示最新一則 `## Implementation Complete` 之後還有沒通過的 verify 報告或新的 commit（封閉列舉在 `scripts/ic-stale.py` 開頭）。**這是提示，不是 gate**：不問人、不擋結案、不算 Step 1.6 的 warning；orchestrated close 也不停下，只把這幾行列進輸出。closing summary 照最終狀態寫。
+
 ### Step 0.5: Bootstrap Stage Task List（強制)
 
 Gate check 通過後,用 `TaskCreate` 為 close stage 建 todo list(收到 `ORCHESTRATED BY /idd-all` 指示時照常建立,`merge_completeness_gate`、`semantic_gate_check`、`closing_followup_keyword_scan`、`residue_acknowledgement`、doc-sync、`distribution_sync_chain_detection` 的停點取〈Orchestrated close〉的預設,#392):
 
 ```
 TaskCreate(name="read_issue_type", description="Step 0 之前 (#385): 跑〈Step 0 之前：讀 issue type〉的區塊，每張 issue 一次；印出的 close type #N: TYPE=… 決定之後走 meeting 分支或一般流程（最新受信任 Diagnosis 的 ### Type；label 與本文不決定）；Close stopped 就停下、不 close")
+TaskCreate(name="checklist_staleness_hint", description="Step 0 通過後 (#817): 跑 scripts/ic-stale.py，印出的行原樣呈現；只是提示，不問人、不擋結案，orchestrated close 只列進輸出")
 TaskCreate(name="privacy_scrub_gate", description="每次寫到 GitHub 之前：依 rules/privacy-scrubbing.md 解析 $SCRUB_LEVEL、對全文做語意自審，一律經 gh-egress.sh --scrub-attested 送出")
 TaskCreate(name="check_prerequisites", description="gh issue view 確認 OPEN + git log -E --grep（scripts/issue-ref.py 的有邊界 pattern，#348）確認有 commit 引用")
 TaskCreate(name="check_attachments", description="確認 closing comment 即將引用的 attachment 在 .claude/.idd/attachments/issue-NNN/ 仍存在(防止使用者搬檔造成失效引用);manifest 對照 issue 當下 attachment list,新增的不重新 fetch(那是 idd-diagnose 工作)。依 rules/process-attachments.md。")
@@ -528,7 +544,17 @@ OPEN_PRS=$(printf '%s' "$OPEN_PRS" | jq -c '.[]' | while read -r pr; do
   m=$(gh pr view "$(printf '%s' "$pr" | jq -r .number)" --repo "$GITHUB_REPO" --json mergeable -q .mergeable 2>/dev/null)
   printf '%s' "$pr" | jq -c --arg m "${m:-UNKNOWN}" '. + {mergeable: $m}'
 done | jq -s '.')
+# >>> origin-open-prs
+# #813: origin is another repository on github.com → its open pull requests that cite $GITHUB_REPO#N count too
+ORIGIN_ROWS=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-prs.py" --cwd "${WORKDIR:-$PWD}" --repo "$GITHUB_REPO" --issue "$NUMBER" --state open 2>/dev/null) \
+  || ORIGIN_ROWS=$(printf 'say\tthe pull requests of origin were not looked at (the helper did not run)')
+printf '%s\n' "$ORIGIN_ROWS" | awk -F'\t' '$(1) == "say" { print "Step 1.5: " $(2) }'
+OPEN_PRS=$(printf '%s\n' "$ORIGIN_ROWS" | awk -F'\t' '$(1) == "pr"' \
+  | jq -R -c 'split("\t") | {number: .[1], url: .[3], headRefName: .[4], mergeable: .[6]}' | jq -s -c --argjson have "$OPEN_PRS" '$have + .')
+# <<< origin-open-prs
 ```
+
+**程式放在另一個 repo 時（#813）**：`origin` 是 github.com 上的另一個 repo 時，那裡引用 `<issue 的 repo>#N` 的 open PR 併進清單，下表照用。查不了時印「the pull requests of origin … were not looked at」，照常往下，不拒絕結案（fork 與無關的 clone 也讀成另一個 repo）。規則在 [pr-issue-matching.md](../../references/pr-issue-matching.md)；Step 1.55、4.5 用同一支。
 
 > 比對由 `scripts/check-existing-work.sh` 負責（#366；精確比對規則與時序檢查在那裡，不在此重寫）。本 gate 把證據種類 E1（宣告）與 E2（只提及）都算數 —— 這**不是**「只提及也算在處理」的判斷，而是維持 close gate 一直以來的語意；是否改成只擋宣告是另一個決定（見 #366 的 Non-Goals）。Step 1.55 仍用自己的 jq（它需要已 merge 的只提及 PR 與 `headRefOid`，helper 不回報）。
 
@@ -612,6 +638,14 @@ else
     # Never the "no merged PR" sentence below: this step did not see that there is none, it could not look.
     echo "note: Step 1.55 could not look up the merged pull requests for #$NUMBER (gh or jq failed) — merge-completeness was not verified against a pull request; close continues"
   fi
+  # #813: the merged pull requests of origin's repository that cite $GITHUB_REPO#N are candidates too; "not looked at" is not "no merged PR"
+  ORIGIN_ROWS=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-prs.py" --cwd "$WORKDIR" --repo "$GITHUB_REPO" --issue "$NUMBER" --state merged 2>/dev/null) \
+    || ORIGIN_ROWS=$(printf 'status\tunread\nsay\tthe pull requests of origin were not looked at (the helper did not run)')
+  printf '%s\n' "$ORIGIN_ROWS" | awk -F'\t' '$(1) == "say" { print "Step 1.55: " $(2) }'
+  ORIGIN_CANDS=$(printf '%s\n' "$ORIGIN_ROWS" | awk -F'\t' '$(1) == "pr" && $(3) ~ /^[0-9a-f]+$/ { print $(2) " " $(3) }')
+  [ -z "$ORIGIN_CANDS" ] || CANDIDATES="${CANDIDATES:+$CANDIDATES
+}$ORIGIN_CANDS"
+  case "$(printf '%s\n' "$ORIGIN_ROWS" | head -1)" in *unread|*cut|*not-github) [ "$LOOKUP" != ok ] || LOOKUP=origin-unread ;; esac
   if [ -z "$CANDIDATES" ]; then
       LOCAL_BRANCH=$(git -C "$WORKDIR" branch --list "idd/${NUMBER}-*" --format='%(refname:short)' | head -1)
       [ -z "$LOCAL_BRANCH" ] || CANDIDATES="branch $LOCAL_BRANCH"
@@ -657,7 +691,7 @@ else
     MC_UNLANDED=""   # the candidates with commits that did not land; any entry → the question below
     while IFS=' ' read -r CAND BRANCH_REF; do
       [ -n "$BRANCH_REF" ] || continue
-      case "$CAND" in '#'*) CAND="PR $CAND" ;; *) CAND="local branch" ;; esac
+      case "$CAND" in *'#'*) CAND="PR $CAND" ;; *) CAND="local branch" ;; esac
       ERRF=$(mktemp)
       OUT=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/check-merge-completeness.sh" \
               --repo "$WORKDIR" --branch "$BRANCH_REF" --baseline "$MC_BASE" 2>"$ERRF")
@@ -688,7 +722,7 @@ fi
 
 baseline 是 fetch 成功之後的 `FETCH_HEAD`，不是 `origin/<default>`（同 Step 1.57）：fetch 失敗、或 fetch refspec 不含預設 branch 時，追蹤 ref 停在上一次的位置，拿它比會把沒落地的判成乾淨。fetch 不成功就印「could not fetch the default branch」那一行、不檢查、結案繼續。
 
-**預設 branch 的名稱向被 fetch 的那個 repo 問（#494）**。這一步從 `origin` fetch 預設 branch 當 baseline。`scripts/origin-repo.py` 比對 `origin` 與 `$GITHUB_REPO`，只有三種回答，不得類推第四種：`same`（照舊用 `gh repo view "$GITHUB_REPO"` 取名稱）、`other <host/owner/repo>`（`origin` 讀得出是另一個 repo：獨立的程式 repo、`--repo` 指到別處、fork；名稱改由 `origin` 自己回答，並印一行寫明）、`unknown`（沒有 `origin`，或它的 URL 讀不成一個 repo；照舊）。名稱讀不到時印「could not read the default branch」那一行、不檢查，結案繼續。PR 仍然在 `$GITHUB_REPO` 查：程式 repo 的 PR 開在別處時，這一步找不到它，會印「no merged PR」。
+**預設 branch 的名稱向被 fetch 的那個 repo 問（#494）**。這一步從 `origin` fetch 預設 branch 當 baseline。`scripts/origin-repo.py` 比對 `origin` 與 `$GITHUB_REPO`，只有三種回答，不得類推第四種：`same`（照舊用 `gh repo view "$GITHUB_REPO"` 取名稱）、`other <host/owner/repo>`（`origin` 讀得出是另一個 repo：獨立的程式 repo、`--repo` 指到別處、fork；名稱改由 `origin` 自己回答，並印一行寫明）、`unknown`（沒有 `origin`，或它的 URL 讀不成一個 repo；照舊）。名稱讀不到時印「could not read the default branch」那一行、不檢查，結案繼續。PR 在 `$GITHUB_REPO` 查；`origin` 是 github.com 上的另一個 repo 時，那個 repo 裡引用 `$GITHUB_REPO#N` 的已合併 PR 也是候選（`scripts/issue-prs.py`，#813），查不了時印「were not looked at」那一行、不印「no merged PR」。
 
 **每一個候選都檢查（#533）**。提到這張 issue 的已合併 PR 不只一個時，逐一檢查，不取第一個：第一個常常是別張 issue 的 PR，只在說明裡提到這一張（開 follow-up issue 的那張 PR 一定提到它）。只檢查它，等於替別的 branch 回報「乾淨」。有幾個候選、各是哪一個，印成一行；每一則警告與 rc=4 的說明都帶上是哪一個 PR。不依 branch 名稱或 `Refs #N` 挑「自己的」那一個：挑錯就漏檢，全部檢查不會。任何一個候選回 rc=3 都走下面的詢問；被點名的 PR 屬於別張 issue 時，那些 commit 是那張 issue 的事，選 `close anyway` 並在註記寫明。
 
@@ -1270,6 +1304,15 @@ else
       case "$PR_NUMBER" in *[!0-9]*) PR_NUMBER=""; ROUTE_PRS=failed ;; esac
     fi
   fi
+  # #813: no pull request in $GITHUB_REPO → the merged one that declares $GITHUB_REPO#N in origin's repository
+  ROUTE_ORIGIN_PR=""
+  if [[ -z "$PR_NUMBER" && "$ROUTE_PRS" != skip ]]; then
+    ORIGIN_ROWS=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-prs.py" --cwd "$REPO_PATH" --repo "$GITHUB_REPO" --issue "$NUMBER" --state merged 2>/dev/null) \
+      || ORIGIN_ROWS=$(printf 'status\tunread\nsay\tthe pull requests of origin were not looked at (the helper did not run)')
+    printf '%s\n' "$ORIGIN_ROWS" | awk -F'\t' '$(1) == "say" { print "routing outcome: " $(2) }' >&2
+    ROUTE_ORIGIN_PR=$(printf '%s\n' "$ORIGIN_ROWS" | awk -F'\t' '$(1) == "pr" && $(6) == "declared" { print $(2); exit }')
+    case "$(printf '%s\n' "$ORIGIN_ROWS" | head -1)" in *unread|*cut|*not-github) ROUTE_PRS=failed ;; esac
+  fi
   OUTCOME=""
   case "${NUMBER:-}" in
     ''|*[!0-9]*) echo "routing outcome not recorded: the issue reference '${NUMBER:-}' is not a number (non-fatal)" >&2 ;;
@@ -1281,6 +1324,8 @@ else
           OPEN|CLOSED) OUTCOME="abandoned" ;;
           *) echo "routing outcome not recorded: the state of PR #$PR_NUMBER could not be read (non-fatal)" >&2 ;;
         esac
+      elif [[ -n "$ROUTE_ORIGIN_PR" ]]; then
+        OUTCOME="merged"     # read from the list of merged pull requests of origin's repository (#813)
       else
         # The direct-commit path has no pull request to ask. origin answers for its own default branch (#494), and
         # the commit the fetch returned is read, not a tracking ref that may be stale.
@@ -1330,11 +1375,12 @@ outcome 只由下表決定，封閉列舉，不得依性質相似類推（#601�
 | 有 | 狀態是 `MERGED` | `merged` |
 | 有 | 狀態是 `OPEN` 或 `CLOSED` | `abandoned` |
 | 有 | 狀態讀不到（`gh` 失敗、或印出的不是這三個值） | 不寫，印一行原因：讀不到不等於沒合併 |
+| issue 的 repo 沒有；`origin` 是 github.com 上的另一個 repo，那裡有宣告 `<issue 的 repo>#N` 的已合併 PR（#813） | 它在已合併的清單裡 | `merged` |
 | 沒有 | `origin` 的預設 branch 上有 commit 引用這張 issue | `merged`（直接 commit 的路徑：改動已經在預設 branch 上） |
 | 沒有 | `origin` 的預設 branch 上沒有 commit 引用這張 issue | `abandoned`（沒有改動就結案，例如 wontfix） |
 | 沒有 | `origin` 的預設 branch 讀不到（沒有 `origin`、連不上、不在 git repo 裡） | 不寫，印一行原因 |
 | 沒有 | 沒找到 commit，但 `git log` 失敗或這個 clone 是 shallow（歷史不完整） | 不寫，印一行原因：沒搜完整段歷史，不能說沒有 |
-| 查不到 | 已合併 PR 的清單讀不到（或讀滿上限而沒有符合的），預設 branch 上也沒有 commit 引用 | 不寫，印一行原因：不知道有沒有 PR，不能記成 `abandoned` |
+| 查不到 | 已合併 PR 的清單讀不到（或讀滿上限而沒有符合的；`origin` 是另一個 repo 而它的清單讀不到、沒讀完或不在 github.com 也算，#813），預設 branch 上也沒有 commit 引用 | 不寫，印一行原因：不知道有沒有 PR，不能記成 `abandoned` |
 
 「這張 issue 的 PR」是呼叫端給的 `$PR_NUMBER`；沒有給時，取 Step 1.5 的 `$EW_JSON` 裡的宣告 PR；兩者都沒有時（shell 變數不跨 Bash 呼叫，這一段常常是單獨執行的），區塊自己查已合併的 PR：清單讀到上限 1000 筆，內文在 code fence 之外有一行以 `Refs`／`Closes`／`Fixes`／`Resolves` 開頭、並帶精確比對的 `#N` 才算（與 `check-existing-work.sh` 的宣告規則相同）。`$EW_JSON` 那一條取的是宣告這張 issue 的已合併 PR（`check-existing-work.sh` 的證據 E3，有好幾個時取編號最大的，也就是最新的）。只在說明裡提到這張 issue 的 PR 不算。引用的比對用 `references/pr-issue-matching.md` 的精篩（`#N` 前面不是 repo 引用的字元、後面不是數字），另外認 `<這張 issue 的 repo>#N` 的寫法（程式放在獨立 repo 時的寫法）。預設 branch 的名稱由 `origin` 自己回答（`scripts/origin-repo.py default-branch`，#494），讀的是 fetch 回來的那個 commit。
 
@@ -1402,7 +1448,7 @@ echo "→ doc-sync sweep: $(printf '%s\n' "$DOC_FILES" | grep -c .) file(s) enum
 
 ### Step 6.5: Distribution Sync chain (v2.56.0+, #45)
 
-> **Monorepo host 消歧（v2.92+, #68）**：marketplace host（一個 repo 多個 plugin）會有多個候選。下方 detection 的 `$PLUGIN_CANDIDATES` 是全部候選，一行一個，最貼近 cwd 的在前；`$PLUGIN_NAME` 是第一個。0 個候選 → 不是 plugin 的結案；1 個 → 照常；多於 1 個 → 有人在場時用 AskUserQuestion（前三個加 Other），無人在場時取第一個並在 audit 註明。在 marketplace host 裡，候選只剩這張 issue 的 commit 碰到的 plugin（#574，六個條件見下方〈A marketplace host〉）。
+> **Monorepo host 消歧（v2.92+, #68）**：marketplace host（一個 repo 多個 plugin）會有多個候選。下方 detection 的 `$PLUGIN_CANDIDATES` 是全部候選，一行一個，最貼近 cwd 的在前；`$PLUGIN_NAME` 是第一個。0 個候選 → 不是 plugin 的結案；1 個 → 照常；多於 1 個 → 有人在場時用 AskUserQuestion（前三個加 Other），無人在場時取第一個並在 audit 註明。在 marketplace host 裡，候選只剩這張 issue 的改動碰到的 plugin（#574；先讀已合併的 PR，#816；六個條件見下方〈A marketplace host〉）。
 
 **Compliance**: this step implements close-tier distribution-sync checkpoint per IC_R011-style 3-option AskUserQuestion + audit trail pattern (canonical reference: [`references/ic-r011-checkpoint.md`](../../references/ic-r011-checkpoint.md)). Complements `che-claude-config/rules/common-release-flow.md` (release-tier trigger).
 
@@ -1472,9 +1518,10 @@ patch_closing_comment_append() {
 # `git-subdir`; its rows (verdict / candidate / unjudged / detected / note) are listed in
 # references/distribution-detection.md. A scan that did not run leaves no `detected` row, and the
 # audit then says "not determined": a check that did not judge never reads as "not a distribution repo".
-# --issue: in a marketplace host, only the plugins this issue's commits touched are candidates (#574).
+# --issue: in a marketplace host, only the plugins this issue's change touched are candidates (#574).
+# --github-repo: the issue's merged pull request is read first, the local history is the fallback (#816).
 MARKET_SCAN=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/marketplace-members.py" scan \
-  --repo-root "$REPO_ROOT" --cwd "${CWD:-$PWD}" --issue "$NUMBER") || MARKET_SCAN=""
+  --repo-root "$REPO_ROOT" --cwd "${CWD:-$PWD}" --issue "$NUMBER" --github-repo "${GITHUB_REPO:-}") || MARKET_SCAN=""
 market_rows() {
   local key="${1}"
   printf '%s\n' "$MARKET_SCAN" | awk -F'\t' -v k="$key" '$(1) == k { print $(2) }'
@@ -1590,30 +1637,32 @@ When `DISTRIBUTION_TYPE` is `n/a`, the `- **Detected**:` line is `$NA_DETECTED`.
 
 | Text | When |
 |------|------|
-| `not a distribution repo (skipped)` | The scan ran and judged: no `marketplace.json` on the way up to `$HOME`, or every entry of the ones found names another directory or another repository. And no wrapper in `bin/`. |
-| `no plugin touched (skipped)` | A marketplace host, and the commits citing this issue changed no plugin source directory and not `.claude-plugin/marketplace.json` (#574, below). A `- **Commits read**:` bullet gives their number and short hashes. |
+| `not a distribution repo (skipped)` | The scan ran and judged: no `marketplace.json` on the way up to `$HOME`, or every entry of the ones found names an existing directory outside this repository or another repository. And no wrapper in `bin/`. |
+| `no plugin touched (skipped)` | A marketplace host, and this issue's change (its merged pull request, and the local commits citing it) changed no plugin source directory and not `.claude-plugin/marketplace.json` (#574, #816, below). A `- **Commits read**:` bullet names the pull request and the commits read, and says so when only the local history was read. |
 | `not determined: N marketplace entry/entries could not be judged (skipped)` | The scan found at least one entry it did not judge, and no entry that is this repository. A `- **Marketplace entries not judged**:` bullet names each entry with the reason. |
 | `not determined: the marketplace check gave no answer (skipped)` | The scan did not run or printed no `detected` row (no `python3`, an unreadable script, a crash). |
 | `not determined: a marketplace lists this repository but the plugin name could not be read (skipped)` | The scan listed a candidate and its name came back empty. |
 
-"Not judged" is not "not a member". The source forms the scan judges are a closed list, kept in [`references/distribution-detection.md`](../../references/distribution-detection.md): a path string, and the object types `github`, `url` and `git-subdir`. An entry of any other form, an entry whose repository cannot be read, and every object entry when this repository's `origin` cannot be read are not judged. The same bullet is written when a sync is offered (`$MARKET_NOTES` in every audit block of this step), so an entry that was not judged is on record whatever the outcome.
+"Not judged" is not "not a member". The source forms the scan judges are a closed list, kept in [`references/distribution-detection.md`](../../references/distribution-detection.md): a path string (a bare name is read under `metadata.pluginRoot` when the marketplace sets one, #815), and the object types `github`, `url` and `git-subdir`. An entry of any other form, a string that names no existing directory, an entry whose repository cannot be read, and every object entry when this repository's `origin` cannot be read are not judged. The same bullet is written when a sync is offered (`$MARKET_NOTES` in every audit block of this step), so an entry that was not judged is on record whatever the outcome.
 
 The scan reads only the `marketplace.json` files on the way up from the repository root. A marketplace kept somewhere else (the usual place for one that lists a plugin by `github` or `git-subdir`) is not found, and the audit then reads `not a distribution repo`.
 
 ##### A marketplace host: only the plugins this issue touched (#574)
 
-A repository that holds its own `.claude-plugin/marketplace.json` and its plugins used to be `plugin` for every close, also for an issue whose commits changed only a CLI or a test baseline. The scan now narrows the candidates to the plugins whose source directory holds a file that the commits citing `#$NUMBER` changed. When they changed no plugin, the plugin half is empty: with no wrapper in `bin/` the type is `n/a`, no sync is offered, and the audit reads `no plugin touched (skipped)`. The wrapper half is unchanged, so a host with a wrapper is still `mcp` or `cli`.
+A repository that holds its own `.claude-plugin/marketplace.json` and its plugins used to be `plugin` for every close, also for an issue whose commits changed only a CLI or a test baseline. The scan now narrows the candidates to the plugins whose source directory holds a file that this issue's change touched. When it touched no plugin, the plugin half is empty: with no wrapper in `bin/` the type is `n/a`, no sync is offered, and the audit reads `no plugin touched (skipped)`. The wrapper half is unchanged, so a host with a wrapper is still `mcp` or `cli`.
 
 This turns a question into a silent skip, so it happens only on positive evidence. All six conditions hold, or nothing is narrowed and the candidates are the ones without `--issue`. The list is closed; a case that resembles one of these does not narrow:
 
 1. `$NUMBER` is a number.
 2. The `marketplace.json` that lists the candidates is the repository's own, and every candidate is a path entry. A marketplace above the repository and a `github`, `url` or `git-subdir` entry are not a host.
 3. `$REPO_ROOT` is the top of a git working tree.
-4. The commit lookup of Step 1.6 (bounded, #348: `git log -E --grep` with the pattern of `scripts/issue-ref.py`) runs and finds at least one commit. No commit found, or git failing, is not evidence that nothing was touched.
-5. Those commits changed at least one file.
-6. When no candidate was touched: every entry of that `marketplace.json` is accounted for. None was left not judged, and every path entry is a directory in the repository. Otherwise the commits may be about the entry that is not accounted for, and the candidates stay as they were.
+4. The issue's change was found: a merged pull request that declares the issue and whose file list was read whole (#816), or the commit lookup of Step 1.6 (bounded, #348: `git log -E --grep` with the pattern of `scripts/issue-ref.py`) finds at least one commit. Nothing found, or git failing, is not evidence that nothing was touched.
+5. What was found changed at least one file.
+6. When no candidate was touched: every entry of that `marketplace.json` is accounted for. None was left not judged, and every path entry is a directory in the repository. Otherwise the change may be about the entry that is not accounted for, and the candidates stay as they were.
 
-Every changed path of every commit is read: a moved file counts at its old and its new path, and a merge commit counts with what it changed against its first parent. When the commits changed `.claude-plugin/marketplace.json` itself, every candidate is kept: the file does not say which plugin the change is about. When some plugins were touched and some were not, a `- **Plugins touched by the commits citing #N**:` bullet lists them, and the candidate rules above (one, or several) apply to that list. The lookup is the bounded one of Step 1.6 (#348): a commit that only mentions the number counts, and `#31` does not find `#310`. The one way to a wrong skip: `HEAD` does not hold all of the issue's own commits (a local branch that was not updated after the merge). The `- **Commits read**:` bullet names the commits used, so that case is visible in the audit.
+**The merged pull request is read first (#816).** The local history can lack the issue's commits (a squash merge on GitHub, a default branch that was not updated); an older commit that only mentions the number then stood for the issue. The scan looks up the merged pull requests that declare `#$NUMBER` and reads their files from GitHub; the files of the local commits citing the number are added (more files can only add a touched plugin). The outcomes, the place the pull requests are looked for, and the bounded match of the number are a closed table in [`references/distribution-detection.md`](../../references/distribution-detection.md); the `- **Commits read**:` and `- **Plugins touched by …**:` bullets say which source was read. When a declaring pull request exists and its files could not be read whole, nothing is narrowed and the bullet says so.
+
+Every changed path is read: a moved file counts at its old and its new path, and a merge commit counts with what it changed against its first parent. When the change touched `.claude-plugin/marketplace.json` itself, every candidate is kept: the file does not say which plugin the change is about. When some plugins were touched and some were not, a `- **Plugins touched by …**:` bullet lists them, and the candidate rules above (one, or several) apply to that list. The local lookup is the bounded one of Step 1.6 (#348): a commit that only mentions the number counts, and `#31` does not find `#310`. A wrong skip needs both: no declaring pull request was read, and `HEAD` does not hold all of the issue's own commits (a local branch that was not updated after the merge). The `- **Commits read**:` bullet names what was used, so that case is visible in the audit.
 
 If detection returned a real type AND env var didn't suppress → first run the remote-CI gate below, then enter the AskUserQuestion deliberation moment described below.
 
@@ -1730,7 +1779,7 @@ patch_closing_comment_append "$AUDIT_BLOCK"
 |----------|----------|
 | `REPO_ROOT` cannot be resolved (rare — `pwd` fallback covers non-git case;this branch fires only when both `git rev-parse` AND `pwd` fail or return non-existent dir) | Silent skip + 1-line audit `(REPO_ROOT not resolvable)`;close still completes |
 | Non-distribution repo (detection returns `n/a`, the scan judged every entry) | Silent skip + audit `not a distribution repo (skipped)` |
-| Marketplace host, the commits citing the issue touched no plugin, no wrapper in `bin/` (#574) | Silent skip + audit `no plugin touched (skipped)`, with the commits read |
+| Marketplace host, the issue's change touched no plugin, no wrapper in `bin/` (#574, #816) | Silent skip + audit `no plugin touched (skipped)`, with the pull request and commits read |
 | Detection returns `n/a` and the marketplace scan did not judge (an entry of a form outside the closed list, an unreadable repository or origin, a scan that did not run) | Silent skip + audit `not determined: …`, with the entries named (#549). Never `not a distribution repo` |
 | `IDD_DISTRIBUTION_SYNC_PROMPT=false` | Silent skip + 1-line audit citing env var |
 | Detection hit + user picks `chain` | Skill invoked + outcome appended to audit trail |
@@ -1782,6 +1831,20 @@ else
   #     不要當成「已清理」回報。
 fi
 ```
+
+這張 issue 的獨立 clone（`.claude/worktrees/clone-<N>/`，#836）接著清，同樣 best-effort：
+
+```bash
+NUMBER='<N>'; CWD='<CWD>'   # this close's issue and the folder it runs in (#414)
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" dir="$CWD" || exit 1
+CLONE_HELPER="${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py"
+if [ -f "$CLONE_HELPER" ]; then
+  python3 "$CLONE_HELPER" cleanup "$NUMBER" --repo-root "$CWD" \
+    || echo "→ clone GC: exit $? — clone-$NUMBER 沒有刪（原因在上面）。close 已完成。" >&2
+fi
+```
+
+helper 只在 clone 裡的東西都在 origin 上、而且沒有人在裡面工作時才刪（這次 close 自己跑在那個 clone 裡也算有人），條件見 [`worktree-isolation.md`](../../references/worktree-isolation.md) § 清掉 clone。回報照它印的那一行（`removed`／`kept`／`absent`）講；`kept` 不是失敗，也不說成「已清理」。
 
 | 結果 | exit code | 行為 |
 |------|-----------|------|

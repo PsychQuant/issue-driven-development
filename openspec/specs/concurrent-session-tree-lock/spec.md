@@ -104,20 +104,20 @@ tests:
 
 In the clone the helper SHALL set `user.name` and `user.email` to the main folder's values when it has them, SHALL add `.claude/.idd/state/`, `.claude/worktrees/`, `.claude/.idd/tree-lock*` and `.claude/.idd/local.json` to the clone's own exclude file, and SHALL write a mark in the clone's git directory that holds the issue number and the main folder. It SHALL make sure the main folder ignores `.claude/worktrees/` through the shared exclude writer, never through a tracked `.gitignore`.
 
-A second call for the same issue SHALL reuse the directory when it carries the mark of that issue and its origin is the main folder's origin, and SHALL change nothing in it other than checking out a submodule that has no content (requirement "The standalone clone holds its submodules") and adding the configuration below when the clone has none. A local path in the main folder's `origin` SHALL be read from the top of the main folder, as git reads it, and compared as the folder it names: a relative path and the absolute path git writes into the clone are the same origin.
+A second call for the same issue SHALL reuse the directory when it carries the mark of that issue and its origin is the main folder's origin, and SHALL change nothing in it other than checking out a submodule that has no content (requirement "The standalone clone holds its submodules") and adding the configuration below when the clone has none. A configuration file the clone already has is kept as it is, also one that an earlier version of the helper wrote with the `ci` field alone. A local path in the main folder's `origin` SHALL be read from the top of the main folder, as git reads it, and compared as the folder it names: a relative path and the absolute path git writes into the clone are the same origin.
 
 No message SHALL show the user name or the password that an origin URL holds, in the helper's own text or in what it passes on from git.
 
-The helper SHALL copy the `ci` field of the main folder's `.claude/.idd/local.json` into `.claude/.idd/local.json` of the clone, as a file that holds that field and nothing else, only when every one of these holds. The list is closed; in every other case nothing is written and the CI gate in the clone answers as it does in any fresh clone.
+The helper SHALL copy the main folder's `.claude/.idd/local.json` into `.claude/.idd/local.json` of the clone, the whole file byte for byte, so that a run in the clone reads the settings a run in the main folder reads: `ci`, `project_tests`, `pr_policy`, `verify_stop`, `merged_branch` and every other field. It SHALL do so only when every one of these holds. The list is closed; in every other case nothing is written, and a reader in the clone finds what it finds in any fresh clone.
 
 1. `.claude`, `.claude/.idd` and `.claude/.idd/local.json` of the main folder are not symbolic links, belong to the user who runs the helper, and are not writable by group or others.
-2. `local.json` is a regular file that git does not track, and neither folder holds a `.git` entry or is a submodule.
-3. The file reads as a JSON object whose `ci` is an object.
+2. `local.json` is a regular file that git does not track, and neither folder holds a `.git` entry or is a submodule. Conditions 1 and 2 are the answer of `scripts/lib/configsource.py`, the check the CI gate asks for `ci.command`.
+3. The file is at most 1 MiB and reads as a JSON object whose `ci`, when it has one, is an object.
 4. In the clone, `.claude` and `.claude/.idd` are plain folders or absent, and `local.json` is neither tracked nor already there.
 
-The copy SHALL be written so that the gate accepts it: not writable by group or others, in folders that are not writable by group or others, and ignored by git in the clone. The helper SHALL print one line on stderr that begins `ci:` and says which case applied: `ci: copied`, `ci: none` (no file, or a file without a `ci` field), `ci: not copied` with the reason, or `ci: kept` (a reused clone that already has the file).
+The copy SHALL be written so that the gate accepts it: not writable by group or others, in folders that are not writable by group or others, and ignored by git in the clone. The helper SHALL print one line on stderr that begins `config:` and says which case applied: `config: copied`, followed by the names of the top-level fields the file sets and never by a value; `config: none` (the main folder has no such file); `config: not copied` with the reason; or `config: kept` (a reused clone that already has the file).
 
-Exit codes (closed list): `0` done; `2` usage (an issue number that is not a positive integer without a leading zero, a missing option, an unknown subcommand); `3` git could not do it (`<dir>` is not in a working tree, no `origin`, the clone or its submodules failed); `4` the place is taken by something the helper did not make for this issue and origin, or `.claude` or `.claude/worktrees` is a symbolic link. On `3` and `4` nothing is left at the place that was not there before, and stdout is empty.
+Exit codes of `create` (closed list): `0` done; `2` usage (an issue number that is not a positive integer without a leading zero, a missing option, an unknown subcommand); `3` git could not do it (`<dir>` is not in a working tree, no `origin`, the clone or its submodules failed); `4` the place is taken by something the helper did not make for this issue and origin, or `.claude` or `.claude/worktrees` is a symbolic link. On `3` and `4` nothing is left at the place that was not there before, and stdout is empty. `list` and `cleanup` are separate subcommands with requirements of their own: `cleanup` exits `0` when it removed the clone or none was there, `2` on a usage error, `3` when git cannot read the repository or the folder could not be removed entirely, `4` as `create` does, and `5` when the clone is kept; `list` exits `0`, `2` or `3`. `create` SHALL NOT remove a clone, and nothing but `cleanup` SHALL.
 
 `scripts/idd-clone.py in-clone --cwd <dir>` SHALL exit `0` and print the main folder when the git directory of the repository that holds `<dir>` carries the mark, and SHALL exit `1` in every other case, including a directory outside any repository.
 
@@ -129,18 +129,19 @@ Exit codes (closed list): `0` done; `2` usage (an issue number that is not a pos
 - **AND** that directory has a `.git` directory of its own, is on `main` at origin's commit, and `git worktree list` in the main folder shows one entry
 - **AND** `git status` in the main folder shows nothing new
 
-##### Example: what happens to the ci field
+##### Example: what happens to the configuration
 
 | `.claude/.idd/local.json` of the main folder | stderr line | `local.json` in the clone |
 | --- | --- | --- |
-| untracked, mode 600, `{"ci":{"mode":"local","command":"make test"},"pr_policy":"always"}` | `ci: copied …` | `{"ci":{"command":"make test","mode":"local"}}` |
-| absent | `ci: none …` | absent |
-| untracked, `{"github_repo":"owner/repo"}` | `ci: none …` | absent |
-| tracked by git | `ci: not copied … it is tracked by git` | only the tracked file of the clone itself |
-| mode 664 | `ci: not copied … writable by group or others` | absent |
-| a symbolic link, or `.claude/.idd` is one | `ci: not copied … is a symbolic link` | absent |
-| not JSON | `ci: not copied … cannot be read as a JSON object` | absent |
-| `{"ci":"make test"}` | `ci: not copied … ci is not an object` | absent |
+| untracked, mode 600, sets `ci`, `github_repo`, `pr_policy` and `project_tests.test_command` | `config: copied …` naming those four fields | the same bytes; `project-test.py plan` in the clone prints that `test_command` |
+| absent | `config: none …` | absent |
+| untracked, sets `github_repo` and `project_tests.test_command`, no `ci` | `config: copied …` | the same bytes; the gate in the clone answers not-configured |
+| any, and the clone of an earlier call has a `local.json` | `config: kept …` | the clone's file, unchanged |
+| tracked by git | `config: not copied … tracked by git` | only the tracked file of the clone itself |
+| mode 664 | `config: not copied … writable by group or others` | absent |
+| a symbolic link, or `.claude/.idd` is one | `config: not copied … is a symbolic link` | absent |
+| not JSON, or a JSON list | `config: not copied … cannot be read as a JSON object` | absent |
+| `{"ci":"make test"}` | `config: not copied … ci is not an object` | absent |
 
 ##### Example: what stops create
 
@@ -166,20 +167,16 @@ Exit codes (closed list): `0` done; `2` usage (an issue number that is not a pos
 
 
 <!-- @trace
-source: idd-842-standing-requirements
-updated: 2026-12-20
+source: idd-843-clone-carries-whole-config
+updated: 2026-12-21
 code:
-  - plugins/issue-driven-dev/scripts/lib/unattended-state.sh
-  - plugins/issue-driven-dev/scripts/catch-up.sh
-  - plugins/issue-driven-dev/references/unattended-contract.md
-  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
+  - plugins/issue-driven-dev/scripts/idd-clone.py
+  - plugins/issue-driven-dev/CHANGELOG.md
   - plugins/issue-driven-dev/references/working-tree-writers.md
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/references/worktree-isolation.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
-  - plugins/issue-driven-dev/scripts/tests/claim-tree/test.sh
-  - plugins/issue-driven-dev/scripts/tests/unattended-state/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-clone/test.sh
 -->
 
 ---
@@ -393,6 +390,152 @@ code:
   - plugins/issue-driven-dev/CHANGELOG.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/idd-clone/test.sh
+-->
+
+---
+### Requirement: The clone of an issue is removed only when nothing in it would be lost
+
+`scripts/idd-clone.py cleanup <N> --repo-root <dir>` SHALL remove `<main folder>/.claude/worktrees/clone-<N>` only when every one of the following holds. The list is closed: a case that is not on it, and a value that cannot be read, SHALL keep the folder, and no case SHALL be added by likeness. The command SHALL have no option that removes a folder which fails one of them.
+
+1. The place is reached through no symbolic link, is a folder with a git directory of its own, and that git directory holds the mark `create` wrote for issue `<N>` and for this main folder, with the origin of the main folder. Otherwise the command SHALL exit 4, print nothing on stdout and remove nothing.
+2. Neither `<dir>` nor the directory the command runs in is inside the clone, and the command takes the tree lock of the clone (`scripts/idd-tree-lock.sh acquire`, with its own process as the holder) and holds it until it has removed the folder or decided to keep it, so that a session that starts in the clone meanwhile is refused. A lock of a live session, or a lock that cannot be taken, SHALL keep the folder; a lock whose holder is gone is reclaimed by the acquire.
+3. HEAD names a branch; no merge, rebase, cherry-pick, revert or bisect is under way; `git stash list` is empty; the clone has no linked worktree of its own and no submodule that was checked out.
+4. `git status`, asked for every untracked file, shows no change and no untracked file. A file git ignores SHALL NOT count, except under `.claude/`: there `.claude/worktrees` SHALL be empty, and `.claude/.idd` SHALL hold nothing but what this closed list names, because everything else IDD keeps there (the correction archive of `/idd-edit --correct`, attachments, run state, logs) exists only in that folder: `local.json` with the same bytes as the main folder's own; the tree lock files (`tree-lock*`); `verify-engine/`, the copy of the workflow engine that `verify-round.py engine-copy` makes again; and, in `state/`, CI gate results named `idd-ci-gate-<full commit id>.json`. A symbolic link at `.claude`, `.claude/.idd` or `.claude/worktrees` SHALL keep the folder.
+5. A fetch of origin's branches and tags into a namespace of this run (`refs/idd-clone-cleanup/<run>/`), with pruning, tag following and the remote-tracking refspec switched off, and `git ls-remote origin` both succeed, and every ref of the clone other than origin's remote-tracking refs is on origin: a ref of origin that is on this machine reaches its commit, or origin has a ref that names exactly that commit. The fetch SHALL NOT prune, move or overwrite a ref the clone had (`fetch.prune` and `fetch.pruneTags` of the clone do not apply), and the namespace SHALL be removed before step 6.
+6. Read again after step 5, HEAD, every ref and the stash, the index, `git status` and what is under `.claude/.idd` and `.claude/worktrees` are what they were before step 3 (the lock files and the namespace of step 5 left out). Any difference SHALL keep the folder, with the reason that it changed while it was checked.
+
+`<dir>` MAY be the main folder, a linked worktree of it, or a clone `create` made; from a clone the main folder SHALL be the one its mark names. When no folder is at the place the command SHALL print `absent <path>` and exit 0. When the clone is removed it SHALL print `removed <path>` and exit 0, and SHALL leave nothing else in `.claude/worktrees`. When the clone is kept it SHALL print `kept <path>`, exit 5, and print each reason on stderr.
+
+#### Scenario: a clone whose commits are on origin
+
+- **GIVEN** the clone of issue 7, clean, on a branch whose commits were pushed
+- **WHEN** `idd-clone.py cleanup 7` runs from the main folder
+- **THEN** the folder is gone, stdout is `removed` and its path, and the exit code is 0
+
+#### Scenario: a clone with work that is nowhere else
+
+- **GIVEN** the clone of issue 7 with a commit that was not pushed
+- **WHEN** `idd-clone.py cleanup 7` runs from the main folder
+- **THEN** the folder is still there, stdout is `kept` and its path, the exit code is 5, and stderr names the branch and the number of commits
+
+##### Example: when cleanup removes the clone
+
+| In the clone of #7 | Exit | stdout | Folder afterwards |
+| --- | --- | --- | --- |
+| nothing of its own | 0 | `removed …` | gone |
+| only files git ignores (the copied `local.json`, build output) | 0 | `removed …` | gone |
+| a branch whose commits are on a branch of origin | 0 | `removed …` | gone |
+| a branch deleted on origin whose tip `refs/pull/3/head` of origin names | 0 | `removed …` | gone |
+| a branch deleted on origin that no ref of origin names | 5 | `kept …` | there |
+| an untracked file; a changed tracked file; a staged change | 5 | `kept …` | there |
+| a commit on the default branch that was not pushed; another local branch with commits of its own; a pushed branch with one more commit | 5 | `kept …` | there |
+| a tag on a commit origin does not have | 5 | `kept …` | there |
+| a stash | 5 | `kept …` | there |
+| a detached HEAD | 5 | `kept …` | there |
+| a linked worktree of its own; a merge under way; a checked-out submodule | 5 | `kept …` | there |
+| origin cannot be fetched | 5 | `kept …` | there |
+| the tree lock of a live session | 5 | `kept …` | there |
+| the tree lock of a session that is gone | 0 | `removed …` | gone |
+| a session that asks for the tree lock while cleanup runs | 0 (that session's acquire exits 3) | `removed …` | gone |
+| an untracked file, or a new branch, written while origin is asked | 5 | `kept …` | there |
+| a tag on a commit origin does not have, with `fetch.prune` and `fetch.pruneTags` set; no ref of the clone changes | 5 | `kept …` | there |
+| an ignored correction archive, attachments, or another file under `.claude/.idd/state/`; a `local.json` that differs from the main folder's | 5 | `kept …` | there |
+| under `.claude/.idd` only a CI gate result and `verify-engine/` | 0 | `removed …` | gone |
+| `--repo-root` is the clone; or the command runs in a folder of the clone | 5 | `kept …` | there |
+| no mark; a mark for another issue or another main folder; another origin | 4 | empty | there |
+| the place is a symbolic link; `.claude/worktrees` is one; a plain folder is at the place | 4 | empty | untouched |
+| no folder at the place (`cleanup 99`) | 0 | `absent …` | — |
+
+
+<!-- @trace
+source: idd-836-fix2
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/scripts/lib/workdirs.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/references/distribution-detection.md
+  - plugins/issue-driven-dev/scripts/lib/issueprs.py
+  - plugins/issue-driven-dev/references/worktree-isolation.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
+  - plugins/issue-driven-dev/scripts/ic-stale.py
+  - plugins/issue-driven-dev/scripts/idd-clone.py
+  - plugins/issue-driven-dev/scripts/marketplace-members.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-clone-cleanup/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-workdirs/test.sh
+  - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
+  - plugins/issue-driven-dev/scripts/tests/ci-gate-stopped/test.sh
+  - plugins/issue-driven-dev/scripts/tests/issue-prs/test.sh
+  - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
+  - plugins/issue-driven-dev/scripts/tests/ic-stale/test.sh
+-->
+
+---
+### Requirement: The clones of a repository can be listed
+
+`scripts/idd-clone.py list --repo-root <dir>` SHALL print one tab-separated line for each clone `create` made under the main folder, ordered by folder name: `#<N>`, the directory, the branch, `changes=<entries of git status that are not untracked files>+<untracked files git does not ignore>`, `unpushed=<commits reachable from HEAD or a local branch that no remote-tracking ref reaches>`, and notes. It SHALL only read: it SHALL NOT fetch, and SHALL change no ref of a clone. A folder under `.claude/worktrees` that `create` did not make (a linked worktree, a folder without the mark) SHALL NOT be listed. With no clone it SHALL print nothing and exit 0.
+
+#### Scenario: two clones
+
+- **GIVEN** the clones of issues 5 and 12 under one main folder
+- **WHEN** `idd-clone.py list` runs from the main folder or from inside one of the clones
+- **THEN** it prints one line for each
+
+##### Example: what list says about each clone
+
+| Clone | `changes=` | `unpushed=` |
+| --- | --- | --- |
+| #5: one changed tracked file and one untracked file, no commit of its own | `1+1` | `0` |
+| #12: a clean tree, on `idd/12-x`, one commit that was not pushed | `0+0` | `1` |
+| a folder `clone-77` without a git directory, and a linked worktree `idd-3` | not listed | not listed |
+
+
+<!-- @trace
+source: idd-836-clone-list-cleanup
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/scripts/idd-workdirs.py
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/workdirs.py
+  - plugins/issue-driven-dev/references/worktree-isolation.md
+  - plugins/issue-driven-dev/scripts/idd-clone.py
+  - plugins/issue-driven-dev/references/working-tree-writers.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-clone-cleanup/test.sh
+-->
+
+---
+### Requirement: idd-close removes the clone of the issue when it can
+
+After `idd-close` closed issue `#N` and ran the worktree cleanup, its Step 6.7 SHALL call `idd-clone.py cleanup <N>` with the directory of the run. The call SHALL be best-effort: the step SHALL end with exit 0 whether the clone was removed, kept or absent, and when the helper is missing; a clone that is kept SHALL be reported with the helper's reasons and SHALL NOT be reported as removed.
+
+#### Scenario: the clone holds an untracked file at the close
+
+- **GIVEN** issue 7 has a clone with an untracked file
+- **WHEN** the clone block of Step 6.7 runs from the main folder
+- **THEN** the block ends with exit 0, the clone is still there, and the output names the untracked file as the reason
+
+##### Example: the clone at the close
+
+| Clone of #7 | Helper | Block exit | Clone afterwards |
+| --- | --- | --- | --- |
+| clean, everything on origin | present | 0 | gone |
+| holds an untracked file | present | 0 | there, the reason is shown |
+| clean | missing | 0 | there |
+
+<!-- @trace
+source: idd-836-clone-list-cleanup
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/scripts/idd-workdirs.py
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/workdirs.py
+  - plugins/issue-driven-dev/references/worktree-isolation.md
+  - plugins/issue-driven-dev/scripts/idd-clone.py
+  - plugins/issue-driven-dev/references/working-tree-writers.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-clone-cleanup/test.sh
 -->
 
 ---

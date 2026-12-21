@@ -39,9 +39,9 @@ git -C "$REPO" commit --allow-empty -qm fixture || exit 1
 | Input | Treatment |
 | --- | --- |
 | Every inherited `GIT_*` variable: repository location, index, objects, config parameters and pairs, identity, namespace, trace output, future names | Cleared by name before any Git call. Malformed inherited config can make even `git rev-parse --local-env-vars` fail. |
-| Global and system config | One private global file that holds only an identity; no system config. The original files are not read or written. rest-queue empties the private file, because `rest-queue.py` copies an identity it finds. |
+| Global and system config | One private global file that holds an identity and turns background maintenance and auto gc off; no system config. The original files are not read or written. rest-queue empties the private file, because `rest-queue.py` copies an identity it finds. |
 | Default ignore and attributes files | `XDG_CONFIG_HOME` is a private empty directory; system attributes are off. |
-| Templates | A private one: an empty `hooks/` and an empty `info/exclude`. |
+| Templates | A private one: an empty `hooks/`, an empty `info/exclude`, and a `config` with `maintenance.auto=false` and `gc.auto=0` that every repository made by `git init` or `git clone` starts with (#838). A commit otherwise can start `git maintenance run --auto` in the background, and its lock file under `.git/objects` can vanish while a suite copies the repository with `cp -R`. The template keeps that setting when a suite empties or replaces the global file. |
 | `TMPDIR` inside the caller's worktree | A discovery ceiling at the root. A root that contains `:` is refused, because Git cannot name it as one ceiling. |
 | Allocation or init failure | The suite ends before later operations; nothing falls back to the current directory. |
 | Parent shell | Not changed. Run suites with `bash`; do not source them. |

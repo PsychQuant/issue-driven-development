@@ -13,7 +13,7 @@ This document defines the **algorithmic contract** the chain shell honors. Imple
 | 0 | Pre-flight (5 gates: git repo / gh auth / issue OPEN / **diagnosis-readiness** / clean tree) + cluster branch setup + manifest init | May PATCH issue body (audit trail) when diagnosis bypassed; creates `idd/chain-<root>-<slug>` branch; writes `.claude/.idd/state/chain-spawned-issues.json` schema_version=1 |
 | 1 | Initialize chain state (queue, depth_map, processed set) | In-memory only |
 | 2 | Main chain loop — pop, invoke `/idd-all #N --in-chain`, read manifest delta, enqueue eligible spawns | Commits on cluster branch (via sub-`/idd-all`); manifest grows append-only |
-| 3 | Open cluster PR with collapsed per-issue sections | `git push` cluster branch; `gh pr create` |
+| 3 | Open cluster PR with collapsed per-issue sections | `git push` cluster branch; `gh-egress.sh pr-create` |
 | 4 | Final report; STOP at verified | Print summary; no auto-close, no auto-merge |
 
 A chain run is fully determined by `(root_issue, working_tree_state, manifest_writes_during_run, user_choice_at_diagnosis_gate)`. No external state.

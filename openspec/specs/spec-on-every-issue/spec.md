@@ -900,7 +900,7 @@ tests:
 ---
 ### Requirement: idd-implement posts no plan of its own when an approved plan exists
 
-Before it posts a plan or proposes, `idd-implement` SHALL run `scripts/spec-change.py plan` on the issue's comments. The answer SHALL carry `approved_plan`, which is true only when the newest Implementation Plan by an `OWNER`, `MEMBER` or `COLLABORATOR` has a heading line that is exactly `## Implementation Plan (Plan tier)` and its `**Spec plan**:` line has the form `change`, `no-behaviour-change`, `third-party-clone` or `declined`. When it is true, `idd-implement` SHALL NOT post an Implementation Plan of its own and SHALL follow that plan line: propose the named change in the light form, or propose nothing for the other three.
+Before it posts a plan or proposes, `idd-implement` SHALL run `scripts/spec-change.py plan` on the issue's comments. The answer SHALL carry `approved_plan`, which is true only when the newest Implementation Plan that counts has a heading line that is exactly `## Implementation Plan (Plan tier)` and its `**Spec plan**:` line has the form `change`, `no-behaviour-change`, `third-party-clone` or `declined`. A plan counts when it is by an `OWNER`, `MEMBER` or `COLLABORATOR`; `idd-implement` calls the command with `--authors writers-or-operator`, so for it a plan by the account running the run counts too (requirement "A plan and an Implementation Complete by the account running the pipeline count when the reader asks"). When it is true, `idd-implement` SHALL NOT post an Implementation Plan of its own and SHALL follow that plan line: propose the named change in the light form, or propose nothing for the other three.
 
 A caller that hands a change name over (`--spec-change <name>` in the args of `idd-implement`) SHALL have it checked by the same command: with `--spec-change <name>`, when the plan line does not say `change <name>`, the answer SHALL be the form `mismatch` with exit code 1, and `idd-implement` SHALL stop without posting or proposing.
 
@@ -920,6 +920,7 @@ A caller that hands a change name over (`--spec-change <name>` in the args of `i
 | `## Implementation Plan` | `change idd-7-x` | not given | false | `change` | 0 |
 | `## Implementation Plan (Plan tier) draft` | `change idd-7-x` | not given | false | `change` | 0 |
 | `## Implementation Plan (Plan tier)`, by an account without write access | `change idd-7-x` | not given | false | `none` | 0 |
+| `## Implementation Plan (Plan tier)`, by the account running the command, which cannot write, with `--authors writers-or-operator` | `change idd-7-x` | not given | true | `change` | 0 |
 | `## Implementation Plan (Plan tier)` | `bogus` | not given | false | `invalid` | 1 |
 | no plan | — | not given | false | `none` | 0 |
 | `## Implementation Plan (Plan tier)` | `change idd-7-x` | `idd-7-x` | true | `change` | 0 |
@@ -928,19 +929,10 @@ A caller that hands a change name over (`--spec-change <name>` in the args of `i
 
 
 <!-- @trace
-source: idd-626-owner-declines-specs
-updated: 2026-12-20
-code:
-  - plugins/issue-driven-dev/references/config-protocol.md
-  - plugins/issue-driven-dev/references/spec-wrapper.md
-  - plugins/issue-driven-dev/scripts/spec-change.py
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-plan/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+source: idd-840-fix1
+updated: 2026-12-21
 tests:
-  - plugins/issue-driven-dev/scripts/tests/spec-stage/test.sh
+  - plugins/issue-driven-dev/scripts/tests/comment-author-rule/test.sh
 -->
 
 ---
@@ -1619,6 +1611,71 @@ The contract SHALL say that work which can only be done after the pull request i
 | contract step 3 | not in `tasks.md` |
 | contract step 6 | `### After the merge`, without checkboxes |
 | the plan template of `idd-plan` | `### After the merge` |
+
+---
+### Requirement: A plan and an Implementation Complete by the account running the pipeline count when the reader asks
+
+`scripts/spec-change.py plan` and `scripts/spec-change.py ic` SHALL accept `--authors`, whose value is `writers` or `writers-or-operator`; any other value SHALL be a usage error (exit 64). Without the flag, and with `writers`, both commands SHALL choose among the comments whose `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR`, as before. With `writers-or-operator` a comment SHALL count in exactly two cases, and no other property of a comment SHALL make it count: (1) its `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR`; (2) its author's login equals, letter case aside, the login of the account running the command. This is the rule the latest Diagnosis is chosen by, and both SHALL take it from one definition, `scripts/lib/commentauthor.py`.
+
+The login SHALL come from `gh api user`. The command SHALL ask `gh` at most once per run, and only when a comment that is a candidate (an Implementation Plan for `plan`, an Implementation Complete for `ic`) is by an author of another association. When the lookup fails or returns nothing, such comments SHALL stay out and the exit code SHALL be what it is without them.
+
+The readers SHALL be divided as follows (a closed list; a reader that is not named reads writers only, and none is added by likeness):
+
+| Reader | `--authors` |
+| --- | --- |
+| the plan lookup of `idd-implement` Step 2 and of `references/spec-wrapper.md` step 3 | `writers-or-operator` |
+| `idd-verify` reading the Implementation Complete for its spec block | `writers-or-operator` |
+| `idd-close` Step 1.57, the spec gate of a close | not given (writers) |
+| `scripts/meeting-deliverable.py`, the meeting gate of a close | no such flag (writers) |
+
+The two gates of a close read writers only because closing needs write access: the account that closes is a writer, so the second case would add nothing there.
+
+When `idd-implement` Step 2 decides whether a `## Spec tasks` comment is already there, a comment by the account running the run SHALL count as one by an account with write access does.
+
+#### Scenario: the operator cannot write to the repository
+
+- **GIVEN** an issue whose only Implementation Plan and only Implementation Complete are by `me`, with `author_association` `NONE`, and `gh api user` answers `me`
+- **WHEN** `spec-change.py plan --authors writers-or-operator` and `spec-change.py ic --authors writers-or-operator` read the comments
+- **THEN** `plan` answers the form of that plan and `ic` prints that comment
+
+#### Scenario: the close gate is unchanged
+
+- **GIVEN** the same issue
+- **WHEN** `spec-change.py ic` reads the comments without `--authors`
+- **THEN** it prints nothing and exits 0
+
+##### Example: whose plan and Implementation Complete count
+
+| candidates, oldest first | `--authors` | `gh api user` | chosen | `gh` asked |
+| --- | --- | --- | --- | --- |
+| one by `me` (`NONE`) | not given | `me` | none | 0 times |
+| one by `me` (`NONE`) | `writers` | `me` | none | 0 times |
+| one by `me` (`NONE`) | `writers-or-operator` | `me` | that one | once |
+| one by `Me` (`CONTRIBUTOR`) | `writers-or-operator` | `me` | that one | once |
+| one by `stranger` (`NONE`) | `writers-or-operator` | `me` | none | once |
+| one by `me` (`NONE`) | `writers-or-operator` | the lookup fails | none | once |
+| one by `me` (`NONE`) | `writers-or-operator` | empty | none | once |
+| one by an `OWNER`, then one by `me` (`NONE`) | `writers-or-operator` | `me` | the second | once |
+| one by an `OWNER`, then one by `stranger` (`NONE`) | `writers-or-operator` | `me` | the first | once |
+| one by an `OWNER`, then one by a `MEMBER` | `writers-or-operator` | `me` | the second | 0 times |
+| three by accounts that cannot write | `writers-or-operator` | `me` | none | once |
+| one by an `OWNER` | `everyone` | — | usage error, exit 64 | 0 times |
+
+<!-- @trace
+source: idd-840-comment-author-rule
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/scripts/spec-change.py
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+  - plugins/issue-driven-dev/references/spec-wrapper.md
+  - plugins/issue-driven-dev/scripts/meeting-deliverable.py
+  - plugins/issue-driven-dev/scripts/latest-diagnosis.py
+  - plugins/issue-driven-dev/scripts/lib/diagnosis.py
+  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/commentauthor.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/comment-author-rule/test.sh
+-->
 
 ---
 ### Requirement: The plan reader names the heading it chose

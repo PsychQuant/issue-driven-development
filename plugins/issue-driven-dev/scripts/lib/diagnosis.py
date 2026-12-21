@@ -18,15 +18,14 @@ backtick on the line) or tildes; a line that holds only the same character, at l
 one that is never closed runs to the end. A fence that opens on the line of a list marker (`- ```markdown`) belongs to
 the list item: it also ends at the first line that is not indented to the item's text.
 
-The author. A Diagnosis counts when its author can write to the repository (author_association OWNER, MEMBER or
-COLLABORATOR: on a public repository anyone can comment), or is the account running the pipeline (#444): on a
-repository that account cannot write to, its own Diagnosis has the association NONE. Nobody else can post under
-that login. These are the only two ways; nothing else about a comment makes it trusted.
+The author. A Diagnosis counts when its author can write to the repository, or is the account running the pipeline
+(#444). The rule is lib/commentauthor.py, shared with the other readers that pick a comment (#840).
 """
 
 import re
 
-TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
+from commentauthor import TRUSTED, Rule, association, login  # noqa: F401 (the names readers of this module use)
+
 NOTE = r"[(（](?:[^()（）\r\n]|[(（][^()（）\r\n]*[)）])*[)）]"
 HEADING_RE = re.compile(r"(?m)^[ ]{0,3}## Diagnosis[ \t]*(?:" + NOTE + r"[ \t]*)?\r?$")
 
@@ -50,42 +49,17 @@ def is_diagnosis(body):
     return False
 
 
-def association(comment):
-    """The author's association, under the REST name, the porcelain name, or ghread's."""
-    for key in ("author_association", "authorAssociation", "assoc"):
-        if isinstance(comment.get(key), str):
-            return comment[key]
-    return ""
-
-
-def login(comment):
-    """The author's login: `login`, or the REST `user.login`, or the porcelain `author.login`."""
-    if isinstance(comment.get("login"), str):
-        return comment["login"]
-    for key in ("user", "author"):
-        who = comment.get(key)
-        if isinstance(who, dict) and isinstance(who.get("login"), str):
-            return who["login"]
-    return ""
-
-
 def latest(comments, operator=None):
     """(body of the newest trusted Diagnosis or "", how many Diagnosis comments were left out as untrusted).
 
     `operator` is the login of the account running the pipeline, or a function that returns it (called at most
     once, and only when some Diagnosis comment is by an author who cannot write), or None."""
-    found, ignored, me = "", 0, None
+    found, ignored, rule = "", 0, Rule(operator)
     for c in comments:
         body = c.get("body") or ""
         if not is_diagnosis(body):
             continue
-        if association(c) in TRUSTED:
-            found = body
-            continue
-        if me is None:
-            me = (operator() if callable(operator) else operator) or ""
-        who = login(c)
-        if me and who and who.lower() == me.lower():
+        if rule.counts(c):
             found = body
         else:
             ignored += 1

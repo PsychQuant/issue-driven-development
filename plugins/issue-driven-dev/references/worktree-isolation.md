@@ -4,6 +4,8 @@
 > **Purpose**: 讓 N 個 Claude Code window 對同一個 repo 各自跑一條完整 IDD pipeline，互不踩到 working tree / branch HEAD / `.claude/.idd/` staging。
 > **Issue**: PsychQuant/issue-driven-development#167
 
+> **先看這裡（#839）**：#480 起，repo 留規格而且帳號有寫入權時，spec preflight 在 git 的 linked worktree 裡回 `linked-worktree` 並停下。要替一張 issue 準備自己的資料夾，用獨立 clone（`idd-clone.py create`，§ Standalone clone）。本文前半的 `idd-worktree.sh`（v1）只適用 § Linked worktree 還適用於哪些工作 列的三種情形。
+
 ## Purpose & Layout
 
 IDD skills 假設只有一個 serial executor 在動 git/filesystem state。同時跑兩條 pipeline 會在三個地方對撞：共享的 **working tree**、共享的 **branch HEAD**、以及 repo 相對的 **`.claude/.idd/` staging** 目錄。
@@ -25,6 +27,18 @@ IDD skills 假設只有一個 serial executor 在動 git/filesystem state。同�
 - **Worktree path**：`.claude/worktrees/idd-<N>/`，落在 repo root 底下（與 harness `EnterWorktree` 的位置一致）。
 - **Branch**：helper 在建 worktree 時就把 feature branch `idd/<N>-<slug>` 一起建出來（`git worktree add -b idd/<N>-<slug> <path> <default-base>`）。
 - **Gitignore**：`.claude/worktrees/` 會被冪等地（marker 註解守衛）透過既有 `git-ignore-block.sh` 加進 common Git directory 的 `info/exclude`（linked worktree 共用）；不改 tracked `.gitignore`，這樣 worktree 目錄不會在主 working tree 裡顯示成 untracked。
+
+## Linked worktree 還適用於哪些工作（#839）
+
+spec preflight（`spec-change.py preflight`）依序判斷：帳號沒有寫入權，回 `third-party`；repo 的擁有者不留規格，回 `declined`；兩者都不是、而且所在的資料夾是 linked worktree，回 `linked-worktree` 並停下。Spectra 在 linked worktree 裡會把檔案寫進主工作樹，`spec-change.py init` 也因此拒絕。所以 `idd-worktree.sh` 開的 linked worktree 只適用下面三種工作。這是封閉列舉，不得依性質相似類推：
+
+1. 帳號對這個 repo 沒有寫入權（preflight 回 `third-party`，不寫規格）。
+2. repo 的 IDD 設定寫了 `"spec": "none"`（擁有者不留規格，preflight 回 `declined`）。
+3. 不經過 `idd-implement`、`idd-plan`、`idd-all`、`idd-all-chain` 的工作：人自己在一個 branch 上改東西，或只是要另一份工作樹來看、來比對。這些不跑 spec preflight。
+
+其他情形（repo 留規格、帳號有寫入權，而且要跑上面四個 skill 之一）需要自己的資料夾時，用獨立 clone：`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" create <N> --repo-root <dir>`，把印出的路徑交給 `--cwd`（§ Standalone clone）。在 linked worktree 裡照跑會停在 preflight；停下時還沒有建立任何東西。
+
+Spectra 修正 linked worktree 的行為之後，這一節可以收回；目前沒有時間表。
 
 ## Helper Workflow
 
@@ -87,6 +101,8 @@ echo "$WT"   # → /abs/path/to/repo/.claude/worktrees/idd-42
 ## Case B Usage Pattern（multi-window）
 
 Case B = N 個獨立的 Claude Code window，各自對同一 repo 跑一條完整 pipeline。**人 / orchestrator 負責開 window 並呼叫 helper**；IDD 不決定「何時該平行」。
+
+> 下面的流程只在 § Linked worktree 還適用於哪些工作 列的三種情形走得完。其他情形把第 1 步換成 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" create 42 --repo-root <dir>`，其餘相同（`--cwd` 給印出的路徑）；那個 clone 由 `idd-close` 清（§ 清掉 clone）。
 
 在一個**新開的 Claude Code window** 裡：
 
@@ -182,6 +198,8 @@ Case A 落地時會用的 harness primitive：**`Agent(isolation:"worktree")`** 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" create <N> --repo-root <dir>   # stdout 最後一行是 clone 的路徑
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" in-clone --cwd <dir>           # 0：在這種 clone 裡（印主資料夾）；1：不是
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" list --repo-root <dir>         # 每個 clone 一行（#836）
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" cleanup <N> --repo-root <dir>  # 都在 origin 上才刪；stdout：removed／kept／absent 加路徑
 ```
 
 clone 的位置與內容：
@@ -195,14 +213,14 @@ clone 的位置與內容：
 
 **Spectra 的指令一律先 `cd "$CWD"` 再下。** Spectra CLI 沒有目錄選項，讀寫的是 shell 所在的 repo；`spec-change.py` 的子指令吃 `--cwd`，Spectra 不吃。在 clone 以外的目錄下 `spectra new change`、`spectra list`、`spectra archive`，狀態會寫進另一個 repo。
 
-**本機 CI 設定**。CI 閘門只讀 repo 自己未追蹤的 `.claude/.idd/local.json`，新的 clone 沒有這個檔。`create` 把主資料夾那一份的 `ci` 欄位複製過去（只有 `ci`，其他欄位不帶），條件是下面四項都成立。這是封閉列舉，不得依性質相似類推；任何一項不成立就不複製，閘門在 clone 裡照舊回 not-configured。
+**本機設定檔**。CI 閘門與 `project-test.py` 只從 repo 自己未追蹤的 `.claude/.idd/local.json` 讀指令，新的 clone 沒有這個檔。`create` 把主資料夾那一份整個複製過去（逐位元組，#843），所以在 clone 裡讀到的 `ci`、`project_tests`、`pr_policy`、`verify_stop`、`merged_branch` 與其他欄位都和主資料夾一樣。條件是下面四項都成立。這是封閉列舉，不得依性質相似類推；任何一項不成立就不複製，clone 裡的讀取端照一般新 clone 的方式找設定。
 
 1. 主資料夾的 `.claude`、`.claude/.idd`、`.claude/.idd/local.json` 都不是 symlink、屬於執行的使用者、group 與 others 不可寫。
-2. `local.json` 是一般檔案而且 git 沒有追蹤它；兩個資料夾裡沒有 `.git`，也不是 submodule。
-3. 檔案讀得成 JSON 物件，`ci` 是物件。
+2. `local.json` 是一般檔案而且 git 沒有追蹤它；兩個資料夾裡沒有 `.git`，也不是 submodule。第 1、2 項由 `scripts/lib/configsource.py` 判定，與 CI 閘門問的是同一份檢查（#841）。
+3. 檔案不超過 1 MiB、讀得成 JSON 物件；有 `ci` 的話它是物件。
 4. clone 裡的 `.claude`、`.claude/.idd` 是一般資料夾或不存在，`local.json` 沒有被追蹤、也還不存在。
 
-helper 在 stderr 印一行說明結果，開頭只有四種：`ci: copied`、`ci: none`（主資料夾沒有這個檔，或檔裡沒有 `ci`）、`ci: not copied`（附原因）、`ci: kept`（沿用的 clone 已經有檔）。
+helper 在 stderr 印一行說明結果，開頭只有四種：`config: copied`（後面列出檔案設了哪些最上層欄位，不印任何值）、`config: none`（主資料夾沒有這個檔）、`config: not copied`（附原因）、`config: kept`（沿用的 clone 已經有檔，不覆寫；舊版 helper 寫的只有 `ci` 的檔也一樣，要換成整份就先刪掉 clone 裡那個檔再跑一次 `create`）。
 
 **`routing-stats.jsonl` 在這種 clone 裡不寫。** `idd-verify` Step 5d 與 `idd-close` Step 4.5 先問 `in-clone`；是的話不呼叫 `idd-route`，印一行 `routing outcome not recorded: this run is in a standalone clone`，verify 報告也寫這一句。這個檔在有些 repo 是被追蹤的，寫進 clone 會弄髒受審的工作樹，不 commit 又會跟著 clone 消失。rest mode 的資料夾沒有這個 mark，照舊（#584）。
 
@@ -210,11 +228,60 @@ helper 在 stderr 印一行說明結果，開頭只有四種：`ci: copied`、`c
 
 訊息裡的 origin URL 不含帳號與密碼（`ghread.py` 的 `no_userinfo`）。
 
-**結束碼**（封閉列舉）：`0` 完成；`2` 用法錯誤；`3` git 做不到（不在工作樹裡、沒有 origin、clone 失敗）；`4` 那個位置已經有不是這支 helper 替這張 issue 建的東西，或 `.claude`、`.claude/worktrees` 是 symlink。`3` 與 `4` 不會在那個位置留下新東西。
+**結束碼**（封閉列舉）：`0` 完成（`cleanup`：已刪，或那裡本來就沒有 clone）；`1` `in-clone`：不在這種 clone 裡；`2` 用法錯誤；`3` git 做不到（不在工作樹裡、沒有 origin、clone 失敗；`cleanup`：資料夾刪不掉）；`4` 那個位置已經有不是這支 helper 替這張 issue 建的東西，或 `.claude`、`.claude/worktrees` 是 symlink；`5` `cleanup`：clone 留著，原因在 stderr。`create` 的 `3` 與 `4` 不會在那個位置留下新東西；`cleanup` 的 `2`、`4`、`5` 什麼都不刪。
 
-**clone 不會自動刪除。** `idd-close` 的 worktree GC 只處理 `idd-<N>/`。clone 裡可能有還沒 push 的 commit，確認都推上去之後再手動刪掉資料夾。
+#### 清掉 clone（#836）
 
-**fixtures**：`scripts/tests/idd-clone/test.sh`。
+`idd-close` Step 6.7 在 `idd-worktree.sh cleanup` 之後呼叫 `idd-clone.py cleanup <N>`，best-effort，不擋 close。clone 有自己的 git 目錄，刪掉就拿不回來，所以只有下面六項**全部**成立才刪。這是封閉列舉，不得依性質相似類推；任何一項不成立、或讀不出來，就留著，並在 stderr 逐條印出原因。沒有 `--force`。
+
+1. 位置是主資料夾的 `.claude/worktrees/clone-<N>`，路上沒有 symlink；它是有自己 git 目錄的資料夾，git 目錄裡的 mark 寫的是這張 issue 與這個主資料夾，origin 與主資料夾相同。不符合時以 `4` 結束：不是這支 helper 建的東西它不判斷、不刪。
+2. `--repo-root` 與下指令時所在的目錄都不在這個 clone 裡，而且 cleanup 自己拿到它的 tree lock（`idd-tree-lock.sh acquire`，持有者是 cleanup 這個行程；持有者已經不在的鎖會被收掉），一直拿到刪掉或決定留著為止：這段時間裡要在 clone 裡開始工作的 session 拿不到鎖。還活著的 session 持有、或鎖拿不到，就留著。整條 run 都跑在 clone 裡的 close 因此不會刪自己站著的資料夾：Step 6.8 與之後的回報還要用它，要之後從主資料夾再下一次 `cleanup`。
+3. HEAD 在一個 branch 上（不是 detached）；沒有進行到一半的 merge、rebase、cherry-pick、revert、bisect；沒有 stash；clone 沒有自己的 linked worktree，也沒有取出過的 submodule（submodule 裡的 commit 別處有沒有，不判斷，與 `idd-worktree.sh` 的 exit 7 相同）。
+4. `git status` 沒有改動、沒有未追蹤的檔案。被 git 忽略的檔案不算（建置產物），它們跟著資料夾一起消失；`.claude/` 底下例外：`.claude/worktrees` 要是空的，`.claude/.idd` 只能有下面這幾樣（封閉列舉，不得類推），因為 IDD 放在那裡的其他東西（`/idd-edit --correct` 的更正歸檔、附件、run state、紀錄）只存在這個資料夾：與主資料夾那一份逐位元組相同的 `local.json`、`tree-lock*`、`verify-engine/`（`verify-round.py engine-copy` 會再做一份）、`state/` 底下檔名是 `idd-ci-gate-<完整 commit id>.json` 的 CI 閘門結果。
+5. 把 origin 的 branch 與 tag fetch 進這次執行自己的 namespace（`refs/idd-clone-cleanup/<run>/`，不 prune、不跟 tag、不用 remote-tracking 的 refspec：clone 原有的 ref 一個都不刪、不移、不覆寫，不管 `fetch.prune`、`fetch.pruneTags` 怎麼設），`git ls-remote origin` 也成功，而且 clone 裡 origin 的 remote-tracking ref 以外的每一個 ref（branch、tag、其他）都在 origin 上：origin 在本機上有的某個 ref 走得到它，或 origin 有一個 ref 正指著同一個 commit。後者涵蓋 squash merge 之後遠端 branch 已刪的情形：GitHub 留著 `refs/pull/<n>/head`。只看本機上次 fetch 的結果不算數；origin 連不上就留著。namespace 之後刪掉。
+6. 第 5 項之後再讀一次 HEAD、所有 ref 與 stash、index、`git status`、`.claude/.idd` 與 `.claude/worktrees` 底下的東西，要與第 3 項之前讀到的相同；有任何不同就留著，原因寫「changed while it was checked」。查 origin 要花時間，這段時間裡有人在 clone 裡寫了東西，就不刪。
+
+不檢查的：只有 reflog 走得到的 commit（reset 或 amend 之前的）。
+
+`idd-clone.py list` 每個 clone 一行，tab 分隔：`#<N>`、路徑、branch、`changes=<有改動的>+<未追蹤的>`、`unpushed=<沒有任何 remote-tracking ref 走得到的 commit 數，依上次 fetch>`、備註（detached、stash 數）。它只讀，不 fetch。連同 linked worktree 與 rest mode 的資料夾一起看，用 § 列出所有工作資料夾 的 `idd-workdirs.py list`。
+
+**fixtures**：`scripts/tests/idd-clone/test.sh`、`scripts/tests/idd-clone-cleanup/test.sh`。
+
+## Cluster branch（`/idd-all-chain`）在哪裡隔離（#850）
+
+`/idd-all-chain` Step 0.5 要求工作樹乾淨、而且在預設 branch 上才建 cluster branch；不符合就停下，不替別的 session 清工作樹。主資料夾被佔用（有別的 session 的改動，或在別的 branch 上）時，chain 改在獨立 clone 裡跑，不用 linked worktree：spec preflight 在 linked worktree 裡會停下（見 § Linked worktree 還適用於哪些工作）。
+
+- **建在哪裡**：`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" create <最小的 root 號> --repo-root <dir>`，位置是主資料夾的 `.claude/worktrees/clone-<最小的 root 號>/`。之後以 `/idd-all-chain … --cwd <印出的路徑>` 重新開始，cluster branch 建在 clone 裡，chain 的每一張 sub-run 都在那裡做。
+- **誰清、什麼時候**：`idd-close` 關掉那張最小的 root 時，Step 6.7 的 `idd-clone.py cleanup` 會清（從主資料夾執行、而且 clone 裡的東西都在 origin 上才刪，條件見 § 清掉 clone）。cluster PR 還沒 push 上去的 commit 會讓它留著。chain 自己不刪任何資料夾。
+- 用 `git worktree add` 手動開的 worktree 不在這條路上：它沒有固定位置，`idd-close` 不會清它，只能用下一節的指令列出來，由人決定。
+
+## 列出所有工作資料夾（#850）
+
+`idd-worktree.sh list` 只認 `.claude/worktrees/idd-<N>`。其他名稱、其他位置的 linked worktree，以及獨立 clone，用這個指令看：
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-workdirs.py" list --repo-root <dir> [--no-pr] [--gh-repo <owner/repo>] [--json]
+```
+
+它列出這個 repo 的**每一個** linked worktree（`git worktree list` 裡主資料夾以外的全部，不限名稱與位置），加上主資料夾 `.claude/worktrees/` 底下有自己 git 目錄的資料夾（`clone-<N>`、`rest-<N>`、其他名稱）。每個一行，tab 分隔，欄位是封閉列舉：
+
+| 欄 | 內容 |
+|----|------|
+| 種類 | `worktree`、`clone`、`rest`、`other-clone` |
+| 路徑 | |
+| branch | branch 名稱；detached HEAD 寫成 `(detached HEAD <commit>)` |
+| `pr=` | `#<n> open`／`merged`／`closed`（同一個 branch 有好幾個時先列 open 的，再列 merged 的，後面加 `(+k more)`）、`none`、`unknown`、`-`（不在任何 branch 上） |
+| `changes=` | `<有改動的檔案數>+<未追蹤的檔案數>`；被 git 忽略的檔案不算 |
+| `loose=`／`unpushed=` | worktree：HEAD 走得到、但沒有任何 branch、tag、remote-tracking ref 走得到的 commit 數。clone：HEAD 或本機 branch 上、沒有任何 remote-tracking ref 走得到的 commit 數（依上次 fetch） |
+| 備註 | `DETACHED`、刪掉資料夾會失去名稱的 commit 數、clone 的 stash 數、`locked`、`prunable`、`folder-missing`、`unreadable` |
+
+- **只列出，不刪。** 它不 fetch、不改任何 ref、不移除任何資料夾，也沒有會刪除的選項。要不要刪由人逐一決定：linked worktree 用 `git worktree remove <路徑>`，`idd-clone.py` 的 clone 用 `idd-clone.py cleanup <N>`。
+- **detached HEAD 要先看。** linked worktree 共用 repo 的 ref，所以 `loose` 只會在 detached HEAD 上大於 0：那些 commit 沒有任何 branch 指著，刪掉 worktree 之後就只剩 reflog 找得到。
+- **PR 狀態只問一次 `gh pr list`**（最多 1000 筆）。`gh` 沒有回答、帶了 `--no-pr`、或清單到了上限而這個 branch 不在裡面，都寫 `unknown`，不寫 `none`；原因在 stderr 以 `note:` 開頭的一行。從 fork 來、head branch 同名的 PR 不算這個 branch 的。
+- 讀不到的數字寫 `?`，不寫 0。
+- 結束碼：`0` 已列出（沒有東西可列也是）；`2` 用法錯誤；`3` `<dir>` 不在 git 工作樹裡。
+
+**fixtures**：`scripts/tests/idd-workdirs/test.sh`。
 
 ## See Also
 
@@ -225,4 +292,4 @@ helper 在 stderr 印一行說明結果，開頭只有四種：`ci: copied`、`c
 
 ## PR-path branch acquisition（#169 統一註記）
 
-`references/pr-flow.md` 的 concurrent-session isolation snippet 以本檔的 `idd-worktree.sh` 為唯一 worktree 入口（`idd-implement` Step 0.4 的 tree-lock escalation 自 #488 起改建獨立 clone，見 § Standalone clone）（`.claude/worktrees/idd-<N>/`）。舊 ad-hoc location（`.git/idd-worktrees/`）對既存 worktree 繼續有效（git 獨立追蹤、`git worktree list` 可枚舉），新建一律走 helper — 不再有第二套公約。
+`references/pr-flow.md` 的 concurrent-session isolation 片段自 #839 起指向 `idd-clone.py create`（獨立 clone），與 `idd-implement` Step 0.4 的 tree-lock escalation（#488）相同。`idd-worktree.sh` 仍是 linked worktree 的唯一入口（`.claude/worktrees/idd-<N>/`），適用範圍見 § Linked worktree 還適用於哪些工作。舊 ad-hoc location（`.git/idd-worktrees/`）的既存 worktree 繼續有效（git 獨立追蹤、`idd-workdirs.py list` 列得出來）。

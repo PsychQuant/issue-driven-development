@@ -86,7 +86,7 @@ TaskCreate(name="scope_guard", description="實作中發現不相關問題 → �
 TaskCreate(name="propose_corrections", description="Step 5.2 (#379): 實作證明 Diagnosis 的根因或已發表的敘述有錯 → Implementation Complete 加 ### Proposed Corrections（規則照 idd-verify Step 3.5；unattended 只列不做）；沒有就標 completed")
 TaskCreate(name="spec_closeout", description="Step 4.5 (#480): 有 change 時照 references/spec-wrapper.md 第 5 步收尾：spectra-verify → spectra archive → 確認落在工作樹 → spec-change.py archive-settle → scrub-authors → commit → spec-change.py links / archived")
 TaskCreate(name="sync_checklist_and_summary", description="Step 5: 把最終 checklist 狀態寫回 Implementation Complete comment")
-TaskCreate(name="open_pr_if_pr_path", description="Phase 5.5: PR path 才執行 — git push + gh pr create with Refs #NNN body")
+TaskCreate(name="open_pr_if_pr_path", description="Phase 5.5: PR path 才執行 — git push + 開 PR（gh-egress.sh pr-create），body 帶 Refs #NNN")
 TaskCreate(name="sister_bug_sweep", description="Step 5.7: review session log + reproduction trace, identify sister bugs / refactor opportunities / TODOs encountered; AskUserQuestion 3-option per canonical references/ic-r011-checkpoint.md; PATCH Implementation Complete comment with `### Sister Bugs Filed` audit trail (per IC_R011 #526)")
 ```
 
@@ -199,7 +199,7 @@ case "$LOCK_RC" in
   3) # Another LIVE session holds the tree. Self-escalate into a standalone clone
      #    (#488; not a linked worktree: Spectra there writes into the main tree) —
      #    do NOT wait for the holder (idle != done; isolate now). The helper's own
-     #    lines (what it made, the `ci:` line) stay visible on stderr.
+     #    lines (what it made, the `config:` line) stay visible on stderr.
      echo "→ tree held by a live session → escalating to a standalone clone"
      WT=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" create "$NUMBER" --repo-root "$CWD" | tail -1)
      if [ -n "$WT" ] && [ -d "$WT" ]; then
@@ -224,7 +224,7 @@ esac
 
 完整契約見 [`references/worktree-isolation.md`](../../references/worktree-isolation.md) § Tree-lock。
 
-> **在 clone 裡（#488）**：之後每一步都在 `$CWD` 做，Spectra 的指令先 `cd "$CWD"` 再下（它沒有目錄選項）。clone 從 origin 的預設 branch 開始，主資料夾還沒 push 的 commit 不在裡面。helper 印的 `ci:` 那一行說明本機 CI 設定有沒有帶過去。clone 的內容、`ci` 的條件與結束碼見 [`references/worktree-isolation.md`](../../references/worktree-isolation.md) § Standalone clone。
+> **在 clone 裡（#488）**：之後每一步都在 `$CWD` 做，Spectra 的指令先 `cd "$CWD"` 再下（它沒有目錄選項）。clone 從 origin 的預設 branch 開始，主資料夾還沒 push 的 commit 不在裡面。helper 印的 `config:` 那一行說明主資料夾的設定檔有沒有帶過去。clone 的內容、`ci` 的條件與結束碼見 [`references/worktree-isolation.md`](../../references/worktree-isolation.md) § Standalone clone。
 
 ### Step 0.5: Resolve PR vs Direct-commit Path
 
@@ -303,7 +303,7 @@ elif [ "$PR_POLICY" = "never" ]; then
 else
     # ask via AskUserQuestion
     PATH_CHOICE=$(ask_user "Open a PR for #$NUMBER?" \
-        "PR path (feature branch + push + gh pr create)" \
+        "PR path (feature branch + push + pull request)" \
         "Direct-commit path (commit to current branch, no PR)")
 fi
 
@@ -341,9 +341,9 @@ fi
 
 If branch already exists from a prior aborted run: AskUserQuestion (checkout / `${EXPECTED}-2` suffix / abort).
 
-> **Concurrent-session isolation (#947)**: the `abort` branch above is the floor — it refuses rather than yanking when the tree is on another branch. **Prefer an isolated `git worktree`** for PR-path branch acquisition so concurrent `/idd` sessions never share one tree (set `CWD` to the worktree; the existing `git -C "$CWD"` plumbing routes the rest of the flow). And **never** manually `git stash` / `git checkout` a shared tree that may hold another session's WIP to "make room" — that is the silent-data-loss path reproduced in #941↔#942 (the yank was an agentic manual action, not this documented flow). Full rule: [`references/pr-flow.md`](../../references/pr-flow.md) → "Concurrent-session isolation". **Single canonical mechanism（#169 統一）**: `scripts/idd-worktree.sh create <N>`（issue-keyed `.claude/worktrees/idd-<N>/`, gitignored, `create`/`cleanup`/`list` + `idd-close` auto-GC）— pr-flow 的 snippet 已改呼叫同一 helper，兩處不再是「different ergonomic tiers」而是同一入口；見 [`references/worktree-isolation.md`](../../references/worktree-isolation.md) (#167/#169)。
+> **Concurrent-session isolation (#947)**: the `abort` branch above is the floor — it refuses rather than yanking when the tree is on another branch. A session that needs a folder of its own works in a **standalone clone** (`scripts/idd-clone.py create <N>`, the one Step 0.4 makes when the tree lock is held; set `CWD` to it), not in a git linked worktree: the spec preflight of Step 0.6 stops there (#480, #839). And **never** manually `git stash` / `git checkout` a shared tree that may hold another session's WIP to "make room" — that is the silent-data-loss path reproduced in #941↔#942 (the yank was an agentic manual action, not this documented flow). Full rule: [`references/pr-flow.md`](../../references/pr-flow.md) → "Concurrent-session isolation".
 
-> **Worktree-branch acceptance（v2.75.0+, #167）**：當 `idd-implement #N --cwd <worktree>` 跑在 `idd-worktree.sh create N` 建出的 worktree 上時，`git branch --show-current` 已是 `idd/<N>-<slug>`（git 不允許兩個 worktree 共用 default branch）。上面 `^idd/${NUMBER}(-|$)` 那條 clause 是 **slug-agnostic** 的：任何 `idd/<N>-` 後綴（或裸 `idd/<N>`）都接受為 feature branch，跳過建 branch 與 default-branch 前置檢查。不同 issue 號的 branch（如實作 #167 時落在 `idd/999-*`）不匹配，照原 resolution 走。
+> **Worktree-branch acceptance（v2.75.0+, #167）**：當 `idd-implement #N --cwd <worktree>` 跑在 `idd-worktree.sh create N` 建出的 worktree 上時，`git branch --show-current` 已是 `idd/<N>-<slug>`（git 不允許兩個 worktree 共用 default branch）。上面 `^idd/${NUMBER}(-|$)` 那條 clause 是 **slug-agnostic** 的：任何 `idd/<N>-` 後綴（或裸 `idd/<N>`）都接受為 feature branch，跳過建 branch 與 default-branch 前置檢查。不同 issue 號的 branch（如實作 #167 時落在 `idd/999-*`）不匹配，照原 resolution 走。 接受 branch 不代表走得完（#839）：repo 留規格而且帳號有寫入權時，Step 0.6 的 spec preflight 在 linked worktree 裡回 `linked-worktree` 並停下；`idd-worktree.sh` 的 worktree 只適用 [`references/worktree-isolation.md`](../../references/worktree-isolation.md) § Linked worktree 還適用於哪些工作 列的三種情形，其他情形用獨立 clone。
 
 > 注意：這條 clause **不限定** `--cwd`/worktree 情境 —— 任何工作目錄(含主 tree)只要 current branch 是 `idd/<N>-*` 就接受。這是**刻意的**，與上面既有的 exact-`$EXPECTED` resume clause 一致(re-run idd-implement after verify findings 時也是在 feature branch 上直接續做、非 default branch)。代價是 stale same-issue branch 也會被接受續用，符合「同一 issue 的 work 在自己 branch 上續做」的語意。
 
@@ -446,16 +446,16 @@ idd-implement 是 **orchestration**（issue tracking、plan、checklist、body s
 >
 > ```bash
 > C_JSON=$(mktemp); gh api "repos/$GITHUB_REPO/issues/$NUMBER/comments" --paginate > "$C_JSON" \
->   && python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" plan --comments "$C_JSON" ${SPEC_CHANGE:+--spec-change} ${SPEC_CHANGE:+"$SPEC_CHANGE"}; echo "→ plan lookup: exit $?"; rm -f "$C_JSON"
+>   && python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" plan --comments "$C_JSON" ${SPEC_CHANGE:+--spec-change} ${SPEC_CHANGE:+"$SPEC_CHANGE"} --authors writers-or-operator; echo "→ plan lookup: exit $?"; rm -f "$C_JSON"
 > ```
 >
 > 三種都一樣：在任何 commit 之前，照契約第 3 步跑 `spec-change.py scrub-authors --cwd "$CWD"`，拿掉 Spectra 寫進 change metadata 的作者 email（#611）。
 >
 > 讀 tasks 之前先跑 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" tasks --cwd "$CWD" --change <名稱>`（#658）：`spectra-propose` 結束時會 park 這個 change，`tasks.md` 不在工作樹，這個指令先 unpark 再讀。印 `"status": "ok"` 才用它的 `tasks` 改寫清單或貼 Spec tasks；其他結果就停下回報，不改也不貼留言。`unparked` 是 `true` 時再跑一次 `scrub-authors`。
 >
-> propose 之後（或沿用開著的 change 時），change 的 tasks 寫到哪裡，看最新那則 plan 的標題，只有下面兩種。標題看上面那段印的 `heading`（剛貼過 plan 就先重跑那段），不自己讀留言挑：`spec-change.py plan` 讀的就是有寫入權的帳號（`OWNER`、`MEMBER`、`COLLABORATOR`）貼的最新那則 plan（#499、#510）：
+> propose 之後（或沿用開著的 change 時），change 的 tasks 寫到哪裡，看最新那則 plan 的標題，只有下面兩種。標題看上面那段印的 `heading`（剛貼過 plan 就先重跑那段），不自己讀留言挑：`spec-change.py plan` 讀的就是有寫入權的帳號（`OWNER`、`MEMBER`、`COLLABORATOR`）或執行這次流程的帳號貼的最新那則 plan（#499、#510、#840）：
 >
-> - 標題是 `## Implementation Plan (Plan tier)`（`idd-plan` 貼、人核准過的那一則）→ 本 skill 不改這則留言。另貼一則留言，第一行 `## Spec tasks (change <名稱>)`，之後照 `tasks.md` 的順序每個 task 一行，不帶 checkbox（進度記在 `tasks.md`）；有寫入權的帳號已經貼過這個標題的留言就不再貼，其他帳號貼的不算。貼法同下面的 Implementation Plan（經 `gh-egress.sh`）。
+> - 標題是 `## Implementation Plan (Plan tier)`（`idd-plan` 貼、人核准過的那一則）→ 本 skill 不改這則留言。另貼一則留言，第一行 `## Spec tasks (change <名稱>)`，之後照 `tasks.md` 的順序每個 task 一行，不帶 checkbox（進度記在 `tasks.md`）；有寫入權的帳號或執行這次流程的帳號（上面那段用的同一條規則，#840）已經貼過這個標題的留言就不再貼，其他帳號貼的不算。貼法同下面的 Implementation Plan（經 `gh-egress.sh`）。
 > - 其他標題（本 skill 自己貼的 `## Implementation Plan`）→ 把那則留言的清單改成這個 change 的 tasks（照 `tasks.md` 的順序；那則留言是上面那段印的 `comment_id`，不另找同名的留言），`**Spec plan**:` 那一行原樣保留，不加第二行。
 >
 > 宣告 `no behaviour change` 時照下面原本的寫法，加一行 `**Spec plan**: no behaviour change (<a|b|c|d>)`。
@@ -786,6 +786,9 @@ case "$PR_BY_CALLER" in
   no) ;;
   *) echo "STOP: Step 5.5: set PR_BY_CALLER to yes or no from the arguments of this skill, and run this block again — nothing was pushed" >&2; exit 1 ;;
 esac
+# The privacy level of the pull request's title and body (rules/privacy-scrubbing.md), filled in here (#832, #414)
+SCRUB_LEVEL='<SCRUB>'
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" scrub="$SCRUB_LEVEL" || exit 1
 
 # Idempotency check
 EXISTING_PR=$(gh pr list --repo "$GITHUB_REPO" --head "$BRANCH" --state open --json number -q '.[0].number')
@@ -815,8 +818,10 @@ Generated by /idd-implement on PR path. **Do NOT add a GitHub close trailer** (C
 EOF
 )
 
-gh pr create --title "$PR_TITLE" --body "$PR_BODY" \
-    --base "$DEFAULT_BRANCH" --head "$BRANCH" --repo "$GITHUB_REPO"
+# （#832）PR 的標題與正文也經 gh-egress.sh 送出，隱私等級是這個區塊開頭填的 $SCRUB_LEVEL。
+# 結束碼 10 以上是 wrapper 拒絕了標題或正文（原因在它印的那幾行，改掉再送）；10 以下是 gh 失敗。
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" pr-create --title "$PR_TITLE" --body "$PR_BODY" \
+    --base "$DEFAULT_BRANCH" --head "$BRANCH" --repo "$GITHUB_REPO" --scrub-attested "$SCRUB_LEVEL"
 ```
 
 完整 PR body template + branch naming + 禁止 trailers 的理由見 [pr-flow.md](../../references/pr-flow.md)。

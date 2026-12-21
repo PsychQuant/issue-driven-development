@@ -160,6 +160,112 @@ cfg "$MARKCMD"; run; expect "submodule cannot be initialized" 4 error; notrun "s
 grep -q 'submodule' "$W/err" && ok || bad "the error does not say submodules: $(cat "$W/err")"
 [ -n "$(field LOG)" ] && grep -q . "$(field LOG)" && ok || bad "no log of the failed initialization"
 if git -C "$R" worktree list | grep -q idd-ci-gate; then bad "failed initialization: worktree left behind"; else ok; fi
+# spec-example: local-ci-gate / the clone's submodule configuration after a run
+# `git submodule update --init` in a linked worktree writes submodule.<name>.* into the clone's shared config (#827)
+subcfg() { git -C "$R" config --local --get-regexp '^submodule\.' | sort; }
+uninit() { # a commit with a submodule at deps/lib that the clone never initialized
+  repo; lib dep; git -C "$R" submodule add -q "$W/lib-dep$n" deps/lib; ci withsub
+  git -C "$R" submodule deinit -q -f --all; rm -rf "$R/.git/modules"
+}
+samecfg() { [ "$(subcfg)" = "$BEFORE" ] && ok || bad "$1: the clone's submodule config changed: before [$BEFORE] after [$(subcfg)]"; }
+uninit; BEFORE="$(subcfg)"; [ -z "$BEFORE" ] && ok || bad "fixture: the clone has the submodule initialized: $BEFORE"
+cp "$R/.git/config" "$W/config-before$n"
+cfg '{"ci":{"command":"test -e deps/lib/dep.txt"}}'; run; expect "a submodule the clone never initialized" 0 pass; samecfg "never initialized, pass"
+cmp -s "$R/.git/config" "$W/config-before$n" && ok || bad "never initialized: the clone's config file is not what it was: $(diff "$W/config-before$n" "$R/.git/config")"
+cfg '{"ci":{"command":"false"}}'; run; expect "never initialized, the command fails" 1 fail; samecfg "never initialized, fail"
+# the clone's own entries stay as they were, also one the step rewrites (--init sets active to true)
+repo; lib dep; git -C "$R" submodule add -q "$W/lib-dep$n" deps/lib; ci withsub
+git -C "$R" config submodule.deps/lib.active false; git -C "$R" config submodule.deps/lib.branch mine; BEFORE="$(subcfg)"
+cfg '{"ci":{"command":"test -e deps/lib/dep.txt"}}'; run; expect "an initialized submodule the clone turned off" 0 pass; samecfg "the clone's own entries"
+# the step fails
+uninit; BEFORE="$(subcfg)"; mv "$W/lib-dep$n" "$W/lib-gone$n"
+cfg "$MARKCMD"; run; expect "never initialized, cannot be fetched" 4 error; notrun "never initialized, cannot be fetched"; samecfg "never initialized, the step fails"
+# the step runs out of time after it wrote the entries: a git that finishes `submodule update` and then stays
+slowgit() { # $1 = directory for the wrapper, $2 = file it writes when the real update has ended
+  mkdir -p "$1"
+  printf '#!/bin/sh\ns=; u=\nfor a; do [ "$a" = submodule ] && s=1; [ "$a" = update ] && u=1; done\nif [ "$s$u" = 11 ]; then %s "$@"; : > "%s"; sleep 300; fi\nexec %s "$@"\n' "$(command -v git)" "$2" "$(command -v git)" > "$1/git"
+  python3 -c 'import os,sys; os.chmod(sys.argv[1],0o755)' "$1/git"
+}
+uninit; BEFORE="$(subcfg)"; slowgit "$W/slow$n" "$W/slow$n/updated"
+cfg '{"ci":{"command":"touch \"$MARK\"","timeout_seconds":12}}'
+OUT=$(PATH="$W/slow$n:$PATH" bash "$GATE" run --commit "$SHA" --cwd "$R" 2>"$W/err"); RC=$?; expect "the submodule step times out" 4 error; notrun "the submodule step times out"
+[ -e "$W/slow$n/updated" ] && ok || bad "fixture: the slow git did not finish the update before the time was up"
+samecfg "the step times out"
+# spec-example: local-ci-gate / submodules that are not checked out
+# `git submodule update` exits 0 and leaves out a submodule whose update is none, and one that is not active (#826)
+named() { grep -Fq "$2" "$W/err" && ok || bad "$1: the message does not hold [$2]: $(cat "$W/err")"; }
+twosubs() { # deps/lib, and deps/none which .gitmodules turns off
+  repo; lib dep; lib off; git -C "$R" submodule add -q "$W/lib-dep$n" deps/lib; git -C "$R" submodule add -q "$W/lib-off$n" deps/none
+  git -C "$R" config -f .gitmodules submodule.deps/none.update none; ci twosubs
+}
+NEEDS='"command":"test -e deps/none/off.txt && touch \"$MARK\""'
+twosubs; cfg "{\"ci\":{$NEEDS}}"; run; expect "update=none in .gitmodules" 4 error; notrun "update=none in .gitmodules"
+named "update=none in .gitmodules" 'deps/none'; named "update=none in .gitmodules" 'update=none'; named "update=none in .gitmodules" 'optional_submodules'
+if grep -Fq 'deps/lib' "$W/err"; then bad "update=none: the message names a submodule that is checked out: $(cat "$W/err")"; else ok; fi
+if git -C "$R" worktree list | grep -q idd-ci-gate; then bad "update=none: worktree left behind"; else ok; fi
+# said to be left out on purpose: not counted, and the command runs without it
+twosubs; cfg '{"ci":{"command":"test -e deps/lib/dep.txt && test ! -e deps/none/off.txt","optional_submodules":["deps/none"]}}'; run; expect "update=none, listed as optional" 0 pass
+# … another path in the list does not cover it
+twosubs; cfg "{\"ci\":{$NEEDS,\"optional_submodules\":[\"deps\",\"deps/non\",\"deps/none/\"]}}"; run; expect "the list names other paths" 4 error; notrun "the list names other paths"
+# the entries the step wrote for a submodule it then left out are gone as well (#827)
+twosubs; git -C "$R" submodule deinit -q -f --all; rm -rf "$R/.git/modules"; BEFORE="$(subcfg)"
+cfg '{"ci":{"command":"true","optional_submodules":["deps/none"]}}'; run; expect "update=none, never initialized" 0 pass; samecfg "update=none, never initialized"
+# the clone's own config turns it off
+repo; lib dep; git -C "$R" submodule add -q "$W/lib-dep$n" deps/lib; ci withsub; git -C "$R" config submodule.deps/lib.update none
+cfg "$MARKCMD"; run; expect "update=none in the clone's config" 4 error; notrun "update=none in the clone's config"; named "update=none in the clone's config" 'update=none'
+# not active
+repo; lib dep; git -C "$R" submodule add -q "$W/lib-dep$n" deps/lib; ci withsub; git -C "$R" submodule deinit -q -f --all; git -C "$R" config submodule.active 'other/*'
+cfg "$MARKCMD"; run; expect "a submodule that is not active" 4 error; notrun "a submodule that is not active"; named "not active" 'deps/lib'; named "not active" 'not active'
+# one level down
+repo; lib inner; lib outer; git -C "$W/lib-outer$n" submodule add -q "$W/lib-inner$n" in; git -C "$W/lib-outer$n" config -f .gitmodules submodule.in.update none
+git -C "$W/lib-outer$n" add -A; git -C "$W/lib-outer$n" -c user.name=t -c user.email=t@t commit -qm nest
+git -C "$R" submodule add -q "$W/lib-outer$n" deps/outer; ci nested
+cfg "$MARKCMD"; run; expect "a nested submodule that is left out" 4 error; notrun "a nested submodule that is left out"; named "nested" 'deps/outer/in'; named "nested" 'update=none'
+cfg '{"ci":{"command":"test -e deps/outer/outer.txt && test ! -e deps/outer/in/inner.txt","optional_submodules":["deps/outer/in"]}}'; run; expect "nested, listed as optional" 0 pass
+# a gitlink without a .gitmodules: git submodule is not run, and the content is not there
+repo; lib dep; git -C "$R" update-index --add --cacheinfo "160000,$(git -C "$W/lib-dep$n" rev-parse HEAD),vendor/x"; git -C "$R" -c user.name=t -c user.email=t@t commit -qm gitlink; SHA=$(git -C "$R" rev-parse HEAD)
+cfg "$MARKCMD"; run; expect "a gitlink without .gitmodules" 4 error; notrun "a gitlink without .gitmodules"; named "gitlink without .gitmodules" 'vendor/x'; named "gitlink without .gitmodules" '.gitmodules'
+cfg '{"ci":{"command":"true","optional_submodules":["vendor/x"]}}'; run; expect "a gitlink without .gitmodules, listed as optional" 0 pass
+# the list is validated like every other field, by status too
+for v in '"deps/none"' '[""]' '[1]' '{}' 'true'; do
+  repo; cfg "{\"ci\":{\"command\":\"true\",\"optional_submodules\":$v}}"; run; expect "optional_submodules $v" 4 error
+  OUT=$(bash "$GATE" status --cwd "$R" 2>"$W/err"); RC=$?; expect "status: optional_submodules $v" 4 error
+done
+repo; cfg '{"ci":{"command":"true","optional_submodules":[]}}'; run; expect "an empty list" 0 pass
+
+# spec-example: local-ci-gate / where the objects of a submodule come from
+# the clone already holds the submodule's objects under .git/modules: the checkout borrows them (#820)
+BORROWS='test -e deps/lib/dep.txt && test -s "$(git -C deps/lib rev-parse --git-dir)/objects/info/alternates"'
+OWN='test -e deps/lib/dep.txt && test ! -s "$(git -C deps/lib rev-parse --git-dir)/objects/info/alternates"'
+jcmd() { python3 -c 'import json,sys; print(json.dumps({"ci":{"command":sys.argv[1]}}))' "$1"; }
+repo; lib dep; git -C "$R" submodule add -q "$W/lib-dep$n" deps/lib; ci withsub
+cfg "$(jcmd "$BORROWS")"; run; expect "the clone has the submodule: its objects are borrowed" 0 pass
+[ -d "$R/.git/modules/deps/lib/objects" ] && git -C "$R/deps/lib" fsck --connectivity-only >/dev/null 2>&1 && ok || bad "the clone's own submodule repository was damaged by the run"
+uninit; cfg "$(jcmd "$OWN")"; run; expect "the clone never initialized it: cloned as before" 0 pass
+# a reference that cannot be used: the clone's copy has lost its objects. The checkout clones from the URL instead.
+repo; lib dep; git -C "$R" submodule add -q "$W/lib-dep$n" deps/lib; ci withsub
+rm -rf "$R/.git/modules/deps/lib/objects"; mkdir -p "$R/.git/modules/deps/lib/objects"
+cfg '{"ci":{"command":"test -e deps/lib/dep.txt && git -C deps/lib cat-file -e HEAD^{tree}"}}'; run; expect "the clone's copy has no objects: fetched from the URL" 0 pass
+# … or one file of them: git cannot check the submodule out from the reference, and the checkout clones it as before
+repo; lib dep; git -C "$R" submodule add -q "$W/lib-dep$n" deps/lib; ci withsub
+BLOB=$(git -C "$R/deps/lib" rev-parse HEAD:dep.txt); BLOBFILE="$R/.git/modules/deps/lib/objects/$(printf '%s' "$BLOB" | cut -c1-2)/$(printf '%s' "$BLOB" | cut -c3-)"
+[ -f "$BLOBFILE" ] && rm -f "$BLOBFILE" && ok || bad "fixture: the blob of dep.txt is not a loose object in the clone's copy"
+cfg '{"ci":{"command":"test \"$(cat deps/lib/dep.txt)\" = dep"}}'; run; expect "the clone's copy lacks a file: the content is the commit's" 0 pass
+# the recorded commit is on no branch or tag of the URL, which hands it out when asked for by id: git fetches it so
+# without a reference. The borrowed checkout is given up (the commit is not in what the URL offered) and made again.
+repo; lib dep; git -C "$R" submodule add -q "$W/lib-dep$n" deps/lib; ci withsub
+echo kept > "$R/deps/lib/dep.txt"; git -C "$R/deps/lib" -c user.name=t -c user.email=t@t commit -qam "on a ref of its own"
+git -C "$R/deps/lib" push -q origin HEAD:refs/keep/one; ci "records a commit outside the branches"
+cfg "$(jcmd 'test "$(cat deps/lib/dep.txt)" = kept && test ! -s "$(git -C deps/lib rev-parse --git-dir)/objects/info/alternates"')"; run; expect "a commit on no branch of the URL: cloned as before" 0 pass
+# the clone holds a submodule commit that its URL does not offer (never pushed): as without a reference, the step fails
+repo; lib dep; git -C "$R" submodule add -q "$W/lib-dep$n" deps/lib; ci withsub
+echo local > "$R/deps/lib/dep.txt"; git -C "$R/deps/lib" -c user.name=t -c user.email=t@t commit -qam "never pushed"; ci "records a commit the URL does not have"
+cfg "$MARKCMD"; run; expect "a submodule commit only the clone has" 4 error; notrun "a submodule commit only the clone has"
+# two submodules, one the clone has and one it has not
+repo; lib dep; lib two; git -C "$R" submodule add -q "$W/lib-dep$n" deps/lib; git -C "$R" submodule add -q "$W/lib-two$n" deps/two; ci two
+git -C "$R" submodule deinit -q -f deps/two; rm -rf "$R/.git/modules/deps/two"
+cfg "$(jcmd "$BORROWS"' && test -e deps/two/two.txt && test ! -s "$(git -C deps/two rev-parse --git-dir)/objects/info/alternates"')"; run; expect "one borrowed, one cloned" 0 pass
+
 # no .gitmodules: git submodule is not run at all
 repo; cfg '{"ci":{"command":"true"}}'; mkdir -p "$W/nosub$n"
 printf '#!/bin/sh\nfor a; do [ "$a" = submodule ] && touch "%s"; done\nexec %s "$@"\n' "$MARK" "$(command -v git)" > "$W/nosub$n/git"; python3 -c 'import os,sys; os.chmod(sys.argv[1],0o755)' "$W/nosub$n/git"
@@ -378,6 +484,34 @@ repo; cfg '{"ci":{"command":"true"}}'; mkdir -p "$W/elsestate$n"; ln -s "$W/else
 # a run whose verdict is withdrawn stores nothing
 repo; printf '#!/bin/sh\nprintf x >> "$1"\n' > "$W/rw$n.sh"; cfg "{\"ci\":{\"command\":\"sh $W/rw$n.sh $R/.claude/.idd/local.json\"}}"; mkdir -p "$R/.claude/.idd/state"; run; expect "config rewritten, with a state directory" 4 error
 [ ! -e "$R/.claude/.idd/state/idd-ci-gate-$SHA.json" ] && ok || bad "a withdrawn verdict was stored"
+
+# spec-example: local-ci-gate / old result files are removed
+# one file is left per checked commit and nothing else removes them (#821)
+aged() { python3 -c 'import os,sys,time; t=time.time()-3600*float(sys.argv[2]); os.utime(sys.argv[1],(t,t),follow_symlinks=False)' "$1" "$2"; }
+hex40() { printf "%040d" 0 | tr 0 "$1"; }
+repo; cfg '{"ci":{"command":"true"}}'; S="$R/.claude/.idd/state"; mkdir -p "$S"; runstate run-aaaa
+printf '{}' > "$S/idd-ci-gate-$(hex40 a).json"; aged "$S/idd-ci-gate-$(hex40 a).json" 25
+printf '{}' > "$S/idd-ci-gate-$(hex40 b).json"; aged "$S/idd-ci-gate-$(hex40 b).json" 23
+printf '{}' > "$S/idd-ci-gate-$(hex40 c)$(hex40 c | cut -c1-24).json"; aged "$S/idd-ci-gate-$(hex40 c)$(hex40 c | cut -c1-24).json" 25
+printf '{"result":"fail"}' > "$S/idd-ci-gate-$SHA.json"; aged "$S/idd-ci-gate-$SHA.json" 25
+printf '{}' > "$S/idd-ci-gate-notes.json"; aged "$S/idd-ci-gate-notes.json" 25
+printf '{}' > "$S/idd-ci-gate-$(hex40 a).json.bak"; aged "$S/idd-ci-gate-$(hex40 a).json.bak" 25
+printf '{}' > "$S/idd-all-result-7.json"; aged "$S/idd-all-result-7.json" 25; aged "$S/idd-all-run-7.json" 25
+mkdir "$S/idd-ci-gate-$(hex40 d).json"; aged "$S/idd-ci-gate-$(hex40 d).json" 25
+printf '{}' > "$W/elsewhere$n.json"; aged "$W/elsewhere$n.json" 25; ln -s "$W/elsewhere$n.json" "$S/idd-ci-gate-$(hex40 e).json"; aged "$S/idd-ci-gate-$(hex40 e).json" 25
+# status writes nothing and removes nothing
+status; [ -e "$S/idd-ci-gate-$(hex40 a).json" ] && ok || bad "status removed an old result file"
+# a run that stores nothing removes nothing
+cfg '{"ci":{"mode":"remote"}}'; run; expect "remote, old result files" 10 remote; [ -e "$S/idd-ci-gate-$(hex40 a).json" ] && ok || bad "a run that stored nothing removed an old result file"
+cfg '{"ci":{"command":"true"}}'; run; expect "stored, with old result files beside it" 0 pass
+[ ! -e "$S/idd-ci-gate-$(hex40 a).json" ] && ok || bad "a result file older than a day is still there"
+[ ! -e "$S/idd-ci-gate-$(hex40 c)$(hex40 c | cut -c1-24).json" ] && ok || bad "an old result file of a sha256 repository is still there"
+[ -e "$S/idd-ci-gate-$(hex40 b).json" ] && ok || bad "a result file younger than a day was removed"
+[ "$(stored result)" = pass ] && ok || bad "this run's own result is not the new one: $(stored result)"
+for keep in idd-ci-gate-notes.json "idd-ci-gate-$(hex40 a).json.bak" idd-all-result-7.json idd-all-run-7.json "idd-ci-gate-$(hex40 d).json" "idd-ci-gate-$(hex40 e).json"; do
+  [ -e "$S/$keep" ] || [ -L "$S/$keep" ] && ok || bad "removed something that is not an old result file of the gate: $keep"
+done
+[ -e "$W/elsewhere$n.json" ] && ok || bad "a file behind a link in the state directory was removed"
 
 # usage
 OUT=$(bash "$GATE" run 2>/dev/null); RC=$?; expect "missing --commit" 4 error

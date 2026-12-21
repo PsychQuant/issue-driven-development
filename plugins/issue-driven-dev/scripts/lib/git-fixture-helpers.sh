@@ -65,11 +65,17 @@ git_fixture_setup() {
   export GIT_CONFIG_GLOBAL="$IDD_GIT_FIXTURE_ROOT/config"
   export XDG_CONFIG_HOME="$IDD_GIT_FIXTURE_ROOT/xdg"   # its git/ignore and git/attributes are read by default
   export GIT_TEMPLATE_DIR="$IDD_GIT_FIXTURE_ROOT/template"
-  # The template brings no hook; it has the two directories tests write into.
+  # The template brings no hook; it has the two directories tests write into, and a config that every repository
+  # made from it starts with (#838): no background maintenance and no auto gc. `git commit` can otherwise start
+  # `git maintenance run --auto`, whose lock file under .git/objects comes and goes while a suite copies the
+  # repository with `cp -R`. The template reaches `git init` and `git clone` alike, and a suite that empties or
+  # replaces the global config below (rest-queue does) does not undo it.
   { mkdir -p -- "$TMPDIR" "$XDG_CONFIG_HOME" "$GIT_TEMPLATE_DIR/info" "$GIT_TEMPLATE_DIR/hooks" &&
-    : > "$GIT_TEMPLATE_DIR/info/exclude"; } || git_fixture_die 'cannot create private directories'
-  printf '[user]\n\tname = IDD Fixture\n\temail = fixture@example.invalid\n' > "$GIT_CONFIG_GLOBAL" \
-    || git_fixture_die 'cannot write private config'
+    : > "$GIT_TEMPLATE_DIR/info/exclude" &&
+    printf '[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n' > "$GIT_TEMPLATE_DIR/config"; } \
+    || git_fixture_die 'cannot create private directories'
+  printf '[user]\n\tname = IDD Fixture\n\temail = fixture@example.invalid\n[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n' \
+    > "$GIT_CONFIG_GLOBAL" || git_fixture_die 'cannot write private config'
 }
 
 git_fixture_place() { # path that may not exist yet → FIXTURE_PLACE: the same path with every link resolved

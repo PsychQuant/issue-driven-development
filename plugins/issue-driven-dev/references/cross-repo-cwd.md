@@ -97,21 +97,21 @@ Some skills also accept `--target owner/repo` (e.g. `idd-issue`, `idd-list`, `id
 
 `idd-implement` / `idd-verify` / `idd-all` require `--cwd` because they do local git writes that need a real working tree. `idd-all` does not take `--target` at all: it refuses any `--` flag it does not know (#478).
 
-## Parallel Worktree Pattern
+## Parallel pipelines: a folder for each issue
 
-A git worktree of the **same** repo is a valid `--cwd` target: it has its own `.git` link and inherits the repo's `origin` remote, so the Step 0 resolution algorithm derives the same `$GITHUB_REPO` and treats it like any other clone. To run multiple IDD pipelines concurrently, give each issue its own worktree instead of fighting over one working tree:
+A second working folder of the **same** repo is a valid `--cwd` target: it has the repo's `origin` remote, so the Step 0 resolution algorithm derives the same `$GITHUB_REPO`. To run multiple IDD pipelines concurrently, give each issue its own folder instead of fighting over one working tree. The folder is a standalone clone (`scripts/idd-clone.py`), not a git linked worktree: the spec preflight stops in a linked worktree (#480, #839).
 
 ```bash
-WT=$(bash plugins/issue-driven-dev/scripts/idd-worktree.sh create 43)  # prints .claude/worktrees/idd-43/
-/idd-diagnose #43 --cwd "$WT"
-/idd-implement #43 --cwd "$WT"
-/idd-verify  #43 --cwd "$WT"
+DIR=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" create 43 --repo-root "$PWD" | tail -1)  # prints <main folder>/.claude/worktrees/clone-43
+/idd-diagnose #43 --cwd "$DIR"
+/idd-implement #43 --cwd "$DIR"
+/idd-verify  #43 --cwd "$DIR"
 ```
 
-每個 issue 一個 worktree → N 條 pipeline 互不踩 working tree，各自開各自的 PR。完整 convention（layout、lifecycle、N-PRs-not-merge-back convergence）見 [`worktree-isolation.md`](worktree-isolation.md)。
+每個 issue 一個資料夾 → N 條 pipeline 互不踩 working tree，各自開各自的 PR。clone 的內容、清除與結束碼見 [`worktree-isolation.md`](worktree-isolation.md) § Standalone clone。`idd-worktree.sh` 開的 linked worktree 只適用該檔 § Linked worktree 還適用於哪些工作 列的三種情形。
 
 ## See Also
 
 - [`pr-flow.md`](pr-flow.md) — PR vs direct-commit path resolution (orthogonal to cwd)
 - [`config-protocol.md`](config-protocol.md) — `.claude/issue-driven-dev.local.md` config (also independent of cwd flag)
-- [`worktree-isolation.md`](worktree-isolation.md) — parallel IDD via git worktrees (`--cwd` per issue, Case B isolation)
+- [`worktree-isolation.md`](worktree-isolation.md) — a folder of its own per issue (`--cwd`): the standalone clone, and where a git linked worktree still applies

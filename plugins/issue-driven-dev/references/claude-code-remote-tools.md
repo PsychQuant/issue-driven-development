@@ -51,8 +51,8 @@ its exit code, never by its output.
 | `gh pr diff P --repo R` | `gh api repos/R/pulls/P -H "Accept: application/vnd.github.diff"` |
 | `gh pr checkout P --repo R` | `git fetch origin pull/P/head:pr-P && git checkout --no-overwrite-ignore pr-P` |
 | `gh pr comment P …` | `gh-egress.sh comment P …` (a pull request takes issue comments by its number) |
-| `gh pr create --title T --body-file B --base D --head H` | `gh api repos/R/pulls -X POST -f title=T -f head=H -f base=D -F body=@B --jq .html_url` |
-| `gh pr edit P --body-file B` | `gh api repos/R/pulls/P -X PATCH -F body=@B` |
+| `gh pr create --title T --body-file B --base D --head H` | `gh-egress.sh pr-create --repo R --title T --body-file B --base D --head H` (#832) |
+| `gh pr edit P --body-file B` | `gh-egress.sh pr-edit P --repo R --body-file B`; `--title T` changes the title |
 | `gh repo view R --json F` | `gh-rest.sh repo-view --repo R --json F` — fields `nameWithOwner,defaultBranchRef,isFork,parent,visibility,isPrivate,url,viewerPermission` |
 | `gh label list --repo R` | `gh api "repos/R/labels?per_page=100" --paginate --jq '.[].name'` |
 | `gh label create NAME …` | `gh api repos/R/labels -X POST -f name=NAME -f color=… -f description=…` |
@@ -60,8 +60,9 @@ its exit code, never by its output.
 | `gh release view`, `gh release create`, `gh release upload` (attachments) | not verified in a cloud session; when one fails, say that the attachment was not uploaded |
 | `gh auth status` | `gh auth status \|\| gh api user --jq .login`: the first always fails in a cloud session, the second asks the API the run will use |
 
-Issue writes go through `scripts/gh-egress.sh`, cloud or not: it runs the privacy, mention and attestation gates, and its
-dispatch is REST everywhere. Never write an issue or a comment with a raw `gh api -X POST`.
+Issue writes, and the title and body of a pull request (#832), go through `scripts/gh-egress.sh`, cloud or not: it runs
+the privacy, mention and attestation gates, and its dispatch is REST everywhere. Never write an issue, a comment or a
+pull request with a raw `gh api -X POST`.
 
 `gh-egress.sh` accepts a closed list of flags and refuses any other with exit 14, instead of dropping it:
 
@@ -69,6 +70,8 @@ dispatch is REST everywhere. Never write an issue or a comment with a raw `gh ap
 - `comment`: the issue (number or URL), `--repo --body --body-file`
 - `edit`: the issue, `--repo --title --body --body-file --add-label --remove-label --add-assignee --remove-assignee --milestone --remove-milestone --allow-heading-loss` (the last one is the transport's own: it skips the #345 read of the body the edit replaces, and never reaches gh)
 - `edit-comment`: the comment number, `--repo --body-file`
+- `pr-create`: `--repo --title --body --body-file --base --head`, all of title, body, base and head
+- `pr-edit`: the pull request (number or URL), `--repo --title --body --body-file`, at least one of title and body
 
 `--repo` takes `OWNER/REPO`, `HOST/OWNER/REPO` or a repository URL. Without it both helpers take `GH_REPO`, then the git
 remote `gh` would take, with its host; name the repository all the same: in a cloud session the remote can be a proxy

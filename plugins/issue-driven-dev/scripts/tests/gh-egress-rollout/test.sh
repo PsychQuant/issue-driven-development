@@ -12,9 +12,9 @@
 # Whitelist (deliberately NOT wired / not egress):
 #   - `gh issue close`            — not a content egress verb (wrapper scope is
 #                                   create|comment|edit per #202 D2)
-#   - writes that carry no body (labels, assignees, milestone) and writes to pull
-#     requests themselves (gh pr create / gh pr edit / gh api …/pulls): the
-#     wrapper has no verb for them. The closed list is in scripts/egress-callsites.py
+#   - writes that carry no body (labels, assignees, milestone). Writes to pull requests themselves
+#     (gh pr create / gh pr edit / gh api …/pulls) are NO LONGER excused (#832): they route through
+#     the wrapper's pr-create and pr-edit verbs. The closed list is in scripts/egress-callsites.py
 #   - audit-block PATCH surgery is NO LONGER excused (#483): comment PATCHes route
 #     through the wrapper's edit-comment verb, like idd-edit's since #273
 #   - prose/table MENTIONS of `gh issue comment` (rules text, rationale) — only
@@ -126,6 +126,23 @@ refute_output_grep "idd-all-chain: raw root-body edit gone" \
   'gh issue edit "$ROOT_ISSUE" -R "$GITHUB_REPO" --body "$NEW_BODY"' "$SK/idd-all-chain/SKILL.md"
 assert_output_grep "idd-all-chain: a body that could not be read is not overwritten" 'audit not written' "$SK/idd-all-chain/SKILL.md"
 
+# ── #832: a pull request's title and body go through the wrapper too ──
+# spec-example: gh-egress-call-sites / the pull request writes that went around the wrapper
+REFS="$PLUGIN_ROOT/references"
+for f in "$SK/idd-implement/SKILL.md" "$SK/idd-all-chain/SKILL.md" "$REFS/pr-flow.md"; do
+  n="${f#"$PLUGIN_ROOT"/}"
+  assert_output_grep "$n: the pull request is opened through gh-egress.sh pr-create" 'scripts/gh-egress.sh" pr-create ' "$f"
+  refute_output_grep "$n: no raw gh pr create with a body is left" 'gh pr create --title "$PR_TITLE" --body "$PR_BODY"' "$f"
+done
+refute_output_grep "idd-all-chain: the raw cluster pull request line is gone" 'PR_URL=$(gh pr create -R "$GITHUB_REPO"' "$SK/idd-all-chain/SKILL.md"
+P5="$(awk '/^### Phase 5: /{on=1} /^### Phase 5c/{on=0} on' "$SK/idd-all/SKILL.md")"
+assert_grep "idd-all Phase 5: a new pull request is opened through pr-create" 'scripts/gh-egress.sh" pr-create ' "$P5"
+assert_grep "idd-all Phase 5: an open one is refreshed through pr-edit" 'scripts/gh-egress.sh" pr-edit ' "$P5"
+assert_grep "idd-all Phase 5: the text of a rest issue is checked before close-stage.py opens the pull request" 'scripts/gh-egress.sh" check ' "$P5"
+refute_grep "idd-all Phase 5: no raw POST or PATCH to the pulls endpoint is left" '-X P' "$(printf '%s\n' "$P5" | grep '/pulls')"
+assert_grep "idd-all Phase 5: the privacy level is resolved in the block that sends" 'SCRUB_LEVEL=enforce' "$P5"
+assert_grep "idd-all Phase 5: a refusal of the wrapper is told apart from a failure of gh" '10 or more' "$P5"
+
 # ── #483 / #427: no body-carrying write in any skill's code block goes around the wrapper ──
 # spec-example: gh-egress-call-sites / which writes the call-site scan reports
 # The list above names skills one by one; the writes it never named (idd-plan, idd-clarify, idd-close's residue
@@ -158,19 +175,29 @@ B='```'
   printf 'gh issue edit 5 --repo o/r --add-label bug\n'
   printf 'gh issue edit 5 --milestone M --add-assignee me\n'
   printf 'gh issue close 5 --reason completed\n'
-  printf 'gh pr create --title T --body B\n'
-  printf 'gh api repos/o/r/pulls -X POST -f title=T -F body=@f\n'
+  printf 'gh pr create --title T --body B\n'                                                 # 21 (#832)
+  printf 'gh api repos/o/r/pulls -X POST -f title=T -F body=@f\n'                            # 22
   printf 'gh api repos/o/r/issues/5/labels -X POST -f "labels[]=bug"\n'
   printf 'gh api "repos/o/r/issues/5" --jq .body\n'
   printf 'bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment 5 --repo o/r --body B --scrub-attested warn\n'
+  printf 'gh pr edit 7 --repo o/r --body-file f\n'                                           # 26
+  printf 'gh pr edit 7 --title T2\n'                                                         # 27
+  printf 'gh pr edit 7 --add-label bug\n'
+  printf 'printf %%s "$B" | gh api "repos/o/r/pulls/7" -X PATCH -F body=@- >/dev/null\n'     # 29
+  printf 'gh api repos/o/r/pulls/7 -X PATCH -f title=T\n'                                    # 30
+  printf 'gh api repos/o/r/pulls/7 --input payload.json\n'                                   # 31
+  printf 'gh api repos/o/r/pulls/7/merge -X PUT -f merge_method=squash -f commit_title=T\n'
+  printf 'gh api "repos/o/r/pulls?state=open&head=o:b"\n'
+  printf 'gh pr view 7 --json title,body\n'
+  printf 'PR_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" pr-create --repo o/r --title T --body B --base main --head b --scrub-attested warn)\n'
   printf '%s\n' "$B"
 } > "$FX/skills/a/SKILL.md"
 printf '~~~\ngh issue comment 1 --body x\n~~~\n' > "$FX/references/sub/deep.md"
 printf '%s\ngh issue create --title T\n%s\n' "$B" "$B" > "$FX/rules/r.md"
 FOUT="$(python3 "$SCAN" --root "$FX" 2>&1)"; FRC=$?
 assert_eq "fixture: raw writes found → exit 1" 1 "$FRC"
-assert_eq "fixture: the thirteen raw writes and no other line" \
-  "references/sub/deep.md:2 rules/r.md:2 skills/a/SKILL.md:5 skills/a/SKILL.md:6 skills/a/SKILL.md:7 skills/a/SKILL.md:8 skills/a/SKILL.md:10 skills/a/SKILL.md:11 skills/a/SKILL.md:12 skills/a/SKILL.md:13 skills/a/SKILL.md:14 skills/a/SKILL.md:15 skills/a/SKILL.md:16" \
+assert_eq "fixture: the twenty raw writes and no other line" \
+  "references/sub/deep.md:2 rules/r.md:2 skills/a/SKILL.md:5 skills/a/SKILL.md:6 skills/a/SKILL.md:7 skills/a/SKILL.md:8 skills/a/SKILL.md:10 skills/a/SKILL.md:11 skills/a/SKILL.md:12 skills/a/SKILL.md:13 skills/a/SKILL.md:14 skills/a/SKILL.md:15 skills/a/SKILL.md:16 skills/a/SKILL.md:21 skills/a/SKILL.md:22 skills/a/SKILL.md:26 skills/a/SKILL.md:27 skills/a/SKILL.md:29 skills/a/SKILL.md:30 skills/a/SKILL.md:31" \
   "$(printf '%s\n' "$FOUT" | sed -E 's/^([^:]+:[0-9]+):.*/\1/' | sort -t: -k1,1 -k2,2n | tr '\n' ' ' | sed 's/ $//')"
 python3 "$SCAN" --root "$FX/nowhere" >/dev/null 2>&1; assert_eq "a root with no skills directory is a usage error (exit 2)" 2 $?
 python3 "$SCAN" --bogus >/dev/null 2>&1; assert_eq "an unknown argument is a usage error (exit 2)" 2 $?

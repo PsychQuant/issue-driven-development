@@ -576,7 +576,7 @@ printf '%s' "$EW_BLOCK" > "$VERIFY_DIR/ew-block.md"
 
 # ── 規格對照（#480）：只有 code profile 才組；prose / academic 跳過，SPEC_BLOCK 留空 ──
 # 三樣東西都是程式產生的結果，但會帶著受審規格的標題與留言的片段（所以資料放在下面的 fence 裡）：這張 issue 宣告了什麼（最新一則由
-# 有寫入權的帳號貼的 Implementation Complete 的 **Spec**: 行）、審查範圍改了哪些規格檔、
+# 有寫入權的帳號或執行這次流程的帳號貼的 Implementation Complete 的 **Spec**: 行，#840）、審查範圍改了哪些規格檔、
 # 兩個機械檢查（spec-change.py links / archived）的結果。檢查失敗或讀不到一律照實寫進來，
 # 由 Step 3 寫成 Blocking 列，不當成「沒有問題」。
 # 留言抓取失敗要在抓取那一步就認出來：讀到空檔時 declared 會回 legacy，所有規格檢查就被跳過
@@ -589,11 +589,12 @@ SPEC_DA="not used"
 if [ "${VERIFY_PROFILE:-code}" = code ]; then
   SPEC_IC=$(mktemp "${TMPDIR:-/tmp}/idd-verify-ic.XXXXXX")
   SPEC_FETCH_OK=yes
-  # One selection, shared with idd-close Step 1.57: spec-change.py ic (verify round 1 of #480).
+  # One selection, shared with idd-close Step 1.57: spec-change.py ic (verify round 1 of #480). Here the comment of the
+  # account running the verify counts too (#840); the close gate reads writers only.
   SPEC_JSON=$(mktemp "${TMPDIR:-/tmp}/idd-verify-comments.XXXXXX")
   gh api "repos/$GITHUB_REPO/issues/$NUMBER/comments" --paginate > "$SPEC_JSON" 2>/dev/null || SPEC_FETCH_OK=no
   if [ "$SPEC_FETCH_OK" = yes ]; then
-    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" ic --comments "$SPEC_JSON" > "$SPEC_IC" || SPEC_FETCH_OK=no
+    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" ic --comments "$SPEC_JSON" --authors writers-or-operator > "$SPEC_IC" || SPEC_FETCH_OK=no
   fi
   rm -f "$SPEC_JSON"
   if [ "$SPEC_FETCH_OK" = no ]; then
@@ -956,7 +957,7 @@ if CLOSING_REFS=$(gh pr view "$PR" --repo "$GITHUB_REPO" \
     printf '      %s\n' $CLOSING_REFS
     echo "    On merge GitHub will auto-close these, bypassing /idd-close's checklist"
     echo "    gate + closing summary. Strip the close trailer from the PR body before merge:"
-    echo "      gh pr edit $PR --repo $GITHUB_REPO --body '<body without the close-keyword + #digit trailer>'"
+    echo "      bash \"${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh\" pr-edit $PR --repo $GITHUB_REPO --body-file <a file with the body, without the close-keyword + #digit trailer> --scrub-attested <enforce|warn|light>"
   fi
 else
   echo "note: Step 0.8 Source 1 skipped — 'gh pr view --json closingIssuesReferences' failed"

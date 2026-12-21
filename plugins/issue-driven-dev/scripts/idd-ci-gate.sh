@@ -13,8 +13,10 @@
 # and reached through no link (a linked worktree reads the main worktree's, a submodule checkout its own); nothing in the
 # repository is executed or inferred, so running this in someone else's clone runs only what you configured.
 # It runs in a detached worktree of the commit, removed on every exit path. When the commit has a .gitmodules its
-# submodules are initialized there first (git submodule update --init --recursive, which may use the network). Anything the gate cannot decide is
-# error (4), which never counts as passing.
+# submodules are initialized there first (git submodule update --init --recursive, which may use the network); the
+# submodule.* entries that step writes into the clone's git config are put back when the run ends (#827). A submodule of
+# the commit that is then not checked out, and is not in ci.optional_submodules, is error (#826). Anything the gate
+# cannot decide is error (4), which never counts as passing.
 set -u
 # A relative PATH entry or BASH_ENV would resolve inside the clone, and a tracked bash could report a pass.
 unset BASH_ENV ENV
@@ -24,7 +26,9 @@ export PATH="$CLEAN_PATH"
 IDD_CI_GATE_SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"; export IDD_CI_GATE_SELF_DIR
 # -I: a script on stdin would otherwise import from the current directory, and a tracked json.py would run as code.
 exec python3 -I - "$@" <<'PY'
-import hashlib, json, os, re, shlex, shutil, signal, stat, subprocess, sys, tempfile, time, unicodedata
+import hashlib, json, os, re, shlex, shutil, signal, stat, subprocess, sys, tempfile, time
+
+sys.dont_write_bytecode = True
 from datetime import datetime
 
 SELF_DIR = os.environ.pop('IDD_CI_GATE_SELF_DIR', '')
@@ -123,51 +127,44 @@ def repo_roots(cwd):
                     'repository (git clone), set ci.command there, and run the gate in it')
 
 
-def norm(path):
-    return unicodedata.normalize('NFC', path).casefold()
+def load_configsource():
+    """lib/configsource.py, the check this gate shares with project-test.py and idd-clone.py (#841). The gate's
+    Python comes from stdin under -I, which keeps the script's directory out of the import path, so the module is
+    loaded by its file name beside this script. Without it nothing is checked, so nothing runs."""
+    import importlib.util
+    path = os.path.join(SELF_DIR, 'lib', 'configsource.py') if SELF_DIR else ''
+    try:
+        spec = importlib.util.spec_from_file_location('configsource', path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    except Exception as e:
+        finish('error', f'cannot load the config check that belongs to this gate (lib/configsource.py beside the script): '
+                        f'{type(e).__name__}')
 
 
 def check_config(root):
     """Refuse the config unless it is this user's own, not reachable through a link, and untracked."""
-    uid = os.getuid()
-    current = root
-    for part in CONFIG_PARTS:
-        current = os.path.join(current, part)
-        st = os.lstat(current)
-        if stat.S_ISLNK(st.st_mode):
-            finish('error', f'{current} is a symbolic link; the config must be a real file in this repository')
-        if st.st_uid != uid:
-            finish('error', f'{current} belongs to another user')
-        if st.st_mode & 0o022:
-            finish('error', f'{current} is writable by group or others')
-    if not stat.S_ISREG(os.lstat(current).st_mode):
-        finish('error', f'{current} is not a regular file')
-    # Ask from the root, never from the config's directory: git discovers a repository upward from where it runs,
-    # so a bare repository planted beside the file would answer "untracked". Names are compared casefolded and
-    # normalized, because a case-insensitive filesystem serves LOCAL.JSON as local.json. Any git failure refuses.
-    # A submodule at .claude or .claude/.idd shows only as a gitlink, never as the file inside it.
-    for parent in (os.path.join(root, '.claude'), os.path.join(root, '.claude', '.idd')):
-        if os.path.lexists(os.path.join(parent, '.git')):
-            finish('error', f'{parent} holds a .git entry; a command from a nested repository is not accepted')
-    listed = git(root, 'ls-files', '-s', '-z')
-    if listed.returncode != 0:
-        finish('error', f'cannot tell whether the config is tracked: {listed.stderr.strip()[:200]}')
-    target = norm('/'.join(CONFIG_PARTS))
-    gitlinks = {norm('.claude'), norm('.claude/.idd')}
-    for entry in listed.stdout.split('\0'):
-        if not entry:
-            continue
-        meta, _, name = entry.partition('\t')
-        if norm(name) == target:
-            rel = '/'.join(CONFIG_PARTS)
-            finish('error', f'{current} is tracked by git; a command in a tracked file is not accepted. '
-                            f'To repair it: `git rm --cached {rel}`, add {rel} to .gitignore, commit, and bring that commit '
+    source = load_configsource()
+
+    def run_git(where, *args):     # the gate's own git: its guards and its cleaned environment
+        got = git(where, *args)
+        return got.returncode, got.stdout, got.stderr
+    try:
+        current = source.check(root, os.getuid(), run_git)
+    except source.Refused as no:
+        where = os.path.join(root, *no.rel.split('/'))
+        if no.code == 'tracked':
+            finish('error', f'{where} is tracked by git; a command in a tracked file is not accepted. '
+                            f'To repair it: `git rm --cached {no.rel}`, add {no.rel} to .gitignore, commit, and bring that commit '
                             'to the default branch. Set ci.command only after that, and keep a copy of it: a checkout that '
                             'crosses that commit writes the tracked version over the file, or removes it')
-        if meta.startswith('160000') and norm(name) in gitlinks:
-            finish('error', f'{name} is a submodule; a command from a nested repository is not accepted')
+        if no.code == 'git-failed':
+            finish('error', f'cannot tell whether the config is tracked: {no.detail}')
+        finish('error', no.text(no.rel if no.code == 'submodule' else where))
     # Filter names come from the repository's .gitattributes, so they cannot be switched off by name: a filter
     # configured in this clone's own .git/config (a copied directory, a tarball) is refused before any checkout.
+    # This guards the gate's checkout, not the config file, so it is the gate's own and not in the shared check.
     local = git(root, 'config', '--local', '--includes', '--name-only', '--get-regexp', r'^(filter\.|include\.|includeif\.)')
     if local.returncode == 0 and local.stdout.strip():
         finish('error', 'this clone configures git filters or includes in its own .git/config; refusing to check anything out')
@@ -278,10 +275,10 @@ def default_signals():
         signal.signal(s, signal.SIG_DFL)
 
 
-def run_group(argv, checkout, log_path, timeout, env, started=None):
+def run_group(argv, checkout, log_path, timeout, env, started=None, mode='wb'):
     """Returns the program's exit code, or None on timeout. No process of its process group outlives this call;
     a daemon that starts its own session (setsid) does."""
-    with open(log_path, 'wb') as log:
+    with open(log_path, mode) as log:
         proc = subprocess.Popen(argv, cwd=checkout, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                                 start_new_session=True, env=env, preexec_fn=default_signals)
     code = None
@@ -330,17 +327,172 @@ def exit_text(code):
     return f'{code} — the check was ended by signal {name}; it did not end by itself, so this is not the commit failing a test'
 
 
-def init_submodules(checkout, log_path, timeout):
+def gitlinks(top):
+    """{path: commit} for every gitlink the HEAD of the repository at `top` records; None when git cannot say."""
+    got = git(top, 'ls-tree', '-r', '-z', 'HEAD')
+    if got.returncode != 0:
+        return None
+    links = {}
+    for entry in got.stdout.split('\0'):
+        meta, tab, path = entry.partition('\t')
+        if tab and meta.startswith('160000 '):
+            links[path] = meta.split()[2]
+    return links
+
+
+def module_paths(top):
+    """[(name, path)] of the submodules that .gitmodules of the work tree at `top` names; [] when it cannot be read."""
+    listed = git(top, 'config', '-f', '.gitmodules', '-z', '--get-regexp', r'^submodule\..*\.path$')
+    found = []
+    for entry in listed.stdout.split('\0') if listed.returncode == 0 else []:
+        key, newline, value = entry.partition('\n')
+        if newline:
+            found.append((key[len('submodule.'):-len('.path')], value))
+    return found
+
+
+def borrow_submodules(cwd, checkout, log_path, deadline, env):
+    """#820: a linked worktree keeps its submodule repositories apart from the clone's, so the step would fetch every
+    submodule again on each run. A submodule of the checkout's top level whose repository the clone already holds
+    (<git directory>/modules/<name>) is cloned with that repository as a reference: objects on disk are not fetched.
+    The URL is still asked. Anything that goes wrong here is put back to "not tried", and the plain step that
+    follows clones it as before; the result of the check never depends on this function."""
+    common = git(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+    own = git(checkout, 'rev-parse', '--absolute-git-dir')
+    links = gitlinks(checkout)
+    if common.returncode != 0 or own.returncode != 0 or not links:
+        return
+    held = os.path.realpath(os.path.join(common.stdout.strip(), 'modules'))
+    wanted = [(name, path, os.path.realpath(os.path.join(held, name))) for name, path in module_paths(checkout)
+              # The name comes from the commit: it must stay below the two modules directories.
+              if path in links and not any(part in ('', '.', '..') for part in name.split('/'))]
+    wanted = [(name, path, reference) for name, path, reference in wanted
+              if reference.startswith(held + os.sep) and os.path.isdir(os.path.join(reference, 'objects'))]
+    # `git submodule init` without a path registers what `update --init` would: the update below, without --init,
+    # then leaves out the submodules git would leave out (not active, update=none), as the plain step does.
+    if not wanted or run_group(['git', *GIT_GUARD, 'submodule', 'init'], checkout, log_path,
+                               max(deadline - time.monotonic(), 1), env, mode='ab') != 0:
+        return
+    for name, path, reference in wanted:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return
+        sub = os.path.join(checkout, path)
+        code = run_group(['git', *GIT_GUARD, 'submodule', 'update', '--reference', reference, '--', path],
+                         checkout, log_path, left, env, mode='ab')
+        # With the clone's objects at hand git checks out a commit the URL never offered. Without them the step
+        # fails on such a commit, so the commit must be reachable from what this clone got from the URL.
+        offered = git(sub, 'rev-list', '--count', links[path], '--not', '--remotes', '--tags') \
+            if code == 0 and os.path.lexists(os.path.join(sub, '.git')) else None
+        if offered is None or offered.returncode != 0 or offered.stdout.strip() != '0':
+            shutil.rmtree(os.path.join(own.stdout.strip(), 'modules', name), ignore_errors=True)
+            shutil.rmtree(sub, ignore_errors=True)
+            os.makedirs(sub, exist_ok=True)
+
+
+def init_submodules(cwd, checkout, log_path, timeout):
     """#655: a detached worktree holds no submodule content, and a commit that needs its submodules cannot build
     without it. Only when the commit has a .gitmodules. Returns None when done, else why it could not be done: that
     is the environment's failure (network, an unreachable URL), never the commit's."""
     if not os.path.lexists(os.path.join(checkout, '.gitmodules')):
         return None
     env = dict(ENV, GIT_TERMINAL_PROMPT='0')    # a URL that asks for a password fails instead of waiting
-    code = run_group(['git', *GIT_GUARD, 'submodule', 'update', '--init', '--recursive'], checkout, log_path, timeout, env)
+    deadline = time.monotonic() + timeout       # one time limit for the whole step
+    borrow_submodules(cwd, checkout, log_path, deadline, env)
+    left = deadline - time.monotonic()
+    if left <= 0:
+        return 'timed out'
+    code = run_group(['git', *GIT_GUARD, 'submodule', 'update', '--init', '--recursive'], checkout, log_path, left, env, mode='ab')
     if code == 0:
         return None
     return 'timed out' if code is None else f'git submodule update exited {code}'
+
+
+def submodule_config(cwd):
+    """The submodule.* entries of the clone's own git config as (key, value) pairs in file order; None when git
+    cannot say."""
+    got = git(cwd, 'config', '--local', '-z', '--get-regexp', r'^submodule\.')
+    if got.returncode == 1:
+        return []
+    if got.returncode != 0:
+        return None
+    return [tuple(entry.partition('\n')[::2]) for entry in got.stdout.split('\0') if entry]
+
+
+def restore_submodule_config(cwd, before, made=None):
+    """#827: `git submodule update --init` in a linked worktree writes submodule.<name>.url, .active and .update
+    into the config the worktree shares with the clone, and sets an existing .active to true. A key this run's step
+    changed (its values went from `before` to `made`, read right after the step) is put back: one it added is
+    removed, one it changed gets its old values. Only while the key still has the values this run gave it: a key
+    another run of the gate on the same clone, or the user, changed since is left as it is, so that a run whose
+    snapshot already held another run's entries does not write them back after that run removed them (review of
+    PR #860). Without `made` (a signal during the step) what is there now counts as this run's. Returns the keys that
+    could not be put back. Two runs at the same time can still meet in a way this cannot see (one removes an entry
+    while the other's `git submodule update` is reading it); that run then fails its submodule step, and is error."""
+    after = submodule_config(cwd)
+    if after is None:
+        return ['(the config could not be read)']
+    was, now, mine = {}, {}, {}
+    for into, entries in ((was, before), (now, after), (mine, after if made is None else made)):
+        for key, value in entries:
+            into.setdefault(key, []).append(value)
+    left = []
+    # The step adds keys and sets values; it removes none. A key of the snapshot that is gone from `made` was
+    # removed by someone else (another run that put its own entries back), and is left as it is.
+    for key in mine:
+        if mine.get(key) == was.get(key) or now.get(key) != mine.get(key):
+            continue
+        done = key not in now or git(cwd, 'config', '--local', '--unset-all', key).returncode == 0
+        for value in was.get(key, []) if done else []:
+            done = git(cwd, 'config', '--local', '--add', key, value).returncode == 0 and done
+        if not done:
+            left.append(key)
+    return left
+
+
+def why_left_out(top, path, head, sha):
+    """Why the submodule at `path` of the repository at `top` is not checked out at `sha`, as far as it can be read."""
+    if head is not None and head.returncode == 0:
+        return f'it is at {head.stdout.strip()[:12]}, and the commit records {sha[:12]}'
+
+    def conf(*args):
+        got = git(top, 'config', *args)
+        return got.stdout.strip() if got.returncode == 0 else None
+    names = [n for n, p in module_paths(top) if p == path] if os.path.lexists(os.path.join(top, '.gitmodules')) else []
+    name = names[-1] if names else None
+    if name is None:
+        return 'it has no entry in .gitmodules'
+    update = conf('--get', f'submodule.{name}.update')
+    if update is None:
+        update = conf('-f', '.gitmodules', '--get', f'submodule.{name}.update')
+    if update == 'none':
+        return 'update=none'
+    active = conf('--type=bool', '--get', f'submodule.{name}.active')
+    if active == 'false' or (active is None and (conf('--get-all', 'submodule.active') is not None
+                                                 or conf('--get', f'submodule.{name}.url') is None)):
+        return 'not active'
+    return 'git submodule update left it out'
+
+
+def left_out(top, prefix, optional, found):
+    """#826: `git submodule update` exits 0 and leaves out a submodule whose update is none or that is not active.
+    Appends (path from the checkout's root, reason) for every gitlink below `top`, at any depth, that is not
+    checked out at the commit its repository records. A path in `optional` is not looked at, nor anything below it."""
+    links = gitlinks(top)
+    if links is None:
+        found.append((prefix.rstrip('/') or '.', 'git could not list what the commit records'))
+        return
+    for path in sorted(links):
+        shown = prefix + path
+        if shown in optional:
+            continue
+        sub = os.path.join(top, path)
+        # Without a .git entry of its own, git would answer for the repository above.
+        head = git(sub, 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}') if os.path.lexists(os.path.join(sub, '.git')) else None
+        if head is not None and head.returncode == 0 and head.stdout.strip() == links[path]:
+            left_out(sub, shown + '/', optional, found)
+        else:
+            found.append((shown, why_left_out(top, path, head, links[path])))
 
 
 def write_record(path, result, sha, command, started, ended, code, checkout, log_path, post_tail):
@@ -416,6 +568,31 @@ def runs_now(cwd):
     return ids
 
 
+RESULT_NAME = re.compile(r'^idd-ci-gate-[0-9a-f]{40}(?:[0-9a-f]{24})?\.json$')   # a full sha1 or sha256 commit id
+RESULT_TTL = 24 * 3600   # the age at which the close stage drops a run state (close-stage.py STATE_TTL)
+
+
+def drop_old_results(where, keep):
+    """#821: one result file is left per checked commit, and nothing else removes them. When a new one is stored,
+    those last written more than a day ago go: regular files of this user whose name is the gate's own
+    (idd-ci-gate-<full commit id>.json), and nothing else in the directory. A failure to remove one is not an error."""
+    limit = time.time() - RESULT_TTL
+    try:
+        names = os.listdir(where)
+    except OSError:
+        return
+    for name in names:
+        if name == keep or not RESULT_NAME.match(name):
+            continue
+        path = os.path.join(where, name)
+        try:
+            st = os.lstat(path)
+            if stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and st.st_mtime < limit:
+                os.unlink(path)
+        except OSError:
+            pass
+
+
 def store_result(cwd, sha, command, result, started_utc, ended_utc, run_ids):
     """#659: the answer for this commit and command, left where the close stage keeps the run state of this clone
     (<work tree>/.claude/.idd/state), so that it need not run the same check on the same commit again. Written only
@@ -439,6 +616,7 @@ def store_result(cwd, sha, command, result, started_utc, ended_utc, run_ids):
             with os.fdopen(fd, 'w', encoding='utf-8') as f:
                 f.write(body)
             os.replace(tmp, target)
+            drop_old_results(current, os.path.basename(target))
         except OSError:
             try:
                 os.unlink(tmp)
@@ -489,6 +667,9 @@ def main(argv):
     remote_wait = ci.get('remote_wait_seconds', DEFAULT_REMOTE_WAIT)
     if isinstance(remote_wait, bool) or not isinstance(remote_wait, int) or not 0 < remote_wait <= MAX_REMOTE_WAIT:
         finish('error', f'ci.remote_wait_seconds must be a whole number from 1 to {MAX_REMOTE_WAIT}, got {remote_wait!r}')
+    optional = ci.get('optional_submodules', [])
+    if not isinstance(optional, list) or not all(isinstance(p, str) and p for p in optional):
+        finish('error', 'ci.optional_submodules must be a list of submodule paths (non-empty strings)')
     if mode == 'remote':
         if action == 'status':
             print(f'REMOTE_WAIT_SECONDS={remote_wait}')
@@ -513,17 +694,30 @@ def main(argv):
     log_path, record = os.path.join(work, 'output.log'), os.path.join(work, 'record.md')
     for s in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(s, lambda *_: sys.exit(EXIT['error']))
-    added = False
+    added, submodules_before, submodules_made = False, None, None
     try:
         add = git(cwd, 'worktree', 'add', '--quiet', '--detach', checkout, sha)
         if add.returncode != 0:
             finish('error', f'checkout failed: {add.stderr.strip()}')
         added = True
-        why = init_submodules(checkout, log_path, timeout)
+        if os.path.lexists(os.path.join(checkout, '.gitmodules')):
+            submodules_before = submodule_config(cwd)
+            if submodules_before is None:
+                finish('error', 'cannot read the submodule entries of the clone\'s git config; the submodule step was not started')
+        why = init_submodules(cwd, checkout, log_path, timeout)
+        if submodules_before is not None:
+            submodules_made = submodule_config(cwd)   # what this run's step left: the only entries it puts back
         if why:
             print(f'LOG={log_path}')
             finish('error', f'the submodules of {sha[:12]} could not be initialized in the checkout ({why}); '
                             'this is the environment, not a failing commit — see the log')
+        missing = []
+        left_out(checkout, '', optional, missing)
+        if missing:
+            finish('error', f'the checkout of {sha[:12]} does not hold these submodules at the commit it records: '
+                            + '; '.join(f'{path} ({why})' for path, why in missing)
+                            + '. This is the configuration or the environment, not a failing commit. A submodule that is '
+                              'left out on purpose is named in ci.optional_submodules of .claude/.idd/local.json')
         started, started_utc, run_ids = now(), utc(), runs_now(cwd)
         code = run_command(command, checkout, log_path, timeout)
         ended_utc = utc()
@@ -531,6 +725,13 @@ def main(argv):
         write_record(record, result, sha, command, started, now(), code, checkout, log_path, post_tail)
         print(f'RECORD={record}\nLOG={log_path}')
     finally:
+        for s in (signal.SIGTERM, signal.SIGHUP):      # a second signal must not cut the clean-up short
+            signal.signal(s, signal.SIG_IGN)
+        if submodules_before is not None:
+            left = restore_submodule_config(cwd, submodules_before, submodules_made)
+            if left:
+                print('idd-ci-gate: the submodule step changed these entries of the clone\'s git config and they could '
+                      f'not be put back: {", ".join(left)}', file=sys.stderr)
         if added:
             git(cwd, 'worktree', 'remove', '--force', checkout)
             shutil.rmtree(checkout, ignore_errors=True)

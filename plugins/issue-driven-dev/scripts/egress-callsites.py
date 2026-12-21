@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""egress-callsites.py — every body-carrying GitHub write in a skill's code block goes through gh-egress.sh (#483, #427).
+"""egress-callsites.py — every text-carrying GitHub write in a skill's code block goes through gh-egress.sh (#483, #427, #832).
 
     egress-callsites.py [--root <plugin root>]
 
 Reads the fenced code blocks of `skills/*/SKILL.md`, `references/**/*.md` and `rules/*.md` below the plugin root and
-prints one line `path:line: text` for every command that sends an issue body or a comment without the wrapper.
+prints one line `path:line: text` for every command that sends an issue body, a comment, or the title or body of a
+pull request without the wrapper.
 
 What counts (a closed list; nothing else is matched, and nothing is added by likeness):
 
@@ -12,11 +13,15 @@ What counts (a closed list; nothing else is matched, and nothing is added by lik
   2. `gh issue comment`, `gh pr comment`
   3. `gh issue edit` with `--body`, `-b`, `--body-file` or `-F`
   4. `gh api` on a path that holds `/issues` with a `body=` field or `--input`
+  5. `gh pr create` (#832)
+  6. `gh pr edit` with `--body`, `-b`, `--body-file`, `-F`, `--title` or `-t`
+  7. `gh api` on a path that holds `/pulls` with a `body=` field, a `title=` field or `--input`
 
-What does not count (also closed): `gh issue edit` without a body flag (labels, assignees, milestone), `gh issue close`,
-and writes to pull requests themselves (`gh pr create`, `gh pr edit`, `gh api …/pulls`): the wrapper has no verb for
-them. Text outside a code block is not read, and neither is a comment line inside one. A line that names
-`gh-egress.sh` is routed.
+What does not count (also closed): `gh issue edit` and `gh pr edit` without one of those flags (labels, assignees,
+milestone), `gh issue close`, a read of the pulls endpoint, and the merge of a pull request (`commit_title=` is not
+`title=`). Text outside a code block is not read, and neither is a comment line inside one. A line that names
+`gh-egress.sh` is routed. The words count wherever they stand on a command line, inside an `echo` too: a line that
+only prints a command for a person is listed in ALLOW.
 
 A write that stays raw on purpose is listed in ALLOW with its reason, by file and exact text. An ALLOW entry that no
 longer matches a line is an error too, so the list cannot outlive the line it excuses.
@@ -39,12 +44,19 @@ BODY_FLAG = re.compile(r"(?<![\w-])(--body-file|--body|-b|-F)(?=[\s=]|$)")
 # `--field body=`, `--field=body=`, `-f body=`, `-fbody=`, each with a quote before the flag or before `body`
 API_BODY = re.compile(r"(?<![\w-])(?:(?:--field|--raw-field)(?:\s+|=)|-[fF](?:\s*|=))['\"]?body="
                       r"|(?<![\w-])--input(?=[\s=]|$)")
+TITLE_FLAG = re.compile(r"(?<![\w-])(--title|-t)(?=[\s=]|$)")
+API_TITLE = re.compile(r"(?<![\w-])(?:(?:--field|--raw-field)(?:\s+|=)|-[fF](?:\s*|=))['\"]?title=")
 RULES = (
     ("gh issue create", lambda s: re.search(r"\bgh\s+issue\s+create\b", s)),
     ("gh issue|pr comment", lambda s: re.search(r"\bgh\s+(issue|pr)\s+comment\b", s)),
     ("gh issue edit with a body", lambda s: re.search(r"\bgh\s+issue\s+edit\b", s) and BODY_FLAG.search(s)),
     ("gh api …/issues with a body", lambda s: re.search(r"\bgh\s+api\b", s) and re.search(r"/issues\b", s)
         and API_BODY.search(s)),
+    ("gh pr create", lambda s: re.search(r"\bgh\s+pr\s+create\b", s)),
+    ("gh pr edit with a title or a body", lambda s: re.search(r"\bgh\s+pr\s+edit\b", s)
+        and (BODY_FLAG.search(s) or TITLE_FLAG.search(s))),
+    ("gh api …/pulls with a title or a body", lambda s: re.search(r"\bgh\s+api\b", s) and re.search(r"/pulls\b", s)
+        and (API_BODY.search(s) or API_TITLE.search(s))),
 )
 FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
 

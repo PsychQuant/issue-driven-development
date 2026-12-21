@@ -358,10 +358,12 @@ DEFAULT=$(gh repo view "$GITHUB_REPO" --json defaultBranchRef -q .defaultBranchR
 CURRENT=$(git -C "$CWD" branch --show-current)
 [ "$CURRENT" = "$DEFAULT" ] || abort "Cluster branch must start from $DEFAULT (currently on $CURRENT)"
 
-# Concurrent-session isolation (#947): the abort above is the floor — refuse, don't yank.
-# Prefer an isolated `git worktree add` for the cluster branch so concurrent /idd runs
-# never share one tree; NEVER manually stash+checkout a shared tree that may hold another
-# session's WIP. Full rule: references/pr-flow.md → "Concurrent-session isolation".
+# Concurrent-session isolation (#947, #850): the abort above is the floor — refuse, don't yank. NEVER manually
+# stash+checkout a shared tree that may hold another session's WIP. When this folder is not free, the chain runs in a
+# standalone clone, not a linked worktree (the spec preflight stops in one): make it with
+#   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" create <lowest root> --repo-root "$CWD"
+# and start the chain again with --cwd <the folder it prints> (.claude/worktrees/clone-<lowest root>/). `idd-close` of
+# that root, run from the main folder, removes it once everything in it is on origin. references/worktree-isolation.md → "Cluster branch".
 
 # Build cluster branch name — dispatch on N
 TITLE=$(gh issue view "$LOWEST_ROOT" -R "$GITHUB_REPO" --json title -q .title)
@@ -632,6 +634,9 @@ echo "════════════════════════�
 if [ "$(git -C "$CWD" rev-list --count "$DEFAULT..$CLUSTER_BRANCH")" = 0 ]; then
   echo "→ No cluster PR: $CLUSTER_BRANCH has no commit. Set PR_URL=none and go on to Phase 4"; exit 0
 fi
+# The privacy level of the pull request's title and body (rules/privacy-scrubbing.md), filled in before the push (#832, #414)
+SCRUB_LEVEL='<SCRUB>'
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" scrub="$SCRUB_LEVEL" || exit 1
 # Push cluster branch
 git -C "$CWD" push -u origin "$CLUSTER_BRANCH"
 
@@ -730,10 +735,13 @@ $REVIEW_CHECKLIST_LINE
 EOF
 )
 
-PR_URL=$(gh pr create -R "$GITHUB_REPO" \
+# （#832）PR 的標題與正文也經 gh-egress.sh 送出，隱私等級是這個區塊開頭填的 $SCRUB_LEVEL。
+# 結束碼 10 以上是 wrapper 拒絕了標題或正文（原因在它印的那幾行，改掉再送）；10 以下是 gh 失敗。
+PR_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" pr-create --repo "$GITHUB_REPO" \
     --title "$PR_TITLE" \
     --body "$PR_BODY" \
-    --base "$DEFAULT" --head "$CLUSTER_BRANCH")
+    --base "$DEFAULT" --head "$CLUSTER_BRANCH" --scrub-attested "$SCRUB_LEVEL") \
+  || { echo "✗ Phase 3: the cluster PR was not opened (gh-egress exit $?) — branch $CLUSTER_BRANCH is pushed. 10 or more: it refused the title or the body; correct what its lines name and run this block again. Below 10: gh failed; open the PR by hand" >&2; exit 1; }
 
 echo "→ Cluster PR opened: $PR_URL"
 ```
@@ -968,7 +976,7 @@ EOF
 | Chain total roots > 10 at Phase 0 (v2.71+, #119) | Phase 0.4.5 fail-fast refuse with anti-pattern A3 cite (no cluster branch / no manifest created) |
 | Manifest helper invoked with 8 args under v2 helper | Helper exits 2 (usage error); sub-skill should pass 9th `root_id` arg |
 | Manifest helper detects v1 schema on disk | Helper exits 1 (schema mismatch); migration hint printed |
-| `gh pr create` 失敗 | Phase 3 abort, branch 已 push, 提示手動開 PR |
+| 開 cluster PR 失敗（`gh-egress.sh pr-create`：wrapper 拒絕或 gh 失敗） | Phase 3 abort, branch 已 push。wrapper 拒絕：改掉它指出的文字再跑；gh 失敗：手動開 PR |
 
 ---
 

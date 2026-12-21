@@ -72,6 +72,9 @@ cat > "$STUB/gh" <<'GH'
 # The calls Step 1.55 makes. Anything else fails, as an unknown gh command does.
 printf '%s\n' "$*" >> "$GH_LOG"
 case "$1 $2" in
+  # issue-prs.py (#813): the issue's creation time, and the pull requests of origin's repository (o/r in test mode)
+  "api repos/x/issues/issues/"*) printf '{"created_at": "%s"}\n' "$GH_ISSUE_CREATED" ;;
+  "api repos/o/r/pulls?"*)       [ -n "${GH_ORIGIN_PRS:-}" ] || { echo "gh: HTTP 404" >&2; exit 1; }; cat "$GH_ORIGIN_PRS" ;;
   "api repos/"*)  printf '{"full_name": "%s"}\n' "${2#repos/}" ;;        # repo-current.py: the name is current
   "issue view")   [ "${GH_ISSUE_FAIL:-0}" = 1 ] && exit 1; printf '%s\n' "$GH_ISSUE_CREATED" ;;
   "pr list")      [ "${GH_PRS_FAIL:-0}" = 1 ] && { echo "gh: HTTP 502" >&2; exit 1; }
@@ -92,7 +95,7 @@ run() {
   ( cd "$C" && PATH="$STUB:$PATH" IDD_GH_BIN="$STUB/gh" GH_LOG="$WORK/gh.log" HELPER_LOG="$WORK/helper.log" \
       GH_PRS="$WORK/prs.json" GH_ISSUE_CREATED="${ISSUE_CREATED:-2026-01-01T00:00:00Z}" \
       GH_PRS_FAIL="${PRS_FAIL:-0}" GH_ISSUE_FAIL="${ISSUE_FAIL:-0}" GH_VIEW_FAIL="${VIEW_FAIL:-0}" GH_DEFAULT="${GH_DEFAULT-main}" \
-      IDD_CLOSE_STAGE_TEST="${STAGE:-0}" \
+      IDD_CLOSE_STAGE_TEST="${STAGE:-0}" GH_ORIGIN_PRS="${ORIGIN_PRS:-}" \
       NUMBER="$2" GITHUB_REPO="${REPO:-o/r}" CWD="$C" CLAUDE_PLUGIN_ROOT="$ROOT" "$1" $f "$BLOCK" ) > "$WORK/out.txt" 2> "$WORK/err.txt"
 }
 out() { cat "$WORK/out.txt"; }
@@ -247,6 +250,37 @@ for sh in $SHELLS; do
   run "$sh" '35x'
   assert_grep "$sh: a non-numeric issue reference → skipped with a note" "is not numeric" "$(out)"
   assert_eq   "$sh: ...and gh is not asked" "" "$(cat "$WORK/gh.log")"
+done
+
+# (#813) The issue lives in x/issues and origin is o/r: the merged pull requests of o/r that cite x/issues#N are
+# candidates too, and a lookup there that did not run is not "no merged PR".
+# spec-example: idd-close-merge-completeness / the merged pull requests of origin's repository are candidates
+origin_pr() { # number, body, head commit → one merged pull request of origin's list, as REST gives it
+  printf '[{"number":%s,"created_at":"2026-02-01T00:00:00Z","merged_at":"2026-02-02T00:00:00Z","body":"%s","html_url":"https://github.com/o/r/pull/%s","merge_commit_sha":null,"head":{"ref":"idd/x","sha":"%s"}}]' "$1" "$2" "$1" "$3" > "$WORK/origin-prs.json"
+}
+for sh in $SHELLS; do
+  prs '[]'
+  origin_pr 55 'Refs x/issues#777' "$HEAD_ORPHAN"
+  STAGE=1 REPO=x/issues ORIGIN_PRS="$WORK/origin-prs.json" run "$sh" 777
+  assert_grep "$sh: origin's merged PR cites x/issues#777 → the helper gets its head commit" "--branch $HEAD_ORPHAN --baseline $MAIN_TIP" "$(cat "$WORK/helper.log")"
+  assert_grep "$sh: ...the step says where it looked" "Step 1.55: origin of this clone is o/r, not x/issues — 1 merged pull request there cites x/issues#777: o/r#55" "$(out)"
+  assert_grep "$sh: ...and the warning names the pull request with its repository" "did NOT land in origin/main — PR o/r#55:" "$(out)"
+  refute_grep "$sh: ...and the step does not say there is no merged PR" "$NO_PR" "$(out)"
+  # a bare #777 in origin's repository is that repository's own number
+  origin_pr 56 'Refs #777' "$HEAD_ORPHAN"
+  STAGE=1 REPO=x/issues ORIGIN_PRS="$WORK/origin-prs.json" run "$sh" 777
+  assert_eq   "$sh: a bare #777 in origin's repository is not the issue → the helper is not called" 0 "$(helper_calls)"
+  assert_grep "$sh: ...both lists were read and hold none: the direct-commit note" "$NO_PR" "$(out)"
+  # origin's list cannot be read: said, and not "no merged PR"
+  STAGE=1 REPO=x/issues run "$sh" 777
+  assert_grep "$sh: origin's pull requests cannot be read → said" "Step 1.55: the pull requests of origin (o/r) were not looked at: " "$(out)"
+  refute_grep "$sh: ...and not 'no merged PR'" "$NO_PR" "$(out)"
+  # the helper itself does not run
+  ( ROOT="$WORK/plugin-without-$sh"; mkdir "$ROOT" "$ROOT/scripts" || exit 1   # a new directory for each shell: ln never meets a link that is there
+    for f in "$WORK"/plugin/scripts/*; do [ "${f##*/}" = issue-prs.py ] || ln -s "$f" "$ROOT/scripts/${f##*/}"; done
+    STAGE=1 REPO=x/issues run "$sh" 777 )
+  assert_grep "$sh: issue-prs.py does not run → said" "Step 1.55: the pull requests of origin were not looked at (the helper did not run)" "$(out)"
+  refute_grep "$sh: ...and not 'no merged PR'" "$NO_PR" "$(out)"
 done
 
 print_summary close-merge-lookup

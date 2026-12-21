@@ -6,7 +6,9 @@ description: Mandatory repo-aware privacy-scrubbing gate every IDD skill MUST ru
 # Privacy-Scrubbing Gate Rule
 
 **The gate every IDD skill MUST pass a drafted body through BEFORE it dispatches to
-GitHub via `gh issue create` / `gh issue comment` / `gh issue edit`.**
+GitHub via `gh issue create` / `gh issue comment` / `gh issue edit`.** The title and the body of a pull
+request pass the same gate (#832): `gh-egress.sh pr-create` and `pr-edit`, never a raw `gh pr create`,
+`gh pr edit` or `gh api …/pulls`.
 
 Sibling to [`tagging-collaborators.md`](tagging-collaborators.md): both guard an
 *irreversible* GitHub side effect. Tagging guards `@`-mentions; this rule guards
@@ -103,7 +105,8 @@ own-public repo most identifiers are acceptable and over-blocking is noise.
 ## Deterministic enforcement — the `scripts/gh-egress.sh` choke point
 
 All egress routes through `bash "$CLAUDE_PLUGIN_ROOT/scripts/gh-egress.sh"
-<create|comment|edit> …` instead of raw `gh issue …`. The wrapper does two
+<create|comment|edit> …` instead of raw `gh issue …` (and `<pr-create|pr-edit> …` instead of raw `gh pr …`,
+#832). The wrapper does two
 things and **only** these:
 
 1. **Enforce the self-review attestation.** After running the self-review above

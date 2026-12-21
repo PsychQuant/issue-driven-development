@@ -25,7 +25,7 @@ This contract specifies how `/idd-close` Step 6.5 detects whether the closing re
 
 The marketplace half has one implementation, `scripts/marketplace-members.py`; `idd-close/SKILL.md` Step 6.5 and `scripts/lib/resolve-plugin-candidates.sh` call it and hold no copy of its logic. The wrapper half (`has_binary_wrapper`, `infer_distribution_type`) is written out here and inlined in Step 6.5; `scripts/tests/distribution-detection` runs both copies.
 
-### `marketplace-members.py scan --repo-root DIR [--cwd DIR] [--issue N]` (#549, #574)
+### `marketplace-members.py scan --repo-root DIR [--cwd DIR] [--issue N [--github-repo R]]` (#549, #574, #816)
 
 Is this repository a plugin of some marketplace, and under which name. It walks from `DIR` up to `$HOME` (inclusive; `/` is the bound when `DIR` is not below `$HOME`, a walk of its own: it looks for marketplaces, not for the IDD configuration) and reads each `.claude-plugin/marketplace.json` on the way. It stops at the first one that lists this repository; one that does not list it does not end the walk. Paths are compared after resolving links.
 
@@ -33,10 +33,17 @@ Is this repository a plugin of some marketplace, and under which name. It walks 
 
 | `source` | Compared | A member when |
 |----------|----------|---------------|
-| a string, such as `"./plugins/<name>"` | the directory it names, from the marketplace root | it exists and is the repository root or a directory inside it (a repository that hosts several plugins gives several members) |
+| a string, such as `"./plugins/<name>"`, or a bare name such as `"<name>"` | the directory it names, by the two rules below | it is the repository root or a directory inside it (a repository that hosts several plugins gives several members); a directory elsewhere is judged and is not a member |
 | `{"source": "github", "repo": R}` | `R`, which is `OWNER/REPO` on github.com | it is the repository `origin` names |
 | `{"source": "url", "url": U}` | `U`, a git URL (`https://`, `http://`, `ssh://`, `git@host:owner/repo`); the shorthand is not accepted, as in Claude Code | it is the repository `origin` names |
 | `{"source": "git-subdir", "url": U, "path": …}` | `U`, a git URL or the `OWNER/REPO` shorthand (github.com) | it is the repository `origin` names |
+
+**A string source is read by two rules, and no third (#815).** They are Claude Code's ([Marketplace reference](https://code.claude.com/docs/en/plugins/marketplace-reference), "Bare names under pluginRoot"):
+
+1. A bare name (no `/`, and not `.` or `..`) is read under `metadata.pluginRoot` when the marketplace sets one: with `"pluginRoot": "./plugins"`, `"formatter"` is `./plugins/formatter`.
+2. Every other string is a path from the marketplace root. So is a bare name when the marketplace sets no `pluginRoot`, or when the name is no directory under it (the reading before #815, kept for older manifests).
+
+`pluginRoot` does not apply to a source that starts with `./` or holds a `/` (`team-a/formatter` is a path from the root). Until #815 only rule 2 existed, and a bare name under `pluginRoot` read as "names another directory": when it was the only entry for the repository, the audit said `not a distribution repo`.
 
 "The repository `origin` names" is what `git remote get-url origin` prints in `DIR`, read as host and `OWNER/REPO` by `gh_rest.split_repo`. Two repositories are the same when host and `OWNER/REPO` are equal, letter case and a trailing `.git` aside; an ssh alias is resolved the way `gh` resolves it. An object entry that names another repository is judged, and is not a member.
 
@@ -47,6 +54,8 @@ Is this repository a plugin of some marketplace, and under which name. It walks 
 - a `repo` or `url` that cannot be read as a repository (a path with more than two parts, a `file://` URL, the shorthand in a `url` source);
 - every `github`, `url` and `git-subdir` entry when the origin of the repository cannot be read (no remote named `origin`, a local path, a URL that is not a repository);
 - a `source` that is neither a string nor an object, and an entry that is not an object;
+- a string that names no existing directory by either rule above, and an empty string (#815; before, such an entry read as "not a member");
+- a bare name when `metadata.pluginRoot` is set but cannot be used (not a string, empty, an absolute path, a path that leaves the marketplace) or `metadata` is not an object: where Claude Code would look is not known;
 - an entry that would be a member but has no name, or a name with a control character;
 - a `marketplace.json` that is not valid JSON, cannot be read, or whose `plugins` is not a list.
 
@@ -56,26 +65,40 @@ A URL is never printed: it can hold a credential.
 
 | Row | Meaning |
 |-----|---------|
-| `verdict` + `member` \| `none` \| `undetermined` \| `untouched` | Exactly one, first. `member`: at least one candidate. `none`: no `marketplace.json` on the way up, or every entry was judged and none is this repository. `undetermined`: no candidate, and at least one entry was not judged. `untouched`: a marketplace host whose commits citing `#N` touched no plugin (no candidate) |
+| `verdict` + `member` \| `none` \| `undetermined` \| `untouched` | Exactly one, first. `member`: at least one candidate. `none`: no `marketplace.json` on the way up, or every entry was judged and none is this repository. `undetermined`: no candidate, and at least one entry was not judged. `untouched`: a marketplace host where the change of issue `N` touched no plugin (no candidate) |
 | `candidate` + name | The plugin names. Plugins whose directory is an ancestor of `--cwd` come first, deepest first, then the rest in manifest order (#68; a directory whose name begins with another's is not inside it) |
 | `unjudged` + name + reason | One row for each entry that was not judged. An entry without a usable name is `entry <position>` |
 | `detected` + text | The text of the `- **Detected**:` audit line when nothing is distributed: `not a distribution repo (skipped)` for `none`, `not determined: N marketplace entry/entries could not be judged (skipped)` for `undetermined`, `no plugin touched (skipped)` for `untouched`. Absent for `member` |
-| `note` + text | Further audit bullets, for any verdict: `**Marketplace entries not judged**: name (reason); …` when there is an `unjudged` row; `**Commits read**: the K commit(s) citing #N (short hashes) changed no plugin source directory and not .claude-plugin/marketplace.json` for `untouched`; `**Plugins touched by the commits citing #N**: names (of M in this marketplace)` when a host's candidates were narrowed to some of them |
+| `note` + text | Further audit bullets, for any verdict: `**Marketplace entries not judged**: name (reason); …` when there is an `unjudged` row; `**Commits read**: <what was read> changed no plugin source directory and not .claude-plugin/marketplace.json` for `untouched`; `**Plugins touched by <what was read>**: names (of M in this marketplace)` when a host's candidates were narrowed to some of them; `**Commits read**: … could not be read whole; the candidates were not narrowed` when a declaring pull request exists and its files (or the list of pull requests) were not read whole. `<what was read>` is `the K commit(s) citing #N (short hashes)` for the local history alone, `merged PR #P of OWNER/REPO (F files) and the K commit(s) citing #N in the local history (short hashes)` with a pull request, and with `--github-repo` a note about the local history alone ends with `; read from the local history (<why>)` (#816) |
 
 **Callers.** `is_plugin_marketplace_member` is "there is a `candidate` row"; `resolve_plugin_name` is the first `candidate` row; the Step 6.5 caller contract for several candidates is unchanged (0 → not a plugin close; 1 → proceed; more than one, attended → AskUserQuestion with the first three and Other; unattended → the first, with an audit note). A caller that gets no rows at all (the scan did not run) writes `not determined: the marketplace check gave no answer (skipped)`. Tests: `scripts/tests/marketplace-members/`, `scripts/tests/resolve-plugin-candidates/`, and the Step 6.5 block as written in `scripts/tests/distribution-detection/`.
 
-**A marketplace host (#574).** A repository that holds its own `marketplace.json` and its plugins was `plugin` for every close, whatever the issue changed. With `--issue N` the candidates are narrowed to the plugins whose source directory holds a file that the commits citing `#N` changed; when they changed no plugin the verdict is `untouched`, and with no wrapper in `bin/` the distribution type is `n/a`. This turns a sync offer into a silent skip, so it happens only on positive evidence. All six conditions hold, or nothing is narrowed and the answer is the one without `--issue`. The list is closed, and a case is not narrowed by its likeness to one of these:
+**A marketplace host (#574, #816).** A repository that holds its own `marketplace.json` and its plugins was `plugin` for every close, whatever the issue changed. With `--issue N` the candidates are narrowed to the plugins whose source directory holds a file that the issue's change touched; when it touched no plugin the verdict is `untouched`, and with no wrapper in `bin/` the distribution type is `n/a`. This turns a sync offer into a silent skip, so it happens only on positive evidence. All six conditions hold, or nothing is narrowed and the answer is the one without `--issue`. The list is closed, and a case is not narrowed by its likeness to one of these:
 
 1. `N` is a number.
 2. The `marketplace.json` that lists the candidates is `DIR`'s own (`DIR/.claude-plugin/marketplace.json`), and every candidate is a path entry.
 3. `DIR` is the top of a git working tree.
-4. The commit lookup of `idd-close` Step 1.6 (bounded, #348: `git log -E --grep` with the pattern of `scripts/issue-ref.py`) runs and finds at least one commit.
-5. Those commits changed at least one file.
-6. When no candidate was touched: every entry of that `marketplace.json` is accounted for. None was left not judged, and every path entry is a directory in the repository. Otherwise the commits may be about the entry that is not accounted for, and the candidates stay as they were.
+4. The issue's change was found: a merged pull request that declares the issue and whose file list was read whole (only with `--github-repo R`), or the commit lookup of `idd-close` Step 1.6 (bounded, #348: `git log -E --grep` with the pattern of `scripts/issue-ref.py`) finds at least one commit.
+5. What was found changed at least one file.
+6. When no candidate was touched: every entry of that `marketplace.json` is accounted for. None was left not judged, and every path entry is a directory in the repository. Otherwise the change may be about the entry that is not accounted for, and the candidates stay as they were.
 
 Every changed path of every commit is read: a moved file counts at its old and its new path, and a merge commit counts with what it changed against its first parent. A plugin is touched when a changed file is inside its source directory (a directory whose name begins with the plugin's is not inside it; a plugin at the root, `"./"`, is touched by every file). When `.claude-plugin/marketplace.json` itself was changed, every candidate is kept. The lookup counts a commit that only mentions the number; `#31` does not find `#310` (#348). A wrong `untouched` needs `HEAD` to lack some of the issue's own commits; the `Commits read` note names the commits used.
 
-**What the scan does not find.** Only the `marketplace.json` files on the way up from the repository root are read. A marketplace kept in another place (the usual place for one that lists a plugin by `github` or `git-subdir`) is not found, and the answer is then `none`. Reading Claude Code's list of registered marketplaces is not done.
+**The merged pull request is read first (#816).** The local history can lack the issue's commits: the pull request was squash-merged on GitHub and the local default branch was not updated, and the feature branch is not checked out. Then the lookup found nothing (an unnecessary sync question), or it found an older commit that only mentions the number (`follow-up filed as #N`) and that commit stood for the issue (a wrong skip). With `--github-repo R`, where `R` is the repository the issue lives in, the scan looks up the merged pull requests that **declare** the issue (a line of the body outside a code fence that begins with `Refs`, `Closes`, `Fixes` or `Resolves` and holds the reference; created at or after the issue) through `scripts/lib/issueprs.py`, and reads the files of each from GitHub. A pull request that only mentions the issue is not read. The outcomes are these four, and no fifth:
+
+| What the lookup gave | What is read | The note says |
+|---|---|---|
+| at least one declaring pull request, every file list read whole (the number of files read equals the pull request's own `changed_files`) | the files of those pull requests **and** of the local commits citing the number | `merged PR #P of OWNER/REPO (F files) and the K commits citing #N in the local history (…)`, or `(F files; no commit citing #N in the local history)` |
+| a declaring pull request whose file list was not read whole (a failed request, a count that does not match, 3000 files or more), or a list of pull requests that was cut with a declaring one in it | nothing is narrowed | `**Commits read**: the files of merged PR #P of OWNER/REPO could not be read whole; the candidates were not narrowed` (or `the list of merged pull requests of OWNER/REPO was not read whole; …`) |
+| at least one declaring pull request read whole, and `git log` of the local history failed (review of PR #860) | nothing is narrowed: the local commits may touch another plugin | `**Commits read**: the local history could not be read; the candidates were not narrowed` |
+| the list was read whole and no pull request declares the issue (the direct-commit path) | the local commits alone | `…; read from the local history (no merged pull request declares #N)` |
+| the lookup failed, the list was cut with no declaring one in it, or `origin` is not a repository on github.com | the local commits alone, as before #816 | `…; read from the local history (the merged pull requests could not be read)` or `(origin is not a repository on github.com, its pull requests were not read)` |
+
+The files of the pull requests and of the local commits are read together, not one in place of the other: a commit pushed to the default branch after the merge can touch a plugin the pull request did not, and more files can only add a touched plugin. Where the pull requests are looked for: in `R` when `origin` of `DIR` is `R`, and a pull request cites the issue as `#N`; in `origin`'s repository when that is another repository on github.com (a separate code repository), and a pull request there cites the issue only by the full form `R#N` (a bare `#N` there is that repository's own number). Without `--github-repo` nothing is asked of GitHub and the notes are the ones before #816.
+
+**The number is matched with the bounded rule (#816, #348).** A local commit cites the issue when its message holds `#N` as [`scripts/lib/issuerefs.py`](../scripts/lib/issuerefs.py) defines it (the rule of [`pr-issue-matching.md`](pr-issue-matching.md)): `#31` does not find `#310`, and `other/repo#31` is not this issue. The pattern is `issuerefs.git_ere`, the one the commit lookup of `idd-close` Step 1.6 takes through `scripts/issue-ref.py`. A commit that names the issue only as `OWNER/REPO#N` (a separate code repository, #813) is not found in the local history; its pull request is read from GitHub when it declares the issue.
+
+Every changed path is read: a moved file counts at its old and its new path (for a pull request, `previous_filename`), and a merge commit counts with what it changed against its first parent. A plugin is touched when a changed file is inside its source directory (a directory whose name begins with the plugin's is not inside it; a plugin at the root, `"./"`, is touched by every file). When `.claude-plugin/marketplace.json` itself was changed, every candidate is kept. A commit that only mentions the number still counts in the local history: more commits can only add touched plugins. A wrong `untouched` now needs the pull request lookup to fail (or the issue to have no declaring pull request) while `HEAD` lacks the issue's own commits and another commit mentions the number; the note names what was read and says that only the local history was.
 
 **History.** Until #549 this was a jq filter, written out here and in Step 6.5, that kept string sources only (`select(type == "string")`): 37 of 37 marketplaces inspected at the time used strings, so an object source was skipped without an error. The first real one (a `git-subdir` entry) was closed with `not a distribution repo` in its audit.
 

@@ -63,7 +63,8 @@ assert_eq "host: verdict member" "member" "$(rows verdict)"
 assert_eq "host: every plugin inside the repository, in manifest order" "alpha
 beta
 beta-extra" "$(rows candidate)"
-assert_eq "host: nothing unjudged" "" "$(rows unjudged)"
+assert_eq "host: the entry whose path names no directory is not judged (#815), the others are" \
+  "gone (its path names no directory in the marketplace)" "$(row3 unjudged)"
 
 OUT=$(scan --repo-root "$W/host" --cwd "$W/host/plugins/beta")
 assert_eq "host, cwd in beta: beta first" "beta
@@ -81,6 +82,99 @@ mkdir -p "$W/byPath/sibling"
 OUT=$(scan --repo-root "$W/byPath/tool")
 assert_eq "path source to the repository itself: member" "member" "$(rows verdict)"
 assert_eq "path source to the repository itself: its name only" "tool" "$(rows candidate)"
+
+# ── bare names under metadata.pluginRoot (#815) ─────────────────────────────
+# spec-example: distribution-detection / bare names under pluginRoot
+# Claude Code reads a source without a `/` under metadata.pluginRoot when the marketplace sets one.
+rooted() { # directory, metadata JSON, plugins JSON
+  mkdir -p "$1/.claude-plugin"
+  printf '{"name":"m","metadata":%s,"plugins":%s}\n' "$2" "$3" > "$1/.claude-plugin/marketplace.json"
+}
+repo "$W/bare" "https://github.com/acme/bare.git"
+mkdir -p "$W/bare/plugins/formatter" "$W/bare/plugins/linter" "$W/bare/tools/extra" "$W/bare/legacy"
+rooted "$W/bare" '{"pluginRoot":"./plugins"}' '[
+  {"name":"formatter","source":"formatter"},
+  {"name":"linter","source":"./plugins/linter"},
+  {"name":"extra","source":"./tools/extra"},
+  {"name":"legacy","source":"legacy"}
+]'
+OUT=$(scan --repo-root "$W/bare" --cwd "$W/bare")
+assert_eq "pluginRoot: a bare name is read under it, a ./ path from the marketplace root, and a bare name found only at the root still counts" \
+  "member${TAB}formatter
+linter
+extra
+legacy" "$(rows verdict)${TAB}$(rows candidate)"
+assert_eq "pluginRoot: nothing unjudged" "" "$(rows unjudged)"
+OUT=$(scan --repo-root "$W/bare" --cwd "$W/bare/plugins/formatter")
+assert_eq "pluginRoot: cwd inside the bare-name plugin puts it first" "formatter" "$(rows candidate | head -1)"
+
+# the reported case: the bare name is the only entry for the repository
+repo "$W/bare1" "https://github.com/acme/bare1.git"
+mkdir -p "$W/bare1/plugins/formatter"
+rooted "$W/bare1" '{"pluginRoot":"plugins"}' '[{"name":"formatter","source":"formatter"}]'
+OUT=$(scan --repo-root "$W/bare1")
+assert_eq "pluginRoot without ./ and one bare name: member" "member${TAB}formatter" "$(rows verdict)${TAB}$(rows candidate)"
+
+# a directory of the same name at the marketplace root does not win over the one under pluginRoot
+repo "$W/bare2"
+mkdir -p "$W/bare2/plugins/tool" "$W/bare2/tool"
+rooted "$W/bare2" '{"pluginRoot":"./plugins"}' '[{"name":"tool","source":"tool"}]'
+git -C "$W/bare2" add -A; git -C "$W/bare2" commit -q -m "base"
+echo x > "$W/bare2/tool/x"; git -C "$W/bare2" add -A; git -C "$W/bare2" commit -q -m "chore: the root directory of the same name (#7)"
+OUT=$(scan --repo-root "$W/bare2" --issue 7)
+assert_eq "pluginRoot: a change in the root directory of the same name did not touch the plugin" "untouched" "$(rows verdict)"
+echo y > "$W/bare2/plugins/tool/y"; git -C "$W/bare2" add -A; git -C "$W/bare2" commit -q -m "feat: the plugin (#8)"
+OUT=$(scan --repo-root "$W/bare2" --issue 8)
+assert_eq "pluginRoot: a change under pluginRoot touched the plugin" "member${TAB}tool" "$(rows verdict)${TAB}$(rows candidate)"
+
+# spec-example: distribution-detection / a path that names no directory
+# A string source that names no existing directory by either rule is not judged; before #815 it read as "not a member".
+mkdir -p "$W/stale"
+repo "$W/stale/tool" "https://github.com/acme/tool.git"
+rooted "$W/stale" '{"pluginRoot":"./plugins"}' '[{"name":"formatter","source":"formatter"},{"name":"old","source":"./gone"},{"name":"blank","source":""}]'
+OUT=$(scan --repo-root "$W/stale/tool")
+assert_eq "no directory by either rule: undetermined, not none" "undetermined" "$(rows verdict)"
+assert_eq "no directory by either rule: each entry is named with the reason" \
+  "formatter (its path names no directory in the marketplace)
+old (its path names no directory in the marketplace)
+blank (its path is empty)" "$(row3 unjudged)"
+assert_eq "no directory by either rule: the audit text" "not determined: 3 marketplace entries could not be judged (skipped)" "$(rows detected)"
+
+# an existing directory outside the repository is judged, and is not a member: as before
+mkdir -p "$W/outside/plugins/formatter"
+repo "$W/outside/tool"
+rooted "$W/outside" '{"pluginRoot":"./plugins"}' '[{"name":"formatter","source":"formatter"}]'
+OUT=$(scan --repo-root "$W/outside/tool")
+assert_eq "a bare name that is a directory outside the repository: none, nothing unjudged" "none${TAB}" "$(rows verdict)${TAB}$(rows unjudged)"
+
+# a pluginRoot that cannot be used: the bare names are not judged, the ./ paths are
+while IFS='|' read -r label metadata; do
+  [ -n "$label" ] || continue
+  d="$W/badroot-$(printf '%s' "$label" | tr -c 'a-z0-9' '-')"
+  repo "$d"; mkdir -p "$d/plugins/formatter" "$d/formatter" "$d/other"
+  rooted "$d" "$metadata" '[{"name":"formatter","source":"formatter"},{"name":"other","source":"./other"}]'
+  OUT=$(scan --repo-root "$d")
+  assert_eq "$label: the ./ path is a member, the bare name is not judged" \
+    "member${TAB}other${TAB}formatter (metadata.pluginRoot is not a directory path inside the marketplace)" \
+    "$(rows verdict)${TAB}$(rows candidate)${TAB}$(row3 unjudged)"
+done <<'EOF'
+pluginroot is a number|{"pluginRoot":7}
+pluginroot is empty|{"pluginRoot":""}
+pluginroot is absolute|{"pluginRoot":"/tmp"}
+pluginroot leaves the marketplace|{"pluginRoot":"../elsewhere"}
+metadata is not an object|"./plugins"
+EOF
+
+# without pluginRoot a bare name is read from the marketplace root, as before
+repo "$W/noroot"; mkdir -p "$W/noroot/formatter"
+manifest "$W/noroot" '[{"name":"formatter","source":"formatter"}]'
+OUT=$(scan --repo-root "$W/noroot")
+assert_eq "no pluginRoot: a bare name from the marketplace root, as before" "member${TAB}formatter" "$(rows verdict)${TAB}$(rows candidate)"
+# a source with a / is not a bare name: pluginRoot does not apply to it
+repo "$W/slash"; mkdir -p "$W/slash/plugins/team/formatter"
+rooted "$W/slash" '{"pluginRoot":"./plugins"}' '[{"name":"formatter","source":"team/formatter"}]'
+OUT=$(scan --repo-root "$W/slash")
+assert_eq "a source with a / is not read under pluginRoot" "undetermined${TAB}formatter (its path names no directory in the marketplace)" "$(rows verdict)${TAB}$(row3 unjudged)"
 
 # no marketplace.json anywhere up to HOME
 repo "$W/plain"
@@ -228,8 +322,8 @@ assert_eq "a name with a control character: not a candidate, listed by position"
 # ── a marketplace host: only the plugins the issue's commits touched (#574) ──
 # A repository that holds its own marketplace.json and its plugins was `plugin`
 # for every close, also for an issue whose commits changed no plugin at all.
-# Issue numbers below are not prefixes of one another (the lookup is bounded since
-# #348; before, `#31` also found `#310`).
+# The number is matched with the bounded rule of scripts/lib/issuerefs.py (#348, #816): `#3` does not find `#31`.
+# Issue numbers below are not prefixes of one another all the same.
 commit_files() { # repository, message, file…
   local r="$1" m="$2" f; shift 2
   for f in "$@"; do
@@ -373,7 +467,8 @@ mkdir -p "$W/h5/plugins/alpha"
 manifest "$W/h5" '[{"name":"alpha","source":"./plugins/alpha"},{"name":"formatter","source":"formatter"}]'
 commit_files "$W/h5" "feat: the tool (#31)" plugins/formatter/skill.md
 OUT=$(scan --repo-root "$W/h5" --issue 31)
-assert_eq "no plugin touched, a path entry that names no directory here: the plugin stays" "member${TAB}alpha${TAB}" \
+assert_eq "no plugin touched, a path entry that names no directory here: the plugin stays, and the entry is on record (#815)" \
+  "member${TAB}alpha${TAB}**Marketplace entries not judged**: formatter (its path names no directory in the marketplace)" \
   "$(rows verdict)${TAB}$(rows candidate)${TAB}$(rows note)"
 commit_files "$W/h5" "feat: alpha (#42)" plugins/alpha/skill.md
 OUT=$(scan --repo-root "$W/h5" --issue 42)
@@ -385,6 +480,138 @@ mkdir -p "$W/h4/plugins/alpha" "$W/h4/bin"
 manifest "$W/h4" '[{"name":"alpha","source":"./plugins/alpha"}]'
 printf '#!/bin/sh\ngh release download v1 --repo acme/h4\n' > "$W/h4/bin/h4"
 commit_files "$W/h4" "feat: the tool (#31)" src/main.swift
+
+# ── the issue's merged pull request is read first (#816) ─────────────────────
+# spec-example: distribution-detection / the merged pull request is read before the local history
+# The local history may lack the issue's commits (a squash merge on GitHub, a default branch not updated), and an
+# older commit that only mentions the number then stood for the issue. With --github-repo the files of the merged
+# pull requests that declare the issue are read from GitHub; the local commits are added to them.
+GHFIX="$W/ghfix"; mkdir -p "$GHFIX"
+cat > "$W/gh-rest-stub" <<'STUB'
+#!/bin/sh
+# gh api <path> [--hostname H] → the file named after the path, or a failure
+[ "$1" = api ] || { echo "unexpected gh call" >&2; exit 1; }
+f="$GHFIX/$(printf '%s' "$2" | tr -c 'A-Za-z0-9' '_')"
+printf '%s\n' "$2" >> "$GHFIX/calls.log"
+[ -f "$f" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+cat "$f"
+STUB
+/bin/chmod u+x "$W/gh-rest-stub"
+gh_put() { # path, JSON
+  printf '%s\n' "$2" > "$GHFIX/$(printf '%s' "$1" | tr -c 'A-Za-z0-9' '_')"
+}
+gh_reset() { rm -rf "$GHFIX"; mkdir -p "$GHFIX"; }
+MERGED='pulls?state=closed&sort=created&direction=desc&per_page=100&page=1'
+pr_json() { # number, created, body, [merged_at]
+  printf '{"number":%s,"created_at":"%s","merged_at":%s,"body":"%s","html_url":"https://github.com/acme/h2/pull/%s","merge_commit_sha":"%040d","head":{"ref":"idd/x","sha":"%040d"}}' \
+    "$1" "$2" "${4:-\"2026-02-02T00:00:00Z\"}" "$3" "$1" "$1" "$1"
+}
+scan_gh() { HOME="$W" GHFIX="$GHFIX" IDD_GH_BIN="$W/gh-rest-stub" python3 -I "$SCRIPT" scan "$@"; }
+LOCAL31='**Commits read**: the 2 commits citing #31 ('
+
+# the local commits of #31 touched no plugin; the merged pull request that declares it touched beta
+gh_reset
+gh_put "repos/acme/h2/issues/31" '{"created_at":"2026-01-01T00:00:00Z"}'
+gh_put "repos/acme/h2/$MERGED" "[$(pr_json 12 2026-01-02T00:00:00Z 'Refs #31')]"
+gh_put "repos/acme/h2/pulls/12" '{"changed_files":2}'
+gh_put "repos/acme/h2/pulls/12/files?per_page=100&page=1" '[{"filename":"cli/main.swift"},{"filename":"plugins/beta/skill.md"}]'
+OUT=$(scan_gh --repo-root "$H" --issue 31 --github-repo acme/h2)
+assert_eq "the pull request touched beta, the local commits none: beta is the candidate" "member${TAB}beta" "$(rows verdict)${TAB}$(rows candidate)"
+assert_eq "...and the note names both sources" \
+  "**Plugins touched by merged PR #12 of acme/h2 (2 files) and the 2 commits citing #31 in the local history**: beta (of 2 in this marketplace)" "$(rows note)"
+
+# no local commit cites the issue (the branch was squash-merged on GitHub): the pull request alone is the evidence
+gh_put "repos/acme/h2/issues/97" '{"created_at":"2026-01-01T00:00:00Z"}'
+gh_put "repos/acme/h2/$MERGED" "[$(pr_json 13 2026-01-03T00:00:00Z 'text\nCloses #97')]"
+gh_put "repos/acme/h2/pulls/13" '{"changed_files":1}'
+gh_put "repos/acme/h2/pulls/13/files?per_page=100&page=1" '[{"filename":"cli/main.swift"}]'
+OUT=$(scan_gh --repo-root "$H" --issue 97 --github-repo acme/h2)
+assert_eq "no local commit, the pull request touched no plugin: untouched" "untouched" "$(rows verdict)"
+assert_eq "...the note says the pull request was read and the local history has no commit" \
+  "**Commits read**: merged PR #13 of acme/h2 (1 file; no commit citing #97 in the local history) changed no plugin source directory and not .claude-plugin/marketplace.json" "$(rows note)"
+
+# a file moved out of a plugin counts at its old path
+gh_put "repos/acme/h2/pulls/13/files?per_page=100&page=1" '[{"filename":"cli/skill.md","previous_filename":"plugins/alpha/skill.md"}]'
+OUT=$(scan_gh --repo-root "$H" --issue 97 --github-repo acme/h2)
+assert_eq "a file moved out of alpha: alpha was touched" "member${TAB}alpha" "$(rows verdict)${TAB}$(rows candidate)"
+# the marketplace.json itself: every candidate is kept
+gh_put "repos/acme/h2/pulls/13/files?per_page=100&page=1" '[{"filename":".claude-plugin/marketplace.json"}]'
+OUT=$(scan_gh --repo-root "$H" --issue 97 --github-repo acme/h2)
+assert_eq "the pull request changed marketplace.json: every plugin" "member${TAB}alpha
+beta" "$(rows verdict)${TAB}$(rows candidate)"
+
+# the file list was not read whole: nothing is narrowed, and the audit says why
+gh_put "repos/acme/h2/pulls/13" '{"changed_files":5}'
+gh_put "repos/acme/h2/pulls/13/files?per_page=100&page=1" '[{"filename":"cli/main.swift"}]'
+OUT=$(scan_gh --repo-root "$H" --issue 97 --github-repo acme/h2)
+assert_eq "the pull request lists 5 files and 1 was read: every plugin" "member${TAB}alpha
+beta" "$(rows verdict)${TAB}$(rows candidate)"
+assert_eq "...and the note says the candidates were not narrowed" \
+  "**Commits read**: the files of merged PR #13 of acme/h2 could not be read whole; the candidates were not narrowed" "$(rows note)"
+
+# a pull request that only mentions the issue, and one created before it, are not the issue's: the local history is read
+gh_put "repos/acme/h2/$MERGED" "[$(pr_json 14 2026-01-03T00:00:00Z 'the rest is recorded in #31'),$(pr_json 9 2025-12-01T00:00:00Z 'Refs #31')]"
+OUT=$(scan_gh --repo-root "$H" --issue 31 --github-repo acme/h2)
+assert_eq "only a mention: the local commits decide, untouched" "untouched" "$(rows verdict)"
+assert_grep "...the note keeps its text and says why the local history was read" \
+  "${LOCAL31}" "$(rows note)"
+assert_grep "...the reason" "; read from the local history (no merged pull request declares #31)" "$(rows note)"
+assert_eq "...the files of a pull request that only mentions the issue are not asked for" "0" "$(grep -c 'pulls/14' "$GHFIX/calls.log")"
+
+# the local history cannot be read (here: a repository without a commit, where git log fails): a declaring pull request
+# alone does not narrow, because the local commits may touch another plugin (review of PR #860)
+H0="$W/h0"; git_fixture_init "$H0" -b main; git -C "$H0" remote add origin "https://github.com/acme/h2.git"
+mkdir -p "$H0/plugins/alpha" "$H0/plugins/beta"
+manifest "$H0" '[{"name":"alpha","source":"./plugins/alpha"},{"name":"beta","source":"./plugins/beta"}]'
+gh_put "repos/acme/h2/issues/97" '{"created_at":"2026-01-01T00:00:00Z"}'
+gh_put "repos/acme/h2/$MERGED" "[$(pr_json 13 2026-01-03T00:00:00Z 'Closes #97')]"
+gh_put "repos/acme/h2/pulls/13" '{"changed_files":1}'
+gh_put "repos/acme/h2/pulls/13/files?per_page=100&page=1" '[{"filename":"plugins/beta/skill.md"}]'
+OUT=$(scan_gh --repo-root "$H0" --issue 97 --github-repo acme/h2)
+assert_eq "the local history cannot be read: every plugin stays" "member${TAB}alpha
+beta" "$(rows verdict)${TAB}$(rows candidate)"
+assert_grep "...and the note says why" "the local history could not be read" "$(rows note)"
+
+# a local commit that names the issue with its repository in front is not one of its commits: the one bounded rule of
+# lib/issuerefs.py (#348, #368), as the commit lookup of Step 1.6 has it. Nothing cites #131, so nothing is narrowed.
+H131="$W/h131"
+repo "$H131" "https://github.com/acme/h2.git"
+mkdir -p "$H131/plugins/alpha" "$H131/plugins/beta"
+manifest "$H131" '[{"name":"alpha","source":"./plugins/alpha"},{"name":"beta","source":"./plugins/beta"}]'
+commit_files "$H131" "chore: marketplace and plugins" .claude-plugin/marketplace.json plugins/alpha/plugin.json plugins/beta/plugin.json
+commit_files "$H131" "docs: a note for beta (acme/h2#131)" plugins/beta/note.md
+gh_put "repos/acme/h2/issues/131" '{"created_at":"2026-01-01T00:00:00Z"}'
+gh_put "repos/acme/h2/$MERGED" '[]'
+OUT=$(scan_gh --repo-root "$H131" --issue 131 --github-repo acme/h2)
+assert_eq "only acme/h2#131 in the local history: not a commit of #131, every plugin stays" "member${TAB}alpha
+beta" "$(rows verdict)${TAB}$(rows candidate)"
+
+# GitHub does not answer: the local history, and the note says so
+gh_reset
+OUT=$(scan_gh --repo-root "$H" --issue 31 --github-repo acme/h2)
+assert_eq "GitHub does not answer: the local commits decide" "untouched" "$(rows verdict)"
+assert_grep "...and the note says the pull requests could not be read" \
+  "; read from the local history (the merged pull requests could not be read)" "$(rows note)"
+
+# origin is another repository than the issue's: its pull requests count only with the full form of the reference
+gh_put "repos/x/issues/issues/31" '{"created_at":"2026-01-01T00:00:00Z"}'
+gh_put "repos/acme/h2/$MERGED" "[$(pr_json 15 2026-01-03T00:00:00Z 'Refs #31'),$(pr_json 16 2026-01-04T00:00:00Z 'Refs x/issues#31')]"
+gh_put "repos/acme/h2/pulls/16" '{"changed_files":1}'
+gh_put "repos/acme/h2/pulls/16/files?per_page=100&page=1" '[{"filename":"plugins/alpha/skill.md"}]'
+OUT=$(scan_gh --repo-root "$H" --issue 31 --github-repo x/issues)
+assert_eq "a separate code repository: the pull request that cites x/issues#31 is read" "member${TAB}alpha" "$(rows verdict)${TAB}$(rows candidate)"
+assert_eq "...the bare #31 of that repository is its own number: PR #15 is not read" "0" "$(grep -c 'pulls/15' "$GHFIX/calls.log")"
+
+# without --github-repo nothing is asked of GitHub and the notes are the ones before #816
+gh_reset
+OUT=$(scan_gh --repo-root "$H" --issue 31)
+assert_eq "no --github-repo: no call to GitHub" "no" "$([ -e "$GHFIX/calls.log" ] && echo yes || echo no)"
+refute_grep "no --github-repo: the note has no source clause" "read from" "$(rows note)"
+
+# the number is matched with a word boundary (the guards of references/pr-issue-matching.md)
+OUT=$(scan --repo-root "$H" --issue 3)
+assert_eq "#3 is not cited by a commit that cites #31: every plugin, as without evidence" "member${TAB}alpha
+beta${TAB}" "$(rows verdict)${TAB}$(rows candidate)${TAB}$(rows note)"
 
 # ── one verdict row, first, for each of the four verdicts ────────────────────
 # spec-example: distribution-detection / the verdict and the order of candidates
@@ -418,6 +645,7 @@ require "the block calls the one implementation" grep -qF 'scripts/marketplace-m
 refute_output_grep "the block has no string-only filter left" 'select(type == "string")' "$W/block.sh"
 refute_output_grep "the block has no jq read of marketplace.json left" '.plugins[]' "$W/block.sh"
 require "the block gives the scan the issue number" grep -qF -- '--issue "$NUMBER"' "$W/block.sh"
+require "the block gives the scan the repository the issue lives in (#816)" grep -qF -- '--github-repo "${GITHUB_REPO:-}"' "$W/block.sh"
 printf '%s\n' 'printf "TYPE=%s\nNAME=%s\n" "$DISTRIBUTION_TYPE" "$PLUGIN_NAME"' >> "$W/block.sh"
 
 # A stand-in for gh, first on PATH.
@@ -540,6 +768,9 @@ NAME=" "$OUT"
   assert_grep "$sh_name: host, #31 → the commits it read are on record" \
     "- **Commits read**: the 2 commits citing #31 (" "$BODY"
   refute_grep "$sh_name: host, #31 → not 'not a distribution repo'" "not a distribution repo" "$BODY"
+  # the stand-in gh answers no pull request list: the audit says that only the local history was read (#816)
+  assert_grep "$sh_name: host, #31 → the audit says which source was read" \
+    "; read from the local history (the merged pull requests could not be read)" "$BODY"
 
   # the issue's commits touched one plugin of two: that one
   step65 "$shell" "$H" NUMBER=42

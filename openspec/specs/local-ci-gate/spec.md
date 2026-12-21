@@ -564,6 +564,234 @@ tests:
 -->
 
 ---
+### Requirement: The submodule step leaves the clone's git config as it found it
+
+The temporary worktree shares the clone's git config, and `git submodule update --init` writes `submodule.<name>.url`, `submodule.<name>.active` and `submodule.<name>.update` into it and sets an existing `submodule.<name>.active` to `true`. Before the submodule step the gate SHALL read the `submodule.*` entries of the clone's own git config, and read them again right after the step. At the end of the run it SHALL put back every key whose values the step changed: a key the step added SHALL be removed, and a key the step changed SHALL get its earlier values. It SHALL put a key back only while the key still has the values the step gave it, and SHALL NOT write back a key that is gone after the step (the step adds and sets, it removes nothing): a key that another run of the gate on the same clone, or the user, changed since is left as it is. Two runs at the same time on one clone thus leave no entry that neither had before, also when one run's snapshot already holds the other's entries. When the gate is stopped during the step, what is in the config at the end counts as what the step wrote. It SHALL do so on every exit path of a run that started the step. The paths are a closed list of six: the command passed, the command failed, the command timed out, the step failed, the step timed out, and the gate was stopped by SIGTERM or SIGHUP during the step or during the command. When the entries cannot be read before the step, the gate SHALL exit 4 without starting the step. When a key cannot be put back, the gate SHALL name it on stderr; the result of the run stands. A gate ended by SIGKILL puts nothing back.
+
+#### Scenario: A submodule the clone never initialized
+
+- **GIVEN** a clone whose git config has no `submodule.*` entry, and a commit with a submodule at `deps/lib`
+- **WHEN** the gate runs on that commit and the command reads a file in `deps/lib`
+- **THEN** the gate exits 0 and `git config --local --get-regexp '^submodule\.'` in the clone prints what it printed before the run
+
+##### Example: the clone's submodule configuration after a run
+
+| Clone before the run | Run | `submodule.*` in the clone's config afterwards |
+| -------------------- | --- | ---------------------------------------------- |
+| no entry | passes | no entry, and the config file is byte for byte what it was |
+| no entry | the command fails | no entry |
+| `submodule.deps/lib.active=false`, `.branch=mine` and a URL | passes | the same three values |
+| no entry | the submodule cannot be fetched (exit 4) | no entry |
+| no entry | the step times out after it wrote the entries (exit 4) | no entry |
+| no entry | SIGTERM or SIGHUP while the command runs | no entry |
+| no entry | SIGTERM or SIGHUP while the step runs | no entry |
+| no entry | two runs at the same time; the second one starts after the first one's step wrote its entries and ends last | no entry |
+
+
+<!-- @trace
+source: idd-827-fix1
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/references/distribution-detection.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/marketplace-members.py
+  - plugins/issue-driven-dev/scripts/lib/workdirs.py
+  - plugins/issue-driven-dev/references/worktree-isolation.md
+  - plugins/issue-driven-dev/scripts/lib/issueprs.py
+  - plugins/issue-driven-dev/scripts/idd-clone.py
+  - plugins/issue-driven-dev/scripts/ic-stale.py
+  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/ic-stale/test.sh
+  - plugins/issue-driven-dev/scripts/tests/issue-prs/test.sh
+  - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
+  - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
+  - plugins/issue-driven-dev/scripts/tests/ci-gate-stopped/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-clone-cleanup/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-workdirs/test.sh
+-->
+
+---
+### Requirement: Every submodule of the checked commit is checked out before the command runs
+
+`git submodule update` exits 0 and leaves a submodule out when its update mode is `none` or when it is not active. After the submodule step, and also when the commit has no `.gitmodules`, the gate SHALL confirm for every gitlink the checked commit records, and for every gitlink of each submodule it finds checked out, at any depth, that the directory holds a `.git` entry of its own and that its `HEAD` is the commit recorded for it. When one is not, the gate SHALL exit 4 with `RESULT=error` without running the command, and SHALL NOT report `fail`. The message SHALL name each such submodule by its path from the root of the checkout, with a reason. The reasons are a closed list of six, and no other is inferred: `update=none` (the update mode in the git config, else in `.gitmodules`); `not active` (`submodule.<name>.active` is false, or it is unset and either `submodule.active` is set or the submodule has no URL in the git config); `it has no entry in .gitmodules`; that it is at another commit than the one recorded; that git could not list what the commit records; and `git submodule update left it out` when none of the others can be read.
+
+A repository says that a submodule is left out on purpose with `ci.optional_submodules` in `.claude/.idd/local.json`: a list of paths from the root of the checked commit (`deps/big`, and `deps/outer/in` for a submodule of the submodule at `deps/outer`). A gitlink whose path equals an entry, compared as written, SHALL NOT count as missing, and nothing below it is looked at. No pattern is expanded and no path is matched by prefix. The list does not change what git checks out. A value that is not a list of non-empty strings SHALL exit 4, in `run` and in `status`, whatever the mode.
+
+#### Scenario: The commit turns a submodule off and the build needs it
+
+- **GIVEN** a commit whose `.gitmodules` sets `update = none` for the submodule at `deps/none`, and a command that reads a file in it
+- **WHEN** the gate runs on that commit
+- **THEN** the gate exits 4, the command is not executed, and the message names `deps/none` and `update=none`
+
+#### Scenario: The repository lists the submodule as optional
+
+- **GIVEN** the same commit, and `ci.optional_submodules` holds `deps/none`
+- **WHEN** the gate runs with a command that does not need `deps/none`
+- **THEN** the gate exits 0
+
+##### Example: submodules that are not checked out
+
+| Commit and clone | `ci.optional_submodules` | Exit | RESULT | Command ran | Message names |
+| ---------------- | ------------------------ | ---- | ------ | ----------- | ------------- |
+| `.gitmodules` sets `update = none` for `deps/none`; `deps/lib` is ordinary | not set | 4 | error | no | `deps/none`, `update=none`, `optional_submodules`; not `deps/lib` |
+| the same | `["deps/none"]` | 0 | pass | yes | |
+| the same | `["deps", "deps/non", "deps/none/"]` | 4 | error | no | |
+| the clone's git config sets `submodule.deps/lib.update` to `none` | not set | 4 | error | no | `update=none` |
+| the clone's `submodule.active` does not match `deps/lib` | not set | 4 | error | no | `deps/lib`, `not active` |
+| the submodule at `deps/outer` turns off its own submodule `in` | not set | 4 | error | no | `deps/outer/in`, `update=none` |
+| the same | `["deps/outer/in"]` | 0 | pass | yes | |
+| a gitlink at `vendor/x` and no `.gitmodules` | not set | 4 | error | no | `vendor/x`, `.gitmodules` |
+| the same | `["vendor/x"]` | 0 | pass | yes | |
+| any | `"deps/none"`, `[""]`, `[1]`, `{}`, `true` | 4 | error | no | |
+| any | `[]` | 0 | pass | yes | |
+
+<!-- @trace
+source: idd-826-gate-confirms-submodules
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh
+-->
+
+---
+### Requirement: The submodule step borrows objects the clone already holds
+
+A linked worktree keeps its submodule repositories apart from the clone's. Before `git submodule update --init --recursive`, the gate SHALL look at each submodule that the `.gitmodules` at the top of the checkout names and that the checked commit records as a gitlink. When the clone holds a repository for it at `<git common directory of the clone>/modules/<name>` (a directory that has an `objects` directory), the gate SHALL run `git submodule init` once and then `git submodule update --reference <that directory> -- <path>` for it, so that objects already on disk are not fetched. The update is run without `--init`, so a submodule that git leaves out (not active, update mode `none`) is left out here too. A name with an empty, `.` or `..` component, or one that resolves outside that `modules` directory, SHALL NOT be borrowed.
+
+The gate SHALL give a borrowed checkout up, by removing that submodule's repository and directory from the temporary worktree, in two cases and no other: the command did not exit 0 within the time left, or the recorded commit is not reachable from the remote-tracking branches and tags the new clone got from the URL (with the clone's objects at hand git would check out a commit the URL never offered, which without them fails). The plain step then runs for every submodule as before, so a submodule given up, one the clone does not hold, and every submodule of a submodule are cloned from their URLs. Borrowing SHALL NOT change the exit code, the result or the content the command sees. The whole submodule step, borrowing included, SHALL share one time limit of `ci.timeout_seconds`.
+
+#### Scenario: The clone has the submodule initialized
+
+- **GIVEN** a clone that has the submodule at `deps/lib` checked out, and a commit that records it
+- **WHEN** the gate runs on that commit
+- **THEN** the submodule's repository in the temporary worktree names the clone's copy as an alternate, and `deps/lib` holds the content the commit records
+
+##### Example: where the objects of a submodule come from
+
+| Clone | The submodule in the gate's checkout | Exit |
+| ----- | ------------------------------------ | ---- |
+| has `deps/lib` initialized | borrows the clone's objects (an alternate is set) | 0 |
+| never initialized `deps/lib` | cloned from the URL, no alternate | 0 |
+| its copy of `deps/lib` has no objects | the content is the commit's | 0 |
+| its copy of `deps/lib` lacks one file's object | the content is the commit's | 0 |
+| records a submodule commit that the URL offers on no branch or tag but hands out by id | given up and cloned as before, no alternate | 0 |
+| records a submodule commit that only the clone has | the step fails, as without a reference | 4 |
+| has `deps/lib` initialized and not `deps/two` | `deps/lib` borrows, `deps/two` is cloned from the URL | 0 |
+
+<!-- @trace
+source: idd-820-gate-borrows-submodule-objects
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/references/config-protocol.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh
+-->
+
+---
+### Requirement: The gate removes result files older than a day when it stores a new one
+
+After the gate has written the result file of a run into `.claude/.idd/state`, it SHALL remove from that directory every other result file that was last written more than 24 hours ago. A file is removed only when all of these hold (a closed list; nothing else in the directory is removed by similarity): its name is `idd-ci-gate-<commit id>.json` with a full commit id of 40 or 64 lowercase hexadecimal digits; it is a regular file and not a symbolic link; it belongs to the current user; its modification time is more than 24 hours in the past. The file the run has just written is kept. A run that stores no result, and `status`, SHALL remove nothing. A failure to list the directory or to remove a file SHALL NOT change the gate's result or exit code.
+
+#### Scenario: Yesterday's result is removed
+
+- **GIVEN** a state directory that holds a result file written 25 hours ago for another commit
+- **WHEN** the gate passes for a commit and stores its result
+- **THEN** the old file is gone and the new result is there
+
+##### Example: old result files are removed
+
+| In `.claude/.idd/state`, last written 25 hours ago unless said | After a run that stores a result |
+| -------------------------------------------------------------- | -------------------------------- |
+| `idd-ci-gate-<40 hex>.json` of another commit | removed |
+| `idd-ci-gate-<64 hex>.json` of another commit | removed |
+| `idd-ci-gate-<40 hex>.json` of another commit, written 23 hours ago | kept |
+| the result file of the commit being checked | replaced by the new result |
+| `idd-ci-gate-notes.json`, `idd-ci-gate-<40 hex>.json.bak` | kept |
+| `idd-all-run-7.json`, `idd-all-result-7.json` | kept |
+| a directory named `idd-ci-gate-<40 hex>.json` | kept |
+| a symbolic link named `idd-ci-gate-<40 hex>.json` to a file elsewhere | kept, and so is the file it names |
+| any of the above, and the run is `status` or ends as `remote` | everything kept |
+
+<!-- @trace
+source: idd-821-gate-drops-old-results
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/references/working-tree-writers.md
+  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh
+-->
+
+---
+### Requirement: One check decides whether the config file may supply a command
+
+Whether `.claude/.idd/local.json` at a root is the user's own untracked file SHALL be decided by one implementation, `scripts/lib/configsource.py`, and by no other code. Its readers are a closed list of three: `idd-ci-gate.sh` (for `ci.command`), `project-test.py` (for `project_tests.test_command`) and `idd-clone.py` (before it copies the file's content into a clone). Each reader SHALL pass its own way of running git, and SHALL keep its own answer to a refusal: the gate exits 4, `project-test.py` exits 6, `idd-clone.py` copies nothing. The gate SHALL load the module by its file name beside the script, and SHALL exit 4 without running anything when it cannot.
+
+The check refuses in these cases, a closed list of eleven; a reader adds no condition of its own to this question:
+
+| code | what was found |
+| --- | --- |
+| `missing` | `.claude`, `.claude/.idd` or the file is not there |
+| `unreadable` | one of the three cannot be examined |
+| `symlink` | one of the three is a symbolic link |
+| `other-user` | one of the three belongs to another user |
+| `writable` | one of the three is writable by group or others |
+| `not-directory` | `.claude` or `.claude/.idd` is not a directory |
+| `not-regular` | the file is not a regular file |
+| `nested-git` | `.claude` or `.claude/.idd` holds a `.git` entry |
+| `git-failed` | git could not list what is tracked |
+| `tracked` | the file is tracked by git, under any letter case of its name |
+| `submodule` | `.claude` or `.claude/.idd` is a gitlink |
+
+The tracked check SHALL be asked from the root. Which root is asked stays with the reader. The gate's two further rules are its own and are not part of this check: which root a kind of working copy reads (requirement "The command comes only from untracked local configuration"), and the refusal of a clone whose own git config sets a filter or an include, which guards the gate's checkout.
+
+#### Scenario: A reader is given a check that refuses
+
+- **GIVEN** a copy of the plugin whose `lib/configsource.py` refuses every file, and a repository whose config is acceptable
+- **WHEN** each of the three readers runs from that copy
+- **THEN** the gate exits 4, `project-test.py plan` exits 6, and `idd-clone.py create` copies nothing
+
+##### Example: what the shared check answers
+
+| `.claude/.idd/local.json` at the root | Answer |
+| ------------------------------------- | ------ |
+| the user's own file, untracked, mode 644 | `ok` |
+| no `.claude`; no `.claude/.idd`; no file | `missing` |
+| `.claude`, `.claude/.idd` or the file is a symbolic link | `symlink` |
+| the owner is another user | `other-user` |
+| the file has mode 664 or 602; `.claude/.idd` has 775; `.claude` has 757 | `writable` |
+| `.claude` is a file | `not-directory` |
+| a directory or a FIFO in the file's place | `not-regular` |
+| `.claude/.git` or `.claude/.idd/.git` exists | `nested-git` |
+| the file is tracked; `.claude/.idd/LOCAL.JSON` is tracked | `tracked` |
+| `.claude/.idd` is a gitlink | `submodule` |
+| the root is in no git repository | `git-failed` |
+
+<!-- @trace
+source: idd-841-shared-config-source-check
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/references/project-tests.md
+  - plugins/issue-driven-dev/scripts/idd-clone.py
+  - plugins/issue-driven-dev/scripts/project-test.py
+  - plugins/issue-driven-dev/scripts/lib/configsource.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
+tests:
+  - plugins/issue-driven-dev/scripts/tests/config-source/test.sh
+-->
+
+---
 ### Requirement: The close stage accepts the gate's stored pass for the same commit and command
 
 Before it would run the gate for the CI guardrail, the close stage (`close-stage.py run`, on the PR path and on the direct-commit path) SHALL look for the stored result of the commit it is about to merge or push in its own run-state directory, and SHALL treat it as the gate exiting 0, without running the gate, only when every one of these holds (a closed list; nothing else counts):

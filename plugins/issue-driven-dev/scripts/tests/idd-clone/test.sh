@@ -60,7 +60,7 @@ assert_eq "the main folder's status shows nothing new" "" "$(git -C "$M" status 
 for p in .claude/.idd/state/x .claude/worktrees/x .claude/.idd/tree-lock .claude/.idd/local.json; do
   assert_true "the clone ignores $p" "git -C '$D' check-ignore -q '$p'"
 done
-assert_grep "with no config in the main folder, it says no ci was copied" "ci: none" "$ERR"
+assert_grep "with no config in the main folder, it says none was copied" "config: none" "$ERR"
 assert_true "…and writes no local.json" "[ ! -e '$D/.claude/.idd/local.json' ]"
 
 # the mark, and in-clone
@@ -80,24 +80,46 @@ assert_eq "create again prints the same directory" "$D" "$(printf '%s\n' "$OUT" 
 assert_true "create again keeps what is in it" "[ -f '$D/wip.txt' ]"
 assert_grep "create again says it reuses the directory" "reusing" "$ERR"
 
-# --- the ci field -------------------------------------------------------------
-# spec-example: concurrent-session-tree-lock / what happens to the ci field
-new_main; put_ci '{"ci":{"mode":"local","command":"make test"},"github_repo":"owner/repo","pr_policy":"always"}'
+# --- the configuration ------------------------------------------------------------
+# spec-example: concurrent-session-tree-lock / what happens to the configuration
+WHOLE='{ "ci": {"mode":"local","command":"make test"},
+  "github_repo":"owner/repo", "pr_policy":"always", "project_tests": {"test_command": "make unit"} }'
+new_main; put_ci "$WHOLE"
 run create 7 --repo-root "$M"; D="$M/.claude/worktrees/clone-7"
-assert_exit "ci: create exits 0" 0 "$RC"
-assert_eq "ci: the clone's local.json holds the ci field and nothing else" '{"ci":{"command":"make test","mode":"local"}}' \
-  "$(python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1])), sort_keys=True, separators=(",", ":")))' "$D/.claude/.idd/local.json")"
-assert_eq "ci: the copy is not writable by group or others" 0 "$(loose "$D/.claude/.idd/local.json")"
+assert_exit "config: create exits 0" 0 "$RC"
+assert_true "config: the clone's local.json is the main folder's, byte for byte (#843)" "cmp -s '$M/.claude/.idd/local.json' '$D/.claude/.idd/local.json'"
+assert_eq "config: the copy is not writable by group or others" 0 "$(loose "$D/.claude/.idd/local.json")"
 for p in .claude .claude/.idd; do
-  assert_eq "ci: $p in the clone is not writable by group or others" 0 "$(loose "$D/$p")"
+  assert_eq "config: $p in the clone is not writable by group or others" 0 "$(loose "$D/$p")"
 done
-assert_eq "ci: the copy is untracked and ignored in the clone" "" "$(git -C "$D" status --porcelain)"
-assert_grep "ci: it says the field was copied" "ci: copied" "$ERR"
+assert_eq "config: the copy is untracked and ignored in the clone" "" "$(git -C "$D" status --porcelain)"
+assert_grep "config: it says the file was copied" "config: copied" "$ERR"
+assert_grep "config: … and names the fields it holds" "ci, github_repo, pr_policy, project_tests" "$(printf '%s\n' "$ERR" | grep '^config: ')"
+assert_eq "config: one line begins with config:" 1 "$(printf '%s\n' "$ERR" | grep -c '^config: ')"
+refute_grep "config: the line does not print a value of the file" "make test" "$ERR"
 # the gate reads it there: it finds a config (anything but not-configured) and does not refuse the file
 GATE_OUT="$(bash "$PLUGIN/scripts/idd-ci-gate.sh" run --cwd "$D" --commit HEAD 2>&1)"
-assert_grep "ci: the gate in the clone ran the copied command" "RESULT=" "$GATE_OUT"
-refute_grep "ci: the gate in the clone does not answer not-configured" "RESULT=not-configured" "$GATE_OUT"
-refute_grep "ci: the gate in the clone does not refuse the file" "RESULT=error" "$GATE_OUT"
+assert_grep "config: the gate in the clone ran the copied command" "RESULT=" "$GATE_OUT"
+refute_grep "config: the gate in the clone does not answer not-configured" "RESULT=not-configured" "$GATE_OUT"
+refute_grep "config: the gate in the clone does not refuse the file" "RESULT=error" "$GATE_OUT"
+# #843: the project's own test command is read in the clone as in the main folder
+plan_shell() { python3 "$PLUGIN/scripts/project-test.py" plan --cwd "$1" --interaction unattended --runner pytest 2>"$WORK/plan-err" \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin).get("shell",""))' 2>/dev/null; }
+assert_eq "config: fixture — the main folder's plan is its test_command" "make unit" "$(plan_shell "$M")"
+assert_eq "config: the clone's plan is the same test_command" "make unit" "$(plan_shell "$D")"
+# a file without a ci field is copied too: before, the clone had no config and the walk up refused the test_command
+new_main; put_ci '{"github_repo":"owner/repo","project_tests":{"test_command":"make unit"}}'
+run create 7 --repo-root "$M"; D="$M/.claude/worktrees/clone-7"
+assert_grep "a config without a ci field: copied" "config: copied" "$ERR"
+assert_true "a config without a ci field: the clone has the file" "cmp -s '$M/.claude/.idd/local.json' '$D/.claude/.idd/local.json'"
+assert_eq "a config without a ci field: the clone's plan is the test_command" "make unit" "$(plan_shell "$D")"
+GATE_OUT="$(bash "$PLUGIN/scripts/idd-ci-gate.sh" run --cwd "$D" --commit HEAD 2>&1)"
+assert_grep "a config without a ci field: the gate in the clone answers not-configured, as in the main folder" "RESULT=not-configured" "$GATE_OUT"
+# a second call keeps the file the clone has
+printf '{"pr_policy":"never"}' > "$D/.claude/.idd/local.json"
+run create 7 --repo-root "$M"
+assert_grep "a reused clone: it says the file was kept" "config: kept" "$ERR"
+assert_eq "a reused clone: its file is not written over" '{"pr_policy":"never"}' "$(cat "$D/.claude/.idd/local.json")"
 # without a copy the gate answers as before
 new_main; run create 8 --repo-root "$M"
 GATE_OUT="$(bash "$PLUGIN/scripts/idd-ci-gate.sh" run --cwd "$M/.claude/worktrees/clone-8" --commit HEAD 2>&1)"
@@ -106,7 +128,7 @@ assert_grep "no config in the main folder: the gate in the clone answers not-con
 refused() {   # name, expected reason — after the main folder's config was arranged
   run create 9 --repo-root "$M"; D="$M/.claude/worktrees/clone-9"
   assert_exit "$1: create still exits 0" 0 "$RC"
-  assert_grep "$1: says the field was not copied" "ci: not copied" "$ERR"
+  assert_grep "$1: says the file was not copied" "config: not copied" "$ERR"
   assert_grep "$1: names the reason" "$2" "$ERR"
   assert_true "$1: the clone has no untracked local.json" "[ -z \"\$(git -C '$D' ls-files --others -- .claude/.idd/local.json)\" ] && [ -z \"\$(git -C '$D' ls-files --others --ignored --exclude-standard -- .claude/.idd/local.json)\" ]"
 }
@@ -126,10 +148,8 @@ new_main; put_ci 'not json'
 refused "a config that is not JSON" "cannot be read as a JSON object"
 new_main; put_ci '{"ci":"make test"}'
 refused "a ci field that is not an object" "ci is not an object"
-new_main; put_ci '{"github_repo":"owner/repo"}'
-run create 9 --repo-root "$M"
-assert_grep "a config without a ci field: none" "ci: none" "$ERR"
-assert_true "a config without a ci field: the clone has no local.json" "[ ! -e '$M/.claude/worktrees/clone-9/.claude/.idd/local.json' ]"
+new_main; put_ci '[1, 2]'
+refused "a config that is a JSON list" "cannot be read as a JSON object"
 
 # --- what stops create ----------------------------------------------------------
 # spec-example: concurrent-session-tree-lock / what stops create
@@ -246,7 +266,7 @@ for sh in $SHELLS; do
   assert_true "$sh: ...and no clone is made" "[ ! -e '$M/.claude/worktrees' ]"
   step04 "$sh" 3 "$M"
   assert_eq "$sh: lock held → the session works in the clone" "$M/.claude/worktrees/clone-31" "$S04"
-  assert_grep "$sh: ...and the helper's ci line is shown" "ci: none" "$S04_OUT"
+  assert_grep "$sh: ...and the helper's config line is shown" "config: none" "$S04_OUT"
   SPEC_OUT="$(python3 "$PLUGIN/scripts/spec-change.py" preflight --cwd "$S04" --can-write yes 2>&1)"
   refute_grep "$sh: ...where the spec preflight does not answer linked-worktree" "linked-worktree" "$SPEC_OUT"
   new_main; git -C "$M" remote remove origin; step04 "$sh" 3 "$M"

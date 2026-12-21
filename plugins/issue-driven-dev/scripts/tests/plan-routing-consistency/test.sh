@@ -491,14 +491,30 @@ sleep 5
 echo REACHED
 CHILD
 } > "$SC_DIR/child.sh"
-for sig in TERM INT HUP; do
-  case "$sig" in TERM) want=143 ;; INT) want=130 ;; HUP) want=129 ;; esac
-  bash "$SC_DIR/child.sh" "$SC_DIR" "$sig" > "$SC_DIR/child.out" 2>&1; CHILD_RC=$?
-  assert_exit "#451: $sig stops the script (exit $want)" "$want" "$CHILD_RC"
-  assert_output_grep "#451: $sig — the child got as far as the kill" READY "$SC_DIR/child.out"
-  refute_output_grep "#451: $sig — nothing after the signal ran" REACHED "$SC_DIR/child.out"
-  assert_file_absent "#451: $sig — the temp dir is removed" "$SC_DIR/child-tmp"
-  assert_file_absent "#451: $sig — the scope canary is removed" "$SC_DIR/child-canary.md"
+# The child is started with the three signals at their default (#823). A signal that was ignored when a bash process
+# started can be neither trapped nor reset by that process, and the suite hands its own dispositions down: started as
+# a background job of a script without job control it has INT ignored, under nohup HUP, and the INT or HUP case then
+# failed although the trap was right. sigrun.py sets the dispositions in Python, which can, and then runs the command,
+# as the idd-ci-gate suite does (#545). Each case runs twice: as the suite was started, and with INT and HUP ignored
+# around the same start, so that a start that loses the reset fails here and not only on a caller that ignores them.
+cat > "$SC_DIR/sigrun.py" <<'PY'
+import os, signal, sys
+for s in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+    signal.signal(s, signal.SIG_IGN if sys.argv[1] == "ign" and s != signal.SIGTERM else signal.SIG_DFL)
+os.execvp(sys.argv[2], sys.argv[2:])
+PY
+CHILD_START=(python3 "$SC_DIR/sigrun.py" dfl bash "$SC_DIR/child.sh")
+for started in "" "ignored at the start: "; do
+  for sig in TERM INT HUP; do
+    case "$sig" in TERM) want=143 ;; INT) want=130 ;; HUP) want=129 ;; esac
+    if [ -z "$started" ]; then "${CHILD_START[@]}" "$SC_DIR" "$sig" > "$SC_DIR/child.out" 2>&1; CHILD_RC=$?
+    else python3 "$SC_DIR/sigrun.py" ign "${CHILD_START[@]}" "$SC_DIR" "$sig" > "$SC_DIR/child.out" 2>&1; CHILD_RC=$?; fi
+    assert_exit "#451: $started$sig stops the script (exit $want)" "$want" "$CHILD_RC"
+    assert_output_grep "#451: $started$sig — the child got as far as the kill" READY "$SC_DIR/child.out"
+    refute_output_grep "#451: $started$sig — nothing after the signal ran" REACHED "$SC_DIR/child.out"
+    assert_file_absent "#451: $started$sig — the temp dir is removed" "$SC_DIR/child-tmp"
+    assert_file_absent "#451: $started$sig — the scope canary is removed" "$SC_DIR/child-canary.md"
+  done
 done
 # …and a normal exit cleans up too.
 {

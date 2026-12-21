@@ -22,11 +22,11 @@ A caller treats every non-zero exit as "the Diagnosis could not be read", never 
 
 import json
 import os
-import subprocess
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
 import diagnosis  # noqa: E402
+from commentauthor import gh_login  # noqa: E402
 
 
 def pages(text):
@@ -41,14 +41,6 @@ def pages(text):
         if not isinstance(page, list) or not all(isinstance(c, dict) for c in page):
             raise ValueError("a page is not an array of comment objects")
         out += page
-
-
-def gh_login():
-    try:
-        got = subprocess.run(["gh", "api", "user", "--jq", ".login"], capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.SubprocessError):
-        return ""
-    return got.stdout.strip() if got.returncode == 0 else ""
 
 
 def main(argv):

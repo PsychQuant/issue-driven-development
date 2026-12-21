@@ -153,6 +153,128 @@ Parallel IDD pipelines SHALL converge as N independent feature branches producin
 - **THEN** two independent PRs are opened, one per issue, with no merge-back into a shared branch
 
 ---
+### Requirement: Every working folder of a repository can be listed
+
+`scripts/idd-workdirs.py list --repo-root <dir>` SHALL print one tab-separated line for every linked worktree of the repository that holds `<dir>` (every entry of `git worktree list` but the main folder, whatever its name and wherever it is) and for every folder directly under `<main folder>/.claude/worktrees/` that has a git directory of its own. The main folder itself and a folder without a git entry SHALL NOT be listed. `<dir>` MAY be the main folder or any linked worktree; the answer SHALL be about the same repository.
+
+The fields of a line SHALL be, in this order (a closed list): the kind (`worktree`, `clone` for `clone-<N>`, `rest` for `rest-<N>`, `other-clone`); the path; the branch, or `(detached HEAD <commit>)`; `pr=`; `changes=<entries of git status that are not untracked files>+<untracked files git does not ignore>`; for a worktree `loose=<commits reachable from HEAD that no branch, tag or remote-tracking ref reaches>`, for a clone `unpushed=<commits reachable from HEAD or a local branch that no remote-tracking ref reaches>`; and notes. A folder on a detached HEAD SHALL carry the note `DETACHED`, and when its `loose` count is not 0 the note SHALL say that removing the folder leaves those commits without a name. A worktree whose folder is gone SHALL be listed with the branch git recorded and the note `folder-missing`. A number that could not be read SHALL be printed as `?` and never as 0.
+
+The pull requests SHALL be read with one `gh pr list` for all folders, and not at all when no folder is on a branch or `--no-pr` is given. `pr=` SHALL be `#<n>` and the state in lower case, with an open pull request shown before a merged one and a merged one before a closed one, and ` (+k more)` when the branch has several; `none` when the list was read whole and holds none for the branch; `unknown` when `gh` did not answer, was not asked, printed something that cannot be read, or returned as many entries as it was asked for and the branch is not among them; `-` for a folder on no branch. A pull request from a fork SHALL NOT count for a branch of the same name. A standalone clone whose `origin` names another repository than the one the list was read from (the main folder's `origin`, or `--gh-repo`), or whose `origin` cannot be read or is not a URL or a local path, SHALL get `unknown`: the pull requests of one repository do not answer for a branch of another. `unknown` SHALL never be printed as `none`, and a line on stderr that begins with `note:` SHALL say why.
+
+The command SHALL only read: it SHALL NOT fetch, change a ref or remove a folder, and SHALL have no subcommand or option that removes. It SHALL exit 0 when it listed (also when there is nothing to list), 2 on a usage error and 3 when `<dir>` is not inside a git working tree.
+
+#### Scenario: worktrees under other names and in other places
+
+- **GIVEN** a repository with linked worktrees `.claude/worktrees/idd-12`, `.claude/worktrees/chain-lane1` and one in a folder outside the repository
+- **WHEN** `idd-workdirs.py list` runs
+- **THEN** it prints one line for each of the three
+
+#### Scenario: a detached HEAD with a commit of its own
+
+- **GIVEN** a linked worktree on a detached HEAD with one commit that no branch or tag reaches
+- **WHEN** `idd-workdirs.py list` runs
+- **THEN** its line says `(detached HEAD …)`, `loose=1`, and carries the note `DETACHED`
+
+##### Example: what the list of working folders says
+
+| Folder | kind | branch | `pr=` | `changes=` | last number | notes hold |
+| --- | --- | --- | --- | --- | --- | --- |
+| `.claude/worktrees/idd-12` on `idd/12-x`, clean, a merged pull request #40 | `worktree` | `idd/12-x` | `#40 merged` | `0+0` | `loose=0` | — |
+| `.claude/worktrees/chain-lane1`: one changed file, two untracked files, one ignored file; pull requests #41 open and #39 closed | `worktree` | `chain/lane1` | `#41 open (+1 more)` | `1+2` | `loose=0` | — |
+| a worktree outside the repository on `feature/outside`; only a fork has a pull request from a branch of that name | `worktree` | `feature/outside` | `none` | `0+0` | `loose=0` | — |
+| a worktree on a detached HEAD with one commit of its own | `worktree` | `(detached HEAD …)` | `-` | `0+0` | `loose=1` | `DETACHED`, `1 commit(s) on no branch or tag` |
+| a worktree on a detached HEAD at a commit `main` has | `worktree` | `(detached HEAD …)` | `-` | `0+0` | `loose=0` | `DETACHED` |
+| a worktree whose folder was deleted | `worktree` | the recorded branch | — | `?+?` | `loose=?` | `folder-missing` |
+| `clone-7` made by `idd-clone.py`, with one stash | `clone` | `main` | — | `0+0` | `unpushed=0` | `stashes=1` |
+| `rest-9` with one commit that was not pushed | `rest` | `main` | — | `0+0` | `unpushed=1` | — |
+| a clone named `scratch` | `other-clone` | `main` | — | `0+0` | `unpushed=0` | — |
+| the main folder; a plain folder under `.claude/worktrees` | not listed | | | | | |
+
+##### Example: when the pull requests cannot be read
+
+| `gh pr list` | `--no-pr` | `pr=` of a folder on a branch | `gh` asked | stderr |
+| --- | --- | --- | --- | --- |
+| fails | no | `unknown` | once | a `note:` line |
+| not asked | yes | `unknown` | 0 times | a `note:` line |
+| returns 1000 entries, none for the branch | no | `unknown` | once | a `note:` line that the list stopped |
+| prints something that is not JSON | no | `unknown` | once | a `note:` line |
+| returns an empty list | no | `none` | once | — |
+
+
+<!-- @trace
+source: idd-850-fix2
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/references/worktree-isolation.md
+  - plugins/issue-driven-dev/scripts/ic-stale.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/issueprs.py
+  - plugins/issue-driven-dev/scripts/marketplace-members.py
+  - plugins/issue-driven-dev/scripts/idd-clone.py
+  - plugins/issue-driven-dev/scripts/lib/workdirs.py
+  - plugins/issue-driven-dev/references/distribution-detection.md
+  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-workdirs/test.sh
+  - plugins/issue-driven-dev/scripts/tests/ic-stale/test.sh
+  - plugins/issue-driven-dev/scripts/tests/issue-prs/test.sh
+  - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
+  - plugins/issue-driven-dev/scripts/tests/ci-gate-stopped/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-clone-cleanup/test.sh
+  - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
+-->
+
+---
+### Requirement: A linked worktree is offered only for work the spec preflight does not stop
+
+`scripts/spec-change.py preflight` answers `linked-worktree` and stops in a git linked worktree, after it has answered `third-party` for an account that cannot write to the repository and `declined` for a repository whose configuration says `"spec": "none"`. The texts of the plugin SHALL therefore offer a linked worktree from `idd-worktree.sh` for exactly three kinds of work, and SHALL NOT add a fourth by likeness: (1) a repository the account cannot write to; (2) a repository whose owner keeps no specs; (3) work that runs none of `idd-implement`, `idd-plan`, `idd-all` and `idd-all-chain`. `references/worktree-isolation.md` SHALL hold this list in one section, and SHALL point at it before its description of the `idd-worktree.sh` helper and in its multi-window usage pattern.
+
+For every other case a text that tells a session to work in a folder of its own SHALL name the standalone clone of `scripts/idd-clone.py create`. This applies to (a closed list): the concurrent-session isolation rules of `references/pr-flow.md`; the batch steps and the taxonomy of `references/parallel-orchestration.md`; the parallel pattern of `references/cross-repo-cwd.md`; the isolation note of `idd-implement` Step 0.5. The note on worktree-branch acceptance in `idd-implement` Step 0.5 SHALL say that taking up the branch does not mean the run goes on in a linked worktree, and SHALL point at the section. The acceptance of a branch `idd/<N>-…` itself is unchanged.
+
+`idd-worktree.sh` and the worktree cleanup of `idd-close` are unchanged.
+
+#### Scenario: a second session in a repository that keeps specs
+
+- **GIVEN** a repository with a spec directory that the account can write to, and a reader who follows the concurrent-session isolation rules of `references/pr-flow.md`
+- **WHEN** the reader makes the folder the rules name and runs `idd-implement` with `--cwd` set to it
+- **THEN** the folder is a standalone clone and the spec preflight does not answer `linked-worktree`
+
+##### Example: what the spec preflight answers in a linked worktree
+
+| Folder | Account can write | Configuration | `status` |
+| --- | --- | --- | --- |
+| a linked worktree | yes | none | `linked-worktree` |
+| a linked worktree | no | none | `third-party` |
+| a linked worktree | yes | `"spec": "none"` in the main folder | `declined` |
+| the main folder | yes | none | not `linked-worktree` |
+
+##### Example: where the texts send a session that needs a folder of its own
+
+| Text | Names | Does not say |
+| --- | --- | --- |
+| `references/worktree-isolation.md`, the section on what a linked worktree is still for | the three kinds of work as a closed list, and `idd-clone.py create` for the rest | — |
+| `references/worktree-isolation.md`, before the helper and in the multi-window pattern | that section | — |
+| `references/pr-flow.md`, concurrent-session isolation | `idd-clone.py create "$N" --repo-root "$CWD"`, that section, and that a shared tree is never cleared by hand | a linked worktree as the default |
+| `references/parallel-orchestration.md` | `idd-clone.py create` for an `A_parallel_safe` issue; one working folder each | that such an issue may acquire an `idd-worktree.sh` worktree |
+| `references/cross-repo-cwd.md`, the parallel pattern | `idd-clone.py create 43`, that section | `idd-worktree.sh create 43` |
+| `idd-implement` Step 0.5, the isolation note | `idd-clone.py` | a preference for a git worktree |
+| `idd-implement` Step 0.5, the acceptance note | that section and `linked-worktree` | — |
+
+<!-- @trace
+source: idd-839-linked-worktree-guidance
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/references/worktree-isolation.md
+  - plugins/issue-driven-dev/references/cross-repo-cwd.md
+  - plugins/issue-driven-dev/references/parallel-orchestration.md
+  - plugins/issue-driven-dev/references/pr-flow.md
+  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/linked-worktree-guidance/test.sh
+-->
+
+---
 ### Requirement: idd-implement worktree-branch acceptance
 
 `idd-implement` Phase 0.5 SHALL accept a pre-existing feature branch as the working branch when invoked with `--cwd` pointing at a worktree whose current branch matches `idd/<N>-*` for the issue number `<N>` being implemented. In that case it SHALL skip branch creation and the default-branch precondition, proceeding as if it were already on the expected feature branch. This acceptance SHALL be slug-agnostic — any slug after `idd/<N>-` qualifies.
