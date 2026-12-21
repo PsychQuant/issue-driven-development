@@ -33,17 +33,17 @@
 
 > Each site: swap raw `gh issue …` → `bash scripts/gh-egress.sh …` + wire self-review/attestation. Logic already lives in the wrapper (§2); these are call-site swaps.
 
-- [ ] 5.1 `idd-comment`
-- [ ] 5.2 `idd-edit`
-- [ ] 5.3 `idd-diagnose`
-- [ ] 5.4 `idd-implement`
-- [ ] 5.5 `idd-plan`
-- [ ] 5.6 `idd-update`
-- [ ] 5.7 `idd-clarify`
-- [ ] 5.8 `idd-close`
-- [ ] 5.9 `idd-verify`
-- [ ] 5.10 `idd-all-chain`
-- [ ] 5.11 multi-finding Stage 4 dispatch (idd-issue-multi-finding-source) — route each create/comment/edit action through the wrapper (see §6.2 spec delta).
+- [x] 5.1 `idd-comment`（已由 #226 出貨）
+- [x] 5.2 `idd-edit`（已由 #273、#351 出貨）
+- [x] 5.3 `idd-diagnose`（已由 #226、#427 出貨）
+- [x] 5.4 `idd-implement`（已由 #226 出貨）
+- [x] 5.5 `idd-plan`（已由 #427 出貨）
+- [x] 5.6 `idd-update`（已由 #226 出貨）
+- [x] 5.7 `idd-clarify`（已由 #427 出貨）
+- [x] 5.8 `idd-close`（已由 #226、#427 出貨）
+- [x] 5.9 `idd-verify`（已由 #226、#483 出貨）
+- [x] 5.10 `idd-all-chain`（已由 #427 出貨）
+- [x] 5.11 multi-finding Stage 4 dispatch (idd-issue-multi-finding-source) — route each create/comment/edit action through the wrapper (see §6.2 spec delta).（已由 #226 出貨）
 
 ## 6. Spec + reference doc alignment
 

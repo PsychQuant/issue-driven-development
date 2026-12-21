@@ -26,6 +26,8 @@ The gate's detection mechanism SHALL be an LLM semantic self-review performed at
 - **THEN** it SHALL instruct the AI to semantically inspect the body for private identifiers
 - **AND** the classification of a token as private-or-not SHALL come from LLM judgment, not from matching against a maintained pattern set
 
+No executable check: the review is a judgement of the model that runs the skill; the gate only proves that the step ran.
+
 #### Scenario: no maintained private-identifier pattern set is introduced
 
 - **WHEN** the change is implemented
@@ -54,51 +56,28 @@ All GitHub issue egress SHALL route through a single choke-point wrapper `script
 - **THEN** the wrapper itself SHALL NOT flag it (semantic breadth is the LLM self-review's job)
 - **AND** the wrapper's only content inspection SHALL be the mechanical last-resort net
 
-### Requirement: Wrapper mechanical net SHALL catch only 2-3 zero-tolerance literal items
+### Requirement: The wrapper's mechanical net SHALL be a closed list of mechanical items
 
-As a last-resort safety net, the wrapper SHALL mechanically catch a small fixed set of zero-tolerance items only: literal absolute home paths of the form `/Users/<name>` and verbatim `~/.claude.json` file content. This net SHALL be a belt-and-suspenders backstop, NOT the detection mechanism, and SHALL NOT be expanded into a general semantic pattern set within this change.
+As a last-resort safety net, the wrapper SHALL refuse a small closed list of items that are matched by shape, and nothing is added to it by likeness: (1) an absolute home path of the form `/Users/<name>`; (2) a project path copied out of the user's `~/.claude.json` (the bare file name is public and is not matched); (3) an `@login` mention that was not attested; (4) a reply whose points come from pasted third-party text, attested at `light`; (5) an email address or a `Message-ID:` header, as the capability `gh-egress-identifier-net` says. Items 1 to 3 SHALL be checked at every level. The net SHALL be a backstop, NOT the detection mechanism, and a further item SHALL need a change of its own.
 
 #### Scenario: literal home path caught even if LLM misses it
 
 - **WHEN** a drafted body contains the literal string `/Users/alice` and the LLM self-review did not flag it
-- **THEN** the wrapper's mechanical net SHALL catch it before dispatch
+- **THEN** the wrapper refuses the dispatch, at every level
 
-#### Scenario: verbatim ~/.claude.json content caught
+#### Scenario: an ordinary body is not caught
 
-- **WHEN** a drafted body contains verbatim content copied from `~/.claude.json`
-- **THEN** the wrapper's mechanical net SHALL catch it before dispatch
-
-#### Scenario: net does not grow into semantic matching
-
-- **WHEN** the mechanical net is implemented
-- **THEN** it SHALL be limited to the literal home-path and `~/.claude.json` cases
-- **AND** adding further semantic patterns SHALL require a separate change (not folded into this net)
+- **WHEN** a body holds an unpublished code name, or the bare file name `.claude.json`
+- **THEN** the wrapper lets it through: the self-review is what finds a code name
 
 ### Requirement: Repo-visibility classification SHALL drive gate strictness across three levels
 
-The gate SHALL classify the target repo's visibility and select strictness accordingly. Classification SHALL reuse the existing third-party detection (viewerPermission-based own-vs-third-party) and SHALL add a repo-visibility (`isPrivate`) query to the existing `gh repo view` call. The three levels SHALL be: third-party → ENFORCE, own-public → WARN, private → LIGHT.
+The gate SHALL take its strictness from the account's permission on the target repository and from the repository's visibility, in this order: an account without write access (`viewerPermission` not `WRITE`, `MAINTAIN` or `ADMIN`), or a permission that could not be read, gives ENFORCE; write access to a private repository gives LIGHT; write access to any other gives WARN. At LIGHT the gate does not block ordinary identifiers and SHALL still honour the rule that raw third-party verbatim content does not go to a remote. Where a skill already reads the repository to tell a third-party clone, `isPrivate` is read in the same call.
 
-#### Scenario: third-party repo triggers ENFORCE
+#### Scenario: the level of a repository
 
-- **WHEN** the target repo's `viewerPermission` is not one of WRITE / MAINTAIN / ADMIN (third-party, per #192 detection)
-- **THEN** the gate SHALL operate at ENFORCE strictness (block-with-diff + require confirm)
-
-#### Scenario: own public repo triggers WARN
-
-- **WHEN** the user has write access AND `isPrivate` is `false`
-- **THEN** the gate SHALL operate at WARN strictness (flag concerns, default proceed without blocking)
-
-#### Scenario: private repo triggers LIGHT
-
-- **WHEN** the target repo's `isPrivate` is `true`
-- **THEN** the gate SHALL operate at LIGHT strictness (do not block ordinary identifiers)
-- **AND** SHALL still honor the CLAUDE.md rule that raw third-party verbatim content does not go to remote
-
-#### Scenario: isPrivate query folded into existing repo view
-
-- **WHEN** the classification runs
-- **THEN** `isPrivate` SHALL be requested within the existing `gh repo view --json` call that already fetches `isFork` and `viewerPermission`
-- **AND** no additional GitHub API round-trip SHALL be introduced solely for visibility
+- **WHEN** the level is resolved for a public repository of one's own, a private one, somebody else's, and one that cannot be read
+- **THEN** the levels are `warn`, `light`, `enforce` and `enforce`
 
 ### Requirement: ENFORCE SHALL block with a redaction diff, never silent auto-redact
 
@@ -121,34 +100,24 @@ At ENFORCE strictness, when the gate detects a private identifier it SHALL show 
 - **WHEN** the user reviews the ENFORCE redaction diff and confirms
 - **THEN** dispatch SHALL proceed with the confirmed body
 
+In an unattended run nobody can confirm, and the post is not sent (capability `gh-egress-call-sites`).
+
+No executable check: showing the difference and waiting for the answer are steps of the model that runs the skill.
+
 ### Requirement: Privacy-scrubbing contract SHALL live in a shared home separate from sanitize_source_label
 
-The privacy-scrubbing policy SHALL be lifted out of skill-local text into a shared `rules/privacy-scrubbing.md` (sibling to `rules/tagging-collaborators.md`) plus the `scripts/gh-egress.sh` wrapper. The existing `sanitize_source_label` machinery SHALL remain unchanged and continue to handle its control-character / `@`-mention responsibilities; privacy scrubbing is a new semantic layer on top of it, not a replacement.
+The privacy-scrubbing policy SHALL be kept in `rules/privacy-scrubbing.md` (sibling to `rules/tagging-collaborators.md`), with the `scripts/gh-egress.sh` wrapper as its enforcement. It SHALL define the three levels, the self-review and the block with a difference. `sanitize_source_label` keeps its own work, control characters and `@` mentions in source labels; the gate is a layer on top of it, not a replacement.
 
 #### Scenario: policy rule exists as a sibling rule
 
-- **WHEN** the change is implemented
-- **THEN** `rules/privacy-scrubbing.md` SHALL exist alongside `rules/tagging-collaborators.md`
-- **AND** SHALL define the three-level strictness, LLM self-review contract, and block-with-diff behavior
+- **WHEN** a skill needs the policy
+- **THEN** it reads `rules/privacy-scrubbing.md`, which holds the three levels and names what `sanitize_source_label` does instead
 
-#### Scenario: sanitize_source_label is untouched
+### Requirement: Every egress site SHALL go through the wrapper
 
-- **WHEN** the privacy-scrubbing gate is added
-- **THEN** the `sanitize_source_label` function's behavior SHALL be byte-for-byte unchanged
-- **AND** it SHALL continue to run its control-character strip and `@`-mention refuse for source labels
+Every skill that creates, comments on or edits an issue SHALL call `scripts/gh-egress.sh` and not `gh issue`, and SHALL name `rules/privacy-scrubbing.md` or its gate step. Which lines count, and which stay raw on purpose, is the subject of the capability `gh-egress-call-sites`.
 
-### Requirement: All egress sites SHALL be retrofitted to the wrapper, idd-issue first
+#### Scenario: a skill is about to post
 
-The change SHALL retrofit all IDD egress sites (idd-issue, idd-comment, idd-edit, idd-diagnose, idd-implement, idd-plan, idd-update, idd-clarify, idd-close, idd-verify, idd-all-chain, and the multi-finding Stage 4 dispatch) to call `scripts/gh-egress.sh` instead of raw `gh issue …`. Implementation SHALL land `idd-issue` first (Phase 1); the remaining sites SHALL follow in Phase 2.
-
-#### Scenario: idd-issue routes through the wrapper in Phase 1
-
-- **WHEN** Phase 1 is implemented
-- **THEN** every `gh issue create/comment/edit` call site inside `idd-issue` SHALL route through `bash scripts/gh-egress.sh …`
-- **AND** idd-issue SHALL reference `rules/privacy-scrubbing.md` in its Step 0 task list
-
-#### Scenario: remaining sites are covered by spec, retrofitted in Phase 2
-
-- **WHEN** Phase 1 has landed
-- **THEN** the remaining egress sites SHALL be retrofitted to the wrapper as Phase 2 follow-up
-- **AND** each retrofit SHALL be a call-site substitution because the egress logic already lives in the wrapper
+- **WHEN** the shipped skills, references and rules are scanned
+- **THEN** no code block holds a raw write of an issue body or a comment

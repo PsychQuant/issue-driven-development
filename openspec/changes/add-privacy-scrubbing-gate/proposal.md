@@ -51,3 +51,13 @@ IDD 的每個 GitHub egress site（`gh issue create` / `gh issue comment` / `gh 
 
 - `idd-issue-multi-finding-source`（MODIFIED）: Stage 4 dispatch 從「直接呼叫 `gh issue create/comment/edit`」改為「透過 `scripts/gh-egress.sh` choke-point wrapper dispatch」，每個 create/comment/edit action 在 dispatch 前經過 privacy-scrubbing gate；warn-continue + JSONL audit trail 語意不變。
 - `references/config-protocol.md`（cross-ref，非 openspec spec）: mechanism 5 的 repo classification 新增 `isPrivate` query，讓「own-public vs own-private」可分流（供 gate 的 WARN vs LIGHT 判斷）；沿用既有 viewerPermission-based own vs third-party 偵測。
+
+## 封存前的更新（2026-12-21，#433）
+
+第 5 節的 11 個 task 後來都在別的 issue 做完，已勾選並註明是哪一張；`egress-callsites.py` 掃過，沒有任何 code block 繞過 wrapper。delta 改成現在的行為：
+
+- 機械網從 2 到 3 項變成封閉的 5 項：後來加了未確認的 `@login`（#117）、回覆的 `light` 下限（#272）、email 與 Message-ID（#355）。
+- 「先做 idd-issue、其他第二階段再做」是當時的分期，改成現在的要求：每一處都走 wrapper。
+- 「`sanitize_source_label` 逐 byte 不變」是當時的驗收條件，改成兩者的分工。
+- 無人值守時不送出，寫明見 `gh-egress-call-sites`（#483）。
+- Stage 4 的 delta 漏了主規格原有的 JSONL 範例，補回來。
