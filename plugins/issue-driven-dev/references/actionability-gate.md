@@ -300,7 +300,7 @@ Per [`.claude/rules/attribute-assessment.md`](../../../.claude/rules/attribute-a
 - [`parallel-orchestration.md`](parallel-orchestration.md) — the `### Conflict Class` contract this one mirrors; orthogonal field, same discipline
 - [`rules/append-vs-modify.md`](../rules/append-vs-modify.md) — why a Diagnosis comment cannot hold mutable state
 - `scripts/tests/actionability-gate/` — the incident fixture (`parked-routing.json`, verbatim 2026-08-10 rows plus corpus-sampled shapes), the frozen Complexity corpus (`corpus-complexity.json`, 159 rows) and the frozen Blocking corpus (`corpus-blocking.json`, 55 rows)
-- **#336** — whether `### Blocking` should be regex-read at all (producer contract vs model judgement); **#337** — #84's `blocked`-label / wait-class display signals, retired from the gate path in 3.1.0
+- **#336** — whether `### Blocking` should be regex-read at all (producer contract vs model judgement); **#337** — #84's `blocked`-label and wait-class signals were retired in 3.1.0: the Blocked group has one source, the `### Blocking` section, and an issue that only carries a `blocked` label is grouped by the other two signals
 - **On enumerations.** The *reason* vocabulary is written as a closed list with an explicit no-analogy clause because it is one: a summarizing criterion plus examples is two specifications that drift apart silently. The *deferral* vocabulary is deliberately **not** presented that way — it is a heuristic with a stated add-criterion (corpus evidence, zero false positives) — because round 1 showed what happens when a heuristic is dressed up as a domain: it rejects the data it was meant to describe.
 
 ## What `allowed-tools` can approve

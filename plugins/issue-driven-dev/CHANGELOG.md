@@ -499,6 +499,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (edit only) skips the check for a rewrite on purpose. idd-update Step 1 is now a code block that reads comments page by
   page and parses JSON with gh's `--jq`, never through `echo`; the body is read only by Step 5. Change
   `idd-345-keep-headings-on-edit`.
+- **`/idd-list` no longer says a `blocked` label puts an issue in the Blocked group (#337).** Step 3.7 and Step 5 named
+  two extra signals from #84, a `blocked` label and a "wait-class" next step, but no step has computed either since
+  the three-signal gate: both were retired in 3.1.0 and the text now says so. The Blocked group has one source, the
+  `### Blocking` section of the issue body. An issue that only carries a `blocked` label, with an empty Blocking
+  section, is grouped by the other two signals and keeps its lifecycle command; to take an issue out of the actionable
+  list, write `### Blocking` or apply the `parking-lot` label. The new suite `idd-list-groups` runs the Step 3.7
+  block from the skill file and pins this. No change of behaviour since 3.1.0.
 - **What the review of this batch found in the close stage (#641, #517, #589, #576, #464, #652, #618).** A merge by
   decision needs a Decision comment that names the verify report, its full commit and the merge in one fixed line
   (`close-stage.py approval-line` prints it, `idd-comment --approve-merge` adds it) and quotes the person; it is read

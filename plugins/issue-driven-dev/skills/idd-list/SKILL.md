@@ -52,7 +52,7 @@ TaskCreate(name="fetch_open_prs", description="Step 2.5 (v2.51+): gh pr list --s
 TaskCreate(name="fetch_discussions", description="Step 2.7 (v2.95+, #221): 僅當 --discussions flag — probe hasDiscussionsEnabled（false → 一行 skip note）→ GraphQL 抓 open discussions（first 50）→ filter（Q&A/Ideas ∧ answerChosenAt null）→ dedup（issue body 含該 URL 者剔除）→ Discussions (actionable) 區塊。query 失敗降級 skip note，絕不 abort。無 flag 時 no-op")
 TaskCreate(name="extract_phase", description="從每個 issue body 的 Current Status → **Phase**: 抽出 phase；fallback 掃 comments 標題推斷")
 TaskCreate(name="build_issue_pr_index", description="Step 3.5 (v2.51+): 跑 scripts/pr-ref-index.py:scan PR body 找 `#N` (cap digits ≤7,過濾 #0),每個 ref 先分類 (#326:PR 編號丟掉、非 listing state 的 issue 不算成員、查不到的列為 unclassified),反向建 issue→PR map + cluster detection (成員 ≥ 2 → cluster,leader = pr_info['leader'];若同 issue 被多 PR ref,sort by PR number asc 確保 deterministic order;cluster_members 寫入 pr_info 僅當 len ≥ 2)")
-TaskCreate(name="extract_blocked_state", description="Step 3.7 (v2.92+, #84; #298→#316 三訊號 gate): 每個 issue 呼叫共用 helper —— idd_parse_complexity（最新 Diagnosis，**分頁抓**）+ parking-lot label + idd_blocking_section（body ### Blocking）→ idd_actionability_verdict；verdict / reasons / 原值掛 entry。blocked label 是 idd-list 額外的顯示訊號，不進 gate")
+TaskCreate(name="extract_blocked_state", description="Step 3.7 (v2.92+, #84; #298→#316 三訊號 gate): 每個 issue 呼叫共用 helper —— idd_parse_complexity（最新 Diagnosis，**分頁抓**）+ parking-lot label + idd_blocking_section（body ### Blocking）→ idd_actionability_verdict；verdict / reasons / 原值掛 entry。Blocked 組只由 ### Blocking 決定（#337）")
 TaskCreate(name="format_output", description="組 #N [phase] title 表格;有 PR 加 └─ 子行 (cluster leader 顯示 cluster: #X #Y / member 顯示 → see PR #N) + footer 統計含 PR/cluster 數")
 TaskCreate(name="report_and_suggest_next", description="輸出 table 並列出 Suggested next（phase × PR state matrix）；依 reason 分 Actionable / Blocked（#84，逐字保留）/ Parked（#316）三組 + 全 blocked banner + footer 計數")
 TaskCreate(name="audit_closes_marker", description="Step 4 (v2.75.2+, #151; 分類契約 #295): 若 --audit-closes,對 state=CLOSED 的 issue 依 scripts/check-closed-without-summary.sh 的 CLASSIFY（compliant / casing / present / mentioned / missing）分類。判準不解析 markdown：missing = 所有 comment 的原始文字裡都找不到 closing-summary heading、正規化後也找不到那兩個字（引述、fence 內、非 canonical 一律算「有」）。missing / present / mentioned 帶 ⚠（分別是：找不到 / 有 heading 但沒有 comment 以它開頭 / 有那個詞但沒認出 heading — 第三類混合了「純散文提及」與「認不出的 heading 形狀」，本工具不區分）;**只有 missing 提 --retroactive**;casing 不帶 ⚠。reuse Step 3 comment scan,不重 fetch")
@@ -261,7 +261,7 @@ CLUSTER_LEADER=lowest
 | `parking-lot` label | labels | `jq` | `parking-lot-label` |
 | `### Blocking` 區塊非空 | body `## Current Status` | `idd_blocking_section`（`- (none)` placeholder 算空）| `blocking-nonempty` |
 
-`blocked` label（若 repo 有此慣例）與「Suggested-next 屬 wait 類」是 **idd-list 自己的顯示訊號**，只影響 Blocked 組歸類，不進 gate。
+**Blocked 組只有一個來源**：body 的 `### Blocking` 區塊（reason `blocking-nonempty`）。`blocked` label 與「下一步屬等待類」不是訊號，3.1.0 起已退役（#337）：只有 `blocked` label、Blocking 為空的 issue 照另外兩個訊號歸組。要把一張 issue 移出可動清單，寫 `### Blocking` 或貼 `parking-lot` label。
 
 每個 **open** issue 跑一次（`$n` 為 issue 號；本 skill 在 `set -euo pipefail` 下跑，**必須**用條件式捕捉，一筆壞值或一次 API 失敗都不得中斷整份 listing）。`--state closed` / `--audit-closes` 語境下**不跑 gate**——對已關閉的 issue 問「現在可不可以動」沒有意義。labels 與 body **直接取自 Step 2 的 `$ISSUES_JSON`**（Step 2.5 的反 N+1 規定），comments 只在 Step 2 抓回的陣列長度 ≥ 100（可能被截斷）時才逐一分頁補抓：
 
@@ -469,7 +469,7 @@ Repo: PsychQuant/issue-driven-development  (state: open, limit: 20)
 
 Footer 之後列出每個 issue 的建議下一步。**v2.51.0+ phase × PR state matrix**:依 issue phase 和 Step 3.5 抓到的 PR state 組合決定 next action。
 
-**v2.92+ #84 blocked-state 分組（anti-anxiety surfacing）；#316 加 Parked 組**：Suggested next 依 Step 3.7 的 `group` 分組輸出。**Blocked 組（reason 僅 `blocking-nonempty`，或 idd-list 自己的 blocked-label / wait 類訊號）的標題、全 blocked banner 文案、footer 計數與 #84 逐字相同** —— 統一的是判定，不是呈現：
+**v2.92+ #84 blocked-state 分組（anti-anxiety surfacing）；#316 加 Parked 組**：Suggested next 依 Step 3.7 的 `group` 分組輸出。**Blocked 組（reason 含 `blocking-nonempty`、且不屬 Parked）的標題、全 blocked banner 文案、footer 計數與 #84 逐字相同** —— 統一的是判定，不是呈現：
 
 ```
 Actionable now:
