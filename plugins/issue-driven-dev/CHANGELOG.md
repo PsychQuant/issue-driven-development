@@ -484,6 +484,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The unattended example of `choice-first-decision-rendering` names an issue (#569).** It still read `/idd-all
+  --pr`, which since #478 is a rest run over every open issue; it now reads `/idd-all #N --pr`, as MANIFESTO does.
+  Change `idd-569-unattended-example`.
 - **The idd-clarify spec says how the skill decides unattended mode and what its columns are called (#428).** The
   spec still required a test for a terminal on standard input, which #222 removed because the Bash tool of the harness
   never has one, and still named the third column `Suggested canonical` (`Question for you` since #294). It now names
