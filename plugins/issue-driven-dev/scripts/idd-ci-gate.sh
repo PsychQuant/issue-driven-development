@@ -419,21 +419,28 @@ def submodule_config(cwd):
     return [tuple(entry.partition('\n')[::2]) for entry in got.stdout.split('\0') if entry]
 
 
-def restore_submodule_config(cwd, before):
+def restore_submodule_config(cwd, before, made=None):
     """#827: `git submodule update --init` in a linked worktree writes submodule.<name>.url, .active and .update
-    into the config the worktree shares with the clone, and sets an existing .active to true. Every key whose
-    values are not what they were is put back: one the step added is removed, one it changed gets its old values.
-    Returns the keys that could not be put back."""
+    into the config the worktree shares with the clone, and sets an existing .active to true. A key this run's step
+    changed (its values went from `before` to `made`, read right after the step) is put back: one it added is
+    removed, one it changed gets its old values. Only while the key still has the values this run gave it: a key
+    another run of the gate on the same clone, or the user, changed since is left as it is, so that a run whose
+    snapshot already held another run's entries does not write them back after that run removed them (review of
+    PR #860). Without `made` (a signal during the step) what is there now counts as this run's. Returns the keys that
+    could not be put back. Two runs at the same time can still meet in a way this cannot see (one removes an entry
+    while the other's `git submodule update` is reading it); that run then fails its submodule step, and is error."""
     after = submodule_config(cwd)
     if after is None:
         return ['(the config could not be read)']
-    was, now = {}, {}
-    for into, entries in ((was, before), (now, after)):
+    was, now, mine = {}, {}, {}
+    for into, entries in ((was, before), (now, after), (mine, after if made is None else made)):
         for key, value in entries:
             into.setdefault(key, []).append(value)
     left = []
-    for key in list(now) + [k for k in was if k not in now]:
-        if now.get(key) == was.get(key):
+    # The step adds keys and sets values; it removes none. A key of the snapshot that is gone from `made` was
+    # removed by someone else (another run that put its own entries back), and is left as it is.
+    for key in mine:
+        if mine.get(key) == was.get(key) or now.get(key) != mine.get(key):
             continue
         done = key not in now or git(cwd, 'config', '--local', '--unset-all', key).returncode == 0
         for value in was.get(key, []) if done else []:
@@ -687,7 +694,7 @@ def main(argv):
     log_path, record = os.path.join(work, 'output.log'), os.path.join(work, 'record.md')
     for s in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(s, lambda *_: sys.exit(EXIT['error']))
-    added, submodules_before = False, None
+    added, submodules_before, submodules_made = False, None, None
     try:
         add = git(cwd, 'worktree', 'add', '--quiet', '--detach', checkout, sha)
         if add.returncode != 0:
@@ -698,6 +705,8 @@ def main(argv):
             if submodules_before is None:
                 finish('error', 'cannot read the submodule entries of the clone\'s git config; the submodule step was not started')
         why = init_submodules(cwd, checkout, log_path, timeout)
+        if submodules_before is not None:
+            submodules_made = submodule_config(cwd)   # what this run's step left: the only entries it puts back
         if why:
             print(f'LOG={log_path}')
             finish('error', f'the submodules of {sha[:12]} could not be initialized in the checkout ({why}); '
@@ -719,7 +728,7 @@ def main(argv):
         for s in (signal.SIGTERM, signal.SIGHUP):      # a second signal must not cut the clean-up short
             signal.signal(s, signal.SIG_IGN)
         if submodules_before is not None:
-            left = restore_submodule_config(cwd, submodules_before)
+            left = restore_submodule_config(cwd, submodules_before, submodules_made)
             if left:
                 print('idd-ci-gate: the submodule step changed these entries of the clone\'s git config and they could '
                       f'not be put back: {", ".join(left)}', file=sys.stderr)

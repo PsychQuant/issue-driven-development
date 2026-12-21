@@ -165,6 +165,41 @@ echo "ci-gate-stopped: a gate stopped in its submodule step leaves the clone's g
 stopped_in_submodule_step TERM
 stopped_in_submodule_step HUP
 
+# Two gate runs on one clone at the same time (review of PR #860). Run B starts after run A's submodule step wrote its
+# entries into the shared config, so B's snapshot holds them; A ends first and removes them; then B ends. B must not
+# put A's entries back: each run puts back only what its own step changed, and only while it still has those values.
+overlap_git() { # directory, name — a git that, after `submodule update`, says so in <name>.updated and waits for <name>.go
+  mkdir -p "$1"
+  printf '#!/bin/sh\ns=; u=\nfor a; do [ "$a" = submodule ] && s=1; [ "$a" = update ] && u=1; done\nif [ "$s$u" = 11 ]; then %s "$@"; rc=$?; : > %s; n=0; while [ ! -e %s ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done; exit $rc; fi\nexec %s "$@"\n' \
+    "$(printf '%q' "$(command -v git)")" "$(printf '%q' "$W/$2.updated")" "$(printf '%q' "$W/$2.go")" "$(printf '%q' "$(command -v git)")" > "$1/git"
+  python3 -c 'import os,sys; os.chmod(sys.argv[1],0o755)' "$1/git"
+}
+wait_file() { local n=0; while [ ! -e "$1" ] && [ "$n" -lt 600 ]; do sleep 0.1; n=$((n + 1)); done; [ -e "$1" ]; }
+two_runs() {
+  local R="$W/r-two"
+  mkdir -p "$R/.claude/.idd"
+  git_fixture_init "$R" -b main
+  printf '.claude/.idd/\n' > "$R/.gitignore"
+  git -C "$R" add -A; git -C "$R" -c user.name=t -c user.email=t@t commit -qm init
+  with_submodule "$R"
+  printf '{"ci":{"command":"true"}}' > "$R/.claude/.idd/local.json"
+  assert_eq "two runs: fixture — the clone has no submodule entry in its git config" "" "$(subcfg "$R")"
+  overlap_git "$W/bin-A" A; overlap_git "$W/bin-B" B
+  local sha; sha="$(git -C "$R" rev-parse HEAD)"
+  PATH="$W/bin-A:$PATH" bash "$GATE" run --commit "$sha" --cwd "$R" > "$W/out-A" 2>&1 &
+  local a=$!; track "$a"
+  require "two runs: run A's submodule step wrote its entries" wait_file "$W/A.updated"
+  PATH="$W/bin-B:$PATH" bash "$GATE" run --commit "$sha" --cwd "$R" > "$W/out-B" 2>&1 &
+  local b=$!; track "$b"
+  require "two runs: run B's submodule step ran after it (B's snapshot holds A's entries)" wait_file "$W/B.updated"
+  : > "$W/A.go"; wait "$a"; local rca=$?
+  : > "$W/B.go"; wait "$b"; local rcb=$?
+  assert_eq "two runs: both pass" "0 0" "$rca $rcb"
+  assert_eq "two runs: the clone's git config has no submodule entry left" "" "$(subcfg "$R")"
+}
+echo "ci-gate-stopped: two gate runs at the same time leave the clone's git config as it was"
+two_runs
+
 killed_check() { # another session kills the check's process group; the gate reports it apart from a test failure
   local R="$W/r-killed"
   mkdir -p "$R/.claude/.idd"

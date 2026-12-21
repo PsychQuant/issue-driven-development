@@ -566,7 +566,7 @@ tests:
 ---
 ### Requirement: The submodule step leaves the clone's git config as it found it
 
-The temporary worktree shares the clone's git config, and `git submodule update --init` writes `submodule.<name>.url`, `submodule.<name>.active` and `submodule.<name>.update` into it and sets an existing `submodule.<name>.active` to `true`. Before the submodule step the gate SHALL read the `submodule.*` entries of the clone's own git config, and after the step it SHALL put back every key whose values are not what they were: a key the step added SHALL be removed, and a key the step changed SHALL get its earlier values. It SHALL do so on every exit path of a run that started the step. The paths are a closed list of six: the command passed, the command failed, the command timed out, the step failed, the step timed out, and the gate was stopped by SIGTERM or SIGHUP during the step or during the command. When the entries cannot be read before the step, the gate SHALL exit 4 without starting the step. When a key cannot be put back, the gate SHALL name it on stderr; the result of the run stands. A gate ended by SIGKILL puts nothing back.
+The temporary worktree shares the clone's git config, and `git submodule update --init` writes `submodule.<name>.url`, `submodule.<name>.active` and `submodule.<name>.update` into it and sets an existing `submodule.<name>.active` to `true`. Before the submodule step the gate SHALL read the `submodule.*` entries of the clone's own git config, and read them again right after the step. At the end of the run it SHALL put back every key whose values the step changed: a key the step added SHALL be removed, and a key the step changed SHALL get its earlier values. It SHALL put a key back only while the key still has the values the step gave it, and SHALL NOT write back a key that is gone after the step (the step adds and sets, it removes nothing): a key that another run of the gate on the same clone, or the user, changed since is left as it is. Two runs at the same time on one clone thus leave no entry that neither had before, also when one run's snapshot already holds the other's entries. When the gate is stopped during the step, what is in the config at the end counts as what the step wrote. It SHALL do so on every exit path of a run that started the step. The paths are a closed list of six: the command passed, the command failed, the command timed out, the step failed, the step timed out, and the gate was stopped by SIGTERM or SIGHUP during the step or during the command. When the entries cannot be read before the step, the gate SHALL exit 4 without starting the step. When a key cannot be put back, the gate SHALL name it on stderr; the result of the run stands. A gate ended by SIGKILL puts nothing back.
 
 #### Scenario: A submodule the clone never initialized
 
@@ -585,17 +585,31 @@ The temporary worktree shares the clone's git config, and `git submodule update 
 | no entry | the step times out after it wrote the entries (exit 4) | no entry |
 | no entry | SIGTERM or SIGHUP while the command runs | no entry |
 | no entry | SIGTERM or SIGHUP while the step runs | no entry |
+| no entry | two runs at the same time; the second one starts after the first one's step wrote its entries and ends last | no entry |
+
 
 <!-- @trace
-source: idd-827-gate-restores-submodule-config
+source: idd-827-fix1
 updated: 2026-12-21
 code:
-  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/references/distribution-detection.md
   - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/marketplace-members.py
+  - plugins/issue-driven-dev/scripts/lib/workdirs.py
+  - plugins/issue-driven-dev/references/worktree-isolation.md
+  - plugins/issue-driven-dev/scripts/lib/issueprs.py
+  - plugins/issue-driven-dev/scripts/idd-clone.py
+  - plugins/issue-driven-dev/scripts/ic-stale.py
   - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
 tests:
+  - plugins/issue-driven-dev/scripts/tests/ic-stale/test.sh
+  - plugins/issue-driven-dev/scripts/tests/issue-prs/test.sh
+  - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
+  - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
   - plugins/issue-driven-dev/scripts/tests/ci-gate-stopped/test.sh
-  - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-clone-cleanup/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-workdirs/test.sh
 -->
 
 ---
