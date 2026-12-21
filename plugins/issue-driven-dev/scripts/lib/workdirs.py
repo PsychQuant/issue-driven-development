@@ -23,7 +23,12 @@ A value that could not be read is None, and `error` says why. None is never show
 
 import json
 import os
+import re
 import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import gh_rest  # noqa: E402  (split_repo: which repository a URL names)
 
 GIT_ENV_DROPPED = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_PREFIX")
 WORKTREES = (".claude", "worktrees")
@@ -217,9 +222,36 @@ def listing(root, with_pr=True, gh_repo=None):
             notes.append(f"the pull request list stopped at {PR_LIMIT} entries; a branch that is not in it says unknown")
     elif not with_pr:
         notes.append("pull requests were not asked for; the pr column says unknown")
+    ref = repo_key(gh_repo, main) if gh_repo else origin_key(main)
     for row in rows:
         row["pr"] = pr_text(row["branch"], states, complete)
+        # a standalone clone answers for the pull requests of the repository it is a clone of (review of PR #860):
+        # one whose origin is another repository, or cannot be read, does not take this repository's by branch name
+        if row["kind"] != "worktree" and row["pr"] not in ("-",) and (ref is None or origin_key(row["path"]) != ref):
+            row["pr"] = "unknown"
     return rows, notes
+
+
+def repo_key(spec, base):
+    """('url', host, OWNER/REPO in lower case) for a repository URL or name, ('path', real path) for a local path
+    read from `base`, or None."""
+    if not spec:
+        return None
+    try:
+        host, name = gh_rest.split_repo(spec)
+        return ("url", (host or "github.com").lower(), name.lower())
+    except gh_rest.UsageError:
+        pass
+    path = spec[len("file://"):] if spec.startswith("file://") else spec
+    if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://", path) or (":" in path.split("/")[0] and not os.path.isabs(path)):
+        return None   # another kind of URL: not judged
+    real = os.path.realpath(os.path.join(base, path)).rstrip("/")
+    return ("path", real[:-len("/.git")] if real.endswith("/.git") else real)
+
+
+def origin_key(folder):
+    rc, url, _ = git(folder, "remote", "get-url", "origin")
+    return repo_key(url, folder) if rc == 0 and url else None
 
 
 def number(value):

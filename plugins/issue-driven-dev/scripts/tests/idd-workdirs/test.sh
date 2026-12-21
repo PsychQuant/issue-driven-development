@@ -117,6 +117,17 @@ assert_true "list leaves the detached commit where it was" "git -C '$W4' cat-fil
 run list --repo-root "$W3"
 assert_eq "list from a linked worktree lists the same folders" 9 "$(printf '%s\n' "$OUT" | grep -c .)"
 
+# a clone of another repository on a branch named as one of this repository's pull requests: the pull request is not its
+# own (review of PR #860), so the pr column says unknown; a clone of this repository keeps its answer
+O2="$WORK/other-origin.git"; git_fixture_init "$O2" --bare -b main
+git clone -q "$O" "$M/.claude/worktrees/foreign"; git -C "$M/.claude/worktrees/foreign" remote set-url origin "$O2"
+git -C "$M/.claude/worktrees/foreign" checkout -q -b idd/12-x
+git -C "$C3" checkout -q -b idd/12-x
+run list --repo-root "$M"
+assert_eq "list: a clone whose origin is another repository does not take this repository's pull request" "pr=unknown" "$(col "$M/.claude/worktrees/foreign" 4)"
+assert_eq "list: a clone of this repository on the same branch does" "pr=#40 merged" "$(col "$C3" 4)"
+git -C "$C3" checkout -q main; git -C "$C3" branch -q -D idd/12-x; rm -rf "$M/.claude/worktrees/foreign"
+
 # spec-example: idd-worktree-isolation / when the pull requests cannot be read
 : > "$GH_LOG"; OUT="$(env PATH="$STUB:$PATH" GH_FAIL=1 python3 "$SCRIPT" list --repo-root "$M" 2>"$WORK/err")"; RC=$?; ERR="$(cat "$WORK/err")"
 assert_exit "gh fails: exit 0" 0 "$RC"

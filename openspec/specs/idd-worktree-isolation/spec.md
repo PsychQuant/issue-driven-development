@@ -159,7 +159,7 @@ Parallel IDD pipelines SHALL converge as N independent feature branches producin
 
 The fields of a line SHALL be, in this order (a closed list): the kind (`worktree`, `clone` for `clone-<N>`, `rest` for `rest-<N>`, `other-clone`); the path; the branch, or `(detached HEAD <commit>)`; `pr=`; `changes=<entries of git status that are not untracked files>+<untracked files git does not ignore>`; for a worktree `loose=<commits reachable from HEAD that no branch, tag or remote-tracking ref reaches>`, for a clone `unpushed=<commits reachable from HEAD or a local branch that no remote-tracking ref reaches>`; and notes. A folder on a detached HEAD SHALL carry the note `DETACHED`, and when its `loose` count is not 0 the note SHALL say that removing the folder leaves those commits without a name. A worktree whose folder is gone SHALL be listed with the branch git recorded and the note `folder-missing`. A number that could not be read SHALL be printed as `?` and never as 0.
 
-The pull requests SHALL be read with one `gh pr list` for all folders, and not at all when no folder is on a branch or `--no-pr` is given. `pr=` SHALL be `#<n>` and the state in lower case, with an open pull request shown before a merged one and a merged one before a closed one, and ` (+k more)` when the branch has several; `none` when the list was read whole and holds none for the branch; `unknown` when `gh` did not answer, was not asked, printed something that cannot be read, or returned as many entries as it was asked for and the branch is not among them; `-` for a folder on no branch. A pull request from a fork SHALL NOT count for a branch of the same name. `unknown` SHALL never be printed as `none`, and a line on stderr that begins with `note:` SHALL say why.
+The pull requests SHALL be read with one `gh pr list` for all folders, and not at all when no folder is on a branch or `--no-pr` is given. `pr=` SHALL be `#<n>` and the state in lower case, with an open pull request shown before a merged one and a merged one before a closed one, and ` (+k more)` when the branch has several; `none` when the list was read whole and holds none for the branch; `unknown` when `gh` did not answer, was not asked, printed something that cannot be read, or returned as many entries as it was asked for and the branch is not among them; `-` for a folder on no branch. A pull request from a fork SHALL NOT count for a branch of the same name. A standalone clone whose `origin` names another repository than the one the list was read from (the main folder's `origin`, or `--gh-repo`), or whose `origin` cannot be read or is not a URL or a local path, SHALL get `unknown`: the pull requests of one repository do not answer for a branch of another. `unknown` SHALL never be printed as `none`, and a line on stderr that begins with `note:` SHALL say why.
 
 The command SHALL only read: it SHALL NOT fetch, change a ref or remove a folder, and SHALL have no subcommand or option that removes. It SHALL exit 0 when it listed (also when there is nothing to list), 2 on a usage error and 3 when `<dir>` is not inside a git working tree.
 
@@ -200,14 +200,29 @@ The command SHALL only read: it SHALL NOT fetch, change a ref or remove a folder
 | prints something that is not JSON | no | `unknown` | once | a `note:` line |
 | returns an empty list | no | `none` | once | — |
 
+
 <!-- @trace
-source: idd-850-list-working-folders
+source: idd-850-fix2
 updated: 2026-12-21
 code:
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
   - plugins/issue-driven-dev/references/worktree-isolation.md
+  - plugins/issue-driven-dev/scripts/ic-stale.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/issueprs.py
+  - plugins/issue-driven-dev/scripts/marketplace-members.py
+  - plugins/issue-driven-dev/scripts/idd-clone.py
+  - plugins/issue-driven-dev/scripts/lib/workdirs.py
+  - plugins/issue-driven-dev/references/distribution-detection.md
+  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
 tests:
   - plugins/issue-driven-dev/scripts/tests/idd-workdirs/test.sh
+  - plugins/issue-driven-dev/scripts/tests/ic-stale/test.sh
+  - plugins/issue-driven-dev/scripts/tests/issue-prs/test.sh
+  - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
+  - plugins/issue-driven-dev/scripts/tests/ci-gate-stopped/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-clone-cleanup/test.sh
+  - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
 -->
 
 ---
