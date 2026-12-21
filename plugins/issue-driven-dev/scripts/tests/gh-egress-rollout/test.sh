@@ -131,6 +131,7 @@ assert_output_grep "idd-all-chain: a body that could not be read is not overwrit
 # The list above names skills one by one; the writes it never named (idd-plan, idd-clarify, idd-close's residue
 # follow-up, idd-all-chain, the PR-mode master comment) stayed raw and no test turned red. The scan reads every
 # skill, reference and rule, so a write added later is caught without a new line here.
+# spectra-scenario: privacy-scrubbing-gate / a skill is about to post
 SCAN="$PLUGIN_ROOT/scripts/egress-callsites.py"
 SCAN_OUT="$(python3 "$SCAN" 2>&1)"; SCAN_RC=$?
 assert_eq "no raw body-carrying write in the shipped skills, references and rules" "0:" "$SCAN_RC:$SCAN_OUT"
@@ -244,5 +245,22 @@ assert_output_grep "unattended-contract: the section exists" "## Not sent" "$UC"
 assert_output_grep "unattended-contract: the cases are a closed list" "只有這兩種，不得依性質相似類推" "$UC"
 assert_output_grep "unattended-contract: names the helper that records the line" "record_not_sent" "$UC"
 assert_output_grep "idd-all: the final report lists what was not sent" 'list_not_sent "$CWD"' "$SK/idd-all/SKILL.md"
+
+# ── the policy, the level and the multi-finding dispatch (written when the first change was archived, #433) ──
+# spectra-scenario: privacy-scrubbing-gate / policy rule exists as a sibling rule
+for n in "**ENFORCE**" "**WARN**" "**LIGHT**" "redaction diff" "sanitize_source_label"; do assert_output_grep "privacy-scrubbing.md holds $n" "$n" "$PS"; done
+# spectra-scenario: privacy-scrubbing-gate / the level of a repository
+LEVEL="$(awk '/^```bash$/{b=1; buf=""; next} b && /^```$/{b=0; if (buf ~ /SCRUB_LEVEL="enforce" ;;/) {printf "%s", buf; exit} next} b {buf = buf $0 "\n"}' "$SK/idd-issue/SKILL.md")"
+lv() { GITHUB_REPO=o/r RJSON="$1" bash -c 'gh() { printf "%s" "$RJSON"; }; unset SCRUB_LEVEL
+'"$LEVEL"'
+printf "%s" "$SCRUB_LEVEL"'; }
+assert_eq "one's own public repository" warn "$(lv '{"viewerPermission": "ADMIN", "isPrivate": false}')"
+assert_eq "one's own private repository" light "$(lv '{"viewerPermission": "WRITE", "isPrivate": true}')"
+assert_eq "somebody else's" enforce "$(lv '{"viewerPermission": "READ", "isPrivate": false}')"
+assert_eq "the repository could not be read" enforce "$(lv '')"
+# spectra-scenario: idd-issue-multi-finding-source / Each dispatch action routes through the egress gate
+ST4="$(sed -n '/^\*\*Gate-block within warn-continue/,/^$/p' "$SK/idd-issue/SKILL.md")"
+for v in create comment edit; do assert_output_grep "Stage 4: $v goes through the wrapper" "| \`$v\` | \`bash \"\${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh\" $v " "$SK/idd-issue/SKILL.md"; done
+assert_grep "Stage 4: a refused action does not stop the others" "不 abort" "$(printf '%s' "$ST4" | tr -d '*')"
 
 print_summary "gh-egress-rollout (#226)"

@@ -46,7 +46,11 @@ assert_eq "…spectra ran in --cwd, the two list commands and nothing else" "$DP
 oc 7 FAKE_PARKED='{"name": "idd-7-x"}'
 assert_eq "a parked change: open" open "$(f .status)"; assert_eq "…parked" true "$(f .parked)"
 oc 7; assert_exit "nothing open: exit 0" 0 "$RC"; assert_eq "…status none" none "$(f .status)"
-oc 7 FAKE_ACTIVE='{"name": "idd-7-a"}' FAKE_PARKED='{"name": "idd-7-b"}'; assert_eq "active and parked: the active one" idd-7-a "$(f .change)"
+# #496 item 3 (decided in the fix round of PR #853, reversible): two open changes of one issue stop the lookup, naming both;
+# until then the active one was taken
+oc 7 FAKE_ACTIVE='{"name": "idd-7-a"}' FAKE_PARKED='{"name": "idd-7-b"}'; assert_eq "active and parked: an error that names both" "error|2" "$(f .status)|$RC"
+assert_grep "… both names" "idd-7-a" "$(f .reason)"; assert_grep "…" "idd-7-b" "$(f .reason)"
+oc 7 FAKE_ACTIVE='{"name": "idd-7-a"}, {"name": "idd-7-c"}'; assert_eq "two active ones: error" error "$(f .status)"
 oc 7 FAKE_ACTIVE='{"name": "idd-70-x"}'; assert_eq "issue 7, only idd-70-x: none" none "$(f .status)"
 oc 70 FAKE_ACTIVE='{"name": "idd-7-x"}'; assert_eq "issue 70, only idd-7-x: none" none "$(f .status)"
 for bad in FAKE_FAIL=list FAKE_FAIL=parked "FAKE_RAW=not json" "FAKE_RAW_PARKED=not json" 'FAKE_RAW=[]' 'FAKE_RAW={"changes": {}}' \
@@ -136,9 +140,24 @@ pc '## Implementation Plan (Plan tier)' 'no behaviour change (a)' OWNER --spec-c
 assert_exit "--spec-change but the plan declares no behaviour change: exit 1" 1 "$RC"; assert_eq "…mismatch" mismatch "$(f .form)"
 pc '## Implementation Plan (Plan tier)' 'change idd-7-x' OWNER --spec-change 'Not A Name'; refute "--spec-change with a value that is not a change name is refused" test "$RC" = 0
 
+echo "spec-change plan: the heading of the comment it read (#510)"
+# spectra-scenario: spec-on-every-issue / an outsider posts a newer plan / the heading the plan reader names
+pc '## Implementation Plan (Plan tier)' 'change idd-7-x'; assert_eq "an approved plan" '## Implementation Plan (Plan tier)' "$(f .heading)"
+pc '  \n\n## Implementation Plan (fix round 2)  ' 'change idd-7-fix2'; assert_eq "blank lines before it, spaces after it" '## Implementation Plan (fix round 2)' "$(f .heading)"
+pc '## Implementation Plan' 'bogus'; assert_eq "also when the plan line is invalid" '## Implementation Plan' "$(f .heading)"
+printf '[{"author_association":"OWNER","body":"## Implementation Plan (Plan tier)\\n\\n**Spec plan**: change idd-7-x"},{"author_association":"NONE","body":"## Implementation Plan\\n\\n**Spec plan**: change idd-7-y"},{"author_association":"OWNER","body":"## Spec tasks (change idd-7-x)"}]' > "$WORK/pc.json"
+OUT=$(python3 "$SC" plan --comments "$WORK/pc.json"); assert_eq "a newer plan by an outsider and the Spec tasks comment are not the one" '## Implementation Plan (Plan tier)' "$(f .heading)"
+printf '[]' > "$WORK/pc.json"; OUT=$(python3 "$SC" plan --comments "$WORK/pc.json"); assert_eq "no plan: empty" "" "$(f .heading)"
+assert_eq "… and no comment id" "null" "$(f .comment_id)"
+# PR #853 review: a run that goes on edits the plan comment by its id, the one the reader chose, not by its heading
+printf '[{"id": 11, "author_association":"OWNER","body":"## Implementation Plan\\n\\n**Spec plan**: change idd-7-x"},{"id": 12, "author_association":"OWNER","body":"## Implementation Plan\\n\\n**Spec plan**: change idd-7-x"},{"id": 13, "author_association":"NONE","body":"## Implementation Plan\\n\\n**Spec plan**: change idd-7-y"}]' > "$WORK/pc.json"
+OUT=$(python3 "$SC" plan --comments "$WORK/pc.json"); assert_eq "two plans with one heading: the id of the newest by a writer" 12 "$(f .comment_id)"
+assert_output_grep "idd-implement edits the comment of that id" '`comment_id`' "$WORK/s2.md"
+
 echo "spec-change: the wrappers after #500"
 PLAN_SK="$PLUGIN/skills/idd-plan/SKILL.md"; ALL_SK="$PLUGIN/skills/idd-all/SKILL.md"
 assert_output_grep "idd-implement Step 2 detects the approved plan with the helper" '"approved_plan": true' "$WORK/s2.md"
+assert_output_grep "…and decides by the heading that the helper prints where the tasks go (#510)" '看上面那段印的 `heading`' "$WORK/s2.md"
 assert_output_grep "…and hands --spec-change to it" 'plan --comments "$C_JSON" ${SPEC_CHANGE:+--spec-change} ${SPEC_CHANGE:+"$SPEC_CHANGE"}' "$WORK/s2.md"
 assert_grep "idd-implement's argument-hint lists --spec-change" '[--spec-change <name>]' "$(sed -n '/^argument-hint:/p' "$IMPL")"
 awk '/^### Step 0\.6: /{f=1} /^### Step 1: /{f=0} f' "$IMPL" > "$WORK/s06.md"

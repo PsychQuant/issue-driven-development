@@ -524,6 +524,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and nothing said what to write instead; a table with the Status `open` was found out only when the diagnosis
   refused it. The question goes into a `### Clarity Surface` block in the format of `/idd-clarify`, with the Status
   `surfaced`.
+
 - **What the review of the verify convergence batch found (#629, #633, #634, #596, #782, #824, #514, #445).** A run that
   started with the Codex quota used up no longer merges after a later round had the seat again: `init --codex-call`
   writes the answer into the run state, and the close stage and `next` read it. A sub-run of a chain does not probe again.
@@ -551,6 +552,84 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   could create a git hook, and a tracked `.gitignore.tmp` link could overwrite one. The branch refuses a symlinked
   `.gitignore` first and rewrites it through a new file that is renamed when complete; a rewrite that fails leaves
   the file whole and falls back to not committing the run log.
+
+- **Fixes from the review of this batch (#748, #475, #552, #343, #657, #789, #510, #496).** A PATH with no absolute entry stops
+  the spec preflight instead of searching the current directory; the archive helper reads the task list from a file; a clone
+  without a remote uses its own `main`; the clarity check refuses a second Type or Status column and text around the block;
+  a renamed requirement keeps its Examples in `delta-check`; `.gitignore` is put back only when Spectra's starred line went,
+  and the archive commit adds its paths literally; `spec-change.py plan` names the id of its comment; two open changes of one
+  issue stop the lookup instead of one being taken (#496, a reversible decision for the maintainer). Changes `idd-<N>-fix1`.
+
+- **The archive helper of this repository posts a long task list (#475).** `.claude/scripts/spectra-archive-post-ic.sh`
+  refused a comment over 60 KB, so `/idd-close` found no checklist for a change with long tasks. It now shortens the longest
+  tasks, keeps every one on the list and says so. Change `idd-475-long-tasks`. The Example of the wrapper's calls to
+  `scrub-authors` is named for the three calls it checks (#614, change `idd-614-wrapper-calls`).
+
+- **The main specs hold six changes that were done but never archived (#482, #433).** Among them the privacy gate, the runtime
+  policy, the model and the backend of `idd-verify`, the second source of a checklist, and the routing of meeting issues.
+  Where the behaviour had moved on since, the text says what the plugin does now; two new suites check it.
+
+- **`/idd-clarify` writes only rows that can be read again (#343).** The model sometimes wrote a Type or a Status of its own, and
+  the gate of `/idd-diagnose` or a later `--status` then misread the row. A new block is checked before it is written
+  (`clarity-gate.py --check-block`), `--status` finds its row also in a body saved in the browser (CRLF), and the final
+  report of `/idd-all` stops reading the block at the next heading. Change `idd-343-clarity-block-checked`.
+
+- **A repository without a remote no longer leaves an action item on every issue (#552).** The lookup for existing work ran
+  `git fetch origin` there, failed and answered `unknown`, which an unattended run reports each time. It sees that there is
+  no remote, says so, and reads the clone's own `idd/N` branches. Change `idd-552-no-remote-no-fetch`.
+
+- **`idd-implement` no longer picks the newest plan by reading the comments (#510).** Whether the tasks go into the plan comment or
+  into a comment of their own depends on the heading of that plan. `spec-change.py plan` prints it (`heading`), from the comment
+  it read itself, so a plan by an account without write access cannot decide it. Change `idd-510-plan-heading`.
+
+- **Work that can only be done after the merge has a place (#665).** The change is archived before the pull request is opened, so
+  such a step could not be ticked as a task, and deleting the task counted as unfinished work. It is not written as a task now:
+  the plan and the Implementation Complete list it under `### After the merge`, without checkboxes. Change
+  `idd-665-after-the-merge`.
+
+- **`spectra coverage` sees the tests of an IDD change (#795).** The contract asked for a marker that only IDD's link check reads, so
+  Spectra's verify reported no coverage in every repository that follows it. New tests carry
+  `spectra-scenario: <capability> / <Scenario> / <Example>`, which both read; tests marked `spec-example:` need no change.
+  Change `idd-795-one-marker-for-both`.
+
+- **The spec preflight takes no command from the repository (#748).** With an empty or relative entry in PATH (a trailing colon,
+  `.`), the block ran a `python3`, `jq` or `gh` that lay in the repository. It uses only the absolute entries now, also in
+  `idd-all`'s copy and in the early preflight. Change `idd-748-absolute-path-entries`.
+
+- **The archive commit holds only the archive (#789).** `spectra archive` takes its own line out of `.gitignore` and the newline
+  off the end of a main spec, and those changes went into the commit unseen. `archive-settle` puts both back, lists the paths
+  that belong to the archive (`commit`) and every other change in the tree (`outside`); the contract commits the first and
+  prints the second. Change `idd-789-archive-commit`.
+
+- **An Example written the wrong way is found before the archive (#657).** `delta-check` now lists a `No executable check:`
+  line under an Example and an Example title used twice. The link check refused both, but only after the archive, and the
+  correction cost a whole `idd-<N>-fix<k>` change. Change `idd-657-examples-checked-early`.
+
+- **The link check reports a test whose Example is gone (#760).** When the reviewed range takes an Example out of a spec and a
+  test still carries its marker, `links` lists it under `missing`, with the file. Before, a delta that lost an Example by
+  mistake passed everything. Change `idd-760-lost-examples`.
+
+- **Work that starts in the first commit of a repository can be checked (#563).** For a repository in local mode (`spec_archive`)
+  `link-base` answered `error` when the oldest commit naming the issue was the root commit. It gives git's empty tree now, and
+  `links --base` takes it, so the specs of the root commit are checked too. Change `idd-563-root-commit-base`.
+
+- **A range cannot point the link check at another directory (#493).** When `.spectra.yaml` changes `spec_dir` while the
+  old directory still holds specs, `links` answers `error` with both names; before, it read the new directory and answered `ok`
+  for changes in the old one. A `spec_dir` in quotes with an escape, a doubled quote, spaces at an end or text after the quote
+  is an error too; each was read as another path. Change `idd-493-spec-dir-in-the-range`.
+
+- **The link check reads the same under any colour setting of git (#556).** With `color.ui` or `color.grep` set to `always`
+  every marker was reported missing, and with `color.grep.match=normal` a marker in a `.md` file or below the spec directory
+  counted as a test. Change `idd-556-links-without-colour`.
+
+
+- **A comment headed "Implementation Completeness review" is no longer read as the Implementation Complete (#496).** It was chosen
+  when it was the newest, read as a comment from before the spec rule, and passed the archive gate. Also, when verify rejects a
+  `no behaviour change` declaration, the fix posts its plan line before the propose, so an interrupted unattended run can
+  go on. Change `idd-496-heading-and-first-change`.
+- **A spec check no longer ends without an answer (#558).** `spec-change.py archived` printed a traceback and exited 1,
+  which reads as `refuse`, when a directory name below `changes/` was not valid UTF-8; it answers `error` now. One git command
+  has ten minutes: a tree with millions of paths could hold an unattended run without a word. Change `idd-558-checks-answer`.
 - **A `## Diagnosis` heading inside a code block no longer counts as a Diagnosis (#819).** A comment that showed how
   a Diagnosis is written replaced the real one for every reader: the gate, the type reads of `idd-all` and
   `idd-close`, and `check-diagnosis-readiness.sh`, where it was a documented limitation (#65). `idd-close`

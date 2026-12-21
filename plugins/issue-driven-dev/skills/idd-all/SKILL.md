@@ -1457,6 +1457,10 @@ idd-all 走 SDD path 時,**必須**串完三步:`spectra-discuss` → `spectra-p
 照 [`references/spec-wrapper.md`](../../references/spec-wrapper.md) 第 1 步跑 preflight，在建立任何 Spectra artifact 之前，也在檢查 Spectra 有沒有安裝之前：沒有寫入權的 clone 不需要 Spectra，要先轉走（verify 第 1 輪的 HIGH）。讀不到權限時停下，`Stopped:` 寫那一行訊息。
 
 ```bash
+# #748: only the absolute entries of PATH: an empty or relative one is the repository, and a file in it would run
+P_LEFT="$PATH:"; P_ABS=""; while [ -n "$P_LEFT" ]; do case "$P_LEFT" in /*) P_ABS="${P_ABS:+$P_ABS:}${P_LEFT%%:*}" ;; esac; P_LEFT="${P_LEFT#*:}"; done
+# an empty PATH is the current directory too: with no absolute entry left, look nothing up (PR #853 review)
+[ -n "$P_ABS" ] || { P_ABS=/nonexistent-idd-path; echo "✗ spec preflight: PATH holds no absolute directory, so no command is looked up; stopping" >&2; }; export PATH="$P_ABS"
 PERM=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/lib/gh-rest.sh" repo-view --repo "$GITHUB_REPO" --json viewerPermission 2>/dev/null | jq -r '.viewerPermission // ""' 2>/dev/null)
 case "$PERM" in
   WRITE|MAINTAIN|ADMIN) CAN_WRITE=yes ;;
@@ -1596,7 +1600,8 @@ Example gets a test. A requirement that no test can check has no '##### Example:
 'No executable check: <reason>' under the requirement instead. The link check reads that line only when the
 requirement has no Example: under a requirement that has an Example it does not stand in for a test.
 tasks.md has one test task per Example, and the test file carries the marker
-'spec-example: <capability> / <Example title>'."
+'spectra-scenario: <capability> / <Scenario title> / <Example title>', which \`spectra coverage\` reads too
+('spec-example: <capability> / <Example title>' counts for the link check only)."
 
 # Renaming a requirement (#617): the form Spectra 3.0.0 applies, as references/spec-wrapper.md step 3 gives it.
 PROPOSE_ARGS="$PROPOSE_ARGS
@@ -2016,7 +2021,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/keep-commits.sh" --cwd "$CWD" --issue "$N" -
 
 **怎麼修照 [`references/fix-rounds.md`](../../references/fix-rounds.md)（#647、#782）**：能停下就不加機制；規格的保證只寫到程式做得到的程度；base 就有的不在這一輪修。`next` 帶 `spec_first: true` 時，先把那一類缺陷寫成規格的一條性質並加檢查，再改程式。
 
-**修正也留下規格（#480）**：宣告 `no behaviour change` 被 verify 否決（豁免不成立的 HIGH）時，修正就是補上規格：照契約第 7 步建這張 issue 的第一個 change `idd-<N>-<slug>`，封存後新的 Implementation Complete 改宣告 `change <名稱>`。其餘情況：這張 issue 宣告了 change 時，兩輪 verify 之間的修正（auto-fix，或 attended 時在 session 裡做的修正）若新增或修改了 requirement，照 [`references/spec-wrapper.md`](../../references/spec-wrapper.md) 第 7 步：建 `idd-<N>-fix<k>`（k 是剛跑完的 verify 輪數）：propose 之前先貼一則 `## Implementation Plan (fix round <k>)`，寫 `**Spec plan**: change idd-<N>-fix<k>`，再用輕量形式 propose（propose 之後照第 3 步跑 `scrub-authors`，#611）與 apply，照第 5 步封存並跑連結檢查，在下一輪 verify 之前完成，再貼一則新的 Implementation Complete，`**Spec**:` 行列出這張 issue 的所有 change（依時間順序）。requirement 與 Example 已經有、只是測試沒寫對時，只補帶標記的測試。Blocking 的修正要留下寫出該性質的 requirement、Example，以及一個在修正前會失敗的測試。
+**修正也留下規格（#480）**：宣告 `no behaviour change` 被 verify 否決（豁免不成立的 HIGH）時，修正就是補上規格：先貼寫著 `**Spec plan**: change idd-<N>-<slug>` 的 plan，再照契約第 7 步建這張 issue 的第一個 change，封存後新的 Implementation Complete 改宣告 `change <名稱>`。其餘情況：這張 issue 宣告了 change 時，兩輪 verify 之間的修正（auto-fix，或 attended 時在 session 裡做的修正）若新增或修改了 requirement，照 [`references/spec-wrapper.md`](../../references/spec-wrapper.md) 第 7 步：建 `idd-<N>-fix<k>`（k 是剛跑完的 verify 輪數）：propose 之前先貼一則 `## Implementation Plan (fix round <k>)`，寫 `**Spec plan**: change idd-<N>-fix<k>`，再用輕量形式 propose（propose 之後照第 3 步跑 `scrub-authors`，#611）與 apply，照第 5 步封存並跑連結檢查，在下一輪 verify 之前完成，再貼一則新的 Implementation Complete，`**Spec**:` 行列出這張 issue 的所有 change（依時間順序）。requirement 與 Example 已經有、只是測試沒寫對時，只補帶標記的測試。Blocking 的修正要留下寫出該性質的 requirement、Example，以及一個在修正前會失敗的測試。
 
 **乾淨的定義（#392，2026-11-10 的決定）**：gate 判 `clean` ＝ 報告判定 PASS、Blocking 為 0、In-scope fix 只剩 LOW／INFO／P3。這些沒擋住 merge 的列數在 gate JSON 的 `low_in_scope`。大於 0 時：
 
@@ -2599,7 +2604,7 @@ for sub_n in "${ROOT_N:-${N:-}}" "${SPAWNED_ISSUES[@]:-}"; do
   # NOTE (v2.74.1+, #137 verify R1 fix): naive `awk '/^### Clarity Surface/,/^### /'`
   # range collapses on line 1 (start regex matches end regex); use flag pattern.
   AUTO_DEFERRED_COUNT=$(printf '%s\n' "$SUB_BODY" \
-    | awk '/^### Clarity Surface/{flag=1; print; next} flag && /^### /{flag=0} flag' \
+    | awk '/^### Clarity Surface/{flag=1; print; next} flag && /^(#|##|###) /{flag=0} flag' \
     | grep -cE '\| deferred \| unattended-auto-Step-4\.6-deferred \|')
   if [ "$AUTO_DEFERRED_COUNT" -gt 0 ]; then
     ACTION_ITEMS+=$'\n'"- #${sub_n}: ${AUTO_DEFERRED_COUNT} row(s) auto-deferred at /idd-clarify Step 4.8 (unattended mode) — resolve via /idd-clarify #${sub_n} --status resolved=<idx>,<reason>"

@@ -470,12 +470,14 @@ plook() { # issue-number [VAR=value …] → what the block prints after the pre
   local n="$1"; shift; : > "$W2/plook.log"
   env -i HOME="$HOME" PATH="$W2/lbin:$W2/base:/usr/bin:/bin" CALL_LOG="$W2/plook.log" CLAUDE_PLUGIN_ROOT="$PLUGIN" NUMBER="$n" "$@" \
     bash --norc --noprofile -c '. "$1" 2>/dev/null' _ "$W2/plookup.sh" </dev/null > "$W2/plook.out"
+  wc -l < "$W2/plook.out" | tr -d ' ' >> "$W2/plook.lines"; cat "$W2/plook.log" >> "$W2/plook.calls"
   sed -n 's/^→ idd-plan change lookup: //p' "$W2/plook.out"
 }
+: > "$W2/plook.lines"; : > "$W2/plook.calls"
 assert_eq "lookup: issue 7, idd-7-x active → its name" "idd-7-x" "$(plook 7 FAKE_ACTIVE='{"name": "idd-7-x"}')"
 assert_eq "lookup: issue 7, idd-7-x parked → its name" "idd-7-x" "$(plook 7 FAKE_PARKED='{"name": "idd-7-x"}')"
 assert_eq "lookup: issue 7, nothing open → new" "new" "$(plook 7)"
-assert_eq "lookup: issue 7, idd-7-a active and idd-7-b parked → the active one" "idd-7-a" "$(plook 7 FAKE_ACTIVE='{"name": "idd-7-a"}' FAKE_PARKED='{"name": "idd-7-b"}')"
+v=$(plook 7 FAKE_ACTIVE='{"name": "idd-7-a"}' FAKE_PARKED='{"name": "idd-7-b"}'); assert_eq "lookup: issue 7, idd-7-a active and idd-7-b parked → a stop that names both (#496)" "stop:" "${v%% *}"
 assert_eq "… on one line: the parked one is not printed after it" 1 "$(wc -l < "$W2/plook.out" | tr -d ' ')"
 assert_eq "lookup: issue 7, only idd-70-x open → new" "new" "$(plook 7 FAKE_ACTIVE='{"name": "idd-70-x"}')"
 assert_eq "lookup: issue 70, only idd-7-x open → new" "new" "$(plook 70 FAKE_ACTIVE='{"name": "idd-7-x"}')"
@@ -483,6 +485,8 @@ v=$(plook 7 FAKE_FAIL=list); assert_eq "lookup: the list command fails → a sto
 v=$(plook 7 FAKE_FAIL=parked); assert_eq "lookup: the parked list command fails → a stop" "stop:" "${v%% *}"
 v=$(plook 7 FAKE_RAW='not json'); assert_eq "lookup: the list is text that is not JSON → a stop" "stop:" "${v%% *}"
 v=$(plook 7 FAKE_RAW_PARKED='not json'); assert_eq "lookup: the parked list is text that is not JSON → a stop" "stop:" "${v%% *}"
+assert_eq "lookup: each of these ten rows prints exactly one line (#510)" "10 1" "$(sort "$W2/plook.lines" | uniq -c | tr -s ' ' | sed 's/^ //')"
+assert_eq "… and none runs anything but the two list commands" "spectra list --json|spectra list --parked --json" "$(sort -u "$W2/plook.calls" | paste -s -d '|' -)"
 # a boundary the table does not list: an open change must not be named when the other list cannot be read
 v=$(plook 7 FAKE_FAIL=parked FAKE_ACTIVE='{"name": "idd-7-x"}'); assert_eq "lookup: idd-7-x active but the parked list fails → a stop, not the name" "stop:" "${v%% *}"
 plook 7 FAKE_ACTIVE='{"name": "idd-7-x"}' >/dev/null
@@ -496,10 +500,10 @@ plook_env() { # [VAR=value …] → like plook, but NUMBER is only what the call
   : > "$W2/plook.log"
   env -i HOME="$HOME" PATH="$W2/lbin:$W2/base:/usr/bin:/bin" CALL_LOG="$W2/plook.log" CLAUDE_PLUGIN_ROOT="$PLUGIN" "$@" \
     bash --norc --noprofile -c '. "$1" 2>/dev/null' _ "$W2/plookup.sh" </dev/null > "$W2/plook.out"
-  cat "$W2/plook.log" >> "$W2/plook.all"
+  cat "$W2/plook.log" >> "$W2/plook.all"; wc -l < "$W2/plook.out" | tr -d ' ' >> "$W2/plook.lines6"
   sed -n 's/^→ idd-plan change lookup: //p' "$W2/plook.out"
 }
-: > "$W2/plook.all"
+: > "$W2/plook.all"; : > "$W2/plook.lines6"
 v=$(plook_env FAKE_ACTIVE='{"name": "idd-7-x"}'); assert_eq "lookup: NUMBER not set, idd-7-x open → a stop, not new" "stop:" "${v%% *}"
 assert_eq "… on exactly one line" 1 "$(wc -l < "$W2/plook.out" | tr -d ' ')"
 v=$(plook_env NUMBER= FAKE_ACTIVE='{"name": "idd-7-x"}'); assert_eq "lookup: NUMBER empty, idd-7-x open → a stop" "stop:" "${v%% *}"
@@ -508,6 +512,7 @@ v=$(plook_env 'NUMBER=#7' FAKE_ACTIVE='{"name": "idd-7-x"}'); assert_eq "lookup:
 v=$(plook_env 'NUMBER=.*' FAKE_ACTIVE='{"name": "idd-7-x"}'); assert_eq "lookup: NUMBER is .* → a stop, not another issue's change" "stop:" "${v%% *}"
 v=$(plook_env NUMBER=07 FAKE_ACTIVE='{"name": "idd-7-x"}'); assert_eq "lookup: NUMBER is 07 → a stop, not new (idd-07- matches nothing)" "stop:" "${v%% *}"
 assert_eq "lookup: in those six cases no list command runs" "" "$(cat "$W2/plook.all")"
+assert_eq "… and each prints exactly one line (#510)" "6 1" "$(sort "$W2/plook.lines6" | uniq -c | tr -s ' ' | sed 's/^ //')"
 # The same lookup is run by the contract's step 3 (idd-implement). Since #500 both call one implementation,
 # `spec-change.py open-change`; the two call lines are compared, so neither block grows a lookup of its own.
 lookup_lines() { # file → the line that calls the lookup, and the line that reads its status
@@ -718,5 +723,21 @@ assert_output_grep "… and the round goes back to verify only after it passes" 
 RULE_AT=$(grep -n -F '輸入處理類' "$W2/step7.md" | sed -n '1s/:.*//p'); BASE_AT=$(grep -n -F '一個在修正前的 commit 上會失敗的測試' "$W2/step7.md" | sed -n '1s/:.*//p')
 require "… it stands right after the rule that a Blocking fix needs a test that fails before the fix" test "$((${RULE_AT:-99} - ${BASE_AT:-0}))" -le 2
 assert_output_grep "idd-implement's fix paragraph points at it" '契約第 7 步的隨機測試（#642）' "$W2/s06-642.md"
+
+echo "spec-wrapper-contract: the marker that both link checks read (#795)"
+# spectra-scenario: spec-on-every-issue / a project whose tests follow the contract / where the contract names the marker of a new test
+S3M="$(sed -n '/^## 3\. /,/^## 4\. /p' "$REF")"
+assert_grep "contract step 3 asks for Spectra's own marker" 'spectra-scenario: <capability> / <Scenario 標題> / <Example title>' "$S3M"
+assert_grep "… and says that the old form still counts" 'spec-example: <capability> / <Example title>' "$S3M"
+assert_grep "idd-all's propose args ask for it" 'spectra-scenario: <capability> / <Scenario title> / <Example title>' "$(sed -n '/^#### Step 3b.3: /,/^#### Step 3b.4: /p' "$ALL")"
+assert_grep "idd-implement names it where the tests are written" 'spectra-scenario: <capability> / <Scenario 標題> / <Example title>' "$(grep -F '然後照契約第 4 步：change 被 park 時' "$IMPL")"
+
+echo "spec-wrapper-contract: work that can only be done after the merge (#665)"
+# spectra-scenario: spec-on-every-issue / a plan with steps after the merge / where work after the merge is written
+assert_grep "contract step 3: not a task of the change" '合併之後才做得到的工作不寫進 `tasks.md`' "$S3M"
+S6M="$(sed -n '/^## 6\. /,/^## 7\. /p' "$REF")"
+assert_grep "contract step 6 gives it a section of its own" '`### After the merge`' "$S6M"
+assert_grep "… without checkboxes, which /idd-close would hold" '不帶 checkbox' "$S6M"
+assert_grep "idd-plan's template lists those steps apart" '### After the merge' "$(sed -n '/^## Implementation Plan (Plan tier)/,/^```$/p' "$PLUGIN/skills/idd-plan/SKILL.md")"
 
 print_summary spec-wrapper-contract

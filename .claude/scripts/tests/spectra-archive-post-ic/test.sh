@@ -888,6 +888,26 @@ probe squash-pr 'Some prose.' 'feat: thing #300 (#470)'
 GH_STUB_PRS=470 run_post "$SCN/p-squash-pr" --change-name probe --archive-dir openspec/changes/archive/2026-03-01-probe --gh-repo test/repo --dry-run
 scenario fallback-after-pr-dropped "$([ "$RC" = 75 ] && [ "$(cands)" = '300 ' ]; echo $?)"
 
+# ── A tasks.md that does not fit into one comment (#475) ──
+# spectra-scenario: spectra-archive-post-ic / the tasks do not fit
+LONG="$SCN/p-long/openspec/changes/archive/2026-03-01-probe/tasks.md"
+probe long 'Refs #400' 'docs: thing (#400)'
+long_tasks() { python3 -c 'import sys
+n, w = int(sys.argv[2]), int(sys.argv[3])
+open(sys.argv[1], "w").write("".join(f"- [x] {i}.1 " + "長" * w + "\n" for i in range(1, n + 1)))' "$LONG" "$1" "$2"; }
+long_run() { run_post "$SCN/p-long" --change-name probe --archive-dir openspec/changes/archive/2026-03-01-probe --gh-repo test/repo --dry-run; B="$(cat "$(dry_body probe)" 2>/dev/null)"; }
+long_tasks 40 900; long_run
+scenario long-tasks-are-shortened "$(outcome_is 400 && [ "$(printf '%s' "$B" | wc -c)" -le 60000 ] && [ "$(printf '%s\n' "$B" | grep -c '^- \[x\] ')" = 40 ]; echo $?)"
+scenario long-tasks-say-so "$([[ "$B" == *'- [x] 40.1 長'* && "$B" == *'…'* && "$B" == *'shortened'* ]]; echo $?)"
+long_tasks 3 20; long_run
+scenario short-tasks-stay-whole "$(outcome_is 400 && [[ "$B" != *'…'* && "$B" != *'shortened'* ]]; echo $?)"
+# PR #853 review: a list too big to pass to a process (over the system's argument and environment limit) that fits
+# once shortened: the Python that shortens it gets it from a file, so it starts and the comment is composed
+long_tasks 400 1000; long_run
+scenario huge-list-is-shortened "$(outcome_is 400 && [ "$(printf '%s' "$B" | wc -c)" -le 60000 ] && [ "$(printf '%s\n' "$B" | grep -c '^- \[x\] ')" = 400 ]; echo $?)"
+long_tasks 4000 60; long_run
+scenario too-many-tasks-still-refused "$(outcome_starts '(failed — body size'; echo $?)"
+
 echo ""
 echo "─── Summary ───"
 echo "PASS: $PASS"

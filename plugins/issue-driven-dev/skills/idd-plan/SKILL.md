@@ -173,7 +173,7 @@ esac
 printf '→ idd-plan change lookup: %s\n' "$PLAN_LOOKUP"
 ```
 
-查詢與契約第 3 步用同一個指令（`spec-change.py open-change`，#500），本 skill 不跑契約在那之後的 plan 檢查。issue 號（`NUMBER`）沒設、是空字串、以 0 開頭或不是十進位數字，清單讀不到、不是 JSON 或形狀不對時，指令回 `error`、不查清單，區塊印 `stop:`，不把開著的 change 讀成沒有（#499）。同時有兩個以上 `idd-<N>-` change 時取第一個（active 先於 parked，#496）。
+查詢與契約第 3 步用同一個指令（`spec-change.py open-change`，#500），本 skill 不跑契約在那之後的 plan 檢查。issue 號（`NUMBER`）沒設、是空字串、以 0 開頭或不是十進位數字，清單讀不到、不是 JSON 或形狀不對時，指令回 `error`、不查清單，區塊印 `stop:`，不把開著的 change 讀成沒有（#499）。同時有兩個以上 `idd-<N>-` change 時也回 `error`、列出它們，區塊印 `stop:`（#496）：留一個，其他封存或刪掉之後再跑。
 
 格式：
 
@@ -199,6 +199,9 @@ printf '→ idd-plan change lookup: %s\n' "$PLAN_LOOKUP"
 
 ### Test Plan
 {每個 test 對應哪個 file 改動的哪個 invariant。RED test 預期失敗訊息、GREEN 預期通過行為}
+
+### After the merge
+{合併之後才做得到的步驟（合併後的安裝或部署、要等別人確認的關閉），每項一行 `- …`，不帶 checkbox，不會變成 change 的 task（#665）；沒有就省略這一節}
 
 ### Out-of-scope (will NOT be touched)
 {明確列出 diagnosis 提過但本 PR 不做的，避免 scope creep}

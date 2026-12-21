@@ -276,6 +276,12 @@ LIBRARY_CONTENT=$(cat "$LIBRARY_FILE")
 
 Attended-mode schema unchanged (4-column, no Reason). `/idd-diagnose` Step 0.5 gate handles both schemas — backward compatible。 Reason column absent → treated as legacy/manual `deferred` row(REFUSE behavior preserved per `rules/append-vs-modify.md` Backward-compat fallback section)。
 
+**寫入之前檢查這個區塊（#343）**：把組好的區塊（只有新的這一個，不是整份正文）放進 `$CLARITY_BLOCK`，在同一次 Bash 呼叫裡跑下面這一段。`Type` 只能是 `terminology`、`ambiguity`、`missing-context`、`(none)`，`Status` 只能是 `surfaced`、`deferred`、`resolved`、`dismissed`、`passed`，逐字照寫，不加粗、不加後綴。它列出不合的列時照著改再跑，過了才到 Step 6；找到的疑點不屬於這三類時歸到最接近的一類，差別寫在問句裡。
+
+```bash
+printf '%s\n' "$CLARITY_BLOCK" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/clarity-gate.py" --check-block && echo "→ clarity block: ok"
+```
+
 ### Step 5b: Update mode — row status mutation
 
 ```bash
