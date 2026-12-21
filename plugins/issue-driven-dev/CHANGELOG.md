@@ -27,6 +27,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **From the second verify round on, the reviewers know what earlier rounds settled (#596).** `verify-round.py history`
   builds the list from the verify reports, fix plans and Decision comments on GitHub. A claimed fix is something to
   check; what the coordinator rejected, and serious findings filed for later, stay open. Change `idd-596-settled-facts`.
+- **`/idd-all` says so when the session is not in `auto` permission mode (#341).** An unattended run has nobody to
+  answer a permission prompt, and `allowed-tools` cannot approve the multi-line Bash blocks of the skills, so outside
+  `auto` mode the run stopped before its pull request. The decision is that an unattended run is run in `auto` mode;
+  the lists are neither narrowed nor widened. A skill cannot read the mode, so a hook does:
+  `hooks/permission-mode-note.py` adds one line when `/idd-all` starts in another mode, and `/idd-all` prints it
+  before its first tool call. The hook never blocks. The README says how to start a session in `auto` mode.
 - **A maintainer can merge a verify round that did not pass, by a decision that is on record (#641).** It was done by
   patching the helper at run time. `close-stage.py run --accept-report <comment id> --max-severity LOW|MEDIUM` sets
   aside three rules (the loop's answer for the round, the fix answer, the coverage line) and keeps every other one. It
@@ -531,6 +537,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The review rules reach the reviewers in their prompt, not inside the data (#798).** They followed the fenced spec
   data in `spec-block.md`, so every seat reported them as instructions hidden in the evidence. `verify-round.py rules`
   now writes one rules file for each seat, and the data files hold data only. Change `idd-798-rules-apart-from-data`.
+- **A rejected plan leaves the issue at `diagnosed` (#500).** `idd-plan` set the phase to `needs-fix`, which `idd-list`
+  and `idd-update` read as a failed verify, so the list sent the user to diagnose a verify failure that never happened.
+  The abort comment now has the heading `## Plan Aborted`, it is posted before the status is synchronised, and the
+  two readers take it as `diagnosed`: the plan before
+  it no longer counts as `planning`.
 - **`idd-issue` says how to record an open question in multi-finding mode (#837).** That mode skips `/idd-clarify`,
   and nothing said what to write instead; a table with the Status `open` was found out only when the diagnosis
   refused it. The question goes into a `### Clarity Surface` block in the format of `/idd-clarify`, with the Status
