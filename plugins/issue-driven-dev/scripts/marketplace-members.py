@@ -41,7 +41,9 @@ the answer is the one without --issue (the list is closed):
        candidate is a path entry;
     3. DIR is the top of a git working tree;
     4. the issue's change was found: a merged pull request that declares the issue and whose file list was read
-       whole (only with --github-repo R, below), or `git log` in DIR finds at least one commit that cites the number;
+       whole (only with --github-repo R, below), or `git log -E --grep` with the bounded pattern of
+       scripts/issue-ref.py (the lookup of idd-close Step 1.6, #348: `#31` does not find `#310`) finds at least one
+       commit;
     5. what was found changed at least one file;
     6. when no candidate was touched: every entry of that marketplace.json is accounted for — none was left
        not judged, and every path entry is a directory in the repository. Otherwise the change may be about
@@ -95,6 +97,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "lib"))
 import gh_rest  # noqa: E402
 import issueprs  # noqa: E402
+import issuerefs  # noqa: E402  (#348: the bounded pattern of a commit lookup)
 
 OWN = ".claude-plugin/marketplace.json"   # the host's own manifest, as git names it
 
@@ -160,7 +163,7 @@ class Scan:
         """What the issue's change touched, or None when nothing is narrowed (the six conditions of the docstring):
         {"kept": the candidates it touched, "subject": what was read, "read": the same with the commit ids,
         "tail": why only the local history was read, or ""}."""
-        if not re.fullmatch(r"[0-9]+", issue or ""):
+        if not re.fullmatch(r"[1-9][0-9]{0,8}", issue or ""):   # an issue number, as scripts/issue-ref.py takes it
             return None
         if self.market != self.root or any(row[3] is None for row in found):
             return None
@@ -168,11 +171,11 @@ class Scan:
         if not top or os.path.realpath(top[0]) != self.root:
             return None
         # the merged pull requests that declare the issue, read from GitHub (#816)
-        pulls, pull_files, why, home = "", set(), "", None
+        pulls, pull_files, why = "", set(), ""
         if github_repo:
             why = "the merged pull requests could not be read"
             try:
-                home = gh_rest.split_repo(github_repo)[1]
+                gh_rest.split_repo(github_repo)
                 got = issueprs.lookup(self.root, github_repo, issue, "merged")
                 declared = sorted((p for p in got["prs"] or [] if p["declared"]), key=lambda p: p["number"])
                 where = issueprs.name_of(got["repo"]) if got["repo"] else ""
@@ -196,11 +199,11 @@ class Scan:
                     why = f"no merged pull request declares #{issue}"
             except (issueprs.Unread, gh_rest.UsageError, gh_rest.GhError, OSError):
                 pass
-        # the local history: the commits that cite the number, with the guards of references/pr-issue-matching.md
-        grep = ["-E", "--grep=" + issueprs.grep_pattern(issue, home)]
-        commits = git_lines(self.root, ["log"] + grep + ["--format=%h"])
-        files = git_lines(self.root, ["log"] + grep + ["--name-only", "--format=", "-z", "--no-renames",
-                                                       "--diff-merges=first-parent"], separator="\0")
+        # the local history: the commits that cite the number, bounded (#348): #31 does not find #310
+        grep = "--grep=" + issuerefs.git_ere(int(issue))
+        commits = git_lines(self.root, ["log", "-E", grep, "--format=%h"])
+        files = git_lines(self.root, ["log", "-E", grep, "--name-only", "--format=", "-z", "--no-renames",
+                                      "--diff-merges=first-parent"], separator="\0")
         if not pulls and (not commits or not files):
             return None
         commits, files = commits or [], set(files or []) | pull_files

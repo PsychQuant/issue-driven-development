@@ -101,6 +101,17 @@ TaskCreate(name="sister_bug_sweep", description="Step 5.7: review session log + 
 
 ---
 
+### Step 0.34: Tracker check（#357）
+
+tracker（`--bundle-mode` 的 Epic、north-star roadmap）不 implement。對每個 `#N` 跑下面這一段；它不是以 0 結束就**立即停止**，把它印的那一行告訴使用者。判定只在 `scripts/tracker-check.py`。
+
+```bash
+NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'   # 區塊自己帶值（#414）：換成這次的 issue 號與 repo，保留單引號
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" || exit 1
+# exit 0 = not a tracker. 3 = a tracker. 1 = could not be read. Both stop, before the gate, the tree-lock and any branch.
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker-check.py" check --repo "$GITHUB_REPO" "$NUMBER" || { echo "Step 0.34: tracker-check exited $? for #$NUMBER — nothing was started"; exit 1; }
+```
+
 ### Step 0.35: Actionability gate — 先於 tree-lock、建 branch、任何 egress（#316 第 3 輪）
 
 在動任何有副作用的事（Step 0.4 tree-lock、Step 0.5 `git checkout -b`、Step 2 的 Implementation Plan comment）**之前**，先問「這張 issue 現在可不可以動」。第 2 輪把 gate 放在 Step 2.5，結果一張人為 park 的 issue 會先被建 branch、先被貼一則公開的 Implementation Plan，才被告知「停止實作」—— 對一個「人已決定先擱著」的 issue 產生不可撤回的外部寫入，正是 #316 要防的事。`idd-plan`（Step 1）與 `idd-all`（Phase 2）本來就在副作用之前；本 skill 對齊它們。契約：[`references/actionability-gate.md`](../../references/actionability-gate.md) §Consumer contract「gate SHALL precede any egress or branch creation」。
@@ -159,14 +170,15 @@ printf 'raw<<<\n'; printf '%s\n%s\n' "${COMPLEXITY_ERR:-}" "${BLOCK_LINE:-}" | s
 被 `idd-all` 或 `idd-all-chain` 呼叫時，它們已經做過，會帶 `--existing-work-checked`，本步**整步略過**（否則同一張 issue 被問兩次）。**直接被呼叫**（使用者自己跑 `/idd-implement #N`）時，在 Step 0.4 取 tree-lock、Step 0.5 `git checkout -b` 之前先問「這張 issue 是否已有 PR 或 branch 在處理」。對每個 `#N`：
 
 ```bash
-case " $* " in *" --existing-work-checked "*) echo "→ Existing work: skipped (checked by the caller)" ;; *)
-  for N in "${ISSUE_NUMBERS[@]}"; do
-    EW_JSON=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/check-existing-work.sh" --cwd "$CWD" "$GITHUB_REPO" "$N") || EW_JSON='{}'   # 不是空字串：jq 收到空輸入什麼都不印，verdict 會變成空的
-    V=$(printf '%s' "$EW_JSON" | jq -r --arg n "$N" '.issues[$n].verdict // "unknown"')
-    R=$(printf '%s' "$EW_JSON" | jq -r --arg n "$N" '.issues[$n].reason // "lookup produced no result"')
-    echo "→ Existing work: #$N verdict=$V ${R:+($R)}"   # 一定要印 —— 模型只看得到 Bash 輸出
-  done ;;
-esac
+# 帶 --existing-work-checked 時不跑這個區塊。區塊自己帶值（#414）：換成這次的 issue 號（空白分隔）、repo 與工作目錄，保留單引號
+ISSUES='<N …>'; GITHUB_REPO='<OWNER/REPO>'; CWD='<CWD>'
+LIST=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issues="$ISSUES" repo="$GITHUB_REPO" dir="$CWD") || exit 1   # 沒填、空的清單都在這裡停：迴圈跑零次不算檢查過
+for N in $(printf '%s' "$LIST"); do
+  EW_JSON=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/check-existing-work.sh" --cwd "$CWD" "$GITHUB_REPO" "$N") || EW_JSON='{}'   # 不是空字串：jq 收到空輸入什麼都不印，verdict 會變成空的
+  V=$(printf '%s' "$EW_JSON" | jq -r --arg n "$N" '.issues[$n].verdict // "unknown"')
+  R=$(printf '%s' "$EW_JSON" | jq -r --arg n "$N" '.issues[$n].reason // "lookup produced no result"')
+  echo "→ Existing work: #$N verdict=$V ${R:+($R)}"   # 一定要印 —— 模型只看得到 Bash 輸出
+done
 ```
 
 查詢只有一個實作（`scripts/check-existing-work.sh`，契約 [`references/pr-issue-matching.md`](../../references/pr-issue-matching.md)）；`verdict` 的處置與 `idd-all` Step 0.5.1 的表**相同**，不在此重寫：`blocked` 時 attended 問三選一（接著在該 PR 上做／用 `idd-verify #N --pr P` 驗證它／忽略），unattended 直接停止並印出 outcome（`existing PR #P`，E3 為 `already merged in PR #P -> /idd-close #N`）；`resume` 在該 branch 上繼續；`unknown` 印出並繼續。
@@ -893,7 +905,7 @@ close 一律透過 `/idd-close #NNN` skill 走：
 
 Implementation comment 完成後，自動執行 `idd-update` 更新 issue body 的 Current Status（phase → `implemented`）。
 
-**Dashboard update（#133）**：phase → `implemented` 的同一時點，依 [`references/dashboard-comment.md`](../../references/dashboard-comment.md) 更新 dashboard comment（`<!-- idd:dashboard -->` marker 定位；無則首發經 gh-egress）。內容：現況 = 改了什麼一句話 + PR ref；你該做什麼 = review PR。只綁 phase 轉換，commit / finding 等中間進度不觸發。
+**Dashboard update（#133）**：phase → `implemented` 的同一時點，依 [`references/dashboard-comment.md`](../../references/dashboard-comment.md) 更新 dashboard comment（`<!-- idd:dashboard -->` marker 定位；無則首發經 gh-egress；對 repo 沒有寫入權時不貼，見契約檔〈更新機制〉第 0 步，#364）。內容：現況 = 改了什麼一句話 + PR ref；你該做什麼 = review PR。只綁 phase 轉換，commit / finding 等中間進度不觸發。
 
 ## Next Step
 

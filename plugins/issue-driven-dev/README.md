@@ -88,7 +88,7 @@ idd-issue → idd-diagnose → idd-implement → idd-verify → idd-close
 
 | Skill | Purpose |
 |-------|---------|
-| `idd-issue` | Create well-documented GitHub Issue with original quotes and images |
+| `idd-issue` | Create well-documented GitHub Issue with original quotes and images. `/idd-issue last` (or `last #N #M …`) gathers the topic just discussed into one `meeting` issue |
 | `idd-diagnose` | Find root cause (bug) or analyze requirements (feature/refactor) |
 | `idd-plan` | Approval gate before TDD — presents the Implementation Plan via `EnterPlanMode` and waits for your OK; for a code issue that changes behaviour, `idd-implement` then proposes the light spec change (#480; approving the proposal itself in plan mode is #497). **Runs after `idd-diagnose`, never instead of it**: you reach it when the diagnosis routes the issue to Plan tier (the middle ground between `Simple` direct-implement and the full `Spectra` spec path). Invoking it on an undiagnosed issue aborts — run `/idd-diagnose #N` first (v2.36.0+) |
 | `idd-implement` | Scope-disciplined implementation with TDD; leaves a spec change for every issue that changes behaviour (light Spectra propose → apply → archive on the branch), or declares `no behaviour change` (#480). It cannot write a spec change from a git linked worktree, where Spectra writes into the main tree: it stops there; use the main tree or a standalone clone |
@@ -303,6 +303,7 @@ IDD 遵循「**深度整合 >> hard-coded**」原則（#209/#214）：生態系�
 ### Required (always)
 
 - `gh` CLI authenticated with GitHub
+- bash 3.2 or later: the scripts and hooks run with the `/bin/bash` 3.2 that macOS ships, on a Mac without another bash（#532）. The CI job `bash32` runs, with that bash first on `PATH`, the suites that broke under it once; the rest of the suites run on bash 5 only. Three forms 3.2 cannot run, which the tests must not use either: inside `$(…)`, a here-document that holds a `case`, a backquote or a comment with a single quote; an empty array expanded under `set -u` (write `${a[@]+"${a[@]}"}`); a brace expression with a comma inside a quoted `$(…)`
 - [OpenAI Codex CLI](https://github.com/openai/codex) installed (for `idd-verify`)
 - ChatGPT Pro account (for the Codex cross-model lens, gpt-5.x — model governed by codex-pro's defaults.json)
 - `superpowers` plugin（`claude-plugins-official`）— **hard dependency（v2.90.0+ #209）**。安裝本 plugin 時 Claude Code 會經 `plugin.json` `dependencies` 自動安裝（需 Claude Code v2.1.110+；遞移 enable 需 v2.1.143+）。`idd-implement` 的 TDD 執行與完成前驗證、`idd-diagnose` 的 bug RCA 執行框架 delegate 給它；缺席時該路徑 **fail-fast abort** + 一步安裝指令，不做 fallback

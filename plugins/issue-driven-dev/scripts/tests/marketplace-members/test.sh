@@ -322,7 +322,8 @@ assert_eq "a name with a control character: not a candidate, listed by position"
 # ── a marketplace host: only the plugins the issue's commits touched (#574) ──
 # A repository that holds its own marketplace.json and its plugins was `plugin`
 # for every close, also for an issue whose commits changed no plugin at all.
-# The number is matched with a word boundary (#816): `#3` does not find `#31`.
+# The number is matched with the bounded rule of scripts/lib/issuerefs.py (#348, #816): `#3` does not find `#31`.
+# Issue numbers below are not prefixes of one another all the same.
 commit_files() { # repository, message, file…
   local r="$1" m="$2" f; shift 2
   for f in "$@"; do

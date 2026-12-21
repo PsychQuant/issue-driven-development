@@ -112,8 +112,8 @@ tests:
 
 `rest-queue.py` SHALL put every open issue of the repository into exactly one of nine classes by this ordered table, first match wins:
 
-1. `outsider` — the account that opened the issue, the last editor of its body, or the author of any of its comments has no write access to the repository, or one of these accounts cannot be read. A comment by a bot account does not count, as in the close stage.
-2. `tracker` — the issue carries the label `north-star` or `epic`.
+1. `outsider` — the account that opened the issue, the last editor of its body, the author of any of its comments, or an account that released the issue last has no write access to the repository, or one of these accounts cannot be read. A comment by a bot account does not count, as in the close stage, and neither does a release by one.
+2. `tracker` — the issue is a tracker by the one rule of the `north-star-tracker` capability: it carries the label `north-star` or `epic`, or the first `Phase` line that GitHub's rendering of its body shows outside code blocks has the value `tracking`.
 3. `unreadable` — the body of the issue has text and GitHub returns no rendering of it that this helper can read.
 4. `needs-person` — the issue body shows at least one open clarity row.
 5. `parked` — the actionability gate puts the issue in its `parked` group.
@@ -122,15 +122,19 @@ tests:
 8. `verified` — the first `Phase` line that GitHub's rendering of the body shows outside code blocks has the value `verified`.
 9. `candidate` — every other issue.
 
-Only `candidate` issues are run. The table SHALL be held as ordered data, and the classification SHALL be a pure function of these inputs: author has write access, last editor has write access, every commenter has write access, tracker label present, body rendering readable, open clarity row present, gate group (`actionable`, `parked`, `blocked`, `undiagnosed`), Diagnosis type is `meeting`, phase is `verified`.
+Only `candidate` issues are run. The table SHALL be held as ordered data, and the classification SHALL be a pure function of these inputs: author has write access, last editor has write access, every commenter has write access, every account that released the issue last has write access, tracker (by label or by the `Phase` line), body rendering readable, open clarity row present, gate group (`actionable`, `parked`, `blocked`, `undiagnosed`), Diagnosis type is `meeting`, phase is `verified`.
 
 The input "last editor has write access" SHALL be true when the body was never edited (GitHub reports neither a last editor nor a time of a last edit), true when GitHub names the last editor and that account has write access, and false in every other case: a body that was edited by an account GitHub does not return is treated as edited by an account without write access.
 
-The three inputs about accounts SHALL be decided without reading the rendering of the body, so that an issue that holds text from an account without write access is `outsider` whatever its body renders to. For an issue whose body rendering is not readable, the inputs "open clarity row present" and "phase is `verified`" SHALL be false.
+An issue is released by one of four events, and this list is closed: the label `parking-lot` is taken off it, the label `epic` is taken off it, the label `north-star` is taken off it, or the issue is reopened. No other event counts because it resembles one of them: a label that is put on, another label that is taken off, a title that is changed and an issue that is closed are not releases. GitHub lets an account with the triage role, which has no write access, do each of the four. The input "every account that released the issue last has write access" SHALL be true when, for each of the four kinds, the issue has no such event or the newest one was set off by a bot account or by an account with write access; the newest event is the one with the latest time, and the name of a label is compared without regard to letter case. Only the newest event of a kind counts, whether or not the label is on the issue now. The input SHALL be false in every other case, and in each of these: GitHub has more label removals and reopenings of the issue than the read returned; an event of the read cannot be read (GitHub returns it as nothing) or names no label; an event of the four kinds has no time, so that it cannot be put in order; the newest event of a kind has no account. An older event of a kind without an account does not count once a newer one of that kind has an account. Such an issue is `outsider`, and the other issues are classified as usual. A person with write access makes the issue a candidate again by doing the release once more: putting the label back and taking it off, or closing and reopening the issue.
+
+The label removals and the reopenings SHALL be read with the one query of the open issues (requirement "The open issues are read completely or not at all"), not by a further read per issue.
+
+The four inputs about accounts SHALL be decided without reading the rendering of the body, so that an issue that holds text from an account without write access is `outsider` whatever its body renders to. For an issue whose body rendering is not readable, the inputs "open clarity row present" and "phase is `verified`" SHALL be false, and the input "tracker" SHALL be decided by the label alone.
 
 An issue that an earlier run left at the phase `verified` is listed and not run: it stopped at the last point where a person decides, and it continues when a person names it. Running such issues again is not part of this capability.
 
-The judgements SHALL come from the existing implementations: open clarity rows from `scripts/lib/intent.py`, the gate group and the Diagnosis type from `scripts/lib/actionability.sh`, write access from `scripts/lib/ghread.py`, and the latest trusted Diagnosis from `scripts/lib/ghread.py`. `rest-queue.py` SHALL NOT contain a second implementation of any of them.
+The judgements SHALL come from the existing implementations: open clarity rows from `scripts/lib/intent.py`, the gate group and the Diagnosis type from `scripts/lib/actionability.sh`, write access from `scripts/lib/ghread.py`, the latest trusted Diagnosis from `scripts/lib/ghread.py`, and the accounts that released an issue last from `scripts/lib/intent.py`, which reads a timeline event as the close stage reads it (one selection of an event for the query, one reading of its account), and what a tracker is from `scripts/lib/tracker.py`. `rest-queue.py` SHALL NOT contain a second implementation of any of them.
 
 #### Scenario: an issue opened by an account without write access is never run
 
@@ -142,6 +146,11 @@ The judgements SHALL come from the existing implementations: open clarity rows f
 - **WHEN** an open issue by a maintainer carries a comment by an account without write access, and would otherwise be a candidate
 - **THEN** its class is `outsider`, also when that comment is older than the comments the first read returned
 
+#### Scenario: an issue released by an account without write access is never run
+
+- **WHEN** the label `parking-lot` was last taken off an open issue by an account without write access, and the issue would otherwise be a candidate
+- **THEN** its class is `outsider` and it is not in the run order
+
 #### Scenario: an issue with an unanswered clarity question waits for a person
 
 - **WHEN** an open issue by a maintainer shows a clarity row whose status is `surfaced`
@@ -152,6 +161,11 @@ The judgements SHALL come from the existing implementations: open clarity rows f
 - **WHEN** the body of an open issue by a maintainer was edited and GitHub does not return the account that edited it
 - **THEN** its class is `outsider` and it is not in the run order
 
+#### Scenario: the Epic of a bundle in a repository without the epic label is not run
+
+- **WHEN** an open issue by a maintainer carries no label and its body starts with the line `**Phase**: tracking`
+- **THEN** its class is `tracker` and it is not in the run order
+
 #### Scenario: an issue an earlier run verified is listed, not run
 
 - **WHEN** the body of an open issue by a maintainer shows the phase `verified`, and none of the rules above it holds
@@ -159,30 +173,106 @@ The judgements SHALL come from the existing implementations: open clarity rows f
 
 ##### Example: class precedence
 
-| author writes | editor writes | commenters write | tracker | readable | open clarity row | gate group | meeting | verified | class |
-| ------------- | ------------- | ---------------- | ------- | -------- | ---------------- | ---------- | ------- | -------- | ----- |
-| no | yes | yes | no | yes | no | actionable | no | no | outsider |
-| yes | no | yes | no | yes | no | actionable | no | no | outsider |
-| yes | yes | no | no | yes | no | actionable | no | no | outsider |
-| no | yes | yes | yes | yes | yes | parked | no | yes | outsider |
-| no | yes | yes | no | no | no | actionable | no | no | outsider |
-| yes | yes | yes | yes | yes | yes | blocked | no | no | tracker |
-| yes | yes | yes | yes | no | no | actionable | no | no | tracker |
-| yes | yes | yes | no | no | no | actionable | no | no | unreadable |
-| yes | yes | yes | no | no | no | blocked | yes | no | unreadable |
-| yes | yes | yes | no | yes | yes | blocked | no | yes | needs-person |
-| yes | yes | yes | no | yes | no | parked | yes | yes | parked |
-| yes | yes | yes | no | yes | no | blocked | no | yes | blocked |
-| yes | yes | yes | no | yes | no | actionable | yes | yes | meeting |
-| yes | yes | yes | no | yes | no | actionable | no | yes | verified |
-| yes | yes | yes | no | yes | no | actionable | no | no | candidate |
-| yes | yes | yes | no | yes | no | undiagnosed | no | no | candidate |
+| author writes | editor writes | commenters write | releasers write | tracker | readable | open clarity row | gate group | meeting | verified | class |
+| ------------- | ------------- | ---------------- | --------------- | ------- | -------- | ---------------- | ---------- | ------- | -------- | ----- |
+| no | yes | yes | yes | no | yes | no | actionable | no | no | outsider |
+| yes | no | yes | yes | no | yes | no | actionable | no | no | outsider |
+| yes | yes | no | yes | no | yes | no | actionable | no | no | outsider |
+| yes | yes | yes | no | no | yes | no | actionable | no | no | outsider |
+| yes | yes | yes | no | no | yes | no | undiagnosed | no | no | outsider |
+| yes | yes | yes | no | yes | yes | yes | parked | no | yes | outsider |
+| no | yes | yes | yes | yes | yes | yes | parked | no | yes | outsider |
+| no | yes | yes | yes | no | no | no | actionable | no | no | outsider |
+| yes | yes | yes | yes | yes | yes | yes | blocked | no | no | tracker |
+| yes | yes | yes | yes | yes | no | no | actionable | no | no | tracker |
+| yes | yes | yes | yes | no | no | no | actionable | no | no | unreadable |
+| yes | yes | yes | yes | no | no | no | blocked | yes | no | unreadable |
+| yes | yes | yes | yes | no | yes | yes | blocked | no | yes | needs-person |
+| yes | yes | yes | yes | no | yes | no | parked | yes | yes | parked |
+| yes | yes | yes | yes | no | yes | no | blocked | no | yes | blocked |
+| yes | yes | yes | yes | no | yes | no | actionable | yes | yes | meeting |
+| yes | yes | yes | yes | no | yes | no | actionable | no | yes | verified |
+| yes | yes | yes | yes | no | yes | no | actionable | no | no | candidate |
+| yes | yes | yes | yes | no | yes | no | undiagnosed | no | no | candidate |
 
 ##### Example: edited by an account that cannot be read
 
 - **GIVEN** three open issues opened by an account with write access: #5 was never edited, #6 was edited by an account with write access, and #7 was edited and GitHub returns no account for the editor
 - **WHEN** the list is produced
 - **THEN** #5 and #6 are candidates and #7 has the class `outsider`
+
+##### Example: the account that released an issue
+
+Accounts: `me` has write access, `outsider` has the triage role and no write access, `helper-bot` is a bot account. Every issue was opened by `me`, has no comment and would otherwise be a candidate.
+
+| the label removals and reopenings of the issue, oldest first | class |
+| --- | --- |
+| none | candidate |
+| `parking-lot` taken off by `outsider` | outsider |
+| `epic` taken off by `outsider` | outsider |
+| `north-star` taken off by `outsider` | outsider |
+| `Epic` taken off by `outsider` | outsider |
+| reopened by `outsider` | outsider |
+| `parking-lot` taken off by `me` | candidate |
+| reopened by `me` | candidate |
+| `bug` taken off by `outsider` | candidate |
+| `bug` taken off by an account GitHub does not return | candidate |
+| `parking-lot` taken off by `outsider`, then by `me` | candidate |
+| `parking-lot` taken off by `me`, then by `outsider` | outsider |
+| `epic` taken off by `me`, `bug` taken off by `outsider`, reopened by `outsider`, then by `me` | candidate |
+| `parking-lot` taken off by `helper-bot` | candidate |
+| reopened by an account GitHub does not return | outsider |
+| reopened by `me`; GitHub says the issue has 150 such events and returns this one | outsider |
+| reopened by an account GitHub does not return, then by `me` | candidate |
+| reopened by `me`, and one more event that GitHub returns as nothing | outsider |
+
+- **GIVEN** one open issue per row
+- **WHEN** `rest-queue.py list --repo o/r --json` runs
+- **THEN** it exits 0, every issue has the class of its row, the permission of `helper-bot` was not asked for, and GitHub was asked one query for the open issues and no further question about an event
+- **AND** the issue with an event GitHub returns as nothing is `outsider` and the other issues have the classes of their rows
+- **AND** when the answer for one issue lacks the count of its events, or lacks its events, the command exits 3 and prints no list
+
+
+<!-- @trace
+source: idd-571-who-released-the-issue
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/rest-queue.py
+  - plugins/issue-driven-dev/scripts/lib/intent.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/tables_check.py
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/scenario.py
+-->
+
+<!-- @trace
+source: idd-357-epic-is-a-tracker
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
+  - plugins/issue-driven-dev/scripts/issue-last.py
+  - plugins/issue-driven-dev/scripts/tracker-check.py
+  - plugins/issue-driven-dev/references/milestone-first-tracking.md
+  - plugins/issue-driven-dev/references/issue-last.md
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
+  - plugins/issue-driven-dev/references/bundle-flags.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/rest-queue.py
+  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-list/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/tracker.py
+  - plugins/issue-driven-dev/references/north-star-tracker.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/fixtures/body-tracking.md
+  - plugins/issue-driven-dev/scripts/tests/tracker-check/test.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
+  - plugins/issue-driven-dev/scripts/tests/bundle-epic-create/test.sh
+  - plugins/issue-driven-dev/scripts/tests/issue-last/test.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/fixtures/body-tracking.html
+-->
 
 ---
 ### Requirement: Candidates run diagnosed first and then by issue number
@@ -205,7 +295,7 @@ The run order SHALL contain exactly the `candidate` issues. Candidates whose gat
 
 `rest-queue.py` SHALL read all open issues with one paginated GraphQL query. For an issue that has more comments than the query returned, it SHALL read all comments of that issue before choosing its latest trusted Diagnosis; when that second read returns fewer comments than the query said the issue has, the read has failed. When any page fails, a response lacks an expected field, a permission read fails for a reason other than the account not being found, or an `actionability.sh` function reports misuse, the command SHALL exit with code 3, print one reason line on stderr, and SHALL NOT print a list on stdout.
 
-An issue whose body has text for which GitHub returns no rendering this helper can read is not a failed read, and neither is an issue whose rendering this helper fails to read for any other reason. The command SHALL give that issue the class `unreadable`, or `outsider` when the issue holds text from an account without write access, and SHALL classify and order every other issue as usual.
+An issue whose body has text for which GitHub returns no rendering this helper can read is not a failed read, and neither is an issue whose rendering this helper fails to read for any other reason. The command SHALL give that issue the class `unreadable`, or `outsider` when the issue holds text from an account without write access, and SHALL classify and order every other issue as usual. An issue whose label removals and reopenings were not all returned by the query, or hold an event that cannot be read, is not a failed read either: it has the class `outsider` (requirement "Every open issue falls into exactly one class"). An answer in which an issue has no list of these events, or no count of them, lacks an expected field.
 
 #### Scenario: a failed page fails the whole command
 
@@ -240,6 +330,20 @@ An issue whose body has text for which GitHub returns no rendering this helper c
 - **GIVEN** one open issue #5 for which the query reports 130 comments and returns the newest 100, and a second read of its comments that returns one comment
 - **WHEN** `rest-queue.py list --json` runs
 - **THEN** it does not exit 0, prints no list on stdout, and its reason line says that the comments of #5 could not be read completely
+
+
+<!-- @trace
+source: idd-571-who-released-the-issue
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/rest-queue.py
+  - plugins/issue-driven-dev/scripts/lib/intent.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/tables_check.py
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/scenario.py
+-->
 
 ---
 ### Requirement: Each issue is attempted at most once per run
@@ -588,7 +692,7 @@ An issue that this run handed out SHALL appear once: under closed, under stopped
 
 For the class `verified` the report SHALL say that such an issue continues when it is named (`/idd-all #N`). When at least one issue was recorded with a reason that begins with `existing work:`, the report SHALL say that such an issue is left for a person and that its reason names the pull request, the branch or the directory to look at. Under the entry of an issue recorded as closed, it SHALL print the reason when the issue was recorded with one.
 
-The report names paths of one closed list, and no other: the directory of an issue; what was at the place of the directory of an issue when `next` found that place taken (requirement "Each issue of a rest run runs in a directory of its own"); and a temporary folder that a `next` made for the clone of an issue and that is still there. When the folder of the directories was moved while the clone of an issue was made (requirement "What a rest run does not guard against"), the reason of that issue SHALL say so and give the name of its temporary folder, which moved with it. Under the entry of every issue, whether it is recorded as closed, as stopped or as in flight, the report SHALL name each such path of that issue, on a line of its own and as it is: neither shortened nor with its white space folded. When it names at least one, it SHALL say once that rest mode removes no directory; that a directory may hold work that exists nowhere else (commits that were not pushed, changes that were not committed, a stash, a tag, records of the plugin); that a person looks at it and deletes it; and that a later rest run does not take up an issue whose directory is still there. Under the entry of an issue that is in flight when `report` runs, the report SHALL name its directory and say that the issue was handed out and has no recorded outcome. When `record` found the working tree at `--cwd` changed while the issue ran, the report SHALL say which of the checked-out commit, the branch, the files and the stash changed, and that rest mode does not write there (requirement "A rest run leaves the working tree it was started in as it was").
+The report names paths of one closed list, and no other: the directory of an issue; what was at the place of the directory of an issue when `next` found that place taken (requirement "Each issue of a rest run runs in a directory of its own"); and a temporary folder that a `next` made for the clone of an issue and that is still there. When the folder of the directories was moved while the clone of an issue was made (requirement "What a rest run does not guard against"), the reason of that issue SHALL say so and give the name of its temporary folder, which moved with it. Under the entry of every issue, whether it is recorded as closed, as stopped or as in flight, the report SHALL name each such path of that issue, on a line of its own and as it is: neither shortened nor with its white space folded. When it names at least one, it SHALL say once that rest mode removes no directory; that a directory may hold work that exists nowhere else (commits that were not pushed, changes that were not committed, a stash, a tag, records of the plugin); that a person looks at it and deletes it; that a later rest run does not take up an issue whose directory is still there; and that the person can ask for the list of the rest directories to see what each holds before deciding (requirement "The directories of issues can be listed for a person"). The report SHALL NOT name a command for the person to type. Under the entry of an issue that is in flight when `report` runs, the report SHALL name its directory and say that the issue was handed out and has no recorded outcome. When `record` found the working tree at `--cwd` changed while the issue ran, the report SHALL say which of the checked-out commit, the branch, the files and the stash changed, and that rest mode does not write there (requirement "A rest run leaves the working tree it was started in as it was").
 
 The report tells a person to take one kind of step, and this list is closed: delete a path the report names after looking at it. A check of this capability SHALL take that step and see the result: a later run hands the issue out again while it is a candidate without other existing work. Looking at a directory, a branch, a commit or a pull request is not such a step. No line under an issue recorded as stopped SHALL tell the person to name the issue (`/idd-all #N`).
 
@@ -718,6 +822,20 @@ tests:
 - **GIVEN** a run at `T` in which `next` handed out #5, then the directory of #5 moved away and another folder put at its place
 - **WHEN** `report` runs
 - **THEN** the line below `#5` names the place and says that it is not the clone the run made
+
+
+<!-- @trace
+source: idd-597-list-rest-directories
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/rest-queue.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/fake-gh.py
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/lib.sh
+-->
 
 ---
 ### Requirement: All open clarity rows are available from one implementation
@@ -1683,7 +1801,7 @@ tests:
 
 `rest-queue.py` `start`, `next`, `record`, `stop` and `report` SHALL each hold an exclusive lock on the file `idd-all-rest.lock` in the state folder of the run, from before they read the run state until after their last write. Without it, two sessions that call the helper for the same run at the same time each act on a state the other is about to replace: a `next` can hand out an issue whose directory the other `next` is making, and a `record` that read the state before a `start --review yes` can write review off again. The lock file SHALL be opened without following a symbolic link. A command that finds the lock held SHALL wait for it, at most 30 seconds, and SHALL then exit with code 4 and a reason line that says another rest command for this run is going on and that two sessions are not to run the same rest run. Code 4 means that another session has this run, or may have it: the lock is held, a token is not the run's, or `start` without `--take-over` found an unfinished run. It is not a failure of the run: `idd-all` SHALL end the invocation and SHALL NOT call `stop` or `report`, which would end the run of the other session, and SHALL NOT call `next` again. `here`, `where`, `list` and `close-stage.py rest-review` read and do not take the lock; the close stage takes it for each write it makes for an issue of a rest run and right before the merge (requirement "A rest run keeps its review flag"). Both helpers take the lock through one function.
 
-A run is run by one session: the one that holds its token (requirement "Start prints the list and resumes an unfinished run"). Every command of `rest-queue.py` other than `args`, `list` and `start` — `next`, `where`, `here`, `recheck`, `record`, `stop` and `report` — SHALL be given the token as `--token`, and SHALL exit with code 4 and change nothing when it is not the token of the run. So SHALL `close-stage.py init` with a rest root, and `close-stage.py reset` in the directory of an issue that a rest run made; `close-stage.py run` for such an issue, or for an issue whose record names a rest root, SHALL stop without merging and write nothing; and `close-stage.py gate` and `close-stage.py next` SHALL write nothing into the run of such an issue, and `close-stage.py settle-merge` SHALL settle nothing there and exit with code 4 (requirement "A rest run keeps its review flag"). These are the commands that change a rest run or what the close stage holds or does for an issue of one. `close-stage.py rest-review` only reads the state of a rest run and prints a word, and `init` and `run` read it to refuse: they take no token for that. `close-stage.py place --cwd C [--issue N] [--rest-token K]` only checks: it SHALL exit 4, and say why, where `init`, `reset`, `gate` and `run` would refuse at `C` (requirement "One decision says who may write in the directory of an issue"; without `--issue` the issue is not known), and 0 otherwise; it writes nothing. `close-stage.py confirm-close` and `close-stage.py delete-branch` (#644) act on a merge that `run` made with the token of the run, holding its lock: they take no token, and the session that made the merge finishes it, as it runs `/idd-close` (requirement "idd-all runs rest mode as a loop over the single-issue pipeline"). A command that only refuses or reports does not need the token; every command of either helper is in one of these lists, which are closed, and a check of this capability SHALL find a command that is in none. Both helpers SHALL compare a token in one function. `start --take-over` is the only way to take a run over; the session that had it ends its invocation at its next command.
+A run is run by one session: the one that holds its token (requirement "Start prints the list and resumes an unfinished run"). Every command of `rest-queue.py` other than `args`, `list`, `start` and `dirs` — `next`, `where`, `here`, `recheck`, `record`, `stop` and `report` — SHALL be given the token as `--token`, and SHALL exit with code 4 and change nothing when it is not the token of the run. `dirs` takes no token because it reads no run state and changes nothing (requirement "The directories of issues can be listed for a person"). So SHALL `close-stage.py init` with a rest root, and `close-stage.py reset` in the directory of an issue that a rest run made; `close-stage.py run` for such an issue, or for an issue whose record names a rest root, SHALL stop without merging and write nothing; and `close-stage.py gate` and `close-stage.py next` SHALL write nothing into the run of such an issue, and `close-stage.py settle-merge` SHALL settle nothing there and exit with code 4 (requirement "A rest run keeps its review flag"). These are the commands that change a rest run or what the close stage holds or does for an issue of one. `close-stage.py rest-review` only reads the state of a rest run and prints a word, and `init` and `run` read it to refuse: they take no token for that. `close-stage.py place --cwd C [--issue N] [--rest-token K]` only checks: it SHALL exit 4, and say why, where `init`, `reset`, `gate` and `run` would refuse at `C` (requirement "One decision says who may write in the directory of an issue"; without `--issue` the issue is not known), and 0 otherwise; it writes nothing. `close-stage.py confirm-close` and `close-stage.py delete-branch` (#644) act on a merge that `run` made with the token of the run, holding its lock: they take no token, and the session that made the merge finishes it, as it runs `/idd-close` (requirement "idd-all runs rest mode as a loop over the single-issue pipeline"). A command that only refuses or reports does not need the token; every command of either helper is in one of these lists, which are closed, and a check of this capability SHALL find a command that is in none. Both helpers SHALL compare a token in one function. `start --take-over` is the only way to take a run over; the session that had it ends its invocation at its next command.
 
 #### Scenario: a second command waits for the first
 
@@ -1761,8 +1879,8 @@ A run is run by one session: the one that holds its token (requirement "Start pr
 ##### Example: every command of a run takes its token
 
 - **GIVEN** a run at `T` in which #5 is in flight, and the commands that `rest-queue.py` and `close-stage.py` dispatch, read from the helpers themselves
-- **WHEN** every command of `rest-queue.py` other than `args`, `list` and `start` runs with a token that is not the run's, and once without a token; and `close-stage.py init --rest-root T` for #5 in its directory runs with a token that is not the run's
-- **THEN** each exits 4 with a token that is not the run's, and with a usage error without one; the bytes of the run state are those before; every command of `rest-queue.py` is `args`, `list`, `start` or one of the commands that take a token; and every command of `close-stage.py` is `init`, `run`, `reset`, `gate`, `next`, `settle-merge`, `push`, one of the commands that do not change what the close stage holds for an issue of a rest run (`rest-review`, `pr-check`, `place`), or one of the commands that act on a merge the close stage already made (`confirm-close`, `delete-branch`)
+- **WHEN** every command of `rest-queue.py` other than `args`, `list`, `start` and `dirs` runs with a token that is not the run's, and once without a token; and `close-stage.py init --rest-root T` for #5 in its directory runs with a token that is not the run's
+- **THEN** each exits 4 with a token that is not the run's, and with a usage error without one; the bytes of the run state are those before; every command of `rest-queue.py` is `args`, `list`, `start`, `dirs` or one of the commands that take a token; and every command of `close-stage.py` is `init`, `run`, `reset`, `gate`, `next`, `settle-merge`, `push`, one of the commands that do not change what the close stage holds for an issue of a rest run (`rest-review`, `pr-check`, `place`), or one of the commands that act on a merge the close stage already made (`confirm-close`, `delete-branch`)
 
 
 <!-- @trace
@@ -1839,6 +1957,19 @@ tests:
   - plugins/issue-driven-dev/scripts/tests/merge-and-close-contract/test.sh
 -->
 
+
+<!-- @trace
+source: idd-597-list-rest-directories
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/rest-queue.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/fake-gh.py
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/lib.sh
+-->
 
 ---
 ### Requirement: The directory of an issue is left for a person
@@ -2026,6 +2157,95 @@ Nothing but the body and the Diagnosis is read again after the hand-out: a comme
 - **GIVEN** a rest run at `T` with candidates #5 and #9, in which `next` handed out #5, whose Diagnosis gives its premise the score 1
 - **WHEN** `recheck` runs as each row says, in this order, and `record` takes the line of the second row as the reason of #5 before the third
 - **THEN** it exits as the row says, and `next` hands out #9 after the `record`
+
+---
+### Requirement: The directories of issues can be listed for a person
+
+`rest-queue.py dirs --cwd C --repo O/R` SHALL list what is at the places of the directories of issues below `<top>/.claude/worktrees/`, where `<top>` is the top of the repository that holds `C`, so that a person can decide which to delete. It is not a fifth entry for a person: `idd-all` runs it when the person asks what the directories hold. It SHALL take no token, read no run state and take no lock, so that it works after `report` has ended the run. It SHALL change nothing: it makes no folder, fetches in no repository, and writes no file, index or ref in the repository at `C` or in any directory it lists.
+
+It lists the entries of that folder with one of two names, and this list is closed: `rest-<N>`, the place of the directory of issue N, and `.rest-<N>-…`, a temporary folder a `next` made for the clone of issue N. An entry with another name is counted and not named. An entry that is not a clone with a git directory of its own (a file, a symbolic link, a folder without a usable git directory) SHALL be listed with what it is; a symbolic link is not followed. When the folder of the directories is reached through a symbolic link, or cannot be listed, the command SHALL exit with code 3 and list nothing.
+
+For a clone whose origin names `O/R` (the check `start` makes of an origin), it SHALL say what GitHub says now: the state of issue N (open or closed, or that number N is a pull request, or that GitHub has no such issue), and every pull request of `O/R` whose branch, in `O/R` itself, is `idd/N` or `idd/N-…`, each with its number, its branch and one of `open`, `merged`, `closed without a merge`. For a clone whose origin does not name `O/R` it SHALL say so and SHALL NOT show what GitHub says of number N, since that is about another repository. The pull requests and the tags of `O/R` are read once for the whole list.
+
+For every clone it SHALL say what the clone holds, by this closed list of eight kinds, each with a count and, when the count is not 0, the names (at most ten, then how many more):
+
+1. files that are changed or untracked, as `git status` lists them;
+2. files and folders git ignores;
+3. tracked files git is told not to compare (assume-unchanged, skip-worktree), whose changes do not show under kind 1;
+4. local branches, and a checked-out commit on no branch, with the number of commits that no remote-tracking ref of the clone holds;
+5. stash entries;
+6. tags that GitHub does not have or has at another object, when the origin of the clone names `O/R` and the tags of `O/R` could be read; otherwise the number of tags and that they were not compared;
+7. refs that are neither branches, remote-tracking refs, tags nor the stash (git notes among them);
+8. linked working trees elsewhere that use the git directory of the clone.
+
+Kind 4 goes by the remote-tracking refs of the clone as its last fetch left them, and the list SHALL say so. The list SHALL also say what was not looked at in any directory, and this list is closed too: commits and stashes that no ref names any more; the files of the git directory other than its refs (its configuration, its hooks, a change Spectra parked there); the repository of a submodule beyond what `git status` says of the submodule; whether origin still has a branch; hard links to files elsewhere.
+
+What cannot be read SHALL be said to be unread, with the reason, and SHALL NOT read as nothing found: a read of GitHub that fails leaves the lines of what the clone holds in place, and a kind git cannot read in one clone leaves the other kinds in place. The command exits 0 in these cases.
+
+The list states what was read and draws no conclusion. No line of it SHALL say that a directory can be deleted, is safe, or holds nothing worth keeping; it SHALL end by saying that it does not say whether a directory can be deleted and that a person decides that for each directory. Earlier rounds of this capability tried to decide it by program and each found another way a clone holds work that exists nowhere else (a fetch that prunes tags under the person's configuration, a narrowed refspec, git notes, hard links): that is why the decision is the person's. `idd-all` SHALL pass the list on as it is, and SHALL NOT delete a directory on the strength of it without the person saying which.
+
+#### Scenario: the list works after the run has ended
+
+- **WHEN** `report` has ended a run that left the directories of #5 and #9, and `dirs` runs without a token
+- **THEN** it exits 0 and lists both directories, and no run state exists afterwards
+
+#### Scenario: the list changes nothing
+
+- **WHEN** `dirs` runs
+- **THEN** every file below the top of the repository, the directories of the issues and the git directories included, is the same as before
+
+#### Scenario: a read of GitHub that fails is said, not hidden
+
+- **WHEN** GitHub does not answer for the pull requests
+- **THEN** the list says that the pull requests could not be read, and still says what each clone holds
+
+##### Example: the list of the directories
+
+- **GIVEN** a run at `T` that `report` ended. The directory of #5 is on `idd/5-x`, which was pushed, with one further commit that was not pushed, a stash, a changed `a.txt`, an untracked `notes.txt`, an ignored folder `build/`, a tag `idd-5-verified` that origin does not have, a tag `on-origin` that it has, and a git note. The directory of #9 is as `next` made it. Below `T/.claude/worktrees/` there are also a file `rest-12`, an empty folder `.rest-12-0123456789abcdef`, a symbolic link `rest-13`, a clone `rest-14` whose origin is another repository, and a folder `agent-xyz`. GitHub says: #5 is closed, #9 is open, and the pull requests are #77 from `idd/5-x` (merged), #80 from `idd/5-y` (closed, not merged), #83 from `idd/5` (open), #81 from `idd/50-z` and #82 from `idd/5-f` of a fork
+- **WHEN** `rest-queue.py dirs --cwd T --repo o/r` runs
+- **THEN** it exits 0 and says that six entries are listed and one other entry is not
+- **AND** under the directory of #5: the issue is closed; three pull requests, #77 merged, #80 closed without a merge and #83 open, and neither #81 nor #82; the branch and the commit checked out; two files changed or untracked; one ignored folder; one branch with one commit that no remote-tracking ref holds; one stash entry, named `stash@{0}`; one tag GitHub does not have, of two; one other ref, `refs/notes/commits`; no linked working tree
+- **AND** under the directory of #9: the issue is open, no pull request, and 0 for each of the eight kinds
+- **AND** `rest-12` is not a folder, the temporary folder is said to be one and to hold no clone, `rest-13` is a symbolic link that is not followed, and for `rest-14` the list says that its origin is not `o/r`, shows nothing GitHub says of #14, and GitHub was not asked about #14
+- **AND** no line under a directory holds the words safe, clean, delete or remove; the list says what was not looked at and that a person decides; every file below `T` is as before, and no run state exists
+- **AND** when GitHub answers neither for the pull requests, nor for the tags, nor for #5: the list says each of the three could not be read and still says that the directory of #5 holds one stash entry
+- **AND** when `T/.claude/worktrees` is a symbolic link: it exits 3 and says that the directories are not read through it
+- **AND** when `T/.claude/worktrees` is a file: it exits 3, lists nothing, and says that `.claude/worktrees/` could not be listed
+
+##### Example: the list leaves every directory as it was
+
+| the directory of #5 | the list says |
+| --- | --- |
+| a branch with one commit that was not pushed | one branch with one commit that no remote-tracking ref holds |
+| a commit on no branch | the checked-out commit, one commit that no remote-tracking ref holds |
+| a branch that was pushed and then deleted on origin | 0 such commits (its remote-tracking ref is as old as its last fetch) |
+| a changed `a.txt` | one file changed or untracked |
+| an untracked `notes.txt` | one file changed or untracked |
+| an ignored `build/` | one ignored folder |
+| `a.txt` changed and marked assume-unchanged, or skip-worktree | one tracked file git is told not to compare |
+| a stash | one stash entry |
+| a tag origin does not have, or has at another commit | one tag GitHub does not have or has at another object |
+| a tag origin has at the same commit | 0 such tags |
+| a linked working tree elsewhere | one linked working tree |
+| an index git cannot read | that the files could not be read |
+| a routing log `.claude/.idd/routing-stats.jsonl` | that file, among the files changed or untracked or the ignored ones |
+
+- **GIVEN** a run at `T` in which #5 is in flight, and the directory of #5 in the state of the row; GitHub's tags are the tags of origin
+- **WHEN** `rest-queue.py dirs --cwd T --repo o/r` runs
+- **THEN** it exits 0, the lines under the directory of #5 say what the row says, and a listing of every file below `T`, the directory of #5 and both git directories included, is the same as before
+
+<!-- @trace
+source: idd-597-list-rest-directories
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/rest-queue.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/fake-gh.py
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/lib.sh
+-->
 
 ---
 ### Requirement: The Diagnosis says whether the premise of the issue still holds

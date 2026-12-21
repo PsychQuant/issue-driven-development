@@ -84,6 +84,17 @@ TaskCreate(name="auto_update_body", description="Step 5: 跑 /idd-update #NNN �
 
 ---
 
+### Step 0.4: Tracker check（#357）
+
+tracker（`--bundle-mode` 的 Epic、north-star roadmap）不 diagnose，直接呼叫也一樣。對每個 `#N` 跑下面這一段；它不是以 0 結束就停下，把它印的那一行告訴使用者。判定只在 `scripts/tracker-check.py`。
+
+```bash
+NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'   # 區塊自己帶值（#414）：換成這次的 issue 號與 repo，保留單引號
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" || exit 1
+# exit 0 = not a tracker. 3 = a tracker. 1 = could not be read. Both stop, before any read-and-write step.
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker-check.py" check --repo "$GITHUB_REPO" "$NUMBER" || { echo "Step 0.4: tracker-check exited $? for #$NUMBER — not diagnosed"; exit 1; }
+```
+
 ### Step 0.5: Clarity Surface PR Gate (v2.71.0+, PsychQuant/issue-driven-development#135)
 
 **Compliance**: this step implements the **third IDD quality axis**(terminology / semantic accuracy)gate per `/idd-clarify` composable primitive design。Per design D2, gate strength is **hard refuse**(類比 PR Gate Check in `idd-close` Step 1.5 + fail-fast in `idd-all-chain` #119)。
@@ -95,6 +106,8 @@ TaskCreate(name="auto_update_body", description="Step 5: 跑 /idd-update #NNN �
 `(category: state-field-update, scope: gate condition relaxation per #150 Path C pattern + #137 reason-pattern accept)` per [`rules/append-vs-modify.md`](../../rules/append-vs-modify.md)。 Reason literal cited from [Reason pattern registry](../../rules/append-vs-modify.md#reason-pattern-registry) — strict literal `unattended-auto-Step-4.6-deferred`(dot-escaped regex `^unattended-auto-Step-4\.6-deferred$`,case-sensitive)。
 
 ```bash
+NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'   # 區塊自己帶值（#414）：換成這次的 issue 號與 repo，保留單引號
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" || exit 1
 # Read the issue body. A read that fails is not "no block": the step stops (#322).
 BODY=$(gh issue view "$NUMBER" --repo "$GITHUB_REPO" --json body --jq '.body') \
   || { echo "✗ Step 0.5: could not read issue #$NUMBER — the Clarity Surface gate was not evaluated" >&2; exit 1; }
@@ -894,7 +907,7 @@ Skill(skill="issue-driven-dev:idd-update", args="#NNN")
 - 下一次回來不知道是 `diagnosed` 還是 `(no phase)`
 - 與 idd-close 2.18.0 同樣的「narrative Auto-Update 沒升 Step」漏跑模式（見 idd-close 2.18.1 fix `4762e64`）
 
-**Dashboard update（#133）**：phase → `diagnosed` 的同一時點，依 [`references/dashboard-comment.md`](../../references/dashboard-comment.md) 更新該 issue 的 dashboard comment（`<!-- idd:dashboard -->` marker 定位；無則首發經 gh-egress）。內容：現況 = root cause 一句話；你該做什麼 = 審 diagnosis / 等 implement。只在 phase 轉換時點更新，中間進度不觸發（anti-fatigue 鐵律見契約檔）。
+**Dashboard update（#133）**：phase → `diagnosed` 的同一時點，依 [`references/dashboard-comment.md`](../../references/dashboard-comment.md) 更新該 issue 的 dashboard comment（`<!-- idd:dashboard -->` marker 定位；無則首發經 gh-egress；對 repo 沒有寫入權時不貼，見契約檔〈更新機制〉第 0 步，#364）。內容：現況 = root cause 一句話；你該做什麼 = 審 diagnosis / 等 implement。只在 phase 轉換時點更新，中間進度不觸發（anti-fatigue 鐵律見契約檔）。
 
 ## 鐵律
 

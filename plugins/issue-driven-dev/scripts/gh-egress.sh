@@ -75,7 +75,7 @@
 #     create   --repo/-R --title/-t --body/-b --body-file/-F --label/-l --assignee/-a --milestone/-m
 #     comment  <issue|URL> --repo/-R --body/-b --body-file/-F
 #     edit     <issue|URL> --repo/-R --title/-t --body/-b --body-file/-F --add-label --remove-label
-#              --add-assignee --remove-assignee --milestone/-m --remove-milestone
+#              --add-assignee --remove-assignee --milestone/-m --remove-milestone --allow-heading-loss (#345)
 #     edit-comment <comment-id> --repo/-R --body-file/-F, and nothing else
 #     pr-create --repo/-R --title/-t --body/-b --body-file/-F --base/-B --head/-H, all of title, body, base and head
 #     pr-edit  <number|URL> --repo/-R --title/-t --body/-b --body-file/-F, at least one of title and body
@@ -111,6 +111,10 @@
 #       override. `show-first` (a condition of /idd-all's show-first list): unattended refuses; attended needs
 #       `--shown <digest>`, idd_cloud_shown_sum (scripts/lib/cloud-session.sh) of the title, the exact body bytes and
 #       every other text value sent, in that order; the caller passes it only after the person saw all of it
+#   18  an edit would drop a heading of the issue body (#345): the REST transport read the body it replaces, and a
+#       heading above its first `## Current Status` line (scripts/lib/heading_keep.py) is not in the new body. A body
+#       that cannot be read is not replaced either (gh's exit code). Explicit intent escape: --allow-heading-loss
+#       (edit only), which skips the read
 #   15  empty/near-empty body on the body channel (#275 — the signature of upstream
 #       composition failing silently; edit additionally floors at 10 stripped chars
 #       because its overwrite semantics turn an empty dispatch into data loss.
@@ -184,7 +188,7 @@ while [ $# -gt 0 ]; do
   # own flags still refuse as split tokens (#203 item 6) through their case arms below.
   if [ -n "$next_is" ]; then
     case "$arg" in
-      --mention-attested|--mention-attested=*|--scrub-attested|--scrub-attested=*|--allow-empty-body|--shown|--shown=*|--email-attested|--email-attested=*) : ;;
+      --mention-attested|--mention-attested=*|--scrub-attested|--scrub-attested=*|--allow-empty-body|--allow-heading-loss|--shown|--shown=*|--email-attested|--email-attested=*) : ;;
       *)
         [ "$next_is" = bodyfile ] || GH_ARGS+=("$arg")
         case "$next_is" in
@@ -254,6 +258,14 @@ while [ $# -gt 0 ]; do
         exit 14
       fi
       ALLOW_EMPTY_BODY=1; shift; continue ;;
+    --allow-heading-loss)
+      # #345: the transport's escape from the heading check (edit only; it refuses the flag for other verbs).
+      # Forwarded to the transport, which never passes it to gh; refused as a split token like the flags above.
+      if [ -n "$next_is" ]; then
+        echo "✗ gh-egress: malformed args — '--allow-heading-loss' found where a value for --body/--title/--body-file was expected." >&2
+        exit 14
+      fi
+      GH_ARGS+=("$arg"); shift; continue ;;
     --repo|-R|-l|--label|-a|--assignee|-m|--milestone|--add-label|--remove-label|--add-assignee|--remove-assignee|--base|-B|--head|-H) # value flags ⊇ the REST transport's (drift-guarded in the gh-egress suite)
       # Each of these takes the next token as its value in gh and in the transport, so it does here too:
       # otherwise `--remove-label -b --body-file=x` had this parser scan one thing while the transport
@@ -662,8 +674,8 @@ GH_BIN="${IDD_GH_BIN:-gh}"
 # ${arr[@]+...} idiom: empty array expands to NOTHING (":-" would yield one
 # phantom '' positional, #203 item 5); bash-3.2 safe.
 # edit-comment (#273) is comment-PATCH surgery: same nets, same transport.
-# The transport runs only past this line — every gate above has already passed. Its own refusals are 12 and 14; any other
-# code of 10 or more is a killed process, and 1 keeps it out of the wrapper's band (#227).
+# The transport runs only past this line — every gate above has already passed. Its own refusals are 12, 14 and 18 (#345);
+# any other code of 10 or more is a killed process, and 1 keeps it out of the wrapper's band (#227).
 IDD_GH_BIN="$GH_BIN" python3 -I "$SCRIPT_DIR/lib/gh_egress_rest.py" "$VERB" ${GH_ARGS[@]+"${GH_ARGS[@]}"}
 RC=$?
-case "$RC" in [0-9]|12|14) exit "$RC" ;; *) exit 1 ;; esac
+case "$RC" in [0-9]|12|14|18) exit "$RC" ;; *) exit 1 ;; esac

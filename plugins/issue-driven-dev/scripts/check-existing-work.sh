@@ -2,10 +2,16 @@
 # check-existing-work.sh — does a PR or a branch already address issue N? (#366)
 #
 # Usage:
-#   check-existing-work.sh [--cwd DIR] [--skip-branches] <owner/repo> <issue-number> [<issue-number>...]
+#   check-existing-work.sh [--cwd DIR] [--skip-branches] [--issues-file F] <owner/repo> <issue-number> [<issue-number>...]
 #   --skip-branches (#547): no git fetch and no remote-tracking branches in DIR (a clone without a remote, opted
 #   into its local branch; a clone without any remote is not fetched without the flag either, and says so in
 #   "notes", but its own idd/N branches are read, #552); the PR lookups run as usual and a top-level "notes" list says the lookup was skipped.
+#
+#   --issues-file F (#581): F is a JSON array of issues a caller has already listed (number, state, createdAt; other
+#   keys are ignored). An issue number whose entry has both a state and a creation time is not read again; any
+#   other number is read as without the flag. With the flag the issue numbers may be left out: every entry whose
+#   state is OPEN is then asked about (none: an answer without issues, and no PR list is fetched). The matching,
+#   the evidence and the verdicts are the same either way.
 #
 # Stdout: JSON
 #   {"repo":..., "truncated":bool, "errors":[...],
@@ -13,7 +19,8 @@
 # Exit: 0 a result was produced (including `unknown` verdicts) · 1 no result could be produced · 2 usage error
 #
 # This is the ONLY implementation of "which PR/branch addresses issue N". Skills call it; they do not embed a
-# pattern of their own (contract: references/pr-issue-matching.md, spec idd-existing-work-lookup).
+# pattern of their own (contract: references/pr-issue-matching.md, spec idd-existing-work-lookup). The rule for
+# "this text references #N" itself is scripts/lib/issuerefs.py, shared with scripts/pr-ref-index.py (#368).
 #
 # Evidence — a closed list, no content similarity:
 #   E1 open PR with a line (outside a fenced block) starting Refs|Closes|Fixes|Resolves that holds #N   → blocks
@@ -35,19 +42,26 @@
 # `gh issue view` are GraphQL, which Claude Code cloud sessions block (#416). The messages keep naming the porcelain
 # form of each read: idd-close Step 1.5 matches them.
 set -u
-IDD_GH_REST="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gh-rest.sh" exec python3 -I - "$@" <<'PY'
+IDD_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
+IDD_LIB="$IDD_LIB" IDD_GH_REST="$IDD_LIB/gh-rest.sh" exec python3 -I - "$@" <<'PY'
 import json, os, re, subprocess, sys
 
 GH_REST = ["bash", os.environ["IDD_GH_REST"]]
+# The matching rule has one definition, scripts/lib/issuerefs.py (#368); the idd-list index imports the same one.
+# This program arrives on stdin and has no file of its own, so the wrapper hands over the directory.
+sys.path.insert(0, os.environ["IDD_LIB"])
+try:
+    from issuerefs import COMMIT_REFS, declares, precise
+except ImportError as e:
+    print(f"check-existing-work.sh: cannot load scripts/lib/issuerefs.py ({e}); no result", file=sys.stderr)
+    sys.exit(1)
 
 LIMIT = 100
-DECL = re.compile(r'^\s*(refs|closes|fixes|resolves)\b', re.I)
-COMMIT_REFS = re.compile(r'^\s*refs\b', re.I)
 
 
 def usage(msg):
     print(f"check-existing-work.sh: {msg}", file=sys.stderr)
-    print("usage: check-existing-work.sh [--cwd DIR] [--skip-branches] <owner/repo> <issue-number>...", file=sys.stderr)
+    print("usage: check-existing-work.sh [--cwd DIR] [--skip-branches] [--issues-file F] <owner/repo> <issue-number>...", file=sys.stderr)
     sys.exit(2)
 
 
@@ -55,23 +69,56 @@ args = sys.argv[1:]
 cwd = "."
 skip_branches = False
 seen_cwd = False
-while args[:1] in (["--cwd"], ["--skip-branches"]):
+issues_file = None
+while args[:1] in (["--cwd"], ["--skip-branches"], ["--issues-file"]):
     if args[0] == "--skip-branches":
         skip_branches, args = True, args[1:]
+        continue
+    if args[0] == "--issues-file":
+        if issues_file is not None:
+            usage("--issues-file given more than once")
+        if len(args) < 2:
+            usage("--issues-file needs a file")
+        issues_file, args = args[1], args[2:]
         continue
     if seen_cwd:
         usage("--cwd given more than once")
     if len(args) < 2:
         usage("--cwd needs a directory")
     cwd, args, seen_cwd = args[1], args[2:], True
-if len(args) < 2:
-    usage("need <owner/repo> and at least one issue number")
+if len(args) < (1 if issues_file is not None else 2):
+    usage("need <owner/repo> and at least one issue number (or --issues-file)")
 repo, issues = args[0], args[1:]
 if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repo):
     usage(f"bad repo '{repo}'")
 if not all(re.fullmatch(r'[0-9]+', i) for i in issues):
     usage("issue numbers must be positive integers")
 issues = [int(i) for i in issues]
+
+listed = {}   # number -> {"createdAt", "state"} from --issues-file: what `issue-view` would have answered
+if issues_file is not None:
+    try:
+        with open(issues_file, encoding="utf-8") as fh:
+            rows = json.load(fh)
+    except (OSError, ValueError) as e:
+        usage(f"--issues-file: cannot read {issues_file} as JSON ({e})")
+    if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+        usage(f"--issues-file: {issues_file} is not a JSON array of objects")
+    file_open = []
+    for r in rows:
+        n, st, ct = r.get("number"), str(r.get("state") or "").upper(), r.get("createdAt")
+        if not isinstance(n, int) or isinstance(n, bool) or n <= 0:
+            continue
+        if st == "OPEN" and n not in file_open:
+            file_open.append(n)
+        if st in ("OPEN", "CLOSED") and isinstance(ct, str) and ct:
+            listed[n] = {"createdAt": ct, "state": st}
+    if not issues:
+        issues = file_open
+        if not issues:   # nothing to ask: no fetch at all
+            print(json.dumps({"repo": repo, "truncated": False, "errors": [], "issues": {},
+                              "notes": ["--issues-file holds no OPEN issue; nothing was looked up"]}, ensure_ascii=False))
+            sys.exit(0)
 
 errors = []
 truncated = False
@@ -91,21 +138,6 @@ def gh_json(cmd, what):
     except Exception:
         errors.append(f"{what} returned unparseable output")
         return None
-
-
-def precise(n):
-    return re.compile(r'(?<![A-Za-z0-9_/-])#%d(?!\d)' % n)
-
-
-def declares(body, n, rx=DECL):
-    pat, fenced = precise(n), False
-    for line in (body or "").split("\n"):
-        if re.match(r'^\s*(```|~~~)', line):
-            fenced = not fenced
-            continue
-        if not fenced and rx.match(line) and pat.search(line):
-            return True
-    return False
 
 
 def own(head, n):   # the same naming rule as BRANCH_OF in scripts/rest-queue.py: change both together
@@ -231,7 +263,7 @@ def reopened_after(n, when):
 
 out = {}
 for n in issues:
-    meta = gh_json(GH_REST + ["issue-view", str(n), "--repo", repo, "--json", "createdAt,state"], f"gh issue view {n}")
+    meta = listed.get(n) or gh_json(GH_REST + ["issue-view", str(n), "--repo", repo, "--json", "createdAt,state"], f"gh issue view {n}")
     ev, issue_errs = [], []
     if meta is None:
         out[str(n)] = {"verdict": "unknown", "reason": f"could not read issue #{n}", "evidence": []}

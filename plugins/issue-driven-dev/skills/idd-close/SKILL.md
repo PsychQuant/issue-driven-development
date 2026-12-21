@@ -26,7 +26,7 @@ allowed-tools:
 
 ## Cluster-PR mode（v2.34.0+）
 
-`idd-close #34 #36 #38` cluster close：refuse 若任一 issue checklist gate 失敗、refuse 若 PR 未 merge。通過後 **per issue 各自 fetch 該 issue 在 PR 裡的 commits**（`git log --grep "#N"` 過濾 PR commit range），各寫獨立 closing summary，再依序 `gh issue close`。
+`idd-close #34 #36 #38` cluster close：refuse 若任一 issue checklist gate 失敗、refuse 若 PR 未 merge。通過後 **per issue 各自 fetch 該 issue 在 PR 裡的 commits**（`git log -E --grep`，pattern 來自 `scripts/issue-ref.py`，過濾 PR commit range），各寫獨立 closing summary，再依序 `gh issue close`。
 
 完整契約見 [batch-and-cluster.md](../../references/batch-and-cluster.md)。**不**會合併出一份 batch summary — 每個 issue 仍要它自己的 root cause / solution / verification trail，那是 closing comment 的審計價值核心，不能省。Phase=`closed` 各自 auto-update。
 
@@ -86,7 +86,7 @@ rm -f "$MEETING_COMMENTS"
 | Step 1 前置條件 | 由下一列的 Precondition **取代**（正常流程要 issue 是 open；這個模式要它已經 CLOSED 而且沒有結案摘要）|
 | **Precondition**（retroactive 專屬）| **兩段，缺一不可**。(a) **執行** `check-closed-without-summary.sh --issue N`：`rc != 10` 一律 abort。(b) `rc == 10` **不是許可** —— 你必須自己讀完該 issue 的全部 comment 才能決定，並把依據寫進 draft（見下方「許可由讀者供給」）。draft 前一次、post 前再一次（防 stale list / race / double-post）。|
 | Step 1.4 attachment 檢查 | **照常**（只警告、不擋：補寫的摘要同樣可能引用附件路徑）|
-| Step 2 draft | **reuse，但 `### Verification` section 特別處理** —— 從 `git log --grep "#N"`（Changes）+ 該 issue 既有的 `## Diagnosis` / `## Implementation Complete` / `## Verify` comments + body reconstruct 五段式。**標題改成** `## Closing Summary (retroactive — auto-closed via <channel>)`。reconstruct 不足 → 標 **「best-effort reconstruction」**，不假裝完整。**`### Verification` 的捏造風險最高 —— 見下方「Verification honesty 鐵律」。** |
+| Step 2 draft | **reuse，但 `### Verification` section 特別處理** —— 從 `git log -E --grep`（pattern 來自 `scripts/issue-ref.py`；Changes）+ 該 issue 既有的 `## Diagnosis` / `## Implementation Complete` / `## Verify` comments + body reconstruct 五段式。**標題改成** `## Closing Summary (retroactive — auto-closed via <channel>)`。reconstruct 不足 → 標 **「best-effort reconstruction」**，不假裝完整。**`### Verification` 的捏造風險最高 —— 見下方「Verification honesty 鐵律」。** |
 | Step 3 confirm | **強制，無無人值守路徑**（round 12）—— 把 draft 給 user 確認再 post。以前這是「預設」，也就是可以被關掉的；而在 helper 交出許可權之後，人是唯一還能回答「這張 issue 到底有沒有摘要」的環節，關掉它等於沒有任何一層在判斷。confirm 仍**不是** verification —— cold-read + batch 容易 rubber-stamp，所以下方鐵律把誠實寫死進 draft，不靠 confirm 兜底。|
 | Step 3.5 follow-up 關鍵字 | **照常**（掃的是 draft，在 Step 4 貼出之前；這個模式一定有人在場，所以照常詢問。重建出來的摘要提到的後續事項可能早就開過 issue：開之前先查有沒有同一件事的 issue）|
 | Step 3.6 Residue | **照常**（Diagnosis 宣告過的 residue 因為 gate 被繞過，從來沒有人確認過；補寫摘要時是補上這一步的時機）|
@@ -210,7 +210,7 @@ helper 的 `--issue N` 模式另外做了一件審計模式沒做的事：它用
 `### Verification` 是 retroactive summary 裡**最容易捏造**的一段，而這個 feature 的全部價值就是 audit-trail **誠實**，所以這條是鐵律不是建議：
 
 - **modal victim（direct-commit `Closes #N` trap）沒有 PR、沒跑過 `idd-verify`、沒有任何 verify artifact。** 平時 fact-check「打勾的事真做了」的 `idd-close` Step 1.6 semantic gate 在 retroactive 被 skip 了 —— 也就是說，**沒有任何機制會擋住一份捏造的 Verification**。
-- reconstruct `### Verification` 時**只能引用真實存在的 verify 證據**：issue 既有的 `## Verify` comment / linked PR 的 verify report / 真的有的 test commit（`git log --grep "#N"` 裡確實改了 test 檔）。
+- reconstruct `### Verification` 時**只能引用真實存在的 verify 證據**：issue 既有的 `## Verify` comment / linked PR 的 verify report / 真的有的 test commit（Step 1.6 查到的 commit 裡確實改了 test 檔）。
 - **完全沒有 verify 證據** → Verification section **必須**原文寫：`(no verification ran before the auto-close — this comment is a retroactive audit-trail repair, NOT a post-hoc verification claim)`。**嚴禁**生出任何「測試通過 / verify PASS」之類的句子。
 - **`best-effort reconstruction` 標記的觸發軸 = 「缺 verify 證據 / 缺 diagnosis」，不是 comment 數量** —— 一個 body 很長但零 verify 證據的 victim 一樣要標 best-effort + 上面那句誠實聲明。
 - **Floor case**（`git log` + comments + body 幾乎全空，例如純 GitHub-UI close 的 legacy issue）：仍可從 issue title + 任一 commit 拼一份最小 summary，整份標 best-effort + 誠實聲明 —— 「至少留一句 retroactive 紀錄」勝過無 summary，但**不得假裝有內容**。
@@ -446,7 +446,7 @@ Gate check 通過後,用 `TaskCreate` 為 close stage 建 todo list(收到 `ORCH
 TaskCreate(name="read_issue_type", description="Step 0 之前 (#385): 跑〈Step 0 之前：讀 issue type〉的區塊，每張 issue 一次；印出的 close type #N: TYPE=… 決定之後走 meeting 分支或一般流程（最新受信任 Diagnosis 的 ### Type；label 與本文不決定）；Close stopped 就停下、不 close")
 TaskCreate(name="checklist_staleness_hint", description="Step 0 通過後 (#817): 跑 scripts/ic-stale.py，印出的行原樣呈現；只是提示，不問人、不擋結案，orchestrated close 只列進輸出")
 TaskCreate(name="privacy_scrub_gate", description="每次寫到 GitHub 之前：依 rules/privacy-scrubbing.md 解析 $SCRUB_LEVEL、對全文做語意自審，一律經 gh-egress.sh --scrub-attested 送出")
-TaskCreate(name="check_prerequisites", description="gh issue view 確認 OPEN + git log --grep=#NNN 確認有 commit 引用")
+TaskCreate(name="check_prerequisites", description="gh issue view 確認 OPEN + git log -E --grep（scripts/issue-ref.py 的有邊界 pattern，#348）確認有 commit 引用")
 TaskCreate(name="check_attachments", description="確認 closing comment 即將引用的 attachment 在 .claude/.idd/attachments/issue-NNN/ 仍存在(防止使用者搬檔造成失效引用);manifest 對照 issue 當下 attachment list,新增的不重新 fetch(那是 idd-diagnose 工作)。依 rules/process-attachments.md。")
 TaskCreate(name="check_open_prs", description="Step 1.5: gh pr list 找引用 #NNN 的 open PR；若有 unmerged PR → refuse close")
 TaskCreate(name="merge_completeness_gate", description="Step 1.55 (v2.84.0+, #184): resolve issue branch via merged-PR headRefOid (SHA — survives GitHub branch-delete-on-merge) → local idd/<N>-* → VISIBLE skip note; bash ${CLAUDE_PLUGIN_ROOT}/scripts/check-merge-completeness.sh --branch <sha> --baseline origin/<default> (clean at once when the tip has the head's content; else finds the commit where the branch landed, then checks each commit's effects there in place by two-way diffs; the commits it cannot place at a landing commit are checked at the tip by line presence, #399); rc=3 orphans → AskUserQuestion 3-option (close anyway / abort+land / mis-detection), warn-only; rc=4 (could not verify — reason from the helper's stderr) / no-branch print a note (never silent). Never hard-blocks.")
@@ -482,7 +482,8 @@ gh issue view $NUMBER --repo $GITHUB_REPO --json state,title,body
 - 有相關的 commit 引用 #NNN
 
 ```bash
-git log --oneline --grep="#$NUMBER" | head -10
+REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" "$NUMBER") || { echo "✗ Step 1: '$NUMBER' is not an issue number" >&2; exit 1; }   # 有邊界的比對（#348）
+git log --oneline -E --grep="$REF_RE" | head -10
 ```
 
 如果沒有相關 commit，警告使用者：「找不到引用 #NNN 的 commit。確定要關嗎？」
@@ -833,9 +834,9 @@ Step 0 的 structural gate 防 **honest forgetting**(`- [ ]` 沒打勾不能關)
 
 | # | Pattern (regex / keyword) | Semantic check | Skip 條件 |
 |---|---------------------------|----------------|----------|
-| 1 | `(?i)\b(test|tests|regression|unit test|integration test|e2e|coverage)\b` | `git log --oneline --grep="#${N}" -- "${TEST_PATHSPECS[@]}"` 必須返回 ≥1 commit(`TEST_PATHSPECS` 定義在下方實作的 `# >>> test-file-pattern` 區塊;不分大小寫,所以 Swift 的 `Tests/<Target>Tests/<Name>Tests.swift`、Java 的 `src/test/…/FooTest.java` 都算,#577)。另外 `TEST_FILES_KEPT` 不得為空:本 issue 碰過的測試檔若全部是「本 issue 新增、之後本 issue 刪除」,等於沒有測試留下來,照樣警告(#324) | SDD path(spectra-apply 管 tasks.md;不重檢) |
+| 1 | `(?i)\b(test|tests|regression|unit test|integration test|e2e|coverage)\b` | `git log --oneline -E --grep="$REF_RE" -- "${TEST_PATHSPECS[@]}"` 必須返回 ≥1 commit(`TEST_PATHSPECS` 定義在下方實作的 `# >>> test-file-pattern` 區塊;不分大小寫,所以 Swift 的 `Tests/<Target>Tests/<Name>Tests.swift`、Java 的 `src/test/…/FooTest.java` 都算,#577)。另外 `TEST_FILES_KEPT` 不得為空:本 issue 碰過的測試檔若全部是「本 issue 新增、之後本 issue 刪除」,等於沒有測試留下來,照樣警告(#324) | SDD path(spectra-apply 管 tasks.md;不重檢) |
 | 2 | `openspec/changes/[\w-]+/(?:proposal|design|tasks|spec)\.md` 或 backtick 包的 spec artifact path | 對應 file 存在 | — |
-| 3 | bullet 含 `` `path/like/this.ext` `` (backtick + 相對 path + 副檔名) | 依序兩項:① 該 path 不在 `ADDED_THEN_DELETED_PATHS` 裡(本 issue 新增、之後本 issue 刪除的檔案,由下方 `# >>> added-then-deleted` 區塊算出;在裡面就警告,#324);② 該 path 出現在 `git log --oneline --grep="#${N}" --name-only` 輸出中 | 純 doc bullet (path 是 `README.md`,或是 `docs/` 之下的 `*.md`)**只免除**第 ② 項「不在 commit 裡」的警告;第 ① 項照查 |
+| 3 | bullet 含 `` `path/like/this.ext` `` (backtick + 相對 path + 副檔名) | 依序兩項:① 該 path 不在 `ADDED_THEN_DELETED_PATHS` 裡(本 issue 新增、之後本 issue 刪除的檔案,由下方 `# >>> added-then-deleted` 區塊算出;在裡面就警告,#324);② 該 path 出現在 `git log --oneline -E --grep="$REF_RE" --name-only` 輸出中 | 純 doc bullet (path 是 `README.md`,或是 `docs/` 之下的 `*.md`)**只免除**第 ② 項「不在 commit 裡」的警告;第 ① 項照查 |
 | _其他_ | (無命中)| skip,計入 "unchecked" 統計 | — |
 
 #### 實作
@@ -847,14 +848,24 @@ CHECKED_BULLETS=$(...)  # 結構: [(source_section, bullet_text), ...]
 # 2. 收集 #NNN 的 commit log + changed files(N 就是前面各步驟的 $NUMBER)
 # >>> issue-commits
 N="${NUMBER:-${N:-}}"
-COMMIT_LOG=$(git log --oneline --grep="#${N}" 2>/dev/null)
-# quotepath 關掉，非 ASCII 的檔名才是原文、對得上清單裡的 path(#818)。檔名含 tab、換行、引號或反斜線時 git 仍會加引號,
-# 那種檔名對不上任何 path:列在 QUOTED_NAMES,第 3 步記成一條警告。
-# merge commit 照相對第一個 parent 的 diff 算,與 close-final-state.py 相同(#819):只在 merge 裡改到的檔也是本 issue 碰過的。
-CHANGED_FILES=$(git -c core.quotepath=off log --diff-merges=first-parent --no-renames --name-only --grep="#${N}" --pretty=format: 2>/dev/null | sort -u | grep -v '^$')
+# 有邊界的比對（#348）：`#10` 不算 `#107`、`owner/repo#10` 的 commit。建不出 pattern（N 不是 issue 號、script 不在）就不查：
+# 空的 --grep 會命中每一個 commit
+REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" "$N" 2>/dev/null) || REF_RE=""
+COMMIT_LOG=""; CHANGED_FILES=""
+if [ -n "$REF_RE" ]; then
+  COMMIT_LOG=$(git log --oneline -E --grep="$REF_RE" 2>/dev/null)
+  # quotepath 關掉，非 ASCII 的檔名才是原文、對得上清單裡的 path(#818)。檔名含 tab、換行、引號或反斜線時 git 仍會加引號,
+  # 那種檔名對不上任何 path:列在 QUOTED_NAMES,第 3 步記成一條警告。
+  # merge commit 照相對第一個 parent 的 diff 算,與 close-final-state.py 相同(#819):只在 merge 裡改到的檔也是本 issue 碰過的。
+  CHANGED_FILES=$(git -c core.quotepath=off log --diff-merges=first-parent --no-renames --name-only -E --grep="$REF_RE" --pretty=format: 2>/dev/null | sort -u | grep -v '^$')
+fi
 QUOTED_NAMES=$(printf '%s\n' "$CHANGED_FILES" | grep '^"' || true)
 # <<< issue-commits
 
+if [ -z "$REF_RE" ]; then
+    echo "⚠ the commits of #${N} could not be looked up (not an issue number, or scripts/issue-ref.py is missing) — semantic gate not run; say so in the report"
+    exit 0
+fi
 if [ -z "$COMMIT_LOG" ]; then
     echo "(no commits referencing #${N} found — semantic gate skipped, fall back to structural gate only)"
     exit 0
@@ -876,7 +887,7 @@ TEST_FILES_CHANGED=$(printf '%s\n' "$CHANGED_FILES" | grep -iE -- "$TEST_FILE_RE
 # >>> added-then-deleted
 case "$N" in
   ''|*[!0-9]*) ADDED_THEN_DELETED=""; FINAL_STATE_RC=2 ;;
-  *) ADDED_THEN_DELETED=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-final-state.py" --grep "#${N}") && FINAL_STATE_RC=0 || FINAL_STATE_RC=$? ;;
+  *) ADDED_THEN_DELETED=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-final-state.py" --grep "$REF_RE") && FINAL_STATE_RC=0 || FINAL_STATE_RC=$? ;;
 esac
 ADDED_THEN_DELETED_PATHS=$(printf '%s\n' "$ADDED_THEN_DELETED" | cut -f2)
 TEST_FILES_KEPT=$(printf '%s\n' "$TEST_FILES_CHANGED" | grep -vxF -e "$ADDED_THEN_DELETED_PATHS") || [ $? -eq 1 ] || FINAL_STATE_RC=2
@@ -1401,7 +1412,7 @@ Skill(skill="issue-driven-dev:idd-update", args="#NNN")
 
 **批次 close 時**：每一個 issue 都要分別跑 idd-update，不是跑一次。
 
-**Dashboard update（#133）**：phase → `closed` 的同一時點，依 [`references/dashboard-comment.md`](../../references/dashboard-comment.md) 更新 dashboard comment（`<!-- idd:dashboard -->` marker 定位；無則首發經 gh-egress）。內容：現況 = 結案一句話（root cause + solution）；你該做什麼 = 無。這是該 issue dashboard 的最後一次更新。
+**Dashboard update（#133）**：phase → `closed` 的同一時點，依 [`references/dashboard-comment.md`](../../references/dashboard-comment.md) 更新 dashboard comment（`<!-- idd:dashboard -->` marker 定位；無則首發經 gh-egress；對 repo 沒有寫入權時不貼，見契約檔〈更新機制〉第 0 步，#364）。內容：現況 = 結案一句話（root cause + solution）；你該做什麼 = 無。這是該 issue dashboard 的最後一次更新。
 
 ### Step 6.3: Doc-sync sweep（v2.92+, #220）
 
@@ -1643,13 +1654,13 @@ This turns a question into a silent skip, so it happens only on positive evidenc
 1. `$NUMBER` is a number.
 2. The `marketplace.json` that lists the candidates is the repository's own, and every candidate is a path entry. A marketplace above the repository and a `github`, `url` or `git-subdir` entry are not a host.
 3. `$REPO_ROOT` is the top of a git working tree.
-4. The issue's change was found: a merged pull request that declares the issue and whose file list was read whole (#816), or `git log` finds at least one commit that cites the number. Nothing found, or git failing, is not evidence that nothing was touched.
+4. The issue's change was found: a merged pull request that declares the issue and whose file list was read whole (#816), or the commit lookup of Step 1.6 (bounded, #348: `git log -E --grep` with the pattern of `scripts/issue-ref.py`) finds at least one commit. Nothing found, or git failing, is not evidence that nothing was touched.
 5. What was found changed at least one file.
 6. When no candidate was touched: every entry of that `marketplace.json` is accounted for. None was left not judged, and every path entry is a directory in the repository. Otherwise the change may be about the entry that is not accounted for, and the candidates stay as they were.
 
-**The merged pull request is read first (#816).** The local history can lack the issue's commits (a squash merge on GitHub, a default branch that was not updated); an older commit that only mentions the number then stood for the issue. The scan looks up the merged pull requests that declare `#$NUMBER` and reads their files from GitHub; the files of the local commits citing the number are added (more files can only add a touched plugin). The outcomes, the place the pull requests are looked for, and the word-boundary match of the number are a closed table in [`references/distribution-detection.md`](../../references/distribution-detection.md); the `- **Commits read**:` and `- **Plugins touched by …**:` bullets say which source was read. When a declaring pull request exists and its files could not be read whole, nothing is narrowed and the bullet says so.
+**The merged pull request is read first (#816).** The local history can lack the issue's commits (a squash merge on GitHub, a default branch that was not updated); an older commit that only mentions the number then stood for the issue. The scan looks up the merged pull requests that declare `#$NUMBER` and reads their files from GitHub; the files of the local commits citing the number are added (more files can only add a touched plugin). The outcomes, the place the pull requests are looked for, and the bounded match of the number are a closed table in [`references/distribution-detection.md`](../../references/distribution-detection.md); the `- **Commits read**:` and `- **Plugins touched by …**:` bullets say which source was read. When a declaring pull request exists and its files could not be read whole, nothing is narrowed and the bullet says so.
 
-Every changed path is read: a moved file counts at its old and its new path, and a merge commit counts with what it changed against its first parent. When the change touched `.claude-plugin/marketplace.json` itself, every candidate is kept: the file does not say which plugin the change is about. When some plugins were touched and some were not, a `- **Plugins touched by …**:` bullet lists them, and the candidate rules above (one, or several) apply to that list.
+Every changed path is read: a moved file counts at its old and its new path, and a merge commit counts with what it changed against its first parent. When the change touched `.claude-plugin/marketplace.json` itself, every candidate is kept: the file does not say which plugin the change is about. When some plugins were touched and some were not, a `- **Plugins touched by …**:` bullet lists them, and the candidate rules above (one, or several) apply to that list. The local lookup is the bounded one of Step 1.6 (#348): a commit that only mentions the number counts, and `#31` does not find `#310`. A wrong skip needs both: no declaring pull request was read, and `HEAD` does not hold all of the issue's own commits (a local branch that was not updated after the merge). The `- **Commits read**:` bullet names what was used, so that case is visible in the audit.
 
 If detection returned a real type AND env var didn't suppress → first run the remote-CI gate below, then enter the AskUserQuestion deliberation moment described below.
 

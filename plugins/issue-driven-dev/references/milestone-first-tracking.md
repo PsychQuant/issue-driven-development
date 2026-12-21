@@ -36,4 +36,30 @@ IDD 的每個 artifact 都預設它的 issue 有一個**單一可交付物**：
 - **cluster PR**：多張 issue 共用一個 PR 時走 `idd-implement #A #B #C --pr`，那是 PR 層的分組，與 milestone 正交（兩者可以並用）。
 - **north-star / tracker**：需要敘述性脈絡（為什麼這條線存在、目前的假設是什麼）而不只是計數時，`tracking` phase 的 issue 仍是對的工具（v2.82.0+ #179）。milestone 只有標題與描述，承載不了論述。
 
-判準：**要計數就用 milestone，要論述就用 tracker issue。** 兩者都不該跑 implement / verify。
+- **`idd-issue --bundle-mode` 的 Epic**（#357）：它是 tracker，不是這份文件反對的那種「跑 lifecycle 的 Epic」。它承載 milestone 表達不了的兩件事：task list 的進度，以及 ordered 模式裡 children 的先後順序；`idd-all-chain` 也靠它接 children。建立時正文第一行就是 `**Phase**: tracking`。
+
+判準：**要計數就用 milestone，要論述與排序就用 tracker issue。** 兩者都不該跑 diagnose / implement / verify。
+
+## Tracker 怎麼被認出來、誰會跳過它（#357）
+
+規則只有一份，在 `scripts/lib/tracker.py`。以下是封閉列舉，只有這兩個訊號，不得依性質相似類推第三個：
+
+1. issue 帶 `north-star` 或 `epic` label（不分大小寫；`epic-candidate` 這種只是包含那個字的 label 不算）。
+2. 正文在 GitHub 渲染後，code block 之外的第一個 `Phase` 行是 `tracking`。
+
+第二個訊號是為了沒有 `epic` label 的 repo：bundle handler 只在 repo 有那個 label 時才帶（#356），所以 Epic 可能一個 label 都沒有。
+
+開工的 skill 在建任何東西之前都問 `scripts/tracker-check.py check --repo <owner/repo> <N>…`，不是以 0 結束就停下那一張：
+
+| 誰 | 什麼時候問 |
+|---|---|
+| `/idd-all #N`（含 `--in-chain`） | Step 0.4，知道 issue 號之後、建 branch 與寫任何標記之前 |
+| `/idd-all` 的 rest 模式 | 排 queue 時由 `rest-queue.py` 歸為 `tracker` 類，不交出；交出後的每一張仍過 Step 0.4 |
+| `/idd-diagnose` | Step 0.4，在 Clarity gate 與任何寫入之前；直接呼叫也一樣 |
+| `/idd-implement` | Step 0.34，在 actionability gate、tree-lock、建 branch 之前 |
+| `/idd-verify` | 使用者指名 issue 時，在啟動 reviewer 之前；只給 `--pr` 時不問 |
+| `/idd-all-chain` | Phase 0.4 不對 tracker root 問有沒有 Diagnosis；Phase 2 的迴圈改排它還開著的 children |
+
+結束碼是封閉列舉：`0` 都不是 tracker；`3` 至少一張是 tracker；`1` 有一張讀不到（與 tracker 同樣停下）；`2` 用法錯誤。tracker 的那一行會寫出 children 結案了幾張、哪幾張還開著；children 是正文 task list 裡以 issue 號開頭的項目（`- [ ] #12`）。
+
+**收尾**：tracker 只有一個動作，就是結案，而且在 children 都結案之後。全部結案時 `tracker-check.py` 的那一行會寫明可以用 `/idd-close` 結案；它不自動結案。

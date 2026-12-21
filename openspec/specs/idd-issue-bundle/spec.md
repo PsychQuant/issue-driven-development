@@ -49,6 +49,7 @@ The PATCH operation SHALL preserve existing parent body content: it SHALL NOT re
 | `Plain prose body, no checkboxes` | `--parent <P> #103` | `Plain prose body, no checkboxes\n\n## Children\n- [ ] #103\n` |
 | `## Repro\n- [ ] open app\n- [ ] click X` | `--parent <P> #103` | `## Repro\n- [ ] open app\n- [ ] click X\n\n## Children\n- [ ] #103\n` (creates new section, does not contaminate Repro) |
 
+---
 ### Requirement: idd-issue SHALL accept --blocked-by flag with three-layer fallback
 
 The `idd-issue` skill SHALL accept a `--blocked-by <M>[,<M2>...]` flag where each value is a positive integer issue number. After creating the child issue, the skill SHALL apply the dependency annotation through three layers:
@@ -93,6 +94,7 @@ The `idd-issue` skill SHALL accept a `--blocked-by <M>[,<M2>...]` flag where eac
 | Any other failure | Present | Present | UI lacks native warning, but markdown still readable; warning on stderr carries GitHub's error text |
 | Both --blocked-by and --parent absent | N/A | N/A | Child created normally without dependency annotation |
 
+---
 ### Requirement: idd-issue SHALL accept --bundle-mode flag for batch bundle creation
 
 The `idd-issue` skill SHALL accept a `--bundle-mode <ordered|unordered>` flag valid only when the invocation creates two or more child issues in a single call. The flag SHALL trigger the following orchestration:
@@ -134,6 +136,7 @@ The `idd-issue` skill SHALL accept a `--bundle-mode <ordered|unordered>` flag va
 | 3 items | unordered | 1 epic created | 3 children with parent task list | none |
 | 1 item | (any) | refused | refused | refused |
 
+---
 ### Requirement: Bundle mechanism SHALL coexist orthogonally with milestone, group, and sister sweep
 
 Bundle flags SHALL NOT modify the behavior of existing `idd-issue` mechanisms:
@@ -156,3 +159,57 @@ Bundle flags SHALL NOT modify the behavior of existing `idd-issue` mechanisms:
 - **THEN** Step 4.7 sister sweep evaluates the parent epic's body draft + attachments + recent conversation for orphan markers
 - **AND** if hits found, the IC_R011 3-option AskUserQuestion fires per canonical reference
 - **AND** sibling issues filed by sister sweep SHALL NOT be added to the parent epic's task list (they are orthogonal concerns, not bundle children)
+
+---
+### Requirement: The Epic of a bundle is created as a tracker
+
+The parent issue that `idd-issue --bundle-mode` creates SHALL be a tracker in every repository, with or without the `epic` label: its body SHALL be the output of `scripts/tracker-check.py epic-body --count <items> --mode <ordered|unordered>`, sent as a body file. That body SHALL start with the line `**Phase**: tracking`, SHALL say that the issue is not diagnosed, implemented or verified and is closed after every child is closed, SHALL say that a milestone is the tool for counting and a tracker the tool for reasoning and order, and SHALL end with the heading `## Children`. The `epic` label SHALL still be attached only when the repository has it. When the body cannot be produced, no issue SHALL be created. The skill SHALL point at `references/milestone-first-tracking.md` for the choice between a milestone and a tracker.
+
+`epic-body` SHALL exit 2 and print nothing on stdout for fewer than two items or for a mode outside `ordered` and `unordered`.
+
+#### Scenario: a repository without the epic label
+
+- **WHEN** `idd-issue --bundle-mode ordered` creates the parent of three items in a repository that has no `epic` label
+- **THEN** the parent is created without a label, its body starts with `**Phase**: tracking` and ends with `## Children`, and `tracker-check.py check` answers that it is a tracker
+
+#### Scenario: the body holds real lines
+
+- **WHEN** the parent of a bundle is created
+- **THEN** its body holds no literal backslash followed by `n`, and the temporary body file is removed after the create
+
+##### Example: epic-body
+
+| Arguments | Exit | First line | Last line |
+| --------- | ---- | ---------- | --------- |
+| `--count 3 --mode ordered` | 0 | `**Phase**: tracking` | `## Children` |
+| `--count 2 --mode unordered` | 0 | `**Phase**: tracking` | `## Children` |
+| `--count 1 --mode ordered` | 2 | (nothing) | (nothing) |
+| `--count 3 --mode sideways` | 2 | (nothing) | (nothing) |
+
+<!-- @trace
+source: idd-357-epic-is-a-tracker
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
+  - plugins/issue-driven-dev/scripts/issue-last.py
+  - plugins/issue-driven-dev/scripts/tracker-check.py
+  - plugins/issue-driven-dev/references/milestone-first-tracking.md
+  - plugins/issue-driven-dev/references/issue-last.md
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
+  - plugins/issue-driven-dev/references/bundle-flags.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/rest-queue.py
+  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-list/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/tracker.py
+  - plugins/issue-driven-dev/references/north-star-tracker.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/fixtures/body-tracking.md
+  - plugins/issue-driven-dev/scripts/tests/tracker-check/test.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
+  - plugins/issue-driven-dev/scripts/tests/bundle-epic-create/test.sh
+  - plugins/issue-driven-dev/scripts/tests/issue-last/test.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/fixtures/body-tracking.html
+-->

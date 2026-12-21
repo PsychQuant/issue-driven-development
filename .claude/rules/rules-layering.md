@@ -14,6 +14,7 @@
 | attribute-assessment | dev | 自述未達 rule-of-three promote 門檻 |
 | deep-integration-over-hardcode | dev | #209 Clarity row 3 使用者裁決（「是我開發要用的」）|
 | rules-layering（本檔）| dev | 判準受眾是維護者 |
+| self-contained-bash-blocks | dev（蒸餾）| 約束的是寫 SKILL.md 的維護者；canonical 在 plugin 的 `references/self-contained-blocks.md`（#414）|
 | commit-issue-reference | **plugin**（#214 升格）| auto-close trap 咬所有 IDD 使用者；dev 層留蒸餾指回 |
 | issue-write-back | **plugin**（#424）| 約束所有 IDD 使用者討論 issue 的行為，主戰場在 skill 外，SessionStart 一行 |
 | tagging-collaborators / privacy-scrubbing / append-vs-modify / sdd-integration / process-attachments / spectra-bridge / github-math-format | plugin | 約束 skill 執行時的使用者行為 |

@@ -195,46 +195,10 @@ Options (視 type 而定)：
 5. **Verify** — post 前 grep `@\w+` token 全部 cross-check 已驗證 set；未驗證 token = abort
 
 ```bash
-# Step 2 — 抓清單
-OWNER=$(printf '%s\n' "$GITHUB_REPO" | cut -d/ -f1)
-REPO=$(printf '%s\n' "$GITHUB_REPO" | cut -d/ -f2)
-# Same scratch dir as `rules/tagging-collaborators.md`, and created the same
-# fail-closed way. This skill used to keep its own PID-suffixed copy of the
-# collaborators file directly under the temp directory; the rule moved to a
-# mktemp dir and this copy did not, so the protocol's largest consumer had
-# silently diverged from the protocol.
-# (The old literals are described rather than quoted: the #288 scan reads these
-#  files, and writing a banned path into the explanation of why it is banned is
-#  the first thing that check trips on. Third time in this repo.)
-TAG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/idd-tagging-XXXXXX") || {
-  echo "✗ cannot create a scratch dir for tagging — refusing to continue" >&2; exit 1; }
-# EXIT cleans up; each SIGNAL cleans up, restores the default disposition, and
-# re-raises itself. The one-liner `trap '...' EXIT HUP INT TERM` looked tidier
-# and did something else: on HUP/TERM it ran the cleanup AND replaced the
-# default termination semantics, so a caller without `set -e` carried on into
-# the verification loop below with the directory already deleted — grep found
-# nothing, the loop ran zero times, and the mention gate passed silently. Third
-# route into the same silent pass (missing file, missing value, now a swallowed
-# signal); this one dies the way the sender asked.
-idd_tag_cleanup() { rm -rf "$TAG_DIR"; }
-idd_tag_on_signal() { sig="${1}"; idd_tag_cleanup; trap - "$sig"; kill -s "$sig" $$; }
-trap idd_tag_cleanup EXIT
-for sig in HUP INT TERM; do
-  # shellcheck disable=SC2064  — $sig must expand NOW, one handler per signal
-  trap "idd_tag_on_signal $sig" "$sig"
-done
-# `[...]` and `--paginate`, and both matter for the same reason: the consumer
-# below runs `jq -e ".[] | select(.login == ...)"` on this file.
-#
-# Without the brackets `--jq` emits a STREAM of objects, so `.[]` iterates the
-# FIELDS of each one and `select` asks a STRING for `.login` — a type error, rc=5,
-# and EVERY legitimate mention refused. The MENTION_ATTESTED path shipped last
-# round could not work for anyone.
-#
-# Without `--paginate`, collaborator 31 and onward simply are not in the file, and
-# the gate aborts the post naming a real collaborator as unverified.
-gh api repos/$OWNER/$REPO/collaborators --paginate --jq '[.[] | {login, name}]' \
-  | jq -s 'add // []' > "$TAG_DIR/collaborators.json"
+# Step 2 — 抓清單，印出 login 與 name。區塊自己帶值（#414）：換成這次的 repo，保留單引號
+GITHUB_REPO='<OWNER/REPO>'
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" repo="$GITHUB_REPO" || exit 1
+gh api "repos/$GITHUB_REPO/collaborators" --paginate --jq 'map("\(.login)\t\(.name // "")") | .[]'
 ```
 
 **禁止**：從訓練記憶、聊天歷史、git log 推測 @handle。API 失敗 = 取消 tagging（post comment 但不含 mention，並告訴使用者）。
@@ -447,7 +411,7 @@ reply 是**寫給人看的 correspondence**，不是 audit log。draft 依以下
 - Marker 必記 `points-from=user-pasted`，讓 gh-egress 的機械 backstop（net item 4：雙 marker token ＋ attested=light → exit 13 refuse）可 deterministic 兜底。marker 是 belt-and-suspenders，本手續才是主 gate。
 - Layer 1/2（comment URL / issue-body）維持 repo-tier 預設，不受 floor 影響（比例原則）——**前提是 layer-1 的 comment URL 屬於 destination repo**（「內容已在同 repo remote、零新增暴露」的豁免理由才成立）。**跨 repo 的 comment URL 是 external source**：解析時視同 layer 3（marker 記 `points-from=user-pasted`、套用本 floor）——把別的（尤其 private / 第三方）repo 的內容逐字帶進本 repo 是一次新的跨受眾揭露。
 
-**R2 — verify-before-claim gate（per-point，非 issue-level）**：每一點在 draft 宣稱「已解決」之前，先驗證證據存在。**證據是 per-point 的，不是 per-issue**：`git log --grep "#N"` 只是**入口**——找到的 commit / merged PR **必須實際包含處理『該點』的改動**（讀 diff 確認觸及該點所指的 file / function / theorem / behavior），才算該點的證據。**嚴禁**「找到任一提及 `#N` 的 commit 就把所有點都標已解決」——那正是本 gate 要防的 over-claim（本 type 的 raison d'être：每句『已修正』都指到真實 diff）。某點找不到對應該點的具體改動 → 該點寫 open / pending，不得宣稱完成。與 idd-close Step 1.6 semantic gate 同族；prose 紀律，不另立 helper script。
+**R2 — verify-before-claim gate（per-point，非 issue-level）**：每一點在 draft 宣稱「已解決」之前，先驗證證據存在。**證據是 per-point 的，不是 per-issue**：`git log -E --grep`（pattern 來自 `scripts/issue-ref.py`）只是**入口**——找到的 commit / merged PR **必須實際包含處理『該點』的改動**（讀 diff 確認觸及該點所指的 file / function / theorem / behavior），才算該點的證據。**嚴禁**「找到任一提及 `#N` 的 commit 就把所有點都標已解決」——那正是本 gate 要防的 over-claim（本 type 的 raison d'être：每句『已修正』都指到真實 diff）。某點找不到對應該點的具體改動 → 該點寫 open / pending，不得宣稱完成。與 idd-close Step 1.6 semantic gate 同族；prose 紀律，不另立 helper script。
 
 **R3 — referent 錨定**：verbatim 引文組裝 + R2 通過 + SHA / file / theorem 引用固定。錨定完成後才進 calibration。
 
@@ -538,9 +502,41 @@ echo "→ calibrate header: status=${PW_STATUS:-unread} disclosures=${PW_DISCLOS
 
 ### Step 3.5: Verify mentions (v2.32.0+)
 
-Post 前最後一道防線：
+Post 前最後一道防線，與送出寫在 Step 4 的**同一個區塊**（#414）：每次 Bash 呼叫都是新的 shell，分開的區塊讀不到前一個建的暫存目錄。
+
+先用 Write 把留言定稿寫進 `mktemp -d` 建的目錄裡的一個檔案。區塊開頭四個值由你填入，保留單引號，值裡的單引號寫成 `'\''`：`<N>` issue 號、`<OWNER/REPO>`、`<SCRUB>`（`enforce`、`warn` 或 `light`）、`<FILE>` 那個檔案的絕對路徑。沒填或填錯，區塊在送出前停下。
+
+### Step 4: Post comment
 
 ```bash
+NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'; SCRUB_LEVEL='<SCRUB>'; BODY_FILE='<FILE>'
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" scrub="$SCRUB_LEVEL" file="$BODY_FILE" || exit 1
+OWNER=${GITHUB_REPO%%/*}; REPO=${GITHUB_REPO#*/}
+# Same scratch dir as `rules/tagging-collaborators.md`, and created the same
+# fail-closed way. This skill used to keep its own PID-suffixed copy of the
+# collaborators file directly under the temp directory; the rule moved to a
+# mktemp dir and this copy did not, so the protocol's largest consumer had
+# silently diverged from the protocol.
+# (The old literals are described rather than quoted: the #288 scan reads these
+#  files, and writing a banned path into the explanation of why it is banned is
+#  the first thing that check trips on. Third time in this repo.)
+TAG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/idd-tagging-XXXXXX") || {
+  echo "✗ cannot create a scratch dir for tagging — refusing to continue" >&2; exit 1; }
+# EXIT cleans up; each SIGNAL cleans up, restores the default disposition, and
+# re-raises itself. The one-liner `trap '...' EXIT HUP INT TERM` looked tidier
+# and did something else: on HUP/TERM it ran the cleanup AND replaced the
+# default termination semantics, so a caller without `set -e` carried on into
+# the verification loop below with the directory already deleted — grep found
+# nothing, the loop ran zero times, and the mention gate passed silently. Third
+# route into the same silent pass (missing file, missing value, now a swallowed
+# signal); this one dies the way the sender asked.
+idd_tag_cleanup() { rm -rf "$TAG_DIR"; }
+idd_tag_on_signal() { sig="${1}"; idd_tag_cleanup; trap - "$sig"; kill -s "$sig" $$; }
+trap idd_tag_cleanup EXIT
+for sig in HUP INT TERM; do
+  # shellcheck disable=SC2064  — $sig must expand NOW, one handler per signal
+  trap "idd_tag_on_signal $sig" "$sig"
+done
 # 這個 gate 讀的檔案必須先**存在**且**是真的 body**。
 #
 # 它原本讀一個 PID 後綴的暫存檔（檔名不在此逐字重寫 —— #288 的掃描會讀這個檔案，
@@ -551,13 +547,26 @@ Post 前最後一道防線：
 # 「Post 前最後一道防線」的 gate
 # **永遠靜默通過**。與 `rules/tagging-collaborators.md` 同一輪修掉的是同一個缺陷，
 # 只是這一份沒有人往外看一格。
-: "${COMMENT_BODY:?draft body not set — refusing to certify 'no mentions' about text that was never staged}"
-printf '%s' "$COMMENT_BODY" > "$TAG_DIR/comment-body.md"
+# 原檔照位元組複製，複製失敗或不完整就停（PR #854）：寫一半的檔不驗證、不送出；`$(cat …)` 會吃掉結尾換行。
+cp "$BODY_FILE" "$TAG_DIR/comment-body.md" && cmp -s "$BODY_FILE" "$TAG_DIR/comment-body.md" || {
+  echo "✗ the comment file could not be copied whole into the scratch directory — refusing" >&2; exit 1; }
 [ -s "$TAG_DIR/comment-body.md" ] || {
   echo "✗ staged comment body is empty — refusing" >&2; exit 1; }
 
 # 抓 body 中所有 @xxx token
 MENTIONS=$(grep -oE '@[A-Za-z0-9-]+' "$TAG_DIR/comment-body.md" | sort -u)
+
+# 有 mention 才抓清單：沒有要驗證的就不呼叫 API（沒有 push 權限的 repo 讀不到這個端點）。
+if [ -n "$MENTIONS" ]; then
+  # `[...]` and `--paginate` both matter: the loop below runs `.[] | select(.login == …)` on this file.
+  # Without the brackets `--jq` emits a stream of objects and every mention is refused (jq rc=5);
+  # without `--paginate`, collaborator 31 onward is refused as unverified.
+  # Every page or none (PR #854): a read that fails after some pages leaves a list that looks valid and is not whole.
+  gh api repos/$OWNER/$REPO/collaborators --paginate --jq '[.[] | {login, name}]' > "$TAG_DIR/collaborator-pages.json" || {
+    echo "✗ the collaborator list could not be read in full — a mention cannot be verified; refusing to post" >&2; exit 1; }
+  jq -s 'add // []' "$TAG_DIR/collaborator-pages.json" > "$TAG_DIR/collaborators.json" || {
+    echo "✗ the collaborator list could not be read — refusing to post" >&2; exit 1; }
+fi
 
 for handle in $(printf '%s' "$MENTIONS"); do
   login=${handle#@}
@@ -569,18 +578,12 @@ for handle in $(printf '%s' "$MENTIONS"); do
 done
 
 # 通過的 login 就是 attestation。`MENTION_ATTESTED` 在本 skill 從未被賦值，而
-# Step 4 的 `${MENTION_ATTESTED:+--mention-attested=...}` 因此永遠省略該 flag ——
+# 下面的 `${MENTION_ATTESTED:+--mention-attested=...}` 因此永遠省略該 flag ——
 # 於是 gh-egress 的 mention net（#117）會把**任何**合法 @mention 一律 refuse
 # (exit 11)。documented flow 兩端同時斷：這裡的 gate 開不了火，那裡的網無條件擋。
 # idd-issue/SKILL.md:545 早就寫明了這個賦值慣例；本 skill 只是沒有照做。
 MENTION_ATTESTED=$(printf '%s' "$MENTIONS" | sed 's/^@//' | paste -sd, -)
-```
 
-通過驗證才進 Step 4。
-
-### Step 4: Post comment
-
-```bash
 # 用 --body-file 避免 backtick / 多行 escape 問題
 # 同一份已經過 gate 檢查的檔案，不另外再寫一次 —— 兩個檔名是這個 gate
 # 之所以能被繞過的原因。
@@ -591,9 +594,9 @@ COMMENT_FILE="$TAG_DIR/comment-body.md"
 # （#272）reply 且 points-from=user-pasted 時，SCRUB_LEVEL 先取 floor：
 #   [ "$SCRUB_LEVEL" = light ] && SCRUB_LEVEL=warn   # max(repo tier, warn)；enforce 維持 enforce
 # —— SKILL 端是主 gate（wrapper net item 4 只是 light 的機械兜底）。
-bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $NUMBER --repo $GITHUB_REPO --body-file "$COMMENT_FILE" \
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment "$NUMBER" --repo "$GITHUB_REPO" --body-file "$COMMENT_FILE" \
   --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}
-# 清理由 TAG_DIR 的 trap 負責（見 Step 2）。
+# 清理由上面的 trap 負責：這次呼叫結束時刪掉 TAG_DIR。
 ```
 
 ### Step 5: Report

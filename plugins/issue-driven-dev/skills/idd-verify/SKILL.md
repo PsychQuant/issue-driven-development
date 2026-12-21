@@ -689,6 +689,7 @@ EW_DIGEST=$(printf '%s' "${EXTERNAL_WRITES:-}" \
   | cut -c1-600)
 DA_FOCUS_SUFFIX=" Also: the implementation wrote OUTSIDE this diff, at these surfaces — ${EW_DIGEST:-(none recorded; treat the blast radius as UNKNOWN, not empty)}. The full text is in the reviewers context; check whether what was written there matches what the diff does."
 [ -n "$SPEC_BLOCK" ] && DA_FOCUS_SUFFIX="$DA_FOCUS_SUFFIX Spec checks (#480): ${SPEC_DA}."
+PROBE_NOTE=" Probe dir: $VERIFY_DIR/probe — any test data or probe you make goes ONLY below it, never in ~/.cache or the repo."   # #590: a focus is an instruction; contextBlock is data to pai
 
 # ── Codex 那一席（#349、#632）：輸入是一份自含的 codex-prompt.md；呼叫經過 $CODEX_SEAT，由它記下 codex-call 怎麼結束 ──
 # 派出任何 reviewer 之前先探測一次（#629）：這一輪有 Codex 席位時（engine team 與雲端不跑），用一次極短的請求、最多 30 秒。
@@ -710,11 +711,11 @@ PAI_ENGINE="${PAI_DIR}/workflows/ensemble-workflow.js"
     findings = Workflow(scriptPath="$PAI_ENGINE_COPY",
                         args={profile: 'custom',
                               customLenses: [
-                                {key: 'requirements', focus: "whether the diff covers every requirement of the ref'd issue(s); flag uncovered or mis-covered requirements." + $RULES_REQUIREMENTS},
-                                {key: 'logic',        focus: 'logic correctness, edge cases, null/empty handling, off-by-one, and error paths.' + $RULES_LOGIC},
-                                {key: 'security',     focus: 'injection, authz/authn, hardcoded secrets, unsafe input handling, path traversal.' + $RULES_SECURITY},
-                                {key: 'regression',   focus: 'scope creep, side effects on existing behavior, and unrelated changes.' + $RULES_REGRESSION}],
-                              daFocus: "adversarially refute the other reviewers' judgments: hunt for defects where they passed, false positives in their findings, and requirements-coverage claims the diff does not actually satisfy." + $DA_FOCUS_SUFFIX + $RULES_DA,   # $RULES_<席位>：一個空行加上 rules_<席位>.md 的全文（#798）
+                                {key: 'requirements', focus: "whether the diff covers every requirement of the ref'd issue(s); flag uncovered or mis-covered requirements." + $RULES_REQUIREMENTS + $PROBE_NOTE},
+                                {key: 'logic',        focus: 'logic correctness, edge cases, null/empty handling, off-by-one, and error paths.' + $RULES_LOGIC + $PROBE_NOTE},
+                                {key: 'security',     focus: 'injection, authz/authn, hardcoded secrets, unsafe input handling, path traversal.' + $RULES_SECURITY + $PROBE_NOTE},
+                                {key: 'regression',   focus: 'scope creep, side effects on existing behavior, and unrelated changes.' + $RULES_REGRESSION + $PROBE_NOTE}],
+                              daFocus: "adversarially refute the other reviewers' judgments: hunt for defects where they passed, false positives in their findings, and requirements-coverage claims the diff does not actually satisfy." + $DA_FOCUS_SUFFIX + $RULES_DA + $PROBE_NOTE,   # $RULES_<席位>：一個空行加上 rules_<席位>.md 的全文（#798）
                               contextBlock: $CONTEXT_BLOCK,
                               diffFile: $DIFF_FILE,
                               codexEnabled: $CODEX_ENABLED, codexCallPath: $CODEX_SEAT,   # JSON boolean，不是字串：pai 用 !! 判斷，字串 "false" 會把 Codex 打開（#416）
@@ -829,9 +830,11 @@ TaskCreate(name="triage_followup_issues", description="Step 5b (#753): 對每一
 4. --since <ref>     → 本地 mode（<ref>..HEAD）
 5. 都沒帶            → profile 輸入源預設是 file（prose / academic / 自訂 input:"file"）
                        → abort 要求 --file / --dir（不 fallback git）；否則 auto-detect:
-   a. N=$(git log --grep "#$NUMBER" origin/$DEFAULT_BRANCH..HEAD --oneline | wc -l)
-      N>0  → 本地 mode HEAD~N..HEAD
-      N=0  → b
+   a. RANGE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" --range --base "origin/$DEFAULT_BRANCH" "$NUMBER"); RC=$?   # 有邊界的比對（#348）
+      RC=0、RANGE 有值 → 本地 mode $RANGE（恰好是引用 #N 的那幾個 commit）
+      RC=0、RANGE 空   → b
+      RC=3            → 引用 #N 的 commit 不是最後連續的那幾個：停下，請使用者用 --commits／--since／--branch 指定（用筆數會審到別的 commit）
+      其他            → 停下（不是 issue 號，或 git 讀不到）
    b. CUR=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/repo-current.py" --repo "$GITHUB_REPO") && [ -n "$CUR" ] && GITHUB_REPO="$CUR"   # 改名後用舊名稱搜尋會安靜地回零筆（#803）
       PRS=$(gh pr list --repo "$GITHUB_REPO" --search "#$NUMBER in:body" --state open --json number,body,createdAt,headRefName,author)
 
@@ -858,6 +861,13 @@ TaskCreate(name="triage_followup_issues", description="Step 5b (#753): 對每一
 # 「至少有值」是這裡的重點，不是「值最完整」：一個 degrade 成單張 issue 的
 # cluster 掃描是縮減，一個空 list 的迴圈是靜默地什麼都沒做。
 REFD_ISSUES="$NUMBER"
+```
+
+**Tracker（#357）**：使用者指名的 issue 是 tracker（`--bundle-mode` 的 Epic、north-star roadmap）時不驗證，在這裡停下，把下面這一段印的那一行告訴使用者。判定只在 `scripts/tracker-check.py`。只給 `--pr` 而沒有指名 issue 時不跑這一段。
+
+```bash
+# exit 0 = not a tracker. 3 = a tracker. 1 = could not be read. Both stop. $(…): zsh does not split an unquoted variable.
+[ -z "${NUMBER:-}" ] || python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker-check.py" check --repo "$GITHUB_REPO" $(printf '%s' "$NUMBER") || { echo "Verify stopped: tracker-check exited $? — no reviewer was started"; exit 1; }
 ```
 
 PR mode 額外做：
@@ -899,7 +909,7 @@ fi
 
 # user 給的 issue 必須在 discovered set 裡
 for ISSUE in $(printf '%s' "$USER_ISSUES"); do
-  printf '%s\n' "$DISCOVERED" | grep -q "#$ISSUE" || {
+  printf '%s\n' "$DISCOVERED" | grep -qx "#$ISSUE" || {   # 整行比對（#348）：#10 不算 #107
     echo "ABORT: PR #$PR does not ref #$ISSUE — correspondence broken."
     exit 1
   }
@@ -1120,7 +1130,7 @@ Exit code:
 
 **審查規則（#798）**：每個 prompt 裡的 `${rules_<role>.md 的全文}` 換成 `$VERIFY_DIR/rules_<role>.md` 的內容（空的就不放），寫進 prompt 本身，不只給路徑：它是 IDD 的規則，其他檔案是資料。有 `$VERIFY_DIR/settled.md` 時規則會說怎麼用它（#596）。Codex 的那一份由 `codex-prompt` 放進去。
 
-**Prompt template 強制要素**（每個 reviewer 都必含，違反 = process gap）：用最後一則訊息的文字回傳完整報告、不寫檔；結尾每項 finding 一行 `FINDING <嚴重度>: <標題>`，沒有就一行 `NO FINDINGS`。貼報告前的檢查靠這些行核對嚴重度（Step 4，#537）。
+**Prompt template 強制要素**（每個 reviewer 都必含，違反 = process gap）：`Probe dir:` 那一行（#590，見 [`references/verify-round.md`](../../references/verify-round.md)）；用最後一則訊息的文字回傳完整報告、不寫檔；結尾每項 finding 一行 `FINDING <嚴重度>: <標題>`，沒有就一行 `NO FINDINGS`。貼報告前的檢查靠這些行核對嚴重度（Step 4，#537）。
 
 **收報告（coordinator）**：reviewer 的完成通知到了就存檔，內容原樣，不摘要、不重打。把回傳的文字用 Write 存進 `$VERIFY_DIR/returned.txt` 再 `--file`；有那個 agent 的輸出檔時用 `--transcript <輸出檔>` 直接取最後一則文字（印錯誤就改用前一種）：
 
@@ -1156,6 +1166,8 @@ ${rules_requirements.md 的全文}
 對每個要求標記：FULLY / PARTIALLY / NOT addressed。
 用 Read/Grep 工具實際去看相關檔案確認。
 
+Probe dir: $VERIFY_DIR/probe — any test data or probe you make goes ONLY below it, never in ~/.cache or the repo.
+
 OUTPUT (mandatory): Return the complete review as the text of your final message. Do not write a report file.
 End it with one line per finding, exactly: FINDING <CRITICAL|HIGH|MEDIUM|LOW|INFO>: <one-line title>
 When there is none, end with the single line: NO FINDINGS`
@@ -1184,6 +1196,8 @@ ${rules_logic.md 的全文}
 - 型別安全（numeric vs character、NA handling）
 - 控制流程（if/else 覆蓋、switch fall-through）
 用 Read 工具查看完整函數上下文。
+
+Probe dir: $VERIFY_DIR/probe — any test data or probe you make goes ONLY below it, never in ~/.cache or the repo.
 
 OUTPUT (mandatory): Return the complete review as the text of your final message. Do not write a report file.
 End it with one line per finding, exactly: FINDING <CRITICAL|HIGH|MEDIUM|LOW|INFO>: <one-line title>
@@ -1214,6 +1228,8 @@ ${rules_security.md 的全文}
 - 權限檢查
 - 輸入驗證
 
+Probe dir: $VERIFY_DIR/probe — any test data or probe you make goes ONLY below it, never in ~/.cache or the repo.
+
 OUTPUT (mandatory): Return the complete review as the text of your final message. Do not write a report file.
 End it with one line per finding, exactly: FINDING <CRITICAL|HIGH|MEDIUM|LOW|INFO>: <one-line title>
 When there is none, end with the single line: NO FINDINGS`
@@ -1242,6 +1258,8 @@ ${rules_regression.md 的全文}
 2. 改動有沒有破壞既有功能？
 3. 有沒有引入新的 dependency 但沒處理？
 用 Grep 搜尋被改動的函數在哪裡被呼叫。
+
+Probe dir: $VERIFY_DIR/probe — any test data or probe you make goes ONLY below it, never in ~/.cache or the repo.
 
 OUTPUT (mandatory): Return the complete review as the text of your final message. Do not write a report file.
 End it with one line per finding, exactly: FINDING <CRITICAL|HIGH|MEDIUM|LOW|INFO>: <one-line title>
@@ -1273,6 +1291,8 @@ ${rules_devils-advocate.md 的全文}
 - 如果找不到反駁的理由，才承認確實通過
 
 這是對抗性驗證 — 你的存在是為了防止群體盲點。
+
+Probe dir: $VERIFY_DIR/probe — any test data or probe you make goes ONLY below it, never in ~/.cache or the repo.
 
 OUTPUT (mandatory): Return the complete review as the text of your final message. Do not write a report file.
 End it with one line per finding, exactly: FINDING <CRITICAL|HIGH|MEDIUM|LOW|INFO>: <one-line title>
@@ -1757,7 +1777,10 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/followup-ledger.py" pending --repo '<owne
 
 If `idd-route` is installed, record this verify outcome to the routing-stats jsonl. Powers data-driven recommendation in future `idd-diagnose` calls. **Skip silently if binary missing.**
 
+同一個 Bash call 裡先設兩個值（`$VERIFY_DIR`、`$NUMBER`、`$GITHUB_REPO` 也要在這個 call 裡有值），其餘的值由 `scripts/routing-record.py` 讀（每個值的來源與筆數的算法寫在它的檔頭，#434）：`ROUTE_AGENT` 是實作這一輪所審改動的 agent（Claude 寫 model id，例如 `claude-opus-5-5`；Codex 寫 `codex-<effort>`；不知道是誰就不設）；`ROUTE_SIGNALS` 是依 [`signal-vocabulary.md`](../../../idd-route/references/signal-vocabulary.md) 選的詞，逗號分隔，沒有就留空。任何一個值讀不到就不寫這一筆，印一行 `routing outcome not recorded: <原因>`，verify 照常往下。
+
 ```bash
+# >>> routing-record
 REPO_PATH=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 if ! command -v idd-route &>/dev/null; then
   :
@@ -1766,41 +1789,10 @@ elif python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" in-clone --cwd "$REPO_
   # discarded later, so a line written here either dirties the reviewed tree or is lost.
   echo "routing outcome not recorded: this run is in a standalone clone (idd-clone.py, #488)"
 else
-  STATS="$REPO_PATH/.claude/.idd/routing-stats.jsonl"
-
-  # Detect which agent implemented this round.
-  # Heuristic: PR head commit author / branch prefix.
-  #   codex/* branch or codex-* commit author → codex-xhigh
-  #   other → claude-opus-4.7 (default; user can override --agent)
-  AGENT=$(detect_agent_from_commits)
-
-  # Scope from PR diff or commit range
-  SCOPE_FILES=$(printf '%s\n' "$VERIFIED_DIFF" | grep -c '^diff --git')
-  SCOPE_LOC=$(printf '%s\n' "$VERIFIED_DIFF" | grep -cE '^[+-][^+-]')
-
-  # Round trips: count implement→verify cycles seen for this issue
-  ROUND_TRIPS=$(count_round_trips "$NUMBER")
-
-  # Findings from merged report
-  BLOCKING=<count>; MEDIUM=<count>; LOW=<count>; FOLLOWUPS=<count>
-
-  COMPLEXITY=$(parse_complexity_from_diagnosis)  # Simple/Plan/Spectra
-  SIGNALS=$(detect_signals)  # comma-separated controlled vocabulary
-
-  idd-route record \
-    --stats-file "$STATS" \
-    --issue "$NUMBER" --issue-repo "$GITHUB_REPO" \
-    --agent "$AGENT" \
-    --complexity "$COMPLEXITY" \
-    --scope-files "$SCOPE_FILES" --scope-loc "$SCOPE_LOC" \
-    --signals "$SIGNALS" \
-    --round-trips "$ROUND_TRIPS" \
-    --verify-blocking "$BLOCKING" --verify-medium "$MEDIUM" --verify-low "$LOW" \
-    --followups "$FOLLOWUPS" \
-    --outcome in_review \
-    --recorded-by "idd-verify-2.38.0" \
-    2>/dev/null || echo "idd-route record failed (non-fatal)" >&2
+  python3 "${CLAUDE_PLUGIN_ROOT}/scripts/routing-record.py" --dir="$VERIFY_DIR" --issue="$NUMBER" --repo="$GITHUB_REPO" \
+    --stats-file="$REPO_PATH/.claude/.idd/routing-stats.jsonl" --agent="${ROUTE_AGENT:-}" --signals="${ROUTE_SIGNALS:-}" || true
 fi
+# <<< routing-record
 ```
 
 在獨立 clone 裡（上面印了 `routing outcome not recorded: this run is in a standalone clone` 那一行）時，verify 報告也寫同一句、一行。
@@ -1877,7 +1869,7 @@ helper 行為見 `scripts/check-ralph-loop.sh`:exit 0 if installed, exit 1 with 
 
 Verify comment 完成後，自動執行 `idd-update` 更新 issue body 的 Current Status。
 
-**Dashboard update（#133）**：phase → `verified` / `needs-fix` 的同一時點，依 [`references/dashboard-comment.md`](../../references/dashboard-comment.md) 更新 dashboard comment（`<!-- idd:dashboard -->` marker 定位；無則首發經 gh-egress）。內容：現況 = verify verdict 一句話；你該做什麼 = merge（verified）/ 等修（needs-fix）。只綁 phase 轉換（anti-fatigue 鐵律見契約檔）。
+**Dashboard update（#133）**：phase → `verified` / `needs-fix` 的同一時點，依 [`references/dashboard-comment.md`](../../references/dashboard-comment.md) 更新 dashboard comment（`<!-- idd:dashboard -->` marker 定位；無則首發經 gh-egress；對 repo 沒有寫入權時不貼，見契約檔〈更新機制〉第 0 步，#364）。內容：現況 = verify verdict 一句話；你該做什麼 = merge（verified）/ 等修（needs-fix）。只綁 phase 轉換（anti-fatigue 鐵律見契約檔）。
 
 ## Next Step
 

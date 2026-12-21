@@ -213,7 +213,9 @@ cat > "$RUN/plugin/scripts/gh-egress.sh" <<'STUB'
 printf '%s\n' "$*" >> "$RUN/egress.log"; while [ $# -gt 0 ]; do [ "$1" = --body ] && printf '%s' "$2" > "$RUN/sent"; [ "$1" = --body-file ] && cat "$2" > "$RUN/sent"; shift; done
 exit "${EGRESS_RC:-0}"
 STUB
-printf '#!/usr/bin/env bash\n[ "${GH_RC:-0}" = 0 ] || { echo "{\"message\":\"Server Error\"}"; echo "HTTP 502 (stub)" >&2; exit 1; }\ncat "$RUN/body"\n' > "$RUN/gh.stub"
+# #363: Step 4.6 asks whether the user may write to the repository (scripts/target-place.py access); here they may
+ln -s "$PLUGIN_ROOT/scripts/target-place.py" "$RUN/plugin/scripts/target-place.py"; ln -s "$PLUGIN_ROOT/scripts/lib" "$RUN/plugin/scripts/lib"
+printf '#!/usr/bin/env bash\n[ "$1 $2" = "api repos/o/r" ] && { echo "{\\"permissions\\":{\\"push\\":true}}"; exit 0; }\n[ "${GH_RC:-0}" = 0 ] || { echo "{\"message\":\"Server Error\"}"; echo "HTTP 502 (stub)" >&2; exit 1; }\ncat "$RUN/body"\n' > "$RUN/gh.stub"
 install -m 755 "$RUN/gh.stub" "$RUN/bin/gh" || exit 1
 export RUN
 block() { # block file, then VAR=value …: run it as one Bash call

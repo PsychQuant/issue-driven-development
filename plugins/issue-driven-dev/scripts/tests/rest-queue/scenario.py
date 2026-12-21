@@ -12,6 +12,11 @@ ISSUE is `number[:key=value[,key=value…]]`. Keys:
   comments=N                                                (total comment count the query reports)
   commenter=LOGIN                                           (one more comment, by that account)
   bot=NAME                                                  (one more comment, by a bot account)
+  unlabeled=LABEL/WHO[+LABEL/WHO…]                          (the label was taken off by WHO, oldest first; #571)
+  reopened=WHO[+WHO…]                                       (the issue was reopened by WHO, oldest first)
+  events=N                                                  (how many such events GitHub says there are: filteredCount)
+WHO is a login, `bot:NAME` for a bot account, or `none` for an event GitHub returns no account for. The events of
+unlabeled= come before those of reopened=; each is one minute after the one before it.
 A diagnosis is the newest comment unless comments=N is given: then the query returns only the last 100
 comments, none of them a Diagnosis, and comments-<n>.json holds all N with the Diagnosis as the 5th.
 """
@@ -38,6 +43,27 @@ def fixture(name, ext):
 
 def user(login):
     return {"login": login, "__typename": "User"}
+
+
+def actor(who):
+    if who == "none":
+        return None
+    if who.startswith("bot:"):
+        return {"login": who[4:], "__typename": "Bot"}
+    return user(who)
+
+
+def timeline(opts):
+    """What the query's timelineItems holds for the issue: the label removals and the reopenings (#571)."""
+    events = []
+    for item in [x for x in opts.get("unlabeled", "").split("+") if x]:
+        label, _, who = item.partition("/")
+        events.append({"__typename": "UnlabeledEvent", "actor": actor(who), "label": {"name": label}})
+    for who in [x for x in opts.get("reopened", "").split("+") if x]:
+        events.append({"__typename": "ReopenedEvent", "actor": actor(who)})
+    for i, e in enumerate(events):
+        e["createdAt"] = "2026-11-02T00:%02d:00Z" % i
+    return {"totalCount": len(events), "filteredCount": int(opts.get("events", len(events))), "nodes": events}
 
 
 def node(spec, out_dir):
@@ -81,6 +107,7 @@ def node(spec, out_dir):
         "labels": {"totalCount": len(labels), "nodes": [{"name": l} for l in labels]},
         "body": body, "bodyHTML": html,
         "comments": {"totalCount": total, "nodes": comments},
+        "timelineItems": timeline(opts),
     }
 
 

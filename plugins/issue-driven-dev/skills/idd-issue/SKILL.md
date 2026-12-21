@@ -95,6 +95,16 @@ Fork 有兩種相反的使用情境：
 
 ## Execution
 
+### `last`：把剛才談的同一個主題整理成一張討論 issue（#775）
+
+引數裡有單獨的 `last` 這個字時，先讓 script 讀引數（`<ARGS>` 是收到的引數，一個引數一個字）：
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/issue-last.py" args -- <ARGS>
+```
+
+`mode` 是 `other`：照下面的一般流程，行為不變。`refuse`：把 `reason` 告訴使用者，停下。`last`：改照 [`references/issue-last.md`](../../references/issue-last.md)（取材、段落、查重、檢查都在那裡與 `scripts/issue-last.py`）；它沿用 Step 0.5、0.6、2.6 與 3.A，不進 multi-finding、Step 3.B、4.5、4.7。
+
 ### Step 0: Bootstrap Stage Task List（強制)
 
 **在動任何事之前**先用 `TaskCreate` 為這個 stage 建 todo list,確保每個 sub-step 都被追蹤:
@@ -139,6 +149,7 @@ TaskCreate(name="report_and_stop", description="回報 issue number/URL(group �
 - `attachments_release` 用 `attachments`(default)或從 walked-up config 繼承
 - **不**寫入任何 config 檔案
 - **不**進入 fork detection / candidates 選單
+- 使用者在指令裡用文字點名 target（「開到 `owner/repo`」）視同 `--target owner/repo`（#363）
 
 #### Step 0.5.B — Cascading config(walk up from cwd)
 
@@ -197,6 +208,11 @@ AskUserQuestion 列出每個 candidate 和 group 的 label,讓使用者選
 #### Step 0.5.E — Fork-aware detection(沒任何 config 時)
 
 ```bash
+# #363: outside a git work tree there is no origin to detect from.
+if [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" != true ]; then
+  echo "ℹ 目前的目錄不在 git work tree 裡，沒有 origin 可以判斷：請指定 target（照 Step 0.5.A，視同 --target）。此次 target 不會被記住。"
+  exit 0
+fi
 # 1. 拿到 origin 的 owner/repo
 ORIGIN=$(git remote get-url origin 2>/dev/null | sed -E 's#(\.git)?$##; s#.*[:/]([^/]+/[^/]+)$#\1#')
 
@@ -249,6 +265,13 @@ fi
 **E1. `IS_FORK=false` 且 `IS_THIRD_PARTY=false`**（你自己的 repo / 你能寫的 org repo） → 直接用 origin,**寫 config（同既有）**,不需要詢問。與既有行為相同。
 
 #### F. 寫回 config(僅在 Step 0.5.E 觸發時)
+
+**先問能不能寫（#363）**：下面印 `remember: write` 才執行本節；印 `skip` 時不寫 config、不動 `.git/info/exclude`，並轉告 `ℹ` 那一行。E-TP 選「自己的 tracking repo」時設 `ETP_TRACKING=1`（#192）。規則見 [`references/third-party-target.md`](../../references/third-party-target.md)。
+
+```bash
+REMEMBER=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" remember --repo "$GITHUB_REPO" ${ETP_TRACKING:+--tracking}) || REMEMBER=skip
+echo "remember: ${REMEMBER:-skip}"
+```
 
 無論 E1/E2/E-TP 選了什麼，都把結果寫入**新路徑** `$PWD/.claude/.idd/local.json`（#195：對齊 config-protocol 「new installs MUST write `.claude/.idd/local.json`」；不再寫 legacy `issue-driven-dev.local.json`。既有 legacy config 仍由 walk-up 的 legacy fallback 解析，向後相容）。`mkdir -p .claude/.idd` 後寫：
 
@@ -985,10 +1008,14 @@ elif [ "$EPIC_RC" != 1 ]; then
 else
   echo "⚠ Label 'epic' 不存在於 $GITHUB_REPO — epic issue 不帶 label 建立(不 blind add;要 label 走 Step 3.5 auto-create)" >&2
 fi
+# 正文由 script 產生（#357）：第一行是 `**Phase**: tracking`，repo 沒有 `epic` label 時 Epic 仍認得出是 tracker；最後一行是 `## Children`。
+EPIC_BODY_FILE=$(mktemp) && python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker-check.py" epic-body --count "${#ITEMS[@]}" --mode "$BUNDLE_MODE" > "$EPIC_BODY_FILE" \
+  || { echo "✗ abort: 產不出 Epic 的正文(--bundle-mode '${BUNDLE_MODE}'、${#ITEMS[@]} 個 item)— 沒有建任何 issue" >&2; rm -f -- "${EPIC_BODY_FILE:-}"; exit 1; }
 EPIC_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create --repo "$GITHUB_REPO" \
   --title "$EPIC_TITLE" \
-  --body "Epic for ${#ITEMS[@]}-item bundle (${BUNDLE_MODE})\n\n## Children\n" \
+  --body-file "$EPIC_BODY_FILE" \
   ${EPIC_LABEL_ARGS[@]+"${EPIC_LABEL_ARGS[@]}"} --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"})
+rm -f -- "$EPIC_BODY_FILE"
 # 編號取自 create 印出的 issue URL。`… | basename` 拿不到:basename 不讀 stdin,EPIC_NUM 會是空字串,
 # 之後每個 child 的 --parent 都落空(#356)。
 EPIC_NUM=$(basename "$EPIC_URL")
@@ -1015,6 +1042,8 @@ done
 ```
 
 `unordered` 模式跳過 `--blocked-by` 套用,純 task list。`ordered` 模式形成嚴格鏈式(child[i] only blocked by child[i-1])。
+
+**Epic 是 tracker（#357）**：它不被 diagnose、implement、verify，`/idd-all`（含 rest 模式）會跳過它，children 都結案後才結案；判定在 `scripts/tracker-check.py`（`epic` 或 `north-star` label，或正文的 `Phase: tracking`）。只要計數就用 milestone，要論述與排序才用 tracker：見 [`references/milestone-first-tracking.md`](../../references/milestone-first-tracking.md)。
 
 ##### Partial Failure(bundle 中途某 child 失敗)
 
@@ -1234,7 +1263,7 @@ fi
 
 #### (c) Milestone suggestion（只在偵測到 time-bound signal）
 
-僅當 body 含 **time-bound** deadline reference（「next meeting」「下次 advisor meeting」「下週」「month-end」等）才問；否則整段 skip（討論 issue 多數不綁時間）。命中時 reuse 既有 **Step 4.5 auto-milestone machinery**（`gh api repos/$GITHUB_REPO/milestones` 建 / 列、`gh-egress.sh edit "$NUMBER" --repo "$GITHUB_REPO" --milestone …` 指派），不重造：
+僅當 body 含 **time-bound** deadline reference（「next meeting」「下次 advisor meeting」「下週」「month-end」等）才問；否則整段 skip（討論 issue 多數不綁時間）。沒有寫入權時也整段 skip（`target-place.py access` 不是 `write`，#363）。命中時 reuse 既有 **Step 4.5 auto-milestone machinery**（`gh api repos/$GITHUB_REPO/milestones` 建 / 列、`gh-egress.sh edit "$NUMBER" --repo "$GITHUB_REPO" --milestone …` 指派），不重造：
 
 ```
 AskUserQuestion:
@@ -1391,6 +1420,9 @@ exit 0 是上面三種之一；exit 1 是上傳失敗，或「未上傳」清單
 當來源是一整個文件（.docx 等），所有 issues 建完後自動建立 milestone 並指派：
 
 ```bash
+# #363: a milestone is made only in a repository the user can write to.
+MS_ACCESS=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" access --repo "$GITHUB_REPO") || MS_ACCESS=third-party
+[ "$MS_ACCESS" = write ] || { echo "→ Step 4.5 skipped: 對 $GITHUB_REPO 沒有寫入權，不建 milestone"; exit 0; }
 # 從檔案名稱或文件標題推導 milestone 名稱
 # 例：「網站調整內容.docx」→ milestone 名稱問使用者，預設用文件標題
 
@@ -1438,7 +1470,7 @@ if [ -n "$MULTI_FINDING_MODE" ]; then
   echo "→ Step 4.6 skipped: --multi-finding mode (per #135 v4 design D3)"
 else
   # Delegate to idd-clarify; capture exit code
-  Skill(skill="issue-driven-dev:idd-clarify", args="#$NEW_ISSUE_NUMBER")
+  Skill(skill="issue-driven-dev:idd-clarify", args="#$NEW_ISSUE_NUMBER --repo $GITHUB_REPO")
   CLARIFY_EXIT=$?
 
   if [ $CLARIFY_EXIT -ne 0 ]; then
@@ -1451,8 +1483,12 @@ else
 |---|---|---|---|
 | (deferred) | /idd-clarify invocation failed | Run /idd-clarify #$NEW_ISSUE_NUMBER manually to populate | deferred |
 "
+    # #363: no placeholder in an issue the user cannot write to.
+    C46_ACCESS=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" access --repo "$GITHUB_REPO") || C46_ACCESS=third-party
     # 讀不到正文就不寫（#833）：只剩 placeholder 的 NEW_BODY 會把剛建立的 issue 蓋掉。
-    if CURRENT_BODY=$(gh issue view "$NEW_ISSUE_NUMBER" --repo "$GITHUB_REPO" --json body --jq '.body') \
+    if [ "$C46_ACCESS" != write ]; then
+      echo "⚠ /idd-clarify failed (exit $CLARIFY_EXIT)；對 $GITHUB_REPO 沒有寫入權，正文不加 placeholder — say so in the Step 5 report; continuing to Step 4.7" >&2
+    elif CURRENT_BODY=$(gh issue view "$NEW_ISSUE_NUMBER" --repo "$GITHUB_REPO" --json body --jq '.body') \
        && bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$NEW_ISSUE_NUMBER" --repo "$GITHUB_REPO" --body "${CURRENT_BODY}${DEFERRED_BLOCK}" --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}; then
       echo "⚠ /idd-clarify failed (exit $CLARIFY_EXIT) — appended deferred placeholder; continuing to Step 4.7" >&2
     else
@@ -1461,6 +1497,8 @@ else
   fi
 fi
 ```
+
+**沒有寫入權（#363）**：結果只顯示在終端機，不寫進正文、不存檔，失敗時也不加 placeholder；Step 5 的報告列出那些列。
 
 **Why deferred placeholder on failure**:Step 0.5 gate(in `idd-diagnose`)greps for `### Clarity Surface` block。若 Step 4.6 failure silent skip,downstream gate 看 body 缺 block,fall through to「legacy issue」branch(per `idd-diagnose-clarity-gate` backward-compat scenario)→ silently bypass。Deferred placeholder 強制 user explicit attention,符合「surface 不 silent ignore」哲學。
 
@@ -1493,6 +1531,19 @@ Empty surface list = legitimate silent no-op(per canonical §4 `(none surfaced)`
 - **Audit trail target**:`### Linked-Context Siblings Filed` (since v2.48.0; the heading itself carries no version or issue number, canonical §4.1) PATCHed into the just-created issue body(per canonical §4.1 heading conventions table)。 `(category: audit-block-append, scope: "### Linked-Context Siblings Filed")` per [`rules/append-vs-modify.md`](../../rules/append-vs-modify.md)。
 - **Non-blocking** — user skip / empty list 都不阻擋 Step 5 報告完成。
 
+**沒有寫入權（#429）**：開任何 issue 之前先跑下面的區塊（`SIBLING_AUDIT` = 本來要寫進正文的稽核區塊）。不是 `sweep: write` 時照 [`references/third-party-target.md`](../../references/third-party-target.md)〈sister sweep〉：正文不寫、候選不開、只列進 Step 5 的報告；開到上游須使用者當次明確確認，`sweep: unattended` 時不問也不開。
+
+```bash
+SWEEP_ACCESS=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" access --repo "$GITHUB_REPO") || SWEEP_ACCESS=third-party
+if [ "$SWEEP_ACCESS" != write ]; then
+  [ -z "${SIBLING_AUDIT:-}" ] || printf '%s\n' "$SIBLING_AUDIT" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" record --repo "$GITHUB_REPO" --number "$NEW_ISSUE_NUMBER" --name linked-context-siblings.md \
+    || echo "⚠ Step 4.7: 本機紀錄沒有寫成，候選只列在報告裡" >&2
+  . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh"
+  ! is_unattended "$(git rev-parse --show-toplevel 2>/dev/null || pwd)" || echo "sweep: unattended"
+fi
+echo "sweep: $SWEEP_ACCESS"
+```
+
 **Default behavior (v2.72.0+)**: File by default per canonical §1.1。Skip requires 3-category taxonomy per canonical §1.4((a) unactionable / (b) infeasible / (c) blocked-on-external → filed with `parking-lot`（#316 收斂：`blocker:*` 從未建立過；`parking-lot` 是 actionability gate 的一級訊號，貼了即 parked）)。Escape hatch(`AI_LOW_BAR_ISSUE_FILING=false` env var / `# Disable IC_R011` CLAUDE.md flag)reverts to legacy 3-option ask per canonical §5。
 
 > **Why light-touch deviation**: per canonical §6 eligibility table, `/idd-issue` is SHALL-tier but light-touch(filing-active moment) — default file still applies, but heuristic gating prevents double-prompt friction on clean single-issue invocations。
@@ -1510,7 +1561,8 @@ Empty surface list = legitimate silent no-op(per canonical §4 `(none surfaced)`
 ```bash
 # 1. Scan commits since umbrella created — match parent ref
 UMBRELLA_DATE=$(gh issue view "$UMBRELLA" --json createdAt --jq .createdAt)
-git log --oneline --grep "#$UMBRELLA" --since="$UMBRELLA_DATE"
+REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" "$UMBRELLA") || { echo "✗ Step 4.8: '$UMBRELLA' is not an issue number" >&2; exit 1; }   # 有邊界的比對（#348）
+git log --oneline -E --grep="$REF_RE" --since="$UMBRELLA_DATE"
 
 # 2. Scan commits 用 sub-scope keyword
 git log --oneline --grep "<sub-scope keyword from umbrella body>" --since="$UMBRELLA_DATE"
@@ -1519,7 +1571,8 @@ git log --oneline --grep "<sub-scope keyword from umbrella body>" --since="$UMBR
 ls openspec/changes/archive/ 2>/dev/null | grep -i "<keyword>"
 
 # 4. Read commit message trailers (e.g. "(#$UMBRELLA scope N)")
-git log --oneline --grep "#$UMBRELLA scope" --since="$UMBRELLA_DATE"
+SCOPE_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" --then " scope" "$UMBRELLA") || exit 1
+git log --oneline -E --grep="$SCOPE_RE" --since="$UMBRELLA_DATE"
 ```
 
 任一 step 命中 → **AskUserQuestion**:
@@ -1827,6 +1880,8 @@ Stage 2 完成所有 findings 後 print 完整 dispatch table + single AskUserQu
 [Execute all] [Edit row N] [Cancel]
 ```
 
+原話不是使用者本人說的列，行尾標 `[third party]`（模型逐筆判斷，`[Edit row N]` 可改）；確認後的列數是 Stage 4.5 的 `THIRD_PARTY_FINDINGS`（#421）。
+
 - `[Execute all]` → 進 Stage 4 dispatch
 - `[Edit row N]` → re-invoke Stage 2 picker for row N only,其他 rows 保留;re-pick 完成後回 Stage 3 preview
 - `[Cancel]` → 退出 skill,**no GitHub side effect**,**no jsonl written**
@@ -1913,7 +1968,7 @@ The `IDD_JSONL_GITIGNORE_GATE=false` env var bypass remains the **explicit** esc
 
 1. **Stage 4 dispatch** loop iterates the planned `gh issue create/comment/edit` actions, accumulating each result (success / failure with `retry_hint`) into in-memory `RUN_LOG_ENTRIES` array — NOT to disk yet
 2. **Stage 4.5 gate** fires AFTER the dispatch loop completes (or on early abort within the loop). Decides jsonl materialization fate per `JSONL_GITIGNORE_DECISION`
-3. **Materialize**: only if gate decision is `committed` / `not-applicable` / `bypass-env-var` / `add-exception` / `skip-commit` does the jsonl actually get written via one-shot `jq -n ... > $JSONL_PATH`. `abort` discards in-memory entries; jsonl never reaches disk.
+3. **Materialize**: only if gate decision is `committed` / `not-applicable` / `bypass-env-var` / `add-exception` / `skip-commit` / `third-party-local` does the jsonl actually get written via one-shot `jq -n ... > $JSONL_PATH`. `abort` discards in-memory entries; jsonl never reaches disk.
 
 The name "Stage 4.5" indicates "gate fires after Stage 4 dispatch loop, before jsonl persistence". Already-dispatched GitHub actions are NOT rolled back on `abort` (they're committed user intent from Stage 3 confirmation) — but the local audit artifact (jsonl) is suppressed.
 
@@ -1999,6 +2054,17 @@ JSONL_WRITE_GUARD() {
 # materialize + Stage 4.5 abort-path all use the same $JSONL_PATH variable.
 JSONL_WRITE_GUARD
 
+# >>> third-party-run-log
+# #421：有 [third party] 的列，run log 只留本機，凌駕下面所有判定；沒設、不是數字、script 失敗都算（通用的閘是 #395）
+# 在這同一個呼叫裡先寫 THIRD_PARTY_FINDINGS=<Stage 3 確認後標 [third party] 的列數>：shell 狀態不跨呼叫
+TP_DECISION=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/run-log-local.sh" --count "${THIRD_PARTY_FINDINGS-}" --run-id "$RUN_ID" --path "$JSONL_PATH"); TP_RC=$?
+case "$TP_RC" in
+  0) [ -z "$TP_DECISION" ] || JSONL_GITIGNORE_DECISION="$TP_DECISION" ;;
+  3) exit 1 ;;   # git would still take the run log: stop before it is written (the reason is above)
+  *) JSONL_GITIGNORE_DECISION="third-party-local" ;;
+esac
+# <<< third-party-run-log
+
 # Cache the gate decision for this dispatch batch — gate fires once, not per-issue.
 if [ -z "${JSONL_GITIGNORE_DECISION:-}" ]; then
   # Escape hatch: env var bypass for CI / unattended runs.
@@ -2071,6 +2137,7 @@ fi
 | `committed` | jsonl path NOT ignored — proceed with normal write + commit |
 | `not-applicable` | outside git work tree — jsonl written as local file, no commit attempt |
 | `bypass-env-var` | `IDD_JSONL_GITIGNORE_GATE=false` set — same as `committed` but audit cites env var |
+| `third-party-local` | a finding quotes a third party (#421): local only, in `.git/info/exclude`, overrides the rest |
 | (unset → enters AskUserQuestion) | ignored, source captured in `$IGNORE_SOURCE` for agent prose |
 
 If decision is `committed` / `not-applicable` / `bypass-env-var` → silent pass with 1-line audit. **Stage 4 dispatch has already completed at this point** (per dispatch→gate→materialize ordering invariant above) — the gate is the green light for materializing the in-memory `RUN_LOG_ENTRIES` to disk as the jsonl file. No further dispatch work needed;proceed to materialization.
@@ -2273,6 +2340,9 @@ case "$JSONL_GITIGNORE_DECISION" in
   "not-applicable")
     # Outside git work tree: jsonl writes as local file, no commit attempted.
     # Dispatch summary shows "Not applicable" status (no continuity contract to violate).
+    ;;
+  "third-party-local")
+    # #421: local only, never `git add`
     ;;
   "committed")
     # Standard path: jsonl path not ignored, write + commit normally.

@@ -199,10 +199,14 @@ while IFS= read -r gf; do
   # writes 0 bytes, and the loop then certifies "no mentions" about text it was
   # never given -- the same silent-zero-iterations failure as a missing file,
   # one layer down on a missing VALUE.
+  # Two forms refuse it: the `:?` guard on a body held in a variable, or a copy of the body file that is compared
+  # with it afterwards (idd-comment since PR #854: a copy that fails part of the way, or a body file that is not
+  # there, stops the block; `$(cat …)` would also drop the body's last line ends).
   case "$BODY" in
-    *'${COMMENT_BODY:?'*) pass "$rel: refuses an unset draft body" ;;
+    *'${COMMENT_BODY:?'*|*'cp "$BODY_FILE" "$TAG_DIR/comment-body.md" && cmp -s "$BODY_FILE" "$TAG_DIR/comment-body.md" ||'*)
+      pass "$rel: refuses an unset draft body" ;;
     *) fail "$rel: refuses an unset draft body" \
-            "no \${COMMENT_BODY:?...} guard — an unset body yields a 0-byte file and a silent pass" ;;
+            "no \${COMMENT_BODY:?...} guard and no checked copy — an unset body yields a 0-byte file and a silent pass" ;;
   esac
   case "$BODY" in
     *'-s "$TAG_DIR/comment-body.md"'*) pass "$rel: refuses an EMPTY staged body" ;;
@@ -210,7 +214,7 @@ while IFS= read -r gf; do
             "COMMENT_BODY=\"\" passes :? and still stages nothing" ;;
   esac
   # (a)+(c) producer before consumer, in this file.
-  P=$(printf '%s\n' "$BODY" | grep -n '> "\$TAG_DIR/comment-body.md"' | head -1 | cut -d: -f1)
+  P=$(printf '%s\n' "$BODY" | grep -nE '(> |cp "\$BODY_FILE" )"\$TAG_DIR/comment-body.md"' | head -1 | cut -d: -f1)
   C=$(printf '%s\n' "$BODY" | grep -n "grep -oE '@\[A-Za-z0-9-\]" | head -1 | cut -d: -f1)
   if [ -n "$P" ] && [ -n "$C" ] && [ "$P" -lt "$C" ]; then
     pass "$rel: the body is staged BEFORE the gate reads it"
@@ -447,6 +451,29 @@ require "the pointer posts are waited on INDIVIDUALLY, not with a bare wait" \
     exit 0' "$EAD"
 assert_grep "...and a failed pointer makes the run refuse, not report done" \
   'the external audit trail is INCOMPLETE' "$EAD"
+
+# ── the reviewers' probes (#590) ─────────────────────────────────────────────
+# A reviewer that tests a claim about deep paths or long names makes them somewhere. Left below ~/.cache, they broke a
+# Time Machine backup (#590). Every reviewer is told where they go: $VERIFY_DIR/probe, a link verify-round.py new
+# points into the system's temporary folder and remove deletes. Counted per prompt, as the external-writes block is.
+VMD=$(cat "$PLUGIN/skills/idd-verify/SKILL.md")
+NO_PROBE=$(printf '%s\n' "$VMD" | awk '
+  /Diff path: \$VERIFY_DIR\/diff\.patch/ { n++; armed = 1; found[n] = 0; next }
+  armed && /\$VERIFY_DIR\/probe/ { found[n] = 1; armed = 0 }
+  armed && /OUTPUT \(mandatory\)/ { armed = 0 }
+  END { for (i = 1; i <= n; i++) if (!found[i]) miss++; print (miss ? miss : 0) }')
+LENSES=$(printf '%s\n' "$VMD" | grep -c 'Diff path: \$VERIFY_DIR/diff\.patch')
+require "there are at least five manual lens prompts (guards a vacuous zero)" bash -c '[ "$0" -ge 5 ]' "$LENSES"
+assert_eq "every manual lens prompt names the probe folder, counted per prompt" "0" "$NO_PROBE"
+# The workflow engine wraps contextBlock as untrusted data, so the line is not put there: it goes into the focus of
+# every lens and of the Devil's Advocate, the part of the engine's prompt that is an instruction.
+assert_grep "the probe note names the folder" 'PROBE_NOTE=" Probe dir: $VERIFY_DIR/probe' "$VMD"
+LENS_LINES=$(printf '%s\n' "$VMD" | grep -c "{key: '[a-z]*', *focus:")
+LENS_PROBE=$(printf '%s\n' "$VMD" | grep "{key: '[a-z]*', *focus:" | grep -c '+ \$PROBE_NOTE}')
+require "the engine is given four lenses (guards a vacuous zero)" bash -c '[ "$0" -ge 4 ]' "$LENS_LINES"
+assert_eq "every lens focus of the engine carries the probe note" "$LENS_LINES" "$LENS_PROBE"
+assert_eq "… and so does the Devil's Advocate's" "1" "$(printf '%s\n' "$VMD" | grep 'daFocus:' | grep -c '\$PROBE_NOTE')"
+assert_eq "the context block, which the engine reads as data, does not hold it" "0" "$(printf '%s\n' "$VMD" | grep -c '^Probe dir: \$VERIFY_DIR/probe — any test data or probe you make goes ONLY below it, never in ~/.cache or the repo."$')"
 
 print_summary "verify-scratch-paths"
 exit $?

@@ -26,17 +26,83 @@ DECISION_HEAD_RE = re.compile(r"^#{1,6}[ \t]*(?:\U0001F3AF[ \t]*)?Decision\b")
 ORIGINAL_RE = re.compile(r"(?m)^>[ \t]*\*\*Original")
 
 
+# One reading of the events of an issue's timeline (#571). The close stage (issue_meta, check_others) and rest mode
+# (rest-queue.py, through last_releases) ask GitHub for an event with the selection below and take its account with
+# event_account: a second reading of either lives nowhere else.
+EVENT_ACTOR = "createdAt actor{login __typename}"
+EVENT_FIELDS = {   # GraphQL item type → (the type name of its nodes, what is selected of one)
+    "COMMENT_DELETED_EVENT": ("CommentDeletedEvent", "createdAt deletedCommentAuthor{login}"),
+    "LABELED_EVENT": ("LabeledEvent", EVENT_ACTOR),
+    "UNLABELED_EVENT": ("UnlabeledEvent", EVENT_ACTOR + " label{name}"),
+    "RENAMED_TITLE_EVENT": ("RenamedTitleEvent", EVENT_ACTOR),
+    "CLOSED_EVENT": ("ClosedEvent", EVENT_ACTOR),
+    "REOPENED_EVENT": ("ReopenedEvent", EVENT_ACTOR),
+}
+RELEASE_EVENTS = ("UNLABELED_EVENT", "REOPENED_EVENT")   # what can turn an issue that is held back into one a rest run takes
+
+
+def timeline_selection(item_types):
+    """The GraphQL selection of the newest 100 events of these types of an issue, with the count that says whether
+    there are more (ghread.entry_count)."""
+    return ("timelineItems(last:100,itemTypes:[%s]){totalCount filteredCount nodes{__typename%s}}"
+            % (",".join(item_types), "".join(" ... on %s{%s}" % EVENT_FIELDS[t] for t in item_types)))
+
+
+def event_account(event):
+    """(login, is a bot) of the account that set off a timeline event; the login is None when GitHub returns no account."""
+    actor = event.get("actor") or {}
+    return actor.get("login"), actor.get("__typename") == "Bot"
+
+
+def last_releases(issue, labels):
+    """[(login, is a bot)]: the account of the newest removal of each label of `labels` (given in lower case; a
+    label's name is compared without regard to letter case) and the account of the newest reopening, from the
+    `timelineItems` of an issue read with timeline_selection(RELEASE_EVENTS). An issue without such an event gives [].
+
+    None when that cannot be said of this issue: GitHub has more such events than the read returned, an event of the
+    read cannot be read (GitHub returns it as nothing, or it has no label name), one of the events that count has no
+    time, or the newest event of a kind has no account. An older event of a kind without an account does not count once
+    a newer one of that kind has its account (PR #854 review): a person with write access can release the issue again.
+    The newest event is the one with the latest time, whatever the order of the nodes; of two with the same time, the
+    later node."""
+    conn = issue.get("timelineItems") or {}
+    nodes = conn.get("nodes") or []
+    if entry_count(conn, "timelineItems", "the issue's timeline") > len(nodes):
+        return None
+    newest = {}
+    for event in nodes:
+        if not isinstance(event, dict):   # an event GitHub returns as nothing: whether it released the issue is not known
+            return None
+        kind = event.get("__typename")
+        if kind == "ReopenedEvent":
+            what = "reopened"
+        elif kind == "UnlabeledEvent":
+            name = (event.get("label") or {}).get("name")
+            if not isinstance(name, str):
+                return None
+            if name.lower() not in labels:
+                continue
+            what = "label " + name.lower()
+        else:   # not an event the selection asks for: the answer is not the one this reading knows
+            return None
+        at = ts(event.get("createdAt"))
+        if not at:   # without its time it cannot be put in order
+            return None
+        login, bot = event_account(event)
+        if what not in newest or at >= newest[what][0]:
+            newest[what] = (at, login, bot)
+    if any(not isinstance(login, str) or not login for _, login, _ in newest.values()):
+        return None   # the newest event of a kind has no account
+    return [(login, bot) for _, login, bot in newest.values()]
+
+
 def issue_meta(repo, n):
     """Author, body edits and comment deletions of the issue, in one GraphQL read."""
     owner, name = repo.split("/", 1)
-    actor = "createdAt actor{login __typename}"
     q = ("query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n)"
          "{state author{login} editor{login} lastEditedAt userContentEdits(first:100){totalCount nodes{editedAt editor{login __typename}}}"
-         " timelineItems(last:100,itemTypes:[COMMENT_DELETED_EVENT,LABELED_EVENT,UNLABELED_EVENT,RENAMED_TITLE_EVENT,"
-         "CLOSED_EVENT,REOPENED_EVENT]){totalCount filteredCount nodes{__typename"
-         " ... on CommentDeletedEvent{createdAt deletedCommentAuthor{login}}"
-         f" ... on LabeledEvent{{{actor}}} ... on UnlabeledEvent{{{actor}}} ... on RenamedTitleEvent{{{actor}}}"
-         f" ... on ClosedEvent{{{actor}}} ... on ReopenedEvent{{{actor}}}}}}}}}}}}}")
+         " " + timeline_selection(("COMMENT_DELETED_EVENT", "LABELED_EVENT", "UNLABELED_EVENT", "RENAMED_TITLE_EVENT",
+                                   "CLOSED_EVENT", "REOPENED_EVENT")) + "}}}")
     data = gh_json(["api", "graphql", "-f", f"query={q}", "-f", f"o={owner}", "-f", f"r={name}", "-F", f"n={n}"],
                    "the issue's author, edits and deleted comments")
     issue = ((data.get("data") or {}).get("repository") or {}).get("issue")
@@ -133,11 +199,11 @@ def check_others(me, since, comments, meta):
                 raise Stop(f"a comment by {who or 'an unknown account'} was deleted after the run started — "
                            "the run may have read it; a person reviews and merges this one")
             continue
-        actor = d.get("actor") or {}
-        if actor.get("login") != me and actor.get("__typename") != "Bot":
+        login, bot = event_account(d)
+        if login != me and not bot:
             what = {"LabeledEvent": "labelled", "UnlabeledEvent": "unlabelled", "RenamedTitleEvent": "retitled",
                     "ClosedEvent": "closed", "ReopenedEvent": "reopened"}.get(d.get("__typename"), "changed")
-            raise Stop(f"{actor.get('login') or 'an unknown account'} {what} the issue after the run started (r5 #6) — "
+            raise Stop(f"{login or 'an unknown account'} {what} the issue after the run started (r5 #6) — "
                        "a person reviews and merges this one")
 
 

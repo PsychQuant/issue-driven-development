@@ -15,11 +15,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the lists are neither narrowed nor widened. A skill cannot read the mode, so a hook does:
   `hooks/permission-mode-note.py` adds one line when `/idd-all` starts in another mode, and `/idd-all` prints it
   before its first tool call. The hook never blocks. The README says how to start a session in `auto` mode.
+
 - **A maintainer can merge a verify round that did not pass, by a decision that is on record (#641).** It was done by
   patching the helper at run time. `close-stage.py run --accept-report <comment id> --max-severity LOW|MEDIUM` sets
   aside three rules (the loop's answer for the round, the fix answer, the coverage line) and keeps every other one. It
   needs a Decision comment after the report and refuses while an unattended run is going on; the result and the squash
   message say what was set aside. Change `idd-641-accept-report`.
+- **The directories a rest run left can be listed, with what each one holds (#597).** Rest mode removes no directory,
+  so they add up, and deleting one meant checking it by hand first. `rest-queue.py dirs --cwd C --repo O/R` lists every
+  `rest-<N>` and every temporary folder a `next` left: the state of the issue and the pull requests from its branch as
+  GitHub has them now, and eight kinds of things the clone holds (changed, untracked and ignored files, files git is
+  told not to compare, commits no remote-tracking ref holds, stash entries by name, tags GitHub does not have, other
+  refs, linked working trees). It needs no token and no run, fetches nothing and writes nothing; what it cannot read it
+  says it could not read (a file where `.claude/worktrees/` goes exits 3, not "0"), and it names what it did not look
+  at. It does not say whether a directory can be deleted:
+  that stays a person's decision. The report of a run now says that the list can be asked for. Change
+  `idd-597-list-rest-directories`.
 - **`/idd-all-chain` takes `--accept-no-cross-model` and passes it on (#633).** It probes the cross-model seat once,
   before it makes the cluster branch, and asks once for the whole chain. Change `idd-633-chain-passes-the-flag`.
 - **One command lists every working folder of a repository (#850).** `idd-worktree.sh list` names only
@@ -57,6 +68,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   request first. An attended run asks; an unattended `/idd-all` says so at the start, goes on without that reviewer,
   opens the pull request and never merges by itself; `--accept-no-cross-model` answers the question in advance. When the
   probe cannot tell, the seat is dispatched as usual. Change `idd-629-probe-the-cross-model-seat`.
+- **`/idd-issue last` gathers the topic just discussed into one issue to decide on (#775).** `/idd-issue last` takes
+  the topic the conversation was last on, every stretch of it and nothing of the topics in between;
+  `/idd-issue last #N #M …` takes the issues named. The result is one issue of type `meeting`: the question to decide,
+  the material by topic with each statement marked as verified, a suggestion of the AI, decided or open, what was
+  covered and what is missing, and the open decisions. A rerun adds one comment to the existing discussion issue. Every
+  other `/idd-issue` call behaves as before. The rules are in `scripts/issue-last.py` and `references/issue-last.md`.
+  The follow-up comment names the repository the duplicate was found in (`--repo`), a marker in indented code is not a
+  marker, and a topic counts as labelled only by a statement that starts with a label. Changes `idd-775-issue-last`,
+  `idd-775-fix1`.
+- **The Epic of `idd-issue --bundle-mode` is a tracker, and nothing runs on a tracker (#357).** The Epic stays (it
+  carries the task-list progress and the order of an ordered bundle, which a milestone cannot), and its body now starts
+  with `**Phase**: tracking`, so it is recognised in a repository without the `epic` label too; the body is sent as real
+  lines, not with a literal `\n`. A tracker is an issue with the label `north-star` or `epic`, or with that Phase line:
+  one rule, in `scripts/lib/tracker.py`. `/idd-all` (rest mode included), `/idd-implement` and `/idd-verify` ask the new
+  `scripts/tracker-check.py` before they create anything and stop for a tracker; its answer counts the closed children
+  and says when the tracker can be closed. `/idd-all-chain` does not run a tracker either: it queues the open children
+  of the tracker in the order its body lists them, and its Phase 0.4 does not ask whether a tracker root has a
+  Diagnosis. A direct `/idd-diagnose` on a tracker stops too; its block and the one of `/idd-implement` carry their
+  own issue number and repository, as `references/self-contained-blocks.md` says. See
+  `references/milestone-first-tracking.md`. Changes `idd-357-epic-is-a-tracker`, `idd-357-fix1`, `idd-357-fix2`.
+- **An issue filed in someone else's repository no longer leaves IDD's traces behind (#363).** `/idd-issue` run from
+  a folder that is not a git repository, or from a clone of an unrelated one, no longer stores the target there (one
+  line says it is not remembered); a third-party clone that tracks your own repository still does (#192). Without
+  write access to the repository of the issue, the Clarity Surface is shown in the terminal only, no placeholder is
+  appended when `/idd-clarify` fails, and no milestone is made. `/idd-clarify` now reads `--repo` and then does not
+  need a git repository. The decisions are made by `scripts/target-place.py`; the rule is in
+  `references/third-party-target.md`. Change `idd-363-cross-target-no-trace`.
+- **Current Status and the dashboard comment stay out of issues you cannot write to (#364).** `idd-update` writes
+  the Current Status block to a local record below the home folder (`.claude/.idd/<owner>/<repo>/<N>/`) and leaves
+  the body of the issue as it is; the lifecycle skills post no dashboard comment there. The Diagnosis, the reports
+  and pull requests are posted as before. A record folder that is itself a symbolic link is refused. Change
+  `idd-363-cross-target-no-trace`.
+- **The sister sweep of `/idd-issue` writes nothing into a repository you cannot write to (#429).** Step 4.7 no
+  longer appends its audit block to the new issue or files sibling issues there: the block goes to the local record
+  (`linked-context-siblings.md`) and the candidates are listed in the report. A candidate is filed upstream only
+  after you say so in the same run, and never in an unattended run. Change `idd-429-sister-sweep-no-upstream`.
 - **A verify report shows whether the rounds go round in circles, and the next fix then writes the spec first (#782).**
   It lists what held each round, where, and whether the last fix brought it (read from git). When two rounds in a row
   were held by the fix before them, or three by one kind of defect in one file, `next` asks for a requirement with a
@@ -602,6 +649,60 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and nothing said what to write instead; a table with the Status `open` was found out only when the diagnosis
   refused it. The question goes into a `### Clarity Surface` block in the format of `/idd-clarify`, with the Status
   `surfaced`.
+- **The README says that the scripts run with the bash 3.2 macOS ships, and which three forms 3.2 cannot run
+  (#532).** It names the CI job `bash32` and what it covers (the suites that broke under 3.2 once, not all of them).
+- **Three comments of `spec-change.py` say what git does (#559).** `rev-list --objects` prints a file name only up to
+  its first line feed, not as it is; an object file that cannot be opened is skipped by the search only up to git 2.55
+  (2.56 ends it with 128); and the exit code of the search catches an object that cannot be read to its end only when
+  the search reads it (not the target of a symbolic link). The usage text and the #548 entry below say that no other
+  directory is excluded "under that condition", as the requirement does. No behaviour changes.
+- **`docs/commands.md` says what each command does with a Complexity line it cannot route (#339).** The verdict table
+  said that `/idd-plan`, `/idd-implement` and `/idd-all` stop before doing anything and that every non-routable line
+  is withheld; `/idd-all` stops after its own diagnose, and a diagnosed meeting is not judged on its Complexity line.
+  The `/idd-plan` and `/idd-all` sections now say what they print when the Diagnosis has no Complexity section, and
+  the `/idd-all` section says how rest mode reports an issue that its own diagnosis leaves not actionable.
+- **The unattended example of `choice-first-decision-rendering` names an issue (#569).** It still read `/idd-all
+  --pr`, which since #478 is a rest run over every open issue; it now reads `/idd-all #N --pr`, as MANIFESTO does.
+  Change `idd-569-unattended-example`.
+- **The idd-clarify spec says how the skill decides unattended mode and what its columns are called (#428).** The
+  spec still required a test for a terminal on standard input, which #222 removed because the Bash tool of the harness
+  never has one, and still named the third column `Suggested canonical` (`Question for you` since #294). It now names
+  `is_unattended` (the variable, then the state file of an unattended run), with an Example and the new suite
+  `clarify-unattended` that runs Step 4.8.A's block. `spec-path-refs` no longer reads a scan that could not read a file
+  as "no dangling path", and stops when `mktemp -d` fails. Change `idd-428-clarify-spec-drift`.
+- **A verify reviewer's probes go to the system's temporary folder, and the round deletes them (#590).** Time Machine
+  failed on paths a round left below `~/.cache`: a tree hundreds of folders deep and a file name too long to back up.
+  `verify-round.py new` now adds a link `probe` in the round's directory to a folder of that round in the system's
+  temporary folder, which Time Machine does not back up; every lens prompt of the manual fan-out, and the focus
+  of every lens and of the Devil's Advocate given to the workflow engine, name `$VERIFY_DIR/probe` as the only place
+  for test data and probes (not the engine's context block, which it reads as data). `remove` deletes that folder
+  before the round, and only the very folder `new` made: the round records its path, device and inode, and the folder
+  is in the system's temporary folder with the round's name in its own. A link someone repointed (a relative link, a
+  copy, a folder moved elsewhere) is removed as a link only: that folder is named and kept, and `remove` exits 2. `new`
+  deletes the folder with a round left for 14 days. Change `idd-590-probe-folder`.
+
+- **Rest mode no longer runs an issue that an account without write access released (#571).** The class `outsider`
+  looked only at who wrote text. An account with the triage role can take `parking-lot`, `epic` or `north-star` off an
+  issue, or reopen it, and so make it one a rest run takes. The newest removal of each of the three labels and the
+  newest reopening must now come from an account with write access or a bot; an issue whose events cannot be read
+  completely, or one of whose events GitHub returns as nothing, is `outsider` too, and the other issues are
+  classified as usual. An older event without an account does not keep the issue out once a newer one of its kind
+  comes from an account with write access. The events come with the one query of
+  the open issues. `lib/intent.py` holds the reading of a timeline event for the close stage and for rest mode.
+  Change `idd-571-who-released-the-issue`.
+- **Four gates no longer pass on a variable that another bash block set (#414).** Every Bash call is a new shell, so a
+  block that read `$ISSUE_NUMBERS` or `$N_ROOTS` from an earlier block read nothing: the existing-work checks of
+  `idd-implement` Step 0.37 and `idd-all-chain` Step 0.4.1 looped zero times and counted as done, and the cap of
+  `idd-all-chain` Step 0.4.5 took an empty count for 0. These blocks, `idd-diagnose` Step 0.5 and the two `idd-comment`
+  blocks now carry their values as single-quoted placeholders and stop through the new `scripts/block-values.py` when a
+  value is not filled in. `idd-comment` verifies the mentions and posts in one call, and fetches the collaborator list
+  in that call only when the comment has a mention; the scratch directory used to be removed when the call that made
+  it ended. It posts nothing when the list was read only in part (a page that failed) or when the comment file could
+  not be copied whole, and it posts the file byte for byte. A value with a single quote is written as `'\''`. A new suite, `cross-block-vars`, counts for every skill the reads of a variable the block did not set and
+  fails when a count goes up (`references/self-contained-blocks.md`); an assignment inside `$( … )`, or before a
+  command name, does not count as a value of the block. Changes `idd-414-blocks-carry-values`,
+  `idd-414-block-values-scope`.
+
 - **What the review of the verify convergence batch found (#629, #633, #634, #596, #782, #824, #514, #445).** A run that
   started with the Codex quota used up no longer merges after a later round had the seat again: `init --codex-call`
   writes the answer into the run state, and the close stage and `next` read it. A sub-run of a chain does not probe again.
@@ -688,6 +789,84 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`idd-verify` and `idd-comment` find plugins that were loaded from a path (#824).** `plugin-dirs.py locate` looks at
   `IDD_PLUGIN_DIRS` first, then at the plugin cache, and answers with the version floor in mind. A declared plugin
   without a version is reported as that, not as too old. Change `idd-824-locate-a-plugin`.
+- **A commit lookup for issue `#10` no longer finds `#107` (#348).** Skills looked up an issue's commits with
+  `git log --grep="#$NUMBER"`, a substring match, so `#10` also found `#107`, `x#100` and `owner/repo#10`: a Current
+  Status listed another issue's commit, `idd-verify`'s auto-detect counted other commits into the diff range, and the
+  semantic gate of `idd-close` passed on another issue's commit. Every lookup now runs `git log -E --grep` with the
+  pattern of the new `scripts/issue-ref.py` — the rule of `references/pr-issue-matching.md`, from
+  `scripts/lib/issuerefs.py` — and stops when the issue number is not one (an empty pattern matches every commit):
+  `idd-update`, `idd-close` (and `scripts/close-final-state.py`, now `-E`), `idd-issue` Step 4.8, `idd-verify`,
+  `idd-all-chain`, `idd-report`, `idd-reorganize`, and the release narrowing of `scripts/marketplace-members.py`.
+  `idd-verify` compares a PR's refs with whole lines, and with no input it reviews `HEAD~K..HEAD` only when those K
+  commits are exactly the issue's (`issue-ref.py --range`); otherwise it asks for the input instead of counting.
+  Changes `idd-348-bounded-commit-lookup`, `idd-348-fix1`, `idd-348-fix2`.
+- **A multi-finding run log that quotes a third party is not committed (#421).** The run log keeps every finding's
+  quote verbatim and was committed by default, so a chat or a transcript put other people's words on the remote. The
+  Stage 3 preview now marks each row whose quote is not the user's own with `[third party]` (the model judges, the
+  person can change it); when any row is marked, or the count was never set, Stage 4.5 keeps the whole run log on this
+  machine (`scripts/run-log-local.sh`: never `git add`ed, its path in the `info/exclude` git reads, the common git
+  dir's in a linked worktree), over every other decision; when `git check-ignore` still does not report it ignored,
+  Stage 4.5 stops before the run log is written. The format does not change and older run logs are left alone; the
+  general repository-content gate stays in #395. Changes `idd-421-third-party-run-log-local`, `idd-421-fix2`.
+- **An issue-body edit that would drop a heading is not sent (#345).** `gh-egress.sh edit` overwrites the whole body,
+  and its only guard against a lost body was the near-empty floor: an empty variable plus the Current Status block passed
+  it and replaced a whole issue. The REST transport now reads the body it replaces before any write; every heading above
+  its first `## Current Status` line (`scripts/lib/heading_keep.py`) must still be in the new body, otherwise nothing is
+  written and the exit is 18 (16 and 17 were taken). A body that cannot be read is not replaced. `--allow-heading-loss`
+  (edit only) skips the check for a rewrite on purpose. idd-update Step 1 is now a code block that reads comments page by
+  page and parses JSON with gh's `--jq`, never through `echo`; it prints the body for reading only, and the body
+  written back is the one Step 5 reads in the same call. IDD's own "attachments not uploaded" list, which the upload
+  step removes with its heading, is the one block the check leaves out; a heading after a quote marker and any number of
+  spaces counts. Changes `idd-345-keep-headings-on-edit`, `idd-345-fix1`.
+- **`/idd-list` no longer prints "everything you can do is done" while issues wait for a diagnosis (#568).** The
+  all-blocked banner was printed whenever nothing was actionable and something was blocked. A listing with 0
+  actionable, 3 blocked and 17 undiagnosed issues got the banner, although `/idd-diagnose #N` on those 17 is
+  something to do now. The banner is now printed only when the Actionable now group and the Needs diagnosis group
+  are both empty and the Blocked group is not. Its text (#84) is unchanged, and so are the footer counts. Change
+  `idd-568-banner-waits-for-diagnosis`.
+- **`/idd-list` tells you to close an open issue whose work a merged PR already declares (#581).** It sent such an
+  issue to `/idd-diagnose #N` while `/idd-all #N` said `already merged in PR #P -> /idd-close #N` for the same
+  issue: the listing only fetched open PRs and never asked the existing-work helper. Step 3.5 now calls
+  `scripts/check-existing-work.sh` once for the open issues of the listing; the next step becomes
+  `/idd-close #N (already merged in PR #P)`, and a Blocked, Parked or tracking row only gets the note. When the
+  lookup is incomplete the suggestion stays as it was and the footer prints the reason. The helper takes
+  `--issues-file F` (the caller's listing: state and creation time), so it does not read each issue again, and may
+  then be called without issue numbers; `scripts/pr-ref-index.py` takes the answer with `--existing-work-file`.
+  One listing costs two more PR-list reads, plus one events read per issue that has a merged declaring PR. When the
+  merged list was not read, every open issue without a merged PR is named in the footer, also one an open PR settled at
+  `blocked`. Changes `idd-581-list-sees-merged-work`, `idd-581-fix1`.
+- **`/idd-list` shows a PR under an issue only when the PR declares it (#368).** The issue→PR index matched any
+  `#` followed by digits in a PR body, so a cross-repository reference (`repo#7`) and a prose mention ("follow-ups
+  recorded: #43") both put the PR under the issue, built clusters out of mentions, and pointed the suggested next
+  step at a PR that does not address the issue. The rule of `references/pr-issue-matching.md` now has one
+  implementation, `scripts/lib/issuerefs.py`; `scripts/check-existing-work.sh` and `scripts/pr-ref-index.py` both
+  import it. Only a declared issue (a line that starts with `Refs`, `Closes`, `Fixes` or `Resolves`) gets a PR row
+  and counts toward a cluster; a mention is not shown, and the footer says `N mention-only refs not shown`; a PR
+  created before the issue is not its PR (Step 2 now fetches `createdAt`). A PR body that names its issue only in a
+  list item (`- Closes #N`) or a sentence no longer gets a row. The helper's results do not change. A fence ends only
+  at a fence of the same character and at least its length, and the index keeps issue numbers of eight and nine digits
+  as the helper does. Change `idd-368-one-matching-rule`.
+
+- **`/idd-list` no longer says a `blocked` label puts an issue in the Blocked group (#337).** Step 3.7 and Step 5 named
+  two extra signals from #84, a `blocked` label and a "wait-class" next step, but no step has computed either since
+  the three-signal gate: both were retired in 3.1.0 and the text now says so. The Blocked group has one source, the
+  `### Blocking` section of the issue body. An issue that only carries a `blocked` label, with an empty Blocking
+  section, is grouped by the other two signals and keeps its lifecycle command; to take an issue out of the actionable
+  list, write `### Blocking` or apply the `parking-lot` label. The new suite `idd-list-groups` runs the Step 3.7
+  block from the skill file and pins this. No change of behaviour since 3.1.0.
+- **The routing record of a verify round holds values that were read, not values a model made up (#434).** The bash
+  block of `idd-verify` Step 5d was an illustration: it called four shell functions that no file defines, held
+  `<count>` placeholders that fail `bash -n`, read a variable nothing sets, wrote a fixed version and hid `idd-route`'s
+  errors. Each round the running model filled the gaps its own way, so one model had several spellings in
+  `routing-stats.jsonl`. The step is now one call of the new `scripts/routing-record.py`. The session gives two values,
+  the agent that implemented the change and the signals; the helper reads the Complexity of the latest trusted
+  Diagnosis, the files and changed lines of the round's diff, the round trips (the verify reports and pointers on the
+  issue, by authors who can write or by the running account), the finding counts from the report's findings tables as GitHub renders them, and the plugin's version. The
+  agent is put in lower case with its version dotted (`claude-opus-5.5`). When a value cannot be read no record is
+  written and one line beginning `routing outcome not recorded:` gives the reason; `idd-route`'s own messages are
+  shown. Counts no longer come from lines that hold the word Blocking, MEDIUM or LOW. When the login of the running
+  account cannot be read, nothing is recorded. Records written before this change may spell the agent, or count
+  findings, another way. Only installs with `idd-route` are affected. Change `idd-434-verify-routing-record`.
 - **`idd-verify` finds the open pull request of an issue after the repository was renamed or transferred (#803).** Its
   input detection now searches under the current name. Change `idd-803-input-detection-current-name`.
 - **A failed verify no longer blocks its own fix round (#445).** `idd-update` wrote the findings into `### Blocking`,
@@ -1964,10 +2143,10 @@ Ships #548.
   top directory or lies under it (the top directory is met on the way up from it) and neither it, unless it is
   the top directory, nor a directory between it and the top directory is one of the two directories git names
   at the top directory (`git rev-parse --absolute-git-dir` and `--git-common-dir`; git is not run in such a
-  directory, no other directory is excluded, and no git directory of a submodule is added to the two), that
-  directory is not a symbolic link, it holds its own `.git` entry, git reports that same directory as the top of
-  its own working tree, and its object store holds the recorded commit. These comparisons are between
-  directories (device and inode), not names: a path that spells a directory in another letter case, on a volume
+  directory, no other directory is excluded under that condition, and no git directory of a submodule is added
+  to the two), that directory is not a symbolic link, it holds its own `.git` entry, git reports that same
+  directory as the top of its own working tree, and its object store holds the recorded commit. These comparisons are
+  between directories (device and inode), not names: a path that spells a directory in another letter case, on a volume
   that does not distinguish letter case, names the same directory. Its object store
   is asked which objects of that commit it lacks or cannot open (an object file that is present but cannot
   be opened, for example an empty one, counts as lacking); a marker found in a file that counts, by a search that ran to its end,

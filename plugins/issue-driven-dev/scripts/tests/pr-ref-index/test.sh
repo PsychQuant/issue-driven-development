@@ -151,8 +151,10 @@ assert_eq "leader: primary = first in the body" '146' "$(q prim 'd["issue_to_prs
 run inv --issues-file "$T/issues.json" --prs-file "$T/prs6.json" --state open --repo o/r --cluster-leader newest
 assert_eq "leader: an unknown rule falls back to lowest" '129' "$(q inv 'd["issue_to_prs"]["146"][0]["leader"]')"
 cat > "$T/prs7.json" <<'JSON'
-[{"number": 350, "title": "g", "body": "After #83: refs #146 and #129", "isDraft": false, "mergeable": "MERGEABLE", "url": "u"}]
+[{"number": 350, "title": "g", "body": "Refs #83, then #146 and #129", "isDraft": false, "mergeable": "MERGEABLE", "url": "u"}]
 JSON
+# (#368: the body was "After #83: refs #146 and #129" — a sentence, which declares nothing. The case is about
+# a PR number standing first among the refs, so it now stands first on a declaring line.)
 run primpr --issues-file "$T/issues.json" --prs-file "$T/prs7.json" --state open --repo o/r --cluster-leader primary
 assert_eq "leader: primary skips a PR number that comes first" '146' "$(q primpr 'd["issue_to_prs"]["129"][0]["leader"]')"
 
