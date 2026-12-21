@@ -70,13 +70,13 @@ import shutil
 import stat
 import subprocess
 import sys
-import unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(HERE, "lib"))
 from ghread import no_userinfo  # noqa: E402
 import workdirs  # noqa: E402
+import configsource  # noqa: E402
 WORKTREES = (".claude", "worktrees")
 MARK_NAME = "idd-clone-mark"   # in the git directory of the clone: the issue and the main folder it was made for
 CARRIED = ("user.name", "user.email")
@@ -123,51 +123,27 @@ def main_folder(root):
     raise Stop(3, f"{root} is a linked worktree of a repository without a main working tree")
 
 
-def norm(path):
-    return unicodedata.normalize("NFC", path).casefold()
+def run_git(root, *args):
+    """git for lib/configsource.py: (exit code, stdout, stderr)."""
+    return git(root, *args)
 
 
 def tracked_reason(folder):
     """Why the config of `folder` cannot be an untracked file of its own, or None."""
-    rc, out, _ = git(folder, "ls-files", "-s", "-z")
-    if rc != 0:
-        return "git could not say whether the config is tracked"
-    target, links = norm("/".join(CONFIG_PARTS)), {norm(".claude"), norm(".claude/.idd")}
-    for entry in out.split("\0"):
-        meta, _, name = entry.partition("\t")
-        if norm(name) == target:
-            return "it is tracked by git"
-        if meta.startswith("160000") and norm(name) in links:
-            return f"{name} is a submodule"
+    try:
+        configsource.untracked(folder, run_git)
+    except configsource.Refused as no:
+        return no.text()
     return None
 
 
 def read_ci(top):
-    """('none', None) | ('refused', reason) | ('ok', the ci object) for the config of the main folder."""
-    uid, current = os.getuid(), top
-    for i, part in enumerate(CONFIG_PARTS):
-        current = os.path.join(current, part)
-        try:
-            st = os.lstat(current)
-        except FileNotFoundError:
-            return "none", None
-        except OSError as exc:
-            return "refused", f"{'/'.join(CONFIG_PARTS[:i + 1])} cannot be read ({exc.strerror})"
-        name = "/".join(CONFIG_PARTS[:i + 1])
-        if stat.S_ISLNK(st.st_mode):
-            return "refused", f"{name} is a symbolic link"
-        if st.st_uid != uid:
-            return "refused", f"{name} belongs to another user"
-        if st.st_mode & 0o022:
-            return "refused", f"{name} is writable by group or others"
-        last = i == len(CONFIG_PARTS) - 1
-        if last and not stat.S_ISREG(st.st_mode):
-            return "refused", f"{name} is not a regular file"
-        if not last and (not stat.S_ISDIR(st.st_mode) or os.path.lexists(os.path.join(current, ".git"))):
-            return "refused", f"{name} is not a plain folder of this repository"
-    why = tracked_reason(top)
-    if why:
-        return "refused", why
+    """('none', None) | ('refused', reason) | ('ok', the ci object) for the config of the main folder. Whether the
+    file is the user's own untracked one is lib/configsource.py's answer, the one the CI gate takes (#841)."""
+    try:
+        current = configsource.check(top, os.getuid(), run_git)
+    except configsource.Refused as no:
+        return ("none", None) if no.code == "missing" else ("refused", no.text())
     try:
         fd = os.open(current, os.O_RDONLY | NOFOLLOW)
         with os.fdopen(fd, encoding="utf-8") as fh:

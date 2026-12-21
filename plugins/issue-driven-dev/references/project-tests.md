@@ -98,7 +98,7 @@ IDD **不自動安裝** `pytest-xdist`：安裝會改使用者的 Python 環境�
 
 `parallel` 與 `workers` 不會被執行，仍從往上找到的第一個設定檔讀（被追蹤的也可以）。
 
-這組檢查目前與 `idd-ci-gate.sh` 的 `check_config` 各有一份：那支 script 是 bash 檔、Python 寫在裡面，沒辦法 import。
+這組檢查只有一份實作：`scripts/lib/configsource.py`，`idd-ci-gate.sh`（`ci.command`）與 `idd-clone.py` 也呼叫它（#841）。閘門另有三個條件不套用在這裡，因為它們保護的是閘門自己做的 checkout：clone 的 git config 設了 filter 或 include、`<root>/.git` 必須是一般形狀、linked worktree 讀主工作樹的設定。
 
 ## 報告要寫什麼
 

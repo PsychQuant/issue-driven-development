@@ -60,7 +60,7 @@ home directory. Keys, a closed list:
                                               runs it as written and adds no flag
 
 `test_command` is text a shell will run, so it is accepted from one file only,
-under the conditions idd-ci-gate.sh sets for `ci.command`: the file
+under the conditions lib/configsource.py checks for it and for `ci.command` (#841): the file
 `.claude/.idd/local.json` at the top of the git work tree that holds DIR (no
 directory above or below the top is searched for it), and that file and the two
 directories on the way to it are real (no symbolic link), belong to the current
@@ -83,7 +83,10 @@ import shlex
 import stat
 import subprocess
 import sys
-import unicodedata
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
+import configsource  # noqa: E402
 
 RUNNERS = ("pytest", "swift")
 PYTEST_MARKS = ("pytest.ini", "pyproject.toml", "setup.cfg", "tox.ini", "setup.py", "conftest.py")
@@ -181,46 +184,17 @@ def work_tree_top(cwd):
     return os.path.realpath(got.stdout.rstrip("\n"))
 
 
-def norm(path):
-    return unicodedata.normalize("NFC", path).casefold()
-
-
 def check_own(top, uid):
     """Refuse the work tree's own config as a source of a command unless it is the user's own real file, untracked.
 
-    The conditions are those of check_config in idd-ci-gate.sh for `ci.command` (the two are separate copies: that
-    script is a bash file with its Python inline, so nothing can be imported from it)."""
-    shown, current = "", top
-    for part in OWN_PARTS:
-        current = os.path.join(current, part)
-        shown = part if not shown else shown + "/" + part
-        try:
-            st = os.lstat(current)
-        except OSError:
-            raise Refused(f"{shown} cannot be read")
-        if stat.S_ISLNK(st.st_mode):
-            raise Refused(f"{shown} is a symbolic link; the config must be a real file in this repository")
-        if st.st_uid != uid:
-            raise Refused(f"{shown} belongs to another user")
-        if st.st_mode & 0o022:
-            raise Refused(f"{shown} is writable by group or others")
-    if not stat.S_ISREG(st.st_mode):
-        raise Refused(f"{shown} is not a regular file")
-    for sub in (".claude", ".claude/.idd"):
-        if os.path.lexists(os.path.join(top, sub, ".git")):
-            raise Refused(f"{sub} holds a .git entry; a command from a nested repository is not accepted")
-    listed = git(top, "ls-files", "-s", "-z")
-    if listed is None or listed.returncode != 0:
-        raise Refused("git could not say whether the config is tracked")
-    target = norm("/".join(OWN_PARTS))
-    for entry in listed.stdout.split("\0"):
-        if not entry:
-            continue
-        meta, _, name = entry.partition("\t")
-        if norm(name) == target:
-            raise Refused(f"{shown} is tracked by git; a command in a tracked file is not accepted")
-        if meta.startswith("160000") and norm(name) in (norm(".claude"), norm(".claude/.idd")):
-            raise Refused(f"{name} is a submodule; a command from a nested repository is not accepted")
+    The conditions are those of lib/configsource.py, which idd-ci-gate.sh asks for `ci.command` too (#841)."""
+    def run_git(root, *args):
+        got = git(root, *args)
+        return (1, "", "") if got is None else (got.returncode, got.stdout, "")
+    try:
+        configsource.check(top, uid, run_git)
+    except configsource.Refused as no:
+        raise Refused(no.text())
 
 
 def own_test_command(cwd, found_path, found, uid):

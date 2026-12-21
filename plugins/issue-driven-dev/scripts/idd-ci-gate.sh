@@ -26,7 +26,9 @@ export PATH="$CLEAN_PATH"
 IDD_CI_GATE_SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"; export IDD_CI_GATE_SELF_DIR
 # -I: a script on stdin would otherwise import from the current directory, and a tracked json.py would run as code.
 exec python3 -I - "$@" <<'PY'
-import hashlib, json, os, re, shlex, shutil, signal, stat, subprocess, sys, tempfile, time, unicodedata
+import hashlib, json, os, re, shlex, shutil, signal, stat, subprocess, sys, tempfile, time
+
+sys.dont_write_bytecode = True
 from datetime import datetime
 
 SELF_DIR = os.environ.pop('IDD_CI_GATE_SELF_DIR', '')
@@ -125,51 +127,44 @@ def repo_roots(cwd):
                     'repository (git clone), set ci.command there, and run the gate in it')
 
 
-def norm(path):
-    return unicodedata.normalize('NFC', path).casefold()
+def load_configsource():
+    """lib/configsource.py, the check this gate shares with project-test.py and idd-clone.py (#841). The gate's
+    Python comes from stdin under -I, which keeps the script's directory out of the import path, so the module is
+    loaded by its file name beside this script. Without it nothing is checked, so nothing runs."""
+    import importlib.util
+    path = os.path.join(SELF_DIR, 'lib', 'configsource.py') if SELF_DIR else ''
+    try:
+        spec = importlib.util.spec_from_file_location('configsource', path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    except Exception as e:
+        finish('error', f'cannot load the config check that belongs to this gate (lib/configsource.py beside the script): '
+                        f'{type(e).__name__}')
 
 
 def check_config(root):
     """Refuse the config unless it is this user's own, not reachable through a link, and untracked."""
-    uid = os.getuid()
-    current = root
-    for part in CONFIG_PARTS:
-        current = os.path.join(current, part)
-        st = os.lstat(current)
-        if stat.S_ISLNK(st.st_mode):
-            finish('error', f'{current} is a symbolic link; the config must be a real file in this repository')
-        if st.st_uid != uid:
-            finish('error', f'{current} belongs to another user')
-        if st.st_mode & 0o022:
-            finish('error', f'{current} is writable by group or others')
-    if not stat.S_ISREG(os.lstat(current).st_mode):
-        finish('error', f'{current} is not a regular file')
-    # Ask from the root, never from the config's directory: git discovers a repository upward from where it runs,
-    # so a bare repository planted beside the file would answer "untracked". Names are compared casefolded and
-    # normalized, because a case-insensitive filesystem serves LOCAL.JSON as local.json. Any git failure refuses.
-    # A submodule at .claude or .claude/.idd shows only as a gitlink, never as the file inside it.
-    for parent in (os.path.join(root, '.claude'), os.path.join(root, '.claude', '.idd')):
-        if os.path.lexists(os.path.join(parent, '.git')):
-            finish('error', f'{parent} holds a .git entry; a command from a nested repository is not accepted')
-    listed = git(root, 'ls-files', '-s', '-z')
-    if listed.returncode != 0:
-        finish('error', f'cannot tell whether the config is tracked: {listed.stderr.strip()[:200]}')
-    target = norm('/'.join(CONFIG_PARTS))
-    gitlinks = {norm('.claude'), norm('.claude/.idd')}
-    for entry in listed.stdout.split('\0'):
-        if not entry:
-            continue
-        meta, _, name = entry.partition('\t')
-        if norm(name) == target:
-            rel = '/'.join(CONFIG_PARTS)
-            finish('error', f'{current} is tracked by git; a command in a tracked file is not accepted. '
-                            f'To repair it: `git rm --cached {rel}`, add {rel} to .gitignore, commit, and bring that commit '
+    source = load_configsource()
+
+    def run_git(where, *args):     # the gate's own git: its guards and its cleaned environment
+        got = git(where, *args)
+        return got.returncode, got.stdout, got.stderr
+    try:
+        current = source.check(root, os.getuid(), run_git)
+    except source.Refused as no:
+        where = os.path.join(root, *no.rel.split('/'))
+        if no.code == 'tracked':
+            finish('error', f'{where} is tracked by git; a command in a tracked file is not accepted. '
+                            f'To repair it: `git rm --cached {no.rel}`, add {no.rel} to .gitignore, commit, and bring that commit '
                             'to the default branch. Set ci.command only after that, and keep a copy of it: a checkout that '
                             'crosses that commit writes the tracked version over the file, or removes it')
-        if meta.startswith('160000') and norm(name) in gitlinks:
-            finish('error', f'{name} is a submodule; a command from a nested repository is not accepted')
+        if no.code == 'git-failed':
+            finish('error', f'cannot tell whether the config is tracked: {no.detail}')
+        finish('error', no.text(no.rel if no.code == 'submodule' else where))
     # Filter names come from the repository's .gitattributes, so they cannot be switched off by name: a filter
     # configured in this clone's own .git/config (a copied directory, a tarball) is refused before any checkout.
+    # This guards the gate's checkout, not the config file, so it is the gate's own and not in the shared check.
     local = git(root, 'config', '--local', '--includes', '--name-only', '--get-regexp', r'^(filter\.|include\.|includeif\.)')
     if local.returncode == 0 and local.stdout.strip():
         finish('error', 'this clone configures git filters or includes in its own .git/config; refusing to check anything out')

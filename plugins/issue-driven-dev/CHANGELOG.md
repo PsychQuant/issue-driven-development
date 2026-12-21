@@ -378,6 +378,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   files from GitHub, and adds the files of the local commits. A declaring pull request whose files were not read whole
   narrows nothing. The local commits are matched with a word boundary (`#31` no longer finds `#310`), and the
   `Commits read` bullet says which source was read. Change `idd-816-merged-pr-files-first`.
+- **One check decides whether `.claude/.idd/local.json` may supply a command (#841).** `ci.command` (the CI gate) and
+  `project_tests.test_command` (`project-test.py`) are both handed to a shell and accepted only from the repository's
+  own untracked file, and each reader carried its own copy of that check; `idd-clone.py` had a third. They now call
+  `scripts/lib/configsource.py`, so a condition added there reaches all three. No reader accepts or refuses anything it
+  did not before. The gate's three further conditions (filters or includes in the clone's git config, the ordinary
+  `.git` shape, a linked worktree reading the main work tree's config) stay the gate's alone; the `project-test-policy`
+  spec says why. New suite `config-source`. Change `idd-841-shared-config-source-check`.
 - **The CI gate removes its own result files that are older than a day (#821).** Since #659 one
   `idd-ci-gate-<sha>.json` was left in `.claude/.idd/state` per checked commit, and nothing removed them. When the gate
   stores a new result it now removes the result files last written more than 24 hours ago: regular files of the current
