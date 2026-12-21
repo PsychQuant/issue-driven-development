@@ -484,6 +484,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The archive helper of this repository posts a long task list (#475).** `.claude/scripts/spectra-archive-post-ic.sh`
+  refused a comment over 60 KB, so `/idd-close` found no checklist for a change with long tasks. It now shortens the longest
+  tasks, keeps every one on the list and says so. Change `idd-475-long-tasks`. The Example of the wrapper's calls to
+  `scrub-authors` is named for the three calls it checks (#614, change `idd-614-wrapper-calls`).
+
 - **The main specs hold six changes that were done but never archived (#482, #433).** Among them the privacy gate, the runtime
   policy, the model and the backend of `idd-verify`, the second source of a checklist, and the routing of meeting issues.
   Where the behaviour had moved on since, the text says what the plugin does now; two new suites check it.
