@@ -65,6 +65,8 @@ assert_grep "… while a run without third-party words stays committable" "2026-
 
 D="$(run_block "$R" - 2026-12-21T04:00:00.000Z)"
 assert_eq "the count left unset counts as third-party" "third-party-local" "$D"
+assert_grep "… and the line says the count was not given (not that a finding quotes a third party)" "was not given" "$(cat "$R/err")"
+assert_grep "the skill block says to set the count in the same call" "THIRD_PARTY_FINDINGS=<" "$BLOCK"
 assert_true "… and that run log is ignored" 'git -C "$R" check-ignore -q .claude/.idd/issue-runs/2026-12-21T04:00:00.000Z.jsonl'
 D="$(run_block "$R" "two" 2026-12-21T05:00:00.000Z)"
 assert_eq "a count that is not a number counts as third-party" "third-party-local" "$D"

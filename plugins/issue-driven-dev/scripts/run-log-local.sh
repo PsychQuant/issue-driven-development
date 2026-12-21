@@ -38,11 +38,15 @@ case "$COUNT" in
 esac
 
 echo "third-party-local"
+case "$COUNT" in
+  [1-9]|[1-9][0-9]|[1-9][0-9][0-9]) WHY="a finding quotes a third party" ;;
+  *) WHY="the number of third-party findings was not given (THIRD_PARTY_FINDINGS='$COUNT'), so it cannot be told that none does" ;;
+esac
 if GITDIR=$(git rev-parse --absolute-git-dir 2>/dev/null); then
   PREFIX=$(git rev-parse --show-prefix 2>/dev/null) || PREFIX=""
   bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/git-ignore-block.sh" --target "$GITDIR/info/exclude" \
       --marker "IDD run log with third-party words $RUN_ID (#421)" --direction exclude -- "/$PREFIX$JPATH" >/dev/null \
     || echo "⚠ Stage 4.5: could not add $JPATH to .git/info/exclude — do not commit it" >&2
 fi
-echo "ℹ Stage 4.5: a finding quotes a third party, so the run log stays on this machine and is not committed (#421)." >&2
+echo "ℹ Stage 4.5: $WHY, so the run log stays on this machine and is not committed (#421)." >&2
 exit 0
