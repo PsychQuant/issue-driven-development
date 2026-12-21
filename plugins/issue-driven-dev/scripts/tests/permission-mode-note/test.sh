@@ -25,6 +25,7 @@ print(json.loads(s)["hookSpecificOutput"]["additionalContext"] if s.strip() else
 }
 event() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["hookSpecificOutput"]["hookEventName"])' "$W/out"; }
 
+# spec-example: actionability-gate / what the hook prints
 echo "speaks"
 for mode in default acceptEdits plan dontAsk; do
   run "$(typed '/idd-all #5' "$mode")"
