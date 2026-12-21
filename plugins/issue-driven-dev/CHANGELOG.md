@@ -532,6 +532,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   section, is grouped by the other two signals and keeps its lifecycle command; to take an issue out of the actionable
   list, write `### Blocking` or apply the `parking-lot` label. The new suite `idd-list-groups` runs the Step 3.7
   block from the skill file and pins this. No change of behaviour since 3.1.0.
+- **The routing record of a verify round holds values that were read, not values a model made up (#434).** The bash
+  block of `idd-verify` Step 5d was an illustration: it called four shell functions that no file defines, held
+  `<count>` placeholders that fail `bash -n`, read a variable nothing sets, wrote a fixed version and hid `idd-route`'s
+  errors. Each round the running model filled the gaps its own way, so one model had several spellings in
+  `routing-stats.jsonl`. The step is now one call of the new `scripts/routing-record.py`. The session gives two values,
+  the agent that implemented the change and the signals; the helper reads the Complexity of the latest trusted
+  Diagnosis, the files and changed lines of the round's diff, the round trips (the verify reports and pointers on the
+  issue), the finding counts from the report's findings tables as GitHub renders them, and the plugin's version. The
+  agent is put in lower case with its version dotted (`claude-opus-5.5`). When a value cannot be read no record is
+  written and one line beginning `routing outcome not recorded:` gives the reason; `idd-route`'s own messages are
+  shown. Counts no longer come from lines that hold the word Blocking, MEDIUM or LOW. Records written before this
+  change may spell the agent, or count findings, another way. Only installs with `idd-route` are affected. Change
+  `idd-434-verify-routing-record`.
 - **What the review of this batch found in the close stage (#641, #517, #589, #576, #464, #652, #618).** A merge by
   decision needs a Decision comment that names the verify report, its full commit and the merge in one fixed line
   (`close-stage.py approval-line` prints it, `idd-comment --approve-merge` adds it) and quotes the person; it is read

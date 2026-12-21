@@ -1729,7 +1729,10 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/followup-ledger.py" pending --repo '<owne
 
 If `idd-route` is installed, record this verify outcome to the routing-stats jsonl. Powers data-driven recommendation in future `idd-diagnose` calls. **Skip silently if binary missing.**
 
+同一個 Bash call 裡先設兩個值（`$VERIFY_DIR`、`$NUMBER`、`$GITHUB_REPO` 也要在這個 call 裡有值），其餘的值由 `scripts/routing-record.py` 讀（每個值的來源與筆數的算法寫在它的檔頭，#434）：`ROUTE_AGENT` 是實作這一輪所審改動的 agent（Claude 寫 model id，例如 `claude-opus-5-5`；Codex 寫 `codex-<effort>`；不知道是誰就不設）；`ROUTE_SIGNALS` 是依 [`signal-vocabulary.md`](../../../idd-route/references/signal-vocabulary.md) 選的詞，逗號分隔，沒有就留空。任何一個值讀不到就不寫這一筆，印一行 `routing outcome not recorded: <原因>`，verify 照常往下。
+
 ```bash
+# >>> routing-record
 REPO_PATH=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 if ! command -v idd-route &>/dev/null; then
   :
@@ -1738,41 +1741,10 @@ elif python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" in-clone --cwd "$REPO_
   # discarded later, so a line written here either dirties the reviewed tree or is lost.
   echo "routing outcome not recorded: this run is in a standalone clone (idd-clone.py, #488)"
 else
-  STATS="$REPO_PATH/.claude/.idd/routing-stats.jsonl"
-
-  # Detect which agent implemented this round.
-  # Heuristic: PR head commit author / branch prefix.
-  #   codex/* branch or codex-* commit author → codex-xhigh
-  #   other → claude-opus-4.7 (default; user can override --agent)
-  AGENT=$(detect_agent_from_commits)
-
-  # Scope from PR diff or commit range
-  SCOPE_FILES=$(echo "$VERIFIED_DIFF" | grep -c '^diff --git')
-  SCOPE_LOC=$(echo "$VERIFIED_DIFF" | grep -cE '^[+-][^+-]')
-
-  # Round trips: count implement→verify cycles seen for this issue
-  ROUND_TRIPS=$(count_round_trips "$NUMBER")
-
-  # Findings from merged report
-  BLOCKING=<count>; MEDIUM=<count>; LOW=<count>; FOLLOWUPS=<count>
-
-  COMPLEXITY=$(parse_complexity_from_diagnosis)  # Simple/Plan/Spectra
-  SIGNALS=$(detect_signals)  # comma-separated controlled vocabulary
-
-  idd-route record \
-    --stats-file "$STATS" \
-    --issue "$NUMBER" --issue-repo "$GITHUB_REPO" \
-    --agent "$AGENT" \
-    --complexity "$COMPLEXITY" \
-    --scope-files "$SCOPE_FILES" --scope-loc "$SCOPE_LOC" \
-    --signals "$SIGNALS" \
-    --round-trips "$ROUND_TRIPS" \
-    --verify-blocking "$BLOCKING" --verify-medium "$MEDIUM" --verify-low "$LOW" \
-    --followups "$FOLLOWUPS" \
-    --outcome in_review \
-    --recorded-by "idd-verify-2.38.0" \
-    2>/dev/null || echo "idd-route record failed (non-fatal)" >&2
+  python3 "${CLAUDE_PLUGIN_ROOT}/scripts/routing-record.py" --dir="$VERIFY_DIR" --issue="$NUMBER" --repo="$GITHUB_REPO" \
+    --stats-file="$REPO_PATH/.claude/.idd/routing-stats.jsonl" --agent="${ROUTE_AGENT:-}" --signals="${ROUTE_SIGNALS:-}" || true
 fi
+# <<< routing-record
 ```
 
 在獨立 clone 裡（上面印了 `routing outcome not recorded: this run is in a standalone clone` 那一行）時，verify 報告也寫同一句、一行。
