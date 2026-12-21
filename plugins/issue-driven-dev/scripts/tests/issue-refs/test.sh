@@ -175,6 +175,7 @@ assert_eq "helper without the module: nothing on stdout (callers read that as un
 assert_output_grep "helper without the module: names the file" 'issuerefs.py' "$T/nomod.err"
 
 # ── 3. no pattern of their own ──────────────────────────────────────────────
+# spectra-scenario: idd-existing-work-lookup / The idd-list index sorts the PRs of a listing
 refute_output_grep "index script: no PR_REF_RE"                 'PR_REF_RE' "$INDEX"
 refute_output_grep "index script: no fence regex of its own"    'FENCE_RE' "$INDEX"
 assert_output_grep "index script: imports the shared module"    'import issuerefs' "$INDEX"
