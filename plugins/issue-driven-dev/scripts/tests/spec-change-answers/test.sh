@@ -88,7 +88,7 @@ cl "color.ui=always, a marked test" tests/t.sh ok color.ui=always
 cl "color.grep=always, a marked test" tests/t.sh ok color.grep=always
 cl "colour on and color.grep.match=normal, the marker only in a .md file" notes.md missing color.ui=always color.grep.match=normal
 cl "… and only below the spec directory" openspec/changes/x/t.sh missing color.ui=always color.grep.match=normal
-M="$(git_fixture_mktemp)"; git_fixture_init "$M" -b main; mkdir "$M/t"; echo '# spec-example: cap / one' > "$M/t/t.sh"; git -C "$M" add -A; git -C "$M" commit -qm m
+M=$(git_fixture_mktemp) || exit 1; git_fixture_init "$M" -b main; mkdir "$M/t"; echo '# spec-example: cap / one' > "$M/t/t.sh"; git -C "$M" add -A; git -C "$M" commit -qm m
 repo; git -C "$R" -c protocol.file.allow=always submodule --quiet add "$M" sub >/dev/null 2>&1; spec openspec "$A1"; commit
 links; if [ "$(f .status)" = ok ]; then
   git -C "$R/sub" config color.ui always; links; assert_eq "color.ui=always in the submodule that holds the test → ok" ok "$(f .status)"
