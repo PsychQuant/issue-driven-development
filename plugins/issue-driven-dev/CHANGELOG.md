@@ -574,6 +574,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The ci-gate-stopped suite kills only processes that are still its own, and puts quoted paths into `ci.command`
+  (#822).** Its EXIT trap sent SIGKILL to every pid it had recorded, also to pids of processes that had ended and that
+  the system may have given to another process; it now writes each pid down with its start time and kills a pid only
+  while that start time is unchanged. The paths in the check command are quoted, and the suite's own folder has a space
+  and both quotes in its name, so a path left unquoted fails a case. A zombie no longer counts as a running process.
+  The SIGHUP case was not reproduced under `/bin/bash` 3.2.
 - **The plan-routing-consistency suite passes however it is started (#823).** Started as a background job of a script
   without job control the suite has SIGINT ignored, under `nohup` SIGHUP, and its child inherited that: a bash process
   can neither trap nor reset a signal that was ignored when it started, so the INT or HUP case failed although the trap
