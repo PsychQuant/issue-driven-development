@@ -184,7 +184,7 @@ tests:
 ---
 ### Requirement: A new block holds only values the readers know
 
-Before `/idd-clarify` writes a new `### Clarity Surface` block, it SHALL give that block to `scripts/clarity-gate.py --check-block` and SHALL write it only when the command exits 0. The command SHALL exit 0 only when the text is one block with one table, the table has a `Type` and a `Status` column and at least one row, every Type is exactly `terminology`, `ambiguity`, `missing-context` or `(none)`, and every Status is one of the five values that the gate of `/idd-diagnose` reads (`surfaced`, `deferred`, `resolved`, `dismissed`, `passed`). Otherwise it SHALL exit 1 and name each fault on its error output, with the row and the value. It SHALL NOT rewrite a value: the skill corrects the block and runs the check again.
+Before `/idd-clarify` writes a new `### Clarity Surface` block, it SHALL give that block to `scripts/clarity-gate.py --check-block` and SHALL write it only when the command exits 0. The command SHALL exit 0 only when the text is one block with one table, the text holds nothing but the block (nothing before its heading, nothing after its end), the table has exactly one `Type` and exactly one `Status` column and at least one row, every Type is exactly `terminology`, `ambiguity`, `missing-context` or `(none)`, and every Status is one of the five values that the gate of `/idd-diagnose` reads (`surfaced`, `deferred`, `resolved`, `dismissed`, `passed`). Otherwise it SHALL exit 1 and name each fault on its error output, with the row and the value. It SHALL NOT rewrite a value: the skill corrects the block and runs the check again.
 
 #### Scenario: the model writes a type of its own
 
@@ -203,6 +203,8 @@ Before `/idd-clarify` writes a new `### Clarity Surface` block, it SHALL give th
 | a Type outside the list | 1 |
 | the Status `open` | 1 |
 | no table, no Status column, no row, or no block | 1 |
+| two Status columns | 1 |
+| a section after the block, or text before it | 1 |
 
 ---
 ### Requirement: The row lookup reads a body with CRLF line ends
