@@ -25,6 +25,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   merge counts when origin still names its tip, as GitHub does with `refs/pull/<n>/head`); otherwise it keeps the
   folder and prints each reason. There is no `--force`. `idd-close` Step 6.7 calls it after the worktree cleanup,
   best-effort. A close that itself runs inside the clone keeps it. Changes `idd-836-clone-list-cleanup`, `idd-836-fix1`.
+- **`idd-close` also looks for the issue's pull requests in the repository `origin` names (#813).** Step 1.5, Step
+  1.55 and Step 4.5 asked only the repository the issue lives in. With a separate code repository the pull request is
+  opened there: Step 1.5 passed with it still open, Step 1.55 said "no merged PR", Step 4.5 fell back to the commits.
+  A separate code repository is now a supported setup: when `origin` is another repository on github.com,
+  `scripts/issue-prs.py` reads its pull requests that cite the issue by the full form `OWNER/REPO#N` (a bare `#N`
+  there is that repository's own number, so a fork or an unrelated clone gives no false match), and the three steps
+  add them to their own. When that repository cannot be asked, each step says that its pull requests were not looked
+  at; the close is not refused for it. Change `idd-813-origin-repo-pull-requests`.
 - **`idd-close` says when the checklist was written before a later fix round (#817).** The checklist of
   `## Implementation Complete` is posted once; a fix round after a verify adds commits and nothing posts it again, and
   Step 0 reads the ticks of the newest one. After Step 0, `scripts/ic-stale.py` lists what came after that comment: a

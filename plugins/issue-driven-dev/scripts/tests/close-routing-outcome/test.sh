@@ -36,6 +36,14 @@ cat > "$STUB/gh" <<'GH'
 # block prints what -q selects, so an expression that does not select the one
 # field asked for fails too (review of PR #685).
 printf '%s\n' "$*" >> "$GH_LOG"
+if [ "$1" = api ]; then
+  # issue-prs.py (#813): the issue's creation time, and the merged pull requests of origin's repository
+  case "$2" in
+    repos/owner/repo/issues/*) printf '{"created_at":"2026-01-01T00:00:00Z"}\n'; exit 0 ;;
+    repos/*/pulls\?*) [ -n "${GH_ORIGIN_LIST:-}" ] && { printf '%s' "$GH_ORIGIN_LIST"; exit 0; } ;;
+  esac
+  echo "gh: HTTP 404" >&2; exit 1
+fi
 if [ "$1 $2" = "pr list" ]; then
   # the block's own lookup of the merged pull requests (review of PR #809): $EW_JSON of Step 1.5 does not survive
   # into a later Bash call. As gh does: --repo is required here, and the list is cut at --limit (30 without it).
@@ -104,7 +112,7 @@ run() {
   local f=""; [ "$1" = zsh ] && f=-f   # zsh -f: without it zsh reads ~/.zshenv, which can put the real gh before the stub
   : > "$WORK/gh.log"; : > "$WORK/route.log"
   ( cd "${5:-$C}" && PATH="$STUB:$PATH" GH_LOG="$WORK/gh.log" ROUTE_LOG="$WORK/route.log" GH_PR_STATE="$3" \
-      GH_PR_LIST="${PR_LIST:-[]}" GH_LIST_FAIL="${LIST_FAIL:-0}" \
+      GH_PR_LIST="${PR_LIST:-[]}" GH_LIST_FAIL="${LIST_FAIL:-0}" GH_ORIGIN_LIST="${ORIGIN_LIST:-}" IDD_CLOSE_STAGE_TEST="${STAGE:-0}" \
       PR_NUMBER="$2" NUMBER="${4:-42}" GITHUB_REPO=owner/repo EW_JSON="${EW:-}" CLAUDE_PLUGIN_ROOT="$PLUGIN" \
       "$1" $f "$BLOCK" ) > "$WORK/out.txt" 2> "$WORK/err.txt"
 }
@@ -203,6 +211,31 @@ for sh in $SHELLS; do
 
   run "$sh" "" MERGED 4x
   assert_eq   "$sh: an issue reference that is not a number → no outcome is written" "" "$(cat "$WORK/route.log")"
+done
+
+# (#813) The issue lives in owner/repo and origin is another repository on github.com (in test mode a local path
+# stands for one): a merged pull request there that declares owner/repo#N is the issue's pull request.
+# spec-example: idd-close-routing-outcome / a merged pull request of origin's repository
+origin_list() { # body → the list of merged pull requests of origin's repository, one entry
+  printf '[{"number":8,"created_at":"2026-02-01T00:00:00Z","merged_at":"2026-02-02T00:00:00Z","body":"%s","html_url":"u","merge_commit_sha":null,"head":{"ref":"b","sha":"%040d"}}]' "$1" 8
+}
+for sh in $SHELLS; do
+  # #99 is named by no commit of origin's default branch
+  STAGE=1 ORIGIN_LIST="$(origin_list 'Refs owner/repo#99')" run "$sh" "" MERGED 99
+  assert_eq   "$sh: origin's merged PR declares owner/repo#99 → merged" merged "$(outcome)"
+  assert_grep "$sh: ...and one line says where it looked" "routing outcome: origin of this clone is " "$(cat "$WORK/err.txt")"
+  STAGE=1 ORIGIN_LIST="$(origin_list 'see owner/repo#99')" run "$sh" "" MERGED 99
+  assert_eq   "$sh: origin's merged PR only mentions it, no commit names it → abandoned" abandoned "$(outcome)"
+  STAGE=1 ORIGIN_LIST="$(origin_list 'Refs #99')" run "$sh" "" MERGED 99
+  assert_eq   "$sh: a bare #99 in origin's repository is its own number → abandoned" abandoned "$(outcome)"
+  STAGE=1 run "$sh" "" MERGED 99
+  assert_eq   "$sh: origin's pull requests cannot be read, no commit names it → no outcome is written" "" "$(cat "$WORK/route.log")"
+  assert_grep "$sh: ...one line says they were not looked at" "routing outcome: the pull requests of origin (" "$(cat "$WORK/err.txt")"
+  assert_grep "$sh: ...and one says why nothing is recorded" "routing outcome not recorded: the merged pull requests of #99 could not be looked up" "$(cat "$WORK/err.txt")"
+  STAGE=1 run "$sh" "" MERGED 42
+  assert_eq   "$sh: origin's pull requests cannot be read, a commit names the issue → merged, as a commit that is seen always is" merged "$(outcome)"
+  run "$sh" "" MERGED 99
+  assert_eq   "$sh: origin does not read as a repository → as before: abandoned" abandoned "$(outcome)"
 done
 
 # idd-route not installed → the step does nothing and does not fail

@@ -541,7 +541,18 @@ OPEN_PRS=$(printf '%s' "$OPEN_PRS" | jq -c '.[]' | while read -r pr; do
   m=$(gh pr view "$(printf '%s' "$pr" | jq -r .number)" --repo "$GITHUB_REPO" --json mergeable -q .mergeable 2>/dev/null)
   printf '%s' "$pr" | jq -c --arg m "${m:-UNKNOWN}" '. + {mergeable: $m}'
 done | jq -s '.')
+# >>> origin-open-prs
+# #813: origin of this clone is another repository on github.com (a separate code repository) → its open pull
+# requests that cite $GITHUB_REPO#N count too. What was not looked at is said, never passed over.
+ORIGIN_ROWS=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-prs.py" --cwd "${WORKDIR:-$PWD}" --repo "$GITHUB_REPO" --issue "$NUMBER" --state open 2>/dev/null) \
+  || ORIGIN_ROWS=$(printf 'say\tthe pull requests of origin were not looked at (the helper did not run)')
+printf '%s\n' "$ORIGIN_ROWS" | awk -F'\t' '$(1) == "say" { print "Step 1.5: " $(2) }'
+OPEN_PRS=$(printf '%s\n' "$ORIGIN_ROWS" | awk -F'\t' '$(1) == "pr"' \
+  | jq -R -c 'split("\t") | {number: .[1], url: .[3], headRefName: .[4], mergeable: .[6]}' | jq -s -c --argjson have "$OPEN_PRS" '$have + .')
+# <<< origin-open-prs
 ```
+
+**程式放在另一個 repo 時（#813）**：`origin` 是 github.com 上的另一個 repo 時，那裡引用 `<issue 的 repo>#N` 的 open PR 併進清單，下表照用。查不了時印「the pull requests of origin … were not looked at」，照常往下，不拒絕結案（fork 與無關的 clone 也讀成另一個 repo）。規則在 [pr-issue-matching.md](../../references/pr-issue-matching.md)；Step 1.55、4.5 用同一支。
 
 > 比對由 `scripts/check-existing-work.sh` 負責（#366；精確比對規則與時序檢查在那裡，不在此重寫）。本 gate 把證據種類 E1（宣告）與 E2（只提及）都算數 —— 這**不是**「只提及也算在處理」的判斷，而是維持 close gate 一直以來的語意；是否改成只擋宣告是另一個決定（見 #366 的 Non-Goals）。Step 1.55 仍用自己的 jq（它需要已 merge 的只提及 PR 與 `headRefOid`，helper 不回報）。
 
@@ -625,6 +636,15 @@ else
     # Never the "no merged PR" sentence below: this step did not see that there is none, it could not look.
     echo "note: Step 1.55 could not look up the merged pull requests for #$NUMBER (gh or jq failed) — merge-completeness was not verified against a pull request; close continues"
   fi
+  # #813: origin is another repository on github.com → its merged pull requests that cite $GITHUB_REPO#N are
+  # candidates too. Not looked at (another host, gh failed, list cut) is said, and is not "no merged PR".
+  ORIGIN_ROWS=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-prs.py" --cwd "$WORKDIR" --repo "$GITHUB_REPO" --issue "$NUMBER" --state merged 2>/dev/null) \
+    || ORIGIN_ROWS=$(printf 'status\tunread\nsay\tthe pull requests of origin were not looked at (the helper did not run)')
+  printf '%s\n' "$ORIGIN_ROWS" | awk -F'\t' '$(1) == "say" { print "Step 1.55: " $(2) }'
+  ORIGIN_CANDS=$(printf '%s\n' "$ORIGIN_ROWS" | awk -F'\t' '$(1) == "pr" && $(3) ~ /^[0-9a-f]+$/ { print $(2) " " $(3) }')
+  [ -z "$ORIGIN_CANDS" ] || CANDIDATES="${CANDIDATES:+$CANDIDATES
+}$ORIGIN_CANDS"
+  case "$(printf '%s\n' "$ORIGIN_ROWS" | head -1)" in *unread|*cut|*not-github) [ "$LOOKUP" != ok ] || LOOKUP=origin-unread ;; esac
   if [ -z "$CANDIDATES" ]; then
       LOCAL_BRANCH=$(git -C "$WORKDIR" branch --list "idd/${NUMBER}-*" --format='%(refname:short)' | head -1)
       [ -z "$LOCAL_BRANCH" ] || CANDIDATES="branch $LOCAL_BRANCH"
@@ -670,7 +690,7 @@ else
     MC_UNLANDED=""   # the candidates with commits that did not land; any entry → the question below
     while IFS=' ' read -r CAND BRANCH_REF; do
       [ -n "$BRANCH_REF" ] || continue
-      case "$CAND" in '#'*) CAND="PR $CAND" ;; *) CAND="local branch" ;; esac
+      case "$CAND" in *'#'*) CAND="PR $CAND" ;; *) CAND="local branch" ;; esac
       ERRF=$(mktemp)
       OUT=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/check-merge-completeness.sh" \
               --repo "$WORKDIR" --branch "$BRANCH_REF" --baseline "$MC_BASE" 2>"$ERRF")
@@ -701,7 +721,7 @@ fi
 
 baseline 是 fetch 成功之後的 `FETCH_HEAD`，不是 `origin/<default>`（同 Step 1.57）：fetch 失敗、或 fetch refspec 不含預設 branch 時，追蹤 ref 停在上一次的位置，拿它比會把沒落地的判成乾淨。fetch 不成功就印「could not fetch the default branch」那一行、不檢查、結案繼續。
 
-**預設 branch 的名稱向被 fetch 的那個 repo 問（#494）**。這一步從 `origin` fetch 預設 branch 當 baseline。`scripts/origin-repo.py` 比對 `origin` 與 `$GITHUB_REPO`，只有三種回答，不得類推第四種：`same`（照舊用 `gh repo view "$GITHUB_REPO"` 取名稱）、`other <host/owner/repo>`（`origin` 讀得出是另一個 repo：獨立的程式 repo、`--repo` 指到別處、fork；名稱改由 `origin` 自己回答，並印一行寫明）、`unknown`（沒有 `origin`，或它的 URL 讀不成一個 repo；照舊）。名稱讀不到時印「could not read the default branch」那一行、不檢查，結案繼續。PR 仍然在 `$GITHUB_REPO` 查：程式 repo 的 PR 開在別處時，這一步找不到它，會印「no merged PR」。
+**預設 branch 的名稱向被 fetch 的那個 repo 問（#494）**。這一步從 `origin` fetch 預設 branch 當 baseline。`scripts/origin-repo.py` 比對 `origin` 與 `$GITHUB_REPO`，只有三種回答，不得類推第四種：`same`（照舊用 `gh repo view "$GITHUB_REPO"` 取名稱）、`other <host/owner/repo>`（`origin` 讀得出是另一個 repo：獨立的程式 repo、`--repo` 指到別處、fork；名稱改由 `origin` 自己回答，並印一行寫明）、`unknown`（沒有 `origin`，或它的 URL 讀不成一個 repo；照舊）。名稱讀不到時印「could not read the default branch」那一行、不檢查，結案繼續。PR 在 `$GITHUB_REPO` 查；`origin` 是 github.com 上的另一個 repo 時，那個 repo 裡引用 `$GITHUB_REPO#N` 的已合併 PR 也是候選（`scripts/issue-prs.py`，#813），查不了時印「were not looked at」那一行、不印「no merged PR」。
 
 **每一個候選都檢查（#533）**。提到這張 issue 的已合併 PR 不只一個時，逐一檢查，不取第一個：第一個常常是別張 issue 的 PR，只在說明裡提到這一張（開 follow-up issue 的那張 PR 一定提到它）。只檢查它，等於替別的 branch 回報「乾淨」。有幾個候選、各是哪一個，印成一行；每一則警告與 rc=4 的說明都帶上是哪一個 PR。不依 branch 名稱或 `Refs #N` 挑「自己的」那一個：挑錯就漏檢，全部檢查不會。任何一個候選回 rc=3 都走下面的詢問；被點名的 PR 屬於別張 issue 時，那些 commit 是那張 issue 的事，選 `close anyway` 並在註記寫明。
 
@@ -1273,6 +1293,15 @@ else
       case "$PR_NUMBER" in *[!0-9]*) PR_NUMBER=""; ROUTE_PRS=failed ;; esac
     fi
   fi
+  # #813: no pull request in $GITHUB_REPO → the merged one that declares $GITHUB_REPO#N in origin's repository
+  ROUTE_ORIGIN_PR=""
+  if [[ -z "$PR_NUMBER" && "$ROUTE_PRS" != skip ]]; then
+    ORIGIN_ROWS=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-prs.py" --cwd "$REPO_PATH" --repo "$GITHUB_REPO" --issue "$NUMBER" --state merged 2>/dev/null) \
+      || ORIGIN_ROWS=$(printf 'status\tunread\nsay\tthe pull requests of origin were not looked at (the helper did not run)')
+    printf '%s\n' "$ORIGIN_ROWS" | awk -F'\t' '$(1) == "say" { print "routing outcome: " $(2) }' >&2
+    ROUTE_ORIGIN_PR=$(printf '%s\n' "$ORIGIN_ROWS" | awk -F'\t' '$(1) == "pr" && $(6) == "declared" { print $(2); exit }')
+    case "$(printf '%s\n' "$ORIGIN_ROWS" | head -1)" in *unread|*cut) ROUTE_PRS=failed ;; esac
+  fi
   OUTCOME=""
   case "${NUMBER:-}" in
     ''|*[!0-9]*) echo "routing outcome not recorded: the issue reference '${NUMBER:-}' is not a number (non-fatal)" >&2 ;;
@@ -1284,6 +1313,8 @@ else
           OPEN|CLOSED) OUTCOME="abandoned" ;;
           *) echo "routing outcome not recorded: the state of PR #$PR_NUMBER could not be read (non-fatal)" >&2 ;;
         esac
+      elif [[ -n "$ROUTE_ORIGIN_PR" ]]; then
+        OUTCOME="merged"     # read from the list of merged pull requests of origin's repository (#813)
       else
         # The direct-commit path has no pull request to ask. origin answers for its own default branch (#494), and
         # the commit the fetch returned is read, not a tracking ref that may be stale.
@@ -1333,11 +1364,12 @@ outcome 只由下表決定，封閉列舉，不得依性質相似類推（#601�
 | 有 | 狀態是 `MERGED` | `merged` |
 | 有 | 狀態是 `OPEN` 或 `CLOSED` | `abandoned` |
 | 有 | 狀態讀不到（`gh` 失敗、或印出的不是這三個值） | 不寫，印一行原因：讀不到不等於沒合併 |
+| issue 的 repo 沒有；`origin` 是 github.com 上的另一個 repo，那裡有宣告 `<issue 的 repo>#N` 的已合併 PR（#813） | 它在已合併的清單裡 | `merged` |
 | 沒有 | `origin` 的預設 branch 上有 commit 引用這張 issue | `merged`（直接 commit 的路徑：改動已經在預設 branch 上） |
 | 沒有 | `origin` 的預設 branch 上沒有 commit 引用這張 issue | `abandoned`（沒有改動就結案，例如 wontfix） |
 | 沒有 | `origin` 的預設 branch 讀不到（沒有 `origin`、連不上、不在 git repo 裡） | 不寫，印一行原因 |
 | 沒有 | 沒找到 commit，但 `git log` 失敗或這個 clone 是 shallow（歷史不完整） | 不寫，印一行原因：沒搜完整段歷史，不能說沒有 |
-| 查不到 | 已合併 PR 的清單讀不到（或讀滿上限而沒有符合的），預設 branch 上也沒有 commit 引用 | 不寫，印一行原因：不知道有沒有 PR，不能記成 `abandoned` |
+| 查不到 | 已合併 PR 的清單讀不到（或讀滿上限而沒有符合的；`origin` 那個 repo 的清單讀不到或沒讀完也算，#813），預設 branch 上也沒有 commit 引用 | 不寫，印一行原因：不知道有沒有 PR，不能記成 `abandoned` |
 
 「這張 issue 的 PR」是呼叫端給的 `$PR_NUMBER`；沒有給時，取 Step 1.5 的 `$EW_JSON` 裡的宣告 PR；兩者都沒有時（shell 變數不跨 Bash 呼叫，這一段常常是單獨執行的），區塊自己查已合併的 PR：清單讀到上限 1000 筆，內文在 code fence 之外有一行以 `Refs`／`Closes`／`Fixes`／`Resolves` 開頭、並帶精確比對的 `#N` 才算（與 `check-existing-work.sh` 的宣告規則相同）。`$EW_JSON` 那一條取的是宣告這張 issue 的已合併 PR（`check-existing-work.sh` 的證據 E3，有好幾個時取編號最大的，也就是最新的）。只在說明裡提到這張 issue 的 PR 不算。引用的比對用 `references/pr-issue-matching.md` 的精篩（`#N` 前面不是 repo 引用的字元、後面不是數字），另外認 `<這張 issue 的 repo>#N` 的寫法（程式放在獨立 repo 時的寫法）。預設 branch 的名稱由 `origin` 自己回答（`scripts/origin-repo.py default-branch`，#494），讀的是 fetch 回來的那個 commit。
 

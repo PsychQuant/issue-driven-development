@@ -75,6 +75,21 @@ MATCHED=$(printf '%s' "$MATCHED" | jq --arg t "$ISSUE_CREATED" 'map(select(.crea
 
 那是最接近權威的來源，但語意不完全一致（它包含任何 cross-reference，不限於「這個 PR 要修這個 issue」），且需要 GraphQL 分頁。**本契約是務實解，不是權威解** —— 這一點要留在實作註解裡，免得後人以為問題已從根解決。
 
+## PR 開在另一個 repo 時：只認完整寫法（#813、#816、#817）
+
+issue 所在的 repo 與放程式的 repo 是兩個 repo 時（issue tracker 與程式分開），PR 開在程式 repo，引用寫成 `OWNER/REPO#N`。這種 PR 由 `scripts/lib/issueprs.py` 查，它是這個查詢的唯一實作：`scripts/issue-prs.py`（`idd-close` Step 1.5、1.55、4.5）、`scripts/marketplace-members.py`（Step 6.5）與 `scripts/ic-stale.py`（Step 0 之後的提示）都呼叫它，不自帶 pattern。
+
+到哪個 repo 查，由這個 clone 的 `origin` 決定（`scripts/origin-repo.py`）。只有這四種，不得類推第五種：
+
+| `origin` | 查哪裡 | 算數的引用 |
+|---|---|---|
+| 就是 issue 的 repo | issue 的 repo | 上面的精篩（`#N`） |
+| github.com 上的另一個 repo（獨立的程式 repo、fork、站在無關的 clone 用 `--repo`） | `origin` 那個 repo | **只有** `<issue 的 repo>#N` 的完整寫法（不分大小寫；前面不得緊鄰 `[A-Za-z0-9_./-]`，後面不得緊鄰數字）。那邊的裸 `#N` 是它自己的編號，一律不算 |
+| 另一個 host 上的 repo | 不查 | 呼叫端印出「沒有查」，不當成「沒有 PR」 |
+| 沒有 `origin`，或 URL 讀不成一個 repo | 不查 | 與 #813 之前相同 |
+
+因為只認完整寫法，fork 與無關的 clone 不會誤中：它們的 PR 不會在號碼前面寫 issue repo 的名字。宣告與提及的分法、時序檢查（PR 不得早於 issue）與上面相同。清單走 REST（`gh pr list --search` 是 GraphQL，cloud session 會被擋），依建立時間由新到舊讀，讀到第一個早於 issue 的 PR 就停；讀了十頁還沒停就是沒讀完，結果是「查不到」，不是「沒有」。
+
 ## 呼叫點
 
 兩類：**用 helper**（上一節，沒有自己的 pattern）與**自帶 jq 精篩**（上面「契約」那段）。
@@ -87,6 +102,8 @@ MATCHED=$(printf '%s' "$MATCHED" | jq --arg t "$ISSUE_CREATED" 'map(select(.crea
 | `skills/idd-diagnose/SKILL.md` Step 1 之後 | 寫進 Diagnosis 的 `### Existing work`，只報告 | helper | 診斷漏掉已有的 PR |
 | `skills/idd-close/SKILL.md` Step 1.5 | PR gate | helper（gate 語意不變：E1 與 E2 都擋） | 誤以為有未 merge 的 PR → **擋住合法的 close** |
 | `skills/idd-close/SKILL.md` Step 1.55 | branch resolution | 自帶 jq；多筆命中時每一筆都檢查，不取第一筆（#533），由 `scripts/tests/close-merge-lookup` 照原文執行（#375） | 只檢查到別的 PR 的 headRefOid → 替錯的 branch 回報乾淨 |
+| `skills/idd-close/SKILL.md` Step 1.5、1.55、4.5 | `origin` 是另一個 repo 時，那個 repo 的 PR | `scripts/issue-prs.py`（上一節；只認完整寫法） | 漏看程式 repo 裡還開著的 PR 就結案 |
+| `skills/idd-close/SKILL.md` Step 6.5、Step 0 之後的提示 | 已合併 PR 的檔案與 commit | `scripts/lib/issueprs.py`（上一節；只認宣告） | 拿別張 issue 的 PR 當證據 |
 | `skills/idd-verify/SKILL.md` Step 0.5 | auto-detect input source | 自帶 jq | 對錯的 PR 跑 verify |
 | `skills/idd-report/SKILL.md` | 統計 | 自帶 jq | 數字偏誤 |
 | `skills/idd-list/SKILL.md` Step 3.5 | issue→PR 索引與 cluster | **私有 regex `#(\d{1,7})\b`，不符合本契約**（#368） | 跨 repo 形式與只提及都被算成「有 PR」 |
