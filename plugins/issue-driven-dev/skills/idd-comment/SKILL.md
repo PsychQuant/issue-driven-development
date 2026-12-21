@@ -116,7 +116,7 @@ if [ -n "$RESUME_SPECTRA" ]; then
 fi
 
 # Signal 2: --source 含 spectra-discuss
-if echo "$SOURCE" | grep -qi "spectra-discuss"; then
+if printf '%s\n' "$SOURCE" | grep -qi "spectra-discuss"; then
   SPECTRA_BRIDGE_ACTIVE=1
 fi
 
@@ -196,8 +196,8 @@ Options (視 type 而定)：
 
 ```bash
 # Step 2 — 抓清單
-OWNER=$(echo "$GITHUB_REPO" | cut -d/ -f1)
-REPO=$(echo "$GITHUB_REPO" | cut -d/ -f2)
+OWNER=$(printf '%s\n' "$GITHUB_REPO" | cut -d/ -f1)
+REPO=$(printf '%s\n' "$GITHUB_REPO" | cut -d/ -f2)
 # Same scratch dir as `rules/tagging-collaborators.md`, and created the same
 # fail-closed way. This skill used to keep its own PID-suffixed copy of the
 # collaborators file directly under the temp directory; the rule moved to a

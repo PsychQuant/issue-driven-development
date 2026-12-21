@@ -180,6 +180,7 @@ fence_after() { # file, text of a heading: the first bash block below it
   awk -v h="$2" 'index($0, h) && !on { on = 1; next } on && /^```bash/ { f = 1; next } f && /^```/ { exit } f { print }' "$1"
 }
 RUN="$FX/run"; mkdir -p "$RUN/bin" "$RUN/plugin/scripts"
+cp "$PLUGIN_ROOT/scripts/issue-body.py" "$RUN/plugin/scripts/"   # the chain audit composes the body with it (#802)
 cat > "$RUN/plugin/scripts/gh-egress.sh" <<'STUB'
 printf '%s\n' "$*" >> "$RUN/egress.log"; while [ $# -gt 0 ]; do [ "$1" = --body ] && printf '%s' "$2" > "$RUN/sent"; [ "$1" = --body-file ] && cat "$2" > "$RUN/sent"; shift; done
 exit "${EGRESS_RC:-0}"

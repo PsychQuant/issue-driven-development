@@ -128,15 +128,15 @@ if [ -z "$ORIGIN" ]; then
 fi
 
 REPO_JSON=$(gh repo view "$ORIGIN" --json isFork,parent,viewerPermission 2>/dev/null)
-IS_FORK=$(echo "$REPO_JSON" | jq -r '.isFork')
-UPSTREAM=$(echo "$REPO_JSON" | jq -r '.parent.nameWithOwner // empty')
+IS_FORK=$(printf '%s\n' "$REPO_JSON" | jq -r '.isFork')
+UPSTREAM=$(printf '%s\n' "$REPO_JSON" | jq -r '.parent.nameWithOwner // empty')
 
 # third-party clone 偵測(hybrid,#192;同 idd-issue Step 0.5.E)
 ORIGIN_OWNER="${ORIGIN%%/*}"
 SELF_LOGIN=$(gh api user --jq .login 2>/dev/null)
 IS_THIRD_PARTY=false
 if [ -n "$SELF_LOGIN" ] && [ "$ORIGIN_OWNER" != "$SELF_LOGIN" ]; then
-  VPERM=$(echo "$REPO_JSON" | jq -r '.viewerPermission // empty')
+  VPERM=$(printf '%s\n' "$REPO_JSON" | jq -r '.viewerPermission // empty')
   case "$VPERM" in
     WRITE|MAINTAIN|ADMIN) IS_THIRD_PARTY=false ;;
     READ|TRIAGE)          IS_THIRD_PARTY=true  ;;
@@ -189,7 +189,7 @@ mkdir -p .claude/.idd
 cat > .claude/.idd/local.json <<EOF
 {
   "github_repo": "$TARGET",
-  "github_owner": "$(echo $TARGET | cut -d/ -f1)",
+  "github_owner": "$(printf '%s\n' "$TARGET" | cut -d/ -f1)",
   "attachments_release": "attachments"$([ -n "$TRACKING_UPSTREAM" ] && echo ",
   \"tracking_upstream\": \"$TRACKING_UPSTREAM\"")
 }
@@ -207,7 +207,7 @@ mkdir -p .claude/.idd
 cat > .claude/.idd/local.json <<EOF
 {
   "github_repo": "$TARGET",
-  "github_owner": "$(echo $TARGET | cut -d/ -f1)",
+  "github_owner": "$(printf '%s\n' "$TARGET" | cut -d/ -f1)",
   "attachments_release": "attachments",
   "pr_policy": "never"
 }

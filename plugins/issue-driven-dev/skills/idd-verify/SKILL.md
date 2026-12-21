@@ -898,14 +898,14 @@ fi
 
 # user 給的 issue 必須在 discovered set 裡
 for ISSUE in $(printf '%s' "$USER_ISSUES"); do
-  echo "$DISCOVERED" | grep -q "#$ISSUE" || {
+  printf '%s\n' "$DISCOVERED" | grep -q "#$ISSUE" || {
     echo "ABORT: PR #$PR does not ref #$ISSUE — correspondence broken."
     exit 1
   }
 done
 
 # discovered 比 user 給的多 → AskUserQuestion 確認 scope
-EXTRA=$(comm -23 <(echo "$DISCOVERED") <(echo "$USER_ISSUES" | sort -u))
+EXTRA=$(comm -23 <(printf '%s\n' "$DISCOVERED") <(printf '%s\n' "$USER_ISSUES" | sort -u))
 [ -n "$EXTRA" ] && AskUserQuestion "PR also refs $EXTRA — verify those too, or scope to $USER_ISSUES only?"
 ```
 
@@ -1774,8 +1774,8 @@ else
   AGENT=$(detect_agent_from_commits)
 
   # Scope from PR diff or commit range
-  SCOPE_FILES=$(echo "$VERIFIED_DIFF" | grep -c '^diff --git')
-  SCOPE_LOC=$(echo "$VERIFIED_DIFF" | grep -cE '^[+-][^+-]')
+  SCOPE_FILES=$(printf '%s\n' "$VERIFIED_DIFF" | grep -c '^diff --git')
+  SCOPE_LOC=$(printf '%s\n' "$VERIFIED_DIFF" | grep -cE '^[+-][^+-]')
 
   # Round trips: count implement→verify cycles seen for this issue
   ROUND_TRIPS=$(count_round_trips "$NUMBER")

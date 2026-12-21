@@ -71,7 +71,7 @@ When `place` gives no answer, Step 3.6 SHALL make no tag anywhere. In the `api` 
 
 - **GIVEN** a clone whose `origin` is written as `https://github.com/o/r.git`, with a local commit that is not pushed, and an issue 50 of `o/r`
 - **WHEN** the Step 3.6 block runs
-- **THEN** the clone and its remote have `idd-50-baseline` on the remote's commit, the unpushed commit is not part of it, and no REST request was sent
+- **THEN** the clone and its remote have `idd-50-baseline` on the remote's commit, the unpushed commit is not part of it, and the only request sent to GitHub is the lookup of the default branch, `gh api repos/o/r --jq .default_branch`
 - **AND** when `baseline-tag.py` cannot be run, there is no tag in the clone, nothing is pushed, and the output has the `⚠ auto_tag baseline:` line
 
 ##### Example: which origin counts as the issue's repository
@@ -89,16 +89,14 @@ When `place` gives no answer, Step 3.6 SHALL make no tag anywhere. In the `api` 
 - **THEN** it prints the answer of the row and exits 0
 
 <!-- @trace
-source: idd-645-baseline-tag-in-issue-repo
-updated: 2026-12-18
+source: idd-806-rest-lookups
+updated: 2026-12-20
 code:
   - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/references/config-protocol.md
-  - plugins/issue-driven-dev/scripts/baseline-tag.py
   - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
-  - plugins/issue-driven-dev/scripts/repo-current.py
 tests:
   - plugins/issue-driven-dev/scripts/tests/baseline-tag-remote-head/test.sh
-  - plugins/issue-driven-dev/scripts/tests/baseline-tag-guard/test.sh
   - plugins/issue-driven-dev/scripts/tests/baseline-tag-target/test.sh
+  - plugins/issue-driven-dev/scripts/tests/bundle-epic-create/test.sh
+  - plugins/issue-driven-dev/scripts/tests/baseline-tag-guard/test.sh
 -->
