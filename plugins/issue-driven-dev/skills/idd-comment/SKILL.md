@@ -195,46 +195,10 @@ Options (視 type 而定)：
 5. **Verify** — post 前 grep `@\w+` token 全部 cross-check 已驗證 set；未驗證 token = abort
 
 ```bash
-# Step 2 — 抓清單
-OWNER=$(echo "$GITHUB_REPO" | cut -d/ -f1)
-REPO=$(echo "$GITHUB_REPO" | cut -d/ -f2)
-# Same scratch dir as `rules/tagging-collaborators.md`, and created the same
-# fail-closed way. This skill used to keep its own PID-suffixed copy of the
-# collaborators file directly under the temp directory; the rule moved to a
-# mktemp dir and this copy did not, so the protocol's largest consumer had
-# silently diverged from the protocol.
-# (The old literals are described rather than quoted: the #288 scan reads these
-#  files, and writing a banned path into the explanation of why it is banned is
-#  the first thing that check trips on. Third time in this repo.)
-TAG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/idd-tagging-XXXXXX") || {
-  echo "✗ cannot create a scratch dir for tagging — refusing to continue" >&2; exit 1; }
-# EXIT cleans up; each SIGNAL cleans up, restores the default disposition, and
-# re-raises itself. The one-liner `trap '...' EXIT HUP INT TERM` looked tidier
-# and did something else: on HUP/TERM it ran the cleanup AND replaced the
-# default termination semantics, so a caller without `set -e` carried on into
-# the verification loop below with the directory already deleted — grep found
-# nothing, the loop ran zero times, and the mention gate passed silently. Third
-# route into the same silent pass (missing file, missing value, now a swallowed
-# signal); this one dies the way the sender asked.
-idd_tag_cleanup() { rm -rf "$TAG_DIR"; }
-idd_tag_on_signal() { sig="${1}"; idd_tag_cleanup; trap - "$sig"; kill -s "$sig" $$; }
-trap idd_tag_cleanup EXIT
-for sig in HUP INT TERM; do
-  # shellcheck disable=SC2064  — $sig must expand NOW, one handler per signal
-  trap "idd_tag_on_signal $sig" "$sig"
-done
-# `[...]` and `--paginate`, and both matter for the same reason: the consumer
-# below runs `jq -e ".[] | select(.login == ...)"` on this file.
-#
-# Without the brackets `--jq` emits a STREAM of objects, so `.[]` iterates the
-# FIELDS of each one and `select` asks a STRING for `.login` — a type error, rc=5,
-# and EVERY legitimate mention refused. The MENTION_ATTESTED path shipped last
-# round could not work for anyone.
-#
-# Without `--paginate`, collaborator 31 and onward simply are not in the file, and
-# the gate aborts the post naming a real collaborator as unverified.
-gh api repos/$OWNER/$REPO/collaborators --paginate --jq '[.[] | {login, name}]' \
-  | jq -s 'add // []' > "$TAG_DIR/collaborators.json"
+# Step 2 — 抓清單，印出 login 與 name。區塊自己帶值（#414）：換成這次的 repo，保留單引號
+GITHUB_REPO='<OWNER/REPO>'
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" repo="$GITHUB_REPO" || exit 1
+gh api "repos/$GITHUB_REPO/collaborators" --paginate --jq 'map("\(.login)\t\(.name // "")") | .[]'
 ```
 
 **禁止**：從訓練記憶、聊天歷史、git log 推測 @handle。API 失敗 = 取消 tagging（post comment 但不含 mention，並告訴使用者）。
@@ -537,9 +501,53 @@ echo "→ calibrate header: status=${PW_STATUS:-unread} disclosures=${PW_DISCLOS
 
 ### Step 3.5: Verify mentions (v2.32.0+)
 
-Post 前最後一道防線：
+Post 前最後一道防線，與送出寫在 Step 4 的**同一個區塊**（#414）：每次 Bash 呼叫都是新的 shell，分開的區塊讀不到前一個建的暫存目錄。
+
+先用 Write 把留言定稿寫進 `mktemp -d` 建的目錄裡的一個檔案。區塊開頭四個值由你填入，保留單引號：`<N>` issue 號、`<OWNER/REPO>`、`<SCRUB>`（`enforce`、`warn` 或 `light`）、`<FILE>` 那個檔案的絕對路徑。沒填或填錯，區塊在送出前停下。
+
+### Step 4: Post comment
 
 ```bash
+NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'; SCRUB_LEVEL='<SCRUB>'; BODY_FILE='<FILE>'
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" file="$BODY_FILE" || exit 1
+OWNER=${GITHUB_REPO%%/*}; REPO=${GITHUB_REPO#*/}
+# Same scratch dir as `rules/tagging-collaborators.md`, and created the same
+# fail-closed way. This skill used to keep its own PID-suffixed copy of the
+# collaborators file directly under the temp directory; the rule moved to a
+# mktemp dir and this copy did not, so the protocol's largest consumer had
+# silently diverged from the protocol.
+# (The old literals are described rather than quoted: the #288 scan reads these
+#  files, and writing a banned path into the explanation of why it is banned is
+#  the first thing that check trips on. Third time in this repo.)
+TAG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/idd-tagging-XXXXXX") || {
+  echo "✗ cannot create a scratch dir for tagging — refusing to continue" >&2; exit 1; }
+# EXIT cleans up; each SIGNAL cleans up, restores the default disposition, and
+# re-raises itself. The one-liner `trap '...' EXIT HUP INT TERM` looked tidier
+# and did something else: on HUP/TERM it ran the cleanup AND replaced the
+# default termination semantics, so a caller without `set -e` carried on into
+# the verification loop below with the directory already deleted — grep found
+# nothing, the loop ran zero times, and the mention gate passed silently. Third
+# route into the same silent pass (missing file, missing value, now a swallowed
+# signal); this one dies the way the sender asked.
+idd_tag_cleanup() { rm -rf "$TAG_DIR"; }
+idd_tag_on_signal() { sig="${1}"; idd_tag_cleanup; trap - "$sig"; kill -s "$sig" $$; }
+trap idd_tag_cleanup EXIT
+for sig in HUP INT TERM; do
+  # shellcheck disable=SC2064  — $sig must expand NOW, one handler per signal
+  trap "idd_tag_on_signal $sig" "$sig"
+done
+# `[...]` and `--paginate`, and both matter for the same reason: the consumer
+# below runs `jq -e ".[] | select(.login == ...)"` on this file.
+#
+# Without the brackets `--jq` emits a STREAM of objects, so `.[]` iterates the
+# FIELDS of each one and `select` asks a STRING for `.login` — a type error, rc=5,
+# and EVERY legitimate mention refused. The MENTION_ATTESTED path shipped last
+# round could not work for anyone.
+#
+# Without `--paginate`, collaborator 31 and onward simply are not in the file, and
+# the gate aborts the post naming a real collaborator as unverified.
+gh api repos/$OWNER/$REPO/collaborators --paginate --jq '[.[] | {login, name}]' \
+  | jq -s 'add // []' > "$TAG_DIR/collaborators.json"
 # 這個 gate 讀的檔案必須先**存在**且**是真的 body**。
 #
 # 它原本讀一個 PID 後綴的暫存檔（檔名不在此逐字重寫 —— #288 的掃描會讀這個檔案，
@@ -550,6 +558,7 @@ Post 前最後一道防線：
 # 「Post 前最後一道防線」的 gate
 # **永遠靜默通過**。與 `rules/tagging-collaborators.md` 同一輪修掉的是同一個缺陷，
 # 只是這一份沒有人往外看一格。
+COMMENT_BODY=$(cat "$BODY_FILE") || { echo "✗ cannot read the comment file — refusing" >&2; exit 1; }
 : "${COMMENT_BODY:?draft body not set — refusing to certify 'no mentions' about text that was never staged}"
 printf '%s' "$COMMENT_BODY" > "$TAG_DIR/comment-body.md"
 [ -s "$TAG_DIR/comment-body.md" ] || {
@@ -568,18 +577,12 @@ for handle in $(printf '%s' "$MENTIONS"); do
 done
 
 # 通過的 login 就是 attestation。`MENTION_ATTESTED` 在本 skill 從未被賦值，而
-# Step 4 的 `${MENTION_ATTESTED:+--mention-attested=...}` 因此永遠省略該 flag ——
+# 下面的 `${MENTION_ATTESTED:+--mention-attested=...}` 因此永遠省略該 flag ——
 # 於是 gh-egress 的 mention net（#117）會把**任何**合法 @mention 一律 refuse
 # (exit 11)。documented flow 兩端同時斷：這裡的 gate 開不了火，那裡的網無條件擋。
 # idd-issue/SKILL.md:545 早就寫明了這個賦值慣例；本 skill 只是沒有照做。
 MENTION_ATTESTED=$(printf '%s' "$MENTIONS" | sed 's/^@//' | paste -sd, -)
-```
 
-通過驗證才進 Step 4。
-
-### Step 4: Post comment
-
-```bash
 # 用 --body-file 避免 backtick / 多行 escape 問題
 # 同一份已經過 gate 檢查的檔案，不另外再寫一次 —— 兩個檔名是這個 gate
 # 之所以能被繞過的原因。
@@ -590,9 +593,9 @@ COMMENT_FILE="$TAG_DIR/comment-body.md"
 # （#272）reply 且 points-from=user-pasted 時，SCRUB_LEVEL 先取 floor：
 #   [ "$SCRUB_LEVEL" = light ] && SCRUB_LEVEL=warn   # max(repo tier, warn)；enforce 維持 enforce
 # —— SKILL 端是主 gate（wrapper net item 4 只是 light 的機械兜底）。
-bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $NUMBER --repo $GITHUB_REPO --body-file "$COMMENT_FILE" \
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment "$NUMBER" --repo "$GITHUB_REPO" --body-file "$COMMENT_FILE" \
   --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}
-# 清理由 TAG_DIR 的 trap 負責（見 Step 2）。
+# 清理由上面的 trap 負責：這次呼叫結束時刪掉 TAG_DIR。
 ```
 
 ### Step 5: Report

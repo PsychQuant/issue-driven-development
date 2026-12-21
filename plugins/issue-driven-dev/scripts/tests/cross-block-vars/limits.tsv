@@ -2,17 +2,17 @@
 # variable the block did not set (#414). scan.py counts them; test.sh fails when a
 # skill is over its number. Remove a read, then lower the number. A new skill starts at 0.
 # The skills scan.py lists as EXEMPT have no line here.
-idd-all-chain	55
+idd-all-chain	50
 idd-ask	5
 idd-clarify	12
 idd-close	55
-idd-comment	25
+idd-comment	17
 idd-config	1
-idd-diagnose	29
+idd-diagnose	27
 idd-discuss	0
 idd-edit	0
 idd-find	3
-idd-implement	46
+idd-implement	43
 idd-plan	10
 idd-reorganize	2
 idd-report	15

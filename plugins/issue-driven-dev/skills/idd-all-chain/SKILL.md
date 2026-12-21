@@ -301,8 +301,11 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$ROOT_ISSUE" --repo "$GI
 與上面的 diagnosis-readiness 並列、同樣在建 cluster branch 與 manifest **之前**（user 在這裡停下時沒有任何東西要清）：對每個 root 問「是否已有 PR 或 branch 在處理它」。查詢只有一個實作 `scripts/check-existing-work.sh`（契約 [`references/pr-issue-matching.md`](../../references/pr-issue-matching.md)，行為 spec `idd-existing-work-lookup`）；本 skill 不自帶 PR 比對。每個 root 的 verdict 處置與 `idd-all` Step 0.5.1 的表**相同**（`clear` 繼續；`unknown` 印出並繼續；`resume` 在該 branch 上繼續；`blocked` attended 問三選一、unattended 停該 root），不在此重寫一份。
 
 ```bash
-EW_JSON=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/check-existing-work.sh" --cwd "$CWD" "$GITHUB_REPO" "${ROOT_ISSUES_SORTED[@]}") || EW_JSON='{}'   # 不是空字串：jq 收到空輸入什麼都不印，verdict 會變成空的
-for ROOT_ISSUE in "${ROOT_ISSUES_SORTED[@]}"; do
+# 區塊自己帶值（#414）：換成這次的 root issue 號（空白分隔）、repo 與工作目錄，保留單引號
+ROOTS='<N …>'; GITHUB_REPO='<OWNER/REPO>'; CWD='<CWD>'
+LIST=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issues="$ROOTS" repo="$GITHUB_REPO" dir="$CWD") || exit 1   # 沒填、空的清單都在這裡停：迴圈跑零次不算檢查過
+EW_JSON=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/check-existing-work.sh" --cwd "$CWD" "$GITHUB_REPO" $(printf '%s' "$LIST")) || EW_JSON='{}'   # 不是空字串：jq 收到空輸入什麼都不印，verdict 會變成空的
+for ROOT_ISSUE in $(printf '%s' "$LIST"); do
   V=$(printf '%s' "$EW_JSON" | jq -r --arg n "$ROOT_ISSUE" '.issues[$n].verdict // "unknown"')
   R=$(printf '%s' "$EW_JSON" | jq -r --arg n "$ROOT_ISSUE" '.issues[$n].reason // "lookup produced no result"')
   echo "→ Existing work: #$ROOT_ISSUE verdict=$V ${R:+($R)}"   # 一定要印 —— 模型只看得到 Bash 輸出
@@ -325,16 +328,19 @@ unattended 時 `blocked` 的 root 從 `ROOT_ISSUES_SORTED` 剔除（連同它的
 # #656: the block stops by itself; it does not rely on an abort defined somewhere else
 abort() { printf 'ABORT: %s\n' "$*" >&2; exit 1; }
 # Phase 0.4.5: cap-exceeded fail-fast preflight (#119)
-# F1+F2 fix (post-cb96579 verify): use ROOT_ISSUES_SORTED / N_ROOTS (set in Phase 0.1),
-# hoist CHAIN_MAX_ISSUES here (it is also set in Phase 1 init_queue, kept in sync —
-# any change to one must mirror the other).
+# 區塊自己帶值（#414）：換成 Step 0.4.1 剔除之後還要跑的 root issue 號（空白分隔），保留單引號。
+# 沒填、空的清單都在這裡停：空的計數當成 0 就會通過上限。
+ROOTS='<N …>'
+LIST=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issues="$ROOTS") || exit 1
+N_ROOTS=$(printf '%s\n' "$LIST" | grep -c .)
+# CHAIN_MAX_ISSUES is also set in Phase 1 init_queue; a change to one must mirror the other.
 CHAIN_MAX_ISSUES=10   # matches Phase 1 init_queue value (line ~377)
 
 if (( N_ROOTS > CHAIN_MAX_ISSUES )); then
   abort "$N_ROOTS roots exceeds chain_max_issues=$CHAIN_MAX_ISSUES (hard cap as ripple-chain guardrail).
 本 invocation 看起來不適合 chain (N roots 大於 ripple chain 安全上限)。
 Per docs/workflows.md Anti-pattern A3 (P-chain-from-root 多 root 用 batch 跑):
-  → 應走 batch /idd-diagnose $(printf '#%s ' "${ROOT_ISSUES_SORTED[@]}") + (P-atomic 或 P-cluster-pr) per cluster
+  → 應走 batch /idd-diagnose $(printf '%s\n' "$LIST" | sed 's/^/#/' | tr '\n' ' ') + (P-atomic 或 P-cluster-pr) per cluster
   → 或 narrow scope 到 single root + ripple-chain semantic"
 fi
 ```

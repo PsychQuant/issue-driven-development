@@ -529,6 +529,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   completely is `outsider` too, and the other issues are classified as usual. The events come with the one query of
   the open issues. `lib/intent.py` holds the reading of a timeline event for the close stage and for rest mode.
   Change `idd-571-who-released-the-issue`.
+- **Four gates no longer pass on a variable that another bash block set (#414).** Every Bash call is a new shell, so a
+  block that read `$ISSUE_NUMBERS` or `$N_ROOTS` from an earlier block read nothing: the existing-work checks of
+  `idd-implement` Step 0.37 and `idd-all-chain` Step 0.4.1 looped zero times and counted as done, and the cap of
+  `idd-all-chain` Step 0.4.5 took an empty count for 0. These blocks, `idd-diagnose` Step 0.5 and the two `idd-comment`
+  blocks now carry their values as single-quoted placeholders and stop through the new `scripts/block-values.py` when a
+  value is not filled in. `idd-comment` fetches the collaborator list, verifies the mentions and posts in one call; the
+  scratch directory used to be removed when the call that made it ended. A new suite, `cross-block-vars`, counts the
+  blocks of every skill that still read a variable they did not set and fails when a count goes up
+  (`references/self-contained-blocks.md`). Change `idd-414-blocks-carry-values`.
 
 - **What the review of this batch found in the close stage (#641, #517, #589, #576, #464, #652, #618).** A merge by
   decision needs a Decision comment that names the verify report, its full commit and the merge in one fixed line

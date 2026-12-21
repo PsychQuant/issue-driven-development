@@ -436,7 +436,7 @@ def check(skills_dir, limits_path):
         bad.append(name)
         print("FAIL    %-16s is exempt and must not have a limit" % name)
     if bad:
-        print("VERDICT: over — a bash block reads a variable it did not set. Each Bash call is a new shell;")
+        print("VERDICT: over: a bash block reads a variable it did not set. Each Bash call is a new shell;")
         print("         put the value in the block as a single-quoted literal, or resolve it again in the block.")
         return 1
     print("VERDICT: within limits")
@@ -454,7 +454,7 @@ def main(argv):
         return 0
     if len(argv) == 4 and argv[1] == "check":
         return check(argv[2], argv[3])
-    sys.stderr.write(__doc__)
+    sys.stderr.write("usage: scan.py scan <skills-dir> | check <skills-dir> <limits> | file <SKILL.md>\n")
     return 2
 
 
