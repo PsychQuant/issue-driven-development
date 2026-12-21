@@ -4,6 +4,7 @@
 Define the cross-skill **Choice-First Decision Rendering** doctrine: at any decision / clarification point where an `idd-*` skill needs human input AND the option space is enumerable, the skill SHALL render `AskUserQuestion` candidate choices (recommended option first) rather than asking the human to articulate the answer in free-text. Free-text is a named-exception fallback permitted ONLY when the option space is genuinely open (the AI cannot enumerate plausible candidates), and the skill SHALL state why it could not enumerate. This is the normative generalization of the Foresay Confirmation Protocol's "Read-Only for Humans" principle (the human selects; the AI writes); `idd-diagnose` Step 3.4 Layer V D.1 is one application of it. Sourced from #190.
 
 ## Requirements
+
 ### Requirement: IDD skills SHALL render enumerable decisions as candidate choices
 
 At any decision or clarification point where an `idd-*` skill needs human input AND the option space is enumerable (the AI can produce 2+ plausible candidate answers), the skill SHALL present the options via `AskUserQuestion` — a concrete candidate list with a recommended option first — rather than asking the human to articulate the answer in free-text.
@@ -13,6 +14,8 @@ Free-text prompting is a **named-exception fallback**, permitted ONLY when the o
 This doctrine is the normative generalization of the Foresay Confirmation Protocol's "Read-Only for Humans" principle (the human selects; the AI writes). It is cross-skill: it applies wherever an `idd-*` skill surfaces a decision to a human, not only within a single skill's vagueness check.
 
 **Scope boundary**: this requirement governs **decision / clarification points** only. It does NOT govern pure informational notices, progress reports, or status output (those are not decisions and need no choices).
+
+No executable check: the doctrine is carried out by the model that follows each skill's SKILL.md at its decision points; no program renders or withholds the choices, so there is nothing a test can run.
 
 #### Scenario: Enumerable decision renders choices
 
@@ -33,7 +36,7 @@ This doctrine is the normative generalization of the Foresay Confirmation Protoc
 
 #### Scenario: Unattended mode auto-proceeds without blocking
 
-- **WHEN** a skill runs under unattended mode (no human present, e.g. `/idd-all --pr`, `/loop`; signalled to sub-skills via the `UNATTENDED MODE` directive)
+- **WHEN** a skill runs under unattended mode (no human present, e.g. `/idd-all #N --pr`, `/loop`; signalled to sub-skills via the `UNATTENDED MODE` directive)
 - **THEN** the skill SHALL NOT block on `AskUserQuestion`
 - **AND** the skill SHALL apply a safe non-blocking default per its existing unattended convention — the conservative proceed-style option that does not itself require a human, which is NOT necessarily the human-facing recommended option — and record the auto-decision in the audit trail, mirroring idd-diagnose Layer V's `proceed anyway` default
 
@@ -48,3 +51,9 @@ This doctrine is the normative generalization of the Foresay Confirmation Protoc
 - **WHEN** `idd-diagnose` Step 4 (confirm + routing) surfaces stakeholder decisions to the human (e.g. an aggregate report listing decisions that need a human to pick a direction) AND those decisions are enumerable
 - **THEN** the skill SHALL render them via `AskUserQuestion` rather than listing them in prose for the human to articulate a response to
 
+<!-- @trace
+source: idd-569-unattended-example
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/CHANGELOG.md
+-->

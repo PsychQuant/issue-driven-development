@@ -89,6 +89,8 @@ TaskCreate(name="auto_update_body", description="Step 5: 跑 /idd-update #NNN �
 tracker（`--bundle-mode` 的 Epic、north-star roadmap）不 diagnose，直接呼叫也一樣。對每個 `#N` 跑下面這一段；它不是以 0 結束就停下，把它印的那一行告訴使用者。判定只在 `scripts/tracker-check.py`。
 
 ```bash
+NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'   # 區塊自己帶值（#414）：換成這次的 issue 號與 repo，保留單引號
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" || exit 1
 # exit 0 = not a tracker. 3 = a tracker. 1 = could not be read. Both stop, before any read-and-write step.
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker-check.py" check --repo "$GITHUB_REPO" "$NUMBER" || { echo "Step 0.4: tracker-check exited $? for #$NUMBER — not diagnosed"; exit 1; }
 ```
@@ -104,6 +106,8 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker-check.py" check --repo "$GITHUB_R
 `(category: state-field-update, scope: gate condition relaxation per #150 Path C pattern + #137 reason-pattern accept)` per [`rules/append-vs-modify.md`](../../rules/append-vs-modify.md)。 Reason literal cited from [Reason pattern registry](../../rules/append-vs-modify.md#reason-pattern-registry) — strict literal `unattended-auto-Step-4.6-deferred`(dot-escaped regex `^unattended-auto-Step-4\.6-deferred$`,case-sensitive)。
 
 ```bash
+NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'   # 區塊自己帶值（#414）：換成這次的 issue 號與 repo，保留單引號
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" || exit 1
 # Read the issue body. A read that fails is not "no block": the step stops (#322).
 BODY=$(gh issue view "$NUMBER" --repo "$GITHUB_REPO" --json body --jq '.body') \
   || { echo "✗ Step 0.5: could not read issue #$NUMBER — the Clarity Surface gate was not evaluated" >&2; exit 1; }

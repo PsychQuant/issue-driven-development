@@ -137,7 +137,7 @@ idd-all 不取代 atomic skills,而是包它們。每個 phase 仍透過 `Skill(
 
 | 類別 | 條件 |
 |---|---|
-| `outsider` | 開 issue 的帳號、正文最後編輯者，或任何一則 comment 的作者沒有寫入權，或這些帳號有一個讀不到（正文被編輯過而 GitHub 沒有回編輯者也算；留言的 bot 不算） |
+| `outsider` | 開 issue 的帳號、正文最後編輯者，或任何一則 comment 的作者沒有寫入權，或這些帳號有一個讀不到（正文被編輯過而 GitHub 沒有回編輯者也算；留言的 bot 不算）。最近一次拿掉 `parking-lot`、`epic`、`north-star`，或最近一次重開這張 issue 的帳號沒有寫入權、讀不到，或這些事件沒讀全，也算（只有這四種事件，bot 不算；#571）：有寫入權的人把 label 加回再拿掉、或關掉再重開，它才會跑 |
 | `tracker` | 有 `north-star` 或 `epic` label，或正文第一個 `Phase` 行是 `tracking`（#357） |
 | `unreadable` | 正文有字，但 GitHub 沒有給出讀得到的渲染結果（例如正文只有一段 HTML 註解）。這一張不跑，其他張照常 |
 | `needs-person` | 正文有還沒回答的釐清問題 |
@@ -295,6 +295,8 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" report --cwd "$REST_ROOT" 
 
 報告列出結案的、停下的與原因、等人回答的問題（整列，不截斷）、沒跑的與類別；這次 run 試過的 issue 只出現一次，在結案、停下、或「交出後還沒有結果」那三段之一，它現在有還沒回答的釐清問題時，問題列在它那一筆底下。每一張的資料夾都列在它那一筆底下，路徑照原樣印出（不截斷、不合併空白），報告並說明一次：rest 不刪任何資料夾；資料夾裡可能有只存在那裡的東西；看過之後由人刪掉；之後的 rest 不會再跑資料夾還在的那一張。被中斷的 `next` 留下的暫存資料夾（`.claude/worktrees/.rest-<N>-…`）、`next` 發現位置被占時那裡的東西，也列在那一張底下。還在進行中的那一張，報告列出它的資料夾。`$REST_ROOT` 的工作樹在某一張進行的時候變了（目前的 commit、branch、`git status` 列出的檔與它們的狀態、stash），報告會寫是哪一項：rest 不寫那裡，所以不是你或別的 session 做的就要看一下。報告只看得到 git 列出來的變化：一個已經是改動狀態的檔再被改一次、git 忽略的檔被改、改了又改回來，報告都看不出來。
 
+人問留下的資料夾各有什麼、要決定刪哪些時，跑 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" dirs --cwd "$REST_ROOT" --repo "$GITHUB_REPO"`（不需要 token，run 結束之後也能跑；唯讀），輸出原樣轉給他。它只列查到的事實與沒查的種類，不說哪個可以刪：刪哪個由人逐個指定，不依這份清單代為判斷或刪除（#597）。
+
 不清 `$REST_ROOT` 的 unattended 標記：rest 不在那裡寫標記，那裡若有一個，是別的 session 的。每一張的標記在它自己的資料夾裡，第 5 步已經清掉。
 
 ### 這一節不做的事
@@ -322,7 +324,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" report --cwd "$REST_ROOT" 
 - 兩個 session 不要跑同一個 rest run：`start`、`next`、`record`、`stop` 與 `report` 會鎖住 run 的狀態，第二個最多等 30 秒，等不到就以 4 結束。一個 run 由拿到它的 token 的那個 session 跑；`start --take-over` 換發 token 時，原本的 session 下一個指令以 4 結束，close stage 也不會替它 merge（開始時與 merge 之前各查一次），那個 session 的這一次呼叫就此結束。兩次檢查之間（例如一個 phase 裡），被接手的 session 還可能在資料夾裡多做幾步；close stage 在本機的每一次寫入都拿著鎖、先查 token。merge 由第一個拿到 merged 答案的 session 結案：之後拿著別的 token 呼叫 close stage 的 session 會拿到 `closes` 為 false；原本的 session 沒有結案就停了時，接手的 session 以 `close-stage.py settle-merge` 把結案權轉過來（見 5c.1，#668）。close stage 的每一個寫入者，與 `here`、`where`，都用同一個判斷決定這個資料夾是不是 run 交出的那一個、能不能寫（clone 的記號、位置、run、token、綁定、issue）。程式分不出「同一個 session 壓縮後忘了 token」與「另一個 session」，所以 token 要寫進 task 描述。
 - 連同 `.git` 一起複製出來的資料夾（例如 `cp -R`）有同樣的記號，但不是 run 記下的那個資料夾：close stage 不在裡面寫入，`here` 也拒絕；搬走的 clone 一樣。
 - 不在 `$REST_ROOT` 的 repo fetch：既有工作的查詢在狀態資料夾裡它自己的 repo（`rest-check.git`）讀 `origin` 的 branch，`$REST_ROOT` 的 ref、tag 與 `FETCH_HEAD` 都不動，不論那裡的 fetch 設定是什麼。`rest-check.git` 留在狀態資料夾裡，下一次 run 接著用。
-- 不刪資料夾，也不把留下的資料夾接著做完：之後的 rest 看到某一張的資料夾還在就跳過它。清掉已經 merge 的資料夾的指令是另一件事（follow-up）。要接著做，進那個資料夾，在裡面指名那一張（`/idd-all #N`）；單張流程對已存在的 branch 不提問（#391）。
+- 不刪資料夾，也不把留下的資料夾接著做完：之後的 rest 看到某一張的資料夾還在就跳過它。列出這些資料夾各自查到的事實用 `rest-queue.py dirs`（見〈結束〉），它不刪。要接著做，進那個資料夾，在裡面指名那一張（`/idd-all #N`）；單張流程對已存在的 branch 不提問（#391）。
 - bot 的留言不讓一張 issue 變成 `outsider`（與 close stage 相同）。把外部輸入轉貼成留言的 app，它帶進來的文字會被 diagnose 讀到。
 - 執行的帳號要有這個 repo 的寫入權：沒有的話 GitHub 不回答誰有寫入權，`start` 以 3 結束。
 - `close-stage.py` 在 `run` 開始時讀一次 rest 的 `--review`；之後（例如等 CI 的時候）另一個 session 才替這個 run 加上的 `--review`，這一張看不到（token 在 merge 之前會再查一次）。

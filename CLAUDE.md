@@ -50,3 +50,4 @@ When reasoning about where a human belongs in the IDD pipeline (acceptance, revi
 @.claude/rules/deep-integration-over-hardcode.md
 @.claude/rules/commit-issue-reference.md
 @.claude/rules/rules-layering.md
+@.claude/rules/self-contained-bash-blocks.md

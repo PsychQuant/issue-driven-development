@@ -7,6 +7,7 @@
 - `new` 在 `~/.cache/idd/verify/`（有設 `XDG_CACHE_HOME` 時是它底下的 `idd/verify/`）建一個新的目錄。不放系統暫存目錄：macOS 會清掉那裡幾天沒用到的檔案，而一輪 verify 可能因為用量上限停好幾天。`XDG_CACHE_HOME` 指到受審的 checkout（或它的另一個 worktree）裡時不用它，改用 `~/.cache`；cache 目錄都不能用時才退回暫存目錄。也不放在受審的 repo 裡：裡面有 issue 正文與 diff，不能有機會被 commit。
 - `remove` 在最後一步刪掉它，PASS、FAIL、abort 都刪。它只刪 `new` 建的目錄：名稱、位置、擁有者、目錄裡的標記檔都要符合，其餘拒絕（exit 1）。
 - 沒有走到最後一步的一輪（session 中斷）留著，接得回去。`new` 順手刪掉裡面所有檔案都超過 14 天沒動過的目錄。
+- **探針資料夾（#590）**：`new` 在一輪的目錄裡建 `probe`，一個指到系統暫存目錄裡新資料夾的絕對路徑 link：資料夾的名稱以這一輪的名稱開頭，裡面的 `.idd-verify-probe` 寫著這一輪的名稱，一輪的目錄裡的 `.idd-verify-probe-id` 記著它的 device、inode 與路徑。reviewer 為了驗證說法而造的測試資料與探針（上百層的巢狀目錄、超長的檔名）只能放在 `$VERIFY_DIR/probe` 底下：manual fan-out 的五個 lens prompt 都有 `Probe dir:` 那一行，workflow 引擎的四個 lens focus 與 Devil's Advocate 的 focus 都接上 `$PROBE_NOTE`。不放進引擎的 context block：pai 把那一整塊包成不可信資料，放在那裡的句子不是指示，還可能被當成疑似注入回報。一輪的目錄在 `~/.cache`，時光機會掃；系統暫存目錄時光機預設不備份，中斷而沒刪掉的探針也不會讓備份失敗。codex 那一席沒有檔案與命令工具，不需要這一行。`remove` 先刪 link 指到的資料夾，再刪一輪的目錄。只刪 `new` 為這一輪建的那一個：link 是絕對路徑、就是記下的路徑，那裡的資料夾 device 與 inode 與記下的相同、在系統暫存目錄、名稱帶著這一輪的名稱、屬於這個使用者、標記寫著這一輪。已經不在算成功。被改指的 link（相對路徑、指到一份複本、指到搬走的資料夾、指到任何別的資料夾）只當 link 刪掉，那個資料夾留著、印出路徑、以 2 結束（PR #854）。暫存目錄建不了資料夾時，`probe` 是一輪目錄裡的資料夾，隨一輪刪掉。
 - 目錄不見時，每個指令 exit 4，說明這不是「沒有 finding」。coordinator 手上還有 reviewer 的文字時，開新的一輪、把文字存進去接著做；沒有就重派，並在輸出寫明哪些檔案不見了。
 
 ## 審查規則與資料分開（#798）

@@ -271,6 +271,35 @@ assert_eq "a tracker root alone: nothing to ask, the helper is not called" "0|" 
 assert_eq "… not called" "" "$(cat "$TMP/ready.log")"
 assert_eq "a root that cannot be read is asked about, as before" "1|99" "$(p04 99)"
 
+echo "── the tracker blocks of idd-diagnose and idd-implement carry their own values ──"
+# Each Bash call is a new shell (references/self-contained-blocks.md): run as written, NUMBER and GITHUB_REPO are
+# empty. The block has to stop before it asks GitHub; filled in, it has to ask tracker-check.py about that issue.
+mkdir -p "$TMP/blkroot/scripts"
+ln -s "$TC" "$TMP/blkroot/scripts/tracker-check.py"; ln -s "$LIB" "$TMP/blkroot/scripts/lib"
+cp "$PLUGIN/scripts/block-values.py" "$TMP/blkroot/scripts/"
+blk() { # SKILL.md [sed expression…] → $TMP/blk.sh, run in a new shell: $RC, $OUT
+  local f="$1" e args=(); shift
+  for e in "$@"; do args+=(-e "$e"); done
+  awk '/^```bash/{buf=""; f=1; next} f&&/^```/{if (index(buf, "scripts/tracker-check.py\" check")) {printf "%s", buf; exit} f=0; next} f{buf=buf $0 "\n"}' "$f" > "$TMP/blk.sh"
+  if [ "$#" -gt 0 ]; then sed "${args[@]}" "$TMP/blk.sh" > "$TMP/blk.run"; else cp "$TMP/blk.sh" "$TMP/blk.run"; fi
+  : > "$GH_LOG"
+  OUT=$(env -u NUMBER -u GITHUB_REPO CLAUDE_PLUGIN_ROOT="$TMP/blkroot" bash "$TMP/blk.run" 2>&1); RC=$?
+}
+for s in idd-diagnose idd-implement; do
+  f="$PLUGIN/skills/$s/SKILL.md"
+  blk "$f"
+  require "$s: the tracker block was found" test -s "$TMP/blk.sh"
+  assert_true "$s: as written → stops (exit $RC)" "[ $RC -ne 0 ]"
+  assert_grep "$s: … says a value was not filled in" "not filled in" "$OUT"
+  assert_eq "$s: … before it asks GitHub" "" "$(cat "$GH_LOG")"
+  blk "$f" "s|'<N>'|'1'|g" "s|'<OWNER/REPO>'|'o/r'|g"
+  assert_exit "$s: filled in, a plain issue → goes on" 0 "$RC"
+  assert_grep "$s: … tracker-check asked about that issue in that repo" "repos/o/r/issues/1" "$(cat "$GH_LOG")"
+  blk "$f" "s|'<N>'|'2'|g" "s|'<OWNER/REPO>'|'o/r'|g"
+  assert_true "$s: filled in, a tracker → stops (exit $RC)" "[ $RC -ne 0 ]"
+  assert_grep "$s: … and names the issue" "#2" "$OUT"
+done
+
 echo "── idd-list shows a tracker as tracking ──"
 # spec-example: north-star-tracker / tracker display string
 # idd-list is carried out by a model; this checks the rule it follows: both signals, the progress it adds, and no
