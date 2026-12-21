@@ -634,6 +634,9 @@ echo "════════════════════════�
 if [ "$(git -C "$CWD" rev-list --count "$DEFAULT..$CLUSTER_BRANCH")" = 0 ]; then
   echo "→ No cluster PR: $CLUSTER_BRANCH has no commit. Set PR_URL=none and go on to Phase 4"; exit 0
 fi
+# The privacy level of the pull request's title and body (rules/privacy-scrubbing.md), filled in before the push (#832, #414)
+SCRUB_LEVEL='<SCRUB>'
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" scrub="$SCRUB_LEVEL" || exit 1
 # Push cluster branch
 git -C "$CWD" push -u origin "$CLUSTER_BRANCH"
 
@@ -732,7 +735,7 @@ $REVIEW_CHECKLIST_LINE
 EOF
 )
 
-# （#832）PR 的標題與正文也經 gh-egress.sh 送出：$SCRUB_LEVEL 依 rules/privacy-scrubbing.md 解析，與這一行同一次工具呼叫。
+# （#832）PR 的標題與正文也經 gh-egress.sh 送出，隱私等級是這個區塊開頭填的 $SCRUB_LEVEL。
 # 結束碼 10 以上是 wrapper 拒絕了標題或正文（原因在它印的那幾行，改掉再送）；10 以下是 gh 失敗。
 PR_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" pr-create --repo "$GITHUB_REPO" \
     --title "$PR_TITLE" \

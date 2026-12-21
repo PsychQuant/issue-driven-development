@@ -180,8 +180,11 @@ done
 
 echo "ic-stale: the block of idd-close, as written"
 assert_eq "one '# >>> checklist-staleness' line in the skill" 1 "$(grep -c '^# >>> checklist-staleness$' "$SKILL")"
-awk '/^# <<< checklist-staleness$/{f=0} f{print} /^# >>> checklist-staleness$/{f=1}' "$SKILL" > "$W/block.sh"
-require "the block is not empty" test -s "$W/block.sh"
+awk '/^# <<< checklist-staleness$/{f=0} f{print} /^# >>> checklist-staleness$/{f=1}' "$SKILL" > "$W/block-raw.sh"
+require "the block is not empty" test -s "$W/block-raw.sh"
+# The block carries its own values (#414): the placeholders are filled in, as the person running the close does.
+sed -e "s|'<N>'|'5'|" -e "s|'<OWNER/REPO>'|'o/r'|" -e "s|'<CWD>'|'$D'|" "$W/block-raw.sh" > "$W/block.sh"
+mkdir -p "$W/no-plugin/scripts"; cp "$PLUGIN/scripts/block-values.py" "$W/no-plugin/scripts/"   # an older plugin: no ic-stale.py
 gh_put "repos/o/r/issues/5" '{"created_at":"2026-02-01T00:00:00Z"}'
 gh_put "repos/o/r/$MERGED" '[]'
 comments 5 "$(comment 2 2026-03-02T06:00:00Z OWNER ic)"
@@ -190,10 +193,14 @@ if command -v zsh >/dev/null 2>&1; then SHELLS+=("$(command -v zsh)"); fi
 for shell in "${SHELLS[@]}"; do
   norc=""; case "$shell" in */zsh) norc=-f ;; esac
   # shellcheck disable=SC2086
-  OUT=$(cd "$D" && env GHFIX="$GHFIX" IDD_GH_BIN="$W/gh-stub" CLAUDE_PLUGIN_ROOT="$PLUGIN" GITHUB_REPO=o/r NUMBER=5 "$shell" $norc "$W/block.sh" 2>&1); RC=$?
+  OUT=$(cd "$D" && env GHFIX="$GHFIX" IDD_GH_BIN="$W/gh-stub" CLAUDE_PLUGIN_ROOT="$PLUGIN" "$shell" $norc "$W/block-raw.sh" 2>&1); RC=$?
+  assert_exit "${shell##*/}: the block as written, values not filled in, stops" 1 "$RC"
+  refute_grep "${shell##*/}: ...before the helper runs" "checklist" "$OUT"
+  # shellcheck disable=SC2086
+  OUT=$(cd "$D" && env GHFIX="$GHFIX" IDD_GH_BIN="$W/gh-stub" CLAUDE_PLUGIN_ROOT="$PLUGIN" "$shell" $norc "$W/block.sh" 2>&1); RC=$?
   assert_exit "${shell##*/}: the block ends with status 0" 0 "$RC"
   assert_grep "${shell##*/}: the block prints the hint" "note: the checklist of #5 may be out of date" "$OUT"
-  OUT=$(cd "$D" && env CLAUDE_PLUGIN_ROOT="$W/no-plugin" GITHUB_REPO=o/r NUMBER=5 "$shell" $norc "$W/block.sh" 2>/dev/null); RC=$?
+  OUT=$(cd "$D" && env CLAUDE_PLUGIN_ROOT="$W/no-plugin" "$shell" $norc "$W/block.sh" 2>/dev/null); RC=$?
   assert_exit "${shell##*/}: a helper that does not run does not stop the close" 0 "$RC"
   assert_grep "${shell##*/}: ...and the block says that nothing was checked" "could not be checked" "$OUT"
 done

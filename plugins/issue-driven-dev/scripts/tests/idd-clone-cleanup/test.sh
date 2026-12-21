@@ -183,23 +183,30 @@ run list; assert_exit "list without --repo-root: exit 2" 2 "$RC"
 # spec-example: concurrent-session-tree-lock / the clone at the close
 CLOSE="$PLUGIN/skills/idd-close/SKILL.md"
 STEP="$(awk '/^### Step 6\.7: /{f=1; next} f && /^### Step /{f=0} f' "$CLOSE")"
-printf '%s\n' "$STEP" | awk '/^CLONE_HELPER=/{f=1} f&&/^```/{exit} f' > "$WORK/gc.sh"
-require "Step 6.7 has a block that calls the clone cleanup" grep -q 'idd-clone.py' "$WORK/gc.sh"
+# The block carries its own values (#414): the placeholders are filled in, as the person running the close does.
+printf '%s\n' "$STEP" | awk '/^NUMBER=.<N>.; CWD=.<CWD>./{f=1} f&&/^```/{exit} f' > "$WORK/gc-raw.sh"
+require "Step 6.7 has a block that calls the clone cleanup" grep -q 'idd-clone.py' "$WORK/gc-raw.sh"
+fill_gc() { sed -e "s|'<N>'|'7'|" -e "s|'<CWD>'|'$M'|" "$WORK/gc-raw.sh" > "$WORK/gc.sh"; }
+mkdir -p "$WORK/no-plugin/scripts"; cp "$PLUGIN/scripts/block-values.py" "$WORK/no-plugin/scripts/"   # an older plugin: no idd-clone.py
 WT_AT="$(printf '%s\n' "$STEP" | grep -n '^WT_HELPER=' | head -1 | cut -d: -f1)"
 CL_AT="$(printf '%s\n' "$STEP" | grep -n '^CLONE_HELPER=' | head -1 | cut -d: -f1)"
 assert_true "…after the block of the worktree cleanup" "[ -n '$WT_AT' ] && [ -n '$CL_AT' ] && [ '$WT_AT' -lt '$CL_AT' ]"
 for sh in bash zsh; do
   shp="$(command -v "$sh")" || continue; nf=(); [ "$sh" = bash ] || nf=(-f)
   new_main
-  G_OUT="$(CLAUDE_PLUGIN_ROOT="$PLUGIN" NUMBER=7 CWD="$M" "$shp" ${nf[@]+"${nf[@]}"} "$WORK/gc.sh" 2>&1)"; RC=$?
+  G_OUT="$(CLAUDE_PLUGIN_ROOT="$PLUGIN" "$shp" ${nf[@]+"${nf[@]}"} "$WORK/gc-raw.sh" 2>&1)"; RC=$?
+  assert_exit "$sh: the block as written, values not filled in, stops" 1 "$RC"
+  assert_true "$sh: …and removes nothing" "[ -d '$D/.git' ]"
+  fill_gc
+  G_OUT="$(CLAUDE_PLUGIN_ROOT="$PLUGIN" "$shp" ${nf[@]+"${nf[@]}"} "$WORK/gc.sh" 2>&1)"; RC=$?
   assert_exit "$sh: the step ends with 0 when the clone is removed" 0 "$RC"
   assert_true "$sh: …and the clone is gone" "[ ! -e '$D' ]"
-  new_main; echo wip > "$D/new.txt"
-  G_OUT="$(CLAUDE_PLUGIN_ROOT="$PLUGIN" NUMBER=7 CWD="$M" "$shp" ${nf[@]+"${nf[@]}"} "$WORK/gc.sh" 2>&1)"; RC=$?
+  new_main; fill_gc; echo wip > "$D/new.txt"
+  G_OUT="$(CLAUDE_PLUGIN_ROOT="$PLUGIN" "$shp" ${nf[@]+"${nf[@]}"} "$WORK/gc.sh" 2>&1)"; RC=$?
   assert_exit "$sh: the step ends with 0 when the clone is kept" 0 "$RC"
   assert_true "$sh: …the clone is there" "[ -d '$D/.git' ]"
   assert_grep "$sh: …and the reason is shown" "untracked file" "$G_OUT"
-  G_OUT="$(CLAUDE_PLUGIN_ROOT="$WORK/no-plugin" NUMBER=7 CWD="$M" "$shp" ${nf[@]+"${nf[@]}"} "$WORK/gc.sh" 2>&1)"; RC=$?
+  G_OUT="$(CLAUDE_PLUGIN_ROOT="$WORK/no-plugin" "$shp" ${nf[@]+"${nf[@]}"} "$WORK/gc.sh" 2>&1)"; RC=$?
   assert_exit "$sh: the step ends with 0 when the helper is missing" 0 "$RC"
 done
 REF="$PLUGIN/references/worktree-isolation.md"

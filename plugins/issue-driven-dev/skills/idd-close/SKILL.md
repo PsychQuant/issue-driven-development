@@ -431,7 +431,9 @@ Step 0 通過後跑這一段（meeting 與 `--retroactive` 不跑），印出的
 
 ```bash
 # >>> checklist-staleness
-python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/ic-stale.py" --repo "$GITHUB_REPO" --issue "$NUMBER" --cwd "${WORKDIR:-$PWD}" \
+NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'; WORKDIR='<CWD>'   # this close's values (#414)
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" dir="$WORKDIR" || exit 1
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/ic-stale.py" --repo "$GITHUB_REPO" --issue "$NUMBER" --cwd "$WORKDIR" \
   || echo "note: checklist staleness of #$NUMBER could not be checked (the helper did not run)"
 # <<< checklist-staleness
 ```
@@ -1833,9 +1835,11 @@ fi
 這張 issue 的獨立 clone（`.claude/worktrees/clone-<N>/`，#836）接著清，同樣 best-effort：
 
 ```bash
+NUMBER='<N>'; CWD='<CWD>'   # this close's issue and the folder it runs in (#414)
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" dir="$CWD" || exit 1
 CLONE_HELPER="${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py"
 if [ -f "$CLONE_HELPER" ]; then
-  python3 "$CLONE_HELPER" cleanup "$NUMBER" --repo-root "${CWD:-$PWD}" \
+  python3 "$CLONE_HELPER" cleanup "$NUMBER" --repo-root "$CWD" \
     || echo "→ clone GC: exit $? — clone-$NUMBER 沒有刪（原因在上面）。close 已完成。" >&2
 fi
 ```
