@@ -2,7 +2,7 @@
 
 ### Requirement: A run whose Codex quota is used up says so at the start and reaches the pull request
 
-`idd-all` SHALL probe the cross-model seat once before it makes anything, outside a cloud session, and SHALL tell the person when the quota is used up. An unattended run SHALL then go on: it passes `--accept-no-cross-model` to `idd-verify`, so that the round runs with the other reviewers, the report says which seat is missing, and the pull request is opened; the close stage does not merge such a run. An attended run SHALL ask unless the person gave the flag. Any other answer of the probe changes nothing.
+`idd-all` SHALL probe the cross-model seat once before it diagnoses or implements anything, outside a cloud session, and SHALL tell the person when the quota is used up. An unattended run SHALL then go on: it passes `--accept-no-cross-model` to `idd-verify`, so that the round runs with the other reviewers, the report says which seat is missing, and the pull request is opened; the close stage does not merge such a run. An attended run SHALL ask unless the person gave the flag. Any other answer of the probe changes nothing.
 
 When `idd-verify` ends with `Verify stopped:`, nothing was verified: `idd-all` SHALL run neither the gate nor `next`, SHALL make no fix, and SHALL push nothing.
 

@@ -157,6 +157,7 @@ repo 裡有開著的 Spectra change **不是**訊號（#502）：它說的是 re
 Options (視 type 而定)：
 - `--body="..."` — 主要內容
 - `--quote="..."` — 原文引用（decision type 必填）
+- `--approve-merge=<verify 報告的 comment id>` — 這則 decision 是人決定合併那一份報告（#641，decision type 選用；只在人在這次對話裡說要合併它時用）
 - `--source="..."` — 外部來源（note type 必填）
 - `--target=#XX` — 目標 issue（link type 必填）
 - `--target-comment=<id>` — 目標 comment ID（errata type 必填）
@@ -271,6 +272,14 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/attach-upload.py" --repo "$GITHUB_REPO
 
 <!-- idd:comment type=decision date=YYYY-MM-DD -->
 ```
+
+帶 `--approve-merge` 時，在 `### Related` 之前自成一段放上這個指令印出的那一行，**照抄，不自己寫**；以非零結束就不貼：
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" approval-line --repo "$GITHUB_REPO" --issue "$N" --report "$REPORT_ID"
+```
+
+`--quote` 必須是人說要合併的原話，**不得由 agent 代擬、改寫或從別的話推論**；他沒說，就不寫這種 decision。貼出後不要編輯：close stage 不讀改過的核准。
 
 #### Template: `note`
 

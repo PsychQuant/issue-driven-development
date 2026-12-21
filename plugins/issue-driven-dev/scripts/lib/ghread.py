@@ -86,10 +86,23 @@ def ts(value):
         return 0
 
 
+def in_window(value, since):
+    """True when a time GitHub gave is at or after `since`, and when it does not read: an event whose time is unknown
+    counts as one of the run's time, never as an old one (#481 r7 #28)."""
+    at = ts(value)
+    return at == 0 or at >= since
+
+
 # Variables of the caller's environment that no child process of the helpers gets (#667): `git config` takes
 # GIT_CONFIG for the file it reads and writes, so with it set a write meant for one repository (`git -C <repo>
 # config …`, `git --git-dir <repo> config …`) goes to that file instead, and a read reads only that file.
 CHILD_ENV_DROPPED = ("GIT_CONFIG",)
+
+# Variables that make git use another repository than the directory it is given (#675). run_cmd gives them to no child
+# process: `git -C <clone> …` would otherwise read and write the repository GIT_DIR names. They are not in
+# CHILD_ENV_DROPPED, because rest-queue.py sets GIT_DIR itself for one of its calls.
+GIT_PLACE_VARS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+                  "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX")
 
 
 def child_env(base=None):
@@ -106,7 +119,8 @@ def run_cmd(cmd, cwd=None, stdin=None):
         raise Stop(f"gh {' '.join(cmd[1:3])}: {cloudsession.GRAPHQL}")
     try:
         proc = subprocess.run(cmd, cwd=cwd, stdin=stdin, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", env=child_env())
+                              errors="replace",
+                              env={k: v for k, v in child_env().items() if k not in GIT_PLACE_VARS})
     except OSError as exc:
         raise Stop(f"could not run {cmd[0]}: {exc.strerror or exc}")
     return proc.returncode, proc.stdout, proc.stderr
@@ -189,7 +203,17 @@ def comment_hidden(comment):
     q = "query($id:ID!){node(id:$id){... on IssueComment{isMinimized}}}"
     node = (gh_json(["api", "graphql", "-f", f"query={q}", "-f", f"id={comment['node_id']}"],
                     "whether the verify report is hidden").get("data") or {}).get("node") or {}
-    return bool(node.get("isMinimized"))
+    if not isinstance(node.get("isMinimized"), bool):   # no node, or no such field: not a "no" (#481 r7 #25)
+        raise Stop("could not tell whether the verify report is hidden (GitHub gave no answer for it)")
+    return node["isMinimized"]
+
+
+def comment_editor(comment):
+    """The login of the last account that edited a comment of issue_comments, or None when nobody did or GitHub names none."""
+    q = "query($id:ID!){node(id:$id){... on IssueComment{editor{login}}}}"
+    node = (gh_json(["api", "graphql", "-f", f"query={q}", "-f", f"id={comment.get('node_id') or ''}"],
+                    "who edited a comment last").get("data") or {}).get("node") or {}
+    return (node.get("editor") or {}).get("login")
 
 
 def issue_view(repo, n):
@@ -239,6 +263,12 @@ def entry_count(conn, name, what):
     filter are counted by `filteredCount`. Comparing `totalCount` with the nodes read stopped every PR that had a
     commit (found by the end-to-end run of 2026-11-02; sandbox PR: totalCount 1, filteredCount 0, no nodes).
     An answer without the count stops: the read cannot tell whether it saw everything.
+
+    What this rests on (#484): GitHub's schema says of `filteredCount` only "the count of items after applying `before`
+    and `after` filters" (read by introspection, 2026-12-20); that it also leaves out the types not in `itemTypes` is
+    seen in the two recorded answers the suite replays (tests/close-stage/fixtures/real-*.json), not documented. A
+    recording cannot show that GitHub changed. Should the field come to count every entry, it is larger than the
+    nodes read and the stage stops, as it did for `totalCount`: the failure is on the safe side.
     """
     key = "filteredCount" if name == "timelineItems" else "totalCount"
     count = conn.get(key)
@@ -252,7 +282,7 @@ def connection(obj, name, since, field, what):
     still after `since`, older events in the window were not read: stop rather than guess (r5 #2)."""
     conn = obj.get(name) or {}
     nodes = conn.get("nodes") or []
-    if entry_count(conn, name, what) > len(nodes) and (not nodes or min(ts(x.get(field)) for x in nodes) >= since):
+    if entry_count(conn, name, what) > len(nodes) and (not nodes or all(in_window(x.get(field), since) for x in nodes)):
         raise Stop(f"{what} has more entries than one read returns — not merging; a person reviews this one")
     return nodes
 

@@ -155,4 +155,4 @@ LOOP="$(sed -n '/^### Phase 4: Verify Loop/,/^\*\*輪數由/p' "$SKILL")"
 refute_grep "Blocking findings at the limit no longer end the run without a pull request" 'abort_with_message(f"verify still has' "$LOOP"
 assert_grep "… a security vulnerability still does" "a Blocking finding is a security vulnerability" "$LOOP"
 
-print_summary
+print_summary "idd-all-phase4-count"

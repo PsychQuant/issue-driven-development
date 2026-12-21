@@ -7,11 +7,12 @@ and prints one JSON line:
     {"status": "clean" | "not_clean" | "unparseable",
      "verdict": "PASS" | "FAIL" | null,
      "blocking": int | null, "in_scope": int | null, "follow_up": int | null,
-     "rejected": int | null, "low_in_scope": int | null, "high_in_scope": int | null,
+     "rejected": int | null, "needs_decision": int | null,
+     "needs_decision_rows": [{"row": str, "finding": str}] | null, "low_in_scope": int | null, "high_in_scope": int | null,
      "high_follow_up": int | null, "process_gaps": bool | null,
      "loop": str | null,      (why the rounds go round in circles: the `Convergence:` line, #782)
      "cross_model": "completed" | "not completed" | "not run" | null,
-     "severity_checked": bool | null, "reason": str}
+     "severity_checked": bool | null, "max_severity": str | null, "reason": str}
 
 Exit codes: clean 0 · not_clean 1 · unparseable 2 (also when the file cannot be
 read) · usage error 64.
@@ -48,8 +49,10 @@ What it reads (idd-verify Step 4 / Step 5a):
 - the findings tables: every table GitHub drew whose header's last cell is
   `Action`, wherever it is (a table inside a collapsed `<details>` counts too).
   Every row's Action cell must be exactly `Blocking`, `In-scope fix`,
-  `Follow-up` or `Rejected` (a finding the orchestrator judged not to stand;
-  /idd-all never merges past one, close-stage.py decides that).
+  `Follow-up`, `Rejected` (a finding the orchestrator judged not to stand;
+  /idd-all never merges past one, close-stage.py decides that) or
+  `Needs decision` (a finding that only a maintainer can settle, #676: the
+  report is not clean, and `needs_decision_rows` names the rows).
 - what is clean (decision of 2026-11-10 on #392): the verdict is PASS, no
   Blocking row, and every In-scope fix row is LOW, INFO or P3. A row's
   severity is the most severe word in its Severity cell. `low_in_scope` counts
@@ -59,7 +62,7 @@ What it reads (idd-verify Step 4 / Step 5a):
   too, any case, after an emoji) is unparseable, and so is a table with a
   Severity column and no Action column.
 - the coverage line `X / Y requirements addressed`: a clean report must have
-  exactly one, with X == Y.
+  exactly one, with X == Y and Y above 0.
 - the reviewers line `X / Y reviewers completed` (r7 #14): a PASS report must
   have exactly one, with Y above 0 and X not above Y; X below Y is reported as
   `process_gaps`.
@@ -85,9 +88,11 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
 import rendered  # noqa: E402  (scripts/lib/rendered.py, shared with close-stage.py)
 
-CLASSES = {"Blocking": "blocking", "In-scope fix": "in_scope", "Follow-up": "follow_up", "Rejected": "rejected"}
+CLASSES = {"Blocking": "blocking", "In-scope fix": "in_scope", "Follow-up": "follow_up", "Rejected": "rejected",
+           "Needs decision": "needs_decision"}
+CLASS_WORDS = {name.lower() for name in CLASSES}   # a person reads `blocking` as Blocking (#481 r7 #20)
 VERDICT_WORD_RE = re.compile(r"^[A-Z]+(?: / [A-Z]+)*$")
-COUNT_RE = re.compile(r"(\d+)\s+(blocking|in-scope fix|follow-up|rejected)\b", re.IGNORECASE)
+COUNT_RE = re.compile(r"(\d+)\s+(blocking|in-scope fix|follow-up|rejected|needs? decision)\b", re.IGNORECASE)
 REVIEWED_RE = re.compile(r"^Reviewed\s*[:：]\s*(?:([0-9a-fA-F]+)\.\.)?([0-9a-fA-F]+)(?![0-9a-zA-Z])")
 COVERAGE_RE = re.compile(r"^(\d+)\s*/\s*(\d+)\s+requirements?\s+addressed", re.IGNORECASE)
 REVIEWERS_RE = re.compile(r"^(\d+)\s*/\s*(\d+)\s+reviewers?\s+completed\b", re.IGNORECASE)
@@ -98,12 +103,23 @@ VERDICT_START_RE = re.compile(r"^(?:PASS(?:ED)?|FAIL(?:ED)?|CONDITIONAL)\b")
 VERDICT_LABEL_RE = re.compile(r"^(?:verdict|判定|結論)\s*[:：]", re.IGNORECASE)
 VERDICT_ANY_RE = re.compile(r"\b(?:PASS(?:ED)?|FAIL(?:ED)?|CONDITIONAL)\b")
 # A line that starts with a finding class is a finding a person reads (r7 #12).
-CLASS_START_RE = re.compile(r"^(?:blocking|in-scope fix(?:es)?|follow-ups?|rejected)\b", re.IGNORECASE)
+CLASS_START_RE = re.compile(r"^(?:blocking|in-scope fix(?:es)?|follow-ups?|rejected|needs? decisions?)\b", re.IGNORECASE)
 SEVERITY_HEADERS = {"severity", "嚴重度"}
 LOW_SEVERITIES = {"LOW", "INFO", "P3"}
 SHA_ARG_RE = re.compile(r"^[0-9a-f]{40}$")
 # Severities a reviewer uses for a finding that must not be filed away as out of scope (#392 verify r5 #4).
 HIGH_SEVERITIES = {"CRITICAL", "HIGH", "P0", "P1"}
+
+
+SEVERITY_RANK = ["CRITICAL", "P0", "HIGH", "P1", "MEDIUM", "P2", "LOW", "P3", "INFO"]   # most severe first
+
+
+def max_severity(found):
+    """The most severe level of all rows of the findings tables, whatever their Action: `NONE` without a row, `UNKNOWN`
+    when a row gives none that reads. close-stage.py run --accept-report compares it with its limit (#641)."""
+    if not found:
+        return "NONE"
+    return "UNKNOWN" if "" in found else min(found, key=SEVERITY_RANK.index)
 
 
 def emit(status, reason, verdict=None, counts=None, extra=None):
@@ -115,6 +131,8 @@ def emit(status, reason, verdict=None, counts=None, extra=None):
         "in_scope": counts.get("in_scope"),
         "follow_up": counts.get("follow_up"),
         "rejected": counts.get("rejected"),
+        "needs_decision": counts.get("needs_decision"),
+        "needs_decision_rows": (extra or {}).get("needs_decision_rows"),
         "low_in_scope": (extra or {}).get("low_in_scope"),
         "high_in_scope": (extra or {}).get("high_in_scope"),
         "high_follow_up": (extra or {}).get("high_follow_up"),
@@ -124,6 +142,7 @@ def emit(status, reason, verdict=None, counts=None, extra=None):
         "severity_checked": (extra or {}).get("severity_checked"),
         "coverage_complete": (extra or {}).get("coverage_complete"),
         "reviewers_complete": (extra or {}).get("reviewers_complete"),
+        "max_severity": (extra or {}).get("max_severity"),
         "reason": reason,
     }
     print(json.dumps(out, ensure_ascii=False))
@@ -199,7 +218,7 @@ def verdict_like(root):
 
 
 def read_tables(root):
-    """Return (findings_tables, [(action, severity)]). Fail closed on anything ambiguous."""
+    """Return (findings_tables, [(action, severity, row number, finding)]). Fail closed on anything ambiguous."""
     count, values = 0, []
     for table in rendered.tables([root]):
         rows = rendered.table_rows(table)
@@ -217,6 +236,7 @@ def read_tables(root):
         if last == "Action":
             count += 1
             sev = header.index("Severity") if "Severity" in header else None
+            what = header.index("Finding") if "Finding" in header else None
             for _, cells in body:
                 if len(cells) != len(header):
                     raise Unparseable(f"a findings row has {len(cells)} cells but its header has {len(header)}")
@@ -224,10 +244,10 @@ def read_tables(root):
                     raise Unparseable("a findings table has no Severity column (r6 #11)")
                 # Every severity word in the cell, most severe first: "LOW (one reviewer says HIGH)" reads HIGH.
                 words = re.findall(r"\b(CRITICAL|HIGH|MEDIUM|LOW|INFO|P[0-3])\b", cells[sev].upper())
-                if not words and cells[-1] in ("Follow-up", "In-scope fix"):
+                if not words and cells[-1] in ("Follow-up", "In-scope fix", "Needs decision"):
                     raise Unparseable(f"a {cells[-1]} row has Severity '{cells[sev]}', which is not readable")
-                rank = ["CRITICAL", "P0", "HIGH", "P1", "MEDIUM", "P2", "LOW", "P3", "INFO"]
-                values.append((cells[-1], min(words, key=rank.index) if words else ""))
+                values.append((cells[-1], min(words, key=SEVERITY_RANK.index) if words else "", cells[0].strip("# "),
+                               cells[what] if what is not None else ""))
             continue
         for _, cells in rows:
             for cell in cells:
@@ -247,7 +267,7 @@ def read_tables(root):
         if CLASS_START_RE.match(lead):
             raise Unparseable(f"'{lead[:60]}' names a finding class outside a findings table")
         for text in rendered.raw_line_texts(run):
-            if "|" in text and any(cell.strip() in CLASSES for cell in text.split("|")):
+            if "|" in text and any(cell.strip().lower() in CLASS_WORDS for cell in text.split("|")):
                 raise Unparseable(f"a findings row stands outside a findings table: {text[:80]}")
     return count, values
 
@@ -311,15 +331,15 @@ def judge(html, expect_sha=None, expect_base=None):
     if tables == 0:
         return emit("unparseable", "no findings table (a table whose last column is Action) was found", verdict)
 
-    counts = {"blocking": 0, "in_scope": 0, "follow_up": 0, "rejected": 0}
+    counts = {"blocking": 0, "in_scope": 0, "follow_up": 0, "rejected": 0, "needs_decision": 0}
     high_follow_up = 0
     blocking_scope = 0
     low_in_scope = 0
     high_in_scope = 0   # In-scope fix rows of severity CRITICAL, HIGH, P0 or P1: a stop-mode merge leaves none (#595)
-    for n, (value, severity) in enumerate(values, 1):
+    for n, (value, severity, _, _) in enumerate(values, 1):
         if value not in CLASSES:
             shown = value if value else "(empty)"
-            return emit("unparseable", f"findings row {n} has Action '{shown}', which is not Blocking, In-scope fix, Follow-up or Rejected", verdict)
+            return emit("unparseable", f"findings row {n} has Action '{shown}', which is not Blocking, In-scope fix, Follow-up, Rejected or Needs decision", verdict)
         counts[CLASSES[value]] += 1
         if value == "Follow-up" and severity in HIGH_SEVERITIES:
             high_follow_up += 1
@@ -355,14 +375,16 @@ def judge(html, expect_sha=None, expect_base=None):
     # Whether the coverage line and the reviewers line are complete, read for every verdict (#595): a stop mode
     # can merge a FAIL round, and that merge passes the same coverage and reviewers checks as a clean one.
     cover = [m for m in (COVERAGE_RE.match(t) for t in all_lines) if m]
-    coverage_complete = len(cover) == 1 and cover[0].group(1) == cover[0].group(2)
+    coverage_complete = len(cover) == 1 and cover[0].group(1) == cover[0].group(2) and int(cover[0].group(2)) > 0
     reviewers_complete = (len(reviewers) == 1 and int(reviewers[0].group(2)) > 0
                           and int(reviewers[0].group(1)) == int(reviewers[0].group(2)))
     extra = {"loop": loop_of(all_lines), "high_follow_up": high_follow_up, "process_gaps": gaps, "low_in_scope": low_in_scope,
              "high_in_scope": high_in_scope, "cross_model": cross_model, "severity_checked": severity_checked,
-             "coverage_complete": coverage_complete, "reviewers_complete": reviewers_complete}
+             "coverage_complete": coverage_complete, "reviewers_complete": reviewers_complete,
+             "max_severity": max_severity([sev for _, sev, _, _ in values]),
+             "needs_decision_rows": [{"row": row, "finding": text[:200]} for value, _, row, text in values if value == "Needs decision"]}
 
-    pairs = [(k.lower(), int(v)) for v, k in COUNT_RE.findall(verdict_text)]
+    pairs = [("needs decision" if k.lower().startswith("need") else k.lower(), int(v)) for v, k in COUNT_RE.findall(verdict_text)]
     stated = dict(pairs)
     if len(stated) != len(pairs):
         return emit("unparseable", "the verdict line states the same count twice", verdict, counts, extra)
@@ -370,13 +392,17 @@ def judge(html, expect_sha=None, expect_base=None):
         return emit("unparseable", "the verdict line does not state its blocking count (e.g. '**PASS** — 0 blocking, 0 in-scope fix, 2 follow-up')", verdict, counts, extra)
     if counts["rejected"] and "rejected" not in stated:
         return emit("unparseable", f"the table has {counts['rejected']} Rejected finding(s) but the verdict line does not state the rejected count", verdict, counts, extra)
-    for key, field in (("blocking", "blocking"), ("in-scope fix", "in_scope"), ("follow-up", "follow_up"), ("rejected", "rejected")):
+    if counts["needs_decision"] and "needs decision" not in stated:
+        return emit("unparseable", f"the table has {counts['needs_decision']} Needs decision finding(s) but the verdict line does not state their count", verdict, counts, extra)
+    for key, field in (("needs decision", "needs_decision"), ("blocking", "blocking"), ("in-scope fix", "in_scope"), ("follow-up", "follow_up"), ("rejected", "rejected")):
         if key in stated and stated[key] != counts[field]:
             return emit("unparseable", f"the verdict line says {stated[key]} {key} but the table has {counts[field]}", verdict, counts, extra)
     if verdict == "PASS" and counts["blocking"] > 0:
         return emit("unparseable", f"the verdict PASS contradicts the table, which has {counts['blocking']} Blocking finding(s)", verdict, counts, extra)
-    if verdict == "FAIL" and counts["blocking"] == 0 and counts["in_scope"] == 0:
-        return emit("unparseable", "the verdict FAIL contradicts the table, which has no Blocking and no In-scope fix finding", verdict, counts, extra)
+    if verdict == "PASS" and counts["needs_decision"] > 0:
+        return emit("unparseable", f"the verdict PASS contradicts the table, which has {counts['needs_decision']} Needs decision finding(s)", verdict, counts, extra)
+    if verdict == "FAIL" and counts["blocking"] == 0 and counts["in_scope"] == 0 and counts["needs_decision"] == 0:
+        return emit("unparseable", "the verdict FAIL contradicts the table, which has no Blocking, In-scope fix or Needs decision finding", verdict, counts, extra)
     if verdict == "FAIL":
         return emit("not_clean", "the verdict is FAIL", verdict, counts, extra)
     if blocking_scope > 0:
@@ -390,6 +416,8 @@ def judge(html, expect_sha=None, expect_base=None):
         if len(cover) > 1 or cover[0].group(1) != cover[0].group(2):
             shown = ", ".join(f"{m.group(1)} / {m.group(2)}" for m in cover)
             return emit("unparseable", f"the verdict PASS contradicts the coverage line ({shown} requirements addressed)", verdict, counts, extra)
+        if int(cover[0].group(2)) == 0:   # a report that covers no requirement has no coverage to state (#481 r7 #29)
+            return emit("unparseable", "the coverage line says 0 / 0 requirements addressed: the report names no requirement", verdict, counts, extra)
         # ... and how many reviewers completed (r7 #14): the gate does not infer a full ensemble from silence.
         if not reviewers:
             return emit("unparseable", "a PASS report has no reviewers line ('X / Y reviewers completed')", verdict, counts, extra)

@@ -9,16 +9,17 @@ be wrong, not deceptive.
 import os
 import re
 
+import clarity
 import rendered
-from ghread import (Stop, TRUSTED, can_write, connection, entry_count, first_line, gh_json, html_root,
-                    latest_diagnosis, run_cmd, ts)
+from ghread import (Stop, TRUSTED, can_write, comment_editor, connection, entry_count, first_line, gh_json, html_root,
+                    in_window, latest_diagnosis, run_cmd, ts)
 
 SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Reason literals of the structured records an unattended run leaves when it
 # takes a decision a person would otherwise confirm (rules/append-vs-modify.md
 # § Reason pattern registry). Matched only as a record's `- **Reason**:` line in
 # the latest Diagnosis, outside code fences, so prose that names them does not count.
-OPEN_STATUSES = ("surfaced", "deferred")
+OPEN_STATUSES = clarity.OPEN
 INTENT_SKIP_REASONS = ("unattended-auto-Step-3.4-layerV-deferred", "unattended-auto-Step-4-choice-default")
 REASON_LINE_RE = re.compile(r"^Reason\s*[:：]")
 DECISION_HEAD_RE = re.compile(r"^#{1,6}[ \t]*(?:\U0001F3AF[ \t]*)?Decision\b")
@@ -30,7 +31,7 @@ def issue_meta(repo, n):
     owner, name = repo.split("/", 1)
     actor = "createdAt actor{login __typename}"
     q = ("query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n)"
-         "{state author{login} editor{login} lastEditedAt userContentEdits(first:100){totalCount nodes{editedAt editor{login}}}"
+         "{state author{login} editor{login} lastEditedAt userContentEdits(first:100){totalCount nodes{editedAt editor{login __typename}}}"
          " timelineItems(last:100,itemTypes:[COMMENT_DELETED_EVENT,LABELED_EVENT,UNLABELED_EVENT,RENAMED_TITLE_EVENT,"
          "CLOSED_EVENT,REOPENED_EVENT]){totalCount filteredCount nodes{__typename"
          " ... on CommentDeletedEvent{createdAt deletedCommentAuthor{login}}"
@@ -105,10 +106,14 @@ def check_others(me, since, comments, meta):
         login = c.get("login") or "an unknown account"
         if login == me or c.get("type") == "Bot":   # bots: installed by a repo admin (also exempt in check_intent)
             continue
-        # The run itself rewrites the dashboard comment, whoever posted it (r6 #39).
-        if ts(c.get("created_at")) < since and "<!-- idd:dashboard -->" in (c.get("body") or ""):
+        posted = in_window(c.get("created_at"), since)
+        edited = c.get("updated_at") is not None and in_window(c.get("updated_at"), since)
+        # The run itself rewrites the dashboard comment, whoever posted it (r6 #39): one that opens with the marker and
+        # was edited last by this account. A teammate's own edit of it is theirs (#481 r7 #35, #40).
+        if edited and not posted and (c.get("body") or "").lstrip("\ufeff \t\r\n").startswith("<!-- idd:dashboard -->") \
+                and comment_editor(c) == me:
             continue
-        if ts(c.get("created_at")) >= since or ts(c.get("updated_at")) >= since:
+        if posted or edited:
             raise Stop(f"{login} commented on the issue (or edited a comment) after the run started — "
                        "intent the run never read; a person reviews and merges this one")
     if meta.get("state") != "OPEN":
@@ -116,11 +121,11 @@ def check_others(me, since, comments, meta):
     edits = connection(meta, "userContentEdits", since, "editedAt", "the issue's edit history")
     for e in edits:
         who = (e.get("editor") or {}).get("login")
-        if who != me and ts(e.get("editedAt")) >= since:
+        if who != me and (e.get("editor") or {}).get("__typename") != "Bot" and in_window(e.get("editedAt"), since):
             raise Stop(f"{who or 'an unknown account'} edited the issue text after the run started — "
                        "a person reviews and merges this one")
     for d in connection(meta, "timelineItems", since, "createdAt", "the issue's timeline"):
-        if ts(d.get("createdAt")) < since:
+        if not in_window(d.get("createdAt"), since):
             continue
         if d.get("__typename") == "CommentDeletedEvent":
             who = (d.get("deletedCommentAuthor") or {}).get("login")
@@ -193,9 +198,18 @@ def open_clarity_rows(issue):
     - in a table without one: a row with a cell that is exactly `surfaced` or `deferred`;
     - outside any table: a line with pipes GitHub did not draw as a table whose cell starts with one of them.
     A resolved row keeps its Reason and may quote the words in other cells, so only the status decides.
+    Under a Clarity Surface heading the rule is the one of the diagnosis gate (scripts/clarity-gate.py, #835): a row
+    whose Status is not one of the five values is open as well, and so is every row of the block's first table when it
+    has no Status column. Elsewhere it is not: a table of progress has a Status column too.
     """
     root = html_root(issue.get("body_html"), issue.get("body"))
     found = []
+    strict, unjudged = set(), set()
+    for section in rendered.sections(root, "clarity surface", max_level=6, ignore_case=True, deep=True):
+        headed = [t for t in rendered.tables(section) if (rendered.table_rows(t) or [(False, [])])[0][0]]
+        strict.update(id(t) for t in headed)
+        if headed and "status" not in [c.strip().lower() for c in rendered.table_rows(headed[0])[0][1]]:
+            unjudged.add(id(headed[0]))
     for table in rendered.tables([root]):
         rows = rendered.table_rows(table)
         header = [c.strip().lower() for c in rows[0][1]] if rows and rows[0][0] else []
@@ -204,8 +218,11 @@ def open_clarity_rows(issue):
             if head:
                 continue
             if status is not None:
-                if status < len(cells) and cells[status].strip().lower().startswith(OPEN_STATUSES):
+                cell = cells[status].strip() if status < len(cells) else ""
+                if cell.lower().startswith(OPEN_STATUSES) or (id(table) in strict and clarity.value_of(cell) is None):
                     found.append(" | ".join(cells))
+            elif id(table) in unjudged:
+                found.append(" | ".join(cells))
             elif any(cell.strip().lower() in OPEN_STATUSES for cell in cells):
                 found.append(" | ".join(cells))
     for el, run, _ in rendered.lines(root):

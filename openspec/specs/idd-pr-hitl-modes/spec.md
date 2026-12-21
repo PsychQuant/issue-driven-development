@@ -341,7 +341,7 @@ In PR mode, `idd-all` SHALL run the existing-work check for each issue before Ph
 ---
 ### Requirement: Clean verify leads to merge and close
 
-After verify, `idd-all` SHALL ask the verify gate whether the latest verify round is clean. When the gate reports `clean` (for a run with a stop mode: when requirement "A configured stop mode decides when the fix loop stops and whether the run merges" allows the merge), the path is `PR`, and every merge guardrail passes, `idd-all` SHALL squash-merge the PR, fetch the remote default branch, and invoke `/idd-close #<N>` with the orchestrated directive, without asking the user first. When the path is `direct-commit`, the push-then-close behaviour of the requirement "Direct-commit path stays on current branch and skips PR" applies. `idd-all` SHALL NOT merge or close when the run carries `--review`, when it runs with `--in-chain`, or when the issue type is `meeting`. Every check that guards the merge or the push SHALL run in the same process as the merge or the push, and the run's flags SHALL be read from a run-state record written when the mode is resolved, not from shell state or the model's memory. Every value in that record SHALL be given explicitly when it is written (a lost value is an error, never a default that allows merging); a missing or foreign record, or one more than 24 hours old, SHALL stop the close stage. The age is measured from the record's creation; for a run with a stop mode it is measured from the last verify round the record holds, so that a long run is not stopped by its own length. The close stage SHALL also stop when the run was downgraded from the PR path (a missing ralph-loop), when the issue's author or the last editor of its body lacks write access to the repository, when the fetch or push URL of the clone's `origin` is not `github.com/<repo>`, and when a workflow publishes on a push to the default branch. Publishing detection is a named limit (maintainer decision after verify round 7): it reads the workflow files for a list of known publishing steps and treats a trigger it cannot read as publishing, so a release path that is not on the list (a `make` target, `rsync`, a remote action, a script at the repository root) is not detected and the merge publishes. A repository whose merges publish in such a way SHALL be run with `--review`.
+After verify, `idd-all` SHALL ask the verify gate whether the latest verify round is clean. When the gate reports `clean` (for a run with a stop mode: when requirement "A configured stop mode decides when the fix loop stops and whether the run merges" allows the merge), the path is `PR`, and every merge guardrail passes, `idd-all` SHALL squash-merge the PR, fetch the remote default branch, and invoke `/idd-close #<N>` with the orchestrated directive, without asking the user first. When the path is `direct-commit`, the push-then-close behaviour of the requirement "Direct-commit path stays on current branch and skips PR" applies. `idd-all` SHALL NOT merge or close when the run carries `--review`, when it runs with `--in-chain`, or when the issue type is `meeting`. Every check that guards the merge or the push SHALL run in the same process as the merge or the push, and the run's flags SHALL be read from a run-state record written when the mode is resolved, not from shell state or the model's memory. Every value in that record SHALL be given explicitly when it is written (a lost value is an error, never a default that allows merging); a missing or foreign record, or one more than 24 hours old, SHALL stop the close stage. The age is measured from the last verify round the record holds, or from the record's creation when it holds none, so that a long run is not stopped by its own length. A run without a stop mode, which has two rounds at most, SHALL also stop when its record was created more than 7 days ago. The age SHALL be checked when the close stage starts and again right before the merge or the push. What happened after the run began is read from the record's creation, whatever its age. The close stage SHALL also stop when the run was downgraded from the PR path (a missing ralph-loop), when the issue's author or the last editor of its body lacks write access to the repository, when the fetch or push URL of the clone's `origin` is not `github.com/<repo>`, and when a workflow publishes on a push to the default branch. Publishing detection is a named limit (maintainer decision after verify round 7): it reads the workflow files for a list of known publishing steps and treats a trigger it cannot read as publishing, so a release path that is not on the list (a `make` target, `rsync`, a remote action, a script at the repository root) is not detected and the merge publishes. A repository whose merges publish in such a way SHALL be run with `--review`.
 
 #### Scenario: Clean verify on the PR path
 
@@ -369,6 +369,24 @@ After verify, `idd-all` SHALL ask the verify gate whether the latest verify roun
 - **WHEN** verify completes clean
 - **THEN** `idd-all` neither merges nor closes, leaving the cluster PR to `/idd-all-chain`
 
+#### Scenario: A run without a stop mode that waited for a person
+
+- **GIVEN** a run without a stop mode whose second verify round was recorded 30 hours after the run began
+- **WHEN** the close stage runs 2 hours after that round
+- **THEN** it does not stop for age
+
+##### Example: the age of a run
+
+| Stop mode | Created | Last verify round | Result |
+| --- | --- | --- | --- |
+| none | 30 hours ago | 2 hours ago | not stopped for age |
+| none | 30 hours ago | 26 hours ago | stopped: older than 24 hours |
+| none | 30 hours ago | none recorded | stopped: older than 24 hours |
+| none | 170 hours ago | 2 hours ago | stopped: older than 7 days |
+| none | 2 hours ago | reaches 24 hours during the CI wait | stopped: older than 24 hours |
+| `exhaustive-all` | 30 hours ago | 2 hours ago | not stopped for age |
+| `exhaustive-all` | 30 hours ago | 26 hours ago | stopped: older than 24 hours |
+
 #### Scenario: A stop-mode run is not stopped by its own length
 
 - **GIVEN** a run with stop mode `exhaustive-all` whose run-state record was created 30 hours ago
@@ -378,22 +396,22 @@ After verify, `idd-all` SHALL ask the verify gate whether the latest verify roun
 
 
 <!-- @trace
-source: verify-stop-modes
-updated: 2026-11-21
+source: idd-576-age-before-landing
+updated: 2026-12-20
 code:
+  - plugins/issue-driven-dev/references/close-stage-rerun.md
   - plugins/issue-driven-dev/scripts/close-stage.py
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/scripts/verify-gate.py
-  - plugins/issue-driven-dev/references/config-protocol.md
-  - plugins/issue-driven-dev/scripts/lib/stopmode.py
+  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+  - plugins/issue-driven-dev/scripts/tests/close-stage/fake-gh.py
 -->
 
 ---
 ### Requirement: The close stage merges only runs whose intent was confirmed
 
-The close stage SHALL merge, push or close only when the run's intent was confirmed. It SHALL read the issue and its comments as GitHub renders them (`body_html`), and SHALL stop at verified, with the PR left open, when any of these holds (a closed list): a comment on the issue was posted by an account without write access to the repository, bots excepted; the issue body shows an open clarity question, read wherever GitHub shows it and whatever heading stands above it (in a table with a `Status` header, a row whose Status cell starts with `surfaced` or `deferred`; in a table without one, a row with a cell that is exactly `surfaced` or `deferred`; outside any table, a line with pipes whose cell starts with one of the two words); the Diagnosis that idd-all Phase 2 routes on (the newest trusted comment with a `## Diagnosis` line) has no readable Complexity tier; or any comment shows a record line `- **Reason**: <literal>` whose literal is `unattended-auto-Step-3.4-layerV-deferred` or `unattended-auto-Step-4-choice-default` and no Decision comment was posted after it. A Decision comment records what a person decided; it answers every record posted before it. The tier of the Diagnosis SHALL NOT stop the close stage: an unattended run that implemented a Plan, Spectra or SDD-warranted issue merges and closes like any other when every check passes (decision of 2026-11-10, comment 6761899504, which replaces that item of decision 6566557673). Proposed Corrections that an unattended run listed and nobody answered SHALL NOT stop the close stage either; the close stage SHALL count the comments that show a Proposed Corrections section with content after the latest Decision comment, put that count in its result as `proposed_corrections`, and the run report SHALL say how many there are and that they were not applied (decision of 2026-11-10, comment 6761657951). Foresay's traceable branch requires the intent to be clear and the action reversible; unattended runs skip intent confirmations on purpose and record that they did, and comments and attachments steer diagnose and implement. The Stage 1 strategy confirmation an unattended diagnose performs itself is attention, not a skipped confirmation, and is not on the list (decision of 2026-11-02, comment 6568180861). The threat model is an orchestrator that can be wrong, not one that deceives: these checks stop honest mistakes, and they cannot stop an orchestrator that deliberately mislabels a finding, omits a record or posts a Decision on its own.
+The close stage SHALL merge, push or close only when the run's intent was confirmed. It SHALL read the issue and its comments as GitHub renders them (`body_html`), and SHALL stop at verified, with the PR left open, when any of these holds (a closed list): a comment on the issue was posted by an account without write access to the repository, bots excepted; the issue body shows an open clarity question, read wherever GitHub shows it and whatever heading stands above it (in a table with a `Status` header, a row whose Status cell starts with `surfaced` or `deferred`; in a table without one, a row with a cell that is exactly `surfaced` or `deferred`; outside any table, a line with pipes whose cell starts with one of the two words; and under a Clarity Surface heading, as the diagnosis gate reads it, a row whose Status is none of `surfaced`, `deferred`, `resolved`, `dismissed` and `passed`, an empty cell included, and every row of the first table there when it has no `Status` column); the Diagnosis that idd-all Phase 2 routes on (the newest trusted comment with a `## Diagnosis` line) has no readable Complexity tier; or any comment shows a record line `- **Reason**: <literal>` whose literal is `unattended-auto-Step-3.4-layerV-deferred` or `unattended-auto-Step-4-choice-default` and no Decision comment was posted after it. A Decision comment records what a person decided; it answers every record posted before it. The tier of the Diagnosis SHALL NOT stop the close stage: an unattended run that implemented a Plan, Spectra or SDD-warranted issue merges and closes like any other when every check passes (decision of 2026-11-10, comment 6761899504, which replaces that item of decision 6566557673). Proposed Corrections that an unattended run listed and nobody answered SHALL NOT stop the close stage either; the close stage SHALL count the comments that show a Proposed Corrections section with content after the latest Decision comment, put that count in its result as `proposed_corrections`, and the run report SHALL say how many there are and that they were not applied (decision of 2026-11-10, comment 6761657951). Foresay's traceable branch requires the intent to be clear and the action reversible; unattended runs skip intent confirmations on purpose and record that they did, and comments and attachments steer diagnose and implement. The Stage 1 strategy confirmation an unattended diagnose performs itself is attention, not a skipped confirmation, and is not on the list (decision of 2026-11-02, comment 6568180861). The threat model is an orchestrator that can be wrong, not one that deceives: these checks stop honest mistakes, and they cannot stop an orchestrator that deliberately mislabels a finding, omits a record or posts a Decision on its own.
 
 #### Scenario: A comment by someone without write access
 
@@ -452,6 +470,24 @@ The close stage SHALL merge, push or close only when the run's intent was confir
 - **WHEN** the close stage runs
 - **THEN** the row does not stop the run, because its status is no longer `deferred`
 
+#### Scenario: A status outside the list
+
+- **GIVEN** a row under `### Clarity Surface` whose Status is `open`
+- **WHEN** the close stage runs
+- **THEN** it stops, as the diagnosis gate does for the same row
+
+##### Example: status values under the Clarity Surface heading
+
+| Heading | Status cell | Result |
+| --- | --- | --- |
+| `### Clarity Surface` | `open` | stopped |
+| `### Clarity Surface` | empty | stopped |
+| `### Clarity Surface` | `Resolved` | stopped |
+| `### Clarity Surface` | `resolved @ 2026-12-01 (reason: x)` | not stopped |
+| `### Clarity Surface` | `dismissed`, `passed` | not stopped |
+| `### Clarity Surface`, no Status column | — | stopped |
+| `## Current Status` | `in progress` | not stopped |
+
 #### Scenario: An open clarity question wherever GitHub shows it
 
 - **GIVEN** the issue body holds a clarity row
@@ -472,6 +508,20 @@ The close stage SHALL merge, push or close only when the run's intent was confir
 | under `### Clarity Surface` | `resolved @ … (reason: deferred to the next issue)` | not stopped |
 | under `### Clarity Surface`, another cell quotes the word deferred | `resolved` | not stopped |
 | inside a code fence | `surfaced` | not stopped |
+
+
+<!-- @trace
+source: idd-835-clarity-status-values
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/scripts/clarity-gate.py
+  - plugins/issue-driven-dev/scripts/lib/intent.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/lib/clarity.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+-->
 
 ---
 ### Requirement: The close stage stops when someone else became involved
@@ -636,7 +686,7 @@ tests:
 ---
 ### Requirement: Merge guardrails gate every automatic merge
 
-Before an automatic merge, `idd-all` SHALL check, in order: the PR's branch is not behind the default branch and does not change `.github/workflows` or `.github/actions`; the newest verify comment this account posted on the issue since the run began is a `## Verify: #<N>` report that was not edited after it was posted and is not hidden, the gate reports `clean` for it with no `Rejected` finding, no Follow-up finding of severity CRITICAL, HIGH, P0 or P1, and no sign of a degraded verify (`process_gaps`), and its reviewed range runs from the merge base of the default branch and the PR head to the PR head; every commit in that range references the issue as `#<N>`; after the CI wait and right before the merge, the default branch SHALL be fetched again and the branch, publishing, CI-edit, merge-queue and verify-gate checks SHALL run again; the local CI gate (`idd-ci-gate.sh run --commit <verified head>`, capability `local-ci-gate`) exits 0, or it exits 10 (remote mode) and every check reported by `gh pr checks` has succeeded, waiting at most 15 minutes for pending checks, accepting a result only after the set of checks has stayed unchanged for a 90-second grace period, requiring at least one `pull_request` check when a workflow runs on every pull request, and treating a PR with no checks as passing only when no such workflow exists; any other exit code of the gate (1 fail, 2 timeout, 3 not configured, 4 error, or a code outside the list) SHALL stop the close stage; when the gate exits 0, the close stage SHALL read the PR's remote checks once without waiting, SHALL put the names of failed or cancelled ones in its result as `remote_ci_failed` and of pending ones as `remote_ci_pending` (`remote_ci_failed` reads `not readable` when the checks could not be read), and SHALL NOT stop on any of them; the PR body has no closing reference and no commit subject or body (read from local git over the reviewed range, not from a capped list) carries a `close`, `fix`, or `resolve` keyword before an issue reference (`#<digits>`, `owner/repo#<digits>`, or an issue or pull-request URL, a preceding hyphen or slash included); and the squash subject and body that `idd-all` composes reference the issue only as `Refs #<N>` and pass the same scan. The PR SHALL come from this repository (not a fork) and the default branch SHALL have no merge queue. The merge SHALL be pinned to the verified head commit (`--match-head-commit`), and `idd-all` SHALL confirm that the PR is `MERGED` with a merge commit before invoking `/idd-close`; a PR still open after the merge call SHALL have auto-merge disabled and the run SHALL stop, and a merge it cannot confirm SHALL be reported as possibly merged. If any check fails, `idd-all` SHALL NOT merge, SHALL stop at verified, and SHALL name the failed guardrail in the run report.
+Before an automatic merge, `idd-all` SHALL check, in order: the PR's branch is not behind the default branch and does not change `.github/workflows` or `.github/actions`; the newest verify comment this account posted on the issue since the run began is a `## Verify: #<N>` report that was not edited after it was posted and is not hidden, the gate reports `clean` for it with no `Rejected` finding, no Follow-up finding of severity CRITICAL, HIGH, P0 or P1, and no sign of a degraded verify (`process_gaps`), and its reviewed range runs from the merge base of the default branch and the PR head to the PR head; every commit in that range references the issue as `#<N>` or brings nothing of its own into the squash (requirement "Commits whose changes are already on the default branch do not stop the merge"); after the CI wait and right before the merge, the default branch SHALL be fetched again and the branch, publishing, CI-edit, merge-queue and verify-gate checks SHALL run again; the local CI gate (`idd-ci-gate.sh run --commit <verified head>`, capability `local-ci-gate`) exits 0, or it exits 10 (remote mode) and every check reported by `gh pr checks` has succeeded, waiting for pending checks at most as long as `ci.remote_wait_seconds` says (an hour when it is not set; `--ci-timeout` of the call wins) and naming those still pending in the result as `remote_ci_pending`, accepting a result only after the set of checks has stayed unchanged for a 90-second grace period, requiring at least one `pull_request` check when a workflow runs on every pull request, and treating a PR with no checks as passing only when no such workflow exists; any other exit code of the gate (1 fail, 2 timeout, 3 not configured, 4 error, or a code outside the list) SHALL stop the close stage; when the gate exits 0, the close stage SHALL read the PR's remote checks once without waiting, SHALL put the names of failed or cancelled ones in its result as `remote_ci_failed` and of pending ones as `remote_ci_pending` (`remote_ci_failed` reads `not readable` when the checks could not be read), and SHALL NOT stop on any of them; the PR body has no closing reference and no commit subject or body (read from local git over the reviewed range, not from a capped list) carries a `close`, `fix`, or `resolve` keyword before an issue reference (`#<digits>`, `owner/repo#<digits>`, or an issue or pull-request URL, a preceding hyphen or slash included); and the squash subject and body that `idd-all` composes reference the issue only as `Refs #<N>` and pass the same scan. The PR SHALL come from this repository (not a fork) and the default branch SHALL have no merge queue. The merge SHALL be pinned to the verified head commit (`--match-head-commit`), and `idd-all` SHALL confirm that the PR is `MERGED` with a merge commit before invoking `/idd-close`; a PR still open after the merge call SHALL have auto-merge disabled and the run SHALL stop, and a merge it cannot confirm SHALL be reported as possibly merged. If any check fails, `idd-all` SHALL NOT merge, SHALL stop at verified, and SHALL name the failed guardrail in the run report.
 
 #### Scenario: A CI check fails in remote mode
 
@@ -666,6 +716,20 @@ Before an automatic merge, `idd-all` SHALL check, in order: the PR's branch is n
 | 3 (not configured) | any | stops | not reported |
 | 4 (error) | any | stops | not reported |
 | any other code | any | stops | not reported |
+
+#### Scenario: Checks that take longer than the wait
+
+- **GIVEN** a repository whose `ci.remote_wait_seconds` is 5400
+- **WHEN** the close stage waits for a check that ends after 34 minutes
+- **THEN** it does not stop for the wait
+
+##### Example: how long the close stage waits for remote checks
+
+| `ci.remote_wait_seconds` | `--ci-timeout` | Wait in seconds |
+| --- | --- | --- |
+| not set | not given | 3600 |
+| 5400 | not given | 5400 |
+| 5400 | 420 | 420 |
 
 #### Scenario: The PR head moved after verify
 
@@ -717,10 +781,22 @@ Before an automatic merge, `idd-all` SHALL check, in order: the PR's branch is n
 - **WHEN** the guardrails run
 - **THEN** `idd-all` does not merge and the run report names the auto-close trap guardrail and the commit
 
+
+<!-- @trace
+source: idd-589-commits-on-default
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+-->
+
 ---
 ### Requirement: Verify gate parsing fails closed
 
-The verify gate SHALL read the verify master comment as GitHub renders it (the comment's `body_html`), so that every table a person sees on GitHub is a table the gate reads and nothing GitHub hides is read, and SHALL report exactly one of `clean`, `not_clean`, or `unparseable`, together with the counts of Blocking, In-scope fix, Follow-up and Rejected findings, the count of Follow-up findings of severity CRITICAL, HIGH, P0 or P1, and whether the verify ran degraded (`process_gaps`: the words `process gaps` or `cross-model pass incomplete` anywhere in the visible text, in any case, or a reviewers line that says fewer reviewers completed than were dispatched). Every line of visible text counts — in a paragraph, a list item, a heading, a summary or raw text in a details block — except code blocks. It SHALL report `unparseable` when the verdict line or the classification table cannot be found, when there is more than one verdict-like line outside table cells or the verdict line is inside a quote, list or details block (verdict-like: a line that opens with a bold upper-case word, also after an emoji or inside italics; a line that starts with PASS, PASSED, FAIL, FAILED or CONDITIONAL in upper case; a line that starts with a `Verdict:` label; a heading that holds one of those words), when a line, a heading or a bold label outside the tables starts with a class name (Blocking, In-scope fix, Follow-up, Rejected, plural forms and any case included, also after an emoji), when a table has a `Severity` column and no `Action` column, when a PASS report does not carry exactly one line `X / Y reviewers completed` with Y above zero and X not above Y, when a classification value is not one of Blocking, In-scope fix, Follow-up or Rejected, when the verdict is PASS while the table contains a Blocking finding, when the verdict is FAIL while the table has neither a Blocking nor an In-scope fix finding, when a cell naming one of the four classes stands in a table without an `Action` column or a line of text with pipes names one outside any table, when a table header ends in a decorated `Action`, when the verdict line does not state its blocking count, states counts that differ from the tables (findings tables inside a details block count), or omits the rejected count while the tables have a Rejected finding, when a table has an `Action` column that is not its last column, when a PASS report has no coverage line, more than one, or one that says fewer requirements were addressed than exist, and, when the commit to be merged is given, when the report does not carry exactly one top-level `**Reviewed**` line whose head is that full commit and, when a base is given, whose range starts at that base. It SHALL report `clean` only when the verdict is PASS, the tables hold no Blocking finding and every In-scope fix finding has severity LOW, INFO or P3; it SHALL report `not_clean` when the verdict is FAIL or an In-scope fix finding of any other severity remains (decision of 2026-11-10, comment 6761657951: a merge is held by Blocking findings and by In-scope fix findings above LOW, not by LOW ones). The severity of a row is the most severe severity word in its Severity cell, in the order CRITICAL, P0, HIGH, P1, MEDIUM, P2, LOW, P3, INFO; an In-scope fix or Follow-up row whose Severity cell has no such word is `unparseable`. The count of In-scope fix findings that did not hold the merge SHALL be reported as `low_in_scope`. The same verdict words and class names in the middle of a sentence are not read (a named limit: the gate reads where a line starts, not what a sentence means). A Rejected finding, a serious Follow-up finding and a degraded verify do not change the status; the close stage stops on them. `idd-all` SHALL treat `unparseable` exactly like a failed guardrail: no merge, no close, and the reason in the run report.
+The verify gate SHALL read the verify master comment as GitHub renders it (the comment's `body_html`), so that every table a person sees on GitHub is a table the gate reads and nothing GitHub hides is read, and SHALL report exactly one of `clean`, `not_clean`, or `unparseable`, together with the counts of Blocking, In-scope fix, Follow-up and Rejected findings, the count of Follow-up findings of severity CRITICAL, HIGH, P0 or P1, and whether the verify ran degraded (`process_gaps`: the words `process gaps` or `cross-model pass incomplete` anywhere in the visible text, in any case, or a reviewers line that says fewer reviewers completed than were dispatched). Every line of visible text counts — in a paragraph, a list item, a heading, a summary or raw text in a details block — except code blocks; a line break inside an inline element (emphasis, a link) ends a line as any other does. It SHALL report `unparseable` when the verdict line or the classification table cannot be found, when there is more than one verdict-like line outside table cells or the verdict line is inside a quote, list or details block (verdict-like: a line that opens with a bold upper-case word, also after an emoji or inside italics; a line that starts with PASS, PASSED, FAIL, FAILED or CONDITIONAL in upper case; a line that starts with a `Verdict:` label; a heading that holds one of those words), when a line, a heading or a bold label outside the tables starts with a class name (Blocking, In-scope fix, Follow-up, Rejected, Needs decision, plural forms and any case included, also after an emoji), when a table has a `Severity` column and no `Action` column, when a PASS report does not carry exactly one line `X / Y reviewers completed` with Y above zero and X not above Y, when a classification value is not one of Blocking, In-scope fix, Follow-up, Rejected or Needs decision, when the verdict is PASS while the table contains a Blocking finding, when the verdict is FAIL while the table has no Blocking, In-scope fix or Needs decision finding, when a cell naming one of the five classes stands in a table without an `Action` column or a line of text with pipes names one, in any case, outside any table, when a table header ends in a decorated `Action`, when the verdict line does not state its blocking count, states counts that differ from the tables (findings tables inside a details block count), or omits the rejected count while the tables have a Rejected finding, when a table has an `Action` column that is not its last column, when a PASS report has no coverage line, more than one, one that says fewer requirements were addressed than exist, or one that counts no requirement (`0 / 0`), and, when the commit to be merged is given, when the report does not carry exactly one top-level `**Reviewed**` line whose head is that full commit and, when a base is given, whose range starts at that base. It SHALL report `clean` only when the verdict is PASS, the tables hold no Blocking finding and every In-scope fix finding has severity LOW, INFO or P3; it SHALL report `not_clean` when the verdict is FAIL or an In-scope fix finding of any other severity remains (decision of 2026-11-10, comment 6761657951: a merge is held by Blocking findings and by In-scope fix findings above LOW, not by LOW ones). The severity of a row is the most severe severity word in its Severity cell, in the order CRITICAL, P0, HIGH, P1, MEDIUM, P2, LOW, P3, INFO; an In-scope fix or Follow-up row whose Severity cell has no such word is `unparseable`. The count of In-scope fix findings that did not hold the merge SHALL be reported as `low_in_scope`. The same verdict words and class names in the middle of a sentence are not read (a named limit: the gate reads where a line starts, not what a sentence means). A Rejected finding, a serious Follow-up finding and a degraded verify do not change the status; the close stage stops on them. `idd-all` SHALL treat `unparseable` exactly like a failed guardrail: no merge, no close, and the reason in the run report.
 
 #### Scenario: Classification table is missing
 
@@ -794,6 +870,32 @@ The verify gate SHALL read the verify master comment as GitHub renders it (the c
 | `LOW (one reviewer says HIGH)` | not_clean | 0 |
 | `P2` | not_clean | 0 |
 | `soon` | unparseable | — |
+
+
+<!-- @trace
+source: idd-481-no-answer-is-no-yes
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/scripts/lib/ghread.py
+  - plugins/issue-driven-dev/scripts/lib/rendered.py
+  - plugins/issue-driven-dev/scripts/verify-gate.py
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/lib/intent.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/fake-gh.py
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/raw-row-lowercase.md
+  - plugins/issue-driven-dev/scripts/tests/merge-and-close-contract/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-stage/run_parallel.py
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/coverage-zero.md
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/br-in-emphasis.md
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/coverage-zero.html
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/raw-row-lowercase.html
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/br-in-emphasis.html
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+-->
 
 ---
 ### Requirement: idd-close honors the orchestrated directive from idd-all
@@ -903,9 +1005,21 @@ When `idd-all` merges, pushes, or closes, its Phase 6 report SHALL start with `D
 | open or change a pull request for which `pr-check` prints `ask` | asks first | a notification cannot be recalled |
 | open a pull request in a repository other than the one `origin` names | asks first; `idd-all` has no step that does it | the other party has already seen it |
 | any egress whose text did not pass the privacy self-review | asks first | published text cannot be recalled |
-| delete any other branch (its pull request is open or was closed without a merge, its tip is not the pull request's head commit, another open pull request uses it, or it is not the run's branch), or push with `--force` | asks first | the commits on it can be nowhere else, and a pull request that GitHub closed or moved to another base stays that way |
+| delete any other branch (its pull request is open or was closed without a merge, its tip is not the pull request's head commit, another open pull request uses it, or it is not the run's branch), or push with `--force` (one use of `--force-with-lease` is not on this row: its value is the verified head commit and the action is the deletion of the run's merged branch, which the lease makes stricter) | asks first | the commits on it can be nowhere else, and a pull request that GitHub closed or moved to another base stays that way |
 | publish: `gh release`, a marketplace sync, a tag other than the baseline tag | asks first | it has reached users |
 | merge and close in a run that carries `--review` | a person does it | the flag means a person looks first |
+
+
+<!-- @trace
+source: idd-650-delete-with-lease
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+-->
 
 ---
 ### Requirement: A configured stop mode decides when the fix loop stops and whether the run merges
@@ -1263,9 +1377,9 @@ A run deletes its merged branch unless it was told to keep it. `idd-all` SHALL t
 
 Otherwise it SHALL read again the pull request the result record names, and SHALL keep both branches, giving the reason, unless the pull request is `MERGED`, is not from a fork, its head branch is the branch of the run-state record, and its head commit is the verified commit of the result record. A pull request that cannot be read counts as not passing. It SHALL keep both branches as well, and fetch nothing, when a fetch URL or a push URL of the clone's `origin` is not `github.com/<repo>`; the reason it gives SHALL NOT carry the user and password part of a URL, nor the user part of an SCP-like address (`user@host:path`). The same holds for the reason `close-stage.py run` gives when it stops on `origin`. Every check that guards a deletion SHALL run in the same process as that deletion.
 
-The remote branch: when the remote cannot be read, the branch is kept (a branch an earlier call recorded as `deleting` or `unknown` is recorded as `unknown`, see below); when `origin` has no branch of that name, it is recorded as `absent`, and no pull request is listed. Otherwise `delete-branch` SHALL first list the open pull requests of the repository that use the branch as their head branch, and then those that use it as their base branch (a pull request from a fork whose head branch has the same name is not one of the first kind; one from a fork based on the branch is one of the second), and SHALL keep the branch, naming the pull request, when there is one, when a list cannot be read, or when a list holds as many entries as were asked for before pull requests from forks are left out (the reason says that the list stopped at that number): GitHub closes an open pull request whose head branch is deleted and changes the base of a pull request that was based on it, and restoring the branch undoes neither. When the first list names a pull request, the second is not needed. After the lists it SHALL read the remote branch again: with a tip other than the pull request's head commit it is kept, naming the two commits. Otherwise it SHALL run `git push origin --delete` for the branch and record `deleted`. When the push exits non-zero, it SHALL read the remote again and record `kept` with git's message when the branch is still there, `deleted` when it is gone, and `unknown` with git's message when the remote cannot be read. `delete-branch` SHALL NOT pass `--force` or a lease option to git. Named limit: there is no lock between reading the tip and the deletion, so a commit pushed to the merged branch in that interval is deleted with the branch. Named limit: there is no lock between listing the open pull requests and the deletion either, so a pull request opened in that interval with the branch as its head branch or its base branch is closed or moved to another base. Named limit: a workflow of the repository that runs when a branch is deleted runs, as it does when a person deletes the branch.
+The remote branch: when the remote cannot be read, the branch is kept (a branch an earlier call recorded as `deleting` or `unknown` is recorded as `unknown`, see below); when `origin` has no branch of that name, it is recorded as `absent`, and no pull request is listed. Otherwise `delete-branch` SHALL first list the open pull requests of the repository that use the branch as their head branch, and then those that use it as their base branch (a pull request from a fork whose head branch has the same name is not one of the first kind; one from a fork based on the branch is one of the second), and SHALL keep the branch, naming the pull request, when there is one, when a list cannot be read, or when a list holds as many entries as were asked for before pull requests from forks are left out (the reason says that the list stopped at that number): GitHub closes an open pull request whose head branch is deleted and changes the base of a pull request that was based on it, and restoring the branch undoes neither. When the first list names a pull request, the second is not needed. After the lists it SHALL fetch the default branch and read the workflows on it (GitHub starts a workflow for the `delete` event only from a file on the default branch), and SHALL keep the remote branch, with the reason, when one of them is declared for `delete`, when the events of one cannot be read, or when the workflows cannot be read; which of them publish is not judged. Then it SHALL read the remote branch again: with a tip other than the pull request's head commit it is kept, naming the two commits. Otherwise it SHALL run `git push --force-with-lease=refs/heads/<branch>:<head commit> origin --delete refs/heads/<branch>`, which deletes only while the tip is still that commit, and record `deleted`. When the push exits non-zero, it SHALL read the remote again and record `kept` when the branch is still there (with git's message, or with the commit the tip moved to), `deleted` when it is gone, and `unknown` with git's message when the remote cannot be read. `delete-branch` SHALL pass no other `--force` option to git. Named limit: there is no lock between listing the open pull requests and the deletion either, so a pull request opened in that interval with the branch as its head branch or its base branch is closed or moved to another base.
 
-The local branch: when the clone has no branch of that name, it is recorded as `absent`; it is kept when the name is a symbolic ref (deleting through it would delete the branch it points to), when its tip is not the pull request's head commit, and when a worktree other than the one `--cwd` names has it checked out. When the clone is on that branch, `delete-branch` SHALL first check out the default branch, and SHALL keep the branch when the checkout exits non-zero; `now_on` then records where the clone is (a checkout that exits non-zero after it switched, as when a `post-checkout` hook fails, leaves the clone on the default branch). After the checkout it SHALL fast-forward the default branch to `origin/<default>` and record in `default_updated` whether the default branch afterwards holds `origin/<default>` as just fetched: `true` when it was fast-forwarded or already held it (a local default branch ahead of `origin` holds it), `false` when the fetch or the fast-forward failed or `delete-branch` did not check out the default branch. A fast-forward that fails does not keep the branch. The checkout and the fast-forward SHALL NOT overwrite a file of the working tree that git does not track, ignored files included: git is run with `--no-overwrite-ignore`, so a checkout or a fast-forward that would overwrite such a file fails instead. It SHALL delete the branch with `git update-ref --no-deref -d refs/heads/<branch> <head commit>`, which deletes only while the tip is still that commit (and, when the name has become a symbolic ref after the checks, deletes that ref and not the branch it points to), and SHALL remove the branch's section from the clone's git config.
+The local branch: when the clone has no branch of that name, it is recorded as `absent`; it is kept when the name is a symbolic ref (deleting through it would delete the branch it points to), when its tip is not the pull request's head commit, when a worktree other than the one `--cwd` names has it checked out, when a worktree of the repository is in the middle of a rebase of it (such a worktree is on no branch; git keeps the name in `rebase-merge/head-name` or `rebase-apply/head-name`; anything but a file that is known not to be there, when one of them cannot be read, counts as such a rebase), and when git cannot say whether the branch exists or what its tip is: that is not `absent`. When the clone is on that branch, `delete-branch` SHALL first check out the default branch, and SHALL keep the branch when the checkout exits non-zero; `now_on` then records where the clone is (a checkout that exits non-zero after it switched, as when a `post-checkout` hook fails, leaves the clone on the default branch). After the checkout it SHALL fetch the default branch with a refspec that names it, so that `origin/<default>` moves whatever the clone's own refspec says, SHALL fast-forward the default branch to `origin/<default>` and record in `default_updated` whether the default branch afterwards holds `origin/<default>` as just fetched: `true` when it was fast-forwarded or already held it (a local default branch ahead of `origin` holds it), `false` when the fetch or the fast-forward failed or `delete-branch` did not check out the default branch. A fast-forward that fails does not keep the branch. The checkout and the fast-forward SHALL NOT overwrite a file of the working tree that git does not track, ignored files included: git is run with `--no-overwrite-ignore`, so a checkout or a fast-forward that would overwrite such a file fails instead. It SHALL delete the branch with `git update-ref --no-deref -d refs/heads/<branch> <head commit>`, which deletes only while the tip is still that commit (and, when the name has become a symbolic ref after the checks, deletes that ref and not the branch it points to), and SHALL remove the branch's section from the clone's git config; a section that is still there afterwards is reported in `branch_cleanup` as `config_section`, with git's message. Named limit: a commit that only the reflog of the local branch holds goes with the branch. Named limit, for the merge as well as for the deletion: the check of `origin` compares the text of its URLs, so an SSH configuration that sends `github.com` to another host is not seen.
 
 Before it deletes either branch, `delete-branch` SHALL write to the result record that it is about to delete that branch: `branch_cleanup` with that branch recorded as `deleting` and with its command in `restore`. The write passes the same checks as the final one (the record still has status `merged`, the same pull request, verified commit and `run_id`). When it cannot be written, that branch SHALL be kept with the reason.
 
@@ -1286,11 +1400,23 @@ When `delete-branch` ran, the Phase 6 report SHALL state under `Done:` what happ
 - **WHEN** `close-stage.py delete-branch` runs
 - **THEN** the remote branch is kept with a reason that names the two commits, the local branch is deleted, and the exit code is 0
 
+#### Scenario: A commit pushed right before the deletion
+
+- **GIVEN** a merged run whose remote branch receives a commit after `delete-branch` read its tip
+- **WHEN** the deletion is sent
+- **THEN** GitHub refuses it, the remote branch is kept with the late commit, and the reason names the commit the tip moved to
+
 #### Scenario: A deletion that fails leaves the merge result as it was
 
 - **GIVEN** a merged run on a remote that refuses to delete branches
 - **WHEN** `close-stage.py delete-branch` runs
 - **THEN** `branch_cleanup.remote` is `kept` with git's message, the result record still has status `merged` with its merge commit, and the exit code is 0
+
+#### Scenario: A repository with a workflow for deleted branches
+
+- **GIVEN** a merged run in a repository whose default branch has a workflow with `on: delete`
+- **WHEN** `close-stage.py delete-branch` runs
+- **THEN** the remote branch is kept with a reason that names the workflow, and the local branch is deleted
 
 #### Scenario: A run that keeps its branch
 
@@ -1340,6 +1466,23 @@ The run's branch is `idd/7-x`, its pull request is 9, and the result record has 
 | `MERGED`, head commit another commit | at the head commit | at the head commit | `kept` | `kept` |
 | `MERGED`, from a fork | at the head commit | at the head commit | `kept` | `kept` |
 | cannot be read | at the head commit | at the head commit | `kept` | `kept` |
+
+##### Example: delete-branch when something else is going on
+
+Every row is a merged run that keeps nothing by configuration; the two columns are what `branch_cleanup` records.
+
+| What is going on | `remote` | `local` |
+| --- | --- | --- |
+| a commit is pushed between the last look and the deletion | `kept` | `deleted` |
+| the default branch has a workflow with `delete:` below `on:` | `kept` | `deleted` |
+| … with `on: [push, delete]` | `kept` | `deleted` |
+| … whose events cannot be read (`on: {delete: {}}`) | `kept` | `deleted` |
+| … with `on: push` | `deleted` | `deleted` |
+| another worktree is in the middle of a rebase of the branch | `deleted` | `kept` |
+| the rebase folder of a worktree cannot be looked into | `deleted` | `kept` |
+| git cannot read the local branch | `deleted` | `kept` |
+| the branch's section of the git config cannot be removed | `deleted` | `deleted`, with `config_section` |
+| the clone's refspec leaves the default branch out | `deleted` | `deleted`, `default_updated` is true |
 
 ##### Example: delete-branch with nothing to act on
 
@@ -1451,6 +1594,20 @@ The block of Phase 5c.4 in `skills/idd-all/SKILL.md` (between the lines `# >>> d
 - **GIVEN** `skills/idd-all/SKILL.md`
 - **WHEN** its Phase 5c and Phase 6 are read
 - **THEN** the block that runs `close-stage.py" delete-branch` comes after the block that runs `close-stage.py" confirm-close`; the text states that it runs when the result status is `merged`, whether or not the close finished; Step 0.7 passes `--merged-branch` to `init`; and the Phase 6 report template has a `Done:` line and an `Undo:` line for the branch
+
+
+<!-- @trace
+source: idd-652-unreadable-rebase
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/references/close-stage-rerun.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/fake-gh.py
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+-->
 
 ---
 ### Requirement: The close stage gives no process GIT_CONFIG
@@ -1818,7 +1975,7 @@ tests:
 ---
 ### Requirement: A run whose Codex quota is used up says so at the start and reaches the pull request
 
-`idd-all` SHALL probe the cross-model seat once before it makes anything, outside a cloud session, and SHALL tell the person when the quota is used up. An unattended run SHALL then go on: it passes `--accept-no-cross-model` to `idd-verify`, so that the round runs with the other reviewers, the report says which seat is missing, and the pull request is opened; the close stage does not merge such a run. An attended run SHALL ask unless the person gave the flag. Any other answer of the probe changes nothing.
+`idd-all` SHALL probe the cross-model seat once before it diagnoses or implements anything, outside a cloud session, and SHALL tell the person when the quota is used up. An unattended run SHALL then go on: it passes `--accept-no-cross-model` to `idd-verify`, so that the round runs with the other reviewers, the report says which seat is missing, and the pull request is opened; the close stage does not merge such a run. An attended run SHALL ask unless the person gave the flag. Any other answer of the probe changes nothing.
 
 When `idd-verify` ends with `Verify stopped:`, nothing was verified: `idd-all` SHALL run neither the gate nor `next`, SHALL make no fix, and SHALL push nothing.
 
@@ -1889,4 +2046,496 @@ tests:
   - plugins/issue-driven-dev/scripts/tests/skill-arg-parsing/test.sh
   - plugins/issue-driven-dev/scripts/tests/check-plugin-presence/test.sh
   - plugins/issue-driven-dev/scripts/tests/actionability-gate/test.sh
+-->
+
+---
+### Requirement: A run that never merges stops when no Blocking finding is left
+
+For a run with `--review` or `--in-chain` and without a stop mode, `next` SHALL answer `stop` with `merge: false` when the newest verify round is `not_clean` with 0 Blocking findings, whatever the round number, and SHALL record no fix answer. The reason SHALL say that such a run fixes Blocking findings only. The `to_fix` count of every round of such a run SHALL be its Blocking count. A round whose report could not be read SHALL keep the rounds that are left.
+
+#### Scenario: A review run with in-scope findings only
+
+- **GIVEN** a `--review` run without a stop mode whose first round has 0 Blocking and 17 In-scope fix findings
+- **WHEN** `next` is asked
+- **THEN** it answers stop without a merge, and no further round runs
+
+##### Example: next for a run that never merges, without a stop mode
+
+| Newest round | Gate status | `decision` | `to_fix` |
+| --- | --- | --- | --- |
+| 0 Blocking, 17 In-scope fix | not_clean | stop | 0 |
+| 2 Blocking, 3 In-scope fix | not_clean | fix | 2 |
+| round 1, no readable report | unparseable | fix | — |
+
+<!-- @trace
+source: idd-654-next-review-run
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/stopmode.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+-->
+
+---
+### Requirement: A verify report is found by the first line a person sees
+
+When the close stage looks for this run's verify report, it SHALL skip blank lines and lines that hold one whole HTML comment at the start of a comment, and SHALL read the next line as its opening line. The newest comment by the session account since the run began that has a verify heading as its opening line, or a `## Verify: #<N>` heading further down outside a code fence, SHALL be the one judged; an older report SHALL NOT be judged in its place. When the opening line of that comment is not `## Verify: #<N>`, the gate SHALL report `unparseable` and the reason SHALL say that the report does not open with that heading, not that there is no report. The count of rounds does not change: a reading without a readable report is still a round.
+
+#### Scenario: A report that opens with the marker of IDD comments
+
+- **GIVEN** a clean report whose first line is `<!-- idd:comment type=verify -->` and whose second line is `## Verify: #7`
+- **WHEN** the gate looks for the report
+- **THEN** it judges that report
+
+##### Example: which comment is the verify report by its opening lines
+
+| Newest comment by the session account | Older report | Result |
+| --- | --- | --- |
+| the marker line, then the heading, PASS | none | merged |
+| two HTML comments, then the heading, PASS | none | merged |
+| a sentence, then the heading | none | stopped: does not open with the heading |
+| a sentence, then the heading, FAIL | PASS | stopped: does not open with the heading |
+| the marker line, then the heading, FAIL | PASS | stopped: the verdict is FAIL |
+| `## 🔍 Verify: #7`, FAIL | PASS | stopped: not the expected heading |
+| the heading only inside a code fence | PASS | merged |
+
+<!-- @trace
+source: idd-790-report-opening-line
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+-->
+
+---
+### Requirement: The close stage works on the clone it is given
+
+No process that `close-stage.py` starts SHALL get a variable of the caller that makes git use another repository than the directory it is given. The list is closed: `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_NAMESPACE`, `GIT_PREFIX`. The stage SHALL read, merge for and clean up the repository of `--cwd`, and SHALL leave the one those variables name as it was.
+
+#### Scenario: A named run started where GIT_DIR is set
+
+- **GIVEN** a shell whose `GIT_DIR` names another repository
+- **WHEN** the close stage merges the run's pull request and deletes its branch
+- **THEN** every read and write is made in the repository of `--cwd`
+
+##### Example: the caller's git location variables
+
+| Variables set to another repository | Repository the stage works on | The other repository |
+| --- | --- | --- |
+| `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY` | `--cwd` | unchanged |
+
+<!-- @trace
+source: idd-675-git-location
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/lib/ghread.py
+  - plugins/issue-driven-dev/scripts/lib/reststate.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+-->
+
+---
+### Requirement: The close stage can run again on the same commit
+
+At the end of a run Phase 6 SHALL keep the run-state record and the result of a run that names its issue, carries neither `--review` nor `--in-chain`, and merged or pushed nothing; it SHALL remove them otherwise, and the next `/idd-all` of the issue SHALL remove them when it starts. While the record is not too old, `close-stage.py run` SHALL be able to run again on it: every check SHALL be made again, the verify report of the run still counts, and no new verify round is needed while the head of the branch is the reviewed commit.
+
+When the CI guardrail fails on a commit (the local gate ends with fail or timeout, or a remote check failed), the close stage SHALL record the failure for that commit in the run state, and SHALL NOT check that commit again unless `run` carries `--retry yes`, which `idd-all` SHALL pass only when a person asked for another try. The person's word SHALL hold until the next failure of that commit: an attempt that ended only because the checks had not finished goes on without `--retry yes`. Only one close stage SHALL run for an issue in a clone at a time: a second call SHALL stop, change nothing and write no result. Right before the merge or the push the close stage SHALL read the record again and SHALL stop when it holds a failure of the commit that was not there when the stage looked. A stop that says nothing about the commit (the checks had not ended, the gate has no command, the gate could not run) SHALL NOT be recorded as a failure, and the stage can run again without a person's word. The result SHALL say which it is (`rerun`: `person` or `anytime`), which attempt on the commit it was (`ci_attempt`), and the earlier failures (`ci_earlier_failures`); the closing summary SHALL list every attempt.
+
+#### Scenario: A flaky test fails the close stage once
+
+- **GIVEN** a run whose verify is clean and whose local CI gate failed in the close stage
+- **WHEN** a person asks for another try and the gate passes
+- **THEN** the same commit is merged without a new verify round, and the result says it was the second attempt
+
+##### Example: running the close stage again on the same commit
+
+| First result | Next call | Result |
+| --- | --- | --- |
+| the local gate fails | `run` | stopped: a person asks for it; the gate does not run |
+| the local gate fails | `run --retry yes`, the gate passes | merged, `ci_attempt` 2 |
+| a remote check failed | — | `rerun` is `person` |
+| a remote check still pending | `run` after it passed | merged |
+| the local gate fails, `run --retry yes` ends while a check is pending | `run` after it passed | merged |
+| the local gate fails, `run --retry yes` fails too | `run` | stopped: a person asks for it |
+| a failure is recorded by something else during the CI wait | — | stopped |
+| the stage is waiting for CI | a second `run` | the second stops, one merge |
+| the gate has no command | — | `rerun` is `anytime` |
+| the local gate fails, then a new commit with its own report | `run` | merged |
+
+
+<!-- @trace
+source: idd-517-one-close-stage
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/references/close-stage-rerun.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/fake-gh.py
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+-->
+
+---
+### Requirement: A finding that needs a maintainer's decision stops the run
+
+The Action column of a Findings table SHALL accept a fifth value, `Needs decision`: a finding that stands and whose fix would change the scope a Decision lists or the limit it accepts. A report with such a row SHALL NOT be clean: its verdict is FAIL, its verdict line states how many there are, and a PASS verdict or a missing count SHALL make it `unparseable`. The gate SHALL report the count and, for each row, its number and what it says.
+
+When the newest round has such a row, `next` SHALL answer `stop` with `merge: false`, with or without a stop mode and whatever round it is, and the reason SHALL name the rows. `idd-all` SHALL make no further fix pass, SHALL open the pull request as for any round that is not clean (a security vulnerability among the Blocking or Needs decision rows aborts instead), and SHALL list each row among the action items of the run report. The close stage SHALL NOT merge on such a report. After the maintainer's Decision comment a new `/idd-all` run goes on with the issue and counts its rounds from one.
+
+#### Scenario: Verify finds that the change is wider than the Decision
+
+- **GIVEN** an unattended run whose first verify round has one `Needs decision` row
+- **WHEN** `next` is asked
+- **THEN** the run stops, the pull request is open and not merged, and the report lists the row as an action item
+
+##### Example: a Needs decision row in the verify gate
+
+| Verdict line | Row | Status |
+| --- | --- | --- |
+| FAIL, states 1 needs decision | in the Findings table | not_clean |
+| PASS, states 1 needs decision | in the Findings table | unparseable |
+| FAIL, does not state it | in the Findings table | unparseable |
+| FAIL | a line outside the table starts with the words | unparseable |
+
+##### Example: next when a finding needs a decision
+
+| Stop mode | Round | `decision` | `merge` |
+| --- | --- | --- | --- |
+| none | 1 of 2 | stop | false |
+| `early` | 1 | stop | false |
+| `exhaustive-blocking` | 1 | stop | false |
+| `exhaustive-all` | 1 | stop | false |
+
+<!-- @trace
+source: idd-676-needs-decision
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/scripts/verify-gate.py
+  - plugins/issue-driven-dev/scripts/verify-round.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/stopmode.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/needs-decision-pass.html
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/needs-decision-unstated.html
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/needs-decision-prose.md
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/needs-decision-pass.md
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/needs-decision-prose.html
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/needs-decision.md
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/needs-decision-unstated.md
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/needs-decision.html
+-->
+
+---
+### Requirement: Commits whose changes are already on the default branch do not stop the merge
+
+On the PR path a commit of the reviewed range that does not reference the issue SHALL NOT stop the close stage when one of these holds. The list is closed.
+
+1. It is a merge commit and every parent after its first is already an ancestor of the default branch: the branch was updated from it.
+2. None of the paths it changed against its first parent differs between the default branch and the PR head: the commit brings nothing into the squash. This is the work of another issue that was merged by its own pull request.
+
+The paths are those that differ between the two trees, a submodule whose commit differs included, whatever the clone's git configuration says. Any other commit that does not reference the issue SHALL stop the close stage. When its change cannot be told apart from this issue's (both changed the same file), it counts as another's. The stop SHALL name those commits, and SHALL name separately the ones it did not count; a merge SHALL put the latter in its result as `commits_on_default`. The scan for close keywords SHALL read the messages of every commit, these included. The direct-commit path pushes the commits themselves, so there every commit SHALL reference the issue.
+
+#### Scenario: The branch was updated from the default branch
+
+- **GIVEN** a PR branch into which `main` was merged with git's default message
+- **WHEN** the close stage runs with every other check passing
+- **THEN** it merges the pull request
+
+##### Example: commits that do not name the issue
+
+| Commit without `#7` | Result |
+| --- | --- |
+| a merge of `main`, no conflict | merged |
+| a merge of `main` that settled a conflict | merged |
+| two commits of #5, which was squash-merged into `main` before | merged |
+| a commit of #8 whose file is not on `main` | stopped, names the commit |
+| the same beside a merge of `main` | stopped, names only the commit of #8 |
+| a commit of #8 in a file this issue changes too | stopped |
+| a commit of #8 that moves a submodule, with `diff.ignoreSubmodules` set to `all` | stopped |
+| a merge of a branch that is not on `main` | stopped |
+| a merge of `main` whose message has a close keyword | stopped: guardrail 3 |
+
+
+<!-- @trace
+source: idd-589-compare-trees
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
+  - plugins/issue-driven-dev/references/close-stage-rerun.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/fake-gh.py
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+-->
+
+---
+### Requirement: A round names the run it belongs to
+
+`close-stage.py init` SHALL print the run's `run_id` on a line `run_id: <id>`. `gate` and `next` SHALL take `--run-id`, and `idd-all` SHALL pass the value `init` printed to every gate and `next` call of Phase 4; it SHALL NOT read it back from the run state, which can be another run's by then. The comparison and what follows from it SHALL go by one read of the record. When the record on disk has another `run_id`, or there is no record, both SHALL answer as for a replaced run (`replaced: true`; `next` with `decided: false` and no merge), SHALL record nothing, and SHALL leave the gate's answer file as it is. Without `--run-id` they read for the record that is there, as before.
+
+#### Scenario: Another run starts between two rounds
+
+- **GIVEN** a run that finished its first round, and another `/idd-all` that then recorded the same issue
+- **WHEN** the first run's second gate runs with its own `run_id`
+- **THEN** it answers `replaced`, the first run stops, and the record of the second run has no round of the first
+
+##### Example: a round that names its run
+
+| `--run-id` | Record on disk | gate | next |
+| --- | --- | --- | --- |
+| the run's own | the run's own | judged and recorded | decides |
+| another id | the run's own | `replaced`, nothing recorded, answer file kept | stop, undecided, `replaced` |
+| the run's own | replaced by another run's right after the first look | `replaced` | stop, undecided, `replaced` |
+| the run's own | none | `replaced` | stop, undecided, `replaced` |
+| not 16 hex digits | any | usage error | usage error |
+
+
+<!-- @trace
+source: idd-618-one-read
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/references/close-stage-rerun.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/fake-gh.py
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+-->
+
+---
+### Requirement: A direct push does not go past the rules of the default branch
+
+Before it pushes on the direct-commit path, the close stage SHALL read the rules that apply to the default branch (`repos/<repo>/rules/branches/<branch>`) and, when GitHub says the branch is protected, its classic protection. It SHALL stop at verified, push nothing and name the rule when one is there that a push of reviewed commits can go past. Only the rule types `creation`, `deletion` and `non_fast_forward` do not stop it (a closed list); a type it does not know does. Of the classic protection, `required_status_checks`, `required_pull_request_reviews`, `restrictions`, `required_signatures`, `required_linear_history` and `lock_branch` stop it when they are on. Every page of the rules SHALL be read, and both SHALL be read again as the last check before the push. An answer it cannot read, a later page included, SHALL stop it, with two exceptions: GitHub's answer that the plan of the repository has no rules, and, for the classic protection, that the branch has none.
+
+#### Scenario: An admin's run on a branch that requires pull requests
+
+- **GIVEN** a direct-commit run by an admin, and a ruleset on the default branch that requires a pull request
+- **WHEN** the close stage runs with every other check passing
+- **THEN** nothing is pushed, and the report names the rule
+
+##### Example: a direct push and the rules of the default branch
+
+| Rules | Classic protection | Result |
+| --- | --- | --- |
+| none | not protected | pushed |
+| `pull_request` | not protected | stopped |
+| `deletion`, `required_status_checks` | not protected | stopped |
+| a type not known | not protected | stopped |
+| `deletion`, `non_fast_forward` | not protected | pushed |
+| not a list, or GitHub gave an error | not protected | stopped: could not read |
+| `pull_request` on the second page | not protected | stopped |
+| the second page cannot be read | not protected | stopped: could not read |
+| `pull_request`, set while local CI ran | not protected | stopped |
+| the plan has no rules | not protected | pushed |
+| none | `required_pull_request_reviews`, or `required_status_checks` | stopped |
+| none | only `enforce_admins` | pushed |
+| none | protected, and it cannot be read | stopped: could not read |
+| none | protected, and GitHub says it has no classic protection | pushed |
+
+
+<!-- @trace
+source: idd-464-rules-read-in-full
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/references/close-stage-rerun.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/fake-gh.py
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+-->
+
+---
+### Requirement: The close keyword scan reads emphasis and www addresses
+
+The scan for a close keyword next to an issue reference, in commit messages, the squash message and the text `pr-check` reads, SHALL also find a keyword or a reference with emphasis marks (`*`, `_`) around it, and an issue or pull request address on `www.github.com`.
+
+#### Scenario: A commit body with a bold keyword
+
+- **GIVEN** a commit of the branch whose body has `**fixes** #5`
+- **WHEN** the guardrails run
+- **THEN** the close stage stops at guardrail 3
+
+##### Example: forms of a close keyword
+
+| Text | Found |
+| --- | --- |
+| `**fixes** #5` | yes |
+| `__Closes__: #5` | yes |
+| `*resolved* **#5**` | yes |
+| `fixes https://www.github.com/o/r/issues/5` | yes |
+
+
+<!-- @trace
+source: idd-484-trap-forms
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/scripts/lib/ghread.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+-->
+
+---
+### Requirement: The close stage says why there is no pull request
+
+`pr-check` SHALL leave its answer in the run-state record of the issue when it is given the issue. When the close stage finds no open pull request and that answer is `ask`, its reason SHALL include the one `pr-check` gave. A later answer `open` replaces it. A record that cannot be written SHALL NOT change the answer of `pr-check`.
+
+#### Scenario: A body that mentions an account
+
+- **GIVEN** an unattended run that opened no pull request because the body mentions an account
+- **WHEN** the close stage runs
+- **THEN** its reason says that no pull request was found and that `pr-check` asked first, and why
+
+##### Example: no pull request, and why
+
+| Last `pr-check` | Reason |
+| --- | --- |
+| none | found 0 |
+| `ask` | found 0, and why `pr-check` asked |
+| `ask`, then `open` | found 0 |
+
+<!-- @trace
+source: idd-484-trap-forms
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/scripts/lib/ghread.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+-->
+
+---
+### Requirement: A person can merge a verify round by a recorded decision
+
+`close-stage.py run --accept-report <comment id> --max-severity LOW|MEDIUM` SHALL merge the pull request of a run whose newest verify round the close stage would refuse, because a person decided to. `idd-all` SHALL use it only when the person said in the conversation that this report is to be merged.
+
+It SHALL set aside these rules and no other (a closed list): the answer of the verify loop for that round (the stop mode's answer, or without a stop mode the clean verdict and the two-round limit); the rule that a report `next` answered with fix is not merged; and the complete coverage line.
+
+It SHALL stop when any of these holds: an unattended run is going on in the clone, or whether one is cannot be told; the path is not `PR`, or the issue is one of a rest run; no Decision comment (as requirement "The close stage merges only runs whose intent was confirmed" recognises one) was posted after the report, or the newest one does not approve this merge (next paragraph); the report is not the newest one of this run, is not the last round of the record or cannot be read; a finding of any Action has a severity above the limit, or none that reads. Every other check of the close stage SHALL stand, among them Rejected and Needs decision findings, a degraded verify, the reviewers line, CI, close keywords and other people's involvement.
+
+A Decision comment approves the merge when all of these hold (a closed list): it was not edited after it was posted and is not hidden; its `> **Original**` quote holds words of the person; exactly one line of it opens with bold `Merge decision`, stands on its own, and reads `Merge decision: merge verify report <report> of commit <commit>`; `<report>` is the id or the address of the report; and `<commit>` is the full commit to be merged. A later Decision comment without that line takes the approval back. `close-stage.py approval-line` SHALL print the line for a report, with the commit the report reviewed, and `idd-comment` SHALL put it into a decision only with `--approve-merge`; the quote SHALL be what the person said, never words an agent made up for them. The close stage SHALL read the approval when it starts and again right before the merge, and SHALL stop when the second reading does not hold or is not the same decision.
+
+The result SHALL carry `merged_by_decision` with the report, the decision, the limit and the rules that were set aside for this merge, and the squash message SHALL say the same.
+
+#### Scenario: A verify loop that does not settle
+
+- **GIVEN** a run whose newest report has one MEDIUM Blocking finding, and a Decision comment after it that records the maintainer's word to merge
+- **WHEN** the close stage runs with `--accept-report` for that report and `--max-severity MEDIUM`
+- **THEN** the reviewed commit is merged, and the squash message names the decision and the rules set aside
+
+##### Example: which Decision comment approves the merge
+
+| Newest Decision after the report | Result |
+| --- | --- |
+| names the report by id, the full commit and the merge, quotes the person | merged |
+| the same, with the report's address | merged |
+| no `Merge decision` line | stopped |
+| another report, another commit, or a short commit | stopped |
+| an empty quote | stopped |
+| two `Merge decision` lines | stopped |
+| edited after it was posted, before the stage or during the CI wait | stopped |
+| deleted during the CI wait | stopped |
+| a later Decision without the line, before the stage or during the CI wait | stopped |
+
+##### Example: merging a round by the maintainer's decision
+
+| Newest report | Flags | Result |
+| --- | --- | --- |
+| one MEDIUM Blocking, `next` said fix | none | stopped: the fix answer |
+| one MEDIUM Blocking, `next` said fix | limit MEDIUM | merged, two rules set aside |
+| one MEDIUM Blocking, stop mode `exhaustive-blocking` | limit MEDIUM | merged |
+| one MEDIUM Blocking | limit LOW | stopped: above LOW |
+| one HIGH Blocking | limit MEDIUM | stopped: above MEDIUM |
+| one MEDIUM Blocking and one Rejected | limit MEDIUM | stopped: Rejected |
+| coverage 1 / 2 | limit MEDIUM | merged |
+| reviewers 5 / 6 | limit MEDIUM | stopped: degraded |
+| an older report is named | limit MEDIUM | stopped: not the newest |
+| no Decision after it | limit MEDIUM | stopped |
+| the local CI gate fails | limit MEDIUM | stopped: guardrail 2 |
+| the unattended marker is set | limit MEDIUM | stopped |
+| any | limit HIGH, or no limit | usage error |
+
+
+<!-- @trace
+source: idd-641-approval-names-the-report
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/references/close-stage-rerun.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+  - plugins/issue-driven-dev/scripts/tests/close-stage/fake-gh.py
+-->
+
+---
+### Requirement: A missing or unknown answer does not let a merge through
+
+The close stage and the verify gate SHALL NOT take an answer that is missing, or that they do not know, for one that lets a merge go on. This covers at least the cases of the table below. An event on the issue or the pull request whose time does not read SHALL count as one that happened during the run. A comment by another account that was edited during the run SHALL be taken for the run's own rewrite of the dashboard only when it opens with the dashboard marker and the session account is its last editor. The default branch the run recorded SHALL be the repository's default branch; otherwise the stage stops. A bot's edit of the issue body SHALL NOT stop the stage, like a bot's comment.
+
+#### Scenario: GitHub answers without the field that was asked for
+
+- **GIVEN** a clean report
+- **WHEN** GitHub's answer about whether the report is hidden holds no comment
+- **THEN** the close stage does not merge, and says that it could not tell
+
+##### Example: answers the close stage does not take for a yes
+
+| What it meets | Result |
+| --- | --- |
+| no comment in the answer about a hidden report | stopped |
+| no repository in the answer about a merge queue | stopped |
+| a remote check in a state other than pass, skipping, pending, fail and cancel | stopped, names the check |
+| the recorded default branch is `main`, the repository's is `trunk` | stopped |
+| a teammate's comment whose time does not read | stopped |
+| a teammate's dashboard comment, edited last by the session account | not stopped |
+| a teammate's dashboard comment, edited last by the teammate | stopped |
+| an older comment that only quotes the dashboard marker, edited during the run | stopped |
+| the issue text edited by a bot during the run | not stopped |
+| a publishing workflow in both trees | stopped, names it once |
+
+<!-- @trace
+source: idd-481-no-answer-is-no-yes
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/scripts/lib/ghread.py
+  - plugins/issue-driven-dev/scripts/lib/rendered.py
+  - plugins/issue-driven-dev/scripts/verify-gate.py
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/lib/intent.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/fake-gh.py
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/raw-row-lowercase.md
+  - plugins/issue-driven-dev/scripts/tests/merge-and-close-contract/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-stage/run_parallel.py
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/coverage-zero.md
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/br-in-emphasis.md
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/coverage-zero.html
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/raw-row-lowercase.html
+  - plugins/issue-driven-dev/scripts/tests/verify-gate/fixtures/br-in-emphasis.html
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
 -->
