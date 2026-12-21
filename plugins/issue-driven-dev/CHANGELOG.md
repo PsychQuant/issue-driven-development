@@ -484,6 +484,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Fixes from the review of this batch (#748, #475, #552, #343, #657, #789, #510, #496).** A PATH with no absolute entry stops
+  the spec preflight instead of searching the current directory; the archive helper reads the task list from a file; a clone
+  without a remote uses its own `main`; the clarity check refuses a second Type or Status column and text around the block;
+  a renamed requirement keeps its Examples in `delta-check`; `.gitignore` is put back only when Spectra's starred line went,
+  and the archive commit adds its paths literally; `spec-change.py plan` names the id of its comment; two open changes of one
+  issue stop the lookup instead of one being taken (#496, a reversible decision for the maintainer). Changes `idd-<N>-fix1`.
+
 - **The archive helper of this repository posts a long task list (#475).** `.claude/scripts/spectra-archive-post-ic.sh`
   refused a comment over 60 KB, so `/idd-close` found no checklist for a change with long tasks. It now shortens the longest
   tasks, keeps every one on the list and says so. Change `idd-475-long-tasks`. The Example of the wrapper's calls to
