@@ -1,3 +1,7 @@
+## Purpose
+
+Defines what IDD leaves behind, and what it does not, when an issue is in a repository the user cannot write to, or when the command runs in a directory that is not a clone of the repository of the issue: where the target is remembered, which of IDD's own notes stay out of the issue, and where the local record of such an issue is kept.
+
 ## ADDED Requirements
 
 ### Requirement: One script answers where the current directory stands and whether the user may write
