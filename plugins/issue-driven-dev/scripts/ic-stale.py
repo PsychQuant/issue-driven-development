@@ -30,9 +30,10 @@ stdout — the first line is one of these four, exit 0:
   checklist staleness: #N has no Implementation Complete — not checked
   checklist staleness: nothing after the newest Implementation Complete of #N (<time>): …
   note: the checklist of #N may be out of date — after its newest Implementation Complete (<time>) there are:
-      followed by one `  - …` line for each report and commit (at most MAX_LISTED commits, then a count)
+      followed by one `  - …` line for each report and each commit
   note: checklist staleness of #N could not be checked (<reason>)
-A line `  - (…)` in brackets says what could not be read (the pull requests, the local history).
+A line `  - (…)` in brackets says what could not be read (the pull requests, the local history), or was not read:
+the pull requests the issue points to after the first MAX_POINTERS.
 
 Exit 2: a usage error, with nothing on stdout. Test override: IDD_GH_BIN (lib/gh_rest.py).
 """
@@ -53,7 +54,6 @@ import issuerefs  # noqa: E402  (#348: the bounded pattern of a commit lookup)
 from verifyhistory import POINTER_RE, REPORT_RE, opening   # noqa: E402
 
 TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
-MAX_LISTED = 10
 MAX_POINTERS = 5
 
 
@@ -146,6 +146,10 @@ def reports_after(repo, n, comments, at, scratch):
             pools.append(comments_of(repo, pr))
         except Unread:
             unread.append(f"the verify reports on pull request #{pr} could not be read")
+    if len(pointed) > MAX_POINTERS:   # said, never taken as "no report there" (review of PR #860)
+        rest = ", ".join(f"#{pr}" for pr in pointed[MAX_POINTERS:])
+        unread.append(f"the verify reports on pull request{'s' if len(pointed) - MAX_POINTERS > 1 else ''} {rest} "
+                      f"were not read: the helper reads the first {MAX_POINTERS} pull requests the issue points to")
     lines, seen = [], set()
     for pool in pools:
         for c in pool:
@@ -234,9 +238,8 @@ def run(repo, n, cwd):
     if not reports and not commits:
         return [f"checklist staleness: nothing after the newest Implementation Complete of #{n} ({stamp}): "
                 "no verify report that did not pass, no commit"] + extra
-    shown = commits[:MAX_LISTED] + ([f"{len(commits) - MAX_LISTED} more commits"] if len(commits) > MAX_LISTED else [])
     return ([f"note: the checklist of #{n} may be out of date — after its newest Implementation Complete ({stamp}) there are:"]
-            + [f"  - {text}" for text in reports + shown] + extra
+            + [f"  - {text}" for text in reports + commits] + extra
             + ["  Step 0 read the ticks of that comment only; its items were written before the lines above."])
 
 

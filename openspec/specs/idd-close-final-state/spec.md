@@ -223,7 +223,7 @@ The first line the helper prints SHALL be one of these four, and it SHALL exit w
 | `note: the checklist of #N may be out of date — after its newest Implementation Complete (<time>) there are:` | at least one; each report and commit follows on its own line, reports first, commits oldest first |
 | `note: checklist staleness of #N could not be checked (<reason>)` | the comments or the Implementation Complete could not be read |
 
-What could not be read (the issue's pull requests, the comments of a pull request, the local history) SHALL be said on a line of its own, and a local commit that may be a merge commit because the pull requests could not be read SHALL be listed with that said.
+What could not be read (the issue's pull requests, the comments of a pull request, the local history) SHALL be said on a line of its own, and a local commit that may be a merge commit because the pull requests could not be read SHALL be listed with that said. The helper reads the verify reports of the first five pull requests the issue points at; the others SHALL be named on such a line as not read, never taken as having no report. Every report and every commit SHALL get a line of its own, however many there are.
 
 The lines are a hint. `idd-close` SHALL NOT ask a question because of them, SHALL NOT refuse to close, and SHALL NOT count them among the warnings of Step 1.6. Under an orchestrated close (`ORCHESTRATED BY /idd-all`) the close SHALL NOT stop because of them; the lines go into the output. When the helper does not run, `idd-close` SHALL print one line that says the check was not made and go on.
 
@@ -257,13 +257,25 @@ No step posts the checklist again after a fix round: the writing end is not part
 - **AND** without a pull request, a local commit authored at 15:00+08:00 after an Implementation Complete at 06:00Z is listed, and commits that cite `#50` or `x/y#5` are not
 
 <!-- @trace
-source: idd-817-bounded-commit-match
+source: idd-817-fix1
 updated: 2026-12-21
 code:
-  - plugins/issue-driven-dev/scripts/lib/issueprs.py
+  - plugins/issue-driven-dev/scripts/marketplace-members.py
   - plugins/issue-driven-dev/scripts/ic-stale.py
+  - plugins/issue-driven-dev/scripts/lib/issueprs.py
+  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
   - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/lib/workdirs.py
+  - plugins/issue-driven-dev/references/worktree-isolation.md
+  - plugins/issue-driven-dev/references/distribution-detection.md
+  - plugins/issue-driven-dev/scripts/idd-clone.py
 tests:
-  - plugins/issue-driven-dev/scripts/tests/ic-stale/test.sh
+  - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
   - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-workdirs/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-clone-cleanup/test.sh
+  - plugins/issue-driven-dev/scripts/tests/ic-stale/test.sh
+  - plugins/issue-driven-dev/scripts/tests/issue-prs/test.sh
+  - plugins/issue-driven-dev/scripts/tests/ci-gate-stopped/test.sh
 -->

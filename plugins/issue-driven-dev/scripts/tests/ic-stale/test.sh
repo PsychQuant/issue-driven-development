@@ -144,6 +144,15 @@ assert_grep "a report on the pull request the issue points at is read" "verify r
 rm -f "$GHFIX/repos_o_r_issues_12_comments_per_page_100"
 stale --repo o/r --issue 5 --cwd "$C"
 assert_grep "the pull request's comments cannot be read: said, not dropped" "  - (the verify reports on pull request #12 could not be read)" "$OUT"
+# more pull requests than the helper reads (review of PR #860): the ones it did not read are named, not passed over
+comments 5 "$(comment 2 "$IC_AT" OWNER ic)" "$(comment 31 2026-03-02T11:00:00Z OWNER pointer:41)" \
+  "$(comment 32 2026-03-02T11:01:00Z OWNER pointer:42)" "$(comment 33 2026-03-02T11:02:00Z OWNER pointer:43)" \
+  "$(comment 34 2026-03-02T11:03:00Z OWNER pointer:44)" "$(comment 35 2026-03-02T11:04:00Z OWNER pointer:45)" \
+  "$(comment 36 2026-03-02T11:05:00Z OWNER pointer:46)"
+for p in 41 42 43 44 45; do comments "$p" "$(comment "$p" 2026-03-02T09:00:00Z OWNER text)"; done
+comments 46 "$(comment 46 2026-03-02T11:10:00Z OWNER report:blocking)"
+stale --repo o/r --issue 5 --cwd "$C"
+assert_grep "a pointer after the fifth: the pull requests it did not read are said" "  - (the verify reports on pull request #46 were not read: the helper reads the first 5 pull requests the issue points to)" "$OUT"
 
 # the direct-commit path: no pull request, the local history decides
 D="$W/direct"; git_fixture_init "$D" -b main; git -C "$D" remote add origin https://github.com/o/r.git
@@ -160,6 +169,11 @@ assert_eq "no pull request: the commit authored after it is listed (times are co
 "note: the checklist of #5 may be out of date — after its newest Implementation Complete (2026-03-02T06:00:00Z) there are:
   - commit ${FIX:0:7} (2026-03-02T15:00:00+08:00): fix: after the verify (#5)
   Step 0 read the ticks of that comment only; its items were written before the lines above." "$OUT"
+# every commit is listed on its own line, as the spec says, also past ten (review of PR #860)
+for k in 01 02 03 04 05 06 07 08 09 10 11 12; do commit_at "$D" "2026-03-03T10:$k:00+00:00" "fix: round three, step $k (#5)" >/dev/null; done
+stale --repo o/r --issue 5 --cwd "$D"
+assert_eq "twelve more commits: thirteen lines, one for each" 13 "$(printf '%s\n' "$OUT" | grep -c '^  - commit ')"
+refute_grep "...and no count in place of some of them" "more commits" "$OUT"
 
 # nothing to compare with, and nothing readable
 comments 5 "$(comment 1 2026-03-01T09:00:00Z OWNER text)"
