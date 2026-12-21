@@ -32,7 +32,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the material by topic with each statement marked as verified, a suggestion of the AI, decided or open, what was
   covered and what is missing, and the open decisions. A rerun adds one comment to the existing discussion issue. Every
   other `/idd-issue` call behaves as before. The rules are in `scripts/issue-last.py` and `references/issue-last.md`.
-  Change `idd-775-issue-last`.
+  The follow-up comment names the repository the duplicate was found in (`--repo`), a marker in indented code is not a
+  marker, and a topic counts as labelled only by a statement that starts with a label. Changes `idd-775-issue-last`,
+  `idd-775-fix1`.
 - **The Epic of `idd-issue --bundle-mode` is a tracker, and nothing runs on a tracker (#357).** The Epic stays (it
   carries the task-list progress and the order of an ordered bundle, which a milestone cannot), and its body now starts
   with `**Phase**: tracking`, so it is recognised in a repository without the `epic` label too; the body is sent as real

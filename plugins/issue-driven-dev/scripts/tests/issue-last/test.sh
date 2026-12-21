@@ -131,6 +131,7 @@ json.dump([
     issue(207, "open", "OWNER", a + "\n", pr=True),                                  # a pull request
     issue(208, "open", "OWNER", "prefix " + a + "\n"),                               # not a line of its own
     issue(209, "open", "OWNER", a + "\n"),                                           # a second issue with the same sources
+    issue(210, "open", "OWNER", "an example:\n\n    " + a + "\n"),                    # the marker only in indented code
 ], open(path, "w"))
 PY
 il find --repo o/r --sources 103 '#61' 77
@@ -214,6 +215,13 @@ bad "a topic without a labelled line"   "has no statement labelled"       's/\*\
 bad "no topic heading"                  "has no"                          's/^### Authorisation$/Authorisation/'
 bad "a source that is never referred to" "#61 is not referred to"         's/ (#61)//'
 bad "sections out of order"             "not in the order"                's/^## Coverage$/## XX/; s/^## Topics$/## Coverage/; s/^## XX$/## Topics/'
+# a topic counts as labelled only by a statement that starts with a label, and two topics of one name are two topics
+printf '%s\n' '## Coverage' '' '- This stretch.' '' '## Topics' '' '### Authorisation' '' 'The labels are **Verified** and the rest.' > "$B"
+chk --kind comment --body-file "$B"
+assert_exit "check: a label named in the middle of a sentence labels nothing: exit 1" 1 "$RC"
+printf '%s\n' '## Coverage' '' '- This stretch.' '' '## Topics' '' '### Same' '' 'no label here' '' '### Same' '' '- **Open** x' > "$B"
+chk --kind comment --body-file "$B"
+assert_exit "check: two topics of one name, only the second labelled: exit 1" 1 "$RC"
 printf '%s\n' '```' "$(good "$M_A")" '```' > "$B"; chk --kind issue --body-file "$B" --sources 61 77 103
 assert_exit "check: a body that is all inside a code block does not pass" 1 "$RC"
 chk --kind issue --body-file "$TMP/absent.md"
@@ -252,6 +260,10 @@ for label in '**Verified**' '**AI suggestion**' '**Decided**' '**Open**'; do
   assert_output_grep "the reference names the label $label" "$label" "$REF"
 done
 assert_output_grep "the reference sends the follow-up through idd-comment" "idd-comment" "$REF"
+# spectra-scenario: idd-issue-last / the duplicate is in the target repository
+# the follow-up goes to the repository the duplicate was found in: with --target nothing is written back, and a bare
+# number would let idd-comment take the repository of the current directory, where another issue has the number
+assert_output_grep "the follow-up names the repository the duplicate was found in" '/idd-comment #<那一張> --repo "$GITHUB_REPO"' "$REF"
 assert_output_grep "the reference creates through gh-egress.sh" "gh-egress.sh" "$REF"
 refute_grep_re "the reference does not search by repository name (gh issue list --search, gh search)" 'gh (issue|pr) list[^`]*--search|gh search ' "$(cat "$REF")"
 # the reference and the helper name the same sections and labels

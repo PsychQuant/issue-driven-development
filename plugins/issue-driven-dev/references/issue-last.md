@@ -134,7 +134,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/issue-last.py" check --kind issue --body-
 ### 7. 建立，或補一則留言
 
 - **開新的**：照 `idd-issue` Step 3.A 建立，type 是 `meeting`（label 照 Step 3 的 label 規則），經 `scripts/gh-egress.sh` 送出。
-- **已經有討論 issue**：只寫這次**新增**的內容（先讀那張 issue 與它的留言，已經在上面的不重複），用 `/idd-comment #<那一張> --type note` 補一則留言。這是 `issue-write-back`（#424）的寫回規則：新資料用一則新留言，不改別人寫的正文。`/idd-comment` 自己經 `scripts/gh-egress.sh` 送出。
+- **已經有討論 issue**：只寫這次**新增**的內容（先讀那張 issue 與它的留言，已經在上面的不重複），用 `/idd-comment #<那一張> --repo "$GITHUB_REPO" --type note` 補一則留言，`--repo` 是第 5 步查重用的同一個 repo：`--target` 不寫回設定，只給號碼時 `/idd-comment` 會從目前的目錄解析 repo，留言可能落到另一個 repo 的同號 issue。這是 `issue-write-back`（#424）的寫回規則：新資料用一則新留言，不改別人寫的正文。`/idd-comment` 自己經 `scripts/gh-egress.sh` 送出。
 
 ### 8. 回報
 

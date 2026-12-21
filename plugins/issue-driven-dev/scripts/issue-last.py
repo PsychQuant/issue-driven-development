@@ -55,6 +55,8 @@ COMMENT_SECTIONS = ("## Coverage", "## Topics")
 LABELS = ("**Verified**", "**AI suggestion**", "**Decided**", "**Open**")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*$")
 ITEM_RE = re.compile(r"^\s{0,3}(?:[-*+]|[0-9]+[.)])\s+\S")
+INDENTED_RE = re.compile(r"^(?: {4}|\t)")
+LABELLED_RE = re.compile(r"^\s{0,3}(?:(?:[-*+]|[0-9]+[.)])\s+)?(?:" + "|".join(re.escape(l) for l in LABELS) + ")")
 
 
 class Usage(Exception):
@@ -130,6 +132,8 @@ def marker_of(body):
     """The sources of the first marker line outside code: a sorted list of numbers, [] for `conversation`, or None
     when the body holds no marker."""
     for line in outside_code(body):
+        if INDENTED_RE.match(line):   # four spaces or a tab: an indented code block, an example, not a marker
+            continue
         found = MARKER_RE.match(line.strip())
         if found:
             value = found.group(1)
@@ -275,20 +279,19 @@ def problems_of(kind, body, sources, unreadable):
         if "## Open decisions" in by_name and not any(ITEM_RE.match(l) for l in by_name["## Open decisions"]):
             out.append("`## Open decisions` lists nothing to decide: without an open question no issue is created")
     topics = by_name.get("## Topics", [])
-    current, labelled, topic_names = None, {}, []
+    topic_names, labelled = [], []   # by position: two topics of one name are two topics
     for line in topics:
         found = HEADING_RE.match(line)
         if found and len(found.group(1)) == 3:
-            current = found.group(2)
-            topic_names.append(current)
-            labelled[current] = False
-        elif current is not None and any(label in line for label in LABELS):
-            labelled[current] = True
+            topic_names.append(found.group(2))
+            labelled.append(False)
+        elif topic_names and LABELLED_RE.match(line):   # a statement that starts with a label, not one that names it
+            labelled[-1] = True
     if "## Topics" in by_name and any(l.strip() for l in topics):
         if not topic_names:
             out.append("`## Topics` has no `### <topic>` heading")
-        for name in topic_names:
-            if not labelled[name]:
+        for name, ok in zip(topic_names, labelled):
+            if not ok:
                 out.append(f"the topic `{name[:60]}` has no statement labelled " + ", ".join(LABELS))
     text = "\n".join(lines)
     for n in sources:

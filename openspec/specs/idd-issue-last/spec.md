@@ -157,12 +157,17 @@ A discussion issue SHALL carry one marker line, alone on its line and outside co
 
 Before an issue is created, `scripts/issue-last.py find` SHALL list the issues of the target repository over REST, without the search endpoint, and SHALL count as a discussion issue only one whose body holds the marker and whose author can write to the repository (author association `OWNER`, `MEMBER` or `COLLABORATOR`); a pull request is not one. With sources given, the match SHALL be the open discussion issue whose sources are exactly the ones given, the lowest number when there are several; a closed one SHALL be listed apart and SHALL NOT be the match. Without sources the helper SHALL list the open discussion issues and SHALL decide no match: whether one of them is on the same topic is the model's judgement. When the list cannot be read the helper SHALL exit 3 and nothing SHALL be created.
 
-When a discussion issue on the same topic exists, no new issue SHALL be created: the new material SHALL be posted on it as one comment through `/idd-comment --type note`, as the write-back rule of the `issue-write-back` capability has it for new information, without asking first, and the report SHALL say so. When it cannot be told whether a candidate is on the same topic, a new issue SHALL be created and its Coverage section SHALL link the candidate.
+When a discussion issue on the same topic exists, no new issue SHALL be created: the new material SHALL be posted on it as one comment through `/idd-comment --repo <the repository the duplicate was found in> --type note` (with `--target` nothing is written back, and a bare number would let `/idd-comment` take the repository of the current directory), as the write-back rule of the `issue-write-back` capability has it for new information, without asking first, and the report SHALL say so. When it cannot be told whether a candidate is on the same topic, a new issue SHALL be created and its Coverage section SHALL link the candidate.
 
 #### Scenario: the same issues are gathered again
 
 - **WHEN** `/idd-issue last #61 #77 #103` is called and an open discussion issue with exactly these sources exists
 - **THEN** no issue is created, one comment with the new material is posted on that issue, and the report names it
+
+#### Scenario: the duplicate is in the target repository
+
+- **WHEN** `/idd-issue last #61 --target them/up` runs in a clone of `mine/other` and `find` matches `them/up#200`
+- **THEN** the comment is posted with `/idd-comment #200 --repo them/up`, never on `mine/other#200`
 
 #### Scenario: a marker written by an account that cannot write
 
@@ -189,16 +194,34 @@ When a discussion issue on the same topic exists, no new issue SHALL be created:
 | #209 | open | yes | `sources=61,77,103` | no (#200 is lower) |
 
 <!-- @trace
-source: idd-775-issue-last
+source: idd-775-fix1
 updated: 2026-12-21
 code:
-  - plugins/issue-driven-dev/scripts/issue-last.py
-  - plugins/issue-driven-dev/README.md
-  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
   - plugins/issue-driven-dev/references/usecase-routing.md
-  - docs/commands.md
-  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/issue-last.py
   - plugins/issue-driven-dev/references/issue-last.md
+  - plugins/issue-driven-dev/scripts/issue-ref.py
+  - plugins/issue-driven-dev/scripts/lib/heading_keep.py
+  - plugins/issue-driven-dev/references/milestone-first-tracking.md
+  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
+  - plugins/issue-driven-dev/references/north-star-tracker.md
+  - plugins/issue-driven-dev/scripts/pr-ref-index.py
+  - plugins/issue-driven-dev/scripts/routing-record.py
+  - plugins/issue-driven-dev/scripts/lib/issuerefs.py
+  - plugins/issue-driven-dev/scripts/target-place.py
+  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+  - plugins/issue-driven-dev/scripts/run-log-local.sh
+  - plugins/issue-driven-dev/CHANGELOG.md
 tests:
+  - plugins/issue-driven-dev/scripts/tests/gh-egress/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-routing-record/test.sh
+  - plugins/issue-driven-dev/scripts/tests/issue-refs/test.sh
+  - plugins/issue-driven-dev/scripts/tests/commit-issue-ref/test.sh
   - plugins/issue-driven-dev/scripts/tests/issue-last/test.sh
+  - plugins/issue-driven-dev/scripts/tests/multi-finding-third-party/test.sh
+  - plugins/issue-driven-dev/scripts/tests/target-place/test.sh
+  - plugins/issue-driven-dev/scripts/tests/tracker-check/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-list-merged-work/test.sh
 -->
