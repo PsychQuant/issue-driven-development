@@ -713,7 +713,7 @@ Each row is the only line of interest in an untracked `openspec/changes/c/.opens
 - **WHEN** the spec wrapper is read
 - **THEN** step 3 runs scrub-authors after the change is created, also on the branch that goes on with an open change, and before any commit; step 4 runs it after the unpark and before `spectra-apply`; and step 5 runs it after `spectra archive` and before the archive commit
 
-##### Example: the wrapper's two calls
+##### Example: the wrapper's calls to scrub-authors
 
 - **GIVEN** plugins/issue-driven-dev/references/spec-wrapper.md
 - **WHEN** the sections "## 3. Propose", "## 4. Apply" and "## 5. Close-out" are read
