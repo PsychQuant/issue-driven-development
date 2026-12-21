@@ -21,6 +21,7 @@ DECL = re.compile(r'^\s*(refs|closes|fixes|resolves)\b', re.I)
 COMMIT_REFS = re.compile(r'^\s*refs\b', re.I)      # a commit message declares with `Refs` only (E6)
 FENCE = re.compile(r'^\s*(```|~~~)')
 ANY = re.compile(GUARD + r'#(\d+)(?!\d)')
+MAX_DIGITS = 9                                     # longer digit runs are skipped before conversion
 
 
 def precise(n):
@@ -42,6 +43,8 @@ def declares(body, n, rx=DECL):
 
 def _found(text, seen, out):
     for tok in ANY.findall(text):
+        if len(tok) > MAX_DIGITS:   # not an issue number; int() also refuses thousands of digits (Python 3.11+)
+            continue
         n = int(tok)
         if n > 0 and str(n) == tok and n not in seen:   # `#0` and `#007` are not issue numbers
             seen.add(n)

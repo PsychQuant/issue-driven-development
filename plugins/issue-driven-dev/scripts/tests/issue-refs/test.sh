@@ -56,6 +56,18 @@ assert_eq "precise(): the single-number form agrees"        '[True, True, False]
   "$(py '[bool(r.precise(n).search("Refs #42\nsee #43 and x#44")) for n in (42, 43, 44)]')"
 assert_eq "a commit message declares only with Refs"        '[True, False]' \
   "$(py '[r.declares("subject\n\nRefs #5", 5, r.COMMIT_REFS), r.declares("subject\n\nCloses #5", 5, r.COMMIT_REFS)]')"
+# A `#` followed by thousands of digits: int() refuses such a string on Python 3.11+ (the digit limit), which
+# stopped the index on one PR body. No issue number is that long, so the token is skipped before it is converted.
+assert_eq "a # followed by 5000 digits is no reference, and no crash" '([42], [42])' "$(py 'r.numbers("Refs #42 and #" + "7" * 5000)')"
+assert_eq "… nor is one of ten digits; nine digits still are"          '([123456789], [123456789])' "$(py 'r.numbers("Refs #1234567890 #123456789")')"
+python3 -I -c 'import json,sys
+json.dump([{"number": 42, "state": "OPEN"}], open(sys.argv[1] + "/long-issues.json", "w"))
+json.dump([{"number": 5, "title": "t", "body": "Refs #42\nsee #" + "9" * 5000, "isDraft": False, "mergeable": "MERGEABLE", "url": "u"}],
+          open(sys.argv[1] + "/long-prs.json", "w"))' "$T"
+python3 "$INDEX" --issues-file "$T/long-issues.json" --prs-file "$T/long-prs.json" --state open --repo test/repo > "$T/long.json" 2> "$T/long.err"
+assert_eq "index: a PR body with such a token still gives an answer (exit 0)" 0 "$?"
+assert_eq "index: … and the declared issue keeps its PR" '[5]' \
+  "$(python3 -I -c 'import json,sys; print(json.dumps([p["number"] for p in json.load(open(sys.argv[1]))["issue_to_prs"]["42"]]))' "$T/long.json" 2>&1)"
 # numbers() and the single-number forms are one rule: they agree on every body above, for every number near them
 assert_eq "numbers() agrees with precise()/declares() on every fixture body" 'True' "$(py '
 all(((n in r.numbers(b)[0]) == r.declares(b, n)) and ((n in r.numbers(b)[1]) == bool(r.precise(n).search(b)))
