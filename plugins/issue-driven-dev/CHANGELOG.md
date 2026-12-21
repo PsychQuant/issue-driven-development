@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`/idd-all` says so when the session is not in `auto` permission mode (#341).** An unattended run has nobody to
+  answer a permission prompt, and `allowed-tools` cannot approve the multi-line Bash blocks of the skills, so outside
+  `auto` mode the run stopped before its pull request. The decision is that an unattended run is run in `auto` mode;
+  the lists are neither narrowed nor widened. A skill cannot read the mode, so a hook does:
+  `hooks/permission-mode-note.py` adds one line when `/idd-all` starts in another mode, and `/idd-all` prints it
+  before its first tool call. The hook never blocks. The README says how to start a session in `auto` mode.
+- **A maintainer can merge a verify round that did not pass, by a decision that is on record (#641).** It was done by
+  patching the helper at run time. `close-stage.py run --accept-report <comment id> --max-severity LOW|MEDIUM` sets
+  aside three rules (the loop's answer for the round, the fix answer, the coverage line) and keeps every other one. It
+  needs a Decision comment after the report and refuses while an unattended run is going on; the result and the squash
+  message say what was set aside. Change `idd-641-accept-report`.
+- **`/idd-all-chain` takes `--accept-no-cross-model` and passes it on (#633).** It probes the cross-model seat once,
+  before it makes the cluster branch, and asks once for the whole chain. Change `idd-633-chain-passes-the-flag`.
 - **One command lists every working folder of a repository (#850).** `idd-worktree.sh list` names only
   `.claude/worktrees/idd-<N>`; a linked worktree under another name or in another place was listed by nothing (in one
   repository, 1 of 57 showed). `scripts/idd-workdirs.py list` prints one line for every linked worktree and for every
@@ -40,19 +53,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the issue. The commit a pull request was merged as does not count (a squash merge always comes after). It is a hint:
   no question, no refusal, not a Step 1.6 warning, and an orchestrated close does not stop on it. Posting the
   checklist again after a fix round (the writing end) is not done. Change `idd-817-checklist-staleness-hint`.
-- **`/idd-all` says so when the session is not in `auto` permission mode (#341).** An unattended run has nobody to
-  answer a permission prompt, and `allowed-tools` cannot approve the multi-line Bash blocks of the skills, so outside
-  `auto` mode the run stopped before its pull request. The decision is that an unattended run is run in `auto` mode;
-  the lists are neither narrowed nor widened. A skill cannot read the mode, so a hook does:
-  `hooks/permission-mode-note.py` adds one line when `/idd-all` starts in another mode, and `/idd-all` prints it
-  before its first tool call. The hook never blocks. The README says how to start a session in `auto` mode.
-- **A maintainer can merge a verify round that did not pass, by a decision that is on record (#641).** It was done by
-  patching the helper at run time. `close-stage.py run --accept-report <comment id> --max-severity LOW|MEDIUM` sets
-  aside three rules (the loop's answer for the round, the fix answer, the coverage line) and keeps every other one. It
-  needs a Decision comment after the report and refuses while an unattended run is going on; the result and the squash
-  message say what was set aside. Change `idd-641-accept-report`.
-- **`/idd-all-chain` takes `--accept-no-cross-model` and passes it on (#633).** It probes the cross-model seat once,
-  before it makes the cluster branch, and asks once for the whole chain. Change `idd-633-chain-passes-the-flag`.
 - **A used-up Codex quota is known before a verify round is spent (#629).** `verify-round.py probe` makes one short
   request first. An attended run asks; an unattended `/idd-all` says so at the start, goes on without that reviewer,
   opens the pull request and never merges by itself; `--accept-no-cross-model` answers the question in advance. When the
@@ -350,6 +350,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`delete-branch` is stricter about the branch it deletes (#650, #651, #652).** The remote branch is deleted with a
+  lease on the verified commit, so a commit pushed at the last moment is no longer lost; it is kept when the default
+  branch has an `on: delete` workflow, or one whose events cannot be read. The local branch is kept when git cannot
+  read it and when a worktree is in the middle of a rebase of it. The default branch is brought up to date whatever
+  the clone's refspec says. Changes `idd-650-delete-with-lease`, `idd-651-on-delete-workflow`,
+  `idd-652-unsure-keeps-the-branch`.
+- **A finding says how its code is reached (#514).** A reviewer writes the chain of calls from the entry point, or what
+  it ran, or that it only read the code. The devil's advocate checks the premise of a finding before it confirms it, and
+  the coordinator does so before it classifies one. Change `idd-514-show-how-code-is-reached`.
+- **A check that only stops the program earlier is MEDIUM, not HIGH, when no requirement states it (#616).** Each fix
+  round added such checks, and the next round held the issue for them. The fix a reviewer proposes is one requirement
+  that covers them all. Every other behaviour change without a requirement stays HIGH. Change
+  `idd-616-stops-earlier-is-medium`.
 - **The title and the body of a pull request pass the same mechanical checks as an issue, in a local session too
   (#832).** `gh-egress.sh` has two new verbs, `pr-create` and `pr-edit`: attestation, home paths, `~/.claude.json`
   content, mentions, an empty body, email addresses, and in a cloud session the privacy line and the hold. Every code
@@ -397,19 +410,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   must be among what the URL offers: otherwise the borrowed checkout is given up and the submodule is cloned as
   before, as it is when the reference cannot be used. The result of the check is the same either way. Change
   `idd-820-gate-borrows-submodule-objects`.
-- **`delete-branch` is stricter about the branch it deletes (#650, #651, #652).** The remote branch is deleted with a
-  lease on the verified commit, so a commit pushed at the last moment is no longer lost; it is kept when the default
-  branch has an `on: delete` workflow, or one whose events cannot be read. The local branch is kept when git cannot
-  read it and when a worktree is in the middle of a rebase of it. The default branch is brought up to date whatever
-  the clone's refspec says. Changes `idd-650-delete-with-lease`, `idd-651-on-delete-workflow`,
-  `idd-652-unsure-keeps-the-branch`.
-- **A finding says how its code is reached (#514).** A reviewer writes the chain of calls from the entry point, or what
-  it ran, or that it only read the code. The devil's advocate checks the premise of a finding before it confirms it, and
-  the coordinator does so before it classifies one. Change `idd-514-show-how-code-is-reached`.
-- **A check that only stops the program earlier is MEDIUM, not HIGH, when no requirement states it (#616).** Each fix
-  round added such checks, and the next round held the issue for them. The fix a reviewer proposes is one requirement
-  that covers them all. Every other behaviour change without a requirement stays HIGH. Change
-  `idd-616-stops-earlier-is-medium`.
 - **The figures of `/idd-implement` follow the attachment rules too (#415).** Step 5b uploaded them with
   `gh release upload --clobber`: without a question on a public repository, over an asset of the same name, and with a
   link fixed to github.com. They now go through `scripts/attach-upload.py`; when they are not uploaded the
@@ -593,6 +593,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A rejected plan leaves the issue at `diagnosed` (#500).** `idd-plan` set the phase to `needs-fix`, which `idd-list`
+  and `idd-update` read as a failed verify, so the list sent the user to diagnose a verify failure that never happened.
+  The abort comment now has the heading `## Plan Aborted`, it is posted before the status is synchronised, and the
+  two readers take it as `diagnosed`: the plan before
+  it no longer counts as `planning`.
+- **`idd-issue` says how to record an open question in multi-finding mode (#837).** That mode skips `/idd-clarify`,
+  and nothing said what to write instead; a table with the Status `open` was found out only when the diagnosis
+  refused it. The question goes into a `### Clarity Surface` block in the format of `/idd-clarify`, with the Status
+  `surfaced`.
+- **What the review of the verify convergence batch found (#629, #633, #634, #596, #782, #824, #514, #445).** A run that
+  started with the Codex quota used up no longer merges after a later round had the seat again: `init --codex-call`
+  writes the answer into the run state, and the close stage and `next` read it. A sub-run of a chain does not probe again.
+  The clean-up after a stopped verify looks at the run id again under the lock and removes the marker in the same
+  command. Earlier rounds keep the order of their commits and include reports on a pull request the issue points to. A
+  report GitHub did not render still needs its places, and a place in a deleted file is refused. A declared plugin
+  version must be exactly x.y.z. The cross-model seat is asked for the chain of calls it can see. `### Open verify
+  findings` stays until a later round passes. Changes `idd-629-fix1`, `idd-633-fix1`, `idd-634-fix1`, `idd-596-fix1`,
+  `idd-782-fix1`, `idd-824-fix1`, `idd-514-fix1`, `idd-445-fix1`.
 - **The ci-gate-stopped suite kills only processes that are still its own, and puts quoted paths into `ci.command`
   (#822).** Its EXIT trap sent SIGKILL to every pid it had recorded, also to pids of processes that had ended and that
   the system may have given to another process; it now writes each pid down with its start time and kills a pid only
@@ -661,30 +679,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `.gitmodules`) and set an existing `submodule.<name>.active` to true, and the entries stayed. The gate now reads the
   entries before the step and puts back every key that differs afterwards, on every exit path: pass, fail, timeout, a
   failed or timed-out step, SIGTERM and SIGHUP. Change `idd-827-gate-restores-submodule-config`.
+
 - **Test repositories no longer start git's background maintenance (#838).** A suite that copied a fixture repository
   right after a commit could fail in `cp -R`, because `git maintenance run --auto` held a lock file under `.git/objects`
   for a moment. `git_fixture_setup` now gives its private template a `config` with `maintenance.auto=false` and
   `gc.auto=0`, so every repository a suite makes with `git init` or `git clone` starts with both off, also when the suite
   empties or replaces the private global config.
-- **A rejected plan leaves the issue at `diagnosed` (#500).** `idd-plan` set the phase to `needs-fix`, which `idd-list`
-  and `idd-update` read as a failed verify, so the list sent the user to diagnose a verify failure that never happened.
-  The abort comment now has the heading `## Plan Aborted`, it is posted before the status is synchronised, and the
-  two readers take it as `diagnosed`: the plan before
-  it no longer counts as `planning`.
-- **`idd-issue` says how to record an open question in multi-finding mode (#837).** That mode skips `/idd-clarify`,
-  and nothing said what to write instead; a table with the Status `open` was found out only when the diagnosis
-  refused it. The question goes into a `### Clarity Surface` block in the format of `/idd-clarify`, with the Status
-  `surfaced`.
-
-- **What the review of the verify convergence batch found (#629, #633, #634, #596, #782, #824, #514, #445).** A run that
-  started with the Codex quota used up no longer merges after a later round had the seat again: `init --codex-call`
-  writes the answer into the run state, and the close stage and `next` read it. A sub-run of a chain does not probe again.
-  The clean-up after a stopped verify looks at the run id again under the lock and removes the marker in the same
-  command. Earlier rounds keep the order of their commits and include reports on a pull request the issue points to. A
-  report GitHub did not render still needs its places, and a place in a deleted file is refused. A declared plugin
-  version must be exactly x.y.z. The cross-model seat is asked for the chain of calls it can see. `### Open verify
-  findings` stays until a later round passes. Changes `idd-629-fix1`, `idd-633-fix1`, `idd-634-fix1`, `idd-596-fix1`,
-  `idd-782-fix1`, `idd-824-fix1`, `idd-514-fix1`, `idd-445-fix1`.
 - **`idd-verify` and `idd-comment` find plugins that were loaded from a path (#824).** `plugin-dirs.py locate` looks at
   `IDD_PLUGIN_DIRS` first, then at the plugin cache, and answers with the version floor in mind. A declared plugin
   without a version is reported as that, not as too old. Change `idd-824-locate-a-plugin`.
