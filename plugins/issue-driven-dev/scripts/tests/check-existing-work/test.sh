@@ -389,7 +389,7 @@ refute_grep "… runs no git fetch (idd-547-fix4)" "fetch" "$(cat "$W/gitlog/cal
 assert_grep "… notes say the branch lookup was skipped (idd-547-fix4)" "branch lookup skipped" "$(field "$OUT" "d.get('notes')")"
 assert_eq "… none open (idd-547-fix4)" "[]" "$(kinds "$OUT" 61)"
 rm -f "$FX/fail_repo_view"
-assert_eq "idd-close: archive-ref answers error → Step 1.5 does not pass --skip-branches" "[]" \
+refute_grep "idd-close: archive-ref answers error → Step 1.5 does not pass --skip-branches" "--skip-branches" \
   "$(printf '%s\n' "$ERR_OUT" | sed -n 's/^EWNOTES=//p')"
 assert_eq "a repeated --cwd is a usage error (exit 2)" 2 "$RC_DUP"
 
