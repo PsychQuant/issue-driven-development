@@ -33,14 +33,16 @@ refute_grep "Step 1 does not read body and comments as one JSON value" "gh issue
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/idd-update-read-XXXXXX") || exit 1
 trap 'rm -rf "$TMP"' EXIT
-mkdir -p "$TMP/bin" "$TMP/root/scripts/lib"
-cp "$PLUGIN/scripts/lib/current_status_splice.py" "$TMP/root/scripts/lib/"
+mkdir -p "$TMP/bin" "$TMP/root/scripts/lib" "$TMP/home"
+cp "$PLUGIN/scripts/lib/"*.py "$TMP/root/scripts/lib/"
+cp "$PLUGIN/scripts/target-place.py" "$TMP/root/scripts/"   # Step 5 asks it whether the user may write (#364)
 # The issue as GitHub's REST API returns it: a body of several lines, then two comments, one with a U+0001 in it.
 python3 - "$TMP" <<'PY'
 import json, sys
 d = sys.argv[1]
 body = "## Problem\n\nIt breaks.\n\n## Expected\n\nIt works.\n\n---\n\n### Clarity Surface\n\n| a | b |\n|---|---|\n| 1 | 2 |"
 json.dump({"title": "t", "state": "open", "labels": [{"name": "bug"}], "body": body}, open(d + "/issue.json", "w"))
+json.dump({"full_name": "o/r", "permissions": {"push": True, "pull": True}}, open(d + "/repo.json", "w"))
 json.dump([{"author_association": "MEMBER", "body": "## Diagnosis\n\nline one\nline two \u0001 tail"},
            {"author_association": "NONE", "body": "## Meeting Plan\n\nfrom outside"}], open(d + "/comments.json", "w"))
 open(d + "/body.txt", "w").write(body)
@@ -51,11 +53,12 @@ cat > "$TMP/bin/gh" <<'STUB'
 path="$2"; expr=""; shift 2
 while [ $# -gt 0 ]; do case "$1" in --jq) expr="$2"; shift 2 ;; *) shift ;; esac; done
 case "$path" in
+  repos/o/r)                   src="$FIX/repo.json" ;;
   repos/o/r/issues/7)          src="$FIX/issue.json" ;;
   repos/o/r/issues/7/comments) src="$FIX/comments.json" ;;
   *) echo "unexpected gh api $path" >&2; exit 1 ;;
 esac
-jq -cr "$expr" "$src"
+if [ -n "$expr" ]; then jq -cr "$expr" "$src"; else cat "$src"; fi
 STUB
 chmod +x "$TMP/bin/gh"
 cat > "$TMP/root/scripts/gh-egress.sh" <<'STUB'
@@ -75,11 +78,13 @@ run_in() { # $1 = the shell and its options, $2 = label
     "$(printf '%s\n' "$out" | sed -n '2,$p' | python3 -c 'import json,sys; print(sum(1 for l in sys.stdin if json.loads(l).get("author_association")))')"
   rm -f "$TMP/sent"
   # shellcheck disable=SC2086
+  # HOME: the local record of a third-party issue goes below it (#364) — never the real one
   ( cd "$TMP" && env PATH="$TMP/bin:$PATH" FIX="$TMP" NUMBER=7 GITHUB_REPO=o/r NEW_STATUS="$NEW_STATUS" SCRUB_LEVEL=warn \
-      CLAUDE_PLUGIN_ROOT="$TMP/root" SENT="$TMP/sent" $sh -c "$SPLICE" ) >/dev/null 2>"$TMP/err5"; rc=$?
+      HOME="$TMP/home" IDD_GH_BIN="$TMP/bin/gh" CLAUDE_PLUGIN_ROOT="$TMP/root" SENT="$TMP/sent" $sh -c "$SPLICE" ) >/dev/null 2>"$TMP/err5"; rc=$?
   assert_exit "$label: the Step 5 block sends" 0 "$rc"
   assert_true "$label: … the body sent starts with the body that was read, every line of it" \
     'python3 -c "import sys; s=open(sys.argv[1]).read(); b=open(sys.argv[2]).read(); sys.exit(0 if s.startswith(b) else 1)" "$TMP/sent" "$TMP/body.txt"'
+  assert_eq "$label: … the user may write here, so nothing went to a local record" "" "$(find "$TMP/home" -type f 2>/dev/null)"
 }
 # spectra-scenario: gh-egress-call-sites / An echo that reads backslashes
 run_in "bash -O xpg_echo" "bash with xpg_echo"
