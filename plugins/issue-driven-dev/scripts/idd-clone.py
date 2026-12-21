@@ -20,6 +20,14 @@ Usage:
       stdout: the directory, on the last line. stderr: what was done, with one line that begins `ci:`.
   idd-clone.py in-clone --cwd <dir>
       Exit 0 and print the main folder when <dir> is inside a clone that `create` made; exit 1 otherwise.
+  idd-clone.py list --repo-root <dir>
+      One line for each clone `create` made under the main folder (#836), tab-separated: `#<N>`, the directory, the
+      branch, `changes=<tracked>+<untracked>`, `unpushed=<commits no remote-tracking ref reaches, as of the last
+      fetch>`, notes. It only reads (lib/workdirs.py). <dir> may be the main folder, a linked worktree or a clone.
+  idd-clone.py cleanup <N> --repo-root <dir>
+      Remove the clone of #N when nothing in it would be lost (#836). It goes only when every line of the list under
+      "cleanup" below holds; otherwise it stays and each reason is printed. stdout: `removed <dir>`, `kept <dir>` or
+      `absent <dir>`.
 
 The `ci` field is copied only when all of these hold (closed list; anything else is "not copied", and the gate in
 the clone answers not-configured as it does in any fresh clone):
@@ -32,9 +40,27 @@ the clone answers not-configured as it does in any fresh clone):
      already there.
 A file without a `ci` field, or no file, is `ci: none`.
 
-Exit: 0 done · 1 in-clone: not in such a clone · 2 usage · 3 git could not do it (no repository, no origin, the
-clone or its submodules failed) · 4 the place is taken by something this helper did not make, or is reached through a
-link.
+cleanup removes the folder only when all of these hold (closed list; anything else, and anything that cannot be
+read, keeps it):
+  1. the place is `<main folder>/.claude/worktrees/clone-<N>`, reached through no symbolic link, a folder with a
+     git directory of its own that holds the mark of `create` for #N and this main folder, with the same origin
+     (otherwise exit 4: the helper does not judge a folder it did not make);
+  2. neither <dir> nor the directory the command runs in is inside it, and no live session holds its tree lock
+     (a lock whose holder is gone is dropped first);
+  3. HEAD is on a branch; no merge, rebase, cherry-pick, revert or bisect is under way; there is no stash; it has
+     no linked worktree of its own and no submodule that was ever checked out;
+  4. `git status` shows no change and no untracked file. A file git ignores does not count (the copied
+     `.claude/.idd/local.json`, build output): it goes with the folder;
+  5. `git fetch --prune origin` and `git ls-remote origin` both work, and after them every ref of the clone other
+     than origin's remote-tracking refs (branches, tags, anything else) is on origin: a remote-tracking branch of
+     origin reaches it, or origin has a ref that names exactly that commit (GitHub keeps `refs/pull/<n>/head` after
+     a squash merge deletes the branch).
+Not looked at: commits that only the reflog reaches (after a reset or an amend).
+
+Exit: 0 done (cleanup: removed, or nothing was there) · 1 in-clone: not in such a clone · 2 usage · 3 git could not
+do it (no repository, no origin, the clone or its submodules failed; cleanup: the folder could not be removed) · 4 the
+place is taken by something this helper did not make, or is reached through a link · 5 cleanup: the clone was kept,
+and the reasons are on stderr.
 """
 import json
 import os
@@ -50,6 +76,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(HERE, "lib"))
 from ghread import no_userinfo  # noqa: E402
+import workdirs  # noqa: E402
 WORKTREES = (".claude", "worktrees")
 MARK_NAME = "idd-clone-mark"   # in the git directory of the clone: the issue and the main folder it was made for
 CARRIED = ("user.name", "user.email")
@@ -355,17 +382,198 @@ def in_clone(cwd):
     return 0
 
 
+def same_dir(a, b):
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def home(root):
+    """(the main folder, the clone `root` is in or None). In a clone of `create`, the main folder is the one its mark
+    names, when the clone is where `create` puts the clone of that issue for that folder."""
+    top = main_folder(root)
+    mark = read_mark(os.path.join(top, ".git")) if os.path.isdir(os.path.join(top, ".git")) else None
+    if mark and same_dir(top, os.path.join(mark["root"], *WORKTREES, f"clone-{mark['issue']}")):
+        return mark["root"], top
+    return top, None
+
+
+def made_here(top, n, dest):
+    """The mark of the clone of #n at `dest`, when it is one `create` made for the main folder `top`; else None."""
+    gitdir = os.path.join(dest, ".git")
+    if os.path.islink(dest) or not os.path.isdir(dest) or os.path.islink(gitdir) or not os.path.isdir(gitdir):
+        return None
+    mark = read_mark(gitdir)
+    if not mark or mark["issue"] != n or not same_dir(mark["root"], top):
+        return None
+    rc, got_top, _ = git(dest, "rev-parse", "--show-toplevel")
+    rc2, got_dir, _ = git(dest, "rev-parse", "--absolute-git-dir")
+    if rc != 0 or rc2 != 0 or not same_dir(got_top, dest) or not same_dir(got_dir, gitdir):
+        return None
+    return mark
+
+
+def clone_place(top, n):
+    """Where the clone of #n is, with every link of the way refused (Stop 4)."""
+    parent = top
+    for part in WORKTREES:
+        parent = os.path.join(parent, part)
+        if os.path.islink(parent):
+            raise Stop(4, f"{parent} is a symbolic link; nothing is removed through a link")
+    return parent, os.path.join(parent, f"clone-{n}")
+
+
+def inside(path, folder):
+    try:
+        path, folder = os.path.realpath(path), os.path.realpath(folder)
+    except OSError:
+        return True   # cannot tell: the caller keeps the folder
+    return path == folder or path.startswith(folder + os.sep)
+
+
+IN_PROGRESS = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-merge", "rebase-apply")
+
+
+def local_reasons(dest, root):
+    """Why the clone at `dest` stays, from what is on this machine (lines 2 to 4 of the list in the module text)."""
+    why, gitdir = [], os.path.join(dest, ".git")
+    try:
+        here = os.getcwd()
+    except OSError:
+        here = dest
+    if inside(here, dest) or inside(root, dest):
+        why.append("this run works in it (the command was started from inside the clone); run cleanup from the main folder")
+    lock = os.path.join(dest, ".claude", ".idd", "tree-lock")
+    if os.path.lexists(lock):
+        subprocess.run(["bash", os.path.join(HERE, "idd-tree-lock.sh"), "reclaim-stale", "--repo", dest],
+                       capture_output=True, text=True)
+        if os.path.lexists(lock):
+            why.append("a session that is still alive holds its tree lock (.claude/.idd/tree-lock)")
+    rc, _, _ = git(dest, "symbolic-ref", "--quiet", "HEAD")
+    if rc != 0:
+        why.append("HEAD is detached: its commits may have no branch")
+    if any(os.path.lexists(os.path.join(gitdir, name)) for name in IN_PROGRESS):
+        why.append("a merge, rebase, cherry-pick, revert or bisect is under way")
+    rc, out, _ = git(dest, "stash", "list")
+    if rc != 0:
+        why.append("the stash could not be read")
+    elif out:
+        why.append(f"it has {len(out.splitlines())} stash entr{'y' if len(out.splitlines()) == 1 else 'ies'}")
+    rc, out, _ = git(dest, "worktree", "list", "--porcelain")
+    if rc != 0 or sum(1 for l in out.splitlines() if l.startswith("worktree ")) != 1:
+        why.append("it has linked worktrees of its own, or they could not be listed")
+    modules = os.path.join(gitdir, "modules")
+    rc, out, _ = git(dest, "submodule", "status", "--recursive")
+    if rc != 0:
+        why.append("its submodules could not be listed")
+    elif any(l and not l.startswith("-") for l in out.splitlines()) or (os.path.isdir(modules) and os.listdir(modules)):
+        why.append("it holds submodules that were checked out; whether their commits exist elsewhere is not judged")
+    row = workdirs.look(dest)
+    if row["tracked"] is None:
+        why.append("git status could not be read" + (f" ({row['error']})" if row["error"] else ""))
+    elif row["tracked"] or row["untracked"]:
+        why.append(f"{row['tracked']} uncommitted change(s) and {row['untracked']} untracked file(s)")
+    return why
+
+
+def remote_reasons(dest):
+    """Why the clone stays, from what origin has now (line 5)."""
+    quiet = {"GIT_TERMINAL_PROMPT": "0"}
+    rc, _, err = git(dest, "-c", "core.hooksPath=/dev/null", "fetch", "--quiet", "--prune", "origin",
+                     "+refs/heads/*:refs/remotes/origin/*", **quiet)
+    if rc != 0:
+        return ["origin could not be fetched, so what it has is not known: "
+                + no_userinfo((err.splitlines() or [f"git exited {rc}"])[-1])[:200]]
+    rc, out, err = git(dest, "ls-remote", "origin", **quiet)
+    if rc != 0:
+        return ["the refs of origin could not be read: " + no_userinfo((err.splitlines() or [f"git exited {rc}"])[-1])[:200]]
+    there = {l.split()[0] for l in out.splitlines() if l.split()}
+    rc, out, _ = git(dest, "for-each-ref", "--format=%(objectname) %(*objectname) %(refname)")
+    if rc != 0:
+        return ["the refs of the clone could not be read"]
+    why = []
+    for l in out.splitlines():
+        parts = l.split(" ")
+        if len(parts) != 3:
+            return ["a ref of the clone cannot be read"]
+        obj, peeled, ref = parts
+        if ref.startswith("refs/remotes/origin/") or ref == "refs/stash":
+            continue
+        if obj in there or (peeled and peeled in there):
+            continue
+        rc2, n, _ = git(dest, "rev-list", "--count", peeled or obj, "--not", "--remotes=origin")
+        if rc2 != 0 or not n.isdigit():
+            why.append(f"{ref} names something that cannot be compared with origin")
+        elif n != "0":
+            why.append(f"{ref} has {n} commit(s) that origin does not have")
+    return why
+
+
+def cleanup(n, root):
+    top, _ = home(root)
+    parent, dest = clone_place(top, n)
+    if not os.path.lexists(dest):
+        say(f"no clone of #{n} at {dest} — nothing to remove")
+        print(f"absent {dest}")
+        return 0
+    mark = made_here(top, n, dest)
+    rc, url, _ = git(top, "remote", "get-url", "origin")
+    rc2, got, _ = git(dest, "remote", "get-url", "origin") if mark else (1, "", "")
+    if not mark or rc != 0 or rc2 != 0 or not same_origin(top, url, got):
+        raise Stop(4, f"{dest} is not the clone this helper made for #{n} from this folder's origin; nothing was removed")
+    why = local_reasons(dest, root)
+    if not why:
+        why = remote_reasons(dest)
+    if why:
+        say(f"the clone of #{n} is kept: {dest}")
+        for reason in why:
+            say(f"  kept because: {reason}")
+        say(f"  when that is settled: python3 {os.path.join(HERE, 'idd-clone.py')} cleanup {n} --repo-root <the main folder>")
+        print(f"kept {dest}")
+        return 5
+    gone = os.path.join(parent, f".clone-{n}.gone-{secrets.token_hex(4)}")
+    if os.path.islink(dest) or not made_here(top, n, dest):
+        raise Stop(4, f"{dest} changed while it was checked; nothing was removed")
+    try:
+        os.rename(dest, gone)
+    except OSError as exc:
+        raise Stop(3, f"could not move {dest} away: {exc.strerror}")
+    try:
+        shutil.rmtree(gone)
+    except OSError as exc:
+        raise Stop(3, f"the clone of #{n} was moved to {gone} and could not be removed entirely: {exc.strerror or exc}")
+    say(f"removed the clone of #{n}: {dest} (everything in it is on origin)")
+    print(f"removed {dest}")
+    return 0
+
+
+def list_clones(root):
+    top, _ = home(root)
+    for clone in workdirs.clones_under(top):
+        if clone["kind"] != "clone" or not made_here(top, clone["issue"], clone["path"]):
+            continue
+        row = workdirs.look(clone["path"], standalone=True)
+        row.update(kind="clone", path=clone["path"], pr="-", locked=False, prunable=False)
+        fields = workdirs.line(row).split("\t")
+        print("\t".join([f"#{clone['issue']}", fields[1], fields[2], fields[4], fields[5], fields[6]]))
+    return 0
+
+
 def usage():
-    say("usage: idd-clone.py create <N> --repo-root <dir> | idd-clone.py in-clone --cwd <dir>")
+    say("usage: idd-clone.py create <N> --repo-root <dir> | idd-clone.py in-clone --cwd <dir> | "
+        "idd-clone.py list --repo-root <dir> | idd-clone.py cleanup <N> --repo-root <dir>")
     return 2
 
 
 def main(argv):
-    if len(argv) == 4 and argv[0] == "create" and argv[2] == "--repo-root" and argv[3]:
+    if len(argv) == 4 and argv[0] in ("create", "cleanup") and argv[2] == "--repo-root" and argv[3]:
         if not re.fullmatch(r"[1-9][0-9]{0,9}", argv[1]):
             say(f"idd-clone: '{argv[1]}' is not an issue number")
             return 2
-        return create(int(argv[1]), argv[3])
+        return (create if argv[0] == "create" else cleanup)(int(argv[1]), argv[3])
+    if len(argv) == 3 and argv[0] == "list" and argv[1] == "--repo-root" and argv[2]:
+        return list_clones(argv[2])
     if len(argv) == 3 and argv[0] == "in-clone" and argv[1] == "--cwd" and argv[2]:
         return in_clone(argv[2])
     return usage()

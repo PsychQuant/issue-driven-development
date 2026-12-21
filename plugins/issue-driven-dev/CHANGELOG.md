@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The clone `idd-implement` made for an issue can be listed, and goes at the close when nothing in it would be lost
+  (#836).** `clone-<N>/` stayed on disk after the issue was closed and nothing listed it. `idd-clone.py list` prints one
+  line per clone (issue, directory, branch, uncommitted and untracked files, commits no remote-tracking ref reaches).
+  `idd-clone.py cleanup <N>` removes the clone only when its tree is clean, HEAD is on a branch, there is no stash, no
+  submodule and no live session in it, and, after a fetch, every local ref is on origin (a branch deleted after a squash
+  merge counts when origin still names its tip, as GitHub does with `refs/pull/<n>/head`); otherwise it keeps the
+  folder and prints each reason. There is no `--force`. `idd-close` Step 6.7 calls it after the worktree cleanup,
+  best-effort. A close that itself runs inside the clone keeps it. Change `idd-836-clone-list-cleanup`.
 - **`/idd-all` says so when the session is not in `auto` permission mode (#341).** An unattended run has nobody to
   answer a permission prompt, and `allowed-tools` cannot approve the multi-line Bash blocks of the skills, so outside
   `auto` mode the run stopped before its pull request. The decision is that an unattended run is run in `auto` mode;

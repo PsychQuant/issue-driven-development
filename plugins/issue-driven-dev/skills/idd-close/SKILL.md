@@ -1772,6 +1772,18 @@ else
 fi
 ```
 
+這張 issue 的獨立 clone（`.claude/worktrees/clone-<N>/`，#836）接著清，同樣 best-effort：
+
+```bash
+CLONE_HELPER="${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py"
+if [ -f "$CLONE_HELPER" ]; then
+  python3 "$CLONE_HELPER" cleanup "$NUMBER" --repo-root "${CWD:-$PWD}" \
+    || echo "→ clone GC: exit $? — clone-$NUMBER 沒有刪（原因在上面）。close 已完成。" >&2
+fi
+```
+
+helper 只在 clone 裡的東西都在 origin 上、而且沒有人在裡面工作時才刪（這次 close 自己跑在那個 clone 裡也算有人），條件見 [`worktree-isolation.md`](../../references/worktree-isolation.md) § 清掉 clone。回報照它印的那一行（`removed`／`kept`／`absent`）講；`kept` 不是失敗，也不說成「已清理」。
+
 | 結果 | exit code | 行為 |
 |------|-----------|------|
 | Helper 缺席(older plugin) | — | 🟡 一行 warning(建議手動 cleanup),close 已完成 |
