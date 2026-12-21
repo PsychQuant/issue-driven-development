@@ -555,6 +555,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`rm -rf`, deleting the clone), and `git stash --all` where mode 0000 does not hold (root, Windows, an entry somebody
   made readable): the archive then moves into the stash; (d) a person running `git clean` in their own terminal. Changes
   `idd-805-clean-sent-elsewhere`, `idd-805-fix1`.
+- **The plan and the Implementation Complete of the account running the pipeline are read on a repository it cannot
+  write to (#840).** Only the Diagnosis read accepted such a comment (#444); `spec-change.py plan` answered `none` and
+  `ic` printed nothing. The rule for whose comment counts is now one definition, `scripts/lib/commentauthor.py`: the
+  author can write, or is the account running the pipeline. `plan` and `ic` take `--authors writers-or-operator`, which
+  `idd-implement`, the spec contract and `idd-verify` pass. Without the flag both read writers only, as before: the
+  spec gate of `idd-close` and `meeting-deliverable.py` keep that, because closing needs write access. Change
+  `idd-840-comment-author-rule`.
 - **Test repositories no longer start git's background maintenance (#838).** A suite that copied a fixture repository
   right after a commit could fail in `cp -R`, because `git maintenance run --auto` held a lock file under `.git/objects`
   for a moment. `git_fixture_setup` now gives its private template a `config` with `maintenance.auto=false` and

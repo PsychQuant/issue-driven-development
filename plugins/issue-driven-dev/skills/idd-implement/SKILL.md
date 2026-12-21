@@ -434,16 +434,16 @@ idd-implement 是 **orchestration**（issue tracking、plan、checklist、body s
 >
 > ```bash
 > C_JSON=$(mktemp); gh api "repos/$GITHUB_REPO/issues/$NUMBER/comments" --paginate > "$C_JSON" \
->   && python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" plan --comments "$C_JSON" ${SPEC_CHANGE:+--spec-change} ${SPEC_CHANGE:+"$SPEC_CHANGE"}; echo "→ plan lookup: exit $?"; rm -f "$C_JSON"
+>   && python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" plan --comments "$C_JSON" --authors writers-or-operator ${SPEC_CHANGE:+--spec-change} ${SPEC_CHANGE:+"$SPEC_CHANGE"}; echo "→ plan lookup: exit $?"; rm -f "$C_JSON"
 > ```
 >
 > 三種都一樣：在任何 commit 之前，照契約第 3 步跑 `spec-change.py scrub-authors --cwd "$CWD"`，拿掉 Spectra 寫進 change metadata 的作者 email（#611）。
 >
 > 讀 tasks 之前先跑 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" tasks --cwd "$CWD" --change <名稱>`（#658）：`spectra-propose` 結束時會 park 這個 change，`tasks.md` 不在工作樹，這個指令先 unpark 再讀。印 `"status": "ok"` 才用它的 `tasks` 改寫清單或貼 Spec tasks；其他結果就停下回報，不改也不貼留言。`unparked` 是 `true` 時再跑一次 `scrub-authors`。
 >
-> propose 之後（或沿用開著的 change 時），change 的 tasks 寫到哪裡，看最新那則 plan 的標題，只有下面兩種。標題看上面那段印的 `heading`（剛貼過 plan 就先重跑那段），不自己讀留言挑：`spec-change.py plan` 讀的就是有寫入權的帳號（`OWNER`、`MEMBER`、`COLLABORATOR`）貼的最新那則 plan（#499、#510）：
+> propose 之後（或沿用開著的 change 時），change 的 tasks 寫到哪裡，看最新那則 plan 的標題，只有下面兩種。標題看上面那段印的 `heading`（剛貼過 plan 就先重跑那段），不自己讀留言挑：`spec-change.py plan` 讀的就是有寫入權的帳號（`OWNER`、`MEMBER`、`COLLABORATOR`）或執行這次流程的帳號貼的最新那則 plan（#499、#510、#840）：
 >
-> - 標題是 `## Implementation Plan (Plan tier)`（`idd-plan` 貼、人核准過的那一則）→ 本 skill 不改這則留言。另貼一則留言，第一行 `## Spec tasks (change <名稱>)`，之後照 `tasks.md` 的順序每個 task 一行，不帶 checkbox（進度記在 `tasks.md`）；有寫入權的帳號已經貼過這個標題的留言就不再貼，其他帳號貼的不算。貼法同下面的 Implementation Plan（經 `gh-egress.sh`）。
+> - 標題是 `## Implementation Plan (Plan tier)`（`idd-plan` 貼、人核准過的那一則）→ 本 skill 不改這則留言。另貼一則留言，第一行 `## Spec tasks (change <名稱>)`，之後照 `tasks.md` 的順序每個 task 一行，不帶 checkbox（進度記在 `tasks.md`）；有寫入權的帳號或執行這次流程的帳號（上面那段用的同一條規則，#840）已經貼過這個標題的留言就不再貼，其他帳號貼的不算。貼法同下面的 Implementation Plan（經 `gh-egress.sh`）。
 > - 其他標題（本 skill 自己貼的 `## Implementation Plan`）→ 把那則留言的清單改成這個 change 的 tasks（照 `tasks.md` 的順序；那則留言是上面那段印的 `comment_id`，不另找同名的留言），`**Spec plan**:` 那一行原樣保留，不加第二行。
 >
 > 宣告 `no behaviour change` 時照下面原本的寫法，加一行 `**Spec plan**: no behaviour change (<a|b|c|d>)`。

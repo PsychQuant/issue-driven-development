@@ -69,14 +69,19 @@ file) and exits with a fixed code. A usage error prints to stderr and exits 64.
       {"status": ok, "committed": [...], "left": [...]} or {"status": "error", "reason": "..."}
       exit 0 (ok), 2 (error: no command, a linked worktree, Spectra failed, git ignores the directory)
 
-  ic        --comments <file>
+  ic        --comments <file> [--authors writers|writers-or-operator]
       Which comment is the issue's Implementation Complete? <file> holds the comments as the REST
       API returns them (`gh api --paginate` may print several arrays one after another). Prints the
       body of the newest one by an OWNER, MEMBER or COLLABORATOR, or nothing; not JSON.
+      --authors writers-or-operator (#840): a comment by the account running this (`gh api user`, asked at
+      most once and only when a candidate is by an author who cannot write) counts too; a lookup that fails
+      leaves such comments out. The rule is lib/commentauthor.py. Without it, or with `writers`, as above:
+      the close gate (idd-close Step 1.57) reads writers only.
       exit 0 (printed or nothing), 2 (unreadable, empty, or not such JSON; prints nothing)
 
-  plan      --comments <file> [--spec-change <name>]
-      What does the newest Implementation Plan by a writer say on its **Spec plan**: line?
+  plan      --comments <file> [--spec-change <name>] [--authors writers|writers-or-operator]
+      What does the newest Implementation Plan by a writer (with --authors writers-or-operator: or by the
+      account running this, as for ic) say on its **Spec plan**: line?
       {"form": proposed|change|no-behaviour-change|third-party-clone|declined|none|invalid|mismatch, "change": "...",
        "approved_plan": true|false, "heading": "...", "reason": "..."}   exit 0, 1 (invalid, mismatch), 2 (unreadable; no JSON)
       heading (#510): the first line of the comment that was read, "" when there is none; comment_id: its id (null
@@ -202,7 +207,7 @@ MARKER_REST = r"\s*(?:-->|\*/)?\s*"                        # what may follow an 
 IC_RE = re.compile(r"\s*(?:<!-- idd:comment type=implementation-complete -->|## Implementation Complete(?![A-Za-z0-9_-]))")   # not "## Implementation Completeness review" (#496)
 FENCE_OPEN_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")   # any indentation: a fence inside a list item is a fence
 LINE_SPLIT_RE = re.compile(r"\r\n|\r|\n")   # CommonMark line endings only (str.splitlines also breaks at U+2028 and others)
-TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
+AUTHORS = ("writers", "writers-or-operator")   # --authors of plan and ic: whose comment counts (lib/commentauthor.py)
 PLAN_RE = re.compile(r"\s*## Implementation Plan(?=[ \t(\r\n]|$)")   # not "## Implementation Planning notes"
 SPEC_PLAN_RE = re.compile(r"^ {0,3}\*\*Spec plan\*\*:(.*)$")
 PROPOSED_RE = re.compile(r"^proposed \(change ([a-z0-9]+(?:-[a-z0-9]+)*)\)$")
@@ -1221,8 +1226,22 @@ def comments_of(text):
         arrays += 1
 
 
+def author_rule(a):
+    """The rule of lib/commentauthor.py for this call: writers, or writers and the account running it (#840)."""
+    mode = a.get("--authors", AUTHORS[0])
+    if mode not in AUTHORS:
+        raise Usage("--authors must be " + " or ".join(AUTHORS))
+    lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    sys.dont_write_bytecode = True
+    import commentauthor
+    return commentauthor.Rule(commentauthor.gh_login if mode == AUTHORS[1] else None), mode
+
+
 def cmd_ic(argv):
-    a = parse(argv, {"--comments"}, ["--comments"])
+    a = parse(argv, {"--comments", "--authors"}, ["--comments"])
+    rule, _ = author_rule(a)
     try:
         with open(a["--comments"], encoding="utf-8") as fh:
             comments = comments_of(fh.read())
@@ -1233,7 +1252,7 @@ def cmd_ic(argv):
     for c in comments:
         body = c.get("body")
         body = body if isinstance(body, str) else ""
-        if c.get("author_association") in TRUSTED and IC_RE.match(body):
+        if IC_RE.match(body) and rule.counts(c):
             chosen = body
     if chosen is not None:
         print(chosen)
@@ -1278,7 +1297,8 @@ APPROVED_FORMS = ("change", "no-behaviour-change", "third-party-clone", "decline
 
 
 def cmd_plan(argv):
-    a = parse(argv, {"--comments", "--spec-change"}, ["--comments"])
+    a = parse(argv, {"--comments", "--spec-change", "--authors"}, ["--comments"])
+    rule, mode = author_rule(a)
     want = a.get("--spec-change")
     if want is not None and not NAME_RE.match(want):
         raise Usage("--spec-change is not a change name")
@@ -1292,10 +1312,11 @@ def cmd_plan(argv):
     for c in comments:
         body = c.get("body")
         body = body if isinstance(body, str) else ""
-        if c.get("author_association") in TRUSTED and PLAN_RE.match(body):
+        if PLAN_RE.match(body) and rule.counts(c):
             chosen, chosen_id = body, c.get("id") if isinstance(c.get("id"), int) else None
     if chosen is None:
-        form, change, reason, approved, heading = "none", "", "no Implementation Plan comment by a writer", False, ""
+        form, change, approved, heading = "none", "", False, ""
+        reason = "no Implementation Plan comment by a writer" + (" or by the account running this" if mode == AUTHORS[1] else "")
     else:
         form, change, reason = plan_of(chosen)
         approved = bool(APPROVED_HEADING_RE.match(chosen)) and form in APPROVED_FORMS

@@ -9,9 +9,12 @@ account can comment, so a later comment that merely starts a line with
 `## Meeting Plan` (for instance one with an empty Phase C) replaced the real
 plan as the thing the gate looked at.
 
-This script makes the choice mechanical and adds the same author filter the
-actionability gate applies to `## Diagnosis`: only a comment whose
-`author_association` is OWNER, MEMBER or COLLABORATOR can be the deliverable.
+This script makes the choice mechanical and filters by author: only a comment
+whose `author_association` is OWNER, MEMBER or COLLABORATOR can be the
+deliverable. That is the "can write" half of the rule in lib/commentauthor.py.
+The other half, a comment by the account running the pipeline (#444, #840), is
+not applied here: only the close gate of a meeting issue reads this script, and
+closing needs write access, so the account that closes is a writer already.
 
 Usage:
     meeting-deliverable.py --comments-file FILE
@@ -40,9 +43,14 @@ number of `#` and an emoji before the words do not matter.
 import argparse
 import json
 import re
+import os
 import sys
 
-TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
+from commentauthor import Rule  # noqa: E402
+
+WRITERS = Rule(None)   # writers only: see the note on the author above
 PLAN_PREFIX = "## Meeting Plan"
 STRATEGY_PREFIX = "### Strategy (meeting deliberation)"
 
@@ -159,7 +167,7 @@ def main(argv):
         is_strategy = has_heading(body, STRATEGY_PREFIX)
         if not (is_plan or is_strategy):
             continue
-        trusted = field(comment, "author_association", "authorAssociation") in TRUSTED
+        trusted = WRITERS.counts(comment)
         if is_plan:
             if trusted:
                 plans.append((index, comment))
