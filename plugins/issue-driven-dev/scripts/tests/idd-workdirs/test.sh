@@ -47,7 +47,7 @@ assert_eq "…and nothing is printed" "" "$OUT"
 assert_eq "…and gh is not asked" 0 "$(wc -l < "$GH_LOG" | tr -d ' ')"
 
 # linked worktrees: the helper's own name, other names, another place, a detached HEAD with a commit of its own
-OUTSIDE="$(git_fixture_mktemp)"
+OUTSIDE="$(git_fixture_mktemp)" || exit 1
 git -C "$M" worktree add -q -b idd/12-x "$M/.claude/worktrees/idd-12" main
 git -C "$M" worktree add -q -b chain/lane1 "$M/.claude/worktrees/chain-lane1" main
 git -C "$M" worktree add -q -b feature/outside "$OUTSIDE/elsewhere" main
@@ -150,7 +150,7 @@ run; assert_exit "no subcommand: exit 2" 2 "$RC"
 run list; assert_exit "list without --repo-root: exit 2" 2 "$RC"
 run list --repo-root "$M" --remove; assert_exit "there is no option that removes: exit 2" 2 "$RC"
 run remove --repo-root "$M"; assert_exit "there is no subcommand that removes: exit 2" 2 "$RC"
-NOREPO="$(git_fixture_mktemp)"; run list --repo-root "$NOREPO"; assert_exit "outside a repository: exit 3" 3 "$RC"
+NOREPO="$(git_fixture_mktemp)" || exit 1; run list --repo-root "$NOREPO"; assert_exit "outside a repository: exit 3" 3 "$RC"
 
 # the texts that send people here
 REF="$PLUGIN/references/worktree-isolation.md"; CHAIN="$PLUGIN/skills/idd-all-chain/SKILL.md"
