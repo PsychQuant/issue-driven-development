@@ -566,6 +566,31 @@ def runs_now(cwd):
     return ids
 
 
+RESULT_NAME = re.compile(r'^idd-ci-gate-[0-9a-f]{40}(?:[0-9a-f]{24})?\.json$')   # a full sha1 or sha256 commit id
+RESULT_TTL = 24 * 3600   # the age at which the close stage drops a run state (close-stage.py STATE_TTL)
+
+
+def drop_old_results(where, keep):
+    """#821: one result file is left per checked commit, and nothing else removes them. When a new one is stored,
+    those last written more than a day ago go: regular files of this user whose name is the gate's own
+    (idd-ci-gate-<full commit id>.json), and nothing else in the directory. A failure to remove one is not an error."""
+    limit = time.time() - RESULT_TTL
+    try:
+        names = os.listdir(where)
+    except OSError:
+        return
+    for name in names:
+        if name == keep or not RESULT_NAME.match(name):
+            continue
+        path = os.path.join(where, name)
+        try:
+            st = os.lstat(path)
+            if stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and st.st_mtime < limit:
+                os.unlink(path)
+        except OSError:
+            pass
+
+
 def store_result(cwd, sha, command, result, started_utc, ended_utc, run_ids):
     """#659: the answer for this commit and command, left where the close stage keeps the run state of this clone
     (<work tree>/.claude/.idd/state), so that it need not run the same check on the same commit again. Written only
@@ -589,6 +614,7 @@ def store_result(cwd, sha, command, result, started_utc, ended_utc, run_ids):
             with os.fdopen(fd, 'w', encoding='utf-8') as f:
                 f.write(body)
             os.replace(tmp, target)
+            drop_old_results(current, os.path.basename(target))
         except OSError:
             try:
                 os.unlink(tmp)

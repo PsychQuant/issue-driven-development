@@ -485,6 +485,34 @@ repo; cfg '{"ci":{"command":"true"}}'; mkdir -p "$W/elsestate$n"; ln -s "$W/else
 repo; printf '#!/bin/sh\nprintf x >> "$1"\n' > "$W/rw$n.sh"; cfg "{\"ci\":{\"command\":\"sh $W/rw$n.sh $R/.claude/.idd/local.json\"}}"; mkdir -p "$R/.claude/.idd/state"; run; expect "config rewritten, with a state directory" 4 error
 [ ! -e "$R/.claude/.idd/state/idd-ci-gate-$SHA.json" ] && ok || bad "a withdrawn verdict was stored"
 
+# spec-example: local-ci-gate / old result files are removed
+# one file is left per checked commit and nothing else removes them (#821)
+aged() { python3 -c 'import os,sys,time; t=time.time()-3600*float(sys.argv[2]); os.utime(sys.argv[1],(t,t),follow_symlinks=False)' "$1" "$2"; }
+hex40() { printf "%040d" 0 | tr 0 "$1"; }
+repo; cfg '{"ci":{"command":"true"}}'; S="$R/.claude/.idd/state"; mkdir -p "$S"; runstate run-aaaa
+printf '{}' > "$S/idd-ci-gate-$(hex40 a).json"; aged "$S/idd-ci-gate-$(hex40 a).json" 25
+printf '{}' > "$S/idd-ci-gate-$(hex40 b).json"; aged "$S/idd-ci-gate-$(hex40 b).json" 23
+printf '{}' > "$S/idd-ci-gate-$(hex40 c)$(hex40 c | cut -c1-24).json"; aged "$S/idd-ci-gate-$(hex40 c)$(hex40 c | cut -c1-24).json" 25
+printf '{"result":"fail"}' > "$S/idd-ci-gate-$SHA.json"; aged "$S/idd-ci-gate-$SHA.json" 25
+printf '{}' > "$S/idd-ci-gate-notes.json"; aged "$S/idd-ci-gate-notes.json" 25
+printf '{}' > "$S/idd-ci-gate-$(hex40 a).json.bak"; aged "$S/idd-ci-gate-$(hex40 a).json.bak" 25
+printf '{}' > "$S/idd-all-result-7.json"; aged "$S/idd-all-result-7.json" 25; aged "$S/idd-all-run-7.json" 25
+mkdir "$S/idd-ci-gate-$(hex40 d).json"; aged "$S/idd-ci-gate-$(hex40 d).json" 25
+printf '{}' > "$W/elsewhere$n.json"; aged "$W/elsewhere$n.json" 25; ln -s "$W/elsewhere$n.json" "$S/idd-ci-gate-$(hex40 e).json"; aged "$S/idd-ci-gate-$(hex40 e).json" 25
+# status writes nothing and removes nothing
+status; [ -e "$S/idd-ci-gate-$(hex40 a).json" ] && ok || bad "status removed an old result file"
+# a run that stores nothing removes nothing
+cfg '{"ci":{"mode":"remote"}}'; run; expect "remote, old result files" 10 remote; [ -e "$S/idd-ci-gate-$(hex40 a).json" ] && ok || bad "a run that stored nothing removed an old result file"
+cfg '{"ci":{"command":"true"}}'; run; expect "stored, with old result files beside it" 0 pass
+[ ! -e "$S/idd-ci-gate-$(hex40 a).json" ] && ok || bad "a result file older than a day is still there"
+[ ! -e "$S/idd-ci-gate-$(hex40 c)$(hex40 c | cut -c1-24).json" ] && ok || bad "an old result file of a sha256 repository is still there"
+[ -e "$S/idd-ci-gate-$(hex40 b).json" ] && ok || bad "a result file younger than a day was removed"
+[ "$(stored result)" = pass ] && ok || bad "this run's own result is not the new one: $(stored result)"
+for keep in idd-ci-gate-notes.json "idd-ci-gate-$(hex40 a).json.bak" idd-all-result-7.json idd-all-run-7.json "idd-ci-gate-$(hex40 d).json" "idd-ci-gate-$(hex40 e).json"; do
+  [ -e "$S/$keep" ] || [ -L "$S/$keep" ] && ok || bad "removed something that is not an old result file of the gate: $keep"
+done
+[ -e "$W/elsewhere$n.json" ] && ok || bad "a file behind a link in the state directory was removed"
+
 # usage
 OUT=$(bash "$GATE" run 2>/dev/null); RC=$?; expect "missing --commit" 4 error
 

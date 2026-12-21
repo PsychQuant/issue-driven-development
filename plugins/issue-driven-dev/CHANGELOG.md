@@ -378,6 +378,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   files from GitHub, and adds the files of the local commits. A declaring pull request whose files were not read whole
   narrows nothing. The local commits are matched with a word boundary (`#31` no longer finds `#310`), and the
   `Commits read` bullet says which source was read. Change `idd-816-merged-pr-files-first`.
+- **The CI gate removes its own result files that are older than a day (#821).** Since #659 one
+  `idd-ci-gate-<sha>.json` was left in `.claude/.idd/state` per checked commit, and nothing removed them. When the gate
+  stores a new result it now removes the result files last written more than 24 hours ago: regular files of the current
+  user with the gate's own file name, and nothing else in the directory. `status` removes nothing. Change
+  `idd-821-gate-drops-old-results`.
 - **The CI gate no longer fetches a submodule's objects again when the clone already has them (#820).** The gate
   initializes submodules in a temporary linked worktree, which keeps its submodule repositories apart from the clone's,
   so every run cloned every submodule from its URL. A top-level submodule whose repository the clone holds under its
