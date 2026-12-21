@@ -900,7 +900,7 @@ tests:
 ---
 ### Requirement: idd-implement posts no plan of its own when an approved plan exists
 
-Before it posts a plan or proposes, `idd-implement` SHALL run `scripts/spec-change.py plan` on the issue's comments. The answer SHALL carry `approved_plan`, which is true only when the newest Implementation Plan by an `OWNER`, `MEMBER` or `COLLABORATOR` has a heading line that is exactly `## Implementation Plan (Plan tier)` and its `**Spec plan**:` line has the form `change`, `no-behaviour-change`, `third-party-clone` or `declined`. When it is true, `idd-implement` SHALL NOT post an Implementation Plan of its own and SHALL follow that plan line: propose the named change in the light form, or propose nothing for the other three.
+Before it posts a plan or proposes, `idd-implement` SHALL run `scripts/spec-change.py plan` on the issue's comments. The answer SHALL carry `approved_plan`, which is true only when the newest Implementation Plan that counts has a heading line that is exactly `## Implementation Plan (Plan tier)` and its `**Spec plan**:` line has the form `change`, `no-behaviour-change`, `third-party-clone` or `declined`. A plan counts when it is by an `OWNER`, `MEMBER` or `COLLABORATOR`; `idd-implement` calls the command with `--authors writers-or-operator`, so for it a plan by the account running the run counts too (requirement "A plan and an Implementation Complete by the account running the pipeline count when the reader asks"). When it is true, `idd-implement` SHALL NOT post an Implementation Plan of its own and SHALL follow that plan line: propose the named change in the light form, or propose nothing for the other three.
 
 A caller that hands a change name over (`--spec-change <name>` in the args of `idd-implement`) SHALL have it checked by the same command: with `--spec-change <name>`, when the plan line does not say `change <name>`, the answer SHALL be the form `mismatch` with exit code 1, and `idd-implement` SHALL stop without posting or proposing.
 
@@ -920,6 +920,7 @@ A caller that hands a change name over (`--spec-change <name>` in the args of `i
 | `## Implementation Plan` | `change idd-7-x` | not given | false | `change` | 0 |
 | `## Implementation Plan (Plan tier) draft` | `change idd-7-x` | not given | false | `change` | 0 |
 | `## Implementation Plan (Plan tier)`, by an account without write access | `change idd-7-x` | not given | false | `none` | 0 |
+| `## Implementation Plan (Plan tier)`, by the account running the command, which cannot write, with `--authors writers-or-operator` | `change idd-7-x` | not given | true | `change` | 0 |
 | `## Implementation Plan (Plan tier)` | `bogus` | not given | false | `invalid` | 1 |
 | no plan | — | not given | false | `none` | 0 |
 | `## Implementation Plan (Plan tier)` | `change idd-7-x` | `idd-7-x` | true | `change` | 0 |
@@ -928,19 +929,10 @@ A caller that hands a change name over (`--spec-change <name>` in the args of `i
 
 
 <!-- @trace
-source: idd-626-owner-declines-specs
-updated: 2026-12-20
-code:
-  - plugins/issue-driven-dev/references/config-protocol.md
-  - plugins/issue-driven-dev/references/spec-wrapper.md
-  - plugins/issue-driven-dev/scripts/spec-change.py
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-plan/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+source: idd-840-fix1
+updated: 2026-12-21
 tests:
-  - plugins/issue-driven-dev/scripts/tests/spec-stage/test.sh
+  - plugins/issue-driven-dev/scripts/tests/comment-author-rule/test.sh
 -->
 
 ---

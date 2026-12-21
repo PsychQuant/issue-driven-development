@@ -87,6 +87,11 @@ assert_eq "plan: a stranger's plan is not read" none "$(f form)"
 assert_grep "plan: … and the reason names both kinds of author" "account running" "$(f reason)"
 sc plan "[$(c OWNER boss '## Implementation Plan (Plan tier)\n\n**Spec plan**: change idd-7-x'),$(c NONE stranger "$PLAN")]" "${OP[@]}" -- ME_LOGIN=me
 assert_eq "plan: an approved plan stays the newest when a stranger posts after it" True "$(f approved_plan)"
+# spec-example: spec-on-every-issue / idd-implement detects an approved plan
+sc plan "[$(c NONE me '## Implementation Plan (Plan tier)\n\n**Spec plan**: change idd-7-x')]" "${OP[@]}" -- ME_LOGIN=me
+assert_eq "plan: an approved plan by the operator is an approved plan for the caller that asks" "True change" "$(f approved_plan) $(f form)"
+sc plan "[$(c NONE me '## Implementation Plan (Plan tier)\n\n**Spec plan**: change idd-7-x')]" -- ME_LOGIN=me
+assert_eq "plan: … and is not read without --authors" "False none" "$(f approved_plan) $(f form)"
 sc plan "[$(c NONE me "$PLAN")]" "${OP[@]}" --spec-change idd-7-x -- ME_LOGIN=me
 assert_exit "plan: --spec-change still works with --authors" 0 "$RC"
 sc plan "[$(c NONE me "$PLAN")]" "${OP[@]}" -- ME_FAIL=1
