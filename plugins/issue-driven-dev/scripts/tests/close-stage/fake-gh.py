@@ -5,6 +5,8 @@ Files read (all optional unless the call needs them):
   login                 account name for `gh api user`
   comments.json         the issue's comments as the REST API returns them
   perm                  viewerPermission of the session account
+  default-branch        the repository's default branch (default main)
+  comment-editor.json   GraphQL answer for the last editor of a comment (default: me)
   perm-<login>.json     collaborator permission of <login> (default: admin)
   authors.json          GraphQL issue state/author/editor/userContentEdits/timelineItems (default: OPEN, author me, nothing else)
   pr-people.json        GraphQL PR author/isDraft/reviewDecision/reviews/comments/edits/timeline (default: author me, none)
@@ -40,6 +42,9 @@ Files read (all optional unless the call needs them):
                         earlier-pr-<k>.json answers that read in order, the last repeating
   issue-state           `gh issue view --json state` (default CLOSED)
   issue-body            `gh issue view --json body` (default empty)
+  protected             `protected` of the default branch (default false); rules.json, protection.json: the rules and
+                        the classic protection of that branch (defaults: none); rules.err, protection.err: what gh says
+                        when it cannot read them (exit 1)
   $FAKE_REMOTE          bare repository whose `main` answers `gh api repos/o/r/branches/main`
 Every call is appended to calls.log as one JSON array.
 """
@@ -86,6 +91,8 @@ if argv[:2] == ["api", "graphql"]:
                    '"reviewDecision":null,"reviews":{"totalCount":0,"nodes":[]},"comments":{"totalCount":0,"nodes":[]},'
                    '"userContentEdits":{"totalCount":0,"nodes":[]},'
                    '"timelineItems":{"totalCount":1,"filteredCount":0,"nodes":[]}}}}}'))); sys.exit(0)
+    if "node(id" in q and "editor" in query:
+        print(read("comment-editor.json", '{"data":{"node":{"editor":{"login":"me"}}}}')); sys.exit(0)
     if "node(id" in q:
         print(read("minimized.json", '{"data":{"node":{"isMinimized":false}}}')); sys.exit(0)
     print(answer(read("authors.json", '{"data":{"repository":{"issue":{"state":"OPEN","author":{"login":"me"},"editor":null,'
@@ -103,10 +110,39 @@ if argv[0] == "api" and argv[1].endswith("/comments"):
     out = subprocess.run(["jq", "-c", jq], input=read("comments.json", "[]"), capture_output=True, text=True)
     sys.stdout.write(out.stdout); sys.exit(out.returncode)
 if argv[:2] == ["repo", "view"]:
-    print(json.dumps({"viewerPermission": read("perm", "ADMIN").strip()})); sys.exit(0)
+    print(json.dumps({"viewerPermission": read("perm", "ADMIN").strip(),
+                      "defaultBranchRef": {"name": read("default-branch", "main").strip()}})); sys.exit(0)
+def status(name, default):   # <name>.json, or <name>.err: what gh prints on stderr with exit 1
+    err = read(name + ".err")
+    if err is not None:
+        sys.stderr.write(err); sys.exit(1)
+    print(read(name + ".json", default)); sys.exit(0)
+if argv[0] == "api" and "/rules/branches/" in argv[1]:   # like gh: the first page, and the next one (rules-2.json) with --paginate
+    k = int(read("rules.count", "0")) + 1
+    open(os.path.join(d, "rules.count"), "w").write(str(k))
+    if read("rules.err") is not None:
+        sys.stderr.write(read("rules.err")); sys.exit(1)
+    late = read(f"rules-from-{k}.json")   # the answer of the k-th read alone
+    pages = [late if late is not None else read("rules.json", "[]")]
+    if "--paginate" in argv:
+        if read("rules-2.err") is not None:
+            sys.stderr.write(read("rules-2.err")); sys.exit(1)
+        pages += [read("rules-2.json")] if read("rules-2.json") is not None else []
+    if "--jq" not in argv:
+        print(pages[0]); sys.exit(0)
+    for page in pages:
+        out = subprocess.run(["jq", "-c", argv[argv.index("--jq") + 1]], input=page, capture_output=True, text=True)
+        sys.stdout.write(out.stdout)
+        if out.returncode:
+            sys.stderr.write(out.stderr); sys.exit(1)
+    sys.exit(0)
+if argv[0] == "api" and argv[1].endswith("/protection"):
+    if read("protection.json") is None and read("protection.err") is None:
+        sys.stderr.write("gh: Branch not protected (HTTP 404)\n"); sys.exit(1)
+    status("protection", "")
 if argv[0] == "api" and "/branches/" in argv[1]:
     sha = subprocess.run(["git", "-C", os.environ["FAKE_REMOTE"], "rev-parse", "main"], capture_output=True, text=True).stdout.strip()
-    print(json.dumps({"commit": {"sha": sha}})); sys.exit(0)
+    print(json.dumps({"commit": {"sha": sha}, "protected": json.loads(read("protected", "false"))})); sys.exit(0)
 if argv[:2] == ["issue", "view"]:
     field = argv[argv.index("--json") + 1]
     if field == "body":

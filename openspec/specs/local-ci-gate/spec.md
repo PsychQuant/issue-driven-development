@@ -473,7 +473,7 @@ At Phase 2.9 (code work only, after the diagnosis has routed the issue to Phase 
 
 A missing or unknown `--stage`, `--interaction` or `--cwd` SHALL exit 2 without a routing line and SHALL NOT be read as "go on".
 
-A run state older than 24 hours still requires a new verify report even when the head and the merge base are unchanged; `idd-all` documents why (the age limit separates this run's report and intent from an earlier run's).
+A run state that is too old (requirement "Clean verify leads to merge and close" of `idd-pr-hitl-modes`) still requires a new verify report even when the head and the merge base are unchanged; `references/close-stage-rerun.md` documents why.
 
 #### Scenario: Unattended run on a repository without a command
 
@@ -504,11 +504,19 @@ A run state older than 24 hours still requires a new verify report even when the
 
 
 <!-- @trace
-source: idd-588-fix1
-updated: 2026-12-19
+source: idd-576-run-age
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/MANIFESTO.md
+  - plugins/issue-driven-dev/references/close-stage-rerun.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
 tests:
-  - plugins/issue-driven-dev/scripts/tests/ci-preflight/test.sh
   - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
 -->
 
 ---
@@ -642,4 +650,38 @@ tests:
   - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
   - plugins/issue-driven-dev/scripts/tests/spec-preflight-early/test.sh
   - plugins/issue-driven-dev/scripts/tests/claim-tree/test.sh
+-->
+
+---
+### Requirement: status names the wait for remote checks
+
+`ci.remote_wait_seconds` SHALL be a whole number from 1 to 86400; any other value SHALL make the gate exit 4, in either mode. In `remote` mode `status` SHALL print `REMOTE_WAIT_SECONDS=<value>`, 3600 when the field is not set, so that the close stage reads the `ci` field through the gate and not by itself.
+
+#### Scenario: The close stage asks how long to wait
+
+- **WHEN** `status` runs in a repository whose `ci.mode` is `remote`
+- **THEN** it exits 10 and prints the wait
+
+##### Example: the wait for remote checks in status
+
+| `ci` | Exit | Printed |
+| --- | --- | --- |
+| `{"mode":"remote"}` | 10 | `REMOTE_WAIT_SECONDS=3600` |
+| `{"mode":"remote","remote_wait_seconds":5400}` | 10 | `REMOTE_WAIT_SECONDS=5400` |
+| `remote_wait_seconds` is 0, -1, a string, true or 86401 | 4 | — |
+
+<!-- @trace
+source: idd-811-remote-wait
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/MANIFESTO.md
+  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/references/close-stage-rerun.md
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
 -->

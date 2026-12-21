@@ -364,4 +364,7 @@ if [ -s "$DBW/block.sh" ]; then
 fi
 rm -rf "$DBW"
 
+# #481 r7 #19: the PR body promises a merge only for a report the close stage accepts (the gate's own `settled`)
+assert_grep "Phase 5 asks the gate whether anything is left for a person before it promises a merge" '.settled' "$(sed -n '/^### Phase 5:/,/^### Phase 5c/p' "$PLUGIN/skills/idd-all/SKILL.md")"
+
 print_summary

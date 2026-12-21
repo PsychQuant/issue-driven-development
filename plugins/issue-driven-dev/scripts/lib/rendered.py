@@ -94,6 +94,27 @@ def ancestor(node, tags):
     return node
 
 
+def _runs(children):
+    """The runs of inline content among `children`, ended by a nested block or by a <br>, also one inside an inline
+    element: `<em>note<br><strong>FAIL</strong></em>` is two lines for a person (#481 r7 #30). Such an element is given
+    to each run with its part of the content."""
+    out = [[]]
+    for c in children:
+        if isinstance(c, Node) and (c.tag in BLOCKS or c.tag == "br"):
+            out.append([])
+        elif isinstance(c, Node) and any(w.tag == "br" for w in walk(c)):
+            for k, part in enumerate(_runs(c.children)):
+                if k:
+                    out.append([])
+                if part:
+                    piece = Node(c.tag, c.parent)
+                    piece.children = part
+                    out[-1].append(piece)
+        else:
+            out[-1].append(c)
+    return out
+
+
 def lines(root):
     """Every line of visible text: (block, children, top_level).
 
@@ -108,16 +129,7 @@ def lines(root):
             continue
         if el.tag == "pre" or ancestor(el, {"pre"}) is not None:
             continue
-        run = []
-        for c in el.children:
-            if isinstance(c, Node) and (c.tag in BLOCKS or c.tag == "br"):
-                if run:
-                    out.append((el, run))
-                run = []
-            else:
-                run.append(c)
-        if run:
-            out.append((el, run))
+        out.extend((el, run) for run in _runs(el.children) if run)
     return [(el, run, el.tag == "p" and el.parent is root) for el, run in out
             if norm("".join(text_of(c) for c in run))]
 

@@ -311,6 +311,12 @@ repo; status; expect "status: nothing set" 3 not-configured
 grep -q 'set ci.command' "$W/err" && ok || bad "status: not-configured has no message"
 [ -z "$(field COMMAND_SHA256)" ] && ok || bad "status: a hash without a command"
 repo; cfg '{"ci":{"mode":"remote"}}'; status; expect "status: remote" 10 remote
+# spec-example: local-ci-gate / the wait for remote checks in status
+wait_line() { printf '%s\n' "$OUT" | grep '^REMOTE_WAIT_SECONDS='; }
+[ "$(wait_line)" = REMOTE_WAIT_SECONDS=3600 ] && ok || bad "status: remote does not name the default wait (#811): $(wait_line)"
+repo; cfg '{"ci":{"mode":"remote","remote_wait_seconds":5400}}'; status; expect "status: remote with a wait" 10 remote
+[ "$(wait_line)" = REMOTE_WAIT_SECONDS=5400 ] && ok || bad "status: not the wait that is set: $(wait_line)"
+for bad in 0 -1 '"1h"' true 86401; do repo; cfg "{\"ci\":{\"mode\":\"remote\",\"remote_wait_seconds\":$bad}}"; run; expect "remote_wait_seconds $bad is refused" 4 error; done
 repo; cfg '{"ci":{"command":"true","timeout_seconds":"abc"}}'; status; expect "status: invalid config" 4 error
 repo; printf '' > "$R/.gitignore"; cfg "$MARKCMD"; ci cfg; status; expect "status: tracked config" 4 error
 # spec-example: local-ci-gate / the message for a tracked configuration
