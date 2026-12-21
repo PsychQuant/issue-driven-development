@@ -115,7 +115,8 @@ helper --issues-file "$T/issues.json" test/repo > "$T/ew-fail.json" 2> "$T/ew-fa
 rm -f "$FX/fail_pr_merged"
 index fail --state open --existing-work-file "$T/ew-fail.json"
 assert_eq "merged list failed: no merged PR is named" '{}' "$(q fail 'd["merged"]')"
-assert_eq "merged list failed: the issues without an answer are named (#15 has its open PR and is blocked)" '[[12, 13, 14]]' "$(q fail '[u["issues"] for u in d["merged_lookup"]["unknown"]]')"
+# spectra-scenario: idd-existing-work-lookup / The merged PR list failed and an open PR declares the issue
+assert_eq "merged list failed: every open issue without a merged PR is named, #15 too (its open PR makes it blocked, but its merged PRs were not read)" '[[12, 13, 14, 15]]' "$(q fail '[u["issues"] for u in d["merged_lookup"]["unknown"]]')"
 assert_eq "merged list failed: with the helper's reason" 'true' "$(q fail '"gh pr list --state merged failed" in d["merged_lookup"]["unknown"][0]["reason"]')"
 assert_eq "merged list failed: the open-PR index is still built" '[32]' "$(q fail '[p["number"] for p in d["issue_to_prs"]["15"]]')"
 
@@ -170,7 +171,7 @@ for sh in $SHELLS; do
   assert_eq "skill block ($tag), --state closed: the helper is not called" '0' "$(count 'pulls\?')"
   assert_eq "skill block ($tag), --state closed: not-applicable" '"not-applicable"' "$(q "blkc-$tag" 'd["merged_lookup"]["status"]')"
   touch "$FX/fail_pr_merged"; run_block "$sh" "blkf-$tag" open "$flag"; rm -f "$FX/fail_pr_merged"
-  assert_eq "skill block ($tag), merged list failed: the listing goes on and says which issues" '[[12, 13, 14]]' "$(q "blkf-$tag" '[u["issues"] for u in d["merged_lookup"]["unknown"]]')"
+  assert_eq "skill block ($tag), merged list failed: the listing goes on and says which issues" '[[12, 13, 14, 15]]' "$(q "blkf-$tag" '[u["issues"] for u in d["merged_lookup"]["unknown"]]')"
 done
 
 # ── 4. the display rule ─────────────────────────────────────────────────────

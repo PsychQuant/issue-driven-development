@@ -155,11 +155,17 @@ def merged_work(path, state, issues):
         return {}, {'status': 'not-run', 'unknown': []}
     try:
         with open(path, encoding='utf-8') as f:
-            answers = json.load(f)['issues']
+            data = json.load(f)
+        answers = data['issues']
         if not isinstance(answers, dict):
             raise ValueError('issues is not an object')
-    except (OSError, ValueError, KeyError, TypeError):
+        errs = data.get('errors') or []
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}, {'status': 'unreadable', 'unknown': []}
+    # Whether the merged PRs were read is its own question: an open PR (E1) settles the verdict at `blocked` without
+    # them, so an issue whose verdict is not `unknown` can still have had its merged PRs go unread.
+    merged_errs = [e for e in errs if isinstance(e, str) and ('--state merged' in e or 'merged PR list' in e)]
+    merged_why = ''.join(ch for ch in '; '.join(merged_errs) if ch >= ' ')[:300]
     merged, unknown = {}, {}
     for it in issues:
         if str(it.get('state') or '').upper() != 'OPEN':
@@ -173,6 +179,8 @@ def merged_work(path, state, issues):
                and isinstance(e.get('pr'), int)}
         if prs:
             merged[str(n)] = [{'number': p, 'url': prs[p]} for p in sorted(prs)]
+        elif merged_why:
+            unknown.setdefault(merged_why, []).append(n)
         elif ans.get('verdict') == 'unknown':
             why = ''.join(ch for ch in str(ans.get('reason') or 'no reason given') if ch >= ' ')[:300]
             unknown.setdefault(why, []).append(n)

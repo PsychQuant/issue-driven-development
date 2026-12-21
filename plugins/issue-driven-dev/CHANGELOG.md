@@ -607,8 +607,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lookup is incomplete the suggestion stays as it was and the footer prints the reason. The helper takes
   `--issues-file F` (the caller's listing: state and creation time), so it does not read each issue again, and may
   then be called without issue numbers; `scripts/pr-ref-index.py` takes the answer with `--existing-work-file`.
-  One listing costs two more PR-list reads, plus one events read per issue that has a merged declaring PR. Change
-  `idd-581-list-sees-merged-work`.
+  One listing costs two more PR-list reads, plus one events read per issue that has a merged declaring PR. When the
+  merged list was not read, every open issue without a merged PR is named in the footer, also one an open PR settled at
+  `blocked`. Changes `idd-581-list-sees-merged-work`, `idd-581-fix1`.
 - **`/idd-list` shows a PR under an issue only when the PR declares it (#368).** The issue→PR index matched any
   `#` followed by digits in a PR body, so a cross-repository reference (`repo#7`) and a prose mention ("follow-ups
   recorded: #43") both put the PR under the issue, built clusters out of mentions, and pointed the suggested next
