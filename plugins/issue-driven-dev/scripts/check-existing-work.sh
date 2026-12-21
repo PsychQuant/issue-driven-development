@@ -180,7 +180,10 @@ if not skip_branches:
 if not skip_branches:
     rv = gh_json(GH_REST + ["repo-view", "--repo", repo, "--json", "defaultBranchRef"], "gh repo view")
     default = ((rv or {}).get("defaultBranchRef") or {}).get("name")
-    if default is None and not no_remote:
+    if default is None and no_remote:   # no origin/HEAD to read: the clone's own main or master (PR #853 review)
+        default = next((d for d in ("main", "master")
+                        if run(["git", "-C", cwd, "rev-parse", "--verify", "--quiet", f"refs/heads/{d}"]).returncode == 0), None)
+    elif default is None:
         h = run(["git", "-C", cwd, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
         if h.returncode == 0 and h.stdout.strip().startswith("origin/"):
             default = h.stdout.strip()[len("origin/"):]

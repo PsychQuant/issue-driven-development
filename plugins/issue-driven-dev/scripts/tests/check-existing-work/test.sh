@@ -324,6 +324,9 @@ assert_grep "… notes say why nothing was fetched" "no remote" "$(field "$OUT" 
 OUT=$(runin --cwd "$NR" test/repo 62); assert_eq "… an own branch with work of an earlier run → resume" "resume" "$(verdict "$OUT" 62)"
 ( cd "$NR" && git "${GIT_ENV[@]}" merge -q idd/62-x )
 OUT=$(runin --cwd "$NR" test/repo 62); assert_eq "… and once it is merged into the local default branch → clear" "clear" "$(verdict "$OUT" 62)"
+touch "$FX/fail_repo_view"   # PR #853 review: GitHub does not name the default branch; the local main is used
+OUT=$(runin --cwd "$NR" test/repo 62); assert_eq "… also when GitHub does not name the default branch: not resume (unknown, the lookup failed)" "unknown|[]" "$(verdict "$OUT" 62)|$(field "$OUT" "[e['kind'] for e in d['issues']['62']['evidence']]")"
+rm -f "$FX/fail_repo_view"
 reset_fx; issue 61 OPEN $ISSUE_T
 pr open 30 "codex/a" fff $NEWER "" $'Refs #61\n\nbody'
 touch "$FX/fail_pr_open"
