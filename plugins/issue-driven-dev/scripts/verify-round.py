@@ -213,7 +213,7 @@ def remove_probe(d):
         return False
     try:
         shutil.rmtree(target)
-    except OSError as exc:
+    except Exception as exc:   # any failure, OSError or not (a tree too deep to walk): the round still goes, the folder is named
         print(f"verify-round: the probe folder could not be deleted ({exc.__class__.__name__}): {target}", file=sys.stderr)
         return False
     return True

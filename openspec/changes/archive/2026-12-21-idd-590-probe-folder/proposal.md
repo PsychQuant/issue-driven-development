@@ -10,7 +10,7 @@
 
 - `verify-round.py new`：多建 `probe` 這個 link，指到系統暫存目錄裡一個只屬於這一輪的資料夾（資料夾裡的標記檔寫著這一輪的名稱）。暫存目錄建不了資料夾時，`probe` 是一輪目錄裡的資料夾，隨 `remove` 刪掉。
 - `verify-round.py remove`：先刪 link 指到的資料夾（只刪 `new` 為這一輪建的：名稱、擁有者、標記檔都符合；已經不在算成功），再刪一輪的目錄。link 指到別處時不刪那個資料夾、印出它的路徑、以 2 結束，一輪的目錄照樣刪。`new` 清掉 14 天沒動的一輪時，它的探針資料夾一起清。
-- `skills/idd-verify/SKILL.md`：五個 lens 的 prompt 與引擎的 context 各多一行 `Probe dir: $VERIFY_DIR/probe`；codex 那一席沒有檔案與命令工具，不需要。
+- `skills/idd-verify/SKILL.md`：manual fan-out 的五個 lens prompt 各多一行 `Probe dir: $VERIFY_DIR/probe`；workflow 引擎的四個 lens focus 與 Devil's Advocate 的 focus 各接上同一句（引擎把 context block 包成不可信資料，放在那裡不是指示）；codex 那一席沒有檔案與命令工具，不需要。
 
 ## Capabilities
 

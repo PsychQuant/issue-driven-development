@@ -461,13 +461,15 @@ NO_PROBE=$(printf '%s\n' "$VMD" | awk '
 LENSES=$(printf '%s\n' "$VMD" | grep -c 'Diff path: \$VERIFY_DIR/diff\.patch')
 require "there are at least five manual lens prompts (guards a vacuous zero)" bash -c '[ "$0" -ge 5 ]' "$LENSES"
 assert_eq "every manual lens prompt names the probe folder, counted per prompt" "0" "$NO_PROBE"
-ENGINE_PROBE=$(printf '%s\n' "$VMD" | awk '
-  /^CONTEXT_BLOCK="\$\{CONTEXT_BLOCK\}$/ { armed = 2; next }
-  armed == 2 && /^$/ { armed = 1; next }
-  armed == 1 && /^Probe dir: \$VERIFY_DIR\/probe/ { hit++ }
-  { armed = 0 }
-  END { print hit + 0 }')
-assert_eq "the engine's context names it too, in a part of CONTEXT_BLOCK of its own" "1" "$ENGINE_PROBE"
+# The workflow engine wraps contextBlock as untrusted data, so the line is not put there: it goes into the focus of
+# every lens and of the Devil's Advocate, the part of the engine's prompt that is an instruction.
+assert_grep "the probe note names the folder" 'PROBE_NOTE=" Probe dir: $VERIFY_DIR/probe' "$VMD"
+LENS_LINES=$(printf '%s\n' "$VMD" | grep -c "{key: '[a-z]*', *focus:")
+LENS_PROBE=$(printf '%s\n' "$VMD" | grep "{key: '[a-z]*', *focus:" | grep -c '+ \$PROBE_NOTE}')
+require "the engine is given four lenses (guards a vacuous zero)" bash -c '[ "$0" -ge 4 ]' "$LENS_LINES"
+assert_eq "every lens focus of the engine carries the probe note" "$LENS_LINES" "$LENS_PROBE"
+assert_eq "… and so does the Devil's Advocate's" "1" "$(printf '%s\n' "$VMD" | grep 'daFocus:' | grep -c '\$PROBE_NOTE')"
+assert_eq "the context block, which the engine reads as data, does not hold it" "0" "$(printf '%s\n' "$VMD" | grep -c '^Probe dir: \$VERIFY_DIR/probe — any test data or probe you make goes ONLY below it, never in ~/.cache or the repo."$')"
 
 print_summary "verify-scratch-paths"
 exit $?

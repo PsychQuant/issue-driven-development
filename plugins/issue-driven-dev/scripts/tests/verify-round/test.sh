@@ -61,11 +61,13 @@ assert_true "a reviewer's probe through the link lands in the temporary folder" 
 python3 - "$T" <<'PY2'
 import os, sys
 fd = os.open(sys.argv[1], os.O_RDONLY)
-for _ in range(150):   # deeper than PATH_MAX allows to name in one path, as the probes of #590 were
-    os.mkdir("d", dir_fd=fd); nfd = os.open("d", os.O_RDONLY, dir_fd=fd); os.close(fd); fd = nfd
+name = "d" * 40
+for _ in range(120):   # about 4900 bytes deep: longer than one path may be on macOS (1024) and Linux (4096), as in #590
+    os.mkdir(name, dir_fd=fd); nfd = os.open(name, os.O_RDONLY, dir_fd=fd); os.close(fd); fd = nfd
 os.close(os.open("a" * 255, os.O_WRONLY | os.O_CREAT, dir_fd=fd))
 os.close(fd)
 PY2
+assert_exit "… a tree longer than one path may be, with a 255-character name at its end, was made" 0 "$?"
 vr remove --dir "$D"; assert_exit "remove: the round and its probes" 0 "$RC"
 assert_file_absent "… the round is gone" "$D"; assert_file_absent "… and so is the probe folder, deep paths and long names included" "$T"
 new_round; T=$(readlink "$D/probe"); rm -rf "$T"

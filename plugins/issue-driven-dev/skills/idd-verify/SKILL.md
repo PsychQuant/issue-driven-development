@@ -233,9 +233,6 @@ $(cat "$VERIFY_DIR/context.md" || echo "(REQUIREMENTS UNAVAILABLE — the file c
 CONTEXT_BLOCK="${CONTEXT_BLOCK}
 
 Source-of-truth attachments (repo-relative; read with your file tools): ${ATTACHMENT_LIST:-（none）}"
-CONTEXT_BLOCK="${CONTEXT_BLOCK}
-
-Probe dir: $VERIFY_DIR/probe — any test data or probe you make goes ONLY below it, never in ~/.cache or the repo."
 
 # ── diff 之外的寫入（#315）──
 # verify 的 scope 是 diff，但 implement 階段的 sister sweep / cross-reference note
@@ -684,6 +681,7 @@ EW_DIGEST=$(printf '%s' "${EXTERNAL_WRITES:-}" \
   | cut -c1-600)
 DA_FOCUS_SUFFIX=" Also: the implementation wrote OUTSIDE this diff, at these surfaces — ${EW_DIGEST:-(none recorded; treat the blast radius as UNKNOWN, not empty)}. The full text is in the reviewers context; check whether what was written there matches what the diff does."
 [ -n "$SPEC_BLOCK" ] && DA_FOCUS_SUFFIX="$DA_FOCUS_SUFFIX Spec checks (#480): ${SPEC_DA}; a test that carries a spec-example marker but does not exercise its Example is a finding of MEDIUM or above."
+PROBE_NOTE=" Probe dir: $VERIFY_DIR/probe — any test data or probe you make goes ONLY below it, never in ~/.cache or the repo."   # #590: a focus is an instruction; contextBlock is data to pai
 
 # ── Codex 那一席（#349、#632）：輸入是一份自含的 codex-prompt.md；呼叫經過 $CODEX_SEAT，由它記下 codex-call 怎麼結束 ──
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" codex-prompt --dir "$VERIFY_DIR"
@@ -702,11 +700,11 @@ PAI_ENGINE="${PAI_DIR}workflows/ensemble-workflow.js"
     findings = Workflow(scriptPath="$PAI_ENGINE_COPY",
                         args={profile: 'custom',
                               customLenses: [
-                                {key: 'requirements', focus: "whether the diff covers every requirement of the ref'd issue(s); flag uncovered or mis-covered requirements."},
-                                {key: 'logic',        focus: 'logic correctness, edge cases, null/empty handling, off-by-one, and error paths.'},
-                                {key: 'security',     focus: 'injection, authz/authn, hardcoded secrets, unsafe input handling, path traversal.'},
-                                {key: 'regression',   focus: 'scope creep, side effects on existing behavior, and unrelated changes.'}],
-                              daFocus: "adversarially refute the other reviewers' judgments: hunt for defects where they passed, false positives in their findings, and requirements-coverage claims the diff does not actually satisfy." + $DA_FOCUS_SUFFIX,
+                                {key: 'requirements', focus: "whether the diff covers every requirement of the ref'd issue(s); flag uncovered or mis-covered requirements." + $PROBE_NOTE},
+                                {key: 'logic',        focus: 'logic correctness, edge cases, null/empty handling, off-by-one, and error paths.' + $PROBE_NOTE},
+                                {key: 'security',     focus: 'injection, authz/authn, hardcoded secrets, unsafe input handling, path traversal.' + $PROBE_NOTE},
+                                {key: 'regression',   focus: 'scope creep, side effects on existing behavior, and unrelated changes.' + $PROBE_NOTE}],
+                              daFocus: "adversarially refute the other reviewers' judgments: hunt for defects where they passed, false positives in their findings, and requirements-coverage claims the diff does not actually satisfy." + $DA_FOCUS_SUFFIX + $PROBE_NOTE,
                               contextBlock: $CONTEXT_BLOCK,
                               diffFile: $DIFF_FILE,
                               codexEnabled: $CODEX_ENABLED, codexCallPath: $CODEX_SEAT,   # JSON boolean，不是字串：pai 用 !! 判斷，字串 "false" 會把 Codex 打開（#416）

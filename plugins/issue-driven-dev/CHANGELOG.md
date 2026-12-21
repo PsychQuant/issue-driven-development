@@ -518,8 +518,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A verify reviewer's probes go to the system's temporary folder, and the round deletes them (#590).** Time Machine
   failed on paths a round left below `~/.cache`: a tree hundreds of folders deep and a file name too long to back up.
   `verify-round.py new` now adds a link `probe` in the round's directory to a folder of that round in the system's
-  temporary folder, which Time Machine does not back up; every lens prompt and the engine's context name
-  `$VERIFY_DIR/probe` as the only place for test data and probes. `remove` deletes that folder before the round (only a
+  temporary folder, which Time Machine does not back up; every lens prompt of the manual fan-out, and the focus
+  of every lens and of the Devil's Advocate given to the workflow engine, name `$VERIFY_DIR/probe` as the only place
+  for test data and probes (not the engine's context block, which it reads as data). `remove` deletes that folder before the round (only a
   folder `new` made for the round; a link to any other folder is named, kept, and `remove` exits 2), and `new` deletes
   it with a round left for 14 days. Change `idd-590-probe-folder`.
 - **Rest mode no longer runs an issue that an account without write access released (#571).** The class `outsider`
