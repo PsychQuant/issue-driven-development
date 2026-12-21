@@ -57,7 +57,7 @@ Progress is `<filed>/<total>`, where `<filed>` counts checked items carrying an 
 
 ## What does not run on a tracker (#357)
 
-A tracker is never diagnosed, implemented or verified. `/idd-all` (rest mode included), `/idd-implement` and `/idd-verify` ask `scripts/tracker-check.py` before they create anything and stop when the issue is a tracker. The rule, the exit codes and who asks when are in [`milestone-first-tracking.md`](milestone-first-tracking.md) § Tracker 怎麼被認出來、誰會跳過它.
+A tracker is never diagnosed, implemented or verified. `/idd-all` (rest mode included), `/idd-diagnose`, `/idd-implement` and `/idd-verify` ask `scripts/tracker-check.py` before they create anything and stop when the issue is a tracker. The rule, the exit codes and who asks when are in [`milestone-first-tracking.md`](milestone-first-tracking.md) § Tracker 怎麼被認出來、誰會跳過它.
 
 ## Deferred
 

@@ -177,10 +177,14 @@ assert_eq "rest-queue.py and lib/tracker.py name the same tracker labels" "same"
 assert_output_grep "rest-queue.py decides with the shared rule" "tracker.signal(" "$PLUGIN/scripts/rest-queue.py"
 
 echo "── the skills that start work ask the script ──"
-for s in idd-all idd-implement idd-verify; do
+for s in idd-all idd-implement idd-verify idd-diagnose; do
   f="$PLUGIN/skills/$s/SKILL.md"
   assert_output_grep "$s calls tracker-check.py" 'scripts/tracker-check.py" check' "$f"
 done
+# a direct /idd-diagnose stops before its first read-and-write step (the Clarity gate of Step 0.5 and what follows)
+DG="$PLUGIN/skills/idd-diagnose/SKILL.md"
+assert_true "idd-diagnose asks tracker-check.py before Step 0.5" \
+  '[ "$(grep -n "scripts/tracker-check.py\" check" "$DG" | head -1 | cut -d: -f1)" -lt "$(grep -n "^### Step 0.5:" "$DG" | head -1 | cut -d: -f1)" ]'
 assert_output_grep "the bundle handler takes the Epic body from the script" 'scripts/tracker-check.py" epic-body' "$PLUGIN/skills/idd-issue/SKILL.md"
 assert_output_grep "idd-issue points at the milestone-first reference" "references/milestone-first-tracking.md" "$PLUGIN/skills/idd-issue/SKILL.md"
 
@@ -244,6 +248,28 @@ if bash -c 'declare -A probe=()' 2> /dev/null; then chain_rows bash; else echo "
 if command -v zsh > /dev/null 2>&1; then chain_rows zsh; else echo "SKIP: zsh is not installed" >&2; fi
 assert_grep "the chain leaves a tracker root out of the Refs line" 'tracker' "$(grep -n 'REFS_PARTS+=("$r")' "$CHAIN")"
 assert_true "the chain's reports label a tracker root" '[ "$(grep -c "PROCESSED\[\$r\]:-}\" = \"tracker\"" "$CHAIN")" -ge 2 ]'
+
+echo "── idd-all-chain Phase 0.4: a tracker root is not asked about a Diagnosis ──"
+# A tracker root never has a Diagnosis and /idd-diagnose refuses it, so asking "run /idd-diagnose first" for it
+# would halt every chain started from an Epic. The Phase 0.4 block is run as written with a stub readiness helper.
+awk '/^```bash/{buf=""; f=1; next} f&&/^```/{if (index(buf, "check-diagnosis-readiness.sh")) {printf "%s", buf; exit} f=0; next} f{buf=buf $0 "\n"}' "$CHAIN" > "$TMP/p04.sh"
+require "the Phase 0.4 block was found" test -s "$TMP/p04.sh"
+mkdir -p "$TMP/p04root/scripts"
+ln -s "$TC" "$TMP/p04root/scripts/tracker-check.py"; ln -s "$LIB" "$TMP/p04root/scripts/lib"
+cat > "$TMP/p04root/scripts/check-diagnosis-readiness.sh" <<'STUB'
+shift; printf '%s\n' "$*" >> "$READY_LOG"
+printf '{"ready":[],"not_ready":[%s]}\n' "$(printf '%s' "$*" | tr ' ' ',')"
+STUB
+p04() { # roots... → NOT_READY_LIST, or "helper not called"
+  : > "$TMP/ready.log"
+  ( READY_LOG="$TMP/ready.log" CLAUDE_PLUGIN_ROOT="$TMP/p04root" GITHUB_REPO=o/r bash -c \
+      'ROOT_ISSUES_SORTED=("$@"); . "'"$TMP/p04.sh"'"; printf "%s|%s\n" "$NOT_READY_COUNT" "$NOT_READY_LIST"' _ "$@" ) 2>"$TMP/p04.err"
+}
+assert_eq "a plain root and a tracker root: only the plain one is asked about" "1|1" "$(p04 1 4)"
+assert_eq "… the readiness helper got the plain root only" "1" "$(cat "$TMP/ready.log")"
+assert_eq "a tracker root alone: nothing to ask, the helper is not called" "0|" "$(p04 4)"
+assert_eq "… not called" "" "$(cat "$TMP/ready.log")"
+assert_eq "a root that cannot be read is asked about, as before" "1|99" "$(p04 99)"
 
 echo "── idd-list shows a tracker as tracking ──"
 # spec-example: north-star-tracker / tracker display string

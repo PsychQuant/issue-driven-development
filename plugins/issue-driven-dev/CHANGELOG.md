@@ -42,8 +42,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one rule, in `scripts/lib/tracker.py`. `/idd-all` (rest mode included), `/idd-implement` and `/idd-verify` ask the new
   `scripts/tracker-check.py` before they create anything and stop for a tracker; its answer counts the closed children
   and says when the tracker can be closed. `/idd-all-chain` does not run a tracker either: it queues the open children
-  of the tracker in the order its body lists them. See `references/milestone-first-tracking.md`. Changes
-  `idd-357-epic-is-a-tracker`, `idd-357-fix1`.
+  of the tracker in the order its body lists them, and its Phase 0.4 does not ask whether a tracker root has a
+  Diagnosis. A direct `/idd-diagnose` on a tracker stops too. See `references/milestone-first-tracking.md`. Changes
+  `idd-357-epic-is-a-tracker`, `idd-357-fix1`, `idd-357-fix2`.
 - **An issue filed in someone else's repository no longer leaves IDD's traces behind (#363).** `/idd-issue` run from
   a folder that is not a git repository, or from a clone of an unrelated one, no longer stores the target there (one
   line says it is not remembered); a third-party clone that tracks your own repository still does (#192). Without

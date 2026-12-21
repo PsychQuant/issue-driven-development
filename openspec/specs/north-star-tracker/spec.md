@@ -134,7 +134,7 @@ tests:
 ---
 ### Requirement: The skills that start work do not run a tracker
 
-A tracker SHALL NOT be diagnosed, implemented or verified. `/idd-all` (for an issue it is given, `--in-chain` included, and for every issue of rest mode), `/idd-implement` (for every issue it is given) and `/idd-verify` (for the issue the user names) SHALL ask `scripts/tracker-check.py check` before they create anything for the issue, and SHALL stop for that issue when the script does not exit 0. The skills SHALL NOT decide by themselves from a label or from the body.
+A tracker SHALL NOT be diagnosed, implemented or verified. `/idd-all` (for an issue it is given, `--in-chain` included, and for every issue of rest mode), `/idd-diagnose` (for every issue it is given, also when called directly, before its Clarity gate), `/idd-implement` (for every issue it is given) and `/idd-verify` (for the issue the user names) SHALL ask `scripts/tracker-check.py check` before they create anything for the issue, and SHALL stop for that issue when the script does not exit 0. The skills SHALL NOT decide by themselves from a label or from the body. `/idd-all-chain` Phase 0.4 SHALL NOT ask whether a tracker root has a Diagnosis (the loop queues its children instead); a root that `tracker-check.py` cannot read SHALL be asked about as before.
 
 `tracker-check.py check --repo <owner/repo> <N>...` SHALL print one line per issue and exit with one of these codes (closed list): 0 when none of the issues is a tracker; 3 when at least one is a tracker and every issue was read; 1 when an issue could not be read, a body that GitHub did not render included, unless a tracker label already decides; 2 for a usage error, in which case nothing is read from GitHub. Exit 1 takes precedence over exit 3.
 
@@ -169,32 +169,38 @@ The line of a tracker SHALL say that it is not diagnosed, implemented or verifie
 | a body with text that GitHub did not render, label `epic` | 3 |
 | no issue, issue `0`, `1x`, a repository that is not `owner/name` | 2 |
 
+
 <!-- @trace
-source: idd-357-epic-is-a-tracker
+source: idd-357-fix2
 updated: 2026-12-21
 code:
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
-  - plugins/issue-driven-dev/scripts/issue-last.py
-  - plugins/issue-driven-dev/scripts/tracker-check.py
-  - plugins/issue-driven-dev/references/milestone-first-tracking.md
+  - plugins/issue-driven-dev/scripts/lib/issuerefs.py
+  - plugins/issue-driven-dev/references/usecase-routing.md
+  - plugins/issue-driven-dev/scripts/lib/heading_keep.py
+  - plugins/issue-driven-dev/scripts/pr-ref-index.py
   - plugins/issue-driven-dev/references/issue-last.md
-  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
-  - plugins/issue-driven-dev/references/bundle-flags.md
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/scripts/rest-queue.py
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-list/SKILL.md
-  - plugins/issue-driven-dev/scripts/lib/tracker.py
+  - plugins/issue-driven-dev/scripts/issue-last.py
+  - plugins/issue-driven-dev/references/milestone-first-tracking.md
+  - plugins/issue-driven-dev/scripts/routing-record.py
+  - plugins/issue-driven-dev/scripts/run-log-local.sh
+  - plugins/issue-driven-dev/scripts/target-place.py
   - plugins/issue-driven-dev/references/north-star-tracker.md
+  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/issue-ref.py
 tests:
-  - plugins/issue-driven-dev/scripts/tests/rest-queue/fixtures/body-tracking.md
-  - plugins/issue-driven-dev/scripts/tests/tracker-check/test.sh
-  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
-  - plugins/issue-driven-dev/scripts/tests/bundle-epic-create/test.sh
   - plugins/issue-driven-dev/scripts/tests/issue-last/test.sh
-  - plugins/issue-driven-dev/scripts/tests/rest-queue/fixtures/body-tracking.html
+  - plugins/issue-driven-dev/scripts/tests/idd-list-merged-work/test.sh
+  - plugins/issue-driven-dev/scripts/tests/issue-refs/test.sh
+  - plugins/issue-driven-dev/scripts/tests/multi-finding-third-party/test.sh
+  - plugins/issue-driven-dev/scripts/tests/gh-egress/test.sh
+  - plugins/issue-driven-dev/scripts/tests/tracker-check/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-routing-record/test.sh
+  - plugins/issue-driven-dev/scripts/tests/commit-issue-ref/test.sh
+  - plugins/issue-driven-dev/scripts/tests/target-place/test.sh
 -->
 
 ---

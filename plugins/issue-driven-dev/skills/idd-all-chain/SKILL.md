@@ -211,8 +211,19 @@ abort() { printf 'ABORT: %s\n' "$*" >&2; exit 1; }
 # Multi-root (v2.60+, #46): pass all roots in one invocation; helper aggregates.
 set -e
 
-READINESS_JSON=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/check-diagnosis-readiness.sh" \
-                  "$GITHUB_REPO" "${ROOT_ISSUES_SORTED[@]}")
+# #357: a tracker root never has a Diagnosis (/idd-diagnose refuses it); the loop queues its children instead, so it
+# is not asked about. A root tracker-check cannot read is asked about, as before.
+ASK_ROOTS=()
+for r in "${ROOT_ISSUES_SORTED[@]}"; do
+  TRK=0; python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker-check.py" check --repo "$GITHUB_REPO" "$r" > /dev/null 2>&1 || TRK=$?
+  [ "$TRK" = 3 ] || ASK_ROOTS+=("$r")
+done
+if [ "${#ASK_ROOTS[@]}" -eq 0 ]; then
+  READINESS_JSON='{"ready":[],"not_ready":[]}'
+else
+  READINESS_JSON=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/check-diagnosis-readiness.sh" \
+                    "$GITHUB_REPO" "${ASK_ROOTS[@]}")
+fi
 
 # Parse: count not_ready entries (aggregated across all roots).
 NOT_READY_COUNT=$(printf '%s\n' "$READINESS_JSON" | jq -r '.not_ready | length')

@@ -55,8 +55,10 @@ IDD 的每個 artifact 都預設它的 issue 有一個**單一可交付物**：
 |---|---|
 | `/idd-all #N`（含 `--in-chain`） | Step 0.4，知道 issue 號之後、建 branch 與寫任何標記之前 |
 | `/idd-all` 的 rest 模式 | 排 queue 時由 `rest-queue.py` 歸為 `tracker` 類，不交出；交出後的每一張仍過 Step 0.4 |
+| `/idd-diagnose` | Step 0.4，在 Clarity gate 與任何寫入之前；直接呼叫也一樣 |
 | `/idd-implement` | Step 0.34，在 actionability gate、tree-lock、建 branch 之前 |
 | `/idd-verify` | 使用者指名 issue 時，在啟動 reviewer 之前；只給 `--pr` 時不問 |
+| `/idd-all-chain` | Phase 0.4 不對 tracker root 問有沒有 Diagnosis；Phase 2 的迴圈改排它還開著的 children |
 
 結束碼是封閉列舉：`0` 都不是 tracker；`3` 至少一張是 tracker；`1` 有一張讀不到（與 tracker 同樣停下）；`2` 用法錯誤。tracker 的那一行會寫出 children 結案了幾張、哪幾張還開著；children 是正文 task list 裡以 issue 號開頭的項目（`- [ ] #12`）。
 

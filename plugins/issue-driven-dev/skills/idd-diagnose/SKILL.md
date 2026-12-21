@@ -84,6 +84,15 @@ TaskCreate(name="auto_update_body", description="Step 5: 跑 /idd-update #NNN �
 
 ---
 
+### Step 0.4: Tracker check（#357）
+
+tracker（`--bundle-mode` 的 Epic、north-star roadmap）不 diagnose，直接呼叫也一樣。對每個 `#N` 跑下面這一段；它不是以 0 結束就停下，把它印的那一行告訴使用者。判定只在 `scripts/tracker-check.py`。
+
+```bash
+# exit 0 = not a tracker. 3 = a tracker. 1 = could not be read. Both stop, before any read-and-write step.
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker-check.py" check --repo "$GITHUB_REPO" "$NUMBER" || { echo "Step 0.4: tracker-check exited $? for #$NUMBER — not diagnosed"; exit 1; }
+```
+
 ### Step 0.5: Clarity Surface PR Gate (v2.71.0+, PsychQuant/issue-driven-development#135)
 
 **Compliance**: this step implements the **third IDD quality axis**(terminology / semantic accuracy)gate per `/idd-clarify` composable primitive design。Per design D2, gate strength is **hard refuse**(類比 PR Gate Check in `idd-close` Step 1.5 + fail-fast in `idd-all-chain` #119)。
