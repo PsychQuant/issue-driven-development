@@ -151,6 +151,8 @@ commit_at "$D" 2026-03-01T10:00:00+00:00 "feat: the change (#5)" >/dev/null
 FIX=$(commit_at "$D" 2026-03-02T15:00:00+08:00 "fix: after the verify (#5)")
 commit_at "$D" 2026-03-02T16:00:00+00:00 "feat: another issue (#50)" >/dev/null
 commit_at "$D" 2026-03-02T16:30:00+00:00 "feat: another repository (x/y#5)" >/dev/null
+# the issue's repository in front is not a reference either: the one rule of lib/issuerefs.py (#348, #368)
+commit_at "$D" 2026-03-02T16:40:00+00:00 "docs: a note (o/r#5)" >/dev/null
 gh_put "repos/o/r/$MERGED" '[]'
 comments 5 "$(comment 2 2026-03-02T06:00:00Z OWNER ic)"
 stale --repo o/r --issue 5 --cwd "$D"

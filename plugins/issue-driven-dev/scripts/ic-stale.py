@@ -16,8 +16,8 @@ What counts as "after" — a closed list, nothing else is inferred:
      or cannot be read at all. A report that the gate reads as PASS is not listed.
   2. a commit of a merged pull request that declares the issue (lib/issueprs.py), authored after it; a merge
      commit on the branch is not one.
-  3. a commit of the local history (HEAD of --cwd, no merge commits) that cites the issue (`#N` with the guards of
-     references/pr-issue-matching.md, or the issue repository's own `OWNER/REPO#N`), authored after it — except the
+  3. a commit of the local history (HEAD of --cwd, no merge commits) that cites the issue (the bounded pattern of
+     lib/issuerefs.py, the one of the commit lookup of idd-close Step 1.6, #348), authored after it — except the
      commit a pull request of the issue was merged as. A squash merge is made after the Implementation Complete
      and cites the issue in its subject: counting it would raise the hint on every issue that went through a pull
      request.
@@ -49,6 +49,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, os.path.join(HERE, "lib"))
 import gh_rest   # noqa: E402
 import issueprs  # noqa: E402
+import issuerefs  # noqa: E402  (#348: the bounded pattern of a commit lookup)
 from verifyhistory import POINTER_RE, REPORT_RE, opening   # noqa: E402
 
 TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
@@ -192,8 +193,9 @@ def commits_after(cwd, repo, n, at):
         unread.append("the issue's pull requests could not be read")
         caveat = " (may be the commit a pull request was merged as: the pull requests could not be read)"
     try:
-        home = gh_rest.split_repo(repo)[1]
-        p = subprocess.run(["git", "-C", cwd, "log", "--no-merges", "-E", "--grep=" + issueprs.grep_pattern(n, home),
+        gh_rest.split_repo(repo)
+        # the bounded rule of lib/issuerefs.py (#348): #31 does not find #310, other/repo#31 is another issue
+        p = subprocess.run(["git", "-C", cwd, "log", "--no-merges", "-E", "--grep=" + issuerefs.git_ere(int(n)),
                             "--format=%H%x09%aI%x09%s"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120)
         if p.returncode != 0:
             raise OSError

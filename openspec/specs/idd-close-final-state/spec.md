@@ -210,7 +210,7 @@ After Step 0 has passed, `idd-close` SHALL run `scripts/ic-stale.py --repo <issu
 
 1. A verify report posted after it, on the issue or on a pull request that a `## Verify (via PR #P)` comment of the issue points at, by an OWNER, MEMBER or COLLABORATOR, that `scripts/verify-gate.py` does not read as clean: its verdict is FAIL, or it is PASS with findings left to fix, or no verdict can be read. A report that the gate reads as PASS is not listed.
 2. A commit of a merged pull request that declares the issue, authored after it. A merge commit on the branch is not one.
-3. A commit of the local history that cites the issue (`#N` not preceded by one of `[A-Za-z0-9_./-]` and not followed by a digit, or the issue repository's own `OWNER/REPO#N`), is not a merge commit, and was authored after it, unless it is the commit a pull request that cites the issue was merged as.
+3. A commit of the local history that cites the issue (the bounded pattern of `scripts/lib/issuerefs.py`, the one of the commit lookup of Step 1.6, #348: `#N` not preceded by one of `[A-Za-z0-9_/-]` and not followed by a digit; a repository in front, the issue's own included, is another reference), is not a merge commit, and was authored after it, unless it is the commit a pull request that cites the issue was merged as.
 
 Times SHALL be compared as instants: a comment's `created_at` and a commit's author date. The commit a pull request was merged as SHALL NOT count, because a squash merge is made after the Implementation Complete and cites the issue.
 
@@ -257,12 +257,13 @@ No step posts the checklist again after a fix round: the writing end is not part
 - **AND** without a pull request, a local commit authored at 15:00+08:00 after an Implementation Complete at 06:00Z is listed, and commits that cite `#50` or `x/y#5` are not
 
 <!-- @trace
-source: idd-817-checklist-staleness-hint
+source: idd-817-bounded-commit-match
 updated: 2026-12-21
 code:
-  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
-  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/lib/issueprs.py
   - plugins/issue-driven-dev/scripts/ic-stale.py
+  - plugins/issue-driven-dev/CHANGELOG.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/ic-stale/test.sh
+  - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
 -->

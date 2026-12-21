@@ -29,6 +29,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import gh_rest   # noqa: E402
+import issuerefs  # noqa: E402  the bounded rule of "this text names issue N" (#368)
 
 PAGE = 100
 MAX_PAGES = 10
@@ -73,18 +74,10 @@ def reference(n, issue_repo=None):
     """The regex of a reference to issue n: `#n`, or with issue_repo the full form `OWNER/REPO#n` only."""
     n = int(n)
     if issue_repo is None:
-        return re.compile(r"(?<![A-Za-z0-9_/-])#%d(?!\d)" % n)
+        return issuerefs.precise(n)   # the one rule of a bare reference (#368)
     if not _REPO.fullmatch(issue_repo):
         raise Unread("the issue's repository is not OWNER/REPO")
     return re.compile(r"(?<![A-Za-z0-9_./-])%s#%d(?!\d)" % (re.escape(issue_repo), n), re.I)
-
-
-def grep_pattern(n, issue_repo=None):
-    """The same guards as an extended regular expression for `git log -E --grep` (Step 4.5 of idd-close has it as
-    ROUTE_RE): `#n` not after a repository-reference character and not before a digit, or the issue repository's own
-    `OWNER/REPO#n`."""
-    front = "(%s)?" % issue_repo.replace(".", "[.]") if issue_repo and _REPO.fullmatch(issue_repo) else ""
-    return "(^|[^A-Za-z0-9_./-])%s#%d([^0-9]|$)" % (front, int(n))
 
 
 def declares(body, rx):

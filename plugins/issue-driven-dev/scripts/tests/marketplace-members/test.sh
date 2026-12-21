@@ -558,6 +558,20 @@ assert_grep "...the note keeps its text and says why the local history was read"
 assert_grep "...the reason" "; read from the local history (no merged pull request declares #31)" "$(rows note)"
 assert_eq "...the files of a pull request that only mentions the issue are not asked for" "0" "$(grep -c 'pulls/14' "$GHFIX/calls.log")"
 
+# a local commit that names the issue with its repository in front is not one of its commits: the one bounded rule of
+# lib/issuerefs.py (#348, #368), as the commit lookup of Step 1.6 has it. Nothing cites #131, so nothing is narrowed.
+H131="$W/h131"
+repo "$H131" "https://github.com/acme/h2.git"
+mkdir -p "$H131/plugins/alpha" "$H131/plugins/beta"
+manifest "$H131" '[{"name":"alpha","source":"./plugins/alpha"},{"name":"beta","source":"./plugins/beta"}]'
+commit_files "$H131" "chore: marketplace and plugins" .claude-plugin/marketplace.json plugins/alpha/plugin.json plugins/beta/plugin.json
+commit_files "$H131" "docs: a note for beta (acme/h2#131)" plugins/beta/note.md
+gh_put "repos/acme/h2/issues/131" '{"created_at":"2026-01-01T00:00:00Z"}'
+gh_put "repos/acme/h2/$MERGED" '[]'
+OUT=$(scan_gh --repo-root "$H131" --issue 131 --github-repo acme/h2)
+assert_eq "only acme/h2#131 in the local history: not a commit of #131, every plugin stays" "member${TAB}alpha
+beta" "$(rows verdict)${TAB}$(rows candidate)"
+
 # GitHub does not answer: the local history, and the note says so
 gh_reset
 OUT=$(scan_gh --repo-root "$H" --issue 31 --github-repo acme/h2)

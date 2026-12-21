@@ -397,6 +397,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Step 6.5 and the checklist hint read the local history with the one bounded rule of `scripts/lib/issuerefs.py`
+  (#816, #817).** #816 had given `marketplace-members.py` and `ic-stale.py` a pattern of their own for the commits
+  that cite the issue; since #348 and #368 the commit lookup of `idd-close` Step 1.6 takes `issuerefs.git_ere`, and a
+  caller carries no pattern of its own. Both now take it: a commit that names the issue only as `OWNER/REPO#N` is not
+  one of its commits in the local history (the pull request of a separate code repository is still read from GitHub).
+  Changes `idd-816-bounded-commit-match`, `idd-817-bounded-commit-match`.
 - **`delete-branch` is stricter about the branch it deletes (#650, #651, #652).** The remote branch is deleted with a
   lease on the verified commit, so a commit pushed at the last moment is no longer lost; it is kept when the default
   branch has an `on: delete` workflow, or one whose events cannot be read. The local branch is kept when git cannot

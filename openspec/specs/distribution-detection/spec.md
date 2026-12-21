@@ -221,7 +221,7 @@ Narrowing removes a sync offer without asking, so it SHALL happen only when all 
 1. `N` is a number.
 2. The `marketplace.json` that lists the candidates is the repository's own (`<root>/.claude-plugin/marketplace.json`), and every candidate is a path entry.
 3. `<root>` is the top of a git working tree.
-4. The issue's change was found: a merged pull request that declares the issue and whose file list was read whole (only with `--github-repo`), or `git log` finds at least one commit that cites the number.
+4. The issue's change was found: a merged pull request that declares the issue and whose file list was read whole (only with `--github-repo`), or the commit lookup of `idd-close` Step 1.6 (`git log -E --grep` with the bounded pattern of `scripts/lib/issuerefs.py`, #348) finds at least one commit.
 5. What was found changed at least one file.
 6. When no candidate was touched: every entry of that `marketplace.json` is accounted for, which means that none was left not judged and every path entry is a directory in the repository.
 
@@ -234,7 +234,7 @@ With `--github-repo R` the command SHALL look up the merged pull requests that d
 | the list was read whole and no pull request declares the issue | the local commits alone |
 | the lookup failed, the list was cut with no declaring pull request in it, or `origin` is not a repository on github.com | the local commits alone |
 
-A local commit cites the number when its message holds `#N` not preceded by one of `[A-Za-z0-9_./-]` and not followed by a digit, or `R#N`. Without `--github-repo` the command SHALL NOT ask GitHub for anything.
+A local commit cites the number when its message holds `#N` as `scripts/lib/issuerefs.py` defines it: not preceded by one of `[A-Za-z0-9_/-]` and not followed by a digit (`issuerefs.git_ere`, the pattern of the commit lookup of `idd-close` Step 1.6). A commit that names the issue only as `R#N`, with a repository in front, does not cite it; the command SHALL NOT carry a pattern of its own for the local history. Without `--github-repo` the command SHALL NOT ask GitHub for anything.
 
 Every changed path SHALL be read: a file that a commit or a pull request moved counts at its old and its new path, and a merge commit counts with what it changed against its first parent.
 
@@ -311,14 +311,13 @@ The wrapper half of the detection is not changed: a host with a release wrapper 
 - **AND** without `--github-repo` the stand-in is not called and the note has no `read from` clause
 
 <!-- @trace
-source: idd-816-merged-pr-files-first
+source: idd-816-bounded-commit-match
 updated: 2026-12-21
 code:
   - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/references/distribution-detection.md
-  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/scripts/ic-stale.py
   - plugins/issue-driven-dev/scripts/lib/issueprs.py
-  - plugins/issue-driven-dev/scripts/marketplace-members.py
 tests:
   - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
+  - plugins/issue-driven-dev/scripts/tests/ic-stale/test.sh
 -->
