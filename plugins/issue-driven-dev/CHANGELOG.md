@@ -484,6 +484,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Three comments of `spec-change.py` say what git does (#559).** `rev-list --objects` prints a file name only up to
+  its first line feed, not as it is; an object file that cannot be opened is skipped by the search only up to git 2.55
+  (2.56 ends it with 128); and the exit code of the search catches an object that cannot be read to its end only when
+  the search reads it (not the target of a symbolic link). The usage text and the #548 entry below say that no other
+  directory is excluded "under that condition", as the requirement does. No behaviour changes.
 - **`docs/commands.md` says what each command does with a Complexity line it cannot route (#339).** The verdict table
   said that `/idd-plan`, `/idd-implement` and `/idd-all` stop before doing anything and that every non-routable line
   is withheld; `/idd-all` stops after its own diagnose, and a diagnosed meeting is not judged on its Complexity line.
@@ -1638,10 +1643,10 @@ Ships #548.
   top directory or lies under it (the top directory is met on the way up from it) and neither it, unless it is
   the top directory, nor a directory between it and the top directory is one of the two directories git names
   at the top directory (`git rev-parse --absolute-git-dir` and `--git-common-dir`; git is not run in such a
-  directory, no other directory is excluded, and no git directory of a submodule is added to the two), that
-  directory is not a symbolic link, it holds its own `.git` entry, git reports that same directory as the top of
-  its own working tree, and its object store holds the recorded commit. These comparisons are between
-  directories (device and inode), not names: a path that spells a directory in another letter case, on a volume
+  directory, no other directory is excluded under that condition, and no git directory of a submodule is added
+  to the two), that directory is not a symbolic link, it holds its own `.git` entry, git reports that same
+  directory as the top of its own working tree, and its object store holds the recorded commit. These comparisons are
+  between directories (device and inode), not names: a path that spells a directory in another letter case, on a volume
   that does not distinguish letter case, names the same directory. Its object store
   is asked which objects of that commit it lacks or cannot open (an object file that is present but cannot
   be opened, for example an empty one, counts as lacking); a marker found in a file that counts, by a search that ran to its end,
