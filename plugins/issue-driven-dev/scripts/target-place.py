@@ -153,6 +153,9 @@ def cmd_record(a):
     owner, name = repo.lower().split("/")
     root = os.path.join(os.path.expanduser("~"), ".claude", ".idd")
     folder = os.path.join(root, owner, name, a.number)
+    if os.path.islink(root):   # the record folder itself as a link (to a work tree, say): nothing is made through it
+        print("target-place: the record folder is reached through a symbolic link — nothing recorded", file=sys.stderr)
+        return 1
     try:
         os.makedirs(root, mode=0o700, exist_ok=True)
         step = root

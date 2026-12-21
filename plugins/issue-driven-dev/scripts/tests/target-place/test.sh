@@ -154,6 +154,11 @@ mkdir -p "$TMP/home2/.claude/.idd/them" "$TMP/elsewhere"; ln -s "$TMP/elsewhere"
 (cd "$PLAIN" && printf 'x\n' | HOME="$TMP/home2" python3 -I "$HELPER" record --repo them/up --number 5 --name current-status.md > "$TMP/out" 2> "$TMP/err")
 assert_exit "a symbolic link on the way out of the record folder: exit 1" 1 "$?"
 assert_true "and nothing is written through it" '[ -z "$(ls -A "$TMP/elsewhere")" ]'
+# the record folder itself as a link (to a git work tree, say): refused before anything is made below it
+mkdir -p "$TMP/home3/.claude" "$TMP/elsewhere3"; ln -s "$TMP/elsewhere3" "$TMP/home3/.claude/.idd"
+(cd "$PLAIN" && printf 'x\n' | HOME="$TMP/home3" python3 -I "$HELPER" record --repo them/up --number 5 --name current-status.md > "$TMP/out" 2> "$TMP/err")
+assert_exit "~/.claude/.idd itself is a symbolic link: exit 1" 1 "$?"
+assert_true "and nothing is written through it" '[ -z "$(ls -A "$TMP/elsewhere3")" ]'
 assert_true "the real home folder was not used" '[ "$(cd "$TMP/home" && pwd -P)" != "$(cd ~ && pwd -P)" ]'
 
 print_summary "target-place"
