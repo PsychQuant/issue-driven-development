@@ -315,7 +315,7 @@ echo "── the two tables ──"
 # spec-example: idd-all-rest / argument forms
 # spec-example: idd-all-rest / class precedence
 python3 "$HERE/tables_check.py" > "$WORK/tables.out" 2>&1; rc=$?
-assert_exit "tables_check.py passes (argument forms, class precedence, 1024 combinations)" 0 "$rc"
+assert_exit "tables_check.py passes (argument forms, class precedence, 2048 combinations)" 0 "$rc"
 [ "$rc" = 0 ] || tail -20 "$WORK/tables.out"
 
 OUT=$(rq args --); rc=$?
@@ -408,6 +408,31 @@ assert_eq "edited: edited by an account GitHub does not return is an outsider is
 python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); del d[0]["lastEditedAt"]; json.dump(d, open(p,"w"))' "$G/issues.json"
 OUT=$(rq list --repo "$REPO" --json 2>/dev/null); rc=$?
 assert_exit "edited: a node without the time of the last edit exits 3" 3 "$rc"
+
+# spec-example: idd-all-rest / the account that released an issue
+new released 1:unlabeled=parking-lot/outsider 2:unlabeled=epic/outsider 3:unlabeled=north-star/outsider 4:reopened=outsider \
+  5:unlabeled=parking-lot/me 6:reopened=me 7:unlabeled=bug/outsider 8:unlabeled=parking-lot/outsider+parking-lot/me \
+  9:unlabeled=parking-lot/me+parking-lot/outsider 10:reopened=none 11:unlabeled=parking-lot/bot:helper-bot \
+  12:reopened=me,events=150 13 14:unlabeled=Epic/outsider 15:unlabeled=epic/me+bug/outsider,reopened=outsider+me \
+  16:unlabeled=bug/none
+: > "$G/perm-helper-bot.500"     # a bot's permission is never read: it would end the command here
+echo '{"permission": "triage", "role_name": "triage"}' > "$G/perm-outsider.json"
+OUT=$(rq list --repo "$REPO" --json); rc=$?
+assert_exit "released: exits 0" 0 "$rc"
+assert_eq "released: outsider (each of the three labels taken off by a triage account, reopened by one, the newest of two removals, an event without an account, more events than were read, a label in another letter case)" \
+  "[1,2,3,4,9,10,12,14]" "$(printf '%s' "$OUT" | jget classes.outsider)"
+assert_eq "released: candidates (released by an account with write access, another label, the newest removal and the newest reopening by one, a bot, no event, another label taken off by an account GitHub does not return)" \
+  "[5,6,7,8,11,13,15,16]" "$(printf '%s' "$OUT" | jget order)"
+assert_eq "released: the events came with the one query of the open issues" "1" "$(grep -c '"graphql"' "$G/calls.log" | tr -d ' ')"
+assert_true "released: and the query asks for the removals and the reopenings only" 'grep -F "itemTypes:[UNLABELED_EVENT,REOPENED_EVENT]" "$G/calls.log" > /dev/null'
+rq list --repo "$REPO" > "$S/list.out" 2>&1
+assert_true "released: the plain list says what the class holds" 'grep -E "taken off.*reopened.*\(8\): #1 #2 #3 #4 #9 #10 #12 #14$" "$S/list.out" > /dev/null'
+python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); del d[12]["timelineItems"]["filteredCount"]; json.dump(d, open(p,"w"))' "$G/issues.json"
+OUT=$(rq list --repo "$REPO" --json 2>/dev/null); rc=$?
+assert_eq "released: an answer without the count of the events exits 3 and prints no list" "3|" "$rc|$OUT"
+issues 5; python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); del d[0]["timelineItems"]; json.dump(d, open(p,"w"))' "$G/issues.json"
+OUT=$(rq list --repo "$REPO" --json 2>/dev/null); rc=$?
+assert_eq "released: an answer without the events exits 3 and prints no list" "3|" "$rc|$OUT"
 
 # spec-example: idd-all-rest / a body GitHub renders as nothing
 new unreadable 5 6:html=body-comment-only 7:html=body-comment-only,author=outsider

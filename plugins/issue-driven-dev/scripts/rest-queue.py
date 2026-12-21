@@ -54,13 +54,15 @@ report  prints what the run did and deletes its state, once the output was writt
 Every open issue falls into exactly one class, by TABLE (first match wins). Only candidates are run:
 those with a Diagnosis first, then the others, each by ascending issue number.
 
-The judgements are not made here: open clarity rows come from lib/intent.py, the gate group and the
-Diagnosis type from lib/actionability.sh, write access and the trusted Diagnosis from lib/ghread.py, existing
-work from check-existing-work.sh.
+The judgements are not made here: open clarity rows and the accounts that released an issue last (took parking-lot,
+epic or north-star off, or reopened it; #571) come from lib/intent.py, the gate group and the Diagnosis type from
+lib/actionability.sh, write access and the trusted Diagnosis from lib/ghread.py, existing work from
+check-existing-work.sh.
 
 The open issues are read completely or not at all: one failed page, one missing field or one helper
 that reports misuse ends the command without a list. One issue whose body GitHub does not render is not
-such a failure: it gets the class unreadable and the others are classified as usual.
+such a failure: it gets the class unreadable and the others are classified as usual. Neither is one issue whose
+label removals and reopenings were not all returned, or hold an event without an account: it gets the class outsider.
 
 Run state: <C>/.claude/.idd/state/idd-all-rest.json. start refuses to begin when git would not ignore it. A state
 that names a path of another working tree (it was copied or moved) is not used.
@@ -159,11 +161,12 @@ FLAGS = ("--pr", "--no-pr", "--review", "--in-chain", "--keep-branch")   # the f
 VALUED = ("--cwd", "--stop")   # the flags with a value: `--flag value` or `--flag=value`; the value is never a positional argument
 TRACKER_LABELS = {"north-star", "epic"}
 PARKING_LABEL = "parking-lot"
+HELD_LABELS = TRACKER_LABELS | {PARKING_LABEL}   # the labels that keep an issue out of a run: who took one off last counts (#571)
 GROUPS = ("actionable", "parked", "blocked", "undiagnosed")
 
 # The decision table: ordered, the first rule whose test holds decides the class.
 TABLE = (
-    ("outsider", lambda f: not (f["author_writes"] and f["editor_writes"] and f["commenters_write"])),
+    ("outsider", lambda f: not (f["author_writes"] and f["editor_writes"] and f["commenters_write"] and f["releasers_write"])),
     ("tracker", lambda f: f["tracker"]),
     ("unreadable", lambda f: not f["readable"]),
     ("needs-person", lambda f: f["open_clarity"]),
@@ -183,7 +186,8 @@ LABELS = {
     "parked": "parked",
     "meeting": "meeting",
     "tracker": "tracker",
-    "outsider": "holds text from an account without write access (author, last editor or a commenter)",
+    "outsider": ("holds text from an account without write access (author, last editor or a commenter), or such an account "
+                 "was the last to release it (parking-lot, epic or north-star taken off, or the issue reopened)"),
 }
 NOT_RUN = ("blocked", "verified", "unreadable", "parked", "meeting", "tracker", "outsider")   # the order they are listed in
 # What the report adds to a class whose issues go on only when a person names them.
@@ -201,8 +205,8 @@ GIT_CONFIG_FILE_VARS = ("GIT_CONFIG",)
 # ── the two tables ─────────────────────────────────────────────────────────
 
 def classify(facts):
-    """The class of an issue, from: author_writes, editor_writes, commenters_write, tracker, readable, open_clarity,
-    group, meeting, verified."""
+    """The class of an issue, from: author_writes, editor_writes, commenters_write, releasers_write, tracker, readable,
+    open_clarity, group, meeting, verified."""
     for name, test in TABLE:
         if test(facts):
             return name
@@ -250,7 +254,8 @@ QUERY = ("query($o:String!,$r:String!,$c:String){repository(owner:$o,name:$r){"
          "issues(states:OPEN,first:%d,after:$c,orderBy:{field:CREATED_AT,direction:ASC}){"
          "pageInfo{hasNextPage endCursor} nodes{number author{login} editor{login} lastEditedAt "
          "labels(first:100){totalCount nodes{name}} body bodyHTML "
-         "comments(last:100){totalCount nodes{authorAssociation body author{login __typename}}}}}}}" % PAGE)
+         "comments(last:100){totalCount nodes{authorAssociation body author{login __typename}}} %s}}}}"
+         % (PAGE, intent.timeline_selection(intent.RELEASE_EVENTS)))
 
 
 def lacks(what):
@@ -270,7 +275,10 @@ def checked(node):
               and all(isinstance(c["authorAssociation"], str) and isinstance(c["body"], str)
                       and (c["author"] is None or (isinstance(c["author"]["login"], str)
                                                    and isinstance(c["author"]["__typename"], str)))
-                      for c in node["comments"]["nodes"]))
+                      for c in node["comments"]["nodes"])
+              # the events themselves are read by intent.last_releases: one that cannot be read holds back its issue only
+              and isinstance(node["timelineItems"]["filteredCount"], int) and not isinstance(node["timelineItems"]["filteredCount"], bool)
+              and isinstance(node["timelineItems"]["nodes"], list) and all(isinstance(e, dict) for e in node["timelineItems"]["nodes"]))
     except (KeyError, TypeError):
         ok = False
     if not ok:
@@ -428,11 +436,15 @@ def read_classes(repo):
         # GitHub returns no editor both for a body nobody edited and for one edited by an account it cannot
         # return; only the time of the last edit tells them apart. Edited by an unknown account = not trusted.
         edited = node["lastEditedAt"] is not None or node["editor"] is not None
+        # Who took parking-lot, epic or north-star off last, and who reopened the issue last (#571): a triage account
+        # can do both without write access. None: the events of this issue could not be read completely.
+        released = intent.last_releases(node, HELD_LABELS)
         facts = {
             "author_writes": writes(repo, author),
             "editor_writes": not edited or writes(repo, (node["editor"] or {}).get("login")),
             # bots are exempt, as in the close stage: a repository admin installed them
             "commenters_write": all(c.get("type") == "Bot" or writes(repo, c.get("login")) for c in comments[number]),
+            "releasers_write": released is not None and all(bot or writes(repo, login) for login, bot in released),
             "tracker": any(l["name"].lower() in TRACKER_LABELS for l in node["labels"]["nodes"]),
             "group": group,
             "meeting": dtype == "meeting",

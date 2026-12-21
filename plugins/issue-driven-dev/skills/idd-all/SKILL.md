@@ -137,7 +137,7 @@ idd-all 不取代 atomic skills,而是包它們。每個 phase 仍透過 `Skill(
 
 | 類別 | 條件 |
 |---|---|
-| `outsider` | 開 issue 的帳號、正文最後編輯者，或任何一則 comment 的作者沒有寫入權，或這些帳號有一個讀不到（正文被編輯過而 GitHub 沒有回編輯者也算；留言的 bot 不算） |
+| `outsider` | 開 issue 的帳號、正文最後編輯者，或任何一則 comment 的作者沒有寫入權，或這些帳號有一個讀不到（正文被編輯過而 GitHub 沒有回編輯者也算；留言的 bot 不算）。最近一次拿掉 `parking-lot`、`epic`、`north-star`，或最近一次重開這張 issue 的帳號沒有寫入權、讀不到，或這些事件沒讀全，也算（只有這四種事件，bot 不算；#571）：有寫入權的人把 label 加回再拿掉、或關掉再重開，它才會跑 |
 | `tracker` | 有 `north-star` 或 `epic` label |
 | `unreadable` | 正文有字，但 GitHub 沒有給出讀得到的渲染結果（例如正文只有一段 HTML 註解）。這一張不跑，其他張照常 |
 | `needs-person` | 正文有還沒回答的釐清問題 |

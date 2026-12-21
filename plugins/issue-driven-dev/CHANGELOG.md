@@ -512,6 +512,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `$VERIFY_DIR/probe` as the only place for test data and probes. `remove` deletes that folder before the round (only a
   folder `new` made for the round; a link to any other folder is named, kept, and `remove` exits 2), and `new` deletes
   it with a round left for 14 days. Change `idd-590-probe-folder`.
+- **Rest mode no longer runs an issue that an account without write access released (#571).** The class `outsider`
+  looked only at who wrote text. An account with the triage role can take `parking-lot`, `epic` or `north-star` off an
+  issue, or reopen it, and so make it one a rest run takes. The newest removal of each of the three labels and the
+  newest reopening must now come from an account with write access or a bot; an issue whose events cannot be read
+  completely is `outsider` too, and the other issues are classified as usual. The events come with the one query of
+  the open issues. `lib/intent.py` holds the reading of a timeline event for the close stage and for rest mode.
+  Change `idd-571-who-released-the-issue`.
+
 - **What the review of this batch found in the close stage (#641, #517, #589, #576, #464, #652, #618).** A merge by
   decision needs a Decision comment that names the verify report, its full commit and the merge in one fixed line
   (`close-stage.py approval-line` prints it, `idd-comment --approve-merge` adds it) and quotes the person; it is read
