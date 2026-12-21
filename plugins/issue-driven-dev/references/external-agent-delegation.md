@@ -26,7 +26,7 @@ If Claude both diagnosed AND implemented in the same session, this contract is *
 | **diagnose** | Always Claude (IDD) | None — diagnosis is high-leverage human-judgment work; never delegate |
 | **implement** | External agent | Commit format drift (`Closes #N` trailer bypasses gate); no RED test (TDD discipline lost); attachment-blind (didn't read source-of-truth PDF/docx); scope creep (incidental refactor) |
 | **verify** | Always Claude (IDD) | Diff source unreachable (work isn't in local tree); cross-post target ambiguous (PR? issue? both?); fix responsibility unclear (bounce back vs takeover) |
-| **close** | Always Claude (IDD) | Closing summary empty (`git log --grep "#N"` finds nothing if external agent didn't tag); checklist gate fails (TDD bullet unticked because no RED test exists); authorship mis-attributed |
+| **close** | Always Claude (IDD) | Closing summary empty (the commit lookup of `#N` finds nothing if external agent didn't tag); checklist gate fails (TDD bullet unticked because no RED test exists); authorship mis-attributed |
 
 `verify` and `close` need protocol changes. `diagnose` and `implement` get a **soft contract** (a comment template Claude posts) but no enforcement — external agent compliance is opt-in by design (see "Hands-off principle" below).
 

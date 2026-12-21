@@ -115,7 +115,7 @@ PR title: `cluster: {slug}` (e.g., `cluster: sanitizer-hardening`) so reviewers 
 |-------|------------------|
 | `idd-implement` | Single feature branch shared by all cluster issues. Strategy-level TaskList aggregates from each issue's diagnosis Strategy. Each commit tags `Refs #N` (or multiple). Auto-update bumps phase=`implemented` on every cluster issue's body. |
 | `idd-verify` | 6-AI Agent Team + Codex see ALL cluster issues' diagnoses + the full PR diff. Verify report is **partitioned per-issue** (one section per #N) so each issue's findings are traceable. Aggregate PASS/FAIL applies to PR as a whole; per-issue findings auto-create follow-up issues as usual. |
-| `idd-close` | Refuses if any cluster issue's checklist gate fails. Refuses if PR is unmerged. After merge: writes per-issue closing summary (each summary fetches that issue's commits via `git log --grep "#N"` filtered to PR commits), then closes each issue via `gh issue close`. Phase=`closed` auto-updated per issue. |
+| `idd-close` | Refuses if any cluster issue's checklist gate fails. Refuses if PR is unmerged. After merge: writes per-issue closing summary (each summary fetches that issue's commits via `git log -E --grep` with the pattern of `scripts/issue-ref.py`, filtered to PR commits), then closes each issue via `gh issue close`. Phase=`closed` auto-updated per issue. |
 
 ### Failure handling in cluster mode
 

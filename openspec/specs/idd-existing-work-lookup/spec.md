@@ -10,7 +10,7 @@ Define how the IDD skills find out whether a pull request or a branch already ad
 
 A script `scripts/check-existing-work.sh <owner/repo> <issue-number>...` SHALL return, for every issue number given, a verdict and the list of evidence it found, as JSON on stdout. It SHALL fetch the open PRs, the merged PRs and the remote branches once for the whole call and match every issue on the client side. It SHALL be the only implementation of the question "does work already exist for issue N" (the evidence kinds and the verdict): no calling skill SHALL carry its own matcher for "which PR addresses issue N". The exit status SHALL be 0 whenever a result was produced, including a result whose verdict is `unknown`, 1 when no result could be produced at all, and 2 for a usage error.
 
-The rule for whether a text references `#N` has two layers, mentioned and declared, and SHALL have one definition: the module `scripts/lib/issuerefs.py`. The helper SHALL import it and SHALL NOT define the pattern itself. Besides the helper, exactly one program imports the module directly, and this list SHALL NOT be extended by analogy: `scripts/pr-ref-index.py`, which sorts the open PRs of a whole `idd-list` listing into declared and mentioned (requirement "The idd-list index SHALL use the same matching rule"). It asks no question about existing work; for that, `idd-list` calls the helper like every other skill. When the module cannot be loaded the helper SHALL exit 1 with nothing on stdout and name the module on stderr, so that its callers read the result as `unknown`.
+The rule for whether a text references `#N` has two layers, mentioned and declared, and SHALL have one definition: the module `scripts/lib/issuerefs.py`. The helper SHALL import it and SHALL NOT define the pattern itself. Besides the helper, exactly two programs import the module directly, and this list SHALL NOT be extended by analogy: `scripts/pr-ref-index.py`, which sorts the open PRs of a whole `idd-list` listing into declared and mentioned (requirement "The idd-list index SHALL use the same matching rule"), and `scripts/issue-ref.py`, which prints the same rule as a pattern for `git log -E --grep` (requirement "A commit lookup for an issue SHALL use the bounded pattern"). Neither asks a question about existing work; for that, `idd-list` calls the helper like every other skill. When the module cannot be loaded the helper SHALL exit 1 with nothing on stdout and name the module on stderr, so that its callers read the result as `unknown`.
 
 #### Scenario: Several issues in one call
 
@@ -35,13 +35,30 @@ The rule for whether a text references `#N` has two layers, mentioned and declar
 
 
 <!-- @trace
-source: idd-368-index-imports-the-rule
+source: idd-348-bounded-commit-lookup
 updated: 2026-12-21
 code:
-  - plugins/issue-driven-dev/skills/idd-list/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/issuerefs.py
+  - plugins/issue-driven-dev/references/usecase-routing.md
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/scripts/close-final-state.py
+  - plugins/issue-driven-dev/skills/idd-reorganize/SKILL.md
+  - plugins/issue-driven-dev/references/batch-and-cluster.md
+  - plugins/issue-driven-dev/references/distribution-detection.md
+  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+  - plugins/issue-driven-dev/references/external-agent-delegation.md
+  - plugins/issue-driven-dev/scripts/issue-ref.py
+  - plugins/issue-driven-dev/skills/idd-report/SKILL.md
+  - plugins/issue-driven-dev/references/pr-issue-matching.md
+  - plugins/issue-driven-dev/scripts/marketplace-members.py
+  - plugins/issue-driven-dev/CHANGELOG.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/idd-list-groups/test.sh
-  - plugins/issue-driven-dev/scripts/tests/issue-refs/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-semantic-final-state/test.sh
+  - plugins/issue-driven-dev/scripts/tests/commit-issue-ref/test.sh
 -->
 
 ---
@@ -477,4 +494,56 @@ code:
 tests:
   - plugins/issue-driven-dev/scripts/tests/check-existing-work/test.sh
   - plugins/issue-driven-dev/scripts/tests/idd-list-merged-work/test.sh
+-->
+
+---
+### Requirement: A commit lookup for an issue SHALL use the bounded pattern
+
+A step that looks for the commits that reference issue N SHALL run `git log -E --grep` with the pattern that `scripts/issue-ref.py N` prints, which is `scripts/lib/issuerefs.py`'s rule for `#N` as a POSIX extended expression: nothing of A-Z, a-z, 0-9, `_`, `/` or `-` right before `#`, and no digit right after N, on any line of the message. `scripts/issue-ref.py` SHALL refuse anything that is not an issue number (1 to 9 digits, no leading zero) with exit 2 and nothing on stdout, and a step SHALL NOT run the lookup when the pattern could not be built, since an empty `--grep` matches every commit. The steps are this closed list: `idd-update` Step 3, `idd-close` Step 1 and Step 1.6 (with `scripts/close-final-state.py`, which reads its pattern as an extended expression), `idd-issue` Step 4.8, `idd-verify` Step 0.5, the report of `idd-all-chain`, `idd-report` and `idd-reorganize`. One lookup is exempt, and no other SHALL be exempted by analogy: `scripts/marketplace-members.py` keeps the substring match, because more commits can only add touched plugins. The check of `idd-verify` that a PR refs the issue SHALL compare whole lines of the PR's `#N` list.
+
+#### Scenario: A smaller issue number
+
+- **WHEN** a repository has commits that reference `#10`, `#107` and `owner/repo#10`, and a step looks up the commits of issue 10
+- **THEN** it finds the commit that references `#10` and neither of the others
+
+##### Example: which commits reference issue 10
+
+| Commit message | Found for issue 10 |
+| --- | --- |
+| `fix: the parser (#10)` | yes |
+| `Refs #10 in a subject` | yes |
+| `#10 at the start` | yes |
+| `ends with #10.` | yes |
+| a message whose third line is `Refs #10` | yes |
+| `bestASR #107 unrelated` | no |
+| `x#100 glued` | no |
+| `cross-repo PsychQuant/other#10 mention` | no |
+| `another repo#10 mention` | no |
+| `a different issue #1000` | no |
+
+<!-- @trace
+source: idd-348-bounded-commit-lookup
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/issuerefs.py
+  - plugins/issue-driven-dev/references/usecase-routing.md
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/scripts/close-final-state.py
+  - plugins/issue-driven-dev/skills/idd-reorganize/SKILL.md
+  - plugins/issue-driven-dev/references/batch-and-cluster.md
+  - plugins/issue-driven-dev/references/distribution-detection.md
+  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+  - plugins/issue-driven-dev/references/external-agent-delegation.md
+  - plugins/issue-driven-dev/scripts/issue-ref.py
+  - plugins/issue-driven-dev/skills/idd-report/SKILL.md
+  - plugins/issue-driven-dev/references/pr-issue-matching.md
+  - plugins/issue-driven-dev/scripts/marketplace-members.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-semantic-final-state/test.sh
+  - plugins/issue-driven-dev/scripts/tests/commit-issue-ref/test.sh
 -->

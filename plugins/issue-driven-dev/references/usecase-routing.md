@@ -102,7 +102,7 @@
 
 ```
 1. 數本地 unpushed commits ref'ing #98:
-   N=$(git log --grep "#98" origin/<default>..HEAD --oneline | wc -l)
+   N=$(git log -E --grep="$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" 98)" origin/<default>..HEAD --oneline | wc -l)
    N>0 → 用 HEAD~N..HEAD（fall through，下一步不跑）
 
 2. N=0 → 查 open PRs ref'ing #98:

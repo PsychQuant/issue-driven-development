@@ -71,6 +71,17 @@ MATCHED=$(printf '%s' "$MATCHED" | jq --arg t "$ISSUE_CREATED" 'map(select(.crea
 - **列表達上限的例外只有一個，不得類推到 open 的清單或其他查詢（#471）**：已合併的清單讀滿 100 筆時，逐張 issue 看讀到的最舊一筆 PR 的**建立時間**。它早於 issue 的建立時間，這次截斷就不影響那張 issue：verdict 照證據判定，`notes` 加一行說明，`truncated` 仍是 `true`。理由：清單依建立時間由新到舊排，沒讀到的 PR 都建立得更早；而在 issue 之前建立的 PR 本來就不回報（上面的時序檢查）。界線是建立時間，不是合併時間：建得早、issue 之後才合併的 PR 會排在清單後段，用合併時間當界線會漏看它。其他情況（最舊一筆與 issue 同時或更晚建立、清單不是由新到舊排、PR 沒有建立時間）照舊是 `unknown`。
 - 已知的邊界：「已 merge 的殘留 branch」只認得讀到的 100 筆 PR 的 head commit。更早建立的 PR 留下的 branch 若帶 `Refs #N` 的 commit，會以 E6 顯示（只顯示，不影響 verdict）。
 
+## commit 訊息：同一條邊界（#348）
+
+找「引用 issue N 的 commit」也用上面的精篩：`#N` 前面不得緊鄰 `[A-Za-z0-9_/-]`，後面不得緊鄰數字。`git log --grep` 只是子字串比對，`#10` 會找到 `#107`、`x#100`、`owner/repo#10`。git 沒有 look-behind，所以 pattern 由 `scripts/issue-ref.py` 從 `scripts/lib/issuerefs.py`（`git_ere`）產出，呼叫端照下面寫，不自己拼：
+
+```bash
+REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" "$NUMBER") || exit 1   # 不是 issue 號：停下，空的 --grep 會命中每一個 commit
+git log --oneline -E --grep="$REF_RE"
+```
+
+`--then " scope"` 讓一段文字接在號碼後面（`#N scope`）。呼叫點：`idd-update` Step 3、`idd-close` Step 1 與 Step 1.6（含 `scripts/close-final-state.py`，它以 `-E` 讀 pattern）、`idd-issue` Step 4.8、`idd-verify` Step 0.5、`idd-all-chain` 的報告、`idd-report`、`idd-reorganize`。例外只有一個，不得類推：`scripts/marketplace-members.py` 縮小發布候選時保留子字串比對，因為多找到的 commit 只會多算「碰過的 plugin」，縮小仍在安全的一側。`idd-verify` Step 0.7 比對的是已經抽出的 `#N` 清單，用整行比對（`grep -qx`）。`scripts/tests/commit-issue-ref` 檢查以上各點。
+
 ## 為什麼不用 GraphQL 的 `CrossReferencedEvent`
 
 那是最接近權威的來源，但語意不完全一致（它包含任何 cross-reference，不限於「這個 PR 要修這個 issue」），且需要 GraphQL 分頁。**本契約是務實解，不是權威解** —— 這一點要留在實作註解裡，免得後人以為問題已從根解決。

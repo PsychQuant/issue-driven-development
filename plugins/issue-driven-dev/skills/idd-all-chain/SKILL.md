@@ -654,7 +654,8 @@ LOWEST_ROOT_TITLE=$(gh issue view "$LOWEST_ROOT" -R "$GITHUB_REPO" --json title 
 
 for issue in "${CHAINED_ORDER[@]}"; do
   ITITLE=$(gh issue view "$issue" -R "$GITHUB_REPO" --json title -q .title)
-  HEAD_COMMIT=$(git -C "$CWD" log --oneline --grep "#$issue" -1 --format='%h' | head -1)
+  HEAD_COMMIT=""   # 有邊界的比對（#348）：#10 不取 #107 的 commit；建不出 pattern 就留空，不用會命中一切的空 --grep
+  REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" "$issue") && HEAD_COMMIT=$(git -C "$CWD" log -E --grep="$REF_RE" -1 --format='%h')
   IROOT="${ROOT_ID_MAP[$issue]}"
 
   # Determine spawn source: if issue is a root, label "root"; else read from manifest

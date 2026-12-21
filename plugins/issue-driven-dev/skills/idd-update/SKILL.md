@@ -198,7 +198,9 @@ authoritative_source = first_exists([
 4. **Related Commits**：引用此 issue 的 commits
 
 ```bash
-git log --oneline --grep="#$NUMBER" | head -10
+# 有邊界的比對（#348）：`#10` 不會找到 `#107` 或 `owner/repo#10`
+REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" "$NUMBER") || { echo "✗ Step 3: '$NUMBER' is not an issue number" >&2; exit 1; }
+git log --oneline -E --grep="$REF_RE" | head -10
 ```
 
 ### Step 4: 組裝 Current Status 區塊

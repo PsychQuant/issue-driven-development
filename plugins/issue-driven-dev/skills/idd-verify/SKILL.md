@@ -818,7 +818,7 @@ TaskCreate(name="triage_followup_issues", description="Step 5b (#753): 對每一
 4. --since <ref>     → 本地 mode（<ref>..HEAD）
 5. 都沒帶            → profile 輸入源預設是 file（prose / academic / 自訂 input:"file"）
                        → abort 要求 --file / --dir（不 fallback git）；否則 auto-detect:
-   a. N=$(git log --grep "#$NUMBER" origin/$DEFAULT_BRANCH..HEAD --oneline | wc -l)
+   a. REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" "$NUMBER") || 停下（不是 issue 號）; N=$(git log -E --grep="$REF_RE" origin/$DEFAULT_BRANCH..HEAD --oneline | wc -l)   # 有邊界的比對（#348）
       N>0  → 本地 mode HEAD~N..HEAD
       N=0  → b
    b. PRS=$(gh pr list --search "#$NUMBER in:body" --state open --json number,body,createdAt,headRefName,author)
@@ -894,7 +894,7 @@ fi
 
 # user 給的 issue 必須在 discovered set 裡
 for ISSUE in $(printf '%s' "$USER_ISSUES"); do
-  echo "$DISCOVERED" | grep -q "#$ISSUE" || {
+  echo "$DISCOVERED" | grep -qx "#$ISSUE" || {   # 整行比對（#348）：#10 不算 #107
     echo "ABORT: PR #$PR does not ref #$ISSUE — correspondence broken."
     exit 1
   }

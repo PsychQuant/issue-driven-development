@@ -135,7 +135,8 @@ gh issue list --repo $GITHUB_REPO --state all --milestone "$MILESTONE_NAME" \
 
 ```bash
 # 找對應 commits
-git log --all --oneline --grep="#$NUMBER" | head -5
+REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" "$NUMBER") || { echo "✗ idd-report: '$NUMBER' is not an issue number" >&2; exit 1; }   # 有邊界的比對（#348）
+git log --all --oneline -E --grep="$REF_RE" | head -5
 
 # 找對應 PR
 # #683: under a name the repository no longer has (renamed, transferred) a search answers zero results, no error

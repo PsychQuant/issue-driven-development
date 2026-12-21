@@ -34,7 +34,8 @@ the answer is the one without --issue (the list is closed):
     2. the marketplace.json that lists the candidates is DIR's own (DIR/.claude-plugin/marketplace.json), and every
        candidate is a path entry;
     3. DIR is the top of a git working tree;
-    4. `git log --grep="#N"` (the lookup of idd-close Step 1.6) runs and finds at least one commit;
+    4. `git log --grep="#N"` runs and finds at least one commit (wider than the bounded lookup of idd-close Step 1.6
+       on purpose, #348: more commits can only add touched plugins);
     5. those commits changed at least one file;
     6. when no candidate was touched: every entry of that marketplace.json is accounted for — none was left
        not judged, and every path entry is a directory in the repository. Otherwise the commits may be about

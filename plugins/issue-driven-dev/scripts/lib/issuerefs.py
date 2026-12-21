@@ -10,8 +10,9 @@ Two layers, and no third:
 
 A declaration is "this PR addresses the issue"; a mention is context and decides nothing (#366).
 
-Users: scripts/check-existing-work.sh (one number at a time: `precise`, `declares`) and scripts/pr-ref-index.py
-(every number of a body: `numbers`). Both forms read the same patterns below; scripts/tests/issue-refs holds them
+Users: scripts/check-existing-work.sh (one number at a time: `precise`, `declares`), scripts/pr-ref-index.py
+(every number of a body: `numbers`) and scripts/issue-ref.py (the same guards as a pattern for `git log -E --grep`,
+`git_ere`, #348). They read the same rule below; scripts/tests/issue-refs and scripts/tests/commit-issue-ref hold them
 to one answer. A caller SHALL NOT carry a pattern of its own.
 """
 import re
@@ -27,6 +28,23 @@ MAX_DIGITS = 9                                     # longer digit runs are skipp
 def precise(n):
     """The pattern for one issue number."""
     return re.compile(GUARD + r'#%d(?!\d)' % n)
+
+
+ERE_GUARD = r'(^|[^A-Za-z0-9_/-])'                 # GUARD, as POSIX ERE (git has no look-behind)
+ERE_SPECIAL = set('\\.[]()*+?{}|^$')
+
+
+def git_ere(n, then=None):
+    """`precise(n)` as a POSIX extended regular expression, for `git log -E --grep` (#348).
+
+    Without `then`, the number ends where a non-digit or the end of the line follows. With `then`, that literal text
+    follows the number instead (escaped); it must start with something other than a digit, or it would extend the
+    number. `^` and `$` are line anchors in a commit message, so a reference on any line of the message counts."""
+    if then is None:
+        return ERE_GUARD + '#%d([^0-9]|$)' % n
+    if not then or then[0].isdigit():
+        raise ValueError("the text after the number must start with something other than a digit")
+    return ERE_GUARD + '#%d' % n + ''.join('\\' + c if c in ERE_SPECIAL else c for c in then)
 
 
 def declares(body, n, rx=DECL):

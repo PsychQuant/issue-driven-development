@@ -515,6 +515,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A commit lookup for issue `#10` no longer finds `#107` (#348).** Skills looked up an issue's commits with
+  `git log --grep="#$NUMBER"`, a substring match, so `#10` also found `#107`, `x#100` and `owner/repo#10`: a Current
+  Status listed another issue's commit, `idd-verify`'s auto-detect counted other commits into the diff range, and the
+  semantic gate of `idd-close` passed on another issue's commit. Every lookup now runs `git log -E --grep` with the
+  pattern of the new `scripts/issue-ref.py` — the rule of `references/pr-issue-matching.md`, from
+  `scripts/lib/issuerefs.py` — and stops when the issue number is not one (an empty pattern matches every commit):
+  `idd-update`, `idd-close` (and `scripts/close-final-state.py`, now `-E`), `idd-issue` Step 4.8, `idd-verify`,
+  `idd-all-chain`, `idd-report`, `idd-reorganize`. `idd-verify` compares a PR's refs with whole lines.
+  `scripts/marketplace-members.py` keeps the substring match on purpose. Change `idd-348-bounded-commit-lookup`.
 - **A multi-finding run log that quotes a third party is not committed (#421).** The run log keeps every finding's
   quote verbatim and was committed by default, so a chat or a transcript put other people's words on the remote. The
   Stage 3 preview now marks each row whose quote is not the user's own with `[third party]` (the model judges, the

@@ -52,8 +52,9 @@ order="$(printf '%s\n' "$S16" | grep '^# >>> ' | sed 's/^# >>> //' | tr '\n' ' '
 assert_eq "Step 1.6 holds the three blocks in order" "issue-commits test-file-pattern added-then-deleted " "$order"
 assert_true "the added-then-deleted block calls the helper through the braced plugin root" \
   'printf "%s\n" "$B3" | grep -qF "\"\${CLAUDE_PLUGIN_ROOT}/scripts/close-final-state.py\""'
+# both read the bounded pattern the issue-commits block takes from scripts/issue-ref.py (#348)
 assert_true "the block passes the same grep expression as the issue-commits block" \
-  'printf "%s\n" "$B3" | grep -qF -- "--grep \"#\${N}\"" && printf "%s\n" "$B1" | grep -qF -- "--grep=\"#\${N}\""'
+  'printf "%s\n" "$B3" | grep -qF -- "--grep \"\$REF_RE\"" && printf "%s\n" "$B1" | grep -qF -- "--grep=\"\$REF_RE\"" && printf "%s\n" "$B1" | grep -qF "scripts/issue-ref.py"'
 
 # ── fixtures ──────────────────────────────────────────────────────────────────
 new_repo() { # dir
@@ -223,10 +224,17 @@ tests/b/test.sh" "$(cat "$W/out/tests")"
   run "$sh" "$W/nogit"
   assert_true "$sh: outside a repository → rc is set and not 0" '[ -n "$(cat "$W/out/rc")" ] && [ "$(cat "$W/out/rc")" != 0 ]'
   assert_eq "$sh: ...and nothing is listed" "" "$(cat "$W/out/atd")"
-  ROOT_FOR_RUN="$W/no-such-plugin" run "$sh" "$A"
+  # a plugin root that has the commit pattern (scripts/issue-ref.py, #348) but not close-final-state.py
+  mkdir -p "$W/partial-plugin/scripts/lib"
+  cp "$PLUGIN/scripts/issue-ref.py" "$W/partial-plugin/scripts/"; cp "$PLUGIN/scripts/lib/issuerefs.py" "$W/partial-plugin/scripts/lib/"
+  ROOT_FOR_RUN="$W/partial-plugin" run "$sh" "$A"
   assert_true "$sh: helper missing → rc is set and not 0" '[ -n "$(cat "$W/out/rc")" ] && [ "$(cat "$W/out/rc")" != 0 ]'
   assert_eq "$sh: ...the test files all count as kept" "tests/a/test.sh
 tests/b/test.sh" "$(cat "$W/out/kept")"
+
+  ROOT_FOR_RUN="$W/no-such-plugin" run "$sh" "$A"
+  assert_true "$sh: no commit pattern (issue-ref.py missing) → rc is set and not 0" '[ -n "$(cat "$W/out/rc")" ] && [ "$(cat "$W/out/rc")" != 0 ]'
+  assert_eq "$sh: ...and no commit is read with an empty pattern" "" "$(cat "$W/out/changed")"
 
   # An issue number that is not a plain number selects other commits (`--grep="#"` matches every
   # commit that names any issue): the check does not run, and says so.

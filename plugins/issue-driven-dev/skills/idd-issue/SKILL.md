@@ -1557,7 +1557,8 @@ echo "sweep: $SWEEP_ACCESS"
 ```bash
 # 1. Scan commits since umbrella created — match parent ref
 UMBRELLA_DATE=$(gh issue view "$UMBRELLA" --json createdAt --jq .createdAt)
-git log --oneline --grep "#$UMBRELLA" --since="$UMBRELLA_DATE"
+REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" "$UMBRELLA") || { echo "✗ Step 4.8: '$UMBRELLA' is not an issue number" >&2; exit 1; }   # 有邊界的比對（#348）
+git log --oneline -E --grep="$REF_RE" --since="$UMBRELLA_DATE"
 
 # 2. Scan commits 用 sub-scope keyword
 git log --oneline --grep "<sub-scope keyword from umbrella body>" --since="$UMBRELLA_DATE"
@@ -1566,7 +1567,8 @@ git log --oneline --grep "<sub-scope keyword from umbrella body>" --since="$UMBR
 ls openspec/changes/archive/ 2>/dev/null | grep -i "<keyword>"
 
 # 4. Read commit message trailers (e.g. "(#$UMBRELLA scope N)")
-git log --oneline --grep "#$UMBRELLA scope" --since="$UMBRELLA_DATE"
+SCOPE_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" --then " scope" "$UMBRELLA") || exit 1
+git log --oneline -E --grep="$SCOPE_RE" --since="$UMBRELLA_DATE"
 ```
 
 任一 step 命中 → **AskUserQuestion**:
