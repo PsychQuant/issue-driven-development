@@ -77,7 +77,7 @@ MATCHED=$(printf '%s' "$MATCHED" | jq --arg t "$ISSUE_CREATED" 'map(select(.crea
 
 ## 呼叫點
 
-兩類：**用 helper**（上一節，沒有自己的 pattern）與**自帶 jq 精篩**（上面「契約」那段）。
+三類：**用 helper**（上一節，沒有自己的 pattern）、**用共用模組**（Python 的呼叫端 import `scripts/lib/issuerefs.py`，宣告與提及兩層的規則只寫在那裡；helper 自己也是 import 它）與**自帶 jq 精篩**（上面「契約」那段）。`scripts/tests/issue-refs` 用同一組 PR body 檢查 helper 的 E1／E2 與索引的宣告／提及分法相同。
 
 | 位置 | 用途 | 方式 | 誤配後果 |
 |---|---|---|---|
@@ -89,7 +89,7 @@ MATCHED=$(printf '%s' "$MATCHED" | jq --arg t "$ISSUE_CREATED" 'map(select(.crea
 | `skills/idd-close/SKILL.md` Step 1.55 | branch resolution | 自帶 jq；多筆命中時每一筆都檢查，不取第一筆（#533），由 `scripts/tests/close-merge-lookup` 照原文執行（#375） | 只檢查到別的 PR 的 headRefOid → 替錯的 branch 回報乾淨 |
 | `skills/idd-verify/SKILL.md` Step 0.5 | auto-detect input source | 自帶 jq | 對錯的 PR 跑 verify |
 | `skills/idd-report/SKILL.md` | 統計 | 自帶 jq | 數字偏誤 |
-| `skills/idd-list/SKILL.md` Step 3.5 | issue→PR 索引與 cluster | **私有 regex `#(\d{1,7})\b`，不符合本契約**（#368） | 跨 repo 形式與只提及都被算成「有 PR」 |
+| `skills/idd-list/SKILL.md` Step 3.5（`scripts/pr-ref-index.py`） | issue→PR 索引與 cluster | 共用模組 `scripts/lib/issuerefs.py`，與 helper 同一份（#368）；只有宣告算「有 PR」，只提及的不顯示、只在 footer 計數 | 把別的 PR 當成這張 issue 的 PR，下一步指到錯的 PR |
 | `references/pr-flow.md` | 文件範例 | 文字 | 會被照抄 |
 | `references/usecase-routing.md` | 文件範例 | 文字 | 會被照抄 |
 | `references/external-agent-delegation.md` | 文件範例 | 文字 | 會被照抄 |

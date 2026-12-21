@@ -47,11 +47,11 @@ allowed-tools:
 
 ```
 TaskCreate(name="parse_args", description="Parse --state / --label / --limit / --repo flags 並 fallback 到 .claude/issue-driven-dev.local.json")
-TaskCreate(name="fetch_issues", description="gh issue list 取 number/title/state/labels/updatedAt/body/comments")
+TaskCreate(name="fetch_issues", description="gh issue list 取 number/title/state/labels/createdAt/updatedAt/body/comments")
 TaskCreate(name="fetch_open_prs", description="Step 2.5 (v2.51+): gh pr list --state open --json number,body,title,isDraft,mergeable,headRefName,createdAt --limit 100 一次抓所有 open PR")
 TaskCreate(name="fetch_discussions", description="Step 2.7 (v2.95+, #221): 僅當 --discussions flag — probe hasDiscussionsEnabled（false → 一行 skip note）→ GraphQL 抓 open discussions（first 50）→ filter（Q&A/Ideas ∧ answerChosenAt null）→ dedup（issue body 含該 URL 者剔除）→ Discussions (actionable) 區塊。query 失敗降級 skip note，絕不 abort。無 flag 時 no-op")
 TaskCreate(name="extract_phase", description="從每個 issue body 的 Current Status → **Phase**: 抽出 phase；fallback 掃 comments 標題推斷")
-TaskCreate(name="build_issue_pr_index", description="Step 3.5 (v2.51+): 跑 scripts/pr-ref-index.py:scan PR body 找 `#N` (cap digits ≤7,過濾 #0),每個 ref 先分類 (#326:PR 編號丟掉、非 listing state 的 issue 不算成員、查不到的列為 unclassified),反向建 issue→PR map + cluster detection (成員 ≥ 2 → cluster,leader = pr_info['leader'];若同 issue 被多 PR ref,sort by PR number asc 確保 deterministic order;cluster_members 寫入 pr_info 僅當 len ≥ 2)")
+TaskCreate(name="build_issue_pr_index", description="Step 3.5 (v2.51+): 跑 scripts/pr-ref-index.py:只有**宣告**(行首 Refs/Closes/Fixes/Resolves,規則在 scripts/lib/issuerefs.py,#368)算這個 PR 涵蓋該 issue,只提及的不算;每個 ref 先分類 (#326:PR 編號丟掉、非 listing state 的 issue 不算成員、查不到的列為 unclassified),反向建 issue→PR map + cluster detection (成員 ≥ 2 → cluster,leader = pr_info['leader'];若同 issue 被多 PR ref,sort by PR number asc 確保 deterministic order;cluster_members 寫入 pr_info 僅當 len ≥ 2)")
 TaskCreate(name="extract_blocked_state", description="Step 3.7 (v2.92+, #84; #298→#316 三訊號 gate): 每個 issue 呼叫共用 helper —— idd_parse_complexity（最新 Diagnosis，**分頁抓**）+ parking-lot label + idd_blocking_section（body ### Blocking）→ idd_actionability_verdict；verdict / reasons / 原值掛 entry。Blocked 組只由 ### Blocking 決定（#337）")
 TaskCreate(name="format_output", description="組 #N [phase] title 表格;有 PR 加 └─ 子行 (cluster leader 顯示 cluster: #X #Y / member 顯示 → see PR #N) + footer 統計含 PR/cluster 數")
 TaskCreate(name="report_and_suggest_next", description="輸出 table 並列出 Suggested next（phase × PR state matrix）；依 reason 分 Actionable / Blocked（#84，逐字保留）/ Parked（#316）三組 + 全 blocked banner + footer 計數")
@@ -94,7 +94,7 @@ gh issue list \
     --limit "$LIMIT" \
     --search "sort:updated-desc" \
     ${LABEL:+--label} ${LABEL:+"$LABEL"} \
-    --json number,title,state,labels,updatedAt,body,comments
+    --json number,title,state,labels,createdAt,updatedAt,body,comments
 ```
 
 > ### ⚠ `comments` 在這裡也被截斷（post-merge audit 2026-08-15）
@@ -179,7 +179,7 @@ Phase 值（與 `idd-update` 一致）：
 
 ### Step 3.5: Build Issue→PR Index (v2.51.0+)
 
-對 Step 2.5 抓到的每個 open PR,scan body 找 issue refs,反向建 `issue_number → [pr_info, ...]` map。同時偵測 cluster(同一 PR 涵蓋 ≥ 2 個**本次 listing 的 state 的 issue**)。
+對 Step 2.5 抓到的每個 open PR,找出它**宣告**的 issue,反向建 `issue_number → [pr_info, ...]` map。同時偵測 cluster(同一 PR 涵蓋 ≥ 2 個**本次 listing 的 state 的 issue**)。
 
 **issue 與 PR 共用同一組編號（#326）**。PR body 裡的 `#N` 可能是另一個 PR，也可能是已關閉的 issue；兩者都**不是** cluster 成員。實測 `→ see PR #171 (cluster member, leader #83)` 的 #83 是一個已 merge 的 PR —— 那一列在任何 view、任何 `--limit` 都不存在。所以每個 ref 先分類、再算 cluster，而且**整段走 `scripts/pr-ref-index.py`，本 skill 不自行用 regex 算**：
 
@@ -217,18 +217,25 @@ fi
 輸出（一個 JSON object）：
 
 ```
-issue_to_prs   {"<issue>": [pr_info, ...]}      每個 list 依 PR number asc
+issue_to_prs   {"<issue>": [pr_info, ...]}      每個 list 依 PR number asc；只含被**宣告**的 issue
                pr_info = number, title, is_draft, mergeable, url,
                          cluster_members（sorted list；solo PR 為 null）,
                          leader（issue number；solo PR 為 null）
 clusters       {"<pr>": [issue, ...]}           只含成員 ≥ 2 的 PR
-dropped        {"pull_request": [...], "other_state": [...], "unclassified": [...]}
+mentions       {"<issue>": [pr, ...]}           只被提及的（不顯示、不算 cluster）
+mention_only_in_view   current view 裡只被提及的 (issue, PR) 對數
+dropped        {"pull_request": [...], "other_state": [...], "unclassified": [...], "pr_older_than_issue": [...]}
+time_check_skipped     缺建立時間、沒做時序檢查的對數
 lookups        實際打了幾次 gh api
 ```
 
-**Regex 說明**(script 內的 `PR_REF_RE`):`#(\d{1,7})\b` 偵測任何 `#NNN` 提及(`Refs #N` / `(#N)` / `Closes #N` / 純內文 `see #N` 都會中)。`\d{1,7}` 上限避免 PR body 含巨大數字(e.g. `#1234567890`)被誤當 issue ref;GitHub issue number 實務 < 1M(≤7 位足夠)。`#0` 抓到後 filter 掉(GitHub 沒有 issue #0)。**regex 只負責找出候選號碼，不負責判斷它是不是 issue** —— 那是上表的分類。
+**哪個 `#N` 算數由契約決定，不由本 skill 或 script 自己的 pattern 決定（#368）**：規則是 [`references/pr-issue-matching.md`](../../references/pr-issue-matching.md)，實作只有一份 `scripts/lib/issuerefs.py`，`scripts/check-existing-work.sh` 用的是同一份。封閉列舉，只有這三條，不得類推：
 
-**Markdown-aware fenced code stripping (v2.54+, #14)**:script 在 regex scan 前先移除 ` ``` ... ``` ` 區段(支援 ` ```bash ` / ` ```python ` 等 language-tagged 變體),避免 PR body 含 example commit message 的 `Refs #99` 被誤當真實 ref。Inline code 反引號內的 `#N`(`` `#99` ``)**不**剝除 — false positive 較罕見,且剝除會誤傷合法的「`closes #99` written inline」。Indented code blocks(4-space prefix)同樣不剝除,在 PR body 中極為少見。
+- **宣告**（非 fenced 區、行首 `Refs`／`Closes`／`Fixes`／`Resolves`，該行有 `#N`）→ 這個 PR 涵蓋該 issue：有 `└─` 子行，算 cluster 成員。
+- **只提及**（body 有 `#N` 但不是宣告；`- Closes #N` 這種清單項目與句子裡的 `fixes #N` 也屬這一類）→ 不顯示在該 issue 底下、不算成員；`mention_only_in_view` 大於 0 時 footer 加一行（見 Step 4）。
+- **PR 比 issue 早建立**（#305）→ 兩者都不是（`dropped.pr_older_than_issue`）。
+
+`repo#7`、`owner/repo#7`、URL 片段 `page.html#7` 不是 `#7`。
 
 **Cluster leader 規則 (v2.54+, #15)**:依 `cluster_leader` config 欄位,經 `--cluster-leader` 傳給 script;leader 一律從**成員**裡選(PR 編號與另一個 state 的 issue 已不在成員內):
 - `cluster_leader: "lowest"` (預設) — `min(cluster_members)`,deterministic、易預測,大多數 cluster-PR 創建順序就是 leader
@@ -461,6 +468,7 @@ Repo: PsychQuant/issue-driven-development  (state: open, limit: 20)
 - `solo PR`:成員只有 1 個 issue(`cluster_members` 為 null)**且該 issue 在 current view** 的 open PR 數
 - `direct-commit`:current view 中**無任何 open PR ref 的 open issue 數**(`closed` phase issue 不計入,避免 `--state all` 模式虛胖,per Logic P3 #10)
 - 若 `len(issue_to_prs) == 0`(本 view 完全無 issue 對應 PR),Footer 維持原 v2.50 格式(只有 phase 分佈),不加第二行
+- **只提及的 PR 不顯示（#368）**:Step 3.5 的 `mention_only_in_view` 為 N > 0 時,footer 加一行 `N mention-only refs not shown`;這一行獨立於第二行,N 為 0 時不印
 - **Step 3.5 的兩個警示行**(#326)獨立於第二行:`dropped.unclassified` 非空 → `⚠ N 個 ref 無法分類（#A #B …），未計入 cluster`;PR index 沒建成 → `⚠ PR index not built — PR rows omitted`(此時第二行不顯示)
 
 若沒有 issue，顯示 `No issues found. 🎉`。

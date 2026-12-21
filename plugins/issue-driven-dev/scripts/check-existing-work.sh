@@ -12,7 +12,8 @@
 # Exit: 0 a result was produced (including `unknown` verdicts) · 1 no result could be produced · 2 usage error
 #
 # This is the ONLY implementation of "which PR/branch addresses issue N". Skills call it; they do not embed a
-# pattern of their own (contract: references/pr-issue-matching.md, spec idd-existing-work-lookup).
+# pattern of their own (contract: references/pr-issue-matching.md, spec idd-existing-work-lookup). The rule for
+# "this text references #N" itself is scripts/lib/issuerefs.py, shared with scripts/pr-ref-index.py (#368).
 #
 # Evidence — a closed list, no content similarity:
 #   E1 open PR with a line (outside a fenced block) starting Refs|Closes|Fixes|Resolves that holds #N   → blocks
@@ -34,14 +35,21 @@
 # `gh issue view` are GraphQL, which Claude Code cloud sessions block (#416). The messages keep naming the porcelain
 # form of each read: idd-close Step 1.5 matches them.
 set -u
-IDD_GH_REST="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gh-rest.sh" exec python3 -I - "$@" <<'PY'
+IDD_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
+IDD_LIB="$IDD_LIB" IDD_GH_REST="$IDD_LIB/gh-rest.sh" exec python3 -I - "$@" <<'PY'
 import json, os, re, subprocess, sys
 
 GH_REST = ["bash", os.environ["IDD_GH_REST"]]
+# The matching rule has one definition, scripts/lib/issuerefs.py (#368); the idd-list index imports the same one.
+# This program arrives on stdin and has no file of its own, so the wrapper hands over the directory.
+sys.path.insert(0, os.environ["IDD_LIB"])
+try:
+    from issuerefs import COMMIT_REFS, declares, precise
+except ImportError as e:
+    print(f"check-existing-work.sh: cannot load scripts/lib/issuerefs.py ({e}); no result", file=sys.stderr)
+    sys.exit(1)
 
 LIMIT = 100
-DECL = re.compile(r'^\s*(refs|closes|fixes|resolves)\b', re.I)
-COMMIT_REFS = re.compile(r'^\s*refs\b', re.I)
 
 
 def usage(msg):
@@ -90,21 +98,6 @@ def gh_json(cmd, what):
     except Exception:
         errors.append(f"{what} returned unparseable output")
         return None
-
-
-def precise(n):
-    return re.compile(r'(?<![A-Za-z0-9_/-])#%d(?!\d)' % n)
-
-
-def declares(body, n, rx=DECL):
-    pat, fenced = precise(n), False
-    for line in (body or "").split("\n"):
-        if re.match(r'^\s*(```|~~~)', line):
-            fenced = not fenced
-            continue
-        if not fenced and rx.match(line) and pat.search(line):
-            return True
-    return False
 
 
 def own(head, n):   # the same naming rule as BRANCH_OF in scripts/rest-queue.py: change both together
