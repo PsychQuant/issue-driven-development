@@ -617,8 +617,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   import it. Only a declared issue (a line that starts with `Refs`, `Closes`, `Fixes` or `Resolves`) gets a PR row
   and counts toward a cluster; a mention is not shown, and the footer says `N mention-only refs not shown`; a PR
   created before the issue is not its PR (Step 2 now fetches `createdAt`). A PR body that names its issue only in a
-  list item (`- Closes #N`) or a sentence no longer gets a row. The helper's results do not change. Change
-  `idd-368-one-matching-rule`.
+  list item (`- Closes #N`) or a sentence no longer gets a row. The helper's results do not change. A fence ends only
+  at a fence of the same character and at least its length, and the index keeps issue numbers of eight and nine digits
+  as the helper does. Change `idd-368-one-matching-rule`.
 
 - **`/idd-list` no longer says a `blocked` label puts an issue in the Blocked group (#337).** Step 3.7 and Step 5 named
   two extra signals from #84, a `blocked` label and a "wait-class" next step, but no step has computed either since

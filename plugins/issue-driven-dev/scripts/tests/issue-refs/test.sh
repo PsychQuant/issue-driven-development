@@ -47,6 +47,12 @@ assert_eq "a list item is not a declaration"                '([], [61])' "$(py '
 assert_eq "a sentence is not a declaration"                 '([], [62])' "$(py 'r.numbers("this PR fixes #62")')"
 assert_eq "a declaration in a backtick fence is a mention"  '([], [47])' "$(py 'r.numbers("example:\n```\nCloses #47\n```\n")')"
 assert_eq "a declaration in a tilde fence is a mention"     '([45], [45, 46])' "$(py 'r.numbers("Refs #45\n~~~\nRefs #46\n~~~\n")')"
+# a fence ends only at a line of the same character, at least as long (CommonMark): an example of Markdown in a longer
+# fence, or a backtick line in a tilde fence, does not end it early
+assert_eq "a shorter backtick line inside a four-backtick fence does not end it" '([1], [1, 42])' "$(py 'r.numbers("Refs #1\n````md\n```\nRefs #42\n```\n````\n")')"
+assert_eq "… and declares() agrees" 'False' "$(py 'r.declares("Refs #1\n````md\n```\nRefs #42\n```\n````\n", 42)')"
+assert_eq "a backtick line inside a tilde fence does not end it" '([], [43])' "$(py 'r.numbers("~~~\n```\nRefs #43\n~~~\n")')"
+assert_eq "after the fence closes, a declaration counts again" '([44], [43, 44])' "$(py 'r.numbers("~~~~\nRefs #43\n~~~\n~~~~\nRefs #44\n")')"
 assert_eq "a number is listed once, first appearance first" '([9, 3], [9, 3, 4])' "$(py 'r.numbers("Refs #9, #3, #9\nsee #4 and #3")')"
 assert_eq "#0 and a zero-padded number are no reference"    '([], [])' "$(py 'r.numbers("Refs #0 and #007")')"
 assert_eq "no body"                                         '([], [])' "$(py 'r.numbers(None)')"
@@ -73,7 +79,8 @@ assert_eq "numbers() agrees with precise()/declares() on every fixture body" 'Tr
 all(((n in r.numbers(b)[0]) == r.declares(b, n)) and ((n in r.numbers(b)[1]) == bool(r.precise(n).search(b)))
     for b in ("Fixes codex-pro#7 upstream", "see PsychQuant/foo#12", "version#3 notes", "Refs #123", "Refs #42 and #7",
               "Refs #42\n\nFollow-ups recorded, not changed: #43, #44", "refs #51\nCLOSES #52\nFixes: #53\n  Resolves #54",
-              "- Closes #61", "example:\n```\nCloses #47\n```\n", "Refs #45\n~~~\nRefs #46\n~~~\n", "Refs #0 and #007")
+              "- Closes #61", "example:\n```\nCloses #47\n```\n", "Refs #45\n~~~\nRefs #46\n~~~\n", "Refs #0 and #007",
+              "Refs #1\n````md\n```\nRefs #42\n```\n````\n", "~~~\n```\nRefs #43\n~~~\n")
     for n in range(1, 130))')"
 
 # ── 2. the index and the helper split one set of fixtures the same way ──────
@@ -93,8 +100,9 @@ bodies = [
     (10, NEWER, "Refs #123"),
     (11, OLDER, "Refs #60"),
     (13, NEWER, "- Closes #61"),
+    (14, NEWER, "Refs #12345678"),   # an eight-digit issue: the helper accepts it, so the index has to (one rule)
 ]
-issues = [3, 7, 12, 42, 43, 44, 45, 46, 47, 51, 52, 53, 54, 60, 61, 123]
+issues = [3, 7, 12, 42, 43, 44, 45, 46, 47, 51, 52, 53, 54, 60, 61, 123, 12345678]
 json.dump([{"number": n, "state": "OPEN", "createdAt": ISSUE_T} for n in issues], open(f"{T}/issues.json", "w"))
 json.dump([{"number": n, "title": "t", "body": b, "isDraft": False, "mergeable": "MERGEABLE",
             "headRefName": f"codex/{n}", "createdAt": c, "url": f"https://x/pull/{n}"} for n, c, b in bodies],
@@ -142,7 +150,7 @@ i = json.load(open(sys.argv[1] + "/index.json")); h = json.load(open(sys.argv[1]
 print(json.dumps(eval(sys.argv[2], {"i": i, "h": h}), sort_keys=True))' "$T" "$1" 2>&1; }
 
 # spec-example: idd-existing-work-lookup / the index and the helper split the same PR bodies the same way
-assert_eq "index: only a declared issue has a PR" '["123", "42", "45", "51", "52", "53", "54"]' "$(q 'sorted(i["issue_to_prs"])')"
+assert_eq "index: only a declared issue has a PR" '["123", "12345678", "42", "45", "51", "52", "53", "54"]' "$(q 'sorted(i["issue_to_prs"])')"
 assert_eq "index: a mention is listed apart"      '{"43": [5], "44": [5], "46": [6], "47": [8], "61": [13]}' "$(q 'i["mentions"]')"
 assert_eq "index: five mention-only refs in the view" '5' "$(q 'i["mention_only_in_view"]')"
 assert_eq "index: a cluster needs two declared issues" '{"9": [51, 52, 53, 54]}' "$(q 'i["clusters"]')"
@@ -156,8 +164,8 @@ all(sorted(p["number"] for p in i["issue_to_prs"].get(n, [])) == sorted(e["pr"] 
 assert_eq "parity: mentioned in the index = E2 of the helper, for every issue" 'true' "$(q '
 all(sorted(i["mentions"].get(n, [])) == sorted(e["pr"] for e in v["evidence"] if e["kind"] == "E2")
     for n, v in h["issues"].items())')"
-assert_eq "parity: the helper saw all sixteen issues" '16' "$(q 'len(h["issues"])')"
-assert_eq "parity: the helper found the same declared set" '["123", "42", "45", "51", "52", "53", "54"]' \
+assert_eq "parity: the helper saw all seventeen issues" '17' "$(q 'len(h["issues"])')"
+assert_eq "parity: the helper found the same declared set" '["123", "12345678", "42", "45", "51", "52", "53", "54"]' \
   "$(q 'sorted(n for n, v in h["issues"].items() if any(e["kind"] == "E1" for e in v["evidence"]))')"
 
 # ── a time the index cannot compare is said, not guessed ────────────────────

@@ -75,7 +75,6 @@ except ImportError as e:
     print(f'pr-ref-index: cannot load scripts/lib/issuerefs.py ({e})', file=sys.stderr)
     sys.exit(66)
 
-MAX_ISSUE = 9999999                            # no issue number has more than 7 digits
 REPO_RE = re.compile(r'^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$')
 STATES = ('open', 'closed', 'all')
 
@@ -87,9 +86,8 @@ def die(code, msg):
 
 def refs_of(body):
     """(declared, mentioned-only) issue-looking numbers of a PR body, each in order of first appearance."""
-    declared, mentioned = issuerefs.numbers(body)
-    declared = [n for n in declared if n <= MAX_ISSUE]
-    return declared, [n for n in mentioned if n <= MAX_ISSUE and n not in declared]
+    declared, mentioned = issuerefs.numbers(body)   # the module's own bound on digits; no second one here (#368)
+    return declared, [n for n in mentioned if n not in declared]
 
 
 def lookup(repo, n):
