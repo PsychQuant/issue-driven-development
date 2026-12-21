@@ -82,6 +82,10 @@ run file="$TMP"; assert_exit "C13 a directory is not a file → 1" 1 "$RC"
 run file=body.md; assert_exit "C14 a relative path → 1" 1 "$RC"
 run file='<FILE>'; assert_exit "C15 file still the placeholder → 1" 1 "$RC"
 
+echo "C″. scrub"
+for v in enforce warn light; do run scrub="$v"; assert_exit "C16 scrub=$v → 0" 0 "$RC"; done
+for v in '<SCRUB>' '' strict Warn 'warn light'; do run scrub="$v"; assert_exit "C17 scrub=$v → 1" 1 "$RC"; done
+
 echo "D. usage"
 run; assert_exit "D1 no argument → 2" 2 "$RC"
 run number=42; assert_exit "D2 a kind that is not in the list → 2" 2 "$RC"

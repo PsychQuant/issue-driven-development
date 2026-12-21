@@ -8,11 +8,11 @@ A bash block of a SKILL.md runs in a new shell and cannot read a variable anothe
 
 ### Requirement: A block checks the values it carries
 
-A bash block of a SKILL.md that carries its values as single-quoted literals SHALL pass them to `scripts/block-values.py KIND=VALUE …` before it uses them, and SHALL stop when the helper does not exit 0.
+Each of the six blocks that requirement "The gates that carry their own values stop when a value is missing" lists SHALL pass every value it carries to `scripts/block-values.py KIND=VALUE …` before it uses the value, and SHALL stop when the helper does not exit 0. A block that hands its literals to another helper that checks them (as the `idd-edit` blocks do) is outside this requirement.
 
-The kinds are a closed list of five, and no other kind SHALL be accepted: `issue` (one issue number: digits, no leading zero, no `#`), `issues` (one or more issue numbers separated by blanks), `repo` (`owner/name`), `dir` (an absolute path of a directory that exists), `file` (an absolute path of a regular file that exists and is not empty).
+The kinds are a closed list of six, and no other kind SHALL be accepted: `issue` (one issue number: digits, no leading zero, no `#`), `issues` (one or more issue numbers separated by blanks), `repo` (`owner/name`), `dir` (an absolute path of a directory that exists), `file` (an absolute path of a regular file that exists and is not empty), `scrub` (the privacy level a write is attested at: exactly `enforce`, `warn` or `light`).
 
-The helper SHALL exit 1 when any value is empty, still holds a placeholder (it contains `<` or `>`), or does not have the shape of its kind, and SHALL print one line per refused value on stderr. It SHALL exit 2 on a usage error (no argument, an argument without `=`, a kind that is not in the list, a kind given twice). For `issues` it SHALL print the numbers one per line, in the order given, a repeated number once; it SHALL print nothing when any value of the call is refused. A refused value SHALL be printed without control characters and cut to a bounded length.
+The helper SHALL exit 1 when any value is empty, still holds a placeholder (it contains `<` or `>`), or does not have the shape of its kind, and SHALL print one line per refused value on stderr. It SHALL exit 2 on a usage error (no argument, an argument without `=`, a kind that is not in the list, a kind given twice). For `issues` it SHALL print the numbers one per line, in the order given, a repeated number once; it SHALL print nothing when any value of the call is refused. A refused value SHALL be printed as printable ASCII and cut to a bounded length.
 
 #### Scenario: A placeholder that was not filled in
 
@@ -26,6 +26,7 @@ The helper SHALL exit 1 when any value is empty, still holds a placeholder (it c
 | --- | --- | --- |
 | `issue=42 repo=o/r` | 0 | empty |
 | `issues='7 12 7 3'` | 0 | `7`, `12`, `3`, one per line |
+| `scrub=warn` | 0 | empty |
 | `issue='<N>' repo=o/r` | 1 | empty |
 | `issue= repo=o/r` | 1 | empty |
 | `issues=` | 1 | empty |
@@ -34,26 +35,22 @@ The helper SHALL exit 1 when any value is empty, still holds a placeholder (it c
 | `repo=a/b/c` | 1 | empty |
 | `dir=relative/path` | 1 | empty |
 | `file=` an empty file | 1 | empty |
+| `scrub=strict` | 1 | empty |
 | `number=42` | 2 | empty |
 
 
 <!-- @trace
-source: idd-414-blocks-carry-values
+source: idd-414-block-values-scope
 updated: 2026-12-21
 code:
-  - CLAUDE.md
-  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
-  - plugins/issue-driven-dev/references/self-contained-blocks.md
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
   - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
-  - plugins/issue-driven-dev/CHANGELOG.md
   - plugins/issue-driven-dev/scripts/block-values.py
+  - plugins/issue-driven-dev/references/self-contained-blocks.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/cross-block-vars/limits.tsv
-  - plugins/issue-driven-dev/scripts/tests/clarity-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/cross-block-vars/scan.py
   - plugins/issue-driven-dev/scripts/tests/self-contained-gates/test.sh
-  - plugins/issue-driven-dev/scripts/tests/check-existing-work/test.sh
+  - plugins/issue-driven-dev/scripts/tests/cross-block-vars/test.sh
+  - plugins/issue-driven-dev/scripts/tests/cross-block-vars/limits.tsv
   - plugins/issue-driven-dev/scripts/tests/block-values/test.sh
 -->
 
@@ -107,7 +104,7 @@ tests:
 ---
 ### Requirement: idd-comment verifies the mentions and posts in one call
 
-The `idd-comment` Step 4 block SHALL, in one Bash call, make its scratch directory, fetch the collaborator list into it, read the comment from the file the block names, refuse an empty comment, check every `@` mention against the list, and post through `gh-egress.sh`. It SHALL pass the verified logins as `--mention-attested` and SHALL omit that flag when the comment has no mention. It SHALL post nothing when a mention is not in the list, including when the list could not be fetched. The scratch directory SHALL be removed when the call ends.
+The `idd-comment` Step 4 block SHALL, in one Bash call, make its scratch directory, read the comment from the file the block names, refuse an empty comment, check every `@` mention against the collaborator list, and post through `gh-egress.sh`. It SHALL fetch the collaborator list in that same call, and only when the comment has a mention. It SHALL pass the verified logins as `--mention-attested` and SHALL omit that flag when the comment has no mention. It SHALL post nothing when a mention is not in the list, including when the list could not be fetched. The scratch directory SHALL be removed when the call ends.
 
 #### Scenario: A mention of someone who is not a collaborator
 
@@ -120,27 +117,23 @@ The `idd-comment` Step 4 block SHALL, in one Bash call, make its scratch directo
 | Comment file | Collaborator list | Result |
 | --- | --- | --- |
 | mentions a collaborator | fetched | posted with `--mention-attested` naming that login |
-| no mention | fetched | posted without `--mention-attested` |
+| no mention | not fetched | posted without `--mention-attested` |
 | mentions someone else | fetched | not posted |
-| empty | fetched | not posted |
+| empty | not fetched | not posted |
 | mentions a collaborator | cannot be fetched | not posted |
+| any, with the privacy level left as the placeholder | not fetched | not posted |
 
 <!-- @trace
-source: idd-414-blocks-carry-values
+source: idd-414-block-values-scope
 updated: 2026-12-21
 code:
-  - CLAUDE.md
-  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
-  - plugins/issue-driven-dev/references/self-contained-blocks.md
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
   - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
-  - plugins/issue-driven-dev/CHANGELOG.md
   - plugins/issue-driven-dev/scripts/block-values.py
+  - plugins/issue-driven-dev/references/self-contained-blocks.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/cross-block-vars/limits.tsv
-  - plugins/issue-driven-dev/scripts/tests/clarity-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/cross-block-vars/scan.py
   - plugins/issue-driven-dev/scripts/tests/self-contained-gates/test.sh
-  - plugins/issue-driven-dev/scripts/tests/check-existing-work/test.sh
+  - plugins/issue-driven-dev/scripts/tests/cross-block-vars/test.sh
+  - plugins/issue-driven-dev/scripts/tests/cross-block-vars/limits.tsv
   - plugins/issue-driven-dev/scripts/tests/block-values/test.sh
 -->

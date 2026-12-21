@@ -534,10 +534,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `idd-implement` Step 0.37 and `idd-all-chain` Step 0.4.1 looped zero times and counted as done, and the cap of
   `idd-all-chain` Step 0.4.5 took an empty count for 0. These blocks, `idd-diagnose` Step 0.5 and the two `idd-comment`
   blocks now carry their values as single-quoted placeholders and stop through the new `scripts/block-values.py` when a
-  value is not filled in. `idd-comment` fetches the collaborator list, verifies the mentions and posts in one call; the
-  scratch directory used to be removed when the call that made it ended. A new suite, `cross-block-vars`, counts the
-  blocks of every skill that still read a variable they did not set and fails when a count goes up
-  (`references/self-contained-blocks.md`). Change `idd-414-blocks-carry-values`.
+  value is not filled in. `idd-comment` verifies the mentions and posts in one call, and fetches the collaborator list
+  in that call only when the comment has a mention; the scratch directory used to be removed when the call that made
+  it ended. A new suite, `cross-block-vars`, counts for every skill the reads of a variable the block did not set and
+  fails when a count goes up (`references/self-contained-blocks.md`). Changes `idd-414-blocks-carry-values`,
+  `idd-414-block-values-scope`.
 
 - **What the review of this batch found in the close stage (#641, #517, #589, #576, #464, #652, #618).** A merge by
   decision needs a Decision comment that names the verify report, its full commit and the merge in one fixed line

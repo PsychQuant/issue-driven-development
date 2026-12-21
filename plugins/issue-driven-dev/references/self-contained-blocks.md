@@ -13,7 +13,7 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo=
 
 執行的人把 placeholder 換成這次的值，**保留單引號**（值在檢查之前不會被 shell 展開）。沒填、空的、形狀不對，helper 以 1 結束，區塊在這裡停下。
 
-placeholder 與種類是封閉列舉，只有這五種，不得自創：
+placeholder 與種類是封閉列舉，只有這六種，不得自創：
 
 | placeholder | 種類 | 值 |
 |---|---|---|
@@ -22,6 +22,7 @@ placeholder 與種類是封閉列舉，只有這五種，不得自創：
 | `'<OWNER/REPO>'` | `repo` | `owner/name` |
 | `'<CWD>'` | `dir` | 存在的目錄的絕對路徑 |
 | `'<FILE>'` | `file` | 存在、有內容的檔案的絕對路徑 |
+| `'<SCRUB>'` | `scrub` | 這次寫入的隱私等級：`enforce`、`warn` 或 `light`（[`rules/privacy-scrubbing.md`](../rules/privacy-scrubbing.md)） |
 
 清單用 `issues`：`LIST=$(… issues="$ISSUES") || exit 1`，再 `for N in $(printf '%s' "$LIST")`。空的清單會被拒絕，所以迴圈不會安靜地跑零次。
 

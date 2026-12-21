@@ -43,6 +43,18 @@ assert_grep "an unquoted here-document, \${NAME}/x and \${#ARR[@]} are reads" '1
 assert_grep "X=\${X:-default} reads X first; an empty array runs the loop zero times" '21: CWD ISSUE_NUMBERS' "$OUT"
 assert_eq "the block that sets the names is not reported (4 blocks reported of 5)" "4" "$(printf '%s\n' "$OUT" | grep -c .)"
 
+# a here-string is not a here-document, and an indented block's here-document ends at its indented end line:
+# either mistake swallowed the rest of the block, and the reads in it were not reported
+{
+  printf '%s\n' "${F}bash" 'if [ "$(jq length <<<"$ISSUE_JSON")" -ge 100 ]; then' '  gh api "repos/$GITHUB_REPO/issues"' 'fi' "$F" ''
+  printf '%s\n' "  ${F}bash" "  cat <<'PY'" '  print("$NOT_READ")' '  PY' '  echo "$AFTER_THE_HEREDOC"' "  $F"      # line 7
+} > "$TMP/swallow.md"
+OUT=$(reads "$TMP/swallow.md")
+assert_grep "a read after a here-string is reported" '1: ISSUE_JSON GITHUB_REPO' "$OUT"
+assert_grep "a read after a here-document in an indented block is reported" '7: AFTER_THE_HEREDOC' "$OUT"
+printf '%s\n' "${F}bash" 'cat <<EOF' '$(for k in "${KEPT[@]}"; do echo "  ok #$k"; done)' 'failed at "$PHASE"' 'EOF' "$F" > "$TMP/heredoc.md"
+assert_eq "a quote and a # inside \$( … ) in a here-document do not hide the reads after it" '1: KEPT PHASE' "$(reads "$TMP/heredoc.md")"
+
 echo "A2. the legal forms are not reported"
 {
   printf '%s\n' "${F}bash" "NUMBER='<N>'; REPO='<OWNER/REPO>'" 'gh issue view "$NUMBER" --repo "$REPO"   # $COMMENTED' \
@@ -52,6 +64,7 @@ echo "A2. the legal forms are not reported"
     'for h in a b; do echo "$h"; done; while IFS= read -r line; do echo "$line"; done < f' \
     'local_fn() { local a="${1}" b; b=$a; echo "$b $# $@ $? $$"; }' \
     'OUT=$(gh api x) || exit 1; RC=$?; echo "$OUT $RC \$ESCAPED"' \
+    'LEN=$(jq length <<<"$OUT"); echo "$LEN"' \
     'IFS=$'"'"'\n'"'"' SORTED=($(sort <<<"$OUT")); COUNT=${#SORTED[@]}; (( COUNT > 3 )) && echo "$COUNT"' \
     'printf -v JOINED "%s" "$OUT"; echo "$JOINED"; i=0; (( i++ )); echo $(( i + COUNT ))' \
     'cat <<EOF' '$(for k in "${SORTED[@]}"; do echo "#$k"; done) $NUMBER' 'EOF' "$F"

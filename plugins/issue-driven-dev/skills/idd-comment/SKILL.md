@@ -509,7 +509,7 @@ Post 前最後一道防線，與送出寫在 Step 4 的**同一個區塊**（#41
 
 ```bash
 NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'; SCRUB_LEVEL='<SCRUB>'; BODY_FILE='<FILE>'
-python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" file="$BODY_FILE" || exit 1
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" scrub="$SCRUB_LEVEL" file="$BODY_FILE" || exit 1
 OWNER=${GITHUB_REPO%%/*}; REPO=${GITHUB_REPO#*/}
 # Same scratch dir as `rules/tagging-collaborators.md`, and created the same
 # fail-closed way. This skill used to keep its own PID-suffixed copy of the
@@ -536,18 +536,6 @@ for sig in HUP INT TERM; do
   # shellcheck disable=SC2064  — $sig must expand NOW, one handler per signal
   trap "idd_tag_on_signal $sig" "$sig"
 done
-# `[...]` and `--paginate`, and both matter for the same reason: the consumer
-# below runs `jq -e ".[] | select(.login == ...)"` on this file.
-#
-# Without the brackets `--jq` emits a STREAM of objects, so `.[]` iterates the
-# FIELDS of each one and `select` asks a STRING for `.login` — a type error, rc=5,
-# and EVERY legitimate mention refused. The MENTION_ATTESTED path shipped last
-# round could not work for anyone.
-#
-# Without `--paginate`, collaborator 31 and onward simply are not in the file, and
-# the gate aborts the post naming a real collaborator as unverified.
-gh api repos/$OWNER/$REPO/collaborators --paginate --jq '[.[] | {login, name}]' \
-  | jq -s 'add // []' > "$TAG_DIR/collaborators.json"
 # 這個 gate 讀的檔案必須先**存在**且**是真的 body**。
 #
 # 它原本讀一個 PID 後綴的暫存檔（檔名不在此逐字重寫 —— #288 的掃描會讀這個檔案，
@@ -566,6 +554,15 @@ printf '%s' "$COMMENT_BODY" > "$TAG_DIR/comment-body.md"
 
 # 抓 body 中所有 @xxx token
 MENTIONS=$(grep -oE '@[A-Za-z0-9-]+' "$TAG_DIR/comment-body.md" | sort -u)
+
+# 有 mention 才抓清單：沒有要驗證的就不呼叫 API（沒有 push 權限的 repo 讀不到這個端點）。
+if [ -n "$MENTIONS" ]; then
+  # `[...]` and `--paginate` both matter: the loop below runs `.[] | select(.login == …)` on this file.
+  # Without the brackets `--jq` emits a stream of objects and every mention is refused (jq rc=5);
+  # without `--paginate`, collaborator 31 onward is refused as unverified.
+  gh api repos/$OWNER/$REPO/collaborators --paginate --jq '[.[] | {login, name}]' \
+    | jq -s 'add // []' > "$TAG_DIR/collaborators.json"
+fi
 
 for handle in $(printf '%s' "$MENTIONS"); do
   login=${handle#@}

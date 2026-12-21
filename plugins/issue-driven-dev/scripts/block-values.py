@@ -13,12 +13,13 @@ Whoever runs the block puts the value in place of the placeholder and keeps the 
 block when a placeholder was left as it is, a value is empty, or a value has the wrong shape. Without it an empty
 issue number reached `gh`, the read failed or returned nothing, and a gate passed on an empty body.
 
-The kinds are a closed list of five:
+The kinds are a closed list of six:
     issue   one issue number: digits, no leading zero, no `#`
     issues  one or more issue numbers separated by blanks
     repo    owner/name
     dir     an absolute path of a directory that exists
     file    an absolute path of a regular file that exists and is not empty
+    scrub   the privacy level a write is attested at: enforce, warn or light
 
 Stdout: for `issues`, the numbers one per line, in the order given, a repeat once. Nothing for the other kinds,
 and nothing at all when any value is refused (a loop over the output must not run on part of a list).
@@ -31,7 +32,8 @@ import sys
 
 ISSUE_RE = re.compile(r"[1-9][0-9]{0,9}")
 REPO_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
-KINDS = ("issue", "issues", "repo", "dir", "file")
+KINDS = ("issue", "issues", "repo", "dir", "file", "scrub")
+SCRUB_LEVELS = ("enforce", "warn", "light")
 
 
 def shown(value):
@@ -54,6 +56,8 @@ def problem(kind, value):
     if kind == "repo":
         ok = REPO_RE.fullmatch(value) and value.split("/", 1)[1] not in (".", "..")
         return None if ok else "is not owner/name: %s" % shown(value)
+    if kind == "scrub":
+        return None if value in SCRUB_LEVELS else "is not enforce, warn or light: %s" % shown(value)
     if not os.path.isabs(value):
         return "is not an absolute path: %s" % shown(value)
     if kind == "dir":

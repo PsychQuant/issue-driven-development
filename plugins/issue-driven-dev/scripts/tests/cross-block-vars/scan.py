@@ -75,11 +75,13 @@ def is_env(name):
     return name in ENV_NAMES or name.startswith(ENV_PREFIXES)
 
 
-def lex(src):
+def lex(src, heredoc=False):
     """Return (reads, assigns): lists of (position, name). An assignment's position is
-    where it takes effect (the end of its word), so `X=${X:-d}` reads X first."""
+    where it takes effect (the end of its word), so `X=${X:-d}` reads X first.
+    heredoc=True: src is the body of an unquoted here-document (it expands like a
+    double-quoted string in which `"` is an ordinary character)."""
     reads, assigns, pending, heredocs = [], [], [], []
-    stack = []          # 'dq' | ['cs', depth] | 'bt' | 'br' | ['ar', depth]
+    stack = ["hd"] if heredoc else []   # 'dq' | 'hd' | ['cs', depth] | 'bt' | 'br' | ['ar', depth]
     n, i = len(src), 0
     word_start, decl = True, False
 
@@ -131,8 +133,8 @@ def lex(src):
             i += 2
             word_start = False
             continue
-        if ctx == "dq":
-            if c == '"':
+        if ctx in ("dq", "hd"):
+            if c == '"' and ctx == "dq":
                 stack.pop()
                 i += 1
             elif c == "$":
@@ -207,9 +209,9 @@ def lex(src):
                         break
                 if not quoted:
                     # the body expands like a double-quoted string; a `$( … )` in it is code again
-                    r2, a2 = lex('"' + src[start:i].replace('"', " ") + '"')
-                    reads.extend((start + p - 1, nm) for p, nm in r2)
-                    assigns.extend((start + p - 1, nm) for p, nm in a2)
+                    r2, a2 = lex(src[start:i], heredoc=True)
+                    reads.extend((start + p, nm) for p, nm in r2)
+                    assigns.extend((start + p, nm) for p, nm in a2)
             continue
         if c in " \t;&|":
             flush(i)
@@ -275,7 +277,11 @@ def lex(src):
             i += 1
             word_start = False
             continue
-        if c == "<" and src.startswith("<<", i) and not src.startswith("<<<", i):
+        if c == "<" and src.startswith("<<<", i):     # a here-string, not a here-document
+            i += 3
+            word_start = True
+            continue
+        if c == "<" and src.startswith("<<", i):
             m = HEREDOC_RE.match(src, i)
             if m:
                 tag = m.group(2) or m.group(3) or m.group(4) or m.group(5)
@@ -336,14 +342,17 @@ def blocks(text):
     """(first line number, body) of every fenced ```bash block."""
     out, lines, i = [], text.split("\n"), 0
     while i < len(lines):
-        m = re.match(r"^\s*(`{3,})bash\s*$", lines[i])
+        m = re.match(r"^(\s*)(`{3,})bash\s*$", lines[i])
         if not m:
             i += 1
             continue
-        fence, j = m.group(1), i + 1
+        indent, fence, j = m.group(1), m.group(2), i + 1
         while j < len(lines) and not re.match(r"^\s*" + fence + r"`*\s*$", lines[j]):
             j += 1
-        out.append((i + 1, "\n".join(lines[i + 1:j]) + "\n"))
+        # a fence inside a list is indented, and so is its body: take the indent off, or the
+        # end line of a here-document in it is never recognised
+        body = [ln[len(indent):] if ln.startswith(indent) else ln for ln in lines[i + 1:j]]
+        out.append((i + 1, "\n".join(body) + "\n"))
         i = j + 1
     return out
 

@@ -51,11 +51,11 @@ block() {
 run_block() {
   local sh="$1" e args=(); shift
   for e in "$@"; do args+=(-e "$e"); done
-  { printf '%s\n' 'gh() { cat "$GH_BODY"; }'
+  { printf '%s\n' 'gh() { : > "$GH_CALLED"; cat "$GH_BODY"; }'
     if [ "$#" -gt 0 ]; then sed "${args[@]}" "$TMP/block.sh"; else cat "$TMP/block.sh"; fi; } > "$TMP/run.sh"
   OUT=$(cd "$TMP/work" && env -u NUMBER -u GITHUB_REPO -u CWD -u ISSUE_NUMBERS -u ROOT_ISSUES_SORTED -u N_ROOTS \
         -u TAG_DIR -u COMMENT_BODY -u SCRUB_LEVEL -u MENTION_ATTESTED \
-        CLAUDE_PLUGIN_ROOT="$ROOT" GH_BODY="${GHB:-$TMP/body}" EGRESS_LOG="$TMP/egress.log" TMPDIR="$TMP/scratch" "$sh" "$TMP/run.sh" 2>&1); RC=$?
+        CLAUDE_PLUGIN_ROOT="$ROOT" GH_BODY="${GHB:-$TMP/body}" EGRESS_LOG="$TMP/egress.log" GH_CALLED="$TMP/gh-called" TMPDIR="$TMP/scratch" "$sh" "$TMP/run.sh" 2>&1); RC=$?
 }
 printf 'An issue body with no clarity block.\n' > "$TMP/body"
 mkdir -p "$TMP/scratch"
@@ -147,6 +147,14 @@ for sh in bash zsh; do
   post "$TMP/comment-plain.md"
   assert_exit "F10 no mention → posted" 0 "$RC"
   refute_grep "F11 … without the mention flag" "--mention-attested" "$(cat "$TMP/egress.log" 2>/dev/null)"
+  rm -f "$TMP/egress.log" "$TMP/gh-called"; GHB="$TMP/no-such-list"
+  post "$TMP/comment-plain.md"
+  assert_exit "F11b no mention and a list that cannot be read → still posted" 0 "$RC"
+  assert_file_absent "F11c … the list is not fetched when there is nothing to verify" "$TMP/gh-called"
+  GHB="$TMP/collab.json"
+  run_block "$sh" "$FILL_N" "$FILL_REPO" "s|'<FILE>'|'$TMP/comment-plain.md'|g"
+  assert_true "F11d the privacy level left as the placeholder → stops (exit $RC)" "[ $RC -ne 0 ]"
+  assert_grep "F11e … by the shape check, before anything else" "scrub was not filled in" "$OUT"
   rm -f "$TMP/egress.log" "$TMP/egress.log.body"
   post "$TMP/comment-stranger.md"
   assert_true "F12 a mention of someone not in the list → stops (exit $RC)" "[ $RC -ne 0 ]"
