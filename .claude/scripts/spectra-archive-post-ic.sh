@@ -778,6 +778,24 @@ body = template.format(
     checklist_body=os.environ.get("CHECKLIST_BODY_ENV", ""),
 )
 
+# #475: a long tasks.md does not fit into one comment. Every task stays on the list, so that /idd-close can read it;
+# only the text of the longest ones is cut, as little as the limit asks for.
+LIMIT = 60000
+full = os.environ.get("CHECKLIST_BODY_ENV", "")
+if len(body.encode("utf-8")) > LIMIT and full:
+    lines = full.split("\n")
+    note = "\n\n> The longest tasks are shortened here; the whole text is in the archived `tasks.md`."
+    def cut(width):
+        return "\n".join(x if len(x) <= width else x[:width].rstrip() + "…" for x in lines) + note
+    low, high = 20, max(map(len, lines))
+    while low < high:   # the widest cut that fits
+        width = (low + high + 1) // 2
+        if len(body.replace(full, cut(width), 1).encode("utf-8")) <= LIMIT:
+            low = width
+        else:
+            high = width - 1
+    body = body.replace(full, cut(low), 1)
+
 with open(os.environ["BODY_FILE_ENV"], "w") as f:
     f.write(body)
 
