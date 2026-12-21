@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   branch's pull request, changed and untracked files, and the commits that no branch or tag reaches. A detached HEAD is
   flagged. It only reads; what goes is for a person to decide. `idd-all-chain` Step 0.5 now says where a cluster branch
   is isolated (a clone from `idd-clone.py create <lowest root>`) and that the close of that root removes it. Change
-  `idd-850-list-working-folders`.
+  `idd-850-list-working-folders`, `idd-850-fix1`.
 - **The clone `idd-implement` made for an issue can be listed, and goes at the close when nothing in it would be lost
   (#836).** `clone-<N>/` stayed on disk after the issue was closed and nothing listed it. `idd-clone.py list` prints one
   line per clone (issue, directory, branch, uncommitted and untracked files, commits no remote-tracking ref reaches).
@@ -24,7 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   submodule and no live session in it, and, after a fetch, every local ref is on origin (a branch deleted after a squash
   merge counts when origin still names its tip, as GitHub does with `refs/pull/<n>/head`); otherwise it keeps the
   folder and prints each reason. There is no `--force`. `idd-close` Step 6.7 calls it after the worktree cleanup,
-  best-effort. A close that itself runs inside the clone keeps it. Change `idd-836-clone-list-cleanup`.
+  best-effort. A close that itself runs inside the clone keeps it. Changes `idd-836-clone-list-cleanup`, `idd-836-fix1`.
 - **`/idd-all` says so when the session is not in `auto` permission mode (#341).** An unattended run has nobody to
   answer a permission prompt, and `allowed-tools` cannot approve the multi-line Bash blocks of the skills, so outside
   `auto` mode the run stopped before its pull request. The decision is that an unattended run is run in `auto` mode;
@@ -354,7 +354,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `idd-worktree.sh create`. They now name `idd-clone.py create`. `references/worktree-isolation.md` lists the three
   kinds of work a linked worktree is still for (a repository the account cannot write to, one whose owner keeps no
   specs, work that runs no `idd-implement`, `idd-plan`, `idd-all` or `idd-all-chain`). `idd-worktree.sh` is unchanged.
-  Change `idd-839-linked-worktree-guidance`.
+  Changes `idd-839-linked-worktree-guidance`, `idd-839-fix1`.
 - **`delete-branch` is stricter about the branch it deletes (#650, #651, #652).** The remote branch is deleted with a
   lease on the verified commit, so a commit pushed at the last moment is no longer lost; it is kept when the default
   branch has an `on: delete` workflow, or one whose events cannot be read. The local branch is kept when git cannot
@@ -585,7 +585,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   author can write, or is the account running the pipeline. `plan` and `ic` take `--authors writers-or-operator`, which
   `idd-implement`, the spec contract and `idd-verify` pass. Without the flag both read writers only, as before: the
   spec gate of `idd-close` and `meeting-deliverable.py` keep that, because closing needs write access. Change
-  `idd-840-comment-author-rule`.
+  `idd-840-comment-author-rule`, `idd-840-fix1`.
 - **Test repositories no longer start git's background maintenance (#838).** A suite that copied a fixture repository
   right after a commit could fail in `cp -R`, because `git maintenance run --auto` held a lock file under `.git/objects`
   for a moment. `git_fixture_setup` now gives its private template a `config` with `maintenance.auto=false` and
