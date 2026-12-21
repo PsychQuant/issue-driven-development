@@ -75,7 +75,7 @@ TaskCreate(name="read_issue_and_diagnosis", description="gh issue view + 讀最�
 TaskCreate(name="draft_implementation_plan", description="依 Strategy 起草 Implementation Plan（5 段：files + reasoning + tests + risks + sequence）並 comment 到 issue")
 TaskCreate(name="tangential_sweep", description="Step 2.5: review session log from Step 1 to here, identify mid-plan tangential discoveries (sister bugs / unrelated quality issues / user-mentioned sub-concerns); AskUserQuestion to file as follow-up issues; append filed list to plan body before ExitPlanMode (per IC_R011 #524)")
 TaskCreate(name="enter_plan_mode_for_approval", description="Step 4: EnterPlanMode → 呈現 full Implementation Plan → ExitPlanMode 等 user approve / revise / abort")
-TaskCreate(name="handle_plan_response", description="Step 5: Approved → 要寫規格時把 proposed 改成 change，進 Step 6 chain to idd-implement / Revised → 修改 Implementation Plan comment + 重新 EnterPlanMode / Aborted → idd-update phase=needs-fix 並結束")
+TaskCreate(name="handle_plan_response", description="Step 5: Approved → 要寫規格時把 proposed 改成 change，進 Step 6 chain to idd-implement / Revised → 修改 Implementation Plan comment + 重新 EnterPlanMode / Aborted → phase 留在 diagnosed、留一則中止說明並結束（#500）")
 TaskCreate(name="chain_to_idd_implement", description="Step 6: 呼叫 /idd-implement #NNN；要寫規格時 args 帶 --spec-change <名稱>，idd-implement 不另貼 plan，在它的 Step 2 用這個名稱以輕量形式 propose")
 TaskCreate(name="auto_update_body", description="Step 7: idd-update phase → planning（v2.36+ 新 phase 介於 diagnosed 和 implemented 之間）")
 ```
@@ -275,7 +275,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment "$NUMBER" --repo "$GIT
 **Approval semantics**:
 - ✅ Approve → 解除 plan mode，chain to /idd-implement，TDD loop 開始執行
 - 📝 Revise → 我會根據你的 feedback 修改 Plan comment，再次進入 plan mode 等 approve
-- ❌ Reject / abort → idd-update phase 改為 needs-fix，結束本次 idd-plan 執行；user 後續可手動修 diagnosis 或重新評估 Complexity
+- ❌ Reject / abort → phase 留在 `diagnosed`（被拒絕的計畫等於還沒有計畫，#500），結束本次 idd-plan 執行；user 後續可手動修 diagnosis 或重新評估 Complexity
 ```
 
 ### Step 5: Handle Plan Mode Response
@@ -286,7 +286,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment "$NUMBER" --repo "$GIT
 |---------------|------|
 | Approved | code issue 要寫規格時，先把這則 Implementation Plan 留言的 `**Spec plan**: proposed (change <名稱>)` 改成 `**Spec plan**: change <名稱>`（改自己的留言；這一行才是核准的紀錄），再進 Step 6 — chain to `/idd-implement` |
 | Revised (with feedback) | 修改 Implementation Plan comment（用 `gh api PATCH` 更新原 comment 而非新 comment 避免散亂），再次 `EnterPlanMode` 呈現新版 |
-| Aborted | 跑 `/idd-update #NNN` 改 phase 為 `needs-fix`，並 post 一個 comment 說明「Plan tier deliberation 中止：{reason}；建議重新 `/idd-diagnose #NNN` 或調整 Complexity」。要寫規格的 code issue，plan 行留在 `proposed`（#480）。這張 issue 有開著的 `idd-<N>-` change 時，之後的 `idd-implement` 照契約第 3 步停下，不 propose、不 apply，要人重跑 `/idd-plan`；沒有開著的 change 時（中止之後通常如此）這一行不擋任何 run，之後的 `idd-implement` 照它的 Step 0.6 重新決定，可能直接 propose、apply（要不要擋住未核准的 plan 在 #496）。**type=meeting 改說**「Meeting Plan 中止：{reason}；調整議程後重跑 `/idd-plan #NNN`，或直接 `/idd-close #NNN`（close gate 退回 Diagnosis 的 Phase C）」——meeting 沒有 Complexity 可調（#383 verify r2） |
+| Aborted | phase 留在 `diagnosed`，不改成 `needs-fix`：`needs-fix` 只表示 verify 沒過，`idd-list` 與 `idd-update` 都這樣讀，寫上去會讓清單建議去查 verify 的失敗（#500）。跑 `/idd-update #NNN` 同步 Current Status（phase 仍是 `diagnosed`），並 post 一個以 `## Plan Aborted` 為標題的 comment（`idd-update` 與 `idd-list` 看到它，就不再把前面那則計畫算成 `planning`）說明「Plan tier deliberation 中止：{reason}；建議重新 `/idd-diagnose #NNN` 或調整 Complexity」。要寫規格的 code issue，plan 行留在 `proposed`（#480）。這張 issue 有開著的 `idd-<N>-` change 時，之後的 `idd-implement` 照契約第 3 步停下，不 propose、不 apply，要人重跑 `/idd-plan`；沒有開著的 change 時（中止之後通常如此）這一行不擋任何 run，之後的 `idd-implement` 照它的 Step 0.6 重新決定，可能直接 propose、apply（要不要擋住未核准的 plan 在 #496）。**type=meeting 改說**「Meeting Plan 中止：{reason}；調整議程後重跑 `/idd-plan #NNN`，或直接 `/idd-close #NNN`（close gate 退回 Diagnosis 的 Phase C）」——meeting 沒有 Complexity 可調（#383 verify r2） |
 
 ### Step 6: Chain to /idd-implement
 
@@ -322,7 +322,7 @@ phase 流程：`diagnosed` → (idd-plan Step 4 completed) `planning` → (idd-i
 - **不跳過 EnterPlanMode**。AskUserQuestion 是不夠的 — 它只是 yes/no 確認，agent 仍有「忘了就動手」的可能。`EnterPlanMode` 用 runtime constraint 強制 read-only。
 - **Implementation Plan 必須先 post 到 issue 才 enter plan mode**。Plan mode 期間不能 post，沒先 post 就沒 audit trail。
 - **不在 plan mode 期間呼叫 stateful tools**。Runtime 會 reject，但更重要的是 design intent — plan mode 是 deliberation moment，不是 execution moment。
-- **Aborted 不直接 close issue**。User 可能只是「現在不想做」，不是「永遠不做」。phase 改 `needs-fix` 而非 `closed`，留 escape hatch。
+- **Aborted 不直接 close issue**。User 可能只是「現在不想做」，不是「永遠不做」。phase 留在 `diagnosed`，不改成 `closed`，也不改成 `needs-fix`（那是 verify 沒過，#500），留 escape hatch。
 - **Revise 用 PATCH 更新原 comment 而非新 comment**。多個 plan 版本散在 issue timeline 會干擾 idd-close 的 checklist gate（gate 只看最後一個 `## Implementation Plan`，但 user 看 issue 會困惑哪個是 final）。
 
 ## Auto-Update

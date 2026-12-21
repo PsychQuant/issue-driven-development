@@ -631,6 +631,8 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" place --cwd "$CWD" "${ISS
 
 **rest mode（`## Rest mode`）**：每一張 issue 進到這一步時不再重新解析 path 與 interaction，直接設 `PATH_AXIS=PR`、`REQUESTED_PATH=PR`、`INTERACTION=unattended`（該節第 1 步在 `start` 之前解析過一次，`pr_policy: ask` 的提問也只在那裡問一次）。這一步只做 unattended 標記、PR mode 的工作樹檢查與建 branch。
 
+**權限模式（#341）**：unattended 的 run 要在 `auto` 權限模式下跑；skill 讀不到模式，由 `hooks/permission-mode-note.py` 在 `/idd-all` 開始時讀。這個 session 的 context 裡有一行 `IDD permission-mode note (#341)`、而且這一步解析出 `INTERACTION=unattended` 時，把那一行原樣印給使用者，照常繼續，並寫進 Phase 6 報告；attended 不印。沒有那一行就不提。
+
 **先解析 `(path, interaction)` tuple,再依 path 決定 branch 行為。** 完整 algorithm 見 [pr-flow.md](../../references/pr-flow.md)「`idd-all` path resolution」段。
 
 **Resolution precedence(first match wins)**:
