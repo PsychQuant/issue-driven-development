@@ -1646,7 +1646,7 @@ The contract SHALL commit only the paths under `commit`, SHALL print the paths u
 ---
 ### Requirement: The preflight takes no command from the repository
 
-The preflight block of `references/spec-wrapper.md` step 1, its copy in `idd-all` Step 3b.0, and `scripts/spec-preflight-early.sh` SHALL take from PATH only the entries that start with `/`, before they run any command. An empty entry (also a leading or trailing colon) and a relative one name the current directory or a directory below it, which is the repository. The block SHALL work in bash and zsh, and SHALL NOT stop because such an entry is there.
+The preflight block of `references/spec-wrapper.md` step 1, its copy in `idd-all` Step 3b.0, and `scripts/spec-preflight-early.sh` SHALL take from PATH only the entries that start with `/`, before they run any command. An empty entry (also a leading or trailing colon) and a relative one name the current directory or a directory below it, which is the repository. The block SHALL work in bash and zsh, and SHALL NOT stop because such an entry is there. When no entry starts with `/`, the PATH that is left would be empty, which also names the current directory: the block SHALL then print a line that starts with `✗ spec preflight:` and look no command up, and `spec-preflight-early.sh` SHALL exit 3 before it runs any command.
 
 #### Scenario: a PATH with a trailing colon
 
@@ -1663,6 +1663,7 @@ The preflight block of `references/spec-wrapper.md` step 1, its copy in `idd-all
 | begins with `.` | nothing | the status |
 | begins with `tools` | nothing | the status |
 | ends with a colon | nothing | the status |
+| is only `.`, `tools`, `:` or `tools:.` | nothing | `✗ spec preflight: PATH holds no absolute directory` |
 
 ---
 ### Requirement: A new test carries the marker that Spectra reads too
