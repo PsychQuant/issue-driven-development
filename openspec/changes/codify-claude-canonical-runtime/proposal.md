@@ -32,3 +32,7 @@ IDD skills were designed around Claude Code runtime semantics, but the repositor
   - Modified: openspec/changes/codify-claude-canonical-runtime/design.md
   - Modified: openspec/changes/codify-claude-canonical-runtime/tasks.md
   - Removed: none
+
+## 封存前的更新（2026-12-21，#482、#433）
+
+核對過，與現在的 README、`references/claude-code-tools.md`、`references/codex-tools.md` 一致，delta 沒有改。由 `runtime-compatibility` suite 檢查。

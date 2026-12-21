@@ -15,3 +15,9 @@
 - **GIVEN** a session running on a tier above opus and `IDD_AGENT_MODEL` unset
 - **WHEN** the parallel-diagnose fan-out dispatches its investigators and synthesis agent
 - **THEN** each agent is dispatched with an explicit `opus` designation rather than the session's main-loop model
+
+#### Scenario: a three-subsystem root cause
+
+- **GIVEN** an issue whose root cause spans a code-generator contract, a build-cache selective-skip footgun, and a sister-occurrence sweep
+- **WHEN** the parallel-diagnose fan-out is opted into
+- **THEN** investigator-1 traces the generator, investigator-2 traces the cache footgun, investigator-3 scans for sister generators, and the synthesis agent merges them into one Diagnosis citing exact file references from at least investigator-1 and investigator-2

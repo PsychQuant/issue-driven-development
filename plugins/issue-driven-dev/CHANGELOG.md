@@ -484,6 +484,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The main specs hold six changes that were done but never archived (#482, #433).** Among them the privacy gate, the runtime
+  policy, the model and the backend of `idd-verify`, the second source of a checklist, and the routing of meeting issues.
+  Where the behaviour had moved on since, the text says what the plugin does now; two new suites check it.
+
 - **`/idd-clarify` writes only rows that can be read again (#343).** The model sometimes wrote a Type or a Status of its own, and
   the gate of `/idd-diagnose` or a later `--status` then misread the row. A new block is checked before it is written
   (`clarity-gate.py --check-block`), `--status` finds its row also in a body saved in the browser (CRLF), and the final

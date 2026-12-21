@@ -92,8 +92,4 @@ Knowledge of which external tool to query MAY reside in an orchestrator that alr
 - **WHEN** the external tool reports several in-progress units of work
 - **THEN** the path SHALL NOT be inferred by assuming exactly one is active
 
-##### Example: Why inference by uniqueness was rejected
-
-- **GIVEN** a repository whose external tool reports six units of work in progress at once
-- **WHEN** a rule of "take the only active one" is applied
-- **THEN** it selects arbitrarily among six, and the resulting checklist describes unrelated work
+An external tool has been seen to report six units of work in progress at once; "take the only active one" would then select arbitrarily, and the checklist would describe unrelated work.

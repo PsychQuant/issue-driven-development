@@ -957,6 +957,11 @@ done
 # the issue body, which the issue author can edit (verify r4, maintainer
 # decision 2026-10-14). Each fixture row builds a Diagnosis with that type and
 # runs it through idd_diagnosis_type, the path a consumer takes.
+# spectra-scenario: actionability-gate / Meeting issue without a tier is actionable
+# spectra-scenario: actionability-gate / Non-tier prefix on a diagnosed meeting issue contributes no reason
+# spectra-scenario: actionability-gate / Deferral vocabulary does not park a diagnosed meeting issue
+# spectra-scenario: actionability-gate / A diagnosed meeting issue is the only exception
+# spectra-scenario: actionability-gate / All routing consumers agree on a diagnosed meeting issue
 MFIX="$HERE/fixtures/meeting-routing.json"
 assert_true "meeting fixture present" "[ -s '$MFIX' ]"
 cs_body() { printf '## Current Status\n\n### Phase\n\ndiagnosed\n\n### Blocking\n%s\n\n### Tasks\n\n- [ ] x\n' "$1"; }
@@ -1047,6 +1052,7 @@ while IFS= read -r row; do
     if [ "$got" = "$base" ]; then reg_ok=$((reg_ok + 1)); else fail "corpus-blocking #$num" "--diagnosis-type $t_ changed '$base' to '$got'"; fi
   done
 done < <(jq -c '.rows[]' "$HERE/fixtures/corpus-blocking.json")
+# spectra-scenario: actionability-gate / Full corpus produces correct verdicts unmodified
 assert_eq "regression: corpus-complexity + corpus-blocking unchanged under every non-meeting type ($reg_ok/$reg_total)" "$reg_total" "$reg_ok"
 assert_eq "regression: (159 + 55) rows × 6 non-meeting Diagnosis types" "1284" "$reg_total"
 
@@ -1054,6 +1060,7 @@ assert_eq "regression: (159 + 55) rows × 6 non-meeting Diagnosis types" "1284" 
 # Values from the spec's Diagnosis type table. The input is the latest trusted
 # Diagnosis (author-filtered by every consumer), so this is not an adversarial
 # reader: it uses the same section reader as ### Complexity.
+# spec-example: actionability-gate / Diagnosis type table
 dt_() { idd_diagnosis_type "$1" 2>/dev/null; }
 td_() { printf '## Diagnosis\n\n### Type\n%s\n\n### Complexity\n\nSimple\n' "$1"; }
 assert_eq "diagnosis type: ### Type meeting → meeting"                 "meeting" "$(dt_ "$(td_ meeting)")"
@@ -1090,6 +1097,7 @@ assert_eq "diagnosis type: a large Diagnosis under set -euo pipefail returns mee
 #    phase to planning") ──
 IA_="$SKILLS/idd-all/SKILL.md"; IP_="$SKILLS/idd-plan/SKILL.md"; IM_="$SKILLS/idd-implement/SKILL.md"
 IL_="$SKILLS/idd-list/SKILL.md"; IU_="$SKILLS/idd-update/SKILL.md"
+# spectra-scenario: meeting-issue-type / attended orchestration plans a meeting issue
 assert_output_grep "idd-all: a meeting dispatch row comes before the tier rows"   '| `TYPE=meeting` · `VEXIT=0` |' "$IA_"
 # verify #383 r1 (#16): a Meeting Plan is optional — the item names both next steps
 assert_output_grep "idd-all: unattended meeting action item names /idd-plan or /idd-close" 'NEXT="next: attended /idd-plan #${RN} for a Meeting Plan, or /idd-close #${RN}' "$IA_"
@@ -1393,7 +1401,9 @@ assert_output_grep "idd-list: the meeting rows say their enumeration covers ever
 refute_output_grep "idd-list: no claim that the heading fallback covers a stale body (r2 #10)" 'body 還沒 sync 時由 Step 3 的 heading fallback 讀到' "$IL_"
 assert_output_grep "idd-plan: the aborted row has a meeting variant without Complexity (r2 #23)" 'Meeting Plan 中止：{reason}' "$IP_"
 assert_output_grep "idd-list: an undiagnosed meeting stays in the undiagnosed group" '歸 **undiagnosed** 組，下一步是 `/idd-diagnose #N`' "$IL_"
+# spectra-scenario: meeting-issue-type / meeting plan comment moves the phase
 assert_output_grep "idd-update: Meeting Plan is a planning row in the phase table" '| Meeting Plan | `planning` |' "$IU_"
+assert_output_grep "idd-update: only a Meeting Plan by a trusted account counts (#386)" "這一條只認受信任帳號寫的 comment" "$IU_"
 assert_output_grep "idd-update: the heading list names ## Meeting Plan"          '`## Meeting Plan`' "$IU_"
 # reference (task 5.1): the meeting section, its spec citation, and the sentinel rejection
 assert_output_grep "reference: a section on the issue type input (#383)"        '### The Diagnosis type — a diagnosed meeting drops the Complexity signal only' "$REF"
@@ -1415,6 +1425,7 @@ assert_true "idd-diagnose: the body-meeting trust block is extractable" "[ -n \"
 dg_run() {   # $1 = issue number, $2 = author_association the stubbed gh returns (FAIL = the lookup fails)
   ( NUMBER="$1" GITHUB_REPO=o/r DGA="$2" bash -c 'gh() { [ "$DGA" = FAIL ] && return 1; echo "$DGA"; }'$'\n'"$DG_SRC" 2>&1 )
 }
+# spectra-scenario: meeting-issue-type / an outside author's body declaration is not adopted
 for a_ in OWNER MEMBER COLLABORATOR; do
   assert_grep "idd-diagnose (run): a $a_ author's body meeting is adoptable" 'BODY_MEETING_TRUSTED=yes' "$(dg_run 7 "$a_")"
 done

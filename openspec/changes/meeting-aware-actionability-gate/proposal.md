@@ -58,3 +58,14 @@ actionability gate（#316，2026-10-06）把可路由的 `### Complexity` 值域
 - Affected code:
   - Modified: plugins/issue-driven-dev/scripts/lib/actionability.sh, plugins/issue-driven-dev/scripts/tests/actionability-gate/test.sh, plugins/issue-driven-dev/references/actionability-gate.md, plugins/issue-driven-dev/skills/idd-all/SKILL.md, plugins/issue-driven-dev/skills/idd-plan/SKILL.md, plugins/issue-driven-dev/skills/idd-implement/SKILL.md, plugins/issue-driven-dev/skills/idd-list/SKILL.md, plugins/issue-driven-dev/skills/idd-update/SKILL.md, plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md, plugins/issue-driven-dev/CHANGELOG.md, plugins/issue-driven-dev/README.md, plugins/issue-driven-dev/.claude-plugin/plugin.json, .claude-plugin/marketplace.json, README.md
   - New: plugins/issue-driven-dev/scripts/tests/actionability-gate/fixtures/meeting-routing.json
+
+## 封存前的更新（2026-12-21，#482、#433）
+
+四處在 change 完成之後改過，delta 已改成現在的行為，其餘不變：
+
+- 誰的 Diagnosis 算數：現在也算執行 pipeline 的帳號（#444、#458），改成引用主規格那兩條 requirement。
+- 保留的 branch：雲端 session 會推上去、不開 PR（#416）。
+- `## Meeting Plan` 只認有寫入權的帳號貼的（#386）。
+- 〈Diagnose records meeting〉括號裡對受信任帳號的說明，因第一點改寫。
+
+由 `actionability-gate`、`meeting-issue-type` 與 `type-source` suite 檢查。

@@ -66,3 +66,7 @@ authoritative_source = first_exists([
     - `plugins/issue-driven-dev/skills/idd-all/SKILL.md`
     - `plugins/issue-driven-dev/skills/idd-close/SKILL.md`
   - Removed: (none)
+
+## 封存前的更新（2026-12-21，#482、#433）
+
+核對過，與現在的 `rules/append-vs-modify.md`、`idd-update`、`idd-all` 一致。只有一處改寫：「Why inference by uniqueness was rejected」說的是理由，不是可以檢查的 Example，改成一般文字。由 `authoritative-source-producer` suite 檢查。

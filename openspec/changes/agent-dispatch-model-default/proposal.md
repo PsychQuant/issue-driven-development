@@ -33,3 +33,8 @@
   - Modified: plugins/issue-driven-dev/skills/idd-verify/ensemble-workflow.js, plugins/issue-driven-dev/skills/idd-verify/SKILL.md, plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md, plugins/issue-driven-dev/references/parallel-orchestration.md, plugins/issue-driven-dev/references/spectra-skills/{spectra-archive,spectra-audit,spectra-apply}/SKILL.md, plugins/issue-driven-dev/CHANGELOG.md
   - New: (none)
   - Removed: (none)
+
+## 封存前的更新（2026-12-21，#482、#433）
+
+- 主規格的 Example「a three-subsystem root cause」是這份 delta 寫成之後就漏掉的，照原樣封存會消失。補回來，改成 Scenario：它描述的是模型的調查過程，沒有測試能檢查。
+- 其餘與現在的 `idd-verify`、`idd-diagnose` 一致，由 `dispatch-model` suite 檢查。
