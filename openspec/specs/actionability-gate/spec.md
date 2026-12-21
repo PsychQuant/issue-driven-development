@@ -428,6 +428,43 @@ tests:
 -->
 
 ---
+### Requirement: The findings of a failed verify are not written as blockers
+
+`idd-update` SHALL write into `### Blocking` only what keeps the next step from starting and lies outside the code, and only these two kinds: a question the maintainer has to answer, and a dependency on another issue, an upstream fix or an outside condition. The findings of a verify round that failed SHALL go into a section of their own, `### Open verify findings`, which stays until a later verify round passed (a fix in progress keeps it); a condition that has to hold before the issue is closed, and not before it is fixed, is noted there. A finding whose Action is `Needs decision` is written into both. How the gate reads `### Blocking` does not change.
+
+#### Scenario: The fix round after a failed verify
+
+- **GIVEN** verify round 1 failed with two Blocking findings and nothing else is in the way
+- **WHEN** `idd-update` has written the status and `idd-implement` asks the gate
+- **THEN** the issue is actionable
+
+##### Example: what idd-update writes after a verify that failed
+
+| `### Blocking` | `### Open verify findings` | The gate reads a blocker |
+| --- | --- | --- |
+| `- (none)` | `- row 1, HIGH: …` | no |
+| `- waits for #12` | `- row 1, HIGH: …` | yes, `- waits for #12` |
+
+<!-- @trace
+source: idd-445-fix1
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/scripts/lib/verifyhistory.py
+  - plugins/issue-driven-dev/scripts/lib/stopmode.py
+  - plugins/issue-driven-dev/scripts/lib/reviewrules.py
+  - plugins/issue-driven-dev/scripts/plugin-dirs.py
+  - plugins/issue-driven-dev/scripts/verify-round.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-all-phase4-count/test.sh
+  - plugins/issue-driven-dev/scripts/tests/actionability-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/check-plugin-presence/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-round/rounds.sh
+-->
+
+---
 ### Requirement: A fence that opens on a list marker belongs to the list item
 
 A code fence that opens on the line of a list marker (`-`, `*`, `+`, a number with `.` or `)`, also nested) SHALL hide a Diagnosis heading inside it, as any other fence does. It SHALL end at its closing line or at the first line that is not blank and is not indented to the text of the item.

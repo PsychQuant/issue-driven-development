@@ -20,6 +20,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   aside three rules (the loop's answer for the round, the fix answer, the coverage line) and keeps every other one. It
   needs a Decision comment after the report and refuses while an unattended run is going on; the result and the squash
   message say what was set aside. Change `idd-641-accept-report`.
+- **`/idd-all-chain` takes `--accept-no-cross-model` and passes it on (#633).** It probes the cross-model seat once,
+  before it makes the cluster branch, and asks once for the whole chain. Change `idd-633-chain-passes-the-flag`.
+- **A used-up Codex quota is known before a verify round is spent (#629).** `verify-round.py probe` makes one short
+  request first. An attended run asks; an unattended `/idd-all` says so at the start, goes on without that reviewer,
+  opens the pull request and never merges by itself; `--accept-no-cross-model` answers the question in advance. When the
+  probe cannot tell, the seat is dispatched as usual. Change `idd-629-probe-the-cross-model-seat`.
+- **A verify report shows whether the rounds go round in circles, and the next fix then writes the spec first (#782).**
+  It lists what held each round, where, and whether the last fix brought it (read from git). When two rounds in a row
+  were held by the fix before them, or three by one kind of defect in one file, `next` asks for a requirement with a
+  check before the code; if that does not end it, the run stops. A run that reaches its round limit with Blocking
+  findings now opens the pull request and lists them instead of ending without one; only a security vulnerability still
+  does. Change `idd-782-rounds-that-go-round`.
+- **Every verify report states how large the change has become, next to the round before (#647).** Rules for fix rounds
+  are in `references/fix-rounds.md`: stop with a message instead of adding a mechanism, promise no more than the program
+  does, leave alone what the change did not bring. Change `idd-647-size-of-the-change`.
+- **From the second verify round on, the reviewers know what earlier rounds settled (#596).** `verify-round.py history`
+  builds the list from the verify reports, fix plans and Decision comments on GitHub. A claimed fix is something to
+  check; what the coordinator rejected, and serious findings filed for later, stay open. Change `idd-596-settled-facts`.
 - **A finding that only a maintainer can settle stops the run at once (#676).** The Findings table takes a fifth
   Action, `Needs decision`, for a finding whose fix would change what a Decision lists or accepts. `/idd-all` then
   stops without another fix and verify round, opens the pull request, does not merge, and lists the rows as action
@@ -307,6 +325,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read it and when a worktree is in the middle of a rebase of it. The default branch is brought up to date whatever
   the clone's refspec says. Changes `idd-650-delete-with-lease`, `idd-651-on-delete-workflow`,
   `idd-652-unsure-keeps-the-branch`.
+- **A finding says how its code is reached (#514).** A reviewer writes the chain of calls from the entry point, or what
+  it ran, or that it only read the code. The devil's advocate checks the premise of a finding before it confirms it, and
+  the coordinator does so before it classifies one. Change `idd-514-show-how-code-is-reached`.
+- **A check that only stops the program earlier is MEDIUM, not HIGH, when no requirement states it (#616).** Each fix
+  round added such checks, and the next round held the issue for them. The fix a reviewer proposes is one requirement
+  that covers them all. Every other behaviour change without a requirement stays HIGH. Change
+  `idd-616-stops-earlier-is-medium`.
 - **The figures of `/idd-implement` follow the attachment rules too (#415).** Step 5b uploaded them with
   `gh release upload --clobber`: without a question on a public repository, over an asset of the same name, and with a
   link fixed to github.com. They now go through `scripts/attach-upload.py`; when they are not uploaded the
@@ -499,6 +524,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and nothing said what to write instead; a table with the Status `open` was found out only when the diagnosis
   refused it. The question goes into a `### Clarity Surface` block in the format of `/idd-clarify`, with the Status
   `surfaced`.
+- **What the review of the verify convergence batch found (#629, #633, #634, #596, #782, #824, #514, #445).** A run that
+  started with the Codex quota used up no longer merges after a later round had the seat again: `init --codex-call`
+  writes the answer into the run state, and the close stage and `next` read it. A sub-run of a chain does not probe again.
+  The clean-up after a stopped verify looks at the run id again under the lock and removes the marker in the same
+  command. Earlier rounds keep the order of their commits and include reports on a pull request the issue points to. A
+  report GitHub did not render still needs its places, and a place in a deleted file is refused. A declared plugin
+  version must be exactly x.y.z. The cross-model seat is asked for the chain of calls it can see. `### Open verify
+  findings` stays until a later round passes. Changes `idd-629-fix1`, `idd-633-fix1`, `idd-634-fix1`, `idd-596-fix1`,
+  `idd-782-fix1`, `idd-824-fix1`, `idd-514-fix1`, `idd-445-fix1`.
+- **`idd-verify` and `idd-comment` find plugins that were loaded from a path (#824).** `plugin-dirs.py locate` looks at
+  `IDD_PLUGIN_DIRS` first, then at the plugin cache, and answers with the version floor in mind. A declared plugin
+  without a version is reported as that, not as too old. Change `idd-824-locate-a-plugin`.
+- **`idd-verify` finds the open pull request of an issue after the repository was renamed or transferred (#803).** Its
+  input detection now searches under the current name. Change `idd-803-input-detection-current-name`.
+- **A failed verify no longer blocks its own fix round (#445).** `idd-update` wrote the findings into `### Blocking`,
+  which the actionability gate reads as an outside blocker. They go into `### Open verify findings`. Change
+  `idd-445-findings-are-no-blocker`.
+- **A stopped run removes only its own record (#634).** `close-stage.py reset --run-id` leaves the run state of another
+  `/idd-all` on the same issue alone. Change `idd-634-reset-own-record`.
+- **The review rules reach the reviewers in their prompt, not inside the data (#798).** They followed the fenced spec
+  data in `spec-block.md`, so every seat reported them as instructions hidden in the evidence. `verify-round.py rules`
+  now writes one rules file for each seat, and the data files hold data only. Change `idd-798-rules-apart-from-data`.
 - **The carve-out branch of `idd-issue` Stage 4.5 writes through no symlink (#825).** Its own `touch` and its fixed
   scratch name `.gitignore.tmp` were outside the checks #447 added to the helper: a dangling `.gitignore` link
   could create a git hook, and a tracked `.gitignore.tmp` link could overwrite one. The branch refuses a symlinked

@@ -114,9 +114,10 @@ assert_true "the spec context is built after the external-writes block is staged
   "[ $(line_of "$VERIFY" '> "$VERIFY_DIR/ew-block.md"') -lt $(line_of "$VERIFY" '> "$VERIFY_DIR/spec-block.md"') ]"
 assert_eq "every manual reviewer prompt is told to read the spec context" \
   "$(grep -cF 'External-writes context: $VERIFY_DIR/ew-block.md' "$VERIFY")" "$(grep -cF 'Spec context: $VERIFY_DIR/spec-block.md' "$VERIFY")"
-assert_grep "the regression rule: behaviour no requirement states is HIGH" "no requirement" "$V_TXT"
+RULES_TXT="$(read_file "$PLUGIN/scripts/lib/reviewrules.py")"   # the rules are IDD's own text, apart from the data (#798)
+assert_grep "the regression rule: behaviour no requirement states is HIGH" "no requirement" "$RULES_TXT"
 assert_grep "the regression rule: a false no-behaviour-change declaration is HIGH" "no-behaviour-change" "$V_TXT"
-assert_grep "the test rule: a marked test that does not check its Example is MEDIUM or above" "MEDIUM or above" "$V_TXT"
+assert_grep "the test rule: a marked test that does not check its Example is MEDIUM or above" "MEDIUM or above" "$RULES_TXT"
 assert_grep "Step 3 turns the two checks into Blocking rows" "spec-block.md" "$(sed -n '/^### Step 3: /,/^### Step 3.5: /p' "$VERIFY")"
 assert_grep "the spec context is the code profile's only" "code profile" "$(sed -n '/SPEC CONTEXT/,/spec-block.md/p' "$VERIFY")"
 assert_grep "verify-profiles says the code profile carries the spec context" "spec-block" "$(read_file "$PROFILES")"
@@ -159,7 +160,7 @@ echo "spec-wrapper-contract: verify round 1 fixes (idd-480-fix1)"
 SB="$(sed -n '/規格對照（#480）/,/^DA_FOCUS_SUFFIX=/p' "$VERIFY")"
 assert_grep "verify chooses the comment with spec-change.py ic" 'spec-change.py" ic --comments' "$SB"
 refute_grep "… and has no selection of its own" 'author_association ==' "$SB"
-assert_grep "reviewers judge No executable check reasons" 'No executable check:' "$(printf '%s' "$SB" | grep -F 'Every reviewer')"
+assert_grep "reviewers judge No executable check reasons" 'No executable check:' "$RULES_TXT"
 B3P="$(sed -n '/^### Phase 3b: /,/^#### Step 3b.1: /p' "$ALL")"
 assert_true "Phase 3b runs the preflight before it checks for Spectra" \
   "[ $(printf '%s\n' "$B3P" | grep -nF 'spec-change.py" preflight' | head -1 | cut -d: -f1) -lt $(printf '%s\n' "$B3P" | grep -nF 'type -P spectra' | head -1 | cut -d: -f1) ]"
@@ -279,7 +280,7 @@ specctx() { # profile base head → OUT (SPEC_BLOCK set?|CONTEXT_BLOCK|DA_FOCUS_
   OUT=$(env -i HOME="$HOME" PATH="$W2/vbin:/usr/bin:/bin" VERIFY_DIR="$W2/vdir" CLAUDE_PLUGIN_ROOT="$PLUGIN" \
         VERIFY_PROFILE="$1" BASE_SHA="$2" FROZEN_SHA="$3" CWD="$W2/vrepo" GITHUB_REPO=o/r NUMBER=1 FAKE_COMMENTS="$W2/comments.json" \
         "${GITENV[@]}" \
-        bash --norc --noprofile -c 'CONTEXT_BLOCK="ctx"; DA_FOCUS_SUFFIX="base"; . "$1" 2>/dev/null; S1=$(grep -n "^DA_FOCUS_SUFFIX=" "$2" | tail -1 | cut -d: -f1); eval "$(sed -n "$((S1 + 1))p" "$2")"; printf "%s|%s|%s" "$([ -n "$SPEC_BLOCK" ] && echo set || echo EMPTY)" "${CONTEXT_BLOCK%%$'"'"'\n'"'"'*}" "$DA_FOCUS_SUFFIX"' _ "$W2/specctx.sh" "$VERIFY" </dev/null)
+        bash --norc --noprofile -c 'CONTEXT_BLOCK="ctx"; DA_FOCUS_SUFFIX="base"; . "$1" >/dev/null 2>&1; S1=$(grep -n "^DA_FOCUS_SUFFIX=" "$2" | tail -1 | cut -d: -f1); eval "$(sed -n "$((S1 + 1))p" "$2")"; printf "%s|%s|%s" "$([ -n "$SPEC_BLOCK" ] && echo set || echo EMPTY)" "${CONTEXT_BLOCK%%$'"'"'\n'"'"'*}" "$DA_FOCUS_SUFFIX"' _ "$W2/specctx.sh" "$VERIFY" </dev/null)
 }
 specctx prose "" ""
 assert_eq "prose profile: no spec block, context and DA focus unchanged" "EMPTY|ctx|base" "$OUT"
@@ -293,8 +294,10 @@ specctx code "$VB" "$VH"
 SBF="$(cat "$W2/vdir/spec-block.md")"
 assert_eq "code profile with a range: the token appears only in the header and the two fence lines" 3 "$(printf '%s\n' "$SBF" | grep -o "$TOKEN" | wc -l | tr -d ' ')"
 assert_grep "… the token inside the data is neutralised" "[fence]" "$SBF"
-assert_true "… the review rules come after the closing fence" \
-  "[ $(printf '%s\n' "$SBF" | grep -n "^${TOKEN}>>>\$" | cut -d: -f1) -lt $(printf '%s\n' "$SBF" | grep -n '^Review rules' | cut -d: -f1) ]"
+# spec-example: idd-verify / where the review rules are
+assert_eq "… nothing follows the closing fence: the file holds data only (#798)" "${TOKEN}>>>" "$(printf '%s\n' "$SBF" | tail -1)"
+for w in "Review rules" "reviewer" "HIGH finding" "coordinator"; do refute_grep "… no text to a reviewer in it: $w" "$w" "$SBF"; done
+assert_grep "the rules are in a file of their own, for the prompt" "no requirement states it" "$(cat "$W2/vdir/rules_regression.md")"
 assert_grep "… and the DA focus gains the spec checks" "Spec checks (#480)" "$OUT"
 
 echo "spec-wrapper-contract: verify round 3 fixes in the text (idd-480-fix3)"

@@ -8,6 +8,14 @@ this helper whether one of them holds the plugin.
 
 Usage:
   plugin-dirs.py find --plugin <name>
+  plugin-dirs.py locate --plugin <name> --marketplace <marketplace> --min <version>
+
+`locate` answers for a skill that needs the plugin's own files and a version floor (#824): the directory `find`
+gives when IDD_PLUGIN_DIRS is set and holds the plugin, else the highest x.y.z folder of the plugin cache. The
+version is the folder's name in the cache and plugin.json's "version" in a declared directory. It prints one JSON
+object {"dir", "version", "source", "status", "reason"} and exits 0 for every status; the status is one of four:
+ok · absent · too-old · version-unknown (a declared directory whose plugin.json gives no x.y.z version: it is not
+taken for new enough). "dir" and "version" are empty when they are not known.
 
 IDD_PLUGIN_DIRS is read from the environment: entries separated by `:`. Each entry is one of exactly two
 shapes, and no other:
@@ -33,6 +41,7 @@ Exit:
 
 import json
 import os
+import re
 import sys
 
 MANIFEST = os.path.join(".claude-plugin", "plugin.json")
@@ -103,9 +112,57 @@ def look(entry, plugin):
     return None, lines
 
 
+def declared(plugin):
+    """The directory of a declared plugin, or ""."""
+    for entry in os.environ.get("IDD_PLUGIN_DIRS", "").split(":"):
+        found = look(entry, plugin)[0] if entry else None
+        if found:
+            return found
+    return ""
+
+
+def parts(version):
+    """(x, y, z) of a version that is exactly three numbers, else None."""
+    m = re.fullmatch(r"([0-9]+)\.([0-9]+)\.([0-9]+)", version)   # 0.7.0-rc.1 and 0.7.0dev are not x.y.z
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def locate(plugin, marketplace, floor):
+    root, source, version = declared(plugin), "declared", ""
+    if root:
+        with open(os.path.join(root, MANIFEST), "rb") as f:
+            given = json.loads(f.read().decode("utf-8")).get("version")
+        version = given if isinstance(given, str) and parts(given) else ""
+    else:
+        source = "cache"
+        home = os.path.join(os.path.expanduser("~"), ".claude", "plugins", "cache", marketplace, plugin)
+        try:
+            names = [n for n in os.listdir(home) if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", n) and os.path.isdir(os.path.join(home, n))]
+        except OSError:
+            names = []
+        if names:
+            version = max(names, key=parts)
+            root = os.path.join(home, version)
+    if not root:
+        status, reason = "absent", f"{plugin} is not installed" + (" and no directory of IDD_PLUGIN_DIRS holds it" if os.environ.get("IDD_PLUGIN_DIRS") else "")
+    elif not version:
+        status, reason = "version-unknown", f"{plugin} is loaded from {shown(root)}, whose plugin.json gives no version x.y.z; {floor} or newer is needed"
+    elif parts(version) < parts(floor):
+        status, reason = "too-old", f"{plugin} {version} is older than {floor}"
+    else:
+        status, reason = "ok", ""
+    return {"dir": root, "version": version, "source": source if root else "", "status": status, "reason": reason}
+
+
 def main(argv):
+    if len(argv) == 7 and argv[0] == "locate":
+        given = dict(zip(argv[1::2], argv[2::2]))
+        names = [given.get("--plugin", ""), given.get("--marketplace", "")]
+        if all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", n) for n in names) and parts(given.get("--min", "")):
+            print(json.dumps(locate(*names, given["--min"]), ensure_ascii=False))
+            return 0
     if len(argv) != 3 or argv[0] != "find" or argv[1] != "--plugin" or not argv[2]:
-        print("usage: plugin-dirs.py find --plugin <name>", file=sys.stderr)
+        print("usage: plugin-dirs.py find --plugin <name> | locate --plugin <name> --marketplace <marketplace> --min <x.y.z>", file=sys.stderr)
         return 2
     plugin = argv[2]
     value = os.environ.get("IDD_PLUGIN_DIRS", "")
