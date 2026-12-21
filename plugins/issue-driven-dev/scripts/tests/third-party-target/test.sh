@@ -8,7 +8,7 @@
 #                write the Clarity Surface into an issue the user cannot write to, and stores it nowhere
 #   idd-issue    Step 0.5.E does not run outside a git work tree; Step 0.5.F asks before it stores the
 #                target; Step 4.5 makes no milestone and Step 4.6 leaves no placeholder without write access;
-#                Step 4.7 keeps its audit block in the local record and files no sibling issue upstream
+#                Step 4.7 keeps its audit block in the local record and files no sibling issue upstream (#429)
 #   idd-update   Step 5 writes Current Status to the local record instead of the issue
 #
 # `gh` is a stub on PATH that records every call; `gh-egress.sh` is a stub that records what would be
@@ -254,6 +254,45 @@ assert_output_grep "the reference names the local record" '.claude/.idd/<owner>/
 assert_output_grep "config-protocol: write-back asks the helper" "target-place.py" "$PLUGIN/references/config-protocol.md"
 assert_output_grep "the inventory of writers names the local record" '.claude/.idd/<owner>/<repo>/<N>' "$PLUGIN/references/working-tree-writers.md"
 assert_true "idd-issue: a target named in words counts as --target" 'grep -q "文字點名" "$IS"'
+
+echo "── idd-issue Step 4.7: the sister sweep writes nothing upstream ──"
+block "$IS" 'linked-context-siblings.md' "$TMP/s47.sh"
+assert_exit "the Step 4.7 block is found" 0 "$?"
+AUDIT=$'### Linked-Context Siblings Filed\n\n- not filed (no write access): [bug] the other thing'
+s47() { local sh="$1" dir="$2" repo="$3" audit="$4"; shift 4; (cd "$dir" && env "$@" GITHUB_REPO="$repo" NEW_ISSUE_NUMBER=9 SIBLING_AUDIT="$audit" "$sh" "$TMP/s47.sh" 2>&1); }
+# spec-example: third-party-target / the sister sweep of an issue the user cannot write to
+for sh in $(printf '%s' "$SHELLS"); do L="${sh#"$TMP"/sh/}"
+  rm -rf "$HOME/.claude"; reset; OUT=$(s47 "$sh" "$PLAIN" them/up "$AUDIT" IDD_ALL_UNATTENDED=)
+  assert_grep "[$L] third-party: the block says so" "sweep: third-party" "$OUT"
+  refute_grep "[$L] third-party, a person is there: not marked unattended" "sweep: unattended" "$OUT"
+  assert_eq "[$L] third-party: the audit block is in the local record" "$AUDIT" "$(cat "$HOME/.claude/.idd/them/up/9/linked-context-siblings.md" 2> /dev/null)"
+  assert_eq "[$L] third-party: nothing is sent" "" "$(cat "$EGRESS_LOG")"
+  assert_eq "[$L] third-party: GitHub is asked for the permission and nothing else" "api repos/them/up" "$(cat "$GH_LOG")"
+  assert_true "[$L] third-party: nothing is written in the current directory" '[ -z "$(ls -A "$PLAIN")" ]'
+  rm -rf "$HOME/.claude"; OUT=$(s47 "$sh" "$PLAIN" them/up "" IDD_ALL_UNATTENDED=)
+  assert_true "[$L] third-party, no candidate: no record is made" none_written
+  assert_grep "[$L] third-party, no candidate: the answer is still printed" "sweep: third-party" "$OUT"
+  rm -rf "$HOME/.claude"; OUT=$(s47 "$sh" "$PLAIN" them/up "$AUDIT" IDD_ALL_UNATTENDED=1)
+  assert_grep "[$L] third-party, unattended: the block says nothing is asked or filed" "sweep: unattended" "$OUT"
+  rm -rf "$HOME/.claude"; reset; OUT=$(s47 "$sh" "$PLAIN" mine/own "$AUDIT" IDD_ALL_UNATTENDED=1)
+  assert_grep "[$L] write access: the sweep goes on as before" "sweep: write" "$OUT"
+  refute_grep "[$L] write access: the unattended line is not printed" "sweep: unattended" "$OUT"
+  assert_true "[$L] write access: no local record" none_written
+  rm -rf "$HOME/.claude"; OUT=$(s47 "$sh" "$PLAIN" gone/away "$AUDIT" IDD_ALL_UNATTENDED=)
+  assert_grep "[$L] permissions unreadable: third-party" "sweep: third-party" "$OUT"
+done
+rm -rf "$HOME/.claude"
+# spec-example: third-party-target / the rule of the sister sweep is written down
+assert_output_grep "the reference has the section of the sister sweep" "## sister sweep" "$REF"
+assert_output_grep "the reference: filing upstream needs a confirmation in the same run" "這一次執行裡" "$REF"
+assert_output_grep "the reference: never in unattended mode" "無人值守" "$REF"
+assert_output_grep "the reference: the closed list has the audit block and the sibling issues" "linked-context-siblings.md" "$REF"
+IC="$PLUGIN/references/ic-r011-checkpoint.md"
+assert_output_grep "IC_R011: the fifth case in which nothing is filed by default" "exactly five conditions" "$IC"
+assert_output_grep "IC_R011: and it points to the rule" "third-party-target.md" "$IC"
+# spec-example: idd-ic-r011-checkpoint / filed audit trail entry
+assert_output_grep "IC_R011: the audit string of filed issues is written as a list of numbers" 'Filed: #NNN, #MMM' "$IC"
+assert_output_grep "the inventory of writers names the second record" "linked-context-siblings.md" "$PLUGIN/references/working-tree-writers.md"
 
 assert_true "the real home folder was not used" '[ "$(cd "$HOME" && pwd -P)" = "$(cd "$TMP/home" && pwd -P)" ]'
 print_summary "third-party-target"

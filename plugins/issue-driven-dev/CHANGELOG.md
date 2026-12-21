@@ -36,6 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the Current Status block to a local record below the home folder (`.claude/.idd/<owner>/<repo>/<N>/`) and leaves
   the body of the issue as it is; the lifecycle skills post no dashboard comment there. The Diagnosis, the reports
   and pull requests are posted as before. Change `idd-363-cross-target-no-trace`.
+- **The sister sweep of `/idd-issue` writes nothing into a repository you cannot write to (#429).** Step 4.7 no
+  longer appends its audit block to the new issue or files sibling issues there: the block goes to the local record
+  (`linked-context-siblings.md`) and the candidates are listed in the report. A candidate is filed upstream only
+  after you say so in the same run, and never in an unattended run. Change `idd-429-sister-sweep-no-upstream`.
 - **A maintainer can merge a verify round that did not pass, by a decision that is on record (#641).** It was done by
   patching the helper at run time. `close-stage.py run --accept-report <comment id> --max-severity LOW|MEDIUM` sets
   aside three rules (the loop's answer for the round, the fix answer, the coverage line) and keeps every other one. It

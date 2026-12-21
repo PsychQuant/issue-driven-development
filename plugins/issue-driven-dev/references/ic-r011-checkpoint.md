@@ -55,7 +55,7 @@ Issue body MUST include the canonical **Source footer** (see Section 7) for trac
 
 ### 1.3 When the default path is NOT taken
 
-The default file path is bypassed under exactly four conditions:
+The default file path is bypassed under exactly five conditions:
 
 | Trigger | Path taken |
 |---------|-----------|
@@ -63,6 +63,7 @@ The default file path is bypassed under exactly four conditions:
 | `AI_LOW_BAR_ISSUE_FILING=false` env var set | Legacy ask path (Section 1.6 — reverts to pre-flip 3-option) |
 | `# Disable IC_R011` flag in repo CLAUDE.md | Legacy ask path (Section 1.6) |
 | Unattended mode (no TTY) + env var bypass | Implicit (a) skip + audit trail (Section 5 fallback chain) |
+| `/idd-issue` Step 4.7 and the user has no write access to the repository of the issue (`scripts/target-place.py access` is not `write`, #429) | Nothing is filed and the issue body is not edited: the audit block goes to the local record and the candidates are listed in the report ([`third-party-target.md`](third-party-target.md)). Filing upstream needs the user's explicit confirmation in that run; never in unattended mode |
 
 If none of the above apply → default file path proceeds without AskUserQuestion.
 

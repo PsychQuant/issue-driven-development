@@ -1,4 +1,4 @@
-# 別人的 repo：IDD 不留下自己的痕跡（#363、#364）
+# 別人的 repo：IDD 不留下自己的痕跡（#363、#364、#429）
 
 issue 開在使用者不擁有的 repo 時，IDD 自己的流程產物不寫進那個 repo，也不寫進目前所在的無關資料夾。本檔是這條規則的正本；`idd-issue`、`idd-clarify`、`idd-update` 與 [`dashboard-comment.md`](dashboard-comment.md) 引用本檔，判定一律交給 `scripts/target-place.py`，不靠模型記憶。
 
@@ -33,6 +33,9 @@ issue 開在使用者不擁有的 repo 時，IDD 自己的流程產物不寫進�
 | 5 | `access` 是 `third-party` | 把 `## Current Status` 寫進 issue 正文 | 寫進本機紀錄 `current-status.md` | `idd-update` Step 5 |
 | 6 | `access` 是 `third-party` | 貼或更新 dashboard comment | 不貼，也不另存 | [`dashboard-comment.md`](dashboard-comment.md)，`idd-diagnose`、`idd-implement`、`idd-verify`、`idd-close` |
 
+| 7 | `access` 是 `third-party` | 把 `### Linked-Context Siblings Filed` 寫進 issue 正文 | 寫進本機紀錄 `linked-context-siblings.md` | `idd-issue` Step 4.7 |
+| 8 | `access` 是 `third-party` | 在那個 repo 開 sibling issue | 列在 Step 5 的報告當建議（見〈sister sweep〉） | `idd-issue` Step 4.7 |
+
 第 1 項有一個例外，也只有這一個：目前的目錄是別人 repo 的 clone，使用者在 E-TP 選了「自己的 tracking repo」。那一格照 #192 寫回設定並寫 `.git/info/exclude`（`remember --tracking`），因為那份設定就是 #192 的目的，而且留在 clone 裡、不會被推送。目錄不在 git work tree 裡時，這個例外不適用。
 
 使用者在指令裡用文字點名 target（「開到 `owner/repo`」）視同 `--target owner/repo`：不寫回設定，不進 fork 偵測。
@@ -50,10 +53,22 @@ issue 開在使用者不擁有的 repo 時，IDD 自己的流程產物不寫進�
 | 檔名 | 寫入者 | 內容 |
 |------|--------|------|
 | `current-status.md` | `idd-update` Step 5 | 本來要寫進正文的 `## Current Status` 區塊，每次整份取代 |
+| `linked-context-siblings.md` | `idd-issue` Step 4.7 | 本來要寫進正文的 `### Linked-Context Siblings Filed` 區塊：每個候選一行，寫明沒有開 issue，或使用者確認後開出的編號 |
 
 寫入只經 `target-place.py record`，檔名是封閉清單，其他名稱會被拒絕。路徑上有 symbolic link 時不寫。這份紀錄目前沒有 skill 會讀：`idd-list` 與 `idd-update` 的 phase 仍然從 issue 的 comment 推導。
 
 Clarity Surface 不存本機紀錄：沒有寫入權的 issue 不會由使用者來 diagnose，存了也沒有人讀。
+
+## sister sweep（`idd-issue` Step 4.7，#429）
+
+對沒有寫入權的 repo，Step 4.7 預設不寫任何東西。IC_R011 的「預設直接開」在這裡不適用（[`ic-r011-checkpoint.md`](ic-r011-checkpoint.md) §1.3 第五列）。
+
+1. 稽核區塊不寫進剛建立的 issue 正文，存進本機紀錄 `linked-context-siblings.md`。沒有候選時不寫紀錄。
+2. 候選不開 issue。Step 5 的報告把每個候選列成一行建議：標題，以及它是從哪裡看出來的。
+3. 要把其中幾張開到上游，必須是使用者在這一次執行裡，看過列出的候選之後明確說要開哪幾張。先前的授權、設定檔、`AI_LOW_BAR_ISSUE_FILING` 都不算。確認過的那幾張照一般的建立流程送出（`gh-egress.sh create`，隱私審查用 `enforce`），本機紀錄補上編號；正文仍然不寫稽核區塊。
+4. 無人值守（`is_unattended`）時不問、不開，候選只留在本機紀錄與報告。
+
+這三種以外的去處（例如改開到使用者自己的 tracking repo）目前沒有做：使用者要的話，對那個 repo 另外跑一次 `/idd-issue --target`。
 
 ## 為什麼
 

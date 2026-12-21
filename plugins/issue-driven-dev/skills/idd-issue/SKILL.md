@@ -1527,6 +1527,19 @@ Empty surface list = legitimate silent no-op(per canonical §4 `(none surfaced)`
 - **Audit trail target**:`### Linked-Context Siblings Filed` (since v2.48.0; the heading itself carries no version or issue number, canonical §4.1) PATCHed into the just-created issue body(per canonical §4.1 heading conventions table)。 `(category: audit-block-append, scope: "### Linked-Context Siblings Filed")` per [`rules/append-vs-modify.md`](../../rules/append-vs-modify.md)。
 - **Non-blocking** — user skip / empty list 都不阻擋 Step 5 報告完成。
 
+**沒有寫入權（#429）**：開任何 issue 之前先跑下面的區塊（`SIBLING_AUDIT` = 本來要寫進正文的稽核區塊）。不是 `sweep: write` 時照 [`references/third-party-target.md`](../../references/third-party-target.md)〈sister sweep〉：正文不寫、候選不開、只列進 Step 5 的報告；開到上游須使用者當次明確確認，`sweep: unattended` 時不問也不開。
+
+```bash
+SWEEP_ACCESS=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" access --repo "$GITHUB_REPO") || SWEEP_ACCESS=third-party
+if [ "$SWEEP_ACCESS" != write ]; then
+  [ -z "${SIBLING_AUDIT:-}" ] || printf '%s\n' "$SIBLING_AUDIT" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" record --repo "$GITHUB_REPO" --number "$NEW_ISSUE_NUMBER" --name linked-context-siblings.md \
+    || echo "⚠ Step 4.7: 本機紀錄沒有寫成，候選只列在報告裡" >&2
+  . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh"
+  ! is_unattended "$(git rev-parse --show-toplevel 2>/dev/null || pwd)" || echo "sweep: unattended"
+fi
+echo "sweep: $SWEEP_ACCESS"
+```
+
 **Default behavior (v2.72.0+)**: File by default per canonical §1.1。Skip requires 3-category taxonomy per canonical §1.4((a) unactionable / (b) infeasible / (c) blocked-on-external → filed with `parking-lot`（#316 收斂：`blocker:*` 從未建立過；`parking-lot` 是 actionability gate 的一級訊號，貼了即 parked）)。Escape hatch(`AI_LOW_BAR_ISSUE_FILING=false` env var / `# Disable IC_R011` CLAUDE.md flag)reverts to legacy 3-option ask per canonical §5。
 
 > **Why light-touch deviation**: per canonical §6 eligibility table, `/idd-issue` is SHALL-tier but light-touch(filing-active moment) — default file still applies, but heuristic gating prevents double-prompt friction on clean single-issue invocations。
