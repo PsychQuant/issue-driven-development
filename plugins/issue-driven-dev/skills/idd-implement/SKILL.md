@@ -187,7 +187,7 @@ case "$LOCK_RC" in
   3) # Another LIVE session holds the tree. Self-escalate into a standalone clone
      #    (#488; not a linked worktree: Spectra there writes into the main tree) —
      #    do NOT wait for the holder (idle != done; isolate now). The helper's own
-     #    lines (what it made, the `ci:` line) stay visible on stderr.
+     #    lines (what it made, the `config:` line) stay visible on stderr.
      echo "→ tree held by a live session → escalating to a standalone clone"
      WT=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" create "$NUMBER" --repo-root "$CWD" | tail -1)
      if [ -n "$WT" ] && [ -d "$WT" ]; then
@@ -212,7 +212,7 @@ esac
 
 完整契約見 [`references/worktree-isolation.md`](../../references/worktree-isolation.md) § Tree-lock。
 
-> **在 clone 裡（#488）**：之後每一步都在 `$CWD` 做，Spectra 的指令先 `cd "$CWD"` 再下（它沒有目錄選項）。clone 從 origin 的預設 branch 開始，主資料夾還沒 push 的 commit 不在裡面。helper 印的 `ci:` 那一行說明本機 CI 設定有沒有帶過去。clone 的內容、`ci` 的條件與結束碼見 [`references/worktree-isolation.md`](../../references/worktree-isolation.md) § Standalone clone。
+> **在 clone 裡（#488）**：之後每一步都在 `$CWD` 做，Spectra 的指令先 `cd "$CWD"` 再下（它沒有目錄選項）。clone 從 origin 的預設 branch 開始，主資料夾還沒 push 的 commit 不在裡面。helper 印的 `config:` 那一行說明主資料夾的設定檔有沒有帶過去。clone 的內容、`ci` 的條件與結束碼見 [`references/worktree-isolation.md`](../../references/worktree-isolation.md) § Standalone clone。
 
 ### Step 0.5: Resolve PR vs Direct-commit Path
 

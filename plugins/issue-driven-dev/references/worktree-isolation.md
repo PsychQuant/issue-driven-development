@@ -213,14 +213,14 @@ clone 的位置與內容：
 
 **Spectra 的指令一律先 `cd "$CWD"` 再下。** Spectra CLI 沒有目錄選項，讀寫的是 shell 所在的 repo；`spec-change.py` 的子指令吃 `--cwd`，Spectra 不吃。在 clone 以外的目錄下 `spectra new change`、`spectra list`、`spectra archive`，狀態會寫進另一個 repo。
 
-**本機 CI 設定**。CI 閘門只讀 repo 自己未追蹤的 `.claude/.idd/local.json`，新的 clone 沒有這個檔。`create` 把主資料夾那一份的 `ci` 欄位複製過去（只有 `ci`，其他欄位不帶），條件是下面四項都成立。這是封閉列舉，不得依性質相似類推；任何一項不成立就不複製，閘門在 clone 裡照舊回 not-configured。
+**本機設定檔**。CI 閘門與 `project-test.py` 只從 repo 自己未追蹤的 `.claude/.idd/local.json` 讀指令，新的 clone 沒有這個檔。`create` 把主資料夾那一份整個複製過去（逐位元組，#843），所以在 clone 裡讀到的 `ci`、`project_tests`、`pr_policy`、`verify_stop`、`merged_branch` 與其他欄位都和主資料夾一樣。條件是下面四項都成立。這是封閉列舉，不得依性質相似類推；任何一項不成立就不複製，clone 裡的讀取端照一般新 clone 的方式找設定。
 
 1. 主資料夾的 `.claude`、`.claude/.idd`、`.claude/.idd/local.json` 都不是 symlink、屬於執行的使用者、group 與 others 不可寫。
-2. `local.json` 是一般檔案而且 git 沒有追蹤它；兩個資料夾裡沒有 `.git`，也不是 submodule。
-3. 檔案讀得成 JSON 物件，`ci` 是物件。
+2. `local.json` 是一般檔案而且 git 沒有追蹤它；兩個資料夾裡沒有 `.git`，也不是 submodule。第 1、2 項由 `scripts/lib/configsource.py` 判定，與 CI 閘門問的是同一份檢查（#841）。
+3. 檔案不超過 1 MiB、讀得成 JSON 物件；有 `ci` 的話它是物件。
 4. clone 裡的 `.claude`、`.claude/.idd` 是一般資料夾或不存在，`local.json` 沒有被追蹤、也還不存在。
 
-helper 在 stderr 印一行說明結果，開頭只有四種：`ci: copied`、`ci: none`（主資料夾沒有這個檔，或檔裡沒有 `ci`）、`ci: not copied`（附原因）、`ci: kept`（沿用的 clone 已經有檔）。
+helper 在 stderr 印一行說明結果，開頭只有四種：`config: copied`（後面列出檔案設了哪些最上層欄位，不印任何值）、`config: none`（主資料夾沒有這個檔）、`config: not copied`（附原因）、`config: kept`（沿用的 clone 已經有檔，不覆寫；舊版 helper 寫的只有 `ci` 的檔也一樣，要換成整份就先刪掉 clone 裡那個檔再跑一次 `create`）。
 
 **`routing-stats.jsonl` 在這種 clone 裡不寫。** `idd-verify` Step 5d 與 `idd-close` Step 4.5 先問 `in-clone`；是的話不呼叫 `idd-route`，印一行 `routing outcome not recorded: this run is in a standalone clone`，verify 報告也寫這一句。這個檔在有些 repo 是被追蹤的，寫進 clone 會弄髒受審的工作樹，不 commit 又會跟著 clone 消失。rest mode 的資料夾沒有這個 mark，照舊（#584）。
 

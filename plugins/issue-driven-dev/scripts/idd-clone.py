@@ -14,10 +14,10 @@ Usage:
       default branch at what origin has: a commit that exists only in the main folder is not in it.
       In the clone: its submodules, checked out at any depth (without a password prompt; git skips one whose update is
       none), and when one cannot be, no clone is handed out (#842); user.name and user.email of the main folder; an
-      exclude file for what the plugin keeps out of git; a mark in its git directory; and `.claude/.idd/local.json`
-      holding only the `ci` field of the main folder's own, when that file meets the conditions the CI gate sets for it
+      exclude file for what the plugin keeps out of git; a mark in its git directory; and a copy of the main folder's
+      own `.claude/.idd/local.json`, the whole file, when that file meets the conditions the CI gate sets for it
       (below).
-      stdout: the directory, on the last line. stderr: what was done, with one line that begins `ci:`.
+      stdout: the directory, on the last line. stderr: what was done, with one line that begins `config:`.
   idd-clone.py in-clone --cwd <dir>
       Exit 0 and print the main folder when <dir> is inside a clone that `create` made; exit 1 otherwise.
   idd-clone.py list --repo-root <dir>
@@ -29,16 +29,16 @@ Usage:
       "cleanup" below holds; otherwise it stays and each reason is printed. stdout: `removed <dir>`, `kept <dir>` or
       `absent <dir>`.
 
-The `ci` field is copied only when all of these hold (closed list; anything else is "not copied", and the gate in
-the clone answers not-configured as it does in any fresh clone):
+The file is copied, byte for byte, only when all of these hold (closed list; anything else is "not copied", and a
+reader in the clone finds the config it finds in any fresh clone):
   1. `.claude`, `.claude/.idd` and `.claude/.idd/local.json` of the main folder are no symbolic links, belong to
      the user who runs this, and are not writable by group or others;
   2. `local.json` is a regular file that git does not track, and neither folder holds a `.git` entry or is a
-     submodule;
-  3. the file reads as a JSON object whose `ci` is an object;
+     submodule (1 and 2 are the answer of lib/configsource.py, the check the CI gate asks);
+  3. the file is at most 1 MiB and reads as a JSON object whose `ci`, when it has one, is an object;
   4. in the clone, `.claude` and `.claude/.idd` are real folders (or absent) and `local.json` is neither tracked nor
      already there.
-A file without a `ci` field, or no file, is `ci: none`.
+No file in the main folder is `config: none`. The line names the top-level fields the file sets, never a value.
 
 cleanup removes the folder only when all of these hold (closed list; anything else, and anything that cannot be
 read, keeps it):
@@ -81,6 +81,7 @@ WORKTREES = (".claude", "worktrees")
 MARK_NAME = "idd-clone-mark"   # in the git directory of the clone: the issue and the main folder it was made for
 CARRIED = ("user.name", "user.email")
 CONFIG_PARTS = (".claude", ".idd", "local.json")
+CONFIG_MAX_BYTES = 1 << 20
 # The clone's own exclude file: rest mode's three lines (rest-queue.py EXCLUDED_IN_DIR), and the copied config.
 EXCLUDED = (".claude/.idd/state/", ".claude/worktrees/", ".claude/.idd/tree-lock*", ".claude/.idd/local.json")
 GIT_ENV_DROPPED = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_PREFIX")
@@ -137,30 +138,30 @@ def tracked_reason(folder):
     return None
 
 
-def read_ci(top):
-    """('none', None) | ('refused', reason) | ('ok', the ci object) for the config of the main folder. Whether the
-    file is the user's own untracked one is lib/configsource.py's answer, the one the CI gate takes (#841)."""
+def read_config(top):
+    """('none', None) | ('refused', reason) | ('ok', (the file's bytes, its top-level keys)) for the config of the
+    main folder. Whether the file is the user's own untracked one is lib/configsource.py's answer, the one the CI
+    gate takes (#841)."""
     try:
         current = configsource.check(top, os.getuid(), run_git)
     except configsource.Refused as no:
         return ("none", None) if no.code == "missing" else ("refused", no.text())
     try:
         fd = os.open(current, os.O_RDONLY | NOFOLLOW)
-        with os.fdopen(fd, encoding="utf-8") as fh:
-            cfg = json.load(fh)
+        with os.fdopen(fd, "rb") as fh:
+            raw = fh.read(CONFIG_MAX_BYTES + 1)
+        cfg = json.loads(raw.decode("utf-8")) if len(raw) <= CONFIG_MAX_BYTES else None
     except (OSError, ValueError):
         cfg = None
     if not isinstance(cfg, dict):
         return "refused", "it cannot be read as a JSON object"
-    if "ci" not in cfg:
-        return "none", None
-    if not isinstance(cfg["ci"], dict):
+    if "ci" in cfg and not isinstance(cfg["ci"], dict):
         return "refused", "ci is not an object"
-    return "ok", cfg["ci"]
+    return "ok", (raw, sorted(cfg))
 
 
-def write_ci(clone, ci):
-    """Write {"ci": ci} as the clone's own untracked config. Returns None, or why it was not written."""
+def write_config(clone, raw):
+    """Write the bytes as the clone's own untracked config. Returns None, or why it was not written."""
     why = tracked_reason(clone)
     if why:
         return why + " in the clone"
@@ -183,22 +184,26 @@ def write_ci(clone, ci):
         return "the clone already has a .claude/.idd/local.json"
     except OSError as exc:
         return f"could not write the clone's config ({exc.strerror})"
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        json.dump({"ci": ci}, fh, indent=2, sort_keys=True)
-        fh.write("\n")
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(raw)
     return None
 
 
-def copy_ci(top, clone):
-    kind, value = read_ci(top)
+def copy_config(top, clone):
+    """#843: the whole file, so that a run in the clone reads the settings a run in the main folder reads. A copy
+    that held `ci` alone hid every other field of the main folder's file from the readers that walk up."""
+    kind, value = read_config(top)
     if kind == "none":
-        say("ci: none — the main folder has no ci field in an untracked .claude/.idd/local.json; "
+        say("config: none — the main folder has no .claude/.idd/local.json of its own; "
             "the CI gate in the clone answers not-configured")
     elif kind == "refused":
-        say(f"ci: not copied — the main folder's .claude/.idd/local.json: {value}")
+        say(f"config: not copied — in the main folder, {value}")
     else:
-        why = write_ci(clone, value)
-        say(f"ci: not copied — {why}" if why else "ci: copied — the ci field of the main folder's .claude/.idd/local.json")
+        raw, keys = value
+        why = write_config(clone, raw)
+        fields = ", ".join(repr(k)[1:-1] for k in keys) or "no field"
+        say(f"config: not copied — {why}" if why else
+            f"config: copied — the main folder's .claude/.idd/local.json, whole; it sets {fields}")
 
 
 def same_origin(top, url, got):
@@ -298,9 +303,9 @@ def create(n, root):
         say(f"reusing the clone of #{n}: {dest}")
         ignore_in_main(top)
         if not os.path.lexists(os.path.join(dest, *CONFIG_PARTS)):
-            copy_ci(top, dest)
+            copy_config(top, dest)
         else:
-            say("ci: kept — the clone already has a .claude/.idd/local.json")
+            say("config: kept — the clone already has a .claude/.idd/local.json")
         print(dest)
         return 0
     ignore_in_main(top)
@@ -333,7 +338,7 @@ def create(n, root):
                 json.dump({"issue": n, "root": top}, fh)
         except OSError as exc:
             raise Stop(3, f"could not write into the clone: {exc.strerror or exc}")
-        copy_ci(top, tmp)
+        copy_config(top, tmp)
         if os.path.lexists(dest):
             raise Stop(4, f"{dest} appeared while the clone was made; nothing was put there")
         try:

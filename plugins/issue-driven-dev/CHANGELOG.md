@@ -641,6 +641,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   empty), and a bare name under a `pluginRoot` that cannot be used, are listed as not judged; before, they read as "not
   a member". A directory that exists outside the repository is still judged and not a member. Change
   `idd-815-bare-name-under-plugin-root`.
+- **The clone of a second session gets the main folder's whole `.claude/.idd/local.json`, not the `ci` field alone
+  (#843).** With `ci` alone in the clone, a reader that walks up found that file first, so `pr_policy`, `verify_stop`,
+  `merged_branch` and `project_tests` read as not set there, and a project's own `test_command` was silently replaced
+  by the command IDD composes; without a copy, `project-test.py plan` exited 6 in the clone. `idd-clone.py create` now
+  copies the file byte for byte, under the conditions it already checked, also when the file has no `ci`. Its stderr
+  line begins `config:` (it began `ci:`) and names the top-level fields the file sets. A clone that already has a
+  config keeps it. Change `idd-843-clone-carries-whole-config`.
 - **The CI gate confirms that every submodule of the checked commit is checked out before it runs the command
   (#826).** `git submodule update` exits 0 and leaves out a submodule whose update mode is `none` or that is not
   active, so the command ran without that content: a build that needed it was recorded as `fail`, and a check that did
