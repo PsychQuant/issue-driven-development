@@ -14,6 +14,11 @@ script before they make anything, and stop when the answer is not "no". The rule
       For a tracker the line also counts its children: the task-list entries of its body that start with an
       issue number (`- [ ] #12`), outside code blocks. When every child is closed it says the tracker can be closed.
 
+  tracker-check.py children --repo OWNER/REPO N
+      The open children of tracker N, one number per line, in the order its body lists them (what the chain queues
+      for a tracker root). A closed child is left out; a child that cannot be read is left out and named on stderr.
+      Exit 0; 1 when N itself cannot be read; 2 usage.
+
   tracker-check.py epic-body --count N --mode ordered|unordered
       The body of the Epic the bundle handler creates, on stdout: the Phase line first, `## Children` last
       (the --parent handler appends the children under it). Exit 2 for fewer than two items or another mode.
@@ -107,7 +112,8 @@ def answer(repo, n):
     return True, line
 
 
-def cmd_check(argv):
+def parse(argv):
+    """(repo, issue numbers as text) of `--repo OWNER/REPO N [N ...]`; Usage for anything else."""
     repo, numbers, i = None, [], 0
     while i < len(argv):
         if argv[i] == "--repo":
@@ -129,6 +135,31 @@ def cmd_check(argv):
     for n in numbers:
         if not NUMBER_RE.match(n):
             raise Usage(f"not an issue number: {n[:40]}")
+    return repo, numbers
+
+
+def cmd_children(argv):
+    repo, numbers = parse(argv)
+    if len(numbers) != 1:
+        raise Usage("children takes one issue number")
+    try:
+        issue = issue_view(repo, int(numbers[0]))
+    except Stop as exc:
+        print(f"{PREFIX}#{numbers[0]} could not be read: {exc}", file=sys.stderr)
+        return 1
+    kids = children_of(issue.get("body") if isinstance(issue, dict) else "")[:CHILD_LIMIT]
+    states = child_states(repo, kids)
+    unknown = [k for k in kids if states[k] == "unknown"]
+    if unknown:
+        print(f"{PREFIX}left out, their state could not be read: {refs(unknown)}", file=sys.stderr)
+    for k in kids:
+        if states[k] == "open":
+            print(k)
+    return 0
+
+
+def cmd_check(argv):
+    repo, numbers = parse(argv)
     found, failed = False, False
     for n in numbers:
         try:
@@ -175,10 +206,11 @@ def cmd_epic_body(argv):
 
 
 def main(argv):
-    commands = {"check": cmd_check, "epic-body": cmd_epic_body}
+    commands = {"check": cmd_check, "children": cmd_children, "epic-body": cmd_epic_body}
     try:
         if not argv or argv[0] not in commands:
-            raise Usage("usage: tracker-check.py check --repo OWNER/REPO N [N ...] | epic-body --count N --mode ordered|unordered")
+            raise Usage("usage: tracker-check.py check --repo OWNER/REPO N [N ...] | children --repo OWNER/REPO N | "
+                        "epic-body --count N --mode ordered|unordered")
         return commands[argv[0]](argv[1:])
     except Usage as exc:
         print(f"{PREFIX}{exc}", file=sys.stderr)

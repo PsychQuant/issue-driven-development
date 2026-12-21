@@ -22,8 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lines, not with a literal `\n`. A tracker is an issue with the label `north-star` or `epic`, or with that Phase line:
   one rule, in `scripts/lib/tracker.py`. `/idd-all` (rest mode included), `/idd-implement` and `/idd-verify` ask the new
   `scripts/tracker-check.py` before they create anything and stop for a tracker; its answer counts the closed children
-  and says when the tracker can be closed. See `references/milestone-first-tracking.md`. Change
-  `idd-357-epic-is-a-tracker`.
+  and says when the tracker can be closed. `/idd-all-chain` does not run a tracker either: it queues the open children
+  of the tracker in the order its body lists them. See `references/milestone-first-tracking.md`. Changes
+  `idd-357-epic-is-a-tracker`, `idd-357-fix1`.
 - **A maintainer can merge a verify round that did not pass, by a decision that is on record (#641).** It was done by
   patching the helper at run time. `close-stage.py run --accept-report <comment id> --max-severity LOW|MEDIUM` sets
   aside three rules (the loop's answer for the round, the fix answer, the coverage line) and keeps every other one. It

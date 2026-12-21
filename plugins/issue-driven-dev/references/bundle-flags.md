@@ -91,7 +91,7 @@ PATCH parent body 加 child entry 時,演算法保證 idempotency:
 ```
 1. 找 task list 段落:
    - 掃 parent body,找第一個含 `- [ ]` 或 `- [x]` 的連續區段(連續 = 中間沒有非 task list 行 / 段落分隔)
-   - 若找不到 → 在 body 末尾新增 `## Children` 段落作為 anchor(空段落,接著 append child)
+   - 若找不到 → 在 body 末尾新增 `## Children` 段落作為 anchor(空段落,接著 append child)。body 已經以空的 `## Children` 標題結尾時(`--bundle-mode` 的 Epic 就是,#357),那個標題就是 anchor,直接接在它底下,不再新增一個
 
 2. 檢查重複:
    - Scan 該段落每個 entry 的 `#N` reference(規則化:取 `#\d+` 第一個 match)
