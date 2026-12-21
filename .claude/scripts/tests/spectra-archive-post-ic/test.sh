@@ -901,6 +901,10 @@ scenario long-tasks-are-shortened "$(outcome_is 400 && [ "$(printf '%s' "$B" | w
 scenario long-tasks-say-so "$([[ "$B" == *'- [x] 40.1 長'* && "$B" == *'…'* && "$B" == *'shortened'* ]]; echo $?)"
 long_tasks 3 20; long_run
 scenario short-tasks-stay-whole "$(outcome_is 400 && [[ "$B" != *'…'* && "$B" != *'shortened'* ]]; echo $?)"
+# PR #853 review: a list too big to pass to a process (over the system's argument and environment limit) that fits
+# once shortened: the Python that shortens it gets it from a file, so it starts and the comment is composed
+long_tasks 400 1000; long_run
+scenario huge-list-is-shortened "$(outcome_is 400 && [ "$(printf '%s' "$B" | wc -c)" -le 60000 ] && [ "$(printf '%s\n' "$B" | grep -c '^- \[x\] ')" = 400 ]; echo $?)"
 long_tasks 4000 60; long_run
 scenario too-many-tasks-still-refused "$(outcome_starts '(failed — body size'; echo $?)"
 
