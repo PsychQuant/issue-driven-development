@@ -353,7 +353,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-edit-helper.py" restore '<BACKUP_ID>'
 
 另外，歸檔所在的目錄裡若有被 git 追蹤的檔案，git 會進入那個目錄，這時不帶 `-d`、也不接路徑的 `git clean -fx` 一樣會刪掉歸檔（PR #799 的審查實測）。所以沒有一種帶 `-x` 或 `-X` 的寫法能保證不刪。
 
-read-guard hook 擋得比這兩種寬：在有歸檔的 repo 裡，Claude 的指令只要有 `git clean`（或 `git-clean`）加上帶 `x` 或 `X` 的短旗標就擋，沒有放行的寫法，試跑（`-n`）也擋：單獨的 `git clean -fx` 在歸檔目錄有被追蹤的檔案時會刪掉歸檔，前後多出來的字也可能替它補上路徑（`… | xargs git clean -fx`）。`git clean -fd` 這類不帶 `x`、`X` 的不擋。被擋時不要換寫法繞過；真的需要清掉被 ignore 的檔案時請使用者自己在終端機執行，執行後歸檔可能就沒有了。hook 擋不到人在自己終端機執行的 `git clean`，在有歸檔的 clone 裡自己不要跑上面兩種會刪的形式。
+read-guard hook 擋得比這兩種寬：在有歸檔的 repo 裡，Claude 的指令只要有 `git clean`（或 `git-clean`）加上帶 `x` 或 `X` 的短旗標就擋，沒有放行的寫法，試跑（`-n`）也擋：單獨的 `git clean -fx` 在歸檔目錄有被追蹤的檔案時會刪掉歸檔，前後多出來的字也可能替它補上路徑（`… | xargs git clean -fx`）。`git clean -fd` 這類不帶 `x`、`X` 的不擋。工作目錄不在歸檔附近時，同樣的指令若還帶著把它送到別的目錄的字（`cd` 這類換目錄的字、`-C`、`--git-dir`、`--work-tree`、`GIT_DIR=`、`GIT_WORK_TREE=`）也擋，hook 不看目的地有沒有歸檔（#805）：先在另一次呼叫換到那個 repo，不帶這些字再跑。被擋時不要換寫法繞過；真的需要清掉被 ignore 的檔案時請使用者自己在終端機執行，執行後歸檔可能就沒有了。hook 擋不到人在自己終端機執行的 `git clean`，在有歸檔的 clone 裡自己不要跑上面兩種會刪的形式。
 
 歸檔只存在**執行 `--correct` 的那份 clone**（它的主 worktree）。同一個 repo 在別處的 clone 沒有這份歸檔，`restore` 會回報找不到；要還原就回到原本那份 clone 執行。
 

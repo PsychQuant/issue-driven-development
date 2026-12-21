@@ -89,16 +89,35 @@ The second round still let the bare `git clean -fx` pass as the whole command,
 because without -d and a path git does not enter an untracked directory; but
 when a file in the archive's directory is tracked git does enter it, and the
 archive is deleted (review of PR #799). A dry run is refused too: telling it
-from a real run means reading the flags. `git clean -fd`, and every `git clean` from a
-directory that is not near the archive, pass. Limits of this rule, the same
-list as the spec and the CHANGELOG: (a) a `git clean` that acts on a
-repository the working directory is not near: from such a directory
-`git -C <repository> clean -fdx`, `cd <repository> && git clean -fdx`,
---git-dir, --work-tree, GIT_DIR and GIT_WORK_TREE are not checked; (b) `git`,
-`clean` or a flag not written out — a git alias, a shell alias or function,
-a script, a Makefile target, and limit 1 above; (c) any other command that
-deletes files (rm -rf, git stash --all, deleting the clone); (d) a person
-running git clean in their own terminal, which no hook sees.
+from a real run means reading the flags. `git clean -fd` passes everywhere.
+
+Away from the archive the same command is refused when it also holds a word
+that can send it to another directory (#805): a change-of-directory word (the
+list of the permission rule), the word -C, or a word that starts with
+--git-dir, --work-tree, GIT_DIR= or GIT_WORK_TREE=. `cd <repository> && git
+clean -fdx` and `git -C <repository> clean -fdx` are how an agent usually
+writes it, and from a directory that is not near the archive the first rule
+did not see them. The guard does not read where the word leads and stats
+nothing: resolving targets was beaten in rounds 18–20. So this is refused
+from every working directory, also where no repository holds an archive; the
+denial says to run the clean with the repository as its working directory,
+where the first rule decides. Without such a word, a `git clean` from a
+directory that is not near the archive passes. Limits of both rules, the same
+list as the spec and the CHANGELOG: (a) a `git clean` that reaches another
+repository without one of the words above: `env --chdir`, `sudo -D`, `uv
+--directory`, `pwsh -WorkingDirectory`, a GIT_DIR or GIT_WORK_TREE exported
+earlier or set in PowerShell syntax, a `core.worktree` setting, and limit 7
+above (an alias of cd, AUTO_CD, a cd inside a function or a sourced file);
+(b) `git`, `clean` or a flag not written out — a git alias, a shell alias or
+function, a script, a Makefile target, and limit 1 above; (c) any other
+command that deletes files (rm -rf, deleting the clone). `git stash --all`
+(-a) was measured with git 2.55 and is not refused: it reads every ignored
+file before it removes any, an archive entry is mode 0000, so the stash
+fails and nothing leaves the work tree. Where the mode does not hold (root,
+Windows, an entry somebody made readable) the archive moves into the stash:
+gone from the work tree, readable with `git stash show`, lost with `git stash
+drop`; (d) a person running git clean in their own terminal, which no hook
+sees.
 
 Input that is not a JSON object is allowed (a note goes to stderr): a bug in
 the caller must not block every tool call in the session, and the file mode
@@ -181,6 +200,26 @@ GIT_CLEAN_REASON = (
     "ignored files removed, ask the user to run git clean in their own "
     "terminal; the archive may be gone afterwards. If the words are only in a message, "
     "pass the text from a file (git commit -F, gh … --body-file)."
+)
+
+GIT_CLEAN_ELSEWHERE_REASON = (
+    "Blocked: this command holds a git clean (or git-clean) with a flag that "
+    "has x or X, and a word that can send it to another directory: cd, chdir, "
+    "pushd, popd, Set-Location, sl, Push-Location, Pop-Location, -C, "
+    "--git-dir, --work-tree, GIT_DIR= or GIT_WORK_TREE=. Such a clean removes "
+    "ignored files, and the IDD correction archive is an ignored directory: "
+    "the only local copy of issue content from before it was corrected (#407, "
+    "#805). The guard does not look at where the command would go, and it "
+    "does not check whether a repository there holds an archive, so it denies "
+    "this from every working directory. The words are not attributed to "
+    "commands: a cd or a -C that belongs to another command on the line "
+    "counts too. Run the clean with the repository as its working directory "
+    "and without those words (change directory in a separate call first); the "
+    "guard then checks that directory, and allows the clean when no archive is "
+    "near. If that is not possible, ask the user to run it in their own "
+    "terminal. git clean -fd, without x or X, is not denied. If the words are "
+    "only in a message, pass the text from a file (git commit -F, gh … "
+    "--body-file)."
 )
 
 PATH_FIELDS = {
@@ -454,17 +493,44 @@ def _git_clean_in(words):
     return any("x" in c or "X" in c for c in clusters)
 
 
+# words that send git to another directory or repository (#805): a closed list
+_GIT_ELSEWHERE_PREFIXES = ("--git-dir", "--work-tree", "GIT_DIR=", "GIT_WORK_TREE=")
+
+
+def _sent_elsewhere(words, powershell):
+    """One list of words holds a word that can make a command act away from
+    the working directory: a change-of-directory word (the list of the
+    permission rule, a PowerShell module-qualified cmdlet included), the word
+    -C (git's, and that of env, make or tar: the words are not attributed), or
+    a word that starts with --git-dir, --work-tree, GIT_DIR= or
+    GIT_WORK_TREE=. Where it leads is not read (#805)."""
+    lowered = {w.casefold() for w in words}
+    if powershell:
+        lowered |= {m.group(1).casefold() for m in map(_MODULE_QUALIFIED.match, words) if m}
+    if lowered & set(_CD_COMMANDS) or "-C" in words:
+        return True
+    return any(w.startswith(_GIT_ELSEWHERE_PREFIXES) for w in words)
+
+
 def _archive_deleting_git_clean(command, cwd, powershell=False):
-    """A `git clean` that would delete the archive, in either reading of the
-    command — and, when pwsh / powershell runs from Bash, in the PowerShell
-    reading as well — from a working directory near the archive."""
+    """The denial text for a `git clean` that may delete an archive, or None.
+    Read in either reading of the command — and, when pwsh / powershell runs
+    from Bash, in the PowerShell reading as well. Near the archive every such
+    command is denied. Away from it, one that also holds a word that sends it
+    elsewhere is denied too, wherever that leads: the target is not resolved
+    and nothing is stat'ed (#805)."""
+    elsewhere = False
     for reading in _variants(command, powershell):
-        lists = [_flat_words(reading, powershell)]
-        if not powershell and _runs_pwsh(reading):
-            lists.append(_flat_words(reading, True))
-        if any(_git_clean_in(words) for words in lists):
-            return _near_archive(cwd)
-    return False
+        ps = powershell or _runs_pwsh(reading)
+        lists = [(_flat_words(reading, powershell), powershell)]
+        if not powershell and ps:
+            lists.append((_flat_words(reading, True), True))
+        if not any(_git_clean_in(words) for words, _ in lists):
+            continue
+        if _near_archive(cwd):
+            return GIT_CLEAN_REASON
+        elsewhere = elsewhere or any(_sent_elsewhere(words, ps or p) for words, p in lists)
+    return GIT_CLEAN_ELSEWHERE_REASON if elsewhere else None
 
 
 def _candidates(tool, tool_input):
@@ -573,9 +639,7 @@ def _decide(tool, tool_input, cwd):
     if command and _relocated_permission_change(command, cwd, tool == "PowerShell",
                                                 lambda: _names_archive_holder(named, cwd)):
         return RELOCATED_REASON
-    if command and _archive_deleting_git_clean(command, cwd, tool == "PowerShell"):
-        return GIT_CLEAN_REASON
-    return None
+    return _archive_deleting_git_clean(command, cwd, tool == "PowerShell") if command else None
 
 
 DEADLINE_SECONDS = 5.0

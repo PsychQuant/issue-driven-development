@@ -521,6 +521,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   under test was right. The child is now started through a small Python launcher that sets the three signals to their
   default first, as the idd-ci-gate suite does (#545), and each case also runs with INT and HUP ignored around that
   start.
+- **The read guard denies a `git clean` that removes ignored files when the command also goes to another directory
+  (#805).** The rule of #407 looked at the working directory only, so `cd <repository> && git clean -fdx` and
+  `git -C <repository> clean -fdx`, run from a directory that is not near an archive, passed. Away from the archive the
+  guard now denies a command that holds a git clean, a flag with `x` or `X`, and one of these words: a
+  change-of-directory word (`cd`, `chdir`, `pushd`, `popd`, `Set-Location`, `sl`, `Push-Location`, `Pop-Location`),
+  `-C`, a word that starts with `--git-dir` or `--work-tree`, or one that starts with `GIT_DIR=` or `GIT_WORK_TREE=`.
+  It does not read where the word leads and stats nothing, so this is denied from every working directory, also where
+  no repository holds an archive; the denial says to run the clean with the repository as its working directory, where
+  the first rule decides, or to ask the user. `git clean -fd` and a clean without such a word are not affected.
+  `git stash --all` (`-a`) was measured with git 2.55 and is not denied: an archive entry is mode 0000, git reads every
+  ignored file before it removes any, so the stash fails and nothing leaves the work tree. Limits, the same list as the
+  spec and the hook's docstring: (a) a `git clean` that reaches another repository without one of those words
+  (`env --chdir`, `sudo -D`, `uv --directory`, `pwsh -WorkingDirectory`, a `GIT_DIR` or `GIT_WORK_TREE` exported
+  earlier or set in PowerShell syntax, a `core.worktree` setting, an alias of `cd`, `AUTO_CD`, a `cd` inside a function
+  or a sourced file); (b) `git`, `clean` or a flag that is not written out; (c) any other command that deletes files
+  (`rm -rf`, deleting the clone), and `git stash --all` where mode 0000 does not hold (root, Windows, an entry somebody
+  made readable): the archive then moves into the stash; (d) a person running `git clean` in their own terminal. Change
+  `idd-805-clean-sent-elsewhere`.
 - **Test repositories no longer start git's background maintenance (#838).** A suite that copied a fixture repository
   right after a commit could fail in `cp -R`, because `git maintenance run --auto` held a lock file under `.git/objects`
   for a moment. `git_fixture_setup` now gives its private template a `config` with `maintenance.auto=false` and

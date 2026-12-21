@@ -244,13 +244,17 @@ For Bash, PowerShell and Monitor commands, read as the words of the flat text in
 - (a) a git clean, in one of two forms: a word whose base name, after a leading `=` is removed and compared without regard to letter case, is `git` or `git.exe`, together with the word `clean` compared without regard to letter case; or a word whose base name, read the same way, is `git-clean` or `git-clean.exe`;
 - (b) a short-flag cluster — a word that starts with one `-` and not with `--` — that contains `x` or `X`;
 
-The words SHALL NOT be attributed to commands. The hook SHALL NOT let a command through because no path follows the word `clean`: a word anywhere else in the command may be a wrapper that adds the path (`xargs`, `find -exec`, `env -S`), and the bare `git clean -fx` deletes the archive in case (3). So the hook SHALL NOT let a spelling through because it is bare either: `git clean -fx`, `git clean -fX`, `git clean -f -x` and the dry run `git clean -nx` are denied like every other command that holds (a) and (b) (round 2, coordinator decision 2026-12-18: the first round denied only when a cluster held `d` or a word after `clean` did not start with `-`; review of PR #799: round 2 still let the bare spelling pass as the whole command). When in doubt the hook denies. The hook SHALL NOT resolve or stat the target of `git -C`, `--git-dir`, `--work-tree` or a `cd`; the working directory alone sets the scope.
+The words SHALL NOT be attributed to commands. The hook SHALL NOT let a command through because no path follows the word `clean`: a word anywhere else in the command may be a wrapper that adds the path (`xargs`, `find -exec`, `env -S`), and the bare `git clean -fx` deletes the archive in case (3). So the hook SHALL NOT let a spelling through because it is bare either: `git clean -fx`, `git clean -fX`, `git clean -f -x` and the dry run `git clean -nx` are denied like every other command that holds (a) and (b) (round 2, coordinator decision 2026-12-18: the first round denied only when a cluster held `d` or a word after `clean` did not start with `-`; review of PR #799: round 2 still let the bare spelling pass as the whole command). When in doubt the hook denies. The hook SHALL NOT resolve or stat the target of `git -C`, `--git-dir`, `--work-tree` or a `cd`.
 
-The hook SHALL NOT deny, under this rule — a closed list that SHALL NOT be extended by analogy: a command with no cluster containing `x` or `X` (`git clean -fd`, `git clean -fd build`, `git clean -n`, `git-clean -fd`); a command without a git clean as defined in (a); and any command from a working directory that is not near the archive.
+Away from the archive — a working directory that is not near it — the hook SHALL deny a command when one list of words holds (a), (b) and (c) (#805). An agent usually writes a clean of another repository as `cd <repository> && git clean -fdx` or `git -C <repository> clean -fdx`, and from such a directory the rule above does not see it. The hook SHALL NOT read where the word of (c) leads and SHALL NOT stat it or any other word: it denies from every working directory, also where no repository holds an archive. That cost is accepted (coordinator decision 2026-12-21): resolving targets was tried in rounds 18–20 of the permission rule and beaten each time, and a clean run with the repository as its working directory is still decided by the rule above. Condition (c) is a closed list and SHALL NOT be extended by analogy:
 
-The denial SHALL have its own text. It SHALL say that the command could delete the only local copy of the corrected content, that every command holding a git clean and a flag with `x` or `X` is denied near the archive, that the words are not attributed to commands, that no spelling with `-x` or `-X` passes, a dry run included, that `git clean -fd` removes what is untracked and not ignored, that removing ignored files is for the user to do in their own terminal, and that message text goes in a file (`-F`, `--body-file`).
+- (c) a word that can send the command to another directory: a change-of-directory word as defined for permission changes (`cd`, `chdir`, `pushd`, `popd`, `Set-Location`, `sl`, `Push-Location`, `Pop-Location`, as whole words without regard to letter case, and in a PowerShell reading the cmdlet of a module-qualified name); the word `-C`, with a capital C, whichever program it belongs to; a word that starts with `--git-dir` or `--work-tree`; a word that starts with `GIT_DIR=` or `GIT_WORK_TREE=`.
 
-Limits of this rule — the complete list; the hook's docstring and the CHANGELOG repeat it: (a) a `git clean` that acts on a repository the working directory is not near: from such a directory `git -C <repository> clean -fdx`, `cd <repository> && git clean -fdx`, `--git-dir`, `--work-tree`, `GIT_DIR` and `GIT_WORK_TREE` are not checked; (b) `git`, `clean` or a flag that is not written out — a git alias, a shell alias or function, a script, a Makefile target, and limit (1) of the read guard (variables, globs, brace expansion, `$'…'` escapes, eval, command substitution); (c) any other command that deletes files (`rm -rf`, `git stash --all`, deleting the clone); (d) a person running `git clean` in their own terminal, which no hook sees (accepted by maintainer decision 2026-12-17).
+The hook SHALL NOT deny, under this rule — a closed list that SHALL NOT be extended by analogy: a command with no cluster containing `x` or `X` (`git clean -fd`, `git clean -fd build`, `git clean -n`, `git-clean -fd`); a command without a git clean as defined in (a); and a command from a working directory that is not near the archive that holds no word of (c).
+
+The denial SHALL have its own text. It SHALL say that the command could delete the only local copy of the corrected content, that every command holding a git clean and a flag with `x` or `X` is denied near the archive, that the words are not attributed to commands, that no spelling with `-x` or `-X` passes, a dry run included, that `git clean -fd` removes what is untracked and not ignored, that removing ignored files is for the user to do in their own terminal, and that message text goes in a file (`-F`, `--body-file`). The denial away from the archive SHALL have a text of its own: it SHALL name the words of (c), SHALL say that the guard does not look at where the command would go and does not check whether a repository there holds an archive, that the words are not attributed to commands, that the clean can be run with the repository as its working directory and without those words, where the guard checks that directory, that otherwise the user runs it in their own terminal, and that `git clean -fd` is not denied.
+
+Limits of this rule — the complete list; the hook's docstring and the CHANGELOG repeat it: (a) a `git clean` that reaches a repository the working directory is not near without a word of (c): `env --chdir`, `sudo -D`, `uv --directory`, `pwsh -WorkingDirectory`, a `GIT_DIR` or `GIT_WORK_TREE` exported in an earlier call or set in PowerShell syntax, a `core.worktree` setting, and limit (7) of the read guard (an alias of `cd`, `AUTO_CD`, a `cd` inside a function or a sourced file); (b) `git`, `clean` or a flag that is not written out — a git alias, a shell alias or function, a script, a Makefile target, and limit (1) of the read guard (variables, globs, brace expansion, `$'…'` escapes, eval, command substitution); (c) any other command that deletes files (`rm -rf`, deleting the clone). `git stash --all` (`-a`) is not denied: measured with git 2.55, it reads every ignored file before it removes any, an archive entry is mode 0000, so the stash fails and nothing leaves the work tree. Where the mode does not hold — root, Windows, an entry somebody made readable — the archive moves into the stash: it is gone from the work tree, `git stash show` prints it, and `git stash drop` loses it; (d) a person running `git clean` in their own terminal, which no hook sees (accepted by maintainer decision 2026-12-17).
 
 #### Scenario: git clean with -d and -x or -X
 
@@ -328,10 +332,10 @@ Limits of this rule — the complete list; the hook's docstring and the CHANGELO
 
 - **WHEN** the working directory is near the archive
 - **THEN** the hook SHALL apply the rule, for the Bash, PowerShell and Monitor tools
-- **WHEN** the working directory is not near the archive
+- **WHEN** the working directory is not near the archive and the command holds no word of (c)
 - **THEN** the hook SHALL allow every `git clean`
 
-##### Example: the git clean rule applies only near the archive
+##### Example: where the git clean rule applies
 
 | working directory | tool | command | result |
 | --- | --- | --- | --- |
@@ -404,18 +408,79 @@ A fourth layout: one file in the directory that holds the archive entries is tra
 | `-fd` | kept |
 | `-f` | kept |
 
+#### Scenario: A git clean sent to another directory
+
+- **WHEN** the working directory is not near the archive and one list of words holds a git clean, a cluster with `x` or `X`, and a word of (c)
+- **THEN** the hook SHALL deny the call with the text for another directory, whether or not a repository there holds an archive
+- **WHEN** the working directory is near the archive
+- **THEN** the hook SHALL deny with the first text, with or without a word of (c)
+
+##### Example: a git clean sent to another directory
+
+The working directory is a repository without an archive, not directly above one. `../repo` holds an archive; `build` does not exist.
+
+| tool | command | result |
+| --- | --- | --- |
+| Bash | `cd ../repo && git clean -fdx` | denied, the text for another directory |
+| Bash | `cd build && git clean -fdx` | denied, the text for another directory |
+| Bash | `cd "<path of the repository>" && git clean -fdX` | denied |
+| Bash | `cd ../repo && git clean -fx` | denied |
+| Bash | `git clean -fdx; cd ..` | denied |
+| Bash | `pushd ../repo; git clean -fdx; popd` | denied |
+| Bash | `git -C ../repo clean -fdx` | denied |
+| Bash | `git -C <path of the repository> clean -fx .` | denied |
+| Bash | `make -C ../repo all && git clean -fdx` | denied |
+| Bash | `env -C ../repo git clean -fdx` | denied |
+| Bash | `git --work-tree=../repo --git-dir=../repo/.git clean -fdx` | denied |
+| Bash | `git --work-tree ../repo clean -fdx` | denied |
+| Bash | `git --git-dir ../repo/.git clean -fdx` | denied |
+| Bash | `GIT_WORK_TREE=../repo git clean -fdx` | denied |
+| Bash | `GIT_DIR=../repo/.git git clean -fdx` | denied |
+| Bash | `cd ../repo && git-clean -fdx` | denied |
+| Bash | `(cd ../repo && git clean -fdx)` | denied |
+| PowerShell | `Set-Location ..\repo; git clean -fdx` | denied |
+| Bash | `pwsh -c "Set-Location ../repo; git clean -fdx"` | denied |
+| Bash | `cd ../repo && git clean -fd` | allowed |
+| Bash | `git -C ../repo clean -fd` | allowed |
+| Bash | `cd ../repo && git status -x` | allowed |
+| Bash | `git -c clean.requireForce=false clean -fdx` | allowed |
+| Bash | `git clean -fdx` | allowed |
+| Bash | `git clean -fx .` | allowed |
+| Bash | `git clean -fdx tools/cd` | allowed |
+
+From the repository that holds the archive, `cd sub && git clean -fdx` is denied with the first text.
+
+#### Scenario: What git stash does to the archive
+
+- **WHEN** a repository holds an archive written by the helper (each entry mode 0000, its sidecar readable) and a person runs `git stash` with `--all` or `-a`
+- **THEN** git exits non-zero, makes no stash, and leaves the archive and the tracked changes in the work tree
+- **WHEN** the entry is readable
+- **THEN** the archive moves into the stash, from which git can print it
+
+##### Example: what git stash does to the archive
+
+Measured with git 2.55 on an archive the helper wrote, with one modified tracked file. The rows with a mode 0000 entry are not run as root.
+
+| archive entry | `git stash` arguments | archive | stash made |
+| --- | --- | --- | --- |
+| mode 0000 | `--all` | kept; git exits non-zero | no |
+| mode 0000 | `-a` | kept; git exits non-zero | no |
+| mode 0000 | `push -a` | kept; git exits non-zero | no |
+| mode 0000 | `push --all -m wip` | kept; git exits non-zero | no |
+| readable | `--all` | moved into the stash | yes |
+| readable | `-a` | moved into the stash | yes |
+| readable | `push -a` | moved into the stash | yes |
+| mode 0000 | `-u` | kept | yes |
+| readable | `--include-untracked` | kept | yes |
+| readable | `push` | kept | yes |
+
 <!-- @trace
-source: idd-407-fix3
-updated: 2026-12-18
+source: idd-805-clean-sent-elsewhere
+updated: 2026-12-21
 code:
-  - plugins/issue-driven-dev/scripts/baseline-tag.py
+  - plugins/issue-driven-dev/CHANGELOG.md
   - plugins/issue-driven-dev/skills/idd-edit/SKILL.md
-  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
   - plugins/issue-driven-dev/hooks/archive-read-guard.py
-  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/in-place-correction/test.sh
-  - plugins/issue-driven-dev/scripts/tests/edit-run/test.sh
   - plugins/issue-driven-dev/scripts/tests/correction-archive/test.sh
-  - plugins/issue-driven-dev/scripts/tests/baseline-tag-target/test.sh
 -->

@@ -758,7 +758,7 @@ clean_case deny path-top   "$REPO" 'git clean -fx :/'
 clean_case deny path-first "$REPO" 'git clean . -fx'
 clean_case deny x-then-cmd "$REPO" 'git clean -fx && git status'
 clean_case deny x-redirect "$REPO" 'git clean -fx 2>&1 | tail -3'
-# spec-example: correction-archive / the git clean rule applies only near the archive
+# spec-example: correction-archive / where the git clean rule applies
 # spec-example: correction-archive / git clean with -x or -X is denied whatever else it holds
 # (round 2: each of these passed while the rule looked only for -d or a word after clean)
 clean_case deny wrap-xargs "$REPO" 'echo . | xargs git clean -fx'
@@ -812,5 +812,98 @@ clean_case allow cleanup    "$REPO" 'git log -d -x --grep cleanup'
 clean_case allow plain-fdx  "$PLAIN" 'git clean -fdx'
 clean_case allow plain-path "$PLAIN" 'git clean -fx .'
 clean_case allow plain-pwsh "$PLAIN" 'git clean -fdx' PowerShell
+
+# J3. Away from the archive, with a word that sends git somewhere else (#805). The guard does not look at where:
+# a cd word, a -C, --git-dir, --work-tree, GIT_DIR= or GIT_WORK_TREE= next to a git clean with x or X is denied from
+# every working directory, also where no repository holds an archive.
+# spec-example: correction-archive / a git clean sent to another directory
+ELSEWHERE_TEXT="does not look at where"
+away_case() { # <deny|allow> <label> <command> [tool]
+  clean_case "$1" "away-$2" "$PLAIN" "$3" "${4:-Bash}"
+  [ "$1" = deny ] || return 0
+  assert_output_grep "away-$2: the denial is the text for another directory" "$ELSEWHERE_TEXT" "$WORK/hook-clean-away-$2.out"
+}
+away_case deny cd-repo     'cd ../repo && git clean -fdx'
+away_case deny cd-nothing  'cd build && git clean -fdx'
+away_case deny cd-abs      "cd \"$REPO\" && git clean -fdX"
+away_case deny cd-fx       'cd ../repo && git clean -fx'
+away_case deny cd-later    'git clean -fdx; cd ..'
+away_case deny pushd       'pushd ../repo; git clean -fdx; popd'
+away_case deny dash-C      'git -C ../repo clean -fdx'
+away_case deny dash-C-abs  "git -C $REPO clean -fx ."
+away_case deny C-other     'make -C ../repo all && git clean -fdx'
+away_case deny env-C       'env -C ../repo git clean -fdx'
+away_case deny work-tree   'git --work-tree=../repo --git-dir=../repo/.git clean -fdx'
+away_case deny work-tree2  'git --work-tree ../repo clean -fdx'
+away_case deny git-dir     'git --git-dir ../repo/.git clean -fdx'
+away_case deny env-wt      'GIT_WORK_TREE=../repo git clean -fdx'
+away_case deny env-gd      'GIT_DIR=../repo/.git git clean -fdx'
+away_case deny gc-program  'cd ../repo && git-clean -fdx'
+away_case deny subshell    '(cd ../repo && git clean -fdx)'
+away_case deny ps-sl       'Set-Location ..\repo; git clean -fdx' PowerShell
+away_case deny ps-sl-bash  'pwsh -c "Set-Location ../repo; git clean -fdx"'
+# not denied away from the archive: no x or X, no git clean, or no word that sends git elsewhere
+away_case allow cd-fd      'cd ../repo && git clean -fd'
+away_case allow C-fd       'git -C ../repo clean -fd'
+away_case allow cd-status  'cd ../repo && git status -x'
+away_case allow lower-c    'git -c clean.requireForce=false clean -fdx'
+away_case allow bare       'git clean -fdx'
+away_case allow bare-path  'git clean -fx .'
+away_case allow path-cd    'git clean -fdx tools/cd'
+# near the archive the first text stays, with or without such a word
+clean_case deny near-cd "$REPO" 'cd sub && git clean -fdx'
+refute_output_grep "near the archive the denial is the first text" "$ELSEWHERE_TEXT" "$WORK/hook-clean-near-cd.out"
+assert_output_grep "away: the denial says how to run it" "as its working directory" "$WORK/hook-clean-away-cd-repo.out"
+assert_output_grep "away: the denial leaves it to the user otherwise" "ask the user" "$WORK/hook-clean-away-cd-repo.out"
+
+# ── K. git stash --all (#805) ──────────────────────────────────────────────
+echo "K. git stash --all"
+
+# What git itself does (measured with git 2.55). `git stash --all` (-a) reads every ignored file before it removes
+# any. An archive entry of mode 0000 cannot be read, so the stash fails and nothing leaves the work tree. Where the
+# mode does not hold (a readable entry: root, Windows, a mode somebody changed) the archive moves into the stash.
+# spec-example: correction-archive / what git stash does to the archive
+STASH_N=0
+stash_probe() { # <locked|readable> <refused|kept|stashed> <git stash arguments...>
+  local state="$1" want="$2" dir got rc; shift 2
+  STASH_N=$((STASH_N + 1)); dir="$WORK/stash-$STASH_N"
+  mkdir -p "$dir"; git_fixture_init "$dir"
+  printf 'x\n' >"$dir/tracked"
+  git -C "$dir" add tracked && git -C "$dir" commit -q -m init || fail "stash fixture $STASH_N" "commit failed"
+  run_in "$dir" "stash-arch-$STASH_N" archive comment 5805214375 --from-file "$WORK/old.md" --repo o/r
+  [ "$RC" = 0 ] || fail "stash fixture $STASH_N" "the helper wrote no archive"
+  [ "$state" = locked ] || chmod u+r "$dir/.claude/.idd/archive/edits/$ID1.md"
+  printf 'y\n' >>"$dir/tracked"
+  (cd "$dir" && git stash "$@") >/dev/null 2>&1; rc=$?
+  if [ -e "$dir/.claude/.idd/archive/edits/$ID1.md" ] && [ -e "$dir/.claude/.idd/archive/edits/$ID1.repo" ]; then got=kept; else got=stashed; fi
+  # refused = kept, and git said no
+  if [ "$want" = refused ] && [ "$got" = kept ]; then got=refused; fi
+  assert_eq "git stash $* ($state entry): archive $want" "$want" "$got"
+  if [ "$want" = refused ]; then
+    refute "git stash $* ($state entry): git exits non-zero" test "$rc" -eq 0
+    assert_eq "git stash $* ($state entry): no stash was made" "0" "$(git -C "$dir" stash list | wc -l | tr -d ' ')"
+    assert_eq "git stash $* ($state entry): the tracked change is still in the work tree" " M tracked" "$(git -C "$dir" status --porcelain)"
+  fi
+  if [ "$want" = stashed ]; then
+    assert_eq "git stash $* ($state entry): the archive is in the stash" "1" "$(git -C "$dir" stash list | wc -l | tr -d ' ')"
+    assert_true "git stash $* ($state entry): git can print the entry from the stash" \
+      "git -C '$dir' show 'stash@{0}^3:.claude/.idd/archive/edits/$ID1.md' | grep -q '$SECRET'"
+  fi
+}
+if [ "$(id -u)" = "0" ]; then
+  pass "git stash --all with a mode 0000 entry skipped: running as root, mode bits do not apply"
+else
+  stash_probe locked refused --all
+  stash_probe locked refused -a
+  stash_probe locked refused push -a
+  stash_probe locked refused push --all -m wip
+fi
+stash_probe readable stashed --all
+stash_probe readable stashed -a
+stash_probe readable stashed push -a
+# without --all the archive is not touched, whatever its mode
+stash_probe locked   kept -u
+stash_probe readable kept --include-untracked
+stash_probe readable kept push
 
 print_summary "correction-archive"
