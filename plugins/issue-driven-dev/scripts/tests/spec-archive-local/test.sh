@@ -183,7 +183,8 @@ assert_exit "… exit 2" 2 "$RC"
 B="$WORK/lb4/repo"; mkdir -p "$B"; git_fixture_init "$B" -b master; conf "$WORK/lb4" "{\"spec_archive\": {\"repo\": $OPT}}"
 git -C "$B" commit -q --allow-empty -m "start (#14)"
 lb "$B" 14
-assert_eq "the first commit with #14 is the root commit → error" error "$ST"
+assert_eq "the first commit with #14 is the root commit → ok" ok "$ST"
+assert_eq "… from git's empty tree (#563)" "$(git -C "$B" hash-object -t tree /dev/null)" "$(printf '%s' "$OUT" | field base)"
 
 B="$WORK/lb5/repo"; mkrepo "$B"
 git -C "$B" commit -q --allow-empty -m "a (#14)"

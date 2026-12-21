@@ -10,6 +10,7 @@ and prints one JSON line:
      "rejected": int | null, "needs_decision": int | null,
      "needs_decision_rows": [{"row": str, "finding": str}] | null, "low_in_scope": int | null, "high_in_scope": int | null,
      "high_follow_up": int | null, "process_gaps": bool | null,
+     "loop": str | null,      (why the rounds go round in circles: the `Convergence:` line, #782)
      "cross_model": "completed" | "not completed" | "not run" | null,
      "severity_checked": bool | null, "max_severity": str | null, "reason": str}
 
@@ -135,6 +136,7 @@ def emit(status, reason, verdict=None, counts=None, extra=None):
         "low_in_scope": (extra or {}).get("low_in_scope"),
         "high_in_scope": (extra or {}).get("high_in_scope"),
         "high_follow_up": (extra or {}).get("high_follow_up"),
+        "loop": (extra or {}).get("loop"),
         "process_gaps": (extra or {}).get("process_gaps"),
         "cross_model": (extra or {}).get("cross_model"),
         "severity_checked": (extra or {}).get("severity_checked"),
@@ -270,6 +272,14 @@ def read_tables(root):
     return count, values
 
 
+def loop_of(lines):
+    """What the `Convergence:` line says (#782): the reason when the rounds go round in circles, "" when it says
+    anything else, None without exactly one such line. It decides how the next fix is made, never a merge."""
+    said = [t for t in lines if t.startswith("Convergence:")]
+    m = re.match(r"^Convergence: going round \((.+)\)$", said[0]) if len(said) == 1 else None
+    return None if len(said) != 1 else m.group(1) if m else ""
+
+
 def check_reviewed(found_lines, expect_sha, expect_base):
     found = [(t, top) for label, t, top in found_lines if label == "Reviewed"]
     if not found:
@@ -368,7 +378,7 @@ def judge(html, expect_sha=None, expect_base=None):
     coverage_complete = len(cover) == 1 and cover[0].group(1) == cover[0].group(2) and int(cover[0].group(2)) > 0
     reviewers_complete = (len(reviewers) == 1 and int(reviewers[0].group(2)) > 0
                           and int(reviewers[0].group(1)) == int(reviewers[0].group(2)))
-    extra = {"high_follow_up": high_follow_up, "process_gaps": gaps, "low_in_scope": low_in_scope,
+    extra = {"loop": loop_of(all_lines), "high_follow_up": high_follow_up, "process_gaps": gaps, "low_in_scope": low_in_scope,
              "high_in_scope": high_in_scope, "cross_model": cross_model, "severity_checked": severity_checked,
              "coverage_complete": coverage_complete, "reviewers_complete": reviewers_complete,
              "max_severity": max_severity([sev for _, sev, _, _ in values]),

@@ -28,6 +28,7 @@ printf '## Current Status\n\n### Tasks\n- [ ] 還沒做\n' > "$W/one-open.md"
 printf '## Current Status\n\n### Tasks\n- [x] a\n- [x] b\n- [x] c\n' > "$W/three-done.md"
 printf '## Current Status\n\n### Commits\n- x\n' > "$W/absent.md"
 
+# spec-example: append-vs-modify-discipline / Emptiness is decided by item count, not heading presence
 assert_eq "heading ＋ 0 項 → 0"        "0" "$(count_items "$W/zero.md")"
 assert_eq "heading ＋ 1 項未勾 → 1"    "1" "$(count_items "$W/one-open.md")"
 assert_eq "heading ＋ 3 項已勾 → 3"    "3" "$(count_items "$W/three-done.md")"
@@ -54,6 +55,7 @@ within_toplevel() {  # <cwd> <path> — 路徑是否落在 cwd 的 git toplevel 
 }
 
 assert_true "第二個 worktree 真的建起來了" "[ -d '$W/repo-other/changes' ]"
+# spectra-scenario: append-vs-modify-discipline / The checklist path points into a sibling work tree
 require "同一工作樹內的路徑通過"       within_toplevel "$R" "$R/changes/a/tasks.md"
 refute  "sibling worktree 的路徑被拒（實測遇到的形狀）" \
         within_toplevel "$R" "$W/repo-other/changes/a/tasks.md"
@@ -93,6 +95,8 @@ assert_grep "rule 指名 priority 2 的 producer" "tasks-file" "$(cat "$RULE")"
 assert_grep "rule 的不變式要求「具名或明示無」而非「必須有」" "明示「無自動 producer" "$(cat "$RULE")"
 assert_grep "idd-update 有 --tasks-file flag" "--tasks-file" "$(cat "$UPD")"
 assert_grep "idd-update 寫明 toplevel 圍籬" "show-toplevel" "$(cat "$UPD")"
+# spectra-scenario: append-vs-modify-discipline / A layout change in the external tool
+refute_grep "idd-update 的指令不組外部工具的路徑" "changes/" "$(awk '/^```bash$/{b=1;next} /^```$/{b=0} b' "$UPD")"
 assert_grep "idd-all 在 Spectra 分支傳 --tasks-file" "--tasks-file" "$(cat "$ALL")"
 
 # ── 本輪 cross-model verify 逼出的兩個嚴重缺陷，各鎖一條 ──────────────────

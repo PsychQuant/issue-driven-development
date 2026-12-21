@@ -737,7 +737,10 @@ esac
 # os.environ inside a single-quoted heredoc, so attacker-controlled content
 # (triple quotes, backticks, shell metacharacters) cannot break out of string
 # context or execute code.
-export CHECKLIST_BODY_ENV="$CHECKLIST_BODY"
+# The list goes in a file, not in the environment: a long one can be larger than a process may receive, and the
+# Python that would shorten it could not start (PR #853 review). printf is a builtin, so writing it starts nothing.
+printf '%s' "$CHECKLIST_BODY" > "$WORK_DIR/checklist.md" || { emit_outcome "(failed — could not write the task list in a temporary directory)" 0; }
+export CHECKLIST_FILE_ENV="$WORK_DIR/checklist.md"
 export ARCHIVE_BASENAME_ENV="$ARCHIVE_BASENAME"
 export FORCE_NOTE_ENV="${FORCE_NOTE:-}"
 export CHANGE_NAME_ENV="$CHANGE_NAME"
@@ -748,6 +751,9 @@ export BODY_FILE_ENV="$BODY_FILE"
 
 python3 -I - <<'PYEOF'
 import os, sys
+
+with open(os.environ["CHECKLIST_FILE_ENV"], encoding="utf-8") as fh:
+    CHECKLIST = fh.read()
 
 template = """## Implementation Complete (auto-posted by spectra-archive for {basename}{force_note})
 
@@ -775,8 +781,26 @@ body = template.format(
     archive_dir=os.environ.get("ARCHIVE_DIR_ENV", ""),
     spec_deltas=os.environ.get("SPEC_DELTAS_ENV", ""),
     archive_date=os.environ.get("ARCHIVE_DATE_ENV", ""),
-    checklist_body=os.environ.get("CHECKLIST_BODY_ENV", ""),
+    checklist_body=CHECKLIST,
 )
+
+# #475: a long tasks.md does not fit into one comment. Every task stays on the list, so that /idd-close can read it;
+# only the text of the longest ones is cut, as little as the limit asks for.
+LIMIT = 60000
+full = CHECKLIST
+if len(body.encode("utf-8")) > LIMIT and full:
+    lines = full.split("\n")
+    note = "\n\n> The longest tasks are shortened here; the whole text is in the archived `tasks.md`."
+    def cut(width):
+        return "\n".join(x if len(x) <= width else x[:width].rstrip() + "…" for x in lines) + note
+    low, high = 20, max(map(len, lines))
+    while low < high:   # the widest cut that fits
+        width = (low + high + 1) // 2
+        if len(body.replace(full, cut(width), 1).encode("utf-8")) <= LIMIT:
+            low = width
+        else:
+            high = width - 1
+    body = body.replace(full, cut(low), 1)
 
 with open(os.environ["BODY_FILE_ENV"], "w") as f:
     f.write(body)
@@ -784,7 +808,7 @@ with open(os.environ["BODY_FILE_ENV"], "w") as f:
 PYEOF
 
 PY_EXIT=$?
-unset CHECKLIST_BODY_ENV ARCHIVE_BASENAME_ENV FORCE_NOTE_ENV CHANGE_NAME_ENV ARCHIVE_DIR_ENV SPEC_DELTAS_ENV ARCHIVE_DATE_ENV BODY_FILE_ENV
+unset CHECKLIST_FILE_ENV ARCHIVE_BASENAME_ENV FORCE_NOTE_ENV CHANGE_NAME_ENV ARCHIVE_DIR_ENV SPEC_DELTAS_ENV ARCHIVE_DATE_ENV BODY_FILE_ENV
 
 if [ "$PY_EXIT" -ne 0 ]; then
   rm -f "$BODY_FILE"

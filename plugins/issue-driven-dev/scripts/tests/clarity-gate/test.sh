@@ -344,4 +344,15 @@ if [ "$G_SAFE" = 1 ]; then
   assert_grep "G9 … with the reader's verdict line" "clarity #42: VERDICT=proceed" "$OUT"
 fi
 
+echo "G. a question written by hand in multi-finding mode (#837)"
+# spec-example: idd-issue-multi-finding-source / an open question in a multi-finding draft
+MF="$(awk '/^\*\*multi-finding 裡還沒回答的問題怎麼記/' "$PLUGIN/skills/idd-issue/SKILL.md")"
+assert_grep "idd-issue says which format a hand-written question takes" '../idd-clarify/SKILL.md' "$MF"
+assert_grep "...and the one Status value" 'Status 只寫 `surfaced`' "$MF"
+# the template it points at, with a question in it, as the gate reads it
+TEMPLATE="$(awk '/^\*\*Compose `### Clarity Surface` block\*\*/ { on = 1 } on && /^```markdown/ { f = 1; next } f && /^```/ { exit } f' "$PLUGIN/skills/idd-clarify/SKILL.md")"
+gate_mf() { printf '%s\n' "$1" | python3 -I "$PLUGIN/scripts/clarity-gate.py" --issue 1 2>/dev/null; }
+assert_grep "a row of that template with surfaced stops the diagnosis as an open question" "VERDICT=refuse BLOCK=yes SURFACED=3 DEFERRED_LEGACY=0 DEFERRED_AUTO=0 UNRECOGNISED=0" "$(gate_mf "$TEMPLATE")"
+assert_grep "a row with open is a value the gate does not know" "SURFACED=0 DEFERRED_LEGACY=0 DEFERRED_AUTO=0 UNRECOGNISED=3" "$(gate_mf "${TEMPLATE//surfaced/open}")"
+
 print_summary "clarity-gate"

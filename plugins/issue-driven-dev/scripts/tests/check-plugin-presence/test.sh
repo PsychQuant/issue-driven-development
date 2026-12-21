@@ -390,4 +390,33 @@ assert_grep "#436: the paragraph says fail-fast" "fail-fast" "$OPT_PARA"
 refute_grep "#436: the paragraph no longer says the run is forced to fall back" "會被迫 fallback" "$OPT_PARA"
 assert_output_grep "#436: idd-issue still aborts on a missing source plugin" "abort_source_unsupported" "$IDD_ISSUE"
 
+# --- #824: `plugin-dirs.py locate`: a plugin's own directory and version, with a floor
+# spec-example: superpowers-integration / what locate answers
+PD="$HERE/../../plugin-dirs.py"
+loc() { HOME="$1" IDD_PLUGIN_DIRS="${2:-}" python3 "$PD" locate --plugin codex-pro --marketplace codex-pro --min 0.7.0 | jq -r '"\(.status) \(.version) \(.source) \(.dir)"'; }
+H="$(mk_home)"; D="$(mk_home)"; C="$H/.claude/plugins/cache/codex-pro/codex-pro"
+assert_eq "#824: nowhere" "absent   " "$(loc "$H")"
+mk_plugin "$H" codex-pro codex-pro 0.9.0; mk_plugin "$H" codex-pro codex-pro 0.11.0; mkdir -p "$C/latest"
+assert_eq "#824: the highest version of the cache, by number" "ok 0.11.0 cache $C/0.11.0" "$(loc "$H")"
+man() { mkdir -p "$D/$1/.claude-plugin"; printf '{"name":"codex-pro"%s}' "$2" > "$D/$1/.claude-plugin/plugin.json"; }
+man new ',"version":"0.7.0"'; man old ',"version":"0.6.9"'; man bare ''; man odd ',"version":"main"'
+man rc ',"version":"0.7.0-rc.1"'; man dev ',"version":"0.7.0dev"'
+assert_eq "#824: a version that only begins with x.y.z" "version-unknown  declared $D/rc" "$(loc "$H" "$D/rc")"
+assert_eq "#824: … also without a separator" "version-unknown  declared $D/dev" "$(loc "$H" "$D/dev")"
+assert_eq "#824: declared, at the floor" "ok 0.7.0 declared $D/new" "$(loc "$H" "$D/new")"
+assert_eq "#824: declared and too old: the cache does not stand in" "too-old 0.6.9 declared $D/old" "$(loc "$H" "$D/old")"
+assert_eq "#824: declared without a version" "version-unknown  declared $D/bare" "$(loc "$H" "$D/bare")"
+assert_eq "#824: declared with a version that is no number" "version-unknown  declared $D/odd" "$(loc "$H" "$D/odd")"
+assert_eq "#824: the first declared entry that holds it" "too-old 0.6.9 declared $D/old" "$(loc "$H" "rel:$D/none:$D/old:$D/new")"
+assert_eq "#824: no declared entry holds it: the cache" "ok 0.11.0 cache $C/0.11.0" "$(loc "$H" "$D/none")"
+python3 "$PD" locate --plugin ../x --marketplace codex-pro --min 0.7.0 >/dev/null 2>&1; assert_exit "#824: a name that is a path: usage" 2 $?
+VERIFY_SKILL="$HERE/../../../skills/idd-verify/SKILL.md"; COMMENT_SKILL="$HERE/../../../skills/idd-comment/SKILL.md"
+for f in "$VERIFY_SKILL" "$COMMENT_SKILL"; do
+  # spec-example: idd-verify / where the plugins of the codex channel are looked up
+  refute_output_grep "#824: $(basename "$(dirname "$f")") lists no plugin cache by itself" "plugins/cache/" "$f"
+done
+
+assert_output_grep "#824: idd-verify asks for parallel-ai-agents with its floor" 'locate --plugin parallel-ai-agents --marketplace parallel-ai-agents --min "$MIN_PAI"' "$VERIFY_SKILL"
+assert_output_grep "#824: … and for codex-pro" 'locate --plugin codex-pro --marketplace codex-pro --min "$MIN_CODEX_PRO"' "$VERIFY_SKILL"
+
 print_summary "check-plugin-presence"

@@ -43,6 +43,11 @@ Two rules hold in every run (verify round 1 of #595):
   reuses the previous answer;
 - a stop-mode stop does not merge while the round leaves an In-scope fix finding of
   severity CRITICAL, HIGH, P0 or P1 (`high_in_scope`; the close stage checks it too).
+
+A round whose report says the rounds go round in circles (`loop`, the `Convergence:` line of the report, #782) is fixed
+once more and in another way: the fix answer carries `spec_first`, the defect class is written as a requirement with a
+check before the code is changed. When the run had such a pass and a later round still says so, the answer is stop
+without a merge. The line changes nothing about a stop, and never turns one into a fix.
 """
 
 MODES = ("early", "exhaustive-blocking", "exhaustive-all")
@@ -164,9 +169,25 @@ def answered_fix(st, key=None):
                for f in st.get("fix_answers") or [])
 
 
+def spec_first(st, ans):
+    """A fix answer for a round whose report says the rounds go round in circles (#782)."""
+    rounds, key = st.get("rounds") or [], fix_key(st)
+    loop = rounds[-1].get("loop") if rounds else None
+    if ans["decision"] != "fix" or not loop or rounds[-1].get("report_id") != key["report_id"]:
+        return ans
+    if any(isinstance(f, dict) and f.get("spec_first") and f.get("report_id") != key["report_id"] for f in st.get("fix_answers") or []):
+        return dict(ans, decision="stop", merge=False, reason=f"the rounds still go round in circles ({loop}) after the fix "
+                    "that wrote the defect class as a requirement; a person decides how to go on")
+    return dict(ans, spec_first=True, reason=f"{ans['reason']}; the rounds go round in circles ({loop}): write the defect "
+                "class as a requirement with a check first")
+
+
 def decide(st):
     """The answer for the newest recorded round, after the two rules that hold in every run (module docstring)."""
-    ans = _decide(st)
+    ans = spec_first(st, _decide(st))
+    if ans["merge"] and st.get("cross_model_quota") is True:   # #629: the run started with the quota used up
+        return dict(ans, merge=False, reason=f"{ans['reason']}; the cross-model seat's quota was used up when the run "
+                    "started, so the run does not merge by itself")
     # Whatever this result reads as now (verify r2 #3: an unreadable report that later reads clean), a result that
     # was answered fix is not answered again: stop, no merge.
     if answered_fix(st) and (ans["decision"] == "fix" or ans["merge"]):

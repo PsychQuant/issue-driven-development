@@ -2,6 +2,7 @@
 """clarity-gate.py — the reader behind `/idd-diagnose` Step 0.5 (spec idd-diagnose-clarity-gate; #135, #137, #322).
 
     clarity-gate.py --issue N  < issue body
+    clarity-gate.py --check-block  < the block /idd-clarify is about to add (#343)
 
 Reads the issue body on stdin, finds every `### Clarity Surface` block and decides whether the diagnosis may start.
 
@@ -9,6 +10,11 @@ Stdout, one line (every field is from a closed set or a count):
     clarity #N: VERDICT=proceed|refuse BLOCK=yes|no SURFACED=a DEFERRED_LEGACY=b DEFERRED_AUTO=c UNRECOGNISED=d
 Stderr: the refusal, or the line about auto-deferred rows, or the line about a body without a block.
 Exit: 0 proceed · 1 refuse · 2 usage.
+
+--check-block: is every row of the new block one that the readers understand? Exit 0 (nothing printed) when the text is one
+block with one table, with a Type and a Status column and at least one row, each Type is exactly terminology, ambiguity,
+missing-context or (none), and each Status one of the five values below. Else exit 1, with one line for each fault on
+stderr. A row with another Type or Status was written as it came, and the readers then misread it.
 
 What is read:
   - Lines inside a fenced code block are dropped first: a block that is only shown as an example is no block (#181).
@@ -41,6 +47,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
 from clarity import VALUES, value_of  # noqa: E402  scripts/lib/clarity.py, shared with the close stage (#835)
 
+TYPES = ("terminology", "ambiguity", "missing-context", "(none)")   # what /idd-clarify writes
 AUTO_REASON = "unattended-auto-Step-4.6-deferred"
 HEADING = "### Clarity Surface"
 BLOCK_END = re.compile(r"^(#|##|###) ")
@@ -174,9 +181,41 @@ def judge(body):
     return bool(blocks) or open_fence is not None, counts, unread
 
 
+def check_block(body):
+    """The faults of a new block, as lines of a message."""
+    blocks, open_fence = blocks_of(body)
+    if len(blocks) != 1 or open_fence is not None:
+        return [f"expected one {HEADING} block outside a code fence, found {len(blocks)}"]
+    # nothing but the block is written: text before its heading, or after its end, is refused (PR #853 review)
+    lines = [x for x in body.replace("\r\n", "\n").replace("\r", "\n").split("\n") if x.strip()]
+    if not lines or not lines[0].startswith(HEADING) or len(lines) != 1 + len([x for x in blocks[0] if x.strip()]):
+        return ["the text holds more than the block: give only the block, from its heading to its table"]
+    tables = tables_of(blocks[0])
+    if len(tables) != 1 or tables[0][0] or tables[0][1] is None:
+        return ["expected one table with a header"]
+    _, header, rows = tables[0]
+    names = [header_name(c) for c in header]
+    if names.count("type") != 1 or names.count("status") != 1:
+        return ["the table needs exactly one Type and one Status column"]
+    faults = [] if rows else ["the table has no row (nothing found is the row `| (none) | — | no issues detected | passed |`)"]
+    for k, row in enumerate(rows, 1):
+        cells = cells_of(row) + [""] * len(names)
+        kind, status = cells[names.index("type")], cells[names.index("status")]
+        if kind not in TYPES:
+            faults.append(f'row {k}: Type "{shown(kind)}" is not one of {", ".join(TYPES)}')
+        if value_of(status) is None:
+            faults.append(f'row {k}: Status "{shown(status)}" is not one of {", ".join(VALUES)}')
+    return faults
+
+
 def main(argv):
+    if argv == ["--check-block"]:
+        faults = check_block(sys.stdin.buffer.read().decode("utf-8", errors="replace"))
+        for x in faults:
+            print(f"clarity block: {x}", file=sys.stderr)
+        return 1 if faults else 0
     if len(argv) != 2 or argv[0] != "--issue":
-        usage("expected exactly: --issue N")
+        usage("expected exactly: --issue N, or --check-block")
     if not re.fullmatch(r"[1-9][0-9]*", argv[1]):
         usage("--issue needs a positive integer")
     n = argv[1]

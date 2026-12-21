@@ -50,6 +50,17 @@ this:
 This is experimental: `/idd-all` from start to end in a cloud session has not been tried yet. The setup script, the
 mapping and what was checked are in the [reference](references/claude-code-remote-tools.md).
 
+### Unattended runs need `auto` permission mode (#341)
+
+An unattended `/idd-all` run (the PR path, `/idd-all` without an issue, `/loop`) has nobody to answer a permission
+prompt. The `allowed-tools` lists of the skills cannot approve their multi-line Bash blocks. In the modes that ask
+(`default`, `acceptEdits`, `plan`) such a run waits at the first of them; in `dontAsk` mode the call is denied, with
+or without a person present. Start the session with `claude --permission-mode auto`, or set
+`permissions.defaultMode` to `"auto"` in your settings. When `/idd-all` starts in a mode other than `auto` or
+`bypassPermissions`, a hook of the plugin says so in one line and does not stop the run. In the modes that ask, a run
+with a person present works as before: the person answers. What was measured is in the
+[reference](references/actionability-gate.md).
+
 The project does not maintain a `skills-codex/` fork. Forked skill trees are a last resort and need
 a documented incompatibility that cannot be handled through references, adapters, or plugin shell
 metadata.

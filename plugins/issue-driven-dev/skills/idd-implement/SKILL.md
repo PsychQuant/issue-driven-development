@@ -358,7 +358,7 @@ No branch operations. Whatever branch the user is on, commits land there.
 
 **在 Step 2 貼任何留言或 propose 之前**，跑契約第 3 步開頭那段（`spec-change.py" plan`）：這張 issue 有開著的 `idd-<N>-` change 時，只有最新的 Implementation Plan 寫著 `**Spec plan**: change <同名>` 才沿用它（不再 propose）；`proposed`、沒有 plan 點名它、或最新的 plan 點名別的 change → 停下，告訴人要繼續就重跑 `/idd-plan`（它把 Implementation Plan 再呈現給人核准，核准後 plan 行寫上這個 change）；清單讀不到 → 停下，先修好再跑。在這裡停下時（#500）：Step 0.5 剛建、還沒有 commit 的 branch，切回原 branch 後 `git -C "$CWD" branch -d` 刪掉（有 commit 就留著、回報名稱）；Step 0.4 的 lock 用 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/idd-tree-lock.sh" release --repo "$CWD" --id <acquire 時的 id>` 釋放。順序不能反過來：Step 2 自己貼的 plan 會成為「最新的 plan」，蓋掉還沒核准的那一則。
 
-Diagnosis 的 Complexity 是 Plan、這張 issue 沒有開著的 change、而且是有人直接呼叫 `/idd-implement`（不是從 `idd-plan` 或 `idd-all` 來）：attended 先用 AskUserQuestion 問要不要改走 `/idd-plan`，選 abort 就停，不 propose；unattended 照契約的輕量形式往下。這個問題要在 propose 之前問（verify 第 4 輪：放在 Step 2.5 時，propose 已經做完了）。
+Diagnosis 的 Complexity 是 Plan、這張 issue 沒有開著的 change、而且是有人直接呼叫 `/idd-implement`（不是從 `idd-plan` 或 `idd-all` 來；preflight 回 `third-party`、`declined` 時也一樣）：attended 先用 AskUserQuestion 問要不要改走 `/idd-plan`，選 abort 就停，不 propose；unattended 照契約的輕量形式往下。這個問題要在 propose 之前問（verify 第 4 輪：放在 Step 2.5 時，propose 已經做完了）。
 
 verify 之後回來做修正時（這張 issue 已經有封存了的 change），修正若新增或修改 requirement，照契約第 7 步另建 `idd-<N>-fix<k>`；只是補測試時不建 change。宣告 `no behaviour change` 被 verify 否決時，照契約第 7 步建這張 issue 的第一個 change。Blocking 屬於輸入處理類（解析器、產生器、文字轉換、序列化）時，回 verify 之前還要通過契約第 7 步的隨機測試（#642）。
 
@@ -442,10 +442,10 @@ idd-implement 是 **orchestration**（issue tracking、plan、checklist、body s
 >
 > 讀 tasks 之前先跑 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" tasks --cwd "$CWD" --change <名稱>`（#658）：`spectra-propose` 結束時會 park 這個 change，`tasks.md` 不在工作樹，這個指令先 unpark 再讀。印 `"status": "ok"` 才用它的 `tasks` 改寫清單或貼 Spec tasks；其他結果就停下回報，不改也不貼留言。`unparked` 是 `true` 時再跑一次 `scrub-authors`。
 >
-> propose 之後（或沿用開著的 change 時），change 的 tasks 寫到哪裡，看最新那則 plan 的標題，只有下面兩種；最新那則 plan 就是 `spec-change.py plan` 讀的那一則，也就是有寫入權的帳號（`OWNER`、`MEMBER`、`COLLABORATOR`）貼的、以 `## Implementation Plan` 開頭的留言裡最新的一則，其他帳號貼的不算。`idd-plan` 與本 skill 用同一個帳號貼留言，分不出哪一則是本 skill 自己貼的，所以看標題（#499）：
+> propose 之後（或沿用開著的 change 時），change 的 tasks 寫到哪裡，看最新那則 plan 的標題，只有下面兩種。標題看上面那段印的 `heading`（剛貼過 plan 就先重跑那段），不自己讀留言挑：`spec-change.py plan` 讀的就是有寫入權的帳號（`OWNER`、`MEMBER`、`COLLABORATOR`）貼的最新那則 plan（#499、#510）：
 >
 > - 標題是 `## Implementation Plan (Plan tier)`（`idd-plan` 貼、人核准過的那一則）→ 本 skill 不改這則留言。另貼一則留言，第一行 `## Spec tasks (change <名稱>)`，之後照 `tasks.md` 的順序每個 task 一行，不帶 checkbox（進度記在 `tasks.md`）；有寫入權的帳號已經貼過這個標題的留言就不再貼，其他帳號貼的不算。貼法同下面的 Implementation Plan（經 `gh-egress.sh`）。
-> - 其他標題（本 skill 自己貼的 `## Implementation Plan`）→ 把那則留言的清單改成這個 change 的 tasks（照 `tasks.md` 的順序），`**Spec plan**:` 那一行原樣保留，不加第二行。
+> - 其他標題（本 skill 自己貼的 `## Implementation Plan`）→ 把那則留言的清單改成這個 change 的 tasks（照 `tasks.md` 的順序；那則留言是上面那段印的 `comment_id`，不另找同名的留言），`**Spec plan**:` 那一行原樣保留，不加第二行。
 >
 > 宣告 `no behaviour change` 時照下面原本的寫法，加一行 `**Spec plan**: no behaviour change (<a|b|c|d>)`。
 
@@ -575,7 +575,7 @@ Routing **先看 `$VEXIT`**（gate 判定），`0` 才依 `$TIER` 決定行為�
 
 **適用範圍（#209 R1 verify F8）**：pre-flight 針對會走 TDD delegation 的 code 變更項；若本次變更清單**全部**屬下方「IDD 專屬路由例外」（純 prose / `with_skill`），此 pre-flight 可跳過 — 該路由本來就不 invoke superpowers。**注意（F10 → #212 已解）**：pre-flight 現亦查 enabled 狀態 — disabled 會在 pre-flight 即 exit 3 並印 enable 指令；CLI 缺席時 graceful degrade 回磁碟檢查。
 
-> **有 change 時（#480）**：pre-flight 照常跑（superpowers 的 TDD 紀律不變），然後照契約第 4 步：change 被 park 時先 `spectra unpark`，再照契約第 4 步跑 `spec-change.py scrub-authors`（park 會把 change 移出工作樹，#611），然後 `Skill(skill="spectra-apply", args="<change 名稱>")`（無人值守時 args 附上契約第 3 步那一段）逐項做 `tasks.md`：每個 Example 的測試先寫、先看到它失敗，測試檔帶 `spec-example: <capability> / <Example title>` 標記。下面的逐項流程用在沒有 change 的 issue（宣告 `no behaviour change`、`third-party clone`）。
+> **有 change 時（#480）**：pre-flight 照常跑（superpowers 的 TDD 紀律不變），然後照契約第 4 步：change 被 park 時先 `spectra unpark`，再照契約第 4 步跑 `spec-change.py scrub-authors`（park 會把 change 移出工作樹，#611），然後 `Skill(skill="spectra-apply", args="<change 名稱>")`（無人值守時 args 附上契約第 3 步那一段）逐項做 `tasks.md`：每個 Example 的測試先寫、先看到它失敗，測試檔帶 `spectra-scenario: <capability> / <Scenario 標題> / <Example title>` 標記（契約第 3 步，#795）。下面的逐項流程用在沒有 change 的 issue（宣告 `no behaviour change`、`third-party clone`）。
 
 每個變更項依序執行：
 
@@ -827,7 +827,7 @@ gh pr create --title "$PR_TITLE" --body "$PR_BODY" \
     bash "${CLAUDE_PLUGIN_ROOT}/scripts/manifest-append.sh" \
       "$REPO_ROOT" "$NEW_ISSUE" "idd-implement" "Step 5.7 sister bug sweep" \
       "sister-bug" "$item_same_file" "true" "$item_title" "$ROOT_ID_FOR_MANIFEST" \
-      2>/dev/null || true   # silent skip if no manifest (chain context inactive)
+      || echo "⚠ spawn manifest: #$NEW_ISSUE was not recorded (manifest-append.sh exit $?, its message is above)" >&2   # no manifest is exit 0 (#812)
   fi
   ```
 

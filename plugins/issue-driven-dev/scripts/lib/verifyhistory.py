@@ -1,0 +1,259 @@
+"""verifyhistory.py — the earlier verify rounds of an issue, and what a new round adds to them (#596, #647, #782).
+
+`collect` reads the verify reports, fix plans and decisions on GitHub. `settled_text` is what the next round's reviewers
+get of them. `section` is the part of a report that `verify-round.py check` writes: where each thing to fix is, whether
+the last fix brought it, how large the change has become, and whether the rounds go round in circles. Where a line comes
+from is read from git, never judged.
+"""
+import os
+import re
+
+import rendered
+from ghread import Stop, TRUSTED, can_write, git, issue_comments
+
+HIGH = ("CRITICAL", "HIGH", "P0", "P1")
+LOW = ("LOW", "INFO", "P3")
+TITLE = "### Rounds so far"
+COLUMNS = ("Round", "Row", "Where", "Kind of defect", "Came from")
+LAST_FIX, THIS_CHANGE, BEFORE, NO_LINE = "the last fix", "an earlier part of this change", "before this change", "no line given"
+KIND_MAX = 60
+FINDING_MAX, BODY_MAX, COMMITS_MAX = 300, 3000, 20
+RANGE_RE = re.compile(r"^Reviewed\s*[:：]\s*([0-9a-f]{40})\.\.([0-9a-f]{40})$")
+REPORT_RE = re.compile(r"^## Verify(?:: #[0-9]+| Report\b)")
+POINTER_RE = re.compile(r"^## Verify \(via PR #([0-9]+)\)")   # idd-verify's pointer on an issue to a report on a PR
+PLAN_RE = re.compile(r"^## Implementation Plan \(fix round", re.MULTILINE)
+DECISION_RE = re.compile(r"^\s*<!-- idd:comment type=decision\b")
+CLASS_WORD_RE = re.compile(r"^\W*(?:blocking|in-scope|follow-?up|rejected|needs? decision)", re.IGNORECASE)
+
+
+class BadPlaces(Exception):
+    """The map of rows to places does not fit the report; the message lists why."""
+
+
+# ── reading the earlier rounds ─────────────────────────────────────────────
+
+def opening(body):
+    """The first line a person sees: whole-line HTML comments above it are skipped."""
+    for line in (body or "").lstrip("\ufeff").splitlines():
+        if line.strip() and not re.fullmatch(r"\s*<!--.*-->\s*", line):
+            return line.rstrip()
+    return ""
+
+
+def is_ancestor(cwd, old, new):
+    """Whether `old` is in the history of `new`. A commit this clone does not have is not."""
+    try:
+        git(cwd, "merge-base", "--is-ancestor", old, new)
+        return True
+    except Stop:
+        return False
+
+
+def read_report(comment):
+    """One verify report as GitHub draws it, or None when it names no reviewed range."""
+    root = rendered.parse(comment.get("body_html") or "")
+    found = [RANGE_RE.match(rendered.line_text(run)) for _, run, _ in rendered.lines(root)]
+    found = [m for m in found if m]
+    if len(found) != 1:
+        return None
+    rows, places = [], []
+    for table in rendered.tables([root]):
+        got = rendered.table_rows(table)
+        head = got[0][1] if got and got[0][0] else []
+        body = [cells for _, cells in got[1:] if len(cells) == len(head)]
+        if head and head[-1] == "Action" and "Severity" in head:
+            sev, what = head.index("Severity"), head.index("Finding") if "Finding" in head else None
+            rows += [{"row": c[0].strip("# "), "severity": c[sev].upper(), "action": c[-1],
+                      "finding": c[what] if what is not None else ""} for c in body]
+        elif tuple(head) == COLUMNS:
+            numbers = [int(c[0]) for c in body if c[0].isdigit()]
+            places = [{"row": c[1], "where": c[2].removeprefix("./"), "kind": c[3], "from": c[4]}
+                      for c in body if c[0].isdigit() and int(c[0]) == max(numbers) and c[1] != "-"]
+    return {"url": comment.get("html_url") or "", "at": comment.get("created_at") or "", "base": found[0].group(1),
+            "head": found[0].group(2), "rows": rows, "places": places}
+
+
+def collect(cwd, repo, numbers, base, head):
+    """{"rounds", "plans", "decisions"} of the issues (and the pull request) `numbers`. A report counts when an account
+    with write access posted it and the head it reviewed is an earlier commit of the change under review: a report about
+    another attempt, or about a commit nobody has any more, settles nothing here. Two reports on one commit: the later."""
+    comments, todo, seen = {}, list(numbers), set()
+    while todo:   # a pointer on an issue names the pull request that holds the report: its comments are read too
+        n = todo.pop(0)
+        if n in seen:
+            continue
+        seen.add(n)
+        for c in issue_comments(repo, n):
+            if c.get("assoc") in TRUSTED and can_write(repo, c.get("login")):
+                comments[c["id"]] = c
+                m = POINTER_RE.match(opening(c.get("body")))
+                if m:
+                    todo.append(m.group(1))
+    by_head, plans, decisions = {}, [], []
+    for c in sorted(comments.values(), key=lambda c: (c.get("created_at") or "", c["id"])):
+        body, text = c.get("body") or "", {"url": c.get("html_url") or "", "at": c.get("created_at") or "", "body": c.get("body") or ""}
+        if REPORT_RE.match(opening(body)):
+            r = read_report(c)
+            if r and r["head"] != head and is_ancestor(cwd, r["head"], head) and not is_ancestor(cwd, r["head"], base):
+                by_head.pop(r["head"], None)
+                by_head[r["head"]] = r
+        elif PLAN_RE.search(body):
+            plans.append(text)
+        elif DECISION_RE.match(body):
+            decisions.append(text)
+    # in the order of the commits they reviewed, not of the comments: a report of an older commit posted again later is
+    # still the earlier round
+    rounds = sorted(by_head.values(), key=lambda r: int(git(cwd, "rev-list", "--count", r["head"])))
+    return {"rounds": rounds, "decisions": decisions,
+            "plans": [p for p in plans if rounds and p["at"] >= rounds[0]["at"]]}
+
+
+# ── what the reviewers get of them (#596) ──────────────────────────────────
+
+def mark(row, commits):
+    """How an item of an earlier round stands. Nothing here says that a defect is gone: a fix is a claim to check, and
+    what only the coordinator set aside (Rejected, a serious finding filed for later) stays open."""
+    if row["action"] in ("Blocking", "In-scope fix") and commits:
+        return "fix claimed"
+    if row["action"] == "Follow-up" and row["severity"] not in HIGH:
+        return "left out of this issue"
+    return "open"
+
+
+def cut(text, limit):
+    return text if len(text) <= limit else text[:limit].rstrip() + " … (cut here; the rest is on GitHub)"
+
+
+def settled_text(cwd, got, head):
+    rounds, out = got["rounds"], []
+    for k, r in enumerate(rounds, 1):
+        until = rounds[k]["head"] if k < len(rounds) else head
+        log = git(cwd, "log", "--no-merges", "--format=%h %s", f"{r['head']}..{until}").splitlines()
+        out.append(f"## Round {k}: {r['url']}\nreviewed up to {r['head']}; commits after it, up to the next round: "
+                   + ("; ".join(log[:COMMITS_MAX]) + ("; …" if len(log) > COMMITS_MAX else "") if log else "none"))
+        out += [f"- row {x['row']}, {x['severity']}, {x['action']} — {mark(x, log)}: {cut(x['finding'], FINDING_MAX)}"
+                for x in r["rows"]] or ["- no finding"]
+    for title, items in (("The plans of the fix rounds", got["plans"]), ("Decisions on the issue", got["decisions"])):
+        if items:
+            out.append(f"## {title}")
+            out += [f"{x['url']}\n{cut(x['body'], BODY_MAX)}" for x in items]
+    return "\n\n".join(out)
+
+
+# ── what a report says about the rounds (#647, #782) ───────────────────────
+
+def to_fix(rows):
+    """The rows that keep a round from being clean: the Blocking ones, or, without any, the In-scope fix ones above LOW."""
+    blocking = [r for r in rows if r["action"] == "Blocking"]
+    return blocking or [r for r in rows if r["action"] == "In-scope fix" and r["severity"] not in LOW]
+
+
+def came_from(cwd, at, base, head, last):
+    """Where the line `path:line` at `head` was written: before this change, by the last fix, or earlier in this change."""
+    path, _, line = at.rpartition(":")
+    if not path or not line.isdigit():
+        return NO_LINE
+    commit = git(cwd, "blame", "--porcelain", "-L", f"{line},{line}", head, "--", path).split()[0].lstrip("^")
+    if is_ancestor(cwd, commit, base):
+        return BEFORE
+    return LAST_FIX if last and not is_ancestor(cwd, commit, last) else THIS_CHANGE
+
+
+def locate(cwd, rows, places, base, head, last):
+    """The places of this round's rows to fix. `places`: {row: {"at": "path", "path:line" or "none", "kind": "…"}}."""
+    out, bad = [], []
+    for r in to_fix(rows):
+        p = places.get(r["row"])
+        at, kind = (str(p.get("at") or ""), rendered.norm(str(p.get("kind") or ""))) if isinstance(p, dict) else ("", "")
+        name = f"row {r['row']}"
+        if not at or not kind:
+            bad.append(f"{name} has no place: write {{\"{r['row']}\": {{\"at\": \"path:line\", \"kind\": \"…\"}}}} (\"at\": \"none\" "
+                       "when the finding is that something is missing)")
+            continue
+        if len(kind) > KIND_MAX or re.search(r"[|`<>#]", kind) or CLASS_WORD_RE.match(kind):
+            bad.append(f"{name}: the kind is a short name of the defect (up to {KIND_MAX} characters, without | ` < > # and "
+                       "not starting with an Action)")
+            continue
+        path = re.sub(r":[0-9]+$", "", at)
+        try:
+            if re.search(r"[|`\n]", at):
+                raise Stop("the path holds a character a table cannot show")
+            if at != "none" and not git(cwd, "ls-tree", "-r", "--name-only", head, "--", path):
+                raise Stop("no such file at the reviewed commit; a file that is missing is `\"at\": \"none\"`")
+            out.append({"row": r["row"], "where": at, "kind": kind,
+                        "from": NO_LINE if at == "none" else came_from(cwd, at, base, head, last)})
+        except Stop as exc:
+            bad.append(f"{name}: {at} could not be found at the reviewed commit ({exc})")
+    if bad:
+        raise BadPlaces("\n".join(bad))
+    return out
+
+
+def spot(place):
+    return re.sub(r":[0-9]+$", "", place["where"]), place["kind"].casefold()
+
+
+def convergence(rounds):
+    """(state, reason) for the places of every round, oldest first. Two signs of a loop and no other (#782): all that
+    held each of the last two rounds came from the fix before it; or the same kind of defect in the same file in each of
+    the last three rounds."""
+    if len(rounds) < 2:
+        return "first round", ""
+    if len(rounds) >= 3 and all(r and all(p["from"] == LAST_FIX for p in r) for r in rounds[-2:]):
+        return "going round", "what held the last two rounds came from the fix before each of them"
+    if len(rounds) >= 3:
+        same = set.intersection(*({spot(p) for p in r if p["where"] != "none"} for r in rounds[-3:]))
+        if same:
+            path, kind = sorted(same)[0]
+            return "going round", f"{kind} in ./{path} in each of the last three rounds"
+    return "no loop seen", ""
+
+
+def size(cwd, base, head):
+    """(files, added, deleted) of the change, without openspec/changes: an archived change never gets smaller."""
+    rows = [l.split("\t") for l in git(cwd, "diff", "--numstat", base, head, "--", ".", ":(exclude)openspec/changes").splitlines()]
+    return len(rows), sum(int(r[0]) for r in rows if r[0].isdigit()), sum(int(r[1]) for r in rows if r[1].isdigit())
+
+
+def size_line(cwd, base, head, last):
+    files, added, deleted = size(cwd, base, head)
+    line = f"Size of the change: {files} files, +{added} -{deleted}"
+    if last:
+        _, a, d = size(cwd, last["base"], last["head"])
+        grew = added + deleted - a - d
+        line += f" (last round: +{a} -{d}; " + ("it grew: a fix that adds a mechanism adds something to review" if grew > 0
+                                                else "it did not grow") + ")"
+    return line
+
+
+def section(cwd, history, rows, places, base, head):
+    """The lines of this round's `Rounds so far` section."""
+    rounds = history.get("rounds") or []
+    last = rounds[-1] if rounds else None
+    own = locate(cwd, rows, places, base, head, last["head"] if last else None)
+    every = [r["places"] for r in rounds] + [own]
+    out = [TITLE, "", size_line(cwd, base, head, last), "", "| " + " | ".join(COLUMNS) + " |", "|" + "---|" * len(COLUMNS)]
+    for k, found in enumerate(every, 1):
+        held = to_fix(rounds[k - 1]["rows"]) if k <= len(rounds) else own
+        out += [f"| {k} | {p['row']} | {p['where'] if p['where'] == 'none' else './' + p['where']} | {p['kind']} | {p['from']} |"
+                for p in found] or [f"| {k} | - | {'not recorded' if held else 'nothing to fix'} | - | - |"]
+    gaps = [k for k, r in enumerate(rounds, 1) if k > len(every) - 3 and to_fix(r["rows"]) and not r["places"]]
+    unread = history.get("unread") or (f"the report of round {gaps[-1]} does not say where its findings are" if gaps else "")
+    state, why = ("not checked", unread) if unread else convergence(every)
+    return out + ["", f"Convergence: {state}{f' ({why})' if why else ''}"]
+
+
+def without_section(text):
+    """The report without an earlier `Rounds so far` section (up to the next heading)."""
+    lines, out, inside = text.split("\n"), [], False
+    for line in lines:
+        if line == TITLE:
+            inside = True
+            while out and not out[-1].strip():
+                out.pop()
+        elif inside and line.startswith("#"):
+            inside = False
+            out.append("")
+        if not inside:
+            out.append(line)
+    return "\n".join(out)

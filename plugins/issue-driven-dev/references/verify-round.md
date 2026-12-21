@@ -10,6 +10,39 @@
 - **探針資料夾（#590）**：`new` 在一輪的目錄裡建 `probe`，一個指到系統暫存目錄裡新資料夾的 link（資料夾裡的 `.idd-verify-probe` 寫著這一輪的名稱）。reviewer 為了驗證說法而造的測試資料與探針（上百層的巢狀目錄、超長的檔名）只能放在 `$VERIFY_DIR/probe` 底下：manual fan-out 的五個 lens prompt 都有 `Probe dir:` 那一行，workflow 引擎的四個 lens focus 與 Devil's Advocate 的 focus 都接上 `$PROBE_NOTE`。不放進引擎的 context block：pai 把那一整塊包成不可信資料，放在那裡的句子不是指示，還可能被當成疑似注入回報。一輪的目錄在 `~/.cache`，時光機會掃；系統暫存目錄時光機預設不備份，中斷而沒刪掉的探針也不會讓備份失敗。codex 那一席沒有檔案與命令工具，不需要這一行。`remove` 先刪 link 指到的資料夾（只刪 `new` 為這一輪建的；已經不在算成功），再刪一輪的目錄；link 指到別的資料夾時不刪它、印出路徑、以 2 結束。暫存目錄建不了資料夾時，`probe` 是一輪目錄裡的資料夾，隨一輪刪掉。
 - 目錄不見時，每個指令 exit 4，說明這不是「沒有 finding」。coordinator 手上還有 reviewer 的文字時，開新的一輪、把文字存進去接著做；沒有就重派，並在輸出寫明哪些檔案不見了。
 
+## 審查規則與資料分開（#798）
+
+`rules` 為六個席位各寫一份 `rules_<席位>.md`，文字在 `scripts/lib/reviewrules.py`，是 IDD 自己寫的：規格沒寫到的行為改動、只會更早停下的檢查（#616）、可達性要怎麼證明（#514）、之前各輪的清單怎麼用（#596）。它們放進 prompt（lens 的 focus、`daFocus`、manual fan-out 的 prompt 本文、`codex-prompt.md` 的 fence 外面）。`spec-block.md`、`context.md`、`settled.md`、`ew-block.md` 只有資料。以前規則跟在規格資料後面，每一席都把它回報成「資料裡夾帶給 reviewer 的指令」。
+
+## 之前各輪已定的結論（#596）
+
+`history` 讀這張 issue（與 PR）上由有寫入權的帳號貼的 verify 報告、`## Implementation Plan (fix round k)`、decision 留言，寫成 `settled.md`（給 reviewer 的資料）與 `history.json`（給 `check`）。第一輪沒有之前的報告，就沒有 `settled.md`。
+
+- issue 上的指標（`## Verify (via PR #P)`）指到的 PR，它的留言也一起讀。各輪依審過的 commit 先後排列，不依留言時間。
+- 只算審過的 head 是目前 head 的祖先、而且還沒有在 base 裡的報告。審別的做法、或審的 commit 已經不存在的報告，在這裡不算已定。同一個 head 有兩份時用後面那一份；審的就是目前 head 的不算之前的輪。
+- 每一列標三種之一：`fix claimed`（Blocking 或 In-scope fix，而且那一輪之後有 commit：是待核對的主張，沒修好要再報）、`left out of this issue`（LOW 或 MEDIUM 的 Follow-up）、`open`（其餘全部，包括 `Rejected`、嚴重的 Follow-up、沒有後續 commit 的）。`Rejected` 是寫程式的同一個 coordinator 判的，不能當成已定。
+- 讀不到時以 3 結束：這一輪照跑，reviewer 沒有清單，報告寫 `Convergence: not checked`。
+
+## 額度用完時（#629、#634）
+
+`probe` 在派出任何 reviewer 之前送一次極短的請求（固定文字，不含 repo 的內容；`codex-call --max-time 30`，再過 5 秒還沒結束就由這支程式停掉它），不重試。三種答案（封閉列舉）：
+
+| 結束碼 | 意思 | 做什麼 |
+|---|---|---|
+| 0 | 可用 | 照常派出六席 |
+| 11 | 分不清：單純的 429、逾時、5xx、登入失敗、找不到程式 | 照常派出六席，不問。多半是暫時的；真的失敗時 `codex-seat` 會記下來 |
+| 10 | 額度用完：同時有 `HTTP 429` 與 `usage_limit_reached` | 照下表 |
+
+額度用完時，等幾分鐘沒有用，而少了這一席的每一輪都不會自動合併。所以在花掉一輪之前先說：
+
+| 情況 | 做什麼 |
+|---|---|
+| 帶了 `--accept-no-cross-model` | 印出探測那一行，不派 Codex，其餘照常；seat 記 `--skipped quota`，那一席算在 T、不算在 R，報告寫 `Process Gaps` |
+| attended，沒帶 | AskUserQuestion 三選一：等到重置再跑、這一輪不含跨模型（同上一列）、取消。`codex` 引擎只有 Codex，沒有第二個選項 |
+| unattended，沒帶 | 停在這裡：不派任何 reviewer、不貼報告，跑 `remove`，最後一行印 `Verify stopped: cross-model probe — <探測那一行>` |
+
+選了等待或取消時也以那一行 `Verify stopped:` 結束。`/idd-all` 與 `/idd-all-chain` 在無人值守時自己帶這個旗標：run 走到開 PR、絕不自動合併、回報寫明那一席沒跑。`/idd-all` 開始時的那一次探測由 `close-stage.py init --codex-call` 做，結果寫進 run-state：說額度用完時，之後的輪次那一席恢復了也不自動合併（只有 `--accept-report` 記下的決定能合併）；chain 的 sub-run 不做這一次。探測與派出之間額度可能改變，所以那一席有沒有完成仍以 `Round check:` 為準。
+
 ## reviewer 的報告（#504）
 
 Claude Code 拒絕 subagent 寫報告檔，所以 reviewer 用最後一則訊息的文字回傳，coordinator 用 `save` 存成 `findings_<role>.md`。
@@ -40,6 +73,12 @@ Claude Code 拒絕 subagent 寫報告檔，所以 reviewer 用最後一則訊息
 2. **嚴重度**：reviewer 給 MEDIUM 以上的每一項，`rows.json` 都要指到報告的一列，那一列的等級不低於它。來源是 `findings.json`（引擎回傳的陣列）；沒有這個檔時是各 role 的 `FINDING` 行。跨模型那一席完成時一律另讀 `codex.md`，取代引擎陣列裡 codex 的項目。有任何一份讀不出 finding，就不核對，並在 `Round check:` 行寫明。
 3. **寫入 `Round check:` 行**，放在 `R / T reviewers completed` 的下一行，取代舊的。`check` 一開始就拿掉舊的那一行，檢查通過才寫新的。
 4. **渲染後讀一次**：`gh api markdown` 的 HTML 交給 `verify-gate.py`，也就是 `/idd-all` 之後讀報告的同一支程式。它讀不出來就不貼。GitHub 沒有回應時 exit 3：表格檢查過了，報告可以貼，但嚴重度沒有核對（寫成 `severity not checked`），也沒有確認過 gate 讀得懂。
+
+5. **`### Rounds so far` 一節**（#647、#782；有 `history.json` 而且審的是 git 範圍時），放在報告最後，重跑時換掉舊的：
+   - `Size of the change:` 是 `git diff --numstat <base> <head>` 的合計，不含 `openspec/changes`（封存的 change 只會變多），並與上一輪比。
+   - GitHub 沒有渲染報告時也照做，擋住的列從報告原文讀。
+   - 表格列出每一輪擋住的項目在哪裡、是哪一類、從哪裡來。擋住的項目是 Blocking 的列；沒有 Blocking 時是嚴重度高於 LOW 的 In-scope fix。位置與類別由 coordinator 寫在 `places.json`，少一列就不貼；「從哪裡來」檔案必須在受審的 commit 上（被這次改動刪掉的不算，缺了檔案寫 `none`）；由 `git blame` 決定：`the last fix`、`an earlier part of this change`、`before this change`、`no line given`。
+   - `Convergence:` 是 `first round`、`no loop seen`、`going round (原因)`、`not checked (原因)` 之一。怎麼判、之後怎麼修：[`fix-rounds.md`](fix-rounds.md)。
 
 `Round check:` 行的格式：
 

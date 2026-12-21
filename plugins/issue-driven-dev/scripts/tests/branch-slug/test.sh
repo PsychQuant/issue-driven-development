@@ -22,11 +22,11 @@ PLUGIN="$(cd "$HERE/../../.." && pwd)"
 TMP=$(mktemp -d) || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
 trap 'rm -rf "$TMP"' EXIT
 
-# The `SLUG=$(echo "$TITLE" | …)` statement of a file: from its first line to
+# The `SLUG=$(printf … "$TITLE" | …)` statement of a file: from its first line to
 # the first line that does not end in a backslash.
 slug_stmt() { # file
   awk '
-    !on && /SLUG=\$\(echo "\$TITLE"/ { on = 1 }
+    !on && /SLUG=\$\(printf .*"\$TITLE"/ { on = 1 }
     on { print; if ($0 !~ /\\[[:space:]]*$/) exit }
   ' "$1"
 }

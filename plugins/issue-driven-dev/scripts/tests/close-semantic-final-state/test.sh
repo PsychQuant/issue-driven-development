@@ -125,6 +125,27 @@ git -C "$M" checkout -q main
 put "$M" docs/main.md;       ci "$M" "main work (#91)"
 git -C "$M" merge -q --no-ff -m "Merge branch side" side
 
+# G: a merge commit that names the issue deletes (and adds) files against its first parent (#819).
+G="$W/g"; new_repo "$G"
+put "$G" README.md;          ci "$G" "init (#91)"
+put "$G" scripts/merged-away.sh; ci "$G" "add merged-away (#52)"
+put "$G" scripts/restored.sh; ci "$G" "add restored (#52)"
+git -C "$G" checkout -q -b side
+put "$G" scripts/foreign.sh; ci "$G" "add foreign (#91)"
+put "$G" scripts/side2.sh;   ci "$G" "add side2 (#52)"
+git -C "$G" checkout -q main
+del "$G" scripts/restored.sh; ci "$G" "drop restored (#52)"
+git -C "$G" merge -q --no-ff --no-commit side
+del "$G" scripts/merged-away.sh; put "$G" scripts/restored.sh
+put "$G" tests/evil.sh "only in the merge"
+git -C "$G" commit -q -m "Merge side and tidy up (#52)"
+del "$G" scripts/foreign.sh; ci "$G" "drop foreign (#52)"
+
+# Q: names git quotes even with quotepath off (#818), and non-ASCII test directories.
+Q="$W/q"; new_repo "$Q"
+put "$Q" "tests/測.sh";      ci "$Q" "add utf test (#52)"
+put "$Q" "docs/a${TAB:-	}b.md"; ci "$Q" "add tab name (#52)"
+
 # S: the same work squashed into one commit: the deleted file is in no commit.
 S="$W/s"; new_repo "$S"
 put "$S" scripts/kept.sh;    ci "$S" "squashed work (#52)"
@@ -145,6 +166,7 @@ run() {
       printf "%s\n" "$TEST_FILES_CHANGED"       > "$OUT/tests"
       printf "%s\n" "$TEST_FILES_KEPT"          > "$OUT/kept"
       printf "%s\n" "$CHANGED_FILES"            > "$OUT/changed"
+      printf "%s\n" "$QUOTED_NAMES"             > "$OUT/quoted"
     ' "$W/blocks.sh" ) > "$W/out.txt" 2> "$W/err.txt"
 }
 listed()  { grep -cxF -- "$1" "$W/out/paths"; }            # path → 1 when listed
@@ -186,9 +208,10 @@ for sh in $SHELLS; do
   # the delete belongs to another issue
   assert_eq "$sh: added by the issue, deleted by another issue → not listed" "0" "$(listed scripts/other.sh)"
   # a listed path is spelled the way CHANGED_FILES spells it
-  utf="$(grep -F 'docs/' "$W/out/paths" | grep -vxF docs/upstream-report.md)"
-  assert_true "$sh: a non-ASCII path is listed" '[ -n "$utf" ]'
+  utf="docs/測 試.md"
+  assert_eq "$sh: a non-ASCII path is listed as it is written (#818)" "1" "$(listed "$utf")"
   assert_eq "$sh: ...in the spelling CHANGED_FILES uses" "1" "$(changed "$utf")"
+  assert_eq "$sh: ...and no name needed quotes" "" "$(cat "$W/out/quoted")"
   # spec-example: idd-close-final-state / test files that are kept
   # Pattern 1: one test file deleted, one kept
   assert_eq "$sh: test files of the issue" "tests/a/test.sh
@@ -207,6 +230,22 @@ tests/b/test.sh" "$(cat "$W/out/tests")"
   run "$sh" "$M"
   assert_eq "$sh: merge commit history: added then deleted on the side branch → listed" "1" "$(listed scripts/side.sh)"
   assert_eq "$sh: merge commit history: kept file not listed" "0" "$(listed scripts/stay.sh)"
+
+  # spec-example: idd-close-final-state / a merge commit of the issue
+  run "$sh" "$G"
+  assert_eq "$sh: added by the issue, deleted by its merge commit → listed" "$(sha_of "$G" "Merge side")${TAB}scripts/merged-away.sh" "$(row scripts/merged-away.sh | cut -f1,2)"
+  assert_eq "$sh: deleted by the issue, back through its merge commit → not listed" "0" "$(listed scripts/restored.sh)"
+  assert_eq "$sh: added by another issue, seen as an add in the merge, deleted by the issue → not listed" "0" "$(listed scripts/foreign.sh)"
+# spec-example: idd-close-final-state / files only a merge commit changed
+  assert_eq "$sh: a file only the merge commit changed is a file of the issue" "1" "$(changed tests/evil.sh)"
+  assert_eq "$sh: ...and a test file of the issue" "tests/evil.sh" "$(cat "$W/out/tests")"
+  assert_eq "$sh: added on the side branch and kept → not listed" "0" "$(listed scripts/side2.sh)"
+  assert_eq "$sh: ...rc 0" "0" "$(cat "$W/out/rc")"
+
+  # spec-example: idd-close-final-state / names git quotes
+  run "$sh" "$Q"
+  assert_eq "$sh: a non-ASCII test file in a top-level tests/ is a test file (#818)" "tests/測.sh" "$(cat "$W/out/tests")"
+  assert_eq "$sh: a name with a tab is set apart" '"docs/a\tb.md"' "$(cat "$W/out/quoted")"
 
   # (g) squash: the path is in no commit; the list stays empty and the existing warning applies
   run "$sh" "$S"
@@ -296,6 +335,7 @@ assert_grep "pseudo-code: the existing not-in-commits warning keeps its text (g)
   'WARNINGS.append((bullet, f"mentions `{path}` but it'"'"'s not in #${N} commits"))' "$PSEUDO"
 assert_grep "pseudo-code: Pattern 1 warns when no test file is kept" 'elif TEST_FILES_KEPT is empty' "$PSEUDO"
 assert_grep "pseudo-code: a check that could not run is a warning" 'if FINAL_STATE_RC != 0' "$PSEUDO"
+assert_grep "pseudo-code: a name git quotes is a warning, not a file nobody touched (#818)" 'if QUOTED_NAMES is not empty' "$PSEUDO"
 assert_grep "warning text names the deleting commit and says the list may be out of date" \
   '由本 issue 新增、之後由 {sha} 刪除,清單可能已過時' "$PSEUDO"
 ROW3="$(printf '%s\n' "$S16" | grep '^| 3 |')"

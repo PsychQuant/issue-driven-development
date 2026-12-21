@@ -18,7 +18,7 @@ A step that searches issues, pull requests or Discussions of a repository by its
 
 The command SHALL NOT be silent when it could not read the name. A usage error (no name, an empty or malformed one) is exit status 2 with nothing on stdout. A caller SHALL keep the name it has when the command prints nothing. The line on stderr SHALL be passed on to the person. The config file SHALL NOT be rewritten with the new name.
 
-The steps that search are a closed list, kept in `references/config-protocol.md`; a new search by repository name SHALL be added to that list and wired in the same change: `idd-issue` multi-finding Step 2a, `idd-find` Step 2 (which `idd-ask` uses), `idd-list` Step 2 and Step 2.7, `idd-reorganize` Step 2, `idd-close` Step 1.55, `idd-report` (the pull-request search, and Step 6, which looks for a Discussion that already holds the report), `idd-ask` Step 2 (the Discussion reader's `search`), `idd-verify` Step 5b (`scripts/followup-ledger.py pending`, which does not search when the name cannot be read and answers `unknown`), and the references `pr-flow.md`, `pr-issue-matching.md`, `discussions-intake.md`, `ic-r011-checkpoint.md` and `discussion-capture.md`. The pull-request search of `idd-verify`'s input auto-detect names no repository in its command, so there is no name to replace: it is not wired, it can still answer zero results after a transfer, and `references/config-protocol.md` SHALL say so as open work, not as an exemption.
+The steps that search are a closed list, kept in `references/config-protocol.md`; a new search by repository name SHALL be added to that list and wired in the same change: `idd-issue` multi-finding Step 2a, `idd-find` Step 2 (which `idd-ask` uses), `idd-list` Step 2 and Step 2.7, `idd-reorganize` Step 2, `idd-close` Step 1.55, `idd-report` (the pull-request search, and Step 6, which looks for a Discussion that already holds the report), `idd-ask` Step 2 (the Discussion reader's `search`), `idd-verify` Step 0.5 (the input auto-detect) and Step 5b (`scripts/followup-ledger.py pending`, which does not search when the name cannot be read and answers `unknown`), and the references `pr-flow.md`, `pr-issue-matching.md`, `discussions-intake.md`, `ic-r011-checkpoint.md` and `discussion-capture.md`. Two references that show the pull-request search of that auto-detect without a repository name, `usecase-routing.md` and `external-agent-delegation.md`, are not wired, and `references/config-protocol.md` SHALL say so as open work, not as an exemption.
 
 #### Scenario: a duplicate check after the repository was transferred
 
@@ -69,14 +69,48 @@ The steps that search are a closed list, kept in `references/config-protocol.md`
 - **WHEN** the block is read
 - **THEN** the line that runs `repo-current.py` stands before the search, in the same block, and outside the marked snippet that holds only the `gh api graphql` call
 
+
 <!-- @trace
-source: idd-768-current-name-list
-updated: 2026-12-19
+source: idd-803-input-detection-current-name
+updated: 2026-12-20
 code:
-  - plugins/issue-driven-dev/scripts/followup-ledger.py
   - plugins/issue-driven-dev/references/config-protocol.md
-  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/plugin-dirs.py
+  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/repo-current-name/test.sh
-  - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
+  - plugins/issue-driven-dev/scripts/tests/check-plugin-presence/test.sh
+  - plugins/issue-driven-dev/scripts/tests/reply-calibrate-header/test.sh
+-->
+
+---
+### Requirement: idd-verify finds the pull request of an issue after a rename
+
+When `idd-verify` looks for an open pull request of the issue because no input source was given, it SHALL take the repository's current name first and SHALL name the repository in the search, so that a git remote with the old name does not turn "found nothing" into "there is none".
+
+#### Scenario: The remote still has the old name
+
+- **GIVEN** a repository that was transferred, and a clone whose remote URL has the old name
+- **WHEN** `idd-verify #7` detects its input
+- **THEN** the search runs under the current name and the open pull request is found
+
+##### Example: the pull request of an issue after a transfer
+
+| Name in hand | Name searched | Found |
+| --- | --- | --- |
+| `o/old`, transferred to `n/new` | `n/new` | the open pull request |
+
+<!-- @trace
+source: idd-803-input-detection-current-name
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/plugin-dirs.py
+  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/repo-current-name/test.sh
+  - plugins/issue-driven-dev/scripts/tests/check-plugin-presence/test.sh
+  - plugins/issue-driven-dev/scripts/tests/reply-calibrate-header/test.sh
 -->

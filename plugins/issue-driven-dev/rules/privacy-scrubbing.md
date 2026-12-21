@@ -171,7 +171,7 @@ Every IDD egress skill (`idd-issue`, `idd-comment`, `idd-edit`, `idd-diagnose`,
    ENFORCE, block-with-diff and get user confirmation; at WARN, flag + proceed.
 4. **Route every `gh issue create/comment/edit` through
    `scripts/gh-egress.sh <verb> … --scrub-attested <level>`** — never raw
-   `gh issue …`. A wrapper refusal (exit 3 attestation / exit 4 mechanical net)
+   `gh issue …`. A wrapper refusal (exit 10 to 15: 13 is the attestation, 10 and 11 the mechanical net)
    is a hard error for a single dispatch; in warn-continue batch dispatch
    (multi-finding Stage 4) it is recorded as a non-dispatched action and does
    NOT abort the remaining actions.
@@ -179,10 +179,8 @@ Every IDD egress skill (`idd-issue`, `idd-comment`, `idd-edit`, `idd-diagnose`,
    the reply layer-3 confirmation): do not send it. Record one line and go on —
    `references/unattended-contract.md` § Not sent (#483).
 
-**Phasing (APPROVED):** the spec covers all sites; implementation lands
-`idd-issue` first (Phase 1, highest-risk authoring path). The other sites are
-Phase 2 follow-up call-site substitutions (the logic already lives in the
-wrapper).
+Every site goes through the wrapper. `scripts/egress-callsites.py` scans the code
+blocks of the skills, references and rules, and its suite fails on a raw write.
 
 ## Reply layer-3 payload tier floor (#272)
 

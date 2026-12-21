@@ -114,9 +114,10 @@ assert_true "the spec context is built after the external-writes block is staged
   "[ $(line_of "$VERIFY" '> "$VERIFY_DIR/ew-block.md"') -lt $(line_of "$VERIFY" '> "$VERIFY_DIR/spec-block.md"') ]"
 assert_eq "every manual reviewer prompt is told to read the spec context" \
   "$(grep -cF 'External-writes context: $VERIFY_DIR/ew-block.md' "$VERIFY")" "$(grep -cF 'Spec context: $VERIFY_DIR/spec-block.md' "$VERIFY")"
-assert_grep "the regression rule: behaviour no requirement states is HIGH" "no requirement" "$V_TXT"
+RULES_TXT="$(read_file "$PLUGIN/scripts/lib/reviewrules.py")"   # the rules are IDD's own text, apart from the data (#798)
+assert_grep "the regression rule: behaviour no requirement states is HIGH" "no requirement" "$RULES_TXT"
 assert_grep "the regression rule: a false no-behaviour-change declaration is HIGH" "no-behaviour-change" "$V_TXT"
-assert_grep "the test rule: a marked test that does not check its Example is MEDIUM or above" "MEDIUM or above" "$V_TXT"
+assert_grep "the test rule: a marked test that does not check its Example is MEDIUM or above" "MEDIUM or above" "$RULES_TXT"
 assert_grep "Step 3 turns the two checks into Blocking rows" "spec-block.md" "$(sed -n '/^### Step 3: /,/^### Step 3.5: /p' "$VERIFY")"
 assert_grep "the spec context is the code profile's only" "code profile" "$(sed -n '/SPEC CONTEXT/,/spec-block.md/p' "$VERIFY")"
 assert_grep "verify-profiles says the code profile carries the spec context" "spec-block" "$(read_file "$PROFILES")"
@@ -159,7 +160,7 @@ echo "spec-wrapper-contract: verify round 1 fixes (idd-480-fix1)"
 SB="$(sed -n '/規格對照（#480）/,/^DA_FOCUS_SUFFIX=/p' "$VERIFY")"
 assert_grep "verify chooses the comment with spec-change.py ic" 'spec-change.py" ic --comments' "$SB"
 refute_grep "… and has no selection of its own" 'author_association ==' "$SB"
-assert_grep "reviewers judge No executable check reasons" 'No executable check:' "$(printf '%s' "$SB" | grep -F 'Every reviewer')"
+assert_grep "reviewers judge No executable check reasons" 'No executable check:' "$RULES_TXT"
 B3P="$(sed -n '/^### Phase 3b: /,/^#### Step 3b.1: /p' "$ALL")"
 assert_true "Phase 3b runs the preflight before it checks for Spectra" \
   "[ $(printf '%s\n' "$B3P" | grep -nF 'spec-change.py" preflight' | head -1 | cut -d: -f1) -lt $(printf '%s\n' "$B3P" | grep -nF 'type -P spectra' | head -1 | cut -d: -f1) ]"
@@ -279,7 +280,7 @@ specctx() { # profile base head → OUT (SPEC_BLOCK set?|CONTEXT_BLOCK|DA_FOCUS_
   OUT=$(env -i HOME="$HOME" PATH="$W2/vbin:/usr/bin:/bin" VERIFY_DIR="$W2/vdir" CLAUDE_PLUGIN_ROOT="$PLUGIN" \
         VERIFY_PROFILE="$1" BASE_SHA="$2" FROZEN_SHA="$3" CWD="$W2/vrepo" GITHUB_REPO=o/r NUMBER=1 FAKE_COMMENTS="$W2/comments.json" \
         "${GITENV[@]}" \
-        bash --norc --noprofile -c 'CONTEXT_BLOCK="ctx"; DA_FOCUS_SUFFIX="base"; . "$1" 2>/dev/null; S1=$(grep -n "^DA_FOCUS_SUFFIX=" "$2" | tail -1 | cut -d: -f1); eval "$(sed -n "$((S1 + 1))p" "$2")"; printf "%s|%s|%s" "$([ -n "$SPEC_BLOCK" ] && echo set || echo EMPTY)" "${CONTEXT_BLOCK%%$'"'"'\n'"'"'*}" "$DA_FOCUS_SUFFIX"' _ "$W2/specctx.sh" "$VERIFY" </dev/null)
+        bash --norc --noprofile -c 'CONTEXT_BLOCK="ctx"; DA_FOCUS_SUFFIX="base"; . "$1" >/dev/null 2>&1; S1=$(grep -n "^DA_FOCUS_SUFFIX=" "$2" | tail -1 | cut -d: -f1); eval "$(sed -n "$((S1 + 1))p" "$2")"; printf "%s|%s|%s" "$([ -n "$SPEC_BLOCK" ] && echo set || echo EMPTY)" "${CONTEXT_BLOCK%%$'"'"'\n'"'"'*}" "$DA_FOCUS_SUFFIX"' _ "$W2/specctx.sh" "$VERIFY" </dev/null)
 }
 specctx prose "" ""
 assert_eq "prose profile: no spec block, context and DA focus unchanged" "EMPTY|ctx|base" "$OUT"
@@ -293,8 +294,10 @@ specctx code "$VB" "$VH"
 SBF="$(cat "$W2/vdir/spec-block.md")"
 assert_eq "code profile with a range: the token appears only in the header and the two fence lines" 3 "$(printf '%s\n' "$SBF" | grep -o "$TOKEN" | wc -l | tr -d ' ')"
 assert_grep "… the token inside the data is neutralised" "[fence]" "$SBF"
-assert_true "… the review rules come after the closing fence" \
-  "[ $(printf '%s\n' "$SBF" | grep -n "^${TOKEN}>>>\$" | cut -d: -f1) -lt $(printf '%s\n' "$SBF" | grep -n '^Review rules' | cut -d: -f1) ]"
+# spec-example: idd-verify / where the review rules are
+assert_eq "… nothing follows the closing fence: the file holds data only (#798)" "${TOKEN}>>>" "$(printf '%s\n' "$SBF" | tail -1)"
+for w in "Review rules" "reviewer" "HIGH finding" "coordinator"; do refute_grep "… no text to a reviewer in it: $w" "$w" "$SBF"; done
+assert_grep "the rules are in a file of their own, for the prompt" "no requirement states it" "$(cat "$W2/vdir/rules_regression.md")"
 assert_grep "… and the DA focus gains the spec checks" "Spec checks (#480)" "$OUT"
 
 echo "spec-wrapper-contract: verify round 3 fixes in the text (idd-480-fix3)"
@@ -467,12 +470,14 @@ plook() { # issue-number [VAR=value …] → what the block prints after the pre
   local n="$1"; shift; : > "$W2/plook.log"
   env -i HOME="$HOME" PATH="$W2/lbin:$W2/base:/usr/bin:/bin" CALL_LOG="$W2/plook.log" CLAUDE_PLUGIN_ROOT="$PLUGIN" NUMBER="$n" "$@" \
     bash --norc --noprofile -c '. "$1" 2>/dev/null' _ "$W2/plookup.sh" </dev/null > "$W2/plook.out"
+  wc -l < "$W2/plook.out" | tr -d ' ' >> "$W2/plook.lines"; cat "$W2/plook.log" >> "$W2/plook.calls"
   sed -n 's/^→ idd-plan change lookup: //p' "$W2/plook.out"
 }
+: > "$W2/plook.lines"; : > "$W2/plook.calls"
 assert_eq "lookup: issue 7, idd-7-x active → its name" "idd-7-x" "$(plook 7 FAKE_ACTIVE='{"name": "idd-7-x"}')"
 assert_eq "lookup: issue 7, idd-7-x parked → its name" "idd-7-x" "$(plook 7 FAKE_PARKED='{"name": "idd-7-x"}')"
 assert_eq "lookup: issue 7, nothing open → new" "new" "$(plook 7)"
-assert_eq "lookup: issue 7, idd-7-a active and idd-7-b parked → the active one" "idd-7-a" "$(plook 7 FAKE_ACTIVE='{"name": "idd-7-a"}' FAKE_PARKED='{"name": "idd-7-b"}')"
+v=$(plook 7 FAKE_ACTIVE='{"name": "idd-7-a"}' FAKE_PARKED='{"name": "idd-7-b"}'); assert_eq "lookup: issue 7, idd-7-a active and idd-7-b parked → a stop that names both (#496)" "stop:" "${v%% *}"
 assert_eq "… on one line: the parked one is not printed after it" 1 "$(wc -l < "$W2/plook.out" | tr -d ' ')"
 assert_eq "lookup: issue 7, only idd-70-x open → new" "new" "$(plook 7 FAKE_ACTIVE='{"name": "idd-70-x"}')"
 assert_eq "lookup: issue 70, only idd-7-x open → new" "new" "$(plook 70 FAKE_ACTIVE='{"name": "idd-7-x"}')"
@@ -480,6 +485,8 @@ v=$(plook 7 FAKE_FAIL=list); assert_eq "lookup: the list command fails → a sto
 v=$(plook 7 FAKE_FAIL=parked); assert_eq "lookup: the parked list command fails → a stop" "stop:" "${v%% *}"
 v=$(plook 7 FAKE_RAW='not json'); assert_eq "lookup: the list is text that is not JSON → a stop" "stop:" "${v%% *}"
 v=$(plook 7 FAKE_RAW_PARKED='not json'); assert_eq "lookup: the parked list is text that is not JSON → a stop" "stop:" "${v%% *}"
+assert_eq "lookup: each of these ten rows prints exactly one line (#510)" "10 1" "$(sort "$W2/plook.lines" | uniq -c | tr -s ' ' | sed 's/^ //')"
+assert_eq "… and none runs anything but the two list commands" "spectra list --json|spectra list --parked --json" "$(sort -u "$W2/plook.calls" | paste -s -d '|' -)"
 # a boundary the table does not list: an open change must not be named when the other list cannot be read
 v=$(plook 7 FAKE_FAIL=parked FAKE_ACTIVE='{"name": "idd-7-x"}'); assert_eq "lookup: idd-7-x active but the parked list fails → a stop, not the name" "stop:" "${v%% *}"
 plook 7 FAKE_ACTIVE='{"name": "idd-7-x"}' >/dev/null
@@ -493,10 +500,10 @@ plook_env() { # [VAR=value …] → like plook, but NUMBER is only what the call
   : > "$W2/plook.log"
   env -i HOME="$HOME" PATH="$W2/lbin:$W2/base:/usr/bin:/bin" CALL_LOG="$W2/plook.log" CLAUDE_PLUGIN_ROOT="$PLUGIN" "$@" \
     bash --norc --noprofile -c '. "$1" 2>/dev/null' _ "$W2/plookup.sh" </dev/null > "$W2/plook.out"
-  cat "$W2/plook.log" >> "$W2/plook.all"
+  cat "$W2/plook.log" >> "$W2/plook.all"; wc -l < "$W2/plook.out" | tr -d ' ' >> "$W2/plook.lines6"
   sed -n 's/^→ idd-plan change lookup: //p' "$W2/plook.out"
 }
-: > "$W2/plook.all"
+: > "$W2/plook.all"; : > "$W2/plook.lines6"
 v=$(plook_env FAKE_ACTIVE='{"name": "idd-7-x"}'); assert_eq "lookup: NUMBER not set, idd-7-x open → a stop, not new" "stop:" "${v%% *}"
 assert_eq "… on exactly one line" 1 "$(wc -l < "$W2/plook.out" | tr -d ' ')"
 v=$(plook_env NUMBER= FAKE_ACTIVE='{"name": "idd-7-x"}'); assert_eq "lookup: NUMBER empty, idd-7-x open → a stop" "stop:" "${v%% *}"
@@ -505,6 +512,7 @@ v=$(plook_env 'NUMBER=#7' FAKE_ACTIVE='{"name": "idd-7-x"}'); assert_eq "lookup:
 v=$(plook_env 'NUMBER=.*' FAKE_ACTIVE='{"name": "idd-7-x"}'); assert_eq "lookup: NUMBER is .* → a stop, not another issue's change" "stop:" "${v%% *}"
 v=$(plook_env NUMBER=07 FAKE_ACTIVE='{"name": "idd-7-x"}'); assert_eq "lookup: NUMBER is 07 → a stop, not new (idd-07- matches nothing)" "stop:" "${v%% *}"
 assert_eq "lookup: in those six cases no list command runs" "" "$(cat "$W2/plook.all")"
+assert_eq "… and each prints exactly one line (#510)" "6 1" "$(sort "$W2/plook.lines6" | uniq -c | tr -s ' ' | sed 's/^ //')"
 # The same lookup is run by the contract's step 3 (idd-implement). Since #500 both call one implementation,
 # `spec-change.py open-change`; the two call lines are compared, so neither block grows a lookup of its own.
 lookup_lines() { # file → the line that calls the lookup, and the line that reads its status
@@ -715,5 +723,21 @@ assert_output_grep "… and the round goes back to verify only after it passes" 
 RULE_AT=$(grep -n -F '輸入處理類' "$W2/step7.md" | sed -n '1s/:.*//p'); BASE_AT=$(grep -n -F '一個在修正前的 commit 上會失敗的測試' "$W2/step7.md" | sed -n '1s/:.*//p')
 require "… it stands right after the rule that a Blocking fix needs a test that fails before the fix" test "$((${RULE_AT:-99} - ${BASE_AT:-0}))" -le 2
 assert_output_grep "idd-implement's fix paragraph points at it" '契約第 7 步的隨機測試（#642）' "$W2/s06-642.md"
+
+echo "spec-wrapper-contract: the marker that both link checks read (#795)"
+# spectra-scenario: spec-on-every-issue / a project whose tests follow the contract / where the contract names the marker of a new test
+S3M="$(sed -n '/^## 3\. /,/^## 4\. /p' "$REF")"
+assert_grep "contract step 3 asks for Spectra's own marker" 'spectra-scenario: <capability> / <Scenario 標題> / <Example title>' "$S3M"
+assert_grep "… and says that the old form still counts" 'spec-example: <capability> / <Example title>' "$S3M"
+assert_grep "idd-all's propose args ask for it" 'spectra-scenario: <capability> / <Scenario title> / <Example title>' "$(sed -n '/^#### Step 3b.3: /,/^#### Step 3b.4: /p' "$ALL")"
+assert_grep "idd-implement names it where the tests are written" 'spectra-scenario: <capability> / <Scenario 標題> / <Example title>' "$(grep -F '然後照契約第 4 步：change 被 park 時' "$IMPL")"
+
+echo "spec-wrapper-contract: work that can only be done after the merge (#665)"
+# spectra-scenario: spec-on-every-issue / a plan with steps after the merge / where work after the merge is written
+assert_grep "contract step 3: not a task of the change" '合併之後才做得到的工作不寫進 `tasks.md`' "$S3M"
+S6M="$(sed -n '/^## 6\. /,/^## 7\. /p' "$REF")"
+assert_grep "contract step 6 gives it a section of its own" '`### After the merge`' "$S6M"
+assert_grep "… without checkboxes, which /idd-close would hold" '不帶 checkbox' "$S6M"
+assert_grep "idd-plan's template lists those steps apart" '### After the merge' "$(sed -n '/^## Implementation Plan (Plan tier)/,/^```$/p' "$PLUGIN/skills/idd-plan/SKILL.md")"
 
 print_summary spec-wrapper-contract

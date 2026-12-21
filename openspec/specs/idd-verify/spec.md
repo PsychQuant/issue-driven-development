@@ -8,13 +8,41 @@ Defines the `/idd-verify` capability: an ensemble of independent agents (distinc
 
 ### Requirement: Independent-agent cross-verification ensemble
 
-The `/idd-verify` capability SHALL verify an implementation through an ensemble of independent agents: distinct-lens reviewers (requirements, logic, security, regression), an adversarial devil's-advocate that attempts to refute the other lenses' pass judgments, and a cross-model blind verifier. The reported result SHALL be the merged, deduplicated union of all sources, with each finding's severity taken as the highest reported.
+The `/idd-verify` capability SHALL verify an implementation through an ensemble of independent agents: distinct-lens reviewers (requirements, logic, security, regression), an adversarial devil's-advocate that attempts to refute the other lenses' pass judgments, and a cross-model blind verifier. The reported result SHALL be the merged, deduplicated union of all sources, with each finding's severity taken as the highest reported. Ensemble agents (both workflow-backend and manual fan-out) SHALL be dispatched on an explicitly configured Claude model — defaulting to `opus` and overridable via the `IDD_AGENT_MODEL` environment variable — rather than inheriting the session's main-loop model; an invalid override value SHALL fail loudly at dispatch time. The cross-model verifier's non-Claude engine is exempt (it runs on a different model family by design), but the agent that drives it is dispatched like any other ensemble agent. The master report SHALL disclose the dispatch model. The workflow backend SHALL be resolved through a two-tier chain: (1) the installed parallel-ai-agents canonical ensemble engine when its version meets the minimum contract version (2.19.0, the start of the `codexModel` and `codexEffort` arguments; an older engine ignores them silently), configured via that contract's custom-profile surface so the four IDD lenses, devil's-advocate focus, untrusted-content guard, and dispatch model are preserved; (2) manual fan-out when the engine is absent, older, incomplete or cannot be loaded, or when no workflow primitive is available. The plugin SHALL NOT keep a copy of the engine. The resolved backend and, for the canonical tier, its version SHALL be disclosed in a notice line and in the master report's engine line.
 
 #### Scenario: ensemble composition and merge
 
 - **WHEN** `/idd-verify` runs on a change
 - **THEN** findings are produced from each distinct lens, the devil's-advocate has attempted to refute the other lenses' pass judgments, and the cross-model verifier has run independently
 - **AND** the reported findings are the merged + deduplicated union, severity taken highest
+
+#### Scenario: dispatch model defaults to opus
+
+- **GIVEN** `IDD_AGENT_MODEL` is unset
+- **WHEN** the ensemble dispatches its agents
+- **THEN** every reviewer, the devil's-advocate, and the cross-model runner agent carry an explicit `opus` model designation
+- **AND** the master report's engine line discloses the dispatch model
+
+#### Scenario: explicit override is honored and validated
+
+- **GIVEN** `IDD_AGENT_MODEL=sonnet`
+- **WHEN** the ensemble dispatches
+- **THEN** agents run on sonnet
+- **AND** an invalid value (e.g. `gpt-4`) aborts dispatch with a usage error naming the accepted values
+
+#### Scenario: canonical engine preferred when contract version is met
+
+- **GIVEN** the parallel-ai-agents plugin is installed at version 2.19.0 or newer
+- **WHEN** `/idd-verify` resolves its workflow backend
+- **THEN** the installed canonical engine runs the ensemble via the custom-profile contract (four IDD lenses, DA focus, guarded untrusted context, `agentModel` threaded)
+- **AND** the notice and engine lines disclose `pai-ensemble <version>`
+
+#### Scenario: graceful degrade below the contract version
+
+- **GIVEN** the installed parallel-ai-agents version predates 2.19.0, or the plugin is absent
+- **WHEN** `/idd-verify` resolves its workflow backend
+- **THEN** the manual fan-out runs instead, and never the older engine
+- **AND** the notice names the reason and the one-step install command
 
 ---
 ### Requirement: Deterministic core runs on the dynamic-workflow primitive when available
@@ -144,7 +172,7 @@ code:
 ---
 ### Requirement: Codex channel is fully dependency-resolved
 
-`idd-verify`'s codex channel SHALL contain no vendored executable and no model pin: the `codex-call` executable SHALL resolve from the installed `parallel-ai-agents` plugin cache (semver `sort -V`, gated `MIN_PAI` ≥ 2.19.0 — the `codexModel`/`codexEffort` contract floor), and model / effort / max-time governance SHALL resolve per `codex-pro`'s profile contract (gated `MIN_CODEX_PRO` ≥ 0.7.0): `references/defaults.json` as the base layer overlaid by the global then project `profile.yaml`. Resolved values SHALL be passed explicitly — as `codexModel` / `codexEffort` Workflow args on the canonical tier and as explicit `--model` / `--effort` flags on manual-fan-out invocations. A missing or too-old `codex-pro` installation, or an unreadable `defaults.json`, SHALL fail fast with a one-step install instruction and SHALL NOT silently fall back to any hardcoded model.
+`idd-verify`'s codex channel SHALL contain no vendored executable and no model pin: the `codex-call` executable SHALL resolve from the `parallel-ai-agents` plugin that `plugin-dirs.py locate` finds (a declared directory first, then the plugin cache; gated `MIN_PAI` ≥ 2.19.0 — the `codexModel`/`codexEffort` contract floor), and model / effort / max-time governance SHALL resolve per `codex-pro`'s profile contract (gated `MIN_CODEX_PRO` ≥ 0.7.0): `references/defaults.json` as the base layer overlaid by the global then project `profile.yaml`. Resolved values SHALL be passed explicitly — as `codexModel` / `codexEffort` Workflow args on the canonical tier and as explicit `--model` / `--effort` flags on manual-fan-out invocations. A `codex-pro` that is missing, too old or of unknown version, or an unreadable `defaults.json`, SHALL fail fast with a one-step install instruction and SHALL NOT silently fall back to any hardcoded model.
 
 #### Scenario: no vendored executable in the tree
 
@@ -168,18 +196,29 @@ code:
 - **WHEN** codex-pro is not installed (or < 0.7.0)
 - **THEN** idd-verify aborts before dispatch with the instruction `claude plugin install codex-pro@codex-pro`, and no ensemble runs on a guessed model
 
+##### Example: where the plugins of the codex channel are looked up
+
+| Plugin | Asked of | Lists the plugin cache itself |
+| --- | --- | --- |
+| `parallel-ai-agents` (the `codex-call` executable) | `plugin-dirs.py locate`, floor 2.19.0 | no |
+| `codex-pro` (model, effort, time limit) | `plugin-dirs.py locate`, floor 0.7.0 | no |
+
 <!-- @trace
-source: codex-channel-dependency
-updated: 2026-07-18
+source: idd-824-locate-a-plugin
+updated: 2026-12-20
 code:
-  - .wiki-last-sync
-  - plugins/issue-driven-dev/scripts/.impeccable/hook.cache.json
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/plugin-dirs.py
+  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/reply-calibrate-header/test.sh
+  - plugins/issue-driven-dev/scripts/tests/check-plugin-presence/test.sh
 -->
 
 ---
 ### Requirement: Reviewers check behaviour against the specs
 
-When `idd-verify` reviews an implementation of an issue under the `code` profile, which reviews a git range, it SHALL give every reviewer the `**Spec**:` line of the issue's newest Implementation Complete comment and the list of files under `openspec/specs/` that the reviewed range changes. It SHALL choose the comment with `spec-change.py ic` and SHALL run `scripts/spec-change.py links` with `--base` set to the base of the reviewed range and `--file` set to that comment, and `scripts/spec-change.py archived` with `--ref` set to the head of the reviewed range, and SHALL list as a Blocking finding each item `links` reports as missing, each change `archived` refuses, either command ending in `error` or printing no JSON, and a declaration that cannot be read because the comments could not be fetched, or whose form is `invalid`. The regression lens SHALL report as a HIGH finding a behaviour change in the range that no requirement in the specs at the head of the range states, and SHALL report as a HIGH finding any behaviour change in the range when the `**Spec**:` line is `no behaviour change`. A test that carries an Example's marker and does not exercise what the Example states SHALL be reported as a finding of MEDIUM or above, and so SHALL a `No executable check:` line under a requirement in the range whose reason does not hold because a check could be written. The data it hands the reviewers (the declaration, the changed files, the output of the two commands, which can carry requirement titles and up to 60 characters of comment text) SHALL be enclosed in a fence made with a token generated for the run, outside which the review rules stand; an occurrence of the token inside the data SHALL be neutralised. The devil's-advocate focus SHALL carry only the declaration form and the two statuses. The profile comes from `VERIFY_PROFILE`, which the executor sets to the `--profile` value in the shell that runs this step, `code` when it is unset. Under the `prose` and `academic` profiles, which review files, none of this runs and the devil's-advocate focus is not extended. Under `code`, a range that did not reach the shell is not a reason to skip: both checks are reported as `error`, which Step 3 writes as Blocking. The list of changed spec files names files under `openspec/specs/` only, not the deltas of changes. The lens set and the input detection of the default profile stay as they were; this requirement adds the spec context to them. An issue whose comment is legacy or declares `third-party clone` or `declined by the repository owner` is not changed by this requirement; for those comments the results of `links` and `archived` are shown but give no finding (such a repository usually has no spec directory, where `links` has nothing to link).
+When `idd-verify` reviews an implementation of an issue under the `code` profile, which reviews a git range, it SHALL give every reviewer the `**Spec**:` line of the issue's newest Implementation Complete comment and the list of files under `openspec/specs/` that the reviewed range changes. It SHALL choose the comment with `spec-change.py ic` and SHALL run `scripts/spec-change.py links` with `--base` set to the base of the reviewed range and `--file` set to that comment, and `scripts/spec-change.py archived` with `--ref` set to the head of the reviewed range, and SHALL list as a Blocking finding each item `links` reports as missing, each change `archived` refuses, either command ending in `error` or printing no JSON, and a declaration that cannot be read because the comments could not be fetched, or whose form is `invalid`. The regression lens SHALL report as a HIGH finding a behaviour change in the range that no requirement in the specs at the head of the range states — as MEDIUM when the change is a check that only makes the program stop earlier: it adds a condition under which the program stops with an error, every input still accepted gives the same output, and no requirement says that a refused input must work; the fix it proposes is one requirement that covers all such checks, not one for each — and SHALL report as a HIGH finding any behaviour change in the range when the `**Spec**:` line is `no behaviour change`. A test that carries an Example's marker and does not exercise what the Example states SHALL be reported as a finding of MEDIUM or above, and so SHALL a `No executable check:` line under a requirement in the range whose reason does not hold because a check could be written. The data it hands the reviewers (the declaration, the changed files, the output of the two commands, which can carry requirement titles and up to 60 characters of comment text) SHALL be enclosed in a fence made with a token generated for the run, and the file that holds it SHALL hold no text addressed to a reviewer (requirement "The review rules reach a seat in its prompt"); an occurrence of the token inside the data SHALL be neutralised. The devil's-advocate focus SHALL carry only the declaration form and the two statuses. The profile comes from `VERIFY_PROFILE`, which the executor sets to the `--profile` value in the shell that runs this step, `code` when it is unset. Under the `prose` and `academic` profiles, which review files, none of this runs and the devil's-advocate focus is not extended. Under `code`, a range that did not reach the shell is not a reason to skip: both checks are reported as `error`, which Step 3 writes as Blocking. The list of changed spec files names files under `openspec/specs/` only, not the deltas of changes. The lens set and the input detection of the default profile stay as they were; this requirement adds the spec context to them. An issue whose comment is legacy or declares `third-party clone` or `declined by the repository owner` is not changed by this requirement; for those comments the results of `links` and `archived` are shown but give no finding (such a repository usually has no spec directory, where `links` has nothing to link).
 
 What the report holds:
 
@@ -190,6 +229,7 @@ What the report holds:
 | `change idd-7-x` | yes | yes | `missing`: one Example | `pass` | Blocking: the Example has no test |
 | `change idd-7-x` | yes | yes | `ok` | `refuse` | Blocking: the change is not archived at the reviewed head |
 | `change idd-7-x` | yes | yes | `error` | `pass` | Blocking: the link check did not run |
+| `change idd-7-x` | yes, and all it does is stop the program earlier | no | `ok` | `pass` | MEDIUM: one requirement for such checks is missing |
 | `no behaviour change` | no | not applicable | `ok` | `pass` | none |
 | `no behaviour change` | yes | not applicable | `ok` | `pass` | HIGH: the exemption does not hold |
 | `third-party clone` | yes | not applicable | `ok`, also with no spec directory | `pass` | none |
@@ -220,20 +260,33 @@ What the reviewers then find is the judgement of a model; the two commands the s
 | --- | --- | --- | --- |
 | `prose` | none | not built; the file says it is not used | unchanged |
 | `code` | none | built; the link and archive checks read `error` | gains the spec checks |
-| `code` | present, and a comment carries the run's fence token | built; the token appears only in the header and the two fence lines, the data shows `[fence]`, the rules follow the closing fence | gains the spec checks |
+| `code` | present, and a comment carries the run's fence token | built; the token appears only in the header and the two fence lines, the data shows `[fence]`, nothing follows the closing fence | gains the spec checks |
+
+##### Example: a check that only stops the program earlier
+
+| Seat | Told that such a check is MEDIUM | Told to propose one requirement for all of them |
+| --- | --- | --- |
+| each of the four lenses | yes | yes |
+| the devil's advocate | yes | yes |
+| the cross-model seat | yes | yes |
+
 
 <!-- @trace
-source: idd-626-fix1
+source: idd-616-stops-earlier-is-medium
 updated: 2026-12-20
 code:
+  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
   - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
   - plugins/issue-driven-dev/references/config-protocol.md
-  - plugins/issue-driven-dev/references/spec-wrapper.md
-  - plugins/issue-driven-dev/rules/sdd-integration.md
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-plan/SKILL.md
+  - plugins/issue-driven-dev/scripts/plugin-dirs.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/check-plugin-presence/test.sh
+  - plugins/issue-driven-dev/scripts/tests/repo-current-name/test.sh
+  - plugins/issue-driven-dev/scripts/tests/reply-calibrate-header/test.sh
+  - plugins/issue-driven-dev/scripts/tests/skill-arg-parsing/test.sh
+  - plugins/issue-driven-dev/scripts/tests/actionability-gate/test.sh
 -->
 
 ---
@@ -325,7 +378,7 @@ tests:
 ---
 ### Requirement: A program records whether the cross-model seat completed
 
-Whether the cross-model seat completed SHALL be recorded by the program that runs `codex-call`, on both backends, and not inferred from the wording of the report: the engine and the manual fan-out run the program `scripts/verify-round.py codex-seat` makes, which passes the arguments, the output and the exit code of `codex-call` through. The seat is `completed` only when the call exited 0 and its answer has text; `not run` only when the coordinator recorded that it was skipped, with one of the reasons `cloud`, `team` and `declined`; and `not completed` in every other case, no record included. A seat that ran another way is recorded with `seat --exit-code --output` under the same rule.
+Whether the cross-model seat completed SHALL be recorded by the program that runs `codex-call`, on both backends, and not inferred from the wording of the report: the engine and the manual fan-out run the program `scripts/verify-round.py codex-seat` makes, which passes the arguments, the output and the exit code of `codex-call` through. The seat is `completed` only when the call exited 0 and its answer has text; `not run` only when the coordinator recorded that it was skipped, with one of the reasons `cloud`, `team`, `declined` and `quota` (the probe said its quota is used up); and `not completed` in every other case, no record included. A seat that ran another way is recorded with `seat --exit-code --output` under the same rule.
 
 #### Scenario: The wrapper agent returns although the call failed
 
@@ -348,17 +401,23 @@ Whether the cross-model seat completed SHALL be recorded by the program that run
 | `codex-call` could not be started | not completed |
 | skipped in a cloud session | not run |
 
+
 <!-- @trace
-source: idd-632-cross-model-record
+source: idd-629-probe-the-cross-model-seat
 updated: 2026-12-20
 code:
-  - plugins/issue-driven-dev/skills/idd-edit/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
+  - plugins/issue-driven-dev/scripts/plugin-dirs.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
   - plugins/issue-driven-dev/references/config-protocol.md
-  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/edit-run/test.sh
-  - plugins/issue-driven-dev/scripts/tests/auto-tag/test.sh
+  - plugins/issue-driven-dev/scripts/tests/skill-arg-parsing/test.sh
+  - plugins/issue-driven-dev/scripts/tests/repo-current-name/test.sh
+  - plugins/issue-driven-dev/scripts/tests/reply-calibrate-header/test.sh
+  - plugins/issue-driven-dev/scripts/tests/check-plugin-presence/test.sh
+  - plugins/issue-driven-dev/scripts/tests/actionability-gate/test.sh
 -->
 
 ---
@@ -597,4 +656,298 @@ source: idd-554-submodule-links
 updated: 2026-12-20
 code:
   - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+-->
+
+---
+### Requirement: The review rules reach a seat in its prompt
+
+The rules IDD gives the reviewers SHALL be IDD's own text, written by `scripts/verify-round.py rules` as one file for each of the six seats (the four lenses, the devil's advocate, the cross-model seat), and SHALL reach a seat through its prompt: the lens focus and the devil's-advocate focus on the workflow backend, the body of the prompt on the manual fan-out, and the text before the first marker of the cross-model prompt on both. The files that hold the issue, the diff, the specs and the comments SHALL hold no rule: they tell the reader to treat their content as data. Under the `code` profile the rules about the specs are left out when the issue's declaration is legacy, `third-party clone` or `declined by the repository owner`.
+
+#### Scenario: The spec context no longer reads as an injected instruction
+
+- **GIVEN** an issue that declares `change idd-7-x`
+- **WHEN** the spec context and the rules of the regression lens are written
+- **THEN** the spec context ends with its closing marker, and the rule about behaviour no requirement states is in the rules of the lens
+
+##### Example: where the review rules are
+
+| File | Holds a rule |
+| --- | --- |
+| `spec-block.md` | no: its last line is the closing marker |
+| `rules_regression.md` | yes |
+| `codex-prompt.md` | yes, before the first marker |
+
+##### Example: which rules a seat gets
+
+| Profile and declaration | Rules about the specs |
+| --- | --- |
+| `code`, `change` | yes |
+| `code`, `no-behaviour-change` | any behaviour change is HIGH, a check that only stops the program earlier included |
+| `code`, `legacy`, `third-party-clone` or `declined` | none |
+| `prose`, no earlier round | no rules file content at all |
+
+<!-- @trace
+source: idd-798-rules-apart-from-data
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/scripts/lib/codexprobe.py
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - docs/commands.md
+  - plugins/issue-driven-dev/scripts/verify-round.py
+  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
+  - plugins/issue-driven-dev/references/verify-round.md
+  - plugins/issue-driven-dev/scripts/rest-queue.py
+  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/stopmode.py
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/scripts/lib/reviewrules.py
+  - plugins/issue-driven-dev/references/fix-rounds.md
+  - plugins/issue-driven-dev/scripts/plugin-dirs.py
+  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/scripts/verify-gate.py
+  - plugins/issue-driven-dev/scripts/lib/verifyhistory.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/check-plugin-presence/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-wrapper-contract/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-stage/test.sh
+  - plugins/issue-driven-dev/scripts/tests/skill-arg-parsing/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-round/rounds.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-all-phase4-count/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-round/test.sh
+  - plugins/issue-driven-dev/scripts/tests/actionability-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/reply-calibrate-header/test.sh
+  - plugins/issue-driven-dev/scripts/tests/repo-current-name/test.sh
+-->
+
+---
+### Requirement: A finding says how its code is reached
+
+Under the `code` profile every reviewer SHALL be told that a finding which says some code runs for some input gives the chain of calls from the entry point to that code (file and line of each), or the command that was run and what it printed, and that with neither the finding says `read only, not traced from the entry point`. The cross-model seat, which has the diff and no file tool, SHALL be told to write the chain as the diff shows it, and that phrase whenever the diff does not show the whole chain. The devil's advocate SHALL be told to check the premise of another reviewer's finding itself, by tracing the calls or by running the code, before it confirms it, and to say which of the two it did. Before it classifies a finding of MEDIUM or above that rests on reading alone, the coordinator SHALL trace the calls or run the code and write in the Finding cell what it did and what came out.
+
+#### Scenario: A dispatch refuses the command before the code in question
+
+- **GIVEN** a reviewer reads a function that passes a flag on and reports that the command `open` reaches it
+- **AND** the dispatch above that function refuses `open`
+- **WHEN** the finding is written
+- **THEN** it either shows the chain of calls, which ends at the dispatch, or says that it was read only and not traced
+
+##### Example: how a finding shows that code is reached
+
+| Seat | What its rules ask for |
+| --- | --- |
+| each of the four lenses | the chain of calls or the command that was run, else the phrase |
+| the devil's advocate | the same, and a check of the premise before it confirms another finding |
+| the cross-model seat | the chain as the diff shows it, else the phrase |
+
+
+<!-- @trace
+source: idd-514-fix1
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/scripts/lib/reviewrules.py
+  - plugins/issue-driven-dev/scripts/verify-round.py
+  - plugins/issue-driven-dev/scripts/lib/stopmode.py
+  - plugins/issue-driven-dev/scripts/lib/verifyhistory.py
+  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/plugin-dirs.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-all-phase4-count/test.sh
+  - plugins/issue-driven-dev/scripts/tests/check-plugin-presence/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-round/rounds.sh
+  - plugins/issue-driven-dev/scripts/tests/actionability-gate/test.sh
+-->
+
+---
+### Requirement: Reviewers are told what earlier rounds settled
+
+From the second round on, the reviewers SHALL get a list of the earlier rounds that `scripts/verify-round.py history` builds from comments on the issue and the pull request: the verify reports, the plans of the fix rounds (`## Implementation Plan (fix round <k>)`) and the Decision comments, each by an account with write access; a pointer `## Verify (via PR #P)` on an issue adds the comments of that pull request. The rounds are ordered by the commits they reviewed, not by when the reports were posted. A report counts as an earlier round only when the head it reviewed is an ancestor of the head under review, is not that head, and is not already in the base; of two reports on one head the later counts. The list is data between two markers with a token of the run; the rules for using it are in the prompt. The coordinator SHALL NOT write the list from memory.
+
+Each row SHALL carry exactly one of three marks, and no other: `fix claimed` for a Blocking or In-scope fix row when commits follow that round, with those commits named; `left out of this issue` for a Follow-up row below HIGH; `open` for every other row, so a row the coordinator rejected and a serious row it filed for later are open. A reviewer SHALL check a claimed fix and report the item again when it is not fixed, SHALL NOT report again an item that was left out or that a quoted Decision settles unless the diff contradicts it, and reports everything else as usual.
+
+When the comments cannot be read, the round SHALL go on without the list, and the report SHALL say that the rounds were not checked.
+
+#### Scenario: A fix that did not work
+
+- **GIVEN** round 1 reported a HIGH Blocking row and a commit followed
+- **WHEN** round 2 starts
+- **THEN** the reviewers read the row as a claim to check, with that commit, and report it again when the defect is still there
+
+##### Example: what the reviewers are told about earlier rounds
+
+| On GitHub | In the list |
+| --- | --- |
+| a HIGH Blocking row, a commit after the round | `fix claimed`, with the commit |
+| a LOW Follow-up row | `left out of this issue` |
+| a HIGH Follow-up row | `open` |
+| a MEDIUM Rejected row | `open` |
+| the plan of fix round 1, a Decision comment | quoted |
+| a report on another attempt, a report on a commit this clone does not have | not there |
+| a report by an account without write access, an ordinary comment | not there |
+
+##### Example: which earlier rounds count, and in what order
+
+| On GitHub | Rounds |
+| --- | --- |
+| a report on A, one on B, then the report on A posted again | A, then B |
+| only a pointer on the issue, the report on the pull request | the report on the pull request |
+
+
+<!-- @trace
+source: idd-596-fix1
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/scripts/verify-round.py
+  - plugins/issue-driven-dev/scripts/lib/verifyhistory.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/scripts/lib/reviewrules.py
+  - plugins/issue-driven-dev/scripts/plugin-dirs.py
+  - plugins/issue-driven-dev/scripts/lib/stopmode.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/check-plugin-presence/test.sh
+  - plugins/issue-driven-dev/scripts/tests/actionability-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-all-phase4-count/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-round/rounds.sh
+-->
+
+---
+### Requirement: A report says how large the change has become
+
+For a review of a git range, `scripts/verify-round.py check` SHALL write into the report the number of files and of added and deleted lines between the base and the reviewed head, without `openspec/changes`, next to the same figures of the round before, and whether the change grew. The coordinator does not write the line.
+
+A fix round SHALL follow `references/fix-rounds.md`: a finding that stopping with a message settles gets no new mechanism; a guarantee in a spec says no more than the program does; and a line the reviewed change did not add, and which is as wrong without the change, is a Follow-up and is not fixed in that round. To tell, the coordinator looks up who wrote the line (`git blame`) before it classifies the finding.
+
+#### Scenario: A fix that adds to the change
+
+- **GIVEN** round 2 reviewed a change of 2 added lines and the fix added one more
+- **WHEN** the report of round 3 is checked
+- **THEN** it states 3 added lines, 2 in the last round, and that the change grew
+
+##### Example: what a report says about the rounds
+
+| Round 3 reviews | In the report |
+| --- | --- |
+| a change of 1 file, +3, after a round with +2 | `Size of the change: 1 files, +3 -0 (last round: +2 -0; it grew …)` |
+| a row to fix on a line the last fix wrote | that row, its file and line, its kind, `the last fix` |
+| the rows to fix of rounds 1 and 2 | listed from the reports of those rounds |
+| the same report checked twice | one such section |
+
+<!-- @trace
+source: idd-647-size-of-the-change
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
+  - plugins/issue-driven-dev/scripts/plugin-dirs.py
+  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/references/config-protocol.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/skill-arg-parsing/test.sh
+  - plugins/issue-driven-dev/scripts/tests/actionability-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/check-plugin-presence/test.sh
+  - plugins/issue-driven-dev/scripts/tests/reply-calibrate-header/test.sh
+  - plugins/issue-driven-dev/scripts/tests/repo-current-name/test.sh
+-->
+
+---
+### Requirement: A report shows where each round was held and whether the rounds go round
+
+For a review of a git range, `scripts/verify-round.py check` SHALL write a table of every round so far: for each row that held the round (the Blocking rows, or, without any, the In-scope fix rows above LOW) its file and line, the kind of defect, and where the line came from. The coordinator gives the place and the kind of each such row of the round; a missing one, or a place whose file is not at the reviewed commit (a deleted file included; a missing file is the place `none`), refuses the report, also when GitHub does not render the report, in which case the rows are read from the markdown. Where the line came from SHALL be read from git, never judged: before the change, an earlier part of the change, or the last fix.
+
+Below the table the report SHALL state one of four things: `first round`; `no loop seen`; `going round`, with the reason; `not checked`, with the reason, when the earlier rounds could not be read or one of the last ones did not record its places. The rounds go round in exactly two cases, and in no other: everything that held each of the last two rounds came from the fix before it; or the same kind of defect in the same file held each of the last three rounds. The line says how the next fix is made; it does not change a severity, an Action, or whether a round may be merged.
+
+#### Scenario: Two fixes in a row bring the next finding
+
+- **GIVEN** what held rounds 2 and 3 is on lines that the fix before each of them wrote
+- **WHEN** the report of round 3 is checked
+- **THEN** it says `Convergence: going round`, and why
+
+##### Example: when the rounds go round in circles
+
+| Rounds | State |
+| --- | --- |
+| one | first round |
+| two, the second from the last fix | no loop seen |
+| three, the last two held by the last fix only | going round |
+| three, one of the last two also held by an older line | no loop seen |
+| three, the same kind in the same file in each | going round |
+| three, the kind in another file in the second | no loop seen |
+| three, the same kind without a place | no loop seen |
+| three, nothing to fix in the second | no loop seen |
+
+##### Example: a report GitHub did not render still names its places
+
+| GitHub renders | Place of the Blocking row | Result |
+| --- | --- | --- |
+| no | none given | not posted |
+| no | given | exit 3, the section is in the report |
+| yes | in a file the change deleted | not posted |
+
+
+<!-- @trace
+source: idd-782-fix1
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/reviewrules.py
+  - plugins/issue-driven-dev/scripts/verify-round.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/scripts/plugin-dirs.py
+  - plugins/issue-driven-dev/scripts/lib/verifyhistory.py
+  - plugins/issue-driven-dev/scripts/lib/stopmode.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/actionability-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/check-plugin-presence/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-round/rounds.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-all-phase4-count/test.sh
+-->
+
+---
+### Requirement: The cross-model seat is probed before a round is spent
+
+In a round with a cross-model seat, `idd-verify` SHALL run `scripts/verify-round.py probe` before it dispatches any reviewer: one request of fixed text, without anything of the repository, limited to 30 seconds and ended by the program five seconds later when it has not ended itself, never repeated. It has three answers and no other: exit 0, available; exit 10, the quota is used up (the answer holds both `HTTP 429` and `usage_limit_reached`), with the reset time and its offset when the answer gives a number that reads; exit 11, cannot tell, for everything else. On 0 and on 11 the seats are dispatched as usual, without a question.
+
+On 10 the round SHALL NOT start unnoticed. With `--accept-no-cross-model` the seat is left out and recorded as `quota`: it counts in T and not in R of the reviewers line, the report has a `Process Gaps` line, and no close stage merges on it. Without the flag an attended run SHALL ask (wait for the reset, go on without the seat, cancel), and an unattended call of `idd-verify` SHALL end before any reviewer is dispatched and post nothing. A round that ends here prints `Verify stopped: cross-model probe — <the line of the probe>` last.
+
+#### Scenario: The quota is used up and nobody can be asked
+
+- **GIVEN** an unattended call of `idd-verify` without `--accept-no-cross-model`
+- **WHEN** the probe answers that the quota is used up
+- **THEN** no reviewer is dispatched, no report is posted, and the last line names the reset time
+
+##### Example: the three answers of the probe
+
+| What `codex-call` does | Answer |
+| --- | --- |
+| writes an answer, exit 0 | available |
+| `HTTP 429` with `usage_limit_reached` and a number of seconds | quota used up, with the reset time |
+| the same without the number, with a number that is cut off, has an exponent or leading zeros | quota used up, no reset time |
+| the same with bytes that are not UTF-8 | quota used up |
+| a plain 429, a 5xx, exit 0 without an answer | cannot tell |
+| does not start, does not end in time | cannot tell; what was started is ended |
+
+<!-- @trace
+source: idd-629-probe-the-cross-model-seat
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
+  - plugins/issue-driven-dev/scripts/plugin-dirs.py
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/references/config-protocol.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/skill-arg-parsing/test.sh
+  - plugins/issue-driven-dev/scripts/tests/repo-current-name/test.sh
+  - plugins/issue-driven-dev/scripts/tests/reply-calibrate-header/test.sh
+  - plugins/issue-driven-dev/scripts/tests/check-plugin-presence/test.sh
+  - plugins/issue-driven-dev/scripts/tests/actionability-gate/test.sh
 -->

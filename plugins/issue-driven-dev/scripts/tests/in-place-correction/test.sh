@@ -987,4 +987,90 @@ assert_output_grep "the discussion Provenance template puts its label inside the
 assert_output_grep "idd-issue writes that label line" '> **原文（opening post，逐字）**：' "$SKILLS/idd-issue/SKILL.md"
 refute_output_grep "the label is no longer written on the line before the quote" '原文（opening post，verbatim blockquote）：' "$SKILLS/idd-issue/SKILL.md"
 
+# ── L. the refusal names what happened (#788) ──────────────────────────────
+# spec-example: in-place-correction / a quotation the replacement adds
+echo "L. a quotation the replacement adds (#788)"
+NEWQ='> **Original text**（the author, today）:
+> 「a new sentence」'
+printf '%s\n\nInterpretation B.\n\n%s\n' "$QUOTE" "$NEWQ" >"$WORK/r-add.md"
+run_helper l1 check-correction "$WORK/fold.md" "## Problem" "$WORK/r-add.md"
+assert_exit "every quotation kept and one added → exit 6" 6 "$RC"
+assert_output_grep "the message says one is added" "adds an Original text quotation" "$WORK/l1.err"
+assert_output_grep "...names the added one" "（the author, today）" "$WORK/l1.err"
+assert_output_grep "...and where the words go instead" "--type decision --quote" "$WORK/l1.err"
+refute_output_grep "...and does not say a quotation was not preserved" "does not preserve" "$WORK/l1.err"
+printf '%s\n\nInterpretation B.\n' "$NEWQ" >"$WORK/r-swap.md"
+run_helper l2 check-correction "$WORK/fold.md" "## Problem" "$WORK/r-swap.md"
+assert_exit "one dropped and another added → exit 6" 6 "$RC"
+assert_output_grep "the message is about the dropped one" "does not preserve" "$WORK/l2.err"
+assert_output_grep "...and names it" "block starting '> **Original text**:'" "$WORK/l2.err"
+run_helper l3 check-correction "$WORK/fold.md" "## Expected" "$WORK/r-add.md"
+assert_output_grep "a section without a quotation: the message says one is added" "adds an Original text quotation" "$WORK/l3.err"
+
+# ── M. <details> and quoted attributes (#800) ──────────────────────────────
+# spec-example: in-place-correction / what stays folded and what is a tag
+echo "M. <details> and quoted attributes (#800)"
+m=0
+compose_m() { # label, exit code, original, heading, replacement
+  m=$((m + 1)); printf '%s\n' "$3" >"$WORK/m-o.md"; printf '%s\n' "$5" >"$WORK/m-r.md"
+  run_helper "m$m" compose-correction "$WORK/m-o.md" "$4" "$WORK/m-r.md" "$MARK"
+  assert_exit "$1 → exit $2" "$2" "$RC"
+}
+# the element opened in the section is closed below it
+spread() { printf '## A\n\n%s\n\nwrong\n\n## B\nkeep\n\n</details>\n\n## C\nx' "$1"; }
+repl() { printf '%s\n\nright' "$1"; }
+compose_m "<details open> closed below the section, kept" 0 "$(spread '<details open>')" '## A' "$(repl '<details open>')"
+compose_m "<details open> turned into <details>" 6 "$(spread '<details open>')" '## A' "$(repl '<details>')"
+assert_output_grep "the refusal says why" "start expanded" "$WORK/m$m.err"
+compose_m "<details> turned into <details open>" 6 "$(spread '<details>')" '## A' "$(repl '<details open>')"
+compose_m 'open="" and OPEN are the same attribute' 0 "$(spread '<details open="">')" '## A' "$(repl '<details class="x" OPEN>')"
+compose_m 'the word open in a value is not the attribute' 6 "$(spread '<details open>')" '## A' "$(repl '<details title="open">')"
+compose_m "a pair inside the section may change" 0 "$(printf '## A\n\n<details open>\n\nwrong\n\n</details>\n\n## B\nx')" '## A' "$(printf '<details>\n\nright\n\n</details>')"
+BODY_M="$(printf '## A\nwrong\n\n## B\nx')"
+compose_m '<details title="a < b">, left open' 6 "$BODY_M" '## A' 'new <details title="a < b"> text'
+compose_m '... with its closing tag' 0 "$BODY_M" '## A' 'new <details title="a < b"> text</details>'
+compose_m '<span title="<s>"> holds no <s>' 0 "$BODY_M" '## A' 'new <span title="<s>">x</span>'
+compose_m "a single-quoted value" 0 "$BODY_M" '## A' "new <span title='</b> > <i>'>x</span>"
+compose_m '<a title="x > y">, left open' 6 "$BODY_M" '## A' 'new <a title="x > y">link'
+compose_m 'an HTML block: the same two rules' 6 "$BODY_M" '## A' "$(printf '<div title="</s>">\n<s>x\n</div>')"
+compose_m 'an apostrophe in the text of an HTML block opens no value' 0 "$BODY_M" '## A' "$(printf "<div>\nit's <s>x</s> = 'y\n</div>")"
+compose_m 'a tag of the list whose quotes do not pair still counts' 6 "$BODY_M" '## A' "$(printf '<div>\n<details title="a>\nx\n</div>')"
+# spec-example: in-place-correction / comments and quoted values
+compose_m 'a "<!--" in a quoted value opens no comment: <details …> is found, left open' 6 "$BODY_M" '## A' "$(printf '<div>\n<details title="a <!-- b" open>\nx\n</div>\n\n<!-- c -->')"
+compose_m '... in one block with a later comment' 6 "$BODY_M" '## A' "$(printf '<div>\n<details title="a <!-- b" open>\n<!-- c -->\n</div>')"
+compose_m 'a tag inside a comment over two lines is still none' 0 "$BODY_M" '## A' "$(printf '<div>\n<!-- <details>\n<s> -->\n</div>')"
+# two quotations with the same text, one of them folded
+TWO="$(printf '## A\n\n<details>\n\n%s\n\n</details>\n\nwrong\n\n%s\n\n## B\nx' "$QUOTE" "$QUOTE")"
+printf '%s\n' "$TWO" >"$WORK/m-two.md"
+printf '<details>\n\n%s\n\n</details>\n\nright\n\n%s\n' "$QUOTE" "$QUOTE" >"$WORK/m-two-ok.md"
+printf '<details>\n\n%s\n\nright\n\n%s\n\n</details>\n' "$QUOTE" "$QUOTE" >"$WORK/m-two-both.md"
+run_helper m-two1 check-correction "$WORK/m-two.md" "## A" "$WORK/m-two-ok.md"
+assert_exit "the folded one stays folded, the other stays visible → accepted" 0 "$RC"
+run_helper m-two2 check-correction "$WORK/m-two.md" "## A" "$WORK/m-two-both.md"
+assert_exit "both folded → exit 6" 6 "$RC"
+
+# ── N. the body file and TMPDIR (#801) ─────────────────────────────────────
+# spec-example: in-place-correction / where a body file may be
+echo "N. the body file and TMPDIR (#801)"
+OWN_TMP="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)" || OWN_TMP=""
+read_body() { run_helper n1 parse-args comment:1 --correct --scope whole-comment --body-file "$1" --reason r; }
+if [ -n "$OWN_TMP" ] && [ -d "$OWN_TMP" ]; then
+  OWN_FILE="$(mktemp "${OWN_TMP%/}/idd-edit-own-XXXXXX")" || exit 1; printf 'x\n' >"$OWN_FILE"
+  TMPDIR=/tmp read_body "$OWN_FILE"
+  assert_exit "a body file in the user's temporary directory is read while TMPDIR is elsewhere" 0 "$RC"
+  rm -f "$OWN_FILE"
+  OTHER="$(dirname "${OWN_TMP%/}")/C/idd-no-such-file"
+  TMPDIR=/tmp read_body "$OTHER"
+  assert_exit "a path beside it, under the same /var/folders, is refused" 5 "$RC"
+  assert_output_grep "...as a system path" "refuses sensitive system path" "$WORK/n1.err"
+  assert_output_grep "...and the message names the directory to use" "$(cd "$OWN_TMP" && pwd -P)" "$WORK/n1.err"
+else
+  echo "SKIP: this system gives the account no temporary directory of its own" >&2
+fi
+TMPDIR=/tmp read_body /etc/hosts
+assert_exit "/etc is refused" 5 "$RC"
+TMPDIR=/tmp read_body /var/log/idd-no-such-file
+assert_exit "another path under /var is refused" 5 "$RC"
+assert_output_grep "...and the message says a temporary directory is accepted" "your own temporary directory is accepted" "$WORK/n1.err"
+
 print_summary "in-place-correction"

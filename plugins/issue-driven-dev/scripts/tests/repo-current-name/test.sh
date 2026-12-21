@@ -144,6 +144,16 @@ done
 run_block bash -- "$(printf '%s\n' "$SF" | without_line)"
 assert_eq "control: without the line the main query fails and the fallback answers nothing" "[]" "$OUT"
 
+echo "idd-verify Step 0.5, input auto-detect (#803)"
+AD="$(awk '/CUR=.*repo-current.py/{f=1} f&&/PRS=/{sub(/^ +/, ""); print; exit} f{sub(/^ +b\. /, ""); print}' "$PLUGIN/skills/idd-verify/SKILL.md")"
+assert_true "the two lines are extractable" '[ "$(printf "%s\n" "$AD" | wc -l | tr -d " ")" = 2 ]'
+for SH in $SHELLS; do
+  # spec-example: repo-current-name / the pull request of an issue after a transfer
+  run_block "$SH" -- "NUMBER=7; $AD"$'\n''printf %s "$PRS"'
+  assert_grep "[$SH] the open pull request is found under the old name" '"number":7' "$OUT"
+  assert_grep "[$SH] …the search went to the current name" "pr list --repo n/new" "$(cat "$GH_LOG")"
+done
+
 # --- Part 3: the closed list of files that search by repository name ----------------------------
 echo "every search by repository name"
 # spec-example: repo-current-name / the files that search
@@ -154,6 +164,7 @@ skills/idd-list/SKILL.md
 skills/idd-reorganize/SKILL.md
 skills/idd-close/SKILL.md
 skills/idd-report/SKILL.md
+skills/idd-verify/SKILL.md
 references/pr-flow.md
 references/pr-issue-matching.md
 references/discussions-intake.md
@@ -162,15 +173,14 @@ references/discussion-capture.md
 references/config-protocol.md
 scripts/followup-ledger.py"
 # not wired, each with its reason — a file is added here only with one
-NOT_WIRED="skills/idd-verify/SKILL.md
-references/usecase-routing.md
+NOT_WIRED="references/usecase-routing.md
 references/external-agent-delegation.md
 references/claude-code-remote-tools.md
 scripts/check-closed-without-summary.sh
 scripts/repo-current.py
 scripts/lib/discussions_api.py"
-#   idd-verify, usecase-routing, external-agent-delegation: `gh pr list --search` with no --repo (gh reads the git
-#     remote). Still affected after a transfer; config-protocol.md says so. Open work, not an exemption.
+#   usecase-routing, external-agent-delegation: documents that show `gh pr list --search` with no --repo (gh reads the
+#     git remote). Still affected after a transfer; config-protocol.md says so. Open work, not an exemption.
 #   discussions_api.py: the library builds `repo:<name> …` from the name it is given; the steps that call its
 #     command line (idd-ask, discussion-capture.md) take the current name first
 #   claude-code-remote-tools: the porcelain → REST table names the flag; it runs no search
