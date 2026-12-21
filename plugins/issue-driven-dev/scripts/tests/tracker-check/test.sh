@@ -277,27 +277,30 @@ echo "── the tracker blocks of idd-diagnose and idd-implement carry their ow
 mkdir -p "$TMP/blkroot/scripts"
 ln -s "$TC" "$TMP/blkroot/scripts/tracker-check.py"; ln -s "$LIB" "$TMP/blkroot/scripts/lib"
 cp "$PLUGIN/scripts/block-values.py" "$TMP/blkroot/scripts/"
-blk() { # SKILL.md [sed expression…] → $TMP/blk.sh, run in a new shell: $RC, $OUT
-  local f="$1" e args=(); shift
+blk() { # shell SKILL.md [sed expression…] → $TMP/blk.sh, run in a new shell: $RC, $OUT
+  local sh="$1" f="$2" e args=(); shift 2
   for e in "$@"; do args+=(-e "$e"); done
   awk '/^```bash/{buf=""; f=1; next} f&&/^```/{if (index(buf, "scripts/tracker-check.py\" check")) {printf "%s", buf; exit} f=0; next} f{buf=buf $0 "\n"}' "$f" > "$TMP/blk.sh"
   if [ "$#" -gt 0 ]; then sed "${args[@]}" "$TMP/blk.sh" > "$TMP/blk.run"; else cp "$TMP/blk.sh" "$TMP/blk.run"; fi
   : > "$GH_LOG"
-  OUT=$(env -u NUMBER -u GITHUB_REPO CLAUDE_PLUGIN_ROOT="$TMP/blkroot" bash "$TMP/blk.run" 2>&1); RC=$?
+  OUT=$(env -u NUMBER -u GITHUB_REPO CLAUDE_PLUGIN_ROOT="$TMP/blkroot" "$sh" "$TMP/blk.run" 2>&1); RC=$?
 }
+for sh in bash /bin/bash zsh; do
+  command -v "$sh" >/dev/null 2>&1 || { echo "SKIP: $sh is not installed" >&2; continue; }
 for s in idd-diagnose idd-implement; do
-  f="$PLUGIN/skills/$s/SKILL.md"
-  blk "$f"
+  f="$PLUGIN/skills/$s/SKILL.md"; s="$s ($sh)"
+  blk "$sh" "$f"
   require "$s: the tracker block was found" test -s "$TMP/blk.sh"
   assert_true "$s: as written → stops (exit $RC)" "[ $RC -ne 0 ]"
   assert_grep "$s: … says a value was not filled in" "not filled in" "$OUT"
   assert_eq "$s: … before it asks GitHub" "" "$(cat "$GH_LOG")"
-  blk "$f" "s|'<N>'|'1'|g" "s|'<OWNER/REPO>'|'o/r'|g"
+  blk "$sh" "$f" "s|'<N>'|'1'|g" "s|'<OWNER/REPO>'|'o/r'|g"
   assert_exit "$s: filled in, a plain issue → goes on" 0 "$RC"
   assert_grep "$s: … tracker-check asked about that issue in that repo" "repos/o/r/issues/1" "$(cat "$GH_LOG")"
-  blk "$f" "s|'<N>'|'2'|g" "s|'<OWNER/REPO>'|'o/r'|g"
+  blk "$sh" "$f" "s|'<N>'|'2'|g" "s|'<OWNER/REPO>'|'o/r'|g"
   assert_true "$s: filled in, a tracker → stops (exit $RC)" "[ $RC -ne 0 ]"
   assert_grep "$s: … and names the issue" "#2" "$OUT"
+done
 done
 
 echo "── idd-list shows a tracker as tracking ──"
