@@ -25,6 +25,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and says when the tracker can be closed. `/idd-all-chain` does not run a tracker either: it queues the open children
   of the tracker in the order its body lists them. See `references/milestone-first-tracking.md`. Changes
   `idd-357-epic-is-a-tracker`, `idd-357-fix1`.
+- **An issue filed in someone else's repository no longer leaves IDD's traces behind (#363).** `/idd-issue` run from
+  a folder that is not a git repository, or from a clone of an unrelated one, no longer stores the target there (one
+  line says it is not remembered); a third-party clone that tracks your own repository still does (#192). Without
+  write access to the repository of the issue, the Clarity Surface is shown in the terminal only, no placeholder is
+  appended when `/idd-clarify` fails, and no milestone is made. `/idd-clarify` now reads `--repo` and then does not
+  need a git repository. The decisions are made by `scripts/target-place.py`; the rule is in
+  `references/third-party-target.md`. Change `idd-363-cross-target-no-trace`.
 - **A maintainer can merge a verify round that did not pass, by a decision that is on record (#641).** It was done by
   patching the helper at run time. `close-stage.py run --accept-report <comment id> --max-severity LOW|MEDIUM` sets
   aside three rules (the loop's answer for the round, the fix answer, the coverage line) and keeps every other one. It

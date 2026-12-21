@@ -1,0 +1,203 @@
+## ADDED Requirements
+
+### Requirement: One script answers where the current directory stands and whether the user may write
+
+`scripts/target-place.py` SHALL answer two separate questions about the repository of an issue (`R`), and the skills SHALL take the answers from it and not derive them themselves.
+
+`relation --repo R [--cwd DIR]` SHALL print one word and exit 0. There are only these four answers; no fifth is derived from them:
+
+| answer | condition |
+| --- | --- |
+| `same` | the directory is inside a git work tree whose remote `origin` names `R` (letter case aside, with or without `.git`) |
+| `fork` | `origin` names another GitHub repository, and GitHub reports `R` as its parent |
+| `cross-a` | the directory is not inside a git work tree |
+| `cross-b` | every other case: no `origin`, a URL that is not a GitHub repository, another repository that is not a fork of `R`, or a repository GitHub does not let the user read |
+
+`access --repo R` SHALL read the repository through the REST API and print `write` when GitHub reports admin, maintain or push permission for the user, and `third-party` in every other case, including when the repository could not be read or `gh` could not be started. Only the permission decides: neither the visibility of the repository nor its owner is looked at.
+
+`name --repo R` SHALL print `R` as `OWNER/REPO` (`HOST/OWNER/REPO` when `R` names a host) without asking GitHub. A value that is not a repository SHALL be a usage error in every subcommand: exit code 2 and nothing on stdout.
+
+A skill SHALL ask `access` in the same Bash block that would write, and SHALL treat a helper that could not run as `third-party`.
+
+#### Scenario: a clone of another repository
+
+- **WHEN** `relation --repo them/up` runs in a clone whose `origin` is `mine/other`, which is not a fork
+- **THEN** it prints `cross-b`
+
+#### Scenario: the permissions cannot be read
+
+- **WHEN** `access --repo gone/away` runs and GitHub answers HTTP 404
+- **THEN** it prints `third-party`, exits 0, and stderr names the repository
+
+##### Example: the relation of the current directory to the repository of the issue
+
+| current directory | `relation --repo them/up` |
+| --- | --- |
+| not a git repository | `cross-a` |
+| a clone whose `origin` is `https://github.com/them/up.git`, or a folder below its top | `same` |
+| a clone whose `origin` is `git@github.com:Them/Up` | `same` |
+| a clone whose `origin` is `mine/fork`, a fork of `Them/Up` | `fork` |
+| a clone whose `origin` is `mine/other`, not a fork | `cross-b` |
+| a clone without `origin`, with a local path as `origin`, or whose `origin` GitHub answers 404 for | `cross-b` |
+
+- **GIVEN** the directory of the row
+- **WHEN** `relation --repo them/up` runs there
+- **THEN** it prints the word of the row and exits 0
+
+##### Example: who has write access
+
+| what GitHub reports for the repository | `access` |
+| --- | --- |
+| `admin: true` | `write` |
+| `push: true` without admin | `write` |
+| `pull: true` only, or `triage: true` without push | `third-party` |
+| no `permissions` in the answer | `third-party` |
+| HTTP 404, or `gh` cannot be started | `third-party`, exit 0 |
+
+- **GIVEN** the answer of the row
+- **WHEN** `access --repo <the repository>` runs
+- **THEN** it prints the word of the row, and the only call it made is `gh api repos/<the repository>`
+
+### Requirement: A target is stored only in a clone or a fork of it
+
+`idd-issue` SHALL NOT write the target of an issue into the configuration of the current directory, nor write `.git/info/exclude` there, unless `target-place.py remember --repo <target>` prints `write`. `remember` SHALL print `write` in these cases only (closed list): the relation is `same`; the relation is `fork`; or `--tracking` was given and the directory is inside a git work tree. `--tracking` is given in one case only: the directory is a clone of a repository the user cannot write to, and the user chose their own tracking repository in the third-party menu of Step 0.5.E, whose configuration stays in that clone and is excluded from git. In every other case `remember` SHALL print `skip` and one line on stderr that says this target is not remembered; `idd-issue` SHALL pass that line on, use the target for this invocation only, and treat a helper that could not run as `skip`.
+
+Step 0.5.E of `idd-issue` SHALL NOT run its detection outside a git work tree: it SHALL print one line that asks for a target and says it is not remembered, call no GitHub API, and write nothing. A target the user names in words in the invocation SHALL be taken as `--target`.
+
+#### Scenario: an issue for someone else's repository, filed from a folder that is not a repository
+
+- **WHEN** `/idd-issue` runs in a folder that is not a git repository and the user names `them/up` as the target
+- **THEN** the issue is created in `them/up`, no `.claude/.idd/local.json` is written in the folder, and the output has the line that the target is not remembered
+
+##### Example: when the target is stored in the current directory
+
+| current directory | target | `--tracking` | `remember` |
+| --- | --- | --- | --- |
+| a clone of `them/up` | `them/up` | no | `write` |
+| a clone of `mine/fork`, a fork of `them/up` | `them/up` | no | `write` |
+| not a git repository | `them/up` | no | `skip`, with the line on stderr |
+| a clone of `mine/other` | `them/up` | no | `skip`, with the line on stderr |
+| a clone of `them/up` | `mine/own` | yes | `write` |
+| not a git repository | `mine/own` | yes | `skip` |
+
+- **GIVEN** the directory, target and flag of the row
+- **WHEN** `remember` runs
+- **THEN** it prints the word of the row and exits 0; `write` prints nothing on stderr
+
+##### Example: a folder that is not a git repository
+
+- **GIVEN** a folder that is not inside a git work tree
+- **WHEN** the Step 0.5.E block of `idd-issue` runs there, in bash, in `/bin/bash` 3.2 and in zsh
+- **THEN** it exits 0 with a line that says the target is not remembered, the detection below it does not run, `gh` is not called, and nothing is made in the folder
+- **AND** in a clone the detection runs as before
+
+##### Example: the target is not stored in an unrelated directory
+
+| current directory | target | tracking choice | the Step 0.5.F block prints |
+| --- | --- | --- | --- |
+| not a git repository | `them/up` | no | `remember: skip` and the line for the user |
+| a clone of `mine/other` | `them/up` | no | `remember: skip` |
+| a clone of `them/up` | `them/up` | no | `remember: write` |
+| a clone of `them/up` | `mine/own` | yes | `remember: write` |
+| a clone of `them/up` | `mine/own` | no | `remember: skip` |
+| a clone of `them/up`, the helper cannot run | `them/up` | no | `remember: skip` |
+
+- **GIVEN** the row
+- **WHEN** the Step 0.5.F block runs, in bash, in `/bin/bash` 3.2 and in zsh
+- **THEN** it prints what the row says
+- **AND** the exclude block of the third-party clone, run outside a git work tree, fails and makes nothing
+
+### Requirement: The Clarity Surface stays out of an issue the user cannot write to
+
+When `access` for the repository of the issue is not `write`, `idd-clarify` Step 6 SHALL NOT write the body of the issue: it SHALL print the `### Clarity Surface` block in the terminal, print one line that says the block was not written, store the block nowhere, and exit 0. With `write` the body is written as before. When `/idd-clarify` fails in Step 4.6 of `idd-issue` and `access` is not `write`, `idd-issue` SHALL NOT append the deferred placeholder to the body and SHALL NOT read the body for that write; it SHALL say in its output that the Clarity step did not complete. The Clarity gate of `idd-diagnose` is not changed by this requirement.
+
+#### Scenario: a new issue in a repository the user can only read
+
+- **WHEN** `/idd-issue` creates issue 9 in `them/up`, which the user can only read
+- **THEN** Step 4.6 delegates to `/idd-clarify #9 --repo them/up`, the rows are shown in the terminal, and the body of issue 9 is not edited
+
+##### Example: the Clarity Surface of an issue the user cannot write to
+
+| repository | what the Step 6 block of `idd-clarify` does |
+| --- | --- |
+| `them/up`, read only | exit 0; no edit is sent; the block and its rows are printed, the rest of the body is not; a line says it was not written; no file appears below the home folder or in the current directory |
+| `mine/own`, admin | the edit of the body is sent, as before |
+| a repository whose permissions cannot be read | no edit is sent |
+| `mine/own`, but the helper cannot run | no edit is sent |
+
+- **GIVEN** the repository of the row and a new body that holds a `### Clarity Surface` block followed by another section
+- **WHEN** the Step 6 block runs, in bash, in `/bin/bash` 3.2 and in zsh
+- **THEN** the result is the one of the row
+
+##### Example: idd-clarify failed on an issue the user cannot write to
+
+| repository | `/idd-clarify` | what the Step 4.6 block of `idd-issue` does |
+| --- | --- | --- |
+| `them/up`, read only | fails | no edit is sent, `gh issue view` is not called, the output says there is no write access |
+| `mine/own`, admin | fails | the deferred placeholder is appended, as before |
+| `them/up` | succeeds | nothing more is sent |
+| `mine/own`, multi-finding mode | not run | the step is skipped, as before |
+
+- **GIVEN** the row, with the Skill call of the block replaced by its exit code
+- **WHEN** the block runs, in bash, in `/bin/bash` 3.2 and in zsh
+- **THEN** the result is the one of the row, and the Skill call of the block passes `--repo $GITHUB_REPO`
+
+### Requirement: No milestone is made in a repository the user cannot write to
+
+Step 4.5 of `idd-issue` SHALL create a milestone and assign issues to it only when `access` for the repository is `write`. Otherwise it SHALL call no milestone API, edit no issue, and print one line with the reason. Step 3.5 (c) SHALL skip its milestone question in the same case.
+
+#### Scenario: a document filed as several issues in someone else's repository
+
+- **WHEN** `/idd-issue report.docx --target them/up` creates two issues and the user can only read `them/up`
+- **THEN** no milestone is created in `them/up` and the output says why
+
+##### Example: no milestone in a repository the user cannot write to
+
+| repository | what the Step 4.5 block does |
+| --- | --- |
+| `them/up`, read only | the milestones API is not called, no issue is edited, one line says no milestone is made |
+| `mine/own`, admin | the milestone is created and both issues are assigned to it, as before |
+
+- **GIVEN** the repository of the row and two new issues
+- **WHEN** the Step 4.5 block runs, in bash, in `/bin/bash` 3.2 and in zsh
+- **THEN** the result is the one of the row
+
+### Requirement: Current Status and the dashboard stay out of an issue the user cannot write to
+
+When `access` for the repository of the issue is not `write`, `idd-update` Step 5 SHALL NOT edit the body of the issue. It SHALL write the `## Current Status` block to the local record of the issue through `target-place.py record`, print one line that names the file and says the body was not changed, and exit 0; when the record cannot be written it SHALL exit non-zero and say so. With `write` the body is edited as before. In the same case the skills that post or update the dashboard comment (`idd-diagnose`, `idd-implement`, `idd-verify`, `idd-close`) SHALL post none, update none and store none, and SHALL say so in one line; `references/dashboard-comment.md` holds the check. Comments written for the maintainers of the repository (the Diagnosis, the implementation and verify reports) and pull requests are not affected.
+
+The local record of an issue SHALL be the folder `.claude/.idd/<owner>/<repo>/<N>/` below the user's home folder, with owner and repository in lower case. It is outside every repository, and nothing is written in the current directory. `record --repo R --number N --name NAME` SHALL write the text on stdin to the file `NAME` in that folder, replacing it as a whole, and print the path. `NAME` SHALL be one of a closed list, which this requirement starts with `current-status.md`; any other name, and an `N` that is not an issue number, SHALL be a usage error. An empty text SHALL NOT be recorded (exit 1), and nothing SHALL be written when a symbolic link is on the way from `.claude/.idd` to the folder (exit 1).
+
+#### Scenario: a diagnosis of an issue in someone else's repository
+
+- **WHEN** `/idd-diagnose` finishes for issue 4199 of `them/up`, which the user can only read, and runs `idd-update`
+- **THEN** the Diagnosis comment is posted as before, the body of issue 4199 is not edited, no dashboard comment is posted, and the Current Status block is in `.claude/.idd/them/up/4199/current-status.md` below the home folder
+
+##### Example: Current Status of an issue the user cannot write to
+
+| repository | what the Step 5 block of `idd-update` does |
+| --- | --- |
+| `them/up`, read only | exit 0; no edit is sent; the block is in the local record of issue 7; the output names the file; nothing is written in the current directory |
+| `mine/own`, admin | the edit of the body is sent, as before; no local record |
+| a repository whose permissions cannot be read | no edit is sent; the block is in the local record |
+
+- **GIVEN** the repository of the row and a Current Status block for issue 7
+- **WHEN** the Step 5 block runs, in bash, in `/bin/bash` 3.2 and in zsh, with the home folder set to a temporary folder
+- **THEN** the result is the one of the row
+
+##### Example: the local record
+
+- **GIVEN** a home folder that is a temporary folder
+- **WHEN** `record --repo Them/Up --number 4199 --name current-status.md` runs with a text on stdin, from a folder that is not a repository
+- **THEN** it prints `<home>/.claude/.idd/them/up/4199/current-status.md`, the file holds the text, and nothing is written in the folder it ran in
+- **AND** a second `record` replaces the file
+- **AND** a name outside the closed list, a path as a name, and the numbers `0`, `042`, `4a`, `-1` and the empty one exit 2
+- **AND** an empty text exits 1 and makes no file
+- **AND** when `<home>/.claude/.idd/them/up` is a symbolic link to another folder, `record` exits 1 and writes nothing through it
+
+##### Example: no dashboard comment on an issue the user cannot write to
+
+- **GIVEN** `references/dashboard-comment.md` and the four lifecycle skills
+- **WHEN** their text is read
+- **THEN** the contract asks `target-place.py access` before the first post and before an update, and says a third-party issue gets none
+- **AND** the dashboard step of each of the four skills says that no comment is posted without write access

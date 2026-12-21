@@ -39,7 +39,7 @@ idd-diagnose (Step 0.5 PR Gate)    ← refuse 進 diagnose 直到 unresolved row
 
 按 [config-protocol](../../references/config-protocol.md) 解析 target repo:
 
-- `--repo owner/repo` flag → per-invocation override
+- `--repo owner/repo` flag → per-invocation override；cwd 不必是 git repo，沒有寫入權時只顯示、不寫入（#363）
 - Walk-up `.claude/issue-driven-dev.local.json`(`scripts/find-idd-config.sh`:只找 cwd 所在 repo 自己的設定)
 - Path / git predicates 自動匹配
 
@@ -90,6 +90,7 @@ STATUS_ACTION=""    # "" | "resolved" | "dismissed"
 STATUS_ROW_IDX=""
 STATUS_REASON=""
 CWD_FLAG=""
+REPO_FLAG=""        # --repo: the repository of the issue (#363)
 
 # Parse positional + flags
 # #598: a shift loop, not `for ((i=0; i<${#ARGS[@]}; i++))` — zsh arrays start at 1, so an index loop from 0
@@ -109,6 +110,8 @@ while [ $# -gt 0 ]; do
       ;;
     --cwd) CWD_FLAG="${1:-}"; [ $# -gt 0 ] && shift ;;
     --cwd=*) CWD_FLAG="${arg#--cwd=}" ;;
+    --repo) REPO_FLAG="${1:-}"; [ -n "$REPO_FLAG" ] || abort "--repo needs OWNER/REPO"; shift ;;
+    --repo=*) REPO_FLAG="${arg#--repo=}"; [ -n "$REPO_FLAG" ] || abort "--repo needs OWNER/REPO" ;;
   esac
 done
 
@@ -125,6 +128,11 @@ Per [config-protocol](../../references/config-protocol.md):
 ```bash
 # #656, #437: the block stops by itself; it does not rely on an abort defined somewhere else
 abort() { printf 'ABORT: %s\n' "$*" >&2; exit 1; }
+if [ -n "${REPO_FLAG:-}" ]; then
+  # #363: --repo is the repository of the issue; the current directory is not asked.
+  GITHUB_REPO=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" name --repo "$REPO_FLAG") \
+    || abort "--repo '$REPO_FLAG' is not OWNER/REPO"
+else
 CWD="${CWD_FLAG:-$PWD}"
 [ -d "$CWD" ] || abort "--cwd path '$CWD' does not exist"
 git -C "$CWD" rev-parse --git-dir > /dev/null 2>&1 || abort "$CWD is not a git repo"
@@ -132,6 +140,7 @@ git -C "$CWD" rev-parse --git-dir > /dev/null 2>&1 || abort "$CWD is not a git r
 # The configured github_repo of this repository, else its origin (config-protocol mechanisms 4 and 5, #830)
 GITHUB_REPO=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/find-idd-config.sh" repo --cwd "$CWD") \
   || abort "Could not resolve target repo. Pass --repo owner/repo or set github_repo in this repository's IDD configuration."
+fi
 ```
 
 ### Step 3: Read issue body
@@ -347,6 +356,13 @@ fi
 abort() { printf 'ABORT: %s\n' "$*" >&2; exit 1; }
 # （#427）經 gh-egress.sh 寫回；$SCRUB_LEVEL 依 rules/privacy-scrubbing.md 解析，與這一行同一次工具呼叫。
 # 後面不接管線：管線的結束碼是最後一個指令的，wrapper 的拒絕會被當成成功。
+# #363: no write access → shown here only, not written, not stored (references/third-party-target.md).
+CLARITY_ACCESS=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" access --repo "$GITHUB_REPO") || CLARITY_ACCESS=third-party
+if [ "$CLARITY_ACCESS" != write ]; then
+  printf '%s\n' "$NEW_BODY" | awk '/^### Clarity Surface/{f=1; print; next} f && /^(#|##|###) /{f=0} f'
+  echo "ℹ 對 $GITHUB_REPO 沒有寫入權：Clarity Surface 只顯示在上面，不寫進 #$NUMBER 的正文，也不存檔。"
+  exit 0
+fi
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit "$NUMBER" --repo "$GITHUB_REPO" --body "$NEW_BODY" --scrub-attested "$SCRUB_LEVEL" \
   || abort "gh-egress.sh edit 結束碼 $?：正文沒有變更（見 Failure modes）"
 ```
