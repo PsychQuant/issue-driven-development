@@ -2123,80 +2123,6 @@ Nothing but the body and the Diagnosis is read again after the hand-out: a comme
 - **THEN** it exits as the row says, and `next` hands out #9 after the `record`
 
 ---
-### Requirement: The Diagnosis says whether the premise of the issue still holds
-
-An old issue may be solved by another change, name a file or a behaviour that is gone, or be replaced by a later decision; no label and no Complexity says so. `idd-diagnose` SHALL judge, before it writes its report, whether the premise of the issue still holds, from what it looks up (what the body names is still there, the behaviour it describes is still that of the code, no later comment, issue or merged pull request replaced it), and SHALL write it into the Diagnosis as a section `### Premise` whose first line is `- **Premise**: <score> — <reason>`. The score is an integer from 1 (it certainly holds) to 6 (it certainly does not), without a midpoint, with an example for each score in the skill: 1 to 3 say that the premise holds, 4 that it cannot be confirmed, 5 and 6 that it probably or certainly no longer holds. The reason names the evidence. The age of an issue alone is not evidence. An issue of type `meeting` gets no such section. The judgment is the model's; `idd-diagnose` neither stops nor closes an issue because of it.
-
-One function of `scripts/lib/intent.py` SHALL read the score, from the newest trusted Diagnosis only. A Diagnosis without exactly one such section outside a code fence, or whose first line with text is not of that form (a code block before the line, or the line indented as code, is not), gives no score, and no score is not read as "it holds". A rest run does not implement an issue without a score of 1 to 3 (requirement "An issue is looked at again between its diagnosis and its implementation"). Before it merges an issue of a rest run, `close-stage.py run` SHALL look at the score again, by the same function, from the comments it reads after the wait for CI, and SHALL stop at verified without merging unless it is 1 to 3: the skill is what runs `recheck`, and the merge is the step that is not taken back. A run that names its issue goes on, and is merged, whatever the score is: a person named the issue.
-
-#### Scenario: the premise of an old issue is gone
-
-- **WHEN** the Diagnosis of the issue in flight gives its premise the score 5
-- **THEN** the issue is recorded as stopped with the score and the reason, it is not implemented, and the report of the run lists it
-
-##### Example: the diagnosis says whether the premise of the issue still holds
-
-| the Diagnosis of #5 | `recheck` |
-| --- | --- |
-| score 1 | exits 0 |
-| score 2 | exits 0 |
-| score 3 | exits 0 |
-| score 4 | exits 1, and its line gives the score and the reason |
-| score 5 | exits 1, and its line gives the score and the reason |
-| score 6 | exits 1, and its line gives the score and the reason |
-| there is none | exits 1, and its line says that the Diagnosis does not say |
-| it has no `### Premise` | exits 1, and its line says that the Diagnosis does not say |
-
-- **GIVEN** a rest run at `T` with #5 in flight, whose body shows no open clarity row, and the Diagnosis of the row by an account with write access
-- **WHEN** `recheck` runs for #5
-- **THEN** it does what the row says
-
-##### Example: a rest run does not merge an issue whose premise is gone
-
-| the run of #7 | the Diagnosis gives the premise | `close-stage.py run` |
-| --- | --- | --- |
-| of a rest run | 3 | merges |
-| of a rest run | 4 | stops, and its reason gives the score |
-| of a rest run | 6 | stops, and its reason gives the score |
-| of a rest run | nothing | stops, and its reason says that the Diagnosis does not say |
-| of a rest run | 1, and 5 from a change made while it waited for CI | stops, and its reason gives 5 |
-| names the issue | 6 | merges |
-
-- **GIVEN** an issue that is ready to merge otherwise, and the Diagnosis of the row by an account with write access
-- **WHEN** `close-stage.py run` runs for it
-- **THEN** it does what the row says
-
----
-### Requirement: The directory of an issue holds its submodules
-
-`next` SHALL check out the submodules of the clone it makes for an issue, at any depth, without a password prompt and without running a hook, before the clone is moved to its place. When git cannot do it, `next` SHALL exit `3` with a reason that names the submodules and gives git's words, as it does when the clone itself fails, and SHALL hand out nothing.
-
-#### Scenario: a repository with a submodule
-
-- **WHEN** `next` hands out an issue of a repository whose default branch has a submodule
-- **THEN** the submodule has its content in the directory of the issue
-
-##### Example: the directory of an issue holds its submodules
-
-| the submodule of the default branch | `next` | the directory |
-| --- | --- | --- |
-| cannot be fetched | exits 3, prints nothing on stdout | not made |
-| can be fetched | exits 0 and names the issue | holds the content of the submodule, and `git status` is empty |
-
-<!-- @trace
-source: idd-842-folder-before-branch
-updated: 2026-12-20
-code:
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/scripts/rest-queue.py
-  - plugins/issue-driven-dev/scripts/claim-tree.sh
-  - plugins/issue-driven-dev/scripts/idd-clone.py
-tests:
-  - plugins/issue-driven-dev/scripts/tests/claim-tree/test.sh
-  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
--->
-
----
 ### Requirement: The directories of issues can be listed for a person
 
 `rest-queue.py dirs --cwd C --repo O/R` SHALL list what is at the places of the directories of issues below `<top>/.claude/worktrees/`, where `<top>` is the top of the repository that holds `C`, so that a person can decide which to delete. It is not a fifth entry for a person: `idd-all` runs it when the person asks what the directories hold. It SHALL take no token, read no run state and take no lock, so that it works after `report` has ended the run. It SHALL change nothing: it makes no folder, fetches in no repository, and writes no file, index or ref in the repository at `C` or in any directory it lists.
@@ -2282,4 +2208,78 @@ tests:
   - plugins/issue-driven-dev/scripts/tests/rest-queue/fake-gh.py
   - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
   - plugins/issue-driven-dev/scripts/tests/rest-queue/lib.sh
+-->
+
+---
+### Requirement: The Diagnosis says whether the premise of the issue still holds
+
+An old issue may be solved by another change, name a file or a behaviour that is gone, or be replaced by a later decision; no label and no Complexity says so. `idd-diagnose` SHALL judge, before it writes its report, whether the premise of the issue still holds, from what it looks up (what the body names is still there, the behaviour it describes is still that of the code, no later comment, issue or merged pull request replaced it), and SHALL write it into the Diagnosis as a section `### Premise` whose first line is `- **Premise**: <score> — <reason>`. The score is an integer from 1 (it certainly holds) to 6 (it certainly does not), without a midpoint, with an example for each score in the skill: 1 to 3 say that the premise holds, 4 that it cannot be confirmed, 5 and 6 that it probably or certainly no longer holds. The reason names the evidence. The age of an issue alone is not evidence. An issue of type `meeting` gets no such section. The judgment is the model's; `idd-diagnose` neither stops nor closes an issue because of it.
+
+One function of `scripts/lib/intent.py` SHALL read the score, from the newest trusted Diagnosis only. A Diagnosis without exactly one such section outside a code fence, or whose first line with text is not of that form (a code block before the line, or the line indented as code, is not), gives no score, and no score is not read as "it holds". A rest run does not implement an issue without a score of 1 to 3 (requirement "An issue is looked at again between its diagnosis and its implementation"). Before it merges an issue of a rest run, `close-stage.py run` SHALL look at the score again, by the same function, from the comments it reads after the wait for CI, and SHALL stop at verified without merging unless it is 1 to 3: the skill is what runs `recheck`, and the merge is the step that is not taken back. A run that names its issue goes on, and is merged, whatever the score is: a person named the issue.
+
+#### Scenario: the premise of an old issue is gone
+
+- **WHEN** the Diagnosis of the issue in flight gives its premise the score 5
+- **THEN** the issue is recorded as stopped with the score and the reason, it is not implemented, and the report of the run lists it
+
+##### Example: the diagnosis says whether the premise of the issue still holds
+
+| the Diagnosis of #5 | `recheck` |
+| --- | --- |
+| score 1 | exits 0 |
+| score 2 | exits 0 |
+| score 3 | exits 0 |
+| score 4 | exits 1, and its line gives the score and the reason |
+| score 5 | exits 1, and its line gives the score and the reason |
+| score 6 | exits 1, and its line gives the score and the reason |
+| there is none | exits 1, and its line says that the Diagnosis does not say |
+| it has no `### Premise` | exits 1, and its line says that the Diagnosis does not say |
+
+- **GIVEN** a rest run at `T` with #5 in flight, whose body shows no open clarity row, and the Diagnosis of the row by an account with write access
+- **WHEN** `recheck` runs for #5
+- **THEN** it does what the row says
+
+##### Example: a rest run does not merge an issue whose premise is gone
+
+| the run of #7 | the Diagnosis gives the premise | `close-stage.py run` |
+| --- | --- | --- |
+| of a rest run | 3 | merges |
+| of a rest run | 4 | stops, and its reason gives the score |
+| of a rest run | 6 | stops, and its reason gives the score |
+| of a rest run | nothing | stops, and its reason says that the Diagnosis does not say |
+| of a rest run | 1, and 5 from a change made while it waited for CI | stops, and its reason gives 5 |
+| names the issue | 6 | merges |
+
+- **GIVEN** an issue that is ready to merge otherwise, and the Diagnosis of the row by an account with write access
+- **WHEN** `close-stage.py run` runs for it
+- **THEN** it does what the row says
+
+---
+### Requirement: The directory of an issue holds its submodules
+
+`next` SHALL check out the submodules of the clone it makes for an issue, at any depth, without a password prompt and without running a hook, before the clone is moved to its place. When git cannot do it, `next` SHALL exit `3` with a reason that names the submodules and gives git's words, as it does when the clone itself fails, and SHALL hand out nothing.
+
+#### Scenario: a repository with a submodule
+
+- **WHEN** `next` hands out an issue of a repository whose default branch has a submodule
+- **THEN** the submodule has its content in the directory of the issue
+
+##### Example: the directory of an issue holds its submodules
+
+| the submodule of the default branch | `next` | the directory |
+| --- | --- | --- |
+| cannot be fetched | exits 3, prints nothing on stdout | not made |
+| can be fetched | exits 0 and names the issue | holds the content of the submodule, and `git status` is empty |
+
+<!-- @trace
+source: idd-842-folder-before-branch
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/rest-queue.py
+  - plugins/issue-driven-dev/scripts/claim-tree.sh
+  - plugins/issue-driven-dev/scripts/idd-clone.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/claim-tree/test.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
 -->

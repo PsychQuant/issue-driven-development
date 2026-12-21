@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`/idd-all` says so when the session is not in `auto` permission mode (#341).** An unattended run has nobody to
+  answer a permission prompt, and `allowed-tools` cannot approve the multi-line Bash blocks of the skills, so outside
+  `auto` mode the run stopped before its pull request. The decision is that an unattended run is run in `auto` mode;
+  the lists are neither narrowed nor widened. A skill cannot read the mode, so a hook does:
+  `hooks/permission-mode-note.py` adds one line when `/idd-all` starts in another mode, and `/idd-all` prints it
+  before its first tool call. The hook never blocks. The README says how to start a session in `auto` mode.
+
+- **A maintainer can merge a verify round that did not pass, by a decision that is on record (#641).** It was done by
+  patching the helper at run time. `close-stage.py run --accept-report <comment id> --max-severity LOW|MEDIUM` sets
+  aside three rules (the loop's answer for the round, the fix answer, the coverage line) and keeps every other one. It
+  needs a Decision comment after the report and refuses while an unattended run is going on; the result and the squash
+  message say what was set aside. Change `idd-641-accept-report`.
 - **The directories a rest run left can be listed, with what each one holds (#597).** Rest mode removes no directory,
   so they add up, and deleting one meant checking it by hand first. `rest-queue.py dirs --cwd C --repo O/R` lists every
   `rest-<N>` and every temporary folder a `next` left: the state of the issue and the pull requests from its branch as
@@ -18,18 +30,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   says it could not read, and it names what it did not look at. It does not say whether a directory can be deleted:
   that stays a person's decision. The report of a run now says that the list can be asked for. Change
   `idd-597-list-rest-directories`.
-
-- **`/idd-all` says so when the session is not in `auto` permission mode (#341).** An unattended run has nobody to
-  answer a permission prompt, and `allowed-tools` cannot approve the multi-line Bash blocks of the skills, so outside
-  `auto` mode the run stopped before its pull request. The decision is that an unattended run is run in `auto` mode;
-  the lists are neither narrowed nor widened. A skill cannot read the mode, so a hook does:
-  `hooks/permission-mode-note.py` adds one line when `/idd-all` starts in another mode, and `/idd-all` prints it
-  before its first tool call. The hook never blocks. The README says how to start a session in `auto` mode.
-- **A maintainer can merge a verify round that did not pass, by a decision that is on record (#641).** It was done by
-  patching the helper at run time. `close-stage.py run --accept-report <comment id> --max-severity LOW|MEDIUM` sets
-  aside three rules (the loop's answer for the round, the fix answer, the coverage line) and keeps every other one. It
-  needs a Decision comment after the report and refuses while an unattended run is going on; the result and the squash
-  message say what was set aside. Change `idd-641-accept-report`.
 - **`/idd-all-chain` takes `--accept-no-cross-model` and passes it on (#633).** It probes the cross-model seat once,
   before it makes the cluster branch, and asks once for the whole chain. Change `idd-633-chain-passes-the-flag`.
 - **A used-up Codex quota is known before a verify round is spent (#629).** `verify-round.py probe` makes one short
@@ -525,6 +525,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A rejected plan leaves the issue at `diagnosed` (#500).** `idd-plan` set the phase to `needs-fix`, which `idd-list`
+  and `idd-update` read as a failed verify, so the list sent the user to diagnose a verify failure that never happened.
+  The abort comment now has the heading `## Plan Aborted`, it is posted before the status is synchronised, and the
+  two readers take it as `diagnosed`: the plan before
+  it no longer counts as `planning`.
+- **`idd-issue` says how to record an open question in multi-finding mode (#837).** That mode skips `/idd-clarify`,
+  and nothing said what to write instead; a table with the Status `open` was found out only when the diagnosis
+  refused it. The question goes into a `### Clarity Surface` block in the format of `/idd-clarify`, with the Status
+  `surfaced`.
 - **The README says that the scripts run with the bash 3.2 macOS ships, and which three forms 3.2 cannot run
   (#532).** It names the CI job `bash32` and what it covers (the suites that broke under 3.2 once, not all of them).
 - **Three comments of `spec-change.py` say what git does (#559).** `rev-list --objects` prints a file name only up to
@@ -554,6 +563,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for test data and probes (not the engine's context block, which it reads as data). `remove` deletes that folder before the round (only a
   folder `new` made for the round; a link to any other folder is named, kept, and `remove` exits 2), and `new` deletes
   it with a round left for 14 days. Change `idd-590-probe-folder`.
+
 - **Rest mode no longer runs an issue that an account without write access released (#571).** The class `outsider`
   looked only at who wrote text. An account with the triage role can take `parking-lot`, `epic` or `north-star` off an
   issue, or reopen it, and so make it one a rest run takes. The newest removal of each of the three labels and the
@@ -571,16 +581,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it ended. A new suite, `cross-block-vars`, counts for every skill the reads of a variable the block did not set and
   fails when a count goes up (`references/self-contained-blocks.md`). Changes `idd-414-blocks-carry-values`,
   `idd-414-block-values-scope`.
-
-- **A rejected plan leaves the issue at `diagnosed` (#500).** `idd-plan` set the phase to `needs-fix`, which `idd-list`
-  and `idd-update` read as a failed verify, so the list sent the user to diagnose a verify failure that never happened.
-  The abort comment now has the heading `## Plan Aborted`, it is posted before the status is synchronised, and the
-  two readers take it as `diagnosed`: the plan before
-  it no longer counts as `planning`.
-- **`idd-issue` says how to record an open question in multi-finding mode (#837).** That mode skips `/idd-clarify`,
-  and nothing said what to write instead; a table with the Status `open` was found out only when the diagnosis
-  refused it. The question goes into a `### Clarity Surface` block in the format of `/idd-clarify`, with the Status
-  `surfaced`.
 
 - **What the review of the verify convergence batch found (#629, #633, #634, #596, #782, #824, #514, #445).** A run that
   started with the Codex quota used up no longer merges after a later round had the seat again: `init --codex-call`
