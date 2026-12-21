@@ -21,6 +21,11 @@ Files read (all optional unless the call needs them):
   earlier-pr.json      what `gh pr view --json state,mergeCommit,mergedAt,headRefOid` answers (default: the call exits 1)
   pr-url               the URL `gh pr create` prints (default https://github.com/o/r/pull/77)
   minimized.json       what the GraphQL query for isMinimized answers (default: not hidden), for close-stage.py gate
+  prs-all.json         the pull requests of every state as `rest-queue.py dirs` asks for them (#597): a list of
+                       {number, state, merged_at, ref, repo} (default: none); prs-all.fail: the read fails
+  tags.json            the tags of the repository as `rest-queue.py dirs` asks for them: a list of {ref, sha}
+                       (default: none); tags.fail: the read fails
+  issue-<n>.pr         when present, number n is a pull request (the answer for it carries `pull_request`)
 Every call is appended to calls.log as one JSON array.
 """
 import json, os, sys
@@ -92,6 +97,7 @@ if argv[:1] == ["api"] and len(argv) > 1 and "/issues/" in argv[1] and argv[1].s
     if node is None:
         sys.stderr.write("gh: Not Found (HTTP 404)\n"); sys.exit(1)
     print(json.dumps({"number": n, "state": (read(f"state-{n}", "OPEN") or "OPEN").strip().lower(), "title": node.get("title", ""),
+                      **({"pull_request": {}} if read(f"issue-{n}.pr") is not None else {}),
                       "created_at": (read(f"created-{n}", "2020-01-01T00:00:00Z") or "").strip(), "labels": [], "body": node["body"], "body_html": node["bodyHTML"]})); sys.exit(0)
 
 if argv[:2] == ["repo", "view"]:
@@ -106,6 +112,12 @@ if argv[:2] == ["issue", "view"]:
 # requests of prs-open.json and prs-merged.json, written there as `gh pr list --json` gives them
 if argv[:2] == ["api", "repos/o/r"]:
     print(json.dumps({"full_name": "o/r", "default_branch": (read("default-branch", "main") or "main").strip()})); sys.exit(0)
+
+for prefix, name in (("repos/o/r/pulls?state=all", "prs-all"), ("repos/o/r/git/matching-refs/tags/", "tags")):   # rest-queue.py dirs
+    if argv[:1] == ["api"] and len(argv) > 1 and argv[1].startswith(prefix):
+        if read(f"{name}.fail") is not None:
+            sys.stderr.write("fake gh: HTTP 502\n"); sys.exit(1)
+        print(read(f"{name}.json", "[]")); sys.exit(0)
 
 if argv[:1] == ["api"] and len(argv) > 1 and argv[1].startswith("repos/o/r/pulls?"):
     state = "open" if "state=open" in argv[1] else "merged"

@@ -1172,6 +1172,109 @@ assert_grep_re "existing work (the check itself fails): the reason says it could
 # spec-example: idd-all-rest / record leaves every directory as it was
 # Scenario: a merged issue keeps its directory
 for name in $LEAVE_NAMES; do this_row || continue; leave_row "$name"; done; rows_end   # the rows of lib.sh's leave_rows
+# ── block: the-list-of-the-directories ──
+echo "── the list of the directories ──"
+# spec-example: idd-all-rest / the list of the directories
+new dirs-none 5
+list_dirs > "$S/dirs.out" 2> "$S/err"; rc=$?
+assert_exit "dirs (no directory): exits 0" 0 "$rc"
+assert_output_grep "dirs (no directory): says that there is none" "below $T/.claude/worktrees: 0" "$S/dirs.out"
+assert_true "dirs (no directory): GitHub was asked nothing" '[ ! -s "$G/calls.log" ]'
+assert_true "dirs (no directory): and no folder was made" '[ ! -e "$T/.claude" ]'
+
+new dirs 5 9
+begin; D=$(dir_of 5); pushed
+printf 'more\n' >> "$D/w.txt"; git -C "$D" commit -q -am "more (#5)"                       # one commit that was not pushed
+printf 'stashed\n' >> "$D/a.txt"; git -C "$D" stash -q                                      # a stash
+printf 'changed\n' >> "$D/a.txt"; printf 'n\n' > "$D/notes.txt"                             # a change and an untracked file
+printf 'build/\n' >> "$D/.git/info/exclude"; mkdir -p "$D/build"; printf 'bin\n' > "$D/build/out.bin"   # an ignored file
+git -C "$D" tag idd-5-verified; git -C "$D" tag on-origin main; git -C "$D" push -q origin on-origin 2> /dev/null
+git -C "$D" notes add -m "a note" HEAD 2> /dev/null                                           # a ref of another kind
+run record --issue 5 --reason x > /dev/null 2>&1; run next > /dev/null 2>&1; D9=$(dir_of 9)
+run record --issue 9 --reason y > /dev/null 2>&1; run report > /dev/null 2>&1               # the run has ended: no state, no token
+W="$T/.claude/worktrees"
+mkdir "$W/.rest-12-0123456789abcdef"; printf 'x\n' > "$W/rest-12"; ln -s "$S/elsewhere" "$W/rest-13"; mkdir "$W/agent-xyz"
+git_fixture_init "$W/rest-14" -b main; git -C "$W/rest-14" remote add origin "$S/another/place.git"
+echo CLOSED > "$G/state-5"; gh_tags
+cat > "$G/prs-all.json" <<'PRS'
+[{"number": 77, "state": "closed", "merged_at": "2026-12-01T00:00:00Z", "ref": "idd/5-x", "repo": "o/r"},
+ {"number": 80, "state": "closed", "merged_at": null, "ref": "idd/5-y", "repo": "O/R"},
+ {"number": 81, "state": "open", "merged_at": null, "ref": "idd/50-z", "repo": "o/r"},
+ {"number": 82, "state": "open", "merged_at": null, "ref": "idd/5-f", "repo": "fork/r"},
+ {"number": 83, "state": "open", "merged_at": null, "ref": "idd/5", "repo": "o/r"}]
+PRS
+: > "$G/calls.log"
+python3 "$HERE/treecheck.py" whole "$T" > "$S/tree-before.txt"
+list_dirs > "$S/dirs.out" 2> "$S/err"; rc=$?
+python3 "$HERE/treecheck.py" whole "$T" > "$S/tree-after.txt"
+assert_exit "dirs: exits 0 after the report ended the run, without a token" 0 "$rc"
+[ "$rc" = 0 ] || cat "$S/err"
+require "dirs: every file below the starting working tree, the directories and their git directories included, is as it was" cmp -s "$S/tree-before.txt" "$S/tree-after.txt"
+assert_true "dirs: no run state was made" '[ ! -e "$(state_file)" ]'
+assert_output_grep "dirs: counts what is named as rest mode names a directory" "below $W: 6" "$S/dirs.out"
+assert_output_grep "dirs: and says that the other entry is not listed" "entries there that are not named as rest mode names a directory, and are not listed: 1" "$S/dirs.out"
+refute_output_grep "dirs: which it does not name" "agent-xyz" "$S/dirs.out"
+P5=$(dirs_part "$D")
+assert_grep_re "dirs (#5): the state of the issue" '^  issue #5 is closed$' "$P5"
+assert_grep_re "dirs (#5): its pull requests, each with its branch and what became of it, and no pull request of #50 or of a fork" \
+  '^  pull requests of o/r from a branch idd/5 or idd/5-…: 3 — #77 \(idd/5-x\) merged, #80 \(idd/5-y\) closed without a merge, #83 \(idd/5\) open$' "$P5"
+assert_grep_re "dirs (#5): the branch and the commit checked out" '^  checked out: branch idd/5-x, at commit [0-9a-f]{12}$' "$P5"
+assert_grep_re "dirs (#5): the changed and the untracked file" '^  files changed or untracked: 2 — a\.txt, notes\.txt$' "$P5"
+assert_grep_re "dirs (#5): the ignored folder" '^  files and folders git ignores: 1 — build/$' "$P5"
+assert_grep_re "dirs (#5): the commit that was not pushed" '^  local branches with commits that no remote-tracking ref of the directory holds: 1 — idd/5-x \(1\)$' "$P5"
+assert_grep_re "dirs (#5): the stash" '^  stash entries: 1$' "$P5"
+assert_grep_re "dirs (#5): the tag GitHub does not have, and not the one it has" '^  tags GitHub does not have, or has at another object \(of 2 here\): 1 — idd-5-verified$' "$P5"
+assert_grep_re "dirs (#5): the notes" '^  other refs \(git notes and the like\): 1 — refs/notes/commits$' "$P5"
+assert_grep_re "dirs (#5): no linked working tree" '^  linked working trees elsewhere that use its git directory: 0$' "$P5"
+P9=$(dirs_part "$D9")
+assert_grep_re "dirs (#9): the state of the issue" '^  issue #9 is open$' "$P9"
+assert_grep_re "dirs (#9): no pull request" '^  pull requests of o/r from a branch idd/9 or idd/9-…: 0$' "$P9"
+assert_eq "dirs (#9): a directory that holds nothing of its own says 0 for each of the eight kinds" "8" "$(printf '%s\n' "$P9" | grep -v 'pull requests' | grep -c -E ': 0$')"
+assert_grep "dirs: a temporary folder is said to be one" "a temporary folder that a next made for the clone of #12" "$(dirs_part "$W/.rest-12-0123456789abcdef")"
+assert_grep "dirs: and what is in it" "not a clone: a folder without a git directory of its own that git can use (0 entries at its top)" "$(dirs_part "$W/.rest-12-0123456789abcdef")"
+assert_grep "dirs: a file at the place of a directory" "not a clone: not a folder" "$(dirs_part "$W/rest-12")"
+assert_grep "dirs: a symbolic link at the place of a directory is not followed" "not a clone: a symbolic link (to $S/elsewhere); it is not followed" "$(dirs_part "$W/rest-13")"
+P14=$(dirs_part "$W/rest-14")
+assert_grep "dirs: a clone of another repository at the place says so" "its origin is not o/r" "$P14"
+refute_grep "dirs: and nothing GitHub says of #14 is shown for it" "issue #14" "$P14"
+assert_true "dirs: GitHub was not asked about #14" '! grep -F "issues/14" "$G/calls.log" > /dev/null'
+assert_grep "dirs: its tags are not compared" "not compared with GitHub (its origin is not this repository)" "$P14"
+assert_eq "dirs: no line under a directory draws a conclusion (safe, clean, delete, remove)" "0" "$(grep -E '^  ' "$S/dirs.out" | grep -c -i -E 'safe|clean|delet|remov')"
+assert_output_grep "dirs: the list says what was not looked at" "Not looked at in any directory: " "$S/dirs.out"
+assert_output_grep "dirs: and that it decides nothing" "This list does not say whether a directory can be deleted: a person decides that, for each directory." "$S/dirs.out"
+assert_eq "dirs: the pull requests and the tags were each read once" "1 1" "$(grep -c 'pulls?state=all' "$G/calls.log" | tr -d ' ') $(grep -c 'matching-refs/tags' "$G/calls.log" | tr -d ' ')"
+# what GitHub does not answer is said to be unread; what the directory holds is still listed
+: > "$G/prs-all.fail"; : > "$G/tags.fail"; : > "$G/issue-5.fail"; rm "$G/state-9"  2> /dev/null; : > "$G/issue-9.pr"
+list_dirs > "$S/dirs2.out" 2> "$S/err"; rc=$?
+assert_exit "dirs (GitHub does not answer): exits 0" 0 "$rc"
+P5=$(dirs_part "$D" "$S/dirs2.out")
+assert_grep "dirs (GitHub does not answer): the issue is said to be unread" "issue #5: could not be read (" "$P5"
+assert_grep "dirs (GitHub does not answer): so are the pull requests" "pull requests from its branch: could not be read (" "$P5"
+assert_grep_re "dirs (GitHub does not answer): the tags are counted and said not to be compared" 'tags: 2 here, not compared with GitHub \(' "$P5"
+assert_grep_re "dirs (GitHub does not answer): the stash is still listed" '^  stash entries: 1$' "$P5"
+assert_grep "dirs: a number that is a pull request is said to be one" "#9 is a pull request, open" "$(dirs_part "$D9" "$S/dirs2.out")"
+issues 9; rm -f "$G/issue-5.fail"
+list_dirs > "$S/dirs3.out" 2> "$S/err"
+assert_grep "dirs: a number GitHub has no issue for" "GitHub has no issue #5 in o/r" "$(dirs_part "$D" "$S/dirs3.out")"
+# the folder of the directories behind a symbolic link is not read
+new dirs-link 5
+mkdir -p "$T/.claude" "$S/real/rest-5"; ln -s "$S/real" "$T/.claude/worktrees"
+list_dirs > "$S/dirs.out" 2> "$S/err"; rc=$?
+assert_exit "dirs (a symbolic link on the way): exits 3" 3 "$rc"
+assert_output_grep "dirs (a symbolic link on the way): and says so" "is a symbolic link: the directories are not read through it" "$S/err"
+rq dirs --cwd "$T" > /dev/null 2>&1; assert_exit "dirs: without --repo is a usage error" 2 "$?"
+# the report and the skill point at the list
+new dirs-report 5; begin; run record --issue 5 --reason x > /dev/null 2>&1; run report > "$S/report.out" 2>&1
+assert_output_grep "dirs: the report says that the directories can be listed with what each holds" "ask for the list of the rest directories" "$S/report.out"
+refute_output_grep "dirs: and names no command for a person to type" "rest-queue.py" "$S/report.out"
+ENDING=$(awk '/^### 結束$/{f=1; next} f && /^### /{exit} f' "$SKILL")
+assert_grep "dirs: the skill runs the list when a person asks what the directories hold" 'rest-queue.py" dirs --cwd "$REST_ROOT" --repo "$GITHUB_REPO"' "$ENDING"
+assert_grep "dirs: and passes it on as it is, deciding nothing" "不依這份清單代為判斷或刪除" "$ENDING"
+
+# ── block: dirs-leaves-every-directory (rows) ──
+# spec-example: idd-all-rest / the list leaves every directory as it was
+for name in $LEAVE_NAMES; do this_row || continue; dirs_row "$name"; done; rows_end
+
 # ── block: the-directory-of-an-issue-3 ──
 new whole-listing 5 9
 begin; D=$(dir_of 5)
@@ -1809,7 +1912,7 @@ print(" ".join(sorted(g["COMMANDS"])) + "|" + " ".join(g["NO_TOKEN"]))
 TABLE_PY
 )
 EXEMPT=${CMDS#*|}
-assert_eq "token table: the commands of rest-queue.py that take no token are args, list and start" "args list start" "$EXEMPT"
+assert_eq "token table: the commands of rest-queue.py that take no token are args, list, start and dirs" "args list start dirs" "$EXEMPT"
 for sub in ${CMDS%%|*}; do
   case " $EXEMPT " in *" $sub "*) continue ;; esac
   case "$sub" in

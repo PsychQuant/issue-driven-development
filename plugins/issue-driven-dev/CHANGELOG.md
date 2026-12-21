@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The directories a rest run left can be listed, with what each one holds (#597).** Rest mode removes no directory,
+  so they add up, and deleting one meant checking it by hand first. `rest-queue.py dirs --cwd C --repo O/R` lists every
+  `rest-<N>` and every temporary folder a `next` left: the state of the issue and the pull requests from its branch as
+  GitHub has them now, and eight kinds of things the clone holds (changed, untracked and ignored files, files git is
+  told not to compare, commits no remote-tracking ref holds, stash entries, tags GitHub does not have, other refs,
+  linked working trees). It needs no token and no run, fetches nothing and writes nothing; what it cannot read it
+  says it could not read, and it names what it did not look at. It does not say whether a directory can be deleted:
+  that stays a person's decision. The report of a run now says that the list can be asked for. Change
+  `idd-597-list-rest-directories`.
+
 - **A maintainer can merge a verify round that did not pass, by a decision that is on record (#641).** It was done by
   patching the helper at run time. `close-stage.py run --accept-report <comment id> --max-severity LOW|MEDIUM` sets
   aside three rules (the loop's answer for the round, the fix answer, the coverage line) and keeps every other one. It

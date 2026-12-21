@@ -11,6 +11,7 @@
   rest-queue.py record --cwd C --repo O/R --issue N --token K [--reason TEXT | --reason-stdin]
   rest-queue.py stop   --cwd C [--repo O/R] --token K --reason TEXT | --reason-stdin
   rest-queue.py report --cwd C --repo O/R --token K
+  rest-queue.py dirs   --cwd C --repo O/R
 
 C is the directory the run was started in, the top of its repository; D is the directory of an issue; K is the
 token of the run, which start prints once.
@@ -50,6 +51,14 @@ record  writes the outcome of the issue in flight: closed when GitHub says the i
 stop    marks the whole run as stopped; next hands out nothing afterwards.
 report  prints what the run did and deletes its state, once the output was written (exit 3, state kept, when it
         cannot be written).
+dirs    lists what is at the place of a directory of an issue below C/.claude/worktrees (rest-<N>, and the temporary
+        folders .rest-<N>-… a next left), for a person who decides what to delete (#597). For each: what GitHub says
+        now (the state of the issue, the pull requests from its branch) and what the clone holds, by a closed list of
+        eight kinds (files changed or untracked; files git ignores; tracked files git is told not to compare; commits
+        of local branches that no remote-tracking ref holds; stash entries; tags GitHub does not have; other refs;
+        linked working trees), and what was not looked at. No token, no run state, no lock; it fetches nothing, writes
+        nothing and does not say whether a directory can be deleted. What cannot be read is said to be unread (exit 0);
+        exit 3 when the folder of the directories is behind a symbolic link or cannot be listed.
 
 Every open issue falls into exactly one class, by TABLE (first match wins). Only candidates are run:
 those with a Diagnosis first, then the others, each by ascending issue number.
@@ -102,8 +111,8 @@ import rendered  # noqa: E402  GitHub's rendering of a body
 import reststate  # noqa: E402  what a run state is: read here and by the close stage
 from reststate import STATE_NAME, STATE_TTL, STATE_VERSION  # noqa: E402
 import cloudsession  # noqa: E402  scripts/lib/cloudsession.py (#416)
-from ghread import (TEST, Stop, can_write, gh_json, html_root, iso, issue_comments, issue_view, latest_diagnosis,  # noqa: E402
-                    child_env, no_userinfo, now, origin_mismatch, parse_iso, ts)
+from ghread import (TEST, Stop, can_write, gh_json, gh_paginated, html_root, iso, issue_comments, issue_view,  # noqa: E402
+                    latest_diagnosis, child_env, no_userinfo, now, origin_mismatch, parse_iso, ts)
 
 _STEPS = [0]
 
@@ -1657,7 +1666,8 @@ def cmd_report(argv):
     if any(paths_of(x) for x in st["attempts"]):
         out.append("  rest mode removes no directory. A directory may hold work that exists nowhere else: commits that were not "
                    "pushed, changes that were not committed, a stash, a tag, records of the plugin. Look at a directory and "
-                   "delete it; a later rest run does not take up an issue whose directory is still there")
+                   "delete it; a later rest run does not take up an issue whose directory is still there. To see what each "
+                   "directory holds before you decide, ask for the list of the rest directories")
     if any(x["reason"].startswith(EXISTING_WORK) for x in st["attempts"] if x["outcome"]):
         out.append("  an issue stopped with existing work is left for a person: its reason names the pull request, the branch or the directory to look at")
     if flight:
@@ -1692,10 +1702,218 @@ def cmd_report(argv):
     return 0
 
 
+# ── the directories, listed for a person (#597) ────────────────────────────
+
+TMP_RE = re.compile(r"^\.rest-(0|[1-9][0-9]*)-[0-9a-f]+$")   # the temporary folder make_dir clones into
+# What dirs looks at in a clone, and what it does not (two closed lists; the spec has the same two). It reads; it
+# draws no conclusion from what it read.
+DIRS_NOT_READ = ("commits and stashes that no ref names any more (the reflog, objects nothing points to)",
+                 "the files of the git directory other than its refs (its configuration, its hooks, a change Spectra parked there)",
+                 "the repository of a submodule, beyond what git status says of the submodule",
+                 "whether origin still has a branch (a remote-tracking ref is as old as the last fetch of the directory)",
+                 "hard links to files elsewhere")
+PRS_JQ = ('[.[] | select((.head.ref // "") | startswith("idd/")) | {number, state, merged_at, ref: .head.ref, '
+          'repo: (.head.repo.full_name // "")}]')
+TAGS_JQ = "[.[] | {ref, sha: .object.sha}]"
+
+
+def attempt_read(read):
+    """(value, '') of a read of GitHub, or (None, the reason on one line) when it cannot be made."""
+    try:
+        return read(), ""
+    except Stop as exc:
+        return None, one_line(exc, 200)
+
+
+def github_prs(repo):
+    """{issue number: [(PR number, branch, 'open' | 'merged' | 'closed without a merge')]} for the pull requests of
+    `repo` whose branch, in `repo` itself, is an issue's own (BRANCH_OF)."""
+    found = {}
+    for pr in gh_paginated(f"repos/{repo}/pulls?state=all&per_page=100", PRS_JQ, "the pull requests"):
+        m = re.match(r"^idd/(0|[1-9][0-9]*)(?:-.*)?$", str(pr.get("ref") or ""))
+        if not m or not isinstance(pr.get("number"), int) or str(pr.get("repo") or "").lower() != repo.lower():
+            continue
+        state = "merged" if pr.get("merged_at") else "open" if pr.get("state") == "open" else "closed without a merge"
+        found.setdefault(int(m.group(1)), []).append((pr["number"], pr["ref"], state))
+    return {n: sorted(prs) for n, prs in found.items()}
+
+
+def github_tags(repo):
+    """{refs/tags/<name>: the object GitHub has it at} for every tag of `repo`."""
+    got = gh_paginated(f"repos/{repo}/git/matching-refs/tags/", TAGS_JQ, "the tags")
+    if not all(isinstance(t, dict) and isinstance(t.get("ref"), str) and isinstance(t.get("sha"), str) for t in got):
+        raise Stop("could not read the tags: an entry of the answer lacks its name or its object")
+    return {t["ref"]: t["sha"] for t in got}
+
+
+def github_issue(repo, n):
+    """What GitHub says #n of `repo` is: 'open', 'closed', the same for a pull request, or that there is none."""
+    try:
+        got = issue_view(repo, n)
+    except Stop as exc:
+        if "HTTP 404" in str(exc):
+            return f"GitHub has no issue #{n} in {repo}"
+        raise
+    state = got.get("state") if isinstance(got, dict) else None
+    if state not in ("open", "closed"):
+        raise Stop(f"could not read issue #{n}: the answer has no state")
+    return f"#{n} is a pull request, {state}" if "pull_request" in got else f"issue #{n} is {state}"
+
+
+def said(d, args, what):
+    """(git's output in the clone `d`, '') or (None, a line that says `what` could not be read and why)."""
+    rc, out, err = in_dir(d, args)
+    if rc != 0:
+        return None, f"{what}: could not be read ({one_line(err, 160) or 'git exited ' + str(rc)})"
+    return out, ""
+
+
+def counted(what, names):
+    return f"{what}: {len(names)}" + (f" — {listed(names)}" if names else "")
+
+
+def clone_lines(d, tags, tags_unread):
+    """What the clone at `d` holds, one line per kind of the closed list (eight kinds), each read with git's own
+    reading commands: nothing is fetched, written or refreshed there. A kind git cannot read says so."""
+    lines = []
+    head = line_of(in_dir(d, ["rev-parse", "-q", "--verify", "HEAD"])[1])
+    rc, out, _ = in_dir(d, ["symbolic-ref", "--quiet", "--short", "HEAD"])
+    branch = line_of(out) if rc == 0 else ""
+    lines.append("checked out: " + (f"branch {one_line(branch, 120)}" if branch else "no branch")
+                 + (f", at commit {head[:12]}" if head else ", no commit"))
+    # 1 and 2: what git status lists, and what it lists as ignored
+    out, bad = said(d, STATUS + ["--ignored=matching"], "files changed or untracked, and files git ignores")
+    if bad:
+        lines.append(bad)
+    else:
+        entries = entries_of(out)
+        lines.append(counted("files changed or untracked", [p for xy, p in entries if xy != "!!"]))
+        lines.append(counted("files and folders git ignores", [p for xy, p in entries if xy == "!!"]))
+    # 3: the files git was told not to compare (a change in one is not in the line above)
+    out, bad = said(d, ["ls-files", "-v", "-z"], "tracked files git is told not to compare (assume-unchanged, skip-worktree)")
+    if bad:
+        lines.append(bad)
+    else:
+        lines.append(counted("tracked files git is told not to compare (assume-unchanged, skip-worktree), whose changes do not show above",
+                             [e[2:] for e in out.split("\0") if len(e) > 2 and e[1] == " " and (e[0].islower() or e[0] == "S")]))
+    # 4 to 7: every ref, by its kind
+    out, bad = said(d, ["for-each-ref", "--format=%(objectname) %(refname)"], "branches, tags and other refs")
+    if bad:
+        lines.append(bad)
+    else:
+        refs = [tuple(l.split(" ", 1)) for l in out.splitlines() if " " in l]
+        ahead, unread = [], []
+        tips = [(name[len("refs/heads/"):], name) for _, name in refs if name.startswith("refs/heads/")]
+        if head and not branch:
+            tips.append(("the commit checked out (no branch)", "HEAD"))
+        for label, ref in tips:
+            rc, n, _ = in_dir(d, ["rev-list", "--count", ref, "--not", "--remotes"])
+            if rc != 0 or not n.strip().isdigit():
+                unread.append(label)
+            elif int(n) > 0:
+                ahead.append(f"{label} ({int(n)})")
+        lines.append(counted("local branches with commits that no remote-tracking ref of the directory holds", ahead)
+                     + (f"; could not be counted for: {listed(unread)}" if unread else ""))
+        stash, bad = said(d, ["stash", "list", "--format=%H"], "stash entries")
+        lines.append(bad or f"stash entries: {len(stash.splitlines())}")
+        local_tags = [(oid, name) for oid, name in refs if name.startswith("refs/tags/")]
+        if tags is None:
+            lines.append(f"tags: {len(local_tags)} here, not compared with GitHub ({tags_unread})")
+        else:
+            lines.append(counted(f"tags GitHub does not have, or has at another object (of {len(local_tags)} here)",
+                                 [name[len("refs/tags/"):] for oid, name in local_tags if tags.get(name) != oid]))
+        lines.append(counted("other refs (git notes and the like)",
+                             [name for _, name in refs if not name.startswith(("refs/heads/", "refs/remotes/", "refs/tags/"))
+                              and name != "refs/stash"]))
+    # 8: working trees elsewhere that use this git directory
+    out, bad = said(d, ["worktree", "list", "--porcelain"], "linked working trees")
+    if bad:
+        lines.append(bad)
+    else:
+        trees = [l[len("worktree "):] for l in out.splitlines() if l.startswith("worktree ")]
+        lines.append(counted("linked working trees elsewhere that use its git directory",
+                             [t for t in trees if os.path.realpath(t) != os.path.realpath(d)]))
+    return lines
+
+
+def not_a_clone(path):
+    """What is at `path` when it is not a clone this helper reads, in words."""
+    if os.path.islink(path):
+        try:
+            return f"a symbolic link (to {os.readlink(path)}); it is not followed"
+        except OSError:
+            return "a symbolic link; it is not followed"
+    if not os.path.isdir(path):
+        return "not a folder"
+    try:
+        return f"a folder without a git directory of its own that git can use ({len(os.listdir(path))} entries at its top)"
+    except OSError as exc:
+        return f"a folder that cannot be listed ({exc.strerror or exc})"
+
+
+def cmd_dirs(argv):
+    """List what is at the places of the directories of issues, for a person who decides what to delete (#597).
+    No token, no run state, no lock: report has ended the run by the time a person asks. Nothing is written."""
+    a = common(argv, {"--cwd", "--repo"}, ["--cwd", "--repo"])
+    if a is None:
+        return usage("dirs --cwd C --repo O/R")
+    repo = a["--repo"]
+    top = line_of(git(a["--cwd"], ["rev-parse", "--show-toplevel"], "could not read the top of the repository at --cwd",
+                      "give a directory of the repository as --cwd"))
+    base = os.path.join(top, ".claude", "worktrees")
+    link = link_on_the_way(top, base)
+    if link:
+        raise Stop(f"{one_line(link, 200)} is a symbolic link: the directories are not read through it")
+    try:
+        names = sorted(os.listdir(base)) if os.path.isdir(base) else []
+    except OSError as exc:
+        raise Stop(f"could not list {WORKTREES}/: {exc.strerror or exc}")
+    found = sorted((int(m.group(1)), kind, name) for name in names
+                   for kind, m in (("dir", DIR_RE.match(name)), ("tmp", TMP_RE.match(name))) if m)
+    out = [f"rest directories — {repo}", f"below {base}: {len(found)}"]
+    if len(names) > len(found):
+        out.append(f"entries there that are not named as rest mode names a directory, and are not listed: {len(names) - len(found)}")
+    if not found:
+        print("\n".join(out))
+        return 0
+    out.append("What GitHub says is read now. What a directory holds is read from the directory as it is: nothing is "
+               "fetched there, so its remote-tracking refs are as old as its last fetch.")
+    prs, prs_unread = attempt_read(lambda: github_prs(repo))
+    tags, tags_unread = attempt_read(lambda: github_tags(repo))
+    for n, kind, name in found:
+        path = os.path.join(base, name)
+        out.append(path)
+        if kind == "tmp":
+            out.append(f"  a temporary folder that a next made for the clone of #{n} and that was ended before it moved "
+                       "the clone to its place: the clone in it may be incomplete")
+        if not own_top(path):
+            out.append(f"  not a clone: {not_a_clone(path)}")
+            continue
+        got = [l for args in reststate.ORIGIN_ARGS for l in in_dir(path, list(args))[1].split("\n") if l]
+        bad = origin_mismatch(got, repo) if got else ("origin", "has no URL")
+        if bad:
+            out.append(f"  its origin is not {repo} ({one_line(bad[0], 200)} {bad[1]}): what GitHub says of #{n} in {repo} is not about this clone and is not shown")
+        else:
+            state, unread = attempt_read(lambda: github_issue(repo, n))
+            out.append("  " + (state or f"issue #{n}: could not be read ({unread})"))
+            if prs is None:
+                out.append(f"  pull requests from its branch: could not be read ({prs_unread})")
+            else:
+                mine = prs.get(n, [])
+                out.append(f"  pull requests of {repo} from a branch idd/{n} or idd/{n}-…: {len(mine)}"
+                           + (" — " + ", ".join(f"#{num} ({one_line(ref, 80)}) {became}" for num, ref, became in mine) if mine else ""))
+        out += ["  " + l for l in clone_lines(path, None if bad else tags, "its origin is not this repository" if bad else tags_unread)]
+    out.append("Not looked at in any directory: " + "; ".join(DIRS_NOT_READ) + ".")
+    out.append("Nothing was changed. This list does not say whether a directory can be deleted: a person decides that, for each directory.")
+    print("\n".join(out))
+    return 0
+
+
 COMMANDS = {"args": cmd_args, "list": cmd_list, "start": cmd_start, "next": cmd_next, "where": cmd_where, "here": cmd_here,
-            "recheck": cmd_recheck, "record": cmd_record, "stop": cmd_stop, "report": cmd_report}
+            "recheck": cmd_recheck, "record": cmd_record, "stop": cmd_stop, "report": cmd_report, "dirs": cmd_dirs}
 # The commands that do not take the token of a run (closed list): every other command is given it and refuses another.
-NO_TOKEN = ("args", "list", "start")
+# dirs reads no run state and changes nothing: a person asks for it after report has ended the run (#597).
+NO_TOKEN = ("args", "list", "start", "dirs")
 
 
 def main(argv):

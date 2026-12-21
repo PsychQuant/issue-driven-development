@@ -240,6 +240,43 @@ leave_row() { # name → record leaves the directory in the state s_<name> as it
   assert_eq "record leaves the directory ($name): the following next hands out the next candidate" "9" "$(run next 2> /dev/null | jget next)"
 }
 leave_rows() { local name; for name in $LEAVE_NAMES; do leave_row "$name"; done; }
+
+# ── the list of the directories (rest-queue.py dirs, #597) ──
+list_dirs() { rq dirs --cwd "$T" --repo "$REPO"; }
+dirs_part() { # path [file] → the lines the list prints under that path (the list is in the file, default $S/dirs.out)
+  awk -v p="$1" '$0 == p {f = 1; next} f && substr($0, 1, 2) != "  " {exit} f' "${2:-$S/dirs.out}"
+}
+gh_tags() { # → tags.json: the tags GitHub has are the tags of the origin of the scenario
+  git --git-dir "$(origin_of "$T")" for-each-ref --format='%(objectname) %(refname)' refs/tags | python3 -c '
+import json, sys
+print(json.dumps([{"ref": l.split(" ", 1)[1], "sha": l.split(" ", 1)[0]} for l in sys.stdin.read().splitlines() if " " in l]))' > "$G/tags.json"
+}
+dirs_row() { # name → the list leaves the directory of #5 in the state s_<name> as it is, and says what that state holds
+  local name="$1" want rc
+  new "dirs-$name" 5 9; begin; D=$(dir_of 5); "s_$name"; gh_tags
+  python3 "$RQT/treecheck.py" whole "$T" > "$S/tree-before.txt"
+  list_dirs > "$S/dirs.out" 2> "$S/err"; rc=$?
+  python3 "$RQT/treecheck.py" whole "$T" > "$S/tree-after.txt"
+  assert_exit "dirs ($name): exits 0" 0 "$rc"
+  require "dirs ($name): every file below the starting working tree, the directory and both git directories included, is as it was" cmp -s "$S/tree-before.txt" "$S/tree-after.txt"
+  case "$name" in
+    unpushed)   want='commits that no remote-tracking ref of the directory holds: 1 — idd/5-x \(1\)$' ;;
+    detached)   want='commits that no remote-tracking ref of the directory holds: 1 — the commit checked out \(no branch\) \(1\)$' ;;
+    pushed|deleted) want='commits that no remote-tracking ref of the directory holds: 0$' ;;
+    changed)    want='files changed or untracked: 1 — a\.txt$' ;;
+    untracked)  want='files changed or untracked: 1 — notes\.txt$' ;;
+    ignored)    want='files and folders git ignores: 1 — build/$' ;;
+    routing)    want='files (changed or untracked|and folders git ignores): 1 — \.claude/\.idd/' ;;
+    assume|skip) want='told not to compare .*: 1 — a\.txt$' ;;
+    stash)      want='stash entries: 1$' ;;
+    tag_local|tag_moved) want='tags GitHub does not have, or has at another object \(of 1 here\): 1 — idd-5-verified$' ;;
+    tag_pushed) want='tags GitHub does not have, or has at another object \(of 1 here\): 0$' ;;
+    worktree)   want='linked working trees elsewhere that use its git directory: 1 — ' ;;
+    index)      want='files changed or untracked, and files git ignores: could not be read \(' ;;
+    *)          want='stash entries: 0$' ;;
+  esac
+  assert_grep_re "dirs ($name): the list says what the directory holds" "$want" "$(dirs_part "$D")"
+}
 person_tree() { # T as a person left it: on wip, with a staged and an unstaged change, an untracked and an ignored file, a stash and a branch
   printf 'local/\n' > "$T/.gitignore"; printf 'c\n' > "$T/c.txt"; git -C "$T" add .gitignore c.txt
   git -C "$T" commit -q -m "more"; git -C "$T" push -q origin main 2>/dev/null
