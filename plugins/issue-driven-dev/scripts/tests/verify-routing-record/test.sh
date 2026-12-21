@@ -56,7 +56,7 @@ case " $* " in
   *" markdown "*)
     [ "${GH_MD_FAIL:-0}" = 1 ] && { echo "gh: HTTP 502" >&2; exit 1; }
     cat "$GH_HTML"; exit 0 ;;
-  *" user "*) echo "runner"; exit 0 ;;
+  *" user "*) [ "${GH_USER_FAIL:-0}" = 1 ] && { echo "gh: HTTP 502" >&2; exit 1; }; echo "runner"; exit 0 ;;
   *"/issues/42/comments "*)
     case " $* " in *" repos/owner/repo/issues/42/comments "*) ;; *) echo "comments of another repository: $*" >&2; exit 1 ;; esac
     case " $* " in *" --paginate "*) ;; *) echo "comments read without --paginate" >&2; exit 1 ;; esac
@@ -267,6 +267,12 @@ jq -cn --arg d "$(printf "$DIAG")" '[{body: $d, author_association: "NONE", logi
 COMMENTS="$WORK/cx.json" run_block bash
 assert_eq "a report by the account running the pipeline is counted, a visitor's is not" 1 "$(value --round-trips)"
 assert_eq "...and the login was looked up once for the Diagnosis and the reports together" 1 "$(grep -c '^api user ' "$WORK/gh.log")"
+# When the login of the running account cannot be read, a comment by an author who cannot write cannot be judged:
+# nothing is recorded (a maintainer's older report alone would have made the count one round short).
+jq -cn --arg d "$(printf "$DIAG")" '[{body: $d, author_association: "OWNER", login: "maintainer"},
+  {body: "## Verify: #42", author_association: "OWNER", login: "maintainer"},
+  {body: "## Verify: #42", author_association: "NONE", login: "runner"}]' > "$WORK/cx.json"
+GH_USER_FAIL=1 COMMENTS="$WORK/cx.json" run_block bash; none "the login of the running account cannot be read" "login"
 
 # Findings: a table the helper cannot count is not counted as zero.
 tbl() { write_html "$WORK/t.html" "$1"; HTML="$WORK/t.html" run_block bash; }

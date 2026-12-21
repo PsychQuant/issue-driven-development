@@ -137,7 +137,8 @@ def comments_of(repo, issue):
 
 class Operator:
     """The login of the account running the pipeline, asked once and only when a comment by an author who cannot
-    write has to be judged. A lookup that fails leaves such comments untrusted."""
+    write has to be judged. A lookup that fails records nothing: judging such a comment untrusted could drop the
+    round's own report (posted by the running account) and record a count one round short."""
 
     def __init__(self):
         self.login = None
@@ -145,6 +146,9 @@ class Operator:
     def __call__(self):
         if self.login is None:
             self.login = (gh("api", "user", "--jq", ".login") or "").strip()
+            if not self.login:
+                raise NotRecorded("the login of the account running the round could not be read, so a comment by an "
+                                  "author who cannot write could not be judged")
         return self.login
 
 
