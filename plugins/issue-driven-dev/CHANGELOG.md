@@ -25,6 +25,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   merge counts when origin still names its tip, as GitHub does with `refs/pull/<n>/head`); otherwise it keeps the
   folder and prints each reason. There is no `--force`. `idd-close` Step 6.7 calls it after the worktree cleanup,
   best-effort. A close that itself runs inside the clone keeps it. Changes `idd-836-clone-list-cleanup`, `idd-836-fix1`.
+- **`idd-close` says when the checklist was written before a later fix round (#817).** The checklist of
+  `## Implementation Complete` is posted once; a fix round after a verify adds commits and nothing posts it again, and
+  Step 0 reads the ticks of the newest one. After Step 0, `scripts/ic-stale.py` lists what came after that comment: a
+  verify report that did not pass, a later commit of the issue's merged pull request, a later local commit that cites
+  the issue. The commit a pull request was merged as does not count (a squash merge always comes after). It is a hint:
+  no question, no refusal, not a Step 1.6 warning, and an orchestrated close does not stop on it. Posting the
+  checklist again after a fix round (the writing end) is not done. Change `idd-817-checklist-staleness-hint`.
 - **`/idd-all` says so when the session is not in `auto` permission mode (#341).** An unattended run has nobody to
   answer a permission prompt, and `allowed-tools` cannot approve the multi-line Bash blocks of the skills, so outside
   `auto` mode the run stopped before its pull request. The decision is that an unattended run is run in `auto` mode;

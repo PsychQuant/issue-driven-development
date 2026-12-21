@@ -238,7 +238,7 @@ helper 的 `--issue N` 模式另外做了一件審計模式沒做的事：它用
 - **Residue 記為殘留**：這是 #392 Clarity Surface 第 4 列的決定（2026-10-14），與手動流程的預設（#304：開 follow-up issue）不同。residue 原文會出現在 idd-all 的回報裡，人看得到；要開 issue 就照回報手動開。
 - **6.3 不 commit**：merge 之後才加的 commit 沒有經過 verify，自動 merge 路徑不讓未經 verify 的改動進預設 branch。
 
-其餘步驟照常執行：〈Step 0 之前〉讀不到 issue type（#385）、Step 0 checklist gate、Step 1.5 PR gate 與 Step 1.57 spec archive gate 擋下時就是停下、不 close；Step 1.55 查不到已合併的 PR 或讀不到預設 branch（#375、#494）只印一行說明、照常往下；Step 3 的確認照「明確呼叫時可省略」處理（idd-all 不會帶 `--retroactive`）。
+其餘步驟照常執行：〈Step 0 之前〉讀不到 issue type（#385）、Step 0 checklist gate、Step 1.5 PR gate 與 Step 1.57 spec archive gate 擋下時就是停下、不 close；Step 1.55 查不到已合併的 PR 或讀不到預設 branch（#375、#494）只印一行說明、照常往下；Step 3 的確認照「明確呼叫時可省略」處理（idd-all 不會帶 `--retroactive`）；Step 0 之後的清單過時提示（#817）不是停點，印出的行列進輸出、照常往下。
 
 停下而沒有 close 時，輸出的最後一行是 `Close stopped: <step> — <reason>`，idd-all 照抄進它的 `Stopped:`。
 
@@ -425,12 +425,26 @@ else:
 
 顯示 warning `(no checklist detected — legacy issue pattern)`，**不阻擋**（向後相容），但建議使用者考慮先跑 `idd-update` 補 Current Status。
 
+#### 清單寫下之後的修正輪（#817，只提示）
+
+Step 0 通過後跑這一段（meeting 與 `--retroactive` 不跑），印出的行原樣呈現：
+
+```bash
+# >>> checklist-staleness
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/ic-stale.py" --repo "$GITHUB_REPO" --issue "$NUMBER" --cwd "${WORKDIR:-$PWD}" \
+  || echo "note: checklist staleness of #$NUMBER could not be checked (the helper did not run)"
+# <<< checklist-staleness
+```
+
+`note: the checklist of #N may be out of date` 表示最新一則 `## Implementation Complete` 之後還有沒通過的 verify 報告或新的 commit（封閉列舉在 `scripts/ic-stale.py` 開頭）。**這是提示，不是 gate**：不問人、不擋結案、不算 Step 1.6 的 warning；orchestrated close 也不停下，只把這幾行列進輸出。closing summary 照最終狀態寫。
+
 ### Step 0.5: Bootstrap Stage Task List（強制)
 
 Gate check 通過後,用 `TaskCreate` 為 close stage 建 todo list(收到 `ORCHESTRATED BY /idd-all` 指示時照常建立,`merge_completeness_gate`、`semantic_gate_check`、`closing_followup_keyword_scan`、`residue_acknowledgement`、doc-sync、`distribution_sync_chain_detection` 的停點取〈Orchestrated close〉的預設,#392):
 
 ```
 TaskCreate(name="read_issue_type", description="Step 0 之前 (#385): 跑〈Step 0 之前：讀 issue type〉的區塊，每張 issue 一次；印出的 close type #N: TYPE=… 決定之後走 meeting 分支或一般流程（最新受信任 Diagnosis 的 ### Type；label 與本文不決定）；Close stopped 就停下、不 close")
+TaskCreate(name="checklist_staleness_hint", description="Step 0 通過後 (#817): 跑 scripts/ic-stale.py，印出的行原樣呈現；只是提示，不問人、不擋結案，orchestrated close 只列進輸出")
 TaskCreate(name="privacy_scrub_gate", description="每次寫到 GitHub 之前：依 rules/privacy-scrubbing.md 解析 $SCRUB_LEVEL、對全文做語意自審，一律經 gh-egress.sh --scrub-attested 送出")
 TaskCreate(name="check_prerequisites", description="gh issue view 確認 OPEN + git log --grep=#NNN 確認有 commit 引用")
 TaskCreate(name="check_attachments", description="確認 closing comment 即將引用的 attachment 在 .claude/.idd/attachments/issue-NNN/ 仍存在(防止使用者搬檔造成失效引用);manifest 對照 issue 當下 attachment list,新增的不重新 fetch(那是 idd-diagnose 工作)。依 rules/process-attachments.md。")
