@@ -202,5 +202,20 @@ for shell in "${SHELLS[@]}"; do
   refute_grep "$s: origin is the issue's repository → nothing is said" "Step 1.5:" "$OUT"
 done
 
+# The fence rule of a declaration is the one of lib/issuerefs.py (review of PR #860): a fence closes only at a run of the
+# same character, at least as long. A `Refs #7` inside a four-backtick example that holds a three-backtick line, or
+# inside a backtick fence that a tilde line does not close, is a mention, not a declaration.
+fence_case() { # expected (True|False), body
+  python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import issueprs; print(issueprs.declares(sys.argv[2], issueprs.reference(7)))' \
+    "$HERE/../../lib" "$2"; }
+F3='```'; F4='````'; T3='~~~'
+assert_eq "a Refs line after a three-backtick line inside a four-backtick fence is not a declaration" False \
+  "$(fence_case False "$(printf '%s\n' "$F4" "$F3" 'Refs #7' "$F3" "$F4")")"
+assert_eq "a Refs line after a tilde line inside a backtick fence is not a declaration" False \
+  "$(fence_case False "$(printf '%s\n' "$F3" "$T3" 'Refs #7' "$F3")")"
+assert_eq "a Refs line after a fence closed by a longer run is a declaration" True \
+  "$(fence_case True "$(printf '%s\n' "$F3" 'example' "$F4" 'Refs #7')")"
+assert_eq "a Refs line outside any fence is a declaration (control)" True "$(fence_case True 'Refs #7')"
+
 print_summary "issue-prs"
 exit $?

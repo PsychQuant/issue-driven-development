@@ -81,13 +81,9 @@ def reference(n, issue_repo=None):
 
 
 def declares(body, rx):
-    fenced = False
-    for line in (body or "").split("\n"):
-        if re.match(r"^\s*(```|~~~)", line):
-            fenced = not fenced
-        elif not fenced and DECL.match(line) and rx.search(line):
-            return True
-    return False
+    """A line outside a fenced block starts with Refs, Closes, Fixes or Resolves and matches `rx`. The fences are
+    those of lib/issuerefs.py: a fence closes only at a run of the same character, at least as long (#860 review)."""
+    return any(DECL.match(line) and rx.search(line) for line in issuerefs._outside_fences(body or ""))
 
 
 def _api(repo, tail, what):
