@@ -486,6 +486,28 @@ exec {shlex.quote(shutil.which("git"))} "$@"
         ''')
         self.assertEqual(p.returncode, 0, p.stderr.decode(errors="replace")[-400:])
 
+    def test_fixture_repositories_start_no_background_maintenance(self):
+        # #838: `git commit` can start `git maintenance run --auto` in the background, which holds a lock file under
+        # .git/objects for a moment; a suite that copies the repository just then fails in `cp -R`. Every repository a
+        # suite makes (git_fixture_init, plain git init, git clone, bare) starts with maintenance and auto gc off,
+        # also when the suite has emptied the private global config (rest-queue does) or points it at a file of its own.
+        p = self.probe(self.env, '''
+            set -eu
+            . "$1"; git_fixture_setup
+            : > "$GIT_CONFIG_GLOBAL"
+            check() { test "$(git -C "$1" config --get maintenance.auto)" = false; test "$(git -C "$1" config --get gc.auto)" = 0; }
+            git_fixture_init "$TMPDIR/a" -b main
+            git -C "$TMPDIR/a" -c user.name=t -c user.email=t@e commit -q --allow-empty -m one
+            check "$TMPDIR/a"
+            git init -q "$TMPDIR/plain"; check "$TMPDIR/plain"
+            git_fixture_init "$TMPDIR/o/r.git" --bare; check "$TMPDIR/o/r.git"
+            git clone -q "$TMPDIR/a" "$TMPDIR/c"; check "$TMPDIR/c"
+            GIT_CONFIG_GLOBAL="$TMPDIR/own" git clone -q "$TMPDIR/a" "$TMPDIR/d"; GIT_CONFIG_GLOBAL="$TMPDIR/own" check "$TMPDIR/d"
+            printf ok
+        ''')
+        self.assertEqual(p.returncode, 0, p.stderr.decode(errors="replace")[-400:])
+        self.assertEqual(p.stdout, b"ok")
+
     def test_setup_preserves_parent_environment_and_cleans_owned_root(self):
         p = self.probe(self.env, '''
             . "$1"

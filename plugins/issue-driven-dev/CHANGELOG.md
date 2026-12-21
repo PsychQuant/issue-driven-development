@@ -515,6 +515,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Test repositories no longer start git's background maintenance (#838).** A suite that copied a fixture repository
+  right after a commit could fail in `cp -R`, because `git maintenance run --auto` held a lock file under `.git/objects`
+  for a moment. `git_fixture_setup` now gives its private template a `config` with `maintenance.auto=false` and
+  `gc.auto=0`, so every repository a suite makes with `git init` or `git clone` starts with both off, also when the suite
+  empties or replaces the private global config.
 - **A rejected plan leaves the issue at `diagnosed` (#500).** `idd-plan` set the phase to `needs-fix`, which `idd-list`
   and `idd-update` read as a failed verify, so the list sent the user to diagnose a verify failure that never happened.
   The abort comment now has the heading `## Plan Aborted`, it is posted before the status is synchronised, and the
