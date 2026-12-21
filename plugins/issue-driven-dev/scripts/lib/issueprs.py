@@ -202,7 +202,8 @@ def files(repo, number):
 
 
 def commits(repo, number):
-    """[(sha, author date, subject)] of the pull request's own commits (GitHub lists at most 250)."""
+    """[(sha, author date, subject)] of the pull request's own commits, merge commits left out (GitHub lists at
+    most 250)."""
     out = []
     for page in range(1, 4):
         data = _api(repo, f"pulls/{int(number)}/commits?per_page={PAGE}&page={page}", "the pull request's commits")
@@ -214,6 +215,8 @@ def commits(repo, number):
             sha, when = it.get("sha") if isinstance(it, dict) else None, author.get("date")
             if not isinstance(sha, str) or not isinstance(when, str):
                 raise Unread("a commit of the pull request has no id or date")
+            if isinstance(it.get("parents"), list) and len(it["parents"]) > 1:
+                continue      # "Merge branch main into …" brings no work of the issue
             out.append((sha, when, shown((commit.get("message") or "").split("\n", 1)[0])))
         if len(data) < PAGE:
             break

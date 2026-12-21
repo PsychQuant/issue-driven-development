@@ -14,7 +14,8 @@ What counts as "after" — a closed list, nothing else is inferred:
      on the issue or on a pull request that a `## Verify (via PR #P)` comment of the issue points at) that
      scripts/verify-gate.py does not read as clean and whose verdict is FAIL, or is PASS with findings left to fix,
      or cannot be read at all. A report that the gate reads as PASS is not listed.
-  2. a commit of a merged pull request that declares the issue (lib/issueprs.py), authored after it.
+  2. a commit of a merged pull request that declares the issue (lib/issueprs.py), authored after it; a merge
+     commit on the branch is not one.
   3. a commit of the local history (HEAD of --cwd, no merge commits) that cites the issue (`#N` with the guards of
      references/pr-issue-matching.md, or the issue repository's own `OWNER/REPO#N`), authored after it — except the
      commit a pull request of the issue was merged as. A squash merge is made after the Implementation Complete

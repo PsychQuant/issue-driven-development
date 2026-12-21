@@ -80,7 +80,8 @@ IC_AT=2026-03-02T10:00:00Z
 # spec-example: idd-close-final-state / a squash merge after the Implementation Complete is not a fix round
 gh_reset
 gh_put "repos/o/r/issues/5" '{"created_at":"2026-02-01T00:00:00Z"}'
-SQUASH=$(commit_at "$C" 2026-03-03T10:00:00+00:00 "feat: the change (#5) (#12)")
+# an author time with an offset: git prints it the same in every version (a UTC time is `Z` in some, `+00:00` in others)
+SQUASH=$(commit_at "$C" 2026-03-03T18:00:00+08:00 "feat: the change (#5) (#12)")
 comments 5 "$(comment 1 2026-03-01T09:00:00Z OWNER text)" "$(comment 2 "$IC_AT" OWNER ic)" "$(comment 3 2026-03-02T12:00:00Z OWNER report:clean-empty)"
 gh_put "repos/o/r/$MERGED" "[$(pr 12 2026-03-01T00:00:00Z 'Refs #5' "$SQUASH")]"
 gh_put "repos/o/r/pulls/12/commits?per_page=100&page=1" '[{"sha":"1111111111111111111111111111111111111111","commit":{"author":{"date":"2026-03-01T10:00:00Z"},"message":"feat: the change (#5)"}}]'
@@ -93,7 +94,7 @@ assert_eq "...nothing after it: the merge commit and the report that passed are 
 gh_put "repos/o/r/$MERGED" 'not json'
 stale --repo o/r --issue 5 --cwd "$C"
 assert_grep "the pull requests cannot be read: the hint is raised" "note: the checklist of #5 may be out of date — after its newest Implementation Complete ($IC_AT) there are:" "$OUT"
-assert_grep "...the commit is named, with what it may be" "commit ${SQUASH:0:7} (2026-03-03T10:00:00Z): feat: the change (#5) (#12) (may be the commit a pull request was merged as: the pull requests could not be read)" "$OUT"
+assert_grep "...the commit is named, with what it may be" "commit ${SQUASH:0:7} (2026-03-03T18:00:00+08:00): feat: the change (#5) (#12) (may be the commit a pull request was merged as: the pull requests could not be read)" "$OUT"
 assert_grep "...and what was not read is on its own line" "  - (the issue's pull requests could not be read)" "$OUT"
 
 # spec-example: idd-close-final-state / a fix round after the Implementation Complete
@@ -101,10 +102,11 @@ assert_grep "...and what was not read is on its own line" "  - (the issue's pull
 gh_put "repos/o/r/$MERGED" "[$(pr 12 2026-03-01T00:00:00Z 'Refs #5' "$SQUASH")]"
 gh_put "repos/o/r/pulls/12/commits?per_page=100&page=1" '[
  {"sha":"1111111111111111111111111111111111111111","commit":{"author":{"date":"2026-03-01T10:00:00Z"},"message":"feat: the change (#5)"}},
- {"sha":"2222222222222222222222222222222222222222","commit":{"author":{"date":"2026-03-02T15:00:00Z"},"message":"fix: what the verify found (#5)\n\nbody"}}]'
+ {"sha":"2222222222222222222222222222222222222222","commit":{"author":{"date":"2026-03-02T15:00:00Z"},"message":"fix: what the verify found (#5)\n\nbody"}},
+ {"sha":"3333333333333333333333333333333333333333","parents":[{"sha":"a"},{"sha":"b"}],"commit":{"author":{"date":"2026-03-02T15:30:00Z"},"message":"Merge branch main into idd/5-x"}}]'
 comments 5 "$(comment 2 "$IC_AT" OWNER ic)" "$(comment 3 2026-03-02T12:00:00Z OWNER report:blocking)" "$(comment 4 2026-03-02T16:00:00Z OWNER report:clean-empty)"
 stale --repo o/r --issue 5 --cwd "$C"
-assert_eq "a fix round: the report that did not pass and the fix commit, in that order, and nothing else" \
+assert_eq "a fix round: the report that did not pass and the fix commit, in that order, and nothing else (a merge commit on the branch is not listed)" \
 "note: the checklist of #5 may be out of date — after its newest Implementation Complete ($IC_AT) there are:
   - verify report that did not pass (FAIL): https://github.com/o/r/issues/5#issuecomment-3 (2026-03-02T12:00:00Z)
   - commit 2222222 of PR #12 (2026-03-02T15:00:00Z): fix: what the verify found (#5)
