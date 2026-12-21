@@ -829,9 +829,11 @@ TaskCreate(name="triage_followup_issues", description="Step 5b (#753): 對每一
 4. --since <ref>     → 本地 mode（<ref>..HEAD）
 5. 都沒帶            → profile 輸入源預設是 file（prose / academic / 自訂 input:"file"）
                        → abort 要求 --file / --dir（不 fallback git）；否則 auto-detect:
-   a. N=$(git log --grep "#$NUMBER" origin/$DEFAULT_BRANCH..HEAD --oneline | wc -l)
-      N>0  → 本地 mode HEAD~N..HEAD
-      N=0  → b
+   a. RANGE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" --range --base "origin/$DEFAULT_BRANCH" "$NUMBER"); RC=$?   # 有邊界的比對（#348）
+      RC=0、RANGE 有值 → 本地 mode $RANGE（恰好是引用 #N 的那幾個 commit）
+      RC=0、RANGE 空   → b
+      RC=3            → 引用 #N 的 commit 不是最後連續的那幾個：停下，請使用者用 --commits／--since／--branch 指定（用筆數會審到別的 commit）
+      其他            → 停下（不是 issue 號，或 git 讀不到）
    b. CUR=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/repo-current.py" --repo "$GITHUB_REPO") && [ -n "$CUR" ] && GITHUB_REPO="$CUR"   # 改名後用舊名稱搜尋會安靜地回零筆（#803）
       PRS=$(gh pr list --repo "$GITHUB_REPO" --search "#$NUMBER in:body" --state open --json number,body,createdAt,headRefName,author)
 
@@ -858,6 +860,13 @@ TaskCreate(name="triage_followup_issues", description="Step 5b (#753): 對每一
 # 「至少有值」是這裡的重點，不是「值最完整」：一個 degrade 成單張 issue 的
 # cluster 掃描是縮減，一個空 list 的迴圈是靜默地什麼都沒做。
 REFD_ISSUES="$NUMBER"
+```
+
+**Tracker（#357）**：使用者指名的 issue 是 tracker（`--bundle-mode` 的 Epic、north-star roadmap）時不驗證，在這裡停下，把下面這一段印的那一行告訴使用者。判定只在 `scripts/tracker-check.py`。只給 `--pr` 而沒有指名 issue 時不跑這一段。
+
+```bash
+# exit 0 = not a tracker. 3 = a tracker. 1 = could not be read. Both stop. $(…): zsh does not split an unquoted variable.
+[ -z "${NUMBER:-}" ] || python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker-check.py" check --repo "$GITHUB_REPO" $(printf '%s' "$NUMBER") || { echo "Verify stopped: tracker-check exited $? — no reviewer was started"; exit 1; }
 ```
 
 PR mode 額外做：
@@ -899,7 +908,7 @@ fi
 
 # user 給的 issue 必須在 discovered set 裡
 for ISSUE in $(printf '%s' "$USER_ISSUES"); do
-  printf '%s\n' "$DISCOVERED" | grep -q "#$ISSUE" || {
+  printf '%s\n' "$DISCOVERED" | grep -qx "#$ISSUE" || {   # 整行比對（#348）：#10 不算 #107
     echo "ABORT: PR #$PR does not ref #$ISSUE — correspondence broken."
     exit 1
   }
@@ -1767,7 +1776,10 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/followup-ledger.py" pending --repo '<owne
 
 If `idd-route` is installed, record this verify outcome to the routing-stats jsonl. Powers data-driven recommendation in future `idd-diagnose` calls. **Skip silently if binary missing.**
 
+同一個 Bash call 裡先設兩個值（`$VERIFY_DIR`、`$NUMBER`、`$GITHUB_REPO` 也要在這個 call 裡有值），其餘的值由 `scripts/routing-record.py` 讀（每個值的來源與筆數的算法寫在它的檔頭，#434）：`ROUTE_AGENT` 是實作這一輪所審改動的 agent（Claude 寫 model id，例如 `claude-opus-5-5`；Codex 寫 `codex-<effort>`；不知道是誰就不設）；`ROUTE_SIGNALS` 是依 [`signal-vocabulary.md`](../../../idd-route/references/signal-vocabulary.md) 選的詞，逗號分隔，沒有就留空。任何一個值讀不到就不寫這一筆，印一行 `routing outcome not recorded: <原因>`，verify 照常往下。
+
 ```bash
+# >>> routing-record
 REPO_PATH=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 if ! command -v idd-route &>/dev/null; then
   :
@@ -1776,41 +1788,10 @@ elif python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" in-clone --cwd "$REPO_
   # discarded later, so a line written here either dirties the reviewed tree or is lost.
   echo "routing outcome not recorded: this run is in a standalone clone (idd-clone.py, #488)"
 else
-  STATS="$REPO_PATH/.claude/.idd/routing-stats.jsonl"
-
-  # Detect which agent implemented this round.
-  # Heuristic: PR head commit author / branch prefix.
-  #   codex/* branch or codex-* commit author → codex-xhigh
-  #   other → claude-opus-4.7 (default; user can override --agent)
-  AGENT=$(detect_agent_from_commits)
-
-  # Scope from PR diff or commit range
-  SCOPE_FILES=$(printf '%s\n' "$VERIFIED_DIFF" | grep -c '^diff --git')
-  SCOPE_LOC=$(printf '%s\n' "$VERIFIED_DIFF" | grep -cE '^[+-][^+-]')
-
-  # Round trips: count implement→verify cycles seen for this issue
-  ROUND_TRIPS=$(count_round_trips "$NUMBER")
-
-  # Findings from merged report
-  BLOCKING=<count>; MEDIUM=<count>; LOW=<count>; FOLLOWUPS=<count>
-
-  COMPLEXITY=$(parse_complexity_from_diagnosis)  # Simple/Plan/Spectra
-  SIGNALS=$(detect_signals)  # comma-separated controlled vocabulary
-
-  idd-route record \
-    --stats-file "$STATS" \
-    --issue "$NUMBER" --issue-repo "$GITHUB_REPO" \
-    --agent "$AGENT" \
-    --complexity "$COMPLEXITY" \
-    --scope-files "$SCOPE_FILES" --scope-loc "$SCOPE_LOC" \
-    --signals "$SIGNALS" \
-    --round-trips "$ROUND_TRIPS" \
-    --verify-blocking "$BLOCKING" --verify-medium "$MEDIUM" --verify-low "$LOW" \
-    --followups "$FOLLOWUPS" \
-    --outcome in_review \
-    --recorded-by "idd-verify-2.38.0" \
-    2>/dev/null || echo "idd-route record failed (non-fatal)" >&2
+  python3 "${CLAUDE_PLUGIN_ROOT}/scripts/routing-record.py" --dir="$VERIFY_DIR" --issue="$NUMBER" --repo="$GITHUB_REPO" \
+    --stats-file="$REPO_PATH/.claude/.idd/routing-stats.jsonl" --agent="${ROUTE_AGENT:-}" --signals="${ROUTE_SIGNALS:-}" || true
 fi
+# <<< routing-record
 ```
 
 在獨立 clone 裡（上面印了 `routing outcome not recorded: this run is in a standalone clone` 那一行）時，verify 報告也寫同一句、一行。
@@ -1887,7 +1868,7 @@ helper 行為見 `scripts/check-ralph-loop.sh`:exit 0 if installed, exit 1 with 
 
 Verify comment 完成後，自動執行 `idd-update` 更新 issue body 的 Current Status。
 
-**Dashboard update（#133）**：phase → `verified` / `needs-fix` 的同一時點，依 [`references/dashboard-comment.md`](../../references/dashboard-comment.md) 更新 dashboard comment（`<!-- idd:dashboard -->` marker 定位；無則首發經 gh-egress）。內容：現況 = verify verdict 一句話；你該做什麼 = merge（verified）/ 等修（needs-fix）。只綁 phase 轉換（anti-fatigue 鐵律見契約檔）。
+**Dashboard update（#133）**：phase → `verified` / `needs-fix` 的同一時點，依 [`references/dashboard-comment.md`](../../references/dashboard-comment.md) 更新 dashboard comment（`<!-- idd:dashboard -->` marker 定位；無則首發經 gh-egress；對 repo 沒有寫入權時不貼，見契約檔〈更新機制〉第 0 步，#364）。內容：現況 = verify verdict 一句話；你該做什麼 = merge（verified）/ 等修（needs-fix）。只綁 phase 轉換（anti-fatigue 鐵律見契約檔）。
 
 ## Next Step
 

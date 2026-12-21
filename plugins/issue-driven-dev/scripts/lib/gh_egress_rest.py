@@ -23,6 +23,11 @@ Before the first write, one GET settles the repository's present name (create: t
 comment), because GitHub answers a write for a renamed repository with a redirect that loses it. When that read fails
 or gives no address, nothing is written. `edit` refuses a pull request, as `gh issue edit` does; `comment` takes one.
 
+An `edit` that sends a body reads the body it replaces first (#345): every heading above its first `## Current Status`
+line (lib/heading_keep.py says what a heading is) must still be in the new body, otherwise nothing is written and the
+exit is 18. A body that cannot be read is not replaced (gh's exit code, as for the read above). `--allow-heading-loss`
+(edit only, a flag of this transport, never passed to gh) skips that read, for an edit that rewrites the body on purpose.
+
 A login GitHub does not assign is named in a warning on stderr; the exit code stays 0, because the issue was written.
 
 Stdout on success: one URL line (issue URL for create / edit, comment URL for comment / edit-comment); on failure
@@ -30,8 +35,8 @@ stdout stays empty (gh's JSON error body goes to stderr with gh's message and an
 URL is a failure.
 Exit: 14 for anything this translator refuses (unsupported flag, missing title or issue, extra
 positional, unknown milestone or label, a list that is not CSV, no repository, both --body and --body-file); 12 when a
-body / title / body file is not UTF-8; otherwise the exit code of the gh call that failed, or 1 when that is not
-between 1 and 9 (the #227 band split). The body always reaches gh through stdin (an unlinked temp file), never argv.
+body / title / body file is not UTF-8; 18 when an edit would drop a heading of the body (#345); otherwise the exit code
+of the gh call that failed, or 1 when that is not between 1 and 9 (the #227 band split). The body always reaches gh through stdin (an unlinked temp file), never argv.
 
 Matches `gh issue` where REST differs: labels must already exist (REST would silently create them); label and assignee
 lists are CSV; milestones match open milestones by title, ignoring case; `edit --milestone ""` removes the
@@ -46,6 +51,7 @@ import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gh_rest  # noqa: E402  (shared REST helpers; same directory)
+import heading_keep  # noqa: E402  (#345: the headings an edit would drop)
 
 VALUE_FLAGS = {
     "create": {"--repo": "repo", "-R": "repo", "--title": "title", "-t": "title", "--body": "body", "-b": "body",
@@ -59,7 +65,7 @@ VALUE_FLAGS = {
              "--remove-assignee": "remove_assignee", "--milestone": "milestone", "-m": "milestone"},
     "edit-comment": {"--repo": "repo", "-R": "repo", "--body-file": "body_file", "-F": "body_file"},
 }
-BOOL_FLAGS = {"edit": {"--remove-milestone": "remove_milestone"}}
+BOOL_FLAGS = {"edit": {"--remove-milestone": "remove_milestone", "--allow-heading-loss": "allow_heading_loss"}}
 LIST_KEYS = {"label", "assignee", "add_label", "remove_label", "add_assignee", "remove_assignee"}
 
 
@@ -360,6 +366,8 @@ def edit(opts, pos):
     url, is_pull = to.settle(f"/issues/{to.n}")
     if is_pull:
         raise Refuse(f"{to.subj} is a pull request; `edit` changes issues, as `gh issue edit` does")
+    if body is not None and not opts.get("allow_heading_loss"):
+        keep_headings(to, body)   # before any write: the label and assignee calls below write too
     if opts.get("milestone"):
         patch["milestone"] = lookup_milestone(opts["milestone"], to.host, to.repo)
     if opts.get("remove_milestone") or opts.get("milestone") == "":   # gh: `--milestone ""` removes it
@@ -387,6 +395,24 @@ def edit(opts, pos):
         return to.run(base, ["-X", "PATCH"] + WRITE, patch)
     print(url)
     return 0
+
+
+def keep_headings(to, body):
+    """#345: read the body this edit replaces; refuse (18) when a heading above its Current Status would be gone.
+
+    A body that cannot be read is not replaced: an edit overwrites, and what it would lose cannot be told."""
+    r = to.call(f"/issues/{to.n}", ["--jq", '.body // ""'])
+    if r.returncode != 0:
+        said = ((r.stderr or "").strip() or (r.stdout or "").strip()).split("\n")[0]
+        raise gh_rest.GhError(f"could not read the body of {to.subj} that this edit would replace, so nothing was written: "
+                              f"{said or f'gh exited {r.returncode}'}", gh_rest.hint_for(r.stderr or "", to.subj), r.returncode)
+    missing = heading_keep.lost(r.stdout or "", body)
+    if missing:
+        shown = ", ".join(f"'{h}'" for h in missing[:8]) + (f" and {len(missing) - 8} more" if len(missing) > 8 else "")
+        raise Refuse(f"this edit would drop {len(missing)} heading(s) of {to.subj} above its Current Status: {shown}. "
+                     f"Nothing was written. An edit overwrites the whole body: read it in the same call that sends it "
+                     f"and keep everything above `## Current Status`. If the whole body is meant to be rewritten, "
+                     f"send it again with --allow-heading-loss", code=18)
 
 
 def main(argv):

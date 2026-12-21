@@ -8,7 +8,9 @@ Define how the IDD skills find out whether a pull request or a branch already ad
 
 ### Requirement: One helper SHALL answer whether work already exists for an issue
 
-A script `scripts/check-existing-work.sh <owner/repo> <issue-number>...` SHALL return, for every issue number given, a verdict and the list of evidence it found, as JSON on stdout. It SHALL fetch the open PRs, the merged PRs and the remote branches once for the whole call and match every issue on the client side. It SHALL be the only implementation of this matching: no calling skill SHALL carry its own matcher for "which PR addresses issue N". The exit status SHALL be 0 whenever a result was produced, including a result whose verdict is `unknown`, 1 when no result could be produced at all, and 2 for a usage error.
+A script `scripts/check-existing-work.sh <owner/repo> <issue-number>...` SHALL return, for every issue number given, a verdict and the list of evidence it found, as JSON on stdout. It SHALL fetch the open PRs, the merged PRs and the remote branches once for the whole call and match every issue on the client side. It SHALL be the only implementation of the question "does work already exist for issue N" (the evidence kinds and the verdict): no calling skill SHALL carry its own matcher for "which PR addresses issue N". The exit status SHALL be 0 whenever a result was produced, including a result whose verdict is `unknown`, 1 when no result could be produced at all, and 2 for a usage error.
+
+The rule for whether a text references `#N` has two layers, mentioned and declared, and SHALL have one definition: the module `scripts/lib/issuerefs.py`. The helper SHALL import it and SHALL NOT define the pattern itself. Besides the helper, exactly three programs import the module directly, and this list SHALL NOT be extended by analogy: `scripts/pr-ref-index.py`, which sorts the open PRs of a whole `idd-list` listing into declared and mentioned (requirement "The idd-list index SHALL use the same matching rule"); `scripts/issue-ref.py`, which prints the same rule as a pattern for `git log -E --grep`; and `scripts/marketplace-members.py`, which looks up the commits of an issue to narrow the plugins to sync (both: requirement "A commit lookup for an issue SHALL use the bounded pattern"). None of them asks a question about existing work; for that, `idd-list` calls the helper like every other skill. When the module cannot be loaded the helper SHALL exit 1 with nothing on stdout and name the module on stderr, so that its callers read the result as `unknown`.
 
 #### Scenario: Several issues in one call
 
@@ -18,8 +20,40 @@ A script `scripts/check-existing-work.sh <owner/repo> <issue-number>...` SHALL r
 
 #### Scenario: A caller needs the matching rule
 
-- **WHEN** a skill other than the helper needs to know which PR addresses an issue
+- **WHEN** a skill other than the helper needs to know whether work already exists for an issue
 - **THEN** it SHALL call the helper and SHALL NOT embed its own pattern
+
+#### Scenario: The idd-list index sorts the PRs of a listing
+
+- **WHEN** `scripts/pr-ref-index.py` decides which open PR declares which listed issue
+- **THEN** it SHALL import `scripts/lib/issuerefs.py` and SHALL NOT embed its own pattern
+
+#### Scenario: The module is missing
+
+- **WHEN** the helper runs and `scripts/lib/issuerefs.py` cannot be loaded
+- **THEN** it SHALL exit 1, print nothing on stdout and name `issuerefs.py` on stderr
+
+
+<!-- @trace
+source: idd-348-fix1
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/references/distribution-detection.md
+  - plugins/issue-driven-dev/scripts/marketplace-members.py
+  - plugins/issue-driven-dev/scripts/run-log-local.sh
+  - plugins/issue-driven-dev/references/pr-issue-matching.md
+  - plugins/issue-driven-dev/scripts/lib/heading_keep.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/gh-egress/test.sh
+  - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-update-read/test.sh
+  - plugins/issue-driven-dev/scripts/tests/commit-issue-ref/test.sh
+  - plugins/issue-driven-dev/scripts/tests/multi-finding-third-party/test.sh
+-->
 
 ---
 ### Requirement: Evidence kinds SHALL be a closed list and SHALL NOT include content similarity
@@ -239,6 +273,248 @@ In rest mode (capability `idd-all-rest`, an `/idd-all` without an issue) `idd-al
 - **GIVEN** the text of `skills/idd-all/SKILL.md`
 - **WHEN** the rest section and Step 0.5.1 are read
 - **THEN** the rest section states that `verdict=resume` and `verdict=blocked` are recorded with the reason `existing work: ` without a question, and Step 0.5.1 points a rest run to the rest section
+
+---
+### Requirement: The idd-list index SHALL use the same matching rule
+
+`scripts/pr-ref-index.py`, which builds the issue→PR index of `idd-list` Step 3.5 from the open PRs fetched once, SHALL import `scripts/lib/issuerefs.py` and SHALL NOT define a `#N` pattern of its own; neither SHALL `skills/idd-list/SKILL.md`. What the index does with a reference is a closed list, and only these three:
+
+- **Declared** (a line outside a fenced block starts with `Refs`, `Closes`, `Fixes` or `Resolves` and holds `#N`): the PR covers the issue. Only a declared issue of the listed state SHALL get an entry in `issue_to_prs`, and only declared issues SHALL count as members of a cluster.
+- **Mentioned only**: the PR SHALL NOT appear under the issue and SHALL NOT make or widen a cluster. Such pairs SHALL be reported in `mentions`, and `idd-list` SHALL print one footer line `N mention-only refs not shown` when N, the number of such pairs whose issue is in the current view, is greater than 0.
+- **The PR was created before the issue**: neither of the two; the issue SHALL be named in `dropped.pr_older_than_issue`.
+
+`idd-list` Step 2 SHALL fetch each issue's creation time for that comparison. When one of the two creation times is missing the comparison SHALL NOT be applied to that pair, the pair SHALL be counted in `time_check_skipped`, and stderr SHALL say so.
+
+#### Scenario: A PR that only mentions an issue
+
+- **GIVEN** an open PR whose body has the line `Refs #42` and, in another paragraph, `Follow-ups recorded, not changed: #43, #44`
+- **WHEN** the index is built for a listing that holds 42, 43 and 44
+- **THEN** only 42 SHALL have that PR in `issue_to_prs`
+- **AND** the PR SHALL NOT be a cluster
+
+#### Scenario: A cross-repository reference
+
+- **GIVEN** an open PR whose body is `Fixes codex-pro#7 upstream`
+- **WHEN** the index is built for a listing that holds 7
+- **THEN** 7 SHALL have no entry in `issue_to_prs` and none in `mentions`
+
+##### Example: the index and the helper split the same PR bodies the same way
+
+Every issue is OPEN and was created at 2026-10-01; every PR is open and was created later unless the row says otherwise.
+
+| PR body | in `issue_to_prs` (helper: E1) | in `mentions` (helper: E2) |
+| --- | --- | --- |
+| `Fixes codex-pro#7 upstream` | none | none |
+| `see PsychQuant/foo#12` | none | none |
+| `Refs #42`, then a paragraph `Follow-ups recorded, not changed: #43, #44` | 42 | 43, 44 |
+| `Refs #45`, then a `~~~` block holding `Refs #46` | 45 | 46 |
+| `refs #51`, `CLOSES #52`, `Fixes: #53`, `  Resolves #54`, one per line | 51, 52, 53, 54 (one cluster) | none |
+| `- Closes #61` | none | 61 |
+| `Refs #60`, PR created 2026-09-01 | none (`dropped.pr_older_than_issue` holds 60) | none |
+
+- **GIVEN** the PR bodies of the table
+- **WHEN** `pr-ref-index.py` and `check-existing-work.sh --skip-branches` both read them
+- **THEN** for every issue the PRs in `issue_to_prs` equal the helper's E1 evidence and the PRs in `mentions` equal its E2 evidence
+
+<!-- @trace
+source: idd-368-one-matching-rule
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/scripts/lib/issuerefs.py
+  - plugins/issue-driven-dev/scripts/check-existing-work.sh
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/references/pr-issue-matching.md
+  - plugins/issue-driven-dev/skills/idd-list/SKILL.md
+  - plugins/issue-driven-dev/scripts/pr-ref-index.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/pr-ref-index/test.sh
+  - plugins/issue-driven-dev/scripts/tests/issue-refs/test.sh
+-->
+
+---
+### Requirement: The helper can take the state and creation time of issues from a listing
+
+`check-existing-work.sh` SHALL accept `--issues-file F` before the repository argument, where F is a JSON array of issue objects a caller has already listed. For an issue number whose entry in F carries both a state (`OPEN` or `CLOSED`, any letter case) and a creation time (`createdAt`), the helper SHALL use those two values and SHALL NOT read the issue again; any other number SHALL be read as without the flag. With the flag the issue numbers MAY be left out: the helper SHALL then answer for every entry of F whose state is `OPEN`, and when F holds none it SHALL print an answer without issues, exit 0 and fetch no PR list. A file that cannot be read, is not JSON, or is not an array of objects SHALL be a usage error (exit 2). The matching, the evidence kinds and the verdicts SHALL be the same with and without the flag.
+
+#### Scenario: A listing of twenty open issues
+
+- **WHEN** a caller that has already fetched twenty open issues with their creation times calls the helper once with `--issues-file` and no issue number
+- **THEN** the helper SHALL fetch the open PR list and the merged PR list once each
+- **AND** it SHALL NOT read any of the twenty issues again
+
+##### Example: issue metadata from a listing gives the same answer without a read per issue
+
+The file lists #12 and #14 as OPEN with a creation time, #16 as CLOSED, and #17 as OPEN without a creation time. A merged PR has the line `Closes #12`.
+
+| Call | Issues in the answer | Issues read one by one |
+| --- | --- | --- |
+| `--issues-file F`, no number | 12, 14, 17 | 17 |
+| `--issues-file F 12 18` | 12, 18 | 18 |
+| no flag, `12 14 17` | 12, 14, 17 | 12, 14, 17 |
+| `--issues-file` of a file that only lists a CLOSED issue, no number | none, exit 0, no PR list fetched | none |
+
+- **GIVEN** the file and the PR of the text above
+- **WHEN** the helper is called as in the first and as in the third row
+- **THEN** both answers hold the same verdict and evidence for 12, 14 and 17, and #12 has the merged PR as E3
+
+
+<!-- @trace
+source: idd-581-list-sees-merged-work
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/references/pr-issue-matching.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/pr-ref-index.py
+  - plugins/issue-driven-dev/skills/idd-list/SKILL.md
+  - plugins/issue-driven-dev/scripts/check-existing-work.sh
+tests:
+  - plugins/issue-driven-dev/scripts/tests/check-existing-work/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-list-merged-work/test.sh
+-->
+
+---
+### Requirement: idd-list SHALL show an open issue that a merged PR already declares
+
+`idd-list` SHALL ask the helper, in one call for the whole listing with `--skip-branches` and `--issues-file`, about the open issues it lists, and SHALL NOT match merged PRs with a pattern of its own. `scripts/pr-ref-index.py` SHALL copy the answer into its output: `merged` names, for each open issue, the merged PRs that are E3 evidence not excused by a later reopen, and `merged_lookup` carries a status and the issues the helper could not answer for. The status SHALL be one of `ok`, `not-run` (no answer was handed over), `unreadable` (the answer is missing, empty or not the helper's JSON) and `not-applicable` (a listing of closed issues); an open issue the answer leaves out SHALL count as unknown, never as clear. Whether the merged PRs were read is its own question: when the helper's errors name the merged PR list (it failed, or reached its limit where that matters), every open issue without a merged declaring PR SHALL count as unknown, also one whose verdict an open PR settled at `blocked`. A listing of closed issues SHALL NOT call the helper.
+
+What the listing shows is a closed list of three rows:
+
+- An issue in `merged` whose group is actionable or undiagnosed, whose phase is not `tracking` and which no open PR declares SHALL be listed under the actionable group with the next step `/idd-close #N` and the note `already merged in PR #P`; it SHALL NOT be offered a diagnose or implement command.
+- Any other issue in `merged` SHALL keep its row as it is, with the note `already merged in PR #P` added and no further command.
+- When the lookup is incomplete (`merged_lookup.unknown` is not empty, or the status is `not-run` or `unreadable`) the suggestions SHALL stay as they are and the footer SHALL print the reason.
+
+#### Scenario: The work of an open issue was merged
+
+- **GIVEN** an open issue 12 without a Diagnosis, and a merged PR 30 with the line `Closes #12`
+- **WHEN** `/idd-list` lists issue 12
+- **THEN** its next step SHALL be `/idd-close #12` with the note `already merged in PR #30`
+- **AND** it SHALL NOT be `/idd-diagnose #12`
+
+#### Scenario: The merged PR list failed and an open PR declares the issue
+
+- **GIVEN** an open PR declares issue 15, so the helper answers `blocked` for it, and the merged PR list failed
+- **WHEN** `/idd-list` lists issue 15
+- **THEN** the footer SHALL name issue 15 among the issues whose merged-PR lookup is incomplete
+
+#### Scenario: The merged PR list could not be read
+
+- **GIVEN** the helper answers `unknown` for issue 12 because the merged PR list failed
+- **WHEN** `/idd-list` lists issue 12
+- **THEN** the suggestion for 12 SHALL be the one it gets without the lookup
+- **AND** the footer SHALL name issue 12 and the reason
+
+##### Example: the listing names the merged PR the helper names
+
+Issues 12 to 15 are OPEN. Merged PRs: 30 `Closes #12`; 31 `Refs #13`, and #13 was reopened after it merged; 33 `Fixes #15`; 34 mentions #14 in a sentence. Open PR 32 has `Refs #15`.
+
+| Issue | `merged` | The helper asked directly (`/idd-all`) |
+| --- | --- | --- |
+| 12 | PR 30 | E3 PR 30, verdict `blocked` |
+| 13 | none | E3 PR 31, excused |
+| 14 | none | no E3 |
+| 15 | PR 33 (and its row keeps open PR 32) | E3 PR 33 |
+
+- **GIVEN** the issues and PRs of the text above
+- **WHEN** the Step 3.5 block of the skill runs, and the helper is called with the four numbers as arguments
+- **THEN** for every issue the PRs in `merged` equal the helper's E3 evidence that is not excused
+
+
+<!-- @trace
+source: idd-581-fix1
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/scripts/target-place.py
+  - plugins/issue-driven-dev/references/north-star-tracker.md
+  - plugins/issue-driven-dev/scripts/lib/issuerefs.py
+  - plugins/issue-driven-dev/scripts/issue-last.py
+  - plugins/issue-driven-dev/scripts/lib/heading_keep.py
+  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/references/issue-last.md
+  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
+  - plugins/issue-driven-dev/references/milestone-first-tracking.md
+  - plugins/issue-driven-dev/scripts/routing-record.py
+  - plugins/issue-driven-dev/scripts/run-log-local.sh
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/references/usecase-routing.md
+  - plugins/issue-driven-dev/scripts/issue-ref.py
+  - plugins/issue-driven-dev/scripts/pr-ref-index.py
+  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/issue-last/test.sh
+  - plugins/issue-driven-dev/scripts/tests/multi-finding-third-party/test.sh
+  - plugins/issue-driven-dev/scripts/tests/tracker-check/test.sh
+  - plugins/issue-driven-dev/scripts/tests/commit-issue-ref/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-routing-record/test.sh
+  - plugins/issue-driven-dev/scripts/tests/target-place/test.sh
+  - plugins/issue-driven-dev/scripts/tests/issue-refs/test.sh
+  - plugins/issue-driven-dev/scripts/tests/gh-egress/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-list-merged-work/test.sh
+-->
+
+---
+### Requirement: A commit lookup for an issue SHALL use the bounded pattern
+
+A step that looks for the commits that reference issue N SHALL run `git log -E --grep` with the pattern that `scripts/issue-ref.py N` prints, which is `scripts/lib/issuerefs.py`'s rule for `#N` as a POSIX extended expression: nothing of A-Z, a-z, 0-9, `_`, `/` or `-` right before `#`, and no digit right after N, on any line of the message. `scripts/issue-ref.py` SHALL refuse anything that is not an issue number (1 to 9 digits, no leading zero) with exit 2 and nothing on stdout, and a step SHALL NOT run the lookup when the pattern could not be built, since an empty `--grep` matches every commit. The steps are this closed list: `idd-update` Step 3, `idd-close` Step 1 and Step 1.6 (with `scripts/close-final-state.py`, which reads its pattern as an extended expression), `idd-issue` Step 4.8, `idd-verify` Step 0.5, the report of `idd-all-chain`, `idd-report`, `idd-reorganize`, and `scripts/marketplace-members.py`, which takes the same pattern from the module. No lookup is exempt. The check of `idd-verify` that a PR refs the issue SHALL compare whole lines of the PR's `#N` list. When `idd-verify` is given no input it SHALL NOT turn a count of matches into a range: `scripts/issue-ref.py --range --base <default branch> N` SHALL print `HEAD~K..HEAD` only when the commits of that range are exactly the K commits that reference `#N`, SHALL print nothing (exit 0) when no commit references it, and SHALL exit 3 with nothing on stdout when they are not the last commits of HEAD; `idd-verify` SHALL then stop and ask for `--commits`, `--since` or `--branch`.
+
+#### Scenario: Another issue's commit came last
+
+- **WHEN** a branch has a commit that references `#10` and, after it, one that references only `#107`, and `idd-verify #10` runs without an input
+- **THEN** `issue-ref.py --range` exits 3, no range is reviewed, and the user is asked to name the input
+
+#### Scenario: A smaller issue number
+
+- **WHEN** a repository has commits that reference `#10`, `#107` and `owner/repo#10`, and a step looks up the commits of issue 10
+- **THEN** it finds the commit that references `#10` and neither of the others
+
+##### Example: which commits reference issue 10
+
+| Commit message | Found for issue 10 |
+| --- | --- |
+| `fix: the parser (#10)` | yes |
+| `Refs #10 in a subject` | yes |
+| `#10 at the start` | yes |
+| `ends with #10.` | yes |
+| a message whose third line is `Refs #10` | yes |
+| `bestASR #107 unrelated` | no |
+| `x#100 glued` | no |
+| `cross-repo PsychQuant/other#10 mention` | no |
+| `another repo#10 mention` | no |
+| `a different issue #1000` | no |
+
+
+<!-- @trace
+source: idd-348-fix2
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/scripts/pr-ref-index.py
+  - plugins/issue-driven-dev/scripts/routing-record.py
+  - plugins/issue-driven-dev/scripts/run-log-local.sh
+  - plugins/issue-driven-dev/scripts/lib/heading_keep.py
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/lib/issuerefs.py
+  - plugins/issue-driven-dev/scripts/target-place.py
+  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/references/milestone-first-tracking.md
+  - plugins/issue-driven-dev/references/issue-last.md
+  - plugins/issue-driven-dev/references/north-star-tracker.md
+  - plugins/issue-driven-dev/scripts/issue-ref.py
+  - plugins/issue-driven-dev/scripts/issue-last.py
+  - plugins/issue-driven-dev/references/usecase-routing.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/issue-last/test.sh
+  - plugins/issue-driven-dev/scripts/tests/tracker-check/test.sh
+  - plugins/issue-driven-dev/scripts/tests/multi-finding-third-party/test.sh
+  - plugins/issue-driven-dev/scripts/tests/target-place/test.sh
+  - plugins/issue-driven-dev/scripts/tests/issue-refs/test.sh
+  - plugins/issue-driven-dev/scripts/tests/commit-issue-ref/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-list-merged-work/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-routing-record/test.sh
+  - plugins/issue-driven-dev/scripts/tests/gh-egress/test.sh
+-->
 
 ---
 ### Requirement: idd-diagnose SHALL report existing work and SHALL NOT stop on it

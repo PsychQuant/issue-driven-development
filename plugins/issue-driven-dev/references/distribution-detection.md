@@ -69,11 +69,11 @@ A URL is never printed: it can hold a credential.
 1. `N` is a number.
 2. The `marketplace.json` that lists the candidates is `DIR`'s own (`DIR/.claude-plugin/marketplace.json`), and every candidate is a path entry.
 3. `DIR` is the top of a git working tree.
-4. `git log --grep="#N"` (the lookup of `idd-close` Step 1.6) runs and finds at least one commit.
+4. The commit lookup of `idd-close` Step 1.6 (bounded, #348: `git log -E --grep` with the pattern of `scripts/issue-ref.py`) runs and finds at least one commit.
 5. Those commits changed at least one file.
 6. When no candidate was touched: every entry of that `marketplace.json` is accounted for. None was left not judged, and every path entry is a directory in the repository. Otherwise the commits may be about the entry that is not accounted for, and the candidates stay as they were.
 
-Every changed path of every commit is read: a moved file counts at its old and its new path, and a merge commit counts with what it changed against its first parent. A plugin is touched when a changed file is inside its source directory (a directory whose name begins with the plugin's is not inside it; a plugin at the root, `"./"`, is touched by every file). When `.claude-plugin/marketplace.json` itself was changed, every candidate is kept. The lookup counts a commit that only mentions the number, and `#31` also finds `#310` (PsychQuant/issue-driven-development#348): more commits can only add touched plugins. A wrong `untouched` needs `HEAD` to lack the issue's own commits while another commit mentions the number; the `Commits read` note names the commits used.
+Every changed path of every commit is read: a moved file counts at its old and its new path, and a merge commit counts with what it changed against its first parent. A plugin is touched when a changed file is inside its source directory (a directory whose name begins with the plugin's is not inside it; a plugin at the root, `"./"`, is touched by every file). When `.claude-plugin/marketplace.json` itself was changed, every candidate is kept. The lookup counts a commit that only mentions the number; `#31` does not find `#310` (#348). A wrong `untouched` needs `HEAD` to lack some of the issue's own commits; the `Commits read` note names the commits used.
 
 **What the scan does not find.** Only the `marketplace.json` files on the way up from the repository root are read. A marketplace kept in another place (the usual place for one that lists a plugin by `github` or `git-subdir`) is not found, and the answer is then `none`. Reading Claude Code's list of registered marketplaces is not done.
 

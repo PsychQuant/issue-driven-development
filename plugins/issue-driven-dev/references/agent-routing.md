@@ -49,35 +49,7 @@ idd-close     ─→  ~/bin/idd-route update-outcome ... --outcome merged|abando
 
 Runs after Step 3.5 (Complexity Assessment) and before Step 4 (Confirm + Routing).
 
-```bash
-if command -v idd-route &>/dev/null; then
-  STATS="$REPO_PATH/.claude/.idd/routing-stats.jsonl"
-  GLOBAL="$HOME/.cache/idd-route/stats.jsonl"
-
-  # Extract signals from issue body + diagnosis (controlled vocabulary in
-  # idd-route plugin's references/signal-vocabulary.md)
-  SIGNALS=$(detect_signals "$ISSUE_BODY" "$DIAGNOSIS")
-
-  # Estimate scope LOC from diagnosis Strategy
-  SCOPE_LOC=$(estimate_scope_loc "$DIAGNOSIS_STRATEGY")
-
-  RECOMMENDATION=$(idd-route recommend \
-    --stats-file "$STATS" \
-    --global-stats-file "$GLOBAL" \
-    --complexity "$COMPLEXITY" \
-    --scope-loc-estimate "$SCOPE_LOC" \
-    --signals "$SIGNALS" \
-    --candidates codex-xhigh,claude-opus-4.7,claude-sonnet-4.6,claude-haiku-4.5)
-  EXIT=$?  # 0=warm, 3=fallback, other=error
-
-  # Inject "Recommended Agent" section into diagnosis comment markdown:
-  # ### Recommended Agent: <recommended>
-  # **Confidence**: <confidence>
-  # **Data source**: <data_source>  (per_repo / global / static_heuristic)
-  # **Reasoning**: <reasoning>
-  # **Compare**: <markdown table from candidates[]>
-fi
-```
+The block in `skills/idd-diagnose/SKILL.md` Step 3.7 is the one to copy; this file does not repeat it. Two of its values are filled in by the session that runs the diagnosis, not by a program: the signals (words of the controlled vocabulary, see below) and the estimate of the changed lines, read from the Strategy of the diagnosis. The call is `idd-route recommend` with the stats file of the working tree, the global stats file, the Complexity, that estimate, the signals and the candidate list. Exit 0 is a recommendation from recorded rounds, 3 is the static fallback, anything else is an error. On 0 or 3 the diagnosis comment gets a `### Recommended Agent` section.
 
 User can accept or ignore. The routing recommendation is informational, not binding.
 
@@ -87,43 +59,19 @@ Runs after Step 5c (Routing decision based on findings) and before Auto-Update.
 
 In a clone made by `scripts/idd-clone.py` (#488, [`worktree-isolation.md`](worktree-isolation.md) § Standalone clone) neither this step nor the close step calls `idd-route`: each prints one line that begins `routing outcome not recorded: this run is in a standalone clone`. The blocks in the two skills are the ones to copy.
 
-```bash
-if command -v idd-route &>/dev/null; then
-  STATS="$REPO_PATH/.claude/.idd/routing-stats.jsonl"
+The block in `skills/idd-verify/SKILL.md` Step 5d (between `# >>> routing-record` and `# <<< routing-record`) is the one to copy; `scripts/tests/verify-routing-record/test.sh` runs it as written under bash and zsh (#434). It is one call of [`scripts/routing-record.py`](../scripts/routing-record.py), which hands the record to `idd-route record --outcome in_review`. Every value has one source, and the list is closed:
 
-  # Determine which agent actually implemented this round.
-  # Heuristic: PR head commit author (codex/* branches → codex-xhigh;
-  # other authors → claude-opus-4.7 default; user can override via --agent).
-  AGENT=$(detect_agent_from_commits "$VERIFIED_COMMITS")
+| Value | Source |
+| --- | --- |
+| agent | Given by the session that runs the round (`ROUTE_AGENT`): who implemented the change this round reviewed. A Claude session gives the model id, Codex gives `codex-<effort>`. The helper puts it in lower case and writes a two-digit version with a dot (`claude-opus-5-5` becomes `claude-opus-5.5`), the form of the candidate lists. Commits do not say who implemented a change, so nothing is guessed from them. |
+| signals | Given by the session (`ROUTE_SIGNALS`), chosen from the controlled vocabulary; comma separated; may be empty. |
+| complexity | The `### Complexity` of the latest trusted Diagnosis comment, read by `idd_parse_complexity`. Only `Simple`, `Plan` and `Spectra` are recorded. |
+| scope | The round's `diff.patch`: its files, and the added and removed lines inside its hunks. |
+| round trips | The comments on the issue that open with a verify report heading for the issue or with a pointer heading (`## Verify (…`, for example `## Verify (via PR #50)`). Only comments by an author who can write to the repository, or by the account running the pipeline, are counted (the rule of the Diagnosis). Counted on the issue in every mode: a PR-mode round leaves one pointer on the issue. This round's report is posted before the step, so it is counted. |
+| blocking, medium, low, followups | The findings tables of the round's report as GitHub renders them, read with the reader `verify-gate.py` uses. blocking: rows whose Action is `Blocking`. followups: rows whose Action is `Follow-up`. Rows of `In-scope fix`, `Follow-up` and `Needs decision` are also counted by Severity: `LOW`, `P3` and `INFO` as low, every other level as medium (`idd-route` has no higher field for a finding that does not block). `Rejected` rows are in no count. Lines of the report that only hold one of those words are not findings. |
+| recorded-by | `idd-verify-` and the version in this plugin's `plugin.json`. |
 
-  # Extract scope from PR diff or commit range
-  SCOPE_FILES=$(printf '%s\n' "$VERIFIED_DIFF" | grep -c '^diff --git')
-  SCOPE_LOC=$(printf '%s\n' "$VERIFIED_DIFF" | grep -cE '^[+-][^+-]')
-
-  # Round trips: count implement→verify cycles for this issue
-  ROUND_TRIPS=$(count_round_trips "$ISSUE_NUMBER")
-
-  # Findings count from verify report
-  BLOCKING=$(grep -c "Blocking" "$VERIFY_REPORT")
-  MEDIUM=$(grep -c "MEDIUM" "$VERIFY_REPORT")
-  LOW=$(grep -c "LOW" "$VERIFY_REPORT")
-
-  idd-route record \
-    --stats-file "$STATS" \
-    --issue "$ISSUE_NUMBER" --issue-repo "$REPO" \
-    --agent "$AGENT" \
-    --complexity "$COMPLEXITY" \
-    --scope-files "$SCOPE_FILES" --scope-loc "$SCOPE_LOC" \
-    --signals "$SIGNALS" \
-    --round-trips "$ROUND_TRIPS" \
-    --verify-blocking "$BLOCKING" --verify-medium "$MEDIUM" --verify-low "$LOW" \
-    --followups "$FOLLOWUP_COUNT" \
-    --outcome in_review \
-    --recorded-by "idd-verify-$IDD_VERSION"
-fi
-```
-
-Failures (non-zero exit) are logged to stderr but don't break verify flow.
+When a value cannot be read, the helper writes nothing and prints one line that begins `routing outcome not recorded:` with the reason; the verify round goes on. A count that cannot be read is never recorded as 0. `idd-route`'s own messages are shown. In a cluster round the record is for the issue the step runs for, with the counts of the whole report.
 
 ### `idd-close` Step 5: Update outcome
 

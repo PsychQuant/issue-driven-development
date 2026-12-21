@@ -8,8 +8,9 @@ the file was gone. This helper lists those files.
 
     close-final-state.py --grep PATTERN [--cwd DIR]
 
-PATTERN goes to `git log --grep` unchanged: the caller passes the expression it
-uses for the issue's other commit queries, so the commit set is the same one.
+PATTERN goes to `git log -E --grep` unchanged, an extended regular expression: the
+caller passes the pattern of scripts/issue-ref.py that it uses for the issue's other
+commit queries (#348), so the commit set is the same one.
 
 stdout, one line per file whose OLDEST change in those commits is an add and
 whose NEWEST change is a delete, tab-separated:
@@ -92,7 +93,7 @@ def git(cwd, args):
 
 def changes_newest_first(cwd, grep):
     """[(sha, status, path, is a merge)] in the order git log prints them (newest first)."""
-    out = git(cwd, PLAIN_NAMES + ["log", "--grep=" + grep, "--topo-order", "--no-renames", "--no-show-signature",
+    out = git(cwd, PLAIN_NAMES + ["log", "-E", "--grep=" + grep, "--topo-order", "--no-renames", "--no-show-signature",
                                   "--diff-merges=first-parent", "--name-status", "--format=@%h %p"])
     rows = []
     sha, merge = None, False

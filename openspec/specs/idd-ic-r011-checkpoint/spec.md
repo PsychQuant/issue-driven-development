@@ -10,6 +10,8 @@ Defines the **IC_R011 follow-up filing checkpoint** — the cross-skill discipli
 
 When an IC_R011 follow-up filing checkpoint fires on a SHALL-tier site (`idd-diagnose` Step 3.6, `idd-plan` Step 2.5, `idd-implement` Step 5.7, `idd-issue` Step 4.7, or `idd-verify` Step 5b), the skill SHALL file each surfaced candidate via `gh issue create` by default, without first asking the user via `AskUserQuestion` whether to file. The skill SHALL produce an audit trail PATCH on the originating comment listing the filed issue numbers (`Filed: #NNN, #MMM, ...`) or the literal string `(none surfaced)` when the candidate list is empty.
 
+One case is an exception: at `idd-issue` Step 4.7, when the user has no write access to the repository of the issue, nothing is filed by default and the body of the issue is not edited (capability `third-party-target`, requirement "The sister sweep writes nothing into a repository the user cannot write to").
+
 #### Scenario: idd-diagnose surfaces 3 sister concerns
 
 - **WHEN** `/idd-diagnose` Step 3.6 surfaces 3 candidate sister concerns from the just-posted Diagnosis content
@@ -25,14 +27,6 @@ When an IC_R011 follow-up filing checkpoint fires on a SHALL-tier site (`idd-dia
 
 - **WHEN** an IC_R011 checkpoint fires on a SHALL-tier site and the candidate list is empty
 - **THEN** the skill MUST skip the `gh issue create` loop entirely and PATCH the audit-trail block with the literal string `(none surfaced)`
-
-
-<!-- @trace
-source: idd-ic-r011-default-file
-updated: 2026-05-25
-code:
-  - .agents/skills/spectra-archive/SKILL.md
--->
 
 ---
 ### Requirement: Skip path SHALL require explicit 3-category taxonomy disambiguation

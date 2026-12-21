@@ -60,7 +60,7 @@ Take 1 root issue, recursively solve any chain-eligible spawned issues (from sub
 **兩個邊界**：
 
 1. **`--bundle-mode ordered` 的順序要保留** —— ordered bundle 的 children 之間有相依性，入列順序必須照 body 的宣告順序，不可依 issue number 排序。
-2. **epic 本身不跑 implement / verify** —— 它是 bundle 的容器，與 `references/milestone-first-tracking.md` 對 Epic 的判斷一致（沒有單一 root cause、沒有 diff）。epic 在所有 children 都 verified 之後才進入可結案狀態。
+2. **epic 本身不跑 implement / verify** —— 它是 bundle 的容器，與 `references/milestone-first-tracking.md` 對 Epic 的判斷一致（沒有單一 root cause、沒有 diff）。epic 在所有 children 都 verified 之後才進入可結案狀態。chain 不對 epic 呼叫 `/idd-all`（`/idd-all` 會拒絕 tracker）：Phase 2 的 `tracker-root` 區塊問 `scripts/tracker-check.py`，是 tracker 就把它還開著的 children 照正文的順序排進 queue（#357）。
 
 
 ## 核心原則
@@ -211,8 +211,19 @@ abort() { printf 'ABORT: %s\n' "$*" >&2; exit 1; }
 # Multi-root (v2.60+, #46): pass all roots in one invocation; helper aggregates.
 set -e
 
-READINESS_JSON=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/check-diagnosis-readiness.sh" \
-                  "$GITHUB_REPO" "${ROOT_ISSUES_SORTED[@]}")
+# #357: a tracker root never has a Diagnosis (/idd-diagnose refuses it); the loop queues its children instead, so it
+# is not asked about. A root tracker-check cannot read is asked about, as before.
+ASK_ROOTS=()
+for r in "${ROOT_ISSUES_SORTED[@]}"; do
+  TRK=0; python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker-check.py" check --repo "$GITHUB_REPO" "$r" > /dev/null 2>&1 || TRK=$?
+  [ "$TRK" = 3 ] || ASK_ROOTS+=("$r")
+done
+if [ "${#ASK_ROOTS[@]}" -eq 0 ]; then
+  READINESS_JSON='{"ready":[],"not_ready":[]}'
+else
+  READINESS_JSON=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/check-diagnosis-readiness.sh" \
+                    "$GITHUB_REPO" "${ASK_ROOTS[@]}")
+fi
 
 # Parse: count not_ready entries (aggregated across all roots).
 NOT_READY_COUNT=$(printf '%s\n' "$READINESS_JSON" | jq -r '.not_ready | length')
@@ -430,7 +441,7 @@ declare -a QUEUE=("${ROOT_ISSUES_SORTED[@]}")     # seed with all roots in sorte
 declare -A DEPTH_MAP=()                            # issue_num → depth within its root's subtree
 declare -A ROOT_ID_MAP=()                          # issue_num → owning root_id (which subtree)
 # Keys are written without quotes: zsh keeps the quotes as part of the key, and a later ${MAP[$n]} then finds nothing.
-declare -A PROCESSED=()                            # issue → "verified" | "failed" | "meeting"
+declare -A PROCESSED=()                            # issue → "verified" | "failed" | "meeting" | "tracker"
 declare -a CHAINED_ORDER=()                        # ordered list for cluster PR body
 declare -A FAIL_ROOTS=()                           # root_id → 1 when that root's subtree failed
 FAILED_ROOTS=""                                    # the same roots as words, for messages (zsh has no ${!MAP[*]})
@@ -476,6 +487,25 @@ while [ ${#QUEUE[@]} -gt 0 ]; do
     echo "  ⊘ #$CURRENT skipped (root #$CURRENT_ROOT subtree already FAILed earlier)"
     continue
   fi
+
+  # >>> tracker-root
+  # #357: a tracker (the Epic of a bundle) is not run: /idd-all refuses it, and a run that did not reach verified
+  # would drop the rest of its root. Its open children are put in front of the queue in the order its body lists
+  # them, under the same root, so a verify FAIL of one halts the ones after it, as for a spawn.
+  TRK=0; python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker-check.py" check --repo "$GITHUB_REPO" "$CURRENT" > /dev/null 2>&1 || TRK=$?
+  if [ "$TRK" = 3 ]; then
+    KIDS=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker-check.py" children --repo "$GITHUB_REPO" "$CURRENT") || KIDS=""
+    PROCESSED[$CURRENT]="tracker"
+    NEW_KIDS=()
+    for k in $(printf '%s' "$KIDS"); do
+      [ -z "${ROOT_ID_MAP[$k]:-}" ] || continue   # already in the queue, or already run
+      ROOT_ID_MAP[$k]="$CURRENT_ROOT"; DEPTH_MAP[$k]=$((${DEPTH_MAP[$CURRENT]} + 1)); NEW_KIDS+=("$k")
+    done
+    QUEUE=(${NEW_KIDS[@]+"${NEW_KIDS[@]}"} ${QUEUE[@]+"${QUEUE[@]}"})
+    echo "◆ #$CURRENT is a tracker: it is not run. Its open children, queued in the order of its body: ${NEW_KIDS[*]:-none}"
+    continue
+  fi
+  # <<< tracker-root
 
   echo ""
   echo "════════════════════════════════════════"
@@ -611,7 +641,7 @@ git -C "$CWD" push -u origin "$CLUSTER_BRANCH"
 # A meeting is left out: a merged PR that names it would read as "already merged" the next time (#384).
 declare -a REFS_PARTS=()
 for r in "${ROOT_ISSUES_SORTED[@]}"; do
-  case " ${MEETINGS[*]:-} " in *" $r "*) ;; *) REFS_PARTS+=("$r") ;; esac
+  case " ${MEETINGS[*]:-} " in *" $r "*) ;; *) [ "${PROCESSED[$r]:-}" = "tracker" ] || REFS_PARTS+=("$r") ;; esac   # a tracker root has no diff either (#357)
 done
 for issue in "${CHAINED_ORDER[@]}"; do
   # Skip if already a root (would be duplicate)
@@ -630,7 +660,8 @@ LOWEST_ROOT_TITLE=$(gh issue view "$LOWEST_ROOT" -R "$GITHUB_REPO" --json title 
 
 for issue in "${CHAINED_ORDER[@]}"; do
   ITITLE=$(gh issue view "$issue" -R "$GITHUB_REPO" --json title -q .title)
-  HEAD_COMMIT=$(git -C "$CWD" log --oneline --grep "#$issue" -1 --format='%h' | head -1)
+  HEAD_COMMIT=""   # 有邊界的比對（#348）：#10 不取 #107 的 commit；建不出 pattern 就留空，不用會命中一切的空 --grep
+  REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" "$issue") && HEAD_COMMIT=$(git -C "$CWD" log -E --grep="$REF_RE" -1 --format='%h')
   IROOT="${ROOT_ID_MAP[$issue]}"
 
   # Determine spawn source: if issue is a root, label "root"; else read from manifest
@@ -738,6 +769,9 @@ for r in "${ROOT_ISSUES_SORTED[@]}"; do
   elif [ "${PROCESSED[$r]:-}" = "meeting" ]; then
     R_ICON="◆"
     R_LABEL="root #$r (depth 0) — meeting, waits for a person"
+  elif [ "${PROCESSED[$r]:-}" = "tracker" ]; then
+    R_ICON="◆"
+    R_LABEL="root #$r (depth 0) — tracker, not run; its children are below"
   else
     R_ICON="⊘"
     R_LABEL="root #$r (depth 0) — filed but unprocessed"
@@ -792,6 +826,8 @@ for r in "${ROOT_ISSUES_SORTED[@]}"; do
     SUMMARY_BLOCK+="  #$r: PASS ($SPAWN_COUNT spawn processed)"$'\n'
   elif [ "${PROCESSED[$r]:-}" = "meeting" ]; then
     SUMMARY_BLOCK+="  #$r: MEETING (stopped at diagnosed, not a failure)"$'\n'
+  elif [ "${PROCESSED[$r]:-}" = "tracker" ]; then
+    SUMMARY_BLOCK+="  #$r: TRACKER (not run; its children ran in its place)"$'\n'
   else
     # Root not processed at all — likely skipped due to max-issues cap or not-OPEN
     SUMMARY_BLOCK+="  #$r: SKIPPED (max-issues cap or root not OPEN)"$'\n'

@@ -45,7 +45,7 @@ No stage beyond the one being started needs to exist. This is the defining diffe
 
 ## How `idd-list` shows a tracker
 
-`idd-list` recognizes a tracker by its label (`north-star`, or `epic`) and shows it as `[tracking]` — **not** `(no phase)` with a misleading "run `/idd-update`" hint. When the body has a parseable `## Roadmap`, it appends roadmap progress:
+`idd-list` recognizes a tracker by its label (`north-star`, or `epic`), or by a body whose first `**Phase**:` line says `tracking` (#357), and shows it as `[tracking]` — **not** `(no phase)` with a misleading "run `/idd-update`" hint. When the body has a parseable `## Roadmap`, it appends roadmap progress:
 
 ```
 #7  [tracking] 1/3 stages   north-star: routing engine
@@ -54,6 +54,10 @@ No stage beyond the one being started needs to exist. This is the defining diffe
 Progress is `<filed>/<total>`, where `<filed>` counts checked items carrying an `#<number>` and `<total>` is the number of roadmap items. This same rule covers the milestone-tracked epic trackers of the milestone-first SOP (`#83`) — the tracker-phase display is **shared**, so a tracker (north-star or milestone epic) is never nagged to run a lifecycle step it has no business running.
 
 > **Why a tracker has no lifecycle phase**: phases (`created`/`diagnosed`/…/`closed`) describe a *single deliverable*. A tracker is meta — its stage-issues each run their own lifecycle, while the tracker persists across all of them. `tracking` is the honest status; `(no phase)` was a false signal.
+
+## What does not run on a tracker (#357)
+
+A tracker is never diagnosed, implemented or verified. `/idd-all` (rest mode included), `/idd-diagnose`, `/idd-implement` and `/idd-verify` ask `scripts/tracker-check.py` before they create anything and stop when the issue is a tracker. The rule, the exit codes and who asks when are in [`milestone-first-tracking.md`](milestone-first-tracking.md) § Tracker 怎麼被認出來、誰會跳過它.
 
 ## Deferred
 

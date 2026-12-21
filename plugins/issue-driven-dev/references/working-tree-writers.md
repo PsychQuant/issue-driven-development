@@ -35,6 +35,7 @@ Paths are relative to the directory the skill runs in (`--cwd`, which in rest mo
 | `.claude/rules` | — | read only | Rules of the target repository, read by `idd-diagnose` and `idd-issue` |
 | `.claude/commands` | `spectra init`, run by `scripts/spec-change.py init` (#503): the `spectra*` files in it | in the directory | Committed at once with the spec directory, on the branch of the issue |
 | `.claude/settings.json` | `spectra init`, run by `scripts/spec-change.py init` (#503) | in the directory | The script puts it back as it was, or removes it when there was none |
+| `.claude/.idd/<owner>/<repo>/<N>` in the home folder (`~/.claude/.idd/`) | `scripts/target-place.py record`, called by `idd-update` Step 5 for an issue in a repository the user cannot write to (`current-status.md`, #364), and by `idd-issue` Step 4.7 (`linked-context-siblings.md`, #429) | not in the working tree | Outside every repository: the local record of a third-party issue (`references/third-party-target.md`). Neither the working tree the run was started in nor the directory of an issue is written |
 | `.claude/.idd/issue-pending` | — | not in the working tree | Named in `idd-issue` as a place that was considered and rejected; pasted images go to the system's temporary folder |
 | `.claude/.idd/global.json` | `scripts/idd-repo-map.sh` | not in the working tree | In the user's home folder (`~/.claude/.idd/global.json`) |
 | `.claude/issue-driven-dev.global.json` | — | not in the working tree | In the user's home folder; named in `idd-config` as a configuration that is not used |

@@ -154,13 +154,14 @@ What a person does about each group: remove the `parking-lot` label (or apply it
 
 **Goal**: Create a well-documented GitHub issue. Issue is the human ↔ AI interface; this is the canonical entry point. Source can be a description, a `.docx`, a Telegram chat, an Apple Mail thread, an Apple Note, or any mix — the skill enforces the **attachment-preservation rule** (anything extractable is uploaded to the `attachments` release; manually-fallback-only when an MCP tool genuinely fails). On a public repository nothing is uploaded until you say so, your own screenshots included: the skill asks once, and without an answer (or in an unattended run) the issue lists file name, size and SHA-256 with the words「公開 repo，未上傳」. The same question covers creating the `attachments` release on a repository that is not under your own account; a release that is already there is used.
 
-**Syntax**: `/idd-issue [description or path to .docx] [--target ...] [--parent N] [--blocked-by M,...] [--bundle-mode ordered|unordered] [--mention login[,...]]`
+**Syntax**: `/idd-issue [description or path to .docx] [--target ...] [--parent N] [--blocked-by M,...] [--bundle-mode ordered|unordered] [--mention login[,...]]`, or `/idd-issue last [#N #M ...] [--target ...] [--mention ...]`
 
 **Options**:
 
 | Flag | Effect |
 |---|---|
 | _positional_ description / path | Raw text, file path (docx/pdf/md/txt), or chat reference; skill auto-detects type and routes to the matching reader (`che-word-mcp`, `che-pdf-mcp`, Telegram MCP, Apple Mail/Notes MCP). Missing MCP plugin → **fail-fast** with install instructions (per #27 / #32). |
+| `last`, or `last #N #M ...` | Gather one topic into **one** issue of type `meeting` (#775): the topic just discussed in the conversation, or the issues named. The body groups the material by topic and marks each statement as verified, a suggestion of the AI, decided, or open; a Coverage section says what was covered and what is missing. When a discussion issue on the same topic already exists, the new material is added to it as one comment. Nothing else is opened, and the source issues are not edited or closed. Takes `--target`, `--mention`, `--cwd` only; `last` followed by other words is a description, as before. See [`issue-last.md`](../plugins/issue-driven-dev/references/issue-last.md) |
 | `--target <owner/repo \| group:label>` | Per-invocation target override; does **not** write to config |
 | `--parent N` | Link the new issue under issue #N (idempotent PATCH of #N's body task-list, see [`bundle-flags.md`](../plugins/issue-driven-dev/references/bundle-flags.md)) |
 | `--blocked-by M[,M2,...]` | Three-layer chain: body blockquote (unconditional) + `addBlockedBy` GraphQL (best-effort; GitHub's error is printed verbatim, an existing dependency counts as success) + parent annotation (if `--parent` co-used) |

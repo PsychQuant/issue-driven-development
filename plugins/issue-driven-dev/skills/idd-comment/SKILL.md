@@ -411,7 +411,7 @@ reply 是**寫給人看的 correspondence**，不是 audit log。draft 依以下
 - Marker 必記 `points-from=user-pasted`，讓 gh-egress 的機械 backstop（net item 4：雙 marker token ＋ attested=light → exit 13 refuse）可 deterministic 兜底。marker 是 belt-and-suspenders，本手續才是主 gate。
 - Layer 1/2（comment URL / issue-body）維持 repo-tier 預設，不受 floor 影響（比例原則）——**前提是 layer-1 的 comment URL 屬於 destination repo**（「內容已在同 repo remote、零新增暴露」的豁免理由才成立）。**跨 repo 的 comment URL 是 external source**：解析時視同 layer 3（marker 記 `points-from=user-pasted`、套用本 floor）——把別的（尤其 private / 第三方）repo 的內容逐字帶進本 repo 是一次新的跨受眾揭露。
 
-**R2 — verify-before-claim gate（per-point，非 issue-level）**：每一點在 draft 宣稱「已解決」之前，先驗證證據存在。**證據是 per-point 的，不是 per-issue**：`git log --grep "#N"` 只是**入口**——找到的 commit / merged PR **必須實際包含處理『該點』的改動**（讀 diff 確認觸及該點所指的 file / function / theorem / behavior），才算該點的證據。**嚴禁**「找到任一提及 `#N` 的 commit 就把所有點都標已解決」——那正是本 gate 要防的 over-claim（本 type 的 raison d'être：每句『已修正』都指到真實 diff）。某點找不到對應該點的具體改動 → 該點寫 open / pending，不得宣稱完成。與 idd-close Step 1.6 semantic gate 同族；prose 紀律，不另立 helper script。
+**R2 — verify-before-claim gate（per-point，非 issue-level）**：每一點在 draft 宣稱「已解決」之前，先驗證證據存在。**證據是 per-point 的，不是 per-issue**：`git log -E --grep`（pattern 來自 `scripts/issue-ref.py`）只是**入口**——找到的 commit / merged PR **必須實際包含處理『該點』的改動**（讀 diff 確認觸及該點所指的 file / function / theorem / behavior），才算該點的證據。**嚴禁**「找到任一提及 `#N` 的 commit 就把所有點都標已解決」——那正是本 gate 要防的 over-claim（本 type 的 raison d'être：每句『已修正』都指到真實 diff）。某點找不到對應該點的具體改動 → 該點寫 open / pending，不得宣稱完成。與 idd-close Step 1.6 semantic gate 同族；prose 紀律，不另立 helper script。
 
 **R3 — referent 錨定**：verbatim 引文組裝 + R2 通過 + SHA / file / theorem 引用固定。錨定完成後才進 calibration。
 

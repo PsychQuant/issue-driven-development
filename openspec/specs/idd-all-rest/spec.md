@@ -113,7 +113,7 @@ tests:
 `rest-queue.py` SHALL put every open issue of the repository into exactly one of nine classes by this ordered table, first match wins:
 
 1. `outsider` — the account that opened the issue, the last editor of its body, the author of any of its comments, or an account that released the issue last has no write access to the repository, or one of these accounts cannot be read. A comment by a bot account does not count, as in the close stage, and neither does a release by one.
-2. `tracker` — the issue carries the label `north-star` or `epic`.
+2. `tracker` — the issue is a tracker by the one rule of the `north-star-tracker` capability: it carries the label `north-star` or `epic`, or the first `Phase` line that GitHub's rendering of its body shows outside code blocks has the value `tracking`.
 3. `unreadable` — the body of the issue has text and GitHub returns no rendering of it that this helper can read.
 4. `needs-person` — the issue body shows at least one open clarity row.
 5. `parked` — the actionability gate puts the issue in its `parked` group.
@@ -122,7 +122,7 @@ tests:
 8. `verified` — the first `Phase` line that GitHub's rendering of the body shows outside code blocks has the value `verified`.
 9. `candidate` — every other issue.
 
-Only `candidate` issues are run. The table SHALL be held as ordered data, and the classification SHALL be a pure function of these inputs: author has write access, last editor has write access, every commenter has write access, every account that released the issue last has write access, tracker label present, body rendering readable, open clarity row present, gate group (`actionable`, `parked`, `blocked`, `undiagnosed`), Diagnosis type is `meeting`, phase is `verified`.
+Only `candidate` issues are run. The table SHALL be held as ordered data, and the classification SHALL be a pure function of these inputs: author has write access, last editor has write access, every commenter has write access, every account that released the issue last has write access, tracker (by label or by the `Phase` line), body rendering readable, open clarity row present, gate group (`actionable`, `parked`, `blocked`, `undiagnosed`), Diagnosis type is `meeting`, phase is `verified`.
 
 The input "last editor has write access" SHALL be true when the body was never edited (GitHub reports neither a last editor nor a time of a last edit), true when GitHub names the last editor and that account has write access, and false in every other case: a body that was edited by an account GitHub does not return is treated as edited by an account without write access.
 
@@ -130,11 +130,11 @@ An issue is released by one of four events, and this list is closed: the label `
 
 The label removals and the reopenings SHALL be read with the one query of the open issues (requirement "The open issues are read completely or not at all"), not by a further read per issue.
 
-The four inputs about accounts SHALL be decided without reading the rendering of the body, so that an issue that holds text from an account without write access is `outsider` whatever its body renders to. For an issue whose body rendering is not readable, the inputs "open clarity row present" and "phase is `verified`" SHALL be false.
+The four inputs about accounts SHALL be decided without reading the rendering of the body, so that an issue that holds text from an account without write access is `outsider` whatever its body renders to. For an issue whose body rendering is not readable, the inputs "open clarity row present" and "phase is `verified`" SHALL be false, and the input "tracker" SHALL be decided by the label alone.
 
 An issue that an earlier run left at the phase `verified` is listed and not run: it stopped at the last point where a person decides, and it continues when a person names it. Running such issues again is not part of this capability.
 
-The judgements SHALL come from the existing implementations: open clarity rows from `scripts/lib/intent.py`, the gate group and the Diagnosis type from `scripts/lib/actionability.sh`, write access from `scripts/lib/ghread.py`, the latest trusted Diagnosis from `scripts/lib/ghread.py`, and the accounts that released an issue last from `scripts/lib/intent.py`, which reads a timeline event as the close stage reads it (one selection of an event for the query, one reading of its account). `rest-queue.py` SHALL NOT contain a second implementation of any of them.
+The judgements SHALL come from the existing implementations: open clarity rows from `scripts/lib/intent.py`, the gate group and the Diagnosis type from `scripts/lib/actionability.sh`, write access from `scripts/lib/ghread.py`, the latest trusted Diagnosis from `scripts/lib/ghread.py`, and the accounts that released an issue last from `scripts/lib/intent.py`, which reads a timeline event as the close stage reads it (one selection of an event for the query, one reading of its account), and what a tracker is from `scripts/lib/tracker.py`. `rest-queue.py` SHALL NOT contain a second implementation of any of them.
 
 #### Scenario: an issue opened by an account without write access is never run
 
@@ -160,6 +160,11 @@ The judgements SHALL come from the existing implementations: open clarity rows f
 
 - **WHEN** the body of an open issue by a maintainer was edited and GitHub does not return the account that edited it
 - **THEN** its class is `outsider` and it is not in the run order
+
+#### Scenario: the Epic of a bundle in a repository without the epic label is not run
+
+- **WHEN** an open issue by a maintainer carries no label and its body starts with the line `**Phase**: tracking`
+- **THEN** its class is `tracker` and it is not in the run order
 
 #### Scenario: an issue an earlier run verified is listed, not run
 
@@ -239,6 +244,34 @@ tests:
   - plugins/issue-driven-dev/scripts/tests/rest-queue/tables_check.py
   - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
   - plugins/issue-driven-dev/scripts/tests/rest-queue/scenario.py
+-->
+
+<!-- @trace
+source: idd-357-epic-is-a-tracker
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
+  - plugins/issue-driven-dev/scripts/issue-last.py
+  - plugins/issue-driven-dev/scripts/tracker-check.py
+  - plugins/issue-driven-dev/references/milestone-first-tracking.md
+  - plugins/issue-driven-dev/references/issue-last.md
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
+  - plugins/issue-driven-dev/references/bundle-flags.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/rest-queue.py
+  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-list/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/tracker.py
+  - plugins/issue-driven-dev/references/north-star-tracker.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/fixtures/body-tracking.md
+  - plugins/issue-driven-dev/scripts/tests/tracker-check/test.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
+  - plugins/issue-driven-dev/scripts/tests/bundle-epic-create/test.sh
+  - plugins/issue-driven-dev/scripts/tests/issue-last/test.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/fixtures/body-tracking.html
 -->
 
 ---

@@ -16,6 +16,8 @@
 
 三軸正交:同一個 bundle 可以同時隸屬於 milestone,parent epic 也可以是 group 的 primary。
 
+**Epic 是 tracker(#357)**:`--bundle-mode` 建的 parent 正文由 `scripts/tracker-check.py epic-body` 產生,第一行是 `**Phase**: tracking`,最後一行是 `## Children`。它不被 diagnose、implement、verify;`/idd-all`(含 rest 模式)、`/idd-implement`、`/idd-verify` 會跳過它,children 都結案後才結案。只要計數就用 milestone,要論述與排序才用 tracker:見 [`milestone-first-tracking.md`](milestone-first-tracking.md)。
+
 ## Flag Spec
 
 ### `--parent <N>`
@@ -89,7 +91,7 @@ PATCH parent body 加 child entry 時,演算法保證 idempotency:
 ```
 1. 找 task list 段落:
    - 掃 parent body,找第一個含 `- [ ]` 或 `- [x]` 的連續區段(連續 = 中間沒有非 task list 行 / 段落分隔)
-   - 若找不到 → 在 body 末尾新增 `## Children` 段落作為 anchor(空段落,接著 append child)
+   - 若找不到 → 在 body 末尾新增 `## Children` 段落作為 anchor(空段落,接著 append child)。body 已經以空的 `## Children` 標題結尾時(`--bundle-mode` 的 Epic 就是,#357),那個標題就是 anchor,直接接在它底下,不再新增一個
 
 2. 檢查重複:
    - Scan 該段落每個 entry 的 `#N` reference(規則化:取 `#\d+` 第一個 match)

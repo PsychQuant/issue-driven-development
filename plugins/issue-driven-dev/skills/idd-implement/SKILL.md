@@ -101,6 +101,17 @@ TaskCreate(name="sister_bug_sweep", description="Step 5.7: review session log + 
 
 ---
 
+### Step 0.34: Tracker check（#357）
+
+tracker（`--bundle-mode` 的 Epic、north-star roadmap）不 implement。對每個 `#N` 跑下面這一段；它不是以 0 結束就**立即停止**，把它印的那一行告訴使用者。判定只在 `scripts/tracker-check.py`。
+
+```bash
+NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'   # 區塊自己帶值（#414）：換成這次的 issue 號與 repo，保留單引號
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" || exit 1
+# exit 0 = not a tracker. 3 = a tracker. 1 = could not be read. Both stop, before the gate, the tree-lock and any branch.
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker-check.py" check --repo "$GITHUB_REPO" "$NUMBER" || { echo "Step 0.34: tracker-check exited $? for #$NUMBER — nothing was started"; exit 1; }
+```
+
 ### Step 0.35: Actionability gate — 先於 tree-lock、建 branch、任何 egress（#316 第 3 輪）
 
 在動任何有副作用的事（Step 0.4 tree-lock、Step 0.5 `git checkout -b`、Step 2 的 Implementation Plan comment）**之前**，先問「這張 issue 現在可不可以動」。第 2 輪把 gate 放在 Step 2.5，結果一張人為 park 的 issue 會先被建 branch、先被貼一則公開的 Implementation Plan，才被告知「停止實作」—— 對一個「人已決定先擱著」的 issue 產生不可撤回的外部寫入，正是 #316 要防的事。`idd-plan`（Step 1）與 `idd-all`（Phase 2）本來就在副作用之前；本 skill 對齊它們。契約：[`references/actionability-gate.md`](../../references/actionability-gate.md) §Consumer contract「gate SHALL precede any egress or branch creation」。
@@ -892,7 +903,7 @@ close 一律透過 `/idd-close #NNN` skill 走：
 
 Implementation comment 完成後，自動執行 `idd-update` 更新 issue body 的 Current Status（phase → `implemented`）。
 
-**Dashboard update（#133）**：phase → `implemented` 的同一時點，依 [`references/dashboard-comment.md`](../../references/dashboard-comment.md) 更新 dashboard comment（`<!-- idd:dashboard -->` marker 定位；無則首發經 gh-egress）。內容：現況 = 改了什麼一句話 + PR ref；你該做什麼 = review PR。只綁 phase 轉換，commit / finding 等中間進度不觸發。
+**Dashboard update（#133）**：phase → `implemented` 的同一時點，依 [`references/dashboard-comment.md`](../../references/dashboard-comment.md) 更新 dashboard comment（`<!-- idd:dashboard -->` marker 定位；無則首發經 gh-egress；對 repo 沒有寫入權時不貼，見契約檔〈更新機制〉第 0 步，#364）。內容：現況 = 改了什麼一句話 + PR ref；你該做什麼 = review PR。只綁 phase 轉換，commit / finding 等中間進度不觸發。
 
 ## Next Step
 

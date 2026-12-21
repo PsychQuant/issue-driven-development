@@ -47,14 +47,14 @@ allowed-tools:
 
 ```
 TaskCreate(name="parse_args", description="Parse --state / --label / --limit / --repo flags 並 fallback 到 .claude/issue-driven-dev.local.json")
-TaskCreate(name="fetch_issues", description="gh issue list 取 number/title/state/labels/updatedAt/body/comments")
+TaskCreate(name="fetch_issues", description="gh issue list 取 number/title/state/labels/createdAt/updatedAt/body/comments")
 TaskCreate(name="fetch_open_prs", description="Step 2.5 (v2.51+): gh pr list --state open --json number,body,title,isDraft,mergeable,headRefName,createdAt --limit 100 一次抓所有 open PR")
 TaskCreate(name="fetch_discussions", description="Step 2.7 (v2.95+, #221): 僅當 --discussions flag — probe hasDiscussionsEnabled（false → 一行 skip note）→ GraphQL 抓 open discussions（first 50）→ filter（Q&A/Ideas ∧ answerChosenAt null）→ dedup（issue body 含該 URL 者剔除）→ Discussions (actionable) 區塊。query 失敗降級 skip note，絕不 abort。無 flag 時 no-op")
 TaskCreate(name="extract_phase", description="從每個 issue body 的 Current Status → **Phase**: 抽出 phase；fallback 掃 comments 標題推斷")
-TaskCreate(name="build_issue_pr_index", description="Step 3.5 (v2.51+): 跑 scripts/pr-ref-index.py:scan PR body 找 `#N` (cap digits ≤7,過濾 #0),每個 ref 先分類 (#326:PR 編號丟掉、非 listing state 的 issue 不算成員、查不到的列為 unclassified),反向建 issue→PR map + cluster detection (成員 ≥ 2 → cluster,leader = pr_info['leader'];若同 issue 被多 PR ref,sort by PR number asc 確保 deterministic order;cluster_members 寫入 pr_info 僅當 len ≥ 2)")
-TaskCreate(name="extract_blocked_state", description="Step 3.7 (v2.92+, #84; #298→#316 三訊號 gate): 每個 issue 呼叫共用 helper —— idd_parse_complexity（最新 Diagnosis，**分頁抓**）+ parking-lot label + idd_blocking_section（body ### Blocking）→ idd_actionability_verdict；verdict / reasons / 原值掛 entry。blocked label 是 idd-list 額外的顯示訊號，不進 gate")
+TaskCreate(name="build_issue_pr_index", description="Step 3.5 (v2.51+): 跑 scripts/pr-ref-index.py:先呼叫一次 check-existing-work.sh 查已合併的宣告 PR(#581);只有**宣告**(行首 Refs/Closes/Fixes/Resolves,規則在 scripts/lib/issuerefs.py,#368)算這個 PR 涵蓋該 issue,只提及的不算;每個 ref 先分類 (#326:PR 編號丟掉、非 listing state 的 issue 不算成員、查不到的列為 unclassified),反向建 issue→PR map + cluster detection (成員 ≥ 2 → cluster,leader = pr_info['leader'];若同 issue 被多 PR ref,sort by PR number asc 確保 deterministic order;cluster_members 寫入 pr_info 僅當 len ≥ 2)")
+TaskCreate(name="extract_blocked_state", description="Step 3.7 (v2.92+, #84; #298→#316 三訊號 gate): 每個 issue 呼叫共用 helper —— idd_parse_complexity（最新 Diagnosis，**分頁抓**）+ parking-lot label + idd_blocking_section（body ### Blocking）→ idd_actionability_verdict；verdict / reasons / 原值掛 entry。Blocked 組只由 ### Blocking 決定（#337）")
 TaskCreate(name="format_output", description="組 #N [phase] title 表格;有 PR 加 └─ 子行 (cluster leader 顯示 cluster: #X #Y / member 顯示 → see PR #N) + footer 統計含 PR/cluster 數")
-TaskCreate(name="report_and_suggest_next", description="輸出 table 並列出 Suggested next（phase × PR state matrix）；依 reason 分 Actionable / Blocked（#84，逐字保留）/ Parked（#316）三組 + 全 blocked banner + footer 計數")
+TaskCreate(name="report_and_suggest_next", description="輸出 table 並列出 Suggested next（phase × PR state matrix）；依 reason 分 Actionable / Blocked（#84，逐字保留）/ Parked（#316）三組；已合併的宣告 PR 先套用（#581）；全 blocked banner 只在 Actionable 與 Needs diagnosis 都為空時印（#568）+ footer 計數")
 TaskCreate(name="audit_closes_marker", description="Step 4 (v2.75.2+, #151; 分類契約 #295): 若 --audit-closes,對 state=CLOSED 的 issue 依 scripts/check-closed-without-summary.sh 的 CLASSIFY（compliant / casing / present / mentioned / missing）分類。判準不解析 markdown：missing = 所有 comment 的原始文字裡都找不到 closing-summary heading、正規化後也找不到那兩個字（引述、fence 內、非 canonical 一律算「有」）。missing / present / mentioned 帶 ⚠（分別是：找不到 / 有 heading 但沒有 comment 以它開頭 / 有那個詞但沒認出 heading — 第三類混合了「純散文提及」與「認不出的 heading 形狀」，本工具不區分）;**只有 missing 提 --retroactive**;casing 不帶 ⚠。reuse Step 3 comment scan,不重 fetch")
 ```
 
@@ -94,7 +94,7 @@ gh issue list \
     --limit "$LIMIT" \
     --search "sort:updated-desc" \
     ${LABEL:+--label} ${LABEL:+"$LABEL"} \
-    --json number,title,state,labels,updatedAt,body,comments
+    --json number,title,state,labels,createdAt,updatedAt,body,comments
 ```
 
 > ### ⚠ `comments` 在這裡也被截斷（post-merge audit 2026-08-15）
@@ -139,7 +139,7 @@ PRS_JSON=$(gh pr list \
 
 **Limit 為何 100**:dogfood repo 通常 < 50 open PR;100 是保守上限。若 repo 真有 100+ open PR(罕見),`idd-list` 仍可用,但可能漏掉最舊的 PR。後續若有需求可加 `--pr-limit N` flag(目前 out-of-scope,見 issue #13 R2)。
 
-**為何只看 open PR**:list 的目的是「actionable next step」,closed/merged PR 對應 issue 應已 close 或 catch-up close,本 step 不重複處理。
+**為何只抓 open PR**:PR 子行與 cluster 只看 open PR。已合併的 PR 是否宣告某張 open issue,由 Step 3.5 問 `check-existing-work.sh`(#581)。
 
 ### Step 2.7: Fetch Discussions（opt-in，v2.95+，#221）
 
@@ -172,14 +172,14 @@ Phase 值（與 `idd-update` 一致）：
 
 **解析策略**：
 
-0. **Tracker 短路（v2.82.0+, #179）**：若 issue 帶 tracker label（`north-star` 或 `epic`）→ phase = `tracking`，**不**走下面 1-3 的 phase 推斷、**不**顯示 `(no phase)`，**也不**建議 `/idd-update`（tracker 本就不該跑 lifecycle step，那是 false signal）。若 body 有可解析的 `## Roadmap` checklist，附 roadmap progress `<filed>/<total> stages`：`<filed>` = **勾選 `- [x]` 且**該行含 `#<number>` issue 引用的項數（勾了但沒 link 的不算 filed —— 那是 malformed）；`<total>` = roadmap 項總數。`## Roadmap` 缺漏或無法解析 → 純顯示 `tracking`（不附 progress，**不報錯**，graceful）。此規則同時覆蓋 milestone-first（[`#83`](https://github.com/PsychQuant/issue-driven-development/issues/83)）的 epic tracker —— tracker-phase 顯示是**共用**的。完整慣例見 [`references/north-star-tracker.md`](../../references/north-star-tracker.md)。Tracker 的 Suggested-next 不給 lifecycle 命令（`/idd-diagnose` 等），改顯示 `(tracker — file next roadmap stage when ready)`。**例**：tracker `#7` 帶 `north-star` label，body `## Roadmap` 為 `- [x] Stage 1 → #10` / `- [ ] Stage 2` / `- [ ] Stage 3` → idd-list 顯示 `#7  [tracking] 1/3 stages`（filed=1 因只有 Stage 1 勾選且帶 `#10`；total=3），**不**顯示 `(no phase)` 或 `/idd-update` hint。
+0. **Tracker 短路（v2.82.0+, #179）**：若 issue 帶 tracker label（`north-star` 或 `epic`），或 body 第一個 `**Phase**:` 行的值是 `tracking`（`--bundle-mode` 的 Epic 在沒有 `epic` label 的 repo 就是這樣，#357）→ phase = `tracking`，**不**走下面 1-3 的 phase 推斷、**不**顯示 `(no phase)`，**也不**建議 `/idd-update`（tracker 本就不該跑 lifecycle step，那是 false signal）。若 body 有可解析的 `## Roadmap` checklist，附 roadmap progress `<filed>/<total> stages`：`<filed>` = **勾選 `- [x]` 且**該行含 `#<number>` issue 引用的項數（勾了但沒 link 的不算 filed —— 那是 malformed）；`<total>` = roadmap 項總數。`## Roadmap` 缺漏或無法解析 → 純顯示 `tracking`（不附 progress，**不報錯**，graceful）。此規則同時覆蓋 milestone-first（[`#83`](https://github.com/PsychQuant/issue-driven-development/issues/83)）的 epic tracker —— tracker-phase 顯示是**共用**的。完整慣例見 [`references/north-star-tracker.md`](../../references/north-star-tracker.md)。Tracker 的 Suggested-next 不給 lifecycle 命令（`/idd-diagnose` 等），改顯示 `(tracker — file next roadmap stage when ready)`。**例**：tracker `#7` 帶 `north-star` label，body `## Roadmap` 為 `- [x] Stage 1 → #10` / `- [ ] Stage 2` / `- [ ] Stage 3` → idd-list 顯示 `#7  [tracking] 1/3 stages`（filed=1 因只有 Stage 1 勾選且帶 `#10`；total=3），**不**顯示 `(no phase)` 或 `/idd-update` hint。
 1. 掃 body 尋找 `**Phase**:` 行，取第一個 match 的值
 2. 找不到 → 掃 comments 的標題推斷（`## Diagnosis` → `diagnosed`，`## Meeting Plan` → `planning`（#383）（只算 `authorAssociation` 是 OWNER / MEMBER / COLLABORATOR 的 comment，其他帳號貼的 `## Meeting Plan` 跳過，#386），`## Plan Aborted` → `diagnosed`（計畫被拒絕或中止，作者的限制同 `## Meeting Plan`；不是 `needs-fix`，#500），`## Implementation Complete` → `implemented`，`## Verify (PASS)` → `verified`，`## Verify (FAIL)` → `needs-fix`，`## Closing Summary` → `closed`）。**標題比對大小寫不敏感**（#295）：這些 heading 由 LLM 依模板生成、寫入端無 normalization，`## Closing summary` 這類漂移是預期而非例外；此處硬要求大小寫只會讓 phase 顯示錯，沒有任何好處
 3. 仍推不出 → 顯示 `(no phase)`（legacy issue，建議手動 `/idd-update`）
 
 ### Step 3.5: Build Issue→PR Index (v2.51.0+)
 
-對 Step 2.5 抓到的每個 open PR,scan body 找 issue refs,反向建 `issue_number → [pr_info, ...]` map。同時偵測 cluster(同一 PR 涵蓋 ≥ 2 個**本次 listing 的 state 的 issue**)。
+對 Step 2.5 抓到的每個 open PR,找出它**宣告**的 issue,反向建 `issue_number → [pr_info, ...]` map。同時偵測 cluster(同一 PR 涵蓋 ≥ 2 個**本次 listing 的 state 的 issue**)。
 
 **issue 與 PR 共用同一組編號（#326）**。PR body 裡的 `#N` 可能是另一個 PR，也可能是已關閉的 issue；兩者都**不是** cluster 成員。實測 `→ see PR #171 (cluster member, leader #83)` 的 #83 是一個已 merge 的 PR —— 那一列在任何 view、任何 `--limit` 都不存在。所以每個 ref 先分類、再算 cluster，而且**整段走 `scripts/pr-ref-index.py`，本 skill 不自行用 regex 算**：
 
@@ -188,12 +188,18 @@ ISSUES_FILE=$(mktemp) && PRS_FILE=$(mktemp) || { echo "⚠ mktemp failed — PR 
 if [ -n "${ISSUES_FILE:-}" ] && [ -n "${PRS_FILE:-}" ]; then
   printf '%s' "$ISSUES_JSON" > "$ISSUES_FILE"     # Step 2 的輸出
   printf '%s' "$PRS_JSON"    > "$PRS_FILE"        # Step 2.5 的輸出
+  # #581：已合併的宣告 PR 問 /idd-all 用的同一個 helper，整份列表一次；state 與 createdAt 取自 Step 2，不逐張重讀
+  EW_FILE=$(mktemp) || EW_FILE=""
+  if [ -n "$EW_FILE" ] && [ "$STATE" != closed ]; then
+    bash "${CLAUDE_PLUGIN_ROOT}/scripts/check-existing-work.sh" --skip-branches --issues-file "$ISSUES_FILE" "$GITHUB_REPO" > "$EW_FILE" || : > "$EW_FILE"
+  fi
   PR_INDEX=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/pr-ref-index.py" \
       --issues-file "$ISSUES_FILE" --prs-file "$PRS_FILE" \
       --state "$STATE" --repo "$GITHUB_REPO" \
+      ${EW_FILE:+--existing-work-file} ${EW_FILE:+"$EW_FILE"} \
       --cluster-leader "${CLUSTER_LEADER:-lowest}") \
     || { echo "⚠ pr-ref-index.py failed — PR index not built" >&2; PR_INDEX=""; }
-  rm -f -- "$ISSUES_FILE" "$PRS_FILE"
+  rm -f -- "$ISSUES_FILE" "$PRS_FILE" ${EW_FILE:+"$EW_FILE"}
 fi
 ```
 
@@ -217,18 +223,27 @@ fi
 輸出（一個 JSON object）：
 
 ```
-issue_to_prs   {"<issue>": [pr_info, ...]}      每個 list 依 PR number asc
+issue_to_prs   {"<issue>": [pr_info, ...]}      每個 list 依 PR number asc；只含被**宣告**的 issue
                pr_info = number, title, is_draft, mergeable, url,
                          cluster_members（sorted list；solo PR 為 null）,
                          leader（issue number；solo PR 為 null）
 clusters       {"<pr>": [issue, ...]}           只含成員 ≥ 2 的 PR
-dropped        {"pull_request": [...], "other_state": [...], "unclassified": [...]}
+mentions       {"<issue>": [pr, ...]}           只被提及的（不顯示、不算 cluster）
+mention_only_in_view   current view 裡只被提及的 (issue, PR) 對數
+dropped        {"pull_request": [...], "other_state": [...], "unclassified": [...], "pr_older_than_issue": [...]}
+time_check_skipped     缺建立時間、沒做時序檢查的對數
+merged         {"<issue>": [{number, url}, ...]}  已合併的 PR 宣告了這張 open issue（helper 的 E3；合併後被 reopen 過的不列）
+merged_lookup  {status: ok | not-run | unreadable | not-applicable, unknown: [{reason, issues}, ...]}
 lookups        實際打了幾次 gh api
 ```
 
-**Regex 說明**(script 內的 `PR_REF_RE`):`#(\d{1,7})\b` 偵測任何 `#NNN` 提及(`Refs #N` / `(#N)` / `Closes #N` / 純內文 `see #N` 都會中)。`\d{1,7}` 上限避免 PR body 含巨大數字(e.g. `#1234567890`)被誤當 issue ref;GitHub issue number 實務 < 1M(≤7 位足夠)。`#0` 抓到後 filter 掉(GitHub 沒有 issue #0)。**regex 只負責找出候選號碼，不負責判斷它是不是 issue** —— 那是上表的分類。
+**哪個 `#N` 算數由契約決定，不由本 skill 或 script 自己的 pattern 決定（#368）**：規則是 [`references/pr-issue-matching.md`](../../references/pr-issue-matching.md)，實作只有一份 `scripts/lib/issuerefs.py`，`scripts/check-existing-work.sh` 用的是同一份。封閉列舉，只有這三條，不得類推：
 
-**Markdown-aware fenced code stripping (v2.54+, #14)**:script 在 regex scan 前先移除 ` ``` ... ``` ` 區段(支援 ` ```bash ` / ` ```python ` 等 language-tagged 變體),避免 PR body 含 example commit message 的 `Refs #99` 被誤當真實 ref。Inline code 反引號內的 `#N`(`` `#99` ``)**不**剝除 — false positive 較罕見,且剝除會誤傷合法的「`closes #99` written inline」。Indented code blocks(4-space prefix)同樣不剝除,在 PR body 中極為少見。
+- **宣告**（非 fenced 區、行首 `Refs`／`Closes`／`Fixes`／`Resolves`，該行有 `#N`）→ 這個 PR 涵蓋該 issue：有 `└─` 子行，算 cluster 成員。
+- **只提及**（body 有 `#N` 但不是宣告；`- Closes #N` 這種清單項目與句子裡的 `fixes #N` 也屬這一類）→ 不顯示在該 issue 底下、不算成員；`mention_only_in_view` 大於 0 時 footer 加一行（見 Step 4）。
+- **PR 比 issue 早建立**（#305）→ 兩者都不是（`dropped.pr_older_than_issue`）。
+
+`repo#7`、`owner/repo#7`、URL 片段 `page.html#7` 不是 `#7`。
 
 **Cluster leader 規則 (v2.54+, #15)**:依 `cluster_leader` config 欄位,經 `--cluster-leader` 傳給 script;leader 一律從**成員**裡選(PR 編號與另一個 state 的 issue 已不在成員內):
 - `cluster_leader: "lowest"` (預設) — `min(cluster_members)`,deterministic、易預測,大多數 cluster-PR 創建順序就是 leader
@@ -261,7 +276,7 @@ CLUSTER_LEADER=lowest
 | `parking-lot` label | labels | `jq` | `parking-lot-label` |
 | `### Blocking` 區塊非空 | body `## Current Status` | `idd_blocking_section`（`- (none)` placeholder 算空）| `blocking-nonempty` |
 
-`blocked` label（若 repo 有此慣例）與「Suggested-next 屬 wait 類」是 **idd-list 自己的顯示訊號**，只影響 Blocked 組歸類，不進 gate。
+**Blocked 組只有一個來源**：body 的 `### Blocking` 區塊（reason `blocking-nonempty`）。`blocked` label 與「下一步屬等待類」不是訊號，3.1.0 起已退役（#337）：只有 `blocked` label、Blocking 為空的 issue 照另外兩個訊號歸組。要把一張 issue 移出可動清單，寫 `### Blocking` 或貼 `parking-lot` label。
 
 每個 **open** issue 跑一次（`$n` 為 issue 號；本 skill 在 `set -euo pipefail` 下跑，**必須**用條件式捕捉，一筆壞值或一次 API 失敗都不得中斷整份 listing）。`--state closed` / `--audit-closes` 語境下**不跑 gate**——對已關閉的 issue 問「現在可不可以動」沒有意義。labels 與 body **直接取自 Step 2 的 `$ISSUES_JSON`**（Step 2.5 的反 N+1 規定），comments 只在 Step 2 抓回的陣列長度 ≥ 100（可能被截斷）時才逐一分頁補抓：
 
@@ -461,6 +476,7 @@ Repo: PsychQuant/issue-driven-development  (state: open, limit: 20)
 - `solo PR`:成員只有 1 個 issue(`cluster_members` 為 null)**且該 issue 在 current view** 的 open PR 數
 - `direct-commit`:current view 中**無任何 open PR ref 的 open issue 數**(`closed` phase issue 不計入,避免 `--state all` 模式虛胖,per Logic P3 #10)
 - 若 `len(issue_to_prs) == 0`(本 view 完全無 issue 對應 PR),Footer 維持原 v2.50 格式(只有 phase 分佈),不加第二行
+- **只提及的 PR 不顯示（#368）**:Step 3.5 的 `mention_only_in_view` 為 N > 0 時,footer 加一行 `N mention-only refs not shown`;這一行獨立於第二行,N 為 0 時不印
 - **Step 3.5 的兩個警示行**(#326)獨立於第二行:`dropped.unclassified` 非空 → `⚠ N 個 ref 無法分類（#A #B …），未計入 cluster`;PR index 沒建成 → `⚠ PR index not built — PR rows omitted`(此時第二行不顯示)
 
 若沒有 issue，顯示 `No issues found. 🎉`。
@@ -469,7 +485,7 @@ Repo: PsychQuant/issue-driven-development  (state: open, limit: 20)
 
 Footer 之後列出每個 issue 的建議下一步。**v2.51.0+ phase × PR state matrix**:依 issue phase 和 Step 3.5 抓到的 PR state 組合決定 next action。
 
-**v2.92+ #84 blocked-state 分組（anti-anxiety surfacing）；#316 加 Parked 組**：Suggested next 依 Step 3.7 的 `group` 分組輸出。**Blocked 組（reason 僅 `blocking-nonempty`，或 idd-list 自己的 blocked-label / wait 類訊號）的標題、全 blocked banner 文案、footer 計數與 #84 逐字相同** —— 統一的是判定，不是呈現：
+**v2.92+ #84 blocked-state 分組（anti-anxiety surfacing）；#316 加 Parked 組**：Suggested next 依 Step 3.7 的 `group` 分組輸出。**Blocked 組（reason 含 `blocking-nonempty`、且不屬 Parked）的標題、全 blocked banner 文案、footer 計數與 #84 逐字相同** —— 統一的是判定，不是呈現：
 
 ```
 Actionable now:
@@ -489,18 +505,18 @@ Needs diagnosis (11):
   #333 [created]   → /idd-diagnose #333
 ```
 
-**`Needs diagnosis` 組（`group=undiagnosed`，#316 第 3 輪）**：reason 只有 `complexity-missing` 的 issue —— 也就是**還沒被 diagnose**。這是每一張 issue 的出生狀態，不是 parked；2026-09-07 實測當時的 14 個 open issue 有 11 個在這一組（該變更自己開出 follow-up 之前量的；2026-10-05 重量是 47 個裡 41 個），把它們放進 Parked 會讓 `--parked` 與 footer 的數字差一個數量級、並把 `→ /idd-diagnose #N` 這個唯一正確的 lifecycle 命令藏起來。本組**保留**該命令（與 `created` / `clarified` phase 的 matrix 一致）；全 blocked banner 的觸發條件不變（Actionable now 為空且 Blocked 非空），undiagnosed 不影響它。
+**`Needs diagnosis` 組（`group=undiagnosed`，#316 第 3 輪）**：reason 只有 `complexity-missing` 的 issue —— 也就是**還沒被 diagnose**。這是每一張 issue 的出生狀態，不是 parked；2026-09-07 實測當時的 14 個 open issue 有 11 個在這一組（該變更自己開出 follow-up 之前量的；2026-10-05 重量是 47 個裡 41 個），把它們放進 Parked 會讓 `--parked` 與 footer 的數字差一個數量級、並把 `→ /idd-diagnose #N` 這個唯一正確的 lifecycle 命令藏起來。本組**保留**該命令（與 `created` / `clarified` phase 的 matrix 一致）。本組非空時不印全 blocked banner（#568）：`/idd-diagnose #N` 是現在就能做的事。
 
 歸類規則（`idd_actionability_group`）：含 `parking-lot-label` / `complexity-deferral-marker` / `complexity-unparseable` 任一 → Parked；否則含 `blocking-nonempty` → Blocked（#84 逐字保留）；否則只有 `complexity-missing` → Needs diagnosis。Parked 與 Blocked 兩組每列印出 `$REASONS` 與原文（`$COMPLEXITY_ERR` / label 名 / `$BLOCK_LINE`），**不給任何 lifecycle 命令**（`complexity-unparseable` 附「修正 Diagnosis」提示）；Needs diagnosis 組**保留** `→ /idd-diagnose #N` —— `complexity-deferral-marker` 與 `parking-lot-label` 是合法狀態，不是要修的東西。`group=error` 該列標 `(gate error)`：Step 3.7 的錯誤出口都歸這組（issue 號驗型、`$ISSUES_JSON` 查找、comment 抓取／折疊／篩選、diagnosis 解析、label／body 讀取失敗，以及 helper 誤用），原因已由 Step 3.7 寫到 stderr。
 
-**全 blocked banner**：當 Actionable now 為空且 Blocked 非空：
+**全 blocked banner**：當 Actionable now 為空、Needs diagnosis 為空、且 Blocked 非空（三個條件都要成立，#568；原本不看 Needs diagnosis，17 張待診斷時也印「所有可控事項已完成」）：
 
 ```
 ✋ 所有可控事項已完成 — N 個 open issue 全部等待外部回應（詳見上表 blocker）。
    這不是 throughput 問題；下次回來先檢查 blocker 是否解除。
 ```
 
-Footer 統計行加 blocked 計數：`X actionable, Y blocked`（#84 原樣）；Parked 非空時**在其後**追加 `, Z parked`，Needs diagnosis 非空時再追加 `, W undiagnosed`（各自為 0 時不印，footer 與 #84 逐字相同）。全 blocked banner 的觸發條件不變（Actionable now 為空且 Blocked 非空）；若同時有 Parked，banner 文案原樣印出後另起一行 `   另有 Z 個 parked（見 Parked 組；回訪用 --parked）`，不改動 banner 本身。理由（#84 原始觀察）：「等」的狀態被顯式 surface 後，「沒進度」焦慮與「漏掉了什麼」反向搜尋都消失 — 資訊本體是聚合判斷，不是 per-issue 列表。
+Footer 統計行加 blocked 計數：`X actionable, Y blocked`（#84 原樣）；Parked 非空時**在其後**追加 `, Z parked`，Needs diagnosis 非空時再追加 `, W undiagnosed`（各自為 0 時不印，footer 與 #84 逐字相同）。banner 印出時（條件見上）若同時有 Parked，banner 文案原樣印出後另起一行 `   另有 Z 個 parked（見 Parked 組；回訪用 --parked）`，不改動 banner 本身。理由（#84 原始觀察）：「等」的狀態被顯式 surface 後，「沒進度」焦慮與「漏掉了什麼」反向搜尋都消失 — 資訊本體是聚合判斷，不是 per-issue 列表。
 
 ```
 Suggested next:
@@ -511,9 +527,17 @@ Suggested next:
 
 #### Phase × PR state matrix(v2.51.0+)
 
-> **Note**: Step 2.5 只 fetch `--state open` PR,所以 matrix 中所有「has PR」row 的 PR 都是 open(draft 或 ready)。**Merged PR 不會出現在 `issue_to_prs` 中**(per Step 2.5 設計);若 issue phase=verified + PR 已 merged 但 issue 還 open(catch-up case),issue 在 idd-list 中會顯示為 `verified + no PR`(direct-commit row)→ next action `/idd-close #N` 即可,正確 handles catch-up scenario without needing dedicated row。
->
-> Merged PR 的「forensics」(linked-PR-history)不在 idd-list scope,屬於 follow-up 是否要做(目前 out-of-scope)。
+> **Note**: Step 2.5 只 fetch `--state open` PR,所以 matrix 中所有「has PR」row 的 PR 都是 open(draft 或 ready)。已合併的 PR 不在 `issue_to_prs`,由下一節的 `merged` 處理。
+
+#### 已由合併的 PR 完成的 open issue（#581）
+
+`merged[N]` 非空 = 已合併的 PR 宣告了這張仍 open 的 issue（helper 的 E3，`/idd-all #N` 對它也回 close）。本節**先於**下方 matrix 與 Complexity 表。封閉列舉，只有這三列，不得類推：
+
+| 條件 | 顯示 |
+|---|---|
+| `merged[N]` 非空,`group` 是 `actionable` 或 `undiagnosed`,phase 不是 `tracking`,且 `issue_to_prs` 沒有 N | 列在 Actionable now:`→ /idd-close #N (already merged in PR #P)`（多個 PR 全列）;不給 `/idd-diagnose`、`/idd-implement` 等其他命令 |
+| `merged[N]` 非空,其他情況（`blocked`／`parked`／`error` 組、`tracking`、或還有 open PR 宣告它） | 該列照原規則,尾端加 ` · already merged in PR #P`;不因此多給命令 |
+| `merged_lookup.unknown` 非空,或 `status` 不是 `ok`／`not-applicable` | 建議維持原樣。footer 每個 reason 一行 `⚠ merged-PR lookup incomplete for #A #B: <reason>`;`not-run`／`unreadable` 印 `⚠ merged-PR lookup not run — merged PRs were not checked` |
 
 | Phase | PR state | Suggested next |
 |-------|----------|----------------|

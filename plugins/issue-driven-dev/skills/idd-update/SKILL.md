@@ -87,7 +87,7 @@ Issue body 分為兩個區域：
 **在動任何事之前**先用 `TaskCreate` 為這個 stage 建 todo list,確保每個 sub-step 都被追蹤:
 
 ```
-TaskCreate(name="read_issue", description="gh issue view #NNN 取 title/body/labels/state/comments")
+TaskCreate(name="read_issue", description="Step 1 的 read-issue 區塊：取 title/state/labels 與分頁的 comments（正文由 Step 5 自己讀，#345）")
 TaskCreate(name="determine_phase", description="掃 comments 標題（Diagnosis / Implementation Plan / Meeting Plan / Implementation Complete / Verify / Closing Summary）推斷 phase")
 TaskCreate(name="extract_key_info", description="從 comments 提取 Key Decisions / Scope Changes / Blocking / Related Commits 四類")
 TaskCreate(name="assemble_current_status", description="組 ## Current Status 區塊 markdown（Phase / Last updated / 四類分節）")
@@ -103,11 +103,22 @@ TaskCreate(name="report_update", description="輸出 ✓ Issue #NNN status updat
 
 ### Step 1: 讀取 Issue 完整資訊
 
+正文只供閱讀（Step 4 保留 `### Tasks` 用）；寫回的正文由 Step 5 在同一個呼叫裡重讀（#345）。
+
 ```bash
-gh issue view $NUMBER --repo $GITHUB_REPO --json title,body,labels,state,comments
+# >>> read-issue
+# JSON 只交給 gh 的 --jq：zsh 的 echo 把跳脫的 \n 變成換行，echo 管線送給 jq 會失敗、變數變空（#345）
+case "${NUMBER:-}" in ''|0*|*[!0-9]*) echo "✗ Step 1: NUMBER '${NUMBER:-}' is not an issue number" >&2; exit 1 ;; esac
+[ -n "${GITHUB_REPO:-}" ] || { echo "✗ Step 1: GITHUB_REPO is empty" >&2; exit 1; }
+gh api "repos/$GITHUB_REPO/issues/$NUMBER" --jq '({title, state: (.state | ascii_upcase), labels: [.labels[].name]} | tojson), "--- body (read only) ---", (.body // ""), "--- comments ---"' \
+  || { echo "✗ Step 1: could not read #$NUMBER" >&2; exit 1; }
+# 分頁：`--json comments` 只回最舊的 100 則
+gh api "repos/$GITHUB_REPO/issues/$NUMBER/comments" --paginate --jq '.[] | {author_association, body}' \
+  || { echo "✗ Step 1: could not read the comments of #$NUMBER" >&2; exit 1; }
+# <<< read-issue
 ```
 
-`comments` 的每一則都帶 `authorAssociation`（`OWNER` / `MEMBER` / `COLLABORATOR` / `CONTRIBUTOR` / `NONE` …）。Step 2 的 Meeting Plan 那一列要用它（#386）。
+`--- comments ---` 之後一行一則 comment。`comments` 的每一則都帶 `authorAssociation`（REST 叫 `author_association`）。Step 2 的 Meeting Plan 那一列要用它（#386）。
 
 ### Step 2: 判斷當前 Phase
 
@@ -189,7 +200,9 @@ authoritative_source = first_exists([
 4. **Related Commits**：引用此 issue 的 commits
 
 ```bash
-git log --oneline --grep="#$NUMBER" | head -10
+# 有邊界的比對（#348）：`#10` 不會找到 `#107` 或 `owner/repo#10`
+REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" "$NUMBER") || { echo "✗ Step 3: '$NUMBER' is not an issue number" >&2; exit 1; }
+git log --oneline -E --grep="$REF_RE" | head -10
 ```
 
 ### Step 4: 組裝 Current Status 區塊
@@ -316,6 +329,8 @@ Step 5 的區塊從 `NEW_STATUS` 讀這裡組好的區塊：在同一次 Bash �
 
 Managed zone 錨在 **`## Current Status` heading**，**不是**第一個 `---`。依 body 現狀走兩分支：
 
+**沒有寫入權（#364）**：區塊問 `target-place.py access`；不是 `write` 就寫本機紀錄、正文不改，Step 6 照樣回報。
+
 **Branch A — body 已有 `## Current Status`**：從該 heading 起（含其上**緊鄰**的 `---`，若有）到 body 結尾，整段替換為新的 Current Status 區塊。`## Current Status` 以上的所有內容（原始記錄 + 任何 audit blocks）**逐字保留**，只有一個例外：接合處一律是一個空行（見下方接合規則）。排在它**後面**的 audit block 也保留，移到新區塊上方（#791；封閉列舉，只有 `### Clarity Surface`、`### Linked-Context Siblings`、`### Chain pre-flight` 開頭的三種，不得類推；其他 `###` 小節隨舊狀態換掉）。
 
 **Branch B — body 無 `## Current Status`**：把新區塊接在 body 結尾，**保留所有既有內容**，不論 body 有幾個 `---`、`---` 下是什麼。
@@ -331,6 +346,14 @@ case "${NUMBER:-}" in ''|0*|*[!0-9]*) echo "✗ idd-update Step 5: NUMBER '${NUM
 [ -n "${NEW_STATUS:-}" ] || { echo "✗ idd-update Step 5: NEW_STATUS is empty (shell state lost?) — set it from Step 4 and re-run; body not changed" >&2; exit 1; }
 BODY=$(gh api "repos/$GITHUB_REPO/issues/$NUMBER" --jq '.body // ""') \
   || { echo "✗ idd-update Step 5: could not read the body of #$NUMBER (gh's message above) — body not changed" >&2; exit 1; }
+# #364: no write access → the block goes to the local record (references/third-party-target.md), not into the issue.
+UPDATE_ACCESS=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" access --repo "$GITHUB_REPO") || UPDATE_ACCESS=third-party
+if [ "$UPDATE_ACCESS" != write ]; then
+  RECORD=$(printf '%s\n' "$NEW_STATUS" | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" record --repo "$GITHUB_REPO" --number "$NUMBER" --name current-status.md) \
+    || { echo "✗ idd-update Step 5: 對 $GITHUB_REPO 沒有寫入權，本機紀錄也沒有寫成（原因見上）— 正文沒有改" >&2; exit 1; }
+  echo "→ #$NUMBER 的 Current Status 寫在本機：${RECORD}（對 $GITHUB_REPO 沒有寫入權，正文沒有改）"
+  exit 0
+fi
 # The body is read as CommonMark by scripts/lib/current_status_splice.py (the parser the plugin pins): the anchor is the first
 # level-2 heading `Current Status`; what is above it is kept verbatim, joined with one blank line (#413). When the joined
 # block would not be such a heading of its own, or the kept part has HTML or a lone CR (where GitHub ends an HTML block

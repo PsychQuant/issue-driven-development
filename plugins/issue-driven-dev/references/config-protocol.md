@@ -793,6 +793,8 @@ Only `idd-issue` writes back to config, and only in these specific cases:
 
 When writing config for the first time, also create `$PWD/.claude/.idd/local.md` with a brief frontmatter describing the resolution(matches the legacy `.md` companion file convention).
 
+Both cases write only when `scripts/target-place.py remember --repo <target>` prints `write` (#363): the current directory is a clone of the target or a fork of it, or it is a third-party clone and the user chose their own tracking repository (`--tracking`, #192). In every other case — the directory is not in a git work tree, or its `origin` is an unrelated repository — nothing is written, the target is used for this invocation only, and one line tells the user it is not remembered. A target the user names in words counts as `--target`. The rule and its closed list are in [`third-party-target.md`](third-party-target.md).
+
 In all other cases (--target override, candidates pick, walk-up to existing config), the config is **read-only**. A name that `repo-current.py` reports as changed (#683) is not written back either: the person edits `github_repo`.
 
 ## Implementing in a skill

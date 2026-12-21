@@ -70,13 +70,14 @@
 | **23** | Monorepo / multi-repo，要把 issue 開到特定 repo | `idd-issue --target owner/repo` 或 `--target group:<label>` | `--target` | [config-protocol.md](config-protocol.md) |
 | **24** | 要把 issue tag 給 collaborator | `idd-issue --mention <login>[,<login>...]` | `--mention`（自動 fuzzy match + AskUserQuestion fallback）| `rules/tagging-collaborators.md` |
 | **25** | Emergent multi-issue solve from one root — root issue 解到一半 spawn 出 sister bug / follow-up,想全鏈在 1 個 PR review(v2.55.0+ single-root, v2.60.0+ multi-root + DFS/BFS) | `idd-all-chain #N` 或 `idd-all-chain #A #B #C [--bfs]` | （無 — 內部用 `--in-chain` 自動推導 4th mode tuple `(direct-commit, unattended)`）；hard caps per-root depth=3 / global max-issues=10 (v2.60.0+, was 2/5)；eligibility = same-file OR same-skill OR sister-bug；multi-root 時 verify FAIL = per-root halt（其他 root subtree 繼續）| [chain-flow.md](chain-flow.md), [spawn-manifest.md](spawn-manifest.md) |
-| **26** | Multi-finding source(transcript / docx / 老師回饋)— 一個 source 含 ≥2 findings 要分流到 mixed routing(部分 new issue、部分 amend 既存 #N comment / edit / update),用一次 invocation 取代手敲 N 次 atomic skill(v2.56.0+)| `idd-issue source.docx`(auto-trigger when ≥2 findings)或 `idd-issue --multi-finding "text"`(force in)| `--multi-finding` / `--no-multi-finding`(override auto-detect);**互斥**`--bundle-mode`;Stage 2 picker AI surface top-3 candidates 不 decide;Stage 3 batch preview confirm;Stage 4 warn-continue dispatch + per-action footer + jsonl run log at `.claude/.idd/issue-runs/<run_id>.jsonl`(commit 進 git)| `skills/idd-issue/SKILL.md` `## Multi-finding source mode` 段落 |
+| **26** | Multi-finding source(transcript / docx / 老師回饋)— 一個 source 含 ≥2 findings 要分流到 mixed routing(部分 new issue、部分 amend 既存 #N comment / edit / update),用一次 invocation 取代手敲 N 次 atomic skill(v2.56.0+)| `idd-issue source.docx`(auto-trigger when ≥2 findings)或 `idd-issue --multi-finding "text"`(force in)| `--multi-finding` / `--no-multi-finding`(override auto-detect);**互斥**`--bundle-mode`;Stage 2 picker AI surface top-3 candidates 不 decide;Stage 3 batch preview confirm;Stage 4 warn-continue dispatch + per-action footer + jsonl run log at `.claude/.idd/issue-runs/<run_id>.jsonl`(commit 進 git；有第三方原話時只留本機，#421)| `skills/idd-issue/SKILL.md` `## Multi-finding source mode` 段落 |
 | **27** | N 個 unrelated open issues 想一次解（無 emergent 關係，backlog drain）；不指名、要每一張可以跑的 → **`/idd-all`**（不帶 issue，rest mode，#478：只走 PR path、只跑 candidate、其餘列在總報告、已有 PR 或 branch 的不接手）| **`idd-all #A #B #C`**（v2.83.0+ multi-issue batch mode）— conflict-class-**ordered sequential** drain：依 `### Conflict Class` 排序（`E`/`D` 先、同資源 `B`/`C` 相鄰序列化、同檔成組、`A` 不拘），逐一跑完整 idd-all pipeline | （無 — 每 issue 讀 `### Conflict Class`，缺則預設 `D_diagnose_first` surfaced）；**sequential**（真並發 stateful lane = deferred，見 worktree-isolation Case A）；`A` 可選 worktree 隔離供事後手動並行；每張 verify 乾淨就 merge 並 close，之間 `git pull --ff-only`（#392）| [parallel-orchestration.md](parallel-orchestration.md)（取代先前「無內建 bulk-solve」註記；conflict-class taxonomy = 並行安全契約；#37 已以 not planned 結案；自動 merge 與 close 由 #392 做進 `idd-all`）|
 | **28** | 使用者回報以 **GitHub Discussion** 形式抵達（Q&A / Ideas），要納入 IDD intake | `idd-list --discussions`（surface actionable）→ 人判斷 → `idd-issue --from-discussion <url>`（seed + provenance + draft-and-confirm 回文）| `--discussions` / `--from-discussion` | [discussions-intake.md](discussions-intake.md) |
 | **29** | 「之前是不是處理過類似的問題？」— 建案前查重、找舊案考古、引用過往結案紀錄（v2.97.0+，#139）| `idd-find "<free-text query>"`（open+closed 全語料，GitHub relevance 排序 + phase / PR overlay；surfacing-only、read-only）| `--repo` / `--limit N`（filter flags 拒收 → 導流 `idd-list`）| [surfacing-primitives.md](surfacing-primitives.md) |
 | **30** | 「當時為什麼這樣決定？」「X 怎麼運作？」— 還原 decision rationale、查歷史脈絡、不想自己翻 issue（v2.99+，#72）| `idd-ask "<自然語言問題>"`（retrieval delegate idd-find backend → top-N 全文 → grounded 合成答案：claim 必附引用 + source priority + `### Referenced Issues`；surfacing-only、read-only、不觸發 diagnose）| `--repo` / `--limit N`（top-N 上限 10）| [surfacing-primitives.md](surfacing-primitives.md) |
 | **31** | **issue 已 closed 但事情還要做**（當時判定不用做、事後改變主意 — 合法回程）| `gh issue reopen #N` → `/idd-comment --type note` 記重啟理由 → `/idd-update` 撥回 phase → 依「當時為何關」從 diagnose（前提變了）或 implement（純延後）接 | （無 — 全為既有命令組合；判準表見 idd-close SKILL `## Reopen / resume path`）| `skills/idd-close/SKILL.md`（#278）|
 | **32** | **需要外部事實 / 文獻 / 生態系調查**（diagnosis 品質依賴 repo 之外的事實；#277，v2.102.2+）| 手動跑 Claude **Deep Research** → `/idd-comment #N --type note` 回填（摘要 + 連結，不貼全文）→ 續 `idd-diagnose`。順序：**接在 diagnose 上**，非 plan 之後 | （無 — 非綁定；`idd-diagnose` 遇訊號會印 pointer）| `skills/idd-diagnose/SKILL.md`「外部事實蒐集」段；邊界表見下 |
+| **33** | 一次盤點發現好幾件事卡在同一個前提，要一個地方討論「哪些事一起決定」（#775）| `/idd-issue last`（剛才談的同一個主題）或 `/idd-issue last #N #M …`（指名的 issue）→ 一張 `type=meeting` 的討論 issue；已經有同一主題的就補一則留言 | `last` 是 `idd-issue` 的引數，不是新的 skill | [issue-last.md](issue-last.md) |
 
 ### 內部 corpus vs 外部世界 — 查詢工具邊界表（#277）
 
@@ -100,11 +101,11 @@
 `idd-verify #98`（什麼 input flag 都沒帶）跑這個流程找 diff 來源：
 
 ```
-1. 數本地 unpushed commits ref'ing #98:
-   N=$(git log --grep "#98" origin/<default>..HEAD --oneline | wc -l)
-   N>0 → 用 HEAD~N..HEAD（fall through，下一步不跑）
+1. 本地 unpushed commits ref'ing #98 的範圍:
+   RANGE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" --range --base origin/<default> 98)
+   有值 → 用 $RANGE（fall through，下一步不跑）；exit 3（#98 的 commit 不是最後連續的那幾個）→ 停下，請使用者指定輸入
 
-2. N=0 → 查 open PRs ref'ing #98:
+2. 沒有 commit → 查 open PRs ref'ing #98:
    gh pr list --search "#98 in:body" --state open --json number,body,createdAt \
      | jq 'map(select((.body//"") | test("(^|[^A-Za-z0-9_/-])#98([^0-9]|$)")))'   # 精篩，見 references/pr-issue-matching.md
 
