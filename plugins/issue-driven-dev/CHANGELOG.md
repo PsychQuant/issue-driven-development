@@ -537,8 +537,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its first `## Current Status` line (`scripts/lib/heading_keep.py`) must still be in the new body, otherwise nothing is
   written and the exit is 18 (16 and 17 were taken). A body that cannot be read is not replaced. `--allow-heading-loss`
   (edit only) skips the check for a rewrite on purpose. idd-update Step 1 is now a code block that reads comments page by
-  page and parses JSON with gh's `--jq`, never through `echo`; the body is read only by Step 5. Change
-  `idd-345-keep-headings-on-edit`.
+  page and parses JSON with gh's `--jq`, never through `echo`; it prints the body for reading only, and the body
+  written back is the one Step 5 reads in the same call. IDD's own "attachments not uploaded" list, which the upload
+  step removes with its heading, is the one block the check leaves out. Changes `idd-345-keep-headings-on-edit`,
+  `idd-345-fix1`.
 - **`/idd-list` no longer prints "everything you can do is done" while issues wait for a diagnosis (#568).** The
   all-blocked banner was printed whenever nothing was actionable and something was blocked. A listing with 0
   actionable, 3 blocked and 17 undiagnosed issues got the banner, although `/idd-diagnose #N` on those 17 is

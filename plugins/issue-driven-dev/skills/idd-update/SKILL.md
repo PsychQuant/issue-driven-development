@@ -103,14 +103,14 @@ TaskCreate(name="report_update", description="輸出 ✓ Issue #NNN status updat
 
 ### Step 1: 讀取 Issue 完整資訊
 
-只讀判斷 phase 要用的：title、state、labels 與全部 comments。正文由 Step 5 在寫入的同一個呼叫裡讀（#345）。
+正文只供閱讀（Step 4 保留 `### Tasks` 用）；寫回的正文由 Step 5 在同一個呼叫裡重讀（#345）。
 
 ```bash
 # >>> read-issue
 # JSON 只交給 gh 的 --jq：zsh 的 echo 把跳脫的 \n 變成換行，echo 管線送給 jq 會失敗、變數變空（#345）
 case "${NUMBER:-}" in ''|0*|*[!0-9]*) echo "✗ Step 1: NUMBER '${NUMBER:-}' is not an issue number" >&2; exit 1 ;; esac
 [ -n "${GITHUB_REPO:-}" ] || { echo "✗ Step 1: GITHUB_REPO is empty" >&2; exit 1; }
-gh api "repos/$GITHUB_REPO/issues/$NUMBER" --jq '{title, state: (.state | ascii_upcase), labels: [.labels[].name]}' \
+gh api "repos/$GITHUB_REPO/issues/$NUMBER" --jq '({title, state: (.state | ascii_upcase), labels: [.labels[].name]} | tojson), "--- body (read only) ---", (.body // ""), "--- comments ---"' \
   || { echo "✗ Step 1: could not read #$NUMBER" >&2; exit 1; }
 # 分頁：`--json comments` 只回最舊的 100 則
 gh api "repos/$GITHUB_REPO/issues/$NUMBER/comments" --paginate --jq '.[] | {author_association, body}' \
@@ -118,7 +118,7 @@ gh api "repos/$GITHUB_REPO/issues/$NUMBER/comments" --paginate --jq '.[] | {auth
 # <<< read-issue
 ```
 
-第一行是 issue，之後一行一則 comment。`comments` 的每一則都帶 `authorAssociation`（REST 叫 `author_association`）。Step 2 的 Meeting Plan 那一列要用它（#386）。
+`--- comments ---` 之後一行一則 comment。`comments` 的每一則都帶 `authorAssociation`（REST 叫 `author_association`）。Step 2 的 Meeting Plan 那一列要用它（#386）。
 
 ### Step 2: 判斷當前 Phase
 

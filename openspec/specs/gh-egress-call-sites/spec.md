@@ -220,7 +220,7 @@ tests:
 ---
 ### Requirement: An edit that would drop a heading of the issue body is not sent
 
-When `gh-egress.sh edit` sends a body, the REST transport SHALL read the body it replaces before any write of that call (label and assignee calls included). Every heading above the first line that reads exactly `## Current Status` in that body SHALL be in the new body as many times as it is there; otherwise the transport SHALL write nothing and exit 18, naming the headings and `--allow-heading-loss`. What counts as a heading SHALL be only these two kinds, and no other kind SHALL be inferred: (1) an ATX line — after any leading spaces, tabs and blockquote markers, one to six `#` followed by a space, a tab or the end of the line — whether or not a Markdown parser would read it as code; (2) a line made only of `=` or only of `-` directly below a line that is not blank. Without a `## Current Status` line the whole old body SHALL be compared. A body that cannot be read SHALL NOT be replaced: the exit SHALL be gh's own code and the message SHALL say that nothing was written. `--allow-heading-loss`, accepted by `edit` only, SHALL skip the read and SHALL NOT reach gh; another verb SHALL refuse it with exit 14, and so SHALL the wrapper when it stands where a value for `--body`, `--title` or `--body-file` is expected. An edit without a body SHALL NOT read the body. The wrapper SHALL pass exit 18 through.
+When `gh-egress.sh edit` sends a body, the REST transport SHALL read the body it replaces before any write of that call (label and assignee calls included). Every heading above the first line that reads exactly `## Current Status` in that body SHALL be in the new body as many times as it is there; otherwise the transport SHALL write nothing and exit 18, naming the headings and `--allow-heading-loss`. What counts as a heading SHALL be only these two kinds, and no other kind SHALL be inferred: (1) an ATX line — after any leading spaces, tabs and blockquote markers, one to six `#` followed by a space, a tab or the end of the line — whether or not a Markdown parser would read it as code; (2) a line made only of `=` or only of `-` directly below a line that is not blank. Without a `## Current Status` line the whole old body SHALL be compared. One block of the old body SHALL be left out of the comparison, and no other by analogy: IDD's own list of attachments that were not uploaded, from a line `<!-- idd:attachments-not-uploaded -->` to the line `<!-- /idd:attachments-not-uploaded -->` (the upload step removes it with its heading); a start line without its end line SHALL leave the rest of the body in the comparison. A body that cannot be read SHALL NOT be replaced: the exit SHALL be gh's own code and the message SHALL say that nothing was written. `--allow-heading-loss`, accepted by `edit` only, SHALL skip the read and SHALL NOT reach gh; another verb SHALL refuse it with exit 14, and so SHALL the wrapper when it stands where a value for `--body`, `--title` or `--body-file` is expected. An edit without a body SHALL NOT read the body. The wrapper SHALL pass exit 18 through.
 
 #### Scenario: Only the Current Status block is left
 
@@ -243,44 +243,59 @@ When `gh-egress.sh edit` sends a body, the REST transport SHALL read the body it
 | an empty body | anything | 0 |
 | headings | anything, with `--allow-heading-loss` | 0, and the body is not read |
 | a body that cannot be read | anything | gh's code, nothing written |
+| `## Problem` and the not-uploaded attachment list | `## Problem` and the links of the uploaded files | 0 |
+| `## Problem` and the not-uploaded attachment list | the links alone | 18 |
+| `## Problem` and a not-uploaded list without its closing marker | `## Problem` alone | 18 |
 
 
 <!-- @trace
-source: idd-345-keep-headings-on-edit
+source: idd-345-fix1
 updated: 2026-12-21
 code:
+  - plugins/issue-driven-dev/scripts/run-log-local.sh
+  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
   - plugins/issue-driven-dev/skills/idd-update/SKILL.md
-  - plugins/issue-driven-dev/scripts/lib/heading_keep.py
-  - plugins/issue-driven-dev/scripts/gh-egress.sh
-  - plugins/issue-driven-dev/scripts/lib/gh_egress_rest.py
+  - plugins/issue-driven-dev/references/pr-issue-matching.md
   - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/lib/heading_keep.py
+  - plugins/issue-driven-dev/scripts/marketplace-members.py
+  - plugins/issue-driven-dev/references/distribution-detection.md
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/multi-finding-third-party/test.sh
   - plugins/issue-driven-dev/scripts/tests/gh-egress/test.sh
   - plugins/issue-driven-dev/scripts/tests/idd-update-read/test.sh
+  - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
+  - plugins/issue-driven-dev/scripts/tests/commit-issue-ref/test.sh
 -->
 
 ---
 ### Requirement: idd-update reads the issue without an echo-to-jq step
 
-idd-update Step 1 SHALL be a code block that reads the title, the state and the labels through REST and the comments page by page, and that parses every JSON value with gh's `--jq`. No code block of the skill SHALL pass JSON from a variable to `jq` through `echo`. Step 1 SHALL NOT read the body: Step 5 reads it in the same call that writes it.
+idd-update Step 1 SHALL be a code block that reads the title, the state, the labels and the body through REST and the comments page by page, and that parses every JSON value with gh's `--jq`. No code block of the skill SHALL pass JSON from a variable to `jq` through `echo`. The body Step 1 prints SHALL be for reading only (the `### Tasks` Step 4 keeps, the original record Scope Changes compares with): the body Step 5 writes back SHALL be the one Step 5 reads in the same call that writes it.
 
 #### Scenario: An echo that reads backslashes
 
 - **WHEN** Step 1 and Step 5 run under bash with `xpg_echo` or under zsh, and the issue has a body of several lines and a comment that holds a control character
-- **THEN** Step 1 prints the issue line and one valid JSON line per comment, and the body Step 5 sends starts with every line of the body it read
+- **THEN** Step 1 prints the issue line, every line of the body, and one valid JSON line per comment, and the body Step 5 sends starts with every line of the body it read
 
 <!-- @trace
-source: idd-345-keep-headings-on-edit
+source: idd-345-fix1
 updated: 2026-12-21
 code:
+  - plugins/issue-driven-dev/scripts/run-log-local.sh
+  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
   - plugins/issue-driven-dev/skills/idd-update/SKILL.md
-  - plugins/issue-driven-dev/scripts/lib/heading_keep.py
-  - plugins/issue-driven-dev/scripts/gh-egress.sh
-  - plugins/issue-driven-dev/scripts/lib/gh_egress_rest.py
+  - plugins/issue-driven-dev/references/pr-issue-matching.md
   - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/lib/heading_keep.py
+  - plugins/issue-driven-dev/scripts/marketplace-members.py
+  - plugins/issue-driven-dev/references/distribution-detection.md
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/multi-finding-third-party/test.sh
   - plugins/issue-driven-dev/scripts/tests/gh-egress/test.sh
   - plugins/issue-driven-dev/scripts/tests/idd-update-read/test.sh
+  - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
+  - plugins/issue-driven-dev/scripts/tests/commit-issue-ref/test.sh
 -->

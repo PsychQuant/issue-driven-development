@@ -73,9 +73,11 @@ run_in() { # $1 = the shell and its options, $2 = label
   out="$(cd "$TMP" && env PATH="$TMP/bin:$PATH" FIX="$TMP" NUMBER=7 GITHUB_REPO=o/r $sh -c "$READ" 2>"$TMP/err")"; rc=$?
   assert_exit "$label: the read-issue block succeeds" 0 "$rc"
   assert_grep "$label: … the issue line (state as Step 2 compares it)" '"state":"OPEN"' "$(printf '%s\n' "$out" | sed -n 1p)"
-  assert_eq "$label: … one line per comment, after the issue line" 3 "$(printf '%s\n' "$out" | grep -c .)"
-  assert_eq "$label: … every comment line is valid JSON (the U+0001 stays escaped)" 2 \
-    "$(printf '%s\n' "$out" | sed -n '2,$p' | python3 -c 'import json,sys; print(sum(1 for l in sys.stdin if json.loads(l).get("author_association")))')"
+  printf '%s\n' "$out" > "$TMP/out1"
+  assert_true "$label: … the body is printed for reading, every line of it (Step 4 keeps ### Tasks from it)" \
+    'python3 -c "import sys; o=open(sys.argv[1]).read(); b=open(sys.argv[2]).read(); sys.exit(0 if \"--- body (read only) ---\n\" + b + \"\n--- comments ---\n\" in o else 1)" "$TMP/out1" "$TMP/body.txt"'
+  assert_eq "$label: … one valid JSON line per comment after the comments line (the U+0001 stays escaped)" 2 \
+    "$(sed -n '/^--- comments ---$/,$p' "$TMP/out1" | sed 1d | python3 -c 'import json,sys; print(sum(1 for l in sys.stdin if l.strip() and json.loads(l).get("author_association")))')"
   rm -f "$TMP/sent"
   # shellcheck disable=SC2086
   # HOME: the local record of a third-party issue goes below it (#364) — never the real one

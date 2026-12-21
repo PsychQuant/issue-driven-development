@@ -1170,6 +1170,16 @@ assert_exit "#345: … the same setext heading dropped is refused" 18 "$RC"
 printf '%s\n' '## Problem' '' '```' '## not a heading in Markdown, counted anyway' '```' > "$OLD"
 e345 --body $'## Problem\n\nrewritten without the block'
 assert_exit "#345: a heading-shaped line in a code block counts too (no parser exemption)" 18 "$RC"
+# the one block left out: IDD's list of attachments not uploaded, which the upload step later removes with its heading
+printf '%s\n' '## Problem' '' 'text' '' '<!-- idd:attachments-not-uploaded -->' '### Attachments not uploaded（未上傳的附件）' '' \
+  '| File | Bytes | SHA-256 |' '|---|---|---|' '<!-- /idd:attachments-not-uploaded -->' > "$OLD"
+e345 --body $'## Problem\n\ntext\n\n[a.pdf](https://example.test/a.pdf)'
+assert_exit "#345: the upload step removes the not-uploaded list with its heading: sent" 0 "$RC"
+e345 --body $'[a.pdf](https://example.test/a.pdf), long enough'
+assert_exit "#345: … but dropping another heading with it is refused" 18 "$RC"
+printf '%s\n' '## Problem' '<!-- idd:attachments-not-uploaded -->' '### Attachments not uploaded' > "$OLD"
+e345 --body $'## Problem\n\nthe list is gone'
+assert_exit "#345: a list without its closing marker is not left out" 18 "$RC"
 printf '%s\n' '> ## Quoted heading' '' 'text' > "$OLD"
 e345 --body $'text only, long enough'
 assert_exit "#345: a heading inside a blockquote counts too" 18 "$RC"
