@@ -484,6 +484,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`docs/commands.md` says what each command does with a Complexity line it cannot route (#339).** The verdict table
+  said that `/idd-plan`, `/idd-implement` and `/idd-all` stop before doing anything and that every non-routable line
+  is withheld; `/idd-all` stops after its own diagnose, and a diagnosed meeting is not judged on its Complexity line.
+  The `/idd-plan` and `/idd-all` sections now say what they print when the Diagnosis has no Complexity section, and
+  the `/idd-all` section says how rest mode reports an issue that its own diagnosis leaves not actionable.
 - **The unattended example of `choice-first-decision-rendering` names an issue (#569).** It still read `/idd-all
   --pr`, which since #478 is a rest run over every open issue; it now reads `/idd-all #N --pr`, as MANIFESTO does.
   Change `idd-569-unattended-example`.
