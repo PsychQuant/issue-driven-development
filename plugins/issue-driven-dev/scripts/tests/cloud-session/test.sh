@@ -273,6 +273,11 @@ whole_run() { # shell name
   assert_grep "… and that verify was Claude-only" "Claude-only (the Codex leg did not run)" "$body"
   step 'PRC_DIR='; assert_grep "Phase 5 again: the open pull request is reused" "reusing https://github.com/o/r/pull/77" "$OUT"
   assert_eq "… no second one" 1 "$(st 'len(d["pulls"])')"
+  # review of PR #860: the body of the open pull request cannot be changed (here GitHub does not answer for it)
+  echo repos/o/r/pulls/77 > "$CLOUD_GH/fail"; step 'PRC_DIR='; rm -f "$CLOUD_GH/fail"
+  assert_exit "Phase 5 again, the body cannot be refreshed: stops" 1 "$RC"
+  refute_grep "… and does not say the body was refreshed" "body refreshed" "$OUT"
+  assert_grep "… it says the pull request keeps its earlier text" "keeps its earlier text" "$OUT"
   step 'ACTION_ITEMS=""'; assert_exit "Phase 6" 0 "$RC"
   assert_eq "the pull request and the issue are open, and main did not move" "open open base" \
     "$(st 'd["pulls"][0]["state"] + " " + d["issues"]["7"]["state"]') $(git -C "$O" log -1 --format=%s main)"

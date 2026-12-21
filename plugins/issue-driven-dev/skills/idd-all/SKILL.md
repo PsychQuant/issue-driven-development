@@ -2292,10 +2292,13 @@ EOF
     echo "   Put this reason in the Phase 6 report (Stopped:). Phase 5c will stop too: without a PR it finds none; with the old PR its text was not refreshed."
   elif [ -n "$PR_URL" ]; then
     # the title goes along only when the person was shown the title and the body (PR_SHOWN names both)
-    bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" pr-edit "${PR_URL##*/}" --repo "$GITHUB_REPO" --body "$PR_BODY" \
-        ${PR_SHOWN:+--title} ${PR_SHOWN:+"$PR_TITLE"} ${PR_SHOWN:+--shown} ${PR_SHOWN:+"$PR_SHOWN"} --scrub-attested "$SCRUB_LEVEL" >/dev/null \
-      || echo "⚠ could not refresh the body of $PR_URL (gh-egress exit $?: 10 or more = it refused the text, below 10 = gh failed)"
-    echo "→ reusing $PR_URL (body refreshed)"
+    # a body that was not refreshed stops the run here: the open PR would go on with the text of an earlier round
+    if bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" pr-edit "${PR_URL##*/}" --repo "$GITHUB_REPO" --body "$PR_BODY" \
+        ${PR_SHOWN:+--title} ${PR_SHOWN:+"$PR_TITLE"} ${PR_SHOWN:+--shown} ${PR_SHOWN:+"$PR_SHOWN"} --scrub-attested "$SCRUB_LEVEL" >/dev/null; then
+      echo "→ reusing $PR_URL (body refreshed)"
+    else
+      PRW_RC=$?; abort "the body of $PR_URL was not refreshed (gh-egress exit $PRW_RC) — the open PR keeps its earlier text. 10 or more: the wrapper refused the text; correct what its lines above name and run this block again. Below 10: gh failed. Put this in the Phase 6 report (Stopped:)"
+    fi
   else
     PR_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" pr-create --repo "$GITHUB_REPO" --title "$PR_TITLE" --head "$BRANCH" \
         --base="$DEFAULT_BRANCH" --body "$PR_BODY" ${PR_SHOWN:+--shown} ${PR_SHOWN:+"$PR_SHOWN"} --scrub-attested "$SCRUB_LEVEL"); PRW_RC=$?

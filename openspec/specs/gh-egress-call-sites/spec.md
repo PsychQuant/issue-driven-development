@@ -282,7 +282,7 @@ tests:
 
 `--base` and `--head` SHALL take the next argument as their value, as the transport does, and SHALL NOT be part of the digest `--shown` names: that digest is the title and then the body, the same one `scripts/publish-gate.sh` computes for the pull request text, so that one approval of the person serves both.
 
-Every code block of a skill or a reference that opens or rewrites a pull request SHALL call these verbs: `idd-implement` Step 5.5, `idd-all-chain` Phase 3, `references/pr-flow.md`, and `idd-all` Phase 5 (open with `pr-create`; refresh the open one with `pr-edit`, sending the title along only when `PR_SHOWN` is set). `idd-all` Phase 5 SHALL resolve the privacy level in the block that sends, and SHALL say, when the pull request was not opened, whether the wrapper refused the text or `gh` failed. In a rest run `close-stage.py push` opens or refreshes the pull request itself; before that call the block SHALL run `gh-egress.sh check` on the title and the body file, and when it refuses SHALL push the branch without opening or changing a pull request and print one line for the report.
+Every code block of a skill or a reference that opens or rewrites a pull request SHALL call these verbs: `idd-implement` Step 5.5, `idd-all-chain` Phase 3, `references/pr-flow.md`, and `idd-all` Phase 5 (open with `pr-create`; refresh the open one with `pr-edit`, sending the title along only when `PR_SHOWN` is set). `idd-all` Phase 5 SHALL resolve the privacy level in the block that sends, and SHALL say, when the pull request was not opened, whether the wrapper refused the text or `gh` failed. When `pr-edit` of the open pull request fails, `idd-all` Phase 5 SHALL NOT say that the body was refreshed: it SHALL stop the run with exit 1 and say that the open pull request keeps its earlier text, and whether the wrapper refused the text or `gh` failed. In a rest run `close-stage.py push` opens or refreshes the pull request itself; before that call the block SHALL run `gh-egress.sh check` on the title and the body file, and when it refuses SHALL push the branch without opening or changing a pull request and print one line for the report.
 
 Limits — the complete list: (1) `close-stage.py` still calls `gh pr create` and `gh pr edit` itself; the check before it covers the same text, and nothing checks a call of `close-stage.py push` made outside `idd-all`; (2) the message of a merge commit (`commit_title`, `commit_message`) is not a pull request title or body and passes no gate here; (3) review comments and review bodies are not covered by these verbs.
 
@@ -332,26 +332,29 @@ Limits — the complete list: (1) `close-stage.py` still calls `gh pr create` an
 | `skills/idd-all/SKILL.md` Phase 5 | `gh api "repos/$GITHUB_REPO/pulls" -X POST …` and `gh api "repos/$GITHUB_REPO/pulls/…" -X PATCH …` | `gh-egress.sh" pr-create …` and `gh-egress.sh" pr-edit …`; `SCRUB_LEVEL` resolved in the block; the message says `10 or more` for a refusal |
 | `skills/idd-all/SKILL.md` Phase 5, rest run | — | `gh-egress.sh" check --title … --body-file …` before `close-stage.py push` |
 
+
 <!-- @trace
-source: idd-832-pull-request-egress
+source: idd-832-fix1
 updated: 2026-12-21
 code:
-  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
-  - plugins/issue-driven-dev/rules/privacy-scrubbing.md
-  - plugins/issue-driven-dev/references/chain-flow.md
-  - plugins/issue-driven-dev/scripts/lib/gh_egress_rest.py
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
-  - plugins/issue-driven-dev/references/pr-flow.md
+  - plugins/issue-driven-dev/references/worktree-isolation.md
+  - plugins/issue-driven-dev/scripts/marketplace-members.py
+  - plugins/issue-driven-dev/scripts/ic-stale.py
   - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/references/claude-code-remote-tools.md
-  - plugins/issue-driven-dev/scripts/egress-callsites.py
-  - plugins/issue-driven-dev/scripts/gh-egress.sh
+  - plugins/issue-driven-dev/scripts/lib/workdirs.py
+  - plugins/issue-driven-dev/references/distribution-detection.md
+  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
+  - plugins/issue-driven-dev/scripts/idd-clone.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/issueprs.py
 tests:
-  - plugins/issue-driven-dev/scripts/tests/gh-egress/test.sh
-  - plugins/issue-driven-dev/scripts/tests/merge-and-close-contract/test.sh
-  - plugins/issue-driven-dev/scripts/tests/gh-egress-rollout/test.sh
+  - plugins/issue-driven-dev/scripts/tests/ci-gate-stopped/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-clone-cleanup/test.sh
+  - plugins/issue-driven-dev/scripts/tests/ic-stale/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-workdirs/test.sh
+  - plugins/issue-driven-dev/scripts/tests/issue-prs/test.sh
+  - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
+  - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
 -->
 
 ---
