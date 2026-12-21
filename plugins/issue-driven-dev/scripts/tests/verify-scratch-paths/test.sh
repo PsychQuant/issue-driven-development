@@ -199,10 +199,14 @@ while IFS= read -r gf; do
   # writes 0 bytes, and the loop then certifies "no mentions" about text it was
   # never given -- the same silent-zero-iterations failure as a missing file,
   # one layer down on a missing VALUE.
+  # Two forms refuse it: the `:?` guard on a body held in a variable, or a copy of the body file that is compared
+  # with it afterwards (idd-comment since PR #854: a copy that fails part of the way, or a body file that is not
+  # there, stops the block; `$(cat …)` would also drop the body's last line ends).
   case "$BODY" in
-    *'${COMMENT_BODY:?'*) pass "$rel: refuses an unset draft body" ;;
+    *'${COMMENT_BODY:?'*|*'cp "$BODY_FILE" "$TAG_DIR/comment-body.md" && cmp -s "$BODY_FILE" "$TAG_DIR/comment-body.md" ||'*)
+      pass "$rel: refuses an unset draft body" ;;
     *) fail "$rel: refuses an unset draft body" \
-            "no \${COMMENT_BODY:?...} guard — an unset body yields a 0-byte file and a silent pass" ;;
+            "no \${COMMENT_BODY:?...} guard and no checked copy — an unset body yields a 0-byte file and a silent pass" ;;
   esac
   case "$BODY" in
     *'-s "$TAG_DIR/comment-body.md"'*) pass "$rel: refuses an EMPTY staged body" ;;
@@ -210,7 +214,7 @@ while IFS= read -r gf; do
             "COMMENT_BODY=\"\" passes :? and still stages nothing" ;;
   esac
   # (a)+(c) producer before consumer, in this file.
-  P=$(printf '%s\n' "$BODY" | grep -n '> "\$TAG_DIR/comment-body.md"' | head -1 | cut -d: -f1)
+  P=$(printf '%s\n' "$BODY" | grep -nE '(> |cp "\$BODY_FILE" )"\$TAG_DIR/comment-body.md"' | head -1 | cut -d: -f1)
   C=$(printf '%s\n' "$BODY" | grep -n "grep -oE '@\[A-Za-z0-9-\]" | head -1 | cut -d: -f1)
   if [ -n "$P" ] && [ -n "$C" ] && [ "$P" -lt "$C" ]; then
     pass "$rel: the body is staged BEFORE the gate reads it"

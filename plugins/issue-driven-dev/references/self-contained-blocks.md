@@ -11,7 +11,7 @@ NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" || exit 1
 ```
 
-執行的人把 placeholder 換成這次的值，**保留單引號**（值在檢查之前不會被 shell 展開）。沒填、空的、形狀不對，helper 以 1 結束，區塊在這裡停下。
+執行的人把 placeholder 換成這次的值，**保留單引號**（值在檢查之前不會被 shell 展開）。值裡的單引號寫成 `'\''`（結束引號、一個跳脫的單引號、再開引號），例如 `'/work/it'\''s'`：不這樣寫，值在 helper 檢查之前就提早結束引號，剩下的部分會被 shell 當成指令讀（PR #854）。沒填、空的、形狀不對，helper 以 1 結束，區塊在這裡停下。
 
 placeholder 與種類是封閉列舉，只有這六種，不得自創：
 

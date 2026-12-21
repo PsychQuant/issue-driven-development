@@ -51,11 +51,12 @@ block() {
 run_block() {
   local sh="$1" e args=(); shift
   for e in "$@"; do args+=(-e "$e"); done
-  { printf '%s\n' 'gh() { : > "$GH_CALLED"; cat "$GH_BODY"; }'
+  { printf '%s\n' 'gh() { : > "$GH_CALLED"; cat "$GH_BODY"; return "${GH_RC:-0}"; }'
+    [ -z "${PRE:-}" ] || printf '%s\n' "$PRE"   # lines put before the block: a stand-in for a command
     if [ "$#" -gt 0 ]; then sed "${args[@]}" "$TMP/block.sh"; else cat "$TMP/block.sh"; fi; } > "$TMP/run.sh"
   OUT=$(cd "$TMP/work" && env -u NUMBER -u GITHUB_REPO -u CWD -u ISSUE_NUMBERS -u ROOT_ISSUES_SORTED -u N_ROOTS \
         -u TAG_DIR -u COMMENT_BODY -u SCRUB_LEVEL -u MENTION_ATTESTED \
-        CLAUDE_PLUGIN_ROOT="$ROOT" GH_BODY="${GHB:-$TMP/body}" EGRESS_LOG="$TMP/egress.log" GH_CALLED="$TMP/gh-called" TMPDIR="$TMP/scratch" "$sh" "$TMP/run.sh" 2>&1); RC=$?
+        CLAUDE_PLUGIN_ROOT="$ROOT" GH_BODY="${GHB:-$TMP/body}" GH_RC="${GHRC:-0}" EGRESS_LOG="$TMP/egress.log" GH_CALLED="$TMP/gh-called" TMPDIR="$TMP/scratch" "$sh" "$TMP/run.sh" 2>&1); RC=$?
 }
 printf 'An issue body with no clarity block.\n' > "$TMP/body"
 mkdir -p "$TMP/scratch"
@@ -63,6 +64,8 @@ printf '%s\n' '[{"login":"alice","name":"A"},{"login":"bob","name":null}]' > "$T
 printf 'Thanks @alice, see the note below.\n' > "$TMP/comment-ok.md"
 printf 'Thanks @mallory.\n' > "$TMP/comment-stranger.md"
 printf 'No mention here.\n' > "$TMP/comment-plain.md"
+printf 'Thanks @alice.\n\n\n' > "$TMP/comment-trailing.md"
+mkdir -p "$TMP/it's here"; printf 'Plain, from a folder whose name has a quote.\n' > "$TMP/it's here/comment.md"
 : > "$TMP/comment-empty.md"
 FILL_N="s|'<N>'|'42'|g"; FILL_REPO="s|'<OWNER/REPO>'|'o/r'|g"; FILL_CWD="s|'<CWD>'|'$TMP/work'|g"
 
@@ -168,6 +171,27 @@ for sh in bash zsh; do
   post "$TMP/comment-ok.md"
   assert_true "F17 the collaborator list cannot be read → a mention is not verified, stops (exit $RC)" "[ $RC -ne 0 ]"
   assert_file_absent "F18 … and nothing was posted" "$TMP/egress.log"
+  # PR #854 review: a list read only in part (one page, then a failure) verifies nothing
+  GHB="$TMP/collab.json"; GHRC=1
+  post "$TMP/comment-ok.md"
+  assert_true "F19 the list's read fails after a page that names the account → stops (exit $RC)" "[ $RC -ne 0 ]"
+  assert_file_absent "F20 … and nothing was posted" "$TMP/egress.log"
+  unset GHRC
+  # the file is posted as it was written, byte for byte, or not at all
+  post "$TMP/comment-trailing.md"
+  assert_exit "F21 a body that ends in blank lines → posted" 0 "$RC"
+  assert_true "F22 … byte for byte, its last line ends included" "cmp -s '$TMP/comment-trailing.md' '$TMP/egress.log.body'"
+  rm -f "$TMP/egress.log" "$TMP/egress.log.body"
+  PRE='cp() { head -c 5 "$1" > "$2"; return 1; }'
+  post "$TMP/comment-ok.md"
+  assert_true "F23 the copy into the scratch directory fails part of the way → stops (exit $RC)" "[ $RC -ne 0 ]"
+  assert_file_absent "F24 … and nothing was posted" "$TMP/egress.log"
+  unset PRE
+  # a value that holds a single quote is written with '\'' inside the quotes (references/self-contained-blocks.md)
+  run_block "$sh" "$FILL_N" "$FILL_REPO" "s|'<SCRUB>'|'warn'|g" "s|'<FILE>'|'$TMP/it'\\\\''s here/comment.md'|g"
+  assert_exit "F25 a file path with a single quote, written as the reference says → posted" 0 "$RC"
+  assert_grep "F26 … the file that was meant" "from a folder whose name has a quote" "$(cat "$TMP/egress.log.body" 2>/dev/null)"
+  rm -f "$TMP/egress.log" "$TMP/egress.log.body"
   unset GHB
 done
 

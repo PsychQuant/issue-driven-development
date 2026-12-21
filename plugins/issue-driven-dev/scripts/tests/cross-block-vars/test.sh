@@ -55,6 +55,19 @@ assert_grep "a read after a here-document in an indented block is reported" '7: 
 printf '%s\n' "${F}bash" 'cat <<EOF' '$(for k in "${KEPT[@]}"; do echo "  ok #$k"; done)' 'failed at "$PHASE"' 'EOF' "$F" > "$TMP/heredoc.md"
 assert_eq "a quote and a # inside \$( … ) in a here-document do not hide the reads after it" '1: KEPT PHASE' "$(reads "$TMP/heredoc.md")"
 
+# PR #854 review: an assignment that does not stay in the shell of the block is not a value set in the block
+{
+  printf '%s\n' "${F}bash" 'N=5 bash -c "echo x"' 'echo "$N"' "$F" ''                                     # line 1
+  printf '%s\n' "${F}bash" 'OUT=$(M=7; echo "$M")' 'echo "$M $OUT"' "$F" ''                                  # line 6
+  printf '%s\n' "${F}bash" 'X=1 Y=2 env | grep X' 'echo "$X$Y"' "$F" ''                                       # line 11
+  printf '%s\n' "${F}bash" 'A=1 B=$(date)' 'echo "$A $B"' 'C=x >/dev/null' 'echo "$C"' "$F"                 # line 16: legal
+} > "$TMP/scope.md"
+OUT=$(reads "$TMP/scope.md")
+assert_grep "NAME=value command: the value is the command's only, a later read is reported" '1: N' "$OUT"
+assert_grep "an assignment inside \$( … ) does not reach the block's shell" '6: M' "$OUT"
+assert_grep "two assignments before a command are both the command's" '11: X Y' "$OUT"
+assert_eq "assignments on their own, or before only a redirection, are the block's (3 blocks reported of 4)" "3" "$(printf '%s\n' "$OUT" | grep -c .)"
+
 echo "A2. the legal forms are not reported"
 {
   printf '%s\n' "${F}bash" "NUMBER='<N>'; REPO='<OWNER/REPO>'" 'gh issue view "$NUMBER" --repo "$REPO"   # $COMMENTED' \

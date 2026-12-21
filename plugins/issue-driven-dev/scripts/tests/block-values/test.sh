@@ -110,4 +110,16 @@ for sh in bash zsh; do
   assert_grep "E4 $sh: … to the gate line" "gate evaluated for #42" "$OUT"
 done
 
+# PR #854 review: a value with a single quote in it ends the quotes early unless it is written as '\'' there
+REF="$PLUGIN/references/self-contained-blocks.md"
+assert_output_grep "F1 the reference says how a single quote in a value is written" "寫成 \`'\\''\`" "$REF"
+mkdir -p "$TMP/it's"
+printf '%s\n' "D='$TMP/it'\\''s'" 'python3 -I "$1" dir="$D" && printf "%s" "$D"' > "$TMP/q.sh"
+for sh in bash zsh; do
+  command -v "$sh" >/dev/null 2>&1 || continue
+  OUT=$("$sh" "$TMP/q.sh" "$BV" 2>&1); RC=$?
+  assert_exit "F2 $sh: a directory with a quote, written as the reference says → accepted" 0 "$RC"
+  assert_eq "F3 $sh: … and the value is that directory" "$TMP/it's" "$OUT"
+done
+
 print_summary "block-values"

@@ -84,6 +84,30 @@ def lex(src, heredoc=False):
     stack = ["hd"] if heredoc else []   # 'dq' | 'hd' | ['cs', depth] | 'bt' | 'br' | ['ar', depth]
     n, i = len(src), 0
     word_start, decl = True, False
+    # PR #854 review. An assignment inside $( … ) or ` … ` ends with that subshell (scopes: the assignments of each open
+    # one, by index), and NAME=value before a command name is that command's only (cmd: [command name seen, the
+    # assignments made before it in this simple command]; saved: the state of the enclosing command of a subshell).
+    scopes, cmd, saved = [], [False, []], []
+
+    def add_assign(pos, name):
+        assigns.append((pos, name))
+        if scopes:
+            scopes[-1].append(len(assigns) - 1)
+        return len(assigns) - 1
+
+    def new_command():
+        cmd[0], cmd[1] = False, []
+
+    def enter_sub():
+        scopes.append([])
+        saved.append((cmd[0], cmd[1]))
+        new_command()
+
+    def leave_sub(pos):
+        for k in scopes.pop() if scopes else []:
+            if assigns[k] is not None:
+                assigns[k] = (assigns[k][0], assigns[k][1], pos)
+        cmd[0], cmd[1] = saved.pop() if saved else (False, [])
 
     def top():
         if not stack:
@@ -97,7 +121,9 @@ def lex(src, heredoc=False):
         keep = []
         for name, depth in pending:
             if depth >= len(stack):
-                assigns.append((pos, name))
+                k = add_assign(pos, name)
+                if not cmd[0]:
+                    cmd[1].append(k)
             else:
                 keep.append((name, depth))
         pending[:] = keep
@@ -109,6 +135,7 @@ def lex(src, heredoc=False):
             return i + 3
         if src.startswith("$(", i):
             stack.append(["cs", 0])
+            enter_sub()
             return i + 2
         if src.startswith("${", i):
             j = i + 2
@@ -139,8 +166,11 @@ def lex(src, heredoc=False):
                 i += 1
             elif c == "$":
                 i = dollar(i)
+                if stack and isinstance(stack[-1], list) and stack[-1][0] == "cs" and src[i - 1] == "(":
+                    word_start = True   # a command starts inside the $( … ), as it does at the top level
             elif c == "`":
                 stack.append("bt")
+                enter_sub()
                 i += 1
                 word_start = True
             else:
@@ -181,10 +211,10 @@ def lex(src, heredoc=False):
                 name, j = m.group(0), m.end()
                 rest = src[j:j + 4].lstrip(" \t")
                 if rest.startswith("=") and not rest.startswith("=="):
-                    assigns.append((j, name))
+                    add_assign(j, name)
                 elif rest[:2] in ("++", "--") or re.match(r"(?:[-+*/%&|^]|<<|>>)=", rest):
                     reads.append((i, name))
-                    assigns.append((j, name))
+                    add_assign(j, name)
                 else:
                     reads.append((i, name))
                 i = j
@@ -195,6 +225,7 @@ def lex(src, heredoc=False):
         if c == "\n":
             flush(i)
             decl = False
+            new_command()
             i += 1
             word_start = True
             while heredocs:
@@ -211,15 +242,25 @@ def lex(src, heredoc=False):
                     # the body expands like a double-quoted string; a `$( … )` in it is code again
                     r2, a2 = lex(src[start:i], heredoc=True)
                     reads.extend((start + p, nm) for p, nm in r2)
-                    assigns.extend((start + p, nm) for p, nm in a2)
+                    for a in a2:
+                        if len(a) == 3:   # it ended with a subshell of the here-document
+                            assigns.append((start + a[0], a[1], start + a[2]))
+                        else:
+                            add_assign(start + a[0], a[1])
             continue
         if c in " \t;&|":
             flush(i)
             if c in ";&|":
                 decl = False
+                new_command()
             i += 1
             word_start = True
             continue
+        if word_start and not cmd[0] and c not in "<>(){}!#" and not c.isdigit() and not ASSIGN_RE.match(src, i):
+            cmd[0] = True   # the command name: an assignment before it was the command's, not the block's
+            for k in cmd[1]:
+                assigns[k] = None
+            cmd[1] = []
         if c == "'":
             e = src.find("'", i + 1)
             i = n if e < 0 else e + 1
@@ -238,9 +279,11 @@ def lex(src, heredoc=False):
             if stack and stack[-1] == "bt":
                 flush(i)
                 stack.pop()
+                leave_sub(i)
                 word_start = False
             else:
                 stack.append("bt")
+                enter_sub()
                 word_start = True
             i += 1
             continue
@@ -272,6 +315,7 @@ def lex(src, heredoc=False):
             if stack and isinstance(stack[-1], list):
                 if stack[-1][1] == 0:
                     stack.pop()
+                    leave_sub(i)
                 else:
                     stack[-1][1] -= 1
             i += 1
@@ -301,38 +345,37 @@ def lex(src, heredoc=False):
             elif decl:
                 m = NAME_RE.match(src, i)
                 if m and (m.end() == n or src[m.end()] in WORD_BREAK + ")"):
-                    assigns.append((m.end(), m.group(0)))
+                    add_assign(m.end(), m.group(0))
             m = FOR_RE.match(src, i)
             if m:
-                assigns.append((m.end(), m.group(1)))
+                add_assign(m.end(), m.group(1))
             m = PRINTF_V_RE.match(src, i)
             if m:
-                assigns.append((m.end(), m.group(1)))
+                add_assign(m.end(), m.group(1))
             if READ_RE.match(src, i):
                 e = i
                 while e < n and src[e] not in "\n;|&<)":
                     e += 1
                 for tok in src[i:e].split()[1:]:
                     if NAME_RE.fullmatch(tok):
-                        assigns.append((e, tok))
+                        add_assign(e, tok)
         word_start = False
         i += 1
     flush(n)
-    return reads, assigns
+    return reads, [a for a in assigns if a is not None]
 
 
 def unset_reads(block):
     """Names the block reads before it assigns them, in first-read order."""
     reads, assigns = lex(block)
-    first = {}
-    for pos, name in assigns:
-        if name not in first or pos < first[name]:
-            first[name] = pos
+    spans = {}   # name → [(from, to)]: where an assignment holds; one made in a subshell ends with it
+    for a in assigns:
+        spans.setdefault(a[1], []).append((a[0], a[2] if len(a) == 3 else float("inf")))
     out = []
     for pos, name in sorted(reads):
         if is_env(name) or name in out:
             continue
-        if name in first and first[name] <= pos:
+        if any(start <= pos < end for start, end in spans.get(name, ())):
             continue
         out.append(name)
     return out

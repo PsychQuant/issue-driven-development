@@ -504,7 +504,7 @@ echo "→ calibrate header: status=${PW_STATUS:-unread} disclosures=${PW_DISCLOS
 
 Post 前最後一道防線，與送出寫在 Step 4 的**同一個區塊**（#414）：每次 Bash 呼叫都是新的 shell，分開的區塊讀不到前一個建的暫存目錄。
 
-先用 Write 把留言定稿寫進 `mktemp -d` 建的目錄裡的一個檔案。區塊開頭四個值由你填入，保留單引號：`<N>` issue 號、`<OWNER/REPO>`、`<SCRUB>`（`enforce`、`warn` 或 `light`）、`<FILE>` 那個檔案的絕對路徑。沒填或填錯，區塊在送出前停下。
+先用 Write 把留言定稿寫進 `mktemp -d` 建的目錄裡的一個檔案。區塊開頭四個值由你填入，保留單引號，值裡的單引號寫成 `'\''`：`<N>` issue 號、`<OWNER/REPO>`、`<SCRUB>`（`enforce`、`warn` 或 `light`）、`<FILE>` 那個檔案的絕對路徑。沒填或填錯，區塊在送出前停下。
 
 ### Step 4: Post comment
 
@@ -547,9 +547,9 @@ done
 # 「Post 前最後一道防線」的 gate
 # **永遠靜默通過**。與 `rules/tagging-collaborators.md` 同一輪修掉的是同一個缺陷，
 # 只是這一份沒有人往外看一格。
-COMMENT_BODY=$(cat "$BODY_FILE") || { echo "✗ cannot read the comment file — refusing" >&2; exit 1; }
-: "${COMMENT_BODY:?draft body not set — refusing to certify 'no mentions' about text that was never staged}"
-printf '%s' "$COMMENT_BODY" > "$TAG_DIR/comment-body.md"
+# 原檔照位元組複製，複製失敗或不完整就停（PR #854）：寫一半的檔不驗證、不送出；`$(cat …)` 會吃掉結尾換行。
+cp "$BODY_FILE" "$TAG_DIR/comment-body.md" && cmp -s "$BODY_FILE" "$TAG_DIR/comment-body.md" || {
+  echo "✗ the comment file could not be copied whole into the scratch directory — refusing" >&2; exit 1; }
 [ -s "$TAG_DIR/comment-body.md" ] || {
   echo "✗ staged comment body is empty — refusing" >&2; exit 1; }
 
@@ -561,8 +561,11 @@ if [ -n "$MENTIONS" ]; then
   # `[...]` and `--paginate` both matter: the loop below runs `.[] | select(.login == …)` on this file.
   # Without the brackets `--jq` emits a stream of objects and every mention is refused (jq rc=5);
   # without `--paginate`, collaborator 31 onward is refused as unverified.
-  gh api repos/$OWNER/$REPO/collaborators --paginate --jq '[.[] | {login, name}]' \
-    | jq -s 'add // []' > "$TAG_DIR/collaborators.json"
+  # Every page or none (PR #854): a read that fails after some pages leaves a list that looks valid and is not whole.
+  gh api repos/$OWNER/$REPO/collaborators --paginate --jq '[.[] | {login, name}]' > "$TAG_DIR/collaborator-pages.json" || {
+    echo "✗ the collaborator list could not be read in full — a mention cannot be verified; refusing to post" >&2; exit 1; }
+  jq -s 'add // []' "$TAG_DIR/collaborator-pages.json" > "$TAG_DIR/collaborators.json" || {
+    echo "✗ the collaborator list could not be read — refusing to post" >&2; exit 1; }
 fi
 
 for handle in $(printf '%s' "$MENTIONS"); do
