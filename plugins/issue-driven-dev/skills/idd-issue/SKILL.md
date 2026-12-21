@@ -1823,6 +1823,8 @@ Stage 2 完成所有 findings 後 print 完整 dispatch table + single AskUserQu
 [Execute all] [Edit row N] [Cancel]
 ```
 
+原話不是使用者本人說的列，行尾標 `[third party]`（模型逐筆判斷，`[Edit row N]` 可改）；確認後的列數是 Stage 4.5 的 `THIRD_PARTY_FINDINGS`（#421）。
+
 - `[Execute all]` → 進 Stage 4 dispatch
 - `[Edit row N]` → re-invoke Stage 2 picker for row N only,其他 rows 保留;re-pick 完成後回 Stage 3 preview
 - `[Cancel]` → 退出 skill,**no GitHub side effect**,**no jsonl written**
@@ -1909,7 +1911,7 @@ The `IDD_JSONL_GITIGNORE_GATE=false` env var bypass remains the **explicit** esc
 
 1. **Stage 4 dispatch** loop iterates the planned `gh issue create/comment/edit` actions, accumulating each result (success / failure with `retry_hint`) into in-memory `RUN_LOG_ENTRIES` array — NOT to disk yet
 2. **Stage 4.5 gate** fires AFTER the dispatch loop completes (or on early abort within the loop). Decides jsonl materialization fate per `JSONL_GITIGNORE_DECISION`
-3. **Materialize**: only if gate decision is `committed` / `not-applicable` / `bypass-env-var` / `add-exception` / `skip-commit` does the jsonl actually get written via one-shot `jq -n ... > $JSONL_PATH`. `abort` discards in-memory entries; jsonl never reaches disk.
+3. **Materialize**: only if gate decision is `committed` / `not-applicable` / `bypass-env-var` / `add-exception` / `skip-commit` / `third-party-local` does the jsonl actually get written via one-shot `jq -n ... > $JSONL_PATH`. `abort` discards in-memory entries; jsonl never reaches disk.
 
 The name "Stage 4.5" indicates "gate fires after Stage 4 dispatch loop, before jsonl persistence". Already-dispatched GitHub actions are NOT rolled back on `abort` (they're committed user intent from Stage 3 confirmation) — but the local audit artifact (jsonl) is suppressed.
 
@@ -1995,6 +1997,15 @@ JSONL_WRITE_GUARD() {
 # materialize + Stage 4.5 abort-path all use the same $JSONL_PATH variable.
 JSONL_WRITE_GUARD
 
+# >>> third-party-run-log
+# #421：有 [third party] 的列，run log 只留本機，凌駕下面所有判定；沒設、不是數字、script 失敗都算（通用的閘是 #395）
+if ! TP_DECISION=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/run-log-local.sh" --count "${THIRD_PARTY_FINDINGS-}" --run-id "$RUN_ID" --path "$JSONL_PATH"); then
+  JSONL_GITIGNORE_DECISION="third-party-local"
+elif [ -n "$TP_DECISION" ]; then
+  JSONL_GITIGNORE_DECISION="$TP_DECISION"
+fi
+# <<< third-party-run-log
+
 # Cache the gate decision for this dispatch batch — gate fires once, not per-issue.
 if [ -z "${JSONL_GITIGNORE_DECISION:-}" ]; then
   # Escape hatch: env var bypass for CI / unattended runs.
@@ -2067,6 +2078,7 @@ fi
 | `committed` | jsonl path NOT ignored — proceed with normal write + commit |
 | `not-applicable` | outside git work tree — jsonl written as local file, no commit attempt |
 | `bypass-env-var` | `IDD_JSONL_GITIGNORE_GATE=false` set — same as `committed` but audit cites env var |
+| `third-party-local` | a finding quotes a third party (#421): local only, in `.git/info/exclude`, overrides the rest |
 | (unset → enters AskUserQuestion) | ignored, source captured in `$IGNORE_SOURCE` for agent prose |
 
 If decision is `committed` / `not-applicable` / `bypass-env-var` → silent pass with 1-line audit. **Stage 4 dispatch has already completed at this point** (per dispatch→gate→materialize ordering invariant above) — the gate is the green light for materializing the in-memory `RUN_LOG_ENTRIES` to disk as the jsonl file. No further dispatch work needed;proceed to materialization.
@@ -2252,6 +2264,9 @@ case "$JSONL_GITIGNORE_DECISION" in
   "not-applicable")
     # Outside git work tree: jsonl writes as local file, no commit attempted.
     # Dispatch summary shows "Not applicable" status (no continuity contract to violate).
+    ;;
+  "third-party-local")
+    # #421: local only, never `git add`
     ;;
   "committed")
     # Standard path: jsonl path not ignored, write + commit normally.
