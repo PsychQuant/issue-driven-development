@@ -514,6 +514,43 @@ tests:
 -->
 
 ---
+### Requirement: The findings of a failed verify are not written as blockers
+
+`idd-update` SHALL write into `### Blocking` only what keeps the next step from starting and lies outside the code, and only these two kinds: a question the maintainer has to answer, and a dependency on another issue, an upstream fix or an outside condition. The findings of a verify round that failed SHALL go into a section of their own, `### Open verify findings`, which stays until a later verify round passed (a fix in progress keeps it); a condition that has to hold before the issue is closed, and not before it is fixed, is noted there. A finding whose Action is `Needs decision` is written into both. How the gate reads `### Blocking` does not change.
+
+#### Scenario: The fix round after a failed verify
+
+- **GIVEN** verify round 1 failed with two Blocking findings and nothing else is in the way
+- **WHEN** `idd-update` has written the status and `idd-implement` asks the gate
+- **THEN** the issue is actionable
+
+##### Example: what idd-update writes after a verify that failed
+
+| `### Blocking` | `### Open verify findings` | The gate reads a blocker |
+| --- | --- | --- |
+| `- (none)` | `- row 1, HIGH: …` | no |
+| `- waits for #12` | `- row 1, HIGH: …` | yes, `- waits for #12` |
+
+<!-- @trace
+source: idd-445-fix1
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/scripts/lib/verifyhistory.py
+  - plugins/issue-driven-dev/scripts/lib/stopmode.py
+  - plugins/issue-driven-dev/scripts/lib/reviewrules.py
+  - plugins/issue-driven-dev/scripts/plugin-dirs.py
+  - plugins/issue-driven-dev/scripts/verify-round.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-all-phase4-count/test.sh
+  - plugins/issue-driven-dev/scripts/tests/actionability-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/check-plugin-presence/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-round/rounds.sh
+-->
+
+---
 ### Requirement: A fence that opens on a list marker belongs to the list item
 
 A code fence that opens on the line of a list marker (`-`, `*`, `+`, a number with `.` or `)`, also nested) SHALL hide a Diagnosis heading inside it, as any other fence does. It SHALL end at its closing line or at the first line that is not blank and is not indented to the text of the item.
@@ -552,4 +589,94 @@ tests:
   - plugins/issue-driven-dev/scripts/tests/stage45-carveout-migration/test.sh
   - plugins/issue-driven-dev/scripts/tests/prepend-note-placement/test.sh
   - plugins/issue-driven-dev/scripts/tests/latest-diagnosis/test.sh
+-->
+
+---
+### Requirement: idd-all says so when the session is not in auto permission mode
+
+An unattended `/idd-all` run SHALL be run with the session in `auto` permission mode. The plugin SHALL read the mode in a hook, because a skill cannot read it. When `/idd-all` starts, typed by the user or invoked through the Skill tool, and the session's mode is neither `auto` nor `bypassPermissions`, the hook SHALL add one line of context that names the mode and says how to start a session in `auto` mode. In every other case it SHALL print nothing. The hook SHALL NOT deny or block a prompt or a tool call, and SHALL exit 0 on any input, including input it cannot read. `idd-all` SHALL print that line to the user before its first tool call, and SHALL put it in the run report of an unattended run. It SHALL use only the line that came with this invocation: a line left in the context by an earlier turn does not count, because the mode may have changed since.
+
+#### Scenario: An unattended run starts in the default mode
+
+- **GIVEN** the session's permission mode is `default`
+- **WHEN** the user types `/idd-all #5`
+- **THEN** the hook adds one line that names `default` and `--permission-mode auto`
+- **AND** the prompt is not blocked
+
+#### Scenario: Input the hook cannot read
+
+- **WHEN** the hook receives input that is not a JSON object, or that has no permission mode
+- **THEN** it prints nothing and exits 0
+
+##### Example: what the hook prints
+
+| What starts | Permission mode | Printed |
+| --- | --- | --- |
+| typed `/idd-all #5` | `default` | one line |
+| typed `/idd-all #5` | `acceptEdits` | one line |
+| typed `/idd-all #5` | `plan` | one line |
+| typed `/idd-all #5` | `dontAsk` | one line, saying the call is denied |
+| typed `/idd-all #5` | `auto` | nothing |
+| typed `/idd-all #5` | `bypassPermissions` | nothing |
+| the Skill tool with `idd-all` | `default` | one line |
+| typed `/idd-list` | `default` | nothing |
+| the Skill tool with `idd-verify` | `default` | nothing |
+| typed `/idd-all #5` | absent | nothing |
+
+
+<!-- @trace
+source: idd-341-permission-mode-and-plan-abort
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/skills/idd-list/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/README.md
+  - plugins/issue-driven-dev/skills/idd-plan/SKILL.md
+  - plugins/issue-driven-dev/references/actionability-gate.md
+  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
+  - plugins/issue-driven-dev/hooks/hooks.json
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/hooks/permission-mode-note.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/plan-abort-phase/test.sh
+  - plugins/issue-driven-dev/scripts/tests/permission-mode-note/test.sh
+-->
+
+---
+### Requirement: A rejected plan leaves the issue at diagnosed
+
+When the user rejects or aborts the plan that `idd-plan` presents, the phase of the issue SHALL stay `diagnosed`. `idd-plan` SHALL NOT set it to `needs-fix`: that phase SHALL mean that a verify did not pass, and nothing else. The comment that records the abort SHALL have the heading `## Plan Aborted`, and `idd-plan` SHALL post it before it synchronises the status of the issue, so that the synchronisation sees it; `idd-update` and `idd-list` SHALL read a `## Plan Aborted` comment by an account that can write as the phase `diagnosed`, whatever plan comment precedes it.
+
+#### Scenario: The plan is rejected
+
+- **GIVEN** an issue with a Diagnosis and an Implementation Plan comment
+- **WHEN** the user rejects the plan in plan mode
+- **THEN** `idd-plan` posts a comment with the heading `## Plan Aborted`
+- **AND** the phase of the issue is `diagnosed`, and the next step the list suggests is to plan again
+
+##### Example: phase by the last comment
+
+| Last phase comment | Phase |
+| --- | --- |
+| `## Diagnosis` | `diagnosed` |
+| `## Implementation Plan` | `planning` |
+| `## Plan Aborted` after `## Implementation Plan` | `diagnosed` |
+| `## Verify` that did not pass | `needs-fix` |
+
+<!-- @trace
+source: idd-341-permission-mode-and-plan-abort
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/skills/idd-list/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/README.md
+  - plugins/issue-driven-dev/skills/idd-plan/SKILL.md
+  - plugins/issue-driven-dev/references/actionability-gate.md
+  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
+  - plugins/issue-driven-dev/hooks/hooks.json
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/hooks/permission-mode-note.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/plan-abort-phase/test.sh
+  - plugins/issue-driven-dev/scripts/tests/permission-mode-note/test.sh
 -->

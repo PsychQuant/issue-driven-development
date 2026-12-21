@@ -119,6 +119,7 @@ gh issue view $NUMBER --repo $GITHUB_REPO --json title,body,labels,state,comment
 | Diagnosis | `diagnosed` |
 | Implementation Plan | `planning` |
 | Meeting Plan | `planning` |
+| Plan Aborted（`idd-plan` 的計畫被拒絕或中止，#500）| `diagnosed` |
 | Implementation Complete | `implemented` |
 | Verify (PASS) | `verified` |
 | Verify (FAIL / findings) | `needs-fix` |
@@ -126,7 +127,7 @@ gh issue view $NUMBER --repo $GITHUB_REPO --json title,body,labels,state,comment
 
 Meeting Plan 那一列只算作者是 OWNER / MEMBER / COLLABORATOR 的 comment（#386，見下）。
 
-判斷依據：掃描 comments 中的 `## Diagnosis`、`## Implementation Plan`、`## Meeting Plan`（type=meeting 的計畫，heading 以 `## Meeting Plan` 開頭即命中，#383）、`## Implementation Complete`、`## Verify`、`## Closing Summary` 標題。**比對大小寫不敏感、1-6 個井號、井號與字之間的裝飾字元（emoji）**（#295）—— 這些 heading 全部由 LLM 依模板生成、寫入端沒有任何 normalization，所以 `## Closing summary` 這類漂移是預期而非例外；此處硬要求大小寫只會讓 phase 停在舊值，而 phase 停在舊值正是 `idd-close` Step 6 存在的理由。
+判斷依據：掃描 comments 中的 `## Diagnosis`、`## Implementation Plan`、`## Meeting Plan`（type=meeting 的計畫，heading 以 `## Meeting Plan` 開頭即命中，#383）、`## Plan Aborted`（只算作者是 OWNER / MEMBER / COLLABORATOR 的 comment；它之前的計畫不再算數，phase 回到 `diagnosed`，不是 `needs-fix`，#500）、`## Implementation Complete`、`## Verify`、`## Closing Summary` 標題。**比對大小寫不敏感、1-6 個井號、井號與字之間的裝飾字元（emoji）**（#295）—— 這些 heading 全部由 LLM 依模板生成、寫入端沒有任何 normalization，所以 `## Closing summary` 這類漂移是預期而非例外；此處硬要求大小寫只會讓 phase 停在舊值，而 phase 停在舊值正是 `idd-close` Step 6 存在的理由。
 
 **比對維持寬鬆（`present_re` 那一側），但 `Closing Summary → closed` 這一條額外要求 issue 的 GitHub `state` 真的是 `CLOSED`。**
 
@@ -179,10 +180,11 @@ authoritative_source = first_exists([
    - 移除的需求
    - 調整的做法
 
-3. **Blocking**：當前的阻塞項
-   - verify 未通過的 findings
+3. **Blocking**：下一步動不了的原因，而且在程式之外。只有這兩種（封閉列舉，不得類推）：
    - 等待使用者確認的問題
-   - 依賴其他 issue
+   - 依賴其他 issue、上游的修正或外部條件
+
+   verify 沒通過的 findings **不寫在這裡**，寫進 `### Open verify findings`：actionability gate 把 `### Blocking` 當成外部阻擋，寫進來的話要修它們的下一輪 `/idd-implement` 會被擋下（#445）。close 之前才需要的條件（例如要在實機上看一次）也寫在那裡，句尾註明「close 之前」。只有報告 Action 是 `Needs decision` 的列兩邊都寫：它等使用者決定。
 
 4. **Related Commits**：引用此 issue 的 commits
 
@@ -209,6 +211,9 @@ git log --oneline --grep="#$NUMBER" | head -10
 
 ### Blocking
 - {blocker 1, or "(none)"}
+
+{### Open verify findings —— **僅在**最新一輪 verify 沒通過時出現，一列一項（報告的列號、嚴重度、一句話，附報告連結）；
+ 之後有一輪 verify 通過（phase 是 verified 或 closed）才整節拿掉；修正中、還沒重新 verify 時留著。見 Step 3 第 3 點。}
 
 {### Tasks —— **僅在**給了 --tasks-file 或 body 已有此小節時出現；否則整節省略。
  見下方「### Tasks 小節」。**不得**照本模板無條件輸出——那會製造一個假的
