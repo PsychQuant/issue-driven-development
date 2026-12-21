@@ -460,6 +460,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`/idd-clarify` writes only rows that can be read again (#343).** The model sometimes wrote a Type or a Status of its own, and
+  the gate of `/idd-diagnose` or a later `--status` then misread the row. A new block is checked before it is written
+  (`clarity-gate.py --check-block`), `--status` finds its row also in a body saved in the browser (CRLF), and the final
+  report of `/idd-all` stops reading the block at the next heading. Change `idd-343-clarity-block-checked`.
+
 - **A repository without a remote no longer leaves an action item on every issue (#552).** The lookup for existing work ran
   `git fetch origin` there, failed and answered `unknown`, which an unattended run reports each time. It sees that there is
   no remote, says so, and reads the clone's own `idd/N` branches. Change `idd-552-no-remote-no-fetch`.

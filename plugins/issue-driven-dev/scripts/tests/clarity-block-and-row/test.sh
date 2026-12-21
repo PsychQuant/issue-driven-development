@@ -169,4 +169,26 @@ H4_INSIDE="$HEAD
 | extra | surfaced |"
 assert_eq "D8 idd-diagnose: a level-4 heading does not end the block (unchanged)" "2" "$(diagnose_surfaced "$H4_INSIDE")"
 
+echo "E. a body saved in the browser has CRLF line ends (#343)"
+CRLF="$(printf '%s' "$CANON" | sed "s/$/$(printf '\r')/")"
+assert_eq "E1 the rows are still addressable" '| ambiguity | "b" | both? | resolved @ 2026-09-08T09:00:00Z |' "$(row_of "$CRLF" 2)"
+assert_eq "E2 the block still ends before the next section" "" "$(row_of "$CRLF" 4)"
+
+echo "F. a new block is checked before it is written (#343)"
+# spectra-scenario: idd-clarify / the model writes a type of its own / what the check of a new block refuses
+cb() { printf '%b\n' "$1" | python3 -I "$PLUGIN/scripts/clarity-gate.py" --check-block >"$TMP/cb.out" 2>"$TMP/cb.err"; printf '%s' "$?"; }
+H4='### Clarity Surface(idd-clarify run T)\n\n| Type | Source | Question for you | Status |\n|---|---|---|---|\n'
+assert_eq "F1 the three classes, surfaced" 0 "$(cb "$H4| terminology | \"a\" | ? | surfaced |\n| ambiguity | \"b\" | ? | surfaced |\n| missing-context | \"c\" | ? | surfaced |")"
+assert_eq "F2 the empty marker" 0 "$(cb "$H4| (none) | — | no issues detected | passed |")"
+assert_eq "F3 the unattended table" 0 "$(cb '### Clarity Surface(idd-clarify run T, unattended)\n\n| Type | Source | Question for you | Status | Reason |\n|---|---|---|---|---|\n| terminology | "a" | ? | deferred | unattended-auto-Step-4.6-deferred |')"
+assert_eq "F4 a type in bold with a suffix" 1 "$(cb "$H4| **Terminology — x** | \"a\" | ? | surfaced |")"
+assert_grep "F5 … the message names the row and the types" 'row 1: Type "**Terminology — x**"' "$(cat "$TMP/cb.err")"
+assert_eq "F6 a type outside the list" 1 "$(cb "$H4| unstated-rationale | \"a\" | ? | surfaced |")"
+assert_eq "F7 a status outside the list" 1 "$(cb "$H4| ambiguity | \"a\" | ? | open |")"
+assert_eq "F8 no table" 1 "$(cb '### Clarity Surface(x)\n\nnothing found')"
+assert_eq "F9 a table without a Status column" 1 "$(cb '### Clarity Surface(x)\n\n| Type | Source |\n|---|---|\n| ambiguity | a |')"
+assert_eq "F10 no block" 1 "$(cb 'text')"
+assert_eq "F11 a table without rows" 1 "$(cb "$H4")"
+assert_grep "F12 idd-clarify runs it on the new block" 'clarity-gate.py" --check-block' "$(cat "$CLARIFY")"
+
 print_summary
