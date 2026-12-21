@@ -1455,5 +1455,8 @@ S445="$(sed -n '/^3\. \*\*Blocking\*\*/,/^4\. /p' "$UPDATE")"
 assert_grep "#445: idd-update sends the findings to that section" "### Open verify findings" "$S445"
 assert_grep "#445: … and not to Blocking" "**不寫在這裡**" "$S445"
 refute_grep "#445: the old instruction is gone" "   - verify 未通過的 findings" "$S445"
+TPL="$(sed -n '/^{### Open verify findings/,/}$/p' "$UPDATE")"
+assert_grep "#445: the section stays until a later round passes" "verify 通過" "$TPL"
+refute_grep "#445: … not until the phase leaves needs-fix" "離開 needs-fix 就整節拿掉" "$TPL"
 
 print_summary "actionability-gate"

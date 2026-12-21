@@ -212,7 +212,7 @@ git log --oneline --grep="#$NUMBER" | head -10
 - {blocker 1, or "(none)"}
 
 {### Open verify findings —— **僅在**最新一輪 verify 沒通過時出現，一列一項（報告的列號、嚴重度、一句話，附報告連結）；
- phase 離開 needs-fix 就整節拿掉。見 Step 3 第 3 點。}
+ 之後有一輪 verify 通過（phase 是 verified 或 closed）才整節拿掉；修正中、還沒重新 verify 時留著。見 Step 3 第 3 點。}
 
 {### Tasks —— **僅在**給了 --tasks-file 或 body 已有此小節時出現；否則整節省略。
  見下方「### Tasks 小節」。**不得**照本模板無條件輸出——那會製造一個假的

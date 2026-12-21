@@ -172,6 +172,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(HERE, "lib"))
 import cloudsession  # noqa: E402  scripts/lib/cloudsession.py — is this a Claude Code cloud session? (#416)
 import reststate  # noqa: E402  scripts/lib/reststate.py — what the state of a rest run is
+import codexprobe  # noqa: E402  scripts/lib/codexprobe.py — can the cross-model seat run? (#629)
 import workflows  # noqa: E402  scripts/lib/workflows.py — does a push to the default branch publish?
 import rendered  # noqa: E402  scripts/lib/rendered.py
 from ghread import (CI_GATE, CI_GATE_RESULTS, GH, GIT, SLEEP, TEST, Stop, comment_hidden, gh_json, git, issue_comments, issue_view, iso,  # noqa: E402
@@ -618,7 +619,7 @@ def cmd_rest_review(argv):
 def cmd_init(argv):
     keys = ["--cwd", "--repo", "--issue", "--path", "--requested-path", "--interaction", "--branch",
             "--default", "--review", "--in-chain", "--stop", "--merged-branch", "--rest-root", "--rest-token"]
-    a = parse(argv, {k: "value" for k in keys})
+    a = parse(argv, {k: "value" for k in keys + ["--codex-call"]})   # --codex-call: optional (#629)
     cwd0, issue0 = raw_flag(argv, "--cwd"), raw_flag(argv, "--issue")
     if cwd0 and os.path.isdir(cwd0) and re.match(r"^[0-9]+$", issue0 or ""):
         # The place first (#478): in the directory that a rest run made for this issue nothing is written without the
@@ -789,6 +790,12 @@ def write_record(a, cwd, root):
         # #659: where the local CI gate leaves its result for this run to accept (ci_guardrail). Chosen here, not passed in.
         "ci_results": os.path.dirname(spath),
     }
+    # #629: the cross-model seat is probed once, before the run does anything. A used-up quota holds for the whole run:
+    # the run goes on to the pull request, and no automatic merge follows, also when a later round has the seat again.
+    if a.get("--codex-call"):
+        code, line = codexprobe.probe(a["--codex-call"], "", codexprobe.SECONDS)
+        state["cross_model_quota"] = code == codexprobe.QUOTA
+        print(line)
     make_state_dir(cwd)
     try:
         with state_lock(cwd, a["--issue"]):
@@ -1054,6 +1061,10 @@ def cmd_reset(argv):
                       file=sys.stderr)
             if finish and os.path.isdir(state_dir(a["--cwd"])):
                 paths.append(None)   # the gate's answer and the marker are removed below, under the same locks
+            if TEST and os.environ.get("IDD_RESET_PAUSE"):   # another run can take the issue over here (#634)
+                open(os.environ["IDD_RESET_PAUSE"] + ".checked", "w").close()
+                while not os.path.exists(os.environ["IDD_RESET_PAUSE"] + ".go"):
+                    time.sleep(0.05)
             if not paths:
                 return 0           # #602 r2: nothing to delete — no state directory and no lock file are created
             try:
@@ -1069,6 +1080,12 @@ def cmd_reset(argv):
                       file=sys.stderr)
                 lock = None
             try:
+                if mine and os.path.lexists(state_path(a["--cwd"], a["--issue"])) and run_identity(cwd, n)["run_id"] != mine:
+                    # #634: looked at again under the lock; another run that came between the two looks keeps its record
+                    # and its marker
+                    print(f"close-stage: the run state of #{n} is of another /idd-all (this run was {mine}) — nothing is "
+                          "removed", file=sys.stderr)
+                    return 4
                 for path in paths:
                     if path is not None and os.path.lexists(path):
                         os.unlink(path)
@@ -1745,6 +1762,9 @@ def merge_gate(st, rc, gate, sha, accept=None):
     if accept:
         accept["set_aside"] = accepted_gate(st, rc, gate, sha, accept)
         return
+    if st.get("cross_model_quota") is True:   # #629: written by init; only a person's recorded decision merges such a run
+        raise Stop("guardrail 1 (cross-model seat) — the quota of the cross-model seat was used up when this run started: "
+                   "the run opens the pull request and does not merge by itself")
     mode = st.get("verify_stop")
     rounds = st.get("rounds") or []
     # A result `next` answered with fix is never merged as it stands (verify r2 #3), with or without a stop mode.

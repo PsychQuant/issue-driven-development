@@ -122,8 +122,8 @@ def declared(plugin):
 
 
 def parts(version):
-    """(x, y, z) of a version that begins with three numbers, else None."""
-    m = re.match(r"^([0-9]+)\.([0-9]+)\.([0-9]+)(?![0-9.])", version)
+    """(x, y, z) of a version that is exactly three numbers, else None."""
+    m = re.fullmatch(r"([0-9]+)\.([0-9]+)\.([0-9]+)", version)   # 0.7.0-rc.1 and 0.7.0dev are not x.y.z
     return tuple(int(x) for x in m.groups()) if m else None
 
 

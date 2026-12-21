@@ -400,6 +400,9 @@ mk_plugin "$H" codex-pro codex-pro 0.9.0; mk_plugin "$H" codex-pro codex-pro 0.1
 assert_eq "#824: the highest version of the cache, by number" "ok 0.11.0 cache $C/0.11.0" "$(loc "$H")"
 man() { mkdir -p "$D/$1/.claude-plugin"; printf '{"name":"codex-pro"%s}' "$2" > "$D/$1/.claude-plugin/plugin.json"; }
 man new ',"version":"0.7.0"'; man old ',"version":"0.6.9"'; man bare ''; man odd ',"version":"main"'
+man rc ',"version":"0.7.0-rc.1"'; man dev ',"version":"0.7.0dev"'
+assert_eq "#824: a version that only begins with x.y.z" "version-unknown  declared $D/rc" "$(loc "$H" "$D/rc")"
+assert_eq "#824: … also without a separator" "version-unknown  declared $D/dev" "$(loc "$H" "$D/dev")"
 assert_eq "#824: declared, at the floor" "ok 0.7.0 declared $D/new" "$(loc "$H" "$D/new")"
 assert_eq "#824: declared and too old: the cache does not stand in" "too-old 0.6.9 declared $D/old" "$(loc "$H" "$D/old")"
 assert_eq "#824: declared without a version" "version-unknown  declared $D/bare" "$(loc "$H" "$D/bare")"

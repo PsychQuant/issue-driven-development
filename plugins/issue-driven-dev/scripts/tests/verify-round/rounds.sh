@@ -17,7 +17,9 @@ for s in requirements logic security regression devils-advocate codex; do
   # spec-example: idd-verify / how a finding shows that code is reached
   assert_grep "$s: a claim read from the code alone is marked" "read only, not traced from the entry point" "$R"
   refute_grep "$s: nothing about earlier rounds when there is none" "earlier verify rounds" "$R"
+  assert_grep "$s: … and the chain is written when it is known" "chain of calls from the entry point to that code" "$R"
 done
+assert_grep "codex: the chain as the diff shows it" "chain of calls from the entry point to that code as the diff shows it" "$(flat "$D/rules_codex.md")"
 assert_grep "the devil's advocate checks a premise before it confirms" "check its premise yourself" "$(flat "$D/rules_devils-advocate.md")"
 # spec-example: idd-verify / which rules a seat gets
 rules code no-behaviour-change; R="$(flat "$D/rules_regression.md")"
@@ -56,7 +58,8 @@ PY
 cat > "$W/bin/gh" <<'SH2'
 #!/usr/bin/env bash
 case "$*" in
-  *"/comments"*) [ -z "${GH_DOWN:-}" ] || exit 1; cat "$COMMENTS" ;;
+  *"/comments"*) [ -z "${GH_DOWN:-}" ] || exit 1
+    n=$(printf '%s' "$*" | sed -n 's|.*issues/\([0-9]*\)/comments.*|\1|p'); if [ -f "$COMMENTS.$n" ]; then cat "$COMMENTS.$n"; else cat "$COMMENTS"; fi ;;
   *"/permission"*) case "$*" in *outsider*) echo '{"permission":"read"}' ;; *) echo '{"permission":"write"}' ;; esac ;;
   *markdown*) [ -z "${GH_DOWN:-}" ] || exit 1
     for a in "$@"; do case "$a" in text=@*) f="${a#text=@}" ;; esac; done
@@ -104,6 +107,17 @@ echo x > "$D/diff.patch"; vr codex-prompt --dir "$D"
 assert_output_grep "the cross-model prompt holds the list itself" "DECIDEDLIMIT" "$D/codex-prompt.md"; refute_output_grep "… and no path" "$D" "$D/codex-prompt.md"
 hist "$S1"; assert_grep "a report on the commit under review is not an earlier round" "0 earlier round(s)" "$OUT"
 assert_file_absent "… and leaves no list" "$D/settled.md"
+# spec-example: idd-verify / which earlier rounds count, and in what order
+old_report "$W/r2b" "$S0" "$S2" '| 1 | HIGH | SECONDROUND | logic | Blocking |'
+python3 "$W/comment.py" 1 me OWNER "$W/r1" 2 me OWNER "$W/r2b" 3 me OWNER "$W/r1" > "$COMMENTS"; hist "$S3"
+assert_true "a report of an older commit posted again stays the earlier round" \
+  "[ \$(grep -n 'reviewed up to $S1' '$D/settled.md' | cut -d: -f1) -lt \$(grep -n 'reviewed up to $S2' '$D/settled.md' | cut -d: -f1) ]"
+printf '## Verify (via PR #9)\n**Full report**: elsewhere\n' > "$W/ptr"
+python3 "$W/comment.py" 1 me OWNER "$W/ptr" > "$COMMENTS"; python3 "$W/comment.py" 2 me OWNER "$W/r2b" > "$COMMENTS.9"
+hist "$S3"; assert_grep "a pointer on the issue: the report on the pull request is read" "SECONDROUND" "$(cat "$D/settled.md" 2>/dev/null)"
+rm -f "$COMMENTS.9"
+python3 "$W/comment.py" 1 me OWNER "$W/r1" 2 me OWNER "$W/rx" 3 me OWNER "$W/rg" 4 outsider COLLABORATOR "$W/ro" \
+  5 me OWNER "$W/plan" 6 me OWNER "$W/dec" 7 me OWNER "$W/chat" > "$COMMENTS"
 export GH_DOWN=1; hist "$S2"; unset GH_DOWN; assert_exit "GitHub does not answer: exit 3, the round goes on" 3 "$RC"
 assert_file_absent "… without a list" "$D/settled.md"; U="$D"
 
@@ -147,6 +161,11 @@ mine '{}'; assert_exit "a row to fix without a place: not posted" 1 "$RC"; asser
 mine '{"1": {"at": "nofile.sh:1", "kind": "quoting"}}'; assert_exit "a file that is not there" 1 "$RC"
 mine '{"1": {"at": "a.sh:99", "kind": "quoting"}}'; assert_exit "a line that is not there" 1 "$RC"
 mine '{"1": {"at": "a.sh:4", "kind": "Blocking thing"}}'; assert_exit "a kind the gate would read as a finding" 1 "$RC"
+# spec-example: idd-verify / a report GitHub did not render still names its places
+report '**FAIL** — 1 blocking, 0 in-scope fix, 0 follow-up' '| 1 | HIGH | once more | logic | Blocking |'; ranged; echo '{}' > "$D/places.json"
+GH_DOWN=1 check_here; assert_exit "GitHub does not render it, and a place is missing: not posted" 1 "$RC"
+printf '{"1": {"at": "a.sh:4", "kind": "quoting"}}' > "$D/places.json"; GH_DOWN=1 check_here
+assert_exit "… with the place: exit 3, as before" 3 "$RC"; assert_output_grep "… and the section is in it" "Convergence: going round" "$D/master.md"
 # spec-example: idd-verify / what a report says about the rounds
 mine '{"1": {"at": "a.sh:4", "kind": "Quoting"}}'; assert_exit "a third round on the same defect: posted" 0 "$RC"; M="$(cat "$D/master.md")"
 assert_grep "the line was written by the last fix, from git" '| 3 | 1 | ./a.sh:4 | Quoting | the last fix |' "$M"
@@ -167,6 +186,20 @@ old_report "$W/r2" "$S0" "$S2" '| 1 | HIGH | again | logic | Blocking |'
 python3 "$W/comment.py" 1 me OWNER "$W/r1" 2 me OWNER "$W/r2" > "$COMMENTS"; hist "$S3"
 mine '{"1": {"at": "a.sh:4", "kind": "quoting"}}'
 assert_output_grep "a round whose report gives no places" "Convergence: not checked (the report of round 2 does not say" "$D/master.md"
+
+# a file the change deleted is not at the reviewed commit
+H="$(git_fixture_mktemp)" || exit 1; git_fixture_init "$H"
+echo x > "$H/gone.sh"; git -C "$H" add -A; git -C "$H" commit -q -m b; HB=$(git -C "$H" rev-parse HEAD)
+git -C "$H" rm -q gone.sh; echo y > "$H/kept.sh"; git -C "$H" add -A; git -C "$H" commit -q -m h; HH=$(git -C "$H" rev-parse HEAD)
+assert_eq "a place in a file the change deleted is refused" "refused" "$(python3 - "$PLUGIN/scripts/lib" "$H" "$HB" "$HH" <<'PY'
+import sys; sys.path.insert(0, sys.argv[1]); import verifyhistory as v
+rows = [{"row": "1", "severity": "HIGH", "action": "Blocking"}]
+try:
+    v.locate(sys.argv[2], rows, {"1": {"at": "gone.sh", "kind": "k"}}, sys.argv[3], sys.argv[4], None); print("accepted")
+except v.BadPlaces:
+    print("refused")
+PY
+)"
 
 echo "verify-round: the probe of the cross-model seat"
 cat > "$W/bin/probe-call" <<'SH2'

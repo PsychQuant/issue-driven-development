@@ -1083,21 +1083,13 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/ci-preflight.sh" --stage start --interaction
 
 #### Step 0.66: 跨模型那一席現在能不能用（#629）
 
-動工前探測一次，額度用完這件事一開始就說，不等 verify 跑完。它只決定要告訴使用者什麼；每一輪 verify 派出之前 `idd-verify` 會自己再看一次（中間可能已經重置）。rest mode 整個 run 只在第一張之前跑一次：
-
-```bash
-PAI_DIR=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/plugin-dirs.py" locate --plugin parallel-ai-agents --marketplace parallel-ai-agents --min 2.19.0 | jq -r .dir)
-. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh"
-if ! idd_is_cloud_session && [ -n "$PAI_DIR" ]; then python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify-round.py" probe --codex-call "$PAI_DIR/bin/codex-call"; echo "→ probe exited $?"; fi
-```
-
-結束碼是 10（額度用完）時照下面做，其餘一律繼續、不必提（封閉列舉）：
+Step 0.7 的 `init` 動工前探測一次（`--codex-call`；雲端 session 與 `--in-chain` 的 sub-run 不帶，chain 自己探測過），印出一行 `cross-model probe: …`。額度用完時它記進 run-state，這次 run 之後就不會自動合併，後面的輪次那一席恢復了也一樣；只有維護者用 `--accept-report` 記下的決定能合併（#641）。每一輪 verify 派出之前 `idd-verify` 會自己再看一次。那一行說額度用完時照下面做，其餘一律繼續、不必提（封閉列舉）：
 
 | interaction | 動作 |
 |---|---|
-| unattended | 立刻告訴使用者印出的那一行與後果：verify 只用 Claude 的 reviewer，PR 照開，報告寫明那一席沒跑，這次不會自動合併。然後繼續 |
+| unattended | 立刻告訴使用者那一行與後果：verify 少了跨模型那一席時照跑，PR 照開，這次不會自動合併。然後繼續 |
 | attended，帶了 `--accept-no-cross-model` | 同上 |
-| attended，沒帶 | AskUserQuestion 三選一：不含跨模型照跑（之後當成帶了旗標）、照跑到 verify 再看、取消（只有 Step 0.5 建的 branch 或資料夾，照 abort 職責收掉） |
+| attended，沒帶 | AskUserQuestion 三選一：不含跨模型照跑（之後當成帶了旗標）、照跑到 verify 再看、取消（照 abort 職責收掉 Step 0.5 建的 branch 或資料夾與這次的 run-state） |
 
 #### Step 0.7: Record the run（#392）
 
@@ -1115,8 +1107,19 @@ run_init() {
   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" init --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" \
     --path "$PATH_AXIS" --requested-path "$REQUESTED_PATH" --interaction "$INTERACTION" \
     --branch "$BRANCH" --default "$DEFAULT_BRANCH" --review "$REVIEW_YN" --in-chain "$IN_CHAIN_YN" \
-    --stop "$STOP_MODE" --merged-branch "$MERGED_BRANCH" --rest-root "$REST_ROOT_OR_NONE" --rest-token "$REST_TOKEN_OR_NONE"
+    --stop "$STOP_MODE" --merged-branch "$MERGED_BRANCH" --rest-root "$REST_ROOT_OR_NONE" --rest-token "$REST_TOKEN_OR_NONE" \
+    ${PROBE_CALL:+--codex-call} ${PROBE_CALL:+"$PROBE_CALL"}
 }
+# >>> start-probe
+# #629 (Step 0.66): the seat is probed by init and its answer is written into the run state. Not in a cloud session, which
+# has no Codex, and not in a sub-run of a chain, which probed once for all of them (#633)
+PROBE_CALL=""
+. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh"
+if ! idd_is_cloud_session && [ "${IN_CHAIN_YN:-}" != yes ]; then
+  PAI_DIR=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/plugin-dirs.py" locate --plugin parallel-ai-agents --marketplace parallel-ai-agents --min 2.19.0 | jq -r 'select(.status == "ok") | .dir')
+  [ -z "$PAI_DIR" ] || PROBE_CALL="$PAI_DIR/bin/codex-call"
+fi
+# <<< start-probe
 run_init; rc=$?
 REST_TOKEN_ARG=(); [ "$REST_ROOT_OR_NONE" = none ] || REST_TOKEN_ARG=(--rest-token "$REST_TOKEN_OR_NONE")
 if [ "$rc" = 3 ]; then
@@ -1854,8 +1857,8 @@ while True:
     # >>> phase4-probe-stop
     # #629: idd-verify ended before it dispatched a reviewer (attended: the person chose to wait or to cancel). Nothing
     # was verified: no gate, no next, no fix, no push and no pull request. The commits stay on the branch. The clean-up
-    # removes the record of this run only (#634): `close-stage.py reset … --run-id <the run_id Step 0.7 printed>`; when it
-    # exits 4, another run owns the record and the marker, and clear_unattended is not run either.
+    # removes the record and the unattended marker of this run only, in one command (#634):
+    # `close-stage.py reset … --run-id <the run_id Step 0.7 printed> --finish yes`; exit 4: another run owns them, nothing is removed.
     if verify_last_line().startswith("Verify stopped:"):
         stop_unverified(verify_last_line())  # Phase 6: `Stopped:` quotes the line, `Next:` is /idd-all #N after the reset
     # <<< phase4-probe-stop

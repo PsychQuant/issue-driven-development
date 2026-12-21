@@ -683,7 +683,7 @@ tests:
 ---
 ### Requirement: A finding says how its code is reached
 
-Under the `code` profile every reviewer SHALL be told that a finding which says some code runs for some input gives the chain of calls from the entry point to that code (file and line of each), or the command that was run and what it printed, and that with neither the finding says `read only, not traced from the entry point`. The cross-model seat, which has the diff and no file tool, SHALL be told to write that phrase whenever the diff does not show the whole chain. The devil's advocate SHALL be told to check the premise of another reviewer's finding itself, by tracing the calls or by running the code, before it confirms it, and to say which of the two it did. Before it classifies a finding of MEDIUM or above that rests on reading alone, the coordinator SHALL trace the calls or run the code and write in the Finding cell what it did and what came out.
+Under the `code` profile every reviewer SHALL be told that a finding which says some code runs for some input gives the chain of calls from the entry point to that code (file and line of each), or the command that was run and what it printed, and that with neither the finding says `read only, not traced from the entry point`. The cross-model seat, which has the diff and no file tool, SHALL be told to write the chain as the diff shows it, and that phrase whenever the diff does not show the whole chain. The devil's advocate SHALL be told to check the premise of another reviewer's finding itself, by tracing the calls or by running the code, before it confirms it, and to say which of the two it did. Before it classifies a finding of MEDIUM or above that rests on reading alone, the coordinator SHALL trace the calls or run the code and write in the Finding cell what it did and what came out.
 
 #### Scenario: A dispatch refuses the command before the code in question
 
@@ -698,30 +698,32 @@ Under the `code` profile every reviewer SHALL be told that a finding which says 
 | --- | --- |
 | each of the four lenses | the chain of calls or the command that was run, else the phrase |
 | the devil's advocate | the same, and a check of the premise before it confirms another finding |
-| the cross-model seat | the phrase, when the diff does not show the whole chain |
+| the cross-model seat | the chain as the diff shows it, else the phrase |
+
 
 <!-- @trace
-source: idd-514-show-how-code-is-reached
-updated: 2026-12-20
+source: idd-514-fix1
+updated: 2026-12-21
 code:
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/scripts/plugin-dirs.py
-  - plugins/issue-driven-dev/references/config-protocol.md
-  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/scripts/lib/reviewrules.py
+  - plugins/issue-driven-dev/scripts/verify-round.py
+  - plugins/issue-driven-dev/scripts/lib/stopmode.py
+  - plugins/issue-driven-dev/scripts/lib/verifyhistory.py
   - plugins/issue-driven-dev/skills/idd-update/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/plugin-dirs.py
 tests:
-  - plugins/issue-driven-dev/scripts/tests/reply-calibrate-header/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-all-phase4-count/test.sh
   - plugins/issue-driven-dev/scripts/tests/check-plugin-presence/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-round/rounds.sh
   - plugins/issue-driven-dev/scripts/tests/actionability-gate/test.sh
-  - plugins/issue-driven-dev/scripts/tests/repo-current-name/test.sh
-  - plugins/issue-driven-dev/scripts/tests/skill-arg-parsing/test.sh
 -->
 
 ---
 ### Requirement: Reviewers are told what earlier rounds settled
 
-From the second round on, the reviewers SHALL get a list of the earlier rounds that `scripts/verify-round.py history` builds from comments on the issue and the pull request: the verify reports, the plans of the fix rounds (`## Implementation Plan (fix round <k>)`) and the Decision comments, each by an account with write access. A report counts as an earlier round only when the head it reviewed is an ancestor of the head under review, is not that head, and is not already in the base; of two reports on one head the later counts. The list is data between two markers with a token of the run; the rules for using it are in the prompt. The coordinator SHALL NOT write the list from memory.
+From the second round on, the reviewers SHALL get a list of the earlier rounds that `scripts/verify-round.py history` builds from comments on the issue and the pull request: the verify reports, the plans of the fix rounds (`## Implementation Plan (fix round <k>)`) and the Decision comments, each by an account with write access; a pointer `## Verify (via PR #P)` on an issue adds the comments of that pull request. The rounds are ordered by the commits they reviewed, not by when the reports were posted. A report counts as an earlier round only when the head it reviewed is an ancestor of the head under review, is not that head, and is not already in the base; of two reports on one head the later counts. The list is data between two markers with a token of the run; the rules for using it are in the prompt. The coordinator SHALL NOT write the list from memory.
 
 Each row SHALL carry exactly one of three marks, and no other: `fix claimed` for a Blocking or In-scope fix row when commits follow that round, with those commits named; `left out of this issue` for a Follow-up row below HIGH; `open` for every other row, so a row the coordinator rejected and a serious row it filed for later are open. A reviewer SHALL check a claimed fix and report the item again when it is not fixed, SHALL NOT report again an item that was left out or that a quoted Decision settles unless the diff contradicts it, and reports everything else as usual.
 
@@ -745,22 +747,31 @@ When the comments cannot be read, the round SHALL go on without the list, and th
 | a report on another attempt, a report on a commit this clone does not have | not there |
 | a report by an account without write access, an ordinary comment | not there |
 
+##### Example: which earlier rounds count, and in what order
+
+| On GitHub | Rounds |
+| --- | --- |
+| a report on A, one on B, then the report on A posted again | A, then B |
+| only a pointer on the issue, the report on the pull request | the report on the pull request |
+
+
 <!-- @trace
-source: idd-596-settled-facts
-updated: 2026-12-20
+source: idd-596-fix1
+updated: 2026-12-21
 code:
-  - plugins/issue-driven-dev/scripts/plugin-dirs.py
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
-  - plugins/issue-driven-dev/references/config-protocol.md
-  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/verify-round.py
+  - plugins/issue-driven-dev/scripts/lib/verifyhistory.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
   - plugins/issue-driven-dev/skills/idd-update/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/scripts/lib/reviewrules.py
+  - plugins/issue-driven-dev/scripts/plugin-dirs.py
+  - plugins/issue-driven-dev/scripts/lib/stopmode.py
 tests:
-  - plugins/issue-driven-dev/scripts/tests/actionability-gate/test.sh
   - plugins/issue-driven-dev/scripts/tests/check-plugin-presence/test.sh
-  - plugins/issue-driven-dev/scripts/tests/reply-calibrate-header/test.sh
-  - plugins/issue-driven-dev/scripts/tests/repo-current-name/test.sh
-  - plugins/issue-driven-dev/scripts/tests/skill-arg-parsing/test.sh
+  - plugins/issue-driven-dev/scripts/tests/actionability-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-all-phase4-count/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-round/rounds.sh
 -->
 
 ---
@@ -806,7 +817,7 @@ tests:
 ---
 ### Requirement: A report shows where each round was held and whether the rounds go round
 
-For a review of a git range, `scripts/verify-round.py check` SHALL write a table of every round so far: for each row that held the round (the Blocking rows, or, without any, the In-scope fix rows above LOW) its file and line, the kind of defect, and where the line came from. The coordinator gives the place and the kind of each such row of the round; a missing one, or a place that is not at the reviewed commit, refuses the report. Where the line came from SHALL be read from git, never judged: before the change, an earlier part of the change, or the last fix.
+For a review of a git range, `scripts/verify-round.py check` SHALL write a table of every round so far: for each row that held the round (the Blocking rows, or, without any, the In-scope fix rows above LOW) its file and line, the kind of defect, and where the line came from. The coordinator gives the place and the kind of each such row of the round; a missing one, or a place whose file is not at the reviewed commit (a deleted file included; a missing file is the place `none`), refuses the report, also when GitHub does not render the report, in which case the rows are read from the markdown. Where the line came from SHALL be read from git, never judged: before the change, an earlier part of the change, or the last fix.
 
 Below the table the report SHALL state one of four things: `first round`; `no loop seen`; `going round`, with the reason; `not checked`, with the reason, when the earlier rounds could not be read or one of the last ones did not record its places. The rounds go round in exactly two cases, and in no other: everything that held each of the last two rounds came from the fix before it; or the same kind of defect in the same file held each of the last three rounds. The line says how the next fix is made; it does not change a severity, an Action, or whether a round may be merged.
 
@@ -829,22 +840,32 @@ Below the table the report SHALL state one of four things: `first round`; `no lo
 | three, the same kind without a place | no loop seen |
 | three, nothing to fix in the second | no loop seen |
 
+##### Example: a report GitHub did not render still names its places
+
+| GitHub renders | Place of the Blocking row | Result |
+| --- | --- | --- |
+| no | none given | not posted |
+| no | given | exit 3, the section is in the report |
+| yes | in a file the change deleted | not posted |
+
+
 <!-- @trace
-source: idd-782-rounds-that-go-round
-updated: 2026-12-20
+source: idd-782-fix1
+updated: 2026-12-21
 code:
-  - plugins/issue-driven-dev/references/config-protocol.md
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
   - plugins/issue-driven-dev/skills/idd-update/SKILL.md
-  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/lib/reviewrules.py
+  - plugins/issue-driven-dev/scripts/verify-round.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
   - plugins/issue-driven-dev/scripts/plugin-dirs.py
+  - plugins/issue-driven-dev/scripts/lib/verifyhistory.py
+  - plugins/issue-driven-dev/scripts/lib/stopmode.py
 tests:
   - plugins/issue-driven-dev/scripts/tests/actionability-gate/test.sh
   - plugins/issue-driven-dev/scripts/tests/check-plugin-presence/test.sh
-  - plugins/issue-driven-dev/scripts/tests/reply-calibrate-header/test.sh
-  - plugins/issue-driven-dev/scripts/tests/skill-arg-parsing/test.sh
-  - plugins/issue-driven-dev/scripts/tests/repo-current-name/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-round/rounds.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-all-phase4-count/test.sh
 -->
 
 ---

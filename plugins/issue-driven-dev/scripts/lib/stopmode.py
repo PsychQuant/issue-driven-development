@@ -185,6 +185,9 @@ def spec_first(st, ans):
 def decide(st):
     """The answer for the newest recorded round, after the two rules that hold in every run (module docstring)."""
     ans = spec_first(st, _decide(st))
+    if ans["merge"] and st.get("cross_model_quota") is True:   # #629: the run started with the quota used up
+        return dict(ans, merge=False, reason=f"{ans['reason']}; the cross-model seat's quota was used up when the run "
+                    "started, so the run does not merge by itself")
     # Whatever this result reads as now (verify r2 #3: an unreadable report that later reads clean), a result that
     # was answered fix is not answered again: stop, no merge.
     if answered_fix(st) and (ans["decision"] == "fix" or ans["merge"]):

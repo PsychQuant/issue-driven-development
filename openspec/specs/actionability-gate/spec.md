@@ -397,7 +397,7 @@ tests:
 ---
 ### Requirement: The findings of a failed verify are not written as blockers
 
-`idd-update` SHALL write into `### Blocking` only what keeps the next step from starting and lies outside the code, and only these two kinds: a question the maintainer has to answer, and a dependency on another issue, an upstream fix or an outside condition. The findings of a verify round that failed SHALL go into a section of their own, `### Open verify findings`, which exists only while the newest round has not passed; a condition that has to hold before the issue is closed, and not before it is fixed, is noted there. A finding whose Action is `Needs decision` is written into both. How the gate reads `### Blocking` does not change.
+`idd-update` SHALL write into `### Blocking` only what keeps the next step from starting and lies outside the code, and only these two kinds: a question the maintainer has to answer, and a dependency on another issue, an upstream fix or an outside condition. The findings of a verify round that failed SHALL go into a section of their own, `### Open verify findings`, which stays until a later verify round passed (a fix in progress keeps it); a condition that has to hold before the issue is closed, and not before it is fixed, is noted there. A finding whose Action is `Needs decision` is written into both. How the gate reads `### Blocking` does not change.
 
 #### Scenario: The fix round after a failed verify
 
@@ -413,17 +413,20 @@ tests:
 | `- waits for #12` | `- row 1, HIGH: …` | yes, `- waits for #12` |
 
 <!-- @trace
-source: idd-445-findings-are-no-blocker
-updated: 2026-12-20
+source: idd-445-fix1
+updated: 2026-12-21
 code:
-  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/verifyhistory.py
+  - plugins/issue-driven-dev/scripts/lib/stopmode.py
+  - plugins/issue-driven-dev/scripts/lib/reviewrules.py
   - plugins/issue-driven-dev/scripts/plugin-dirs.py
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/scripts/verify-round.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
   - plugins/issue-driven-dev/skills/idd-update/SKILL.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
 tests:
-  - plugins/issue-driven-dev/scripts/tests/check-plugin-presence/test.sh
-  - plugins/issue-driven-dev/scripts/tests/reply-calibrate-header/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-all-phase4-count/test.sh
   - plugins/issue-driven-dev/scripts/tests/actionability-gate/test.sh
-  - plugins/issue-driven-dev/scripts/tests/repo-current-name/test.sh
+  - plugins/issue-driven-dev/scripts/tests/check-plugin-presence/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-round/rounds.sh
 -->

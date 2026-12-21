@@ -20,6 +20,7 @@ KIND_MAX = 60
 FINDING_MAX, BODY_MAX, COMMITS_MAX = 300, 3000, 20
 RANGE_RE = re.compile(r"^Reviewed\s*[:：]\s*([0-9a-f]{40})\.\.([0-9a-f]{40})$")
 REPORT_RE = re.compile(r"^## Verify(?:: #[0-9]+| Report\b)")
+POINTER_RE = re.compile(r"^## Verify \(via PR #([0-9]+)\)")   # idd-verify's pointer on an issue to a report on a PR
 PLAN_RE = re.compile(r"^## Implementation Plan \(fix round", re.MULTILINE)
 DECISION_RE = re.compile(r"^\s*<!-- idd:comment type=decision\b")
 CLASS_WORD_RE = re.compile(r"^\W*(?:blocking|in-scope|follow-?up|rejected|needs? decision)", re.IGNORECASE)
@@ -76,11 +77,18 @@ def collect(cwd, repo, numbers, base, head):
     """{"rounds", "plans", "decisions"} of the issues (and the pull request) `numbers`. A report counts when an account
     with write access posted it and the head it reviewed is an earlier commit of the change under review: a report about
     another attempt, or about a commit nobody has any more, settles nothing here. Two reports on one commit: the later."""
-    comments = {}
-    for n in numbers:
+    comments, todo, seen = {}, list(numbers), set()
+    while todo:   # a pointer on an issue names the pull request that holds the report: its comments are read too
+        n = todo.pop(0)
+        if n in seen:
+            continue
+        seen.add(n)
         for c in issue_comments(repo, n):
             if c.get("assoc") in TRUSTED and can_write(repo, c.get("login")):
                 comments[c["id"]] = c
+                m = POINTER_RE.match(opening(c.get("body")))
+                if m:
+                    todo.append(m.group(1))
     by_head, plans, decisions = {}, [], []
     for c in sorted(comments.values(), key=lambda c: (c.get("created_at") or "", c["id"])):
         body, text = c.get("body") or "", {"url": c.get("html_url") or "", "at": c.get("created_at") or "", "body": c.get("body") or ""}
@@ -93,7 +101,9 @@ def collect(cwd, repo, numbers, base, head):
             plans.append(text)
         elif DECISION_RE.match(body):
             decisions.append(text)
-    rounds = list(by_head.values())
+    # in the order of the commits they reviewed, not of the comments: a report of an older commit posted again later is
+    # still the earlier round
+    rounds = sorted(by_head.values(), key=lambda r: int(git(cwd, "rev-list", "--count", r["head"])))
     return {"rounds": rounds, "decisions": decisions,
             "plans": [p for p in plans if rounds and p["at"] >= rounds[0]["at"]]}
 
@@ -168,9 +178,8 @@ def locate(cwd, rows, places, base, head, last):
         try:
             if re.search(r"[|`\n]", at):
                 raise Stop("the path holds a character a table cannot show")
-            if at != "none" and not git(cwd, "ls-tree", "-r", "--name-only", head, "--", path) \
-                    and not git(cwd, "diff", "--name-only", base, head, "--", path):
-                raise Stop("no such file at the reviewed commit")
+            if at != "none" and not git(cwd, "ls-tree", "-r", "--name-only", head, "--", path):
+                raise Stop("no such file at the reviewed commit; a file that is missing is `\"at\": \"none\"`")
             out.append({"row": r["row"], "where": at, "kind": kind,
                         "from": NO_LINE if at == "none" else came_from(cwd, at, base, head, last)})
         except Stop as exc:

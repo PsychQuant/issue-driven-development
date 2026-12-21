@@ -372,7 +372,7 @@ tests:
 ---
 ### Requirement: idd-all-chain handles a used-up Codex quota once for the whole chain
 
-`idd-all-chain` SHALL accept `--accept-no-cross-model` and SHALL pass it to every sub-run. Before it makes the cluster branch it SHALL probe the cross-model seat once, and when the quota is used up and the flag was not given it SHALL ask whether to go on without the seat. A sub-run is unattended, so it does not stop at the probe; an issue verified without the seat counts as verified, and the cluster pull request names those issues. A sub-run that ends with `Verify stopped:` all the same has no `verified` phase and is handled as a failed root, while the other roots go on.
+`idd-all-chain` SHALL accept `--accept-no-cross-model` and SHALL pass it to every sub-run. Before it makes the cluster branch it SHALL probe the cross-model seat once, and when the quota is used up and the flag was not given it SHALL ask whether to go on without the seat. A sub-run does not run the start-up probe of `idd-all` again; it is unattended, so the probe of each verify round does not stop it; an issue verified without the seat counts as verified, and the cluster pull request names those issues. A sub-run that ends with `Verify stopped:` all the same has no `verified` phase and is handled as a failed root, while the other roots go on.
 
 #### Scenario: A chain on an account without quota
 
@@ -387,20 +387,28 @@ tests:
 | `idd-all-chain #5 --accept-no-cross-model` | `--accept-no-cross-model` |
 | `idd-all-chain #5` | nothing |
 
+##### Example: a sub-run of a chain does not probe again
+
+| Run | Start-up probe |
+| --- | --- |
+| `/idd-all #5` | yes |
+| `/idd-all #5 --in-chain` | no |
+
 <!-- @trace
-source: idd-633-chain-passes-the-flag
-updated: 2026-12-20
+source: idd-633-fix1
+updated: 2026-12-21
 code:
-  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
-  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/stopmode.py
   - plugins/issue-driven-dev/scripts/plugin-dirs.py
-  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
-  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/lib/reviewrules.py
+  - plugins/issue-driven-dev/scripts/lib/verifyhistory.py
+  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
+  - plugins/issue-driven-dev/scripts/verify-round.py
 tests:
-  - plugins/issue-driven-dev/scripts/tests/skill-arg-parsing/test.sh
-  - plugins/issue-driven-dev/scripts/tests/reply-calibrate-header/test.sh
   - plugins/issue-driven-dev/scripts/tests/actionability-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-all-phase4-count/test.sh
   - plugins/issue-driven-dev/scripts/tests/check-plugin-presence/test.sh
-  - plugins/issue-driven-dev/scripts/tests/repo-current-name/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-round/rounds.sh
 -->

@@ -155,4 +155,62 @@ LOOP="$(sed -n '/^### Phase 4: Verify Loop/,/^\*\*輪數由/p' "$SKILL")"
 refute_grep "Blocking findings at the limit no longer end the run without a pull request" 'abort_with_message(f"verify still has' "$LOOP"
 assert_grep "… a security vulnerability still does" "a Blocking finding is a security vulnerability" "$LOOP"
 
+echo "── a run that started with the quota used up never merges by itself (#629)"
+# spec-example: idd-pr-hitl-modes / a run that started with the Codex quota used up
+printf '#!/usr/bin/env bash\necho %s >&2; exit 1\n' "'error: HTTP 429: {\"type\":\"usage_limit_reached\",\"resets_in_seconds\":60}'" > "$C/probe-call"
+chmod +x "$C/probe-call"
+init_with_probe() {
+  rm -f "$ST"
+  python3 "$CS" init --cwd "$C" --repo o/r --issue 7 --path PR --requested-path PR --interaction unattended --branch idd/7 \
+    --default main --review no --in-chain no --stop none --merged-branch keep --rest-root none --rest-token none \
+    --codex-call "$1" > "$C/init.out" 2>&1
+}
+init_with_probe "$C/probe-call"
+assert_grep "init prints the probe's line" "the quota is used up" "$(cat "$C/init.out")"
+assert_eq "… and writes it into the run state" "true" "$(jq -r .cross_model_quota "$ST")"
+gate_of() { python3 - "$CS" "$ST" <<'PY'
+import importlib.util, json, sys
+s = importlib.util.spec_from_file_location("cs", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+st = json.load(open(sys.argv[2]))
+rid, sha = 5, "a" * 40
+st.update(rounds=[{"round": 1, "sha": sha, "report_id": rid, "status": "clean", "blocking": 0, "in_scope": 0, "low_in_scope": 0,
+                   "coverage_complete": True, "reviewers_complete": True}], attempts=[{"sha": sha, "report_id": rid}],
+          last_gate={"status": "clean", "report_id": rid, "sha": sha, "coverage_complete": True, "reviewers_complete": True})
+gate = {"status": "clean", "comment_id": rid, "reports_since": [rid], "rejected": 0, "high_follow_up": 0, "process_gaps": False, "needs_decision": 0,
+        "cross_model": "completed", "severity_checked": True, "coverage_complete": True, "reviewers_complete": True}
+try:
+    m.merge_gate(st, 0, gate, sha); out = "merges"
+except m.Stop as exc:
+    out = "stopped by the seat" if "cross-model seat" in str(exc) else f"stopped: {exc}"
+print(f"{out}, next merge={m.decide(st)['merge']}")
+PY
+}
+assert_eq "a later clean round with the seat: the close stage does not merge, next says no merge" "stopped by the seat, next merge=False" "$(gate_of)"
+printf '#!/usr/bin/env bash\nwhile [ $# -gt 0 ]; do [ "$1" = --output ] && echo OK > "$2"; shift; done\n' > "$C/probe-ok"
+chmod +x "$C/probe-ok"
+init_with_probe "$C/probe-ok"
+assert_eq "a run that started with the seat available merges as before" "merges, next merge=True" "$(gate_of)"
+
+echo "── the start-up probe is not run in a sub-run of a chain (#633)"
+mkdir -p "$C/pai/.claude-plugin" "$C/pai/bin"; printf '{"name":"parallel-ai-agents","version":"2.26.0"}' > "$C/pai/.claude-plugin/plugin.json"
+awk '/# >>> start-probe/{f=1;next} /# <<< start-probe/{f=0} f' "$SKILL" > "$C/start-probe.sh"
+probe_call() { IN_CHAIN_YN="$1" IDD_PLUGIN_DIRS="$C/pai" CLAUDE_PLUGIN_ROOT="$PLUGIN" bash -c '. "$1"; printf "%s" "$PROBE_CALL"' _ "$C/start-probe.sh"; }
+# spec-example: idd-all-chain / a sub-run of a chain does not probe again
+assert_eq "a run of its own probes" "$C/pai/bin/codex-call" "$(probe_call no)"
+assert_eq "a sub-run of a chain does not" "" "$(probe_call yes)"
+
+echo "── the clean-up removes the marker only with the record of this run (#634)"
+state none attended '[]' "1 "; echo '{"by":"other"}' > "$C/.claude/.idd/state/unattended.json"
+python3 "$CS" reset --cwd "$C" --issue 7 --run-id fedcba9876543210 --finish yes 2>/dev/null; assert_exit "another run's record: exit 4" 4 $?
+assert_true "… its marker stays" "[ -f '$C/.claude/.idd/state/unattended.json' ]"
+# another run takes the issue over after the first look: the look under the lock sees it
+state none attended '[]' "1 "; P="$C/pause"; rm -f "$P".*
+IDD_CLOSE_STAGE_TEST=1 IDD_RESET_PAUSE="$P" python3 "$CS" reset --cwd "$C" --issue 7 --run-id 0123456789abcdef --finish yes 2>/dev/null &
+RP=$!
+for _ in $(seq 1 200); do [ -e "$P.checked" ] && break; sleep 0.05; done
+jq '.run_id = "fedcba9876543210"' "$ST" > "$ST.new" && mv "$ST.new" "$ST"; echo '{"by":"other"}' > "$C/.claude/.idd/state/unattended.json"
+touch "$P.go"; wait "$RP"; RC=$?
+assert_exit "a take-over between the two looks: exit 4" 4 "$RC"
+assert_true "… the new run's record and marker stay" "[ -f '$ST' ] && [ -f '$C/.claude/.idd/state/unattended.json' ]"
+
 print_summary "idd-all-phase4-count"

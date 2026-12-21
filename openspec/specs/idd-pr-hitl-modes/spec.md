@@ -1975,7 +1975,7 @@ tests:
 ---
 ### Requirement: A run whose Codex quota is used up says so at the start and reaches the pull request
 
-`idd-all` SHALL probe the cross-model seat once before it diagnoses or implements anything, outside a cloud session, and SHALL tell the person when the quota is used up. An unattended run SHALL then go on: it passes `--accept-no-cross-model` to `idd-verify`, so that the round runs with the other reviewers, the report says which seat is missing, and the pull request is opened; the close stage does not merge such a run. An attended run SHALL ask unless the person gave the flag. Any other answer of the probe changes nothing.
+`idd-all` SHALL probe the cross-model seat once before it diagnoses or implements anything, outside a cloud session and outside a sub-run of a chain: `close-stage.py init --codex-call <codex-call>` runs the probe and writes into the run state whether the quota was used up. It SHALL tell the person when it was. A run whose run state says so SHALL NOT be merged by the close stage, and `next` SHALL answer no merge for it, also when a later verify round has the cross-model seat again; only a person's recorded decision (`--accept-report`) merges it. An unattended run SHALL then go on: it passes `--accept-no-cross-model` to `idd-verify`, so that the round runs with the other reviewers, the report says which seat is missing, and the pull request is opened; the close stage does not merge such a run. An attended run SHALL ask unless the person gave the flag. Any other answer of the probe changes nothing.
 
 When `idd-verify` ends with `Verify stopped:`, nothing was verified: `idd-all` SHALL run neither the gate nor `next`, SHALL make no fix, and SHALL push nothing.
 
@@ -1993,28 +1993,37 @@ When `idd-verify` ends with `Verify stopped:`, nothing was verified: `idd-all` S
 | attended | no | no: the person is asked |
 | attended | yes | yes |
 
+##### Example: a run that started with the Codex quota used up
+
+| Start-up probe | Later round | Close stage | `next` |
+| --- | --- | --- | --- |
+| quota used up | clean, with the cross-model seat | does not merge | merge false |
+| available | clean | merges | merge true |
+
+
 <!-- @trace
-source: idd-629-probe-the-cross-model-seat
-updated: 2026-12-20
+source: idd-629-fix1
+updated: 2026-12-21
 code:
-  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/reviewrules.py
+  - plugins/issue-driven-dev/scripts/lib/stopmode.py
+  - plugins/issue-driven-dev/scripts/lib/verifyhistory.py
+  - plugins/issue-driven-dev/scripts/close-stage.py
   - plugins/issue-driven-dev/scripts/plugin-dirs.py
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
-  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
+  - plugins/issue-driven-dev/scripts/verify-round.py
 tests:
-  - plugins/issue-driven-dev/scripts/tests/skill-arg-parsing/test.sh
-  - plugins/issue-driven-dev/scripts/tests/repo-current-name/test.sh
-  - plugins/issue-driven-dev/scripts/tests/reply-calibrate-header/test.sh
   - plugins/issue-driven-dev/scripts/tests/check-plugin-presence/test.sh
   - plugins/issue-driven-dev/scripts/tests/actionability-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-round/rounds.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-all-phase4-count/test.sh
 -->
 
 ---
 ### Requirement: A run that stops removes only its own record
 
-`close-stage.py reset` with `--run-id` SHALL remove the run state of the issue only when the record carries that run id; another run's record SHALL stay, with exit 4 and a message that says whose it is. Without a record there is nothing to remove, and it exits 0. The clean-up of a run that `idd-verify` ended at the probe SHALL pass its own run id, and on exit 4 SHALL NOT clear the unattended marker either.
+`close-stage.py reset` with `--run-id` SHALL remove the run state of the issue only when the record carries that run id, looked at again under the lock that the removal holds; another run's record SHALL stay, with exit 4 and a message that says whose it is. Without a record there is nothing to remove, and it exits 0. The clean-up of a run that `idd-verify` ended at the probe SHALL pass its own run id with `--finish yes`, so that the record and the unattended marker go in one command under that lock, and on exit 4 neither is removed.
 
 #### Scenario: Another run took the issue over
 
@@ -2029,23 +2038,26 @@ tests:
 | another run's | there | stays, exit 4 |
 | this run's | there | removed, exit 0 |
 | this run's | none | exit 0 |
+| this run's, and another run takes the issue over after the first look | the other run's | stays with its marker, exit 4 |
+
 
 <!-- @trace
-source: idd-634-reset-own-record
-updated: 2026-12-20
+source: idd-634-fix1
+updated: 2026-12-21
 code:
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
-  - plugins/issue-driven-dev/references/config-protocol.md
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/verifyhistory.py
   - plugins/issue-driven-dev/scripts/plugin-dirs.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/scripts/verify-round.py
+  - plugins/issue-driven-dev/scripts/lib/stopmode.py
+  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/reviewrules.py
 tests:
-  - plugins/issue-driven-dev/scripts/tests/reply-calibrate-header/test.sh
-  - plugins/issue-driven-dev/scripts/tests/repo-current-name/test.sh
-  - plugins/issue-driven-dev/scripts/tests/skill-arg-parsing/test.sh
   - plugins/issue-driven-dev/scripts/tests/check-plugin-presence/test.sh
   - plugins/issue-driven-dev/scripts/tests/actionability-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-all-phase4-count/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-round/rounds.sh
 -->
 
 ---

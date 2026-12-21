@@ -193,7 +193,7 @@ code:
 ---
 ### Requirement: A plugin's own files are found where it was loaded from
 
-A skill that needs a directory or the version of another plugin SHALL ask `scripts/plugin-dirs.py locate --plugin <name> --marketplace <marketplace> --min <version>` and SHALL NOT list the plugin cache itself. The command answers with the first directory declared in `IDD_PLUGIN_DIRS` that holds the plugin, and only when none does with the highest `x.y.z` folder of the plugin cache. The version is the folder's name in the cache and `version` of `plugin.json` in a declared directory. The status is one of four, and no other: `ok`; `absent`; `too-old`; `version-unknown`, a declared directory whose `plugin.json` gives no `x.y.z` version, which is not taken for new enough. The cache never stands in for a declared plugin that is too old or has no version: the session runs the declared one.
+A skill that needs a directory or the version of another plugin SHALL ask `scripts/plugin-dirs.py locate --plugin <name> --marketplace <marketplace> --min <version>` and SHALL NOT list the plugin cache itself. The command answers with the first directory declared in `IDD_PLUGIN_DIRS` that holds the plugin, and only when none does with the highest `x.y.z` folder of the plugin cache. The version is the folder's name in the cache and `version` of `plugin.json` in a declared directory. The status is one of four, and no other: `ok`; `absent`; `too-old`; `version-unknown`, a declared directory whose `plugin.json` gives no version that is exactly `x.y.z` (`0.7.0-rc.1` and `0.7.0dev` are not), which is not taken for new enough. The cache never stands in for a declared plugin that is too old or has no version: the session runs the declared one.
 
 #### Scenario: perspective-writer loaded from a path without a version
 
@@ -209,7 +209,7 @@ A skill that needs a directory or the version of another plugin SHALL ask `scrip
 | nothing | 0.9.0 and 0.11.0, a folder `latest` | ok, 0.11.0 from the cache |
 | at the floor | 0.11.0 | ok, declared |
 | below the floor | 0.11.0 | too-old, declared |
-| no version, or one that is not `x.y.z` | 0.11.0 | version-unknown, declared |
+| no version, or one that is not exactly `x.y.z` (`main`, `0.7.0-rc.1`, `0.7.0dev`) | 0.11.0 | version-unknown, declared |
 | entries without this plugin | 0.11.0 | ok, from the cache |
 
 ##### Example: where a plugin's files and version are read
@@ -223,13 +223,20 @@ A skill that needs a directory or the version of another plugin SHALL ask `scrip
 | declared without a version | not calibrated, version-unknown |
 
 <!-- @trace
-source: idd-824-locate-a-plugin
-updated: 2026-12-20
+source: idd-824-fix1
+updated: 2026-12-21
 code:
-  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/lib/verifyhistory.py
+  - plugins/issue-driven-dev/scripts/verify-round.py
+  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/reviewrules.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/stopmode.py
   - plugins/issue-driven-dev/scripts/plugin-dirs.py
-  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
 tests:
-  - plugins/issue-driven-dev/scripts/tests/reply-calibrate-header/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-round/rounds.sh
+  - plugins/issue-driven-dev/scripts/tests/actionability-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-all-phase4-count/test.sh
   - plugins/issue-driven-dev/scripts/tests/check-plugin-presence/test.sh
 -->

@@ -550,10 +550,10 @@ def plain(cell):
 
 
 def finding_rows(text):
-    """([row number], problems) of every findings table in the markdown. It looks for what the rendering hides (cells
+    """([row number], problems, [(row, severity, action)]) of every findings table in the markdown. It looks for what the rendering hides (cells
     GitHub drops) and only refuses; which rows there are is read from the rendering (rendered_rows), and a table seen on
     one side only refuses the report."""
-    rows, problems, lines, i, fence = [], [], text.splitlines(), 0, None
+    rows, problems, lines, i, fence, triples = [], [], text.splitlines(), 0, None, []
     while i < len(lines):
         mark = re.match(r"^ {0,3}(`{3,}|~{3,})", lines[i])
         if mark:
@@ -584,8 +584,10 @@ def finding_rows(text):
                     problems.append(f"{name} has Severity '{got[sev] if sev is not None else ''}': write one level and "
                                     "nothing else; a remark goes into the Finding cell")
             rows.append(plain(got[0]).strip("# ") if got else "")
+            if len(got) == len(head):
+                triples.append((rows[-1], plain(got[sev]).upper() if sev is not None else "", plain(got[-1])))
             i += 1
-    return rows, problems
+    return rows, problems, triples   # triples: (row, severity, action) as written, for `check` when GitHub does not render
 
 
 def rendered_rows(html):
@@ -696,11 +698,12 @@ def rounds_section(a, d, rows):
 
 
 def check_report(a, d, text):
-    numbers, problems = finding_rows(text)
+    numbers, problems, written = finding_rows(text)
     refuse(problems)
     html, section = render(a.report, a.repo), ""
     if html is None:
         severity = "severity not checked (GitHub did not render the report)"
+        section = rounds_section(a, d, written)   # needs no rendering: a place still has to be given (#782)
     else:
         rows = rendered_rows(html)
         if [r[0] for r in rows] != numbers:
