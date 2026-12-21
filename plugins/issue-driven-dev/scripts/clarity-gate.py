@@ -39,11 +39,15 @@ What is read:
 
 refuse: SURFACED + DEFERRED_LEGACY + UNRECOGNISED > 0. AUTO rows alone proceed, with a line on stderr.
 """
+import os
 import re
 import sys
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
+from clarity import VALUES, value_of  # noqa: E402  scripts/lib/clarity.py, shared with the close stage (#835)
+
 TYPES = ("terminology", "ambiguity", "missing-context", "(none)")   # what /idd-clarify writes
-VALUES = ("surfaced", "deferred", "resolved", "dismissed", "passed")
 AUTO_REASON = "unattended-auto-Step-4.6-deferred"
 HEADING = "### Clarity Surface"
 BLOCK_END = re.compile(r"^(#|##|###) ")
@@ -80,14 +84,6 @@ def is_separator(line):
 
 def header_name(cell):
     return cell.strip("*_` \t").lower()
-
-
-def value_of(cell):
-    """Which of the five values the Status cell holds, or None."""
-    for v in VALUES:
-        if cell == v or cell.startswith(v + " "):
-            return v
-    return None
 
 
 def blocks_of(body):

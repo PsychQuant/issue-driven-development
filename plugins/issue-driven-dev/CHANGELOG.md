@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A maintainer can merge a verify round that did not pass, by a decision that is on record (#641).** It was done by
+  patching the helper at run time. `close-stage.py run --accept-report <comment id> --max-severity LOW|MEDIUM` sets
+  aside three rules (the loop's answer for the round, the fix answer, the coverage line) and keeps every other one. It
+  needs a Decision comment after the report and refuses while an unattended run is going on; the result and the squash
+  message say what was set aside. Change `idd-641-accept-report`.
+- **A finding that only a maintainer can settle stops the run at once (#676).** The Findings table takes a fifth
+  Action, `Needs decision`, for a finding whose fix would change what a Decision lists or accepts. `/idd-all` then
+  stops without another fix and verify round, opens the pull request, does not merge, and lists the rows as action
+  items; after the maintainer's Decision comment, `/idd-all #N` goes on. Change `idd-676-needs-decision`.
+- **The close stage can run again on the same commit, without another verify round (#517).** A run that stopped at
+  the CI guardrail lost its record at the end of the run, so one flaky test cost a whole new round. The record is now
+  kept when nothing was merged. A commit that failed CI is checked again only when a person asks (`run --retry
+  yes`); the result and the closing summary list every attempt. See `references/close-stage-rerun.md`. Change
+  `idd-517-close-stage-again`.
+- **`ci.remote_wait_seconds` sets how long the close stage waits for remote checks (#811).** The wait was 15 minutes,
+  shorter than a CodeQL analysis of Swift, so such a repository never merged by itself. The default is now one hour.
+  When checks are still running at the end, the result names them, and the stage can run again later. Change
+  `idd-811-remote-wait`.
 - **`/idd-all` brings the branch up to the default branch before each verify round (#619).** When another pull
   request landed during the run, the close stage stopped after verify because the branch was behind, and a whole
   round ran again on the same change. `scripts/catch-up.sh` merges the default branch first (no rebase, no force
@@ -277,6 +295,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`delete-branch` is stricter about the branch it deletes (#650, #651, #652).** The remote branch is deleted with a
+  lease on the verified commit, so a commit pushed at the last moment is no longer lost; it is kept when the default
+  branch has an `on: delete` workflow, or one whose events cannot be read. The local branch is kept when git cannot
+  read it and when a worktree is in the middle of a rebase of it. The default branch is brought up to date whatever
+  the clone's refspec says. Changes `idd-650-delete-with-lease`, `idd-651-on-delete-workflow`,
+  `idd-652-unsure-keeps-the-branch`.
 - **The figures of `/idd-implement` follow the attachment rules too (#415).** Step 5b uploaded them with
   `gh release upload --clobber`: without a question on a public repository, over an asset of the same name, and with a
   link fixed to github.com. They now go through `scripts/attach-upload.py`; when they are not uploaded the
@@ -522,6 +546,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   which reads as `refuse`, when a directory name below `changes/` was not valid UTF-8; it answers `error` now. One git command
   has ten minutes: a tree with millions of paths could hold an unattended run without a word. Change `idd-558-checks-answer`.
 
+
+- **What the review of this batch found in the close stage (#641, #517, #589, #576, #464, #652, #618).** A merge by
+  decision needs a Decision comment that names the verify report, its full commit and the merge in one fixed line
+  (`close-stage.py approval-line` prints it, `idd-comment --approve-merge` adds it) and quotes the person; it is read
+  again right before the merge. One close stage runs at a time for an issue. The age of the run, its CI failures and
+  the rules of the default branch are read again before the merge or the push, the rules on every page. A moved
+  submodule counts as a change whatever `diff.ignoreSubmodules` says, a rebase that cannot be looked into keeps the
+  branch, and a round is judged on the one read of its record.
+- **Nine places where the close stage or the verify gate took no answer, or an odd one, for a yes (#481).** A GitHub
+  answer without the field asked for, a check in an unknown state, a coverage line of 0 / 0, a findings row in lower
+  case outside a table, a verdict after a line break inside emphasis, a comment whose time does not read, a
+  teammate's edit of a dashboard comment, and a default branch that is not the repository's each stop the merge now.
+  A bot's edit of the issue text no longer stops it, as the spec says. The pull request body promises a merge only
+  for a report the close stage accepts. Change `idd-481-no-answer-is-no-yes`.
+- **Two more forms of a close keyword are found (#484).** Emphasis marks around the keyword (`**fixes** #5`) and a
+  `www.github.com` address got past the scan of commits, titles and bodies. And when a run opened no pull request
+  because `pr-check` asked first, the close stage now gives that reason instead of only "found 0". Change
+  `idd-484-trap-forms`.
+- **A direct-commit run no longer pushes past the rules of the default branch (#464).** GitHub lets an admin's push
+  through a ruleset or a branch protection that asks for a pull request or passing checks, and tells nobody. The
+  close stage reads both before the push and stops at verified when a direct push would go past one, or when they
+  cannot be read. Change `idd-464-push-rules`.
+- **A verify round is recorded only in the run it belongs to (#618).** When another `/idd-all` started on the same
+  issue between two rounds, the first run's next gate took the new run's record for its own and wrote its round there.
+  `init` now prints the run's id, and `gate` and `next` take `--run-id` and answer `replaced` when the record on disk
+  is another run's. Change `idd-618-run-id`.
+- **The close stage reads the Clarity Surface table as the diagnosis gate does (#835).** A row whose Status is none
+  of the five values (`open`, an empty cell) stopped a diagnosis but not a merge. Under a Clarity Surface heading such
+  a row is now an open question for the close stage and for rest mode too. A Status column of another table keeps the
+  old reading, so a progress table does not hold a merge. Change `idd-835-clarity-status-values`.
+- **Updating the branch from the default branch no longer stops the merge (#589).** The close stage refused any
+  commit that did not name the issue, so merging `main` into the branch, or building on another issue's branch that
+  was squash-merged first, always ended in a merge by hand. A merge commit of the default branch, and a commit none
+  of whose files is in the diff that would land, are no longer counted. A stray commit whose change would land still
+  stops, and the reason says which commits were not counted. Change `idd-589-commits-on-default`.
+- **A long `/idd-all` run is no longer stopped by its own length (#576).** The 24 hours now count from the last verify
+  round of the run, as they already did with a stop mode, not from its start. A run without a stop mode is refused
+  after 7 days. Change `idd-576-run-age`.
+- **The close stage works on the clone it is given, whatever `GIT_DIR` says (#675).** A shell that had `GIT_DIR` or
+  another git location variable set (a git hook, a command started by git) made the named `/idd-all #N` check, switch
+  and delete branches in the repository those variables name. No process the close stage starts gets them any more.
+  Change `idd-675-git-location`.
+- **A verify report that opens with an HTML comment is found (#790).** The close stage looked for `## Verify: #N` on
+  the first line of the raw comment, so a report that begins with the usual `<!-- idd:comment … -->` marker was "no
+  verify report", and that reading still used up one of the two rounds of an unattended run. It also skipped such a
+  report when an older one passed, and judged the older one. Lines that hold only an HTML comment are now skipped. A
+  newer report with other text in front of its heading, or an emoji in it, is never read past: the gate says what is
+  wrong with it. Change `idd-790-report-opening-line`.
+- **`close-stage.py next` no longer answers fix when a `--review` or `--in-chain` run has nothing to fix (#654).**
+  Such a run fixes Blocking findings only, but without a stop mode `next` looked at the round count alone and said
+  fix for a round with 0 Blocking. It now answers stop without a merge, and its `to_fix` counts Blocking only, as
+  the Phase 4 loop does. Change `idd-654-next-review-run`.
 - **A meeting in `/idd-all-chain` is no longer a verify FAIL (#384).** A meeting stops at `diagnosed` on purpose; the
   chain read that as a failure and dropped every issue queued under the same root. `scripts/run-route.sh` says what
   a run did, from its commits first and the trusted Diagnosis second; a meeting is listed with its next step, the
