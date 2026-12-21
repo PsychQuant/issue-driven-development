@@ -14,7 +14,7 @@ trap 'rm -rf "$WORK"' EXIT
 
 # The --jq program of idd-close Step 3.6, as written (the same cut as the residue-prepend-note suite).
 awk '
-  /^DIAG_BODY=\$\(gh issue view/ { on = 1; next }
+  /^DIAG_PICK=\$\(gh issue view/ { on = 1; next }
   on {
     line = $0
     if (!started) { sub(/^[[:space:]]*--jq \047/, "", line); started = 1 }

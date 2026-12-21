@@ -19,16 +19,7 @@
 #   indent is a CommonMark code block (not a heading) — `[ ]{0,3}` correctly
 #   excludes that. Tab indent (U+0009) is NOT a valid ATX heading indent.
 #
-# Known limitations (#65 — acknowledged, not closed):
-#   - Detection is line-based; doesn't track fenced code block state. A comment
-#     body that quotes `## Diagnosis` INSIDE a fenced code block (```) for
-#     documentation / example purposes will false-positive as "diagnosed".
-#     Mitigation: chain Phase 0.4 AskUserQuestion lets the user override the
-#     auto-detect verdict (run /idd-diagnose first / proceed anyway / cancel).
-#   - For a context-aware markdown-state parser (would close this gap fully),
-#     see future-work follow-up. Current heuristic accepts the trade-off:
-#     simpler regex + user-override safety net > full state machine + edge-case
-#     bugs in the parser itself.
+#   A heading inside a fenced code block is an example, not a Diagnosis (#65, #819).
 #
 # See: plugins/issue-driven-dev/references/chain-flow.md for chain-shell context
 

@@ -102,6 +102,6 @@ assert_output_grep "440: Step 3.5 states the \$GITHUB_REPO rule"       '一律�
 REST35="$(awk '/^#### \(b\) /{skip=1; next} skip && /^#### /{skip=0} !skip' "$STEP35" | grep -F -- '$REPO' | grep -vF -- '$GITHUB_REPO' | grep -vF -- '不用 `$REPO`' | grep -vF -- '的 `$REPO` ' || true)"
 assert_eq "440: no other \$REPO use in Step 3.5 outside (b)" "" "$REST35"
 # The premise, checked rather than assumed: Step 2.6 really does cut the owner off.
-assert_output_grep "440 premise: Step 2.6 sets REPO to the name without the owner" 'REPO=$(echo "$GITHUB_REPO" | cut -d/ -f2)' "$SKILL"
+assert_output_grep "440 premise: Step 2.6 sets REPO to the name without the owner" 'REPO=$(printf '\''%s\n'\'' "$GITHUB_REPO" | cut -d/ -f2)' "$SKILL"
 
 print_summary "discussion-metadata (#141 + #142)"

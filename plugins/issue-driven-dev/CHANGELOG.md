@@ -484,6 +484,65 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`idd-issue` says how to record an open question in multi-finding mode (#837).** That mode skips `/idd-clarify`,
+  and nothing said what to write instead; a table with the Status `open` was found out only when the diagnosis
+  refused it. The question goes into a `### Clarity Surface` block in the format of `/idd-clarify`, with the Status
+  `surfaced`.
+- **The carve-out branch of `idd-issue` Stage 4.5 writes through no symlink (#825).** Its own `touch` and its fixed
+  scratch name `.gitignore.tmp` were outside the checks #447 added to the helper: a dangling `.gitignore` link
+  could create a git hook, and a tracked `.gitignore.tmp` link could overwrite one. The branch refuses a symlinked
+  `.gitignore` first and rewrites it through a new file that is renamed when complete; a rewrite that fails leaves
+  the file whole and falls back to not committing the run log.
+- **A `## Diagnosis` heading inside a code block no longer counts as a Diagnosis (#819).** A comment that showed how
+  a Diagnosis is written replaced the real one for every reader: the gate, the type reads of `idd-all` and
+  `idd-close`, and `check-diagnosis-readiness.sh`, where it was a documented limitation (#65). `idd-close`
+  Step 3.6 takes what may follow the word from the same rule, so `## Diagnosis Decisions` is another heading there too.
+- **`idd-close` Step 1.6 matches file names that are not ASCII, and sees what a merge commit deletes (#818, #819).**
+  git prints such a name escaped by default, so a checked item that named `docs/測.md` was reported as "not in the
+  issue's commits", and a test file in a top-level `tests/` was not recognized. Names are now read unescaped; a
+  name git still quotes (a tab or a quotation mark in it) becomes a warning. `close-final-state.py` reads a merge
+  commit of the issue by its diff against the first parent, so a file it deletes is listed.
+- **`idd-close` Step 3.6 reads the Residue of a Diagnosis by someone who can write (#814).** It picked the newest
+  comment with a Diagnosis heading whoever wrote it, so on a public repository anyone could hide the residue the
+  maintainer declared behind a `(none)`. Newer comments that are passed over for their author are counted in one
+  line.
+- **A failed write to the chain's spawn manifest is shown (#812).** `idd-implement` Step 5.7 ended the call of
+  `manifest-append.sh` with `2>/dev/null || true`; no manifest is already exit 0, so the suffix could only hide a
+  real failure. It now prints one line with the exit code and goes on. `idd-diagnose` and `idd-plan` described the
+  call in prose; they hold it as a block, and the suite checks that no call hides an exit code.
+- **The remaining array loops of `idd-issue` run under bash 3.2 with `set -u` when the array is empty (#807).**
+  Pasted images, Telegram attachments, tracking repositories and their cross-links used `"${a[@]}"`, which the
+  bash of macOS takes for an unset variable when the array is empty. They use `${a[@]+"${a[@]}"}` like the epic
+  block (#785), and the suite that CI runs with bash 3.2 runs each of them empty and with values.
+- **Two steps of `idd-issue` no longer need GraphQL (#806).** `--bundle-mode` looks the `epic` label up with
+  `issue-labels.py exists`, and the baseline tag of Step 3.6 reads the default branch with `gh api`. Both used
+  porcelain that a cloud session refuses, and `gh label list --search` could miss a label that exists. A label
+  lookup that fails is now reported as that, not as a missing label.
+- **`/idd-edit --body-file` reads a file in your own macOS temporary directory whatever `TMPDIR` is (#801).** The
+  path check refused `/var/folders/…/T` when the helper ran with `TMPDIR` set elsewhere, for example outside a
+  sandbox the file was written in. Other paths under `/var` and `/etc` are refused as before, and the message now
+  names the directories that are accepted.
+- **Three cases the checks of `/idd-edit --correct` missed (#800).** Turning a `<details open>` whose closing tag
+  stands below the section into `<details>` (or back) is refused: the text below would start collapsed. Tags are
+  read with their quoted attribute values, so `<details title="a < b">` is one tag and the `<s>` in
+  `<span title="<s>">` is none. Of two quotations with the same text, one that was already folded no longer lets
+  the other be folded.
+- **`/idd-edit --correct` says what is wrong when a replacement adds a quotation (#788).** A replacement that kept
+  every `Original text` quotation and added another was refused with "does not preserve an Original text
+  quotation", pointing at the new one. It is still refused; the message now says that a quotation is added, which
+  one, and that the words go into a decision comment. When a quotation is missing, the message names that one.
+- **Issue bodies with backslashes survive zsh (#802).** The `echo` of zsh reads backslash sequences in its argument:
+  `\nu` becomes a line break and everything after `\cdot` is dropped. `idd-all-chain` (the proceed-anyway audit)
+  and `idd-clarify --status` passed the body through it and wrote the result back. Both compose the new body with
+  the new `scripts/issue-body.py`, which changes one place and keeps every other byte. `idd-clarify` also no
+  longer mixes gh's stderr into the body it read. Every other `echo "$VAR" |` in the skills, references and rules
+  is now `printf`, and a suite keeps it so.
+- **`idd-update` no longer deletes an audit block that stands below `## Current Status` (#791).** `/idd-clarify`
+  and `idd-issue` Step 4.7 append their block to the end of the body. On an issue that already had a Current
+  Status the block stood below it, and the next update cut it away with the old status: the `### Clarity Surface`
+  table was gone and the gate of `idd-diagnose` let an unanswered question through. The splice now moves such a
+  block, its text unchanged, to above the new status. The list is closed: `### Clarity Surface`,
+  `### Linked-Context Siblings`, `### Chain pre-flight`.
 - **What the review of this batch found in the close stage (#641, #517, #589, #576, #464, #652, #618).** A merge by
   decision needs a Decision comment that names the verify report, its full commit and the merge in one fixed line
   (`close-stage.py approval-line` prints it, `idd-comment --approve-merge` adds it) and quotes the person; it is read

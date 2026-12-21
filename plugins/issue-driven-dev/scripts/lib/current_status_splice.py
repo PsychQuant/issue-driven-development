@@ -15,6 +15,11 @@ changed at all: where GitHub ends such a block cannot be told from CommonMark. T
 `Current Status` of its own, the only one, at the line where it was joined: otherwise (the body ends inside a code
 block or an HTML comment, for example) nothing is printed.
 
+An audit block that stands below the anchor is kept (#791): other skills append theirs to the end of the body, which is
+below Current Status once the issue has one. It moves, its text unchanged, to above the new block, so the next run finds
+the usual order. AUDIT_HEADINGS lists which blocks those are; every other `###` section below the anchor is status an
+earlier run wrote and goes with it.
+
 Exit: 0 printed · 3 the result would not hold the block as its own heading: nothing printed · 4 markdown-it-py is not
 installed · 64 IDD_NEW_STATUS is empty.
 """
@@ -22,6 +27,10 @@ import os
 import re
 import sys
 
+# The audit blocks IDD writes into an issue BODY, by the start of the heading text. Closed list, only these three, not to
+# be extended by similarity: `Clarity Surface` (idd-clarify, idd-issue Step 4.6), `Linked-Context Siblings` (idd-issue
+# Step 4.7), `Chain pre-flight` (idd-all-chain). The other audit blocks of IDD are written into comments.
+AUDIT_HEADINGS = ("Clarity Surface", "Linked-Context Siblings", "Chain pre-flight")
 ONE_LINE_COMMENT = re.compile(r"<!--(?!-?>)(?:(?!--)[^\n])*-->")
 
 
@@ -45,6 +54,23 @@ def headings(tokens):
             if tokens[i + 1].type == "inline" and tokens[i + 1].content.strip() == "Current Status":
                 found.append((tok.map[0], tok.tag))
     return found
+
+
+def audit_ranges(tokens, plain, anchor):
+    """(start, end) of every audit block below the anchor, end exclusive: from its heading (level 3) to the next
+    top-level heading of level 1 to 3, without the blank lines and the `---` that end it."""
+    heads = [(tok.map[0], int(tok.tag[1]), tokens[i + 1].content.strip()) for i, tok in enumerate(tokens)
+             if tok.type == "heading_open" and tok.level == 0 and tok.markup.startswith("#") and tok.map and tok.map[0] > anchor]
+    rules = {tok.map[0] for tok in tokens if tok.type == "hr" and tok.level == 0 and tok.map}
+    ranges = []
+    for start, level, text in heads:
+        if level != 3 or not text.startswith(AUDIT_HEADINGS):
+            continue
+        end = next((line for line, lvl, _ in heads if line > start and lvl <= 3), len(plain))
+        while blank(plain[end - 1]) or (end - 1 in rules and plain[end - 1].strip(" \t") == "---"):
+            end -= 1
+        ranges.append((start, end))
+    return ranges
 
 
 def main():
@@ -86,6 +112,7 @@ def main():
         print("current_status_splice: a `#` or `##` heading follows Current Status, so the end of the block idd-update "
               "wrote cannot be told — body not changed; a person looks at it", file=sys.stderr)
         return 3
+    audits = audit_ranges(tokens, plain, m) if anchors else []
     if anchors:
         # the thematic break right above the heading goes with the old block: one the parser reads as a break, at
         # the top level, with only blank lines between it and the heading
@@ -99,12 +126,14 @@ def main():
     while m > 0 and blank(plain[m - 1]):
         m -= 1
     head = lines[:m]
+    for start, end in audits:
+        head += ([""] if head else []) + lines[start:end]
     # HTML (<details>, <div>, a comment) in the part that is kept: GitHub's rendering of it does not follow CommonMark's
     # blocks (a blank line ends an html_block, not the <details> GitHub shows), so where it ends cannot be told here.
     # Nothing is written then: the only HTML IDD writes into a body is a one-line comment, and a person looks at one that has it (#413 verify).
     def html_in_kept(toks):
         for tok in toks:
-            if tok.map and tok.map[0] >= m:
+            if tok.map and tok.map[0] >= m and not any(a <= tok.map[0] < b for a, b in audits):
                 continue
             # a comment that is whole on one line ends there for GitHub too: `/idd-edit --correct` leaves such markers
             # (`<!-- idd:edit ... -->`) in a body, and they do not stop an update

@@ -93,8 +93,9 @@ def plan(body):
 
 def residue(body):
     out = run("jq", "-r", "-f", os.path.join(WORK, "diag.jq"),
-              stdin=json.dumps({"comments": [{"createdAt": "2026-12-01T00:00:00Z", "body": body}]}))[1]
-    return "### Residue" in out
+              stdin=json.dumps({"comments": [{"createdAt": "2026-12-01T00:00:00Z", "body": body,
+                                                  "authorAssociation": "OWNER"}]}))[1]
+    return json.loads(out)["body"] == body
 
 
 def diagnosis_lib(body):
