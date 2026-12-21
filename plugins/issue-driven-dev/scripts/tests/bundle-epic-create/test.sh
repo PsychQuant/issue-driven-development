@@ -59,15 +59,20 @@ if [ "${1:-}" = label ] && [ "${2:-}" = list ]; then
 fi
 exit 0
 EOF
-# gh-egress.sh create: records its arguments one per line and prints $CREATE_OUT.
+# gh-egress.sh create: records its arguments one per line, keeps a copy of the body file, and prints $CREATE_OUT.
 cat > "$TMP/plugin/scripts/gh-egress.sh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$@" > "$EGRESS_ARGS"
+prev=""; for a in "$@"; do [ "$prev" = "--body-file" ] && cat "$a" > "$EGRESS_ARGS.body"; prev="$a"; done
 [ -n "${CREATE_OUT:-}" ] && printf '%s\n' "$CREATE_OUT"
 exit "${CREATE_RC:-0}"
 EOF
 chmod +x "$TMP/bin/gh" "$TMP/plugin/scripts/gh-egress.sh"
+# The Epic's body comes from the real scripts/tracker-check.py (#357), which the handler finds under CLAUDE_PLUGIN_ROOT.
+ln -s "$PLUGIN/scripts/tracker-check.py" "$TMP/plugin/scripts/tracker-check.py"
+ln -s "$PLUGIN/scripts/lib" "$TMP/plugin/scripts/lib"
 
+mkdir -p "$TMP/tmp"   # the handler's mktemp works here, so the suite can see that nothing is left behind
 { # the harness around the cut-out step
   printf '%s\n' 'ITEMS=(one two three); BUNDLE_MODE=ordered; EPIC_TITLE="An epic"; SCRUB_LEVEL=public'
   printf '%s\n' 'GITHUB_REPO=o/r'
@@ -77,9 +82,9 @@ chmod +x "$TMP/bin/gh" "$TMP/plugin/scripts/gh-egress.sh"
 
 run_step() { # shell labels-file-content create-out [create-rc] [gh-fail]
   local sh="$1" f=""; [ "$1" = zsh ] && f=-f   # zsh -f: without it zsh reads ~/.zshenv, which can put the real gh before the stub
-  printf '%s' "$2" > "$TMP/labels"; : > "$TMP/gh.log"; : > "$TMP/egress.args"
+  printf '%s' "$2" > "$TMP/labels"; : > "$TMP/gh.log"; : > "$TMP/egress.args"; rm -f "$TMP/egress.args.body"
   PATH="$TMP/bin:$PATH" CLAUDE_PLUGIN_ROOT="$TMP/plugin" LABELS_FILE="$TMP/labels" \
-    GH_LOG="$TMP/gh.log" EGRESS_ARGS="$TMP/egress.args" CREATE_OUT="$3" CREATE_RC="${4:-0}" GH_FAIL="${5:-0}" \
+    GH_LOG="$TMP/gh.log" EGRESS_ARGS="$TMP/egress.args" CREATE_OUT="$3" CREATE_RC="${4:-0}" GH_FAIL="${5:-0}" TMPDIR="$TMP/tmp" \
     "$sh" $f "$TMP/run.sh" > "$TMP/out" 2> "$TMP/err"; RC=$?
 }
 label_passed() { grep -qx -- '--label' "$TMP/egress.args" && grep -qx -- 'epic' "$TMP/egress.args"; }
@@ -104,6 +109,15 @@ scenarios() { # shell
   refute "$sh / no epic label: --label epic is NOT passed" label_passed
   refute_output_grep "$sh / no epic label: no empty argument is passed in its place" "^$" "$TMP/egress.args"
   assert_output_grep "$sh / no epic label: a warning names the label" "'epic'" "$TMP/err"
+
+  # 2b. The Epic is a tracker with or without the label (#357): its body says so on its first line, the body is
+  #     sent as real lines (the old --body "…\n\n## Children\n" sent the two characters backslash and n), and
+  #     it still ends with the heading the --parent handler appends the children under.
+  assert_eq "$sh / no epic label: the body's first line is the Phase line" '**Phase**: tracking' "$(head -1 "$TMP/egress.args.body" 2>/dev/null)"
+  assert_eq "$sh / no epic label: the body's last line is the Children heading" '## Children' "$(tail -1 "$TMP/egress.args.body" 2>/dev/null)"
+  assert_output_grep "$sh / the body names the bundle" "3-item bundle (ordered)" "$TMP/egress.args.body"
+  refute_output_grep "$sh / the body holds no literal backslash-n" '\n' "$TMP/egress.args.body"
+  assert_eq "$sh / the body file the handler made is removed afterwards" "0" "$(ls "$TMP/tmp" 2>/dev/null | wc -l | tr -d ' ')"
 
   # 3. Only a fuzzy match exists (`epic-candidate`): not the label, so not attached.
   run_step "$sh" $'epic-candidate\nnot-epic\n' "$URL"

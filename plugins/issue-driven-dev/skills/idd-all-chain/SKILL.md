@@ -60,7 +60,7 @@ Take 1 root issue, recursively solve any chain-eligible spawned issues (from sub
 **兩個邊界**：
 
 1. **`--bundle-mode ordered` 的順序要保留** —— ordered bundle 的 children 之間有相依性，入列順序必須照 body 的宣告順序，不可依 issue number 排序。
-2. **epic 本身不跑 implement / verify** —— 它是 bundle 的容器，與 `references/milestone-first-tracking.md` 對 Epic 的判斷一致（沒有單一 root cause、沒有 diff）。epic 在所有 children 都 verified 之後才進入可結案狀態。
+2. **epic 本身不跑 implement / verify** —— 它是 bundle 的容器，與 `references/milestone-first-tracking.md` 對 Epic 的判斷一致（沒有單一 root cause、沒有 diff）。epic 在所有 children 都 verified 之後才進入可結案狀態。chain 不對 epic 呼叫 `/idd-all`：`/idd-all` 會拒絕 tracker（#357，判定在 `scripts/tracker-check.py`）。
 
 
 ## 核心原則

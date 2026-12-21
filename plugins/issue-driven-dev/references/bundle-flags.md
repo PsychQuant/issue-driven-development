@@ -16,6 +16,8 @@
 
 三軸正交:同一個 bundle 可以同時隸屬於 milestone,parent epic 也可以是 group 的 primary。
 
+**Epic 是 tracker(#357)**:`--bundle-mode` 建的 parent 正文由 `scripts/tracker-check.py epic-body` 產生,第一行是 `**Phase**: tracking`,最後一行是 `## Children`。它不被 diagnose、implement、verify;`/idd-all`(含 rest 模式)、`/idd-implement`、`/idd-verify` 會跳過它,children 都結案後才結案。只要計數就用 milestone,要論述與排序才用 tracker:見 [`milestone-first-tracking.md`](milestone-first-tracking.md)。
+
 ## Flag Spec
 
 ### `--parent <N>`

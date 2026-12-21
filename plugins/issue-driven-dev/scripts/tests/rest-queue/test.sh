@@ -381,14 +381,14 @@ refute_output_grep "list: comments of #8 were not read again" "repos/o/r/issues/
 new classes 1:author=outsider 2:author=botty 3:author=none 4:editor=outsider 5:labels=epic \
   6:html=body-two-rows 7:labels=parking-lot 8:diag=parked 9:blocking=waiting-for-upstream 10:diag=meeting \
   11:html=body-verified 12:html=body-fenced-phase,diag=Plan 13 14:diag=Simple 15:labels=north-star \
-  16:commenter=outsider 17:bot=helper-bot 18:commenter=outsider,comments=130
+  16:commenter=outsider 17:bot=helper-bot 18:commenter=outsider,comments=130 19:html=body-tracking
 : > "$G/perm-helper-bot.500"     # a bot's permission is never read: it would end the command here
 echo '{"permission": "read", "role_name": "read"}' > "$G/perm-outsider.json"
 : > "$G/perm-botty.404"
 OUT=$(rq list --repo "$REPO" --json); rc=$?
 assert_exit "classes: exits 0" 0 "$rc"
 assert_eq "classes: outsider (author without write access, app account, gone account, outside edit, outside comment, an old outside comment)" "[1,2,3,4,16,18]" "$(printf '%s' "$OUT" | jget classes.outsider)"
-assert_eq "classes: tracker" "[5,15]" "$(printf '%s' "$OUT" | jget classes.tracker)"
+assert_eq "classes: tracker (the two labels, and a body whose Phase line says tracking, #357)" "[5,15,19]" "$(printf '%s' "$OUT" | jget classes.tracker)"
 assert_eq "classes: needs-person" "[6]" "$(printf '%s' "$OUT" | jget classes.needs-person)"
 assert_eq "classes: parked (label, and a deferral in Complexity)" "[7,8]" "$(printf '%s' "$OUT" | jget classes.parked)"
 assert_eq "classes: blocked" "[9]" "$(printf '%s' "$OUT" | jget classes.blocked)"
@@ -397,7 +397,7 @@ assert_eq "classes: verified" "[11]" "$(printf '%s' "$OUT" | jget classes.verifi
 assert_eq "classes: candidate (a Phase line inside a code block does not count; a bot comment does not hold an issue back)" "[12,13,14,17]" "$(printf '%s' "$OUT" | jget classes.candidate)"
 assert_eq "classes: run order" "[12,14,13,17]" "$(printf '%s' "$OUT" | jget order)"
 assert_eq "classes: both questions of #6 are listed" "2" "$(printf '%s' "$OUT" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["questions"]["6"]))')"
-assert_eq "classes: every issue is in exactly one class" "18" "$(printf '%s' "$OUT" | python3 -c 'import json,sys; c=json.load(sys.stdin)["classes"]; a=[n for v in c.values() for n in v]; print(len(a) if len(a)==len(set(a)) else "duplicates")')"
+assert_eq "classes: every issue is in exactly one class" "19" "$(printf '%s' "$OUT" | python3 -c 'import json,sys; c=json.load(sys.stdin)["classes"]; a=[n for v in c.values() for n in v]; print(len(a) if len(a)==len(set(a)) else "duplicates")')"
 
 # spec-example: idd-all-rest / edited by an account that cannot be read
 new edited 5 6:editor=me 7:edited=yes
@@ -438,7 +438,7 @@ assert_eq "list: and prints no list" "" "$OUT"
 new gate-missing 1:diag=Simple
 mkdir -p "$S/copy/lib"
 cp "$RQ" "$S/copy/rest-queue.py"
-cp "$PLUGIN/scripts/lib/clarity.py" "$PLUGIN/scripts/lib/cloudsession.py" "$PLUGIN/scripts/lib/diagnosis.py" "$PLUGIN/scripts/lib/ghread.py" "$PLUGIN/scripts/lib/intent.py" "$PLUGIN/scripts/lib/rendered.py" "$PLUGIN/scripts/lib/reststate.py" "$S/copy/lib/"
+cp "$PLUGIN/scripts/lib/clarity.py" "$PLUGIN/scripts/lib/cloudsession.py" "$PLUGIN/scripts/lib/diagnosis.py" "$PLUGIN/scripts/lib/ghread.py" "$PLUGIN/scripts/lib/intent.py" "$PLUGIN/scripts/lib/rendered.py" "$PLUGIN/scripts/lib/tracker.py" "$PLUGIN/scripts/lib/reststate.py" "$S/copy/lib/"
 OUT=$(python3 "$S/copy/rest-queue.py" list --repo "$REPO" --json 2>"$S/err"); rc=$?
 assert_exit "list: a gate that cannot be evaluated exits 3" 3 "$rc"
 assert_eq "list: and prints no list" "" "$OUT"

@@ -138,7 +138,7 @@ idd-all 不取代 atomic skills,而是包它們。每個 phase 仍透過 `Skill(
 | 類別 | 條件 |
 |---|---|
 | `outsider` | 開 issue 的帳號、正文最後編輯者，或任何一則 comment 的作者沒有寫入權，或這些帳號有一個讀不到（正文被編輯過而 GitHub 沒有回編輯者也算；留言的 bot 不算） |
-| `tracker` | 有 `north-star` 或 `epic` label |
+| `tracker` | 有 `north-star` 或 `epic` label，或正文第一個 `Phase` 行是 `tracking`（#357） |
 | `unreadable` | 正文有字，但 GitHub 沒有給出讀得到的渲染結果（例如正文只有一段 HTML 註解）。這一張不跑，其他張照常 |
 | `needs-person` | 正文有還沒回答的釐清問題 |
 | `parked` | actionability gate 判為 parked |
@@ -625,6 +625,13 @@ fi
 ISSUE_ARG=(); [ -z "${N:-}" ] || ISSUE_ARG=(--issue "$N")   # from-scratch: the issue is not known yet, and place refuses any folder a live rest run made
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" place --cwd "$CWD" "${ISSUE_ARG[@]}" --rest-token "${TOKEN:-none}"; rc=$?
 [ "$rc" = 0 ] || { echo "Step 0.4: close-stage.py place exited $rc — end this invocation: nothing of this run is written here (no marker, no reset, no record)"; exit "$rc"; }
+```
+
+**Tracker（#357）**：tracker（`--bundle-mode` 的 Epic、north-star roadmap）不走這條 pipeline，帶 `--in-chain` 時也一樣。知道 issue 號之後、Step 0.5 之前跑下面這一段；它不是以 0 結束時，處置與這張 issue 不是 open 時相同，把它印的那一行告訴使用者。判定只在 `scripts/tracker-check.py`，這裡不自己看 label 或正文。
+
+```bash
+# exit 0 = not a tracker. 3 = a tracker (the line it printed says where its children stand). 1 = could not be read. Both stop.
+[ -z "${N:-}" ] || python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker-check.py" check --repo "$GITHUB_REPO" "$N" || { echo "Step 0.4: tracker-check exited $? for #$N — this issue is not run; nothing was made for it"; exit 1; }
 ```
 
 #### Step 0.5: Resolve Mode + Conditional Branch Setup

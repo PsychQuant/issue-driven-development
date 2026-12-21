@@ -98,6 +98,7 @@ sys.path.insert(0, os.path.join(HERE, "lib"))
 import intent  # noqa: E402  open clarity rows, the close stage's reading
 import rendered  # noqa: E402  GitHub's rendering of a body
 import reststate  # noqa: E402  what a run state is: read here and by the close stage
+import tracker  # noqa: E402  what makes an issue a tracker (#357): a label, or Phase: tracking in the body
 from reststate import STATE_NAME, STATE_TTL, STATE_VERSION  # noqa: E402
 import cloudsession  # noqa: E402  scripts/lib/cloudsession.py (#416)
 from ghread import (TEST, Stop, can_write, gh_json, html_root, iso, issue_comments, issue_view, latest_diagnosis,  # noqa: E402
@@ -403,16 +404,7 @@ def writes(repo, login):
         raise
 
 
-PHASE_RE = re.compile(r"^Phase\s*[:：]\s*(\S+)")
-
-
-def phase_of(root):
-    """The value of the first Phase line GitHub shows outside code blocks, lower case, or ''."""
-    for _, run, _ in rendered.lines(root):
-        found = PHASE_RE.match(rendered.line_text(run))
-        if found:
-            return found.group(1).lower()
-    return ""
+phase_of = tracker.phase_of   # the first Phase line GitHub shows outside code blocks, lower case, or ''
 
 
 def read_classes(repo):
@@ -433,7 +425,8 @@ def read_classes(repo):
             "editor_writes": not edited or writes(repo, (node["editor"] or {}).get("login")),
             # bots are exempt, as in the close stage: a repository admin installed them
             "commenters_write": all(c.get("type") == "Bot" or writes(repo, c.get("login")) for c in comments[number]),
-            "tracker": any(l["name"].lower() in TRACKER_LABELS for l in node["labels"]["nodes"]),
+            # by label here; the Phase line of the body is added below, once the rendering is read (#357)
+            "tracker": bool(tracker.signal([l["name"] for l in node["labels"]["nodes"]], "")),
             "group": group,
             "meeting": dtype == "meeting",
         }
@@ -446,7 +439,8 @@ def read_classes(repo):
             phase, readable = phase_of(root), True
         except Exception:   # Stop, or anything else the rendering of this one body set off (a nesting too deep, …)
             rows, phase, readable = [], "", False
-        facts.update(readable=readable, open_clarity=bool(rows), verified=phase == "verified")
+        facts.update(readable=readable, open_clarity=bool(rows), verified=phase == "verified",
+                     tracker=facts["tracker"] or bool(tracker.signal([], phase)))
         out.append({"number": number, "class": classify(facts), "group": group, "questions": rows})
     return out
 

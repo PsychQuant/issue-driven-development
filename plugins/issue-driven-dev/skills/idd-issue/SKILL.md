@@ -983,10 +983,14 @@ if gh label list --repo "$GITHUB_REPO" --search "epic" --json name --jq '.[].nam
 else
   echo "⚠ Label 'epic' 不存在於 $GITHUB_REPO — epic issue 不帶 label 建立(不 blind add;要 label 走 Step 3.5 auto-create)" >&2
 fi
+# 正文由 script 產生（#357）：第一行是 `**Phase**: tracking`，repo 沒有 `epic` label 時 Epic 仍認得出是 tracker；最後一行是 `## Children`。
+EPIC_BODY_FILE=$(mktemp) && python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker-check.py" epic-body --count "${#ITEMS[@]}" --mode "$BUNDLE_MODE" > "$EPIC_BODY_FILE" \
+  || { echo "✗ abort: 產不出 Epic 的正文(--bundle-mode '${BUNDLE_MODE}'、${#ITEMS[@]} 個 item)— 沒有建任何 issue" >&2; rm -f -- "${EPIC_BODY_FILE:-}"; exit 1; }
 EPIC_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" create --repo "$GITHUB_REPO" \
   --title "$EPIC_TITLE" \
-  --body "Epic for ${#ITEMS[@]}-item bundle (${BUNDLE_MODE})\n\n## Children\n" \
+  --body-file "$EPIC_BODY_FILE" \
   ${EPIC_LABEL_ARGS[@]+"${EPIC_LABEL_ARGS[@]}"} --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"})
+rm -f -- "$EPIC_BODY_FILE"
 # 編號取自 create 印出的 issue URL。`… | basename` 拿不到:basename 不讀 stdin,EPIC_NUM 會是空字串,
 # 之後每個 child 的 --parent 都落空(#356)。
 EPIC_NUM=$(basename "$EPIC_URL")
@@ -1013,6 +1017,8 @@ done
 ```
 
 `unordered` 模式跳過 `--blocked-by` 套用,純 task list。`ordered` 模式形成嚴格鏈式(child[i] only blocked by child[i-1])。
+
+**Epic 是 tracker（#357）**：它不被 diagnose、implement、verify，`/idd-all`（含 rest 模式）會跳過它，children 都結案後才結案；判定在 `scripts/tracker-check.py`（`epic` 或 `north-star` label，或正文的 `Phase: tracking`）。只要計數就用 milestone，要論述與排序才用 tracker：見 [`references/milestone-first-tracking.md`](../../references/milestone-first-tracking.md)。
 
 ##### Partial Failure(bundle 中途某 child 失敗)
 

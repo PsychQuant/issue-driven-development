@@ -848,6 +848,13 @@ TaskCreate(name="triage_followup_issues", description="Step 5b (#753): 對每一
 REFD_ISSUES="$NUMBER"
 ```
 
+**Tracker（#357）**：使用者指名的 issue 是 tracker（`--bundle-mode` 的 Epic、north-star roadmap）時不驗證，在這裡停下，把下面這一段印的那一行告訴使用者。判定只在 `scripts/tracker-check.py`。只給 `--pr` 而沒有指名 issue 時不跑這一段。
+
+```bash
+# exit 0 = not a tracker. 3 = a tracker. 1 = could not be read. Both stop. $(…): zsh does not split an unquoted variable.
+[ -z "${NUMBER:-}" ] || python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tracker-check.py" check --repo "$GITHUB_REPO" $(printf '%s' "$NUMBER") || { echo "Verify stopped: tracker-check exited $? — no reviewer was started"; exit 1; }
+```
+
 PR mode 額外做：
 
 ```bash
