@@ -850,6 +850,21 @@ away_case allow lower-c    'git -c clean.requireForce=false clean -fdx'
 away_case allow bare       'git clean -fdx'
 away_case allow bare-path  'git clean -fx .'
 away_case allow path-cd    'git clean -fdx tools/cd'
+# Away from the archive git, clean and the flag stand in one command of the line (cut at ; & | and line breaks):
+# this rule applies in every repository, so words spread over several commands do not add up to a git clean.
+# (review of this change: without the cut, each of the four allowed lines below was denied for every user)
+# spec-example: correction-archive / git, clean and the flag stand in one command away from the archive
+away_case allow gradle     'cd app && git pull && ./gradlew clean build -x test'
+away_case allow make-curl  'cd app && git status && make clean && curl -X POST https://example.test/hook'
+away_case allow echo-tar   'git -C ../repo status; echo clean; tar -xzf a.tgz'
+away_case allow lines      "$(printf 'cd app\ngit fetch\nnpm run clean\n[ -x bin/run ] && bin/run')"
+away_case deny  sh-c       'cd ../repo; sh -c "git clean -fdx"'
+away_case deny  xargs-flag 'cd ../repo && echo . | xargs git clean -fx'
+away_case deny  contline   "$(printf 'cd ../repo && git clean \\\n -fdx')"
+away_case deny  one-cmd    'cd ../repo && git log -x --grep clean'
+away_case allow flag-piped 'cd ../repo && echo -fdx | xargs git clean'
+# near the archive the words are still read over the whole command
+clean_case deny near-spread "$REPO" 'git status && make clean -x'
 # near the archive the first text stays, with or without such a word
 clean_case deny near-cd "$REPO" 'cd sub && git clean -fdx'
 refute_output_grep "near the archive the denial is the first text" "$ELSEWHERE_TEXT" "$WORK/hook-clean-near-cd.out"

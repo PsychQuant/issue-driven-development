@@ -101,13 +101,20 @@ did not see them. The guard does not read where the word leads and stats
 nothing: resolving targets was beaten in rounds 18–20. So this is refused
 from every working directory, also where no repository holds an archive; the
 denial says to run the clean with the repository as its working directory,
-where the first rule decides. Without such a word, a `git clean` from a
+where the first rule decides. Because it applies everywhere, this rule asks
+for more than the first: git, clean and the flag stand in one command of the
+line — the flat text cut at ; & | ( ) { } backticks and line breaks — so
+`cd app && git pull && ./gradlew clean build -x test` passes. Inside that one
+command the words are still not attributed (`git log -x --grep clean` is
+refused), and the word that sends it elsewhere counts anywhere on the line. Without such a word, a `git clean` from a
 directory that is not near the archive passes. Limits of both rules, the same
 list as the spec and the CHANGELOG: (a) a `git clean` that reaches another
 repository without one of the words above: `env --chdir`, `sudo -D`, `uv
 --directory`, `pwsh -WorkingDirectory`, a GIT_DIR or GIT_WORK_TREE exported
 earlier or set in PowerShell syntax, a `core.worktree` setting, and limit 7
-above (an alias of cd, AUTO_CD, a cd inside a function or a sourced file);
+above (an alias of cd, AUTO_CD, a cd inside a function or a sourced file),
+and a flag that reaches the clean from another command of the line (`echo
+-fdx | xargs git clean`);
 (b) `git`, `clean` or a flag not written out — a git alias, a shell alias or
 function, a script, a Makefile target, and limit 1 above; (c) any other
 command that deletes files (rm -rf, deleting the clone). `git stash --all`
@@ -211,9 +218,10 @@ GIT_CLEAN_ELSEWHERE_REASON = (
     "the only local copy of issue content from before it was corrected (#407, "
     "#805). The guard does not look at where the command would go, and it "
     "does not check whether a repository there holds an archive, so it denies "
-    "this from every working directory. The words are not attributed to "
-    "commands: a cd or a -C that belongs to another command on the line "
-    "counts too. Run the clean with the repository as its working directory "
+    "this from every working directory. Git, clean and the flag stand in one "
+    "command of the line here (between ; & | and line breaks), and the words "
+    "of that command are not attributed: git log -x --grep clean counts. The "
+    "cd or the -C counts wherever it stands on the line. Run the clean with the repository as its working directory "
     "and without those words (change directory in a separate call first); the "
     "guard then checks that directory, and allows the clean when no archive is "
     "near. If that is not possible, ask the user to run it in their own "
@@ -512,13 +520,23 @@ def _sent_elsewhere(words, powershell):
     return any(w.startswith(_GIT_ELSEWHERE_PREFIXES) for w in words)
 
 
+def _segments(text, powershell=False):
+    """The words of one reading, one list per command of the line: the flat
+    text cut at ; & | ( ) { } backticks and line breaks, then at white space
+    and redirections."""
+    return [[w for w in re.split(r"[\s<>]+", part) if w]
+            for part in re.split(r"[;&|()`{}\n\r]+", _flat(text, powershell))]
+
+
 def _archive_deleting_git_clean(command, cwd, powershell=False):
     """The denial text for a `git clean` that may delete an archive, or None.
     Read in either reading of the command — and, when pwsh / powershell runs
-    from Bash, in the PowerShell reading as well. Near the archive every such
-    command is denied. Away from it, one that also holds a word that sends it
-    elsewhere is denied too, wherever that leads: the target is not resolved
-    and nothing is stat'ed (#805)."""
+    from Bash, in the PowerShell reading as well. Near the archive every
+    command whose words hold one is denied, the words read over the whole
+    command. Away from it the rule applies in every repository, so it is
+    narrower (#805): git, clean and the flag stand in one command of the line
+    (_segments), and the line also holds a word that sends it elsewhere,
+    wherever that leads: the target is not resolved and nothing is stat'ed."""
     elsewhere = False
     for reading in _variants(command, powershell):
         ps = powershell or _runs_pwsh(reading)
@@ -529,7 +547,9 @@ def _archive_deleting_git_clean(command, cwd, powershell=False):
             continue
         if _near_archive(cwd):
             return GIT_CLEAN_REASON
-        elsewhere = elsewhere or any(_sent_elsewhere(words, ps or p) for words, p in lists)
+        for words, p in lists:
+            if _sent_elsewhere(words, ps or p) and any(_git_clean_in(seg) for seg in _segments(reading, p)):
+                elsewhere = True
     return GIT_CLEAN_ELSEWHERE_REASON if elsewhere else None
 
 

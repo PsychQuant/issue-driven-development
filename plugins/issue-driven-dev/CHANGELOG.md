@@ -542,15 +542,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   It does not read where the word leads and stats nothing, so this is denied from every working directory, also where
   no repository holds an archive; the denial says to run the clean with the repository as its working directory, where
   the first rule decides, or to ask the user. `git clean -fd` and a clean without such a word are not affected.
+  Because this applies in every repository, git, clean and the flag must stand in one command of the line (cut at `;`,
+  `&`, `|` and line breaks): `cd app && git pull && ./gradlew clean build -x test` passes, `cd <repository> && git log
+  -x --grep clean` is denied. Near the archive the words are still read over the whole line.
   `git stash --all` (`-a`) was measured with git 2.55 and is not denied: an archive entry is mode 0000, git reads every
   ignored file before it removes any, so the stash fails and nothing leaves the work tree. Limits, the same list as the
   spec and the hook's docstring: (a) a `git clean` that reaches another repository without one of those words
   (`env --chdir`, `sudo -D`, `uv --directory`, `pwsh -WorkingDirectory`, a `GIT_DIR` or `GIT_WORK_TREE` exported
   earlier or set in PowerShell syntax, a `core.worktree` setting, an alias of `cd`, `AUTO_CD`, a `cd` inside a function
-  or a sourced file); (b) `git`, `clean` or a flag that is not written out; (c) any other command that deletes files
+  or a sourced file, a flag that reaches the clean from another command of the line as in `echo -fdx | xargs git
+  clean`); (b) `git`, `clean` or a flag that is not written out; (c) any other command that deletes files
   (`rm -rf`, deleting the clone), and `git stash --all` where mode 0000 does not hold (root, Windows, an entry somebody
-  made readable): the archive then moves into the stash; (d) a person running `git clean` in their own terminal. Change
-  `idd-805-clean-sent-elsewhere`.
+  made readable): the archive then moves into the stash; (d) a person running `git clean` in their own terminal. Changes
+  `idd-805-clean-sent-elsewhere`, `idd-805-fix1`.
 - **Test repositories no longer start git's background maintenance (#838).** A suite that copied a fixture repository
   right after a commit could fail in `cp -R`, because `git maintenance run --auto` held a lock file under `.git/objects`
   for a moment. `git_fixture_setup` now gives its private template a `config` with `maintenance.auto=false` and
