@@ -484,6 +484,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`idd-issue` says how to record an open question in multi-finding mode (#837).** That mode skips `/idd-clarify`,
+  and nothing said what to write instead; a table with the Status `open` was found out only when the diagnosis
+  refused it. The question goes into a `### Clarity Surface` block in the format of `/idd-clarify`, with the Status
+  `surfaced`.
+
+- **The carve-out branch of `idd-issue` Stage 4.5 writes through no symlink (#825).** Its own `touch` and its fixed
+  scratch name `.gitignore.tmp` were outside the checks #447 added to the helper: a dangling `.gitignore` link
+  could create a git hook, and a tracked `.gitignore.tmp` link could overwrite one. The branch refuses a symlinked
+  `.gitignore` first and rewrites it through a new file that is renamed when complete; a rewrite that fails leaves
+  the file whole and falls back to not committing the run log.
+
 - **Fixes from the review of this batch (#748, #475, #552, #343, #657, #789, #510, #496).** A PATH with no absolute entry stops
   the spec preflight instead of searching the current directory; the archive helper reads the task list from a file; a clone
   without a remote uses its own `main`; the clarity check refuses a second Type or Status column and text around the block;
@@ -553,25 +564,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   every marker was reported missing, and with `color.grep.match=normal` a marker in a `.md` file or below the spec directory
   counted as a test. Change `idd-556-links-without-colour`.
 
+
 - **A comment headed "Implementation Completeness review" is no longer read as the Implementation Complete (#496).** It was chosen
   when it was the newest, read as a comment from before the spec rule, and passed the archive gate. Also, when verify rejects a
   `no behaviour change` declaration, the fix posts its plan line before the propose, so an interrupted unattended run can
   go on. Change `idd-496-heading-and-first-change`.
-
 - **A spec check no longer ends without an answer (#558).** `spec-change.py archived` printed a traceback and exited 1,
   which reads as `refuse`, when a directory name below `changes/` was not valid UTF-8; it answers `error` now. One git command
   has ten minutes: a tree with millions of paths could hold an unattended run without a word. Change `idd-558-checks-answer`.
-
-
-- **`idd-issue` says how to record an open question in multi-finding mode (#837).** That mode skips `/idd-clarify`,
-  and nothing said what to write instead; a table with the Status `open` was found out only when the diagnosis
-  refused it. The question goes into a `### Clarity Surface` block in the format of `/idd-clarify`, with the Status
-  `surfaced`.
-- **The carve-out branch of `idd-issue` Stage 4.5 writes through no symlink (#825).** Its own `touch` and its fixed
-  scratch name `.gitignore.tmp` were outside the checks #447 added to the helper: a dangling `.gitignore` link
-  could create a git hook, and a tracked `.gitignore.tmp` link could overwrite one. The branch refuses a symlinked
-  `.gitignore` first and rewrites it through a new file that is renamed when complete; a rewrite that fails leaves
-  the file whole and falls back to not committing the run log.
 - **A `## Diagnosis` heading inside a code block no longer counts as a Diagnosis (#819).** A comment that showed how
   a Diagnosis is written replaced the real one for every reader: the gate, the type reads of `idd-all` and
   `idd-close`, and `check-diagnosis-readiness.sh`, where it was a documented limitation (#65). `idd-close`

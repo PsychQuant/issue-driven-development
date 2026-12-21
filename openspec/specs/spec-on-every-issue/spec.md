@@ -1393,65 +1393,6 @@ tests:
 -->
 
 ---
-### Requirement: A trace block names only files the issue changed
-
-Spectra's archive writes into each requirement it touches a comment `` whose `code:` and `tests:` lists can hold any file that is modified or untracked in the working tree. `spec-change.py archive-settle` SHALL rewrite the blocks whose `source:` is the archived change, in the main specs of its capabilities, before the archive is committed: a path stays only when a commit of this work that names the issue changed it. The commits of this work are those of HEAD's history that are not on the remote's default branch as the clone last saw it (`origin/HEAD`, else `origin/main`, else `origin/master`; without any of them, the whole history). A commit names the issue as `link-base` reads it (`#<N>`, or the configuration's `github_repo` as `<owner>/<repo>#<N>`); when one of them uses the second form, a bare `#<N>` does not count, because the code repository can have an issue of its own with that number. When no commit names the issue, a path stays when git tracks it. When none of the listed paths stays, the block SHALL list under `code:` the files that those commits changed, without those under the spec directory. A list that becomes empty loses its heading. The paths taken out SHALL be named in `untraced`. Blocks of other changes SHALL stay byte for byte.
-
-#### Scenario: private files in the working tree
-
-- **GIVEN** a working tree with untracked mail files, and an issue whose commits changed two scripts
-- **WHEN** the change is archived and settled
-- **THEN** the main spec names the two scripts and none of the mail files
-
-##### Example: the files a trace block keeps
-
-| the block lists | commits naming the issue changed | the block after `archive-settle` |
-| --- | --- | --- |
-| `a.py`, an untracked file, a tracked file of another commit | `a.py` | `a.py`; `untraced` names the other two |
-| only an untracked file | `a.py` | `a.py` |
-| `a.py`, `old.txt` | `a.py`; an older commit on the default branch that names the same number changed `old.txt` | `a.py` |
-| `a.py`, `old.txt`, in a repository without a remote | `a.py`, in a commit that names `<owner>/<repo>#7`; `old.txt`, in one that names `#7` | `a.py` |
-| an untracked and a tracked file | no commit names the issue | the tracked file |
-| an untracked file, in the block of another change | `a.py` | unchanged |
-
-
-<!-- @trace
-source: idd-678-fix1
-updated: 2026-12-20
-code:
-  - plugins/issue-driven-dev/scripts/spec-change.py
-tests:
-  - plugins/issue-driven-dev/scripts/tests/spec-stage/test.sh
--->
-
----
-### Requirement: The contract's Implementation Complete carries the checklist
-
-The format that step 6 of `references/spec-wrapper.md` gives for the Implementation Complete comment SHALL contain `### Checklist (synced from tasks.md)`, so that a comment written from the contract alone lets `idd-close` Step 0 read the state of the work from it. The list SHALL copy the checkbox lines of the archived `tasks.md` of each change in order, followed by one line for each item of the Diagnosis's Strategy that no task covers: `- [~]` or `- [-]` with the reason when it was not done. The comment SHALL be posted before `idd-verify` runs. An issue without a change lists the items of its Implementation Plan. The only exception is the Spectra tier of `idd-all`, whose checklist is in the issue body under `### Tasks`.
-
-#### Scenario: an item of the Strategy that was not done
-
-- **GIVEN** a Strategy with five items, of which the tasks of the change cover four
-- **WHEN** the Implementation Complete comment is written from the contract
-- **THEN** its checklist has the tasks and a fifth line `- [~]` with the reason, and `/idd-close` Step 0 does not stop on the Strategy's open boxes
-
-##### Example: the format in the contract's step 6
-
-| part of step 6 | holds |
-| --- | --- |
-| the sample comment | `### Checklist (synced from tasks.md)` after the `**Spec**:` line |
-| the text below it | the source (`tasks.md`), the Strategy items without a task, `- [~]` and `- [-]` with a reason, and the exception of Phase 3b |
-
-<!-- @trace
-source: idd-551-contract-asks-for-the-checklist
-updated: 2026-12-20
-code:
-  - plugins/issue-driven-dev/references/spec-wrapper.md
-tests:
-  - plugins/issue-driven-dev/scripts/tests/spec-stage/test.sh
--->
-
----
 ### Requirement: A spec check ends with an answer
 
 `spec-change.py archived` SHALL answer `error` (exit 2), with a reason that says so, when a path below the spec directory's `changes/` is not valid UTF-8; exit 1 is kept for `refuse`. Every git command that `spec-change.py` runs on the repository or on a submodule SHALL have a limit of 600 seconds. A command on the main repository that reaches it SHALL make the subcommand answer `error`, naming the limit; a submodule whose command reaches it SHALL count as one that could not be searched.
@@ -1700,3 +1641,62 @@ The contract SHALL say that work which can only be done after the pull request i
 | an approved plan, a newer plan by an account without write access, a `## Spec tasks` comment | `## Implementation Plan (Plan tier)` |
 | no plan | empty, and `comment_id` null |
 | two plans by the owner with the same heading, and a newer one by an account without write access | the id of the newer of the owner's two |
+
+---
+### Requirement: A trace block names only files the issue changed
+
+Spectra's archive writes into each requirement it touches a comment `` whose `code:` and `tests:` lists can hold any file that is modified or untracked in the working tree. `spec-change.py archive-settle` SHALL rewrite the blocks whose `source:` is the archived change, in the main specs of its capabilities, before the archive is committed: a path stays only when a commit of this work that names the issue changed it. The commits of this work are those of HEAD's history that are not on the remote's default branch as the clone last saw it (`origin/HEAD`, else `origin/main`, else `origin/master`; without any of them, the whole history). A commit names the issue as `link-base` reads it (`#<N>`, or the configuration's `github_repo` as `<owner>/<repo>#<N>`); when one of them uses the second form, a bare `#<N>` does not count, because the code repository can have an issue of its own with that number. When no commit names the issue, a path stays when git tracks it. When none of the listed paths stays, the block SHALL list under `code:` the files that those commits changed, without those under the spec directory. A list that becomes empty loses its heading. The paths taken out SHALL be named in `untraced`. Blocks of other changes SHALL stay byte for byte.
+
+#### Scenario: private files in the working tree
+
+- **GIVEN** a working tree with untracked mail files, and an issue whose commits changed two scripts
+- **WHEN** the change is archived and settled
+- **THEN** the main spec names the two scripts and none of the mail files
+
+##### Example: the files a trace block keeps
+
+| the block lists | commits naming the issue changed | the block after `archive-settle` |
+| --- | --- | --- |
+| `a.py`, an untracked file, a tracked file of another commit | `a.py` | `a.py`; `untraced` names the other two |
+| only an untracked file | `a.py` | `a.py` |
+| `a.py`, `old.txt` | `a.py`; an older commit on the default branch that names the same number changed `old.txt` | `a.py` |
+| `a.py`, `old.txt`, in a repository without a remote | `a.py`, in a commit that names `<owner>/<repo>#7`; `old.txt`, in one that names `#7` | `a.py` |
+| an untracked and a tracked file | no commit names the issue | the tracked file |
+| an untracked file, in the block of another change | `a.py` | unchanged |
+
+
+<!-- @trace
+source: idd-678-fix1
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/scripts/spec-change.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/spec-stage/test.sh
+-->
+
+---
+### Requirement: The contract's Implementation Complete carries the checklist
+
+The format that step 6 of `references/spec-wrapper.md` gives for the Implementation Complete comment SHALL contain `### Checklist (synced from tasks.md)`, so that a comment written from the contract alone lets `idd-close` Step 0 read the state of the work from it. The list SHALL copy the checkbox lines of the archived `tasks.md` of each change in order, followed by one line for each item of the Diagnosis's Strategy that no task covers: `- [~]` or `- [-]` with the reason when it was not done. The comment SHALL be posted before `idd-verify` runs. An issue without a change lists the items of its Implementation Plan. The only exception is the Spectra tier of `idd-all`, whose checklist is in the issue body under `### Tasks`.
+
+#### Scenario: an item of the Strategy that was not done
+
+- **GIVEN** a Strategy with five items, of which the tasks of the change cover four
+- **WHEN** the Implementation Complete comment is written from the contract
+- **THEN** its checklist has the tasks and a fifth line `- [~]` with the reason, and `/idd-close` Step 0 does not stop on the Strategy's open boxes
+
+##### Example: the format in the contract's step 6
+
+| part of step 6 | holds |
+| --- | --- |
+| the sample comment | `### Checklist (synced from tasks.md)` after the `**Spec**:` line |
+| the text below it | the source (`tasks.md`), the Strategy items without a task, `- [~]` and `- [-]` with a reason, and the exception of Phase 3b |
+
+<!-- @trace
+source: idd-551-contract-asks-for-the-checklist
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/references/spec-wrapper.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/spec-stage/test.sh
+-->
