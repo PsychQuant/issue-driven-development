@@ -311,7 +311,7 @@ Step 5 的區塊從 `NEW_STATUS` 讀這裡組好的區塊：在同一次 Bash �
 
 Managed zone 錨在 **`## Current Status` heading**，**不是**第一個 `---`。依 body 現狀走兩分支：
 
-**Branch A — body 已有 `## Current Status`**：從該 heading 起（含其上**緊鄰**的 `---`，若有）到 body 結尾，整段替換為新的 Current Status 區塊。`## Current Status` 以上的所有內容（原始記錄 + 任何 audit blocks）**逐字保留**，只有一個例外：接合處一律是一個空行（見下方接合規則）。
+**Branch A — body 已有 `## Current Status`**：從該 heading 起（含其上**緊鄰**的 `---`，若有）到 body 結尾，整段替換為新的 Current Status 區塊。`## Current Status` 以上的所有內容（原始記錄 + 任何 audit blocks）**逐字保留**，只有一個例外：接合處一律是一個空行（見下方接合規則）。排在它**後面**的 audit block 也保留，移到新區塊上方（#791；封閉列舉，只有 `### Clarity Surface`、`### Linked-Context Siblings`、`### Chain pre-flight` 開頭的三種，不得類推；其他 `###` 小節隨舊狀態換掉）。
 
 **Branch B — body 無 `## Current Status`**：把新區塊接在 body 結尾，**保留所有既有內容**，不論 body 有幾個 `---`、`---` 下是什麼。
 

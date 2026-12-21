@@ -42,7 +42,7 @@ mkdir -p "$TMP/bin"
 cat > "$TMP/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$GH_LOG"
-case "$*" in *defaultBranchRef*) printf '%s\n' "${STUB_DEFAULT_BRANCH-main}"; exit 0 ;; esac
+case "$*" in *'--jq .default_branch'*) printf '%s\n' "${STUB_DEFAULT_BRANCH-main}"; exit 0 ;; esac
 [ "${1:-}" = api ] || { echo "unexpected gh call: $*" >&2; exit 1; }
 if [ "${2:-}" = -X ]; then   # api -X POST repos/o/r/git/refs -f ref=… -f sha=…
   [ "${3:-} ${4:-}" = "POST repos/o/r/git/refs" ] || { echo "unexpected write: $*" >&2; exit 1; }
@@ -178,7 +178,7 @@ for SH in $SHELLS; do
     run_block "$SH" "$CLONE" 50
     assert_eq "[$SH] same repo: tagged in the clone and pushed, on the remote's commit" "$BASE|$BASE" \
         "$(git -C "$CLONE" rev-parse -q --verify 'refs/tags/idd-50-baseline^{commit}')|$(git -C "$REMOTE" rev-parse -q --verify 'refs/tags/idd-50-baseline^{commit}')"
-    assert_eq "[$SH] same repo: no REST call at all (the tag is made by git)" 0 "$(grep -c '^api ' "$GH_LOG" || true)"
+    assert_eq "[$SH] same repo: the default branch is the only thing asked of GitHub, over REST (the tag is made by git, #806)" "api repos/o/r --jq .default_branch" "$(cat "$GH_LOG")"
     assert_output_grep "[$SH] same repo: the usual line" "tagged idd-50-baseline at origin/main ($BASE) + pushed to origin" "$OUT"
 
     # the script cannot be run: no tag anywhere — not in the clone either, since nothing says it is the right one

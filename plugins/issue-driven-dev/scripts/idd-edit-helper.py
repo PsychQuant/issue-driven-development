@@ -65,6 +65,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 import unicodedata
 
 # ── R4/R5 helpful messages (constants, must match bash reference substrings) ──
@@ -267,6 +268,20 @@ def _gh_config_dirs():
     return [form(d) for d in dirs if d for form in (os.path.abspath, os.path.realpath)]
 
 
+def _user_tmp_roots():
+    """The user's own temporary directories: the one of this process (TMPDIR),
+    and on macOS the one the system gives the account (/var/folders/<..>/T),
+    whatever TMPDIR is. A caller in another environment, outside a sandbox for
+    one, writes its body file in the second (#801)."""
+    roots = [tempfile.gettempdir()]
+    if sys.platform == "darwin":
+        try:
+            roots.append(os.confstr(65537) or "")   # _CS_DARWIN_USER_TEMP_DIR, which Python does not name
+        except (OSError, ValueError):
+            pass
+    return [os.path.realpath(r) for r in roots if r]
+
+
 def validate_body_file_path(raw_path):
     """Refuse sensitive system/credential paths for --body-file.
 
@@ -296,17 +311,15 @@ def validate_body_file_path(raw_path):
     # idd-edit working copy unreadable to `archive` on macOS (verify #351
     # round 4). Only a directory strictly below it counts, and only when the
     # temp root is not itself one of the refused roots.
-    tmp_root = os.path.realpath(tempfile.gettempdir())
-    in_user_tmp = (
-        tmp_root not in ("/",) + _REFUSED_SYSTEM_PREFIXES
-        and canonical != tmp_root
-        and _path_is_under(canonical, tmp_root)
-    )
+    tmp_roots = [r for r in _user_tmp_roots() if r not in ("/",) + _REFUSED_SYSTEM_PREFIXES]
+    in_user_tmp = any(canonical != r and _path_is_under(canonical, r) for r in tmp_roots)
 
     # Refuse sensitive absolute system paths (component-aware prefix match).
     for prefix in () if in_user_tmp else _REFUSED_SYSTEM_PREFIXES:
         if _under_folded(canonical, prefix):
             err(f"ERROR: --body-file refuses sensitive system path: {raw_path}")
+            if tmp_roots:
+                err("       A file in your own temporary directory is accepted: " + ", ".join(dict.fromkeys(tmp_roots)))
             err(
                 "       Use IDD_EDIT_HELPER_ALLOW_UNSAFE_BODY_FILE=1 to "
                 "override (audit your reason)."
@@ -799,22 +812,37 @@ _FOLD_TAG = "details"
 _FORMAT_TAGS = ("s", "strike", "b", "i", "u", "em", "strong", "code", "tt",
                 "small", "big", "font", "nobr", "a")
 _TRACKED_TAGS = (_FOLD_TAG,) + _FORMAT_TAGS
-# A tag of the list, opening or closing: the name ends at whitespace, `/` or
-# `>`, so <detailsx> is not <details>.
-_TRACKED_TAG_RE = re.compile(
-    r"<(/?)(%s)(?=[\s/>])[^<>]*>" % "|".join(_TRACKED_TAGS), re.IGNORECASE
+# A tag: its name ends at whitespace, `/` or `>`, so <detailsx> is not
+# <details>. Every tag is scanned, not only those of the list, because a quoted
+# attribute value may hold `<` and `>` (#800): `<details title="a < b">` is one
+# tag, and the `<s>` in `<span title="<s>">` is none. The second form is a tag
+# of the list whose quotes do not pair; it counts as a tag, as it always did.
+# A comment is the first form: scanned in the same pass, so a `<!--` inside a
+# quoted value opens none.
+_TAG_RE = re.compile(
+    r"""<!--[\s\S]*?-->|<(?P<close>/?)(?P<name>[a-z][^\s/>]*)(?P<attrs>(?:=\s*"[^"]*"|=\s*'[^']*'|=(?!\s*["'])|[^=>])*)>"""
+    r"|<(?P<close2>/?)(?P<name2>%s)(?=[\s/>])(?P<attrs2>[^<>]*)>" % "|".join(_TRACKED_TAGS), re.IGNORECASE
 )
-_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+_ATTR_VALUE_RE = re.compile(r"""=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+)""")
 
 
 def _tags_in(html, first_line):
-    """(line, name, closing) for each tracked tag in one piece of HTML the
-    parser found. A tag inside an HTML comment is not a tag."""
-    html = _HTML_COMMENT_RE.sub(lambda m: "\n" * m.group(0).count("\n"), html)
-    return [
-        (first_line + html.count("\n", 0, m.start()), m.group(2).lower(), bool(m.group(1)))
-        for m in _TRACKED_TAG_RE.finditer(html)
-    ]
+    """(line, name, closing, expanded) for each tracked tag in one piece of HTML
+    the parser found; expanded = a <details> with the `open` attribute. A tag
+    inside an HTML comment is not a tag."""
+    found = []
+    for m in _TAG_RE.finditer(html):
+        if m.group(0).startswith("<!--"):
+            continue
+        second = m.group("name") is None
+        name = m.group("name2" if second else "name").lower()
+        if name not in _TRACKED_TAGS:
+            continue
+        closing = bool(m.group("close2" if second else "close"))
+        words = _ATTR_VALUE_RE.sub("", m.group("attrs2" if second else "attrs")).replace("/", " ").lower().split()
+        expanded = name == _FOLD_TAG and not closing and "open" in words
+        found.append((first_line + html.count("\n", 0, m.start()), name, closing, expanded))
+    return found
 
 
 class _Blocks:
@@ -829,6 +857,7 @@ class _Blocks:
     - tags:     (line, name, closing) for each tracked HTML tag (_TRACKED_TAGS),
                 in order. Read from the parser's HTML tokens only: a tag in a
                 code span, a code block or an autolink is text (#409).
+    - expanded: the positions in tags of the <details open> ones (#800).
 
     Section boundaries come from here, never from `#` at the start of a line:
     the line view ended a section at a `# comment` inside a fence (round 2),
@@ -852,7 +881,7 @@ class _Blocks:
         self.headings, self.rules = {}, set()
         self.atx, self.setext = set(), set()
         self.setext_spans = {}   # first line → (text lines…, underline) as a tuple
-        self.tags = []
+        self.tags, self.expanded = [], set()
         self.html_inline = False   # some inline HTML, of any name
         # Tables on, like the gh-egress scanner: without the rule a GFM table
         # followed by `---` reads as one setext heading (verify #351 round 4).
@@ -871,11 +900,11 @@ class _Blocks:
                         line += 1
                     elif child.type == "html_inline":
                         self.html_inline = True
-                        self.tags.extend(_tags_in(child.content, line))
+                        self._add_tags(child.content, line)
             if token.map is None:
                 continue
             if token.type == "html_block":
-                self.tags.extend(_tags_in(token.content, token.map[0]))
+                self._add_tags(token.content, token.map[0])
             if token.type in ("fence", "code_block", "html_block"):
                 self.opaque.update(range(*token.map))
                 if token.type == "html_block":
@@ -891,19 +920,27 @@ class _Blocks:
                 self.rules.add(token.map[0])
 
 
-def _fold_depths(blocks, count, initial=0):
-    """How many <details> elements are open at the start of each line, for
-    lines 0..count (the last entry is the end of the text). A closing tag with
-    nothing open closes nothing, as in HTML."""
+    def _add_tags(self, html, line):
+        for at, name, closing, expanded in _tags_in(html, line):
+            if expanded:
+                self.expanded.add(len(self.tags))
+            self.tags.append((at, name, closing))
+
+
+def _folds(blocks, count, initial=()):
+    """The <details> elements open at the start of each line, outermost first,
+    for lines 0..count (the last entry is the end of the text): a tuple with
+    True for one that starts expanded. A closing tag with nothing open closes
+    nothing, as in HTML."""
     by_line = {}
-    for line, name, closing in blocks.tags:
+    for k, (line, name, closing) in enumerate(blocks.tags):
         if name == _FOLD_TAG:
-            by_line.setdefault(line, []).append(closing)
-    depth, out = initial, []
+            by_line.setdefault(line, []).append(None if closing else k in blocks.expanded)
+    now, out = tuple(initial), []
     for i in range(count + 1):
-        out.append(depth)
-        for closing in by_line.get(i, ()):
-            depth = max(0, depth - 1) if closing else depth + 1
+        out.append(now)
+        for expanded in by_line.get(i, ()):
+            now = now[:-1] if expanded is None else now + (expanded,)
     return out
 
 
@@ -1235,10 +1272,10 @@ def _verbatim_spans(lines):
 def _verbatim_runs(lines, opaque=frozenset(), offset=0, fold=()):
     """(block text, the line after it or None, hidden) for each verbatim block;
     hidden = some line of it sits in a code or HTML block (index + offset), or
-    starts inside an open <details> element (fold: _fold_depths, #409)."""
+    starts inside an open <details> element (fold: _folds, #409)."""
     return [
         ("\n".join(lines[first:end]), lines[end] if end < len(lines) else None,
-         any((k + offset) in opaque or (fold and fold[k + offset] > 0) for k in range(first, end)))
+         any((k + offset) in opaque or (fold and fold[k + offset]) for k in range(first, end)))
         for first, end in _verbatim_spans(lines)
     ]
 
@@ -1302,7 +1339,6 @@ def _adds_setext(old_lines, blocks, start, end, new_lines, new_blocks):
     correction of the section would be refused (verify #351 round 6)."""
     # Whole headings, text and underline, counted: a changed underline or a
     # second copy is a setext heading the correction adds (round 7).
-    from collections import Counter
     old_setext = Counter(span for i, span in blocks.setext_spans.items() if start <= i < end)
     new_setext = Counter(new_blocks.setext_spans.values())
     if any(n > old_setext[span] for span, n in new_setext.items()):
@@ -1414,31 +1450,46 @@ def _check_correction(argv):
     else:
         start += 1  # the heading line itself is kept
 
-    # The replacement starts at the <details> depth the original has there, so
+    # The replacement starts inside the <details> elements the original has there, so
     # a quotation the original already kept folded may stay folded (#409).
-    old_fold = _fold_depths(blocks, len(old_lines))
-    new_fold = _fold_depths(new_blocks, len(new_lines), old_fold[start])
+    old_fold = _folds(blocks, len(old_lines))
+    new_fold = _folds(new_blocks, len(new_lines), old_fold[start])
     old_runs = _verbatim_runs(old_lines[start:end], blocks.opaque, start, old_fold)
     new_runs = _verbatim_runs(new_lines, new_blocks.opaque, 0, new_fold)
-    if sorted(b for b, _, _ in old_runs) != sorted(b for b, _, _ in new_runs):
-        # Multiset equality, not substring: appending to a quote, adding a quote
-        # line, or un-quoting it all used to pass (verify #351 round 1).
-        for block, _, _ in old_runs or new_runs:
-            first = block.split("\n", 1)[0]
-            err(
-                "Refuse: the replacement does not preserve an Original text quotation "
-                f"byte-for-byte (block starting '{first[:60]}'). Original-source "
-                "quotations are verbatim-preserve; keep the block and correct the "
-                "text around it (#351)."
-            )
-            return 6, "protected"
+    # Multiset equality, not substring: appending to a quote, adding a quote
+    # line, or un-quoting it all used to pass (verify #351 round 1).
+    old_count, new_count = (Counter(b for b, _, _ in runs) for runs in (old_runs, new_runs))
+    lost, added = old_count - new_count, new_count - old_count
+    for block in lost:
+        first = block.split("\n", 1)[0]
+        err(
+            "Refuse: the replacement does not preserve an Original text quotation "
+            f"byte-for-byte (block starting '{first[:60]}'). Original-source "
+            "quotations are verbatim-preserve; keep the block and correct the "
+            "text around it (#351)."
+        )
+        return 6, "protected"
+    for block in added:
+        # Every quotation of the original is there: saying one was not preserved
+        # sent the reader looking for a change nobody made (#788).
+        first = block.split("\n", 1)[0]
+        err(
+            "Refuse: the replacement adds an Original text quotation the section does "
+            f"not have (block starting '{first[:60]}'). The quotations it has are all "
+            "kept; a correction adds none. Record the new words in a decision comment "
+            "(idd-comment, --type decision --quote) and write them in the section as "
+            "ordinary text (#788)."
+        )
+        return 6, "protected"
     # A non-blank line right after the quotation joins it as a lazy
     # continuation, so the rendered quote changes while the bytes match
     # (verify #351 round 3). Allowed only where the original already had it.
     old_follow = {(b, f) for b, f, _ in old_runs}
-    old_hidden = {b for b, _, h in old_runs if h}
-    for block, _, hidden in new_runs:
-        if hidden and block not in old_hidden:
+    # Counted, not looked up: of two quotations with the same text, one that was
+    # already folded does not let the other be folded too (#800).
+    old_hidden, new_hidden = (Counter(b for b, _, h in runs if h) for runs in (old_runs, new_runs))
+    for block in new_hidden:
+        if new_hidden[block] > old_hidden[block]:
             err(
                 "Refuse: the replacement moves an Original text quotation into a code "
                 "block, an HTML comment or a <details> element, where it no longer "
@@ -1587,20 +1638,21 @@ def _compose(old_file, heading, body_file, marker):
         return 6, None
     # A <details> element does not change how the lines after it parse, so the
     # check above does not see it; when rendered, one left open folds everything
-    # after it away (#409). For --section the number of open <details> elements
-    # is the same before and after at every line that follows the region and at
-    # the end of the body.
+    # after it away (#409). For --section the open <details> elements are the same
+    # before and after, each starting expanded or not as it did (#800), at every
+    # line that follows the region and at the end of the body.
     if heading != "-":
-        old_fold = _fold_depths(blocks, len(old_lines))
-        new_fold = _fold_depths(new_blocks, len(out))
+        old_fold = _folds(blocks, len(old_lines))
+        new_fold = _folds(new_blocks, len(out))
         after = [(end + k, tail_at + k) for k in range(len(tail))] + [(len(old_lines), len(out))]
         if any(old_fold[o] != new_fold[n] for o, n in after):
             err(
-                "Refuse: the replacement changes how many <details> elements are open "
-                "after the corrected section, so the text below it would be folded away "
-                "or unfolded. Give every <details> in the replacement its </details>, "
-                "keep a </details> that closed an element opened above the section, and "
-                "try again (#409)."
+                "Refuse: the replacement changes which <details> elements are open "
+                "after the corrected section, or whether they start expanded, so the "
+                "text below it would be folded away or unfolded. Give every <details> in "
+                "the replacement its </details>, keep a </details> that closed an element "
+                "opened above the section, keep the `open` attribute of one that stays "
+                "open below it, and try again (#409, #800)."
             )
             return 6, None
     raw_lines, raw = _raw_lines(old_file)

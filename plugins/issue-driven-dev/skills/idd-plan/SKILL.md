@@ -247,7 +247,17 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment "$NUMBER" --repo "$GIT
 - **Mid-plan deliberation window**：本 step 的 surface 來源是 Plan-tier deliberation 三個 phase（Phase 1 Explore agents return summary 提到 unrelated file/function quality issue / Phase 2 Design 起草時 grep / file read 撞到 sister bug / drift / misleading TODO / Phase 3 Review 期間 user inline-mention 的 sub-concern beyond plan focus）。
 - **Out-of-scope 區塊互補**：surface 對象特別包括 Plan 結尾 Out-of-scope 區塊**沒**列出但 user 後續 close 時可能忘的「曾提到但無 categorization」項目。
 - **Plan body PATCH**：當 default file path 完成或 skip 結果出爐後，必須 PATCH Step 2 已 post 的 Implementation Plan comment 的 `### Tangential Observations` section（不是新 comment），保持 plan artifact single source of truth。
-- **Chain context manifest write**：filing 時若 `IDD_CHAIN_CURRENT_ROOT_ID` env var set（fallback `$NNN`），呼叫 `scripts/manifest-append.sh` 以 `spawn_kind=tangential` + `same_file` / `same_skill` evidence 寫入 spawn manifest（per [`references/spawn-manifest.md`](../../references/spawn-manifest.md) v2.60+ #46 schema v2）。無 chain context 時 helper 靜默 exit 0，baseline behavior 不變。
+- **Chain context manifest write**：每開一張就跑下面的區塊，把它寫進 spawn manifest（[`references/spawn-manifest.md`](../../references/spawn-manifest.md)）。沒有 manifest（不在 chain 裡）時結束碼 0、什麼都不做；其他結束碼印一行，步驟照常往下（#812）。
+
+  ```bash
+  ROOT_ID_FOR_MANIFEST="${IDD_CHAIN_CURRENT_ROOT_ID:-${NNN:-}}"
+  if [ -n "$ROOT_ID_FOR_MANIFEST" ]; then
+    bash "${CLAUDE_PLUGIN_ROOT}/scripts/manifest-append.sh" \
+      "$REPO_ROOT" "$NEW_ISSUE" "idd-plan" "Step 2.5 tangential observations" \
+      "tangential" "$item_same_file" "$item_same_skill" "$item_title" "$ROOT_ID_FOR_MANIFEST" \
+      || echo "⚠ spawn manifest: #$NEW_ISSUE was not recorded (manifest-append.sh exit $?, its message is above)" >&2
+  fi
+  ```
 
 **Audit trail target**: `### Tangential Observations (filed mid-plan)` in Implementation Plan comment (since v2.42.0; the heading itself carries no version or issue number, canonical §4.1)
 

@@ -18,10 +18,9 @@
 #   section, where a table cell reading `surfaced` counts as an unresolved
 #   clarity row and refuses a clean diagnose (#322 defect 2).
 #
-# This suite cuts the idd-clarify statements out of the skill as written and runs
-# them on fixture bodies. `/idd-diagnose` Step 0.5 reads the block through
-# scripts/clarity-gate.py since #322; its cases here call that reader (the
-# reader's own cases are in scripts/tests/clarity-gate).
+# `/idd-clarify` Step 5b finds and writes the row through scripts/issue-body.py since #802, and `/idd-diagnose`
+# Step 0.5 reads the block through scripts/clarity-gate.py since #322. The cases here call those two (their own cases
+# are in scripts/tests/issue-body and scripts/tests/clarity-gate).
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN="$(cd "$HERE/../../.." && pwd)"
@@ -32,40 +31,20 @@ DIAGNOSE="$PLUGIN/skills/idd-diagnose/SKILL.md"
 TMP=$(mktemp -d) || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
 trap 'rm -rf "$TMP"' EXIT
 
-# The two BLOCK statements are one line each. ROW_LINES runs from its first
-# line to the line that closes its awk program: `')` alone on a line.
-grep -m1 '^BLOCK=\$(echo "\$BODY"' "$CLARIFY" > "$TMP/clarify-block.sh"
-awk '
-  /^ROW_LINES=\$\(echo "\$BLOCK"/ { on = 1 }
-  on { print; if ($0 ~ /^\047\)[[:space:]]*$/) exit }
-' "$CLARIFY" > "$TMP/clarify-row.sh"
-require "idd-clarify: the BLOCK statement was found" test -s "$TMP/clarify-block.sh"
-require "idd-clarify: the ROW_LINES statement was found" test -s "$TMP/clarify-row.sh"
+require "idd-clarify: Step 5b calls the helper" grep -q 'scripts/issue-body.py" clarity-status' "$CLARIFY"
 require "idd-diagnose: Step 0.5 calls the reader" grep -q 'scripts/clarity-gate.py" --issue "$NUMBER"' "$DIAGNOSE"
+refute "idd-clarify: the row lookup does not match on Type literals" grep -qE 'terminology|ambiguity|missing-context' "$PLUGIN/scripts/issue-body.py"
 
-# What was cut out is RUN below. If the skill's wording changes so that the cut
-# no longer ends where the statement does, it would run on into the rest of the
-# skill file — prose and other commands. Refuse to execute anything unless each
-# piece is exactly the statement it is meant to be.
-SAFE=1
-[ "$(wc -l < "$TMP/clarify-block.sh")" -eq 1 ] || SAFE=0
-[ "$(wc -l < "$TMP/clarify-row.sh")" -le 12 ] && [ "$(tail -n 1 "$TMP/clarify-row.sh")" = "')" ] || SAFE=0
-grep -q "| awk " "$TMP/clarify-row.sh" || SAFE=0
-if grep -qE '(^|[^[:alnum:]_])(gh|git|rm|curl|eval)([^[:alnum:]_]|$)' "$TMP"/clarify-block.sh "$TMP"/clarify-row.sh; then SAFE=0; fi
-assert_eq "the cut-out statements are exactly the two statements (safe to run)" "1" "$SAFE"
-if [ "$SAFE" != 1 ]; then
-  echo "  not running the statements: the cut does not match the expected shape" >&2
-  print_summary
-  exit 1
-fi
-refute_output_grep "idd-clarify: the row lookup does not match on Type literals" "terminology|ambiguity" "$TMP/clarify-row.sh"
-
-
-row_of() { # body idx -> the row line
-  BODY="$1" STATUS_ROW_IDX="$2" bash -c "$(cat "$TMP/clarify-block.sh" "$TMP/clarify-row.sh")"'
-printf "%s" "$ROW_LINES"'
+row_of() { # body idx -> the row the helper writes to, as it was; empty when it finds none
+  printf '%s' "$1" > "$TMP/in"
+  python3 -I "$PLUGIN/scripts/issue-body.py" clarity-status --row "$2" --action resolved --reason=r < "$TMP/in" > "$TMP/out" 2>/dev/null || return 0
+  python3 -I - "$TMP/in" "$TMP/out" <<'PY'
+import sys
+old, new = (open(p, encoding="utf-8").read().split("\n") for p in sys.argv[1:3])
+assert len(old) == len(new)
+sys.stdout.write("\n".join(a for a, b in zip(old, new) if a != b))
+PY
 }
-clarify_block() { BODY="$1" bash -c "$(cat "$TMP/clarify-block.sh")"'; printf "%s" "$BLOCK"'; }
 diagnose_surfaced() { # body -> the SURFACED count of the Step 0.5 reader
   printf '%s\n' "$1" | python3 -I "$PLUGIN/scripts/clarity-gate.py" --issue 1 2>/dev/null | sed -n 's/.* SURFACED=\([0-9]*\) .*/\1/p'
 }
@@ -145,10 +124,6 @@ Some prose, then an unrelated table inside the same block:
 assert_eq "C4 only the first table of the block is indexed" "" "$(row_of "$TWO_TABLES" 2)"
 
 echo "D. where the block ends (#322 defect 2)"
-BLOCK_OUT=$(clarify_block "$CANON")
-refute_grep "D1 idd-clarify: the block stops before '## Current Status'" "Current Status" "$BLOCK_OUT"
-refute_grep "D2 idd-clarify: …so the later table is not in it" "look at what surfaced" "$BLOCK_OUT"
-assert_grep "D3 idd-clarify: the block still holds its own rows" "missing-context" "$BLOCK_OUT"
 assert_eq "D4 idd-clarify: a row index past the block does not reach the later table" "" "$(row_of "$CANON" 5)"
 
 ALL_RESOLVED="$HEAD

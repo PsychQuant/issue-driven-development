@@ -451,6 +451,80 @@ tests:
 -->
 
 ---
+### Requirement: A Diagnosis heading inside a code block is text
+
+A line inside a fenced code block SHALL NOT make a comment a Diagnosis, whatever it says. A fence SHALL be read as CommonMark defines it: opened by at most three leading blanks and at least three backticks (with no further backtick on the line) or tildes, closed by a line that holds only the same character, at least as many of them; a fence that is never closed runs to the end of the comment. The rule belongs to the one definition in `scripts/lib/diagnosis.py`, so it holds for every reader of a Diagnosis, `scripts/check-diagnosis-readiness.sh` included. The heading still need not be the first line of the comment.
+
+#### Scenario: A maintainer shows how a Diagnosis is written
+
+- **GIVEN** an issue whose Diagnosis records the type `meeting`
+- **WHEN** the owner later posts a comment with an example in a fenced block that holds the line `## Diagnosis`
+- **THEN** the type is still read from the first comment
+
+##### Example: a Diagnosis heading in a code block
+
+| Comment | Diagnosis |
+| --- | --- |
+| the heading inside a block of three backticks, tildes or four backticks, or one opened by `   ```md` | no |
+| a block of four backticks that holds a line of three backticks and then the heading | no |
+| the heading below a block that is closed | yes |
+| the heading below a line that begins with inline code in triple backticks | yes |
+| the heading under a prepended note, with a code block later in the comment | yes |
+
+<!-- @trace
+source: idd-819-heading-in-a-code-block
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/scripts/lib/diagnosis.py
+  - plugins/issue-driven-dev/scripts/check-diagnosis-readiness.sh
+  - plugins/issue-driven-dev/CHANGELOG.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/check-diagnosis-readiness/test.sh
+  - plugins/issue-driven-dev/scripts/tests/latest-diagnosis/test.sh
+-->
+
+---
+### Requirement: A fence that opens on a list marker belongs to the list item
+
+A code fence that opens on the line of a list marker (`-`, `*`, `+`, a number with `.` or `)`, also nested) SHALL hide a Diagnosis heading inside it, as any other fence does. It SHALL end at its closing line or at the first line that is not blank and is not indented to the text of the item.
+
+#### Scenario: An example in a list
+
+- **WHEN** the owner posts a list item that opens a fence and holds the line `## Diagnosis`, indented to the item
+- **THEN** the comment is not a Diagnosis
+
+##### Example: a fence in a list item
+
+| Comment | Diagnosis |
+| --- | --- |
+| a fence on the line of `-`, `*`, `1.` or `- -`, with the heading inside | no |
+| such a fence, closed, then the heading at the start of a line | yes |
+| such a fence, not closed, then the heading at the start of a line | yes |
+
+<!-- @trace
+source: idd-802-fix1
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/scripts/lib/diagnosis.py
+  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/scripts/issue-body.py
+  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
+  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/in-place-correction/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-semantic-final-state/test.sh
+  - plugins/issue-driven-dev/scripts/tests/prepend-note-placement/check.py
+  - plugins/issue-driven-dev/scripts/tests/manifest-append-callers/test.sh
+  - plugins/issue-driven-dev/scripts/tests/issue-body/test.sh
+  - plugins/issue-driven-dev/scripts/tests/residue-prepend-note/test.sh
+  - plugins/issue-driven-dev/scripts/tests/stage45-carveout-migration/test.sh
+  - plugins/issue-driven-dev/scripts/tests/prepend-note-placement/test.sh
+  - plugins/issue-driven-dev/scripts/tests/latest-diagnosis/test.sh
+-->
+
+---
 ### Requirement: The meeting type is read from the latest trusted Diagnosis
 
 The shared implementation SHALL provide the Diagnosis type that consumers pass to the gate, so that no consumer parses it on its own and no consumer takes it from issue labels or the issue body. Given the latest trusted Diagnosis comment, the result SHALL be read from the first non-empty line under its `### Type` heading, found with the same section reader as `### Complexity`, by these five steps and no others: (1) remove leading spaces and tabs, then any leading run of `*`, `_` and backtick characters; (2) take the leading run of ASCII letters as the word; (3) remove any run of `*`, `_` and backtick characters directly after the word; (4) the character that then follows, if there is one, SHALL NOT be an ASCII letter, an ASCII digit, `_` or `-`; (5) the word in ASCII lower case SHALL be one of `bug`, `feature`, `refactor`, `docs`, `meeting`. A line that fails any step, or no `### Type` heading, SHALL yield `unknown`; an empty input (no trusted Diagnosis) SHALL yield `none`. Only `meeting` relaxes the gate. A call with other than exactly one argument SHALL fail loudly with exit status 2.

@@ -46,7 +46,7 @@ fi
 # 3. Derive GITHUB_REPO from origin remote (BSD-sed-compatible)
 ORIGIN_URL=$(git -C "$CWD" remote get-url origin 2>/dev/null) \
     || abort "$CWD has no 'origin' remote. Pass --cwd /path/to/cloned/repo."
-GITHUB_REPO=$(echo "$ORIGIN_URL" | sed -E 's#^.*github\.com[:/]##; s#\.git$##')
+GITHUB_REPO=$(printf '%s\n' "$ORIGIN_URL" | sed -E 's#^.*github\.com[:/]##; s#\.git$##')
 [ -n "$GITHUB_REPO" ] || abort "Could not parse owner/repo from $ORIGIN_URL"
 ```
 

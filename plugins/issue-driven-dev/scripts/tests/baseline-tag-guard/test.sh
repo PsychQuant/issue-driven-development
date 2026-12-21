@@ -37,7 +37,7 @@ assert_true "Step 3.A create block is extractable" '[ -n "$S3A" ]'
 # ── Step 3.6: tag only a real issue number ──
 GIT=(-c user.name=t -c user.email=t@t -c init.defaultBranch=main)
 mkdir -p "$TMP/bin"
-printf '#!/usr/bin/env bash\ncase "$*" in *defaultBranchRef*) echo main ;; *) echo "unexpected gh $*" >&2; exit 1 ;; esac\n' > "$TMP/bin/gh"
+printf '#!/usr/bin/env bash\ncase "$*" in *default_branch*) echo main ;; *) echo "unexpected gh $*" >&2; exit 1 ;; esac\n' > "$TMP/bin/gh"
 chmod +x "$TMP/bin/gh"
 newrepo() { # $1 → $TMP/r-$1 (main, one commit) with a bare origin
   local r="$TMP/r-$1"
