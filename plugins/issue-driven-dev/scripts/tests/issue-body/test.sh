@@ -17,9 +17,13 @@ trap 'rm -rf "$W"' EXIT
 mkdir -p "$W/bin" "$W/root/scripts"
 mkdir -p "$W/root/scripts/lib"
 cp "$HELPER" "$PLUGIN/scripts/clarity-gate.py" "$W/root/scripts/"
-cp "$PLUGIN/scripts/lib/clarity.py" "$W/root/scripts/lib/"   # the gate imports it (#835)
+cp "$PLUGIN/scripts/lib/"*.py "$W/root/scripts/lib/"   # the gate imports clarity.py (#835); target-place.py its REST helpers
+cp "$PLUGIN/scripts/target-place.py" "$W/root/scripts/"   # Step 6 of idd-clarify asks it whether the user may write (#363)
+mkdir -p "$W/home"   # where a local record of a third-party issue would go: never the real one
 cat > "$W/bin/gh" <<'STUB'
 #!/usr/bin/env bash
+# the write-access read of idd-clarify Step 6 (#363): here the user may write
+[ "$1 $2 $#" = "api repos/o/r 2" ] && { echo '{"full_name":"o/r","permissions":{"push":true,"pull":true}}'; exit 0; }
 [ -z "${GH_RC:-}" ] || { echo "gh: HTTP 502" >&2; exit "$GH_RC"; }
 echo "a notice of gh" >&2
 cat "$BODY_FILE"; echo
@@ -45,7 +49,7 @@ for f in chain clarify gate; do require "the $f block was found" grep -q 'python
 run() { # shell, block, NAME=value… -> RC; the body written is in $SENT
   local sh="$1" block="$2"; shift 2; rm -f "$SENT"
   if [ "$sh" = zsh ]; then set -- "$@" zsh -f; else set -- "$@" "$sh"; fi
-  env PATH="$W/bin:$PATH" CLAUDE_PLUGIN_ROOT="$W/root" GITHUB_REPO=o/r SCRUB_LEVEL=warn "$@" "$block" > "$W/out" 2> "$W/err"; RC=$?
+  env PATH="$W/bin:$PATH" HOME="$W/home" CLAUDE_PLUGIN_ROOT="$W/root" GITHUB_REPO=o/r SCRUB_LEVEL=warn "$@" "$block" > "$W/out" 2> "$W/err"; RC=$?
 }
 sent() { if [ -e "$SENT" ]; then echo yes; else echo no; fi; }
 # `\nu`, `\equiv`, `\theta`, `\cdot`, `\\`, a percent sign, a tab
