@@ -586,6 +586,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `idd-implement`, the spec contract and `idd-verify` pass. Without the flag both read writers only, as before: the
   spec gate of `idd-close` and `meeting-deliverable.py` keep that, because closing needs write access. Change
   `idd-840-comment-author-rule`, `idd-840-fix1`.
+- **`idd-close` Step 6.5 reads a bare-name marketplace source under `metadata.pluginRoot` (#815).** With
+  `"metadata": {"pluginRoot": "./plugins"}`, `"source": "formatter"` is `./plugins/formatter` in Claude Code; the scan
+  read it from the marketplace root, found no directory, and the closing comment said `not a distribution repo`. A
+  string source is now read by Claude Code's two rules. A string that names no existing directory by either rule (or is
+  empty), and a bare name under a `pluginRoot` that cannot be used, are listed as not judged; before, they read as "not
+  a member". A directory that exists outside the repository is still judged and not a member. Change
+  `idd-815-bare-name-under-plugin-root`.
 - **Test repositories no longer start git's background maintenance (#838).** A suite that copied a fixture repository
   right after a commit could fail in `cp -R`, because `git maintenance run --auto` held a lock file under `.git/objects`
   for a moment. `git_fixture_setup` now gives its private template a `config` with `maintenance.auto=false` and

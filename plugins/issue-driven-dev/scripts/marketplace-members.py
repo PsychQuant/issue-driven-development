@@ -14,8 +14,12 @@ first one that lists this repository; one that does not list it does not end the
 
 An entry is judged by its `source`. Only these forms are judged, and no other form is judged by its likeness to
 one of them:
-    a string                             a path from the marketplace root. A member when it is a directory that is
-                                         the repository root or lies inside it.
+    a string                             a directory of the marketplace, read by two rules and no third (#815):
+                                         a bare name (no `/`, not `.` or `..`) under metadata.pluginRoot when the
+                                         marketplace sets one; every other string, and a bare name that is no
+                                         directory there, as a path from the marketplace root. A member when the
+                                         directory is the repository root or lies inside it; a directory elsewhere
+                                         is judged and is not a member.
     {"source": "github", "repo": R}      R is OWNER/REPO, on github.com.
     {"source": "url", "url": U}          U is a git URL (https, http, ssh, or git@host:owner/repo).
     {"source": "git-subdir", "url": U}   U is a git URL or the OWNER/REPO shorthand, on github.com.
@@ -23,8 +27,10 @@ An object entry is a member when its repository is the one `git remote get-url o
 same OWNER/REPO, letter case and a trailing `.git` aside). When it names another repository the entry is judged
 and is not a member. Every other entry is NOT JUDGED, which is not the same as "not a member": the source types
 `npm`, `archive` and `command` (they name no repository), a type outside this list, a `repo` or `url` that cannot
-be read as a repository, an origin that cannot be read, a `source` that is neither a string nor an object, and a
-marketplace.json that is not valid JSON or whose `plugins` is not a list.
+be read as a repository, an origin that cannot be read, a `source` that is neither a string nor an object, a
+string that names no existing directory by either rule (or is empty), a bare name when metadata.pluginRoot is set
+but is not a relative path inside the marketplace (or `metadata` is not an object), and a marketplace.json that is
+not valid JSON or whose `plugins` is not a list.
 
 A marketplace host (#574). With --issue N, in a repository that holds its own marketplace.json, the candidates are
 narrowed to the plugins the issue's commits touched, and to none when they touched no plugin. This turns a sync
@@ -183,6 +189,42 @@ class Scan:
             return "the origin of this repository could not be read"
         return "member" if named == self.origin() else "other"
 
+    @staticmethod
+    def plugin_root(data, market):
+        """metadata.pluginRoot of one marketplace.json: None when it sets none, the path as written when it is a
+        relative path that stays inside the marketplace, False when it is set and is anything else."""
+        if not isinstance(data, dict) or "metadata" not in data:
+            return None
+        metadata = data["metadata"]
+        if not isinstance(metadata, dict):
+            return False
+        if "pluginRoot" not in metadata:
+            return None
+        value = metadata["pluginRoot"]
+        if not isinstance(value, str) or not value or os.path.isabs(value) or _CONTROL.search(value):
+            return False
+        top = os.path.realpath(market)
+        real = os.path.realpath(os.path.join(market, value))
+        return value if real == top or real.startswith(top.rstrip("/") + "/") else False
+
+    @staticmethod
+    def path_entry(market, plugin_root, source):
+        """(directory, the path as written from the marketplace root) of a string source, or the reason it is not
+        judged. Two rules, as Claude Code reads them (plugins/marketplace-reference, "Bare names under pluginRoot"):
+        a bare name (no `/`, not `.` or `..`) is read under metadata.pluginRoot when the marketplace sets one; every
+        other string, and a bare name that is no directory there, is a path from the marketplace root."""
+        if not source:
+            return "its path is empty"
+        bare = "/" not in source and source not in (".", "..")
+        if bare and plugin_root is False:
+            return "metadata.pluginRoot is not a directory path inside the marketplace"
+        tried = ([os.path.join(plugin_root, source)] if bare and plugin_root else []) + [source]
+        for written in tried:
+            directory = os.path.realpath(os.path.join(market, written))
+            if os.path.isdir(directory):
+                return directory, os.path.normpath(written)
+        return "its path names no directory in the marketplace"
+
     def manifest(self, path):
         """The candidates of one marketplace.json:
         [(specificity, position, name, plugin directory or None, the same as written in the entry)]."""
@@ -203,6 +245,7 @@ class Scan:
             self.unjudged.append(("marketplace.json", "plugins is not a list"))
             return []
         market = os.path.dirname(os.path.dirname(path))
+        plugin_root = self.plugin_root(data, market)
         found = []
         self.unresolved = 0
         for position, entry in enumerate(plugins, 1):
@@ -214,9 +257,12 @@ class Scan:
             source = entry.get("source")
             directory = written = None
             if isinstance(source, str):
-                directory = os.path.realpath(os.path.join(market, source))
-                written = os.path.normpath(source)
-                if not source or not os.path.isdir(directory) or not self.inside_root(directory):
+                at = self.path_entry(market, plugin_root, source)
+                if isinstance(at, str):     # the reason it names no directory: not judged (#815)
+                    self.unjudged.append((label, at))
+                    continue
+                directory, written = at
+                if not self.inside_root(directory):
                     self.unresolved += 1
                     continue
             elif isinstance(source, dict):

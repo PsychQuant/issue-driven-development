@@ -1579,13 +1579,13 @@ When `DISTRIBUTION_TYPE` is `n/a`, the `- **Detected**:` line is `$NA_DETECTED`.
 
 | Text | When |
 |------|------|
-| `not a distribution repo (skipped)` | The scan ran and judged: no `marketplace.json` on the way up to `$HOME`, or every entry of the ones found names another directory or another repository. And no wrapper in `bin/`. |
+| `not a distribution repo (skipped)` | The scan ran and judged: no `marketplace.json` on the way up to `$HOME`, or every entry of the ones found names an existing directory outside this repository or another repository. And no wrapper in `bin/`. |
 | `no plugin touched (skipped)` | A marketplace host, and the commits citing this issue changed no plugin source directory and not `.claude-plugin/marketplace.json` (#574, below). A `- **Commits read**:` bullet gives their number and short hashes. |
 | `not determined: N marketplace entry/entries could not be judged (skipped)` | The scan found at least one entry it did not judge, and no entry that is this repository. A `- **Marketplace entries not judged**:` bullet names each entry with the reason. |
 | `not determined: the marketplace check gave no answer (skipped)` | The scan did not run or printed no `detected` row (no `python3`, an unreadable script, a crash). |
 | `not determined: a marketplace lists this repository but the plugin name could not be read (skipped)` | The scan listed a candidate and its name came back empty. |
 
-"Not judged" is not "not a member". The source forms the scan judges are a closed list, kept in [`references/distribution-detection.md`](../../references/distribution-detection.md): a path string, and the object types `github`, `url` and `git-subdir`. An entry of any other form, an entry whose repository cannot be read, and every object entry when this repository's `origin` cannot be read are not judged. The same bullet is written when a sync is offered (`$MARKET_NOTES` in every audit block of this step), so an entry that was not judged is on record whatever the outcome.
+"Not judged" is not "not a member". The source forms the scan judges are a closed list, kept in [`references/distribution-detection.md`](../../references/distribution-detection.md): a path string (a bare name is read under `metadata.pluginRoot` when the marketplace sets one, #815), and the object types `github`, `url` and `git-subdir`. An entry of any other form, a string that names no existing directory, an entry whose repository cannot be read, and every object entry when this repository's `origin` cannot be read are not judged. The same bullet is written when a sync is offered (`$MARKET_NOTES` in every audit block of this step), so an entry that was not judged is on record whatever the outcome.
 
 The scan reads only the `marketplace.json` files on the way up from the repository root. A marketplace kept somewhere else (the usual place for one that lists a plugin by `github` or `git-subdir`) is not found, and the audit then reads `not a distribution repo`.
 

@@ -33,10 +33,17 @@ Is this repository a plugin of some marketplace, and under which name. It walks 
 
 | `source` | Compared | A member when |
 |----------|----------|---------------|
-| a string, such as `"./plugins/<name>"` | the directory it names, from the marketplace root | it exists and is the repository root or a directory inside it (a repository that hosts several plugins gives several members) |
+| a string, such as `"./plugins/<name>"`, or a bare name such as `"<name>"` | the directory it names, by the two rules below | it is the repository root or a directory inside it (a repository that hosts several plugins gives several members); a directory elsewhere is judged and is not a member |
 | `{"source": "github", "repo": R}` | `R`, which is `OWNER/REPO` on github.com | it is the repository `origin` names |
 | `{"source": "url", "url": U}` | `U`, a git URL (`https://`, `http://`, `ssh://`, `git@host:owner/repo`); the shorthand is not accepted, as in Claude Code | it is the repository `origin` names |
 | `{"source": "git-subdir", "url": U, "path": …}` | `U`, a git URL or the `OWNER/REPO` shorthand (github.com) | it is the repository `origin` names |
+
+**A string source is read by two rules, and no third (#815).** They are Claude Code's ([Marketplace reference](https://code.claude.com/docs/en/plugins/marketplace-reference), "Bare names under pluginRoot"):
+
+1. A bare name (no `/`, and not `.` or `..`) is read under `metadata.pluginRoot` when the marketplace sets one: with `"pluginRoot": "./plugins"`, `"formatter"` is `./plugins/formatter`.
+2. Every other string is a path from the marketplace root. So is a bare name when the marketplace sets no `pluginRoot`, or when the name is no directory under it (the reading before #815, kept for older manifests).
+
+`pluginRoot` does not apply to a source that starts with `./` or holds a `/` (`team-a/formatter` is a path from the root). Until #815 only rule 2 existed, and a bare name under `pluginRoot` read as "names another directory": when it was the only entry for the repository, the audit said `not a distribution repo`.
 
 "The repository `origin` names" is what `git remote get-url origin` prints in `DIR`, read as host and `OWNER/REPO` by `gh_rest.split_repo`. Two repositories are the same when host and `OWNER/REPO` are equal, letter case and a trailing `.git` aside; an ssh alias is resolved the way `gh` resolves it. An object entry that names another repository is judged, and is not a member.
 
@@ -47,6 +54,8 @@ Is this repository a plugin of some marketplace, and under which name. It walks 
 - a `repo` or `url` that cannot be read as a repository (a path with more than two parts, a `file://` URL, the shorthand in a `url` source);
 - every `github`, `url` and `git-subdir` entry when the origin of the repository cannot be read (no remote named `origin`, a local path, a URL that is not a repository);
 - a `source` that is neither a string nor an object, and an entry that is not an object;
+- a string that names no existing directory by either rule above, and an empty string (#815; before, such an entry read as "not a member");
+- a bare name when `metadata.pluginRoot` is set but cannot be used (not a string, empty, an absolute path, a path that leaves the marketplace) or `metadata` is not an object: where Claude Code would look is not known;
 - an entry that would be a member but has no name, or a name with a control character;
 - a `marketplace.json` that is not valid JSON, cannot be read, or whose `plugins` is not a list.
 

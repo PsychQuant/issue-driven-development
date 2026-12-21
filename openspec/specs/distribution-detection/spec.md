@@ -16,14 +16,21 @@ An entry SHALL be judged by its `source`. Only these four forms are judged, and 
 
 | `source` | a member when |
 | --- | --- |
-| a string (a path from the marketplace root) | the directory exists and is the repository root or lies inside it |
+| a string (a directory of the marketplace, read by the two rules below) | the directory is the repository root or lies inside it |
 | `{"source": "github", "repo": R}` with `R` an `OWNER/REPO` on github.com | `R` is the repository that `origin` names |
 | `{"source": "url", "url": U}` with `U` a git URL | `U` is the repository that `origin` names |
 | `{"source": "git-subdir", "url": U}` with `U` a git URL or the `OWNER/REPO` shorthand | `U` is the repository that `origin` names |
 
+A string SHALL be read by these two rules, which are Claude Code's, and by no third:
+
+1. A bare name (a string with no `/` that is not `.` or `..`) is read under `metadata.pluginRoot` when the marketplace sets one.
+2. Every other string is a path from the marketplace root. So is a bare name when the marketplace sets no `pluginRoot`, and a bare name that is no directory under `pluginRoot`.
+
+A string that names an existing directory outside the repository is judged and is not a member.
+
 Two repositories are the same when host and `OWNER/REPO` are equal, letter case and a trailing `.git` aside. The name of a member is the `name` of its entry. An object entry that names another repository is judged and is not a member.
 
-Every other entry is not judged: the source types `npm`, `archive` and `command`; any other or missing type; a `repo` or `url` that cannot be read as a repository; every repository entry when the `origin` of the repository cannot be read; a `source` that is neither a string nor an object; an entry that is not an object; a member with no name or with a control character in its name; and a `marketplace.json` that is not valid JSON, cannot be read, or whose `plugins` is not a list. The command SHALL print one `unjudged` row for each, with the reason, and SHALL NOT print a URL.
+Every other entry is not judged: the source types `npm`, `archive` and `command`; any other or missing type; a `repo` or `url` that cannot be read as a repository; every repository entry when the `origin` of the repository cannot be read; a `source` that is neither a string nor an object; a string that names no existing directory by either rule, and an empty string; a bare name when `metadata.pluginRoot` is set but is not a relative path that stays inside the marketplace, or when `metadata` is not an object; an entry that is not an object; a member with no name or with a control character in its name; and a `marketplace.json` that is not valid JSON, cannot be read, or whose `plugins` is not a list. The command SHALL print one `unjudged` row for each, with the reason, and SHALL NOT print a URL.
 
 #### Scenario: a plugin published by a git-subdir entry is closed
 
@@ -35,8 +42,31 @@ Every other entry is not judged: the source types `npm`, `archive` and `command`
 - **GIVEN** a repository with its own `marketplace.json` listing `./plugins/alpha`, `./plugins/beta`, `./plugins/beta-extra` and a directory that does not exist
 - **WHEN** the scan runs from the root, from `plugins/beta` and from `plugins/beta-extra`
 - **THEN** the verdict is `member`, the candidates are the three existing plugins in manifest order, and the plugin that holds the working directory comes first
+- **AND** the entry whose directory does not exist has an `unjudged` row with the reason `its path names no directory in the marketplace`
 - **AND** a repository below a marketplace directory that lists it as `./tool` is a member under that entry's name only
 - **AND** a repository with no `marketplace.json` up to `$HOME` gets the verdict `none`
+
+##### Example: bare names under pluginRoot
+
+- **GIVEN** a repository whose own `marketplace.json` sets `"metadata": {"pluginRoot": "./plugins"}` and lists `formatter` (a directory under `plugins/`), `./plugins/linter`, `./tools/extra` and `legacy` (a directory at the root only)
+- **WHEN** the scan runs
+- **THEN** the verdict is `member`, the four are candidates in manifest order, and there is no `unjudged` row
+- **AND** with `"pluginRoot": "plugins"` and `formatter` as the only entry, the verdict is `member`
+- **AND** when a directory of the same name exists at the root and under `pluginRoot`, a commit that changed only the one at the root did not touch the plugin, and a commit that changed the one under `pluginRoot` did
+- **AND** without `pluginRoot`, a bare name is read from the marketplace root
+
+##### Example: a path that names no directory
+
+| entry `source` | `metadata` | result |
+| --- | --- | --- |
+| `formatter`, `./gone`, an empty string; none is a directory | `{"pluginRoot": "./plugins"}` | `undetermined`; the reasons are `its path names no directory in the marketplace` (twice) and `its path is empty`; the `detected` row is `not determined: 3 marketplace entries could not be judged (skipped)` |
+| `formatter`, a directory under `plugins/` of the marketplace, outside the repository | `{"pluginRoot": "./plugins"}` | `none`, no `unjudged` row |
+| `team/formatter`, a directory only under `plugins/` | `{"pluginRoot": "./plugins"}` | `undetermined`: a source with a `/` is not read under `pluginRoot` |
+| `formatter` (a directory at the root and under `plugins/`) beside `./other` | `pluginRoot` is a number, empty, an absolute path, or `../elsewhere`; or `metadata` is a string | `member` with `other` only; `formatter` is not judged: `metadata.pluginRoot is not a directory path inside the marketplace` |
+
+- **GIVEN** a marketplace with the entries and the `metadata` of the row
+- **WHEN** the scan runs for a repository in or below it
+- **THEN** the result is the one of the row
 
 ##### Example: object sources that name this repository
 
@@ -86,16 +116,14 @@ Every other entry is not judged: the source types `npm`, `archive` and `command`
 
 
 <!-- @trace
-source: idd-549-object-marketplace-source
-updated: 2026-12-18
+source: idd-815-bare-name-under-plugin-root
+updated: 2026-12-21
 code:
   - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/scripts/marketplace-members.py
   - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/scripts/marketplace-members.py
   - plugins/issue-driven-dev/references/distribution-detection.md
-  - plugins/issue-driven-dev/scripts/lib/resolve-plugin-candidates.sh
 tests:
-  - plugins/issue-driven-dev/scripts/tests/distribution-detection/test.sh
   - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
 -->
 

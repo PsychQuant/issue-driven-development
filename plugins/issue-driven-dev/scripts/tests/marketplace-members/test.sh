@@ -63,7 +63,8 @@ assert_eq "host: verdict member" "member" "$(rows verdict)"
 assert_eq "host: every plugin inside the repository, in manifest order" "alpha
 beta
 beta-extra" "$(rows candidate)"
-assert_eq "host: nothing unjudged" "" "$(rows unjudged)"
+assert_eq "host: the entry whose path names no directory is not judged (#815), the others are" \
+  "gone (its path names no directory in the marketplace)" "$(row3 unjudged)"
 
 OUT=$(scan --repo-root "$W/host" --cwd "$W/host/plugins/beta")
 assert_eq "host, cwd in beta: beta first" "beta
@@ -81,6 +82,99 @@ mkdir -p "$W/byPath/sibling"
 OUT=$(scan --repo-root "$W/byPath/tool")
 assert_eq "path source to the repository itself: member" "member" "$(rows verdict)"
 assert_eq "path source to the repository itself: its name only" "tool" "$(rows candidate)"
+
+# ── bare names under metadata.pluginRoot (#815) ─────────────────────────────
+# spec-example: distribution-detection / bare names under pluginRoot
+# Claude Code reads a source without a `/` under metadata.pluginRoot when the marketplace sets one.
+rooted() { # directory, metadata JSON, plugins JSON
+  mkdir -p "$1/.claude-plugin"
+  printf '{"name":"m","metadata":%s,"plugins":%s}\n' "$2" "$3" > "$1/.claude-plugin/marketplace.json"
+}
+repo "$W/bare" "https://github.com/acme/bare.git"
+mkdir -p "$W/bare/plugins/formatter" "$W/bare/plugins/linter" "$W/bare/tools/extra" "$W/bare/legacy"
+rooted "$W/bare" '{"pluginRoot":"./plugins"}' '[
+  {"name":"formatter","source":"formatter"},
+  {"name":"linter","source":"./plugins/linter"},
+  {"name":"extra","source":"./tools/extra"},
+  {"name":"legacy","source":"legacy"}
+]'
+OUT=$(scan --repo-root "$W/bare" --cwd "$W/bare")
+assert_eq "pluginRoot: a bare name is read under it, a ./ path from the marketplace root, and a bare name found only at the root still counts" \
+  "member${TAB}formatter
+linter
+extra
+legacy" "$(rows verdict)${TAB}$(rows candidate)"
+assert_eq "pluginRoot: nothing unjudged" "" "$(rows unjudged)"
+OUT=$(scan --repo-root "$W/bare" --cwd "$W/bare/plugins/formatter")
+assert_eq "pluginRoot: cwd inside the bare-name plugin puts it first" "formatter" "$(rows candidate | head -1)"
+
+# the reported case: the bare name is the only entry for the repository
+repo "$W/bare1" "https://github.com/acme/bare1.git"
+mkdir -p "$W/bare1/plugins/formatter"
+rooted "$W/bare1" '{"pluginRoot":"plugins"}' '[{"name":"formatter","source":"formatter"}]'
+OUT=$(scan --repo-root "$W/bare1")
+assert_eq "pluginRoot without ./ and one bare name: member" "member${TAB}formatter" "$(rows verdict)${TAB}$(rows candidate)"
+
+# a directory of the same name at the marketplace root does not win over the one under pluginRoot
+repo "$W/bare2"
+mkdir -p "$W/bare2/plugins/tool" "$W/bare2/tool"
+rooted "$W/bare2" '{"pluginRoot":"./plugins"}' '[{"name":"tool","source":"tool"}]'
+git -C "$W/bare2" add -A; git -C "$W/bare2" commit -q -m "base"
+echo x > "$W/bare2/tool/x"; git -C "$W/bare2" add -A; git -C "$W/bare2" commit -q -m "chore: the root directory of the same name (#7)"
+OUT=$(scan --repo-root "$W/bare2" --issue 7)
+assert_eq "pluginRoot: a change in the root directory of the same name did not touch the plugin" "untouched" "$(rows verdict)"
+echo y > "$W/bare2/plugins/tool/y"; git -C "$W/bare2" add -A; git -C "$W/bare2" commit -q -m "feat: the plugin (#8)"
+OUT=$(scan --repo-root "$W/bare2" --issue 8)
+assert_eq "pluginRoot: a change under pluginRoot touched the plugin" "member${TAB}tool" "$(rows verdict)${TAB}$(rows candidate)"
+
+# spec-example: distribution-detection / a path that names no directory
+# A string source that names no existing directory by either rule is not judged; before #815 it read as "not a member".
+mkdir -p "$W/stale"
+repo "$W/stale/tool" "https://github.com/acme/tool.git"
+rooted "$W/stale" '{"pluginRoot":"./plugins"}' '[{"name":"formatter","source":"formatter"},{"name":"old","source":"./gone"},{"name":"blank","source":""}]'
+OUT=$(scan --repo-root "$W/stale/tool")
+assert_eq "no directory by either rule: undetermined, not none" "undetermined" "$(rows verdict)"
+assert_eq "no directory by either rule: each entry is named with the reason" \
+  "formatter (its path names no directory in the marketplace)
+old (its path names no directory in the marketplace)
+blank (its path is empty)" "$(row3 unjudged)"
+assert_eq "no directory by either rule: the audit text" "not determined: 3 marketplace entries could not be judged (skipped)" "$(rows detected)"
+
+# an existing directory outside the repository is judged, and is not a member: as before
+mkdir -p "$W/outside/plugins/formatter"
+repo "$W/outside/tool"
+rooted "$W/outside" '{"pluginRoot":"./plugins"}' '[{"name":"formatter","source":"formatter"}]'
+OUT=$(scan --repo-root "$W/outside/tool")
+assert_eq "a bare name that is a directory outside the repository: none, nothing unjudged" "none${TAB}" "$(rows verdict)${TAB}$(rows unjudged)"
+
+# a pluginRoot that cannot be used: the bare names are not judged, the ./ paths are
+while IFS='|' read -r label metadata; do
+  [ -n "$label" ] || continue
+  d="$W/badroot-$(printf '%s' "$label" | tr -c 'a-z0-9' '-')"
+  repo "$d"; mkdir -p "$d/plugins/formatter" "$d/formatter" "$d/other"
+  rooted "$d" "$metadata" '[{"name":"formatter","source":"formatter"},{"name":"other","source":"./other"}]'
+  OUT=$(scan --repo-root "$d")
+  assert_eq "$label: the ./ path is a member, the bare name is not judged" \
+    "member${TAB}other${TAB}formatter (metadata.pluginRoot is not a directory path inside the marketplace)" \
+    "$(rows verdict)${TAB}$(rows candidate)${TAB}$(row3 unjudged)"
+done <<'EOF'
+pluginroot is a number|{"pluginRoot":7}
+pluginroot is empty|{"pluginRoot":""}
+pluginroot is absolute|{"pluginRoot":"/tmp"}
+pluginroot leaves the marketplace|{"pluginRoot":"../elsewhere"}
+metadata is not an object|"./plugins"
+EOF
+
+# without pluginRoot a bare name is read from the marketplace root, as before
+repo "$W/noroot"; mkdir -p "$W/noroot/formatter"
+manifest "$W/noroot" '[{"name":"formatter","source":"formatter"}]'
+OUT=$(scan --repo-root "$W/noroot")
+assert_eq "no pluginRoot: a bare name from the marketplace root, as before" "member${TAB}formatter" "$(rows verdict)${TAB}$(rows candidate)"
+# a source with a / is not a bare name: pluginRoot does not apply to it
+repo "$W/slash"; mkdir -p "$W/slash/plugins/team/formatter"
+rooted "$W/slash" '{"pluginRoot":"./plugins"}' '[{"name":"formatter","source":"team/formatter"}]'
+OUT=$(scan --repo-root "$W/slash")
+assert_eq "a source with a / is not read under pluginRoot" "undetermined${TAB}formatter (its path names no directory in the marketplace)" "$(rows verdict)${TAB}$(row3 unjudged)"
 
 # no marketplace.json anywhere up to HOME
 repo "$W/plain"
@@ -373,7 +467,8 @@ mkdir -p "$W/h5/plugins/alpha"
 manifest "$W/h5" '[{"name":"alpha","source":"./plugins/alpha"},{"name":"formatter","source":"formatter"}]'
 commit_files "$W/h5" "feat: the tool (#31)" plugins/formatter/skill.md
 OUT=$(scan --repo-root "$W/h5" --issue 31)
-assert_eq "no plugin touched, a path entry that names no directory here: the plugin stays" "member${TAB}alpha${TAB}" \
+assert_eq "no plugin touched, a path entry that names no directory here: the plugin stays, and the entry is on record (#815)" \
+  "member${TAB}alpha${TAB}**Marketplace entries not judged**: formatter (its path names no directory in the marketplace)" \
   "$(rows verdict)${TAB}$(rows candidate)${TAB}$(rows note)"
 commit_files "$W/h5" "feat: alpha (#42)" plugins/alpha/skill.md
 OUT=$(scan --repo-root "$W/h5" --issue 42)
