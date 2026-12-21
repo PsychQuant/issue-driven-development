@@ -231,6 +231,7 @@ With `--github-repo R` the command SHALL look up the merged pull requests that d
 | --- | --- |
 | at least one declaring pull request, and for each the number of files read equals its `changed_files` | the files of those pull requests together with the files of the local commits that cite the number |
 | a declaring pull request whose file list was not read whole, or a list of pull requests that was cut and holds a declaring one | nothing is narrowed, and a `note` row says which was not read whole |
+| at least one declaring pull request read whole, and `git log` of the local history failed | nothing is narrowed, and a `note` row says that the local history could not be read |
 | the list was read whole and no pull request declares the issue | the local commits alone |
 | the lookup failed, the list was cut with no declaring pull request in it, or `origin` is not a repository on github.com | the local commits alone |
 
@@ -311,13 +312,25 @@ The wrapper half of the detection is not changed: a host with a release wrapper 
 - **AND** without `--github-repo` the stand-in is not called and the note has no `read from` clause
 
 <!-- @trace
-source: idd-816-bounded-commit-match
+source: idd-816-fix1
 updated: 2026-12-21
 code:
+  - plugins/issue-driven-dev/scripts/marketplace-members.py
+  - plugins/issue-driven-dev/scripts/idd-clone.py
+  - plugins/issue-driven-dev/scripts/lib/issueprs.py
+  - plugins/issue-driven-dev/references/worktree-isolation.md
+  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
+  - plugins/issue-driven-dev/references/distribution-detection.md
+  - plugins/issue-driven-dev/scripts/lib/workdirs.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
   - plugins/issue-driven-dev/CHANGELOG.md
   - plugins/issue-driven-dev/scripts/ic-stale.py
-  - plugins/issue-driven-dev/scripts/lib/issueprs.py
 tests:
+  - plugins/issue-driven-dev/scripts/tests/issue-prs/test.sh
   - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
   - plugins/issue-driven-dev/scripts/tests/ic-stale/test.sh
+  - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
+  - plugins/issue-driven-dev/scripts/tests/ci-gate-stopped/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-clone-cleanup/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-workdirs/test.sh
 -->

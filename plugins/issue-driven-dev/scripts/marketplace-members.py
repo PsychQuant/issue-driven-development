@@ -204,6 +204,9 @@ class Scan:
         commits = git_lines(self.root, ["log", "-E", grep, "--format=%h"])
         files = git_lines(self.root, ["log", "-E", grep, "--name-only", "--format=", "-z", "--no-renames",
                                       "--diff-merges=first-parent"], separator="\0")
+        if pulls and (commits is None or files is None):   # not read is not "no local commit" (review of PR #860)
+            self.refused = "the local history could not be read; the candidates were not narrowed"
+            return None
         if not pulls and (not commits or not files):
             return None
         commits, files = commits or [], set(files or []) | pull_files

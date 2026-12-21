@@ -558,6 +558,20 @@ assert_grep "...the note keeps its text and says why the local history was read"
 assert_grep "...the reason" "; read from the local history (no merged pull request declares #31)" "$(rows note)"
 assert_eq "...the files of a pull request that only mentions the issue are not asked for" "0" "$(grep -c 'pulls/14' "$GHFIX/calls.log")"
 
+# the local history cannot be read (here: a repository without a commit, where git log fails): a declaring pull request
+# alone does not narrow, because the local commits may touch another plugin (review of PR #860)
+H0="$W/h0"; git_fixture_init "$H0" -b main; git -C "$H0" remote add origin "https://github.com/acme/h2.git"
+mkdir -p "$H0/plugins/alpha" "$H0/plugins/beta"
+manifest "$H0" '[{"name":"alpha","source":"./plugins/alpha"},{"name":"beta","source":"./plugins/beta"}]'
+gh_put "repos/acme/h2/issues/97" '{"created_at":"2026-01-01T00:00:00Z"}'
+gh_put "repos/acme/h2/$MERGED" "[$(pr_json 13 2026-01-03T00:00:00Z 'Closes #97')]"
+gh_put "repos/acme/h2/pulls/13" '{"changed_files":1}'
+gh_put "repos/acme/h2/pulls/13/files?per_page=100&page=1" '[{"filename":"plugins/beta/skill.md"}]'
+OUT=$(scan_gh --repo-root "$H0" --issue 97 --github-repo acme/h2)
+assert_eq "the local history cannot be read: every plugin stays" "member${TAB}alpha
+beta" "$(rows verdict)${TAB}$(rows candidate)"
+assert_grep "...and the note says why" "the local history could not be read" "$(rows note)"
+
 # a local commit that names the issue with its repository in front is not one of its commits: the one bounded rule of
 # lib/issuerefs.py (#348, #368), as the commit lookup of Step 1.6 has it. Nothing cites #131, so nothing is narrowed.
 H131="$W/h131"
