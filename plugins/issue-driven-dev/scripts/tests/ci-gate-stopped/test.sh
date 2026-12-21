@@ -115,13 +115,14 @@ stopped_in_submodule_step() { # signal-name — the gate is stopped while `git s
   with_submodule "$R"
   printf '{"ci":{"command":"true"}}' > "$R/.claude/.idd/local.json"
   # a git that finishes `submodule update`, says so in a file, and then stays: the entries are written by then
-  printf '#!/bin/sh\ns=; u=\nfor a; do [ "$a" = submodule ] && s=1; [ "$a" = update ] && u=1; done\nif [ "$s$u" = 11 ]; then %s "$@"; : > "%s"; sleep 300; fi\nexec %s "$@"\n' \
-    "$(command -v git)" "$W/updated-$sig" "$(command -v git)" > "$bin/git"
+  # The paths go in shell-quoted: the suite's folder has a space and both quotes in its name (#822).
+  printf '#!/bin/sh\ns=; u=\nfor a; do [ "$a" = submodule ] && s=1; [ "$a" = update ] && u=1; done\nif [ "$s$u" = 11 ]; then %s "$@"; : > %s; sleep 300; fi\nexec %s "$@"\n' \
+    "$(printf '%q' "$(command -v git)")" "$(printf '%q' "$W/updated-$sig")" "$(printf '%q' "$(command -v git)")" > "$bin/git"
   python3 -c 'import os,sys; os.chmod(sys.argv[1],0o755)' "$bin/git"
   PATH="$bin:$PATH" bash "$GATE" run --commit "$(git -C "$R" rev-parse HEAD)" --cwd "$R" > "$W/out-step-$sig" 2> "$W/err-step-$sig" &
-  local gate=$!; PIDS="$PIDS $gate"
+  local gate=$!; track "$gate"
   local n=0; while [ ! -e "$W/updated-$sig" ] && [ "$n" -lt 300 ]; do sleep 0.1; n=$((n + 1)); done
-  assert_true "$sig in the submodule step: the update ended and the step is still running" "[ -e '$W/updated-$sig' ]"
+  require "$sig in the submodule step: the update ended and the step is still running" test -e "$W/updated-$sig"
   [ -e "$W/updated-$sig" ] || return 0
   assert_grep "$sig in the submodule step: fixture — the entries are in the clone's config while the step runs" 'submodule.deps/lib.url' "$(subcfg "$R")"
   kill -s "$sig" "$gate"
