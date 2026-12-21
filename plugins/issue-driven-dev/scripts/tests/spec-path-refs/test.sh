@@ -16,18 +16,30 @@ PLUGIN="$(cd "$HERE/../../.." && pwd)"
 ROOT="$(cd "$PLUGIN/../.." && pwd)"
 
 dangling() { # dirs… — one line `file:line path` for every named spec path that is not a file under $ROOT
-  grep -rno --include='*.md' 'openspec/specs/[A-Za-z0-9_-]*/spec\.md' "$@" 2>/dev/null \
-    | while IFS=: read -r file line path; do
-        [ -f "$ROOT/$path" ] || printf '%s:%s %s\n' "${file#"$ROOT"/}" "$line" "$path"
-      done
+  local found rc
+  found=$(grep -rno --include='*.md' 'openspec/specs/[A-Za-z0-9_-]*/spec\.md' "$@" 2>&1); rc=$?
+  # grep's 2 is a read error, not "nothing found": a scan that could not read is not a clean result
+  [ "$rc" -le 1 ] || { printf 'the scan could not read (grep exit %s): %s\n' "$rc" "$found"; return; }
+  [ -n "$found" ] || return 0
+  printf '%s\n' "$found" | while IFS=: read -r file line path; do
+    [ -f "$ROOT/$path" ] || printf '%s:%s %s\n' "${file#"$ROOT"/}" "$line" "$path"
+  done
 }
 
 echo "spec-path-refs: the check itself"
-W=$(mktemp -d "${TMPDIR:-/tmp}/idd-spr.XXXXXX"); trap 'rm -rf "$W"' EXIT
+W=$(mktemp -d "${TMPDIR:-/tmp}/idd-spr.XXXXXX") || { echo "spec-path-refs: mktemp -d failed" >&2; exit 1; }
+trap 'rm -rf "$W"' EXIT
 printf 'see `openspec/specs/no-such-capability-x/spec.md` and openspec/specs/idd-clarify/spec.md\n' > "$W/a.md"
 assert_eq "a path to a spec that does not exist is reported, an existing one is not" \
   "no-such-capability-x" "$(dangling "$W" | sed -n 's#.*openspec/specs/\(.*\)/spec\.md$#\1#p')"
 assert_file_exists "the repository has the spec the control line names" "$ROOT/openspec/specs/idd-clarify/spec.md"
+mkdir "$W/locked" && printf 'openspec/specs/idd-clarify/spec.md\n' > "$W/locked/a.md" && chmod 000 "$W/locked/a.md"
+if [ -r "$W/locked/a.md" ]; then   # root reads it anyway: there is no unreadable file to test with
+  echo "  - skipped: a file this account cannot read (the account reads every file)"
+else
+  assert_true "a scan that cannot read a file is reported, not read as no dangling path" "[ -n \"\$(dangling '$W/locked')\" ]"
+fi
+chmod 600 "$W/locked/a.md"
 
 echo "spec-path-refs: the documents"
 SEEN=$(grep -rho --include='*.md' 'openspec/specs/[A-Za-z0-9_-]*/spec\.md' "$PLUGIN/skills" "$PLUGIN/references" "$PLUGIN/rules" "$ROOT/.claude/rules" "$ROOT/docs" 2>/dev/null | wc -l | tr -d ' ')

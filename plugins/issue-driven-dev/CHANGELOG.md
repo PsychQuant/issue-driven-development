@@ -484,6 +484,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The idd-clarify spec says how the skill decides unattended mode and what its columns are called (#428).** The
+  spec still required a test for a terminal on standard input, which #222 removed because the Bash tool of the harness
+  never has one, and still named the third column `Suggested canonical` (`Question for you` since #294). It now names
+  `is_unattended` (the variable, then the state file of an unattended run), with an Example and the new suite
+  `clarify-unattended` that runs Step 4.8.A's block. `spec-path-refs` no longer reads a scan that could not read a file
+  as "no dangling path", and stops when `mktemp -d` fails. Change `idd-428-clarify-spec-drift`.
 - **A verify reviewer's probes go to the system's temporary folder, and the round deletes them (#590).** Time Machine
   failed on paths a round left below `~/.cache`: a tree hundreds of folders deep and a file name too long to back up.
   `verify-round.py new` now adds a link `probe` in the round's directory to a folder of that round in the system's
