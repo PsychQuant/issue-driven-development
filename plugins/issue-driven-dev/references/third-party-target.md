@@ -32,7 +32,6 @@ issue 開在使用者不擁有的 repo 時，IDD 自己的流程產物不寫進�
 | 4 | `access` 是 `third-party` | 建立或指派 milestone | 印一行原因 | `idd-issue` Step 3.5 (c)、Step 4.5 |
 | 5 | `access` 是 `third-party` | 把 `## Current Status` 寫進 issue 正文 | 寫進本機紀錄 `current-status.md` | `idd-update` Step 5 |
 | 6 | `access` 是 `third-party` | 貼或更新 dashboard comment | 不貼，也不另存 | [`dashboard-comment.md`](dashboard-comment.md)，`idd-diagnose`、`idd-implement`、`idd-verify`、`idd-close` |
-
 | 7 | `access` 是 `third-party` | 把 `### Linked-Context Siblings Filed` 寫進 issue 正文 | 寫進本機紀錄 `linked-context-siblings.md` | `idd-issue` Step 4.7 |
 | 8 | `access` 是 `third-party` | 在那個 repo 開 sibling issue | 列在 Step 5 的報告當建議（見〈sister sweep〉） | `idd-issue` Step 4.7 |
 
