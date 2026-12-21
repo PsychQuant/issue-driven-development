@@ -35,18 +35,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `.claude/worktrees/idd-<N>`; a linked worktree under another name or in another place was listed by nothing (in one
   repository, 1 of 57 showed). `scripts/idd-workdirs.py list` prints one line for every linked worktree and for every
   standalone clone under `.claude/worktrees/` (`clone-<N>`, `rest-<N>`, others): path, branch, the state of the
-  branch's pull request, changed and untracked files, and the commits that no branch or tag reaches. A detached HEAD is
-  flagged. It only reads; what goes is for a person to decide. `idd-all-chain` Step 0.5 now says where a cluster branch
-  is isolated (a clone from `idd-clone.py create <lowest root>`) and that the close of that root removes it. Change
-  `idd-850-list-working-folders`, `idd-850-fix1`.
+  branch's pull request (`unknown` for a clone of another repository), changed and untracked files, and the commits that
+  no branch or tag reaches. A detached HEAD is flagged. It only reads; what goes is for a person to decide. `idd-all-chain` Step 0.5 now says where a cluster branch
+  is isolated (a clone from `idd-clone.py create <lowest root>`) and that the close of that root removes it. Changes
+  `idd-850-list-working-folders`, `idd-850-fix1`, `idd-850-fix2`.
 - **The clone `idd-implement` made for an issue can be listed, and goes at the close when nothing in it would be lost
   (#836).** `clone-<N>/` stayed on disk after the issue was closed and nothing listed it. `idd-clone.py list` prints one
   line per clone (issue, directory, branch, uncommitted and untracked files, commits no remote-tracking ref reaches).
   `idd-clone.py cleanup <N>` removes the clone only when its tree is clean, HEAD is on a branch, there is no stash, no
   submodule and no live session in it, and, after a fetch, every local ref is on origin (a branch deleted after a squash
   merge counts when origin still names its tip, as GitHub does with `refs/pull/<n>/head`); otherwise it keeps the
-  folder and prints each reason. There is no `--force`. `idd-close` Step 6.7 calls it after the worktree cleanup,
-  best-effort. A close that itself runs inside the clone keeps it. Changes `idd-836-clone-list-cleanup`, `idd-836-fix1`.
+  folder and prints each reason. There is no `--force`. It holds the clone's tree lock while it checks; its fetch
+  writes only into a namespace of its own and prunes or moves no ref of the clone; it reads HEAD, the refs, the stash,
+  the index and the work tree again after asking origin and keeps the folder when anything changed; and under
+  `.claude/.idd` only a closed list may go with the folder (the copied `local.json`, the lock, `verify-engine/`, CI gate
+  results), so the correction archive, attachments and run state keep it. `idd-close` Step 6.7 calls it after the
+  worktree cleanup, best-effort. A close that itself runs inside the clone keeps it. Changes
+  `idd-836-clone-list-cleanup`, `idd-836-fix1`, `idd-836-fix2`.
 - **`idd-close` also looks for the issue's pull requests in the repository `origin` names (#813).** Step 1.5, Step
   1.55 and Step 4.5 asked only the repository the issue lives in. With a separate code repository the pull request is
   opened there: Step 1.5 passed with it still open, Step 1.55 said "no merged PR", Step 4.5 fell back to the commits.
@@ -54,14 +59,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `scripts/issue-prs.py` reads its pull requests that cite the issue by the full form `OWNER/REPO#N` (a bare `#N`
   there is that repository's own number, so a fork or an unrelated clone gives no false match), and the three steps
   add them to their own. When that repository cannot be asked, each step says that its pull requests were not looked
-  at; the close is not refused for it. Change `idd-813-origin-repo-pull-requests`.
+  at; the close is not refused for it. Whether a pull request declares the issue is read with the fence rule of
+  `scripts/lib/issuerefs.py` (a fence closes only at a run of the same character, at least as long). Change
+  `idd-813-origin-repo-pull-requests`.
 - **`idd-close` says when the checklist was written before a later fix round (#817).** The checklist of
   `## Implementation Complete` is posted once; a fix round after a verify adds commits and nothing posts it again, and
   Step 0 reads the ticks of the newest one. After Step 0, `scripts/ic-stale.py` lists what came after that comment: a
   verify report that did not pass, a later commit of the issue's merged pull request, a later local commit that cites
   the issue. The commit a pull request was merged as does not count (a squash merge always comes after). It is a hint:
   no question, no refusal, not a Step 1.6 warning, and an orchestrated close does not stop on it. Posting the
-  checklist again after a fix round (the writing end) is not done. Change `idd-817-checklist-staleness-hint`.
+  checklist again after a fix round (the writing end) is not done. Every report and commit gets a line of its own; the
+  pull requests the issue points at after the first five are named as not read. Changes
+  `idd-817-checklist-staleness-hint`, `idd-817-fix1`.
 - **`/idd-all-chain` takes `--accept-no-cross-model` and passes it on (#633).** It probes the cross-model seat once,
   before it makes the cluster branch, and asks once for the whole chain. Change `idd-633-chain-passes-the-flag`.
 - **A used-up Codex quota is known before a verify round is spent (#629).** `verify-round.py probe` makes one short
@@ -421,7 +430,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   content, mentions, an empty body, email addresses, and in a cloud session the privacy line and the hold. Every code
   block that opened or rewrote a pull request with a raw `gh pr create` or `gh api …/pulls` now calls them:
   `idd-implement` Step 5.5, `idd-all-chain` Phase 3, `references/pr-flow.md` and `idd-all` Phase 5, which resolves the
-  privacy level in its own block and says whether the wrapper refused the text (exit 10 or more) or `gh` failed. In a
+  privacy level in its own block and says whether the wrapper refused the text (exit 10 or more) or `gh` failed; when
+  the body of the open pull request cannot be refreshed it stops there and says so, instead of reporting it
+  refreshed (change `idd-832-fix1`). In a
   rest run `close-stage.py push` still opens the pull request itself; the block runs `gh-egress.sh check` on the title
   and the body first and, when that refuses, pushes the branch without a pull request. `--base` and `--head` are not
   part of the digest `--shown` names, so the approval `publish-gate.sh` was given serves here as well.
@@ -442,8 +453,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   commit that only mentions the number (a sync skipped on the wrong evidence). `marketplace-members.py scan` takes
   `--github-repo`: it looks up the merged pull requests that declare the issue (`scripts/lib/issueprs.py`), reads their
   files from GitHub, and adds the files of the local commits. A declaring pull request whose files were not read whole
-  narrows nothing. The local commits are matched with a word boundary (`#31` no longer finds `#310`), and the
-  `Commits read` bullet says which source was read. Change `idd-816-merged-pr-files-first`.
+  narrows nothing, nor does one with a local history that `git log` could not read. The local commits are matched with
+  a word boundary (`#31` no longer finds `#310`), and the `Commits read` bullet says which source was read. Changes
+  `idd-816-merged-pr-files-first`, `idd-816-fix1`.
 - **One check decides whether `.claude/.idd/local.json` may supply a command (#841).** `ci.command` (the CI gate) and
   `project_tests.test_command` (`project-test.py`) are both handed to a shell and accepted only from the repository's
   own untracked file, and each reader carried its own copy of that check; `idd-clone.py` had a third. They now call
@@ -725,8 +737,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   submodules of the checked commit in a temporary linked worktree, which shares the clone's git config, so
   `git submodule update --init` registered every submodule the clone had not initialized (URL from the commit's
   `.gitmodules`) and set an existing `submodule.<name>.active` to true, and the entries stayed. The gate now reads the
-  entries before the step and puts back every key that differs afterwards, on every exit path: pass, fail, timeout, a
-  failed or timed-out step, SIGTERM and SIGHUP. Change `idd-827-gate-restores-submodule-config`.
+  entries before the step and right after it, and puts back every key the step changed, on every exit path: pass,
+  fail, timeout, a failed or timed-out step, SIGTERM and SIGHUP. It puts a key back only while the key still has the
+  values its own step gave it, so two runs on one clone at the same time leave no entry behind either. Changes
+  `idd-827-gate-restores-submodule-config`, `idd-827-fix1`.
 - **Test repositories no longer start git's background maintenance (#838).** A suite that copied a fixture repository
   right after a commit could fail in `cp -R`, because `git maintenance run --auto` held a lock file under `.git/objects`
   for a moment. `git_fixture_setup` now gives its private template a `config` with `maintenance.auto=false` and
