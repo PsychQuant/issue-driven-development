@@ -622,6 +622,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   empty), and a bare name under a `pluginRoot` that cannot be used, are listed as not judged; before, they read as "not
   a member". A directory that exists outside the repository is still judged and not a member. Change
   `idd-815-bare-name-under-plugin-root`.
+- **A run of the CI gate leaves the clone's `submodule.*` git config as it found it (#827).** The gate initializes the
+  submodules of the checked commit in a temporary linked worktree, which shares the clone's git config, so
+  `git submodule update --init` registered every submodule the clone had not initialized (URL from the commit's
+  `.gitmodules`) and set an existing `submodule.<name>.active` to true, and the entries stayed. The gate now reads the
+  entries before the step and puts back every key that differs afterwards, on every exit path: pass, fail, timeout, a
+  failed or timed-out step, SIGTERM and SIGHUP. Change `idd-827-gate-restores-submodule-config`.
 - **Test repositories no longer start git's background maintenance (#838).** A suite that copied a fixture repository
   right after a commit could fail in `cp -R`, because `git maintenance run --auto` held a lock file under `.git/objects`
   for a moment. `git_fixture_setup` now gives its private template a `config` with `maintenance.auto=false` and

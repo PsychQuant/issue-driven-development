@@ -57,12 +57,25 @@ gone_within() { # seconds pid… — 0 when every pid is gone before the time is
   return 1
 }
 
+# a file:// submodule needs this; it sits in the fixture's private global config, never in the gate
+git config --global protocol.file.allow always
+with_submodule() { # repo — its HEAD gets a submodule at deps/lib that the clone itself has not initialized (#827)
+  local R="$1" L="$1-lib"
+  git_fixture_init "$L" -b main; echo lib > "$L/lib.txt"
+  git -C "$L" add -A; git -C "$L" -c user.name=t -c user.email=t@t commit -qm lib
+  git -C "$R" submodule add -q "$L" deps/lib; git -C "$R" -c user.name=t -c user.email=t@t commit -qm sub
+  git -C "$R" submodule deinit -q -f --all; rm -rf "$R/.git/modules"
+}
+subcfg() { git -C "$1" config --local --get-regexp '^submodule\.'; }
+
 stopped_by() { # signal-name — start a gate whose check sleeps, stop the gate with the signal, report what is left
   local sig="$1" R="$W/r-$1"
   mkdir -p "$R/.claude/.idd"
   git_fixture_init "$R" -b main
   printf '.claude/.idd/\n' > "$R/.gitignore"
   git -C "$R" add -A; git -C "$R" -c user.name=t -c user.email=t@t commit -qm init
+  with_submodule "$R"
+  assert_eq "$sig: fixture — the clone has no submodule entry in its git config" "" "$(subcfg "$R")"
   # The check writes its own pid and the pid of a child it starts, then waits.
   python3 - "$R/.claude/.idd/local.json" "$W/check-$sig.pid" "$W/child-$sig.pid" <<'PY'
 import json, shlex, sys
@@ -89,6 +102,33 @@ PY
   if gone_within 10 "$check" "$child"; then pass "$sig: no process of the check outlives the stopped gate"
   else fail "$sig: no process of the check outlives the stopped gate" "still running: $(for p in $check $child; do alive "$p" && printf '%s ' "$p"; done)"; fi
   assert_eq "$sig: the gate's worktree is removed" "" "$(git -C "$R" worktree list | grep idd-ci-gate)"
+  assert_eq "$sig: the clone's git config has no submodule entry the gate's checkout wrote" "" "$(subcfg "$R")"
+}
+
+# spec-example: local-ci-gate / the clone's submodule configuration after a run
+stopped_in_submodule_step() { # signal-name — the gate is stopped while `git submodule update` runs in its checkout (#827)
+  local sig="$1" R="$W/r-step-$1" bin="$W/bin-$1"
+  mkdir -p "$R/.claude/.idd" "$bin"
+  git_fixture_init "$R" -b main
+  printf '.claude/.idd/\n' > "$R/.gitignore"
+  git -C "$R" add -A; git -C "$R" -c user.name=t -c user.email=t@t commit -qm init
+  with_submodule "$R"
+  printf '{"ci":{"command":"true"}}' > "$R/.claude/.idd/local.json"
+  # a git that finishes `submodule update`, says so in a file, and then stays: the entries are written by then
+  printf '#!/bin/sh\ns=; u=\nfor a; do [ "$a" = submodule ] && s=1; [ "$a" = update ] && u=1; done\nif [ "$s$u" = 11 ]; then %s "$@"; : > "%s"; sleep 300; fi\nexec %s "$@"\n' \
+    "$(command -v git)" "$W/updated-$sig" "$(command -v git)" > "$bin/git"
+  python3 -c 'import os,sys; os.chmod(sys.argv[1],0o755)' "$bin/git"
+  PATH="$bin:$PATH" bash "$GATE" run --commit "$(git -C "$R" rev-parse HEAD)" --cwd "$R" > "$W/out-step-$sig" 2> "$W/err-step-$sig" &
+  local gate=$!; PIDS="$PIDS $gate"
+  local n=0; while [ ! -e "$W/updated-$sig" ] && [ "$n" -lt 300 ]; do sleep 0.1; n=$((n + 1)); done
+  assert_true "$sig in the submodule step: the update ended and the step is still running" "[ -e '$W/updated-$sig' ]"
+  [ -e "$W/updated-$sig" ] || return 0
+  assert_grep "$sig in the submodule step: fixture — the entries are in the clone's config while the step runs" 'submodule.deps/lib.url' "$(subcfg "$R")"
+  kill -s "$sig" "$gate"
+  wait "$gate"; local rc=$?
+  assert_eq "$sig in the submodule step: the stopped gate ends with error (4)" 4 "$rc"
+  assert_eq "$sig in the submodule step: the clone's git config has no submodule entry left" "" "$(subcfg "$R")"
+  assert_eq "$sig in the submodule step: the gate's worktree is removed" "" "$(git -C "$R" worktree list | grep idd-ci-gate)"
 }
 
 echo "ci-gate-stopped: the suite's own process helpers (#822)"
@@ -119,6 +159,10 @@ wait "$SLEEPER" 2>/dev/null
 echo "ci-gate-stopped: a stopped gate stops its check"
 stopped_by TERM
 stopped_by HUP
+
+echo "ci-gate-stopped: a gate stopped in its submodule step leaves the clone's git config as it was"
+stopped_in_submodule_step TERM
+stopped_in_submodule_step HUP
 
 killed_check() { # another session kills the check's process group; the gate reports it apart from a test failure
   local R="$W/r-killed"

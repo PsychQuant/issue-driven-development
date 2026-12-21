@@ -13,8 +13,9 @@
 # and reached through no link (a linked worktree reads the main worktree's, a submodule checkout its own); nothing in the
 # repository is executed or inferred, so running this in someone else's clone runs only what you configured.
 # It runs in a detached worktree of the commit, removed on every exit path. When the commit has a .gitmodules its
-# submodules are initialized there first (git submodule update --init --recursive, which may use the network). Anything the gate cannot decide is
-# error (4), which never counts as passing.
+# submodules are initialized there first (git submodule update --init --recursive, which may use the network); the
+# submodule.* entries that step writes into the clone's git config are put back when the run ends (#827). Anything the
+# gate cannot decide is error (4), which never counts as passing.
 set -u
 # A relative PATH entry or BASH_ENV would resolve inside the clone, and a tracked bash could report a pass.
 unset BASH_ENV ENV
@@ -343,6 +344,41 @@ def init_submodules(checkout, log_path, timeout):
     return 'timed out' if code is None else f'git submodule update exited {code}'
 
 
+def submodule_config(cwd):
+    """The submodule.* entries of the clone's own git config as (key, value) pairs in file order; None when git
+    cannot say."""
+    got = git(cwd, 'config', '--local', '-z', '--get-regexp', r'^submodule\.')
+    if got.returncode == 1:
+        return []
+    if got.returncode != 0:
+        return None
+    return [tuple(entry.partition('\n')[::2]) for entry in got.stdout.split('\0') if entry]
+
+
+def restore_submodule_config(cwd, before):
+    """#827: `git submodule update --init` in a linked worktree writes submodule.<name>.url, .active and .update
+    into the config the worktree shares with the clone, and sets an existing .active to true. Every key whose
+    values are not what they were is put back: one the step added is removed, one it changed gets its old values.
+    Returns the keys that could not be put back."""
+    after = submodule_config(cwd)
+    if after is None:
+        return ['(the config could not be read)']
+    was, now = {}, {}
+    for into, entries in ((was, before), (now, after)):
+        for key, value in entries:
+            into.setdefault(key, []).append(value)
+    left = []
+    for key in list(now) + [k for k in was if k not in now]:
+        if now.get(key) == was.get(key):
+            continue
+        done = key not in now or git(cwd, 'config', '--local', '--unset-all', key).returncode == 0
+        for value in was.get(key, []) if done else []:
+            done = git(cwd, 'config', '--local', '--add', key, value).returncode == 0 and done
+        if not done:
+            left.append(key)
+    return left
+
+
 def write_record(path, result, sha, command, started, ended, code, checkout, log_path, post_tail):
     """What may reach an issue or PR. The command appears only as a hash, and output only on request (ci.post_output_tail),
     because both can hold secrets and this file is meant to be posted."""
@@ -513,12 +549,16 @@ def main(argv):
     log_path, record = os.path.join(work, 'output.log'), os.path.join(work, 'record.md')
     for s in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(s, lambda *_: sys.exit(EXIT['error']))
-    added = False
+    added, submodules_before = False, None
     try:
         add = git(cwd, 'worktree', 'add', '--quiet', '--detach', checkout, sha)
         if add.returncode != 0:
             finish('error', f'checkout failed: {add.stderr.strip()}')
         added = True
+        if os.path.lexists(os.path.join(checkout, '.gitmodules')):
+            submodules_before = submodule_config(cwd)
+            if submodules_before is None:
+                finish('error', 'cannot read the submodule entries of the clone\'s git config; the submodule step was not started')
         why = init_submodules(checkout, log_path, timeout)
         if why:
             print(f'LOG={log_path}')
@@ -531,6 +571,13 @@ def main(argv):
         write_record(record, result, sha, command, started, now(), code, checkout, log_path, post_tail)
         print(f'RECORD={record}\nLOG={log_path}')
     finally:
+        for s in (signal.SIGTERM, signal.SIGHUP):      # a second signal must not cut the clean-up short
+            signal.signal(s, signal.SIG_IGN)
+        if submodules_before is not None:
+            left = restore_submodule_config(cwd, submodules_before)
+            if left:
+                print('idd-ci-gate: the submodule step changed these entries of the clone\'s git config and they could '
+                      f'not be put back: {", ".join(left)}', file=sys.stderr)
         if added:
             git(cwd, 'worktree', 'remove', '--force', checkout)
             shutil.rmtree(checkout, ignore_errors=True)

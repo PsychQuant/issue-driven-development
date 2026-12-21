@@ -160,6 +160,37 @@ cfg "$MARKCMD"; run; expect "submodule cannot be initialized" 4 error; notrun "s
 grep -q 'submodule' "$W/err" && ok || bad "the error does not say submodules: $(cat "$W/err")"
 [ -n "$(field LOG)" ] && grep -q . "$(field LOG)" && ok || bad "no log of the failed initialization"
 if git -C "$R" worktree list | grep -q idd-ci-gate; then bad "failed initialization: worktree left behind"; else ok; fi
+# spec-example: local-ci-gate / the clone's submodule configuration after a run
+# `git submodule update --init` in a linked worktree writes submodule.<name>.* into the clone's shared config (#827)
+subcfg() { git -C "$R" config --local --get-regexp '^submodule\.' | sort; }
+uninit() { # a commit with a submodule at deps/lib that the clone never initialized
+  repo; lib dep; git -C "$R" submodule add -q "$W/lib-dep$n" deps/lib; ci withsub
+  git -C "$R" submodule deinit -q -f --all; rm -rf "$R/.git/modules"
+}
+samecfg() { [ "$(subcfg)" = "$BEFORE" ] && ok || bad "$1: the clone's submodule config changed: before [$BEFORE] after [$(subcfg)]"; }
+uninit; BEFORE="$(subcfg)"; [ -z "$BEFORE" ] && ok || bad "fixture: the clone has the submodule initialized: $BEFORE"
+cp "$R/.git/config" "$W/config-before$n"
+cfg '{"ci":{"command":"test -e deps/lib/dep.txt"}}'; run; expect "a submodule the clone never initialized" 0 pass; samecfg "never initialized, pass"
+cmp -s "$R/.git/config" "$W/config-before$n" && ok || bad "never initialized: the clone's config file is not what it was: $(diff "$W/config-before$n" "$R/.git/config")"
+cfg '{"ci":{"command":"false"}}'; run; expect "never initialized, the command fails" 1 fail; samecfg "never initialized, fail"
+# the clone's own entries stay as they were, also one the step rewrites (--init sets active to true)
+repo; lib dep; git -C "$R" submodule add -q "$W/lib-dep$n" deps/lib; ci withsub
+git -C "$R" config submodule.deps/lib.active false; git -C "$R" config submodule.deps/lib.branch mine; BEFORE="$(subcfg)"
+cfg '{"ci":{"command":"test -e deps/lib/dep.txt"}}'; run; expect "an initialized submodule the clone turned off" 0 pass; samecfg "the clone's own entries"
+# the step fails
+uninit; BEFORE="$(subcfg)"; mv "$W/lib-dep$n" "$W/lib-gone$n"
+cfg "$MARKCMD"; run; expect "never initialized, cannot be fetched" 4 error; notrun "never initialized, cannot be fetched"; samecfg "never initialized, the step fails"
+# the step runs out of time after it wrote the entries: a git that finishes `submodule update` and then stays
+slowgit() { # $1 = directory for the wrapper, $2 = file it writes when the real update has ended
+  mkdir -p "$1"
+  printf '#!/bin/sh\ns=; u=\nfor a; do [ "$a" = submodule ] && s=1; [ "$a" = update ] && u=1; done\nif [ "$s$u" = 11 ]; then %s "$@"; : > "%s"; sleep 300; fi\nexec %s "$@"\n' "$(command -v git)" "$2" "$(command -v git)" > "$1/git"
+  python3 -c 'import os,sys; os.chmod(sys.argv[1],0o755)' "$1/git"
+}
+uninit; BEFORE="$(subcfg)"; slowgit "$W/slow$n" "$W/slow$n/updated"
+cfg '{"ci":{"command":"touch \"$MARK\"","timeout_seconds":3}}'
+OUT=$(PATH="$W/slow$n:$PATH" bash "$GATE" run --commit "$SHA" --cwd "$R" 2>"$W/err"); RC=$?; expect "the submodule step times out" 4 error; notrun "the submodule step times out"
+[ -e "$W/slow$n/updated" ] && ok || bad "fixture: the slow git did not finish the update before the time was up"
+samecfg "the step times out"
 # no .gitmodules: git submodule is not run at all
 repo; cfg '{"ci":{"command":"true"}}'; mkdir -p "$W/nosub$n"
 printf '#!/bin/sh\nfor a; do [ "$a" = submodule ] && touch "%s"; done\nexec %s "$@"\n' "$MARK" "$(command -v git)" > "$W/nosub$n/git"; python3 -c 'import os,sys; os.chmod(sys.argv[1],0o755)' "$W/nosub$n/git"
