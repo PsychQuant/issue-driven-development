@@ -515,6 +515,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The plan-routing-consistency suite passes however it is started (#823).** Started as a background job of a script
+  without job control the suite has SIGINT ignored, under `nohup` SIGHUP, and its child inherited that: a bash process
+  can neither trap nor reset a signal that was ignored when it started, so the INT or HUP case failed although the trap
+  under test was right. The child is now started through a small Python launcher that sets the three signals to their
+  default first, as the idd-ci-gate suite does (#545), and each case also runs with INT and HUP ignored around that
+  start.
 - **Test repositories no longer start git's background maintenance (#838).** A suite that copied a fixture repository
   right after a commit could fail in `cp -R`, because `git maintenance run --auto` held a lock file under `.git/objects`
   for a moment. `git_fixture_setup` now gives its private template a `config` with `maintenance.auto=false` and
