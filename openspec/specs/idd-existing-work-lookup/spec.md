@@ -275,90 +275,6 @@ In rest mode (capability `idd-all-rest`, an `/idd-all` without an issue) `idd-al
 - **THEN** the rest section states that `verdict=resume` and `verdict=blocked` are recorded with the reason `existing work: ` without a question, and Step 0.5.1 points a rest run to the rest section
 
 ---
-### Requirement: idd-diagnose SHALL report existing work and SHALL NOT stop on it
-
-`idd-diagnose` SHALL call the helper and write the evidence into the Diagnosis under a heading `### Existing work`, including the `unknown` case and the `(none)` case. It SHALL NOT refuse or stop because of any verdict.
-
-#### Scenario: Diagnose on an issue with a declaring PR
-
-- **GIVEN** an issue with an E1
-- **WHEN** `/idd-diagnose #N` runs
-- **THEN** the Diagnosis SHALL contain `### Existing work` naming the PR
-- **AND** the diagnosis SHALL still be posted
-
----
-### Requirement: A clone without a remote is not fetched
-
-When `git remote` lists no remote in `--cwd` and `--skip-branches` is not given, `check-existing-work.sh` SHALL NOT run `git fetch` and SHALL NOT add an error for it, nor for a default branch it cannot determine; it SHALL add a `notes` entry that says the clone has no remote. It SHALL still read the clone's own `idd/N` and `idd/N-*` branches, and SHALL compare them with the local branch that has the name of the default branch; when GitHub does not name it, with the local `main`, else `master`.
-
-#### Scenario: a new issue in a repository without a remote
-
-- **GIVEN** a code repository without a remote, and an issue nobody has worked on
-- **WHEN** an unattended run asks whether work exists
-- **THEN** the verdict is `clear`, and the final report has no Action item about the lookup
-
-##### Example: a clone without a remote
-
-| in the clone | verdict |
-| --- | --- |
-| nothing about the issue | `clear`, no error, `notes` says there is no remote |
-| a branch `idd/62-x` with a commit that is not on the local `main` | `resume` |
-| the same branch, merged into the local `main` | `clear` |
-| the same, and GitHub does not name the default branch | not `resume`: `unknown`, because the lookup on GitHub failed |
-
----
-### Requirement: idd-close SHALL use the same evidence for its open-PR gate
-
-`idd-close` Step 1.5 SHALL obtain the open PRs that reference the issue from the helper and not from a pattern of its own. The gate SHALL stay as it is: it SHALL refuse to close while any open PR references the issue, whether the evidence is E1 or E2 and whether the PR is the run's own or another's. It SHALL refuse to close, and say why, when the open PR list could not be fetched or reached its limit, or when the helper could not read the issue itself (PRs are matched against the issue's creation time, so an unread issue has no evidence at all), because a closing summary, once posted, notifies everyone watching the issue and cannot be withdrawn (the close itself can be reopened) and an unknown SHALL NOT be read as none. Step 1.55 SHALL keep its own matching.
-
-#### Scenario: Close with an open PR that only mentions the issue
-
-- **GIVEN** an open PR that mentions `#N` without declaring it
-- **WHEN** `/idd-close #N` runs
-- **THEN** it SHALL refuse to close, as it does today
-
-#### Scenario: Close with the run's own unmerged PR
-
-- **GIVEN** an open PR from `idd/N-x` that declares `#N`
-- **WHEN** `/idd-close #N` runs
-- **THEN** it SHALL refuse to close
-
-#### Scenario: The open PR list cannot be fetched
-
-- **GIVEN** the helper reports that `gh pr list --state open` failed
-- **WHEN** `/idd-close #N` runs
-- **THEN** it SHALL refuse to close and print the reason
-
-#### Scenario: The issue itself cannot be read
-
-- **GIVEN** the helper reports that `gh issue view N` failed
-- **AND** an open PR declares `#N`
-- **WHEN** `/idd-close #N` runs
-- **THEN** it SHALL refuse to close and print the reason
-
----
-### Requirement: The helper can skip the branch lookup
-
-`check-existing-work.sh` SHALL accept `--skip-branches` before the repository argument. With it, the helper SHALL NOT run `git fetch` or list remote-tracking or local branches in `--cwd`, SHALL treat the clone as having no branches, SHALL NOT look up the default branch (it asks neither GitHub nor `refs/remotes/origin/HEAD`, a remote-tracking ref; with no branches to compare it is not needed, so no default-branch error is added), SHALL NOT add a `git fetch failed` error, and SHALL add a top-level `notes` list that says the branch lookup was skipped. The PR lookups on the repository argument SHALL run as without the flag, and their failures and limits SHALL be reported as before. Without the flag, in a clone that has a remote, the helper's output SHALL be as before, without a `notes` field about the branch lookup; a clone without any remote is the subject of requirement "A clone without a remote is not fetched".
-
-`idd-close` Step 1.5 SHALL pass `--skip-branches` only when `spec-change.py archive-ref` prints `local` for its working directory (requirement "A repository without a remote can opt into its local default branch" of `spec-on-every-issue`), and SHALL then print that the branch lookup was skipped and that the open PRs were checked on the issue's repository. The open-PR gate itself is unchanged.
-
-#### Scenario: idd-close in a repository opted into its local branch
-
-- **GIVEN** the working directory of `/idd-close` is a repository without a remote, opted into its local branch
-- **WHEN** Step 1.5 runs
-- **THEN** it calls the helper with `--skip-branches`, prints that the branch lookup was skipped, and still refuses to close while an open PR on the issue's repository references the issue
-
-##### Example: the branch lookup can be skipped
-
-| Clone | Flag | `git fetch` run | `errors` | `notes` | An open PR declaring the issue |
-| --- | --- | --- | --- | --- | --- |
-| has an `origin` that cannot be fetched | none | yes | has `git fetch failed` | absent | reported as E1 |
-| has no remote | `--skip-branches` | no | no `git fetch failed` | says the branch lookup was skipped | reported as E1 |
-| has no remote, the open PR list fails | `--skip-branches` | no | has the PR list failure | says the branch lookup was skipped | verdict `unknown` |
-| has an `origin` and its `origin/HEAD`; `gh repo view` fails | `--skip-branches` | no | no default-branch error | says the branch lookup was skipped | none open; `origin/HEAD` is not read |
-
----
 ### Requirement: The idd-list index SHALL use the same matching rule
 
 `scripts/pr-ref-index.py`, which builds the issue→PR index of `idd-list` Step 3.5 from the open PRs fetched once, SHALL import `scripts/lib/issuerefs.py` and SHALL NOT define a `#N` pattern of its own; neither SHALL `skills/idd-list/SKILL.md`. What the index does with a reference is a closed list, and only these three:
@@ -555,3 +471,87 @@ tests:
   - plugins/issue-driven-dev/scripts/tests/commit-issue-ref/test.sh
   - plugins/issue-driven-dev/scripts/tests/multi-finding-third-party/test.sh
 -->
+
+---
+### Requirement: idd-diagnose SHALL report existing work and SHALL NOT stop on it
+
+`idd-diagnose` SHALL call the helper and write the evidence into the Diagnosis under a heading `### Existing work`, including the `unknown` case and the `(none)` case. It SHALL NOT refuse or stop because of any verdict.
+
+#### Scenario: Diagnose on an issue with a declaring PR
+
+- **GIVEN** an issue with an E1
+- **WHEN** `/idd-diagnose #N` runs
+- **THEN** the Diagnosis SHALL contain `### Existing work` naming the PR
+- **AND** the diagnosis SHALL still be posted
+
+---
+### Requirement: A clone without a remote is not fetched
+
+When `git remote` lists no remote in `--cwd` and `--skip-branches` is not given, `check-existing-work.sh` SHALL NOT run `git fetch` and SHALL NOT add an error for it, nor for a default branch it cannot determine; it SHALL add a `notes` entry that says the clone has no remote. It SHALL still read the clone's own `idd/N` and `idd/N-*` branches, and SHALL compare them with the local branch that has the name of the default branch; when GitHub does not name it, with the local `main`, else `master`.
+
+#### Scenario: a new issue in a repository without a remote
+
+- **GIVEN** a code repository without a remote, and an issue nobody has worked on
+- **WHEN** an unattended run asks whether work exists
+- **THEN** the verdict is `clear`, and the final report has no Action item about the lookup
+
+##### Example: a clone without a remote
+
+| in the clone | verdict |
+| --- | --- |
+| nothing about the issue | `clear`, no error, `notes` says there is no remote |
+| a branch `idd/62-x` with a commit that is not on the local `main` | `resume` |
+| the same branch, merged into the local `main` | `clear` |
+| the same, and GitHub does not name the default branch | not `resume`: `unknown`, because the lookup on GitHub failed |
+
+---
+### Requirement: idd-close SHALL use the same evidence for its open-PR gate
+
+`idd-close` Step 1.5 SHALL obtain the open PRs that reference the issue from the helper and not from a pattern of its own. The gate SHALL stay as it is: it SHALL refuse to close while any open PR references the issue, whether the evidence is E1 or E2 and whether the PR is the run's own or another's. It SHALL refuse to close, and say why, when the open PR list could not be fetched or reached its limit, or when the helper could not read the issue itself (PRs are matched against the issue's creation time, so an unread issue has no evidence at all), because a closing summary, once posted, notifies everyone watching the issue and cannot be withdrawn (the close itself can be reopened) and an unknown SHALL NOT be read as none. Step 1.55 SHALL keep its own matching.
+
+#### Scenario: Close with an open PR that only mentions the issue
+
+- **GIVEN** an open PR that mentions `#N` without declaring it
+- **WHEN** `/idd-close #N` runs
+- **THEN** it SHALL refuse to close, as it does today
+
+#### Scenario: Close with the run's own unmerged PR
+
+- **GIVEN** an open PR from `idd/N-x` that declares `#N`
+- **WHEN** `/idd-close #N` runs
+- **THEN** it SHALL refuse to close
+
+#### Scenario: The open PR list cannot be fetched
+
+- **GIVEN** the helper reports that `gh pr list --state open` failed
+- **WHEN** `/idd-close #N` runs
+- **THEN** it SHALL refuse to close and print the reason
+
+#### Scenario: The issue itself cannot be read
+
+- **GIVEN** the helper reports that `gh issue view N` failed
+- **AND** an open PR declares `#N`
+- **WHEN** `/idd-close #N` runs
+- **THEN** it SHALL refuse to close and print the reason
+
+---
+### Requirement: The helper can skip the branch lookup
+
+`check-existing-work.sh` SHALL accept `--skip-branches` before the repository argument. With it, the helper SHALL NOT run `git fetch` or list remote-tracking or local branches in `--cwd`, SHALL treat the clone as having no branches, SHALL NOT look up the default branch (it asks neither GitHub nor `refs/remotes/origin/HEAD`, a remote-tracking ref; with no branches to compare it is not needed, so no default-branch error is added), SHALL NOT add a `git fetch failed` error, and SHALL add a top-level `notes` list that says the branch lookup was skipped. The PR lookups on the repository argument SHALL run as without the flag, and their failures and limits SHALL be reported as before. Without the flag, in a clone that has a remote, the helper's output SHALL be as before, without a `notes` field about the branch lookup; a clone without any remote is the subject of requirement "A clone without a remote is not fetched".
+
+`idd-close` Step 1.5 SHALL pass `--skip-branches` only when `spec-change.py archive-ref` prints `local` for its working directory (requirement "A repository without a remote can opt into its local default branch" of `spec-on-every-issue`), and SHALL then print that the branch lookup was skipped and that the open PRs were checked on the issue's repository. The open-PR gate itself is unchanged.
+
+#### Scenario: idd-close in a repository opted into its local branch
+
+- **GIVEN** the working directory of `/idd-close` is a repository without a remote, opted into its local branch
+- **WHEN** Step 1.5 runs
+- **THEN** it calls the helper with `--skip-branches`, prints that the branch lookup was skipped, and still refuses to close while an open PR on the issue's repository references the issue
+
+##### Example: the branch lookup can be skipped
+
+| Clone | Flag | `git fetch` run | `errors` | `notes` | An open PR declaring the issue |
+| --- | --- | --- | --- | --- | --- |
+| has an `origin` that cannot be fetched | none | yes | has `git fetch failed` | absent | reported as E1 |
+| has no remote | `--skip-branches` | no | no `git fetch failed` | says the branch lookup was skipped | reported as E1 |
+| has no remote, the open PR list fails | `--skip-branches` | no | has the PR list failure | says the branch lookup was skipped | verdict `unknown` |
+| has an `origin` and its `origin/HEAD`; `gh repo view` fails | `--skip-branches` | no | no default-branch error | says the branch lookup was skipped | none open; `origin/HEAD` is not read |

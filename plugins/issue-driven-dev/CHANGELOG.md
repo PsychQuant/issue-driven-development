@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`/idd-all` says so when the session is not in `auto` permission mode (#341).** An unattended run has nobody to
+  answer a permission prompt, and `allowed-tools` cannot approve the multi-line Bash blocks of the skills, so outside
+  `auto` mode the run stopped before its pull request. The decision is that an unattended run is run in `auto` mode;
+  the lists are neither narrowed nor widened. A skill cannot read the mode, so a hook does:
+  `hooks/permission-mode-note.py` adds one line when `/idd-all` starts in another mode, and `/idd-all` prints it
+  before its first tool call. The hook never blocks. The README says how to start a session in `auto` mode.
+- **A maintainer can merge a verify round that did not pass, by a decision that is on record (#641).** It was done by
+  patching the helper at run time. `close-stage.py run --accept-report <comment id> --max-severity LOW|MEDIUM` sets
+  aside three rules (the loop's answer for the round, the fix answer, the coverage line) and keeps every other one. It
+  needs a Decision comment after the report and refuses while an unattended run is going on; the result and the squash
+  message say what was set aside. Change `idd-641-accept-report`.
+- **`/idd-all-chain` takes `--accept-no-cross-model` and passes it on (#633).** It probes the cross-model seat once,
+  before it makes the cluster branch, and asks once for the whole chain. Change `idd-633-chain-passes-the-flag`.
+- **A used-up Codex quota is known before a verify round is spent (#629).** `verify-round.py probe` makes one short
+  request first. An attended run asks; an unattended `/idd-all` says so at the start, goes on without that reviewer,
+  opens the pull request and never merges by itself; `--accept-no-cross-model` answers the question in advance. When the
+  probe cannot tell, the seat is dispatched as usual. Change `idd-629-probe-the-cross-model-seat`.
 - **`/idd-issue last` gathers the topic just discussed into one issue to decide on (#775).** `/idd-issue last` takes
   the topic the conversation was last on, every stretch of it and nothing of the topics in between;
   `/idd-issue last #N #M …` takes the issues named. The result is one issue of type `meeting`: the question to decide,
@@ -40,23 +57,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer appends its audit block to the new issue or files sibling issues there: the block goes to the local record
   (`linked-context-siblings.md`) and the candidates are listed in the report. A candidate is filed upstream only
   after you say so in the same run, and never in an unattended run. Change `idd-429-sister-sweep-no-upstream`.
-- **`/idd-all` says so when the session is not in `auto` permission mode (#341).** An unattended run has nobody to
-  answer a permission prompt, and `allowed-tools` cannot approve the multi-line Bash blocks of the skills, so outside
-  `auto` mode the run stopped before its pull request. The decision is that an unattended run is run in `auto` mode;
-  the lists are neither narrowed nor widened. A skill cannot read the mode, so a hook does:
-  `hooks/permission-mode-note.py` adds one line when `/idd-all` starts in another mode, and `/idd-all` prints it
-  before its first tool call. The hook never blocks. The README says how to start a session in `auto` mode.
-- **A maintainer can merge a verify round that did not pass, by a decision that is on record (#641).** It was done by
-  patching the helper at run time. `close-stage.py run --accept-report <comment id> --max-severity LOW|MEDIUM` sets
-  aside three rules (the loop's answer for the round, the fix answer, the coverage line) and keeps every other one. It
-  needs a Decision comment after the report and refuses while an unattended run is going on; the result and the squash
-  message say what was set aside. Change `idd-641-accept-report`.
-- **`/idd-all-chain` takes `--accept-no-cross-model` and passes it on (#633).** It probes the cross-model seat once,
-  before it makes the cluster branch, and asks once for the whole chain. Change `idd-633-chain-passes-the-flag`.
-- **A used-up Codex quota is known before a verify round is spent (#629).** `verify-round.py probe` makes one short
-  request first. An attended run asks; an unattended `/idd-all` says so at the start, goes on without that reviewer,
-  opens the pull request and never merges by itself; `--accept-no-cross-model` answers the question in advance. When the
-  probe cannot tell, the seat is dispatched as usual. Change `idd-629-probe-the-cross-model-seat`.
 - **A verify report shows whether the rounds go round in circles, and the next fix then writes the spec first (#782).**
   It lists what held each round, where, and whether the last fix brought it (read from git). When two rounds in a row
   were held by the fix before them, or three by one kind of defect in one file, `next` asks for a requirement with a
@@ -546,6 +546,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A rejected plan leaves the issue at `diagnosed` (#500).** `idd-plan` set the phase to `needs-fix`, which `idd-list`
+  and `idd-update` read as a failed verify, so the list sent the user to diagnose a verify failure that never happened.
+  The abort comment now has the heading `## Plan Aborted`, it is posted before the status is synchronised, and the
+  two readers take it as `diagnosed`: the plan before
+  it no longer counts as `planning`.
+- **`idd-issue` says how to record an open question in multi-finding mode (#837).** That mode skips `/idd-clarify`,
+  and nothing said what to write instead; a table with the Status `open` was found out only when the diagnosis
+  refused it. The question goes into a `### Clarity Surface` block in the format of `/idd-clarify`, with the Status
+  `surfaced`.
+- **What the review of the verify convergence batch found (#629, #633, #634, #596, #782, #824, #514, #445).** A run that
+  started with the Codex quota used up no longer merges after a later round had the seat again: `init --codex-call`
+  writes the answer into the run state, and the close stage and `next` read it. A sub-run of a chain does not probe again.
+  The clean-up after a stopped verify looks at the run id again under the lock and removes the marker in the same
+  command. Earlier rounds keep the order of their commits and include reports on a pull request the issue points to. A
+  report GitHub did not render still needs its places, and a place in a deleted file is refused. A declared plugin
+  version must be exactly x.y.z. The cross-model seat is asked for the chain of calls it can see. `### Open verify
+  findings` stays until a later round passes. Changes `idd-629-fix1`, `idd-633-fix1`, `idd-634-fix1`, `idd-596-fix1`,
+  `idd-782-fix1`, `idd-824-fix1`, `idd-514-fix1`, `idd-445-fix1`.
+- **`idd-verify` and `idd-comment` find plugins that were loaded from a path (#824).** `plugin-dirs.py locate` looks at
+  `IDD_PLUGIN_DIRS` first, then at the plugin cache, and answers with the version floor in mind. A declared plugin
+  without a version is reported as that, not as too old. Change `idd-824-locate-a-plugin`.
 - **A commit lookup for issue `#10` no longer finds `#107` (#348).** Skills looked up an issue's commits with
   `git log --grep="#$NUMBER"`, a substring match, so `#10` also found `#107`, `x#100` and `owner/repo#10`: a Current
   Status listed another issue's commit, `idd-verify`'s auto-detect counted other commits into the diff range, and the
@@ -598,6 +619,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   created before the issue is not its PR (Step 2 now fetches `createdAt`). A PR body that names its issue only in a
   list item (`- Closes #N`) or a sentence no longer gets a row. The helper's results do not change. Change
   `idd-368-one-matching-rule`.
+
 - **`/idd-list` no longer says a `blocked` label puts an issue in the Blocked group (#337).** Step 3.7 and Step 5 named
   two extra signals from #84, a `blocked` label and a "wait-class" next step, but no step has computed either since
   the three-signal gate: both were retired in 3.1.0 and the text now says so. The Blocked group has one source, the
@@ -618,28 +640,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shown. Counts no longer come from lines that hold the word Blocking, MEDIUM or LOW. Records written before this
   change may spell the agent, or count findings, another way. Only installs with `idd-route` are affected. Change
   `idd-434-verify-routing-record`.
-- **A rejected plan leaves the issue at `diagnosed` (#500).** `idd-plan` set the phase to `needs-fix`, which `idd-list`
-  and `idd-update` read as a failed verify, so the list sent the user to diagnose a verify failure that never happened.
-  The abort comment now has the heading `## Plan Aborted`, it is posted before the status is synchronised, and the
-  two readers take it as `diagnosed`: the plan before
-  it no longer counts as `planning`.
-- **`idd-issue` says how to record an open question in multi-finding mode (#837).** That mode skips `/idd-clarify`,
-  and nothing said what to write instead; a table with the Status `open` was found out only when the diagnosis
-  refused it. The question goes into a `### Clarity Surface` block in the format of `/idd-clarify`, with the Status
-  `surfaced`.
-
-- **What the review of the verify convergence batch found (#629, #633, #634, #596, #782, #824, #514, #445).** A run that
-  started with the Codex quota used up no longer merges after a later round had the seat again: `init --codex-call`
-  writes the answer into the run state, and the close stage and `next` read it. A sub-run of a chain does not probe again.
-  The clean-up after a stopped verify looks at the run id again under the lock and removes the marker in the same
-  command. Earlier rounds keep the order of their commits and include reports on a pull request the issue points to. A
-  report GitHub did not render still needs its places, and a place in a deleted file is refused. A declared plugin
-  version must be exactly x.y.z. The cross-model seat is asked for the chain of calls it can see. `### Open verify
-  findings` stays until a later round passes. Changes `idd-629-fix1`, `idd-633-fix1`, `idd-634-fix1`, `idd-596-fix1`,
-  `idd-782-fix1`, `idd-824-fix1`, `idd-514-fix1`, `idd-445-fix1`.
-- **`idd-verify` and `idd-comment` find plugins that were loaded from a path (#824).** `plugin-dirs.py locate` looks at
-  `IDD_PLUGIN_DIRS` first, then at the plugin cache, and answers with the version floor in mind. A declared plugin
-  without a version is reported as that, not as too old. Change `idd-824-locate-a-plugin`.
 - **`idd-verify` finds the open pull request of an issue after the repository was renamed or transferred (#803).** Its
   input detection now searches under the current name. Change `idd-803-input-detection-current-name`.
 - **A failed verify no longer blocks its own fix round (#445).** `idd-update` wrote the findings into `### Blocking`,

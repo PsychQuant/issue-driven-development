@@ -150,6 +150,58 @@ tests:
 - **THEN** both sections SHALL appear unchanged in the body after scan mode emits its `### Clarity Surface` block at the body tail
 
 ---
+### Requirement: idd-clarify takes the repository of the issue from --repo
+
+`/idd-clarify` Step 1 SHALL read `--repo VALUE` and `--repo=VALUE` under bash and zsh, and SHALL stop with exit code 64 when the flag has no value. When `--repo` was given, Step 2 SHALL take the repository from it through `scripts/target-place.py name`, SHALL NOT read the configuration or the `origin` of the current directory, and SHALL NOT require the current directory to be a git repository; a value that is not a repository SHALL stop the skill. Without `--repo`, Step 2 resolves the repository from the current directory as before, and a directory that is not a git repository still stops it.
+
+#### Scenario: an issue of another repository, from a clone of an unrelated one
+
+- **WHEN** `/idd-clarify #422 --repo o/r` runs in a clone of `x/y`
+- **THEN** issue 422 of `o/r` is read, and issue 422 of `x/y` is neither read nor written
+
+##### Example: --repo names the repository of the issue
+
+| arguments, current directory | result |
+| --- | --- |
+| `#8 --repo o/r` | Step 1: `NUMBER=8`, `REPO_FLAG=o/r` |
+| `--repo=o/r #8` | Step 1: the same |
+| `#8 --status resolved=1,ok --repo o/r` | Step 1: `REPO_FLAG=o/r`, `STATUS_ACTION=resolved` |
+| `#8 --cwd /x` | Step 1: `REPO_FLAG` empty, `CWD_FLAG=/x` |
+| `#8 --repo`, or `--repo= #8` | Step 1 stops with 64 and an `ABORT` line |
+| `--repo them/up`, a folder that is not a git repository | Step 2: the repository is `them/up` |
+| `--repo them/up`, a clone of `mine/other` | Step 2: the repository is `them/up` |
+| `--repo 'not a repo'` | Step 2 stops |
+| no `--repo`, a folder that is not a git repository | Step 2 stops with "not a git repo", as before |
+| no `--repo`, a clone of `mine/other` | Step 2: the repository is `mine/other`, as before |
+
+- **GIVEN** the row
+- **WHEN** the block of the step runs, in bash, in `/bin/bash` 3.2 and in zsh
+- **THEN** the result is the one of the row
+
+<!-- @trace
+source: idd-363-cross-target-no-trace
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/scripts/target-place.py
+  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-clarify/SKILL.md
+  - plugins/issue-driven-dev/references/third-party-target.md
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/references/dashboard-comment.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
+  - plugins/issue-driven-dev/references/working-tree-writers.md
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/target-place/test.sh
+  - plugins/issue-driven-dev/scripts/tests/third-party-target/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-update-splice/test.sh
+-->
+
+---
 ### Requirement: A new block holds only values the readers know
 
 Before `/idd-clarify` writes a new `### Clarity Surface` block, it SHALL give that block to `scripts/clarity-gate.py --check-block` and SHALL write it only when the command exits 0. The command SHALL exit 0 only when the text is one block with one table, the text holds nothing but the block (nothing before its heading, nothing after its end), the table has exactly one `Type` and exactly one `Status` column and at least one row, every Type is exactly `terminology`, `ambiguity`, `missing-context` or `(none)`, and every Status is one of the five values that the gate of `/idd-diagnose` reads (`surfaced`, `deferred`, `resolved`, `dismissed`, `passed`). Otherwise it SHALL exit 1 and name each fault on its error output, with the row and the value. It SHALL NOT rewrite a value: the skill corrects the block and runs the check again.
@@ -246,56 +298,4 @@ tests:
   - plugins/issue-driven-dev/scripts/tests/skill-arg-parsing/test.sh
   - plugins/issue-driven-dev/scripts/tests/skill-abort-defined/test.sh
   - plugins/issue-driven-dev/scripts/tests/idd-tree-lock/test.sh
--->
-
----
-### Requirement: idd-clarify takes the repository of the issue from --repo
-
-`/idd-clarify` Step 1 SHALL read `--repo VALUE` and `--repo=VALUE` under bash and zsh, and SHALL stop with exit code 64 when the flag has no value. When `--repo` was given, Step 2 SHALL take the repository from it through `scripts/target-place.py name`, SHALL NOT read the configuration or the `origin` of the current directory, and SHALL NOT require the current directory to be a git repository; a value that is not a repository SHALL stop the skill. Without `--repo`, Step 2 resolves the repository from the current directory as before, and a directory that is not a git repository still stops it.
-
-#### Scenario: an issue of another repository, from a clone of an unrelated one
-
-- **WHEN** `/idd-clarify #422 --repo o/r` runs in a clone of `x/y`
-- **THEN** issue 422 of `o/r` is read, and issue 422 of `x/y` is neither read nor written
-
-##### Example: --repo names the repository of the issue
-
-| arguments, current directory | result |
-| --- | --- |
-| `#8 --repo o/r` | Step 1: `NUMBER=8`, `REPO_FLAG=o/r` |
-| `--repo=o/r #8` | Step 1: the same |
-| `#8 --status resolved=1,ok --repo o/r` | Step 1: `REPO_FLAG=o/r`, `STATUS_ACTION=resolved` |
-| `#8 --cwd /x` | Step 1: `REPO_FLAG` empty, `CWD_FLAG=/x` |
-| `#8 --repo`, or `--repo= #8` | Step 1 stops with 64 and an `ABORT` line |
-| `--repo them/up`, a folder that is not a git repository | Step 2: the repository is `them/up` |
-| `--repo them/up`, a clone of `mine/other` | Step 2: the repository is `them/up` |
-| `--repo 'not a repo'` | Step 2 stops |
-| no `--repo`, a folder that is not a git repository | Step 2 stops with "not a git repo", as before |
-| no `--repo`, a clone of `mine/other` | Step 2: the repository is `mine/other`, as before |
-
-- **GIVEN** the row
-- **WHEN** the block of the step runs, in bash, in `/bin/bash` 3.2 and in zsh
-- **THEN** the result is the one of the row
-
-<!-- @trace
-source: idd-363-cross-target-no-trace
-updated: 2026-12-21
-code:
-  - plugins/issue-driven-dev/scripts/target-place.py
-  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-clarify/SKILL.md
-  - plugins/issue-driven-dev/references/third-party-target.md
-  - plugins/issue-driven-dev/references/config-protocol.md
-  - plugins/issue-driven-dev/references/dashboard-comment.md
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
-  - plugins/issue-driven-dev/references/working-tree-writers.md
-  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
-tests:
-  - plugins/issue-driven-dev/scripts/tests/target-place/test.sh
-  - plugins/issue-driven-dev/scripts/tests/third-party-target/test.sh
-  - plugins/issue-driven-dev/scripts/tests/idd-update-splice/test.sh
 -->
