@@ -499,6 +499,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (edit only) skips the check for a rewrite on purpose. idd-update Step 1 is now a code block that reads comments page by
   page and parses JSON with gh's `--jq`, never through `echo`; the body is read only by Step 5. Change
   `idd-345-keep-headings-on-edit`.
+- **`/idd-list` tells you to close an open issue whose work a merged PR already declares (#581).** It sent such an
+  issue to `/idd-diagnose #N` while `/idd-all #N` said `already merged in PR #P -> /idd-close #N` for the same
+  issue: the listing only fetched open PRs and never asked the existing-work helper. Step 3.5 now calls
+  `scripts/check-existing-work.sh` once for the open issues of the listing; the next step becomes
+  `/idd-close #N (already merged in PR #P)`, and a Blocked, Parked or tracking row only gets the note. When the
+  lookup is incomplete the suggestion stays as it was and the footer prints the reason. The helper takes
+  `--issues-file F` (the caller's listing: state and creation time), so it does not read each issue again, and may
+  then be called without issue numbers; `scripts/pr-ref-index.py` takes the answer with `--existing-work-file`.
+  One listing costs two more PR-list reads, plus one events read per issue that has a merged declaring PR. Change
+  `idd-581-list-sees-merged-work`.
 - **`/idd-list` shows a PR under an issue only when the PR declares it (#368).** The issue→PR index matched any
   `#` followed by digits in a PR body, so a cross-repository reference (`repo#7`) and a prose mention ("follow-ups
   recorded: #43") both put the PR under the issue, built clusters out of mentions, and pointed the suggested next

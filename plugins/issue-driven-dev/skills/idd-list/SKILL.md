@@ -51,7 +51,7 @@ TaskCreate(name="fetch_issues", description="gh issue list 取 number/title/stat
 TaskCreate(name="fetch_open_prs", description="Step 2.5 (v2.51+): gh pr list --state open --json number,body,title,isDraft,mergeable,headRefName,createdAt --limit 100 一次抓所有 open PR")
 TaskCreate(name="fetch_discussions", description="Step 2.7 (v2.95+, #221): 僅當 --discussions flag — probe hasDiscussionsEnabled（false → 一行 skip note）→ GraphQL 抓 open discussions（first 50）→ filter（Q&A/Ideas ∧ answerChosenAt null）→ dedup（issue body 含該 URL 者剔除）→ Discussions (actionable) 區塊。query 失敗降級 skip note，絕不 abort。無 flag 時 no-op")
 TaskCreate(name="extract_phase", description="從每個 issue body 的 Current Status → **Phase**: 抽出 phase；fallback 掃 comments 標題推斷")
-TaskCreate(name="build_issue_pr_index", description="Step 3.5 (v2.51+): 跑 scripts/pr-ref-index.py:只有**宣告**(行首 Refs/Closes/Fixes/Resolves,規則在 scripts/lib/issuerefs.py,#368)算這個 PR 涵蓋該 issue,只提及的不算;每個 ref 先分類 (#326:PR 編號丟掉、非 listing state 的 issue 不算成員、查不到的列為 unclassified),反向建 issue→PR map + cluster detection (成員 ≥ 2 → cluster,leader = pr_info['leader'];若同 issue 被多 PR ref,sort by PR number asc 確保 deterministic order;cluster_members 寫入 pr_info 僅當 len ≥ 2)")
+TaskCreate(name="build_issue_pr_index", description="Step 3.5 (v2.51+): 跑 scripts/pr-ref-index.py:先呼叫一次 check-existing-work.sh 查已合併的宣告 PR(#581);只有**宣告**(行首 Refs/Closes/Fixes/Resolves,規則在 scripts/lib/issuerefs.py,#368)算這個 PR 涵蓋該 issue,只提及的不算;每個 ref 先分類 (#326:PR 編號丟掉、非 listing state 的 issue 不算成員、查不到的列為 unclassified),反向建 issue→PR map + cluster detection (成員 ≥ 2 → cluster,leader = pr_info['leader'];若同 issue 被多 PR ref,sort by PR number asc 確保 deterministic order;cluster_members 寫入 pr_info 僅當 len ≥ 2)")
 TaskCreate(name="extract_blocked_state", description="Step 3.7 (v2.92+, #84; #298→#316 三訊號 gate): 每個 issue 呼叫共用 helper —— idd_parse_complexity（最新 Diagnosis，**分頁抓**）+ parking-lot label + idd_blocking_section（body ### Blocking）→ idd_actionability_verdict；verdict / reasons / 原值掛 entry。Blocked 組只由 ### Blocking 決定（#337）")
 TaskCreate(name="format_output", description="組 #N [phase] title 表格;有 PR 加 └─ 子行 (cluster leader 顯示 cluster: #X #Y / member 顯示 → see PR #N) + footer 統計含 PR/cluster 數")
 TaskCreate(name="report_and_suggest_next", description="輸出 table 並列出 Suggested next（phase × PR state matrix）；依 reason 分 Actionable / Blocked（#84，逐字保留）/ Parked（#316）三組 + 全 blocked banner + footer 計數")
@@ -139,7 +139,7 @@ PRS_JSON=$(gh pr list \
 
 **Limit 為何 100**:dogfood repo 通常 < 50 open PR;100 是保守上限。若 repo 真有 100+ open PR(罕見),`idd-list` 仍可用,但可能漏掉最舊的 PR。後續若有需求可加 `--pr-limit N` flag(目前 out-of-scope,見 issue #13 R2)。
 
-**為何只看 open PR**:list 的目的是「actionable next step」,closed/merged PR 對應 issue 應已 close 或 catch-up close,本 step 不重複處理。
+**為何只抓 open PR**:PR 子行與 cluster 只看 open PR。已合併的 PR 是否宣告某張 open issue,由 Step 3.5 問 `check-existing-work.sh`(#581)。
 
 ### Step 2.7: Fetch Discussions（opt-in，v2.95+，#221）
 
@@ -188,12 +188,18 @@ ISSUES_FILE=$(mktemp) && PRS_FILE=$(mktemp) || { echo "⚠ mktemp failed — PR 
 if [ -n "${ISSUES_FILE:-}" ] && [ -n "${PRS_FILE:-}" ]; then
   printf '%s' "$ISSUES_JSON" > "$ISSUES_FILE"     # Step 2 的輸出
   printf '%s' "$PRS_JSON"    > "$PRS_FILE"        # Step 2.5 的輸出
+  # #581：已合併的宣告 PR 問 /idd-all 用的同一個 helper，整份列表一次；state 與 createdAt 取自 Step 2，不逐張重讀
+  EW_FILE=$(mktemp) || EW_FILE=""
+  if [ -n "$EW_FILE" ] && [ "$STATE" != closed ]; then
+    bash "${CLAUDE_PLUGIN_ROOT}/scripts/check-existing-work.sh" --skip-branches --issues-file "$ISSUES_FILE" "$GITHUB_REPO" > "$EW_FILE" || : > "$EW_FILE"
+  fi
   PR_INDEX=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/pr-ref-index.py" \
       --issues-file "$ISSUES_FILE" --prs-file "$PRS_FILE" \
       --state "$STATE" --repo "$GITHUB_REPO" \
+      ${EW_FILE:+--existing-work-file} ${EW_FILE:+"$EW_FILE"} \
       --cluster-leader "${CLUSTER_LEADER:-lowest}") \
     || { echo "⚠ pr-ref-index.py failed — PR index not built" >&2; PR_INDEX=""; }
-  rm -f -- "$ISSUES_FILE" "$PRS_FILE"
+  rm -f -- "$ISSUES_FILE" "$PRS_FILE" ${EW_FILE:+"$EW_FILE"}
 fi
 ```
 
@@ -226,6 +232,8 @@ mentions       {"<issue>": [pr, ...]}           只被提及的（不顯示、�
 mention_only_in_view   current view 裡只被提及的 (issue, PR) 對數
 dropped        {"pull_request": [...], "other_state": [...], "unclassified": [...], "pr_older_than_issue": [...]}
 time_check_skipped     缺建立時間、沒做時序檢查的對數
+merged         {"<issue>": [{number, url}, ...]}  已合併的 PR 宣告了這張 open issue（helper 的 E3；合併後被 reopen 過的不列）
+merged_lookup  {status: ok | not-run | unreadable | not-applicable, unknown: [{reason, issues}, ...]}
 lookups        實際打了幾次 gh api
 ```
 
@@ -519,9 +527,17 @@ Suggested next:
 
 #### Phase × PR state matrix(v2.51.0+)
 
-> **Note**: Step 2.5 只 fetch `--state open` PR,所以 matrix 中所有「has PR」row 的 PR 都是 open(draft 或 ready)。**Merged PR 不會出現在 `issue_to_prs` 中**(per Step 2.5 設計);若 issue phase=verified + PR 已 merged 但 issue 還 open(catch-up case),issue 在 idd-list 中會顯示為 `verified + no PR`(direct-commit row)→ next action `/idd-close #N` 即可,正確 handles catch-up scenario without needing dedicated row。
->
-> Merged PR 的「forensics」(linked-PR-history)不在 idd-list scope,屬於 follow-up 是否要做(目前 out-of-scope)。
+> **Note**: Step 2.5 只 fetch `--state open` PR,所以 matrix 中所有「has PR」row 的 PR 都是 open(draft 或 ready)。已合併的 PR 不在 `issue_to_prs`,由下一節的 `merged` 處理。
+
+#### 已由合併的 PR 完成的 open issue（#581）
+
+`merged[N]` 非空 = 已合併的 PR 宣告了這張仍 open 的 issue（helper 的 E3，`/idd-all #N` 對它也回 close）。本節**先於**下方 matrix 與 Complexity 表。封閉列舉，只有這三列，不得類推：
+
+| 條件 | 顯示 |
+|---|---|
+| `merged[N]` 非空,`group` 是 `actionable` 或 `undiagnosed`,phase 不是 `tracking`,且 `issue_to_prs` 沒有 N | 列在 Actionable now:`→ /idd-close #N (already merged in PR #P)`（多個 PR 全列）;不給 `/idd-diagnose`、`/idd-implement` 等其他命令 |
+| `merged[N]` 非空,其他情況（`blocked`／`parked`／`error` 組、`tracking`、或還有 open PR 宣告它） | 該列照原規則,尾端加 ` · already merged in PR #P`;不因此多給命令 |
+| `merged_lookup.unknown` 非空,或 `status` 不是 `ok`／`not-applicable` | 建議維持原樣。footer 每個 reason 一行 `⚠ merged-PR lookup incomplete for #A #B: <reason>`;`not-run`／`unreadable` 印 `⚠ merged-PR lookup not run — merged PRs were not checked` |
 
 | Phase | PR state | Suggested next |
 |-------|----------|----------------|

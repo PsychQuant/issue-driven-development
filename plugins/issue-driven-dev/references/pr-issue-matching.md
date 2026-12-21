@@ -89,6 +89,7 @@ MATCHED=$(printf '%s' "$MATCHED" | jq --arg t "$ISSUE_CREATED" 'map(select(.crea
 | `skills/idd-close/SKILL.md` Step 1.55 | branch resolution | 自帶 jq；多筆命中時每一筆都檢查，不取第一筆（#533），由 `scripts/tests/close-merge-lookup` 照原文執行（#375） | 只檢查到別的 PR 的 headRefOid → 替錯的 branch 回報乾淨 |
 | `skills/idd-verify/SKILL.md` Step 0.5 | auto-detect input source | 自帶 jq | 對錯的 PR 跑 verify |
 | `skills/idd-report/SKILL.md` | 統計 | 自帶 jq | 數字偏誤 |
+| `skills/idd-list/SKILL.md` Step 3.5 | 已合併的宣告 PR（E3）：列表的 open issue 一次查完，state 與建立時間取自列表（`--skip-branches --issues-file`，#581） | helper | 已經做完的 issue 被導去重新診斷 |
 | `skills/idd-list/SKILL.md` Step 3.5（`scripts/pr-ref-index.py`） | issue→PR 索引與 cluster | 共用模組 `scripts/lib/issuerefs.py`，與 helper 同一份（#368）；只有宣告算「有 PR」，只提及的不顯示、只在 footer 計數 | 把別的 PR 當成這張 issue 的 PR，下一步指到錯的 PR |
 | `references/pr-flow.md` | 文件範例 | 文字 | 會被照抄 |
 | `references/usecase-routing.md` | 文件範例 | 文字 | 會被照抄 |

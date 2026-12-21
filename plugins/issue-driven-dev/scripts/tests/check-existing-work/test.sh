@@ -404,4 +404,53 @@ git "${GIT_ENV[@]}" -C "$LC" push -q origin :idd/701-stopped 2>/dev/null
 OUT=$(PATH="$W/bin:$PATH" bash "$SCRIPT" --cwd "$LC" --skip-branches test/repo 701 2>"$W/stderr")
 assert_eq "--skip-branches reads no local branch either" "clear" "$(verdict "$OUT" 701)"
 
+# ── --issues-file: a caller that already listed the issues hands their state and creation time over (#581) ──
+# spec-example: idd-existing-work-lookup / issue metadata from a listing gives the same answer without a read per issue
+reset_fx; for n in 12 14 16 17 18; do issue $n OPEN $ISSUE_T; done
+pr merged 30 "codex/a" m30 $NEWER $NEWER "Closes #12"
+pr merged 31 "codex/b" m31 $NEWER $NEWER "Refs #16"
+pr open 32 "codex/c" o32 $NEWER "" "Refs #14"
+python3 -I - "$W/listing.json" "$ISSUE_T" <<'PY'
+import json, sys
+t = sys.argv[2]
+json.dump([{"number": 12, "state": "OPEN", "createdAt": t, "title": "x", "body": "b"},
+           {"number": 14, "state": "open", "createdAt": t},
+           {"number": 16, "state": "CLOSED", "createdAt": t},
+           {"number": 17, "state": "OPEN"}], open(sys.argv[1], "w"))
+PY
+runf() { PATH="$W/bin:$PATH" bash "$SCRIPT" --skip-branches --issues-file "$W/listing.json" test/repo "$@" 2>"$W/stderr"; }
+seen() { if [ -f "$FX/calls.log" ]; then grep -cE "$1" "$FX/calls.log" || true; else echo 0; fi; }   # gh calls that match
+views() { seen "issues/$1( |\$)"; }
+PLAIN=$(PATH="$W/bin:$PATH" bash "$SCRIPT" --skip-branches test/repo 12 14 17 2>"$W/stderr")
+rm -f "$FX/calls.log"
+OUT=$(runf); RC_F=$?
+assert_eq "--issues-file without numbers: exit 0" 0 "$RC_F"
+assert_eq "… asks about every OPEN issue of the file, and no closed one" "['12', '14', '17']" "$(field "$OUT" "sorted(d['issues'])")"
+assert_eq "… the merged declaring PR is the E3 of #12" "[30]" "$(field "$OUT" "[e['pr'] for e in d['issues']['12']['evidence'] if e['kind'] == 'E3']")"
+assert_eq "… every issue gets the answer it gets without the file" "True" \
+  "$(python3 -I -c 'import json,sys; a,b=json.loads(sys.argv[1]),json.loads(sys.argv[2]); print(a["issues"] == b["issues"])' "$OUT" "$PLAIN")"
+assert_eq "… #12 is not read again: the file has its state and creation time" 0 "$(views 12)"
+assert_eq "… nor is #14 (the state is read in any letter case)" 0 "$(views 14)"
+assert_eq "… #17 has no creation time in the file, so it is read as before" 1 "$(views 17)"
+rm -f "$FX/calls.log"
+OUT=$(runf 12 18)
+assert_eq "--issues-file with numbers: only those are asked" "['12', '18']" "$(field "$OUT" "sorted(d['issues'])")"
+assert_eq "… a number the file does not hold is read as before" 1 "$(views 18)"
+assert_eq "… a number the file holds is not" 0 "$(views 12)"
+python3 -I -c 'import json,sys; json.dump([{"number": 16, "state": "CLOSED", "createdAt": sys.argv[2]}], open(sys.argv[1], "w"))' "$W/closed-only.json" "$ISSUE_T"
+rm -f "$FX/calls.log"
+OUT=$(PATH="$W/bin:$PATH" bash "$SCRIPT" --skip-branches --issues-file "$W/closed-only.json" test/repo 2>"$W/stderr"); RC_F=$?
+assert_eq "a file without an OPEN issue: exit 0, no issue in the answer" "0 {}" "$RC_F $(field "$OUT" "d['issues']")"
+assert_eq "… and no PR list was fetched" 0 "$(seen 'pulls')"
+printf 'not json\n' > "$W/bad.json"
+PATH="$W/bin:$PATH" bash "$SCRIPT" --skip-branches --issues-file "$W/bad.json" test/repo >/dev/null 2>"$W/stderr"
+assert_eq "a file that is not JSON is a usage error (exit 2)" 2 "$?"
+printf '{"number": 12}\n' > "$W/bad.json"
+PATH="$W/bin:$PATH" bash "$SCRIPT" --skip-branches --issues-file "$W/bad.json" test/repo >/dev/null 2>"$W/stderr"
+assert_eq "a file that is not an array is a usage error (exit 2)" 2 "$?"
+PATH="$W/bin:$PATH" bash "$SCRIPT" --skip-branches --issues-file "$W/absent.json" test/repo 12 >/dev/null 2>"$W/stderr"
+assert_eq "a file that cannot be read is a usage error (exit 2)" 2 "$?"
+PATH="$W/bin:$PATH" bash "$SCRIPT" --skip-branches test/repo >/dev/null 2>"$W/stderr"
+assert_eq "no number and no file is still a usage error (exit 2)" 2 "$?"
+
 print_summary "check-existing-work"

@@ -19,10 +19,14 @@ counts those pairs and stderr says so once.
 usage:
   pr-ref-index.py --issues-file F --prs-file F --state open|closed|all
                   --repo OWNER/REPO [--cluster-leader lowest|primary]
-                  [--max-lookups N]
+                  [--max-lookups N] [--existing-work-file F]
 
   --issues-file   Step 2's JSON array (number, state, createdAt, ...)
   --prs-file      Step 2.5's JSON array (number, title, body, isDraft, mergeable, createdAt, url)
+
+  --existing-work-file   the JSON that `scripts/check-existing-work.sh --skip-branches
+                  --issues-file <Step 2's file> OWNER/REPO` printed (#581). This script
+                  decides nothing about merged PRs: it copies that answer into `merged`.
 
 Each distinct ref is classified once:
   in --issues-file            → issue, state as listed there      (no call)
@@ -47,6 +51,13 @@ stdout (exit 0): one JSON object
   dropped        {"pull_request": [...], "other_state": [...], "unclassified": [...],
                   "pr_older_than_issue": [issue, ...]}
   time_check_skipped     pairs whose creation times could not be compared
+  merged         {"<issue>": [{"number": pr, "url": ...}, ...]}   OPEN issues of --issues-file
+                 that a merged PR declares (the helper's E3, not excused by a later reopen)
+  merged_lookup  {"status": ..., "unknown": [{"reason": ..., "issues": [...]}, ...]}
+                 status is one of (closed list): ok · not-run (no --existing-work-file) ·
+                 unreadable (the file is missing, empty or not the helper's JSON) ·
+                 not-applicable (--state closed). `unknown` names the OPEN issues the helper
+                 could not answer for, by reason; an issue it left out counts as unknown.
   lookups        number of gh calls made
 exit 64: bad usage    exit 65: an input file is not the JSON this expects
 exit 66: scripts/lib/issuerefs.py could not be loaded
@@ -105,7 +116,7 @@ def lookup(repo, n):
 
 def parse_args(argv):
     want = {'--issues-file': None, '--prs-file': None, '--state': None, '--repo': None,
-            '--cluster-leader': 'lowest', '--max-lookups': '100'}
+            '--cluster-leader': 'lowest', '--max-lookups': '100', '--existing-work-file': None}
     i = 0
     while i < len(argv):
         if argv[i] not in want or i + 1 >= len(argv):
@@ -136,6 +147,39 @@ def load_array(path, what):
             isinstance(x, dict) and isinstance(x.get('number'), int) for x in data):
         die(65, f'{what}: {path} is not an array of objects with a numeric "number"')
     return data
+
+
+def merged_work(path, state, issues):
+    """(merged, merged_lookup) from the helper's answer (#581). Never raises: a listing goes on without it."""
+    if state == 'closed':
+        return {}, {'status': 'not-applicable', 'unknown': []}
+    if path is None:
+        return {}, {'status': 'not-run', 'unknown': []}
+    try:
+        with open(path, encoding='utf-8') as f:
+            answers = json.load(f)['issues']
+        if not isinstance(answers, dict):
+            raise ValueError('issues is not an object')
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}, {'status': 'unreadable', 'unknown': []}
+    merged, unknown = {}, {}
+    for it in issues:
+        if str(it.get('state') or '').upper() != 'OPEN':
+            continue
+        n, ans = it['number'], answers.get(str(it['number']))
+        if not isinstance(ans, dict) or not isinstance(ans.get('evidence'), list):
+            unknown.setdefault('the lookup gave no answer for this issue', []).append(n)
+            continue
+        prs = {e['pr']: e.get('url') for e in ans['evidence']
+               if isinstance(e, dict) and e.get('kind') == 'E3' and e.get('excused') is False
+               and isinstance(e.get('pr'), int)}
+        if prs:
+            merged[str(n)] = [{'number': p, 'url': prs[p]} for p in sorted(prs)]
+        elif ans.get('verdict') == 'unknown':
+            why = ''.join(ch for ch in str(ans.get('reason') or 'no reason given') if ch >= ' ')[:300]
+            unknown.setdefault(why, []).append(n)
+    return merged, {'status': 'ok', 'unknown': [{'reason': r, 'issues': sorted(v)}
+                                                for r, v in sorted(unknown.items())]}
 
 
 def main(argv):
@@ -234,6 +278,7 @@ def main(argv):
     for pr in ordered:                           # then the mentions: context, never a row or a cluster
         for n in sort_out(pr, split[pr['number']][1]):
             mentions.setdefault(str(n), []).append(pr['number'])
+    merged, merged_lookup = merged_work(a['--existing-work-file'], state, issues)
     if untimed:
         print(f'pr-ref-index: {untimed} issue/PR pair(s) had no creation time on one side — '
               'the "PR older than the issue" check was not applied to them', file=sys.stderr)
@@ -242,6 +287,7 @@ def main(argv):
                'mention_only_in_view': sum(len(v) for n, v in mentions.items() if int(n) in in_view),
                'dropped': {k: sorted(v) for k, v in dropped.items()},
                'time_check_skipped': untimed,
+               'merged': merged, 'merged_lookup': merged_lookup,
                'lookups': lookups}, sys.stdout, ensure_ascii=False, sort_keys=True)
     sys.stdout.write('\n')
 

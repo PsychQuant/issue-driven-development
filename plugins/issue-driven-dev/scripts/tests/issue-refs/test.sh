@@ -165,6 +165,7 @@ assert_eq "no creation time on one side: the output counts the pair" '1' \
 assert_output_grep "no creation time on one side: stderr says so" 'creation time' "$T/untimed.err"
 
 # ── the helper fails loudly without the module ──────────────────────────────
+# spectra-scenario: idd-existing-work-lookup / The module is missing
 mkdir -p "$T/copy/lib"
 cp "$HELPER" "$T/copy/check-existing-work.sh"
 cp "$LIB/gh-rest.sh" "$LIB/gh_rest.py" "$T/copy/lib/" 2>/dev/null
