@@ -279,9 +279,11 @@ assert_grep "idd-close: Step 1.55 keeps its own matching (not migrated)" 'gh pr 
 snippet() { printf '%s\n' "$1" | awk '/^```bash/{f=1; next} f&&/^```/{exit} f'; }
 CRASH="$W/crashroot"; mkdir -p "$CRASH/scripts"
 printf '#!/usr/bin/env bash\nexit 1\n' > "$CRASH/scripts/check-existing-work.sh"
+cp "$HERE/../../block-values.py" "$CRASH/scripts/"   # #414: the idd-implement and idd-all-chain blocks check their own values
 crashed() { # prelude section → what the skill prints when the helper produced no output
+  # #414: a block that carries its values as placeholders gets them filled in; the others still read the prelude
   CLAUDE_PLUGIN_ROOT="$CRASH" CWD="$W/work" GITHUB_REPO=test/repo PATH="$W/bin:$PATH" bash -c "$1
-$(snippet "$2")" _ 2>&1; }
+$(snippet "$2" | sed -e "s|'<N …>'|'5'|" -e "s|'<OWNER/REPO>'|'test/repo'|" -e "s|'<CWD>'|'$W/work'|")" _ 2>&1; }
 assert_grep "idd-all: a crashed lookup prints verdict=unknown" "verdict=unknown" \
   "$(crashed 'IN_CHAIN=""; N=5' "$(section "$ALL" "#### Step 0.5.1" "**PR mode branch setup**")")"
 assert_grep "idd-all-chain: a crashed lookup prints verdict=unknown" "verdict=unknown" \

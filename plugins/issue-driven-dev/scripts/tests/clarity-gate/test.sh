@@ -326,9 +326,10 @@ G_SAFE=1
 if grep -qE '(^|[^[:alnum:]_])(git|rm|curl|eval)([^[:alnum:]_]|$)' "$TMP/block.sh"; then G_SAFE=0; fi
 assert_eq "G2 the block is short and runs only gh and the reader (safe to run)" "1" "$G_SAFE"
 if [ "$G_SAFE" = 1 ]; then
-  { printf '%s\n' 'gh() { [ -f "$GH_BODY" ] || { echo "gh: boom" >&2; return 1; }; cat "$GH_BODY"; }'; cat "$TMP/block.sh"; } > "$TMP/step05.sh"
+  { printf '%s\n' 'gh() { [ -f "$GH_BODY" ] || { echo "gh: boom" >&2; return 1; }; cat "$GH_BODY"; }'; sed -e "s|'<N>'|'42'|" -e "s|'<OWNER/REPO>'|'o/r'|" "$TMP/block.sh"; } > "$TMP/step05.sh"
   step() { # body file (missing → gh fails) → $OUT (both streams), $RC
-    OUT=$(GH_BODY="$1" NUMBER=42 GITHUB_REPO=o/r CLAUDE_PLUGIN_ROOT="$PLUGIN" bash "$TMP/step05.sh" 2>&1); RC=$?; }
+    # #414: the block carries its own values; the placeholders are filled in above, nothing comes from the environment
+    OUT=$(GH_BODY="$1" CLAUDE_PLUGIN_ROOT="$PLUGIN" bash "$TMP/step05.sh" 2>&1); RC=$?; }
   step "$TMP/absent"
   assert_exit "G3 a failed read → the step stops" 1 "$RC"
   assert_grep "G4 … and says the gate was not evaluated" "the Clarity Surface gate was not evaluated" "$OUT"

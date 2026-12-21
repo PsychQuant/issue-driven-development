@@ -31,7 +31,8 @@ file) and exits with a fixed code. A usage error prints to stderr and exits 64.
       Its directory must be the top directory or lie under it (the top is met on the way up from
       it), and neither it, unless it is the top, nor a directory between it and the top may be one
       of the two directories git names at the top (rev-parse --absolute-git-dir and
-      --git-common-dir): git is not run in such a directory. No other directory is excluded.
+      --git-common-dir): git is not run in such a directory. No other directory is excluded under
+      that condition.
       Directories are compared by device and inode, not by name: a path that spells one of them
       in another way (another letter case on a volume that folds case) names the same directory.
       A submodule whose directory is the spec directory or lies under it is not searched and is
@@ -619,8 +620,9 @@ def submodule_lacks_objects(directory, rev):
     if p.returncode != 0:
         return True
     ids = []
-    # git ends every record with a line feed and prints a file name as it is, so split at line feeds only:
-    # a name can hold a carriage return, and "?" starts a record only when an object id follows it.
+    # git ends every record with a line feed and prints a file name only up to its first line feed (the rest of the
+    # name is not printed), so split at line feeds only: a name can hold a carriage return, and "?" starts a record
+    # only when an object id follows it.
     for record in p.stdout.split(b"\n"):
         if not record:
             continue
@@ -628,8 +630,10 @@ def submodule_lacks_objects(directory, rev):
             return True
         ids.append(record.split(b" ", 1)[0])
     # rev-list asks only whether each object exists. An object file that is present but cannot be opened (an
-    # empty file, for one) is listed as present, and the search skips the file without failing: --batch-check
-    # opens every object. One that opens and cannot be read to its end is caught by the exit code of the search.
+    # empty file, for one) is listed as present; git 2.55 and older then skip the file in the search without failing
+    # (2.56 ends the search with 128): --batch-check opens every object. One that opens and cannot be read to its
+    # end is caught by the exit code of the search only when the search reads it: git grep reads the files of a
+    # tree, not the target of a symbolic link, so a link whose object cannot be read to its end is not caught there.
     # It gets the ids alone (with the names, every named object would be answered as missing), and it runs
     # with lazy fetching off like every other command here.
     p = submodule_git(directory, "cat-file", "--batch-check", stdin=b"".join(i + b"\n" for i in ids))

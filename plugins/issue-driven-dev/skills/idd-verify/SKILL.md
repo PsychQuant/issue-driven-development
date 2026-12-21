@@ -688,6 +688,7 @@ EW_DIGEST=$(printf '%s' "${EXTERNAL_WRITES:-}" \
   | cut -c1-600)
 DA_FOCUS_SUFFIX=" Also: the implementation wrote OUTSIDE this diff, at these surfaces — ${EW_DIGEST:-(none recorded; treat the blast radius as UNKNOWN, not empty)}. The full text is in the reviewers context; check whether what was written there matches what the diff does."
 [ -n "$SPEC_BLOCK" ] && DA_FOCUS_SUFFIX="$DA_FOCUS_SUFFIX Spec checks (#480): ${SPEC_DA}."
+PROBE_NOTE=" Probe dir: $VERIFY_DIR/probe — any test data or probe you make goes ONLY below it, never in ~/.cache or the repo."   # #590: a focus is an instruction; contextBlock is data to pai
 
 # ── Codex 那一席（#349、#632）：輸入是一份自含的 codex-prompt.md；呼叫經過 $CODEX_SEAT，由它記下 codex-call 怎麼結束 ──
 # 派出任何 reviewer 之前先探測一次（#629）：這一輪有 Codex 席位時（engine team 與雲端不跑），用一次極短的請求、最多 30 秒。
@@ -709,11 +710,11 @@ PAI_ENGINE="${PAI_DIR}/workflows/ensemble-workflow.js"
     findings = Workflow(scriptPath="$PAI_ENGINE_COPY",
                         args={profile: 'custom',
                               customLenses: [
-                                {key: 'requirements', focus: "whether the diff covers every requirement of the ref'd issue(s); flag uncovered or mis-covered requirements." + $RULES_REQUIREMENTS},
-                                {key: 'logic',        focus: 'logic correctness, edge cases, null/empty handling, off-by-one, and error paths.' + $RULES_LOGIC},
-                                {key: 'security',     focus: 'injection, authz/authn, hardcoded secrets, unsafe input handling, path traversal.' + $RULES_SECURITY},
-                                {key: 'regression',   focus: 'scope creep, side effects on existing behavior, and unrelated changes.' + $RULES_REGRESSION}],
-                              daFocus: "adversarially refute the other reviewers' judgments: hunt for defects where they passed, false positives in their findings, and requirements-coverage claims the diff does not actually satisfy." + $DA_FOCUS_SUFFIX + $RULES_DA,   # $RULES_<席位>：一個空行加上 rules_<席位>.md 的全文（#798）
+                                {key: 'requirements', focus: "whether the diff covers every requirement of the ref'd issue(s); flag uncovered or mis-covered requirements." + $RULES_REQUIREMENTS + $PROBE_NOTE},
+                                {key: 'logic',        focus: 'logic correctness, edge cases, null/empty handling, off-by-one, and error paths.' + $RULES_LOGIC + $PROBE_NOTE},
+                                {key: 'security',     focus: 'injection, authz/authn, hardcoded secrets, unsafe input handling, path traversal.' + $RULES_SECURITY + $PROBE_NOTE},
+                                {key: 'regression',   focus: 'scope creep, side effects on existing behavior, and unrelated changes.' + $RULES_REGRESSION + $PROBE_NOTE}],
+                              daFocus: "adversarially refute the other reviewers' judgments: hunt for defects where they passed, false positives in their findings, and requirements-coverage claims the diff does not actually satisfy." + $DA_FOCUS_SUFFIX + $RULES_DA + $PROBE_NOTE,   # $RULES_<席位>：一個空行加上 rules_<席位>.md 的全文（#798）
                               contextBlock: $CONTEXT_BLOCK,
                               diffFile: $DIFF_FILE,
                               codexEnabled: $CODEX_ENABLED, codexCallPath: $CODEX_SEAT,   # JSON boolean，不是字串：pai 用 !! 判斷，字串 "false" 會把 Codex 打開（#416）
@@ -1119,7 +1120,7 @@ Exit code:
 
 **審查規則（#798）**：每個 prompt 裡的 `${rules_<role>.md 的全文}` 換成 `$VERIFY_DIR/rules_<role>.md` 的內容（空的就不放），寫進 prompt 本身，不只給路徑：它是 IDD 的規則，其他檔案是資料。有 `$VERIFY_DIR/settled.md` 時規則會說怎麼用它（#596）。Codex 的那一份由 `codex-prompt` 放進去。
 
-**Prompt template 強制要素**（每個 reviewer 都必含，違反 = process gap）：用最後一則訊息的文字回傳完整報告、不寫檔；結尾每項 finding 一行 `FINDING <嚴重度>: <標題>`，沒有就一行 `NO FINDINGS`。貼報告前的檢查靠這些行核對嚴重度（Step 4，#537）。
+**Prompt template 強制要素**（每個 reviewer 都必含，違反 = process gap）：`Probe dir:` 那一行（#590，見 [`references/verify-round.md`](../../references/verify-round.md)）；用最後一則訊息的文字回傳完整報告、不寫檔；結尾每項 finding 一行 `FINDING <嚴重度>: <標題>`，沒有就一行 `NO FINDINGS`。貼報告前的檢查靠這些行核對嚴重度（Step 4，#537）。
 
 **收報告（coordinator）**：reviewer 的完成通知到了就存檔，內容原樣，不摘要、不重打。把回傳的文字用 Write 存進 `$VERIFY_DIR/returned.txt` 再 `--file`；有那個 agent 的輸出檔時用 `--transcript <輸出檔>` 直接取最後一則文字（印錯誤就改用前一種）：
 
@@ -1155,6 +1156,8 @@ ${rules_requirements.md 的全文}
 對每個要求標記：FULLY / PARTIALLY / NOT addressed。
 用 Read/Grep 工具實際去看相關檔案確認。
 
+Probe dir: $VERIFY_DIR/probe — any test data or probe you make goes ONLY below it, never in ~/.cache or the repo.
+
 OUTPUT (mandatory): Return the complete review as the text of your final message. Do not write a report file.
 End it with one line per finding, exactly: FINDING <CRITICAL|HIGH|MEDIUM|LOW|INFO>: <one-line title>
 When there is none, end with the single line: NO FINDINGS`
@@ -1183,6 +1186,8 @@ ${rules_logic.md 的全文}
 - 型別安全（numeric vs character、NA handling）
 - 控制流程（if/else 覆蓋、switch fall-through）
 用 Read 工具查看完整函數上下文。
+
+Probe dir: $VERIFY_DIR/probe — any test data or probe you make goes ONLY below it, never in ~/.cache or the repo.
 
 OUTPUT (mandatory): Return the complete review as the text of your final message. Do not write a report file.
 End it with one line per finding, exactly: FINDING <CRITICAL|HIGH|MEDIUM|LOW|INFO>: <one-line title>
@@ -1213,6 +1218,8 @@ ${rules_security.md 的全文}
 - 權限檢查
 - 輸入驗證
 
+Probe dir: $VERIFY_DIR/probe — any test data or probe you make goes ONLY below it, never in ~/.cache or the repo.
+
 OUTPUT (mandatory): Return the complete review as the text of your final message. Do not write a report file.
 End it with one line per finding, exactly: FINDING <CRITICAL|HIGH|MEDIUM|LOW|INFO>: <one-line title>
 When there is none, end with the single line: NO FINDINGS`
@@ -1241,6 +1248,8 @@ ${rules_regression.md 的全文}
 2. 改動有沒有破壞既有功能？
 3. 有沒有引入新的 dependency 但沒處理？
 用 Grep 搜尋被改動的函數在哪裡被呼叫。
+
+Probe dir: $VERIFY_DIR/probe — any test data or probe you make goes ONLY below it, never in ~/.cache or the repo.
 
 OUTPUT (mandatory): Return the complete review as the text of your final message. Do not write a report file.
 End it with one line per finding, exactly: FINDING <CRITICAL|HIGH|MEDIUM|LOW|INFO>: <one-line title>
@@ -1272,6 +1281,8 @@ ${rules_devils-advocate.md 的全文}
 - 如果找不到反駁的理由，才承認確實通過
 
 這是對抗性驗證 — 你的存在是為了防止群體盲點。
+
+Probe dir: $VERIFY_DIR/probe — any test data or probe you make goes ONLY below it, never in ~/.cache or the repo.
 
 OUTPUT (mandatory): Return the complete review as the text of your final message. Do not write a report file.
 End it with one line per finding, exactly: FINDING <CRITICAL|HIGH|MEDIUM|LOW|INFO>: <one-line title>
