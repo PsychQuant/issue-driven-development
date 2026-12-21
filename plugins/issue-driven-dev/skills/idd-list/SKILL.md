@@ -505,18 +505,18 @@ Needs diagnosis (11):
   #333 [created]   → /idd-diagnose #333
 ```
 
-**`Needs diagnosis` 組（`group=undiagnosed`，#316 第 3 輪）**：reason 只有 `complexity-missing` 的 issue —— 也就是**還沒被 diagnose**。這是每一張 issue 的出生狀態，不是 parked；2026-09-07 實測當時的 14 個 open issue 有 11 個在這一組（該變更自己開出 follow-up 之前量的；2026-10-05 重量是 47 個裡 41 個），把它們放進 Parked 會讓 `--parked` 與 footer 的數字差一個數量級、並把 `→ /idd-diagnose #N` 這個唯一正確的 lifecycle 命令藏起來。本組**保留**該命令（與 `created` / `clarified` phase 的 matrix 一致）；全 blocked banner 的觸發條件不變（Actionable now 為空且 Blocked 非空），undiagnosed 不影響它。
+**`Needs diagnosis` 組（`group=undiagnosed`，#316 第 3 輪）**：reason 只有 `complexity-missing` 的 issue —— 也就是**還沒被 diagnose**。這是每一張 issue 的出生狀態，不是 parked；2026-09-07 實測當時的 14 個 open issue 有 11 個在這一組（該變更自己開出 follow-up 之前量的；2026-10-05 重量是 47 個裡 41 個），把它們放進 Parked 會讓 `--parked` 與 footer 的數字差一個數量級、並把 `→ /idd-diagnose #N` 這個唯一正確的 lifecycle 命令藏起來。本組**保留**該命令（與 `created` / `clarified` phase 的 matrix 一致）。本組非空時不印全 blocked banner（#568）：`/idd-diagnose #N` 是現在就能做的事。
 
 歸類規則（`idd_actionability_group`）：含 `parking-lot-label` / `complexity-deferral-marker` / `complexity-unparseable` 任一 → Parked；否則含 `blocking-nonempty` → Blocked（#84 逐字保留）；否則只有 `complexity-missing` → Needs diagnosis。Parked 與 Blocked 兩組每列印出 `$REASONS` 與原文（`$COMPLEXITY_ERR` / label 名 / `$BLOCK_LINE`），**不給任何 lifecycle 命令**（`complexity-unparseable` 附「修正 Diagnosis」提示）；Needs diagnosis 組**保留** `→ /idd-diagnose #N` —— `complexity-deferral-marker` 與 `parking-lot-label` 是合法狀態，不是要修的東西。`group=error` 該列標 `(gate error)`：Step 3.7 的錯誤出口都歸這組（issue 號驗型、`$ISSUES_JSON` 查找、comment 抓取／折疊／篩選、diagnosis 解析、label／body 讀取失敗，以及 helper 誤用），原因已由 Step 3.7 寫到 stderr。
 
-**全 blocked banner**：當 Actionable now 為空且 Blocked 非空：
+**全 blocked banner**：當 Actionable now 為空、Needs diagnosis 為空、且 Blocked 非空（三個條件都要成立，#568；原本不看 Needs diagnosis，17 張待診斷時也印「所有可控事項已完成」）：
 
 ```
 ✋ 所有可控事項已完成 — N 個 open issue 全部等待外部回應（詳見上表 blocker）。
    這不是 throughput 問題；下次回來先檢查 blocker 是否解除。
 ```
 
-Footer 統計行加 blocked 計數：`X actionable, Y blocked`（#84 原樣）；Parked 非空時**在其後**追加 `, Z parked`，Needs diagnosis 非空時再追加 `, W undiagnosed`（各自為 0 時不印，footer 與 #84 逐字相同）。全 blocked banner 的觸發條件不變（Actionable now 為空且 Blocked 非空）；若同時有 Parked，banner 文案原樣印出後另起一行 `   另有 Z 個 parked（見 Parked 組；回訪用 --parked）`，不改動 banner 本身。理由（#84 原始觀察）：「等」的狀態被顯式 surface 後，「沒進度」焦慮與「漏掉了什麼」反向搜尋都消失 — 資訊本體是聚合判斷，不是 per-issue 列表。
+Footer 統計行加 blocked 計數：`X actionable, Y blocked`（#84 原樣）；Parked 非空時**在其後**追加 `, Z parked`，Needs diagnosis 非空時再追加 `, W undiagnosed`（各自為 0 時不印，footer 與 #84 逐字相同）。banner 印出時（條件見上）若同時有 Parked，banner 文案原樣印出後另起一行 `   另有 Z 個 parked（見 Parked 組；回訪用 --parked）`，不改動 banner 本身。理由（#84 原始觀察）：「等」的狀態被顯式 surface 後，「沒進度」焦慮與「漏掉了什麼」反向搜尋都消失 — 資訊本體是聚合判斷，不是 per-issue 列表。
 
 ```
 Suggested next:

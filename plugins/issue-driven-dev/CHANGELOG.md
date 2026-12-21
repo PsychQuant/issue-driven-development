@@ -499,6 +499,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (edit only) skips the check for a rewrite on purpose. idd-update Step 1 is now a code block that reads comments page by
   page and parses JSON with gh's `--jq`, never through `echo`; the body is read only by Step 5. Change
   `idd-345-keep-headings-on-edit`.
+- **`/idd-list` no longer prints "everything you can do is done" while issues wait for a diagnosis (#568).** The
+  all-blocked banner was printed whenever nothing was actionable and something was blocked. A listing with 0
+  actionable, 3 blocked and 17 undiagnosed issues got the banner, although `/idd-diagnose #N` on those 17 is
+  something to do now. The banner is now printed only when the Actionable now group and the Needs diagnosis group
+  are both empty and the Blocked group is not. Its text (#84) is unchanged, and so are the footer counts. Change
+  `idd-568-banner-waits-for-diagnosis`.
 - **`/idd-list` tells you to close an open issue whose work a merged PR already declares (#581).** It sent such an
   issue to `/idd-diagnose #N` while `/idd-all #N` said `already merged in PR #P -> /idd-close #N` for the same
   issue: the listing only fetched open PRs and never asked the existing-work helper. Step 3.5 now calls

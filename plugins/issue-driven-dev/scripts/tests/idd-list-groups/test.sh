@@ -79,4 +79,28 @@ assert_output_grep "idd-list: Step 3.7 says the Blocked group has one source"   
 assert_output_grep "idd-list: Step 5 says the same"                                  'Blocked 組（reason 含 `blocking-nonempty`' "$SKILL"
 assert_output_grep "reference: the two signals are recorded as retired"              'retired in 3.1.0' "$REF"
 
+# ── #568: the all-blocked banner says "everything you can do is done" ───────
+# It was printed whenever nothing was actionable and something was blocked, also with 17 issues waiting for a
+# diagnosis (`/idd-diagnose #N` is something the reader can do now). The banner now waits for the Needs
+# diagnosis group to be empty as well. Its text (#84) is not touched: actionability-gate/test.sh pins it.
+# spec-example: actionability-gate / the all-blocked banner waits for the undiagnosed group to be empty
+STEP5="$T/step5.md"
+python3 -I - "$SKILL" "$STEP5" <<'PY'
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+open(sys.argv[2], "w", encoding="utf-8").write(text.split("\n### Step 5", 1)[1].split("\n## 鐵律", 1)[0])
+PY
+assert_output_grep "idd-list: the banner needs all three conditions" \
+  '**全 blocked banner**：當 Actionable now 為空、Needs diagnosis 為空、且 Blocked 非空' "$STEP5"
+refute_output_grep "idd-list: no rule that prints the banner on two conditions"      '（Actionable now 為空且 Blocked 非空）' "$STEP5"
+refute_output_grep "idd-list: no claim that undiagnosed issues do not affect it"     'undiagnosed 不影響它' "$STEP5"
+refute_output_grep "idd-list: no claim that the trigger is unchanged"                '觸發條件不變' "$STEP5"
+assert_output_grep "idd-list: the Needs diagnosis paragraph says the banner is not printed" '本組非空時不印全 blocked banner' "$STEP5"
+assert_output_grep "idd-list: the footer paragraph points at the one rule instead of restating it" 'banner 印出時（條件見上）' "$STEP5"
+assert_output_grep "idd-list: the banner text of #84 is still there, word for word" \
+  '✋ 所有可控事項已完成 — N 個 open issue 全部等待外部回應（詳見上表 blocker）。' "$STEP5"
+assert_output_grep "idd-list: … and its second line"   '這不是 throughput 問題；下次回來先檢查 blocker 是否解除。' "$STEP5"
+assert_output_grep "idd-list: the Parked line after the banner is kept" '另有 Z 個 parked（見 Parked 組；回訪用 --parked）' "$STEP5"
+assert_output_grep "reference: says when the banner is printed" 'nothing waits for a diagnosis' "$REF"
+
 print_summary "idd-list-groups"
