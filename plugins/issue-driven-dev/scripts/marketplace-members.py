@@ -34,8 +34,8 @@ the answer is the one without --issue (the list is closed):
     2. the marketplace.json that lists the candidates is DIR's own (DIR/.claude-plugin/marketplace.json), and every
        candidate is a path entry;
     3. DIR is the top of a git working tree;
-    4. `git log --grep="#N"` runs and finds at least one commit (wider than the bounded lookup of idd-close Step 1.6
-       on purpose, #348: more commits can only add touched plugins);
+    4. `git log -E --grep` with the bounded pattern of scripts/issue-ref.py (the lookup of idd-close Step 1.6,
+       #348: `#31` does not find `#310`) runs and finds at least one commit;
     5. those commits changed at least one file;
     6. when no candidate was touched: every entry of that marketplace.json is accounted for — none was left
        not judged, and every path entry is a directory in the repository. Otherwise the commits may be about
@@ -73,6 +73,7 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "lib"))
 import gh_rest  # noqa: E402
+import issuerefs  # noqa: E402  (#348: the bounded pattern of a commit lookup)
 
 OWN = ".claude-plugin/marketplace.json"   # the host's own manifest, as git names it
 
@@ -136,16 +137,16 @@ class Scan:
     def touched(self, issue, found):
         """(commits, the candidates the commits citing #issue touched), or None when nothing is narrowed: the
         six conditions of the docstring."""
-        if not re.fullmatch(r"[0-9]+", issue or ""):
+        if not re.fullmatch(r"[1-9][0-9]{0,8}", issue or ""):   # an issue number, as scripts/issue-ref.py takes it
             return None
         if self.market != self.root or any(row[3] is None for row in found):
             return None
         top = git_lines(self.root, ["rev-parse", "--show-toplevel"])
         if not top or os.path.realpath(top[0]) != self.root:
             return None
-        grep = f"--grep=#{issue}"
-        commits = git_lines(self.root, ["log", grep, "--format=%h"])
-        files = git_lines(self.root, ["log", grep, "--name-only", "--format=", "-z", "--no-renames",
+        grep = "--grep=" + issuerefs.git_ere(int(issue))   # bounded (#348): #31 does not find #310
+        commits = git_lines(self.root, ["log", "-E", grep, "--format=%h"])
+        files = git_lines(self.root, ["log", "-E", grep, "--name-only", "--format=", "-z", "--no-renames",
                                       "--diff-merges=first-parent"], separator="\0")
         if not commits or not files:
             return None

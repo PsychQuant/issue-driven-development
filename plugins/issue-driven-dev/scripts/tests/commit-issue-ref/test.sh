@@ -81,14 +81,13 @@ assert_eq "close-final-state.py runs with the bounded pattern" 0 "$RC"
 assert_true "close-final-state.py passes -E to git log" "grep -qE '\"-E\"|-E' '$PLUGIN/scripts/close-final-state.py'"
 
 # ── (e) no unbounded lookup left ─────────────────────────────────────────────
-# A line that runs `--grep` with `#` followed by a shell or Python value (#$N, #${N}, #{n}) and does not take its
-# pattern from issue-ref.py. One exception, by name: scripts/marketplace-members.py keeps the wider lookup on purpose
-# (more commits can only add touched plugins, so the narrowing stays on the safe side; references/distribution-detection.md).
+# A line that runs `--grep` with `#` followed by a shell or Python value (#$N, #${N}, #{n}): that is the old,
+# unbounded form. No exception.
 HITS="$(cd "$PLUGIN" && grep -rnE -- '--grep[= ]+"?#(\$|\{)' skills references rules scripts 2>/dev/null \
-  | grep -v '/tests/' | grep -v '^scripts/marketplace-members.py:' || true)"
+  | grep -v '/tests/' || true)"
 assert_eq "no unbounded --grep on #<number> in skills, references, rules or scripts" "" "$HITS"
-assert_grep "the exception is still the only one (control: it is found)" "marketplace-members.py" \
-  "$(cd "$PLUGIN" && grep -rnE -- '--grep[= ]+"?#(\$|\{)' scripts 2>/dev/null)"
+assert_grep "the guard sees the old form (control)" "--grep=\"#\$N\"" "$(printf '%s\n' 'git log --grep="#$N"' | grep -E -- '--grep[= ]+"?#(\$|\{)')"
+assert_grep "scripts/marketplace-members.py takes the bounded pattern from the module" "issuerefs.git_ere" "$(cat "$PLUGIN/scripts/marketplace-members.py")"
 for f in skills/idd-update/SKILL.md skills/idd-close/SKILL.md skills/idd-issue/SKILL.md skills/idd-verify/SKILL.md \
          skills/idd-all-chain/SKILL.md skills/idd-report/SKILL.md skills/idd-reorganize/SKILL.md; do
   assert_grep "$f takes its pattern from issue-ref.py" "scripts/issue-ref.py" "$(cat "$PLUGIN/$f")"

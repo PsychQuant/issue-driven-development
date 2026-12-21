@@ -80,7 +80,7 @@ REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" "$NUMBER") || e
 git log --oneline -E --grep="$REF_RE"
 ```
 
-`--then " scope"` 讓一段文字接在號碼後面（`#N scope`）。呼叫點：`idd-update` Step 3、`idd-close` Step 1 與 Step 1.6（含 `scripts/close-final-state.py`，它以 `-E` 讀 pattern）、`idd-issue` Step 4.8、`idd-verify` Step 0.5、`idd-all-chain` 的報告、`idd-report`、`idd-reorganize`。例外只有一個，不得類推：`scripts/marketplace-members.py` 縮小發布候選時保留子字串比對，因為多找到的 commit 只會多算「碰過的 plugin」，縮小仍在安全的一側。`idd-verify` Step 0.7 比對的是已經抽出的 `#N` 清單，用整行比對（`grep -qx`）。`scripts/tests/commit-issue-ref` 檢查以上各點。
+`--then " scope"` 讓一段文字接在號碼後面（`#N scope`）。呼叫點：`idd-update` Step 3、`idd-close` Step 1 與 Step 1.6（含 `scripts/close-final-state.py`，它以 `-E` 讀 pattern）、`idd-issue` Step 4.8、`idd-verify` Step 0.5、`idd-all-chain` 的報告、`idd-report`、`idd-reorganize`，以及 `scripts/marketplace-members.py`（縮小發布候選，直接 import 模組）。`idd-verify` Step 0.7 比對的是已經抽出的 `#N` 清單，用整行比對（`grep -qx`）。`scripts/tests/commit-issue-ref` 檢查以上各點。
 
 ## 為什麼不用 GraphQL 的 `CrossReferencedEvent`
 

@@ -228,8 +228,8 @@ assert_eq "a name with a control character: not a candidate, listed by position"
 # ── a marketplace host: only the plugins the issue's commits touched (#574) ──
 # A repository that holds its own marketplace.json and its plugins was `plugin`
 # for every close, also for an issue whose commits changed no plugin at all.
-# Issue numbers below are not prefixes of one another: `git log --grep="#31"`
-# also finds `#310`.
+# Issue numbers below are not prefixes of one another (the lookup is bounded since
+# #348; before, `#31` also found `#310`).
 commit_files() { # repository, message, file…
   local r="$1" m="$2" f; shift 2
   for f in "$@"; do
