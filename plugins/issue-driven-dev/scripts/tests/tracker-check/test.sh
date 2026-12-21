@@ -73,6 +73,7 @@ issue 13 open "" '**Phase**: tracking
 - [ ] #404' "$P_TRACKING"
 
 echo "── check: the two signals ──"
+# spec-example: north-star-tracker / the two signals
 tc check --repo o/r 1
 assert_exit "a plain issue: exit 0" 0 "$RC"
 assert_output_grep "a plain issue: says it is not a tracker" "#1 is not a tracker" "$TMP/out"
@@ -110,6 +111,7 @@ tc check --repo o/r 4 12
 refute_grep_re "the answer names no skill other than /idd-close" '/idd-(all|issue|list|implement|verify|diagnose|update|all-chain)' "$(cat "$TMP/out")"
 
 echo "── check: several issues, and reads that fail ──"
+# spec-example: north-star-tracker / exit codes
 tc check --repo o/r 1 4 9
 assert_exit "one tracker among several: exit 3" 3 "$RC"
 assert_output_grep "several: the tracker is named" "#4 is a tracker" "$TMP/out"
@@ -142,6 +144,7 @@ assert_exit "no --repo: exit 2" 2 "$RC"
 assert_eq "a usage error reads nothing from GitHub" "" "$(cat "$GH_LOG")"
 
 echo "── epic-body: what the bundle handler sends ──"
+# spec-example: idd-issue-bundle / epic-body
 tc epic-body --count 3 --mode ordered
 assert_exit "epic-body: exit 0" 0 "$RC"
 BODY="$TMP/body.md"; cp "$TMP/out" "$BODY"
@@ -180,5 +183,15 @@ for s in idd-all idd-implement idd-verify; do
 done
 assert_output_grep "the bundle handler takes the Epic body from the script" 'scripts/tracker-check.py" epic-body' "$PLUGIN/skills/idd-issue/SKILL.md"
 assert_output_grep "idd-issue points at the milestone-first reference" "references/milestone-first-tracking.md" "$PLUGIN/skills/idd-issue/SKILL.md"
+
+echo "── idd-list shows a tracker as tracking ──"
+# spec-example: north-star-tracker / tracker display string
+# idd-list is carried out by a model; this checks the rule it follows: both signals, the progress it adds, and no
+# lifecycle step suggested for a tracker.
+RULE0=$(grep -m1 'Tracker 短路' "$PLUGIN/skills/idd-list/SKILL.md")
+assert_grep "idd-list rule 0 names the tracker labels" 'north-star' "$RULE0"
+assert_grep "idd-list rule 0 names the Phase line of the body (#357)" '`tracking`' "$RULE0"
+assert_grep "idd-list rule 0 shows the roadmap progress" '<filed>/<total> stages' "$RULE0"
+assert_grep "idd-list rule 0 suggests no lifecycle step for a tracker" '(tracker — file next roadmap stage when ready)' "$RULE0"
 
 print_summary

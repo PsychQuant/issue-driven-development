@@ -108,6 +108,7 @@ il sources --repo "o r" 5
 assert_exit "sources: a repository that is not owner/name: exit 2" 2 "$RC"
 
 echo "── find: a rerun does not open a second issue ──"
+# spec-example: idd-issue-last / which issue is the match
 M_A='<!-- idd:last v=1 sources=61,77,103 -->'
 M_C='<!-- idd:last v=1 sources=conversation -->'
 python3 - "$ISSUES/list.json" "$M_A" "$M_C" <<'PY'
@@ -226,6 +227,16 @@ chk --kind comment --body-file "$B"
 assert_exit "check: a comment without Coverage: exit 1" 1 "$RC"
 chk --kind draft --body-file "$B"
 assert_exit "check: a kind outside the two: exit 2" 2 "$RC"
+
+echo "── an issue that cannot be read is a gap the issue must name ──"
+# spectra-scenario: idd-issue-last / one of the issues named cannot be read
+il sources --repo o/r 61 77 404
+GAP=$(jget unreadable.0.number)
+assert_eq "gap: sources still exits 0 and lists #404 as unreadable" "0|404" "$RC|$GAP"
+good "$M_A" | sed 's/sources=61,77,103/sources=61,77/; /#103/d' > "$B"; chk --kind issue --body-file "$B" --sources 61 77 --unreadable "$GAP"
+assert_exit "gap: a draft whose Coverage does not name #404 is refused" 1 "$RC"
+good "$M_A" | sed 's/sources=61,77,103/sources=61,77/; s/^- #103 could not be read\.$/- #404 could not be read./' > "$B"; chk --kind issue --body-file "$B" --sources 61 77 --unreadable "$GAP"
+assert_exit "gap: the draft that names it passes" 0 "$RC"
 
 echo "── the skill and its reference ──"
 assert_output_grep "idd-issue hands its arguments to the helper" 'scripts/issue-last.py" args --' "$SKILL"
