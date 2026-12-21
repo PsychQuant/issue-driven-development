@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # gh-egress.sh — the single deterministic choke-point wrapper for GitHub issue
-# egress (PsychQuant/issue-driven-development#202, openspec change
+# and pull request egress (PsychQuant/issue-driven-development#202, openspec change
 # add-privacy-scrubbing-gate, design D2).
 #
 # WHY THIS EXISTS
@@ -61,6 +61,10 @@
 #   gh-egress.sh <create|comment|edit> [gh issue <verb> args...] \
 #   gh-egress.sh edit-comment <comment-id> --repo owner/repo --body-file <f> \   # #273: comment-PATCH surgery, all nets apply
 #                --scrub-attested <enforce|warn|light>
+#   gh-egress.sh pr-create --repo owner/repo --title <t> --body <b>|--body-file <f> --base <branch> --head <branch> \
+#                --scrub-attested <enforce|warn|light>                            # #832: a pull request's title and body
+#   gh-egress.sh pr-edit <number|URL> --repo owner/repo [--title <t>] [--body <b>|--body-file <f>] \
+#                --scrub-attested <enforce|warn|light>                            # #832: every net applies, as for an issue
 #
 #   The arguments are `gh issue <verb>` arguments, but dispatch goes through the
 #   GitHub REST API (`gh api`, via lib/gh_egress_rest.py) in every environment:
@@ -73,6 +77,11 @@
 #     edit     <issue|URL> --repo/-R --title/-t --body/-b --body-file/-F --add-label --remove-label
 #              --add-assignee --remove-assignee --milestone/-m --remove-milestone
 #     edit-comment <comment-id> --repo/-R --body-file/-F, and nothing else
+#     pr-create --repo/-R --title/-t --body/-b --body-file/-F --base/-B --head/-H, all of title, body, base and head
+#     pr-edit  <number|URL> --repo/-R --title/-t --body/-b --body-file/-F, at least one of title and body
+#   pr-create answers with the URL of the pull request it opened, pr-edit with that of the one it changed. In a cloud
+#   session the commits leave through scripts/publish-gate.sh first; the digest --shown names is the same there and
+#   here: the title, then the body (--base and --head are not part of it).
 #   --repo is OWNER/REPO, HOST/OWNER/REPO or a repository URL; without it GH_REPO, then the git remote gh would take.
 #   Any other flag is refused (exit 14), never dropped. The body reaches gh on
 #   stdin, never in argv.
@@ -114,15 +123,15 @@
 set -u
 
 usage() {
-  echo "✗ gh-egress: usage: gh-egress.sh <create|comment|edit|edit-comment|check> [gh args...] --scrub-attested <enforce|warn|light>" >&2
+  echo "✗ gh-egress: usage: gh-egress.sh <create|comment|edit|edit-comment|pr-create|pr-edit|check> [gh args...] --scrub-attested <enforce|warn|light>" >&2
 }
 
 # --- verb (first positional) -------------------------------------------------
 VERB="${1:-}"
 case "$VERB" in
-  create|comment|edit|edit-comment|check) shift ;;
+  create|comment|edit|edit-comment|pr-create|pr-edit|check) shift ;;
   "") echo "✗ gh-egress: missing egress verb." >&2; usage; exit 14 ;;
-  *)  echo "✗ gh-egress: unknown egress verb '$VERB' (only create|comment|edit|edit-comment|check route through this gate)." >&2; usage; exit 14 ;;
+  *)  echo "✗ gh-egress: unknown egress verb '$VERB' (only create|comment|edit|edit-comment|pr-create|pr-edit|check route through this gate)." >&2; usage; exit 14 ;;
 esac
 
 # --- parse: pull out --scrub-attested, forward everything else verbatim -------
@@ -245,11 +254,13 @@ while [ $# -gt 0 ]; do
         exit 14
       fi
       ALLOW_EMPTY_BODY=1; shift; continue ;;
-    --repo|-R|-l|--label|-a|--assignee|-m|--milestone|--add-label|--remove-label|--add-assignee|--remove-assignee) # value flags ⊇ the REST transport's (drift-guarded in the gh-egress suite)
+    --repo|-R|-l|--label|-a|--assignee|-m|--milestone|--add-label|--remove-label|--add-assignee|--remove-assignee|--base|-B|--head|-H) # value flags ⊇ the REST transport's (drift-guarded in the gh-egress suite)
       # Each of these takes the next token as its value in gh and in the transport, so it does here too:
       # otherwise `--remove-label -b --body-file=x` had this parser scan one thing while the transport
       # sent another (#416 verify round 2). Metadata values are forwarded, not scanned.
-      GH_ARGS+=("$arg"); case "$arg" in --repo|-R) next_is="repo" ;; *) next_is="meta" ;; esac; shift; continue ;;
+      # --base and --head of a pull request (#832) are where it goes, like --repo: forwarded, not prose, and not part
+      # of the digest --shown names, which is the title and the body as publish-gate.sh computes it.
+      GH_ARGS+=("$arg"); case "$arg" in --repo|-R|--base|-B|--head|-H) next_is="repo" ;; *) next_is="meta" ;; esac; shift; continue ;;
     -b|--body|-t|--title)
       GH_ARGS+=("$arg")
       case "$arg" in -t|--title) next_is="title" ;; *) next_is="body" ;; esac
@@ -324,7 +335,7 @@ if [ "${#BODY_PARTS[@]}" -gt 0 ] && [ "$ALLOW_EMPTY_BODY" != "1" ]; then
   if [ -z "$_BODY_STRIPPED" ]; then
     echo "✗ gh-egress: REFUSED — the body channel is empty (whitespace-only)." >&2
     echo "  This is the signature of upstream composition failing silently (e.g. \"\$(cat file)\" on an empty file)." >&2
-    { [ "$VERB" = "edit" ] || [ "$VERB" = "edit-comment" ]; } && echo "  edit has OVERWRITE semantics — dispatching this would wipe the target body." >&2
+    { [ "$VERB" = "edit" ] || [ "$VERB" = "edit-comment" ] || [ "$VERB" = "pr-edit" ]; } && echo "  edit has OVERWRITE semantics — dispatching this would wipe the target body." >&2
     echo "  If an empty body is genuinely intended, re-dispatch with --allow-empty-body." >&2
     exit 15
   fi
@@ -332,7 +343,7 @@ if [ "${#BODY_PARTS[@]}" -gt 0 ] && [ "$ALLOW_EMPTY_BODY" != "1" ]; then
   # comment/create ("done" is a legitimate short comment; a 3-char issue body
   # overwrite almost never is). Byte-length check — multibyte text inflates the
   # count, which only ever RELAXES the floor (safe direction).
-  if { [ "$VERB" = "edit" ] || [ "$VERB" = "edit-comment" ]; } && [ "${#_BODY_STRIPPED}" -lt 10 ]; then
+  if { [ "$VERB" = "edit" ] || [ "$VERB" = "edit-comment" ] || [ "$VERB" = "pr-edit" ]; } && [ "${#_BODY_STRIPPED}" -lt 10 ]; then
     echo "✗ gh-egress: REFUSED — edit body is near-empty (<10 chars after stripping whitespace)." >&2
     echo "  edit OVERWRITES the target; a near-empty body is far more often a composition bug than intent." >&2
     echo "  If this tiny body is genuinely intended, re-dispatch with --allow-empty-body." >&2

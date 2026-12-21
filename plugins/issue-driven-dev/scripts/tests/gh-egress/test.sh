@@ -1126,4 +1126,97 @@ printf 'token %sabcdefghijkl\n' "$TK" > "$WORK/cb"; cl comment 5 --repo o/r --bo
 assert_exit "attended, shown: a credential still does not pass" 16 "$RC"; assert_eq "… nothing reached GitHub" 0 "$(ncalls)"
 rm -f "$IDD_CLOUD_HOLD"; unset IDD_CLOUD_HOLD CL_ATT
 
+# ── #832: a pull request's title and body pass the same gates (pr-create, pr-edit) ───────────────────────────────────
+# spec-example: gh-egress-call-sites / what pr-create and pr-edit send and refuse
+echo "gh-egress: pr-create and pr-edit (#832)"
+PRA=(pr-create --repo o/r --title "A title (#5)" --base main --head idd/5-x)
+calls_reset
+OUT="$(bash "$SCRIPT" "${PRA[@]}" --body "Refs #5, a clean body" "${ATT[@]}" 2>/dev/null)"; RC=$?
+assert_exit "pr-create, a clean title and body: dispatched" 0 "$RC"
+assert_eq "pr-create is one POST to the pulls endpoint" "api repos/o/r/pulls -X POST --input - --jq .html_url" "$(call_n 1)"
+assert_eq "… and nothing else is called" 1 "$(ncalls)"
+assert_eq "pr-create payload: title, body, head, base" '{"base": "main", "body": "Refs #5, a clean body", "head": "idd/5-x", "title": "A title (#5)"}' "$(payload 1)"
+assert_eq "pr-create prints the one URL line gh answered with" "https://github.com/o/r/issues/123" "$OUT"
+assert_grep "pr-create reads the repository before it writes" "api repos/o/r --jq" "$(cat "$FAKE_GH_CALLS.read")"
+refute_grep "the body never appears in gh's argv" "a clean body" "$(tr '\0' '\n' < "$FAKE_GH_ARGV")"
+printf 'Refs #5\n\nfrom a file\n' > "$WORK/prbody.md"
+calls_reset; bash "$SCRIPT" pr-create -R o/r -t "T" -B main -H idd/5-x -F "$WORK/prbody.md" "${ATT[@]}" >/dev/null 2>&1
+assert_eq "pr-create short flags and a body file: the bytes of the file" '{"base": "main", "body": "Refs #5\n\nfrom a file\n", "head": "idd/5-x", "title": "T"}' "$(payload 1)"
+
+pr_refused() { # name, expected exit, arguments…: refused, and gh was not asked to write
+  local name="$1" want="$2"; shift 2
+  calls_reset; bash "$SCRIPT" "$@" >/dev/null 2>"$WORK/prerr"; assert_exit "$name (exit $want)" "$want" $?
+  assert_eq "… and nothing was written" 0 "$(ncalls)"
+}
+pr_refused "pr-create without the attestation" 13 "${PRA[@]}" --body "a clean body"
+pr_refused "pr-create: a home path in the body" 10 "${PRA[@]}" --body "log at /Users/alice/x.sh" "${ATT[@]}"
+pr_refused "pr-create: a home path in the title" 10 pr-create --repo o/r --title "fix /Users/alice/x.sh" --base main --head b --body "clean" "${ATT[@]}"
+pr_refused "pr-create: verbatim ~/.claude.json content" 10 "${PRA[@]}" --body "see /opt/priv/hidden-proj-xyz" "${ATT[@]}"
+pr_refused "pr-create: an unattested mention in the body" 11 "${PRA[@]}" --body "thanks @victim for this" "${ATT[@]}"
+pr_refused "pr-create: a body of white space" 15 "${PRA[@]}" --body "   " "${ATT[@]}"
+pr_refused "pr-create: an email address at enforce" 10 "${PRA[@]}" --body "write to someone${A}corp-mail.io" --scrub-attested enforce
+pr_refused "pr-create without --base" 14 pr-create --repo o/r --title T --head b --body "clean" "${ATT[@]}"
+pr_refused "pr-create without --head" 14 pr-create --repo o/r --title T --base main --body "clean" "${ATT[@]}"
+pr_refused "pr-create without --title" 14 pr-create --repo o/r --base main --head b --body "clean" "${ATT[@]}"
+pr_refused "pr-create without a body" 14 pr-create --repo o/r --title T --base main --head b "${ATT[@]}"
+pr_refused "pr-create with a positional" 14 "${PRA[@]}" 7 --body "clean" "${ATT[@]}"
+pr_refused "pr-create with a flag it does not take (--label)" 14 "${PRA[@]}" --label bug --body "clean" "${ATT[@]}"
+pr_refused "pr-create with --draft" 14 "${PRA[@]}" --draft --body "clean" "${ATT[@]}"
+pr_refused "pr-create with two bodies" 14 "${PRA[@]}" --body "a long decoy body text" --body "another" "${ATT[@]}"
+# --base and --head take the next token as their value, as the transport does: what follows is still scanned
+for pre in --base -B --head -H; do
+  pr_refused "a leak behind '$pre -b --body-file=…' is scanned" 10 pr-create --repo o/r --title T "$pre" -b --body-file="$WORK/leakbody.md" "${ATT[@]}"
+done
+calls_reset; bash "$SCRIPT" comment 5 --repo o/r --base main --body "a comment" "${ATT[@]}" >/dev/null 2>&1
+assert_exit "the issue verbs do not take --base (exit 14)" 14 $?
+
+calls_reset
+OUT="$(bash "$SCRIPT" pr-edit 7 --repo o/r --body "a refreshed body, long enough" "${ATT[@]}" 2>/dev/null)"; RC=$?
+assert_exit "pr-edit, a clean body: dispatched" 0 "$RC"
+assert_grep "pr-edit reads the pull request before it writes" "api repos/o/r/pulls/7 --jq" "$(cat "$FAKE_GH_CALLS.read")"
+assert_eq "pr-edit is one PATCH of the pull request" "api repos/o/r/pulls/7 -X PATCH --input - --jq .html_url" "$(call_n 1)"
+assert_eq "pr-edit payload: the body only" '{"body": "a refreshed body, long enough"}' "$(payload 1)"
+assert_eq "pr-edit prints one URL line" 1 "$(printf '%s\n' "$OUT" | grep -c .)"
+calls_reset; bash "$SCRIPT" pr-edit https://github.com/o/r/pull/7 --title "T2 (#5)" "${ATT[@]}" >/dev/null 2>&1
+assert_eq "pr-edit with a pull request URL and a title: its repository and host" "api repos/o/r/pulls/7 -X PATCH --input - --jq .html_url --hostname github.com" "$(call_n 1)"
+assert_eq "pr-edit payload: the title only" '{"title": "T2 (#5)"}' "$(payload 1)"
+calls_reset; bash "$SCRIPT" pr-edit 7 --repo o/r --title "T3" --body-file "$WORK/prbody.md" "${ATT[@]}" >/dev/null 2>&1
+assert_eq "pr-edit payload: title and body" '{"body": "Refs #5\n\nfrom a file\n", "title": "T3"}' "$(payload 1)"
+pr_refused "pr-edit without the attestation" 13 pr-edit 7 --repo o/r --body "a refreshed body, long enough"
+pr_refused "pr-edit: a home path in the body" 10 pr-edit 7 --repo o/r --body "log at /Users/alice/x.sh in a long body" "${ATT[@]}"
+pr_refused "pr-edit: a home path in the title" 10 pr-edit 7 --repo o/r --title "at /Users/alice/x" "${ATT[@]}"
+pr_refused "pr-edit: an unattested mention" 11 pr-edit 7 --repo o/r --body "thanks @victim for all of this" "${ATT[@]}"
+pr_refused "pr-edit: a near-empty body (it overwrites)" 15 pr-edit 7 --repo o/r --body "x" "${ATT[@]}"
+pr_refused "pr-edit: an empty body" 15 pr-edit 7 --repo o/r --body "" "${ATT[@]}"
+pr_refused "pr-edit with nothing to change" 14 pr-edit 7 --repo o/r "${ATT[@]}"
+pr_refused "pr-edit without a pull request" 14 pr-edit --repo o/r --body "a refreshed body, long enough" "${ATT[@]}"
+pr_refused "pr-edit with a flag it does not take (--base)" 14 pr-edit 7 --repo o/r --base main --body "a refreshed body, long enough" "${ATT[@]}"
+calls_reset; FAKE_GH_WHERE_RC=1 bash "$SCRIPT" pr-edit 7 --repo o/r --body "a refreshed body, long enough" "${ATT[@]}" >/dev/null 2>"$WORK/prerr"; RC=$?
+assert_exit "pr-edit when the pull request cannot be read: gh's own code, below the wrapper's band" 1 "$RC"
+assert_eq "… and nothing was written" 0 "$(ncalls)"
+assert_grep "… and it says so" "nothing was written" "$(cat "$WORK/prerr")"
+bash "$SCRIPT" check --title "A title" --body "a clean body" "${ATT[@]}" >/dev/null 2>&1; assert_exit "check takes a title and a body (the rest run checks its text this way)" 0 $?
+bash "$SCRIPT" check --title "at /Users/alice/x" --body "a clean body" "${ATT[@]}" >/dev/null 2>&1; assert_exit "check refuses a title with a home path" 10 $?
+
+# cloud session: the digest --shown names is the title and the body, as publish-gate.sh computes it; --base and --head
+# are where it goes, not part of what the person was shown
+export IDD_CLOUD_HOLD="$WORK/cloud-hold"
+cl() { calls_reset; OUT="$(CLAUDE_CODE_REMOTE=true CLAUDE_CODE_SESSION_ATTENDED="${CL_ATT:-}" bash "$SCRIPT" "$@" 2>"$WORK/err")"; RC=$?; }
+printf 'A title (#5)' > "$WORK/prt"; printf 'Refs #5, a clean body' > "$WORK/prb"
+PR_SHOWN="$(idd_cloud_shown_sum "$WORK/prt" "$WORK/prb")"
+rm -f "$IDD_CLOUD_HOLD"; CL_ATT=
+cl "${PRA[@]}" --body "Refs #5, a clean body" "${ATT[@]}"; assert_exit "cloud, no hold, a clean pull request: dispatched" 0 "$RC"
+cl pr-create --repo o/r --title "a title in /tmp/x" --base main --head b --body "fine" "${ATT[@]}"; assert_exit "cloud: the privacy line reads the title of a pull request" 16 "$RC"
+assert_eq "… and nothing was written" 0 "$(ncalls)"
+printf 'kind=show-first\nreason=an outsider commented\n' > "$IDD_CLOUD_HOLD"
+CL_ATT=1; cl "${PRA[@]}" --body "Refs #5, a clean body" "${ATT[@]}"; assert_exit "show-first hold, attended, not shown: refused" 17 "$RC"
+cl "${PRA[@]}" --body "Refs #5, a clean body" --shown "$PR_SHOWN" "${ATT[@]}"
+assert_exit "… shown the title and the body (publish-gate's digest): dispatched, --base and --head are not part of it" 0 "$RC"
+cl pr-edit 7 --repo o/r --title "A title (#5)" --body "Refs #5, a clean body" --shown "$PR_SHOWN" "${ATT[@]}"
+assert_exit "… pr-edit with the title and the body that were shown: dispatched" 0 "$RC"
+cl pr-edit 7 --repo o/r --body "Refs #5, a clean body" --shown "$PR_SHOWN" "${ATT[@]}"
+assert_exit "… pr-edit with the body only: another text than the one shown" 17 "$RC"
+CL_ATT=; cl "${PRA[@]}" --body "Refs #5, a clean body" --shown "$PR_SHOWN" "${ATT[@]}"; assert_exit "show-first hold, unattended: refused, shown or not" 17 "$RC"
+rm -f "$IDD_CLOUD_HOLD"; unset IDD_CLOUD_HOLD CL_ATT
+
 print_summary "gh-egress"

@@ -4,8 +4,8 @@
 ONLY gh-egress.sh calls this, after every gate (attestation, privacy / mention / tier-floor nets,
 empty-body guard) has passed. Calling it directly skips those gates — don't.
 
-It turns the `gh issue create|comment|edit` arguments the wrapper forwards, and those of its own verb
-`edit-comment`, into `gh api` REST calls. Porcelain `gh issue …` is GraphQL underneath, which Claude Code cloud
+It turns the `gh issue create|comment|edit` arguments the wrapper forwards, and those of its own verbs
+`edit-comment`, `pr-create` and `pr-edit`, into `gh api` REST calls. Porcelain `gh issue …` is GraphQL underneath, which Claude Code cloud
 sessions block; REST works everywhere, so this is the transport in every environment (one path, no environment branch).
 
   create        gh api repos/R/issues -X POST --input - --jq .html_url               stdin {"title",…}
@@ -14,6 +14,8 @@ sessions block; REST works everywhere, so this is the transport in every environ
   edit          the label / assignee add & remove calls (--silent), then
                 gh api repos/R/issues/N -X PATCH --input - --jq .html_url            stdin {"title","body","milestone"}
                 (no PATCH fields: the URL of the first read is printed)
+  pr-create     gh api repos/R/pulls -X POST --input - --jq .html_url                stdin {"title","body","head","base"}
+  pr-edit       gh api repos/R/pulls/N -X PATCH --input - --jq .html_url             stdin {"title","body"} (#832)
 
 Every call carries `--hostname` when the host is known: from HOST/OWNER/REPO, a URL, GH_REPO or the git remote. A bare
 `--repo OWNER/REPO` means gh's default host, as in `gh issue … --repo`. Without --repo, and with no GH_REPO and no
@@ -58,6 +60,11 @@ VALUE_FLAGS = {
              "--remove-label": "remove_label", "--add-assignee": "add_assignee",
              "--remove-assignee": "remove_assignee", "--milestone": "milestone", "-m": "milestone"},
     "edit-comment": {"--repo": "repo", "-R": "repo", "--body-file": "body_file", "-F": "body_file"},
+    "pr-create": {"--repo": "repo", "-R": "repo", "--title": "title", "-t": "title", "--body": "body", "-b": "body",
+                  "--body-file": "body_file", "-F": "body_file", "--base": "base", "-B": "base", "--head": "head",
+                  "-H": "head"},
+    "pr-edit": {"--repo": "repo", "-R": "repo", "--title": "title", "-t": "title", "--body": "body", "-b": "body",
+                "--body-file": "body_file", "-F": "body_file"},
 }
 BOOL_FLAGS = {"edit": {"--remove-milestone": "remove_milestone"}}
 LIST_KEYS = {"label", "assignee", "add_label", "remove_label", "add_assignee", "remove_assignee"}
@@ -389,9 +396,43 @@ def edit(opts, pos):
     return 0
 
 
+def pr_create(opts, pos):
+    """Open a pull request (#832): title, body, head and base, and nothing else."""
+    if pos:
+        raise Refuse(f"`pr-create` takes no positional arguments; got: {' '.join(pos)}")
+    for key in ("title", "base", "head"):
+        if not opts.get(key):
+            raise Refuse(f"`pr-create` needs --{key}")
+    to = Target(opts.get("repo"))
+    body = body_of(opts)
+    if body is None:   # a body lost upstream must not open a pull request without one
+        raise Refuse("`pr-create` needs --body or --body-file")
+    to.settle()
+    return to.run("/pulls", ["-X", "POST"] + WRITE,
+                  {"title": opts["title"], "body": body, "head": opts["head"], "base": opts["base"]})
+
+
+def pr_edit(opts, pos):
+    """Change the title, the body or both of a pull request (#832). Labels, reviewers and state are not its job."""
+    to = issue_target(pos, opts, "pr-edit")
+    patch = {}
+    if "title" in opts:
+        if not opts["title"]:
+            raise Refuse("`pr-edit` --title is empty")
+        patch["title"] = opts["title"]
+    body = body_of(opts)
+    if body is not None:
+        patch["body"] = body
+    if not patch:
+        raise Refuse("`pr-edit` needs --title, --body or --body-file: it changes nothing else")
+    to.settle(f"/pulls/{to.n}")   # an issue number that is not a pull request is a 404 here: nothing is written
+    return to.run(f"/pulls/{to.n}", ["-X", "PATCH"] + WRITE, patch)
+
+
 def main(argv):
     if not argv or argv[0] not in VALUE_FLAGS:
-        print("✗ gh-egress: REST transport needs a verb: create | comment | edit | edit-comment", file=sys.stderr)
+        print("✗ gh-egress: REST transport needs a verb: create | comment | edit | edit-comment | pr-create | pr-edit",
+              file=sys.stderr)
         return 14
     verb, args = argv[0], argv[1:]
     try:
@@ -401,7 +442,8 @@ def main(argv):
             except UnicodeEncodeError:
                 raise Refuse("an argument (title, body, label …) is not UTF-8 text", code=12)
         opts, pos = parse(verb, args)
-        return {"create": create, "comment": comment, "edit": edit, "edit-comment": edit_comment}[verb](opts, pos)
+        return {"create": create, "comment": comment, "edit": edit, "edit-comment": edit_comment,
+                "pr-create": pr_create, "pr-edit": pr_edit}[verb](opts, pos)
     except Refuse as exc:
         print(f"✗ gh-egress: REFUSED — {exc}", file=sys.stderr)
         return exc.code

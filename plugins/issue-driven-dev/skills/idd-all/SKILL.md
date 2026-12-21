@@ -2220,6 +2220,10 @@ EOF
 
   # 標題在這個 block 裡設定（shell 狀態不跨 tool call）：issue 的標題，結尾加 (#N)；不放 close 關鍵字、不 @ 人。
   PR_TITLE="{issue 的標題} (#${N})"
+  # #832：PR 的標題與正文經 gh-egress.sh 送出；隱私等級在這個 block 裡解析，解析不到就用最嚴的
+  case "$(gh api "repos/$GITHUB_REPO" --jq '"\(.permissions.admin or .permissions.maintain or .permissions.push)/\(.private)"' 2>/dev/null)" in
+    true/true) SCRUB_LEVEL=light ;; true/false) SCRUB_LEVEL=warn ;; *) SCRUB_LEVEL=enforce ;;
+  esac
   # 〈權限〉：開 PR、或更新這次 run 已經開的 PR 之前，都先由程式判定它算不算可逆
   # （會不會通知到人、會不會在合併時關掉 issue）。隱私自審是模型的事，在這之前做完。
   PRC_DIR=$(mktemp -d) || abort "mktemp failed — not opening the PR"
@@ -2264,6 +2268,8 @@ EOF
     PR_ARGS=(--base "$DEFAULT_BRANCH" --pr-title-file "$PRF_DIR/title" --pr-body-file "$PRF_DIR/body")
     if [ "$PRC_RC" -ne 0 ]; then   # pr-check asks: the branch is pushed, and no PR is opened or changed (verify r8 #2)
       PR_ARGS=(); echo "→ PR not opened or changed — pr-check: $(printf '%s' "$PRC" | jq -r '.reason // empty' 2>/dev/null || true) (exit $PRC_RC). Put this reason in the Phase 6 report (Stopped:)."
+    elif ! bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" check --title "$PR_TITLE" --body-file "$PRF_DIR/body" --scrub-attested "$SCRUB_LEVEL" >/dev/null; then
+      PR_ARGS=(); echo "→ PR not opened or changed — gh-egress.sh refused its title or body (#832; its lines above say why). Put this reason in the Phase 6 report (Stopped:)."
     fi
     P5_OUT=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" push --cwd "$CWD" --repo "$GITHUB_REPO" --issue "$N" --branch "$BRANCH" --rest-token "${TOKEN:-none}" "${PR_ARGS[@]}"); P5_RC=$?
     rm -f "$PRF_DIR/title" "$PRF_DIR/body"; rmdir "$PRF_DIR"
@@ -2276,11 +2282,15 @@ EOF
     echo "→ PR not opened or changed — pr-check: $(printf '%s' "$PRC" | jq -r '.reason // empty' 2>/dev/null || true) (exit $PRC_RC)${PR_URL:+; the open PR $PR_URL keeps its current text}"
     echo "   Put this reason in the Phase 6 report (Stopped:). Phase 5c will stop too: without a PR it finds none; with the old PR its text was not refreshed."
   elif [ -n "$PR_URL" ]; then
-    printf '%s' "$PR_BODY" | gh api "repos/$GITHUB_REPO/pulls/${PR_URL##*/}" -X PATCH -F body=@- >/dev/null || echo "⚠ could not refresh the body of $PR_URL"
+    # the title goes along only when the person was shown the title and the body (PR_SHOWN names both)
+    bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" pr-edit "${PR_URL##*/}" --repo "$GITHUB_REPO" --body "$PR_BODY" \
+        ${PR_SHOWN:+--title} ${PR_SHOWN:+"$PR_TITLE"} ${PR_SHOWN:+--shown} ${PR_SHOWN:+"$PR_SHOWN"} --scrub-attested "$SCRUB_LEVEL" >/dev/null \
+      || echo "⚠ could not refresh the body of $PR_URL (gh-egress exit $?: 10 or more = it refused the text, below 10 = gh failed)"
     echo "→ reusing $PR_URL (body refreshed)"
   else
-    PR_URL=$(printf '%s' "$PR_BODY" | gh api "repos/$GITHUB_REPO/pulls" -X POST -f title="$PR_TITLE" -f head="$BRANCH" \
-        -f base="$DEFAULT_BRANCH" -F body=@- --jq .html_url) || abort "opening the pull request failed — branch $BRANCH is pushed; open the PR by hand"
+    PR_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" pr-create --repo "$GITHUB_REPO" --title "$PR_TITLE" --head "$BRANCH" \
+        --base="$DEFAULT_BRANCH" --body "$PR_BODY" ${PR_SHOWN:+--shown} ${PR_SHOWN:+"$PR_SHOWN"} --scrub-attested "$SCRUB_LEVEL"); PRW_RC=$?
+    [ "$PRW_RC" = 0 ] || abort "opening the pull request failed (gh-egress exit $PRW_RC: 10 or more = it refused the title or the body, below 10 = gh failed) — branch $BRANCH is pushed; open the PR by hand"
     echo "→ opened $PR_URL"
     echo "Undo: gh pr close ${PR_URL##*/} -R $GITHUB_REPO"
   fi   # Phase 5c finds the PR itself (close-stage.py run), it does not take this URL
@@ -2726,7 +2736,7 @@ fi
 | `--in-chain` 或 rest mode 用在 Claude Code 雲端 session（#416） | Step 0.1 拒絕，照 `reason` 告訴使用者改怎麼跑 |
 | 雲端 session 沒裝 ralph-loop 而 interaction 是 unattended（#416） | Step 0.6 收掉剛建的 branch 後 abort，不降級；印出要加進 setup script 的那一行 |
 | 建 branch 的區塊、Phase 3a 或 Phase 5 的 `PATH_AXIS`（Phase 3a 另有 `INTERACTION`，Phase 5 另有 `BRANCH`）遺失或不合理（#416） | 停下，不 push；從 Step 0.5 印出的 `→ Path:` 與 `→ Branch:` 補回變數後重跑同一段。這是重試，不做 abort 的清理 |
-| 開 PR 失敗（REST `POST repos/…/pulls`） | Phase 5 abort,branch 已 push,提示手動開 PR |
+| 開 PR 失敗（`gh-egress.sh pr-create`：wrapper 拒絕標題或正文，或 gh 失敗） | Phase 5 abort,branch 已 push,訊息寫明是哪一種 |
 | verify gate `unparseable`(報告讀不出來、沒有新報告、判定與表格矛盾) | 不修、不 merge、不 close;停在 verified,Phase 6 `Stopped:` 寫出 gate 的 reason(#392) |
 | Phase 5c 任一道 guardrail 沒過(CI 失敗或等到時限仍 pending、auto-close trap、squash message) | 不 merge;PR 保留,Phase 6 `Stopped:` 寫出是哪一道與原因(#392) |
 | direct-commit 不在預設 branch、要推的 commit 有不是這張 issue 的、push 前掃到 close 關鍵字、或 push 被拒 | 不 push(或 push 失敗)、不 close、不自動 rebase;Phase 6 `Stopped:`(#392) |

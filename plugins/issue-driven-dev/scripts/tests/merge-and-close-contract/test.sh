@@ -224,7 +224,7 @@ FRONT="$(sed -n '1,12p' "$ALL")"
 refute_grep "the description does not say an unattended Plan or Spectra run stops" "unattended 跑了 Plan" "$FRONT"
 refute_grep "the description does not limit closing to the Simple tier" "unattended 的 Simple tier 跑到 closed" "$FRONT"
 assert_grep "the description says the tier does not matter" "tier 是哪一個不影響" "$FRONT"
-assert_true "Phase 5 asks pr-check before it edits an existing PR" '[ "$(printf "%s\n" "$P5" | grep -n "pr-check --cwd" | head -1 | cut -d: -f1)" -lt "$(printf "%s\n" "$P5" | grep -n "X PATCH -F body=@-" | head -1 | cut -d: -f1)" ]'
+assert_true "Phase 5 asks pr-check before it edits an existing PR" '[ "$(printf "%s\n" "$P5" | grep -n "pr-check --cwd" | head -1 | cut -d: -f1)" -lt "$(printf "%s\n" "$P5" | grep -n "gh-egress.sh. pr-edit " | head -1 | cut -d: -f1)" ]'
 assert_grep "Phase 5 neither opens nor changes a PR when pr-check says ask" "PR not opened or changed" "$P5"
 assert_grep "Phase 5 stops when the push fails" "git push failed — no PR opened" "$P5"
 assert_grep "Phase 5 sets the title in the same block" 'PR_TITLE="' "$P5"

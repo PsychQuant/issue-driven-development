@@ -693,10 +693,13 @@ $REVIEW_CHECKLIST_LINE
 EOF
 )
 
-PR_URL=$(gh pr create -R "$GITHUB_REPO" \
+# （#832）PR 的標題與正文也經 gh-egress.sh 送出：$SCRUB_LEVEL 依 rules/privacy-scrubbing.md 解析，與這一行同一次工具呼叫。
+# 結束碼 10 以上是 wrapper 拒絕了標題或正文（原因在它印的那幾行，改掉再送）；10 以下是 gh 失敗。
+PR_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" pr-create --repo "$GITHUB_REPO" \
     --title "$PR_TITLE" \
     --body "$PR_BODY" \
-    --base "$DEFAULT" --head "$CLUSTER_BRANCH")
+    --base "$DEFAULT" --head "$CLUSTER_BRANCH" --scrub-attested "$SCRUB_LEVEL") \
+  || { echo "✗ Phase 3: the cluster PR was not opened (gh-egress exit $?: 10 or more = it refused the title or the body, below 10 = gh failed) — branch $CLUSTER_BRANCH is pushed" >&2; exit 1; }
 
 echo "→ Cluster PR opened: $PR_URL"
 ```
@@ -926,7 +929,7 @@ EOF
 | Chain total roots > 10 at Phase 0 (v2.71+, #119) | Phase 0.4.5 fail-fast refuse with anti-pattern A3 cite (no cluster branch / no manifest created) |
 | Manifest helper invoked with 8 args under v2 helper | Helper exits 2 (usage error); sub-skill should pass 9th `root_id` arg |
 | Manifest helper detects v1 schema on disk | Helper exits 1 (schema mismatch); migration hint printed |
-| `gh pr create` 失敗 | Phase 3 abort, branch 已 push, 提示手動開 PR |
+| 開 cluster PR 失敗（`gh-egress.sh pr-create`：wrapper 拒絕或 gh 失敗） | Phase 3 abort, branch 已 push, 提示手動開 PR |
 
 ---
 

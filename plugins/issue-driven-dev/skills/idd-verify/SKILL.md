@@ -946,7 +946,7 @@ if CLOSING_REFS=$(gh pr view "$PR" --repo "$GITHUB_REPO" \
     printf '      %s\n' $CLOSING_REFS
     echo "    On merge GitHub will auto-close these, bypassing /idd-close's checklist"
     echo "    gate + closing summary. Strip the close trailer from the PR body before merge:"
-    echo "      gh pr edit $PR --repo $GITHUB_REPO --body '<body without the close-keyword + #digit trailer>'"
+    echo "      gh-egress.sh pr-edit $PR --repo $GITHUB_REPO --body-file <the body without the close-keyword + #digit trailer> --scrub-attested <level>"
   fi
 else
   echo "note: Step 0.8 Source 1 skipped — 'gh pr view --json closingIssuesReferences' failed"

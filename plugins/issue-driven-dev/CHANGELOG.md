@@ -319,6 +319,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The title and the body of a pull request pass the same mechanical checks as an issue, in a local session too
+  (#832).** `gh-egress.sh` has two new verbs, `pr-create` and `pr-edit`: attestation, home paths, `~/.claude.json`
+  content, mentions, an empty body, email addresses, and in a cloud session the privacy line and the hold. Every code
+  block that opened or rewrote a pull request with a raw `gh pr create` or `gh api …/pulls` now calls them:
+  `idd-implement` Step 5.5, `idd-all-chain` Phase 3, `references/pr-flow.md` and `idd-all` Phase 5, which resolves the
+  privacy level in its own block and says whether the wrapper refused the text (exit 10 or more) or `gh` failed. In a
+  rest run `close-stage.py push` still opens the pull request itself; the block runs `gh-egress.sh check` on the title
+  and the body first and, when that refuses, pushes the branch without a pull request. `--base` and `--head` are not
+  part of the digest `--shown` names, so the approval `publish-gate.sh` was given serves here as well.
+  `egress-callsites.py` now counts `gh pr create`, `gh pr edit` with a title or body flag, and `gh api` on `/pulls` with
+  `body=`, `title=` or `--input`. Not covered: a call of `close-stage.py push` made outside `idd-all`, the message of a
+  merge commit, review comments. Change `idd-832-pull-request-egress`.
 - **`delete-branch` is stricter about the branch it deletes (#650, #651, #652).** The remote branch is deleted with a
   lease on the verified commit, so a commit pushed at the last moment is no longer lost; it is kept when the default
   branch has an `on: delete` workflow, or one whose events cannot be read. The local branch is kept when git cannot
