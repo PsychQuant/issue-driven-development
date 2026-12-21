@@ -1,0 +1,249 @@
+# Sourced by test.sh: the review rules, the earlier rounds, the `Rounds so far` section and the probe
+# (#514, #596, #616, #629, #634, #647, #782, #798).
+
+flat() { tr '\n' ' ' < "$1"; }
+
+echo "verify-round: the review rules"
+new_round
+vr rules --dir "$D" --profile code; assert_exit "the code profile without a spec form: usage" 64 "$RC"
+rules() { vr rules --dir "$D" --profile "$1" ${2:+--spec-form} ${2:+"$2"}; assert_exit "rules: $1 ${2:-}" 0 "$RC"; }
+rules code change
+for s in requirements logic security regression devils-advocate codex; do
+  R="$(flat "$D/rules_$s.md")"
+  # spec-example: idd-verify / a check that only stops the program earlier
+  assert_grep "$s: behaviour no requirement states is HIGH" "no requirement states it)." "$R"
+  assert_grep "$s: … a check that only stops earlier is MEDIUM" "is MEDIUM instead of HIGH" "$R"
+  assert_grep "$s: … and the fix is one requirement for all of them" "not one requirement per check" "$R"
+  # spec-example: idd-verify / how a finding shows that code is reached
+  assert_grep "$s: a claim read from the code alone is marked" "read only, not traced from the entry point" "$R"
+  refute_grep "$s: nothing about earlier rounds when there is none" "earlier verify rounds" "$R"
+  assert_grep "$s: … and the chain is written when it is known" "chain of calls from the entry point to that code" "$R"
+done
+assert_grep "codex: the chain as the diff shows it" "chain of calls from the entry point to that code as the diff shows it" "$(flat "$D/rules_codex.md")"
+assert_grep "the devil's advocate checks a premise before it confirms" "check its premise yourself" "$(flat "$D/rules_devils-advocate.md")"
+# spec-example: idd-verify / which rules a seat gets
+rules code no-behaviour-change; R="$(flat "$D/rules_regression.md")"
+assert_grep "a declared exemption: any behaviour change is HIGH" "the declared exemption does not hold" "$R"
+refute_grep "… also a check that stops earlier" "MEDIUM instead of HIGH" "$R"
+for f in legacy third-party-clone declined; do
+  rules code "$f"; refute_grep "$f: no rule about the specs" "requirement in the specs" "$(flat "$D/rules_regression.md")"
+done
+rules prose ""; assert_eq "another profile without earlier rounds: no rules" "" "$(cat "$D/rules_logic.md")"
+rules code change; echo DIFFMARK > "$D/diff.patch"; echo CTX > "$D/context.md"; vr codex-prompt --dir "$D"
+assert_true "the cross-model prompt holds its rules before any data" \
+  "[ \$(grep -n 'MEDIUM instead of HIGH' '$D/codex-prompt.md' | cut -d: -f1) -lt \$(grep -n '^<<<' '$D/codex-prompt.md' | head -1 | cut -d: -f1) ]"
+refute_output_grep "… and no section about earlier rounds" "EARLIER ROUNDS" "$D/codex-prompt.md"
+
+echo "verify-round: the earlier rounds"
+G="$(git_fixture_mktemp)" || exit 1; git_fixture_init "$G"
+ci() { git -C "$G" add -A; git -C "$G" commit -q -m "$1"; git -C "$G" rev-parse HEAD; }
+printf 'old\n' > "$G/a.sh"; S0=$(ci base)
+printf 'old\none\n' > "$G/a.sh"; S1=$(ci "feat: one")
+printf 'old\none\ntwo\n' > "$G/a.sh"; S2=$(ci "fix: quoting")
+printf 'old\none\ntwo\nthree\n' > "$G/a.sh"; S3=$(ci "fix: again")
+git -C "$G" checkout -q -b other "$S0"; echo x > "$G/b.sh"; SX=$(ci "another attempt"); git -C "$G" checkout -q -
+# comments as GitHub returns them: id login assoc file, …
+cat > "$W/comment.py" <<'PY'
+import json, sys
+from markdown_it import MarkdownIt
+out, specs = [], sys.argv[1:]
+for i in range(0, len(specs), 4):
+    n, login, assoc, path = specs[i:i + 4]
+    body = open(path, encoding="utf-8").read()
+    out.append({"id": int(n), "node_id": "x", "html_url": f"https://github.com/o/r/issues/7#issuecomment-{n}", "login": login,
+                "type": "User", "assoc": assoc, "created_at": f"2026-01-01T00:00:{int(n):02d}Z", "updated_at": "", "body": body,
+                "body_html": MarkdownIt("commonmark").enable("table").render(body)})
+print(json.dumps(out))
+PY
+cat > "$W/bin/gh" <<'SH2'
+#!/usr/bin/env bash
+case "$*" in
+  *"/comments"*) [ -z "${GH_DOWN:-}" ] || exit 1
+    n=$(printf '%s' "$*" | sed -n 's|.*issues/\([0-9]*\)/comments.*|\1|p'); if [ -f "$COMMENTS.$n" ]; then cat "$COMMENTS.$n"; else cat "$COMMENTS"; fi ;;
+  *"/permission"*) case "$*" in *outsider*) echo '{"permission":"read"}' ;; *) echo '{"permission":"write"}' ;; esac ;;
+  *markdown*) [ -z "${GH_DOWN:-}" ] || exit 1
+    for a in "$@"; do case "$a" in text=@*) f="${a#text=@}" ;; esac; done
+    python3 -c 'import sys; from markdown_it import MarkdownIt; print(MarkdownIt("commonmark", {"breaks": True}).enable("table").render(open(sys.argv[1], encoding="utf-8").read()))' "$f" ;;
+esac
+SH2
+export COMMENTS="$W/comments.json"
+old_report() { # file base head rows…
+  local f="$1" b="$2" h="$3"; shift 3
+  { printf '## Verify: #7\n\n### Engine\nm\n6 / 6 reviewers completed\n\n### Aggregate\n**FAIL** — x\n\n**Reviewed**: `%s..%s`\n\n| # | Severity | Finding | Source | Action |\n|---|---|---|---|---|\n' "$b" "$h"
+    printf '%s\n' "$@"; } > "$f"; }
+places_in() { # file, then one `round | row | where | kind | from` per argument
+  local f="$1" l; shift
+  { printf '\n### Rounds so far\n\n| Round | Row | Where | Kind of defect | Came from |\n|---|---|---|---|---|\n'
+    for l in "$@"; do printf '| %s |\n' "$l"; done; printf '\nConvergence: x\n'; } >> "$f"; }
+old_report "$W/r1" "$S0" "$S1" '| 1 | HIGH | breaks on a space IGNORETHIS | logic | Blocking |' '| 2 | LOW | typo in help | logic | Follow-up |' \
+  '| 3 | HIGH | leaks a token | security | Follow-up |' '| 4 | MEDIUM | not reachable | da | Rejected |'
+places_in "$W/r1" '1 | 1 | ./a.sh:2 | quoting | an earlier part of this change'
+old_report "$W/rx" "$S0" "$SX" '| 1 | HIGH | OTHERATTEMPT | logic | Blocking |'
+old_report "$W/rg" "$S0" "0123456789012345678901234567890123456789" '| 1 | HIGH | GONECOMMIT | logic | Blocking |'
+old_report "$W/ro" "$S0" "$S1" '| 1 | HIGH | OUTSIDER | logic | Follow-up |'
+printf '<!-- idd:comment type=decision date=2026-01-01 -->\n## Decision\nkeep the DECIDEDLIMIT\n' > "$W/dec"
+printf '## Implementation Plan (fix round 1)\n\nFIXPLAN\n' > "$W/plan"; printf 'just talk CHATTER\n' > "$W/chat"
+python3 "$W/comment.py" 1 me OWNER "$W/r1" 2 me OWNER "$W/rx" 3 me OWNER "$W/rg" 4 outsider COLLABORATOR "$W/ro" \
+  5 me OWNER "$W/plan" 6 me OWNER "$W/dec" 7 me OWNER "$W/chat" > "$COMMENTS"
+hist() { vr history --dir "$D" --repo o/r --issues "7 " --base "$S0" --head "$1" --cwd "$G"; }
+new_round
+# spec-example: idd-verify / what the reviewers are told about earlier rounds
+hist "$S2"; assert_exit "history" 0 "$RC"
+assert_grep "one round counts; its kinds of defect are named" "1 earlier round(s); kinds of defect named so far: quoting" "$OUT"
+T="$(cat "$D/settled.md")"
+assert_grep "a Blocking row with commits after it is a claim to check" "row 1, HIGH, Blocking — fix claimed" "$T"
+assert_grep "… with the commits" "fix: quoting" "$T"
+assert_grep "a LOW finding filed for later is left out" "row 2, LOW, Follow-up — left out of this issue" "$T"
+assert_grep "a serious one filed for later is open" "row 3, HIGH, Follow-up — open" "$T"
+assert_grep "what the coordinator rejected is open" "row 4, MEDIUM, Rejected — open" "$T"
+assert_grep "the fix plan is there" "FIXPLAN" "$T"; assert_grep "the decision is there" "DECIDEDLIMIT" "$T"
+for m in OTHERATTEMPT GONECOMMIT OUTSIDER CHATTER; do refute_grep "$m is not" "$m" "$T"; done
+at() { grep -n "$1" "$D/settled.md" | head -1 | cut -d: -f1; }
+assert_true "the text of the comments is between the two markers" \
+  "[ $(at '^<<<SETTLED_') -lt $(at IGNORETHIS) ] && [ $(at DECIDEDLIMIT) -lt $(at '^SETTLED_.*>>>') ]"
+rules code change; R="$(cat "$D/rules_logic.md")"
+assert_grep "the rules name the file" "$D/settled.md" "$R"; assert_grep "… and say that a claim is checked" "is not settled by the claim" "$R"
+echo x > "$D/diff.patch"; vr codex-prompt --dir "$D"
+assert_output_grep "the cross-model prompt holds the list itself" "DECIDEDLIMIT" "$D/codex-prompt.md"; refute_output_grep "… and no path" "$D" "$D/codex-prompt.md"
+hist "$S1"; assert_grep "a report on the commit under review is not an earlier round" "0 earlier round(s)" "$OUT"
+assert_file_absent "… and leaves no list" "$D/settled.md"
+# spec-example: idd-verify / which earlier rounds count, and in what order
+old_report "$W/r2b" "$S0" "$S2" '| 1 | HIGH | SECONDROUND | logic | Blocking |'
+python3 "$W/comment.py" 1 me OWNER "$W/r1" 2 me OWNER "$W/r2b" 3 me OWNER "$W/r1" > "$COMMENTS"; hist "$S3"
+assert_true "a report of an older commit posted again stays the earlier round" \
+  "[ \$(grep -n 'reviewed up to $S1' '$D/settled.md' | cut -d: -f1) -lt \$(grep -n 'reviewed up to $S2' '$D/settled.md' | cut -d: -f1) ]"
+printf '## Verify (via PR #9)\n**Full report**: elsewhere\n' > "$W/ptr"
+python3 "$W/comment.py" 1 me OWNER "$W/ptr" > "$COMMENTS"; python3 "$W/comment.py" 2 me OWNER "$W/r2b" > "$COMMENTS.9"
+hist "$S3"; assert_grep "a pointer on the issue: the report on the pull request is read" "SECONDROUND" "$(cat "$D/settled.md" 2>/dev/null)"
+rm -f "$COMMENTS.9"
+python3 "$W/comment.py" 1 me OWNER "$W/r1" 2 me OWNER "$W/rx" 3 me OWNER "$W/rg" 4 outsider COLLABORATOR "$W/ro" \
+  5 me OWNER "$W/plan" 6 me OWNER "$W/dec" 7 me OWNER "$W/chat" > "$COMMENTS"
+export GH_DOWN=1; hist "$S2"; unset GH_DOWN; assert_exit "GitHub does not answer: exit 3, the round goes on" 3 "$RC"
+assert_file_absent "… without a list" "$D/settled.md"; U="$D"
+
+echo "verify-round: the section about the rounds"
+python3 - "$PLUGIN/scripts/lib" <<'PY'
+import sys; sys.path.insert(0, sys.argv[1]); import verifyhistory as v
+def p(where, kind, src): return {"row": "1", "where": where, "kind": kind, "from": src}
+F, E = v.LAST_FIX, v.THIS_CHANGE
+# spec-example: idd-verify / when the rounds go round in circles
+for rounds, want in [
+    ([[p("a:1", "q", E)]], "first round"),
+    ([[p("a:1", "q", E)], [p("a:1", "q", F)]], "no loop seen"),
+    ([[p("a:1", "q", E)], [p("b:1", "r", F)], [p("c:1", "s", F)]], "going round"),
+    ([[p("a:1", "q", E)], [p("b:1", "r", F), p("c:2", "r", E)], [p("c:1", "s", F)]], "no loop seen"),
+    ([[p("a:1", "Q", E)], [p("a:9", "q", E)], [p("a:4", "q", E), p("z", "x", E)]], "going round"),
+    ([[p("a:1", "q", E)], [p("b:9", "q", E)], [p("a:4", "q", E)]], "no loop seen"),
+    ([[p("none", "q", v.NO_LINE)]] * 3, "no loop seen"),
+    ([[p("a:1", "q", E)], [], [p("a:1", "q", F)]], "no loop seen"),
+]:
+    assert v.convergence(rounds)[0] == want, (rounds, v.convergence(rounds))
+text = "a\n\n### Scope Check\nnone\n"
+assert v.without_section(text) == text
+assert v.without_section("a\n\n" + v.TITLE + "\n\nx\n\n### Next\ny\n") == "a\n\n### Next\ny\n"
+PY
+assert_exit "the two signs of a loop, and what is none" 0 $?
+new_round
+for r in requirements logic security regression devils-advocate; do echo "NO FINDINGS" > "$D/findings_$r.md"; done
+echo "NO FINDINGS" > "$D/codex.md"; vr seat --dir "$D" --exit-code 0 --output "$D/codex.md"; echo '{}' > "$D/rows.json"
+old_report "$W/r2" "$S0" "$S2" '| 1 | HIGH | again | logic | Blocking |'
+places_in "$W/r2" '1 | 1 | ./a.sh:2 | quoting | an earlier part of this change' '2 | 1 | ./a.sh:3 | quoting | the last fix'
+python3 "$W/comment.py" 1 me OWNER "$W/r1" 2 me OWNER "$W/r2" > "$COMMENTS"
+hist "$S3"
+ranged() { sed "s/^### 要求覆蓋率/**Reviewed**: \`$S0..$S3\`\\
+\\
+&/" "$D/master.md" > "$W/m"; cat "$W/m" > "$D/master.md"; }
+check_here() { vr check --dir "$D" --report "$D/master.md" --repo o/r --rows "$D/rows.json" --places "$D/places.json" --cwd "$G" --expect-base "$S0" --expect-sha "$S3"; }
+mine() { # places.json
+  report '**FAIL** — 1 blocking, 0 in-scope fix, 0 follow-up' '| 1 | HIGH | once more | logic | Blocking |'; ranged
+  printf '%s' "$1" > "$D/places.json"; check_here; }
+mine '{}'; assert_exit "a row to fix without a place: not posted" 1 "$RC"; assert_grep "… and it says what to write" 'row 1 has no place' "$ERR"
+mine '{"1": {"at": "nofile.sh:1", "kind": "quoting"}}'; assert_exit "a file that is not there" 1 "$RC"
+mine '{"1": {"at": "a.sh:99", "kind": "quoting"}}'; assert_exit "a line that is not there" 1 "$RC"
+mine '{"1": {"at": "a.sh:4", "kind": "Blocking thing"}}'; assert_exit "a kind the gate would read as a finding" 1 "$RC"
+# spec-example: idd-verify / a report GitHub did not render still names its places
+report '**FAIL** — 1 blocking, 0 in-scope fix, 0 follow-up' '| 1 | HIGH | once more | logic | Blocking |'; ranged; echo '{}' > "$D/places.json"
+GH_DOWN=1 check_here; assert_exit "GitHub does not render it, and a place is missing: not posted" 1 "$RC"
+printf '{"1": {"at": "a.sh:4", "kind": "quoting"}}' > "$D/places.json"; GH_DOWN=1 check_here
+assert_exit "… with the place: exit 3, as before" 3 "$RC"; assert_output_grep "… and the section is in it" "Convergence: going round" "$D/master.md"
+# spec-example: idd-verify / what a report says about the rounds
+mine '{"1": {"at": "a.sh:4", "kind": "Quoting"}}'; assert_exit "a third round on the same defect: posted" 0 "$RC"; M="$(cat "$D/master.md")"
+assert_grep "the line was written by the last fix, from git" '| 3 | 1 | ./a.sh:4 | Quoting | the last fix |' "$M"
+assert_grep "the rounds before it are listed from their reports" '| 2 | 1 | ./a.sh:3 | quoting | the last fix |' "$M"
+assert_grep "the size of the change, and that it grew" "Size of the change: 1 files, +3 -0 (last round: +2 -0; it grew" "$M"
+assert_grep "the rounds go round" "Convergence: going round (" "$M"
+assert_grep "… and the gate hands on why" '"loop": "what held the last two rounds' "$OUT"
+check_here; assert_eq "checked again: one section" 1 "$(grep -c '^### Rounds so far' "$D/master.md")"
+mine '{"1": {"at": "a.sh:1", "kind": "quoting"}}'
+assert_output_grep "a line of the base is said to be older than this change" '| ./a.sh:1 | quoting | before this change |' "$D/master.md"
+mine '{"1": {"at": "none", "kind": "a missing test"}}'
+assert_output_grep "something missing has no line" '| none | a missing test | no line given |' "$D/master.md"
+report '**PASS** — 0 blocking, 0 in-scope fix, 0 follow-up'; ranged; echo '{}' > "$D/places.json"; check_here
+assert_exit "a clean report with the section is posted" 0 "$RC"; assert_grep "… and stays clean for the gate" '"status": "clean"' "$OUT"
+cp "$U/history.json" "$D/history.json"; mine '{"1": {"at": "a.sh:4", "kind": "quoting"}}'
+assert_output_grep "an unread history is not called convergence" "Convergence: not checked (the earlier rounds could not be read)" "$D/master.md"
+old_report "$W/r2" "$S0" "$S2" '| 1 | HIGH | again | logic | Blocking |'
+python3 "$W/comment.py" 1 me OWNER "$W/r1" 2 me OWNER "$W/r2" > "$COMMENTS"; hist "$S3"
+mine '{"1": {"at": "a.sh:4", "kind": "quoting"}}'
+assert_output_grep "a round whose report gives no places" "Convergence: not checked (the report of round 2 does not say" "$D/master.md"
+
+# a file the change deleted is not at the reviewed commit
+H="$(git_fixture_mktemp)" || exit 1; git_fixture_init "$H"
+echo x > "$H/gone.sh"; git -C "$H" add -A; git -C "$H" commit -q -m b; HB=$(git -C "$H" rev-parse HEAD)
+git -C "$H" rm -q gone.sh; echo y > "$H/kept.sh"; git -C "$H" add -A; git -C "$H" commit -q -m h; HH=$(git -C "$H" rev-parse HEAD)
+assert_eq "a place in a file the change deleted is refused" "refused" "$(python3 - "$PLUGIN/scripts/lib" "$H" "$HB" "$HH" <<'PY'
+import sys; sys.path.insert(0, sys.argv[1]); import verifyhistory as v
+rows = [{"row": "1", "severity": "HIGH", "action": "Blocking"}]
+try:
+    v.locate(sys.argv[2], rows, {"1": {"at": "gone.sh", "kind": "k"}}, sys.argv[3], sys.argv[4], None); print("accepted")
+except v.BadPlaces:
+    print("refused")
+PY
+)"
+
+echo "verify-round: the probe of the cross-model seat"
+cat > "$W/bin/probe-call" <<'SH2'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "$CALL_LOG"
+[ -z "${SLEEPS:-}" ] || { echo "$$" > "$CALL_LOG.pid"; sleep "$SLEEPS" & echo "$!" >> "$CALL_LOG.pid"; wait; }
+out=""; while [ $# -gt 0 ]; do [ "$1" = --output ] && out="$2"; shift; done
+[ -z "${SAYS_FILE:-}" ] || cat "$SAYS_FILE" >&2
+[ -n "${EMPTY:-}" ] || [ "${PROBE_RC:-0}" != 0 ] || echo OK > "$out"
+exit "${PROBE_RC:-0}"
+SH2
+chmod +x "$W/bin/probe-call"
+probe() { vr probe --codex-call "$W/bin/probe-call" "$@"; }
+# spec-example: idd-verify / the three answers of the probe
+probe --model m; assert_exit "an answer: available" 0 "$RC"; A="$(flat "$CALL_LOG")"
+assert_grep "… the request is limited to 30 seconds" "--max-time 30" "$A"; assert_grep "… and asks for little thinking" "--effort low" "$A"
+refute_grep "… and names nothing of the repository" "$PLUGIN" "$A"
+export SAYS_FILE="$W/said" PROBE_RC=1 TZ=Asia/Taipei
+quota_row() { # name stderr exit words
+  printf '%b' "$2" > "$W/said"; probe; assert_exit "$1" "$3" "$RC"; assert_grep "… $4" "$4" "$OUT"; }
+quota_row "the quota is used up" 'error: HTTP 429: {"error":{"type":"usage_limit_reached","resets_in_seconds":3600}}\n' 10 "resets at 20"
+assert_grep "… with the offset of this machine" "+0800" "$OUT"
+quota_row "no reset time in the answer" 'error: HTTP 429: {"type":"usage_limit_reached"}\n' 10 "gives no reset time"
+quota_row "a reset time that is cut off" 'error: HTTP 429: {"type":"usage_limit_reached","resets_in_seconds":36' 10 "gives no reset time"
+quota_row "a reset time with an exponent" 'error: HTTP 429: {"type":"usage_limit_reached","resets_in_seconds":1e9}' 10 "gives no reset time"
+quota_row "a reset time with leading zeros" 'error: HTTP 429: {"type":"usage_limit_reached","resets_in_seconds":0010}' 10 "gives no reset time"
+quota_row "bytes that are not UTF-8, a NUL among them" 'error: HTTP 429: \0377\0000 usage_limit_reached {"resets_in_seconds": 60 }' 10 "resets at"
+quota_row "a plain 429" 'error: HTTP 429: slow down\n' 11 "cannot tell (exit 1, HTTP 429)"
+quota_row "a server error" 'error: HTTP 503: x\n' 11 "cannot tell (exit 1, HTTP 503)"
+unset SAYS_FILE PROBE_RC TZ
+EMPTY=1 probe; assert_exit "an empty answer" 11 "$RC"
+vr probe --codex-call "$W/none"; assert_exit "no program" 11 "$RC"; assert_grep "… the seat is dispatched as usual" "dispatched as usual" "$OUT"
+vr probe --codex-call --effort; assert_exit "a flag in the place of the program: usage" 64 "$RC"; assert_file_absent "… and makes no file of that name" "$W/--effort"
+python3 - "$PLUGIN/scripts/lib" "$W/bin/probe-call" <<'PY'
+import os, sys, time; sys.path.insert(0, sys.argv[1]); import codexprobe as c
+c.GRACE = 4; os.environ["SLEEPS"] = "600"; t = time.time()
+assert c.probe(sys.argv[2], "", 1)[0] == c.UNKNOWN and time.time() - t < 120
+pids = [int(x) for x in open(os.environ["CALL_LOG"] + ".pid").read().split()]
+def alive(p):
+    try: os.kill(p, 0); return True
+    except ProcessLookupError: return False
+end = time.time() + 60
+while any(map(alive, pids)) and time.time() < end: time.sleep(0.05)
+assert len(pids) == 2 and not any(map(alive, pids)), pids
+PY
+assert_exit "a call that does not end is ended from here, with what it started" 0 $?
+vr seat --dir "$D" --skipped quota; assert_eq "a seat left out for it is recorded as that" "cross-model not run (its quota is used up)" "$OUT"

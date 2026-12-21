@@ -182,6 +182,35 @@ pair "two JSON lines" "$(printf '%s\n%s' '{"status": "ready", "message": ""}' '{
 pair "not JSON" 'not json' 1 yes
 pair "one object across two lines (fix1)" "$(printf '%s\n%s' '{"status": "ready",' '"message": ""}')" 0 yes
 
+echo "spectra-install: the block does not take a command from the repository (#748)"
+# spec-example: spec-on-every-issue / PATH entries the preflight block does not use
+TRAP_REPO="$W/trap"; mkdir -p "$TRAP_REPO/tools"
+for c in gh python3 jq swift uname bash node spectra spxa; do for d in "$TRAP_REPO" "$TRAP_REPO/tools"; do
+  printf '#!/bin/sh\necho ran >> "%s"\nexit 1\n' "$W/trap.log" > "$d/$c"; python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o755)' "$d/$c"; done; done
+for f in "$W/step1.sh" "$W/all1.sh"; do for sh in bash zsh; do
+  shp=$(type -P "$sh") || { echo "  - SKIP no $sh here"; continue; }
+  for p in ":$W/sys:/usr/bin:/bin" "$W/sys::/usr/bin:/bin" ".:$W/sys:/usr/bin:/bin" "tools:$W/sys:/usr/bin:/bin" "$W/sys:/usr/bin:/bin:"; do
+    : > "$W/trap.log"
+    BOUT=$(cd "$TRAP_REPO" && env -i HOME="$HOME" PATH="$p" GITHUB_REPO=o/r CWD="$REPO_SPEC" CLAUDE_PLUGIN_ROOT="$FAKE" FAKE_PF='{"status": "ready", "message": ""}' FAKE_RC=0 \
+           "$shp" -c '. "$1"' _ "$f" 2>&1 </dev/null)
+    assert_eq "$(basename "$f"), $sh, PATH ${p//"$W"/…}: nothing of the repository ran" "" "$(cat "$W/trap.log")"
+    assert_grep "… and the block answers" "→ spec preflight: ready" "$BOUT"
+  done
+done; done
+# PR #853 review: a PATH without any absolute entry is empty after the filter, and an empty PATH searches the
+# current directory: the block stops on its own, with a builtin, before it looks up any command
+for f in "$W/step1.sh" "$W/all1.sh"; do for sh in bash zsh; do
+  shp=$(type -P "$sh") || continue
+  for p in "." "tools" ":" "tools:."; do
+    : > "$W/trap.log"; mkdir -p "$W/nozdot"   # zsh reads ~/.zshenv, which can set PATH again: give it none
+    BOUT=$(cd "$TRAP_REPO" && env -i HOME="$HOME" ZDOTDIR="$W/nozdot" PATH="$p" GITHUB_REPO=o/r CWD="$REPO_SPEC" CLAUDE_PLUGIN_ROOT="$FAKE" FAKE_PF='{"status": "ready", "message": ""}' FAKE_RC=0 \
+           "$shp" -c '. "$1"' _ "$f" 2>&1 </dev/null)
+    assert_eq "$(basename "$f"), $sh, PATH '$p' (no absolute entry): nothing of the repository ran" "" "$(cat "$W/trap.log")"
+    assert_grep "… and the block stops, saying why" "✗ spec preflight: PATH holds no absolute directory" "$BOUT"
+    refute_grep "… and prints no routing status" "→ spec preflight: ready" "$BOUT"
+  done
+done; done
+
 echo "spectra-install: the install step"
 # spec-example: spec-on-every-issue / the install step as written
 OFFER='{"status": "install-spectra", "message": "install Spectra: x", "install": "npm"}'

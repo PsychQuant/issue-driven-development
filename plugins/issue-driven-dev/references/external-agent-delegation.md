@@ -97,7 +97,7 @@ When `--pr <N>` is set, `idd-verify` runs this gate **before** invoking the 6-AI
 
 ```bash
 PR_BODY=$(gh pr view "$PR" --repo "$GITHUB_REPO" --json body -q .body)
-DISCOVERED=$(echo "$PR_BODY" | grep -oE '#[0-9]+' | sort -u)
+DISCOVERED=$(printf '%s\n' "$PR_BODY" | grep -oE '#[0-9]+' | sort -u)
 ```
 
 | User input | Discovered set | Behavior |

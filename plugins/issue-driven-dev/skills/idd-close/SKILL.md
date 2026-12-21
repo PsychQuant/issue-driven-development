@@ -822,8 +822,12 @@ REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" "$N" 2>/dev/nul
 COMMIT_LOG=""; CHANGED_FILES=""
 if [ -n "$REF_RE" ]; then
   COMMIT_LOG=$(git log --oneline -E --grep="$REF_RE" 2>/dev/null)
-  CHANGED_FILES=$(git log --name-only -E --grep="$REF_RE" --pretty=format: 2>/dev/null | sort -u | grep -v '^$')
+  # quotepath 關掉，非 ASCII 的檔名才是原文、對得上清單裡的 path(#818)。檔名含 tab、換行、引號或反斜線時 git 仍會加引號,
+  # 那種檔名對不上任何 path:列在 QUOTED_NAMES,第 3 步記成一條警告。
+  # merge commit 照相對第一個 parent 的 diff 算,與 close-final-state.py 相同(#819):只在 merge 裡改到的檔也是本 issue 碰過的。
+  CHANGED_FILES=$(git -c core.quotepath=off log --diff-merges=first-parent --no-renames --name-only -E --grep="$REF_RE" --pretty=format: 2>/dev/null | sort -u | grep -v '^$')
 fi
+QUOTED_NAMES=$(printf '%s\n' "$CHANGED_FILES" | grep '^"' || true)
 # <<< issue-commits
 
 if [ -z "$REF_RE" ]; then
@@ -864,6 +868,9 @@ PASSED=0
 
 if FINAL_STATE_RC != 0:   # 2.6 沒查成:記一條警告,不當成「沒有被刪的」
     WARNINGS.append(("(整份清單)", f"最終狀態檢查沒有查成(結束碼 {FINAL_STATE_RC}),無法確認清單點名的檔案是否已被本 issue 刪除"))
+
+if QUOTED_NAMES is not empty:   # #818
+    WARNINGS.append(("(整份清單)", f"這些檔名含 tab、換行、引號或反斜線,對不上清單裡的 path,沒有檢查:{QUOTED_NAMES}"))
 
 for bullet in CHECKED_BULLETS:
     # 3a. 點名的路徑另外查(#324):不論這一項命中下面哪一個 pattern,它點名的每一個 backtick path 都先查一次。
@@ -1045,7 +1052,14 @@ options:
 # is one to six `#` not followed by a digit or a seventh `#`: an unquoted
 # continuation line of the note that begins with an issue reference (`#365 …`)
 # is prose, and used to end the search before the separator (review of PR #708).
-DIAG_BODY=$(gh issue view "$NUMBER" --repo "$GITHUB_REPO" --json comments \
+#
+# Whose Diagnosis (#814): anyone can comment on a public repository, so only a
+# comment by OWNER, MEMBER or COLLABORATOR, or by the account running this,
+# counts, as for every other reader of a Diagnosis (scripts/lib/diagnosis.py).
+# `passed` = how many others, newer than the one picked, were passed over.
+# After the word the heading ends, or has one closed note in parentheses: the
+# rule of that file (#458), so `## Diagnosis Decisions` is another heading.
+DIAG_PICK=$(gh issue view "$NUMBER" --repo "$GITHUB_REPO" --json comments \
   --jq 'def blank: test("^[ \t\r]*$");
         def quote: test("^ {0,3}>");
         def lead_line:
@@ -1062,8 +1076,14 @@ DIAG_BODY=$(gh issue view "$NUMBER" --repo "$GITHUB_REPO" --json comments \
             end;
         [.comments[]
          | select(.body | lead_line
-                  | test("^ {0,3}#{1,6}[^\\p{L}\\p{N}]*diagnosis"; "i"))]
-        | sort_by(.createdAt) | reverse | .[0].body // ""')
+                  | test("^ {0,3}#{1,6}[^\\p{L}\\p{N}]*diagnosis[ \\t]*([(（]([^()（）\\r\\n]|[(（][^()（）\\r\\n]*[)）])*[)）][ \\t]*)?\\r?$"; "i"))
+         | . + {trusted: ((.authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR")) or .viewerDidAuthor == true)}]
+        | sort_by(.createdAt) | reverse
+        | (map(.trusted) | index(true)) as $at
+        | {body: (if $at == null then "" else .[$at].body end), passed: ($at // length)}')
+DIAG_BODY=$(printf '%s\n' "$DIAG_PICK" | jq -r '.body // ""')
+DIAG_PASSED=$(printf '%s\n' "$DIAG_PICK" | jq -r '.passed // 0')
+[ "${DIAG_PASSED:-0}" = 0 ] || echo "⚠ Step 3.6: passed over $DIAG_PASSED newer comment(s) with a Diagnosis heading: the author is not OWNER, MEMBER or COLLABORATOR" >&2
 
 # Extract the ### Residue section content — between the heading and either the next ###/## or EOF
 RESIDUE_CONTENT=$(printf '%s\n' "$DIAG_BODY" \
@@ -1082,7 +1102,7 @@ if [ -z "$DIAG_BODY" ]; then
   # Say what was actually established, not a guess about why. The old wording
   # asserted "legacy issue or pre-v2.64.0", which was false whenever the real
   # cause was heading drift (#296).
-  AUDIT_REASON="no comment leads with a Diagnosis heading — nothing to read a Residue section from"
+  AUDIT_REASON="no comment by OWNER, MEMBER or COLLABORATOR leads with a Diagnosis heading — nothing to read a Residue section from"
 elif ! printf '%s' "$DIAG_BODY" | grep -q '^### Residue'; then
   AUDIT_REASON="Diagnosis has no \`### Residue\` section (pre-v2.64.0 format)"
 elif [ "$RESIDUE_CONTENT" = "(none)" ] || [ -z "$RESIDUE_CONTENT" ]; then
@@ -1361,7 +1381,7 @@ Skill(skill="issue-driven-dev:idd-update", args="#NNN")
 ```bash
 # tracked-only（避開 build 產物）；case-insensitive；含 localized 變體
 DOC_FILES=$(git -C "$CWD" ls-files | grep -iE '(^|/)(readme[^/]*\.(md|markdown)|claude\.md)$')
-echo "→ doc-sync sweep: $(echo "$DOC_FILES" | grep -c .) file(s) enumerated"
+echo "→ doc-sync sweep: $(printf '%s\n' "$DOC_FILES" | grep -c .) file(s) enumerated"
 ```
 
 #### 6.3.2 Per-file staleness 語意判定（AI）

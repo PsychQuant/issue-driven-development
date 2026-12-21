@@ -6,7 +6,7 @@ description: |
   Use when: root issue likely ripples (refactor with sister bugs / spec change with cross-spec impact / multi-layer feature) and you want single PR review.
   Stops at verified — never auto-close, /idd-close per issue still required.
   防止的失敗：root issue 修完就收工，過程中冒出來的 sister bug / follow-up 散成孤兒 issue，沒人記得要一起 review。
-argument-hint: "[#NNN ...] [--bfs] [--review] [--cwd /path/to/clone] e.g. '#28', '#A #B #C --bfs', '#28 --review' (--review opt-in re-opens Foresay confirmation loop at terminal report)"
+argument-hint: "[#NNN ...] [--bfs] [--review] [--accept-no-cross-model] [--cwd /path/to/clone] e.g. '#28', '#A #B #C --bfs', '#28 --review' (--review opt-in re-opens Foresay confirmation loop at terminal report)"
 allowed-tools:
   - Bash(gh:*)
   - Bash(git:*)
@@ -124,6 +124,7 @@ TaskCreate(name="report_and_stop", description="Phase 4: 印 forest tree printou
 Same as `/idd-all`,plus:
 - Required: ≥1 issue number (root) — N=1 single-root (backward compat) or N>1 multi-root forest
 - Optional: `--bfs` flag — select BFS traversal mode (default = DFS)
+- Optional: `--accept-no-cross-model`: go on without the cross-model seat when its quota is used up (#629)
 - Optional: `--cwd /path/to/clone` for cross-repo invocation
 
 ```bash
@@ -133,6 +134,7 @@ abort() { printf 'ABORT: %s\n' "$*" >&2; exit 64; }
 declare -a ROOT_ISSUES=()
 TRAVERSAL="dfs"   # default
 CWD_FLAG=""
+ACCEPT_NO_XM=""   # "" | "--accept-no-cross-model"
 REVIEW_FLAG=""    # "" | "--review" — set by --review flag (v2.65+ #102)
 # #598: a shift loop, not `for ((i=0; i<${#ARGS[@]}; i++))` — zsh arrays start at 1, so an index loop from 0
 # never reads the last argument under zsh (the shell of Claude Code's Bash tool).
@@ -150,11 +152,12 @@ while [ $# -gt 0 ]; do
       # Orchestrator-scope messaging-only effect (per #108 DA3) — does NOT make chain wait. Per MANIFESTO
       # "Human-in-the-loop: IDD 即 Foresay Confirmation Protocol" doctrine.
       REVIEW_FLAG="--review" ;;
+    --accept-no-cross-model) ACCEPT_NO_XM="--accept-no-cross-model" ;;   # #629, #633: passed on to every sub-run
     --cwd=*) CWD_FLAG="${arg#--cwd=}" ;;
     --cwd)   CWD_FLAG="${1:-}"; [ $# -gt 0 ] && shift ;;
   esac
 done
-[ ${#ROOT_ISSUES[@]} -eq 0 ] && abort "Usage: /idd-all-chain #NNN [#MMM ...] [--bfs] [--review] [--cwd /path]"
+[ ${#ROOT_ISSUES[@]} -eq 0 ] && abort "Usage: /idd-all-chain #NNN [#MMM ...] [--bfs] [--review] [--accept-no-cross-model] [--cwd /path]"
 
 # Sort roots ascending for deterministic hash + lowest-root-first slug selection
 IFS=$'\n' ROOT_ISSUES_SORTED=($(sort -n <<<"${ROOT_ISSUES[*]}"))
@@ -212,8 +215,8 @@ READINESS_JSON=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/check-diagnosis-readiness.s
                   "$GITHUB_REPO" "${ROOT_ISSUES_SORTED[@]}")
 
 # Parse: count not_ready entries (aggregated across all roots).
-NOT_READY_COUNT=$(echo "$READINESS_JSON" | jq -r '.not_ready | length')
-NOT_READY_LIST=$(echo "$READINESS_JSON" | jq -r '.not_ready | map(tostring) | join(", #")')
+NOT_READY_COUNT=$(printf '%s\n' "$READINESS_JSON" | jq -r '.not_ready | length')
+NOT_READY_LIST=$(printf '%s\n' "$READINESS_JSON" | jq -r '.not_ready | map(tostring) | join(", #")')
 
 # Defensive: jq failure → abort (helper script already failed-fast via exit 1 to stderr,
 # but if jq parse here also fails the abort still fires).
@@ -265,26 +268,10 @@ EOF
 CURRENT_BODY=$(gh issue view "$ROOT_ISSUE" -R "$GITHUB_REPO" --json body -q .body) \
   || { echo "⚠ #$ROOT_ISSUE: proceed-anyway audit not written (the body could not be read) — list it in the Phase 4 report" >&2; exit 0; }
 
-# Insert audit BEFORE first separator if one exists, else prepend with new separator.
-# Avoids `---` accumulation caught in /idd-verify #47 P3 finding 8.
-# Use line-split shell pipeline (not `awk -v` with multi-line value, which
-# fails on macOS awk per /idd-verify re-verify finding).
-SEP_LINE=$(echo "$CURRENT_BODY" | head -50 | grep -n '^---$' | head -1 | cut -d: -f1)
-if [ -n "$SEP_LINE" ]; then
-  # Body already has a separator within first 50 lines — insert audit before it
-  BEFORE=$(echo "$CURRENT_BODY" | sed -n "1,$((SEP_LINE - 1))p")
-  AFTER=$(echo "$CURRENT_BODY" | sed -n "${SEP_LINE},\$p")
-  NEW_BODY="${BEFORE}${AUDIT_BLOCK}
-
-${AFTER}"
-else
-  # No separator — prepend audit + new separator
-  NEW_BODY="${AUDIT_BLOCK}
-
----
-
-${CURRENT_BODY}"
-fi
+# The audit goes above the first `---` of the first 50 lines, else on top with a `---` of its own. The helper keeps every
+# other byte; the pieces used to pass through `echo`, and zsh's echo reads `\nu` and `\cdot` in them (#802).
+NEW_BODY=$(printf '%s' "$CURRENT_BODY" | IDD_BLOCK="$AUDIT_BLOCK" python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-body.py" insert-audit) \
+  || { echo "⚠ #$ROOT_ISSUE: proceed-anyway audit not written (the new body could not be composed) — list it in the Phase 4 report" >&2; exit 0; }
 
 # （#427）經 gh-egress.sh 寫回；$SCRUB_LEVEL 依 rules/privacy-scrubbing.md 解析，與這一行同一次工具呼叫。
 # 被拒或失敗時 chain 照常進行（使用者已選 proceed anyway），印一行，Phase 4 的報告照它列出。
@@ -312,6 +299,8 @@ done
 unattended 時 `blocked` 的 root 從 `ROOT_ISSUES_SORTED` 剔除（連同它的 N_ROOTS 計數，讓 Step 0.4.5 的上限檢查用剔除後的數量），並把一行記進最終報告的 `## Action items (require human review)`；全部 root 都被剔除時 `exit 0`（一次乾淨的停止，不是錯誤）。
 
 剔除之後、建 cluster branch 之前跑一次 spec preflight（#646；每張 sub-run 不再問）：`bash "${CLAUDE_PLUGIN_ROOT}/scripts/spec-preflight-early.sh" --cwd "$CWD" --repo "$GITHUB_REPO" --interaction unattended`，每個 root 各帶一個 `--issue`。以 3 結束就停下，把它印的那一行告訴使用者，什麼都還沒有建。
+
+再照 `/idd-all` Step 0.66 探測一次跨模型那一席（#629、#633），整條 chain 只在這裡說一次。額度用完而沒帶 `--accept-no-cross-model` 時用 AskUserQuestion 問：照跑（每張都不含那一席，報告照實寫）或先不跑。chain 裡的 sub-run 是無人值守的，自己帶這個旗標，所以 verify 不會因探測停下；沒有跑那一席的 issue 照樣算 verified，cluster PR 的說明寫出是哪幾張，因為合併由人決定。萬一 sub-run 仍以 `Verify stopped:` 結束，它的 phase 不是 verified，照 Phase 2 當成那個 root 沒過，其他 root 繼續。
 
 #### Step 0.4.5: Cap-exceeded fail-fast preflight (v2.71+, #119)
 
@@ -360,7 +349,7 @@ CURRENT=$(git -C "$CWD" branch --show-current)
 # Build cluster branch name — dispatch on N
 TITLE=$(gh issue view "$LOWEST_ROOT" -R "$GITHUB_REPO" --json title -q .title)
 # The second sed runs after the cut, which can land on a separator (#388).
-SLUG=$(echo "$TITLE" | tr '[:upper:]' '[:lower:]' \
+SLUG=$(printf '%s\n' "$TITLE" | tr '[:upper:]' '[:lower:]' \
     | sed -E 's/[^a-z0-9]/-/g; s/-+/-/g; s/^-//; s/-$//' \
     | cut -c1-40 \
     | sed -E 's/-+$//')
@@ -516,7 +505,7 @@ while [ ${#QUEUE[@]} -gt 0 ]; do
   # ${REVIEW_FLAG:+ $REVIEW_FLAG} appends with a leading space ONLY when set,
   # avoiding a stray space when REVIEW_FLAG="" — otherwise args parse fragility.
   export IDD_CHAIN_CURRENT_ROOT_ID="$CURRENT_ROOT"
-  Skill(skill="issue-driven-dev:idd-all", args="#$CURRENT --in-chain --cwd $CWD${REVIEW_FLAG:+ $REVIEW_FLAG}")
+  Skill(skill="issue-driven-dev:idd-all", args="#$CURRENT --in-chain --cwd $CWD${REVIEW_FLAG:+ $REVIEW_FLAG}${ACCEPT_NO_XM:+ $ACCEPT_NO_XM}")
   unset IDD_CHAIN_CURRENT_ROOT_ID
 
   # Determine /idd-all completion state — read latest verify comment phase
@@ -573,10 +562,10 @@ while [ ${#QUEUE[@]} -gt 0 ]; do
     NEW_SPAWN_INDICES=$(seq $PRE_LEN $((POST_LEN - 1)))
     for idx in $(printf '%s' "$NEW_SPAWN_INDICES"); do
       SPAWN=$(jq ".spawned[$idx]" "$MANIFEST")
-      SPAWN_NUM=$(echo "$SPAWN" | jq -r '.issue_number')
-      SAME_FILE=$(echo "$SPAWN" | jq -r '.same_file_as_root')
-      SAME_SKILL=$(echo "$SPAWN" | jq -r '.same_skill_as_root')
-      KIND=$(echo "$SPAWN" | jq -r '.spawn_kind')
+      SPAWN_NUM=$(printf '%s\n' "$SPAWN" | jq -r '.issue_number')
+      SAME_FILE=$(printf '%s\n' "$SPAWN" | jq -r '.same_file_as_root')
+      SAME_SKILL=$(printf '%s\n' "$SPAWN" | jq -r '.same_skill_as_root')
+      KIND=$(printf '%s\n' "$SPAWN" | jq -r '.spawn_kind')
       CURRENT_DEPTH="${DEPTH_MAP[$CURRENT]}"
       NEXT_DEPTH=$((CURRENT_DEPTH + 1))
 

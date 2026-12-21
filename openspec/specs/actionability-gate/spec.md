@@ -8,7 +8,7 @@ TBD - created by archiving change 'add-actionability-gate'. Update Purpose after
 
 ### Requirement: Complexity tier extraction tolerates trailing rationale
 
-The system SHALL extract the routing tier from the `### Complexity` field by (1) stripping leading and trailing markdown decoration, (2) requiring the stripped value to **begin with** one of `Simple`, `Plan`, `Spectra`, or `SDD-warranted` (longest match first, so `SDD-warranted` is not read as a non-tier), and (3) taking that leading tier as the extracted value. Any further text on the value line — same-line rationale, parenthetical explanation, or a ` via <source>` provenance suffix — SHALL NOT prevent tier extraction. Trailing rationale is the producer's normal writing style: in a corpus of 159 real diagnoses in this repository, 71.7% of values are not a bare tier (23.3% decorated, 41.5% carry same-line rationale, 0.6% a provenance suffix) and only 5.7% express deferral; a closed domain would have wrongly refused 41.5% of them (66 of 159).
+The system SHALL extract the routing tier from the `### Complexity` field by (1) stripping leading and trailing markdown decoration, (2) requiring the stripped value to **begin with** one of `Simple`, `Plan`, `Spectra`, or `SDD-warranted` (longest match first, so `SDD-warranted` is not read as a non-tier), and (3) taking that leading tier as the extracted value. Any further text on the value line — same-line rationale, parenthetical explanation, or a ` via <source>` provenance suffix — SHALL NOT prevent tier extraction. Trailing rationale is the producer's normal writing style: in a corpus of 159 real diagnoses in this repository, 71.7% of values are not a bare tier (23.3% decorated, 41.5% carry same-line rationale, 0.6% a provenance suffix) and only 5.7% express deferral; a closed domain would have wrongly refused 41.5% of them (66 of 159). Extraction does not depend on the issue type; whether a non-routable value contributes a reason to the verdict is decided by the gate, which does not evaluate the Complexity signal of a diagnosed `meeting` issue (see "Actionability gate evaluates three signals disjunctively").
 
 #### Scenario: Bare tier is extracted
 
@@ -33,14 +33,20 @@ The system SHALL extract the routing tier from the `### Complexity` field by (1)
 
 #### Scenario: Non-tier prefix is not routable
 
-- **WHEN** the value is `移入 discussion list`
+- **WHEN** the value is `移入 discussion list` on an issue that is not a diagnosed `meeting` issue
 - **THEN** no tier is extracted
 - **AND** the reason reported is `complexity-unparseable`
+
+#### Scenario: Non-tier prefix on a diagnosed meeting issue contributes no reason
+
+- **WHEN** the value is `（不適用）type=meeting 在 complexity 評估前分流` on a diagnosed `meeting` issue
+- **THEN** no tier is extracted
+- **AND** the gate reports no `complexity-unparseable` reason for it
 
 ---
 ### Requirement: Actionability gate evaluates three signals disjunctively
 
-The system SHALL determine whether a diagnosed issue is actionable by evaluating exactly three signals: whether the `### Complexity` value is non-routable for any reason (unparseable prefix, absent section, or deferral vocabulary), whether the `parking-lot` label is present on the issue, and whether the `### Blocking` section of the issue body is non-empty. The issue SHALL be reported as actionable only when none of the three signals holds. The `- [~]` disposition marker inside a Diagnosis `### Strategy` checklist SHALL NOT be an input to this gate, because that marker is a close-time per-item disposition consumed by `idd-close` rather than a per-issue actionability signal.
+The system SHALL determine whether a diagnosed issue is actionable by evaluating exactly three signals: whether the `### Complexity` value is non-routable for any reason (unparseable prefix, absent section, or deferral vocabulary), whether the `parking-lot` label is present on the issue, and whether the `### Blocking` section of the issue body is non-empty. The issue SHALL be reported as actionable only when none of the three signals holds. A **diagnosed `meeting` issue** is an issue whose latest trusted Diagnosis comment — the one that requirements "One rule decides which comment is the Diagnosis" and "A Diagnosis counts when its author can write or is the account running the pipeline" choose, and the same comment the Complexity signal is read from — records `meeting` under its `### Type` heading. When the caller supplies that Diagnosis type and it is `meeting`, the Complexity signal SHALL NOT contribute a reason, because the meeting type deliberately produces no complexity tier (see the meeting-issue-type capability); the `parking-lot` label and `### Blocking` signals SHALL still be evaluated for a meeting issue. The type SHALL NOT be taken from issue labels or from the issue body for this purpose, because the issue body is editable by the issue author; an issue with no trusted Diagnosis has the Diagnosis type `none` and its Complexity signal is evaluated as for any other type. When the Diagnosis type is not supplied, or is any value other than `meeting`, the gate SHALL produce exactly the verdict and reasons it produced before the Diagnosis type input existed. The `- [~]` disposition marker inside a Diagnosis `### Strategy` checklist SHALL NOT be an input to this gate, because that marker is a close-time per-item disposition consumed by `idd-close` rather than a per-issue actionability signal.
 
 #### Scenario: All three signals clear
 
@@ -58,36 +64,74 @@ The system SHALL determine whether a diagnosed issue is actionable by evaluating
 - **WHEN** an issue has all three gate signals clear and its Diagnosis `### Strategy` checklist contains a `- [~]` item
 - **THEN** the gate reports the issue as actionable
 
+#### Scenario: Meeting issue without a tier is actionable
+
+- **WHEN** the gate is called with Diagnosis type `meeting`, a Complexity parse result of unparseable or missing, no `parking-lot` label, and an empty `### Blocking` section
+- **THEN** the gate reports the issue as actionable
+- **AND** no `complexity-unparseable` or `complexity-missing` reason is reported
+
+#### Scenario: Undiagnosed issue stays undiagnosed whatever its body says
+
+- **WHEN** an issue has no trusted Diagnosis comment, so the gate is called with Diagnosis type `none`, and its body declares `## Type` `meeting`
+- **THEN** the gate reports the issue as not actionable with reason `complexity-missing`
+- **AND** the display group is undiagnosed, which retains the diagnose lifecycle command
+
+#### Scenario: The issue body cannot release the gate
+
+- **WHEN** an issue's latest trusted Diagnosis records type `bug` with the Complexity value `Simple when triggered`, and the issue author has since changed the body to declare `## Type` `meeting`
+- **THEN** the gate is called with Diagnosis type `bug` and reports the issue as not actionable with reason `complexity-deferral-marker`
+
+#### Scenario: Out-of-domain Diagnosis type is misuse
+
+- **WHEN** the gate is called with a Diagnosis type that is empty or not one of `bug`, `feature`, `refactor`, `docs`, `meeting`, `unknown`, `none`
+- **THEN** the gate exits with status 2 and reports no verdict
+
+#### Scenario: Meeting issue still honours parking and blocking
+
+- **WHEN** the gate is called with Diagnosis type `meeting` and the issue carries the `parking-lot` label
+- **THEN** the gate reports the issue as not actionable with reason `parking-lot-label`
+- **AND** when instead the `### Blocking` section is non-empty, the gate reports reason `blocking-nonempty`
+
+#### Scenario: Omitted or non-meeting Diagnosis type preserves the existing verdict
+
+- **WHEN** the gate is called without a Diagnosis type, or with any value other than `meeting`, on any row of the existing frozen fixtures
+- **THEN** every verdict and reason list is identical to the result recorded before this change
+
 ---
 ### Requirement: Deferral vocabulary withholds routing under its own reason
 
-The system SHALL scan the **entire** `### Complexity` value — not only the text following the tier — for deferral vocabulary, and SHALL withhold the issue from routing when any is found, even though the tier prefix is valid. This condition SHALL carry the distinct reason `complexity-deferral-marker`, separate from `complexity-unparseable` and `complexity-missing`, because the three call for different human responses: an unparseable value is a data defect to correct, a missing section is a diagnosis that never ran, and a deferral marker is a legitimate state requiring no repair. The deferral vocabulary SHALL NOT be treated as a closed enumeration — it is a high-precision heuristic, and the `parking-lot` label remains the primary parked signal.
+The system SHALL scan the **entire** `### Complexity` value — not only the text following the tier — for deferral vocabulary, and SHALL withhold the issue from routing when any is found, even though the tier prefix is valid. This condition SHALL carry the distinct reason `complexity-deferral-marker`, separate from `complexity-unparseable` and `complexity-missing`, because the three call for different human responses: an unparseable value is a data defect to correct, a missing section is a diagnosis that never ran, and a deferral marker is a legitimate state requiring no repair. The deferral vocabulary SHALL NOT be treated as a closed enumeration — it is a high-precision heuristic, and the `parking-lot` label remains the primary parked signal. For a diagnosed `meeting` issue the Complexity signal is not evaluated (see "Actionability gate evaluates three signals disjunctively"), so deferral vocabulary in its `### Complexity` value SHALL NOT withhold it; parking a meeting issue is the `parking-lot` label's job.
 
 #### Scenario: Deferral vocabulary withholds a valid tier
 
-- **WHEN** the value is `Simple when triggered`
+- **WHEN** the value is `Simple when triggered` on an issue that is not a diagnosed `meeting` issue
 - **THEN** the issue is reported as not actionable with reason `complexity-deferral-marker`
 - **AND** the string `Simple when triggered` appears in the operator-facing output
 
 #### Scenario: Deferral vocabulary inside a parenthetical is still detected
 
-- **WHEN** the value is `**Spectra**(Layer 2 + Layer 3 if/when triggered)`
+- **WHEN** the value is `**Spectra**(Layer 2 + Layer 3 if/when triggered)` on an issue that is not a diagnosed `meeting` issue
 - **THEN** the issue is reported as not actionable with reason `complexity-deferral-marker`
 
 #### Scenario: Deferral reason is distinct from unparseable
 
-- **WHEN** one issue has the value `Plan when triggered` and another has the value `移入 discussion list`
+- **WHEN** one issue that is not a diagnosed `meeting` issue has the value `Plan when triggered` and another such issue has the value `移入 discussion list`
 - **THEN** the first reports reason `complexity-deferral-marker`
 - **AND** the second reports reason `complexity-unparseable`
+
+#### Scenario: Deferral vocabulary does not park a diagnosed meeting issue
+
+- **WHEN** a diagnosed `meeting` issue has the `### Complexity` value `Plan when triggered`, no `parking-lot` label, and an empty `### Blocking` section
+- **THEN** the issue is reported as actionable
 
 ---
 ### Requirement: Conservative verdict and mandatory surfacing on non-routable Complexity
 
-When a `### Complexity` value cannot be routed for any reason, the system SHALL report the issue as not actionable and SHALL surface the original unmodified value to the operator. A missing `### Complexity` section SHALL report reason `complexity-missing`. The system SHALL NOT silently truncate a non-routable value to a tier prefix, SHALL NOT downgrade it to any tier, and SHALL NOT abort the enclosing listing operation.
+When a `### Complexity` value cannot be routed for any reason, the system SHALL report the issue as not actionable and SHALL surface the original unmodified value to the operator. A missing `### Complexity` section SHALL report reason `complexity-missing`. The system SHALL NOT silently truncate a non-routable value to a tier prefix, SHALL NOT downgrade it to any tier, and SHALL NOT abort the enclosing listing operation. The single exception is a diagnosed `meeting` issue, whose Complexity signal is not evaluated (see "Actionability gate evaluates three signals disjunctively"); an issue with no trusted Diagnosis comment is not excepted and SHALL report `complexity-missing`.
 
 #### Scenario: Missing section is distinguished from a non-routable value
 
-- **WHEN** a Diagnosis comment contains no `### Complexity` section
+- **WHEN** a Diagnosis comment of an issue that is not a diagnosed `meeting` issue contains no `### Complexity` section
 - **THEN** the issue is reported as not actionable with reason `complexity-missing`
 
 #### Scenario: One bad value does not suppress other issues
@@ -102,16 +146,28 @@ When a `### Complexity` value cannot be routed for any reason, the system SHALL 
 - **THEN** no tier is emitted for routing
 - **AND** the issue is not dispatched to any lifecycle command
 
+#### Scenario: A diagnosed meeting issue is the only exception
+
+- **WHEN** a diagnosed `meeting` issue has a `### Complexity` value that is a sentence
+- **THEN** no complexity reason is reported for it
+- **AND** an issue with no trusted Diagnosis comment is reported with reason `complexity-missing`, whatever its body declares
+
 ---
 ### Requirement: Single shared implementation of parsing and verdict
 
-Complexity parsing and actionability verdict logic SHALL exist as one shared implementation. Every consumer that routes on `### Complexity` — `idd-list`, `idd-all`, `idd-implement`, and `idd-plan` — SHALL invoke that shared implementation rather than embedding its own parsing. The verdict reason vocabulary SHALL be the closed set `complexity-unparseable`, `complexity-missing`, `complexity-deferral-marker`, `parking-lot-label`, `blocking-nonempty`. When the shared implementation is unavailable, a consumer SHALL fail loudly and name the missing path rather than degrade to a private parsing path.
+Complexity parsing and actionability verdict logic SHALL exist as one shared implementation. Every consumer that routes on `### Complexity` — `idd-list`, `idd-all`, `idd-implement`, and `idd-plan` — SHALL invoke that shared implementation rather than embedding its own parsing. The verdict reason vocabulary SHALL be the closed set `complexity-unparseable`, `complexity-missing`, `complexity-deferral-marker`, `parking-lot-label`, `blocking-nonempty`. When the shared implementation is unavailable, a consumer SHALL fail loudly and name the missing path rather than degrade to a private parsing path. Consumers SHALL agree on every input, including a diagnosed `meeting` issue, whose Complexity signal the shared implementation does not evaluate (see "Actionability gate evaluates three signals disjunctively").
 
 #### Scenario: All routing consumers agree on the same input
 
-- **WHEN** the same Diagnosis comment containing `Simple when triggered` is evaluated by each routing consumer
+- **WHEN** the same Diagnosis comment containing `Simple when triggered` is evaluated by each routing consumer for an issue that is not a diagnosed `meeting` issue
 - **THEN** every consumer reports the value as non-routable under reason `complexity-deferral-marker`
 - **AND** no consumer dispatches the issue to a lifecycle command, even though the tier prefix `Simple` is itself well-formed
+
+#### Scenario: All routing consumers agree on a diagnosed meeting issue
+
+- **WHEN** the same Diagnosis comment containing `Plan when triggered` is evaluated by each routing consumer for a diagnosed `meeting` issue with no `parking-lot` label and an empty `### Blocking` section
+- **THEN** every consumer reports the issue as actionable with no complexity reason
+- **AND** every consumer routes it on the meeting type rather than on any tier
 
 #### Scenario: Missing helper fails loudly
 
@@ -198,11 +254,11 @@ tests:
 ---
 ### Requirement: Existing diagnoses require no migration
 
-Existing Diagnosis comments SHALL NOT be rewritten, and no label SHALL be backfilled, in order for the gate to produce correct verdicts on them. The extraction and deferral rules SHALL be validated against the repository's full diagnosis corpus, and that validation SHALL be a regression test rather than a one-off check.
+Existing Diagnosis comments SHALL NOT be rewritten, and no label SHALL be backfilled, in order for the gate to produce correct verdicts on them. The extraction and deferral rules SHALL be validated against the repository's full diagnosis corpus, and that validation SHALL be a regression test rather than a one-off check. The corpus is evaluated without a Diagnosis type, and therefore under the rules for an issue that is not a diagnosed `meeting` issue; supplying any non-meeting Diagnosis type SHALL NOT change a corpus verdict.
 
 #### Scenario: Full corpus produces correct verdicts unmodified
 
-- **WHEN** the gate evaluates every existing Diagnosis comment in the repository
+- **WHEN** the gate evaluates every existing Diagnosis comment in the repository without a Diagnosis type, or with any Diagnosis type other than `meeting`
 - **THEN** every value carrying a valid tier without deferral vocabulary yields that tier
 - **AND** every value carrying deferral vocabulary is withheld with reason `complexity-deferral-marker`
 - **AND** no Diagnosis comment content is modified
@@ -426,4 +482,235 @@ code:
   - plugins/issue-driven-dev/CHANGELOG.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/actionability-gate/test.sh
+-->
+
+---
+### Requirement: The meeting type is read from the latest trusted Diagnosis
+
+The shared implementation SHALL provide the Diagnosis type that consumers pass to the gate, so that no consumer parses it on its own and no consumer takes it from issue labels or the issue body. Given the latest trusted Diagnosis comment, the result SHALL be read from the first non-empty line under its `### Type` heading, found with the same section reader as `### Complexity`, by these five steps and no others: (1) remove leading spaces and tabs, then any leading run of `*`, `_` and backtick characters; (2) take the leading run of ASCII letters as the word; (3) remove any run of `*`, `_` and backtick characters directly after the word; (4) the character that then follows, if there is one, SHALL NOT be an ASCII letter, an ASCII digit, `_` or `-`; (5) the word in ASCII lower case SHALL be one of `bug`, `feature`, `refactor`, `docs`, `meeting`. A line that fails any step, or no `### Type` heading, SHALL yield `unknown`; an empty input (no trusted Diagnosis) SHALL yield `none`. Only `meeting` relaxes the gate. A call with other than exactly one argument SHALL fail loudly with exit status 2.
+
+#### Scenario: A meeting Diagnosis is read as meeting
+
+- **WHEN** the latest trusted Diagnosis has `### Type` followed by the line `meeting（本文 ## Type；label 不是 IDD 類型）`
+- **THEN** the Diagnosis type is `meeting`
+
+#### Scenario: No trusted Diagnosis is none
+
+- **WHEN** the issue has no trusted Diagnosis comment
+- **THEN** the Diagnosis type is `none`
+
+##### Example: Diagnosis type table
+
+| Latest trusted Diagnosis | Diagnosis type |
+| ------------------------ | -------------- |
+| `### Type` / `meeting` | `meeting` |
+| `### Type` / `**meeting**` | `meeting` |
+| `### Type` / `bug` | `bug` |
+| `### Type` / `meeting-notes` | `unknown` |
+| `### Type` / `meeting（本文 ## Type）` | `meeting` |
+| `### Type` / `meeting_` | `meeting` |
+| `### Type` / `- meeting` | `unknown` |
+| `### Type` / `type=meeting` | `unknown` |
+| no `### Type` heading | `unknown` |
+| (no trusted Diagnosis) | `none` |
+
+---
+### Requirement: A Diagnosis heading inside a code block is text
+
+A line inside a fenced code block SHALL NOT make a comment a Diagnosis, whatever it says. A fence SHALL be read as CommonMark defines it: opened by at most three leading blanks and at least three backticks (with no further backtick on the line) or tildes, closed by a line that holds only the same character, at least as many of them; a fence that is never closed runs to the end of the comment. The rule belongs to the one definition in `scripts/lib/diagnosis.py`, so it holds for every reader of a Diagnosis, `scripts/check-diagnosis-readiness.sh` included. The heading still need not be the first line of the comment.
+
+#### Scenario: A maintainer shows how a Diagnosis is written
+
+- **GIVEN** an issue whose Diagnosis records the type `meeting`
+- **WHEN** the owner later posts a comment with an example in a fenced block that holds the line `## Diagnosis`
+- **THEN** the type is still read from the first comment
+
+##### Example: a Diagnosis heading in a code block
+
+| Comment | Diagnosis |
+| --- | --- |
+| the heading inside a block of three backticks, tildes or four backticks, or one opened by `   ```md` | no |
+| a block of four backticks that holds a line of three backticks and then the heading | no |
+| the heading below a block that is closed | yes |
+| the heading below a line that begins with inline code in triple backticks | yes |
+| the heading under a prepended note, with a code block later in the comment | yes |
+
+<!-- @trace
+source: idd-819-heading-in-a-code-block
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/scripts/lib/diagnosis.py
+  - plugins/issue-driven-dev/scripts/check-diagnosis-readiness.sh
+  - plugins/issue-driven-dev/CHANGELOG.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/check-diagnosis-readiness/test.sh
+  - plugins/issue-driven-dev/scripts/tests/latest-diagnosis/test.sh
+-->
+
+---
+### Requirement: The findings of a failed verify are not written as blockers
+
+`idd-update` SHALL write into `### Blocking` only what keeps the next step from starting and lies outside the code, and only these two kinds: a question the maintainer has to answer, and a dependency on another issue, an upstream fix or an outside condition. The findings of a verify round that failed SHALL go into a section of their own, `### Open verify findings`, which stays until a later verify round passed (a fix in progress keeps it); a condition that has to hold before the issue is closed, and not before it is fixed, is noted there. A finding whose Action is `Needs decision` is written into both. How the gate reads `### Blocking` does not change.
+
+#### Scenario: The fix round after a failed verify
+
+- **GIVEN** verify round 1 failed with two Blocking findings and nothing else is in the way
+- **WHEN** `idd-update` has written the status and `idd-implement` asks the gate
+- **THEN** the issue is actionable
+
+##### Example: what idd-update writes after a verify that failed
+
+| `### Blocking` | `### Open verify findings` | The gate reads a blocker |
+| --- | --- | --- |
+| `- (none)` | `- row 1, HIGH: …` | no |
+| `- waits for #12` | `- row 1, HIGH: …` | yes, `- waits for #12` |
+
+<!-- @trace
+source: idd-445-fix1
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/scripts/lib/verifyhistory.py
+  - plugins/issue-driven-dev/scripts/lib/stopmode.py
+  - plugins/issue-driven-dev/scripts/lib/reviewrules.py
+  - plugins/issue-driven-dev/scripts/plugin-dirs.py
+  - plugins/issue-driven-dev/scripts/verify-round.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-all-phase4-count/test.sh
+  - plugins/issue-driven-dev/scripts/tests/actionability-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/check-plugin-presence/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-round/rounds.sh
+-->
+
+---
+### Requirement: A fence that opens on a list marker belongs to the list item
+
+A code fence that opens on the line of a list marker (`-`, `*`, `+`, a number with `.` or `)`, also nested) SHALL hide a Diagnosis heading inside it, as any other fence does. It SHALL end at its closing line or at the first line that is not blank and is not indented to the text of the item.
+
+#### Scenario: An example in a list
+
+- **WHEN** the owner posts a list item that opens a fence and holds the line `## Diagnosis`, indented to the item
+- **THEN** the comment is not a Diagnosis
+
+##### Example: a fence in a list item
+
+| Comment | Diagnosis |
+| --- | --- |
+| a fence on the line of `-`, `*`, `1.` or `- -`, with the heading inside | no |
+| such a fence, closed, then the heading at the start of a line | yes |
+| such a fence, not closed, then the heading at the start of a line | yes |
+
+<!-- @trace
+source: idd-802-fix1
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/scripts/lib/diagnosis.py
+  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/scripts/issue-body.py
+  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
+  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/in-place-correction/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-semantic-final-state/test.sh
+  - plugins/issue-driven-dev/scripts/tests/prepend-note-placement/check.py
+  - plugins/issue-driven-dev/scripts/tests/manifest-append-callers/test.sh
+  - plugins/issue-driven-dev/scripts/tests/issue-body/test.sh
+  - plugins/issue-driven-dev/scripts/tests/residue-prepend-note/test.sh
+  - plugins/issue-driven-dev/scripts/tests/stage45-carveout-migration/test.sh
+  - plugins/issue-driven-dev/scripts/tests/prepend-note-placement/test.sh
+  - plugins/issue-driven-dev/scripts/tests/latest-diagnosis/test.sh
+-->
+
+---
+### Requirement: idd-all says so when the session is not in auto permission mode
+
+An unattended `/idd-all` run SHALL be run with the session in `auto` permission mode. The plugin SHALL read the mode in a hook, because a skill cannot read it. When `/idd-all` starts, typed by the user or invoked through the Skill tool, and the session's mode is neither `auto` nor `bypassPermissions`, the hook SHALL add one line of context that names the mode and says how to start a session in `auto` mode. In every other case it SHALL print nothing. The hook SHALL NOT deny or block a prompt or a tool call, and SHALL exit 0 on any input, including input it cannot read. `idd-all` SHALL print that line to the user before its first tool call, and SHALL put it in the run report of an unattended run. It SHALL use only the line that came with this invocation: a line left in the context by an earlier turn does not count, because the mode may have changed since.
+
+#### Scenario: An unattended run starts in the default mode
+
+- **GIVEN** the session's permission mode is `default`
+- **WHEN** the user types `/idd-all #5`
+- **THEN** the hook adds one line that names `default` and `--permission-mode auto`
+- **AND** the prompt is not blocked
+
+#### Scenario: Input the hook cannot read
+
+- **WHEN** the hook receives input that is not a JSON object, or that has no permission mode
+- **THEN** it prints nothing and exits 0
+
+##### Example: what the hook prints
+
+| What starts | Permission mode | Printed |
+| --- | --- | --- |
+| typed `/idd-all #5` | `default` | one line |
+| typed `/idd-all #5` | `acceptEdits` | one line |
+| typed `/idd-all #5` | `plan` | one line |
+| typed `/idd-all #5` | `dontAsk` | one line, saying the call is denied |
+| typed `/idd-all #5` | `auto` | nothing |
+| typed `/idd-all #5` | `bypassPermissions` | nothing |
+| the Skill tool with `idd-all` | `default` | one line |
+| typed `/idd-list` | `default` | nothing |
+| the Skill tool with `idd-verify` | `default` | nothing |
+| typed `/idd-all #5` | absent | nothing |
+
+
+<!-- @trace
+source: idd-341-permission-mode-and-plan-abort
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/skills/idd-list/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/README.md
+  - plugins/issue-driven-dev/skills/idd-plan/SKILL.md
+  - plugins/issue-driven-dev/references/actionability-gate.md
+  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
+  - plugins/issue-driven-dev/hooks/hooks.json
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/hooks/permission-mode-note.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/plan-abort-phase/test.sh
+  - plugins/issue-driven-dev/scripts/tests/permission-mode-note/test.sh
+-->
+
+---
+### Requirement: A rejected plan leaves the issue at diagnosed
+
+When the user rejects or aborts the plan that `idd-plan` presents, the phase of the issue SHALL stay `diagnosed`. `idd-plan` SHALL NOT set it to `needs-fix`: that phase SHALL mean that a verify did not pass, and nothing else. The comment that records the abort SHALL have the heading `## Plan Aborted`, and `idd-plan` SHALL post it before it synchronises the status of the issue, so that the synchronisation sees it; `idd-update` and `idd-list` SHALL read a `## Plan Aborted` comment by an account that can write as the phase `diagnosed`, whatever plan comment precedes it.
+
+#### Scenario: The plan is rejected
+
+- **GIVEN** an issue with a Diagnosis and an Implementation Plan comment
+- **WHEN** the user rejects the plan in plan mode
+- **THEN** `idd-plan` posts a comment with the heading `## Plan Aborted`
+- **AND** the phase of the issue is `diagnosed`, and the next step the list suggests is to plan again
+
+##### Example: phase by the last comment
+
+| Last phase comment | Phase |
+| --- | --- |
+| `## Diagnosis` | `diagnosed` |
+| `## Implementation Plan` | `planning` |
+| `## Plan Aborted` after `## Implementation Plan` | `diagnosed` |
+| `## Verify` that did not pass | `needs-fix` |
+
+<!-- @trace
+source: idd-341-permission-mode-and-plan-abort
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/skills/idd-list/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/README.md
+  - plugins/issue-driven-dev/skills/idd-plan/SKILL.md
+  - plugins/issue-driven-dev/references/actionability-gate.md
+  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
+  - plugins/issue-driven-dev/hooks/hooks.json
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/hooks/permission-mode-note.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/plan-abort-phase/test.sh
+  - plugins/issue-driven-dev/scripts/tests/permission-mode-note/test.sh
 -->

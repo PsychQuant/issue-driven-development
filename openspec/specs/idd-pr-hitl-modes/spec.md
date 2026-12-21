@@ -1924,6 +1924,143 @@ tests:
 -->
 
 ---
+### Requirement: Rounds that go round get one fix that writes the spec first
+
+The verify gate SHALL report why the rounds go round in circles when the newest report's `Convergence:` line says so, and the round record SHALL keep it. When `next` would answer `fix` for such a round, it SHALL answer `fix` with `spec_first: true`, with or without a stop mode, and record that with the answer: `idd-all` then writes the class of defect as a requirement with a check that covers every place the rounds named, sees the check fail, and only then changes the code (`references/fix-rounds.md`). When an earlier fix of the run was such a one and the newest report still says so, `next` SHALL answer stop without a merge. The line SHALL NOT change an answer that is already stop, and the rules that end the loop stay as they are.
+
+A run without a stop mode that reaches its round limit with findings left, Blocking ones included, SHALL open the pull request as for any round that is not clean, SHALL NOT merge, and SHALL list the findings that are left in the run report. Only a security vulnerability among the Blocking rows ends the run without a push.
+
+#### Scenario: The loop does not end after the spec was written
+
+- **GIVEN** a run with stop mode `exhaustive-all` whose third round got a fix with `spec_first`
+- **WHEN** the report of the fourth round says the rounds still go round
+- **THEN** `next` answers stop without a merge, and the pull request is open with the remaining findings listed
+
+##### Example: next when the rounds go round in circles
+
+| Stop mode | Newest report | An earlier `spec_first` fix | Answer |
+| --- | --- | --- | --- |
+| `exhaustive-all` | goes round | no | fix, `spec_first` |
+| `exhaustive-all` | goes round | yes | stop, no merge |
+| `exhaustive-all` | does not | yes or no | fix |
+| none, round 1 of 2 | goes round | no | fix, `spec_first` |
+| none, round 2 of 2 | goes round | no | stop, no merge |
+| `exhaustive-blocking`, 0 Blocking | goes round | no | stop, merge |
+
+##### Example: what becomes of a run at its limit
+
+| What is left after the last round | The run |
+| --- | --- |
+| a Blocking finding | opens the pull request, does not merge |
+| a Blocking finding that is a security vulnerability | ends without a push |
+
+<!-- @trace
+source: idd-782-rounds-that-go-round
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/plugin-dirs.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/actionability-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/check-plugin-presence/test.sh
+  - plugins/issue-driven-dev/scripts/tests/reply-calibrate-header/test.sh
+  - plugins/issue-driven-dev/scripts/tests/skill-arg-parsing/test.sh
+  - plugins/issue-driven-dev/scripts/tests/repo-current-name/test.sh
+-->
+
+---
+### Requirement: A run whose Codex quota is used up says so at the start and reaches the pull request
+
+`idd-all` SHALL probe the cross-model seat once before it diagnoses or implements anything, outside a cloud session and outside a sub-run of a chain: `close-stage.py init --codex-call <codex-call>` runs the probe and writes into the run state whether the quota was used up. It SHALL tell the person when it was. A run whose run state says so SHALL NOT be merged by the close stage, and `next` SHALL answer no merge for it, also when a later verify round has the cross-model seat again; only a person's recorded decision (`--accept-report`) merges it. An unattended run SHALL then go on: it passes `--accept-no-cross-model` to `idd-verify`, so that the round runs with the other reviewers, the report says which seat is missing, and the pull request is opened; the close stage does not merge such a run. An attended run SHALL ask unless the person gave the flag. Any other answer of the probe changes nothing.
+
+When `idd-verify` ends with `Verify stopped:`, nothing was verified: `idd-all` SHALL run neither the gate nor `next`, SHALL make no fix, and SHALL push nothing.
+
+#### Scenario: A run overnight on an account without quota
+
+- **GIVEN** an unattended run and a quota that is used up until the next morning
+- **WHEN** the run starts
+- **THEN** it says so first, the pull request is open at the end with a report that lacks the cross-model seat, and nothing was merged
+
+##### Example: a run whose Codex quota is used up
+
+| Interaction | The person gave `--accept-no-cross-model` | Passed to `idd-verify` |
+| --- | --- | --- |
+| unattended | no | yes |
+| attended | no | no: the person is asked |
+| attended | yes | yes |
+
+##### Example: a run that started with the Codex quota used up
+
+| Start-up probe | Later round | Close stage | `next` |
+| --- | --- | --- | --- |
+| quota used up | clean, with the cross-model seat | does not merge | merge false |
+| available | clean | merges | merge true |
+
+
+<!-- @trace
+source: idd-629-fix1
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/reviewrules.py
+  - plugins/issue-driven-dev/scripts/lib/stopmode.py
+  - plugins/issue-driven-dev/scripts/lib/verifyhistory.py
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/scripts/plugin-dirs.py
+  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
+  - plugins/issue-driven-dev/scripts/verify-round.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/check-plugin-presence/test.sh
+  - plugins/issue-driven-dev/scripts/tests/actionability-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-round/rounds.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-all-phase4-count/test.sh
+-->
+
+---
+### Requirement: A run that stops removes only its own record
+
+`close-stage.py reset` with `--run-id` SHALL remove the run state of the issue only when the record carries that run id, looked at again under the lock that the removal holds; another run's record SHALL stay, with exit 4 and a message that says whose it is. Without a record there is nothing to remove, and it exits 0. The clean-up of a run that `idd-verify` ended at the probe SHALL pass its own run id with `--finish yes`, so that the record and the unattended marker go in one command under that lock, and on exit 4 neither is removed.
+
+#### Scenario: Another run took the issue over
+
+- **GIVEN** a second `/idd-all` on the same issue and clone wrote a run state of its own
+- **WHEN** the first run stops and cleans up
+- **THEN** the second run's record is untouched
+
+##### Example: who may remove the run state
+
+| `--run-id` | Record on disk | Result |
+| --- | --- | --- |
+| another run's | there | stays, exit 4 |
+| this run's | there | removed, exit 0 |
+| this run's | none | exit 0 |
+| this run's, and another run takes the issue over after the first look | the other run's | stays with its marker, exit 4 |
+
+
+<!-- @trace
+source: idd-634-fix1
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/scripts/lib/verifyhistory.py
+  - plugins/issue-driven-dev/scripts/plugin-dirs.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/scripts/verify-round.py
+  - plugins/issue-driven-dev/scripts/lib/stopmode.py
+  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/reviewrules.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/check-plugin-presence/test.sh
+  - plugins/issue-driven-dev/scripts/tests/actionability-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-all-phase4-count/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-round/rounds.sh
+-->
+
+---
 ### Requirement: A run that never merges stops when no Blocking finding is left
 
 For a run with `--review` or `--in-chain` and without a stop mode, `next` SHALL answer `stop` with `merge: false` when the newest verify round is `not_clean` with 0 Blocking findings, whatever the round number, and SHALL record no fix answer. The reason SHALL say that such a run fixes Blocking findings only. The `to_fix` count of every round of such a run SHALL be its Blocking count. A round whose report could not be read SHALL keep the rounds that are left.

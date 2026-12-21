@@ -83,6 +83,12 @@ printf '%s' '{"projects":{"/Users/fixtureuser/secret-lab":{"x":1},"/opt/priv/hid
 ATT=(--scrub-attested warn)
 
 # ── §2.1 attestation enforcement ────────────────────────────────────────────
+# spectra-scenario: privacy-scrubbing-gate / egress without self-check attestation is refused
+# spectra-scenario: privacy-scrubbing-gate / gate runs on all three egress verbs
+calls_reset
+bash "$SCRIPT" comment 5 --repo o/r --body "fix parser" >/dev/null 2>&1; assert_exit "comment without the attestation (exit 13)" 13 $?
+bash "$SCRIPT" edit 5 --repo o/r --body "a body that is long enough" >/dev/null 2>&1; assert_exit "edit without the attestation (exit 13)" 13 $?
+assert_eq "… and gh was not called" 0 "$(ncalls)"
 bash "$SCRIPT" create --repo o/r --title T --body "fix parser in src/main.rs" >/dev/null 2>&1
 assert_exit "attestation absent → refuse dispatch (exit 13)" 13 $?
 
@@ -104,6 +110,7 @@ assert_eq    "comment body rides stdin as JSON"  '{"body": "hello world"}' "$(pa
 refute_grep  "body never appears in gh argv (#416: stdin only)" "hello world" "$ARGV"
 
 # ── §2.2 mechanical last-resort net ─────────────────────────────────────────
+# spectra-scenario: privacy-scrubbing-gate / literal home path caught even if LLM misses it
 # literal /Users/<name> caught even WITH a valid attestation (LLM missed it)
 bash "$SCRIPT" create --repo o/r --title T \
   --body "the script at /Users/alice/proj/run.sh keeps failing" "${ATT[@]}" >/dev/null 2>&1

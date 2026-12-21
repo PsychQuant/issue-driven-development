@@ -40,11 +40,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer appends its audit block to the new issue or files sibling issues there: the block goes to the local record
   (`linked-context-siblings.md`) and the candidates are listed in the report. A candidate is filed upstream only
   after you say so in the same run, and never in an unattended run. Change `idd-429-sister-sweep-no-upstream`.
+- **`/idd-all` says so when the session is not in `auto` permission mode (#341).** An unattended run has nobody to
+  answer a permission prompt, and `allowed-tools` cannot approve the multi-line Bash blocks of the skills, so outside
+  `auto` mode the run stopped before its pull request. The decision is that an unattended run is run in `auto` mode;
+  the lists are neither narrowed nor widened. A skill cannot read the mode, so a hook does:
+  `hooks/permission-mode-note.py` adds one line when `/idd-all` starts in another mode, and `/idd-all` prints it
+  before its first tool call. The hook never blocks. The README says how to start a session in `auto` mode.
 - **A maintainer can merge a verify round that did not pass, by a decision that is on record (#641).** It was done by
   patching the helper at run time. `close-stage.py run --accept-report <comment id> --max-severity LOW|MEDIUM` sets
   aside three rules (the loop's answer for the round, the fix answer, the coverage line) and keeps every other one. It
   needs a Decision comment after the report and refuses while an unattended run is going on; the result and the squash
   message say what was set aside. Change `idd-641-accept-report`.
+- **`/idd-all-chain` takes `--accept-no-cross-model` and passes it on (#633).** It probes the cross-model seat once,
+  before it makes the cluster branch, and asks once for the whole chain. Change `idd-633-chain-passes-the-flag`.
+- **A used-up Codex quota is known before a verify round is spent (#629).** `verify-round.py probe` makes one short
+  request first. An attended run asks; an unattended `/idd-all` says so at the start, goes on without that reviewer,
+  opens the pull request and never merges by itself; `--accept-no-cross-model` answers the question in advance. When the
+  probe cannot tell, the seat is dispatched as usual. Change `idd-629-probe-the-cross-model-seat`.
+- **A verify report shows whether the rounds go round in circles, and the next fix then writes the spec first (#782).**
+  It lists what held each round, where, and whether the last fix brought it (read from git). When two rounds in a row
+  were held by the fix before them, or three by one kind of defect in one file, `next` asks for a requirement with a
+  check before the code; if that does not end it, the run stops. A run that reaches its round limit with Blocking
+  findings now opens the pull request and lists them instead of ending without one; only a security vulnerability still
+  does. Change `idd-782-rounds-that-go-round`.
+- **Every verify report states how large the change has become, next to the round before (#647).** Rules for fix rounds
+  are in `references/fix-rounds.md`: stop with a message instead of adding a mechanism, promise no more than the program
+  does, leave alone what the change did not bring. Change `idd-647-size-of-the-change`.
+- **From the second verify round on, the reviewers know what earlier rounds settled (#596).** `verify-round.py history`
+  builds the list from the verify reports, fix plans and Decision comments on GitHub. A claimed fix is something to
+  check; what the coordinator rejected, and serious findings filed for later, stay open. Change `idd-596-settled-facts`.
 - **A finding that only a maintainer can settle stops the run at once (#676).** The Findings table takes a fifth
   Action, `Needs decision`, for a finding whose fix would change what a Decision lists or accepts. `/idd-all` then
   stops without another fix and verify round, opens the pull request, does not merge, and lists the rows as action
@@ -332,6 +356,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read it and when a worktree is in the middle of a rebase of it. The default branch is brought up to date whatever
   the clone's refspec says. Changes `idd-650-delete-with-lease`, `idd-651-on-delete-workflow`,
   `idd-652-unsure-keeps-the-branch`.
+- **A finding says how its code is reached (#514).** A reviewer writes the chain of calls from the entry point, or what
+  it ran, or that it only read the code. The devil's advocate checks the premise of a finding before it confirms it, and
+  the coordinator does so before it classifies one. Change `idd-514-show-how-code-is-reached`.
+- **A check that only stops the program earlier is MEDIUM, not HIGH, when no requirement states it (#616).** Each fix
+  round added such checks, and the next round held the issue for them. The fix a reviewer proposes is one requirement
+  that covers them all. Every other behaviour change without a requirement stays HIGH. Change
+  `idd-616-stops-earlier-is-medium`.
 - **The figures of `/idd-implement` follow the attachment rules too (#415).** Step 5b uploaded them with
   `gh release upload --clobber`: without a question on a public repository, over an asset of the same name, and with a
   link fixed to github.com. They now go through `scripts/attach-upload.py`; when they are not uploaded the
@@ -587,6 +618,171 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shown. Counts no longer come from lines that hold the word Blocking, MEDIUM or LOW. Records written before this
   change may spell the agent, or count findings, another way. Only installs with `idd-route` are affected. Change
   `idd-434-verify-routing-record`.
+- **A rejected plan leaves the issue at `diagnosed` (#500).** `idd-plan` set the phase to `needs-fix`, which `idd-list`
+  and `idd-update` read as a failed verify, so the list sent the user to diagnose a verify failure that never happened.
+  The abort comment now has the heading `## Plan Aborted`, it is posted before the status is synchronised, and the
+  two readers take it as `diagnosed`: the plan before
+  it no longer counts as `planning`.
+- **`idd-issue` says how to record an open question in multi-finding mode (#837).** That mode skips `/idd-clarify`,
+  and nothing said what to write instead; a table with the Status `open` was found out only when the diagnosis
+  refused it. The question goes into a `### Clarity Surface` block in the format of `/idd-clarify`, with the Status
+  `surfaced`.
+
+- **What the review of the verify convergence batch found (#629, #633, #634, #596, #782, #824, #514, #445).** A run that
+  started with the Codex quota used up no longer merges after a later round had the seat again: `init --codex-call`
+  writes the answer into the run state, and the close stage and `next` read it. A sub-run of a chain does not probe again.
+  The clean-up after a stopped verify looks at the run id again under the lock and removes the marker in the same
+  command. Earlier rounds keep the order of their commits and include reports on a pull request the issue points to. A
+  report GitHub did not render still needs its places, and a place in a deleted file is refused. A declared plugin
+  version must be exactly x.y.z. The cross-model seat is asked for the chain of calls it can see. `### Open verify
+  findings` stays until a later round passes. Changes `idd-629-fix1`, `idd-633-fix1`, `idd-634-fix1`, `idd-596-fix1`,
+  `idd-782-fix1`, `idd-824-fix1`, `idd-514-fix1`, `idd-445-fix1`.
+- **`idd-verify` and `idd-comment` find plugins that were loaded from a path (#824).** `plugin-dirs.py locate` looks at
+  `IDD_PLUGIN_DIRS` first, then at the plugin cache, and answers with the version floor in mind. A declared plugin
+  without a version is reported as that, not as too old. Change `idd-824-locate-a-plugin`.
+- **`idd-verify` finds the open pull request of an issue after the repository was renamed or transferred (#803).** Its
+  input detection now searches under the current name. Change `idd-803-input-detection-current-name`.
+- **A failed verify no longer blocks its own fix round (#445).** `idd-update` wrote the findings into `### Blocking`,
+  which the actionability gate reads as an outside blocker. They go into `### Open verify findings`. Change
+  `idd-445-findings-are-no-blocker`.
+- **A stopped run removes only its own record (#634).** `close-stage.py reset --run-id` leaves the run state of another
+  `/idd-all` on the same issue alone. Change `idd-634-reset-own-record`.
+- **The review rules reach the reviewers in their prompt, not inside the data (#798).** They followed the fenced spec
+  data in `spec-block.md`, so every seat reported them as instructions hidden in the evidence. `verify-round.py rules`
+  now writes one rules file for each seat, and the data files hold data only. Change `idd-798-rules-apart-from-data`.
+- **The carve-out branch of `idd-issue` Stage 4.5 writes through no symlink (#825).** Its own `touch` and its fixed
+  scratch name `.gitignore.tmp` were outside the checks #447 added to the helper: a dangling `.gitignore` link
+  could create a git hook, and a tracked `.gitignore.tmp` link could overwrite one. The branch refuses a symlinked
+  `.gitignore` first and rewrites it through a new file that is renamed when complete; a rewrite that fails leaves
+  the file whole and falls back to not committing the run log.
+
+- **Fixes from the review of this batch (#748, #475, #552, #343, #657, #789, #510, #496).** A PATH with no absolute entry stops
+  the spec preflight instead of searching the current directory; the archive helper reads the task list from a file; a clone
+  without a remote uses its own `main`; the clarity check refuses a second Type or Status column and text around the block;
+  a renamed requirement keeps its Examples in `delta-check`; `.gitignore` is put back only when Spectra's starred line went,
+  and the archive commit adds its paths literally; `spec-change.py plan` names the id of its comment; two open changes of one
+  issue stop the lookup instead of one being taken (#496, a reversible decision for the maintainer). Changes `idd-<N>-fix1`.
+
+- **The archive helper of this repository posts a long task list (#475).** `.claude/scripts/spectra-archive-post-ic.sh`
+  refused a comment over 60 KB, so `/idd-close` found no checklist for a change with long tasks. It now shortens the longest
+  tasks, keeps every one on the list and says so. Change `idd-475-long-tasks`. The Example of the wrapper's calls to
+  `scrub-authors` is named for the three calls it checks (#614, change `idd-614-wrapper-calls`).
+
+- **The main specs hold six changes that were done but never archived (#482, #433).** Among them the privacy gate, the runtime
+  policy, the model and the backend of `idd-verify`, the second source of a checklist, and the routing of meeting issues.
+  Where the behaviour had moved on since, the text says what the plugin does now; two new suites check it.
+
+- **`/idd-clarify` writes only rows that can be read again (#343).** The model sometimes wrote a Type or a Status of its own, and
+  the gate of `/idd-diagnose` or a later `--status` then misread the row. A new block is checked before it is written
+  (`clarity-gate.py --check-block`), `--status` finds its row also in a body saved in the browser (CRLF), and the final
+  report of `/idd-all` stops reading the block at the next heading. Change `idd-343-clarity-block-checked`.
+
+- **A repository without a remote no longer leaves an action item on every issue (#552).** The lookup for existing work ran
+  `git fetch origin` there, failed and answered `unknown`, which an unattended run reports each time. It sees that there is
+  no remote, says so, and reads the clone's own `idd/N` branches. Change `idd-552-no-remote-no-fetch`.
+
+- **`idd-implement` no longer picks the newest plan by reading the comments (#510).** Whether the tasks go into the plan comment or
+  into a comment of their own depends on the heading of that plan. `spec-change.py plan` prints it (`heading`), from the comment
+  it read itself, so a plan by an account without write access cannot decide it. Change `idd-510-plan-heading`.
+
+- **Work that can only be done after the merge has a place (#665).** The change is archived before the pull request is opened, so
+  such a step could not be ticked as a task, and deleting the task counted as unfinished work. It is not written as a task now:
+  the plan and the Implementation Complete list it under `### After the merge`, without checkboxes. Change
+  `idd-665-after-the-merge`.
+
+- **`spectra coverage` sees the tests of an IDD change (#795).** The contract asked for a marker that only IDD's link check reads, so
+  Spectra's verify reported no coverage in every repository that follows it. New tests carry
+  `spectra-scenario: <capability> / <Scenario> / <Example>`, which both read; tests marked `spec-example:` need no change.
+  Change `idd-795-one-marker-for-both`.
+
+- **The spec preflight takes no command from the repository (#748).** With an empty or relative entry in PATH (a trailing colon,
+  `.`), the block ran a `python3`, `jq` or `gh` that lay in the repository. It uses only the absolute entries now, also in
+  `idd-all`'s copy and in the early preflight. Change `idd-748-absolute-path-entries`.
+
+- **The archive commit holds only the archive (#789).** `spectra archive` takes its own line out of `.gitignore` and the newline
+  off the end of a main spec, and those changes went into the commit unseen. `archive-settle` puts both back, lists the paths
+  that belong to the archive (`commit`) and every other change in the tree (`outside`); the contract commits the first and
+  prints the second. Change `idd-789-archive-commit`.
+
+- **An Example written the wrong way is found before the archive (#657).** `delta-check` now lists a `No executable check:`
+  line under an Example and an Example title used twice. The link check refused both, but only after the archive, and the
+  correction cost a whole `idd-<N>-fix<k>` change. Change `idd-657-examples-checked-early`.
+
+- **The link check reports a test whose Example is gone (#760).** When the reviewed range takes an Example out of a spec and a
+  test still carries its marker, `links` lists it under `missing`, with the file. Before, a delta that lost an Example by
+  mistake passed everything. Change `idd-760-lost-examples`.
+
+- **Work that starts in the first commit of a repository can be checked (#563).** For a repository in local mode (`spec_archive`)
+  `link-base` answered `error` when the oldest commit naming the issue was the root commit. It gives git's empty tree now, and
+  `links --base` takes it, so the specs of the root commit are checked too. Change `idd-563-root-commit-base`.
+
+- **A range cannot point the link check at another directory (#493).** When `.spectra.yaml` changes `spec_dir` while the
+  old directory still holds specs, `links` answers `error` with both names; before, it read the new directory and answered `ok`
+  for changes in the old one. A `spec_dir` in quotes with an escape, a doubled quote, spaces at an end or text after the quote
+  is an error too; each was read as another path. Change `idd-493-spec-dir-in-the-range`.
+
+- **The link check reads the same under any colour setting of git (#556).** With `color.ui` or `color.grep` set to `always`
+  every marker was reported missing, and with `color.grep.match=normal` a marker in a `.md` file or below the spec directory
+  counted as a test. Change `idd-556-links-without-colour`.
+
+
+- **A comment headed "Implementation Completeness review" is no longer read as the Implementation Complete (#496).** It was chosen
+  when it was the newest, read as a comment from before the spec rule, and passed the archive gate. Also, when verify rejects a
+  `no behaviour change` declaration, the fix posts its plan line before the propose, so an interrupted unattended run can
+  go on. Change `idd-496-heading-and-first-change`.
+- **A spec check no longer ends without an answer (#558).** `spec-change.py archived` printed a traceback and exited 1,
+  which reads as `refuse`, when a directory name below `changes/` was not valid UTF-8; it answers `error` now. One git command
+  has ten minutes: a tree with millions of paths could hold an unattended run without a word. Change `idd-558-checks-answer`.
+- **A `## Diagnosis` heading inside a code block no longer counts as a Diagnosis (#819).** A comment that showed how
+  a Diagnosis is written replaced the real one for every reader: the gate, the type reads of `idd-all` and
+  `idd-close`, and `check-diagnosis-readiness.sh`, where it was a documented limitation (#65). `idd-close`
+  Step 3.6 takes what may follow the word from the same rule, so `## Diagnosis Decisions` is another heading there too.
+- **`idd-close` Step 1.6 matches file names that are not ASCII, and sees what a merge commit deletes (#818, #819).**
+  git prints such a name escaped by default, so a checked item that named `docs/測.md` was reported as "not in the
+  issue's commits", and a test file in a top-level `tests/` was not recognized. Names are now read unescaped; a
+  name git still quotes (a tab or a quotation mark in it) becomes a warning. `close-final-state.py` reads a merge
+  commit of the issue by its diff against the first parent, so a file it deletes is listed.
+- **`idd-close` Step 3.6 reads the Residue of a Diagnosis by someone who can write (#814).** It picked the newest
+  comment with a Diagnosis heading whoever wrote it, so on a public repository anyone could hide the residue the
+  maintainer declared behind a `(none)`. Newer comments that are passed over for their author are counted in one
+  line.
+- **A failed write to the chain's spawn manifest is shown (#812).** `idd-implement` Step 5.7 ended the call of
+  `manifest-append.sh` with `2>/dev/null || true`; no manifest is already exit 0, so the suffix could only hide a
+  real failure. It now prints one line with the exit code and goes on. `idd-diagnose` and `idd-plan` described the
+  call in prose; they hold it as a block, and the suite checks that no call hides an exit code.
+- **The remaining array loops of `idd-issue` run under bash 3.2 with `set -u` when the array is empty (#807).**
+  Pasted images, Telegram attachments, tracking repositories and their cross-links used `"${a[@]}"`, which the
+  bash of macOS takes for an unset variable when the array is empty. They use `${a[@]+"${a[@]}"}` like the epic
+  block (#785), and the suite that CI runs with bash 3.2 runs each of them empty and with values.
+- **Two steps of `idd-issue` no longer need GraphQL (#806).** `--bundle-mode` looks the `epic` label up with
+  `issue-labels.py exists`, and the baseline tag of Step 3.6 reads the default branch with `gh api`. Both used
+  porcelain that a cloud session refuses, and `gh label list --search` could miss a label that exists. A label
+  lookup that fails is now reported as that, not as a missing label.
+- **`/idd-edit --body-file` reads a file in your own macOS temporary directory whatever `TMPDIR` is (#801).** The
+  path check refused `/var/folders/…/T` when the helper ran with `TMPDIR` set elsewhere, for example outside a
+  sandbox the file was written in. Other paths under `/var` and `/etc` are refused as before, and the message now
+  names the directories that are accepted.
+- **Three cases the checks of `/idd-edit --correct` missed (#800).** Turning a `<details open>` whose closing tag
+  stands below the section into `<details>` (or back) is refused: the text below would start collapsed. Tags are
+  read with their quoted attribute values, so `<details title="a < b">` is one tag and the `<s>` in
+  `<span title="<s>">` is none. Of two quotations with the same text, one that was already folded no longer lets
+  the other be folded.
+- **`/idd-edit --correct` says what is wrong when a replacement adds a quotation (#788).** A replacement that kept
+  every `Original text` quotation and added another was refused with "does not preserve an Original text
+  quotation", pointing at the new one. It is still refused; the message now says that a quotation is added, which
+  one, and that the words go into a decision comment. When a quotation is missing, the message names that one.
+- **Issue bodies with backslashes survive zsh (#802).** The `echo` of zsh reads backslash sequences in its argument:
+  `\nu` becomes a line break and everything after `\cdot` is dropped. `idd-all-chain` (the proceed-anyway audit)
+  and `idd-clarify --status` passed the body through it and wrote the result back. Both compose the new body with
+  the new `scripts/issue-body.py`, which changes one place and keeps every other byte. `idd-clarify` also no
+  longer mixes gh's stderr into the body it read. Every other `echo "$VAR" |` in the skills, references and rules
+  is now `printf`, and a suite keeps it so.
+- **`idd-update` no longer deletes an audit block that stands below `## Current Status` (#791).** `/idd-clarify`
+  and `idd-issue` Step 4.7 append their block to the end of the body. On an issue that already had a Current
+  Status the block stood below it, and the next update cut it away with the old status: the `### Clarity Surface`
+  table was gone and the gate of `idd-diagnose` let an unanswered question through. The splice now moves such a
+  block, its text unchanged, to above the new status. The list is closed: `### Clarity Surface`,
+  `### Linked-Context Siblings`, `### Chain pre-flight`.
 - **What the review of this batch found in the close stage (#641, #517, #589, #576, #464, #652, #618).** A merge by
   decision needs a Decision comment that names the verify report, its full commit and the merge in one fixed line
   (`close-stage.py approval-line` prints it, `idd-comment --approve-merge` adds it) and quotes the person; it is read

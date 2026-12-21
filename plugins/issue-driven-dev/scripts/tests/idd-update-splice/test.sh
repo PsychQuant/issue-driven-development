@@ -137,6 +137,31 @@ refused "the heading with trailing spaces (not the line idd-update writes)" $'Pr
 refused "a ## heading after the anchor" $'Problem.\n\n---\n\n## Current Status\nold\n\n## Impact\nreal text'
 keeps "A, ### sections after the anchor go with the old status" $'Problem.\n\n---\n\n## Current Status\nold status\n\n### Key Decisions\n- d' $'Problem.'
 keeps "A, a break written as *** is kept" $'Problem.\n\n***\n\n## Current Status\nold status' $'Problem.\n\n***'
+
+# audit blocks below Current Status (#791): idd-clarify and idd-issue Step 4.7 append to the end of the body, so on an
+# issue that has a Current Status their block stands below it, and the block used to be cut away with the old status
+# spec-example: append-vs-modify-discipline / audit blocks around Current Status
+CLAR=$'### Clarity Surface(idd-clarify run 2026-12-18T07:56:40Z)\n\n| Type | Source | Question for you | Status |\n|---|---|---|---|\n| ambiguity | "x" | which? | surfaced |'
+SIBS=$'### Linked-Context Siblings Filed\n\nFiled: #7'
+CHAIN=$'### Chain pre-flight: diagnosis bypassed\n\n- **User choice**: proceed anyway'
+OLD=$'---\n\n## Current Status\n\nold status\n\n### Key Decisions\n- d'
+audit_out() { # $1 = label, $2 = body, $3 = the exact text expected above the new status
+  local out; out="$(splice "$2")"; out="${out%<END>}"
+  assert_eq "$1" "$3"$'\n\n'"$NEW_STATUS" "$out"
+}
+audit_out "a Clarity Surface below Current Status is kept, above the new block" $'Problem.\n\n'"$OLD"$'\n\n'"$CLAR" $'Problem.\n\n'"$CLAR"
+audit_out "two audit blocks below it keep their order" $'Problem.\n\n'"$OLD"$'\n\n'"$CLAR"$'\n\n---\n\n'"$SIBS" $'Problem.\n\n'"$CLAR"$'\n\n'"$SIBS"
+audit_out "the chain's audit is kept; a status section after it is not" $'Problem.\n\n'"$OLD"$'\n\n'"$CHAIN"$'\n\n### Commits\n- old status' $'Problem.\n\n'"$CHAIN"
+audit_out "one above and one below" $'Problem.\n\n'"$SIBS"$'\n\n'"$OLD"$'\n\n'"$CLAR" $'Problem.\n\n'"$SIBS"$'\n\n'"$CLAR"
+audit_out "the heading inside a fence of the old status is not an audit block" $'Problem.\n\n'"$OLD"$'\n\n```\n### Clarity Surface\n```' 'Problem.'
+refused "HTML inside an audit block below Current Status" $'Problem.\n\n'"$OLD"$'\n\n'"$CLAR"$'\n\n<details>\n\nmore'
+# the gate of idd-diagnose answers the same before and after an update, and a second update changes nothing
+gate() { printf '%s\n' "$1" | python3 -I "$PLUGIN/scripts/clarity-gate.py" --issue 7 2>/dev/null; }
+BEFORE=$'Problem.\n\n'"$OLD"$'\n\n'"$CLAR"; AFTER="$(splice "$BEFORE")"; AFTER="${AFTER%<END>}"
+assert_grep "the gate refuses the surfaced row before the update" "VERDICT=refuse" "$(gate "$BEFORE")"
+assert_eq "...and after it" "$(gate "$BEFORE")" "$(gate "$AFTER")"
+assert_eq "a second update gives the same body" "$AFTER<END>" "$(splice "$AFTER")"
+
 # what is sent is exactly the spliced body
 : > "$SENT"; OUT="$(splice $'Text\n')"; OUT="${OUT%<END>}"
 assert_eq "the body sent through gh-egress is the spliced body" "$OUT" "$(cat "$SENT")"

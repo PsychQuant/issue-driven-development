@@ -260,29 +260,17 @@ tests:
 ---
 ### Requirement: Stage 4 SHALL dispatch with warn-continue and write JSONL audit trail
 
-In Stage 4, the skill SHALL execute each routing decision sequentially via the appropriate `gh` command (`gh issue create` / `gh issue comment` / `gh issue edit` / no-op for skip). For each action:
+In Stage 4, the skill SHALL execute each routing decision sequentially. Each dispatch action (`create` / `comment` / `edit`; no-op for skip) SHALL be issued through the `scripts/gh-egress.sh` privacy-scrubbing choke-point wrapper (`scripts/gh-egress.sh create|comment|edit …`), NOT via raw `gh issue create/comment/edit`. Each drafted action body SHALL therefore pass the repo-aware privacy-scrubbing gate before dispatch. For each action:
 
 1. On success, the skill SHALL append the action to the JSONL log with success metadata (issue_url, comment_url, duration_ms)
 2. On failure, the skill SHALL NOT abort. The skill SHALL log the error in the JSONL `actions[i].error` field with a `retry_hint` field suggesting manual recovery, then continue to the next action.
 3. After all actions complete (success or failure), the skill SHALL print a summary: `N succeeded, M failed (see jsonl), K skipped`
 
+A dispatch action that the privacy-scrubbing gate blocks at ENFORCE strictness (unconfirmed redaction) SHALL be treated as a non-dispatched action for that finding (recorded with a gate-block reason), and SHALL NOT abort the remaining actions — consistent with the warn-continue contract.
+
 The skill SHALL NOT attempt rollback of successful actions when subsequent actions fail.
 
-#### Scenario: Successful dispatch writes complete JSONL
-
-- **WHEN** Stage 4 dispatches 5 actions and all succeed
-- **THEN** JSONL file at `.claude/.idd/issue-runs/<run_id>.jsonl` contains 5 action entries
-- **AND** summary prints `5 succeeded, 0 failed, 0 skipped`
-
-#### Scenario: Mid-stream failure does not abort
-
-- **WHEN** Stage 4 dispatches 5 actions, the 3rd fails (e.g., GitHub API rate limit)
-- **THEN** actions 1, 2 are dispatched and recorded as success
-- **AND** action 3 is recorded with `error: "<api error message>"` and `retry_hint`
-- **AND** actions 4, 5 are still attempted and recorded
-- **AND** summary prints with the failure count
-
-##### Example: JSONL schema entry
+The JSONL file has this shape:
 
 ```json
 {
@@ -304,20 +292,26 @@ The skill SHALL NOT attempt rollback of successful actions when subsequent actio
 }
 ```
 
+#### Scenario: Successful dispatch writes complete JSONL
 
-<!-- @trace
-source: add-multi-finding-source-mode-to-idd-issue
-updated: 2026-05-10
-code:
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
-  - plugins/issue-driven-dev/.claude-plugin/plugin.json
-  - plugins/issue-driven-dev/references/usecase-routing.md
-  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-edit/SKILL.md
-  - README.md
--->
+- **WHEN** Stage 4 dispatches 5 actions and all succeed
+- **THEN** JSONL file at `.claude/.idd/issue-runs/<run_id>.jsonl` contains 5 action entries
+- **AND** summary prints `5 succeeded, 0 failed, 0 skipped`
+
+#### Scenario: Mid-stream failure does not abort
+
+- **WHEN** Stage 4 dispatches 5 actions, the 3rd fails (e.g., GitHub API rate limit)
+- **THEN** actions 1, 2 are dispatched and recorded as success
+- **AND** action 3 is recorded with `error: "<api error message>"` and `retry_hint`
+- **AND** actions 4, 5 are still attempted and recorded
+- **AND** summary prints with the failure count
+
+#### Scenario: Each dispatch action routes through the egress gate
+
+- **WHEN** Stage 4 dispatches any `create` / `comment` / `edit` action
+- **THEN** it SHALL invoke `scripts/gh-egress.sh <verb> …` rather than raw `gh issue <verb> …`
+- **AND** the drafted body SHALL pass the privacy-scrubbing self-review before dispatch
+- **AND** a body blocked at ENFORCE without confirmation SHALL be recorded as non-dispatched for that finding without aborting the remaining actions
 
 ---
 ### Requirement: Each dispatched action body SHALL contain audit trail footer
@@ -549,3 +543,32 @@ code:
   - plugins/issue-driven-dev/skills/idd-edit/SKILL.md
   - README.md
 -->
+
+---
+### Requirement: An open question in multi-finding mode is recorded in the format of idd-clarify
+
+Multi-finding mode does not run `/idd-clarify`. When a drafted issue has a question the user has not answered, `idd-issue` SHALL say how to record it: a `### Clarity Surface` block at the end of the body, with the table header of `/idd-clarify` Step 5a, one question in each row, and the Status `surfaced`. No other Status value SHALL be written for an unanswered question. A draft without such a question SHALL NOT get the block.
+
+#### Scenario: A finding with an open question
+
+- **WHEN** a multi-finding run creates an issue whose draft has one unanswered question
+- **THEN** its body ends with a Clarity Surface block with one `surfaced` row, and `/idd-diagnose` Step 0.5 stops on it as an open question
+
+##### Example: an open question in a multi-finding draft
+
+| Status of the rows of the template of `/idd-clarify` Step 5a | What `clarity-gate.py` counts |
+| --- | --- |
+| `surfaced` | refuse, `SURFACED=3`, `UNRECOGNISED=0` |
+| `open` | refuse, `SURFACED=0`, `UNRECOGNISED=3` |
+
+<!-- @trace
+source: idd-837-open-questions
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/clarity-gate/test.sh
+-->
+
+---

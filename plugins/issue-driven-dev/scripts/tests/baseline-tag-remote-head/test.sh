@@ -46,9 +46,9 @@ require "the block tags and pushes" grep -q 'git push "$PUSH_REMOTE" "$TAG"' "$B
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/gh" <<'STUB'
 #!/usr/bin/env bash
-# only `gh repo view <repo> --json defaultBranchRef -q ...` is expected
+# only `gh api repos/<repo> --jq .default_branch` is expected (#806)
 case "$*" in
-    *defaultBranchRef*) printf '%s\n' "${STUB_DEFAULT_BRANCH-main}" ;;
+    *'--jq .default_branch'*) printf '%s\n' "${STUB_DEFAULT_BRANCH-main}" ;;
     *) echo "unexpected gh call: $*" >&2; exit 1 ;;
 esac
 STUB

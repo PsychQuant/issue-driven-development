@@ -17,9 +17,14 @@ whose NEWEST change is a delete, tab-separated:
 
     <sha of the deleting commit> TAB <path> TAB <new path when that commit renamed it, else empty>
 
-Paths are spelled as `git log --name-only` spells them in the same repository
-(C-quoted when git quotes them), so they compare equal to the caller's list.
+Paths are spelled as `git -c core.quotepath=off log --name-only` spells them, so they
+compare equal to the caller's list and to what a person writes (#818). git still quotes a
+name with a tab, a line break, a quotation mark or a backslash.
 A file that was only deleted, or added again after the delete, is not listed.
+
+A merge commit that PATTERN selects is read by its diff against the first parent (#819):
+what it changes is a change like any other, but an add in it does not make a file one the
+issue added, because such a merge also brings in the files of other issues.
 
 One query over all the commits, without a pathspec: a pathspec makes git simplify
 history, and an add and a delete on a side branch that was merged with a merge
@@ -37,7 +42,8 @@ import subprocess
 import sys
 
 STATUSES = frozenset("ADMTUXB")
-SHA_RE = re.compile(r"^[0-9a-f]{4,64}$")
+COMMIT_RE = re.compile(r"^([0-9a-f]{4,64})((?: [0-9a-f]{4,64})*)$")
+PLAIN_NAMES = ["-c", "core.quotepath=off"]
 
 
 def usage(msg):
@@ -81,33 +87,35 @@ def git(cwd, args):
         cannot("git could not be run (%s)" % exc)
     if proc.returncode != 0:
         detail = proc.stderr.decode("utf-8", "replace").strip().splitlines()
-        cannot("git %s exited %d%s" % (args[0], proc.returncode, (": " + detail[-1]) if detail else ""))
+        cannot("git %s exited %d%s" % (next(a for a in args if a[0] != "-" and "=" not in a), proc.returncode, (": " + detail[-1]) if detail else ""))
     return proc.stdout.decode("utf-8", "surrogateescape")
 
 
 def changes_newest_first(cwd, grep):
-    """[(sha, status, path)] in the order git log prints them (newest first)."""
-    out = git(cwd, ["log", "-E", "--grep=" + grep, "--topo-order", "--no-renames", "--no-show-signature", "--name-status", "--format=@%h"])
+    """[(sha, status, path, is a merge)] in the order git log prints them (newest first)."""
+    out = git(cwd, PLAIN_NAMES + ["log", "-E", "--grep=" + grep, "--topo-order", "--no-renames", "--no-show-signature",
+                                  "--diff-merges=first-parent", "--name-status", "--format=@%h %p"])
     rows = []
-    sha = None
+    sha, merge = None, False
     for line in out.split("\n"):
         if line == "":
             continue
         if line.startswith("@"):
-            sha = line[1:]
-            if not SHA_RE.match(sha):
+            commit = COMMIT_RE.match(line[1:].rstrip())   # a root commit has no parent
+            if not commit:
                 cannot("unexpected commit line")
+            sha, merge = commit.group(1), len(commit.group(2).split()) > 1
             continue
         status, tab, path = line.partition("\t")
         if sha is None or tab != "\t" or status not in STATUSES or path == "" or "\t" in path:
             cannot("unexpected line in the git log output")
-        rows.append((sha, status, path))
+        rows.append((sha, status, path, merge))
     return rows
 
 
 def renamed_to(cwd, sha, path):
     """The path SHA renamed PATH to, or '' (also when that cannot be read)."""
-    cmd = ["git"] + (["-C", cwd] if cwd else []) + ["show", "-M", "--no-show-signature", "--diff-filter=R", "--name-status", "--format=", sha]
+    cmd = ["git"] + (["-C", cwd] if cwd else []) + PLAIN_NAMES + ["show", "-M", "--diff-merges=first-parent", "--no-show-signature", "--diff-filter=R", "--name-status", "--format=", sha]
     try:
         proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     except OSError:
@@ -124,17 +132,18 @@ def renamed_to(cwd, sha, path):
 def main(argv):
     grep, cwd = parse_args(argv)
     newest = {}  # path -> (sha, status) of its newest change
-    oldest = {}  # path -> status of its oldest change
+    oldest = {}  # path -> status of its oldest change in a commit that is no merge
     order = []
-    for sha, status, path in changes_newest_first(cwd, grep):
+    for sha, status, path, merge in changes_newest_first(cwd, grep):
         if path not in newest:
             newest[path] = (sha, status)
             order.append(path)
-        oldest[path] = status
+        if not merge:
+            oldest[path] = status
     lines = []
     for path in sorted(order):
         sha, status = newest[path]
-        if status == "D" and oldest[path] == "A":
+        if status == "D" and oldest.get(path) == "A":
             lines.append("%s\t%s\t%s" % (sha, path, renamed_to(cwd, sha, path)))
     data = "".join(line + "\n" for line in lines)
     sys.stdout.buffer.write(data.encode("utf-8", "surrogateescape"))

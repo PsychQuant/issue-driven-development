@@ -184,6 +184,9 @@ if extract idd-all && extract_marked idd-all merged-branch; then
     done
   done
   check idd-all 'echo "keep=$KEEP_BRANCH"' "keep=1" '#5' --keep-branch
+  # #629: a mistyped flag is not ignored: the person believes the run goes on without the seat
+  check idd-all 'echo "accept=$ACCEPT_NO_XM"' "accept=1" '#5' --accept-no-cross-model
+  check idd-all 'echo "accept=$ACCEPT_NO_XM"' "accept=" '#5'
   # the same two rows with a config file that has no such field
   check_mb '{"pr_policy": "always"}' "mb=keep review=" - '#5' --keep-branch
   check_mb '{"pr_policy": "always"}' "mb=keep review=--review" - --keep-branch '#5' --review
@@ -200,6 +203,12 @@ if extract idd-all-chain; then
   check idd-all-chain "$SHOW" "roots=7 12 traversal=bfs review= cwd= lowest=7" '#12' '#7' --bfs
   check idd-all-chain "$SHOW" "roots=3 traversal=dfs review=--review cwd= lowest=3" '#3' --review
   check idd-all-chain "$SHOW" "roots=3 9 traversal=dfs review= cwd=/tmp/x lowest=3" '#3' --cwd /tmp/x '#9'
+  # spec-example: idd-all-chain / the flag of a chain reaches its sub-runs
+  SUB=$(sed -n 's/^  Skill(skill="issue-driven-dev:idd-all", args=\(".*"\))$/\1/p' "$SKILLS/idd-all-chain/SKILL.md")
+  PASSED="CURRENT=3 CWD=/c; printf '%s' $SUB"
+  check idd-all-chain "$PASSED" "#3 --in-chain --cwd /c --accept-no-cross-model" '#3' --accept-no-cross-model
+  check idd-all-chain "$PASSED" "#3 --in-chain --cwd /c --review --accept-no-cross-model" --accept-no-cross-model '#3' --review
+  check idd-all-chain "$PASSED" "#3 --in-chain --cwd /c" '#3'
 fi
 
 echo "── idd-clarify Step 1"

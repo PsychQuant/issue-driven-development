@@ -9,6 +9,10 @@
 ## 1. Preflight（建立任何東西之前）
 
 ```bash
+# #748: only the absolute entries of PATH: an empty or relative one is the repository, and a file in it would run
+P_LEFT="$PATH:"; P_ABS=""; while [ -n "$P_LEFT" ]; do case "$P_LEFT" in /*) P_ABS="${P_ABS:+$P_ABS:}${P_LEFT%%:*}" ;; esac; P_LEFT="${P_LEFT#*:}"; done
+# an empty PATH is the current directory too: with no absolute entry left, look nothing up (PR #853 review)
+[ -n "$P_ABS" ] || { P_ABS=/nonexistent-idd-path; echo "✗ spec preflight: PATH holds no absolute directory, so no command is looked up; stopping" >&2; }; export PATH="$P_ABS"
 PERM=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/lib/gh-rest.sh" repo-view --repo "$GITHUB_REPO" --json viewerPermission 2>/dev/null | jq -r '.viewerPermission // ""' 2>/dev/null)
 case "$PERM" in
   WRITE|MAINTAIN|ADMIN) CAN_WRITE=yes ;;
@@ -165,9 +169,10 @@ Implementation Plan 留言（Plan tier 由 `idd-plan` 貼，Simple 由 `idd-impl
 
 - 輕量形式（Simple 與 Plan tier 都用；經 `idd-plan` 的 run 在核准之後才 propose）：不做 discuss、不寫 design，只寫短的 proposal、spec delta 與 tasks。
 - 每一條新增或改到的 requirement 二選一。寫得出檢查的：至少一個 `##### Example:`，標題在該 capability 裡唯一，每個 Example 都有一個帶標記的測試。整條都寫不出檢查的：**不寫** `##### Example:`，在 requirement 底下寫一行 `No executable check:` 加理由。
-- 兩者不能併用來省掉測試：第 5 步的 `links` 只在 requirement 底下**沒有任何** `##### Example:` 時才讀 `No executable check:` 那一行；只要有 Example，每個 Example 都要找得到標記，那一行不算數，檢查回 `missing`。這要到封存之後才會被擋下，修正得另開一輪 `idd-<N>-fix<k>`（#657）。
+- 兩者不能併用來省掉測試：第 5 步的 `links` 只在 requirement 底下**沒有任何** `##### Example:` 時才讀 `No executable check:` 那一行；只要有 Example，每個 Example 都要找得到標記，那一行不算數，檢查回 `missing`。第 4 步的 `delta-check` 會先列出寫在 Example 底下的那一行與重複的 Example 標題（#657）；留到封存之後才改，要另開一輪 `idd-<N>-fix<k>`。
 - 所有 Example 共用的定義（例如 fixture）新的 capability 放在 `## Purpose` 底下的 `###` 子段落；主規格已經有這個 capability 時寫進用到它的 requirement，因為封存保留原本的 Purpose，不採用 delta 的。`spectra archive` 只留 Purpose 與 Requirements，delta 裡其他的 `##` 段落會消失，沒有任何訊息（#557）。
-- tasks 裡每個 Example 對應一個測試 task，測試檔要帶標記 `spec-example: <capability> / <Example title>`。
+- tasks 裡每個 Example 對應一個測試 task，測試檔要帶標記 `spectra-scenario: <capability> / <Scenario 標題> / <Example title>`（Scenario 是 Example 所在的那一個）：第 5 步的連結檢查與 `spectra coverage` 都讀它（#795）。只寫 `spec-example: <capability> / <Example title>` 的舊測試在連結檢查照樣算數、不必改，但 `spectra coverage` 讀不到；`spectra-verify` 對這種測試回報沒有覆蓋時，以連結檢查為準。
+- 合併之後才做得到的工作不寫進 `tasks.md`（#665）：封存在開 PR 之前，這種 task 勾不完，刪掉又會被 `spectra-verify` 判成沒做。包括合併本身、合併後的安裝或部署、要等別人確認才能做的關閉。proposal 也不承諾它們；寫在 Implementation Complete 的 `### After the merge`（第 6 步）。
 - 要替 requirement 改名時，照 Spectra 3.0.0 會套用的寫法（#617）：delta 的 `## RENAMED Requirements` 底下，名稱**不包反引號**，`TO:` 縮排兩格、接在 `FROM:` 那一項底下：
 
   ```markdown
@@ -237,12 +242,12 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" delta-check --cwd "$CWD" 
    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" archive-settle --cwd "$CWD" --change "$CHANGE" --issue "${NUMBER:-${N:-}}"
    ```
 
-   - `ok`：主規格有 change 說的每一個段落、新增、修改、改名與移除，連內文也一致。它順手做了兩件事，印在 `removed` 與 `untraced`：這個 change 移除了某個 capability 的最後一條 requirement 時，刪掉那份只剩 Purpose 的主規格（#664）；追溯區塊（`<!-- @trace … -->`）的 `code:`、`tests:` 只留這張 issue 的 commit 改過的檔案（Spectra 會把工作區裡不相干、沒追蹤的檔名也寫進去，#678）。兩者都跟封存放進同一個 commit。
+   - `ok`：主規格有 change 說的每一個段落、新增、修改、改名與移除，連內文也一致。它順手做了兩件事，印在 `removed` 與 `untraced`：這個 change 移除了某個 capability 的最後一條 requirement 時，刪掉那份只剩 Purpose 的主規格（#664）；追溯區塊（`<!-- @trace … -->`）的 `code:`、`tests:` 只留這張 issue 的 commit 改過的檔案（Spectra 會把工作區裡不相干、沒追蹤的檔名也寫進去，#678）。兩者都跟封存放進同一個 commit。`spectra archive` 從 `.gitignore` 拿掉自己那一行、或拿掉主規格檔尾的換行時，它也放回去（`.gitignore` 印在 `restored`，#789）。
    - `mismatch`：封存漏掉了 `mismatch` 列的東西。不 commit，停下，把那幾行轉給人；工作樹裡的封存與主規格保持原樣。
    - `error`、結束碼 64 或沒有輸出：停下回報，不 commit。
 
    確認之後跑 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" scrub-authors --cwd "$CWD"`，拿掉 `spectra archive` 寫進 `archived_by` 的 email（#611），印法與第 3 步相同；不是 `ok` 就停下，不 commit。
-4. commit：`chore: archive <change 名稱> (#N)`。
+4. commit：`chore: archive <change 名稱> (#N)`，只放 `archive-settle` 印的 `commit` 那幾個路徑：對每一個跑 `git -C "$CWD" --literal-pathspecs add -A -- <路徑>`，再 `git -C "$CWD" --literal-pathspecs commit -m … -- <同樣那幾個路徑>`，不用 `git add -A`。`--literal-pathspecs` 讓 `*`、`?` 這類字元照字面讀，不會比對到 `outside` 的檔；`commit -- <路徑>` 只收這些路徑，別人先暫存的檔不會進來。`outside` 有東西時印出來：那是工作樹裡別的改動，或封存動到的其他檔，不放進這個 commit，也不還原；不停下。
 5. 連結檢查：
 
 ```bash
@@ -284,7 +289,7 @@ print("; link-base: " + r if r else "")' 2>/dev/null); stopping" >&2
 fi
 ```
 
-`git merge-base HEAD FETCH_HEAD`（剛從遠端 fetch 的預設 branch）在 PR path 是分岔點；在 direct-commit path 是 run 還沒推的 commit 之前那一個。程式 repo 沒有 remote、用 `spec_archive` 指到本機 branch 時（#547，見 `config-protocol.md`），沒有「還沒推的 commit」這條界線，起點改由 `link-base` 給：這張 issue 的 baseline tag（`auto_tag.baseline_format`，預設 `idd-<N>-baseline`；是 HEAD 的祖先、而且不是 HEAD 本身時），否則 HEAD 歷史裡第一個引用這張 issue 的 commit 的父 commit——引用指 `#<N>`（左右邊界同 `pr-issue-matching.md`），或設定檔 `github_repo` 那個 repo 的 `<owner>/<repo>#<N>`（程式 repo 與 issue repo 分開時 commit 就是這樣寫的）；兩者都沒有就停下，不退回 `merge-base`（direct-commit 時那是 HEAD，範圍是空的）。沒有設定的 repo，`link-base` 回 `remote`、不讀 issue 號，照舊 fetch；但回答裡的 `has_remote` 不是 true（repo 根本沒有 remote）時不 fetch，停下並說明（git 會把名為 `origin` 的本機路徑當成 remote）。錯誤訊息以 `link-base:` 開頭。沒有印出 JSON（`SPEC_BASE` 取不到）就停下回報。`missing` 就補測試或標記再跑一次。要改的是 requirement 本身（例如寫了一個寫不出檢查的 Example）時，不改 `archive/` 底下的檔案，也不繞過 Spectra 直接改主規格：照第 7 步另建一個 change 修改那條 requirement，封存後再跑。`error` 停下回報。
+`git merge-base HEAD FETCH_HEAD`（剛從遠端 fetch 的預設 branch）在 PR path 是分岔點；在 direct-commit path 是 run 還沒推的 commit 之前那一個。程式 repo 沒有 remote、用 `spec_archive` 指到本機 branch 時（#547，見 `config-protocol.md`），沒有「還沒推的 commit」這條界線，起點改由 `link-base` 給：這張 issue 的 baseline tag（`auto_tag.baseline_format`，預設 `idd-<N>-baseline`；是 HEAD 的祖先、而且不是 HEAD 本身時），否則 HEAD 歷史裡第一個引用這張 issue 的 commit 的父 commit（那個 commit 是 root commit 時用 git 的空 tree，#563）——引用指 `#<N>`（左右邊界同 `pr-issue-matching.md`），或設定檔 `github_repo` 那個 repo 的 `<owner>/<repo>#<N>`（程式 repo 與 issue repo 分開時 commit 就是這樣寫的）；兩者都沒有就停下，不退回 `merge-base`（direct-commit 時那是 HEAD，範圍是空的）。沒有設定的 repo，`link-base` 回 `remote`、不讀 issue 號，照舊 fetch；但回答裡的 `has_remote` 不是 true（repo 根本沒有 remote）時不 fetch，停下並說明（git 會把名為 `origin` 的本機路徑當成 remote）。錯誤訊息以 `link-base:` 開頭。沒有印出 JSON（`SPEC_BASE` 取不到）就停下回報。`missing` 就補測試或標記再跑一次。要改的是 requirement 本身（例如寫了一個寫不出檢查的 Example）時，不改 `archive/` 底下的檔案，也不繞過 Spectra 直接改主規格：照第 7 步另建一個 change 修改那條 requirement，封存後再跑。`error` 停下回報。
 
 6. 確認宣告與 HEAD 一致：把第 6 步要貼的 `**Spec**:` 行寫進一個暫存檔，跑 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" archived --file <暫存檔> --cwd "$CWD" --ref HEAD`，要 `pass`。
 
@@ -308,13 +313,15 @@ fi
 1. 每個 change 封存後的 `tasks.md` 的 checkbox 行，照原樣抄；沒有 change 的 issue 改抄 Implementation Plan 的項目與最終狀態。
 2. 〈Strategy〉裡沒有任何 task 對應的項目，各寫一行：做了寫 `- [x]`；沒做寫 `- [~]`（這次跳過）或 `- [-]`（決定不做），後面附原因。
 
-只有 `idd-all` Phase 3b（Spectra tier）不寫這一節：它的清單在 issue 正文的 `## Current Status` > `### Tasks`。
+合併之後才做得到的工作（第 3 步）列在 `### Checklist` 之後的 `### After the merge`，每項一行、不帶 checkbox，寫明誰做（#665）：`/idd-close` 的 checklist gate 只看 checkbox，不會被它擋下，結案摘要再逐項寫做了沒有。〈Strategy〉裡屬於這種的項目，Checklist 寫 `- [~] … — after the merge`。沒有這種工作就不寫這一節。
+
+只有 `idd-all` Phase 3b（Spectra tier）不寫 Checklist：它的清單在 issue 正文的 `## Current Status` > `### Tasks`。
 
 四種寫法，不得自創第五種：`**Spec**: change <名稱>[, <名稱>…]`（這張 issue 所有封存了的 change，依時間順序）、`**Spec**: no behaviour change`、`**Spec**: third-party clone`、`**Spec**: declined by the repository owner`。這一行只寫宣告本身：屬於第 2 步 (a)–(d) 的哪一種、為什麼，寫在別行。這一行不放在 code block 裡。
 
 ## 7. verify 之後的修正
 
-宣告 `no behaviour change` 被 verify 否決（豁免不成立的 HIGH）→ 修正就是補上規格：照第 3 到 5 步建這張 issue 的第一個 change `idd-<N>-<slug>`，封存後新的 Implementation Complete 改宣告 `change <名稱>`。
+宣告 `no behaviour change` 被 verify 否決（豁免不成立的 HIGH）→ 修正就是補上規格：propose 之前先貼一則 `## Implementation Plan (fix round <k>)`，寫 `**Spec plan**: change idd-<N>-<slug>`（最新的 plan 還寫著 `no behaviour change` 時，中斷後重跑會停在第 3 步，#496），再照第 3 到 5 步建這張 issue 的第一個 change `idd-<N>-<slug>`，封存後新的 Implementation Complete 改宣告 `change <名稱>`。
 
 修正新增或修改了 requirement → 再建一個 change，名稱就是 `idd-<N>-fix<k>`（k 是 verify 的輪數，不加 slug）。propose 之前先貼一則 `## Implementation Plan (fix round <k>)`，寫 `**Spec plan**: change idd-<N>-fix<k>`，讓中途斷掉的修正輪重跑時接得上；走第 3 步的輕量形式，在下一輪 verify 之前照第 5 步封存，新的 Implementation Complete 列出這張 issue 的所有 change。requirement 與 Example 已經有、只是測試沒寫對 → 只補測試。Blocking 的修正要留下一條寫出該性質的 requirement、Example，以及一個在修正前的 commit 上會失敗的測試。
 

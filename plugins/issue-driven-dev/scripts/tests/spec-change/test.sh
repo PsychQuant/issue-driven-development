@@ -22,7 +22,7 @@
 # spec-example: spec-on-every-issue / reading the Spec plan line
 # spec-example: spec-on-every-issue / lines of change metadata before and after
 # spec-example: spec-on-every-issue / which files scrub-authors reads
-# spec-example: spec-on-every-issue / the wrapper's two calls
+# spec-example: spec-on-every-issue / the wrapper's calls to scrub-authors
 # spec-example: spec-on-every-issue / the close-out order restated by idd-implement and idd-all
 #
 # Fixture specs below use the made-up capability `cap`, so the markers inside
@@ -1700,7 +1700,7 @@ run scrub-authors --cwd "$WORK/sa-not-git"
 assert_eq "scrub-authors: not a git repository → error" error "$(printf '%s' "$OUT" | field status)"
 assert_exit "scrub-authors: not a git repository → exit 2" 2 "$RC"
 
-echo "spec-change: scrub-authors (Example: the wrapper's two calls)"
+echo "spec-change: scrub-authors (Example: the wrapper's calls to scrub-authors)"
 SA_WRAP="$HERE/../../../references/spec-wrapper.md"
 # A section runs from its heading to the next heading of the same or a higher level, whatever that heading is
 # called (#614): an extract that ends at a heading named here would go on past a new heading put in between,

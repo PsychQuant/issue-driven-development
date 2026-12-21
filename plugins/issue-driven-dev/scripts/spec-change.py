@@ -19,6 +19,8 @@ file) and exits with a fixed code. A usage error prints to stderr and exits 64.
       A test is tied to an Example by `spec-example: <capability> / <Example>` or by Spectra's own
       `spectra-scenario: <capability> / <Scenario> / <Example>`; a requirement without an Example also by
       `spectra-scenario: <capability> / <Scenario>` for one of its Scenarios (#754).
+      An Example that is in a capability's spec at --base and not at --head, while a file that counts still
+      carries its marker, is listed too (#760).
       --file <comment>: the issue's Implementation Complete. When it declares no change (no behaviour change,
       third-party clone, declined, or a comment from before the rule) and neither revision holds a spec, there is
       nothing to link: ok, with the form as the reason (#660). Otherwise a head without any spec is an error.
@@ -76,7 +78,9 @@ file) and exits with a fixed code. A usage error prints to stderr and exits 64.
   plan      --comments <file> [--spec-change <name>]
       What does the newest Implementation Plan by a writer say on its **Spec plan**: line?
       {"form": proposed|change|no-behaviour-change|third-party-clone|declined|none|invalid|mismatch, "change": "...",
-       "approved_plan": true|false, "reason": "..."}   exit 0, 1 (invalid, mismatch), 2 (unreadable; no JSON)
+       "approved_plan": true|false, "heading": "...", "reason": "..."}   exit 0, 1 (invalid, mismatch), 2 (unreadable; no JSON)
+      heading (#510): the first line of the comment that was read, "" when there is none; comment_id: its id (null
+      when there is none), which a caller that edits the plan uses.
       approved_plan (#500): that plan is the one idd-plan posted and the maintainer approved: its heading
       line is exactly `## Implementation Plan (Plan tier)` and its form is change, no-behaviour-change,
       third-party-clone or declined. idd-implement posts no plan of its own then.
@@ -85,7 +89,7 @@ file) and exits with a fixed code. A usage error prints to stderr and exits 64.
 
   open-change --cwd <dir> --issue <N>                                           (#500)
       Does issue N have an open change? Runs Spectra's `list --json` and `list --parked --json` in <dir> and
-      names the first change called idd-<N>-…, the active list before the parked one. N is a decimal number
+      names the change called idd-<N>-…; two or more such changes are an error that names them (#496). N is a decimal number
       without a leading zero. A list that cannot be read, is not JSON, or is not an object whose `changes`
       (`parked`) is an array of objects with a string `name` is an error: never "no change".
       {"status": none|open|error, "change": "...", "parked": true|false, "reason": "..."}
@@ -106,7 +110,8 @@ file) and exits with a fixed code. A usage error prints to stderr and exits 64.
       Purpose, Requirements and the four operations (the archive drops its text); a Purpose other than the one the
       main spec already has (the archive keeps the old one); a rename that is not written
       `- FROM: ### Requirement: <old>` with an indented `TO: ### Requirement: <new>` on the next line, without
-      backticks; what validate says is not applied; a failed validate. It changes nothing.
+      backticks; what validate says is not applied; a failed validate; and what `links` refuses whatever tests there
+      are: a `No executable check:` line under an Example, an Example title used twice or empty (#657). It changes nothing.
       {"status": ok|fix|error, "fix": [{"file": "...", "what": "..."}], "reason": "..."}   exit 0, 1, 2
 
   archive-settle --cwd <dir> --change <name> --issue <N>                        (#557, #617, #664, #678)
@@ -117,7 +122,10 @@ file) and exits with a fixed code. A usage error prints to stderr and exits 64.
       (with its directory when that is empty; a `.gitkeep` keeps an empty specs/), and the trace blocks of this
       change keep only files changed by the commits that name the issue and are not on the remote's default
       branch (tracked files when no commit names it; the issue's own files when none of the listed ones is left).
-      {"status": ok, "removed": [...], "untraced": [...]}   exit 0
+      `.gitignore` is put back when the only change since HEAD is that Spectra took its own line out of it, and so is
+      the newline at the end of a main spec (#789). `commit` lists the paths that belong to this archive, for `git add`;
+      `outside` every other path git reports: work of somebody else, or something else the archive touched.
+      {"status": ok, "removed": [...], "untraced": [...], "restored": [...], "commit": [...], "outside": [...]}   exit 0
       {"status": mismatch, "mismatch": ["..."]}   exit 1
       {"status": error, "reason": "..."}   exit 2
 
@@ -136,10 +144,11 @@ file) and exits with a fixed code. A usage error prints to stderr and exits 64.
       Where does the link check start in local mode? The baseline tag (auto_tag.baseline_format, default
       idd-<N>-baseline) when it is an ancestor of HEAD other than HEAD itself, else the parent of the oldest
       commit of HEAD's history naming the issue: #<N> (pr-issue-matching.md guards) or the configuration's
-      github_repo as <owner>/<repo>#<N> (letter case ignored); neither, or a root commit → error. git log is read
+      github_repo as <owner>/<repo>#<N> (letter case ignored); for a root commit, git's empty tree, which `links`
+      takes as --base (#563); neither → error. git log is read
       in UTF-8 with signatures off, and every id must be hexadecimal. The configuration is resolved as archive-ref
       does first: remote (with has_remote) and error never read --issue.
-      {"status": remote|ok|error, "base": "<commit>", "from": baseline-tag|first-commit, "reason": "..."}
+      {"status": remote|ok|error, "base": "<commit or empty tree>", "from": baseline-tag|first-commit, "reason": "..."}
       exit 0 (remote, ok), 2 (error)
 
   scrub-authors --cwd <dir>                                                     (#611)
@@ -190,7 +199,7 @@ SCENARIO_RE = re.compile(r"^#### Scenario:(.*)$")
 NO_CHECK_RE = re.compile(r"^\s*No executable check:(.*)$")
 REQ_LIKE_RE = re.compile(r"^ {0,3}###\s*Requirement\b")   # a heading meant as a requirement
 MARKER_REST = r"\s*(?:-->|\*/)?\s*"                        # what may follow an Example title on its line
-IC_RE = re.compile(r"\s*(?:<!-- idd:comment type=implementation-complete -->|## Implementation Complete)")
+IC_RE = re.compile(r"\s*(?:<!-- idd:comment type=implementation-complete -->|## Implementation Complete(?![A-Za-z0-9_-]))")   # not "## Implementation Completeness review" (#496)
 FENCE_OPEN_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")   # any indentation: a fence inside a list item is a fence
 LINE_SPLIT_RE = re.compile(r"\r\n|\r|\n")   # CommonMark line endings only (str.splitlines also breaks at U+2028 and others)
 TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
@@ -203,6 +212,7 @@ NOT_OPTIONAL = "; the spec change is not optional in a repository you can write 
 DESKTOP_HINT = ("; on macOS the desktop app is the other way: `brew install --cask spectra-app` "
                 "(https://github.com/kaochenlong/spectra-app), then link its command onto PATH")
 NODE_MIN = (22, 14)
+GIT_TIMEOUT = 600   # seconds for one git command (#558): a tree with millions of paths must not hold an unattended run
 
 
 class Usage(Exception):
@@ -239,9 +249,12 @@ def git(cwd, *args, check=True):
     env = dict(os.environ, GIT_LITERAL_PATHSPECS="1")   # a spec_dir is a path, never pathspec magic
     try:
         # core.quotePath=false: paths come back as stored, not quoted (a capability named 中文能力 was skipped)
-        p = subprocess.run(["git", "-c", "core.quotePath=false", "-C", cwd, *args], capture_output=True, env=env)
+        p = subprocess.run(["git", "-c", "core.quotePath=false", "-C", cwd, *args], capture_output=True, env=env,
+                           timeout=GIT_TIMEOUT)
     except FileNotFoundError:
         raise Fail("git is not on PATH")
+    except subprocess.TimeoutExpired:
+        raise Fail(f"git {' '.join(args[:2])} did not end within {GIT_TIMEOUT} seconds")
     if check and p.returncode != 0:
         raise Fail(f"git {' '.join(args[:2])} failed: {p.stderr.decode('utf-8', 'replace').strip()[:200]}")
     return p
@@ -281,7 +294,11 @@ def spec_dir_of(text):
         end = raw.find(raw[0], 1)
         if end == -1:
             raise Fail(f".spectra.yaml spec_dir {raw[:60]!r} has an unclosed quote")
-        value = raw[1:end].strip()
+        value, rest = raw[1:end], raw[end + 1:]
+        # An escape, a doubled quote, a space at an end or text after the quote: not guessed at (#493). Each of them was
+        # read as another path, so the checks looked in a directory that Spectra does not use.
+        if raw[0] == '"' and "\\" in value or value != value.strip() or not re.fullmatch(r"\s*|\s+#.*", rest):
+            raise Fail(f".spectra.yaml spec_dir {raw[:60]!r} cannot be read: write a plain relative path")
     elif raw.startswith("#"):   # "spec_dir: # a comment" names nothing
         value = ""
     else:
@@ -327,6 +344,16 @@ def resolve(cwd, rev):
     if p.returncode != 0:
         raise Fail(f"revision {rev!r} does not exist")
     return p.stdout.decode("utf-8").strip()
+
+
+def empty_tree(top):
+    """The id of git's empty tree in this repository (it depends on the object format). Git knows it without storing it."""
+    return git_text(top, "hash-object", "-t", "tree", os.devnull).strip()
+
+
+def resolve_base(top, rev):
+    """A commit, or the empty tree: the base of work that starts in the root commit (#563)."""
+    return rev if rev == empty_tree(top) else resolve(top, rev)
 
 
 # ── declared ────────────────────────────────────────────────────────────────
@@ -402,7 +429,10 @@ def cmd_archived(argv):
         top = repo_top(a["--cwd"])
         rev = resolve(top, a["--ref"])
         sd = spec_dir_at(top, rev)
-        listing = git_text(top, "ls-tree", "-d", "-z", "--name-only", rev, "--", f"{sd}/changes/", f"{sd}/changes/archive/")
+        try:
+            listing = git_text(top, "ls-tree", "-d", "-z", "--name-only", rev, "--", f"{sd}/changes/", f"{sd}/changes/archive/")
+        except UnicodeDecodeError:   # exit 1 would read as refuse (#558)
+            raise Fail(f"a path under {sd}/changes/ is not valid UTF-8")
         dirs = set(p for p in listing.split("\0") if p)
         archived = [d.rsplit("/", 1)[1] for d in dirs if d.startswith(f"{sd}/changes/archive/")]
         not_archived, why = [], []
@@ -577,9 +607,9 @@ def submodule_git(cwd, *args, stdin=None):
         env.pop(name, None)
     command = ["git", "-c", "core.quotePath=false", "-c", "safe.bareRepository=explicit", "-C", cwd, *args]
     try:
-        return subprocess.run(command, capture_output=True, env=env, input=stdin)
-    except OSError:
-        # A checkout that disappears or becomes unreadable is also unavailable.
+        return subprocess.run(command, capture_output=True, env=env, input=stdin, timeout=GIT_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired):
+        # A checkout that disappears, becomes unreadable or keeps git busy past the limit is also unavailable.
         return subprocess.CompletedProcess(command, 128, b"", b"")
 
 
@@ -737,11 +767,11 @@ def marker_files(top, head, markers, sd, cache):
                     if "git_supported" not in cache:
                         # Older git ignores GIT_NO_LAZY_FETCH, so do not open a submodule with it.
                         try:
-                            p = subprocess.run(["git", "version"], capture_output=True)
+                            p = subprocess.run(["git", "version"], capture_output=True, timeout=GIT_TIMEOUT)
                             version = re.match(rb"git version (\d+)\.(\d+)", p.stdout)
                             cache["git_supported"] = (p.returncode == 0 and version is not None
                                                       and tuple(map(int, version.groups())) >= (2, 45))
-                        except (OSError, ValueError):
+                        except (OSError, ValueError, subprocess.SubprocessError):
                             cache["git_supported"] = False
                     if not cache["git_supported"]:
                         reason = "git is older than 2.45"
@@ -772,7 +802,9 @@ def marker_files(top, head, markers, sd, cache):
         # that is not checked out without saying so, and die on a recorded commit it cannot read.
         # -I: a binary file is reported as one line without a NUL ("Binary file … matches"), which never counted
         # as a marker; leaving those lines out makes the output nothing but `<file>\0<line>\n` records.
-        args = ("grep", "--no-recurse-submodules", "-I", "-z", "-F",
+        # --no-color: with color.ui or color.grep on, the colour codes are part of the output and hide a marker or the
+        # path that leaves a file out (#556).
+        args = ("grep", "--no-recurse-submodules", "--no-color", "-I", "-z", "-F",
                 *(part for text, _ in markers for part in ("-e", text)), rev, "--", ".")
         p = submodule_git(directory, *args) if link is not None else git(directory, *args, check=False)
         if link is None and p.returncode not in (0, 1):   # the main repository: as before this branch
@@ -843,7 +875,7 @@ def cmd_links(argv):
     try:
         form = declared_of(read_comment(a["--file"]))[0] if "--file" in a else ""
         top = repo_top(a.get("--cwd", "."))
-        base = resolve(top, a["--base"])
+        base = resolve_base(top, a["--base"])
         head = resolve(top, a.get("--head", "HEAD"))
         sd, sd_base = spec_dir_at(top, head), spec_dir_at(top, base)
         try:
@@ -855,6 +887,11 @@ def cmd_links(argv):
                                  "spec, so there is nothing to link"}, 0)
                 raise Fail(f"{sd}/specs/ holds no tracked file at {head[:12]}: check `spec_dir` in .spectra.yaml")
             head_files = spec_files(top, head, sd)
+            # #493: a range that points spec_dir elsewhere and leaves the specs where they were would have its changes to
+            # them unread. A real move leaves none behind; a first spec directory had none before.
+            if sd != sd_base and base_files and git_text(top, "ls-tree", "-r", "-z", "--name-only", head, "--", f"{sd_base}/specs/").strip("\0"):
+                raise Fail(f"spec_dir in .spectra.yaml changes in this range from {sd_base} to {sd}, and {sd_base}/specs/ "
+                           "still holds specs at the head: move them all or leave spec_dir as it was")
         except UnicodeDecodeError:
             raise Fail("a path under the spec directory is not valid UTF-8")
         missing, cache = [], {}
@@ -891,6 +928,17 @@ def cmd_links(argv):
                     elif not has_marker(top, head, example_markers(cap, under[title], title), sd, cache, f"the Example '{cap} / {title}'"):
                         missing.append({"capability": cap, "requirement": name, "example": title,
                                         "why": f"no tracked file outside {sd}/ (and not .md) carries its marker"})
+            # #760: an Example that the range took out of the capability while a test still carries its marker: a delta cut
+            # short loses one that way, and everything else stays green.
+            for name, (_, plain) in old.items():
+                under = scenario_of_examples(plain)
+                for title in examples(plain):
+                    if title and title not in titles:
+                        left, _ = marker_files(top, head, example_markers(cap, under[title], title), sd, cache)
+                        if left:
+                            missing.append({"capability": cap, "requirement": name, "example": title,
+                                            "why": f"the Example is no longer in the spec, but {left[0]} still carries its "
+                                                   "marker: put the Example back, or take the test or its marker away"})
         if missing:
             return emit({"status": "missing", "missing": missing, "reason": f"{len(missing)} item(s) without a check"}, 1)
         return emit({"status": "ok", "missing": [], "reason": ""}, 0)
@@ -1013,8 +1061,11 @@ def uncommitted_bootstrap(top, sd):
         return False
     # check-ignore refuses the literal pathspecs that git() sets; its argument is a path, not a pattern.
     env = {k: v for k, v in os.environ.items() if k != "GIT_LITERAL_PATHSPECS"}
-    ignored = subprocess.run(["git", "-C", top, "check-ignore", "-q", "--no-index", "--", f"{sd}/specs/x/spec.md"],
-                             capture_output=True, env=env).returncode
+    try:
+        ignored = subprocess.run(["git", "-C", top, "check-ignore", "-q", "--no-index", "--", f"{sd}/specs/x/spec.md"],
+                                 capture_output=True, env=env, timeout=GIT_TIMEOUT).returncode
+    except subprocess.TimeoutExpired:
+        raise Fail(f"git check-ignore did not end within {GIT_TIMEOUT} seconds")
     if ignored == 0:
         raise Fail(f"git ignores {sd}/, so no spec can be committed: take the rule out of the ignore file")
     return any(x.startswith(sd + "/") for x in dirty_paths(top))
@@ -1237,21 +1288,23 @@ def cmd_plan(argv):
     except (OSError, UnicodeDecodeError, ValueError, RecursionError) as exc:
         print(f"spec-change plan: cannot read the comments: {str(exc)[:200]}", file=sys.stderr)
         return 2
-    chosen = None
+    chosen, chosen_id = None, None
     for c in comments:
         body = c.get("body")
         body = body if isinstance(body, str) else ""
         if c.get("author_association") in TRUSTED and PLAN_RE.match(body):
-            chosen = body
+            chosen, chosen_id = body, c.get("id") if isinstance(c.get("id"), int) else None
     if chosen is None:
-        form, change, reason, approved = "none", "", "no Implementation Plan comment by a writer", False
+        form, change, reason, approved, heading = "none", "", "no Implementation Plan comment by a writer", False, ""
     else:
         form, change, reason = plan_of(chosen)
         approved = bool(APPROVED_HEADING_RE.match(chosen)) and form in APPROVED_FORMS
+        heading = lines_of(chosen.lstrip())[0].strip()
     if want is not None and form != "invalid" and not (form == "change" and change == want):
         said = f"change {change}" if form == "change" else form
         form, reason = "mismatch", f"the caller handed over the change {want}, but the newest plan says {said}"
-    return emit({"form": form, "change": change, "approved_plan": approved, "reason": reason},
+    return emit({"form": form, "change": change, "approved_plan": approved, "heading": heading, "comment_id": chosen_id,
+                 "reason": reason},
                 1 if form in ("invalid", "mismatch") else 0)
 
 
@@ -1288,6 +1341,7 @@ class Delta:
     def __init__(self, text):
         self.names = {"ADDED": [], "MODIFIED": [], "REMOVED": []}
         self.blocks = {}   # requirement name → its lines below the heading, for ADDED and MODIFIED
+        self.plain = {}    # the same names → those lines without code fences
         self.renames, self.bad_renames, self.other, self.text = [], [], [], {}
         for title, lines in sections(text):
             m = DELTA_OP_RE.match(title)
@@ -1305,6 +1359,7 @@ class Delta:
                 self.names[op] += list(found)
                 if op != "REMOVED":
                     self.blocks.update({name: lines_of(block)[1:] for name, (block, _) in found.items()})
+                    self.plain.update({name: plain for name, (_, plain) in found.items()})
 
     def read_renames(self, lines):
         waiting = None   # (line, value) of a FROM that has no TO yet
@@ -1351,6 +1406,35 @@ def deltas_in(directory):
     return out
 
 
+def example_faults(delta, main):
+    """What the link check would report about the Examples of a delta whatever tests there are (#657). It runs after the
+    archive, when a correction costs a change of its own."""
+    # A requirement of the main spec keeps its Examples unless the delta replaces or removes its text. A rename alone
+    # keeps the text under the new name, so its Examples still count (PR #853 review).
+    replaced = set(delta.plain) | set(delta.names["REMOVED"])
+    gone = replaced | {old for old, new in delta.renames if old in replaced or new in replaced}
+    out = []
+    titles = [t for name, (_, plain) in requirements(main or "").items() if name not in gone for t in examples(plain)]
+    titles += [t for plain in delta.plain.values() for t in examples(plain)]
+    for name, plain in delta.plain.items():
+        exs = examples(plain)
+        under = ""
+        for x in plain:   # the line under the requirement itself may say what part no test covers; that is no fault
+            if re.match(r"^#{1,6} ", x):
+                m = EXAMPLE_RE.match(x)
+                under = m.group(1).strip() if m else ""
+            elif under and NO_CHECK_RE.match(x):
+                out.append(f"the Example `{under}` of the requirement `{name}` has a `No executable check:` line, which does "
+                           "not exempt an Example: give it a marked test, or write the requirement without any "
+                           "`##### Example:` and with the line. A line about a part that no test covers goes above the "
+                           "first `#### Scenario:`")
+        if "" in exs:
+            out.append(f"an Example of the requirement `{name}` has no title")
+        out += [f"the Example title `{t}` of the requirement `{name}` is used more than once in this capability: give each "
+                "its own" for t in dict.fromkeys(exs) if t and titles.count(t) > 1]
+    return out
+
+
 def cmd_delta_check(argv):
     a = parse(argv, {"--cwd", "--change"}, ["--cwd", "--change"])
     name = a["--change"]
@@ -1368,6 +1452,7 @@ def cmd_delta_check(argv):
             if delta.renames:
                 hint = " (a requirement that the same delta renames: Spectra 3.0.0 wants its old name under MODIFIED, 3.1.0 the new one)"
             shown = os.path.relpath(path, top)
+            fix += [{"file": shown, "what": x} for x in example_faults(delta, None if main is None else main.decode("utf-8"))]
             put = "put its text under the requirement it belongs to"
             fix += [{"file": shown, "what": f"the archive drops the section `## {t}` without saying so: "
                      + (f"put its text under `## Purpose` as `### {t}`, or under the requirement it belongs to"
@@ -1477,6 +1562,34 @@ def retrace(text, name, mine, tracked, sd):
     return TRACE_RE.sub(one, text), dropped
 
 
+VECTOR_LINE_RE = re.compile(rb"\.vector-search\.db\*\s*$")
+
+
+def put_back_ignore_lines(top):
+    """Spectra's archive takes its own `<dir>/.vector-search.db*` line out of .gitignore (#789). Put the file back when that
+    is all that changed since HEAD; anything else in it is somebody's work."""
+    path = os.path.join(top, ".gitignore")
+    at_head, now = git(top, "show", "HEAD:.gitignore", check=False), bytes_of(path)
+    if at_head.returncode != 0 or now is None or os.path.islink(path) or now == at_head.stdout:
+        return []
+    lines = at_head.stdout.split(b"\n")
+    kept = [x for x in lines if not VECTOR_LINE_RE.search(x)]
+    # only when Spectra's line was there and is the one taken out (PR #853 review)
+    if len(kept) == len(lines) or b"\n".join(kept).rstrip(b"\n") != now.rstrip(b"\n"):
+        return []
+    with open(path, "wb") as fh:
+        fh.write(at_head.stdout)
+    return [".gitignore"]
+
+
+def archive_paths(top, sd, name, hit, caps):
+    """(paths of this archive that git reports, as the pathspecs to commit; every other path git reports)."""
+    dirty = dirty_paths(top)
+    own = [f"{sd}/changes/{name}", f"{sd}/changes/archive/{hit}", f"{sd}/specs/.gitkeep"] + [f"{sd}/specs/{c}" for c in caps]
+    inside = {p: [x for x in dirty if x == p or x.startswith(p + "/")] for p in own}
+    return sorted(p for p, xs in inside.items() if xs), sorted(dirty - {x for xs in inside.values() for x in xs})
+
+
 def cmd_archive_settle(argv):
     a = parse(argv, {"--cwd", "--change", "--issue"}, ["--cwd", "--change", "--issue"])
     name = a["--change"]
@@ -1491,21 +1604,22 @@ def cmd_archive_settle(argv):
         hits = [d for d in (os.listdir(archive) if os.path.isdir(archive) else []) if re.match(ARCHIVE_DIR_RE % re.escape(name), d)]
         if len(hits) != 1 or os.path.lexists(os.path.join(top, sd, "changes", name)):
             raise Fail(f"{name} is not archived in this working tree ({len(hits)} archive directories)")
-        mismatch, mains = [], []
+        mismatch, mains, caps = [], [], []
         for cap, _, delta in deltas_in(os.path.join(archive, hits[0])):
             rel = f"{sd}/specs/{cap}/spec.md"
+            caps.append(cap)
             raw = bytes_of(os.path.join(top, rel))
             main = None if raw is None else raw.decode("utf-8")
             at_head = git(top, "show", f"HEAD:{rel}", check=False)
             mismatch += spec_mismatches(cap, delta, main, at_head.stdout.decode("utf-8", "replace") if at_head.returncode == 0 else "")
             if main is not None:
-                mains.append((rel, main, delta))
+                mains.append((rel, main, delta, at_head.returncode == 0 and at_head.stdout.endswith(b"\n")))
         if mismatch:
             return emit({"status": "mismatch", "mismatch": mismatch}, 1)
         mine = issue_files(top, a["--issue"])
         tracked = {os.fsdecode(x) for x in git(top, "ls-files", "-z").stdout.split(b"\0") if x}
         removed, untraced = [], set()
-        for rel, main, delta in mains:
+        for rel, main, delta, ended in mains:
             full = os.path.join(top, rel)
             if delta.names["REMOVED"] and not requirements(main):
                 os.unlink(full)
@@ -1518,11 +1632,16 @@ def cmd_archive_settle(argv):
                         pass
                 continue
             text, dropped = retrace(main, name, mine, tracked, sd)
-            if dropped:
+            if ended and not text.endswith("\n"):   # Spectra drops the newline at the end of a file that had one (#789)
+                text += "\n"
+            if text != main:
                 with open(full, "wb") as fh:
                     fh.write(text.encode("utf-8"))
                 untraced |= dropped
-        return emit({"status": "ok", "removed": removed, "untraced": sorted(untraced)}, 0)
+        restored = put_back_ignore_lines(top)
+        paths, outside = archive_paths(top, sd, name, hits[0], caps)
+        return emit({"status": "ok", "removed": removed, "untraced": sorted(untraced), "restored": restored,
+                     "commit": paths, "outside": outside}, 0)
     except (Fail, OSError, UnicodeDecodeError) as exc:
         return emit({"status": "error", "reason": str(exc)}, 2)
 
@@ -1571,10 +1690,12 @@ def cmd_open_change(argv):
         active, parked = spectra_list(a["--cwd"], False), spectra_list(a["--cwd"], True)
     except Fail as exc:
         return emit({"status": "error", "change": "", "reason": str(exc)}, 2)
-    for names, is_parked in ((active, False), (parked, True)):
-        for name in names:
-            if name.startswith(prefix):
-                return emit({"status": "open", "change": name, "parked": is_parked}, 0)
+    found = [(n, False) for n in active if n.startswith(prefix)] + [(n, True) for n in parked if n.startswith(prefix)]
+    if len(found) > 1:   # #496: which one the run goes on with is not guessed
+        return emit({"status": "error", "change": "", "reason": f"issue {a['--issue']} has {len(found)} open changes ("
+                     + ", ".join(n + (" parked" if p else "") for n, p in found) + "): archive or remove all but one"}, 2)
+    if found:
+        return emit({"status": "open", "change": found[0][0], "parked": found[0][1]}, 0)
     return emit({"status": "none", "change": ""}, 0)
 
 
@@ -1866,9 +1987,8 @@ def cmd_link_base(argv):
                 raise Fail(f"git log printed a line that is not commit ids: {head[:60]!r}")
             if not names.search(body):
                 continue
-            if len(ids) < 2:
-                raise Fail(f"the oldest commit naming #{n} ({ids[0][:12]}) is the root commit; pass the base by hand")
-            return emit({"status": "ok", "base": ids[1], "from": "first-commit"}, 0)
+            # The root commit has no parent: the empty tree is the base that leaves its own files in the range (#563).
+            return emit({"status": "ok", "base": ids[1] if len(ids) > 1 else empty_tree(top), "from": "first-commit"}, 0)
         raise Fail(f"no tag {tag} on the history of HEAD and no commit there names #{n}; pass the base by hand")
     except Fail as exc:
         return emit({"status": "error", "reason": str(exc)}, 2)

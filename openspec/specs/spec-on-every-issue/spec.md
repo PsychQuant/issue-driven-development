@@ -110,7 +110,7 @@ tests:
 ---
 ### Requirement: Spec changes go through Spectra behind IDD wrappers
 
-`idd-implement` SHALL be the wrapper for the Simple tier, and for a Plan-tier issue in an unattended run; `idd-plan` SHALL be the wrapper for the Plan tier in an attended run. Both SHALL follow one shared contract kept in `references/spec-wrapper.md`. Which phase of `idd-all` invokes which skill stays stated once, in the dispatch table of `skills/idd-all/SKILL.md`; this requirement constrains what the invoked skills do. A wrapper SHALL create one Spectra change per issue, named `idd-<N>-<slug>`, SHALL produce the proposal, the spec delta and the tasks through Spectra's propose workflow, and SHALL implement the tasks through Spectra's apply workflow, with the test of each Example written before the code it checks. The Implementation Plan comment (the Plan tier, or `idd-implement` Step 2) SHALL carry exactly one line that starts with `**Spec plan**:`, in one of five forms: `proposed (change <name>)`, which `idd-plan` writes before plan mode and replaces with `change <name>` once the maintainer approves; `change <name>`; `no behaviour change (<a|b|c|d>)`; `third-party clone`; or `declined by the repository owner`. Later steps read the decision from that line. `idd-implement` posts its own plan line before it proposes, and a fix round posts a plan line naming `change idd-<N>-fix<k>` before it proposes the fix change, so a run that is cut off finds a plan that names its change; in an attended Plan-tier run through `idd-plan`, the change is proposed only after `idd-plan` has written `change <name>` on approval. `scripts/spec-change.py plan --comments <file>` SHALL read it: from the comments as the REST API returns them, it takes the newest comment by an `OWNER`, `MEMBER` or `COLLABORATOR` whose body starts, after leading whitespace, with the heading `## Implementation Plan` (followed by the end of the line, a space or `(`), reads its `**Spec plan**:` line outside code fences, and prints one JSON line with `form` (`proposed`, `change`, `no-behaviour-change`, `third-party-clone`, `declined`, `none` when there is no such comment or line, or `invalid`) and `change`, exiting 0, 1 for `invalid`, or 2 when the file cannot be read. Before it proposes or posts anything, `idd-implement`, finding an open change of the issue, SHALL run that command and SHALL go on with the change only when the form is `change` with the same name; under any other form it SHALL stop and say how to go on: run `/idd-plan`, which presents the Implementation Plan for approval again and, on approval, writes `change <name>` for the open change. `idd-plan` does not run this check: a fixed bash block in its Step 2 SHALL look up the issue's open `idd-<N>-` change through `scripts/spec-change.py open-change`, the same command the contract's step 3 calls (it runs `spectra list --json` and `spectra list --parked --json`), and SHALL print one line that starts with `→ idd-plan change lookup: ` and ends with the name of the first such change (active before parked), with `new` when there is none, or with `stop: ` and a reason when either list cannot be read or is not JSON. When the issue number in the shell of that block (`NUMBER`) is unset, empty, starts with `0` or is not a decimal number, the block SHALL print the `stop: ` line without running either list command: the name filter would otherwise match nothing, or another issue's change, and the issue would be reported as having no open change. `idd-plan` names an open change in its plan instead of choosing a new name, and stops when the line says `stop:`. When the list of changes cannot be read, or is not JSON, the wrapper SHALL stop rather than treat the issue as having none. Invoked directly on a Plan-tier issue that has no open change, in an attended run, `idd-implement` SHALL offer `/idd-plan` before it proposes; in an unattended run, or when `idd-all` or `idd-plan` calls it, it does not ask. Having a change skips only the TaskList it would otherwise build. When Spectra's propose workflow leaves the change parked, the wrapper SHALL take it out of the parked state itself before apply, and only that change. In a run that `references/unattended-contract.md` marks as unattended, the wrapper SHALL tell Spectra's propose and apply skills not to ask questions and to record each choice they would have asked about as a line starting with `ASSUMPTION:` in the artifact. For the Simple tier the wrapper SHALL use the light form: no discuss step and no design artifact. For the Plan tier in an attended run, `idd-plan` SHALL present the Implementation Plan for approval in plan mode and SHALL NOT propose; on approval it SHALL hand the issue and the change name to `idd-implement`, which proposes in the light form and applies, as in the Simple tier. After it proposes, `idd-implement` SHALL NOT edit a plan comment whose heading is `## Implementation Plan (Plan tier)`, which is the plan the maintainer approved: it SHALL post the tasks of the change in a separate comment that starts with `## Spec tasks (change <name>)`, one task per line and without checkboxes, unless an `OWNER`, `MEMBER` or `COLLABORATOR` has already posted such a comment for that change. The newest plan, whose heading decides this, is the comment that `scripts/spec-change.py plan` reads: a plan or a `## Spec tasks` comment posted by an account without write access counts as neither. Where the newest plan is the one `idd-implement` posted itself, it replaces the list of that comment with the tasks and leaves its single `**Spec plan**:` line as it is. Approving the proposal itself in plan mode is not part of this requirement (#497). A Plan-tier issue in an unattended run goes to `idd-implement` as it does today and takes the light form. For the Spectra tier the existing chain of discuss, propose and apply stays as it is, preceded by the same preflight as the other tiers; that preflight SHALL run before any check that Spectra is installed, so that a third-party clone proceeds without Spectra, and Spectra's propose skill SHALL receive the same instructions on Examples, unique titles and test markers as in the other tiers. When a Spectra-tier issue is run by hand from the hand-off that `idd-diagnose` prints, the same preflight SHALL run before `/spectra-discuss`, and the issue SHALL be closed out as the contract's steps 5 and 6 say. When the issue has a change, the checklist of its Implementation Complete comment, headed `### Checklist (synced from tasks.md)`, SHALL copy the checkbox lines of the archived `tasks.md` of each change in order; the Spectra tier posts no `### Checklist` and its checklist lives in the issue body under `## Current Status` > `### Tasks`. The preflight call SHALL turn the account's permission into `--can-write` the same way in the shared contract and in `idd-all` Phase 3b, and SHALL stop on any outcome other than `ready`, `third-party`, `declined`, and `init-openspec` and `install-spectra` as requirements "An issue that needs no spec goes on without Spectra" and "The run makes the spec directory itself" handle them. Under `init-openspec`, `idd-plan` runs neither that lookup of an open change, which Spectra refuses there, nor `spec-change.py init`. Outside the wrappers and the shared contract, no IDD skill SHALL depend on the arguments or the output of Spectra's propose or apply skills for the Simple and Plan tiers.
+`idd-implement` SHALL be the wrapper for the Simple tier, and for a Plan-tier issue in an unattended run; `idd-plan` SHALL be the wrapper for the Plan tier in an attended run. Both SHALL follow one shared contract kept in `references/spec-wrapper.md`. Which phase of `idd-all` invokes which skill stays stated once, in the dispatch table of `skills/idd-all/SKILL.md`; this requirement constrains what the invoked skills do. A wrapper SHALL create one Spectra change per issue, named `idd-<N>-<slug>`, SHALL produce the proposal, the spec delta and the tasks through Spectra's propose workflow, and SHALL implement the tasks through Spectra's apply workflow, with the test of each Example written before the code it checks. The Implementation Plan comment (the Plan tier, or `idd-implement` Step 2) SHALL carry exactly one line that starts with `**Spec plan**:`, in one of five forms: `proposed (change <name>)`, which `idd-plan` writes before plan mode and replaces with `change <name>` once the maintainer approves; `change <name>`; `no behaviour change (<a|b|c|d>)`; `third-party clone`; or `declined by the repository owner`. Later steps read the decision from that line. `idd-implement` posts its own plan line before it proposes, and a fix round posts a plan line naming `change idd-<N>-fix<k>` before it proposes the fix change, so a run that is cut off finds a plan that names its change; in an attended Plan-tier run through `idd-plan`, the change is proposed only after `idd-plan` has written `change <name>` on approval. `scripts/spec-change.py plan --comments <file>` SHALL read it: from the comments as the REST API returns them, it takes the newest comment by an `OWNER`, `MEMBER` or `COLLABORATOR` whose body starts, after leading whitespace, with the heading `## Implementation Plan` (followed by the end of the line, a space or `(`), reads its `**Spec plan**:` line outside code fences, and prints one JSON line with `form` (`proposed`, `change`, `no-behaviour-change`, `third-party-clone`, `declined`, `none` when there is no such comment or line, or `invalid`) and `change`, exiting 0, 1 for `invalid`, or 2 when the file cannot be read. Before it proposes or posts anything, `idd-implement`, finding an open change of the issue, SHALL run that command and SHALL go on with the change only when the form is `change` with the same name; under any other form it SHALL stop and say how to go on: run `/idd-plan`, which presents the Implementation Plan for approval again and, on approval, writes `change <name>` for the open change. `idd-plan` does not run this check: a fixed bash block in its Step 2 SHALL look up the issue's open `idd-<N>-` change through `scripts/spec-change.py open-change`, the same command the contract's step 3 calls (it runs `spectra list --json` and `spectra list --parked --json`), and SHALL print one line that starts with `→ idd-plan change lookup: ` and ends with the name of the issue's open change, with `new` when there is none, or with `stop: ` and a reason when either list cannot be read or is not JSON. When the issue number in the shell of that block (`NUMBER`) is unset, empty, starts with `0` or is not a decimal number, the block SHALL print the `stop: ` line without running either list command: the name filter would otherwise match nothing, or another issue's change, and the issue would be reported as having no open change. `idd-plan` names an open change in its plan instead of choosing a new name, and stops when the line says `stop:`. When the list of changes cannot be read, or is not JSON, the wrapper SHALL stop rather than treat the issue as having none. Invoked directly on a Plan-tier issue that has no open change, in an attended run, `idd-implement` SHALL offer `/idd-plan` before it proposes; in an unattended run, or when `idd-all` or `idd-plan` calls it, it does not ask. Having a change skips only the TaskList it would otherwise build. When Spectra's propose workflow leaves the change parked, the wrapper SHALL take it out of the parked state itself before apply, and only that change. In a run that `references/unattended-contract.md` marks as unattended, the wrapper SHALL tell Spectra's propose and apply skills not to ask questions and to record each choice they would have asked about as a line starting with `ASSUMPTION:` in the artifact. For the Simple tier the wrapper SHALL use the light form: no discuss step and no design artifact. For the Plan tier in an attended run, `idd-plan` SHALL present the Implementation Plan for approval in plan mode and SHALL NOT propose; on approval it SHALL hand the issue and the change name to `idd-implement`, which proposes in the light form and applies, as in the Simple tier. After it proposes, `idd-implement` SHALL NOT edit a plan comment whose heading is `## Implementation Plan (Plan tier)`, which is the plan the maintainer approved: it SHALL post the tasks of the change in a separate comment that starts with `## Spec tasks (change <name>)`, one task per line and without checkboxes, unless an `OWNER`, `MEMBER` or `COLLABORATOR` has already posted such a comment for that change. The newest plan, whose heading decides this, is the comment that `scripts/spec-change.py plan` reads: a plan or a `## Spec tasks` comment posted by an account without write access counts as neither. Where the newest plan is the one `idd-implement` posted itself, it replaces the list of that comment with the tasks and leaves its single `**Spec plan**:` line as it is. Approving the proposal itself in plan mode is not part of this requirement (#497). A Plan-tier issue in an unattended run goes to `idd-implement` as it does today and takes the light form. For the Spectra tier the existing chain of discuss, propose and apply stays as it is, preceded by the same preflight as the other tiers; that preflight SHALL run before any check that Spectra is installed, so that a third-party clone proceeds without Spectra, and Spectra's propose skill SHALL receive the same instructions on Examples, unique titles and test markers as in the other tiers. When a Spectra-tier issue is run by hand from the hand-off that `idd-diagnose` prints, the same preflight SHALL run before `/spectra-discuss`, and the issue SHALL be closed out as the contract's steps 5 and 6 say. When the issue has a change, the checklist of its Implementation Complete comment, headed `### Checklist (synced from tasks.md)`, SHALL copy the checkbox lines of the archived `tasks.md` of each change in order; the Spectra tier posts no `### Checklist` and its checklist lives in the issue body under `## Current Status` > `### Tasks`. The preflight call SHALL turn the account's permission into `--can-write` the same way in the shared contract and in `idd-all` Phase 3b, and SHALL stop on any outcome other than `ready`, `third-party`, `declined`, and `init-openspec` and `install-spectra` as requirements "An issue that needs no spec goes on without Spectra" and "The run makes the spec directory itself" handle them. Under `init-openspec`, `idd-plan` runs neither that lookup of an open change, which Spectra refuses there, nor `spec-change.py init`. Outside the wrappers and the shared contract, no IDD skill SHALL depend on the arguments or the output of Spectra's propose or apply skills for the Simple and Plan tiers.
 
 The preflight call, the unattended check, the unpark and `idd-plan`'s lookup of an open change are fixed bash and are checked by the Examples below. No executable check: choosing what to propose, the routing questions, posting the Spec tasks comment and the apply itself are carried out by a model that follows SKILL.md; what they leave behind is checked by the Examples of the other requirements of this capability (the Spec line, the archive, the links), and that neither a Spec tasks comment nor a plan posted by an account without write access is read as the newest plan is checked by the Example on reading the Spec plan line.
 
@@ -194,7 +194,7 @@ The preflight call, the unattended check, the unpark and `idd-plan`'s lookup of 
 | 7 | `idd-7-x` | none | `→ idd-plan change lookup: idd-7-x` |
 | 7 | none | `idd-7-x` | `→ idd-plan change lookup: idd-7-x` |
 | 7 | none | none | `→ idd-plan change lookup: new` |
-| 7 | `idd-7-a` | `idd-7-b` | `→ idd-plan change lookup: idd-7-a` |
+| 7 | `idd-7-a` | `idd-7-b` | a line that starts with `→ idd-plan change lookup: stop:` |
 | 7 | `idd-70-x` | none | `→ idd-plan change lookup: new` |
 | 70 | `idd-7-x` | none | `→ idd-plan change lookup: new` |
 | 7 | the list command fails | none | a line that starts with `→ idd-plan change lookup: stop:` |
@@ -209,19 +209,6 @@ The preflight call, the unattended check, the unpark and `idd-plan`'s lookup of 
 | `07` | `idd-7-x` | none | a line that starts with `→ idd-plan change lookup: stop:` |
 
 In every row the block prints exactly one line and does not read the issue's comments. In the first ten rows it runs only the two list commands; in the last six, where the shell holds no usable issue number, it runs neither.
-
-
-<!-- @trace
-source: idd-503-fix1
-updated: 2026-12-20
-code:
-  - plugins/issue-driven-dev/references/spec-wrapper.md
-  - plugins/issue-driven-dev/references/working-tree-writers.md
-  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-plan/SKILL.md
-tests:
-  - plugins/issue-driven-dev/scripts/tests/spec-stage/test.sh
--->
 
 ---
 ### Requirement: The change is archived on the branch before verify
@@ -413,7 +400,7 @@ tests:
 ---
 ### Requirement: A fix after a verify round goes through the same wrapper
 
-A fix made after a verify round SHALL leave the specs agreeing with the behaviour on the same branch. When the fix adds or modifies a requirement, it SHALL be made as a further Spectra change of the same issue, named `idd-<N>-fix<k>` where `k` is the number of the verify round, through the same wrapper in the light form, archived before the next verify round; the next Implementation Complete comment SHALL list every change of the issue on its `**Spec**:` line. When a requirement that states the behaviour already exists with an Example, the fix SHALL add or correct the test that carries the Example's marker and needs no further change. When verify finds that a `no behaviour change` declaration does not hold, the fix SHALL create the issue's first change, named `idd-<N>-<slug>`, through the same wrapper, SHALL archive it before the next verify round, and the next Implementation Complete comment SHALL declare `change <name>`. A fix for a Blocking finding SHALL leave a requirement that states the property the finding showed was violated, with an Example whose test fails on the commit before the fix.
+A fix made after a verify round SHALL leave the specs agreeing with the behaviour on the same branch. When the fix adds or modifies a requirement, it SHALL be made as a further Spectra change of the same issue, named `idd-<N>-fix<k>` where `k` is the number of the verify round, through the same wrapper in the light form, archived before the next verify round; the next Implementation Complete comment SHALL list every change of the issue on its `**Spec**:` line. When a requirement that states the behaviour already exists with an Example, the fix SHALL add or correct the test that carries the Example's marker and needs no further change. When verify finds that a `no behaviour change` declaration does not hold, the fix SHALL create the issue's first change, named `idd-<N>-<slug>`, through the same wrapper, SHALL post an Implementation Plan whose `**Spec plan**:` line names that change before the propose, so that an interrupted run finds it, SHALL archive it before the next verify round, and the next Implementation Complete comment SHALL declare `change <name>`. A fix for a Blocking finding SHALL leave a requirement that states the property the finding showed was violated, with an Example whose test fails on the commit before the fix.
 
 What a fix round leaves:
 
@@ -517,7 +504,7 @@ tests:
 ---
 ### Requirement: One way to choose the Implementation Complete comment
 
-`scripts/spec-change.py ic --comments <file>` SHALL read the comments of an issue as GitHub's REST API returns them (one JSON array, or several arrays one after another as `gh api --paginate` prints them) and SHALL print the body of the newest comment whose `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR` and whose body starts, after leading whitespace, with the marker `<!-- idd:comment type=implementation-complete -->` or with `## Implementation Complete`. It SHALL print nothing when no comment qualifies. The author association stands in for write access: the comments API does not report a commenter's permission, and a member or collaborator can lack write access to the repository. A comment whose body is not a string is not chosen. The command SHALL exit 0 in both cases and 2, printing nothing, when the file cannot be read, is empty, is not such JSON, or nests too deeply to read. `idd-verify` and `idd-close` SHALL choose the comment with this command and with no other selection.
+`scripts/spec-change.py ic --comments <file>` SHALL read the comments of an issue as GitHub's REST API returns them (one JSON array, or several arrays one after another as `gh api --paginate` prints them) and SHALL print the body of the newest comment whose `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR` and whose body starts, after leading whitespace, with the marker `<!-- idd:comment type=implementation-complete -->` or with `## Implementation Complete` not directly followed by an ASCII letter, a digit, `_` or `-`. It SHALL print nothing when no comment qualifies. The author association stands in for write access: the comments API does not report a commenter's permission, and a member or collaborator can lack write access to the repository. A comment whose body is not a string is not chosen. The command SHALL exit 0 in both cases and 2, printing nothing, when the file cannot be read, is empty, is not such JSON, or nests too deeply to read. `idd-verify` and `idd-close` SHALL choose the comment with this command and with no other selection.
 
 #### Scenario: The newest trusted comment wins
 
@@ -533,6 +520,8 @@ tests:
 | an Implementation Complete by a `COLLABORATOR`, then one by a `CONTRIBUTOR` | the `COLLABORATOR`'s body | 0 |
 | a body that starts with the marker, by an `OWNER` | that body | 0 |
 | a body that starts with a blank line and then the marker, by an `OWNER` | that body | 0 |
+| an Implementation Complete, then `## Implementation Completeness review`, both by an `OWNER` | the first body | 0 |
+| an Implementation Complete, then `## Implementation Complete (auto-posted …)`, both by an `OWNER` | the second body | 0 |
 | a `## Diagnosis` by an `OWNER` only | nothing | 0 |
 | no comments | nothing | 0 |
 | two pages printed one after the other, the newest Implementation Complete on the second | the comment on the second page | 0 |
@@ -552,7 +541,7 @@ tests:
 
 A repository has a remote when `git remote` lists a name for which a `url`, a `pushurl` or a `vcs` (a remote helper) is set in the git configuration it reads, whatever its value (an empty or blank `url` counts), or a legacy `remotes/<name>` or `branches/<name>` file in its git directory; a `remote` section without either (for example a global `remote.origin.prune`) does not count. The repository having a remote turns an entry into an error, not a silent `remote`, so that an entry written for a repository without a remote cannot outlive the reason it was written for.
 
-`spec-change.py link-base --cwd <dir> --issue <N>` SHALL give the base of the link check (`spec-change.py links --base`) in local mode. It SHALL resolve the configuration as `archive-ref` does first, and print `remote` (exit 0) or the same `error` (exit 2) when `archive-ref` would, without reading `<N>`. In local mode it SHALL print `ok` (exit 0) with `base` and `from`: the commit of the baseline tag when that tag exists and is an ancestor of `HEAD` other than `HEAD` itself (`from: baseline-tag`); otherwise the parent of the oldest commit in the history of `HEAD` whose message names issue `<N>`: `#<N>` with no letter, digit, `_`, `/` or `-` right before the `#`, the rule of `references/pr-issue-matching.md`, or `<owner>/<repo>#<N>` where `<owner>/<repo>` is the configuration's `github_repo` (letter case ignored), the form a commit in a separate code repository uses for the issue repository's issues; in both forms no digit follows the number (`from: first-commit`). `<owner>/<repo>#<N>` for any other repository does not count. The baseline tag is the configuration's `auto_tag.baseline_format` with `{N}` replaced by `<N>`, or `idd-<N>-baseline` when that field is absent, not a string containing `{N}`, or does not give a valid tag name. Commit messages SHALL be read so that no byte a message can hold hides a commit, with signature display turned off, the output encoding fixed to UTF-8 whatever `i18n.logOutputEncoding` says, and `HEAD` separated from paths, and every commit and parent read SHALL be a hexadecimal object id. It SHALL print `error` (exit 2) when neither base exists, when that oldest commit has no parent, or when `<N>` is not a positive integer written in digits; an empty `<N>` is a usage error (exit 64), like any empty argument of `spec-change.py`. It SHALL NOT fall back to `merge-base` with the branch: on a direct-commit run that is `HEAD` itself, and the range would be empty.
+`spec-change.py link-base --cwd <dir> --issue <N>` SHALL give the base of the link check (`spec-change.py links --base`) in local mode. It SHALL resolve the configuration as `archive-ref` does first, and print `remote` (exit 0) or the same `error` (exit 2) when `archive-ref` would, without reading `<N>`. In local mode it SHALL print `ok` (exit 0) with `base` and `from`: the commit of the baseline tag when that tag exists and is an ancestor of `HEAD` other than `HEAD` itself (`from: baseline-tag`); otherwise the parent of the oldest commit in the history of `HEAD` whose message names issue `<N>`: `#<N>` with no letter, digit, `_`, `/` or `-` right before the `#`, the rule of `references/pr-issue-matching.md`, or `<owner>/<repo>#<N>` where `<owner>/<repo>` is the configuration's `github_repo` (letter case ignored), the form a commit in a separate code repository uses for the issue repository's issues; in both forms no digit follows the number (`from: first-commit`). When that oldest commit has no parent, `base` SHALL be git's empty tree for the object format of the repository, which `links` SHALL accept as `--base` so that the files of the root commit are in the range; `links` accepts no other tree. `<owner>/<repo>#<N>` for any other repository does not count. The baseline tag is the configuration's `auto_tag.baseline_format` with `{N}` replaced by `<N>`, or `idd-<N>-baseline` when that field is absent, not a string containing `{N}`, or does not give a valid tag name. Commit messages SHALL be read so that no byte a message can hold hides a commit, with signature display turned off, the output encoding fixed to UTF-8 whatever `i18n.logOutputEncoding` says, and `HEAD` separated from paths, and every commit and parent read SHALL be a hexadecimal object id. It SHALL print `error` (exit 2) when neither base exists, or when `<N>` is not a positive integer written in digits; an empty `<N>` is a usage error (exit 64), like any empty argument of `spec-change.py`. It SHALL NOT fall back to `merge-base` with the branch: on a direct-commit run that is `HEAD` itself, and the range would be empty.
 
 `references/spec-wrapper.md` step 5 SHALL ask `link-base` first, with the issue number taken from `NUMBER`, or from `N` when `NUMBER` is empty, and SHALL use its `base` when it prints `ok`, SHALL keep the fetch of the default branch when it prints `remote` with `has_remote` true, SHALL stop without fetching when it prints `remote` with `has_remote` not exactly true, saying the repository has no remote, and SHALL stop with the reason when it prints `error` or nothing a JSON reader can take, without also printing the message about a failed fetch. When the fetch of the default branch fails it SHALL stop with the message about a failed fetch and add `link-base`'s reason when there is one. `references/config-protocol.md` SHALL document the `spec_archive` field, the key, and why an entry is accepted only for a repository without a remote.
 
@@ -611,7 +600,7 @@ A repository has a remote when `git remote` lists a name for which a `url`, a `p
 | tag `idd-14-baseline` on an ancestor of `HEAD` | `ok`, the tag's commit, `from: baseline-tag` |
 | no tag; commits `base`, `a (#14)`, `b (Refs #14)` | `ok`, the commit `base`, `from: first-commit` |
 | no tag; the only commit naming a 14 says `#142` | `error` |
-| no tag; the first commit with `#14` is the root commit | `error` |
+| no tag; the first commit with `#14` is the root commit | `ok`, the empty tree, `first-commit` |
 | the repository is not opted in | `remote` |
 | the repository is not opted in, `--issue abc` | `remote` |
 | no tag; commits `base`, `see o/r#14`, `x#14`, `fix (#14)` | `ok`, the parent of `fix (#14)` |
@@ -711,7 +700,7 @@ Each row is the only line of interest in an untracked `openspec/changes/c/.opens
 - **WHEN** the spec wrapper is read
 - **THEN** step 3 runs scrub-authors after the change is created, also on the branch that goes on with an open change, and before any commit; step 4 runs it after the unpark and before `spectra-apply`; and step 5 runs it after `spectra archive` and before the archive commit
 
-##### Example: the wrapper's two calls
+##### Example: the wrapper's calls to scrub-authors
 
 - **GIVEN** plugins/issue-driven-dev/references/spec-wrapper.md
 - **WHEN** the sections "## 3. Propose", "## 4. Apply" and "## 5. Close-out" are read
@@ -884,7 +873,7 @@ tests:
 ---
 ### Requirement: One lookup of the issue's open change
 
-`scripts/spec-change.py open-change --cwd <dir> --issue <N>` SHALL be the only implementation of "does this issue have an open change": the contract's step 3 and `idd-plan` Step 2 SHALL both call it and SHALL NOT call Spectra's list commands themselves. It SHALL run `spectra list --json` and `spectra list --parked --json` in `<dir>` and answer `open` with the name of the first change called `idd-<N>-…` (the active list before the parked one), or `none`. It SHALL answer `error` with exit code 2, and never `none`, when `<N>` is not a decimal number without a leading zero (without running either list command), when a list command fails, when its output is not JSON, or when the output is not an object whose `changes` (for the parked list, `parked`) is an array of objects with a string `name`.
+`scripts/spec-change.py open-change --cwd <dir> --issue <N>` SHALL be the only implementation of "does this issue have an open change": the contract's step 3 and `idd-plan` Step 2 SHALL both call it and SHALL NOT call Spectra's list commands themselves. It SHALL run `spectra list --json` and `spectra list --parked --json` in `<dir>` and answer `open` with the name of the change called `idd-<N>-…`, or `none`; two or more such changes, in either list, SHALL be an `error` that names them, because which one a run goes on with is not guessed. It SHALL answer `error` with exit code 2, and never `none`, when `<N>` is not a decimal number without a leading zero (without running either list command), when a list command fails, when its output is not JSON, or when the output is not an object whose `changes` (for the parked list, `parked`) is an array of objects with a string `name`.
 
 #### Scenario: a list of the wrong shape
 
@@ -899,7 +888,7 @@ tests:
 | 7 | `idd-7-x` | empty | `open`, `idd-7-x`, not parked | 0 |
 | 7 | empty | `idd-7-x` | `open`, `idd-7-x`, parked | 0 |
 | 7 | empty | empty | `none` | 0 |
-| 7 | `idd-7-a` | `idd-7-b` | `open`, `idd-7-a` | 0 |
+| 7 | `idd-7-a` | `idd-7-b` | `error`, naming both | 2 |
 | 7 | `idd-70-x` | empty | `none` | 0 |
 | 70 | `idd-7-x` | empty | `none` | 0 |
 | 7 | the command fails, or prints text that is not JSON | empty | `error` | 2 |
@@ -907,21 +896,6 @@ tests:
 | 7 | `idd-7-x` | the command fails, prints text that is not JSON, or prints `{"parked": null}` | `error` | 2 |
 | `abc`, `#7`, `.*`, `07` or `0` | `idd-7-x` | empty | `error`; no list command runs | 2 |
 | 7, with no Spectra command on PATH | not asked | not asked | `error` | 2 |
-
-
-<!-- @trace
-source: idd-500-plan-handover
-updated: 2026-12-19
-code:
-  - plugins/issue-driven-dev/references/spec-wrapper.md
-  - plugins/issue-driven-dev/skills/idd-plan/SKILL.md
-  - plugins/issue-driven-dev/scripts/spec-change.py
-  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-tests:
-  - plugins/issue-driven-dev/scripts/tests/spec-change-open/test.sh
-  - plugins/issue-driven-dev/scripts/tests/spec-wrapper-contract/test.sh
--->
 
 ---
 ### Requirement: idd-implement posts no plan of its own when an approved plan exists
@@ -1417,6 +1391,256 @@ code:
 tests:
   - plugins/issue-driven-dev/scripts/tests/spec-stage/test.sh
 -->
+
+---
+### Requirement: A spec check ends with an answer
+
+`spec-change.py archived` SHALL answer `error` (exit 2), with a reason that says so, when a path below the spec directory's `changes/` is not valid UTF-8; exit 1 is kept for `refuse`. Every git command that `spec-change.py` runs on the repository or on a submodule SHALL have a limit of 600 seconds. A command on the main repository that reaches it SHALL make the subcommand answer `error`, naming the limit; a submodule whose command reaches it SHALL count as one that could not be searched.
+
+#### Scenario: an unattended run meets a tree with millions of paths
+
+- **GIVEN** a head commit whose search takes hours
+- **WHEN** the link check runs in an unattended run
+- **THEN** it ends with `error` after the limit, and the run reports the reason
+
+##### Example: input that ended a check without an answer
+
+| input | answer |
+| --- | --- |
+| `archived`, and a directory below `changes/` whose name is not valid UTF-8 | `error`, exit 2, reason `… is not valid UTF-8` |
+| a git command on the main repository that does not end | `error`, the reason says `did not end within` |
+| a git command in a submodule that does not end | the submodule could not be searched |
+
+---
+### Requirement: The link check does not depend on git's colour settings
+
+The search of `spec-change.py links`, in the main repository and in submodules, SHALL give the same answer whatever `color.ui`, `color.grep` and the `color.grep.<slot>` settings of the user, the repository or the submodule say.
+
+#### Scenario: a developer who turned colour on everywhere
+
+- **GIVEN** `color.ui` set to `always`
+- **WHEN** the link check runs on a range whose Example has a marked test
+- **THEN** it answers `ok`, as without the setting
+
+##### Example: the link check under git's colour settings
+
+| setting | the only marker is in | answer |
+| --- | --- | --- |
+| `color.ui=always` | a test | `ok` |
+| `color.grep=always` | a test | `ok` |
+| `color.ui=always`, `color.grep.match=normal` | a `.md` file | `missing` |
+| the same | a file below the spec directory | `missing` |
+| `color.ui=always` in a submodule | a test in that submodule | `ok` |
+
+---
+### Requirement: The reviewed range cannot point the checks at another directory
+
+`spec-change.py links` SHALL answer `error` (exit 2), naming both directories, when `.spectra.yaml` gives one spec directory at `--base` and another at `--head`, the base had specs, and the old directory's `specs/` still holds a tracked file at the head. A range that moves every spec, or that adds the first specs of the repository together with its `spec_dir`, SHALL be checked as any other.
+
+A `spec_dir` value in quotes SHALL be an `error` in every subcommand when it holds a backslash inside double quotes, starts or ends with a space, or is followed by anything but white space or a comment that white space precedes (a doubled single quote is such a case). These forms are not decoded: what Spectra makes of them is not known, and another path would be read without a word.
+
+#### Scenario: a pull request of another agent changes spec_dir
+
+- **GIVEN** a pull request that changes a requirement in `openspec/specs/` and sets `spec_dir: decoy`, with a spec of its own in `decoy/specs/`
+- **WHEN** `idd-verify` runs the link check
+- **THEN** it answers `error` with `from openspec to decoy`, which the report lists as Blocking
+
+##### Example: the link check when spec_dir changes in the range
+
+| base | head | answer |
+| --- | --- | --- |
+| specs in `openspec/` | `spec_dir: decoy`, specs in both directories | `error`, exit 2 |
+| specs in `openspec/` | `spec_dir: docs/spectra`, the specs moved there unchanged | `ok` |
+| no spec, no `.spectra.yaml` | `spec_dir: docs/spectra` and a spec whose Example has a marked test | `ok` |
+
+##### Example: spec_dir values in quotes that are not read
+
+| value | result |
+| --- | --- |
+| `"docs/specs"`, `'docs/specs'`, `"docs/specs"   # a comment` | `docs/specs` |
+| `" docs/specs "` | `error` |
+| `"docs/sp\"ecs"` | `error` |
+| `'docs/sp''ecs'` | `error` |
+| `"docs/specs" junk`, `"docs/specs"#x` | `error` |
+
+---
+### Requirement: The link check covers work that starts in the root commit
+
+With git's empty tree as `--base`, `spec-change.py links` SHALL check every requirement at the head as a new one.
+
+#### Scenario: the first issue of a repository is its creation
+
+- **GIVEN** a repository in local mode whose only commit names the issue and adds a spec with an Example
+- **WHEN** the close-out runs `link-base` and then `links`
+- **THEN** the Example is checked, without a base given by hand
+
+##### Example: a base that covers the whole history
+
+| repository (SHA-1 and SHA-256) | answer |
+| --- | --- |
+| one commit that names the issue | `link-base`: `ok`, the empty tree, `first-commit` |
+| `links` from that base, no test | `missing`, the Example of the root commit |
+| `links` from that base, a marked test | `ok` |
+| `links --base` with any other tree | `error`, exit 2 |
+
+---
+### Requirement: An Example cannot leave a spec while its test stays
+
+For every capability that has a spec at both revisions, `spec-change.py links` SHALL also list, under `missing`, each Example that is in the spec at `--base` and whose title is no Example of that capability at `--head`, when a file that counts still carries its marker, in either form (`spec-example:`, or `spectra-scenario:` with the Scenario it stood under at the base). The entry SHALL name the capability, the requirement it stood under, the Example, and the file. The files that count are those of requirement "Added and modified requirements carry an executable check"; a submodule that could not be searched does not change this answer. A marker whose Example was already gone at `--base` is not reported: it was not lost in the range under review.
+
+#### Scenario: a delta that was cut short
+
+- **GIVEN** a delta that modifies a requirement and leaves out its last Example by mistake, and a test that carries the marker of that Example
+- **WHEN** the change is archived and the link check runs
+- **THEN** it answers `missing` and names the Example and the test file
+
+##### Example: markers whose Example the range removed
+
+| in the range | the test files at the head | answer |
+| --- | --- | --- |
+| Example `two` leaves the spec | hold its marker | `missing`, names `two`, its requirement and the file |
+| the same | hold its marker in Spectra's form | `missing` |
+| the same | do not hold its marker | `ok` |
+| the same | hold the marker of `two more` | `ok` |
+| Example `two` moves to another requirement of the capability | hold its marker | `ok` |
+| the requirement of `two` is removed | hold its marker | `missing` |
+| Example `two` leaves the spec | hold its marker only below the spec directory | `ok` |
+
+---
+### Requirement: An Example the link check would refuse is reported before the archive
+
+`spec-change.py delta-check` SHALL report, for the requirements under `ADDED` and `MODIFIED`, what `links` refuses whatever tests there are: a `No executable check:` line under an Example, which does not exempt it; an Example without a title; and an Example title used more than once in the capability as the archive will leave it (the titles of the delta, and those of the main spec's requirements whose text the delta does not replace or remove; a requirement that is only renamed keeps its Examples). Lines inside code fences are not read. The same line above the first Example, under the requirement itself, is not reported: it can say which part no test covers. A requirement with neither an Example nor the line is not reported, because a test marked with one of its Scenarios is a check too.
+
+#### Scenario: prose rules written with Examples
+
+- **GIVEN** a delta of five Examples, each with a `No executable check:` line under it
+- **WHEN** the wrapper runs `delta-check` before apply
+- **THEN** it lists the five, the wrapper corrects its delta, and no fix change is needed after the archive
+
+##### Example: Examples that fail the link check after the archive
+
+| the delta | `delta-check` |
+| --- | --- |
+| one Example with a title | `ok` |
+| no Example and the line | `ok` |
+| an Example, and the line under the requirement itself | `ok` |
+| the line under the Example | `fix`, names the Example |
+| the line under the Example, inside a code fence | `ok` |
+| two Examples with one title, in one requirement or in two | `fix` |
+| an Example without a title | `fix` |
+| an added requirement with a title that a requirement of the main spec has | `fix` |
+| the same, and the delta modifies or removes that requirement | `ok` |
+| the same, and the delta only renames that requirement | `fix` |
+| the same, and the delta renames and modifies it | `ok` |
+
+---
+### Requirement: The archive commit holds only the archive
+
+When `spec-change.py archive-settle` answers `ok` it SHALL first put back what `spectra archive` changed without being asked: `.gitignore`, when the copy at HEAD holds a line ending in `.vector-search.db*`, with the star, and without those lines it is what the working tree holds (trailing newlines aside); and the newline at the end of a main spec of the change, when the file had one at HEAD. A `.gitignore` with any other difference SHALL be left alone. Its answer SHALL name under `restored` the `.gitignore` it put back, under `commit` the paths of this archive that git reports as changed (the directory of the open change, its directory under `changes/archive/`, the directories of its capabilities under `specs/`, and `specs/.gitkeep`), and under `outside` every other path git reports.
+
+The contract SHALL commit only the paths under `commit`, adding and committing them with `--literal-pathspecs` so that a character such as `*` matches only itself, SHALL print the paths under `outside`, and SHALL neither commit nor undo them.
+
+#### Scenario: the archive changes .gitignore
+
+- **GIVEN** a repository whose `.gitignore` holds `openspec/.vector-search.db*`, and another session's uncommitted files in the tree
+- **WHEN** the close-out archives a change and commits
+- **THEN** `.gitignore` is as it was, the commit holds the archived change and the main specs, and the other session's files are printed and still uncommitted
+
+##### Example: what archive-settle does with files outside the change
+
+| in the working tree after the archive | answer |
+| --- | --- |
+| `.gitignore` without the line of Spectra | put back, `restored` names it |
+| `.gitignore` without that line and another one | left alone, `outside` names it |
+| `.gitignore` with a new line of one's own | left alone, `outside` names it |
+| `.gitignore` that only lost its newline at the end, or a `.vector-search.db` rule without the star | left alone, `outside` names it |
+| another file staged before the commit, and a capability named `c*` next to a changed `cz` | the commit holds neither the staged file nor `cz` |
+| a main spec without the newline it had at the end | the newline is put back |
+| a main spec that had none at HEAD | left as it is |
+| a changed script, an untracked file, a file of another change, another capability's spec | `outside` names the four; a commit of the `commit` paths leaves them out |
+| a removed spec, the deleted files of the open change, a new `specs/.gitkeep` | `commit` names them |
+
+---
+### Requirement: The preflight takes no command from the repository
+
+The preflight block of `references/spec-wrapper.md` step 1, its copy in `idd-all` Step 3b.0, and `scripts/spec-preflight-early.sh` SHALL take from PATH only the entries that start with `/`, before they run any command. An empty entry (also a leading or trailing colon) and a relative one name the current directory or a directory below it, which is the repository. The block SHALL work in bash and zsh, and SHALL NOT stop because such an entry is there. When no entry starts with `/`, the PATH that is left would be empty, which also names the current directory: the block SHALL then print a line that starts with `✗ spec preflight:` and look no command up, and `spec-preflight-early.sh` SHALL exit 3 before it runs any command.
+
+#### Scenario: a PATH with a trailing colon
+
+- **GIVEN** a repository that holds an executable `python3`, and a PATH that ends in a colon
+- **WHEN** the preflight block runs in that repository
+- **THEN** the repository's `python3` is not run, and the block prints the status
+
+##### Example: PATH entries the preflight block does not use
+
+| PATH, in a repository with its own `gh`, `python3`, `jq`, `swift`, `uname`, `bash` | run from the repository | the block prints |
+| --- | --- | --- |
+| begins with a colon | nothing | the status |
+| holds `::` | nothing | the status |
+| begins with `.` | nothing | the status |
+| begins with `tools` | nothing | the status |
+| ends with a colon | nothing | the status |
+| is only `.`, `tools`, `:` or `tools:.` | nothing | `✗ spec preflight: PATH holds no absolute directory` |
+
+---
+### Requirement: A new test carries the marker that Spectra reads too
+
+`references/spec-wrapper.md` step 3, the propose arguments of `idd-all` Step 3b.3 and `idd-implement`'s step about writing the tests SHALL ask for the marker `spectra-scenario: <capability> / <Scenario title> / <Example title>` on the test of an Example. `links` and `spectra coverage` both read it. A test marked `spec-example: <capability> / <Example title>` SHALL go on counting for `links`, and no test has to be changed; the contract SHALL say that `spectra coverage` does not read that form, and that the link check decides when the two disagree.
+
+#### Scenario: a project whose tests follow the contract
+
+- **GIVEN** a change with one Example and a test marked as the contract asks
+- **WHEN** `spectra coverage <change>` runs
+- **THEN** it lists the Example as annotated, with the test file
+
+##### Example: where the contract names the marker of a new test
+
+| text | asks for |
+| --- | --- |
+| contract step 3 | `spectra-scenario:` with the Scenario; says that `spec-example:` still counts |
+| `idd-all`'s propose arguments | `spectra-scenario:` |
+| `idd-implement`, where the tests are written | `spectra-scenario:` |
+
+---
+### Requirement: Work after the merge is not a task of the change
+
+The contract SHALL say that work which can only be done after the pull request is merged (the merge itself, an installation or a deployment after it, a closing that waits for somebody's confirmation) is written neither as a task in `tasks.md` nor as a promise in the proposal, because the change is archived before the pull request is opened. The Implementation Complete comment SHALL list it under `### After the merge`, after the checklist, one line for each item, with who does it and without a checkbox, so that the checklist gate of `idd-close` does not hold on it; a Strategy item of this kind is `- [~]` in the checklist. The template of `idd-plan`'s Implementation Plan SHALL have a section of the same name. Without such work the section is left out.
+
+#### Scenario: a plan with steps after the merge
+
+- **GIVEN** an approved plan that ends with updating the installed plugin after the merge
+- **WHEN** `idd-implement` proposes, implements and closes out
+- **THEN** `tasks.md` has no task for that step, the change is archived with every task ticked, and the Implementation Complete names the step under `### After the merge`
+
+##### Example: where work after the merge is written
+
+| text | says |
+| --- | --- |
+| contract step 3 | not in `tasks.md` |
+| contract step 6 | `### After the merge`, without checkboxes |
+| the plan template of `idd-plan` | `### After the merge` |
+
+---
+### Requirement: The plan reader names the heading it chose
+
+`spec-change.py plan` SHALL print, under `heading`, the first line of the Implementation Plan comment it read, without the white space around it, and an empty text when there is none, and under `comment_id` the id of that comment (null when there is none). When `idd-implement` rewrites the list of a plan comment it SHALL edit the comment of that id. `idd-implement` Step 2 SHALL decide from that value, and not from a comment it picks itself, whether the tasks of a change go into the plan comment or into a separate `## Spec tasks` comment; after it posted a plan of its own it SHALL run the command again first.
+
+#### Scenario: an outsider posts a newer plan
+
+- **GIVEN** an approved plan by the owner and a newer `## Implementation Plan` by an account without write access
+- **WHEN** `idd-implement` reaches the tasks of the change
+- **THEN** `heading` is `## Implementation Plan (Plan tier)`, and the approved comment is not edited
+
+##### Example: the heading the plan reader names
+
+| comments, oldest first | `heading` |
+| --- | --- |
+| an approved plan by an `OWNER` | `## Implementation Plan (Plan tier)` |
+| blank lines, then `## Implementation Plan (fix round 2)` with spaces after it | `## Implementation Plan (fix round 2)` |
+| `## Implementation Plan` with an invalid plan line | `## Implementation Plan` |
+| an approved plan, a newer plan by an account without write access, a `## Spec tasks` comment | `## Implementation Plan (Plan tier)` |
+| no plan | empty, and `comment_id` null |
+| two plans by the owner with the same heading, and a newer one by an account without write access | the id of the newer of the owner's two |
 
 ---
 ### Requirement: A trace block names only files the issue changed

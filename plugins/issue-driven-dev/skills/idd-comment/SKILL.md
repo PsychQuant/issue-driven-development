@@ -116,7 +116,7 @@ if [ -n "$RESUME_SPECTRA" ]; then
 fi
 
 # Signal 2: --source 含 spectra-discuss
-if echo "$SOURCE" | grep -qi "spectra-discuss"; then
+if printf '%s\n' "$SOURCE" | grep -qi "spectra-discuss"; then
   SPECTRA_BRIDGE_ACTIVE=1
 fi
 
@@ -196,8 +196,8 @@ Options (視 type 而定)：
 
 ```bash
 # Step 2 — 抓清單
-OWNER=$(echo "$GITHUB_REPO" | cut -d/ -f1)
-REPO=$(echo "$GITHUB_REPO" | cut -d/ -f2)
+OWNER=$(printf '%s\n' "$GITHUB_REPO" | cut -d/ -f1)
+REPO=$(printf '%s\n' "$GITHUB_REPO" | cut -d/ -f2)
 # Same scratch dir as `rules/tagging-collaborators.md`, and created the same
 # fail-closed way. This skill used to keep its own PID-suffixed copy of the
 # collaborators file directly under the temp directory; the rule moved to a
@@ -456,14 +456,14 @@ reply 是**寫給人看的 correspondence**，不是 audit log。draft 依以下
 **版本地板 `MIN_PW_CONTRACT=4.13.0`**，比較必須 **semver-aware**（`sort -V` 式），**絕不可字面比較**——`2.11.0` 在字串序裡排在 `2.9.2` 之前。4.13.0 是 calibrate 的 header 會帶 `disclosures=` 的地板（#476）：低於這個版本，header 沒有這個屬性代表「太舊、說不出來」，不是「沒有東西要揭露」。先前的地板 4.2.0（consumer 可以不傳 `recipient-rules`、由 skill 自行解析）已包含在內。
 
 ```bash
-# the newest version in the cache, by version and not by name: 4.9.0 sorts after 4.13.0 as text, and the cache keeps old ones
-PW_VER=$(ls "$HOME/.claude/plugins/cache/perspective-writer/perspective-writer" 2>/dev/null | grep -E '^[0-9]+(\.[0-9]+)*$' | sort -V | tail -1)
 MIN_PW_CONTRACT=4.13.0
+# IDD_PLUGIN_DIRS 宣告的目錄先看，再看 cache 裡最新的版本（#824）；status 是 ok、absent、too-old、version-unknown 之一
+PW_FOUND=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/plugin-dirs.py" locate --plugin perspective-writer --marketplace perspective-writer --min "$MIN_PW_CONTRACT" | jq -r .status)
 
 if ! "${CLAUDE_PLUGIN_ROOT}/scripts/check-plugin-presence.sh" perspective-writer perspective-writer 2>/dev/null; then
   CALIBRATED=no; PW_REASON=absent
-elif [ -z "$PW_VER" ] || [ "$(printf '%s\n%s\n' "$MIN_PW_CONTRACT" "$PW_VER" | sort -V | head -1)" != "$MIN_PW_CONTRACT" ]; then
-  CALIBRATED=no; PW_REASON=too-old
+elif [ "$PW_FOUND" != ok ]; then
+  CALIBRATED=no; PW_REASON=${PW_FOUND:-version-unknown}
 else
   # 命中且版本足夠 → Skill(skill="perspective-writer:perspective-writer")
   #
@@ -515,6 +515,7 @@ echo "→ calibrate header: status=${PW_STATUS:-unread} disclosures=${PW_DISCLOS
 | `disclosures=` 有值（不論 status，#476） | **必須說**「部分對象規則沒有照原樣套用（`<種類>`，照印出的那一行列出）。直接跑 perspective-writer 可以看到是哪個檔。」`status=generic` 時兩句都說。種類是 `include-unresolved`、`include-nested`、`import-stale`、`redirect-unresolved`；印出 `other` 時說「另有讀不懂的種類」。 |
 | `PW_REASON=absent` | 印安裝指令（下方），照常 post。 |
 | `PW_REASON=too-old` | 印升級指令，照常 post — **不拒絕**。 |
+| `PW_REASON=version-unknown` | 說明 perspective-writer 是從 `IDD_PLUGIN_DIRS` 宣告的目錄載入、它的 `plugin.json` 沒有版本，無法確認夠不夠新，所以沒有 calibrate；照常 post。 |
 
 ```
 ℹ perspective-writer 未安裝 / 版本低於 4.13.0 — reply 以未 calibrate 的 draft 照常 post（結構完整可用）。

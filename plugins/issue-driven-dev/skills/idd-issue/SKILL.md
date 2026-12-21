@@ -220,9 +220,9 @@ ORIGIN=$(git remote get-url origin 2>/dev/null | sed -E 's#(\.git)?$##; s#.*[:/]
 #    viewerPermission 折進這支 gh repo view → 省掉獨立的 push-permission probe(#192)。
 #    isPrivate 同樣折進同一支 → 供 privacy-scrubbing gate 分級 (#202,零額外 round-trip)。
 REPO_JSON=$(gh repo view "$ORIGIN" --json isFork,parent,viewerPermission,isPrivate 2>/dev/null)
-IS_FORK=$(echo "$REPO_JSON" | jq -r '.isFork')
-UPSTREAM=$(echo "$REPO_JSON" | jq -r '.parent.nameWithOwner // empty')
-IS_PRIVATE=$(echo "$REPO_JSON" | jq -r '.isPrivate // false')   # privacy-scrubbing gate 分級用 (#202)
+IS_FORK=$(printf '%s\n' "$REPO_JSON" | jq -r '.isFork')
+UPSTREAM=$(printf '%s\n' "$REPO_JSON" | jq -r '.parent.nameWithOwner // empty')
+IS_PRIVATE=$(printf '%s\n' "$REPO_JSON" | jq -r '.isPrivate // false')   # privacy-scrubbing gate 分級用 (#202)
 
 # 3. third-party clone 偵測(hybrid,#192)。owner-mismatch 當 cheap pre-filter;
 #    不符才看權限。viewerPermission ∈ {WRITE,MAINTAIN,ADMIN} = 你能寫 → 視同自己的。
@@ -230,7 +230,7 @@ ORIGIN_OWNER="${ORIGIN%%/*}"
 SELF_LOGIN=$(gh api user --jq .login 2>/dev/null)
 IS_THIRD_PARTY=false
 if [ -n "$SELF_LOGIN" ] && [ "$ORIGIN_OWNER" != "$SELF_LOGIN" ]; then
-  VPERM=$(echo "$REPO_JSON" | jq -r '.viewerPermission // empty')
+  VPERM=$(printf '%s\n' "$REPO_JSON" | jq -r '.viewerPermission // empty')
   case "$VPERM" in
     WRITE|MAINTAIN|ADMIN) IS_THIRD_PARTY=false ;;   # org / collaborator 可寫 → 視同自己的
     READ|TRIAGE)          IS_THIRD_PARTY=true  ;;   # 明確唯讀 → third-party
@@ -333,8 +333,8 @@ round-trip）:
 if [ -z "${SCRUB_LEVEL:-}" ]; then
   GATE_REPO="$GITHUB_REPO"                 # Step 0.5 / 2.5 已解析的 target
   RJ=$(gh repo view "$GATE_REPO" --json viewerPermission,isPrivate 2>/dev/null)
-  VP=$(echo "$RJ" | jq -r '.viewerPermission // empty')
-  PRIV=$(echo "$RJ" | jq -r '.isPrivate // false')
+  VP=$(printf '%s\n' "$RJ" | jq -r '.viewerPermission // empty')
+  PRIV=$(printf '%s\n' "$RJ" | jq -r '.isPrivate // false')
   case "$VP" in
     WRITE|MAINTAIN|ADMIN)
       [ "$PRIV" = "true" ] && SCRUB_LEVEL="light" || SCRUB_LEVEL="warn" ;;
@@ -417,7 +417,7 @@ mkdir -p /tmp/idd-issue-attachments
 # Step 4 passes each staged path to scripts/attach-upload.py as a --file.
 declare -a PASTED_IMAGES_STAGED=()
 
-for src_path in "${PASTED_IMAGE_PATHS[@]}"; do
+for src_path in ${PASTED_IMAGE_PATHS[@]+"${PASTED_IMAGE_PATHS[@]}"}; do
   if [ ! -f "$src_path" ]; then
     # Cache already evicted before Step 1 ran (rare — happens in compaction-resumed sessions
     # where the new agent loop runs under a fresh session id, original cache dir is gone).
@@ -523,7 +523,7 @@ echo ""
 echo "  1) 開啟 Telegram → 對話 ${chat_id}"
 echo "  2) 找到以下訊息並 Save As 到指定路徑:"
 echo ""
-for att in "${ATTACHMENTS[@]}"; do
+for att in ${ATTACHMENTS[@]+"${ATTACHMENTS[@]}"}; do
   echo "     [${att.timestamp}] ${att.sender}: ${att.caption_preview}"
   echo "       → 存成 /tmp/idd-issue-attachments/${att.suggested_filename}"
 done
@@ -566,7 +566,7 @@ echo "  3) 全部存好後告訴我「ok」，skill 會接手 Step 4"
 ```bash
 sanitize_title() {
   local raw="${1}"
-  echo "$raw" \
+  printf '%s\n' "$raw" \
     | tr -cd '[:print:]\t ' \
     | tr -s '\t ' ' ' \
     | sed -E 's/^ +//; s/ +$//' \
@@ -584,8 +584,8 @@ TITLE=$(sanitize_title "$RAW_TITLE")
 若 Step 2 蒐集到的 description 含 `@xxx` token，或使用者下了 `--mention` flag：
 
 ```bash
-OWNER=$(echo "$GITHUB_REPO" | cut -d/ -f1)
-REPO=$(echo "$GITHUB_REPO" | cut -d/ -f2)
+OWNER=$(printf '%s\n' "$GITHUB_REPO" | cut -d/ -f1)
+REPO=$(printf '%s\n' "$GITHUB_REPO" | cut -d/ -f2)
 # Same scratch dir as rules/tagging-collaborators.md — this file is a gate
 # decision input, so it follows the protocol's own path convention rather than
 # keeping a divergent copy.
@@ -882,7 +882,7 @@ PARENT_BODY=$(gh issue view "$PARENT_NUM" --repo "$GITHUB_REPO" --json body --jq
   || { echo "✗ 讀不到 parent #${PARENT_NUM} 的正文（原因見上）：沒有把 #${CHILD_NUM} 加進去，parent 沒有動。#${CHILD_NUM} 已經建立，在報告寫明" >&2; exit 1; }
 
 # 2. Idempotency check:scan #N references in existing task list
-if echo "$PARENT_BODY" | grep -qE "^- \[[ x]\] #${CHILD_NUM}\b"; then
+if printf '%s\n' "$PARENT_BODY" | grep -qE "^- \[[ x]\] #${CHILD_NUM}\b"; then
   echo "→ #${CHILD_NUM} already in parent #${PARENT_NUM} task list, skip (idempotent)" >&2
 else
   # 3. 找第一個連續 task list 段落,append `- [ ] #child`(若 --blocked-by 同時 used,加註解)
@@ -996,13 +996,15 @@ if [[ ${#ITEMS[@]} -lt 2 ]]; then
 fi
 
 # 1. 建 epic parent(用 bundle-level title;若 input 沒 epic title 則 AskUserQuestion 索取)
-# `epic` 不是 repo 預設 label:先驗存在才帶(#142 Safeguard 2 的 exact-match probe。Step 3.5 的 label_exists
-# 已改成 REST 精確查詢(#411),這裡仍是舊的 --search 寫法)。不存在就不帶 label 建 epic 並明講 — `create --label <不存在>` 會整個失敗,
-# 也不 blind add(#356)。要這個 label → 走 Step 3.5 的 auto-create(Safeguard 1)後再 add。
+# `epic` 不是 repo 預設 label:先驗存在才帶,與 Step 3.5 的 label_exists 同一個 REST 精確查詢(#411、#806)。
+# 結束碼 1 是不存在,其他非 0 是沒查成;兩者都不帶 label 建 epic 並明講 — `create --label <不存在>` 會整個失敗,也不 blind add(#356)。要這個 label → 走 Step 3.5 的 auto-create(Safeguard 1)後再 add。
 # 空陣列一律寫成 ${a[@]+"${a[@]}"}:macOS 內建的 bash 3.2 在 `set -u` 下把空陣列的 "${a[@]}" 當成未設定的變數(#785)。
 EPIC_LABEL_ARGS=()
-if gh label list --repo "$GITHUB_REPO" --search "epic" --json name --jq '.[].name' | grep -qx "epic"; then
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-labels.py" exists --repo "$GITHUB_REPO" -- epic && EPIC_RC=0 || EPIC_RC=$?
+if [ "$EPIC_RC" = 0 ]; then
   EPIC_LABEL_ARGS=(--label "epic")
+elif [ "$EPIC_RC" != 1 ]; then
+  echo "⚠ Label 'epic' 沒有查成(issue-labels.py 結束碼 $EPIC_RC,原因見上)— epic issue 不帶 label 建立" >&2
 else
   echo "⚠ Label 'epic' 不存在於 $GITHUB_REPO — epic issue 不帶 label 建立(不 blind add;要 label 走 Step 3.5 auto-create)" >&2
 fi
@@ -1025,7 +1027,7 @@ esac
 
 # 2. 建 N children,逐個 auto-apply --parent <epic> + (ordered 時)--blocked-by <prev>
 PREV_CHILD=""
-for ITEM in "${ITEMS[@]}"; do
+for ITEM in ${ITEMS[@]+"${ITEMS[@]}"}; do
   # ordered 模式:除第一個外,加 --blocked-by <prev>
   EXTRA_FLAGS=()
   if [[ "$BUNDLE_MODE" == "ordered" && -n "$PREV_CHILD" ]]; then
@@ -1119,7 +1121,7 @@ NUMBER="$PRIMARY_NUM"; GITHUB_REPO="$PRIMARY_REPO"   # group mode 之後的步�
 
 # 2. 在每個 tracking repo 建追蹤 issue
 TRACKING_REFS=()
-for TRACKING_REPO in "${TRACKING_REPOS[@]}"; do
+for TRACKING_REPO in ${TRACKING_REPOS[@]+"${TRACKING_REPOS[@]}"}; do
   if [ "$TRACKING_BODY_MODE" = "full" ]; then
     TRACKING_BODY="> Tracking primary: ${PRIMARY_REPO}#${PRIMARY_NUM}
 
@@ -1143,7 +1145,7 @@ done
 # 3. 在 primary issue 留 comment,列出所有 tracking refs
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $PRIMARY_NUM --repo $PRIMARY_REPO --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"} --body "$(cat <<EOF
 Tracked in:
-$(for ref in "${TRACKING_REFS[@]}"; do echo "- $ref"; done)
+$(for ref in ${TRACKING_REFS[@]+"${TRACKING_REFS[@]}"}; do echo "- $ref"; done)
 EOF
 )"
 ```
@@ -1320,7 +1322,7 @@ case "${NUMBER:-}" in ''|0*|*[!0-9]*) BASELINE_SKIP="no valid issue number ('${N
 # whose origin is $GITHUB_REPO; `api` in every other case. No answer (the script could not run) → no tag at all.
 BASELINE_PLACE=""
 [ -n "$BASELINE_SKIP" ] || BASELINE_PLACE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/baseline-tag.py" place --repo "$GITHUB_REPO") || BASELINE_PLACE=""
-[ "$BASELINE_PLACE" != cwd ] || DEFAULT_BRANCH=$(gh repo view "$GITHUB_REPO" --json defaultBranchRef -q .defaultBranchRef.name)
+[ "$BASELINE_PLACE" != cwd ] || DEFAULT_BRANCH=$(gh api "repos/$GITHUB_REPO" --jq .default_branch)   # REST: a cloud session has no GraphQL (#806)
 
 if [ -n "$BASELINE_SKIP" ]; then
     echo "⚠ auto_tag baseline: $BASELINE_SKIP — graceful-skip, not tagging"
@@ -1457,6 +1459,8 @@ done
 | Pasted text(含 mixed text+pasted images)| auto-delegate `/idd-clarify` |
 | Telegram chat / Apple Mail / Apple Notes | auto-delegate `/idd-clarify` |
 | `--multi-finding` mode | **SKIP**(per design D3 — 每 finding sub-invocation 跑會 multiply prompt) |
+
+**multi-finding 裡還沒回答的問題怎麼記（#837）**：這個 mode 不跑 `/idd-clarify`，草擬正文時手上有使用者還沒回答的問題，就在那張 issue 的正文末段照 [`/idd-clarify` Step 5a](../idd-clarify/SKILL.md) 的格式寫 `### Clarity Surface` 區塊：表頭照抄、一列一個問句，Status 只寫 `surfaced`。`open`、`pending` 這類其他的值，`/idd-diagnose` Step 0.5 會擋下。沒有這種問題就不寫這個區塊。
 
 **Procedure**:
 
@@ -2208,6 +2212,22 @@ case "$JSONL_GITIGNORE_DECISION" in
     # we'll never reach here with a nested source.
     GITIGNORE_FILE=".gitignore"
 
+    # A symlinked .gitignore is refused before anything of this branch writes (#825): `touch` would create what a
+    # dangling link names, `.git/hooks/<name>` for one. The helper refuses it too (#447), but runs later.
+    if [ -L "$GITIGNORE_FILE" ]; then
+      echo "⚠ .gitignore is a symlink, so the carve-out is not written. Falling back to skip-commit: run log written locally but NOT committed." >&2
+      JSONL_GITIGNORE_DECISION="skip-commit"
+    else
+    # rewrite_gitignore <command…>: .gitignore becomes the command's output, whole or not at all. The scratch file is a
+    # new one beside it (a fixed `.gitignore.tmp` could be a tracked symlink, and `>` would write through it, #825);
+    # cp gives it the mode of .gitignore, and it is renamed only when it is complete.
+    rewrite_gitignore() {
+      local tmp; tmp=$(mktemp "$GITIGNORE_FILE.idd-XXXXXX") || return 1
+      cp -p "$GITIGNORE_FILE" "$tmp" && "$@" "$GITIGNORE_FILE" > "$tmp" && mv -f "$tmp" "$GITIGNORE_FILE" && return 0
+      rm -f "$tmp"; return 1
+    }
+    GITIGNORE_OK=yes
+
     # Refactored onto the shared git-ignore-block.sh helper (#192 task 2).
     # Behavior-equivalent to the prior inline implementation: the helper's
     # re-include direction expands `.claude/.idd/issue-runs` into the SAME 5-line
@@ -2225,7 +2245,7 @@ case "$JSONL_GITIGNORE_DECISION" in
     #     unrelated comments (round-6 P1.1 user-content-preservation preserved).
     OLD_MARKER="# IDD multi-finding run log carve-out (idd-issue Stage 4.5, #55)"
     if grep -qxF "$OLD_MARKER" "$GITIGNORE_FILE" 2>/dev/null; then
-      awk -v marker="$OLD_MARKER" '
+      rewrite_gitignore awk -v marker="$OLD_MARKER" '
         function is_block_pattern(line) {
           return (line == "!.claude" \
                || line == ".claude/*" \
@@ -2245,8 +2265,7 @@ case "$JSONL_GITIGNORE_DECISION" in
           skip = 0
         }
         { print }
-      ' "$GITIGNORE_FILE" > "$GITIGNORE_FILE.tmp"
-      mv "$GITIGNORE_FILE.tmp" "$GITIGNORE_FILE"
+      ' || GITIGNORE_OK=no
     fi
 
     # (2) Write the carve-out via the shared helper (idempotent BEGIN/END-sentinel
@@ -2258,8 +2277,7 @@ case "$JSONL_GITIGNORE_DECISION" in
     #     `.gitignore` must NOT already be half-edited. CHECK the exit code —
     #     without it the branch falls through to "materialize + git add + commit",
     #     silently reports success, and leaves the run log uncommitted.
-    touch "$GITIGNORE_FILE"
-    if "${CLAUDE_PLUGIN_ROOT}/scripts/git-ignore-block.sh" \
+    if [ "$GITIGNORE_OK" = yes ] && touch "$GITIGNORE_FILE" && "${CLAUDE_PLUGIN_ROOT}/scripts/git-ignore-block.sh" \
          --target "$GITIGNORE_FILE" \
          --marker "IDD jsonl run-log carve-out (#55)" \
          --direction re-include \
@@ -2267,14 +2285,17 @@ case "$JSONL_GITIGNORE_DECISION" in
       # (3) Helper succeeded → remove any bare `.claude/` / `.claude` line
       #     (redundant with the `!.claude` re-include). Only after success, so a
       #     helper abort never leaves `.gitignore` half-edited.
-      sed -E '/^\.claude\/?$/d' "$GITIGNORE_FILE" > "$GITIGNORE_FILE.tmp"
-      mv "$GITIGNORE_FILE.tmp" "$GITIGNORE_FILE"
+      rewrite_gitignore sed -E '/^\.claude\/?$/d' || {
+        echo "⚠ the bare .claude/ line could not be removed from .gitignore (the file is whole, the carve-out below it is written). Falling back to skip-commit: run log written locally but NOT committed." >&2
+        JSONL_GITIGNORE_DECISION="skip-commit"
+      }
       # .gitignore change is committed together with the jsonl materialization below
     else
-      echo "⚠ git-ignore-block helper could not write the carve-out (its message above says why: a corrupted block, a symlinked .gitignore, or a failed write)." >&2
+      echo "⚠ the carve-out was not written to .gitignore (the message above says why: a failed write, a corrupted block, or a symlinked .gitignore)." >&2
       echo "  Falling back to skip-commit: run log written locally but NOT committed." >&2
       echo "  .gitignore left untouched by step 3; inspect it, then re-run to retry." >&2
       JSONL_GITIGNORE_DECISION="skip-commit"   # downstream materialize honors this → no git add
+    fi
     fi
     ;;
   "skip-commit")
