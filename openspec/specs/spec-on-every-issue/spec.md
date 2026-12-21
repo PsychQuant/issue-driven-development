@@ -1596,7 +1596,7 @@ For every capability that has a spec at both revisions, `spec-change.py links` S
 ---
 ### Requirement: An Example the link check would refuse is reported before the archive
 
-`spec-change.py delta-check` SHALL report, for the requirements under `ADDED` and `MODIFIED`, what `links` refuses whatever tests there are: a `No executable check:` line under an Example, which does not exempt it; an Example without a title; and an Example title used more than once in the capability as the archive will leave it (the titles of the delta, and those of the main spec's requirements that the delta does not modify, rename or remove). Lines inside code fences are not read. The same line above the first Example, under the requirement itself, is not reported: it can say which part no test covers. A requirement with neither an Example nor the line is not reported, because a test marked with one of its Scenarios is a check too.
+`spec-change.py delta-check` SHALL report, for the requirements under `ADDED` and `MODIFIED`, what `links` refuses whatever tests there are: a `No executable check:` line under an Example, which does not exempt it; an Example without a title; and an Example title used more than once in the capability as the archive will leave it (the titles of the delta, and those of the main spec's requirements whose text the delta does not replace or remove; a requirement that is only renamed keeps its Examples). Lines inside code fences are not read. The same line above the first Example, under the requirement itself, is not reported: it can say which part no test covers. A requirement with neither an Example nor the line is not reported, because a test marked with one of its Scenarios is a check too.
 
 #### Scenario: prose rules written with Examples
 
@@ -1617,6 +1617,8 @@ For every capability that has a spec at both revisions, `spec-change.py links` S
 | an Example without a title | `fix` |
 | an added requirement with a title that a requirement of the main spec has | `fix` |
 | the same, and the delta modifies or removes that requirement | `ok` |
+| the same, and the delta only renames that requirement | `fix` |
+| the same, and the delta renames and modifies it | `ok` |
 
 ---
 ### Requirement: The archive commit holds only the archive
