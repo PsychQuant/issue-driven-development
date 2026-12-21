@@ -79,7 +79,8 @@ file) and exits with a fixed code. A usage error prints to stderr and exits 64.
       What does the newest Implementation Plan by a writer say on its **Spec plan**: line?
       {"form": proposed|change|no-behaviour-change|third-party-clone|declined|none|invalid|mismatch, "change": "...",
        "approved_plan": true|false, "heading": "...", "reason": "..."}   exit 0, 1 (invalid, mismatch), 2 (unreadable; no JSON)
-      heading (#510): the first line of the comment that was read, "" when there is none.
+      heading (#510): the first line of the comment that was read, "" when there is none; comment_id: its id (null
+      when there is none), which a caller that edits the plan uses.
       approved_plan (#500): that plan is the one idd-plan posted and the maintainer approved: its heading
       line is exactly `## Implementation Plan (Plan tier)` and its form is change, no-behaviour-change,
       third-party-clone or declined. idd-implement posts no plan of its own then.
@@ -88,7 +89,7 @@ file) and exits with a fixed code. A usage error prints to stderr and exits 64.
 
   open-change --cwd <dir> --issue <N>                                           (#500)
       Does issue N have an open change? Runs Spectra's `list --json` and `list --parked --json` in <dir> and
-      names the first change called idd-<N>-…, the active list before the parked one. N is a decimal number
+      names the change called idd-<N>-…; two or more such changes are an error that names them (#496). N is a decimal number
       without a leading zero. A list that cannot be read, is not JSON, or is not an object whose `changes`
       (`parked`) is an array of objects with a string `name` is an error: never "no change".
       {"status": none|open|error, "change": "...", "parked": true|false, "reason": "..."}
@@ -1287,12 +1288,12 @@ def cmd_plan(argv):
     except (OSError, UnicodeDecodeError, ValueError, RecursionError) as exc:
         print(f"spec-change plan: cannot read the comments: {str(exc)[:200]}", file=sys.stderr)
         return 2
-    chosen = None
+    chosen, chosen_id = None, None
     for c in comments:
         body = c.get("body")
         body = body if isinstance(body, str) else ""
         if c.get("author_association") in TRUSTED and PLAN_RE.match(body):
-            chosen = body
+            chosen, chosen_id = body, c.get("id") if isinstance(c.get("id"), int) else None
     if chosen is None:
         form, change, reason, approved, heading = "none", "", "no Implementation Plan comment by a writer", False, ""
     else:
@@ -1302,7 +1303,8 @@ def cmd_plan(argv):
     if want is not None and form != "invalid" and not (form == "change" and change == want):
         said = f"change {change}" if form == "change" else form
         form, reason = "mismatch", f"the caller handed over the change {want}, but the newest plan says {said}"
-    return emit({"form": form, "change": change, "approved_plan": approved, "heading": heading, "reason": reason},
+    return emit({"form": form, "change": change, "approved_plan": approved, "heading": heading, "comment_id": chosen_id,
+                 "reason": reason},
                 1 if form in ("invalid", "mismatch") else 0)
 
 
@@ -1407,7 +1409,11 @@ def deltas_in(directory):
 def example_faults(delta, main):
     """What the link check would report about the Examples of a delta whatever tests there are (#657). It runs after the
     archive, when a correction costs a change of its own."""
-    out, gone = [], set(delta.plain) | set(delta.names["REMOVED"]) | {x for pair in delta.renames for x in pair}
+    # A requirement of the main spec keeps its Examples unless the delta replaces or removes its text. A rename alone
+    # keeps the text under the new name, so its Examples still count (PR #853 review).
+    replaced = set(delta.plain) | set(delta.names["REMOVED"])
+    gone = replaced | {old for old, new in delta.renames if old in replaced or new in replaced}
+    out = []
     titles = [t for name, (_, plain) in requirements(main or "").items() if name not in gone for t in examples(plain)]
     titles += [t for plain in delta.plain.values() for t in examples(plain)]
     for name, plain in delta.plain.items():
@@ -1556,7 +1562,7 @@ def retrace(text, name, mine, tracked, sd):
     return TRACE_RE.sub(one, text), dropped
 
 
-VECTOR_LINE_RE = re.compile(rb"\.vector-search\.db\*?\s*$")
+VECTOR_LINE_RE = re.compile(rb"\.vector-search\.db\*\s*$")
 
 
 def put_back_ignore_lines(top):
@@ -1566,8 +1572,10 @@ def put_back_ignore_lines(top):
     at_head, now = git(top, "show", "HEAD:.gitignore", check=False), bytes_of(path)
     if at_head.returncode != 0 or now is None or os.path.islink(path) or now == at_head.stdout:
         return []
-    kept = [x for x in at_head.stdout.split(b"\n") if not VECTOR_LINE_RE.search(x)]
-    if b"\n".join(kept).rstrip(b"\n") != now.rstrip(b"\n"):
+    lines = at_head.stdout.split(b"\n")
+    kept = [x for x in lines if not VECTOR_LINE_RE.search(x)]
+    # only when Spectra's line was there and is the one taken out (PR #853 review)
+    if len(kept) == len(lines) or b"\n".join(kept).rstrip(b"\n") != now.rstrip(b"\n"):
         return []
     with open(path, "wb") as fh:
         fh.write(at_head.stdout)
@@ -1682,10 +1690,12 @@ def cmd_open_change(argv):
         active, parked = spectra_list(a["--cwd"], False), spectra_list(a["--cwd"], True)
     except Fail as exc:
         return emit({"status": "error", "change": "", "reason": str(exc)}, 2)
-    for names, is_parked in ((active, False), (parked, True)):
-        for name in names:
-            if name.startswith(prefix):
-                return emit({"status": "open", "change": name, "parked": is_parked}, 0)
+    found = [(n, False) for n in active if n.startswith(prefix)] + [(n, True) for n in parked if n.startswith(prefix)]
+    if len(found) > 1:   # #496: which one the run goes on with is not guessed
+        return emit({"status": "error", "change": "", "reason": f"issue {a['--issue']} has {len(found)} open changes ("
+                     + ", ".join(n + (" parked" if p else "") for n, p in found) + "): archive or remove all but one"}, 2)
+    if found:
+        return emit({"status": "open", "change": found[0][0], "parked": found[0][1]}, 0)
     return emit({"status": "none", "change": ""}, 0)
 
 

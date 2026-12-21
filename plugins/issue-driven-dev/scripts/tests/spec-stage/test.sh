@@ -287,6 +287,9 @@ mkdir -p "$R/openspec/specs/cap"; printf '%b' "## Purpose\n\nx\n\n## Requirement
 sx "a title that another requirement of the main spec has" "## ADDED Requirements\n\n$REQ_A$X1" fix "more than once"
 sx "the requirement that has it is modified" "## MODIFIED Requirements\n\n### Requirement: Old\n\nIt SHALL do more.\n$X1" ok
 sx "… or removed" "## REMOVED Requirements\n\n### Requirement: Old\n\n## ADDED Requirements\n\n$REQ_A$X1" ok
+# PR #853 review: a rename alone keeps the text, and with it the Example
+sx "… only renamed, so its Example stays" "## RENAMED Requirements\n\n- FROM: ### Requirement: Old\n  TO: ### Requirement: New\n\n## ADDED Requirements\n\n$REQ_A$X1" fix "more than once"
+sx "… renamed and modified" "## RENAMED Requirements\n\n- FROM: ### Requirement: Old\n  TO: ### Requirement: New\n\n## MODIFIED Requirements\n\n### Requirement: New\n\nIt SHALL do more.\n\n## ADDED Requirements\n\n$REQ_A$X1" ok
 S4C="$(section "$REF" '## 4\. ' '## 5\. ')"; S5C="$(section "$REF" '## 5\. ' '## 6\. ')"
 assert_grep "the contract bounds the corrections" "最多改兩次" "$S4C"
 assert_grep "the contract checks the delta before apply" 'spec-change.py" delta-check' "$S4C"
@@ -373,14 +376,25 @@ ign "a\n$V\nb\n" 'a\nb\n'; assert_eq "Spectra took its line out of .gitignore: p
 ign "a\n$V" 'a'; assert_eq "… also without a newline at the end" ".gitignore|" "$(f '.restored | join(",")')|$(git -C "$R" status --porcelain -- .gitignore)"
 ign "a\n$V\nb\n" 'a\n'; assert_eq "another line is gone too: left alone and named" "|.gitignore" "$(f '.restored | join(",")')|$(f '.outside | join(",")')"
 ign "a\n" 'a\nmine\n'; assert_eq "a change of one's own: left alone and named" "|.gitignore" "$(f '.restored | join(",")')|$(f '.outside | join(",")')"
+# PR #853 review: nothing of Spectra's was taken out, so the file is somebody's work
+ign "a\nb" 'a\nb\n'; assert_eq "only the newline at the end changed: left alone" "|.gitignore" "$(f '.restored | join(",")')|$(f '.outside | join(",")')"
+ign "a\nopenspec/.vector-search.db\nb\n" 'a\nb\n'; assert_eq "a rule without the star was taken out: left alone" "|.gitignore" "$(f '.restored | join(",")')|$(f '.outside | join(",")')"
 arch "$DLT" "$P0$REQ_A" "${AFTER%'\n'}"; settle; assert_eq "the main spec lost the newline at its end: put back" "0a" "$(tail -c 1 "$R/openspec/specs/cap/spec.md" | od -An -tx1 | tr -d ' ')"
 arch "$DLT" "${P0}${REQ_A%'\n'}" "${AFTER%'\n'}"; settle; assert_eq "it had none at HEAD: left as it is" "2e" "$(tail -c 1 "$R/openspec/specs/cap/spec.md" | od -An -tx1 | tr -d ' ')"
 arch "$DLT" "$P0$REQ_A" "$AFTER"; mkdir -p "$R/openspec/changes/idd-8-other" "$R/openspec/specs/else" "$R/mail"
 echo x > "$R/openspec/changes/idd-8-other/proposal.md"; echo x > "$R/openspec/specs/else/spec.md"; echo x > "$R/mail/m.md"; echo more >> "$R/a.py"; settle
 assert_eq "other work in the tree is named" "a.py,mail/m.md,openspec/changes/idd-8-other/proposal.md,openspec/specs/else/spec.md" "$(f '.outside | join(",")')"
 assert_eq "… and what belongs to the archive is listed for the commit" "openspec/changes/archive/2026-01-02-idd-7-x,openspec/specs/cap" "$(f '.commit | join(",")')"
-f '.commit[]' | while IFS= read -r p; do git -C "$R" add -A -- "$p"; done; git -C "$R" commit -qm archive
-assert_eq "… a commit of those paths leaves the other work out" "a.py mail/m.md openspec/changes/idd-8-other/proposal.md openspec/specs/else/spec.md" "$(git -C "$R" status --porcelain -uall | cut -c4- | sort | paste -s -d ' ' -)"
+mkdir -p "$R/openspec/specs/c*"; echo x > "$R/openspec/specs/c*/spec.md"   # a capability whose name is a pathspec pattern
+git -C "$R" add -A -- 'openspec/specs/c*'; git -C "$R" commit -qm base-cstar
+echo x > "$R/staged.txt"; git -C "$R" add staged.txt   # PR #853 review: another workflow staged a file before the archive commit
+mkdir -p "$R/openspec/specs/cz"; echo y > "$R/openspec/specs/cz/spec.md"; echo z >> "$R/openspec/specs/c*/spec.md"
+assert_grep "the contract adds the paths literally" 'git -C "$CWD" --literal-pathspecs add -A --' "$S5C"
+assert_grep "… and commits only them, literally" 'git -C "$CWD" --literal-pathspecs commit -m … --' "$S5C"
+PATHS=("openspec/specs/c*"); while IFS= read -r p; do PATHS+=("$p"); done < <(f '.commit[]')
+for p in "${PATHS[@]}"; do git -C "$R" --literal-pathspecs add -A -- "$p"; done; git -C "$R" --literal-pathspecs commit -qm archive -- "${PATHS[@]}"
+assert_eq "… a commit of those paths leaves the other work out" "a.py mail/m.md openspec/changes/idd-8-other/proposal.md openspec/specs/cz/spec.md openspec/specs/else/spec.md staged.txt" "$(git -C "$R" status --porcelain -uall | cut -c4- | sort | paste -s -d ' ' -)"
+assert_eq "… and the staged file is still staged" "A  staged.txt" "$(git -C "$R" status --porcelain -- staged.txt)"
 arch "## REMOVED Requirements\n\n$REQ_A" "$P0$REQ_A" "$P0"; mkdir -p "$R/openspec/changes/idd-7-x"; echo p > "$R/openspec/changes/idd-7-x/proposal.md"; git -C "$R" add openspec/changes/idd-7-x; git -C "$R" commit -qm open; rm -r "$R/openspec/changes/idd-7-x"; settle
 assert_eq "the tracked files of the open change, a removed spec and the .gitkeep belong to the archive" "openspec/changes/archive/2026-01-02-idd-7-x,openspec/changes/idd-7-x,openspec/specs/.gitkeep,openspec/specs/cap" "$(f '.commit | join(",")')"
 assert_eq "… and nothing is outside" "" "$(f '.outside | join(",")')"

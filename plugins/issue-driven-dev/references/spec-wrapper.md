@@ -10,7 +10,9 @@
 
 ```bash
 # #748: only the absolute entries of PATH: an empty or relative one is the repository, and a file in it would run
-P_LEFT="$PATH:"; P_ABS=""; while [ -n "$P_LEFT" ]; do case "$P_LEFT" in /*) P_ABS="${P_ABS:+$P_ABS:}${P_LEFT%%:*}" ;; esac; P_LEFT="${P_LEFT#*:}"; done; export PATH="$P_ABS"
+P_LEFT="$PATH:"; P_ABS=""; while [ -n "$P_LEFT" ]; do case "$P_LEFT" in /*) P_ABS="${P_ABS:+$P_ABS:}${P_LEFT%%:*}" ;; esac; P_LEFT="${P_LEFT#*:}"; done
+# an empty PATH is the current directory too: with no absolute entry left, look nothing up (PR #853 review)
+[ -n "$P_ABS" ] || { P_ABS=/nonexistent-idd-path; echo "✗ spec preflight: PATH holds no absolute directory, so no command is looked up; stopping" >&2; }; export PATH="$P_ABS"
 PERM=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/lib/gh-rest.sh" repo-view --repo "$GITHUB_REPO" --json viewerPermission 2>/dev/null | jq -r '.viewerPermission // ""' 2>/dev/null)
 case "$PERM" in
   WRITE|MAINTAIN|ADMIN) CAN_WRITE=yes ;;
@@ -245,7 +247,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" delta-check --cwd "$CWD" 
    - `error`、結束碼 64 或沒有輸出：停下回報，不 commit。
 
    確認之後跑 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/spec-change.py" scrub-authors --cwd "$CWD"`，拿掉 `spectra archive` 寫進 `archived_by` 的 email（#611），印法與第 3 步相同；不是 `ok` 就停下，不 commit。
-4. commit：`chore: archive <change 名稱> (#N)`，只放 `archive-settle` 印的 `commit` 那幾個路徑：對每一個跑 `git -C "$CWD" add -A -- <路徑>`，再 `git -C "$CWD" commit -m … -- <同樣那幾個路徑>`，不用 `git add -A`。`outside` 有東西時印出來：那是工作樹裡別的改動，或封存動到的其他檔，不放進這個 commit，也不還原；不停下。
+4. commit：`chore: archive <change 名稱> (#N)`，只放 `archive-settle` 印的 `commit` 那幾個路徑：對每一個跑 `git -C "$CWD" --literal-pathspecs add -A -- <路徑>`，再 `git -C "$CWD" --literal-pathspecs commit -m … -- <同樣那幾個路徑>`，不用 `git add -A`。`--literal-pathspecs` 讓 `*`、`?` 這類字元照字面讀，不會比對到 `outside` 的檔；`commit -- <路徑>` 只收這些路徑，別人先暫存的檔不會進來。`outside` 有東西時印出來：那是工作樹裡別的改動，或封存動到的其他檔，不放進這個 commit，也不還原；不停下。
 5. 連結檢查：
 
 ```bash
