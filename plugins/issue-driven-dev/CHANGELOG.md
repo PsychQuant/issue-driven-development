@@ -582,9 +582,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   quote verbatim and was committed by default, so a chat or a transcript put other people's words on the remote. The
   Stage 3 preview now marks each row whose quote is not the user's own with `[third party]` (the model judges, the
   person can change it); when any row is marked, or the count was never set, Stage 4.5 keeps the whole run log on this
-  machine (`scripts/run-log-local.sh`: never `git add`ed, its path in `.git/info/exclude`), over every other decision.
-  The format does not change and older run logs are left alone; the general repository-content gate stays in #395.
-  Change `idd-421-third-party-run-log-local`.
+  machine (`scripts/run-log-local.sh`: never `git add`ed, its path in the `info/exclude` git reads, the common git
+  dir's in a linked worktree), over every other decision; when `git check-ignore` still does not report it ignored,
+  Stage 4.5 stops before the run log is written. The format does not change and older run logs are left alone; the
+  general repository-content gate stays in #395. Changes `idd-421-third-party-run-log-local`, `idd-421-fix2`.
 - **An issue-body edit that would drop a heading is not sent (#345).** `gh-egress.sh edit` overwrites the whole body,
   and its only guard against a lost body was the near-empty floor: an empty variable plus the Current Status block passed
   it and replaced a whole issue. The REST transport now reads the body it replaces before any write; every heading above

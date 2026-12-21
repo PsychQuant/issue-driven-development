@@ -77,6 +77,33 @@ D="$(PRESET=skip-commit run_block "$R" 3 2026-12-21T07:00:00.000Z)"
 assert_eq "an unattended skip-commit becomes third-party-local (the file is excluded too)" "third-party-local" "$D"
 assert_true "… and that run log is ignored" 'git -C "$R" check-ignore -q .claude/.idd/issue-runs/2026-12-21T07:00:00.000Z.jsonl'
 
+# a linked worktree: git reads info/exclude from the common git dir, not from .git/worktrees/<name>
+WM="$(new_repo)" || exit 1
+git -C "$WM" commit -q --allow-empty -m base
+WT="$(git_fixture_mktemp)" || exit 1
+git -C "$WM" worktree add -q "$WT" -b side
+mkdir -p "$WT/.claude/.idd/issue-runs"
+D="$(run_block "$WT" 1 2026-12-21T09:00:00.000Z)"
+assert_eq "linked worktree: third-party-local" "third-party-local" "$D"
+assert_true "… git in the worktree ignores the run log" 'git -C "$WT" check-ignore -q --no-index .claude/.idd/issue-runs/2026-12-21T09:00:00.000Z.jsonl'
+git -C "$WT" add -A >/dev/null 2>&1
+refute_grep "… and git add -A does not stage it" "2026-12-21T09:00:00.000Z.jsonl" "$(git -C "$WT" diff --cached --name-only)"
+
+# a .gitignore rule that re-includes the run log files wins over info/exclude: the block stops (the #55 carve-out
+# re-includes the directory only, so the file pattern of info/exclude still applies to it — checked below)
+RI="$(new_repo)" || exit 1
+printf '%s\n' '!*.jsonl' > "$RI/.gitignore"
+( cd "$RI" && env THIRD_PARTY_FINDINGS=1 JSONL_PATH=".claude/.idd/issue-runs/2026-12-21T10:00:00.000Z.jsonl" RUN_ID=x \
+    CLAUDE_PLUGIN_ROOT="$PLUGIN" bash -c "$BLOCK"$'\n''printf "reached\n"' ) > "$RI/out" 2>"$RI/err"; RC=$?
+assert_true "a run log git would still take: the block stops (non-zero)" '[ "$RC" -ne 0 ]'
+refute_grep "… nothing after it runs" "reached" "$(cat "$RI/out")"
+assert_grep "… and it says why" "still not ignored" "$(cat "$RI/err")"
+CO="$(new_repo)" || exit 1
+printf '%s\n' '!.claude' '.claude/*' '!.claude/.idd' '.claude/.idd/*' '!.claude/.idd/issue-runs' > "$CO/.gitignore"
+D="$(run_block "$CO" 1 2026-12-21T11:00:00.000Z)"
+assert_true "with the #55 carve-out in .gitignore the run log is still ignored" 'git -C "$CO" check-ignore -q --no-index .claude/.idd/issue-runs/2026-12-21T11:00:00.000Z.jsonl'
+assert_eq "… and the decision is third-party-local, not a stop" "third-party-local" "$D"
+
 # outside a git work tree there is nothing to commit: the decision is still recorded, and nothing fails
 NG="$(git_fixture_mktemp)" || exit 1
 mkdir -p "$NG/.claude/.idd/issue-runs"

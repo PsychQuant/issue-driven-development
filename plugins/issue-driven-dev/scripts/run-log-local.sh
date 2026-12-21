@@ -14,10 +14,13 @@
 #            committed.
 #
 # stdout: `third-party-local` when the run log must stay local, nothing when the count is 0.
-# When it prints `third-party-local` inside a git work tree, the path is added to <git dir>/info/exclude (one block
-# per run id, scripts/git-ignore-block.sh), so `git add -A` does not take it either; .gitignore is not touched.
+# When it prints `third-party-local` inside a git work tree, the path is added to the info/exclude file git reads
+# (`git rev-parse --git-path info/exclude`: the common git dir's in a linked worktree; one block per run id,
+# scripts/git-ignore-block.sh), so `git add -A` does not take it either; .gitignore is not touched. Then
+# `git check-ignore` must say that git ignores the path; when it does not (a .gitignore rule re-includes it, or the
+# file could not be written), exit 3: the caller stops and does not write the run log.
 # Outside a git work tree there is nothing to commit and nothing is written.
-# Exit: 0; 2 on a usage error (stdout empty — the caller treats that as third-party too).
+# Exit: 0; 3 still not ignored (stop); 2 on a usage error (stdout empty — the caller treats that as third-party).
 
 set -u
 
@@ -42,11 +45,18 @@ case "$COUNT" in
   [1-9]|[1-9][0-9]|[1-9][0-9][0-9]) WHY="a finding quotes a third party" ;;
   *) WHY="the number of third-party findings was not given (THIRD_PARTY_FINDINGS='$COUNT'), so it cannot be told that none does" ;;
 esac
-if GITDIR=$(git rev-parse --absolute-git-dir 2>/dev/null); then
+if [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" = true ]; then
+  # the exclude file git reads: in a linked worktree that is the one of the common git dir, not .git/worktrees/<name>
+  EXCL=$(git rev-parse --git-path info/exclude 2>/dev/null) || EXCL=""
+  case "$EXCL" in ''|/*) ;; *) EXCL="$PWD/$EXCL" ;; esac
   PREFIX=$(git rev-parse --show-prefix 2>/dev/null) || PREFIX=""
-  bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/git-ignore-block.sh" --target "$GITDIR/info/exclude" \
-      --marker "IDD run log with third-party words $RUN_ID (#421)" --direction exclude -- "/$PREFIX$JPATH" >/dev/null \
-    || echo "⚠ Stage 4.5: could not add $JPATH to .git/info/exclude — do not commit it" >&2
+  [ -n "$EXCL" ] && bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/git-ignore-block.sh" --target "$EXCL" \
+      --marker "IDD run log with third-party words $RUN_ID (#421)" --direction exclude -- "/$PREFIX$JPATH" >/dev/null
+  # checked, not assumed: a .gitignore rule that re-includes the path (the #55 carve-out) wins over info/exclude
+  if ! git check-ignore -q --no-index -- "$JPATH" 2>/dev/null; then
+    echo "✗ Stage 4.5: $JPATH is still not ignored by git (a .gitignore rule re-includes it, or the exclude file could not be written): it would be committed with a third party's words. Stopped; the run log is not written (#421)." >&2
+    exit 3
+  fi
 fi
 echo "ℹ Stage 4.5: $WHY, so the run log stays on this machine and is not committed (#421)." >&2
 exit 0

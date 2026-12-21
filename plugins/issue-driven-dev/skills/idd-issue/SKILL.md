@@ -2057,11 +2057,12 @@ JSONL_WRITE_GUARD
 # >>> third-party-run-log
 # #421：有 [third party] 的列，run log 只留本機，凌駕下面所有判定；沒設、不是數字、script 失敗都算（通用的閘是 #395）
 # 在這同一個呼叫裡先寫 THIRD_PARTY_FINDINGS=<Stage 3 確認後標 [third party] 的列數>：shell 狀態不跨呼叫
-if ! TP_DECISION=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/run-log-local.sh" --count "${THIRD_PARTY_FINDINGS-}" --run-id "$RUN_ID" --path "$JSONL_PATH"); then
-  JSONL_GITIGNORE_DECISION="third-party-local"
-elif [ -n "$TP_DECISION" ]; then
-  JSONL_GITIGNORE_DECISION="$TP_DECISION"
-fi
+TP_DECISION=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/run-log-local.sh" --count "${THIRD_PARTY_FINDINGS-}" --run-id "$RUN_ID" --path "$JSONL_PATH"); TP_RC=$?
+case "$TP_RC" in
+  0) [ -z "$TP_DECISION" ] || JSONL_GITIGNORE_DECISION="$TP_DECISION" ;;
+  3) exit 1 ;;   # git would still take the run log: stop before it is written (the reason is above)
+  *) JSONL_GITIGNORE_DECISION="third-party-local" ;;
+esac
 # <<< third-party-run-log
 
 # Cache the gate decision for this dispatch batch — gate fires once, not per-issue.
