@@ -97,8 +97,8 @@ if command -v idd-route &>/dev/null; then
   AGENT=$(detect_agent_from_commits "$VERIFIED_COMMITS")
 
   # Extract scope from PR diff or commit range
-  SCOPE_FILES=$(echo "$VERIFIED_DIFF" | grep -c '^diff --git')
-  SCOPE_LOC=$(echo "$VERIFIED_DIFF" | grep -cE '^[+-][^+-]')
+  SCOPE_FILES=$(printf '%s\n' "$VERIFIED_DIFF" | grep -c '^diff --git')
+  SCOPE_LOC=$(printf '%s\n' "$VERIFIED_DIFF" | grep -cE '^[+-][^+-]')
 
   # Round trips: count implement→verify cycles for this issue
   ROUND_TRIPS=$(count_round_trips "$ISSUE_NUMBER")

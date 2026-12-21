@@ -1,0 +1,42 @@
+## MODIFIED Requirements
+
+### Requirement: Step 3.6 finds the latest Diagnosis comment by its lead line
+
+`idd-close` Step 3.6 SHALL read the `### Residue` section of the newest comment that is by a trusted author and whose lead line is a Diagnosis heading (one to six `#`, then anything that is not a letter or a digit, then `diagnosis`, in any letter case). An author is trusted in two cases and no other: `authorAssociation` is OWNER, MEMBER or COLLABORATOR, or the comment is by the account running the step (`viewerDidAuthor`). When newer comments with such a lead line were passed over because of their author, the step SHALL print one line on stderr with their number, and go on. The lead line of a comment is found as follows:
+
+1. The first line that is not blank is taken. When it is not a blockquote line, it is the lead line.
+2. When it is a blockquote line, the first line from there on that is either a separator (three or more `-` alone on the line) or a heading is looked for. A heading here is one to six `#` not followed by a digit or by a seventh `#`: a line that begins with an issue reference (`#365 …`) is prose.
+3. When that line is a separator, everything through it is a note that was put above the comment (`/idd-edit --prepend-note`), and the lead line is looked for again in what follows; several notes may be stacked.
+4. Otherwise the lead line is the first line from the first one on that is neither blank nor a blockquote line.
+
+Lines MAY end in a carriage return. A comment whose Diagnosis heading is only inside a blockquote, or below other prose or another heading, SHALL NOT be selected.
+
+#### Scenario: an errata was put above the Diagnosis
+
+- **WHEN** the newest Diagnosis comment begins with `> ⚠️ **Edit 2026-10-04**: <reason>`, a blank line, `---`, a blank line and then `## Diagnosis`
+- **THEN** the comment is selected and its `### Residue` section is read
+
+##### Example: the lead line of a comment
+
+| the comment begins with | selected |
+| --- | --- |
+| `## Diagnosis` | yes |
+| a note, `---`, then `## Diagnosis` | yes |
+| two notes, each with its `---`, then `## Diagnosis` | yes |
+| a note whose reason runs onto an unquoted second line, `---`, then `## Diagnosis` | yes |
+| a note whose unquoted continuation lines begin with `#365` and `#366`, `---`, then `## Diagnosis` | yes |
+| a note followed by a line of seven `#`, `---`, then `## Diagnosis` | yes |
+| a note, `---`, then `## Implementation Complete` | no |
+| `> ## Diagnosis` and nothing else as a heading | no |
+| a quote, a prose line that begins with `#12`, then `## Diagnosis of my own setup`, with no separator | no |
+| a quote, `## Plan`, `---`, then `## Diagnosis` | no |
+
+##### Example: whose Diagnosis Step 3.6 reads
+
+| Newest comment with a Diagnosis heading | Read | Line on stderr |
+| --- | --- | --- |
+| by OWNER, MEMBER or COLLABORATOR | that one | none |
+| by NONE, CONTRIBUTOR, FIRST_TIME_CONTRIBUTOR or an unknown association, after a Diagnosis by the owner | the owner's | one passed over |
+| by NONE, written by the account running the step | that one | none |
+| by NONE, and no trusted one exists | nothing | one passed over |
+| by the owner, after one by NONE | the owner's | none |

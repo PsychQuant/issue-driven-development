@@ -826,7 +826,7 @@ gh pr create --title "$PR_TITLE" --body "$PR_BODY" \
     bash "${CLAUDE_PLUGIN_ROOT}/scripts/manifest-append.sh" \
       "$REPO_ROOT" "$NEW_ISSUE" "idd-implement" "Step 5.7 sister bug sweep" \
       "sister-bug" "$item_same_file" "true" "$item_title" "$ROOT_ID_FOR_MANIFEST" \
-      2>/dev/null || true   # silent skip if no manifest (chain context inactive)
+      || echo "⚠ spawn manifest: #$NEW_ISSUE was not recorded (manifest-append.sh exit $?, its message is above)" >&2   # no manifest is exit 0 (#812)
   fi
   ```
 

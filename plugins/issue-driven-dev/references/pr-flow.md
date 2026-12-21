@@ -114,7 +114,7 @@ N=42  # issue number
 TITLE=$(gh issue view "$N" --repo "$GITHUB_REPO" --json title -q .title)
 # sed -E, not `\|` (BSD sed reads that literally); the last sed runs after the
 # cut, which can land on a separator and leave a new trailing `-` (#388).
-SLUG=$(echo "$TITLE" | tr '[:upper:]' '[:lower:]' \
+SLUG=$(printf '%s\n' "$TITLE" | tr '[:upper:]' '[:lower:]' \
     | sed -E 's/[^a-z0-9]/-/g; s/-+/-/g; s/^-//; s/-$//' \
     | cut -c1-40 \
     | sed -E 's/-+$//')
