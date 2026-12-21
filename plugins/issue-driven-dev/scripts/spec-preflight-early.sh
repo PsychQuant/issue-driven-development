@@ -42,7 +42,10 @@ case "$INTERACTION" in attended|unattended) ;; *) echo "spec-preflight-early: --
 case "$REPO" in ?*/?*) ;; *) echo "spec-preflight-early: --repo '$REPO' is not owner/repo — re-derive GITHUB_REPO (Step 0.2) and run this block again" >&2; exit 2 ;; esac
 
 # #748: only the absolute entries of PATH: an empty or relative one is the repository, and a file in it would run
-P_LEFT="$PATH:"; P_ABS=""; while [ -n "$P_LEFT" ]; do case "$P_LEFT" in /*) P_ABS="${P_ABS:+$P_ABS:}${P_LEFT%%:*}" ;; esac; P_LEFT="${P_LEFT#*:}"; done; export PATH="$P_ABS"
+P_LEFT="$PATH:"; P_ABS=""; while [ -n "$P_LEFT" ]; do case "$P_LEFT" in /*) P_ABS="${P_ABS:+$P_ABS:}${P_LEFT%%:*}" ;; esac; P_LEFT="${P_LEFT#*:}"; done
+# an empty PATH is the current directory too: with no absolute entry left, look nothing up (PR #853 review)
+[ -n "$P_ABS" ] || { printf '→ Spec preflight: %s\n' "stop: PATH holds no absolute directory, so no command is looked up. Nothing was made."; exit 3; }
+export PATH="$P_ABS"
 
 line() { printf '→ Spec preflight: %s\n' "$*"; }
 

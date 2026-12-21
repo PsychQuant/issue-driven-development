@@ -1426,7 +1426,9 @@ idd-all 走 SDD path 時,**必須**串完三步:`spectra-discuss` → `spectra-p
 
 ```bash
 # #748: only the absolute entries of PATH: an empty or relative one is the repository, and a file in it would run
-P_LEFT="$PATH:"; P_ABS=""; while [ -n "$P_LEFT" ]; do case "$P_LEFT" in /*) P_ABS="${P_ABS:+$P_ABS:}${P_LEFT%%:*}" ;; esac; P_LEFT="${P_LEFT#*:}"; done; export PATH="$P_ABS"
+P_LEFT="$PATH:"; P_ABS=""; while [ -n "$P_LEFT" ]; do case "$P_LEFT" in /*) P_ABS="${P_ABS:+$P_ABS:}${P_LEFT%%:*}" ;; esac; P_LEFT="${P_LEFT#*:}"; done
+# an empty PATH is the current directory too: with no absolute entry left, look nothing up (PR #853 review)
+[ -n "$P_ABS" ] || { P_ABS=/nonexistent-idd-path; echo "✗ spec preflight: PATH holds no absolute directory, so no command is looked up; stopping" >&2; }; export PATH="$P_ABS"
 PERM=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/lib/gh-rest.sh" repo-view --repo "$GITHUB_REPO" --json viewerPermission 2>/dev/null | jq -r '.viewerPermission // ""' 2>/dev/null)
 case "$PERM" in
   WRITE|MAINTAIN|ADMIN) CAN_WRITE=yes ;;

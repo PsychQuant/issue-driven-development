@@ -137,4 +137,11 @@ for sh in bash zsh; do nf=(); [ "$sh" = bash ] || nf=(-f)
 done
 CH="$(cat "$PLUGIN/skills/idd-all-chain/SKILL.md")"
 assert_grep "the chain asks once, before its branch" 'scripts/spec-preflight-early.sh' "$CH"
+echo "spec-preflight-early: a PATH without an absolute entry (PR #853 review)"
+TR="$W/trapdir"; mkdir -p "$TR"
+for c in bash jq python3 gh git; do printf '#!/bin/sh\necho ran >> "%s"\n' "$W/trap2.log" > "$TR/$c"; python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o755)' "$TR/$c"; done
+: > "$W/trap2.log"; BASH_BIN=$(type -P bash)
+OUT=$(cd "$TR" && env -i HOME="$HOME" PATH="." "$BASH_BIN" "$PLUGIN/scripts/spec-preflight-early.sh" --cwd "$TR" --repo o/r --interaction attended 2>&1); RC=$?
+assert_eq "nothing of the working directory ran" "" "$(cat "$W/trap2.log")"
+assert_eq "… it stops (exit 3)" 3 "$RC"; assert_grep "… and says why" "PATH holds no absolute directory" "$OUT"
 print_summary "spec-preflight-early"
