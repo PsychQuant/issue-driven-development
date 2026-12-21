@@ -75,6 +75,22 @@ vr remove --dir "$D"; assert_exit "a probe folder that is already gone: remove s
 new_round; mkdir -p "$W/foreign"; echo keep > "$W/foreign/f"; rm "$D/probe"; ln -s "$W/foreign" "$D/probe"
 vr remove --dir "$D"; assert_exit "a link to a folder new did not make: exit 2" 2 "$RC"; assert_true "… the folder is kept" "[ -f '$W/foreign/f' ]"
 assert_grep "… and named" "$W/foreign" "$ERR"; assert_file_absent "… the round itself is removed" "$D"
+# A link someone repointed is removed as a link only (PR #854 review): the folder it leads to is deleted only when it is
+# the very folder new made for this round, in the system's temporary folder, with this round's name in its own.
+new_round; T=$(readlink "$D/probe"); R=$(basename "$D")
+assert_grep "the probe folder's name carries the round's name" "$R-probe-" "$(basename "$T")"
+mkdir -p "$W/away"; rm "$D/probe"; ln -s "$(python3 -c 'import os,sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$T" "$D")" "$D/probe"
+assert_true "… (the relative link leads to the folder from the round, not from the other directory)" "[ -d '$D/probe' ] && cd '$W/away' && [ ! -e \"\$(readlink '$D/probe')\" ]"; cd "$W" || exit 1
+( cd "$W/away" && python3 "$VR" remove --dir "$D" > /dev/null 2> "$W/err" ); RC=$?; ERR=$(cat "$W/err")
+assert_exit "a relative probe link (new writes an absolute one): exit 2, from any working directory" 2 "$RC"
+assert_true "… the folder it leads to is kept" "[ -d '$T' ]"; assert_file_absent "… the round itself is removed" "$D"
+new_round; T=$(readlink "$D/probe"); C="$(dirname "$T")/$(basename "$T" | sed 's/[A-Za-z0-9_]*$/copy01/')"; cp -R "$T" "$C"; echo keep > "$C/f"
+rm "$D/probe"; ln -s "$C" "$D/probe"
+vr remove --dir "$D"; assert_exit "a link repointed to a copy, with this round's name and mark: exit 2" 2 "$RC"
+assert_true "… the copy is kept" "[ -f '$C/f' ]"; assert_grep "… and named" "$C" "$ERR"; assert_true "… the folder new made is not touched" "[ -d '$T' ]"
+new_round; T=$(readlink "$D/probe"); mkdir -p "$W/moved"; M="$W/moved/$(basename "$T")"; mv "$T" "$M"; echo keep > "$M/f"
+rm "$D/probe"; ln -s "$M" "$D/probe"
+vr remove --dir "$D"; assert_exit "the folder new made, moved out of the temporary folder: exit 2" 2 "$RC"; assert_true "… it is kept" "[ -f '$M/f' ]"
 new_round; T=$(readlink "$D/probe"); A="$D"; new_round; T2=$(readlink "$D/probe")
 assert_true "two rounds: two probe folders" "[ '$T' != '$T2' ]"
 printf 'other-round\n' > "$T2/.idd-verify-probe"

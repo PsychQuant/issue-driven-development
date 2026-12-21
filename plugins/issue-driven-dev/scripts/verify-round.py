@@ -63,7 +63,8 @@ NAME_RE = re.compile(r"^idd-verify-(?:[0-9]+|none)-[A-Za-z0-9_]{6,}$")
 # which Time Machine does not back up (#590): a probe of deep paths or long names left in the cache broke a backup.
 PROBE = "probe"
 PROBE_MARK = ".idd-verify-probe"   # in the probe folder: the name of the round it belongs to
-PROBE_RE = re.compile(r"^idd-verify-probe-[A-Za-z0-9_]{6,}$")
+PROBE_ID = ".idd-verify-probe-id"   # in the round's directory: the device, the inode and the path of the folder new made
+PROBE_RE = re.compile(r"^idd-verify-(?:[0-9]+|none)-[A-Za-z0-9_]{6,}-probe-[A-Za-z0-9_]{6,}$")
 SWEEP_DAYS = 14   # a round can wait out a weekly usage limit (#743); older directories belong to no running round
 RANK = {"CRITICAL": 0, "P0": 0, "HIGH": 1, "P1": 1, "MEDIUM": 2, "P2": 2, "LOW": 3, "P3": 3, "INFO": 4}
 CLASSES = ("Blocking", "In-scope fix", "Follow-up", "Rejected", "Needs decision")
@@ -188,8 +189,10 @@ def make_probe(made):
     folder can be made there, `probe` is a folder of the round itself: the reviewers' prompts name the path either way,
     and `remove` deletes it with the round."""
     try:
-        target = tempfile.mkdtemp(prefix="idd-verify-probe-", dir=tempfile.gettempdir())
+        target = tempfile.mkdtemp(prefix=os.path.basename(made) + "-probe-", dir=tempfile.gettempdir())
         write(os.path.join(target, PROBE_MARK), os.path.basename(made) + "\n")
+        st = os.lstat(target)
+        write(os.path.join(made, PROBE_ID), f"{st.st_dev} {st.st_ino}\n{target}\n")
         os.symlink(target, os.path.join(made, PROBE))
     except OSError as exc:
         print(f"verify-round: no probe folder in the temporary folder ({exc.__class__.__name__}); the probes of this round "
@@ -197,11 +200,26 @@ def make_probe(made):
         os.makedirs(os.path.join(made, PROBE), exist_ok=True)
 
 
-def own_probe(target, round_name):
-    """A folder make_probe made for this round: its name, its owner and its mark all say so."""
+def own_probe(target, d):
+    """The very folder make_probe made for the round at `d` (PR #854 review): the path and the folder (device and inode)
+    recorded in the round when it was made, in the system's temporary folder, with the round's name in its own name, owned
+    by this user, and with the mark that names the round. A copy, a folder moved elsewhere, or any other folder a link
+    was pointed at is not it."""
+    round_name = os.path.basename(os.path.normpath(d))
     if not os.path.isabs(target) or os.path.islink(target) or not os.path.isdir(target):
         return False
-    if not PROBE_RE.match(os.path.basename(target)) or os.lstat(target).st_uid != os.getuid():
+    name = os.path.basename(target)
+    if not PROBE_RE.match(name) or not name.startswith(round_name + "-probe-") or os.lstat(target).st_uid != os.getuid():
+        return False
+    if os.path.realpath(os.path.dirname(target)) != os.path.realpath(tempfile.gettempdir()):
+        return False
+    try:
+        with open(os.path.join(d, PROBE_ID), encoding="utf-8") as fh:
+            ident, path = fh.read().split("\n")[:2]
+        st = os.lstat(target)
+        if path != target or ident != f"{st.st_dev} {st.st_ino}":
+            return False
+    except (OSError, UnicodeDecodeError, ValueError):
         return False
     mark = os.path.join(target, PROBE_MARK)
     if os.path.islink(mark) or not os.path.isfile(mark):
@@ -220,9 +238,9 @@ def remove_probe(d):
     if not os.path.islink(link):
         return True   # none, or a folder of the round itself, which goes with the round
     target = os.readlink(link)
-    if not os.path.lexists(target):
-        return True
-    if not own_probe(target, os.path.basename(os.path.normpath(d))):
+    if os.path.isabs(target) and not os.path.lexists(target):
+        return True   # new writes an absolute link; a relative one is not its own and is judged below, from no directory
+    if not own_probe(target, d):
         print(f"verify-round: the probe link leads to a folder new did not make for this round; it is kept: {target}",
               file=sys.stderr)
         return False
