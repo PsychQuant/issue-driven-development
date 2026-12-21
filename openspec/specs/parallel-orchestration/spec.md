@@ -12,7 +12,7 @@ The system SHALL define a five-class taxonomy that classifies an issue by the ph
 
 | Class | Meaning | If parallelized |
 |-------|---------|-----------------|
-| `A_parallel_safe` | independent file edits, no shared mutable resource | safe to run concurrently (one worktree each) |
+| `A_parallel_safe` | independent file edits, no shared mutable resource | safe to run concurrently (one working folder each) |
 | `B_resource_serialize` | touches a single-writer resource (DB lock, serial cloud upload, one external queue) | MUST serialize per named resource |
 | `C_shared_module_coord` | edits a shared submodule or vendored dependency consumed by others | serialize and cross-verify consumers |
 | `D_diagnose_first` | scope unclear; MUST be read before it can be bucketed | read-only diagnose first, then re-bucket |
@@ -33,17 +33,16 @@ The taxonomy SHALL be recorded in a single reference document (`plugins/issue-dr
 
 
 <!-- @trace
-source: idd-all-batch
-updated: 2026-06-04
+source: idd-839-linked-worktree-guidance
+updated: 2026-12-21
 code:
-  - .claude-plugin/marketplace.json
-  - plugins/issue-driven-dev/.claude-plugin/plugin.json
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/CLAUDE.md
+  - plugins/issue-driven-dev/references/worktree-isolation.md
+  - plugins/issue-driven-dev/references/cross-repo-cwd.md
   - plugins/issue-driven-dev/references/parallel-orchestration.md
-  - plugins/issue-driven-dev/references/usecase-routing.md
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
+  - plugins/issue-driven-dev/references/pr-flow.md
+  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/linked-worktree-guidance/test.sh
 -->
 
 ---
@@ -102,7 +101,7 @@ code:
 ---
 ### Requirement: idd-all multi-issue batch mode (conflict-class-ordered, sequential)
 
-`idd-all` SHALL accept two or more distinct issue references and process them as a conflict-class-ordered **sequential** backlog drain. It SHALL read each issue's `### Conflict Class` (defaulting absent/unparseable to `D_diagnose_first`, surfaced), order the sequence by the discipline (`E_verified_close` and re-bucketed `D_diagnose_first` items first, `B_resource_serialize`/`C_shared_module_coord` issues touching the same named resource adjacent, same-file issues grouped, `A_parallel_safe` order unconstrained), and run each issue through the normal `idd-all` pipeline one at a time. Acquiring an `idd-worktree.sh` worktree for `A_parallel_safe` issues is optional, so the resulting branches can be parallelized manually later. Each issue SHALL end where a single-issue run of the same type ends: a non-meeting issue whose verify gate reports `clean` is merged and closed per the `idd-pr-hitl-modes` requirement "Clean verify leads to merge and close"; a non-meeting issue that stops at a guardrail stays at verified; a `type=meeting` issue stops at diagnosed or planning, runs no verify, and opens no PR. In PR mode, after each issue ends (merged or not), `idd-all` SHALL check out the default branch and fast-forward it to origin's before starting the next issue, and SHALL stop the batch and report if that fails. Neither step SHALL write over a file git ignores (#587), and neither runs when the issue was worked on in a clone of its own (#842). In direct-commit mode `idd-all` SHALL NOT switch branches between issues: every issue stays on the branch the user started on.
+`idd-all` SHALL accept two or more distinct issue references and process them as a conflict-class-ordered **sequential** backlog drain. It SHALL read each issue's `### Conflict Class` (defaulting absent/unparseable to `D_diagnose_first`, surfaced), order the sequence by the discipline (`E_verified_close` and re-bucketed `D_diagnose_first` items first, `B_resource_serialize`/`C_shared_module_coord` issues touching the same named resource adjacent, same-file issues grouped, `A_parallel_safe` order unconstrained), and run each issue through the normal `idd-all` pipeline one at a time. Giving an `A_parallel_safe` issue a folder of its own is optional, so that the resulting branches can be advanced in parallel by hand later; the text SHALL name a standalone clone from `scripts/idd-clone.py create` for it and SHALL NOT offer a git linked worktree from `idd-worktree.sh`, where the spec preflight stops. Each issue SHALL end where a single-issue run of the same type ends: a non-meeting issue whose verify gate reports `clean` is merged and closed per the `idd-pr-hitl-modes` requirement "Clean verify leads to merge and close"; a non-meeting issue that stops at a guardrail stays at verified; a `type=meeting` issue stops at diagnosed or planning, runs no verify, and opens no PR. In PR mode, after each issue ends (merged or not), `idd-all` SHALL check out the default branch and fast-forward it to origin's before starting the next issue, and SHALL stop the batch and report if that fails. Neither step SHALL write over a file git ignores (#587), and neither runs when the issue was worked on in a clone of its own (#842). In direct-commit mode `idd-all` SHALL NOT switch branches between issues: every issue stays on the branch the user started on.
 
 #### Scenario: a mixed backlog is drained in conflict-class order
 
@@ -126,11 +125,18 @@ code:
 
 No executable check: the batch loop is prose the model follows; the commands it names are read by the `checkout-keeps-ignored` suite, which runs no batch.
 
+
 <!-- @trace
-source: idd-587-ignored-files
-updated: 2026-12-20
+source: idd-839-linked-worktree-guidance
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/references/worktree-isolation.md
+  - plugins/issue-driven-dev/references/cross-repo-cwd.md
+  - plugins/issue-driven-dev/references/parallel-orchestration.md
+  - plugins/issue-driven-dev/references/pr-flow.md
+  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/checkout-keeps-ignored/test.sh
+  - plugins/issue-driven-dev/scripts/tests/linked-worktree-guidance/test.sh
 -->
 
 ---

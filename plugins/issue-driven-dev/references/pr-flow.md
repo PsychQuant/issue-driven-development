@@ -137,32 +137,29 @@ If branch already exists:
 git checkout --no-overwrite-ignore -b "$BRANCH"
 ```
 
-### Concurrent-session isolation (worktree) — #947
+### Concurrent-session isolation (a folder of its own) — #947
 
 The shared working tree is single-occupant. When two `/idd` sessions run against the same clone, in-tree branch switching collides: the second session's branch acquisition pulls the tree out from under the first, and any "clear the tree first" step (`git stash` + `git checkout`) **parks the first session's uncommitted/untracked WIP** — silent data loss. Reproduced live (ai_martech_global_scripts #941↔#942): a concurrent session manually stashed + branch-switched a tree that held another session's WIP, yanking it. Note the root cause was **agentic** — the documented clean-tree abort below already prevents the flow from yanking; the collision came from a session manually clearing the tree to "make room".
 
-> **Normative as of v2.85.0 (#183)** — this isolation is no longer "remember to prefer a worktree." `idd-implement` **Step 0.4** runs `scripts/idd-tree-lock.sh acquire` *before* path resolution: the first session holds the shared tree (direct-commit, zero tax); a session that finds the lock held by another **live** session self-escalates into its own worktree automatically. The rules below describe the floor the lock mechanizes. Full contract: [`worktree-isolation.md`](worktree-isolation.md) § Tree-lock. Companion FM-2 defense: the #184 merge-completeness gate (escalated sessions branch+merge).
+> **Normative as of v2.85.0 (#183)** — this isolation is no longer "remember to prefer a folder of your own." `idd-implement` **Step 0.4** runs `scripts/idd-tree-lock.sh acquire` *before* path resolution: the first session holds the shared tree (direct-commit, zero tax); a session that finds the lock held by another **live** session moves into a standalone clone of its own automatically (`scripts/idd-clone.py`, #488). The rules below describe the floor the lock mechanizes. Full contract: [`worktree-isolation.md`](worktree-isolation.md) § Tree-lock. Companion FM-2 defense: the #184 merge-completeness gate (escalated sessions branch+merge).
 
 **Rules (PR path):**
 
-1. **Default to an isolated `git worktree`, not in-tree `checkout -b`.** Provision the feature branch in its own working directory so concurrent PR-path sessions never share one tree:
+1. **Give the session a folder of its own, not an in-tree `checkout -b`.** The folder is a standalone clone, not a git linked worktree: since #480 the spec preflight stops in a linked worktree, because Spectra writes into the main working tree from one (#839).
    ```bash
-   # Canonical location (#169 — unified on the #167 managed helper; the old
-   # ad-hoc `.git/idd-worktrees/` location is retired for NEW worktrees):
-   WORKTREE=$(bash "$CLAUDE_PLUGIN_ROOT/scripts/idd-worktree.sh" create "$N" --repo-root "$CWD") || exit 1   # e.g. 6: the submodules could not be initialized; the message is on stderr
-   # → .claude/worktrees/idd-<N>/ (gitignored, issue-keyed, idd-close auto-GC)
-   CWD="$WORKTREE"   # all subsequent git/gh ops reuse the existing `git -C "$CWD"` plumbing
-   # ... cleanup is managed: idd-close Step 6.7 auto-GC, or
-   #     bash scripts/idd-worktree.sh cleanup <N> manually.
-   # Migration note (#169): pre-existing `.git/idd-worktrees/*` worktrees keep
-   # working (git tracks them independently); the unification applies to NEW
-   # acquisitions only. `git worktree list` enumerates both.
+   CLONE=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" create "$N" --repo-root "$CWD" | tail -1)
+   [ -n "$CLONE" ] && [ -d "$CLONE" ] || exit 1   # the reason is on stderr (exit codes: worktree-isolation.md § Standalone clone)
+   # → .claude/worktrees/clone-<N>/ of the main folder, on origin's default branch at what origin has
+   CWD="$CLONE"   # all subsequent git/gh ops reuse the existing `git -C "$CWD"` plumbing; Spectra commands run after `cd "$CWD"`
+   # cleanup: idd-close Step 6.7 (`idd-clone.py cleanup <N>`), only when everything in the clone is on origin
    ```
-   The existing `--cwd` cross-repo substitution (`git -C "$CWD"`) already routes every downstream step to the worktree — no other step changes. Repo-specific **gitignored** symlinks (e.g. a `00_principles` symlink) are NOT recreated in a fresh worktree; provide them via a repo-level setup hook if the run's tests need them, otherwise those tests skip (acceptable for codegen-only helpers).
+   The existing `--cwd` cross-repo substitution (`git -C "$CWD"`) already routes every downstream step to the clone — no other step changes. Files the main folder holds without tracking them (e.g. a gitignored `00_principles` symlink) are not in a fresh clone; provide them via a repo-level setup hook if the run's tests need them, otherwise those tests skip (acceptable for codegen-only helpers).
 
-2. **The clean-tree + on-default abort guard is the floor — never bypass it by manually clearing the tree.** A session MUST NOT `git stash` / `git checkout` a shared working tree that may hold another session's WIP to "make room" for its own branch. If the tree is dirty or on another `idd/*` branch: use a worktree (rule 1), or abort and let the human decide — do **not** stash-and-switch.
+   A git linked worktree from `scripts/idd-worktree.sh` still serves three kinds of work, and only those: a repository the account cannot write to, a repository whose owner keeps no specs, and work that runs none of `idd-implement`, `idd-plan`, `idd-all` and `idd-all-chain`. The list and its reasons: [`worktree-isolation.md`](worktree-isolation.md) § Linked worktree 還適用於哪些工作. Worktrees that exist already, the old `.git/idd-worktrees/*` ones included, keep working as worktrees; `scripts/idd-workdirs.py list` shows every one.
 
-3. **Single-occupant fallback.** Where worktrees are unavailable, the documented clean-tree/on-default abort stands: refuse rather than yank.
+2. **The clean-tree + on-default abort guard is the floor — never bypass it by manually clearing the tree.** A session MUST NOT `git stash` / `git checkout` a shared working tree that may hold another session's WIP to "make room" for its own branch. If the tree is dirty or on another `idd/*` branch: work in a folder of its own (rule 1), or abort and let the human decide — do **not** stash-and-switch.
+
+3. **Single-occupant fallback.** Where no clone can be made, the documented clean-tree/on-default abort stands: refuse rather than yank.
 
 ### PR creation (after verify PASS)
 

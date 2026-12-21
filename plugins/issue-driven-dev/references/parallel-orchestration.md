@@ -19,7 +19,7 @@ So **`idd-all #a #b #c` batch mode is sequential, not concurrent.** The same hol
 
 ## Why the taxonomy exists — the hard part is physical-resource serialization
 
-Worktree isolation (`scripts/idd-worktree.sh`, [`worktree-isolation.md`](worktree-isolation.md)) cleanly solves *parallel file edits*: one `git worktree` per agent, no shared index. It does **not** solve shared **physical** resources — a single-writer DB lock, a serial cloud-upload endpoint, one external queue, or a shared submodule that multiple checkouts symlink to. The conflict-class taxonomy is the missing piece that tells you which issues are safe to parallelize and which must serialize — the part "just open a worktree per issue" never covers.
+A working folder per session ([`worktree-isolation.md`](worktree-isolation.md): a standalone clone from `scripts/idd-clone.py`, or a git linked worktree for the work where the spec preflight does not stop) cleanly solves *parallel file edits*: each folder has its own index. It does **not** solve shared **physical** resources — a single-writer DB lock, a serial cloud-upload endpoint, one external queue, or a shared submodule that multiple checkouts symlink to. The conflict-class taxonomy is the missing piece that tells you which issues are safe to parallelize and which must serialize — the part "just give each issue a folder of its own" never covers.
 
 ## Conflict-class taxonomy
 
@@ -27,7 +27,7 @@ Classify each issue by the physical resources its *implementation* touches (not 
 
 | Class | Meaning | If you parallelize |
 |-------|---------|--------------------|
-| `A_parallel_safe` | independent file edits, no shared mutable resource | safe to run concurrently (one worktree each) |
+| `A_parallel_safe` | independent file edits, no shared mutable resource | safe to run concurrently (one working folder each) |
 | `B_resource_serialize` | touches a single-writer resource (DB lock, serial cloud upload, one external queue) | MUST serialize within the resource |
 | `C_shared_module_coord` | edits a shared submodule / vendored dep consumed by others | serialize + cross-verify the consumers |
 | `D_diagnose_first` | scope unclear; MUST be read before it can be bucketed | read-only diagnose first, then re-bucket |
@@ -70,7 +70,7 @@ The `### Conflict Class` field is an interface; evaluate it through the three le
 1. Default any absent/unparseable class to `D_diagnose_first` (surfaced).
 2. Re-bucket `D_diagnose_first` issues via a read-only diagnose pass before ordering.
 3. Order: `E` / `D`-resolved cheap items first; `B`/`C` touching the same named resource adjacent (so a reviewer sees them together); same-file issues grouped; `A` order unconstrained.
-4. Run each through the normal `idd-all` pipeline one at a time. `A_parallel_safe` issues MAY acquire an `idd-worktree.sh` worktree so the resulting branches can be **manually** advanced in parallel later.
+4. Run each through the normal `idd-all` pipeline one at a time. `A_parallel_safe` issues MAY be given a standalone clone (`idd-clone.py create <N>`) so the resulting branches can be **manually** advanced in parallel later. Not an `idd-worktree.sh` linked worktree: the spec preflight stops there (#480, #839; [`worktree-isolation.md`](worktree-isolation.md) § Linked worktree 還適用於哪些工作).
 5. Each issue ends where a single-issue run of the same type ends (#392): merged and closed when its verify gate reports `clean` and the merge guardrails pass; left at verified when it stops at the gate or a guardrail; at diagnosed or planning, with no verify and no PR, for a `type=meeting` issue. In PR mode, after each issue ends (merged or not), run `git checkout -q --no-overwrite-ignore <default>`, `git fetch -q origin <default>`, `git merge -q --ff-only --no-overwrite-ignore origin/<default>` before starting the next one; if that fails, stop the batch and report the failed step. A direct-commit batch does not switch branches: every issue stays on the branch the user started on.
 
 **Rest mode** (`/idd-all` with no issue, or `rest`; #478) is the other way to form the sequence. It does not read the Conflict Class: `scripts/rest-queue.py` puts every open issue in exactly one class, runs the candidates that have a Diagnosis first and then the others, each by ascending issue number, and re-reads the open issues after every issue, so an issue opened during the run is picked up. Of point 5 only the first sentence applies (each issue ends where a single-issue run ends). Rest mode runs on the PR path only, so the sentence about a direct-commit batch does not apply, and it does not use the two git commands of point 5 at all: each issue runs in a directory of its own (a clone that `rest-queue.py next` makes below `.claude/worktrees/`), the working tree the run was started in is not used, and rest mode removes no directory: `rest-queue.py report` names the directory of every issue, and a person deletes it. What each location the plugin writes is treated as is listed in [working-tree-writers.md](working-tree-writers.md). Spec: capability `idd-all-rest`.
@@ -88,7 +88,7 @@ For an issue whose root cause spans **N independent subsystems / hypotheses**, `
 
 ## When parallel beats sequential (for manual parallelization)
 
-| Worth parallelizing (manually, across sessions/worktrees) | Keep sequential / single-agent |
+| Worth parallelizing (manually, across sessions, each in a folder of its own) | Keep sequential / single-agent |
 |------------------------------------------------------------|-------------------------------|
 | Backlog with a real mix of independent (`A`) + resource-bound (`B`/`C`) work | ≤3 issues, or all touching one resource |
 | RCA genuinely spans independent subsystems read in parallel | single-subsystem RCA |

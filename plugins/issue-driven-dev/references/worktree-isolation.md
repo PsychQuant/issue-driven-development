@@ -4,6 +4,8 @@
 > **Purpose**: 讓 N 個 Claude Code window 對同一個 repo 各自跑一條完整 IDD pipeline，互不踩到 working tree / branch HEAD / `.claude/.idd/` staging。
 > **Issue**: PsychQuant/issue-driven-development#167
 
+> **先看這裡（#839）**：#480 起，repo 留規格而且帳號有寫入權時，spec preflight 在 git 的 linked worktree 裡回 `linked-worktree` 並停下。要替一張 issue 準備自己的資料夾，用獨立 clone（`idd-clone.py create`，§ Standalone clone）。本文前半的 `idd-worktree.sh`（v1）只適用 § Linked worktree 還適用於哪些工作 列的三種情形。
+
 ## Purpose & Layout
 
 IDD skills 假設只有一個 serial executor 在動 git/filesystem state。同時跑兩條 pipeline 會在三個地方對撞：共享的 **working tree**、共享的 **branch HEAD**、以及 repo 相對的 **`.claude/.idd/` staging** 目錄。
@@ -25,6 +27,18 @@ IDD skills 假設只有一個 serial executor 在動 git/filesystem state。同�
 - **Worktree path**：`.claude/worktrees/idd-<N>/`，落在 repo root 底下（與 harness `EnterWorktree` 的位置一致）。
 - **Branch**：helper 在建 worktree 時就把 feature branch `idd/<N>-<slug>` 一起建出來（`git worktree add -b idd/<N>-<slug> <path> <default-base>`）。
 - **Gitignore**：`.claude/worktrees/` 會被冪等地（marker 註解守衛）透過既有 `git-ignore-block.sh` 加進 common Git directory 的 `info/exclude`（linked worktree 共用）；不改 tracked `.gitignore`，這樣 worktree 目錄不會在主 working tree 裡顯示成 untracked。
+
+## Linked worktree 還適用於哪些工作（#839）
+
+spec preflight（`spec-change.py preflight`）依序判斷：帳號沒有寫入權，回 `third-party`；repo 的擁有者不留規格，回 `declined`；兩者都不是、而且所在的資料夾是 linked worktree，回 `linked-worktree` 並停下。Spectra 在 linked worktree 裡會把檔案寫進主工作樹，`spec-change.py init` 也因此拒絕。所以 `idd-worktree.sh` 開的 linked worktree 只適用下面三種工作。這是封閉列舉，不得依性質相似類推：
+
+1. 帳號對這個 repo 沒有寫入權（preflight 回 `third-party`，不寫規格）。
+2. repo 的 IDD 設定寫了 `"spec": "none"`（擁有者不留規格，preflight 回 `declined`）。
+3. 不經過 `idd-implement`、`idd-plan`、`idd-all`、`idd-all-chain` 的工作：人自己在一個 branch 上改東西，或只是要另一份工作樹來看、來比對。這些不跑 spec preflight。
+
+其他情形（repo 留規格、帳號有寫入權，而且要跑上面四個 skill 之一）需要自己的資料夾時，用獨立 clone：`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" create <N> --repo-root <dir>`，把印出的路徑交給 `--cwd`（§ Standalone clone）。在 linked worktree 裡照跑會停在 preflight；停下時還沒有建立任何東西。
+
+Spectra 修正 linked worktree 的行為之後，這一節可以收回；目前沒有時間表。
 
 ## Helper Workflow
 
@@ -87,6 +101,8 @@ echo "$WT"   # → /abs/path/to/repo/.claude/worktrees/idd-42
 ## Case B Usage Pattern（multi-window）
 
 Case B = N 個獨立的 Claude Code window，各自對同一 repo 跑一條完整 pipeline。**人 / orchestrator 負責開 window 並呼叫 helper**；IDD 不決定「何時該平行」。
+
+> 下面的流程只在 § Linked worktree 還適用於哪些工作 列的三種情形走得完。其他情形把第 1 步換成 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" create 42 --repo-root <dir>`，其餘相同（`--cwd` 給印出的路徑）；那個 clone 由 `idd-close` 清（§ 清掉 clone）。
 
 在一個**新開的 Claude Code window** 裡：
 
@@ -275,4 +291,4 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-workdirs.py" list --repo-root <dir> [
 
 ## PR-path branch acquisition（#169 統一註記）
 
-`references/pr-flow.md` 的 concurrent-session isolation snippet 以本檔的 `idd-worktree.sh` 為唯一 worktree 入口（`idd-implement` Step 0.4 的 tree-lock escalation 自 #488 起改建獨立 clone，見 § Standalone clone）（`.claude/worktrees/idd-<N>/`）。舊 ad-hoc location（`.git/idd-worktrees/`）對既存 worktree 繼續有效（git 獨立追蹤、`git worktree list` 可枚舉），新建一律走 helper — 不再有第二套公約。
+`references/pr-flow.md` 的 concurrent-session isolation 片段自 #839 起指向 `idd-clone.py create`（獨立 clone），與 `idd-implement` Step 0.4 的 tree-lock escalation（#488）相同。`idd-worktree.sh` 仍是 linked worktree 的唯一入口（`.claude/worktrees/idd-<N>/`），適用範圍見 § Linked worktree 還適用於哪些工作。舊 ad-hoc location（`.git/idd-worktrees/`）的既存 worktree 繼續有效（git 獨立追蹤、`idd-workdirs.py list` 列得出來）。

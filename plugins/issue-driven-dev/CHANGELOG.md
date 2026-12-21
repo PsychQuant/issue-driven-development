@@ -347,6 +347,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `egress-callsites.py` now counts `gh pr create`, `gh pr edit` with a title or body flag, and `gh api` on `/pulls` with
   `body=`, `title=` or `--input`. Not covered: a call of `close-stage.py push` made outside `idd-all`, the message of a
   merge commit, review comments. Change `idd-832-pull-request-egress`.
+- **The texts that tell a session how to get a folder of its own name the standalone clone (#839).** Since #480 the
+  spec preflight stops in a git linked worktree of a repository that keeps specs, and #488 moved `idd-implement`
+  Step 0.4 to a clone, but `references/pr-flow.md`, `references/parallel-orchestration.md`,
+  `references/cross-repo-cwd.md` and two notes of `idd-implement` Step 0.5 still sent the reader to
+  `idd-worktree.sh create`. They now name `idd-clone.py create`. `references/worktree-isolation.md` lists the three
+  kinds of work a linked worktree is still for (a repository the account cannot write to, one whose owner keeps no
+  specs, work that runs no `idd-implement`, `idd-plan`, `idd-all` or `idd-all-chain`). `idd-worktree.sh` is unchanged.
+  Change `idd-839-linked-worktree-guidance`.
 - **`delete-branch` is stricter about the branch it deletes (#650, #651, #652).** The remote branch is deleted with a
   lease on the verified commit, so a commit pushed at the last moment is no longer lost; it is kept when the default
   branch has an `on: delete` workflow, or one whose events cannot be read. The local branch is kept when git cannot
