@@ -335,6 +335,8 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" report --cwd "$REST_ROOT" 
 
 ## Execution
 
+**權限模式（#341）**：unattended 的 run 要在 `auto` 權限模式下跑。skill 讀不到模式，由 `hooks/permission-mode-note.py` 在 `/idd-all` 開始時讀。**這一次**呼叫（這一輪的使用者訊息，或這一次 Skill tool 呼叫）帶來一行 `IDD permission-mode note (#341)` 時，在第一個工具呼叫之前把它原樣印給使用者，然後照常繼續；之前的輪次留在 context 裡的同一行不算，那時的模式可能已經換了。沒有就不提。
+
 ### Step 0: Bootstrap Stage Task List(強制)
 
 **動任何事之前**先用 `TaskCreate` 建 stage-level todo list:
@@ -630,6 +632,8 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-stage.py" place --cwd "$CWD" "${ISS
 #### Step 0.5: Resolve Mode + Conditional Branch Setup
 
 **rest mode（`## Rest mode`）**：每一張 issue 進到這一步時不再重新解析 path 與 interaction，直接設 `PATH_AXIS=PR`、`REQUESTED_PATH=PR`、`INTERACTION=unattended`（該節第 1 步在 `start` 之前解析過一次，`pr_policy: ask` 的提問也只在那裡問一次）。這一步只做 unattended 標記、PR mode 的工作樹檢查與建 branch。
+
+**權限模式（#341）**：`INTERACTION=unattended` 時，把 `## Execution` 開頭印過的那一行 `IDD permission-mode note (#341)`（有的話）記下來，寫進 Phase 6 報告。
 
 **先解析 `(path, interaction)` tuple,再依 path 決定 branch 行為。** 完整 algorithm 見 [pr-flow.md](../../references/pr-flow.md)「`idd-all` path resolution」段。
 
