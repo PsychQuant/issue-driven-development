@@ -230,6 +230,42 @@ helper 在 stderr 印一行說明結果，開頭只有四種：`ci: copied`、`c
 
 **fixtures**：`scripts/tests/idd-clone/test.sh`、`scripts/tests/idd-clone-cleanup/test.sh`。
 
+## Cluster branch（`/idd-all-chain`）在哪裡隔離（#850）
+
+`/idd-all-chain` Step 0.5 要求工作樹乾淨、而且在預設 branch 上才建 cluster branch；不符合就停下，不替別的 session 清工作樹。主資料夾被佔用（有別的 session 的改動，或在別的 branch 上）時，chain 改在獨立 clone 裡跑，不用 linked worktree：spec preflight 在 linked worktree 裡會停下（見 § Linked worktree 還適用於哪些工作）。
+
+- **建在哪裡**：`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" create <最小的 root 號> --repo-root <dir>`，位置是主資料夾的 `.claude/worktrees/clone-<最小的 root 號>/`。之後以 `/idd-all-chain … --cwd <印出的路徑>` 重新開始，cluster branch 建在 clone 裡，chain 的每一張 sub-run 都在那裡做。
+- **誰清、什麼時候**：`idd-close` 關掉那張最小的 root 時，Step 6.7 的 `idd-clone.py cleanup` 會清（從主資料夾執行、而且 clone 裡的東西都在 origin 上才刪，條件見 § 清掉 clone）。cluster PR 還沒 push 上去的 commit 會讓它留著。chain 自己不刪任何資料夾。
+- 用 `git worktree add` 手動開的 worktree 不在這條路上：它沒有固定位置，`idd-close` 不會清它，只能用下一節的指令列出來，由人決定。
+
+## 列出所有工作資料夾（#850）
+
+`idd-worktree.sh list` 只認 `.claude/worktrees/idd-<N>`。其他名稱、其他位置的 linked worktree，以及獨立 clone，用這個指令看：
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-workdirs.py" list --repo-root <dir> [--no-pr] [--gh-repo <owner/repo>] [--json]
+```
+
+它列出這個 repo 的**每一個** linked worktree（`git worktree list` 裡主資料夾以外的全部，不限名稱與位置），加上主資料夾 `.claude/worktrees/` 底下有自己 git 目錄的資料夾（`clone-<N>`、`rest-<N>`、其他名稱）。每個一行，tab 分隔，欄位是封閉列舉：
+
+| 欄 | 內容 |
+|----|------|
+| 種類 | `worktree`、`clone`、`rest`、`other-clone` |
+| 路徑 | |
+| branch | branch 名稱；detached HEAD 寫成 `(detached HEAD <commit>)` |
+| `pr=` | `#<n> open`／`merged`／`closed`（同一個 branch 有好幾個時先列 open 的，再列 merged 的，後面加 `(+k more)`）、`none`、`unknown`、`-`（不在任何 branch 上） |
+| `changes=` | `<有改動的檔案數>+<未追蹤的檔案數>`；被 git 忽略的檔案不算 |
+| `loose=`／`unpushed=` | worktree：HEAD 走得到、但沒有任何 branch、tag、remote-tracking ref 走得到的 commit 數。clone：HEAD 或本機 branch 上、沒有任何 remote-tracking ref 走得到的 commit 數（依上次 fetch） |
+| 備註 | `DETACHED`、刪掉資料夾會失去名稱的 commit 數、clone 的 stash 數、`locked`、`prunable`、`folder-missing`、`unreadable` |
+
+- **只列出，不刪。** 它不 fetch、不改任何 ref、不移除任何資料夾，也沒有會刪除的選項。要不要刪由人逐一決定：linked worktree 用 `git worktree remove <路徑>`，`idd-clone.py` 的 clone 用 `idd-clone.py cleanup <N>`。
+- **detached HEAD 要先看。** linked worktree 共用 repo 的 ref，所以 `loose` 只會在 detached HEAD 上大於 0：那些 commit 沒有任何 branch 指著，刪掉 worktree 之後就只剩 reflog 找得到。
+- **PR 狀態只問一次 `gh pr list`**（最多 1000 筆）。`gh` 沒有回答、帶了 `--no-pr`、或清單到了上限而這個 branch 不在裡面，都寫 `unknown`，不寫 `none`；原因在 stderr 以 `note:` 開頭的一行。從 fork 來、head branch 同名的 PR 不算這個 branch 的。
+- 讀不到的數字寫 `?`，不寫 0。
+- 結束碼：`0` 已列出（沒有東西可列也是）；`2` 用法錯誤；`3` `<dir>` 不在 git 工作樹裡。
+
+**fixtures**：`scripts/tests/idd-workdirs/test.sh`。
+
 ## See Also
 
 - [`cross-repo-cwd.md`](cross-repo-cwd.md) — `--cwd` flag convention；worktree 路徑就是餵給 `--cwd` 的值，本 doc 是它的一個 application

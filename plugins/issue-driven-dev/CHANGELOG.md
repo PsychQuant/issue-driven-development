@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **One command lists every working folder of a repository (#850).** `idd-worktree.sh list` names only
+  `.claude/worktrees/idd-<N>`; a linked worktree under another name or in another place was listed by nothing (in one
+  repository, 1 of 57 showed). `scripts/idd-workdirs.py list` prints one line for every linked worktree and for every
+  standalone clone under `.claude/worktrees/` (`clone-<N>`, `rest-<N>`, others): path, branch, the state of the
+  branch's pull request, changed and untracked files, and the commits that no branch or tag reaches. A detached HEAD is
+  flagged. It only reads; what goes is for a person to decide. `idd-all-chain` Step 0.5 now says where a cluster branch
+  is isolated (a clone from `idd-clone.py create <lowest root>`) and that the close of that root removes it. Change
+  `idd-850-list-working-folders`.
 - **The clone `idd-implement` made for an issue can be listed, and goes at the close when nothing in it would be lost
   (#836).** `clone-<N>/` stayed on disk after the issue was closed and nothing listed it. `idd-clone.py list` prints one
   line per clone (issue, directory, branch, uncommitted and untracked files, commits no remote-tracking ref reaches).

@@ -341,10 +341,12 @@ DEFAULT=$(gh repo view "$GITHUB_REPO" --json defaultBranchRef -q .defaultBranchR
 CURRENT=$(git -C "$CWD" branch --show-current)
 [ "$CURRENT" = "$DEFAULT" ] || abort "Cluster branch must start from $DEFAULT (currently on $CURRENT)"
 
-# Concurrent-session isolation (#947): the abort above is the floor — refuse, don't yank.
-# Prefer an isolated `git worktree add` for the cluster branch so concurrent /idd runs
-# never share one tree; NEVER manually stash+checkout a shared tree that may hold another
-# session's WIP. Full rule: references/pr-flow.md → "Concurrent-session isolation".
+# Concurrent-session isolation (#947, #850): the abort above is the floor — refuse, don't yank. NEVER manually
+# stash+checkout a shared tree that may hold another session's WIP. When this folder is not free, the chain runs in a
+# standalone clone, not a linked worktree (the spec preflight stops in one): make it with
+#   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-clone.py" create <lowest root> --repo-root "$CWD"
+# and start the chain again with --cwd <the folder it prints> (.claude/worktrees/clone-<lowest root>/). `idd-close` of
+# that root removes it once everything in it is on origin. references/worktree-isolation.md → "Cluster branch".
 
 # Build cluster branch name — dispatch on N
 TITLE=$(gh issue view "$LOWEST_ROOT" -R "$GITHUB_REPO" --json title -q .title)
