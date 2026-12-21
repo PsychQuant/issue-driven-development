@@ -186,13 +186,17 @@ def check_block(body):
     blocks, open_fence = blocks_of(body)
     if len(blocks) != 1 or open_fence is not None:
         return [f"expected one {HEADING} block outside a code fence, found {len(blocks)}"]
+    # nothing but the block is written: text before its heading, or after its end, is refused (PR #853 review)
+    lines = [x for x in body.replace("\r\n", "\n").replace("\r", "\n").split("\n") if x.strip()]
+    if not lines or not lines[0].startswith(HEADING) or len(lines) != 1 + len([x for x in blocks[0] if x.strip()]):
+        return ["the text holds more than the block: give only the block, from its heading to its table"]
     tables = tables_of(blocks[0])
     if len(tables) != 1 or tables[0][0] or tables[0][1] is None:
         return ["expected one table with a header"]
     _, header, rows = tables[0]
     names = [header_name(c) for c in header]
-    if "type" not in names or "status" not in names:
-        return ["the table needs a Type and a Status column"]
+    if names.count("type") != 1 or names.count("status") != 1:
+        return ["the table needs exactly one Type and one Status column"]
     faults = [] if rows else ["the table has no row (nothing found is the row `| (none) | — | no issues detected | passed |`)"]
     for k, row in enumerate(rows, 1):
         cells = cells_of(row) + [""] * len(names)

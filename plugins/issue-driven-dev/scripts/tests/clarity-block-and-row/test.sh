@@ -189,6 +189,10 @@ assert_eq "F8 no table" 1 "$(cb '### Clarity Surface(x)\n\nnothing found')"
 assert_eq "F9 a table without a Status column" 1 "$(cb '### Clarity Surface(x)\n\n| Type | Source |\n|---|---|\n| ambiguity | a |')"
 assert_eq "F10 no block" 1 "$(cb 'text')"
 assert_eq "F11 a table without rows" 1 "$(cb "$H4")"
+# PR #853 review: a second Status column hid the value of the row; text outside the block was written too
+assert_eq "F13 two Status columns" 1 "$(cb '### Clarity Surface(x)\n\n| Type | Status | Status |\n|---|---|---|\n| ambiguity | surfaced | open |')"
+assert_eq "F14 a section after the block" 1 "$(cb "$H4| ambiguity | \"a\" | ? | surfaced |\n\n## Notes\n\ntext")"
+assert_eq "F15 text before the block" 1 "$(cb "intro\n\n$H4| ambiguity | \"a\" | ? | surfaced |")"
 assert_grep "F12 idd-clarify runs it on the new block" 'clarity-gate.py" --check-block' "$(cat "$CLARIFY")"
 
 print_summary
