@@ -153,80 +153,6 @@ Parallel IDD pipelines SHALL converge as N independent feature branches producin
 - **THEN** two independent PRs are opened, one per issue, with no merge-back into a shared branch
 
 ---
-### Requirement: idd-implement worktree-branch acceptance
-
-`idd-implement` Phase 0.5 SHALL accept a pre-existing feature branch as the working branch when invoked with `--cwd` pointing at a worktree whose current branch matches `idd/<N>-*` for the issue number `<N>` being implemented. In that case it SHALL skip branch creation and the default-branch precondition, proceeding as if it were already on the expected feature branch. This acceptance SHALL be slug-agnostic — any slug after `idd/<N>-` qualifies.
-
-#### Scenario: Implement on a helper-created worktree branch
-
-- **GIVEN** a worktree on branch `idd/167-parallel-isolation` created by `idd-worktree.sh create 167`
-- **WHEN** `idd-implement #167 --cwd .claude/worktrees/idd-167` runs
-- **THEN** `idd-implement` accepts `idd/167-parallel-isolation` as the feature branch
-- **AND** does not abort on the "must start from default branch" precondition
-
-#### Scenario: Non-matching branch is not auto-accepted
-
-- **GIVEN** a worktree on branch `idd/999-unrelated`
-- **WHEN** `idd-implement #167 --cwd <that worktree>` runs
-- **THEN** the branch is not accepted for issue 167 and Phase 0.5 follows its normal resolution
-
----
-### Requirement: idd-close worktree garbage collection
-
-After `idd-close` closes issue `#N`, it SHALL attempt to remove the worktree at `.claude/worktrees/idd-<N>/` by invoking `idd-worktree.sh cleanup <N>`. The garbage collection SHALL be best-effort: if the helper is absent or cleanup refuses (dirty worktree), `idd-close` SHALL surface a one-line warning and still complete the close. When cleanup leaves a worktree with submodules in place (exit 7), `idd-close` SHALL keep the helper's line in its output, SHALL NOT call it a failure, and SHALL complete the close. Worktree GC SHALL NOT block or fail the close.
-
-#### Scenario: Worktree removed on close
-
-- **GIVEN** issue 167 has a clean worktree at `.claude/worktrees/idd-167/`
-- **WHEN** `idd-close #167` completes the close
-- **THEN** `.claude/worktrees/idd-167/` no longer exists
-
-#### Scenario: Dirty worktree does not block close
-
-- **GIVEN** issue 167 has a worktree with uncommitted changes
-- **WHEN** `idd-close #167` runs
-- **THEN** the issue is closed
-- **AND** a one-line warning notes the worktree was left in place for manual cleanup
-
-#### Scenario: Worktree with submodules on close
-
-- **GIVEN** issue 81 has a worktree with initialized submodules
-- **WHEN** `idd-close #81` runs its cleanup step
-- **THEN** the step ends with exit 0, shows the helper's line, and the worktree still exists
-
-##### Example: the cleanup step of idd-close
-
-| Cleanup exits | What the step prints | Exit of the step |
-| ------------- | -------------------- | ---------------- |
-| 7 | the helper's line, and no failure | 0 |
-
-
-<!-- @trace
-source: idd-461-fix1
-updated: 2026-12-20
-code:
-  - plugins/issue-driven-dev/scripts/idd-worktree.sh
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
-  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
-  - plugins/issue-driven-dev/references/worktree-isolation.md
-tests:
-  - plugins/issue-driven-dev/scripts/tests/idd-worktree/test.sh
-  - plugins/issue-driven-dev/scripts/tests/edit-run/test.sh
--->
-
----
-### Requirement: Staging isolation guarantee
-
-Each IDD worktree SHALL provide an independent `.claude/.idd/` staging directory by virtue of having its own working directory, such that concurrent IDD pipelines in separate worktrees do not share attachment staging, run-log paths, or any other repo-relative `.claude/.idd/` artifact. The convention SHALL NOT introduce a new file-locking layer; isolation relies on per-worktree working directories plus issue-scoped artifact naming.
-
-#### Scenario: Concurrent staging does not collide
-
-- **GIVEN** issue 12 and issue 34 run concurrently in separate worktrees
-- **WHEN** each pipeline writes to `.claude/.idd/`
-- **THEN** each writes under its own worktree directory and neither overwrites the other's staging artifacts
-
----
 ### Requirement: Every working folder of a repository can be listed
 
 `scripts/idd-workdirs.py list --repo-root <dir>` SHALL print one tab-separated line for every linked worktree of the repository that holds `<dir>` (every entry of `git worktree list` but the main folder, whatever its name and wherever it is) and for every folder directly under `<main folder>/.claude/worktrees/` that has a git directory of its own. The main folder itself and a folder without a git entry SHALL NOT be listed. `<dir>` MAY be the main folder or any linked worktree; the answer SHALL be about the same repository.
@@ -332,3 +258,77 @@ code:
 tests:
   - plugins/issue-driven-dev/scripts/tests/linked-worktree-guidance/test.sh
 -->
+
+---
+### Requirement: idd-implement worktree-branch acceptance
+
+`idd-implement` Phase 0.5 SHALL accept a pre-existing feature branch as the working branch when invoked with `--cwd` pointing at a worktree whose current branch matches `idd/<N>-*` for the issue number `<N>` being implemented. In that case it SHALL skip branch creation and the default-branch precondition, proceeding as if it were already on the expected feature branch. This acceptance SHALL be slug-agnostic — any slug after `idd/<N>-` qualifies.
+
+#### Scenario: Implement on a helper-created worktree branch
+
+- **GIVEN** a worktree on branch `idd/167-parallel-isolation` created by `idd-worktree.sh create 167`
+- **WHEN** `idd-implement #167 --cwd .claude/worktrees/idd-167` runs
+- **THEN** `idd-implement` accepts `idd/167-parallel-isolation` as the feature branch
+- **AND** does not abort on the "must start from default branch" precondition
+
+#### Scenario: Non-matching branch is not auto-accepted
+
+- **GIVEN** a worktree on branch `idd/999-unrelated`
+- **WHEN** `idd-implement #167 --cwd <that worktree>` runs
+- **THEN** the branch is not accepted for issue 167 and Phase 0.5 follows its normal resolution
+
+---
+### Requirement: idd-close worktree garbage collection
+
+After `idd-close` closes issue `#N`, it SHALL attempt to remove the worktree at `.claude/worktrees/idd-<N>/` by invoking `idd-worktree.sh cleanup <N>`. The garbage collection SHALL be best-effort: if the helper is absent or cleanup refuses (dirty worktree), `idd-close` SHALL surface a one-line warning and still complete the close. When cleanup leaves a worktree with submodules in place (exit 7), `idd-close` SHALL keep the helper's line in its output, SHALL NOT call it a failure, and SHALL complete the close. Worktree GC SHALL NOT block or fail the close.
+
+#### Scenario: Worktree removed on close
+
+- **GIVEN** issue 167 has a clean worktree at `.claude/worktrees/idd-167/`
+- **WHEN** `idd-close #167` completes the close
+- **THEN** `.claude/worktrees/idd-167/` no longer exists
+
+#### Scenario: Dirty worktree does not block close
+
+- **GIVEN** issue 167 has a worktree with uncommitted changes
+- **WHEN** `idd-close #167` runs
+- **THEN** the issue is closed
+- **AND** a one-line warning notes the worktree was left in place for manual cleanup
+
+#### Scenario: Worktree with submodules on close
+
+- **GIVEN** issue 81 has a worktree with initialized submodules
+- **WHEN** `idd-close #81` runs its cleanup step
+- **THEN** the step ends with exit 0, shows the helper's line, and the worktree still exists
+
+##### Example: the cleanup step of idd-close
+
+| Cleanup exits | What the step prints | Exit of the step |
+| ------------- | -------------------- | ---------------- |
+| 7 | the helper's line, and no failure | 0 |
+
+
+<!-- @trace
+source: idd-461-fix1
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/scripts/idd-worktree.sh
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
+  - plugins/issue-driven-dev/references/worktree-isolation.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-worktree/test.sh
+  - plugins/issue-driven-dev/scripts/tests/edit-run/test.sh
+-->
+
+---
+### Requirement: Staging isolation guarantee
+
+Each IDD worktree SHALL provide an independent `.claude/.idd/` staging directory by virtue of having its own working directory, such that concurrent IDD pipelines in separate worktrees do not share attachment staging, run-log paths, or any other repo-relative `.claude/.idd/` artifact. The convention SHALL NOT introduce a new file-locking layer; isolation relies on per-worktree working directories plus issue-scoped artifact naming.
+
+#### Scenario: Concurrent staging does not collide
+
+- **GIVEN** issue 12 and issue 34 run concurrently in separate worktrees
+- **WHEN** each pipeline writes to `.claude/.idd/`
+- **THEN** each writes under its own worktree directory and neither overwrites the other's staging artifacts

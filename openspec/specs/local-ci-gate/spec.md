@@ -564,129 +564,6 @@ tests:
 -->
 
 ---
-### Requirement: The close stage accepts the gate's stored pass for the same commit and command
-
-Before it would run the gate for the CI guardrail, the close stage (`close-stage.py run`, on the PR path and on the direct-commit path) SHALL look for the stored result of the commit it is about to merge or push in its own run-state directory, and SHALL treat it as the gate exiting 0, without running the gate, only when every one of these holds (a closed list; nothing else counts):
-
-1. the file is a regular file, not a symbolic link, under the name `idd-ci-gate-<sha>.json` in the directory that this run's state recorded as `ci_results` when `close-stage.py init` wrote it, and that directory is the run-state directory of the clone the close stage runs in, and `.claude`, `.claude/.idd` and `.claude/.idd/state` there are each a real directory of the current user and not a symbolic link (the check the gate makes before it writes) — no path is given to the close stage, and a run state without `ci_results` accepts nothing;
-2. its `commit` equals the sha about to be merged or pushed;
-3. its `result` is `pass`, and its `run_ids` holds the `run_id` of this run's state (a check that an earlier run started and that ends after this run began is not this run's; a result without `run_ids`, or a run state without `run_id`, accepts nothing);
-4. its end time is not before this run began and not ahead of the clock;
-5. its `command_sha256` equals the `COMMAND_SHA256` that `idd-ci-gate.sh status` prints now with exit 0.
-
-In every other case, including a file that cannot be read or parsed and a `status` that does not exit 0, the close stage SHALL run the gate as it does without a stored result, and the gate's exit code decides. A stored result that is not `pass` SHALL NOT stop the close stage by itself. For the merge guardrails of `idd-pr-hitl-modes`, an accepted stored pass counts as the local CI gate exiting 0 for the verified head: the remote checks are read once and reported, as after a local pass.
-
-#### Scenario: Phase 4.5 already passed on this commit
-
-- **WHEN** the gate stored a pass for the PR head after this run began, and `status` reports the same command hash
-- **THEN** the close stage does not run the gate again and goes on to merge
-
-#### Scenario: The command changed after Phase 4.5
-
-- **WHEN** the stored pass carries another command hash than `status` reports now
-- **THEN** the close stage runs the gate, and its exit code decides
-
-##### Example: stored result and what the close stage does
-
-| Stored file for the sha | `status` now | Close stage |
-| ----------------------- | ------------ | ----------- |
-| pass, this commit, same hash, ended after the run began | exit 0, same hash | accepts it; the gate is not run |
-| pass, another commit | exit 0 | runs the gate |
-| pass, another command hash | exit 0 | runs the gate |
-| fail | exit 0 | runs the gate |
-| pass, ended before the run began | exit 0 | runs the gate |
-| pass, end time in the future | exit 0 | runs the gate |
-| not JSON, or not an object | exit 0 | runs the gate |
-| a symbolic link to a matching file | exit 0 | runs the gate |
-| pass, matching, in a state directory that is a symbolic link, or under a `.claude/.idd` that is one | (not asked) | runs the gate |
-| pass, matching, but `run_ids` names another run only, or is empty or absent | (not asked) | runs the gate |
-| pass, matching | exit 3 or 10 | runs the gate |
-| pass, matching | exit 0 without a hash | runs the gate |
-| absent | (not asked) | runs the gate |
-| pass, matching, but the run state records no `ci_results`, or another directory | (not asked) | runs the gate |
-
-<!-- @trace
-source: idd-659-fix3
-updated: 2026-12-19
-code:
-  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/references/config-protocol.md
-  - plugins/issue-driven-dev/scripts/close-stage.py
-  - plugins/issue-driven-dev/scripts/lib/ghread.py
-tests:
-  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
-  - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh
--->
-
----
-### Requirement: The gate says how to repair a tracked configuration
-
-When `.claude/.idd/local.json` is tracked by git, the gate SHALL exit 4 as before, and its message SHALL say how to repair it and in which order: stop tracking the file, ignore it, bring that commit to the default branch, and only then set `ci.command`.
-
-#### Scenario: a configuration an earlier version left tracked
-
-- **WHEN** `idd-ci-gate.sh status` runs in a repository that tracks `.claude/.idd/local.json`
-- **THEN** it exits 4 and the message names `git rm --cached .claude/.idd/local.json` and says that `ci.command` is set after the commit is on the default branch
-
-##### Example: the message for a tracked configuration
-
-- **GIVEN** a repository that tracks `.claude/.idd/local.json`, which sets `ci.command`
-- **WHEN** `idd-ci-gate.sh status` runs
-- **THEN** it exits 4, and stderr holds `git rm --cached .claude/.idd/local.json` and `Set ci.command only after that`
-
-<!-- @trace
-source: idd-646-spec-preflight-early
-updated: 2026-12-20
-code:
-  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
-  - plugins/issue-driven-dev/scripts/spec-preflight-early.sh
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
-  - plugins/issue-driven-dev/references/config-protocol.md
-tests:
-  - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh
-  - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
-  - plugins/issue-driven-dev/scripts/tests/spec-preflight-early/test.sh
-  - plugins/issue-driven-dev/scripts/tests/claim-tree/test.sh
--->
-
----
-### Requirement: status names the wait for remote checks
-
-`ci.remote_wait_seconds` SHALL be a whole number from 1 to 86400; any other value SHALL make the gate exit 4, in either mode. In `remote` mode `status` SHALL print `REMOTE_WAIT_SECONDS=<value>`, 3600 when the field is not set, so that the close stage reads the `ci` field through the gate and not by itself.
-
-#### Scenario: The close stage asks how long to wait
-
-- **WHEN** `status` runs in a repository whose `ci.mode` is `remote`
-- **THEN** it exits 10 and prints the wait
-
-##### Example: the wait for remote checks in status
-
-| `ci` | Exit | Printed |
-| --- | --- | --- |
-| `{"mode":"remote"}` | 10 | `REMOTE_WAIT_SECONDS=3600` |
-| `{"mode":"remote","remote_wait_seconds":5400}` | 10 | `REMOTE_WAIT_SECONDS=5400` |
-| `remote_wait_seconds` is 0, -1, a string, true or 86401 | 4 | — |
-
-<!-- @trace
-source: idd-811-remote-wait
-updated: 2026-12-20
-code:
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/MANIFESTO.md
-  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/references/close-stage-rerun.md
-  - plugins/issue-driven-dev/references/config-protocol.md
-  - plugins/issue-driven-dev/scripts/close-stage.py
-tests:
-  - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh
-  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
--->
-
----
 ### Requirement: The submodule step leaves the clone's git config as it found it
 
 The temporary worktree shares the clone's git config, and `git submodule update --init` writes `submodule.<name>.url`, `submodule.<name>.active` and `submodule.<name>.update` into it and sets an existing `submodule.<name>.active` to `true`. Before the submodule step the gate SHALL read the `submodule.*` entries of the clone's own git config, and after the step it SHALL put back every key whose values are not what they were: a key the step added SHALL be removed, and a key the step changed SHALL get its earlier values. It SHALL do so on every exit path of a run that started the step. The paths are a closed list of six: the command passed, the command failed, the command timed out, the step failed, the step timed out, and the gate was stopped by SIGTERM or SIGHUP during the step or during the command. When the entries cannot be read before the step, the gate SHALL exit 4 without starting the step. When a key cannot be put back, the gate SHALL name it on stderr; the result of the run stands. A gate ended by SIGKILL puts nothing back.
@@ -898,4 +775,127 @@ code:
   - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
 tests:
   - plugins/issue-driven-dev/scripts/tests/config-source/test.sh
+-->
+
+---
+### Requirement: The close stage accepts the gate's stored pass for the same commit and command
+
+Before it would run the gate for the CI guardrail, the close stage (`close-stage.py run`, on the PR path and on the direct-commit path) SHALL look for the stored result of the commit it is about to merge or push in its own run-state directory, and SHALL treat it as the gate exiting 0, without running the gate, only when every one of these holds (a closed list; nothing else counts):
+
+1. the file is a regular file, not a symbolic link, under the name `idd-ci-gate-<sha>.json` in the directory that this run's state recorded as `ci_results` when `close-stage.py init` wrote it, and that directory is the run-state directory of the clone the close stage runs in, and `.claude`, `.claude/.idd` and `.claude/.idd/state` there are each a real directory of the current user and not a symbolic link (the check the gate makes before it writes) — no path is given to the close stage, and a run state without `ci_results` accepts nothing;
+2. its `commit` equals the sha about to be merged or pushed;
+3. its `result` is `pass`, and its `run_ids` holds the `run_id` of this run's state (a check that an earlier run started and that ends after this run began is not this run's; a result without `run_ids`, or a run state without `run_id`, accepts nothing);
+4. its end time is not before this run began and not ahead of the clock;
+5. its `command_sha256` equals the `COMMAND_SHA256` that `idd-ci-gate.sh status` prints now with exit 0.
+
+In every other case, including a file that cannot be read or parsed and a `status` that does not exit 0, the close stage SHALL run the gate as it does without a stored result, and the gate's exit code decides. A stored result that is not `pass` SHALL NOT stop the close stage by itself. For the merge guardrails of `idd-pr-hitl-modes`, an accepted stored pass counts as the local CI gate exiting 0 for the verified head: the remote checks are read once and reported, as after a local pass.
+
+#### Scenario: Phase 4.5 already passed on this commit
+
+- **WHEN** the gate stored a pass for the PR head after this run began, and `status` reports the same command hash
+- **THEN** the close stage does not run the gate again and goes on to merge
+
+#### Scenario: The command changed after Phase 4.5
+
+- **WHEN** the stored pass carries another command hash than `status` reports now
+- **THEN** the close stage runs the gate, and its exit code decides
+
+##### Example: stored result and what the close stage does
+
+| Stored file for the sha | `status` now | Close stage |
+| ----------------------- | ------------ | ----------- |
+| pass, this commit, same hash, ended after the run began | exit 0, same hash | accepts it; the gate is not run |
+| pass, another commit | exit 0 | runs the gate |
+| pass, another command hash | exit 0 | runs the gate |
+| fail | exit 0 | runs the gate |
+| pass, ended before the run began | exit 0 | runs the gate |
+| pass, end time in the future | exit 0 | runs the gate |
+| not JSON, or not an object | exit 0 | runs the gate |
+| a symbolic link to a matching file | exit 0 | runs the gate |
+| pass, matching, in a state directory that is a symbolic link, or under a `.claude/.idd` that is one | (not asked) | runs the gate |
+| pass, matching, but `run_ids` names another run only, or is empty or absent | (not asked) | runs the gate |
+| pass, matching | exit 3 or 10 | runs the gate |
+| pass, matching | exit 0 without a hash | runs the gate |
+| absent | (not asked) | runs the gate |
+| pass, matching, but the run state records no `ci_results`, or another directory | (not asked) | runs the gate |
+
+<!-- @trace
+source: idd-659-fix3
+updated: 2026-12-19
+code:
+  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/scripts/lib/ghread.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh
+-->
+
+---
+### Requirement: The gate says how to repair a tracked configuration
+
+When `.claude/.idd/local.json` is tracked by git, the gate SHALL exit 4 as before, and its message SHALL say how to repair it and in which order: stop tracking the file, ignore it, bring that commit to the default branch, and only then set `ci.command`.
+
+#### Scenario: a configuration an earlier version left tracked
+
+- **WHEN** `idd-ci-gate.sh status` runs in a repository that tracks `.claude/.idd/local.json`
+- **THEN** it exits 4 and the message names `git rm --cached .claude/.idd/local.json` and says that `ci.command` is set after the commit is on the default branch
+
+##### Example: the message for a tracked configuration
+
+- **GIVEN** a repository that tracks `.claude/.idd/local.json`, which sets `ci.command`
+- **WHEN** `idd-ci-gate.sh status` runs
+- **THEN** it exits 4, and stderr holds `git rm --cached .claude/.idd/local.json` and `Set ci.command only after that`
+
+<!-- @trace
+source: idd-646-spec-preflight-early
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
+  - plugins/issue-driven-dev/scripts/spec-preflight-early.sh
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/references/config-protocol.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
+  - plugins/issue-driven-dev/scripts/tests/spec-preflight-early/test.sh
+  - plugins/issue-driven-dev/scripts/tests/claim-tree/test.sh
+-->
+
+---
+### Requirement: status names the wait for remote checks
+
+`ci.remote_wait_seconds` SHALL be a whole number from 1 to 86400; any other value SHALL make the gate exit 4, in either mode. In `remote` mode `status` SHALL print `REMOTE_WAIT_SECONDS=<value>`, 3600 when the field is not set, so that the close stage reads the `ci` field through the gate and not by itself.
+
+#### Scenario: The close stage asks how long to wait
+
+- **WHEN** `status` runs in a repository whose `ci.mode` is `remote`
+- **THEN** it exits 10 and prints the wait
+
+##### Example: the wait for remote checks in status
+
+| `ci` | Exit | Printed |
+| --- | --- | --- |
+| `{"mode":"remote"}` | 10 | `REMOTE_WAIT_SECONDS=3600` |
+| `{"mode":"remote","remote_wait_seconds":5400}` | 10 | `REMOTE_WAIT_SECONDS=5400` |
+| `remote_wait_seconds` is 0, -1, a string, true or 86401 | 4 | — |
+
+<!-- @trace
+source: idd-811-remote-wait
+updated: 2026-12-20
+code:
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/MANIFESTO.md
+  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/references/close-stage-rerun.md
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-ci-gate/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
 -->

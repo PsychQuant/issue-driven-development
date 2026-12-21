@@ -190,6 +190,88 @@ tests:
 -->
 
 ---
+### Requirement: The title and the body of a pull request go through the wrapper
+
+`scripts/gh-egress.sh` SHALL take two verbs for pull requests, and the text they send SHALL pass every gate an issue write passes, in a local session and in a cloud session: the attestation (`--scrub-attested`), the home-path net and the `~/.claude.json` net on the title and the body, the mention net on the body, the empty-body guard, the email net, and in a cloud session the privacy line and the hold of the session. The exit codes SHALL be those of the other verbs: 10 and more is a refusal of the wrapper, a code below 10 is that of `gh`.
+
+- `pr-create --repo R --title T (--body B | --body-file F) --base D --head H` SHALL open a pull request with one `POST repos/R/pulls` whose JSON holds `title`, `body`, `head` and `base`, after one read of the repository, and SHALL print the URL GitHub answers with on one line. Title, body, base and head are all required; a positional argument and every other flag SHALL be refused with exit 14.
+- `pr-edit <number|URL> [--repo R] [--title T] [--body B | --body-file F]` SHALL change the title, the body or both with one `PATCH repos/R/pulls/N`, after one read of that pull request; when the read fails nothing is written. At least one of title and body is required. It overwrites, so the empty-body guard SHALL apply to it as to `edit`: a body of fewer than 10 visible characters is refused with exit 15 unless `--allow-empty-body` is given.
+
+`--base` and `--head` SHALL take the next argument as their value, as the transport does, and SHALL NOT be part of the digest `--shown` names: that digest is the title and then the body, the same one `scripts/publish-gate.sh` computes for the pull request text, so that one approval of the person serves both.
+
+Every code block of a skill or a reference that opens or rewrites a pull request SHALL call these verbs: `idd-implement` Step 5.5, `idd-all-chain` Phase 3, `references/pr-flow.md`, and `idd-all` Phase 5 (open with `pr-create`; refresh the open one with `pr-edit`, sending the title along only when `PR_SHOWN` is set). `idd-all` Phase 5 SHALL resolve the privacy level in the block that sends, and SHALL say, when the pull request was not opened, whether the wrapper refused the text or `gh` failed. In a rest run `close-stage.py push` opens or refreshes the pull request itself; before that call the block SHALL run `gh-egress.sh check` on the title and the body file, and when it refuses SHALL push the branch without opening or changing a pull request and print one line for the report.
+
+Limits — the complete list: (1) `close-stage.py` still calls `gh pr create` and `gh pr edit` itself; the check before it covers the same text, and nothing checks a call of `close-stage.py push` made outside `idd-all`; (2) the message of a merge commit (`commit_title`, `commit_message`) is not a pull request title or body and passes no gate here; (3) review comments and review bodies are not covered by these verbs.
+
+#### Scenario: A pull request body holds a home path
+
+- **WHEN** `gh-egress.sh pr-create` runs in a local session with an attestation and a body that holds `/Users/alice/x.sh`
+- **THEN** it exits 10 and no request reaches GitHub
+
+#### Scenario: The person was shown the title and the body in a cloud session
+
+- **WHEN** the session has a show-first hold, is attended, and `pr-create` runs with `--shown` naming the digest of the title and the body that `publish-gate.sh` was given
+- **THEN** the pull request is opened; without `--shown`, or unattended, it exits 17
+
+##### Example: what pr-create and pr-edit send and refuse
+
+| Call (with `--scrub-attested warn` unless the row says otherwise) | Result |
+| --- | --- |
+| `pr-create --repo o/r --title "A title (#5)" --base main --head idd/5-x --body "Refs #5, a clean body"` | exit 0; one `POST repos/o/r/pulls` with `{"title","body","head","base"}`; stdout is one URL line |
+| the same without `--scrub-attested` | exit 13; nothing written |
+| the same with a home path in the body, or in the title | exit 10 |
+| the same with `@victim` in the body | exit 11 |
+| the same with a body of white space | exit 15 |
+| the same with an email address, at `enforce` | exit 10 |
+| the same without `--base`, `--head`, `--title` or a body; with a positional; with `--label bug`; with `--draft`; with two bodies | exit 14 |
+| `pr-create --repo o/r --title T --base -b --body-file=<a file with a home path>` (also `-B`, `--head`, `-H`) | exit 10: the file is still scanned |
+| `comment 5 --repo o/r --base main --body "a comment"` | exit 14 |
+| `pr-edit 7 --repo o/r --body "a refreshed body, long enough"` | exit 0; one read of `repos/o/r/pulls/7`, then one `PATCH` with `{"body"}` |
+| `pr-edit https://github.com/o/r/pull/7 --title "T2 (#5)"` | exit 0; `PATCH` with `{"title"}`, the host named |
+| `pr-edit 7 --repo o/r --body "x"`, `--body ""` | exit 15 |
+| `pr-edit 7 --repo o/r` with nothing to change; without a pull request; with `--base main` | exit 14 |
+| `pr-edit 7 …` when the pull request cannot be read | the exit code of `gh` (1); nothing written |
+| `check --title "A title" --body "a clean body"` | exit 0; with a home path in the title, exit 10 |
+| cloud session, a title that holds `/tmp/x` | exit 16 |
+| cloud session, show-first hold, attended: `pr-create` without `--shown` | exit 17 |
+| the same with `--shown` naming the title and the body | exit 0 |
+| the same hold: `pr-edit` with that title and body and that `--shown` | exit 0 |
+| the same hold: `pr-edit` with the body only and that `--shown` | exit 17 |
+| the same hold, unattended, with `--shown` | exit 17 |
+
+##### Example: the pull request writes that went around the wrapper
+
+| File | The raw line that is gone | What is there instead |
+| --- | --- | --- |
+| `skills/idd-implement/SKILL.md` | `gh pr create --title "$PR_TITLE" --body "$PR_BODY"` | `gh-egress.sh" pr-create … --scrub-attested "$SCRUB_LEVEL"` |
+| `references/pr-flow.md` | the same line | the same call |
+| `skills/idd-all-chain/SKILL.md` | `PR_URL=$(gh pr create -R "$GITHUB_REPO"` | `gh-egress.sh" pr-create …`, and the block stops when it fails |
+| `skills/idd-all/SKILL.md` Phase 5 | `gh api "repos/$GITHUB_REPO/pulls" -X POST …` and `gh api "repos/$GITHUB_REPO/pulls/…" -X PATCH …` | `gh-egress.sh" pr-create …` and `gh-egress.sh" pr-edit …`; `SCRUB_LEVEL` resolved in the block; the message says `10 or more` for a refusal |
+| `skills/idd-all/SKILL.md` Phase 5, rest run | — | `gh-egress.sh" check --title … --body-file …` before `close-stage.py push` |
+
+<!-- @trace
+source: idd-832-pull-request-egress
+updated: 2026-12-21
+code:
+  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
+  - plugins/issue-driven-dev/rules/privacy-scrubbing.md
+  - plugins/issue-driven-dev/references/chain-flow.md
+  - plugins/issue-driven-dev/scripts/lib/gh_egress_rest.py
+  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+  - plugins/issue-driven-dev/references/pr-flow.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/references/claude-code-remote-tools.md
+  - plugins/issue-driven-dev/scripts/egress-callsites.py
+  - plugins/issue-driven-dev/scripts/gh-egress.sh
+tests:
+  - plugins/issue-driven-dev/scripts/tests/gh-egress/test.sh
+  - plugins/issue-driven-dev/scripts/tests/merge-and-close-contract/test.sh
+  - plugins/issue-driven-dev/scripts/tests/gh-egress-rollout/test.sh
+-->
+
+---
 ### Requirement: A body that could not be read is not written back
 
 A step that reads an issue body or a comment, adds a block and writes the whole text back SHALL NOT write when the read failed. The exit status of the read decides, not the text: an empty body was read and SHALL be written, and what a failed read printed SHALL NOT be taken for the body. The step SHALL print one line that says the block was not written, and the run SHALL go on. The text SHALL be read in the same call that writes it, not taken from an earlier step: what was written in between would be lost. The four code blocks of the Example below SHALL behave as it says.
@@ -312,86 +394,4 @@ tests:
   - plugins/issue-driven-dev/scripts/tests/stage45-carveout-migration/test.sh
   - plugins/issue-driven-dev/scripts/tests/prepend-note-placement/test.sh
   - plugins/issue-driven-dev/scripts/tests/latest-diagnosis/test.sh
--->
-
----
-### Requirement: The title and the body of a pull request go through the wrapper
-
-`scripts/gh-egress.sh` SHALL take two verbs for pull requests, and the text they send SHALL pass every gate an issue write passes, in a local session and in a cloud session: the attestation (`--scrub-attested`), the home-path net and the `~/.claude.json` net on the title and the body, the mention net on the body, the empty-body guard, the email net, and in a cloud session the privacy line and the hold of the session. The exit codes SHALL be those of the other verbs: 10 and more is a refusal of the wrapper, a code below 10 is that of `gh`.
-
-- `pr-create --repo R --title T (--body B | --body-file F) --base D --head H` SHALL open a pull request with one `POST repos/R/pulls` whose JSON holds `title`, `body`, `head` and `base`, after one read of the repository, and SHALL print the URL GitHub answers with on one line. Title, body, base and head are all required; a positional argument and every other flag SHALL be refused with exit 14.
-- `pr-edit <number|URL> [--repo R] [--title T] [--body B | --body-file F]` SHALL change the title, the body or both with one `PATCH repos/R/pulls/N`, after one read of that pull request; when the read fails nothing is written. At least one of title and body is required. It overwrites, so the empty-body guard SHALL apply to it as to `edit`: a body of fewer than 10 visible characters is refused with exit 15 unless `--allow-empty-body` is given.
-
-`--base` and `--head` SHALL take the next argument as their value, as the transport does, and SHALL NOT be part of the digest `--shown` names: that digest is the title and then the body, the same one `scripts/publish-gate.sh` computes for the pull request text, so that one approval of the person serves both.
-
-Every code block of a skill or a reference that opens or rewrites a pull request SHALL call these verbs: `idd-implement` Step 5.5, `idd-all-chain` Phase 3, `references/pr-flow.md`, and `idd-all` Phase 5 (open with `pr-create`; refresh the open one with `pr-edit`, sending the title along only when `PR_SHOWN` is set). `idd-all` Phase 5 SHALL resolve the privacy level in the block that sends, and SHALL say, when the pull request was not opened, whether the wrapper refused the text or `gh` failed. In a rest run `close-stage.py push` opens or refreshes the pull request itself; before that call the block SHALL run `gh-egress.sh check` on the title and the body file, and when it refuses SHALL push the branch without opening or changing a pull request and print one line for the report.
-
-Limits — the complete list: (1) `close-stage.py` still calls `gh pr create` and `gh pr edit` itself; the check before it covers the same text, and nothing checks a call of `close-stage.py push` made outside `idd-all`; (2) the message of a merge commit (`commit_title`, `commit_message`) is not a pull request title or body and passes no gate here; (3) review comments and review bodies are not covered by these verbs.
-
-#### Scenario: A pull request body holds a home path
-
-- **WHEN** `gh-egress.sh pr-create` runs in a local session with an attestation and a body that holds `/Users/alice/x.sh`
-- **THEN** it exits 10 and no request reaches GitHub
-
-#### Scenario: The person was shown the title and the body in a cloud session
-
-- **WHEN** the session has a show-first hold, is attended, and `pr-create` runs with `--shown` naming the digest of the title and the body that `publish-gate.sh` was given
-- **THEN** the pull request is opened; without `--shown`, or unattended, it exits 17
-
-##### Example: what pr-create and pr-edit send and refuse
-
-| Call (with `--scrub-attested warn` unless the row says otherwise) | Result |
-| --- | --- |
-| `pr-create --repo o/r --title "A title (#5)" --base main --head idd/5-x --body "Refs #5, a clean body"` | exit 0; one `POST repos/o/r/pulls` with `{"title","body","head","base"}`; stdout is one URL line |
-| the same without `--scrub-attested` | exit 13; nothing written |
-| the same with a home path in the body, or in the title | exit 10 |
-| the same with `@victim` in the body | exit 11 |
-| the same with a body of white space | exit 15 |
-| the same with an email address, at `enforce` | exit 10 |
-| the same without `--base`, `--head`, `--title` or a body; with a positional; with `--label bug`; with `--draft`; with two bodies | exit 14 |
-| `pr-create --repo o/r --title T --base -b --body-file=<a file with a home path>` (also `-B`, `--head`, `-H`) | exit 10: the file is still scanned |
-| `comment 5 --repo o/r --base main --body "a comment"` | exit 14 |
-| `pr-edit 7 --repo o/r --body "a refreshed body, long enough"` | exit 0; one read of `repos/o/r/pulls/7`, then one `PATCH` with `{"body"}` |
-| `pr-edit https://github.com/o/r/pull/7 --title "T2 (#5)"` | exit 0; `PATCH` with `{"title"}`, the host named |
-| `pr-edit 7 --repo o/r --body "x"`, `--body ""` | exit 15 |
-| `pr-edit 7 --repo o/r` with nothing to change; without a pull request; with `--base main` | exit 14 |
-| `pr-edit 7 …` when the pull request cannot be read | the exit code of `gh` (1); nothing written |
-| `check --title "A title" --body "a clean body"` | exit 0; with a home path in the title, exit 10 |
-| cloud session, a title that holds `/tmp/x` | exit 16 |
-| cloud session, show-first hold, attended: `pr-create` without `--shown` | exit 17 |
-| the same with `--shown` naming the title and the body | exit 0 |
-| the same hold: `pr-edit` with that title and body and that `--shown` | exit 0 |
-| the same hold: `pr-edit` with the body only and that `--shown` | exit 17 |
-| the same hold, unattended, with `--shown` | exit 17 |
-
-##### Example: the pull request writes that went around the wrapper
-
-| File | The raw line that is gone | What is there instead |
-| --- | --- | --- |
-| `skills/idd-implement/SKILL.md` | `gh pr create --title "$PR_TITLE" --body "$PR_BODY"` | `gh-egress.sh" pr-create … --scrub-attested "$SCRUB_LEVEL"` |
-| `references/pr-flow.md` | the same line | the same call |
-| `skills/idd-all-chain/SKILL.md` | `PR_URL=$(gh pr create -R "$GITHUB_REPO"` | `gh-egress.sh" pr-create …`, and the block stops when it fails |
-| `skills/idd-all/SKILL.md` Phase 5 | `gh api "repos/$GITHUB_REPO/pulls" -X POST …` and `gh api "repos/$GITHUB_REPO/pulls/…" -X PATCH …` | `gh-egress.sh" pr-create …` and `gh-egress.sh" pr-edit …`; `SCRUB_LEVEL` resolved in the block; the message says `10 or more` for a refusal |
-| `skills/idd-all/SKILL.md` Phase 5, rest run | — | `gh-egress.sh" check --title … --body-file …` before `close-stage.py push` |
-
-<!-- @trace
-source: idd-832-pull-request-egress
-updated: 2026-12-21
-code:
-  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
-  - plugins/issue-driven-dev/rules/privacy-scrubbing.md
-  - plugins/issue-driven-dev/references/chain-flow.md
-  - plugins/issue-driven-dev/scripts/lib/gh_egress_rest.py
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
-  - plugins/issue-driven-dev/references/pr-flow.md
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/references/claude-code-remote-tools.md
-  - plugins/issue-driven-dev/scripts/egress-callsites.py
-  - plugins/issue-driven-dev/scripts/gh-egress.sh
-tests:
-  - plugins/issue-driven-dev/scripts/tests/gh-egress/test.sh
-  - plugins/issue-driven-dev/scripts/tests/merge-and-close-contract/test.sh
-  - plugins/issue-driven-dev/scripts/tests/gh-egress-rollout/test.sh
 -->
