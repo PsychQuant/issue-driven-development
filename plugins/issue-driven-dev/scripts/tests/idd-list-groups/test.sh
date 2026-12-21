@@ -101,6 +101,10 @@ assert_output_grep "idd-list: the banner text of #84 is still there, word for wo
   '✋ 所有可控事項已完成 — N 個 open issue 全部等待外部回應（詳見上表 blocker）。' "$STEP5"
 assert_output_grep "idd-list: … and its second line"   '這不是 throughput 問題；下次回來先檢查 blocker 是否解除。' "$STEP5"
 assert_output_grep "idd-list: the Parked line after the banner is kept" '另有 Z 個 parked（見 Parked 組；回訪用 --parked）' "$STEP5"
+# the whole skill, not only Step 5: the Step 0 task list names the banner too
+assert_true "idd-list: no line of the skill gives the banner's condition without Needs diagnosis" \
+  "! grep -n 'banner' '$SKILL' | grep -E '為空|非空' | grep -v 'Needs diagnosis'"
+assert_output_grep "idd-list: the Step 0 task names the condition" '全 blocked banner 只在 Actionable 與 Needs diagnosis 都為空時印' "$SKILL"
 assert_output_grep "reference: says when the banner is printed" 'nothing waits for a diagnosis' "$REF"
 
 print_summary "idd-list-groups"
