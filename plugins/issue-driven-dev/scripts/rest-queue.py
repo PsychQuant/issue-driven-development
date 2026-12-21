@@ -287,7 +287,7 @@ def checked(node):
                       for c in node["comments"]["nodes"])
               # the events themselves are read by intent.last_releases: one that cannot be read holds back its issue only
               and isinstance(node["timelineItems"]["filteredCount"], int) and not isinstance(node["timelineItems"]["filteredCount"], bool)
-              and isinstance(node["timelineItems"]["nodes"], list) and all(isinstance(e, dict) for e in node["timelineItems"]["nodes"]))
+              and isinstance(node["timelineItems"]["nodes"], list))   # an event that is not an object: last_releases
     except (KeyError, TypeError):
         ok = False
     if not ok:
@@ -1814,8 +1814,8 @@ def clone_lines(d, tags, tags_unread):
                 ahead.append(f"{label} ({int(n)})")
         lines.append(counted("local branches with commits that no remote-tracking ref of the directory holds", ahead)
                      + (f"; could not be counted for: {listed(unread)}" if unread else ""))
-        stash, bad = said(d, ["stash", "list", "--format=%H"], "stash entries")
-        lines.append(bad or f"stash entries: {len(stash.splitlines())}")
+        stash, bad = said(d, ["stash", "list", "--format=%gd"], "stash entries")   # stash@{0}, stash@{1}, …
+        lines.append(bad or counted("stash entries", [l for l in stash.splitlines() if l]))
         local_tags = [(oid, name) for oid, name in refs if name.startswith("refs/tags/")]
         if tags is None:
             lines.append(f"tags: {len(local_tags)} here, not compared with GitHub ({tags_unread})")
@@ -1864,8 +1864,10 @@ def cmd_dirs(argv):
     link = link_on_the_way(top, base)
     if link:
         raise Stop(f"{one_line(link, 200)} is a symbolic link: the directories are not read through it")
-    try:
-        names = sorted(os.listdir(base)) if os.path.isdir(base) else []
+    try:   # only a place where nothing is counts as none: a file there, or a folder that cannot be read, is not listed
+        names = sorted(os.listdir(base))
+    except FileNotFoundError:
+        names = []
     except OSError as exc:
         raise Stop(f"could not list {WORKTREES}/: {exc.strerror or exc}")
     found = sorted((int(m.group(1)), kind, name) for name in names

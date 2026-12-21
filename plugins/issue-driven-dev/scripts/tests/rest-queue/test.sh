@@ -414,19 +414,25 @@ new released 1:unlabeled=parking-lot/outsider 2:unlabeled=epic/outsider 3:unlabe
   5:unlabeled=parking-lot/me 6:reopened=me 7:unlabeled=bug/outsider 8:unlabeled=parking-lot/outsider+parking-lot/me \
   9:unlabeled=parking-lot/me+parking-lot/outsider 10:reopened=none 11:unlabeled=parking-lot/bot:helper-bot \
   12:reopened=me,events=150 13 14:unlabeled=Epic/outsider 15:unlabeled=epic/me+bug/outsider,reopened=outsider+me \
-  16:unlabeled=bug/none
+  16:unlabeled=bug/none 17:reopened=none+me 18:reopened=me
 : > "$G/perm-helper-bot.500"     # a bot's permission is never read: it would end the command here
 echo '{"permission": "triage", "role_name": "triage"}' > "$G/perm-outsider.json"
 OUT=$(rq list --repo "$REPO" --json); rc=$?
 assert_exit "released: exits 0" 0 "$rc"
 assert_eq "released: outsider (each of the three labels taken off by a triage account, reopened by one, the newest of two removals, an event without an account, more events than were read, a label in another letter case)" \
   "[1,2,3,4,9,10,12,14]" "$(printf '%s' "$OUT" | jget classes.outsider)"
-assert_eq "released: candidates (released by an account with write access, another label, the newest removal and the newest reopening by one, a bot, no event, another label taken off by an account GitHub does not return)" \
-  "[5,6,7,8,11,13,15,16]" "$(printf '%s' "$OUT" | jget order)"
+assert_eq "released: candidates (released by an account with write access, another label, the newest removal and the newest reopening by one, a bot, no event, another label taken off by an account GitHub does not return, an event without an account that a later one by a writer supersedes)" \
+  "[5,6,7,8,11,13,15,16,17,18]" "$(printf '%s' "$OUT" | jget order)"
 assert_eq "released: the events came with the one query of the open issues" "1" "$(grep -c '"graphql"' "$G/calls.log" | tr -d ' ')"
 assert_true "released: and the query asks for the removals and the reopenings only" 'grep -F "itemTypes:[UNLABELED_EVENT,REOPENED_EVENT]" "$G/calls.log" > /dev/null'
 rq list --repo "$REPO" > "$S/list.out" 2>&1
 assert_true "released: the plain list says what the class holds" 'grep -E "taken off.*reopened.*\(8\): #1 #2 #3 #4 #9 #10 #12 #14$" "$S/list.out" > /dev/null'
+# one event that GitHub returns as nothing holds back its issue only (PR #854 review): the others are classified as usual
+python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); [x for x in d if x["number"] == 18][0]["timelineItems"]["nodes"].append(None); json.dump(d, open(p,"w"))' "$G/issues.json"
+OUT=$(rq list --repo "$REPO" --json 2>/dev/null); rc=$?
+assert_exit "released: an event GitHub returns as nothing does not fail the command" 0 "$rc"
+assert_eq "released: that issue is set aside as an outsider issue" "[1,2,3,4,9,10,12,14,18]" "$(printf '%s' "$OUT" | jget classes.outsider)"
+assert_eq "released: and the others are classified as before" "[5,6,7,8,11,13,15,16,17]" "$(printf '%s' "$OUT" | jget order)"
 python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); del d[12]["timelineItems"]["filteredCount"]; json.dump(d, open(p,"w"))' "$G/issues.json"
 OUT=$(rq list --repo "$REPO" --json 2>/dev/null); rc=$?
 assert_eq "released: an answer without the count of the events exits 3 and prints no list" "3|" "$rc|$OUT"
@@ -1222,7 +1228,7 @@ assert_grep_re "dirs (#5): the branch and the commit checked out" '^  checked ou
 assert_grep_re "dirs (#5): the changed and the untracked file" '^  files changed or untracked: 2 — a\.txt, notes\.txt$' "$P5"
 assert_grep_re "dirs (#5): the ignored folder" '^  files and folders git ignores: 1 — build/$' "$P5"
 assert_grep_re "dirs (#5): the commit that was not pushed" '^  local branches with commits that no remote-tracking ref of the directory holds: 1 — idd/5-x \(1\)$' "$P5"
-assert_grep_re "dirs (#5): the stash" '^  stash entries: 1$' "$P5"
+assert_grep_re "dirs (#5): the stash, by its name (PR #854 review)" '^  stash entries: 1 — stash@\{0\}$' "$P5"
 assert_grep_re "dirs (#5): the tag GitHub does not have, and not the one it has" '^  tags GitHub does not have, or has at another object \(of 2 here\): 1 — idd-5-verified$' "$P5"
 assert_grep_re "dirs (#5): the notes" '^  other refs \(git notes and the like\): 1 — refs/notes/commits$' "$P5"
 assert_grep_re "dirs (#5): no linked working tree" '^  linked working trees elsewhere that use its git directory: 0$' "$P5"
@@ -1251,7 +1257,7 @@ P5=$(dirs_part "$D" "$S/dirs2.out")
 assert_grep "dirs (GitHub does not answer): the issue is said to be unread" "issue #5: could not be read (" "$P5"
 assert_grep "dirs (GitHub does not answer): so are the pull requests" "pull requests from its branch: could not be read (" "$P5"
 assert_grep_re "dirs (GitHub does not answer): the tags are counted and said not to be compared" 'tags: 2 here, not compared with GitHub \(' "$P5"
-assert_grep_re "dirs (GitHub does not answer): the stash is still listed" '^  stash entries: 1$' "$P5"
+assert_grep_re "dirs (GitHub does not answer): the stash is still listed" '^  stash entries: 1 — stash@\{0\}$' "$P5"
 assert_grep "dirs: a number that is a pull request is said to be one" "#9 is a pull request, open" "$(dirs_part "$D9" "$S/dirs2.out")"
 issues 9; rm -f "$G/issue-5.fail"
 list_dirs > "$S/dirs3.out" 2> "$S/err"
@@ -1262,6 +1268,13 @@ mkdir -p "$T/.claude" "$S/real/rest-5"; ln -s "$S/real" "$T/.claude/worktrees"
 list_dirs > "$S/dirs.out" 2> "$S/err"; rc=$?
 assert_exit "dirs (a symbolic link on the way): exits 3" 3 "$rc"
 assert_output_grep "dirs (a symbolic link on the way): and says so" "is a symbolic link: the directories are not read through it" "$S/err"
+# the place of the folder of the directories taken by a file: it cannot be listed, which is not "none" (PR #854 review)
+new dirs-file 5
+mkdir -p "$T/.claude"; printf 'x\n' > "$T/.claude/worktrees"
+list_dirs > "$S/dirs.out" 2> "$S/err"; rc=$?
+assert_exit "dirs (a file where the folder of the directories goes): exits 3" 3 "$rc"
+assert_eq "dirs (a file where the folder of the directories goes): and prints no list" "" "$(cat "$S/dirs.out")"
+assert_output_grep "dirs (a file where the folder of the directories goes): the reason names the folder" "could not list .claude/worktrees/" "$S/err"
 rq dirs --cwd "$T" > /dev/null 2>&1; assert_exit "dirs: without --repo is a usage error" 2 "$?"
 # the report and the skill point at the list
 new dirs-report 5; begin; run record --issue 5 --reason x > /dev/null 2>&1; run report > "$S/report.out" 2>&1

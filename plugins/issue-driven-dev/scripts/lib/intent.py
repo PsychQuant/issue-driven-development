@@ -59,15 +59,20 @@ def last_releases(issue, labels):
     label's name is compared without regard to letter case) and the account of the newest reopening, from the
     `timelineItems` of an issue read with timeline_selection(RELEASE_EVENTS). An issue without such an event gives [].
 
-    None when that cannot be said of this issue: GitHub has more such events than the read returned, or an event of
-    the read has no label name, or one of the events that count has no time or no account. The newest event is the
-    one with the latest time, whatever the order of the nodes; of two with the same time, the later node."""
+    None when that cannot be said of this issue: GitHub has more such events than the read returned, an event of the
+    read cannot be read (GitHub returns it as nothing, or it has no label name), one of the events that count has no
+    time, or the newest event of a kind has no account. An older event of a kind without an account does not count once
+    a newer one of that kind has its account (PR #854 review): a person with write access can release the issue again.
+    The newest event is the one with the latest time, whatever the order of the nodes; of two with the same time, the
+    later node."""
     conn = issue.get("timelineItems") or {}
     nodes = conn.get("nodes") or []
     if entry_count(conn, "timelineItems", "the issue's timeline") > len(nodes):
         return None
     newest = {}
     for event in nodes:
+        if not isinstance(event, dict):   # an event GitHub returns as nothing: whether it released the issue is not known
+            return None
         kind = event.get("__typename")
         if kind == "ReopenedEvent":
             what = "reopened"
@@ -81,11 +86,13 @@ def last_releases(issue, labels):
         else:   # not an event the selection asks for: the answer is not the one this reading knows
             return None
         at = ts(event.get("createdAt"))
-        login, bot = event_account(event)
-        if not at or not isinstance(login, str) or not login:
+        if not at:   # without its time it cannot be put in order
             return None
+        login, bot = event_account(event)
         if what not in newest or at >= newest[what][0]:
             newest[what] = (at, login, bot)
+    if any(not isinstance(login, str) or not login for _, login, _ in newest.values()):
+        return None   # the newest event of a kind has no account
     return [(login, bot) for _, login, bot in newest.values()]
 
 

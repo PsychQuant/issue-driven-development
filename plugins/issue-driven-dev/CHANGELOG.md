@@ -25,9 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so they add up, and deleting one meant checking it by hand first. `rest-queue.py dirs --cwd C --repo O/R` lists every
   `rest-<N>` and every temporary folder a `next` left: the state of the issue and the pull requests from its branch as
   GitHub has them now, and eight kinds of things the clone holds (changed, untracked and ignored files, files git is
-  told not to compare, commits no remote-tracking ref holds, stash entries, tags GitHub does not have, other refs,
-  linked working trees). It needs no token and no run, fetches nothing and writes nothing; what it cannot read it
-  says it could not read, and it names what it did not look at. It does not say whether a directory can be deleted:
+  told not to compare, commits no remote-tracking ref holds, stash entries by name, tags GitHub does not have, other
+  refs, linked working trees). It needs no token and no run, fetches nothing and writes nothing; what it cannot read it
+  says it could not read (a file where `.claude/worktrees/` goes exits 3, not "0"), and it names what it did not look
+  at. It does not say whether a directory can be deleted:
   that stays a person's decision. The report of a run now says that the list can be asked for. Change
   `idd-597-list-rest-directories`.
 - **`/idd-all-chain` takes `--accept-no-cross-model` and passes it on (#633).** It probes the cross-model seat once,
@@ -560,15 +561,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `verify-round.py new` now adds a link `probe` in the round's directory to a folder of that round in the system's
   temporary folder, which Time Machine does not back up; every lens prompt of the manual fan-out, and the focus
   of every lens and of the Devil's Advocate given to the workflow engine, name `$VERIFY_DIR/probe` as the only place
-  for test data and probes (not the engine's context block, which it reads as data). `remove` deletes that folder before the round (only a
-  folder `new` made for the round; a link to any other folder is named, kept, and `remove` exits 2), and `new` deletes
-  it with a round left for 14 days. Change `idd-590-probe-folder`.
+  for test data and probes (not the engine's context block, which it reads as data). `remove` deletes that folder
+  before the round, and only the very folder `new` made: the round records its path, device and inode, and the folder
+  is in the system's temporary folder with the round's name in its own. A link someone repointed (a relative link, a
+  copy, a folder moved elsewhere) is removed as a link only: that folder is named and kept, and `remove` exits 2. `new`
+  deletes the folder with a round left for 14 days. Change `idd-590-probe-folder`.
 
 - **Rest mode no longer runs an issue that an account without write access released (#571).** The class `outsider`
   looked only at who wrote text. An account with the triage role can take `parking-lot`, `epic` or `north-star` off an
   issue, or reopen it, and so make it one a rest run takes. The newest removal of each of the three labels and the
   newest reopening must now come from an account with write access or a bot; an issue whose events cannot be read
-  completely is `outsider` too, and the other issues are classified as usual. The events come with the one query of
+  completely, or one of whose events GitHub returns as nothing, is `outsider` too, and the other issues are
+  classified as usual. An older event without an account does not keep the issue out once a newer one of its kind
+  comes from an account with write access. The events come with the one query of
   the open issues. `lib/intent.py` holds the reading of a timeline event for the close stage and for rest mode.
   Change `idd-571-who-released-the-issue`.
 - **Four gates no longer pass on a variable that another bash block set (#414).** Every Bash call is a new shell, so a
@@ -578,8 +583,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   blocks now carry their values as single-quoted placeholders and stop through the new `scripts/block-values.py` when a
   value is not filled in. `idd-comment` verifies the mentions and posts in one call, and fetches the collaborator list
   in that call only when the comment has a mention; the scratch directory used to be removed when the call that made
-  it ended. A new suite, `cross-block-vars`, counts for every skill the reads of a variable the block did not set and
-  fails when a count goes up (`references/self-contained-blocks.md`). Changes `idd-414-blocks-carry-values`,
+  it ended. It posts nothing when the list was read only in part (a page that failed) or when the comment file could
+  not be copied whole, and it posts the file byte for byte. A value with a single quote is written as `'\''`. A new suite, `cross-block-vars`, counts for every skill the reads of a variable the block did not set and
+  fails when a count goes up (`references/self-contained-blocks.md`); an assignment inside `$( … )`, or before a
+  command name, does not count as a value of the block. Changes `idd-414-blocks-carry-values`,
   `idd-414-block-values-scope`.
 
 - **What the review of the verify convergence batch found (#629, #633, #634, #596, #782, #824, #514, #445).** A run that

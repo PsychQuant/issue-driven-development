@@ -268,7 +268,7 @@ dirs_row() { # name → the list leaves the directory of #5 in the state s_<name
     ignored)    want='files and folders git ignores: 1 — build/$' ;;
     routing)    want='files (changed or untracked|and folders git ignores): 1 — \.claude/\.idd/' ;;
     assume|skip) want='told not to compare .*: 1 — a\.txt$' ;;
-    stash)      want='stash entries: 1$' ;;
+    stash)      want='stash entries: 1 — stash@\{0\}$' ;;
     tag_local|tag_moved) want='tags GitHub does not have, or has at another object \(of 1 here\): 1 — idd-5-verified$' ;;
     tag_pushed) want='tags GitHub does not have, or has at another object \(of 1 here\): 0$' ;;
     worktree)   want='linked working trees elsewhere that use its git directory: 1 — ' ;;
