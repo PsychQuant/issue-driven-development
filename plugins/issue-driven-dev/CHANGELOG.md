@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **An issue that is done and changed nothing in the repository is not recorded as abandoned (#866).** Its Implementation
+  Complete says so in one fixed line, `**Repository change**: none`. `idd-close` believes it only when every item of the
+  checklist is ticked and no commit and no pull request of the issue can be found (`scripts/no-repo-change.py`): Step 4.5
+  then writes no routing outcome, and Step 6.5 offers no sync and says `no change in the repository (skipped)`. Without
+  the line both steps are as before. Such an issue declares `no behaviour change`, case (d). Change
+  `idd-866-done-without-a-change`.
 - **The checks before work starts see a pull request opened in a separate code repository (#861).** When `origin` of the
   clone is another repository on github.com than the one of the issue, `check-existing-work.sh` also reads the open and
   merged pull requests there that cite the issue as `OWNER/REPO#N`, once for all issues of a call, and judges the

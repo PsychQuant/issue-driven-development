@@ -711,6 +711,8 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $NUMBER --repo $GITHUB
 
 **Spec**: {change <名稱>[, <名稱>…] | no behaviour change | third-party clone | declined by the repository owner}
 
+{只有這張 issue 做完而 repo 內沒有任何改動時才加這一行，寫法固定（#866）：**Repository change**: none}
+
 **Tests**: {`project-test.py plan` 的 `report`：parallel（幾個 worker）或 serial（原因）；平行下失敗、序列通過的測試照 `classify` 的 `report` 列出 | 專案自己的指令 | 沒有跑測試（原因）}
 
 ### Checklist (synced from {TaskList | tasks.md})

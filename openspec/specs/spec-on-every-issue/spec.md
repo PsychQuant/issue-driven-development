@@ -40,7 +40,7 @@ Every path this capability names under `openspec/` is relative to the spec direc
 
 When an issue is implemented, the step that finishes the implementation SHALL post a `## Implementation Complete` comment that carries the marker `<!-- idd:comment type=implementation-complete -->` and exactly one line that starts with `**Spec**:`. The line SHALL take one of four forms: `**Spec**: change <name>` followed by further names separated by commas when the issue has more than one change (each name is a Spectra change the branch archives); `**Spec**: no behaviour change`; `**Spec**: third-party clone`; or `**Spec**: declined by the repository owner`, only as requirement "The owner of a repository can decline specs once" states. The tier of the Diagnosis (Simple, Plan, Spectra or SDD-warranted) SHALL NOT decide which form is used; it decides only which steps come before the implementation. An issue whose trusted Diagnosis records the type meeting is not implemented and has no such comment.
 
-`no behaviour change` SHALL be declared only in one of four cases, and no other case SHALL be treated as one of them because it resembles it: (a) the change touches only documentation or narrative text that nothing executes; (b) the deliverable is a one-off analysis, a script with no caller together with its report; (c) the change touches only tests or CI configuration; (d) a refactor after which, for every skill, script, hook and rule in the repository, none of these differ: the text it prints or posts, its exit code, the files it writes or deletes, the remote calls it makes, the questions it asks, and the steps it runs. A skill file, a rule file and a reference that a skill executes are not documentation: rewording one is case (d) only when every step, question, command and output of the skill stays the same. `third-party clone` SHALL be declared when the session account cannot write to the repository.
+`no behaviour change` SHALL be declared only in one of four cases, and no other case SHALL be treated as one of them because it resembles it: (a) the change touches only documentation or narrative text that nothing executes; (b) the deliverable is a one-off analysis, a script with no caller together with its report; (c) the change touches only tests or CI configuration; (d) a refactor after which, for every skill, script, hook and rule in the repository, none of these differ: the text it prints or posts, its exit code, the files it writes or deletes, the remote calls it makes, the questions it asks, and the steps it runs. A skill file, a rule file and a reference that a skill executes are not documentation: rewording one is case (d) only when every step, question, command and output of the skill stays the same. An issue that is done and left no change in the repository at all (its work was elsewhere, such as a clean-up of one machine) is case (d), and its comment SHALL also carry the line `**Repository change**: none` (capability `idd-close-routing-outcome`). `third-party clone` SHALL be declared when the session account cannot write to the repository.
 
 Which form applies to a deliverable:
 
@@ -92,19 +92,19 @@ Which form applies to a deliverable:
 
 
 <!-- @trace
-source: idd-626-owner-declines-specs
-updated: 2026-12-20
+source: idd-866-done-without-a-change
+updated: 2026-12-22
 code:
-  - plugins/issue-driven-dev/references/config-protocol.md
-  - plugins/issue-driven-dev/references/spec-wrapper.md
-  - plugins/issue-driven-dev/scripts/spec-change.py
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/no-repo-change.py
   - plugins/issue-driven-dev/skills/idd-close/SKILL.md
   - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-plan/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+  - plugins/issue-driven-dev/references/spec-wrapper.md
+  - plugins/issue-driven-dev/references/agent-routing.md
+  - plugins/issue-driven-dev/CHANGELOG.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/spec-stage/test.sh
+  - plugins/issue-driven-dev/scripts/tests/no-repo-change/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-routing-outcome/test.sh
+  - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
 -->
 
 ---

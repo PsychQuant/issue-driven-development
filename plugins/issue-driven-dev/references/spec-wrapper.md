@@ -123,6 +123,7 @@ Preflight 回 `init-openspec` 或 `install-spectra` 時也先做這一步（#544
   - (b) 一次性的分析：沒有呼叫者的 script 與它的報告。
   - (c) 只改測試或 CI 設定。
   - (d) 重構之後，上面列的每一種行為都沒有變。
+- 做完但 repo 內沒有任何改動的 issue（工作在 repo 以外，例如清理這台機器的 worktree）用 (d)：沒有改動，每一種行為自然都沒有變。Implementation Complete 另外寫一行 `**Repository change**: none`（#866）；`idd-close` 靠它分辨「做完、沒有改動」與「放棄」，判定在 `scripts/no-repo-change.py`。
 
 宣告會被 `idd-verify` 的 Regression lens 審：範圍內有任何行為改動就是 HIGH。拿不準就寫規格。
 
