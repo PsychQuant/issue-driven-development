@@ -1,0 +1,240 @@
+#!/usr/bin/env bash
+# close-cloud — /idd-close in a Claude Code cloud session (#779, capability cloud-session-runtime).
+#
+#   layer   scripts/lib/cloud-gh.sh: the porcelain of the skill's blocks over REST; a form it does not know is not answered
+#   prep    scripts/cloud-close-prep.sh: who attends, the repository, the packages, the history
+#   run     the bash blocks of skills/idd-close/SKILL.md as written, in their order, in a shallow clone, against the
+#           stand-in of the cloud-session suite, which answers REST and refuses porcelain, GraphQL and search
+#   text    every block of the skill that calls porcelain sources the layer
+#
+# gh-egress.sh is replaced by a poster here: its gates have their own suite, and need packages. No network.
+set -u
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PLUGIN="$(cd "$HERE/../../.." && pwd)"
+SKILL="$PLUGIN/skills/idd-close/SKILL.md"
+. "$PLUGIN/scripts/lib/assert-helpers.sh"
+. "$PLUGIN/scripts/lib/git-fixture-helpers.sh"; git_fixture_setup
+W="$(git_fixture_mktemp)" || exit 1
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.test
+export IDD_CLAUDE_JSON=/nonexistent PYTHONDONTWRITEBYTECODE=1 IDD_CLOUD_HOLD="$W/cloud-hold"
+unset IDD_GH_BIN GH_TOKEN GH_REPO GH_HOST CLAUDE_CODE_REMOTE CLAUDE_CODE_SESSION_ATTENDED
+mkdir -p "$W/bin" "$W/gh"
+export CLOUD_GH="$W/gh"
+# the stand-in; GH_LOST=1 answers a PATCH with the unchanged issue, as a renamed repository does
+cat > "$W/bin/gh" <<GH
+#!/usr/bin/env bash
+case " \$* " in *" PATCH "*) [ "\${GH_LOST:-0}" = 0 ] || { echo "PATCH-LOST \$*" >> "$W/gh/calls.log"; echo open; exit 0; } ;; esac
+exec python3 "$HERE/../cloud-session/fake-gh.py" "\$@"
+GH
+chmod +x "$W/bin/gh"; export PATH="$W/bin:$PATH"
+calls() { cat "$CLOUD_GH/calls.log" 2>/dev/null; }
+
+# ── a repository: #7 fixed on a branch, squash-merged as pull request 9; the head commit is on no branch ────────────
+O="$W/o/r.git"; S="$W/seed"; mkdir -p "$W/o"
+git_fixture_init "$O" --bare -b main; git_fixture_init "$S" -b main
+git -C "$O" config uploadpack.allowAnySHA1InWant true   # as GitHub serves the head of a pull request
+seed() { git -C "$S" "$@"; }
+seed remote add origin "$O"; echo base > "$S/f.txt"; seed add -A; seed commit -q -m base
+seed checkout -q -b idd/7-x; mkdir "$S/tests"; echo t > "$S/tests/a_test.sh"; echo fix > "$S/fix.txt"; seed add -A; seed commit -q -m "fix: crash (#7)"
+HEAD7="$(seed rev-parse HEAD)"; seed push -q origin HEAD:refs/pull/9/head
+seed checkout -q main; seed merge -q --squash idd/7-x; seed commit -q -m "fix: crash (#7) (#9)"
+echo later > "$S/later.txt"; seed add -A; seed commit -q -m "chore: later"; seed push -q origin main
+clone() { rm -rf "$W/$1"; git clone -q --depth 1 "file://$O" "$W/$1"; }   # name → a new container's clone
+
+state() { # <state of #7> <open pull request that names #7: yes|no>
+  : > "$CLOUD_GH/calls.log"
+  python3 -I - "$CLOUD_GH/state.json" "$1" "$2" "$HEAD7" <<'PY'
+import json, sys
+path, state, open_pr, head = sys.argv[1:5]
+def pr(n, st, body, sha, merged):
+    return {"number": n, "title": "t", "body": body, "state": st, "draft": False, "html_url": f"https://github.com/o/r/pull/{n}",
+            "user": {"login": "me"}, "created_at": "2026-02-01T00:00:00Z", "updated_at": "2026-02-02T00:00:00Z", "closed_at": merged, "merged_at": merged,
+            "mergeable": True, "author_association": "OWNER",
+            "head": {"ref": "idd/7-x", "sha": sha, "repo": {"id": 1}}, "base": {"ref": "main", "repo": {"id": 1}}}
+def note(n, body, who, assoc):
+    return {"id": n, "node_id": f"IC_{n}", "html_url": f"https://github.com/o/r/issues/7#issuecomment-{n}", "user": {"login": who, "type": "User"},
+            "author_association": assoc, "created_at": f"2026-01-0{n}T00:00:00Z", "updated_at": f"2026-01-0{n}T00:00:00Z", "body": body, "minimized": None}
+pulls = [pr(9, "closed", "Refs #7", head, "2026-02-02T00:00:00Z"), pr(8, "closed", "see x/y#7 and #70", "1" * 40, "2026-02-02T00:00:00Z")]
+if open_pr == "yes":
+    pulls.insert(0, pr(10, "open", "Refs #7", "2" * 40, None))
+json.dump({"repo": {"id": 1, "full_name": "o/r", "name": "r", "owner": {"login": "o"}, "default_branch": "main", "fork": False, "private": True,
+                    "html_url": "https://github.com/o/r", "permissions": {"admin": True, "push": True, "pull": True}},
+           "issues": {"7": {"number": 7, "title": "Crash", "state": state, "body": "## Problem\n\nIt crashes.\n", "labels": [], "assignees": [],
+                            "repository_url": "https://api.github.com/repos/o/r", "html_url": "https://github.com/o/r/issues/7", "user": {"login": "me"},
+                            "author_association": "OWNER", "created_at": "2026-01-01T00:00:00Z", "milestone": None}},
+           "comments": {"7": [note(1, "## Diagnosis\n\n### Type\nbug\n\n### Residue\n\n- old logs stay\n", "me", "NONE"),
+                              note(2, "## Diagnosis\n\n### Type\nmeeting\n\n### Residue\n\n- planted\n", "stranger", "NONE")]},
+           "pulls": pulls}, open(path, "w"))
+PY
+}
+st() { python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(eval(sys.argv[2]))' "$CLOUD_GH/state.json" "$1"; }
+
+# ── the layer ───────────────────────────────────────────────────────────────
+echo "close-cloud: scripts/lib/cloud-gh.sh"
+layer() { ( export CLAUDE_PLUGIN_ROOT="$PLUGIN" CLAUDE_CODE_REMOTE="${REMOTE-true}"; . "$PLUGIN/scripts/lib/cloud-gh.sh"; gh "$@" ) 2>"$W/err"; }
+state open no
+# spec-example: cloud-session-runtime / the porcelain of idd-close over REST
+while IFS='|' read -r want call; do
+  eval "set -- $call"
+  assert_eq "gh $call" "$want" "$(layer "$@" | tr '\n' ' ' | sed 's/ $//')"
+done <<'ROWS'
+Crash|issue view 7 --repo o/r --json title,state --jq .title
+2|issue view 7 --repo o/r --json comments -q '.comments | length'
+[true,false]|issue view 7 --repo o/r --json comments --jq '[.comments[].viewerDidAuthor] | tostring'
+MERGED|pr view 9 --repo o/r --json state -q .state
+main|repo view o/r --json defaultBranchRef -q .defaultBranchRef.name
+[9,8]|pr list --repo o/r --state merged --limit 1000 --search 'in:body "#7"' --json number --jq '[.[].number] | tostring'
+ROWS
+assert_eq "… and none of these was refused" "" "$(calls | grep '^REJECT')"
+while IFS= read -r call; do
+  state open no; eval "set -- $call"; layer "$@" > "$W/o1"; RC=$?
+  assert_eq "not answered by a guess: gh $call" "1 1" "$RC $(calls | grep -c '^REJECT')"
+done <<'ROWS'
+issue list --repo o/r
+issue view 7 --repo o/r
+issue view 7 --repo o/r --json title --web
+issue close 7 --repo o/r --comment done
+issue close 7 --repo o/r --reason duplicate
+pr list --repo o/r --search 'in:title "#7"' --json number
+pr list --repo o/r --search 'in:body "#7" author:x' --json number
+pr view 9 --repo o/r --state merged --json state
+ROWS
+assert_eq "… and #7 is still open" open "$(st 'd["issues"]["7"]["state"]')"
+
+# spec-example: cloud-session-runtime / close and reopen say what GitHub answered
+state open no; layer issue close 7 --repo o/r; assert_eq "close: exit 0, closed as completed" "0 closed completed" "$? $(st 'd["issues"]["7"]["state"]+" "+d["issues"]["7"]["state_reason"]')"
+layer issue reopen 7 --repo o/r; assert_eq "reopen: exit 0, open" "0 open reopened" "$? $(st 'd["issues"]["7"]["state"]+" "+d["issues"]["7"]["state_reason"]')"
+layer issue close 7 --repo o/r --reason "not planned"; assert_eq "close as not planned" "0 not_planned" "$? $(st 'd["issues"]["7"]["state_reason"]')"
+state open no; GH_LOST=1 layer issue close 7 --repo o/r; assert_eq "a PATCH that changed nothing exits 1" "1 open" "$? $(st 'd["issues"]["7"]["state"]')"
+for bad in "7/comments --repo o/r" "7 --repo o/r/../x" "7" "7 --repo o"; do
+  state open no
+  # shellcheck disable=SC2086
+  layer issue close $bad; assert_eq "close refuses '$bad' without a request" "1 0" "$? $(calls | grep -c PATCH)"
+done
+# spec-example: cloud-session-runtime / outside a cloud session gh is gh
+for r in "" 1 TRUE; do state open no; REMOTE="$r" layer issue view 7 --repo o/r --json title > /dev/null
+  assert_eq "CLAUDE_CODE_REMOTE='$r': the porcelain goes to gh as it is" 1 "$(calls | grep -c '^REJECT issue view 7 --repo o/r --json title$')"; done
+
+# ── the preparation ─────────────────────────────────────────────────────────
+echo "close-cloud: scripts/cloud-close-prep.sh"
+PREP="$PLUGIN/scripts/cloud-close-prep.sh"
+# A PATH with one python3, a stand-in: --probe fails until pip has run; everything else is the real one.
+REAL_PY="$(command -v python3)"; B="$W/onepy"; mkdir -p "$B" "$W/hostile"
+for t in bash git jq grep sed tr cut tail head cat env dirname; do ln -s "$(command -v "$t")" "$B/$t"; done; ln -s "$W/bin/gh" "$B/gh"
+cat > "$B/python3" <<PY
+#!/bin/bash
+case " \$* " in
+  *" --probe "*) [ -e "$W/installed" ] || { echo "ModuleNotFoundError: markdown_it"; exit 1; }; exit 0 ;;
+  *" -m pip "*) echo "\$PWD|\${PYTHONPATH:-}|\$*" >> "$W/pip.log"
+                case "\${PIP_MODE:-ok}" in
+                  ok) : > "$W/installed" ;;
+                  managed) case "\$*" in *--break-system-packages*) : > "$W/installed" ;; *) echo "error: externally-managed-environment" >&2; exit 1 ;; esac ;;
+                  *) echo "ERROR: no matching distribution" >&2; exit 1 ;;
+                esac; exit 0 ;;
+esac
+exec "$REAL_PY" "\$@"
+PY
+chmod +x "$B/python3"
+prep() { # <attended> <directory> [arguments] → OUT, RC
+  local who="$1" dir="$2"; shift 2
+  OUT="$(cd "$dir" && PATH="$B" PYTHONPATH="$W/hostile" CLAUDE_CODE_REMOTE="${REMOTE-true}" CLAUDE_CODE_SESSION_ATTENDED="$who" bash "$PREP" "$@" 2>&1)"; RC=$?; }
+
+# spec-example: cloud-session-runtime / a cloud session is made ready for idd-close
+state open no; clone c1; rm -f "$W/installed" "$W/pip.log"
+prep 1 "$W/c1" --repo o/r
+assert_eq "attended, packages missing, shallow: ready" 0 "$RC"
+assert_grep "… it names the pinned packages it installs" "markdown-it-py==4.0.0" "$OUT"
+assert_eq "… pip ran once, from /, without the caller's PYTHONPATH, with the pinned file" "/||-m pip install -q --disable-pip-version-check -r $PLUGIN/scripts/requirements-egress.txt" "$(cat "$W/pip.log")"
+assert_eq "… and the clone has its whole history" "false 3" "$(git -C "$W/c1" rev-parse --is-shallow-repository) $(git -C "$W/c1" rev-list --count HEAD)"
+prep 1 "$W/c1" --repo o/r; assert_eq "again: ready, silent, no second install" "0||1" "$RC|$OUT|$(grep -c . "$W/pip.log")"
+rm -f "$W/installed"; PIP_MODE=managed prep 1 "$W/c1" --repo o/r; assert_eq "a Python marked as managed: installed for the user" "0 1" "$RC $(grep -c -- '--user --break-system-packages' "$W/pip.log")"
+rm -f "$W/installed"; PIP_MODE=broken prep 1 "$W/c1" --repo o/r
+assert_eq "the install fails: stopped" 1 "$RC"; assert_grep "… with the reason on the line idd-close reads" "Close stopped: Step 0 — the Markdown parser could not be installed" "$OUT"
+: > "$W/installed"; clone c2; rm -f "$W/pip.log"
+for who in "" 0 true; do prep "$who" "$W/c2" --repo o/r
+  assert_true "attended='$who': stopped before anything" "[ $RC = 1 ] && [ ! -e '$W/pip.log' ]"; assert_grep "… and says that nobody attends" "Close stopped: Step 0 — nobody attends" "$OUT"; done
+assert_eq "… the clone was left as it was" true "$(git -C "$W/c2" rev-parse --is-shallow-repository)"
+prep 1 "$W/c2" --repo x/other; assert_eq "a repository that is not attached: stopped" 1 "$RC"; assert_grep "… with the hint to attach it" "attach the repository" "$OUT"
+REMOTE="" prep "" "$W/c2" --repo o/r; assert_eq "not a cloud session: silent, exit 0, nothing fetched" "0||true" "$RC|$OUT|$(git -C "$W/c2" rev-parse --is-shallow-repository)"
+git -C "$W/c2" remote set-url origin "$W/nowhere"
+prep 1 "$W/c2" history; assert_eq "history that cannot be fetched: exit 3" 3 "$RC"; assert_grep "… and it does not say that there is no commit" "is not known to be missing" "$OUT"
+prep 1 "$W/c2" --repo o/r; assert_eq "… and the close goes on, with that warning" 0 "$RC"
+
+# ── the skill's own blocks ──────────────────────────────────────────────────
+echo "close-cloud: the blocks of the skill"
+ROOT="$W/plugin"; mkdir -p "$ROOT/scripts"
+for f in "$PLUGIN"/scripts/*; do case "${f##*/}" in gh-egress.sh) ;; *) ln -s "$f" "$ROOT/scripts/${f##*/}" ;; esac; done
+cat > "$ROOT/scripts/gh-egress.sh" <<'P'
+#!/usr/bin/env bash
+# comment N --repo R --body B … → POST, the URL on stdout
+[ "$1" = comment ] || exit 14
+gh api "repos/$4/issues/$2/comments" -X POST -f "body=$6" --jq .html_url
+P
+block() { # <a line the block holds> → that fenced bash block
+  python3 -I - "$SKILL" "$1" <<'PY'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+hits = [b for b in re.findall(r"^```bash\n(.*?)^```", text, re.S | re.M) if sys.argv[2] in b]
+if len(hits) != 1:
+    sys.exit(f"{len(hits)} blocks hold {sys.argv[2]!r}")
+print(hits[0])
+PY
+}
+step() { # <directory> <a line of the block> [appended text] → OUT, RC
+  block "$2" > "$W/step.sh" || { fail "one block holds '$2'" "see above"; return; }
+  printf '%s\n' "${3:-}" >> "$W/step.sh"
+  OUT="$(cd "$1" && CLAUDE_CODE_REMOTE=true CLAUDE_CODE_SESSION_ATTENDED="${WHO-1}" CLAUDE_PLUGIN_ROOT="$ROOT" NUMBER=7 GITHUB_REPO=o/r \
+         SCRUB_LEVEL=light CLOSING_COMMENT="## Closing Summary" bash "$W/step.sh" 2>&1)"; RC=$?; }
+semantic() { # Step 1.6 from the history line to the end of the final-state part; what follows it is pseudo-code
+  block '# >>> issue-commits' | awk '/^# 1.5 /{f=1} f{print} /^# <<< added-then-deleted$/{exit}' > "$W/sem.sh"
+  OUT="$(cd "$1" && CLAUDE_CODE_REMOTE=true CLAUDE_PLUGIN_ROOT="$ROOT" NUMBER=7 bash -c '. "$0"; echo "COMMITS=$(printf "%s\n" "$COMMIT_LOG" | grep -c .) TESTS=$TEST_FILES_KEPT"' "$W/sem.sh" 2>&1)"; }
+
+# spec-example: cloud-session-runtime / idd-close from its first step to the closed issue in a cloud session
+state open no; clone c3
+: > "$W/installed"; PATH_WAS="$PATH"; PATH="$W/bin:$B:$PATH"   # the stand-in python3: the packages count as installed
+step "$W/c3" 'CLOSE_TYPE=$(idd_diagnosis_type'
+assert_eq "Step 0: goes on" 0 "$RC"; assert_grep "… the type is the one of the account that runs this, not of a stranger" "close type #7: TYPE=bug" "$OUT"
+step "$W/c3" '--json state,title,body'; assert_grep "Step 1: the issue is read" '"state": "OPEN"' "$OUT"
+step "$W/c3" 'git log --oneline -E --grep="$REF_RE" | head -10'; assert_grep "Step 1: the commit is found below the shallow tip" "fix: crash (#7) (#9)" "$OUT"
+step "$W/c3" 'EW_JSON=$(bash' 'echo "OPEN=$OPEN_PRS"'; assert_eq "Step 1.5: no open pull request" "0 OPEN=[]" "$RC $(printf '%s\n' "$OUT" | grep '^OPEN=')"
+step "$W/c3" '# >>> merge-completeness' 'echo "CANDS=$CANDIDATES"'
+assert_grep "Step 1.55: the merged pull request that names #7, not the one that names x/y#7 and #70" "CANDS=#9 $HEAD7" "$OUT"
+assert_true "… its head, on no branch of the clone, was fetched" "git -C '$W/c3' cat-file -e '$HEAD7'"
+refute_grep "… and it was checked, not skipped" "note: Step 1.55" "$OUT"
+step "$W/c3" 'SPEC_JSON=$(mktemp)'; assert_grep "Step 1.57: the spec archive gate answers" "spec archive gate: pass" "$OUT"
+semantic "$W/c3"; assert_eq "Step 1.6: the commit and its test file are seen" "COMMITS=1 TESTS=tests/a_test.sh" "$OUT"
+step "$W/c3" 'DIAG_PICK=$(gh issue view' 'echo "RESIDUE=$RESIDUE_CONTENT"'
+assert_grep "Step 3.6: the residue of the trusted Diagnosis" "RESIDUE=- old logs stay" "$OUT"; assert_grep "… and the stranger's was passed over" "passed over 1 newer" "$OUT"
+step "$W/c3" 'gh issue close $NUMBER'
+assert_eq "Step 4: one closing summary, and the issue is closed" "0 1 closed" "$RC $(st 'sum(c["body"].startswith("## Closing Summary") for c in d["comments"]["7"])') $(st 'd["issues"]["7"]["state"]')"
+assert_eq "no call of any block was refused" "" "$(calls | grep '^REJECT')"
+
+state open yes; step "$W/c3" 'EW_JSON=$(bash' 'echo "OPEN=$OPEN_PRS"'
+assert_grep "Step 1.5: an open pull request is seen, with whether it can be merged" '"headRefName":"idd/7-x","mergeable":"MERGEABLE"}]' "$OUT"
+state open no; GH_LOST=1 step "$W/c3" 'gh issue close $NUMBER'
+assert_eq "Step 4: the issue was not closed → the block fails" 1 "$RC"; assert_grep "… and says that the summary is posted already" "is still open" "$OUT"
+state open no; WHO="" step "$W/c3" 'CLOSE_TYPE=$(idd_diagnosis_type'
+assert_eq "nobody attends: Step 0 stops" 1 "$RC"; assert_eq "… before any request" "" "$(calls)"
+
+# spec-example: cloud-session-runtime / history that cannot be read is not "no commit"
+clone c4; git -C "$W/c4" remote set-url origin "$W/nowhere"
+step "$W/c4" 'git log --oneline -E --grep="$REF_RE" | head -10'; assert_grep "Step 1: says that the commits were not checked" "were not checked" "$OUT"
+semantic "$W/c4"; assert_grep "Step 1.6: not run, and says so" "semantic gate not run" "$OUT"; refute_grep "… it does not say that no commit was found" "no commits referencing" "$OUT"
+PATH="$PATH_WAS"
+
+# ── text ────────────────────────────────────────────────────────────────────
+echo "close-cloud: the text"
+BARE="$(python3 -I - "$SKILL" <<'PY'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+for b in re.findall(r"^```bash\n(.*?)^```", text, re.S | re.M):
+    lines = [re.sub(r"(^|\s)#.*$", "", x) for x in b.split("\n")]
+    used = [x for x in lines if re.search(r"(^|[^A-Za-z0-9_`'\"-])gh (issue|pr|repo) [a-z]", x) and not re.match(r"\s*(echo|printf)\b", x)]
+    if used and "/scripts/lib/cloud-gh.sh" not in b:
+        print(used[0].strip()[:100])
+PY
+)"
+assert_eq "every block that calls porcelain sources the layer" "" "$BARE"
+assert_output_grep "the note has the closed list of what differs" '封閉列舉，不得依性質相似類推' "$SKILL"
+assert_true "idd-all no longer sends the close to a local session" "! grep -rnE '/idd-close[^.]{0,20} from a local session' '$PLUGIN/skills/idd-all/SKILL.md' '$PLUGIN/scripts/lib/cloudsession.py' '$PLUGIN/README.md'"
+print_summary "close-cloud (#779)"

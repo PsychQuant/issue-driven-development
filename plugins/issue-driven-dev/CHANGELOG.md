@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`/idd-close` runs in a Claude Code cloud session (#779).** It was the one step of the flow that still needed a local
+  session after `/idd-all` had run in the cloud. It is called the same way and needs no preparation: a session that a
+  person attends installs the pinned packages of the comment check when they are missing and completes a shallow history
+  before the first gate. The blocks of the skill are the same text in both places; `scripts/lib/cloud-gh.sh` answers their
+  `gh` porcelain over REST in a cloud session and changes nothing locally. A session nobody attends stops before anything
+  is posted. History that cannot be read is reported as not checked, not as "no commit". The distribution sync is left
+  for a local session, with its commands in the closing summary. Step 4 now fails when the issue did not close after the
+  summary was posted. `/idd-all` in the cloud still ends at verified. Change `idd-779-idd-close-cloud`.
 - **Rest mode runs on the direct-commit path too, with a person present (#583).** `/idd-all` without an issue refused
   `--no-pr` and `pr_policy: never`. The whole run now takes the path that was chosen; the default stays the PR path,
   unattended, and a path that was only downgraded to direct-commit (no ralph-loop) still starts no run. Every issue
