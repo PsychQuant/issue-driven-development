@@ -164,6 +164,7 @@ OUT=$(run 258)
 assert_eq "own idd/N-* PR → resume" "resume" "$(verdict "$OUT" 258)"
 pr open 31 "codex/258-x" ppp $NEWER "" 'Refs #258'
 OUT=$(run 258)
+# spectra-scenario: idd-existing-work-lookup / Own PR and a foreign declaring PR
 assert_eq "own PR plus a foreign declaring PR → blocked" "blocked" "$(verdict "$OUT" 258)"
 
 # ── 7. failure and truncation are unknown, never clear ──────────────────────
