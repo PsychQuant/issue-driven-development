@@ -863,7 +863,7 @@ fi
 | `$EW_VERDICT` | 行為 |
 |---|---|
 | `clear` | 繼續 |
-| `unknown` | 印出原因並繼續（重複實作可逆；壞掉的網路不該停掉整批）。unattended 時另在 Action items 加一行 |
+| `unknown` | 印出原因並繼續（重複實作可逆；壞掉的網路不該停掉整批）。證據裡有自家的 branch 時照 `resume` 設 `RESUME_BRANCH`（#861）。unattended 時另在 Action items 加一行 |
 | `resume` | 在該 PR／branch 上繼續：設 `RESUME_BRANCH` 為證據裡自家的 `idd/N-*` branch（`"local": true` 的那種只在這個 clone 裡：先前的 run 在 push 之前停下），下面的 branch setup 改為 checkout 它，不再從預設 branch 開新的 |
 | `blocked` | **attended**：用 **AskUserQuestion** 問三選一 —— (a) 接著在該 PR 上做、(b) 用 `idd-verify #N --pr P` 驗證它、(c) 忽略（在 issue body 加一行 `### Existing work: ignored #P by maintainer`）。選 (c) 才繼續往下；選 (a)(b) 不建 branch。**unattended**：**不**開始這張，印出 outcome，並把一行記進 `EXISTING_WORK_ITEMS`（Phase 6 會放進 `## Action items (require human review)`），然後結束這一張（批次繼續下一張） |
 

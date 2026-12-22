@@ -31,6 +31,13 @@
 #   E4 remote branch idd/N or idd/N-* that is not a stale merged leftover; or such a branch that is only
 #      in --cwd, with a commit that is not on the default branch (`"local": true`, #416)                 → resume
 #   E6 commit not on the default branch with a line `Refs #N`, on a branch that is not stale-merged      → shown
+# Evidence of a separate code repository (#861). When `origin` of --cwd is another repository on github.com than <owner/repo>
+# (scripts/lib/issueprs.py, place), E1, E2 and E3 are also read there, and only the full form `<owner/repo>#N` counts;
+# such an entry has a "repo" key and its ref is `PR CODE-OWNER/CODE-REPO#n`. The branches are origin's, so the default
+# branch and the merged heads that make a branch stale are that repository's too. Its two pull request lists are read
+# once for all issues. When they could not be read (or not whole), a verdict that is not `blocked` is `unknown`, also
+# where a branch would say `resume`: an open pull request there may block. An origin on another host is not read; a note
+# says so. With --skip-branches --cwd is not looked at, and neither is its origin.
 # `#N` matches only when the char before it is not [A-Za-z0-9_/-] and the char after the digits is not a digit.
 # A PR created before the issue is never reported (pr-issue-matching.md, #305).
 # A PR list at its limit (100) makes the verdict `unknown`, with one exception (#471): the merged list, for an issue
@@ -52,8 +59,10 @@ GH_REST = ["bash", os.environ["IDD_GH_REST"]]
 sys.path.insert(0, os.environ["IDD_LIB"])
 try:
     from issuerefs import COMMIT_REFS, declares, precise
+    import gh_rest
+    import issueprs
 except ImportError as e:
-    print(f"check-existing-work.sh: cannot load scripts/lib/issuerefs.py ({e}); no result", file=sys.stderr)
+    print(f"check-existing-work.sh: cannot load its modules of scripts/lib ({e}); no result", file=sys.stderr)
     sys.exit(1)
 
 LIMIT = 100
@@ -205,12 +214,43 @@ if not skip_branches:
                       if name not in branches}
     else:
         errors.append("git for-each-ref failed")
+metas = {}
+
+
+def meta_of(n):
+    if n not in metas:
+        metas[n] = listed.get(n) or gh_json(GH_REST + ["issue-view", str(n), "--repo", repo, "--json", "createdAt,state"], f"gh issue view {n}")
+    return metas[n]
+
+
+# ── a separate code repository (#861) ────────────────────────────────────────
+code, code_open, code_merged, code_unread = None, [], [], ""   # code: the repository of origin, when it is another one
+if not skip_branches and not no_remote:
+    kind, where = issueprs.place(cwd, repo)
+    if kind == "other":
+        code = where
+        born = [m["createdAt"] for m in map(meta_of, issues) if m]
+        cut = []
+        try:
+            if born:
+                whole, code_open = issueprs.listed(code, "open", min(born))
+                cut += [] if whole else ["open"]
+                whole, code_merged = issueprs.listed(code, "merged", min(born))
+                cut += [] if whole else ["merged"]
+        except (issueprs.Unread, gh_rest.GhError, OSError) as exc:
+            code_unread = f"the pull requests of origin ({issueprs.name_of(code)}) could not be read: {issueprs.shown(exc, 160)}"
+        if cut and not code_unread:
+            code_unread = f"the {' and '.join(cut)} pull requests of origin ({issueprs.name_of(code)}) were not read whole"
+        if code_unread:
+            errors.append(code_unread)
+    elif kind == "not-github":
+        notes.append(f"the pull requests of origin ({issueprs.shown(where)}) were not looked at: it is not a repository on github.com")
 # The default branch comes from GitHub. The clone's refs/remotes/origin/HEAD is a snapshot from clone time and can
 # point at an old feature branch (seen on a real clone), which makes every commit on the real default branch look
 # unmerged. It is only the fallback when GitHub cannot be asked. With --skip-branches there are no branches to
 # compare, so the default branch is not looked up at all (and origin/HEAD, a remote-tracking ref, is not read; #547).
 if not skip_branches:
-    rv = gh_json(GH_REST + ["repo-view", "--repo", repo, "--json", "defaultBranchRef"], "gh repo view")
+    rv = gh_json(GH_REST + ["repo-view", "--repo", code or repo, "--json", "defaultBranchRef"], "gh repo view")
     default = ((rv or {}).get("defaultBranchRef") or {}).get("name")
     if default is None and no_remote:   # no origin/HEAD to read: the clone's own main or master (PR #853 review)
         default = next((d for d in ("main", "master")
@@ -225,6 +265,7 @@ if not skip_branches:
         errors.append("could not determine the default branch")
 
 merged_heads = {p["headRefOid"] for p in merged_prs}
+merged_heads |= {p["head"].get("sha") for p in code_merged if isinstance(p.get("head"), dict)}   # squashed there: its branch is a leftover
 stale = {b for b, oid in branches.items() if oid in merged_heads}
 
 def unmerged(oid):   # an empty branch, or one merged by rebase or fast-forward, holds no work to continue
@@ -263,7 +304,7 @@ def reopened_after(n, when):
 
 out = {}
 for n in issues:
-    meta = listed.get(n) or gh_json(GH_REST + ["issue-view", str(n), "--repo", repo, "--json", "createdAt,state"], f"gh issue view {n}")
+    meta = meta_of(n)
     ev, issue_errs = [], []
     if meta is None:
         out[str(n)] = {"verdict": "unknown", "reason": f"could not read issue #{n}", "evidence": []}
@@ -290,6 +331,22 @@ for n in issues:
                 ev.append({"kind": "E3", "ref": f"PR #{p['number']}", "pr": p["number"], "head": p["headRefName"],
                            "url": p.get("url"), "mergedAt": p.get("mergedAt"),
                            "excused": reopened_after(n, p.get("mergedAt") or "")})
+    if code:
+        home, name = issueprs.name_of(repo), issueprs.name_of(code)
+        rx, unread = issueprs.reference(n, home), ""
+        try:
+            for p in issueprs.matching(code_open, rx, created):
+                e = {"kind": "E1" if p["declared"] else "E2", "ref": f"PR {name}#{p['number']}", "pr": p["number"], "head": p["head"],
+                     "url": p["url"], "repo": name}
+                ev.append(dict(e, own=own(p["head"], n)) if p["declared"] else e)
+            for p in issueprs.matching(code_merged, rx, created) if state == "OPEN" else ():
+                if p["declared"]:
+                    ev.append({"kind": "E3", "ref": f"PR {name}#{p['number']}", "pr": p["number"], "head": p["head"], "url": p["url"],
+                               "repo": name, "mergedAt": p["merged_at"], "excused": reopened_after(n, p["merged_at"])})
+        except issueprs.Unread as exc:
+            unread = f"a pull request of origin ({name}) could not be read: {issueprs.shown(exc, 160)}"
+            issue_errs.append(unread)
+        unread = unread or code_unread
     for b in sorted(branches):
         if b in stale or b == default:
             continue
@@ -305,6 +362,8 @@ for n in issues:
     resume = [e for e in ev if (e["kind"] == "E1" and e["own"]) or e["kind"] == "E4"]
     if blocking:
         verdict, reason = "blocked", "; ".join(f"{e['ref']} ({e['kind']})" for e in blocking)
+    elif code and unread:   # a pull request that blocks may be among those not read (#861)
+        verdict, reason = "unknown", "; ".join([unread] + [f"{e['ref']} ({e['kind']})" for e in resume])
     elif resume:
         verdict, reason = "resume", "; ".join(f"{e['ref']} ({e['kind']})" for e in resume)
     elif errors or issue_errs:

@@ -10,7 +10,7 @@ Define how the IDD skills find out whether a pull request or a branch already ad
 
 A script `scripts/check-existing-work.sh <owner/repo> <issue-number>...` SHALL return, for every issue number given, a verdict and the list of evidence it found, as JSON on stdout. It SHALL fetch the open PRs, the merged PRs and the remote branches once for the whole call and match every issue on the client side. It SHALL be the only implementation of the question "does work already exist for issue N" (the evidence kinds and the verdict): no calling skill SHALL carry its own matcher for "which PR addresses issue N". The exit status SHALL be 0 whenever a result was produced, including a result whose verdict is `unknown`, 1 when no result could be produced at all, and 2 for a usage error.
 
-The rule for whether a text references `#N` has two layers, mentioned and declared, and SHALL have one definition: the module `scripts/lib/issuerefs.py`. The helper SHALL import it and SHALL NOT define the pattern itself. Besides the helper, exactly three programs import the module directly, and this list SHALL NOT be extended by analogy: `scripts/pr-ref-index.py`, which sorts the open PRs of a whole `idd-list` listing into declared and mentioned (requirement "The idd-list index SHALL use the same matching rule"); `scripts/issue-ref.py`, which prints the same rule as a pattern for `git log -E --grep`; and `scripts/marketplace-members.py`, which looks up the commits of an issue to narrow the plugins to sync (both: requirement "A commit lookup for an issue SHALL use the bounded pattern"). None of them asks a question about existing work; for that, `idd-list` calls the helper like every other skill. When the module cannot be loaded the helper SHALL exit 1 with nothing on stdout and name the module on stderr, so that its callers read the result as `unknown`.
+The rule for whether a text references `#N` has two layers, mentioned and declared, and SHALL have one definition: the module `scripts/lib/issuerefs.py`. The helper SHALL import it and SHALL NOT define the pattern itself. Besides the helper, exactly these programs and modules import the module directly, and this list SHALL NOT be extended by analogy: `scripts/lib/issueprs.py`, which looks up the pull requests of an issue where the code is; `scripts/ic-stale.py` and `scripts/no-repo-change.py`, which look for commits that cite an issue; `scripts/rest-queue.py`, which reads which issues the commits of local `idd/` branches name; `scripts/pr-ref-index.py`, which sorts the open PRs of a whole `idd-list` listing into declared and mentioned (requirement "The idd-list index SHALL use the same matching rule"); `scripts/issue-ref.py`, which prints the same rule as a pattern for `git log -E --grep`; and `scripts/marketplace-members.py`, which looks up the commits of an issue to narrow the plugins to sync (both: requirement "A commit lookup for an issue SHALL use the bounded pattern"). None of them asks a question about existing work; for that, `idd-list` calls the helper like every other skill. When the module cannot be loaded the helper SHALL exit 1 with nothing on stdout and name the module on stderr, so that its callers read the result as `unknown`.
 
 #### Scenario: Several issues in one call
 
@@ -35,24 +35,17 @@ The rule for whether a text references `#N` has two layers, mentioned and declar
 
 
 <!-- @trace
-source: idd-348-fix1
-updated: 2026-12-21
+source: idd-861-code-repo-pull-requests
+updated: 2026-12-22
 code:
-  - plugins/issue-driven-dev/skills/idd-issue/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
+  - plugins/issue-driven-dev/scripts/check-existing-work.sh
+  - plugins/issue-driven-dev/scripts/lib/issueprs.py
   - plugins/issue-driven-dev/skills/idd-close/SKILL.md
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/references/distribution-detection.md
-  - plugins/issue-driven-dev/scripts/marketplace-members.py
-  - plugins/issue-driven-dev/scripts/run-log-local.sh
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
   - plugins/issue-driven-dev/references/pr-issue-matching.md
-  - plugins/issue-driven-dev/scripts/lib/heading_keep.py
+  - plugins/issue-driven-dev/CHANGELOG.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/gh-egress/test.sh
-  - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
-  - plugins/issue-driven-dev/scripts/tests/idd-update-read/test.sh
-  - plugins/issue-driven-dev/scripts/tests/commit-issue-ref/test.sh
-  - plugins/issue-driven-dev/scripts/tests/multi-finding-third-party/test.sh
+  - plugins/issue-driven-dev/scripts/tests/check-existing-work/test.sh
 -->
 
 ---
@@ -141,7 +134,7 @@ The helper SHALL assign each issue one of `blocked`, `resume`, `unknown` or `cle
 
 - `blocked`: at least one E1 whose head branch is not `idd/N` or `idd/N-*`, or at least one E3 that is not excused by a reopen.
 - `resume`: no blocking evidence, and an E1 whose head branch is `idd/N` or `idd/N-*`, or an E4.
-- `unknown`: no blocking evidence, and a lookup failed or a list was truncated.
+- `unknown`: no blocking evidence, and a lookup failed or a list was truncated. A failed lookup of the pull requests of a separate code repository comes before `resume`; any other failed lookup comes after it.
 - `clear`: none of the above.
 
 An E3 SHALL NOT be blocking when the issue has a `reopened` event later than that PR's merge time; it SHALL still be listed. When both an own `idd/N-*` PR and another PR that declares the issue exist, the verdict SHALL be `blocked`.
@@ -171,6 +164,21 @@ An E3 SHALL NOT be blocking when the issue has a `reopened` event later than tha
 - **GIVEN** the own PR of the previous scenario and another open PR from `codex/258-x` that has `Refs #258`
 - **WHEN** the helper is called for 258
 - **THEN** the verdict SHALL be `blocked`
+
+
+<!-- @trace
+source: idd-861-code-repo-pull-requests
+updated: 2026-12-22
+code:
+  - plugins/issue-driven-dev/scripts/check-existing-work.sh
+  - plugins/issue-driven-dev/scripts/lib/issueprs.py
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/references/pr-issue-matching.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/check-existing-work/test.sh
+-->
 
 ---
 ### Requirement: A failed lookup or a truncated list SHALL be reported as unknown, never as clear
@@ -551,7 +559,7 @@ When `git remote` lists no remote in `--cwd` and `--skip-branches` is not given,
 ---
 ### Requirement: idd-close SHALL use the same evidence for its open-PR gate
 
-`idd-close` Step 1.5 SHALL obtain the open PRs that reference the issue from the helper and not from a pattern of its own. The gate SHALL stay as it is: it SHALL refuse to close while any open PR references the issue, whether the evidence is E1 or E2 and whether the PR is the run's own or another's. It SHALL refuse to close, and say why, when the open PR list could not be fetched or reached its limit, or when the helper could not read the issue itself (PRs are matched against the issue's creation time, so an unread issue has no evidence at all), because a closing summary, once posted, notifies everyone watching the issue and cannot be withdrawn (the close itself can be reopened) and an unknown SHALL NOT be read as none. Step 1.55 SHALL keep its own matching.
+`idd-close` Step 1.5 SHALL obtain the open PRs that reference the issue from the helper and not from a pattern of its own. The gate SHALL stay as it is: it SHALL refuse to close while any open PR references the issue, whether the evidence is E1 or E2 and whether the PR is the run's own or another's. It SHALL refuse to close, and say why, when the open PR list could not be fetched or reached its limit, or when the helper could not read the issue itself (PRs are matched against the issue's creation time, so an unread issue has no evidence at all), because a closing summary, once posted, notifies everyone watching the issue and cannot be withdrawn (the close itself can be reopened) and an unknown SHALL NOT be read as none. Evidence of a separate code repository (an entry with `repo`) SHALL be left out here and in Step 4.5: `scripts/issue-prs.py` answers for that repository. Step 1.55 SHALL keep its own matching.
 
 #### Scenario: Close with an open PR that only mentions the issue
 
@@ -578,6 +586,21 @@ When `git remote` lists no remote in `--cwd` and `--skip-branches` is not given,
 - **WHEN** `/idd-close #N` runs
 - **THEN** it SHALL refuse to close and print the reason
 
+
+<!-- @trace
+source: idd-861-code-repo-pull-requests
+updated: 2026-12-22
+code:
+  - plugins/issue-driven-dev/scripts/check-existing-work.sh
+  - plugins/issue-driven-dev/scripts/lib/issueprs.py
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/references/pr-issue-matching.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/check-existing-work/test.sh
+-->
+
 ---
 ### Requirement: The helper can skip the branch lookup
 
@@ -599,3 +622,56 @@ When `git remote` lists no remote in `--cwd` and `--skip-branches` is not given,
 | has no remote | `--skip-branches` | no | no `git fetch failed` | says the branch lookup was skipped | reported as E1 |
 | has no remote, the open PR list fails | `--skip-branches` | no | has the PR list failure | says the branch lookup was skipped | verdict `unknown` |
 | has an `origin` and its `origin/HEAD`; `gh repo view` fails | `--skip-branches` | no | no default-branch error | says the branch lookup was skipped | none open; `origin/HEAD` is not read |
+
+---
+### Requirement: The lookup reads the pull requests of a separate code repository
+
+When `origin` of `--cwd` is another repository on github.com than the one the issue lives in (`place` of `scripts/lib/issueprs.py`), the helper SHALL also read that repository's open and merged pull requests through that module, once per call and not once per issue. Only the full form `OWNER/REPO#N` of the issue's repository counts there; a bare `#N` is that repository's own number. A pull request that declares the issue is E1 or, merged with the issue still open, E3 (excused by a later reopen as before); one that only mentions it is E2. Such an entry SHALL carry `repo`, and its `ref` SHALL be `PR <that repository>#<number>`.
+
+The branches are read from `origin`, so in this case the default branch they are compared with, and the merged pull requests whose head commit makes a branch a leftover, SHALL be that repository's (the issue repository's merged heads count as well).
+
+When those pull requests could not be read, or not whole, an issue without blocking evidence SHALL get `unknown`, also when a branch would give `resume`: a pull request that blocks may be among those not read. The evidence SHALL still be listed, and evidence that blocks SHALL still give `blocked`. When `origin` is on another host its pull requests SHALL NOT be read, and `notes` SHALL say so. With `--skip-branches`, `origin` SHALL NOT be looked at.
+
+#### Scenario: a second run on an issue whose pull request is open in the code repository
+
+- **GIVEN** an issue in `o/tracker`, a clone whose `origin` is `o/app`, and an open pull request in `o/app` with the line `Refs o/tracker#11`
+- **WHEN** the helper is called for `o/tracker` and 11
+- **THEN** the verdict is `blocked` with that pull request as E1
+
+##### Example: the pull requests of a separate code repository
+
+| pull request in the code repository | verdict | evidence |
+| --- | --- | --- |
+| open, `Refs test/repo#11` | `blocked` | E1, with `repo` |
+| open, `Refs #12` | `clear` for 12 | none |
+| open, `see test/repo#13` | `clear` | E2 |
+| open, declares 14, created before the issue | `clear` | none |
+| merged, `Closes Test/Repo#15`, issue open | `blocked` | E3 |
+
+- **AND** one call for these five issues reads the open list and the merged list of that repository once each
+
+##### Example: the branches of a separate code repository are judged by that repository
+
+- **GIVEN** the default branch of the issue's repository is `main` and that of the code repository is `trunk`
+
+| case | verdict | evidence |
+| --- | --- | --- |
+| a local `idd/11` that `origin/trunk` contains | `clear` | none |
+| `origin/idd/11` with a commit of its own | `resume` | E4 |
+| the same, and the code repository's open list cannot be read | `unknown`, with that reason | E4 |
+| the same, and an open pull request in the issue's repository declares it | `blocked` | E1, E4 |
+| the branch was squash-merged there and the issue reopened | `clear` | E3, excused |
+
+<!-- @trace
+source: idd-861-code-repo-pull-requests
+updated: 2026-12-22
+code:
+  - plugins/issue-driven-dev/scripts/check-existing-work.sh
+  - plugins/issue-driven-dev/scripts/lib/issueprs.py
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/references/pr-issue-matching.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/check-existing-work/test.sh
+-->

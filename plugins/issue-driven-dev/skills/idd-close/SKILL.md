@@ -538,7 +538,7 @@ if printf '%s' "$EW_JSON" | jq -e '[.errors[] | select(test("--state open|open P
   printf '%s' "$EW_JSON" | jq -r '.errors[]' >&2; exit 1
 fi
 OPEN_PRS=$(printf '%s' "$EW_JSON" | jq -c --arg n "$NUMBER" \
-  '[.issues[$n].evidence[] | select(.kind=="E1" or .kind=="E2") | {number: .pr, url: .url, headRefName: .head}]')
+  '[.issues[$n].evidence[] | select((.kind=="E1" or .kind=="E2") and (.repo | not)) | {number: .pr, url: .url, headRefName: .head}]')
 # mergeable（下表的 CONFLICTING 列）：helper 不回報，每個命中的 PR 另取一次
 OPEN_PRS=$(printf '%s' "$OPEN_PRS" | jq -c '.[]' | while read -r pr; do
   m=$(gh pr view "$(printf '%s' "$pr" | jq -r .number)" --repo "$GITHUB_REPO" --json mergeable -q .mergeable 2>/dev/null)
@@ -1272,7 +1272,7 @@ else
   # read into $EW_JSON while the issue was still open (evidence E3 of check-existing-work.sh; the highest number when several).
   if [[ -z "${PR_NUMBER:-}" ]]; then
     PR_NUMBER=$(printf '%s' "${EW_JSON:-}" | jq -r --arg n "${NUMBER:-}" \
-      '[.issues[$n].evidence[]? | select(.kind == "E3") | .pr | numbers] | max // empty' 2>/dev/null) || PR_NUMBER=""
+      '[.issues[$n].evidence[]? | select(.kind == "E3" and (.repo | not)) | .pr | numbers] | max // empty' 2>/dev/null) || PR_NUMBER=""
   fi
   case "${PR_NUMBER:-}" in *[!0-9]*) PR_NUMBER="" ;; esac     # a number, or nothing
   # $EW_JSON is a shell variable of Step 1.5 and does not last into a later Bash call, and by now the issue is

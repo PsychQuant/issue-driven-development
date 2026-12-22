@@ -88,7 +88,7 @@ git log --oneline -E --grep="$REF_RE"
 
 ## PR 開在另一個 repo 時：只認完整寫法（#813、#816、#817）
 
-issue 所在的 repo 與放程式的 repo 是兩個 repo 時（issue tracker 與程式分開），PR 開在程式 repo，引用寫成 `OWNER/REPO#N`。這種 PR 由 `scripts/lib/issueprs.py` 查，它是這個查詢的唯一實作：`scripts/issue-prs.py`（`idd-close` Step 1.5、1.55、4.5）、`scripts/marketplace-members.py`（Step 6.5）與 `scripts/ic-stale.py`（Step 0 之後的提示）都呼叫它，不自帶 pattern。
+issue 所在的 repo 與放程式的 repo 是兩個 repo 時（issue tracker 與程式分開），PR 開在程式 repo，引用寫成 `OWNER/REPO#N`。這種 PR 由 `scripts/lib/issueprs.py` 查，它是這個查詢的唯一實作：`scripts/check-existing-work.sh`（開工前的檢查，#861，見下）、`scripts/issue-prs.py`（`idd-close` Step 1.5、1.55、4.5）、`scripts/marketplace-members.py`（Step 6.5）與 `scripts/ic-stale.py`（Step 0 之後的提示）都呼叫它，不自帶 pattern。
 
 到哪個 repo 查，由這個 clone 的 `origin` 決定（`scripts/origin-repo.py`）。只有這四種，不得類推第五種：
 
@@ -99,7 +99,11 @@ issue 所在的 repo 與放程式的 repo 是兩個 repo 時（issue tracker 與
 | 另一個 host 上的 repo | 不查 | 呼叫端印出「沒有查」，不當成「沒有 PR」 |
 | 沒有 `origin`，或 URL 讀不成一個 repo | 不查 | 與 #813 之前相同 |
 
-因為只認完整寫法，fork 與無關的 clone 不會誤中：它們的 PR 不會在號碼前面寫 issue repo 的名字。宣告與提及的分法、時序檢查（PR 不得早於 issue）與上面相同。清單走 REST（`gh pr list --search` 是 GraphQL，cloud session 會被擋），依建立時間由新到舊讀，讀到第一個早於 issue 的 PR 就停；讀了十頁還沒停就是沒讀完，結果是「查不到」，不是「沒有」。
+因為只認完整寫法，fork 與無關的 clone 不會誤中：它們的 PR 不會在號碼前面寫 issue repo 的名字。宣告與提及的分法、時序檢查（PR 不得早於 issue）與上面相同。
+
+**開工前的檢查（#861）**：`check-existing-work.sh` 在 `origin` 是 github.com 上的另一個 repo 時，另外讀那個 repo 的 open 與已合併 PR，照完整寫法算 E1、E2、E3（證據帶 `"repo"`，`ref` 寫成 `PR OWNER/REPO#n`）；兩份清單一次呼叫各讀一次，不隨 issue 數增加。branch 本來就讀 `origin`，所以預設 branch 與「已 merge 的殘留」也改以那個 repo 為準。那兩份清單讀不到或沒讀完時：有確定會擋的證據仍是 `blocked`，其餘一律 `unknown`，包括原本會是 `resume` 的（沒讀到的 PR 裡可能有會擋的）；證據照列。`origin` 在別的 host 時不讀，`notes` 寫明。帶 `--skip-branches` 時不看 `origin`。`idd-close` Step 1.5 不用這些帶 `repo` 的證據，它用 `issue-prs.py`。
+
+清單走 REST（`gh pr list --search` 是 GraphQL，cloud session 會被擋），依建立時間由新到舊讀，讀到第一個早於 issue 的 PR 就停；讀了十頁還沒停就是沒讀完，結果是「查不到」，不是「沒有」。
 
 ## 呼叫點
 

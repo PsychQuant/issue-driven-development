@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The checks before work starts see a pull request opened in a separate code repository (#861).** When `origin` of the
+  clone is another repository on github.com than the one of the issue, `check-existing-work.sh` also reads the open and
+  merged pull requests there that cite the issue as `OWNER/REPO#N`, once for all issues of a call, and judges the
+  branches by that repository's default branch and merged heads. When its pull requests could not be read, a verdict that
+  is not `blocked` is `unknown`. Change `idd-861-code-repo-pull-requests`.
 - **`idd-diagnose`, `idd-plan`, `idd-implement` and `idd-verify` leave no trace of their own in a repository you cannot
   write to (#859).** Their sweeps filed sister and follow-up issues there and wrote their audit blocks into the issue. They
   now ask `target-place.py sweep` first; without write access nothing is filed, the block goes to the local record, and
