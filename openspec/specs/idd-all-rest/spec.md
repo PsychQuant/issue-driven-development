@@ -1488,7 +1488,7 @@ tests:
 
 Rest mode SHALL NOT run an issue in the working tree it was started in. For every issue it hands out, `rest-queue.py next` SHALL make a clone of the repository in the directory `.claude/worktrees/rest-<N>` below `--cwd`, which is the top of its repository (requirement "Start prints the list and resumes an unfinished run"), and SHALL print that directory as `dir` together with the issue, and `--cwd` itself as `root`. The clone is a repository of its own, not a git linked worktree: the Spectra CLI, run in a linked worktree, writes into the main working tree. It SHALL be made from the URL of `origin` that the run stored when it started (requirement "Start prints the list and resumes an unfinished run"), may borrow objects from the repository at `--cwd` while it is made, and SHALL NOT depend on it afterwards. Before it marks the directory as made, `next` SHALL check that the fetch URLs git reports for `origin` in the clone are that URL alone. It SHALL be on the default branch the run stored, at the commit `origin` has for it.
 
-In the clone `next` SHALL set `user.name` and `user.email` to the values git reports for them in the repository at `--cwd`, when it reports one. This list is closed: no other configuration and no hook of that repository is carried over. What git writes when it checks out the submodules is stated in the requirement "The directory of an issue holds its submodules". It SHALL add to the clone's own exclude file the lines `.claude/.idd/state/`, `.claude/worktrees/` and `.claude/.idd/tree-lock*`, It SHALL write those lines only when no symbolic link is on the way to the exclude file from the directory; otherwise it SHALL exit with code 3 and write nothing there. It SHALL write one more file into the clone's git directory, `idd-rest-mark`, which holds a value `next` chose at random for the issue and stored with it in the run state; and it SHALL store with the issue the fetch URLs and the push URLs that git reports for `origin` in the clone (`git remote get-url --all origin`, and the same with `--push`). These two files are a closed list: `next` writes no other file into the clone. A directory belongs to the run of the working tree it is below: the directory `R/.claude/worktrees/rest-<N>` is the one of issue `N` of the run whose working tree is `R`, and the helpers find that run by this place. A directory is bound to its issue when all of these hold (closed list): its mark file, read without following a symbolic link and only when it is a regular file, holds the value stored with the issue; the fetch URLs and the push URLs that git reports for its `origin` are those stored with the issue; and git, asked in the directory as the pipeline of the issue asks it (`git -C <directory>`, naming neither a git directory nor a working tree, and with none named in the environment), takes the directory for the top of its working tree and its `.git` folder for its git directory and its common git directory. A clone put at the same place in its stead is not bound to the issue, nor is the directory once its `origin` or a push URL of it was changed, its configuration names another working tree (`core.worktree`), or a `commondir` file in its git directory names another one; a copy of the directory made with its git directory is.
+In the clone `next` SHALL set `user.name` and `user.email` to the values git reports for them in the repository at `--cwd`, when it reports one. It SHALL also take along the user's `.claude/.idd/local.json` (requirement "The directory of an issue has the configuration of the run"). This list is closed: no other configuration and no hook of that repository is carried over. What git writes when it checks out the submodules is stated in the requirement "The directory of an issue holds its submodules". It SHALL add to the clone's own exclude file the lines `.claude/.idd/state/`, `.claude/worktrees/`, `.claude/.idd/tree-lock*` and `.claude/.idd/local.json`. It SHALL write those lines only when no symbolic link is on the way to the exclude file from the directory; otherwise it SHALL exit with code 3 and write nothing there. It SHALL write one more file into the clone's git directory, `idd-rest-mark`, which holds a value `next` chose at random for the issue and stored with it in the run state; and it SHALL store with the issue the fetch URLs and the push URLs that git reports for `origin` in the clone (`git remote get-url --all origin`, and the same with `--push`). These two files and the configuration are a closed list: `next` writes no other file into the clone. A directory belongs to the run of the working tree it is below: the directory `R/.claude/worktrees/rest-<N>` is the one of issue `N` of the run whose working tree is `R`, and the helpers find that run by this place. A directory is bound to its issue when all of these hold (closed list): its mark file, read without following a symbolic link and only when it is a regular file, holds the value stored with the issue; the fetch URLs and the push URLs that git reports for its `origin` are those stored with the issue; and git, asked in the directory as the pipeline of the issue asks it (`git -C <directory>`, naming neither a git directory nor a working tree, and with none named in the environment), takes the directory for the top of its working tree and its `.git` folder for its git directory and its common git directory. A clone put at the same place in its stead is not bound to the issue, nor is the directory once its `origin` or a push URL of it was changed, its configuration names another working tree (`core.worktree`), or a `commondir` file in its git directory names another one; a copy of the directory made with its git directory is.
 
 Every path a run state names SHALL be a path of the run whose working tree holds the state (closed list): the directory of issue `N` and what was at its place are `X/.claude/worktrees/rest-<N>`, and a temporary folder of issue `N` is a folder `.rest-<N>-…` in `X/.claude/worktrees`, where `X` is the folder of that working tree, however its path is spelt (on a file system that does not tell letter case apart, a path in another case names the same folder). A state that names any other path is not a state either helper can use, and `scripts/lib/reststate.py` decides it for both: such a state was copied or moved from another working tree, and the directories it names are another run's.
 
@@ -1643,20 +1643,48 @@ At its place, before it hands the directory out, `next` SHALL also check that th
 
 
 <!-- @trace
-source: idd-842-standing-requirements
-updated: 2026-12-20
+source: idd-856-rest-ci-configuration
+updated: 2026-12-22
 code:
-  - plugins/issue-driven-dev/scripts/lib/unattended-state.sh
-  - plugins/issue-driven-dev/scripts/catch-up.sh
-  - plugins/issue-driven-dev/references/unattended-contract.md
-  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/references/claude-code-remote-tools.md
+  - plugins/issue-driven-dev/references/agent-routing.md
+  - plugins/issue-driven-dev/scripts/lib/gh_egress_rest.py
+  - plugins/issue-driven-dev/scripts/lib/workdirs.py
+  - plugins/issue-driven-dev/skills/idd-plan/SKILL.md
+  - plugins/issue-driven-dev/scripts/target-place.py
+  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
+  - plugins/issue-driven-dev/scripts/idd-clone.py
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
+  - plugins/issue-driven-dev/scripts/lib/issueprs.py
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+  - plugins/issue-driven-dev/references/ic-r011-checkpoint.md
+  - plugins/issue-driven-dev/references/pr-issue-matching.md
   - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/references/worktree-isolation.md
+  - plugins/issue-driven-dev/scripts/idd-workdirs.py
+  - plugins/issue-driven-dev/scripts/check-existing-work.sh
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/heading_keep.py
   - plugins/issue-driven-dev/references/working-tree-writers.md
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
+  - plugins/issue-driven-dev/references/third-party-target.md
+  - plugins/issue-driven-dev/scripts/lib/configcopy.py
+  - plugins/issue-driven-dev/scripts/no-repo-change.py
+  - plugins/issue-driven-dev/scripts/gh-egress.sh
+  - plugins/issue-driven-dev/references/spec-wrapper.md
+  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/rest-queue.py
 tests:
-  - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
-  - plugins/issue-driven-dev/scripts/tests/claim-tree/test.sh
-  - plugins/issue-driven-dev/scripts/tests/unattended-state/test.sh
+  - plugins/issue-driven-dev/scripts/tests/check-existing-work/test.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-workdirs/test.sh
+  - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
+  - plugins/issue-driven-dev/scripts/tests/third-party-target/test.sh
+  - plugins/issue-driven-dev/scripts/tests/no-repo-change/test.sh
+  - plugins/issue-driven-dev/scripts/tests/gh-egress/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-routing-outcome/test.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/lib.sh
 -->
 
 ---
@@ -2072,7 +2100,7 @@ For a clone whose origin names `O/R` (the check `start` makes of an origin), it 
 For every clone it SHALL say what the clone holds, by this closed list of eight kinds, each with a count and, when the count is not 0, the names (at most ten, then how many more):
 
 1. files that are changed or untracked, as `git status` lists them;
-2. files and folders git ignores;
+2. files and folders git ignores, apart from the `.claude/.idd/local.json` that `next` took along, while it holds the same bytes as the main folder's;
 3. tracked files git is told not to compare (assume-unchanged, skip-worktree), whose changes do not show under kind 1;
 4. local branches, and a checked-out commit on no branch, with the number of commits that no remote-tracking ref of the clone holds;
 5. stash entries;
@@ -2136,16 +2164,49 @@ The list states what was read and draws no conclusion. No line of it SHALL say t
 - **WHEN** `rest-queue.py dirs --cwd T --repo o/r` runs
 - **THEN** it exits 0, the lines under the directory of #5 say what the row says, and a listing of every file below `T`, the directory of #5 and both git directories included, is the same as before
 
+
 <!-- @trace
-source: idd-597-list-rest-directories
-updated: 2026-12-21
+source: idd-856-rest-ci-configuration
+updated: 2026-12-22
 code:
+  - plugins/issue-driven-dev/references/claude-code-remote-tools.md
+  - plugins/issue-driven-dev/references/agent-routing.md
+  - plugins/issue-driven-dev/scripts/lib/gh_egress_rest.py
+  - plugins/issue-driven-dev/scripts/lib/workdirs.py
+  - plugins/issue-driven-dev/skills/idd-plan/SKILL.md
+  - plugins/issue-driven-dev/scripts/target-place.py
+  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
+  - plugins/issue-driven-dev/scripts/idd-clone.py
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
+  - plugins/issue-driven-dev/scripts/lib/issueprs.py
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+  - plugins/issue-driven-dev/references/ic-r011-checkpoint.md
+  - plugins/issue-driven-dev/references/pr-issue-matching.md
   - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/references/worktree-isolation.md
+  - plugins/issue-driven-dev/scripts/idd-workdirs.py
+  - plugins/issue-driven-dev/scripts/check-existing-work.sh
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/heading_keep.py
+  - plugins/issue-driven-dev/references/working-tree-writers.md
+  - plugins/issue-driven-dev/references/third-party-target.md
+  - plugins/issue-driven-dev/scripts/lib/configcopy.py
+  - plugins/issue-driven-dev/scripts/no-repo-change.py
+  - plugins/issue-driven-dev/scripts/gh-egress.sh
+  - plugins/issue-driven-dev/references/spec-wrapper.md
+  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
   - plugins/issue-driven-dev/CHANGELOG.md
   - plugins/issue-driven-dev/scripts/rest-queue.py
 tests:
-  - plugins/issue-driven-dev/scripts/tests/rest-queue/fake-gh.py
+  - plugins/issue-driven-dev/scripts/tests/check-existing-work/test.sh
   - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-workdirs/test.sh
+  - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
+  - plugins/issue-driven-dev/scripts/tests/third-party-target/test.sh
+  - plugins/issue-driven-dev/scripts/tests/no-repo-change/test.sh
+  - plugins/issue-driven-dev/scripts/tests/gh-egress/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-routing-outcome/test.sh
   - plugins/issue-driven-dev/scripts/tests/rest-queue/lib.sh
 -->
 
@@ -2330,3 +2391,81 @@ tests:
   - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
   - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
 -->
+
+---
+### Requirement: The directory of an issue has the configuration of the run
+
+`rest-queue.py start` SHALL ask `idd-ci-gate.sh status` about the repository at `--cwd` before it prints the list and before it writes the run state. When the answer is not that a command is configured (exit 0) or that remote CI decides (exit 10), it SHALL begin no run and resume none: it SHALL exit with code 3, and its reason line SHALL hold what the gate says, which names how to set it. The gate's command SHALL NOT be run. `next` SHALL ask the same before it hands out an issue it has not handed out yet, and SHALL exit with code 3 and hand out nothing when the answer has changed.
+
+Into the clone of every issue `next` SHALL write the main folder's `.claude/.idd/local.json`, the whole file byte for byte. The main folder is the main working tree of the repository at `--cwd`, the one whose file the gate reads. The conditions are those of the clone of a second session (capability `concurrent-session-tree-lock`, requirement "The standalone clone of an escalating session", conditions 1 to 4), decided by the same module `scripts/lib/configcopy.py`: a file git tracks, a symbolic link, a file of another user or one that others can write is never taken along. When the file cannot be taken along, `next` SHALL exit with code 3 and SHALL NOT hand the issue out. The clone's own exclude file SHALL hold the path, so that `git status` in the clone does not list it.
+
+#### Scenario: a run in a repository with a local CI command
+
+- **GIVEN** a repository whose untracked `.claude/.idd/local.json` sets `ci.command`
+- **WHEN** `start` and `next` run
+- **THEN** the directory of the issue holds the same file, its `git status` is empty, and `idd-ci-gate.sh status` asked there exits 0
+
+##### Example: a run without a configured CI gate does not begin
+
+| `.claude/.idd/local.json` at the main folder | `start` |
+| --- | --- |
+| absent | exits 3, says the CI gate is not configured; no list, no run state |
+| sets `github_repo` only | exits 3, the same |
+| tracked by git | exits 3, says it is tracked by git |
+| writable by the group | exits 3, says so |
+| `ci.mode` is `remote` | exits 0 |
+| `ci.command` is set | exits 0, and the command was not run |
+
+##### Example: the directory of an issue has the configuration of the run
+
+- **GIVEN** a file that sets `ci.command` and `pr_policy`
+- **WHEN** `start` and `next` run
+- **THEN** the file in the directory of the issue has the same bytes, `git status --untracked-files=all` there is empty, and the gate asked there is configured
+- **AND** started in a linked worktree, the directory holds the file of the main working tree
+- **AND** when the file was removed after `start`, `next` exits 3, prints no issue and makes no directory; once it is back, `next` hands the issue out
+
+<!-- @trace
+source: idd-856-rest-ci-configuration
+updated: 2026-12-22
+code:
+  - plugins/issue-driven-dev/references/claude-code-remote-tools.md
+  - plugins/issue-driven-dev/references/agent-routing.md
+  - plugins/issue-driven-dev/scripts/lib/gh_egress_rest.py
+  - plugins/issue-driven-dev/scripts/lib/workdirs.py
+  - plugins/issue-driven-dev/skills/idd-plan/SKILL.md
+  - plugins/issue-driven-dev/scripts/target-place.py
+  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
+  - plugins/issue-driven-dev/scripts/idd-clone.py
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
+  - plugins/issue-driven-dev/scripts/lib/issueprs.py
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+  - plugins/issue-driven-dev/references/ic-r011-checkpoint.md
+  - plugins/issue-driven-dev/references/pr-issue-matching.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/references/worktree-isolation.md
+  - plugins/issue-driven-dev/scripts/idd-workdirs.py
+  - plugins/issue-driven-dev/scripts/check-existing-work.sh
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/scripts/lib/heading_keep.py
+  - plugins/issue-driven-dev/references/working-tree-writers.md
+  - plugins/issue-driven-dev/references/third-party-target.md
+  - plugins/issue-driven-dev/scripts/lib/configcopy.py
+  - plugins/issue-driven-dev/scripts/no-repo-change.py
+  - plugins/issue-driven-dev/scripts/gh-egress.sh
+  - plugins/issue-driven-dev/references/spec-wrapper.md
+  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/rest-queue.py
+tests:
+  - plugins/issue-driven-dev/scripts/tests/check-existing-work/test.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-workdirs/test.sh
+  - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
+  - plugins/issue-driven-dev/scripts/tests/third-party-target/test.sh
+  - plugins/issue-driven-dev/scripts/tests/no-repo-change/test.sh
+  - plugins/issue-driven-dev/scripts/tests/gh-egress/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-routing-outcome/test.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/lib.sh
+-->
+

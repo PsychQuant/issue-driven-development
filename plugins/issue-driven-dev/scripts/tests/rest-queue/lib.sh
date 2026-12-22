@@ -46,12 +46,16 @@ printf '#!/bin/sh\nexec python3 "%s" "$@"\n' "$RQT/fake-gh.py" > "$SHIM/gh"
 export PATH="$SHIM:$PATH"   # scripts/check-existing-work.sh, which next asks, calls gh by name
 WORK=$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$WORK")   # the paths next prints are real paths
 
+ci_config() { # dir json → the untracked .claude/.idd/local.json of dir, as the CI gate accepts it
+  (umask 022; mkdir -p "$1/.claude/.idd"; printf '%s\n' "$2" > "$1/.claude/.idd/local.json")
+}
 git_tree() { # dir → a clone of a bare origin whose main holds a.txt; the run state is ignored. The origin is at
             # dir.origin/o/r.git (an absolute path whose last two names are the repository, which the origin check of
             # both helpers takes for github.com/o/r under the test suite), and dir.origin.git is a link to it
   git_fixture_init "$1.origin/o/r.git" --bare -b main && ln -s "$1.origin/o/r.git" "$1.origin.git"
   git_fixture_init "$1" -b main
-  printf '.claude/.idd/state/\n' >> "$1/.git/info/exclude"
+  printf '.claude/.idd/state/\n.claude/.idd/local.json\n' >> "$1/.git/info/exclude"
+  ci_config "$1" '{"ci":{"mode":"remote"}}'   # start begins no run without a configured CI gate (#856)
   printf 'a\n' > "$1/a.txt"
   git -C "$1" add a.txt && git -C "$1" commit -q -m init
   git -C "$1" remote add origin "$(origin_of "$1")" && git -C "$1" push -q -u origin main 2>/dev/null

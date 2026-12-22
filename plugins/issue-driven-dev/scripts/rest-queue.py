@@ -29,12 +29,14 @@ start   begins a run and prints the list and the token of the run. A run whose l
         git variable that names a repository location (GIT_LOCATION_VARS) or the file git config uses (GIT_CONFIG, #674)
         is set, when a fetch or push URL of origin at
         C does not name O/R (ghread.origin_mismatch, the close stage's check), or when the record of the verify stop
-        modes would be written below C (IDD_STOP_LOG there or relative, or unset with the default file there); and it writes the state only after its whole output was written, so that a token nobody got never counts.
+        modes would be written below C (IDD_STOP_LOG there or relative, or unset with the default file there), or when the
+        CI gate has no configuration for this repository (idd-ci-gate.sh status, #856); and it writes the state only after its whole output was written, so that a token nobody got never counts.
 next    re-reads the open issues and hands out the first one this run has not handed out yet, in a directory of
         its own: a clone of the URL the run stored, at C/.claude/worktrees/rest-<N>, printed as "dir", made in a
         temporary folder in the folder of the directories, which it holds open, and moved to its place by a move that
         replaces nothing; it is bound to the issue by a mark in its git directory and by the URLs git reports for its
-        origin. A candidate with a local branch of its own (idd/N, idd/N-…), with something at the place of its
+        origin. The clone takes along C's own .claude/.idd/local.json, kept out of its git status (lib/configcopy.py, #856);
+        next hands out nothing (exit 3) when it cannot. A candidate with a local branch of its own (idd/N, idd/N-…), with something at the place of its
         directory, or for which the existing-work check does not say clear, is recorded as existing work instead and
         not handed out. Every answer with an issue holds the path of the run. For an issue in flight on the
         direct-commit path it also says how many commits the default branch there has that origin's, as of the last fetch or
@@ -60,7 +62,7 @@ report  prints what the run did (on the direct-commit path with the commits in e
 dirs    lists what is at the place of a directory of an issue below C/.claude/worktrees (rest-<N>, and the temporary
         folders .rest-<N>-… a next left), for a person who decides what to delete (#597). For each: what GitHub says
         now (the state of the issue, the pull requests from its branch) and what the clone holds, by a closed list of
-        eight kinds (files changed or untracked; files git ignores; tracked files git is told not to compare; commits
+        eight kinds (files changed or untracked; files git ignores, but the configuration next took along while it is what C has; tracked files git is told not to compare; commits
         of local branches that no remote-tracking ref holds; stash entries; tags GitHub does not have; other refs;
         linked working trees), and what was not looked at. No token, no run state, no lock; it fetches nothing, writes
         nothing and does not say whether a directory can be deleted. What cannot be read is said to be unread (exit 0);
@@ -113,6 +115,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(HERE, "lib"))
 import intent  # noqa: E402  open clarity rows, the close stage's reading
+import configcopy  # noqa: E402  the user's local.json, taken along into the directory of an issue (#856)
+import mainworktree  # noqa: E402  where that file is when --cwd is a linked worktree (#865)
 import rendered  # noqa: E402  GitHub's rendering of a body
 import reststate  # noqa: E402  what a run state is: read here and by the close stage
 import tracker  # noqa: E402  what makes an issue a tracker (#357): a label, or Phase: tracking in the body
@@ -619,9 +623,10 @@ AGAIN = "then run the same /idd-all command again (same flags)"
 PATHS_KEPT = 10
 WORKTREES = ".claude/worktrees"   # at the top of the repository the run was started in: the directories of the issues
 DIR_RE = re.compile(r"^rest-(0|[1-9][0-9]*)$")
-EXCLUDED_IN_DIR = (".claude/.idd/state/", ".claude/worktrees/", ".claude/.idd/tree-lock*")   # the clone's own exclude file
+EXCLUDED_IN_DIR = (".claude/.idd/state/", ".claude/worktrees/", ".claude/.idd/tree-lock*", configcopy.configsource.CONFIG_REL)   # the clone's own exclude file
 CARRIED = ("user.name", "user.email")   # the configuration a directory takes from the repository the run was started in
 CHECK_SCRIPT = os.path.join(HERE, "check-existing-work.sh")
+GATE_SCRIPT = os.path.join(HERE, "idd-ci-gate.sh")
 
 
 class GitFailed(Stop):
@@ -908,7 +913,17 @@ def clone_into(cwd, top, st, flight, tfd, todo):
             if rc == 0 and line_of(value):
                 if in_pinned(tfd, ["config", key, line_of(value)])[0] != 0:
                     raise Stop(f"could not set {key} in the clone of #{n} — {todo}")
-        try:   # the two files the helper writes into the clone: the exclude lines, and the mark that binds it to the issue
+        # The user's local.json (#856): untracked, so the clone does not have it, and the CI gate reads no folder above
+        # the clone. The conditions are those of the clone of a second session (lib/configcopy.py, #841, #843).
+        top_main, run = main_of(cwd)
+        kind, got = configcopy.read(top_main, os.getuid(), run)
+        why = ("there is none any more" if kind == "none" else got if kind == "refused" else
+               configcopy.write(tfd, got[0], lambda _root, *args: in_pinned(tfd, list(args))))
+        step()
+        if why:
+            raise Stop(f"the configuration ({configcopy.configsource.CONFIG_REL}) could not be taken along into the clone of "
+                       f"#{n}: {why} — its CI gate would have none; {todo}")
+        try:   # the two files the helper writes into the clone's git directory: the exclude lines, and the mark that binds it to the issue
             try:
                 ifd = os.open("info", FOLDER, dir_fd=gfd)
             except FileNotFoundError:
@@ -1007,6 +1022,26 @@ def make_dir(cwd, top, st, flight, save):
     finally:
         os.close(pfd)
     flight["tmps"].remove(tmp)
+
+
+def main_of(cwd):
+    """The folder whose local.json the CI gate reads for --cwd: its main working tree."""
+    run = lambda where, *args: run_cmd([*GIT, "-C", where, *args])
+    try:
+        return mainworktree.find(cwd, run), run
+    except mainworktree.NoMain as why:
+        raise Stop(f"{one_line(why, 200)}: the CI gate has no configuration to read here")
+
+
+def gate_configured(cwd, then):
+    """Stop unless the CI gate has a configuration for this repository (idd-ci-gate.sh status: 0 a command, 10 remote):
+    without one every issue of the run would stop at the same place (#856). The gate is asked, nothing is run."""
+    rc, _, err = run_cmd(["bash", GATE_SCRIPT, "status", "--cwd", cwd])
+    if rc in (0, 10):
+        return
+    said = one_line(re.sub(r"(?m)^idd-ci-gate: ", "", err), 500) or f"the gate exited {rc} without a reason"
+    what = "the CI gate is not configured for this repository" if rc == 3 else "the CI gate cannot run here"
+    raise Stop(f"{what}, so every issue would stop before it is implemented — {then}; settle this, then start again: {said}")
 
 
 def digest(text):
@@ -1250,6 +1285,7 @@ def cmd_start(argv):
                    f"{path}: nothing is changed — take it over with the flags it was started with; ending it with its "
                    "report is the way to change the path")
     unreported = [] if resumed else forgotten(st if st is not None else other) if (st or other) else []   # a run nobody ended with its report
+    gate_configured(cwd, "no run is begun" if not resumed else "nothing is changed")   # before the list and before any issue (#856)
     lst = listing(repo)   # before anything is written: a failed read leaves no run behind
     branches = idd_branches(cwd)
     differs = ""
@@ -1445,6 +1481,7 @@ def cmd_next(argv):
             save_state(cwd, st)
             print(f"→ #{n} is not handed out: {one_line(found, REASON_MAX)}", file=sys.stderr)
             continue
+        gate_configured(cwd, "nothing is handed out")   # it can have changed since start
         flight = {"issue": n, "handed_at": iso(now()), "outcome": None, "reason": "", "recorded_at": None,
                   "dir": dir_of(top, n), "made": False, "left": None, "at": root_now(cwd), "mark": secrets.token_hex(16),
                   "origin": "", "tmps": []}
@@ -1829,7 +1866,16 @@ def counted(what, names):
     return f"{what}: {len(names)}" + (f" — {listed(names)}" if names else "")
 
 
-def clone_lines(d, tags, tags_unread):
+def config_bytes(path):
+    """The bytes of the configuration at `path`, or None when it is no plain file that can be read."""
+    try:
+        with os.fdopen(os.open(path, os.O_RDONLY | configcopy.NOFOLLOW | getattr(os, "O_NONBLOCK", 0)), "rb") as fh:
+            return fh.read(configcopy.MAX_BYTES + 1)
+    except OSError:
+        return None
+
+
+def clone_lines(d, tags, tags_unread, config=None):
     """What the clone at `d` holds, one line per kind of the closed list (eight kinds), each read with git's own
     reading commands: nothing is fetched, written or refreshed there. A kind git cannot read says so."""
     lines = []
@@ -1845,7 +1891,9 @@ def clone_lines(d, tags, tags_unread):
     else:
         entries = entries_of(out)
         lines.append(counted("files changed or untracked", [p for xy, p in entries if xy != "!!"]))
-        lines.append(counted("files and folders git ignores", [p for xy, p in entries if xy == "!!"]))
+        lines.append(counted("files and folders git ignores", [p for xy, p in entries if xy == "!!" and not (
+            # the configuration next took along is no work of the issue, while it is still what the main folder has (#856)
+            p == configcopy.configsource.CONFIG_REL and config is not None and config_bytes(os.path.join(d, p)) == config)]))
     # 3: the files git was told not to compare (a change in one is not in the line above)
     out, bad = said(d, ["ls-files", "-v", "-z"], "tracked files git is told not to compare (assume-unchanged, skip-worktree)")
     if bad:
@@ -1937,6 +1985,8 @@ def cmd_dirs(argv):
         return 0
     out.append("What GitHub says is read now. What a directory holds is read from the directory as it is: nothing is "
                "fetched there, so its remote-tracking refs are as old as its last fetch.")
+    main, _ = attempt_read(lambda: main_of(top)[0])
+    config = config_bytes(os.path.join(main, *configcopy.configsource.CONFIG_PARTS)) if main else None
     prs, prs_unread = attempt_read(lambda: github_prs(repo))
     tags, tags_unread = attempt_read(lambda: github_tags(repo))
     for n, kind, name in found:
@@ -1961,7 +2011,7 @@ def cmd_dirs(argv):
                 mine = prs.get(n, [])
                 out.append(f"  pull requests of {repo} from a branch idd/{n} or idd/{n}-…: {len(mine)}"
                            + (" — " + ", ".join(f"#{num} ({one_line(ref, 80)}) {became}" for num, ref, became in mine) if mine else ""))
-        out += ["  " + l for l in clone_lines(path, None if bad else tags, "its origin is not this repository" if bad else tags_unread)]
+        out += ["  " + l for l in clone_lines(path, None if bad else tags, "its origin is not this repository" if bad else tags_unread, config)]
     out.append("Not looked at in any directory: " + "; ".join(DIRS_NOT_READ) + ".")
     out.append("Nothing was changed. This list does not say whether a directory can be deleted: a person decides that, for each directory.")
     print("\n".join(out))

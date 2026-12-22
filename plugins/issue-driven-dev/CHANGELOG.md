@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Rest mode works again in a repository with a local CI gate (#856).** Each issue runs in a clone of its own, and the
+  untracked `.claude/.idd/local.json` that holds `ci` was not in it, so every issue stopped at the CI gate. `next` now
+  takes the whole file along, under the conditions the gate sets, and keeps it out of the clone's git status. `start`
+  begins no run (exit 3) when the CI gate has no configuration for the repository, or cannot use the one it has, and says
+  how to set it. Change `idd-856-rest-ci-configuration`.
 - **`idd-worktree.sh` works in a submodule checkout (#865).** It took the git directory for the main working tree, so
   `cleanup` never found a worktree and `create` made one inside `.git/modules/`. `scripts/lib/mainworktree.py` now answers
   for it, `idd-workdirs.py` and `idd-clone.py`; without a main working tree (a bare repository) they stop and say so.
