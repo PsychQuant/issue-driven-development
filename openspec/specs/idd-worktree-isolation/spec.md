@@ -157,7 +157,9 @@ Parallel IDD pipelines SHALL converge as N independent feature branches producin
 
 `scripts/idd-workdirs.py list --repo-root <dir>` SHALL print one tab-separated line for every linked worktree of the repository that holds `<dir>` (every entry of `git worktree list` but the main folder, whatever its name and wherever it is) and for every folder directly under `<main folder>/.claude/worktrees/` that has a git directory of its own. The main folder itself and a folder without a git entry SHALL NOT be listed. `<dir>` MAY be the main folder or any linked worktree; the answer SHALL be about the same repository.
 
-The fields of a line SHALL be, in this order (a closed list): the kind (`worktree`, `clone` for `clone-<N>`, `rest` for `rest-<N>`, `other-clone`); the path; the branch, or `(detached HEAD <commit>)`; `pr=`; `changes=<entries of git status that are not untracked files>+<untracked files git does not ignore>`; for a worktree `loose=<commits reachable from HEAD that no branch, tag or remote-tracking ref reaches>`, for a clone `unpushed=<commits reachable from HEAD or a local branch that no remote-tracking ref reaches>`; and notes. A folder on a detached HEAD SHALL carry the note `DETACHED`, and when its `loose` count is not 0 the note SHALL say that removing the folder leaves those commits without a name. A worktree whose folder is gone SHALL be listed with the branch git recorded and the note `folder-missing`. A number that could not be read SHALL be printed as `?` and never as 0.
+The fields of a line SHALL be, in this order (a closed list): the kind (`worktree`, `clone` for `clone-<N>`, `rest` for `rest-<N>`, `other-clone`); the path; the branch, or `(detached HEAD <commit>)`; `pr=`; `changes=<entries of git status that are not untracked files>+<untracked files git does not ignore>`; for a worktree `loose=<commits reachable from HEAD that no branch, tag or remote-tracking ref reaches>`, for a clone `unpushed=<commits reachable from HEAD or a local branch that no remote-tracking ref reaches>`; `own-log=<commits only the worktree's own records reach>` (`-` for a clone); and notes. A folder on a detached HEAD SHALL carry the note `DETACHED`, and when its `loose` count is not 0 the note SHALL say that removing the folder leaves those commits without a name. A worktree whose folder is gone SHALL be listed with the branch git recorded and the note `folder-missing`. A number that could not be read SHALL be printed as `?` and never as 0.
+
+The `own-log` count SHALL be of the commits that the HEAD reflog of the worktree, its `ORIG_HEAD`, its `FETCH_HEAD` or the refs git keeps for that one worktree reach, and that nothing else reaches: no shared ref, not HEAD of the worktree (that is `loose`), and no shared reflog (of a branch or another ref, or of HEAD of the main folder). A reflog reaches the commits of both columns of its entries, the id moved from and the id moved to. `git worktree remove` deletes those records with the folder, so when the count is not 0 the note SHALL say so. It is kept apart from `loose`: most of these commits are versions from before an amend or a rebase. When the reflogs are kept in another storage than files, the count SHALL be `?`.
 
 The pull requests SHALL be read with one `gh pr list` for all folders, and not at all when no folder is on a branch or `--no-pr` is given. `pr=` SHALL be `#<n>` and the state in lower case, with an open pull request shown before a merged one and a merged one before a closed one, and ` (+k more)` when the branch has several; `none` when the list was read whole and holds none for the branch; `unknown` when `gh` did not answer, was not asked, printed something that cannot be read, or returned as many entries as it was asked for and the branch is not among them; `-` for a folder on no branch. A pull request from a fork SHALL NOT count for a branch of the same name. A standalone clone whose `origin` names another repository than the one the list was read from (the main folder's `origin`, or `--gh-repo`), or whose `origin` cannot be read or is not a URL or a local path, SHALL get `unknown`: the pull requests of one repository do not answer for a branch of another. `unknown` SHALL never be printed as `none`, and a line on stderr that begins with `note:` SHALL say why.
 
@@ -200,29 +202,35 @@ The command SHALL only read: it SHALL NOT fetch, change a ref or remove a folder
 | prints something that is not JSON | no | `unknown` | once | a `note:` line |
 | returns an empty list | no | `none` | once | — |
 
+##### Example: commits only a worktree's own records reach
+
+| Folder | `loose=` | `own-log=` |
+| --- | --- | --- |
+| a worktree in which nothing was reset | `0` | `0` |
+| a detached HEAD with one commit, then `git reset --hard HEAD~1` | `0` | `1`, and the note says that removing the worktree deletes that reflog |
+| a worktree on a branch whose commit was amended (the branch's reflog has the old one) | `0` | `0` |
+| the second one, after the reflog entry that made the commit expired and the entry that left it stayed | `0` | `1` |
+| the third one, after the same happened in the reflog of the branch | `0` | `0` |
+| a worktree whose folder is gone | `?` | `?` |
+| a clone | — | `-` |
+
+- **AND** after `git worktree remove` of the second one, `git fsck --unreachable` in the main folder lists that commit
+
+##### Example: the working folders of a submodule checkout
+
+- **GIVEN** a submodule checkout with one linked worktree and one clone `rest-3` below its `.claude/worktrees/`
+- **WHEN** `idd-workdirs.py list --repo-root <the submodule>` runs
+- **THEN** it lists both
+
 
 <!-- @trace
-source: idd-850-fix2
-updated: 2026-12-21
+source: idd-863-fix1
+updated: 2026-12-22
 code:
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/references/worktree-isolation.md
-  - plugins/issue-driven-dev/scripts/ic-stale.py
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/scripts/lib/issueprs.py
-  - plugins/issue-driven-dev/scripts/marketplace-members.py
-  - plugins/issue-driven-dev/scripts/idd-clone.py
   - plugins/issue-driven-dev/scripts/lib/workdirs.py
-  - plugins/issue-driven-dev/references/distribution-detection.md
-  - plugins/issue-driven-dev/scripts/idd-ci-gate.sh
+  - plugins/issue-driven-dev/CHANGELOG.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/idd-workdirs/test.sh
-  - plugins/issue-driven-dev/scripts/tests/ic-stale/test.sh
-  - plugins/issue-driven-dev/scripts/tests/issue-prs/test.sh
-  - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
-  - plugins/issue-driven-dev/scripts/tests/ci-gate-stopped/test.sh
-  - plugins/issue-driven-dev/scripts/tests/idd-clone-cleanup/test.sh
-  - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
 -->
 
 ---
@@ -347,3 +355,35 @@ Each IDD worktree SHALL provide an independent `.claude/.idd/` staging directory
 - **GIVEN** issue 12 and issue 34 run concurrently in separate worktrees
 - **WHEN** each pipeline writes to `.claude/.idd/`
 - **THEN** each writes under its own worktree directory and neither overwrites the other's staging artifacts
+
+---
+### Requirement: The main working tree of a repository is found or the helper stops
+
+`scripts/lib/mainworktree.py` SHALL be the one answer to "where is the main working tree of the repository that holds this folder" for `idd-worktree.sh`, `idd-workdirs.py`, `idd-clone.py` and `rest-queue.py`. The first entry of `git worktree list` SHALL NOT be taken for it: in a submodule checkout git prints the git directory there. The answer SHALL be the first of these that applies, and the list is closed: (1) the folder is in the main working tree itself (its git directory is the common one): the top of that working tree; (2) it is in a linked worktree and the common git directory is named `.git`: the folder that holds it; (3) it is in a linked worktree and the common git directory names a work tree (`core.worktree`, as git writes it for a submodule): that folder. An answer of (2) or (3) SHALL count only when git, asked in that folder, reports the same common git directory and a working tree.
+
+Without an answer `idd-worktree.sh` (all three subcommands) and `idd-clone.py` SHALL exit 3, say so, and make or remove nothing. `idd-workdirs.py list` SHALL still list the linked worktrees then. A git directory SHALL NOT be used as a working tree.
+
+#### Scenario: a submodule checkout
+
+- **GIVEN** a repository `T/top` with a submodule at `T/top/sub`
+- **WHEN** `idd-worktree.sh create 7 --repo-root T/top/sub` and then `cleanup 7` run
+- **THEN** the worktree is made at `T/top/sub/.claude/worktrees/idd-7`, is removed again, and nothing is made below `T/top/.git/modules`
+
+##### Example: the main working tree of each kind of repository
+
+| asked from | `create` | `cleanup`, `list` |
+| --- | --- | --- |
+| a submodule checkout `sub` | below `sub/.claude/worktrees/`, nothing in the git directory, `git status` of `sub` empty | find it there |
+| a linked worktree of `sub` | below `sub/.claude/worktrees/` | find it there |
+| a linked worktree of a bare repository | exit 3, nothing made | exit 3 |
+
+<!-- @trace
+source: idd-865-main-working-tree
+updated: 2026-12-22
+code:
+  - plugins/issue-driven-dev/scripts/lib/mainworktree.py
+  - plugins/issue-driven-dev/scripts/idd-worktree.sh
+  - plugins/issue-driven-dev/CHANGELOG.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/idd-worktree/test.sh
+-->

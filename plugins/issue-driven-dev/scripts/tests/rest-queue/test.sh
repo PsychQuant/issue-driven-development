@@ -96,6 +96,13 @@ begin_direct() { run start --path direct-commit --requested-path direct-commit -
 commit_in() { # directory file subject → one commit there
   printf 'w\n' > "$1/$2"; git -C "$1" add "$2"; git -C "$1" commit -q -m "$3"
 }
+gate_start() { # name exit reason-part → start at T, as the row set it up (#856)
+  run start --path PR --review no > "$S/out" 2> "$S/err"; rc=$?
+  assert_exit "CI configuration ($1): start exits $2" "$2" "$rc"
+  [ "$2" = 0 ] || { assert_eq "CI configuration ($1): it prints no list" "" "$(cat "$S/out")"
+    assert_output_grep "CI configuration ($1): and says why" "$3" "$S/err"
+    assert_true "CI configuration ($1): no run was begun" '[ ! -e "$(state_file)" ]'; }
+}
 nextf() { # field… → those fields of what next prints, joined by |
   local out k v=""; out=$(run next 2> /dev/null); for k in "$@"; do v="$v|$(printf '%s' "$out" | jget "$k")"; done; printf '%s' "${v#|}"
 }
@@ -484,7 +491,7 @@ assert_eq "list: and prints no list" "" "$OUT"
 new gate-missing 1:diag=Simple
 mkdir -p "$S/copy/lib"
 cp "$RQ" "$S/copy/rest-queue.py"
-cp "$PLUGIN/scripts/lib/clarity.py" "$PLUGIN/scripts/lib/cloudsession.py" "$PLUGIN/scripts/lib/commentauthor.py" "$PLUGIN/scripts/lib/diagnosis.py" "$PLUGIN/scripts/lib/ghread.py" "$PLUGIN/scripts/lib/intent.py" "$PLUGIN/scripts/lib/rendered.py" "$PLUGIN/scripts/lib/tracker.py" "$PLUGIN/scripts/lib/reststate.py" "$S/copy/lib/"
+cp "$PLUGIN/scripts/lib/clarity.py" "$PLUGIN/scripts/lib/cloudsession.py" "$PLUGIN/scripts/lib/"{configcopy,configsource,issuerefs,mainworktree}.py "$PLUGIN/scripts/lib/commentauthor.py" "$PLUGIN/scripts/lib/diagnosis.py" "$PLUGIN/scripts/lib/ghread.py" "$PLUGIN/scripts/lib/intent.py" "$PLUGIN/scripts/lib/rendered.py" "$PLUGIN/scripts/lib/tracker.py" "$PLUGIN/scripts/lib/reststate.py" "$S/copy/lib/"
 OUT=$(python3 "$S/copy/rest-queue.py" list --repo "$REPO" --json 2>"$S/err"); rc=$?
 assert_exit "list: a gate that cannot be evaluated exits 3" 3 "$rc"
 assert_eq "list: and prints no list" "" "$OUT"
@@ -803,7 +810,7 @@ rq next > /dev/null 2>&1; assert_exit "usage: next without arguments exits 2" 2 
 rq bogus > /dev/null 2>&1; assert_exit "usage: an unknown subcommand exits 2" 2 "$?"
 rq next --cwd "$T" --repo "not a repo" > /dev/null 2>&1; assert_exit "usage: a malformed repo exits 2" 2 "$?"
 new symlink 5
-mkdir -p "$S/elsewhere"; ln -s "$S/elsewhere" "$T/.claude"
+mkdir -p "$S/elsewhere"; rm -rf "$T/.claude"; ln -s "$S/elsewhere" "$T/.claude"
 run start --path PR --review no > /dev/null 2>&1; rc=$?
 assert_exit "start: refuses a state directory behind a symlink (exit 3)" 3 "$rc"
 assert_true "start: and writes nothing through it" '[ -z "$(ls -A "$S/elsewhere")" ]'
@@ -900,8 +907,8 @@ assert_eq "directory: its origin is the origin of that repository" "$(git -C "$T
 assert_eq "directory: user.name is carried over" "Local Name" "$(git -C "$D" config --local user.name)"
 assert_true "directory: the hook is not" '[ ! -e "$D/.git/hooks/pre-commit" ]'
 assert_true "directory: it borrows no objects once it is made" '[ ! -e "$D/.git/objects/info/alternates" ]'
-assert_eq "directory: git ignores the plugin's own places in it" "3" "$(cd "$D" && git check-ignore .claude/.idd/state/x .claude/worktrees/x .claude/.idd/tree-lock.reclaim | grep -c .)"
-assert_eq "directory: the helper wrote no file into the clone (git status is empty, and so is its state folder)" "|0" "$(git -C "$D" status --porcelain --untracked-files=all --ignored)|$(ls -A "$D/.claude/.idd/state" 2>/dev/null | grep -c .)"
+assert_eq "directory: git ignores the plugin's own places in it" "4" "$(cd "$D" && git check-ignore .claude/.idd/state/x .claude/worktrees/x .claude/.idd/tree-lock.reclaim .claude/.idd/local.json | grep -c .)"
+assert_eq "directory: the helper wrote one file into the clone, the ignored configuration (and nothing into its state folder)" "!! .claude/.idd/local.json|0" "$(git -C "$D" status --porcelain --untracked-files=all --ignored)|$(ls -A "$D/.claude/.idd/state" 2>/dev/null | grep -c .)"
 assert_eq "directory: its git directory holds the mark stored with the issue" "$(attempt 5 mark)" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["mark"])' "$D/.git/idd-rest-mark" 2>/dev/null)"
 assert_true "directory: the mark is a value of its own" '[ "$(attempt 5 mark | wc -c)" -gt 16 ]'
 assert_eq "directory: the URL it was cloned from is stored with the issue" "$(git -C "$T" remote get-url origin)" "$(attempt 5 origin)"
@@ -971,6 +978,68 @@ GIT_CONFIG_GLOBAL="$S/allow" run next > "$S/out" 2> "$S/err"; rc=$?
 assert_eq "a repository with a submodule: next hands out #5" "0|5" "$rc|$(jget next < "$S/out")"
 assert_eq "a repository with a submodule: the directory holds its content, and is clean" "s|" \
   "$(cat "$(dir_of 5)/lib/sub/s.txt" 2> /dev/null)|$(git -C "$(dir_of 5)" status --porcelain)"
+
+# ── block: the-ci-configuration ──
+echo "── the CI configuration of a run (#856) ──"
+# spec-example: idd-all-rest / a run without a configured CI gate does not begin
+new ci-none 5; rm "$T/.claude/.idd/local.json"; gate_start "no local.json" 3 "not configured"
+new ci-empty 5; ci_config "$T" '{"github_repo":"o/r"}'; gate_start "a file without ci" 3 "not configured"
+new ci-tracked 5; git -C "$T" add -f .claude/.idd/local.json; git -C "$T" commit -q -m cfg; gate_start "tracked by git" 3 "is tracked by git"
+new ci-open 5; /bin/chmod g+w "$T/.claude/.idd/local.json"; gate_start "writable by the group" 3 "writable by group or others"
+new ci-remote 5; gate_start "ci.mode remote" 0
+new ci-command 5; ci_config "$T" '{"ci":{"command":"touch '"$S"'/ran-by-start"},"pr_policy":"always"}'; gate_start "ci.command" 0
+assert_true "CI configuration: start does not run the command" '[ ! -e "$S/ran-by-start" ]'
+
+# spec-example: idd-all-rest / the directory of an issue has the configuration of the run
+run next > "$S/out" 2> "$S/err"; rc=$?; D=$(dir_of 5)
+assert_eq "CI configuration: next hands out #5" "0|5" "$rc|$(jget next < "$S/out")"
+require "CI configuration: the directory holds the same file, whole" cmp -s "$T/.claude/.idd/local.json" "$D/.claude/.idd/local.json"
+assert_eq "CI configuration: and git status is empty there" "" "$(git -C "$D" status --porcelain --untracked-files=all)"
+bash "$PLUGIN/scripts/idd-ci-gate.sh" status --cwd "$D" > "$S/gate.out" 2>&1; assert_exit "CI configuration: the gate, asked in the directory, is configured" 0 "$?"
+new ci-linked 5; W="$S/linked"; git -C "$T" worktree add -q "$W" -b side 2> /dev/null; main_tree="$T"; T="$W"
+run start --path PR --review no > "$S/out" 2> "$S/err"; assert_exit "CI configuration (started in a linked worktree): start exits 0" 0 "$?"
+run next > /dev/null 2> "$S/err"
+require "CI configuration (started in a linked worktree): the directory has the main working tree's file" cmp -s "$main_tree/.claude/.idd/local.json" "$W/.claude/worktrees/rest-5/.claude/.idd/local.json"
+new ci-gone 5; run start --path PR --review no > /dev/null 2>&1; mv "$T/.claude/.idd/local.json" "$S/kept.json"
+run next > "$S/out" 2> "$S/err"; rc=$?
+assert_eq "CI configuration (removed after start): next exits 3 and hands out nothing" "3|" "$rc|$(cat "$S/out")"
+assert_true "CI configuration (removed after start): and made no directory" '[ ! -e "$(dir_of 5)" ]'
+mv "$S/kept.json" "$T/.claude/.idd/local.json"
+assert_eq "CI configuration (put back): next hands out #5" "5" "$(run next 2> /dev/null | jget next)"
+
+# spec-example: idd-all-rest / a configuration that could be committed is not taken along
+new ci-unignored 5; printf '!/.claude/\n!/.claude/.idd/\n!/.claude/.idd/local.json\n' > "$T/.gitignore"
+git -C "$T" add .gitignore; git -C "$T" commit -q -m "un-ignore"; git -C "$T" push -q origin main 2> /dev/null
+run start --path PR --review no > /dev/null 2>&1; run next > "$S/out" 2> "$S/err"; rc=$?
+assert_eq "CI configuration (the repository un-ignores the file): next exits 3 and hands out nothing" "3|" "$rc|$(cat "$S/out")"
+assert_output_grep "CI configuration (the repository un-ignores the file): and says why" "git would not ignore .claude/.idd/local.json" "$S/err"
+assert_eq "CI configuration (the repository un-ignores the file): no copy is left in the clone" "0" "$(ls "$T"/.claude/worktrees/.rest-5-*/.claude/.idd/local.json 2> /dev/null | grep -c .)"
+assert_true "CI configuration (the repository un-ignores the file): and nothing is at the place of the directory" '[ ! -e "$(dir_of 5)" ]'
+# spec-example: idd-all-rest / the gate is asked in the clone about the file that was copied
+new ci-changed 5; run start --path PR --review no > /dev/null 2>&1
+IDD_REST_SLEEP_BEFORE_CLONE=8 run next > "$S/out" 2> "$S/err" & NEXT=$!
+wait_tmp 5; ci_config "$T" '{"github_repo":"o/r"}'; wait "$NEXT"; rc=$?
+assert_eq "CI configuration (ci taken out while the clone was made): next exits 3 and hands out nothing" "3|" "$rc|$(cat "$S/out")"
+assert_output_grep "CI configuration (ci taken out while the clone was made): and says the gate is not configured" "not configured" "$S/err"
+ci_config "$T" '{"ci":{"mode":"remote"}}'
+assert_eq "CI configuration (set again, now remote): next hands out #5" "5" "$(run next 2> /dev/null | jget next)"
+
+# ── block: a-branch-with-several-issues ──
+echo "── a local branch that holds the work of several issues (#857) ──"
+# spec-example: idd-all-rest / a branch that holds the work of several issues
+new shared-branch 5 6 7 8 9 10 11 14
+git -C "$T" checkout -q -b idd/4-5-many
+for m in "feat: one (#5)" "$(printf 'feat: two\n\nRefs #6')" "feat: three (#7) (#12)" "feat: four (#8, #13)" "mentions #9 only" "Refs other/repo#10" "$(printf 'feat: a subject\nof two lines (#14)')"; do git -C "$T" commit -q --allow-empty -m "$m"; done
+git -C "$T" checkout -q main; git -C "$T" commit -q --allow-empty -m "feat: on main (#11)"; git -C "$T" push -q origin main 2> /dev/null
+git -C "$T" branch idd/99-old main   # its commits are on the default branch
+run start --path PR --review no > "$S/start.out" 2>&1
+assert_output_grep "shared branch: the run order leaves out what the branch has" "to run (3): #9 #10 #11" "$S/start.out"
+assert_grep "shared branch: the line of existing work names the issues and the branch" "#7 has commits on idd/4-5-many" "$(grep -F 'recorded as existing work when their turn comes (5): #5 #6 #7 #8 #14' "$S/start.out")"
+assert_eq "shared branch: next hands out the first issue nobody worked on" "9" "$(run next 2> /dev/null | jget next)"
+for n in 5 6 7 8; do
+  assert_eq "shared branch: #$n is recorded as stopped" "stopped" "$(attempt "$n" outcome)"
+  assert_grep "shared branch: the reason for #$n names the branch" "existing work: local branch idd/4-5-many has a commit of it (" "$(attempt "$n" reason)"
+done
 
 # ── block: a-place-taken-during-the-clone (serial) ──
 # next waits 4 s before its clone, and the test must put a folder at the place within them
@@ -1183,6 +1252,7 @@ assert_grep_re "existing work (not determined): #9 is recorded for the same reas
 new ew-crash 5 9
 mkdir -p "$S/copy/lib"; cp "$RQ" "$S/copy/rest-queue.py"; cp -R "$PLUGIN/scripts/lib/." "$S/copy/lib/"
 printf '#!/bin/sh\necho "check: crashed" >&2\nexit 1\n' > "$S/copy/check-existing-work.sh"
+cp "$PLUGIN/scripts/idd-ci-gate.sh" "$S/copy/idd-ci-gate.sh"
 printf '.claude/worktrees/\n' >> "$T/.git/info/exclude"   # the copy has no writer for that rule beside it
 TOKC=$(python3 "$S/copy/rest-queue.py" start --cwd "$T" --repo "$REPO" --path PR --review no 2> /dev/null | sed -n 's/^token: //p')
 OUT=$(python3 "$S/copy/rest-queue.py" next --cwd "$T" --repo "$REPO" --token "$TOKC" 2> /dev/null)
@@ -1201,7 +1271,7 @@ list_dirs > "$S/dirs.out" 2> "$S/err"; rc=$?
 assert_exit "dirs (no directory): exits 0" 0 "$rc"
 assert_output_grep "dirs (no directory): says that there is none" "below $T/.claude/worktrees: 0" "$S/dirs.out"
 assert_true "dirs (no directory): GitHub was asked nothing" '[ ! -s "$G/calls.log" ]'
-assert_true "dirs (no directory): and no folder was made" '[ ! -e "$T/.claude" ]'
+assert_true "dirs (no directory): and no folder was made" '[ ! -e "$T/.claude/worktrees" ] && [ ! -e "$T/.claude/.idd/state" ]'
 
 new dirs 5 9
 begin; D=$(dir_of 5); pushed
@@ -1517,7 +1587,7 @@ assert_eq "local branch: when every candidate has one, the run is done" "true" "
 
 # spec-example: idd-all-rest / a run state that git would track
 new tracked 5
-: > "$T/.git/info/exclude"
+printf '.claude/.idd/local.json\n' > "$T/.git/info/exclude"
 run start --path PR --review no > "$S/out" 2> "$S/err"; rc=$?
 assert_exit "tracked state: start exits 3" 3 "$rc"
 assert_output_grep "tracked state: its reason line names the folder" ".claude/.idd/state/" "$S/err"

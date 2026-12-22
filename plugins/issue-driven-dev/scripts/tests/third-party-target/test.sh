@@ -294,5 +294,74 @@ assert_output_grep "IC_R011: and it points to the rule" "third-party-target.md" 
 assert_output_grep "IC_R011: the audit string of filed issues is written as a list of numbers" 'Filed: #NNN, #MMM' "$IC"
 assert_output_grep "the inventory of writers names the second record" "linked-context-siblings.md" "$PLUGIN/references/working-tree-writers.md"
 
+echo "── idd-diagnose, idd-plan, idd-implement, idd-verify: the same rule for their own sweeps (#859) ──"
+# spec-example: third-party-target / the sweeps of the other skills
+sweep_block() { # shell dir repo skill record text [env…] → the block of that skill, with its values filled in
+  local sh="$1" dir="$2" repo="$3" skill="$4" name="$5" text="$6"; shift 6
+  block "$SK/$skill/SKILL.md" "--name $name" "$TMP/sw.sh" || { echo "no block"; return; }
+  printf '%s' "$text" > "$TMP/audit file.md"
+  python3 -I - "$TMP/sw.sh" "$repo" "$dir" "$TMP/audit file.md" <<'PY'
+import sys
+p, repo, cwd, audit = sys.argv[1:]
+s = open(p, encoding="utf-8").read()
+for name, value in (("<owner/repo>", repo), ("<N>", "31"), ("<CWD>", cwd), ("<AUDIT_FILE>", audit)):
+    s = s.replace(name, value)
+open(p, "w", encoding="utf-8").write(s)
+PY
+  (cd "$dir" && env "$@" "$sh" "$TMP/sw.sh" 2>&1)
+}
+rec31() { cat "$HOME/.claude/.idd/them/up/31/$1" 2> /dev/null; }
+for sh in $(printf '%s' "$SHELLS"); do L="${sh#"$TMP"/sh/}"
+  for row in idd-diagnose:sister-concerns.md idd-diagnose:clarification.md idd-plan:tangential-observations.md idd-implement:sister-bugs.md idd-verify:follow-up-findings.md; do
+    k="${row%%:*}"; f="${row#*:}"; reset; rm -rf "$HOME/.claude"
+    OUT=$(sweep_block "$sh" "$PLAIN" them/up "$k" "$f" '- a `candidate` $HOME' IDD_ALL_UNATTENDED=)
+    assert_eq "[$L] $k ($f), no write access: the answer" "sweep: third-party" "$(printf '%s\n' "$OUT" | tail -1)"
+    assert_eq "[$L] $k ($f): the audit block is in the local record, as written" '- a `candidate` $HOME' "$(rec31 "$f")"
+    assert_eq "[$L] $k ($f): the command itself sends nothing" "" "$(cat "$EGRESS_LOG")"
+    OUT=$(sweep_block "$sh" "$PLAIN" them/up "$k" "$f" x IDD_ALL_UNATTENDED=1)
+    assert_eq "[$L] $k ($f), unattended: nobody is asked" "sweep: unattended" "$(printf '%s\n' "$OUT" | tail -1)"
+    rm -rf "$HOME/.claude"
+    OUT=$(sweep_block "$sh" "$PLAIN" mine/own "$k" "$f" x IDD_ALL_UNATTENDED=)
+    assert_eq "[$L] $k ($f), write access: as before" "sweep: write" "$OUT"
+    assert_true "[$L] $k ($f), write access: no local record" none_written
+  done
+done
+OUT=$(sweep_block bash "$PLAIN" gone/away idd-plan tangential-observations.md "" IDD_ALL_UNATTENDED=)
+assert_eq "permissions unreadable: third-party" "sweep: third-party" "$(printf '%s\n' "$OUT" | tail -1)"
+assert_true "… and an empty block makes no record" none_written
+python3 -I - "$SK" <<'PY' > "$TMP/order"
+import re, sys
+for skill, start, name, later in (
+        ("idd-diagnose", "### Step 3.6:", "sister-concerns.md", "**Audit trail target**"),
+        ("idd-diagnose", "#### D.1 Choice handlers", "clarification.md", "**`clarify now`**"),
+        ("idd-plan", "### Step 2.5:", "tangential-observations.md", "**Audit trail target**"),
+        ("idd-implement", "### Step 5.7:", "sister-bugs.md", "**Audit trail target**"),
+        ("idd-verify", "#### Step 5b:", "follow-up-findings.md", "**1. ")):
+    s = open(f"{sys.argv[1]}/{skill}/SKILL.md", encoding="utf-8").read()
+    s = s[s.index(start):]
+    print(skill, name, 0 < s.find("--name " + name) < s.find(later))
+PY
+# spec-example: third-party-target / the audit text is no part of a command
+for k in idd-diagnose idd-plan idd-implement idd-verify; do
+  python3 -I - "$SK/$k/SKILL.md" <<'PY' > "$TMP/here"
+import re, sys
+for block in re.findall(r"```bash\n(.*?)```", open(sys.argv[1], encoding="utf-8").read(), re.S):
+    if "target-place.py\" sweep" in block:
+        print("here-document" if "<<" in block else "from a file" if "< '<AUDIT_FILE>'" in block else "neither")
+PY
+  assert_eq "$k: every sweep takes the audit text from a file, none from a here-document" "from a file" "$(LC_ALL=C sort -u "$TMP/here")"
+done
+EVIL=$(printf -- '- quoted:\nIDD_SWEEP\nEOF\ntouch "%s/ran"\n$(touch "%s/ran")' "$TMP" "$TMP"); rm -rf "$HOME/.claude"
+OUT=$(sweep_block bash "$PLAIN" them/up idd-diagnose sister-concerns.md "$EVIL" IDD_ALL_UNATTENDED=)
+assert_true "text of an issue that holds end marks and commands is not run" '[ ! -e "$TMP/ran" ]'
+assert_eq "… and is recorded as it is" "$EVIL" "$(rec31 sister-concerns.md)"
+# What the skill does with the answer is prose the model follows; no suite runs it. That prose is held to say it.
+for k in idd-diagnose idd-plan idd-implement idd-verify; do
+  assert_grep_re "$k: the text says that nothing is filed and no block is posted then" '不是 `sweep: write`.*(不開、.*不加|不開 issue、不貼對照表留言)' "$(grep -E '沒有寫入權（#859）' "$SK/$k/SKILL.md" | tail -1)"
+done
+assert_eq "each skill asks before it files or writes" "" "$(grep -v 'True$' "$TMP/order")"
+REF_LIST="$(cat "$REF")"
+for f in sister-concerns.md clarification.md tangential-observations.md sister-bugs.md follow-up-findings.md; do assert_grep "the reference lists $f" "\`$f\`" "$REF_LIST"; done
+
 assert_true "the real home folder was not used" '[ "$(cd "$HOME" && pwd -P)" = "$(cd "$TMP/home" && pwd -P)" ]'
 print_summary "third-party-target"

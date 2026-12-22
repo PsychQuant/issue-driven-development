@@ -538,7 +538,7 @@ if printf '%s' "$EW_JSON" | jq -e '[.errors[] | select(test("--state open|open P
   printf '%s' "$EW_JSON" | jq -r '.errors[]' >&2; exit 1
 fi
 OPEN_PRS=$(printf '%s' "$EW_JSON" | jq -c --arg n "$NUMBER" \
-  '[.issues[$n].evidence[] | select(.kind=="E1" or .kind=="E2") | {number: .pr, url: .url, headRefName: .head}]')
+  '[.issues[$n].evidence[] | select((.kind=="E1" or .kind=="E2") and (.repo | not)) | {number: .pr, url: .url, headRefName: .head}]')
 # mergeable（下表的 CONFLICTING 列）：helper 不回報，每個命中的 PR 另取一次
 OPEN_PRS=$(printf '%s' "$OPEN_PRS" | jq -c '.[]' | while read -r pr; do
   m=$(gh pr view "$(printf '%s' "$pr" | jq -r .number)" --repo "$GITHUB_REPO" --json mergeable -q .mergeable 2>/dev/null)
@@ -1264,6 +1264,7 @@ else
   #   the issue has a pull request, its state could not be read                 → no outcome (unreadable is not unmerged)
   #   no pull request, a commit on origin's default branch names the issue      → merged (the direct-commit path)
   #   no pull request, no commit on origin's default branch names the issue     → abandoned (closed without a change)
+  #   ... and the issue was done without a change (no-repo-change.py, #866)     → no outcome (finished work, no change to record)
   #   no pull request, origin's default branch could not be read                → no outcome
   #   no pull request seen, but git log failed or the clone is shallow          → no outcome (nothing was searched whole)
   #   no pull request seen because the lookup of merged PRs failed, no commit   → no outcome ("no PR" is not known)
@@ -1272,7 +1273,7 @@ else
   # read into $EW_JSON while the issue was still open (evidence E3 of check-existing-work.sh; the highest number when several).
   if [[ -z "${PR_NUMBER:-}" ]]; then
     PR_NUMBER=$(printf '%s' "${EW_JSON:-}" | jq -r --arg n "${NUMBER:-}" \
-      '[.issues[$n].evidence[]? | select(.kind == "E3") | .pr | numbers] | max // empty' 2>/dev/null) || PR_NUMBER=""
+      '[.issues[$n].evidence[]? | select(.kind == "E3" and (.repo | not)) | .pr | numbers] | max // empty' 2>/dev/null) || PR_NUMBER=""
   fi
   case "${PR_NUMBER:-}" in *[!0-9]*) PR_NUMBER="" ;; esac     # a number, or nothing
   # $EW_JSON is a shell variable of Step 1.5 and does not last into a later Bash call, and by now the issue is
@@ -1351,6 +1352,8 @@ else
             echo "routing outcome not recorded: #$NUMBER has no pull request and the history of the default branch could not be searched whole (git log failed, or this clone is shallow) (non-fatal)" >&2
           elif [[ "$ROUTE_PRS" = failed ]]; then
             echo "routing outcome not recorded: the merged pull requests of #$NUMBER could not be looked up, and no commit on the default branch names it (non-fatal)" >&2
+          elif python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/no-repo-change.py" --cwd "$REPO_PATH" --repo "$GITHUB_REPO" --issue "$NUMBER" >&2; then
+            echo "routing outcome not recorded: #$NUMBER was done without a change in the repository, which is not abandoned (non-fatal)" >&2
           else
             OUTCOME="abandoned"
           fi
@@ -1379,6 +1382,7 @@ outcome 只由下表決定，封閉列舉，不得依性質相似類推（#601�
 | issue 的 repo 沒有；`origin` 是 github.com 上的另一個 repo，那裡有宣告 `<issue 的 repo>#N` 的已合併 PR（#813） | 它在已合併的清單裡 | `merged` |
 | 沒有 | `origin` 的預設 branch 上有 commit 引用這張 issue | `merged`（直接 commit 的路徑：改動已經在預設 branch 上） |
 | 沒有 | `origin` 的預設 branch 上沒有 commit 引用這張 issue | `abandoned`（沒有改動就結案，例如 wontfix） |
+| 沒有 | 同上，而且 `scripts/no-repo-change.py` 回 `none`：Implementation Complete 寫了 `**Repository change**: none`、checklist 全部勾完、查得到的 PR 與 commit 都沒有這張（#866） | 不寫，印一行原因：做完但 repo 內沒有改動，不是放棄 |
 | 沒有 | `origin` 的預設 branch 讀不到（沒有 `origin`、連不上、不在 git repo 裡） | 不寫，印一行原因 |
 | 沒有 | 沒找到 commit，但 `git log` 失敗或這個 clone 是 shallow（歷史不完整） | 不寫，印一行原因：沒搜完整段歷史，不能說沒有 |
 | 查不到 | 已合併 PR 的清單讀不到（或讀滿上限而沒有符合的；`origin` 是另一個 repo 而它的清單讀不到、沒讀完或不在 github.com 也算，#813），預設 branch 上也沒有 commit 引用 | 不寫，印一行原因：不知道有沒有 PR，不能記成 `abandoned` |
@@ -1581,6 +1585,11 @@ infer_distribution_type() {
 
 # ── Detection invocation ──
 DISTRIBUTION_TYPE=$(infer_distribution_type "$REPO_ROOT")
+# #866: done without a change in the repository → nothing can be published
+if [ "$DISTRIBUTION_TYPE" != "n/a" ] && python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/no-repo-change.py" \
+     --cwd "${CWD:-$PWD}" --repo "${GITHUB_REPO:-}" --issue "${NUMBER:-}" >/dev/null 2>&1; then
+  DISTRIBUTION_TYPE="n/a"; NA_DETECTED="no change in the repository (skipped)"
+fi
 # Returns: plugin / mcp / cli / plugin+mcp / plugin+cli / n/a
 
 # Resolve plugin name when applicable (required for plugin-update <name> chain).
@@ -1640,6 +1649,7 @@ When `DISTRIBUTION_TYPE` is `n/a`, the `- **Detected**:` line is `$NA_DETECTED`.
 |------|------|
 | `not a distribution repo (skipped)` | The scan ran and judged: no `marketplace.json` on the way up to `$HOME`, or every entry of the ones found names an existing directory outside this repository or another repository. And no wrapper in `bin/`. |
 | `no plugin touched (skipped)` | A marketplace host, and this issue's change (its merged pull request, and the local commits citing it) changed no plugin source directory and not `.claude-plugin/marketplace.json` (#574, #816, below). A `- **Commits read**:` bullet names the pull request and the commits read, and says so when only the local history was read. |
+| `no change in the repository (skipped)` | The issue was done without a change in the repository: `scripts/no-repo-change.py` answered `none` (#866). It asks for the line `**Repository change**: none` in the newest Implementation Complete, a checklist with every item ticked, and no pull request and no commit of the issue. |
 | `not determined: N marketplace entry/entries could not be judged (skipped)` | The scan found at least one entry it did not judge, and no entry that is this repository. A `- **Marketplace entries not judged**:` bullet names each entry with the reason. |
 | `not determined: the marketplace check gave no answer (skipped)` | The scan did not run or printed no `detected` row (no `python3`, an unreadable script, a crash). |
 | `not determined: a marketplace lists this repository but the plugin name could not be read (skipped)` | The scan listed a candidate and its name came back empty. |

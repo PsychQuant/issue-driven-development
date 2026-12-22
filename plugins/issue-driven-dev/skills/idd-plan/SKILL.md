@@ -259,6 +259,12 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment "$NUMBER" --repo "$GIT
   fi
   ```
 
+**沒有寫入權（#859）**：開任何 issue 之前先跑（`<AUDIT_FILE>`：先用 Write 工具把稽核區塊寫進 repo 以外的暫存檔，內容不寫進指令；沒有候選就用 `/dev/null`）；不是 `sweep: write`（沒有那一行也算）時照 [`references/third-party-target.md`](../../references/third-party-target.md)〈sister sweep〉：不開、plan comment 不加這個區塊，候選列在本 skill 的輸出。
+
+```bash
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" sweep --repo '<owner/repo>' --number '<N>' --name tangential-observations.md --cwd '<CWD>' < '<AUDIT_FILE>'
+```
+
 **Audit trail target**: `### Tangential Observations (filed mid-plan)` in Implementation Plan comment (since v2.42.0; the heading itself carries no version or issue number, canonical §4.1)
 
 **Default behavior (v2.72.0+)**: File by default per canonical Section 1.1。Skip requires 3-category taxonomy per Section 1.4。Source footer per Section 7.2：`**Source**: surfaced during /idd-plan #N tangential sweep (Step 2.5)`。Escape hatches (`AI_LOW_BAR_ISSUE_FILING=false` env var / `# Disable IC_R011` repo flag) per Section 5。

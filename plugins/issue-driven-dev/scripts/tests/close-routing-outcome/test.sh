@@ -39,6 +39,7 @@ printf '%s\n' "$*" >> "$GH_LOG"
 if [ "$1" = api ]; then
   # issue-prs.py (#813): the issue's creation time, and the merged pull requests of origin's repository
   case "$2" in
+    repos/owner/repo/issues/*/comments*) [ -n "${GH_IC:-}" ] && { cat "$GH_IC"; exit 0; } ;;
     repos/owner/repo/issues/*) printf '{"created_at":"2026-01-01T00:00:00Z"}\n'; exit 0 ;;
     repos/*/pulls\?*) [ -n "${GH_ORIGIN_LIST:-}" ] && { printf '%s' "$GH_ORIGIN_LIST"; exit 0; } ;;
   esac
@@ -121,12 +122,18 @@ run() {
   local f=""; [ "$1" = zsh ] && f=-f   # zsh -f: without it zsh reads ~/.zshenv, which can put the real gh before the stub
   : > "$WORK/gh.log"; : > "$WORK/route.log"
   ( cd "${5:-$C}" && PATH="$STUB:$PATH" GH_LOG="$WORK/gh.log" ROUTE_LOG="$WORK/route.log" GH_PR_STATE="$3" \
-      GH_PR_LIST="${PR_LIST:-[]}" GH_LIST_FAIL="${LIST_FAIL:-0}" GH_ORIGIN_LIST="${ORIGIN_LIST:-}" IDD_CLOSE_STAGE_TEST="${STAGE:-0}" \
+      GH_PR_LIST="${PR_LIST:-[]}" GH_LIST_FAIL="${LIST_FAIL:-0}" GH_ORIGIN_LIST="${ORIGIN_LIST:-}" GH_IC="${IC:-}" IDD_CLOSE_STAGE_TEST="${STAGE:-0}" \
       PR_NUMBER="$2" NUMBER="${4:-42}" GITHUB_REPO=owner/repo EW_JSON="${EW:-}" CLAUDE_PLUGIN_ROOT="$PLUGIN" \
       "$1" $f "$BLOCK" ) > "$WORK/out.txt" 2> "$WORK/err.txt"
 }
 outcome() { sed -n 's/.*--outcome \([a-z_]*\).*/\1/p' "$WORK/route.log"; }
 
+python3 -I - "$WORK/ic.json" <<'PY'
+import json, sys
+body = ("<!-- idd:comment type=implementation-complete -->\n## Implementation Complete\n\n**Spec**: no behaviour change\n\n"
+        "**Repository change**: none\n\n### Checklist\n- [x] the folders are gone\n")
+json.dump([{"id": 1, "body": body, "author_association": "OWNER", "created_at": "2026-01-02T00:00:00Z"}], open(sys.argv[1], "w"))
+PY
 # zsh is required, as in the other suites that run skill blocks (tests.yml installs it).
 SHELLS="bash zsh"
 require "zsh is installed (the block is checked under bash and zsh)" command -v zsh
@@ -182,6 +189,13 @@ for sh in $SHELLS; do
   assert_eq   "$sh: ...a commit names the issue as owner/repo#43 → merged" merged "$(outcome)"
   run "$sh" "" MERGED 4
   assert_eq   "$sh: no pull request, no commit names #4 (#42 and #420 do not) → abandoned" abandoned "$(outcome)"
+  # spec-example: idd-close-routing-outcome / work that is done and left no change
+  # (origin of the fixture reads as OWNER/REPO under STAGE=1, so its pull requests can be asked for)
+  IC="$WORK/ic.json" STAGE=1 ORIGIN_LIST='[]' run "$sh" "" MERGED 4
+  assert_eq   "$sh: ...and the Implementation Complete says there was no change → nothing is written" "" "$(outcome)"
+  assert_grep "$sh: ...and one line says why" "done without a change in the repository" "$(cat "$WORK/err.txt")"
+  IC="$WORK/ic.json" STAGE=1 ORIGIN_LIST='[]' run "$sh" "" MERGED 42
+  assert_eq   "$sh: the same line, but a commit names the issue → merged" merged "$(outcome)"
   run "$sh" "" MERGED 44
   assert_eq   "$sh: ...other/repo#44 is another repository's issue → abandoned" abandoned "$(outcome)"
   run "$sh" "" MERGED 45

@@ -37,7 +37,9 @@ reader in the clone finds the config it finds in any fresh clone):
      submodule (1 and 2 are the answer of lib/configsource.py, the check the CI gate asks);
   3. the file is at most 1 MiB and reads as a JSON object whose `ci`, when it has one, is an object;
   4. in the clone, `.claude` and `.claude/.idd` are real folders (or absent) and `local.json` is neither tracked nor
-     already there.
+     already there;
+  5. git ignores the path in the clone: a .gitignore of the repository that un-ignores it wins over the clone's
+     exclude file, and the settings could then be committed.
 No file in the main folder is `config: none`. The line names the top-level fields the file sets, never a value.
 
 cleanup removes the folder only when all of these hold (closed list; anything else, and anything that cannot be
@@ -76,7 +78,6 @@ import os
 import re
 import secrets
 import shutil
-import stat
 import subprocess
 import sys
 
@@ -85,12 +86,12 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(HERE, "lib"))
 from ghread import no_userinfo  # noqa: E402
 import workdirs  # noqa: E402
-import configsource  # noqa: E402
+import configcopy  # noqa: E402
+import mainworktree  # noqa: E402
 WORKTREES = (".claude", "worktrees")
 MARK_NAME = "idd-clone-mark"   # in the git directory of the clone: the issue and the main folder it was made for
 CARRIED = ("user.name", "user.email")
-CONFIG_PARTS = (".claude", ".idd", "local.json")
-CONFIG_MAX_BYTES = 1 << 20
+CONFIG_PARTS = configcopy.configsource.CONFIG_PARTS
 # The clone's own exclude file: rest mode's three lines (rest-queue.py EXCLUDED_IN_DIR), and the copied config.
 EXCLUDED = (".claude/.idd/state/", ".claude/worktrees/", ".claude/.idd/tree-lock*", ".claude/.idd/local.json")
 GIT_ENV_DROPPED = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_PREFIX")
@@ -117,91 +118,34 @@ def git(cwd, *args, **extra_env):
 
 
 def main_folder(root):
-    """The main working tree of the repository that holds `root`."""
-    rc, top, _ = git(root, "rev-parse", "--show-toplevel")
-    if rc != 0 or not top:
-        raise Stop(3, f"{root} is not inside a git working tree")
-    rc1, gitdir, _ = git(root, "rev-parse", "--absolute-git-dir")
-    rc2, common, _ = git(root, "rev-parse", "--git-common-dir")
-    if rc1 != 0 or rc2 != 0:
-        raise Stop(3, f"{root}: cannot read the git directory")
-    common = os.path.realpath(common if os.path.isabs(common) else os.path.join(root, common))
-    if os.path.realpath(gitdir) == common:
-        return top
-    if os.path.basename(common) == ".git":
-        return os.path.dirname(common)   # a linked worktree: its main working tree
-    raise Stop(3, f"{root} is a linked worktree of a repository without a main working tree")
+    """The main working tree of the repository that holds `root` (lib/mainworktree.py, #865)."""
+    try:
+        return mainworktree.find(root, run_git)
+    except mainworktree.NoMain as why:
+        raise Stop(3, str(why))
 
 
 def run_git(root, *args):
-    """git for lib/configsource.py: (exit code, stdout, stderr)."""
+    """git for lib/configsource.py and lib/mainworktree.py: (exit code, stdout, stderr)."""
     return git(root, *args)
-
-
-def tracked_reason(folder):
-    """Why the config of `folder` cannot be an untracked file of its own, or None."""
-    try:
-        configsource.untracked(folder, run_git)
-    except configsource.Refused as no:
-        return no.text()
-    return None
-
-
-def read_config(top):
-    """('none', None) | ('refused', reason) | ('ok', (the file's bytes, its top-level keys)) for the config of the
-    main folder. Whether the file is the user's own untracked one is lib/configsource.py's answer, the one the CI
-    gate takes (#841)."""
-    try:
-        current = configsource.check(top, os.getuid(), run_git)
-    except configsource.Refused as no:
-        return ("none", None) if no.code == "missing" else ("refused", no.text())
-    try:
-        fd = os.open(current, os.O_RDONLY | NOFOLLOW)
-        with os.fdopen(fd, "rb") as fh:
-            raw = fh.read(CONFIG_MAX_BYTES + 1)
-        cfg = json.loads(raw.decode("utf-8")) if len(raw) <= CONFIG_MAX_BYTES else None
-    except (OSError, ValueError):
-        cfg = None
-    if not isinstance(cfg, dict):
-        return "refused", "it cannot be read as a JSON object"
-    if "ci" in cfg and not isinstance(cfg["ci"], dict):
-        return "refused", "ci is not an object"
-    return "ok", (raw, sorted(cfg))
 
 
 def write_config(clone, raw):
     """Write the bytes as the clone's own untracked config. Returns None, or why it was not written."""
-    why = tracked_reason(clone)
-    if why:
-        return why + " in the clone"
-    current = clone
-    for part in CONFIG_PARTS[:-1]:
-        current = os.path.join(current, part)
-        try:
-            os.mkdir(current, 0o700)
-        except FileExistsError:
-            st = os.lstat(current)
-            if not stat.S_ISDIR(st.st_mode) or os.path.lexists(os.path.join(current, ".git")):
-                return f"{part} in the clone is not a plain folder"
-            if st.st_mode & 0o022:
-                os.chmod(current, stat.S_IMODE(st.st_mode) & ~0o022)   # the gate refuses a folder others can write
-        except OSError as exc:
-            return f"could not make {part} in the clone ({exc.strerror})"
     try:
-        fd = os.open(os.path.join(current, CONFIG_PARTS[-1]), os.O_WRONLY | os.O_CREAT | os.O_EXCL | NOFOLLOW, 0o600)
-    except FileExistsError:
-        return "the clone already has a .claude/.idd/local.json"
+        fd = os.open(clone, configcopy.FOLDER)
     except OSError as exc:
-        return f"could not write the clone's config ({exc.strerror})"
-    with os.fdopen(fd, "wb") as fh:
-        fh.write(raw)
-    return None
+        return f"the clone cannot be opened ({exc.strerror})"
+    try:
+        return configcopy.write(fd, raw, lambda _root, *args: git(clone, *args))
+    finally:
+        os.close(fd)
 
 
 def copy_config(top, clone):
     """#843: the whole file, so that a run in the clone reads the settings a run in the main folder reads. A copy
     that held `ci` alone hid every other field of the main folder's file from the readers that walk up."""
-    kind, value = read_config(top)
+    kind, value = configcopy.read(top, os.getuid(), run_git)
     if kind == "none":
         say("config: none — the main folder has no .claude/.idd/local.json of its own; "
             "the CI gate in the clone answers not-configured")
@@ -513,7 +457,7 @@ def same_bytes(a, b):
         if os.path.islink(a) or os.path.islink(b):
             return False
         with open(a, "rb") as fa, open(b, "rb") as fb:
-            return fa.read(CONFIG_MAX_BYTES + 1) == fb.read(CONFIG_MAX_BYTES + 1)
+            return fa.read(configcopy.MAX_BYTES + 1) == fb.read(configcopy.MAX_BYTES + 1)
     except OSError:
         return False
 
@@ -685,7 +629,7 @@ def list_clones(root):
         row = workdirs.look(clone["path"], standalone=True)
         row.update(kind="clone", path=clone["path"], pr="-", locked=False, prunable=False)
         fields = workdirs.line(row).split("\t")
-        print("\t".join([f"#{clone['issue']}", fields[1], fields[2], fields[4], fields[5], fields[6]]))
+        print("\t".join([f"#{clone['issue']}", fields[1], fields[2], fields[4], fields[5], fields[7]]))
     return 0
 
 

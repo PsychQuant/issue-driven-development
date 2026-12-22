@@ -711,6 +711,8 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $NUMBER --repo $GITHUB
 
 **Spec**: {change <名稱>[, <名稱>…] | no behaviour change | third-party clone | declined by the repository owner}
 
+{只有這張 issue 做完而 repo 內沒有任何改動時才加這一行，寫法固定（#866）：**Repository change**: none}
+
 **Tests**: {`project-test.py plan` 的 `report`：parallel（幾個 worker）或 serial（原因）；平行下失敗、序列通過的測試照 `classify` 的 `report` 列出 | 專案自己的指令 | 沒有跑測試（原因）}
 
 ### Checklist (synced from {TaskList | tasks.md})
@@ -846,6 +848,12 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" pr-create --title "$PR_TITLE" 
       || echo "⚠ spawn manifest: #$NEW_ISSUE was not recorded (manifest-append.sh exit $?, its message is above)" >&2   # no manifest is exit 0 (#812)
   fi
   ```
+
+**沒有寫入權（#859）**：開任何 issue 之前先跑（`<AUDIT_FILE>`：先用 Write 工具把稽核區塊寫進 repo 以外的暫存檔，內容不寫進指令；沒有候選就用 `/dev/null`）；不是 `sweep: write`（沒有那一行也算）時照 [`references/third-party-target.md`](../../references/third-party-target.md)〈sister sweep〉：不開、Implementation Complete 不加這個區塊，候選列在本 skill 的輸出。
+
+```bash
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" sweep --repo '<owner/repo>' --number '<N>' --name sister-bugs.md --cwd '<CWD>' < '<AUDIT_FILE>'
+```
 
 **Audit trail target**: `### Sister Bugs Filed (mid-impl)` in Implementation Complete comment (since v2.44.0; the heading itself carries no version or issue number, canonical §4.1) (PATCH the Step 5-posted comment to append this section per canonical §4.1 heading conventions). **`(category: audit-block-append, scope: "### Sister Bugs Filed")` per [`rules/append-vs-modify.md`](../../rules/append-vs-modify.md)** — adds new audit block to named section without modifying existing Implementation Complete prose.
 

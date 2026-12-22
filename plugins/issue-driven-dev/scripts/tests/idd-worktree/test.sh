@@ -367,6 +367,32 @@ PATH="$SHIM:$PATH" "$SCRIPT" create 77 --slug s --repo-root "$R0" >/dev/null 2>&
 assert_exit "a repo without .gitmodules: exit 0" 0 "$RC"
 assert_true "and git submodule was not called" "[ ! -e '$SHIM/log' ]"
 
+echo "== a submodule checkout (#865) =="
+# spec-example: idd-worktree-isolation / the main working tree of each kind of repository
+R9="$(new_repo)" || exit 1; track "$R9"; TOP="$(new_repo)" || exit 1; track "$TOP"
+git -C "$TOP" submodule add -q "file://$R9" sub >/dev/null 2>&1 && git -C "$TOP" commit -qm sub || exit 1
+SUB="$TOP/sub"
+OUT="$("$SCRIPT" create 7 --slug s --repo-root "$SUB" 2>/dev/null)"; RC=$?
+assert_exit "submodule: create exits 0" 0 "$RC"
+assert_eq "submodule: create makes the worktree below the submodule's working tree" "$SUB/.claude/worktrees/idd-7" "$OUT"
+assert_true "submodule: and nothing inside the git directory" "[ ! -e '$TOP/.git/modules/sub/.claude' ]"
+assert_eq "submodule: its status shows nothing new" "" "$(git -C "$SUB" status --porcelain)"
+assert_eq "submodule: create from inside that worktree finds the same place" "$SUB/.claude/worktrees/idd-8" "$("$SCRIPT" create 8 --slug s --repo-root "$OUT" 2>/dev/null)"
+assert_eq "submodule: list names both" "7 8" "$("$SCRIPT" list --repo-root "$SUB" | cut -f1 | tr '\n' ' ' | sed 's/ $//')"
+"$SCRIPT" cleanup 7 --repo-root "$SUB" 2>"$TOP/err"; RC=$?
+assert_exit "submodule: cleanup exits 0" 0 "$RC"
+assert_true "submodule: and the worktree is gone" "[ ! -e '$SUB/.claude/worktrees/idd-7' ]"
+"$SCRIPT" cleanup 8 --repo-root "$SUB/.claude/worktrees/idd-8" 2>/dev/null
+assert_true "submodule: cleanup from inside a worktree finds it too" "[ ! -e '$SUB/.claude/worktrees/idd-8' ]"
+BARE="$(git_fixture_mktemp)" || exit 1; track "$BARE"
+git clone -q --bare "$R9" "$BARE/b.git"; git -C "$BARE/b.git" worktree add -q -b lane "$BARE/lane" main
+for sub in "create 9 --slug s" "cleanup 9" list; do
+  "$SCRIPT" $sub --repo-root "$BARE/lane" >"$BARE/out" 2>"$BARE/err"; RC=$?
+  assert_exit "no main working tree (a bare repository): $sub exits 3" 3 "$RC"
+  assert_grep "no main working tree: $sub says so" "could not resolve the main working tree" "$(cat "$BARE/err")"
+done
+assert_true "no main working tree: nothing was made in the git directory" "[ ! -e '$BARE/b.git/.claude' ]"
+
 # ------------------------------------------------------------------------------
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

@@ -28,7 +28,9 @@ or gives no address, nothing is written. `edit` refuses a pull request, as `gh i
 An `edit` that sends a body reads the body it replaces first (#345): every heading above its first `## Current Status`
 line (lib/heading_keep.py says what a heading is) must still be in the new body, otherwise nothing is written and the
 exit is 18. A body that cannot be read is not replaced (gh's exit code, as for the read above). `--allow-heading-loss`
-(edit only, a flag of this transport, never passed to gh) skips that read, for an edit that rewrites the body on purpose.
+(edit and edit-comment only, a flag of this transport, never passed to gh) skips that read, for an edit that rewrites the
+body on purpose. `edit-comment` is held to the same rule for the comment it replaces, with every heading of that comment
+counted (#858).
 
 A login GitHub does not assign is named in a warning on stderr; the exit code stays 0, because the issue was written.
 
@@ -72,7 +74,8 @@ VALUE_FLAGS = {
     "pr-edit": {"--repo": "repo", "-R": "repo", "--title": "title", "-t": "title", "--body": "body", "-b": "body",
                 "--body-file": "body_file", "-F": "body_file"},
 }
-BOOL_FLAGS = {"edit": {"--remove-milestone": "remove_milestone", "--allow-heading-loss": "allow_heading_loss"}}
+BOOL_FLAGS = {"edit": {"--remove-milestone": "remove_milestone", "--allow-heading-loss": "allow_heading_loss"},
+              "edit-comment": {"--allow-heading-loss": "allow_heading_loss"}}
 LIST_KEYS = {"label", "assignee", "add_label", "remove_label", "add_assignee", "remove_assignee"}
 
 
@@ -354,6 +357,8 @@ def edit_comment(opts, pos):
     if body is None:
         raise Refuse("`edit-comment` needs --body-file")
     to.settle(f"/issues/comments/{pos[0]}")
+    if not opts.get("allow_heading_loss"):
+        keep_headings(to, body, comment=pos[0])
     return to.run(f"/issues/comments/{pos[0]}", ["-X", "PATCH"] + WRITE, {"body": body})
 
 
@@ -437,18 +442,25 @@ def pr_edit(opts, pos):
     return to.run(f"/pulls/{to.n}", ["-X", "PATCH"] + WRITE, patch)
 
 
-def keep_headings(to, body):
+def keep_headings(to, body, comment=None):
     """#345: read the body this edit replaces; refuse (18) when a heading above its Current Status would be gone.
+    With `comment` (its id, #858): the comment, and any heading of it.
 
     A body that cannot be read is not replaced: an edit overwrites, and what it would lose cannot be told."""
-    r = to.call(f"/issues/{to.n}", ["--jq", '.body // ""'])
+    what = f"comment {comment} in {to.subj}" if comment else to.subj
+    r = to.call(f"/issues/comments/{comment}" if comment else f"/issues/{to.n}", ["--jq", '.body // ""'])
     if r.returncode != 0:
         said = ((r.stderr or "").strip() or (r.stdout or "").strip()).split("\n")[0]
-        raise gh_rest.GhError(f"could not read the body of {to.subj} that this edit would replace, so nothing was written: "
+        raise gh_rest.GhError(f"could not read the body of {what} that this edit would replace, so nothing was written: "
                               f"{said or f'gh exited {r.returncode}'}", gh_rest.hint_for(r.stderr or "", to.subj), r.returncode)
-    missing = heading_keep.lost(r.stdout or "", body)
+    missing = heading_keep.lost(r.stdout or "", body, whole=bool(comment))
     if missing:
         shown = ", ".join(f"'{h}'" for h in missing[:8]) + (f" and {len(missing) - 8} more" if len(missing) > 8 else "")
+        if comment:
+            raise Refuse(f"this edit would drop {len(missing)} heading(s) of {what}: {shown}. Nothing was written. "
+                         f"edit-comment overwrites the whole comment: read it in the same call that sends it and keep "
+                         f"what it holds. If the whole comment is meant to be rewritten, send it again with "
+                         f"--allow-heading-loss", code=18)
         raise Refuse(f"this edit would drop {len(missing)} heading(s) of {to.subj} above its Current Status: {shown}. "
                      f"Nothing was written. An edit overwrites the whole body: read it in the same call that sends it "
                      f"and keep everything above `## Current Status`. If the whole body is meant to be rewritten, "

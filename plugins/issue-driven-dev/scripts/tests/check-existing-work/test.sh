@@ -23,6 +23,7 @@ cat > "$W/bin/gh" <<'SHIM'
 echo "$*" >> "$FX/calls.log"
 [ "$1" = "api" ] || { echo "unexpected porcelain gh $*" >&2; exit 1; }
 path="$2"
+pre=""; db=main; case "$path" in repos/acme/app|repos/acme/app/*) pre=code_ db=trunk ;; esac   # the separate code repository (#861)
 rest_prs() { # porcelain jsonl → REST pulls array
   if [ -f "$1" ]; then
     jq -s 'map({number, body, html_url:.url, created_at:.createdAt, merged_at:.mergedAt,
@@ -34,8 +35,8 @@ case "$path" in
   repos/*/pulls\?*)
     case "$path" in *"&page=1") : ;; *) echo '[]'; exit 0 ;; esac
     case "$path" in
-      *state=open*)   [ -f "$FX/fail_pr_open" ] && { echo "boom" >&2; exit 1; }; rest_prs "$FX/pr_open.jsonl" ;;
-      *state=closed*) [ -f "$FX/fail_pr_merged" ] && { echo "boom" >&2; exit 1; }; rest_prs "$FX/pr_merged.jsonl" ;;
+      *state=open*)   [ -f "$FX/fail_${pre}pr_open" ] && { echo "boom" >&2; exit 1; }; rest_prs "$FX/pr_${pre}open.jsonl" ;;
+      *state=closed*) [ -f "$FX/fail_${pre}pr_merged" ] && { echo "boom" >&2; exit 1; }; rest_prs "$FX/pr_${pre}merged.jsonl" ;;
       *) echo "unexpected pulls query $path" >&2; exit 1 ;;
     esac ;;
   repos/*/issues/*) n="${path##*/}"
@@ -43,7 +44,7 @@ case "$path" in
     jq '{created_at:.createdAt, state:(.state|ascii_downcase)}' "$FX/issue_$n.json" ;;
   repos/*/*)
     [ -f "$FX/fail_repo_view" ] && { echo "boom" >&2; exit 1; }
-    echo '{"full_name":"test/repo","default_branch":"main"}' ;;
+    printf '{"full_name":"test/repo","default_branch":"%s"}\n' "$db" ;;
   *) echo "unexpected api $path" >&2; exit 1 ;;
 esac
 SHIM
@@ -163,6 +164,7 @@ OUT=$(run 258)
 assert_eq "own idd/N-* PR → resume" "resume" "$(verdict "$OUT" 258)"
 pr open 31 "codex/258-x" ppp $NEWER "" 'Refs #258'
 OUT=$(run 258)
+# spectra-scenario: idd-existing-work-lookup / Own PR and a foreign declaring PR
 assert_eq "own PR plus a foreign declaring PR → blocked" "blocked" "$(verdict "$OUT" 258)"
 
 # ── 7. failure and truncation are unknown, never clear ──────────────────────
@@ -468,5 +470,58 @@ PATH="$W/bin:$PATH" bash "$SCRIPT" --skip-branches --issues-file "$W/absent.json
 assert_eq "a file that cannot be read is a usage error (exit 2)" 2 "$?"
 PATH="$W/bin:$PATH" bash "$SCRIPT" --skip-branches test/repo >/dev/null 2>"$W/stderr"
 assert_eq "no number and no file is still a usage error (exit 2)" 2 "$?"
+
+# ── a separate code repository (#861) ───────────────────────────────────────
+# spec-example: idd-existing-work-lookup / the pull requests of a separate code repository
+CO="$W/hub/acme/app"; mkdir -p "$CO"; git_fixture_init "$CO" --bare -b trunk
+git "${GIT_ENV[@]}" clone -q --template= "$CO" "$W/code" 2>/dev/null; C="$W/code"
+cg() { git -C "$C" "${GIT_ENV[@]}" "$@"; }
+cg checkout -q -b trunk; cg commit -q --allow-empty -m A; cg push -q origin trunk 2>/dev/null
+crun() { PATH="$W/bin:$PATH" IDD_CLOSE_STAGE_TEST=1 bash "$SCRIPT" --cwd "$C" "$@" test/repo $NUMS 2>"$W/stderr"; }
+S1=$(printf '1%.0s' $(seq 40)); S2=$(printf '2%.0s' $(seq 40)); S3=$(printf '3%.0s' $(seq 40))
+reset_fx; for n in 11 12 13 14 15; do issue $n OPEN $ISSUE_T; done; NUMS="11 12 13 14 15"
+pr code_open 5 "codex/x" $S1 $NEWER "" "Refs test/repo#11"
+pr code_open 6 "codex/y" $S1 $NEWER "" $'Refs #12\n\nsee test/repo#13'
+pr code_open 7 "codex/z" $S1 $OLDER "" "Refs test/repo#14"
+pr code_merged 8 "codex/w" $S2 $NEWER $NEWER "Closes Test/Repo#15"
+OUT=$(crun)
+assert_eq "code repository: an open PR that declares OWNER/REPO#N blocks" "blocked ['E1']" "$(verdict "$OUT" 11) $(kinds "$OUT" 11)"
+assert_eq "… the evidence names that repository" "PR acme/app#5 acme/app" "$(field "$OUT" "d['issues']['11']['evidence'][0]['ref'] + ' ' + d['issues']['11']['evidence'][0]['repo']")"
+assert_eq "… a bare #N there is that repository's own number" "clear []" "$(verdict "$OUT" 12) $(kinds "$OUT" 12)"
+assert_eq "… a mention is shown and does not block" "clear ['E2']" "$(verdict "$OUT" 13) $(kinds "$OUT" 13)"
+assert_eq "… a PR older than the issue is not reported" "clear []" "$(verdict "$OUT" 14) $(kinds "$OUT" 14)"
+assert_eq "… a merged declaring PR blocks an open issue" "blocked ['E3']" "$(verdict "$OUT" 15) $(kinds "$OUT" 15)"
+assert_eq "… its open list was read once for the five issues" 1 "$(grep -c 'repos/acme/app/pulls?state=open' "$FX/calls.log")"
+assert_eq "… and its merged list once" 1 "$(grep -c 'repos/acme/app/pulls?state=closed' "$FX/calls.log")"
+
+# spec-example: idd-existing-work-lookup / the branches of a separate code repository are judged by that repository
+NUMS=11; reset_fx; issue 11 OPEN $ISSUE_T
+cg commit -q --allow-empty -m B; cg branch idd/11; cg commit -q --allow-empty -m C; cg push -q origin trunk 2>/dev/null
+assert_eq "code repository: idd/N that its default branch (trunk, not main) contains is no evidence" "clear []" "$(OUT=$(crun); echo "$(verdict "$OUT" 11) $(kinds "$OUT" 11)")"
+cg checkout -q -B idd/11 trunk; cg commit -q --allow-empty -m topic; cg push -q origin idd/11 2>/dev/null; TOPIC=$(cg rev-parse HEAD); cg checkout -q trunk
+OUT=$(crun); assert_eq "… a branch with a commit of its own is work to resume" "resume ['E4']" "$(verdict "$OUT" 11) $(kinds "$OUT" 11)"
+touch "$FX/fail_code_pr_open"; OUT=$(crun)
+assert_eq "… while that repository's PR list cannot be read the verdict is unknown, the evidence stays" "unknown ['E4']" "$(verdict "$OUT" 11) $(kinds "$OUT" 11)"
+assert_grep "… and the reason names the lookup" "the open pull requests of origin (acme/app) could not be read" "$(field "$OUT" "d['issues']['11']['reason']")"
+pr code_merged 21 "codex/w" $S2 $NEWER $NEWER "Closes test/repo#11"
+OUT=$(crun)
+assert_eq "… the merged list is read all the same: its declaring PR blocks" "blocked ['E3', 'E4']" "$(verdict "$OUT" 11) $(kinds "$OUT" 11)"
+rm -f "$FX/pr_code_merged.jsonl" "$FX/fail_code_pr_open"; touch "$FX/fail_code_pr_merged"; pr code_open 22 "codex/w" $S2 $NEWER "" "Refs test/repo#11"
+assert_eq "… and the other way round: the open PR blocks when the merged list cannot be read" "blocked ['E1', 'E4']" "$(OUT=$(crun); echo "$(verdict "$OUT" 11) $(kinds "$OUT" 11)")"
+rm -f "$FX/pr_code_open.jsonl" "$FX/fail_code_pr_merged"; touch "$FX/fail_code_pr_open"
+pr open 20 "codex/x" aaa $NEWER "" "Refs #11"
+assert_eq "… a pull request that certainly blocks still blocks" "blocked" "$(verdict "$(crun)" 11)"
+rm -f "$FX/fail_code_pr_open" "$FX/pr_open.jsonl"
+printf '[{"event":"reopened","created_at":"2026-10-09T00:00:00Z"}]' > "$FX/events_11.json"
+pr code_merged 9 "idd/11" "$TOPIC" $NEWER $NEWER "Refs test/repo#11"
+OUT=$(crun)
+assert_eq "code repository: squashed and reopened: the merged PR is shown, its leftover branch is not work to resume" "clear ['E3']" "$(verdict "$OUT" 11) $(kinds "$OUT" 11)"
+rm -f "$FX/pr_code_merged.jsonl"; pr code_merged 9 "idd/11" "$TOPIC" $OLDER $OLDER "an older pull request, no reference"
+OUT=$(crun)
+assert_eq "code repository: a leftover of a PR merged before the issue is not work to resume either" "clear []" "$(verdict "$OUT" 11) $(kinds "$OUT" 11)"
+OUT=$(crun --skip-branches)
+assert_eq "--skip-branches does not look at origin" "[]" "$(kinds "$OUT" 11)"
+cg remote set-url origin https://gitlab.example/acme/app.git; OUT=$(crun)
+assert_grep "origin on another host: a note says its pull requests were not looked at" "were not looked at" "$(field "$OUT" "' '.join(d.get('notes', []))")"
 
 print_summary "check-existing-work"
