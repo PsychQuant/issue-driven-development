@@ -159,4 +159,21 @@ IDD_TESTS_DIR="$W/t361" bash "$AGG" > "$W/o361c" 2>&1
 assert_exit "#361: run with nothing skipped → 0" 0 $?
 refute_grep "#361: a run with nothing skipped prints no heading for it" "skipped checks" "$(cat "$W/o361c")"
 
+# #532: CI shares the suites among jobs. Together the shards run every suite once; a value that is not k/n stops.
+for n in a b c d e f g; do mkdir -p "$W/t532/$n"; printf 'echo x >> "%s/ran-%s"\n[ -z "${IDD_SUITE_SHARD:-}" ]\n' "$W" "$n" > "$W/t532/$n/test.sh"; done
+for k in 1 2 3; do
+  IDD_SUITE_SHARD="$k/3" IDD_TESTS_DIR="$W/t532" bash "$AGG" > "$W/o532-$k" 2>&1
+  assert_exit "#532: shard $k/3 passes, and its suites do not inherit the variable → 0" 0 $?
+done
+assert_eq "#532: the three shards ran each of the seven suites once" "7 7" "$(ls "$W"/ran-* | wc -l | tr -d ' ') $(cat "$W"/ran-* | wc -l | tr -d ' ')"
+assert_grep "#532: a shard says how many suites it left to the others" "shard 1/3: 3 of 7 suites ran here" "$(cat "$W/o532-1")"
+rm -f "$W"/ran-*
+for bad in 0/3 4/3 3 1/0 a/b '1/3 ' 01/3 -1/3; do
+  IDD_SUITE_SHARD="$bad" IDD_TESTS_DIR="$W/t532" bash "$AGG" > "$W/o532-bad" 2>&1
+  assert_exit "#532: shard [$bad] is refused → 2" 2 $?
+done
+assert_eq "#532: ...and no suite ran" "0" "$(find "$W" -maxdepth 1 -name 'ran-*' | wc -l | tr -d ' ')"
+IDD_SUITE_SHARD=3/3 IDD_TESTS_DIR="$W/t361" bash "$AGG" > "$W/o532-empty" 2>&1
+assert_exit "#532: a shard with no suite in it fails, it does not pass on nothing → 1" 1 $?
+
 print_summary "run-all-tests-self"

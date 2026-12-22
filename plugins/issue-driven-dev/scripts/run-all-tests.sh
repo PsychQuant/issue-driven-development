@@ -25,6 +25,9 @@
 # Env:
 #   IDD_TESTS_DIR      override the suites dir (aggregator self-tests use this)
 #   IDD_SUITE_TIMEOUT  per-suite seconds (default 180)
+#   IDD_SUITE_SHARD    k/n, 1 <= k <= n: run only every n-th suite of the sorted list, starting at the k-th (#532).
+#                      The shards 1/n … n/n together run every suite once. Any other value stops with exit 2:
+#                      a value read as "all" or "none" would hide suites that did not run.
 #
 # Logs: one <suite>.log per suite, in a directory made for this run under $TMPDIR. When a
 # suite failed, the summary's last line (`logs: <dir>`) names the directory and it is left
@@ -43,6 +46,18 @@ if [ ! -d "$TESTS_DIR" ]; then
   echo "✗ tests dir not found: $TESTS_DIR" >&2
   exit 2
 fi
+
+SHARD_K=1; SHARD_N=1
+if [ -n "${IDD_SUITE_SHARD:-}" ]; then
+  if [[ "$IDD_SUITE_SHARD" =~ ^([1-9][0-9]?)/([1-9][0-9]?)$ ]] && [ "${BASH_REMATCH[1]}" -le "${BASH_REMATCH[2]}" ]; then
+    SHARD_K="${BASH_REMATCH[1]}"; SHARD_N="${BASH_REMATCH[2]}"
+  else
+    echo "✗ IDD_SUITE_SHARD is k/n with 1 <= k <= n, got: $IDD_SUITE_SHARD" >&2
+    exit 2
+  fi
+fi
+# Not for the suites: one of them runs this script on a directory of its own.
+unset IDD_SUITE_SHARD
 
 run_with_timeout() { # seconds cmd... — portable watchdog (macOS has no coreutils timeout)
   local secs="$1"; shift
@@ -77,7 +92,10 @@ TOTAL=0; FAILED=0; SKIPPED=0
 declare -a ROWS=()
 declare -a SKIPS=()
 shopt -s nullglob
+INDEX=0
 for t in "$TESTS_DIR"/*/test.sh; do
+  INDEX=$((INDEX + 1))
+  [ $(( (INDEX - 1) % SHARD_N )) -eq $((SHARD_K - 1)) ] || continue
   name="$(basename "$(dirname "$t")")"
   TOTAL=$((TOTAL + 1))
   secs="$SUITE_TIMEOUT"
@@ -119,6 +137,7 @@ if [ "$SKIPPED" -gt 0 ]; then
 fi
 echo "───────────────────────────────────"
 echo "suites: $TOTAL, failed: $FAILED"
+[ "$SHARD_N" -eq 1 ] || echo "shard $SHARD_K/$SHARD_N: $TOTAL of $INDEX suites ran here"
 # The logs are kept when something failed, which is when they are read; a run where every
 # suite passed removes its own directory, so repeated runs do not pile directories up.
 if [ "$TOTAL" -gt 0 ] && [ "$FAILED" -eq 0 ]; then

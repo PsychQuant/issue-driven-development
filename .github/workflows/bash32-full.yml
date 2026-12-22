@@ -1,0 +1,31 @@
+# bash32-full.yml — every fixture suite with the bash 3.2 that macOS ships, started by hand (#532).
+# It measures how long the whole set takes on a macOS runner and which suites fail there. It is not a check of a pull
+# request: tests.yml runs the suites that broke under 3.2 before. Start it with
+#   gh workflow run bash32-full.yml
+name: bash32-full
+on:
+  workflow_dispatch:
+jobs:
+  bash32-full:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    runs-on: macos-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install egress parser and skill test dependencies
+        run: python3 -m pip install PyYAML==6.0.2 -r plugins/issue-driven-dev/scripts/requirements-egress.txt
+      - name: Run this shard with bash 3.2
+        env:
+          IDD_SUITE_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+          IDD_SUITE_TIMEOUT: "2400"
+        run: |
+          mkdir -p "$RUNNER_TEMP/bash32" && ln -s /bin/bash "$RUNNER_TEMP/bash32/bash"
+          export PATH="$RUNNER_TEMP/bash32:$PATH"
+          bash -c '[ "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}" = 3.2 ]' || { echo "the bash on PATH is not 3.2"; exit 1; }
+          bash plugins/issue-driven-dev/scripts/run-all-tests.sh

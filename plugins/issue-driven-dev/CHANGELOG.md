@@ -406,6 +406,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **CI shares the suites among three jobs, and a workflow started by hand runs all of them with bash 3.2 (#532).** In one
+  job they took 39 of the 40 minutes allowed. `run-all-tests.sh` takes `IDD_SUITE_SHARD=k/n`; the shards together run
+  every suite once, and any other value stops. `bash32-full.yml` runs the whole set on macOS runners; it is no check of
+  a pull request.
 - **`delete-branch` is stricter about the branch it deletes (#650, #651, #652).** The remote branch is deleted with a
   lease on the verified commit, so a commit pushed at the last moment is no longer lost; it is kept when the default
   branch has an `on: delete` workflow, or one whose events cannot be read. The local branch is kept when git cannot
