@@ -53,6 +53,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   work of several issues names only one of them. `next` and the list of `start` now read the commits those branches have
   and the default branch does not: a subject that ends in `(#N)`, or a line that starts with `Refs` and names it. Changes
   `idd-857-shared-branch-commits` and `idd-857-fix1`.
+- **A declared `no behaviour change` is reviewed with its definition (#876).** The reviewers were told only that any
+  behaviour change is HIGH, so an issue that changed nothing but a test got HIGH findings about the test. Their rules now
+  quote what counts as behaviour and the four exemptions from `references/spec-wrapper.md`, the one place they are
+  written, and say that tests alone are reviewed as tests. When the text cannot be read, no rules are written. Change
+  `idd-876-exemption-definition`.
 - **A correction made in a linked worktree of a submodule keeps its earlier version (#875).** `/idd-edit --correct` found
   the main working tree only when the common git directory is named `.git`; in a submodule it kept the replaced text in
   the linked worktree, where `git worktree remove` deletes it without a word. It now asks `scripts/lib/mainworktree.py`,

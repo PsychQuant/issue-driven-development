@@ -115,7 +115,10 @@ Spectra 的 skill（`spectra-discuss`、`spectra-propose`、`spectra-apply`、`s
 
 ## 2. 決定這張 issue 留下什麼
 
-Preflight 回 `init-openspec` 或 `install-spectra` 時也先做這一步（#544）。先問一句：這張 issue 的改動，會不會讓 repo 裡任何 skill、script、hook、rule 的行為不同（印出或貼出的文字、結束碼、寫入或刪除的檔案、對外的呼叫、問的問題、跑的步驟）？
+Preflight 回 `init-openspec` 或 `install-spectra` 時也先做這一步（#544）。
+
+<!-- >>> no-behaviour-change：scripts/lib/reviewrules.py 把這兩行標記之間的文字逐字交給 reviewer，定義與四種豁免只寫在這裡（#876） -->
+先問一句：這張 issue 的改動，會不會讓 repo 裡任何 skill、script、hook、rule 的行為不同（印出或貼出的文字、結束碼、寫入或刪除的檔案、對外的呼叫、問的問題、跑的步驟）？
 
 - 會 → 寫規格（第 3 步起）。
 - 不會 → 宣告 `**Spec**: no behaviour change`，跳到第 6 步。只有這四種，不得依性質相似類推第五種：
@@ -123,6 +126,8 @@ Preflight 回 `init-openspec` 或 `install-spectra` 時也先做這一步（#544
   - (b) 一次性的分析：沒有呼叫者的 script 與它的報告。
   - (c) 只改測試或 CI 設定。
   - (d) 重構之後，上面列的每一種行為都沒有變。
+<!-- <<< no-behaviour-change -->
+
 - 做完但 repo 內沒有任何改動的 issue（工作在 repo 以外，例如清理這台機器的 worktree）用 (d)：沒有改動，每一種行為自然都沒有變。Implementation Complete 另外寫一行 `**Repository change**: none`（#866）；`idd-close` 靠它分辨「做完、沒有改動」與「放棄」，判定在 `scripts/no-repo-change.py`。
 
 宣告會被 `idd-verify` 的 Regression lens 審：範圍內有任何行為改動就是 HIGH。拿不準就寫規格。

@@ -430,10 +430,16 @@ def cmd_rules(a):
     if a.profile == "code" and a.spec_form not in reviewrules.SPEC_FORMS:
         raise Fail(64, f"--profile code needs --spec-form, one of {', '.join(reviewrules.SPEC_FORMS)}")
     settled = os.path.join(os.path.abspath(d), "settled.md")
+    texts = {}
     for seat in reviewrules.SEATS:
         where = "" if not os.path.exists(settled) else "The section EARLIER ROUNDS below" if seat == "codex" \
             else f"The file {settled} (read it with your file tool)"
-        write(os.path.join(d, f"rules_{seat}.md"), reviewrules.rules(seat, a.profile, a.spec_form, where))
+        try:
+            texts[seat] = reviewrules.rules(seat, a.profile, a.spec_form, where)
+        except reviewrules.NoContract as why:
+            raise Fail(2, f"{why}, so the declared exemption cannot be reviewed; no rules were written")
+    for seat, text in texts.items():
+        write(os.path.join(d, f"rules_{seat}.md"), text)
     print(f"rules_<seat>.md written for {', '.join(reviewrules.SEATS)}")
 
 

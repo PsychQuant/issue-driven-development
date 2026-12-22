@@ -954,3 +954,39 @@ tests:
   - plugins/issue-driven-dev/scripts/tests/check-plugin-presence/test.sh
   - plugins/issue-driven-dev/scripts/tests/actionability-gate/test.sh
 -->
+
+---
+### Requirement: A declared exemption is reviewed with its definition
+
+When the issue declares `no behaviour change`, the rules of every seat SHALL hold, next to the rule that any behaviour change is HIGH, the definition of behaviour and the four cases (a) to (d) in which the declaration is right, word for word as step 2 of `references/spec-wrapper.md` has them. They SHALL be read from that file when the rules are written, from between its two `no-behaviour-change` markers, and SHALL NOT be kept a second time in the plugin. The rules SHALL say that a change of one of the four cases is not reported as a behaviour change, and that a diff of only tests or CI settings is reviewed as tests: whether what they check is right, what they leave out, whether they can still fail.
+
+When the file cannot be read, a marker is missing or the four cases are not between the markers, `verify-round.py rules` SHALL exit 2, name the file and write no rules file.
+
+#### Scenario: An issue that changes only tests
+
+- **GIVEN** an issue that declares `no behaviour change` under case (c)
+- **WHEN** the rules of the six seats are written
+- **THEN** each of them quotes the definition and the four cases and says how tests alone are reviewed
+
+##### Example: what a declared exemption is reviewed with
+
+| The contract | `rules` with `no-behaviour-change` |
+| --- | --- |
+| whole | exit 0; all six files quote the definition and (a) to (d) |
+| missing, without case (c), or without the closing marker | exit 2, no rules file |
+
+<!-- @trace
+source: idd-876-exemption-definition
+updated: 2026-12-23
+code:
+  - plugins/issue-driven-dev/scripts/test-claims.py
+  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/lib/reviewrules.py
+  - plugins/issue-driven-dev/scripts/verify-round.py
+  - plugins/issue-driven-dev/references/spec-wrapper.md
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/close-test-file-pattern/test.sh
+  - plugins/issue-driven-dev/scripts/tests/verify-round/rounds.sh
+-->
