@@ -918,6 +918,8 @@ tests:
 
 In a round with a cross-model seat, `idd-verify` SHALL run `scripts/verify-round.py probe` before it dispatches any reviewer: one request of fixed text, without anything of the repository, limited to 30 seconds and ended by the program five seconds later when it has not ended itself, never repeated. It has three answers and no other: exit 0, available; exit 10, the quota is used up (the answer holds both `HTTP 429` and `usage_limit_reached`), with the reset time and its offset when the answer gives a number that reads; exit 11, cannot tell, for everything else. On 0 and on 11 the seats are dispatched as usual, without a question.
 
+A call that is out of time and cannot be ended gets the same answer, cannot tell: the system refuses the signal, or the process group is gone. This happens when the call ends by itself in that very moment (macOS then answers `EPERM`). The program SHALL wait at most five more seconds for it and SHALL NOT fail because of it, neither in `verify-round.py probe` nor in `close-stage.py init`, which makes the same probe.
+
 On 10 the round SHALL NOT start unnoticed. With `--accept-no-cross-model` the seat is left out and recorded as `quota`: it counts in T and not in R of the reviewers line, the report has a `Process Gaps` line, and no close stage merges on it. Without the flag an attended run SHALL ask (wait for the reset, go on without the seat, cancel), and an unattended call of `idd-verify` SHALL end before any reviewer is dispatched and post nothing. A round that ends here prints `Verify stopped: cross-model probe — <the line of the probe>` last.
 
 #### Scenario: The quota is used up and nobody can be asked
@@ -937,20 +939,17 @@ On 10 the round SHALL NOT start unnoticed. With `--accept-no-cross-model` the se
 | a plain 429, a 5xx, exit 0 without an answer | cannot tell |
 | does not start, does not end in time | cannot tell; what was started is ended |
 
-<!-- @trace
-source: idd-629-probe-the-cross-model-seat
-updated: 2026-12-20
-code:
-  - plugins/issue-driven-dev/skills/idd-comment/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-update/SKILL.md
-  - plugins/issue-driven-dev/scripts/plugin-dirs.py
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/skills/idd-all-chain/SKILL.md
-  - plugins/issue-driven-dev/references/config-protocol.md
-tests:
-  - plugins/issue-driven-dev/scripts/tests/skill-arg-parsing/test.sh
-  - plugins/issue-driven-dev/scripts/tests/repo-current-name/test.sh
-  - plugins/issue-driven-dev/scripts/tests/reply-calibrate-header/test.sh
-  - plugins/issue-driven-dev/scripts/tests/check-plugin-presence/test.sh
-  - plugins/issue-driven-dev/scripts/tests/actionability-gate/test.sh
--->
+#### Scenario: The call cannot be ended when its time is up
+
+- **GIVEN** a `codex-call` that has not ended in time
+- **WHEN** the signal that ends it fails
+- **THEN** the answer is cannot tell, and the run goes on
+
+##### Example: a call that cannot be ended
+
+| When the signal is sent | `verify-round.py probe` | `close-stage.py init` |
+| --- | --- | --- |
+| the call has just ended and nobody has collected it yet | exit 11 | exit 0, the run state is written |
+| the system answers that it is not permitted | exit 11 | exit 0, the run state is written |
+| the system answers that there is no such process group | exit 11 | exit 0, the run state is written |
+| the system does not permit it and the call goes on | exit 11, five seconds later at most | the same probe |
