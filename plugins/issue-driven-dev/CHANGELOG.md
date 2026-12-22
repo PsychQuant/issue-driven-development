@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A probe of the cross-model seat that runs out of time no longer stops the run (#877).** When `codex-call` ended by
+  itself in the moment its time was up, macOS refused the signal that ends it and `close-stage.py init` failed with
+  `PermissionError`, so `/idd-all` stopped before it had begun; `verify-round.py probe` failed the same way. The answer is
+  now "cannot tell", as for every probe without an answer in time, and a call that cannot be ended is waited for five more
+  seconds at most. Change `idd-877-codexprobe-killpg`.
+
 ## [7.1.0] - 2026-12-23
 
 Rest mode works again with a local CI gate; no breaking change.

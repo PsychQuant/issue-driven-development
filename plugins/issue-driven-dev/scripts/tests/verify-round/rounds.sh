@@ -246,4 +246,19 @@ while any(map(alive, pids)) and time.time() < end: time.sleep(0.05)
 assert len(pids) == 2 and not any(map(alive, pids)), pids
 PY
 assert_exit "a call that does not end is ended from here, with what it started" 0 $?
+# #877: the call has run out of time and the signal that ends it fails. probe-end.py runs the script itself and replaces
+# only the wait and the signal.
+# spectra-scenario: idd-verify / The call cannot be ended when its time is up / a call that cannot be ended
+cannot_end() { # name, how probe-end.py lets the signal fail, seconds the call goes on
+  local t=$SECONDS
+  OUT=$(SLEEPS="$3" python3 "$HERE/probe-end.py" "$2" "$VR" probe --codex-call "$W/bin/probe-call" 2> "$W/err"); RC=$?
+  assert_exit "$1: cannot tell" 11 "$RC"; assert_grep "… and says so" "cannot tell (no answer in time); the seat is dispatched as usual" "$OUT"
+  assert_eq "… without an error" "" "$(tail -1 "$W/err")"; TOOK=$((SECONDS - t))
+}
+cannot_end "the call ended just before the signal" ended ""
+cannot_end "the signal is not permitted" eperm 600
+cannot_end "there is no such process group" esrch 600
+cannot_end "the signal is not permitted and the call goes on" refused 60
+assert_true "… it is not waited for ($TOOK s)" "[ $TOOK -lt 45 ]"
+kill $(cat "$CALL_LOG.pid") 2>/dev/null
 vr seat --dir "$D" --skipped quota; assert_eq "a seat left out for it is recorded as that" "cross-model not run (its quota is used up)" "$OUT"
