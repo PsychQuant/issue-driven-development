@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [7.0.0] - 2026-12-22
+
+Ships #830 (BREAKING) and everything merged since 6.0.0.
+
 ### Added
 
 - **`/idd-all` says so when the session is not in `auto` permission mode (#341).** An unattended run has nobody to
