@@ -724,7 +724,7 @@ For the class `verified` the report SHALL say that such an issue continues when 
 
 The report names paths of one closed list, and no other: the directory of an issue; what was at the place of the directory of an issue when `next` found that place taken (requirement "Each issue of a rest run runs in a directory of its own"); and a temporary folder that a `next` made for the clone of an issue and that is still there. When the folder of the directories was moved while the clone of an issue was made (requirement "What a rest run does not guard against"), the reason of that issue SHALL say so and give the name of its temporary folder, which moved with it. Under the entry of every issue, whether it is recorded as closed, as stopped or as in flight, the report SHALL name each such path of that issue, on a line of its own and as it is: neither shortened nor with its white space folded. When it names at least one, it SHALL say once that rest mode removes no directory; that a directory may hold work that exists nowhere else (commits that were not pushed, changes that were not committed, a stash, a tag, records of the plugin); that a person looks at it and deletes it; that a later rest run does not take up an issue whose directory is still there; and that the person can ask for the list of the rest directories to see what each holds before deciding (requirement "The directories of issues can be listed for a person"). The report SHALL NOT name a command for the person to type. Under the entry of an issue that is in flight when `report` runs, the report SHALL name its directory and say that the issue was handed out and has no recorded outcome. When `record` found the working tree at `--cwd` changed while the issue ran, the report SHALL say which of the checked-out commit, the branch, the files and the stash changed, and that rest mode does not write there (requirement "A rest run leaves the working tree it was started in as it was").
 
-In a run on the direct-commit path the report SHALL say, under the entry of every issue whose directory is the clone the run made and holds commits (of a local branch, or checked out on no branch) that no remote-tracking ref there holds, that those commits were not pushed, how many they are, and their abbreviated ids (at most ten, then how many more); commits it cannot count it SHALL say it could not read. `start` SHALL say the same of a run that was never ended with its report. They are on the default branch of that directory, where no branch and no pull request shows them.
+In a run on the direct-commit path the report SHALL say, under the entry of every issue whose directory is the clone the run made and holds commits (of a local branch, or checked out on no branch) that no remote-tracking ref there holds, that those commits were not pushed, how many they are, and their abbreviated ids (at most ten, then how many more); commits it cannot count it SHALL say it could not read; for an issue whose push has an open outcome it says that instead (requirement "A rest run takes one path for all its issues"). `start` SHALL say the same of a run that was never ended with its report. They are on the default branch of that directory, where no branch and no pull request shows them.
 
 The report tells a person to take one kind of step, and this list is closed: delete a path the report names after looking at it. A check of this capability SHALL take that step and see the result: a later run hands the issue out again while it is a candidate without other existing work. Looking at a directory, a branch, a commit or a pull request is not such a step. No line under an issue recorded as stopped SHALL tell the person to name the issue (`/idd-all #N`).
 
@@ -838,27 +838,18 @@ The path of the directory is on the line below `#5`, in the part of the issues h
 
 
 <!-- @trace
-source: idd-583-rest-direct-commit
+source: idd-583-fix2
 updated: 2026-12-22
 code:
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/scripts/rest-queue.py
-  - plugins/issue-driven-dev/references/parallel-orchestration.md
-  - plugins/issue-driven-dev/CLAUDE.md
-  - plugins/issue-driven-dev/README.md
-  - plugins/issue-driven-dev/scripts/close-stage.py
-  - plugins/issue-driven-dev/references/batch-and-cluster.md
-  - plugins/issue-driven-dev/references/pr-flow.md
-  - docs/commands.md
-  - plugins/issue-driven-dev/references/usecase-routing.md
   - plugins/issue-driven-dev/scripts/lib/reststate.py
-  - docs/workflows.md
   - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/scripts/rest-queue.py
+  - plugins/issue-driven-dev/references/close-stage-rerun.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
-  - plugins/issue-driven-dev/scripts/tests/rest-queue/lib.sh
-  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
   - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
 -->
 
 ---
@@ -2251,6 +2242,10 @@ An issue on this path has no branch that shows how far it came. For an issue in 
 
 `close-stage.py run` SHALL find a push that this run of an issue of a rest run already made, as it finds a merge: when the result at `--cwd` was written by the same run (its `run_id`) and says `pushed`, it SHALL answer pushed from that result; when it says that a push was started, `run` SHALL fetch the default branch of `origin` and answer pushed when that branch holds the commit, go on as if no push had been started when it does not, and stop and keep the result when that cannot be read. It SHALL push nothing for an answer it finds this way. The result written before the push SHALL hold what the result of a push holds apart from the push itself.
 
+A `git push` that fails does not show that `origin` refused it: the connection can end after `origin` took the commit. The close stage SHALL then fetch the default branch again: when it holds the commit, the push is a push that was made; when it does not, the push was refused (`push_attempted` `refused`) and the issue stops; when that cannot be read, the outcome is open, the result keeps `push_attempted` true, nothing is closed and nothing is pushed again before `origin` was read. The close stage SHALL name the default branch by its full name (`refs/heads/<name>`, `refs/remotes/origin/<name>`), so that a tag called like it is not taken for it, and SHALL tell a history without a common commit (the commit is not there) from an answer git cannot give.
+
+While the outcome of a push of an issue of a rest run is open, `reset` SHALL keep the result and the run of the issue, whatever its options, and `init` SHALL write no run state there and exit with code 3. `idd-all` SHALL run the close stage once more after a minute, and SHALL then stop the issue with the reason it gives and record it. The report SHALL say under that issue that a push was started, that it is not known whether it landed, and how it is settled, and SHALL NOT call its commits unpushed. `close-stage.py run` in that directory settles it later, with the token while the rest run goes on and without one after it ended.
+
 #### Scenario: an issue that stops leaves its commits behind
 
 - **GIVEN** a rest run on the direct-commit path in which #5 stopped at verified with two commits
@@ -2295,12 +2290,25 @@ An issue on this path has no branch that shows how far it came. For an issue in 
 | --- | --- |
 | `pushed`, of this run | `pushed`, with the same `done_at` |
 | a push was started, and `origin/main` holds the commit | `pushed`, also for the session that took the run over; the result then says so |
-| a push was started, and `origin/main` does not hold the commit | goes on, and pushes it |
+| a push was started, and `origin/main` does not hold the commit | goes on, and pushes it, also when a tag called `main` or `origin/main` is at the commit |
+| a push was started, and `origin/main` has no commit in common with it | goes on, and stops because `origin/main` has commits the directory does not |
 | a push was started, and `origin` cannot be read | `stopped` with `push_attempted` true, and the result is kept |
 
 - **GIVEN** a rest run on the direct-commit path with #7 in flight, and the result of the row
 - **WHEN** `close-stage.py run` runs with the token of the run
 - **THEN** it answers as the row says
+
+##### Example: a push that fails is looked up on origin
+
+| `git push` exits with a code other than 0, and `origin/main` | `run` answers | the result and the run of #7 after `reset --finish yes` |
+| --- | --- | --- |
+| holds the commit | `pushed` | removed |
+| does not hold it | `stopped`, `push_attempted` `refused` | removed |
+| cannot be read | `stopped`, `push_attempted` true | kept; `init` there exits 3; once `origin` can be read, `run` without a token, after the rest run ended, answers `pushed` |
+
+- **GIVEN** a rest run on the direct-commit path with #7 in flight, a clean verify report and checks that pass
+- **WHEN** `close-stage.py run` runs with the token of the run and the push goes as the row says
+- **THEN** it answers as the row says, and closes nothing unless it answers `pushed`
 
 ##### Example: a resumed run keeps its path
 
@@ -2309,11 +2317,16 @@ An issue on this path has no branch that shows how far it came. For an issue in 
 - **THEN** it exits 3, its reason line names both paths, and the run state is unchanged
 
 <!-- @trace
-source: idd-583-fix1
+source: idd-583-fix2
 updated: 2026-12-22
 code:
+  - plugins/issue-driven-dev/scripts/lib/reststate.py
+  - plugins/issue-driven-dev/CHANGELOG.md
   - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/scripts/rest-queue.py
+  - plugins/issue-driven-dev/references/close-stage-rerun.md
   - plugins/issue-driven-dev/skills/idd-all/SKILL.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
 -->

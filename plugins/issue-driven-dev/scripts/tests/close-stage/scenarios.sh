@@ -3598,18 +3598,56 @@ not_pushed_case "rest, direct: a commit of another issue on the branch" "do not 
 rest_scenario rd-again direct-commit; rest_stage; FIRST=$(rfield done_at); rest_stage
 assert_eq "rest, direct: run again after a push: pushed, from the result" "pushed 0" "$(printf '%s' "$OUT" | field status) $RC"
 assert_eq "rest, direct: run again after a push: the time of the push is the first one" "$FIRST" "$(printf '%s' "$OUT" | field done_at)"
-interrupted() { # → the result as the close stage writes it right before the push, after a push that landed
-  rest_stage
-  python3 -c 'import json,sys; p=sys.argv[1]; r=json.load(open(p)); r.pop("done_at"); r.update(status="stopped", push_attempted=True, reason="interrupted after the push started"); json.dump(r, open(p,"w"))' "$C/.claude/.idd/state/idd-all-result-7.json"
+interrupted() { # → #7 pushed, and its result as the close stage had written it by the time origin was asked to take the commit:
+  # what a stage that was ended during the push leaves. PRE says what that record was.
+  mkdir -p "$S/o/r.git/hooks"
+  printf '#!/bin/sh\ncp "%s" "%s"\n' "$C/.claude/.idd/state/idd-all-result-7.json" "$S/pre-push.json" > "$S/o/r.git/hooks/pre-receive"
+  /bin/chmod u+x "$S/o/r.git/hooks/pre-receive"
+  rest_stage; rm "$S/o/r.git/hooks/pre-receive"
+  PRE="$(field status < "$S/pre-push.json" 2>/dev/null) $(field push_attempted < "$S/pre-push.json" 2>/dev/null) $(field push_to < "$S/pre-push.json" 2>/dev/null)"
+  cp "$S/pre-push.json" "$C/.claude/.idd/state/idd-all-result-7.json"
 }
-rest_scenario rd-interrupted direct-commit; interrupted; retoken "$OTHER"; rest_stage "$OTHER"
+rest_scenario rd-interrupted direct-commit; interrupted
+assert_eq "rest, direct: before origin is asked, the result says that a push of this commit was started" "stopped True $SHA" "$PRE"
+assert_eq "rest, direct: and holds what the result of a push reports" "1 main" "$(field count < "$S/pre-push.json") $(field default < "$S/pre-push.json")"
+retoken "$OTHER"; rest_stage "$OTHER"
 assert_eq "rest, direct: a push that landed before the stage was ended: the session that took the run over finds it" "pushed 0 True" "$(printf '%s' "$OUT" | field status) $RC $(printf '%s' "$OUT" | field found_after_interruption)"
 assert_eq "rest, direct: and the result says pushed, with the time the close is confirmed against" "pushed yes" "$(rfield status) $([ "$(rfield done_at)" != "<missing>" ] && echo yes)"
 rest_scenario rd-interrupted-before direct-commit; WAS=$(on_main); interrupted; git -C "$S/o/r.git" update-ref refs/heads/main "$WAS"; rest_stage
 assert_eq "rest, direct: a push that did not land is made now" "pushed $SHA <missing>" "$(printf '%s' "$OUT" | field status) $(on_main) $(printf '%s' "$OUT" | field found_after_interruption)"
 rest_scenario rd-interrupted-unread direct-commit; interrupted; mv "$S/o/r.git" "$S/o/gone.git"; rest_stage
 assert_eq "rest, direct: a push that cannot be looked at now: stopped, and it may have landed" "stopped 3 True" "$(printf '%s' "$OUT" | field status) $RC $(printf '%s' "$OUT" | field push_attempted)"
-assert_eq "rest, direct: and the result is kept" "interrupted after the push started" "$(rfield reason)"
+assert_eq "rest, direct: and the result is kept" "interrupted after the push started" "$(rfield reason | cut -c1-34)"
+rest_scenario rd-interrupted-tag direct-commit; WAS=$(on_main); interrupted; git -C "$S/o/r.git" update-ref refs/heads/main "$WAS"
+git -C "$C" tag origin/main "$SHA"; git -C "$S/o/r.git" tag main "$SHA"; rest_stage   # tags called like the branch, at the commit
+assert_eq "rest, direct: a tag called like the default branch is not taken for it: the push that did not land is made now" "pushed $SHA <missing>" "$(printf '%s' "$OUT" | field status) $(on_main) $(printf '%s' "$OUT" | field found_after_interruption)"
+rest_scenario rd-interrupted-unrelated direct-commit; interrupted   # origin's main was replaced by a history that shares nothing with this one
+git_fixture_init "$S/new" -b main; echo n > "$S/new/n.txt"; git -C "$S/new" add n.txt; git -C "$S/new" commit -q -m new; git -C "$S/new" push -q -f "$S/o/r.git" main 2> /dev/null; WAS=$(on_main); rest_stage
+not_pushed_case "rest, direct: a history without a common commit does not hold the push" "origin/main has commits this clone does not"
+assert_eq "rest, direct: and the outcome of the push is not left open" "<missing>" "$(printf '%s' "$OUT" | field push_attempted)"
+
+# spec-example: idd-all-rest / a push that fails is looked up on origin
+failing_push() { # after → GITW, a git whose push does its work, then runs `after`, and exits 1 as when the connection ends
+  cp -p "$FAKE" "$S/git"; GITW="$S/git"   # a copy keeps the mode of an executable file
+  printf '#!/bin/bash\n"%s" "$@"; rc=$?\ncase " $* " in *" push "*) %s; echo "fatal: the remote end hung up unexpectedly" >&2; exit 1 ;; esac\nexit $rc\n' "$(command -v git)" "$1" > "$GITW"
+}
+rest_scenario rd-push-dropped direct-commit; failing_push :; IDD_GIT="$GITW" rest_stage
+assert_eq "rest, direct: git push fails after origin took the commit: pushed" "pushed 0 $SHA" "$(printf '%s' "$OUT" | field status) $RC $(on_main)"
+rest_scenario rd-push-refused direct-commit; WAS=$(on_main); mkdir -p "$S/o/r.git/hooks"; printf '#!/bin/sh\nexit 1\n' > "$S/o/r.git/hooks/pre-receive"; /bin/chmod u+x "$S/o/r.git/hooks/pre-receive"; rest_stage
+not_pushed_case "rest, direct: origin refuses the push" "push rejected"
+assert_eq "rest, direct: and that is recorded as a refusal" "refused" "$(printf '%s' "$OUT" | field push_attempted)"
+rest_scenario rd-push-unknown direct-commit; failing_push "mv '$S/o/r.git' '$S/o/gone.git'"; IDD_GIT="$GITW" rest_stage
+assert_eq "rest, direct: git push fails and origin cannot be read: stopped, and not recorded as a refusal" "stopped 3 True" "$(printf '%s' "$OUT" | field status) $RC $(printf '%s' "$OUT" | field push_attempted)"
+assert_grep "rest, direct: and the reason says that it is not known" "it is not known whether it landed" "$(printf '%s' "$OUT" | field reason)"
+rest_stage; assert_eq "rest, direct: run once more while origin is away: still open" "stopped 3 True" "$(printf '%s' "$OUT" | field status) $RC $(printf '%s' "$OUT" | field push_attempted)"
+python3 "$CS" reset --cwd "$C" --issue $N --rest-token "$RTOKEN" --finish yes 2> "$S/err"; assert_exit "rest, direct: the clean-up exits 0" 0 "$?"
+assert_true "rest, direct: and keeps the run and the result of a push that is not settled" '[ -f "$(rec)" ] && [ -f "$(res)" ]'
+rm "$RR/.claude/.idd/state/idd-all-rest.json"   # the rest run ended with its report
+python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path direct-commit --requested-path direct-commit --interaction attended --branch main --default main --review no --in-chain no --stop none --merged-branch delete --rest-root none --rest-token none > /dev/null 2> "$S/err"
+assert_exit "rest, direct: a new run in that directory is not recorded over it (exit 3)" 3 "$?"
+assert_output_grep "rest, direct: and says what settles it" "run close-stage.py run here" "$S/err"
+mv "$S/o/gone.git" "$S/o/r.git"; rest_stage -
+assert_eq "rest, direct: once origin is back, run without a token finds the push" "pushed 0 True" "$(printf '%s' "$OUT" | field status) $RC $(printf '%s' "$OUT" | field found_after_interruption)"
 
 echo "close-stage: a merge this run already made (#478)"
 # spec-example: idd-all-rest / the close stage finds the merge it already made

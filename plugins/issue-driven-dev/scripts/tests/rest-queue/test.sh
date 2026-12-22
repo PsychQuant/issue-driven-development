@@ -99,6 +99,7 @@ commit_in() { # directory file subject → one commit there
 nextf() { # field… → those fields of what next prints, joined by |
   local out k v=""; out=$(run next 2> /dev/null); for k in "$@"; do v="$v|$(printf '%s' "$out" | jget "$k")"; done; printf '%s' "${v#|}"
 }
+entry_of() { awk -v n="  #$1" '$0 == n || index($0, n " ") == 1 {f = 1; next} f && !/^    / {exit} f' "$S/report.out"; }   # issue → the lines under its entry
 runstate() { [ -f "${1:-$(dir_of 5)}/.claude/.idd/state/idd-all-run-5.json" ] && echo yes || echo no; }
 settle_at() { python3 "$CS" settle-merge --cwd "$D" --repo "$REPO" --issue 5 "$@" 2> "$S/err"; }
 sres_same() { cmp -s "$S/res-before" "$SRES" && echo same || echo changed; }
@@ -3160,7 +3161,9 @@ git -C "$D9" update-ref -d refs/remotes/origin/main
 assert_eq "direct: commits that cannot be counted are null, not 0, and it is not started over" "9|null|phase" "$(nextf next ahead resume)"
 git -C "$D9" fetch -q origin 2> /dev/null; echo CLOSED > "$G/state-9"; run record --issue 9 > /dev/null 2>&1
 run report > "$S/report.out" 2>&1
-assert_grep_re "direct: the report names the commits of #5 that were not pushed" '^    commits there that were not pushed: 2 — [0-9a-f]+, [0-9a-f]+$' "$(cat "$S/report.out")"
+IDS=$(git -C "$D" rev-list --abbrev-commit -2 HEAD | paste -sd, - | sed 's/,/, /')
+assert_grep "direct: the report names the two commits of #5 that were not pushed, under #5" "    commits there that were not pushed: 2 — $IDS" "$(entry_of 5)"
+refute_grep "direct: and not under #9" "not pushed" "$(entry_of 9)"
 assert_eq "direct: and says so of no other issue" "1" "$(grep -c 'commits there that were not pushed' "$S/report.out")"
 assert_true "direct: both directories are still there" '[ -d "$D/.git" ] && [ -d "$D9/.git" ]'
 list_dirs > "$S/dirs.out" 2>&1
@@ -3177,6 +3180,13 @@ require "path kept: and nothing is changed" cmp -s "$S/before.json" "$(state_fil
 new pr-resume 5 9; begin
 run start --path direct-commit --requested-path direct-commit --review no --take-over > /dev/null 2> "$S/err"; assert_exit "path kept: nor a PR run with direct-commit (exit 3)" 3 "$?"
 assert_eq "path kept: on the PR path next prints the path and no count" "5|PR|<missing>" "$(nextf next path ahead)"
+
+# a push whose outcome is open is not called unpushed: the report says how it is settled
+new direct-open-push 5; begin_direct; D=$(dir_of 5); commit_in "$D" one.txt "one (#5)"; TIP=$(git -C "$D" rev-parse HEAD); mkdir -p "$D/.claude/.idd/state"
+printf '{"status": "stopped", "push_attempted": true, "push_to": "%s"}\n' "$TIP" > "$D/.claude/.idd/state/idd-all-result-5.json"
+run record --issue 5 --reason x > /dev/null 2>&1; run report > "$S/report.out" 2>&1
+assert_grep "direct, open push: the report says so under the issue, and how to go on" "a push of $(printf '%s' "$TIP" | cut -c1-7) from there was started, and it is not known whether it landed" "$(entry_of 5)"
+refute_grep "direct, open push: and does not call the commit unpushed" "were not pushed" "$(entry_of 5)"
 
 # a run nobody ended with its report: the next start says what it left
 new direct-forgotten 5; begin_direct; commit_in "$(dir_of 5)" one.txt "one (#5)"

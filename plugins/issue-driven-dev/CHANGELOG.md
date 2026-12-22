@@ -17,8 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   token of the run again under its lock right before the push and holds the lock until the push returned, so a session
   that was taken over pushes nothing. `next` prints the path and, for an issue in flight, how many commits its directory
   has that origin does not: the issue is continued on them. A push that landed before the stage was interrupted is found
-  and not made again. A cloud session still takes the PR path. Changes
-  `idd-583-rest-direct-commit` and `idd-583-fix1`.
+  and not made again. A cloud session still takes the PR path. When
+  `git push` fails, origin is read again: the commit can be there all the same; when origin cannot be read, the outcome
+  stays open and its record is kept. Changes `idd-583-rest-direct-commit`, `idd-583-fix1` and `idd-583-fix2`.
 
 ## [7.0.0] - 2026-12-22
 

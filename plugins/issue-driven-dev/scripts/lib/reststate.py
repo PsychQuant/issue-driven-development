@@ -367,6 +367,15 @@ def state_there(root):
     return looked_at(os.path.join(p, STATE_NAME)) != "absent"
 
 
+def open_push(folder, n):
+    """The commit of a push that the close stage of issue `n` started at `folder` and whose outcome its result there leaves
+    open (#583): a stop with push_attempted true. "" when there is none."""
+    kind, r = read(os.path.join(folder, ".claude", ".idd", "state", f"idd-all-result-{n}.json"))
+    if kind != "ok" or not isinstance(r, dict) or r.get("status") != "stopped" or r.get("push_attempted") is not True:
+        return ""
+    return r["push_to"] if isinstance(r.get("push_to"), str) and re.match(r"^[0-9a-f]{40}$", r["push_to"]) else "?"
+
+
 def is_handout(attempt, folder):
     """True when `folder` is the directory the run made for `attempt`: the same folder as the one it recorded, however
     either path is spelt, and bound to it (bound: the mark, the URLs of origin, the git directory). The one judgment of

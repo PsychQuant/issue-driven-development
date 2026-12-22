@@ -1668,7 +1668,11 @@ def not_pushed(st, x):
     rc, out, _ = in_dir(d, ["rev-list", "--abbrev-commit", "HEAD", "--branches", "--not", "--remotes"])
     if rc != 0:
         return ["    commits there that were not pushed: could not be read"]
-    found = out.split()
+    found, begun = out.split(), reststate.open_push(d, x["issue"])
+    if begun:   # neither pushed nor not pushed: said as what it is, with how it is settled
+        return [f"    a push of {begun[:7]} from there was started, and it is not known whether it landed; its record is kept there: "
+                "ask for the close stage of this issue to be run again in that directory, which reads origin and closes the "
+                "issue only when the commit is there"]
     return [f"    commits there that were not pushed: {len(found)} — {listed(found)}"] if found else []
 
 

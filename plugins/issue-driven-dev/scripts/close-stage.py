@@ -774,6 +774,11 @@ def write_record(a, cwd, root):
               f"here, which hands the close to the session that took the run over, or says whose it is; when that session "
               f"has ended and #{a['--issue']} is still open, run /idd-close #{a['--issue']}", file=sys.stderr)
         return 3
+    if push_left_open(cwd, a["--issue"]):
+        print(f"close-stage: init writes no run state: a push of #{a['--issue']} was started here and it is not known whether it "
+              "landed; its run and its result are kept — run close-stage.py run here (with the token of the rest run while it "
+              "goes on, without one after it ended), which reads origin and settles it", file=sys.stderr)
+        return 3
     if kind in ("pending", "unreadable"):
         print(f"close-stage: init writes no run state: the result here may record a merge of #{a['--issue']} "
               f"(merge-unconfirmed, or a result that cannot be read), and the run it goes with is kept with it — settle it "
@@ -1057,6 +1062,10 @@ def cmd_reset(argv):
                 paths = [p for p in paths if p not in (result_path(a["--cwd"], a["--issue"]), state_path(a["--cwd"], a["--issue"]))]
                 print("close-stage: reset kept the result and the run of the issue: the result may record a merge "
                       "(merge-unconfirmed), or another session closes the merge it records", file=sys.stderr)
+            if push_left_open(cwd, n):   # #583: the only record by which a push that may have landed can be settled
+                paths = []
+                print(f"close-stage: reset kept the result and the run of #{n}: a push was started and it is not known whether it "
+                      "landed; close-stage.py run settles it", file=sys.stderr)
             if "--keep-stopped" in a and stopped_to_resume(cwd, n):
                 paths = []
                 print(f"close-stage: reset kept the run of #{n} and its result: nothing was merged, and the close stage can run "
@@ -2131,9 +2140,8 @@ def pr_base(cwd, repo, default, sha):
     Run before the CI wait and again after it, right before the merge: the
     wait can last 15 minutes and other PRs land meanwhile (r4 #1, #32, #38, #45).
     """
-    git(cwd, "fetch", "-q", "origin", default)
-    tip = git(cwd, "rev-parse", f"origin/{default}")
-    if git(cwd, "merge-base", tip, sha) != tip:
+    tip = default_tip(cwd, default)
+    if not holds(cwd, sha, tip):
         raise Stop(f"the branch is behind {default} (new commits landed during the run) — the merged tree was never "
                    "reviewed; update the branch and verify again")
     # Both trees: a change can add publishing to a script a push workflow already runs (r6 #13).
@@ -2241,6 +2249,32 @@ def earlier_merge(cwd, n, repo, run_id):
                        "kept; check the PR (r15 #10)")
 
 
+def default_tip(cwd, default):
+    """Fetch the default branch of origin and return the commit it is at. By full names on both sides: a tag called like
+    the branch, here or on origin, is not taken for it (#583). Stop when it cannot be fetched or read."""
+    ok, why = fetch_default(cwd, default)
+    if not ok:
+        raise Stop(f"git fetch failed: {why}")
+    return git(cwd, "rev-parse", "--verify", f"refs/remotes/origin/{default}^{{commit}}")
+
+
+def holds(cwd, tip, sha):
+    """True when the commit `tip` is `sha` or comes after it, False when not (two histories with nothing in common
+    included); Stop when git cannot tell."""
+    rc, _, err = run_cmd([GIT, "-C", cwd, "merge-base", "--is-ancestor", sha, tip])
+    if rc not in (0, 1):
+        raise Stop(f"git cannot tell whether {tip[:7]} holds {sha[:7]}: {short_err(err) or 'exit ' + str(rc)}")
+    return rc == 0
+
+
+def push_left_open(cwd, n):
+    """True when the result of issue n of a rest run on the direct-commit path leaves open whether its push landed
+    (reststate.open_push) and the run it goes with is there: reset keeps both, and init does not write over them, until
+    run has read origin (earlier_push)."""
+    rec = the_record(cwd, int(n)) or {}
+    return rec.get("path") == "direct-commit" and rec.get("rest_root") not in (None, "none") and bool(reststate.open_push(cwd, n))
+
+
 def earlier_push(cwd, n, rec, prior):
     """A push that this run of an issue of a rest run already made (#583), from its result `prior`: the issue is then
     closed, and nothing is pushed again. None: no push was started, or it did not land (the run goes on). ("pushed", the
@@ -2255,16 +2289,15 @@ def earlier_push(cwd, n, rec, prior):
     if prior.get("push_attempted") is not True or not SHA_RE.match(sha):
         return None
     try:
-        git(cwd, "fetch", "-q", "origin", default)
-        if git(cwd, "merge-base", sha, f"origin/{default}") != sha:
+        if not holds(cwd, default_tip(cwd, default), sha):
             return None
         found = {k: v for k, v in prior.items() if k not in ("status", "reason", "push_attempted")}
         found.update(status="pushed", done_at=iso(now()), found_after_interruption=True)
         write_result(cwd, n, found)
     except (Stop, OSError) as exc:
-        return "unknown", (f"an earlier close stage of this issue started the push of {sha[:7]} to {default} and was "
-                           f"interrupted, and what became of it cannot be settled now ({exc}): the result is kept — run the "
-                           "close stage again")
+        return "unknown", (f"a push of {sha[:7]} to {default} was started and it is not known whether it landed; the record is "
+                           "kept: run close-stage.py run again in this directory (with the token while the rest run goes on, "
+                           f"without one after it ended) — {exc}")
     return "pushed", found
 
 
@@ -2492,10 +2525,9 @@ def run_direct(st, cwd, repo, n, partial, guard=None, retry=False):
     cur = git(cwd, "branch", "--show-current")
     if cur != default:
         raise Stop(f"the fix is on '{cur}', not on the default branch '{default}' — not pushing, not closing")
-    git(cwd, "fetch", "-q", "origin", default)
+    base = default_tip(cwd, default)
     head = git(cwd, "rev-parse", "HEAD")
-    base = git(cwd, "rev-parse", f"origin/{default}")
-    if git(cwd, "merge-base", base, head) != base:
+    if not holds(cwd, head, base):
         raise Stop(f"origin/{default} has commits this clone does not — not pushing (no automatic rebase)")
     published = list(dict.fromkeys(releases_on_push(cwd, base, default) + releases_on_push(cwd, head, default)))
     if published:
@@ -2547,8 +2579,15 @@ def run_direct(st, cwd, repo, n, partial, guard=None, retry=False):
         if held is not None:
             os.close(held)
     if rc != 0:
-        partial["push_attempted"] = "refused"
-        raise Stop(f"push rejected (no automatic rebase) — not closing: {err.strip()[:300]}")
+        # a push that fails here can have landed: the connection can end after origin took the commit. Origin says (#583)
+        try:
+            there = holds(cwd, default_tip(cwd, default), head)
+        except Stop as exc:   # push_attempted stays true: not a refusal, and nothing is closed
+            raise Stop(f"git push of {head[:7]} to {default} failed, and origin cannot be read, so it is not known whether it landed "
+                       f"— not closing; check {default} on origin ({short_err(err)}; {exc})")
+        if not there:
+            partial["push_attempted"] = "refused"
+            raise Stop(f"push rejected (no automatic rebase) — not closing: {err.strip()[:300]}")
     # Confirm on GitHub that the default branch now points at the verified commit (r3 #9).
     landed = (gh_json(["api", f"repos/{repo}/branches/{default}"], f"{default} on GitHub").get("commit") or {}).get("sha")
     if landed != head:
