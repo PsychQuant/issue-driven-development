@@ -25,7 +25,7 @@
 # Env:
 #   IDD_TESTS_DIR      override the suites dir (aggregator self-tests use this)
 #   IDD_SUITE_TIMEOUT  per-suite seconds (default 180)
-#   IDD_SUITE_SHARD    k/n, 1 <= k <= n: run only every n-th suite of the sorted list, starting at the k-th (#532).
+#   IDD_SUITE_SHARD    k/n, 1 <= k <= n <= 99: run only every n-th suite of the sorted list, starting at the k-th (#532).
 #                      The shards 1/n … n/n together run every suite once. Any other value stops with exit 2:
 #                      a value read as "all" or "none" would hide suites that did not run.
 #
@@ -48,11 +48,11 @@ if [ ! -d "$TESTS_DIR" ]; then
 fi
 
 SHARD_K=1; SHARD_N=1
-if [ -n "${IDD_SUITE_SHARD:-}" ]; then
+if [ -n "${IDD_SUITE_SHARD+set}" ]; then   # an empty value is refused too: only an unset one means "all"
   if [[ "$IDD_SUITE_SHARD" =~ ^([1-9][0-9]?)/([1-9][0-9]?)$ ]] && [ "${BASH_REMATCH[1]}" -le "${BASH_REMATCH[2]}" ]; then
     SHARD_K="${BASH_REMATCH[1]}"; SHARD_N="${BASH_REMATCH[2]}"
   else
-    echo "✗ IDD_SUITE_SHARD is k/n with 1 <= k <= n, got: $IDD_SUITE_SHARD" >&2
+    echo "✗ IDD_SUITE_SHARD is k/n with 1 <= k <= n <= 99, got: [$IDD_SUITE_SHARD]" >&2
     exit 2
   fi
 fi

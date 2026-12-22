@@ -166,9 +166,10 @@ for k in 1 2 3; do
   assert_exit "#532: shard $k/3 passes, and its suites do not inherit the variable → 0" 0 $?
 done
 assert_eq "#532: the three shards ran each of the seven suites once" "7 7" "$(ls "$W"/ran-* | wc -l | tr -d ' ') $(cat "$W"/ran-* | wc -l | tr -d ' ')"
+assert_eq "#532: shard 2 of 3 is the second suite and every third after it" "b e" "$(sed -nE 's/^([a-z]) +PASS.*/\1/p' "$W/o532-2" | tr '\n' ' ' | sed 's/ $//')"
 assert_grep "#532: a shard says how many suites it left to the others" "shard 1/3: 3 of 7 suites ran here" "$(cat "$W/o532-1")"
 rm -f "$W"/ran-*
-for bad in 0/3 4/3 3 1/0 a/b '1/3 ' 01/3 -1/3; do
+for bad in '' 1/100 0/3 4/3 3 1/0 a/b '1/3 ' 01/3 -1/3; do
   IDD_SUITE_SHARD="$bad" IDD_TESTS_DIR="$W/t532" bash "$AGG" > "$W/o532-bad" 2>&1
   assert_exit "#532: shard [$bad] is refused → 2" 2 $?
 done
