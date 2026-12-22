@@ -51,16 +51,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `idd-856-fix1`.
 - **Rest mode does not hand out an issue whose commits are on another local `idd/` branch (#857).** A branch that holds the
   work of several issues names only one of them. `next` and the list of `start` now read the commits those branches have
-  and the default branch does not: a subject that ends in `(#N)`, or a line that starts with `Refs` and names it. Change
-  `idd-857-shared-branch-commits`.
+  and the default branch does not: a subject that ends in `(#N)`, or a line that starts with `Refs` and names it. Changes
+  `idd-857-shared-branch-commits` and `idd-857-fix1`.
 - **`idd-worktree.sh` works in a submodule checkout (#865).** It took the git directory for the main working tree, so
   `cleanup` never found a worktree and `create` made one inside `.git/modules/`. `scripts/lib/mainworktree.py` now answers
   for it, `idd-workdirs.py` and `idd-clone.py`; without a main working tree (a bare repository) they stop and say so.
   Change `idd-865-main-working-tree`.
 - **The list of working folders counts the commits only a worktree's own reflog reaches (#863).** `git worktree remove`
   deletes that reflog with the folder, and `loose=0` said nothing of it. A new column `own-log=` holds the count, before
-  the notes, and the reference no longer says that the reflog still has those commits afterwards. Change
-  `idd-863-own-reflog-commits`.
+  the notes, and the reference no longer says that the reflog still has those commits afterwards. Changes
+  `idd-863-own-reflog-commits` and `idd-863-fix1`.
 - **`gh-egress.sh edit-comment` refuses to drop a heading of the comment it replaces (#858).** As `edit` does for an issue
   body since #345: it reads the comment first and exits 18 when a heading would be gone, or when the comment cannot be
   read. `--allow-heading-loss` is for a rewrite on purpose; `/idd-edit --replace` and `--correct` pass it. Change
