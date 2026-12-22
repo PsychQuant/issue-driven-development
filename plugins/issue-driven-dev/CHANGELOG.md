@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`idd-diagnose`, `idd-plan`, `idd-implement` and `idd-verify` leave no trace of their own in a repository you cannot
+  write to (#859).** Their sweeps filed sister and follow-up issues there and wrote their audit blocks into the issue. They
+  now ask `target-place.py sweep` first; without write access nothing is filed, the block goes to the local record, and
+  the candidates are in the output. The Diagnosis, the Implementation Complete, the verify report and the pull request
+  are posted as before. Change `idd-859-third-party-sweeps`.
 - **Rest mode runs on the direct-commit path too, with a person present (#583).** `/idd-all` without an issue refused
   `--no-pr` and `pr_policy: never`. The whole run now takes the path that was chosen; the default stays the PR path,
   unattended, and a path that was only downgraded to direct-commit (no ralph-loop) still starts no run. Every issue

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""target-place.py — what IDD may leave behind for an issue in someone else's repository (#363, #364, #429).
+"""target-place.py — what IDD may leave behind for an issue in someone else's repository (#363, #364, #429, #859).
 
 Two questions decide it, and they are separate:
   relation   is the current directory a clone of the repository of the issue?  (where the target is remembered)
@@ -11,6 +11,7 @@ Usage:
     target-place.py access   --repo R
     target-place.py name     --repo R
     target-place.py record   --repo R --number N --name NAME      (the text on stdin)
+    target-place.py sweep    --repo R --number N --name NAME [--cwd DIR]      (the audit block on stdin)
 
 R is the repository of the issue: OWNER/REPO, HOST/OWNER/REPO or a repository URL (gh_rest.split_repo).
 
@@ -36,9 +37,19 @@ name — prints R as `OWNER/REPO` (`HOST/OWNER/REPO` when R names a host) and ex
 
 record — writes the text on stdin to `<home>/.claude/.idd/<owner>/<repo>/<N>/<NAME>` (owner and repo in lower
   case) and prints that path. The folder is outside every repository. NAME is one of a closed list:
-  `current-status.md` (idd-update, #364) and `linked-context-siblings.md` (idd-issue Step 4.7, #429). The file is
+  `current-status.md` (idd-update, #364), `linked-context-siblings.md` (idd-issue Step 4.7, #429), and of #859
+  `sister-concerns.md` (idd-diagnose Step 3.6), `clarification.md` (idd-diagnose Step 3.4), `tangential-observations.md`
+  (idd-plan Step 2.5), `sister-bugs.md` (idd-implement Step 5.7) and `follow-up-findings.md` (idd-verify Step 5b). The file is
   replaced as a whole. Exit 1: the text is empty, or the folder could not be made or is reached through a
   symbolic link that leaves `<home>/.claude/.idd`.
+
+sweep — asked before a step files sister or follow-up issues, or writes its audit block (#859). The last line of stdout
+  is one of three, exit 0:
+    sweep: write         the step goes on as in any repository; the text on stdin is not used
+    sweep: third-party   `access` is third-party: nothing is filed and no block is written into the repository
+    sweep: unattended    the same, and nobody can be asked (lib/unattended-state.sh, for the repository that holds DIR)
+  In the last two the text on stdin, when there is any, goes to the local record under NAME; a record that could not be
+  written is a warning on stderr. A caller that gets no `sweep:` line takes it for `sweep: third-party`.
 
 Exit 2 on a usage error, with nothing on stdout: the caller then takes the careful branch (not remembered,
 third-party). Test override: IDD_GH_BIN (gh_rest.gh_bin).
@@ -52,7 +63,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "li
 import gh_rest  # noqa: E402
 import ghread  # noqa: E402
 
-RECORD_NAMES = ("current-status.md", "linked-context-siblings.md")
+RECORD_NAMES = ("current-status.md", "linked-context-siblings.md", "sister-concerns.md", "clarification.md",
+                "tangential-observations.md", "sister-bugs.md", "follow-up-findings.md")
+UNATTENDED_LIB = os.path.join(os.path.dirname(os.path.realpath(__file__)), "lib", "unattended-state.sh")
 NOT_REMEMBERED = ("ℹ 此次 target 不會被記住：目前的目錄不是 {repo} 的 clone，也不是它的 fork（{why}）。"
                   "設定檔沒有寫入；下次要再指定 target。")
 WHY = {"cross-a": "不在 git work tree 裡", "cross-b": "origin 是別的 repo，或讀不出來"}
@@ -120,17 +133,43 @@ def cmd_remember(a):
     return 0
 
 
-def cmd_access(a):
-    host, repo = gh_rest.split_repo(a.repo)
+def access_of(spec):
+    host, repo = gh_rest.split_repo(spec)
     try:
         info = gh_rest.api(f"repos/{repo}", host, f"reading {repo}", repo)
     except gh_rest.GhError as exc:
         print(f"target-place: {exc} — {repo} is treated as a repository without write access", file=sys.stderr)
-        print("third-party")
-        return 0
+        return "third-party"
     perms = info.get("permissions") if isinstance(info, dict) else None
     level = gh_rest._permission(perms if isinstance(perms, dict) else None)
-    print("write" if level in ("ADMIN", "MAINTAIN", "WRITE") else "third-party")
+    return "write" if level in ("ADMIN", "MAINTAIN", "WRITE") else "third-party"
+
+
+def cmd_access(a):
+    print(access_of(a.repo))
+    return 0
+
+
+def cmd_sweep(a):
+    _checked_record(a)
+    text = sys.stdin.read()
+    if access_of(a.repo) == "write":
+        print("sweep: write")
+        return 0
+    if text.strip():
+        try:
+            kept = _record(a, text)
+        except OSError as exc:
+            print(f"target-place: {exc.strerror or exc}", file=sys.stderr)
+            kept = 1
+        if kept != 0:
+            print("target-place: the audit block is in no record: put it in the output of the step", file=sys.stderr)
+    top = (git(a.cwd, "rev-parse", "--show-toplevel") or "").rstrip("\n") or os.path.abspath(a.cwd)
+    try:
+        rc, _, _ = ghread.run_cmd(["bash", "-c", '. "$1" && is_unattended "$2"', "_", UNATTENDED_LIB, top])
+    except ghread.Stop:
+        rc = 0   # it cannot be told whether anyone is there: nobody is asked
+    print("sweep: unattended" if rc == 0 else "sweep: third-party")
     return 0
 
 
@@ -140,13 +179,20 @@ def cmd_name(a):
     return 0
 
 
-def cmd_record(a):
-    _, repo = gh_rest.split_repo(a.repo)
+def _checked_record(a):
     if a.name not in RECORD_NAMES:
         raise gh_rest.UsageError(f"--name must be one of: {', '.join(RECORD_NAMES)}")
     if not (a.number.isascii() and a.number.isdigit() and not a.number.startswith("0")):
         raise gh_rest.UsageError(f"--number '{a.number}' is not an issue number")
-    text = sys.stdin.read()
+
+
+def cmd_record(a):
+    _checked_record(a)
+    return _record(a, sys.stdin.read())
+
+
+def _record(a, text):
+    _, repo = gh_rest.split_repo(a.repo)
     if not text.strip():
         print("target-place: the text on stdin is empty — nothing recorded", file=sys.stderr)
         return 1
@@ -193,21 +239,21 @@ def main(argv):
     p = _Parser(prog="target-place.py", allow_abbrev=False)
     sub = p.add_subparsers(dest="cmd", parser_class=_Parser)
     for name, fn in (("relation", cmd_relation), ("remember", cmd_remember), ("access", cmd_access),
-                     ("name", cmd_name), ("record", cmd_record)):
+                     ("name", cmd_name), ("record", cmd_record), ("sweep", cmd_sweep)):
         s = sub.add_parser(name, allow_abbrev=False)
         s.add_argument("--repo", required=True)
-        if name in ("relation", "remember"):
+        if name in ("relation", "remember", "sweep"):
             s.add_argument("--cwd", default=".")
         if name == "remember":
             s.add_argument("--tracking", action="store_true")
-        if name == "record":
+        if name in ("record", "sweep"):
             s.add_argument("--number", required=True)
             s.add_argument("--name", required=True)
         s.set_defaults(fn=fn)
     try:
         a = p.parse_args(argv)
         if not getattr(a, "fn", None):
-            raise gh_rest.UsageError("missing subcommand (relation | remember | access | name | record)")
+            raise gh_rest.UsageError("missing subcommand (relation | remember | access | name | record | sweep)")
         if not a.repo:
             raise gh_rest.UsageError("--repo is empty")
         if getattr(a, "cwd", ".") != "." and not os.path.isdir(a.cwd):

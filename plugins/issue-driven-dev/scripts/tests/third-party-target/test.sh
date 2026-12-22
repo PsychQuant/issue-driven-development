@@ -294,5 +294,54 @@ assert_output_grep "IC_R011: and it points to the rule" "third-party-target.md" 
 assert_output_grep "IC_R011: the audit string of filed issues is written as a list of numbers" 'Filed: #NNN, #MMM' "$IC"
 assert_output_grep "the inventory of writers names the second record" "linked-context-siblings.md" "$PLUGIN/references/working-tree-writers.md"
 
+echo "── idd-diagnose, idd-plan, idd-implement, idd-verify: the same rule for their own sweeps (#859) ──"
+# spec-example: third-party-target / the sweeps of the other skills
+sweep_block() { # shell dir repo skill record text [env…] → the block of that skill, with its values filled in
+  local sh="$1" dir="$2" repo="$3" skill="$4" name="$5" text="$6"; shift 6
+  block "$SK/$skill/SKILL.md" "--name $name" "$TMP/sw.sh" || { echo "no block"; return; }
+  python3 -I - "$TMP/sw.sh" "$repo" "$dir" "$text" <<'PY'
+import re, sys
+p, repo, cwd, text = sys.argv[1:]
+s = open(p, encoding="utf-8").read().replace("<owner/repo>", repo).replace("<N>", "31").replace("<CWD>", cwd)
+s = re.sub(r"(?m)^<[^<>\n]+>$", lambda _: text, s)
+open(p, "w", encoding="utf-8").write(s)
+PY
+  (cd "$dir" && env "$@" "$sh" "$TMP/sw.sh" 2>&1)
+}
+rec31() { cat "$HOME/.claude/.idd/them/up/31/$1" 2> /dev/null; }
+for sh in $(printf '%s' "$SHELLS"); do L="${sh#"$TMP"/sh/}"
+  for row in idd-diagnose:sister-concerns.md idd-diagnose:clarification.md idd-plan:tangential-observations.md idd-implement:sister-bugs.md idd-verify:follow-up-findings.md; do
+    k="${row%%:*}"; f="${row#*:}"; reset; rm -rf "$HOME/.claude"
+    OUT=$(sweep_block "$sh" "$PLAIN" them/up "$k" "$f" '- a `candidate` $HOME' IDD_ALL_UNATTENDED=)
+    assert_eq "[$L] $k ($f), no write access: the answer" "sweep: third-party" "$(printf '%s\n' "$OUT" | tail -1)"
+    assert_eq "[$L] $k ($f): the audit block is in the local record, as written" '- a `candidate` $HOME' "$(rec31 "$f")"
+    assert_eq "[$L] $k ($f): nothing is sent" "" "$(cat "$EGRESS_LOG")"
+    OUT=$(sweep_block "$sh" "$PLAIN" them/up "$k" "$f" x IDD_ALL_UNATTENDED=1)
+    assert_eq "[$L] $k ($f), unattended: nobody is asked" "sweep: unattended" "$(printf '%s\n' "$OUT" | tail -1)"
+    rm -rf "$HOME/.claude"
+    OUT=$(sweep_block "$sh" "$PLAIN" mine/own "$k" "$f" x IDD_ALL_UNATTENDED=)
+    assert_eq "[$L] $k ($f), write access: as before" "sweep: write" "$OUT"
+    assert_true "[$L] $k ($f), write access: no local record" none_written
+  done
+done
+OUT=$(sweep_block bash "$PLAIN" gone/away idd-plan tangential-observations.md "" IDD_ALL_UNATTENDED=)
+assert_eq "permissions unreadable: third-party" "sweep: third-party" "$(printf '%s\n' "$OUT" | tail -1)"
+assert_true "… and an empty block makes no record" none_written
+python3 -I - "$SK" <<'PY' > "$TMP/order"
+import re, sys
+for skill, start, name, later in (
+        ("idd-diagnose", "### Step 3.6:", "sister-concerns.md", "**Audit trail target**"),
+        ("idd-diagnose", "#### D.1 Choice handlers", "clarification.md", "**`clarify now`**"),
+        ("idd-plan", "### Step 2.5:", "tangential-observations.md", "**Audit trail target**"),
+        ("idd-implement", "### Step 5.7:", "sister-bugs.md", "**Audit trail target**"),
+        ("idd-verify", "#### Step 5b:", "follow-up-findings.md", "**1. ")):
+    s = open(f"{sys.argv[1]}/{skill}/SKILL.md", encoding="utf-8").read()
+    s = s[s.index(start):]
+    print(skill, name, 0 < s.find("--name " + name) < s.find(later))
+PY
+assert_eq "each skill asks before it files or writes" "" "$(grep -v 'True$' "$TMP/order")"
+REF_LIST="$(cat "$REF")"
+for f in sister-concerns.md clarification.md tangential-observations.md sister-bugs.md follow-up-findings.md; do assert_grep "the reference lists $f" "\`$f\`" "$REF_LIST"; done
+
 assert_true "the real home folder was not used" '[ "$(cd "$HOME" && pwd -P)" = "$(cd "$TMP/home" && pwd -P)" ]'
 print_summary "third-party-target"

@@ -10,7 +10,7 @@ Defines the **IC_R011 follow-up filing checkpoint** — the cross-skill discipli
 
 When an IC_R011 follow-up filing checkpoint fires on a SHALL-tier site (`idd-diagnose` Step 3.6, `idd-plan` Step 2.5, `idd-implement` Step 5.7, `idd-issue` Step 4.7, or `idd-verify` Step 5b), the skill SHALL file each surfaced candidate via `gh issue create` by default, without first asking the user via `AskUserQuestion` whether to file. The skill SHALL produce an audit trail PATCH on the originating comment listing the filed issue numbers (`Filed: #NNN, #MMM, ...`) or the literal string `(none surfaced)` when the candidate list is empty.
 
-One case is an exception: at `idd-issue` Step 4.7, when the user has no write access to the repository of the issue, nothing is filed by default and the body of the issue is not edited (capability `third-party-target`, requirement "The sister sweep writes nothing into a repository the user cannot write to").
+One case is an exception: when the user has no write access to the repository of the issue, none of these five sites files by default, and neither the body of the issue nor a comment gets the audit block (capability `third-party-target`, requirements "The sister sweep writes nothing into a repository the user cannot write to" and "The sweeps of the other skills write nothing into a repository the user cannot write to").
 
 #### Scenario: idd-diagnose surfaces 3 sister concerns
 
@@ -27,6 +27,24 @@ One case is an exception: at `idd-issue` Step 4.7, when the user has no write ac
 
 - **WHEN** an IC_R011 checkpoint fires on a SHALL-tier site and the candidate list is empty
 - **THEN** the skill MUST skip the `gh issue create` loop entirely and PATCH the audit-trail block with the literal string `(none surfaced)`
+
+
+<!-- @trace
+source: idd-859-third-party-sweeps
+updated: 2026-12-22
+code:
+  - plugins/issue-driven-dev/scripts/target-place.py
+  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-plan/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
+  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
+  - plugins/issue-driven-dev/references/third-party-target.md
+  - plugins/issue-driven-dev/references/ic-r011-checkpoint.md
+  - plugins/issue-driven-dev/references/working-tree-writers.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/third-party-target/test.sh
+-->
 
 ---
 ### Requirement: Skip path SHALL require explicit 3-category taxonomy disambiguation

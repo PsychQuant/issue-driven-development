@@ -847,6 +847,14 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" pr-create --title "$PR_TITLE" 
   fi
   ```
 
+**沒有寫入權（#859）**：開任何 issue 之前先跑；不是 `sweep: write`（沒有那一行也算）時照 [`references/third-party-target.md`](../../references/third-party-target.md)〈sister sweep〉：不開、Implementation Complete 不加這個區塊，候選列在本 skill 的輸出。
+
+```bash
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" sweep --repo '<owner/repo>' --number '<N>' --name sister-bugs.md --cwd '<CWD>' <<'IDD_SWEEP'
+<本來要寫的稽核區塊；沒有候選就留空>
+IDD_SWEEP
+```
+
 **Audit trail target**: `### Sister Bugs Filed (mid-impl)` in Implementation Complete comment (since v2.44.0; the heading itself carries no version or issue number, canonical §4.1) (PATCH the Step 5-posted comment to append this section per canonical §4.1 heading conventions). **`(category: audit-block-append, scope: "### Sister Bugs Filed")` per [`rules/append-vs-modify.md`](../../rules/append-vs-modify.md)** — adds new audit block to named section without modifying existing Implementation Complete prose.
 
 **Default behavior (v2.72.0+)**: File by default per canonical §1.1. Skip requires 3-category taxonomy per canonical §1.4.
