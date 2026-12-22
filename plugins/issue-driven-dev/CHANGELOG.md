@@ -9,25 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **An issue that is done and changed nothing in the repository is not recorded as abandoned (#866).** Its Implementation
-  Complete says so in one fixed line, `**Repository change**: none`. `idd-close` believes it only when every item of the
-  checklist is ticked and no commit and no pull request of the issue can be found (`scripts/no-repo-change.py`): Step 4.5
-  then writes no routing outcome, and Step 6.5 offers no sync and says `no change in the repository (skipped)`. Without
-  the line both steps are as before. Such an issue declares `no behaviour change`, case (d). Changes `idd-866-done-without-a-change` and
-  `idd-866-fix1`.
-- **The checks before work starts see a pull request opened in a separate code repository (#861).** When `origin` of the
-  clone is another repository on github.com than the one of the issue, `check-existing-work.sh` also reads the open and
-  merged pull requests there that cite the issue as `OWNER/REPO#N`, once for all issues of a call, and judges the
-  branches by that repository's default branch and merged heads. Its two
-  lists are read separately: when one could not be read, what the other holds still counts, and a verdict that is not
-  `blocked` is `unknown`. Changes `idd-861-code-repo-pull-requests` and `idd-861-fix1`.
-- **`idd-diagnose`, `idd-plan`, `idd-implement` and `idd-verify` leave no trace of their own in a repository you cannot
-  write to (#859).** Their sweeps filed sister and follow-up issues there and wrote their audit blocks into the issue. They
-  now ask `target-place.py sweep` first; without write access nothing is filed, the block goes to the local record, and
-  the candidates are in the output. The block is handed over in a file, never inside a command, because it can quote an
-  issue. The Diagnosis, the Implementation Complete, the verify report and the pull request
-  are posted as before. Changes `idd-859-third-party-sweeps` and
-  `idd-859-fix1`.
+- **An issue that is done and changed nothing in the repository is not recorded as abandoned (#866).** Its
+  Implementation Complete says so in one fixed line, `**Repository change**: none`. `idd-close` believes it only when
+  every item of the checklist is ticked and no commit and no pull request of the issue can be found
+  (`scripts/no-repo-change.py`): Step 4.5 then writes no routing outcome, and Step 6.5 offers no sync and says `no
+  change in the repository (skipped)`. Without the line both steps are as before. Such an issue declares `no behaviour
+  change`, case (d). Changes `idd-866-done-without-a-change` and `idd-866-fix1`.
+- **The checks before work starts see a pull request opened in a separate code repository (#861).** When `origin` of
+  the clone is another repository on github.com than the one of the issue, `check-existing-work.sh` also reads the
+  open and merged pull requests there that cite the issue as `OWNER/REPO#N`, once for all issues of a call, and judges
+  the branches by that repository's default branch and merged heads. Its two lists are read separately: when one could
+  not be read, what the other holds still counts, and a verdict that is not `blocked` is `unknown`. Changes
+  `idd-861-code-repo-pull-requests` and `idd-861-fix1`.
+- **`idd-diagnose`, `idd-plan`, `idd-implement` and `idd-verify` leave no trace of their own in a repository you
+  cannot write to (#859).** Their sweeps filed sister and follow-up issues there and wrote their audit blocks into the
+  issue. They now ask `target-place.py sweep` first; without write access nothing is filed, the block goes to the
+  local record, and the candidates are in the output. The block is handed over in a file, never inside a command,
+  because it can quote an issue. The Diagnosis, the Implementation Complete, the verify report and the pull request
+  are posted as before. Changes `idd-859-third-party-sweeps` and `idd-859-fix1`.
 - **Rest mode runs on the direct-commit path too, with a person present (#583).** `/idd-all` without an issue refused
   `--no-pr` and `pr_policy: never`. The whole run now takes the path that was chosen; the default stays the PR path,
   unattended, and a path that was only downgraded to direct-commit (no ralph-loop) still starts no run. Every issue
@@ -42,13 +41,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Rest mode works again in a repository with a local CI gate (#856).** Each issue runs in a clone of its own, and the
-  untracked `.claude/.idd/local.json` that holds `ci` was not in it, so every issue stopped at the CI gate. `next` now
-  takes the whole file along, under the conditions the gate sets, and keeps it out of the clone's git status. A repository whose own `.gitignore` un-ignores the
-  file gets no copy, here and in the clone of a second session (`idd-clone.py`): the settings could be committed there.
-  `next` asks the gate in the clone, about the file that was copied, before it hands the issue out. `start` begins no run (exit 3) when the CI gate has no configuration for the repository, or cannot use the one it has, and says
-  how to set it. Changes `idd-856-rest-ci-configuration`
-  and `idd-856-fix1`.
+- **Rest mode works again in a repository with a local CI gate (#856).** Each issue runs in a clone of its own, and
+  the untracked `.claude/.idd/local.json` that holds `ci` was not in it, so every issue stopped at the CI gate. `next`
+  now takes the whole file along, under the conditions the gate sets, and keeps it out of the clone's git status. A
+  repository whose own `.gitignore` un-ignores the file gets no copy, here and in the clone of a second session
+  (`idd-clone.py`): the settings could be committed there. `next` asks the gate in the clone, about the file that was
+  copied, before it hands the issue out. `start` begins no run (exit 3) when the CI gate has no configuration for the
+  repository, or cannot use the one it has, and says how to set it. Changes `idd-856-rest-ci-configuration` and
+  `idd-856-fix1`.
 - **Rest mode does not hand out an issue whose commits are on another local `idd/` branch (#857).** A branch that holds the
   work of several issues names only one of them. `next` and the list of `start` now read the commits those branches have
   and the default branch does not: a subject that ends in `(#N)`, or a line that starts with `Refs` and names it. Changes
