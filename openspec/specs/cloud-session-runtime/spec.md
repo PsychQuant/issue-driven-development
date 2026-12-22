@@ -195,7 +195,24 @@ Every GitHub call that `/idd-all #N` makes in a cloud session from its own bash 
 
 - **GIVEN** the skills, the spec wrapper, the reference, `gh_rest.py` and `gh_egress_rest.py`
 - **WHEN** they are compared
-- **THEN** no bash block of `idd-all` or of the spec wrapper that runs in a cloud session has porcelain; the reference maps every porcelain form and field of the other skills, and lists the fields and flags the code has; nine skills have the runtime note and four the stop note
+- **THEN** no bash block of `idd-all` or of the spec wrapper that runs in a cloud session has porcelain; the reference maps every porcelain form and field of the other skills, and lists the fields and flags the code has; ten skills have the runtime note, `idd-close` with its own blocks among them, and four the stop note
+
+
+<!-- @trace
+source: idd-779-fix1
+updated: 2026-12-22
+code:
+  - plugins/issue-driven-dev/references/claude-code-remote-tools.md
+  - plugins/issue-driven-dev/scripts/lib/cloud-gh-rest.sh
+  - plugins/issue-driven-dev/scripts/requirements-egress.txt
+  - plugins/issue-driven-dev/scripts/lib/cloud-gh.sh
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/scripts/close-final-state.py
+  - plugins/issue-driven-dev/scripts/cloud-close-prep.sh
+tests:
+  - plugins/issue-driven-dev/scripts/tests/cloud-session/fake-gh.py
+  - plugins/issue-driven-dev/scripts/tests/close-cloud/test.sh
+-->
 
 ---
 ### Requirement: A cloud run ends at verified
@@ -656,11 +673,11 @@ In a cloud session `scripts/publish-gate.sh` SHALL stop (exit 2) when `--sha` is
 
 `/idd-close #N` SHALL run in a Claude Code cloud session that a person attends, typed as in a local session and without any preparation by that person (#779). Its gates SHALL be the same text in both places. `/idd-all` SHALL still end at verified there: closing is a call of its own.
 
-Before Step 0 the skill SHALL run `scripts/cloud-close-prep.sh`. Outside a cloud session it SHALL do nothing. In a cloud session it SHALL stop the close, with a last line `Close stopped: Step 0 — <reason>` and before anything is posted, when nobody attends the session, when the session has a `security` hold (#778), when the repository is not known or cannot be read, or when no `python3` on `PATH` loads the parser of the comment check and the versions pinned in `scripts/requirements-egress.txt` cannot be installed. It SHALL install those versions itself, and it SHALL NOT start `pip` from the working directory or with the caller's `PYTHONPATH`. The checks of `gh-egress.sh` SHALL stay as they are. With a `show-first` hold it SHALL say that the summary is shown first, and Step 4 SHALL send a text the person agreed to with `--shown`. It SHALL fetch the rest of the history of a shallow clone, also when the branch the clone was made of is gone.
+Before Step 0 the skill SHALL run `scripts/cloud-close-prep.sh`. Outside a cloud session it SHALL do nothing. In a cloud session it SHALL stop the close, with a last line `Close stopped: Step 0 — <reason>` and before anything is posted, when nobody attends the session, when the session has a `security` hold (#778), when the repository is not known or cannot be read, or when no `python3` on `PATH` loads the parser of the comment check and the versions pinned in `scripts/requirements-egress.txt` cannot be installed. It SHALL install those versions itself, from wheels only, and it SHALL NOT start `pip` from the working directory or with the caller's `PYTHONPATH`. The checks of `gh-egress.sh` SHALL stay as they are. With a `show-first` hold it SHALL say that the summary is shown first, and a write that is refused for the hold or for the privacy line SHALL print the digest of that text, and the text SHALL be sent with that printed digest after the person agreed, never with one computed again. It SHALL fetch the rest of the history of a shallow clone, also when the branch the clone was made of is gone.
 
-Every bash block of `idd-close` that calls `gh issue`, `gh pr` or `gh repo` SHALL source `scripts/lib/cloud-gh.sh`. In a cloud session that file SHALL answer these forms over REST, and the list is closed: `issue view`, `pr view`, `pr list` and `repo view` with `--json`, `issue close` and `issue reopen`. Any other form, a flag outside its form and a search other than `in:body "#N"` included, SHALL go to `gh` as it is. `issue close` and `issue reopen` SHALL exit 1 unless GitHub answers with the new state. Outside a cloud session the file SHALL leave `gh` as it is, an alias included.
+Every bash block of `idd-close` that calls `gh issue`, `gh pr` or `gh repo` SHALL source `scripts/lib/cloud-gh.sh`, which SHALL find its own folder: the shell that runs a block has no `CLAUDE_PLUGIN_ROOT`. In a cloud session that file SHALL answer these forms over REST, and the list is closed: `issue view`, `pr view`, `pr list` and `repo view` with `--json`, `issue close` and `issue reopen`. Any other form, a flag outside its form and a search other than `in:body "#N"` included, SHALL go to `gh` as it is. `issue close` and `issue reopen` SHALL exit 1 unless GitHub answers with the new state, and SHALL send nothing when nobody attends the session or it has a `security` hold. The block that reopens SHALL run `scripts/cloud-close-prep.sh` first. Outside a cloud session the file SHALL leave `gh` as it is, an alias included.
 
-What was not seen SHALL NOT be reported as absent: when the history cannot be made whole, Steps 1, 1.55 and 1.6 SHALL say that they did not check. Step 1.55 SHALL fetch the head commit of a merged pull request that the clone does not have and, when no merged pull request names the issue, SHALL ask origin for branches `idd/N-*` and check them; when origin does not answer it SHALL say so. Step 3.6 SHALL NOT take comments it could not read for an issue without a Diagnosis. Step 6.3 SHALL report a stale document and commit nothing. In a cloud session Step 6.5 SHALL NOT start a release skill: it writes the commands for a local session into the closing summary.
+What was not seen SHALL NOT be reported as absent: when the history cannot be made whole, Steps 1, 1.55 and 1.6 SHALL say that they did not check. In a cloud session Steps 1 and 1.6 SHALL read the commits of the default branch of origin beside those of `HEAD`, and SHALL say so when origin does not answer. In a cloud session Step 1.55 SHALL fetch the head commit of a merged pull request that the clone does not have and, when no merged pull request names the issue, SHALL ask origin for branches `idd/N-*` and check them; when origin does not answer it SHALL say so. Step 3.6 SHALL NOT take comments it could not read for an issue without a Diagnosis. In a cloud session Step 6.3 SHALL report a stale document and commit nothing, and Step 6.5 SHALL NOT start a release skill: it writes the commands for a local session into the closing summary.
 
 #### Scenario: a person closes an issue in a new cloud session
 
@@ -721,8 +738,30 @@ What was not seen SHALL NOT be reported as absent: when the history cannot be ma
 - **WHEN** Step 1.55 runs
 - **THEN** it reports the commit, and does not say that no orphan is possible; when origin does not answer it says that the branches could not be read
 
+##### Example: a text the person saw is the text that is sent
+
+- **GIVEN** an attended cloud session with a `show-first` hold
+- **WHEN** Step 4 runs, then again with the printed digest and another text, then with the printed digest and the same text
+- **THEN** the first run posts nothing and prints the digest, the second is refused, and the third posts the summary and closes the issue
+
 ##### Example: history that cannot be read is not "no commit"
 
 - **GIVEN** a shallow clone whose origin does not answer
 - **WHEN** the blocks of Steps 1 and 1.6 run
 - **THEN** Step 1 says that the commits were not checked, and Step 1.6 that it was not run, not that no commit was found
+
+<!-- @trace
+source: idd-779-fix1
+updated: 2026-12-22
+code:
+  - plugins/issue-driven-dev/references/claude-code-remote-tools.md
+  - plugins/issue-driven-dev/scripts/lib/cloud-gh-rest.sh
+  - plugins/issue-driven-dev/scripts/requirements-egress.txt
+  - plugins/issue-driven-dev/scripts/lib/cloud-gh.sh
+  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
+  - plugins/issue-driven-dev/scripts/close-final-state.py
+  - plugins/issue-driven-dev/scripts/cloud-close-prep.sh
+tests:
+  - plugins/issue-driven-dev/scripts/tests/cloud-session/fake-gh.py
+  - plugins/issue-driven-dev/scripts/tests/close-cloud/test.sh
+-->

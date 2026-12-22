@@ -10,13 +10,16 @@ _idd_gh_read() {   # <gh-rest subcommand> <jq program or empty> <arguments…>
      && me=$(command gh api user --jq .login 2>/dev/null) && [ -n "$me" ]; then
     json=$(printf '%s' "$json" | jq -c --arg me "$me" '.comments |= map(. + {viewerDidAuthor: (.author.login == $me)})') || return 1
   fi
-  if [ -n "$prog" ]; then printf '%s' "$json" | jq -r "$prog"; else printf '%s\n' "$json"; fi
+  if [ -n "$prog" ]; then printf '%s' "$json" | jq -r "($prog) | if . == null then \"\" else . end"; else printf '%s\n' "$json"; fi
 }
 
 _idd_gh_state() {   # <N> <R> <open|closed> <state_reason>
-  local got
+  local got who="${2#github.com/}"
+  set -- "${1#\#}" "$who" "$3" "$4"   # the spellings the reads take: #7, github.com/o/r
   case "$1" in ''|*[!0-9]*) echo "cloud-gh: '$1' is not an issue number" >&2; return 1 ;; esac
   case "$2" in ''|*[!A-Za-z0-9._/-]*|*/*/*|*..*) echo "cloud-gh: --repo OWNER/REPO is needed to change the state of #$1" >&2; return 1 ;; */*) ;; *) echo "cloud-gh: --repo OWNER/REPO is needed to change the state of #$1" >&2; return 1 ;; esac
+  [ "$(idd_cloud_interaction)" = attended ] || { echo "cloud-gh: nobody attends this cloud session: the state of #$1 is not changed" >&2; return 1; }
+  [ "$(idd_cloud_hold_kind)" != security ] || { echo "cloud-gh: this session has a security hold: the state of #$1 is not changed ($(idd_cloud_hold_reason))" >&2; return 1; }
   got=$(command gh api "repos/$2/issues/$1" -X PATCH -f "state=$3" -f "state_reason=$4" --jq .state) || return 1
   [ "$got" = "$3" ] || { echo "cloud-gh: GitHub answered, but #$1 of $2 is not $3 (a renamed repository redirects a write and loses it)" >&2; return 1; }
   echo "✓ $2#$1 is $3" >&2

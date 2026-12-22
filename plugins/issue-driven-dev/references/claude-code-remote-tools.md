@@ -58,7 +58,7 @@ its exit code, never by its output.
 | `gh label list --repo R` | `gh api "repos/R/labels?per_page=100" --paginate --jq '.[].name'` |
 | `gh label create NAME …` | `gh api repos/R/labels -X POST -f name=NAME -f color=… -f description=…` |
 | `gh issue close N --reason "not planned"`, only where the skill cleans up an issue it made itself | `gh api repos/R/issues/N -X PATCH -f state=closed -f state_reason=not_planned` |
-| `gh issue close N`, `gh issue reopen N`, only in `idd-close` | `scripts/lib/cloud-gh.sh` sends the PATCH (`state_reason` `completed`, `reopened`) and exits 1 unless GitHub answers with the new state |
+| `gh issue close N`, `gh issue reopen N`, only in `idd-close` | `scripts/lib/cloud-gh.sh` sends the PATCH (`state_reason` `completed`, `reopened`) and exits 1 unless GitHub answers with the new state; refused when nobody attends or the session has a `security` hold |
 | `gh release view`, `gh release create`, `gh release upload` (attachments) | not verified in a cloud session; when one fails, say that the attachment was not uploaded |
 | `gh auth status` | `gh auth status \|\| gh api user --jq .login`: the first always fails in a cloud session, the second asks the API the run will use |
 
@@ -148,6 +148,8 @@ is a call of its own, made by a person after the pull request is merged.
   `gh` for the forms the blocks use; a form it does not know goes to the real `gh` and its 403. Locally `gh`
   stays the command.
   The gates are the same text in both places.
+- **A clone made before the merge is read with origin.** Steps 1 and 1.6 search the commits of `HEAD` and of the default
+  branch as origin has it now; nothing is checked out.
 - **Not seen is not "none".** When the history cannot be completed, Steps 1, 1.55 and 1.6 say that they did not check. The
   head of a squash-merged pull request is on no branch of a new clone; Step 1.55 fetches it by its commit, and
   asks origin for branches `idd/N-*` that an earlier run left there.
@@ -203,7 +205,7 @@ claude plugin marketplace add PsychQuant/parallel-ai-agents
 claude plugin marketplace add PsychQuant/codex-pro
 claude plugin install issue-driven-dev@issue-driven-development
 claude plugin install ralph-loop@claude-plugins-official
-python3 -m pip install markdown-it-py==4.0.0 linkify-it-py==2.0.3 uc-micro-py==2.0.0
+python3 -m pip install markdown-it-py==4.0.0 linkify-it-py==2.0.3 uc-micro-py==2.0.0 mdurl==0.1.2
 ```
 
 All four marketplaces are needed: `issue-driven-dev` declares superpowers, parallel-ai-agents and codex-pro as

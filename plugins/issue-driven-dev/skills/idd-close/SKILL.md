@@ -18,20 +18,21 @@ allowed-tools:
 
 寫 closing comment，然後關閉 issue。三分鐘的紀錄，省三十分鐘的考古。
 
-> **Cloud session（#416）**：在 Claude Code 雲端 session（`CLAUDE_CODE_REMOTE=true`）裡，GitHub GraphQL 被封鎖：本 skill 的 `gh issue|pr|label|repo` porcelain 與 `gh auth status` 依 [`references/claude-code-remote-tools.md`](../../references/claude-code-remote-tools.md) 改走 REST（讀取用 `scripts/lib/gh-rest.sh`，issue 寫入仍經 `scripts/gh-egress.sh`）。
+> **Cloud session（#416）**：在 Claude Code 雲端 session（`CLAUDE_CODE_REMOTE=true`）裡，GitHub GraphQL 被封鎖；本 skill 的 bash 區塊自己處理，照原文執行，**不要**自己改寫（和其他 skill 不同）。對照與原因見 [`references/claude-code-remote-tools.md`](../../references/claude-code-remote-tools.md)。
 >
-> 本 skill 不需要另外準備，也不需要換指令（#779）：〈Step 0 之前〉的區塊先跑 `scripts/cloud-close-prep.sh`（確認有人在場、裝好留言檢查要用的套件、補齊 shallow clone 的歷史），用到 porcelain 的區塊自己 source `scripts/lib/cloud-gh.sh`。照原文執行每個區塊，不要自己改寫成 REST；gate 的判準與本機相同。雲端只有下表的不同，封閉列舉，不得依性質相似類推：
+> 本 skill 不需要另外準備，也不需要換指令（#779）：〈Step 0 之前〉的區塊先跑 `scripts/cloud-close-prep.sh`（確認有人在場、裝好留言檢查要用的套件、補齊 shallow clone 的歷史），用到 porcelain 的區塊自己 source `scripts/lib/cloud-gh.sh`。gate 的判準與本機相同。雲端只有下表的不同，封閉列舉，不得依性質相似類推：
 >
 > | 步驟 | 雲端 session |
 > |---|---|
 > | 〈Step 0 之前〉 | 無人在場、讀不到 repo、套件裝不起來：印 `Close stopped: Step 0 — …`，停下、不 close |
-> | 清單過時提示、Step 1、1.55、1.6 | 歷史補不齊時，照區塊印的那一行說「沒有檢查」，不說成「沒有 commit」「沒有測試」，並寫進 Closing Summary 的 `### Verification` |
+> | 清單過時提示、Step 1、1.55、1.6 | 歷史補不齊、或 origin 沒有回答時，照區塊印的那一行說「沒有檢查」，不說成「沒有 commit」「沒有測試」，並寫進 Closing Summary 的 `### Verification` |
 > | Step 1.4 | 附件的 manifest 只在當初處理附件的那台機器上：這裡印「No manifest」不代表 issue 沒有附件。摘要要引用附件路徑時，說明沒有檢查 |
-> | Step 4 與之後的每一次寫入 | 這個 session 有 hold、或隱私比對命中時，`gh-egress.sh` 拒絕（exit 17、16，#778）：把全文給人看，他同意後帶 `--shown` 再送；`security` hold 一律不貼 |
-> | Step 4.5 | 沒有 `idd-route` 時照舊略過；Step 2 起草時就在 `### Changes` 加一行 `Closed from a cloud session: no routing outcome was recorded` |
+> | Step 4 與之後的每一次寫入 | 這個 session 有 hold、或隱私比對命中時，`gh-egress.sh` 拒絕（exit 17、16，#778）：把全文給人看，他同意後帶 `--shown` 與**當時印出的**摘要值再送同一個檔；`security` hold 一律不貼 |
+> | Step 4.5 | 沒有 `idd-route` 時照舊略過；Step 2 起草時就在 `### Changes` 加一行 `Closed from a cloud session: no routing outcome was recorded; worktrees, clones and the tree lock of other machines were not cleaned up` |
 > | Step 6.3 | 只檢查，不 commit（沒有 push 的 commit 會跟著 container 消失）：過時的檔案照「過時但無法自動判定」那一列，在 closing summary 追加 `### Doc-sync 檢查` 並列在完成回報 |
 > | Step 6.5 | 偵測照跑；接下來不詢問、不接發佈的 skill（雲端沒有它們，也不能 push tag），直接取 `skip — I'll sync manually later`，要在本機跑的指令寫進 `### Distribution Sync` 並列在完成回報 |
-> | Step 6.7、6.8 | 照跑；它們只看得到這個 container，本機的 worktree、clone 與 tree-lock 要在本機清，完成回報提一句 |
+> | Step 6.7、6.8 | 照跑；它們只看得到這個 container，本機的 worktree、clone 與 tree-lock 要在本機清：Step 4.5 那一列的那一行已寫進摘要，完成回報也提一句 |
+> | Reopen | 開頭先跑同一支 `cloud-close-prep.sh`；第 2 步的 `/idd-comment` 還不支援雲端，改用 `gh-egress.sh comment` 貼同一段 `Reopen：…` |
 
 ## 核心原則
 
@@ -506,10 +507,11 @@ gh issue view $NUMBER --repo $GITHUB_REPO --json state,title,body
 ```bash
 REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" "$NUMBER") || { echo "✗ Step 1: '$NUMBER' is not an issue number" >&2; exit 1; }   # 有邊界的比對（#348）
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/cloud-close-prep.sh" history || echo "⚠ Step 1: the commits of #$NUMBER were not checked — an empty list below is not 'no commit'"   # #779
-git log --oneline -E --grep="$REF_RE" | head -10
+CLOUD_TIP=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/cloud-close-prep.sh" tip) || echo "⚠ Step 1: commits merged after this clone was made were not checked"   # empty outside a cloud session
+git log --oneline -E --grep="$REF_RE" HEAD ${CLOUD_TIP:+"$CLOUD_TIP"} | head -10
 ```
 
-如果沒有相關 commit，警告使用者：「找不到引用 #NNN 的 commit。確定要關嗎？」印出「were not checked」時改說歷史沒有讀完、這一項沒有檢查，問使用者要不要照樣關。
+如果沒有相關 commit，警告使用者：「找不到引用 #NNN 的 commit。確定要關嗎？」清單是空的而且印出「were not checked」時改說歷史沒有讀完、這一項沒有檢查，問使用者要不要照樣關。
 
 ### Step 1.4: 檢查 Attachment Disk Integrity
 
@@ -628,7 +630,7 @@ else
   MC_CUT=no
   if [ "$LOOKUP" = ok ]; then
     MC_RAW=$(printf '%s' "$PRS_JSON" | jq -r 'length' 2>/dev/null) || MC_RAW=""
-    case "$MC_RAW" in ''|*[!0-9]*) LOOKUP=failed ;; *) [ "$MC_RAW" -lt "$MC_LIMIT" ] || MC_CUT=yes ;; esac
+    case "$MC_RAW" in ''|*[!0-9]*) LOOKUP=failed ;; *) [ "$MC_RAW" -lt "$MC_LIMIT" ] || idd_cloud_list_reaches "$PRS_JSON" "$ISSUE_CREATED_AT" || MC_CUT=yes ;; esac
   fi
   # #533: EVERY merged pull request that mentions the issue is checked. The first one is often another issue's
   # pull request that only mentions this one ("the rest is recorded in #N"), and checking it alone reported
@@ -672,8 +674,10 @@ else
   if [ -z "$CANDIDATES" ]; then
       # #779: a new cloud clone has no branch of an earlier run; origin is asked. No answer is not "no branch"
       if CLOUD_BRANCHES=$(idd_cloud_issue_branches "$WORKDIR" "$NUMBER"); then CANDIDATES="$CLOUD_BRANCHES"
-      else [ "$LOOKUP" != ok ] || LOOKUP=branches-unread; echo "note: Step 1.55 could not read the branches of origin — merge-completeness was not verified against a branch; close continues"; fi
+      else [ "$LOOKUP" != ok ] || LOOKUP=branches-unread; echo "note: Step 1.55 could not read the branches of origin — a branch that is only there was not checked; close continues"; fi
       LOCAL_BRANCH=$(git -C "$WORKDIR" branch --list "idd/${NUMBER}-*" --format='%(refname:short)' | head -1)
+      # a local branch origin has at the same commit is listed already
+      case "$CANDIDATES" in *" $(git -C "$WORKDIR" rev-parse -q --verify "refs/heads/$LOCAL_BRANCH" 2>/dev/null || echo none)"*) LOCAL_BRANCH="" ;; esac
       [ -z "$LOCAL_BRANCH" ] || CANDIDATES="${CANDIDATES:+$CANDIDATES
 }branch $LOCAL_BRANCH"
   fi
@@ -687,7 +691,8 @@ else
     echo "note: Step 1.55 skipped — no merged PR / feature branch for #$NUMBER (direct-commit path, no orphan possible)"
   else
     if [ "$(printf '%s\n' "$CANDIDATES" | grep -c .)" -gt 1 ]; then
-      echo "Step 1.55: $(printf '%s\n' "$CANDIDATES" | grep -c .) merged pull requests mention #$NUMBER — each one is checked: $(printf '%s\n' "$CANDIDATES" | cut -d' ' -f1 | tr '\n' ' ' | sed 's/ $//')"
+      case "$CANDIDATES" in branch*) MC_KIND="branches are named after" ;; *) MC_KIND="merged pull requests mention" ;; esac
+      echo "Step 1.55: $(printf '%s\n' "$CANDIDATES" | grep -c .) $MC_KIND #$NUMBER — each one is checked: $(printf '%s\n' "$CANDIDATES" | cut -d' ' -f1 | tr '\n' ' ' | sed 's/ $//')"
     fi
     # #494: the default branch is asked of the repository that is FETCHED. origin-repo.py prints `same`,
     # `other <host/owner/repo>` or `unknown`. Only when origin reads as another repository than $GITHUB_REPO (a
@@ -722,7 +727,7 @@ else
     MC_UNLANDED=""   # the candidates with commits that did not land; any entry → the question below
     while IFS=' ' read -r CAND BRANCH_REF; do
       [ -n "$BRANCH_REF" ] || continue
-      case "$CAND" in *'#'*) CAND="PR $CAND" ;; branch) CAND="local branch" ;; *) CAND="branch $(printf '%s' "$CAND" | LC_ALL=C tr -cd 'A-Za-z0-9._/-')" ;; esac
+      case "$CAND" in branch:*) CAND="branch ${CAND#branch:}" ;; *'#'*) CAND="PR $CAND" ;; *) CAND="local branch" ;; esac
       idd_cloud_fetch_commit "$WORKDIR" "$BRANCH_REF"   # #779: a new cloud clone has no head of a squash-merged pull request
       ERRF=$(mktemp)
       OUT=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/check-merge-completeness.sh" \
@@ -890,20 +895,27 @@ N="${NUMBER:-${N:-}}"
 # 有邊界的比對（#348）：`#10` 不算 `#107`、`owner/repo#10` 的 commit。建不出 pattern（N 不是 issue 號、script 不在）就不查：
 # 空的 --grep 會命中每一個 commit
 REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" "$N" 2>/dev/null) || REF_RE=""
-COMMIT_LOG=""; CHANGED_FILES=""
+COMMIT_LOG=""; CHANGED_FILES=""; CLOUD_TIP=""; CLOUD_UNREAD=""
 if [ -n "$REF_RE" ]; then
-  COMMIT_LOG=$(git log --oneline -E --grep="$REF_RE" 2>/dev/null)
+  # #779：雲端的 clone 可能比合併還舊，origin 的預設 branch 一起讀；本機時 CLOUD_TIP 是空的
+  CLOUD_TIP=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/cloud-close-prep.sh" tip) || CLOUD_TIP=unread
+  [ "$CLOUD_TIP" != unread ] || { CLOUD_TIP=""; CLOUD_UNREAD=yes; }
+  COMMIT_LOG=$(git log --oneline -E --grep="$REF_RE" HEAD ${CLOUD_TIP:+"$CLOUD_TIP"} 2>/dev/null)
   # quotepath 關掉，非 ASCII 的檔名才是原文、對得上清單裡的 path(#818)。檔名含 tab、換行、引號或反斜線時 git 仍會加引號,
   # 那種檔名對不上任何 path:列在 QUOTED_NAMES,第 3 步記成一條警告。
   # LC_ALL=C：macOS 的 sort -u 在 en_US.UTF-8 下把只差在中文字的檔名當成同一個（#532）。
   # merge commit 照相對第一個 parent 的 diff 算,與 close-final-state.py 相同(#819):只在 merge 裡改到的檔也是本 issue 碰過的。
-  CHANGED_FILES=$(git -c core.quotepath=off log --diff-merges=first-parent --no-renames --name-only -E --grep="$REF_RE" --pretty=format: 2>/dev/null | LC_ALL=C sort -u | grep -v '^$')
+  CHANGED_FILES=$(git -c core.quotepath=off log --diff-merges=first-parent --no-renames --name-only -E --grep="$REF_RE" --pretty=format: HEAD ${CLOUD_TIP:+"$CLOUD_TIP"} 2>/dev/null | LC_ALL=C sort -u | grep -v '^$')
 fi
 QUOTED_NAMES=$(printf '%s\n' "$CHANGED_FILES" | grep '^"' || true)
 # <<< issue-commits
 
 if [ -z "$REF_RE" ]; then
     echo "⚠ the commits of #${N} could not be looked up (not an issue number, or scripts/issue-ref.py is missing) — semantic gate not run; say so in the report"
+    exit 0
+fi
+if [ -z "$COMMIT_LOG" ] && [ -n "$CLOUD_UNREAD" ]; then
+    echo "⚠ origin did not answer, so a commit merged after this clone was made is not known — semantic gate not run; say so in the report and ask (the row 'not run' below)"
     exit 0
 fi
 if [ -z "$COMMIT_LOG" ]; then
@@ -927,7 +939,7 @@ TEST_FILES_CHANGED=$(printf '%s\n' "$CHANGED_FILES" | grep -iE -- "$TEST_FILE_RE
 # >>> added-then-deleted
 case "$N" in
   ''|*[!0-9]*) ADDED_THEN_DELETED=""; FINAL_STATE_RC=2 ;;
-  *) ADDED_THEN_DELETED=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-final-state.py" --grep "$REF_RE") && FINAL_STATE_RC=0 || FINAL_STATE_RC=$? ;;
+  *) ADDED_THEN_DELETED=$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close-final-state.py" --grep "$REF_RE" ${CLOUD_TIP:+--also} ${CLOUD_TIP:+"$CLOUD_TIP"}) && FINAL_STATE_RC=0 || FINAL_STATE_RC=$? ;;
 esac
 ADDED_THEN_DELETED_PATHS=$(printf '%s\n' "$ADDED_THEN_DELETED" | cut -f2)
 TEST_FILES_KEPT=$(printf '%s\n' "$TEST_FILES_CHANGED" | grep -vxF -e "$ADDED_THEN_DELETED_PATHS") || [ $? -eq 1 ] || FINAL_STATE_RC=2
@@ -999,7 +1011,7 @@ for (bullet, reason) in WARNINGS:
 | Warning count | 行為 |
 |---------------|------|
 | 0 | ✅ 通過,繼續 Step 2 |
-| 印出「semantic gate not run」且原因是歷史不完整（#779）| 🟡 不是 0 個 warning：說明 commit 檢查沒有做，spec artifact（第 2 類）仍逐一確認檔案存在，然後照下一列詢問 |
+| 印出「semantic gate not run」且原因是歷史不完整或 origin 沒有回答（#779）| 🟡 不是 0 個 warning：說明 commit 檢查沒有做，spec artifact（第 2 類）仍逐一確認檔案存在，然後照下一列詢問 |
 | ≥ 1 | 🟡 印出 warnings + AskUserQuestion 三選一: |
 |     | (a) **Proceed** — 接受 warning 繼續 close (e.g. test 是預先寫好的,確實沒新 commit) |
 |     | (b) **Investigate** — abort,user 自己去 verify 那些 bullet 真假 |
@@ -1267,11 +1279,15 @@ The closing summary (Step 2 已 drafted but not yet posted, same pattern as Step
 # （#226）egress 經 gh-egress.sh 派送：$SCRUB_LEVEL 依 rules/privacy-scrubbing.md 解析
 # （third-party=enforce / own-public=warn / private=light），派送前先跑 LLM 隱私自審；
 # 有 @mention 時另帶 --mention-attested（rules/tagging-collaborators.md 5-step 後）。
-# 雲端 session（#778）：exit 16（隱私比對命中）或 17（這個 session 的文字要先給人看）時還沒有貼出。把全文給人看，他說好之後
-# 把下一行換成 CLOSING_SHOWN=$(. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh"; idd_cloud_shown_sum /dev/null <(printf '%s' "$CLOSING_COMMENT")) 再跑一次；其他情況留空。
+# 雲端 session（#778）：exit 16（隱私比對命中）或 17（這個 session 的文字要先給人看）時還沒有貼出，區塊會印出這份文字的摘要值。
+# 把這份全文給人看；他說好之後，把**印出的那個值照字面**填進下一行、用同一份文字再跑一次。文字變了就要重新給人看：不要重算。
 CLOSING_SHOWN=""
 CLOSING_COMMENT_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $NUMBER --repo $GITHUB_REPO --body "$CLOSING_COMMENT" --scrub-attested "$SCRUB_LEVEL" ${CLOSING_SHOWN:+--shown} ${CLOSING_SHOWN:+"$CLOSING_SHOWN"}) || {
+  CLOSING_RC=$?
   echo "ERROR: the closing comment was not posted to #$NUMBER" >&2
+  case "$CLOSING_RC" in 16|17) . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh"
+    echo "digest of the text that was refused, for CLOSING_SHOWN after the person agreed to exactly this text: $(idd_cloud_shown_sum /dev/null <(printf '%s' "$CLOSING_COMMENT"))" >&2 ;;
+  esac
   exit 1
 }
 
@@ -1560,8 +1576,15 @@ patch_closing_comment_append() {
   # （#483）comment 的改寫也經 gh-egress.sh（edit-comment 只收 --body-file）。整則重送、整則重掃：Step 4 帶過
   # --mention-attested <名單> 的話，這一行補上同一個旗標與名單，否則原本確認過的 @login 會被拒（結束碼 11）。
   bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" edit-comment "$CLOSING_COMMENT_ID" --repo "$GITHUB_REPO" \
-    --body-file "$PATCH_BODY" --scrub-attested "$SCRUB_LEVEL" >/dev/null || \
-    echo "WARN: the closing comment was not updated (gh-egress exit $?) — audit trail incomplete" >&2
+    --body-file "$PATCH_BODY" --scrub-attested "$SCRUB_LEVEL" >/dev/null || {
+    local rc=$?
+    echo "WARN: the closing comment was not updated (gh-egress exit $rc) — audit trail incomplete" >&2
+    case "$rc" in 16|17)   # a cloud session that shows its texts first (#778): the exact text is kept, so it can be sent after the person agreed
+      . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh"
+      echo "Show the person the whole text of $PATCH_BODY. After they agree, send exactly that file: gh-egress.sh edit-comment $CLOSING_COMMENT_ID --repo $GITHUB_REPO --body-file '$PATCH_BODY' --shown $(idd_cloud_shown_sum /dev/null "$PATCH_BODY") --scrub-attested $SCRUB_LEVEL" >&2
+      return 0 ;;
+    esac
+  }
   rm -f "$PATCH_BODY"
 }
 
@@ -1987,6 +2010,7 @@ close 的**對偶操作**。適用情境：issue 已依正常流程結案（含�
 
 ```bash
 . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-gh.sh"   # #779: in a cloud session `gh` answers over REST; elsewhere this changes nothing
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/cloud-close-prep.sh" --repo <owner/repo> || exit 1   # silent outside a cloud session
 gh issue reopen <N> --repo <owner/repo>
 /idd-comment #<N> --type note --body "Reopen：<為何重啟，一句話 — 例：前次結案理由 X 已不成立 / 排程到期>"
 /idd-update #<N>   # phase 撥回 diagnosed 或 implemented（依上一問的接點）

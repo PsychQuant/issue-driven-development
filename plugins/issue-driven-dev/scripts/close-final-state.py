@@ -59,14 +59,19 @@ def cannot(msg):
 def parse_args(argv):
     grep = None
     cwd = None
+    also = None
     i = 0
     while i < len(argv):
         arg = argv[i]
-        if arg in ("--grep", "--cwd"):
+        if arg in ("--grep", "--cwd", "--also"):
             if i + 1 >= len(argv):
                 usage("%s needs a value" % arg)
             if arg == "--grep":
                 grep = argv[i + 1]
+            elif arg == "--also":   # a commit whose history is read beside HEAD's: the tip origin has (#779)
+                also = argv[i + 1]
+                if not re.fullmatch(r"[0-9a-f]{40,64}", also):
+                    usage("--also takes a full commit id")
             else:
                 cwd = argv[i + 1]
             i += 2
@@ -76,7 +81,7 @@ def parse_args(argv):
         usage("--grep is required and must not be empty")
     if cwd is not None and cwd == "":
         usage("--cwd must not be empty")
-    return grep, cwd
+    return grep, cwd, also
 
 
 def git(cwd, args):
@@ -91,10 +96,10 @@ def git(cwd, args):
     return proc.stdout.decode("utf-8", "surrogateescape")
 
 
-def changes_newest_first(cwd, grep):
+def changes_newest_first(cwd, grep, also=None):
     """[(sha, status, path, is a merge)] in the order git log prints them (newest first)."""
     out = git(cwd, PLAIN_NAMES + ["log", "-E", "--grep=" + grep, "--topo-order", "--no-renames", "--no-show-signature",
-                                  "--diff-merges=first-parent", "--name-status", "--format=@%h %p"])
+                                  "--diff-merges=first-parent", "--name-status", "--format=@%h %p", "HEAD"] + ([also] if also else []))
     rows = []
     sha, merge = None, False
     for line in out.split("\n"):
@@ -130,11 +135,11 @@ def renamed_to(cwd, sha, path):
 
 
 def main(argv):
-    grep, cwd = parse_args(argv)
+    grep, cwd, also = parse_args(argv)
     newest = {}  # path -> (sha, status) of its newest change
     oldest = {}  # path -> status of its oldest change in a commit that is no merge
     order = []
-    for sha, status, path, merge in changes_newest_first(cwd, grep):
+    for sha, status, path, merge in changes_newest_first(cwd, grep, also):
         if path not in newest:
             newest[path] = (sha, status)
             order.append(path)

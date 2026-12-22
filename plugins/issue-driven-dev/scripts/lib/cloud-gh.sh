@@ -21,18 +21,24 @@
 # first, up to --limit, and a caller that asks for a body that names #N gets the whole list to choose from. That is
 # what the callers do anyway: for them the search is a coarse filter in front of an exact one of their own.
 # `viewerDidAuthor` of a comment is added when the login of the session can be read, and left out otherwise.
-# close and reopen read the state GitHub answers with: a PATCH that did not change it exits 1.
+# close and reopen are refused when nobody attends the session or it has a security hold (#778). They read the state GitHub answers with: a PATCH that did not change it exits 1.
 #
-#   idd_cloud_issue_branches DIR N    in a cloud session, print `<branch> <commit>` for every branch idd/N-* that origin has,
+#   idd_cloud_issue_branches DIR N    in a cloud session, print `branch:<name> <commit>` (the name without characters that
+#                                     are not plain text) for every branch idd/N-* that origin has,
 #                                     and fetch those commits: a new clone lists no branch but its own, and a branch
 #                                     whose run stopped is on origin only. Exit 1 when origin did not answer.
+#   idd_cloud_list_reaches JSON TIME  in a cloud session, exit 0 when the oldest entry of a list that filled its limit was
+#                                     created before TIME: nothing newer than TIME was cut off. Else 1. The list is read
+#                                     newest first there; the order of a search is not known, so never 0 outside.
 #   idd_cloud_fetch_commit DIR SHA    in a cloud session, fetch the commit SHA from origin when DIR does not have it (the
 #                                     head of a squash-merged pull request is on no branch of a new clone); always exits
 #                                     0: the caller's own check says what it could not read
 #
 # Contract: references/claude-code-remote-tools.md. Works in bash and zsh.
 
-IDD_CLOUD_GH_LIB="${CLAUDE_PLUGIN_ROOT:?CLAUDE_PLUGIN_ROOT is not set}/scripts/lib"
+# This file finds its own folder: Claude Code replaces ${CLAUDE_PLUGIN_ROOT} in the text of a skill, and the shell that runs
+# the block has no such variable (#401). In zsh a sourced file has its own path in $0.
+IDD_CLOUD_GH_LIB="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 . "$IDD_CLOUD_GH_LIB/cloud-session.sh"
 
 idd_cloud_fetch_commit() {
@@ -42,6 +48,11 @@ idd_cloud_fetch_commit() {
   return 0
 }
 
+idd_cloud_list_reaches() {
+  idd_is_cloud_session || return 1
+  printf '%s' "$1" | jq -e --arg t "$2" 'length > 0 and (.[-1].createdAt < $t)' >/dev/null 2>&1
+}
+
 idd_cloud_issue_branches() {
   local refs sha ref
   idd_is_cloud_session || return 0
@@ -49,7 +60,7 @@ idd_cloud_issue_branches() {
   [ -n "$refs" ] || return 0
   while read -r sha ref; do
     idd_cloud_fetch_commit "$1" "$sha"
-    printf '%s %s\n' "${ref#refs/heads/}" "$sha"
+    printf 'branch:%s %s\n' "$(printf '%s' "${ref#refs/heads/}" | LC_ALL=C tr -cd 'A-Za-z0-9._/-')" "$sha"
   done <<EOF
 $refs
 EOF

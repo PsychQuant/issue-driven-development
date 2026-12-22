@@ -19,12 +19,16 @@
 # Exit: 0 ready (or not a cloud session) · 1 stopped; the last line is `Close stopped: Step 0 — <reason>` · 2 usage.
 #   cloud-close-prep.sh history [--cwd DIR]   only step 5, silent when the history is whole: exit 0 when it is whole (or
 #                                             this is not a cloud session), 3 when it is not and could not be fetched.
+#   cloud-close-prep.sh tip [--cwd DIR]       in a cloud session, fetch the default branch and print its commit when HEAD
+#                                             does not contain it: a clone made before the merge has the issue's commit only
+#                                             there. Prints nothing when HEAD has it (or outside a cloud session); exit 3,
+#                                             with a line on stderr, when origin did not answer.
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/lib/cloud-session.sh" || exit 2
 
 MODE=all; REPO=""; DIR="$PWD"
-if [ "${1:-}" = history ]; then MODE=history; shift; fi
+case "${1:-}" in history|tip) MODE="$1"; shift ;; esac
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo|--cwd) [ $# -ge 2 ] || { echo "cloud-close-prep: $1 needs a value" >&2; exit 2; }
@@ -51,6 +55,13 @@ whole_history() {
 }
 
 if [ "$MODE" = history ]; then whole_history; exit $?; fi
+if [ "$MODE" = tip ]; then
+  TIP=""
+  git -C "$DIR" fetch -q origin HEAD 2>/dev/null && TIP=$(git -C "$DIR" rev-parse -q --verify 'FETCH_HEAD^{commit}' 2>/dev/null)
+  [ -n "$TIP" ] || { echo "⚠ cloud session: origin did not answer, so only the commits of this clone are read; one merged since is not known to be missing" >&2; exit 3; }
+  git -C "$DIR" merge-base --is-ancestor "$TIP" HEAD 2>/dev/null || printf '%s\n' "$TIP"
+  exit 0
+fi
 [ -n "$REPO" ] || stop "the repository of the issue is not known (GITHUB_REPO is empty)"
 
 [ "$(idd_cloud_interaction)" = attended ] || stop "nobody attends this cloud session. A closing summary notifies people and cannot be called back, and its warnings need a person: run /idd-close in a session you are in, cloud or local"
@@ -75,7 +86,7 @@ if ! parser_ready; then
   REQ="$HERE/requirements-egress.txt"
   echo "→ Cloud session: installing the Markdown parser that checks every comment before it is posted ($(grep -v '^#' "$REQ" | tr '\n' ' ' | sed 's/ $//'))"
   # from / and without PYTHONPATH: `-m` looks in the working directory first, and that is the repository being closed
-  pip_install() { (cd / && env -u PYTHONPATH python3 -m pip install -q --disable-pip-version-check "$@" -r "$REQ" 2>&1); }
+  pip_install() { (cd / && env -u PYTHONPATH python3 -m pip install -q --disable-pip-version-check --only-binary :all: "$@" -r "$REQ" 2>&1); }
   OUT=$(pip_install) \
     || case "$OUT" in   # Debian and Ubuntu mark the system's Python; this one lives and dies with the container
          *externally-managed-environment*) OUT=$(pip_install --user --break-system-packages) ;;
