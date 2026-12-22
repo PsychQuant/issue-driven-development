@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [7.1.0] - 2026-12-23
+
+Rest mode works again with a local CI gate; no breaking change.
+
 ### Added
 
 - **An issue that is done and changed nothing in the repository is not recorded as abandoned (#866).** Its
