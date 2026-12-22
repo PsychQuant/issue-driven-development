@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`idd-close` Step 1.6 sees every file of the issue when their names differ only in Chinese characters (#532).** In the
+  locale en_US.UTF-8 the `sort -u` of macOS takes such names for one, so of three files one was left and the check of
+  the checklist did not know the others. Found by the first run of every suite with the bash 3.2 of a macOS runner, where
+  the `awk` of a test helper took one Chinese heading for another in the same way. bash 3.2 itself failed no suite.
+
 ## [7.0.0] - 2026-12-22
 
 Ships #830 (BREAKING) and everything merged since 6.0.0.

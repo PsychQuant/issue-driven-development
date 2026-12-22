@@ -30,7 +30,7 @@ has()  { grep -qF -- "$2" "$1"; }          # file needle
 lacks() { ! grep -qF -- "$2" "$1"; }
 section() { # file, heading line (fixed) -> that section up to the next heading of the same or a higher level
   # A `#` line inside a fenced block is a comment of that block, not a heading.
-  awk -v h="$2" '
+  LC_ALL=C awk -v h="$2" '
     function lvl(s) { match(s, /^#+/); return RLENGTH }
     /^```/ { fence = !fence }
     !fence && $0 == h { on = 1; n = lvl($0); print; next }

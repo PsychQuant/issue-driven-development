@@ -26,7 +26,7 @@ DOCS="$(cd "$PLUGIN/../.." && pwd)/docs/commands.md"
 
 # section <file> <heading-regex> → that section, up to the next heading of the same or a higher level
 section() {
-  awk -v start="$2" '
+  LC_ALL=C awk -v start="$2" '
     /^[ \t]*(```|~~~)/ { fence = !fence }
     !fence && /^#+ / { n = length($1); if (on && n <= lvl) exit; if (!on && $0 ~ start) { on = 1; lvl = n } }
     on { print }' "$1"
