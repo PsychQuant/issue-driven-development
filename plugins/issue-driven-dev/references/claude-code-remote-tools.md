@@ -6,8 +6,9 @@ reach GitHub: GraphQL is blocked and REST works. This reference says what differ
 there (#416, capability `cloud-session-runtime`).
 
 Each in-scope `SKILL.md` carries one runtime note that points here. `idd-all`'s own bash blocks, the contract of
-`references/spec-wrapper.md` and every script are written in REST already; in the other in-scope skills the agent applies
-the mapping below wherever the skill shows `gh` porcelain.
+`references/spec-wrapper.md` and every script are written in REST already. The blocks of `idd-close` source
+`scripts/lib/cloud-gh.sh`, which answers their porcelain over REST (see [`idd-close`](#idd-close)): run them as written. In
+the other in-scope skills the agent applies the mapping below wherever the skill shows `gh` porcelain.
 
 ## Detection
 
@@ -46,7 +47,7 @@ its exit code, never by its output.
 | `gh issue create …` | `gh-egress.sh create …` with the same arguments |
 | `gh issue comment N …` | `gh-egress.sh comment N …` |
 | `gh issue edit N …` | `gh-egress.sh edit N …` |
-| `gh pr list --repo R --state S --head B --limit K --json F` | `gh-rest.sh pr-list --repo R --state S --head B --limit K --json F` — fields `number,title,body,state,url,createdAt,updatedAt,closedAt,mergedAt,headRefName,headRefOid,baseRefName,isDraft,author,mergeable,isCrossRepository`; `mergeable` costs one call per pull request; `--search` is unsupported |
+| `gh pr list --repo R --state S --head B --limit K --json F` | `gh-rest.sh pr-list --repo R --state S --head B --limit K --json F` — fields `number,title,body,state,url,createdAt,updatedAt,closedAt,mergedAt,headRefName,headRefOid,baseRefName,isDraft,author,mergeable,isCrossRepository`; `mergeable` costs one call per pull request; `--search` is unsupported (`idd-close` looks up `in:body "#N"` through `cloud-gh.sh`: the whole list, which its own exact filter reads) |
 | `gh pr view P --repo R --json F` | `gh-rest.sh pr-view P --repo R --json F` — the fields of `pr-list`. `commits`: `gh api "repos/R/pulls/P/commits?per_page=100" --paginate`. `closingIssuesReferences` is GraphQL only: unsupported, the step that reads it prints its own "skipped" note |
 | `gh pr diff P --repo R` | `gh api repos/R/pulls/P -H "Accept: application/vnd.github.diff"` |
 | `gh pr checkout P --repo R` | `git fetch origin pull/P/head:pr-P && git checkout --no-overwrite-ignore pr-P` |
@@ -57,6 +58,7 @@ its exit code, never by its output.
 | `gh label list --repo R` | `gh api "repos/R/labels?per_page=100" --paginate --jq '.[].name'` |
 | `gh label create NAME …` | `gh api repos/R/labels -X POST -f name=NAME -f color=… -f description=…` |
 | `gh issue close N --reason "not planned"`, only where the skill cleans up an issue it made itself | `gh api repos/R/issues/N -X PATCH -f state=closed -f state_reason=not_planned` |
+| `gh issue close N`, `gh issue reopen N`, only in `idd-close` | `scripts/lib/cloud-gh.sh` sends the PATCH (`state_reason` `completed`, `reopened`) and exits 1 unless GitHub answers with the new state |
 | `gh release view`, `gh release create`, `gh release upload` (attachments) | not verified in a cloud session; when one fails, say that the attachment was not uploaded |
 | `gh auth status` | `gh auth status \|\| gh api user --jq .login`: the first always fails in a cloud session, the second asks the API the run will use |
 
@@ -133,6 +135,23 @@ changes, so one more GET; `edit` refuses a pull request. A login GitHub does not
 | 5c | not entered; `run`, `confirm-close`, `delete-branch` refuse | none |
 | 6 | deferred records | `GET issues/N`, `GET issues/N/comments` |
 
+## `idd-close`
+
+`/idd-close #N` is typed as in a local session and needs no preparation (#779). `/idd-all` still ends at verified: closing
+is a call of its own, made by a person after the pull request is merged.
+
+- **`scripts/cloud-close-prep.sh` runs first**, from the block before Step 0. It stops the close when nobody attends the
+  session or the repository cannot be read. It installs the packages of `scripts/requirements-egress.txt` when no `python3`
+  on `PATH` loads them; when that fails the close stops before anything is posted, because the comment check is never
+  skipped. It fetches the rest of a shallow history.
+- **`scripts/lib/cloud-gh.sh` answers the porcelain.** Each block sources it. In a cloud session it defines a shell function
+  `gh` for the forms the blocks use; a form it does not know goes to the real `gh` and its 403. Locally it defines nothing.
+  The gates are the same text in both places.
+- **Not seen is not "none".** When the history cannot be completed, Steps 1, 1.55 and 1.6 say that they did not check. The
+  head of a squash-merged pull request is on no branch of a new clone; Step 1.55 fetches it by its commit.
+- **Left for a local session**: the distribution sync (the release skills are not there and tags cannot be pushed; the
+  commands are written into the closing summary), and the worktrees, clones and tree lock of the person's own machine.
+
 ## Verify
 
 `idd-verify` runs Claude-only: there is no Codex credential or executable in the container. The cross-model leg is
@@ -154,7 +173,8 @@ These stop and say why. Run them from a local session.
 | `idd-issue --blocked-by` as a native relation | GraphQL mutation | GitHub's 403 is printed; the blockquote in the body is still written |
 | `--target` or a group issue in a repository that is not attached | the session is bound to its repositories | `hint: this cloud session cannot reach R; attach the repository …` |
 | the tags `idd-N-baseline` and `idd-N-verified` | the proxy refuses tag pushes | the graceful-skip warning of the step |
-| `idd-close`, `idd-comment`, `idd-edit`, `idd-config`, `idd-reorganize` | not ported: outside the `/idd-all` path | their porcelain fails with GitHub's 403; what they send through `gh-egress.sh` works |
+| `idd-close` in a session nobody attends | a closing summary cannot be called back, and its warnings need a person | `Close stopped: Step 0 — nobody attends this cloud session …` |
+| `idd-comment`, `idd-edit`, `idd-config`, `idd-reorganize` | not ported: outside the `/idd-all` path | their porcelain fails with GitHub's 403; what they send through `gh-egress.sh` works |
 | attachments of a private repository (`process-attachments.sh download`), uploads (`gh release upload`) | they authenticate with `gh auth token`, a placeholder there | not verified; a failed download is recorded in the manifest and reported |
 
 ## Status

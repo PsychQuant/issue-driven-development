@@ -37,7 +37,8 @@ Runtime mapping references:
 this:
 
 - **It ends at verified.** The run pushes its branch, opens the pull request and stops, as with `--review`. It never
-  merges or closes: review and merge the pull request, then run `/idd-close #N` from a local session.
+  merges or closes: review and merge the pull request, then run
+  `/idd-close #N`, in a cloud session you attend or in a local one.
 - **PR path only**, because a commit that was not pushed is lost with the container. When a person is present the
   sub-skills still ask their questions.
 - **Verify is Claude-only** and the report says that the Codex leg did not run.
