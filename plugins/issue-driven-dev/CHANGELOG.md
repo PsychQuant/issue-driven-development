@@ -20,6 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and not made again. A cloud session still takes the PR path. When
   `git push` fails, origin is read again: the commit can be there all the same; when origin cannot be read, the outcome
   stays open and its record is kept. Changes `idd-583-rest-direct-commit`, `idd-583-fix1` and `idd-583-fix2`.
+### Fixed
+
+- **`idd-close` Step 1.6 sees every file of the issue when their names differ only in Chinese characters (#532).** In the
+  locale en_US.UTF-8 the `sort -u` of macOS takes such names for one, so of three files one was left and the check of
+  the checklist did not know the others. Found by the first run of every suite with the bash 3.2 of a macOS runner, where
+  the `awk` of a test helper took one Chinese heading for another in the same way. bash 3.2 itself failed no suite.
 
 ## [7.0.0] - 2026-12-22
 

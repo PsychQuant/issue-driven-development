@@ -107,7 +107,7 @@ if [ "$OWNER_TYPE" = "Organization" ]; then
 fi
 
 # Recent commit authors (fallback — for forked / public repos with no API access)
-git log --pretty=format:'%an <%ae>' | sort -u > "$TAG_DIR/commit-authors.txt"
+git log --pretty=format:'%an <%ae>' | LC_ALL=C sort -u > "$TAG_DIR/commit-authors.txt"
 ```
 
 **The combined set of these lists is the only source of truth for valid handles.** Never use:

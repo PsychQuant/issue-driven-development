@@ -133,6 +133,8 @@ OUT=$(cd "$N" && bash "$SCRIPT" repo 2>/dev/null); RC=$?; is "j12 a repository t
 OUT=$(cd "$M" && env -u HOME bash "$SCRIPT" repo 2>/dev/null); RC=$?; is "j13 without HOME" "0|m-owner/m"
 if [ "$(id -u)" != 0 ]; then
   rm -rf "$M/.claude"; install -d -m 000 "$M/.claude"; stops "j14 a .claude that cannot be searched" "$M" "$M/.claude"
+  # rmdir, not rm -rf: the rm of the macOS on the CI runner opens the folder first, and cannot (#532). k3 uses the place.
+  require "j15 the folder of j14 is gone" rmdir "$M/.claude"
 fi
 
 # the configuration of the superproject, and one that concerns nobody here
