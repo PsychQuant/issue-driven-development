@@ -53,6 +53,8 @@ fresh; echo '[]' > "$FX/comments.json"; ask; says "no Implementation Complete" n
 fresh; rm "$FX/comments.json"; ask; says "the comments cannot be read" unread 1
 fresh; ic OWNER "$L"; ask; says "no checklist" refuted 1
 for box in ' ' '~' '-'; do fresh; ic OWNER "$L" "$DONE" "- [$box] the rest"; ask; says "an item [$box]" refuted 1; done
+for item in "1. [ ] accept it" "2) [ ] accept it" "> - [ ] accept it"; do fresh; ic OWNER "$L" "$DONE" "$item"; ask; says "an item '$item'" refuted 1; done
+fresh; ic OWNER "$L" "1. [x] all of it"; ask; says "an ordered item that is ticked" none 0
 fresh; pr null "Refs #7" > "$FX/open.json"; ask; says "an open pull request declares it" refuted 1
 fresh; pr '"2026-01-03T00:00:00Z"' "Closes #7" > "$FX/closed.json"; ask; says "a merged pull request declares it" refuted 1
 fresh; pr null "see #7" > "$FX/open.json"; ask; says "a pull request that only mentions it" none 0

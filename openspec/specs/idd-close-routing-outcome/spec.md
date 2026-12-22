@@ -163,7 +163,7 @@ tests:
 ---
 ### Requirement: Work that is done and left no change is not abandoned
 
-An issue that was done without any change in the repository SHALL say so in its Implementation Complete, in the line `**Repository change**: none`. `scripts/no-repo-change.py --repo R --issue N --cwd DIR` SHALL answer `none` (exit 0) only when all of these hold, and the list is closed: (1) the newest Implementation Complete, the comment `spec-change.py ic` names, has exactly one such line outside a code fence; (2) it has a checklist and every item is ticked `[x]`; (3) no open or merged pull request declares the issue, in `R` and in the repository of `origin` when that is another one on github.com, and the lists were read whole; (4) no commit of any ref of the clone or of `origin`'s default branch, fetched now, cites the issue, and the clone is not shallow. Otherwise it SHALL exit 1 and print one of `not-declared`, `refuted` or `unread` with the reason; what could not be read is never taken for "no change".
+An issue that was done without any change in the repository SHALL say so in its Implementation Complete, in the line `**Repository change**: none`. `scripts/no-repo-change.py --repo R --issue N --cwd DIR` SHALL answer `none` (exit 0) only when all of these hold, and the list is closed: (1) the newest Implementation Complete, the comment `spec-change.py ic` names, has exactly one such line outside a code fence; (2) it has a checklist and every item, bulleted or numbered, is ticked `[x]`; (3) no open or merged pull request declares the issue, in `R` and in the repository of `origin` when that is another one on github.com, and the lists were read whole; (4) no commit of any ref of the clone or of `origin`'s default branch, fetched now, cites the issue, and the clone is not shallow. Otherwise it SHALL exit 1 and print one of `not-declared`, `refuted` or `unread` with the reason; what could not be read is never taken for "no change".
 
 On `none`, Step 4.5 SHALL write no outcome and print one `routing outcome not recorded:` line, where it would have written `abandoned`. On every other answer the step SHALL do what it did without the helper: that no commit was found is not evidence that nothing was changed.
 
@@ -186,7 +186,7 @@ On `none`, Step 4.5 SHALL write no outcome and print one `routing outcome not re
 | --- | --- | --- |
 | the line, every item ticked, no commit, no pull request | `none` | 0 |
 | no such line; the line twice; another value; the line in a code fence; a comment of an account without a role; no Implementation Complete | `not-declared` | 1 |
-| no checklist; an item `[ ]`, `[~]` or `[-]` | `refuted` | 1 |
+| no checklist; an item `[ ]`, `[~]` or `[-]`, also a numbered one (`1. [ ]`, `2) [ ]`) or one in a quote | `refuted` | 1 |
 | an open or a merged pull request declares the issue | `refuted` | 1 |
 | a pull request only mentions it | `none` | 0 |
 | a commit on a local branch, or one on origin that was not fetched yet, cites it | `refuted` | 1 |
@@ -194,17 +194,11 @@ On `none`, Step 4.5 SHALL write no outcome and print one `routing outcome not re
 | a missing or malformed argument | nothing on stdout | 2 |
 
 <!-- @trace
-source: idd-866-done-without-a-change
+source: idd-866-fix1
 updated: 2026-12-22
 code:
   - plugins/issue-driven-dev/scripts/no-repo-change.py
-  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
-  - plugins/issue-driven-dev/references/spec-wrapper.md
-  - plugins/issue-driven-dev/references/agent-routing.md
   - plugins/issue-driven-dev/CHANGELOG.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/no-repo-change/test.sh
-  - plugins/issue-driven-dev/scripts/tests/close-routing-outcome/test.sh
-  - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
 -->

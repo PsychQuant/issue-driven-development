@@ -14,7 +14,8 @@ usage:
 It is believed only when all of these hold (a closed list):
   1. the newest Implementation Complete (the comment `spec-change.py ic` names, as ic-stale.py reads it) has exactly one
      line that reads so, outside a code fence;
-  2. that comment has a checklist, and every item of it is ticked `[x]`: `[ ]`, `[~]` and `[-]` are not done;
+  2. that comment has a checklist, and every item of it, bulleted or numbered, is ticked `[x]`: `[ ]`, `[~]` and
+     `[-]` are not done;
   3. no open or merged pull request declares the issue, in R and, when `origin` of DIR is another repository on
      github.com, in that one (lib/issueprs.py), and those lists were read whole;
   4. no commit of any ref of the clone at DIR, nor of origin's default branch as fetched now, cites the issue
@@ -42,7 +43,7 @@ import issueprs   # noqa: E402
 import issuerefs  # noqa: E402
 
 LINE = re.compile(r"^\s*\*\*Repository change\*\*:\s*(.*?)\s*$")
-BOX = re.compile(r"^\s*[-*+]\s+\[(.)\]\s")
+BOX = re.compile(r"^\s*(?:>\s*)*(?:[-*+]|[0-9]{1,9}[.)])\s+\[(.)\](?:\s|$)")   # bulleted or numbered, in a quote too
 
 
 def script(name):
