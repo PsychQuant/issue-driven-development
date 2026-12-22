@@ -3,7 +3,7 @@
 
   rest-queue.py args   -- <the arguments /idd-all was called with>
   rest-queue.py list   --repo O/R [--json]
-  rest-queue.py start  --cwd C --repo O/R --path PR --review yes|no [--take-over]
+  rest-queue.py start  --cwd C --repo O/R --path PR|direct-commit [--requested-path P] --review yes|no [--take-over]
   rest-queue.py next   --cwd C --repo O/R --token K
   rest-queue.py where  --cwd C --repo O/R --token K
   rest-queue.py here   --cwd D --repo O/R --issue N --token K
@@ -20,8 +20,10 @@ args    classifies the invocation: {"mode": "rest" | "other" | "refuse"[, "reaso
 list    reads every open issue and prints its class and the run order. Read-only, no run.
 start   begins a run and prints the list and the token of the run. A run whose last activity is less than 24 hours
         old and that report did not end is unfinished: start refuses it (exit 4) unless --take-over is given, which
-        resumes it with a new token; the earlier token no longer counts. C must be the top of its repository. Rest
-        mode runs on the PR path only: any other --path is refused. It stores the path, the default branch, the URL of
+        resumes it with a new token; the earlier token no longer counts. C must be the top of its repository. The
+        path is PR or direct-commit (#583), and direct-commit only when it is what the invocation asked for: it takes
+        --requested-path too, and refuses a run that was downgraded to it. A run that is resumed keeps its path: another
+        one is refused. It stores the path, the default branch, the URL of
         origin at C and the review flag (which a later start can add to the run and cannot drop from it). The working tree at C is not
         used: it can be on any branch, with changes, and worked in while the run goes. It begins no run (exit 3) while a
         git variable that names a repository location (GIT_LOCATION_VARS) or the file git config uses (GIT_CONFIG, #674)
@@ -34,7 +36,10 @@ next    re-reads the open issues and hands out the first one this run has not ha
         replaces nothing; it is bound to the issue by a mark in its git directory and by the URLs git reports for its
         origin. A candidate with a local branch of its own (idd/N, idd/N-…), with something at the place of its
         directory, or for which the existing-work check does not say clear, is recorded as existing work instead and
-        not handed out. The check reads origin's branches in a repository of its own in the state folder
+        not handed out. Every answer with an issue holds the path of the run. For an issue in flight on the
+        direct-commit path it also says how many commits the default branch there has that origin's, as of the last fetch or
+        push there, does not ("ahead"; null: could not be counted), which exist nowhere else, and where the issue is
+        continued ("resume": start, phase or close-stage; where_it_stood). The check reads origin's branches in a repository of its own in the state folder
         (rest-check.git): the repository at C is not fetched.
 where   prints the directory of the issue in flight, and nothing else; exit 1, with the reason, when that directory
         is not there, a symbolic link is on the way, or it is not bound to the issue (the skill records the issue as
@@ -49,7 +54,8 @@ recheck reads the issue in flight again after it was diagnosed and before it is 
 record  writes the outcome of the issue in flight: closed when GitHub says the issue is closed, stopped otherwise.
         It does nothing to the directory of the issue: rest mode removes no directory, the report names it.
 stop    marks the whole run as stopped; next hands out nothing afterwards.
-report  prints what the run did and deletes its state, once the output was written (exit 3, state kept, when it
+report  prints what the run did (on the direct-commit path with the commits in each directory that were not pushed) and
+        deletes its state, once the output was written (exit 3, state kept, when it
         cannot be written).
 dirs    lists what is at the place of a directory of an issue below C/.claude/worktrees (rest-<N>, and the temporary
         folders .rest-<N>-… a next left), for a person who decides what to delete (#597). For each: what GitHub says
@@ -1187,9 +1193,9 @@ def cmd_list(argv):
 
 
 def cmd_start(argv):
-    a = common(argv, {"--cwd", "--repo", "--path", "--review"}, ["--cwd", "--repo", "--path", "--review"], {"--take-over"})
+    a = common(argv, {"--cwd", "--repo", "--path", "--requested-path", "--review"}, ["--cwd", "--repo", "--path", "--review"], {"--take-over"})
     if a is None or a["--review"] not in ("yes", "no"):
-        return usage("start --cwd C --repo O/R --path PR --review yes|no [--take-over]")
+        return usage("start --cwd C --repo O/R --path PR|direct-commit [--requested-path P] --review yes|no [--take-over]")
     cwd, repo, path, review = a["--cwd"], a["--repo"], a["--path"], a["--review"] == "yes"
     # the steps of an issue's pipeline would use them, whichever directory they run in (kind 2 of the spec's closed list);
     # every one that is set is named in one answer, so that the user unsets them once (#674)
@@ -1200,11 +1206,15 @@ def cmd_start(argv):
     if why:
         raise Stop("; ".join(why) + ", not those of the directory of an issue — no run is begun; "
                    "unset what is named here, then start again")
-    if path != "PR":   # every issue runs on a branch of its own and is handed over as a pull request
-        raise Stop(f"rest mode runs on the PR path only, and this run resolved to {one_line(path, 40)} — give the same "
-                   "command again with --pr (in place of --no-pr when the command has it) and the other flags kept; when "
-                   "the path was downgraded because the ralph-loop plugin is missing, install it first; or name the "
-                   "issues one at a time")
+    if path not in reststate.PATHS:
+        raise Stop(f"rest mode runs on the PR path or the direct-commit path, not on {one_line(path, 40)!r}")
+    if a.get("--requested-path", path) != path:   # nobody chose this path: its close stage would push nothing
+        raise Stop(f"this run asked for the {one_line(a['--requested-path'], 40)} path and was downgraded to {path} (the "
+                   "ralph-loop plugin is missing) — no run is begun: install that plugin and give the same command again; "
+                   "or, when the issues are to be pushed to the default branch with a person present, give it with --no-pr "
+                   "(in place of --pr when the command has it) and the other flags kept")
+    if path == "direct-commit" and "--requested-path" not in a:   # said, not assumed: a downgrade looks the same here
+        return usage("start --path direct-commit takes --requested-path too: the path of the line '→ requested path:'")
     top = ensure_top(cwd)   # before anything is written, the state folder included
     log = os.environ.get("IDD_STOP_LOG")
     if log and not os.path.isabs(log):   # the close stage of each issue resolves it in the directory of the issue
@@ -1235,6 +1245,10 @@ def cmd_start(argv):
         raise Busy(f"an unfinished rest run for {one_line(other['repo'], 80)} is in this working tree (last active "
                    f"{one_line(other['updated_at'], 40)}) and a session may be running it — when no other session runs it, "
                    "start --take-over replaces it with a run for this repository; the session that ran it then ends at its next command")
+    if resumed and st["path"] != path:   # the two paths end differently (a pull request, a push): the flags of a run are its own
+        raise Stop(f"the unfinished rest run in this working tree is on the {st['path']} path, and this command resolved to "
+                   f"{path}: nothing is changed — take it over with the flags it was started with; ending it with its "
+                   "report is the way to change the path")
     unreported = [] if resumed else forgotten(st if st is not None else other) if (st or other) else []   # a run nobody ended with its report
     lst = listing(repo)   # before anything is written: a failed read leaves no run behind
     branches = idd_branches(cwd)
@@ -1271,7 +1285,12 @@ def cmd_start(argv):
     if resumed:
         out.append("taken over: the token of the session that ran this run no longer counts; that session ends its invocation "
                    "at its next command")
-    out.append("review: " + ("yes — every issue stops at verified, nothing is merged" if st["review"] else "no — an issue whose verify is clean is merged and closed"))
+    direct = st["path"] == "direct-commit"
+    out.append("review: " + ("yes — every issue stops at verified, nothing is " + ("pushed" if direct else "merged") if st["review"]
+                             else "no — an issue whose verify is clean is " + ("pushed to the default branch" if direct else "merged") + " and closed"))
+    if direct:
+        out.append(f"path: direct-commit — no pull request; every issue commits on {one_line(st['default'], 60)} in its own directory, the "
+                   "questions of its steps are asked, and the commits of an issue that stops stay in its directory")
     out.append(f"each issue runs in a directory of its own below {WORKTREES}/; this working tree is not used and can be worked in meanwhile")
     if differs:
         out.append(differs)
@@ -1330,7 +1349,7 @@ def forgotten(st):
         found = paths_of(x)
         if found:
             lines.append(f"  #{x['issue']} — " + ("handed out, no outcome recorded" if x["outcome"] is None else x["outcome"]))
-            lines += [f"    {label}: {p}" for label, p in found]
+            lines += [f"    {label}: {p}" for label, p in found] + not_pushed(st, x)
     return lines
 
 
@@ -1394,6 +1413,7 @@ def cmd_next(argv):
     if st["stop"]:
         return emit({"next": None, "stopped": one_line(st["stop"]["reason"], REASON_MAX)})
     review = "yes" if st["review"] else "no"   # from the run state, so that it does not depend on anyone remembering it
+    path = st["path"]                          # likewise (#583)
     root = os.path.realpath(cwd)
     flight = in_flight(st)
     if flight and not flight.get("made"):   # an earlier next was ended before the directory was complete
@@ -1403,7 +1423,8 @@ def cmd_next(argv):
         on = line_of(in_dir(flight["dir"], ["symbolic-ref", "--quiet", "--short", "HEAD"])[1]) if own_top(flight["dir"]) else ""
         mine = bool(re.fullmatch(BRANCH_OF.format(n=flight["issue"]), on))   # none: the issue had not reached the step that creates it
         return emit({"next": flight["issue"], "in_flight": True, "dir": flight["dir"], "root": root,
-                     "branch": on if mine else None, "review": review})
+                     "branch": on if mine else None, "path": path, "review": review,
+                     **(where_it_stood(flight, st["default"]) if path == "direct-commit" else {})})
     attempted = {x["issue"] for x in st["attempts"]}
     todo = [n for n in listing(repo)["order"] if n not in attempted]
     branches = idd_branches(cwd)
@@ -1434,7 +1455,7 @@ def cmd_next(argv):
         test_sleep("AFTER_MAKE")
         print(f"→ next: #{n} in {one_line(flight['dir'], 200)} ({len(todo)} more after it)", file=sys.stderr)
         return emit({"next": n, "in_flight": False, "dir": flight["dir"], "root": root, "remaining": len(todo),
-                     "review": review})
+                     "path": path, "review": review})
     save_state(cwd, st)
     return emit({"next": None, "done": True})
 
@@ -1613,10 +1634,52 @@ def cmd_stop(argv):
     return emit({"stopped": one_line(st["stop"]["reason"], REASON_MAX)})
 
 
-def about(x):
+def ahead_of_origin(d, default):
+    """How many commits the default branch of the clone at `d` has that origin's, as this clone last saw it, does not;
+    None when git cannot count them. Nothing is fetched."""
+    if not own_top(d):
+        return None
+    rc, n, _ = in_dir(d, ["rev-list", "--count", f"refs/remotes/origin/{default}..refs/heads/{default}"])
+    return int(n) if rc == 0 and n.strip().isdigit() else None
+
+
+def where_it_stood(flight, default):
+    """What next adds for an issue in flight on the direct-commit path, which has no branch of its own to tell by (#583):
+    `ahead` (ahead_of_origin), and `resume`, where the skill goes on (closed list):
+      close-stage   the result there says that a push was made or started: close-stage.py run again settles it
+      start         no commit that origin lacks and no run of the issue recorded there: from Step 0.4
+      phase         anything else, a count or a file that cannot be read included: the interrupted phase, on those commits"""
+    ahead = ahead_of_origin(flight["dir"], default)
+    state = os.path.join(flight["dir"], ".claude", ".idd", "state")
+    kind, result = reststate.read(os.path.join(state, f"idd-all-result-{flight['issue']}.json"))
+    if kind == "ok" and isinstance(result, dict) and (result.get("status") == "pushed" or result.get("push_attempted") is True):
+        return {"ahead": ahead, "resume": "close-stage"}
+    recorded = reststate.read(os.path.join(state, f"idd-all-run-{flight['issue']}.json"))[0] != "none"
+    return {"ahead": ahead, "resume": "start" if ahead == 0 and not recorded and kind == "none" else "phase"}
+
+
+def not_pushed(st, x):
+    """The line about the commits of an attempt of a run on the direct-commit path that are only in its directory (#583),
+    as a list: they have no branch and no pull request that would show them. Every local branch counts, and the commit
+    checked out. Empty for a run on the PR path and for a directory that is not the clone the run made."""
+    d = x.get("dir")
+    if st["path"] != "direct-commit" or not x.get("made") or not d or not os.path.lexists(d) or not reststate.is_handout(x, d):
+        return []
+    rc, out, _ = in_dir(d, ["rev-list", "--abbrev-commit", "HEAD", "--branches", "--not", "--remotes"])
+    if rc != 0:
+        return ["    commits there that were not pushed: could not be read"]
+    found, begun = out.split(), reststate.open_push(d, x["issue"])
+    if begun:   # neither pushed nor not pushed: said as what it is, with how it is settled
+        return [f"    a push of {begun[:7]} from there was started, and it is not known whether it landed; its record is kept there: "
+                "ask for the close stage of this issue to be run again in that directory, which reads origin and closes the "
+                "issue only when the commit is there"]
+    return [f"    commits there that were not pushed: {len(found)} — {listed(found)}"] if found else []
+
+
+def about(st, x):
     """The lines under the entry of an attempt: every path of the closed list the report names (paths_of), each as it
-    is on a line of its own, and the working tree the run was started in when it changed while the issue ran."""
-    lines = [f"    {label}: {p}" for label, p in paths_of(x)]
+    is on a line of its own, the commits that are only there (not_pushed), and the working tree the run was started in when it changed while the issue ran."""
+    lines = [f"    {label}: {p}" for label, p in paths_of(x)] + not_pushed(st, x)
     if x.get("changed"):
         lines.append(f"    while it ran, this working tree changed ({', '.join(x['changed'])}); rest mode does not write "
                      "there: when that was neither you nor another session, look at it")
@@ -1651,11 +1714,11 @@ def cmd_report(argv):
         if x["issue"] in open_now:   # recorded as closed by this run, and someone reopened it since
             out.append("    open again")
             out += rows_of(x["issue"])
-        out += about(x)
+        out += about(st, x)
     out.append(f"stopped ({len(stopped)}):" + ("" if stopped else " -"))
     for x in stopped:
         out.append(f"  #{x['issue']} — {one_line(x['reason'], REASON_MAX)}")
-        out += about(x)
+        out += about(st, x)
         out += rows_of(x["issue"])
     if any(paths_of(x) for x in st["attempts"]):
         out.append("  rest mode removes no directory. A directory may hold work that exists nowhere else: commits that were not "
@@ -1668,7 +1731,7 @@ def cmd_report(argv):
         out.append(f"handed out, no outcome recorded ({len(flight)}):")
         for x in flight:
             out.append(f"  #{x['issue']}")
-            out += about(x)
+            out += about(st, x)
             out += rows_of(x["issue"])
     if lst is None:
         out.append(f"the open issues could not be read, so the issues that were not run are not listed: {one_line(unread, REASON_MAX)}")

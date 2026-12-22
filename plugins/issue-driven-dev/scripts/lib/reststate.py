@@ -32,6 +32,7 @@ LOCK_NAME = "idd-all-rest.lock"
 MARK_NAME = "idd-rest-mark"   # in the git directory of the directory of an issue: the value next chose for it
 STATE_VERSION = 7   # 2: the path and the default branch · 3: the review flag · 5: each issue in a directory of its own · 6: one token per run · 7: the URL of origin, read at start
 STATE_TTL = 24 * 3600   # the same life as the close stage's run state and the unattended marker
+PATHS = {"PR": "unattended", "direct-commit": "attended"}   # the paths a run can be on, each with the interaction that goes with it (#583)
 LEFT = (None, "none", "left")   # an issue's directory: not recorded yet · it had none · it is left for a person
 AT_KEYS = ("head", "branch", "files", "stash")   # what next reads at the directory the run was started in
 TOKEN_RE = re.compile(r"^[0-9a-f]{24}$")
@@ -298,7 +299,7 @@ def usable(st, root):
     """True when this is a state of a rest run that the helpers of this version can read, for the run whose working
     tree is `root`: a state that names paths of another working tree is not (belongs)."""
     try:
-        return bool(st["version"] == STATE_VERSION and isinstance(st["repo"], str) and st["path"] == "PR"
+        return bool(st["version"] == STATE_VERSION and isinstance(st["repo"], str) and st["path"] in PATHS
                     and isinstance(st["default"], str) and st["default"] and isinstance(st["review"], bool)
                     and isinstance(st["origin"], str) and st["origin"]
                     and isinstance(st["token_digest"], str) and DIGEST_RE.match(st["token_digest"])
@@ -364,6 +365,15 @@ def state_there(root):
         if os.path.islink(p):
             return True
     return looked_at(os.path.join(p, STATE_NAME)) != "absent"
+
+
+def open_push(folder, n):
+    """The commit of a push that the close stage of issue `n` started at `folder` and whose outcome its result there leaves
+    open (#583): a stop with push_attempted true. "" when there is none."""
+    kind, r = read(os.path.join(folder, ".claude", ".idd", "state", f"idd-all-result-{n}.json"))
+    if kind != "ok" or not isinstance(r, dict) or r.get("status") != "stopped" or r.get("push_attempted") is not True:
+        return ""
+    return r["push_to"] if isinstance(r.get("push_to"), str) and re.match(r"^[0-9a-f]{40}$", r["push_to"]) else "?"
 
 
 def is_handout(attempt, folder):

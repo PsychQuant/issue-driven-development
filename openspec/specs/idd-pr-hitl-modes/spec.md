@@ -18,7 +18,7 @@ Resolution precedence (first match wins):
 4. Fork detected (`gh repo view --json isFork` returns true) → `(PR, unattended)` regardless of config
 5. `pr_policy: always` → `(PR, unattended)`
 6. `pr_policy: never` → `(direct-commit, attended)`
-7. `pr_policy: ask` (explicitly set) → `AskUserQuestion`; first answer locks the tuple for the invocation. In rest mode (capability `idd-all-rest`) the question is asked once, before the run starts, and only offers to start the run on the PR path
+7. `pr_policy: ask` (explicitly set) → `AskUserQuestion`; first answer locks the tuple for the invocation. In rest mode (capability `idd-all-rest`) the question is asked once, before the run starts, and is which path the whole run takes
 8. `pr_policy` absent (no config file, or field missing) → `(PR, unattended)` — v2.40.0 backward-compat default; protects existing `/loop` automation callers from interactive hang
 
 A Claude Code cloud session is looked at between steps 3 and 4: it resolves to `(PR, attended)` when a person attends it and to `(PR, unattended)` otherwise, whatever the repository and `pr_policy` say, because a commit that was not pushed is lost with the container. The run then stops at verified as with `--review`.
@@ -90,11 +90,11 @@ When tuple is `(direct-commit, unattended)` resolved from `--in-chain`, `idd-all
 - **THEN** `idd-all` aborts with a conflict error message naming both flags and instructing the user to pick exactly one
 - **AND** does NOT proceed to Phase 0.3 universal pre-flight gates
 
-##### Example: the skill asks once in rest mode and offers only the PR path
+##### Example: the skill asks once in rest mode for the whole run
 
 - **GIVEN** `skills/idd-all/SKILL.md`
 - **WHEN** the preflight step of its rest section and its Step 0.5 are read
-- **THEN** the preflight step says that `pr_policy: ask` is asked once there, that the question is whether to start the run on the PR path, and that direct-commit is not offered; and Step 0.5 says that in rest mode the path is not resolved again for each issue
+- **THEN** the preflight step says that `pr_policy: ask` is asked once there, that the question is whether the whole run takes the PR path or direct-commit; and Step 0.5 says that in rest mode the path is not resolved again for each issue
 
 ##### Example: how a cloud session resolves the mode
 
@@ -112,6 +112,31 @@ When tuple is `(direct-commit, unattended)` resolved from `--in-chain`, `idd-all
 - **GIVEN** the environment, flag and config of the row
 - **WHEN** the resolution block of Step 0.5 runs
 - **THEN** it ends with the result of the row
+
+
+<!-- @trace
+source: idd-583-rest-direct-commit
+updated: 2026-12-22
+code:
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/scripts/rest-queue.py
+  - plugins/issue-driven-dev/references/parallel-orchestration.md
+  - plugins/issue-driven-dev/CLAUDE.md
+  - plugins/issue-driven-dev/README.md
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/references/batch-and-cluster.md
+  - plugins/issue-driven-dev/references/pr-flow.md
+  - docs/commands.md
+  - plugins/issue-driven-dev/references/usecase-routing.md
+  - plugins/issue-driven-dev/scripts/lib/reststate.py
+  - docs/workflows.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/lib.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
+  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
+-->
 
 ---
 ### Requirement: PR path preserves v2.40.0 behavior

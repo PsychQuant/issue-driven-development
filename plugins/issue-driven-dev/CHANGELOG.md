@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Rest mode runs on the direct-commit path too, with a person present (#583).** `/idd-all` without an issue refused
+  `--no-pr` and `pr_policy: never`. The whole run now takes the path that was chosen; the default stays the PR path,
+  unattended, and a path that was only downgraded to direct-commit (no ralph-loop) still starts no run. Every issue
+  commits on the default branch of its own clone; a clean one is pushed and closed. The commits of an issue that stops
+  stay in its directory, are part of no other issue's push, and are named by the report. The close stage checks the
+  token of the run again under its lock right before the push and holds the lock until the push returned, so a session
+  that was taken over pushes nothing. `next` prints the path and, for an issue in flight, how many commits its directory
+  has that origin does not: the issue is continued on them. A push that landed before the stage was interrupted is found
+  and not made again. A cloud session still takes the PR path. When
+  `git push` fails, origin is read again: the commit can be there all the same; when origin cannot be read, the outcome
+  stays open and its record is kept. Changes `idd-583-rest-direct-commit`, `idd-583-fix1` and `idd-583-fix2`.
 ### Fixed
 
 - **`idd-close` Step 1.6 sees every file of the issue when their names differ only in Chinese characters (#532).** In the

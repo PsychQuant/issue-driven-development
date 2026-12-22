@@ -43,7 +43,8 @@ Subcommands
   run   --cwd C --repo O/R --issue N [--ci-timeout S] [--ci-grace S] [--retry yes] [--rest-token K]
         Phase 5c: every guardrail, then the squash merge (PR) or the push
         (direct-commit). For an issue of a rest run the token of that run is checked when the stage starts
-        and again, holding the lock of the run, right before the merge; a run that was stopped is not merged. The
+        and again, holding the lock of the run, right before the merge or the push (#583); a run that was stopped is
+        not merged and not pushed. A push this run already made is found, not made again, as a merge is (earlier_push). The
         CI guardrail runs the local CI gate
         (idd-ci-gate.sh) on the verified commit, unless the gate stored a pass for that commit and
         the command it would run now since this run began (#659); only in remote mode (exit 10)
@@ -667,8 +668,6 @@ def cmd_init(argv):
         if os.path.abspath(a["--cwd"]) != cwd:   # as given and as its real path: a directory reached through a link is not the directory
             return usage(f"--cwd {a['--cwd']} is reached through a symbolic link: give the directory that rest-queue.py "
                          "next printed for the issue, as it printed it")
-        if a["--path"] != "PR" or a["--requested-path"] != "PR":
-            return usage("an issue of a rest run runs on the PR path only")
         wrong_place = (f"the rest run at {root} does not have #{n} in flight in this directory ({cwd}), bound to it: "
                                  "run init in the directory that rest-queue.py next printed for the issue, with the directory "
                                  "the run was started in")
@@ -685,6 +684,10 @@ def cmd_init(argv):
                 word, rest = by_record(cwd, n, root)
                 if word == "unreadable":
                     return usage(wrong_place)
+                if (a["--path"], a["--requested-path"], a["--interaction"]) != (rest["path"], rest["path"], reststate.PATHS[rest["path"]]):
+                    return usage(f"this rest run is on the {rest['path']} path ({reststate.PATHS[rest['path']]}), and so is every issue "
+                                 "of it: give --path and --requested-path the path that rest-queue.py next printed, and "
+                                 "--interaction the one that goes with it")
                 if a["--review"] == "no" and word == "on":
                     return usage(f"a rest run with review on has #{a['--issue']} in flight at this --cwd: record it with "
                                  "--review yes (the value rest-queue.py next printed); or, when you named this issue yourself "
@@ -770,6 +773,11 @@ def write_record(a, cwd, root):
               f"session, which closes it; its run and its result are kept for that session — run close-stage.py settle-merge "
               f"here, which hands the close to the session that took the run over, or says whose it is; when that session "
               f"has ended and #{a['--issue']} is still open, run /idd-close #{a['--issue']}", file=sys.stderr)
+        return 3
+    if push_left_open(cwd, a["--issue"]):
+        print(f"close-stage: init writes no run state: a push of #{a['--issue']} was started here and it is not known whether it "
+              "landed; its run and its result are kept — run close-stage.py run here (with the token of the rest run while it "
+              "goes on, without one after it ended), which reads origin and settles it", file=sys.stderr)
         return 3
     if kind in ("pending", "unreadable"):
         print(f"close-stage: init writes no run state: the result here may record a merge of #{a['--issue']} "
@@ -1054,6 +1062,10 @@ def cmd_reset(argv):
                 paths = [p for p in paths if p not in (result_path(a["--cwd"], a["--issue"]), state_path(a["--cwd"], a["--issue"]))]
                 print("close-stage: reset kept the result and the run of the issue: the result may record a merge "
                       "(merge-unconfirmed), or another session closes the merge it records", file=sys.stderr)
+            if push_left_open(cwd, n):   # #583: the only record by which a push that may have landed can be settled
+                paths = []
+                print(f"close-stage: reset kept the result and the run of #{n}: a push was started and it is not known whether it "
+                      "landed; close-stage.py run settles it", file=sys.stderr)
             if "--keep-stopped" in a and stopped_to_resume(cwd, n):
                 paths = []
                 print(f"close-stage: reset kept the run of #{n} and its result: nothing was merged, and the close stage can run "
@@ -2128,9 +2140,8 @@ def pr_base(cwd, repo, default, sha):
     Run before the CI wait and again after it, right before the merge: the
     wait can last 15 minutes and other PRs land meanwhile (r4 #1, #32, #38, #45).
     """
-    git(cwd, "fetch", "-q", "origin", default)
-    tip = git(cwd, "rev-parse", f"origin/{default}")
-    if git(cwd, "merge-base", tip, sha) != tip:
+    tip = default_tip(cwd, default)
+    if not holds(cwd, sha, tip):
         raise Stop(f"the branch is behind {default} (new commits landed during the run) — the merged tree was never "
                    "reviewed; update the branch and verify again")
     # Both trees: a change can add publishing to a script a push workflow already runs (r6 #13).
@@ -2238,17 +2249,71 @@ def earlier_merge(cwd, n, repo, run_id):
                        "kept; check the PR (r15 #10)")
 
 
+def default_tip(cwd, default):
+    """Fetch the default branch of origin and return the commit it is at. By full names on both sides: a tag called like
+    the branch, here or on origin, is not taken for it (#583). Stop when it cannot be fetched or read."""
+    ok, why = fetch_default(cwd, default)
+    if not ok:
+        raise Stop(f"git fetch failed: {why}")
+    return git(cwd, "rev-parse", "--verify", f"refs/remotes/origin/{default}^{{commit}}")
+
+
+def holds(cwd, tip, sha):
+    """True when the commit `tip` is `sha` or comes after it, False when not (two histories with nothing in common
+    included); Stop when git cannot tell."""
+    rc, _, err = run_cmd([GIT, "-C", cwd, "merge-base", "--is-ancestor", sha, tip])
+    if rc not in (0, 1):
+        raise Stop(f"git cannot tell whether {tip[:7]} holds {sha[:7]}: {short_err(err) or 'exit ' + str(rc)}")
+    return rc == 0
+
+
+def push_left_open(cwd, n):
+    """True when the result of issue n of a rest run on the direct-commit path leaves open whether its push landed
+    (reststate.open_push) and the run it goes with is there: reset keeps both, and init does not write over them, until
+    run has read origin (earlier_push)."""
+    rec = the_record(cwd, int(n)) or {}
+    return rec.get("path") == "direct-commit" and rec.get("rest_root") not in (None, "none") and bool(reststate.open_push(cwd, n))
+
+
+def earlier_push(cwd, n, rec, prior):
+    """A push that this run of an issue of a rest run already made (#583), from its result `prior`: the issue is then
+    closed, and nothing is pushed again. None: no push was started, or it did not land (the run goes on). ("pushed", the
+    result): it says so, or the push was started and origin's default branch holds the commit. ("unknown", why): that
+    cannot be read; the result is kept."""
+    if rec.get("path") != "direct-commit" or rec.get("rest_root") in (None, "none") or not isinstance(prior, dict) \
+            or not isinstance(rec.get("run_id"), str) or prior.get("run_id") != rec["run_id"]:
+        return None
+    if prior.get("status") == "pushed":
+        return "pushed", prior
+    sha, default = str(prior.get("push_to") or ""), rec.get("default")
+    if prior.get("push_attempted") is not True or not SHA_RE.match(sha):
+        return None
+    try:
+        if not holds(cwd, default_tip(cwd, default), sha):
+            return None
+        found = {k: v for k, v in prior.items() if k not in ("status", "reason", "push_attempted")}
+        found.update(status="pushed", done_at=iso(now()), found_after_interruption=True)
+        write_result(cwd, n, found)
+    except (Stop, OSError) as exc:
+        return "unknown", (f"a push of {sha[:7]} to {default} was started and it is not known whether it landed; the record is "
+                           "kept: run close-stage.py run again in this directory (with the token while the rest run goes on, "
+                           f"without one after it ended) — {exc}")
+    return "pushed", found
+
+
 def rest_token_guard(cwd, n, root, token):
-    """For an issue whose run names a rest root: the check that run_pr makes right before the merge (rest_recheck).
+    """For an issue whose run names a rest root: the check that run_pr makes right before the merge, and run_direct
+    right before the push (rest_recheck).
     None for any other run. The token itself was checked when cmd_run began, before anything was written."""
     if root in (None, "none"):
         return None
-    return lambda: rest_recheck(cwd, n, root, token)
+    return lambda **what: rest_recheck(cwd, n, root, token, **what)
 
 
-def rest_recheck(cwd, n, root, token):
-    """Right before the merge: take the lock of the rest run and read it again. The descriptor that holds the lock is
-    returned, to be closed once the merge call has returned; a start --take-over meanwhile waits for it. Stop when the
+def rest_recheck(cwd, n, root, token, act="merge", doing="merging"):
+    """Right before the merge, or the push of the direct-commit path (#583): take the lock of the rest run and read it
+    again. The descriptor that holds the lock is returned, to be closed once the merge call or the push has returned; a
+    start --take-over meanwhile waits for it. Stop when the
     lock is held beyond the wait, the token is no longer the run's, or the run no longer has the issue in flight in this
     directory, bound to it."""
     if TEST and os.environ.get("IDD_REST_SLEEP_BEFORE_RECHECK"):
@@ -2257,19 +2322,19 @@ def rest_recheck(cwd, n, root, token):
         fd = reststate.lock(state_dir(root), lock_wait())
     except reststate.Held:
         raise Stop("the lock of the rest run is held by another command beyond the wait, so its token cannot be checked "
-                   "again before the merge — not merging; the run stays at verified")
+                   f"again before the {act} — not {doing}; the run stays at verified")
     except (OSError, Stop) as exc:
-        raise Stop(f"the lock of the rest run cannot be taken ({exc}) — not merging; the run stays at verified")
+        raise Stop(f"the lock of the rest run cannot be taken ({exc}) — not {doing}; the run stays at verified")
     try:
         word, rest = by_record(cwd, n, root)
         if word == "unreadable":
             raise Stop("the rest run of this issue cannot be found any more (it has ended, or no longer has this issue in "
-                       "flight in this directory) — not merging; the run stays at verified")
+                       f"flight in this directory) — not {doing}; the run stays at verified")
         why = displaced_in(cwd, n, token)
         if why:
-            raise Stop(f"{why} — found while the close stage ran: not merging; the run stays at verified")
+            raise Stop(f"{why} — found while the close stage ran: not {doing}; the run stays at verified")
         if rest.get("stop"):
-            raise Stop("the rest run was stopped (rest-queue.py stop) while the close stage ran — not merging; the run "
+            raise Stop(f"the rest run was stopped (rest-queue.py stop) while the close stage ran — not {doing}; the run "
                        "stays at verified")
     except BaseException:
         os.close(fd)
@@ -2455,15 +2520,14 @@ def check_push_rules(repo, default):
                    "would go past them — not pushing; open a pull request instead (--pr)")
 
 
-def run_direct(st, cwd, repo, n, partial, retry=False):
+def run_direct(st, cwd, repo, n, partial, guard=None, retry=False):
     default = st["default"]
     cur = git(cwd, "branch", "--show-current")
     if cur != default:
         raise Stop(f"the fix is on '{cur}', not on the default branch '{default}' — not pushing, not closing")
-    git(cwd, "fetch", "-q", "origin", default)
+    base = default_tip(cwd, default)
     head = git(cwd, "rev-parse", "HEAD")
-    base = git(cwd, "rev-parse", f"origin/{default}")
-    if git(cwd, "merge-base", base, head) != base:
+    if not holds(cwd, head, base):
         raise Stop(f"origin/{default} has commits this clone does not — not pushing (no automatic rebase)")
     published = list(dict.fromkeys(releases_on_push(cwd, base, default) + releases_on_push(cwd, head, default)))
     if published:
@@ -2482,7 +2546,10 @@ def run_direct(st, cwd, repo, n, partial, retry=False):
     since = parse_iso(st["created_at"])
     rc, gate = judge_report(repo, n, head, base, since)
     merge_gate(st, rc, gate, head)
-    check_others(session_login(), since, issue_comments(repo, n), issue_meta(repo, n))
+    comments = issue_comments(repo, n)
+    check_others(session_login(), since, comments, issue_meta(repo, n))
+    if st.get("rest_root") not in (None, "none"):   # the Diagnosis can have changed meanwhile too, as in run_pr (#673, #583)
+        check_premise(comments)
     # Everything below names `head`, never HEAD: another session can move HEAD
     # or switch the branch while the checks run (#392 verify r2 #1).
     commits, foreign, trapped = scan_commits(cwd, base, head, n)
@@ -2497,14 +2564,30 @@ def run_direct(st, cwd, repo, n, partial, retry=False):
         raise Stop("HEAD or the branch changed while the checks ran — not pushing")
     before_landing(cwd, repo, n, st, head, partial)
     check_push_rules(repo, default)   # again, last of all: a rule can be set while local CI runs
-    partial.update({"verified_sha": head, "push_attempted": True, "push_from": base, "push_to": head})
-    write_result(cwd, n, dict(partial, status="stopped",
-                              reason=f"interrupted after the push started — {default} may already be at {head[:7]}; check it",
-                              interaction=st.get("interaction", "unknown")))
-    rc, out, err = run_cmd([GIT, "-C", cwd, "push", "origin", f"{head}:refs/heads/{default}"])
+    held = guard(act="push", doing="pushing") if guard else None   # the token of the rest run, read again under its lock (#583)
+    try:
+        partial.update({"verified_sha": head, "push_attempted": True, "push_from": base, "push_to": head, "count": len(commits),
+                        "reviewed_base": base, "verify_url": gate.get("verify_url"), "default": default, "local_ci": local,
+                        "low_in_scope": gate.get("low_in_scope") or 0})   # what a push found from it reports (earlier_push)
+        write_result(cwd, n, dict(partial, status="stopped",
+                                  reason=f"interrupted after the push started — {default} may already be at {head[:7]}; check it",
+                                  interaction=st.get("interaction", "unknown")))
+        # that one commit to that one branch, whatever push.followTags or push.recurseSubmodules say here
+        rc, out, err = run_cmd([GIT, "-C", cwd, "push", "--no-follow-tags", "--recurse-submodules=no", "origin",
+                                f"{head}:refs/heads/{default}"])
+    finally:
+        if held is not None:
+            os.close(held)
     if rc != 0:
-        partial["push_attempted"] = "refused"
-        raise Stop(f"push rejected (no automatic rebase) — not closing: {err.strip()[:300]}")
+        # a push that fails here can have landed: the connection can end after origin took the commit. Origin says (#583)
+        try:
+            there = holds(cwd, default_tip(cwd, default), head)
+        except Stop as exc:   # push_attempted stays true: not a refusal, and nothing is closed
+            raise Stop(f"git push of {head[:7]} to {default} failed, and origin cannot be read, so it is not known whether it landed "
+                       f"— not closing; check {default} on origin ({short_err(err)}; {exc})")
+        if not there:
+            partial["push_attempted"] = "refused"
+            raise Stop(f"push rejected (no automatic rebase) — not closing: {err.strip()[:300]}")
     # Confirm on GitHub that the default branch now points at the verified commit (r3 #9).
     landed = (gh_json(["api", f"repos/{repo}/branches/{default}"], f"{default} on GitHub").get("commit") or {}).get("sha")
     if landed != head:
@@ -2613,7 +2696,7 @@ def run_locked(a, timeout, grace):
                 # happened (settled by GitHub, of any run of the issue), or anything else (removed when the one rule of
                 # removal allows it: a result that may record a merge is never removed unsettled).
                 was = result_kind(cwd, n)
-                earlier = earlier_merge(cwd, n, repo, (rec or {}).get("run_id"))
+                earlier = earlier_push(cwd, n, rec, was[1]) or earlier_merge(cwd, n, repo, (rec or {}).get("run_id"))
                 if earlier is None or earlier[0] == "settled":
                     changed = False
                     if was[0] != "none" or os.path.lexists(result_path(cwd, n)):
@@ -2654,9 +2737,13 @@ def run_locked(a, timeout, grace):
         return 3
     if earlier is not None:   # merged before (0), or a merge that may have happened and cannot be read now (3, result kept)
         word, result = earlier
-        if word == "merged":
+        if word in ("merged", "pushed"):
             print(json.dumps(result, ensure_ascii=False))
             return 0
+        if rec.get("path") == "direct-commit":   # a push that may have landed (earlier_push)
+            print(json.dumps({"status": "stopped", "reason": result, "push_attempted": True,
+                              "interaction": rec.get("interaction", "unknown")}, ensure_ascii=False))
+            return 3
         print(json.dumps({"status": "merge-unconfirmed", "reason": result,
                           "interaction": (rec or {}).get("interaction", "unknown")}, ensure_ascii=False))
         return 3
@@ -2681,9 +2768,7 @@ def run_locked(a, timeout, grace):
                        "— when no rest run is going on here, delete .claude/.idd/state/idd-all-rest.json")
         guard = rest_token_guard(cwd, int(n), st.get("rest_root"), a.get("--rest-token"))
         if stopped_run(cwd, int(n), st.get("rest_root")):
-            raise Stop("the rest run was stopped (rest-queue.py stop): it merges nothing more — the run stays at verified")
-        if guard and st.get("path") != "PR":
-            raise Stop("an issue of a rest run runs on the PR path only — not pushing; the run stays at verified")
+            raise Stop("the rest run was stopped (rest-queue.py stop): it merges nothing more and pushes nothing more — the run stays at verified")
         if st.get("in_chain"):
             raise Stop("--in-chain: /idd-all-chain owns the cluster PR (no merge, no close)")
         if st.get("path") != st.get("requested_path"):
@@ -2714,7 +2799,7 @@ def run_locked(a, timeout, grace):
             result = run_pr(st, cwd, repo, n, timeout, grace, partial, guard, retry="--retry" in a, accept=accept,
                             reaccept=lambda now_comments: accept_request(cwd, n, st, a, now_comments))
         elif st.get("path") == "direct-commit":
-            result = run_direct(st, cwd, repo, n, partial, retry="--retry" in a)
+            result = run_direct(st, cwd, repo, n, partial, guard, retry="--retry" in a)
         else:
             raise Stop("the run state has no path")
         result["done_at"] = iso(now())

@@ -276,6 +276,8 @@ The check is signal-based, not state-based: if a PR ref exists, IDD assumes PR p
 
 **End of the run (#392)**: in both tuples, a clean verify gate leads to the close stage — `(PR, …)` squash-merges the PR after the CI, auto-close-trap and squash-message guardrails pass; `(direct-commit, …)` pushes only when the current branch is the default branch, after scanning the outgoing commits for close keywords — and then runs `/idd-close` with the `ORCHESTRATED BY /idd-all` directive. After it merged the PR, `(PR, …)` also deletes the run's branch, on the remote and in the clone, unless the run carries `--keep-branch` or the config sets `merged_branch: keep` (#644). `--review`, `--in-chain` and a Claude Code cloud session (#416) stop at verified. Details: `skills/idd-all/SKILL.md` Phase 5c.
 
+**Rest mode (#583)**: `/idd-all` without an issue resolves the tuple once, by the same table, and every issue of the run takes it. `pr_policy: ask` asks once, for the whole run. A tuple that was downgraded because ralph-loop is missing starts no rest run.
+
 **Resolved-tuple notice**: `idd-all` MUST print one line before any state-mutating action, e.g. `→ Path: direct-commit (attended) — pr_policy=never`. The notice line cites the precedence reason (flag, fork, or config) so the user can see which gate fired.
 
 ## Why this lives in references, not in each SKILL.md

@@ -207,6 +207,7 @@ s_manifest()   { pushed; mkdir -p "$D/.claude/.idd/attachments/issue-5"; printf 
 s_attachment() { pushed; mkdir -p "$D/.claude/.idd/attachments/issue-5"; printf 'bytes\n' > "$D/.claude/.idd/attachments/issue-5/spec.docx"; }
 s_ignored()    { pushed; printf 'build/\n' >> "$D/.git/info/exclude"; mkdir -p "$D/build"; printf 'bin\n' > "$D/build/out.bin"; }
 s_nothing()    { :; }
+s_on_main()    { printf 'w\n' > "$D/w.txt"; git -C "$D" add w.txt; git -C "$D" commit -q -m "work (#5)"; }   # the direct-commit path: a commit on the default branch, not pushed (#583)
 s_unpushed()   { git -C "$D" checkout -q -b idd/5-x; printf 'w\n' > "$D/w.txt"; git -C "$D" add w.txt; git -C "$D" commit -q -m "work (#5)"; }
 s_changed()    { pushed; printf 'changed\n' >> "$D/a.txt"; }
 s_untracked()  { pushed; printf 'n\n' > "$D/notes.txt"; }
@@ -225,7 +226,7 @@ s_index()      { pushed; printf 'not an index' > "$D/.git/index"; }
 s_detached()   { git -C "$D" checkout -q --detach; printf 'w\n' > "$D/w.txt"; git -C "$D" add w.txt; git -C "$D" commit -q -m "no branch (#5)"; }
 s_routing()    { pushed; mkdir -p "$D/.claude/.idd"; printf '{"n":2}\n{"n":3}\n' > "$D/$ROUTING"; }   # a routing log stays in the directory
 # the states of the directory of #5 that the tests make (record leaves each of them as it is)
-LEAVE_NAMES="pushed manifest attachment ignored nothing unpushed changed untracked stash tag_local tag_pushed tag_moved worktree edits parked detached deleted assume skip index routing"
+LEAVE_NAMES="pushed manifest attachment ignored nothing on_main unpushed changed untracked stash tag_local tag_pushed tag_moved worktree edits parked detached deleted assume skip index routing"
 
 leave_row() { # name → record leaves the directory in the state s_<name> as it is, and the run goes on
   local name="$1" OUT rc
@@ -261,6 +262,7 @@ dirs_row() { # name → the list leaves the directory of #5 in the state s_<name
   require "dirs ($name): every file below the starting working tree, the directory and both git directories included, is as it was" cmp -s "$S/tree-before.txt" "$S/tree-after.txt"
   case "$name" in
     unpushed)   want='commits that no remote-tracking ref of the directory holds: 1 — idd/5-x \(1\)$' ;;
+    on_main)    want='commits that no remote-tracking ref of the directory holds: 1 — main \(1\)$' ;;
     detached)   want='commits that no remote-tracking ref of the directory holds: 1 — the commit checked out \(no branch\) \(1\)$' ;;
     pushed|deleted) want='commits that no remote-tracking ref of the directory holds: 0$' ;;
     changed)    want='files changed or untracked: 1 — a\.txt$' ;;

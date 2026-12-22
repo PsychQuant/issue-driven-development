@@ -61,3 +61,13 @@ close stage 不合併的一輪，維護者可以決定照樣合併。只在他�
 其餘照舊擋下：報告不是最新的、不是審這個 commit 的、讀不出來；有 finding 的嚴重度高於給的上限（HIGH 以上不能給）；有 `Rejected`、`Needs decision` 或嚴重的 Follow-up；reviewer 沒到齊或 verify 降級；CI；close 關鍵字；別人插手。無人值守的標記還在時一律拒絕，所以 run 不能自己用它。只用在 PR path 上指名 issue 的 run。
 
 結果的 `merged_by_decision` 與 squash 訊息寫明這是決定、依據哪一則 Decision、擱置了哪幾條。
+
+## push 的結果不明（rest 的 direct-commit，#583）
+
+`git push` 以非零結束不等於遠端拒絕：連線可能在遠端收下 commit 之後才斷。close stage 這時重讀 `origin` 的預設 branch：有那個 commit 就照推成功往下走；沒有才記成拒絕（`push_attempted` 是 `"refused"`）；讀不到就停下，`push_attempted` 留著 `true`，不結案、也不再推。
+
+rest run 的 direct-commit 以 `"push_attempted": true` 停下時：
+
+1. 等 60 秒，把 5c.1 的區塊再跑一次，只重跑一次。它先讀 `origin`：commit 在就回 `pushed`，接著結案；不在才重新檢查並推。
+2. 仍然是 `true`：到 Phase 6，`Stopped:` 寫它的 reason，不列成「沒有推」。清理的 `reset` 會自己留下結果檔與這一張的 run 紀錄，`record` 照做，資料夾本來就留著；總報告在這一張底下寫出 push 的結果不明與怎麼接。
+3. 之後 `origin` 讀得到時，在那個資料夾裡再跑一次 `close-stage.py run --cwd <資料夾> --repo <repo> --issue <N>`：rest run 還在進行時帶它的 token，已經 report 結束就不帶。回 `pushed` 就 `/idd-close`。這件事結清之前，`init` 在那個資料夾裡不寫新的紀錄。

@@ -85,6 +85,21 @@ init() { # review [directory] [rest root] [token] → close-stage.py init for #5
   [ -n "$tk" ] || { [ "$rr" = none ] && tk=none || tk=$(run_token); }
   python3 "$CS" init --cwd "${2:-$(dir_of 5)}" --repo "$REPO" --issue 5 --path PR --requested-path PR --interaction unattended --branch idd/5-x --default main --review "$1" --in-chain no --stop none --merged-branch delete --rest-root "$rr" --rest-token "$tk"
 }
+init_on() { # path requested-path interaction → close-stage.py init for #5 in its directory, with the token of the run
+  python3 "$CS" init --cwd "$(dir_of 5)" --repo "$REPO" --issue 5 --path "$1" --requested-path "$2" --interaction "$3" --branch main --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$T" --rest-token "$(run_token)"
+}
+path_row() { # path-of-the-run path requested-path interaction exit → init for #5 with them, in the run of this scenario
+  init_on "$2" "$3" "$4" > /dev/null 2>&1; assert_exit "a run on the $1 path: init with $2, requested $3, $4 exits $5" "$5" "$?"
+  assert_eq "a run on the $1 path ($2, $3, $4): the run of #5 is recorded only when it exits 0" "$([ "$5" = 0 ] && echo yes || echo no)" "$(runstate)"
+}
+begin_direct() { run start --path direct-commit --requested-path direct-commit --review no > "$S/start.out" 2>&1; run next > /dev/null 2>&1; }   # as begin, on the direct-commit path (#583)
+commit_in() { # directory file subject → one commit there
+  printf 'w\n' > "$1/$2"; git -C "$1" add "$2"; git -C "$1" commit -q -m "$3"
+}
+nextf() { # field… → those fields of what next prints, joined by |
+  local out k v=""; out=$(run next 2> /dev/null); for k in "$@"; do v="$v|$(printf '%s' "$out" | jget "$k")"; done; printf '%s' "${v#|}"
+}
+entry_of() { awk -v n="  #$1" '$0 == n || index($0, n " ") == 1 {f = 1; next} f && !/^    / {exit} f' "$S/report.out"; }   # issue → the lines under its entry
 runstate() { [ -f "${1:-$(dir_of 5)}/.claude/.idd/state/idd-all-run-5.json" ] && echo yes || echo no; }
 settle_at() { python3 "$CS" settle-merge --cwd "$D" --repo "$REPO" --issue 5 "$@" 2> "$S/err"; }
 sres_same() { cmp -s "$S/res-before" "$SRES" && echo same || echo changed; }
@@ -1517,16 +1532,19 @@ printf '.claude/.idd/state/idd-all-rest.json\n' > "$T/.git/info/exclude"
 run start --path PR --review no > /dev/null 2> "$S/err"; assert_exit "start: ignoring only the run state file is not enough (the folder holds other state)" 3 "$?"
 assert_output_grep "start: and the reason names the folder" ".claude/.idd/state/" "$S/err"
 
-# spec-example: idd-all-rest / a run that is not on the PR path is refused
-new not-pr 5
-rq start --cwd "$T" --repo "$REPO" --path direct-commit --review no > "$S/out" 2> "$S/err"; rc=$?
-assert_exit "not PR: start exits 3" 3 "$rc"
-assert_output_grep "not PR: its reason line names --pr" "--pr" "$S/err"
-assert_output_grep "not PR: and the path it was given" "direct-commit" "$S/err"
-assert_output_grep "not PR: it says that --pr takes the place of --no-pr" "in place of --no-pr" "$S/err"
-assert_file_absent "not PR: no run state file exists" "$(state_file)"
-assert_file_absent "not PR: gh was not called" "$G/calls.log"
-refute_grep_re "not PR: the reason holds no /idd-all command line to copy" '/idd-all +--' "$(cat "$S/err")"
+# spec-example: idd-all-rest / a run that was downgraded to direct-commit is refused
+new downgraded 5
+rq start --cwd "$T" --repo "$REPO" --path direct-commit --requested-path PR --review no > "$S/out" 2> "$S/err"; rc=$?
+assert_exit "downgraded: start exits 3" 3 "$rc"
+assert_output_grep "downgraded: its reason line names the plugin that is missing" "ralph-loop" "$S/err"
+assert_output_grep "downgraded: and the path nobody chose" "downgraded to direct-commit" "$S/err"
+assert_output_grep "downgraded: it says that --no-pr takes the place of --pr" "in place of --pr" "$S/err"
+assert_file_absent "downgraded: no run state file exists" "$(state_file)"
+assert_file_absent "downgraded: gh was not called" "$G/calls.log"
+refute_grep_re "downgraded: the reason holds no /idd-all command line to copy" '/idd-all +--' "$(cat "$S/err")"
+rq start --cwd "$T" --repo "$REPO" --path direct-commit --review no > /dev/null 2>&1; assert_exit "start: direct-commit without the path that was asked for is a wrong call (usage)" 2 "$?"
+rq start --cwd "$T" --repo "$REPO" --path sideways --review no > /dev/null 2>&1; assert_exit "start: a path that is neither: exit 3" 3 "$?"
+assert_file_absent "start: and none of them left a run state" "$(state_file)"
 rq start --cwd "$T" --repo "$REPO" --review no > /dev/null 2>&1; assert_exit "start: the path is required (usage)" 2 "$?"
 rq start --cwd "$T" --repo "$REPO" --path PR > /dev/null 2>&1; assert_exit "start: the review flag is required (usage)" 2 "$?"
 rq start --cwd "$T" --repo "$REPO" --path PR --review maybe > /dev/null 2>&1; assert_exit "start: the review flag is yes or no (usage)" 2 "$?"
@@ -1764,9 +1782,9 @@ for field in path default review token_digest; do
 done
 new state-other-path 5
 write_state 1 '[{"issue": 5, "outcome": "stopped", "reason": "x"}]'
-python3 -c 'import json,sys; p=sys.argv[1]; s=json.load(open(p)); s["path"]="direct-commit"; json.dump(s, open(p,"w"))' "$(state_file)"
+python3 -c 'import json,sys; p=sys.argv[1]; s=json.load(open(p)); s["path"]="sideways"; json.dump(s, open(p,"w"))' "$(state_file)"
 run start --path PR --review no > "$S/start.out" 2>&1
-assert_output_grep "state: a state of a run on another path is not used" "cannot be used" "$S/start.out"
+assert_output_grep "state: a state of a run on a path that is neither is not used" "cannot be used" "$S/start.out"
 # spec-example: idd-all-rest / a state that cannot be used
 new unusable-now 5
 mkdir -p "$T/.claude/.idd/state"; printf '{"review": tr' > "$(state_file)"
@@ -2653,12 +2671,16 @@ assert_eq "here first: the run has handed out #9" "9" "$(run next 2> /dev/null |
 here_in "$(dir_of 5)" 5 "$K" > /dev/null 2> "$S/err"; assert_exit "here first: here for #5 with the earlier token exits 4" 4 "$?"
 assert_output_grep "here first: and says the token is not the one of this rest run" "the token is not the one of this rest run" "$S/err"
 
-# spec-example: idd-all-rest / an issue of a rest run runs on the PR path only
-new rest-pr-only 5 9
-begin
-python3 "$CS" init --cwd "$(dir_of 5)" --repo "$REPO" --issue 5 --path direct-commit --requested-path direct-commit --interaction unattended --branch main --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$T" --rest-token "$(run_token)" > /dev/null 2>&1
-assert_exit "PR path only: init with a rest root and the direct-commit path exits 64" 64 "$?"
-assert_eq "PR path only: and writes no run state" "no" "$(runstate)"
+# spec-example: idd-all-rest / an issue of a rest run runs on the path of its run
+new rest-path-pr 5 9; begin
+path_row PR direct-commit direct-commit attended 64
+path_row PR PR direct-commit unattended 64
+path_row PR PR PR unattended 0
+new rest-path-direct 5 9; begin_direct
+path_row direct-commit PR PR unattended 64
+path_row direct-commit direct-commit PR attended 64
+path_row direct-commit direct-commit direct-commit unattended 64
+path_row direct-commit direct-commit direct-commit attended 0
 new review-elsewhere 5 9
 run start --path PR --review no > /dev/null 2>&1; run next > /dev/null 2>&1; init no > /dev/null 2>&1
 python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); r["rest_root"]="none"; json.dump(r, open(sys.argv[2],"w"))' "$(dir_of 5)/.claude/.idd/state/idd-all-run-5.json" "$T/.claude/.idd/state/idd-all-run-5.json"   # as if the issue had been recorded where the run was started
@@ -2781,7 +2803,7 @@ assert_eq "skill: one row is about the start that fails before a run exists" "1"
 assert_grep "skill: that row says no run exists yet" "還沒有 run" "$FAILED_START"
 assert_grep_re "skill: and to call neither stop nor report" '不呼叫 `stop` 與 `report`' "$FAILED_START"
 assert_grep "skill: and to tell the user the reason" "告訴使用者" "$FAILED_START"
-assert_grep "skill: a path that is not PR is among its causes" "path 不是 \`PR\`" "$FAILED_START"
+assert_grep "skill: a path that was only downgraded to is among its causes" "path 是降級來的" "$FAILED_START"
 refute_grep "skill: and a working tree that is not clean is not" "乾淨" "$FAILED_START"
 # spec-example: idd-all-rest / the skill goes on to the report when stop fails
 STOP3=$(printf '%s\n' "$STOPS" | grep -E '^\| `next` 或 `record` 以 3 結束')
@@ -2802,6 +2824,7 @@ for step in '0\.2' '0\.3' '0\.35' '0\.5' '0\.6'; do
 done
 assert_grep "skill: and says it runs once" "只做一次" "$(printf '%s\n' "$STEP1" | sed -n '1p')"
 assert_grep "skill: the start invocation passes the path it resolved" '--path "$PATH_AXIS"' "$(printf '%s\n' "$REST" | grep -F 'rest-queue.py" start')"
+assert_grep "skill: and the path that was asked for, so that a downgrade is seen" '--requested-path "$REQUESTED_PATH"' "$(printf '%s\n' "$REST" | grep -F 'rest-queue.py" start')"
 assert_grep "skill: and the review flag of the invocation" '--review "$REVIEW_YN"' "$(printf '%s\n' "$REST" | grep -F 'rest-queue.py" start')"
 # spec-example: idd-all-rest / the skill takes the review flag from next
 RUN_STEP=$(printf '%s\n' "$FLOW" | awk '/^4\. /{f=1} f&&/^5\. /{exit} f')
@@ -2858,6 +2881,8 @@ assert_grep "skill: and it is continued in the dir that was printed" "在印出�
 assert_grep_re "skill: without a branch it starts again from Step 0.4" '`branch` 是 `null` 時[^。]*從 Step 0\.4 重新開始' "$FLIGHT"
 assert_grep "skill: otherwise its interrupted phase is continued" "從中斷的那個 phase 接著做完" "$FLIGHT"
 assert_grep "skill: and Step 0.5.1 is not run again" "不重跑 Step 0.5.1" "$FLIGHT"
+for word in start phase close-stage; do assert_grep "skill: on the direct-commit path it goes by resume: $word" "\`$word\` " "${FLIGHT##*看 \`resume\`}"; done
+assert_grep "skill: and the path of an issue is the one next printed" '都是 `next` 印出的 `path`' "$REST"
 RECORD_STEP=$(printf '%s\n' "$FLOW" | grep -n -F 'rest-queue.py" record' | head -1 | cut -d: -f1)
 assert_grep_re "skill: step 5 is the one that records" '^5\. 記下這一張的結果' "$(printf '%s\n' "$FLOW" | sed -n "1,${RECORD_STEP:-1}p" | grep -E '^[0-9]+\. ' | tail -1)"
 # spec-example: idd-all-rest / the skill clears the unattended marker
@@ -3101,6 +3126,74 @@ for at in "${ANY[@]}"; do
   assert_eq "anywhere ($(basename "$at")): and writes no run state there" "no" "$(runstate "$at")"
   assert_eq "anywhere ($(basename "$at")): rest-review prints elsewhere" "elsewhere" "$(rest_review "$at")"
 done
+# ── block: the-direct-commit-path ──
+echo "── a rest run on the direct-commit path (#583) ──"
+# spec-example: idd-all-rest / a rest run on the direct-commit path
+CS="$PLUGIN/scripts/close-stage.py"
+new direct 5 9
+begin_direct; D=$(dir_of 5); D9=$(dir_of 9)
+assert_output_grep "direct: start says which path the run is on, and where the commits of an issue that stops stay" "path: direct-commit — no pull request" "$S/start.out"
+assert_output_grep "direct: and that a clean issue is pushed, not merged" "pushed to the default branch and closed" "$S/start.out"
+assert_eq "direct: nothing committed yet: next prints #5 in flight, no branch of its own, the path and 0 commits ahead" "5|true|null|direct-commit|0|start" "$(nextf next in_flight branch path ahead resume)"
+commit_in "$D" one.txt "one (#5)"; commit_in "$D" two.txt "two (#5)"; TIP=$(git -C "$D" rev-parse HEAD)
+assert_eq "direct: two commits that were not pushed: next hands out the same directory again and says 2" "5|true|$D|2|phase" "$(nextf next in_flight dir ahead resume)"
+run start --path direct-commit --requested-path direct-commit --review no --take-over > /dev/null 2>&1
+assert_eq "direct: after a take-over as well" "5|true|$D|2" "$(nextf next in_flight dir ahead)"
+assert_eq "direct: and the commits are there as they were" "$TIP" "$(git -C "$D" rev-parse HEAD)"
+init_on direct-commit direct-commit attended > /dev/null 2>&1
+printf '{"status": "stopped", "push_attempted": true}\n' > "$D/.claude/.idd/state/idd-all-result-5.json"
+assert_eq "direct: a push that was started there: the close stage is run again" "2|close-stage" "$(nextf ahead resume)"
+printf '{"status": "stopped", "push_attempted": "refused"}\n' > "$D/.claude/.idd/state/idd-all-result-5.json"
+assert_eq "direct: a push that origin refused is not one" "2|phase" "$(nextf ahead resume)"
+python3 "$CS" reset --cwd "$D" --issue 5 --rest-token "$(run_token)" --finish yes > /dev/null 2>&1; assert_exit "direct: the clean-up of #5 exits 0" 0 "$?"
+run record --issue 5 --reason "verify gate: not_clean" > /dev/null 2>&1
+assert_eq "direct: the clean-up and record leave the commits in the directory" "$TIP" "$(git -C "$D" rev-parse main)"
+assert_eq "direct: #9 is handed out in a directory of its own, with the path" "9|false|$D9|direct-commit" "$(nextf next in_flight dir path)"
+assert_eq "direct: which is at the commit of origin, without the commits of #5" "$(git -C "$T.origin.git" rev-parse main)" "$(git -C "$D9" rev-parse HEAD)"
+assert_true "direct: and does not have them at all" '! git -C "$D9" cat-file -e "$TIP" 2> /dev/null'
+mkdir -p "$D9/.claude/.idd/state"; printf '{}\n' > "$D9/.claude/.idd/state/idd-all-run-9.json"
+assert_eq "direct: no commit yet, and its run is recorded there: it is not started over" "0|phase" "$(nextf ahead resume)"
+rm "$D9/.claude/.idd/state/idd-all-run-9.json"
+commit_in "$D9" nine.txt "nine (#9)"; git -C "$D9" push -q origin main 2> /dev/null
+assert_eq "direct: the push of #9 brought one commit to origin, its own" "nine (#9)" "$(git -C "$T.origin.git" log --format=%s "$(git -C "$D9" rev-parse HEAD~1)..main")"
+assert_eq "direct: once pushed, #9 is 0 commits ahead" "9|0" "$(nextf next ahead)"
+git -C "$D9" update-ref -d refs/remotes/origin/main
+assert_eq "direct: commits that cannot be counted are null, not 0, and it is not started over" "9|null|phase" "$(nextf next ahead resume)"
+git -C "$D9" fetch -q origin 2> /dev/null; echo CLOSED > "$G/state-9"; run record --issue 9 > /dev/null 2>&1
+run report > "$S/report.out" 2>&1
+IDS=$(git -C "$D" rev-list --abbrev-commit -2 HEAD | paste -sd, - | sed 's/,/, /')
+assert_grep "direct: the report names the two commits of #5 that were not pushed, under #5" "    commits there that were not pushed: 2 — $IDS" "$(entry_of 5)"
+refute_grep "direct: and not under #9" "not pushed" "$(entry_of 9)"
+assert_eq "direct: and says so of no other issue" "1" "$(grep -c 'commits there that were not pushed' "$S/report.out")"
+assert_true "direct: both directories are still there" '[ -d "$D/.git" ] && [ -d "$D9/.git" ]'
+list_dirs > "$S/dirs.out" 2>&1
+assert_grep_re "direct: the list of the directories counts them as well" 'commits that no remote-tracking ref of the directory holds: 1 — main \(2\)$' "$(dirs_part "$D")"
+issues 5; run start --path direct-commit --requested-path direct-commit --review no > /dev/null 2>&1
+assert_eq "direct: a later run does not take up an issue whose directory is there" "true" "$(run next 2> /dev/null | jget done)"
+assert_grep "direct: it is recorded as existing work, with the directory" "existing work: directory $D" "$(attempt 5 reason)"
+
+# spec-example: idd-all-rest / a resumed run keeps its path
+new direct-resume 5 9; begin_direct; cp "$(state_file)" "$S/before.json"
+run start --path PR --review no --take-over > /dev/null 2> "$S/err"; assert_exit "path kept: a direct-commit run is not taken over with the PR path (exit 3)" 3 "$?"
+assert_output_grep "path kept: the reason names both paths" "is on the direct-commit path, and this command resolved to PR" "$S/err"
+require "path kept: and nothing is changed" cmp -s "$S/before.json" "$(state_file)"
+new pr-resume 5 9; begin
+run start --path direct-commit --requested-path direct-commit --review no --take-over > /dev/null 2> "$S/err"; assert_exit "path kept: nor a PR run with direct-commit (exit 3)" 3 "$?"
+assert_eq "path kept: on the PR path next prints the path and no count" "5|PR|<missing>" "$(nextf next path ahead)"
+
+# a push whose outcome is open is not called unpushed: the report says how it is settled
+new direct-open-push 5; begin_direct; D=$(dir_of 5); commit_in "$D" one.txt "one (#5)"; TIP=$(git -C "$D" rev-parse HEAD); mkdir -p "$D/.claude/.idd/state"
+printf '{"status": "stopped", "push_attempted": true, "push_to": "%s"}\n' "$TIP" > "$D/.claude/.idd/state/idd-all-result-5.json"
+run record --issue 5 --reason x > /dev/null 2>&1; run report > "$S/report.out" 2>&1
+assert_grep "direct, open push: the report says so under the issue, and how to go on" "a push of $(printf '%s' "$TIP" | cut -c1-7) from there was started, and it is not known whether it landed" "$(entry_of 5)"
+refute_grep "direct, open push: and does not call the commit unpushed" "were not pushed" "$(entry_of 5)"
+
+# a run nobody ended with its report: the next start says what it left
+new direct-forgotten 5; begin_direct; commit_in "$(dir_of 5)" one.txt "one (#5)"
+set_state 'import time; s["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 25 * 3600))'
+run start --path PR --review no > "$S/start.out" 2>&1; assert_exit "direct, forgotten: a new run starts" 0 "$?"
+assert_grep_re "direct, forgotten: and says first which commits the earlier one left unpushed" '^    commits there that were not pushed: 1 — [0-9a-f]+$' "$(cat "$S/start.out")"
+
 # ── block: rest-review-and-a-fifo (serial) ──
 # the reader is ended after 5 s: one that starts late would fail the check without having waited on the FIFO
 new rr-fifo 5 9
@@ -3139,11 +3232,10 @@ assert_eq "chain: the skill's push block is the five lines after its comment" "5
 assert_eq "chain, DFS: #44 is popped, the spawn goes to the front and is next" "44|X 45 50|X" "$(queue_after dfs)"
 assert_eq "chain, BFS: #44 is popped, the spawn goes to the back and #45 is next" "44|45 50 X|45" "$(queue_after bfs)"
 
-# spec-example: idd-pr-hitl-modes / the skill asks once in rest mode and offers only the PR path
+# spec-example: idd-pr-hitl-modes / the skill asks once in rest mode for the whole run
 PRE=$(grep -F 'Step 0.5 只做解析' "$SKILL")
 assert_grep "skill: in rest mode pr_policy: ask is asked once, in the preflight step" '`pr_policy: ask` 在這裡只問一次' "$PRE"
-assert_grep "skill: the question is whether to start the run on the PR path" "要不要以 PR path 開始這次 run" "$PRE"
-assert_grep "skill: and direct-commit is not offered" "不提供 direct-commit" "$PRE"
+assert_grep "skill: the question names both paths, for the whole run" "整個 run 走 PR path 還是 direct-commit" "$PRE"
 assert_grep "skill: Step 0.5 says rest does not resolve the path again for each issue" "不再重新解析 path 與 interaction" "$(grep -F '**rest mode（`## Rest mode`）**' "$SKILL")"
 
 # ── block: every-process-the-suite-started (serial) ──
