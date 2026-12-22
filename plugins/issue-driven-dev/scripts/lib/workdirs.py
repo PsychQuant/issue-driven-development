@@ -16,6 +16,12 @@ What a row says (`look`):
   loose      commits reachable from HEAD that no branch, tag or remote-tracking ref reaches. A linked worktree
              shares the refs of its repository, so this is more than 0 only on a detached HEAD: removing the
              worktree leaves those commits with no name.
+  own_log    (linked worktree) commits only this worktree's own records reach: its HEAD reflog, ORIG_HEAD, FETCH_HEAD
+             and the refs git keeps for one worktree (refs/bisect, refs/worktree, refs/rewritten). `git worktree
+             remove` deletes those records with the folder (#863). Not counted: a commit that a branch, a tag, any
+             other shared ref, HEAD of this worktree (that is `loose`) or a shared reflog (of a branch, of another ref, of
+             the main folder's HEAD) still reaches. Mostly versions from before an amend or a rebase, so they are
+             kept apart from `loose`.
   unpushed   (standalone clone) commits reachable from HEAD or a local branch that no remote-tracking ref reaches
   stashes    (standalone clone) entries of `git stash list`; a linked worktree shares the stash of its repository
 A value that could not be read is None, and `error` says why. None is never shown as 0.
@@ -29,6 +35,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import gh_rest  # noqa: E402  (split_repo: which repository a URL names)
+import mainworktree  # noqa: E402  (#865)
 
 GIT_ENV_DROPPED = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_PREFIX")
 WORKTREES = (".claude", "worktrees")
@@ -73,7 +80,12 @@ def worktrees(root):
             current[key] = True
     if not entries:
         return None, "git worktree list printed no worktree"
-    return entries[0]["path"], entries[1:]
+    main = entries[0]["path"]
+    try:
+        main = mainworktree.find(root, git)   # in a submodule checkout git prints the git directory first (#865)
+    except mainworktree.NoMain:
+        pass   # a bare repository: its worktrees are listed, and it has no folder that could hold clones
+    return main, entries[1:]
 
 
 def count(cwd, *revs):
@@ -81,10 +93,76 @@ def count(cwd, *revs):
     return int(out) if rc == 0 and out.isdigit() else None
 
 
+SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+OWN_REFS = ("refs/bisect/", "refs/worktree/", "refs/rewritten/")   # what git keeps for one worktree (gitrepository-layout)
+
+
+def _log_ids(path):
+    """The new object ids of the reflog file at `path` (none when it is not there)."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return {m for line in fh for m in line.split(" ", 2)[1:2] if SHA.fullmatch(m)}
+    except FileNotFoundError:
+        return set()
+
+
+def own_log(path):
+    """How many commits only the records of the linked worktree at `path` reach (see `own_log` above), or None."""
+    rc, own, _ = git(path, "rev-parse", "--absolute-git-dir")
+    rc2, common, _ = git(path, "rev-parse", "--git-common-dir")
+    rc3, storage, _ = git(path, "config", "--get", "extensions.refstorage")
+    if rc or rc2 or storage not in ("", "files"):   # another storage keeps reflogs elsewhere: not read as 0
+        return None
+    common = os.path.realpath(os.path.join(path, common))
+    rc, refs, _ = git(path, "for-each-ref", "--format=%(objectname) %(refname)")
+    if rc:
+        return None
+    try:
+        mine = _log_ids(os.path.join(own, "logs", "HEAD"))
+        for name in ("ORIG_HEAD", "FETCH_HEAD"):
+            try:
+                with open(os.path.join(own, name), encoding="utf-8", errors="replace") as fh:
+                    mine |= {m for m in (line.split()[0] for line in fh if line.split()) if SHA.fullmatch(m)}
+            except FileNotFoundError:
+                pass
+        kept = _log_ids(os.path.join(common, "logs", "HEAD"))
+        for here, _, names in os.walk(os.path.join(common, "logs", "refs")):
+            for name in names:
+                kept |= _log_ids(os.path.join(here, name))
+    except OSError:
+        return None
+    for ref in refs.splitlines():
+        sha, _, name = ref.partition(" ")
+        (mine if name.startswith(OWN_REFS) else kept).add(sha)
+    rc, head, _ = git(path, "rev-parse", "--verify", "--quiet", "HEAD")
+    if rc == 0 and head:
+        kept.add(head)
+    if not mine - kept:
+        return 0
+    env = dict({k: v for k, v in os.environ.items() if k not in GIT_ENV_DROPPED}, GIT_OPTIONAL_LOCKS="0")
+    ask = lambda args, lines: subprocess.run(["git", "-C", path, *args], input="\n".join(lines) + "\n",
+                                             capture_output=True, text=True, env=env)
+    # an entry can name a commit git has pruned already; `^{commit}` also turns a fetched tag into its commit
+    p = ask(["cat-file", "--batch-check=%(objectname) %(objecttype)"], [sha + "^{commit}" for sha in sorted(mine | kept)])
+    if p.returncode != 0:
+        return None
+    there = [l.split(" ")[0] if l.endswith(" commit") else None for l in p.stdout.splitlines()]
+    if len(there) != len(mine | kept):
+        return None
+    commit = dict(zip(sorted(mine | kept), there))
+    p = ask(["rev-list", "--count", "--stdin"], [commit[s] for s in sorted(mine) if commit[s]]
+            + ["^" + commit[s] for s in sorted(kept) if commit[s]])
+    if not any(commit[s] for s in mine):
+        return 0
+    return int(p.stdout) if p.returncode == 0 and p.stdout.strip().isdigit() else None
+
+
 def look(path, standalone=False):
     """What is in the working folder `path` (see the module text). Never raises."""
     row = {"tracked": None, "untracked": None, "branch": None, "detached": None, "head": "", "loose": None,
            "missing": False, "error": ""}
+    if not standalone:
+        row["own_log"] = None
     if standalone:
         row.update(unpushed=None, stashes=None)
     if not os.path.isdir(path):
@@ -118,6 +196,8 @@ def look(path, standalone=False):
         row["loose"] = count(path, "HEAD", "--not", "--branches", "--tags", "--remotes")
     else:
         row["loose"] = 0   # a branch without a commit yet
+    if not standalone:
+        row["own_log"] = own_log(path)
     if standalone:
         row["unpushed"] = count(path, "--branches", "HEAD", "--not", "--remotes") if row["head"] else 0
         rc, out, _ = git(path, "stash", "list")
@@ -260,7 +340,7 @@ def number(value):
 
 def line(row):
     """One tab-separated line of a row: kind, path, branch, pr=, changes=<tracked>+<untracked>, loose= or unpushed=,
-    and what needs a second look."""
+    own-log= (`-` for a clone), and what needs a second look."""
     if row["detached"]:
         where = f"(detached HEAD {row['head'][:10] or '?'})"
     else:
@@ -275,6 +355,8 @@ def line(row):
         flags.append("DETACHED")
     if row["loose"]:
         flags.append(f"{row['loose']} commit(s) on no branch or tag: removing this folder leaves them without a name")
+    if row.get("own_log"):
+        flags.append(f"{row['own_log']} commit(s) only this worktree's own reflog reaches: removing it deletes that reflog")
     if row.get("stashes"):
         flags.append(f"stashes={row['stashes']}")
     if row["locked"]:
@@ -282,4 +364,5 @@ def line(row):
     if row["prunable"]:
         flags.append("prunable")
     return "\t".join([row["kind"], row["path"], where, f"pr={row['pr']}",
-                      f"changes={number(row['tracked'])}+{number(row['untracked'])}", last, "; ".join(flags)])
+                      f"changes={number(row['tracked'])}+{number(row['untracked'])}", last,
+                      f"own-log={number(row['own_log']) if 'own_log' in row else '-'}", "; ".join(flags)])

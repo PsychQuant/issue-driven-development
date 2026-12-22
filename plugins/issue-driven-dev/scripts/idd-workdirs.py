@@ -21,6 +21,9 @@ One line per folder, tab-separated, in this order (closed list):
   changes=  <entries of git status that are not untracked files>+<untracked files git does not ignore>
   loose=    (worktree) commits reachable from HEAD that no branch, tag or remote-tracking ref reaches
   unpushed= (a clone) commits on HEAD or a local branch that no remote-tracking ref reaches, as of the last fetch
+  own-log=  (worktree) commits only this worktree's own records reach (its HEAD reflog, ORIG_HEAD, FETCH_HEAD, its own
+            refs), which `git worktree remove` deletes with the folder; mostly versions from before an amend or a
+            rebase. `-` for a clone
   notes     DETACHED, the commits that would be left without a name, stashes of a clone, locked, prunable,
             folder-missing, unreadable. Empty when there is nothing to say.
 A number that could not be read is `?`, never 0. Lines that begin with `note:` on stderr say what limits the answer.

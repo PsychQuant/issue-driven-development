@@ -36,6 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `cleanup` never found a worktree and `create` made one inside `.git/modules/`. `scripts/lib/mainworktree.py` now answers
   for it, `idd-workdirs.py` and `idd-clone.py`; without a main working tree (a bare repository) they stop and say so.
   Change `idd-865-main-working-tree`.
+- **The list of working folders counts the commits only a worktree's own reflog reaches (#863).** `git worktree remove`
+  deletes that reflog with the folder, and `loose=0` said nothing of it. A new column `own-log=` holds the count, before
+  the notes, and the reference no longer says that the reflog still has those commits afterwards. Change
+  `idd-863-own-reflog-commits`.
 - **`idd-close` Step 1.6 sees every file of the issue when their names differ only in Chinese characters (#532).** In the
   locale en_US.UTF-8 the `sort -u` of macOS takes such names for one, so of three files one was left and the check of
   the checklist did not know the others. Found by the first run of every suite with the bash 3.2 of a macOS runner, where

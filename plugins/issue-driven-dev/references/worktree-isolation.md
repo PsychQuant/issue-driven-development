@@ -273,10 +273,12 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/idd-workdirs.py" list --repo-root <dir> [
 | `pr=` | `#<n> open`／`merged`／`closed`（同一個 branch 有好幾個時先列 open 的，再列 merged 的，後面加 `(+k more)`）、`none`、`unknown`、`-`（不在任何 branch 上） |
 | `changes=` | `<有改動的檔案數>+<未追蹤的檔案數>`；被 git 忽略的檔案不算 |
 | `loose=`／`unpushed=` | worktree：HEAD 走得到、但沒有任何 branch、tag、remote-tracking ref 走得到的 commit 數。clone：HEAD 或本機 branch 上、沒有任何 remote-tracking ref 走得到的 commit 數（依上次 fetch） |
+| `own-log=` | worktree：只有這個 worktree 自己的紀錄（它的 HEAD reflog、`ORIG_HEAD`、`FETCH_HEAD`、它自己的 ref）走得到的 commit 數，與 `loose=` 分開算；多半是 amend 或 rebase 之前的版本（#863）。clone 寫 `-` |
 | 備註 | `DETACHED`、刪掉資料夾會失去名稱的 commit 數、clone 的 stash 數、`locked`、`prunable`、`folder-missing`、`unreadable` |
 
 - **只列出，不刪。** 它不 fetch、不改任何 ref、不移除任何資料夾，也沒有會刪除的選項。要不要刪由人逐一決定：linked worktree 用 `git worktree remove <路徑>`，`idd-clone.py` 的 clone 用 `idd-clone.py cleanup <N>`。
-- **detached HEAD 要先看。** linked worktree 共用 repo 的 ref，所以 `loose` 只會在 detached HEAD 上大於 0：那些 commit 沒有任何 branch 指著，刪掉 worktree 之後就只剩 reflog 找得到。
+- **detached HEAD 要先看。** linked worktree 共用 repo 的 ref，所以 `loose` 只會在 detached HEAD 上大於 0：那些 commit 沒有任何 branch 指著。
+- **刪掉 worktree 之後，它的 reflog 也不在了（#863）。** worktree 的 HEAD reflog 存在它自己的 admin 目錄（`.git/worktrees/<名稱>/logs/HEAD`），`git worktree remove` 會連它一起刪掉，主資料夾的 reflog 裡也找不到那些 commit。`loose=` 或 `own-log=` 大於 0 而要留的，先替它建 branch、tag 或自己的 ref 再刪。`loose=0` 不代表刪掉不會少任何 commit。
 - **PR 狀態只問一次 `gh pr list`**（最多 1000 筆）。`gh` 沒有回答、帶了 `--no-pr`、或清單到了上限而這個 branch 不在裡面，都寫 `unknown`，不寫 `none`；原因在 stderr 以 `note:` 開頭的一行。從 fork 來、head branch 同名的 PR 不算這個 branch 的。
 - 讀不到的數字寫 `?`，不寫 0。
 - 結束碼：`0` 已列出（沒有東西可列也是）；`2` 用法錯誤；`3` `<dir>` 不在 git 工作樹裡。

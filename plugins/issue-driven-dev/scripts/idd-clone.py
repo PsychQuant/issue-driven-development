@@ -627,7 +627,7 @@ def list_clones(root):
         row = workdirs.look(clone["path"], standalone=True)
         row.update(kind="clone", path=clone["path"], pr="-", locked=False, prunable=False)
         fields = workdirs.line(row).split("\t")
-        print("\t".join([f"#{clone['issue']}", fields[1], fields[2], fields[4], fields[5], fields[6]]))
+        print("\t".join([f"#{clone['issue']}", fields[1], fields[2], fields[4], fields[5], fields[7]]))
     return 0
 
 
