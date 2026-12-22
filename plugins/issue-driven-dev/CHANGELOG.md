@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`idd-close` no longer takes "the existing tests did not have to change" for a claim of test work (#874).** An issue
+  that changed only text was merged by `/idd-all` and then left open. `scripts/test-claims.py` now decides which ticked
+  items claim test work: it does not read the text in backticks, and an item that says only that the existing tests ran,
+  passed or did not change is no claim; everything else with a test word is. A run of the existing tests is written in the
+  `**Tests**:` line of the Implementation Complete, not as a ticked item. Change `idd-874-test-claims`.
+- **A declared `no behaviour change` is reviewed with its definition (#876).** The reviewers were told only that any
+  behaviour change is HIGH, so an issue that changed nothing but a test got HIGH findings about the test. Their rules now
+  quote what counts as behaviour and the four exemptions from `references/spec-wrapper.md`, the one place they are
+  written, and say that tests alone are reviewed as tests. When the text cannot be read, no rules are written. Change
+  `idd-876-exemption-definition`.
+- **A correction made in a linked worktree of a submodule keeps its earlier version (#875).** `/idd-edit --correct` found
+  the main working tree only when the common git directory is named `.git`; in a submodule it kept the replaced text in
+  the linked worktree, where `git worktree remove` deletes it without a word. It now asks `scripts/lib/mainworktree.py`,
+  and corrects nothing when that has no answer (a worktree of a bare repository, for one). `restore` also finds what
+  earlier versions left in a linked worktree. Change `idd-875-archive-main-working-tree`.
+
 ## [7.1.0] - 2026-12-23
 
 Rest mode works again with a local CI gate; no breaking change.
@@ -57,21 +75,6 @@ Rest mode works again with a local CI gate; no breaking change.
   work of several issues names only one of them. `next` and the list of `start` now read the commits those branches have
   and the default branch does not: a subject that ends in `(#N)`, or a line that starts with `Refs` and names it. Changes
   `idd-857-shared-branch-commits` and `idd-857-fix1`.
-- **`idd-close` no longer takes "the existing tests did not have to change" for a claim of test work (#874).** An issue
-  that changed only text was merged by `/idd-all` and then left open. `scripts/test-claims.py` now decides which ticked
-  items claim test work: it does not read the text in backticks, and an item that says only that the existing tests ran,
-  passed or did not change is no claim; everything else with a test word is. A run of the existing tests is written in the
-  `**Tests**:` line of the Implementation Complete, not as a ticked item. Change `idd-874-test-claims`.
-- **A declared `no behaviour change` is reviewed with its definition (#876).** The reviewers were told only that any
-  behaviour change is HIGH, so an issue that changed nothing but a test got HIGH findings about the test. Their rules now
-  quote what counts as behaviour and the four exemptions from `references/spec-wrapper.md`, the one place they are
-  written, and say that tests alone are reviewed as tests. When the text cannot be read, no rules are written. Change
-  `idd-876-exemption-definition`.
-- **A correction made in a linked worktree of a submodule keeps its earlier version (#875).** `/idd-edit --correct` found
-  the main working tree only when the common git directory is named `.git`; in a submodule it kept the replaced text in
-  the linked worktree, where `git worktree remove` deletes it without a word. It now asks `scripts/lib/mainworktree.py`,
-  and corrects nothing when that has no answer (a worktree of a bare repository, for one). `restore` also finds what
-  earlier versions left in a linked worktree. Change `idd-875-archive-main-working-tree`.
 - **`idd-worktree.sh` works in a submodule checkout (#865).** It took the git directory for the main working tree, so
   `cleanup` never found a worktree and `create` made one inside `.git/modules/`. `scripts/lib/mainworktree.py` now answers
   for it, `idd-workdirs.py` and `idd-clone.py`; without a main working tree (a bare repository) they stop and say so.
