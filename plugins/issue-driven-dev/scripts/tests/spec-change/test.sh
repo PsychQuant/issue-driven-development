@@ -1706,7 +1706,7 @@ SA_WRAP="$HERE/../../../references/spec-wrapper.md"
 # called (#614): an extract that ends at a heading named here would go on past a new heading put in between,
 # and a call outside the named section would count. A "#" line inside a code fence is not a heading.
 sa_section() { # file heading-regex → the lines of the first section whose heading matches
-  awk -v start="$2" '
+  LC_ALL=C awk -v start="$2" '
     /^[ \t]*(```|~~~)/ { fence = !fence }
     !fence && /^#+ / { n = length($1); if (on && n <= lvl) exit; if (!on && $0 ~ start) { on = 1; lvl = n } }
     on { print }' "$1"

@@ -18,7 +18,7 @@ SKILLS="$PLUGIN/skills"
 # heading of the same or a higher level; a `# comment` inside a code fence is
 # not a heading
 section() {
-  awk -v h="$2" '
+  LC_ALL=C awk -v h="$2" '
     /^[[:space:]]*```/ { fence = !fence }
     !fence && index($0, h) == 1 { f = 1; lvl = match($0, /[^#]/) - 1; print; next }
     f && !fence && /^#+ / { l = match($0, /[^#]/) - 1; if (l <= lvl) exit }

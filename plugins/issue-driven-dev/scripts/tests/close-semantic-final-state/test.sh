@@ -155,6 +155,10 @@ put "$S" scripts/kept.sh;    ci "$S" "squashed work (#52)"
 Z="$W/z"; new_repo "$Z"
 put "$Z" README.md;          ci "$Z" "init (#91)"
 
+# K: names that differ only in Chinese characters. In the locale en_US.UTF-8 the `sort -u` of macOS takes them for one (#532).
+K="$W/k"; new_repo "$K"
+for f in 年會 議程 海報; do put "$K" "docs/$f.md"; done; ci "$K" "three documents (#52)"
+
 # run SHELL DIR — runs the three blocks in DIR for issue 52 (NUMBER_FOR_RUN replaces the number); results land in $W/out/
 run() {
   local f=""; [ "$1" = zsh ] && f=-f   # zsh -f: no ~/.zshenv, so nothing of the user's shell setup takes part
@@ -213,6 +217,10 @@ for sh in $SHELLS; do
   assert_eq "$sh: a non-ASCII path is listed as it is written (#818)" "1" "$(listed "$utf")"
   assert_eq "$sh: ...in the spelling CHANGED_FILES uses" "1" "$(changed "$utf")"
   assert_eq "$sh: ...and no name needed quotes" "" "$(cat "$W/out/quoted")"
+  LC_ALL=en_US.UTF-8 run "$sh" "$K"
+  assert_eq "$sh: names that differ only in Chinese characters are all in CHANGED_FILES" "1 1 1" \
+    "$(changed docs/年會.md) $(changed docs/議程.md) $(changed docs/海報.md)"
+  run "$sh" "$A"
   # spec-example: idd-close-final-state / test files that are kept
   # Pattern 1: one test file deleted, one kept
   assert_eq "$sh: test files of the issue" "tests/a/test.sh

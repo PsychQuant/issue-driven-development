@@ -858,8 +858,9 @@ if [ -n "$REF_RE" ]; then
   COMMIT_LOG=$(git log --oneline -E --grep="$REF_RE" 2>/dev/null)
   # quotepath 關掉，非 ASCII 的檔名才是原文、對得上清單裡的 path(#818)。檔名含 tab、換行、引號或反斜線時 git 仍會加引號,
   # 那種檔名對不上任何 path:列在 QUOTED_NAMES,第 3 步記成一條警告。
+  # LC_ALL=C：macOS 的 sort -u 在 en_US.UTF-8 下把只差在中文字的檔名當成同一個（#532）。
   # merge commit 照相對第一個 parent 的 diff 算,與 close-final-state.py 相同(#819):只在 merge 裡改到的檔也是本 issue 碰過的。
-  CHANGED_FILES=$(git -c core.quotepath=off log --diff-merges=first-parent --no-renames --name-only -E --grep="$REF_RE" --pretty=format: 2>/dev/null | sort -u | grep -v '^$')
+  CHANGED_FILES=$(git -c core.quotepath=off log --diff-merges=first-parent --no-renames --name-only -E --grep="$REF_RE" --pretty=format: 2>/dev/null | LC_ALL=C sort -u | grep -v '^$')
 fi
 QUOTED_NAMES=$(printf '%s\n' "$CHANGED_FILES" | grep '^"' || true)
 # <<< issue-commits
