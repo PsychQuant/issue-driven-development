@@ -279,10 +279,10 @@ Step 0 與之後的步驟有兩條路：meeting 與其他。走哪一條只看�
 # #385: the type is the `### Type` of the latest trusted Diagnosis — never a label, never the issue body.
 CT_NUM="${NUMBER#\#}"
 case "$CT_NUM" in ''|*[!0-9]*) echo "Close stopped: Step 0 — the issue number is not numeric"; exit 1 ;; esac
-# #779: a cloud session is made ready here (a person attends, the packages of the comment check, the whole history); elsewhere it prints nothing
-bash "${CLAUDE_PLUGIN_ROOT}/scripts/cloud-close-prep.sh" --repo "$GITHUB_REPO" || exit 1
 . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionability.sh" || {
   echo "Close stopped: Step 0 — missing ${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionability.sh, so the issue type cannot be read"; exit 1; }
+# #779: a cloud session is made ready here (a person attends, the packages of the comment check, the whole history); elsewhere it prints nothing
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/cloud-close-prep.sh" --repo "$GITHUB_REPO" || exit 1
 # Paginated; latest-diagnosis.py keeps the Diagnosis of an author who can write, or of the account running this (#458, #444). A failed fetch is not "no Diagnosis".
 CT_PAGES=$(gh api "repos/$GITHUB_REPO/issues/$CT_NUM/comments" --paginate --jq '[.[] | {body, author_association, login: .user.login}]') \
   || { echo "Close stopped: Step 0 — the comments of #$CT_NUM could not be read, so the issue type is unknown"; exit 1; }
