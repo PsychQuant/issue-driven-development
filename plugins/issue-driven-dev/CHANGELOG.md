@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   takes the whole file along, under the conditions the gate sets, and keeps it out of the clone's git status. `start`
   begins no run (exit 3) when the CI gate has no configuration for the repository, or cannot use the one it has, and says
   how to set it. Change `idd-856-rest-ci-configuration`.
+- **Rest mode does not hand out an issue whose commits are on another local `idd/` branch (#857).** A branch that holds the
+  work of several issues names only one of them. `next` and the list of `start` now read the commits those branches have
+  and the default branch does not: a subject that ends in `(#N)`, or a line that starts with `Refs` and names it. Change
+  `idd-857-shared-branch-commits`.
 - **`idd-worktree.sh` works in a submodule checkout (#865).** It took the git directory for the main working tree, so
   `cleanup` never found a worktree and `create` made one inside `.git/modules/`. `scripts/lib/mainworktree.py` now answers
   for it, `idd-workdirs.py` and `idd-clone.py`; without a main working tree (a bare repository) they stop and say so.

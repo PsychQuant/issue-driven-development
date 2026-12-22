@@ -36,8 +36,9 @@ next    re-reads the open issues and hands out the first one this run has not ha
         temporary folder in the folder of the directories, which it holds open, and moved to its place by a move that
         replaces nothing; it is bound to the issue by a mark in its git directory and by the URLs git reports for its
         origin. The clone takes along C's own .claude/.idd/local.json, kept out of its git status (lib/configcopy.py, #856);
-        next hands out nothing (exit 3) when it cannot. A candidate with a local branch of its own (idd/N, idd/N-…), with something at the place of its
-        directory, or for which the existing-work check does not say clear, is recorded as existing work instead and
+        next hands out nothing (exit 3) when it cannot. A candidate with a local branch of its own (idd/N, idd/N-…), with
+        a commit on another local idd/ branch that the default branch does not have (its subject ends in `(#N)`, or a
+        line starts with Refs and names it, #857), with something at the place of its directory, or for which the existing-work check does not say clear, is recorded as existing work instead and
         not handed out. Every answer with an issue holds the path of the run. For an issue in flight on the
         direct-commit path it also says how many commits the default branch there has that origin's, as of the last fetch or
         push there, does not ("ahead"; null: could not be counted), which exist nowhere else, and where the issue is
@@ -115,6 +116,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(HERE, "lib"))
 import intent  # noqa: E402  open clarity rows, the close stage's reading
+import issuerefs  # noqa: E402  the one definition of "this text references issue N" (#368)
 import configcopy  # noqa: E402  the user's local.json, taken along into the directory of an issue (#856)
 import mainworktree  # noqa: E402  where that file is when --cwd is a linked worktree (#865)
 import rendered  # noqa: E402  GitHub's rendering of a body
@@ -725,6 +727,39 @@ def idd_branches(cwd):
     return {n: sorted(b) for n, b in found.items()}
 
 
+# A commit is the work of an issue when its subject ends in `(#N)` (several groups at the end count, and several numbers
+# in one: `(#4, #5)`, `(#9) (#12)`), or a line of its message starts with `Refs` and names `#N` (E6 of the existing-work
+# check). Only these two.
+SUBJECT_END = re.compile(r"((?:\s*\(#[0-9]+(?:[, ]+#[0-9]+)*\))+)\s*$")
+
+
+def named_by(message):
+    """The issue numbers a commit message says it is the work of."""
+    end = SUBJECT_END.search(message.split("\n", 1)[0])
+    return set(issuerefs.numbers(end.group(1))[1] if end else []) | set(issuerefs.numbers(message, issuerefs.COMMIT_REFS)[0])
+
+
+def idd_commits(cwd, default):
+    """({issue number: (local branch, abbreviated commit)}, compared) for the commits of the local idd/* branches that the
+    default branch does not have (#857): a branch that holds the work of several issues carries only one number in its
+    name. The default branch is origin's as of the last fetch here, or the local one when there is none; with neither,
+    nothing can be compared and `compared` is False."""
+    base = next((r for r in (f"refs/remotes/origin/{default}", f"refs/heads/{default}")
+                 if git_ok(cwd, ["rev-parse", "--verify", "--quiet", r + "^{commit}"])), None)
+    todo = f"check that git can read this working tree, {AGAIN}"
+    refs = git(cwd, ["for-each-ref", "--format=%(refname)", "refs/heads/idd/"], "could not list the local branches", todo).splitlines()
+    if base is None:
+        return {}, not refs
+    found = {}
+    for ref in sorted(refs):
+        out = git(cwd, ["log", "--format=%h%x00%B%x1e", ref, "--not", base, "--"], f"could not read the commits of {one_line(ref, 120)}", todo)
+        for entry in out.split("\x1e"):
+            sha, _, message = entry.strip("\n").partition("\0")
+            for n in named_by(message):
+                found.setdefault(n, (ref[len("refs/heads/"):], sha))
+    return found, True
+
+
 STATUS = ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none", "--no-renames"]
 
 
@@ -1143,10 +1178,10 @@ def usage(msg):
     return 2
 
 
-def list_lines(lst, attempted=(), branches=None, dirs=None):
-    """`branches`: {issue: [local branch names]} of the repository the run was started in; `dirs`: {issue: what is
+def list_lines(lst, attempted=(), branches=None, dirs=None, commits=None):
+    """`commits`: {issue: (local branch, commit)} of idd_commits; `branches`: {issue: [local branch names]} of the repository the run was started in; `dirs`: {issue: what is
     at the place of its directory}; both when there is a working tree to look at."""
-    there = set(branches or {}) | set(dirs or {})
+    there = set(branches or {}) | set(dirs or {}) | set(commits or {})
     local = [n for n in lst["order"] if n not in attempted and n in there]
     todo = [n for n in lst["order"] if n not in attempted and n not in there]
     diagnosed = sum(1 for n in todo if n in lst["diagnosed"])
@@ -1154,7 +1189,8 @@ def list_lines(lst, attempted=(), branches=None, dirs=None):
              f"to run ({len(todo)}): {nums(todo)}",
              f"  diagnosed {diagnosed}, not diagnosed {len(todo) - diagnosed}"]
     if local:
-        lines.append(f"candidates with a local branch or a directory an earlier run kept, recorded as existing work when their turn comes ({len(local)}): {nums(local)}")
+        lines.append(f"candidates with a local branch or a directory an earlier run kept, recorded as existing work when their turn comes ({len(local)}): {nums(local)}"
+                     + "".join(f"; #{n} has commits on {one_line(commits[n][0], 120)}" for n in local if n in (commits or {}) and n not in (branches or {})))
     if attempted:
         lines.append(f"already attempted in this run ({len(attempted)}): {nums(sorted(attempted))}")
     for name in ("needs-person",) + NOT_RUN:
@@ -1343,7 +1379,10 @@ def cmd_start(argv):
     if flight:
         out.append(f"in flight, no result recorded yet: #{flight['issue']}" + (f" in {flight['dir']}" if flight.get("dir") else ""))
     mine = {x["issue"] for x in st["attempts"] if x.get("dir")}   # the directories of this run are not existing work
-    out.append("\n".join(list_lines(lst, attempted, branches, {n: p for n, p in kept_dirs(top).items() if n not in mine})))
+    commits, compared = idd_commits(cwd, st["default"])
+    out.append("\n".join(list_lines(lst, attempted, branches, {n: p for n, p in kept_dirs(top).items() if n not in mine}, commits)))
+    if not compared:
+        out.append(f"the commits of the local idd/ branches were not looked at: this repository has no {one_line(st['default'], 60)} to compare them with")
     out.append("a candidate with a pull request or a branch on GitHub is not run either: it is recorded as existing work when its turn comes")
     # The output first, the state after it: a token that was not written out is no token of the run, and the token of
     # the start before (or of the session a take-over would replace) still counts (write_out).
@@ -1463,13 +1502,15 @@ def cmd_next(argv):
                      **(where_it_stood(flight, st["default"]) if path == "direct-commit" else {})})
     attempted = {x["issue"] for x in st["attempts"]}
     todo = [n for n in listing(repo)["order"] if n not in attempted]
-    branches = idd_branches(cwd)
+    branches, commits = idd_branches(cwd), idd_commits(cwd, st["default"])[0]
     where = None   # the repository of the existing-work check, made once for this call
     while todo:
         n = todo.pop(0)
-        # work that exists is for a person: three questions, in this order (closed list, the spec's)
+        # work that exists is for a person: four questions, in this order (closed list, the spec's)
         if n in branches:
             found, place = f"{EXISTING_WORK} local branch {branches[n][0]}", None
+        elif n in commits:   # a branch that holds the work of several issues (#857)
+            found, place = f"{EXISTING_WORK} local branch {commits[n][0]} has a commit of it ({commits[n][1]}) that {st['default']} does not have", None
         elif os.path.lexists(dir_of(top, n)):
             place = dir_of(top, n)
             found = f"{EXISTING_WORK} directory {place} — rest mode removes no directory: look at it and delete it"

@@ -373,46 +373,9 @@ Without an answer `idd-worktree.sh` (all three subcommands) and `idd-clone.py` S
 source: idd-865-main-working-tree
 updated: 2026-12-22
 code:
-  - plugins/issue-driven-dev/references/worktree-isolation.md
-  - plugins/issue-driven-dev/scripts/lib/issueprs.py
-  - plugins/issue-driven-dev/scripts/lib/configcopy.py
-  - plugins/issue-driven-dev/scripts/gh-egress.sh
-  - plugins/issue-driven-dev/skills/idd-plan/SKILL.md
-  - plugins/issue-driven-dev/scripts/check-existing-work.sh
-  - plugins/issue-driven-dev/scripts/idd-clone.py
-  - plugins/issue-driven-dev/scripts/target-place.py
-  - plugins/issue-driven-dev/references/third-party-target.md
-  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
-  - plugins/issue-driven-dev/references/ic-r011-checkpoint.md
-  - plugins/issue-driven-dev/references/pr-issue-matching.md
-  - plugins/issue-driven-dev/references/agent-routing.md
-  - plugins/issue-driven-dev/scripts/lib/gh_egress_rest.py
-  - plugins/issue-driven-dev/scripts/lib/heading_keep.py
-  - plugins/issue-driven-dev/scripts/rest-queue.py
-  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
   - plugins/issue-driven-dev/scripts/lib/mainworktree.py
-  - plugins/issue-driven-dev/CHANGELOG.md
-  - plugins/issue-driven-dev/scripts/no-repo-change.py
-  - plugins/issue-driven-dev/scripts/lib/workdirs.py
-  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
-  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
   - plugins/issue-driven-dev/scripts/idd-worktree.sh
-  - plugins/issue-driven-dev/references/config-protocol.md
-  - plugins/issue-driven-dev/scripts/idd-workdirs.py
-  - plugins/issue-driven-dev/references/claude-code-remote-tools.md
-  - plugins/issue-driven-dev/references/spec-wrapper.md
-  - plugins/issue-driven-dev/references/working-tree-writers.md
+  - plugins/issue-driven-dev/CHANGELOG.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/idd-workdirs/test.sh
   - plugins/issue-driven-dev/scripts/tests/idd-worktree/test.sh
-  - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
-  - plugins/issue-driven-dev/scripts/tests/rest-queue/lib.sh
-  - plugins/issue-driven-dev/scripts/tests/gh-egress/test.sh
-  - plugins/issue-driven-dev/scripts/tests/check-existing-work/test.sh
-  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
-  - plugins/issue-driven-dev/scripts/tests/third-party-target/test.sh
-  - plugins/issue-driven-dev/scripts/tests/no-repo-change/test.sh
-  - plugins/issue-driven-dev/scripts/tests/close-routing-outcome/test.sh
 -->

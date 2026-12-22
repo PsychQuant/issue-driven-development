@@ -491,7 +491,7 @@ assert_eq "list: and prints no list" "" "$OUT"
 new gate-missing 1:diag=Simple
 mkdir -p "$S/copy/lib"
 cp "$RQ" "$S/copy/rest-queue.py"
-cp "$PLUGIN/scripts/lib/clarity.py" "$PLUGIN/scripts/lib/cloudsession.py" "$PLUGIN/scripts/lib/"{configcopy,configsource,mainworktree}.py "$PLUGIN/scripts/lib/commentauthor.py" "$PLUGIN/scripts/lib/diagnosis.py" "$PLUGIN/scripts/lib/ghread.py" "$PLUGIN/scripts/lib/intent.py" "$PLUGIN/scripts/lib/rendered.py" "$PLUGIN/scripts/lib/tracker.py" "$PLUGIN/scripts/lib/reststate.py" "$S/copy/lib/"
+cp "$PLUGIN/scripts/lib/clarity.py" "$PLUGIN/scripts/lib/cloudsession.py" "$PLUGIN/scripts/lib/"{configcopy,configsource,issuerefs,mainworktree}.py "$PLUGIN/scripts/lib/commentauthor.py" "$PLUGIN/scripts/lib/diagnosis.py" "$PLUGIN/scripts/lib/ghread.py" "$PLUGIN/scripts/lib/intent.py" "$PLUGIN/scripts/lib/rendered.py" "$PLUGIN/scripts/lib/tracker.py" "$PLUGIN/scripts/lib/reststate.py" "$S/copy/lib/"
 OUT=$(python3 "$S/copy/rest-queue.py" list --repo "$REPO" --json 2>"$S/err"); rc=$?
 assert_exit "list: a gate that cannot be evaluated exits 3" 3 "$rc"
 assert_eq "list: and prints no list" "" "$OUT"
@@ -1006,6 +1006,23 @@ assert_eq "CI configuration (removed after start): next exits 3 and hands out no
 assert_true "CI configuration (removed after start): and made no directory" '[ ! -e "$(dir_of 5)" ]'
 mv "$S/kept.json" "$T/.claude/.idd/local.json"
 assert_eq "CI configuration (put back): next hands out #5" "5" "$(run next 2> /dev/null | jget next)"
+
+# ── block: a-branch-with-several-issues ──
+echo "── a local branch that holds the work of several issues (#857) ──"
+# spec-example: idd-all-rest / a branch that holds the work of several issues
+new shared-branch 5 6 7 8 9 10 11
+git -C "$T" checkout -q -b idd/4-5-many
+for m in "feat: one (#5)" "$(printf 'feat: two\n\nRefs #6')" "feat: three (#7) (#12)" "feat: four (#8, #13)" "mentions #9 only" "Refs other/repo#10"; do git -C "$T" commit -q --allow-empty -m "$m"; done
+git -C "$T" checkout -q main; git -C "$T" commit -q --allow-empty -m "feat: on main (#11)"; git -C "$T" push -q origin main 2> /dev/null
+git -C "$T" branch idd/99-old main   # its commits are on the default branch
+run start --path PR --review no > "$S/start.out" 2>&1
+assert_output_grep "shared branch: the run order leaves out what the branch has" "to run (3): #9 #10 #11" "$S/start.out"
+assert_grep "shared branch: the line of existing work names the issues and the branch" "#7 has commits on idd/4-5-many" "$(grep -F 'recorded as existing work when their turn comes (4): #5 #6 #7 #8' "$S/start.out")"
+assert_eq "shared branch: next hands out the first issue nobody worked on" "9" "$(run next 2> /dev/null | jget next)"
+for n in 5 6 7 8; do
+  assert_eq "shared branch: #$n is recorded as stopped" "stopped" "$(attempt "$n" outcome)"
+  assert_grep "shared branch: the reason for #$n names the branch" "existing work: local branch idd/4-5-many has a commit of it (" "$(attempt "$n" reason)"
+done
 
 # ── block: a-place-taken-during-the-clone (serial) ──
 # next waits 4 s before its clone, and the test must put a folder at the place within them

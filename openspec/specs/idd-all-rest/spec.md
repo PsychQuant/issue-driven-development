@@ -354,11 +354,12 @@ An issue opened after the run started SHALL be handed out by a later `next` when
 
 `next` does not look at what the working tree at `--cwd` holds: the issue runs in a directory of its own (requirement "Each issue of a rest run runs in a directory of its own").
 
-Rest mode does not take over work that exists. Before it hands out a candidate, `next` SHALL ask three things, in this order, and SHALL hand the issue out only when none of them finds work. This list is closed.
+Rest mode does not take over work that exists. Before it hands out a candidate, `next` SHALL ask four things, in this order, and SHALL hand the issue out only when none of them finds work. This list is closed.
 
 1. A local branch of that issue in the repository at `--cwd` (`idd/<N>` or `idd/<N>-…`): the reason is `existing work: local branch <name>`.
-2. A directory at the place of that issue's directory that this run did not record for it: the reason is `existing work: directory <path>`, followed by the statement that rest mode removes no directory and that a person is to look at it and delete it.
-3. The existing-work check of the single-issue pipeline (`scripts/check-existing-work.sh`), the only implementation of that question. `next` SHALL hand the issue out only when the verdict is `clear`. For `resume` and `blocked` the reason is `existing work: ` followed by the reason the check gave. For every other answer (the verdict `unknown`, a check that failed, an answer that cannot be read) the reason is `existing work: could not be determined` followed by what the check said: a lookup that was not completed does not show that there is no work.
+2. A commit of that issue on another local branch below `idd/` in that repository, which the default branch does not have: the reason is `existing work: local branch <name> has a commit of it (<abbreviated commit>)` and names the default branch. A commit is the work of issue `N` in these two cases only: its subject ends in `(#N)` (one or more such groups at the end count, each with one number or several), or a line of its message outside a code fence starts with `Refs` and holds `#N` by the rule of `scripts/lib/issuerefs.py`. The default branch is `origin`'s as of the last fetch in that repository, or the local one when there is none; with neither, no commit is compared, and `start` says so.
+3. A directory at the place of that issue's directory that this run did not record for it: the reason is `existing work: directory <path>`, followed by the statement that rest mode removes no directory and that a person is to look at it and delete it.
+4. The existing-work check of the single-issue pipeline (`scripts/check-existing-work.sh`), the only implementation of that question. `next` SHALL hand the issue out only when the verdict is `clear`. For `resume` and `blocked` the reason is `existing work: ` followed by the reason the check gave. For every other answer (the verdict `unknown`, a check that failed, an answer that cannot be read) the reason is `existing work: could not be determined` followed by what the check said: a lookup that was not completed does not show that there is no work.
 
 In each of these cases `next` SHALL record the issue as stopped with that reason and go on to the following candidate. When git cannot be asked, `next` SHALL exit with code 3.
 
@@ -406,27 +407,14 @@ In each of these cases `next` SHALL record the issue as stopped with that reason
 
 
 <!-- @trace
-source: idd-583-rest-direct-commit
+source: idd-857-shared-branch-commits
 updated: 2026-12-22
 code:
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
   - plugins/issue-driven-dev/scripts/rest-queue.py
-  - plugins/issue-driven-dev/references/parallel-orchestration.md
-  - plugins/issue-driven-dev/CLAUDE.md
-  - plugins/issue-driven-dev/README.md
-  - plugins/issue-driven-dev/scripts/close-stage.py
-  - plugins/issue-driven-dev/references/batch-and-cluster.md
-  - plugins/issue-driven-dev/references/pr-flow.md
-  - docs/commands.md
-  - plugins/issue-driven-dev/references/usecase-routing.md
-  - plugins/issue-driven-dev/scripts/lib/reststate.py
-  - docs/workflows.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
   - plugins/issue-driven-dev/CHANGELOG.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
-  - plugins/issue-driven-dev/scripts/tests/rest-queue/lib.sh
   - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
-  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
 -->
 
 ---
@@ -513,7 +501,7 @@ When `report` itself exits with a code other than 0, `idd-all` SHALL relay what 
 ---
 ### Requirement: Start prints the list and resumes an unfinished run
 
-`rest-queue.py start --path P [--requested-path Q] --review yes|no` SHALL print the number of open issues, the issue numbers of every class, and the run order, before any issue is handed out. It SHALL print issue numbers only, no issue titles. The run order it prints SHALL hold only the candidates that have neither a local branch in the repository at `--cwd` (`idd/<N>` or `idd/<N>-…`) nor a directory at the place of their directory. The candidates that have one SHALL be printed on a line of their own, which says that they are recorded as existing work when their turn comes. `start` SHALL also say that a candidate with a pull request or a branch on GitHub is recorded as existing work when its turn comes. Every reason and every time it prints from the run state SHALL be on one line, without control characters and no longer than the helper's limit for a reason, whatever the state file holds. A path it prints from the run state is printed as it is, neither shortened nor with its white space folded; a state that holds a path with a character that cannot be printed as it is, is not a state this helper can use.
+`rest-queue.py start --path P [--requested-path Q] --review yes|no` SHALL print the number of open issues, the issue numbers of every class, and the run order, before any issue is handed out. It SHALL print issue numbers only, no issue titles. The run order it prints SHALL hold only the candidates that have neither a local branch in the repository at `--cwd` (`idd/<N>` or `idd/<N>-…`), nor a commit on another local `idd/` branch there (as `next` reads them), nor a directory at the place of their directory. The candidates that have one SHALL be printed on a line of their own, which says that they are recorded as existing work when their turn comes, and names the branch of each one that is there because of a commit. `start` SHALL also say that a candidate with a pull request or a branch on GitHub is recorded as existing work when its turn comes. Every reason and every time it prints from the run state SHALL be on one line, without control characters and no longer than the helper's limit for a reason, whatever the state file holds. A path it prints from the run state is printed as it is, neither shortened nor with its white space folded; a state that holds a path with a character that cannot be printed as it is, is not a state this helper can use.
 
 `--cwd` SHALL be the top of its repository. `start` SHALL exit with code 3 before it writes anything, the state folder included, when the real path of `--cwd` is not the real path of the top of the repository that holds it, and its reason line SHALL name that top. It SHALL also exit with code 3, writing nothing, when the path of that top has a character that cannot be printed as it is (a control character, or a byte that is not UTF-8): the report names directories by their paths, and a path that cannot be shown exactly cannot be looked at and deleted. `next` SHALL refuse such a `--cwd` in the same way. The state of a run is then always where the directories of its issues show it: `R/.claude/worktrees/rest-<N>` belongs to the run whose state is below `R`.
 
@@ -690,27 +678,14 @@ The resumed run is resumed by `start --take-over`, which exits 0; the default br
 
 
 <!-- @trace
-source: idd-583-rest-direct-commit
+source: idd-857-shared-branch-commits
 updated: 2026-12-22
 code:
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
   - plugins/issue-driven-dev/scripts/rest-queue.py
-  - plugins/issue-driven-dev/references/parallel-orchestration.md
-  - plugins/issue-driven-dev/CLAUDE.md
-  - plugins/issue-driven-dev/README.md
-  - plugins/issue-driven-dev/scripts/close-stage.py
-  - plugins/issue-driven-dev/references/batch-and-cluster.md
-  - plugins/issue-driven-dev/references/pr-flow.md
-  - docs/commands.md
-  - plugins/issue-driven-dev/references/usecase-routing.md
-  - plugins/issue-driven-dev/scripts/lib/reststate.py
-  - docs/workflows.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
   - plugins/issue-driven-dev/CHANGELOG.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
-  - plugins/issue-driven-dev/scripts/tests/rest-queue/lib.sh
   - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
-  - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
 -->
 
 ---
@@ -1646,45 +1621,16 @@ At its place, before it hands the directory out, `next` SHALL also check that th
 source: idd-856-rest-ci-configuration
 updated: 2026-12-22
 code:
-  - plugins/issue-driven-dev/references/claude-code-remote-tools.md
-  - plugins/issue-driven-dev/references/agent-routing.md
-  - plugins/issue-driven-dev/scripts/lib/gh_egress_rest.py
-  - plugins/issue-driven-dev/scripts/lib/workdirs.py
-  - plugins/issue-driven-dev/skills/idd-plan/SKILL.md
-  - plugins/issue-driven-dev/scripts/target-place.py
-  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
-  - plugins/issue-driven-dev/scripts/idd-clone.py
-  - plugins/issue-driven-dev/references/config-protocol.md
-  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
-  - plugins/issue-driven-dev/scripts/lib/issueprs.py
-  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
-  - plugins/issue-driven-dev/references/ic-r011-checkpoint.md
-  - plugins/issue-driven-dev/references/pr-issue-matching.md
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/references/worktree-isolation.md
-  - plugins/issue-driven-dev/scripts/idd-workdirs.py
-  - plugins/issue-driven-dev/scripts/check-existing-work.sh
-  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
-  - plugins/issue-driven-dev/scripts/lib/heading_keep.py
-  - plugins/issue-driven-dev/references/working-tree-writers.md
-  - plugins/issue-driven-dev/references/third-party-target.md
   - plugins/issue-driven-dev/scripts/lib/configcopy.py
-  - plugins/issue-driven-dev/scripts/no-repo-change.py
-  - plugins/issue-driven-dev/scripts/gh-egress.sh
-  - plugins/issue-driven-dev/references/spec-wrapper.md
-  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
-  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/idd-clone.py
   - plugins/issue-driven-dev/scripts/rest-queue.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/references/working-tree-writers.md
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/CHANGELOG.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/check-existing-work/test.sh
-  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
-  - plugins/issue-driven-dev/scripts/tests/idd-workdirs/test.sh
-  - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
-  - plugins/issue-driven-dev/scripts/tests/third-party-target/test.sh
-  - plugins/issue-driven-dev/scripts/tests/no-repo-change/test.sh
-  - plugins/issue-driven-dev/scripts/tests/gh-egress/test.sh
-  - plugins/issue-driven-dev/scripts/tests/close-routing-outcome/test.sh
   - plugins/issue-driven-dev/scripts/tests/rest-queue/lib.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
 -->
 
 ---
@@ -2169,45 +2115,16 @@ The list states what was read and draws no conclusion. No line of it SHALL say t
 source: idd-856-rest-ci-configuration
 updated: 2026-12-22
 code:
-  - plugins/issue-driven-dev/references/claude-code-remote-tools.md
-  - plugins/issue-driven-dev/references/agent-routing.md
-  - plugins/issue-driven-dev/scripts/lib/gh_egress_rest.py
-  - plugins/issue-driven-dev/scripts/lib/workdirs.py
-  - plugins/issue-driven-dev/skills/idd-plan/SKILL.md
-  - plugins/issue-driven-dev/scripts/target-place.py
-  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
-  - plugins/issue-driven-dev/scripts/idd-clone.py
-  - plugins/issue-driven-dev/references/config-protocol.md
-  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
-  - plugins/issue-driven-dev/scripts/lib/issueprs.py
-  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
-  - plugins/issue-driven-dev/references/ic-r011-checkpoint.md
-  - plugins/issue-driven-dev/references/pr-issue-matching.md
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/references/worktree-isolation.md
-  - plugins/issue-driven-dev/scripts/idd-workdirs.py
-  - plugins/issue-driven-dev/scripts/check-existing-work.sh
-  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
-  - plugins/issue-driven-dev/scripts/lib/heading_keep.py
-  - plugins/issue-driven-dev/references/working-tree-writers.md
-  - plugins/issue-driven-dev/references/third-party-target.md
   - plugins/issue-driven-dev/scripts/lib/configcopy.py
-  - plugins/issue-driven-dev/scripts/no-repo-change.py
-  - plugins/issue-driven-dev/scripts/gh-egress.sh
-  - plugins/issue-driven-dev/references/spec-wrapper.md
-  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
-  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/idd-clone.py
   - plugins/issue-driven-dev/scripts/rest-queue.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/references/working-tree-writers.md
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/CHANGELOG.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/check-existing-work/test.sh
-  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
-  - plugins/issue-driven-dev/scripts/tests/idd-workdirs/test.sh
-  - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
-  - plugins/issue-driven-dev/scripts/tests/third-party-target/test.sh
-  - plugins/issue-driven-dev/scripts/tests/no-repo-change/test.sh
-  - plugins/issue-driven-dev/scripts/tests/gh-egress/test.sh
-  - plugins/issue-driven-dev/scripts/tests/close-routing-outcome/test.sh
   - plugins/issue-driven-dev/scripts/tests/rest-queue/lib.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
 -->
 
 ---
@@ -2428,44 +2345,52 @@ Into the clone of every issue `next` SHALL write the main folder's `.claude/.idd
 source: idd-856-rest-ci-configuration
 updated: 2026-12-22
 code:
-  - plugins/issue-driven-dev/references/claude-code-remote-tools.md
-  - plugins/issue-driven-dev/references/agent-routing.md
-  - plugins/issue-driven-dev/scripts/lib/gh_egress_rest.py
-  - plugins/issue-driven-dev/scripts/lib/workdirs.py
-  - plugins/issue-driven-dev/skills/idd-plan/SKILL.md
-  - plugins/issue-driven-dev/scripts/target-place.py
-  - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
-  - plugins/issue-driven-dev/scripts/idd-clone.py
-  - plugins/issue-driven-dev/references/config-protocol.md
-  - plugins/issue-driven-dev/scripts/idd-edit-helper.py
-  - plugins/issue-driven-dev/scripts/lib/issueprs.py
-  - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
-  - plugins/issue-driven-dev/references/ic-r011-checkpoint.md
-  - plugins/issue-driven-dev/references/pr-issue-matching.md
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/references/worktree-isolation.md
-  - plugins/issue-driven-dev/scripts/idd-workdirs.py
-  - plugins/issue-driven-dev/scripts/check-existing-work.sh
-  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
-  - plugins/issue-driven-dev/scripts/lib/heading_keep.py
-  - plugins/issue-driven-dev/references/working-tree-writers.md
-  - plugins/issue-driven-dev/references/third-party-target.md
   - plugins/issue-driven-dev/scripts/lib/configcopy.py
-  - plugins/issue-driven-dev/scripts/no-repo-change.py
-  - plugins/issue-driven-dev/scripts/gh-egress.sh
-  - plugins/issue-driven-dev/references/spec-wrapper.md
-  - plugins/issue-driven-dev/skills/idd-diagnose/SKILL.md
-  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/scripts/idd-clone.py
   - plugins/issue-driven-dev/scripts/rest-queue.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/references/working-tree-writers.md
+  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/CHANGELOG.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/check-existing-work/test.sh
-  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
-  - plugins/issue-driven-dev/scripts/tests/idd-workdirs/test.sh
-  - plugins/issue-driven-dev/scripts/tests/marketplace-members/test.sh
-  - plugins/issue-driven-dev/scripts/tests/third-party-target/test.sh
-  - plugins/issue-driven-dev/scripts/tests/no-repo-change/test.sh
-  - plugins/issue-driven-dev/scripts/tests/gh-egress/test.sh
-  - plugins/issue-driven-dev/scripts/tests/close-routing-outcome/test.sh
   - plugins/issue-driven-dev/scripts/tests/rest-queue/lib.sh
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
 -->
 
+---
+### Requirement: A local branch with the work of several issues keeps each of them out of the run
+
+A rest run SHALL NOT start over an issue whose commits are on a local `idd/` branch that is named after another issue. `next` SHALL record it as existing work, with the branch and the commit in the reason, and `start` SHALL list it apart from the run order.
+
+#### Scenario: a cluster branch of another session
+
+- **GIVEN** a local branch `idd/4-5-many` with a commit whose subject ends in `(#7)` and which is not on the default branch
+- **WHEN** a rest run reaches issue #7
+- **THEN** #7 is not handed out and is recorded as existing work on `idd/4-5-many`
+
+##### Example: a branch that holds the work of several issues
+
+- **GIVEN** the candidates #5 to #11, a local branch `idd/4-5-many`, and a commit `feat: on main (#11)` on the default branch
+
+| commit on `idd/4-5-many` | what it holds back |
+| --- | --- |
+| `feat: one (#5)` | #5 |
+| `feat: two`, with the line `Refs #6` | #6 |
+| `feat: three (#7) (#12)` | #7 (and #12) |
+| `feat: four (#8, #13)` | #8 (and #13) |
+| `mentions #9 only` | nothing |
+| `Refs other/repo#10` | nothing |
+
+- **WHEN** `start` and then `next` run
+- **THEN** the run order is #9, #10, #11; the line of existing work names #5, #6, #7 and #8 with `idd/4-5-many`; `next` hands out #9; and the reason recorded for each of the four names the branch
+
+<!-- @trace
+source: idd-857-shared-branch-commits
+updated: 2026-12-22
+code:
+  - plugins/issue-driven-dev/scripts/rest-queue.py
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/CHANGELOG.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
+-->
