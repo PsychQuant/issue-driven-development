@@ -1304,10 +1304,37 @@ refute_grep "#345: … without reading the body" "--jq .body" "$(cat "$FAKE_GH_C
 e345 --title "a new title"
 refute_grep "#345: a title-only edit does not read the body" "--jq .body" "$(cat "$FAKE_GH_CALLS.read")"
 calls_reset; bash "$SCRIPT" comment 7 --repo o/r --body "a comment" --allow-heading-loss "${ATT[@]}" >/dev/null 2>&1
-assert_exit "#345: --allow-heading-loss is for edit only (comment refuses it, exit 14)" 14 $?
+assert_exit "#345: --allow-heading-loss is for edit and edit-comment only (comment refuses it, exit 14)" 14 $?
 calls_reset; bash "$SCRIPT" edit 7 --repo o/r --body --allow-heading-loss "${ATT[@]}" >/dev/null 2>&1
 assert_exit "#345: --allow-heading-loss where the body value is expected is a split token (exit 14)" 14 $?
 assert_true "#345: exit 18 is in the wrapper's table of exit codes" 'grep -qE "^#   18  " "$SCRIPT"'
+
+# ── #858: edit-comment is held to the same rule, for the whole comment ────────────────────────────────────────────
+# spec-example: gh-egress-call-sites / which comment edits are sent
+NEWC="$WORK/new-858.md"
+e858() { calls_reset; bash "$SCRIPT" edit-comment 9 --repo o/r --body-file "$NEWC" "$@" "${ATT[@]}" >/dev/null 2>"$WORK/err858"; RC=$?; }
+printf '%s\n' '<!-- idd:comment type=diagnosis -->' '## Diagnosis' '' 'The cause.' '' '### Strategy' '' 'Change it.' > "$OLD"
+printf '%s\n' '### Vagueness Pre-check' '' '- **V1**: 2 — clear' '- **V4**: 2 — clear' > "$NEWC"
+e858
+assert_exit "#858: a Diagnosis replaced by its audit block alone is refused (exit 18)" 18 "$RC"
+assert_eq "#858: … nothing was written" 0 "$(ncalls)"
+assert_grep "#858: … the lost heading is named" "## Diagnosis" "$(cat "$WORK/err858")"
+assert_grep "#858: … and the escape flag" "--allow-heading-loss" "$(cat "$WORK/err858")"
+assert_grep "#858: the comment was read before the write" "api repos/o/r/issues/comments/9 --jq .body" "$(cat "$FAKE_GH_CALLS.read")"
+{ cat "$OLD"; printf '\n%s\n' '### Vagueness Pre-check'; } > "$NEWC"; e858
+assert_exit "#858: the comment with a block appended is sent" 0 "$RC"
+assert_eq "#858: … one write" 1 "$(ncalls)"
+printf '%s\n' 'text above' '' '## Current Status' '' '## After it' > "$OLD"; printf '%s\n' 'text above, and nothing else' > "$NEWC"; e858
+assert_exit "#858: a comment has no managed zone: a heading from Current Status on counts too" 18 "$RC"
+printf '%s\n' 'no heading at all, only text' > "$OLD"; e858
+assert_exit "#858: a comment without a heading has none to lose: sent" 0 "$RC"
+printf '%s\n' '## Diagnosis' > "$OLD"; e858 --allow-heading-loss
+assert_exit "#858: --allow-heading-loss sends a whole rewrite" 0 "$RC"
+assert_eq "#858: … without reading the comment" "" "$(grep -F -- '--jq .body' "$FAKE_GH_CALLS.read" || true)"
+FAKE_GH_BODY_RC=1 e858
+assert_true "#858: a comment that cannot be read is not replaced (non-zero)" '[ "$RC" -ne 0 ]'
+assert_eq "#858: … nothing was written" 0 "$(ncalls)"
+assert_grep "#858: … and it says so" "nothing was written" "$(cat "$WORK/err858")"
 unset FAKE_GH_OLD_BODY
 
 print_summary "gh-egress"
