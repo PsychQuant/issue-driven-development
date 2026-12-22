@@ -50,6 +50,8 @@ sweep — asked before a step files sister or follow-up issues, or writes its au
     sweep: unattended    the same, and nobody can be asked (lib/unattended-state.sh, for the repository that holds DIR)
   In the last two the text on stdin, when there is any, goes to the local record under NAME; a record that could not be
   written is a warning on stderr. A caller that gets no `sweep:` line takes it for `sweep: third-party`.
+  The block can quote an issue: redirect it from a file and never write it into the command. In a here-document a line
+  equal to its end mark would end it, and the shell would run what follows.
 
 Exit 2 on a usage error, with nothing on stdout: the caller then takes the careful branch (not remembered,
 third-party). Test override: IDD_GH_BIN (gh_rest.gh_bin).

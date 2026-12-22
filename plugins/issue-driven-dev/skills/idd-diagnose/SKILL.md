@@ -484,12 +484,10 @@ AskUserQuestion(
 
 #### D.1 Choice handlers
 
-**沒有寫入權（#859）**：`## Clarification` 區塊寫進正文之前先跑下面的指令；不是 `sweep: write`（沒有那一行也算）時照 [`references/third-party-target.md`](../../references/third-party-target.md)〈sister sweep〉：不改正文，答案記在本機並用在這次 diagnose。
+**沒有寫入權（#859）**：`## Clarification` 區塊寫進正文之前先跑下面的指令（`<AUDIT_FILE>`：先用 Write 工具把 Q／A 區塊寫進 repo 以外的暫存檔，內容不寫進指令）；不是 `sweep: write`（沒有那一行也算）時照 [`references/third-party-target.md`](../../references/third-party-target.md)〈sister sweep〉：不改正文，答案記在本機並用在這次 diagnose。
 
 ```bash
-python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" sweep --repo '<owner/repo>' --number '<N>' --name clarification.md --cwd '<CWD>' <<'IDD_SWEEP'
-<Q／A 區塊>
-IDD_SWEEP
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" sweep --repo '<owner/repo>' --number '<N>' --name clarification.md --cwd '<CWD>' < '<AUDIT_FILE>'
 ```
 
 **`clarify now`**:
@@ -757,12 +755,10 @@ Diagnosis 完成 + Step 3.4 Vagueness Pre-check 結束後（`type=meeting` 已�
   fi
   ```
 
-**沒有寫入權（#859）**：開任何 issue 之前先跑；不是 `sweep: write`（沒有那一行也算）時照 [`references/third-party-target.md`](../../references/third-party-target.md)〈sister sweep〉：不開、Diagnosis comment 不加區塊，候選列在本 skill 的輸出。
+**沒有寫入權（#859）**：開任何 issue 之前先跑（`<AUDIT_FILE>`：先用 Write 工具把稽核區塊寫進 repo 以外的暫存檔，內容不寫進指令；沒有候選就用 `/dev/null`）；不是 `sweep: write`（沒有那一行也算）時照 [`references/third-party-target.md`](../../references/third-party-target.md)〈sister sweep〉：不開、Diagnosis comment 不加區塊，候選列在本 skill 的輸出。
 
 ```bash
-python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" sweep --repo '<owner/repo>' --number '<N>' --name sister-concerns.md --cwd '<CWD>' <<'IDD_SWEEP'
-<本來要寫的稽核區塊；沒有候選就留空>
-IDD_SWEEP
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" sweep --repo '<owner/repo>' --number '<N>' --name sister-concerns.md --cwd '<CWD>' < '<AUDIT_FILE>'
 ```
 
 **Audit trail target**: `### Sister Concerns Filed (mid-diagnose)` section (since v2.47.0; the heading itself carries no version or issue number, canonical §4.1) appended to the Diagnosis comment (Step 3 已 post) via `gh api PATCH /repos/$GITHUB_REPO/issues/comments/$COMMENT_ID`. Audit line formats per canonical §4.2. **`(category: audit-block-append, scope: "### Sister Concerns Filed")` per [`rules/append-vs-modify.md`](../../rules/append-vs-modify.md)** — adds new audit block to named section without modifying existing Diagnosis prose.

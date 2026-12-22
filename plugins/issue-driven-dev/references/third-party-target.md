@@ -68,7 +68,7 @@ Clarity Surface 不存本機紀錄：沒有寫入權的 issue 不會由使用者
 
 ## sister sweep（五個步驟，#429、#859）
 
-適用的只有這五步，不得類推：`idd-issue` Step 4.7、`idd-diagnose` Step 3.6、`idd-plan` Step 2.5、`idd-implement` Step 5.7、`idd-verify` Step 5b。後四步用同一個指令問，`target-place.py sweep`：最後一行是 `sweep: write`（照平常做）、`sweep: third-party` 或 `sweep: unattended`；後兩種時它已經把標準輸入的稽核區塊存進本機紀錄。沒有印出那一行（script 跑不起來）當成 `sweep: third-party`。下面以 Step 4.7 為例，其餘四步的「正文」換成各自的 comment、「Step 5 的報告」換成該 skill 的輸出。
+適用的只有這五步，不得類推：`idd-issue` Step 4.7、`idd-diagnose` Step 3.6、`idd-plan` Step 2.5、`idd-implement` Step 5.7、`idd-verify` Step 5b。後四步用同一個指令問，`target-place.py sweep`：最後一行是 `sweep: write`（照平常做）、`sweep: third-party` 或 `sweep: unattended`；後兩種時它已經把標準輸入的稽核區塊存進本機紀錄。沒有印出那一行（script 跑不起來，或檔案不在）當成 `sweep: third-party`。稽核區塊先用 Write 工具寫成檔案，再以 `< '<AUDIT_FILE>'` 接進去，不寫在指令裡的 here-document：內容可能引用 issue 或留言的原文，其中一行剛好等於結束符時，後面的文字會被 shell 當成指令執行。下面以 Step 4.7 為例，其餘四步的「正文」換成各自的 comment、「Step 5 的報告」換成該 skill 的輸出。
 
 對沒有寫入權的 repo，Step 4.7 預設不寫任何東西。IC_R011 的「預設直接開」在這裡不適用（[`ic-r011-checkpoint.md`](ic-r011-checkpoint.md) §1.3 第五列）。
 

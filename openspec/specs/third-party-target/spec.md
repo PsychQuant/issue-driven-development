@@ -388,7 +388,7 @@ When `access` for the repository of the issue is not `write`, these steps SHALL,
 
 What the maintainer is meant to read SHALL be posted as before: the Diagnosis, the Implementation Complete, the verify report and the pull request. The candidates SHALL be in the output of the skill. Filing one upstream needs what the requirement on the sister sweep of `idd-issue` needs: the user, in the same run, after seeing them; never in unattended mode.
 
-Each step SHALL ask `target-place.py sweep --repo R --number N --name <record> [--cwd DIR]` before it files or writes, with the block it would write on standard input. The last line of its output SHALL be `sweep: write`, `sweep: third-party` or `sweep: unattended` (third-party, and the session of `DIR` is unattended). In the last two it SHALL have stored a block that is not empty in the local record; the five names above are added to the closed list of record names. A caller that gets no such line SHALL take it for `sweep: third-party`.
+Each step SHALL ask `target-place.py sweep --repo R --number N --name <record> [--cwd DIR]` before it files or writes, with the block it would write on standard input, redirected from a file that was written without a shell (`/dev/null` when there is none). The text of the block SHALL NOT stand in the command, in a here-document or otherwise: it can quote an issue or a comment, and a line equal to the end mark would end the data. The last line of its output SHALL be `sweep: write`, `sweep: third-party` or `sweep: unattended` (third-party, and the session of `DIR` is unattended). In the last two it SHALL have stored a block that is not empty in the local record; the five names above are added to the closed list of record names. A caller that gets no such line SHALL take it for `sweep: third-party`.
 
 #### Scenario: an unattended run on someone else's issue
 
@@ -408,8 +408,15 @@ Each step SHALL ask `target-place.py sweep --repo R --number N --name <record> [
 
 - **THEN** each prints and stores what the row says, and nothing is sent
 
+##### Example: the audit text is no part of a command
+
+- **GIVEN** an audit text with a line `IDD_SWEEP`, a line `EOF`, and lines that are shell commands
+- **WHEN** the block of `idd-diagnose` Step 3.6 runs with it, in a repository the user can only read
+- **THEN** none of the commands runs, and the local record holds the text as it is
+- **AND** each of the five blocks takes the text from a file, and none has a here-document
+
 <!-- @trace
-source: idd-859-third-party-sweeps
+source: idd-859-fix1
 updated: 2026-12-22
 code:
   - plugins/issue-driven-dev/scripts/target-place.py
@@ -418,8 +425,6 @@ code:
   - plugins/issue-driven-dev/skills/idd-implement/SKILL.md
   - plugins/issue-driven-dev/skills/idd-verify/SKILL.md
   - plugins/issue-driven-dev/references/third-party-target.md
-  - plugins/issue-driven-dev/references/ic-r011-checkpoint.md
-  - plugins/issue-driven-dev/references/working-tree-writers.md
   - plugins/issue-driven-dev/CHANGELOG.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/third-party-target/test.sh
