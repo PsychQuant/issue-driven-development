@@ -23,7 +23,7 @@ HELPER="$HERE/../../idd-edit-helper.py"
 . "$HERE/../../lib/assert-helpers.sh"
 
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
-cp "$HELPER" "$WORK/idd-edit-helper.py"
+cp "$HELPER" "$WORK/idd-edit-helper.py"; ln -s "$(dirname "$HELPER")/lib" "$WORK/lib"   # it imports lib/mainworktree.py (#875)
 
 # The stand-in prints a marker line and a JSON response on stdout, a gate
 # message on stderr, records its arguments, and exits with $STUB_RC.

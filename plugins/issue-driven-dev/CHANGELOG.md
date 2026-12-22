@@ -53,6 +53,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   work of several issues names only one of them. `next` and the list of `start` now read the commits those branches have
   and the default branch does not: a subject that ends in `(#N)`, or a line that starts with `Refs` and names it. Changes
   `idd-857-shared-branch-commits` and `idd-857-fix1`.
+- **A correction made in a linked worktree of a submodule keeps its earlier version (#875).** `/idd-edit --correct` found
+  the main working tree only when the common git directory is named `.git`; in a submodule it kept the replaced text in
+  the linked worktree, where `git worktree remove` deletes it without a word. It now asks `scripts/lib/mainworktree.py`,
+  and corrects nothing when that has no answer (a worktree of a bare repository, for one). `restore` also finds what
+  earlier versions left in a linked worktree. Change `idd-875-archive-main-working-tree`.
 - **`idd-worktree.sh` works in a submodule checkout (#865).** It took the git directory for the main working tree, so
   `cleanup` never found a worktree and `create` made one inside `.git/modules/`. `scripts/lib/mainworktree.py` now answers
   for it, `idd-workdirs.py` and `idd-clone.py`; without a main working tree (a bare repository) they stop and say so.

@@ -4,7 +4,8 @@
 `git worktree list` prints the main entry first, and in two kinds of repository that entry is not a working tree: in a
 submodule checkout, and in one made with `git init --separate-git-dir`, git prints the git directory
 (`<superproject>/.git/modules/<name>`). A helper that took the first entry then looked for `.claude/worktrees/` inside
-the git directory. idd-worktree.sh, lib/workdirs.py, idd-clone.py and rest-queue.py ask this module instead.
+the git directory. idd-worktree.sh, lib/workdirs.py, idd-clone.py, rest-queue.py and idd-edit-helper.py (#875) ask this
+module instead.
 
     find(cwd, run_git) -> the path; raises NoMain with the reason. run_git(cwd, *args) -> (exit code, stdout, stderr).
 

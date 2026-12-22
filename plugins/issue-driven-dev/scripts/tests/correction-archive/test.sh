@@ -119,6 +119,8 @@ mkdir -p "$WORK/bin"
 cat >"$WORK/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$@" >"$STUB_DIR/gh_args"
+# a read (the lookup) hands gh no input: reading it here would wait for the terminal of the caller
+case " $* " in *" -X "*) ;; *) echo '{"body": "the current text"}'; exit 0 ;; esac
 cat >"$STUB_DIR/gh_stdin"
 [ "${STUB_GH_FAIL:-0}" = "1" ] && { echo "stub failure" >&2; exit 1; }
 echo "https://github.com/o/r/issues/1#issuecomment-5805214375"
@@ -920,5 +922,113 @@ stash_probe readable stashed push -a
 stash_probe locked   kept -u
 stash_probe readable kept --include-untracked
 stash_probe readable kept push
+
+# ── M. where the archive is kept when the common git directory is not `.git` (#875) ──────────────────────────────────
+echo "M. submodule, bare repository, separate git directory"
+# spectra-scenario: correction-archive / A correction made in a linked worktree of a submodule / where an entry is written
+# git refuses file URLs for submodules unless the caller allows them: the permission is in this sandbox's own config
+git config --global protocol.file.allow always
+EDITS=".claude/.idd/archive/edits"
+LIBR="$WORK/m-lib"; TOPR="$WORK/m-top"; mkdir -p "$LIBR" "$TOPR" "$WORK/m-sep"
+git_fixture_init "$LIBR"; git -C "$LIBR" commit -q --allow-empty -m lib
+git_fixture_init "$TOPR"; git -C "$TOPR" commit -q --allow-empty -m top
+git -C "$TOPR" submodule add -q "file://$LIBR" sub >/dev/null 2>&1
+SUB="$TOPR/sub"
+require "fixture: the submodule keeps its git directory in .git/modules" test -d "$TOPR/.git/modules/sub"
+git -C "$SUB" worktree add -q --detach "$WORK/m-wt" 2>/dev/null
+run_in "$WORK/m-wt" m1 archive comment 71 --from-file "$WORK/old.md" --repo o/r
+M1="$(cat "$WORK/m1.out")"
+assert_exit "archive in a linked worktree of a submodule succeeds" 0 "$RC"
+assert_file_exists "the entry is in the submodule's own working tree" "$SUB/$EDITS/$M1.md"
+refute "nothing is written in the linked worktree" test -e "$WORK/m-wt/.claude"
+refute "nothing is written in the git directory" test -e "$TOPR/.git/modules/sub/.claude"
+assert_eq "git status of the submodule does not show it" "" "$(git -C "$SUB" status --porcelain --untracked-files=all)"
+run_in "$WORK/m-wt" m2 restore "$M1" --repo o/r
+assert_exit "restore from the linked worktree finds it" 0 "$RC"
+git -C "$SUB" worktree remove "$WORK/m-wt"
+assert_file_exists "the entry survives git worktree remove" "$SUB/$EDITS/$M1.md"
+run_in "$SUB" m3 archive comment 72 --from-file "$WORK/old.md" --repo o/r
+assert_file_exists "archive in the submodule checkout itself: the same place" "$SUB/$EDITS/$(cat "$WORK/m3.out").md"
+
+# no_place <label> <dir>: archive cannot tell the main working tree → exit 7, the reason, nothing written
+no_place() {
+  run_in "$2" "$1" archive comment 73 --from-file "$WORK/old.md" --repo o/r
+  assert_exit "$1: archive refuses" 7 "$RC"
+  assert_output_grep "$1: it says why" "main working tree cannot be told" "$WORK/$1.err"
+  assert_output_grep "$1: and that nothing was written" "nothing was written" "$WORK/$1.err"
+  assert_eq "$1: no backup id" "" "$(cat "$WORK/$1.out")"
+  refute "$1: nothing is written" test -e "$2/.claude"
+}
+git clone -q --bare "$LIBR" "$WORK/m-bare.git" 2>/dev/null
+git -C "$WORK/m-bare.git" worktree add -q --detach "$WORK/m-bwt" 2>/dev/null
+no_place m-bare "$WORK/m-bwt"
+git_fixture_init "$WORK/m-sep" --separate-git-dir="$WORK/m-meta"; git -C "$WORK/m-sep" commit -q --allow-empty -m sep
+git -C "$WORK/m-sep" worktree add -q --detach "$WORK/m-swt" 2>/dev/null
+no_place m-separate "$WORK/m-swt"
+run_in "$WORK/m-sep" m4 archive comment 74 --from-file "$WORK/old.md" --repo o/r
+assert_file_exists "a separate git directory, asked from its main working tree: written there" "$WORK/m-sep/$EDITS/$(cat "$WORK/m4.out").md"
+
+# spectra-scenario: correction-archive / Entries an earlier version wrote in a linked worktree / where restore looks
+# put_old <root> <id> <text file>: an entry as the earlier version left it in a linked worktree
+put_old() {
+  mkdir -p "$1/$EDITS"; cp "$3" "$1/$EDITS/$2.md"; printf 'o/r' >"$1/$EDITS/$2.repo"; chmod 0000 "$1/$EDITS/$2.md"
+}
+OLD1="comment-81-20260101T000000Z"
+git -C "$SUB" worktree add -q --detach "$WORK/m-old" 2>/dev/null
+put_old "$WORK/m-old" "$OLD1" "$WORK/old.md"
+for from in "$WORK/m-old" "$SUB"; do
+  rm -f "$WORK/gh_stdin"
+  run_in "$from" m5 restore "$OLD1" --repo o/r
+  assert_exit "restore from ${from##*/} finds an entry in the old place" 0 "$RC"
+  require "restore from ${from##*/}: the archived bytes are sent" cmp -s "$WORK/old.md" "$WORK/gh_stdin"
+  run_in "$from" m6 restore --target comment:81 --repo o/r
+  assert_exit "the lookup from ${from##*/} finds it" 0 "$RC"
+  assert_eq "the lookup from ${from##*/} prints its id once" "BACKUP_ID=$OLD1" "$(cat "$WORK/m6.out")"
+done
+assert_eq "the entry is mode 0000 again" "0o0" "$(mode_of "$WORK/m-old/$EDITS/$OLD1.md")"
+put_old "$WORK/m-bwt" "$OLD1" "$WORK/old.md"
+run_in "$WORK/m-bwt" m7 restore "$OLD1" --repo o/r
+assert_exit "a worktree of a bare repository: its old entry is restored" 0 "$RC"
+run_in "$WORK/m-bwt" m8 restore --target comment:81 --repo o/r
+assert_eq "... and offered by the lookup" "BACKUP_ID=$OLD1" "$(cat "$WORK/m8.out")"
+# the same id in two places: the same text is one version; two different texts are not chosen between
+put_old "$SUB" "$OLD1" "$WORK/old.md"
+run_in "$SUB" m9 restore "$OLD1" --repo o/r
+assert_exit "the same entry in both places → restored" 0 "$RC"
+run_in "$SUB" m10 restore --target comment:81 --repo o/r
+assert_eq "... and offered once" "BACKUP_ID=$OLD1" "$(cat "$WORK/m10.out")"
+OLD2="comment-82-20260101T000000Z"; echo "another text" >"$WORK/other.md"
+put_old "$SUB" "$OLD2" "$WORK/old.md"; put_old "$WORK/m-old" "$OLD2" "$WORK/other.md"
+rm -f "$WORK/gh_args"
+run_in "$SUB" m11 restore "$OLD2" --repo o/r
+assert_exit "one id, two texts → exit 2" 2 "$RC"
+assert_output_grep "... it names the other folder" "m-old" "$WORK/m11.err"
+refute "... nothing is sent" test -e "$WORK/gh_args"
+refute_output_grep "... and no archived text is shown" "$SECRET" "$WORK/m11.err"
+run_in "$SUB" m19 restore --target comment:82 --repo o/r
+assert_eq "... the lookup prints the id once" "BACKUP_ID=$OLD2" "$(cat "$WORK/m19.out")"
+# an entry in the old place passes the same checks
+printf 'x/y' >"$WORK/m-old/$EDITS/$OLD1.repo"; rm -f "$SUB/$EDITS/$OLD1.md" "$SUB/$EDITS/$OLD1.repo"
+run_in "$SUB" m12 restore "$OLD1" --repo o/r
+assert_exit "an old entry of another repository → exit 2" 2 "$RC"
+mkdir -p "$WORK/m-shipped"; put_old "$WORK/m-shipped" "comment-83-20260101T000000Z" "$WORK/old.md"
+git -C "$SUB" worktree add -q --detach "$WORK/m-link" 2>/dev/null
+mkdir -p "$WORK/m-link/.claude/.idd/archive"; ln -s "$WORK/m-shipped/$EDITS" "$WORK/m-link/$EDITS"
+run_in "$SUB" m13 restore comment-83-20260101T000000Z --repo o/r
+assert_exit "an old place behind a symlink is not read → exit 2" 2 "$RC"
+assert_output_grep "... and the message names it" "m-link was left out" "$WORK/m13.err"
+rm -f "$WORK/m-old/$EDITS/$OLD1.repo"; printf 'o/r' >"$WORK/m-old/$EDITS/$OLD1.repo"
+run_in "$SUB" m16 restore "$OLD1" --repo o/r
+assert_exit "... and it does not shut off the entries of the other places" 0 "$RC"
+run_in "$SUB" m14 restore --target comment:83 --repo o/r
+assert_eq "... and the lookup does not offer it" "2:" "$RC:$(cat "$WORK/m14.out")"
+run_in "$WORK/m-swt" m17 restore "$(cat "$WORK/m4.out")" --repo o/r
+assert_exit "asked where the main working tree cannot be told, an entry kept there → exit 5" 5 "$RC"
+assert_output_grep "... and the message says where it did not look" "only the linked worktrees were searched" "$WORK/m17.err"
+(cd "$SUB" && GIT_DIR="$LIBR/.git" python3 "$HELPER" archive comment 75 --from-file "$WORK/old.md" --repo o/r) >"$WORK/m18.out" 2>&1
+assert_file_exists "a GIT_DIR in the environment does not send the entry elsewhere" "$SUB/$EDITS/$(cat "$WORK/m18.out").md"
+assert_eq "... and git ignores it there" "" "$(git -C "$SUB" status --porcelain --untracked-files=all)"
+run_in "$NOGIT" m15 restore "$OLD1" --repo o/r
+assert_exit "restore outside a git repository → exit 7" 7 "$RC"
 
 print_summary "correction-archive"
