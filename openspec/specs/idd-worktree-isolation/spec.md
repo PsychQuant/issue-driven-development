@@ -159,7 +159,7 @@ Parallel IDD pipelines SHALL converge as N independent feature branches producin
 
 The fields of a line SHALL be, in this order (a closed list): the kind (`worktree`, `clone` for `clone-<N>`, `rest` for `rest-<N>`, `other-clone`); the path; the branch, or `(detached HEAD <commit>)`; `pr=`; `changes=<entries of git status that are not untracked files>+<untracked files git does not ignore>`; for a worktree `loose=<commits reachable from HEAD that no branch, tag or remote-tracking ref reaches>`, for a clone `unpushed=<commits reachable from HEAD or a local branch that no remote-tracking ref reaches>`; `own-log=<commits only the worktree's own records reach>` (`-` for a clone); and notes. A folder on a detached HEAD SHALL carry the note `DETACHED`, and when its `loose` count is not 0 the note SHALL say that removing the folder leaves those commits without a name. A worktree whose folder is gone SHALL be listed with the branch git recorded and the note `folder-missing`. A number that could not be read SHALL be printed as `?` and never as 0.
 
-The `own-log` count SHALL be of the commits that the HEAD reflog of the worktree, its `ORIG_HEAD`, its `FETCH_HEAD` or the refs git keeps for that one worktree reach, and that nothing else reaches: no shared ref, not HEAD of the worktree (that is `loose`), and no shared reflog (of a branch or another ref, or of HEAD of the main folder). `git worktree remove` deletes those records with the folder, so when the count is not 0 the note SHALL say so. It is kept apart from `loose`: most of these commits are versions from before an amend or a rebase. When the reflogs are kept in another storage than files, the count SHALL be `?`.
+The `own-log` count SHALL be of the commits that the HEAD reflog of the worktree, its `ORIG_HEAD`, its `FETCH_HEAD` or the refs git keeps for that one worktree reach, and that nothing else reaches: no shared ref, not HEAD of the worktree (that is `loose`), and no shared reflog (of a branch or another ref, or of HEAD of the main folder). A reflog reaches the commits of both columns of its entries, the id moved from and the id moved to. `git worktree remove` deletes those records with the folder, so when the count is not 0 the note SHALL say so. It is kept apart from `loose`: most of these commits are versions from before an amend or a rebase. When the reflogs are kept in another storage than files, the count SHALL be `?`.
 
 The pull requests SHALL be read with one `gh pr list` for all folders, and not at all when no folder is on a branch or `--no-pr` is given. `pr=` SHALL be `#<n>` and the state in lower case, with an open pull request shown before a merged one and a merged one before a closed one, and ` (+k more)` when the branch has several; `none` when the list was read whole and holds none for the branch; `unknown` when `gh` did not answer, was not asked, printed something that cannot be read, or returned as many entries as it was asked for and the branch is not among them; `-` for a folder on no branch. A pull request from a fork SHALL NOT count for a branch of the same name. A standalone clone whose `origin` names another repository than the one the list was read from (the main folder's `origin`, or `--gh-repo`), or whose `origin` cannot be read or is not a URL or a local path, SHALL get `unknown`: the pull requests of one repository do not answer for a branch of another. `unknown` SHALL never be printed as `none`, and a line on stderr that begins with `note:` SHALL say why.
 
@@ -209,6 +209,8 @@ The command SHALL only read: it SHALL NOT fetch, change a ref or remove a folder
 | a worktree in which nothing was reset | `0` | `0` |
 | a detached HEAD with one commit, then `git reset --hard HEAD~1` | `0` | `1`, and the note says that removing the worktree deletes that reflog |
 | a worktree on a branch whose commit was amended (the branch's reflog has the old one) | `0` | `0` |
+| the second one, after the reflog entry that made the commit expired and the entry that left it stayed | `0` | `1` |
+| the third one, after the same happened in the reflog of the branch | `0` | `0` |
 | a worktree whose folder is gone | `?` | `?` |
 | a clone | — | `-` |
 
@@ -222,13 +224,10 @@ The command SHALL only read: it SHALL NOT fetch, change a ref or remove a folder
 
 
 <!-- @trace
-source: idd-863-own-reflog-commits
+source: idd-863-fix1
 updated: 2026-12-22
 code:
   - plugins/issue-driven-dev/scripts/lib/workdirs.py
-  - plugins/issue-driven-dev/scripts/idd-workdirs.py
-  - plugins/issue-driven-dev/scripts/idd-clone.py
-  - plugins/issue-driven-dev/references/worktree-isolation.md
   - plugins/issue-driven-dev/CHANGELOG.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/idd-workdirs/test.sh

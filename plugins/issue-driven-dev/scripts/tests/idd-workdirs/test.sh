@@ -124,6 +124,15 @@ assert_eq "own-log: a commit reset away on a detached HEAD: loose stays 0" "loos
 assert_eq "own-log: …and own-log counts it" "own-log=1" "$(col "$W5" 7)"
 assert_grep "own-log: …the note says removing the worktree deletes the reflog" "only this worktree's own reflog reaches" "$(col "$W5" 8)"
 assert_eq "own-log: an amended commit is in the reflog of its branch too, which stays: not counted" "own-log=0" "$(col "$W3" 7)"
+# an entry that expired leaves its commit in the old column of the next one: git keeps the commit by that column
+LOGF="$(git -C "$W5" rev-parse --absolute-git-dir)/logs/HEAD"; grep -v "^[0-9a-f]* $ORPHAN " "$LOGF" > "$WORK/log"; cat "$WORK/log" > "$LOGF"
+rm -f "$(dirname "$(dirname "$LOGF")")/ORIG_HEAD"   # the reset above left the commit there as well
+assert_true "own-log: the fixture has the commit in the old column only" "grep -q '^$ORPHAN ' '$LOGF' && ! grep -q '^[0-9a-f]* $ORPHAN ' '$LOGF'"
+run list --repo-root "$M" --no-pr
+assert_eq "own-log: a commit only the old column of the reflog names is counted" "own-log=1" "$(col "$W5" 7)"
+BLOG="$M/.git/logs/refs/heads/feature/outside"; OLD="$(git -C "$W3" rev-parse 'HEAD@{1}')"; grep -v "^[0-9a-f]* $OLD " "$BLOG" > "$WORK/log"; cat "$WORK/log" > "$BLOG"
+run list --repo-root "$M" --no-pr
+assert_eq "own-log: …and one the old column of a shared reflog names stays: not counted" "own-log=0" "$(col "$W3" 7)"
 git -C "$M" worktree remove --force "$W5"
 assert_grep "own-log: what the count means: after the removal nothing reaches that commit" "$ORPHAN" "$(git -C "$M" fsck --unreachable --no-dangling 2>/dev/null)"
 git -C "$M" worktree add -q --detach "$W5" main

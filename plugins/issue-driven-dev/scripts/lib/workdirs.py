@@ -98,10 +98,11 @@ OWN_REFS = ("refs/bisect/", "refs/worktree/", "refs/rewritten/")   # what git ke
 
 
 def _log_ids(path):
-    """The new object ids of the reflog file at `path` (none when it is not there)."""
+    """The object ids of the reflog file at `path` (none when it is not there): of both columns, since git keeps what an
+    entry moved from as well as what it moved to, and the entry before can have expired. A row of zeros is no object."""
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
-            return {m for line in fh for m in line.split(" ", 2)[1:2] if SHA.fullmatch(m)}
+            return {m for line in fh for m in line.split(" ", 2)[:2] if SHA.fullmatch(m) and m.strip("0")}
     except FileNotFoundError:
         return set()
 
