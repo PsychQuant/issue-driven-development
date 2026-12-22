@@ -99,7 +99,7 @@ def git(cwd, args):
 def changes_newest_first(cwd, grep, also=None):
     """[(sha, status, path, is a merge)] in the order git log prints them (newest first)."""
     out = git(cwd, PLAIN_NAMES + ["log", "-E", "--grep=" + grep, "--topo-order", "--no-renames", "--no-show-signature",
-                                  "--diff-merges=first-parent", "--name-status", "--format=@%h %p", "HEAD"] + ([also] if also else []))
+                                  "--diff-merges=first-parent", "--name-status", "--format=@%h %p", "HEAD"] + ([also] if also else []) + ["--"])
     rows = []
     sha, merge = None, False
     for line in out.split("\n"):

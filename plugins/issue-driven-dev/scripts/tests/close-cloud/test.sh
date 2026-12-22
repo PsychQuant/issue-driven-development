@@ -112,6 +112,7 @@ assert_eq "… and #7 is still open" open "$(st 'd["issues"]["7"]["state"]')"
 state open no; layer issue close 7 --repo o/r; assert_eq "close: exit 0, closed as completed" "0 closed completed" "$? $(st 'd["issues"]["7"]["state"]+" "+d["issues"]["7"]["state_reason"]')"
 layer issue reopen 7 --repo o/r; assert_eq "reopen: exit 0, open" "0 open reopened" "$? $(st 'd["issues"]["7"]["state"]+" "+d["issues"]["7"]["state_reason"]')"
 layer issue close 7 --repo o/r --reason "not planned"; assert_eq "close as not planned" "0 not_planned" "$? $(st 'd["issues"]["7"]["state_reason"]')"
+layer issue close 7 --repo o/r; assert_eq "an issue that is closed already keeps its reason" "0 not_planned" "$? $(st 'd["issues"]["7"]["state_reason"]')"
 state open no; GH_LOST=1 layer issue close 7 --repo o/r; assert_eq "a PATCH that changed nothing exits 1" "1 open" "$? $(st 'd["issues"]["7"]["state"]')"
 for ok in "#7 --repo o/r" "7 --repo github.com/o/r"; do
   # shellcheck disable=SC2086
@@ -243,12 +244,18 @@ step "$W/c3" 'DIAG_PICK=$(gh issue view' 'echo "RESIDUE=$RESIDUE_CONTENT"'
 assert_grep "Step 3.6: the residue of the trusted Diagnosis" "RESIDUE=- old logs stay" "$OUT"; assert_grep "… and the stranger's was passed over" "passed over 1 newer" "$OUT"
 step "$W/c3" 'gh issue close $NUMBER'
 assert_eq "Step 4: one closing summary, and the issue is closed" "0 1 closed" "$RC $(st 'sum(c["body"].startswith("## Closing Summary") for c in d["comments"]["7"])') $(st 'd["issues"]["7"]["state"]')"
+printf '#!/usr/bin/env bash\necho "$*" >> "%s/route.log"\n' "$W" > "$W/bin/idd-route"; chmod +x "$W/bin/idd-route"
+step "$W/c3" '# >>> routing-outcome'; assert_grep "Step 4.5: the outcome is read over REST" "--issue 7 --issue-repo o/r --outcome merged" "$(cat "$W/route.log" 2>/dev/null)"
+step "$W/c3" 'NOT_GREEN=""; TOTAL=0'; assert_grep "Step 6.5, the CI gate: what cannot be read is not green" "not green: UNREADABLE commit" "$OUT"
+step "$W/c3" 'patch_closing_comment_append() {'; assert_eq "Step 6.5, the detection: runs to its end" 0 "$RC"
 assert_eq "no call of any block was refused" "" "$(calls | grep '^REJECT')"
 
 state open yes; step "$W/c3" 'EW_JSON=$(bash' 'echo "OPEN=$OPEN_PRS"'
 assert_grep "Step 1.5: an open pull request is seen, with whether it can be merged" '"headRefName":"idd/7-x","mergeable":"MERGEABLE"}]' "$OUT"
 state open no; GH_LOST=1 step "$W/c3" 'gh issue close $NUMBER'
 assert_eq "Step 4: the issue was not closed → the block fails" 1 "$RC"; assert_grep "… and says that the summary is posted already" "is still open" "$OUT"
+state open no; WHO="" step "$W/c3" 'gh issue close $NUMBER'
+assert_eq "Step 4 with nobody there: refused before the summary, not after it" "1 0 open" "$RC $(st 'sum(c["body"].startswith("## Closing") for c in d["comments"]["7"])') $(st 'd["issues"]["7"]["state"]')"
 state open no; WHO="" step "$W/c3" 'CLOSE_TYPE=$(idd_diagnosis_type'
 assert_eq "nobody attends: Step 0 stops" 1 "$RC"; assert_eq "… before any request" "" "$(calls)"
 
@@ -289,6 +296,17 @@ rm -rf "$W/c7"; git clone -q "file://$O" "$W/c7"; git -C "$W/c7" reset -q --hard
 refute "the commit of #7 is not below HEAD (positive control)" sh -c "git -C '$W/c7' log --format=%s | grep -q '#7'"
 step "$W/c7" 'the commits of #$NUMBER were not checked'; assert_grep "Step 1: a commit merged after the clone was made is found" "fix: crash (#7) (#9)" "$OUT"
 semantic "$W/c7"; assert_eq "Step 1.6: so are its files" "COMMITS=1 TESTS=tests/a_test.sh" "$OUT"
+python3 -I - "$CLOUD_GH/state.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1])); d["pulls"] = []
+d["comments"]["7"].append(dict(d["comments"]["7"][0], id=5, author_association="OWNER", created_at="2020-01-01T00:00:00Z", body="## Implementation Complete\n\n### Checklist\n\n- [x] a\n"))
+json.dump(d, open(sys.argv[1], "w"))
+PY
+step "$W/c7" '# >>> checklist-staleness'; sed "s#^NUMBER='<N>'.*#NUMBER=7; GITHUB_REPO=o/r; WORKDIR='$W/c7'#" "$W/step.sh" > "$W/stale.sh"
+assert_grep "the staleness hint: that commit is listed too" "fix: crash (#7) (#9)" "$(cd "$W/c7" && CLAUDE_CODE_REMOTE=true bash "$W/stale.sh" 2>&1)"
+# a path named HEAD makes `git log … HEAD` ambiguous without --
+mkdir "$W/c7/HEAD"; step "$W/c7" 'the commits of #$NUMBER were not checked'; assert_grep "a folder named HEAD: Step 1 still finds the commit" "fix: crash (#7) (#9)" "$OUT"
+semantic "$W/c7"; assert_eq "… and Step 1.6 its files" "COMMITS=1 TESTS=tests/a_test.sh" "$OUT"; rmdir "$W/c7/HEAD"
 git -C "$W/c7" remote set-url origin "$W/nowhere"; semantic "$W/c7"; assert_grep "Step 1.6: origin does not answer → not taken for 'no commit'" "origin did not answer" "$OUT"
 
 # more merged pull requests than the limit: the list ends before the issue was created, so nothing about it was cut off
@@ -302,7 +320,7 @@ echo "close-cloud: a session that shows its texts first (the real gh-egress.sh)"
 PATH="$PATH_WAS"
 EGRESS_ROOT="$PLUGIN"; hold show-first; state open no
 step "$W/c3" 'gh issue close $NUMBER'; assert_eq "Step 4: not posted, not closed" "1 0 open" "$RC $(st 'sum(c["body"].startswith("## Closing") for c in d["comments"]["7"])') $(st 'd["issues"]["7"]["state"]')"
-SUM="$(printf '%s\n' "$OUT" | sed -n 's/^digest of the text.*: \([0-9a-f]\{64\}\)$/\1/p')"; assert_true "… and prints the digest of that text" "[ -n '$SUM' ]"
+SUM="$(printf '%s\n' "$OUT" | sed -n 's/.*send exactly this text again with --shown \([0-9a-f]\{64\}\)$/\1/p')"; assert_true "… and prints the digest of that text" "[ -n '$SUM' ]"
 shown() { block 'gh issue close $NUMBER' | sed "s/^CLOSING_SHOWN=\"\"\$/CLOSING_SHOWN=$SUM/" > "$W/shown.sh"
   OUT="$(cd "$W/c3" && CLAUDE_CODE_REMOTE=true CLAUDE_CODE_SESSION_ATTENDED=1 NUMBER=7 GITHUB_REPO=o/r SCRUB_LEVEL=light CLOSING_COMMENT="$1" bash "$W/shown.sh" 2>&1)"; RC=$?; }
 shown $'## Closing Summary\nand a line nobody saw'; assert_eq "another text with that digest is refused" "1 open" "$RC $(st 'd["issues"]["7"]["state"]')"

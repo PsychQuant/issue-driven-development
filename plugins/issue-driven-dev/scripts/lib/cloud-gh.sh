@@ -21,12 +21,15 @@
 # first, up to --limit, and a caller that asks for a body that names #N gets the whole list to choose from. That is
 # what the callers do anyway: for them the search is a coarse filter in front of an exact one of their own.
 # `viewerDidAuthor` of a comment is added when the login of the session can be read, and left out otherwise.
-# close and reopen are refused when nobody attends the session or it has a security hold (#778). They read the state GitHub answers with: a PATCH that did not change it exits 1.
+# close and reopen are refused when nobody attends the session or it has a security hold (#778). They read the state GitHub answers with: a PATCH that did not change it exits 1. An
+# issue that is closed already is left as it is, reason included, as `gh issue close` leaves it.
 #
 #   idd_cloud_issue_branches DIR N    in a cloud session, print `branch:<name> <commit>` (the name without characters that
 #                                     are not plain text) for every branch idd/N-* that origin has,
 #                                     and fetch those commits: a new clone lists no branch but its own, and a branch
 #                                     whose run stopped is on origin only. Exit 1 when origin did not answer.
+#   idd_cloud_may_change_state        in a cloud session, exit 1 with the reason when nobody attends it or it has a security
+#                                     hold; asked before the summary is posted, and again by close and reopen
 #   idd_cloud_list_reaches JSON TIME  in a cloud session, exit 0 when the oldest entry of a list that filled its limit was
 #                                     created before TIME: nothing newer than TIME was cut off. Else 1. The list is read
 #                                     newest first there; the order of a search is not known, so never 0 outside.
@@ -46,6 +49,12 @@ idd_cloud_fetch_commit() {
   case "$2" in ''|*[!0-9a-f]*) return 0 ;; esac
   git -C "$1" cat-file -e "$2^{commit}" 2>/dev/null || git -C "$1" fetch -q origin "$2" 2>/dev/null || :
   return 0
+}
+
+idd_cloud_may_change_state() {
+  idd_is_cloud_session || return 0
+  [ "$(idd_cloud_interaction)" = attended ] || { echo "cloud-gh: nobody attends this cloud session: nothing is posted and no issue is closed or reopened" >&2; return 1; }
+  [ "$(idd_cloud_hold_kind)" != security ] || { echo "cloud-gh: this session has a security hold: nothing is posted and no issue is closed or reopened ($(idd_cloud_hold_reason))" >&2; return 1; }
 }
 
 idd_cloud_list_reaches() {

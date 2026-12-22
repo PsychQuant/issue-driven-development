@@ -170,7 +170,7 @@ def reports_after(repo, n, comments, at, scratch):
     return lines, unread
 
 
-def commits_after(cwd, repo, n, at):
+def commits_after(cwd, repo, n, at, also=None):
     """The lines for the commits authored after `at`, and what could not be read."""
     lines, unread, merged_as, listed = [], [], set(), set()
     caveat = ""
@@ -200,7 +200,7 @@ def commits_after(cwd, repo, n, at):
         gh_rest.split_repo(repo)
         # the bounded rule of lib/issuerefs.py (#348): #31 does not find #310, other/repo#31 is another issue
         p = subprocess.run(["git", "-C", cwd, "log", "--no-merges", "-E", "--grep=" + issuerefs.git_ere(int(n)),
-                            "--format=%H%x09%aI%x09%s"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120)
+                            "--format=%H%x09%aI%x09%s", "HEAD"] + ([also] if also else []) + ["--"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120)
         if p.returncode != 0:
             raise OSError
         for row in p.stdout.decode("utf-8", "replace").splitlines():
@@ -218,7 +218,7 @@ def commits_after(cwd, repo, n, at):
     return [text for _, text in lines], unread
 
 
-def run(repo, n, cwd):
+def run(repo, n, cwd, also=None):
     with tempfile.TemporaryDirectory(prefix="idd-ic-stale-") as scratch:
         try:
             comments = comments_of(repo, n)
@@ -231,7 +231,7 @@ def run(repo, n, cwd):
         if at is None:
             return [f"note: checklist staleness of #{n} could not be checked (the Implementation Complete has no time)"]
         reports, unread = reports_after(repo, n, comments, at, scratch)
-        commits, more = commits_after(cwd, repo, n, at)
+        commits, more = commits_after(cwd, repo, n, at, also)
     unread += more
     stamp = ic.get("created_at")
     extra = [f"  - ({text})" for text in unread]
@@ -245,13 +245,14 @@ def run(repo, n, cwd):
 
 def main(argv):
     opts, i = {}, 0
-    allowed = {"--repo", "--issue", "--cwd"}
+    needed = {"--repo", "--issue", "--cwd"}
+    allowed = needed | {"--also"}   # --also: a commit whose history is read beside HEAD's, the tip origin has (#779)
     while i < len(argv):
         if argv[i] not in allowed or argv[i] in opts or i + 1 >= len(argv) or argv[i + 1] == "":
             break
         opts[argv[i]] = argv[i + 1]
         i += 2
-    ok = i == len(argv) and set(opts) == allowed and re.fullmatch(r"[1-9][0-9]{0,8}", opts["--issue"]) \
+    ok = i == len(argv) and set(opts) - {"--also"} == needed and re.fullmatch(r"[0-9a-f]{40,64}", opts.get("--also", "0" * 40)) and re.fullmatch(r"[1-9][0-9]{0,8}", opts["--issue"]) \
         and os.path.isdir(opts["--cwd"])
     if ok:
         try:
@@ -261,7 +262,7 @@ def main(argv):
     if not ok:
         print("ic-stale: usage: ic-stale.py --repo OWNER/REPO --issue N --cwd DIR", file=sys.stderr)
         return 2
-    print("\n".join(run(opts["--repo"], opts["--issue"], opts["--cwd"])))
+    print("\n".join(run(opts["--repo"], opts["--issue"], opts["--cwd"], opts.get("--also"))))
     return 0
 
 

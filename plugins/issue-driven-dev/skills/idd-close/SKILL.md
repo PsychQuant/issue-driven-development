@@ -27,9 +27,9 @@ allowed-tools:
 > | 〈Step 0 之前〉 | 無人在場、讀不到 repo、套件裝不起來：印 `Close stopped: Step 0 — …`，停下、不 close |
 > | 清單過時提示、Step 1、1.55、1.6 | 歷史補不齊、或 origin 沒有回答時，照區塊印的那一行說「沒有檢查」，不說成「沒有 commit」「沒有測試」，並寫進 Closing Summary 的 `### Verification` |
 > | Step 1.4 | 附件的 manifest 只在當初處理附件的那台機器上：這裡印「No manifest」不代表 issue 沒有附件。摘要要引用附件路徑時，說明沒有檢查 |
-> | Step 4 與之後的每一次寫入 | 這個 session 有 hold、或隱私比對命中時，`gh-egress.sh` 拒絕（exit 17、16，#778）：把全文給人看，他同意後帶 `--shown` 與**當時印出的**摘要值再送同一個檔；`security` hold 一律不貼 |
+> | Step 3.5、3.6、4 與之後的每一次寫入 | 這個 session 有 hold、或隱私比對命中時，`gh-egress.sh` 拒絕（exit 17、16，#778）：把全文給人看，他同意後帶 `--shown` 與**當時印出的**摘要值再送同一個檔；`security` hold 一律不貼 |
 > | Step 4.5 | 沒有 `idd-route` 時照舊略過；Step 2 起草時就在 `### Changes` 加一行 `Closed from a cloud session: no routing outcome was recorded; worktrees, clones and the tree lock of other machines were not cleaned up` |
-> | Step 6.3 | 只檢查，不 commit（沒有 push 的 commit 會跟著 container 消失）：過時的檔案照「過時但無法自動判定」那一列，在 closing summary 追加 `### Doc-sync 檢查` 並列在完成回報 |
+> | Step 1.6 的第 2 類、Step 6.3 | clone 可能比合併舊：判定「檔案不存在」或「過時」之前，先用 `git show FETCH_HEAD:<path>` 看 origin 的版本。Step 6.3 只檢查，不 commit（沒有 push 的 commit 會跟著 container 消失）：過時的檔案照「過時但無法自動判定」那一列，在 closing summary 追加 `### Doc-sync 檢查` 並列在完成回報 |
 > | Step 6.5 | 偵測照跑；接下來不詢問、不接發佈的 skill（雲端沒有它們，也不能 push tag），直接取 `skip — I'll sync manually later`，要在本機跑的指令寫進 `### Distribution Sync` 並列在完成回報 |
 > | Step 6.7、6.8 | 照跑；它們只看得到這個 container，本機的 worktree、clone 與 tree-lock 要在本機清：Step 4.5 那一列的那一行已寫進摘要，完成回報也提一句 |
 > | Reopen | 開頭先跑同一支 `cloud-close-prep.sh`；第 2 步的 `/idd-comment` 還不支援雲端，改用 `gh-egress.sh comment` 貼同一段 `Reopen：…` |
@@ -453,7 +453,9 @@ NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'; WORKDIR='<CWD>'   # this close's value
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" dir="$WORKDIR" || exit 1
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/cloud-close-prep.sh" history --cwd "$WORKDIR" \
   || echo "note: the history of this clone is not whole: 'no commit' below means none among those that could be read"   # #779
-python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/ic-stale.py" --repo "$GITHUB_REPO" --issue "$NUMBER" --cwd "$WORKDIR" \
+CLOUD_TIP=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/cloud-close-prep.sh" tip --cwd "$WORKDIR") \
+  || echo "note: 'no commit' below does not cover commits merged after this clone was made"   # empty outside a cloud session
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/ic-stale.py" --repo "$GITHUB_REPO" --issue "$NUMBER" --cwd "$WORKDIR" ${CLOUD_TIP:+--also} ${CLOUD_TIP:+"$CLOUD_TIP"} \
   || echo "note: checklist staleness of #$NUMBER could not be checked (the helper did not run)"
 # <<< checklist-staleness
 ```
@@ -508,7 +510,7 @@ gh issue view $NUMBER --repo $GITHUB_REPO --json state,title,body
 REF_RE=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/issue-ref.py" "$NUMBER") || { echo "✗ Step 1: '$NUMBER' is not an issue number" >&2; exit 1; }   # 有邊界的比對（#348）
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/cloud-close-prep.sh" history || echo "⚠ Step 1: the commits of #$NUMBER were not checked — an empty list below is not 'no commit'"   # #779
 CLOUD_TIP=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/cloud-close-prep.sh" tip) || echo "⚠ Step 1: commits merged after this clone was made were not checked"   # empty outside a cloud session
-git log --oneline -E --grep="$REF_RE" HEAD ${CLOUD_TIP:+"$CLOUD_TIP"} | head -10
+git log --oneline -E --grep="$REF_RE" HEAD ${CLOUD_TIP:+"$CLOUD_TIP"} -- | head -10
 ```
 
 如果沒有相關 commit，警告使用者：「找不到引用 #NNN 的 commit。確定要關嗎？」清單是空的而且印出「were not checked」時改說歷史沒有讀完、這一項沒有檢查，問使用者要不要照樣關。
@@ -900,12 +902,13 @@ if [ -n "$REF_RE" ]; then
   # #779：雲端的 clone 可能比合併還舊，origin 的預設 branch 一起讀；本機時 CLOUD_TIP 是空的
   CLOUD_TIP=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/cloud-close-prep.sh" tip) || CLOUD_TIP=unread
   [ "$CLOUD_TIP" != unread ] || { CLOUD_TIP=""; CLOUD_UNREAD=yes; }
-  COMMIT_LOG=$(git log --oneline -E --grep="$REF_RE" HEAD ${CLOUD_TIP:+"$CLOUD_TIP"} 2>/dev/null)
+  # -- ：工作目錄裡有叫 HEAD 的檔案或資料夾時，少了它 git 會拒絕執行
+  COMMIT_LOG=$(git log --oneline -E --grep="$REF_RE" HEAD ${CLOUD_TIP:+"$CLOUD_TIP"} -- 2>/dev/null)
   # quotepath 關掉，非 ASCII 的檔名才是原文、對得上清單裡的 path(#818)。檔名含 tab、換行、引號或反斜線時 git 仍會加引號,
   # 那種檔名對不上任何 path:列在 QUOTED_NAMES,第 3 步記成一條警告。
   # LC_ALL=C：macOS 的 sort -u 在 en_US.UTF-8 下把只差在中文字的檔名當成同一個（#532）。
   # merge commit 照相對第一個 parent 的 diff 算,與 close-final-state.py 相同(#819):只在 merge 裡改到的檔也是本 issue 碰過的。
-  CHANGED_FILES=$(git -c core.quotepath=off log --diff-merges=first-parent --no-renames --name-only -E --grep="$REF_RE" --pretty=format: HEAD ${CLOUD_TIP:+"$CLOUD_TIP"} 2>/dev/null | LC_ALL=C sort -u | grep -v '^$')
+  CHANGED_FILES=$(git -c core.quotepath=off log --diff-merges=first-parent --no-renames --name-only -E --grep="$REF_RE" --pretty=format: HEAD ${CLOUD_TIP:+"$CLOUD_TIP"} -- 2>/dev/null | LC_ALL=C sort -u | grep -v '^$')
 fi
 QUOTED_NAMES=$(printf '%s\n' "$CHANGED_FILES" | grep '^"' || true)
 # <<< issue-commits
@@ -1279,15 +1282,13 @@ The closing summary (Step 2 已 drafted but not yet posted, same pattern as Step
 # （#226）egress 經 gh-egress.sh 派送：$SCRUB_LEVEL 依 rules/privacy-scrubbing.md 解析
 # （third-party=enforce / own-public=warn / private=light），派送前先跑 LLM 隱私自審；
 # 有 @mention 時另帶 --mention-attested（rules/tagging-collaborators.md 5-step 後）。
-# 雲端 session（#778）：exit 16（隱私比對命中）或 17（這個 session 的文字要先給人看）時還沒有貼出，區塊會印出這份文字的摘要值。
+. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-gh.sh"   # #779: in a cloud session `gh` answers over REST; elsewhere this changes nothing
+idd_cloud_may_change_state || exit 1   # before the summary, which cannot be called back; nothing outside a cloud session
+# 雲端 session（#778）：exit 16（隱私比對命中）或 17（這個 session 的文字要先給人看）時還沒有貼出，gh-egress.sh 會印出這份文字的摘要值。
 # 把這份全文給人看；他說好之後，把**印出的那個值照字面**填進下一行、用同一份文字再跑一次。文字變了就要重新給人看：不要重算。
 CLOSING_SHOWN=""
 CLOSING_COMMENT_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $NUMBER --repo $GITHUB_REPO --body "$CLOSING_COMMENT" --scrub-attested "$SCRUB_LEVEL" ${CLOSING_SHOWN:+--shown} ${CLOSING_SHOWN:+"$CLOSING_SHOWN"}) || {
-  CLOSING_RC=$?
   echo "ERROR: the closing comment was not posted to #$NUMBER" >&2
-  case "$CLOSING_RC" in 16|17) . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh"
-    echo "digest of the text that was refused, for CLOSING_SHOWN after the person agreed to exactly this text: $(idd_cloud_shown_sum /dev/null <(printf '%s' "$CLOSING_COMMENT"))" >&2 ;;
-  esac
   exit 1
 }
 
@@ -1299,9 +1300,8 @@ if [ -z "$CLOSING_COMMENT_ID" ]; then
   exit 1
 fi
 
-. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-gh.sh"   # #779: in a cloud session `gh` answers over REST; elsewhere this changes nothing
 gh issue close $NUMBER --repo $GITHUB_REPO || {
-  echo "ERROR: the closing comment is posted ($CLOSING_COMMENT_URL) but #$NUMBER is still open — close it, do not post the summary again" >&2
+  echo "ERROR: the closing comment is posted ($CLOSING_COMMENT_URL) but #$NUMBER is still open — do not run this block again, it would post a second summary. Only close it: gh issue close $NUMBER --repo $GITHUB_REPO (in a cloud session, in the same call after: . ${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-gh.sh)" >&2
   exit 1
 }
 ```
