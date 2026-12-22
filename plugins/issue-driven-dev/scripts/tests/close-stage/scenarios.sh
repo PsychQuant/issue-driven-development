@@ -3321,18 +3321,21 @@ python3 "$CS" delete-branch --cwd "$C" --repo "not a repo" --issue $N >/dev/null
 echo "close-stage: an issue of a rest run (#478)"
 # spec-example: idd-all-rest / the close stage of a session that was taken over
 RTOKEN=00112233445566778899aabb; OTHER=ffeeddccbbaa998877665544
-rest_scenario() { # name → a PR-mode scenario ready to merge whose clone is the directory of #7 of a rest run at RR (review off)
+rest_scenario() { # name [path] → a PR-mode scenario ready to merge, or with direct-commit one ready to push (#583), whose
+  # clone is the directory of #7 of a rest run at RR (review off)
+  local way="${2:-PR}" br=idd/7-x inter=unattended; [ "$way" = PR ] || { br=main; inter=attended; }
   new_scenario "$1"
   mkdir -p "$S/root/.claude/worktrees"; RR=$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$S/root")
   mv "$C" "$RR/.claude/worktrees/rest-7"; C="$RR/.claude/worktrees/rest-7"
-  git -C "$C" checkout -q -b idd/7-x; work_commit "feat: thing (#7)"
+  [ "$br" = main ] || git -C "$C" checkout -q -b "$br"
+  work_commit "feat: thing (#7)"
   pr_fixture "$SHA"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"
-  python3 - "$RR" "$C" "$(git -C "$C" config --file "$C/.git/config" --get remote.origin.url)" "$RTOKEN" <<'REST_PY'
+  python3 - "$RR" "$C" "$(git -C "$C" config --file "$C/.git/config" --get remote.origin.url)" "$RTOKEN" "$way" <<'REST_PY'
 import hashlib, json, os, sys, time
-root, d, origin, token = sys.argv[1:5]
+root, d, origin, token, way = sys.argv[1:6]
 stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 os.makedirs(f"{root}/.claude/.idd/state", exist_ok=True)
-json.dump({"version": 7, "repo": "o/r", "path": "PR", "default": "main", "origin": origin, "review": False, "started_at": stamp, "updated_at": stamp,
+json.dump({"version": 7, "repo": "o/r", "path": way, "default": "main", "origin": origin, "review": False, "started_at": stamp, "updated_at": stamp,
            "token_digest": hashlib.sha256(token.encode()).hexdigest(), "stop": None,
            "attempts": [{"issue": 7, "handed_at": stamp, "outcome": None, "reason": "", "recorded_at": None, "dir": d, "made": True,
                          "left": None, "mark": "m" * 32, "origin": origin, "push": origin, "tmps": []}]},
@@ -3340,7 +3343,7 @@ json.dump({"version": 7, "repo": "o/r", "path": "PR", "default": "main", "origin
 json.dump({"mark": "m" * 32}, open(f"{d}/.git/idd-rest-mark", "w"))
 REST_PY
   set_premise "- **Premise**: 1 — src/thing.py still does it"
-  python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path PR --requested-path PR --interaction unattended --branch idd/7-x \
+  python3 "$CS" init --cwd "$C" --repo $REPO --issue $N --path "$way" --requested-path "$way" --interaction "$inter" --branch "$br" \
     --default main --review no --in-chain no --stop none --merged-branch delete --rest-root "$RR" --rest-token "$RTOKEN" > /dev/null
 }
 rest_stage() { # [token] → OUT, RC of close-stage.py run in the directory of #7 (no --rest-token when the argument is -),
@@ -3420,7 +3423,7 @@ IDD_REST_LOCK_WAIT=1 rest_stage; release_lock
 stop_case "rest: the lock of the rest run held longer than the wait" "the lock of the rest run is held"
 stopit() { python3 -c 'import json,sys,time; p=sys.argv[1]; s=json.load(open(p)); s["stop"]={"reason": "x", "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}; json.dump(s, open(p,"w"))' "$RR/.claude/.idd/state/idd-all-rest.json"; }
 rest_scenario rest-stopped; stopit; rest_stage
-stop_case "rest: after the session that holds the token called stop" "the rest run was stopped (rest-queue.py stop): it merges nothing more"
+stop_case "rest: after the session that holds the token called stop" "the rest run was stopped (rest-queue.py stop): it merges nothing more and pushes nothing more"
 rest_scenario rest-stopped-meanwhile; during_ci stopit; rest_stage
 assert_true "rest: stopped while the close stage waited for CI — the stop came during the CI wait" '[ -e "$S/gh/on-checks.sh.done" ]'
 stop_case "rest: stopped while the close stage waited for CI" "the rest run was stopped (rest-queue.py stop) while the close stage ran"
@@ -3539,6 +3542,71 @@ assert_eq "rest: gate --write-answer with a token that is not the run's leaves t
 IDD_GH="$FAKE" FAKE_GH_DIR="$S/gh" python3 "$CS" gate --cwd "$C" --repo $REPO --issue $N --sha "$SHA" --base "$(base_of "$SHA")" \
   --write-answer yes --rest-token "$RTOKEN" > /dev/null 2>&1
 assert_eq "rest: with the token of the run it writes its answer" "clean" "$(field status < "$GA")"
+
+# ── the direct-commit path of a rest run (#583) ──
+# spec-example: idd-all-rest / the push of an issue of a rest run on the direct-commit path
+on_main() { git -C "$S/o/r.git" rev-parse main; }                     # the commit origin's default branch is at
+rfield() { field "$1" < "$C/.claude/.idd/state/idd-all-result-7.json"; }
+during_gate() { during_ci "$@"; mv "$S/gh/on-checks.sh" "$S/gh/on-ci-gate.sh"; }   # as during_ci, inside the local CI gate: the direct-commit path asks for no checks
+not_pushed_case() { # name reason → stopped with that reason, and origin's main is where it was (WAS)
+  stop_case "$1" "$2"; assert_eq "$1: nothing was pushed" "$WAS" "$(on_main)"
+  assert_eq "$1: the commit is still in its directory, on main" "main $SHA" "$(git -C "$C" branch --show-current) $(git -C "$C" rev-parse HEAD)"
+}
+rest_scenario rd-happy direct-commit
+mkdir -p "$S/o/r.git/hooks"
+cat > "$S/o/r.git/hooks/pre-receive" <<HOOK
+#!/bin/sh
+# while the push runs: the first thing a start --take-over does is ask for this lock
+python3 -c 'import fcntl, sys
+try:
+    fcntl.flock(open(sys.argv[1], "a"), fcntl.LOCK_EX | fcntl.LOCK_NB); print("free")
+except OSError:
+    print("held")' "$RR/.claude/.idd/state/idd-all-rest.lock" > "$S/lock-during-push"
+HOOK
+/bin/chmod u+x "$S/o/r.git/hooks/pre-receive"
+git -C "$C" tag -a -m t extra; git -C "$C" config push.followTags true
+rest_stage
+assert_eq "rest, direct: with the token of the run, the verified commit is pushed" "pushed $SHA" "$(printf '%s' "$OUT" | field status) $(on_main)"
+assert_eq "rest, direct: the lock of the run is held while git pushes: a take-over cannot come between the check of the token and the push" "held" "$(cat "$S/lock-during-push" 2> /dev/null)"
+assert_true "rest, direct: and it is free afterwards" 'python3 -c "import fcntl, sys; fcntl.flock(open(sys.argv[1]), fcntl.LOCK_EX | fcntl.LOCK_NB)" "$RR/.claude/.idd/state/idd-all-rest.lock"'
+assert_eq "rest, direct: no tag went with it, whatever push.followTags says" "" "$(git -C "$S/o/r.git" tag)"
+assert_eq "rest, direct: no pull request was asked for or merged" "0" "$(calls_with '^."pr", ')"
+rest_scenario rd-taken-meanwhile direct-commit; WAS=$(on_main); during_gate retoken "$OTHER"; rest_stage
+assert_true "rest, direct: taken over while the checks ran — the take-over came during the CI gate" '[ -e "$S/gh/on-ci-gate.sh.done" ]'
+not_pushed_case "rest, direct: taken over while the checks ran" "another session has taken the rest run over"
+assert_grep "rest, direct: taken over while the checks ran — the reason says that nothing is pushed" "found while the close stage ran: not pushing" "$(printf '%s' "$OUT" | field reason)"
+rest_scenario rd-other-token direct-commit; WAS=$(on_main); retoken "$OTHER"; rest_stage
+not_pushed_case "rest, direct: with the token of a start that was taken over since" "another session has taken the rest run over"
+rest_scenario rd-no-token direct-commit; WAS=$(on_main); rest_stage -
+not_pushed_case "rest, direct: without --rest-token" "no token of the rest run was given"
+rest_scenario rd-stopped-meanwhile direct-commit; WAS=$(on_main); during_gate stopit; rest_stage
+not_pushed_case "rest, direct: stopped while the checks ran" "the rest run was stopped (rest-queue.py stop) while the close stage ran — not pushing"
+rest_scenario rd-lock direct-commit; WAS=$(on_main); during_gate hold_lock -; IDD_REST_LOCK_WAIT=1 rest_stage; release_lock
+not_pushed_case "rest, direct: the lock held from the CI gate on" "so its token cannot be checked again before the push"
+rest_scenario rd-origin-moved direct-commit   # the issue before this one was pushed after this directory was cloned
+git clone -q "$S/o/r.git" "$S/other" 2> /dev/null; echo o > "$S/other/o.txt"; git -C "$S/other" add o.txt; git -C "$S/other" commit -q -m "other (#5)"; git -C "$S/other" push -q origin main 2> /dev/null
+WAS=$(on_main); rest_stage
+not_pushed_case "rest, direct: origin has a commit the directory does not" "origin/main has commits this clone does not — not pushing (no automatic rebase)"
+rest_scenario rd-foreign direct-commit; WAS=$(on_main); work_commit "left by another issue (#5)"   # a commit of an issue that stopped
+rm "$S/gh/comments.json"; verify_comment me "$SHA" "$(base_of "$SHA")" "$PASS_LINE"; set_premise "- **Premise**: 1 — x"; rest_stage
+not_pushed_case "rest, direct: a commit of another issue on the branch" "do not reference #7 — they are not this run's, not pushing"
+
+# spec-example: idd-all-rest / the close stage finds the push it already made
+rest_scenario rd-again direct-commit; rest_stage; FIRST=$(rfield done_at); rest_stage
+assert_eq "rest, direct: run again after a push: pushed, from the result" "pushed 0" "$(printf '%s' "$OUT" | field status) $RC"
+assert_eq "rest, direct: run again after a push: the time of the push is the first one" "$FIRST" "$(printf '%s' "$OUT" | field done_at)"
+interrupted() { # → the result as the close stage writes it right before the push, after a push that landed
+  rest_stage
+  python3 -c 'import json,sys; p=sys.argv[1]; r=json.load(open(p)); r.pop("done_at"); r.update(status="stopped", push_attempted=True, reason="interrupted after the push started"); json.dump(r, open(p,"w"))' "$C/.claude/.idd/state/idd-all-result-7.json"
+}
+rest_scenario rd-interrupted direct-commit; interrupted; retoken "$OTHER"; rest_stage "$OTHER"
+assert_eq "rest, direct: a push that landed before the stage was ended: the session that took the run over finds it" "pushed 0 True" "$(printf '%s' "$OUT" | field status) $RC $(printf '%s' "$OUT" | field found_after_interruption)"
+assert_eq "rest, direct: and the result says pushed, with the time the close is confirmed against" "pushed yes" "$(rfield status) $([ "$(rfield done_at)" != "<missing>" ] && echo yes)"
+rest_scenario rd-interrupted-before direct-commit; WAS=$(on_main); interrupted; git -C "$S/o/r.git" update-ref refs/heads/main "$WAS"; rest_stage
+assert_eq "rest, direct: a push that did not land is made now" "pushed $SHA <missing>" "$(printf '%s' "$OUT" | field status) $(on_main) $(printf '%s' "$OUT" | field found_after_interruption)"
+rest_scenario rd-interrupted-unread direct-commit; interrupted; mv "$S/o/r.git" "$S/o/gone.git"; rest_stage
+assert_eq "rest, direct: a push that cannot be looked at now: stopped, and it may have landed" "stopped 3 True" "$(printf '%s' "$OUT" | field status) $RC $(printf '%s' "$OUT" | field push_attempted)"
+assert_eq "rest, direct: and the result is kept" "interrupted after the push started" "$(rfield reason)"
 
 echo "close-stage: a merge this run already made (#478)"
 # spec-example: idd-all-rest / the close stage finds the merge it already made

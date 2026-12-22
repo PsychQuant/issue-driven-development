@@ -206,6 +206,7 @@ done <<'ROWS'
 |refuse|name one issue (/idd-all #N)
 rest|refuse|name one issue (/idd-all #N)
 --review|refuse|name one issue (/idd-all #N)
+--no-pr|refuse|name one issue (/idd-all #N)
 #7 --in-chain|refuse|lost with the container
 #7|other|
 #7 --no-pr|other|
@@ -218,6 +219,7 @@ while IFS= read -r sub; do
   assert_grep "… with the whole reason" "or run rest mode from a local session" "$err"
 done <<ROWS
 start --cwd $C --repo o/r --path PR --review yes
+start --cwd $C --repo o/r --path direct-commit --requested-path direct-commit --review no
 next --cwd $C --repo o/r --token x
 list --repo o/r
 ROWS

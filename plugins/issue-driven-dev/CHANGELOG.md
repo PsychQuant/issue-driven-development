@@ -21,6 +21,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   aside three rules (the loop's answer for the round, the fix answer, the coverage line) and keeps every other one. It
   needs a Decision comment after the report and refuses while an unattended run is going on; the result and the squash
   message say what was set aside. Change `idd-641-accept-report`.
+- **Rest mode runs on the direct-commit path too, with a person present (#583).** `/idd-all` without an issue refused
+  `--no-pr` and `pr_policy: never`. The whole run now takes the path that was chosen; the default stays the PR path,
+  unattended, and a path that was only downgraded to direct-commit (no ralph-loop) still starts no run. Every issue
+  commits on the default branch of its own clone; a clean one is pushed and closed. The commits of an issue that stops
+  stay in its directory, are part of no other issue's push, and are named by the report. The close stage checks the
+  token of the run again under its lock right before the push and holds the lock until the push returned, so a session
+  that was taken over pushes nothing. `next` prints the path and, for an issue in flight, how many commits its directory
+  has that origin does not: the issue is continued on them. A push that landed before the stage was interrupted is found
+  and not made again. A cloud session still takes the PR path. Change `idd-583-rest-direct-commit`.
 - **The directories a rest run left can be listed, with what each one holds (#597).** Rest mode removes no directory,
   so they add up, and deleting one meant checking it by hand first. `rest-queue.py dirs --cwd C --repo O/R` lists every
   `rest-<N>` and every temporary folder a `next` left: the state of the issue and the pull requests from its branch as
