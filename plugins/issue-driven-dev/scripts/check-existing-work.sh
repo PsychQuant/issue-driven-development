@@ -62,7 +62,7 @@ try:
     import gh_rest
     import issueprs
 except ImportError as e:
-    print(f"check-existing-work.sh: cannot load its modules of scripts/lib ({e}); no result", file=sys.stderr)
+    print(f"check-existing-work.sh: cannot load scripts/lib/issuerefs.py, gh_rest.py and issueprs.py ({e}); no result", file=sys.stderr)
     sys.exit(1)
 
 LIMIT = 100
