@@ -53,6 +53,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   work of several issues names only one of them. `next` and the list of `start` now read the commits those branches have
   and the default branch does not: a subject that ends in `(#N)`, or a line that starts with `Refs` and names it. Changes
   `idd-857-shared-branch-commits` and `idd-857-fix1`.
+- **`idd-close` no longer takes "the existing tests did not have to change" for a claim of test work (#874).** An issue
+  that changed only text was merged by `/idd-all` and then left open. `scripts/test-claims.py` now decides which ticked
+  items claim test work: it does not read the text in backticks, and an item that says only that the existing tests ran,
+  passed or did not change is no claim; everything else with a test word is. A run of the existing tests is written in the
+  `**Tests**:` line of the Implementation Complete, not as a ticked item. Change `idd-874-test-claims`.
 - **A declared `no behaviour change` is reviewed with its definition (#876).** The reviewers were told only that any
   behaviour change is HIGH, so an issue that changed nothing but a test got HIGH findings about the test. Their rules now
   quote what counts as behaviour and the four exemptions from `references/spec-wrapper.md`, the one place they are

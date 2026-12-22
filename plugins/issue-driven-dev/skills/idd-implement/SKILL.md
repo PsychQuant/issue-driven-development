@@ -713,7 +713,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $NUMBER --repo $GITHUB
 
 {只有這張 issue 做完而 repo 內沒有任何改動時才加這一行，寫法固定（#866）：**Repository change**: none}
 
-**Tests**: {`project-test.py plan` 的 `report`：parallel（幾個 worker）或 serial（原因）；平行下失敗、序列通過的測試照 `classify` 的 `report` 列出 | 專案自己的指令 | 沒有跑測試（原因）}
+**Tests**: {`project-test.py plan` 的 `report`：parallel（幾個 worker）或 serial（原因）；平行下失敗、序列通過的測試照 `classify` 的 `report` 列出 | 專案自己的指令 | 沒有跑測試（原因）；只跑既有測試、沒有改測試時寫在 **Tests**: 這一行，不寫成打勾項目（#874）}
 
 ### Checklist (synced from {TaskList | tasks.md})
 - [x] {plan item 1} → commit {hash}
