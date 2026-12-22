@@ -628,9 +628,9 @@ tests:
 
 When `origin` of `--cwd` is another repository on github.com than the one the issue lives in (`place` of `scripts/lib/issueprs.py`), the helper SHALL also read that repository's open and merged pull requests through that module, once per call and not once per issue. Only the full form `OWNER/REPO#N` of the issue's repository counts there; a bare `#N` is that repository's own number. A pull request that declares the issue is E1 or, merged with the issue still open, E3 (excused by a later reopen as before); one that only mentions it is E2. Such an entry SHALL carry `repo`, and its `ref` SHALL be `PR <that repository>#<number>`.
 
-The branches are read from `origin`, so in this case the default branch they are compared with, and the merged pull requests whose head commit makes a branch a leftover, SHALL be that repository's (the issue repository's merged heads count as well).
+The branches are read from `origin`, so in this case the default branch they are compared with, and the merged pull requests whose head commit makes a branch a leftover, SHALL be that repository's (the issue repository's merged heads count as well). A merged pull request counts for this whenever it was created, also before the issue: the head commits of every merged one on the pages that were read.
 
-When those pull requests could not be read, or not whole, an issue without blocking evidence SHALL get `unknown`, also when a branch would give `resume`: a pull request that blocks may be among those not read. The evidence SHALL still be listed, and evidence that blocks SHALL still give `blocked`. When `origin` is on another host its pull requests SHALL NOT be read, and `notes` SHALL say so. With `--skip-branches`, `origin` SHALL NOT be looked at.
+The open and the merged list SHALL be read each by itself: what one holds SHALL count when the other could not be read. When one of them could not be read, or not whole, an issue without blocking evidence SHALL get `unknown`, also when a branch would give `resume`: a pull request that blocks may be among those not read. The evidence SHALL still be listed, and evidence that blocks SHALL still give `blocked`. When `origin` is on another host its pull requests SHALL NOT be read, and `notes` SHALL say so. With `--skip-branches`, `origin` SHALL NOT be looked at.
 
 #### Scenario: a second run on an issue whose pull request is open in the code repository
 
@@ -659,17 +659,18 @@ When those pull requests could not be read, or not whole, an issue without block
 | a local `idd/11` that `origin/trunk` contains | `clear` | none |
 | `origin/idd/11` with a commit of its own | `resume` | E4 |
 | the same, and the code repository's open list cannot be read | `unknown`, with that reason | E4 |
-| the same, and an open pull request in the issue's repository declares it | `blocked` | E1, E4 |
+| the same, and a merged pull request of the code repository declares it | `blocked` | E3, E4 |
+| an open one there declares it, and the merged list cannot be read | `blocked` | E1, E4 |
+| the open list cannot be read, and an open pull request in the issue's repository declares it | `blocked` | E1, E4 |
 | the branch was squash-merged there and the issue reopened | `clear` | E3, excused |
+| the branch was squash-merged there before the issue was created | `clear` | none |
 
 <!-- @trace
-source: idd-861-code-repo-pull-requests
+source: idd-861-fix1
 updated: 2026-12-22
 code:
   - plugins/issue-driven-dev/scripts/check-existing-work.sh
   - plugins/issue-driven-dev/scripts/lib/issueprs.py
-  - plugins/issue-driven-dev/skills/idd-close/SKILL.md
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
   - plugins/issue-driven-dev/references/pr-issue-matching.md
   - plugins/issue-driven-dev/CHANGELOG.md
 tests:

@@ -224,25 +224,21 @@ def meta_of(n):
 
 
 # ── a separate code repository (#861) ────────────────────────────────────────
-code, code_open, code_merged, code_unread = None, [], [], ""   # code: the repository of origin, when it is another one
+code, code_lists, code_heads, code_unread = None, {"open": [], "merged": []}, set(), ""   # code: the repository of origin, when it is another one
 if not skip_branches and not no_remote:
     kind, where = issueprs.place(cwd, repo)
     if kind == "other":
         code = where
         born = [m["createdAt"] for m in map(meta_of, issues) if m]
-        cut = []
-        try:
-            if born:
-                whole, code_open = issueprs.listed(code, "open", min(born))
-                cut += [] if whole else ["open"]
-                whole, code_merged = issueprs.listed(code, "merged", min(born))
-                cut += [] if whole else ["merged"]
-        except (issueprs.Unread, gh_rest.GhError, OSError) as exc:
-            code_unread = f"the pull requests of origin ({issueprs.name_of(code)}) could not be read: {issueprs.shown(exc, 160)}"
-        if cut and not code_unread:
-            code_unread = f"the {' and '.join(cut)} pull requests of origin ({issueprs.name_of(code)}) were not read whole"
-        if code_unread:
-            errors.append(code_unread)
+        for which in code_lists if born else ():   # each by itself: what one holds is not lost with the other
+            try:
+                whole, code_lists[which] = issueprs.listed(code, which, min(born), code_heads)
+                why = "" if whole else f"the {which} pull requests of origin ({issueprs.name_of(code)}) were not read whole"
+            except (issueprs.Unread, gh_rest.GhError, OSError) as exc:
+                why = f"the {which} pull requests of origin ({issueprs.name_of(code)}) could not be read: {issueprs.shown(exc, 160)}"
+            if why:
+                errors.append(why)
+                code_unread = "; ".join(x for x in (code_unread, why) if x)
     elif kind == "not-github":
         notes.append(f"the pull requests of origin ({issueprs.shown(where)}) were not looked at: it is not a repository on github.com")
 # The default branch comes from GitHub. The clone's refs/remotes/origin/HEAD is a snapshot from clone time and can
@@ -265,7 +261,7 @@ if not skip_branches:
         errors.append("could not determine the default branch")
 
 merged_heads = {p["headRefOid"] for p in merged_prs}
-merged_heads |= {p["head"].get("sha") for p in code_merged if isinstance(p.get("head"), dict)}   # squashed there: its branch is a leftover
+merged_heads |= code_heads   # squashed there: its branch is a leftover, whenever the issue was opened
 stale = {b for b, oid in branches.items() if oid in merged_heads}
 
 def unmerged(oid):   # an empty branch, or one merged by rebase or fast-forward, holds no work to continue
@@ -333,19 +329,21 @@ for n in issues:
                            "excused": reopened_after(n, p.get("mergedAt") or "")})
     if code:
         home, name = issueprs.name_of(repo), issueprs.name_of(code)
-        rx, unread = issueprs.reference(n, home), ""
-        try:
-            for p in issueprs.matching(code_open, rx, created):
-                e = {"kind": "E1" if p["declared"] else "E2", "ref": f"PR {name}#{p['number']}", "pr": p["number"], "head": p["head"],
-                     "url": p["url"], "repo": name}
-                ev.append(dict(e, own=own(p["head"], n)) if p["declared"] else e)
-            for p in issueprs.matching(code_merged, rx, created) if state == "OPEN" else ():
-                if p["declared"]:
-                    ev.append({"kind": "E3", "ref": f"PR {name}#{p['number']}", "pr": p["number"], "head": p["head"], "url": p["url"],
-                               "repo": name, "mergedAt": p["merged_at"], "excused": reopened_after(n, p["merged_at"])})
-        except issueprs.Unread as exc:
-            unread = f"a pull request of origin ({name}) could not be read: {issueprs.shown(exc, 160)}"
-            issue_errs.append(unread)
+        rx, mine, unread = issueprs.reference(n, home), {}, ""
+        for which in ("open", "merged") if state == "OPEN" else ("open",):
+            try:
+                mine[which] = issueprs.matching(code_lists[which], rx, created)
+            except issueprs.Unread as exc:
+                unread = f"{which} pull requests of origin ({name}) could not be read: {issueprs.shown(exc, 160)}"
+                issue_errs.append(unread)
+        for p in mine.get("open", ()):
+            e = {"kind": "E1" if p["declared"] else "E2", "ref": f"PR {name}#{p['number']}", "pr": p["number"], "head": p["head"],
+                 "url": p["url"], "repo": name}
+            ev.append(dict(e, own=own(p["head"], n)) if p["declared"] else e)
+        for p in mine.get("merged", ()):
+            if p["declared"]:
+                ev.append({"kind": "E3", "ref": f"PR {name}#{p['number']}", "pr": p["number"], "head": p["head"], "url": p["url"],
+                           "repo": name, "mergedAt": p["merged_at"], "excused": reopened_after(n, p["merged_at"])})
         unread = unread or code_unread
     for b in sorted(branches):
         if b in stale or b == default:

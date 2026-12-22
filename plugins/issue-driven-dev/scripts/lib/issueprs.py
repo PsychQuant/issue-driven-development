@@ -106,9 +106,11 @@ def issue_created(issue_repo, n):
     return created
 
 
-def listed(repo, state, since):
+def listed(repo, state, since, heads=None):
     """(complete, [pull request as GitHub answers it]) of `repo` in `state` (open | merged) created at `since` or later,
-    newest first. One read serves every issue asked about (#581, #861): `matching` picks an issue's own out of it."""
+    newest first. One read serves every issue asked about (#581, #861): `matching` picks an issue's own out of it.
+    `heads`, a set, gets the head commit of every merged pull request on the pages read, the ones created before `since`
+    among them: whether a branch is what a merge left behind does not depend on when an issue was opened."""
     rest = {"open": "open", "merged": "closed"}[state]
     found = []
     for page in range(1, MAX_PAGES + 1):
@@ -116,6 +118,9 @@ def listed(repo, state, since):
                     "the pull request list")
         if not isinstance(data, list):
             raise Unread("the pull request list is not a list")
+        if heads is not None:
+            heads.update(it["head"]["sha"] for it in data if isinstance(it, dict) and it.get("merged_at")
+                         and isinstance(it.get("head"), dict) and isinstance(it["head"].get("sha"), str))
         for it in data:
             created = it.get("created_at") if isinstance(it, dict) else None
             if not isinstance(created, str):

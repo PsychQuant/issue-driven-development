@@ -502,7 +502,13 @@ cg checkout -q -B idd/11 trunk; cg commit -q --allow-empty -m topic; cg push -q 
 OUT=$(crun); assert_eq "… a branch with a commit of its own is work to resume" "resume ['E4']" "$(verdict "$OUT" 11) $(kinds "$OUT" 11)"
 touch "$FX/fail_code_pr_open"; OUT=$(crun)
 assert_eq "… while that repository's PR list cannot be read the verdict is unknown, the evidence stays" "unknown ['E4']" "$(verdict "$OUT" 11) $(kinds "$OUT" 11)"
-assert_grep "… and the reason names the lookup" "the pull requests of origin (acme/app) could not be read" "$(field "$OUT" "d['issues']['11']['reason']")"
+assert_grep "… and the reason names the lookup" "the open pull requests of origin (acme/app) could not be read" "$(field "$OUT" "d['issues']['11']['reason']")"
+pr code_merged 21 "codex/w" $S2 $NEWER $NEWER "Closes test/repo#11"
+OUT=$(crun)
+assert_eq "… the merged list is read all the same: its declaring PR blocks" "blocked ['E3', 'E4']" "$(verdict "$OUT" 11) $(kinds "$OUT" 11)"
+rm -f "$FX/pr_code_merged.jsonl" "$FX/fail_code_pr_open"; touch "$FX/fail_code_pr_merged"; pr code_open 22 "codex/w" $S2 $NEWER "" "Refs test/repo#11"
+assert_eq "… and the other way round: the open PR blocks when the merged list cannot be read" "blocked ['E1', 'E4']" "$(OUT=$(crun); echo "$(verdict "$OUT" 11) $(kinds "$OUT" 11)")"
+rm -f "$FX/pr_code_open.jsonl" "$FX/fail_code_pr_merged"; touch "$FX/fail_code_pr_open"
 pr open 20 "codex/x" aaa $NEWER "" "Refs #11"
 assert_eq "… a pull request that certainly blocks still blocks" "blocked" "$(verdict "$(crun)" 11)"
 rm -f "$FX/fail_code_pr_open" "$FX/pr_open.jsonl"
@@ -510,6 +516,9 @@ printf '[{"event":"reopened","created_at":"2026-10-09T00:00:00Z"}]' > "$FX/event
 pr code_merged 9 "idd/11" "$TOPIC" $NEWER $NEWER "Refs test/repo#11"
 OUT=$(crun)
 assert_eq "code repository: squashed and reopened: the merged PR is shown, its leftover branch is not work to resume" "clear ['E3']" "$(verdict "$OUT" 11) $(kinds "$OUT" 11)"
+rm -f "$FX/pr_code_merged.jsonl"; pr code_merged 9 "idd/11" "$TOPIC" $OLDER $OLDER "an older pull request, no reference"
+OUT=$(crun)
+assert_eq "code repository: a leftover of a PR merged before the issue is not work to resume either" "clear []" "$(verdict "$OUT" 11) $(kinds "$OUT" 11)"
 OUT=$(crun --skip-branches)
 assert_eq "--skip-branches does not look at origin" "[]" "$(kinds "$OUT" 11)"
 cg remote set-url origin https://gitlab.example/acme/app.git; OUT=$(crun)

@@ -101,7 +101,7 @@ issue 所在的 repo 與放程式的 repo 是兩個 repo 時（issue tracker 與
 
 因為只認完整寫法，fork 與無關的 clone 不會誤中：它們的 PR 不會在號碼前面寫 issue repo 的名字。宣告與提及的分法、時序檢查（PR 不得早於 issue）與上面相同。
 
-**開工前的檢查（#861）**：`check-existing-work.sh` 在 `origin` 是 github.com 上的另一個 repo 時，另外讀那個 repo 的 open 與已合併 PR，照完整寫法算 E1、E2、E3（證據帶 `"repo"`，`ref` 寫成 `PR OWNER/REPO#n`）；兩份清單一次呼叫各讀一次，不隨 issue 數增加。branch 本來就讀 `origin`，所以預設 branch 與「已 merge 的殘留」也改以那個 repo 為準。那兩份清單讀不到或沒讀完時：有確定會擋的證據仍是 `blocked`，其餘一律 `unknown`，包括原本會是 `resume` 的（沒讀到的 PR 裡可能有會擋的）；證據照列。`origin` 在別的 host 時不讀，`notes` 寫明。帶 `--skip-branches` 時不看 `origin`。`idd-close` Step 1.5 不用這些帶 `repo` 的證據，它用 `issue-prs.py`。
+**開工前的檢查（#861）**：`check-existing-work.sh` 在 `origin` 是 github.com 上的另一個 repo 時，另外讀那個 repo 的 open 與已合併 PR，照完整寫法算 E1、E2、E3（證據帶 `"repo"`，`ref` 寫成 `PR OWNER/REPO#n`）；兩份清單一次呼叫各讀一次，不隨 issue 數增加。branch 本來就讀 `origin`，所以預設 branch 與「已 merge 的殘留」也改以那個 repo 為準。兩份清單分開讀：一份讀不到，另一份的證據照算。「已 merge 的殘留」看讀到的那幾頁裡每一張已合併 PR 的 head，不管它是不是早於 issue 建立（至少最新的 100 筆已關閉的 PR；更早的認不出來，與 issue repo 的清單相同）。有清單讀不到或沒讀完時：有確定會擋的證據仍是 `blocked`，其餘一律 `unknown`，包括原本會是 `resume` 的（沒讀到的 PR 裡可能有會擋的）；證據照列。`origin` 在別的 host 時不讀，`notes` 寫明。帶 `--skip-branches` 時不看 `origin`。`idd-close` Step 1.5 不用這些帶 `repo` 的證據，它用 `issue-prs.py`。
 
 清單走 REST（`gh pr list --search` 是 GraphQL，cloud session 會被擋），依建立時間由新到舊讀，讀到第一個早於 issue 的 PR 就停；讀了十頁還沒停就是沒讀完，結果是「查不到」，不是「沒有」。
 
