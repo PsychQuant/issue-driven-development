@@ -29,7 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   token of the run again under its lock right before the push and holds the lock until the push returned, so a session
   that was taken over pushes nothing. `next` prints the path and, for an issue in flight, how many commits its directory
   has that origin does not: the issue is continued on them. A push that landed before the stage was interrupted is found
-  and not made again. A cloud session still takes the PR path. Change `idd-583-rest-direct-commit`.
+  and not made again. A cloud session still takes the PR path. Changes
+  `idd-583-rest-direct-commit` and `idd-583-fix1`.
 - **The directories a rest run left can be listed, with what each one holds (#597).** Rest mode removes no directory,
   so they add up, and deleting one meant checking it by hand first. `rest-queue.py dirs --cwd C --repo O/R` lists every
   `rest-<N>` and every temporary folder a `next` left: the state of the issue and the pull requests from its branch as

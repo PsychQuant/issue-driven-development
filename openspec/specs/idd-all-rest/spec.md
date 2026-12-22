@@ -916,9 +916,9 @@ The unattended marker of an issue is in the directory of that issue. Before `idd
 
 `idd-all` SHALL run `close-stage.py place` before the unattended marker in every run, without `--issue` when the issue is not known yet (a run from scratch). When `close-stage.py run` answers merged with `closes` false, `idd-all` SHALL NOT run `/idd-close` or delete the branch. When it stops with the status `merge-unconfirmed`, `idd-all` SHALL run it once more after a minute, and then report the reason; the clean-up keeps the result.
 
-In rest mode, `idd-all` SHALL push the branch of an issue (Phase 5) with `close-stage.py push --cwd D --repo O/R --issue N --branch B --rest-token K`, which holds the lock of the run, decides by the one decision (the token, the hand-out and its binding), checks every fetch and push URL of origin against the repository, and only then runs `git push`, all in one command: a change made to the clone after an earlier `here` is caught there, before the push. It exits 0 when it pushed, 4 when the decision refuses (the invocation ends) and 3 when a check or the push fails (the issue does not go on).
+In rest mode on the PR path, `idd-all` SHALL push the branch of an issue (Phase 5) with `close-stage.py push --cwd D --repo O/R --issue N --branch B --rest-token K`, which holds the lock of the run, decides by the one decision (the token, the hand-out and its binding), checks every fetch and push URL of origin against the repository, and only then runs `git push`, all in one command: a change made to the clone after an earlier `here` is caught there, before the push. It exits 0 when it pushed, 4 when the decision refuses (the invocation ends) and 3 when a check or the push fails (the issue does not go on).
 
-`close-stage.py push` SHALL push only the branch of the issue: `--branch` is `idd/N` or `idd/N-<words>` for the issue `N` given, or it exits 64; it pushes `refs/heads/B:refs/heads/B` with `--no-follow-tags`, and no other ref. Given `--base`, `--pr-title-file` and `--pr-body-file` (all three, or it exits 64), it also writes the pull request of the branch in the same command, holding the same lock: the open pull request of this account from the branch is given the body, or one is opened with the title and the body on the base; it prints the URL on a line `pr: <url>`. In rest mode `idd-all` SHALL write the pull request of an issue this way. A run that has no token of a rest run (one that names the issue) SHALL push with `git push` as in any other folder; in a folder a rest run made it first runs `close-stage.py place` without a token, and ends the invocation when that exits 4. When the close stage answers merged with `closes` false, rest mode SHALL pass to `record` what `settle-merge` then answered and what a person does next (`settle-merge` again, then `/idd-close`), and no reason when the issue is closed already.
+`close-stage.py push` SHALL push only the branch of the issue: `--branch` is `idd/N` or `idd/N-<words>` for the issue `N` given, or it exits 64; it pushes `refs/heads/B:refs/heads/B` with `--no-follow-tags`, and no other ref. Given `--base`, `--pr-title-file` and `--pr-body-file` (all three, or it exits 64), it also writes the pull request of the branch in the same command, holding the same lock: the open pull request of this account from the branch is given the body, or one is opened with the title and the body on the base; it prints the URL on a line `pr: <url>`. In rest mode on the PR path `idd-all` SHALL write the pull request of an issue this way; on the direct-commit path there is no branch and no pull request, and only the close stage pushes. A run that has no token of a rest run (one that names the issue) SHALL push with `git push` as in any other folder; in a folder a rest run made it first runs `close-stage.py place` without a token, and ends the invocation when that exits 4. When the close stage answers merged with `closes` false, rest mode SHALL pass to `record` what `settle-merge` then answered and what a person does next (`settle-merge` again, then `/idd-close`), and no reason when the issue is closed already.
 
 `close-stage.py push` SHALL take the token of a rest run: without one (`none`, or the option left out) it exits 4 and pushes nothing. The token says whose directory it is; a write to the remote also needs the work to be going on (#669). Under the lock of the run, before it pushes, `push` SHALL require that the run has the issue in flight in this directory and was not stopped with `stop`; otherwise it SHALL exit with code 3, push nothing, and open or change no pull request: an issue the run recorded is finished for that run, whatever token is given. It SHALL push no submodule (`--recurse-submodules=no`), whatever the git configuration says. In a run that names the issue, Step 0.7 SHALL tell rest mode from the token and the rest root it was given, not from the path of the folder: an `init` that exits with a code other than 0, 3 and 4 there lets the run go on to a close stage that stops at verified (3: see the paragraph on Step 0.7).
 
@@ -1122,26 +1122,12 @@ In rest mode, `idd-all` SHALL push the branch of an issue (Phase 5) with `close-
 
 
 <!-- @trace
-source: idd-583-rest-direct-commit
+source: idd-583-fix1
 updated: 2026-12-22
 code:
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/scripts/rest-queue.py
-  - plugins/issue-driven-dev/references/parallel-orchestration.md
-  - plugins/issue-driven-dev/CLAUDE.md
-  - plugins/issue-driven-dev/README.md
   - plugins/issue-driven-dev/scripts/close-stage.py
-  - plugins/issue-driven-dev/references/batch-and-cluster.md
-  - plugins/issue-driven-dev/references/pr-flow.md
-  - docs/commands.md
-  - plugins/issue-driven-dev/references/usecase-routing.md
-  - plugins/issue-driven-dev/scripts/lib/reststate.py
-  - docs/workflows.md
-  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
-  - plugins/issue-driven-dev/scripts/tests/rest-queue/lib.sh
-  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
   - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
 -->
 
@@ -2253,7 +2239,7 @@ A rest run SHALL take one of two paths, and this list is closed: `PR`, which is 
 
 On the direct-commit path an issue SHALL run in a directory of its own like any other, on the default branch of that clone; no branch and no pull request is made for it. The questions of its steps are asked as in an attended run that names the issue. When its verify is clean and every guardrail of the direct-commit path holds, the close stage SHALL push its commits to the default branch of `origin`, and `idd-all` closes the issue. The commits of an issue that stops SHALL stay in its directory: no step pushes them, the clean-up of the issue and `record` leave them there, and since the directory of the following issue is a new clone of `origin`, no push of another issue holds them. When `origin` has commits the directory does not, the close stage SHALL stop the issue at verified; it SHALL NOT rebase and SHALL NOT push with force.
 
-Before that push the close stage SHALL check the token of the run again, holding the lock of the run, as before a merge (requirement "A rest run keeps its review flag"), and SHALL hold the lock until `git push` returned: a session that was taken over pushes nothing, and a take-over cannot come between the check and the push. The push SHALL name the verified commit and the default branch and take no tag and no submodule with it, whatever the git configuration says.
+Before that push the close stage SHALL check the token of the run again, holding the lock of the run, as before a merge (requirement "A rest run keeps its review flag"), and SHALL hold the lock until `git push` returned: a session that was taken over pushes nothing, and a take-over cannot come between the check and the push. It SHALL also read the Diagnosis again after the local CI gate ran, as before a merge, and push nothing when the premise of the issue no longer holds. The push SHALL name the verified commit and the default branch and take no tag and no submodule with it, whatever the git configuration says.
 
 An issue on this path has no branch that shows how far it came. For an issue in flight, `next` SHALL therefore print two more fields. `ahead` is the number of commits the default branch of its directory has that the default branch of `origin`, as of the last fetch or push there, does not have, and `null` when git cannot count them; `next` fetches nothing for it. `resume` is one of three words, and this list is closed:
 
@@ -2294,6 +2280,7 @@ An issue on this path has no branch that shows how far it came. For an issue in 
 | with the token of the run, taken over while the checks ran | as before; the reason says that another session has taken the run over and that nothing is pushed |
 | with the token of a `start` before a take-over, or without a token | as before |
 | with the token of the run, which was stopped while the checks ran | as before; the reason says so |
+| with the token of the run, when the Diagnosis says 5 for the premise once the checks ran | as before; the reason says that the premise may no longer hold |
 | with the token of the run, while another command holds its lock from the checks on, longer than the wait | as before; the reason says that the token cannot be checked again before the push |
 | with the token of the run, when `origin/main` has a commit the directory does not | as before; the commits of #7 are where they were |
 | with the token of the run, when a commit there references another issue only | as before; the reason names the commit |
@@ -2322,25 +2309,11 @@ An issue on this path has no branch that shows how far it came. For an issue in 
 - **THEN** it exits 3, its reason line names both paths, and the run state is unchanged
 
 <!-- @trace
-source: idd-583-rest-direct-commit
+source: idd-583-fix1
 updated: 2026-12-22
 code:
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/scripts/rest-queue.py
-  - plugins/issue-driven-dev/references/parallel-orchestration.md
-  - plugins/issue-driven-dev/CLAUDE.md
-  - plugins/issue-driven-dev/README.md
   - plugins/issue-driven-dev/scripts/close-stage.py
-  - plugins/issue-driven-dev/references/batch-and-cluster.md
-  - plugins/issue-driven-dev/references/pr-flow.md
-  - docs/commands.md
-  - plugins/issue-driven-dev/references/usecase-routing.md
-  - plugins/issue-driven-dev/scripts/lib/reststate.py
-  - docs/workflows.md
-  - plugins/issue-driven-dev/CHANGELOG.md
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh
-  - plugins/issue-driven-dev/scripts/tests/rest-queue/lib.sh
-  - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
   - plugins/issue-driven-dev/scripts/tests/close-stage/scenarios.sh
 -->

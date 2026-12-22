@@ -2514,7 +2514,10 @@ def run_direct(st, cwd, repo, n, partial, guard=None, retry=False):
     since = parse_iso(st["created_at"])
     rc, gate = judge_report(repo, n, head, base, since)
     merge_gate(st, rc, gate, head)
-    check_others(session_login(), since, issue_comments(repo, n), issue_meta(repo, n))
+    comments = issue_comments(repo, n)
+    check_others(session_login(), since, comments, issue_meta(repo, n))
+    if st.get("rest_root") not in (None, "none"):   # the Diagnosis can have changed meanwhile too, as in run_pr (#673, #583)
+        check_premise(comments)
     # Everything below names `head`, never HEAD: another session can move HEAD
     # or switch the branch while the checks run (#392 verify r2 #1).
     commits, foreign, trapped = scan_commits(cwd, base, head, n)

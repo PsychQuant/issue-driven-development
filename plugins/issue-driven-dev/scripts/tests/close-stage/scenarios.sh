@@ -3581,6 +3581,9 @@ rest_scenario rd-no-token direct-commit; WAS=$(on_main); rest_stage -
 not_pushed_case "rest, direct: without --rest-token" "no token of the rest run was given"
 rest_scenario rd-stopped-meanwhile direct-commit; WAS=$(on_main); during_gate stopit; rest_stage
 not_pushed_case "rest, direct: stopped while the checks ran" "the rest run was stopped (rest-queue.py stop) while the close stage ran — not pushing"
+rest_scenario rd-premise-meanwhile direct-commit; WAS=$(on_main)   # the Diagnosis is changed while the CI gate runs
+{ declare -f set_premise; printf 'S=%q\nset_premise %q\n' "$S" "- **Premise**: 5 — gone"; } > "$S/gh/on-ci-gate.sh"; rest_stage
+not_pushed_case "rest, direct: the Diagnosis says the premise is gone while the checks ran" "may no longer hold (5 of 6"
 rest_scenario rd-lock direct-commit; WAS=$(on_main); during_gate hold_lock -; IDD_REST_LOCK_WAIT=1 rest_stage; release_lock
 not_pushed_case "rest, direct: the lock held from the CI gate on" "so its token cannot be checked again before the push"
 rest_scenario rd-origin-moved direct-commit   # the issue before this one was pushed after this directory was cloned
