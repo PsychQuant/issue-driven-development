@@ -115,6 +115,11 @@ done
 for r in "" 1 TRUE; do state open no; REMOTE="$r" layer issue view 7 --repo o/r --json title > /dev/null
   assert_eq "CLAUDE_CODE_REMOTE='$r': the porcelain goes to gh as it is" 1 "$(calls | grep -c '^REJECT issue view 7 --repo o/r --json title$')"; done
 
+# an alias `gh` (a password manager's wrapper) does not break the parse of a block, in the cloud or outside it
+for r in "" true; do state open no
+  assert_eq "CLAUDE_CODE_REMOTE='$r', gh is an alias: no syntax error" "" "$(cd "$W" && CLAUDE_PLUGIN_ROOT="$PLUGIN" CLAUDE_CODE_REMOTE="$r" bash -c 'shopt -s expand_aliases; alias gh="env gh"
+. "$CLAUDE_PLUGIN_ROOT/scripts/lib/cloud-gh.sh"' 2>&1)"; done
+
 # ── the preparation ─────────────────────────────────────────────────────────
 echo "close-cloud: scripts/cloud-close-prep.sh"
 PREP="$PLUGIN/scripts/cloud-close-prep.sh"
@@ -156,7 +161,14 @@ for who in "" 0 true; do prep "$who" "$W/c2" --repo o/r
 assert_eq "… the clone was left as it was" true "$(git -C "$W/c2" rev-parse --is-shallow-repository)"
 prep 1 "$W/c2" --repo x/other; assert_eq "a repository that is not attached: stopped" 1 "$RC"; assert_grep "… with the hint to attach it" "attach the repository" "$OUT"
 REMOTE="" prep "" "$W/c2" --repo o/r; assert_eq "not a cloud session: silent, exit 0, nothing fetched" "0||true" "$RC|$OUT|$(git -C "$W/c2" rev-parse --is-shallow-repository)"
-git -C "$W/c2" remote set-url origin "$W/nowhere"
+prep 1 "$W/c2" --repo ""; assert_eq "no repository: stopped, on the line idd-close reads" "1 1" "$RC $(printf '%s\n' "$OUT" | grep -c '^Close stopped: Step 0')"
+hold() { printf 'kind=%s\nreason=r1\n' "$1" > "$IDD_CLOUD_HOLD"; }
+hold security; prep 1 "$W/c2" --repo o/r; assert_eq "a security hold of this session: stopped" "1 1" "$RC $(printf '%s\n' "$OUT" | grep -c '^Close stopped: Step 0.*security')"
+hold show-first; prep 1 "$W/c2" --repo o/r; assert_eq "a show-first hold: goes on" 0 "$RC"; assert_grep "… and says that the summary is shown first" "shows every text before it is posted (r1)" "$OUT"; rm -f "$IDD_CLOUD_HOLD"
+# a single-branch clone of a branch that was deleted after its merge: the refspec names nothing on origin
+seed push -q origin main:refs/heads/work; rm -rf "$W/c5"; git clone -q --depth 1 --branch work "file://$O" "$W/c5"; seed push -q origin :work
+prep 1 "$W/c5" history; assert_eq "a deleted branch does not keep the history away" "0 false" "$RC $(git -C "$W/c5" rev-parse --is-shallow-repository)"
+clone c2; git -C "$W/c2" remote set-url origin "$W/nowhere"
 prep 1 "$W/c2" history; assert_eq "history that cannot be fetched: exit 3" 3 "$RC"; assert_grep "… and it does not say that there is no commit" "is not known to be missing" "$OUT"
 prep 1 "$W/c2" --repo o/r; assert_eq "… and the close goes on, with that warning" 0 "$RC"
 
@@ -215,6 +227,24 @@ state open no; GH_LOST=1 step "$W/c3" 'gh issue close $NUMBER'
 assert_eq "Step 4: the issue was not closed → the block fails" 1 "$RC"; assert_grep "… and says that the summary is posted already" "is still open" "$OUT"
 state open no; WHO="" step "$W/c3" 'CLOSE_TYPE=$(idd_diagnosis_type'
 assert_eq "nobody attends: Step 0 stops" 1 "$RC"; assert_eq "… before any request" "" "$(calls)"
+
+# spec-example: cloud-session-runtime / a branch that is on origin only is checked
+# a run that stopped left its branch on origin only: nothing in a new clone names it
+seed checkout -q -b idd/7-more main; echo more > "$S/more.txt"; seed add -A; seed commit -q -m "fix: the rest (#7)"; seed push -q origin idd/7-more
+state open no; python3 -I - "$CLOUD_GH/state.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1])); d["pulls"] = []; json.dump(d, open(sys.argv[1], "w"))
+PY
+clone c6; step "$W/c6" '# >>> merge-completeness'
+assert_grep "Step 1.55: a branch that is on origin only is checked" "did NOT land in origin/main — branch idd/7-more" "$OUT"
+refute_grep "… not taken for the direct-commit path" "no orphan possible" "$OUT"
+git -C "$W/c6" remote set-url origin "$W/nowhere"; step "$W/c6" '# >>> merge-completeness'
+assert_grep "Step 1.55: origin does not answer: said so" "could not read the branches of origin" "$OUT"; refute_grep "… not 'no orphan possible'" "no orphan possible" "$OUT"
+seed push -q origin :idd/7-more
+
+state open no; echo repos/o/r/issues/7/comments > "$CLOUD_GH/fail"
+step "$W/c3" 'DIAG_PICK=$(gh issue view' 'echo "AUDIT=$AUDIT_REASON"'; rm -f "$CLOUD_GH/fail"
+assert_grep "Step 3.6: comments that cannot be read are not 'no Diagnosis'" "AUDIT=the comments could not be read" "$OUT"
 
 # spec-example: cloud-session-runtime / history that cannot be read is not "no commit"
 clone c4; git -C "$W/c4" remote set-url origin "$W/nowhere"

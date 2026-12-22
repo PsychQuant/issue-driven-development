@@ -27,5 +27,5 @@
 
 - Affected specs: `cloud-session-runtime`
 - Affected code:
-  - New: `plugins/issue-driven-dev/scripts/lib/cloud-gh.sh`, `plugins/issue-driven-dev/scripts/cloud-close-prep.sh`, `plugins/issue-driven-dev/scripts/tests/close-cloud/test.sh`
+  - New: `plugins/issue-driven-dev/scripts/lib/cloud-gh.sh`, `plugins/issue-driven-dev/scripts/lib/cloud-gh-rest.sh`, `plugins/issue-driven-dev/scripts/cloud-close-prep.sh`, `plugins/issue-driven-dev/scripts/tests/close-cloud/test.sh`
   - Modified: `plugins/issue-driven-dev/skills/idd-close/SKILL.md`, `plugins/issue-driven-dev/skills/idd-all/SKILL.md`, `plugins/issue-driven-dev/references/claude-code-remote-tools.md`, `plugins/issue-driven-dev/scripts/lib/cloudsession.py`, `plugins/issue-driven-dev/README.md`, `plugins/issue-driven-dev/scripts/tests/cloud-session/test.sh`, `plugins/issue-driven-dev/scripts/tests/cloud-session/text-check.py`, `plugins/issue-driven-dev/scripts/tests/repo-current-name/test.sh`

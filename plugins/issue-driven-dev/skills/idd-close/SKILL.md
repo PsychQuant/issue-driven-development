@@ -25,8 +25,11 @@ allowed-tools:
 > | 步驟 | 雲端 session |
 > |---|---|
 > | 〈Step 0 之前〉 | 無人在場、讀不到 repo、套件裝不起來：印 `Close stopped: Step 0 — …`，停下、不 close |
-> | Step 1、1.55、1.6 | 歷史補不齊時，照區塊印的那一行說「沒有檢查」，不說成「沒有 commit」「沒有測試」，並寫進 Closing Summary 的 `### Verification` |
-> | Step 4.5 | 沒有 `idd-route` 時照舊略過；Closing Summary 的 `### Changes` 加一行 `Closed from a cloud session: no routing outcome was recorded` |
+> | 清單過時提示、Step 1、1.55、1.6 | 歷史補不齊時，照區塊印的那一行說「沒有檢查」，不說成「沒有 commit」「沒有測試」，並寫進 Closing Summary 的 `### Verification` |
+> | Step 1.4 | 附件的 manifest 只在當初處理附件的那台機器上：這裡印「No manifest」不代表 issue 沒有附件。摘要要引用附件路徑時，說明沒有檢查 |
+> | Step 4 與之後的每一次寫入 | 這個 session 有 hold、或隱私比對命中時，`gh-egress.sh` 拒絕（exit 17、16，#778）：把全文給人看，他同意後帶 `--shown` 再送；`security` hold 一律不貼 |
+> | Step 4.5 | 沒有 `idd-route` 時照舊略過；Step 2 起草時就在 `### Changes` 加一行 `Closed from a cloud session: no routing outcome was recorded` |
+> | Step 6.3 | 只檢查，不 commit（沒有 push 的 commit 會跟著 container 消失）：過時的檔案照「過時但無法自動判定」那一列，在 closing summary 追加 `### Doc-sync 檢查` 並列在完成回報 |
 > | Step 6.5 | 偵測照跑；接下來不詢問、不接發佈的 skill（雲端沒有它們，也不能 push tag），直接取 `skip — I'll sync manually later`，要在本機跑的指令寫進 `### Distribution Sync` 並列在完成回報 |
 > | Step 6.7、6.8 | 照跑；它們只看得到這個 container，本機的 worktree、clone 與 tree-lock 要在本機清，完成回報提一句 |
 
@@ -447,6 +450,8 @@ Step 0 通過後跑這一段（meeting 與 `--retroactive` 不跑），印出的
 # >>> checklist-staleness
 NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'; WORKDIR='<CWD>'   # this close's values (#414)
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" dir="$WORKDIR" || exit 1
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/cloud-close-prep.sh" history --cwd "$WORKDIR" \
+  || echo "note: the history of this clone is not whole: 'no commit' below means none among those that could be read"   # #779
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/ic-stale.py" --repo "$GITHUB_REPO" --issue "$NUMBER" --cwd "$WORKDIR" \
   || echo "note: checklist staleness of #$NUMBER could not be checked (the helper did not run)"
 # <<< checklist-staleness
@@ -665,8 +670,12 @@ else
 }$ORIGIN_CANDS"
   case "$(printf '%s\n' "$ORIGIN_ROWS" | head -1)" in *unread|*cut|*not-github) [ "$LOOKUP" != ok ] || LOOKUP=origin-unread ;; esac
   if [ -z "$CANDIDATES" ]; then
+      # #779: a new cloud clone has no branch of an earlier run; origin is asked. No answer is not "no branch"
+      if CLOUD_BRANCHES=$(idd_cloud_issue_branches "$WORKDIR" "$NUMBER"); then CANDIDATES="$CLOUD_BRANCHES"
+      else [ "$LOOKUP" != ok ] || LOOKUP=branches-unread; echo "note: Step 1.55 could not read the branches of origin — merge-completeness was not verified against a branch; close continues"; fi
       LOCAL_BRANCH=$(git -C "$WORKDIR" branch --list "idd/${NUMBER}-*" --format='%(refname:short)' | head -1)
-      [ -z "$LOCAL_BRANCH" ] || CANDIDATES="branch $LOCAL_BRANCH"
+      [ -z "$LOCAL_BRANCH" ] || CANDIDATES="${CANDIDATES:+$CANDIDATES
+}branch $LOCAL_BRANCH"
   fi
 
   if [ -z "$CANDIDATES" ] && [ "$LOOKUP" != ok ]; then
@@ -713,7 +722,7 @@ else
     MC_UNLANDED=""   # the candidates with commits that did not land; any entry → the question below
     while IFS=' ' read -r CAND BRANCH_REF; do
       [ -n "$BRANCH_REF" ] || continue
-      case "$CAND" in *'#'*) CAND="PR $CAND" ;; *) CAND="local branch" ;; esac
+      case "$CAND" in *'#'*) CAND="PR $CAND" ;; branch) CAND="local branch" ;; *) CAND="branch $(printf '%s' "$CAND" | LC_ALL=C tr -cd 'A-Za-z0-9._/-')" ;; esac
       idd_cloud_fetch_commit "$WORKDIR" "$BRANCH_REF"   # #779: a new cloud clone has no head of a squash-merged pull request
       ERRF=$(mktemp)
       OUT=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/check-merge-completeness.sh" \
@@ -873,7 +882,7 @@ CHECKED_BULLETS=$(...)  # 結構: [(source_section, bullet_text), ...]
 
 # 1.5 雲端 session 的 shallow clone 先補齊歷史(#779);補不齊就不查:少了一段歷史時,「沒有 commit」「沒有測試檔」都可能是誤報
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/cloud-close-prep.sh" history --cwd "$PWD" || {
-    echo "⚠ the history of this clone is not whole — semantic gate not run; say so in the report"; exit 0; }
+    echo "⚠ the history of this clone is not whole — semantic gate not run; say so in the report and ask (the row 'not run' below)"; exit 0; }
 
 # 2. 收集 #NNN 的 commit log + changed files(N 就是前面各步驟的 $NUMBER)
 # >>> issue-commits
@@ -990,6 +999,7 @@ for (bullet, reason) in WARNINGS:
 | Warning count | 行為 |
 |---------------|------|
 | 0 | ✅ 通過,繼續 Step 2 |
+| 印出「semantic gate not run」且原因是歷史不完整（#779）| 🟡 不是 0 個 warning：說明 commit 檢查沒有做，spec artifact（第 2 類）仍逐一確認檔案存在，然後照下一列詢問 |
 | ≥ 1 | 🟡 印出 warnings + AskUserQuestion 三選一: |
 |     | (a) **Proceed** — 接受 warning 繼續 close (e.g. test 是預先寫好的,確實沒新 commit) |
 |     | (b) **Investigate** — abort,user 自己去 verify 那些 bullet 真假 |
@@ -1145,6 +1155,7 @@ DIAG_PICK=$(gh issue view "$NUMBER" --repo "$GITHUB_REPO" --json comments \
         | sort_by(.createdAt) | reverse
         | (map(.trusted) | index(true)) as $at
         | {body: (if $at == null then "" else .[$at].body end), passed: ($at // length)}')
+DIAG_READ=yes; [ -n "$DIAG_PICK" ] || DIAG_READ=no   # the program above prints an object even when there is no Diagnosis
 DIAG_BODY=$(printf '%s\n' "$DIAG_PICK" | jq -r '.body // ""')
 DIAG_PASSED=$(printf '%s\n' "$DIAG_PICK" | jq -r '.passed // 0')
 [ "${DIAG_PASSED:-0}" = 0 ] || echo "⚠ Step 3.6: passed over $DIAG_PASSED newer comment(s) with a Diagnosis heading: the author is not OWNER, MEMBER or COLLABORATOR" >&2
@@ -1162,7 +1173,10 @@ RESIDUE_CONTENT=$(printf '%s\n' "$DIAG_BODY" \
 #   - ### Residue section missing (pre-v2.64.0 Diagnosis template)
 #   - Content is exactly `(none)` (the explicit empty-state marker required by template)
 RESIDUE_TRIGGER="false"
-if [ -z "$DIAG_BODY" ]; then
+if [ "$DIAG_READ" = no ]; then
+  AUDIT_REASON="the comments could not be read — whether the Diagnosis declared a Residue is not known"
+  echo "⚠ Step 3.6: $AUDIT_REASON. Retry before Step 4, or tell the user" >&2
+elif [ -z "$DIAG_BODY" ]; then
   # Say what was actually established, not a guess about why. The old wording
   # asserted "legacy issue or pre-v2.64.0", which was false whenever the real
   # cause was heading drift (#296).
@@ -1253,7 +1267,10 @@ The closing summary (Step 2 已 drafted but not yet posted, same pattern as Step
 # （#226）egress 經 gh-egress.sh 派送：$SCRUB_LEVEL 依 rules/privacy-scrubbing.md 解析
 # （third-party=enforce / own-public=warn / private=light），派送前先跑 LLM 隱私自審；
 # 有 @mention 時另帶 --mention-attested（rules/tagging-collaborators.md 5-step 後）。
-CLOSING_COMMENT_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $NUMBER --repo $GITHUB_REPO --body "$CLOSING_COMMENT" --scrub-attested "$SCRUB_LEVEL") || {
+# 雲端 session（#778）：exit 16（隱私比對命中）或 17（這個 session 的文字要先給人看）時還沒有貼出。把全文給人看，他說好之後
+# 把下一行換成 CLOSING_SHOWN=$(. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh"; idd_cloud_shown_sum /dev/null <(printf '%s' "$CLOSING_COMMENT")) 再跑一次；其他情況留空。
+CLOSING_SHOWN=""
+CLOSING_COMMENT_URL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment $NUMBER --repo $GITHUB_REPO --body "$CLOSING_COMMENT" --scrub-attested "$SCRUB_LEVEL" ${CLOSING_SHOWN:+--shown} ${CLOSING_SHOWN:+"$CLOSING_SHOWN"}) || {
   echo "ERROR: the closing comment was not posted to #$NUMBER" >&2
   exit 1
 }

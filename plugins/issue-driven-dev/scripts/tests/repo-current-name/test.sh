@@ -179,6 +179,7 @@ references/claude-code-remote-tools.md
 scripts/check-closed-without-summary.sh
 scripts/repo-current.py
 scripts/lib/cloud-gh.sh
+scripts/lib/cloud-gh-rest.sh
 scripts/lib/discussions_api.py"
 #   usecase-routing, external-agent-delegation: documents that show `gh pr list --search` with no --repo (gh reads the
 #     git remote). Still affected after a transfer; config-protocol.md says so. Open work, not an exemption.
@@ -187,7 +188,7 @@ scripts/lib/discussions_api.py"
 #   claude-code-remote-tools: the porcelain → REST table names the flag; it runs no search
 #   check-closed-without-summary.sh: two comments about a search it no longer makes
 #   repo-current.py: its own description of the problem
-#   cloud-gh.sh: takes the flag of `gh pr list` and runs no search: it reads the list over REST, which follows the redirect
+#   cloud-gh.sh, cloud-gh-rest.sh: take the flag of `gh pr list` and run no search: they read the list over REST, which follows the redirect
 # a search by flag (`--search`, `gh search …`), or one that carries the name inside its query: GraphQL
 # `search(query: …)`, a `repo:<name>` qualifier built from a variable, the REST `search/issues` path, and the
 # Discussion reader's `search` command

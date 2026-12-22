@@ -7,15 +7,17 @@
 #   1. nobody attends the session                → stop. A closing summary notifies the people who follow the issue and
 #                                                  cannot be called back, and the warnings of Steps 1.55 and 1.6 need a
 #                                                  person's judgement (the questions of a run never time out).
-#   2. the repository cannot be read over REST   → stop, with the hint of gh-rest.sh (attach the repository).
-#   3. no python3 on PATH loads the Markdown parser that gh-egress.sh scans with → install the versions pinned in
+#   2. this session holds its posts (#778)       → a security hold stops; show-first is said, because gh-egress.sh will
+#                                                  refuse every text the person has not seen.
+#   3. the repository cannot be read over REST   → stop, with the hint of gh-rest.sh (attach the repository).
+#   4. no python3 on PATH loads the Markdown parser that gh-egress.sh scans with → install the versions pinned in
 #      requirements-egress.txt into the first python3 on PATH, and look again. The container is thrown away with the
 #      session. The gate itself is unchanged: when the install fails this stops, before anything is posted.
-#   4. the clone is shallow                      → fetch the rest of the history once. When that fails it says so and goes
+#   5. the clone is shallow                      → fetch the rest of the history once. When that fails it says so and goes
 #                                                  on; the steps that read commits ask again (exit 0 is not "whole").
 #
 # Exit: 0 ready (or not a cloud session) · 1 stopped; the last line is `Close stopped: Step 0 — <reason>` · 2 usage.
-#   cloud-close-prep.sh history [--cwd DIR]   only step 4, silent when the history is whole: exit 0 when it is whole (or
+#   cloud-close-prep.sh history [--cwd DIR]   only step 5, silent when the history is whole: exit 0 when it is whole (or
 #                                             this is not a cloud session), 3 when it is not and could not be fetched.
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -38,7 +40,8 @@ whole_history() {
   local was
   was=$(git -C "$DIR" rev-parse --is-shallow-repository 2>/dev/null) || { echo "⚠ cloud session: $DIR is not a git repository, so the commits of the issue cannot be read"; return 3; }
   [ "$was" = true ] || return 0
-  git -C "$DIR" fetch -q --unshallow origin 2>/dev/null
+  # HEAD when the configured refspec fails: a single-branch clone of a branch that was deleted after its merge has none left
+  git -C "$DIR" fetch -q --unshallow origin 2>/dev/null || git -C "$DIR" fetch -q --unshallow origin HEAD 2>/dev/null
   if [ "$(git -C "$DIR" rev-parse --is-shallow-repository 2>/dev/null)" = false ]; then
     echo "→ Cloud session: the clone was shallow; the whole history was fetched"
     return 0
@@ -48,9 +51,14 @@ whole_history() {
 }
 
 if [ "$MODE" = history ]; then whole_history; exit $?; fi
-[ -n "$REPO" ] || { echo "cloud-close-prep: --repo is needed" >&2; exit 2; }
+[ -n "$REPO" ] || stop "the repository of the issue is not known (GITHUB_REPO is empty)"
 
 [ "$(idd_cloud_interaction)" = attended ] || stop "nobody attends this cloud session. A closing summary notifies people and cannot be called back, and its warnings need a person: run /idd-close in a session you are in, cloud or local"
+
+case "$(idd_cloud_hold_kind)" in
+  security) stop "an earlier run in this session found a security problem, and nothing is posted until a person checked it and cleared the hold: $(idd_cloud_hold_reason)" ;;
+  show-first) echo "→ Cloud session: this session shows every text before it is posted ($(idd_cloud_hold_reason)). Show the whole closing summary, and after the person agrees fill in CLOSING_SHOWN in Step 4; the later writes ask the same way" ;;
+esac
 
 ERR=$(bash "$HERE/lib/gh-rest.sh" repo-view --repo "$REPO" --json nameWithOwner 2>&1 >/dev/null) \
   || stop "$REPO cannot be read from this cloud session: $(printf '%s' "$ERR" | tr '\n' ' ')"

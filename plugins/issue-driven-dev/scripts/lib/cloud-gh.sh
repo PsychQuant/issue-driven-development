@@ -23,6 +23,9 @@
 # `viewerDidAuthor` of a comment is added when the login of the session can be read, and left out otherwise.
 # close and reopen read the state GitHub answers with: a PATCH that did not change it exits 1.
 #
+#   idd_cloud_issue_branches DIR N    in a cloud session, print `<branch> <commit>` for every branch idd/N-* that origin has,
+#                                     and fetch those commits: a new clone lists no branch but its own, and a branch
+#                                     whose run stopped is on origin only. Exit 1 when origin did not answer.
 #   idd_cloud_fetch_commit DIR SHA    in a cloud session, fetch the commit SHA from origin when DIR does not have it (the
 #                                     head of a squash-merged pull request is on no branch of a new clone); always exits
 #                                     0: the caller's own check says what it could not read
@@ -39,69 +42,22 @@ idd_cloud_fetch_commit() {
   return 0
 }
 
+idd_cloud_issue_branches() {
+  local refs sha ref
+  idd_is_cloud_session || return 0
+  refs=$(git -C "$1" ls-remote origin "refs/heads/idd/$2-*" 2>/dev/null) || return 1
+  [ -n "$refs" ] || return 0
+  while read -r sha ref; do
+    idd_cloud_fetch_commit "$1" "$sha"
+    printf '%s %s\n' "${ref#refs/heads/}" "$sha"
+  done <<EOF
+$refs
+EOF
+}
+
+# A file of its own, read only in a cloud session: a shell expands an alias `gh` while it parses `gh() {`, so with the
+# function here a person whose `gh` is an alias would get a syntax error locally.
 if idd_is_cloud_session; then
-  _idd_gh_read() {   # <gh-rest subcommand> <jq program or empty> <arguments…>
-    local sub="$1" prog="$2" json me
-    shift 2
-    json=$(bash "$IDD_CLOUD_GH_LIB/gh-rest.sh" "$sub" "$@") || return 1
-    if [ "$sub" = issue-view ] && printf '%s' "$json" | jq -e 'has("comments")' >/dev/null 2>&1 \
-       && me=$(command gh api user --jq .login 2>/dev/null) && [ -n "$me" ]; then
-      json=$(printf '%s' "$json" | jq -c --arg me "$me" '.comments |= map(. + {viewerDidAuthor: (.author.login == $me)})') || return 1
-    fi
-    if [ -n "$prog" ]; then printf '%s' "$json" | jq -r "$prog"; else printf '%s\n' "$json"; fi
-  }
-
-  _idd_gh_state() {   # <N> <R> <open|closed> <state_reason>
-    local got
-    case "$1" in ''|*[!0-9]*) echo "cloud-gh: '$1' is not an issue number" >&2; return 1 ;; esac
-    case "$2" in ''|*[!A-Za-z0-9._/-]*|*/*/*|*..*) echo "cloud-gh: --repo OWNER/REPO is needed to change the state of #$1" >&2; return 1 ;; */*) ;; *) echo "cloud-gh: --repo OWNER/REPO is needed to change the state of #$1" >&2; return 1 ;; esac
-    got=$(command gh api "repos/$2/issues/$1" -X PATCH -f "state=$3" -f "state_reason=$4" --jq .state) || return 1
-    [ "$got" = "$3" ] || { echo "cloud-gh: GitHub answered, but #$1 of $2 is not $3 (a renamed repository redirects a write and loses it)" >&2; return 1; }
-    echo "✓ $2#$1 is $3" >&2
-  }
-
-  gh() {
-    local verb="${1:-} ${2:-}" repo="" json="" prog="" ref="" state="" head="" limit="" search="" reason="" ok=yes a
-    case "$verb" in "issue view"|"pr view"|"pr list"|"repo view"|"issue close"|"issue reopen") ;; *) command gh "$@"; return ;; esac
-    local -a whole
-    whole=("$@")
-    shift 2
-    while [ $# -gt 0 ]; do
-      a="$1"
-      case "$a" in
-        --repo|-R|--json|--jq|-q|--state|--head|--limit|--search|--reason)
-          [ $# -ge 2 ] || { ok=no; break; }
-          case "$a" in
-            --repo|-R) repo="$2" ;; --json) json="$2" ;; --jq|-q) prog="$2" ;; --state) state="$2" ;; --head) head="$2" ;;
-            --limit) limit="$2" ;; --search) search="$2" ;; --reason) reason="$2" ;;
-          esac
-          shift 2 ;;
-        -*) ok=no; break ;;
-        *) [ -z "$ref" ] || { ok=no; break; }; ref="$a"; shift ;;
-      esac
-    done
-    # a flag that belongs to another form, or the text of a search this file does not know: not answered here
-    case "$verb" in "pr list") [ -z "$ref$reason" ] || ok=no ;; *) [ -z "$state$head$limit$search" ] || ok=no ;; esac
-    case "$verb" in "issue close") [ -z "$json$prog" ] || ok=no ;; "issue reopen") [ -z "$json$prog$reason" ] || ok=no ;; *) [ -z "$reason" ] && [ -n "$json" ] || ok=no ;; esac
-    if [ -n "$search" ]; then
-      a="${search#in:body \"#}"; a="${a%\"}"
-      case "$a" in ''|*[!0-9]*) ok=no ;; esac
-      [ "$search" = "in:body \"#$a\"" ] || ok=no
-    fi
-    [ "$ok" = yes ] || { command gh "${whole[@]}"; return; }
-    case "$verb" in
-      "issue view") _idd_gh_read issue-view "$prog" "$ref" ${repo:+--repo} ${repo:+"$repo"} --json "$json" ;;
-      "pr view")    _idd_gh_read pr-view "$prog" "$ref" ${repo:+--repo} ${repo:+"$repo"} --json "$json" ;;
-      "repo view")  [ -z "$ref" ] || repo="$ref"
-                    _idd_gh_read repo-view "$prog" ${repo:+--repo} ${repo:+"$repo"} --json "$json" ;;
-      "pr list")    _idd_gh_read pr-list "$prog" ${repo:+--repo} ${repo:+"$repo"} --state "${state:-open}" \
-                      ${head:+--head} ${head:+"$head"} --limit "${limit:-30}" --json "$json" ;;
-      "issue close") case "$reason" in
-                       ''|completed) _idd_gh_state "$ref" "$repo" closed completed ;;
-                       "not planned") _idd_gh_state "$ref" "$repo" closed not_planned ;;
-                       *) command gh "${whole[@]}" ;;
-                     esac ;;
-      "issue reopen") _idd_gh_state "$ref" "$repo" open reopened ;;
-    esac
-  }
+  unalias gh 2>/dev/null || :
+  . "$IDD_CLOUD_GH_LIB/cloud-gh-rest.sh"
 fi
