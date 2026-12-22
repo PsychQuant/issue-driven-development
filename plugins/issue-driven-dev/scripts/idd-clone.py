@@ -37,7 +37,9 @@ reader in the clone finds the config it finds in any fresh clone):
      submodule (1 and 2 are the answer of lib/configsource.py, the check the CI gate asks);
   3. the file is at most 1 MiB and reads as a JSON object whose `ci`, when it has one, is an object;
   4. in the clone, `.claude` and `.claude/.idd` are real folders (or absent) and `local.json` is neither tracked nor
-     already there.
+     already there;
+  5. git ignores the path in the clone: a .gitignore of the repository that un-ignores it wins over the clone's
+     exclude file, and the settings could then be committed.
 No file in the main folder is `config: none`. The line names the top-level fields the file sets, never a value.
 
 cleanup removes the folder only when all of these hold (closed list; anything else, and anything that cannot be

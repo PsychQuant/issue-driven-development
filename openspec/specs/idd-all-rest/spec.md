@@ -2312,9 +2312,9 @@ tests:
 ---
 ### Requirement: The directory of an issue has the configuration of the run
 
-`rest-queue.py start` SHALL ask `idd-ci-gate.sh status` about the repository at `--cwd` before it prints the list and before it writes the run state. When the answer is not that a command is configured (exit 0) or that remote CI decides (exit 10), it SHALL begin no run and resume none: it SHALL exit with code 3, and its reason line SHALL hold what the gate says, which names how to set it. The gate's command SHALL NOT be run. `next` SHALL ask the same before it hands out an issue it has not handed out yet, and SHALL exit with code 3 and hand out nothing when the answer has changed.
+`rest-queue.py start` SHALL ask `idd-ci-gate.sh status` about the repository at `--cwd` before it prints the list and before it writes the run state. When the answer is not that a command is configured (exit 0) or that remote CI decides (exit 10), it SHALL begin no run and resume none: it SHALL exit with code 3, and its reason line SHALL hold what the gate says, which names how to set it. The gate's command SHALL NOT be run. `next` SHALL ask the same before it hands out an issue it has not handed out yet, and SHALL exit with code 3 and hand out nothing when the answer is no longer one of those two; a change from one of the two to the other is no reason to stop. It SHALL ask once more in the clone, about the file that was copied into it, before the clone is moved to its place, with the same consequence: the file it was copied from can have changed in between.
 
-Into the clone of every issue `next` SHALL write the main folder's `.claude/.idd/local.json`, the whole file byte for byte. The main folder is the main working tree of the repository at `--cwd`, the one whose file the gate reads. The conditions are those of the clone of a second session (capability `concurrent-session-tree-lock`, requirement "The standalone clone of an escalating session", conditions 1 to 4), decided by the same module `scripts/lib/configcopy.py`: a file git tracks, a symbolic link, a file of another user or one that others can write is never taken along. When the file cannot be taken along, `next` SHALL exit with code 3 and SHALL NOT hand the issue out. The clone's own exclude file SHALL hold the path, so that `git status` in the clone does not list it.
+Into the clone of every issue `next` SHALL write the main folder's `.claude/.idd/local.json`, the whole file byte for byte. The main folder is the main working tree of the repository at `--cwd`, the one whose file the gate reads. The conditions are those of the clone of a second session (capability `concurrent-session-tree-lock`, requirement "The standalone clone of an escalating session", conditions 1 to 5), decided by the same module `scripts/lib/configcopy.py`: a file git tracks, a symbolic link, a file of another user or one that others can write is never taken along. When the file cannot be taken along, `next` SHALL exit with code 3 and SHALL NOT hand the issue out. The clone's own exclude file SHALL hold the path before the file is written, so that `git status` in the clone does not list it. When git would list it all the same (a `.gitignore` of the repository un-ignores it), no copy SHALL be left in the clone.
 
 #### Scenario: a run in a repository with a local CI command
 
@@ -2341,26 +2341,37 @@ Into the clone of every issue `next` SHALL write the main folder's `.claude/.idd
 - **AND** started in a linked worktree, the directory holds the file of the main working tree
 - **AND** when the file was removed after `start`, `next` exits 3, prints no issue and makes no directory; once it is back, `next` hands the issue out
 
+##### Example: a configuration that could be committed is not taken along
+
+- **GIVEN** a repository whose tracked `.gitignore` un-ignores `.claude/.idd/local.json`, and a file there that sets `ci`
+- **WHEN** `start` and `next` run
+- **THEN** `next` exits 3, says that git would not ignore the file, hands out nothing, and no copy of the file is in the clone it made
+
+##### Example: the gate is asked in the clone about the file that was copied
+
+- **GIVEN** a `next` that has asked the gate and is about to make the clone
+- **WHEN** `ci` is taken out of the main folder's file before the copy is made
+- **THEN** that `next` exits 3, says that the CI gate is not configured, and hands out nothing
+- **AND** after `ci.mode` was set to `remote`, the next call hands the issue out
+
+
 <!-- @trace
-source: idd-856-rest-ci-configuration
+source: idd-856-fix1
 updated: 2026-12-22
 code:
   - plugins/issue-driven-dev/scripts/lib/configcopy.py
-  - plugins/issue-driven-dev/scripts/idd-clone.py
   - plugins/issue-driven-dev/scripts/rest-queue.py
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
-  - plugins/issue-driven-dev/references/working-tree-writers.md
-  - plugins/issue-driven-dev/references/config-protocol.md
+  - plugins/issue-driven-dev/scripts/idd-clone.py
   - plugins/issue-driven-dev/CHANGELOG.md
 tests:
-  - plugins/issue-driven-dev/scripts/tests/rest-queue/lib.sh
   - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh
+  - plugins/issue-driven-dev/scripts/tests/idd-clone/test.sh
 -->
 
 ---
 ### Requirement: A local branch with the work of several issues keeps each of them out of the run
 
-A rest run SHALL NOT start over an issue whose commits are on a local `idd/` branch that is named after another issue. `next` SHALL record it as existing work, with the branch and the commit in the reason, and `start` SHALL list it apart from the run order.
+A rest run SHALL NOT start over an issue whose commits are on a local `idd/` branch that is named after another issue. `next` SHALL record it as existing work, with the branch and the commit in the reason, and `start` SHALL list it apart from the run order. The subject of a commit is git's own (`%s`): the first paragraph of the message, folded to one line.
 
 #### Scenario: a cluster branch of another session
 
@@ -2370,7 +2381,7 @@ A rest run SHALL NOT start over an issue whose commits are on a local `idd/` bra
 
 ##### Example: a branch that holds the work of several issues
 
-- **GIVEN** the candidates #5 to #11, a local branch `idd/4-5-many`, and a commit `feat: on main (#11)` on the default branch
+- **GIVEN** the candidates #5 to #11 and #14, a local branch `idd/4-5-many`, and a commit `feat: on main (#11)` on the default branch
 
 | commit on `idd/4-5-many` | what it holds back |
 | --- | --- |
@@ -2378,18 +2389,18 @@ A rest run SHALL NOT start over an issue whose commits are on a local `idd/` bra
 | `feat: two`, with the line `Refs #6` | #6 |
 | `feat: three (#7) (#12)` | #7 (and #12) |
 | `feat: four (#8, #13)` | #8 (and #13) |
+| `feat: a subject` and, on the second line, `of two lines (#14)` | #14 |
 | `mentions #9 only` | nothing |
 | `Refs other/repo#10` | nothing |
 
 - **WHEN** `start` and then `next` run
-- **THEN** the run order is #9, #10, #11; the line of existing work names #5, #6, #7 and #8 with `idd/4-5-many`; `next` hands out #9; and the reason recorded for each of the four names the branch
+- **THEN** the run order is #9, #10, #11; the line of existing work names #5, #6, #7, #8 and #14 with `idd/4-5-many`; `next` hands out #9; and the reason recorded for each one `next` came past names the branch
 
 <!-- @trace
-source: idd-857-shared-branch-commits
+source: idd-857-fix1
 updated: 2026-12-22
 code:
   - plugins/issue-driven-dev/scripts/rest-queue.py
-  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
   - plugins/issue-driven-dev/CHANGELOG.md
 tests:
   - plugins/issue-driven-dev/scripts/tests/rest-queue/test.sh

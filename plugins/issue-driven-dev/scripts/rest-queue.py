@@ -733,9 +733,9 @@ def idd_branches(cwd):
 SUBJECT_END = re.compile(r"((?:\s*\(#[0-9]+(?:[, ]+#[0-9]+)*\))+)\s*$")
 
 
-def named_by(message):
-    """The issue numbers a commit message says it is the work of."""
-    end = SUBJECT_END.search(message.split("\n", 1)[0])
+def named_by(subject, message):
+    """The issue numbers a commit says it is the work of. `subject` is git's %s: the first paragraph, folded to one line."""
+    end = SUBJECT_END.search(subject)
     return set(issuerefs.numbers(end.group(1))[1] if end else []) | set(issuerefs.numbers(message, issuerefs.COMMIT_REFS)[0])
 
 
@@ -752,10 +752,10 @@ def idd_commits(cwd, default):
         return {}, not refs
     found = {}
     for ref in sorted(refs):
-        out = git(cwd, ["log", "--format=%h%x00%B%x1e", ref, "--not", base, "--"], f"could not read the commits of {one_line(ref, 120)}", todo)
+        out = git(cwd, ["log", "--format=%h%x00%s%x00%B%x1e", ref, "--not", base, "--"], f"could not read the commits of {one_line(ref, 120)}", todo)
         for entry in out.split("\x1e"):
-            sha, _, message = entry.strip("\n").partition("\0")
-            for n in named_by(message):
+            sha, subject, message = (entry.strip("\n").split("\0", 2) + ["", ""])[:3]
+            for n in named_by(subject, message):
                 found.setdefault(n, (ref[len("refs/heads/"):], sha))
     return found, True
 
@@ -948,16 +948,6 @@ def clone_into(cwd, top, st, flight, tfd, todo):
             if rc == 0 and line_of(value):
                 if in_pinned(tfd, ["config", key, line_of(value)])[0] != 0:
                     raise Stop(f"could not set {key} in the clone of #{n} — {todo}")
-        # The user's local.json (#856): untracked, so the clone does not have it, and the CI gate reads no folder above
-        # the clone. The conditions are those of the clone of a second session (lib/configcopy.py, #841, #843).
-        top_main, run = main_of(cwd)
-        kind, got = configcopy.read(top_main, os.getuid(), run)
-        why = ("there is none any more" if kind == "none" else got if kind == "refused" else
-               configcopy.write(tfd, got[0], lambda _root, *args: in_pinned(tfd, list(args))))
-        step()
-        if why:
-            raise Stop(f"the configuration ({configcopy.configsource.CONFIG_REL}) could not be taken along into the clone of "
-                       f"#{n}: {why} — its CI gate would have none; {todo}")
         try:   # the two files the helper writes into the clone's git directory: the exclude lines, and the mark that binds it to the issue
             try:
                 ifd = os.open("info", FOLDER, dir_fd=gfd)
@@ -978,6 +968,20 @@ def clone_into(cwd, top, st, flight, tfd, todo):
             step()
         except OSError as exc:
             raise Stop(f"could not write into the clone of #{n}: {exc.strerror or exc} — {todo}")
+        # The user's local.json (#856): untracked, so the clone does not have it, and the CI gate reads no folder above
+        # the clone. The conditions are those of the clone of a second session (lib/configcopy.py, #841, #843), and it is copied after the exclude lines
+        # are there: a file git would not ignore is not written. Then the gate is asked in the clone, about the file that was
+        # copied: the one it was copied from can have changed since gate_configured (review of PR #869).
+        top_main, run = main_of(cwd)
+        kind, got = configcopy.read(top_main, os.getuid(), run)
+        why = ("there is none any more" if kind == "none" else got if kind == "refused" else
+               configcopy.write(tfd, got[0], lambda _root, *args: in_pinned(tfd, list(args))))
+        step()
+        if why:
+            raise Stop(f"the configuration ({configcopy.configsource.CONFIG_REL}) could not be taken along into the clone of "
+                       f"#{n}: {why} — its CI gate would have none; {todo}")
+        rc, _, err = pinned_run(tfd, ["bash", GATE_SCRIPT, "status", "--cwd", "."])
+        gate_answer(rc, err, "nothing is handed out")
         got = [in_pinned(tfd, list(args)) for args in reststate.ORIGIN_ARGS]
         if any(g[0] != 0 for g in got) or line_of(got[0][1]) != url:
             raise Stop(f"the clone of #{n} does not name the origin it was cloned from — {todo}")
@@ -1072,6 +1076,12 @@ def gate_configured(cwd, then):
     """Stop unless the CI gate has a configuration for this repository (idd-ci-gate.sh status: 0 a command, 10 remote):
     without one every issue of the run would stop at the same place (#856). The gate is asked, nothing is run."""
     rc, _, err = run_cmd(["bash", GATE_SCRIPT, "status", "--cwd", cwd])
+    gate_answer(rc, err, then)
+
+
+def gate_answer(rc, err, then):
+    """Stop unless the exit code of idd-ci-gate.sh status says that a command is configured or remote CI decides. A change
+    from one of the two to the other between two calls is no reason to stop."""
     if rc in (0, 10):
         return
     said = one_line(re.sub(r"(?m)^idd-ci-gate: ", "", err), 500) or f"the gate exited {rc} without a reason"

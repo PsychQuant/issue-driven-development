@@ -12,7 +12,10 @@ settings a run in the main folder reads, and neither can skip a condition the ot
         `folder_fd` holds the clone open; `run_git` answers for that clone (its root argument is "."). `.claude` and
         `.claude/.idd` must be real folders or absent, `local.json` neither tracked nor already there. No path is
         followed: every step is made in the folder held open. The file is written so that the gate accepts it (not
-        writable by group or others). Keeping it out of `git status` is the caller's exclude line.
+        writable by group or others). The caller has written the exclude line of the clone before; whether git really
+        ignores the file is asked here, before it is written and again after: a rule in the repository's own .gitignore
+        wins over .git/info/exclude, and the user's settings could then be committed with the work (review of PR #869).
+        A copy git would list is taken away again.
 """
 import json
 import os
@@ -44,11 +47,18 @@ def read(root, uid, run_git):
     return "ok", (raw, sorted(cfg))
 
 
+NOT_IGNORED = (f"git would not ignore {configsource.CONFIG_REL} in the clone (a .gitignore of the repository un-ignores it), "
+               "so the settings could be committed")
+
+
 def write(folder_fd, raw, run_git):
+    rel = configsource.CONFIG_REL
     try:
         configsource.untracked(".", run_git)
     except configsource.Refused as no:
         return no.text() + " in the clone"
+    if run_git(".", "check-ignore", "-q", "--", rel)[0] != 0:
+        return NOT_IGNORED
     held = os.dup(folder_fd)
     try:
         for part in configsource.CONFIG_PARTS[:-1]:
@@ -75,6 +85,10 @@ def write(folder_fd, raw, run_git):
             return f"the clone already has a {configsource.CONFIG_REL}"
         with os.fdopen(fd, "wb") as fh:
             fh.write(raw)
+        code, listed, _ = run_git(".", "status", "--porcelain", "--untracked-files=all", "--", rel)
+        if code != 0 or listed.strip():
+            os.unlink(configsource.CONFIG_PARTS[-1], dir_fd=held)
+            return NOT_IGNORED
     except OSError as exc:
         return f"could not write the clone's config ({exc.strerror})"
     finally:

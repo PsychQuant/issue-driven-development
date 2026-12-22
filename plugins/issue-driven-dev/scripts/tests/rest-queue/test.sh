@@ -1007,17 +1007,34 @@ assert_true "CI configuration (removed after start): and made no directory" '[ !
 mv "$S/kept.json" "$T/.claude/.idd/local.json"
 assert_eq "CI configuration (put back): next hands out #5" "5" "$(run next 2> /dev/null | jget next)"
 
+# spec-example: idd-all-rest / a configuration that could be committed is not taken along
+new ci-unignored 5; printf '!/.claude/\n!/.claude/.idd/\n!/.claude/.idd/local.json\n' > "$T/.gitignore"
+git -C "$T" add .gitignore; git -C "$T" commit -q -m "un-ignore"; git -C "$T" push -q origin main 2> /dev/null
+run start --path PR --review no > /dev/null 2>&1; run next > "$S/out" 2> "$S/err"; rc=$?
+assert_eq "CI configuration (the repository un-ignores the file): next exits 3 and hands out nothing" "3|" "$rc|$(cat "$S/out")"
+assert_output_grep "CI configuration (the repository un-ignores the file): and says why" "git would not ignore .claude/.idd/local.json" "$S/err"
+assert_eq "CI configuration (the repository un-ignores the file): no copy is left in the clone" "0" "$(ls "$T"/.claude/worktrees/.rest-5-*/.claude/.idd/local.json 2> /dev/null | grep -c .)"
+assert_true "CI configuration (the repository un-ignores the file): and nothing is at the place of the directory" '[ ! -e "$(dir_of 5)" ]'
+# spec-example: idd-all-rest / the gate is asked in the clone about the file that was copied
+new ci-changed 5; run start --path PR --review no > /dev/null 2>&1
+IDD_REST_SLEEP_BEFORE_CLONE=8 run next > "$S/out" 2> "$S/err" & NEXT=$!
+wait_tmp 5; ci_config "$T" '{"github_repo":"o/r"}'; wait "$NEXT"; rc=$?
+assert_eq "CI configuration (ci taken out while the clone was made): next exits 3 and hands out nothing" "3|" "$rc|$(cat "$S/out")"
+assert_output_grep "CI configuration (ci taken out while the clone was made): and says the gate is not configured" "not configured" "$S/err"
+ci_config "$T" '{"ci":{"mode":"remote"}}'
+assert_eq "CI configuration (set again, now remote): next hands out #5" "5" "$(run next 2> /dev/null | jget next)"
+
 # ── block: a-branch-with-several-issues ──
 echo "── a local branch that holds the work of several issues (#857) ──"
 # spec-example: idd-all-rest / a branch that holds the work of several issues
-new shared-branch 5 6 7 8 9 10 11
+new shared-branch 5 6 7 8 9 10 11 14
 git -C "$T" checkout -q -b idd/4-5-many
-for m in "feat: one (#5)" "$(printf 'feat: two\n\nRefs #6')" "feat: three (#7) (#12)" "feat: four (#8, #13)" "mentions #9 only" "Refs other/repo#10"; do git -C "$T" commit -q --allow-empty -m "$m"; done
+for m in "feat: one (#5)" "$(printf 'feat: two\n\nRefs #6')" "feat: three (#7) (#12)" "feat: four (#8, #13)" "mentions #9 only" "Refs other/repo#10" "$(printf 'feat: a subject\nof two lines (#14)')"; do git -C "$T" commit -q --allow-empty -m "$m"; done
 git -C "$T" checkout -q main; git -C "$T" commit -q --allow-empty -m "feat: on main (#11)"; git -C "$T" push -q origin main 2> /dev/null
 git -C "$T" branch idd/99-old main   # its commits are on the default branch
 run start --path PR --review no > "$S/start.out" 2>&1
 assert_output_grep "shared branch: the run order leaves out what the branch has" "to run (3): #9 #10 #11" "$S/start.out"
-assert_grep "shared branch: the line of existing work names the issues and the branch" "#7 has commits on idd/4-5-many" "$(grep -F 'recorded as existing work when their turn comes (4): #5 #6 #7 #8' "$S/start.out")"
+assert_grep "shared branch: the line of existing work names the issues and the branch" "#7 has commits on idd/4-5-many" "$(grep -F 'recorded as existing work when their turn comes (5): #5 #6 #7 #8 #14' "$S/start.out")"
 assert_eq "shared branch: next hands out the first issue nobody worked on" "9" "$(run next 2> /dev/null | jget next)"
 for n in 5 6 7 8; do
   assert_eq "shared branch: #$n is recorded as stopped" "stopped" "$(attempt "$n" outcome)"

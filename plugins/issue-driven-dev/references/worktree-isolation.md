@@ -219,6 +219,7 @@ clone 的位置與內容：
 2. `local.json` 是一般檔案而且 git 沒有追蹤它；兩個資料夾裡沒有 `.git`，也不是 submodule。第 1、2 項由 `scripts/lib/configsource.py` 判定，與 CI 閘門問的是同一份檢查（#841）。
 3. 檔案不超過 1 MiB、讀得成 JSON 物件；有 `ci` 的話它是物件。
 4. clone 裡的 `.claude`、`.claude/.idd` 是一般資料夾或不存在，`local.json` 沒有被追蹤、也還不存在。
+5. git 在 clone 裡會忽略這個路徑（寫入前後各問一次）。repo 自己的 `.gitignore` 可以取消忽略，而且優先於 `.git/info/exclude`，設定就可能跟著改動一起被提交，所以那時不留下副本。
 
 helper 在 stderr 印一行說明結果，開頭只有四種：`config: copied`（後面列出檔案設了哪些最上層欄位，不印任何值）、`config: none`（主資料夾沒有這個檔）、`config: not copied`（附原因）、`config: kept`（沿用的 clone 已經有檔，不覆寫；舊版 helper 寫的只有 `ci` 的檔也一樣，要換成整份就先刪掉 clone 裡那個檔再跑一次 `create`）。
 
