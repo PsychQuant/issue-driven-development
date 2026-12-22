@@ -23,7 +23,8 @@
 #      issue <N> but are not `idd-<N>`, #323)
 #   1  generic error
 #   2  usage error (bad subcommand / non-numeric or missing N)
-#   3  target is not a git repository
+#   3  target is not a git repository, or its main working tree cannot be told
+#      (a linked worktree of a bare repository, for example; #865)
 #   4  branch-name conflict (idd/<N>-* already checked out on a DIFFERENT worktree)
 #   5  cleanup refused — worktree has uncommitted changes and --force not given
 #   6  create: the submodules could not be initialized (#461). No path on
@@ -91,17 +92,15 @@ git -C "$RESOLVE_FROM" rev-parse --git-dir >/dev/null 2>&1 || {
   err "✗ not a git repository: $RESOLVE_FROM (pass --repo-root /path/to/repo)"
   exit 3
 }
-# Anchor on the MAIN worktree root (where .claude/worktrees/ physically lives),
-# NOT the current linked worktree. `git worktree list` shares the repo's worktree
-# set, and its first entry is always the main worktree regardless of which
-# worktree we're invoked from. Using `rev-parse --show-toplevel` instead would
-# return the *current* linked worktree when called from inside one (e.g. idd-close
-# GC running with --cwd <worktree>), making cleanup/list look in the wrong tree
-# and silently no-op. (#167 verify P2 — codex fixture)
-REPO_ROOT="$(git -C "$RESOLVE_FROM" worktree list --porcelain 2>/dev/null \
-  | awk '/^worktree /{print substr($0, 10); exit}')"
-[ -n "$REPO_ROOT" ] || {
-  err "✗ could not resolve main worktree root from $RESOLVE_FROM"
+# Anchor on the MAIN working tree (where .claude/worktrees/ physically lives),
+# NOT the current linked worktree: `rev-parse --show-toplevel` answers with the
+# *current* one when called from inside it (e.g. idd-close GC running with --cwd
+# <worktree>), and cleanup/list then looked in the wrong tree and silently
+# no-op'd (#167 verify P2 — codex fixture). The first entry of `git worktree
+# list` is not it either in a submodule checkout, where git prints the git
+# directory (#865). lib/mainworktree.py answers; without an answer this stops.
+REPO_ROOT="$(python3 -I "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/mainworktree.py" "$RESOLVE_FROM")" && [ -n "$REPO_ROOT" ] || {
+  err "✗ could not resolve the main working tree from $RESOLVE_FROM (reason above); nothing was done"
   exit 3
 }
 
