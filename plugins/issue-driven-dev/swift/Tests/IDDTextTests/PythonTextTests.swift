@@ -82,6 +82,13 @@ struct PythonTextTests {
         #expect(match.range == 2..<5)
     }
 
+    // The difference that is known: Python 3.12 has Unicode 15.0. It is no row of the table, because later versions of
+    // Python agree with this layer.
+    @Test("A character that is newer than Unicode 15.0 is a letter here")
+    func newerThanPython() throws {
+        #expect(try Pattern(#"\w"#).search("\u{2EBF0}") != nil)
+    }
+
     // spec-example: port-parity / the limit
     @Test("A pattern that reaches the limit is an error, for every operation")
     func limit() throws {
@@ -98,8 +105,14 @@ struct PythonTextTests {
     @Test("Forms of Python this layer does not have are refused, not taken for something else", arguments: [
         "(?x)a b", "(?a)\\w", "(?L)a", "(?u)a", "(a)(?(1)b|c)", "\\N{DIGIT ONE}",
         // PCRE2 gives other matches for these
-        "(a??){0,2}", "(?:\\b|a){0,2}", "(|a){1,3}", "(a*){,2}", "(?:a?b*){0,2}?", "(a)(\\1){0,2}", "(?=a){0,2}", "((a?)){0,2}",
+        "(a??){0,2}", "(?:\\b|a){0,2}", "(|a){1,3}", "(a*){,2}", "(?:a?b*){0,2}?", "(?=a){0,2}", "((a?)){0,2}",
         "(?i)(s)\\1", "(?i:(?P<a>s)(?P=a))",
+        // An item that can match nothing, without an upper bound
+        "(?:()|b\\1)+", "(?:()|\\w\\1)+", "(?:()|b)+?", "(?:(?P<x>x?)|b)+?c", "(a?)*b", "(|a)+", "(a?){2}", "(?:a*){2,}",
+        // `+` behind the quantifier of a group
+        "(?:a+){2}+", "(a+){2,}+", "(?:\\w+){2}+", "(?:a|ab){2}+", "(?:(||[ab])a+|b)++",
+        // Zero times, and a reference in a look-behind
+        "(?=(\\w|a){0}?)", "(a){,0}b", "(a)(?<=\\1)",
     ])
     func unsupported(pattern: String) {
         #expect(throws: PatternError.self) { try Pattern(pattern) }

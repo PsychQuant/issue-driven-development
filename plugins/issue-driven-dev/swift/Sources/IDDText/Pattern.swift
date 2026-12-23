@@ -44,7 +44,8 @@ public struct PatternMatch: Sendable {
     }
 }
 
-/// A pattern in the syntax of Python's `re`, with the matches of Python 3.12.
+/// A pattern in the syntax of Python's `re`, with the matches of Python 3.12. Only characters that Unicode got after
+/// version 15.0 can give others; see `PatternTranslator`.
 ///
 /// PCRE2 does the matching. `PatternTranslator` writes the pattern in its syntax first, because the two differ in what
 /// some forms mean, and refuses every form it does not know.

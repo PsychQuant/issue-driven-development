@@ -5,7 +5,7 @@
 /// part anew. The forms it knows are a closed list, and every other form is an error:
 ///
 /// - characters, `.`, `^`, `$`, `|`
-/// - `*`, `+`, `?`, `{m}`, `{m,}`, `{,n}`, `{m,n}`, each also with `?` or `+` behind it
+/// - `*`, `+`, `?`, `{m}`, `{m,}`, `{,n}`, `{m,n}`, each also with `?` behind it, and after one character or class with `+`
 /// - `[…]` and `[^…]` with characters, ranges and `\w \W \d \D \s \S`
 /// - `(…)`, `(?:…)`, `(?P<name>…)`, `(?=…)`, `(?!…)`, `(?<=…)`, `(?<!…)`, `(?>…)`, `(?#…)`
 /// - the flags `i`, `m`, `s`, for the whole pattern at its start or for a group: `(?i)`, `(?i:…)`, `(?-i:…)`
@@ -13,12 +13,22 @@
 /// - `\A \Z \b \B \w \W \d \D \s \S`, `\a \f \n \r \t \v`, `\xhh`, `\uhhhh`, `\Uhhhhhhhh`, octal escapes, and a
 ///   backslash before any character that is not an ASCII letter or digit
 ///
-/// Two combinations of these are errors too, because the matches of Python and PCRE2 differ:
+/// Five combinations of these are errors too. For the first Python has none either; for the others the matches of Python
+/// and PCRE2 differ:
 ///
-/// - a group that can match nothing, repeated with an upper bound that is two or more above the lower one, such as
-///   `(a??){0,2}`: after a turn that matched nothing the two go on in another way
+/// - `(?<=…)` and `(?<!…)` with contents that do not always have the same length, such as `(?<=a|ab)`, or that hold a
+///   reference to a group
+/// - an item that can match nothing, repeated more than once, such as `(a??){0,2}` or `(a?)*`: after a turn that matched
+///   nothing the two go on in another way
+/// - a quantifier with a `+` behind it, after anything but one character or class, such as `(?:a+){2}+`: PCRE2 goes back
+///   into the first turns, Python does not, and Python keeps groups of a turn that failed
+/// - an item repeated zero times, such as `(a){0}`: PCRE2 then misses matches of what is around it
 /// - a reference to a group where letter case is ignored, such as `(?i)(s)\1`: for PCRE2 U+017F is `s` there, for Python
 ///   it is not
+///
+/// One difference is left. Python 3.12 has the characters of Unicode 15.0 and PCRE2 those of a later version, so for `\w`,
+/// `\d`, `\b` and their opposites a character that was added after 15.0, such as U+2EBF0, is a letter or a digit here and
+/// not there. Characters that Unicode 15.0 has give the same matches.
 struct PatternTranslator {
     struct Result {
         let pattern: String
@@ -34,7 +44,41 @@ struct PatternTranslator {
     /// What stands before a quantifier.
     private enum Previous: Equatable {
         case nothing, repeated
-        case item(canBeEmpty: Bool)
+        case item(Item)
+    }
+
+    private struct Item: Equatable {
+        var width: Width
+        /// One character or one class.
+        var isSingle = false
+
+        static let character = Item(width: Width(least: 1, most: 1), isSingle: true)
+    }
+
+    /// How many characters something can match, as Python counts them. `Int.max` is no bound.
+    private struct Width: Equatable {
+        var least = 0
+        var most = 0
+
+        static func + (left: Width, right: Width) -> Width {
+            Width(least: sum(left.least, right.least), most: sum(left.most, right.most))
+        }
+
+        static func * (width: Width, times: (least: Int, most: Int)) -> Width {
+            Width(least: product(width.least, times.least), most: product(width.most, times.most))
+        }
+
+        func or(_ other: Width) -> Width { Width(least: min(least, other.least), most: max(most, other.most)) }
+
+        private static func sum(_ left: Int, _ right: Int) -> Int {
+            let (value, isTooLarge) = left.addingReportingOverflow(right)
+            return isTooLarge ? .max : value
+        }
+
+        private static func product(_ left: Int, _ right: Int) -> Int {
+            let (value, isTooLarge) = left.multipliedReportingOverflow(by: right)
+            return isTooLarge ? .max : value
+        }
     }
 
     private let source: [Unicode.Scalar]
@@ -44,7 +88,9 @@ struct PatternTranslator {
     private var flagsLength = 0
     private var ignoreCase = false
     private var groupCount = 0
-    private var openGroups: Set<Int> = []
+    /// The widths of the groups that ended.
+    private var widths: [Int: Width] = [:]
+    private var isInLookbehind = false
     private var names: [String: Int] = [:]
 
     private init(_ pattern: String) { source = Array(pattern.unicodeScalars) }
@@ -78,77 +124,84 @@ struct PatternTranslator {
 
     // MARK: Groups and sequences
 
-    /// Reads up to the end of the group, or of the pattern. True when it can match nothing; when in doubt it is true.
-    private mutating func alternatives(depth: Int) throws -> Bool {
+    /// Reads up to the end of the group, or of the pattern. Gives the width of what was read.
+    private mutating func alternatives(depth: Int) throws -> Width {
         guard depth <= 200 else { throw invalid("too many nested groups") }
         var previous = Previous.nothing
-        var canBeEmpty = false  // one of the alternatives that ended
-        var takesOne = false  // this alternative takes at least one character
-        var tookOne = false  // the same without its last item
+        var ended: Width?  // the alternatives before this one
+        var before = Width()  // this alternative without its last item
+        var last = Width()
         while let scalar = take() {
             switch scalar {
             case ")":
                 guard depth > 0 else { throw invalid("unbalanced parenthesis") }
                 position -= 1
-                return canBeEmpty || !takesOne
+                return ended?.or(before + last) ?? before + last
             case "|":
                 output += "|"
                 previous = .nothing
-                canBeEmpty = canBeEmpty || !takesOne
-                takesOne = false
+                ended = ended?.or(before + last) ?? before + last
+                (before, last) = (Width(), Width())
+                continue
+            case "*", "+", "?", "{":
+                if let bounds = try quantifier(scalar, after: previous) {
+                    previous = .repeated
+                    last = last * bounds
+                    continue
+                }
+                literal("{")  // `{` that begins no quantifier is a character
+                previous = .item(.character)
             case "^", "$":
                 output.unicodeScalars.append(scalar)
                 previous = .nothing  // Python refuses `^*`
             case ".":
                 output += "."
-                previous = .item(canBeEmpty: false)
-            case "*", "+", "?", "{":
-                let (now, least) = try quantifier(scalar, after: previous)
-                previous = now
-                if least == 0 { takesOne = tookOne }
+                previous = .item(.character)
             case "(":
-                previous = try group(depth: depth) ?? previous
+                guard let item = try group(depth: depth) else { continue }
+                previous = .item(item)
             case "[":
                 try characterClass()
-                previous = .item(canBeEmpty: false)
+                previous = .item(.character)
             case "\\":
                 previous = try escape()
             default:
                 literal(scalar)
-                previous = .item(canBeEmpty: false)
+                previous = .item(.character)
             }
-            if case .item(let empty) = previous {
-                tookOne = takesOne
-                takesOne = takesOne || !empty
+            if case .item(let item) = previous {
+                before = before + last
+                last = item.width
             }
         }
         guard depth == 0 else { throw invalid("missing ), unterminated subpattern") }
-        return canBeEmpty || !takesOne
+        return ended?.or(before + last) ?? before + last
     }
 
-    /// Also says how often the item is there at least.
+    /// Gives how often the item is there; nil, with nothing written, when a `{` begins no quantifier.
     private mutating func quantifier(
         _ scalar: Unicode.Scalar, after previous: Previous
-    ) throws -> (Previous, least: Int?) {
+    ) throws -> (least: Int, most: Int)? {
         var (least, most) = (scalar == "+" ? 1 : 0, scalar == "?" ? 1 : Int.max)
         if scalar == "{" {
-            guard let bounds = try bounds() else {
-                literal("{")  // `{` that begins no quantifier is a character
-                return (.item(canBeEmpty: false), least: nil)
-            }
+            guard let bounds = try bounds() else { return nil }
             (least, most) = bounds
         }
+        let suffix = take("?") ? "?" : take("+") ? "+" : ""
         switch previous {
         case .nothing: throw invalid("nothing to repeat")
         case .repeated: throw invalid("multiple repeat")
-        case .item(let canBeEmpty):
-            guard !canBeEmpty || most == Int.max || most - least < 2 else {
-                throw invalid("a group that can match nothing, repeated up to \(most) times")
+        case .item(let item):
+            guard most > 0 else { throw invalid("an item repeated zero times") }
+            guard item.width.least > 0 || most == 1 else {
+                throw invalid("an item that can match nothing, repeated more than once")
+            }
+            guard suffix != "+" || item.isSingle else {
+                throw invalid("a quantifier with a + behind it, after more than one character or class")
             }
         }
-        output += scalar == "{" ? "{\(least),\(most == Int.max ? "" : String(most))}" : String(scalar)
-        if take("?") { output += "?" } else if take("+") { output += "+" }
-        return (.repeated, least: least)
+        output += (scalar == "{" ? "{\(least),\(most == .max ? "" : String(most))}" : String(scalar)) + suffix
+        return (least, most)
     }
 
     /// The bounds behind a `{` that was read, or nil, with nothing read, when they are no bounds.
@@ -169,10 +222,11 @@ struct PatternTranslator {
     }
 
     /// Reads a group behind its `(`. Nil when it is no item: a comment or flags for the whole pattern.
-    private mutating func group(depth: Int) throws -> Previous? {
+    private mutating func group(depth: Int) throws -> Item? {
         var number: Int?
         var looksAround = false
-        let outerIgnoreCase = ignoreCase
+        var looksBehind = false
+        let (outerIgnoreCase, wasInLookbehind) = (ignoreCase, isInLookbehind)
         if take("?") {
             switch take() {
             case ":": output += "(?:"
@@ -190,6 +244,7 @@ struct PatternTranslator {
                 default: throw invalid("unknown extension ?<")
                 }
                 looksAround = true
+                looksBehind = true
             case "#":
                 _ = take(while: { $0 != ")" })
                 guard take(")") else { throw invalid("missing ), unterminated comment") }
@@ -205,8 +260,7 @@ struct PatternTranslator {
                 case "=":
                     let name = try groupName(until: ")")
                     guard let group = names[name] else { throw invalid("unknown group name \(name)") }
-                    try reference(to: group)
-                    return .item(canBeEmpty: true)
+                    return try reference(to: group)
                 default: throw invalid("unknown extension ?P")
                 }
             default:
@@ -217,16 +271,16 @@ struct PatternTranslator {
             number = groupCount + 1
             output += "("
         }
-        if let number {
-            groupCount = number
-            openGroups.insert(number)
-        }
-        let canBeEmpty = try alternatives(depth: depth + 1)
+        if let number { groupCount = number }
+        isInLookbehind = isInLookbehind || looksBehind
+        let width = try alternatives(depth: depth + 1)
+        isInLookbehind = wasInLookbehind
         guard take(")") else { throw invalid("missing ), unterminated subpattern") }
+        guard !looksBehind || width.least == width.most else { throw invalid("look-behind requires fixed-width pattern") }
         output += ")"
-        if let number { openGroups.remove(number) }
+        if let number { widths[number] = width }
         ignoreCase = outerIgnoreCase
-        return .item(canBeEmpty: canBeEmpty || looksAround)
+        return Item(width: looksAround ? Width() : width)
     }
 
     /// Reads flags. True when they are those of a group that now begins; false when they are for the whole pattern.
@@ -260,11 +314,13 @@ struct PatternTranslator {
         return name
     }
 
-    private mutating func reference(to group: Int) throws {
+    private mutating func reference(to group: Int) throws -> Item {
         guard group <= groupCount else { throw invalid("invalid group reference \(group)") }
-        guard !openGroups.contains(group) else { throw invalid("cannot refer to an open group") }
+        guard let width = widths[group] else { throw invalid("cannot refer to an open group") }
+        guard !isInLookbehind else { throw invalid("a reference to a group in a look-behind") }
         guard !ignoreCase else { throw invalid("a reference to a group where letter case is ignored") }
         output += "\\g{\(group)}"
+        return Item(width: width)
     }
 
     // MARK: Characters
@@ -296,29 +352,28 @@ struct PatternTranslator {
                 + "|(?<!\(CharacterSets.wordClass))(?!\(CharacterSets.wordClass))(?!\\A\\z))"
         case "1"..."9":
             position -= 1
-            return .item(canBeEmpty: try numberEscape())
+            return .item(try numberEscape())
         default:
             if let set = CharacterSets.shorthand(scalar) {
                 output += "[" + set + "]"
             } else {
                 literal(try characterEscape(scalar))
             }
-            return .item(canBeEmpty: false)
+            return .item(.character)
         }
         return .nothing
     }
 
-    /// `\1` to `\99`, or three octal digits. True for a reference, which can match nothing.
-    private mutating func numberEscape() throws -> Bool {
+    /// `\1` to `\99`, or three octal digits.
+    private mutating func numberEscape() throws -> Item {
         let digits = source[position...].prefix(3).prefix { ("0"..."9").contains($0) }
         if digits.count == 3, digits.allSatisfy({ ("0"..."7").contains($0) }) {
             literal(try characterEscape(take()!))
-            return false
+            return .character
         }
         let number = String(String.UnicodeScalarView(digits.prefix(2)))
         position += number.count
-        try reference(to: Int(number)!)
-        return true
+        return try reference(to: Int(number)!)
     }
 
     /// The character an escape stands for; its first scalar was read.

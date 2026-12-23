@@ -92,6 +92,8 @@ ROWS = [
     # Groups
     ("finditer", r"(?<!x)y", "xy y"),
     ("finditer", r"(?<=ab)c", "abc c"),
+    ("finditer", r"(?<=a{2}|b(?:c|d))e", "aae ae bce bde ce"),
+    ("finditer", r"(?<!(?=a)..)b", "b ab xab"),
     ("finditer", r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)", "a ``b`c`` d `e`"),
     ("finditer", r"(?P<owner>[\w.-]+)/(?P<repo>[\w.-]+)#(?P<n>\d+)", "see a-b/c.d#12, e/f#\u0663"),
     ("finditer", r"(?P<q>['\"]).*?(?P=q)", "'a\"b' \"c\""),
@@ -120,11 +122,10 @@ ROWS = [
     ("finditer", r"\{\d+\}", "{12}"),
     ("finditer", r"(?:\.\d+){0,2}", "1.2.3.4"),
     ("finditer", r"(a?b|ca?){0,2}", "abbcab"),
-    ("finditer", r"(a?)*b", "aab"),
-    ("finditer", r"(|a)+", "aa"),
     ("finditer", r"(a??){0,1}b", "aab"),
-    ("finditer", r"(a?){2}", "aaa"),
-    ("finditer", r"(?:a*){2,}", "aab"),
+    ("finditer", r"([-*_])(?:[ \t]*\1){2,}", "- - -"),
+    ("finditer", r"a{2}+", "aaaaa"),
+    ("finditer", r"[ab]{2,}+b", "abab"),
     # Matches of nothing
     ("finditer", r"a*", "baac"),
     ("finditer", r"\b|a", "a"),
@@ -160,6 +161,8 @@ ROWS = [
         r"\1", r"(a\1)", r"(a)\2", "(?P=a)", "(?P<a>a)(?P<a>b)", "(?P<1>a)", "(?P<a", "(?P>a)", "(?<a>a)", "(?'a'a)", "(?|a)",
         "(?R)", "(?1)", "(?&a)", "(?-i)a", "a(?i)b", "(?i", "(?i-)", "(?i-i:a)", "(?z)", "(?", "(?#a", "[b-a]", r"[\w-z]",
         r"[a-\d]", "\\",
+        # A look-behind of more than one length, or with a group of its own
+        "(?<=a|ab)c", "(?<!a?)b", "(?<=a{1,3})b", "(?<=(a|bc))c", "(?<=a+)b", r"(?<=(a)\1)b", "(?<=(?P<n>a)(?P=n))b",
     )),
 ]
 
