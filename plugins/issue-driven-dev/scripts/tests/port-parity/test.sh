@@ -110,6 +110,17 @@ one=$(printf 'echo x > f; /bin/chmod 000 f\n' | program archive-2)
 OUT=$(PATH="$T/no-chmod:$PATH" "$BASH" "$SCRIPTS/port-parity.sh" --old "$one" --new "$one" --cases "$T/cases" 2>&1); RC=$?
 assert_exit "a file that stays unreadable: exit 2" 2 "$RC"
 assert_grep "a file that stays unreadable: it is named" "cannot be made readable: ./f" "$OUT"
+# The same for a `find` that could not read everything, and a `cmp` that could not read a file that was left.
+mkdir "$T/bad-find" "$T/bad-cmp"
+printf '#!/bin/sh\n"%s" "$@"\nexit 1\n' "$(type -P find)" > "$T/bad-find/find"
+printf '#!/bin/sh\ncase "$*" in */files/*) exit 2 ;; esac\nexec "%s" "$@"\n' "$(type -P cmp)" > "$T/bad-cmp/cmp"
+chmod 755 "$T/bad-find/find" "$T/bad-cmp/cmp"
+one=$(printf 'echo x > f\n' | program plain)
+for tool in find cmp; do
+  OUT=$(PATH="$T/bad-$tool:$PATH" "$BASH" "$SCRIPTS/port-parity.sh" --old "$one" --new "$one" --cases "$T/cases" 2>&1); RC=$?
+  assert_exit "$tool cannot read what was left: exit 2" 2 "$RC"
+  assert_grep "$tool cannot read what was left: the message says so" "cannot be read" "$OUT"
+done
 assert_eq "no temporary folder stays" "" "$(ls -A "$TMPDIR")"
 
 echo "── each run starts anew"
