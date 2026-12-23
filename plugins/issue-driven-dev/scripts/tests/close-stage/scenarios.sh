@@ -2727,16 +2727,16 @@ init_cannot_end() { # how ../verify-round/probe-end.py lets the signal fail
   assert_exit "init: the call of the probe cannot be ended ($1) → 0" 0 $?
   assert_grep "init: … cannot tell" "cross-model probe: cannot tell (no answer in time)" "$out"
   assert_eq "init: … the run state is written and does not say that the quota is used up" "False" "$([ ! -f "$STATE" ] || field cross_model_quota < "$STATE")"
+  kill $(cat "$S/probe-call.pid" 2>/dev/null) 2>/dev/null; rm -f "$S/probe-call.pid"
 }
 printf '#!/bin/sh\n' > "$S/probe-call"; chmod +x "$S/probe-call"
 init_cannot_end ended
 init_cannot_end eperm
 init_cannot_end esrch
 mkdir -p "$S/probe-tmp"   # what the call writes at the end stays there
-printf '#!/bin/sh\necho $$ >> "%s"\nexec sleep 60\n' "$S/probe-call.pid" > "$S/probe-call"
+printf '#!/bin/sh\necho $$ > "%s"\nexec sleep 60\n' "$S/probe-call.pid" > "$S/probe-call"
 TMPDIR="$S/probe-tmp" init_cannot_end refused
 TMPDIR="$S/probe-tmp" init_cannot_end writes
-kill $(cat "$S/probe-call.pid" 2>/dev/null) 2>/dev/null
 
 # spec-example: idd-pr-hitl-modes / delete-branch by the pull request and the two tips
 merged_run db-both; land_squash

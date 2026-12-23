@@ -13,8 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   itself in the moment its time was up, macOS refused the signal that ends it and `close-stage.py init` failed with
   `PermissionError`, so `/idd-all` stopped before it had begun; `verify-round.py probe` failed the same way. The answer is
   now "cannot tell", as for every probe without an answer in time, and a call that cannot be ended is waited for five more
-  seconds at most; that it still writes into the folder of the probe is no error either. Changes
-  `idd-877-codexprobe-killpg` and `idd-877-fix1`.
+  seconds at most. A folder of the probe that cannot be removed is no error either; it is left. Changes
+  `idd-877-codexprobe-killpg`, `idd-877-fix1` and `idd-877-fix2`.
 
 ## [7.1.0] - 2026-12-23
 

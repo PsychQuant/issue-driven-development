@@ -8,11 +8,12 @@
   esrch      the call is over and the system answers "no such process group"
   refused    the system answers "not permitted" and the call goes on
   writes     as refused, and the call writes a file into the folder of the probe in the moment that folder is removed
+  in-time    the call ends in time, and a file comes into the folder in that moment
 
-Only the wait for the call (a program named probe-call), the signal and, for writes, that moment are replaced; everything
-else is the script as it is. The waiting time before the signal is left out, so that a case takes no 35 seconds. A wait
-after the signal that is longer than the five seconds of the specification ends the script with an error: the limit is
-read, not timed.
+Only the wait for the call (a program named probe-call), the signal and that moment are replaced; everything else is the
+script as it is. The waiting time before the signal is left out, so that a case takes no 35 seconds. The limits of the
+waits after it and the sleeps are added up, not timed: more than the five seconds of the specification in all ends the
+script with an error.
 """
 import contextlib
 import os
@@ -25,7 +26,15 @@ import tempfile
 import time
 
 how, script = sys.argv[1:3]
-real_wait, real_killpg, real_rmdir, timed_out = subprocess.Popen.wait, os.killpg, os.rmdir, set()
+real_wait, real_killpg, real_rmdir, real_sleep = subprocess.Popen.wait, os.killpg, os.rmdir, time.sleep
+timed_out, waited = set(), 0
+
+
+def count(seconds):
+    global waited
+    if seconds is None or waited + seconds > 5:
+        sys.exit(f"probe-end.py: the script waits {seconds} s after {waited} s, more than 5 s in all")
+    waited += seconds
 
 
 def collected_by_nobody(pid):
@@ -35,18 +44,22 @@ def collected_by_nobody(pid):
 
 def wait(self, timeout=None):
     ours = isinstance(self.args, list) and os.path.basename(str(self.args[0])) == "probe-call"
-    if not ours:
+    if not ours or how == "in-time":
         return real_wait(self, timeout)
     if self.pid in timed_out:
-        if timeout is None or timeout > 5:
-            sys.exit(f"probe-end.py: the script waits again with the limit {timeout}, more than 5 s")
-        return real_wait(self, timeout)
+        count(timeout)
+        time.sleep = real_sleep   # a wait with a limit sleeps itself
+        try:
+            return real_wait(self, timeout)
+        finally:
+            time.sleep = count
     timed_out.add(self.pid)
     end = time.monotonic() + 60
     while how == "ended" and not collected_by_nobody(self.pid):
         if time.monotonic() > end:
             sys.exit("probe-end.py: the call did not end within 60 s")
-        time.sleep(0.02)
+        real_sleep(0.02)
+    time.sleep = count
     raise subprocess.TimeoutExpired(self.args, timeout)
 
 
@@ -63,8 +76,10 @@ def killpg(pid, sig):
 
 def rmdir(path, **where):
     name = os.path.basename(path)
-    if how == "writes" and name.startswith("idd-codex-probe-"):
-        open(os.path.join(tempfile.gettempdir(), name, "late"), "w").close()
+    if name.startswith("idd-codex-probe-"):
+        time.sleep = real_sleep   # the probe is over
+        if how in ("writes", "in-time"):
+            open(os.path.join(tempfile.gettempdir(), name, "late"), "w").close()
     return real_rmdir(path, **where)
 
 
