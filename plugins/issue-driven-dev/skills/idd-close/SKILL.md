@@ -836,9 +836,9 @@ Step 0 的 structural gate 防 **honest forgetting**(`- [ ]` 沒打勾不能關)
 
 | # | Pattern (regex / keyword) | Semantic check | Skip 條件 |
 |---|---------------------------|----------------|----------|
-| 1 | 宣稱做了測試的項目:`scripts/test-claims.py` 印出來的那些(下方 `# >>> test-claims` 區塊;不看 backtick 裡的字,也不算「既有測試通過、不必改」這種整句,#874)。不自己用關鍵字判斷 | `git log --oneline -E --grep="$REF_RE" -- "${TEST_PATHSPECS[@]}"` 必須返回 ≥1 commit(`TEST_PATHSPECS` 定義在下方實作的 `# >>> test-file-pattern` 區塊;不分大小寫,所以 Swift 的 `Tests/<Target>Tests/<Name>Tests.swift`、Java 的 `src/test/…/FooTest.java` 都算,#577)。另外 `TEST_FILES_KEPT` 不得為空:本 issue 碰過的測試檔若全部是「本 issue 新增、之後本 issue 刪除」,等於沒有測試留下來,照樣警告(#324) | SDD path(spectra-apply 管 tasks.md;不重檢) |
+| 1 | 宣稱做了測試的項目:`scripts/test-claims.py` 印出來的那些(下方 `# >>> test-claims` 區塊;不看 backtick 裡的指令,也不算「既有測試通過、不必改」這種整句,#874)。不自己用關鍵字判斷。同一項點名的非測試檔另外照第 3 列查 | `git log --oneline -E --grep="$REF_RE" -- "${TEST_PATHSPECS[@]}"` 必須返回 ≥1 commit(`TEST_PATHSPECS` 定義在下方實作的 `# >>> test-file-pattern` 區塊;不分大小寫,所以 Swift 的 `Tests/<Target>Tests/<Name>Tests.swift`、Java 的 `src/test/…/FooTest.java` 都算,#577)。另外 `TEST_FILES_KEPT` 不得為空:本 issue 碰過的測試檔若全部是「本 issue 新增、之後本 issue 刪除」,等於沒有測試留下來,照樣警告(#324) | SDD path(spectra-apply 管 tasks.md;不重檢) |
 | 2 | `openspec/changes/[\w-]+/(?:proposal|design|tasks|spec)\.md` 或 backtick 包的 spec artifact path | 對應 file 存在 | — |
-| 3 | bullet 含 `` `path/like/this.ext` `` (backtick + 相對 path + 副檔名;`` `python3 -m pytest tests/x.py` `` 這種指令不是 path,#874) | 依序兩項:① 該 path 不在 `ADDED_THEN_DELETED_PATHS` 裡(本 issue 新增、之後本 issue 刪除的檔案,由下方 `# >>> added-then-deleted` 區塊算出;在裡面就警告,#324);② 該 path 出現在 `git log --oneline -E --grep="$REF_RE" --name-only` 輸出中 | 純 doc bullet (path 是 `README.md`,或是 `docs/` 之下的 `*.md`)**只免除**第 ② 項「不在 commit 裡」的警告;第 ① 項照查 |
+| 3 | bullet 含 `` `path/like/this.ext` `` (backtick + 相對 path + 副檔名;`` `python3 -m pytest tests/x.py` `` 這種指令不是 path,#874) | 依序兩項:① 該 path 不在 `ADDED_THEN_DELETED_PATHS` 裡(本 issue 新增、之後本 issue 刪除的檔案,由下方 `# >>> added-then-deleted` 區塊算出;在裡面就警告,#324);② 該 path 出現在 `git log --oneline -E --grep="$REF_RE" --name-only` 輸出中 | 純 doc bullet (path 是 `README.md`,或是 `docs/` 之下的 `*.md`)、或只是跑過的測試檔(這一項不算第 1 列的宣稱、檔案在 repo 裡、本 issue 沒碰過,#874)**只免除**第 ② 項「不在 commit 裡」的警告;第 ① 項照查 |
 | _其他_ | (無命中)| skip,計入 "unchecked" 統計 | — |
 
 #### 實作
@@ -899,6 +899,8 @@ TEST_FILES_KEPT=$(printf '%s\n' "$TEST_FILES_CHANGED" | grep -vxF -e "$ADDED_THE
 # 2.7 Pattern 1 的項目那一側(#874):先用 Write 把 CHECKED_BULLETS 一行一項寫進 repo 以外的暫存檔,'<FILE>' 換成它的路徑。
 # >>> test-claims
 TEST_CLAIMS=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/test-claims.py" --items '<FILE>') && TEST_CLAIMS_RC=0 || TEST_CLAIMS_RC=$?
+# 本 issue 的 commit 沒有碰、repo 裡存在的測試檔:只是跑過它的項目不因此警告(第 3 步)。查不出來就是空的,照舊警告。
+TEST_FILES_UNCHANGED=$(git -c core.quotepath=off ls-files --full-name ':/' 2>/dev/null | grep -iE -- "${TEST_FILE_RE:-^$}" | grep -vxF -e "$CHANGED_FILES" || true)
 # <<< test-claims
 
 # 3. 逐 bullet 套 pattern
@@ -914,6 +916,15 @@ if TEST_CLAIMS_RC != 0:   # 2.7 沒查成:不當成「沒有項目宣稱做了�
 
 if QUOTED_NAMES is not empty:   # #818
     WARNINGS.append(("(整份清單)", f"這些檔名含 tab、換行、引號或反斜線,對不上清單裡的 path,沒有檢查:{QUOTED_NAMES}"))
+
+# 這一項點名、但不在 commit 裡的 path。path 可以是清單裡某個檔從某一層目錄起的寫法(`scripts/x.py` 對得上 `plugins/p/scripts/x.py`)。
+def missing_paths(bullet, claim):
+    for path in backtick_paths(bullet):
+        if path in CHANGED_FILES or path in ADDED_THEN_DELETED_PATHS: continue   # 後者 3a 已經警告
+        if is_pure_doc(path): continue   # README.md,或是 docs/ 之下的 *.md
+        if claim and is_test_file(path): continue   # 符合 TEST_FILE_RE:Pattern 1 已經查過測試檔
+        if not claim and path in TEST_FILES_UNCHANGED: continue   # 只是跑過的既有測試檔(#874)
+        yield path
 
 for bullet in CHECKED_BULLETS:
     # 3a. 點名的路徑另外查(#324):不論這一項命中下面哪一個 pattern,它點名的每一個 backtick path 都先查一次。
@@ -934,6 +945,8 @@ for bullet in CHECKED_BULLETS:
             WARNINGS.append((bullet, "claims test work but no test file changed in #${N} commits"))
         elif TEST_FILES_KEPT is empty:    # 2.6:測試檔全部是本 issue 新增、之後本 issue 刪除(#324)
             WARNINGS.append((bullet, f"本 issue 碰過的測試檔({TEST_FILES_CHANGED})都由本 issue 新增、之後由本 issue 刪除(各檔的 commit 見 ADDED_THEN_DELETED),清單可能已過時"))
+        elif missing_paths(bullet, claim=true) is not empty:   # 同一項也點名實作檔:照 Pattern 3 查
+            WARNINGS.append((bullet, f"mentions `{path}` but it's not in #${N} commits"))   # 每個 path 一條
         else:
             PASSED++
     elif matches Pattern 2 (spec artifact path):
@@ -943,16 +956,15 @@ for bullet in CHECKED_BULLETS:
         else:
             PASSED++
     elif matches Pattern 3 (backtick file path):
-        path = extract from backticks
-        # 順序固定(#324):「新增又刪除」在 3a 查過,排在純 doc 豁免之前;豁免只免除「不在 commit 裡」那一種警告。
-        if DELETED_HIT:
+        # 順序固定(#324):「新增又刪除」在 3a 查過,排在豁免之前;豁免只免除「不在 commit 裡」那一種警告。
+        if missing_paths(bullet, claim=false) is not empty:
+            WARNINGS.append((bullet, f"mentions `{path}` but it's not in #${N} commits"))   # 每個 path 一條
+        elif DELETED_HIT:
             pass   # 3a 已經警告
-        elif path not in CHANGED_FILES and is_pure_doc(path):   # path 是 README.md,或是 docs/ 之下的 *.md
-            UNCHECKED++
-        elif path not in CHANGED_FILES:
-            WARNINGS.append((bullet, f"mentions `{path}` but it's not in #${N} commits"))
-        else:
+        elif 至少一個 path 在 CHANGED_FILES 裡:
             PASSED++
+        else:
+            UNCHECKED++
     else:
         UNCHECKED++
 

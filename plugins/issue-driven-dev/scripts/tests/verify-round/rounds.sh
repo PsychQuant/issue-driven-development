@@ -35,6 +35,7 @@ for s in requirements logic security regression devils-advocate codex; do
     line="${line#"${line%%[![:space:]]*}"}"
     assert_grep "$s: the exemption rule quotes: ${line:0:24}" "$line" "$(cat "$D/rules_$s.md")"
   done < <(quoted)
+  assert_grep "$s: the code of an application or a library counts too" "an application or a library" "$(flat "$D/rules_$s.md")"
   assert_grep "$s: tests alone are reviewed as tests" "review them as tests" "$(flat "$D/rules_$s.md")"
 done
 rules code change; refute_grep "another declaration does not get the four cases" "(c) 只改測試" "$(flat "$D/rules_logic.md")"
@@ -50,6 +51,10 @@ bad_contract() { # label
 }
 bad_contract "the contract is missing"
 grep -v '^  - (c) ' "$CONTRACT" > "$W/plug/references/spec-wrapper.md"; bad_contract "a case is missing"
+# the definition moved out of the quoted part: the four cases alone are not the contract
+grep -v '^先問一句：' "$CONTRACT" > "$W/plug/references/spec-wrapper.md"; bad_contract "the definition is missing"
+awk '/^<!-- >>> no-behaviour-change/ { mark = $0; next } { print } /^先問一句：/ { print mark }' "$CONTRACT" > "$W/plug/references/spec-wrapper.md"
+bad_contract "the definition is before the marker"
 grep -v '^<!-- <<< no-behaviour-change' "$CONTRACT" > "$W/plug/references/spec-wrapper.md"; bad_contract "the quoted part has no end"
 cp "$CONTRACT" "$W/plug/references/spec-wrapper.md"
 python3 "$VR_COPY" rules --dir "$D" --profile code --spec-form no-behaviour-change > /dev/null 2>&1; assert_exit "… the whole contract: written" 0 $?

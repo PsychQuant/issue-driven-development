@@ -1031,4 +1031,46 @@ assert_eq "... and git ignores it there" "" "$(git -C "$SUB" status --porcelain 
 run_in "$NOGIT" m15 restore "$OLD1" --repo o/r
 assert_exit "restore outside a git repository → exit 7" 7 "$RC"
 
+# ── N. an entry of a linked worktree that does not pass, next to a good one (PR #878 review) ─────────────────────────
+echo "N. a bad old entry does not shut off the good one"
+# spectra-scenario: correction-archive / Entries an earlier version wrote in a linked worktree / where restore looks
+NR="$WORK/n-repo"; mkdir -p "$NR"; git_fixture_init "$NR"; git -C "$NR" commit -q --allow-empty -m n
+IDN="comment-91-20260101T000000Z"
+git -C "$NR" worktree add -q -b n-ships "$WORK/n-ships" 2>/dev/null
+mkdir -p "$WORK/n-ships/$EDITS"; cp "$WORK/other.md" "$WORK/n-ships/$EDITS/$IDN.md"; printf 'o/r' >"$WORK/n-ships/$EDITS/$IDN.repo"
+git -C "$WORK/n-ships" add -f "$EDITS"; git -C "$WORK/n-ships" commit -q -m ships
+git -C "$NR" worktree add -q --detach "$WORK/n-other" 2>/dev/null
+# both <label> <id> <restore rc> <lookup answer>: what the lookup prints and what restore <id> takes agree
+both() {
+  rm -f "$WORK/gh_stdin" "$WORK/gh_args"
+  run_in "$NR" "$1" restore "$2" --repo o/r
+  assert_exit "$1: restore <id>" "$3" "$RC"
+  if [ "$3" = 0 ]; then require "$1: the good entry is sent" cmp -s "$WORK/old.md" "$WORK/gh_stdin"
+  else refute "$1: nothing is sent" test -e "$WORK/gh_args"; fi
+  run_in "$NR" "$1-l" restore --target "comment:$(printf '%s' "$2" | cut -d- -f2)" --repo o/r
+  assert_eq "$1: the lookup" "$4" "$(cat "$WORK/$1-l.out")"
+}
+both n-only-tracked "$IDN" 2 ""
+assert_output_grep "n-only-tracked: the message names the folder" "n-ships" "$WORK/n-only-tracked.err"
+put_old "$NR" "$IDN" "$WORK/old.md"
+both n-tracked "$IDN" 0 "BACKUP_ID=$IDN"
+put_old "$WORK/n-other" "$IDN" "$WORK/other.md"; printf 'x/y' >"$WORK/n-other/$EDITS/$IDN.repo"
+both n-other-repo "$IDN" 0 "BACKUP_ID=$IDN"
+assert_output_grep "n-other-repo: the entry left out is named" "n-other" "$WORK/n-other-repo.err"
+rm -f "$WORK/n-other/$EDITS/$IDN.md"; ln -s "$WORK/other.md" "$WORK/n-other/$EDITS/$IDN.md"
+both n-symlink "$IDN" 0 "BACKUP_ID=$IDN"
+# the main working tree's own entry is the bad one: no other place answers for it
+rm -f "$WORK/n-other/$EDITS/$IDN.md"; put_old "$WORK/n-other" "$IDN" "$WORK/old.md"; printf 'x/y' >"$NR/$EDITS/$IDN.repo"
+both n-main-bad "$IDN" 2 ""
+assert_output_grep "n-main-bad: the message names the folder" "n-repo" "$WORK/n-main-bad.err"
+rm -f "$NR/$EDITS/$IDN.md" "$NR/$EDITS/$IDN.repo"
+both n-old-good "$IDN" 0 "BACKUP_ID=$IDN"
+printf 'x/y' >"$WORK/n-other/$EDITS/$IDN.repo"
+both n-all-bad "$IDN" 2 ""
+# a known limit: a submodule inside a linked worktree of the superproject is its own main working tree
+git -C "$TOPR" commit -q -m sub; git -C "$TOPR" worktree add -q --detach "$WORK/n-top" 2>/dev/null
+git -C "$WORK/n-top" submodule update -q --init >/dev/null 2>&1
+run_in "$WORK/n-top/sub" n-limit archive comment 92 --from-file "$WORK/old.md" --repo o/r
+assert_file_exists "a submodule in a worktree of the superproject: kept in that checkout" "$WORK/n-top/sub/$EDITS/$(cat "$WORK/n-limit.out").md"
+
 print_summary "correction-archive"

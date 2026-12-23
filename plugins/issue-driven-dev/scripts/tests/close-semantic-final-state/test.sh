@@ -334,11 +334,12 @@ assert_eq "helper: ...and prints no line" "" "$(cat "$W/h.out")"
 PSEUDO="$(printf '%s\n' "$S16" | sed -n '/^# 3\. /,/^# 4\. /p')"
 ln() { printf '%s\n' "$PSEUDO" | grep -nF -- "$1" | sed -n '1s/:.*//p'; }
 L_ATD="$(ln 'if path in ADDED_THEN_DELETED_PATHS')"
-L_DOC="$(ln 'elif path not in CHANGED_FILES and is_pure_doc(path)')"
-L_NOT="$(ln 'elif path not in CHANGED_FILES:')"
+L_DOC="$(ln 'if is_pure_doc(path): continue')"
+L_NOT="$(ln 'yield path')"
 assert_true "pseudo-code: the added-then-deleted check, the doc exemption and the not-in-commits check are all there" \
   '[ -n "$L_ATD" ] && [ -n "$L_DOC" ] && [ -n "$L_NOT" ]'
-assert_true "pseudo-code: added-then-deleted comes before the pure-doc exemption" '[ "${L_ATD:-0}" -lt "${L_DOC:-0}" ]'
+L_CALL="$(ln 'if missing_paths(bullet, claim=false)')"   # the exemptions are in missing_paths (#874)
+assert_true "pseudo-code: added-then-deleted comes before the pure-doc exemption is asked" '[ "${L_ATD:-9999}" -lt "${L_CALL:-0}" ]'
 assert_true "pseudo-code: the exemption comes before the not-in-commits warning" '[ "${L_DOC:-0}" -lt "${L_NOT:-0}" ]'
 # review of PR #809: an item that mentions a test AND names a file the issue added and then deleted took the
 # test branch only, and the deleted file was never looked at. The named paths are checked on their own, first.

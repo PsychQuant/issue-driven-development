@@ -11,6 +11,7 @@ import os
 import re
 
 CONTRACT = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "references", "spec-wrapper.md")
+DEFINITION = "先問一句："   # how the line starts that says what counts as behaviour
 QUOTE_FROM, QUOTE_TO = "<!-- >>> no-behaviour-change", "<!-- <<< no-behaviour-change"
 
 SEATS = ("requirements", "logic", "security", "regression", "devils-advocate", "codex")
@@ -34,7 +35,8 @@ FALSE_EXEMPTION = (
     "does not hold), a check that only stops the program earlier included. What counts as behaviour, and the four cases (a) "
     "to (d) in which the declaration is right, are quoted here word for word from IDD's contract "
     "(references/spec-wrapper.md, step 2):\n\n{quote}\n\n"
-    "  A change that is one of the four cases is not a behaviour change: do not report it as one. When the diff changes only "
+    "  The definition names skills, scripts, hooks and rules. Any other code that runs, such as the code of an application or a "
+    "library, counts as behaviour in the same way. A change that is one of the four cases is not a behaviour change: do not report it as one. When the diff changes only "
     "tests or CI settings, case (c), review them as tests: whether what they check is right, what they leave out, whether "
     "they can still fail. That a test now checks more or something else, or prepares or cleans up in another way, does not "
     "make the exemption fail.")
@@ -81,9 +83,10 @@ def exemption():
     start = [i for i, line in enumerate(lines) if line.startswith(QUOTE_FROM)]
     end = [i for i, line in enumerate(lines) if line.startswith(QUOTE_TO)]
     quote = lines[start[0] + 1:end[0]] if len(start) == len(end) == 1 else []
-    if re.findall(r"(?m)^  - \(([a-z])\) ", "\n".join(quote)) != ["a", "b", "c", "d"]:
-        raise NoContract("references/spec-wrapper.md does not hold, between its two no-behaviour-change markers, the four "
-                         "cases (a) to (d)")
+    first = next((line for line in quote if line.strip()), "")
+    if not first.startswith(DEFINITION) or re.findall(r"(?m)^  - \(([a-z])\) ", "\n".join(quote)) != ["a", "b", "c", "d"]:
+        raise NoContract("references/spec-wrapper.md does not hold, between its two no-behaviour-change markers, first the "
+                         f"definition of behaviour (a line that starts with `{DEFINITION}`) and then the four cases (a) to (d)")
     return "\n".join(f"  > {line}".rstrip() for line in quote).strip("\n")
 
 
