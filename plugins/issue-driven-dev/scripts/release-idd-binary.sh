@@ -29,6 +29,7 @@ set -u
 stop() { printf 'release-idd-binary: %s\n' "$1" >&2; exit 1; }
 wrong() { printf 'release-idd-binary: %s\n' "$1" >&2; exit 2; }
 
+unset CDPATH   # with it, `cd` to a relative path could lead elsewhere
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || stop "its own folder cannot be read"
 # shellcheck source=lib/idd-binary.sh
 . "$here/lib/idd-binary.sh"

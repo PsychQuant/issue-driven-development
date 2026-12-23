@@ -206,6 +206,11 @@ assert_exit "a relative XDG_CACHE_HOME is ignored" 0 "$RC"
 assert_true "and ~/.cache is used" '[ -x "$T/home/.cache/idd/bin/0.1.0/linux-x86_64/idd" ]'
 reset; EXTRA=(XDG_CACHE_HOME= HOME=); run version; stops "no folder for a cache"
 
+reset; plugin "$T/elsewhere" "version 9.9.9" "source $SOURCE" "linux-x86_64 $SUM"; executable "$T/cache/idd/bin/9.9.9/linux-x86_64/idd" 9.9.9
+OUT=$(cd "$T/plugin" && env -i CDPATH="$T/elsewhere" PATH="$BIN" XDG_CACHE_HOME="$T/cache" LOG="$LOG" FAKE_FILES="$T" \
+  FAKE_UNAME="$MACHINE" FAKE_CURL="$CURL" "$BASH" scripts/idd version </dev/null 2>/dev/null)
+assert_eq "a CDPATH does not lead to another plugin" 0.1.0 "$OUT"
+
 echo "── two plugins, two sessions"
 reset; executable "$T/cache/idd/bin/0.0.9/linux-x86_64/idd" 0.0.9
 plugin "$T/older" "version 0.0.9" "source $SOURCE" "linux-x86_64 $SUM"

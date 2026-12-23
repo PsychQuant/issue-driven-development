@@ -23,7 +23,8 @@ idd_stop() { # <why> <what to do>
   exit 69
 }
 
-idd_scripts=$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null && pwd) ||
+# With the CDPATH of the user a relative path could lead to another folder.
+idd_scripts=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null && pwd) ||
   idd_stop "its own folder cannot be read" "Install the plugin again."
 idd_package="$idd_scripts/../swift"
 idd_work=""   # a file or folder of ours in the cache, removed on every way out

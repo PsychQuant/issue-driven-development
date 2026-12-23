@@ -97,6 +97,9 @@ struct PythonTextTests {
 
     @Test("Forms of Python this layer does not have are refused, not taken for something else", arguments: [
         "(?x)a b", "(?a)\\w", "(?L)a", "(?u)a", "(a)(?(1)b|c)", "\\N{DIGIT ONE}",
+        // PCRE2 gives other matches for these
+        "(a??){0,2}", "(?:\\b|a){0,2}", "(|a){1,3}", "(a*){,2}", "(?:a?b*){0,2}?", "(a)(\\1){0,2}", "(?=a){0,2}", "((a?)){0,2}",
+        "(?i)(s)\\1", "(?i:(?P<a>s)(?P=a))",
     ])
     func unsupported(pattern: String) {
         #expect(throws: PatternError.self) { try Pattern(pattern) }

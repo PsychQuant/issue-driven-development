@@ -72,7 +72,8 @@ jobs:
           done
           exit "$rc"
   # The Swift package (#896): built and tested on Linux and on macOS, apart from the suites so that it does not slow
-  # them down. The suites idd-launcher and idd-binary-release run with the others above and need no Swift.
+  # them down. The suites idd-launcher and idd-binary-release run with the others above and need no Swift; the second one
+  # makes the table of patterns again with the Python 3.12 of that job.
   swift-linux:
     strategy:
       fail-fast: false
@@ -93,11 +94,6 @@ jobs:
         working-directory: plugins/issue-driven-dev
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: The table of patterns is what Python 3.12 answers
-        run: python3 swift/Tests/fixtures/make_python_text.py --check swift/Tests/fixtures/python-text.json
       - name: Test
         run: swift test --package-path swift
       - name: The launcher gives the version of the record

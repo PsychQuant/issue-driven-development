@@ -64,7 +64,10 @@ public final class Pattern: @unchecked Sendable {  // the compiled code is only 
 
         let bytes = Array(translated.pattern.utf8)
         // ALT_CIRCUMFLEX: with (?m), `^` also matches after a line feed that ends the text.
+        // Without the automatic possessive quantifiers: with them PCRE2 10.50 misses matches, such as the one of
+        // `\r*(?>((d))*)\W` in a carriage return.
         let options = UInt32(PCRE2_UTF) | UInt32(PCRE2_ALT_CIRCUMFLEX) | UInt32(PCRE2_NEVER_BACKSLASH_C)
+            | UInt32(PCRE2_NO_AUTO_POSSESS)
         var error: Int32 = 0
         var offset = 0
         guard let code = pcre2_compile_8(bytes, bytes.count, options, &error, &offset, context) else {

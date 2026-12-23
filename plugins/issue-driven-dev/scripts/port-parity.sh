@@ -96,7 +96,7 @@ for case_folder in "$cases"/*; do
     [ -e "$case_folder" ] || break   # the pattern itself: the folder is empty
     stop "$case_folder is not a folder; every entry of $cases is a case"
   fi
-  case_folder=$(cd "$case_folder" && pwd) || stop "$case_folder cannot be read"
+  case_folder=$(CDPATH='' cd -- "$case_folder" && pwd) || stop "$case_folder cannot be read"
   name="${case_folder##*/}"
   [ -f "$case_folder/args" ] || stop "the case $name has no file args"
   for entry in "$case_folder"/*; do

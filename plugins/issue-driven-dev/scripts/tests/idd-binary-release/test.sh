@@ -23,6 +23,13 @@ rules() { OUT=$(python3 "$HERE/package-rules.py" "$@" 2>&1); RC=$?; }
 echo "── the package"
 rules dependencies "$PACKAGE"; assert_eq "every dependency of the package is exact" "0 []" "$RC [$OUT]"
 rules text "$PACKAGE"; assert_eq "only the text layer reads text by patterns and lines" "0 []" "$RC [$OUT]"
+if python3 -c 'import sys; sys.exit(sys.version_info < (3, 12))'; then
+  # spec-example: port-parity / patterns and their matches
+  require "the table of patterns is what Python answers" \
+    python3 -W ignore "$PACKAGE/Tests/fixtures/make_python_text.py" --check "$PACKAGE/Tests/fixtures/python-text.json"
+else
+  echo "  (the table of patterns needs Python 3.12; not compared)"
+fi
 require "the licence of PCRE2 is with its sources" grep -q "BSD LICENCE\|BSD-3-Clause" "$PACKAGE/Sources/CPCRE2/LICENCE.md"
 VERSION=$(sed -n 's/^let iddVersion = "\(.*\)"$/\1/p' "$PACKAGE/Sources/idd/Version.swift")
 require "the package has one version" idd_is_version "$VERSION"

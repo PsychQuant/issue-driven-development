@@ -86,6 +86,9 @@ assert_eq "the files of the case are unchanged" "kept" "$(cat "$T/cases/one case
 refute "nothing was made in the case" test -e "$T/cases/one case/files/made"
 (cd "$T/cases" && "$BASH" "$SCRIPTS/port-parity.sh" --old "$OLD" --new "$OLD" --cases .) > "$T/out" 2>&1
 assert_exit "a relative folder of cases" 0 $?
+mkdir -p "$T/elsewhere/cases/two"
+(cd "$T" && CDPATH="$T/elsewhere" "$BASH" "$SCRIPTS/port-parity.sh" --old "$OLD" --new "$OLD" --cases cases) > "$T/out" 2>&1
+assert_eq "a CDPATH does not lead to other cases" "2 cases, 0 differ" "$(cat "$T/out")"
 
 echo "── what reaches the program"
 SEEN=$(program seen <<'EOF'
